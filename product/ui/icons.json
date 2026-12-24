@@ -1,0 +1,7 @@
+{
+  "library":"lucide-react",
+  "size":{"inline":16,"toolbar":20,"navigation":20,"prominent":24},
+  "strokeWidth":1.8,
+  "mapping":{"url":"Link2","file":"File","text":"FileText","bio":"PanelsTopLeft","search":"Search","create":"Plus","copy":"Copy","copied":"Check","domain":"Globe","stats":"ChartNoAxesCombined","qr":"QrCode","pause":"Pause","resume":"Play","team":"Users","security":"ShieldCheck","key":"KeyRound","api":"CodeXml","billing":"CreditCard","trash":"Trash2","restore":"RotateCcw","report":"Flag","review":"ScanEye","notification":"Bell","download":"Download","upload":"Upload","more":"Ellipsis","warning":"TriangleAlert","external":"ExternalLink","settings":"Settings","history":"History"},
+  "externalBrandAssets":["Google GIS button","GitHub official mark","Linketic approved master"]
+}

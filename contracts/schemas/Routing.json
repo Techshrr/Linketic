@@ -1,0 +1,232 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Routing",
+  "type": "object",
+  "properties": {
+    "http_status": {
+      "type": "integer",
+      "enum": [
+        302,
+        307
+      ]
+    },
+    "expiration_fallback_url": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https?://[^\\s]+$",
+      "maxLength": 4096
+    },
+    "social_og": {
+      "$ref": "#/$defs/Social"
+    },
+    "utm": {
+      "$ref": "#/$defs/Utm"
+    },
+    "passthrough_keys": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 48
+      },
+      "maxItems": 100
+    },
+    "mobile_deep_links": {
+      "$ref": "#/$defs/Devices"
+    },
+    "geo_targets": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Geo"
+      },
+      "maxItems": 50
+    },
+    "ab_testing": {
+      "$ref": "#/$defs/AB"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "Social": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "image_url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://[^\\s]+$",
+          "maxLength": 4096
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "title"
+      ]
+    },
+    "Utm": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "medium": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "campaign": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "term": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "additionalProperties": false
+    },
+    "Devices": {
+      "type": "object",
+      "properties": {
+        "ios": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://[^\\s]+$",
+          "maxLength": 4096
+        },
+        "android": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://[^\\s]+$",
+          "maxLength": 4096
+        },
+        "desktop": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://[^\\s]+$",
+          "maxLength": 4096
+        }
+      },
+      "additionalProperties": false,
+      "minProperties": 1
+    },
+    "Geo": {
+      "type": "object",
+      "properties": {
+        "countries": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z]{2}$"
+          },
+          "maxItems": 100,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "regions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "maxItems": 100
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://[^\\s]+$",
+          "maxLength": 4096
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "countries",
+        "url"
+      ]
+    },
+    "AB": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "variants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Variant"
+          },
+          "maxItems": 5,
+          "minItems": 2
+        },
+        "sticky_cookie": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "enabled"
+      ],
+      "if": {
+        "properties": {
+          "enabled": {
+            "const": true
+          }
+        },
+        "required": [
+          "enabled"
+        ]
+      },
+      "then": {
+        "required": [
+          "variants"
+        ]
+      }
+    },
+    "Variant": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "weight": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://[^\\s]+$",
+          "maxLength": 4096
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "weight",
+        "url"
+      ]
+    }
+  }
+}

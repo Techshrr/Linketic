@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CreateReportInput",
+  "type": "object",
+  "properties": {
+    "url": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https?://[^\\s]+$",
+      "maxLength": 4096
+    },
+    "category": {
+      "type": "string",
+      "enum": [
+        "phishing",
+        "malware",
+        "copyright",
+        "spam",
+        "privacy",
+        "other"
+      ]
+    },
+    "detail": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+    },
+    "email": {
+      "type": "string",
+      "format": "email",
+      "maxLength": 254
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "url",
+    "category",
+    "detail"
+  ],
+  "$defs": {}
+}

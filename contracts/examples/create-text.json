@@ -1,0 +1,11 @@
+{
+  "domain_id": "00000000-0000-4000-8000-000000000001",
+  "resource_type": "text",
+  "content_payload": {
+    "content": "Hello",
+    "format": "plain",
+    "burn": true,
+    "editable": false
+  },
+  "max_clicks": 1
+}

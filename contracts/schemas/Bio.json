@@ -1,0 +1,565 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Bio",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "minimum": 0,
+      "enum": [
+        1
+      ]
+    },
+    "profile": {
+      "$ref": "#/$defs/Profile"
+    },
+    "theme": {
+      "$ref": "#/$defs/Theme"
+    },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Block"
+      },
+      "maxItems": 60
+    },
+    "seo": {
+      "$ref": "#/$defs/Seo"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "profile",
+    "theme",
+    "blocks"
+  ],
+  "$defs": {
+    "Profile": {
+      "type": "object",
+      "properties": {
+        "display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "bio_text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "avatar_url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://[^\\s]+$",
+          "maxLength": 4096
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "display_name"
+      ]
+    },
+    "Theme": {
+      "type": "object",
+      "properties": {
+        "preset_id": {
+          "type": "string",
+          "enum": [
+            "minimal_light",
+            "carbon_dark",
+            "emerald_glow",
+            "glass_frost",
+            "editorial_serif",
+            "bento_grid",
+            "neo_brutal",
+            "sunset_mesh"
+          ]
+        },
+        "layout": {
+          "type": "string",
+          "enum": [
+            "list",
+            "grid_2col",
+            "bento"
+          ]
+        },
+        "brand_color": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "button_style": {
+          "type": "string",
+          "enum": [
+            "pill",
+            "rounded",
+            "sharp",
+            "outline",
+            "shadow"
+          ]
+        },
+        "hide_platform_branding": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "preset_id",
+        "layout"
+      ]
+    },
+    "Block": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/LinkBlock"
+        },
+        {
+          "$ref": "#/$defs/HeadingBlock"
+        },
+        {
+          "$ref": "#/$defs/SocialBarBlock"
+        },
+        {
+          "$ref": "#/$defs/FileCardBlock"
+        },
+        {
+          "$ref": "#/$defs/EmbedMediaBlock"
+        },
+        {
+          "$ref": "#/$defs/DividerBlock"
+        }
+      ]
+    },
+    "LinkBlock": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "link"
+          ]
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "data": {
+          "$ref": "#/$defs/LinkBlockData"
+        },
+        "start_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "end_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "grid_span": {
+          "type": "integer",
+          "minimum": 0,
+          "enum": [
+            1,
+            2
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "visible",
+        "data"
+      ]
+    },
+    "LinkBlockData": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://[^\\s]+$",
+          "maxLength": 4096
+        },
+        "icon": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "url"
+      ]
+    },
+    "HeadingBlock": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "heading"
+          ]
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "data": {
+          "$ref": "#/$defs/HeadingBlockData"
+        },
+        "start_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "end_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "grid_span": {
+          "type": "integer",
+          "minimum": 0,
+          "enum": [
+            1,
+            2
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "visible",
+        "data"
+      ]
+    },
+    "HeadingBlockData": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "text"
+      ]
+    },
+    "SocialBarBlock": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "social_bar"
+          ]
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "data": {
+          "$ref": "#/$defs/SocialBarBlockData"
+        },
+        "start_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "end_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "grid_span": {
+          "type": "integer",
+          "minimum": 0,
+          "enum": [
+            1,
+            2
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "visible",
+        "data"
+      ]
+    },
+    "SocialBarBlockData": {
+      "type": "object",
+      "properties": {
+        "links": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SocialLink"
+          },
+          "maxItems": 12,
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "links"
+      ]
+    },
+    "SocialLink": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "network": {
+          "type": "string",
+          "enum": [
+            "github",
+            "youtube",
+            "x",
+            "linkedin",
+            "instagram",
+            "website"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://[^\\s]+$",
+          "maxLength": 4096
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "network",
+        "url"
+      ]
+    },
+    "FileCardBlock": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "file_card"
+          ]
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "data": {
+          "$ref": "#/$defs/FileCardBlockData"
+        },
+        "start_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "end_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "grid_span": {
+          "type": "integer",
+          "minimum": 0,
+          "enum": [
+            1,
+            2
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "visible",
+        "data"
+      ]
+    },
+    "FileCardBlockData": {
+      "type": "object",
+      "properties": {
+        "resource_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "resource_id",
+        "label"
+      ]
+    },
+    "EmbedMediaBlock": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "embed_media"
+          ]
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "data": {
+          "$ref": "#/$defs/EmbedMediaBlockData"
+        },
+        "start_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "end_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "grid_span": {
+          "type": "integer",
+          "minimum": 0,
+          "enum": [
+            1,
+            2
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "visible",
+        "data"
+      ]
+    },
+    "EmbedMediaBlockData": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "youtube",
+            "vimeo"
+          ]
+        },
+        "video_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "video_id"
+      ]
+    },
+    "DividerBlock": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "divider"
+          ]
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "data": {
+          "$ref": "#/$defs/DividerBlockData"
+        },
+        "start_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "end_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "grid_span": {
+          "type": "integer",
+          "minimum": 0,
+          "enum": [
+            1,
+            2
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "visible",
+        "data"
+      ]
+    },
+    "DividerBlockData": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        }
+      },
+      "additionalProperties": false
+    },
+    "Seo": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "og_image_url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://[^\\s]+$",
+          "maxLength": 4096
+        },
+        "no_index": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

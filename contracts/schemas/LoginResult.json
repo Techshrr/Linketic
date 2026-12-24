@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LoginResult",
+  "type": "object",
+  "properties": {
+    "next": {
+      "type": "string",
+      "enum": [
+        "complete",
+        "mfa",
+        "verify_email",
+        "consent",
+        "link_required",
+        "supply_email",
+        "pending",
+        "closure_challenge"
+      ]
+    },
+    "challenge": {
+      "type": "string"
+    },
+    "user": {
+      "$ref": "#/$defs/User"
+    },
+    "return_path": {
+      "type": "string"
+    },
+    "csrf": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "next"
+  ],
+  "$defs": {
+    "User": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "time_zone": {
+          "type": "string"
+        },
+        "methods": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 100
+        },
+        "mfa": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "display_name",
+        "email",
+        "time_zone",
+        "methods",
+        "mfa",
+        "state"
+      ]
+    }
+  }
+}

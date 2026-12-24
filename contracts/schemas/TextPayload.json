@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TextPayload",
+  "type": "object",
+  "properties": {
+    "format": {
+      "type": "string",
+      "enum": [
+        "plain",
+        "markdown",
+        "code",
+        "json"
+      ]
+    },
+    "content": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100000
+    },
+    "language": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32,
+      "description": "代码片段的编程语言标识，用于语法高亮。"
+    },
+    "editable": {
+      "type": "boolean"
+    },
+    "burn": {
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "content",
+    "editable",
+    "burn"
+  ],
+  "$defs": {}
+}

@@ -1,0 +1,1154 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CreateResource",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/CreateUrl"
+    },
+    {
+      "$ref": "#/$defs/CreateFile"
+    },
+    {
+      "$ref": "#/$defs/CreateText"
+    },
+    {
+      "$ref": "#/$defs/CreateBio"
+    }
+  ],
+  "description": "CreateBio 的 root=true 不传 slug。TextPayload.burn=true 时 editable=false 且 max_clicks=1。",
+  "$defs": {
+    "CreateUrl": {
+      "type": "object",
+      "properties": {
+        "domain_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "resource_type": {
+          "type": "string",
+          "enum": [
+            "url"
+          ]
+        },
+        "slug": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{1,127}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "password": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 128,
+          "writeOnly": true
+        },
+        "active_from": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "max_clicks": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "maxItems": 100
+        },
+        "folder_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "target_url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://[^\\s]+$",
+          "maxLength": 4096
+        },
+        "routing_rules": {
+          "$ref": "#/$defs/Routing"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "domain_id",
+        "resource_type",
+        "target_url"
+      ]
+    },
+    "Routing": {
+      "type": "object",
+      "properties": {
+        "http_status": {
+          "type": "integer",
+          "enum": [
+            302,
+            307
+          ]
+        },
+        "expiration_fallback_url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://[^\\s]+$",
+          "maxLength": 4096
+        },
+        "social_og": {
+          "$ref": "#/$defs/Social"
+        },
+        "utm": {
+          "$ref": "#/$defs/Utm"
+        },
+        "passthrough_keys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "maxItems": 100
+        },
+        "mobile_deep_links": {
+          "$ref": "#/$defs/Devices"
+        },
+        "geo_targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Geo"
+          },
+          "maxItems": 50
+        },
+        "ab_testing": {
+          "$ref": "#/$defs/AB"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Social": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "image_url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://[^\\s]+$",
+          "maxLength": 4096
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "title"
+      ]
+    },
+    "Utm": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "medium": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "campaign": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "term": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "additionalProperties": false
+    },
+    "Devices": {
+      "type": "object",
+      "properties": {
+        "ios": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://[^\\s]+$",
+          "maxLength": 4096
+        },
+        "android": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://[^\\s]+$",
+          "maxLength": 4096
+        },
+        "desktop": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://[^\\s]+$",
+          "maxLength": 4096
+        }
+      },
+      "additionalProperties": false,
+      "minProperties": 1
+    },
+    "Geo": {
+      "type": "object",
+      "properties": {
+        "countries": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z]{2}$"
+          },
+          "maxItems": 100,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "regions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "maxItems": 100
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://[^\\s]+$",
+          "maxLength": 4096
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "countries",
+        "url"
+      ]
+    },
+    "AB": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "variants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Variant"
+          },
+          "maxItems": 5,
+          "minItems": 2
+        },
+        "sticky_cookie": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "enabled"
+      ],
+      "if": {
+        "properties": {
+          "enabled": {
+            "const": true
+          }
+        },
+        "required": [
+          "enabled"
+        ]
+      },
+      "then": {
+        "required": [
+          "variants"
+        ]
+      }
+    },
+    "Variant": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "weight": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://[^\\s]+$",
+          "maxLength": 4096
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "weight",
+        "url"
+      ]
+    },
+    "CreateFile": {
+      "type": "object",
+      "properties": {
+        "domain_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "resource_type": {
+          "type": "string",
+          "enum": [
+            "file"
+          ]
+        },
+        "slug": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{1,127}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "password": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 128,
+          "writeOnly": true
+        },
+        "active_from": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "max_clicks": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "maxItems": 100
+        },
+        "folder_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "file_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "file_meta": {
+          "$ref": "#/$defs/FileMeta"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "domain_id",
+        "resource_type",
+        "file_id",
+        "file_meta"
+      ]
+    },
+    "FileMeta": {
+      "type": "object",
+      "properties": {
+        "disposition": {
+          "type": "string",
+          "enum": [
+            "inline",
+            "attachment"
+          ]
+        },
+        "download_filename": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "disposition"
+      ]
+    },
+    "CreateText": {
+      "type": "object",
+      "properties": {
+        "domain_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "resource_type": {
+          "type": "string",
+          "enum": [
+            "text"
+          ]
+        },
+        "slug": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{1,127}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "password": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 128,
+          "writeOnly": true
+        },
+        "active_from": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "max_clicks": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "maxItems": 100
+        },
+        "folder_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "content_payload": {
+          "$ref": "#/$defs/TextPayload"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "domain_id",
+        "resource_type",
+        "content_payload"
+      ]
+    },
+    "TextPayload": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "type": "string",
+          "enum": [
+            "plain",
+            "markdown",
+            "code",
+            "json"
+          ]
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100000
+        },
+        "language": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "代码片段的编程语言标识，用于语法高亮。"
+        },
+        "editable": {
+          "type": "boolean"
+        },
+        "burn": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "content",
+        "editable",
+        "burn"
+      ]
+    },
+    "CreateBio": {
+      "type": "object",
+      "properties": {
+        "domain_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "resource_type": {
+          "type": "string",
+          "enum": [
+            "bio"
+          ]
+        },
+        "slug": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{1,127}$"
+        },
+        "root": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "password": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 128,
+          "writeOnly": true
+        },
+        "active_from": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "max_clicks": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "maxItems": 100
+        },
+        "folder_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "content_payload": {
+          "$ref": "#/$defs/Bio"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "domain_id",
+        "resource_type",
+        "content_payload"
+      ],
+      "not": {
+        "required": [
+          "slug",
+          "root"
+        ],
+        "properties": {
+          "root": {
+            "const": true
+          }
+        }
+      }
+    },
+    "Bio": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "type": "integer",
+          "minimum": 0,
+          "enum": [
+            1
+          ]
+        },
+        "profile": {
+          "$ref": "#/$defs/Profile"
+        },
+        "theme": {
+          "$ref": "#/$defs/Theme"
+        },
+        "blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Block"
+          },
+          "maxItems": 60
+        },
+        "seo": {
+          "$ref": "#/$defs/Seo"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "profile",
+        "theme",
+        "blocks"
+      ]
+    },
+    "Profile": {
+      "type": "object",
+      "properties": {
+        "display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "bio_text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "avatar_url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://[^\\s]+$",
+          "maxLength": 4096
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "display_name"
+      ]
+    },
+    "Theme": {
+      "type": "object",
+      "properties": {
+        "preset_id": {
+          "type": "string",
+          "enum": [
+            "minimal_light",
+            "carbon_dark",
+            "emerald_glow",
+            "glass_frost",
+            "editorial_serif",
+            "bento_grid",
+            "neo_brutal",
+            "sunset_mesh"
+          ]
+        },
+        "layout": {
+          "type": "string",
+          "enum": [
+            "list",
+            "grid_2col",
+            "bento"
+          ]
+        },
+        "brand_color": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "button_style": {
+          "type": "string",
+          "enum": [
+            "pill",
+            "rounded",
+            "sharp",
+            "outline",
+            "shadow"
+          ]
+        },
+        "hide_platform_branding": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "preset_id",
+        "layout"
+      ]
+    },
+    "Block": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/LinkBlock"
+        },
+        {
+          "$ref": "#/$defs/HeadingBlock"
+        },
+        {
+          "$ref": "#/$defs/SocialBarBlock"
+        },
+        {
+          "$ref": "#/$defs/FileCardBlock"
+        },
+        {
+          "$ref": "#/$defs/EmbedMediaBlock"
+        },
+        {
+          "$ref": "#/$defs/DividerBlock"
+        }
+      ]
+    },
+    "LinkBlock": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "link"
+          ]
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "data": {
+          "$ref": "#/$defs/LinkBlockData"
+        },
+        "start_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "end_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "grid_span": {
+          "type": "integer",
+          "minimum": 0,
+          "enum": [
+            1,
+            2
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "visible",
+        "data"
+      ]
+    },
+    "LinkBlockData": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://[^\\s]+$",
+          "maxLength": 4096
+        },
+        "icon": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "url"
+      ]
+    },
+    "HeadingBlock": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "heading"
+          ]
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "data": {
+          "$ref": "#/$defs/HeadingBlockData"
+        },
+        "start_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "end_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "grid_span": {
+          "type": "integer",
+          "minimum": 0,
+          "enum": [
+            1,
+            2
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "visible",
+        "data"
+      ]
+    },
+    "HeadingBlockData": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "text"
+      ]
+    },
+    "SocialBarBlock": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "social_bar"
+          ]
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "data": {
+          "$ref": "#/$defs/SocialBarBlockData"
+        },
+        "start_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "end_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "grid_span": {
+          "type": "integer",
+          "minimum": 0,
+          "enum": [
+            1,
+            2
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "visible",
+        "data"
+      ]
+    },
+    "SocialBarBlockData": {
+      "type": "object",
+      "properties": {
+        "links": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SocialLink"
+          },
+          "maxItems": 12,
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "links"
+      ]
+    },
+    "SocialLink": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "network": {
+          "type": "string",
+          "enum": [
+            "github",
+            "youtube",
+            "x",
+            "linkedin",
+            "instagram",
+            "website"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://[^\\s]+$",
+          "maxLength": 4096
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "network",
+        "url"
+      ]
+    },
+    "FileCardBlock": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "file_card"
+          ]
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "data": {
+          "$ref": "#/$defs/FileCardBlockData"
+        },
+        "start_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "end_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "grid_span": {
+          "type": "integer",
+          "minimum": 0,
+          "enum": [
+            1,
+            2
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "visible",
+        "data"
+      ]
+    },
+    "FileCardBlockData": {
+      "type": "object",
+      "properties": {
+        "resource_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "resource_id",
+        "label"
+      ]
+    },
+    "EmbedMediaBlock": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "embed_media"
+          ]
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "data": {
+          "$ref": "#/$defs/EmbedMediaBlockData"
+        },
+        "start_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "end_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "grid_span": {
+          "type": "integer",
+          "minimum": 0,
+          "enum": [
+            1,
+            2
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "visible",
+        "data"
+      ]
+    },
+    "EmbedMediaBlockData": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "youtube",
+            "vimeo"
+          ]
+        },
+        "video_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "video_id"
+      ]
+    },
+    "DividerBlock": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "divider"
+          ]
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "data": {
+          "$ref": "#/$defs/DividerBlockData"
+        },
+        "start_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "end_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "grid_span": {
+          "type": "integer",
+          "minimum": 0,
+          "enum": [
+            1,
+            2
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "visible",
+        "data"
+      ]
+    },
+    "DividerBlockData": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        }
+      },
+      "additionalProperties": false
+    },
+    "Seo": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "og_image_url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://[^\\s]+$",
+          "maxLength": 4096
+        },
+        "no_index": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StatsQuery",
+  "type": "object",
+  "properties": {
+    "from": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "to": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "group_by": {
+      "type": "string",
+      "enum": [
+        "timeseries",
+        "country",
+        "city",
+        "device",
+        "os",
+        "browser",
+        "referer",
+        "utm_source",
+        "ab_variant",
+        "resource"
+      ]
+    },
+    "interval": {
+      "type": "string",
+      "enum": [
+        "hour",
+        "day",
+        "month"
+      ]
+    },
+    "resource_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "domain_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "include_bots": {
+      "type": "boolean"
+    },
+    "time_zone": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "from",
+    "to",
+    "group_by"
+  ],
+  "$defs": {}
+}

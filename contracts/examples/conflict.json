@@ -1,0 +1,7 @@
+{
+  "type": "urn:linketic:slug_taken",
+  "title": "短码已被占用",
+  "status": 409,
+  "code": "slug_taken",
+  "request_id": "example-request"
+}

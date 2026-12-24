@@ -1,0 +1,156 @@
+﻿operationId,method,path,summary,permission,phase,request,response
+bootstrap,GET,/auth/bootstrap,获取匿名会话与CSRF,public,V1,-,Bootstrap
+register,POST,/auth/register,邮箱注册,public,V1,RegisterInput,LoginResult
+login,POST,/auth/login,邮箱登录,public,V1,LoginInput,LoginResult
+logout,POST,/auth/logout,当前设备退出,session,V1,-,Ok
+logoutAll,POST,/auth/logout-all,所有设备退出,session,V1,-,Ok
+verifyEmail,POST,/auth/email/verify,确认验证,public,V1,VerifyEmailInput,LoginResult
+resendVerification,POST,/auth/email/resend,重发验证,public,V1,ResendVerificationInput,Ok
+forgotPassword,POST,/auth/password/forgot,发起恢复,public,V1,ForgotPasswordInput,Ok
+resetPassword,POST,/auth/password/reset,重置密码,public,V1,ResetPasswordInput,Ok
+startSocial,POST,/auth/social/start,初始化第三方登录,public,V1,StartSocialInput,AuthStart
+googleCredential,POST,/auth/google/credential,按钮和OneTap提交,public,V1,GoogleCredentialInput,LoginResult
+githubExchange,POST,/auth/github/exchange,完成GitHub授权,public,V1,GithubExchangeInput,LoginResult
+finishSignup,POST,/auth/social/finish,确认条款并完成第三方注册,public,V1,FinishSignupInput,LoginResult
+verifyMfa,POST,/auth/mfa/verify,验证二次凭据,public,V1,VerifyMfaInput,LoginResult
+stepUp,POST,/auth/step-up,敏感操作再验证,session,V1,StepUpInput,LoginResult
+getMe,GET,/me,当前账号,session,V1,-,User
+editMe,PATCH,/me,个人偏好,session,V1,EditMeInput,User
+changeEmail,POST,/me/email,发起邮箱变更,stepup,V1,ChangeEmailInput,Ok
+changePassword,POST,/me/password,设置或更改密码,stepup,V1,ChangePasswordInput,Ok
+unlink,POST,/me/identities/unlink,移除登录方式,stepup,V1,UnlinkInput,Ok
+listSessions,GET,/me/sessions,设备会话,session,V1,-,SessionPage
+revokeSession,DELETE,/me/sessions/{id},撤销设备,session,V1,-,Ok
+enrollMfa,POST,/me/mfa/start,开通动态口令,stepup,V1,-,MFA
+confirmMfa,POST,/me/mfa/confirm,确认动态口令,stepup,V1,ConfirmMfaInput,Codes
+disableMfa,POST,/me/mfa/disable,关闭动态口令,stepup,V1,-,Ok
+rotateCodes,POST,/me/mfa/recovery,轮换恢复码,stepup,V1,-,Codes
+notifications,GET,/me/notifications,消息中心,session,V1,-,NoticePage
+readNotice,POST,/me/notifications/{id}/read,已读,session,V1,-,Ok
+preferences,GET,/me/preferences,通知偏好,session,V1,-,Settings
+updatePreferences,PUT,/me/preferences,更新通知偏好,session,V1,Settings,Settings
+privacyRequest,POST,/me/privacy,数据请求,stepup,V1,PrivacyRequestInput,Job
+personalJob,GET,/me/jobs/{id},个人任务,session,V1,-,Job
+consent,POST,/me/consents,更新可选偏好,session,V1,Preference,Ok
+listPolicies,GET,/legal,生效中的政策,public,V1,-,PolicyPage
+listPlans,GET,/plans,查询可用套餐,public,V1,-,PlanPage
+createHandoff,POST,/handoffs,官网草稿交接,public,V1,CreateHandoffInput,Handoff
+redeemHandoff,POST,/handoffs/redeem,兑换草稿,session,V1,RedeemHandoffInput,HandoffData
+createReport,POST,/reports,提交举报,public,V1,CreateReportInput,Receipt
+reportStatus,POST,/reports/status,查询举报,public,V1,ReportStatusInput,State
+appeal,POST,/me/appeals,提交申诉,session,V1,AppealInput,State
+appeals,GET,/me/appeals,申诉记录,session,V1,-,CasePage
+listWorkspaces,GET,/workspaces,我的空间,session,V1,-,WorkspacePage
+createWorkspace,POST,/workspaces,新建团队,session,V1,CreateWorkspaceInput,Workspace
+acceptInvite,POST,/invitations/accept,接受邀请,session,V1,AcceptInviteInput,Workspace
+workspace,GET,/workspaces/{wid},空间详情,viewer,V1,-,Workspace
+editWorkspace,PATCH,/workspaces/{wid},修改空间,admin,V1,EditWorkspaceInput,Workspace
+transferOwnership,POST,/workspaces/{wid}/transfer,移交所有权,owner+stepup,V1,TransferOwnershipInput,Ok
+closeWorkspace,POST,/workspaces/{wid}/close,关闭团队,owner+stepup,V1,CloseWorkspaceInput,Job
+members,GET,/workspaces/{wid}/members,成员列表,viewer,V1,-,MemberPage
+editMember,PATCH,/workspaces/{wid}/members/{id},调整角色,admin,V1,EditMemberInput,Member
+removeMember,DELETE,/workspaces/{wid}/members/{id},移除成员,admin,V1,-,Ok
+invitations,GET,/workspaces/{wid}/invitations,空间邀请,admin,V1,-,InvitationPage
+createInvite,POST,/workspaces/{wid}/invitations,邀请成员,admin,V1,CreateInviteInput,Invitation
+resendInvite,POST,/workspaces/{wid}/invitations/{id}/resend,重发邀请,admin,V1,-,Invitation
+revokeInvite,DELETE,/workspaces/{wid}/invitations/{id},撤销邀请,admin,V1,-,Ok
+audit,GET,/workspaces/{wid}/audit,审计查询,admin,V1,-,AuditPage
+listResources,GET,/workspaces/{wid}/resources,资源库,scope:resources.read,V1,-,ResourcePage
+createResource,POST,/workspaces/{wid}/resources,创建并申请发布,scope:resources.write,V1,CreateResource,Detail
+readResource,GET,/workspaces/{wid}/resources/{id},资源详情,scope:resources.read,V1,-,Detail
+patchResource,PATCH,/workspaces/{wid}/resources/{id},编辑资源,scope:resources.write,V1,PatchResource,Detail
+deleteResource,DELETE,/workspaces/{wid}/resources/{id},移入回收站,scope:resources.write,V1,-,Ok
+restoreResource,POST,/workspaces/{wid}/resources/{id}/restore,恢复至暂停态,scope:resources.write,V1,-,Detail
+changeAddress,POST,/workspaces/{wid}/resources/{id}/address,更换地址,member,V1,ChangeAddressInput,Detail
+versions,GET,/workspaces/{wid}/resources/{id}/versions,历史版本,member,V1,-,VersionPage
+restoreVersion,POST,/workspaces/{wid}/resources/{id}/restore-version,以旧版本重新送审,member,V1,RestoreVersionInput,Detail
+preview,POST,/workspaces/{wid}/resources/{id}/preview,模拟跳转,member,V1,PreviewInput,Preview
+draftBio,GET,/workspaces/{wid}/resources/{id}/bio,获取主页草稿,member,V1,-,Draft
+saveBio,PUT,/workspaces/{wid}/resources/{id}/bio,保存草稿,member,V1,Bio,Draft
+publishBio,POST,/workspaces/{wid}/resources/{id}/bio/publish,发布指定草稿,member,V1,PublishBioInput,Detail
+importCsv,POST,/workspaces/{wid}/resources/import,批量导入,member,V1,ImportCsvInput,Job
+batchResources,POST,/workspaces/{wid}/resources/batch,批量操作,member,V1,BatchResourcesInput,Job
+job,GET,/workspaces/{wid}/jobs/{id},任务状态,scope:jobs.read,V1,-,Job
+tags,GET,/workspaces/{wid}/tags,标签,viewer,V1,-,TagPage
+createTag,POST,/workspaces/{wid}/tags,创建标签,member,V1,CreateTagInput,Tag
+removeTag,DELETE,/workspaces/{wid}/tags/{id},删除标签,admin,V1,-,Ok
+folders,GET,/workspaces/{wid}/folders,文件夹,viewer,V1,-,FolderPage
+createFolder,POST,/workspaces/{wid}/folders,新建文件夹,member,V1,CreateFolderInput,Folder
+editFolder,PATCH,/workspaces/{wid}/folders/{id},调整文件夹,member,V1,EditFolderInput,Folder
+deleteFolder,DELETE,/workspaces/{wid}/folders/{id},删除空文件夹,member,V1,-,Ok
+createUpload,POST,/workspaces/{wid}/uploads,初始化分片,scope:files.write,V1,CreateUploadInput,Upload
+uploadStatus,GET,/workspaces/{wid}/uploads/{id},续传状态,scope:files.write,V1,-,Upload
+abortUpload,DELETE,/workspaces/{wid}/uploads/{id},取消并释放,scope:files.write,V1,-,Ok
+listParts,GET,/workspaces/{wid}/uploads/{id}/parts,已完成分片,scope:files.write,V1,-,PartPage
+signPart,POST,/workspaces/{wid}/uploads/{id}/parts,签发分片,scope:files.write,V1,SignPartInput,SignedPart
+completeUpload,POST,/workspaces/{wid}/uploads/{id}/complete,结束并校验,scope:files.write,V1,CompleteUploadInput,Upload
+files,GET,/workspaces/{wid}/files,文件对象,scope:files.read,V1,-,FilePage
+fileInfo,GET,/workspaces/{wid}/files/{id},查询扫描状态,scope:files.read,V1,-,File
+purgeFile,DELETE,/workspaces/{wid}/files/{id},删除未引用文件,scope:files.write,V1,-,Job
+domains,GET,/workspaces/{wid}/domains,可用域名,scope:domains.read,V1,-,DomainPage
+createDomain,POST,/workspaces/{wid}/domains,绑定域名,admin,V1,CreateDomainInput,Domain
+domain,GET,/workspaces/{wid}/domains/{id},域名状态,scope:domains.read,V1,-,Domain
+editDomain,PATCH,/workspaces/{wid}/domains/{id},修改兜底,admin,V1,EditDomainInput,Domain
+detachDomain,DELETE,/workspaces/{wid}/domains/{id},解除绑定,admin+stepup,V1,-,Job
+verifyDomain,POST,/workspaces/{wid}/domains/{id}/verify,DNS与证书复查,admin,V1,-,Domain
+summary,POST,/workspaces/{wid}/analytics/summary,统计摘要,scope:analytics.read,V1,StatsQuery,Stats
+exportStats,POST,/workspaces/{wid}/analytics/export,统计导出,admin,V1,StatsQuery,Job
+utms,GET,/workspaces/{wid}/utm,查询模板,member,V1.1,-,TemplatePage
+createUtm,POST,/workspaces/{wid}/utm,创建模板,member,V1.1,CreateUtmInput,Template
+deleteUtm,DELETE,/workspaces/{wid}/utm/{id},删除模板,member,V1.1,-,Ok
+keys,GET,/workspaces/{wid}/keys,查询密钥,owner,V1,-,KeyPage
+issueKey,POST,/workspaces/{wid}/keys,生成密钥,owner+stepup,V1,IssueKeyInput,Issued
+revokeKey,DELETE,/workspaces/{wid}/keys/{id},撤销密钥,owner+stepup,V1,-,Ok
+hooks,GET,/workspaces/{wid}/hooks,出站通知,owner,V1.1,-,HookPage
+issueHook,POST,/workspaces/{wid}/hooks,配置回调,owner+stepup,V1.1,IssueHookInput,Issued
+revokeHook,DELETE,/workspaces/{wid}/hooks/{id},停用回调,owner+stepup,V1.1,-,Ok
+bill,GET,/workspaces/{wid}/billing,权益与用量,owner,V1,-,Bill
+invoices,GET,/workspaces/{wid}/billing/invoices,账单列表,owner,V1,-,InvoicePage
+receipt,GET,/workspaces/{wid}/billing/invoices/{id},查看凭证,owner,V1,-,Link
+checkout,POST,/workspaces/{wid}/billing/checkout,结账,owner+stepup,V1,CheckoutInput,Link
+portal,POST,/workspaces/{wid}/billing/portal,管理支付,owner+stepup,V1,-,Link
+cancelPlan,POST,/workspaces/{wid}/billing/cancel,到期取消,owner+stepup,V1,-,Bill
+resumePlan,POST,/workspaces/{wid}/billing/resume,撤销取消,owner+stepup,V1,-,Bill
+requestRefund,POST,/workspaces/{wid}/billing/refund,申请退款,owner+stepup,V1,RequestRefundInput,Job
+staffBootstrap,GET,/staff/bootstrap,员工SSO登录后获取CSRF,staff:all,V1,-,StaffBootstrap
+staffMe,GET,/staff/me,员工身份,staff:all,V1,-,StaffRow
+staffLogout,POST,/staff/logout,员工退出,staff:all,V1,-,Ok
+reports,GET,/staff/reports,待审核,staff:review,V1,-,CasePage
+report,GET,/staff/reports/{id},调查详情,staff:review,V1,-,Case
+decide,POST,/staff/reports/{id}/decisions,处置,staff:review,V1,Decision,State
+staffAppeals,GET,/staff/appeals,申诉复审,staff:review,V1,-,CasePage
+decideAppeal,POST,/staff/appeals/{id}/decisions,复审决定,staff:review,V1,Decision,State
+refund,POST,/staff/invoices/{id}/refund,执行退款,staff:finance,V1,RefundInput,State
+staffAudit,GET,/staff/audit,员工操作审计,staff:security,V1,-,AuditPage
+staffListUsers,GET,/staff/users,后台列表 users,staff:support,V1,-,StaffRowPage
+staffReadUsers,GET,/staff/users/{id},后台详情 users,staff:support,V1,-,StaffRow
+staffActUsers,POST,/staff/users/{id}/actions,后台操作 users,staff:security,V1,Decision,State
+staffListWorkspaces,GET,/staff/workspaces,后台列表 workspaces,staff:support,V1,-,StaffRowPage
+staffReadWorkspaces,GET,/staff/workspaces/{id},后台详情 workspaces,staff:support,V1,-,StaffRow
+staffActWorkspaces,POST,/staff/workspaces/{id}/actions,后台操作 workspaces,staff:security,V1,Decision,State
+staffListResources,GET,/staff/resources,后台列表 resources,staff:review,V1,-,StaffRowPage
+staffReadResources,GET,/staff/resources/{id},后台详情 resources,staff:review,V1,-,StaffRow
+staffActResources,POST,/staff/resources/{id}/actions,后台操作 resources,staff:review,V1,Decision,State
+staffListDomains,GET,/staff/domains,后台列表 domains,staff:ops,V1,-,StaffRowPage
+staffReadDomains,GET,/staff/domains/{id},后台详情 domains,staff:ops,V1,-,StaffRow
+staffActDomains,POST,/staff/domains/{id}/actions,后台操作 domains,staff:ops,V1,Decision,State
+staffListInvoices,GET,/staff/invoices,后台列表 invoices,staff:finance,V1,-,StaffRowPage
+staffReadInvoices,GET,/staff/invoices/{id},后台详情 invoices,staff:finance,V1,-,StaffRow
+staffListMail,GET,/staff/mail,后台列表 mail,staff:support,V1,-,StaffRowPage
+staffReadMail,GET,/staff/mail/{id},后台详情 mail,staff:support,V1,-,StaffRow
+staffActMail,POST,/staff/mail/{id}/actions,后台操作 mail,staff:support,V1,Decision,State
+staffListJobs,GET,/staff/jobs,后台列表 jobs,staff:ops,V1,-,StaffRowPage
+staffReadJobs,GET,/staff/jobs/{id},后台详情 jobs,staff:ops,V1,-,StaffRow
+staffActJobs,POST,/staff/jobs/{id}/actions,后台操作 jobs,staff:ops,V1,Decision,State
+staffListFlags,GET,/staff/flags,后台列表 flags,staff:ops,V1,-,StaffRowPage
+staffReadFlags,GET,/staff/flags/{id},后台详情 flags,staff:ops,V1,-,StaffRow
+staffActFlags,POST,/staff/flags/{id}/actions,后台操作 flags,staff:ops,V1,Decision,State
+staffListPrivacy,GET,/staff/privacy,后台列表 privacy,staff:security,V1,-,StaffRowPage
+staffReadPrivacy,GET,/staff/privacy/{id},后台详情 privacy,staff:security,V1,-,StaffRow
+staffActPrivacy,POST,/staff/privacy/{id}/actions,后台操作 privacy,staff:security,V1,Decision,State
+staffListStaff,GET,/staff/staff,后台列表 staff,staff:security,V1,-,StaffRowPage
+staffReadStaff,GET,/staff/staff/{id},后台详情 staff,staff:security,V1,-,StaffRow
+staffActStaff,POST,/staff/staff/{id}/actions,后台操作 staff,staff:security,V1,Decision,State
+convertWorkspace,POST,/workspaces/{wid}/convert,个人空间转团队,owner+stepup,V1,CloseWorkspaceInput,Job
+acceptTransfer,POST,/workspaces/{wid}/transfer/accept,接受所有权移交,member+stepup,V1,AcceptInviteInput,Ok
+cancelClosure,POST,/auth/closure/cancel,身份验证后取消注销,public,V1,VerifyEmailInput,LoginResult

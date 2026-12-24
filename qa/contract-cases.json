@@ -1,0 +1,445 @@
+[
+  {
+    "schema": "CreateResource",
+    "input": {
+      "domain_id": "00000000-0000-4000-8000-000000000001",
+      "resource_type": "url"
+    },
+    "valid_schema": false,
+    "valid_rules": false,
+    "case": "缺少网址"
+  },
+  {
+    "schema": "CreateResource",
+    "input": {
+      "domain_id": "00000000-0000-4000-8000-000000000001",
+      "resource_type": "file",
+      "target_url": "https://example.org/docs"
+    },
+    "valid_schema": false,
+    "valid_rules": false,
+    "case": "错误类型载荷"
+  },
+  {
+    "schema": "PatchResource",
+    "input": {
+      "status": "paused"
+    },
+    "valid_schema": true,
+    "valid_rules": true,
+    "case": "单字段暂停"
+  },
+  {
+    "schema": "Detail",
+    "input": {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "workspace_id": "00000000-0000-4000-8000-000000000002",
+      "domain_id": "00000000-0000-4000-8000-000000000001",
+      "resource_type": "text",
+      "title": "demo",
+      "slug": "text01",
+      "short_url": "https://s.example.test/text01",
+      "status": "active",
+      "review": "approved",
+      "version": 1,
+      "has_password": false,
+      "created_at": "2026-12-24T00:00:00Z",
+      "updated_at": "2026-12-24T00:00:00Z",
+      "tags": [],
+      "effective_status": "active",
+      "target_url": null,
+      "content_payload": {
+        "content": "Hello",
+        "format": "plain",
+        "burn": true,
+        "editable": false
+      },
+      "used_count": 0,
+      "max_clicks": 1
+    },
+    "valid_schema": true,
+    "valid_rules": true,
+    "case": "允许空目标"
+  },
+  {
+    "schema": "Routing",
+    "input": {
+      "ab_testing": {
+        "enabled": true
+      }
+    },
+    "valid_schema": false,
+    "valid_rules": false,
+    "case": "缺少变体"
+  },
+  {
+    "schema": "Routing",
+    "input": {
+      "ab_testing": {
+        "enabled": true,
+        "variants": [
+          {
+            "key": "A",
+            "weight": 90,
+            "url": "https://example.org"
+          },
+          {
+            "key": "A",
+            "weight": 90,
+            "url": "https://example.org"
+          }
+        ]
+      }
+    },
+    "valid_schema": true,
+    "valid_rules": false,
+    "case": "重复键与超权重"
+  },
+  {
+    "schema": "Bio",
+    "input": {
+      "schema_version": 1,
+      "profile": {
+        "display_name": "demo",
+        "verified_badge": true
+      },
+      "theme": {
+        "preset_id": "minimal_light",
+        "layout": "list"
+      },
+      "blocks": [
+        {
+          "id": "00000000-0000-4000-8000-000000000008",
+          "type": "link",
+          "visible": true,
+          "data": {
+            "label": "官网",
+            "url": "https://example.org"
+          }
+        }
+      ]
+    },
+    "valid_schema": false,
+    "valid_rules": false,
+    "case": "自授认证"
+  },
+  {
+    "schema": "CreateResource",
+    "input": {
+      "domain_id": "00000000-0000-4000-8000-000000000001",
+      "resource_type": "url",
+      "target_url": "https://example.org/docs",
+      "slug": "docs-01",
+      "active_from": "2027-01-01T00:00:00Z",
+      "expires_at": "2026-12-24T00:00:00Z"
+    },
+    "valid_schema": true,
+    "valid_rules": false,
+    "case": "时间逆序"
+  },
+  {
+    "schema": "CreateResource",
+    "input": {
+      "domain_id": "00000000-0000-4000-8000-000000000001",
+      "resource_type": "url",
+      "target_url": "https://example.org/docs",
+      "slug": "docs-01",
+      "routing_rules": {
+        "http_status": 999
+      }
+    },
+    "valid_schema": false,
+    "valid_rules": false,
+    "case": "内嵌规则"
+  },
+  {
+    "schema": "Routing",
+    "input": {
+      "http_status": 999
+    },
+    "valid_schema": false,
+    "valid_rules": false,
+    "case": "独立规则"
+  },
+  {
+    "schema": "CreateResource",
+    "input": {
+      "domain_id": "00000000-0000-4000-8000-000000000001",
+      "resource_type": "url",
+      "target_url": "https://example.org/docs",
+      "slug": ".."
+    },
+    "valid_schema": false,
+    "valid_rules": false,
+    "case": "特殊路径"
+  },
+  {
+    "schema": "CreateResource",
+    "input": {
+      "domain_id": "00000000-0000-4000-8000-000000000001",
+      "resource_type": "url",
+      "target_url": "https://example.org/docs",
+      "slug": "docs-01"
+    },
+    "valid_schema": true,
+    "valid_rules": true,
+    "case": "成功创建 url"
+  },
+  {
+    "schema": "CreateResource",
+    "input": {
+      "domain_id": "00000000-0000-4000-8000-000000000001",
+      "resource_type": "file",
+      "file_id": "00000000-0000-4000-8000-000000000003",
+      "file_meta": {
+        "disposition": "attachment"
+      }
+    },
+    "valid_schema": true,
+    "valid_rules": true,
+    "case": "成功创建 file"
+  },
+  {
+    "schema": "CreateResource",
+    "input": {
+      "domain_id": "00000000-0000-4000-8000-000000000001",
+      "resource_type": "text",
+      "content_payload": {
+        "content": "Hello",
+        "format": "plain",
+        "burn": true,
+        "editable": false
+      },
+      "max_clicks": 1
+    },
+    "valid_schema": true,
+    "valid_rules": true,
+    "case": "成功创建 text"
+  },
+  {
+    "schema": "CreateResource",
+    "input": {
+      "domain_id": "00000000-0000-4000-8000-000000000001",
+      "resource_type": "bio",
+      "content_payload": {
+        "schema_version": 1,
+        "profile": {
+          "display_name": "Ethan"
+        },
+        "theme": {
+          "preset_id": "minimal_light",
+          "layout": "list"
+        },
+        "blocks": [
+          {
+            "id": "00000000-0000-4000-8000-000000000008",
+            "type": "link",
+            "visible": true,
+            "data": {
+              "label": "官网",
+              "url": "https://example.org"
+            }
+          }
+        ]
+      }
+    },
+    "valid_schema": true,
+    "valid_rules": true,
+    "case": "成功创建 bio"
+  },
+  {
+    "schema": "Routing",
+    "input": {
+      "ab_testing": {
+        "enabled": true,
+        "variants": [
+          {
+            "key": "A",
+            "weight": 50,
+            "url": "https://example.org/A"
+          },
+          {
+            "key": "B",
+            "weight": 50,
+            "url": "https://example.org/B"
+          }
+        ]
+      }
+    },
+    "valid_schema": true,
+    "valid_rules": true,
+    "case": "有效分流"
+  },
+  {
+    "schema": "Bio",
+    "input": {
+      "schema_version": 1,
+      "profile": {
+        "display_name": "Ethan"
+      },
+      "theme": {
+        "preset_id": "minimal_light",
+        "layout": "list"
+      },
+      "blocks": [
+        {
+          "id": "00000000-0000-4000-8000-000000000008",
+          "type": "link",
+          "visible": true,
+          "data": {}
+        }
+      ]
+    },
+    "valid_schema": false,
+    "valid_rules": false,
+    "case": "空链接区块"
+  },
+  {
+    "schema": "PatchResource",
+    "input": {},
+    "valid_schema": false,
+    "valid_rules": false,
+    "case": "空补丁"
+  },
+  {
+    "schema": "PatchResource",
+    "input": {
+      "password": null,
+      "expires_at": null
+    },
+    "valid_schema": true,
+    "valid_rules": true,
+    "case": "清除访问限制"
+  },
+  {
+    "schema": "PatchResource",
+    "input": {
+      "review": "approved"
+    },
+    "valid_schema": false,
+    "valid_rules": false,
+    "case": "禁止审核字段"
+  },
+  {
+    "schema": "Legal",
+    "input": {
+      "terms_id": "00000000-0000-4000-8000-000000000031",
+      "privacy_id": "00000000-0000-4000-8000-000000000032",
+      "accept_terms": true,
+      "marketing": false
+    },
+    "valid_schema": true,
+    "valid_rules": true,
+    "case": "非营销注册"
+  },
+  {
+    "schema": "Legal",
+    "input": {
+      "terms_id": "00000000-0000-4000-8000-000000000031",
+      "privacy_id": "00000000-0000-4000-8000-000000000032",
+      "accept_terms": false,
+      "marketing": false
+    },
+    "valid_schema": false,
+    "valid_rules": false,
+    "case": "未确认条款"
+  },
+  {
+    "schema": "CreateUploadInput",
+    "input": {
+      "filename": "demo.zip",
+      "size_bytes": 5000000000,
+      "mime_type": "application/zip"
+    },
+    "valid_schema": true,
+    "valid_rules": true,
+    "case": "大文件字节精度"
+  },
+  {
+    "schema": "CompleteUploadInput",
+    "input": {
+      "parts": []
+    },
+    "valid_schema": false,
+    "valid_rules": false,
+    "case": "缺少分片"
+  },
+  {
+    "schema": "CreateResource",
+    "input": {
+      "domain_id": "00000000-0000-4000-8000-000000000001",
+      "resource_type": "url",
+      "target_url": "https://example.org/docs",
+      "slug": "admin"
+    },
+    "valid_schema": true,
+    "valid_rules": false,
+    "case": "保留字"
+  },
+  {
+    "schema": "CreateResource",
+    "input": {
+      "domain_id": "00000000-0000-4000-8000-000000000001",
+      "resource_type": "url",
+      "target_url": "ftp://example.org",
+      "slug": "docs-01"
+    },
+    "valid_schema": false,
+    "valid_rules": false,
+    "case": "协议"
+  },
+  {
+    "schema": "CreateResource",
+    "input": {
+      "domain_id": "00000000-0000-4000-8000-000000000001",
+      "resource_type": "url",
+      "target_url": "https://example.org/docs",
+      "slug": "docs-01",
+      "root": true
+    },
+    "valid_schema": false,
+    "valid_rules": false,
+    "case": "根路径限主页"
+  },
+  {
+    "schema": "CreateResource",
+    "input": {
+      "domain_id": "00000000-0000-4000-8000-000000000001",
+      "resource_type": "text",
+      "content_payload": {
+        "content": "Hello",
+        "format": "plain",
+        "burn": true,
+        "editable": false
+      },
+      "max_clicks": 3
+    },
+    "valid_schema": true,
+    "valid_rules": false,
+    "case": "单次文本消费上限"
+  },
+  {
+    "schema": "CreateDomainInput",
+    "input": {
+      "hostname": "go.example.org",
+      "purpose": "short"
+    },
+    "valid_schema": true,
+    "valid_rules": true,
+    "case": "自定义域名"
+  },
+  {
+    "schema": "CheckoutInput",
+    "input": {
+      "plan_id": "00000000-0000-4000-8000-000000000052",
+      "period": "year",
+      "currency": "CNY",
+      "method": "wechat_pay",
+      "mode": "recurring",
+      "policy_id": "00000000-0000-4000-8000-000000000033"
+    },
+    "valid_schema": true,
+    "valid_rules": false,
+    "case": "非订阅支付"
+  }
+]

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CreateDomainInput",
+  "type": "object",
+  "properties": {
+    "hostname": {
+      "type": "string",
+      "format": "hostname",
+      "maxLength": 253
+    },
+    "purpose": {
+      "type": "string",
+      "enum": [
+        "short",
+        "file",
+        "bio"
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "hostname",
+    "purpose"
+  ],
+  "$defs": {}
+}

@@ -1,0 +1,11 @@
+{{brand}}
+
+{{subject}}
+
+{{body}}
+
+{{cta}}
+{{action_url}}
+
+{{footer}}
+{{support_label}}  {{support_url}}

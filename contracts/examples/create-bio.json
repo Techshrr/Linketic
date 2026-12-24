@@ -1,0 +1,25 @@
+{
+  "domain_id": "00000000-0000-4000-8000-000000000001",
+  "resource_type": "bio",
+  "content_payload": {
+    "schema_version": 1,
+    "profile": {
+      "display_name": "Ethan"
+    },
+    "theme": {
+      "preset_id": "minimal_light",
+      "layout": "list"
+    },
+    "blocks": [
+      {
+        "id": "00000000-0000-4000-8000-000000000008",
+        "type": "link",
+        "visible": true,
+        "data": {
+          "label": "官网",
+          "url": "https://example.org"
+        }
+      }
+    ]
+  }
+}

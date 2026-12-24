@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CheckoutInput",
+  "type": "object",
+  "properties": {
+    "plan_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "period": {
+      "type": "string",
+      "enum": [
+        "month",
+        "year"
+      ]
+    },
+    "currency": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 3
+    },
+    "method": {
+      "type": "string",
+      "enum": [
+        "card",
+        "alipay",
+        "wechat_pay"
+      ]
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "recurring",
+        "prepaid"
+      ]
+    },
+    "policy_id": {
+      "type": "string",
+      "format": "uuid"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "plan_id",
+    "period",
+    "currency",
+    "method",
+    "mode",
+    "policy_id"
+  ],
+  "$defs": {}
+}

@@ -1,0 +1,6 @@
+{
+  "domain_id": "00000000-0000-4000-8000-000000000001",
+  "resource_type": "url",
+  "target_url": "https://example.org/docs",
+  "slug": "docs-01"
+}

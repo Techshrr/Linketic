@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Legal",
+  "type": "object",
+  "properties": {
+    "terms_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "privacy_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "accept_terms": {
+      "type": "boolean",
+      "enum": [
+        true
+      ]
+    },
+    "marketing": {
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "terms_id",
+    "privacy_id",
+    "accept_terms",
+    "marketing"
+  ],
+  "$defs": {}
+}

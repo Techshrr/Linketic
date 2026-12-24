@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RegisterInput",
+  "type": "object",
+  "properties": {
+    "email": {
+      "type": "string",
+      "format": "email",
+      "maxLength": 254
+    },
+    "password": {
+      "type": "string",
+      "minLength": 15,
+      "maxLength": 128,
+      "writeOnly": true
+    },
+    "legal": {
+      "$ref": "#/$defs/Legal"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "email",
+    "password",
+    "legal"
+  ],
+  "$defs": {
+    "Legal": {
+      "type": "object",
+      "properties": {
+        "terms_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "privacy_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "accept_terms": {
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        },
+        "marketing": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "terms_id",
+        "privacy_id",
+        "accept_terms",
+        "marketing"
+      ]
+    }
+  }
+}

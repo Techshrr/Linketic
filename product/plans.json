@@ -1,0 +1,138 @@
+[
+  {
+    "id": "00000000-0000-4000-8000-000000000051",
+    "tier": "free",
+    "revision": 1,
+    "limits": {
+      "creations": 50,
+      "bytes_stored": 1000000000,
+      "bytes_file": 25000000,
+      "bytes_egress": 10000000000,
+      "domains": 0,
+      "bio": 1,
+      "days": 30,
+      "seats": 1,
+      "rpm": 10,
+      "smart": false,
+      "hide_brand": false,
+      "csv": false
+    },
+    "prices": {
+      "USD": {
+        "month": 0,
+        "year": 0
+      },
+      "CNY": {
+        "month": 0,
+        "year": 0
+      }
+    }
+  },
+  {
+    "id": "00000000-0000-4000-8000-000000000052",
+    "tier": "lite",
+    "revision": 1,
+    "limits": {
+      "creations": 1000,
+      "bytes_stored": 20000000000,
+      "bytes_file": 200000000,
+      "bytes_egress": 200000000000,
+      "domains": 2,
+      "bio": 3,
+      "days": 365,
+      "seats": 1,
+      "rpm": 60,
+      "smart": false,
+      "hide_brand": true,
+      "csv": false
+    },
+    "prices": {
+      "USD": {
+        "month": 600,
+        "year": 5760
+      },
+      "CNY": {
+        "month": 3900,
+        "year": 37440
+      }
+    }
+  },
+  {
+    "id": "00000000-0000-4000-8000-000000000053",
+    "tier": "pro",
+    "revision": 1,
+    "limits": {
+      "creations": 10000,
+      "bytes_stored": 200000000000,
+      "bytes_file": 2000000000,
+      "bytes_egress": 2000000000000,
+      "domains": 10,
+      "bio": 20,
+      "days": 1095,
+      "seats": 5,
+      "rpm": 300,
+      "smart": true,
+      "hide_brand": true,
+      "csv": false
+    },
+    "prices": {
+      "USD": {
+        "month": 1900,
+        "year": 18240
+      },
+      "CNY": {
+        "month": 12900,
+        "year": 123840
+      }
+    }
+  },
+  {
+    "id": "00000000-0000-4000-8000-000000000054",
+    "tier": "business",
+    "revision": 1,
+    "limits": {
+      "creations": 100000,
+      "bytes_stored": 1000000000000,
+      "bytes_file": 5000000000,
+      "bytes_egress": 10000000000000,
+      "domains": 50,
+      "bio": null,
+      "days": 1095,
+      "seats": 20,
+      "rpm": 1200,
+      "smart": true,
+      "hide_brand": true,
+      "csv": true
+    },
+    "prices": {
+      "USD": {
+        "month": 6900,
+        "year": 66240
+      },
+      "CNY": {
+        "month": 49900,
+        "year": 479040
+      }
+    }
+  },
+  {
+    "id": "00000000-0000-4000-8000-000000000055",
+    "tier": "enterprise",
+    "revision": 1,
+    "limits": {
+      "creations": null,
+      "bytes_stored": null,
+      "bytes_file": null,
+      "bytes_egress": null,
+      "domains": null,
+      "bio": null,
+      "days": null,
+      "seats": null,
+      "rpm": null,
+      "smart": true,
+      "hide_brand": true,
+      "csv": true
+    },
+    "prices": {}
+  }
+]
