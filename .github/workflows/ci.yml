@@ -62,22 +62,34 @@ jobs:
         run: |
           go install github.com/pressly/goose/v3/cmd/goose@v3.24.1
           go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.28.0
-      - name: Go 格式、vet、竞态测试与构建
+      - name: Go 格式、vet 与构建
         run: |
           test -z "$(gofmt -l cmd internal)"
           go vet ./...
-          go test -race -count=1 ./...
           go build ./...
-      - name: 空库迁移与 db-smoke 校验
+      - name: 空库迁移、db-smoke、幂等种子与竞态集成测试
         env:
+          APP_ENV: test
           PGTZ: UTC
           POSTGRES_DSN: postgres://linketic_ci:ci_ephemeral_only_password@127.0.0.1:54329/linketic_test?sslmode=disable
+          REDIS_URL: redis://127.0.0.1:63799/0
         run: |
           goose -dir db/postgres postgres "$POSTGRES_DSN" up
           test "$(psql -X "$POSTGRES_DSN" -Atc 'SHOW TimeZone')" = UTC
           psql -X "$POSTGRES_DSN" -v ON_ERROR_STOP=1 -f qa/db-smoke.sql
-          APP_ENV=test go run ./cmd/seed
-          APP_ENV=test go run ./cmd/seed
+          go run ./cmd/seed
+          go run ./cmd/seed
+          set -o pipefail
+          go test -race -v -count=1 ./... | tee go-test-race.log
+          if grep -E '未设置 POSTGRES_DSN|Redis.*不可达|跳过.*集成测试|--- SKIP:' go-test-race.log; then
+            echo "ERROR: 检测到数据库或 Redis 集成测试被静默跳过！" >&2
+            exit 1
+          fi
+          go test -race -v -tags=integration -run TestM0ProductionGuard ./tests/integration/... | tee go-test-guard.log
+          if grep -E '--- SKIP:' go-test-guard.log; then
+            echo "ERROR: 检测到 TestM0ProductionGuard 被跳过！" >&2
+            exit 1
+          fi
 
   frontend:
     name: 前端契约生成、类型检查与构建
