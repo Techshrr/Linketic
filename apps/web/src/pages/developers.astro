@@ -1,21 +1,62 @@
 ---
+import fs from "node:fs";
+import path from "node:path";
 import BaseLayout from "../layouts/BaseLayout.astro";
+import { Alert } from "@linketic/ui";
+
+const examplesDir = path.resolve(process.cwd(), "../../contracts/examples");
+const createUrlExample = fs.readFileSync(path.join(examplesDir, "create-url.json"), "utf8").trim();
+const createTextExample = fs.readFileSync(path.join(examplesDir, "create-text.json"), "utf8").trim();
+const conflictExample = fs.readFileSync(path.join(examplesDir, "conflict.json"), "utf8").trim();
 ---
 
-<BaseLayout title="开发者 · Linketic">
-  <div class="site-container doc-page">
-    <h1>开发者与 API</h1>
-    <p class="doc-lead">通过统一 REST API 管理链接、资源、域名与空间操作。</p>
-    <div class="doc-card">
-      <p style="margin:0;color:var(--muted);">
-        当前为本地开发环境 M0 骨架页面。接口契约以仓库内 <code>contracts/openapi.yaml</code> 为单一真相源，快速开始与鉴权示例仅使用替代凭证。
+<BaseLayout title="开发者与 API · Linketic" description="Linketic 开发者快速开始、契约规范、合成请求示例与接口文档入口。">
+  <div class="site-container page-wide">
+    <nav class="page-subnav" aria-label="开发者导航">
+      <a href="/developers" class="page-subnav-link" aria-current="page">快速开始</a>
+      <a href="/docs" class="page-subnav-link">API 文档与规范</a>
+    </nav>
+
+    <div class="page-hero">
+      <h1>开发者与 API</h1>
+      <p class="doc-lead" style="margin-bottom:0;">
+        基于 OpenAPI 3.1 契约 <code>contracts/openapi.yaml</code> 统一提供管理接口。所有示例仅使用合成数据与替代凭证，严禁在代码中硬编码真实密钥。
       </p>
-      <p style="margin:0;font-size:13px;color:var(--muted);">
-        本地开发代理：<code>/api/v1</code> 转发至 <code>http://127.0.0.1:18080</code>。
-      </p>
-      <div>
-        <a href="/" class="lk-btn lk-btn-secondary">返回首页</a>
+    </div>
+
+    <div style="margin-bottom:24px;">
+      <Alert tone="info" title="本地开发环境代理说明">
+        官网与控制台同源 <code>/api/v1</code> 代理至本地 <code>http://127.0.0.1:18080</code>，并显式拒绝 <code>/api/v1/staff/*</code>（返回 404）。API 密钥管理面板将在 M6 开放。
+      </Alert>
+    </div>
+
+    <div class="two-col-grid" style="margin-bottom:24px;">
+      <div class="doc-card">
+        <h2 style="margin:0;font-size:18px;">创建短链示例（curl）</h2>
+        <pre class="code-block"><code>{`curl -X POST "https://<API_ORIGIN>/api/v1/workspaces/<WORKSPACE_ID>/resources" \\
+  -H "Authorization: Bearer <API_TOKEN_PLACEHOLDER>" \\
+  -H "Content-Type: application/json" \\
+  -H "Idempotency-Key: <UUID_V4>" \\
+  -d '${createUrlExample}'`}</code></pre>
       </div>
+
+      <div class="doc-card">
+        <h2 style="margin:0;font-size:18px;">创建阅后即焚文本示例</h2>
+        <pre class="code-block"><code>{createTextExample}</code></pre>
+      </div>
+    </div>
+
+    <div class="doc-card" style="margin-bottom:24px;">
+      <h2 style="margin:0;font-size:18px;">标准错误响应（Problem Details）</h2>
+      <p style="margin:0;font-size:14px;color:var(--muted);">
+        所有错误统一返回 <code>application/problem+json</code> 与简体中文标题/详情，附带稳定 <code>code</code> 与 <code>request_id</code>：
+      </p>
+      <pre class="code-block"><code>{conflictExample}</code></pre>
+    </div>
+
+    <div style="display:flex;gap:12px;flex-wrap:wrap;">
+      <a href="/docs" class="lk-btn lk-btn-primary">查看完整鉴权、分页与限流文档</a>
+      <a href="/solutions/developers" class="lk-btn lk-btn-secondary">开发者方案示例</a>
     </div>
   </div>
 </BaseLayout>

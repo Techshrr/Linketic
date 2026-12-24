@@ -212,8 +212,14 @@ export function HomeComposer({
   const normalizedOrigin = appOrigin.replace(/\/$/, "");
   const loginHref = `${normalizedOrigin}/login`;
 
-  // 恢复非敏感草稿（例如从登录页取消或交接失败返回后）
+  // 恢复非敏感草稿（例如从登录页取消或交接失败返回后）与预选标签 ?tab=url|file|text|bio
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      const tabParam = new URLSearchParams(window.location.search).get("tab");
+      if (tabParam === "url" || tabParam === "file" || tabParam === "text" || tabParam === "bio") {
+        setActiveTab(tabParam);
+      }
+    }
     const saved = readDraft();
     if (saved) {
       if (typeof saved.urlInput === "string") setUrlInput(saved.urlInput);

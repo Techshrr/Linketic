@@ -1,18 +1,5 @@
 ---
-import BaseLayout from "../../layouts/BaseLayout.astro";
+import LegalDocPage from "../../components/LegalDocPage.astro";
 ---
 
-<BaseLayout title="法律条款 · Linketic" noIndex={true}>
-  <div class="site-container doc-page">
-    <h1>法律中心</h1>
-    <p class="doc-lead">服务条款、隐私政策与可接受使用政策。</p>
-    <div class="doc-card">
-      <p style="margin:0;color:var(--muted);">
-        当前为本地开发环境 M0 占位说明，不包含已生效法律文本。未完成法务参数审核的草案不会对外公开发布。
-      </p>
-      <div>
-        <a href="/" class="lk-btn lk-btn-secondary">返回首页</a>
-      </div>
-    </div>
-  </div>
-</BaseLayout>
+<LegalDocPage docSlug="terms" />

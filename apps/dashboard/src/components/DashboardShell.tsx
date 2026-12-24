@@ -63,7 +63,7 @@ export function DashboardShell({
     { label: "回收站", icon: "trash", to: "/w/$slug/trash", params: { slug: activeSlug } },
     { label: "站内消息", icon: "notification", to: "/inbox" },
     { label: "申诉记录", icon: "report", to: "/appeals" },
-    { label: "个人主页", icon: "bio", stageNote: "M5" },
+    { label: "个人主页", icon: "bio", to: "/w/$slug/bio", params: { slug: activeSlug } },
   ];
 
   const governanceItems: NavItem[] = [

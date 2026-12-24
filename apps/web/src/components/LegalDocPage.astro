@@ -1,0 +1,114 @@
+---
+import fs from "node:fs";
+import path from "node:path";
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { Alert } from "@linketic/ui";
+import { LEGAL_DOCS, type LegalDocSlug } from "../lib/legal";
+
+interface Props {
+  docSlug: LegalDocSlug;
+}
+
+const { docSlug } = Astro.props;
+const currentDoc = LEGAL_DOCS.find((d) => d.slug === docSlug) ?? LEGAL_DOCS[0];
+const filePath = path.resolve(process.cwd(), `../../product/legal/${currentDoc.slug}.md`);
+const rawMd = fs.readFileSync(filePath, "utf8").trim();
+const lines = rawMd.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+
+const heading = lines[0]?.startsWith("# ") ? lines[0].slice(2).trim() : currentDoc.label;
+const metaLine = lines[1] ?? "";
+const bodyLines = lines.slice(2);
+
+function escapeHtml(str: string): string {
+  return str
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function renderWithPlaceholders(text: string): string {
+  return escapeHtml(text).replace(
+    /\{\{([a-z0-9_]+)\}\}/gi,
+    '<span class="legal-placeholder">{{$1}}</span>',
+  );
+}
+
+const isOrderedList = bodyLines.length > 0 && bodyLines.every((l) => /^\d+\.\s+/.test(l));
+---
+
+<BaseLayout
+  title={`${heading}（审阅草案） · 法律中心 · Linketic`}
+  description={`Linketic ${heading} 简体中文审阅草案，含待确认法务占位字段，未获审签前不作为正式生效文本。`}
+  noIndex={true}
+>
+  <div class="site-container page-wide">
+    <div class="page-hero">
+      <h1>法律中心</h1>
+      <p class="doc-lead" style="margin-bottom:0;">
+        集中存放服务条款、隐私、可接受使用、退款、数据保存与企业附件草案。
+      </p>
+    </div>
+
+    <div style="margin-bottom:24px;">
+      <Alert tone="warn" title="开发环境审阅草案，含待确认法务占位字段，未获审签不得公开发布">
+        以下正文直接读取自 <code>product/legal/{currentDoc.slug}.md</code>。高亮标记的 <code>{"{{变量}}"}</code> 需按运营主体、适用地区与实际供应商逐项审签替换；DPA 与 SLA 仅在双方正式签署后生效。
+      </Alert>
+    </div>
+
+    <div class="doc-layout">
+      <aside class="doc-sidebar" aria-label="法律文档目录">
+        <p class="doc-sidebar-title">全部草案（9 份）</p>
+        {LEGAL_DOCS.map((item) => (
+          <a
+            href={`/legal/${item.slug}`}
+            aria-current={item.slug === currentDoc.slug ? "page" : undefined}
+          >
+            {item.label}
+          </a>
+        ))}
+      </aside>
+
+      <article class="doc-card doc-article">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+          <h2 style="margin:0;font-size:24px;line-height:1.3;">{heading}</h2>
+          <button
+            type="button"
+            class="lk-btn lk-btn-secondary lk-btn-sm no-print"
+            onclick="window.print()"
+          >
+            打印或保存 PDF
+          </button>
+        </div>
+
+        {metaLine ? (
+          <p class="legal-meta" set:html={renderWithPlaceholders(metaLine)} />
+        ) : null}
+
+        <div class="legal-body">
+          {isOrderedList ? (
+            <ol>
+              {bodyLines.map((line) => (
+                <li set:html={renderWithPlaceholders(line.replace(/^\d+\.\s+/, ""))} />
+              ))}
+            </ol>
+          ) : (
+            bodyLines.map((line) => (
+              <p set:html={renderWithPlaceholders(line)} />
+            ))
+          )}
+        </div>
+
+        <div class="no-print" style="padding-top:16px;border-top:1px solid var(--line);display:flex;gap:12px;flex-wrap:wrap;font-size:13px;color:var(--muted);">
+          <span>版本来源：<code>product/legal/{currentDoc.slug}.md</code></span>
+          <span>·</span>
+          <span>状态：审阅草案（禁止收录）</span>
+          <span>·</span>
+          <a href="/abuse">举报入口</a>
+          <span>·</span>
+          <a href="/contact">联系方式</a>
+        </div>
+      </article>
+    </div>
+  </div>
+</BaseLayout>

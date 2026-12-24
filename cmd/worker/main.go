@@ -144,9 +144,15 @@ func main() {
 		BlockedHosts: []string{cfg.ShortHost, cfg.FileHost},
 		Logger:       logger,
 	}
+	bioWorker := &moderation.BioWorker{
+		Pool:    pool,
+		Redis:   rdb,
+		Scanner: scanner,
+		Logger:  logger,
+	}
 
 	// 启动 outbox 异步消费循环（每 300ms 轮询一次，FOR UPDATE SKIP LOCKED 短租约）
-	go runOutboxLoop(ctx, pool, mailWorker, modWorker, batchWorker, domainWorker, fileWorker, csvWorker, logger)
+	go runOutboxLoop(ctx, pool, mailWorker, modWorker, batchWorker, domainWorker, fileWorker, csvWorker, bioWorker, logger)
 	go runExpiredUploadCleanupLoop(ctx, fileWorker, logger)
 
 	checks := []httpapi.DependencyCheck{
@@ -206,7 +212,7 @@ func main() {
 	_ = srv.Shutdown(shutdownCtx)
 }
 
-func runOutboxLoop(ctx context.Context, pool *pgxpool.Pool, mailW *messaging.Worker, modW *moderation.Worker, batchW *moderation.BatchWorker, domainW *moderation.DomainWorker, fileW *moderation.FileWorker, csvW *moderation.CSVWorker, logger *slog.Logger) {
+func runOutboxLoop(ctx context.Context, pool *pgxpool.Pool, mailW *messaging.Worker, modW *moderation.Worker, batchW *moderation.BatchWorker, domainW *moderation.DomainWorker, fileW *moderation.FileWorker, csvW *moderation.CSVWorker, bioW *moderation.BioWorker, logger *slog.Logger) {
 	ticker := time.NewTicker(300 * time.Millisecond)
 	defer ticker.Stop()
 
@@ -248,6 +254,8 @@ func runOutboxLoop(ctx context.Context, pool *pgxpool.Pool, mailW *messaging.Wor
 					handleErr = fileW.HandleOutbox(ctx, rec)
 				case "csv.import":
 					handleErr = csvW.HandleOutbox(ctx, rec)
+				case "bio.publish":
+					handleErr = bioW.HandleOutbox(ctx, rec)
 				default:
 					// 未知主题标记完成避免死循环堵塞队列
 					logger.Warn("忽略未知 outbox 主题", slog.String("topic", rec.Topic))

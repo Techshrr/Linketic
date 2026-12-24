@@ -62,6 +62,12 @@ export default defineConfig({
           if (id.includes("node_modules/qrcode") || id.includes("node_modules/jsqr")) {
             return "vendor-qr";
           }
+          if (id.includes("node_modules/@dnd-kit")) {
+            return "vendor-dnd";
+          }
+          if (id.includes("node_modules/marked") || id.includes("node_modules/dompurify")) {
+            return "vendor-md";
+          }
           if (id.includes("node_modules/@tanstack")) {
             return "vendor-tanstack";
           }

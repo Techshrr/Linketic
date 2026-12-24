@@ -1,0 +1,50 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import { ProductSandbox } from "../../components/ProductSandbox";
+---
+
+<BaseLayout title="文本与阅后即焚 · 产品能力 · Linketic" description="了解 Linketic 加密文本分享、Markdown 安全渲染、JSON 校验与单次阅后即焚机制。">
+  <div class="site-container page-wide">
+    <nav class="page-subnav" aria-label="产品能力切换">
+      <a href="/products/links" class="page-subnav-link">短网址</a>
+      <a href="/products/files" class="page-subnav-link">文件分发</a>
+      <a href="/products/text" class="page-subnav-link" aria-current="page">文本与阅后即焚</a>
+      <a href="/products/bio" class="page-subnav-link">个人主页 Bio</a>
+    </nav>
+
+    <div class="page-hero">
+      <h1>轻量文本与阅后即焚</h1>
+      <p class="doc-lead" style="margin-bottom:0;">
+        适合交付说明文档、配置片段或一次性口令备忘。正文加密存储，访客端拒绝脚本执行并支持单次确认消费。
+      </p>
+    </div>
+
+    <div style="margin-bottom:28px;">
+      <ProductSandbox client:load mode="text" />
+    </div>
+
+    <div class="two-col-grid" style="margin-bottom:28px;">
+      <div class="doc-card">
+        <h2 style="margin:0;font-size:18px;">可公开范围与核心能力</h2>
+        <ul class="help-list" style="font-size:14px;">
+          <li>支持纯文本、Markdown、代码与 JSON 四种格式，单个文本上限 100,000 字符 / 400 KiB。</li>
+          <li>JSON 模式实时检查语法并定位行列号，保留原稿不丢失。</li>
+          <li>阅后即焚（<code>burn=true</code>）先展示确认页防预取，仅用户主动确认消费后返回一次明文并抹除密文。</li>
+        </ul>
+      </div>
+      <div class="doc-card">
+        <h2 style="margin:0;font-size:18px;">限制与安全默认</h2>
+        <ul class="help-list" style="font-size:14px;">
+          <li>Markdown 严格剥离 <code>&lt;script&gt;</code>、内联事件、<code>javascript:</code> 链接与未授权远程图片。</li>
+          <li>阅后即焚链接强制不可编辑、限次 1 次且不保留历史正文快照。</li>
+          <li>请留意：单次交付无法阻止接收者本地复制或截图留存。</li>
+        </ul>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:12px;flex-wrap:wrap;">
+      <a href="/?tab=text" class="lk-btn lk-btn-primary">去首页预选「文本」体验</a>
+      <a href="/help#review" class="lk-btn lk-btn-secondary">查看安全审核说明</a>
+    </div>
+  </div>
+</BaseLayout>

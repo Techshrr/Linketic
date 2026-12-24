@@ -128,9 +128,9 @@ export function TextPage() {
   const sanitizedMarkdownHtml = useMemo(() => {
     if (format !== "markdown" || !content.trim()) return "";
     const rawHtml = marked.parse(content, { async: false, breaks: true }) as string;
-    // 严格清洗：禁止 script、事件处理器、iframe、object、embed 等任何可执行 HTML
+    // 严格清洗：禁止 script、事件处理器、iframe、img（阻断远程图片跟踪）等任何高风险 HTML
     return DOMPurify.sanitize(rawHtml, {
-      FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "form", "input", "button"],
+      FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "form", "input", "button", "img", "svg"],
       FORBID_ATTR: ["onerror", "onload", "onclick", "onmouseover", "style"],
     });
   }, [format, content]);

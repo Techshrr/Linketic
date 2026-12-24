@@ -1,0 +1,101 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { StatusBadge } from "@linketic/ui";
+
+const RELEASES = [
+  {
+    version: "M5 · 进行中",
+    tone: "brand" as const,
+    icon: "pending" as const,
+    title: "Bio 个人主页、全站官网页面与定价/法律草案",
+    items: [
+      "新增官网产品分项页（短网址、文件、文本、主页）与可重置本地沙箱。",
+      "新增解决方案页（团队、开发者、创作者）、开发者文档与 9 份法律审阅草案中心。",
+      "新增基于 product/plans.json 的沙箱定价页（月年付 8 折、CNY/USD、配额表与降级/退款说明）。",
+      "补齐 robots.txt、sitemap.xml、manifest.webmanifest 与占位图标。",
+    ],
+  },
+  {
+    version: "M4 · 已通过本地验收",
+    tone: "ok" as const,
+    icon: "ok" as const,
+    title: "受控文件分片上传、加密文本阅后即焚与 CSV 导入",
+    items: [
+      "接入私有 MinIO 对象存储 S3 Multipart 分片上传、续传、取消释放与扫描隔离。",
+      "交付文件下载 HEAD / 单段 Range 206 / 沙箱 CSP 与四格式分享复制。",
+      "交付文本与 JSON 校验、Markdown 安全清洗、50 并发严格单次消费阅后即焚。",
+      "交付 BOM UTF-8 CSV 预检与异步批量导入。",
+    ],
+  },
+  {
+    version: "M3 · 已通过本地验收",
+    tone: "ok" as const,
+    icon: "ok" as const,
+    title: "资源运营、二维码核验、自定义域名与员工举报首期",
+    items: [
+      "新增标签、文件夹树（防环）、回收站恢复至暂停态、更换地址墓碑保护与批量操作。",
+      "交付访问密码解锁、有效时间窗、50 并发严格限次与缓存断线 503 保护。",
+      "交付本地 SVG/PNG 二维码导出与 jsqr 解码核验、自定义域名绑定向导与解绑保护。",
+      "官网上线免登录举报与一次性回执查询，运营后台上线双人复核举报处置流程。",
+    ],
+  },
+  {
+    version: "M2 · 已通过本地验收",
+    tone: "ok" as const,
+    icon: "ok" as const,
+    title: "身份安全、TOTP 双重验证、多租户团队与通知申诉",
+    items: [
+      "交付密码找回与重置（撤销旧会话保留 MFA）、设备会话管理与再验证弹窗。",
+      "交付 TOTP 双重验证与 10 个单次恢复码，以及本地测试社交适配器状态机。",
+      "交付团队创建、邀请、成员角色变更、双步所有权移交、空间审计与站内通知/申诉。",
+      "完善官网简体中文帮助中心与共享组件。",
+    ],
+  },
+  {
+    version: "M1 · 已通过本地验收",
+    tone: "ok" as const,
+    icon: "ok" as const,
+    title: "第一条短链全链路闭环",
+    items: [
+      "贯通官网本地短链预览与无敏感参数一次性交接票据。",
+      "打通注册、Mailpit 简体中文验证邮件（GET 不误消费）、个人空间初始化。",
+      "打通短链创建、模拟安全审核、edge-router 302 跳转、暂停停发与恢复复通。",
+    ],
+  },
+  {
+    version: "M0 · 已通过本地验收",
+    tone: "ok" as const,
+    icon: "ok" as const,
+    title: "工程基础骨架与隔离验证",
+    items: [
+      "初始化 pnpm 与 Go 隔离工具链、PostgreSQL 60 表迁移与 Redis/Mailpit 基础设施。",
+      "搭建共享设计令牌、核心 UI 组件库、三端独立代理与生产门禁检查。",
+    ],
+  },
+] as const;
+---
+
+<BaseLayout title="更新日志 · Linketic" description="记录 Linketic 各阶段真实开发里程碑与本地验收进展。">
+  <div class="site-container doc-page" style="max-width:860px;">
+    <h1>更新日志</h1>
+    <p class="doc-lead">
+      按实际里程碑记录已完成的功能增量与本地验收状态，不含未交付功能宣传或虚构发布日期。
+    </p>
+
+    <div class="changelog-list">
+      {RELEASES.map((rel) => (
+        <section class="changelog-item">
+          <div class="changelog-head">
+            <h2>{rel.title}</h2>
+            <StatusBadge tone={rel.tone} icon={rel.icon} label={rel.version} />
+          </div>
+          <ul>
+            {rel.items.map((item) => (
+              <li>{item}</li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </div>
+  </div>
+</BaseLayout>

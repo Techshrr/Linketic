@@ -104,6 +104,10 @@ type ResourceHandlers interface {
 	HandleImportCSV(w http.ResponseWriter, r *http.Request)
 	HandleBatch(w http.ResponseWriter, r *http.Request)
 	HandleGetJob(w http.ResponseWriter, r *http.Request)
+	HandleGetBioDraft(w http.ResponseWriter, r *http.Request)
+	HandleSaveBioDraft(w http.ResponseWriter, r *http.Request)
+	HandlePublishBio(w http.ResponseWriter, r *http.Request)
+	HandleListPlans(w http.ResponseWriter, r *http.Request)
 	HandleListTags(w http.ResponseWriter, r *http.Request)
 	HandleCreateTag(w http.ResponseWriter, r *http.Request)
 	HandleDeleteTag(w http.ResponseWriter, r *http.Request)
@@ -215,6 +219,9 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 		r.Route("/api/v1", func(api chi.Router) {
 			api.Get("/auth/bootstrap", deps.Auth.HandleBootstrap)
 			api.Get("/legal", deps.Auth.HandleListPolicies)
+			if deps.Resources != nil {
+				api.Get("/plans", deps.Resources.HandleListPlans)
+			}
 			api.Post("/auth/register", deps.Auth.HandleRegister)
 			api.Post("/auth/email/verify", deps.Auth.HandleVerifyEmail)
 			api.Post("/auth/email/resend", deps.Auth.HandleResendVerification)
@@ -318,6 +325,9 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 					authed.Get("/workspaces/{wid}/resources/{id}/versions", deps.Resources.HandleListVersions)
 					authed.Post("/workspaces/{wid}/resources/{id}/restore-version", deps.Resources.HandleRestoreVersion)
 					authed.Post("/workspaces/{wid}/resources/{id}/preview", deps.Resources.HandlePreview)
+					authed.Get("/workspaces/{wid}/resources/{id}/bio", deps.Resources.HandleGetBioDraft)
+					authed.Put("/workspaces/{wid}/resources/{id}/bio", deps.Resources.HandleSaveBioDraft)
+					authed.Post("/workspaces/{wid}/resources/{id}/bio/publish", deps.Resources.HandlePublishBio)
 					authed.Get("/workspaces/{wid}/jobs/{id}", deps.Resources.HandleGetJob)
 
 					authed.Get("/workspaces/{wid}/tags", deps.Resources.HandleListTags)

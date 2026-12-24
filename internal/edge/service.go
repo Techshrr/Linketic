@@ -565,6 +565,7 @@ func (s *Service) ServeSlug(w http.ResponseWriter, r *http.Request) {
 	isBot := isPreviewBotUA(r.UserAgent())
 
 	// 若需访问密码，先核验资源隔离短效授权 Cookie（HEAD 与预览机器人绝不放行或泄露）
+	hasActiveGrant := false
 	if effective == "password_required" {
 		if r.Method == http.MethodHead || isBot {
 			s.renderStatusPage(w, r, http.StatusForbidden, "需要访问密码", "该链接受访问密码保护。")
@@ -592,6 +593,7 @@ func (s *Service) ServeSlug(w http.ResponseWriter, r *http.Request) {
 		}
 		// 授权有效，转入正常访问判断（后续仍会校验 max_clicks 等限制）
 		effective = "active"
+		hasActiveGrant = true
 	}
 
 	// 到期处理：仅公开普通 URL（无密码）允许跳转已配置且安全的 expiration_fallback_url
@@ -633,6 +635,10 @@ func (s *Service) ServeSlug(w http.ResponseWriter, r *http.Request) {
 	}
 	if entry.Kind == "text" {
 		s.serveTextResource(w, r, entry, slug, isBot)
+		return
+	}
+	if entry.Kind == "bio" {
+		s.serveBioResource(w, r, entry, hasActiveGrant || entry.HasPassword)
 		return
 	}
 

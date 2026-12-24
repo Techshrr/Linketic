@@ -28,6 +28,7 @@ const (
 
 	domainShortID = "00000000-0000-4000-8000-000000000101"
 	domainFileID  = "00000000-0000-4000-8000-000000000102"
+	domainBioAID  = "00000000-0000-4000-8000-000000000103"
 
 	wsTeamAID = "00000000-0000-4000-8000-000000000201"
 	wsTeamBID = "00000000-0000-4000-8000-000000000202"
@@ -153,6 +154,10 @@ func run() error {
 	if err := seedWorkspaces(ctx, tx); err != nil {
 		return err
 	}
+	// 4.1 开发测试用私有 Bio 域（绑定 team-a，用于根路径 root=true/slug='' 互斥测试 AT-046）
+	if err := seedWorkspaceBioDomain(ctx, tx); err != nil {
+		return err
+	}
 	// 5. 本地员工账号（support/review/finance/ops/security）
 	if err := seedStaffAccounts(ctx, tx); err != nil {
 		return err
@@ -165,6 +170,7 @@ func run() error {
 	fmt.Println("幂等种子初始化完成：")
 	fmt.Println("  公共短域   : s.gojet.test (global, platform)")
 	fmt.Println("  公共文件域 : f.content.test (global, platform)")
+	fmt.Println("  私有主页域 : bio.team-a.test (global, cloudflare, team-a)")
 	fmt.Println("  测试法律版 : terms / privacy / aup (0.1.0-dev-only，仅开发环境测试版，非正式法律文本)")
 	fmt.Println("  合成空间   : team-a (Pro 四角色) / team-b (Pro 独立 Owner) / personal-p (Free 个人)")
 	fmt.Println("  员工账号   : support / review / finance / ops / security (local-dev:*)")
@@ -344,6 +350,18 @@ func seedWorkspaces(ctx context.Context, tx pgx.Tx) error {
 		if err != nil {
 			return fmt.Errorf("写入空间成员 (%s/%s) 失败: %w", m.WsID, m.Role, err)
 		}
+	}
+	return nil
+}
+
+func seedWorkspaceBioDomain(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `
+		INSERT INTO domains (id, workspace_id, hostname, purpose, region, provider, state, default_url, verified_at)
+		VALUES ($1, $2, 'bio.team-a.test', 'bio', 'global', 'cloudflare', 'active', NULL, now())
+		ON CONFLICT (hostname) DO NOTHING
+	`, id.MustParse(domainBioAID), id.MustParse(wsTeamAID))
+	if err != nil {
+		return fmt.Errorf("写入私有 Bio 测试域名 bio.team-a.test 失败: %w", err)
 	}
 	return nil
 }

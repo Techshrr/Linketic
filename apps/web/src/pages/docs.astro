@@ -1,0 +1,132 @@
+---
+import fs from "node:fs";
+import path from "node:path";
+import BaseLayout from "../layouts/BaseLayout.astro";
+
+const examplesDir = path.resolve(process.cwd(), "../../contracts/examples");
+const createBioExample = fs.readFileSync(path.join(examplesDir, "create-bio.json"), "utf8").trim();
+---
+
+<BaseLayout title="API 文档与规范 · Linketic" description="查阅 Linketic REST API 鉴权、幂等、ETag 乐观锁、游标分页、错误码、限流与版本策略。">
+  <div class="site-container page-wide">
+    <nav class="page-subnav" aria-label="开发者导航">
+      <a href="/developers" class="page-subnav-link">快速开始</a>
+      <a href="/docs" class="page-subnav-link" aria-current="page">API 文档与规范</a>
+    </nav>
+
+    <div class="page-hero">
+      <h1>API 文档与规范</h1>
+      <p class="doc-lead" style="margin-bottom:0;">
+        接口路径统一前缀为 <code>/api/v1</code>，数据格式为 UTF-8 JSON（常规请求体上限 1 MiB），时间统一使用 RFC 3339 UTC。
+      </p>
+    </div>
+
+    <div class="doc-layout">
+      <aside class="doc-sidebar" aria-label="文档目录">
+        <p class="doc-sidebar-title">本页内容</p>
+        <a href="#auth">鉴权与 CSRF</a>
+        <a href="#idempotency">幂等与乐观锁</a>
+        <a href="#pagination">游标分页</a>
+        <a href="#errors">错误码对照</a>
+        <a href="#ratelimit">限流与版本</a>
+        <a href="#bio-example">Bio 结构示例</a>
+      </aside>
+
+      <div class="doc-article">
+        <section id="auth" class="doc-card" style="scroll-margin-top:72px;">
+          <h2 style="margin:0;font-size:20px;">鉴权与 CSRF</h2>
+          <ul class="help-list" style="font-size:14px;">
+            <li><strong>浏览器会话</strong>：先调用 <code>GET /api/v1/auth/bootstrap</code> 获取匿名预会话与 <code>csrf</code>，所有非 GET 写操作携带 <code>X-CSRF-Token</code>。</li>
+            <li><strong>Bearer 客户端</strong>：使用显式作用域的密钥（格式示例：<code>Authorization: Bearer &lt;API_TOKEN_PLACEHOLDER&gt;</code>），<strong>严禁与浏览器会话 Cookie 混用</strong>。</li>
+            <li><strong>工作空间路由</strong>：统一使用路径参数 <code>/workspaces/{"{wid}"}</code>，服务端强制验证成员身份与角色权限。</li>
+          </ul>
+        </section>
+
+        <section id="idempotency" class="doc-card" style="scroll-margin-top:72px;">
+          <h2 style="margin:0;font-size:20px;">幂等键与强 ETag 乐观锁</h2>
+          <ul class="help-list" style="font-size:14px;">
+            <li>所有非 GET 写请求需携带 <code>Idempotency-Key</code>（建议 UUID）。同键同体返回重放结果，同键异体返回 <code>409 idempotency_conflict</code>。</li>
+            <li>资源、Bio 草稿与域名读取返回强 <code>ETag</code>（例如 <code>"7"</code>）；修改时须携带 <code>If-Match</code>，缺失返回 <code>428</code>，版本过期返回 <code>412</code>。</li>
+            <li>异步操作返回 <code>202 Accepted</code> 与任务 ID，建议按 1、2、4 秒退避后每 10 秒轮询状态。</li>
+          </ul>
+        </section>
+
+        <section id="pagination" class="doc-card" style="scroll-margin-top:72px;">
+          <h2 style="margin:0;font-size:20px;">游标分页</h2>
+          <p style="margin:0;font-size:14px;line-height:1.65;color:var(--muted);">
+            列表默认每页 20 条，最大 100 条，按 <code>updated_at DESC, id DESC</code> 稳定排序。返回的 <code>next_cursor</code> 为与权限、筛选条件绑定的不透明字符串，末页为 <code>null</code>。
+          </p>
+        </section>
+
+        <section id="errors" class="doc-card" style="scroll-margin-top:72px;">
+          <h2 style="margin:0;font-size:20px;">常见错误码对照</h2>
+          <div class="table-scroll">
+            <table class="data-grid">
+              <thead>
+                <tr>
+                  <th scope="col">HTTP 状态</th>
+                  <th scope="col">code 示例</th>
+                  <th scope="col">客户端建议处理</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>400 / 422</td>
+                  <td><code>malformed_request</code> / <code>validation_error</code></td>
+                  <td>按字段定位错误并保留用户输入。</td>
+                </tr>
+                <tr>
+                  <td>401 / 403</td>
+                  <td><code>session_expired</code> / <code>step_up_required</code> / <code>forbidden</code></td>
+                  <td>引导重新登录、完成近期密码验证或提示无权操作。</td>
+                </tr>
+                <tr>
+                  <td>404 / 410</td>
+                  <td><code>not_found</code> / <code>ticket_expired</code> / <code>already_consumed</code></td>
+                  <td>不探测跨租户存在性，允许用户重新申请票据或链接。</td>
+                </tr>
+                <tr>
+                  <td>409</td>
+                  <td><code>slug_taken</code> / <code>idempotency_conflict</code> / <code>quota_exceeded</code></td>
+                  <td>展示可执行的替代别名或配额说明。</td>
+                </tr>
+                <tr>
+                  <td>412 / 428</td>
+                  <td><code>version_conflict</code> / <code>version_required</code></td>
+                  <td>重新读取最新版本后由用户对比合并。</td>
+                </tr>
+                <tr>
+                  <td>413 / 429</td>
+                  <td><code>file_too_large</code> / <code>rate_limited</code></td>
+                  <td>提示大小上限或依据 <code>Retry-After</code> 退避。</td>
+                </tr>
+                <tr>
+                  <td>503</td>
+                  <td><code>temporarily_unavailable</code> / <code>policy_stale</code></td>
+                  <td>仅对幂等请求自动退避重试，保留页面输入。</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="ratelimit" class="doc-card" style="scroll-margin-top:72px;">
+          <h2 style="margin:0;font-size:20px;">限流与版本兼容</h2>
+          <ul class="help-list" style="font-size:14px;">
+            <li>API 速率按空间所有密钥共享每分钟桶（Free 10 / Lite 60 / Pro 300 / Business 1200 次每分钟，详见 <a href="/pricing">定价页</a>）。</li>
+            <li>兼容演进仅新增可选字段；破坏性语义变更会通过 <code>/v2</code> 与迁移周期独立提供。</li>
+            <li>所有受保护响应返回 <code>Cache-Control: no-store</code> 与 <code>X-Request-Id</code>，便于排查定位。</li>
+          </ul>
+        </section>
+
+        <section id="bio-example" class="doc-card" style="scroll-margin-top:72px;">
+          <h2 style="margin:0;font-size:20px;">Bio 创建请求体合成示例</h2>
+          <p style="margin:0;font-size:14px;color:var(--muted);">
+            来源：<code>contracts/examples/create-bio.json</code>（仅合成演示数据）：
+          </p>
+          <pre class="code-block"><code>{createBioExample}</code></pre>
+        </section>
+      </div>
+    </div>
+  </div>
+</BaseLayout>

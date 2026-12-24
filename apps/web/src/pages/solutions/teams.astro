@@ -1,0 +1,50 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+const appOrigin = import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173";
+---
+
+<BaseLayout title="团队协作方案 · Linketic" description="了解市场与运营团队如何在同一空间内管理短链、品牌域名、成员权限与交接。">
+  <div class="site-container page-wide">
+    <nav class="page-subnav" aria-label="解决方案切换">
+      <a href="/solutions/teams" class="page-subnav-link" aria-current="page">团队与运营</a>
+      <a href="/solutions/developers" class="page-subnav-link">开发者</a>
+      <a href="/solutions/creators" class="page-subnav-link">创作者</a>
+    </nav>
+
+    <div class="page-hero">
+      <h1>团队协作与活动投放</h1>
+      <p class="doc-lead" style="margin-bottom:0;">
+        任务目标：在一次跨部门发布活动中统一管理渠道短链与二维码，并在人员离职时安全收回访问权限而不丢失资产。
+      </p>
+    </div>
+
+    <div class="steps-grid" style="margin-bottom:32px;">
+      <article class="step-card">
+        <span class="step-num">1</span>
+        <h3>绑定品牌域名与目录</h3>
+        <p>由管理员完成 TXT 所有权验证与 CNAME 指向，按活动建立文件夹与标签体系，所有成员共用同一空间。</p>
+      </article>
+      <article class="step-card">
+        <span class="step-num">2</span>
+        <h3>创建短链并校验二维码</h3>
+        <p>通过自定义别名、有效期与 UTM 参数发布投放地址，导出 SVG/PNG 二维码并本地解码核验一致。</p>
+      </article>
+      <article class="step-card">
+        <span class="step-num">3</span>
+        <h3>暂停、审计与安全交接</h3>
+        <p>活动结束后一键暂停；成员角色调整或移除后旧会话与凭证同步失效，关键变更写入空间审计流水。</p>
+      </article>
+    </div>
+
+    <div class="doc-card">
+      <h2 style="margin:0;font-size:18px;">推荐使用模板与登录后入口</h2>
+      <p style="margin:0;font-size:14px;color:var(--muted);">
+        模板组合：品牌短域 + 文件夹分类 + 30 天到期备用页。登录后前往控制台 <code>/w/{"{空间标识}"}/resources</code> 与 <code>/members</code> 开始配置。
+      </p>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;">
+        <a href={`${appOrigin.replace(/\/$/, "")}/register`} class="lk-btn lk-btn-primary">创建团队空间</a>
+        <a href="/pricing" class="lk-btn lk-btn-secondary">查看席位与配额</a>
+      </div>
+    </div>
+  </div>
+</BaseLayout>

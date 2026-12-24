@@ -7,10 +7,10 @@ export interface SiteHeaderProps {
 }
 
 const NAV_ITEMS = [
-  { href: "/products/links", label: "产品", matchPrefix: "/products" },
-  { href: "/pricing", label: "定价", matchPrefix: "/pricing" },
-  { href: "/developers", label: "开发者", matchPrefix: "/developers" },
-  { href: "/help", label: "帮助", matchPrefix: "/help" },
+  { href: "/products/links", label: "产品", prefixes: ["/products", "/solutions"] },
+  { href: "/pricing", label: "定价", prefixes: ["/pricing"] },
+  { href: "/developers", label: "开发者", prefixes: ["/developers", "/docs"] },
+  { href: "/help", label: "帮助", prefixes: ["/help"] },
 ] as const;
 
 export function SiteHeader({ currentPath, appOrigin }: SiteHeaderProps) {
@@ -20,6 +20,9 @@ export function SiteHeader({ currentPath, appOrigin }: SiteHeaderProps) {
   const loginHref = `${normalizedOrigin}/login`;
   const registerHref = `${normalizedOrigin}/register`;
 
+  const isNavActive = (item: (typeof NAV_ITEMS)[number]) =>
+    currentPath === item.href || item.prefixes.some((p) => currentPath.startsWith(p));
+
   return (
     <header className="site-header">
       <div className="site-container site-header-inner">
@@ -27,8 +30,7 @@ export function SiteHeader({ currentPath, appOrigin }: SiteHeaderProps) {
           <BrandMark href="/" />
           <nav className="site-nav" aria-label="主导航">
             {NAV_ITEMS.map((item) => {
-              const isCurrent =
-                currentPath === item.href || currentPath.startsWith(item.matchPrefix);
+              const isCurrent = isNavActive(item);
               return (
                 <a
                   key={item.href}
@@ -77,8 +79,7 @@ export function SiteHeader({ currentPath, appOrigin }: SiteHeaderProps) {
       >
         <nav className="site-mobile-nav" aria-label="移动端主导航">
           {NAV_ITEMS.map((item) => {
-            const isCurrent =
-              currentPath === item.href || currentPath.startsWith(item.matchPrefix);
+            const isCurrent = isNavActive(item);
             return (
               <a
                 key={item.href}

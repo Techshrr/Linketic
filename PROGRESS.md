@@ -9,12 +9,30 @@
 | M2 身份与权限 | 已通过（本地验收/社交模拟） | AT-012~025 本地通过（社交为 local_fixture，真实 OAuth 未联调）；Playwright 1/1 PASS | 进入 M3 资源运营 |
 | M3 资源运营 | 已通过（本地验收/域名模拟） | AT-026~034 本地通过（域名/证书为 fixture）；Playwright 1/1 PASS | 进入 M4 文件与文本 |
 | M4 文件与文本 | 已通过（本地验收/MinIO 与扫描模拟） | AT-035~042 + M0–M2 回归全绿；Playwright 1/1 PASS | 冻结暂停 |
-| M5 Bio 与体验 | 暂停待命（待用户指令恢复） | — | 见下方恢复入口 |
+| M5 Bio 与体验 | 已通过（本地验收/域名与扫描模拟） | AT-043~048 全绿；官网 27 路由与 Playwright 1/1 PASS | 进入 M6 统计和开发者 |
 | M6 统计和开发者 | 未开始 | — | 报表、API |
 | M7 商业化与后台 | 未开始 | — | 结账、管理 |
 | M8 发布验收 | 未开始 | — | 风险、恢复、真实联调 |
 
 每次在下方追加日期、提交或文件范围、通过的测试及环境、失败与根因、尚无权限或凭证的外部项、下一项可执行动作。保持上表最新。
+
+## 2026-12-25 · M5 个人主页 Bio、官网全量页面、简体中文与无障碍独立验收（qa-verifier）
+
+- **范围**：`cmd/seed`（`bio.team-a.test` 私有 Bio 域种子）、`internal/resources/m5_bio.go`、`internal/moderation/bio_worker.go`、`internal/edge/bio_serve.go`、`apps/web`（26 个静态页 + 9 份法律审阅草案 + `robots.txt`/`sitemap.xml` + 沙箱 `/pricing`）、`apps/dashboard`（`BioPage.tsx` dnd-kit 工作台 + `TextPage.tsx` 禁用远程 `img`/`svg` + 分包）、`tests/e2e/m5.flow.spec.ts`。
+- **实测结果（全部退出码 0，无残留端口）**：
+  - `pnpm lint && pnpm typecheck && pnpm test && pnpm build`：全绿（19+ Go 测试包与 `qa/validate.py` PASS；`apps/web` 26 个静态页构建完成；`apps/dashboard` 分包无 >500 kB 警告）。
+  - `node tests/security/m0_static_audit.mjs --report`：阻断 0、人工复核 warnings 7（均位于 production 门禁处）。
+  - **AT-043 ~ AT-046 & `/api/v1/plans`（`verify_m5_live.mjs`）**：
+    - `GET /api/v1/plans` 返回 200，5 档套餐（`free`/`lite`/`pro`/`business`/`enterprise`）。
+    - AT-045：`emerald_glow` 403、Free `hide_platform_branding=true` 403、伪造 `profile.verified_badge` 422；`edge-router` 强制显示「由 Linketic 强力驱动」，无 `<script>` 执行与自动 `<iframe>`。
+    - AT-043/044：`saveBio` 缺 `If-Match` 428 / 错版本 412 / 合法 200 不改线上 `payload`；二次 `blocked.test` 发布经 worker 拦截后线上完整保留 v1 快照（`preservedV1AfterReject=true`）。
+    - AT-046：公共短域 `root=true` 409、`root=true+slug` 400、私有 Bio 域根主页 `201 slug=""` 且 `edge-router` `Host GET /` 200 渲染 Bio、重复根主页 409。
+  - **官网 27 路由 & Playwright `m5.flow.spec.ts`（AT-047/048，1/1 PASS，16.5s）**：
+    - 27 路由全部 HTTP 200；9 份法律审阅草案均含 `noindex` 与「审阅草案」警示。
+    - 强制 `en-US` locale + `Accept-Language` 下官网与控制台均保持 `lang="zh-CN"`、无语言前缀/切换器；`/pricing` 在 `1440×900`/`768×1024`/`390×844`/`320×720`/等效 200%(`640×400`) 下无横向溢出；注册页 Tab 焦点可见；`TextPage` Markdown 远程图片已被 DOMPurify 剥离；Bio 桌面与 390px 无溢出。
+  - 端口 `4321/5173/5174/18080–18084` 均已释放。
+- **未联调 / 非阻断说明**：真实 Threat Intel / Cloudflare 域名与 TLS 未联调；`/pricing` 窄卡年付总额末尾「年」略换行（非阻断）。
+- **下一步**：建议进入 **M6（异步分析、ClickHouse/隐私化、导出、开放 API、开发者文档与邮件告警）**。
 
 ## 2026-12-25 · M4 文件与文本独立验收及 M0–M4 阶段性冻结（qa-verifier）
 

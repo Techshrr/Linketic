@@ -58,6 +58,7 @@ import { TrashPage } from "./pages/TrashPage";
 import { DomainsPage } from "./pages/DomainsPage";
 import { FilesPage } from "./pages/FilesPage";
 import { TextPage } from "./pages/TextPage";
+import { BioPage } from "./pages/BioPage";
 
 function HomePage() {
   const { scope } = useScope();
@@ -596,6 +597,7 @@ const appealsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/appe
 const workspaceResourcesRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/resources", validateSearch: optHandoffSearch, component: WorkspaceResourcesPage });
 const workspaceFilesRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/files", component: FilesPage });
 const workspaceTextRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/text", component: TextPage });
+const workspaceBioRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/bio", component: BioPage });
 const workspaceTrashRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/trash", component: TrashPage });
 const workspaceDomainsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/domains", component: DomainsPage });
 const resourceDetailRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/resources/$id", component: ResourceDetailPage });
@@ -621,6 +623,7 @@ const routeTree = rootRoute.addChildren([
   workspaceResourcesRoute,
   workspaceFilesRoute,
   workspaceTextRoute,
+  workspaceBioRoute,
   workspaceTrashRoute,
   workspaceDomainsRoute,
   resourceDetailRoute,

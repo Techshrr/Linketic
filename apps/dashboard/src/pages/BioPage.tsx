@@ -1,0 +1,1119 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useParams } from "@tanstack/react-router";
+import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  arrayMove,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import {
+  Alert,
+  Button,
+  CopyField,
+  EmptyState,
+  Field,
+  Icon,
+  Select,
+  StatusBadge,
+  TextArea,
+  TextInput,
+} from "@linketic/ui";
+import { DashboardShell } from "../components/DashboardShell";
+import {
+  ApiError,
+  fetchResourceDetail,
+  fetchWorkspaceDomains,
+  formatApiError,
+  type ResourceItem,
+} from "../lib/api";
+import { queryWorkspaceResources } from "../lib/apiM3";
+import {
+  BIO_THEMES,
+  createBioResource,
+  getBioDraft,
+  makeDefaultBioDoc,
+  publishBioDraft,
+  saveBioDraft,
+  type BioBlock,
+  type BioDoc,
+} from "../lib/apiM5";
+import { useAuth } from "../lib/auth";
+import { buildScopePrefix, useScope } from "../lib/scope";
+import { getResourceStatusMeta } from "../lib/resourceStatus";
+
+const BLOCK_TYPE_LABEL: Record<BioBlock["type"], string> = {
+  link: "链接按钮",
+  heading: "分区标题",
+  divider: "分隔线",
+  social_bar: "社交图标栏",
+  file_card: "文件卡片",
+  embed_media: "媒体卡片",
+};
+
+function makeUuid(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    return (c === "x" ? r : (r & 0x3) | 0x8).toString(16);
+  });
+}
+
+function makeBlock(type: BioBlock["type"]): BioBlock {
+  const id = makeUuid();
+  switch (type) {
+    case "link":
+      return { id, type: "link", visible: true, data: { label: "我的网站", url: "https://example.com" } };
+    case "heading":
+      return { id, type: "heading", visible: true, data: { text: "精选内容" } };
+    case "divider":
+      return { id, type: "divider", visible: true, data: { label: "更多" } };
+    case "social_bar":
+      return {
+        id,
+        type: "social_bar",
+        visible: true,
+        data: { links: [{ label: "GitHub", network: "github", url: "https://github.com" }] },
+      };
+    case "file_card":
+      return {
+        id,
+        type: "file_card",
+        visible: true,
+        data: { resource_id: makeUuid(), label: "下载资料" },
+      };
+    case "embed_media":
+      return {
+        id,
+        type: "embed_media",
+        visible: true,
+        data: { provider: "youtube", video_id: "dQw4w9WgXcQ" },
+      };
+  }
+}
+
+function SortableBlockItem({
+  block,
+  index,
+  total,
+  selected,
+  onSelect,
+  onMove,
+  onToggleVisible,
+  onDuplicate,
+  onDelete,
+}: {
+  block: BioBlock;
+  index: number;
+  total: number;
+  selected: boolean;
+  onSelect: () => void;
+  onMove: (delta: number) => void;
+  onToggleVisible: () => void;
+  onDuplicate: () => void;
+  onDelete: () => void;
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: block.id,
+  });
+
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging ? 0.65 : 1,
+  };
+
+  const title =
+    block.type === "link"
+      ? block.data.label
+      : block.type === "heading"
+        ? block.data.text
+        : block.type === "divider"
+          ? block.data.label || "分隔线"
+          : block.type === "file_card"
+            ? block.data.label
+            : block.type === "embed_media"
+              ? `${block.data.provider}:${block.data.video_id}`
+              : `社交栏（${block.data.links.length} 项）`;
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      className={`rounded-[var(--radius-control)] border p-2.5 text-sm ${
+        selected
+          ? "border-[var(--brand)] bg-[var(--brand-soft)]"
+          : "border-[var(--line)] bg-[var(--surface)]"
+      }`}
+    >
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          className="cursor-grab rounded px-1 py-1 text-xs text-[var(--muted)] hover:bg-[var(--surface-subtle)]"
+          aria-label={`拖动排序 ${title}（支持 Space 和方向键）`}
+          {...attributes}
+          {...listeners}
+        >
+          ⋮⋮
+        </button>
+        <button
+          type="button"
+          onClick={onSelect}
+          className="min-w-0 flex-1 text-left"
+        >
+          <div className="truncate font-medium text-[var(--fg)]">{title}</div>
+          <div className="text-[11px] text-[var(--muted)]">
+            {BLOCK_TYPE_LABEL[block.type]}
+            {!block.visible ? " · 已隐藏" : ""}
+          </div>
+        </button>
+      </div>
+      <div className="mt-2 flex flex-wrap gap-1">
+        <button
+          type="button"
+          className="lk-btn lk-btn-ghost lk-btn-sm"
+          disabled={index === 0}
+          aria-label="上移"
+          onClick={() => onMove(-1)}
+        >
+          ↑
+        </button>
+        <button
+          type="button"
+          className="lk-btn lk-btn-ghost lk-btn-sm"
+          disabled={index === total - 1}
+          aria-label="下移"
+          onClick={() => onMove(1)}
+        >
+          ↓
+        </button>
+        <button
+          type="button"
+          className="lk-btn lk-btn-ghost lk-btn-sm"
+          onClick={onToggleVisible}
+        >
+          {block.visible ? "隐藏" : "显示"}
+        </button>
+        <button
+          type="button"
+          className="lk-btn lk-btn-ghost lk-btn-sm"
+          onClick={onDuplicate}
+        >
+          复制
+        </button>
+        <button
+          type="button"
+          className="lk-btn lk-btn-ghost lk-btn-sm text-[var(--danger)]"
+          onClick={onDelete}
+        >
+          删除
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function BioPage() {
+  const { slug } = useParams({ from: "/w/$slug/bio" });
+  const { user, workspaces, loading } = useAuth();
+  const { scope, setWorkspaceScope } = useScope();
+  const queryClient = useQueryClient();
+
+  const currentWs = useMemo(() => workspaces.find((w) => w.slug === slug) ?? null, [workspaces, slug]);
+  const wid = currentWs?.id;
+  const basePrefix = buildScopePrefix({ ...scope, workspaceId: wid ?? null });
+
+  const [activeBioId, setActiveBioId] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createDomainId, setCreateDomainId] = useState("");
+  const [createSlug, setCreateSlug] = useState("");
+  const [createRoot, setCreateRoot] = useState(false);
+  const [createName, setCreateName] = useState("");
+  const [createError, setCreateError] = useState<string | null>(null);
+
+  const [doc, setDoc] = useState<BioDoc | null>(null);
+  const [draftVersion, setDraftVersion] = useState<number>(1);
+  const [draftEtag, setDraftEtag] = useState<string>('"1"');
+  const [dirty, setDirty] = useState(false);
+  const [savingState, setSavingState] = useState<"idle" | "saving" | "saved" | "error" | "conflict">("idle");
+  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
+  const [mobilePane, setMobilePane] = useState<"edit" | "preview">("edit");
+  const [publishing, setPublishing] = useState(false);
+
+  const [past, setPast] = useState<BioDoc[]>([]);
+  const [future, setFuture] = useState<BioDoc[]>([]);
+  const autosaveTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setWorkspaceScope({ workspaceId: wid ?? null, workspaceSlug: slug });
+  }, [wid, slug, setWorkspaceScope]);
+
+  const domainsQuery = useQuery({
+    queryKey: [...basePrefix, "domains"],
+    queryFn: ({ signal }) => fetchWorkspaceDomains(wid as string, signal),
+    enabled: Boolean(user && wid),
+  });
+
+  const bioListQuery = useQuery({
+    queryKey: [...basePrefix, "resources", "bio-list"],
+    queryFn: ({ signal }) => queryWorkspaceResources(wid as string, { kind: "bio", limit: 50 }, signal),
+    enabled: Boolean(user && wid),
+  });
+
+  const bioItems = bioListQuery.data?.items ?? [];
+  const bioDomains = (domainsQuery.data ?? []).filter(
+    (d) => (d.purpose === "bio" || d.purpose === "short") && d.state === "active",
+  );
+
+  useEffect(() => {
+    if (!createDomainId && bioDomains.length > 0) {
+      const preferred = bioDomains.find((d) => d.purpose === "bio" && !d.shared) ?? bioDomains[0];
+      if (preferred) setCreateDomainId(preferred.id);
+    }
+  }, [createDomainId, bioDomains]);
+
+  useEffect(() => {
+    if (!activeBioId && bioItems[0]) {
+      setActiveBioId(bioItems[0].id);
+    }
+  }, [activeBioId, bioItems]);
+
+  const activeResourceQuery = useQuery({
+    queryKey: [...basePrefix, "resource", activeBioId ?? ""],
+    queryFn: ({ signal }) => fetchResourceDetail(wid as string, activeBioId as string, signal),
+    enabled: Boolean(user && wid && activeBioId),
+    refetchInterval: (q) => (q.state.data?.data.review === "pending" ? 2000 : false),
+  });
+
+  // 加载选定 Bio 的最新草稿
+  useEffect(() => {
+    if (!user || !wid || !activeBioId) return;
+    let cancelled = false;
+    void getBioDraft(wid, activeBioId)
+      .then((res) => {
+        if (cancelled) return;
+        setDoc(res.data.draft);
+        setDraftVersion(res.data.version);
+        setDraftEtag(res.etag);
+        setDirty(false);
+        setSavingState("saved");
+        setPast([]);
+        setFuture([]);
+        setSelectedBlockId(res.data.draft.blocks[0]?.id ?? null);
+      })
+      .catch((err) => {
+        if (!cancelled) setFeedback({ tone: "danger", text: formatApiError(err) });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, wid, activeBioId]);
+
+  // 未保存离开拦截（beforeunload）
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
+
+  const persistDraft = useCallback(
+    async (nextDoc: BioDoc) => {
+      if (!wid || !activeBioId) return;
+      setSavingState("saving");
+      try {
+        const res = await saveBioDraft(wid, activeBioId, draftEtag, nextDoc);
+        setDraftVersion(res.data.version);
+        setDraftEtag(res.etag);
+        setDirty(false);
+        setSavingState("saved");
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 412) {
+          setSavingState("conflict");
+          setFeedback({
+            tone: "warn",
+            text: "检测到草稿版本冲突（412）：其他标签页已更新草稿。当前本地副本已保留，请刷新比对后重试。",
+          });
+        } else {
+          setSavingState("error");
+          setFeedback({ tone: "danger", text: formatApiError(err) });
+        }
+      }
+    },
+    [wid, activeBioId, draftEtag],
+  );
+
+  const commitDoc = useCallback(
+    (updater: (prev: BioDoc) => BioDoc) => {
+      setDoc((prev) => {
+        if (!prev) return prev;
+        const next = updater(prev);
+        setPast((p) => [...p.slice(-29), prev]);
+        setFuture([]);
+        setDirty(true);
+        setSavingState("idle");
+        if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = window.setTimeout(() => {
+          void persistDraft(next);
+        }, 800);
+        return next;
+      });
+    },
+    [persistDraft],
+  );
+
+  const sensors = useSensors(
+    useSensor(PointerSensor),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+
+  if (loading) {
+    return (
+      <DashboardShell title="个人主页">
+        <div className="dash-panel p-8 text-center text-sm text-[var(--muted)]">加载中…</div>
+      </DashboardShell>
+    );
+  }
+  if (!user || !currentWs || !wid) {
+    return (
+      <DashboardShell title="个人主页">
+        <div className="dash-panel p-8">
+          <EmptyState kind="forbidden" title="无权访问个人主页工作台" />
+        </div>
+      </DashboardShell>
+    );
+  }
+
+  const canWrite = currentWs.role !== "viewer";
+  const selectedBlock = doc?.blocks.find((b) => b.id === selectedBlockId) ?? null;
+  const activeRes = activeResourceQuery.data?.data;
+  const activeResMeta = activeRes ? getResourceStatusMeta(activeRes) : null;
+  const selectedDomainObj = bioDomains.find((d) => d.id === createDomainId);
+
+  const handleCreateBio = async (e: FormEvent) => {
+    e.preventDefault();
+    setCreateError(null);
+    if (!createDomainId) {
+      setCreateError("请选择发布域名。");
+      return;
+    }
+    if (!createRoot && !createSlug.trim()) {
+      setCreateError("请填写主页别名，或在私有 Bio 域上勾选绑定为根路径 /。");
+      return;
+    }
+    try {
+      const payload = makeDefaultBioDoc(createName.trim() || "我的主页");
+      const created = await createBioResource(wid, {
+        domain_id: createDomainId,
+        ...(createRoot ? { root: true } : { slug: createSlug.trim().toLowerCase() }),
+        title: createName.trim() || "我的主页",
+        content_payload: payload,
+      });
+      setCreateOpen(false);
+      setCreateSlug("");
+      setCreateRoot(false);
+      setCreateName("");
+      await bioListQuery.refetch();
+      setActiveBioId(created.data.id);
+      setFeedback({ tone: "ok", text: "已创建主页草稿，编辑完成后点击「发布草稿」送审上线。" });
+    } catch (err) {
+      setCreateError(formatApiError(err));
+    }
+  };
+
+  const handlePublish = async () => {
+    if (!activeBioId || !doc) return;
+    setPublishing(true);
+    setFeedback(null);
+    try {
+      let targetVersion = draftVersion;
+      if (dirty) {
+        const saved = await saveBioDraft(wid, activeBioId, draftEtag, doc);
+        setDraftVersion(saved.data.version);
+        setDraftEtag(saved.etag);
+        targetVersion = saved.data.version;
+        setDirty(false);
+        setSavingState("saved");
+      }
+      await publishBioDraft(wid, activeBioId, targetVersion, draftEtag);
+      void activeResourceQuery.refetch();
+      void queryClient.invalidateQueries({ queryKey: [...basePrefix, "resources"] });
+      setFeedback({
+        tone: "ok",
+        text: `已提交草稿 v${targetVersion} 候选审核。审核通过前，线上已审旧版本将继续保留服务。`,
+      });
+    } catch (err) {
+      setFeedback({ tone: "danger", text: formatApiError(err) });
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id || !doc) return;
+    const oldIndex = doc.blocks.findIndex((b) => b.id === active.id);
+    const newIndex = doc.blocks.findIndex((b) => b.id === over.id);
+    if (oldIndex < 0 || newIndex < 0) return;
+    commitDoc((prev) => ({
+      ...prev,
+      blocks: arrayMove(prev.blocks, oldIndex, newIndex),
+    }));
+  };
+
+  const isDarkPreview = doc?.theme.preset_id === "carbon_dark";
+
+  return (
+    <DashboardShell
+      title="个人主页（Bio）"
+      subtitle={`${currentWs.name} · 草稿自动保存与候选审核发布分离（dnd-kit 拖动 + 键盘排序）`}
+      actions={
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {bioItems.length > 0 ? (
+              <div className="w-52">
+                <Select
+                  aria-label="选择要编辑的主页"
+                  value={activeBioId ?? ""}
+                  onChange={(e) => setActiveBioId(e.target.value)}
+                >
+                  {bioItems.map((it: ResourceItem) => (
+                    <option key={it.id} value={it.id}>
+                      {it.title || it.slug || "根路径主页 /"}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            ) : null}
+
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={!canWrite}
+              onClick={() => setCreateOpen((v) => !v)}
+            >
+              新建主页
+            </Button>
+
+            {doc ? (
+              <>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={past.length === 0}
+                  onClick={() => {
+                    const prev = past[past.length - 1];
+                    if (!prev) return;
+                    setPast((p) => p.slice(0, -1));
+                    setFuture((f) => [doc, ...f]);
+                    setDoc(prev);
+                    setDirty(true);
+                  }}
+                >
+                  撤销
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={future.length === 0}
+                  onClick={() => {
+                    const next = future[0];
+                    if (!next) return;
+                    setFuture((f) => f.slice(1));
+                    setPast((p) => [...p, doc]);
+                    setDoc(next);
+                    setDirty(true);
+                  }}
+                >
+                  重做
+                </Button>
+              </>
+            ) : null}
+          </div>
+
+          {doc ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-[var(--muted)]">
+                {savingState === "saving"
+                  ? "正在保存草稿…"
+                  : savingState === "saved"
+                    ? `已保存草稿 v${draftVersion}`
+                    : savingState === "conflict"
+                      ? "版本冲突（412）"
+                      : savingState === "error"
+                        ? "保存失败"
+                        : dirty
+                          ? "待自动保存…"
+                          : ""}
+              </span>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={!canWrite}
+                onClick={() => void persistDraft(doc)}
+              >
+                保存草稿
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={!canWrite}
+                pending={publishing}
+                loadingLabel="提交审核…"
+                onClick={() => void handlePublish()}
+              >
+                发布草稿
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      }
+    >
+      <div className="space-y-5">
+        {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
+
+        {createOpen ? (
+          <form className="dash-panel max-w-2xl space-y-4 p-6" onSubmit={handleCreateBio}>
+            <h2 className="text-base font-semibold text-[var(--fg)]">新建个人主页草稿</h2>
+            {createError ? <Alert tone="danger">{createError}</Alert> : null}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="显示名称" required>
+                {(props) => (
+                  <TextInput
+                    {...props}
+                    placeholder="例如：我的个人主页"
+                    value={createName}
+                    onChange={(e) => setCreateName(e.target.value)}
+                  />
+                )}
+              </Field>
+              <Field label="发布域名" required>
+                {(props) => (
+                  <Select
+                    {...props}
+                    value={createDomainId}
+                    onChange={(e) => {
+                      setCreateDomainId(e.target.value);
+                      setCreateRoot(false);
+                    }}
+                  >
+                    {bioDomains.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.hostname}
+                        {d.purpose === "bio" && !d.shared ? "（私有 Bio 域）" : ""}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </Field>
+            </div>
+
+            {selectedDomainObj && selectedDomainObj.purpose === "bio" && !selectedDomainObj.shared ? (
+              <label className="flex cursor-pointer items-center gap-2 text-sm text-[var(--fg)]">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-[var(--brand)]"
+                  checked={createRoot}
+                  onChange={(e) => {
+                    setCreateRoot(e.target.checked);
+                    if (e.target.checked) setCreateSlug("");
+                  }}
+                />
+                <span>绑定为该私有域名根路径 <code>/</code>（与别名互斥，与 default_url 互斥）</span>
+              </label>
+            ) : null}
+
+            {!createRoot ? (
+              <Field label="路径别名（slug）" required>
+                {(props) => (
+                  <TextInput
+                    {...props}
+                    placeholder="例如：alice"
+                    value={createSlug}
+                    onChange={(e) => setCreateSlug(e.target.value)}
+                  />
+                )}
+              </Field>
+            ) : null}
+
+            <div className="flex gap-2">
+              <Button type="submit" variant="primary" size="sm">创建草稿</Button>
+              <Button variant="ghost" size="sm" onClick={() => setCreateOpen(false)}>取消</Button>
+            </div>
+          </form>
+        ) : null}
+
+        {activeRes && activeResMeta ? (
+          <div className="dash-panel flex flex-wrap items-center justify-between gap-3 p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusBadge
+                tone={activeResMeta.tone}
+                icon={activeResMeta.icon}
+                label={activeResMeta.label}
+                reason={activeResMeta.reason}
+              />
+              {activeResMeta.publiclyShareable ? (
+                <CopyField value={activeRes.short_url} copyLabel="复制主页地址" />
+              ) : null}
+            </div>
+            <div className="flex gap-2">
+              <Link
+                to="/w/$slug/resources/$id"
+                params={{ slug: currentWs.slug, id: activeRes.id }}
+                className="lk-btn lk-btn-ghost lk-btn-sm no-underline"
+              >
+                版本历史与设置
+              </Link>
+            </div>
+          </div>
+        ) : null}
+
+        {!doc ? (
+          <div className="dash-panel p-10">
+            <EmptyState
+              kind="empty"
+              title="还没有个人主页"
+              description="点击「新建主页」创建一个基于草稿/发布分离流程的安全主页。"
+              action={
+                canWrite ? (
+                  <Button variant="primary" onClick={() => setCreateOpen(true)}>
+                    新建个人主页
+                  </Button>
+                ) : undefined
+              }
+            />
+          </div>
+        ) : (
+          <>
+            {/* 移动端编辑 / 预览切换栏 */}
+            <div className="flex gap-2 lg:hidden" role="tablist">
+              <Button
+                size="sm"
+                variant={mobilePane === "edit" ? "primary" : "secondary"}
+                onClick={() => setMobilePane("edit")}
+              >
+                编辑组件与属性
+              </Button>
+              <Button
+                size="sm"
+                variant={mobilePane === "preview" ? "primary" : "secondary"}
+                onClick={() => setMobilePane("preview")}
+              >
+                手机实时预览
+              </Button>
+            </div>
+
+            {/* 桌面三栏工作台 */}
+            <div className="grid gap-4 lg:grid-cols-[290px_minmax(0,1fr)_310px]">
+              {/* 左栏：组件列表与添加 */}
+              <section
+                className={`dash-panel space-y-3 p-4 ${mobilePane === "preview" ? "hidden lg:block" : ""}`}
+              >
+                <h2 className="text-sm font-semibold text-[var(--fg)]">
+                  页面组件（{doc.blocks.length} / 60）
+                </h2>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(["link", "heading", "divider", "social_bar", "file_card", "embed_media"] as const).map(
+                    (type) => (
+                      <Button
+                        key={type}
+                        size="sm"
+                        variant="secondary"
+                        disabled={!canWrite || doc.blocks.length >= 60}
+                        onClick={() => {
+                          const nb = makeBlock(type);
+                          commitDoc((prev) => ({ ...prev, blocks: [...prev.blocks, nb] }));
+                          setSelectedBlockId(nb.id);
+                        }}
+                      >
+                        + {BLOCK_TYPE_LABEL[type]}
+                      </Button>
+                    ),
+                  )}
+                </div>
+
+                <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+                  <SortableContext items={doc.blocks.map((b) => b.id)} strategy={verticalListSortingStrategy}>
+                    <div className="space-y-2 pt-1">
+                      {doc.blocks.length === 0 ? (
+                        <p className="py-4 text-center text-xs text-[var(--muted)]">
+                          点击上方按钮添加组件（支持拖动与键盘方向键排序）
+                        </p>
+                      ) : (
+                        doc.blocks.map((b, idx) => (
+                          <SortableBlockItem
+                            key={b.id}
+                            block={b}
+                            index={idx}
+                            total={doc.blocks.length}
+                            selected={selectedBlockId === b.id}
+                            onSelect={() => setSelectedBlockId(b.id)}
+                            onMove={(delta) => {
+                              const nextIdx = idx + delta;
+                              if (nextIdx < 0 || nextIdx >= doc.blocks.length) return;
+                              commitDoc((prev) => ({
+                                ...prev,
+                                blocks: arrayMove(prev.blocks, idx, nextIdx),
+                              }));
+                            }}
+                            onToggleVisible={() =>
+                              commitDoc((prev) => ({
+                                ...prev,
+                                blocks: prev.blocks.map((x) =>
+                                  x.id === b.id ? { ...x, visible: !x.visible } : x,
+                                ),
+                              }))
+                            }
+                            onDuplicate={() => {
+                              if (doc.blocks.length >= 60) return;
+                              const copy = { ...b, id: makeUuid(), data: { ...b.data } } as BioBlock;
+                              commitDoc((prev) => ({
+                                ...prev,
+                                blocks: [
+                                  ...prev.blocks.slice(0, idx + 1),
+                                  copy,
+                                  ...prev.blocks.slice(idx + 1),
+                                ],
+                              }));
+                            }}
+                            onDelete={() =>
+                              commitDoc((prev) => ({
+                                ...prev,
+                                blocks: prev.blocks.filter((x) => x.id !== b.id),
+                              }))
+                            }
+                          />
+                        ))
+                      )}
+                    </div>
+                  </SortableContext>
+                </DndContext>
+              </section>
+
+              {/* 中栏：手机预览 */}
+              <section
+                className={`dash-panel flex items-start justify-center p-6 ${mobilePane === "edit" ? "hidden lg:flex" : "flex"}`}
+              >
+                <div
+                  className="w-full max-w-[360px] rounded-[28px] border-[6px] border-[var(--line)] p-5 shadow-md"
+                  style={{
+                    backgroundColor: isDarkPreview ? "#10141c" : "#ffffff",
+                    color: isDarkPreview ? "#f2f5fa" : "#172033",
+                  }}
+                >
+                  <div className="mb-4 text-center">
+                    <div
+                      className="mx-auto mb-2 flex h-14 w-14 items-center justify-center rounded-full text-lg font-bold text-white"
+                      style={{ backgroundColor: doc.theme.brand_color ?? "#1649c6" }}
+                    >
+                      {(doc.profile.display_name || "L").slice(0, 1).toUpperCase()}
+                    </div>
+                    <h3 className="text-lg font-semibold">{doc.profile.display_name}</h3>
+                    {doc.profile.bio_text ? (
+                      <p className="mt-1 text-xs opacity-75">{doc.profile.bio_text}</p>
+                    ) : null}
+                  </div>
+
+                  <div
+                    className={
+                      doc.theme.layout === "grid_2col"
+                        ? "grid grid-cols-2 gap-2.5"
+                        : "space-y-2.5"
+                    }
+                  >
+                    {doc.blocks
+                      .filter((b) => b.visible)
+                      .map((b) => {
+                        if (b.type === "heading") {
+                          return (
+                            <h4 key={b.id} className="col-span-full pt-2 text-xs font-semibold uppercase opacity-70">
+                              {b.data.text}
+                            </h4>
+                          );
+                        }
+                        if (b.type === "divider") {
+                          return (
+                            <div key={b.id} className="col-span-full border-t border-current/15 pt-2 text-center text-[11px] opacity-60">
+                              {b.data.label ?? ""}
+                            </div>
+                          );
+                        }
+                        if (b.type === "link") {
+                          return (
+                            <div
+                              key={b.id}
+                              className="flex items-center justify-center px-3 py-2.5 text-center text-sm font-medium text-white"
+                              style={{
+                                backgroundColor: doc.theme.brand_color ?? "#1649c6",
+                                borderRadius:
+                                  doc.theme.button_style === "pill"
+                                    ? "999px"
+                                    : doc.theme.button_style === "sharp"
+                                      ? "2px"
+                                      : "10px",
+                              }}
+                            >
+                              {b.data.label}
+                            </div>
+                          );
+                        }
+                        if (b.type === "embed_media") {
+                          return (
+                            <div key={b.id} className="col-span-full rounded-lg border border-current/15 p-3 text-center text-xs opacity-80">
+                              媒体卡片：{b.data.provider}（{b.data.video_id}）<br />点击前往外部观看，不自动加载 iframe
+                            </div>
+                          );
+                        }
+                        if (b.type === "file_card") {
+                          return (
+                            <div key={b.id} className="col-span-full flex items-center justify-between rounded-lg border border-current/15 px-3 py-2 text-xs">
+                              <span className="inline-flex items-center gap-1.5"><Icon name="file" size="inline" />{b.data.label}</span>
+                              <span className="opacity-60">下载</span>
+                            </div>
+                          );
+                        }
+                        return (
+                          <div key={b.id} className="col-span-full flex flex-wrap justify-center gap-2 text-xs">
+                            {b.data.links.map((sl, i) => (
+                              <span key={i} className="rounded-full border border-current/20 px-2.5 py-1">
+                                {sl.label}
+                              </span>
+                            ))}
+                          </div>
+                        );
+                      })}
+                  </div>
+
+                  {!doc.theme.hide_platform_branding ? (
+                    <footer className="mt-6 border-t border-current/10 pt-3 text-center text-[11px] opacity-60">
+                      由 Linketic 强力驱动
+                    </footer>
+                  ) : null}
+                </div>
+              </section>
+
+              {/* 右栏：资料、主题与选中块属性 */}
+              <section
+                className={`dash-panel space-y-5 p-4 ${mobilePane === "preview" ? "hidden lg:block" : ""}`}
+              >
+                <div className="space-y-3">
+                  <h2 className="text-sm font-semibold text-[var(--fg)]">主页资料与主题</h2>
+                  <Field label="显示名" required>
+                    {(props) => (
+                      <TextInput
+                        {...props}
+                        value={doc.profile.display_name}
+                        onChange={(e) =>
+                          commitDoc((prev) => ({
+                            ...prev,
+                            profile: { ...prev.profile, display_name: e.target.value },
+                          }))
+                        }
+                      />
+                    )}
+                  </Field>
+                  <Field label="简介">
+                    {(props) => (
+                      <TextArea
+                        {...props}
+                        rows={2}
+                        value={doc.profile.bio_text ?? ""}
+                        onChange={(e) =>
+                          commitDoc((prev) => ({
+                            ...prev,
+                            profile: {
+                              ...prev.profile,
+                              ...(e.target.value ? { bio_text: e.target.value } : { bio_text: undefined }),
+                            },
+                          }))
+                        }
+                      />
+                    )}
+                  </Field>
+
+                  <Field label="主题预设">
+                    {(props) => (
+                      <Select
+                        {...props}
+                        value={doc.theme.preset_id}
+                        onChange={(e) => {
+                          const val = e.target.value as BioDoc["theme"]["preset_id"];
+                          commitDoc((prev) => ({
+                            ...prev,
+                            theme: { ...prev.theme, preset_id: val },
+                          }));
+                        }}
+                      >
+                        {BIO_THEMES.map((t) => (
+                          <option key={t.id} value={t.id} disabled={!t.available}>
+                            {t.label}
+                            {t.available ? "" : "（V1.1 即将开放）"}
+                          </option>
+                        ))}
+                      </Select>
+                    )}
+                  </Field>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <Field label="布局">
+                      {(props) => (
+                        <Select
+                          {...props}
+                          value={doc.theme.layout}
+                          onChange={(e) =>
+                            commitDoc((prev) => ({
+                              ...prev,
+                              theme: { ...prev.theme, layout: e.target.value as BioDoc["theme"]["layout"] },
+                            }))
+                          }
+                        >
+                          <option value="list">单列列表</option>
+                          <option value="grid_2col">双列网格</option>
+                          <option value="bento">跨列 Bento</option>
+                        </Select>
+                      )}
+                    </Field>
+                    <Field label="品牌主色">
+                      {(props) => (
+                        <TextInput
+                          {...props}
+                          type="color"
+                          value={doc.theme.brand_color ?? "#1649c6"}
+                          onChange={(e) =>
+                            commitDoc((prev) => ({
+                              ...prev,
+                              theme: { ...prev.theme, brand_color: e.target.value },
+                            }))
+                          }
+                        />
+                      )}
+                    </Field>
+                  </div>
+
+                  <label className="flex cursor-pointer items-start gap-2 text-xs text-[var(--fg)]">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 h-4 w-4 accent-[var(--brand)]"
+                      checked={Boolean(doc.theme.hide_platform_branding)}
+                      onChange={(e) =>
+                        commitDoc((prev) => ({
+                          ...prev,
+                          theme: { ...prev.theme, hide_platform_branding: e.target.checked },
+                        }))
+                      }
+                    />
+                    <span>隐藏底部「由 Linketic 强力驱动」（需 Pro 及以上套餐权益，服务端强校验）</span>
+                  </label>
+                </div>
+
+                {selectedBlock ? (
+                  <div className="space-y-3 border-t border-[var(--line)] pt-4">
+                    <h3 className="text-sm font-semibold text-[var(--fg)]">
+                      编辑：{BLOCK_TYPE_LABEL[selectedBlock.type]}
+                    </h3>
+                    {selectedBlock.type === "link" ? (
+                      <>
+                        <Field label="按钮文案">
+                          {(props) => (
+                            <TextInput
+                              {...props}
+                              value={selectedBlock.data.label}
+                              onChange={(e) =>
+                                commitDoc((prev) => ({
+                                  ...prev,
+                                  blocks: prev.blocks.map((b) =>
+                                    b.id === selectedBlock.id && b.type === "link"
+                                      ? { ...b, data: { ...b.data, label: e.target.value } }
+                                      : b,
+                                  ),
+                                }))
+                              }
+                            />
+                          )}
+                        </Field>
+                        <Field label="目标网址">
+                          {(props) => (
+                            <TextInput
+                              {...props}
+                              type="url"
+                              value={selectedBlock.data.url}
+                              onChange={(e) =>
+                                commitDoc((prev) => ({
+                                  ...prev,
+                                  blocks: prev.blocks.map((b) =>
+                                    b.id === selectedBlock.id && b.type === "link"
+                                      ? { ...b, data: { ...b.data, url: e.target.value } }
+                                      : b,
+                                  ),
+                                }))
+                              }
+                            />
+                          )}
+                        </Field>
+                      </>
+                    ) : selectedBlock.type === "heading" ? (
+                      <Field label="标题文字">
+                        {(props) => (
+                          <TextInput
+                            {...props}
+                            value={selectedBlock.data.text}
+                            onChange={(e) =>
+                              commitDoc((prev) => ({
+                                ...prev,
+                                blocks: prev.blocks.map((b) =>
+                                  b.id === selectedBlock.id && b.type === "heading"
+                                    ? { ...b, data: { text: e.target.value } }
+                                    : b,
+                                ),
+                              }))
+                            }
+                          />
+                        )}
+                      </Field>
+                    ) : selectedBlock.type === "divider" ? (
+                      <Field label="分隔文字（可选）">
+                        {(props) => (
+                          <TextInput
+                            {...props}
+                            value={selectedBlock.data.label ?? ""}
+                            onChange={(e) =>
+                              commitDoc((prev) => ({
+                                ...prev,
+                                blocks: prev.blocks.map((b) =>
+                                  b.id === selectedBlock.id && b.type === "divider"
+                                    ? { ...b, data: e.target.value ? { label: e.target.value } : {} }
+                                    : b,
+                                ),
+                              }))
+                            }
+                          />
+                        )}
+                      </Field>
+                    ) : null}
+                  </div>
+                ) : null}
+              </section>
+            </div>
+          </>
+        )}
+      </div>
+    </DashboardShell>
+  );
+}

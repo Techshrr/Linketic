@@ -1,17 +1,57 @@
 ---
+import fs from "node:fs";
+import path from "node:path";
 import BaseLayout from "../layouts/BaseLayout.astro";
+import { PricingCalculator, type PlanDraft } from "../components/PricingCalculator";
+import { Alert } from "@linketic/ui";
+
+const plansPath = path.resolve(process.cwd(), "../../product/plans.json");
+const initialPlans = JSON.parse(fs.readFileSync(plansPath, "utf8")) as PlanDraft[];
+const appOrigin = import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173";
 ---
 
-<BaseLayout title="定价 · Linketic">
-  <div class="site-container doc-page">
-    <h1>定价与配额</h1>
-    <p class="doc-lead">按空间管理套餐、配额、已用与预占容量，不会在未确认前自动扣款。</p>
-    <div class="doc-card">
-      <p style="margin:0;color:var(--muted);">
-        当前为本地开发环境 M0 骨架页面。套餐价格、年付/月付结算总额、税费与降级规则将在计费模块联调后同步展示。
+<BaseLayout
+  title="定价与配额 · Linketic"
+  description="查看 Linketic Free、Lite、Pro、Business 与 Enterprise 沙箱草案定价、月年付总额、配额对比、降级与退款规则。"
+>
+  <div class="site-container page-wide">
+    <div class="page-hero">
+      <h1>定价与配额</h1>
+      <p class="doc-lead" style="margin-bottom:0;">
+        按工作空间统一管理订阅与用量。月度创建与出口流量按 UTC 自然月重置，不会在未经确认前自动扣款。
       </p>
-      <div>
-        <a href="/" class="lk-btn lk-btn-secondary">返回首页</a>
+    </div>
+
+    <div style="margin-bottom:24px;">
+      <Alert tone="warn" title="当前为沙箱草案定价，正式开售以最终公告为准">
+        以下价格与配额同步自 <code>product/plans.json</code> 开发配置，仅供评审与沙箱验证，尚未授权正式收费。税费与最终结算总额将在结账确认页按地区与币种明确展示。
+      </Alert>
+    </div>
+
+    <PricingCalculator client:load initialPlans={initialPlans} appOrigin={appOrigin} />
+
+    <div class="two-col-grid">
+      <div class="doc-card">
+        <h2 style="margin:0;font-size:18px;">降级与超额规则</h2>
+        <ul class="help-list" style="font-size:14px;">
+          <li>取消订阅默认在当前已付周期结束后生效，生效前可随时撤回。</li>
+          <li>降级或到期前 7 / 3 / 1 天发送提醒，并展示超出新配额的资产供用户选择保留对象。</li>
+          <li>宽限期结束后超额部分仅置为只读或暂停，<strong>不会自动删除文件或释放自有域名</strong>。</li>
+          <li>流量耗尽仅暂停对应文件分发并说明恢复日期，禁止未授权的超额自动扣款。</li>
+        </ul>
+      </div>
+
+      <div class="doc-card">
+        <h2 style="margin:0;font-size:18px;">税费、发票与退款入口</h2>
+        <ul class="help-list" style="font-size:14px;">
+          <li>所有年付方案均展示实际年结算总额、币种、税费口径与续费方式。</li>
+          <li>空间所有者可在控制台账单页查看发票、申请退款或联系财务审核；批准后通常原渠道退回。</li>
+          <li>在沙箱阶段点击套餐仅保存选择意图至当前浏览器会话，不会发起任何真实扣款。</li>
+        </ul>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <a href="/legal/billing" class="lk-btn lk-btn-secondary lk-btn-sm">查看订阅与退款草案</a>
+          <a href="/contact" class="lk-btn lk-btn-ghost lk-btn-sm">联系咨询</a>
+        </div>
       </div>
     </div>
   </div>

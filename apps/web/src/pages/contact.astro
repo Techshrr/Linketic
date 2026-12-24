@@ -2,17 +2,18 @@
 import BaseLayout from "../layouts/BaseLayout.astro";
 ---
 
-<BaseLayout title="联系方式 · Linketic">
+<BaseLayout title="联系方式 · Linketic" description="获取 Linketic 支持、企业方案沟通、安全披露与滥用举报入口。">
   <div class="site-container doc-page">
     <h1>联系方式</h1>
-    <p class="doc-lead">获取产品支持、安全披露与合规联系渠道。</p>
+    <p class="doc-lead">获取产品支持、安全报告、企业咨询与合规联系渠道说明。</p>
     <div class="doc-card">
-      <p style="margin:0;color:var(--muted);">
-        当前为本地开发环境 M0 骨架页面。正式客服邮箱与安全报告渠道将在发布准备阶段配置并核验。
+      <p style="margin:0;color:var(--muted);font-size:14px;line-height:1.65;">
+        当前为本地开发环境预览版本，正式对外客服邮箱、法务送达地址与安全披露邮箱将在上线准备阶段经审签后公示。在正式发布前，我们不会填造任何虚构地址或电话。
       </p>
       <div style="display:flex;gap:12px;flex-wrap:wrap;">
-        <a href="/abuse" class="lk-btn lk-btn-secondary">举报入口</a>
+        <a href="/abuse" class="lk-btn lk-btn-primary">举报不当内容</a>
         <a href="/help" class="lk-btn lk-btn-secondary">帮助中心</a>
+        <a href="/legal/privacy" class="lk-btn lk-btn-ghost">查看隐私政策草案</a>
       </div>
     </div>
   </div>

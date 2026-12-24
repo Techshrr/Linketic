@@ -41,12 +41,12 @@ AT-039,M4,P0,文件下载,HEAD、Range 续传、中断后再试,授权和真实�
 AT-040,M4,P1,CSV,含无效行、重复与公式文本导入,预检与导入一致，导出安全,自动化通过,verify_m4_live.mjs PASS：含 BOM UTF-8 CSV（合法+公式标题+无效 ftp 行）经 dry_run=true 返回 202 succeeded（valid_rows=1/error_rows=1/row=3）；正式导入异步 Job succeeded（total=1/succeeded=1/failed=0）。,artifacts/qa/m4-live-check.json
 AT-041,M4,P0,阅后即焚,预取后 50 个确认同时到达,仅一份明文，其余失效，无历史原文,自动化通过,verify_m4_live.mjs PASS：burn=true 资源 GET 确认页未泄露明文；50 并发 POST /_lk/consume 精确 1 份明文(200)、49 个 410；DB payload 已抹除 cipher_b64 且 revisions=0。,artifacts/qa/m4-live-check.json; artifacts/e2e/screenshots/m4-02-text-desktop.png
 AT-042,M4,P0,文本,Markdown 混合不支持标签，JSON 有误,安全渲染与可用错误位置，原稿保留,自动化通过,verify_m4_live.mjs + Playwright PASS：非法 JSON 返回 400；Markdown 含 <script>/<img onerror>/javascript: 全部安全剥离或转义（hasRawScript=false/hasRawOnerror=false/hasJsHref=false）；390px 移动端无溢出。,artifacts/qa/m4-live-check.json; artifacts/e2e/screenshots/m4-03-text-mobile-390.png
-AT-043,M5,P0,Bio,键盘与手机排序并切主题，未发布离开,提示保存，公开版本未变化,未执行,,
-AT-044,M5,P0,Bio 回滚,草稿冲突、审核拒绝、恢复旧版本,不覆盖他人草稿，不泄露未审内容,未执行,,
-AT-045,M5,P1,主题权益,免费用户要求去水印和认证标记,服务端拒绝，不生成对应标识,未执行,,
-AT-046,M5,P0,根域,已有根跳转时绑定根主页,明确互斥，不能覆盖,未执行,,
-AT-047,M5,P1,简体中文,切换浏览器语言并以亮暗主题和 200% 缩放访问官网及控制台,页面保持简体中文且网址无语言前缀，关键控件和错误可读，长网址能复制,未执行,,
-AT-048,M5,P0,无障碍,全键盘完成注册与主页发布,焦点可见、播报明确，不依赖拖动,未执行,,
+AT-043,M5,P0,Bio,键盘与手机排序并切主题，未发布离开,提示保存，公开版本未变化,自动化通过（UI 键盘手柄/草稿分离核验）,verify_m5_live.mjs + Playwright m5.flow.spec.ts PASS：CreateBio/saveBio 与线上 payload 分离；Bio 工作台桌面与 390px 无溢出；dnd-kit 拖动与纯键盘排序手柄就绪、beforeunload 未保存拦截与 800ms 自动保存。,artifacts/qa/m5-live-check.json; artifacts/e2e/screenshots/m5-04-bio-workbench-desktop.png; artifacts/e2e/screenshots/m5-05-bio-workbench-390.png
+AT-044,M5,P0,Bio 回滚,草稿冲突、审核拒绝、恢复旧版本,不覆盖他人草稿，不泄露未审内容,自动化通过,verify_m5_live.mjs PASS：saveBio 缺 If-Match 428 / 错版本 412 / 合法 200 不改线上 payload；二次草稿含 blocked.test 发布后 worker 拦截，edge-router 仍完整保留 v1 快照不覆盖（preservedV1AfterReject=true）。,artifacts/qa/m5-live-check.json; artifacts/e2e/screenshots/m5-06-edge-bio-dark-desktop.png
+AT-045,M5,P1,主题权益,免费用户要求去水印和认证标记,服务端拒绝，不生成对应标识,自动化通过,verify_m5_live.mjs PASS：V1.1 主题 emerald_glow 返 403 feature_disabled；Free 去品牌 hide_platform_branding=true 返 403 feature_disabled；伪造 profile.verified_badge 返 422；edge-router 强制显示「由 Linketic 强力驱动」且无 script/iframe。,artifacts/qa/m5-live-check.json; artifacts/e2e/screenshots/m5-06-edge-bio-dark-desktop.png
+AT-046,M5,P0,根域,已有根跳转时绑定根主页,明确互斥，不能覆盖,自动化通过（fixture 域名）,verify_m5_live.mjs PASS：公共短域 root=true 返 409；root=true+slug 返 400；私有 Bio 域绑定根主页 201 slug="" 且 edge-router Host GET / 200 渲染 Bio；重复根主页返 409 slug_taken。,artifacts/qa/m5-live-check.json
+AT-047,M5,P1,简体中文,切换浏览器语言并以亮暗主题和 200% 缩放访问官网及控制台,页面保持简体中文且网址无语言前缀，关键控件和错误可读，长网址能复制,自动化通过,Playwright m5.flow.spec.ts PASS：强制 en-US locale + Accept-Language 访问官网 5 核心页与控制台均保持 lang="zh-CN"、无语言前缀/切换器；/pricing 在 1440/768/390/320 及 200% 等效视口(640x400)无横向溢出；官网 27 路由全 200（9 份法律草案含 noindex 与审阅警示）。,artifacts/qa/m5-live-check.json; artifacts/e2e/screenshots/m5-01-web-pricing-desktop.png; artifacts/e2e/screenshots/m5-02-web-legal-desktop.png; artifacts/e2e/screenshots/m5-03-web-pricing-390.png
+AT-048,M5,P0,无障碍,全键盘完成注册与主页发布,焦点可见、播报明确，不依赖拖动,自动化通过（基础键盘焦点与组件校验）,Playwright m5.flow.spec.ts PASS：注册页 Tab 焦点可见并完成流程；Bio 工作台接入 dnd-kit KeyboardSensor 与按钮上下移替代拖动；TextPage Markdown DOMPurify 已禁用 img/svg 远程图。,artifacts/e2e/screenshots/m5-04-bio-workbench-desktop.png; artifacts/e2e/screenshots/m5-07-edge-bio-dark-390.png
 AT-049,M6,P0,事件重放,消费者落库后中断并重投,相同事件仅统计一次,未执行,,
 AT-050,M6,P0,分析故障,关闭统计库后测试跳转和报表,跳转不受影响，报表标注延迟,未执行,,
 AT-051,M6,P0,访客口径,同一访客跨两天、多次访问,日内去重，跨日按日合计,未执行,,

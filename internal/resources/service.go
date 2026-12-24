@@ -380,7 +380,7 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		ResourceType string `json:"resource_type"`
 	}
 	_ = json.Unmarshal(rawBody, &peek)
-	if peek.ResourceType == "file" || peek.ResourceType == "text" {
+	if peek.ResourceType == "file" || peek.ResourceType == "text" || peek.ResourceType == "bio" {
 		s.handleCreateExtended(w, r, rawBody, peek.ResourceType)
 		return
 	}

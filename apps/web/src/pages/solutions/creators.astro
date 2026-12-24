@@ -1,0 +1,50 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+const appOrigin = import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173";
+---
+
+<BaseLayout title="创作者方案 · Linketic" description="了解创作者如何在移动端与键盘环境下编排 Bio 主页并安全分离草稿与线上版本。">
+  <div class="site-container page-wide">
+    <nav class="page-subnav" aria-label="解决方案切换">
+      <a href="/solutions/teams" class="page-subnav-link">团队与运营</a>
+      <a href="/solutions/developers" class="page-subnav-link">开发者</a>
+      <a href="/solutions/creators" class="page-subnav-link" aria-current="page">创作者</a>
+    </nav>
+
+    <div class="page-hero">
+      <h1>创作者个人主页与作品集</h1>
+      <p class="doc-lead" style="margin-bottom:0;">
+        任务目标：在手机或键盘上快速维护一个轻量、加载快且可随时回滚的个人聚合主页，集中展示常用作品与社交渠道。
+      </p>
+    </div>
+
+    <div class="steps-grid" style="margin-bottom:32px;">
+      <article class="step-card">
+        <span class="step-num">1</span>
+        <h3>编排模块与双主题预览</h3>
+        <p>添加链接、标题、分割线、社交栏、文件卡片与视频安全卡片，使用简明白或深色碳黑主题实时预览手机效果。</p>
+      </article>
+      <article class="step-card">
+        <span class="step-num">2</span>
+        <h3>草稿保存与候选审核发布</h3>
+        <p>编辑自动保存为草稿而不影响线上访客；点击发布后先通过外链安全审核，审核失败时自动保留旧版。</p>
+      </article>
+      <article class="step-card">
+        <span class="step-num">3</span>
+        <h3>绑定自有域名根路径</h3>
+        <p>付费套餐可绑定私有 Bio 域名根路径 <code>/</code> 并按权益隐藏底部平台标识，支持历史版本回退。</p>
+      </article>
+    </div>
+
+    <div class="doc-card">
+      <h2 style="margin:0;font-size:18px;">推荐使用模板与登录后入口</h2>
+      <p style="margin:0;font-size:14px;color:var(--muted);">
+        模板组合：<code>minimal_light</code> 主题 + 单列或双列布局 + 社交栏。登录后前往 <code>/w/{"{空间标识}"}/bio</code> 开始制作。
+      </p>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;">
+        <a href="/?tab=bio" class="lk-btn lk-btn-primary">试用主页即时预览</a>
+        <a href={`${appOrigin.replace(/\/$/, "")}/register`} class="lk-btn lk-btn-secondary">免费开始</a>
+      </div>
+    </div>
+  </div>
+</BaseLayout>

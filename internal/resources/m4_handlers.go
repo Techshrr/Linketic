@@ -66,15 +66,17 @@ type TextPayloadInput struct {
 	Burn     bool    `json:"burn"`
 }
 
-// CreateResourceDispatch 统一支持 url / file / text 三类 CreateResource 互斥分支。
+// CreateResourceDispatch 统一支持 url / file / text / bio 四类 CreateResource 互斥分支。
 func (s *Service) handleCreateExtended(w http.ResponseWriter, r *http.Request, rawBody []byte, resourceType string) {
 	switch resourceType {
 	case "file":
 		s.handleCreateFile(w, r, rawBody)
 	case "text":
 		s.handleCreateText(w, r, rawBody)
+	case "bio":
+		s.handleCreateBio(w, r, rawBody)
 	default:
-		httpapi.WriteBadRequest(w, r, "当前阶段仅支持 url、file 或 text 资源类型。", map[string]string{"resource_type": "暂不支持"})
+		httpapi.WriteBadRequest(w, r, "当前阶段仅支持 url、file、text 或 bio 资源类型。", map[string]string{"resource_type": "暂不支持"})
 	}
 }
 

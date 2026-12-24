@@ -1,0 +1,50 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+const appOrigin = import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173";
+---
+
+<BaseLayout title="开发者方案 · Linketic" description="了解开发者如何使用 Linketic 管理受控文件交付、一次性敏感文本与标准 REST API。">
+  <div class="site-container page-wide">
+    <nav class="page-subnav" aria-label="解决方案切换">
+      <a href="/solutions/teams" class="page-subnav-link">团队与运营</a>
+      <a href="/solutions/developers" class="page-subnav-link" aria-current="page">开发者</a>
+      <a href="/solutions/creators" class="page-subnav-link">创作者</a>
+    </nav>
+
+    <div class="page-hero">
+      <h1>开发者与工程交付</h1>
+      <p class="doc-lead" style="margin-bottom:0;">
+        任务目标：安全交付构建附件与一次性排查日志，并通过带幂等与版本控制的 REST 接口管理资源状态。
+      </p>
+    </div>
+
+    <div class="steps-grid" style="margin-bottom:32px;">
+      <article class="step-card">
+        <span class="step-num">1</span>
+        <h3>上传私有文件或加密文本</h3>
+        <p>大文件经分片直传私有对象存储并校验 SHA-256 与安全扫描；敏感片段启用「阅后即焚」单次确认消费。</p>
+      </article>
+      <article class="step-card">
+        <span class="step-num">2</span>
+        <h3>复制多格式分发地址</h3>
+        <p>一键复制直链、Markdown、HTML 与 BBCode；下载支持 HEAD（不扣次）与单段 Range 断点续传。</p>
+      </article>
+      <article class="step-card">
+        <span class="step-num">3</span>
+        <h3>使用强 ETag 与幂等键更新</h3>
+        <p>遵循 <code>contracts/openapi.yaml</code>，所有写操作携带 <code>Idempotency-Key</code> 与 <code>If-Match</code> 防止并发覆盖。</p>
+      </article>
+    </div>
+
+    <div class="doc-card">
+      <h2 style="margin:0;font-size:18px;">推荐使用模板与登录后入口</h2>
+      <p style="margin:0;font-size:14px;color:var(--muted);">
+        模板组合：Markdown 文档链接 + <code>burn=true</code> 单次文本 + 仅必要范围的 API 密钥（M6 开放）。登录后前往 <code>/w/{"{空间标识}"}/files</code> 与 <code>/text</code>。
+      </p>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;">
+        <a href="/docs" class="lk-btn lk-btn-primary">阅读 API 文档</a>
+        <a href={`${appOrigin.replace(/\/$/, "")}/login`} class="lk-btn lk-btn-secondary">前往控制台</a>
+      </div>
+    </div>
+  </div>
+</BaseLayout>

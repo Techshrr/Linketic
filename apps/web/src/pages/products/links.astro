@@ -1,19 +1,51 @@
 ---
 import BaseLayout from "../../layouts/BaseLayout.astro";
+import { ProductSandbox } from "../../components/ProductSandbox";
 ---
 
-<BaseLayout title="产品说明 · 短网址 · Linketic">
-  <div class="site-container doc-page">
-    <h1>短网址与分享能力</h1>
-    <p class="doc-lead">统一管理短网址、文件、文本与主页四种内容形态。</p>
-    <div class="doc-card">
-      <p style="margin:0;color:var(--muted);">
-        当前为本地开发环境 M0 骨架页面。完整的产品分项页（短网址、文件、文本、主页）与可重置沙箱将在后续里程碑逐步上线。
+<BaseLayout title="短网址 · 产品能力 · Linketic" description="了解 Linketic 短网址的公开范围、别名规范、安全审核与本地可重置沙箱。">
+  <div class="site-container page-wide">
+    <nav class="page-subnav" aria-label="产品能力切换">
+      <a href="/products/links" class="page-subnav-link" aria-current="page">短网址</a>
+      <a href="/products/files" class="page-subnav-link">文件分发</a>
+      <a href="/products/text" class="page-subnav-link">文本与阅后即焚</a>
+      <a href="/products/bio" class="page-subnav-link">个人主页 Bio</a>
+    </nav>
+
+    <div class="page-hero">
+      <h1>短网址与二维码</h1>
+      <p class="doc-lead" style="margin-bottom:0;">
+        稳定短地址、可修改目标、访问密码、时间窗与严格限次。活动结束后可随时暂停，无需撤回已印刷的二维码。
       </p>
-      <div style="display:flex;gap:12px;flex-wrap:wrap;">
-        <a href="/" class="lk-btn lk-btn-primary">返回首页试用本地预览</a>
-        <a href="/help" class="lk-btn lk-btn-secondary">查看帮助</a>
+    </div>
+
+    <div style="margin-bottom:28px;">
+      <ProductSandbox client:load mode="links" />
+    </div>
+
+    <div class="two-col-grid" style="margin-bottom:28px;">
+      <div class="doc-card">
+        <h2 style="margin:0;font-size:18px;">可公开范围与核心能力</h2>
+        <ul class="help-list" style="font-size:14px;">
+          <li>支持 <code>http://</code> 与 <code>https://</code> 目标地址，支持 302 / 307 跳转状态。</li>
+          <li>可选访问密码、生效/到期时间窗、最大访问次数与到期备用跳转地址。</li>
+          <li>支持更换短地址（保留旧址为别名或墓碑防抢占）及本地 SVG/PNG 二维码导出校验。</li>
+          <li>团队空间支持标签、文件夹树与最多 100 项的批量暂停/恢复/删除。</li>
+        </ul>
       </div>
+      <div class="doc-card">
+        <h2 style="margin:0;font-size:18px;">限制与安全默认</h2>
+        <ul class="help-list" style="font-size:14px;">
+          <li>自定义别名自动小写化（2–128 位），禁止保留词与已回收墓碑重复占用。</li>
+          <li>禁止危险内网目标与包含账密信息段的网址；创建和改目标均需通过安全审核后才公开。</li>
+          <li>受保护、未审、暂停或封禁链接在 HEAD / 预览抓取时不泄露真实目标地址。</li>
+        </ul>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:12px;flex-wrap:wrap;">
+      <a href="/?tab=url" class="lk-btn lk-btn-primary">去首页预选「短网址」体验</a>
+      <a href="/help#rules" class="lk-btn lk-btn-secondary">查看短链规则帮助</a>
     </div>
   </div>
 </BaseLayout>

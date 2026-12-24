@@ -1,0 +1,51 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import { ProductSandbox } from "../../components/ProductSandbox";
+---
+
+<BaseLayout title="文件分发 · 产品能力 · Linketic" description="了解 Linketic 受控文件分发、分片上传、安全扫描、断点续传与套餐上限。">
+  <div class="site-container page-wide">
+    <nav class="page-subnav" aria-label="产品能力切换">
+      <a href="/products/links" class="page-subnav-link">短网址</a>
+      <a href="/products/files" class="page-subnav-link" aria-current="page">文件分发</a>
+      <a href="/products/text" class="page-subnav-link">文本与阅后即焚</a>
+      <a href="/products/bio" class="page-subnav-link">个人主页 Bio</a>
+    </nav>
+
+    <div class="page-hero">
+      <h1>受控文件分发</h1>
+      <p class="doc-lead" style="margin-bottom:0;">
+        私有对象存储托管，物理文件与公开分享状态彻底分离。支持分片上传、断点续传、安全扫描与 Range 续传下载。
+      </p>
+    </div>
+
+    <div style="margin-bottom:28px;">
+      <ProductSandbox client:load mode="files" />
+    </div>
+
+    <div class="two-col-grid" style="margin-bottom:28px;">
+      <div class="doc-card">
+        <h2 style="margin:0;font-size:18px;">可公开范围与核心能力</h2>
+        <ul class="help-list" style="font-size:14px;">
+          <li>浏览器直传私有对象存储（Multipart 预签名 PUT），支持单片失败重试与中断续传。</li>
+          <li>物理文件通过 SHA-256 校验与安全扫描（<code>clean</code>）后才可创建公开分享链接。</li>
+          <li>分享成功后可一键复制直链、Markdown、HTML 与 BBCode 四种格式。</li>
+          <li>下载支持 <code>HEAD</code>（不扣次）与单段 <code>Range</code>（206 Partial Content）。</li>
+        </ul>
+      </div>
+      <div class="doc-card">
+        <h2 style="margin:0;font-size:18px;">限制与安全默认</h2>
+        <ul class="help-list" style="font-size:14px;">
+          <li>拒绝 SVG、HTML 及可执行扩展名内联渲染，强制 <code>nosniff</code> 与沙箱 CSP 响应头。</li>
+          <li>绝不跨工作空间秒传或共享对象 ID，避免跨租户存在性泄露。</li>
+          <li>未引用文件可彻底清理并释放存储；取消上传会幂等归还预占额度。</li>
+        </ul>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:12px;flex-wrap:wrap;">
+      <a href="/?tab=file" class="lk-btn lk-btn-primary">去首页预选「文件」体验</a>
+      <a href="/pricing" class="lk-btn lk-btn-secondary">查看存储配额对比</a>
+    </div>
+  </div>
+</BaseLayout>

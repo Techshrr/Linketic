@@ -866,12 +866,23 @@ func (s *Service) HandleRestoreVersion(w http.ResponseWriter, r *http.Request) {
 			Title     string          `json:"title"`
 			TargetURL *string         `json:"target_url"`
 			Routing   json.RawMessage `json:"routing"`
+			Bio       json.RawMessage `json:"bio"`
 		}
 		if err := json.Unmarshal(snapBytes, &snap); err != nil {
 			return err
 		}
+		var kind string
 		var curVer, curPolicyVer int64
-		if err := pgtx.QueryRow(r.Context(), `SELECT version, policy_version FROM resources WHERE id = $1`, resID).Scan(&curVer, &curPolicyVer); err != nil {
+		if err := pgtx.QueryRow(r.Context(), `SELECT kind, version, policy_version FROM resources WHERE id = $1`, resID).Scan(&kind, &curVer, &curPolicyVer); err != nil {
+			return err
+		}
+		// Bio 回退历史版本：以新草稿写入 bio_drafts，绝不直接越过审核覆盖线上快照（docs/12-bio.md）
+		if kind == "bio" && len(snap.Bio) > 0 {
+			_, err := pgtx.Exec(r.Context(), `
+				UPDATE bio_drafts
+				SET draft = $2, version = version + 1, edited_by = $3, updated_at = now()
+				WHERE resource_id = $1
+			`, resID, snap.Bio, p.UserID)
 			return err
 		}
 		newVer := curVer + 1

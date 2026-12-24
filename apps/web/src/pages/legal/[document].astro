@@ -1,0 +1,16 @@
+---
+import LegalDocPage from "../../components/LegalDocPage.astro";
+import { LEGAL_DOCS } from "../../lib/legal";
+
+export function getStaticPaths() {
+  // terms 由 src/pages/legal/terms.astro 独立承载，其余 8 份由此动态路由静态生成
+  return LEGAL_DOCS.filter((doc) => doc.slug !== "terms").map((doc) => ({
+    params: { document: doc.slug },
+    props: { docSlug: doc.slug },
+  }));
+}
+
+const { docSlug } = Astro.props;
+---
+
+<LegalDocPage docSlug={docSlug} />

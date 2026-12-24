@@ -1,0 +1,51 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import { ProductSandbox } from "../../components/ProductSandbox";
+---
+
+<BaseLayout title="个人主页 Bio · 产品能力 · Linketic" description="了解 Linketic Bio 主页工作台、草稿与发布分离、V1 主题、键盘排序与自有域名根路径绑定。">
+  <div class="site-container page-wide">
+    <nav class="page-subnav" aria-label="产品能力切换">
+      <a href="/products/links" class="page-subnav-link">短网址</a>
+      <a href="/products/files" class="page-subnav-link">文件分发</a>
+      <a href="/products/text" class="page-subnav-link">文本与阅后即焚</a>
+      <a href="/products/bio" class="page-subnav-link" aria-current="page">个人主页 Bio</a>
+    </nav>
+
+    <div class="page-hero">
+      <h1>创作者与团队主页（Bio）</h1>
+      <p class="doc-lead" style="margin-bottom:0;">
+        用一页清晰聚合常用链接、社交入口与文件卡片。草稿与线上版本分离，支持纯键盘排序与自有域名根路径发布。
+      </p>
+    </div>
+
+    <div style="margin-bottom:28px;">
+      <ProductSandbox client:load mode="bio" />
+    </div>
+
+    <div class="two-col-grid" style="margin-bottom:28px;">
+      <div class="doc-card">
+        <h2 style="margin:0;font-size:18px;">可公开范围与核心能力</h2>
+        <ul class="help-list" style="font-size:14px;">
+          <li>6 种结构化模块：链接、标题、分割线、社交栏、文件卡片与视频安全卡片（最多 60 块）。</li>
+          <li>V1 提供 <code>minimal_light</code>（简明白）与 <code>carbon_dark</code>（深色碳黑）两套可发布主题。</li>
+          <li>草稿编辑自动防抖保存并受 <code>If-Match</code> 版本保护；候选审核通过前保留旧版线上内容。</li>
+          <li>私有 Bio 域名支持绑定为根路径 <code>/</code>（与自定义 slug 互斥）。</li>
+        </ul>
+      </div>
+      <div class="doc-card">
+        <h2 style="margin:0;font-size:18px;">限制与安全默认</h2>
+        <ul class="help-list" style="font-size:14px;">
+          <li>严禁任意 HTML、自定义 CSS 或第三方自动脚本；外链与视频嵌入均走安全卡片与文本转义。</li>
+          <li>Free 套餐保留底部「由 Linketic 强力驱动」标识；付费套餐可由服务端校验后隐藏。</li>
+          <li>受密码保护、未审或暂停的主页不会对外泄露 SEO、封面或头像信息。</li>
+        </ul>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:12px;flex-wrap:wrap;">
+      <a href="/?tab=bio" class="lk-btn lk-btn-primary">去首页预选「主页」体验</a>
+      <a href="/solutions/creators" class="lk-btn lk-btn-secondary">查看创作者方案</a>
+    </div>
+  </div>
+</BaseLayout>

@@ -8,19 +8,24 @@ import (
 )
 
 const commonPageCSS = `
-body{margin:0;background:#f4f6fa;color:#172033;font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:20px;box-sizing:border-box}
-main{max-width:460px;width:100%;background:#fff;border:1px solid #dce1e9;border-radius:12px;padding:32px;box-shadow:0 4px 16px rgba(15,23,42,.05)}
-h1{font-size:22px;margin:0 0 12px}
-p{margin:0 0 18px;color:#475569}
-.err{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;border-radius:8px;padding:10px 12px;margin:0 0 16px;font-size:14px}
-label{display:block;font-size:14px;font-weight:600;margin-bottom:6px;color:#1e293b}
-input[type="password"]{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:16px;margin-bottom:16px}
-input[type="password"]:focus{outline:2px solid #2563eb;outline-offset:1px;border-color:#2563eb}
-button{width:100%;padding:11px 16px;border:none;border-radius:8px;background:#1649c6;color:#fff;font-size:15px;font-weight:600;cursor:pointer}
-button:hover{background:#123ca8}
-.hint{font-size:13px;color:#64748b;margin:12px 0 0}
-footer{font-size:13px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:14px;margin-top:20px}
-a{color:#1649c6;text-decoration:none}
+:root{--bg:#f4f6fa;--card:#ffffff;--ink:#172033;--muted:#475569;--border:#dce1e9;--input-border:#cbd5e1;--brand:#1649c6;--brand-hover:#123ca8;--err-bg:#fef2f2;--err-ink:#b91c1c;--err-border:#fecaca}
+@media(prefers-color-scheme:dark){:root{--bg:#0f172a;--card:#1e293b;--ink:#f1f5f9;--muted:#94a3b8;--border:#334155;--input-border:#475569;--brand:#3b82f6;--brand-hover:#2563eb;--err-bg:#450a0a;--err-ink:#fecaca;--err-border:#7f1d1d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:20px 14px}
+main{max-width:460px;width:100%;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:28px;box-shadow:0 4px 16px rgba(15,23,42,.08);word-break:break-word}
+@media(max-width:390px){main{padding:22px 18px;border-radius:10px}h1{font-size:20px}}
+h1{font-size:22px;margin:0 0 12px;line-height:1.35}
+p{margin:0 0 18px;color:var(--muted)}
+.err{background:var(--err-bg);color:var(--err-ink);border:1px solid var(--err-border);border-radius:8px;padding:10px 12px;margin:0 0 16px;font-size:14px}
+label{display:block;font-size:14px;font-weight:600;margin-bottom:6px;color:var(--ink)}
+input[type="password"]{width:100%;padding:10px 12px;border:1px solid var(--input-border);background:var(--card);color:var(--ink);border-radius:8px;font-size:16px;margin-bottom:16px}
+input[type="password"]:focus-visible{outline:2px solid var(--brand);outline-offset:1px;border-color:var(--brand)}
+button{width:100%;padding:11px 16px;border:none;border-radius:8px;background:var(--brand);color:#fff;font-size:15px;font-weight:600;cursor:pointer}
+button:hover{background:var(--brand-hover)}
+button:focus-visible,a:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.hint{font-size:13px;color:var(--muted);margin:12px 0 0}
+footer{font-size:13px;color:var(--muted);border-top:1px solid var(--border);padding-top:14px;margin-top:20px}
+a{color:var(--brand);text-decoration:none}
 `
 
 func setSafeVisitorHeaders(w http.ResponseWriter) {
