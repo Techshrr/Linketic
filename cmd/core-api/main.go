@@ -12,11 +12,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/linketic/linketic/internal/auth"
 	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/platform/config"
 	"github.com/linketic/linketic/internal/platform/db"
 	"github.com/linketic/linketic/internal/platform/logx"
 	"github.com/linketic/linketic/internal/platform/redis"
+	"github.com/linketic/linketic/internal/resources"
+	"github.com/linketic/linketic/internal/workspaces"
 )
 
 func main() {
@@ -49,6 +52,14 @@ func main() {
 	}
 	defer func() { _ = rdb.Close() }()
 
+	authSvc, err := auth.NewService(pool, cfg)
+	if err != nil {
+		logger.Error("初始化认证服务失败", slog.String("error", "auth_init_failed"))
+		os.Exit(1)
+	}
+	wsSvc := workspaces.NewService(pool, cfg.Region)
+	resSvc := resources.NewService(pool, rdb, cfg.ShortHost, cfg.FileHost, cfg.AppEnv)
+
 	checks := []httpapi.DependencyCheck{
 		{
 			Name:     "postgres",
@@ -72,7 +83,7 @@ func main() {
 		},
 	}
 
-	idempStore := httpapi.NewPostgresIdempotencyStore(pool)
+	idempStore := httpapi.NewPostgresIdempotencyStore(pool, rdb)
 
 	customerSrv := &http.Server{
 		Addr: cfg.CoreAPIAddr,
@@ -82,6 +93,9 @@ func main() {
 			Checks:           checks,
 			IdempotencyStore: idempStore,
 			ServiceName:      "core-api-customer",
+			Auth:             authSvc,
+			Workspaces:       wsSvc,
+			Resources:        resSvc,
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,

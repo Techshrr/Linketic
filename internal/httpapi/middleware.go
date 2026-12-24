@@ -14,8 +14,8 @@ import (
 const (
 	// CustomerSessionCookieName 为生产环境客户会话 Cookie 名。
 	CustomerSessionCookieName = "__Host-lk"
-	// CustomerSessionDevCookieName 为非 HTTPS 本地开发兼容名。
-	CustomerSessionDevCookieName = "lk_session"
+	// CustomerSessionDevCookieName 为非 HTTPS 本地开发兼容名（与 config.Config.SessionCookieName() 对齐）。
+	CustomerSessionDevCookieName = "lk_dev_session"
 	// StaffSessionCookieName 为生产环境员工会话 Cookie 名。
 	StaffSessionCookieName = "__Host-lk-staff"
 	// StaffSessionDevCookieName 为非 HTTPS 本地开发兼容名。
@@ -164,6 +164,7 @@ func RejectCustomerCookies(next http.Handler) http.Handler {
 	customerCookies := []string{
 		CustomerSessionCookieName,
 		CustomerSessionDevCookieName,
+		"lk_session",
 		"linketic_session",
 		CustomerCSRFCookieName,
 		CustomerCSRFDevCookieName,

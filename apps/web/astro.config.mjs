@@ -8,15 +8,7 @@ const apiTarget = process.env.CORE_API_ORIGIN || "http://127.0.0.1:18080";
  * 返回 404 Problem Details JSON 与 no-store，禁止误转发至客户 API。
  */
 function blockStaffPrefixPlugin() {
-  const middleware = (
-    req: { url?: string },
-    res: {
-      statusCode: number;
-      setHeader: (name: string, value: string) => void;
-      end: (body: string) => void;
-    },
-    next: () => void,
-  ) => {
+  const middleware = (req, res, next) => {
     const rawUrl = req.url || "";
     const pathname = rawUrl.split("?")[0] || "";
     if (
@@ -43,10 +35,10 @@ function blockStaffPrefixPlugin() {
 
   return {
     name: "linketic-block-staff-prefix",
-    configureServer(server: { middlewares: { use: (fn: typeof middleware) => void } }) {
+    configureServer(server) {
       server.middlewares.use(middleware);
     },
-    configurePreviewServer(server: { middlewares: { use: (fn: typeof middleware) => void } }) {
+    configurePreviewServer(server) {
       server.middlewares.use(middleware);
     },
   };

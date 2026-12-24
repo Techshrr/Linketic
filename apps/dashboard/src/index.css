@@ -145,6 +145,63 @@
     padding: var(--s8);
   }
 
+  .dash-drawer-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: flex;
+    justify-content: flex-end;
+  }
+
+  .dash-drawer-scrim {
+    position: absolute;
+    inset: 0;
+    background: var(--backdrop);
+  }
+
+  .dash-drawer-panel {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    width: min(520px, 100vw);
+    height: 100%;
+    background: var(--surface);
+    border-left: 1px solid var(--line);
+    box-shadow: var(--shadow-md);
+  }
+
+  .dash-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+    line-height: 20px;
+  }
+
+  .dash-table th {
+    padding: 10px 14px;
+    text-align: left;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    border-bottom: 1px solid var(--line);
+    white-space: nowrap;
+  }
+
+  .dash-table td {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--line);
+    vertical-align: middle;
+  }
+
+  .dash-table tbody tr:last-child td {
+    border-bottom: none;
+  }
+
+  .dash-table tbody tr:hover {
+    background: var(--surface-subtle);
+  }
+
   @media (max-width: 1023px) {
     .dash-app {
       grid-template-columns: 72px minmax(0, 1fr);

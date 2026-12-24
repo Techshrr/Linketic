@@ -6,16 +6,29 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/linketic/linketic/internal/adapter/mail"
+	"github.com/linketic/linketic/internal/adapter/threat"
 	"github.com/linketic/linketic/internal/httpapi"
+	"github.com/linketic/linketic/internal/messaging"
+	"github.com/linketic/linketic/internal/moderation"
 	"github.com/linketic/linketic/internal/platform/config"
+	"github.com/linketic/linketic/internal/platform/crypto"
 	"github.com/linketic/linketic/internal/platform/db"
 	"github.com/linketic/linketic/internal/platform/logx"
+	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/redis"
+	"github.com/linketic/linketic/internal/platform/tx"
 )
 
 func main() {
@@ -47,6 +60,48 @@ func main() {
 		os.Exit(1)
 	}
 	defer func() { _ = rdb.Close() }()
+
+	// 初始化加密器与 M1 本地适配器（production 下已在 config 与适配器构造器强制拒绝）
+	cipher, err := crypto.NewCipherFromEncoded(cfg.FieldEncryptionKey)
+	if err != nil {
+		logger.Error("初始化 FIELD_ENCRYPTION_KEY 失败", slog.String("error", "cipher_init_failed"))
+		os.Exit(1)
+	}
+
+	mailDir := filepath.Join("product", "mail")
+	allowedHosts := extractHosts(cfg.WebOrigin, cfg.AppOrigin)
+	supportURL := strings.TrimRight(cfg.WebOrigin, "/") + "/contact"
+	cat, err := mail.LoadCatalog(mailDir, cfg.BrandName, supportURL, allowedHosts)
+	if err != nil {
+		logger.Error("加载邮件模板目录失败", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
+	mailSender, err := mail.NewMailpitSender(cfg.AppEnv, cfg.SMTPTestHost, cfg.SMTPTestPort, cfg.MailFrom, cat)
+	if err != nil {
+		logger.Error("初始化邮件适配器失败", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
+	scanner, err := threat.NewFixtureScanner(cfg.AppEnv)
+	if err != nil {
+		logger.Error("初始化安全扫描适配器失败", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
+
+	mailWorker := &messaging.Worker{
+		Pool:   pool,
+		Sender: mailSender,
+		Cipher: cipher,
+		Logger: logger,
+	}
+	modWorker := &moderation.Worker{
+		Pool:    pool,
+		Redis:   rdb,
+		Scanner: scanner,
+		Logger:  logger,
+	}
+
+	// 启动 outbox 异步消费循环（每 300ms 轮询一次，FOR UPDATE SKIP LOCKED 短租约）
+	go runOutboxLoop(ctx, pool, mailWorker, modWorker, logger)
 
 	checks := []httpapi.DependencyCheck{
 		{
@@ -87,7 +142,7 @@ func main() {
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("后台 worker 健康端已启动", slog.String("addr", cfg.WorkerHealthAddr))
+		logger.Info("后台 worker 服务已启动", slog.String("addr", cfg.WorkerHealthAddr))
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
@@ -103,4 +158,75 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)
+}
+
+func runOutboxLoop(ctx context.Context, pool *pgxpool.Pool, mailW *messaging.Worker, modW *moderation.Worker, logger *slog.Logger) {
+	ticker := time.NewTicker(300 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			var records []outbox.Record
+			err := tx.WithTx(ctx, pool, func(pgtx pgx.Tx) error {
+				batch, err := outbox.ClaimBatch(ctx, pgtx, 20, 30*time.Second)
+				if err != nil {
+					return err
+				}
+				records = batch
+				return nil
+			})
+			if err != nil {
+				if ctx.Err() == nil {
+					logger.Warn("抢占 outbox 批次失败", slog.String("error", err.Error()))
+				}
+				continue
+			}
+
+			for _, rec := range records {
+				var handleErr error
+				switch rec.Topic {
+				case "mail.send":
+					handleErr = mailW.HandleOutbox(ctx, rec)
+				case "resource.scan":
+					handleErr = modW.HandleOutbox(ctx, rec)
+				default:
+					// 未知主题标记完成避免死循环堵塞队列
+					logger.Warn("忽略未知 outbox 主题", slog.String("topic", rec.Topic))
+				}
+
+				if handleErr != nil {
+					retryAfter := time.Duration(min(60, rec.Attempts*5)) * time.Second
+					_ = outbox.MarkFailed(ctx, pool, rec.ID, truncateErr(handleErr.Error()), retryAfter)
+					logger.Warn("outbox 事件处理失败，已调度重试",
+						slog.String("topic", rec.Topic),
+						slog.Int("attempts", rec.Attempts),
+						slog.String("error", truncateErr(handleErr.Error())),
+					)
+					continue
+				}
+				_ = outbox.MarkFinished(ctx, pool, rec.ID)
+			}
+		}
+	}
+}
+
+func extractHosts(origins ...string) []string {
+	var hosts []string
+	for _, raw := range origins {
+		u, err := url.Parse(strings.TrimSpace(raw))
+		if err == nil && u.Host != "" {
+			hosts = append(hosts, u.Host)
+		}
+	}
+	return hosts
+}
+
+func truncateErr(s string) string {
+	if len(s) > 120 {
+		return s[:120]
+	}
+	return s
 }

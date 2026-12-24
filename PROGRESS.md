@@ -5,7 +5,7 @@
 | 阶段 | 状态 | 测试与证据 | 下一步 |
 |---|---|---|---|
 | M0 工程 | 已通过（本地验收） | AT-001~004 独立复验通过；Playwright 12/12 与静态审查 0 阻断 | 进入 M1 第一条短链 |
-| M1 第一条短链 | 未开始 | — | 邮箱到撤回 |
+| M1 第一条短链 | 已通过（本地验收） | AT-005~011 复验全部通过；账本缺陷已修且 SQL 守恒；Playwright 全链路 1/1 PASS | 进入 M2 身份与权限 |
 | M2 身份与权限 | 未开始 | — | 社交、恢复、协作 |
 | M3 资源运营 | 未开始 | — | 审核、域名 |
 | M4 文件与文本 | 未开始 | — | 分片、单次读取 |
@@ -15,6 +15,26 @@
 | M8 发布验收 | 未开始 | — | 风险、恢复、真实联调 |
 
 每次在下方追加日期、提交或文件范围、通过的测试及环境、失败与根因、尚无权限或凭证的外部项、下一项可执行动作。保持上表最新。
+
+## 2026-12-25 · M1 第一条短链全链路独立验收与缺陷复验（qa-verifier）
+
+- **范围**：`internal/adapter/{mail,threat}`、`internal/{auth,workspaces,resources,messaging,moderation,edge}`、`internal/httpapi`、`cmd/{core-api,edge-router,worker}`、`apps/web`（handoff 交接与 `/api/v1/staff*` 拦截）、`apps/dashboard`（注册/防预取验证/登录/资源库/新建抽屉/详情暂停恢复）、`tests/integration/m1_core_flow_test.go`、`tests/e2e/m1.flow.spec.ts`。
+- **实测命令与结果（全部退出码 0，仅使用本地隔离环境 Postgres/Redis/Mailpit 与合成数据）**：
+  - `pnpm lint` / `pnpm typecheck` / `pnpm test` / `pnpm build`：全部通过，**零 `DEP0190` 警告**（`qa/validate.py` 与 11 个 Go 测试包全 PASS；5 个 Go 二进制及 3 个前端应用构建通过）。
+  - `node tests/security/m0_static_audit.mjs --report`：阻断 0、人工复核 warnings 2（均为 `config.go` 生产门禁相关）。
+  - 真实四服务 + 三前端联调（`core-api` 18080/18082、`edge-router` 18081、`worker` 18083、`analytics-worker` 18084、`web` 4321 dev、`dashboard` 5173 preview、`admin` 5174 preview）：
+    - `apps/web` `4321` 拦截 `/api/v1/staff/me` 返回 `404 application/problem+json`。
+    - M0 回归（`-count=1`）：`TestM0ProductionGuard` 6/6 PASS、`TestM0HealthAndIsolation` 12/12 PASS。
+    - `TestM1CoreFlow`（AT-005 ~ AT-011）：PASS（7.37s），实测 `AT-010` 暂停停发耗时 **28.07ms**（HTTP 410 无 `Location`）、恢复复通耗时 **24.82ms**（HTTP 302 原目标）；`If-Match` 缺 428 / 错 412；跨租户读/改 4 场景全 404；`blocked.test` 拦截释放预占、`timeout.test` 保持未发布、`delay.test` (v1) 不覆盖 v2。
+    - Playwright `m1.flow.spec.ts`（`desktop-1440` + `390×844` 移动溢出检查）：1/1 PASS（11.9s），真实贯通 4321 官网预览零请求 → `handoff` 票据跳转（URL 不含原 URL）→ 5173 注册 → Mailpit 实取链接 → GET 不自动激活 → 主动确认 → 自动预填不自动发布 → 别名规范化 → 审核通过 → `edge-router` 302 → 详情暂停 410 → 恢复 302 → 390px 列表无溢出，零未预期控制台错误。
+  - 全部测试进程已清理，4321/5173/5174/18080–18084 均无残留监听。
+- **验收捕获并已闭环修复的缺陷**：
+  - 初验查验 `usage_ledger` 发现：`delay.test` (v1) 在首审完成前被 `PATCH` 改为 v2 时，因 `resources/service.go` 固定传 `rescan: true` 且 `moderation/worker.go` 跳过 `!p.Rescan`，导致 `reserve:<resID>` 永久卡在 `reserved` 未结算为 `used`；顺带发现 `edge_changes.version` 编码在 `resources` 与 `moderation` 不一致。已退回 `@go-backend` 修复为按原始 `reserve` `period_key` 幂等 `finalizeReservation()` 并统一 `edge_changes.version = newPolicyVer`。复验 SQL 实证最新测试空间 `p-01a2a939da99`：`resources=4, used=2, reserved=1`（2 条 approved 均含 `reserve+settle`，1 条 blocked 含 `reserve+release`，1 条 timeout error 保留 `reserve`），账本严格守恒。
+- **非阻断说明与未联调项**：
+  - 本机无 64 位 gcc（`CGO_ENABLED=0`），无法执行 `go test -race`，已通过真实并发 HTTP 与数据库事务复验替代（Linux CI 待补 `-race`）。
+  - 邮件（`mailpit`）与安全扫描（`fixture`）为本地适配器；真实 SES、Web Risk、Google/GitHub/One Tap、Stripe、Cloudflare、MinIO、ClickHouse 仍未联调。
+  - `m1-01-web-preview.png` 为 `astro dev` 运行，页面底部带 Astro 开发工具条（静态构建产物不含）。
+- **下一步**：M1 退出标准已满足，建议进入 **M2（找回密码、会话管理、邮箱改绑、MFA、Google/GitHub/One Tap、邀请、角色、注销、通知偏好、条款与申诉）**。
 
 ## 2026-12-25 · M0 工程初始化与独立交叉验收（qa-verifier）
 

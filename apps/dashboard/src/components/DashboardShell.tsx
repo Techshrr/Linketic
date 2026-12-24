@@ -1,16 +1,20 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Link, useRouterState } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   BrandMark,
+  Button,
   Icon,
   IconButton,
   Menu,
+  Select,
   StatusBadge,
   ThemeToggle,
   X,
   type IconName,
 } from "@linketic/ui";
+import { useAuth } from "../lib/auth";
 import { useScope } from "../lib/scope";
+import { formatRoleLabel } from "../lib/resourceStatus";
 
 interface NavItem {
   label: string;
@@ -32,9 +36,12 @@ export function DashboardShell({
   children: ReactNode;
 }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const { scope } = useScope();
+  const { user, workspaces, logout } = useAuth();
+  const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const activeSlug = scope.workspaceSlug ?? "personal-p";
+  const activeSlug = scope.workspaceSlug ?? workspaces[0]?.slug ?? "personal-p";
 
   useEffect(() => {
     setDrawerOpen(false);
@@ -43,9 +50,7 @@ export function DashboardShell({
   useEffect(() => {
     if (!drawerOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setDrawerOpen(false);
-      }
+      if (event.key === "Escape") setDrawerOpen(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -113,6 +118,16 @@ export function DashboardShell({
     );
   };
 
+  const handleLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await logout();
+      await navigate({ to: "/login" });
+    } finally {
+      setLoggingOut(false);
+    }
+  };
+
   return (
     <div className="dash-app">
       <a className="lk-skip-link" href="#dashboard-main">
@@ -143,6 +158,33 @@ export function DashboardShell({
           </button>
         </div>
 
+        {workspaces.length > 0 ? (
+          <div className="dash-sidebar-footer-text border-b border-[var(--line)] p-3">
+            <label htmlFor="workspace-switcher" className="mb-1 block text-[11px] font-medium text-[var(--muted)]">
+              切换工作空间
+            </label>
+            <Select
+              id="workspace-switcher"
+              value={activeSlug}
+              onChange={(e) => {
+                const nextSlug = e.target.value;
+                if (nextSlug) {
+                  void navigate({
+                    to: "/w/$slug/resources",
+                    params: { slug: nextSlug },
+                  });
+                }
+              }}
+            >
+              {workspaces.map((ws) => (
+                <option key={ws.id} value={ws.slug}>
+                  {ws.name}（{formatRoleLabel(ws.role)}）
+                </option>
+              ))}
+            </Select>
+          </div>
+        ) : null}
+
         <nav className="dash-nav">
           <div className="dash-nav-group-label">工作空间</div>
           {workspaceItems.map(renderNavItem)}
@@ -159,7 +201,9 @@ export function DashboardShell({
             </div>
             <div className="flex items-center justify-between">
               <span>当前空间</span>
-              <span className="lk-mono font-medium text-[var(--fg)]">{activeSlug}</span>
+              <span className="lk-mono max-w-[130px] truncate font-medium text-[var(--fg)]">
+                {activeSlug}
+              </span>
             </div>
             <div className="pt-1 text-[11px]">权限与配额由服务端裁决</div>
           </div>
@@ -189,20 +233,41 @@ export function DashboardShell({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            <div className="hidden sm:block">
-              <StatusBadge
-                tone="neutral"
-                icon="info"
-                label={scope.accountId ? "已认证会话" : "M0 骨架模式"}
-              />
-            </div>
+            {user ? (
+              <div className="hidden items-center gap-2 md:flex">
+                <StatusBadge
+                  tone="ok"
+                  icon="ok"
+                  label={user.email}
+                />
+              </div>
+            ) : (
+              <div className="hidden sm:block">
+                <StatusBadge tone="neutral" icon="info" label="未登录" />
+              </div>
+            )}
+
             <ThemeToggle />
-            <Link
-              to="/login"
-              className="inline-flex h-10 items-center rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-medium text-[var(--fg)] no-underline hover:bg-[var(--surface-subtle)]"
-            >
-              登录
-            </Link>
+
+            {user ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                pending={loggingOut}
+                loadingLabel="退出中…"
+                onClick={() => void handleLogout()}
+              >
+                退出
+              </Button>
+            ) : (
+              <Link
+                to="/login"
+                className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
+              >
+                登录
+              </Link>
+            )}
+
             <IconButton
               icon="notification"
               label="通知中心（M2 开放）"

@@ -11,10 +11,14 @@ import (
 	"syscall"
 	"time"
 
+	goredis "github.com/redis/go-redis/v9"
+
+	"github.com/linketic/linketic/internal/edge"
 	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/platform/config"
 	"github.com/linketic/linketic/internal/platform/db"
 	"github.com/linketic/linketic/internal/platform/logx"
+	"github.com/linketic/linketic/internal/platform/redis"
 )
 
 func main() {
@@ -39,6 +43,19 @@ func main() {
 		os.Exit(1)
 	}
 	defer pool.Close()
+
+	var redisClient *goredis.Client
+	if cfg.RedisURL != "" {
+		if rdb, err := redis.Open(ctx, cfg.RedisURL); err == nil {
+			redisClient = rdb
+			defer func() { _ = redisClient.Close() }()
+		} else {
+			logger.Warn("Redis 暂不可达，边缘网关将使用 L1+主库兜底模式运行")
+		}
+	}
+
+	edgeSvc := edge.NewService(pool, redisClient, cfg, logger)
+	go edgeSvc.StartSyncLoop(ctx)
 
 	checks := []httpapi.DependencyCheck{
 		{
@@ -67,6 +84,7 @@ func main() {
 			Logger:      logger,
 			Checks:      checks,
 			ServiceName: "edge-router",
+			EdgeSlug:    edgeSvc.ServeSlug,
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,

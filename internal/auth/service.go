@@ -1,0 +1,1052 @@
+package auth
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/linketic/linketic/internal/httpapi"
+	"github.com/linketic/linketic/internal/platform/audit"
+	"github.com/linketic/linketic/internal/platform/config"
+	"github.com/linketic/linketic/internal/platform/crypto"
+	"github.com/linketic/linketic/internal/platform/httpx"
+	"github.com/linketic/linketic/internal/platform/id"
+	"github.com/linketic/linketic/internal/platform/jsonx"
+	"github.com/linketic/linketic/internal/platform/logx"
+	"github.com/linketic/linketic/internal/platform/outbox"
+	"github.com/linketic/linketic/internal/platform/password"
+	"github.com/linketic/linketic/internal/platform/tx"
+	"github.com/linketic/linketic/internal/resources"
+)
+
+const (
+	// FreePlanID 对应 db/postgres/002_plans.sql 中的 free 套餐版本 ID。
+	FreePlanID = "00000000-0000-4000-8000-000000000051"
+
+	sessionAbsoluteTTL = 30 * 24 * time.Hour
+	sessionIdleTTL     = 7 * 24 * time.Hour
+	verifyTokenTTL     = 24 * time.Hour
+	resendCooldown     = 60 * time.Second
+	handoffTTL         = 10 * time.Minute
+
+	preCookieProd = "__Host-lk-pre"
+	preCookieDev  = "lk_pre"
+)
+
+// Service 实现 M1 身份认证、邮箱验证、会话管理、法律版本查询与官网草稿交接。
+type Service struct {
+	Pool   *pgxpool.Pool
+	Config config.Config
+	Cipher *crypto.Cipher
+}
+
+// NewService 创建认证服务实例。
+func NewService(pool *pgxpool.Pool, cfg config.Config) (*Service, error) {
+	if cfg.FieldEncryptionKey == "" {
+		return nil, errors.New("缺少 FIELD_ENCRYPTION_KEY，无法初始化认证加密器")
+	}
+	cipher, err := crypto.NewCipherFromEncoded(cfg.FieldEncryptionKey)
+	if err != nil {
+		return nil, fmt.Errorf("初始化 FIELD_ENCRYPTION_KEY 失败: %w", err)
+	}
+	return &Service{
+		Pool:   pool,
+		Config: cfg,
+		Cipher: cipher,
+	}, nil
+}
+
+func (s *Service) sessionCookieName() string {
+	if s.Config.CookieSecure {
+		return httpapi.CustomerSessionCookieName
+	}
+	return httpapi.CustomerSessionDevCookieName
+}
+
+func (s *Service) csrfCookieName() string {
+	if s.Config.CookieSecure {
+		return httpapi.CustomerCSRFCookieName
+	}
+	return httpapi.CustomerCSRFDevCookieName
+}
+
+func (s *Service) preCookieName() string {
+	if s.Config.CookieSecure {
+		return preCookieProd
+	}
+	return preCookieDev
+}
+
+func (s *Service) setCookie(w http.ResponseWriter, name, value string, maxAge int, httpOnly bool) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     name,
+		Value:    value,
+		Path:     "/",
+		MaxAge:   maxAge,
+		HttpOnly: httpOnly,
+		Secure:   s.Config.CookieSecure,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func (s *Service) ensurePreCookie(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+	if c, err := r.Cookie(s.preCookieName()); err == nil && len(c.Value) >= 16 {
+		return crypto.SHA256Bytes([]byte(c.Value)), nil
+	}
+	raw, digest, err := crypto.RandomToken(32)
+	if err != nil {
+		return nil, err
+	}
+	s.setCookie(w, s.preCookieName(), raw, int((24 * time.Hour).Seconds()), true)
+	return digest, nil
+}
+
+func (s *Service) readPreCookieDigest(r *http.Request) ([]byte, bool) {
+	c, err := r.Cookie(s.preCookieName())
+	if err != nil || len(c.Value) < 16 {
+		return nil, false
+	}
+	return crypto.SHA256Bytes([]byte(c.Value)), true
+}
+
+func (s *Service) ensureCSRFCookie(w http.ResponseWriter, r *http.Request, rotate bool) (string, error) {
+	if !rotate {
+		if c, err := r.Cookie(s.csrfCookieName()); err == nil && len(c.Value) >= 16 {
+			return c.Value, nil
+		}
+	}
+	raw, _, err := crypto.RandomToken(32)
+	if err != nil {
+		return "", err
+	}
+	// CSRF Cookie 设为 HttpOnly=false 以便同源前端读取或直接用 bootstrap 返回值（均支持双提交校验）
+	s.setCookie(w, s.csrfCookieName(), raw, int((24 * time.Hour).Seconds()), false)
+	return raw, nil
+}
+
+func (s *Service) readSessionToken(r *http.Request) string {
+	for _, name := range []string{s.sessionCookieName(), httpapi.CustomerSessionCookieName, httpapi.CustomerSessionDevCookieName} {
+		if c, err := r.Cookie(name); err == nil && strings.TrimSpace(c.Value) != "" {
+			return strings.TrimSpace(c.Value)
+		}
+	}
+	return ""
+}
+
+// ResolveSession 校验客户会话 Cookie，返回已认证主体（严格核对撤销、过期、闲置、auth_epoch 与用户状态）。
+func (s *Service) ResolveSession(ctx context.Context, r *http.Request) (httpapi.AuthPrincipal, bool) {
+	raw := s.readSessionToken(r)
+	if raw == "" {
+		return httpapi.AuthPrincipal{}, false
+	}
+	digest := crypto.SHA256Bytes([]byte(raw))
+
+	var sessID, userID uuid.UUID
+	var sessEpoch, userEpoch int
+	var state, email string
+	var expiresAt, seenAt time.Time
+	var revokedAt *time.Time
+
+	err := s.Pool.QueryRow(ctx, `
+		SELECT s.id, s.user_id, s.epoch, s.expires_at, s.seen_at, s.revoked_at,
+		       u.auth_epoch, u.state,
+		       COALESCE((SELECT address FROM user_emails ue WHERE ue.user_id = u.id AND ue.is_primary = true LIMIT 1), '')
+		FROM sessions s
+		JOIN users u ON u.id = s.user_id
+		WHERE s.digest = $1
+	`, digest).Scan(&sessID, &userID, &sessEpoch, &expiresAt, &seenAt, &revokedAt, &userEpoch, &state, &email)
+	if err != nil {
+		return httpapi.AuthPrincipal{}, false
+	}
+	now := time.Now().UTC()
+	if revokedAt != nil || !expiresAt.After(now) || seenAt.Add(sessionIdleTTL).Before(now) {
+		return httpapi.AuthPrincipal{}, false
+	}
+	if sessEpoch != userEpoch || state != "active" {
+		return httpapi.AuthPrincipal{}, false
+	}
+
+	// 异步或轻量刷新 seen_at（间隔超过 5 分钟才更新减少写放大）
+	if now.Sub(seenAt) > 5*time.Minute {
+		_, _ = s.Pool.Exec(ctx, `UPDATE sessions SET seen_at = now() WHERE id = $1`, sessID)
+	}
+
+	return httpapi.AuthPrincipal{
+		UserID:    userID,
+		SessionID: sessID,
+		Email:     email,
+		State:     state,
+		Epoch:     userEpoch,
+	}, true
+}
+
+// RequireSession 中间件保护需要登录的客户 API 路由。
+func (s *Service) RequireSession(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		principal, ok := s.ResolveSession(r.Context(), r)
+		if !ok {
+			httpapi.WriteUnauthorized(w, r, "")
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(httpapi.WithAuthPrincipal(r.Context(), principal)))
+	})
+}
+
+// UserDTO 对应 contracts/openapi.yaml User。
+type UserDTO struct {
+	ID          string   `json:"id"`
+	DisplayName string   `json:"display_name"`
+	Email       string   `json:"email"`
+	TimeZone    string   `json:"time_zone"`
+	Methods     []string `json:"methods"`
+	MFA         bool     `json:"mfa"`
+	State       string   `json:"state"`
+}
+
+// HandleBootstrap 处理 GET /api/v1/auth/bootstrap。
+func (s *Service) HandleBootstrap(w http.ResponseWriter, r *http.Request) {
+	if _, err := s.ensurePreCookie(w, r); err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	csrf, err := s.ensureCSRFCookie(w, r, false)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	providers := []map[string]any{
+		{"method": "password", "enabled": true},
+		{"method": "google", "enabled": false},
+		{"method": "github", "enabled": false},
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"csrf":      csrf,
+		"providers": providers,
+		"region":    s.Config.Region,
+	})
+}
+
+// HandleListPolicies 处理 GET /api/v1/legal。
+func (s *Service) HandleListPolicies(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.Pool.Query(r.Context(), `
+		SELECT DISTINCT ON (document) id, document, version, digest, effective_at
+		FROM legal_versions
+		ORDER BY document ASC, effective_at DESC
+	`)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	defer rows.Close()
+
+	baseWeb := strings.TrimRight(s.Config.WebOrigin, "/")
+	items := make([]map[string]any, 0, 3)
+	for rows.Next() {
+		var vid uuid.UUID
+		var doc, ver, digest string
+		var eff time.Time
+		if err := rows.Scan(&vid, &doc, &ver, &digest, &eff); err != nil {
+			httpapi.WriteInternal(w, r)
+			return
+		}
+		items = append(items, map[string]any{
+			"id":           vid.String(),
+			"document":     doc,
+			"version":      ver,
+			"digest":       digest,
+			"url":          baseWeb + "/legal/" + doc,
+			"effective_at": eff.UTC().Format(time.RFC3339),
+		})
+	}
+	if err := rows.Err(); err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"items":       items,
+		"next_cursor": nil,
+	})
+}
+
+// RegisterInput 对应 contracts/schemas/RegisterInput.json。
+type RegisterInput struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+	Legal    struct {
+		TermsID     string `json:"terms_id"`
+		PrivacyID   string `json:"privacy_id"`
+		AcceptTerms bool   `json:"accept_terms"`
+		Marketing   bool   `json:"marketing"`
+	} `json:"legal"`
+}
+
+func normalizeEmail(raw string) (display, key string, ok bool) {
+	s := strings.TrimSpace(raw)
+	if len(s) < 5 || len(s) > 254 || strings.ContainsAny(s, " \t\r\n") {
+		return "", "", false
+	}
+	at := strings.LastIndex(s, "@")
+	if at <= 0 || at >= len(s)-3 {
+		return "", "", false
+	}
+	local := s[:at]
+	domain := strings.ToLower(s[at+1:])
+	if !strings.Contains(domain, ".") {
+		return "", "", false
+	}
+	// 保留展示原文，登录键仅大小写不敏感（不删加号、点号，见 docs/07-identity.md）
+	return local + "@" + domain, strings.ToLower(local) + "@" + domain, true
+}
+
+// HandleRegister 处理 POST /api/v1/auth/register。
+// 始终返回中性下一步 verify_email（防止枚举已注册邮箱）。
+func (s *Service) HandleRegister(w http.ResponseWriter, r *http.Request) {
+	var input RegisterInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "注册信息格式不正确或包含未知字段。", nil)
+		return
+	}
+	displayEmail, emailKey, ok := normalizeEmail(input.Email)
+	if !ok {
+		httpapi.WriteBadRequest(w, r, "请输入有效的邮箱地址。", map[string]string{"email": "邮箱格式无效"})
+		return
+	}
+	pwLen := utf8.RuneCountInString(input.Password)
+	if pwLen < 15 || pwLen > 128 {
+		httpapi.WriteBadRequest(w, r, "密码长度需在 15–128 个字符之间。", map[string]string{"password": "需为 15–128 个字符"})
+		return
+	}
+	if !input.Legal.AcceptTerms {
+		httpapi.WriteBadRequest(w, r, "请先阅读并同意服务条款。", map[string]string{"legal.accept_terms": "必须同意服务条款"})
+		return
+	}
+	termsID, err1 := uuid.Parse(strings.TrimSpace(input.Legal.TermsID))
+	privacyID, err2 := uuid.Parse(strings.TrimSpace(input.Legal.PrivacyID))
+	if err1 != nil || err2 != nil {
+		httpapi.WriteBadRequest(w, r, "法律条款版本无效，请刷新页面后重试。", map[string]string{"legal": "条款版本无效"})
+		return
+	}
+
+	pwHash, err := password.Hash(input.Password)
+	if err != nil {
+		httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"password": err.Error()})
+		return
+	}
+
+	// 核验条款版本存在且匹配类型
+	var legalCount int
+	err = s.Pool.QueryRow(r.Context(), `
+		SELECT COUNT(*) FROM legal_versions
+		WHERE (id = $1 AND document = 'terms') OR (id = $2 AND document = 'privacy')
+	`, termsID, privacyID).Scan(&legalCount)
+	if err != nil || legalCount != 2 {
+		httpapi.WriteBadRequest(w, r, "当前法律条款版本已更新或无效，请刷新页面。", map[string]string{"legal": "条款版本无效"})
+		return
+	}
+
+	// 检查是否已有已验证主邮箱（若已存在则不泄露、不覆盖，返回中性 verify_email）
+	var verifiedExists bool
+	if err := s.Pool.QueryRow(r.Context(), `
+		SELECT EXISTS(
+			SELECT 1 FROM user_emails
+			WHERE email_key = $1 AND verified_at IS NOT NULL AND retired_at IS NULL
+		)
+	`, emailKey).Scan(&verifiedExists); err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	if verifiedExists {
+		httpx.WriteJSON(w, http.StatusAccepted, map[string]any{
+			"next": "verify_email",
+		})
+		return
+	}
+
+	rawToken, tokenDigest, err := crypto.RandomToken(32)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	userID := id.NewV7()
+	emailID := id.NewV7()
+	tokID := id.NewV7()
+	expiresAt := time.Now().UTC().Add(verifyTokenTTL)
+
+	displayName := strings.Split(displayEmail, "@")[0]
+	if len([]rune(displayName)) > 80 {
+		displayName = string([]rune(displayName)[:80])
+	}
+
+	recipientCipher, err := s.Cipher.Encrypt([]byte(displayEmail), []byte("mail:"+tokID.String()))
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	verifyURL := strings.TrimRight(s.Config.AppOrigin, "/") + "/verify-email?token=" + rawToken
+	reqID := logx.RequestIDFromContext(r.Context())
+	if reqID == "" {
+		reqID = id.NewV7().String()
+	}
+
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		// 创建 pending 用户（未验证邮箱不永久占位）
+		if _, err := pgtx.Exec(r.Context(), `
+			INSERT INTO users (id, display_name, time_zone, state, auth_epoch)
+			VALUES ($1, $2, 'Asia/Shanghai', 'pending', 1)
+		`, userID, displayName); err != nil {
+			return err
+		}
+		if _, err := pgtx.Exec(r.Context(), `
+			INSERT INTO user_emails (id, user_id, address, email_key, verified_at, is_primary)
+			VALUES ($1, $2, $3, $4, NULL, false)
+		`, emailID, userID, displayEmail, emailKey); err != nil {
+			return err
+		}
+		if _, err := pgtx.Exec(r.Context(), `
+			INSERT INTO credentials (user_id, password_hash)
+			VALUES ($1, $2)
+		`, userID, pwHash); err != nil {
+			return err
+		}
+		if _, err := pgtx.Exec(r.Context(), `
+			INSERT INTO action_tokens (id, purpose, digest, user_id, binding_id, expires_at)
+			VALUES ($1, 'verify_email', $2, $3, $4, $5)
+		`, tokID, tokenDigest, userID, emailID, expiresAt); err != nil {
+			return err
+		}
+		// 记录法律同意事件
+		if _, err := pgtx.Exec(r.Context(), `
+			INSERT INTO legal_events (id, user_id, version_id, source, action, purpose)
+			VALUES ($1, $2, $3, 'register', 'accept', 'terms')
+		`, id.NewV7(), userID, termsID); err != nil {
+			return err
+		}
+		if _, err := pgtx.Exec(r.Context(), `
+			INSERT INTO legal_events (id, user_id, version_id, source, action, purpose)
+			VALUES ($1, $2, $3, 'register', 'notice', 'privacy')
+		`, id.NewV7(), userID, privacyID); err != nil {
+			return err
+		}
+		if input.Legal.Marketing {
+			if _, err := pgtx.Exec(r.Context(), `
+				INSERT INTO legal_events (id, user_id, version_id, source, action, purpose)
+				VALUES ($1, $2, $3, 'register', 'consent', 'marketing')
+			`, id.NewV7(), userID, privacyID); err != nil {
+				return err
+			}
+		}
+
+		// 入队验证邮件（收件人加密存储，不把明文邮箱放进 outbox）
+		if _, err := outbox.Enqueue(r.Context(), pgtx, outbox.Event{
+			Topic:       "mail.send",
+			BusinessKey: "verify:" + tokID.String(),
+			Payload: map[string]any{
+				"template_key":     "verify",
+				"mail_id":          tokID.String(),
+				"recipient_cipher": base64.StdEncoding.EncodeToString(recipientCipher),
+				"recipient_digest": base64.StdEncoding.EncodeToString(crypto.SHA256Bytes([]byte(emailKey))),
+				"aad":              "mail:" + tokID.String(),
+				"action_url":       verifyURL,
+				"vars": map[string]string{
+					"expires": "24 小时",
+				},
+			},
+		}); err != nil {
+			return err
+		}
+
+		_, err = audit.Record(r.Context(), pgtx, audit.Entry{
+			ActorKind:  "user",
+			ActorID:    &userID,
+			Event:      "auth.register_requested",
+			ObjectKind: "user",
+			ObjectID:   &userID,
+			RequestID:  reqID,
+			Facts:      map[string]any{"region": s.Config.Region},
+		})
+		return err
+	})
+	if txErr != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{
+		"next": "verify_email",
+	})
+}
+
+// VerifyEmailInput 对应 VerifyEmailInput。
+type VerifyEmailInput struct {
+	Token string `json:"token"`
+}
+
+// HandleVerifyEmail 处理 POST /api/v1/auth/email/verify（仅 POST 消费，单次有效，原子激活用户与唯一个人空间）。
+func (s *Service) HandleVerifyEmail(w http.ResponseWriter, r *http.Request) {
+	var input VerifyEmailInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil || strings.TrimSpace(input.Token) == "" {
+		httpapi.WriteBadRequest(w, r, "验证令牌格式无效。", map[string]string{"token": "不能为空"})
+		return
+	}
+	digest := crypto.SHA256Bytes([]byte(strings.TrimSpace(input.Token)))
+	errExpired := errors.New("ticket_expired")
+	errConflict := errors.New("email_already_verified")
+
+	var userID, wsID, sessID uuid.UUID
+	var displayName, emailAddr, timeZone, userState string
+	var userEpoch int
+	var rawSession string
+	var sessDigest []byte
+
+	rawSession, sessDigest, err := crypto.RandomToken(32)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	reqID := logx.RequestIDFromContext(r.Context())
+	if reqID == "" {
+		reqID = id.NewV7().String()
+	}
+
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		var tokID, emailID uuid.UUID
+		var usedAt *time.Time
+		var expiresAt time.Time
+		err := pgtx.QueryRow(r.Context(), `
+			SELECT id, user_id, binding_id, expires_at, used_at
+			FROM action_tokens
+			WHERE digest = $1 AND purpose = 'verify_email'
+			FOR UPDATE
+		`, digest).Scan(&tokID, &userID, &emailID, &expiresAt, &usedAt)
+		if err != nil {
+			return errExpired
+		}
+		if usedAt != nil || !expiresAt.After(time.Now().UTC()) {
+			return errExpired
+		}
+
+		// 立即消费令牌，防并发重放（AT-006/007）
+		if _, err := pgtx.Exec(r.Context(), `UPDATE action_tokens SET used_at = now() WHERE id = $1`, tokID); err != nil {
+			return err
+		}
+
+		var emailKey string
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT address, email_key FROM user_emails WHERE id = $1 AND user_id = $2
+		`, emailID, userID).Scan(&emailAddr, &emailKey); err != nil {
+			return errExpired
+		}
+
+		// 确保该已验证邮箱未被其他账号先一步激活
+		var taken bool
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT EXISTS(
+				SELECT 1 FROM user_emails
+				WHERE email_key = $1 AND verified_at IS NOT NULL AND retired_at IS NULL AND user_id <> $2
+			)
+		`, emailKey, userID).Scan(&taken); err != nil {
+			return err
+		}
+		if taken {
+			return errConflict
+		}
+
+		// 激活邮箱与用户
+		if _, err := pgtx.Exec(r.Context(), `
+			UPDATE user_emails SET verified_at = now(), is_primary = true, retired_at = NULL
+			WHERE id = $1
+		`, emailID); err != nil {
+			return err
+		}
+		if _, err := pgtx.Exec(r.Context(), `
+			UPDATE users SET state = 'active' WHERE id = $1 AND state = 'pending'
+		`, userID); err != nil {
+			return err
+		}
+
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT display_name, time_zone, state, auth_epoch FROM users WHERE id = $1
+		`, userID).Scan(&displayName, &timeZone, &userState, &userEpoch); err != nil {
+			return err
+		}
+		if userState != "active" {
+			return errExpired
+		}
+
+		// 幂等创建唯一个人空间（personal_for 唯一约束保证不会重复创建）
+		err = pgtx.QueryRow(r.Context(), `SELECT id FROM workspaces WHERE personal_for = $1`, userID).Scan(&wsID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			wsID = id.NewV7()
+			wsSlug := "p-" + strings.ReplaceAll(wsID.String()[:13], "-", "")
+			if _, err := pgtx.Exec(r.Context(), `
+				INSERT INTO workspaces (id, name, slug, personal_for, plan_id, region, state, billing_email)
+				VALUES ($1, '个人空间', $2, $3, $4, $5, 'active', $6)
+			`, wsID, wsSlug, userID, uuid.MustParse(FreePlanID), s.Config.Region, emailAddr); err != nil {
+				return err
+			}
+			if _, err := pgtx.Exec(r.Context(), `
+				INSERT INTO members (workspace_id, user_id, role)
+				VALUES ($1, $2, 'owner')
+			`, wsID, userID); err != nil {
+				return err
+			}
+			// 发送欢迎邮件
+			welcomeID := id.NewV7()
+			rc, err := s.Cipher.Encrypt([]byte(emailAddr), []byte("mail:"+welcomeID.String()))
+			if err != nil {
+				return err
+			}
+			if _, err := outbox.Enqueue(r.Context(), pgtx, outbox.Event{
+				WorkspaceID: &wsID,
+				Topic:       "mail.send",
+				BusinessKey: "welcome:" + userID.String(),
+				Payload: map[string]any{
+					"template_key":     "welcome",
+					"mail_id":          welcomeID.String(),
+					"recipient_cipher": base64.StdEncoding.EncodeToString(rc),
+					"recipient_digest": base64.StdEncoding.EncodeToString(crypto.SHA256Bytes([]byte(emailKey))),
+					"aad":              "mail:" + welcomeID.String(),
+					"action_url":       strings.TrimRight(s.Config.AppOrigin, "/") + "/w/" + wsSlug + "/resources",
+					"vars": map[string]string{
+						"brand": s.Config.BrandName,
+					},
+				},
+			}); err != nil {
+				return err
+			}
+		} else if err != nil {
+			return err
+		}
+
+		// 使该用户其余未消费的 verify_email 令牌失效
+		if _, err := pgtx.Exec(r.Context(), `
+			UPDATE action_tokens SET used_at = now()
+			WHERE user_id = $1 AND purpose = 'verify_email' AND used_at IS NULL
+		`, userID); err != nil {
+			return err
+		}
+
+		// 签发正式会话
+		sessID = id.NewV7()
+		if _, err := pgtx.Exec(r.Context(), `
+			INSERT INTO sessions (id, user_id, digest, epoch, device_label, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6)
+		`, sessID, userID, sessDigest, userEpoch, truncateStr(r.UserAgent(), 80), time.Now().UTC().Add(sessionAbsoluteTTL)); err != nil {
+			return err
+		}
+
+		_, err = audit.Record(r.Context(), pgtx, audit.Entry{
+			WorkspaceID: &wsID,
+			ActorKind:   "user",
+			ActorID:     &userID,
+			Event:       "auth.email_verified",
+			ObjectKind:  "user",
+			ObjectID:    &userID,
+			RequestID:   reqID,
+			Facts:       map[string]any{"workspace_created": true},
+		})
+		return err
+	})
+
+	if txErr != nil {
+		switch {
+		case errors.Is(txErr, errExpired):
+			httpx.WriteProblem(w, r, http.StatusGone, "ticket_expired", "验证链接已失效", "该验证链接已使用或已过期，请重新发送验证邮件。", nil)
+		case errors.Is(txErr, errConflict):
+			httpapi.WriteConflict(w, r, "email_already_verified", "邮箱已被验证", "该邮箱已关联其他有效账号，请直接登录。")
+		default:
+			httpapi.WriteInternal(w, r)
+		}
+		return
+	}
+
+	s.setCookie(w, s.sessionCookieName(), rawSession, int(sessionAbsoluteTTL.Seconds()), true)
+	csrf, _ := s.ensureCSRFCookie(w, r, true)
+
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"next": "complete",
+		"csrf": csrf,
+		"user": UserDTO{
+			ID:          userID.String(),
+			DisplayName: displayName,
+			Email:       emailAddr,
+			TimeZone:    timeZone,
+			Methods:     []string{"password"},
+			MFA:         false,
+			State:       userState,
+		},
+	})
+}
+
+// ResendVerificationInput 对应 ResendVerificationInput。
+type ResendVerificationInput struct {
+	Email string `json:"email"`
+}
+
+// HandleResendVerification 处理 POST /api/v1/auth/email/resend（60s 冷却 + 中性响应）。
+func (s *Service) HandleResendVerification(w http.ResponseWriter, r *http.Request) {
+	var input ResendVerificationInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "请求格式无效。", nil)
+		return
+	}
+	displayEmail, emailKey, ok := normalizeEmail(input.Email)
+	if !ok {
+		httpapi.WriteBadRequest(w, r, "请输入有效的邮箱地址。", map[string]string{"email": "邮箱格式无效"})
+		return
+	}
+
+	// 查询最近一个 pending 注册记录；无论是否存在均返回中性 ok 避免账号枚举
+	var userID, emailID uuid.UUID
+	err := s.Pool.QueryRow(r.Context(), `
+		SELECT u.id, ue.id
+		FROM user_emails ue
+		JOIN users u ON u.id = ue.user_id
+		WHERE ue.email_key = $1 AND ue.verified_at IS NULL AND u.state = 'pending'
+		ORDER BY u.created_at DESC
+		LIMIT 1
+	`, emailKey).Scan(&userID, &emailID)
+	if err != nil {
+		httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+
+	// 60s 冷却检查
+	var recent bool
+	_ = s.Pool.QueryRow(r.Context(), `
+		SELECT EXISTS(
+			SELECT 1 FROM action_tokens
+			WHERE user_id = $1 AND purpose = 'verify_email' AND created_at > $2
+		)
+	`, userID, time.Now().UTC().Add(-resendCooldown)).Scan(&recent)
+	if recent {
+		httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+
+	rawToken, tokenDigest, err := crypto.RandomToken(32)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	tokID := id.NewV7()
+	rc, err := s.Cipher.Encrypt([]byte(displayEmail), []byte("mail:"+tokID.String()))
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	verifyURL := strings.TrimRight(s.Config.AppOrigin, "/") + "/verify-email?token=" + rawToken
+
+	_ = tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
+		// 旧同目的令牌失效
+		if _, err := pgtx.Exec(r.Context(), `
+			UPDATE action_tokens SET used_at = now()
+			WHERE user_id = $1 AND purpose = 'verify_email' AND used_at IS NULL
+		`, userID); err != nil {
+			return err
+		}
+		if _, err := pgtx.Exec(r.Context(), `
+			INSERT INTO action_tokens (id, purpose, digest, user_id, binding_id, expires_at)
+			VALUES ($1, 'verify_email', $2, $3, $4, $5)
+		`, tokID, tokenDigest, userID, emailID, time.Now().UTC().Add(verifyTokenTTL)); err != nil {
+			return err
+		}
+		_, err := outbox.Enqueue(r.Context(), pgtx, outbox.Event{
+			Topic:       "mail.send",
+			BusinessKey: "verify:" + tokID.String(),
+			Payload: map[string]any{
+				"template_key":     "verify",
+				"mail_id":          tokID.String(),
+				"recipient_cipher": base64.StdEncoding.EncodeToString(rc),
+				"recipient_digest": base64.StdEncoding.EncodeToString(crypto.SHA256Bytes([]byte(emailKey))),
+				"aad":              "mail:" + tokID.String(),
+				"action_url":       verifyURL,
+				"vars": map[string]string{
+					"expires": "24 小时",
+				},
+			},
+		})
+		return err
+	})
+
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// LoginInput 对应 LoginInput。
+type LoginInput struct {
+	Email      string  `json:"email"`
+	Password   string  `json:"password"`
+	ReturnPath *string `json:"return_path"`
+}
+
+// HandleLogin 处理 POST /api/v1/auth/login（统一错误文案、轮换会话与 CSRF）。
+func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) {
+	var input LoginInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "登录信息格式无效。", nil)
+		return
+	}
+	_, emailKey, ok := normalizeEmail(input.Email)
+	if !ok || input.Password == "" {
+		httpapi.WriteUnauthorized(w, r, "邮箱或密码不正确。")
+		return
+	}
+
+	var userID uuid.UUID
+	var displayName, emailAddr, timeZone, userState, pwHash string
+	var userEpoch int
+
+	err := s.Pool.QueryRow(r.Context(), `
+		SELECT u.id, u.display_name, ue.address, u.time_zone, u.state, u.auth_epoch, c.password_hash
+		FROM user_emails ue
+		JOIN users u ON u.id = ue.user_id
+		JOIN credentials c ON c.user_id = u.id
+		WHERE ue.email_key = $1 AND ue.verified_at IS NOT NULL AND ue.retired_at IS NULL AND ue.is_primary = true
+	`, emailKey).Scan(&userID, &displayName, &emailAddr, &timeZone, &userState, &userEpoch, &pwHash)
+	if err != nil {
+		httpapi.WriteUnauthorized(w, r, "邮箱或密码不正确。")
+		return
+	}
+	match, err := password.Verify(input.Password, pwHash)
+	if err != nil || !match {
+		httpapi.WriteUnauthorized(w, r, "邮箱或密码不正确。")
+		return
+	}
+	if userState != "active" {
+		httpapi.WriteForbidden(w, r, "account_unavailable", "账号当前不可登录", "账号处于受限、待验证或关闭状态。")
+		return
+	}
+
+	rawSession, sessDigest, err := crypto.RandomToken(32)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	sessID := id.NewV7()
+	reqID := logx.RequestIDFromContext(r.Context())
+	if reqID == "" {
+		reqID = id.NewV7().String()
+	}
+
+	err = tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
+		if _, err := pgtx.Exec(r.Context(), `
+			INSERT INTO sessions (id, user_id, digest, epoch, device_label, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6)
+		`, sessID, userID, sessDigest, userEpoch, truncateStr(r.UserAgent(), 80), time.Now().UTC().Add(sessionAbsoluteTTL)); err != nil {
+			return err
+		}
+		_, err := audit.Record(r.Context(), pgtx, audit.Entry{
+			ActorKind:  "user",
+			ActorID:    &userID,
+			Event:      "auth.login_succeeded",
+			ObjectKind: "session",
+			ObjectID:   &sessID,
+			RequestID:  reqID,
+		})
+		return err
+	})
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+
+	s.setCookie(w, s.sessionCookieName(), rawSession, int(sessionAbsoluteTTL.Seconds()), true)
+	csrf, _ := s.ensureCSRFCookie(w, r, true)
+
+	resp := map[string]any{
+		"next": "complete",
+		"csrf": csrf,
+		"user": UserDTO{
+			ID:          userID.String(),
+			DisplayName: displayName,
+			Email:       emailAddr,
+			TimeZone:    timeZone,
+			Methods:     []string{"password"},
+			MFA:         false,
+			State:       userState,
+		},
+	}
+	if input.ReturnPath != nil && strings.HasPrefix(*input.ReturnPath, "/") && !strings.HasPrefix(*input.ReturnPath, "//") {
+		resp["return_path"] = *input.ReturnPath
+	}
+	httpx.WriteJSON(w, http.StatusOK, resp)
+}
+
+// HandleLogout 处理 POST /api/v1/auth/logout。
+func (s *Service) HandleLogout(w http.ResponseWriter, r *http.Request) {
+	if raw := s.readSessionToken(r); raw != "" {
+		digest := crypto.SHA256Bytes([]byte(raw))
+		_, _ = s.Pool.Exec(r.Context(), `UPDATE sessions SET revoked_at = now() WHERE digest = $1`, digest)
+	}
+	s.setCookie(w, s.sessionCookieName(), "", -1, true)
+	s.setCookie(w, s.csrfCookieName(), "", -1, false)
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// HandleGetMe 处理 GET /api/v1/me。
+func (s *Service) HandleGetMe(w http.ResponseWriter, r *http.Request) {
+	principal, ok := httpapi.AuthPrincipalFromContext(r.Context())
+	if !ok {
+		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	var dto UserDTO
+	var uid uuid.UUID
+	err := s.Pool.QueryRow(r.Context(), `
+		SELECT u.id, u.display_name,
+		       COALESCE((SELECT address FROM user_emails ue WHERE ue.user_id = u.id AND ue.is_primary = true LIMIT 1), ''),
+		       u.time_zone, u.state
+		FROM users u WHERE u.id = $1
+	`, principal.UserID).Scan(&uid, &dto.DisplayName, &dto.Email, &dto.TimeZone, &dto.State)
+	if err != nil {
+		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	dto.ID = uid.String()
+	dto.Methods = []string{"password"}
+	dto.MFA = false
+	httpx.WriteJSON(w, http.StatusOK, dto)
+}
+
+// CreateHandoffInput 严格匹配 contracts/openapi.yaml CreateHandoffInput。
+type CreateHandoffInput struct {
+	TargetURL string `json:"target_url"`
+}
+
+// HandleCreateHandoff 处理 POST /api/v1/handoffs（10 分钟加密草稿票据绑定浏览器事务，URL 绝不带原始输入）。
+func (s *Service) HandleCreateHandoff(w http.ResponseWriter, r *http.Request) {
+	var input CreateHandoffInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "草稿交接参数格式无效。", nil)
+		return
+	}
+	normURL, err := resources.ValidateTargetURL(input.TargetURL, []string{s.Config.ShortHost, s.Config.FileHost})
+	if err != nil {
+		httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"target_url": err.Error()})
+		return
+	}
+	browserDigest, err := s.ensurePreCookie(w, r)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+
+	handoffID := id.NewV7()
+	secret, secretDigest, err := crypto.RandomToken(16)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	payloadBytes, _ := json.Marshal(map[string]string{"target_url": normURL})
+	aad := handoffAAD(handoffID, secretDigest)
+	sealed, err := s.Cipher.Encrypt(payloadBytes, aad)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	expiresAt := time.Now().UTC().Add(handoffTTL)
+
+	if _, err := s.Pool.Exec(r.Context(), `
+		INSERT INTO handoffs (id, browser_digest, payload_cipher, expires_at)
+		VALUES ($1, $2, $3, $4)
+	`, handoffID, browserDigest, sealed, expiresAt); err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+
+	ticket := handoffID.String() + "." + secret
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
+		"ticket":     ticket,
+		"expires_at": expiresAt.Format(time.RFC3339),
+	})
+}
+
+// RedeemHandoffInput 严格匹配 contracts/openapi.yaml RedeemHandoffInput。
+type RedeemHandoffInput struct {
+	Ticket string `json:"ticket"`
+}
+
+// HandleRedeemHandoff 处理 POST /api/v1/handoffs/redeem（需登录 + 浏览器事务绑定 + 原子单次消费）。
+func (s *Service) HandleRedeemHandoff(w http.ResponseWriter, r *http.Request) {
+	if _, ok := httpapi.AuthPrincipalFromContext(r.Context()); !ok {
+		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	var input RedeemHandoffInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "交接票据格式无效。", nil)
+		return
+	}
+	parts := strings.SplitN(strings.TrimSpace(input.Ticket), ".", 2)
+	if len(parts) != 2 {
+		httpx.WriteProblem(w, r, http.StatusGone, "ticket_expired", "草稿票据无效", "交接票据格式无效或已过期。", nil)
+		return
+	}
+	handoffID, err := uuid.Parse(parts[0])
+	if err != nil || len(parts[1]) < 16 {
+		httpx.WriteProblem(w, r, http.StatusGone, "ticket_expired", "草稿票据无效", "交接票据格式无效或已过期。", nil)
+		return
+	}
+	browserDigest, ok := s.readPreCookieDigest(r)
+	if !ok {
+		httpapi.WriteForbidden(w, r, "browser_mismatch", "无法校验来源浏览器", "请回到发起交接的同一浏览器窗口重试。")
+		return
+	}
+
+	var sealed []byte
+	err = s.Pool.QueryRow(r.Context(), `
+		UPDATE handoffs
+		SET consumed_at = now()
+		WHERE id = $1 AND browser_digest = $2 AND consumed_at IS NULL AND expires_at > now()
+		RETURNING payload_cipher
+	`, handoffID, browserDigest).Scan(&sealed)
+	if err != nil {
+		httpx.WriteProblem(w, r, http.StatusGone, "ticket_expired", "草稿票据已失效", "该草稿票据已被使用、来源不匹配或已过期。", nil)
+		return
+	}
+
+	secretDigest := crypto.SHA256Bytes([]byte(parts[1]))
+	plain, err := s.Cipher.Decrypt(sealed, handoffAAD(handoffID, secretDigest))
+	if err != nil {
+		httpx.WriteProblem(w, r, http.StatusGone, "ticket_expired", "草稿票据校验失败", "无法验证该交接票据，请重新从官网提交。", nil)
+		return
+	}
+	var data map[string]string
+	if err := json.Unmarshal(plain, &data); err != nil || data["target_url"] == "" {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{
+		"target_url": data["target_url"],
+	})
+}
+
+func handoffAAD(handoffID uuid.UUID, secretDigest []byte) []byte {
+	h := sha256.New()
+	h.Write(handoffID[:])
+	h.Write(secretDigest)
+	return h.Sum(nil)
+}
+
+func truncateStr(s string, max int) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "未知设备"
+	}
+	r := []rune(s)
+	if len(r) > max {
+		return string(r[:max])
+	}
+	return s
+}

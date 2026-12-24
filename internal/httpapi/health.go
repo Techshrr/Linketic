@@ -28,7 +28,6 @@ type HealthResponse struct {
 	Service      string                      `json:"service"`
 	Env          string                      `json:"env"`
 	Region       string                      `json:"region"`
-	Locale       string                      `json:"locale"`
 	Time         string                      `json:"time"`
 	Dependencies map[string]DependencyStatus `json:"dependencies,omitempty"`
 }
@@ -41,7 +40,6 @@ func LivezHandler(service, env, region string) http.HandlerFunc {
 			Service: service,
 			Env:     env,
 			Region:  region,
-			Locale:  "zh-CN",
 			Time:    time.Now().UTC().Format(time.RFC3339),
 		})
 	}
@@ -109,7 +107,6 @@ func ReadyzHandler(service, env, region string, checks []DependencyCheck) http.H
 			Service:      service,
 			Env:          env,
 			Region:       region,
-			Locale:       "zh-CN",
 			Time:         time.Now().UTC().Format(time.RFC3339),
 			Dependencies: statuses,
 		})

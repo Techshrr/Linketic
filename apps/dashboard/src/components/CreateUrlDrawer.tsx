@@ -1,0 +1,441 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import {
+  Alert,
+  Button,
+  CopyField,
+  Field,
+  Icon,
+  Select,
+  StatusBadge,
+  TextInput,
+  X,
+} from "@linketic/ui";
+import {
+  ApiError,
+  createIdempotencyKey,
+  createUrlResource,
+  fetchResourceDetail,
+  fetchWorkspaceDomains,
+  formatApiError,
+  type ResourceDetail,
+} from "../lib/api";
+import { buildScopePrefix, useScope } from "../lib/scope";
+import { getResourceStatusMeta, normalizeSlugPreview } from "../lib/resourceStatus";
+
+export interface CreateUrlDrawerProps {
+  open: boolean;
+  onClose: () => void;
+  workspaceId: string;
+  workspaceSlug: string;
+  initialTargetUrl?: string;
+  fromHandoff?: boolean;
+  onCreated?: (resource: ResourceDetail) => void;
+}
+
+export function CreateUrlDrawer({
+  open,
+  onClose,
+  workspaceId,
+  workspaceSlug,
+  initialTargetUrl = "",
+  fromHandoff = false,
+  onCreated,
+}: CreateUrlDrawerProps) {
+  const { scope } = useScope();
+  const queryClient = useQueryClient();
+  const [targetUrl, setTargetUrl] = useState(initialTargetUrl);
+  const [slug, setSlug] = useState("");
+  const [title, setTitle] = useState("");
+  const [domainId, setDomainId] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [created, setCreated] = useState<ResourceDetail | null>(null);
+  const idempotencyKeyRef = useRef<string>(createIdempotencyKey());
+  const firstInputId = "create-url-target-input";
+
+  const domainsQuery = useQuery({
+    queryKey: [...buildScopePrefix({ ...scope, workspaceId }), "domains"],
+    queryFn: ({ signal }) => fetchWorkspaceDomains(workspaceId, signal),
+    enabled: open && Boolean(workspaceId),
+    staleTime: 60_000,
+  });
+
+  const shortDomains = (domainsQuery.data ?? []).filter(
+    (d) => d.purpose === "short" && d.state === "active",
+  );
+
+  // 打开抽屉时重置表单状态与新的幂等键；若来自 handoff 则仅预填，绝不自动提交
+  useEffect(() => {
+    if (!open) return;
+    idempotencyKeyRef.current = createIdempotencyKey();
+    setTargetUrl(initialTargetUrl);
+    setSlug("");
+    setTitle("");
+    setError(null);
+    setFieldErrors({});
+    setCreated(null);
+    window.setTimeout(() => document.getElementById(firstInputId)?.focus(), 60);
+  }, [open, initialTargetUrl]);
+
+  // 自动选择默认公共短域 s.gojet.test（否则首个可用短域）
+  useEffect(() => {
+    if (!open || domainId) return;
+    if (shortDomains.length === 0) return;
+    const preferred = shortDomains.find((d) => d.hostname === "s.gojet.test") ?? shortDomains[0];
+    if (preferred) setDomainId(preferred.id);
+  }, [open, domainId, shortDomains]);
+
+  // ESC 关闭抽屉
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
+  // 创建后若处于审核中，自动每 1.5s 轮询详情直到有最终审核结果
+  useEffect(() => {
+    if (!open || !created || created.review !== "pending") return;
+    let cancelled = false;
+    const timer = window.setInterval(async () => {
+      try {
+        const next = await fetchResourceDetail(workspaceId, created.id);
+        if (!cancelled) {
+          setCreated(next.data);
+          if (next.data.review !== "pending") {
+            void queryClient.invalidateQueries({
+              queryKey: [...buildScopePrefix({ ...scope, workspaceId }), "resources"],
+            });
+          }
+        }
+      } catch {
+        // 忽略偶发轮询失败，下次重试
+      }
+    }, 1500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [open, created, workspaceId, queryClient, scope]);
+
+  if (!open) return null;
+
+  const selectedDomain = shortDomains.find((d) => d.id === domainId);
+  const slugPreview = normalizeSlugPreview(slug);
+
+  const resetForAnother = () => {
+    idempotencyKeyRef.current = createIdempotencyKey();
+    setTargetUrl("");
+    setSlug("");
+    setTitle("");
+    setError(null);
+    setFieldErrors({});
+    setCreated(null);
+    window.setTimeout(() => document.getElementById(firstInputId)?.focus(), 60);
+  };
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    setFieldErrors({});
+
+    const trimmedUrl = targetUrl.trim();
+    if (!trimmedUrl || !/^https?:\/\//i.test(trimmedUrl)) {
+      setFieldErrors({ target_url: "请输入以 http:// 或 https:// 开头的完整目标网址。" });
+      return;
+    }
+    if (!domainId) {
+      setFieldErrors({ domain_id: "请选择一个可用的短网址域名。" });
+      return;
+    }
+    if (slug.trim() && (slugPreview.length < 2 || slugPreview.length > 128)) {
+      setFieldErrors({ slug: "自定义别名长度需为 2–128 位小写字母、数字、下划线或连字符。" });
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const result = await createUrlResource(
+        workspaceId,
+        {
+          domain_id: domainId,
+          target_url: trimmedUrl,
+          ...(slugPreview ? { slug: slugPreview } : {}),
+          ...(title.trim() ? { title: title.trim() } : {}),
+        },
+        idempotencyKeyRef.current,
+      );
+      setCreated(result.data);
+      void queryClient.invalidateQueries({
+        queryKey: [...buildScopePrefix({ ...scope, workspaceId }), "resources"],
+      });
+      onCreated?.(result.data);
+    } catch (err) {
+      setError(formatApiError(err));
+      if (err instanceof ApiError && err.fieldErrors) {
+        setFieldErrors(err.fieldErrors);
+      }
+      // 409 冲突允许用户修改别名后以新幂等键重新提交
+      if (err instanceof ApiError && (err.status === 409 || err.status === 422)) {
+        idempotencyKeyRef.current = createIdempotencyKey();
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const statusMeta = created ? getResourceStatusMeta(created) : null;
+
+  return (
+    <div
+      className="dash-drawer-layer"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="create-url-drawer-title"
+    >
+      <div className="dash-drawer-scrim" onClick={onClose} aria-hidden="true" />
+      <div className="dash-drawer-panel">
+        <header className="flex items-center justify-between gap-3 border-b border-[var(--line)] px-5 py-4">
+          <div className="min-w-0">
+            <h2 id="create-url-drawer-title" className="text-lg font-semibold text-[var(--fg)]">
+              {created ? "短网址已创建" : "新建短网址"}
+            </h2>
+            <p className="truncate text-xs text-[var(--muted)]">
+              目标空间：<span className="lk-mono font-medium">{workspaceSlug}</span> · 提交后需经安全审核才可公开访问
+            </p>
+          </div>
+          <button
+            type="button"
+            className="lk-icon-btn"
+            onClick={onClose}
+            aria-label="关闭抽屉"
+          >
+            <X size={20} strokeWidth={1.8} aria-hidden="true" />
+          </button>
+        </header>
+
+        <div className="flex-1 overflow-y-auto px-5 py-5">
+          {created && statusMeta ? (
+            <div className="space-y-5">
+              <div className="flex items-center gap-2">
+                <StatusBadge
+                  tone={statusMeta.tone}
+                  icon={statusMeta.icon}
+                  label={statusMeta.label}
+                  reason={statusMeta.reason}
+                />
+              </div>
+
+              {created.review === "pending" ? (
+                <Alert tone="warn" title="安全审核中，通过前尚不可公开访问">
+                  系统正在自动核查目标地址安全性，通常几秒内完成。审核通过前请勿将此地址对外分发；本页正在自动刷新状态。
+                </Alert>
+              ) : statusMeta.publiclyShareable ? (
+                <div className="space-y-4">
+                  <Alert tone="ok" title="审核已通过，短链已生效">
+                    现在可以复制短地址对外分享，或直接点击下方按钮测试跳转。
+                  </Alert>
+                  <CopyField
+                    label="公开短网址"
+                    value={created.short_url}
+                    helperText="访客访问后将由边缘网关执行 302 跳转"
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <a
+                      href={created.short_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="lk-btn lk-btn-secondary lk-btn-md no-underline"
+                    >
+                      <Icon name="external" size="inline" />
+                      <span>打开测试</span>
+                    </a>
+                    <a
+                      href={`http://127.0.0.1:18081/${created.slug}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="lk-btn lk-btn-ghost lk-btn-md no-underline"
+                      title="本地开发网关直连测试地址"
+                    >
+                      <span>本地网关测试（18081）</span>
+                    </a>
+                  </div>
+                </div>
+              ) : (
+                <Alert tone="danger" title={`当前状态：${statusMeta.label}`}>
+                  {statusMeta.reason ?? "该资源目前不可公开访问，请进入详情页查看处理说明。"}
+                </Alert>
+              )}
+
+              <div className="rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] p-3.5 text-sm">
+                <div className="flex justify-between gap-3 py-1">
+                  <span className="text-[var(--muted)]">短别名</span>
+                  <span className="lk-mono font-medium text-[var(--fg)]">{created.slug}</span>
+                </div>
+                <div className="flex justify-between gap-3 py-1">
+                  <span className="text-[var(--muted)]">目标地址</span>
+                  <span className="lk-mono max-w-[65%] truncate text-[var(--fg)]">
+                    {created.target_url ?? "—"}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-3 py-1">
+                  <span className="text-[var(--muted)]">版本</span>
+                  <span className="lk-tabular lk-mono text-[var(--fg)]">v{created.version}</span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2 pt-2">
+                <Link
+                  to="/w/$slug/resources/$id"
+                  params={{ slug: workspaceSlug, id: created.id }}
+                  onClick={onClose}
+                  className="lk-btn lk-btn-primary lk-btn-md no-underline"
+                >
+                  查看详情与控制
+                </Link>
+                <Button variant="secondary" onClick={resetForAnother}>
+                  再建一条
+                </Button>
+                <Button variant="ghost" onClick={onClose}>
+                  返回列表
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <form id="create-url-form" className="space-y-4" onSubmit={handleSubmit} noValidate>
+              {fromHandoff ? (
+                <Alert tone="info" title="已恢复来自官网的草稿">
+                  请确认目标网址、域名与别名后再点击「创建短网址」。系统不会自动发布草稿。
+                </Alert>
+              ) : null}
+
+              {error ? (
+                <Alert tone="danger" title="创建失败">
+                  {error}
+                </Alert>
+              ) : null}
+
+              <Field
+                label="目标网址"
+                required
+                error={fieldErrors.target_url}
+                help="仅支持 http:// 或 https:// 公开网址，禁止包含账号密码段或内网地址"
+              >
+                {(props) => (
+                  <TextInput
+                    {...props}
+                    id={firstInputId}
+                    type="url"
+                    inputMode="url"
+                    placeholder="https://example.com/your-long-url"
+                    value={targetUrl}
+                    onChange={(e) => {
+                      setTargetUrl(e.target.value);
+                      idempotencyKeyRef.current = createIdempotencyKey();
+                    }}
+                  />
+                )}
+              </Field>
+
+              <Field
+                label="短网址域名"
+                required
+                error={fieldErrors.domain_id}
+                help={domainsQuery.isLoading ? "正在加载可用域名…" : "公共短域由平台维护，仅限已验证账号公开分发"}
+              >
+                {(props) => (
+                  <Select
+                    {...props}
+                    value={domainId}
+                    onChange={(e) => {
+                      setDomainId(e.target.value);
+                      idempotencyKeyRef.current = createIdempotencyKey();
+                    }}
+                    disabled={domainsQuery.isLoading || shortDomains.length === 0}
+                  >
+                    {shortDomains.length === 0 ? (
+                      <option value="">暂无可用短域</option>
+                    ) : (
+                      shortDomains.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.hostname}
+                          {d.shared ? "（公共短域）" : "（私有域名）"}
+                        </option>
+                      ))
+                    )}
+                  </Select>
+                )}
+              </Field>
+
+              <Field
+                label="自定义别名（可选）"
+                error={fieldErrors.slug}
+                help="留空将自动生成 8 位随机短码；仅允许小写字母、数字、下划线和连字符"
+              >
+                {(props) => (
+                  <div className="space-y-1.5">
+                    <TextInput
+                      {...props}
+                      placeholder="例如：launch-2026"
+                      value={slug}
+                      onChange={(e) => {
+                        setSlug(e.target.value);
+                        idempotencyKeyRef.current = createIdempotencyKey();
+                      }}
+                    />
+                    {slug.trim() ? (
+                      <p className="text-xs text-[var(--muted)]">
+                        规范化预览：
+                        <span className="lk-mono ml-1 font-medium text-[var(--fg)]">
+                          {selectedDomain ? `https://${selectedDomain.hostname}/` : "/"}
+                          {slugPreview || "（无效字符已忽略）"}
+                        </span>
+                      </p>
+                    ) : null}
+                  </div>
+                )}
+              </Field>
+
+              <Field label="标题备注（可选）" error={fieldErrors.title}>
+                {(props) => (
+                  <TextInput
+                    {...props}
+                    placeholder="用于列表检索，例如：发布会官网"
+                    value={title}
+                    onChange={(e) => {
+                      setTitle(e.target.value);
+                      idempotencyKeyRef.current = createIdempotencyKey();
+                    }}
+                  />
+                )}
+              </Field>
+            </form>
+          )}
+        </div>
+
+        {!created ? (
+          <footer className="flex items-center justify-end gap-2 border-t border-[var(--line)] px-5 py-4">
+            <Button variant="secondary" onClick={onClose} disabled={submitting}>
+              取消
+            </Button>
+            <Button
+              type="submit"
+              form="create-url-form"
+              variant="primary"
+              pending={submitting}
+              loadingLabel="正在创建…"
+              disabled={shortDomains.length === 0}
+            >
+              创建短网址
+            </Button>
+          </footer>
+        ) : null}
+      </div>
+    </div>
+  );
+}

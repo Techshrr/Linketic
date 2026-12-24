@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/linketic/linketic/internal/platform/crypto"
 	platidemp "github.com/linketic/linketic/internal/platform/idempotency"
@@ -31,9 +33,9 @@ var validIdempotencyKey = regexp.MustCompile(`^[A-Za-z0-9._:-]{8,128}$`)
 
 // CachedResponse 表示幂等存储中保存的可重放响应。
 type CachedResponse struct {
-	Status      int
-	ContentType string
-	Body        []byte
+	Status      int    `json:"status"`
+	ContentType string `json:"content_type"`
+	Body        []byte `json:"body"`
 }
 
 // ReserveStatus 表示幂等预占结果。
@@ -52,7 +54,7 @@ type ReserveResult struct {
 	Cached CachedResponse
 }
 
-// IdempotencyStore 抽象幂等键存储实现（内存测试实现或 Postgres 持久化实现）。
+// IdempotencyStore 抽象幂等键存储实现（内存测试实现或 Postgres+Redis 持久化实现）。
 type IdempotencyStore interface {
 	Reserve(ctx context.Context, principal, operation, key string, bodyDigest []byte, ttl time.Duration) (ReserveResult, error)
 	Save(ctx context.Context, principal, operation, key string, resp CachedResponse) error
@@ -77,6 +79,9 @@ func Idempotency(store IdempotencyStore, cfg IdempotencyConfig) func(http.Handle
 	principalFn := cfg.PrincipalFunc
 	if principalFn == nil {
 		principalFn = func(r *http.Request) string {
+			if p, ok := AuthPrincipalFromContext(r.Context()); ok {
+				return "user:" + p.UserID.String()
+			}
 			return "anonymous"
 		}
 	}
@@ -197,7 +202,7 @@ func (r *responseRecorder) Write(p []byte) (int, error) {
 	return r.ResponseWriter.Write(p)
 }
 
-// MemoryIdempotencyStore 为线程安全的内存幂等存储（用于 M0 中间件单测与无表依赖场景）。
+// MemoryIdempotencyStore 为线程安全的内存幂等存储（用于单测与无表依赖场景）。
 type MemoryIdempotencyStore struct {
 	mu      sync.Mutex
 	entries map[string]memIdempEntry
@@ -223,7 +228,6 @@ func (m *MemoryIdempotencyStore) key(principal, operation, reqKey string) string
 	return principal + "\x00" + operation + "\x00" + reqKey
 }
 
-// Reserve 原子预占或检查幂等键。
 func (m *MemoryIdempotencyStore) Reserve(_ context.Context, principal, operation, reqKey string, bodyDigest []byte, ttl time.Duration) (ReserveResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -255,7 +259,6 @@ func (m *MemoryIdempotencyStore) Reserve(_ context.Context, principal, operation
 	return ReserveResult{Status: ReserveProceed}, nil
 }
 
-// Save 保存已完成响应。
 func (m *MemoryIdempotencyStore) Save(_ context.Context, principal, operation, reqKey string, resp CachedResponse) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -275,7 +278,6 @@ func (m *MemoryIdempotencyStore) Save(_ context.Context, principal, operation, r
 	return nil
 }
 
-// Release 释放失败或异常的幂等键占用。
 func (m *MemoryIdempotencyStore) Release(_ context.Context, principal, operation, reqKey string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -283,15 +285,30 @@ func (m *MemoryIdempotencyStore) Release(_ context.Context, principal, operation
 	return nil
 }
 
-// PostgresIdempotencyStore 将幂等记录持久化到 PostgreSQL idempotency 表（复用 internal/platform/idempotency）。
-// 注意：idempotency 表不存储敏感响应正文，仅记录状态码与轻量结果引用，避免泄露口令/会话/密钥。
+// PostgresIdempotencyStore 将权威幂等锁与摘要冲突检测持久化到 PostgreSQL idempotency 表，
+// 并可选通过 Redis 缓存**非敏感**端点响应体（绝不缓存 /api/v1/auth/*、/api/v1/handoffs* 等含凭据/票据的响应，符合 docs/16-api.md）。
 type PostgresIdempotencyStore struct {
-	pool *pgxpool.Pool
+	pool  *pgxpool.Pool
+	redis *goredis.Client
 }
 
-// NewPostgresIdempotencyStore 创建基于 PostgreSQL 的幂等存储适配器。
-func NewPostgresIdempotencyStore(pool *pgxpool.Pool) *PostgresIdempotencyStore {
-	return &PostgresIdempotencyStore{pool: pool}
+// NewPostgresIdempotencyStore 创建基于 PostgreSQL（可选 Redis 重放缓存）的幂等存储适配器。
+func NewPostgresIdempotencyStore(pool *pgxpool.Pool, rdb ...*goredis.Client) *PostgresIdempotencyStore {
+	var r *goredis.Client
+	if len(rdb) > 0 {
+		r = rdb[0]
+	}
+	return &PostgresIdempotencyStore{pool: pool, redis: r}
+}
+
+func isSensitiveReplayOperation(operation string) bool {
+	return strings.Contains(operation, "/api/v1/auth/") ||
+		strings.Contains(operation, "/api/v1/handoffs") ||
+		strings.Contains(operation, "/staff/auth/")
+}
+
+func redisIdempKey(principal, operation, reqKey string) string {
+	return "lk:idem:" + crypto.SHA256Hex([]byte(principal+"\x00"+operation+"\x00"+reqKey))
 }
 
 // Reserve 预占或检查幂等键。
@@ -310,13 +327,22 @@ func (p *PostgresIdempotencyStore) Reserve(ctx context.Context, principal, opera
 		case platidemp.StatusInFlight:
 			out = ReserveResult{Status: ReserveInFlight}
 		case platidemp.StatusReplay:
+			cached := CachedResponse{
+				Status:      res.ResponseCode,
+				ContentType: "application/json; charset=utf-8",
+				Body:        []byte(`{"replayed":true,"id":"` + escapeJSONString(res.ResultRef) + `"}`),
+			}
+			if p.redis != nil && !isSensitiveReplayOperation(operation) {
+				if raw, err := p.redis.Get(ctx, redisIdempKey(principal, operation, reqKey)).Bytes(); err == nil {
+					var stored CachedResponse
+					if json.Unmarshal(raw, &stored) == nil && len(stored.Body) > 0 {
+						cached = stored
+					}
+				}
+			}
 			out = ReserveResult{
 				Status: ReserveReplay,
-				Cached: CachedResponse{
-					Status:      res.ResponseCode,
-					ContentType: "application/json; charset=utf-8",
-					Body:        []byte(`{"replayed":true,"result_ref":"` + escapeJSONString(res.ResultRef) + `"}`),
-				},
+				Cached: cached,
 			}
 		}
 		return nil
@@ -324,9 +350,23 @@ func (p *PostgresIdempotencyStore) Reserve(ctx context.Context, principal, opera
 	return out, err
 }
 
-// Save 记录完成状态码与轻量结果引用。
+// Save 记录完成状态码与轻量结果引用；仅非敏感端点写入 Redis 重放缓存。
 func (p *PostgresIdempotencyStore) Save(ctx context.Context, principal, operation, reqKey string, resp CachedResponse) error {
-	return platidemp.Complete(ctx, p.pool, principal, operation, reqKey, "", resp.Status)
+	resultRef := ""
+	if !isSensitiveReplayOperation(operation) && len(resp.Body) > 0 && len(resp.Body) <= 64*1024 {
+		var obj struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(resp.Body, &obj) == nil {
+			resultRef = obj.ID
+		}
+		if p.redis != nil {
+			if encoded, err := json.Marshal(resp); err == nil {
+				_ = p.redis.Set(ctx, redisIdempKey(principal, operation, reqKey), encoded, platidemp.DefaultTTL).Err()
+			}
+		}
+	}
+	return platidemp.Complete(ctx, p.pool, principal, operation, reqKey, resultRef, resp.Status)
 }
 
 // Release 释放失败或异常的幂等键记录。

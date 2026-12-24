@@ -1,11 +1,12 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   Link,
   Outlet,
   createRootRoute,
   createRoute,
   createRouter,
-  useParams,
+  useNavigate,
+  useSearch,
 } from "@tanstack/react-router";
 import {
   Alert,
@@ -14,17 +15,34 @@ import {
   EmptyState,
   Field,
   Icon,
-  QuotaBar,
   StatusBadge,
   TextInput,
   ThemeToggle,
 } from "@linketic/ui";
 import { DashboardShell } from "./components/DashboardShell";
+import {
+  ApiError,
+  createIdempotencyKey,
+  fetchLegalPolicies,
+  formatApiError,
+  loginAccount,
+  readPendingHandoffTicket,
+  registerAccount,
+  resendVerificationEmail,
+  savePendingHandoffTicket,
+  verifyEmailToken,
+  type PolicyItem,
+} from "./lib/api";
+import { useAuth } from "./lib/auth";
 import { useScope } from "./lib/scope";
+import { formatRoleLabel } from "./lib/resourceStatus";
+import { WorkspaceResourcesPage } from "./pages/WorkspaceResourcesPage";
+import { ResourceDetailPage } from "./pages/ResourceDetailPage";
 
 function HomePage() {
   const { scope } = useScope();
-  const defaultSlug = scope.workspaceSlug ?? "personal-p";
+  const { user, workspaces, loading } = useAuth();
+  const firstWorkspace = workspaces[0];
 
   return (
     <DashboardShell
@@ -32,12 +50,6 @@ function HomePage() {
       subtitle="管理短网址、文件、文本分享与个人主页（简体中文工作区）"
     >
       <div className="space-y-6">
-        <Alert tone="info" title="当前处于 M0 工程骨架阶段">
-          已接入 <code>@linketic/ui</code> 设计令牌、<code>@linketic/api-client</code> 与同源代理隔离（
-          <code>/api/v1</code> 转发至客户 API <code>127.0.0.1:18080</code>，并显式拒绝{" "}
-          <code>/api/v1/staff/*</code>）。注册、邮箱验证与短链创建将在 M1 阶段联调上线。
-        </Alert>
-
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           <div className="dash-panel p-5">
             <div className="flex items-center justify-between text-sm text-[var(--muted)]">
@@ -57,9 +69,9 @@ function HomePage() {
             </div>
             <div className="mt-2">
               <StatusBadge
-                tone="neutral"
-                icon="pending"
-                label={scope.accountId ? "已登录" : "未登录"}
+                tone={user ? "ok" : "neutral"}
+                icon={user ? "ok" : "pending"}
+                label={loading ? "检查中…" : user ? "已登录" : "未登录"}
                 reason="以服务端会话校验为准"
               />
             </div>
@@ -67,11 +79,11 @@ function HomePage() {
 
           <div className="dash-panel p-5">
             <div className="flex items-center justify-between text-sm text-[var(--muted)]">
-              <span>目标工作空间</span>
+              <span>可用工作空间</span>
               <Icon name="team" size="inline" />
             </div>
-            <div className="lk-mono mt-2 text-lg font-semibold text-[var(--fg)]">
-              {defaultSlug}
+            <div className="lk-tabular mt-2 text-lg font-semibold text-[var(--fg)]">
+              {user ? `${workspaces.length} 个` : "—"}
             </div>
             <p className="mt-1 text-xs text-[var(--muted)]">路径 slug 将在服务端解析为 wid</p>
           </div>
@@ -87,32 +99,62 @@ function HomePage() {
           </div>
         </div>
 
-        <section className="dash-panel p-6">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="max-w-2xl space-y-2">
-              <h2 className="text-lg font-semibold text-[var(--fg)]">快速入口</h2>
-              <p className="text-sm text-[var(--muted)]">
-                登录后将优先返回原任务，其次进入最近授权的工作空间；未验证邮箱的账号不可公开分发内容。
-              </p>
+        {user && workspaces.length > 0 ? (
+          <section className="dash-panel space-y-4 p-6">
+            <h2 className="text-lg font-semibold text-[var(--fg)]">我的工作空间</h2>
+            <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+              {workspaces.map((ws) => (
+                <Link
+                  key={ws.id}
+                  to="/w/$slug/resources"
+                  params={{ slug: ws.slug }}
+                  className="flex flex-col gap-2 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface)] p-4 text-[var(--fg)] no-underline hover:border-[var(--brand)] hover:bg-[var(--brand-soft)]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate font-semibold">{ws.name}</span>
+                    <StatusBadge tone="brand" icon="info" label={formatRoleLabel(ws.role)} />
+                  </div>
+                  <span className="lk-mono text-xs text-[var(--muted)]">
+                    /w/{ws.slug}/resources · {ws.tier}
+                  </span>
+                </Link>
+              ))}
             </div>
-            <div className="flex flex-wrap gap-2">
-              <Link
-                to="/w/$slug/resources"
-                params={{ slug: defaultSlug }}
-                className="lk-btn lk-btn-primary lk-btn-md no-underline"
-              >
-                <Icon name="url" size="inline" />
-                <span>进入资源库</span>
-              </Link>
-              <Link to="/register" className="lk-btn lk-btn-secondary lk-btn-md no-underline">
-                <span>注册账号</span>
-              </Link>
-              <Link to="/verify-email" className="lk-btn lk-btn-ghost lk-btn-md no-underline">
-                <span>邮箱验证页</span>
-              </Link>
+          </section>
+        ) : (
+          <section className="dash-panel p-6">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="max-w-2xl space-y-2">
+                <h2 className="text-lg font-semibold text-[var(--fg)]">开始使用 Linketic</h2>
+                <p className="text-sm text-[var(--muted)]">
+                  登录后将优先返回原任务，其次进入最近授权的工作空间；未验证邮箱的账号不可公开分发内容。
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {firstWorkspace ? (
+                  <Link
+                    to="/w/$slug/resources"
+                    params={{ slug: firstWorkspace.slug }}
+                    className="lk-btn lk-btn-primary lk-btn-md no-underline"
+                  >
+                    <Icon name="url" size="inline" />
+                    <span>进入资源库</span>
+                  </Link>
+                ) : (
+                  <Link to="/login" className="lk-btn lk-btn-primary lk-btn-md no-underline">
+                    <span>登录控制台</span>
+                  </Link>
+                )}
+                <Link to="/register" className="lk-btn lk-btn-secondary lk-btn-md no-underline">
+                  <span>注册账号</span>
+                </Link>
+                <Link to="/verify-email" className="lk-btn lk-btn-ghost lk-btn-md no-underline">
+                  <span>邮箱验证页</span>
+                </Link>
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
+        )}
       </div>
     </DashboardShell>
   );
@@ -160,14 +202,65 @@ function AuthLayout({
 }
 
 function LoginPage() {
+  const search = useSearch({ from: "/login" }) as { handoff?: string };
+  const navigate = useNavigate();
+  const { refreshAuth } = useAuth();
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [needsVerify, setNeedsVerify] = useState(false);
 
-  const onSubmit = (event: FormEvent) => {
+  // 仅保存不透明 handoff 票据，URL 中严禁携带原始目标网址
+  useEffect(() => {
+    if (search.handoff && search.handoff.trim()) {
+      savePendingHandoffTicket(search.handoff.trim());
+    }
+  }, [search.handoff]);
+
+  const hasPendingHandoff = Boolean(search.handoff || readPendingHandoffTicket());
+
+  const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    setNotice("登录接口将于 M1 接入 core-api (/api/v1/auth/login)，当前阶段仅展示表单交互骨架。");
+    setError(null);
+    setNeedsVerify(false);
+    if (!email.trim() || !password) {
+      setError("请输入电子邮箱和登录密码。");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const result = await loginAccount({
+        email: email.trim(),
+        password,
+      });
+
+      if (result.next === "verify_email") {
+        setNeedsVerify(true);
+        setError("您的电子邮箱尚未完成验证，请先验证邮箱后再登录使用。");
+        return;
+      }
+
+      const authState = await refreshAuth();
+      const firstSlug = authState.workspaces[0]?.slug;
+      const ticket = search.handoff?.trim() || readPendingHandoffTicket();
+      if (firstSlug) {
+        await navigate({
+          to: "/w/$slug/resources",
+          params: { slug: firstSlug },
+          search: ticket ? { handoff: ticket } : {},
+        });
+      } else {
+        await navigate({ to: "/" });
+      }
+    } catch (err) {
+      setError(formatApiError(err));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -184,9 +277,22 @@ function LoginPage() {
       }
     >
       <form className="space-y-4" onSubmit={onSubmit} noValidate>
-        {notice ? (
-          <Alert tone="info" title="M0 占位提示">
-            {notice}
+        {hasPendingHandoff ? (
+          <Alert tone="info" title="已接收来自官网的待确认草稿">
+            登录后将自动打开新建抽屉并预填草稿，确认后才会提交安全审核（不会自动发布）。
+          </Alert>
+        ) : null}
+
+        {error ? (
+          <Alert tone={needsVerify ? "warn" : "danger"} title={needsVerify ? "邮箱尚未验证" : "登录失败"}>
+            <div className="space-y-2">
+              <p>{error}</p>
+              {needsVerify ? (
+                <Link to="/verify-email" className="inline-block font-medium text-[var(--brand)]">
+                  前往重新发送验证邮件
+                </Link>
+              ) : null}
+            </div>
           </Alert>
         ) : null}
 
@@ -230,7 +336,13 @@ function LoginPage() {
           )}
         </Field>
 
-        <Button type="submit" variant="primary" fullWidth>
+        <Button
+          type="submit"
+          variant="primary"
+          fullWidth
+          pending={submitting}
+          loadingLabel="登录中…"
+        >
           登录控制台
         </Button>
 
@@ -243,29 +355,83 @@ function LoginPage() {
 }
 
 function RegisterPage() {
+  const [policies, setPolicies] = useState<PolicyItem[]>([]);
+  const [policyError, setPolicyError] = useState<string | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [agreeTerms, setAgreeTerms] = useState(false);
   const [marketingOptIn, setMarketingOptIn] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitted, setSubmitted] = useState(false);
+  const idemKeyRef = useRef<string>(createIdempotencyKey());
 
-  const onSubmit = (event: FormEvent) => {
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const list = await fetchLegalPolicies();
+        if (!cancelled) setPolicies(list);
+      } catch (err) {
+        if (!cancelled) setPolicyError(formatApiError(err));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const termsDoc = policies.find((p) => p.document === "terms");
+  const privacyDoc = policies.find((p) => p.document === "privacy");
+
+  const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!email.trim()) {
-      setError("请输入电子邮箱。");
+    setError(null);
+    setFieldErrors({});
+
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) {
+      setFieldErrors({ email: "请输入电子邮箱。" });
       return;
     }
-    if ([...password].length < 15) {
-      setError("密码长度需为 15–128 个 Unicode 字符（允许空格与密码管理器生成值）。");
+    const len = [...password].length;
+    if (len < 15 || len > 128) {
+      setFieldErrors({ password: "密码长度需为 15–128 个 Unicode 字符（允许空格与粘贴）。" });
       return;
     }
     if (!agreeTerms) {
       setError("请先阅读并同意服务条款与隐私告知。");
       return;
     }
-    setError(null);
-    setSubmitted(true);
+    if (!termsDoc || !privacyDoc) {
+      setError("当前未能加载生效中的服务条款版本，请稍后刷新页面重试。");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await registerAccount({
+        email: trimmedEmail,
+        password,
+        terms_id: termsDoc.id,
+        privacy_id: privacyDoc.id,
+        marketing: marketingOptIn,
+        idempotencyKey: idemKeyRef.current,
+      });
+      setSubmitted(true);
+    } catch (err) {
+      setError(formatApiError(err));
+      if (err instanceof ApiError && err.fieldErrors) {
+        setFieldErrors(err.fieldErrors);
+      }
+      if (err instanceof ApiError && (err.status === 400 || err.status === 422)) {
+        idemKeyRef.current = createIdempotencyKey();
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -283,22 +449,31 @@ function RegisterPage() {
     >
       {submitted ? (
         <div className="space-y-4">
-          <Alert tone="ok" title="已记录注册表单（M0 占位）">
-            如果该邮箱可用于注册，系统将在 M1 联调完成后发送验证邮件至对应收件箱，请按邮件指引完成验证。
+          <Alert tone="ok" title="请查收验证邮件">
+            我们已向您的邮箱发送验证邮件，请在收件箱中点击确认。如果该邮箱已注册，也会收到中性引导说明。
           </Alert>
+          <p className="text-xs text-[var(--muted)]">
+            本地开发可在测试收件箱（Mailpit <code>http://127.0.0.1:8025</code>）查看邮件与验证链接。
+          </p>
           <Link to="/verify-email" className="lk-btn lk-btn-secondary lk-btn-md w-full no-underline">
             前往邮箱验证页
           </Link>
         </div>
       ) : (
         <form className="space-y-4" onSubmit={onSubmit} noValidate>
+          {policyError ? (
+            <Alert tone="warn" title="加载法律版本失败">
+              {policyError}
+            </Alert>
+          ) : null}
+
           {error ? (
-            <Alert tone="warn" title="请检查输入">
+            <Alert tone="danger" title="无法完成注册">
               {error}
             </Alert>
           ) : null}
 
-          <Field label="电子邮箱" required autocomplete="email">
+          <Field label="电子邮箱" required autocomplete="email" error={fieldErrors.email}>
             {(props) => (
               <TextInput
                 {...props}
@@ -306,7 +481,10 @@ function RegisterPage() {
                 inputMode="email"
                 placeholder="name@example.com"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  idemKeyRef.current = createIdempotencyKey();
+                }}
               />
             )}
           </Field>
@@ -315,16 +493,30 @@ function RegisterPage() {
             label="设置密码"
             required
             autocomplete="new-password"
-            help="15–128 个 Unicode 字符，不截断、允许空格"
+            error={fieldErrors.password}
+            help="15–128 个 Unicode 字符，不截断、允许空格与密码管理器粘贴"
           >
             {(props) => (
-              <TextInput
-                {...props}
-                type="password"
-                placeholder="请输入 15 位以上密码"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
+              <div className="flex gap-2">
+                <TextInput
+                  {...props}
+                  type={showPassword ? "text" : "password"}
+                  placeholder="请输入 15 位以上密码"
+                  value={password}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    idemKeyRef.current = createIdempotencyKey();
+                  }}
+                />
+                <Button
+                  variant="secondary"
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-pressed={showPassword}
+                >
+                  {showPassword ? "隐藏" : "显示"}
+                </Button>
+              </div>
             )}
           </Field>
 
@@ -336,7 +528,10 @@ function RegisterPage() {
               onChange={(e) => setAgreeTerms(e.target.checked)}
             />
             <span>
-              我已阅读并同意服务条款、可接受使用政策，并已知晓隐私政策（当前为开发环境测试版占位）。
+              我已阅读并同意服务条款
+              {termsDoc ? <code className="ml-1 text-xs">({termsDoc.version})</code> : null}
+              、隐私告知
+              {privacyDoc ? <code className="ml-1 text-xs">({privacyDoc.version})</code> : null}。
             </span>
           </label>
 
@@ -350,7 +545,13 @@ function RegisterPage() {
             <span>订阅产品更新通知（默认关闭，可随时退订）。</span>
           </label>
 
-          <Button type="submit" variant="primary" fullWidth>
+          <Button
+            type="submit"
+            variant="primary"
+            fullWidth
+            pending={submitting}
+            loadingLabel="提交中…"
+          >
             创建账号并继续
           </Button>
         </form>
@@ -360,12 +561,81 @@ function RegisterPage() {
 }
 
 function VerifyEmailPage() {
-  const [status, setStatus] = useState<"idle" | "pending">("idle");
+  const search = useSearch({ from: "/verify-email" }) as { token?: string };
+  const navigate = useNavigate();
+  const { refreshAuth } = useAuth();
+
+  const token = typeof search.token === "string" ? search.token.trim() : "";
+  const [verifying, setVerifying] = useState(false);
+  const [verified, setVerified] = useState(false);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
+
+  const [resendEmail, setResendEmail] = useState("");
+  const [resending, setResending] = useState(false);
+  const [resendNotice, setResendNotice] = useState<string | null>(null);
+  const [resendError, setResendError] = useState<string | null>(null);
+  const [cooldown, setCooldown] = useState(0);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [cooldown]);
+
+  // 严格遵循 AT-006：GET 仅展示确认按钮，绝不自动调用 POST 消费令牌
+  const handleConfirmVerify = async () => {
+    if (!token) {
+      setVerifyError("当前链接中未包含验证令牌，请直接点击邮件中的完整验证链接或重新发送。");
+      return;
+    }
+    setVerifying(true);
+    setVerifyError(null);
+    try {
+      await verifyEmailToken(token);
+      setVerified(true);
+      const authState = await refreshAuth();
+      const firstSlug = authState.workspaces[0]?.slug;
+      const ticket = readPendingHandoffTicket();
+      if (firstSlug) {
+        await navigate({
+          to: "/w/$slug/resources",
+          params: { slug: firstSlug },
+          search: ticket ? { handoff: ticket } : {},
+        });
+      }
+    } catch (err) {
+      setVerifyError(formatApiError(err));
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  const handleResend = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!resendEmail.trim()) {
+      setResendError("请输入注册时使用的电子邮箱。");
+      return;
+    }
+    setResending(true);
+    setResendError(null);
+    setResendNotice(null);
+    try {
+      await resendVerificationEmail(resendEmail.trim());
+      setResendNotice("如果该邮箱符合重新验证条件，我们已发送新的验证邮件，请查收。");
+      setCooldown(60);
+    } catch (err) {
+      setResendError(formatApiError(err));
+    } finally {
+      setResending(false);
+    }
+  };
 
   return (
     <AuthLayout
       title="验证电子邮箱"
-      subtitle="为避免邮件客户端预取导致令牌失效，本页仅在 GET 加载时展示信息，点击按钮后通过 POST 消费验证令牌。"
+      subtitle="为避免邮件安全扫描或预取器误消费令牌，本页加载时不会自动验证，请主动点击按钮完成验证。"
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Link to="/login" className="font-medium text-[var(--brand)]">
@@ -377,171 +647,71 @@ function VerifyEmailPage() {
         </div>
       }
     >
-      <div className="space-y-4">
-        <Alert tone="info" title="等待验证联调">
-          邮箱验证令牌有效期 24 小时，重发间隔 60 秒；若链接已过期或已在其他设备完成，请重新登录并申请重发。
-        </Alert>
+      <div className="space-y-5">
+        {verified ? (
+          <Alert tone="ok" title="邮箱验证成功">
+            您的账号已激活，个人工作空间已就绪。若未自动跳转，请点击下方返回登录或控制台首页。
+          </Alert>
+        ) : (
+          <div className="space-y-3">
+            {verifyError ? (
+              <Alert tone="danger" title="验证未成功">
+                {verifyError}
+              </Alert>
+            ) : null}
 
-        <Button
-          variant="primary"
-          fullWidth
-          pending={status === "pending"}
-          loadingLabel="验证中…"
-          onClick={() => {
-            setStatus("pending");
-            window.setTimeout(() => setStatus("idle"), 500);
-          }}
-        >
-          确认验证邮箱（M1 接入 POST）
-        </Button>
+            <Alert tone="info" title={token ? "已检测到验证令牌" : "未检测到验证令牌"}>
+              {token
+                ? "请点击下方「确认验证邮箱」按钮激活您的账号并创建唯一个人空间。"
+                : "请打开收件箱中的验证邮件并点击确认链接，或在下方重新申请发送验证邮件。"}
+            </Alert>
+
+            <Button
+              variant="primary"
+              fullWidth
+              pending={verifying}
+              loadingLabel="正在验证…"
+              disabled={!token}
+              onClick={() => void handleConfirmVerify()}
+            >
+              确认验证邮箱
+            </Button>
+          </div>
+        )}
+
+        <form className="space-y-3 border-t border-[var(--line)] pt-4" onSubmit={handleResend} noValidate>
+          <p className="text-sm font-medium text-[var(--fg)]">没有收到邮件？重新发送</p>
+          {resendNotice ? <Alert tone="ok">{resendNotice}</Alert> : null}
+          {resendError ? <Alert tone="warn">{resendError}</Alert> : null}
+          <Field label="注册邮箱" autocomplete="email">
+            {(props) => (
+              <TextInput
+                {...props}
+                type="email"
+                inputMode="email"
+                placeholder="name@example.com"
+                value={resendEmail}
+                onChange={(e) => setResendEmail(e.target.value)}
+              />
+            )}
+          </Field>
+          <Button
+            type="submit"
+            variant="secondary"
+            fullWidth
+            pending={resending}
+            loadingLabel="发送中…"
+            disabled={cooldown > 0}
+          >
+            {cooldown > 0 ? `重新发送验证邮件（${cooldown}s）` : "重新发送验证邮件"}
+          </Button>
+        </form>
 
         <p className="text-xs text-[var(--muted)]">
-          安全说明：本页声明 <code>no-referrer</code>，禁止加载任何外部统计或广告脚本。
+          安全说明：验证令牌 24 小时有效、单次使用；本页声明 <code>no-referrer</code>，禁止加载任何外部统计或广告脚本。
         </p>
       </div>
     </AuthLayout>
-  );
-}
-
-type EmptyPreviewMode = "empty" | "no-match" | "forbidden" | "error";
-
-function WorkspaceResourcesPage() {
-  const { slug } = useParams({ from: "/w/$slug/resources" });
-  const [keyword, setKeyword] = useState("");
-  const [previewState, setPreviewState] = useState<EmptyPreviewMode>("empty");
-
-  return (
-    <DashboardShell
-      title="资源库"
-      subtitle={`工作空间：${slug} · 服务端将路径 slug 解析为 wid 后再校验成员权限`}
-      actions={
-        <div className="flex w-full flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex w-full flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center lg:w-auto lg:flex-1">
-            <div className="w-full sm:max-w-xs lg:max-w-sm">
-              <TextInput
-                type="search"
-                aria-label="搜索资源"
-                placeholder="搜索标题、短网址或目标地址…"
-                value={keyword}
-                onChange={(e) => {
-                  const next = e.target.value;
-                  setKeyword(next);
-                  if (next.trim() && previewState === "empty") {
-                    setPreviewState("no-match");
-                  } else if (!next.trim() && previewState === "no-match") {
-                    setPreviewState("empty");
-                  }
-                }}
-              />
-            </div>
-
-            <div
-              className="flex flex-wrap items-center gap-1"
-              role="group"
-              aria-label="状态预览切换"
-            >
-              {(
-                [
-                  ["empty", "未创建"],
-                  ["no-match", "无匹配"],
-                  ["forbidden", "无权限"],
-                  ["error", "服务失败"],
-                ] as const
-              ).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setPreviewState(mode)}
-                  aria-pressed={previewState === mode}
-                  className={
-                    previewState === mode
-                      ? "lk-btn lk-btn-secondary lk-btn-sm border-[var(--brand)] text-[var(--brand)]"
-                      : "lk-btn lk-btn-ghost lk-btn-sm"
-                  }
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <Button
-            variant="primary"
-            leadingIcon="create"
-            className="w-full sm:w-auto"
-            onClick={() => {
-              setPreviewState("empty");
-            }}
-          >
-            新建资源（M1）
-          </Button>
-        </div>
-      }
-    >
-      <div className="space-y-5">
-        <section className="dash-panel grid gap-4 p-5 md:grid-cols-2">
-          <QuotaBar
-            label="短网址与资源配额（示例占位）"
-            used={0}
-            reserved={0}
-            limit={50}
-            unit="条"
-          />
-          <QuotaBar
-            label="文件存储容量（示例占位）"
-            used={0}
-            reserved={0}
-            limit={1024}
-            unit="MB"
-          />
-        </section>
-
-        <section className="dash-panel p-6 sm:p-10">
-          <EmptyState
-            kind={previewState}
-            title={
-              previewState === "empty"
-                ? "这个工作空间还没有资源"
-                : previewState === "no-match"
-                  ? "没有找到匹配的资源"
-                  : previewState === "forbidden"
-                    ? "当前角色无权访问此空间资源"
-                    : "资源列表加载失败"
-            }
-            description={
-              previewState === "empty"
-                ? `M1 阶段接入后端后，可在此为工作空间「${slug}」创建短网址、文件、文本或个人主页，并实时展示审核与分发状态。`
-                : previewState === "no-match"
-                  ? `未找到与「${keyword || "当前条件"}」匹配的资源，请清空筛选条件后重试。`
-                  : previewState === "forbidden"
-                    ? "所有权限校验均在服务端执行，前端不提供越权操作入口。如需访问请联系空间管理员。"
-                    : "请求 core-api (/api/v1) 失败，请稍后重试并携带 X-Request-Id 排查。"
-            }
-            action={
-              previewState === "no-match" ? (
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    setKeyword("");
-                    setPreviewState("empty");
-                  }}
-                >
-                  清空搜索条件
-                </Button>
-              ) : previewState === "error" ? (
-                <Button variant="primary" onClick={() => setPreviewState("empty")}>
-                  重试加载
-                </Button>
-              ) : (
-                <Link to="/" className="lk-btn lk-btn-secondary lk-btn-md no-underline">
-                  返回控制台概览
-                </Link>
-              )
-            }
-          />
-        </section>
-      </div>
-    </DashboardShell>
   );
 }
 
@@ -583,6 +753,10 @@ const indexRoute = createRoute({
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/login",
+  validateSearch: (search: Record<string, unknown>): { handoff?: string } =>
+    typeof search.handoff === "string" && search.handoff.trim()
+      ? { handoff: search.handoff.trim() }
+      : {},
   component: LoginPage,
 });
 
@@ -595,13 +769,27 @@ const registerRoute = createRoute({
 const verifyEmailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/verify-email",
+  validateSearch: (search: Record<string, unknown>): { token?: string } =>
+    typeof search.token === "string" && search.token.trim()
+      ? { token: search.token.trim() }
+      : {},
   component: VerifyEmailPage,
 });
 
 const workspaceResourcesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/w/$slug/resources",
+  validateSearch: (search: Record<string, unknown>): { handoff?: string } =>
+    typeof search.handoff === "string" && search.handoff.trim()
+      ? { handoff: search.handoff.trim() }
+      : {},
   component: WorkspaceResourcesPage,
+});
+
+const resourceDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/w/$slug/resources/$id",
+  component: ResourceDetailPage,
 });
 
 const routeTree = rootRoute.addChildren([
@@ -610,6 +798,7 @@ const routeTree = rootRoute.addChildren([
   registerRoute,
   verifyEmailRoute,
   workspaceResourcesRoute,
+  resourceDetailRoute,
 ]);
 
 export const router = createRouter({
