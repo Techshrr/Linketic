@@ -14,12 +14,14 @@ import (
 
 	"github.com/linketic/linketic/internal/adapter/oauth"
 	"github.com/linketic/linketic/internal/auth"
+	"github.com/linketic/linketic/internal/domains"
 	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/platform/config"
 	"github.com/linketic/linketic/internal/platform/db"
 	"github.com/linketic/linketic/internal/platform/logx"
 	"github.com/linketic/linketic/internal/platform/redis"
 	"github.com/linketic/linketic/internal/resources"
+	"github.com/linketic/linketic/internal/staff"
 	"github.com/linketic/linketic/internal/workspaces"
 )
 
@@ -70,7 +72,13 @@ func main() {
 	}
 	wsSvc := workspaces.NewService(pool, cfg.Region)
 	wsSvc.SetSecurityDeps(authSvc.Cipher, cfg.AppOrigin)
+	domSvc := domains.NewService(pool, rdb, cfg.Region, cfg.SaaSTarget, cfg.ShortHost, cfg.FileHost)
 	resSvc := resources.NewService(pool, rdb, cfg.ShortHost, cfg.FileHost, cfg.AppEnv)
+	staffSvc, err := staff.NewService(pool, rdb, cfg)
+	if err != nil {
+		logger.Error("初始化举报与员工运营服务失败", slog.String("error", "staff_init_failed"))
+		os.Exit(1)
+	}
 
 	checks := []httpapi.DependencyCheck{
 		{
@@ -107,7 +115,9 @@ func main() {
 			ServiceName:      "core-api-customer",
 			Auth:             authSvc,
 			Workspaces:       wsSvc,
+			Domains:          domSvc,
 			Resources:        resSvc,
+			Reports:          staffSvc,
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
@@ -123,6 +133,7 @@ func main() {
 			Checks:           checks,
 			IdempotencyStore: idempStore,
 			ServiceName:      "core-api-staff",
+			Staff:            staffSvc,
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,

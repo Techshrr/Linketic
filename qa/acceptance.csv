@@ -24,15 +24,15 @@ AT-022,M2,P0,绑定,尝试移除最后登录方式,提示先添加替代方式�
 AT-023,M2,P0,MFA,重复使用恢复码和同一步动态口令,首次后失效，恢复码轮换完整,自动化通过,TestM2PasswordRecoverySessionsAndMFA PASS：开启 MFA 返回 10 个恢复码；恢复码首次登录成功、重放返回 401；同一步 TOTP 重放返回 401；轮换返回 10 个新恢复码。,artifacts/qa/m2-live-check.json; tests/integration/m2_identity_team_test.go
 AT-024,M2,P0,成员,错误邮箱接邀、离职后导出、唯一 Owner 退出,分别拒绝，历史资产保留,自动化通过（部分导出待 M6）,verify_m2_live.mjs + TestM2TeamInviteTransferAndClosure PASS：错邮箱接邀 403、Admin 禁邀 Admin 403、免费团队超席位 409、唯一 Owner 离开/注销账号 409 last_owner、移除旧 Owner 后访问立即 404；离线导出撤权待 AT-052。,artifacts/qa/m2-live-check.json; artifacts/e2e/screenshots/m2-05-members-desktop.png
 AT-025,M2,P0,移交,目标接受后双方确认，同步发生移除,锁定并保证恰好一位 Owner,自动化通过（顺序双步验证）,verify_m2_live.mjs PASS：Pro 团队 Owner step-up 发起移交 → Mailpit 实取令牌 → 错人接受 404 → 目标成员 step-up 接受 200；DB 核验 owner_count=1（原 Owner 降 admin、新 Owner 升 owner）且写入 workspace.ownership_transferred 审计。,artifacts/qa/m2-live-check.json; artifacts/e2e/screenshots/m2-06-settings-desktop.png
-AT-026,M3,P0,编辑竞态,两端读取同一版本后分别提交,第二次 412，可保留副本,未执行,,
-AT-027,M3,P0,路径归一,混合大小写、保留字、已删除短码,规范化与拒绝规则一致，不抢占墓碑,未执行,,
-AT-028,M3,P1,二维码,三种分辨率导出并解码，改目标后重扫,原地址不变，最新目标生效,未执行,,
-AT-029,M3,P0,受保护预览,聊天应用获取 OG、HEAD、匿名访问,无私密标题和封面，不消耗次数,未执行,,
-AT-030,M3,P0,限次,上限 3 时 50 个已授权并发确认,仅 3 个发放，分析异步不影响结果,未执行,,
-AT-031,M3,P0,证书,错误 TXT、CAA、证书失败与修复,分步原因、可重试，未就绪不得生效,未执行,,
-AT-032,M3,P0,域名释放,租户解绑后新租户重新绑定,全新权属验证，不接管旧内容,未执行,,
-AT-033,M3,P0,缓存中断,断开某区订阅并暂停分享,陈旧授权被拒，补齐后可恢复,未执行,,
-AT-034,M3,P0,举报,匿名举报、局部暂停、另一员工复核,完整审计，误封恢复不改变原暂停,未执行,,
+AT-026,M3,P0,编辑竞态,两端读取同一版本后分别提交,第二次 412，可保留副本,自动化通过,verify_m3_live.mjs PASS：双端读同一 ETag 后分别 PATCH，第一次 200、第二次 412 version_conflict 不覆盖。,artifacts/qa/m3-live-check.json
+AT-027,M3,P0,路径归一,混合大小写、保留字、已删除短码,规范化与拒绝规则一致，不抢占墓碑,自动化通过,verify_m3_live.mjs PASS：保留字 Admin 返回 400；大写短码规范化为小写；更换地址(keep_old=false)产生 tombstone 后他人抢占返回 409 slug_taken。,artifacts/qa/m3-live-check.json
+AT-028,M3,P1,二维码,三种分辨率导出并解码，改目标后重扫,原地址不变，最新目标生效,自动化通过（UI/jsQR 核验）,Playwright m3.flow.spec.ts + QrCodeModal PASS：本地生成 SVG 与 256/512/1024 PNG，下载前经 jsQR 独立解码校验短链一致，低对比配色自动回退纯黑白；改目标重审后原短链不变（见 AT-011/M3）。,artifacts/e2e/screenshots/m3-02-qr-modal.png
+AT-029,M3,P0,受保护预览,聊天应用获取 OG、HEAD、匿名访问,无私密标题和封面，不消耗次数,自动化通过,verify_m3_live.mjs PASS：Twitterbot UA、HEAD、匿名 GET 访问带密码+max_clicks 资源均返回 403 且无私密标题/Location/不扣次（used_count=0）；POST /_lk/unlock 签发隔离 Cookie 后 303→200；改密后旧授权立即 403 失效。,artifacts/qa/m3-live-check.json; artifacts/e2e/screenshots/m3-08-edge-password-desktop.png; artifacts/e2e/screenshots/m3-09-edge-password-390.png
+AT-030,M3,P0,限次,上限 3 时 50 个已授权并发确认,仅 3 个发放，分析异步不影响结果,自动化通过,verify_m3_live.mjs PASS：max_clicks=3，GET 返回确认页 200 防预取；50 个并发 POST /_lk/claim（独立 claim_key + HMAC challenge）严格放行 3 个返回 302、拒 47 个，DB used_count=3。,artifacts/qa/m3-live-check.json
+AT-031,M3,P0,证书,错误 TXT、CAA、证书失败与修复,分步原因、可重试，未就绪不得生效,仅模拟（adapter/domain fixture）,verify_m3_live.mjs PASS：badtxt/caa/sslfail 确定性返回 failed；retry 首次 failed、二次复查 active；ok 正常 active。真实 Cloudflare/Caddy DNS 与证书签发未联调。,artifacts/qa/m3-live-check.json; artifacts/e2e/screenshots/m3-03-domains-page.png
+AT-032,M3,P0,域名释放,租户解绑后新租户重新绑定,全新权属验证，不接管旧内容,仅模拟（adapter/domain fixture）,verify_m3_live.mjs PASS：step-up 解绑返回 202 并推进 released；新租户 B 重绑同一域名返回 201 且生成全新 TXT 所有权令牌（freshTxtDifferent=true）；edge 未知 Host 421。,artifacts/qa/m3-live-check.json
+AT-033,M3,P0,缓存中断,断开某区订阅并暂停分享,陈旧授权被拒，补齐后可恢复,自动化通过（单节点 debug 断连模拟）,verify_m3_live.mjs PASS：预热 302 后 /_lk/debug/disconnect 触发超租约返回 503 + Retry-After:3（不服务陈旧授权）；期间暂停资源后 reconnect 追平 edge_offsets 精确返回 410 无 Location。,artifacts/qa/m3-live-check.json
+AT-034,M3,P0,举报,匿名举报、局部暂停、另一员工复核,完整审计，误封恢复不改变原暂停,自动化通过（员工为 dev-login 本地角色）,verify_m3_live.mjs + Playwright PASS：官网 /abuse 匿名举报返仅一次随机回执；18082 拒客户 Cookie 403；review 详情不泄露举报人邮箱、suspend 200、自复核 409；security 双人复核 restore 200 且资源保持原 paused 态（review=approved）、公开进度 restored。,artifacts/qa/m3-live-check.json; artifacts/e2e/screenshots/m3-04-web-abuse-receipt.png; artifacts/e2e/screenshots/m3-06-admin-report-detail.png; artifacts/e2e/screenshots/m3-07-admin-report-detail-390.png
 AT-035,M4,P0,上传,分片中断后重新选择同文件,重传缺失片，额度仅结算一次,未执行,,
 AT-036,M4,P0,跨租户对象,B 输入与 A 同摘要或文件 ID,不返回 A 的文件或存在性,未执行,,
 AT-037,M4,P0,清理,取消和过期任务反复回收,预占准确释放，对象无错误删除,未执行,,

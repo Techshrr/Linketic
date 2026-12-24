@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/linketic/linketic/internal/adapter/domain"
 	"github.com/linketic/linketic/internal/adapter/mail"
 	"github.com/linketic/linketic/internal/adapter/threat"
 	"github.com/linketic/linketic/internal/httpapi"
@@ -99,9 +100,25 @@ func main() {
 		Scanner: scanner,
 		Logger:  logger,
 	}
+	domainProvider, err := domain.NewProvider(cfg.AppEnv, cfg.DomainMode)
+	if err != nil {
+		logger.Error("初始化域名适配器失败", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
+	batchWorker := &moderation.BatchWorker{
+		Pool:   pool,
+		Redis:  rdb,
+		Logger: logger,
+	}
+	domainWorker := &moderation.DomainWorker{
+		Pool:     pool,
+		Redis:    rdb,
+		Provider: domainProvider,
+		Logger:   logger,
+	}
 
 	// 启动 outbox 异步消费循环（每 300ms 轮询一次，FOR UPDATE SKIP LOCKED 短租约）
-	go runOutboxLoop(ctx, pool, mailWorker, modWorker, logger)
+	go runOutboxLoop(ctx, pool, mailWorker, modWorker, batchWorker, domainWorker, logger)
 
 	checks := []httpapi.DependencyCheck{
 		{
@@ -160,7 +177,7 @@ func main() {
 	_ = srv.Shutdown(shutdownCtx)
 }
 
-func runOutboxLoop(ctx context.Context, pool *pgxpool.Pool, mailW *messaging.Worker, modW *moderation.Worker, logger *slog.Logger) {
+func runOutboxLoop(ctx context.Context, pool *pgxpool.Pool, mailW *messaging.Worker, modW *moderation.Worker, batchW *moderation.BatchWorker, domainW *moderation.DomainWorker, logger *slog.Logger) {
 	ticker := time.NewTicker(300 * time.Millisecond)
 	defer ticker.Stop()
 
@@ -192,6 +209,12 @@ func runOutboxLoop(ctx context.Context, pool *pgxpool.Pool, mailW *messaging.Wor
 					handleErr = mailW.HandleOutbox(ctx, rec)
 				case "resource.scan":
 					handleErr = modW.HandleOutbox(ctx, rec)
+				case "resources.batch":
+					handleErr = batchW.HandleOutbox(ctx, rec)
+				case "domain.verify":
+					handleErr = domainW.HandleVerify(ctx, rec)
+				case "domain.detach":
+					handleErr = domainW.HandleDetach(ctx, rec)
 				default:
 					// 未知主题标记完成避免死循环堵塞队列
 					logger.Warn("忽略未知 outbox 主题", slog.String("topic", rec.Topic))

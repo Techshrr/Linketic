@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import {
   Alert,
   Button,
@@ -9,22 +9,32 @@ import {
   EmptyState,
   Field,
   Icon,
+  Select,
   StatusBadge,
   TextInput,
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
+import { QrCodeModal } from "../components/QrCodeModal";
 import {
   ApiError,
   fetchResourceDetail,
+  fetchWorkspaceDomains,
   formatApiError,
   patchResource,
 } from "../lib/api";
+import {
+  changeResourceAddress,
+  deleteResource,
+  listResourceVersions,
+  restoreResourceVersion,
+} from "../lib/apiM3";
 import { useAuth } from "../lib/auth";
 import { buildScopePrefix, useScope } from "../lib/scope";
 import { formatDateTime, getResourceStatusMeta } from "../lib/resourceStatus";
 
 export function ResourceDetailPage() {
   const { slug, id } = useParams({ from: "/w/$slug/resources/$id" });
+  const navigate = useNavigate();
   const { user, workspaces, loading: authLoading } = useAuth();
   const { scope, setWorkspaceScope } = useScope();
   const queryClient = useQueryClient();
@@ -34,32 +44,71 @@ export function ResourceDetailPage() {
     [workspaces, slug],
   );
   const wid = currentWorkspace?.id;
+  const basePrefix = buildScopePrefix({ ...scope, workspaceId: wid ?? null });
 
   useEffect(() => {
     setWorkspaceScope({ workspaceId: wid ?? null, workspaceSlug: slug });
   }, [wid, slug, setWorkspaceScope]);
 
   const detailQuery = useQuery({
-    queryKey: [...buildScopePrefix({ ...scope, workspaceId: wid ?? null }), "resource", id],
+    queryKey: [...basePrefix, "resource", id],
     queryFn: ({ signal }) => fetchResourceDetail(wid as string, id, signal),
     enabled: Boolean(user && wid && id),
     refetchInterval: (query) => (query.state.data?.data.review === "pending" ? 1500 : false),
   });
 
+  const versionsQuery = useQuery({
+    queryKey: [...basePrefix, "resource", id, "versions"],
+    queryFn: ({ signal }) => listResourceVersions(wid as string, id, signal),
+    enabled: Boolean(user && wid && id),
+  });
+
+  const domainsQuery = useQuery({
+    queryKey: [...basePrefix, "domains"],
+    queryFn: ({ signal }) => fetchWorkspaceDomains(wid as string, signal),
+    enabled: Boolean(user && wid),
+  });
+
   const resource = detailQuery.data?.data;
   const etag = detailQuery.data?.etag ?? "";
 
+  const [tab, setTab] = useState<"overview" | "access" | "versions">("overview");
   const [targetUrlInput, setTargetUrlInput] = useState("");
   const [titleInput, setTitleInput] = useState("");
+  const [passwordInput, setPasswordInput] = useState("");
+  const [clearPassword, setClearPassword] = useState(false);
+  const [activeFrom, setActiveFrom] = useState("");
+  const [expiresAt, setExpiresAt] = useState("");
+  const [maxClicks, setMaxClicks] = useState("");
+  const [httpStatus, setHttpStatus] = useState<"302" | "307">("302");
+  const [fallbackUrl, setFallbackUrl] = useState("");
+  const [utmSource, setUtmSource] = useState("");
+  const [utmMedium, setUtmMedium] = useState("");
+  const [utmCampaign, setUtmCampaign] = useState("");
+
+  const [addrDomainId, setAddrDomainId] = useState("");
+  const [addrSlug, setAddrSlug] = useState("");
+  const [keepOld, setKeepOld] = useState(true);
+
   const [actionPending, setActionPending] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
-  const [conflict, setConflict] = useState<string | null>(null);
-  const [confirmAction, setConfirmAction] = useState<"pause" | "resume" | null>(null);
+  const [conflict, setConflict] = useState<{ message: string; localTarget: string } | null>(null);
+  const [confirmAction, setConfirmAction] = useState<"pause" | "resume" | "delete" | null>(null);
+  const [qrOpen, setQrOpen] = useState(false);
 
   useEffect(() => {
     if (!resource) return;
     setTargetUrlInput(resource.target_url ?? "");
     setTitleInput(resource.title ?? "");
+    setActiveFrom(resource.active_from ? resource.active_from.slice(0, 16) : "");
+    setExpiresAt(resource.expires_at ? resource.expires_at.slice(0, 16) : "");
+    setMaxClicks(resource.max_clicks != null ? String(resource.max_clicks) : "");
+    setHttpStatus(resource.routing_rules?.http_status === 307 ? "307" : "302");
+    setFallbackUrl(resource.routing_rules?.expiration_fallback_url ?? "");
+    setUtmSource(resource.routing_rules?.utm?.source ?? "");
+    setUtmMedium(resource.routing_rules?.utm?.medium ?? "");
+    setUtmCampaign(resource.routing_rules?.utm?.campaign ?? "");
+    setAddrDomainId(resource.domain_id);
   }, [resource?.id, resource?.version]);
 
   if (authLoading || detailQuery.isLoading) {
@@ -72,7 +121,7 @@ export function ResourceDetailPage() {
     );
   }
 
-  if (!user || !currentWorkspace) {
+  if (!user || !currentWorkspace || !wid) {
     return (
       <DashboardShell title="资源详情" subtitle={`工作空间：${slug}`}>
         <div className="dash-panel p-8 sm:p-12">
@@ -122,28 +171,28 @@ export function ResourceDetailPage() {
 
   const meta = getResourceStatusMeta(resource);
   const canEdit = currentWorkspace.role !== "viewer";
+  const shortDomains = (domainsQuery.data ?? []).filter(
+    (d) => d.purpose === "short" && d.state === "active",
+  );
 
   const applyPatch = async (
-    patch: { status?: "active" | "paused"; target_url?: string; title?: string },
+    patch: Parameters<typeof patchResource>[3],
     successMessage: string,
   ) => {
-    if (!wid) return;
     setActionPending(true);
     setFeedback(null);
     setConflict(null);
     try {
       const updated = await patchResource(wid, resource.id, etag, patch);
-      queryClient.setQueryData(
-        [...buildScopePrefix({ ...scope, workspaceId: wid }), "resource", id],
-        updated,
-      );
-      void queryClient.invalidateQueries({
-        queryKey: [...buildScopePrefix({ ...scope, workspaceId: wid }), "resources"],
-      });
+      queryClient.setQueryData([...basePrefix, "resource", id], updated);
+      void queryClient.invalidateQueries({ queryKey: [...basePrefix, "resources"] });
+      void versionsQuery.refetch();
+      setPasswordInput("");
+      setClearPassword(false);
       setFeedback({ tone: "ok", text: successMessage });
     } catch (err) {
       if (err instanceof ApiError && (err.status === 412 || err.status === 428)) {
-        setConflict(formatApiError(err));
+        setConflict({ message: formatApiError(err), localTarget: targetUrlInput });
       } else {
         setFeedback({ tone: "danger", text: formatApiError(err) });
       }
@@ -152,20 +201,16 @@ export function ResourceDetailPage() {
     }
   };
 
-  const handleSaveTarget = async (event: FormEvent) => {
+  const handleSaveOverview = async (event: FormEvent) => {
     event.preventDefault();
     const trimmed = targetUrlInput.trim();
     if (!trimmed || !/^https?:\/\//i.test(trimmed)) {
       setFeedback({ tone: "warn", text: "请输入以 http:// 或 https:// 开头的有效目标网址。" });
       return;
     }
-    const patch: { target_url?: string; title?: string } = {};
-    if (trimmed !== (resource.target_url ?? "")) {
-      patch.target_url = trimmed;
-    }
-    if (titleInput.trim() !== (resource.title ?? "")) {
-      patch.title = titleInput.trim();
-    }
+    const patch: Parameters<typeof patchResource>[3] = {};
+    if (trimmed !== (resource.target_url ?? "")) patch.target_url = trimmed;
+    if (titleInput.trim() !== (resource.title ?? "")) patch.title = titleInput.trim();
     if (Object.keys(patch).length === 0) {
       setFeedback({ tone: "warn", text: "未检测到变更内容。" });
       return;
@@ -178,10 +223,67 @@ export function ResourceDetailPage() {
     );
   };
 
+  const handleSaveAccess = async (event: FormEvent) => {
+    event.preventDefault();
+    const patch: Parameters<typeof patchResource>[3] = {};
+    if (clearPassword) {
+      patch.password = null;
+    } else if (passwordInput.trim()) {
+      patch.password = passwordInput.trim();
+    }
+    patch.active_from = activeFrom ? new Date(activeFrom).toISOString() : null;
+    patch.expires_at = expiresAt ? new Date(expiresAt).toISOString() : null;
+    patch.max_clicks = maxClicks.trim() ? Number(maxClicks.trim()) : null;
+    patch.routing_rules = {
+      http_status: httpStatus === "307" ? 307 : 302,
+      ...(fallbackUrl.trim() ? { expiration_fallback_url: fallbackUrl.trim() } : {}),
+      ...(utmSource.trim() || utmMedium.trim() || utmCampaign.trim()
+        ? {
+            utm: {
+              ...(utmSource.trim() ? { source: utmSource.trim() } : {}),
+              ...(utmMedium.trim() ? { medium: utmMedium.trim() } : {}),
+              ...(utmCampaign.trim() ? { campaign: utmCampaign.trim() } : {}),
+            },
+          }
+        : {}),
+    };
+    await applyPatch(patch, "已更新访问策略与路由设置（修改密码后旧访客授权已立即失效）。");
+  };
+
+  const handleChangeAddress = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!addrDomainId) return;
+    setActionPending(true);
+    setFeedback(null);
+    try {
+      const updated = await changeResourceAddress(wid, resource.id, etag, {
+        domain_id: addrDomainId,
+        ...(addrSlug.trim() ? { slug: addrSlug.trim().toLowerCase() } : {}),
+        keep_old: keepOld,
+      });
+      queryClient.setQueryData([...basePrefix, "resource", id], updated);
+      setAddrSlug("");
+      setFeedback({
+        tone: "ok",
+        text: keepOld
+          ? "已更换短地址，原地址已保留为别名跳转。"
+          : "已更换短地址，原地址已置为墓碑态（不可被重新抢占）。",
+      });
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 412 || err.status === 428)) {
+        setConflict({ message: formatApiError(err), localTarget: targetUrlInput });
+      } else {
+        setFeedback({ tone: "danger", text: formatApiError(err) });
+      }
+    } finally {
+      setActionPending(false);
+    }
+  };
+
   return (
     <DashboardShell
       title={resource.title || resource.slug}
-      subtitle={`资源 ID：${resource.id} · 版本 v${resource.version}（ETag ${etag}）`}
+      subtitle={`ID：${resource.id} · v${resource.version}（ETag ${etag}）`}
       actions={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <Link
@@ -193,6 +295,12 @@ export function ResourceDetailPage() {
           </Link>
 
           <div className="flex flex-wrap items-center gap-2">
+            {meta.publiclyShareable ? (
+              <Button variant="secondary" size="sm" leadingIcon="qr" onClick={() => setQrOpen(true)}>
+                二维码
+              </Button>
+            ) : null}
+
             <Button
               variant="secondary"
               size="sm"
@@ -201,17 +309,11 @@ export function ResourceDetailPage() {
                 void detailQuery.refetch();
               }}
             >
-              刷新状态
+              刷新
             </Button>
 
             {canEdit && resource.status === "active" ? (
-              <Button
-                variant="danger"
-                size="sm"
-                leadingIcon="pause"
-                disabled={actionPending}
-                onClick={() => setConfirmAction("pause")}
-              >
+              <Button variant="danger" size="sm" leadingIcon="pause" onClick={() => setConfirmAction("pause")}>
                 暂停分发
               </Button>
             ) : null}
@@ -221,10 +323,16 @@ export function ResourceDetailPage() {
                 variant="primary"
                 size="sm"
                 leadingIcon="resume"
-                disabled={actionPending || resource.review === "blocked"}
+                disabled={resource.review === "blocked"}
                 onClick={() => setConfirmAction("resume")}
               >
                 恢复分发
+              </Button>
+            ) : null}
+
+            {canEdit ? (
+              <Button variant="ghost" size="sm" leadingIcon="trash" onClick={() => setConfirmAction("delete")}>
+                移入回收站
               </Button>
             ) : null}
           </div>
@@ -234,8 +342,12 @@ export function ResourceDetailPage() {
       <div className="space-y-5">
         {conflict ? (
           <Alert tone="warn" title="检测到版本冲突（412 / 428）">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <span>{conflict}</span>
+            <div className="space-y-2">
+              <p>{conflict.message}</p>
+              <div className="rounded bg-[var(--surface)] p-2.5 text-xs">
+                <div>本地待保存副本：<span className="lk-mono">{conflict.localTarget}</span></div>
+                <div>当前已加载目标：<span className="lk-mono">{resource.target_url ?? "—"}</span></div>
+              </div>
               <Button
                 variant="secondary"
                 size="sm"
@@ -251,139 +363,294 @@ export function ResourceDetailPage() {
         ) : null}
 
         {feedback ? (
-          <Alert tone={feedback.tone} title={feedback.tone === "ok" ? "操作成功" : "操作提示"}>
-            {feedback.text}
-          </Alert>
+          <Alert tone={feedback.tone}>{feedback.text}</Alert>
         ) : null}
 
-        <section className="dash-panel space-y-4 p-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-base font-semibold text-[var(--fg)]">当前分发状态</h2>
-            <StatusBadge
-              tone={meta.tone}
-              icon={meta.icon}
-              label={meta.label}
-              reason={meta.reason}
-            />
-          </div>
+        {/* 子标签切换 */}
+        <div className="flex flex-wrap gap-1 border-b border-[var(--line)] pb-2" role="tablist">
+          {(
+            [
+              ["overview", "概览与地址"],
+              ["access", "访问策略与路由"],
+              ["versions", "历史版本"],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={tab === key}
+              onClick={() => setTab(key)}
+              className={
+                tab === key
+                  ? "lk-btn lk-btn-secondary lk-btn-sm border-[var(--brand)] text-[var(--brand)]"
+                  : "lk-btn lk-btn-ghost lk-btn-sm"
+              }
+            >
+              {label}
+            </button>
+          ))}
+        </div>
 
-          {meta.publiclyShareable ? (
-            <div className="space-y-3">
-              <CopyField
-                label="公开短网址"
-                value={resource.short_url}
-                helperText="状态已通过安全审核且处于启用中"
-              />
-              <div className="flex flex-wrap gap-2">
-                <a
-                  href={resource.short_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
-                >
-                  <Icon name="external" size="inline" />
-                  <span>打开测试</span>
-                </a>
-                <a
-                  href={`http://127.0.0.1:18081/${resource.slug}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="lk-btn lk-btn-ghost lk-btn-sm no-underline"
-                >
-                  <span>本地网关测试（18081）</span>
-                </a>
+        {tab === "overview" ? (
+          <div className="space-y-5">
+            <section className="dash-panel space-y-4 p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-base font-semibold text-[var(--fg)]">当前分发状态</h2>
+                <StatusBadge tone={meta.tone} icon={meta.icon} label={meta.label} reason={meta.reason} />
               </div>
-            </div>
-          ) : (
-            <Alert
-              tone={resource.review === "blocked" ? "danger" : "warn"}
-              title={meta.label}
-            >
-              {resource.review === "pending"
-                ? "安全审核中，通过前尚不可公开访问，已禁用复制公开短链。"
-                : resource.status === "paused"
-                  ? "该链接已暂停，访客访问将看到暂停提示页，不再跳转至目标网址。"
-                  : meta.reason ?? "当前不可对外分发。"}
-            </Alert>
-          )}
 
-          <dl className="grid gap-3 border-t border-[var(--line)] pt-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
-            <div>
-              <dt className="text-xs text-[var(--muted)]">短别名</dt>
-              <dd className="lk-mono mt-0.5 font-medium text-[var(--fg)]">/{resource.slug}</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-[var(--muted)]">生效状态（服务端计算）</dt>
-              <dd className="lk-mono mt-0.5 font-medium text-[var(--fg)]">
-                {resource.effective_status}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-[var(--muted)]">创建时间</dt>
-              <dd className="lk-tabular mt-0.5 text-[var(--fg)]">
-                {formatDateTime(resource.created_at)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-[var(--muted)]">最后更新</dt>
-              <dd className="lk-tabular mt-0.5 text-[var(--fg)]">
-                {formatDateTime(resource.updated_at)}
-              </dd>
-            </div>
-          </dl>
-        </section>
+              {meta.publiclyShareable ? (
+                <div className="space-y-3">
+                  <CopyField label="公开短网址" value={resource.short_url} helperText="状态已通过安全审核且处于启用中" />
+                  <div className="flex flex-wrap gap-2">
+                    <a
+                      href={resource.short_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
+                    >
+                      <Icon name="external" size="inline" />
+                      <span>打开测试</span>
+                    </a>
+                    <a
+                      href={`http://127.0.0.1:18081/${resource.slug}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="lk-btn lk-btn-ghost lk-btn-sm no-underline"
+                    >
+                      本地网关测试（18081）
+                    </a>
+                  </div>
+                </div>
+              ) : (
+                <Alert tone={resource.review === "blocked" ? "danger" : "warn"} title={meta.label}>
+                  {meta.reason ?? "当前不可对外分发，已禁用复制公开短链。"}
+                </Alert>
+              )}
 
-        <section className="dash-panel space-y-4 p-6">
-          <div className="space-y-1">
-            <h2 className="text-base font-semibold text-[var(--fg)]">编辑目标网址与备注</h2>
-            <p className="text-xs text-[var(--muted)]">
-              修改目标网址后，系统会立即临时停发旧跳转并重新触发安全审核；提交携带强 ETag{" "}
-              <code>If-Match: {etag}</code> 防止多标签页覆盖。
-            </p>
+              <dl className="grid gap-3 border-t border-[var(--line)] pt-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <dt className="text-xs text-[var(--muted)]">访问密码保护</dt>
+                  <dd className="mt-0.5 font-medium text-[var(--fg)]">{resource.has_password ? "已设置" : "未设置"}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-[var(--muted)]">已访问 / 上限</dt>
+                  <dd className="lk-tabular mt-0.5 font-medium text-[var(--fg)]">
+                    {resource.used_count} / {resource.max_clicks ?? "不限"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-[var(--muted)]">创建时间</dt>
+                  <dd className="lk-tabular mt-0.5 text-[var(--fg)]">{formatDateTime(resource.created_at)}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-[var(--muted)]">最后更新</dt>
+                  <dd className="lk-tabular mt-0.5 text-[var(--fg)]">{formatDateTime(resource.updated_at)}</dd>
+                </div>
+              </dl>
+            </section>
+
+            <section className="dash-panel space-y-4 p-6">
+              <h2 className="text-base font-semibold text-[var(--fg)]">编辑目标网址与备注</h2>
+              <form className="max-w-2xl space-y-4" onSubmit={handleSaveOverview} noValidate>
+                <Field label="标题备注">
+                  {(props) => (
+                    <TextInput {...props} value={titleInput} disabled={!canEdit || actionPending} onChange={(e) => setTitleInput(e.target.value)} />
+                  )}
+                </Field>
+                <Field label="目标网址" required help="变更目标网址将立即停发并重新触发安全审核">
+                  {(props) => (
+                    <TextInput {...props} type="url" value={targetUrlInput} disabled={!canEdit || actionPending} onChange={(e) => setTargetUrlInput(e.target.value)} />
+                  )}
+                </Field>
+                <Button type="submit" variant="primary" disabled={!canEdit} pending={actionPending}>
+                  保存变更
+                </Button>
+              </form>
+            </section>
+
+            {canEdit ? (
+              <section className="dash-panel space-y-4 p-6">
+                <h2 className="text-base font-semibold text-[var(--fg)]">更换短链地址</h2>
+                <form className="max-w-2xl space-y-4" onSubmit={handleChangeAddress}>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="目标域名">
+                      {(props) => (
+                        <Select {...props} value={addrDomainId} onChange={(e) => setAddrDomainId(e.target.value)}>
+                          {shortDomains.map((d) => (
+                            <option key={d.id} value={d.id}>{d.hostname}</option>
+                          ))}
+                        </Select>
+                      )}
+                    </Field>
+                    <Field label="新短别名（留空随机生成）">
+                      {(props) => (
+                        <TextInput {...props} value={addrSlug} onChange={(e) => setAddrSlug(e.target.value)} placeholder="new-alias" />
+                      )}
+                    </Field>
+                  </div>
+                  <label className="flex cursor-pointer items-center gap-2 text-sm text-[var(--fg)]">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 accent-[var(--brand)]"
+                      checked={keepOld}
+                      onChange={(e) => setKeepOld(e.target.checked)}
+                    />
+                    <span>保留旧地址作为跳转别名（取消勾选则将旧地址永久置为墓碑态，防抢占）</span>
+                  </label>
+                  <Button type="submit" variant="secondary" pending={actionPending}>
+                    更换地址
+                  </Button>
+                </form>
+              </section>
+            ) : null}
           </div>
+        ) : null}
 
-          <form className="max-w-2xl space-y-4" onSubmit={handleSaveTarget} noValidate>
-            <Field label="标题备注">
-              {(props) => (
-                <TextInput
-                  {...props}
-                  value={titleInput}
-                  disabled={!canEdit || actionPending}
-                  onChange={(e) => setTitleInput(e.target.value)}
-                />
-              )}
-            </Field>
-
-            <Field
-              label="目标网址"
-              required
-              help="仅允许 http:// 或 https:// 公开地址；变更将触发重新审核"
-            >
-              {(props) => (
-                <TextInput
-                  {...props}
-                  type="url"
-                  inputMode="url"
-                  value={targetUrlInput}
-                  disabled={!canEdit || actionPending}
-                  onChange={(e) => setTargetUrlInput(e.target.value)}
-                />
-              )}
-            </Field>
-
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="submit"
-                variant="primary"
-                disabled={!canEdit}
-                pending={actionPending}
-                loadingLabel="保存中…"
+        {tab === "access" ? (
+          <section className="dash-panel max-w-2xl space-y-4 p-6">
+            <h2 className="text-base font-semibold text-[var(--fg)]">访问策略与路由设置</h2>
+            <form className="space-y-4" onSubmit={handleSaveAccess}>
+              <Field
+                label={resource.has_password ? "重设访问密码（留空保持不变）" : "设置访问密码（可选）"}
+                help="修改或清除密码后，所有旧访客解锁授权将立即失效"
               >
-                保存变更
+                {(props) => (
+                  <TextInput
+                    {...props}
+                    type="password"
+                    value={passwordInput}
+                    disabled={!canEdit || clearPassword}
+                    onChange={(e) => setPasswordInput(e.target.value)}
+                    placeholder="访客访问前需输入此密码"
+                  />
+                )}
+              </Field>
+              {resource.has_password ? (
+                <label className="flex cursor-pointer items-center gap-2 text-sm text-[var(--fg)]">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 accent-[var(--brand)]"
+                    checked={clearPassword}
+                    onChange={(e) => setClearPassword(e.target.checked)}
+                  />
+                  <span>清除访问密码保护</span>
+                </label>
+              ) : null}
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="生效开始时间（可选）">
+                  {(props) => (
+                    <TextInput {...props} type="datetime-local" value={activeFrom} disabled={!canEdit} onChange={(e) => setActiveFrom(e.target.value)} />
+                  )}
+                </Field>
+                <Field label="到期时间（可选）">
+                  {(props) => (
+                    <TextInput {...props} type="datetime-local" value={expiresAt} disabled={!canEdit} onChange={(e) => setExpiresAt(e.target.value)} />
+                  )}
+                </Field>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="最大访问次数（留空不限）">
+                  {(props) => (
+                    <TextInput {...props} type="number" min="1" value={maxClicks} disabled={!canEdit} onChange={(e) => setMaxClicks(e.target.value)} />
+                  )}
+                </Field>
+                <Field label="重定向状态码">
+                  {(props) => (
+                    <Select {...props} value={httpStatus} disabled={!canEdit} onChange={(e) => setHttpStatus(e.target.value as "302" | "307")}>
+                      <option value="302">302 临时跳转</option>
+                      <option value="307">307 保留方法临时跳转</option>
+                    </Select>
+                  )}
+                </Field>
+              </div>
+
+              <Field label="到期备用网址（可选）" help="链接到期后访客将安全跳转至此地址">
+                {(props) => (
+                  <TextInput {...props} type="url" value={fallbackUrl} disabled={!canEdit} onChange={(e) => setFallbackUrl(e.target.value)} placeholder="https://example.com/expired" />
+                )}
+              </Field>
+
+              <div className="grid gap-3 sm:grid-cols-3">
+                <Field label="UTM Source">
+                  {(props) => <TextInput {...props} value={utmSource} disabled={!canEdit} onChange={(e) => setUtmSource(e.target.value)} />}
+                </Field>
+                <Field label="UTM Medium">
+                  {(props) => <TextInput {...props} value={utmMedium} disabled={!canEdit} onChange={(e) => setUtmMedium(e.target.value)} />}
+                </Field>
+                <Field label="UTM Campaign">
+                  {(props) => <TextInput {...props} value={utmCampaign} disabled={!canEdit} onChange={(e) => setUtmCampaign(e.target.value)} />}
+                </Field>
+              </div>
+
+              <Button type="submit" variant="primary" disabled={!canEdit} pending={actionPending}>
+                保存访问与路由策略
               </Button>
+            </form>
+          </section>
+        ) : null}
+
+        {tab === "versions" ? (
+          <section className="dash-panel overflow-hidden">
+            <div className="border-b border-[var(--line)] px-5 py-3.5">
+              <h2 className="text-base font-semibold text-[var(--fg)]">历史版本（快照不保存明文密码）</h2>
             </div>
-          </form>
-        </section>
+            {(versionsQuery.data ?? []).length === 0 ? (
+              <div className="p-8">
+                <EmptyState kind="empty" title="暂无历史版本记录" />
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="dash-table">
+                  <thead>
+                    <tr>
+                      <th>版本号</th>
+                      <th>审核状态</th>
+                      <th>保存时间</th>
+                      <th className="text-right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(versionsQuery.data ?? []).map((v) => (
+                      <tr key={v.id}>
+                        <td className="lk-mono font-medium">v{v.version}</td>
+                        <td>{v.review}</td>
+                        <td className="lk-tabular text-xs text-[var(--muted)]">{formatDateTime(v.created_at)}</td>
+                        <td className="text-right">
+                          {canEdit && v.version !== resource.version ? (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              disabled={actionPending}
+                              onClick={() => {
+                                setActionPending(true);
+                                void restoreResourceVersion(wid, resource.id, etag, v.version)
+                                  .then((updated) => {
+                                    queryClient.setQueryData([...basePrefix, "resource", id], updated);
+                                    void versionsQuery.refetch();
+                                    setFeedback({ tone: "ok", text: `已回退至 v${v.version} 并生成新版本重新送审。` });
+                                  })
+                                  .catch((err) => setFeedback({ tone: "danger", text: formatApiError(err) }))
+                                  .finally(() => setActionPending(false));
+                              }}
+                            >
+                              回退到此版本
+                            </Button>
+                          ) : (
+                            <span className="text-xs text-[var(--muted)]">当前版本</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        ) : null}
       </div>
 
       <ConfirmDialog
@@ -391,32 +658,60 @@ export function ResourceDetailPage() {
         onOpenChange={(open) => {
           if (!open) setConfirmAction(null);
         }}
-        title={confirmAction === "pause" ? "确认暂停分发？" : "确认恢复分发？"}
+        title={
+          confirmAction === "pause"
+            ? "确认暂停分发？"
+            : confirmAction === "resume"
+              ? "确认恢复分发？"
+              : "确认移入回收站？"
+        }
         targetName={`${resource.title || resource.slug} (/${resource.slug})`}
         description={
           confirmAction === "pause"
             ? "暂停后，边缘网关将立即停止跳转并向访客展示暂停提示页。"
-            : "恢复后，若该链接已通过安全审核且仍在有效期内，将重新允许访客访问跳转。"
-        }
-        impact={
-          confirmAction === "pause"
-            ? "所有正在使用该短链的访客将暂时无法跳转至目标网址。"
-            : "平台安全限制不会被此操作覆盖。"
+            : confirmAction === "resume"
+              ? "恢复后，若该链接已通过安全审核且仍在有效期内，将重新允许访客访问跳转。"
+              : "移入回收站后将保留 30 天并立即停止对外分发；可随时从回收站恢复至暂停态。"
         }
         reversible={true}
-        tone={confirmAction === "pause" ? "danger" : "default"}
-        confirmLabel={confirmAction === "pause" ? "确认暂停" : "确认恢复"}
+        tone={confirmAction === "resume" ? "default" : "danger"}
+        confirmLabel={
+          confirmAction === "pause"
+            ? "确认暂停"
+            : confirmAction === "resume"
+              ? "确认恢复"
+              : "确认移入回收站"
+        }
         pending={actionPending}
         onConfirm={async () => {
-          const action = confirmAction;
+          const act = confirmAction;
           setConfirmAction(null);
-          if (action === "pause") {
+          if (act === "pause") {
             await applyPatch({ status: "paused" }, "已暂停分发，边缘网关缓存已通知失效。");
-          } else if (action === "resume") {
+          } else if (act === "resume") {
             await applyPatch({ status: "active" }, "已恢复分发状态。");
+          } else if (act === "delete") {
+            setActionPending(true);
+            try {
+              await deleteResource(wid, resource.id, etag);
+              await navigate({ to: "/w/$slug/trash", params: { slug: currentWorkspace.slug } });
+            } catch (err) {
+              setFeedback({ tone: "danger", text: formatApiError(err) });
+            } finally {
+              setActionPending(false);
+            }
           }
         }}
       />
+
+      {qrOpen ? (
+        <QrCodeModal
+          open={true}
+          onClose={() => setQrOpen(false)}
+          shortUrl={resource.short_url}
+          slug={resource.slug}
+        />
+      ) : null}
     </DashboardShell>
   );
 }

@@ -1,17 +1,29 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
+import { AbuseForm } from "../components/AbuseForm";
 ---
 
-<BaseLayout title="举报不当内容 · Linketic">
-  <div class="site-container doc-page">
-    <h1>举报不当内容</h1>
-    <p class="doc-lead">无需登录即可提交可疑短链、钓鱼页面或违规分享内容的举报线索。</p>
-    <div class="doc-card">
-      <p style="margin:0;color:var(--muted);">
-        当前为本地开发环境 M0 骨架页面。免登录举报提交表单将在服务端审核与队列接口就绪后接入。
+<BaseLayout
+  title="举报不当内容 · Linketic"
+  description="无需登录即可提交钓鱼链接、恶意软件或侵权举报，并使用回执编号匿名查询处理进度。"
+>
+  <div class="site-container doc-page help-page">
+    <div>
+      <h1>举报不当内容</h1>
+      <p class="doc-lead" style="margin-bottom:0;">
+        发现钓鱼诈骗、恶意软件、侵权或垃圾信息链接时，无需登录即可直接提交举报，并通过一次性回执编号查询处理进度。
       </p>
-      <div>
-        <a href="/" class="lk-btn lk-btn-secondary">返回首页</a>
+    </div>
+
+    <AbuseForm client:load />
+
+    <div class="doc-card">
+      <p style="margin:0;font-size:14px;line-height:1.65;color:var(--muted);">
+        为保护举报人隐私，所有举报记录与联系信息均与被举报空间严格隔离。若您是链接所有者且认为处置存在误判，请登录后前往控制台的「申诉」页面提交说明。
+      </p>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;">
+        <a href="/help#review" class="lk-btn lk-btn-secondary lk-btn-sm">了解审核流程</a>
+        <a href="/contact" class="lk-btn lk-btn-ghost lk-btn-sm">联系方式</a>
       </div>
     </div>
   </div>

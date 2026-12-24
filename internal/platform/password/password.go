@@ -12,13 +12,15 @@ import (
 )
 
 const (
-	argonMemory      uint32 = 64 * 1024 // 64 MiB
-	argonIterations  uint32 = 3
-	argonParallelism uint8  = 2
-	argonSaltLen            = 16
-	argonKeyLen      uint32 = 32
-	minPasswordLen          = 10
-	maxPasswordLen          = 128
+	argonMemory          uint32 = 64 * 1024 // 64 MiB
+	argonIterations      uint32 = 3
+	argonParallelism     uint8  = 2
+	argonSaltLen                = 16
+	argonKeyLen          uint32 = 32
+	minPasswordLen              = 10
+	maxPasswordLen              = 128
+	minAccessPasswordLen        = 6
+	maxAccessPasswordLen        = 128
 )
 
 // 常见弱口令黑名单（统一小写比对）。
@@ -84,6 +86,30 @@ func Hash(plain string) (string, error) {
 	if err := ValidatePolicy(plain); err != nil {
 		return "", err
 	}
+	return hashArgon2id(plain)
+}
+
+// ValidateAccessPassword 校验资源访问密码长度（6–128 个 Unicode 字符），不影响账号主口令策略。
+func ValidateAccessPassword(plain string) error {
+	n := len([]rune(plain))
+	if n < minAccessPasswordLen {
+		return fmt.Errorf("访问密码长度至少需要 %d 个字符", minAccessPasswordLen)
+	}
+	if n > maxAccessPasswordLen {
+		return fmt.Errorf("访问密码长度不能超过 %d 个字符", maxAccessPasswordLen)
+	}
+	return nil
+}
+
+// HashAccessPassword 使用独立随机盐 Argon2id 生成资源访问密码 PHC 哈希（6–128 Unicode 字符）。
+func HashAccessPassword(plain string) (string, error) {
+	if err := ValidateAccessPassword(plain); err != nil {
+		return "", err
+	}
+	return hashArgon2id(plain)
+}
+
+func hashArgon2id(plain string) (string, error) {
 	salt := make([]byte, argonSaltLen)
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("生成盐值失败: %w", err)

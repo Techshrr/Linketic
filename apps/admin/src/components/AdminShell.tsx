@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Link, useRouterState } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   BrandMark,
+  Button,
   Icon,
   Menu,
   StatusBadge,
@@ -9,19 +10,19 @@ import {
   X,
   type IconName,
 } from "@linketic/ui";
+import { useStaffAuth } from "../lib/staffAuth";
 
 interface StaffMenuItem {
   label: string;
   role: string;
   icon: IconName;
-  to?: "/";
+  to?: "/" | "/reports";
 }
 
-// 依据 docs/20-admin.md 的角色互斥菜单（实际访问控制由 18082 服务端裁决）
 const STAFF_MENUS: StaffMenuItem[] = [
   { label: "运营工作台", role: "各岗", icon: "stats", to: "/" },
+  { label: "资源与举报", role: "review", icon: "review", to: "/reports" },
   { label: "账号与空间", role: "support", icon: "team" },
-  { label: "资源与举报", role: "review", icon: "review" },
   { label: "申诉复核", role: "review", icon: "report" },
   { label: "域名与证书", role: "ops", icon: "domain" },
   { label: "发票与退款", role: "finance", icon: "billing" },
@@ -55,6 +56,8 @@ export function AdminShell({
   children: ReactNode;
 }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const { staff, role, logout } = useStaffAuth();
+  const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
 
   useEffect(() => {
@@ -107,7 +110,11 @@ export function AdminShell({
                 key={item.label}
                 to={item.to}
                 className="adm-nav-item"
-                data-active={pathname === item.to ? "true" : undefined}
+                data-active={
+                  item.to === "/" ? pathname === "/" : pathname.startsWith(item.to)
+                    ? "true"
+                    : undefined
+                }
                 aria-current={pathname === item.to ? "page" : undefined}
               >
                 <span className="flex items-center gap-2.5">
@@ -166,16 +173,36 @@ export function AdminShell({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            <div className="hidden sm:block">
-              <StatusBadge tone="warn" icon="pending" label="未认证" reason="需员工 SSO 登录" />
-            </div>
+            {staff ? (
+              <div className="hidden sm:block">
+                <StatusBadge
+                  tone="ok"
+                  icon="ok"
+                  label={staff.label || staff.display_name || staff.email || "授权员工"}
+                  reason={role ?? staff.facts?.role ?? undefined}
+                />
+              </div>
+            ) : (
+              <div className="hidden sm:block">
+                <StatusBadge tone="warn" icon="pending" label="未认证" reason="需员工登录" />
+              </div>
+            )}
             <ThemeToggle />
-            <Link
-              to="/login"
-              className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
-            >
-              员工登录
-            </Link>
+            {staff ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  void logout().then(() => navigate({ to: "/login" }));
+                }}
+              >
+                退出
+              </Button>
+            ) : (
+              <Link to="/login" className="lk-btn lk-btn-secondary lk-btn-sm no-underline">
+                员工登录
+              </Link>
+            )}
           </div>
         </header>
 

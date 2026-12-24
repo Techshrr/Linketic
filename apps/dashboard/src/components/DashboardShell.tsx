@@ -58,19 +58,19 @@ export function DashboardShell({
   const workspaceItems: NavItem[] = [
     { label: "控制台概览", icon: "stats", to: "/" },
     { label: "资源库", icon: "url", to: "/w/$slug/resources", params: { slug: activeSlug } },
+    { label: "回收站", icon: "trash", to: "/w/$slug/trash", params: { slug: activeSlug } },
     { label: "站内消息", icon: "notification", to: "/inbox" },
     { label: "申诉记录", icon: "report", to: "/appeals" },
     { label: "文件存储", icon: "file", stageNote: "M4" },
     { label: "文本分享", icon: "text", stageNote: "M4" },
     { label: "个人主页", icon: "bio", stageNote: "M5" },
-    { label: "回收站", icon: "trash", stageNote: "M3" },
   ];
 
   const governanceItems: NavItem[] = [
+    { label: "域名管理", icon: "domain", to: "/w/$slug/domains", params: { slug: activeSlug } },
     { label: "成员与权限", icon: "team", to: "/w/$slug/members", params: { slug: activeSlug } },
     { label: "操作审计", icon: "history", to: "/w/$slug/audit", params: { slug: activeSlug } },
     { label: "空间设置", icon: "settings", to: "/w/$slug/settings", params: { slug: activeSlug } },
-    { label: "域名管理", icon: "domain", stageNote: "M3" },
     { label: "数据分析", icon: "stats", stageNote: "M6" },
     { label: "开发者 API", icon: "api", stageNote: "M6" },
     { label: "套餐与账单", icon: "billing", stageNote: "M7" },

@@ -54,6 +54,8 @@ import {
 import { AppealsPage, InboxPage } from "./pages/InboxAppealsPages";
 import { WorkspaceResourcesPage } from "./pages/WorkspaceResourcesPage";
 import { ResourceDetailPage } from "./pages/ResourceDetailPage";
+import { TrashPage } from "./pages/TrashPage";
+import { DomainsPage } from "./pages/DomainsPage";
 
 function HomePage() {
   const { scope } = useScope();
@@ -590,6 +592,8 @@ const inboxRoute = createRoute({ getParentRoute: () => rootRoute, path: "/inbox"
 const appealsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/appeals", component: AppealsPage });
 
 const workspaceResourcesRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/resources", validateSearch: optHandoffSearch, component: WorkspaceResourcesPage });
+const workspaceTrashRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/trash", component: TrashPage });
+const workspaceDomainsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/domains", component: DomainsPage });
 const resourceDetailRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/resources/$id", component: ResourceDetailPage });
 const workspaceMembersRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/members", component: MembersPage });
 const workspaceAuditRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/audit", component: AuditPage });
@@ -611,6 +615,8 @@ const routeTree = rootRoute.addChildren([
   inboxRoute,
   appealsRoute,
   workspaceResourcesRoute,
+  workspaceTrashRoute,
+  workspaceDomainsRoute,
   resourceDetailRoute,
   workspaceMembersRoute,
   workspaceAuditRoute,

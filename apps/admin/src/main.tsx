@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { StaffAuthProvider } from "./lib/staffAuth";
 import { router } from "./routes";
 import "./index.css";
 
@@ -27,7 +28,9 @@ createRoot(rootEl).render(
   <StrictMode>
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
-        <RouterProvider router={router} />
+        <StaffAuthProvider>
+          <RouterProvider router={router} />
+        </StaffAuthProvider>
       </QueryClientProvider>
     </ErrorBoundary>
   </StrictMode>,

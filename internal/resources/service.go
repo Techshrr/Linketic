@@ -51,38 +51,45 @@ type ResourceDTO struct {
 	EffectiveStatus string   `json:"effective_status"`
 }
 
-// DetailDTO 对应详情接口 Detail（包含 target_url 与时间窗口等）。
+// DetailDTO 对应详情接口 Detail（包含 target_url、时间窗口与基础路由策略）。
 type DetailDTO struct {
 	ResourceDTO
-	TargetURL  *string `json:"target_url"`
-	ActiveFrom *string `json:"active_from"`
-	ExpiresAt  *string `json:"expires_at"`
-	MaxClicks  *int64  `json:"max_clicks"`
-	UsedCount  int64   `json:"used_count"`
+	TargetURL    *string         `json:"target_url"`
+	ActiveFrom   *string         `json:"active_from"`
+	ExpiresAt    *string         `json:"expires_at"`
+	MaxClicks    *int64          `json:"max_clicks"`
+	UsedCount    int64           `json:"used_count"`
+	RoutingRules json.RawMessage `json:"routing_rules,omitempty"`
 }
 
 // CreateURLInput 对应 CreateUrl 请求体（严格 JSON，拒未知字段与重复键）。
 type CreateURLInput struct {
-	DomainID     string   `json:"domain_id"`
-	ResourceType string   `json:"resource_type"`
-	Slug         *string  `json:"slug"`
-	Title        *string  `json:"title"`
-	ActiveFrom   *string  `json:"active_from"`
-	ExpiresAt    *string  `json:"expires_at"`
-	MaxClicks    *int64   `json:"max_clicks"`
-	Tags         []string `json:"tags"`
-	FolderID     *string  `json:"folder_id"`
-	TargetURL    string   `json:"target_url"`
+	DomainID     string          `json:"domain_id"`
+	ResourceType string          `json:"resource_type"`
+	Slug         *string         `json:"slug"`
+	Title        *string         `json:"title"`
+	Password     *string         `json:"password"`
+	ActiveFrom   *string         `json:"active_from"`
+	ExpiresAt    *string         `json:"expires_at"`
+	MaxClicks    *int64          `json:"max_clicks"`
+	Tags         []string        `json:"tags"`
+	FolderID     *string         `json:"folder_id"`
+	TargetURL    string          `json:"target_url"`
+	RoutingRules json.RawMessage `json:"routing_rules"`
 }
 
 // PatchResourceInput 对应 PatchResource 请求体（三态 OptionalNullable 区分省略/null/值）。
 type PatchResourceInput struct {
-	Title      jsonx.OptionalNullable[string] `json:"title"`
-	Status     jsonx.OptionalNullable[string] `json:"status"`
-	TargetURL  jsonx.OptionalNullable[string] `json:"target_url"`
-	ActiveFrom jsonx.OptionalNullable[string] `json:"active_from"`
-	ExpiresAt  jsonx.OptionalNullable[string] `json:"expires_at"`
-	MaxClicks  jsonx.OptionalNullable[int64]  `json:"max_clicks"`
+	Title        jsonx.OptionalNullable[string]          `json:"title"`
+	Status       jsonx.OptionalNullable[string]          `json:"status"`
+	TargetURL    jsonx.OptionalNullable[string]          `json:"target_url"`
+	Password     jsonx.OptionalNullable[string]          `json:"password"`
+	ActiveFrom   jsonx.OptionalNullable[string]          `json:"active_from"`
+	ExpiresAt    jsonx.OptionalNullable[string]          `json:"expires_at"`
+	MaxClicks    jsonx.OptionalNullable[int64]           `json:"max_clicks"`
+	FolderID     jsonx.OptionalNullable[string]          `json:"folder_id"`
+	Tags         jsonx.OptionalNullable[[]string]        `json:"tags"`
+	RoutingRules jsonx.OptionalNullable[json.RawMessage] `json:"routing_rules"`
 }
 
 // Service 提供资源库列表、创建短链、详情与 PATCH 更新能力。
@@ -156,10 +163,19 @@ func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	kindFilter := strings.TrimSpace(r.URL.Query().Get("resource_type"))
 	statusFilter := strings.TrimSpace(r.URL.Query().Get("status"))
+	tagIDFilter := strings.TrimSpace(r.URL.Query().Get("tag_id"))
+	folderIDFilter := strings.TrimSpace(r.URL.Query().Get("folder_id"))
+	domainIDFilter := strings.TrimSpace(r.URL.Query().Get("domain_id"))
+	deletedMode := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("deleted")), "true")
 	cursor := strings.TrimSpace(r.URL.Query().Get("cursor"))
 
 	args := []any{wid}
-	clauses := []string{"r.workspace_id = $1", "r.deleted_at IS NULL"}
+	clauses := []string{"r.workspace_id = $1"}
+	if deletedMode {
+		clauses = append(clauses, "r.deleted_at IS NOT NULL")
+	} else {
+		clauses = append(clauses, "r.deleted_at IS NULL")
+	}
 	argIdx := 2
 
 	if kindFilter != "" {
@@ -171,6 +187,27 @@ func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) {
 		clauses = append(clauses, fmt.Sprintf("r.state = $%d", argIdx))
 		args = append(args, statusFilter)
 		argIdx++
+	}
+	if tagIDFilter != "" {
+		if tid, err := uuid.Parse(tagIDFilter); err == nil {
+			clauses = append(clauses, fmt.Sprintf("EXISTS(SELECT 1 FROM resource_tags rt WHERE rt.workspace_id = r.workspace_id AND rt.resource_id = r.id AND rt.tag_id = $%d)", argIdx))
+			args = append(args, tid)
+			argIdx++
+		}
+	}
+	if folderIDFilter != "" {
+		if fid, err := uuid.Parse(folderIDFilter); err == nil {
+			clauses = append(clauses, fmt.Sprintf("r.folder_id = $%d", argIdx))
+			args = append(args, fid)
+			argIdx++
+		}
+	}
+	if domainIDFilter != "" {
+		if did, err := uuid.Parse(domainIDFilter); err == nil {
+			clauses = append(clauses, fmt.Sprintf("a.domain_id = $%d", argIdx))
+			args = append(args, did)
+			argIdx++
+		}
 	}
 	if q != "" {
 		clauses = append(clauses, fmt.Sprintf("(r.title ILIKE $%d OR a.slug ILIKE $%d)", argIdx, argIdx))
@@ -279,6 +316,11 @@ func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) {
 	var nextCursor any = nil
 	if hasMore {
 		nextCursor = encodeCursor(wid, lastUpdated, lastID)
+	}
+	for i := range items {
+		if rid, err := uuid.Parse(items[i].ID); err == nil {
+			items[i].Tags = s.loadResourceTags(r.Context(), wid, rid)
+		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"items":       items,
@@ -390,6 +432,29 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var accessHash *string
+	if input.Password != nil && *input.Password != "" {
+		h, err := hashAccessPassword(*input.Password)
+		if err != nil {
+			httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"password": err.Error()})
+			return
+		}
+		accessHash = &h
+	}
+	var folderID *uuid.UUID
+	if input.FolderID != nil && strings.TrimSpace(*input.FolderID) != "" {
+		fid, err := uuid.Parse(strings.TrimSpace(*input.FolderID))
+		if err != nil {
+			httpapi.WriteBadRequest(w, r, "文件夹编号无效。", map[string]string{"folder_id": "编号无效"})
+			return
+		}
+		folderID = &fid
+	}
+	routingBytes := json.RawMessage(`{}`)
+	if len(input.RoutingRules) > 0 {
+		routingBytes = input.RoutingRules
+	}
+
 	periodKey := time.Now().UTC().Format("2006-01")
 	reqID := logx.RequestIDFromContext(r.Context())
 	if reqID == "" {
@@ -494,12 +559,20 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) {
 			var createdAt, updatedAt time.Time
 			err = pgtx.QueryRow(r.Context(), `
 				INSERT INTO resources (
-					id, workspace_id, created_by, kind, title, target_url,
+					id, workspace_id, created_by, kind, title, target_url, routing, access_hash, folder_id,
 					active_from, expires_at, max_clicks, state, review, version, policy_version
-				) VALUES ($1, $2, $3, 'url', $4, $5, $6, $7, $8, 'draft', 'pending', 1, 1)
+				) VALUES ($1, $2, $3, 'url', $4, $5, $6, $7, $8, $9, $10, $11, 'draft', 'pending', 1, 1)
 				RETURNING created_at, updated_at
-			`, resID, wid, principal.UserID, title, targetURL, activeFrom, expiresAt, input.MaxClicks).Scan(&createdAt, &updatedAt)
+			`, resID, wid, principal.UserID, title, targetURL, routingBytes, accessHash, folderID, activeFrom, expiresAt, input.MaxClicks).Scan(&createdAt, &updatedAt)
 			if err != nil {
+				return err
+			}
+			if len(input.Tags) > 0 {
+				if err := s.syncResourceTags(r.Context(), pgtx, wid, resID, input.Tags); err != nil {
+					return err
+				}
+			}
+			if err := saveRevision(r.Context(), pgtx, resID, 1, principal.UserID, "pending", title, &targetURL, routingBytes); err != nil {
 				return err
 			}
 
@@ -560,6 +633,15 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) {
 				s := expiresAt.Format(time.RFC3339)
 				exStr = &s
 			}
+			var fStr *string
+			if folderID != nil {
+				fs := folderID.String()
+				fStr = &fs
+			}
+			tagsOut := input.Tags
+			if tagsOut == nil {
+				tagsOut = []string{}
+			}
 			detail = DetailDTO{
 				ResourceDTO: ResourceDTO{
 					ID:              resID.String(),
@@ -572,18 +654,19 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) {
 					Status:          "draft",
 					Review:          "pending",
 					Version:         1,
-					HasPassword:     false,
+					HasPassword:     accessHash != nil,
 					CreatedAt:       createdAt.UTC().Format(time.RFC3339),
 					UpdatedAt:       updatedAt.UTC().Format(time.RFC3339),
-					Tags:            []string{},
-					FolderID:        nil,
+					Tags:            tagsOut,
+					FolderID:        fStr,
 					EffectiveStatus: "pending_review",
 				},
-				TargetURL:  &tURL,
-				ActiveFrom: afStr,
-				ExpiresAt:  exStr,
-				MaxClicks:  input.MaxClicks,
-				UsedCount:  0,
+				TargetURL:    &tURL,
+				ActiveFrom:   afStr,
+				ExpiresAt:    exStr,
+				MaxClicks:    input.MaxClicks,
+				UsedCount:    0,
+				RoutingRules: routingBytes,
 			}
 			return nil
 		})
@@ -713,7 +796,8 @@ func (s *Service) HandlePatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !input.Title.Set && !input.Status.Set && !input.TargetURL.Set &&
-		!input.ActiveFrom.Set && !input.ExpiresAt.Set && !input.MaxClicks.Set {
+		!input.Password.Set && !input.ActiveFrom.Set && !input.ExpiresAt.Set &&
+		!input.MaxClicks.Set && !input.FolderID.Set && !input.Tags.Set && !input.RoutingRules.Set {
 		httpapi.WriteBadRequest(w, r, "请至少提供一个待更新字段。", nil)
 		return
 	}
@@ -741,17 +825,19 @@ func (s *Service) HandlePatch(w http.ResponseWriter, r *http.Request) {
 
 		var createdBy uuid.UUID
 		var kind, title, curState, curReview string
-		var curTarget *string
+		var curTarget, curAccessHash *string
+		var curRouting json.RawMessage
+		var curFolderID *uuid.UUID
 		var curActiveFrom, curExpiresAt *time.Time
 		var curMaxClicks *int64
 		var curVersion, curPolicyVer int64
 
 		err := pgtx.QueryRow(r.Context(), `
-			SELECT created_by, kind, title, target_url, active_from, expires_at, max_clicks,
+			SELECT created_by, kind, title, target_url, routing, access_hash, folder_id, active_from, expires_at, max_clicks,
 			       state, review, version, policy_version
 			FROM resources
 			WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NULL
-		`, resID, wid).Scan(&createdBy, &kind, &title, &curTarget, &curActiveFrom, &curExpiresAt, &curMaxClicks,
+		`, resID, wid).Scan(&createdBy, &kind, &title, &curTarget, &curRouting, &curAccessHash, &curFolderID, &curActiveFrom, &curExpiresAt, &curMaxClicks,
 			&curState, &curReview, &curVersion, &curPolicyVer)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -848,6 +934,48 @@ func (s *Service) HandlePatch(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		newAccessHash := curAccessHash
+		passwordChanged := false
+		if input.Password.Set {
+			passwordChanged = true
+			if input.Password.Null {
+				newAccessHash = nil
+			} else {
+				h, err := hashAccessPassword(input.Password.Value)
+				if err != nil {
+					badMsg = err.Error()
+					return errBadTransition
+				}
+				newAccessHash = &h
+			}
+		}
+
+		newFolderID := curFolderID
+		if input.FolderID.Set {
+			if input.FolderID.Null {
+				newFolderID = nil
+			} else {
+				fid, err := uuid.Parse(strings.TrimSpace(input.FolderID.Value))
+				if err != nil {
+					badMsg = "文件夹编号无效。"
+					return errBadTransition
+				}
+				newFolderID = &fid
+			}
+		}
+
+		newRouting := curRouting
+		if input.RoutingRules.Set {
+			if input.RoutingRules.Null || len(input.RoutingRules.Value) == 0 {
+				newRouting = json.RawMessage(`{}`)
+			} else {
+				newRouting = input.RoutingRules.Value
+			}
+		}
+		if len(newRouting) == 0 {
+			newRouting = json.RawMessage(`{}`)
+		}
+
 		newState := curState
 		newReview := curReview
 
@@ -890,17 +1018,37 @@ func (s *Service) HandlePatch(w http.ResponseWriter, r *http.Request) {
 			UPDATE resources
 			SET title = $3,
 			    target_url = $4,
-			    active_from = $5,
-			    expires_at = $6,
-			    max_clicks = $7,
-			    state = $8,
-			    review = $9,
-			    version = $10,
-			    policy_version = $11,
+			    routing = $5,
+			    access_hash = $6,
+			    folder_id = $7,
+			    active_from = $8,
+			    expires_at = $9,
+			    max_clicks = $10,
+			    state = $11,
+			    review = $12,
+			    version = $13,
+			    policy_version = $14,
 			    updated_at = now()
 			WHERE id = $1 AND workspace_id = $2
-		`, resID, wid, newTitle, newTarget, newActiveFrom, newExpiresAt, newMaxClicks,
+		`, resID, wid, newTitle, newTarget, newRouting, newAccessHash, newFolderID, newActiveFrom, newExpiresAt, newMaxClicks,
 			newState, newReview, newVersion, newPolicyVer); err != nil {
+			return err
+		}
+
+		if passwordChanged {
+			// 修改或清除访问密码立即吊销所有旧的访客解锁授权
+			_, _ = pgtx.Exec(r.Context(), `UPDATE access_grants SET revoked_at = now() WHERE resource_id = $1 AND revoked_at IS NULL`, resID)
+		}
+		if input.Tags.Set {
+			var tags []string
+			if !input.Tags.Null {
+				tags = input.Tags.Value
+			}
+			if err := s.syncResourceTags(r.Context(), pgtx, wid, resID, tags); err != nil {
+				return err
+			}
+		}
+		if err := saveRevision(r.Context(), pgtx, resID, newVersion, principal.UserID, newReview, newTitle, newTarget, newRouting); err != nil {
 			return err
 		}
 
@@ -995,16 +1143,17 @@ func (s *Service) loadDetail(ctx context.Context, wid, resID uuid.UUID) (DetailD
 	var maxClicks *int64
 	var targetURL *string
 
+	var routingBytes json.RawMessage
 	err := s.Pool.QueryRow(ctx, `
 		SELECT r.id, r.workspace_id, r.created_by, r.kind, r.title, a.domain_id, a.slug, d.hostname, d.state,
 		       r.state, r.review, r.version, (r.access_hash IS NOT NULL AND r.access_hash <> ''),
-		       r.created_at, r.updated_at, r.folder_id, r.target_url, r.active_from, r.expires_at, r.max_clicks, r.used_count, r.consumed_at
+		       r.created_at, r.updated_at, r.folder_id, r.target_url, r.routing, r.active_from, r.expires_at, r.max_clicks, r.used_count, r.consumed_at
 		FROM resources r
 		JOIN addresses a ON a.resource_id = r.id AND a.status = 'primary'
 		JOIN domains d ON d.id = a.domain_id
 		WHERE r.id = $1 AND r.workspace_id = $2 AND r.deleted_at IS NULL
 	`, resID, wid).Scan(&rID, &wID, &createdBy, &kind, &title, &dID, &slug, &hostname, &domState,
-		&state, &review, &version, &hasPass, &createdAt, &updatedAt, &folderID, &targetURL,
+		&state, &review, &version, &hasPass, &createdAt, &updatedAt, &folderID, &targetURL, &routingBytes,
 		&activeFrom, &expiresAt, &maxClicks, &usedCount, &consumedAt)
 	if err != nil {
 		return d, uuid.Nil, err
@@ -1038,7 +1187,7 @@ func (s *Service) loadDetail(ctx context.Context, wid, resID uuid.UUID) (DetailD
 			HasPassword:  hasPass,
 			CreatedAt:    createdAt.UTC().Format(time.RFC3339),
 			UpdatedAt:    updatedAt.UTC().Format(time.RFC3339),
-			Tags:         []string{},
+			Tags:         s.loadResourceTags(ctx, wid, rID),
 			FolderID:     fStr,
 			EffectiveStatus: ComputeEffectiveStatus(EffectiveStatusInput{
 				DomainState: domState,
@@ -1053,11 +1202,12 @@ func (s *Service) loadDetail(ctx context.Context, wid, resID uuid.UUID) (DetailD
 				Now:         time.Now().UTC(),
 			}),
 		},
-		TargetURL:  targetURL,
-		ActiveFrom: afStr,
-		ExpiresAt:  exStr,
-		MaxClicks:  maxClicks,
-		UsedCount:  usedCount,
+		TargetURL:    targetURL,
+		ActiveFrom:   afStr,
+		ExpiresAt:    exStr,
+		MaxClicks:    maxClicks,
+		UsedCount:    usedCount,
+		RoutingRules: routingBytes,
 	}
 	return d, createdBy, nil
 }

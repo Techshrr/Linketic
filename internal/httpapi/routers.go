@@ -79,12 +79,55 @@ type WorkspaceHandlers interface {
 	HandleListAudit(w http.ResponseWriter, r *http.Request)
 }
 
-// ResourceHandlers 定义挂载到客户 API 的资源处理器接口。
+// DomainHandlers 定义自定义域名 CRUD、复查与解绑处理器接口。
+type DomainHandlers interface {
+	HandleList(w http.ResponseWriter, r *http.Request)
+	HandleCreate(w http.ResponseWriter, r *http.Request)
+	HandleGet(w http.ResponseWriter, r *http.Request)
+	HandleEdit(w http.ResponseWriter, r *http.Request)
+	HandleVerify(w http.ResponseWriter, r *http.Request)
+	HandleDetach(w http.ResponseWriter, r *http.Request)
+}
+
+// ResourceHandlers 定义挂载到客户 API 的资源运营处理器接口。
 type ResourceHandlers interface {
 	HandleList(w http.ResponseWriter, r *http.Request)
 	HandleCreate(w http.ResponseWriter, r *http.Request)
 	HandleGet(w http.ResponseWriter, r *http.Request)
 	HandlePatch(w http.ResponseWriter, r *http.Request)
+	HandleDelete(w http.ResponseWriter, r *http.Request)
+	HandleRestore(w http.ResponseWriter, r *http.Request)
+	HandleChangeAddress(w http.ResponseWriter, r *http.Request)
+	HandleListVersions(w http.ResponseWriter, r *http.Request)
+	HandleRestoreVersion(w http.ResponseWriter, r *http.Request)
+	HandlePreview(w http.ResponseWriter, r *http.Request)
+	HandleBatch(w http.ResponseWriter, r *http.Request)
+	HandleGetJob(w http.ResponseWriter, r *http.Request)
+	HandleListTags(w http.ResponseWriter, r *http.Request)
+	HandleCreateTag(w http.ResponseWriter, r *http.Request)
+	HandleDeleteTag(w http.ResponseWriter, r *http.Request)
+	HandleListFolders(w http.ResponseWriter, r *http.Request)
+	HandleCreateFolder(w http.ResponseWriter, r *http.Request)
+	HandleEditFolder(w http.ResponseWriter, r *http.Request)
+	HandleDeleteFolder(w http.ResponseWriter, r *http.Request)
+}
+
+// ReportHandlers 定义公共免登录举报接口（18080）。
+type ReportHandlers interface {
+	HandleCreateReport(w http.ResponseWriter, r *http.Request)
+	HandleReportStatus(w http.ResponseWriter, r *http.Request)
+}
+
+// StaffHandlers 定义独立员工后台接口（仅 18082）。
+type StaffHandlers interface {
+	RequireStaff(next http.Handler) http.Handler
+	HandleDevLogin(w http.ResponseWriter, r *http.Request)
+	HandleBootstrap(w http.ResponseWriter, r *http.Request)
+	HandleMe(w http.ResponseWriter, r *http.Request)
+	HandleLogout(w http.ResponseWriter, r *http.Request)
+	HandleListReports(w http.ResponseWriter, r *http.Request)
+	HandleGetReport(w http.ResponseWriter, r *http.Request)
+	HandleDecideReport(w http.ResponseWriter, r *http.Request)
 }
 
 // RouterDeps 定义构建各表面 HTTP 路由树所需的基础依赖。
@@ -97,7 +140,10 @@ type RouterDeps struct {
 
 	Auth       AuthHandlers
 	Workspaces WorkspaceHandlers
+	Domains    DomainHandlers
 	Resources  ResourceHandlers
+	Reports    ReportHandlers
+	Staff      StaffHandlers
 	EdgeSlug   http.HandlerFunc
 }
 
@@ -146,13 +192,12 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 			"service": svc,
 			"region":  deps.Config.Region,
 			"version": "1.0.1",
-			"stage":   "M2",
+			"stage":   "M3",
 		})
 	})
 
 	if deps.Auth != nil {
 		r.Route("/api/v1", func(api chi.Router) {
-			// 公开/匿名认证接口
 			api.Get("/auth/bootstrap", deps.Auth.HandleBootstrap)
 			api.Get("/legal", deps.Auth.HandleListPolicies)
 			api.Post("/auth/register", deps.Auth.HandleRegister)
@@ -170,7 +215,11 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 			api.Post("/auth/social/finish", deps.Auth.HandleFinishSignup)
 			api.Post("/handoffs", deps.Auth.HandleCreateHandoff)
 
-			// 需登录会话保护的客户接口
+			if deps.Reports != nil {
+				api.Post("/reports", deps.Reports.HandleCreateReport)
+				api.Post("/reports/status", deps.Reports.HandleReportStatus)
+			}
+
 			api.Group(func(authed chi.Router) {
 				authed.Use(deps.Auth.RequireSession)
 				authed.Post("/auth/logout-all", deps.Auth.HandleLogoutAll)
@@ -209,7 +258,6 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 					authed.Patch("/workspaces/{wid}", deps.Workspaces.HandleEdit)
 					authed.Post("/workspaces/{wid}/convert", deps.Workspaces.HandleConvert)
 					authed.Post("/workspaces/{wid}/close", deps.Workspaces.HandleClose)
-					authed.Get("/workspaces/{wid}/domains", deps.Workspaces.HandleListDomains)
 					authed.Get("/workspaces/{wid}/members", deps.Workspaces.HandleListMembers)
 					authed.Patch("/workspaces/{wid}/members/{id}", deps.Workspaces.HandleEditMember)
 					authed.Delete("/workspaces/{wid}/members/{id}", deps.Workspaces.HandleRemoveMember)
@@ -221,11 +269,38 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 					authed.Post("/workspaces/{wid}/transfer/accept", deps.Workspaces.HandleAcceptTransfer)
 					authed.Get("/workspaces/{wid}/audit", deps.Workspaces.HandleListAudit)
 				}
+				if deps.Domains != nil {
+					authed.Get("/workspaces/{wid}/domains", deps.Domains.HandleList)
+					authed.Post("/workspaces/{wid}/domains", deps.Domains.HandleCreate)
+					authed.Get("/workspaces/{wid}/domains/{id}", deps.Domains.HandleGet)
+					authed.Patch("/workspaces/{wid}/domains/{id}", deps.Domains.HandleEdit)
+					authed.Post("/workspaces/{wid}/domains/{id}/verify", deps.Domains.HandleVerify)
+					authed.Delete("/workspaces/{wid}/domains/{id}", deps.Domains.HandleDetach)
+				} else if deps.Workspaces != nil {
+					authed.Get("/workspaces/{wid}/domains", deps.Workspaces.HandleListDomains)
+				}
 				if deps.Resources != nil {
 					authed.Get("/workspaces/{wid}/resources", deps.Resources.HandleList)
 					authed.Post("/workspaces/{wid}/resources", deps.Resources.HandleCreate)
+					authed.Post("/workspaces/{wid}/resources/batch", deps.Resources.HandleBatch)
 					authed.Get("/workspaces/{wid}/resources/{id}", deps.Resources.HandleGet)
 					authed.Patch("/workspaces/{wid}/resources/{id}", deps.Resources.HandlePatch)
+					authed.Delete("/workspaces/{wid}/resources/{id}", deps.Resources.HandleDelete)
+					authed.Post("/workspaces/{wid}/resources/{id}/restore", deps.Resources.HandleRestore)
+					authed.Post("/workspaces/{wid}/resources/{id}/address", deps.Resources.HandleChangeAddress)
+					authed.Get("/workspaces/{wid}/resources/{id}/versions", deps.Resources.HandleListVersions)
+					authed.Post("/workspaces/{wid}/resources/{id}/restore-version", deps.Resources.HandleRestoreVersion)
+					authed.Post("/workspaces/{wid}/resources/{id}/preview", deps.Resources.HandlePreview)
+					authed.Get("/workspaces/{wid}/jobs/{id}", deps.Resources.HandleGetJob)
+
+					authed.Get("/workspaces/{wid}/tags", deps.Resources.HandleListTags)
+					authed.Post("/workspaces/{wid}/tags", deps.Resources.HandleCreateTag)
+					authed.Delete("/workspaces/{wid}/tags/{id}", deps.Resources.HandleDeleteTag)
+
+					authed.Get("/workspaces/{wid}/folders", deps.Resources.HandleListFolders)
+					authed.Post("/workspaces/{wid}/folders", deps.Resources.HandleCreateFolder)
+					authed.Patch("/workspaces/{wid}/folders/{id}", deps.Resources.HandleEditFolder)
+					authed.Delete("/workspaces/{wid}/folders/{id}", deps.Resources.HandleDeleteFolder)
 				}
 			})
 		})
@@ -237,6 +312,7 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 }
 
 // NewStaffRouter 构建独立员工 API 路由树（127.0.0.1:18082）。
+// 严格隔离：拒绝客户会话 Cookie，仅挂员工路由，生产环境绝不挂载 /staff/auth/dev-login。
 func NewStaffRouter(deps RouterDeps) http.Handler {
 	r := chi.NewRouter()
 	svc := deps.ServiceName
@@ -251,11 +327,12 @@ func NewStaffRouter(deps RouterDeps) http.Handler {
 	r.Use(OriginCheck([]string{deps.Config.StaffOrigin}))
 	r.Use(CSRF(CSRFConfig{
 		CookieNames:        []string{StaffCSRFCookieName, StaffCSRFDevCookieName},
-		SessionCookieNames: []string{StaffSessionCookieName, StaffSessionDevCookieName},
+		SessionCookieNames: []string{StaffSessionCookieName, StaffSessionDevCookieName, "lk_dev_staff"},
 		ExemptPaths: []string{
 			"/livez",
 			"/readyz",
 			"/staff/auth/bootstrap",
+			"/staff/auth/dev-login",
 		},
 		AllowBearerBypass: false,
 	}))
@@ -266,11 +343,23 @@ func NewStaffRouter(deps RouterDeps) http.Handler {
 	r.Get("/livez", LivezHandler(svc, deps.Config.AppEnv, deps.Config.Region))
 	r.Get("/readyz", ReadyzHandler(svc, deps.Config.AppEnv, deps.Config.Region, deps.Checks))
 
-	r.Route("/api/v1/staff", func(sr chi.Router) {
-		sr.Get("/me", func(w http.ResponseWriter, req *http.Request) {
-			WriteUnauthorized(w, req, "请先通过员工身份验证后访问运营后台。")
+	if deps.Staff != nil {
+		r.Route("/api/v1/staff", func(sr chi.Router) {
+			sr.Use(deps.Staff.RequireStaff)
+			sr.Get("/bootstrap", deps.Staff.HandleBootstrap)
+			sr.Get("/me", deps.Staff.HandleMe)
+			sr.Post("/logout", deps.Staff.HandleLogout)
+			sr.Get("/reports", deps.Staff.HandleListReports)
+			sr.Get("/reports/{id}", deps.Staff.HandleGetReport)
+			sr.Post("/reports/{id}/decisions", deps.Staff.HandleDecideReport)
 		})
-	})
+	} else {
+		r.Route("/api/v1/staff", func(sr chi.Router) {
+			sr.Get("/me", func(w http.ResponseWriter, req *http.Request) {
+				WriteUnauthorized(w, req, "请先通过员工身份验证后访问运营后台。")
+			})
+		})
+	}
 
 	if deps.Config.IsDevOrTest() {
 		r.Route("/staff/auth", func(ar chi.Router) {
@@ -278,9 +367,12 @@ func NewStaffRouter(deps RouterDeps) http.Handler {
 				httpx.WriteJSON(w, http.StatusOK, map[string]any{
 					"mode":    deps.Config.AuthMode,
 					"env":     deps.Config.AppEnv,
-					"message": "本地员工模拟登录入口已就绪（M7 接入完整后台菜单与会话）。",
+					"message": "本地员工模拟登录入口已就绪。",
 				})
 			})
+			if deps.Staff != nil {
+				ar.Post("/dev-login", deps.Staff.HandleDevLogin)
+			}
 		})
 	}
 
@@ -316,7 +408,7 @@ func NewEdgeRouter(deps RouterDeps) http.Handler {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"service": svc,
 			"region":  deps.Config.Region,
-			"stage":   "M2",
+			"stage":   "M3",
 		})
 	})
 

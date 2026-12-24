@@ -78,14 +78,8 @@ func main() {
 	}
 
 	srv := &http.Server{
-		Addr: cfg.EdgeRouterAddr,
-		Handler: httpapi.NewEdgeRouter(httpapi.RouterDeps{
-			Config:      cfg,
-			Logger:      logger,
-			Checks:      checks,
-			ServiceName: "edge-router",
-			EdgeSlug:    edgeSvc.ServeSlug,
-		}),
+		Addr:              cfg.EdgeRouterAddr,
+		Handler:           edge.NewRouter(edgeSvc, checks),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,

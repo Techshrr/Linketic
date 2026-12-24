@@ -406,22 +406,35 @@ export function SecurityPage() {
               当前凭据：<span className="lk-mono">{(user?.methods ?? []).join("、") || "password"}</span>。解绑后必须至少保留一种可用主凭据（MFA 不计入主凭据）。
             </p>
             <div className="flex flex-wrap gap-2">
-              {(["google", "github"] as const).map((provider) => (
-                <Button
-                  key={provider}
-                  variant="secondary"
-                  size="sm"
-                  onClick={() =>
-                    void runWithStepUp(async () => {
-                      await unlinkIdentity(provider);
-                      await refreshAuth();
-                      setNotice({ tone: "ok", text: `已解绑 ${provider} 登录方式。` });
-                    })
-                  }
-                >
-                  解绑 {provider === "google" ? "Google" : "GitHub"}
-                </Button>
-              ))}
+              {(["google", "github"] as const).map((provider) => {
+                const linked = (user?.methods ?? []).includes(provider);
+                const label = provider === "google" ? "Google" : "GitHub";
+                return linked ? (
+                  <Button
+                    key={provider}
+                    variant="secondary"
+                    size="sm"
+                    onClick={() =>
+                      void runWithStepUp(async () => {
+                        await unlinkIdentity(provider);
+                        await refreshAuth();
+                        setNotice({ tone: "ok", text: `已解绑 ${label} 登录方式。` });
+                      })
+                    }
+                  >
+                    解绑 {label}
+                  </Button>
+                ) : (
+                  <Link
+                    key={provider}
+                    to="/login"
+                    className="lk-btn lk-btn-ghost lk-btn-sm no-underline"
+                    title={`前往登录流程发起绑定 ${label}`}
+                  >
+                    绑定 {label}
+                  </Link>
+                );
+              })}
             </div>
           </section>
         </div>

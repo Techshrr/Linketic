@@ -1,0 +1,615 @@
+package staff
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	goredis "github.com/redis/go-redis/v9"
+
+	"github.com/linketic/linketic/internal/httpapi"
+	"github.com/linketic/linketic/internal/platform/audit"
+	"github.com/linketic/linketic/internal/platform/config"
+	"github.com/linketic/linketic/internal/platform/crypto"
+	"github.com/linketic/linketic/internal/platform/httpx"
+	"github.com/linketic/linketic/internal/platform/id"
+	"github.com/linketic/linketic/internal/platform/jsonx"
+	"github.com/linketic/linketic/internal/platform/logx"
+	"github.com/linketic/linketic/internal/platform/tx"
+	"github.com/linketic/linketic/internal/resources"
+)
+
+const (
+	StaffSessionDevName = "lk_dev_staff"
+	staffSessionTTL     = 8 * time.Hour
+	staffIdleTTL        = 15 * time.Minute
+)
+
+// StaffPrincipal 表示当前独立员工会话主体。
+type StaffPrincipal struct {
+	StaffID   uuid.UUID
+	SessionID uuid.UUID
+	Subject   string
+	Role      string
+}
+
+type staffCtxKey struct{}
+
+func withStaff(ctx context.Context, p StaffPrincipal) context.Context {
+	return context.WithValue(ctx, staffCtxKey{}, p)
+}
+
+func staffFrom(ctx context.Context) (StaffPrincipal, bool) {
+	p, ok := ctx.Value(staffCtxKey{}).(StaffPrincipal)
+	return p, ok
+}
+
+// Service 实现免登录举报（客户口 18080）与独立员工运营后台首期举报处置（18082）。
+type Service struct {
+	Pool   *pgxpool.Pool
+	Redis  *goredis.Client
+	Config config.Config
+	Cipher *crypto.Cipher
+}
+
+// NewService 创建举报与员工运营服务。
+func NewService(pool *pgxpool.Pool, rdb *goredis.Client, cfg config.Config) (*Service, error) {
+	c, err := crypto.NewCipherFromEncoded(cfg.FieldEncryptionKey)
+	if err != nil {
+		return nil, err
+	}
+	return &Service{Pool: pool, Redis: rdb, Config: cfg, Cipher: c}, nil
+}
+
+func (s *Service) staffSessionCookie() string {
+	if s.Config.CookieSecure {
+		return httpapi.StaffSessionCookieName
+	}
+	return StaffSessionDevName
+}
+
+func (s *Service) staffCSRFCookie() string {
+	if s.Config.CookieSecure {
+		return httpapi.StaffCSRFCookieName
+	}
+	return httpapi.StaffCSRFDevCookieName
+}
+
+// --- 公共免登录举报接口（挂载在 18080 客户 API） ---
+
+// CreateReportInput 对应 CreateReportInput。
+type CreateReportInput struct {
+	URL      string  `json:"url"`
+	Category string  `json:"category"`
+	Detail   string  `json:"detail"`
+	Email    *string `json:"email"`
+}
+
+// HandleCreateReport 处理 POST /api/v1/reports（免登录，返回仅显示一次的高熵随机回执）。
+func (s *Service) HandleCreateReport(w http.ResponseWriter, r *http.Request) {
+	var input CreateReportInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "举报内容格式无效。", nil)
+		return
+	}
+	validCats := map[string]bool{"phishing": true, "malware": true, "copyright": true, "spam": true, "privacy": true, "other": true}
+	if !validCats[input.Category] {
+		httpapi.WriteBadRequest(w, r, "请选择有效的举报类别。", map[string]string{"category": "类别无效"})
+		return
+	}
+	u, err := url.Parse(strings.TrimSpace(input.URL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		httpapi.WriteBadRequest(w, r, "请填写有效的举报网址（http:// 或 https://）。", map[string]string{"url": "网址无效"})
+		return
+	}
+	detail := strings.TrimSpace(input.Detail)
+	if detail == "" || len([]rune(detail)) > 2000 {
+		httpapi.WriteBadRequest(w, r, "请填写 1–2000 字的举报说明。", map[string]string{"detail": "说明长度无效"})
+		return
+	}
+
+	reportID := id.NewV7()
+	urlCipher, err := s.Cipher.Encrypt([]byte(u.String()), []byte("report-url:"+reportID.String()))
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	bodyCipher, err := s.Cipher.Encrypt([]byte(detail), []byte("report-body:"+reportID.String()))
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	var reporterCipher []byte
+	if input.Email != nil && strings.TrimSpace(*input.Email) != "" {
+		reporterCipher, err = s.Cipher.Encrypt([]byte(strings.TrimSpace(*input.Email)), []byte("report-email:"+reportID.String()))
+		if err != nil {
+			httpapi.WriteInternal(w, r)
+			return
+		}
+	}
+
+	// 尝试关联本站短链资源 ID（仅基于域名+slug 精确匹配，不对外泄露）
+	var linkedResID *uuid.UUID
+	slug := strings.Trim(u.Path, "/")
+	if slug != "" && !strings.Contains(slug, "/") {
+		var rid uuid.UUID
+		if err := s.Pool.QueryRow(r.Context(), `
+			SELECT a.resource_id
+			FROM addresses a JOIN domains d ON d.id = a.domain_id
+			WHERE d.hostname = $1 AND a.slug = $2 AND a.status IN ('primary','alias')
+			LIMIT 1
+		`, strings.ToLower(u.Hostname()), strings.ToLower(slug)).Scan(&rid); err == nil {
+			linkedResID = &rid
+		}
+	}
+
+	rawReceipt, receiptDigest, err := crypto.RandomToken(24)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	if _, err := s.Pool.Exec(r.Context(), `
+		INSERT INTO reports (id, resource_id, url_cipher, category, body_cipher, reporter_cipher, receipt_digest, state)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, 'received')
+	`, reportID, linkedResID, urlCipher, input.Category, bodyCipher, reporterCipher, receiptDigest); err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
+		"id":      reportID.String(),
+		"receipt": rawReceipt,
+	})
+}
+
+// ReportStatusInput 对应 ReportStatusInput。
+type ReportStatusInput struct {
+	Receipt string `json:"receipt"`
+}
+
+// HandleReportStatus 处理 POST /api/v1/reports/status（仅按回执返回进度，不泄露内部/举报人信息）。
+func (s *Service) HandleReportStatus(w http.ResponseWriter, r *http.Request) {
+	var input ReportStatusInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil || strings.TrimSpace(input.Receipt) == "" {
+		httpapi.WriteBadRequest(w, r, "请输入有效的回执编号。", nil)
+		return
+	}
+	digest := crypto.SHA256Bytes([]byte(strings.TrimSpace(input.Receipt)))
+	var state string
+	if err := s.Pool.QueryRow(r.Context(), `SELECT state FROM reports WHERE receipt_digest = $1`, digest).Scan(&state); err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"state":  state,
+		"reason": reportStateZH(state),
+	})
+}
+
+func reportStateZH(st string) string {
+	switch st {
+	case "received":
+		return "已受理，等待分派审核。"
+	case "triaged", "investigating":
+		return "审核人员正在调查处理中。"
+	case "restricted":
+		return "已采取限制访问措施。"
+	case "dismissed":
+		return "经核查暂未发现违规内容。"
+	case "restored":
+		return "经复核已解除平台限制。"
+	case "closed":
+		return "举报工单已办结。"
+	default:
+		return "处理中。"
+	}
+}
+
+// --- 独立员工端认证与举报处置接口（仅挂载在 18082，绝不接受客户 Cookie） ---
+
+// DevLoginInput 仅限本地开发环境员工模拟登录使用。
+type DevLoginInput struct {
+	Role string `json:"role"`
+}
+
+// HandleDevLogin 处理 POST /staff/auth/dev-login（严格仅 IsDevOrTest 挂载，生产模式绝不存在）。
+func (s *Service) HandleDevLogin(w http.ResponseWriter, r *http.Request) {
+	if !s.Config.IsDevOrTest() {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	var input DevLoginInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "请选择有效的员工角色。", nil)
+		return
+	}
+	role := strings.TrimSpace(input.Role)
+	subject := "local-dev:" + role
+	var staffID uuid.UUID
+	var active bool
+	if err := s.Pool.QueryRow(r.Context(), `SELECT id, active FROM staff WHERE sso_subject = $1 AND role = $2`, subject, role).Scan(&staffID, &active); err != nil || !active {
+		httpapi.WriteUnauthorized(w, r, "未找到该本地测试员工账号或账号未启用。")
+		return
+	}
+	rawSess, sessDigest, err := crypto.RandomToken(32)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	if _, err := s.Pool.Exec(r.Context(), `
+		INSERT INTO staff_sessions (id, staff_id, digest, mfa_at, expires_at)
+		VALUES ($1, $2, $3, now(), $4)
+	`, id.NewV7(), staffID, sessDigest, time.Now().UTC().Add(staffSessionTTL)); err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name: s.staffSessionCookie(), Value: rawSess, Path: "/", MaxAge: int(staffSessionTTL.Seconds()),
+		HttpOnly: true, Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode,
+	})
+	csrf, _, _ := crypto.RandomToken(32)
+	http.SetCookie(w, &http.Cookie{
+		Name: s.staffCSRFCookie(), Value: csrf, Path: "/", MaxAge: int(staffSessionTTL.Seconds()),
+		HttpOnly: false, Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode,
+	})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"csrf": csrf, "role": role})
+}
+
+// RequireStaff 中间件严格验证独立员工会话。
+func (s *Service) RequireStaff(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var raw string
+		for _, name := range []string{s.staffSessionCookie(), httpapi.StaffSessionCookieName, StaffSessionDevName} {
+			if c, err := r.Cookie(name); err == nil && strings.TrimSpace(c.Value) != "" {
+				raw = strings.TrimSpace(c.Value)
+				break
+			}
+		}
+		if raw == "" {
+			httpapi.WriteUnauthorized(w, r, "请先通过员工身份验证后访问运营后台。")
+			return
+		}
+		digest := crypto.SHA256Bytes([]byte(raw))
+		var sessID, staffID uuid.UUID
+		var subj, role string
+		var active bool
+		var exp time.Time
+		var revoked *time.Time
+		err := s.Pool.QueryRow(r.Context(), `
+			SELECT ss.id, ss.staff_id, ss.expires_at, ss.revoked_at, st.sso_subject, st.role, st.active
+			FROM staff_sessions ss JOIN staff st ON st.id = ss.staff_id
+			WHERE ss.digest = $1
+		`, digest).Scan(&sessID, &staffID, &exp, &revoked, &subj, &role, &active)
+		if err != nil || !active || revoked != nil || !exp.After(time.Now().UTC()) {
+			httpapi.WriteUnauthorized(w, r, "员工会话已失效，请重新登录。")
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(withStaff(r.Context(), StaffPrincipal{
+			StaffID: staffID, SessionID: sessID, Subject: subj, Role: role,
+		})))
+	})
+}
+
+// HandleBootstrap 处理 GET /api/v1/staff/bootstrap。
+func (s *Service) HandleBootstrap(w http.ResponseWriter, r *http.Request) {
+	p, ok := staffFrom(r.Context())
+	if !ok {
+		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	csrf := ""
+	if c, err := r.Cookie(s.staffCSRFCookie()); err == nil && len(c.Value) >= 16 {
+		csrf = c.Value
+	} else {
+		csrf, _, _ = crypto.RandomToken(32)
+		http.SetCookie(w, &http.Cookie{
+			Name: s.staffCSRFCookie(), Value: csrf, Path: "/", MaxAge: int(staffSessionTTL.Seconds()),
+			HttpOnly: false, Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode,
+		})
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"csrf": csrf, "role": p.Role})
+}
+
+// HandleMe 处理 GET /api/v1/staff/me。
+func (s *Service) HandleMe(w http.ResponseWriter, r *http.Request) {
+	p, ok := staffFrom(r.Context())
+	if !ok {
+		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"id":         p.StaffID.String(),
+		"label":      p.Subject,
+		"state":      "active",
+		"updated_at": time.Now().UTC().Format(time.RFC3339),
+		"facts":      map[string]string{"role": p.Role},
+	})
+}
+
+// HandleLogout 处理 POST /api/v1/staff/logout。
+func (s *Service) HandleLogout(w http.ResponseWriter, r *http.Request) {
+	if p, ok := staffFrom(r.Context()); ok {
+		_, _ = s.Pool.Exec(r.Context(), `UPDATE staff_sessions SET revoked_at = now() WHERE id = $1`, p.SessionID)
+	}
+	http.SetCookie(w, &http.Cookie{Name: s.staffSessionCookie(), Value: "", Path: "/", MaxAge: -1, HttpOnly: true})
+	http.SetCookie(w, &http.Cookie{Name: s.staffCSRFCookie(), Value: "", Path: "/", MaxAge: -1, HttpOnly: false})
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func requireReviewRole(w http.ResponseWriter, r *http.Request) (StaffPrincipal, bool) {
+	p, ok := staffFrom(r.Context())
+	if !ok {
+		httpapi.WriteUnauthorized(w, r, "")
+		return StaffPrincipal{}, false
+	}
+	if p.Role != "review" && p.Role != "security" {
+		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅审核或安全岗位可处理举报工单。")
+		return StaffPrincipal{}, false
+	}
+	return p, true
+}
+
+// HandleListReports 处理 GET /api/v1/staff/reports。
+func (s *Service) HandleListReports(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireReviewRole(w, r); !ok {
+		return
+	}
+	rows, err := s.Pool.Query(r.Context(), `
+		SELECT id, resource_id, category, state, created_at
+		FROM reports
+		ORDER BY created_at DESC
+		LIMIT 50
+	`)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	defer rows.Close()
+	items := make([]map[string]any, 0)
+	for rows.Next() {
+		var rid uuid.UUID
+		var resID *uuid.UUID
+		var cat, state string
+		var ts time.Time
+		if rows.Scan(&rid, &resID, &cat, &state, &ts) == nil {
+			item := map[string]any{
+				"id":         rid.String(),
+				"category":   cat,
+				"state":      state,
+				"summary":    reportStateZH(state),
+				"created_at": ts.UTC().Format(time.RFC3339),
+			}
+			if resID != nil {
+				item["subject_id"] = resID.String()
+			}
+			items = append(items, item)
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
+}
+
+// HandleGetReport 处理 GET /api/v1/staff/reports/{id}（绝不暴露报告人邮箱明文）。
+func (s *Service) HandleGetReport(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireReviewRole(w, r); !ok {
+		return
+	}
+	rid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	var resID *uuid.UUID
+	var cat, state string
+	var urlCipher, bodyCipher []byte
+	var ts time.Time
+	if err := s.Pool.QueryRow(r.Context(), `
+		SELECT resource_id, category, state, url_cipher, body_cipher, created_at
+		FROM reports WHERE id = $1
+	`, rid).Scan(&resID, &cat, &state, &urlCipher, &bodyCipher, &ts); err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	host := ""
+	if plainURL, err := s.Cipher.Decrypt(urlCipher, []byte("report-url:"+rid.String())); err == nil {
+		if u, err := url.Parse(string(plainURL)); err == nil {
+			host = u.Hostname()
+		}
+	}
+	summary := reportStateZH(state)
+	if host != "" {
+		summary = "目标主机：" + host + " · " + summary
+	}
+	resp := map[string]any{
+		"id":         rid.String(),
+		"category":   cat,
+		"state":      state,
+		"summary":    summary,
+		"created_at": ts.UTC().Format(time.RFC3339),
+	}
+	if resID != nil {
+		resp["subject_id"] = resID.String()
+	}
+	httpx.WriteJSON(w, http.StatusOK, resp)
+}
+
+// DecisionInput 对应 Decision。
+type DecisionInput struct {
+	Action          string  `json:"action"`
+	Reason          string  `json:"reason"`
+	EvidenceRef     *string `json:"evidence_ref"`
+	ReviewOf        *string `json:"review_of"`
+	ExpectedVersion *int64  `json:"expected_version"`
+	Note            *string `json:"note"`
+}
+
+// HandleDecideReport 处理 POST /api/v1/staff/reports/{id}/decisions（含双人复核与安全恢复 AT-034）。
+func (s *Service) HandleDecideReport(w http.ResponseWriter, r *http.Request) {
+	p, ok := requireReviewRole(w, r)
+	if !ok {
+		return
+	}
+	rid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	var input DecisionInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "处置参数无效。", nil)
+		return
+	}
+	reason := strings.TrimSpace(input.Reason)
+	if reason == "" {
+		httpapi.WriteBadRequest(w, r, "请填写处置原因。", nil)
+		return
+	}
+
+	var reviewOfID *uuid.UUID
+	if input.ReviewOf != nil && strings.TrimSpace(*input.ReviewOf) != "" {
+		parsed, err := uuid.Parse(strings.TrimSpace(*input.ReviewOf))
+		if err != nil {
+			httpapi.WriteBadRequest(w, r, "复核原动作编号无效。", nil)
+			return
+		}
+		reviewOfID = &parsed
+	}
+
+	var resID *uuid.UUID
+	var reportState string
+	if err := s.Pool.QueryRow(r.Context(), `SELECT resource_id, state FROM reports WHERE id = $1`, rid).Scan(&resID, &reportState); err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+
+	newState := reportState
+	switch input.Action {
+	case "assign":
+		newState = "investigating"
+	case "suspend":
+		newState = "restricted"
+	case "reject":
+		newState = "dismissed"
+	case "restore":
+		newState = "restored"
+	case "resolve":
+		newState = "closed"
+	default:
+		httpapi.WriteBadRequest(w, r, "不支持的举报处置动作。", nil)
+		return
+	}
+
+	errSelfReview := errors.New("self_review_forbidden")
+	var wakeResID uuid.UUID
+	reqID := logx.RequestIDFromContext(r.Context())
+	if reqID == "" {
+		reqID = id.NewV7().String()
+	}
+
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		// 若是双人复核（review_of），强制校验复核人 != 原处置人（DB 亦有 CHECK 兜底）
+		if reviewOfID != nil {
+			var origAgent uuid.UUID
+			if err := pgtx.QueryRow(r.Context(), `SELECT agent_id FROM moderation_actions WHERE id = $1`, *reviewOfID).Scan(&origAgent); err != nil {
+				return errors.New("review_target_not_found")
+			}
+			if origAgent == p.StaffID {
+				return errSelfReview
+			}
+			if _, err := pgtx.Exec(r.Context(), `UPDATE moderation_actions SET reviewed_by = $2 WHERE id = $1`, *reviewOfID, p.StaffID); err != nil {
+				return err
+			}
+		}
+
+		// 若关联了资源，按动作同步更新 review（恢复仅解除平台封禁，绝不覆盖用户原 paused/expired/password 态 AT-034！）
+		if resID != nil {
+			var curVer, curPolicyVer int64
+			var curState string
+			if err := pgtx.QueryRow(r.Context(), `SELECT state, version, policy_version FROM resources WHERE id = $1 FOR UPDATE`, *resID).Scan(&curState, &curVer, &curPolicyVer); err == nil {
+				newResReview := ""
+				effect := ""
+				switch input.Action {
+				case "suspend":
+					newResReview = "blocked"
+					effect = "invalidate"
+				case "restore":
+					// AT-034 关键防线：仅把 review 从 blocked 改回 approved，绝不强制把 paused 改为 active！
+					newResReview = "approved"
+					if curState == "active" {
+						effect = "upsert"
+					} else {
+						effect = "invalidate"
+					}
+				}
+				if newResReview != "" {
+					newPolicyVer := curPolicyVer + 1
+					if _, err := pgtx.Exec(r.Context(), `UPDATE resources SET review = $2, policy_version = $3, updated_at = now() WHERE id = $1`, *resID, newResReview, newPolicyVer); err != nil {
+						return err
+					}
+					_, _ = pgtx.Exec(r.Context(), `
+						INSERT INTO edge_changes (entity, entity_id, version, effect)
+						VALUES ('resource', $1, $2, $3)
+						ON CONFLICT (entity, entity_id, version) DO NOTHING
+					`, *resID, newPolicyVer, effect)
+					wakeResID = *resID
+				}
+			}
+		}
+
+		if _, err := pgtx.Exec(r.Context(), `UPDATE reports SET state = $2, assigned_to = COALESCE(assigned_to, $3), updated_at = now() WHERE id = $1`, rid, newState, p.StaffID); err != nil {
+			return err
+		}
+		objID := rid
+		objKind := "report"
+		if resID != nil {
+			objID = *resID
+			objKind = "resource"
+		}
+		var revBy *uuid.UUID
+		if reviewOfID != nil {
+			revBy = &p.StaffID
+		}
+		var agentID = p.StaffID
+		if reviewOfID != nil {
+			_ = pgtx.QueryRow(r.Context(), `SELECT agent_id FROM moderation_actions WHERE id = $1`, *reviewOfID).Scan(&agentID)
+		}
+		actID := id.NewV7()
+		var evRef any = nil
+		if input.EvidenceRef != nil {
+			evRef = *input.EvidenceRef
+		}
+		if _, err := pgtx.Exec(r.Context(), `
+			INSERT INTO moderation_actions (id, report_id, object_kind, object_id, action, reason, evidence_ref, agent_id, reviewed_by)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		`, actID, rid, objKind, objID, input.Action, reason, evRef, agentID, revBy); err != nil {
+			return err
+		}
+		facts, _ := json.Marshal(map[string]any{"action": input.Action, "report_state": newState, "reason": reason})
+		_ = facts
+		_, err := audit.Record(r.Context(), pgtx, audit.Entry{
+			ActorKind: "staff", ActorID: &p.StaffID, Event: "staff.report_" + input.Action,
+			ObjectKind: "report", ObjectID: &rid, RequestID: reqID,
+			Facts: map[string]any{"action": input.Action, "state": newState},
+		})
+		return err
+	})
+	if txErr != nil {
+		if errors.Is(txErr, errSelfReview) {
+			httpapi.WriteConflict(w, r, "self_review_forbidden", "禁止自审自复核", "高影响处置必须由另一位有权员工完成复核。")
+			return
+		}
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	if wakeResID != uuid.Nil && s.Redis != nil {
+		_ = s.Redis.Publish(r.Context(), resources.EdgeWakeupChannel, wakeResID.String()).Err()
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": newState, "reason": reportStateZH(newState)})
+}

@@ -51,6 +51,8 @@ export interface DataTableProps<T extends { id: string }> {
   selectable?: boolean;
   selectedIds?: ReadonlySet<string>;
   onSelectedIdsChange?: (next: Set<string>) => void;
+  /** 为行勾选框提供可读名称（如资源标题/别名），默认回退行 id */
+  getRowLabel?: (row: T) => string;
   renderBulkActions?: (selectedIds: string[], clearSelection: () => void) => ReactNode;
   bulkResult?: DataTableBulkResult | null;
 
@@ -79,6 +81,7 @@ export function DataTable<T extends { id: string }>({
   selectable = false,
   selectedIds,
   onSelectedIdsChange,
+  getRowLabel,
   renderBulkActions,
   bulkResult = null,
   hasPrevPage = false,
@@ -355,7 +358,7 @@ export function DataTable<T extends { id: string }>({
                           type="checkbox"
                           checked={checked}
                           onChange={() => toggleRow(row.id)}
-                          aria-label={`选择行 ${row.id}`}
+                          aria-label={`选择 ${getRowLabel ? getRowLabel(row) : row.id}`}
                         />
                       </td>
                     ) : null}

@@ -661,6 +661,12 @@ export function GithubCallbackPage() {
   const calledRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState("正在校验 GitHub 回调状态…");
+  const [nextStep, setNextStep] = useState<LoginResult["next"] | null>(null);
+  const [challenge, setChallenge] = useState("");
+  const [email, setEmail] = useState("");
+  const [agreeTerms, setAgreeTerms] = useState(false);
+  const [policies, setPolicies] = useState<PolicyItem[]>([]);
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (calledRef.current) return;
@@ -692,16 +698,103 @@ export function GithubCallbackPage() {
           );
           return;
         }
-        setError(`请返回登录页完成下一步（状态：${result.next}）。`);
+        setNextStep(result.next);
+        setChallenge(result.challenge ?? "");
+        if (result.next === "consent" || result.next === "supply_email") {
+          const list = await fetchLegalPolicies().catch(() => []);
+          setPolicies(list);
+        }
       } catch (err) {
         setError(formatApiError(err));
       }
     })();
   }, [navigate, refreshAuth]);
 
+  const handleFinishInline = async (event: FormEvent) => {
+    event.preventDefault();
+    const terms = policies.find((p) => p.document === "terms");
+    const privacy = policies.find((p) => p.document === "privacy");
+    if (!agreeTerms || !terms || !privacy) {
+      setError("请勾选同意生效中的服务条款与隐私告知。");
+      return;
+    }
+    if (nextStep === "supply_email" && !email.trim()) {
+      setError("请输入可验证的电子邮箱。");
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      const res = await finishSocialSignup({
+        challenge,
+        terms_id: terms.id,
+        privacy_id: privacy.id,
+        marketing: false,
+        ...(nextStep === "supply_email" ? { email: email.trim() } : {}),
+      });
+      if (res.next === "complete") {
+        const authState = await refreshAuth();
+        const slug = authState.workspaces[0]?.slug;
+        await navigate(slug ? { to: "/w/$slug/resources", params: { slug } } : { to: "/" });
+        return;
+      }
+      setNextStep(res.next);
+    } catch (err) {
+      setError(formatApiError(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (nextStep === "consent" || nextStep === "supply_email") {
+    return (
+      <AuthLayout
+        title={nextStep === "supply_email" ? "补充邮箱完成授权" : "确认服务条款"}
+        subtitle="GitHub 回调已验证。完成以下确认后即可创建账号与个人空间。"
+      >
+        <form className="space-y-4" onSubmit={handleFinishInline}>
+          {error ? <Alert tone="danger">{error}</Alert> : null}
+          {nextStep === "supply_email" ? (
+            <Field label="电子邮箱" required autocomplete="email">
+              {(props) => (
+                <TextInput
+                  {...props}
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="name@example.com"
+                />
+              )}
+            </Field>
+          ) : null}
+          <label className="flex cursor-pointer items-start gap-2.5 text-sm text-[var(--fg)]">
+            <input
+              type="checkbox"
+              className="mt-1 h-4 w-4 accent-[var(--brand)]"
+              checked={agreeTerms}
+              onChange={(e) => setAgreeTerms(e.target.checked)}
+            />
+            <span>我已阅读并同意服务条款与隐私告知。</span>
+          </label>
+          <Button type="submit" variant="primary" fullWidth pending={submitting}>
+            创建账号并继续
+          </Button>
+          <Link to="/login" className="lk-btn lk-btn-ghost lk-btn-sm w-full no-underline">
+            取消并返回登录
+          </Link>
+        </form>
+      </AuthLayout>
+    );
+  }
+
   return (
     <AuthLayout title="GitHub 登录回调" subtitle="受控回调页：已清除地址栏参数，禁止加载第三方资源。">
       <div className="space-y-4">
+        {nextStep === "link_required" ? (
+          <Alert tone="warn" title="需要手动绑定">
+            检测到同邮箱账号，系统不会自动合并。请先登录原账号，再在「安全与登录」中主动绑定 GitHub。
+          </Alert>
+        ) : null}
         {error ? (
           <>
             <Alert tone="danger">{error}</Alert>
@@ -709,8 +802,12 @@ export function GithubCallbackPage() {
               返回登录页
             </Link>
           </>
-        ) : (
+        ) : !nextStep ? (
           <Alert tone="info">{status}</Alert>
+        ) : (
+          <Link to="/login" className="lk-btn lk-btn-primary lk-btn-md w-full no-underline">
+            返回登录页继续
+          </Link>
         )}
       </div>
     </AuthLayout>

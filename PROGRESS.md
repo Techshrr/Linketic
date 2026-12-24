@@ -7,7 +7,7 @@
 | M0 工程 | 已通过（本地验收） | AT-001~004 独立复验通过；Playwright 12/12 与静态审查 0 阻断 | 进入 M1 第一条短链 |
 | M1 第一条短链 | 已通过（本地验收） | AT-005~011 复验全部通过；账本缺陷已修且 SQL 守恒；Playwright 全链路 1/1 PASS | 进入 M2 身份与权限 |
 | M2 身份与权限 | 已通过（本地验收/社交模拟） | AT-012~025 本地通过（社交为 local_fixture，真实 OAuth 未联调）；Playwright 1/1 PASS | 进入 M3 资源运营 |
-| M3 资源运营 | 未开始 | — | 审核、域名 |
+| M3 资源运营 | 已通过（本地验收/域名模拟） | AT-026~034 本地通过（域名/证书为 fixture）；Playwright 1/1 PASS | 进入 M4 文件与文本 |
 | M4 文件与文本 | 未开始 | — | 分片、单次读取 |
 | M5 Bio 与体验 | 未开始 | — | 编辑、前台、图标 |
 | M6 统计和开发者 | 未开始 | — | 报表、API |
@@ -15,6 +15,25 @@
 | M8 发布验收 | 未开始 | — | 风险、恢复、真实联调 |
 
 每次在下方追加日期、提交或文件范围、通过的测试及环境、失败与根因、尚无权限或凭证的外部项、下一项可执行动作。保持上表最新。
+
+## 2026-12-25 · M3 资源运营、二维码、自定义域名、免登录举报与员工处置独立验收（qa-verifier）
+
+- **范围**：`internal/adapter/domain`、`internal/edge`、`internal/moderation/{batch_worker,domain_worker}.go`、`internal/resources/m3_handlers.go`、`internal/domains`、`internal/staff`、`apps/web/src/components/AbuseForm.tsx`、`packages/ui/src/components/DataTable.tsx`、`apps/dashboard`（DataTable/标签/文件夹/批量/回收站/访问策略/换址/版本/QrCodeModal/DomainsPage）、`apps/admin`（员工模拟登录、举报队列与详情处置）、`tests/e2e/m3.flow.spec.ts`。
+- **缺陷捕获与闭环**：`pnpm lint` 捕获 `cmd/edge-router/main.go` 未通过 `gofmt`，已退回 `@edge-worker` 修复，复验 `pnpm lint && pnpm typecheck && pnpm test && pnpm build` 全绿（17 个 Go 测试包 + `qa/validate.py` PASS）。
+- **实测结果（全部退出码 0，仅本地隔离环境 Postgres/Redis/Mailpit 与合成数据）**：
+  - `node tests/security/m0_static_audit.mjs --report`：阻断 0、人工复核 warnings 6（均为 `config.go`/`oauth.go`/`domain.go`/`cmd/core-api/main.go` 生产门禁处，确认 `production` 禁用 fixture）；核验 `edge/router.go` 仅 `IsDevOrTest()` 挂载 `/_lk/debug/*`、`staff/service.go` 仅 `IsDevOrTest()` 挂载 `dev-login`。
+  - **AT-026 ~ AT-034 全量实测（`verify_m3_live.mjs`）**：
+    - AT-026：双端同 ETag `PATCH` → 第 1 次 200、第 2 次 **412**。
+    - AT-027：保留字 `Admin` 返回 400；大写规范化小写；换址产生 `tombstone` 后抢占返回 **409**。
+    - AT-029：`Twitterbot` UA / `HEAD` / 匿名 `GET` 受保护资源全 403 且无私密标题/Location/不扣次（`used_count=0`）；`POST /_lk/unlock` 签发隔离 Cookie 后 303→200；改密码后旧授权立即 403 失效。
+    - AT-030：`max_clicks=3`，确认页防预取 200；**50 并发 `POST /_lk/claim` 精确放行 3 个 302、拒 47 个，DB `used_count=3`**。
+    - AT-031/032（`仅模拟 fixture`）：`badtxt`/`caa`/`sslfail` 确定性 `failed`，`retry` 首败复查 `active`，`ok` `active`；解绑 `202 -> released` 后新租户重绑 `201` 生成全新 TXT（`freshTxtDifferent=true`）。
+    - AT-033：预热 302 → `/_lk/debug/disconnect` 断线返回 **503 + `Retry-After: 3`** → 期间暂停 → `reconnect` 补齐 `edge_offsets` 返回 **410**（无 `Location`）。
+    - AT-034：官网 `/abuse` 免登录举报返回仅一次随机回执；`18082` 拒客户 Cookie 403；`review` 详情不泄露举报人邮箱、`suspend` 200、自复核 **409**；`security` 双人复核 `restore` 200 且资源保持原 `paused` 态（`review=approved`）、公开进度 `restored`。
+  - **Playwright `m3.flow.spec.ts`（1/1 PASS，14.0s）**：贯通控制台注册建链 → `DataTable` 与 `QrCodeModal`（`jsQR` 解码核验）→ 回收站/域名页 → 官网 `/abuse` 真举报与回执 → 运营后台独立上下文（避开本地 127.0.0.1 共享客户 Cookie 触发 403 隔离拦截）登录并核查举报详情不泄露邮箱 → 访客输密页 18081（桌面+390px）。已目检 `m3-02/06/07/08/09` 全部核心验收画面。
+  - 测试进程已清理，4321/5173/5174/18080–18084 均无残留监听。
+- **未联调 / 仅模拟说明**：真实 Cloudflare for SaaS / Caddy ask、员工 OIDC SSO + 强制 MFA、真实外部 Threat Intel / SES / OAuth、Linux CI `go test -race` 未联调/执行；本地域名校验与断线恢复为确定性测试适配。
+- **下一步**：建议进入 **M4（分片上传与取消、扫描、引用、下载、图床、文本与单次读取、CSV 文件导入）**。
 
 ## 2026-12-25 · M2 身份、安全、社交登录与多租户团队独立验收（qa-verifier）
 

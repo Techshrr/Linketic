@@ -1,27 +1,41 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import {
   Alert,
   Button,
   CopyField,
+  DataTable,
   EmptyState,
   Icon,
   Select,
   StatusBadge,
   TextInput,
+  type DataTableColumn,
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
 import { CreateUrlDrawer } from "../components/CreateUrlDrawer";
+import { QrCodeModal } from "../components/QrCodeModal";
 import {
   ApiError,
   clearPendingHandoffTicket,
-  fetchWorkspaceResources,
+  fetchWorkspaceDomains,
   formatApiError,
   readPendingHandoffTicket,
   redeemHandoffTicket,
   type ResourceItem,
 } from "../lib/api";
+import {
+  batchResourcesAction,
+  createFolder,
+  createTag,
+  deleteFolder,
+  deleteTag,
+  getWorkspaceJob,
+  listFolders,
+  listTags,
+  queryWorkspaceResources,
+} from "../lib/apiM3";
 import { useAuth } from "../lib/auth";
 import { buildScopePrefix, useScope } from "../lib/scope";
 import { formatDateTime, formatRoleLabel, getResourceStatusMeta } from "../lib/resourceStatus";
@@ -36,8 +50,15 @@ export function WorkspaceResourcesPage() {
   const [rawKeyword, setRawKeyword] = useState("");
   const [debouncedKeyword, setDebouncedKeyword] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [domainFilter, setDomainFilter] = useState("");
+  const [tagFilter, setTagFilter] = useState("");
+  const [folderFilter, setFolderFilter] = useState("");
   const [cursorStack, setCursorStack] = useState<string[]>([]);
   const [currentCursor, setCurrentCursor] = useState<string | undefined>(undefined);
+
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [batchPending, setBatchPending] = useState(false);
+  const [batchNotice, setBatchNotice] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [handoffTargetUrl, setHandoffTargetUrl] = useState("");
@@ -45,12 +66,16 @@ export function WorkspaceResourcesPage() {
   const [handoffError, setHandoffError] = useState<string | null>(null);
   const redeemedRef = useRef<string | null>(null);
 
+  const [qrTarget, setQrTarget] = useState<ResourceItem | null>(null);
+  const [taxonomyOpen, setTaxonomyOpen] = useState(false);
+  const [newTagName, setNewTagName] = useState("");
+  const [newFolderName, setNewFolderName] = useState("");
+
   const currentWorkspace = useMemo(
     () => workspaces.find((ws) => ws.slug === slug) ?? null,
     [workspaces, slug],
   );
 
-  // 将 URL slug 解析出的 wid 写入分区作用域（切换空间自动中止旧请求）
   useEffect(() => {
     setWorkspaceScope({
       workspaceId: currentWorkspace?.id ?? null,
@@ -58,9 +83,9 @@ export function WorkspaceResourcesPage() {
     });
     setCursorStack([]);
     setCurrentCursor(undefined);
+    setSelectedIds(new Set());
   }, [currentWorkspace?.id, slug, setWorkspaceScope]);
 
-  // 搜索 250ms 防抖
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setDebouncedKeyword(rawKeyword.trim());
@@ -71,21 +96,49 @@ export function WorkspaceResourcesPage() {
   }, [rawKeyword]);
 
   const wid = currentWorkspace?.id;
-  const queryKey = [
-    ...buildScopePrefix({ ...scope, workspaceId: wid ?? null }),
-    "resources",
-    { q: debouncedKeyword, status: statusFilter, cursor: currentCursor ?? "" },
-  ] as const;
+  const basePrefix = buildScopePrefix({ ...scope, workspaceId: wid ?? null });
+
+  const domainsQuery = useQuery({
+    queryKey: [...basePrefix, "domains"],
+    queryFn: ({ signal }) => fetchWorkspaceDomains(wid as string, signal),
+    enabled: Boolean(user && wid),
+  });
+
+  const tagsQuery = useQuery({
+    queryKey: [...basePrefix, "tags"],
+    queryFn: ({ signal }) => listTags(wid as string, signal),
+    enabled: Boolean(user && wid),
+  });
+
+  const foldersQuery = useQuery({
+    queryKey: [...basePrefix, "folders"],
+    queryFn: ({ signal }) => listFolders(wid as string, signal),
+    enabled: Boolean(user && wid),
+  });
 
   const resourcesQuery = useQuery({
-    queryKey,
+    queryKey: [
+      ...basePrefix,
+      "resources",
+      {
+        q: debouncedKeyword,
+        status: statusFilter,
+        domain_id: domainFilter,
+        tag: tagFilter,
+        folder_id: folderFilter,
+        cursor: currentCursor ?? "",
+      },
+    ],
     queryFn: ({ signal }) =>
-      fetchWorkspaceResources(
+      queryWorkspaceResources(
         wid as string,
         {
-          ...(debouncedKeyword ? { q: debouncedKeyword } : {}),
-          ...(statusFilter ? { status: statusFilter } : {}),
-          ...(currentCursor ? { cursor: currentCursor } : {}),
+          q: debouncedKeyword || undefined,
+          status: statusFilter || undefined,
+          domain_id: domainFilter || undefined,
+          tag_id: tagFilter || undefined,
+          folder_id: folderFilter || undefined,
+          cursor: currentCursor,
           limit: 20,
         },
         signal,
@@ -150,10 +203,7 @@ export function WorkspaceResourcesPage() {
             title="请先登录以访问资源库"
             description="所有工作空间与资源列表均需经服务端会话校验后加载。"
             action={
-              <Button
-                variant="primary"
-                onClick={() => void navigate({ to: "/login" })}
-              >
+              <Button variant="primary" onClick={() => void navigate({ to: "/login" })}>
                 前往登录
               </Button>
             }
@@ -163,7 +213,7 @@ export function WorkspaceResourcesPage() {
     );
   }
 
-  if (!currentWorkspace) {
+  if (!currentWorkspace || !wid) {
     return (
       <DashboardShell title="资源库" subtitle={`工作空间：${slug}`}>
         <div className="dash-panel p-8 sm:p-12">
@@ -194,8 +244,40 @@ export function WorkspaceResourcesPage() {
 
   const items = resourcesQuery.data?.items ?? [];
   const nextCursor = resourcesQuery.data?.next_cursor ?? null;
-  const hasFilters = Boolean(debouncedKeyword || statusFilter);
-  const canCreate = currentWorkspace.role !== "viewer";
+  const hasFilters = Boolean(debouncedKeyword || statusFilter || domainFilter || tagFilter || folderFilter);
+  const canWrite = currentWorkspace.role !== "viewer";
+
+  const runBatch = async (action: "pause" | "resume" | "delete", ids: string[], clear: () => void) => {
+    setBatchPending(true);
+    setBatchNotice(null);
+    try {
+      const job = await batchResourcesAction(wid, ids, action);
+      const label = action === "pause" ? "暂停" : action === "resume" ? "恢复" : "移入回收站";
+      setBatchNotice({
+        tone: "ok",
+        text: `已提交批量${label}任务（共 ${ids.length} 项，任务编号 ${job.id}，状态 ${job.state}）。`,
+      });
+      clear();
+      // 短暂轮询作业完成态并刷新列表
+      window.setTimeout(() => {
+        void getWorkspaceJob(wid, job.id)
+          .then((latest) => {
+            if (latest.state === "succeeded" || latest.state === "failed") {
+              setBatchNotice({
+                tone: latest.state === "succeeded" ? "ok" : "warn",
+                text: `批量${label}任务已完成（状态：${latest.state}，进度 ${latest.progress}%）。`,
+              });
+            }
+          })
+          .catch(() => null)
+          .finally(() => void resourcesQuery.refetch());
+      }, 900);
+    } catch (err) {
+      setBatchNotice({ tone: "danger", text: formatApiError(err) });
+    } finally {
+      setBatchPending(false);
+    }
+  };
 
   const renderCopyAction = (item: ResourceItem) => {
     const meta = getResourceStatusMeta(item);
@@ -213,14 +295,129 @@ export function WorkspaceResourcesPage() {
     return <CopyField value={item.short_url} copyLabel="复制" copiedLabel="已复制" />;
   };
 
+  const columns: DataTableColumn<ResourceItem>[] = [
+    {
+      key: "title",
+      header: "标题 / 别名",
+      render: (item) => (
+        <div className="max-w-[240px]">
+          <Link
+            to="/w/$slug/resources/$id"
+            params={{ slug: currentWorkspace.slug, id: item.id }}
+            className="block truncate font-medium text-[var(--fg)] no-underline hover:text-[var(--brand)]"
+          >
+            {item.title || item.slug}
+          </Link>
+          <div className="lk-mono truncate text-xs text-[var(--muted)]">/{item.slug}</div>
+        </div>
+      ),
+    },
+    {
+      key: "short_url",
+      header: "短网址",
+      render: (item) => <div className="min-w-[200px] max-w-[300px]">{renderCopyAction(item)}</div>,
+    },
+    {
+      key: "status",
+      header: "状态",
+      render: (item) => {
+        const meta = getResourceStatusMeta(item);
+        return (
+          <StatusBadge
+            tone={meta.tone}
+            icon={meta.icon}
+            label={meta.label}
+            reason={meta.reason}
+          />
+        );
+      },
+    },
+    {
+      key: "updated_at",
+      header: "更新时间",
+      hideable: true,
+      numeric: true,
+      render: (item) => (
+        <span className="lk-tabular whitespace-nowrap text-xs text-[var(--muted)]">
+          {formatDateTime(item.updated_at)}
+        </span>
+      ),
+    },
+    {
+      key: "actions",
+      header: "操作",
+      align: "right",
+      render: (item) => {
+        const meta = getResourceStatusMeta(item);
+        return (
+          <div className="inline-flex items-center gap-1 whitespace-nowrap">
+            {meta.publiclyShareable ? (
+              <>
+                <button
+                  type="button"
+                  className="lk-btn lk-btn-ghost lk-btn-sm"
+                  title="生成本地二维码"
+                  aria-label={`为 ${item.slug} 生成二维码`}
+                  onClick={() => setQrTarget(item)}
+                >
+                  <Icon name="qr" size="inline" />
+                </button>
+                <a
+                  href={`http://127.0.0.1:18081/${item.slug}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="lk-btn lk-btn-ghost lk-btn-sm no-underline"
+                  title="通过本地边缘网关测试 302 跳转"
+                >
+                  <Icon name="external" size="inline" />
+                </a>
+              </>
+            ) : null}
+            <Link
+              to="/w/$slug/resources/$id"
+              params={{ slug: currentWorkspace.slug, id: item.id }}
+              className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
+            >
+              详情
+            </Link>
+          </div>
+        );
+      },
+    },
+  ];
+
+  const handleAddTag = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!newTagName.trim()) return;
+    try {
+      await createTag(wid, newTagName.trim());
+      setNewTagName("");
+      await tagsQuery.refetch();
+    } catch (err) {
+      setBatchNotice({ tone: "danger", text: formatApiError(err) });
+    }
+  };
+
+  const handleAddFolder = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!newFolderName.trim()) return;
+    try {
+      await createFolder(wid, newFolderName.trim());
+      setNewFolderName("");
+      await foldersQuery.refetch();
+    } catch (err) {
+      setBatchNotice({ tone: "danger", text: formatApiError(err) });
+    }
+  };
+
   return (
     <DashboardShell
       title="资源库"
       subtitle={`${currentWorkspace.name}（${formatRoleLabel(currentWorkspace.role)}）· ${currentWorkspace.slug}`}
       actions={
-        <div className="flex w-full flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-center lg:w-auto lg:flex-1">
-            <div className="w-full sm:max-w-xs lg:max-w-sm">
+        <div className="flex w-full flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="w-full sm:w-64">
               <TextInput
                 type="search"
                 aria-label="搜索资源"
@@ -230,7 +427,7 @@ export function WorkspaceResourcesPage() {
               />
             </div>
 
-            <div className="w-full sm:w-40">
+            <div className="w-[calc(50%-4px)] sm:w-32">
               <Select
                 aria-label="按状态筛选"
                 value={statusFilter}
@@ -246,179 +443,275 @@ export function WorkspaceResourcesPage() {
                 <option value="draft">草稿/审核中</option>
               </Select>
             </div>
-          </div>
 
-          <Button
-            variant="primary"
-            leadingIcon="create"
-            className="w-full sm:w-auto"
-            disabled={!canCreate}
-            title={!canCreate ? "只读角色无权创建资源" : undefined}
-            onClick={() => {
-              setHandoffTargetUrl("");
-              setHandoffNotice(null);
-              setDrawerOpen(true);
-            }}
-          >
-            新建短网址
-          </Button>
+            <div className="w-[calc(50%-4px)] sm:w-40">
+              <Select
+                aria-label="按域名筛选"
+                value={domainFilter}
+                onChange={(e) => {
+                  setDomainFilter(e.target.value);
+                  setCursorStack([]);
+                  setCurrentCursor(undefined);
+                }}
+              >
+                <option value="">全部域名</option>
+                {(domainsQuery.data ?? []).map((d) => (
+                  <option key={d.id} value={d.id}>{d.hostname}</option>
+                ))}
+              </Select>
+            </div>
+
+            <div className="w-[calc(50%-4px)] sm:w-32">
+              <Select
+                aria-label="按标签筛选"
+                value={tagFilter}
+                onChange={(e) => {
+                  setTagFilter(e.target.value);
+                  setCursorStack([]);
+                  setCurrentCursor(undefined);
+                }}
+              >
+                <option value="">全部标签</option>
+                {(tagsQuery.data ?? []).map((t) => (
+                  <option key={t.id} value={t.id}>{t.name}</option>
+                ))}
+              </Select>
+            </div>
+
+            <div className="w-[calc(50%-4px)] sm:w-36">
+              <Select
+                aria-label="按文件夹筛选"
+                value={folderFilter}
+                onChange={(e) => {
+                  setFolderFilter(e.target.value);
+                  setCursorStack([]);
+                  setCurrentCursor(undefined);
+                }}
+              >
+                <option value="">全部文件夹</option>
+                {(foldersQuery.data ?? []).map((f) => (
+                  <option key={f.id} value={f.id}>{f.name}</option>
+                ))}
+              </Select>
+            </div>
+
+            <div className="ml-auto flex w-full gap-2 sm:w-auto">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setTaxonomyOpen((v) => !v)}
+              >
+                标签/文件夹
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                leadingIcon="create"
+                className="flex-1 sm:flex-none"
+                disabled={!canWrite}
+                onClick={() => {
+                  setHandoffTargetUrl("");
+                  setHandoffNotice(null);
+                  setDrawerOpen(true);
+                }}
+              >
+                新建短网址
+              </Button>
+            </div>
+          </div>
         </div>
       }
     >
       <div className="space-y-4">
-        {handoffError ? (
-          <Alert tone="warn" title="草稿交接提示">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span>{handoffError}</span>
-              <a
-                href="http://127.0.0.1:4321/"
-                className="font-medium text-[var(--brand)]"
-              >
-                返回官网
-              </a>
-            </div>
-          </Alert>
-        ) : null}
-
-        {handoffNotice ? (
-          <Alert tone="info" title="官网草稿已就绪">
-            {handoffNotice}
-          </Alert>
-        ) : null}
-
-        {resourcesQuery.isError ? (
-          <div className="dash-panel p-8">
-            <EmptyState
-              kind={
-                resourcesQuery.error instanceof ApiError && resourcesQuery.error.status === 403
-                  ? "forbidden"
-                  : "error"
-              }
-              title="资源列表加载失败"
-              description={formatApiError(resourcesQuery.error)}
-              action={
-                <Button variant="primary" onClick={() => void resourcesQuery.refetch()}>
-                  重试加载
+        {taxonomyOpen ? (
+          <section className="dash-panel grid gap-5 p-5 md:grid-cols-2">
+            <div className="space-y-3">
+              <h2 className="text-sm font-semibold text-[var(--fg)]">管理标签</h2>
+              <form className="flex gap-2" onSubmit={handleAddTag}>
+                <TextInput
+                  aria-label="新标签名称"
+                  placeholder="输入新标签名称"
+                  value={newTagName}
+                  onChange={(e) => setNewTagName(e.target.value)}
+                />
+                <Button type="submit" variant="secondary" size="sm" disabled={!canWrite}>
+                  添加
                 </Button>
-              }
-            />
-          </div>
-        ) : resourcesQuery.isLoading ? (
-          <div className="dash-panel p-8 text-center text-sm text-[var(--muted)]">
-            正在加载工作空间资源…
-          </div>
-        ) : items.length === 0 ? (
-          <div className="dash-panel p-6 sm:p-10">
-            <EmptyState
-              kind={hasFilters ? "no-match" : "empty"}
-              title={hasFilters ? "没有找到匹配的资源" : "还没有创建任何资源"}
-              description={
-                hasFilters
-                  ? "当前搜索或筛选条件未命中记录，可以尝试清空条件后重试。"
-                  : "点击「新建短网址」创建第一条链接，通过安全审核后即可复制分发。"
-              }
-              action={
-                hasFilters ? (
-                  <Button
-                    variant="secondary"
-                    onClick={() => {
-                      setRawKeyword("");
-                      setDebouncedKeyword("");
-                      setStatusFilter("");
-                      setCursorStack([]);
-                      setCurrentCursor(undefined);
-                    }}
-                  >
-                    清空筛选条件
-                  </Button>
-                ) : canCreate ? (
-                  <Button
-                    variant="primary"
-                    leadingIcon="create"
-                    onClick={() => setDrawerOpen(true)}
-                  >
-                    新建第一条短网址
-                  </Button>
-                ) : undefined
-              }
-            />
-          </div>
-        ) : (
-          <div className="dash-panel overflow-hidden">
-            {/* 桌面表格 */}
-            <div className="hidden overflow-x-auto md:block">
-              <table className="dash-table">
-                <thead>
-                  <tr>
-                    <th>标题 / 别名</th>
-                    <th>短网址</th>
-                    <th>状态</th>
-                    <th>更新时间</th>
-                    <th className="text-right">操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((item) => {
-                    const meta = getResourceStatusMeta(item);
-                    return (
-                      <tr key={item.id}>
-                        <td className="max-w-[260px]">
-                          <Link
-                            to="/w/$slug/resources/$id"
-                            params={{ slug: currentWorkspace.slug, id: item.id }}
-                            className="block truncate font-medium text-[var(--fg)] no-underline hover:text-[var(--brand)]"
-                          >
-                            {item.title || item.slug}
-                          </Link>
-                          <div className="lk-mono truncate text-xs text-[var(--muted)]">
-                            /{item.slug}
-                          </div>
-                        </td>
-                        <td className="min-w-[220px] max-w-[320px]">
-                          {renderCopyAction(item)}
-                        </td>
-                        <td>
-                          <StatusBadge
-                            tone={meta.tone}
-                            icon={meta.icon}
-                            label={meta.label}
-                            reason={meta.reason}
-                          />
-                        </td>
-                        <td className="lk-tabular whitespace-nowrap text-xs text-[var(--muted)]">
-                          {formatDateTime(item.updated_at)}
-                        </td>
-                        <td className="whitespace-nowrap text-right">
-                          <div className="inline-flex items-center gap-1">
-                            {meta.publiclyShareable ? (
-                              <a
-                                href={`http://127.0.0.1:18081/${item.slug}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="lk-btn lk-btn-ghost lk-btn-sm no-underline"
-                                title="通过本地边缘网关测试 302 跳转"
-                              >
-                                <Icon name="external" size="inline" />
-                              </a>
-                            ) : null}
-                            <Link
-                              to="/w/$slug/resources/$id"
-                              params={{ slug: currentWorkspace.slug, id: item.id }}
-                              className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
-                            >
-                              详情
-                            </Link>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+              </form>
+              <div className="flex flex-wrap gap-1.5">
+                {(tagsQuery.data ?? []).length === 0 ? (
+                  <span className="text-xs text-[var(--muted)]">暂无标签</span>
+                ) : (
+                  (tagsQuery.data ?? []).map((t) => (
+                    <span
+                      key={t.id}
+                      className="inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--surface-subtle)] px-2.5 py-0.5 text-xs"
+                    >
+                      <span>{t.name}</span>
+                      {canWrite ? (
+                        <button
+                          type="button"
+                          className="text-[var(--muted)] hover:text-[var(--danger)]"
+                          aria-label={`删除标签 ${t.name}`}
+                          onClick={() => void deleteTag(wid, t.id).then(() => tagsQuery.refetch())}
+                        >
+                          ×
+                        </button>
+                      ) : null}
+                    </span>
+                  ))
+                )}
+              </div>
             </div>
 
-            {/* 移动端紧凑两行列表（390px / 320px 无横向溢出） */}
-            <ul className="divide-y divide-[var(--line)] md:hidden">
+            <div className="space-y-3">
+              <h2 className="text-sm font-semibold text-[var(--fg)]">管理文件夹</h2>
+              <form className="flex gap-2" onSubmit={handleAddFolder}>
+                <TextInput
+                  aria-label="新文件夹名称"
+                  placeholder="输入新文件夹名称"
+                  value={newFolderName}
+                  onChange={(e) => setNewFolderName(e.target.value)}
+                />
+                <Button type="submit" variant="secondary" size="sm" disabled={!canWrite}>
+                  新建
+                </Button>
+              </form>
+              <div className="flex flex-wrap gap-1.5">
+                {(foldersQuery.data ?? []).length === 0 ? (
+                  <span className="text-xs text-[var(--muted)]">暂无文件夹</span>
+                ) : (
+                  (foldersQuery.data ?? []).map((f) => (
+                    <span
+                      key={f.id}
+                      className="inline-flex items-center gap-1 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] px-2.5 py-0.5 text-xs"
+                    >
+                      <span>{f.name}</span>
+                      {canWrite ? (
+                        <button
+                          type="button"
+                          className="text-[var(--muted)] hover:text-[var(--danger)]"
+                          aria-label={`删除文件夹 ${f.name}`}
+                          onClick={() =>
+                            void deleteFolder(wid, f.id)
+                              .then(() => foldersQuery.refetch())
+                              .catch((err) => setBatchNotice({ tone: "danger", text: formatApiError(err) }))
+                          }
+                        >
+                          ×
+                        </button>
+                      ) : null}
+                    </span>
+                  ))
+                )}
+              </div>
+            </div>
+          </section>
+        ) : null}
+
+        {batchNotice ? <Alert tone={batchNotice.tone}>{batchNotice.text}</Alert> : null}
+        {handoffError ? <Alert tone="warn" title="草稿交接提示">{handoffError}</Alert> : null}
+        {handoffNotice ? <Alert tone="info" title="官网草稿已就绪">{handoffNotice}</Alert> : null}
+
+        {/* 桌面表格（使用 @linketic/ui DataTable，批量勾选严格限定当前页） */}
+        <div className="hidden md:block">
+          <DataTable
+            caption="工作空间资源列表"
+            rows={items}
+            columns={columns}
+            loading={resourcesQuery.isLoading}
+            error={resourcesQuery.isError}
+            emptyKind={
+              resourcesQuery.isError &&
+              resourcesQuery.error instanceof ApiError &&
+              resourcesQuery.error.status === 403
+                ? "forbidden"
+                : hasFilters
+                  ? "no-match"
+                  : "empty"
+            }
+            onRetry={() => void resourcesQuery.refetch()}
+            emptyAction={
+              hasFilters ? (
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setRawKeyword("");
+                    setDebouncedKeyword("");
+                    setStatusFilter("");
+                    setDomainFilter("");
+                    setTagFilter("");
+                    setFolderFilter("");
+                  }}
+                >
+                  清空筛选条件
+                </Button>
+              ) : canWrite ? (
+                <Button variant="primary" leadingIcon="create" onClick={() => setDrawerOpen(true)}>
+                  新建第一条短网址
+                </Button>
+              ) : undefined
+            }
+            selectable={canWrite}
+            selectedIds={selectedIds}
+            onSelectedIdsChange={setSelectedIds}
+            getRowLabel={(row) => row.title || row.slug}
+            renderBulkActions={(ids, clear) => (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={batchPending}
+                  onClick={() => void runBatch("pause", ids, clear)}
+                >
+                  批量暂停
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={batchPending}
+                  onClick={() => void runBatch("resume", ids, clear)}
+                >
+                  批量恢复
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  disabled={batchPending}
+                  onClick={() => void runBatch("delete", ids, clear)}
+                >
+                  移入回收站
+                </Button>
+              </div>
+            )}
+            hasPrevPage={cursorStack.length > 0}
+            hasNextPage={Boolean(nextCursor)}
+            onPrevPage={() => {
+              const prev = cursorStack[cursorStack.length - 1];
+              setCursorStack((s) => s.slice(0, -1));
+              setCurrentCursor(prev);
+              setSelectedIds(new Set());
+            }}
+            onNextPage={() => {
+              if (!nextCursor) return;
+              setCursorStack((s) => [...s, currentCursor ?? ""]);
+              setCurrentCursor(nextCursor);
+              setSelectedIds(new Set());
+            }}
+            pageSummary={`本页 ${items.length} 条`}
+          />
+        </div>
+
+        {/* 移动端紧凑两行列表 */}
+        <div className="dash-panel overflow-hidden md:hidden">
+          {resourcesQuery.isLoading ? (
+            <p className="p-6 text-center text-sm text-[var(--muted)]">正在加载资源…</p>
+          ) : items.length === 0 ? (
+            <div className="p-6">
+              <EmptyState kind={hasFilters ? "no-match" : "empty"} />
+            </div>
+          ) : (
+            <ul className="divide-y divide-[var(--line)]">
               {items.map((item) => {
                 const meta = getResourceStatusMeta(item);
                 return (
@@ -433,53 +726,29 @@ export function WorkspaceResourcesPage() {
                       </Link>
                       <StatusBadge tone={meta.tone} icon={meta.icon} label={meta.label} />
                     </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0 flex-1">{renderCopyAction(item)}</div>
-                      <Link
-                        to="/w/$slug/resources/$id"
-                        params={{ slug: currentWorkspace.slug, id: item.id }}
-                        className="lk-btn lk-btn-secondary lk-btn-sm shrink-0 no-underline"
-                      >
-                        管理
-                      </Link>
+                    <div className="flex flex-col gap-2">
+                      {renderCopyAction(item)}
+                      <div className="flex justify-end gap-2">
+                        {meta.publiclyShareable ? (
+                          <Button size="sm" variant="ghost" onClick={() => setQrTarget(item)}>
+                            二维码
+                          </Button>
+                        ) : null}
+                        <Link
+                          to="/w/$slug/resources/$id"
+                          params={{ slug: currentWorkspace.slug, id: item.id }}
+                          className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
+                        >
+                          管理
+                        </Link>
+                      </div>
                     </div>
                   </li>
                 );
               })}
             </ul>
-
-            {/* 游标分页栏 */}
-            <div className="flex items-center justify-between border-t border-[var(--line)] px-4 py-3 text-xs text-[var(--muted)]">
-              <span className="lk-tabular">本页 {items.length} 条</span>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={cursorStack.length === 0}
-                  onClick={() => {
-                    const prev = cursorStack[cursorStack.length - 1];
-                    setCursorStack((s) => s.slice(0, -1));
-                    setCurrentCursor(prev);
-                  }}
-                >
-                  上一页
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={!nextCursor}
-                  onClick={() => {
-                    if (!nextCursor) return;
-                    setCursorStack((s) => [...s, currentCursor ?? ""]);
-                    setCurrentCursor(nextCursor);
-                  }}
-                >
-                  下一页
-                </Button>
-              </div>
-            </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       <CreateUrlDrawer
@@ -489,14 +758,21 @@ export function WorkspaceResourcesPage() {
           setHandoffTargetUrl("");
           setHandoffNotice(null);
         }}
-        workspaceId={currentWorkspace.id}
+        workspaceId={wid}
         workspaceSlug={currentWorkspace.slug}
         initialTargetUrl={handoffTargetUrl}
         fromHandoff={Boolean(handoffTargetUrl)}
-        onCreated={() => {
-          void resourcesQuery.refetch();
-        }}
+        onCreated={() => void resourcesQuery.refetch()}
       />
+
+      {qrTarget ? (
+        <QrCodeModal
+          open={true}
+          onClose={() => setQrTarget(null)}
+          shortUrl={qrTarget.short_url}
+          slug={qrTarget.slug}
+        />
+      ) : null}
     </DashboardShell>
   );
 }

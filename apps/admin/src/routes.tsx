@@ -1,25 +1,33 @@
+import { useState } from "react";
 import {
   Link,
   Outlet,
   createRootRoute,
   createRoute,
   createRouter,
+  useNavigate,
 } from "@tanstack/react-router";
 import {
   Alert,
   BrandMark,
   Button,
   EmptyState,
+  Field,
+  Select,
   StatusBadge,
   ThemeToggle,
 } from "@linketic/ui";
 import { AdminShell, IsolationBanner } from "./components/AdminShell";
+import { useStaffAuth, type StaffRole } from "./lib/staffAuth";
+import { ReportDetailPage, ReportsQueuePage } from "./pages/ReportsPages";
 
 function WorkbenchPage() {
+  const { staff, role } = useStaffAuth();
+
   return (
     <AdminShell
       title="运营工作台"
-      subtitle="Linketic 独立管理面（M0 安全骨架）"
+      subtitle="Linketic 独立管理面（M3 举报处置已接入）"
     >
       <div className="space-y-6">
         <Alert tone="warn" title="隔离边界说明">
@@ -52,25 +60,41 @@ function WorkbenchPage() {
           <div className="adm-panel p-5">
             <p className="text-xs font-medium text-[var(--muted)]">高危动作复核</p>
             <div className="mt-2">
-              <StatusBadge tone="brand" label="默认关闭直执" reason="需第二位有权员工通过" />
+              <StatusBadge tone="brand" label="双人复核约束" reason="reviewed_by ≠ agent_id" />
             </div>
             <p className="mt-2 text-xs text-[var(--muted)]">
-              默认禁用员工模拟登录客户、批量导出原文与明文密钥查看
+              误封恢复仅移除本次平台封禁限制，保留原暂停、过期与访问密码
             </p>
           </div>
         </div>
 
         <section className="adm-panel p-6 sm:p-8">
-          <EmptyState
-            kind="forbidden"
-            title="请先完成授权员工身份认证"
-            description="当前为 M0 骨架阶段，各岗位队列（举报审核、申诉、域名、财务、隐私与审计）将在 M3 / M7 接入独立员工 API 后开放。"
-            action={
-              <Link to="/login" className="lk-btn lk-btn-primary lk-btn-md no-underline">
-                前往员工登录占位页
+          {staff ? (
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-1">
+                <h2 className="text-lg font-semibold text-[var(--fg)]">
+                  已登录员工身份：{staff.display_name || staff.email || role}
+                </h2>
+                <p className="text-sm text-[var(--muted)]">
+                  当前角色：<code>{role}</code>。可点击右侧进入举报审核与处置队列。
+                </p>
+              </div>
+              <Link to="/reports" className="lk-btn lk-btn-primary lk-btn-md no-underline">
+                进入资源与举报队列
               </Link>
-            }
-          />
+            </div>
+          ) : (
+            <EmptyState
+              kind="forbidden"
+              title="请先完成授权员工身份认证"
+              description="本地开发可使用测试员工角色模拟登录（仅限开发环境，生产禁用）。"
+              action={
+                <Link to="/login" className="lk-btn lk-btn-primary lk-btn-md no-underline">
+                  前往员工登录
+                </Link>
+              }
+            />
+          )}
         </section>
       </div>
     </AdminShell>
@@ -78,6 +102,25 @@ function WorkbenchPage() {
 }
 
 function StaffLoginPage() {
+  const { devLogin } = useStaffAuth();
+  const navigate = useNavigate();
+  const [selectedRole, setSelectedRole] = useState<StaffRole>("review");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleDevLogin = async () => {
+    setPending(true);
+    setError(null);
+    try {
+      await devLogin(selectedRole);
+      await navigate({ to: selectedRole === "review" ? "/reports" : "/" });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "模拟登录失败，请确认 core-api 已在 development 模式启动。");
+    } finally {
+      setPending(false);
+    }
+  };
+
   return (
     <div className="flex min-h-screen flex-col bg-[var(--bg)] text-[var(--fg)]">
       <IsolationBanner />
@@ -94,31 +137,49 @@ function StaffLoginPage() {
       <main className="flex flex-1 items-center justify-center p-4 sm:p-8">
         <section className="adm-panel w-full max-w-md space-y-5 p-6 sm:p-8">
           <header className="space-y-1.5">
-            <StatusBadge tone="warn" icon="danger" label="仅限授权员工" />
+            <StatusBadge tone="warn" icon="danger" label="仅限开发环境测试使用" />
             <h1 className="pt-1 text-2xl font-semibold text-[var(--fg)]">员工身份登录</h1>
             <p className="text-sm text-[var(--muted)]">
               生产环境仅支持员工专用 OIDC SSO + 强制 MFA；普通客户账号将被服务端拒绝。
             </p>
           </header>
 
-          <Alert tone="info" title="开发环境说明（M0 占位）">
-            本地开发与测试将通过 <code>/staff/auth</code> 使用隔离员工模拟身份（
-            <code>support</code> / <code>review</code> / <code>finance</code> / <code>ops</code> /{" "}
-            <code>security</code>），禁止在生产环境启用任何回退。本页不包含硬编码管理员密码。
+          {error ? <Alert tone="danger">{error}</Alert> : null}
+
+          <Alert tone="warn" title="本地模拟登录警告">
+            下方模拟入口仅调用 <code>POST /staff/auth/dev-login</code>（生产构建与后端 <code>APP_ENV=production</code> 均严禁启用）。不包含任何硬编码管理员密码。
           </Alert>
 
+          <Field label="选择测试员工角色">
+            {(props) => (
+              <Select
+                {...props}
+                value={selectedRole}
+                onChange={(e) => setSelectedRole(e.target.value as StaffRole)}
+              >
+                <option value="review">review（审核与举报处置）</option>
+                <option value="support">support（客服与账号检索）</option>
+                <option value="finance">finance（财务与退款）</option>
+                <option value="ops">ops（域名与任务运维）</option>
+                <option value="security">security（安全、员工与审计）</option>
+              </Select>
+            )}
+          </Field>
+
           <div className="space-y-2.5">
-            <Button variant="primary" fullWidth disabled>
-              通过企业 SSO 登录（待接入）
+            <Button
+              variant="primary"
+              fullWidth
+              pending={pending}
+              loadingLabel="登录中…"
+              onClick={() => void handleDevLogin()}
+            >
+              本地开发员工模拟登录（{selectedRole}）
             </Button>
             <Button variant="secondary" fullWidth disabled>
-              本地开发员工模拟登录（M1/M3 接入）
+              通过企业 OIDC SSO 登录（生产接入）
             </Button>
           </div>
-
-          <p className="text-center text-xs text-[var(--muted)]">
-            严禁使用客户控制台 Cookie 登录本系统。如需返回用户产品，请直接访问用户控制台独立域名。
-          </p>
         </section>
       </main>
     </div>
@@ -154,19 +215,17 @@ const rootRoute = createRootRoute({
   notFoundComponent: NotFoundPage,
 });
 
-const indexRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/",
-  component: WorkbenchPage,
-});
+const indexRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: WorkbenchPage });
+const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: "/login", component: StaffLoginPage });
+const reportsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/reports", component: ReportsQueuePage });
+const reportDetailRoute = createRoute({ getParentRoute: () => rootRoute, path: "/reports/$id", component: ReportDetailPage });
 
-const loginRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/login",
-  component: StaffLoginPage,
-});
-
-const routeTree = rootRoute.addChildren([indexRoute, loginRoute]);
+const routeTree = rootRoute.addChildren([
+  indexRoute,
+  loginRoute,
+  reportsRoute,
+  reportDetailRoute,
+]);
 
 export const router = createRouter({
   routeTree,
