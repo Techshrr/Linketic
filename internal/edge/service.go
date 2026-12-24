@@ -20,7 +20,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	goredis "github.com/redis/go-redis/v9"
 
+	"github.com/linketic/linketic/internal/adapter/storage"
 	"github.com/linketic/linketic/internal/platform/config"
+	"github.com/linketic/linketic/internal/platform/crypto"
 	"github.com/linketic/linketic/internal/platform/id"
 	"github.com/linketic/linketic/internal/resources"
 )
@@ -61,26 +63,39 @@ type DomainEntry struct {
 
 // RouteEntry 表示边缘缓存中的版本化短链路由快照。
 type RouteEntry struct {
-	Found         bool          `json:"found"`
-	Tombstone     bool          `json:"tombstone,omitempty"`
-	ResourceID    string        `json:"resource_id,omitempty"`
-	DomainID      string        `json:"domain_id,omitempty"`
-	Hostname      string        `json:"hostname,omitempty"`
-	DomainState   string        `json:"domain_state,omitempty"`
-	DomainVersion int64         `json:"domain_version,omitempty"`
-	State         string        `json:"state,omitempty"`
-	Review        string        `json:"review,omitempty"`
-	TargetURL     string        `json:"target_url,omitempty"`
-	Routing       RoutingConfig `json:"routing,omitempty"`
-	ActiveFrom    *time.Time    `json:"active_from,omitempty"`
-	ExpiresAt     *time.Time    `json:"expires_at,omitempty"`
-	MaxClicks     *int64        `json:"max_clicks,omitempty"`
-	UsedCount     int64         `json:"used_count,omitempty"`
-	ConsumedAt    *time.Time    `json:"consumed_at,omitempty"`
-	HasPassword   bool          `json:"has_password,omitempty"`
-	Version       int64         `json:"version,omitempty"`
-	PolicyVersion int64         `json:"policy_version,omitempty"`
-	CachedAt      time.Time     `json:"cached_at"`
+	Found            bool          `json:"found"`
+	Tombstone        bool          `json:"tombstone,omitempty"`
+	ResourceID       string        `json:"resource_id,omitempty"`
+	Kind             string        `json:"kind,omitempty"`
+	DomainID         string        `json:"domain_id,omitempty"`
+	Hostname         string        `json:"hostname,omitempty"`
+	DomainState      string        `json:"domain_state,omitempty"`
+	DomainVersion    int64         `json:"domain_version,omitempty"`
+	State            string        `json:"state,omitempty"`
+	Review           string        `json:"review,omitempty"`
+	TargetURL        string        `json:"target_url,omitempty"`
+	Routing          RoutingConfig `json:"routing,omitempty"`
+	ActiveFrom       *time.Time    `json:"active_from,omitempty"`
+	ExpiresAt        *time.Time    `json:"expires_at,omitempty"`
+	MaxClicks        *int64        `json:"max_clicks,omitempty"`
+	UsedCount        int64         `json:"used_count,omitempty"`
+	Burn             bool          `json:"burn,omitempty"`
+	Consumed         bool          `json:"consumed,omitempty"`
+	ConsumedAt       *time.Time    `json:"consumed_at,omitempty"`
+	HasPassword      bool          `json:"has_password,omitempty"`
+	Version          int64         `json:"version,omitempty"`
+	PolicyVersion    int64         `json:"policy_version,omitempty"`
+	FileID           string        `json:"file_id,omitempty"`
+	FileScan         string        `json:"file_scan,omitempty"`
+	FileDeleted      bool          `json:"file_deleted,omitempty"`
+	FileBucket       string        `json:"file_bucket,omitempty"`
+	FileObjectKey    string        `json:"file_object_key,omitempty"`
+	FileFilename     string        `json:"file_filename,omitempty"`
+	FileMediaType    string        `json:"file_media_type,omitempty"`
+	FileSizeBytes    int64         `json:"file_size_bytes,omitempty"`
+	FileDisposition  string        `json:"file_disposition,omitempty"`
+	DownloadFilename string        `json:"download_filename,omitempty"`
+	CachedAt         time.Time     `json:"cached_at"`
 }
 
 type l1Item struct {
@@ -104,6 +119,8 @@ type l1DomainItem struct {
 type Service struct {
 	Pool         *pgxpool.Pool
 	Redis        *goredis.Client
+	Cipher       *crypto.Cipher
+	Storage      *storage.Client
 	Config       config.Config
 	Logger       *slog.Logger
 	ConsumerKey  string
@@ -591,9 +608,31 @@ func (s *Service) ServeSlug(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if effective == "exhausted" && entry.Kind == "file" && entry.MaxClicks != nil && entry.ConsumedAt == nil && r.Method != http.MethodHead && !isBot {
+		// AT-039：严限次文件在最后一次领取后的 5 分钟内允许同一客户端凭下载会话续传（Range）
+		if hasSession, sErr := s.hasValidDownloadSession(r.Context(), r, entry.ResourceID, entry.PolicyVersion); sErr == nil && hasSession {
+			s.serveFileResource(w, r, entry, slug, isBot)
+			return
+		}
+	}
+
+	if effective == "exhausted" && entry.Kind == "text" && entry.Burn {
+		s.renderStatusPage(w, r, http.StatusGone, "链接已阅后即焚", "该单次分享内容已被读取并永久销毁，无法再次访问。")
+		return
+	}
+
 	if effective != "active" {
 		// AT-029：未审、暂停、封禁、删除、未开始、达上限等一律通用中文页，绝不泄露 Location/私密标题/封面
 		s.renderEffectiveDenied(w, r, effective)
+		return
+	}
+
+	if entry.Kind == "file" {
+		s.serveFileResource(w, r, entry, slug, isBot)
+		return
+	}
+	if entry.Kind == "text" {
+		s.serveTextResource(w, r, entry, slug, isBot)
 		return
 	}
 
@@ -806,23 +845,37 @@ func (s *Service) lookupRouteDB(ctx context.Context, dom DomainEntry, slug strin
 		return RouteEntry{Found: false, CachedAt: time.Now().UTC()}, nil
 	}
 
-	var addrStatus string
-	var resID uuid.UUID
-	var targetURL *string
-	var routingRaw []byte
-	var e RouteEntry
+	var (
+		addrStatus    string
+		resID         uuid.UUID
+		targetURL     *string
+		routingRaw    []byte
+		payloadRaw    []byte
+		fileID        *uuid.UUID
+		fileScan      *string
+		fileDeletedAt *time.Time
+		fileBucket    *string
+		fileObjectKey *string
+		fileFilename  *string
+		fileMediaType *string
+		fileSizeBytes *int64
+		e             RouteEntry
+	)
 	err = s.Pool.QueryRow(ctx, `
-		SELECT a.status, r.id, r.state, r.review, r.target_url, r.routing,
-		       r.active_from, r.expires_at, r.max_clicks, r.used_count, r.consumed_at,
+		SELECT a.status, r.id, r.kind, r.state, r.review, r.target_url, r.routing, r.payload,
+		       r.active_from, r.expires_at, r.max_clicks, r.used_count, r.burn, r.consumed_at,
 		       (r.access_hash IS NOT NULL AND r.access_hash <> ''),
-		       r.version, r.policy_version
+		       r.version, r.policy_version,
+		       f.id, f.scan, f.deleted_at, f.bucket, f.object_key, f.filename, f.media_type, f.size_bytes
 		FROM addresses a
 		JOIN resources r ON r.id = a.resource_id
+		LEFT JOIN files f ON f.id = r.file_id AND f.workspace_id = r.workspace_id
 		WHERE a.domain_id = $1 AND a.slug = $2
 	`, domUUID, slug).Scan(
-		&addrStatus, &resID, &e.State, &e.Review, &targetURL, &routingRaw,
-		&e.ActiveFrom, &e.ExpiresAt, &e.MaxClicks, &e.UsedCount, &e.ConsumedAt,
+		&addrStatus, &resID, &e.Kind, &e.State, &e.Review, &targetURL, &routingRaw, &payloadRaw,
+		&e.ActiveFrom, &e.ExpiresAt, &e.MaxClicks, &e.UsedCount, &e.Burn, &e.ConsumedAt,
 		&e.HasPassword, &e.Version, &e.PolicyVersion,
+		&fileID, &fileScan, &fileDeletedAt, &fileBucket, &fileObjectKey, &fileFilename, &fileMediaType, &fileSizeBytes,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -852,6 +905,38 @@ func (s *Service) lookupRouteDB(ctx context.Context, dom DomainEntry, slug strin
 		e.TargetURL = *targetURL
 	}
 	e.Routing = parseRoutingConfig(routingRaw)
+	switch e.Kind {
+	case "text":
+		// 严禁把密文写入 L1/L2 缓存，仅缓存状态标志
+		tp := parseTextPayload(payloadRaw)
+		e.Consumed = tp.Consumed || e.ConsumedAt != nil
+	case "file":
+		fp := parseFilePayload(payloadRaw)
+		e.FileDisposition = fp.Disposition
+		e.DownloadFilename = fp.DownloadFilename
+		if fileID != nil {
+			e.FileID = fileID.String()
+		}
+		if fileScan != nil {
+			e.FileScan = *fileScan
+		}
+		e.FileDeleted = fileDeletedAt != nil
+		if fileBucket != nil {
+			e.FileBucket = *fileBucket
+		}
+		if fileObjectKey != nil {
+			e.FileObjectKey = *fileObjectKey
+		}
+		if fileFilename != nil {
+			e.FileFilename = *fileFilename
+		}
+		if fileMediaType != nil {
+			e.FileMediaType = *fileMediaType
+		}
+		if fileSizeBytes != nil {
+			e.FileSizeBytes = *fileSizeBytes
+		}
+	}
 	e.CachedAt = time.Now().UTC()
 	return e, nil
 }

@@ -185,6 +185,9 @@ export function ensureComposeEnv() {
   ensure("POSTGRES_PASSWORD", () => randHex(16));
   ensure("MINIO_ROOT_USER", () => "linketic_local");
   ensure("MINIO_ROOT_PASSWORD", () => randHex(16));
+  ensure("S3_ENDPOINT", () => "http://127.0.0.1:9000");
+  ensure("S3_PRIVATE_BUCKET", () => "linketic-dev-private");
+  ensure("S3_REGION", () => "us-east-1");
   ensure("CLICKHOUSE_USER", () => "linketic_local");
   ensure("CLICKHOUSE_PASSWORD", () => randHex(16));
 

@@ -18,7 +18,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/linketic/linketic/internal/adapter/domain"
+	"github.com/linketic/linketic/internal/adapter/filescan"
 	"github.com/linketic/linketic/internal/adapter/mail"
+	"github.com/linketic/linketic/internal/adapter/storage"
 	"github.com/linketic/linketic/internal/adapter/threat"
 	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/messaging"
@@ -116,9 +118,36 @@ func main() {
 		Provider: domainProvider,
 		Logger:   logger,
 	}
+	fileScanner, err := filescan.NewScanner(cfg.AppEnv, cfg.ThreatMode)
+	if err != nil {
+		logger.Error("初始化文件扫描适配器失败", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
+	var s3Client *storage.Client
+	s3Cfg := storage.ConfigFromEnv(cfg.S3Endpoint, cfg.S3Bucket, cfg.S3Region)
+	if s3Cfg.Endpoint != "" {
+		if c, sErr := storage.NewClient(s3Cfg); sErr == nil {
+			s3Client = c
+		} else {
+			logger.Warn("初始化 S3/MinIO 客户端失败，文件扫描将仅执行元数据规则校验", slog.String("error", sErr.Error()))
+		}
+	}
+	fileWorker := &moderation.FileWorker{
+		Pool:    pool,
+		Redis:   rdb,
+		Scanner: fileScanner,
+		Storage: s3Client,
+		Logger:  logger,
+	}
+	csvWorker := &moderation.CSVWorker{
+		Pool:         pool,
+		BlockedHosts: []string{cfg.ShortHost, cfg.FileHost},
+		Logger:       logger,
+	}
 
 	// 启动 outbox 异步消费循环（每 300ms 轮询一次，FOR UPDATE SKIP LOCKED 短租约）
-	go runOutboxLoop(ctx, pool, mailWorker, modWorker, batchWorker, domainWorker, logger)
+	go runOutboxLoop(ctx, pool, mailWorker, modWorker, batchWorker, domainWorker, fileWorker, csvWorker, logger)
+	go runExpiredUploadCleanupLoop(ctx, fileWorker, logger)
 
 	checks := []httpapi.DependencyCheck{
 		{
@@ -177,7 +206,7 @@ func main() {
 	_ = srv.Shutdown(shutdownCtx)
 }
 
-func runOutboxLoop(ctx context.Context, pool *pgxpool.Pool, mailW *messaging.Worker, modW *moderation.Worker, batchW *moderation.BatchWorker, domainW *moderation.DomainWorker, logger *slog.Logger) {
+func runOutboxLoop(ctx context.Context, pool *pgxpool.Pool, mailW *messaging.Worker, modW *moderation.Worker, batchW *moderation.BatchWorker, domainW *moderation.DomainWorker, fileW *moderation.FileWorker, csvW *moderation.CSVWorker, logger *slog.Logger) {
 	ticker := time.NewTicker(300 * time.Millisecond)
 	defer ticker.Stop()
 
@@ -215,6 +244,10 @@ func runOutboxLoop(ctx context.Context, pool *pgxpool.Pool, mailW *messaging.Wor
 					handleErr = domainW.HandleVerify(ctx, rec)
 				case "domain.detach":
 					handleErr = domainW.HandleDetach(ctx, rec)
+				case "file.scan":
+					handleErr = fileW.HandleOutbox(ctx, rec)
+				case "csv.import":
+					handleErr = csvW.HandleOutbox(ctx, rec)
 				default:
 					// 未知主题标记完成避免死循环堵塞队列
 					logger.Warn("忽略未知 outbox 主题", slog.String("topic", rec.Topic))
@@ -245,6 +278,32 @@ func extractHosts(origins ...string) []string {
 		}
 	}
 	return hosts
+}
+
+func runExpiredUploadCleanupLoop(ctx context.Context, fileW *moderation.FileWorker, logger *slog.Logger) {
+	// 启动时先清理一次，之后每 5 分钟扫描一次过期未完成分片上传
+	if n, err := fileW.CleanupExpiredUploads(ctx, 50); err != nil {
+		logger.Warn("启动清理过期上传失败", slog.String("error", err.Error()))
+	} else if n > 0 {
+		logger.Info("已清理过期分片上传", slog.Int("count", n))
+	}
+
+	ticker := time.NewTicker(5 * time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if n, err := fileW.CleanupExpiredUploads(ctx, 50); err != nil {
+				if ctx.Err() == nil {
+					logger.Warn("定时清理过期上传失败", slog.String("error", err.Error()))
+				}
+			} else if n > 0 {
+				logger.Info("已清理过期分片上传", slog.Int("count", n))
+			}
+		}
+	}
 }
 
 func truncateErr(s string) string {

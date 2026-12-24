@@ -101,6 +101,7 @@ type ResourceHandlers interface {
 	HandleListVersions(w http.ResponseWriter, r *http.Request)
 	HandleRestoreVersion(w http.ResponseWriter, r *http.Request)
 	HandlePreview(w http.ResponseWriter, r *http.Request)
+	HandleImportCSV(w http.ResponseWriter, r *http.Request)
 	HandleBatch(w http.ResponseWriter, r *http.Request)
 	HandleGetJob(w http.ResponseWriter, r *http.Request)
 	HandleListTags(w http.ResponseWriter, r *http.Request)
@@ -110,6 +111,19 @@ type ResourceHandlers interface {
 	HandleCreateFolder(w http.ResponseWriter, r *http.Request)
 	HandleEditFolder(w http.ResponseWriter, r *http.Request)
 	HandleDeleteFolder(w http.ResponseWriter, r *http.Request)
+}
+
+// FileHandlers 定义 S3 Multipart 分片上传与文件管理处理器接口。
+type FileHandlers interface {
+	HandleCreateUpload(w http.ResponseWriter, r *http.Request)
+	HandleGetUpload(w http.ResponseWriter, r *http.Request)
+	HandleListParts(w http.ResponseWriter, r *http.Request)
+	HandleSignPart(w http.ResponseWriter, r *http.Request)
+	HandleAbortUpload(w http.ResponseWriter, r *http.Request)
+	HandleCompleteUpload(w http.ResponseWriter, r *http.Request)
+	HandleListFiles(w http.ResponseWriter, r *http.Request)
+	HandleGetFile(w http.ResponseWriter, r *http.Request)
+	HandlePurgeFile(w http.ResponseWriter, r *http.Request)
 }
 
 // ReportHandlers 定义公共免登录举报接口（18080）。
@@ -141,6 +155,7 @@ type RouterDeps struct {
 	Auth       AuthHandlers
 	Workspaces WorkspaceHandlers
 	Domains    DomainHandlers
+	Files      FileHandlers
 	Resources  ResourceHandlers
 	Reports    ReportHandlers
 	Staff      StaffHandlers
@@ -279,9 +294,21 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 				} else if deps.Workspaces != nil {
 					authed.Get("/workspaces/{wid}/domains", deps.Workspaces.HandleListDomains)
 				}
+				if deps.Files != nil {
+					authed.Post("/workspaces/{wid}/uploads", deps.Files.HandleCreateUpload)
+					authed.Get("/workspaces/{wid}/uploads/{id}", deps.Files.HandleGetUpload)
+					authed.Delete("/workspaces/{wid}/uploads/{id}", deps.Files.HandleAbortUpload)
+					authed.Get("/workspaces/{wid}/uploads/{id}/parts", deps.Files.HandleListParts)
+					authed.Post("/workspaces/{wid}/uploads/{id}/parts", deps.Files.HandleSignPart)
+					authed.Post("/workspaces/{wid}/uploads/{id}/complete", deps.Files.HandleCompleteUpload)
+					authed.Get("/workspaces/{wid}/files", deps.Files.HandleListFiles)
+					authed.Get("/workspaces/{wid}/files/{id}", deps.Files.HandleGetFile)
+					authed.Delete("/workspaces/{wid}/files/{id}", deps.Files.HandlePurgeFile)
+				}
 				if deps.Resources != nil {
 					authed.Get("/workspaces/{wid}/resources", deps.Resources.HandleList)
 					authed.Post("/workspaces/{wid}/resources", deps.Resources.HandleCreate)
+					authed.Post("/workspaces/{wid}/resources/import", deps.Resources.HandleImportCSV)
 					authed.Post("/workspaces/{wid}/resources/batch", deps.Resources.HandleBatch)
 					authed.Get("/workspaces/{wid}/resources/{id}", deps.Resources.HandleGet)
 					authed.Patch("/workspaces/{wid}/resources/{id}", deps.Resources.HandlePatch)

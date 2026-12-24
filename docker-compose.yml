@@ -54,13 +54,15 @@ services:
     restart: unless-stopped
 
   minio:
-    image: minio/minio:RELEASE.2025-01-20T14-49-07Z
+    image: cgr.dev/chainguard/minio@sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7
     container_name: linketic-minio
     profiles: ["storage"]
+    user: "0:0"
     command: ["server", "/data", "--console-address", ":9001"]
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-linketic_local}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?请通过 pnpm infra:up --storage 生成 .local/compose.env}
+      MINIO_API_CORS_ALLOW_ORIGIN: ${MINIO_API_CORS_ALLOW_ORIGIN:-http://127.0.0.1:5173,http://127.0.0.1:4321}
     ports:
       - "127.0.0.1:9000:9000"
       - "127.0.0.1:9001:9001"

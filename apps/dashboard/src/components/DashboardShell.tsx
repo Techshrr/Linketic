@@ -58,11 +58,11 @@ export function DashboardShell({
   const workspaceItems: NavItem[] = [
     { label: "控制台概览", icon: "stats", to: "/" },
     { label: "资源库", icon: "url", to: "/w/$slug/resources", params: { slug: activeSlug } },
+    { label: "文件存储", icon: "file", to: "/w/$slug/files", params: { slug: activeSlug } },
+    { label: "文本分享", icon: "text", to: "/w/$slug/text", params: { slug: activeSlug } },
     { label: "回收站", icon: "trash", to: "/w/$slug/trash", params: { slug: activeSlug } },
     { label: "站内消息", icon: "notification", to: "/inbox" },
     { label: "申诉记录", icon: "report", to: "/appeals" },
-    { label: "文件存储", icon: "file", stageNote: "M4" },
-    { label: "文本分享", icon: "text", stageNote: "M4" },
     { label: "个人主页", icon: "bio", stageNote: "M5" },
   ];
 

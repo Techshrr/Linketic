@@ -1,0 +1,592 @@
+package edge
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	htmltpl "html"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/linketic/linketic/internal/platform/tx"
+	"github.com/linketic/linketic/internal/resources"
+)
+
+// TextPayload 对应 resources.payload（kind='text'，见 #86/#89 与 docs/11-text.md）。
+type TextPayload struct {
+	Format    string `json:"format"` // plain | markdown | code | json
+	Language  string `json:"language,omitempty"`
+	Editable  bool   `json:"editable"`
+	Burn      bool   `json:"burn"`
+	Consumed  bool   `json:"consumed"`
+	CipherB64 string `json:"cipher_b64,omitempty"`
+}
+
+func parseTextPayload(raw []byte) TextPayload {
+	if len(raw) == 0 {
+		return TextPayload{Format: "plain"}
+	}
+	var tp TextPayload
+	if err := json.Unmarshal(raw, &tp); err != nil {
+		return TextPayload{Format: "plain"}
+	}
+	switch tp.Format {
+	case "plain", "markdown", "code", "json":
+	default:
+		tp.Format = "plain"
+	}
+	return tp
+}
+
+// decryptTextContent 使用统一 AAD `"text:" + workspace_id + ":" + resource_id` 解密文本密文。
+func (s *Service) decryptTextContent(wsID, resID, cipherB64 string) (string, error) {
+	if s.Cipher == nil {
+		return "", errors.New("缺少字段解密密钥配置")
+	}
+	if strings.TrimSpace(cipherB64) == "" {
+		return "", errors.New("正文密文已不存在")
+	}
+	sealed, err := base64.StdEncoding.DecodeString(strings.TrimSpace(cipherB64))
+	if err != nil {
+		return "", errors.New("密文解码失败")
+	}
+	aad := []byte("text:" + wsID + ":" + resID)
+	plain, err := s.Cipher.Decrypt(sealed, aad)
+	if err != nil {
+		return "", err
+	}
+	return string(plain), nil
+}
+
+func (s *Service) serveTextResource(w http.ResponseWriter, r *http.Request, entry RouteEntry, slug string, isBot bool) {
+	// 阅后即焚：GET / HEAD / 机器人绝不返回正文，也不消耗内容
+	if entry.Burn {
+		if entry.Consumed || entry.ConsumedAt != nil || entry.UsedCount >= 1 {
+			s.renderStatusPage(w, r, http.StatusGone, "链接已阅后即焚", "该单次分享内容已被读取并永久销毁，无法再次访问。")
+			return
+		}
+		if r.Method == http.MethodHead || isBot {
+			s.renderStatusPage(w, r, http.StatusOK, "单次分享待读取", "该内容为阅后即焚分享，请在浏览器中点击确认读取。")
+			return
+		}
+		ch, err := s.signChallenge(challengeClaims{
+			DomainID:      entry.DomainID,
+			ResourceID:    entry.ResourceID,
+			Slug:          slug,
+			PolicyVersion: entry.PolicyVersion,
+			Purpose:       "consume",
+		})
+		if err != nil {
+			s.renderServiceUnavailable(w, r)
+			return
+		}
+		s.renderBurnConfirmPage(w, r, ch)
+		return
+	}
+
+	// 普通非阅后即焚文本：若 HEAD 或机器人则仅返安全通用头，不泄露正文
+	if r.Method == http.MethodHead || isBot {
+		s.renderStatusPage(w, r, http.StatusOK, "分享文本", "请在浏览器中打开查看该文本内容。")
+		return
+	}
+
+	// 非阅后即焚文本每次实时回源主库解密，确保密文绝不写入 L1/L2 缓存
+	resUUID, err := uuid.Parse(entry.ResourceID)
+	if err != nil {
+		s.renderServiceUnavailable(w, r)
+		return
+	}
+	var wsID uuid.UUID
+	var payloadRaw []byte
+	if err := s.Pool.QueryRow(r.Context(), `
+		SELECT workspace_id, payload FROM resources WHERE id = $1
+	`, resUUID).Scan(&wsID, &payloadRaw); err != nil {
+		s.renderServiceUnavailable(w, r)
+		return
+	}
+	tp := parseTextPayload(payloadRaw)
+	if tp.Consumed || tp.CipherB64 == "" {
+		s.renderStatusPage(w, r, http.StatusGone, "内容已失效", "该文本内容已不可用。")
+		return
+	}
+	plaintext, err := s.decryptTextContent(wsID.String(), resUUID.String(), tp.CipherB64)
+	if err != nil {
+		s.renderStatusPage(w, r, http.StatusInternalServerError, "暂时无法读取内容", "解密内容失败，请稍后重试。")
+		return
+	}
+	s.renderTextPage(w, r, tp.Format, tp.Language, plaintext, false)
+}
+
+// HandleConsume 处理 POST /_lk/consume 阅后即焚原子领取（AT-041）。
+// 在主库事务内锁定资源行、复核时间窗/密码授权/未消费、解密明文并立即清空 payload 正文引用 + 设 consumed_at=now(), used_count=1；
+// 仅在事务成功提交后才向唯一胜出请求返回 no-store 明文页，其余并发或重放全部 410！
+func (s *Service) HandleConsume(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		s.renderStatusPage(w, r, http.StatusMethodNotAllowed, "不支持的请求方式", "请通过确认按钮读取单次分享内容。")
+		return
+	}
+	if !checkSameHostOrigin(r) {
+		s.renderStatusPage(w, r, http.StatusForbidden, "请求来源无效", "检测到跨站提交，请刷新页面后重试。")
+		return
+	}
+	if err := s.ensurePolicyFresh(r.Context()); err != nil {
+		s.renderServiceUnavailable(w, r)
+		return
+	}
+
+	var challengeToken string
+	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+	if strings.HasPrefix(ct, "application/json") {
+		var body struct {
+			Challenge string `json:"challenge"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 4096)).Decode(&body); err != nil {
+			s.renderStatusPage(w, r, http.StatusBadRequest, "请求参数无效", "无法解析单次读取请求。")
+			return
+		}
+		challengeToken = strings.TrimSpace(body.Challenge)
+	} else {
+		if err := r.ParseForm(); err != nil {
+			s.renderStatusPage(w, r, http.StatusBadRequest, "请求参数无效", "无法解析单次读取请求。")
+			return
+		}
+		challengeToken = strings.TrimSpace(r.FormValue("challenge"))
+	}
+
+	claims, err := s.verifyChallenge(challengeToken, "consume")
+	if err != nil {
+		s.renderStatusPage(w, r, http.StatusForbidden, "确认页面已过期", "请重新打开原分享链接后再尝试读取。")
+		return
+	}
+	domID, err := uuid.Parse(claims.DomainID)
+	if err != nil {
+		s.renderStatusPage(w, r, http.StatusBadRequest, "凭证无效", "请重新打开原分享链接。")
+		return
+	}
+	resID, err := uuid.Parse(claims.ResourceID)
+	if err != nil {
+		s.renderStatusPage(w, r, http.StatusBadRequest, "凭证无效", "请重新打开原分享链接。")
+		return
+	}
+	host := s.resolveRequestHost(r.Host)
+
+	var (
+		outcomeStatus int
+		outcomeTitle  string
+		outcomeDetail string
+		wonFormat     string
+		wonLanguage   string
+		wonPlaintext  string
+		wonBurn       bool
+	)
+
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		// 重试前清空上次未提交状态
+		wonPlaintext = ""
+		wonBurn = false
+		outcomeStatus = 0
+
+		// 固定锁序：domain -> resource
+		if _, err := pgtx.Exec(r.Context(), `SELECT id FROM domains WHERE id = $1 FOR SHARE`, domID); err != nil {
+			return err
+		}
+		if _, err := pgtx.Exec(r.Context(), `SELECT id FROM resources WHERE id = $1 FOR UPDATE`, resID); err != nil {
+			return err
+		}
+
+		var (
+			wsID       uuid.UUID
+			domHost    string
+			domState   string
+			addrStatus string
+			kind       string
+			resState   string
+			resReview  string
+			payloadRaw []byte
+			activeFrom *time.Time
+			expiresAt  *time.Time
+			consumedAt *time.Time
+			usedCount  int64
+			burnFlag   bool
+			hasPwd     bool
+			policyVer  int64
+		)
+		err := pgtx.QueryRow(r.Context(), `
+			SELECT r.workspace_id, d.hostname, d.state, a.status, r.kind, r.state, r.review, r.payload,
+			       r.active_from, r.expires_at, r.consumed_at, r.used_count, r.burn,
+			       (r.access_hash IS NOT NULL AND r.access_hash <> ''), r.policy_version
+			FROM addresses a
+			JOIN domains d ON d.id = a.domain_id
+			JOIN resources r ON r.id = a.resource_id
+			WHERE d.id = $1 AND r.id = $2 AND a.slug = $3 AND d.region = $4
+		`, domID, resID, claims.Slug, s.Config.Region).Scan(
+			&wsID, &domHost, &domState, &addrStatus, &kind, &resState, &resReview, &payloadRaw,
+			&activeFrom, &expiresAt, &consumedAt, &usedCount, &burnFlag, &hasPwd, &policyVer,
+		)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				outcomeStatus, outcomeTitle, outcomeDetail = http.StatusNotFound, "链接不存在", "未找到对应的单次分享。"
+				return nil
+			}
+			return err
+		}
+		if !strings.EqualFold(domHost, host) || domState != "active" {
+			outcomeStatus, outcomeTitle, outcomeDetail = http.StatusMisdirectedRequest, "域名不可用", "该域名当前未启用或与请求不匹配。"
+			return nil
+		}
+		if addrStatus == "tombstone" {
+			outcomeStatus, outcomeTitle, outcomeDetail = http.StatusGone, "链接已失效", "该地址已被停用或更换。"
+			return nil
+		}
+		if kind != "text" || !burnFlag {
+			outcomeStatus, outcomeTitle, outcomeDetail = http.StatusBadRequest, "不支持单次读取", "该链接不是阅后即焚文本分享。"
+			return nil
+		}
+		if resReview == "blocked" {
+			outcomeStatus, outcomeTitle, outcomeDetail = http.StatusUnavailableForLegalReasons, "链接已被限制访问", "该内容已被平台停用。"
+			return nil
+		}
+		if resState == "deleted" {
+			outcomeStatus, outcomeTitle, outcomeDetail = http.StatusGone, "链接已失效", "该内容已删除。"
+			return nil
+		}
+		if resReview == "pending" || resReview == "error" {
+			outcomeStatus, outcomeTitle, outcomeDetail = http.StatusLocked, "链接正在安全审核中", "该内容尚未通过安全检查。"
+			return nil
+		}
+		if resState == "paused" || resState == "draft" {
+			outcomeStatus, outcomeTitle, outcomeDetail = http.StatusGone, "链接已暂停", "该内容已暂停访问。"
+			return nil
+		}
+		now := time.Now().UTC()
+		if activeFrom != nil && now.Before(*activeFrom) {
+			outcomeStatus, outcomeTitle, outcomeDetail = http.StatusNotFound, "链接尚未生效", "该链接尚未到可访问时间。"
+			return nil
+		}
+		if expiresAt != nil && !now.Before(*expiresAt) {
+			outcomeStatus, outcomeTitle, outcomeDetail = http.StatusGone, "链接已过期", "该链接已超过有效访问时间。"
+			return nil
+		}
+		if hasPwd {
+			ok, gErr := s.hasValidGrantTx(r.Context(), pgtx, r, resID, policyVer)
+			if gErr != nil {
+				return gErr
+			}
+			if !ok {
+				outcomeStatus, outcomeTitle, outcomeDetail = http.StatusForbidden, "需要访问密码", "访问授权已失效或过期，请重新输入访问密码。"
+				return nil
+			}
+		}
+
+		tp := parseTextPayload(payloadRaw)
+		if consumedAt != nil || usedCount >= 1 || tp.Consumed || strings.TrimSpace(tp.CipherB64) == "" {
+			outcomeStatus, outcomeTitle, outcomeDetail = http.StatusGone, "链接已阅后即焚", "该单次分享内容已被读取并永久销毁，无法再次访问。"
+			return nil
+		}
+
+		// 先解密验证成功，再原子抹除密文并置 consumed_at（避免解密故障误烧正文）
+		plaintext, decErr := s.decryptTextContent(wsID.String(), resID.String(), tp.CipherB64)
+		if decErr != nil {
+			outcomeStatus, outcomeTitle, outcomeDetail = http.StatusInternalServerError, "暂时无法读取内容", "无法解密该分享内容，请稍后重试。"
+			return nil
+		}
+
+		newPolicyVer := policyVer + 1
+		tag, err := pgtx.Exec(r.Context(), `
+			UPDATE resources
+			SET consumed_at = now(),
+			    used_count = used_count + 1,
+			    payload = jsonb_build_object(
+			        'format', COALESCE(NULLIF(payload->>'format', ''), 'plain'),
+			        'language', COALESCE(payload->>'language', ''),
+			        'editable', false,
+			        'burn', true,
+			        'consumed', true
+			    ),
+			    policy_version = $2,
+			    updated_at = now()
+			WHERE id = $1 AND consumed_at IS NULL AND used_count < 1
+		`, resID, newPolicyVer)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			outcomeStatus, outcomeTitle, outcomeDetail = http.StatusGone, "链接已阅后即焚", "该单次分享内容已被读取并永久销毁，无法再次访问。"
+			return nil
+		}
+
+		_, _ = pgtx.Exec(r.Context(), `
+			UPDATE access_grants SET revoked_at = now()
+			WHERE resource_id = $1 AND revoked_at IS NULL
+		`, resID)
+		_, _ = pgtx.Exec(r.Context(), `
+			INSERT INTO edge_changes (entity, entity_id, version, effect)
+			VALUES ('resource', $1, $2, 'invalidate')
+			ON CONFLICT (entity, entity_id, version) DO NOTHING
+		`, resID, newPolicyVer)
+
+		wonFormat = tp.Format
+		wonLanguage = tp.Language
+		wonPlaintext = plaintext
+		wonBurn = true
+		return nil
+	})
+	if txErr != nil {
+		s.renderServiceUnavailable(w, r)
+		return
+	}
+
+	if wonBurn {
+		// 事务已提交，清理边缘缓存并唤醒其余节点后才发送明文
+		s.invalidateResource(r.Context(), resID.String())
+		if s.Redis != nil {
+			_ = s.Redis.Publish(r.Context(), resources.EdgeWakeupChannel, resID.String()).Err()
+		}
+		s.renderTextPage(w, r, wonFormat, wonLanguage, wonPlaintext, true)
+		return
+	}
+
+	if outcomeStatus == 0 {
+		outcomeStatus, outcomeTitle, outcomeDetail = http.StatusGone, "链接已阅后即焚", "该单次分享内容已不可用。"
+	}
+	s.renderStatusPage(w, r, outcomeStatus, outcomeTitle, outcomeDetail)
+}
+
+func (s *Service) renderBurnConfirmPage(w http.ResponseWriter, r *http.Request, challenge string) {
+	setSafeVisitorHeaders(w)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodHead {
+		return
+	}
+	page := fmt.Sprintf(`<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<title>单次分享确认 · Linketic</title>
+<style>%s</style>
+</head>
+<body>
+<main>
+<h1>阅后即焚内容</h1>
+<p>该分享仅允许读取一次。打开后服务端将永久清除密文，任何后续刷新、转发或重复打开都将失效。</p>
+<form method="post" action="/_lk/consume">
+<input type="hidden" name="challenge" value="%s">
+<button type="submit">读取一次，打开后即失效</button>
+</form>
+<p class="hint">服务端仅保证一次领取；请自行确认浏览环境安全。</p>
+<footer>由 Linketic 提供单次销毁保护 · <a href="/_lk/report">举报异常链接</a></footer>
+</main>
+</body>
+</html>`, commonPageCSS, htmltpl.EscapeString(challenge))
+	_, _ = w.Write([]byte(page))
+}
+
+func (s *Service) renderTextPage(w http.ResponseWriter, r *http.Request, format, language, content string, burned bool) {
+	setSafeVisitorHeaders(w)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+
+	badge := "纯文本"
+	var bodyHTML string
+	switch format {
+	case "markdown":
+		badge = "Markdown"
+		bodyHTML = fmt.Sprintf(`<article class="md">%s</article>`, renderSafeMarkdown(content))
+	case "code":
+		langLabel := sanitizeLangIdent(language)
+		if langLabel != "" {
+			badge = "代码 · " + langLabel
+		} else {
+			badge = "代码"
+		}
+		bodyHTML = fmt.Sprintf(`<pre><code class="language-%s">%s</code></pre>`, htmltpl.EscapeString(langLabel), htmltpl.EscapeString(content))
+	case "json":
+		badge = "JSON"
+		pretty := content
+		var buf bytes.Buffer
+		if err := json.Indent(&buf, []byte(content), "", "  "); err == nil {
+			pretty = buf.String()
+		}
+		bodyHTML = fmt.Sprintf(`<pre><code class="language-json">%s</code></pre>`, htmltpl.EscapeString(pretty))
+	default:
+		bodyHTML = fmt.Sprintf(`<pre>%s</pre>`, htmltpl.EscapeString(content))
+	}
+
+	burnBanner := ""
+	if burned {
+		burnBanner = `<div class="burn-warn" role="alert">此内容为阅后即焚分享，服务端已永久销毁密文。关闭或刷新本页后将无法再次查看，请立即妥善保存所需信息。</div>`
+	}
+
+	page := fmt.Sprintf(`<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<title>分享文本 · Linketic</title>
+<style>
+body{margin:0;background:#f4f6fa;color:#172033;font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;padding:24px;box-sizing:border-box}
+main{max-width:860px;margin:0 auto;background:#fff;border:1px solid #dce1e9;border-radius:12px;padding:28px;box-shadow:0 4px 16px rgba(15,23,42,.05)}
+.head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid #e2e8f0}
+h1{font-size:20px;margin:0}
+.badge{font-size:12px;padding:3px 10px;border-radius:999px;background:#eef2ff;color:#1e40af;font-weight:600}
+.burn-warn{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:8px;padding:12px 14px;margin-bottom:16px;font-size:14px}
+pre{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:16px;overflow-x:auto;font:14px/1.6 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;white-space:pre-wrap;word-break:break-word;margin:0}
+.md h1,.md h2,.md h3,.md h4{margin:16px 0 8px}
+.md p{margin:8px 0}
+.md blockquote{margin:10px 0;padding:8px 14px;border-left:3px solid #94a3b8;background:#f8fafc;color:#475569}
+.md code{background:#f1f5f9;padding:2px 5px;border-radius:4px;font-size:.92em}
+.md pre code{background:transparent;padding:0}
+.md ul{padding-left:22px}
+.img-blocked{display:inline-block;font-size:13px;color:#64748b;background:#f1f5f9;padding:2px 8px;border-radius:4px}
+a{color:#1649c6}
+footer{font-size:13px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:14px;margin-top:20px}
+</style>
+</head>
+<body>
+<main>
+<div class="head"><h1>分享文本</h1><span class="badge">%s</span></div>
+%s
+%s
+<footer>由 Linketic 提供安全文本展示（禁止检索与脚本执行） · <a href="/_lk/report">举报异常链接</a></footer>
+</main>
+</body>
+</html>`, htmltpl.EscapeString(badge), burnBanner, bodyHTML)
+	_, _ = w.Write([]byte(page))
+}
+
+var (
+	langIdentPattern = regexp.MustCompile(`^[a-zA-Z0-9_+-]{1,32}$`)
+	mdImagePattern   = regexp.MustCompile(`!\[([^\]]*)\]\([^)]+\)`)
+	mdLinkPattern    = regexp.MustCompile(`\[([^\]]+)\]\((https?://[^)\s]+)\)`)
+	mdInlineCodePat  = regexp.MustCompile("`([^`]+)`")
+	mdBoldPat        = regexp.MustCompile(`\*\*([^*]+)\*\*`)
+	mdItalicPat      = regexp.MustCompile(`\*([^*]+)\*`)
+)
+
+func sanitizeLangIdent(raw string) string {
+	s := strings.TrimSpace(raw)
+	if langIdentPattern.MatchString(s) {
+		return strings.ToLower(s)
+	}
+	return ""
+}
+
+// renderSafeMarkdown 为纯 Go 零依赖安全 Markdown 渲染器：
+// 1. 先对全部输入执行 HTML 转义，绝对禁止任何原生 HTML / script / 事件属性执行；
+// 2. 屏蔽所有远程图片加载（仅显示文字占位）；
+// 3. 链接仅允许 http:// / https:// 并强加 rel="noopener noreferrer nofollow" target="_blank"。
+func renderSafeMarkdown(src string) string {
+	lines := strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
+	var out strings.Builder
+	inCode := false
+	inList := false
+
+	closeList := func() {
+		if inList {
+			out.WriteString("</ul>\n")
+			inList = false
+		}
+	}
+
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") {
+			closeList()
+			if !inCode {
+				lang := sanitizeLangIdent(strings.TrimPrefix(trimmed, "```"))
+				out.WriteString(fmt.Sprintf(`<pre><code class="language-%s">`, htmltpl.EscapeString(lang)))
+				inCode = true
+			} else {
+				out.WriteString("</code></pre>\n")
+				inCode = false
+			}
+			continue
+		}
+		if inCode {
+			out.WriteString(htmltpl.EscapeString(line))
+			out.WriteByte('\n')
+			continue
+		}
+		if trimmed == "" {
+			closeList()
+			continue
+		}
+		if strings.HasPrefix(trimmed, "- ") || strings.HasPrefix(trimmed, "* ") {
+			if !inList {
+				out.WriteString("<ul>\n")
+				inList = true
+			}
+			out.WriteString("<li>" + formatSafeInlineMD(strings.TrimSpace(trimmed[2:])) + "</li>\n")
+			continue
+		}
+		closeList()
+		if strings.HasPrefix(trimmed, "> ") {
+			out.WriteString("<blockquote>" + formatSafeInlineMD(strings.TrimSpace(trimmed[2:])) + "</blockquote>\n")
+			continue
+		}
+		if level := countHeadingLevel(trimmed); level > 0 {
+			text := strings.TrimSpace(trimmed[level:])
+			out.WriteString(fmt.Sprintf("<h%d>%s</h%d>\n", level, formatSafeInlineMD(text), level))
+			continue
+		}
+		out.WriteString("<p>" + formatSafeInlineMD(trimmed) + "</p>\n")
+	}
+	closeList()
+	if inCode {
+		out.WriteString("</code></pre>\n")
+	}
+	return out.String()
+}
+
+func countHeadingLevel(s string) int {
+	n := 0
+	for n < len(s) && n < 6 && s[n] == '#' {
+		n++
+	}
+	if n > 0 && n < len(s) && s[n] == ' ' {
+		return n
+	}
+	return 0
+}
+
+func formatSafeInlineMD(raw string) string {
+	// 第一步：彻底 HTML 转义，阻断一切原生 HTML / XSS
+	escaped := htmltpl.EscapeString(raw)
+	// 第二步：屏蔽远程图片（docs/11-text.md：默认禁止远程图片加载）
+	escaped = mdImagePattern.ReplaceAllStringFunc(escaped, func(m string) string {
+		sub := mdImagePattern.FindStringSubmatch(m)
+		alt := "图片"
+		if len(sub) > 1 && strings.TrimSpace(sub[1]) != "" {
+			alt = sub[1]
+		}
+		return `<span class="img-blocked">[已屏蔽远程图片：` + alt + `]</span>`
+	})
+	// 第三步：仅允许 http/https 安全外链
+	escaped = mdLinkPattern.ReplaceAllStringFunc(escaped, func(m string) string {
+		sub := mdLinkPattern.FindStringSubmatch(m)
+		if len(sub) != 3 {
+			return m
+		}
+		href := strings.ReplaceAll(sub[2], "&amp;", "&")
+		if !strings.HasPrefix(strings.ToLower(href), "http://") && !strings.HasPrefix(strings.ToLower(href), "https://") {
+			return sub[1]
+		}
+		return `<a href="` + htmltpl.EscapeString(href) + `" target="_blank" rel="noopener noreferrer nofollow">` + sub[1] + `</a>`
+	})
+	// 第四步：基础行内样式
+	escaped = mdInlineCodePat.ReplaceAllString(escaped, "<code>$1</code>")
+	escaped = mdBoldPat.ReplaceAllString(escaped, "<strong>$1</strong>")
+	escaped = mdItalicPat.ReplaceAllString(escaped, "<em>$1</em>")
+	return escaped
+}

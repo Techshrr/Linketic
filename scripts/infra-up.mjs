@@ -2,18 +2,14 @@
 import { COMPOSE_ENV_PATH, ensureComposeEnv, run, runCapture } from "./_env.mjs";
 
 const args = process.argv.slice(2);
-const profiles = [];
-const services = ["postgres", "redis", "mailpit"];
-if (args.includes("--storage") || args.includes("--all")) {
-  profiles.push("--profile", "storage");
-  services.push("minio");
-}
+const profiles = ["--profile", "storage"];
+const services = ["postgres", "redis", "mailpit", "minio"];
 if (args.includes("--analytics") || args.includes("--all")) {
   profiles.push("--profile", "analytics");
   services.push("clickhouse");
 }
 
-ensureComposeEnv();
+const env = ensureComposeEnv();
 
 // 先校验 Docker Linux 引擎可用
 const info = runCapture("docker", ["info", "--format", "{{.OSType}} {{.ServerVersion}}"]);
@@ -44,7 +40,22 @@ console.log("  PostgreSQL : 127.0.0.1:54329 (库: linketic_dev / linketic_test)"
 console.log("  Redis      : 127.0.0.1:63799");
 console.log("  Mailpit    : SMTP 127.0.0.1:10259 | Web/API http://127.0.0.1:8025");
 if (services.includes("minio")) {
-  console.log("  MinIO      : S3 http://127.0.0.1:9000 | Console http://127.0.0.1:9001");
+  const bucket = env.S3_PRIVATE_BUCKET || "linketic-dev-private";
+  console.log(`正在初始化 MinIO 私有桶 ${bucket}（禁止匿名访问）...`);
+  run("docker", [
+    "exec",
+    "-e",
+    `MC_USER=${env.MINIO_ROOT_USER}`,
+    "-e",
+    `MC_PASS=${env.MINIO_ROOT_PASSWORD}`,
+    "-e",
+    `MC_BUCKET=${bucket}`,
+    "linketic-minio",
+    "sh",
+    "-c",
+    'mc alias set local http://127.0.0.1:9000 "$MC_USER" "$MC_PASS" >/dev/null && mc mb --ignore-existing "local/$MC_BUCKET" >/dev/null && mc anonymous set none "local/$MC_BUCKET" >/dev/null && mc ls local',
+  ]);
+  console.log(`  MinIO      : S3 http://127.0.0.1:9000 | Console http://127.0.0.1:9001 | 私有桶 ${bucket}`);
 }
 if (services.includes("clickhouse")) {
   console.log("  ClickHouse : HTTP http://127.0.0.1:8123 | Native 127.0.0.1:9009");

@@ -3,9 +3,11 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  COMPOSE_ENV_PATH,
   DEV_SECRETS_PATH,
   ROOT,
   buildChildEnv,
+  ensureComposeEnv,
   getLocalDatabaseDSNs,
   resolveGoToolchain,
   resolvePnpmInvocation,
@@ -13,6 +15,7 @@ import {
 
 const tc = resolveGoToolchain();
 const dsns = getLocalDatabaseDSNs();
+const composeEnv = ensureComposeEnv();
 const isWin = process.platform === "win32";
 
 const tasks = [];
@@ -37,6 +40,12 @@ if (tc.go) {
           REDIS_URL: process.env.REDIS_URL || dsns.redis,
           SMTP_TEST_HOST: process.env.SMTP_TEST_HOST || dsns.smtpHost,
           SMTP_TEST_PORT: process.env.SMTP_TEST_PORT || String(dsns.smtpPort),
+          S3_ENDPOINT: process.env.S3_ENDPOINT || composeEnv.S3_ENDPOINT || "http://127.0.0.1:9000",
+          S3_PRIVATE_BUCKET: process.env.S3_PRIVATE_BUCKET || composeEnv.S3_PRIVATE_BUCKET || "linketic-dev-private",
+          S3_REGION: process.env.S3_REGION || composeEnv.S3_REGION || "us-east-1",
+          S3_ACCESS_KEY: process.env.S3_ACCESS_KEY || composeEnv.MINIO_ROOT_USER,
+          S3_SECRET_KEY: process.env.S3_SECRET_KEY || composeEnv.MINIO_ROOT_PASSWORD,
+          COMPOSE_ENV_PATH,
           DEV_SECRETS_PATH,
         }),
         shell: false,

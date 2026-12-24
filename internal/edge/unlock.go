@@ -404,6 +404,8 @@ func (s *Service) HandleClaim(w http.ResponseWriter, r *http.Request) {
 		outcomeDetail string
 		redirectURL   string
 		redirectCode  int
+		dlToken       string
+		dlExp         time.Time
 		shouldWake    bool
 	)
 
@@ -416,7 +418,7 @@ func (s *Service) HandleClaim(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 
-		var domHost, domState, addrStatus, resState, resReview string
+		var domHost, domState, addrStatus, resKind, resState, resReview string
 		var targetURL *string
 		var routingRaw []byte
 		var activeFrom, expiresAt, consumedAt *time.Time
@@ -424,7 +426,7 @@ func (s *Service) HandleClaim(w http.ResponseWriter, r *http.Request) {
 		var usedCount, policyVer int64
 		var hasPassword bool
 		qErr := pgtx.QueryRow(r.Context(), `
-			SELECT d.hostname, d.state, a.status, r.state, r.review, r.target_url, r.routing,
+			SELECT d.hostname, d.state, a.status, r.kind, r.state, r.review, r.target_url, r.routing,
 			       r.active_from, r.expires_at, r.max_clicks, r.used_count, r.consumed_at,
 			       (r.access_hash IS NOT NULL AND r.access_hash <> ''), r.policy_version
 			FROM addresses a
@@ -432,7 +434,7 @@ func (s *Service) HandleClaim(w http.ResponseWriter, r *http.Request) {
 			JOIN resources r ON r.id = a.resource_id
 			WHERE d.id = $1 AND r.id = $2 AND a.slug = $3 AND d.region = $4
 		`, domID, resID, claims.Slug, s.Config.Region).Scan(
-			&domHost, &domState, &addrStatus, &resState, &resReview, &targetURL, &routingRaw,
+			&domHost, &domState, &addrStatus, &resKind, &resState, &resReview, &targetURL, &routingRaw,
 			&activeFrom, &expiresAt, &maxClicks, &usedCount, &consumedAt, &hasPassword, &policyVer,
 		)
 		if qErr != nil {
@@ -500,14 +502,38 @@ func (s *Service) HandleClaim(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		parsedRouting := parseRoutingConfig(routingRaw)
-		redirectCode = parsedRouting.HTTPStatus
-		if redirectCode != http.StatusTemporaryRedirect {
-			redirectCode = http.StatusFound
-		}
-		if targetURL == nil || strings.TrimSpace(*targetURL) == "" {
-			outcomeStatus, outcomeTitle, outcomeDetail = http.StatusNotFound, "链接不可用", "目标地址暂不可用。"
-			return nil
+		isFile := resKind == "file"
+		if isFile {
+			redirectCode = http.StatusSeeOther
+			dest := "/" + claims.Slug
+			if claims.Slug == "" {
+				dest = "/"
+			}
+			// 检查文件本身仍处于 clean 且未删态
+			var fScan string
+			var fDel *time.Time
+			fErr := pgtx.QueryRow(r.Context(), `
+				SELECT f.scan, f.deleted_at
+				FROM resources r
+				JOIN files f ON f.id = r.file_id AND f.workspace_id = r.workspace_id
+				WHERE r.id = $1
+			`, resID).Scan(&fScan, &fDel)
+			if fErr != nil || fDel != nil || fScan != "clean" {
+				outcomeStatus, outcomeTitle, outcomeDetail = http.StatusGone, "文件不可用", "该文件尚未通过安全检查或已失效。"
+				return nil
+			}
+			targetVal := dest
+			targetURL = &targetVal
+		} else {
+			parsedRouting := parseRoutingConfig(routingRaw)
+			redirectCode = parsedRouting.HTTPStatus
+			if redirectCode != http.StatusTemporaryRedirect {
+				redirectCode = http.StatusFound
+			}
+			if targetURL == nil || strings.TrimSpace(*targetURL) == "" {
+				outcomeStatus, outcomeTitle, outcomeDetail = http.StatusNotFound, "链接不可用", "目标地址暂不可用。"
+				return nil
+			}
 		}
 
 		// 若未设置 max_clicks（例如事务期间分享者刚移除了限次），直接放行跳转
@@ -561,11 +587,32 @@ func (s *Service) HandleClaim(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 
+		if isFile {
+			// AT-039：签发 5 分钟资源隔离下载会话（不越过expires_at），支持同客户端 Range 续传不重复扣次
+			exp := now.Add(downloadGrantDuration)
+			if expiresAt != nil && expiresAt.Before(exp) {
+				exp = *expiresAt
+			}
+			rawTok := make([]byte, 32)
+			if _, rErr := rand.Read(rawTok); rErr != nil {
+				return rErr
+			}
+			dlToken = base64.RawURLEncoding.EncodeToString(rawTok)
+			dlExp = exp
+			dlDigest := crypto.SHA256Bytes([]byte(dlToken))
+			if _, err := pgtx.Exec(r.Context(), `
+				INSERT INTO access_grants (id, resource_id, policy_version, digest, purpose, expires_at)
+				VALUES ($1, $2, $3, $4, 'download', $5)
+			`, id.NewV7(), resID, policyVer, dlDigest, exp); err != nil {
+				return err
+			}
+		}
+
 		if newUsed >= curMax {
-			// 达到上限立即撤销未用授权并清理边缘缓存（保留 policy_version 以便本次 claim 幂等重试）
+			// 达到上限立即撤销未用 unlock 授权并清理边缘缓存（保留刚签发的 5 分钟 download 会话）
 			_, _ = pgtx.Exec(r.Context(), `
 				UPDATE access_grants SET revoked_at = now()
-				WHERE resource_id = $1 AND revoked_at IS NULL
+				WHERE resource_id = $1 AND purpose = 'unlock' AND revoked_at IS NULL
 			`, resID)
 			shouldWake = true
 		}
@@ -585,6 +632,9 @@ func (s *Service) HandleClaim(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if redirectURL != "" {
+		if dlToken != "" {
+			s.setDownloadCookie(w, resID.String(), dlToken, dlExp)
+		}
 		setSafeVisitorHeaders(w)
 		w.Header().Set("Location", redirectURL)
 		w.WriteHeader(redirectCode)

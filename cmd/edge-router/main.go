@@ -13,9 +13,11 @@ import (
 
 	goredis "github.com/redis/go-redis/v9"
 
+	"github.com/linketic/linketic/internal/adapter/storage"
 	"github.com/linketic/linketic/internal/edge"
 	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/platform/config"
+	"github.com/linketic/linketic/internal/platform/crypto"
 	"github.com/linketic/linketic/internal/platform/db"
 	"github.com/linketic/linketic/internal/platform/logx"
 	"github.com/linketic/linketic/internal/platform/redis"
@@ -55,6 +57,22 @@ func main() {
 	}
 
 	edgeSvc := edge.NewService(pool, redisClient, cfg, logger)
+	if cfg.FieldEncryptionKey != "" {
+		if c, err := crypto.NewCipherFromEncoded(cfg.FieldEncryptionKey); err == nil {
+			edgeSvc.Cipher = c
+		} else {
+			logger.Error("初始化 FIELD_ENCRYPTION_KEY 失败", slog.String("error", "cipher_init_failed"))
+			os.Exit(1)
+		}
+	}
+	s3Cfg := storage.ConfigFromEnv(cfg.S3Endpoint, cfg.S3Bucket, cfg.S3Region)
+	if s3Cfg.Endpoint != "" {
+		if sc, err := storage.NewClient(s3Cfg); err == nil {
+			edgeSvc.Storage = sc
+		} else {
+			logger.Warn("初始化 S3/MinIO 客户端失败，文件代理将返回 503", slog.String("error", err.Error()))
+		}
+	}
 	go edgeSvc.StartSyncLoop(ctx)
 
 	checks := []httpapi.DependencyCheck{

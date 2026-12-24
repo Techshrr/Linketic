@@ -15,6 +15,7 @@ import {
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
 import { CreateUrlDrawer } from "../components/CreateUrlDrawer";
+import { CsvImportModal } from "../components/CsvImportModal";
 import { QrCodeModal } from "../components/QrCodeModal";
 import {
   ApiError,
@@ -67,6 +68,7 @@ export function WorkspaceResourcesPage() {
   const redeemedRef = useRef<string | null>(null);
 
   const [qrTarget, setQrTarget] = useState<ResourceItem | null>(null);
+  const [csvOpen, setCsvOpen] = useState(false);
   const [taxonomyOpen, setTaxonomyOpen] = useState(false);
   const [newTagName, setNewTagName] = useState("");
   const [newFolderName, setNewFolderName] = useState("");
@@ -499,6 +501,14 @@ export function WorkspaceResourcesPage() {
               <Button
                 variant="secondary"
                 size="sm"
+                disabled={!canWrite}
+                onClick={() => setCsvOpen(true)}
+              >
+                CSV 导入
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
                 onClick={() => setTaxonomyOpen((v) => !v)}
               >
                 标签/文件夹
@@ -773,6 +783,13 @@ export function WorkspaceResourcesPage() {
           slug={qrTarget.slug}
         />
       ) : null}
+
+      <CsvImportModal
+        open={csvOpen}
+        onClose={() => setCsvOpen(false)}
+        workspaceId={wid}
+        onImported={() => void resourcesQuery.refetch()}
+      />
     </DashboardShell>
   );
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/linketic/linketic/internal/adapter/oauth"
 	"github.com/linketic/linketic/internal/auth"
 	"github.com/linketic/linketic/internal/domains"
+	"github.com/linketic/linketic/internal/files"
 	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/platform/config"
 	"github.com/linketic/linketic/internal/platform/db"
@@ -73,7 +74,13 @@ func main() {
 	wsSvc := workspaces.NewService(pool, cfg.Region)
 	wsSvc.SetSecurityDeps(authSvc.Cipher, cfg.AppOrigin)
 	domSvc := domains.NewService(pool, rdb, cfg.Region, cfg.SaaSTarget, cfg.ShortHost, cfg.FileHost)
+	fileSvc, err := files.NewService(ctx, pool, cfg)
+	if err != nil {
+		logger.Warn("对象存储初始化跳过，文件上传接口将返回 503", slog.String("error", "s3_init_skipped"))
+		fileSvc = &files.Service{Pool: pool}
+	}
 	resSvc := resources.NewService(pool, rdb, cfg.ShortHost, cfg.FileHost, cfg.AppEnv)
+	resSvc.SetM4Deps(authSvc.Cipher, fileSvc.FetchObjectBytes)
 	staffSvc, err := staff.NewService(pool, rdb, cfg)
 	if err != nil {
 		logger.Error("初始化举报与员工运营服务失败", slog.String("error", "staff_init_failed"))
@@ -116,6 +123,7 @@ func main() {
 			Auth:             authSvc,
 			Workspaces:       wsSvc,
 			Domains:          domSvc,
+			Files:            fileSvc,
 			Resources:        resSvc,
 			Reports:          staffSvc,
 		}),

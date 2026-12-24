@@ -1081,11 +1081,11 @@ func (s *Service) HandleGetJob(w http.ResponseWriter, r *http.Request) {
 	}
 	var kind, state string
 	var progress int
-	var errCode *string
+	var errCode, resultKey *string
 	if err := s.Pool.QueryRow(r.Context(), `
-		SELECT kind, state, progress, error_code FROM jobs
+		SELECT kind, state, progress, error_code, result_key FROM jobs
 		WHERE id = $1 AND workspace_id = $2
-	`, jid, wid).Scan(&kind, &state, &progress, &errCode); err != nil {
+	`, jid, wid).Scan(&kind, &state, &progress, &errCode, &resultKey); err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
@@ -1094,6 +1094,9 @@ func (s *Service) HandleGetJob(w http.ResponseWriter, r *http.Request) {
 	}
 	if errCode != nil && *errCode != "" {
 		resp["error_code"] = *errCode
+	}
+	if resultKey != nil && *resultKey != "" && json.Valid([]byte(*resultKey)) {
+		resp["result"] = json.RawMessage(*resultKey)
 	}
 	httpx.WriteJSON(w, http.StatusOK, resp)
 }

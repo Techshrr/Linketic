@@ -50,6 +50,7 @@ func NewRouter(svc *Service, checks []httpapi.DependencyCheck) http.Handler {
 
 	r.Post("/_lk/unlock", svc.HandleUnlock)
 	r.Post("/_lk/claim", svc.HandleClaim)
+	r.Post("/_lk/consume", svc.HandleConsume)
 
 	// 仅 development/test 暴露策略断线模拟控制端（生产环境绝不挂载）
 	if svc.Config.IsDevOrTest() {

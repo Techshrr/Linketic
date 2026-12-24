@@ -33,14 +33,14 @@ AT-031,M3,P0,证书,错误 TXT、CAA、证书失败与修复,分步原因、可�
 AT-032,M3,P0,域名释放,租户解绑后新租户重新绑定,全新权属验证，不接管旧内容,仅模拟（adapter/domain fixture）,verify_m3_live.mjs PASS：step-up 解绑返回 202 并推进 released；新租户 B 重绑同一域名返回 201 且生成全新 TXT 所有权令牌（freshTxtDifferent=true）；edge 未知 Host 421。,artifacts/qa/m3-live-check.json
 AT-033,M3,P0,缓存中断,断开某区订阅并暂停分享,陈旧授权被拒，补齐后可恢复,自动化通过（单节点 debug 断连模拟）,verify_m3_live.mjs PASS：预热 302 后 /_lk/debug/disconnect 触发超租约返回 503 + Retry-After:3（不服务陈旧授权）；期间暂停资源后 reconnect 追平 edge_offsets 精确返回 410 无 Location。,artifacts/qa/m3-live-check.json
 AT-034,M3,P0,举报,匿名举报、局部暂停、另一员工复核,完整审计，误封恢复不改变原暂停,自动化通过（员工为 dev-login 本地角色）,verify_m3_live.mjs + Playwright PASS：官网 /abuse 匿名举报返仅一次随机回执；18082 拒客户 Cookie 403；review 详情不泄露举报人邮箱、suspend 200、自复核 409；security 双人复核 restore 200 且资源保持原 paused 态（review=approved）、公开进度 restored。,artifacts/qa/m3-live-check.json; artifacts/e2e/screenshots/m3-04-web-abuse-receipt.png; artifacts/e2e/screenshots/m3-06-admin-report-detail.png; artifacts/e2e/screenshots/m3-07-admin-report-detail-390.png
-AT-035,M4,P0,上传,分片中断后重新选择同文件,重传缺失片，额度仅结算一次,未执行,,
-AT-036,M4,P0,跨租户对象,B 输入与 A 同摘要或文件 ID,不返回 A 的文件或存在性,未执行,,
-AT-037,M4,P0,清理,取消和过期任务反复回收,预占准确释放，对象无错误删除,未执行,,
-AT-038,M4,P0,大文件,接近 5GB 的分片元信息,大小不溢出，边界按权益限制,未执行,,
-AT-039,M4,P0,文件下载,HEAD、Range 续传、中断后再试,授权和真实字节分别统计,未执行,,
-AT-040,M4,P1,CSV,含无效行、重复与公式文本导入,预检与导入一致，导出安全,未执行,,
-AT-041,M4,P0,阅后即焚,预取后 50 个确认同时到达,仅一份明文，其余失效，无历史原文,未执行,,
-AT-042,M4,P0,文本,Markdown 混合不支持标签，JSON 有误,安全渲染与可用错误位置，原稿保留,未执行,,
+AT-035,M4,P0,上传,分片中断后重新选择同文件,重传缺失片，额度仅结算一次,自动化通过（本地 MinIO + fixture 扫描）,verify_m4_live.mjs PASS：MinIO Multipart 预签名 PUT 上传→listParts 续传查询→complete SHA-256 校验→worker 扫描 clean→bytes_stored(lifetime) 精确结算 54|0（reserved=0）。,artifacts/qa/m4-live-check.json; artifacts/e2e/screenshots/m4-01-files-desktop.png
+AT-036,M4,P0,跨租户对象,B 输入与 A 同摘要或文件 ID,不返回 A 的文件或存在性,自动化通过,verify_m4_live.mjs PASS：租户 B GET A 的 file_id 返回 404，租户 B 用 A 的 file_id 创建文件分享返回 404，无跨空间秒传或存在性泄露。,artifacts/qa/m4-live-check.json
+AT-037,M4,P0,清理,取消和过期任务反复回收,预占准确释放，对象无错误删除,自动化通过,verify_m4_live.mjs + moderation TestFileWorkerScanAndExpiredCleanup PASS：abortUpload 连续调用两次均 200 且 bytes_stored 严格守恒（54|0，无负数）；过期上传定时清理单测通过。,artifacts/qa/m4-live-check.json
+AT-038,M4,P0,大文件,接近 5GB 的分片元信息,大小不溢出，边界按权益限制,自动化通过,verify_m4_live.mjs PASS：声明 5GiB+1 字节（int64 无溢出）被服务端 400 拦截；SVG(image/svg+xml) 上传被 400 拒绝。,artifacts/qa/m4-live-check.json
+AT-039,M4,P0,文件下载,HEAD、Range 续传、中断后再试,授权和真实字节分别统计,自动化通过（本地 MinIO 代理）,verify_m4_live.mjs + edge TestEdgeM4IntegrationFileAndBurn PASS：f.content.test HEAD 200、nosniff、CSP default-src 'none'; sandbox、净化 Content-Disposition；单段 Range 206(Hello)、多段 Range 416；严限次 5 分钟下载会话单测通过。,artifacts/qa/m4-live-check.json
+AT-040,M4,P1,CSV,含无效行、重复与公式文本导入,预检与导入一致，导出安全,自动化通过,verify_m4_live.mjs PASS：含 BOM UTF-8 CSV（合法+公式标题+无效 ftp 行）经 dry_run=true 返回 202 succeeded（valid_rows=1/error_rows=1/row=3）；正式导入异步 Job succeeded（total=1/succeeded=1/failed=0）。,artifacts/qa/m4-live-check.json
+AT-041,M4,P0,阅后即焚,预取后 50 个确认同时到达,仅一份明文，其余失效，无历史原文,自动化通过,verify_m4_live.mjs PASS：burn=true 资源 GET 确认页未泄露明文；50 并发 POST /_lk/consume 精确 1 份明文(200)、49 个 410；DB payload 已抹除 cipher_b64 且 revisions=0。,artifacts/qa/m4-live-check.json; artifacts/e2e/screenshots/m4-02-text-desktop.png
+AT-042,M4,P0,文本,Markdown 混合不支持标签，JSON 有误,安全渲染与可用错误位置，原稿保留,自动化通过,verify_m4_live.mjs + Playwright PASS：非法 JSON 返回 400；Markdown 含 <script>/<img onerror>/javascript: 全部安全剥离或转义（hasRawScript=false/hasRawOnerror=false/hasJsHref=false）；390px 移动端无溢出。,artifacts/qa/m4-live-check.json; artifacts/e2e/screenshots/m4-03-text-mobile-390.png
 AT-043,M5,P0,Bio,键盘与手机排序并切主题，未发布离开,提示保存，公开版本未变化,未执行,,
 AT-044,M5,P0,Bio 回滚,草稿冲突、审核拒绝、恢复旧版本,不覆盖他人草稿，不泄露未审内容,未执行,,
 AT-045,M5,P1,主题权益,免费用户要求去水印和认证标记,服务端拒绝，不生成对应标识,未执行,,

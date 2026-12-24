@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/platform/audit"
+	"github.com/linketic/linketic/internal/platform/crypto"
 	"github.com/linketic/linketic/internal/platform/httpx"
 	"github.com/linketic/linketic/internal/platform/id"
 	"github.com/linketic/linketic/internal/platform/jsonx"
@@ -92,10 +94,12 @@ type PatchResourceInput struct {
 	RoutingRules jsonx.OptionalNullable[json.RawMessage] `json:"routing_rules"`
 }
 
-// Service 提供资源库列表、创建短链、详情与 PATCH 更新能力。
+// Service 提供资源库列表、创建（url/file/text）、详情与 PATCH 更新能力。
 type Service struct {
 	Pool         *pgxpool.Pool
 	Redis        *goredis.Client
+	Cipher       *crypto.Cipher
+	FetchObject  ObjectFetcher
 	ShortHost    string
 	FileHost     string
 	ShortScheme  string // 开发默认 http，生产强制 https
@@ -363,13 +367,31 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	rawBody, err := io.ReadAll(io.LimitReader(r.Body, httpapi.MaxJSONBodyBytes+1))
+	if err != nil {
+		httpapi.WriteBadRequest(w, r, "读取请求体失败。", nil)
+		return
+	}
+	if len(rawBody) > httpapi.MaxJSONBodyBytes {
+		httpapi.WritePayloadTooLarge(w, r, "")
+		return
+	}
+	var peek struct {
+		ResourceType string `json:"resource_type"`
+	}
+	_ = json.Unmarshal(rawBody, &peek)
+	if peek.ResourceType == "file" || peek.ResourceType == "text" {
+		s.handleCreateExtended(w, r, rawBody, peek.ResourceType)
+		return
+	}
+
 	var input CreateURLInput
-	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+	if err := jsonx.DecodeStrictBytes(rawBody, &input); err != nil {
 		httpapi.WriteBadRequest(w, r, "请求体格式无效或包含未允许字段："+err.Error(), nil)
 		return
 	}
 	if input.ResourceType != "url" {
-		httpapi.WriteBadRequest(w, r, "当前阶段仅支持创建 url 类型短链接。", map[string]string{"resource_type": "仅支持 url"})
+		httpapi.WriteBadRequest(w, r, "当前阶段仅支持创建 url、file 或 text 资源。", map[string]string{"resource_type": "不支持的资源类型"})
 		return
 	}
 	domainID, err := uuid.Parse(strings.TrimSpace(input.DomainID))

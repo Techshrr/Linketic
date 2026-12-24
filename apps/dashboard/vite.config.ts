@@ -55,6 +55,23 @@ const proxyConfig = {
 
 export default defineConfig({
   plugins: [dashboardIsolationPlugin(), react(), tailwindcss()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id: string) {
+          if (id.includes("node_modules/qrcode") || id.includes("node_modules/jsqr")) {
+            return "vendor-qr";
+          }
+          if (id.includes("node_modules/@tanstack")) {
+            return "vendor-tanstack";
+          }
+          if (id.includes("node_modules/react") || id.includes("node_modules/scheduler")) {
+            return "vendor-react";
+          }
+        },
+      },
+    },
+  },
   server: {
     host: "127.0.0.1",
     port: 5173,

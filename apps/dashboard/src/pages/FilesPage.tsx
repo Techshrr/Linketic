@@ -1,0 +1,488 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Link, useParams } from "@tanstack/react-router";
+import {
+  Alert,
+  Button,
+  ConfirmDialog,
+  CopyField,
+  EmptyState,
+  Select,
+  StatusBadge,
+} from "@linketic/ui";
+import { DashboardShell } from "../components/DashboardShell";
+import { QrCodeModal } from "../components/QrCodeModal";
+import { fetchWorkspaceDomains, formatApiError, type ResourceDetail } from "../lib/api";
+import {
+  abortUpload,
+  completeUpload,
+  createFileResource,
+  createUpload,
+  formatBytes,
+  listFiles,
+  listUploadParts,
+  purgeFile,
+  signUploadPart,
+  type FileItem,
+  type UploadPart,
+} from "../lib/apiM4";
+import { useAuth } from "../lib/auth";
+import { buildScopePrefix, useScope } from "../lib/scope";
+import { formatDateTime } from "../lib/resourceStatus";
+
+interface QueueItem {
+  localId: string;
+  file: File;
+  uploadId?: string;
+  partSize: number;
+  uploadedBytes: number;
+  progress: number;
+  state: "queued" | "uploading" | "paused" | "completed" | "failed" | "cancelled";
+  error?: string;
+  fileId?: string;
+}
+
+const DEFAULT_PART_SIZE = 8 * 1024 * 1024; // 8 MiB
+const SCAN_META: Record<FileItem["scan"], { label: string; tone: "ok" | "warn" | "danger" | "neutral" }> = {
+  pending: { label: "安全扫描中", tone: "warn" },
+  clean: { label: "扫描通过", tone: "ok" },
+  rejected: { label: "安全拦截", tone: "danger" },
+  error: { label: "扫描异常", tone: "warn" },
+};
+
+export function FilesPage() {
+  const { slug } = useParams({ from: "/w/$slug/files" });
+  const { user, workspaces, loading } = useAuth();
+  const { scope, setWorkspaceScope } = useScope();
+  const currentWs = useMemo(() => workspaces.find((w) => w.slug === slug) ?? null, [workspaces, slug]);
+  const wid = currentWs?.id;
+  const basePrefix = buildScopePrefix({ ...scope, workspaceId: wid ?? null });
+
+  const [queue, setQueue] = useState<QueueItem[]>([]);
+  const [msg, setMsg] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [selectedDomainId, setSelectedDomainId] = useState("");
+  const [sharedResource, setSharedResource] = useState<ResourceDetail | null>(null);
+  const [qrTarget, setQrTarget] = useState<ResourceDetail | null>(null);
+  const [purgeTarget, setPurgeTarget] = useState<FileItem | null>(null);
+  const cancelMapRef = useRef<Map<string, boolean>>(new Map());
+
+  useEffect(() => {
+    setWorkspaceScope({ workspaceId: wid ?? null, workspaceSlug: slug });
+  }, [wid, slug, setWorkspaceScope]);
+
+  const filesQuery = useQuery({
+    queryKey: [...basePrefix, "files"],
+    queryFn: ({ signal }) => listFiles(wid as string, signal),
+    enabled: Boolean(user && wid),
+    refetchInterval: (q) => ((q.state.data ?? []).some((f) => f.scan === "pending") ? 2000 : false),
+  });
+
+  const domainsQuery = useQuery({
+    queryKey: [...basePrefix, "domains"],
+    queryFn: ({ signal }) => fetchWorkspaceDomains(wid as string, signal),
+    enabled: Boolean(user && wid),
+  });
+
+  const fileDomains = (domainsQuery.data ?? []).filter(
+    (d) => (d.purpose === "file" || d.purpose === "short") && d.state === "active",
+  );
+
+  useEffect(() => {
+    if (selectedDomainId || fileDomains.length === 0) return;
+    const preferred = fileDomains.find((d) => d.hostname === "f.content.test") ?? fileDomains[0];
+    if (preferred) setSelectedDomainId(preferred.id);
+  }, [fileDomains, selectedDomainId]);
+
+  if (loading) {
+    return (
+      <DashboardShell title="文件存储">
+        <div className="dash-panel p-8 text-center text-sm text-[var(--muted)]">加载中…</div>
+      </DashboardShell>
+    );
+  }
+  if (!user || !currentWs || !wid) {
+    return (
+      <DashboardShell title="文件存储">
+        <div className="dash-panel p-8">
+          <EmptyState kind="forbidden" title="无权访问文件存储" />
+        </div>
+      </DashboardShell>
+    );
+  }
+
+  const canWrite = currentWs.role !== "viewer";
+
+  const updateItem = (localId: string, patch: Partial<QueueItem>) => {
+    setQueue((prev) => prev.map((it) => (it.localId === localId ? { ...it, ...patch } : it)));
+  };
+
+  const runMultipartUpload = async (item: QueueItem) => {
+    cancelMapRef.current.set(item.localId, false);
+    updateItem(item.localId, { state: "uploading", error: undefined });
+    try {
+      let uploadId = item.uploadId;
+      let partSize = item.partSize || DEFAULT_PART_SIZE;
+      if (!uploadId) {
+        const created = await createUpload(wid, {
+          filename: item.file.name,
+          size_bytes: item.file.size,
+          mime_type: item.file.type || "application/octet-stream",
+        });
+        uploadId = created.id;
+        partSize = created.part_size || DEFAULT_PART_SIZE;
+        updateItem(item.localId, { uploadId, partSize });
+      }
+
+      // 断点续传：拉取已完成分片列表
+      const existingParts = await listUploadParts(wid, uploadId).catch(() => [] as UploadPart[]);
+      const doneMap = new Map<number, string>();
+      for (const p of existingParts) {
+        doneMap.set(p.part_number, p.etag);
+      }
+
+      const totalParts = Math.max(1, Math.ceil(item.file.size / partSize));
+      let bytesDone = 0;
+
+      for (let partNum = 1; partNum <= totalParts; partNum++) {
+        if (cancelMapRef.current.get(item.localId)) {
+          await abortUpload(wid, uploadId).catch(() => null);
+          updateItem(item.localId, { state: "cancelled" });
+          return;
+        }
+        const start = (partNum - 1) * partSize;
+        const end = Math.min(item.file.size, start + partSize);
+        const chunk = item.file.slice(start, end);
+
+        if (doneMap.has(partNum)) {
+          bytesDone += chunk.size;
+          updateItem(item.localId, {
+            uploadedBytes: bytesDone,
+            progress: Math.round((bytesDone / Math.max(1, item.file.size)) * 100),
+          });
+          continue;
+        }
+
+        let uploaded = false;
+        let lastErr: unknown = null;
+        for (let attempt = 0; attempt < 3 && !uploaded; attempt++) {
+          if (cancelMapRef.current.get(item.localId)) {
+            await abortUpload(wid, uploadId).catch(() => null);
+            updateItem(item.localId, { state: "cancelled" });
+            return;
+          }
+          try {
+            const signed = await signUploadPart(wid, uploadId, partNum);
+            const putRes = await fetch(signed.url, {
+              method: "PUT",
+              headers: signed.headers,
+              body: chunk,
+            });
+            if (!putRes.ok) {
+              throw new Error(`分片 #${partNum} 上传失败（HTTP ${putRes.status}）`);
+            }
+            const etag = putRes.headers.get("ETag") ?? `"part-${partNum}"`;
+            doneMap.set(partNum, etag);
+            uploaded = true;
+          } catch (err) {
+            lastErr = err;
+            await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+          }
+        }
+        if (!uploaded) {
+          throw lastErr instanceof Error ? lastErr : new Error(`分片 #${partNum} 上传失败`);
+        }
+
+        bytesDone += chunk.size;
+        updateItem(item.localId, {
+          uploadedBytes: bytesDone,
+          progress: Math.round((bytesDone / Math.max(1, item.file.size)) * 100),
+        });
+      }
+
+      const orderedParts: UploadPart[] = [];
+      for (let i = 1; i <= totalParts; i++) {
+        orderedParts.push({ part_number: i, etag: doneMap.get(i) ?? "" });
+      }
+      const completed = await completeUpload(wid, uploadId, orderedParts);
+      updateItem(item.localId, {
+        state: "completed",
+        progress: 100,
+        uploadedBytes: item.file.size,
+        fileId: completed.file_id,
+      });
+      setMsg({ tone: "ok", text: `文件「${item.file.name}」上传合并完成，正在等待安全扫描。通过前尚不可公开访问。` });
+      void filesQuery.refetch();
+    } catch (err) {
+      updateItem(item.localId, { state: "failed", error: formatApiError(err) });
+    }
+  };
+
+  const handleSelectFiles = (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const added: QueueItem[] = Array.from(fileList).map((f) => ({
+      localId: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      file: f,
+      partSize: DEFAULT_PART_SIZE,
+      uploadedBytes: 0,
+      progress: 0,
+      state: "queued",
+    }));
+    setQueue((prev) => [...added, ...prev]);
+    for (const item of added) {
+      void runMultipartUpload(item);
+    }
+  };
+
+  const handleCreateShare = async (file: FileItem) => {
+    if (!selectedDomainId) {
+      setMsg({ tone: "warn", text: "请先选择可用的文件分享域名。" });
+      return;
+    }
+    setMsg(null);
+    try {
+      const created = await createFileResource(wid, {
+        domain_id: selectedDomainId,
+        file_id: file.id,
+        disposition: file.media_type.startsWith("image/") ? "inline" : "attachment",
+        download_filename: file.filename,
+        title: file.filename,
+      });
+      setSharedResource(created.data);
+      setMsg({
+        tone: created.data.review === "approved" ? "ok" : "warn",
+        text:
+          created.data.review === "approved"
+            ? "已创建公开文件分享链接，可复制下方多种格式。"
+            : "已创建文件分享资源，安全审核通过前尚不可公开访问。",
+      });
+    } catch (err) {
+      setMsg({ tone: "danger", text: formatApiError(err) });
+    }
+  };
+
+  const files = filesQuery.data ?? [];
+
+  return (
+    <DashboardShell
+      title="文件存储与图床"
+      subtitle={`${currentWs.name} · 私有桶分片上传，物理扫描状态与公开分享状态严格分离`}
+      actions={
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="w-48">
+            <Select
+              aria-label="默认文件分享域名"
+              value={selectedDomainId}
+              onChange={(e) => setSelectedDomainId(e.target.value)}
+            >
+              {fileDomains.map((d) => (
+                <option key={d.id} value={d.id}>{d.hostname}</option>
+              ))}
+            </Select>
+          </div>
+          <label
+            className={`lk-btn lk-btn-primary lk-btn-sm ${!canWrite ? "pointer-events-none opacity-60" : "cursor-pointer"}`}
+          >
+            <span>选择文件上传</span>
+            <input
+              type="file"
+              multiple
+              className="sr-only"
+              disabled={!canWrite}
+              onChange={(e) => {
+                handleSelectFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
+          </label>
+        </div>
+      }
+    >
+      <div className="space-y-6">
+        {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
+
+        {/* 分享成功后的多格式复制区 */}
+        {sharedResource ? (
+          <section className="dash-panel space-y-3 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-[var(--fg)]">
+                文件分享输出：{sharedResource.title}
+              </h2>
+              <div className="flex gap-2">
+                <Button size="sm" variant="secondary" leadingIcon="qr" onClick={() => setQrTarget(sharedResource)}>
+                  二维码
+                </Button>
+                <Link
+                  to="/w/$slug/resources/$id"
+                  params={{ slug: currentWs.slug, id: sharedResource.id }}
+                  className="lk-btn lk-btn-ghost lk-btn-sm no-underline"
+                >
+                  管理详情
+                </Link>
+              </div>
+            </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              <CopyField label="直链地址" value={sharedResource.short_url} />
+              <CopyField label="Markdown" value={`![${sharedResource.title}](${sharedResource.short_url})`} />
+              <CopyField label="HTML" value={`<a href="${sharedResource.short_url}">${sharedResource.title}</a>`} />
+              <CopyField label="BBCode" value={`[url=${sharedResource.short_url}]${sharedResource.title}[/url]`} />
+            </div>
+          </section>
+        ) : null}
+
+        {/* 上传队列（带 aria-live 读屏播报） */}
+        {queue.length > 0 ? (
+          <section className="dash-panel space-y-3 p-5" aria-live="polite">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-[var(--fg)]">分片上传队列（8 MiB / 片）</h2>
+              <Button size="sm" variant="ghost" onClick={() => setQueue((q) => q.filter((i) => i.state === "uploading"))}>
+                清理已完成
+              </Button>
+            </div>
+            <ul className="divide-y divide-[var(--line)]">
+              {queue.map((item) => (
+                <li key={item.localId} className="space-y-2 py-3 text-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="truncate font-medium text-[var(--fg)]">{item.file.name}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="lk-tabular text-xs text-[var(--muted)]">
+                        {formatBytes(item.uploadedBytes)} / {formatBytes(item.file.size)}（{item.progress}%）
+                      </span>
+                      {item.state === "uploading" ? (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          onClick={() => {
+                            cancelMapRef.current.set(item.localId, true);
+                          }}
+                        >
+                          取消
+                        </Button>
+                      ) : item.state === "failed" ? (
+                        <Button size="sm" variant="secondary" onClick={() => void runMultipartUpload(item)}>
+                          重试
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+                    <div
+                      className="h-full bg-[var(--brand)] transition-[width] duration-150"
+                      style={{ width: `${item.progress}%` }}
+                    />
+                  </div>
+                  {item.error ? <p className="text-xs text-[var(--danger)]">{item.error}</p> : null}
+                  {item.state === "cancelled" ? <p className="text-xs text-[var(--muted)]">已取消并释放预占额度。</p> : null}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+
+        {/* 文件对象列表 */}
+        <section className="dash-panel overflow-hidden">
+          <div className="border-b border-[var(--line)] px-5 py-3.5">
+            <h2 className="text-base font-semibold text-[var(--fg)]">私有文件对象列表</h2>
+          </div>
+          {filesQuery.isLoading ? (
+            <p className="p-8 text-center text-sm text-[var(--muted)]">正在加载文件…</p>
+          ) : files.length === 0 ? (
+            <div className="p-8">
+              <EmptyState kind="empty" title="还没有上传文件" description="上传后文件将先存私有桶并执行安全扫描，仅扫描通过后可创建公开直链。" />
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="dash-table">
+                <thead>
+                  <tr>
+                    <th>文件名 / 类型</th>
+                    <th>大小</th>
+                    <th>物理扫描状态</th>
+                    <th>上传时间</th>
+                    <th className="text-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {files.map((f) => {
+                    const sm = SCAN_META[f.scan];
+                    return (
+                      <tr key={f.id}>
+                        <td>
+                          <div className="font-medium text-[var(--fg)]">{f.filename}</div>
+                          <div className="lk-mono text-xs text-[var(--muted)]">{f.media_type}</div>
+                        </td>
+                        <td className="lk-tabular text-xs">{formatBytes(f.size_bytes)}</td>
+                        <td>
+                          <StatusBadge
+                            tone={sm.tone}
+                            icon={f.scan === "clean" ? "ok" : f.scan === "rejected" ? "danger" : "pending"}
+                            label={sm.label}
+                          />
+                        </td>
+                        <td className="lk-tabular text-xs text-[var(--muted)]">{formatDateTime(f.created_at)}</td>
+                        <td className="whitespace-nowrap text-right">
+                          <div className="inline-flex items-center gap-2">
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              disabled={!canWrite || f.scan !== "clean"}
+                              title={f.scan !== "clean" ? "仅扫描通过的文件可生成公开分享" : undefined}
+                              onClick={() => void handleCreateShare(f)}
+                            >
+                              创建分享
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              disabled={!canWrite}
+                              onClick={() => setPurgeTarget(f)}
+                            >
+                              删除
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </div>
+
+      <ConfirmDialog
+        open={purgeTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setPurgeTarget(null);
+        }}
+        title="确认删除文件对象？"
+        targetName={purgeTarget?.filename}
+        description="仅未被引用的文件可删除，删除后将释放存储空间额度。"
+        tone="danger"
+        reversible={false}
+        confirmLabel="确认删除"
+        onConfirm={async () => {
+          const t = purgeTarget;
+          setPurgeTarget(null);
+          if (!t) return;
+          try {
+            await purgeFile(wid, t.id);
+            await filesQuery.refetch();
+            setMsg({ tone: "ok", text: `已删除文件「${t.filename}」。` });
+          } catch (err) {
+            setMsg({ tone: "danger", text: formatApiError(err) });
+          }
+        }}
+      />
+
+      {qrTarget ? (
+        <QrCodeModal
+          open={true}
+          onClose={() => setQrTarget(null)}
+          shortUrl={qrTarget.short_url}
+          slug={qrTarget.slug}
+        />
+      ) : null}
+    </DashboardShell>
+  );
+}
