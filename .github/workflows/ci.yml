@@ -70,11 +70,12 @@ jobs:
           go build ./...
       - name: 空库迁移与 db-smoke 校验
         env:
-          PGPASSWORD: ci_ephemeral_only_password
-          POSTGRES_DSN: postgres://linketic_ci:ci_ephemeral_only_password@127.0.0.1:54329/linketic_test?sslmode=disable&TimeZone=UTC
+          PGTZ: UTC
+          POSTGRES_DSN: postgres://linketic_ci:ci_ephemeral_only_password@127.0.0.1:54329/linketic_test?sslmode=disable
         run: |
           goose -dir db/postgres postgres "$POSTGRES_DSN" up
-          psql "$POSTGRES_DSN" -v ON_ERROR_STOP=1 -f qa/db-smoke.sql
+          test "$(psql -X "$POSTGRES_DSN" -Atc 'SHOW TimeZone')" = UTC
+          psql -X "$POSTGRES_DSN" -v ON_ERROR_STOP=1 -f qa/db-smoke.sql
           APP_ENV=test go run ./cmd/seed
           APP_ENV=test go run ./cmd/seed
 
