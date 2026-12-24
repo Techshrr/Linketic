@@ -92,7 +92,7 @@ jobs:
           node-version: "22"
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec openapi-typescript contracts/openapi.yaml -o packages/api-client/src/schema.d.ts
+      - run: pnpm --dir packages/api-client run generate
       - run: pnpm -r --if-present lint
       - run: pnpm -r --if-present typecheck
       - run: pnpm -r --if-present build
