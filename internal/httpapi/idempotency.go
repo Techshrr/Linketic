@@ -1,0 +1,355 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"crypto/subtle"
+	"errors"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/linketic/linketic/internal/platform/crypto"
+	platidemp "github.com/linketic/linketic/internal/platform/idempotency"
+	"github.com/linketic/linketic/internal/platform/tx"
+)
+
+const (
+	// IdempotencyHeaderName 为客户端幂等键请求头。
+	IdempotencyHeaderName = "Idempotency-Key"
+	// MaxJSONBodyBytes 为常规控制面 JSON 请求体上限（1 MiB，见 docs/16-api.md）。
+	MaxJSONBodyBytes = 1 << 20
+)
+
+var validIdempotencyKey = regexp.MustCompile(`^[A-Za-z0-9._:-]{8,128}$`)
+
+// CachedResponse 表示幂等存储中保存的可重放响应。
+type CachedResponse struct {
+	Status      int
+	ContentType string
+	Body        []byte
+}
+
+// ReserveStatus 表示幂等预占结果。
+type ReserveStatus int
+
+const (
+	ReserveProceed ReserveStatus = iota
+	ReserveReplay
+	ReserveConflict
+	ReserveInFlight
+)
+
+// ReserveResult 返回幂等预占结果及重放内容。
+type ReserveResult struct {
+	Status ReserveStatus
+	Cached CachedResponse
+}
+
+// IdempotencyStore 抽象幂等键存储实现（内存测试实现或 Postgres 持久化实现）。
+type IdempotencyStore interface {
+	Reserve(ctx context.Context, principal, operation, key string, bodyDigest []byte, ttl time.Duration) (ReserveResult, error)
+	Save(ctx context.Context, principal, operation, key string, resp CachedResponse) error
+	Release(ctx context.Context, principal, operation, key string) error
+}
+
+// IdempotencyConfig 配置 Idempotency-Key 中间件行为。
+type IdempotencyConfig struct {
+	TTL           time.Duration
+	PrincipalFunc func(r *http.Request) string
+	SkipPaths     []string
+}
+
+// Idempotency 中间件实现同键重放与同键异体 409 冲突检测。
+// 仅拦截携带 Idempotency-Key 的写操作；无键请求按普通请求透传。
+// 响应状态码 >= 500 时释放预占键，不缓存错误结果。
+func Idempotency(store IdempotencyStore, cfg IdempotencyConfig) func(http.Handler) http.Handler {
+	ttl := cfg.TTL
+	if ttl <= 0 {
+		ttl = platidemp.DefaultTTL
+	}
+	principalFn := cfg.PrincipalFunc
+	if principalFn == nil {
+		principalFn = func(r *http.Request) string {
+			return "anonymous"
+		}
+	}
+	skip := make(map[string]struct{}, len(cfg.SkipPaths))
+	for _, p := range cfg.SkipPaths {
+		skip[p] = struct{}{}
+	}
+
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if store == nil || !isWriteMethod(r.Method) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if _, ok := skip[r.URL.Path]; ok {
+				next.ServeHTTP(w, r)
+				return
+			}
+			key := strings.TrimSpace(r.Header.Get(IdempotencyHeaderName))
+			if key == "" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if !validIdempotencyKey.MatchString(key) {
+				WriteBadRequest(w, r, "Idempotency-Key 格式无效，需为 8–128 位字母、数字或 . _ : -。", map[string]string{
+					"Idempotency-Key": "格式无效",
+				})
+				return
+			}
+
+			bodyBytes, err := io.ReadAll(io.LimitReader(r.Body, MaxJSONBodyBytes+1))
+			if err != nil {
+				WriteBadRequest(w, r, "无法读取请求体，请重试。", nil)
+				return
+			}
+			_ = r.Body.Close()
+			if len(bodyBytes) > MaxJSONBodyBytes {
+				WritePayloadTooLarge(w, r, "")
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+
+			digest := crypto.SHA256Bytes(bodyBytes)
+			principal := principalFn(r)
+			operation := r.Method + " " + r.URL.Path
+
+			res, err := store.Reserve(r.Context(), principal, operation, key, digest, ttl)
+			if err != nil {
+				WriteInternal(w, r)
+				return
+			}
+			switch res.Status {
+			case ReserveConflict:
+				WriteConflict(w, r, "idempotency_conflict", "幂等键冲突", "相同的 Idempotency-Key 已用于不同的请求内容，请更换新键重试。")
+				return
+			case ReserveInFlight:
+				WriteConflict(w, r, "idempotency_in_flight", "请求正在处理中", "相同的幂等请求仍在处理中，请稍后重试。")
+				return
+			case ReserveReplay:
+				if res.Cached.ContentType != "" {
+					w.Header().Set("Content-Type", res.Cached.ContentType)
+				}
+				w.Header().Set("X-Idempotency-Replay", "true")
+				w.Header().Set("Cache-Control", "no-store")
+				w.WriteHeader(res.Cached.Status)
+				_, _ = w.Write(res.Cached.Body)
+				return
+			}
+
+			rec := &responseRecorder{
+				ResponseWriter: w,
+				status:         http.StatusOK,
+			}
+			completed := false
+			defer func() {
+				if !completed {
+					_ = store.Release(context.Background(), principal, operation, key)
+				}
+			}()
+
+			next.ServeHTTP(rec, r)
+			completed = true
+
+			if rec.status >= 500 {
+				_ = store.Release(r.Context(), principal, operation, key)
+				return
+			}
+			_ = store.Save(r.Context(), principal, operation, key, CachedResponse{
+				Status:      rec.status,
+				ContentType: rec.Header().Get("Content-Type"),
+				Body:        bytes.Clone(rec.body.Bytes()),
+			})
+		})
+	}
+}
+
+type responseRecorder struct {
+	http.ResponseWriter
+	status int
+	body   bytes.Buffer
+	wrote  bool
+}
+
+func (r *responseRecorder) WriteHeader(code int) {
+	if r.wrote {
+		return
+	}
+	r.status = code
+	r.wrote = true
+	r.ResponseWriter.WriteHeader(code)
+}
+
+func (r *responseRecorder) Write(p []byte) (int, error) {
+	if !r.wrote {
+		r.WriteHeader(http.StatusOK)
+	}
+	r.body.Write(p)
+	return r.ResponseWriter.Write(p)
+}
+
+// MemoryIdempotencyStore 为线程安全的内存幂等存储（用于 M0 中间件单测与无表依赖场景）。
+type MemoryIdempotencyStore struct {
+	mu      sync.Mutex
+	entries map[string]memIdempEntry
+	now     func() time.Time
+}
+
+type memIdempEntry struct {
+	digest    []byte
+	cached    CachedResponse
+	done      bool
+	expiresAt time.Time
+}
+
+// NewMemoryIdempotencyStore 创建内存幂等存储。
+func NewMemoryIdempotencyStore() *MemoryIdempotencyStore {
+	return &MemoryIdempotencyStore{
+		entries: make(map[string]memIdempEntry),
+		now:     time.Now,
+	}
+}
+
+func (m *MemoryIdempotencyStore) key(principal, operation, reqKey string) string {
+	return principal + "\x00" + operation + "\x00" + reqKey
+}
+
+// Reserve 原子预占或检查幂等键。
+func (m *MemoryIdempotencyStore) Reserve(_ context.Context, principal, operation, reqKey string, bodyDigest []byte, ttl time.Duration) (ReserveResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	k := m.key(principal, operation, reqKey)
+	now := m.now().UTC()
+	entry, ok := m.entries[k]
+	if ok && entry.expiresAt.After(now) {
+		if subtle.ConstantTimeCompare(entry.digest, bodyDigest) != 1 {
+			return ReserveResult{Status: ReserveConflict}, nil
+		}
+		if entry.done {
+			return ReserveResult{
+				Status: ReserveReplay,
+				Cached: CachedResponse{
+					Status:      entry.cached.Status,
+					ContentType: entry.cached.ContentType,
+					Body:        bytes.Clone(entry.cached.Body),
+				},
+			}, nil
+		}
+		return ReserveResult{Status: ReserveInFlight}, nil
+	}
+
+	m.entries[k] = memIdempEntry{
+		digest:    bytes.Clone(bodyDigest),
+		expiresAt: now.Add(ttl),
+	}
+	return ReserveResult{Status: ReserveProceed}, nil
+}
+
+// Save 保存已完成响应。
+func (m *MemoryIdempotencyStore) Save(_ context.Context, principal, operation, reqKey string, resp CachedResponse) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	k := m.key(principal, operation, reqKey)
+	entry, ok := m.entries[k]
+	if !ok {
+		return errors.New("幂等键不存在")
+	}
+	entry.cached = CachedResponse{
+		Status:      resp.Status,
+		ContentType: resp.ContentType,
+		Body:        bytes.Clone(resp.Body),
+	}
+	entry.done = true
+	m.entries[k] = entry
+	return nil
+}
+
+// Release 释放失败或异常的幂等键占用。
+func (m *MemoryIdempotencyStore) Release(_ context.Context, principal, operation, reqKey string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.entries, m.key(principal, operation, reqKey))
+	return nil
+}
+
+// PostgresIdempotencyStore 将幂等记录持久化到 PostgreSQL idempotency 表（复用 internal/platform/idempotency）。
+// 注意：idempotency 表不存储敏感响应正文，仅记录状态码与轻量结果引用，避免泄露口令/会话/密钥。
+type PostgresIdempotencyStore struct {
+	pool *pgxpool.Pool
+}
+
+// NewPostgresIdempotencyStore 创建基于 PostgreSQL 的幂等存储适配器。
+func NewPostgresIdempotencyStore(pool *pgxpool.Pool) *PostgresIdempotencyStore {
+	return &PostgresIdempotencyStore{pool: pool}
+}
+
+// Reserve 预占或检查幂等键。
+func (p *PostgresIdempotencyStore) Reserve(ctx context.Context, principal, operation, reqKey string, bodyDigest []byte, ttl time.Duration) (ReserveResult, error) {
+	var out ReserveResult
+	err := tx.WithTx(ctx, p.pool, func(pgtx pgx.Tx) error {
+		res, err := platidemp.CheckOrReserve(ctx, pgtx, principal, operation, reqKey, bodyDigest, ttl)
+		if err != nil {
+			return err
+		}
+		switch res.Status {
+		case platidemp.StatusProceed:
+			out = ReserveResult{Status: ReserveProceed}
+		case platidemp.StatusConflict:
+			out = ReserveResult{Status: ReserveConflict}
+		case platidemp.StatusInFlight:
+			out = ReserveResult{Status: ReserveInFlight}
+		case platidemp.StatusReplay:
+			out = ReserveResult{
+				Status: ReserveReplay,
+				Cached: CachedResponse{
+					Status:      res.ResponseCode,
+					ContentType: "application/json; charset=utf-8",
+					Body:        []byte(`{"replayed":true,"result_ref":"` + escapeJSONString(res.ResultRef) + `"}`),
+				},
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
+// Save 记录完成状态码与轻量结果引用。
+func (p *PostgresIdempotencyStore) Save(ctx context.Context, principal, operation, reqKey string, resp CachedResponse) error {
+	return platidemp.Complete(ctx, p.pool, principal, operation, reqKey, "", resp.Status)
+}
+
+// Release 释放失败或异常的幂等键记录。
+func (p *PostgresIdempotencyStore) Release(ctx context.Context, principal, operation, reqKey string) error {
+	_, err := p.pool.Exec(ctx, `
+		DELETE FROM idempotency
+		WHERE principal = $1 AND operation = $2 AND request_key = $3 AND response_code IS NULL
+	`, principal, operation, reqKey)
+	return err
+}
+
+func escapeJSONString(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch r {
+		case '\\', '"':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		default:
+			if r >= 0x20 {
+				b.WriteRune(r)
+			}
+		}
+	}
+	return b.String()
+}

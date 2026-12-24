@@ -1,0 +1,14 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+---
+
+<BaseLayout title="页面未找到 · Linketic" noIndex={true}>
+  <div class="site-container doc-page" style="text-align:center;">
+    <h1>页面未找到</h1>
+    <p class="doc-lead">访问的地址不存在或已移动，请检查网址后重试。</p>
+    <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;">
+      <a href="/" class="lk-btn lk-btn-primary">返回首页</a>
+      <a href="/help" class="lk-btn lk-btn-secondary">帮助中心</a>
+    </div>
+  </div>
+</BaseLayout>

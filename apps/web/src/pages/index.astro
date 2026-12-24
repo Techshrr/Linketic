@@ -1,0 +1,93 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { HomeComposer } from "../components/HomeComposer";
+import { Icon } from "@linketic/ui";
+
+const appOrigin = import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173";
+---
+
+<BaseLayout title="Linketic · 一个链接，分享网址、文件、文本和主页">
+  <section class="hero-section" aria-labelledby="hero-heading">
+    <div class="site-container">
+      <div class="hero-header">
+        <h1 id="hero-heading" class="hero-title">
+          一个链接，分享网址、文件、文本和主页。
+        </h1>
+        <p class="hero-subtitle">
+          一次创建，统一管理短链、受控文件、轻量文本与个人主页。发布后可随时修改目标、查看用量、交接成员或暂停访问。
+        </p>
+      </div>
+
+      <HomeComposer client:load appOrigin={appOrigin} previewDomain="s.gojet.test" />
+    </div>
+  </section>
+
+  <section class="section-block" aria-labelledby="capabilities-heading">
+    <div class="site-container">
+      <div class="section-heading">
+        <h2 id="capabilities-heading">四类分享形态，一套管理工作台</h2>
+        <p>
+          无论是活动投放、文档交付还是个人名片页，都在同一空间内维护访问状态、过期规则与审计记录。
+        </p>
+      </div>
+
+      <div class="feature-grid">
+        <article class="feature-card">
+          <div class="feature-icon" aria-hidden="true">
+            <Icon name="url" size="toolbar" />
+          </div>
+          <h3>短网址与二维码</h3>
+          <p>支持自定义别名、有效期与暂停恢复。更新目标地址无需重新更换二维码。</p>
+        </article>
+
+        <article class="feature-card">
+          <div class="feature-icon" aria-hidden="true">
+            <Icon name="file" size="toolbar" />
+          </div>
+          <h3>受控文件分发</h3>
+          <p>文件对象与公开分享状态分开管理，支持撤回公开链接、查看存储已用与预占。</p>
+        </article>
+
+        <article class="feature-card">
+          <div class="feature-icon" aria-hidden="true">
+            <Icon name="text" size="toolbar" />
+          </div>
+          <h3>轻量文本与代码</h3>
+          <p>快速分享说明文档或日志片段，可设置访问密码与过期时间，便于协作核对。</p>
+        </article>
+
+        <article class="feature-card">
+          <div class="feature-icon" aria-hidden="true">
+            <Icon name="bio" size="toolbar" />
+          </div>
+          <h3>创作者与团队主页</h3>
+          <p>草稿与线上版本分离，支持移动端阅读与全程键盘操作排序。</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section-block" aria-labelledby="governance-heading">
+    <div class="site-container">
+      <div class="section-heading">
+        <h2 id="governance-heading">为持续运营与团队协作设计</h2>
+        <p>从域名归属到成员变更，每一步都有明确的权限边界与可追溯记录。</p>
+      </div>
+
+      <div class="capability-split">
+        <div class="capability-item">
+          <h3>品牌域名</h3>
+          <p>公共域名只读保护，自有域名通过向导校验 DNS 记录并跟踪续签状态。</p>
+        </div>
+        <div class="capability-item">
+          <h3>访问统计</h3>
+          <p>明确标示 UTC 统计窗口、更新时间和估算口径，区分常规访问与过滤流量。</p>
+        </div>
+        <div class="capability-item">
+          <h3>团队权限与审计</h3>
+          <p>区分所有者、管理员、成员与只读角色；移除离职成员后旧会话与凭证同步失效。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+</BaseLayout>

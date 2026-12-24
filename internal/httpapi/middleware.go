@@ -1,0 +1,214 @@
+package httpapi
+
+import (
+	"crypto/subtle"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"github.com/linketic/linketic/internal/platform/httpx"
+	"github.com/linketic/linketic/internal/platform/logx"
+)
+
+const (
+	// CustomerSessionCookieName 为生产环境客户会话 Cookie 名。
+	CustomerSessionCookieName = "__Host-lk"
+	// CustomerSessionDevCookieName 为非 HTTPS 本地开发兼容名。
+	CustomerSessionDevCookieName = "lk_session"
+	// StaffSessionCookieName 为生产环境员工会话 Cookie 名。
+	StaffSessionCookieName = "__Host-lk-staff"
+	// StaffSessionDevCookieName 为非 HTTPS 本地开发兼容名。
+	StaffSessionDevCookieName = "lk_staff_session"
+
+	// CustomerCSRFCookieName 与 HeaderName 用于客户浏览器写操作 CSRF 校验。
+	CustomerCSRFCookieName    = "__Host-lk-csrf"
+	CustomerCSRFDevCookieName = "lk_csrf"
+	StaffCSRFCookieName       = "__Host-lk-staff-csrf"
+	StaffCSRFDevCookieName    = "lk_staff_csrf"
+	CSRFHeaderName            = "X-CSRF-Token"
+)
+
+// RequestID 复用平台级 X-Request-Id 中间件。
+func RequestID(next http.Handler) http.Handler {
+	return httpx.RequestIDMiddleware(next)
+}
+
+// SecurityHeaders 附加防缓存与基础安全响应头。
+func SecurityHeaders(next http.Handler) http.Handler {
+	base := httpx.NoStoreMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		next.ServeHTTP(w, r)
+	}))
+	return base
+}
+
+// Recoverer 捕获未处理 panic，仅输出脱敏日志并返回 500 简体中文 Problem Details。
+func Recoverer(logger *slog.Logger) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			defer func() {
+				if rec := recover(); rec != nil {
+					if rec == http.ErrAbortHandler {
+						panic(rec)
+					}
+					if logger != nil {
+						// 仅记录 panic 类型名与请求元信息，严禁把 panic 内容直接打印，防止泄露密钥或用户数据。
+						logger.Error("服务处理发生未捕获异常",
+							slog.String("request_id", logx.RequestIDFromContext(r.Context())),
+							slog.String("method", r.Method),
+							slog.String("path", r.URL.Path),
+							slog.String("panic_type", fmt.Sprintf("%T", rec)),
+						)
+					}
+					WriteInternal(w, r)
+				}
+			}()
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// OriginCheck 对写操作校验 Origin 头是否在允许同源白名单中。
+func OriginCheck(allowedOrigins []string) func(http.Handler) http.Handler {
+	allowed := make(map[string]struct{}, len(allowedOrigins))
+	for _, o := range allowedOrigins {
+		norm := normalizeOrigin(o)
+		if norm != "" {
+			allowed[norm] = struct{}{}
+		}
+	}
+
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !isWriteMethod(r.Method) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			origin := strings.TrimSpace(r.Header.Get("Origin"))
+			if origin == "" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if _, ok := allowed[normalizeOrigin(origin)]; !ok {
+				WriteForbidden(w, r, "origin_denied", "来源校验失败", "不允许从当前来源发起写操作。")
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// CSRFConfig 配置浏览器写操作 CSRF 校验参数。
+type CSRFConfig struct {
+	CookieNames        []string
+	SessionCookieNames []string
+	HeaderName         string
+	ExemptPaths        []string
+	AllowBearerBypass  bool
+}
+
+// CSRF 校验浏览器写操作的 CSRF 令牌。
+// 规则：
+// - 安全方法（GET/HEAD/OPTIONS）与 ExemptPaths 放行；
+// - 若携带 Authorization: Bearer 与会话 Cookie 混用，返回 400 拒绝（见 docs/16-api.md）；
+// - 若允许 Bearer 豁免且仅携带 Authorization: Bearer（无浏览器会话 Cookie），放行；
+// - 其余浏览器写请求要求 Cookie 与请求头 CSRF 令牌同时存在且恒定时间相等。
+func CSRF(cfg CSRFConfig) func(http.Handler) http.Handler {
+	headerName := cfg.HeaderName
+	if headerName == "" {
+		headerName = CSRFHeaderName
+	}
+	exempt := make(map[string]struct{}, len(cfg.ExemptPaths))
+	for _, p := range cfg.ExemptPaths {
+		exempt[p] = struct{}{}
+	}
+
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !isWriteMethod(r.Method) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if _, ok := exempt[r.URL.Path]; ok {
+				next.ServeHTTP(w, r)
+				return
+			}
+
+			hasBearer := hasBearerAuth(r)
+			hasSessionCookie := hasAnyCookie(r, cfg.SessionCookieNames)
+			if hasBearer && hasSessionCookie {
+				WriteBadRequest(w, r, "不允许同时使用 Bearer 令牌与浏览器会话 Cookie。", nil)
+				return
+			}
+			if hasBearer && cfg.AllowBearerBypass {
+				next.ServeHTTP(w, r)
+				return
+			}
+
+			cookieVal := firstNonEmptyCookie(r, cfg.CookieNames)
+			headerVal := strings.TrimSpace(r.Header.Get(headerName))
+			if cookieVal == "" || headerVal == "" || len(cookieVal) != len(headerVal) ||
+				subtle.ConstantTimeCompare([]byte(cookieVal), []byte(headerVal)) != 1 {
+				WriteForbidden(w, r, "csrf_invalid", "CSRF 校验失败", "缺少或无效的安全校验令牌，请刷新页面后重试。")
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// RejectCustomerCookies 用于独立员工 API（18082）：严格拒绝携带客户会话或客户 CSRF Cookie 的请求。
+func RejectCustomerCookies(next http.Handler) http.Handler {
+	customerCookies := []string{
+		CustomerSessionCookieName,
+		CustomerSessionDevCookieName,
+		"linketic_session",
+		CustomerCSRFCookieName,
+		CustomerCSRFDevCookieName,
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hasAnyCookie(r, customerCookies) {
+			WriteForbidden(w, r, "customer_session_rejected", "拒绝客户会话凭据", "平台运营入口不接受普通客户会话 Cookie。")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func isWriteMethod(method string) bool {
+	switch method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		return true
+	default:
+		return false
+	}
+}
+
+func normalizeOrigin(raw string) string {
+	return strings.TrimRight(strings.ToLower(strings.TrimSpace(raw)), "/")
+}
+
+func hasBearerAuth(r *http.Request) bool {
+	auth := strings.TrimSpace(r.Header.Get("Authorization"))
+	return len(auth) > 7 && strings.EqualFold(auth[:7], "bearer ")
+}
+
+func hasAnyCookie(r *http.Request, names []string) bool {
+	for _, name := range names {
+		if c, err := r.Cookie(name); err == nil && c.Value != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func firstNonEmptyCookie(r *http.Request, names []string) string {
+	for _, name := range names {
+		if c, err := r.Cookie(name); err == nil && strings.TrimSpace(c.Value) != "" {
+			return strings.TrimSpace(c.Value)
+		}
+	}
+	return ""
+}

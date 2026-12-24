@@ -1,0 +1,105 @@
+name: linketic
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: linketic-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-linketic_local}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请通过 pnpm infra:up 生成 .local/compose.env}
+      POSTGRES_DB: linketic_dev
+      TZ: UTC
+    ports:
+      - "127.0.0.1:54329:5432"
+    volumes:
+      - linketic_pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-linketic_local} -d linketic_dev && pg_isready -U $${POSTGRES_USER:-linketic_local} -d linketic_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: linketic-redis
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "127.0.0.1:63799:6379"
+    volumes:
+      - linketic_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit:v1.21.8
+    container_name: linketic-mailpit
+    environment:
+      MP_SMTP_BIND_ADDR: 0.0.0.0:1025
+      MP_UI_BIND_ADDR: 0.0.0.0:8025
+      TZ: UTC
+    ports:
+      - "127.0.0.1:10259:1025"
+      - "127.0.0.1:8025:8025"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8025/api/v1/info"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  minio:
+    image: minio/minio:RELEASE.2025-01-20T14-49-07Z
+    container_name: linketic-minio
+    profiles: ["storage"]
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-linketic_local}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?请通过 pnpm infra:up --storage 生成 .local/compose.env}
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - linketic_miniodata:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.12-alpine
+    container_name: linketic-clickhouse
+    profiles: ["analytics"]
+    environment:
+      CLICKHOUSE_DB: linketic_analytics_dev
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-linketic_local}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?请通过 pnpm infra:up --analytics 生成 .local/compose.env}
+      TZ: UTC
+    ports:
+      - "127.0.0.1:8123:8123"
+      - "127.0.0.1:9009:9000"
+    volumes:
+      - linketic_chdata:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8123/ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  linketic_pgdata:
+    name: linketic_pgdata
+  linketic_redisdata:
+    name: linketic_redisdata
+  linketic_miniodata:
+    name: linketic_miniodata
+  linketic_chdata:
+    name: linketic_chdata

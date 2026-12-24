@@ -1,0 +1,225 @@
+@layer theme, base, ui, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@import "@linketic/ui/styles.css" layer(ui);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@layer components {
+  .dash-app {
+    display: grid;
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--fg);
+  }
+
+  .dash-sidebar {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--line);
+    background: var(--surface);
+    transition: width var(--normal) var(--ease-standard), transform var(--normal) var(--ease-standard);
+    z-index: 30;
+  }
+
+  .dash-sidebar-header {
+    height: var(--topbar-height);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 var(--s4);
+    border-bottom: 1px solid var(--line);
+    gap: var(--s2);
+  }
+
+  .dash-nav {
+    flex: 1;
+    overflow-y: auto;
+    padding: var(--s3);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .dash-nav-group-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    padding: var(--s3) var(--s3) var(--s1);
+  }
+
+  .dash-nav-link {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    min-height: var(--control-height);
+    padding: 0 var(--s3);
+    border-radius: var(--radius-control);
+    color: var(--fg);
+    font-size: 14px;
+    font-weight: 500;
+    text-decoration: none;
+    transition: background-color var(--fast) var(--ease-standard), color var(--fast) var(--ease-standard);
+  }
+
+  .dash-nav-link:hover {
+    background: var(--surface-subtle);
+    color: var(--fg);
+  }
+
+  .dash-nav-link[data-active="true"] {
+    background: var(--brand-soft);
+    color: var(--brand);
+    font-weight: 600;
+  }
+
+  .dash-nav-link[aria-disabled="true"] {
+    opacity: 0.62;
+    cursor: default;
+  }
+
+  .dash-nav-link[aria-disabled="true"]:hover {
+    background: transparent;
+  }
+
+  .dash-main-col {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .dash-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    height: var(--topbar-height);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s3);
+    padding: 0 var(--s6);
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .dash-content {
+    flex: 1;
+    width: 100%;
+    max-width: 1280px;
+    padding: var(--s6) var(--s8) var(--s12);
+  }
+
+  .dash-panel {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .dash-drawer-backdrop {
+    display: none;
+  }
+
+  .dash-mobile-trigger {
+    display: none;
+  }
+
+  .dash-auth-shell {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    color: var(--fg);
+  }
+
+  .dash-auth-card {
+    width: 100%;
+    max-width: 440px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-sm);
+    padding: var(--s8);
+  }
+
+  @media (max-width: 1023px) {
+    .dash-app {
+      grid-template-columns: 72px minmax(0, 1fr);
+    }
+
+    .dash-sidebar-header .lk-brand span,
+    .dash-nav-label,
+    .dash-nav-group-label,
+    .dash-sidebar-footer-text {
+      display: none;
+    }
+
+    .dash-nav-link {
+      justify-content: center;
+      padding: 0;
+    }
+
+    .dash-content {
+      padding: var(--s5) var(--s6) var(--s12);
+    }
+  }
+
+  @media (max-width: 767px) {
+    .dash-app {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .dash-mobile-trigger {
+      display: inline-flex;
+    }
+
+    .dash-sidebar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 260px;
+      transform: translateX(-100%);
+      box-shadow: var(--shadow-md);
+      z-index: 50;
+    }
+
+    .dash-sidebar[data-open="true"] {
+      transform: translateX(0);
+    }
+
+    .dash-sidebar-header .lk-brand span,
+    .dash-nav-label,
+    .dash-nav-group-label,
+    .dash-sidebar-footer-text {
+      display: initial;
+    }
+
+    .dash-nav-link {
+      justify-content: flex-start;
+      padding: 0 var(--s3);
+    }
+
+    .dash-drawer-backdrop[data-open="true"] {
+      display: block;
+      position: fixed;
+      inset: 0;
+      background: var(--backdrop);
+      z-index: 40;
+    }
+
+    .dash-topbar {
+      padding: 0 var(--s4);
+    }
+
+    .dash-content {
+      padding: var(--s4) var(--s4) var(--s12);
+    }
+
+    .dash-auth-card {
+      padding: var(--s6) var(--s5);
+    }
+  }
+}

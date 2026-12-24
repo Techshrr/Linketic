@@ -1,0 +1,97 @@
+name: Linketic CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts-and-docs:
+    name: 契约与中文规范校验
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          python -m venv .venv
+          .venv/bin/pip install -r qa/requirements.txt
+          .venv/bin/python qa/validate.py
+
+  go-and-db:
+    name: Go 静态检查、迁移、冒烟与单测
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: linketic_ci
+          POSTGRES_PASSWORD: ci_ephemeral_only_password
+          POSTGRES_DB: linketic_test
+          TZ: UTC
+        ports:
+          - 127.0.0.1:54329:5432
+        options: >-
+          --health-cmd="pg_isready -U linketic_ci -d linketic_test"
+          --health-interval=3s
+          --health-timeout=3s
+          --health-retries=20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 127.0.0.1:63799:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=3s
+          --health-timeout=3s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24.13"
+      - name: 安装 Goose 与 sqlc
+        run: |
+          go install github.com/pressly/goose/v3/cmd/goose@v3.24.1
+          go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.28.0
+      - name: Go 格式、vet、竞态测试与构建
+        run: |
+          test -z "$(gofmt -l cmd internal)"
+          go vet ./...
+          go test -race -count=1 ./...
+          go build ./...
+      - name: 空库迁移与 db-smoke 校验
+        env:
+          PGPASSWORD: ci_ephemeral_only_password
+          POSTGRES_DSN: postgres://linketic_ci:ci_ephemeral_only_password@127.0.0.1:54329/linketic_test?sslmode=disable&TimeZone=UTC
+        run: |
+          goose -dir db/postgres postgres "$POSTGRES_DSN" up
+          psql "$POSTGRES_DSN" -v ON_ERROR_STOP=1 -f qa/db-smoke.sql
+          APP_ENV=test go run ./cmd/seed
+          APP_ENV=test go run ./cmd/seed
+
+  frontend:
+    name: 前端契约生成、类型检查与构建
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.7.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec openapi-typescript contracts/openapi.yaml -o packages/api-client/src/schema.d.ts
+      - run: pnpm -r --if-present lint
+      - run: pnpm -r --if-present typecheck
+      - run: pnpm -r --if-present build

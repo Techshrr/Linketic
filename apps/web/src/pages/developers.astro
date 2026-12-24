@@ -1,0 +1,21 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+---
+
+<BaseLayout title="开发者 · Linketic">
+  <div class="site-container doc-page">
+    <h1>开发者与 API</h1>
+    <p class="doc-lead">通过统一 REST API 管理链接、资源、域名与空间操作。</p>
+    <div class="doc-card">
+      <p style="margin:0;color:var(--muted);">
+        当前为本地开发环境 M0 骨架页面。接口契约以仓库内 <code>contracts/openapi.yaml</code> 为单一真相源，快速开始与鉴权示例仅使用替代凭证。
+      </p>
+      <p style="margin:0;font-size:13px;color:var(--muted);">
+        本地开发代理：<code>/api/v1</code> 转发至 <code>http://127.0.0.1:18080</code>。
+      </p>
+      <div>
+        <a href="/" class="lk-btn lk-btn-secondary">返回首页</a>
+      </div>
+    </div>
+  </div>
+</BaseLayout>

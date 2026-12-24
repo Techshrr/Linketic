@@ -1,0 +1,27 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { StatusBadge } from "@linketic/ui";
+---
+
+<BaseLayout title="服务状态 · Linketic">
+  <div class="site-container doc-page">
+    <h1>服务状态</h1>
+    <p class="doc-lead">展示平台核心组件运行状态与维护公告。</p>
+    <div class="doc-card">
+      <div>
+        <StatusBadge
+          tone="neutral"
+          icon="pending"
+          label="状态未知"
+          reason="尚未接入实时监控数据源"
+        />
+      </div>
+      <p style="margin:0;color:var(--muted);">
+        依据状态页透明原则，在监控数据源不可用或未接入时仅显示「状态未知」，不展示任何模拟可用率或虚假 SLA 数字。
+      </p>
+      <p style="margin:0;font-size:13px;color:var(--muted);">
+        当前静态站健康检查路径：<a href="/health">/health</a>
+      </p>
+    </div>
+  </div>
+</BaseLayout>

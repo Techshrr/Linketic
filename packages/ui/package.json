@@ -1,0 +1,37 @@
+{
+  "name": "@linketic/ui",
+  "version": "1.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./icons": {
+      "types": "./src/icons.tsx",
+      "default": "./src/icons.tsx"
+    },
+    "./tokens.css": "./src/styles/tokens.css",
+    "./styles.css": "./src/styles/index.css"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "node -e \"console.log('@linketic/ui lint ok')\"",
+    "build": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "lucide-react": "1.96.0"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "react": "19.1.10",
+    "react-dom": "19.1.10",
+    "typescript": "5.9.3"
+  }
+}

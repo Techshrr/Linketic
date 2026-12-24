@@ -1,0 +1,80 @@
+---
+import "@linketic/ui/styles.css";
+import "../styles/site.css";
+import { SiteHeader } from "../components/SiteHeader";
+
+interface Props {
+  title: string;
+  description?: string;
+  noIndex?: boolean;
+}
+
+const {
+  title,
+  description = "一个链接，分享网址、文件、文本和主页。面向运营、开发者、创作者与团队的简体中文链接与内容分发平台。",
+  noIndex = false,
+} = Astro.props;
+
+const appOrigin = import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173";
+const currentPath = Astro.url.pathname;
+const canonicalUrl = new URL(currentPath, Astro.site || "http://127.0.0.1:4321").toString();
+---
+
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonicalUrl} />
+    {noIndex ? <meta name="robots" content="noindex, nofollow" /> : null}
+    <meta property="og:locale" content="zh_CN" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonicalUrl} />
+    <script is:inline>
+      (function () {
+        try {
+          var saved = localStorage.getItem("linketic-theme");
+          var theme =
+            saved === "dark" || saved === "light"
+              ? saved
+              : window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+                ? "dark"
+                : "light";
+          document.documentElement.setAttribute("data-theme", theme);
+        } catch (e) {
+          document.documentElement.setAttribute("data-theme", "light");
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <a class="lk-skip-link" href="#main-content">跳到主要内容</a>
+    <div class="site-shell">
+      <SiteHeader client:load currentPath={currentPath} appOrigin={appOrigin} />
+
+      <main id="main-content" class="site-main" tabindex="-1">
+        <slot />
+      </main>
+
+      <footer class="site-footer">
+        <div class="site-container site-footer-inner">
+          <div class="site-footer-meta">
+            <span class="lk-brand" style="font-size:16px">Linketic</span>
+            <p class="site-footer-copy">简体中文 · 本地开发预览（M0 基础骨架）</p>
+          </div>
+          <nav class="site-footer-links" aria-label="页脚导航">
+            <a href="/legal/terms">法律</a>
+            <a href="/abuse">举报</a>
+            <a href="/status">服务状态</a>
+            <a href="/contact">联系方式</a>
+          </nav>
+        </div>
+      </footer>
+    </div>
+  </body>
+</html>

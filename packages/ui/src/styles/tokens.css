@@ -1,0 +1,93 @@
+/* 同步自 product/ui/tokens.css —— Linketic 设计令牌（亮暗双主题） */
+:root {
+  color-scheme: light;
+  --bg: #f7f8fa;
+  --surface: #fff;
+  --fg: #172033;
+  --muted: #506079;
+  --line: #dce1e9;
+  --control: #788599;
+  --brand: #1649c6;
+  --on-brand: #fff;
+  --focus: #2857d9;
+  --ok: #12683d;
+  --warn: #884600;
+  --danger: #b32230;
+  --font: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 20px;
+  --s6: 24px;
+  --s8: 32px;
+  --s12: 48px;
+  --radius-control: 8px;
+  --radius-panel: 12px;
+  --fast: 140ms;
+  --normal: 200ms;
+
+  /* 基于原生令牌计算的派生色（自动随亮暗主题切换） */
+  --surface-subtle: #eff2f6;
+  --surface-hover: #e8edf4;
+  --brand-hover: #123ca6;
+  --brand-soft: color-mix(in srgb, var(--brand) 9%, var(--surface));
+  --ok-soft: color-mix(in srgb, var(--ok) 10%, var(--surface));
+  --warn-soft: color-mix(in srgb, var(--warn) 10%, var(--surface));
+  --danger-soft: color-mix(in srgb, var(--danger) 9%, var(--surface));
+  --danger-hover: #931926;
+  --shadow-sm: 0 1px 2px rgba(23, 32, 51, 0.06);
+  --shadow-md: 0 10px 30px rgba(23, 32, 51, 0.12);
+  --backdrop: rgba(16, 20, 28, 0.48);
+
+  /* 尺寸基准（docs/04-design.md） */
+  --control-height: 40px;
+  --control-height-sm: 34px;
+  --control-height-lg: 48px;
+  --touch-target: 44px;
+  --topbar-height: 56px;
+  --sidebar-width: 224px;
+  --container-max: 1160px;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #10141c;
+  --surface: #171e2a;
+  --fg: #f2f5fa;
+  --muted: #b6c3d6;
+  --line: #344052;
+  --control: #8997ad;
+  --brand: #a0bbff;
+  --on-brand: #0d204b;
+  --focus: #bbceff;
+  --ok: #79dcac;
+  --warn: #ffd387;
+  --danger: #ff9fa8;
+
+  --surface-subtle: #1e2736;
+  --surface-hover: #253042;
+  --brand-hover: #b8cbff;
+  --brand-soft: color-mix(in srgb, var(--brand) 14%, var(--surface));
+  --ok-soft: color-mix(in srgb, var(--ok) 14%, var(--surface));
+  --warn-soft: color-mix(in srgb, var(--warn) 14%, var(--surface));
+  --danger-soft: color-mix(in srgb, var(--danger) 14%, var(--surface));
+  --danger-hover: #ffb6bd;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 12px 34px rgba(0, 0, 0, 0.42);
+  --backdrop: rgba(4, 7, 12, 0.68);
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --fast: 0ms;
+    --normal: 0ms;
+  }
+}

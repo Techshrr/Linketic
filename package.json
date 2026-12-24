@@ -1,0 +1,29 @@
+{
+  "name": "linketic",
+  "private": true,
+  "version": "1.0.1",
+  "type": "module",
+  "packageManager": "pnpm@10.7.1",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "doctor": "node scripts/doctor.mjs",
+    "infra:up": "node scripts/infra-up.mjs",
+    "infra:stop": "node scripts/infra-stop.mjs",
+    "db:migrate": "node scripts/db-migrate.mjs",
+    "db:seed": "node scripts/db-seed.mjs",
+    "generate": "node scripts/generate.mjs",
+    "dev": "node scripts/dev.mjs",
+    "lint": "node scripts/lint.mjs",
+    "typecheck": "node scripts/typecheck.mjs",
+    "test": "node scripts/test.mjs",
+    "test:e2e": "node scripts/test-e2e.mjs",
+    "build": "node scripts/build.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,242 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/linketic/linketic/internal/platform/crypto"
+	"github.com/linketic/linketic/internal/platform/secrets"
+)
+
+// Config 是 Linketic 各 Go 服务的统一运行时配置。
+type Config struct {
+	AppEnv    string
+	Region    string
+	BrandName string
+
+	WebOrigin   string
+	AppOrigin   string
+	StaffOrigin string
+	ShortHost   string
+	FileHost    string
+	SaaSTarget  string
+
+	CoreAPIAddr               string
+	StaffAPIAddr              string
+	EdgeRouterAddr            string
+	WorkerHealthAddr          string
+	AnalyticsWorkerHealthAddr string
+
+	PostgresDSN   string
+	RedisURL      string
+	ClickHouseDSN string
+	S3Endpoint    string
+	S3Bucket      string
+	S3Region      string
+
+	MailMode     string
+	SMTPTestHost string
+	SMTPTestPort int
+	MailFrom     string
+	SupportEmail string
+	AbuseEmail   string
+
+	AuthMode    string
+	ThreatMode  string
+	BillingMode string
+	DomainMode  string
+
+	SessionSecret      string
+	FieldEncryptionKey string
+	AnalyticsDailyKey  string
+	DevSecretsPath     string
+
+	CookieSecure bool
+
+	AllowRealEmail       bool
+	AllowExternalPublish bool
+	AllowPaidCheckout    bool
+	EnableGoogleOneTap   bool
+	EnableSmartRouting   bool
+	EnableWebhooks       bool
+}
+
+// Load 从环境变量加载配置；仅在 development/test 模式下允许从 .local/dev-secrets.json 补齐缺失密钥。
+func Load() (Config, error) {
+	appEnv := envOr("APP_ENV", "development")
+	cfg := Config{
+		AppEnv:                    appEnv,
+		Region:                    envOr("REGION", "global"),
+		BrandName:                 envOr("BRAND_NAME", "Linketic"),
+		WebOrigin:                 envOr("WEB_ORIGIN", "http://127.0.0.1:4321"),
+		AppOrigin:                 envOr("APP_ORIGIN", "http://127.0.0.1:5173"),
+		StaffOrigin:               envOr("STAFF_ORIGIN", "http://127.0.0.1:5174"),
+		ShortHost:                 envOr("SHORT_HOST", "s.gojet.test"),
+		FileHost:                  envOr("FILE_HOST", "f.content.test"),
+		SaaSTarget:                envOr("SAAS_TARGET", "cname.edge.test"),
+		CoreAPIAddr:               envOr("CORE_API_ADDR", "127.0.0.1:18080"),
+		EdgeRouterAddr:            envOr("EDGE_ROUTER_ADDR", "127.0.0.1:18081"),
+		StaffAPIAddr:              envOr("STAFF_API_ADDR", "127.0.0.1:18082"),
+		WorkerHealthAddr:          envOr("WORKER_HEALTH_ADDR", "127.0.0.1:18083"),
+		AnalyticsWorkerHealthAddr: envOr("ANALYTICS_WORKER_HEALTH_ADDR", "127.0.0.1:18084"),
+		PostgresDSN:               strings.TrimSpace(os.Getenv("POSTGRES_DSN")),
+		RedisURL:                  strings.TrimSpace(os.Getenv("REDIS_URL")),
+		ClickHouseDSN:             strings.TrimSpace(os.Getenv("CLICKHOUSE_DSN")),
+		S3Endpoint:                strings.TrimSpace(os.Getenv("S3_ENDPOINT")),
+		S3Bucket:                  strings.TrimSpace(os.Getenv("S3_PRIVATE_BUCKET")),
+		S3Region:                  strings.TrimSpace(os.Getenv("S3_REGION")),
+		MailMode:                  envOr("MAIL_MODE", "mailpit"),
+		SMTPTestHost:              envOr("SMTP_TEST_HOST", "127.0.0.1"),
+		SMTPTestPort:              envIntOr("SMTP_TEST_PORT", 10259),
+		MailFrom:                  envOr("MAIL_FROM", "noreply@linketic.test"),
+		SupportEmail:              envOr("SUPPORT_EMAIL", "support@linketic.test"),
+		AbuseEmail:                envOr("ABUSE_EMAIL", "abuse@linketic.test"),
+		AuthMode:                  envOr("AUTH_MODE", "local_fixture"),
+		ThreatMode:                envOr("THREAT_MODE", "fixture"),
+		BillingMode:               envOr("BILLING_MODE", "fixture"),
+		DomainMode:                envOr("DOMAIN_MODE", "fixture"),
+		SessionSecret:             strings.TrimSpace(os.Getenv("SESSION_SECRET")),
+		FieldEncryptionKey:        strings.TrimSpace(os.Getenv("FIELD_ENCRYPTION_KEY")),
+		AnalyticsDailyKey:         strings.TrimSpace(os.Getenv("ANALYTICS_DAILY_KEY")),
+		DevSecretsPath:            strings.TrimSpace(os.Getenv("DEV_SECRETS_PATH")),
+		CookieSecure:              envBoolOr("COOKIE_SECURE", appEnv == "production" || appEnv == "staging"),
+		AllowRealEmail:            envBoolOr("ALLOW_REAL_EMAIL", false),
+		AllowExternalPublish:      envBoolOr("ALLOW_EXTERNAL_PUBLISH", false),
+		AllowPaidCheckout:         envBoolOr("ALLOW_PAID_CHECKOUT", false),
+		EnableGoogleOneTap:        envBoolOr("ENABLE_GOOGLE_ONETAP", false),
+		EnableSmartRouting:        envBoolOr("ENABLE_SMART_ROUTING", false),
+		EnableWebhooks:            envBoolOr("ENABLE_WEBHOOKS", false),
+	}
+
+	if (cfg.AppEnv == "development" || cfg.AppEnv == "test") && cfg.DevSecretsPath != "" {
+		if ds, err := secrets.NewStore(cfg.DevSecretsPath).Load(); err == nil {
+			if cfg.SessionSecret == "" {
+				cfg.SessionSecret = ds.SessionSecret
+			}
+			if cfg.FieldEncryptionKey == "" {
+				cfg.FieldEncryptionKey = ds.FieldEncryptionKey
+			}
+			if cfg.AnalyticsDailyKey == "" {
+				cfg.AnalyticsDailyKey = ds.AnalyticsDailyKey
+			}
+		}
+	}
+
+	if err := cfg.Validate(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+// Validate 执行严格的环境门禁检查（AT-004）。
+// APP_ENV=production 时拒绝任何 fixture/mailpit、空密钥、弱密钥、非 HTTPS 或不安全 Cookie。
+func (c Config) Validate() error {
+	var errs []string
+
+	switch c.AppEnv {
+	case "development", "test", "staging", "production":
+	default:
+		errs = append(errs, fmt.Sprintf("不支持的 APP_ENV=%q（仅允许 development/test/staging/production）", c.AppEnv))
+	}
+	switch c.Region {
+	case "global", "cn":
+	default:
+		errs = append(errs, fmt.Sprintf("不支持的 REGION=%q（仅允许 global/cn）", c.Region))
+	}
+
+	if c.AppEnv == "production" {
+		if c.DevSecretsPath != "" {
+			errs = append(errs, "生产环境禁止设置 DEV_SECRETS_PATH")
+		}
+		for name, mode := range map[string]string{
+			"AUTH_MODE":    c.AuthMode,
+			"THREAT_MODE":  c.ThreatMode,
+			"BILLING_MODE": c.BillingMode,
+			"DOMAIN_MODE":  c.DomainMode,
+			"MAIL_MODE":    c.MailMode,
+		} {
+			lower := strings.ToLower(strings.TrimSpace(mode))
+			if lower == "" || lower == "fixture" || lower == "local_fixture" || lower == "mailpit" || lower == "mock" || lower == "fake" {
+				errs = append(errs, fmt.Sprintf("生产环境禁止 %s=%q", name, mode))
+			}
+		}
+		if c.SessionSecret == "" {
+			errs = append(errs, "生产环境缺少 SESSION_SECRET")
+		}
+		if c.FieldEncryptionKey == "" {
+			errs = append(errs, "生产环境缺少 FIELD_ENCRYPTION_KEY")
+		} else if keyBytes, err := crypto.DecodeKey(c.FieldEncryptionKey); err != nil || len(keyBytes) != 32 {
+			errs = append(errs, "生产环境 FIELD_ENCRYPTION_KEY 必须为 32 字节（base64 或 64 位 hex）")
+		}
+		if c.AnalyticsDailyKey == "" {
+			errs = append(errs, "生产环境缺少 ANALYTICS_DAILY_KEY")
+		}
+		if !c.CookieSecure {
+			errs = append(errs, "生产环境必须启用 COOKIE_SECURE=true")
+		}
+		for name, origin := range map[string]string{
+			"WEB_ORIGIN":   c.WebOrigin,
+			"APP_ORIGIN":   c.AppOrigin,
+			"STAFF_ORIGIN": c.StaffOrigin,
+		} {
+			if !strings.HasPrefix(strings.ToLower(origin), "https://") {
+				errs = append(errs, fmt.Sprintf("生产环境 %s 必须使用 https://，当前=%q", name, origin))
+			}
+		}
+	}
+
+	if len(errs) > 0 {
+		return errors.New("配置门禁校验失败：" + strings.Join(errs, "；"))
+	}
+	return nil
+}
+
+// IsDevOrTest 返回是否为本地开发或测试环境。
+func (c Config) IsDevOrTest() bool {
+	return c.AppEnv == "development" || c.AppEnv == "test"
+}
+
+// SessionCookieName 返回会话 Cookie 名称：
+// 生产或启用 Secure 时强制使用 __Host-lk 前缀（配合 Secure + HttpOnly + SameSite=Lax + Path=/）；
+// 仅本地 HTTP 127.0.0.1 开发/测试环境允许使用 lk_dev_session 避免 __Host- 在非 HTTPS 下被拒。
+func (c Config) SessionCookieName() string {
+	if c.AppEnv == "production" || c.CookieSecure {
+		return "__Host-lk"
+	}
+	return "lk_dev_session"
+}
+
+func envOr(key, fallback string) string {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	return v
+}
+
+func envIntOr(key string, fallback int) int {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return fallback
+	}
+	return n
+}
+
+func envBoolOr(key string, fallback bool) bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	switch v {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return fallback
+	}
+}

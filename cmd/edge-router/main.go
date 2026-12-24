@@ -1,0 +1,95 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/linketic/linketic/internal/httpapi"
+	"github.com/linketic/linketic/internal/platform/config"
+	"github.com/linketic/linketic/internal/platform/db"
+	"github.com/linketic/linketic/internal/platform/logx"
+)
+
+func main() {
+	cfg, err := config.Load()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "edge-router 启动被拒绝: %v\n", err)
+		os.Exit(1)
+	}
+	logger := logx.New("edge-router", cfg.AppEnv, slog.LevelInfo)
+
+	if cfg.PostgresDSN == "" {
+		logger.Error("缺少必要依赖配置 POSTGRES_DSN，拒绝启动")
+		os.Exit(1)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	pool, err := db.Open(ctx, cfg.PostgresDSN)
+	if err != nil {
+		logger.Error("初始化 PostgreSQL 只读连接失败", slog.String("error", "database_connect_failed"))
+		os.Exit(1)
+	}
+	defer pool.Close()
+
+	checks := []httpapi.DependencyCheck{
+		{
+			Name:     "self",
+			Critical: true,
+			Check: func(context.Context) (bool, string, error) {
+				return false, "正常", nil
+			},
+		},
+		{
+			Name:     "postgres",
+			Critical: true,
+			Check: func(c context.Context) (bool, string, error) {
+				if err := db.Ping(c, pool); err != nil {
+					return false, "PostgreSQL 不可读", err
+				}
+				return false, "可读", nil
+			},
+		},
+	}
+
+	srv := &http.Server{
+		Addr: cfg.EdgeRouterAddr,
+		Handler: httpapi.NewEdgeRouter(httpapi.RouterDeps{
+			Config:      cfg,
+			Logger:      logger,
+			Checks:      checks,
+			ServiceName: "edge-router",
+		}),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		logger.Info("访客边缘网关已启动", slog.String("addr", cfg.EdgeRouterAddr))
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+	}()
+
+	select {
+	case <-ctx.Done():
+		logger.Info("收到停止信号，正在优雅关闭 edge-router")
+	case err := <-errCh:
+		logger.Error("边缘网关异常退出", slog.String("error", err.Error()))
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(shutdownCtx)
+}

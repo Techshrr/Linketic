@@ -1,8 +1,8 @@
 ﻿ID,阶段,优先级,功能,执行方法,通过标准,状态,实测结果,证据路径
-AT-001,M0,P0,空目录初始化,在独立测试目录运行 doctor 与 dev,仅创建项目自有文件，健康检查通过,未执行,,
-AT-002,M0,P0,空数据库迁移,应用两份 Goose Up 并跑 db-smoke,60 张领域表，5 个套餐版本，夹具回滚,未执行,,
-AT-003,M0,P0,类型与接口,导出并生成 TS 与 Go，编译后空值往返,无契约差异，省略和 null 有区分,未执行,,
-AT-004,M0,P0,环境防混用,production 配置 fake 或空密钥启动,服务拒绝启动或相应能力明确关闭,未执行,,
+AT-001,M0,P0,空目录初始化,在独立测试目录运行 doctor 与 dev,仅创建项目自有文件，健康检查通过,自动化通过,pnpm run doctor 20/20 OK（注：pnpm doctor 与 pnpm 10 内置命令冲突，需用 pnpm run doctor）；5 个 Go 服务端口 /livez 与 /readyz 及 18080/18081/18082 隔离（12/12 PASS）；analytics-worker 无 ClickHouse 返回 200 degraded；三前端 12/12 Playwright 多视口通过（0 console/page error）；5173 拒 /api/v1/staff*、5174 拒客户 API 返回 404 problem+json；astro dev 代理 /api/v1/meta 200（static preview 不代理，待反代）。未测：真实空白克隆机新目录冷启。,artifacts/qa/m0-live-check.json; artifacts/e2e/screenshots/
+AT-002,M0,P0,空数据库迁移,应用两份 Goose Up 并跑 db-smoke,60 张领域表，5 个套餐版本，夹具回滚,自动化通过,linketic_dev 与 linketic_test 均已应用 Goose 001/002（version 0/1/2），各 60 张领域表、5 个套餐种子；linketic_test 重跑 qa/db-smoke.sql（ON_ERROR_STOP=1）全部通过并回滚（users=0、plan_versions=5）；linketic_dev 幂等种子核验 domains=2、workspaces=3、users=6、members=6、staff=5（五角色各 1）、legal_versions=3、legal_events=18。,db/postgres/001_core.sql; db/postgres/002_plans.sql; qa/db-smoke.sql
+AT-003,M0,P0,类型与接口,导出并生成 TS 与 Go，编译后空值往返,无契约差异，省略和 null 有区分,自动化通过（Go 用显式 DTO 替代生成）,pnpm generate 成功生成 packages/api-client/src/schema.d.ts（openapi-typescript 7.13.0，341.5ms）；qa/validate.py PASS（155 operations、19 schemas、30 cases、37 封中文邮件模板、法律变量、套餐种子）；internal/platform/jsonx 严格解码（拒未知字段/重复键/尾随/超限）与 OptionalNullable 三态单测全部 PASS。兼容性说明：oapi-codegen v2.4.1 不支持 OpenAPI 3.1 anyOf+null，源契约保持只读未改。,contracts/generated/README.md; artifacts/qa/m0-static-audit.json
+AT-004,M0,P0,环境防混用,production 配置 fake 或空密钥启动,服务拒绝启动或相应能力明确关闭,自动化通过,go test -v -tags=integration ./tests/integration -run TestM0ProductionGuard（6/6 PASS）：core-api、edge-router、worker 在 APP_ENV=production 且空密钥或配置 fixture/local_fixture/mailpit 时均以退出码 1 拒绝启动，错误日志未泄露哨兵密钥；internal/platform/config 单测 2/2 PASS。,tests/integration/m0_env_guard_test.go
 AT-005,M1,P0,登录交接,首页输入网址后取消登录再回来,原输入保留，不产生公开分享,未执行,,
 AT-006,M1,P0,邮箱验证,邮箱注册链接由预取器 GET 再由本人提交,只有有效提交激活，欢迎信仅一次,未执行,,
 AT-007,M1,P0,并发建号,同邮箱两次验证，跨窗口重放,一个主体、一份初始权益和个人空间,未执行,,

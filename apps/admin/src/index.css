@@ -1,0 +1,177 @@
+@layer theme, base, ui, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@import "@linketic/ui/styles.css" layer(ui);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@layer components {
+  .adm-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s2) var(--s4);
+    padding: 8px var(--s6);
+    background: var(--warn-soft);
+    color: var(--warn);
+    border-bottom: 1px solid color-mix(in srgb, var(--warn) 28%, var(--line));
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .adm-app {
+    display: grid;
+    grid-template-columns: 256px minmax(0, 1fr);
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--fg);
+  }
+
+  .adm-sidebar {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+    border-right: 1px solid var(--line);
+    z-index: 30;
+    transition: transform var(--normal) var(--ease-standard);
+  }
+
+  .adm-sidebar-header {
+    height: var(--topbar-height);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 var(--s4);
+    border-bottom: 1px solid var(--line);
+    gap: var(--s2);
+  }
+
+  .adm-nav {
+    flex: 1;
+    overflow-y: auto;
+    padding: var(--s3);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .adm-nav-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s2);
+    min-height: var(--control-height);
+    padding: 0 var(--s3);
+    border-radius: var(--radius-control);
+    color: var(--fg);
+    font-size: 14px;
+    font-weight: 500;
+    white-space: nowrap;
+    text-decoration: none;
+  }
+
+  .adm-nav-item:hover {
+    background: var(--surface-subtle);
+  }
+
+  .adm-nav-item[data-active="true"] {
+    background: var(--brand-soft);
+    color: var(--brand);
+    font-weight: 600;
+  }
+
+  .adm-nav-item[aria-disabled="true"] {
+    opacity: 0.66;
+    cursor: default;
+  }
+
+  .adm-nav-item[aria-disabled="true"]:hover {
+    background: transparent;
+  }
+
+  .adm-main-col {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .adm-topbar {
+    height: var(--topbar-height);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s3);
+    padding: 0 var(--s6);
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .adm-content {
+    flex: 1;
+    width: 100%;
+    max-width: 1280px;
+    padding: var(--s6) var(--s8) var(--s12);
+  }
+
+  .adm-panel {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .adm-mobile-trigger {
+    display: none;
+  }
+
+  .adm-drawer-backdrop {
+    display: none;
+  }
+
+  @media (max-width: 900px) {
+    .adm-app {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .adm-mobile-trigger {
+      display: inline-flex;
+    }
+
+    .adm-sidebar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 268px;
+      transform: translateX(-100%);
+      box-shadow: var(--shadow-md);
+      z-index: 50;
+    }
+
+    .adm-sidebar[data-open="true"] {
+      transform: translateX(0);
+    }
+
+    .adm-drawer-backdrop[data-open="true"] {
+      display: block;
+      position: fixed;
+      inset: 0;
+      background: var(--backdrop);
+      z-index: 40;
+    }
+
+    .adm-banner {
+      padding: 8px var(--s4);
+    }
+
+    .adm-topbar {
+      padding: 0 var(--s4);
+    }
+
+    .adm-content {
+      padding: var(--s4) var(--s4) var(--s12);
+    }
+  }
+}

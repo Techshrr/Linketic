@@ -20,6 +20,7 @@ artifacts/
 .local/
 .private/
 .cache/
+.astro/
 *.dump
 *.backup
 .DS_Store
