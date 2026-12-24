@@ -1,0 +1,459 @@
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useParams } from "@tanstack/react-router";
+import {
+  Alert,
+  Button,
+  ConfirmDialog,
+  EmptyState,
+  Field,
+  QuotaBar,
+  Select,
+  StatusBadge,
+  TextArea,
+  TextInput,
+} from "@linketic/ui";
+import { DashboardShell } from "../components/DashboardShell";
+import { StepUpDialog } from "../components/StepUpDialog";
+import { ApiError, fetchLegalPolicies, formatApiError } from "../lib/api";
+import {
+  cancelSubscription,
+  createCheckout,
+  formatMetricLabel,
+  formatMoney,
+  getWorkspaceBill,
+  listPlans,
+  listWorkspaceInvoices,
+  openBillingPortal,
+  requestRefund,
+  resumeSubscription,
+} from "../lib/apiM7";
+import { useAuth } from "../lib/auth";
+import { buildScopePrefix, useScope } from "../lib/scope";
+import { formatDateTime } from "../lib/resourceStatus";
+
+export function BillingPage() {
+  const { slug } = useParams({ from: "/w/$slug/billing" });
+  const { user, workspaces, loading } = useAuth();
+  const { scope, setWorkspaceScope } = useScope();
+  const currentWs = useMemo(() => workspaces.find((w) => w.slug === slug) ?? null, [workspaces, slug]);
+  const wid = currentWs?.id;
+  const basePrefix = buildScopePrefix({ ...scope, workspaceId: wid ?? null });
+  const isOwner = currentWs?.role === "owner";
+
+  const [planId, setPlanId] = useState("");
+  const [period, setPeriod] = useState<"month" | "year">("month");
+  const [currency, setCurrency] = useState<"CNY" | "USD">("CNY");
+  const [method, setMethod] = useState<"card" | "alipay" | "wechat_pay">("card");
+  const [mode, setMode] = useState<"recurring" | "prepaid">("recurring");
+  const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
+  const [refundInvoiceId, setRefundInvoiceId] = useState("");
+  const [refundReason, setRefundReason] = useState("");
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [msg, setMsg] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [stepUpOpen, setStepUpOpen] = useState(false);
+  const [pendingAction, setPendingAction] = useState<(() => Promise<void>) | null>(null);
+
+  useEffect(() => {
+    setWorkspaceScope({ workspaceId: wid ?? null, workspaceSlug: slug });
+  }, [wid, slug, setWorkspaceScope]);
+
+  // AT-056 双层拦截：微信/支付宝仅支持单次预付，自动切换为 prepaid
+  const isWalletMethod = method === "alipay" || method === "wechat_pay";
+  useEffect(() => {
+    if (isWalletMethod && mode === "recurring") {
+      setMode("prepaid");
+    }
+  }, [isWalletMethod, mode]);
+
+  const plansQuery = useQuery({
+    queryKey: ["public", "plans"],
+    queryFn: ({ signal }) => listPlans(signal),
+    staleTime: 60_000,
+  });
+
+  const policiesQuery = useQuery({
+    queryKey: ["public", "legal"],
+    queryFn: () => fetchLegalPolicies(),
+    staleTime: 60_000,
+  });
+
+  const billQuery = useQuery({
+    queryKey: [...basePrefix, "billing"],
+    queryFn: ({ signal }) => getWorkspaceBill(wid as string, signal),
+    enabled: Boolean(user && wid && isOwner),
+  });
+
+  const invoicesQuery = useQuery({
+    queryKey: [...basePrefix, "invoices"],
+    queryFn: ({ signal }) => listWorkspaceInvoices(wid as string, signal),
+    enabled: Boolean(user && wid && isOwner),
+  });
+
+  const upgradePlans = (plansQuery.data ?? []).filter((p) => p.tier !== "free" && p.tier !== "enterprise");
+  useEffect(() => {
+    if (!planId && upgradePlans.length > 0) {
+      const pro = upgradePlans.find((p) => p.tier === "pro") ?? upgradePlans[0];
+      if (pro) setPlanId(pro.id);
+    }
+  }, [planId, upgradePlans]);
+
+  const runWithStepUp = async (fn: () => Promise<void>) => {
+    setMsg(null);
+    setBusy(true);
+    try {
+      await fn();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 403 && err.code === "step_up_required") {
+        setPendingAction(() => fn);
+        setStepUpOpen(true);
+        return;
+      }
+      setMsg({ tone: "danger", text: formatApiError(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <DashboardShell title="套餐与账单">
+        <div className="dash-panel p-8 text-center text-sm text-[var(--muted)]">加载中…</div>
+      </DashboardShell>
+    );
+  }
+  if (!user || !currentWs || !wid) {
+    return (
+      <DashboardShell title="套餐与账单">
+        <div className="dash-panel p-8">
+          <EmptyState kind="forbidden" title="无权访问计费信息" />
+        </div>
+      </DashboardShell>
+    );
+  }
+
+  const handleCheckout = async (e: FormEvent) => {
+    e.preventDefault();
+    const policy = (policiesQuery.data ?? []).find((p) => p.document === "terms") ?? policiesQuery.data?.[0];
+    if (!planId || !policy) {
+      setMsg({ tone: "warn", text: "未能加载套餐或条款版本，请刷新页面重试。" });
+      return;
+    }
+    await runWithStepUp(async () => {
+      const url = await createCheckout(wid, {
+        plan_id: planId,
+        period,
+        currency,
+        method,
+        mode,
+        policy_id: policy.id,
+      });
+      setCheckoutUrl(url);
+      setMsg({ tone: "ok", text: "已创建沙箱结账会话（不会产生真实扣款）。" });
+    });
+  };
+
+  const bill = billQuery.data;
+  const invoices = invoicesQuery.data ?? [];
+
+  return (
+    <DashboardShell
+      title="套餐与账单"
+      subtitle={`${currentWs.name} · 当前为沙箱计费测试，不产生真实扣款`}
+    >
+      <div className="space-y-6">
+        <Alert tone="warn" title="沙箱计费提示">
+          当前环境使用本地沙箱计费模拟器（<code>BILLING_MODE=fixture</code>），不会发起任何真实信用卡、支付宝或微信支付扣款。
+        </Alert>
+
+        {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
+
+        {!isOwner ? (
+          <div className="dash-panel p-8">
+            <EmptyState
+              kind="forbidden"
+              title="仅空间所有者可管理订阅与付款"
+              description={`当前工作空间处于「${currentWs.tier}」套餐。如需升级额度、查看发票或申请退款，请联系空间所有者。`}
+            />
+          </div>
+        ) : (
+          <>
+            {/* 当前订阅与配额 */}
+            <section className="dash-panel space-y-4 p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-semibold text-[var(--fg)]">
+                    当前套餐：{bill?.tier ?? currentWs.tier}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[var(--muted)]">
+                    模式：{bill?.mode || "—"} · 状态：{bill?.status || "active"}
+                    {bill?.renew_at ? ` · 下次续费：${formatDateTime(bill.renew_at)}` : ""}
+                    {bill?.end_at ? ` · 到期时间：${formatDateTime(bill.end_at)}` : ""}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() =>
+                      void runWithStepUp(async () => {
+                        const url = await openBillingPortal(wid);
+                        setCheckoutUrl(url);
+                        setMsg({ tone: "ok", text: "已生成沙箱账单管理链接。" });
+                      })
+                    }
+                  >
+                    账单门户
+                  </Button>
+                  {bill?.status === "cancelling" ? (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() =>
+                        void runWithStepUp(async () => {
+                          await resumeSubscription(wid);
+                          await billQuery.refetch();
+                          setMsg({ tone: "ok", text: "已恢复自动续费。" });
+                        })
+                      }
+                    >
+                      恢复续费
+                    </Button>
+                  ) : bill?.tier && bill.tier !== "free" ? (
+                    <Button variant="danger" size="sm" onClick={() => setCancelOpen(true)}>
+                      期末取消续费
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="grid gap-4 pt-2 md:grid-cols-2">
+                {(bill?.usage ?? []).map((u) => (
+                  <QuotaBar
+                    key={u.metric}
+                    label={formatMetricLabel(u.metric)}
+                    used={u.used}
+                    reserved={u.reserved}
+                    limit={u.limit ?? Math.max(u.used + u.reserved, 1)}
+                  />
+                ))}
+              </div>
+            </section>
+
+            {/* 升级结账 */}
+            <section className="dash-panel max-w-2xl space-y-4 p-6">
+              <h2 className="text-base font-semibold text-[var(--fg)]">升级套餐（沙箱结账）</h2>
+              <form className="space-y-4" onSubmit={handleCheckout}>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="目标套餐">
+                    {(props) => (
+                      <Select {...props} value={planId} onChange={(e) => setPlanId(e.target.value)}>
+                        {upgradePlans.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.tier.toUpperCase()}
+                          </option>
+                        ))}
+                      </Select>
+                    )}
+                  </Field>
+                  <Field label="计费周期">
+                    {(props) => (
+                      <Select {...props} value={period} onChange={(e) => setPeriod(e.target.value as "month" | "year")}>
+                        <option value="month">按月计费</option>
+                        <option value="year">按年计费（8 折）</option>
+                      </Select>
+                    )}
+                  </Field>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <Field label="币种">
+                    {(props) => (
+                      <Select {...props} value={currency} onChange={(e) => setCurrency(e.target.value as "CNY" | "USD")}>
+                        <option value="CNY">CNY（人民币）</option>
+                        <option value="USD">USD（美元）</option>
+                      </Select>
+                    )}
+                  </Field>
+                  <Field label="支付方式">
+                    {(props) => (
+                      <Select
+                        {...props}
+                        value={method}
+                        onChange={(e) => setMethod(e.target.value as "card" | "alipay" | "wechat_pay")}
+                      >
+                        <option value="card">信用卡 / 借记卡</option>
+                        <option value="alipay">支付宝</option>
+                        <option value="wechat_pay">微信支付</option>
+                      </Select>
+                    )}
+                  </Field>
+                  <Field label="计费模式">
+                    {(props) => (
+                      <Select
+                        {...props}
+                        value={mode}
+                        disabled={isWalletMethod}
+                        onChange={(e) => setMode(e.target.value as "recurring" | "prepaid")}
+                      >
+                        <option value="recurring" disabled={isWalletMethod}>
+                          自动续费
+                        </option>
+                        <option value="prepaid">单次预付</option>
+                      </Select>
+                    )}
+                  </Field>
+                </div>
+
+                {isWalletMethod ? (
+                  <Alert tone="info">
+                    微信/支付宝仅支持单次预付，不支持自动续费（服务端同步强校验）。
+                  </Alert>
+                ) : null}
+
+                <Button type="submit" variant="primary" pending={busy} loadingLabel="创建结账会话…">
+                  发起沙箱结账
+                </Button>
+
+                {checkoutUrl ? (
+                  <Alert tone="ok" title="沙箱会话地址已生成">
+                    <span className="lk-mono break-all text-xs">{checkoutUrl}</span>
+                  </Alert>
+                ) : null}
+              </form>
+            </section>
+
+            {/* 发票列表与退款申请 */}
+            <div className="grid gap-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+              <section className="dash-panel overflow-hidden">
+                <div className="border-b border-[var(--line)] px-5 py-3.5">
+                  <h2 className="text-base font-semibold text-[var(--fg)]">账单与发票</h2>
+                </div>
+                {invoices.length === 0 ? (
+                  <div className="p-8">
+                    <EmptyState kind="empty" title="暂无发票记录" />
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="dash-table">
+                      <thead>
+                        <tr>
+                          <th>发票 ID</th>
+                          <th>金额</th>
+                          <th>状态</th>
+                          <th>时间</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {invoices.map((inv) => (
+                          <tr key={inv.id}>
+                            <td className="lk-mono text-xs">{inv.id}</td>
+                            <td className="lk-tabular font-medium">
+                              {formatMoney(inv.amount_minor, inv.currency)}
+                            </td>
+                            <td>
+                              <StatusBadge
+                                tone={inv.state === "paid" ? "ok" : inv.state === "refunded" ? "warn" : "neutral"}
+                                icon="info"
+                                label={inv.state}
+                              />
+                            </td>
+                            <td className="lk-tabular text-xs text-[var(--muted)]">
+                              {formatDateTime(inv.created_at)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+
+              <section className="dash-panel space-y-4 p-6">
+                <h2 className="text-base font-semibold text-[var(--fg)]">申请退款</h2>
+                <p className="text-xs text-[var(--muted)]">
+                  退款申请提交后将由财务岗位复核并按原路处理（累计已退不得超过实付金额）。
+                </p>
+                <Field label="待退款发票 ID">
+                  {(props) => (
+                    <TextInput
+                      {...props}
+                      placeholder="UUID 格式发票 ID"
+                      value={refundInvoiceId}
+                      onChange={(e) => setRefundInvoiceId(e.target.value)}
+                    />
+                  )}
+                </Field>
+                <Field label="退款原因">
+                  {(props) => (
+                    <TextArea
+                      {...props}
+                      rows={3}
+                      placeholder="请说明退款事由…"
+                      value={refundReason}
+                      onChange={(e) => setRefundReason(e.target.value)}
+                    />
+                  )}
+                </Field>
+                <Button
+                  variant="secondary"
+                  disabled={busy || !refundInvoiceId.trim() || !refundReason.trim()}
+                  onClick={() =>
+                    void runWithStepUp(async () => {
+                      const jobId = await requestRefund(
+                        wid,
+                        refundInvoiceId.trim(),
+                        refundReason.trim(),
+                      );
+                      setRefundInvoiceId("");
+                      setRefundReason("");
+                      setMsg({ tone: "ok", text: `已提交退款申请（工单/任务 ID：${jobId}）。` });
+                    })
+                  }
+                >
+                  提交退款申请
+                </Button>
+              </section>
+            </div>
+          </>
+        )}
+      </div>
+
+      <ConfirmDialog
+        open={cancelOpen}
+        onOpenChange={setCancelOpen}
+        title="确认在当前周期结束时取消续费？"
+        description="取消后本周期内仍可正常使用付费权益；降级后超出免费配额的文件与域名不会被自动删除，仅限制新增。"
+        reversible={true}
+        tone="danger"
+        confirmLabel="确认期末取消"
+        onConfirm={async () => {
+          setCancelOpen(false);
+          await runWithStepUp(async () => {
+            await cancelSubscription(wid);
+            await billQuery.refetch();
+            setMsg({ tone: "warn", text: "已设为当前周期结束后停止续费，可随时恢复。" });
+          });
+        }}
+      />
+
+      <StepUpDialog
+        open={stepUpOpen}
+        reason="账单变更、升级与退款属于高敏感操作，需近期身份验证。"
+        onClose={() => {
+          setStepUpOpen(false);
+          setPendingAction(null);
+        }}
+        onSuccess={() => {
+          setStepUpOpen(false);
+          const act = pendingAction;
+          setPendingAction(null);
+          if (act) void runWithStepUp(act);
+        }}
+      />
+    </DashboardShell>
+  );
+}

@@ -485,7 +485,6 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) {
 
 	var detail DetailDTO
 	errSlugTaken := errors.New("slug_taken")
-	errQuotaExceeded := errors.New("quota_exceeded")
 	errDomainDenied := errors.New("domain_denied")
 
 	maxSlugAttempts := 1
@@ -541,39 +540,7 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) {
 				return errDomainDenied
 			}
 
-			var limitsBytes []byte
-			if err := pgtx.QueryRow(r.Context(), `
-				SELECT p.limits FROM workspaces w JOIN plan_versions p ON p.id = w.plan_id WHERE w.id = $1
-			`, wid).Scan(&limitsBytes); err != nil {
-				return err
-			}
-			var limits struct {
-				Creations *int64 `json:"creations"`
-			}
-			_ = json.Unmarshal(limitsBytes, &limits)
-
-			var used, reserved int64
-			if err := pgtx.QueryRow(r.Context(), `
-				SELECT used, reserved FROM usage_buckets
-				WHERE workspace_id = $1 AND metric = 'creations' AND period_key = $2
-			`, wid, periodKey).Scan(&used, &reserved); err != nil {
-				return err
-			}
-			if limits.Creations != nil && used+reserved >= *limits.Creations {
-				return errQuotaExceeded
-			}
-
-			// 写入预占额度流水
-			if _, err := pgtx.Exec(r.Context(), `
-				UPDATE usage_buckets SET reserved = reserved + 1
-				WHERE workspace_id = $1 AND metric = 'creations' AND period_key = $2
-			`, wid, periodKey); err != nil {
-				return err
-			}
-			if _, err := pgtx.Exec(r.Context(), `
-				INSERT INTO usage_ledger (id, workspace_id, metric, period_key, event_key, delta, reserved_delta)
-				VALUES ($1, $2, 'creations', $3, $4, 0, 1)
-			`, id.NewV7(), wid, periodKey, "reserve:"+resID.String()); err != nil {
+			if err := s.reserveOrConsumeCreationQuota(r.Context(), pgtx, wid, resID, periodKey, false); err != nil {
 				return err
 			}
 

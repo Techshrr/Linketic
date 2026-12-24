@@ -1,0 +1,637 @@
+package billing
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/linketic/linketic/internal/httpapi"
+	"github.com/linketic/linketic/internal/platform/audit"
+	"github.com/linketic/linketic/internal/platform/config"
+	"github.com/linketic/linketic/internal/platform/crypto"
+	"github.com/linketic/linketic/internal/platform/httpx"
+	"github.com/linketic/linketic/internal/platform/id"
+	"github.com/linketic/linketic/internal/platform/jsonx"
+	"github.com/linketic/linketic/internal/platform/logx"
+	"github.com/linketic/linketic/internal/platform/outbox"
+	"github.com/linketic/linketic/internal/platform/tx"
+)
+
+const (
+	stepUpTTL            = 10 * time.Minute
+	sandboxPortalBaseURL = "https://billing-sandbox.linketic.test"
+	freePlanIDStr        = "00000000-0000-4000-8000-000000000051"
+)
+
+// UsageDTO 严格对齐 contracts/openapi.yaml Usage。
+type UsageDTO struct {
+	Metric   string  `json:"metric"`
+	Used     int64   `json:"used"`
+	Reserved int64   `json:"reserved"`
+	Limit    *int64  `json:"limit"`
+	ResetsAt *string `json:"resets_at,omitempty"`
+}
+
+// BillDTO 严格对齐 contracts/openapi.yaml Bill。
+type BillDTO struct {
+	Tier    string     `json:"tier"`
+	Mode    string     `json:"mode"`
+	Status  string     `json:"status"`
+	RenewAt *string    `json:"renew_at,omitempty"`
+	EndAt   *string    `json:"end_at,omitempty"`
+	Usage   []UsageDTO `json:"usage"`
+}
+
+// InvoiceDTO 严格对齐 contracts/openapi.yaml Invoice。
+type InvoiceDTO struct {
+	ID          string `json:"id"`
+	AmountMinor int64  `json:"amount_minor"`
+	Currency    string `json:"currency"`
+	State       string `json:"state"`
+	CreatedAt   string `json:"created_at"`
+}
+
+// CheckoutInput 严格对齐 contracts/openapi.yaml CheckoutInput。
+type CheckoutInput struct {
+	PlanID   string `json:"plan_id"`
+	Period   string `json:"period"`
+	Currency string `json:"currency"`
+	Method   string `json:"method"`
+	Mode     string `json:"mode"`
+	PolicyID string `json:"policy_id"`
+}
+
+// RequestRefundInput 严格对齐 contracts/openapi.yaml RequestRefundInput。
+type RequestRefundInput struct {
+	InvoiceID string `json:"invoice_id"`
+	Reason    string `json:"reason"`
+}
+
+// Service 提供计费视图、沙箱结账/取消/恢复/退款申请与 Stripe 签名回调处理（docs/18-billing-ops.md）。
+type Service struct {
+	Pool          *pgxpool.Pool
+	Config        config.Config
+	Cipher        *crypto.Cipher
+	WebhookSecret string
+}
+
+// NewService 初始化计费服务；生产模式禁止使用 fixture 或缺失 STRIPE_WEBHOOK_SECRET。
+func NewService(pool *pgxpool.Pool, cfg config.Config) (*Service, error) {
+	cipher, err := crypto.NewCipherFromEncoded(cfg.FieldEncryptionKey)
+	if err != nil {
+		return nil, err
+	}
+	whSecret := strings.TrimSpace(os.Getenv("STRIPE_WEBHOOK_SECRET"))
+	if whSecret == "" {
+		if cfg.IsDevOrTest() && cfg.BillingMode == "fixture" {
+			// 仅开发/测试沙箱允许由 session_secret 派生固定本地验签密钥，绝不进入生产路径
+			sum := crypto.SHA256Bytes([]byte("linketic-dev-stripe-webhook:" + cfg.SessionSecret))
+			whSecret = fmt.Sprintf("whsec_dev_%x", sum[:16])
+		} else {
+			return nil, errors.New("缺少 STRIPE_WEBHOOK_SECRET，拒绝初始化计费回调验签")
+		}
+	}
+	return &Service{
+		Pool:          pool,
+		Config:        cfg,
+		Cipher:        cipher,
+		WebhookSecret: whSecret,
+	}, nil
+}
+
+func (s *Service) requireOwner(w http.ResponseWriter, r *http.Request) (httpapi.AuthPrincipal, uuid.UUID, bool) {
+	p, ok := httpapi.AuthPrincipalFromContext(r.Context())
+	if !ok {
+		httpapi.WriteUnauthorized(w, r, "")
+		return p, uuid.Nil, false
+	}
+	wid, err := uuid.Parse(chi.URLParam(r, "wid"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return p, uuid.Nil, false
+	}
+	var role string
+	if err := s.Pool.QueryRow(r.Context(), `
+		SELECT role FROM members WHERE workspace_id = $1 AND user_id = $2
+	`, wid, p.UserID).Scan(&role); err != nil {
+		httpapi.WriteNotFound(w, r)
+		return p, uuid.Nil, false
+	}
+	if role != "owner" {
+		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅空间所有者可查看或管理账单与订阅。")
+		return p, uuid.Nil, false
+	}
+	return p, wid, true
+}
+
+func (s *Service) requireStepUp(w http.ResponseWriter, r *http.Request, p httpapi.AuthPrincipal) bool {
+	var stepUpAt *time.Time
+	err := s.Pool.QueryRow(r.Context(), `
+		SELECT step_up_at FROM sessions WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL
+	`, p.SessionID, p.UserID).Scan(&stepUpAt)
+	if err != nil || stepUpAt == nil || time.Since(*stepUpAt) > stepUpTTL {
+		httpapi.WriteForbidden(w, r, "step_up_required", "需要近期身份验证", "此操作涉及计费与资金安全，请先完成二次身份验证后继续。")
+		return false
+	}
+	return true
+}
+
+func (s *Service) buildBill(ctx context.Context, wid uuid.UUID) (BillDTO, error) {
+	var tier string
+	var limitsBytes []byte
+	if err := s.Pool.QueryRow(ctx, `
+		SELECT p.tier, p.limits
+		FROM workspaces w
+		JOIN plan_versions p ON p.id = w.plan_id
+		WHERE w.id = $1
+	`, wid).Scan(&tier, &limitsBytes); err != nil {
+		return BillDTO{}, err
+	}
+
+	var limits struct {
+		Creations   *int64 `json:"creations"`
+		BytesStored *int64 `json:"bytes_stored"`
+		BytesEgress *int64 `json:"bytes_egress"`
+		Domains     *int64 `json:"domains"`
+		Bio         *int64 `json:"bio"`
+		Seats       *int64 `json:"seats"`
+	}
+	_ = json.Unmarshal(limitsBytes, &limits)
+
+	mode := "prepaid"
+	status := "active"
+	var renewAt, endAt *string
+
+	var subMode, subStatus string
+	var periodEnd time.Time
+	var cancelAtEnd bool
+	err := s.Pool.QueryRow(ctx, `
+		SELECT mode, status, period_end, cancel_at_end
+		FROM subscriptions
+		WHERE workspace_id = $1
+		ORDER BY period_end DESC
+		LIMIT 1
+	`, wid).Scan(&subMode, &subStatus, &periodEnd, &cancelAtEnd)
+	if err == nil {
+		mode = subMode
+		status = subStatus
+		if (subStatus == "active" || subStatus == "trialing") && cancelAtEnd {
+			status = "cancelling"
+		}
+		endStr := periodEnd.UTC().Format(time.RFC3339)
+		if cancelAtEnd || subMode == "prepaid" || subStatus == "canceled" {
+			endAt = &endStr
+		} else {
+			renewAt = &endStr
+		}
+	}
+
+	now := time.Now().UTC()
+	periodKey := now.Format("2006-01")
+	nextMonth := time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339)
+
+	var cUsed, cRes, bsUsed, bsRes, beUsed, beRes int64
+	_ = s.Pool.QueryRow(ctx, `SELECT used, reserved FROM usage_buckets WHERE workspace_id=$1 AND metric='creations' AND period_key=$2`, wid, periodKey).Scan(&cUsed, &cRes)
+	_ = s.Pool.QueryRow(ctx, `SELECT used, reserved FROM usage_buckets WHERE workspace_id=$1 AND metric='bytes_stored' AND period_key='lifetime'`, wid).Scan(&bsUsed, &bsRes)
+	_ = s.Pool.QueryRow(ctx, `SELECT used, reserved FROM usage_buckets WHERE workspace_id=$1 AND metric='bytes_egress' AND period_key=$2`, wid, periodKey).Scan(&beUsed, &beRes)
+
+	var domCount, bioCount, seatCount int64
+	_ = s.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM domains WHERE workspace_id=$1 AND state NOT IN ('released','detaching')`, wid).Scan(&domCount)
+	_ = s.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM resources WHERE workspace_id=$1 AND kind='bio' AND deleted_at IS NULL`, wid).Scan(&bioCount)
+	_ = s.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM members WHERE workspace_id=$1`, wid).Scan(&seatCount)
+
+	return BillDTO{
+		Tier:    tier,
+		Mode:    mode,
+		Status:  status,
+		RenewAt: renewAt,
+		EndAt:   endAt,
+		Usage: []UsageDTO{
+			{Metric: "creations", Used: cUsed, Reserved: cRes, Limit: limits.Creations, ResetsAt: &nextMonth},
+			{Metric: "bytes_stored", Used: bsUsed, Reserved: bsRes, Limit: limits.BytesStored},
+			{Metric: "bytes_egress", Used: beUsed, Reserved: beRes, Limit: limits.BytesEgress, ResetsAt: &nextMonth},
+			{Metric: "domains", Used: domCount, Reserved: 0, Limit: limits.Domains},
+			{Metric: "bio", Used: bioCount, Reserved: 0, Limit: limits.Bio},
+			{Metric: "seats", Used: seatCount, Reserved: 0, Limit: limits.Seats},
+		},
+	}, nil
+}
+
+// HandleGetBill 处理 GET /api/v1/workspaces/{wid}/billing（仅 owner）。
+func (s *Service) HandleGetBill(w http.ResponseWriter, r *http.Request) {
+	_, wid, ok := s.requireOwner(w, r)
+	if !ok {
+		return
+	}
+	bill, err := s.buildBill(r.Context(), wid)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, bill)
+}
+
+// HandleListInvoices 处理 GET /api/v1/workspaces/{wid}/billing/invoices（仅 owner）。
+func (s *Service) HandleListInvoices(w http.ResponseWriter, r *http.Request) {
+	_, wid, ok := s.requireOwner(w, r)
+	if !ok {
+		return
+	}
+	rows, err := s.Pool.Query(r.Context(), `
+		SELECT id, amount_minor, currency, status, created_at
+		FROM invoices
+		WHERE workspace_id = $1
+		ORDER BY created_at DESC, id DESC
+		LIMIT 50
+	`, wid)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	defer rows.Close()
+
+	items := make([]InvoiceDTO, 0)
+	for rows.Next() {
+		var invID uuid.UUID
+		var amount int64
+		var cur, st string
+		var ts time.Time
+		if rows.Scan(&invID, &amount, &cur, &st, &ts) == nil {
+			items = append(items, InvoiceDTO{
+				ID:          invID.String(),
+				AmountMinor: amount,
+				Currency:    strings.TrimSpace(cur),
+				State:       st,
+				CreatedAt:   ts.UTC().Format(time.RFC3339),
+			})
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"items":       items,
+		"next_cursor": nil,
+	})
+}
+
+// HandleGetInvoiceReceipt 处理 GET /api/v1/workspaces/{wid}/billing/invoices/{id}（仅 owner）。
+func (s *Service) HandleGetInvoiceReceipt(w http.ResponseWriter, r *http.Request) {
+	_, wid, ok := s.requireOwner(w, r)
+	if !ok {
+		return
+	}
+	invID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	var providerRef string
+	if err := s.Pool.QueryRow(r.Context(), `
+		SELECT provider_ref FROM invoices WHERE id = $1 AND workspace_id = $2
+	`, invID, wid).Scan(&providerRef); err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{
+		"url": fmt.Sprintf("%s/receipts/%s", sandboxPortalBaseURL, invID.String()),
+	})
+}
+
+// HandleCheckout 处理 POST /api/v1/workspaces/{wid}/billing/checkout（owner+stepup）。
+// AT-056：alipay/wechat_pay 选择 recurring 一律返回 422 invalid_mode。
+func (s *Service) HandleCheckout(w http.ResponseWriter, r *http.Request) {
+	p, wid, ok := s.requireOwner(w, r)
+	if !ok {
+		return
+	}
+	if !s.requireStepUp(w, r, p) {
+		return
+	}
+	var input CheckoutInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "结账参数无效："+err.Error(), nil)
+		return
+	}
+	if input.Period != "month" && input.Period != "year" {
+		httpapi.WriteBadRequest(w, r, "计费周期仅支持 month 或 year。", nil)
+		return
+	}
+	cur := strings.ToUpper(strings.TrimSpace(input.Currency))
+	if cur != "USD" && cur != "CNY" {
+		httpapi.WriteBadRequest(w, r, "暂仅支持 USD 或 CNY 结算币种。", nil)
+		return
+	}
+	if input.Method != "card" && input.Method != "alipay" && input.Method != "wechat_pay" {
+		httpapi.WriteBadRequest(w, r, "不支持的支付方式。", nil)
+		return
+	}
+	if input.Mode != "recurring" && input.Mode != "prepaid" {
+		httpapi.WriteBadRequest(w, r, "不支持的计费模式。", nil)
+		return
+	}
+
+	// AT-056：支付宝与微信支付仅支持单次预付，严禁自动续费
+	if (input.Method == "alipay" || input.Method == "wechat_pay") && input.Mode == "recurring" {
+		httpx.WriteProblem(w, r, http.StatusUnprocessableEntity, "invalid_mode",
+			"不支持的续费方式", "微信支付与支付宝仅支持单次预付，不支持自动续费。", map[string]string{
+				"mode": "请切换为单次预付（prepaid）或改用银行卡自动续费",
+			})
+		return
+	}
+
+	planID, err1 := uuid.Parse(strings.TrimSpace(input.PlanID))
+	policyID, err2 := uuid.Parse(strings.TrimSpace(input.PolicyID))
+	if err1 != nil || err2 != nil {
+		httpapi.WriteBadRequest(w, r, "套餐或协议版本标识无效。", nil)
+		return
+	}
+
+	var tier string
+	var pricesBytes []byte
+	if err := s.Pool.QueryRow(r.Context(), `
+		SELECT tier, prices FROM plan_versions WHERE id = $1
+	`, planID).Scan(&tier, &pricesBytes); err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	if tier == "free" || tier == "enterprise" {
+		httpapi.WriteBadRequest(w, r, "该套餐不支持在线自助结账。", nil)
+		return
+	}
+	var policyExists bool
+	_ = s.Pool.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM legal_versions WHERE id = $1)`, policyID).Scan(&policyExists)
+	if !policyExists {
+		httpapi.WriteBadRequest(w, r, "服务协议版本无效，请刷新页面后重试。", nil)
+		return
+	}
+
+	if s.Config.BillingMode != "fixture" {
+		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "temporarily_unavailable",
+			"支付渠道未就绪", "当前环境尚未配置真实支付渠道，请联系管理员。", nil)
+		return
+	}
+
+	sessionRef := id.NewV7().String()
+	_, _ = audit.Record(r.Context(), s.Pool, audit.Entry{
+		WorkspaceID: &wid, ActorKind: "user", ActorID: &p.UserID,
+		Event: "billing.checkout_created", ObjectKind: "workspace", ObjectID: &wid,
+		RequestID: logx.RequestIDFromContext(r.Context()),
+		Facts: map[string]any{
+			"tier": tier, "period": input.Period, "currency": cur,
+			"method": input.Method, "mode": input.Mode, "sandbox": true,
+		},
+	})
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{
+		"url": fmt.Sprintf("%s/checkout/%s?tier=%s&period=%s&currency=%s&method=%s&mode=%s",
+			sandboxPortalBaseURL, sessionRef, tier, input.Period, cur, input.Method, input.Mode),
+	})
+}
+
+// HandlePortal 处理 POST /api/v1/workspaces/{wid}/billing/portal（owner+stepup）。
+func (s *Service) HandlePortal(w http.ResponseWriter, r *http.Request) {
+	p, wid, ok := s.requireOwner(w, r)
+	if !ok {
+		return
+	}
+	if !s.requireStepUp(w, r, p) {
+		return
+	}
+	if s.Config.BillingMode != "fixture" {
+		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "temporarily_unavailable",
+			"支付管理暂不可用", "当前环境尚未接入真实支付渠道。", nil)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{
+		"url": fmt.Sprintf("%s/portal/%s", sandboxPortalBaseURL, wid.String()),
+	})
+}
+
+// HandleCancelPlan 处理 POST /api/v1/workspaces/{wid}/billing/cancel（owner+stepup，期末取消）。
+func (s *Service) HandleCancelPlan(w http.ResponseWriter, r *http.Request) {
+	p, wid, ok := s.requireOwner(w, r)
+	if !ok {
+		return
+	}
+	if !s.requireStepUp(w, r, p) {
+		return
+	}
+	var subID uuid.UUID
+	var periodEnd time.Time
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		if err := tx.Acquire(r.Context(), pgtx, tx.LockSet{Workspaces: []uuid.UUID{wid}}); err != nil {
+			return err
+		}
+		err := pgtx.QueryRow(r.Context(), `
+			SELECT id, period_end FROM subscriptions
+			WHERE workspace_id = $1 AND status IN ('active','trialing')
+			ORDER BY period_end DESC LIMIT 1 FOR UPDATE
+		`, wid).Scan(&subID, &periodEnd)
+		if err != nil {
+			return err
+		}
+		if _, err := pgtx.Exec(r.Context(), `UPDATE subscriptions SET cancel_at_end = true WHERE id = $1`, subID); err != nil {
+			return err
+		}
+		_, err = audit.Record(r.Context(), pgtx, audit.Entry{
+			WorkspaceID: &wid, ActorKind: "user", ActorID: &p.UserID,
+			Event: "billing.cancel_scheduled", ObjectKind: "subscription", ObjectID: &subID,
+			RequestID: logx.RequestIDFromContext(r.Context()),
+			Facts:     map[string]any{"period_end": periodEnd.UTC().Format(time.RFC3339)},
+		})
+		if err == nil {
+			s.enqueueOwnerBillingMail(r.Context(), pgtx, wid, "cancelled", "billing_cancel:"+subID.String()+":"+periodEnd.UTC().Format("20060102"), map[string]string{
+				"expires": periodEnd.UTC().Format("2006-01-02"),
+			})
+		}
+		return err
+	})
+	if txErr != nil {
+		if errors.Is(txErr, pgx.ErrNoRows) {
+			httpapi.WriteConflict(w, r, "no_active_subscription", "当前无有效自动续费订阅", "此空间当前处于免费版或单次预付状态，无需取消续费。")
+			return
+		}
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	bill, err := s.buildBill(r.Context(), wid)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, bill)
+}
+
+// HandleResumePlan 处理 POST /api/v1/workspaces/{wid}/billing/resume（owner+stepup，撤销取消）。
+func (s *Service) HandleResumePlan(w http.ResponseWriter, r *http.Request) {
+	p, wid, ok := s.requireOwner(w, r)
+	if !ok {
+		return
+	}
+	if !s.requireStepUp(w, r, p) {
+		return
+	}
+	var subID uuid.UUID
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		if err := tx.Acquire(r.Context(), pgtx, tx.LockSet{Workspaces: []uuid.UUID{wid}}); err != nil {
+			return err
+		}
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT id FROM subscriptions
+			WHERE workspace_id = $1 AND status IN ('active','trialing')
+			ORDER BY period_end DESC LIMIT 1 FOR UPDATE
+		`, wid).Scan(&subID); err != nil {
+			return err
+		}
+		if _, err := pgtx.Exec(r.Context(), `UPDATE subscriptions SET cancel_at_end = false WHERE id = $1`, subID); err != nil {
+			return err
+		}
+		_, err := audit.Record(r.Context(), pgtx, audit.Entry{
+			WorkspaceID: &wid, ActorKind: "user", ActorID: &p.UserID,
+			Event: "billing.cancel_resumed", ObjectKind: "subscription", ObjectID: &subID,
+			RequestID: logx.RequestIDFromContext(r.Context()),
+		})
+		return err
+	})
+	if txErr != nil {
+		if errors.Is(txErr, pgx.ErrNoRows) {
+			httpapi.WriteConflict(w, r, "no_active_subscription", "当前无待取消订阅", "未找到可恢复续费的订阅。")
+			return
+		}
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	bill, err := s.buildBill(r.Context(), wid)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, bill)
+}
+
+// HandleRequestRefund 处理 POST /api/v1/workspaces/{wid}/billing/refund（owner+stepup，202 Job）。
+func (s *Service) HandleRequestRefund(w http.ResponseWriter, r *http.Request) {
+	p, wid, ok := s.requireOwner(w, r)
+	if !ok {
+		return
+	}
+	if !s.requireStepUp(w, r, p) {
+		return
+	}
+	var input RequestRefundInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "退款申请参数无效。", nil)
+		return
+	}
+	invID, err := uuid.Parse(strings.TrimSpace(input.InvoiceID))
+	reason := strings.TrimSpace(input.Reason)
+	if err != nil || reason == "" {
+		httpapi.WriteBadRequest(w, r, "请选择有效账单并填写退款原因。", nil)
+		return
+	}
+
+	jobID := id.NewV7()
+	refundID := id.NewV7()
+	errNotPaid := errors.New("invoice_not_refundable")
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		var amount int64
+		var st string
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT amount_minor, status FROM invoices WHERE id = $1 AND workspace_id = $2 FOR UPDATE
+		`, invID, wid).Scan(&amount, &st); err != nil {
+			return err
+		}
+		if amount <= 0 || (st != "paid" && st != "partially_refunded") {
+			return errNotPaid
+		}
+		var already int64
+		_ = pgtx.QueryRow(r.Context(), `
+			SELECT COALESCE(SUM(amount_minor), 0) FROM refunds WHERE invoice_id = $1 AND status IN ('pending','succeeded')
+		`, invID).Scan(&already)
+		remain := amount - already
+		if remain <= 0 {
+			return errNotPaid
+		}
+		if _, err := pgtx.Exec(r.Context(), `
+			INSERT INTO refunds (id, invoice_id, amount_minor, reason, status)
+			VALUES ($1, $2, $3, $4, 'pending')
+		`, refundID, invID, remain, reason); err != nil {
+			return err
+		}
+		if _, err := pgtx.Exec(r.Context(), `
+			INSERT INTO jobs (id, workspace_id, user_id, kind, state, progress)
+			VALUES ($1, $2, $3, 'billing.refund', 'queued', 0)
+		`, jobID, wid, p.UserID); err != nil {
+			return err
+		}
+		_, err := audit.Record(r.Context(), pgtx, audit.Entry{
+			WorkspaceID: &wid, ActorKind: "user", ActorID: &p.UserID,
+			Event: "billing.refund_requested", ObjectKind: "invoice", ObjectID: &invID,
+			RequestID: logx.RequestIDFromContext(r.Context()),
+			Facts:     map[string]any{"refund_id": refundID.String(), "amount_minor": remain, "reason": reason},
+		})
+		return err
+	})
+	if txErr != nil {
+		if errors.Is(txErr, pgx.ErrNoRows) {
+			httpapi.WriteNotFound(w, r)
+			return
+		}
+		if errors.Is(txErr, errNotPaid) {
+			httpapi.WriteConflict(w, r, "invoice_not_refundable", "当前账单不可申请退款", "仅已支付且仍有可退余额的账单可提交退款申请。")
+			return
+		}
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{
+		"id":       jobID.String(),
+		"kind":     "billing.refund",
+		"state":    "queued",
+		"progress": 0,
+	})
+}
+
+func (s *Service) enqueueOwnerBillingMail(ctx context.Context, pgtx pgx.Tx, wid uuid.UUID, templateKey, bizKey string, vars map[string]string) {
+	if s.Cipher == nil {
+		return
+	}
+	var ownerEmail, emailKey string
+	if err := pgtx.QueryRow(ctx, `
+		SELECT ue.address, ue.email_key
+		FROM members m JOIN user_emails ue ON ue.user_id = m.user_id AND ue.is_primary = true
+		WHERE m.workspace_id = $1 AND m.role = 'owner'
+		LIMIT 1
+	`, wid).Scan(&ownerEmail, &emailKey); err != nil {
+		return
+	}
+	mailID := id.NewV7()
+	aad := "mail:" + mailID.String()
+	rc, err := s.Cipher.Encrypt([]byte(ownerEmail), []byte(aad))
+	if err != nil {
+		return
+	}
+	wsCopy := wid
+	_, _ = outbox.Enqueue(ctx, pgtx, outbox.Event{
+		WorkspaceID: &wsCopy,
+		Topic:       "mail.send",
+		BusinessKey: bizKey,
+		Payload: map[string]any{
+			"template_key":     templateKey,
+			"mail_id":          mailID.String(),
+			"recipient_cipher": base64.StdEncoding.EncodeToString(rc),
+			"recipient_digest": base64.StdEncoding.EncodeToString(crypto.SHA256Bytes([]byte(emailKey))),
+			"aad":              aad,
+			"action_url":       "",
+			"vars":             vars,
+		},
+	})
+}

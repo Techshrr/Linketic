@@ -11,10 +11,41 @@
 | M4 文件与文本 | 已通过（本地验收/MinIO 与扫描模拟） | AT-035~042 + M0–M2 回归全绿；Playwright 1/1 PASS | 冻结暂停 |
 | M5 Bio 与体验 | 已通过（本地验收/域名与扫描模拟） | AT-043~048 全绿；官网 27 路由与 Playwright 1/1 PASS | 进入 M6 统计和开发者 |
 | M6 统计和开发者 | 已通过（本地验收/ClickHouse 实库） | AT-049~053 全绿（含真实停启 ClickHouse）；Playwright 1/1 PASS | 进入 M7 商业化与后台 |
-| M7 商业化与后台 | 未开始 | — | 结账、管理 |
-| M8 发布验收 | 未开始 | — | 风险、恢复、真实联调 |
+| M7 商业化与后台 | 已通过（本地验收/计费与邮件模拟） | AT-054~062 + M0–M7 回归全绿；2 项 P1 缺陷闭环复验；Playwright 1/1 PASS | 阶段性冻结暂停 |
+| M8 发布验收 | 暂停待命（待用户指令恢复） | — | 风险、压测、恢复、真实联调 |
 
 每次在下方追加日期、提交或文件范围、通过的测试及环境、失败与根因、尚无权限或凭证的外部项、下一项可执行动作。保持上表最新。
+
+## 2026-12-25 · M7 商业化计费、邮件回调、9 大菜单后台验收与 M0–M7 阶段性冻结（qa-verifier）
+
+- **暂停与冻结状态**：按用户指令（#151/#152），完成 M7 独立验收与 M0–M7 阶段性回归后**彻底暂停**，未创建或提前执行任何 M8 任务；未删文件、未清库、未清卷、未 push、未部署生产。5 个 Docker 本地依赖（`postgres`/`redis`/`mailpit`/`minio`/`clickhouse`）保持 `healthy` 运行，全部应用测试端口已释放。
+- **M7 交付范围**：`internal/resources/quota.go`、`internal/billing/{service,stripe_callback,billing_test}.go`、`internal/staff/m7_handlers.go`、`internal/messaging/{ses_callback,templates_test}.go`、`internal/moderation/{billing_reconcile,m7_billing_reconcile_test}.go`、`cmd/{core-api,worker}`、`apps/dashboard`（`BillingPage.tsx`/`apiM7.ts`）、`apps/admin`（`StaffModulePage.tsx` 及完整 14 项导航覆盖 9 大业务菜单）、`tests/e2e/m7.flow.spec.ts`。
+- **验收捕获并闭环的 2 项 P1 缺陷（均已退回 `@go-backend` 修复并复验通过）**：
+  1. `M7-REFUND-IDEMP-01`（AT-059，`internal/staff/m7_handlers.go`）：初版对 `amount_minor=1000` 账单用同一 `request_id` 重复退款 `500` 时，`ON CONFLICT DO NOTHING` 未检 `RowsAffected`，误将 `invoices.status` 推进为 `refunded` 且虚增审计 `total_refunded=1000`。**修复复验**：前置查 `refunds.provider_ref` + `RowsAffected` 兜底，同号同额同发票幂等返 `200 partially_refunded`（DB `sum=500`、审计 `1` 条），同号异金额/异发票均返 `409 idempotency_conflict`。
+  2. `M7-BILL-CANCEL-STATE-01`（AT-057，`internal/billing/service.go`）：初版 `cancel_at_end=true` 后 `GET /billing` 仍返 `status="active"`，与前端 `BillingPage.tsx` 判断 `status === "cancelling"` 显示「恢复续费」不一致。**修复复验**：`cancel` 后 `GET /billing` 返回 `status="cancelling"`、`resume` 后恢复 `status="active"`。
+- **独立实测与 M0–M7 回归结果（全部退出码 0）**：
+  - `pnpm run doctor`：23/23 `[OK]`（5 个 Docker 容器均 `running(healthy)`）。
+  - `node tests/security/m0_static_audit.mjs --report`：阻断 `0`，warnings `8`（均为非 production 门禁或沙箱提示字面量）。
+  - `pnpm lint && pnpm typecheck && pnpm test && pnpm build`：全绿（`qa/validate.py` 155 operations / 19 schemas / 37 中文消息 PASS；`apps/dashboard` `index` 265.37 kB、最大分包 `vendor-charts` 448.32 kB，`apps/admin` `index` 343.37 kB，**零 `>500 kB` chunk 警告**；`apps/web` 26 静态页）。
+  - Go 单测 DB 实跑（`linketic_test`）：`TestAll37ChineseMailTemplates`（37/37）、`TestSESCallbackSuppressionAndDedup`、`TestBillingReconcilerIdempotentGraceNotice`、`TestVerifyStripeSignature` 全 PASS。
+  - **AT-054 ~ AT-062（`verify_m7_live.mjs`，`artifacts/qa/m7-live-check.json`）**：
+    - AT-054（本地沙箱）：错签 `401`，`invoice.paid` 重放 10 次全 `200`，DB `invoices=1`、`entitlements=1`、`tier=pro`。
+    - AT-055（本地沙箱）：`charge.refunded(t+20)` 早于旧 `invoice.paid(t+10)` → 保持 `refunded`/`free`，审计 `billing.stale_paid_ignored`。
+    - AT-056：`alipay`/`wechat_pay` + `recurring` 均 `422 invalid_mode`，`prepaid` `200 Link`；前端选微信支付自动锁定并禁用 `prepaid`。
+    - AT-057：`cancel` → `cancelling` → `resume` → `active` → `subscription.deleted` 降回 `free`，既有资源保持 `active` 不删档。
+    - AT-058：Free `49/50` 并发 10 次创建 → 精确 `1` 个 `201`、`9` 个 `409 quota_exceeded`，桶 `50,0` 无负数，100% `quota` 通知 `1` 条。
+    - AT-059：`finance` 分段退 `600`→超额 `500`(`409 refund_exceeds_invoice`)→尾款 `400`(`refunded`)；重复 `request_id` 幂等与冲突校验均 PASS。
+    - AT-060（本地模拟/Mailpit）：真实 `POST /callbacks/ses` 错签 `401`、永久退信写 `suppressions(1)` 并抑制后续发送、重放 `duplicate=true`。
+    - AT-061：客户 Cookie 访问 `18082` `403`；非 `finance` 角色退款全 `403`；`security` 自禁用 `403 self_action_forbidden`；`ops` `flags` UUIDv5 错版本 `409 version_conflict`、正常切换 `200`；`/audit` 仅 `security` `200`（`support` `403`）。
+    - AT-062：唯一团队 Owner `POST /me/privacy(close)` 返 `409 last_owner` → 双步移交（Mailpit `?transfer=`）→ 注销放行 `202`，团队保持 `active` 且新 Owner 生效。
+  - **Playwright `tests/e2e/m7.flow.spec.ts`**：1/1 PASS（9.7s），`/billing`（6 项 `QuotaBar` + 微信支付锁 `prepaid`）与 `admin` 独立上下文遍历全部菜单、`/audit` 正常、`/invoices` 403、`/flags` 桌面与 390px 无溢出；已目检 `artifacts/e2e/screenshots/m7-01..06*.png`。
+  - **M0–M2 Go 集成回归**：`go test -v -count=1 -tags=integration ./tests/integration -run "TestM0|TestM1CoreFlow|TestM2"` 全 PASS（22.77s；含 `TestM0ProductionGuard` 6/6、`TestM0HealthAndIsolation` 12/12、`AT-010` 暂停 `38.05ms`/恢复 `30.59ms`）。
+- **已知非阻断项（留待 M8 收口打磨）**：
+  1. `apps/dashboard` `/billing`：Free 套餐 `自定义域名` 上限为 `0` 时，`QuotaBar` 显示「无固定上限」，建议后续微调为「未开放」。
+  2. `apps/dashboard` `/billing`：发票状态徽章直接展示英文枚举（`partially_refunded` / `refunded`），建议映射为简体中文。
+  3. `apps/admin` `/flags` 空态沿用通用文案「点击下方按钮创建第一条记录」（实际无创建按钮）；`/audit` 列表的「状态」与「更新时间」列映射为空白（ID 与脱敏摘要正常展示）。
+- **未验证的外部项**：真实 Stripe/支付宝/微信支付网关、真实 AWS SES/SNS 证书链、真实 OAuth（Google/GitHub）、真实 ClamAV/商业 AV、真实 Cloudflare for SaaS / Caddy、真实 S3/R2、真实 GeoIP 库、云托管 ClickHouse、员工 OIDC SSO + 强制 MFA、自然时钟过期窗口、Linux CI `go test -race`（本机 Windows 32 位 `gcc` 限 `CGO_ENABLED=0`）。
+- **M8 恢复入口**：待用户明确授权恢复后，以本地 `main` 分支 M7 冻结提交（由 `@arch-db` 完成本地 commit，不 push）为基线，从 **M8（AT-063 ~ AT-068：压测、故障注入与恢复演练、真实沙箱联调、非阻断项收口与放行评估）** 启动。
 
 ## 2026-12-25 · M6 异步分析管道、ClickHouse 统计、导出与 API 密钥独立验收（qa-verifier）
 

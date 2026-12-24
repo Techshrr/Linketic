@@ -1,0 +1,523 @@
+package billing
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/linketic/linketic/internal/httpapi"
+	"github.com/linketic/linketic/internal/platform/audit"
+	"github.com/linketic/linketic/internal/platform/httpx"
+	"github.com/linketic/linketic/internal/platform/id"
+	"github.com/linketic/linketic/internal/platform/tx"
+)
+
+const stripeTimestampTolerance = 5 * time.Minute
+
+type stripeEvent struct {
+	ID      string `json:"id"`
+	Type    string `json:"type"`
+	Created int64  `json:"created"`
+	Data    struct {
+		Object stripeEventObject `json:"object"`
+	} `json:"data"`
+}
+
+type stripeEventObject struct {
+	ID             string            `json:"id"`
+	Customer       string            `json:"customer"`
+	Subscription   string            `json:"subscription"`
+	Invoice        string            `json:"invoice"`
+	AmountPaid     int64             `json:"amount_paid"`
+	AmountRefunded int64             `json:"amount_refunded"`
+	Amount         int64             `json:"amount"`
+	Currency       string            `json:"currency"`
+	Status         string            `json:"status"`
+	PeriodStart    int64             `json:"period_start"`
+	PeriodEnd      int64             `json:"period_end"`
+	CancelAtEnd    bool              `json:"cancel_at_period_end"`
+	Metadata       map[string]string `json:"metadata"`
+}
+
+// VerifyStripeSignature 严格校验 Stripe-Signature 请求头（t=<unix>,v1=<hex_hmac_sha256>）。
+func VerifyStripeSignature(rawBody []byte, header, secret string, now time.Time) bool {
+	if secret == "" || header == "" {
+		return false
+	}
+	var tsStr string
+	var sigs []string
+	for _, part := range strings.Split(header, ",") {
+		part = strings.TrimSpace(part)
+		kv := strings.SplitN(part, "=", 2)
+		if len(kv) != 2 {
+			continue
+		}
+		switch kv[0] {
+		case "t":
+			tsStr = kv[1]
+		case "v1":
+			sigs = append(sigs, kv[1])
+		}
+	}
+	if tsStr == "" || len(sigs) == 0 {
+		return false
+	}
+	ts, err := strconv.ParseInt(tsStr, 10, 64)
+	if err != nil {
+		return false
+	}
+	diff := now.UTC().Sub(time.Unix(ts, 0).UTC())
+	if diff < 0 {
+		diff = -diff
+	}
+	if diff > stripeTimestampTolerance {
+		return false
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(tsStr))
+	mac.Write([]byte("."))
+	mac.Write(rawBody)
+	expected := mac.Sum(nil)
+	for _, s := range sigs {
+		got, err := hex.DecodeString(s)
+		if err != nil {
+			continue
+		}
+		if hmac.Equal(expected, got) {
+			return true
+		}
+	}
+	return false
+}
+
+// HandleStripeCallback 处理 POST /callbacks/stripe（独立无会话回调）。
+// AT-054：基于 provider_events(provider, event_id) 唯一约束幂等去重（重复 10 次仅 1 份发票与权益）。
+// AT-055：按 workspace 行锁串行重算，乱序到达的旧 invoice.paid 绝不复活已退款或已失败/取消权益。
+// AT-057：降级到 free 保留宽限记录与超额资产，绝不自动删除文件或释放域名。
+func (s *Service) HandleStripeCallback(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 2*1024*1024))
+	if err != nil {
+		httpapi.WriteBadRequest(w, r, "无法读取回调请求体。", nil)
+		return
+	}
+	if !VerifyStripeSignature(raw, r.Header.Get("Stripe-Signature"), s.WebhookSecret, time.Now().UTC()) {
+		httpx.WriteProblem(w, r, http.StatusUnauthorized, "invalid_signature", "回调签名无效", "Stripe 回调签名或时间戳校验未通过。", nil)
+		return
+	}
+
+	var ev stripeEvent
+	if err := json.Unmarshal(raw, &ev); err != nil || strings.TrimSpace(ev.ID) == "" || strings.TrimSpace(ev.Type) == "" {
+		httpapi.WriteBadRequest(w, r, "Stripe 事件格式无效。", nil)
+		return
+	}
+
+	eventTime := time.Unix(ev.Created, 0).UTC()
+	if ev.Created <= 0 {
+		eventTime = time.Now().UTC()
+	}
+
+	var duplicate bool
+	err = tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		minimal, _ := json.Marshal(map[string]any{
+			"type":          ev.Type,
+			"object_id":     ev.Data.Object.ID,
+			"event_created": eventTime.Unix(),
+		})
+		tag, err := pgtx.Exec(r.Context(), `
+			INSERT INTO provider_events (provider, event_id, kind, object_ref, minimal_payload)
+			VALUES ('stripe', $1, $2, $3, $4)
+			ON CONFLICT (provider, event_id) DO NOTHING
+		`, ev.ID, ev.Type, ev.Data.Object.ID, minimal)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			duplicate = true
+			return nil
+		}
+
+		if err := s.applyStripeEvent(r.Context(), pgtx, ev, eventTime); err != nil {
+			return err
+		}
+		_, err = pgtx.Exec(r.Context(), `
+			UPDATE provider_events SET processed_at = now() WHERE provider = 'stripe' AND event_id = $1
+		`, ev.ID)
+		return err
+	})
+	if err != nil {
+		if errors.Is(err, errBadStripeRef) {
+			httpapi.WriteBadRequest(w, r, "回调事件缺少必要的工作空间或套餐标识。", nil)
+			return
+		}
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "duplicate": duplicate})
+}
+
+var errBadStripeRef = errors.New("bad_stripe_ref")
+
+func (s *Service) applyStripeEvent(ctx context.Context, pgtx pgx.Tx, ev stripeEvent, eventTime time.Time) error {
+	obj := ev.Data.Object
+	var wid uuid.UUID
+	if rawWID := strings.TrimSpace(obj.Metadata["workspace_id"]); rawWID != "" {
+		parsed, err := uuid.Parse(rawWID)
+		if err != nil {
+			return errBadStripeRef
+		}
+		wid = parsed
+	} else {
+		// 从已有订阅或发票反查工作空间
+		if obj.Subscription != "" {
+			_ = pgtx.QueryRow(ctx, `SELECT workspace_id FROM subscriptions WHERE provider='stripe' AND external_id=$1`, obj.Subscription).Scan(&wid)
+		}
+		if wid == uuid.Nil && obj.Invoice != "" {
+			_ = pgtx.QueryRow(ctx, `SELECT workspace_id FROM invoices WHERE provider_ref=$1`, obj.Invoice).Scan(&wid)
+		}
+		if wid == uuid.Nil && obj.ID != "" {
+			_ = pgtx.QueryRow(ctx, `SELECT workspace_id FROM invoices WHERE provider_ref=$1`, obj.ID).Scan(&wid)
+		}
+	}
+	if wid == uuid.Nil {
+		// 无关或测试 ping 事件，记录去重后直接确认
+		return nil
+	}
+
+	// 按固定锁序锁定工作空间，串行化所有计费状态变更（AT-054/AT-055）
+	if err := tx.Acquire(ctx, pgtx, tx.LockSet{Workspaces: []uuid.UUID{wid}}); err != nil {
+		return err
+	}
+
+	switch ev.Type {
+	case "invoice.paid":
+		return s.handleInvoicePaid(ctx, pgtx, wid, obj, eventTime)
+	case "invoice.payment_failed":
+		return s.handleInvoiceFailed(ctx, pgtx, wid, obj, eventTime)
+	case "charge.refunded":
+		return s.handleChargeRefunded(ctx, pgtx, wid, obj, eventTime)
+	case "customer.subscription.deleted":
+		return s.handleSubscriptionDeleted(ctx, pgtx, wid, obj, eventTime)
+	case "customer.subscription.updated":
+		return s.handleSubscriptionUpdated(ctx, pgtx, wid, obj, eventTime)
+	default:
+		return nil
+	}
+}
+
+func (s *Service) resolvePlanID(ctx context.Context, pgtx pgx.Tx, obj stripeEventObject) (uuid.UUID, bool) {
+	if raw := strings.TrimSpace(obj.Metadata["plan_id"]); raw != "" {
+		if idVal, err := uuid.Parse(raw); err == nil {
+			var exists bool
+			_ = pgtx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM plan_versions WHERE id=$1)`, idVal).Scan(&exists)
+			if exists {
+				return idVal, true
+			}
+		}
+	}
+	if tier := strings.TrimSpace(obj.Metadata["tier"]); tier != "" {
+		var idVal uuid.UUID
+		if err := pgtx.QueryRow(ctx, `SELECT id FROM plan_versions WHERE tier=$1 ORDER BY revision DESC LIMIT 1`, tier).Scan(&idVal); err == nil {
+			return idVal, true
+		}
+	}
+	return uuid.Nil, false
+}
+
+func (s *Service) handleInvoicePaid(ctx context.Context, pgtx pgx.Tx, wid uuid.UUID, obj stripeEventObject, eventTime time.Time) error {
+	invRef := obj.ID
+	if invRef == "" {
+		return errBadStripeRef
+	}
+	cur := strings.ToUpper(strings.TrimSpace(obj.Currency))
+	if cur == "" {
+		cur = "USD"
+	}
+	periodStart := time.Unix(obj.PeriodStart, 0).UTC()
+	periodEnd := time.Unix(obj.PeriodEnd, 0).UTC()
+	if obj.PeriodStart <= 0 || !periodEnd.After(periodStart) {
+		periodStart = eventTime
+		periodEnd = eventTime.AddDate(0, 1, 0)
+	}
+
+	planID, ok := s.resolvePlanID(ctx, pgtx, obj)
+	if !ok {
+		_ = pgtx.QueryRow(ctx, `SELECT plan_id FROM workspaces WHERE id = $1`, wid).Scan(&planID)
+	}
+	mode := obj.Metadata["mode"]
+	if mode != "prepaid" {
+		mode = "recurring"
+	}
+
+	// AT-055 乱序防线 1：检查该发票是否已存在且已处于 refunded / partially_refunded 终态
+	var existingInvID uuid.UUID
+	var existingInvStatus string
+	invErr := pgtx.QueryRow(ctx, `SELECT id, status FROM invoices WHERE provider_ref = $1 FOR UPDATE`, invRef).Scan(&existingInvID, &existingInvStatus)
+	invNotFound := errors.Is(invErr, pgx.ErrNoRows)
+	invIsRefunded := invErr == nil && (existingInvStatus == "refunded" || existingInvStatus == "partially_refunded")
+
+	// AT-055 乱序防线 2：检查该订阅是否已有更晚的失败/取消事件
+	var latestBadAt *time.Time
+	if obj.Subscription != "" {
+		var maxUnix int64
+		_ = pgtx.QueryRow(ctx, `
+			SELECT COALESCE(MAX((minimal_payload->>'event_created')::bigint), 0)
+			FROM provider_events
+			WHERE provider = 'stripe'
+			  AND kind IN ('charge.refunded', 'invoice.payment_failed', 'customer.subscription.deleted')
+			  AND (object_ref = $1 OR object_ref = $2 OR minimal_payload->>'object_id' = $1)
+		`, obj.Subscription, invRef).Scan(&maxUnix)
+		if maxUnix > 0 {
+			t := time.Unix(maxUnix, 0).UTC()
+			latestBadAt = &t
+		}
+	}
+	// 也检查任意针对该发票的退款记录
+	var hasRefundEvent bool
+	_ = pgtx.QueryRow(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM provider_events
+			WHERE provider = 'stripe'
+			  AND kind = 'charge.refunded'
+			  AND (object_ref = $1 OR object_ref = $2)
+		)
+	`, invRef, obj.Subscription).Scan(&hasRefundEvent)
+
+	stale := invIsRefunded || hasRefundEvent || (latestBadAt != nil && !eventTime.After(*latestBadAt))
+
+	// 确保订阅记录存在
+	var subID *uuid.UUID
+	if obj.Subscription != "" {
+		var sid uuid.UUID
+		var subStatus string
+		sErr := pgtx.QueryRow(ctx, `SELECT id, status FROM subscriptions WHERE provider='stripe' AND external_id=$1 FOR UPDATE`, obj.Subscription).Scan(&sid, &subStatus)
+		if sErr == pgx.ErrNoRows {
+			sid = id.NewV7()
+			initialStatus := "active"
+			if stale {
+				initialStatus = "canceled"
+			}
+			if _, err := pgtx.Exec(ctx, `
+				INSERT INTO subscriptions (id, workspace_id, plan_id, provider, external_id, customer_ref, status, mode, period_start, period_end, cancel_at_end)
+				VALUES ($1,$2,$3,'stripe',$4,$5,$6,$7,$8,$9,$10)
+			`, sid, wid, planID, obj.Subscription, obj.Customer, initialStatus, mode, periodStart, periodEnd, obj.CancelAtEnd); err != nil {
+				return err
+			}
+		} else if sErr == nil && !stale && subStatus != "canceled" {
+			if _, err := pgtx.Exec(ctx, `
+				UPDATE subscriptions SET plan_id=$2, status='active', period_start=$3, period_end=$4, cancel_at_end=$5
+				WHERE id=$1
+			`, sid, planID, periodStart, periodEnd, obj.CancelAtEnd); err != nil {
+				return err
+			}
+		}
+		subID = &sid
+	}
+
+	// 幂等创建发票记录（不覆盖 refunded/partially_refunded 终态）
+	if invNotFound {
+		existingInvID = id.NewV7()
+		invStatus := "paid"
+		if stale {
+			invStatus = "refunded"
+		}
+		if _, err := pgtx.Exec(ctx, `
+			INSERT INTO invoices (id, workspace_id, subscription_id, provider_ref, amount_minor, currency, status)
+			VALUES ($1,$2,$3,$4,$5,$6,$7)
+			ON CONFLICT (provider_ref) DO NOTHING
+		`, existingInvID, wid, subID, invRef, obj.AmountPaid, cur, invStatus); err != nil {
+			return err
+		}
+	}
+
+	if stale {
+		// 记录乱序忽略审计，绝不复活已退/失败/取消权益
+		_, _ = audit.Record(ctx, pgtx, audit.Entry{
+			WorkspaceID: &wid, ActorKind: "system",
+			Event: "billing.stale_paid_ignored", ObjectKind: "invoice", ObjectID: &existingInvID,
+			RequestID: id.NewV7().String(),
+			Facts:     map[string]any{"provider_ref": invRef, "reason": "out_of_order_after_refund_or_failure"},
+		})
+		return nil
+	}
+
+	// 激活空间套餐与权益（幂等 source_key）
+	sourceKey := "stripe:" + invRef
+	if obj.Subscription != "" {
+		sourceKey = "stripe:" + obj.Subscription
+	}
+	benefits, _ := json.Marshal(map[string]any{"plan_id": planID.String(), "mode": mode})
+	if _, err := pgtx.Exec(ctx, `
+		INSERT INTO entitlements (id, workspace_id, source_key, benefits, starts_at, ends_at)
+		VALUES ($1,$2,$3,$4,$5,$6)
+		ON CONFLICT (workspace_id, source_key)
+		DO UPDATE SET benefits = EXCLUDED.benefits, ends_at = EXCLUDED.ends_at
+	`, id.NewV7(), wid, sourceKey, benefits, periodStart, periodEnd); err != nil {
+		return err
+	}
+	if _, err := pgtx.Exec(ctx, `UPDATE workspaces SET plan_id = $2 WHERE id = $1`, wid, planID); err != nil {
+		return err
+	}
+	_, _ = audit.Record(ctx, pgtx, audit.Entry{
+		WorkspaceID: &wid, ActorKind: "system",
+		Event: "billing.invoice_paid", ObjectKind: "invoice", ObjectID: &existingInvID,
+		RequestID: id.NewV7().String(),
+		Facts:     map[string]any{"provider_ref": invRef, "amount_minor": obj.AmountPaid, "currency": cur},
+	})
+	return nil
+}
+
+func (s *Service) handleInvoiceFailed(ctx context.Context, pgtx pgx.Tx, wid uuid.UUID, obj stripeEventObject, eventTime time.Time) error {
+	if obj.Subscription != "" {
+		_, _ = pgtx.Exec(ctx, `
+			UPDATE subscriptions SET status = 'past_due'
+			WHERE provider='stripe' AND external_id=$1 AND status <> 'canceled'
+		`, obj.Subscription)
+	}
+	invRef := obj.ID
+	if invRef != "" {
+		_, _ = pgtx.Exec(ctx, `
+			INSERT INTO invoices (id, workspace_id, provider_ref, amount_minor, currency, status)
+			VALUES ($1,$2,$3,$4,$5,'open')
+			ON CONFLICT (provider_ref) DO UPDATE SET status = CASE WHEN invoices.status IN ('refunded','partially_refunded') THEN invoices.status ELSE 'open' END
+		`, id.NewV7(), wid, invRef, obj.AmountPaid, strings.ToUpper(nonEmpty(obj.Currency, "USD")))
+	}
+	_, _ = audit.Record(ctx, pgtx, audit.Entry{
+		WorkspaceID: &wid, ActorKind: "system",
+		Event: "billing.payment_failed", ObjectKind: "workspace", ObjectID: &wid,
+		RequestID: id.NewV7().String(),
+		Facts:     map[string]any{"provider_ref": invRef, "at": eventTime.Format(time.RFC3339)},
+	})
+	return nil
+}
+
+func (s *Service) handleChargeRefunded(ctx context.Context, pgtx pgx.Tx, wid uuid.UUID, obj stripeEventObject, eventTime time.Time) error {
+	invRef := obj.Invoice
+	if invRef == "" {
+		invRef = obj.ID
+	}
+	freePlanID := uuid.MustParse(freePlanIDStr)
+
+	var invID uuid.UUID
+	var amountMinor int64
+	err := pgtx.QueryRow(ctx, `SELECT id, amount_minor FROM invoices WHERE provider_ref = $1 FOR UPDATE`, invRef).Scan(&invID, &amountMinor)
+	refundAmt := obj.AmountRefunded
+	if refundAmt <= 0 {
+		refundAmt = obj.Amount
+	}
+	if err == pgx.ErrNoRows {
+		// AT-055：refund 先于 invoice.paid 到达，先写入终态发票占位并立刻收回权益
+		invID = id.NewV7()
+		amt := refundAmt
+		if amt < 0 {
+			amt = 0
+		}
+		_, err = pgtx.Exec(ctx, `
+			INSERT INTO invoices (id, workspace_id, provider_ref, amount_minor, currency, status)
+			VALUES ($1,$2,$3,$4,$5,'refunded')
+		`, invID, wid, invRef, amt, strings.ToUpper(nonEmpty(obj.Currency, "USD")))
+		if err != nil {
+			return err
+		}
+		amountMinor = amt
+	} else if err != nil {
+		return err
+	}
+
+	fullRefund := amountMinor == 0 || refundAmt >= amountMinor
+	newInvStatus := "partially_refunded"
+	if fullRefund {
+		newInvStatus = "refunded"
+	}
+	if _, err := pgtx.Exec(ctx, `UPDATE invoices SET status = $2 WHERE id = $1`, invID, newInvStatus); err != nil {
+		return err
+	}
+	if refundAmt > 0 {
+		_, _ = pgtx.Exec(ctx, `
+			INSERT INTO refunds (id, invoice_id, amount_minor, provider_ref, reason, status)
+			VALUES ($1,$2,$3,$4,'stripe_charge_refunded','succeeded')
+			ON CONFLICT (provider_ref) DO NOTHING
+		`, id.NewV7(), invID, refundAmt, "re_"+obj.ID)
+	}
+	if fullRefund {
+		if obj.Subscription != "" {
+			_, _ = pgtx.Exec(ctx, `
+				UPDATE subscriptions SET status = 'canceled', cancel_at_end = true
+				WHERE provider='stripe' AND external_id=$1
+			`, obj.Subscription)
+		}
+		// 终止权益并回退至 Free，保留全部超额文件与域名（AT-057）
+		_, _ = pgtx.Exec(ctx, `UPDATE entitlements SET ends_at = $2 WHERE workspace_id = $1 AND (ends_at IS NULL OR ends_at > $2)`, wid, eventTime)
+		_, _ = pgtx.Exec(ctx, `UPDATE workspaces SET plan_id = $2 WHERE id = $1`, wid, freePlanID)
+	}
+	_, _ = audit.Record(ctx, pgtx, audit.Entry{
+		WorkspaceID: &wid, ActorKind: "system",
+		Event: "billing.charge_refunded", ObjectKind: "invoice", ObjectID: &invID,
+		RequestID: id.NewV7().String(),
+		Facts:     map[string]any{"provider_ref": invRef, "amount_refunded": refundAmt, "full": fullRefund},
+	})
+	return nil
+}
+
+func (s *Service) handleSubscriptionUpdated(ctx context.Context, pgtx pgx.Tx, wid uuid.UUID, obj stripeEventObject, _ time.Time) error {
+	if obj.ID == "" {
+		return nil
+	}
+	st := obj.Status
+	if st == "" {
+		st = "active"
+	}
+	_, _ = pgtx.Exec(ctx, `
+		UPDATE subscriptions SET status = $2, cancel_at_end = $3
+		WHERE provider='stripe' AND external_id=$1 AND workspace_id=$4
+	`, obj.ID, st, obj.CancelAtEnd, wid)
+	return nil
+}
+
+// handleSubscriptionDeleted 执行降级超额保护（AT-057）：仅降回 Free 与记录超额清单，绝不删除文件或释放域名。
+func (s *Service) handleSubscriptionDeleted(ctx context.Context, pgtx pgx.Tx, wid uuid.UUID, obj stripeEventObject, eventTime time.Time) error {
+	freePlanID := uuid.MustParse(freePlanIDStr)
+	if obj.ID != "" {
+		_, _ = pgtx.Exec(ctx, `
+			UPDATE subscriptions SET status = 'canceled', cancel_at_end = true
+			WHERE provider='stripe' AND external_id=$1 AND workspace_id=$2
+		`, obj.ID, wid)
+		_, _ = pgtx.Exec(ctx, `
+			UPDATE entitlements SET ends_at = $3
+			WHERE workspace_id = $1 AND source_key = $2
+		`, wid, "stripe:"+obj.ID, eventTime)
+	}
+	if _, err := pgtx.Exec(ctx, `UPDATE workspaces SET plan_id = $2 WHERE id = $1`, wid, freePlanID); err != nil {
+		return err
+	}
+
+	var filesKept, domainsKept int64
+	_ = pgtx.QueryRow(ctx, `SELECT COUNT(*) FROM files WHERE workspace_id=$1 AND deleted_at IS NULL`, wid).Scan(&filesKept)
+	_ = pgtx.QueryRow(ctx, `SELECT COUNT(*) FROM domains WHERE workspace_id=$1 AND state NOT IN ('released','detaching')`, wid).Scan(&domainsKept)
+
+	_, _ = audit.Record(ctx, pgtx, audit.Entry{
+		WorkspaceID: &wid, ActorKind: "system",
+		Event: "billing.downgraded_assets_preserved", ObjectKind: "workspace", ObjectID: &wid,
+		RequestID: id.NewV7().String(),
+		Facts:     map[string]any{"files_preserved": filesKept, "domains_preserved": domainsKept},
+	})
+	return nil
+}
+
+func nonEmpty(v, fallback string) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return fallback
+	}
+	return v
+}

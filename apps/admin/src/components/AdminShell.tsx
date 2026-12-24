@@ -16,19 +16,38 @@ interface StaffMenuItem {
   label: string;
   role: string;
   icon: IconName;
-  to?: "/" | "/reports";
+  to:
+    | "/"
+    | "/users"
+    | "/workspaces"
+    | "/resources"
+    | "/reports"
+    | "/appeals"
+    | "/domains"
+    | "/invoices"
+    | "/mail"
+    | "/jobs"
+    | "/flags"
+    | "/privacy"
+    | "/staff"
+    | "/audit";
 }
 
 const STAFF_MENUS: StaffMenuItem[] = [
   { label: "运营工作台", role: "各岗", icon: "stats", to: "/" },
-  { label: "资源与举报", role: "review", icon: "review", to: "/reports" },
-  { label: "账号与空间", role: "support", icon: "team" },
-  { label: "申诉复核", role: "review", icon: "report" },
-  { label: "域名与证书", role: "ops", icon: "domain" },
-  { label: "发票与退款", role: "finance", icon: "billing" },
-  { label: "邮件事件", role: "support", icon: "notification" },
-  { label: "任务与功能开关", role: "ops", icon: "settings" },
-  { label: "隐私、员工与审计", role: "security", icon: "security" },
+  { label: "账号管理", role: "support", icon: "team", to: "/users" },
+  { label: "工作空间", role: "support", icon: "team", to: "/workspaces" },
+  { label: "资源管理", role: "review", icon: "url", to: "/resources" },
+  { label: "举报队列", role: "review", icon: "review", to: "/reports" },
+  { label: "申诉复审", role: "review", icon: "report", to: "/appeals" },
+  { label: "域名与证书", role: "ops", icon: "domain", to: "/domains" },
+  { label: "发票与退款", role: "finance", icon: "billing", to: "/invoices" },
+  { label: "邮件投递", role: "support", icon: "notification", to: "/mail" },
+  { label: "异步任务", role: "ops", icon: "history", to: "/jobs" },
+  { label: "功能开关", role: "ops", icon: "settings", to: "/flags" },
+  { label: "隐私请求", role: "security", icon: "warning", to: "/privacy" },
+  { label: "员工管理", role: "security", icon: "security", to: "/staff" },
+  { label: "安全审计", role: "security", icon: "history", to: "/audit" },
 ];
 
 export function IsolationBanner() {
@@ -104,48 +123,31 @@ export function AdminShell({
         </div>
 
         <nav className="adm-nav">
-          {STAFF_MENUS.map((item) =>
-            item.to ? (
+          {STAFF_MENUS.map((item) => {
+            const isActive =
+              item.to === "/" ? pathname === "/" : pathname.startsWith(item.to);
+            return (
               <Link
-                key={item.label}
+                key={item.to}
                 to={item.to}
                 className="adm-nav-item"
-                data-active={
-                  item.to === "/" ? pathname === "/" : pathname.startsWith(item.to)
-                    ? "true"
-                    : undefined
-                }
-                aria-current={pathname === item.to ? "page" : undefined}
+                data-active={isActive ? "true" : undefined}
+                aria-current={isActive ? "page" : undefined}
               >
                 <span className="flex items-center gap-2.5">
                   <Icon name={item.icon} size="navigation" />
                   <span>{item.label}</span>
                 </span>
-                <span className="lk-mono text-[11px] text-[var(--muted)]">{item.role}</span>
+                <span className="lk-mono text-[10px] text-[var(--muted)]">{item.role}</span>
               </Link>
-            ) : (
-              <span
-                key={item.label}
-                className="adm-nav-item"
-                aria-disabled="true"
-                title={`角色要求：${item.role}（后续阶段接入）`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <Icon name={item.icon} size="navigation" />
-                  <span>{item.label}</span>
-                </span>
-                <span className="lk-mono rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]">
-                  {item.role}
-                </span>
-              </span>
-            ),
-          )}
+            );
+          })}
         </nav>
 
         <div className="border-t border-[var(--line)] p-3 text-xs text-[var(--muted)]">
           <p className="font-medium text-[var(--fg)]">默认只读 · 双人复核</p>
           <p className="mt-1 leading-relaxed">
-            所有检索记录操作员与事由，前端不执行权限放行判定。
+            所有检索记录操作员与事由，权限放行由服务端裁决。
           </p>
         </div>
       </aside>

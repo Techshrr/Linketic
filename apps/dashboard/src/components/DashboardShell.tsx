@@ -73,7 +73,7 @@ export function DashboardShell({
     { label: "空间设置", icon: "settings", to: "/w/$slug/settings", params: { slug: activeSlug } },
     { label: "数据分析", icon: "stats", to: "/w/$slug/analytics", params: { slug: activeSlug } },
     { label: "开发者 API", icon: "api", to: "/w/$slug/developers", params: { slug: activeSlug } },
-    { label: "套餐与账单", icon: "billing", stageNote: "M7" },
+    { label: "套餐与账单", icon: "billing", to: "/w/$slug/billing", params: { slug: activeSlug } },
   ];
 
   const accountItems: NavItem[] = [

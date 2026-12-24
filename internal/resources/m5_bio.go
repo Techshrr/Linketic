@@ -486,14 +486,8 @@ func (s *Service) handleCreateBio(w http.ResponseWriter, r *http.Request, rawBod
 				}
 			}
 
-			// 预占额度
-			if _, err := pgtx.Exec(r.Context(), `UPDATE usage_buckets SET reserved = reserved + 1 WHERE workspace_id = $1 AND metric = 'creations' AND period_key = $2`, wid, periodKey); err != nil {
-				return err
-			}
-			if _, err := pgtx.Exec(r.Context(), `
-				INSERT INTO usage_ledger (id, workspace_id, metric, period_key, event_key, delta, reserved_delta)
-				VALUES ($1,$2,'creations',$3,$4,0,1)
-			`, id.NewV7(), wid, periodKey, "reserve:"+resID.String()); err != nil {
+			// AT-058：原子校验并预占本月 creations 额度（含 80%/100% 提醒）
+			if err := s.reserveOrConsumeCreationQuota(r.Context(), pgtx, wid, resID, periodKey, false); err != nil {
 				return err
 			}
 
@@ -570,6 +564,10 @@ func (s *Service) handleCreateBio(w http.ResponseWriter, r *http.Request, rawBod
 		}
 		if errors.Is(txErr, errRootDenied) {
 			httpapi.WriteConflict(w, r, "root_domain_conflict", "不能绑定为根路径主页", "根路径（/）仅支持私有 bio 域，且该域名不能同时设置 default_url。")
+			return
+		}
+		if errors.Is(txErr, errQuotaExceeded) {
+			httpapi.WriteConflict(w, r, "quota_exceeded", "本月创建额度已满", "当前工作空间本月创建配额已用尽，请升级套餐或下月再试。")
 			return
 		}
 		if errors.Is(txErr, errSlugTaken) {

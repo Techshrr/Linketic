@@ -224,6 +224,15 @@ func (s *Service) handleCreateFile(w http.ResponseWriter, r *http.Request, rawBo
 				title = fname
 			}
 
+			// AT-058：原子校验并消耗本月 creations 额度（含 80%/100% 提醒）
+			periodKey := time.Now().UTC().Format("2006-01")
+			if err := ensureAndLockCreationBucket(r.Context(), pgtx, wid, periodKey); err != nil {
+				return err
+			}
+			if err := s.reserveOrConsumeCreationQuota(r.Context(), pgtx, wid, resID, periodKey, true); err != nil {
+				return err
+			}
+
 			var createdAt, updatedAt time.Time
 			if err := pgtx.QueryRow(r.Context(), `
 				INSERT INTO resources (
@@ -290,6 +299,10 @@ func (s *Service) handleCreateFile(w http.ResponseWriter, r *http.Request, rawBo
 				return
 			}
 			continue
+		}
+		if errors.Is(txErr, errQuotaExceeded) {
+			httpapi.WriteConflict(w, r, "quota_exceeded", "本月创建额度已满", "当前工作空间本月创建配额已用尽，请升级套餐或下月再试。")
+			return
 		}
 		if errors.Is(txErr, errFileNotFound) {
 			httpapi.WriteNotFound(w, r)
@@ -474,6 +487,15 @@ func (s *Service) handleCreateText(w http.ResponseWriter, r *http.Request, rawBo
 				return errDomainDenied
 			}
 
+			// AT-058：原子校验并消耗本月 creations 额度（含 80%/100% 提醒）
+			periodKey := time.Now().UTC().Format("2006-01")
+			if err := ensureAndLockCreationBucket(r.Context(), pgtx, wid, periodKey); err != nil {
+				return err
+			}
+			if err := s.reserveOrConsumeCreationQuota(r.Context(), pgtx, wid, resID, periodKey, true); err != nil {
+				return err
+			}
+
 			var createdAt, updatedAt time.Time
 			if err := pgtx.QueryRow(r.Context(), `
 				INSERT INTO resources (
@@ -544,6 +566,10 @@ func (s *Service) handleCreateText(w http.ResponseWriter, r *http.Request, rawBo
 				return
 			}
 			continue
+		}
+		if errors.Is(txErr, errQuotaExceeded) {
+			httpapi.WriteConflict(w, r, "quota_exceeded", "本月创建额度已满", "当前工作空间本月创建配额已用尽，请升级套餐或下月再试。")
+			return
 		}
 		if errors.Is(txErr, errDomainDenied) {
 			httpapi.WriteBadRequest(w, r, "所选域名不可用或与资源类型不匹配。", nil)

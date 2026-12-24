@@ -86,6 +86,10 @@ func OriginCheck(allowedOrigins []string) func(http.Handler) http.Handler {
 				next.ServeHTTP(w, r)
 				return
 			}
+			if strings.HasPrefix(r.URL.Path, "/callbacks/") {
+				next.ServeHTTP(w, r)
+				return
+			}
 			origin := strings.TrimSpace(r.Header.Get("Origin"))
 			if origin == "" {
 				next.ServeHTTP(w, r)
@@ -127,6 +131,10 @@ func CSRF(cfg CSRFConfig) func(http.Handler) http.Handler {
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/callbacks/") {
+				next.ServeHTTP(w, r)
+				return
+			}
 			hasBearer := hasBearerAuth(r)
 			hasSessionCookie := hasAnyCookie(r, cfg.SessionCookieNames)
 			// 任意 HTTP 方法均禁止 Bearer 令牌与浏览器会话 Cookie 混用（docs/16-api.md / AT-053）

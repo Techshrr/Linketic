@@ -15,9 +15,11 @@ import (
 	"github.com/linketic/linketic/internal/adapter/oauth"
 	"github.com/linketic/linketic/internal/analyticsapi"
 	"github.com/linketic/linketic/internal/auth"
+	"github.com/linketic/linketic/internal/billing"
 	"github.com/linketic/linketic/internal/domains"
 	"github.com/linketic/linketic/internal/files"
 	"github.com/linketic/linketic/internal/httpapi"
+	"github.com/linketic/linketic/internal/messaging"
 	"github.com/linketic/linketic/internal/platform/config"
 	"github.com/linketic/linketic/internal/platform/db"
 	"github.com/linketic/linketic/internal/platform/logx"
@@ -77,6 +79,16 @@ func main() {
 	if analyticsSvc.CHEndpoint == "" {
 		logger.Warn("未配置 CLICKHOUSE_HTTP_URL，统计查询接口将返回 503 analytics_delayed")
 	}
+	billingSvc, err := billing.NewService(pool, cfg)
+	if err != nil {
+		logger.Error("初始化计费服务失败", slog.String("error", "billing_init_failed"))
+		os.Exit(1)
+	}
+	sesSecret := os.Getenv("SES_WEBHOOK_SECRET")
+	if sesSecret == "" && cfg.IsDevOrTest() {
+		sesSecret = cfg.SessionSecret
+	}
+	sesCallback := messaging.NewSESCallbackHandler(pool, sesSecret, cfg.AppEnv, logger)
 	wsSvc := workspaces.NewService(pool, cfg.Region)
 	wsSvc.SetSecurityDeps(authSvc.Cipher, cfg.AppOrigin)
 	domSvc := domains.NewService(pool, rdb, cfg.Region, cfg.SaaSTarget, cfg.ShortHost, cfg.FileHost)
@@ -132,6 +144,8 @@ func main() {
 			Files:            fileSvc,
 			Resources:        resSvc,
 			Analytics:        analyticsSvc,
+			Billing:          billingSvc,
+			SESCallback:      sesCallback,
 			Reports:          staffSvc,
 		}),
 		ReadHeaderTimeout: 5 * time.Second,

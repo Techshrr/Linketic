@@ -150,10 +150,15 @@ func main() {
 		Scanner: scanner,
 		Logger:  logger,
 	}
+	billingReconciler := &moderation.BillingReconciler{
+		Pool:   pool,
+		Logger: logger,
+	}
 
 	// 启动 outbox 异步消费循环（每 300ms 轮询一次，FOR UPDATE SKIP LOCKED 短租约）
-	go runOutboxLoop(ctx, pool, mailWorker, modWorker, batchWorker, domainWorker, fileWorker, csvWorker, bioWorker, logger)
+	go runOutboxLoop(ctx, pool, mailWorker, modWorker, batchWorker, domainWorker, fileWorker, csvWorker, bioWorker, billingReconciler, logger)
 	go runExpiredUploadCleanupLoop(ctx, fileWorker, logger)
+	go runBillingReconcileLoop(ctx, billingReconciler, logger)
 
 	checks := []httpapi.DependencyCheck{
 		{
@@ -212,7 +217,7 @@ func main() {
 	_ = srv.Shutdown(shutdownCtx)
 }
 
-func runOutboxLoop(ctx context.Context, pool *pgxpool.Pool, mailW *messaging.Worker, modW *moderation.Worker, batchW *moderation.BatchWorker, domainW *moderation.DomainWorker, fileW *moderation.FileWorker, csvW *moderation.CSVWorker, bioW *moderation.BioWorker, logger *slog.Logger) {
+func runOutboxLoop(ctx context.Context, pool *pgxpool.Pool, mailW *messaging.Worker, modW *moderation.Worker, batchW *moderation.BatchWorker, domainW *moderation.DomainWorker, fileW *moderation.FileWorker, csvW *moderation.CSVWorker, bioW *moderation.BioWorker, billingR *moderation.BillingReconciler, logger *slog.Logger) {
 	ticker := time.NewTicker(300 * time.Millisecond)
 	defer ticker.Stop()
 
@@ -256,13 +261,30 @@ func runOutboxLoop(ctx context.Context, pool *pgxpool.Pool, mailW *messaging.Wor
 					handleErr = csvW.HandleOutbox(ctx, rec)
 				case "bio.publish":
 					handleErr = bioW.HandleOutbox(ctx, rec)
+				case "billing.reconcile":
+					_, handleErr = billingR.ReconcileOnce(ctx)
 				default:
 					// 未知主题标记完成避免死循环堵塞队列
 					logger.Warn("忽略未知 outbox 主题", slog.String("topic", rec.Topic))
 				}
 
 				if handleErr != nil {
-					retryAfter := time.Duration(min(60, rec.Attempts*5)) * time.Second
+					var retryAfter time.Duration
+					if rec.Topic == "mail.send" {
+						var ok bool
+						retryAfter, ok = messaging.MailRetryDelay(rec.Attempts)
+						if !ok {
+							messaging.MarkExhausted(ctx, pool, rec)
+							_ = outbox.MarkFinished(ctx, pool, rec.ID)
+							logger.Warn("邮件重试次数耗尽，转入人工排查队列",
+								slog.String("business_key", rec.BusinessKey),
+								slog.Int("attempts", rec.Attempts),
+							)
+							continue
+						}
+					} else {
+						retryAfter = time.Duration(min(60, rec.Attempts*5)) * time.Second
+					}
 					_ = outbox.MarkFailed(ctx, pool, rec.ID, truncateErr(handleErr.Error()), retryAfter)
 					logger.Warn("outbox 事件处理失败，已调度重试",
 						slog.String("topic", rec.Topic),
@@ -309,6 +331,31 @@ func runExpiredUploadCleanupLoop(ctx context.Context, fileW *moderation.FileWork
 				}
 			} else if n > 0 {
 				logger.Info("已清理过期分片上传", slog.Int("count", n))
+			}
+		}
+	}
+}
+
+func runBillingReconcileLoop(ctx context.Context, reconciler *moderation.BillingReconciler, logger *slog.Logger) {
+	if n, err := reconciler.ReconcileOnce(ctx); err != nil {
+		logger.Warn("启动执行账单对账失败", slog.String("error", err.Error()))
+	} else if n > 0 {
+		logger.Info("启动执行账单宽限提醒", slog.Int("count", n))
+	}
+
+	ticker := time.NewTicker(1 * time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if n, err := reconciler.ReconcileOnce(ctx); err != nil {
+				if ctx.Err() == nil {
+					logger.Warn("定时执行账单对账失败", slog.String("error", err.Error()))
+				}
+			} else if n > 0 {
+				logger.Info("定时执行账单宽限提醒", slog.Int("count", n))
 			}
 		}
 	}

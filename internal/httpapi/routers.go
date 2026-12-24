@@ -69,6 +69,19 @@ type AnalyticsHandlers interface {
 	HandleDownloadExport(w http.ResponseWriter, r *http.Request)
 }
 
+// BillingHandlers 定义工作空间计费视图、沙箱结账/取消/恢复/退款与 Stripe 签名回调。
+type BillingHandlers interface {
+	HandleGetBill(w http.ResponseWriter, r *http.Request)
+	HandleListInvoices(w http.ResponseWriter, r *http.Request)
+	HandleGetInvoiceReceipt(w http.ResponseWriter, r *http.Request)
+	HandleCheckout(w http.ResponseWriter, r *http.Request)
+	HandlePortal(w http.ResponseWriter, r *http.Request)
+	HandleCancelPlan(w http.ResponseWriter, r *http.Request)
+	HandleResumePlan(w http.ResponseWriter, r *http.Request)
+	HandleRequestRefund(w http.ResponseWriter, r *http.Request)
+	HandleStripeCallback(w http.ResponseWriter, r *http.Request)
+}
+
 // WorkspaceHandlers 定义挂载到客户 API 的工作空间与团队协作处理器接口。
 type WorkspaceHandlers interface {
 	HandleList(w http.ResponseWriter, r *http.Request)
@@ -148,7 +161,7 @@ type ReportHandlers interface {
 	HandleReportStatus(w http.ResponseWriter, r *http.Request)
 }
 
-// StaffHandlers 定义独立员工后台接口（仅 18082）。
+// StaffHandlers 定义独立员工后台接口（仅 18082，V1 全量 9 大菜单）。
 type StaffHandlers interface {
 	RequireStaff(next http.Handler) http.Handler
 	HandleDevLogin(w http.ResponseWriter, r *http.Request)
@@ -158,6 +171,39 @@ type StaffHandlers interface {
 	HandleListReports(w http.ResponseWriter, r *http.Request)
 	HandleGetReport(w http.ResponseWriter, r *http.Request)
 	HandleDecideReport(w http.ResponseWriter, r *http.Request)
+	HandleListAppeals(w http.ResponseWriter, r *http.Request)
+	HandleDecideAppeal(w http.ResponseWriter, r *http.Request)
+	HandleRefundInvoice(w http.ResponseWriter, r *http.Request)
+	HandleListAudit(w http.ResponseWriter, r *http.Request)
+	HandleListUsers(w http.ResponseWriter, r *http.Request)
+	HandleGetUser(w http.ResponseWriter, r *http.Request)
+	HandleActUser(w http.ResponseWriter, r *http.Request)
+	HandleListWorkspaces(w http.ResponseWriter, r *http.Request)
+	HandleGetWorkspace(w http.ResponseWriter, r *http.Request)
+	HandleActWorkspace(w http.ResponseWriter, r *http.Request)
+	HandleListResources(w http.ResponseWriter, r *http.Request)
+	HandleGetResource(w http.ResponseWriter, r *http.Request)
+	HandleActResource(w http.ResponseWriter, r *http.Request)
+	HandleListDomains(w http.ResponseWriter, r *http.Request)
+	HandleGetDomain(w http.ResponseWriter, r *http.Request)
+	HandleActDomain(w http.ResponseWriter, r *http.Request)
+	HandleListInvoices(w http.ResponseWriter, r *http.Request)
+	HandleGetInvoice(w http.ResponseWriter, r *http.Request)
+	HandleListMail(w http.ResponseWriter, r *http.Request)
+	HandleGetMail(w http.ResponseWriter, r *http.Request)
+	HandleActMail(w http.ResponseWriter, r *http.Request)
+	HandleListJobs(w http.ResponseWriter, r *http.Request)
+	HandleGetJob(w http.ResponseWriter, r *http.Request)
+	HandleActJob(w http.ResponseWriter, r *http.Request)
+	HandleListFlags(w http.ResponseWriter, r *http.Request)
+	HandleGetFlag(w http.ResponseWriter, r *http.Request)
+	HandleActFlag(w http.ResponseWriter, r *http.Request)
+	HandleListPrivacy(w http.ResponseWriter, r *http.Request)
+	HandleGetPrivacy(w http.ResponseWriter, r *http.Request)
+	HandleActPrivacy(w http.ResponseWriter, r *http.Request)
+	HandleListStaff(w http.ResponseWriter, r *http.Request)
+	HandleGetStaff(w http.ResponseWriter, r *http.Request)
+	HandleActStaff(w http.ResponseWriter, r *http.Request)
 }
 
 // RouterDeps 定义构建各表面 HTTP 路由树所需的基础依赖。
@@ -168,15 +214,17 @@ type RouterDeps struct {
 	IdempotencyStore IdempotencyStore
 	ServiceName      string
 
-	Auth       AuthHandlers
-	Workspaces WorkspaceHandlers
-	Domains    DomainHandlers
-	Files      FileHandlers
-	Resources  ResourceHandlers
-	Analytics  AnalyticsHandlers
-	Reports    ReportHandlers
-	Staff      StaffHandlers
-	EdgeSlug   http.HandlerFunc
+	Auth        AuthHandlers
+	Workspaces  WorkspaceHandlers
+	Domains     DomainHandlers
+	Files       FileHandlers
+	Resources   ResourceHandlers
+	Analytics   AnalyticsHandlers
+	Billing     BillingHandlers
+	SESCallback http.Handler
+	Reports     ReportHandlers
+	Staff       StaffHandlers
+	EdgeSlug    http.HandlerFunc
 }
 
 // NewCustomerRouter 构建客户 API 路由树（127.0.0.1:18080）。
@@ -224,9 +272,17 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 			"service": svc,
 			"region":  deps.Config.Region,
 			"version": "1.0.1",
-			"stage":   "M6",
+			"stage":   "M7",
 		})
 	})
+
+	// 独立无会话回调端点（严格校验 HMAC 签名，已跳过 Origin/CSRF）
+	if deps.Billing != nil {
+		r.Post("/callbacks/stripe", deps.Billing.HandleStripeCallback)
+	}
+	if deps.SESCallback != nil {
+		r.Post("/callbacks/ses", deps.SESCallback.ServeHTTP)
+	}
 
 	if deps.Auth != nil {
 		r.Route("/api/v1", func(api chi.Router) {
@@ -340,6 +396,17 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 					authed.Post("/workspaces/{wid}/analytics/export", deps.Analytics.HandleExport)
 					authed.Get("/workspaces/{wid}/jobs/{id}/download", deps.Analytics.HandleDownloadExport)
 				}
+				// 商业化计费与订阅（仅浏览器登录会话 + Owner）
+				if deps.Billing != nil {
+					authed.Get("/workspaces/{wid}/billing", deps.Billing.HandleGetBill)
+					authed.Get("/workspaces/{wid}/billing/invoices", deps.Billing.HandleListInvoices)
+					authed.Get("/workspaces/{wid}/billing/invoices/{id}", deps.Billing.HandleGetInvoiceReceipt)
+					authed.Post("/workspaces/{wid}/billing/checkout", deps.Billing.HandleCheckout)
+					authed.Post("/workspaces/{wid}/billing/portal", deps.Billing.HandlePortal)
+					authed.Post("/workspaces/{wid}/billing/cancel", deps.Billing.HandleCancelPlan)
+					authed.Post("/workspaces/{wid}/billing/resume", deps.Billing.HandleResumePlan)
+					authed.Post("/workspaces/{wid}/billing/refund", deps.Billing.HandleRequestRefund)
+				}
 			})
 
 			// 同时兼容浏览器会话或 Authorization: Bearer <api_key> 的显式 scope 接口（AT-053）
@@ -421,6 +488,39 @@ func NewStaffRouter(deps RouterDeps) http.Handler {
 			sr.Get("/reports", deps.Staff.HandleListReports)
 			sr.Get("/reports/{id}", deps.Staff.HandleGetReport)
 			sr.Post("/reports/{id}/decisions", deps.Staff.HandleDecideReport)
+			sr.Get("/appeals", deps.Staff.HandleListAppeals)
+			sr.Post("/appeals/{id}/decisions", deps.Staff.HandleDecideAppeal)
+			sr.Post("/invoices/{id}/refund", deps.Staff.HandleRefundInvoice)
+			sr.Get("/audit", deps.Staff.HandleListAudit)
+			sr.Get("/users", deps.Staff.HandleListUsers)
+			sr.Get("/users/{id}", deps.Staff.HandleGetUser)
+			sr.Post("/users/{id}/actions", deps.Staff.HandleActUser)
+			sr.Get("/workspaces", deps.Staff.HandleListWorkspaces)
+			sr.Get("/workspaces/{id}", deps.Staff.HandleGetWorkspace)
+			sr.Post("/workspaces/{id}/actions", deps.Staff.HandleActWorkspace)
+			sr.Get("/resources", deps.Staff.HandleListResources)
+			sr.Get("/resources/{id}", deps.Staff.HandleGetResource)
+			sr.Post("/resources/{id}/actions", deps.Staff.HandleActResource)
+			sr.Get("/domains", deps.Staff.HandleListDomains)
+			sr.Get("/domains/{id}", deps.Staff.HandleGetDomain)
+			sr.Post("/domains/{id}/actions", deps.Staff.HandleActDomain)
+			sr.Get("/invoices", deps.Staff.HandleListInvoices)
+			sr.Get("/invoices/{id}", deps.Staff.HandleGetInvoice)
+			sr.Get("/mail", deps.Staff.HandleListMail)
+			sr.Get("/mail/{id}", deps.Staff.HandleGetMail)
+			sr.Post("/mail/{id}/actions", deps.Staff.HandleActMail)
+			sr.Get("/jobs", deps.Staff.HandleListJobs)
+			sr.Get("/jobs/{id}", deps.Staff.HandleGetJob)
+			sr.Post("/jobs/{id}/actions", deps.Staff.HandleActJob)
+			sr.Get("/flags", deps.Staff.HandleListFlags)
+			sr.Get("/flags/{id}", deps.Staff.HandleGetFlag)
+			sr.Post("/flags/{id}/actions", deps.Staff.HandleActFlag)
+			sr.Get("/privacy", deps.Staff.HandleListPrivacy)
+			sr.Get("/privacy/{id}", deps.Staff.HandleGetPrivacy)
+			sr.Post("/privacy/{id}/actions", deps.Staff.HandleActPrivacy)
+			sr.Get("/staff", deps.Staff.HandleListStaff)
+			sr.Get("/staff/{id}", deps.Staff.HandleGetStaff)
+			sr.Post("/staff/{id}/actions", deps.Staff.HandleActStaff)
 		})
 	} else {
 		r.Route("/api/v1/staff", func(sr chi.Router) {

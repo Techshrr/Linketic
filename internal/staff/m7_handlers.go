@@ -1,0 +1,1512 @@
+package staff
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/linketic/linketic/internal/httpapi"
+	"github.com/linketic/linketic/internal/platform/audit"
+	"github.com/linketic/linketic/internal/platform/httpx"
+	"github.com/linketic/linketic/internal/platform/id"
+	"github.com/linketic/linketic/internal/platform/jsonx"
+	"github.com/linketic/linketic/internal/platform/logx"
+	"github.com/linketic/linketic/internal/platform/tx"
+	"github.com/linketic/linketic/internal/resources"
+)
+
+// flagNamespaceUUID 固定命名空间，用于对已登记的功能开关 key 做确定性 UUIDv5 映射。
+var flagNamespaceUUID = uuid.MustParse("6f8d2f4e-7a5c-4b11-9d2a-8c3e1b4a5f01")
+
+// flagIDFromKey 返回功能开关 key 的稳定 UUIDv5 标识。
+func flagIDFromKey(key string) uuid.UUID {
+	return uuid.NewSHA1(flagNamespaceUUID, []byte("linketic:flag:"+key))
+}
+
+// StaffRow 严格对齐 contracts/openapi.yaml StaffRow（facts 仅含按角色白名单脱敏的字符串键值对）。
+type StaffRow struct {
+	ID        string            `json:"id"`
+	Label     string            `json:"label"`
+	State     string            `json:"state"`
+	UpdatedAt string            `json:"updated_at"`
+	Facts     map[string]string `json:"facts"`
+	Key       string            `json:"key,omitempty"`
+}
+
+func requireAnyRole(w http.ResponseWriter, r *http.Request, roles ...string) (StaffPrincipal, bool) {
+	p, ok := staffFrom(r.Context())
+	if !ok {
+		httpapi.WriteUnauthorized(w, r, "")
+		return StaffPrincipal{}, false
+	}
+	for _, role := range roles {
+		if p.Role == role {
+			return p, true
+		}
+	}
+	httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "当前员工岗位无权执行此操作。")
+	return StaffPrincipal{}, false
+}
+
+func parsePageLimit(r *http.Request) int {
+	n := 20
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed >= 1 && parsed <= 100 {
+			n = parsed
+		}
+	}
+	return n
+}
+
+func parseDecisionInput(w http.ResponseWriter, r *http.Request) (DecisionInput, bool) {
+	var input DecisionInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "操作参数无效："+err.Error(), nil)
+		return DecisionInput{}, false
+	}
+	if strings.TrimSpace(input.Reason) == "" {
+		httpapi.WriteBadRequest(w, r, "请填写操作原因。", nil)
+		return DecisionInput{}, false
+	}
+	input.Reason = strings.TrimSpace(input.Reason)
+	return input, true
+}
+
+func writeStaffAudit(ctx context.Context, q audit.Execer, p StaffPrincipal, event, objKind string, objID *uuid.UUID, reqID string, facts map[string]any) error {
+	if reqID == "" {
+		reqID = id.NewV7().String()
+	}
+	_, err := audit.Record(ctx, q, audit.Entry{
+		ActorKind: "staff", ActorID: &p.StaffID,
+		Event: event, ObjectKind: objKind, ObjectID: objID,
+		RequestID: reqID, Facts: facts,
+	})
+	return err
+}
+
+func maskEmailShort(addr string) string {
+	addr = strings.TrimSpace(addr)
+	at := strings.IndexByte(addr, '@')
+	if at <= 1 || at >= len(addr)-1 {
+		return "***"
+	}
+	return addr[:1] + "***" + addr[at:]
+}
+
+// --- 申诉复审（review / security，严禁自审） ---
+
+// HandleListAppeals 处理 GET /api/v1/staff/appeals。
+func (s *Service) HandleListAppeals(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAnyRole(w, r, "review", "security"); !ok {
+		return
+	}
+	limit := parsePageLimit(r)
+	rows, err := s.Pool.Query(r.Context(), `
+		SELECT a.id, a.action_id, a.state, a.created_at, ma.object_kind, ma.object_id, ma.action
+		FROM appeals a
+		JOIN moderation_actions ma ON ma.id = a.action_id
+		ORDER BY a.created_at DESC, a.id DESC
+		LIMIT $1
+	`, limit)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	defer rows.Close()
+
+	items := make([]map[string]any, 0)
+	for rows.Next() {
+		var apID, actID, objID uuid.UUID
+		var st, objKind, act string
+		var ts time.Time
+		if rows.Scan(&apID, &actID, &st, &ts, &objKind, &objID, &act) == nil {
+			items = append(items, map[string]any{
+				"id":         apID.String(),
+				"category":   objKind,
+				"state":      st,
+				"summary":    fmt.Sprintf("针对处置 %s（%s）的申诉", act, objKind),
+				"subject_id": objID.String(),
+				"created_at": ts.UTC().Format(time.RFC3339),
+			})
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
+}
+
+// HandleDecideAppeal 处理 POST /api/v1/staff/appeals/{id}/decisions（review / security，禁止原处置人自审）。
+func (s *Service) HandleDecideAppeal(w http.ResponseWriter, r *http.Request) {
+	p, ok := requireAnyRole(w, r, "review", "security")
+	if !ok {
+		return
+	}
+	apID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	input, ok := parseDecisionInput(w, r)
+	if !ok {
+		return
+	}
+	newState := ""
+	switch input.Action {
+	case "approve", "restore":
+		newState = "approved"
+	case "reject":
+		newState = "rejected"
+	case "request_info":
+		newState = "needs_info"
+	default:
+		httpapi.WriteBadRequest(w, r, "不支持的申诉复审动作。", nil)
+		return
+	}
+
+	errSelfReview := errors.New("self_review_forbidden")
+	var wakeResID uuid.UUID
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		var agentID *uuid.UUID
+		var objKind string
+		var objID uuid.UUID
+		var actID uuid.UUID
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT a.action_id, ma.agent_id, ma.object_kind, ma.object_id
+			FROM appeals a JOIN moderation_actions ma ON ma.id = a.action_id
+			WHERE a.id = $1 FOR UPDATE OF a
+		`, apID).Scan(&actID, &agentID, &objKind, &objID); err != nil {
+			return err
+		}
+		if agentID != nil && *agentID == p.StaffID {
+			return errSelfReview
+		}
+		if _, err := pgtx.Exec(r.Context(), `
+			UPDATE appeals SET state = $2, reviewer_id = $3, resolution = $4 WHERE id = $1
+		`, apID, newState, p.StaffID, input.Reason); err != nil {
+			return err
+		}
+		if newState == "approved" && objKind == "resource" {
+			// AT-034：申诉通过仅解除平台 blocked 封禁，保留用户原 paused/expired 态
+			var curState string
+			var curPolicyVer int64
+			if err := pgtx.QueryRow(r.Context(), `
+				SELECT state, policy_version FROM resources WHERE id = $1 FOR UPDATE
+			`, objID).Scan(&curState, &curPolicyVer); err == nil {
+				newPolicyVer := curPolicyVer + 1
+				effect := "invalidate"
+				if curState == "active" {
+					effect = "upsert"
+				}
+				_, _ = pgtx.Exec(r.Context(), `
+					UPDATE resources SET review = 'approved', policy_version = $2, updated_at = now() WHERE id = $1
+				`, objID, newPolicyVer)
+				_, _ = pgtx.Exec(r.Context(), `
+					INSERT INTO edge_changes (entity, entity_id, version, effect)
+					VALUES ('resource', $1, $2, $3)
+					ON CONFLICT (entity, entity_id, version) DO NOTHING
+				`, objID, newPolicyVer, effect)
+				wakeResID = objID
+			}
+		}
+		return writeStaffAudit(r.Context(), pgtx, p, "staff.appeal_"+input.Action, "appeal", &apID, logx.RequestIDFromContext(r.Context()),
+			map[string]any{"action": input.Action, "state": newState})
+	})
+	if txErr != nil {
+		if errors.Is(txErr, pgx.ErrNoRows) {
+			httpapi.WriteNotFound(w, r)
+			return
+		}
+		if errors.Is(txErr, errSelfReview) {
+			httpapi.WriteConflict(w, r, "self_review_forbidden", "禁止自审申诉", "申诉复审必须由非原处置人的另一位审核或安全人员完成。")
+			return
+		}
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	if wakeResID != uuid.Nil && s.Redis != nil {
+		_ = s.Redis.Publish(r.Context(), resources.EdgeWakeupChannel, wakeResID.String()).Err()
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": newState, "reason": "申诉复审决定已记录。"})
+}
+
+// --- 财务执行退款（严格仅 finance AT-061，累计退款不超实付金额 AT-059） ---
+
+// StaffRefundInput 严格对齐 contracts/openapi.yaml RefundInput。
+type StaffRefundInput struct {
+	AmountMinor int64  `json:"amount_minor"`
+	RequestID   string `json:"request_id"`
+	Reason      string `json:"reason"`
+}
+
+// HandleRefundInvoice 处理 POST /api/v1/staff/invoices/{id}/refund。
+func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
+	p, ok := requireAnyRole(w, r, "finance")
+	if !ok {
+		return
+	}
+	invID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	var input StaffRefundInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "退款参数无效："+err.Error(), nil)
+		return
+	}
+	reason := strings.TrimSpace(input.Reason)
+	if input.AmountMinor <= 0 || reason == "" {
+		httpapi.WriteBadRequest(w, r, "退款金额必须大于 0 且必须填写原因。", nil)
+		return
+	}
+	if _, err := uuid.Parse(strings.TrimSpace(input.RequestID)); err != nil {
+		httpapi.WriteBadRequest(w, r, "退款请求编号（request_id）必须为有效 UUID。", nil)
+		return
+	}
+
+	errExceed := errors.New("refund_exceeds_invoice")
+	errNotPaid := errors.New("invoice_not_paid")
+	errIdempConflict := errors.New("idempotency_conflict")
+	var finalState string
+	var isDuplicate bool
+	providerRef := "staff_re_" + strings.TrimSpace(input.RequestID)
+
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		var wsID uuid.UUID
+		var amountMinor int64
+		var status string
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT workspace_id, amount_minor, status FROM invoices WHERE id = $1 FOR UPDATE
+		`, invID).Scan(&wsID, &amountMinor, &status); err != nil {
+			return err
+		}
+
+		// AT-059 幂等重放：相同 request_id 已落账时直接返回当前账单状态，绝不重复推进状态或虚增审计
+		var existingInvID uuid.UUID
+		var existingAmt int64
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT invoice_id, amount_minor FROM refunds WHERE provider_ref = $1
+		`, providerRef).Scan(&existingInvID, &existingAmt); err == nil {
+			if existingInvID != invID || existingAmt != input.AmountMinor {
+				return errIdempConflict
+			}
+			finalState = status
+			isDuplicate = true
+			return nil
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+
+		if status != "paid" && status != "partially_refunded" {
+			return errNotPaid
+		}
+		var alreadyRefunded int64
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT COALESCE(SUM(amount_minor), 0)
+			FROM refunds
+			WHERE invoice_id = $1 AND status = 'succeeded'
+		`, invID).Scan(&alreadyRefunded); err != nil {
+			return err
+		}
+		// AT-059：累计退款金额绝不可超过账单实付金额
+		if alreadyRefunded+input.AmountMinor > amountMinor {
+			return errExceed
+		}
+
+		refID := id.NewV7()
+		tag, err := pgtx.Exec(r.Context(), `
+			INSERT INTO refunds (id, invoice_id, amount_minor, provider_ref, reason, status)
+			VALUES ($1, $2, $3, $4, $5, 'succeeded')
+			ON CONFLICT (provider_ref) DO NOTHING
+		`, refID, invID, input.AmountMinor, providerRef, reason)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			finalState = status
+			isDuplicate = true
+			return nil
+		}
+		newTotal := alreadyRefunded + input.AmountMinor
+		finalState = "partially_refunded"
+		if newTotal >= amountMinor {
+			finalState = "refunded"
+		}
+		if _, err := pgtx.Exec(r.Context(), `UPDATE invoices SET status = $2 WHERE id = $1`, invID, finalState); err != nil {
+			return err
+		}
+		return writeStaffAudit(r.Context(), pgtx, p, "staff.invoice_refunded", "invoice", &invID, logx.RequestIDFromContext(r.Context()),
+			map[string]any{"workspace_id": wsID.String(), "amount_minor": input.AmountMinor, "total_refunded": newTotal, "reason": reason})
+	})
+	if txErr != nil {
+		if errors.Is(txErr, pgx.ErrNoRows) {
+			httpapi.WriteNotFound(w, r)
+			return
+		}
+		if errors.Is(txErr, errIdempConflict) {
+			httpapi.WriteConflict(w, r, "idempotency_conflict", "退款请求编号冲突", "同一 request_id 不可用于不同的账单或金额。")
+			return
+		}
+		if errors.Is(txErr, errExceed) {
+			httpapi.WriteConflict(w, r, "refund_exceeds_invoice", "退款金额超出可退余额", "累计已退金额与本次退款之和不能超过账单实付金额。")
+			return
+		}
+		if errors.Is(txErr, errNotPaid) {
+			httpapi.WriteConflict(w, r, "invoice_not_paid", "账单状态不允许退款", "仅已支付或部分退款状态的账单可执行退款。")
+			return
+		}
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	msg := "退款已执行并记录审计。"
+	if isDuplicate {
+		msg = "该退款请求已处理（幂等重放）。"
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": finalState, "reason": msg})
+}
+
+// --- 员工审计查询（仅 security） ---
+
+// HandleListAudit 处理 GET /api/v1/staff/audit。
+func (s *Service) HandleListAudit(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAnyRole(w, r, "security"); !ok {
+		return
+	}
+	limit := parsePageLimit(r)
+	eventFilter := strings.TrimSpace(r.URL.Query().Get("event"))
+	var rows pgx.Rows
+	var err error
+	if eventFilter != "" {
+		rows, err = s.Pool.Query(r.Context(), `
+			SELECT id, actor_kind, actor_id, event, object_kind, object_id, request_id, facts, created_at
+			FROM audit_log
+			WHERE event = $1
+			ORDER BY created_at DESC, id DESC
+			LIMIT $2
+		`, eventFilter, limit)
+	} else {
+		rows, err = s.Pool.Query(r.Context(), `
+			SELECT id, actor_kind, actor_id, event, object_kind, object_id, request_id, facts, created_at
+			FROM audit_log
+			ORDER BY created_at DESC, id DESC
+			LIMIT $1
+		`, limit)
+	}
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	defer rows.Close()
+
+	items := make([]map[string]any, 0)
+	for rows.Next() {
+		var eid uuid.UUID
+		var actorID, objID *uuid.UUID
+		var actorKind, ev, objKind, reqID string
+		var factsBytes []byte
+		var ts time.Time
+		if rows.Scan(&eid, &actorKind, &actorID, &ev, &objKind, &objID, &reqID, &factsBytes, &ts) == nil {
+			var factsMap map[string]string
+			rawMap := map[string]any{}
+			if len(factsBytes) > 0 {
+				_ = json.Unmarshal(factsBytes, &rawMap)
+			}
+			factsMap = make(map[string]string, len(rawMap))
+			for k, v := range rawMap {
+				factsMap[k] = fmt.Sprintf("%v", v)
+			}
+			item := map[string]any{
+				"id":          eid.String(),
+				"event":       ev,
+				"actor_kind":  actorKind,
+				"object_kind": objKind,
+				"request_id":  reqID,
+				"facts":       factsMap,
+				"created_at":  ts.UTC().Format(time.RFC3339),
+			}
+			if actorID != nil {
+				item["actor_id"] = actorID.String()
+			}
+			if objID != nil {
+				item["object_id"] = objID.String()
+			}
+			items = append(items, item)
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
+}
+
+// --- 1. users（support/security 读，security 动作） ---
+
+func (s *Service) HandleListUsers(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAnyRole(w, r, "support", "security"); !ok {
+		return
+	}
+	rows, err := s.Pool.Query(r.Context(), `
+		SELECT u.id, u.display_name, u.state, u.created_at, u.auth_epoch, COALESCE(ue.address, '')
+		FROM users u
+		LEFT JOIN user_emails ue ON ue.user_id = u.id AND ue.is_primary = true
+		ORDER BY u.created_at DESC LIMIT $1
+	`, parsePageLimit(r))
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	defer rows.Close()
+	items := make([]StaffRow, 0)
+	for rows.Next() {
+		var uid uuid.UUID
+		var name, st, email string
+		var ts time.Time
+		var epoch int
+		if rows.Scan(&uid, &name, &st, &ts, &epoch, &email) == nil {
+			items = append(items, StaffRow{
+				ID: uid.String(), Label: name, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
+				Facts: map[string]string{"email_masked": maskEmailShort(email), "auth_epoch": strconv.Itoa(epoch)},
+			})
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
+}
+
+func (s *Service) HandleGetUser(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAnyRole(w, r, "support", "security"); !ok {
+		return
+	}
+	uid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	var name, st, tz, email string
+	var ts time.Time
+	var epoch int
+	if err := s.Pool.QueryRow(r.Context(), `
+		SELECT u.display_name, u.state, u.time_zone, u.created_at, u.auth_epoch, COALESCE(ue.address, '')
+		FROM users u LEFT JOIN user_emails ue ON ue.user_id = u.id AND ue.is_primary = true
+		WHERE u.id = $1
+	`, uid).Scan(&name, &st, &tz, &ts, &epoch, &email); err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, StaffRow{
+		ID: uid.String(), Label: name, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
+		Facts: map[string]string{"email_masked": maskEmailShort(email), "time_zone": tz, "auth_epoch": strconv.Itoa(epoch)},
+	})
+}
+
+func (s *Service) HandleActUser(w http.ResponseWriter, r *http.Request) {
+	p, ok := requireAnyRole(w, r, "security")
+	if !ok {
+		return
+	}
+	uid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	input, ok := parseDecisionInput(w, r)
+	if !ok {
+		return
+	}
+	newState := ""
+	switch input.Action {
+	case "freeze", "suspend":
+		newState = "suspended"
+	case "restore":
+		newState = "active"
+	default:
+		httpapi.WriteBadRequest(w, r, "不支持的账号处置动作。", nil)
+		return
+	}
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		tag, err := pgtx.Exec(r.Context(), `
+			UPDATE users SET state = $2, auth_epoch = auth_epoch + CASE WHEN $2 = 'suspended' THEN 1 ELSE 0 END
+			WHERE id = $1
+		`, uid, newState)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return pgx.ErrNoRows
+		}
+		if newState == "suspended" {
+			_, _ = pgtx.Exec(r.Context(), `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, uid)
+		}
+		return writeStaffAudit(r.Context(), pgtx, p, "staff.user_"+input.Action, "user", &uid, logx.RequestIDFromContext(r.Context()),
+			map[string]any{"state": newState, "reason": input.Reason})
+	})
+	if txErr != nil {
+		if errors.Is(txErr, pgx.ErrNoRows) {
+			httpapi.WriteNotFound(w, r)
+			return
+		}
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": newState, "reason": "账号状态已更新。"})
+}
+
+// --- 2. workspaces（support/security 读，security 动作） ---
+
+func (s *Service) HandleListWorkspaces(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAnyRole(w, r, "support", "security"); !ok {
+		return
+	}
+	rows, err := s.Pool.Query(r.Context(), `
+		SELECT w.id, w.name, w.slug, w.region, w.state, w.created_at, pv.tier
+		FROM workspaces w JOIN plan_versions pv ON pv.id = w.plan_id
+		ORDER BY w.created_at DESC LIMIT $1
+	`, parsePageLimit(r))
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	defer rows.Close()
+	items := make([]StaffRow, 0)
+	for rows.Next() {
+		var wid uuid.UUID
+		var name, slug, region, st, tier string
+		var ts time.Time
+		if rows.Scan(&wid, &name, &slug, &region, &st, &ts, &tier) == nil {
+			items = append(items, StaffRow{
+				ID: wid.String(), Label: name, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
+				Facts: map[string]string{"slug": slug, "region": region, "tier": tier},
+			})
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
+}
+
+func (s *Service) HandleGetWorkspace(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAnyRole(w, r, "support", "security"); !ok {
+		return
+	}
+	wid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	var name, slug, region, st, tier string
+	var ts time.Time
+	if err := s.Pool.QueryRow(r.Context(), `
+		SELECT w.name, w.slug, w.region, w.state, w.created_at, pv.tier
+		FROM workspaces w JOIN plan_versions pv ON pv.id = w.plan_id WHERE w.id = $1
+	`, wid).Scan(&name, &slug, &region, &st, &ts, &tier); err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, StaffRow{
+		ID: wid.String(), Label: name, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
+		Facts: map[string]string{"slug": slug, "region": region, "tier": tier},
+	})
+}
+
+func (s *Service) HandleActWorkspace(w http.ResponseWriter, r *http.Request) {
+	p, ok := requireAnyRole(w, r, "security")
+	if !ok {
+		return
+	}
+	wid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	input, ok := parseDecisionInput(w, r)
+	if !ok {
+		return
+	}
+	newState := ""
+	switch input.Action {
+	case "suspend":
+		newState = "suspended"
+	case "release", "restore":
+		newState = "active"
+	default:
+		httpapi.WriteBadRequest(w, r, "不支持的工作空间处置动作。", nil)
+		return
+	}
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		tag, err := pgtx.Exec(r.Context(), `UPDATE workspaces SET state = $2 WHERE id = $1`, wid, newState)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return pgx.ErrNoRows
+		}
+		return writeStaffAudit(r.Context(), pgtx, p, "staff.workspace_"+input.Action, "workspace", &wid, logx.RequestIDFromContext(r.Context()),
+			map[string]any{"state": newState, "reason": input.Reason})
+	})
+	if txErr != nil {
+		if errors.Is(txErr, pgx.ErrNoRows) {
+			httpapi.WriteNotFound(w, r)
+			return
+		}
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": newState, "reason": "工作空间状态已更新。"})
+}
+
+// --- 3. resources（review / security） ---
+
+func (s *Service) HandleListResources(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAnyRole(w, r, "review", "security"); !ok {
+		return
+	}
+	rows, err := s.Pool.Query(r.Context(), `
+		SELECT r.id, r.kind, r.title, r.state, r.review, r.updated_at, w.slug
+		FROM resources r JOIN workspaces w ON w.id = r.workspace_id
+		ORDER BY r.updated_at DESC LIMIT $1
+	`, parsePageLimit(r))
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	defer rows.Close()
+	items := make([]StaffRow, 0)
+	for rows.Next() {
+		var rid uuid.UUID
+		var kind, title, st, rev, wsSlug string
+		var ts time.Time
+		if rows.Scan(&rid, &kind, &title, &st, &rev, &ts, &wsSlug) == nil {
+			label := title
+			if label == "" {
+				label = kind + " 资源"
+			}
+			items = append(items, StaffRow{
+				ID: rid.String(), Label: label, State: rev, UpdatedAt: ts.UTC().Format(time.RFC3339),
+				Facts: map[string]string{"kind": kind, "owner_state": st, "workspace": wsSlug},
+			})
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
+}
+
+func (s *Service) HandleGetResource(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAnyRole(w, r, "review", "security"); !ok {
+		return
+	}
+	rid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	var kind, title, st, rev, wsSlug string
+	var ts time.Time
+	if err := s.Pool.QueryRow(r.Context(), `
+		SELECT r.kind, r.title, r.state, r.review, r.updated_at, w.slug
+		FROM resources r JOIN workspaces w ON w.id = r.workspace_id WHERE r.id = $1
+	`, rid).Scan(&kind, &title, &st, &rev, &ts, &wsSlug); err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, StaffRow{
+		ID: rid.String(), Label: title, State: rev, UpdatedAt: ts.UTC().Format(time.RFC3339),
+		Facts: map[string]string{"kind": kind, "owner_state": st, "workspace": wsSlug},
+	})
+}
+
+func (s *Service) HandleActResource(w http.ResponseWriter, r *http.Request) {
+	p, ok := requireAnyRole(w, r, "review", "security")
+	if !ok {
+		return
+	}
+	rid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	input, ok := parseDecisionInput(w, r)
+	if !ok {
+		return
+	}
+	newRev := ""
+	switch input.Action {
+	case "suspend", "reject":
+		newRev = "blocked"
+	case "restore", "approve":
+		newRev = "approved"
+	default:
+		httpapi.WriteBadRequest(w, r, "不支持的资源处置动作。", nil)
+		return
+	}
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		var curState string
+		var curPolicyVer int64
+		if err := pgtx.QueryRow(r.Context(), `SELECT state, policy_version FROM resources WHERE id = $1 FOR UPDATE`, rid).Scan(&curState, &curPolicyVer); err != nil {
+			return err
+		}
+		newPolicyVer := curPolicyVer + 1
+		effect := "invalidate"
+		// AT-034：绝不将用户原 paused 态改为 active
+		if newRev == "approved" && curState == "active" {
+			effect = "upsert"
+		}
+		if _, err := pgtx.Exec(r.Context(), `UPDATE resources SET review = $2, policy_version = $3, updated_at = now() WHERE id = $1`, rid, newRev, newPolicyVer); err != nil {
+			return err
+		}
+		_, _ = pgtx.Exec(r.Context(), `
+			INSERT INTO edge_changes (entity, entity_id, version, effect)
+			VALUES ('resource', $1, $2, $3) ON CONFLICT (entity, entity_id, version) DO NOTHING
+		`, rid, newPolicyVer, effect)
+		return writeStaffAudit(r.Context(), pgtx, p, "staff.resource_"+input.Action, "resource", &rid, logx.RequestIDFromContext(r.Context()),
+			map[string]any{"review": newRev, "reason": input.Reason})
+	})
+	if txErr != nil {
+		if errors.Is(txErr, pgx.ErrNoRows) {
+			httpapi.WriteNotFound(w, r)
+			return
+		}
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	if s.Redis != nil {
+		_ = s.Redis.Publish(r.Context(), resources.EdgeWakeupChannel, rid.String()).Err()
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": newRev, "reason": "资源审核状态已更新。"})
+}
+
+// --- 4. domains（ops） ---
+
+func (s *Service) HandleListDomains(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAnyRole(w, r, "ops"); !ok {
+		return
+	}
+	rows, err := s.Pool.Query(r.Context(), `
+		SELECT id, hostname, purpose, region, provider, state, created_at
+		FROM domains ORDER BY created_at DESC LIMIT $1
+	`, parsePageLimit(r))
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	defer rows.Close()
+	items := make([]StaffRow, 0)
+	for rows.Next() {
+		var did uuid.UUID
+		var host, purp, reg, prov, st string
+		var ts time.Time
+		if rows.Scan(&did, &host, &purp, &reg, &prov, &st, &ts) == nil {
+			items = append(items, StaffRow{
+				ID: did.String(), Label: host, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
+				Facts: map[string]string{"purpose": purp, "region": reg, "provider": prov},
+			})
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
+}
+
+func (s *Service) HandleGetDomain(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAnyRole(w, r, "ops"); !ok {
+		return
+	}
+	did, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	var host, purp, reg, prov, st string
+	var ts time.Time
+	if err := s.Pool.QueryRow(r.Context(), `
+		SELECT hostname, purpose, region, provider, state, created_at FROM domains WHERE id = $1
+	`, did).Scan(&host, &purp, &reg, &prov, &st, &ts); err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, StaffRow{
+		ID: did.String(), Label: host, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
+		Facts: map[string]string{"purpose": purp, "region": reg, "provider": prov},
+	})
+}
+
+func (s *Service) HandleActDomain(w http.ResponseWriter, r *http.Request) {
+	p, ok := requireAnyRole(w, r, "ops")
+	if !ok {
+		return
+	}
+	did, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	input, ok := parseDecisionInput(w, r)
+	if !ok {
+		return
+	}
+	newState := ""
+	switch input.Action {
+	case "suspend":
+		newState = "suspended"
+	case "restore", "release":
+		newState = "active"
+	case "retry":
+		newState = "pending"
+	default:
+		httpapi.WriteBadRequest(w, r, "不支持的域名操作动作。", nil)
+		return
+	}
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		tag, err := pgtx.Exec(r.Context(), `UPDATE domains SET state = $2, version = version + 1 WHERE id = $1`, did, newState)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return pgx.ErrNoRows
+		}
+		return writeStaffAudit(r.Context(), pgtx, p, "staff.domain_"+input.Action, "domain", &did, logx.RequestIDFromContext(r.Context()),
+			map[string]any{"state": newState, "reason": input.Reason})
+	})
+	if txErr != nil {
+		if errors.Is(txErr, pgx.ErrNoRows) {
+			httpapi.WriteNotFound(w, r)
+			return
+		}
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": newState, "reason": "域名状态已更新。"})
+}
+
+// --- 5. invoices（仅 finance 读） ---
+
+func (s *Service) HandleListInvoices(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAnyRole(w, r, "finance"); !ok {
+		return
+	}
+	rows, err := s.Pool.Query(r.Context(), `
+		SELECT i.id, i.provider_ref, i.amount_minor, i.currency, i.status, i.created_at, w.slug,
+		       COALESCE((SELECT SUM(rf.amount_minor) FROM refunds rf WHERE rf.invoice_id = i.id AND rf.status = 'succeeded'), 0)
+		FROM invoices i JOIN workspaces w ON w.id = i.workspace_id
+		ORDER BY i.created_at DESC LIMIT $1
+	`, parsePageLimit(r))
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	defer rows.Close()
+	items := make([]StaffRow, 0)
+	for rows.Next() {
+		var invID uuid.UUID
+		var pref, cur, st, wsSlug string
+		var amt, refunded int64
+		var ts time.Time
+		if rows.Scan(&invID, &pref, &amt, &cur, &st, &ts, &wsSlug, &refunded) == nil {
+			items = append(items, StaffRow{
+				ID: invID.String(), Label: pref, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
+				Facts: map[string]string{
+					"workspace":      wsSlug,
+					"amount_minor":   strconv.FormatInt(amt, 10),
+					"refunded_minor": strconv.FormatInt(refunded, 10),
+					"currency":       strings.TrimSpace(cur),
+				},
+			})
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
+}
+
+func (s *Service) HandleGetInvoice(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAnyRole(w, r, "finance"); !ok {
+		return
+	}
+	invID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	var pref, cur, st, wsSlug string
+	var amt, refunded int64
+	var ts time.Time
+	if err := s.Pool.QueryRow(r.Context(), `
+		SELECT i.provider_ref, i.amount_minor, i.currency, i.status, i.created_at, w.slug,
+		       COALESCE((SELECT SUM(rf.amount_minor) FROM refunds rf WHERE rf.invoice_id = i.id AND rf.status = 'succeeded'), 0)
+		FROM invoices i JOIN workspaces w ON w.id = i.workspace_id WHERE i.id = $1
+	`, invID).Scan(&pref, &amt, &cur, &st, &ts, &wsSlug, &refunded); err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, StaffRow{
+		ID: invID.String(), Label: pref, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
+		Facts: map[string]string{
+			"workspace":      wsSlug,
+			"amount_minor":   strconv.FormatInt(amt, 10),
+			"refunded_minor": strconv.FormatInt(refunded, 10),
+			"currency":       strings.TrimSpace(cur),
+		},
+	})
+}
+
+// --- 6. mail（support，严禁返回任何令牌或密文） ---
+
+func (s *Service) HandleListMail(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAnyRole(w, r, "support"); !ok {
+		return
+	}
+	rows, err := s.Pool.Query(r.Context(), `
+		SELECT id, template_key, state, created_at
+		FROM mail_messages ORDER BY created_at DESC LIMIT $1
+	`, parsePageLimit(r))
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	defer rows.Close()
+	items := make([]StaffRow, 0)
+	for rows.Next() {
+		var mid uuid.UUID
+		var tpl, st string
+		var ts time.Time
+		if rows.Scan(&mid, &tpl, &st, &ts) == nil {
+			items = append(items, StaffRow{
+				ID: mid.String(), Label: tpl, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
+				Facts: map[string]string{"template_key": tpl, "token_redacted": "true"},
+			})
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
+}
+
+func (s *Service) HandleGetMail(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAnyRole(w, r, "support"); !ok {
+		return
+	}
+	mid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	var tpl, st string
+	var ts time.Time
+	if err := s.Pool.QueryRow(r.Context(), `SELECT template_key, state, created_at FROM mail_messages WHERE id = $1`, mid).Scan(&tpl, &st, &ts); err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, StaffRow{
+		ID: mid.String(), Label: tpl, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
+		Facts: map[string]string{"template_key": tpl, "token_redacted": "true"},
+	})
+}
+
+func (s *Service) HandleActMail(w http.ResponseWriter, r *http.Request) {
+	p, ok := requireAnyRole(w, r, "support")
+	if !ok {
+		return
+	}
+	mid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	input, ok := parseDecisionInput(w, r)
+	if !ok {
+		return
+	}
+	switch input.Action {
+	case "retry", "send_verification", "send_reset":
+	default:
+		httpapi.WriteBadRequest(w, r, "不支持的邮件支持动作。", nil)
+		return
+	}
+	newState := "queued"
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		tag, err := pgtx.Exec(r.Context(), `UPDATE mail_messages SET state = $2 WHERE id = $1`, mid, newState)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return pgx.ErrNoRows
+		}
+		return writeStaffAudit(r.Context(), pgtx, p, "staff.mail_"+input.Action, "mail", &mid, logx.RequestIDFromContext(r.Context()),
+			map[string]any{"action": input.Action, "reason": input.Reason})
+	})
+	if txErr != nil {
+		if errors.Is(txErr, pgx.ErrNoRows) {
+			httpapi.WriteNotFound(w, r)
+			return
+		}
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": newState, "reason": "邮件任务已重新排队。"})
+}
+
+// --- 7. jobs（ops） ---
+
+func (s *Service) HandleListJobs(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAnyRole(w, r, "ops"); !ok {
+		return
+	}
+	rows, err := s.Pool.Query(r.Context(), `
+		SELECT id, kind, state, progress, COALESCE(error_code, ''), updated_at
+		FROM jobs ORDER BY updated_at DESC LIMIT $1
+	`, parsePageLimit(r))
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	defer rows.Close()
+	items := make([]StaffRow, 0)
+	for rows.Next() {
+		var jid uuid.UUID
+		var kind, st, errCode string
+		var prog int
+		var ts time.Time
+		if rows.Scan(&jid, &kind, &st, &prog, &errCode, &ts) == nil {
+			items = append(items, StaffRow{
+				ID: jid.String(), Label: kind, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
+				Facts: map[string]string{"progress": strconv.Itoa(prog), "error_code": errCode},
+			})
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
+}
+
+func (s *Service) HandleGetJob(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAnyRole(w, r, "ops"); !ok {
+		return
+	}
+	jid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	var kind, st, errCode string
+	var prog int
+	var ts time.Time
+	if err := s.Pool.QueryRow(r.Context(), `
+		SELECT kind, state, progress, COALESCE(error_code, ''), updated_at FROM jobs WHERE id = $1
+	`, jid).Scan(&kind, &st, &prog, &errCode, &ts); err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, StaffRow{
+		ID: jid.String(), Label: kind, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
+		Facts: map[string]string{"progress": strconv.Itoa(prog), "error_code": errCode},
+	})
+}
+
+func (s *Service) HandleActJob(w http.ResponseWriter, r *http.Request) {
+	p, ok := requireAnyRole(w, r, "ops")
+	if !ok {
+		return
+	}
+	jid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	input, ok := parseDecisionInput(w, r)
+	if !ok {
+		return
+	}
+	newState := ""
+	switch input.Action {
+	case "retry":
+		newState = "queued"
+	case "cancel":
+		newState = "canceled"
+	default:
+		httpapi.WriteBadRequest(w, r, "不支持的任务操作动作。", nil)
+		return
+	}
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		tag, err := pgtx.Exec(r.Context(), `UPDATE jobs SET state = $2, updated_at = now() WHERE id = $1`, jid, newState)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return pgx.ErrNoRows
+		}
+		return writeStaffAudit(r.Context(), pgtx, p, "staff.job_"+input.Action, "job", &jid, logx.RequestIDFromContext(r.Context()),
+			map[string]any{"state": newState, "reason": input.Reason})
+	})
+	if txErr != nil {
+		if errors.Is(txErr, pgx.ErrNoRows) {
+			httpapi.WriteNotFound(w, r)
+			return
+		}
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": newState, "reason": "任务状态已更新。"})
+}
+
+// --- 8. flags（ops，固定 UUIDv5 + expected_version 乐观锁） ---
+
+func (s *Service) HandleListFlags(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAnyRole(w, r, "ops"); !ok {
+		return
+	}
+	rows, err := s.Pool.Query(r.Context(), `
+		SELECT key, enabled, reason, version, updated_at FROM flags ORDER BY key ASC LIMIT $1
+	`, parsePageLimit(r))
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	defer rows.Close()
+	items := make([]StaffRow, 0)
+	for rows.Next() {
+		var key, reason string
+		var enabled bool
+		var ver int64
+		var ts time.Time
+		if rows.Scan(&key, &enabled, &reason, &ver, &ts) == nil {
+			st := "disabled"
+			if enabled {
+				st = "enabled"
+			}
+			items = append(items, StaffRow{
+				ID: flagIDFromKey(key).String(), Key: key, Label: key, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
+				Facts: map[string]string{"key": key, "reason": reason, "version": strconv.FormatInt(ver, 10)},
+			})
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
+}
+
+func (s *Service) resolveFlagKeyByID(ctx context.Context, targetID uuid.UUID) (string, bool) {
+	rows, err := s.Pool.Query(ctx, `SELECT key FROM flags`)
+	if err != nil {
+		return "", false
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key string
+		if rows.Scan(&key) == nil && flagIDFromKey(key) == targetID {
+			return key, true
+		}
+	}
+	return "", false
+}
+
+func (s *Service) HandleGetFlag(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAnyRole(w, r, "ops"); !ok {
+		return
+	}
+	fid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	key, ok := s.resolveFlagKeyByID(r.Context(), fid)
+	if !ok {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	var enabled bool
+	var reason string
+	var ver int64
+	var ts time.Time
+	if err := s.Pool.QueryRow(r.Context(), `SELECT enabled, reason, version, updated_at FROM flags WHERE key = $1`, key).Scan(&enabled, &reason, &ver, &ts); err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	st := "disabled"
+	if enabled {
+		st = "enabled"
+	}
+	httpx.WriteJSON(w, http.StatusOK, StaffRow{
+		ID: fid.String(), Key: key, Label: key, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
+		Facts: map[string]string{"key": key, "reason": reason, "version": strconv.FormatInt(ver, 10)},
+	})
+}
+
+func (s *Service) HandleActFlag(w http.ResponseWriter, r *http.Request) {
+	p, ok := requireAnyRole(w, r, "ops")
+	if !ok {
+		return
+	}
+	fid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	input, ok := parseDecisionInput(w, r)
+	if !ok {
+		return
+	}
+	if input.ExpectedVersion == nil || *input.ExpectedVersion < 1 {
+		httpapi.WriteBadRequest(w, r, "切换功能开关必须提供当前版本号（expected_version）。", nil)
+		return
+	}
+	var targetEnabled bool
+	switch input.Action {
+	case "enable":
+		targetEnabled = true
+	case "disable":
+		targetEnabled = false
+	default:
+		httpapi.WriteBadRequest(w, r, "功能开关仅支持 enable 或 disable 操作。", nil)
+		return
+	}
+	key, ok := s.resolveFlagKeyByID(r.Context(), fid)
+	if !ok {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+
+	errConflict := errors.New("version_conflict")
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		tag, err := pgtx.Exec(r.Context(), `
+			UPDATE flags SET enabled = $2, reason = $3, version = version + 1, updated_by = $4, updated_at = now()
+			WHERE key = $1 AND version = $5
+		`, key, targetEnabled, input.Reason, p.StaffID, *input.ExpectedVersion)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errConflict
+		}
+		return writeStaffAudit(r.Context(), pgtx, p, "staff.flag_"+input.Action, "flag", &fid, logx.RequestIDFromContext(r.Context()),
+			map[string]any{"key": key, "enabled": targetEnabled, "new_version": *input.ExpectedVersion + 1, "reason": input.Reason})
+	})
+	if txErr != nil {
+		if errors.Is(txErr, errConflict) {
+			httpapi.WriteConflict(w, r, "version_conflict", "开关版本已变更", "该功能开关已被其他人修改，请刷新页面后重试。")
+			return
+		}
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	st := "disabled"
+	if targetEnabled {
+		st = "enabled"
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": st, "reason": "功能开关已更新。"})
+}
+
+// --- 9. privacy（security） ---
+
+func (s *Service) HandleListPrivacy(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAnyRole(w, r, "security"); !ok {
+		return
+	}
+	rows, err := s.Pool.Query(r.Context(), `
+		SELECT id, kind, state, requested_at, finished_at
+		FROM privacy_requests ORDER BY requested_at DESC LIMIT $1
+	`, parsePageLimit(r))
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	defer rows.Close()
+	items := make([]StaffRow, 0)
+	for rows.Next() {
+		var prid uuid.UUID
+		var kind, st string
+		var reqAt time.Time
+		var finAt *time.Time
+		if rows.Scan(&prid, &kind, &st, &reqAt, &finAt) == nil {
+			updated := reqAt
+			if finAt != nil {
+				updated = *finAt
+			}
+			items = append(items, StaffRow{
+				ID: prid.String(), Label: kind, State: st, UpdatedAt: updated.UTC().Format(time.RFC3339),
+				Facts: map[string]string{"kind": kind, "requested_at": reqAt.UTC().Format(time.RFC3339)},
+			})
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
+}
+
+func (s *Service) HandleGetPrivacy(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAnyRole(w, r, "security"); !ok {
+		return
+	}
+	prid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	var kind, st string
+	var reqAt time.Time
+	var finAt *time.Time
+	if err := s.Pool.QueryRow(r.Context(), `
+		SELECT kind, state, requested_at, finished_at FROM privacy_requests WHERE id = $1
+	`, prid).Scan(&kind, &st, &reqAt, &finAt); err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	updated := reqAt
+	if finAt != nil {
+		updated = *finAt
+	}
+	httpx.WriteJSON(w, http.StatusOK, StaffRow{
+		ID: prid.String(), Label: kind, State: st, UpdatedAt: updated.UTC().Format(time.RFC3339),
+		Facts: map[string]string{"kind": kind, "requested_at": reqAt.UTC().Format(time.RFC3339)},
+	})
+}
+
+func (s *Service) HandleActPrivacy(w http.ResponseWriter, r *http.Request) {
+	p, ok := requireAnyRole(w, r, "security")
+	if !ok {
+		return
+	}
+	prid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	input, ok := parseDecisionInput(w, r)
+	if !ok {
+		return
+	}
+	newState := ""
+	switch input.Action {
+	case "complete", "resolve":
+		newState = "completed"
+	case "reject":
+		newState = "rejected"
+	default:
+		httpapi.WriteBadRequest(w, r, "不支持的隐私请求处理动作。", nil)
+		return
+	}
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		tag, err := pgtx.Exec(r.Context(), `UPDATE privacy_requests SET state = $2, finished_at = now() WHERE id = $1`, prid, newState)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return pgx.ErrNoRows
+		}
+		return writeStaffAudit(r.Context(), pgtx, p, "staff.privacy_"+input.Action, "privacy_request", &prid, logx.RequestIDFromContext(r.Context()),
+			map[string]any{"state": newState, "reason": input.Reason})
+	})
+	if txErr != nil {
+		if errors.Is(txErr, pgx.ErrNoRows) {
+			httpapi.WriteNotFound(w, r)
+			return
+		}
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": newState, "reason": "隐私请求状态已更新。"})
+}
+
+// --- 10. staff（security，严禁自禁用或自提权） ---
+
+func (s *Service) HandleListStaff(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAnyRole(w, r, "security"); !ok {
+		return
+	}
+	rows, err := s.Pool.Query(r.Context(), `
+		SELECT id, sso_subject, role, active, created_at FROM staff ORDER BY created_at ASC LIMIT $1
+	`, parsePageLimit(r))
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	defer rows.Close()
+	items := make([]StaffRow, 0)
+	for rows.Next() {
+		var sid uuid.UUID
+		var subj, role string
+		var active bool
+		var ts time.Time
+		if rows.Scan(&sid, &subj, &role, &active, &ts) == nil {
+			st := "disabled"
+			if active {
+				st = "active"
+			}
+			items = append(items, StaffRow{
+				ID: sid.String(), Label: subj, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
+				Facts: map[string]string{"role": role},
+			})
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
+}
+
+func (s *Service) HandleGetStaff(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAnyRole(w, r, "security"); !ok {
+		return
+	}
+	sid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	var subj, role string
+	var active bool
+	var ts time.Time
+	if err := s.Pool.QueryRow(r.Context(), `SELECT sso_subject, role, active, created_at FROM staff WHERE id = $1`, sid).Scan(&subj, &role, &active, &ts); err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	st := "disabled"
+	if active {
+		st = "active"
+	}
+	httpx.WriteJSON(w, http.StatusOK, StaffRow{
+		ID: sid.String(), Label: subj, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
+		Facts: map[string]string{"role": role},
+	})
+}
+
+func (s *Service) HandleActStaff(w http.ResponseWriter, r *http.Request) {
+	p, ok := requireAnyRole(w, r, "security")
+	if !ok {
+		return
+	}
+	sid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	// 严禁自我禁用或自改权限
+	if sid == p.StaffID {
+		httpapi.WriteForbidden(w, r, "self_action_forbidden", "禁止操作本人账号", "安全人员不可停用或修改自己的员工账号。")
+		return
+	}
+	input, ok := parseDecisionInput(w, r)
+	if !ok {
+		return
+	}
+	var active bool
+	switch input.Action {
+	case "disable":
+		active = false
+	case "enable":
+		active = true
+	default:
+		httpapi.WriteBadRequest(w, r, "员工账号管理仅支持 enable 或 disable 操作。", nil)
+		return
+	}
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		tag, err := pgtx.Exec(r.Context(), `UPDATE staff SET active = $2 WHERE id = $1`, sid, active)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return pgx.ErrNoRows
+		}
+		if !active {
+			_, _ = pgtx.Exec(r.Context(), `UPDATE staff_sessions SET revoked_at = now() WHERE staff_id = $1 AND revoked_at IS NULL`, sid)
+		}
+		return writeStaffAudit(r.Context(), pgtx, p, "staff.account_"+input.Action, "staff", &sid, logx.RequestIDFromContext(r.Context()),
+			map[string]any{"active": active, "reason": input.Reason})
+	})
+	if txErr != nil {
+		if errors.Is(txErr, pgx.ErrNoRows) {
+			httpapi.WriteNotFound(w, r)
+			return
+		}
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	st := "disabled"
+	if active {
+		st = "active"
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": st, "reason": "员工账号状态已更新。"})
+}

@@ -20,70 +20,45 @@ import {
 import { AdminShell, IsolationBanner } from "./components/AdminShell";
 import { useStaffAuth, type StaffRole } from "./lib/staffAuth";
 import { ReportDetailPage, ReportsQueuePage } from "./pages/ReportsPages";
+import { StaffModulePage } from "./pages/StaffModulePage";
 
 function WorkbenchPage() {
   const { staff, role } = useStaffAuth();
+  const shortcuts: Array<{ label: string; desc: string; to: "/users" | "/reports" | "/appeals" | "/domains" | "/invoices" | "/mail" | "/jobs" | "/flags" | "/privacy" | "/staff" | "/audit"; role: string }> = [
+    { label: "账号与空间", desc: "support 检索 · security 冻结解冻", to: "/users", role: "support / security" },
+    { label: "举报队列", desc: "审核处置与双人复核", to: "/reports", role: "review / security" },
+    { label: "申诉复审", desc: "禁原处置人自审", to: "/appeals", role: "review / security" },
+    { label: "域名与证书", desc: "重查与暂停风险域名", to: "/domains", role: "ops" },
+    { label: "发票与退款", desc: "仅 finance 原路退款", to: "/invoices", role: "finance" },
+    { label: "邮件投递", desc: "不暴露令牌明文", to: "/mail", role: "support" },
+    { label: "任务与开关", desc: "幂等重试与乐观锁切换", to: "/flags", role: "ops" },
+    { label: "员工与审计", desc: "禁自提权与自禁用", to: "/audit", role: "security" },
+  ];
 
   return (
-    <AdminShell
-      title="运营工作台"
-      subtitle="Linketic 独立管理面（M3 举报处置已接入）"
-    >
+    <AdminShell title="运营工作台" subtitle="Linketic 独立管理面（完整 9 大菜单已就绪）">
       <div className="space-y-6">
         <Alert tone="warn" title="隔离边界说明">
-          本应用仅代理员工专用接口（<code>/api/v1/staff</code> 与 <code>/staff/auth</code> →{" "}
-          <code>http://127.0.0.1:18082</code>），其他 <code>/api/*</code> 路径在开发与预览代理层均直接返回{" "}
-          <code>404</code>。所有管理操作须在后端完成员工身份校验、强制 MFA 与审计记录。
+          本应用仅代理 <code>/api/v1/staff</code> 与 <code>/staff/auth</code> →{" "}
+          <code>http://127.0.0.1:18082</code>，其余 <code>/api/*</code> 一律返回 404；严格拒绝客户会话 Cookie。
         </Alert>
 
-        <div className="grid gap-4 md:grid-cols-3">
-          <div className="adm-panel p-5">
-            <p className="text-xs font-medium text-[var(--muted)]">会话策略</p>
-            <p className="lk-mono mt-1.5 text-sm font-semibold text-[var(--fg)]">
-              __Host-lk-staff
-            </p>
-            <p className="mt-1 text-xs text-[var(--muted)]">
-              闲置 15 分钟 / 绝对 8 小时 / 敏感操作 5 分钟内再验证
-            </p>
-          </div>
+        <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {shortcuts.map((s) => (
+            <Link
+              key={s.to}
+              to={s.to}
+              className="adm-panel flex flex-col gap-1.5 p-4 text-[var(--fg)] no-underline hover:border-[var(--brand)] hover:bg-[var(--brand-soft)]"
+            >
+              <span className="font-semibold">{s.label}</span>
+              <span className="text-xs text-[var(--muted)]">{s.desc}</span>
+              <span className="lk-mono text-[10px] text-[var(--brand)]">{s.role}</span>
+            </Link>
+          ))}
+        </section>
 
-          <div className="adm-panel p-5">
-            <p className="text-xs font-medium text-[var(--muted)]">入口隔离</p>
-            <div className="mt-2">
-              <StatusBadge tone="ok" label="仅限员工端口" reason="127.0.0.1:18082" />
-            </div>
-            <p className="mt-2 text-xs text-[var(--muted)]">
-              不接收普通客户会话 Cookie，不挂载客户管理 API
-            </p>
-          </div>
-
-          <div className="adm-panel p-5">
-            <p className="text-xs font-medium text-[var(--muted)]">高危动作复核</p>
-            <div className="mt-2">
-              <StatusBadge tone="brand" label="双人复核约束" reason="reviewed_by ≠ agent_id" />
-            </div>
-            <p className="mt-2 text-xs text-[var(--muted)]">
-              误封恢复仅移除本次平台封禁限制，保留原暂停、过期与访问密码
-            </p>
-          </div>
-        </div>
-
-        <section className="adm-panel p-6 sm:p-8">
-          {staff ? (
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div className="space-y-1">
-                <h2 className="text-lg font-semibold text-[var(--fg)]">
-                  已登录员工身份：{staff.display_name || staff.email || role}
-                </h2>
-                <p className="text-sm text-[var(--muted)]">
-                  当前角色：<code>{role}</code>。可点击右侧进入举报审核与处置队列。
-                </p>
-              </div>
-              <Link to="/reports" className="lk-btn lk-btn-primary lk-btn-md no-underline">
-                进入资源与举报队列
-              </Link>
-            </div>
-          ) : (
+        {!staff ? (
+          <section className="adm-panel p-8">
             <EmptyState
               kind="forbidden"
               title="请先完成授权员工身份认证"
@@ -94,8 +69,12 @@ function WorkbenchPage() {
                 </Link>
               }
             />
-          )}
-        </section>
+          </section>
+        ) : (
+          <Alert tone="ok">
+            当前已登录身份：<strong>{staff.label || role}</strong>（角色：<code>{role}</code>）。
+          </Alert>
+        )}
       </div>
     </AdminShell>
   );
@@ -113,9 +92,16 @@ function StaffLoginPage() {
     setError(null);
     try {
       await devLogin(selectedRole);
-      await navigate({ to: selectedRole === "review" ? "/reports" : "/" });
+      const nextMap: Record<StaffRole, "/" | "/reports" | "/invoices" | "/domains" | "/users" | "/audit"> = {
+        review: "/reports",
+        finance: "/invoices",
+        ops: "/domains",
+        support: "/users",
+        security: "/audit",
+      };
+      await navigate({ to: nextMap[selectedRole] });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "模拟登录失败，请确认 core-api 已在 development 模式启动。");
+      setError(err instanceof Error ? err.message : "模拟登录失败。");
     } finally {
       setPending(false);
     }
@@ -147,7 +133,7 @@ function StaffLoginPage() {
           {error ? <Alert tone="danger">{error}</Alert> : null}
 
           <Alert tone="warn" title="本地模拟登录警告">
-            下方模拟入口仅调用 <code>POST /staff/auth/dev-login</code>（生产构建与后端 <code>APP_ENV=production</code> 均严禁启用）。不包含任何硬编码管理员密码。
+            仅在 <code>development/test</code> 模式下调用 <code>POST /staff/auth/dev-login</code>，无硬编码管理员密码。
           </Alert>
 
           <Field label="选择测试员工角色">
@@ -157,29 +143,24 @@ function StaffLoginPage() {
                 value={selectedRole}
                 onChange={(e) => setSelectedRole(e.target.value as StaffRole)}
               >
-                <option value="review">review（审核与举报处置）</option>
-                <option value="support">support（客服与账号检索）</option>
+                <option value="review">review（审核、举报与申诉）</option>
+                <option value="support">support（客服、账号与邮件）</option>
                 <option value="finance">finance（财务与退款）</option>
-                <option value="ops">ops（域名与任务运维）</option>
-                <option value="security">security（安全、员工与审计）</option>
+                <option value="ops">ops（域名、任务与开关）</option>
+                <option value="security">security（安全、员工、隐私与审计）</option>
               </Select>
             )}
           </Field>
 
-          <div className="space-y-2.5">
-            <Button
-              variant="primary"
-              fullWidth
-              pending={pending}
-              loadingLabel="登录中…"
-              onClick={() => void handleDevLogin()}
-            >
-              本地开发员工模拟登录（{selectedRole}）
-            </Button>
-            <Button variant="secondary" fullWidth disabled>
-              通过企业 OIDC SSO 登录（生产接入）
-            </Button>
-          </div>
+          <Button
+            variant="primary"
+            fullWidth
+            pending={pending}
+            loadingLabel="登录中…"
+            onClick={() => void handleDevLogin()}
+          >
+            本地开发员工模拟登录（{selectedRole}）
+          </Button>
         </section>
       </main>
     </div>
@@ -193,15 +174,9 @@ function NotFoundPage() {
         <EmptyState
           kind="no-match"
           title="未找到请求的后台页面"
-          description="请确认访问路径正确，或返回平台运营工作台。"
           action={
             <Link to="/" className="lk-btn lk-btn-primary lk-btn-md no-underline">
               返回运营工作台
-            </Link>
-          }
-          secondaryAction={
-            <Link to="/login" className="lk-btn lk-btn-secondary lk-btn-md no-underline">
-              员工登录
             </Link>
           }
         />
@@ -220,11 +195,226 @@ const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: "/login"
 const reportsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/reports", component: ReportsQueuePage });
 const reportDetailRoute = createRoute({ getParentRoute: () => rootRoute, path: "/reports/$id", component: ReportDetailPage });
 
+const usersRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/users",
+  component: () => (
+    <StaffModulePage
+      title="账号管理"
+      subtitle="掩码邮箱与状态查看"
+      endpoint="/api/v1/staff/users"
+      requiredRoles={["support", "security"]}
+      actions={[
+        { value: "freeze", label: "冻结账号（security）", tone: "danger" },
+        { value: "restore", label: "解冻恢复（security）" },
+      ]}
+      notice="客服岗位（support）默认仅只读；冻结/解冻账号由安全岗位（security）执行。"
+    />
+  ),
+});
+
+const workspacesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/workspaces",
+  component: () => (
+    <StaffModulePage
+      title="工作空间管理"
+      subtitle="空间状态与配额摘要"
+      endpoint="/api/v1/staff/workspaces"
+      requiredRoles={["support", "security"]}
+      actions={[
+        { value: "suspend", label: "暂停空间（security）", tone: "danger" },
+        { value: "release", label: "解除限制（security）" },
+      ]}
+    />
+  ),
+});
+
+const resourcesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/resources",
+  component: () => (
+    <StaffModulePage
+      title="资源审核管理"
+      subtitle="全局资源风控摘要"
+      endpoint="/api/v1/staff/resources"
+      requiredRoles={["review", "security"]}
+      actions={[
+        { value: "suspend", label: "限制/暂停分发（suspend）", tone: "danger" },
+        { value: "restore", label: "恢复分发（保留原暂停态）" },
+      ]}
+    />
+  ),
+});
+
+const appealsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/appeals",
+  component: () => (
+    <StaffModulePage
+      title="申诉复审"
+      subtitle="须由非原处置员工复核"
+      endpoint="/api/v1/staff/appeals"
+      requiredRoles={["review", "security"]}
+      actions={[
+        { value: "approve", label: "批准申诉（approve）" },
+        { value: "reject", label: "驳回申诉（reject）", tone: "danger" },
+      ]}
+      notice="后端强制约束 reviewed_by ≠ agent_id，禁止原处置员工自审。"
+    />
+  ),
+});
+
+const domainsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/domains",
+  component: () => (
+    <StaffModulePage
+      title="域名与证书"
+      subtitle="主机验证状态与异常处置"
+      endpoint="/api/v1/staff/domains"
+      requiredRoles={["ops", "security"]}
+      actions={[
+        { value: "retry", label: "重新触发核验（retry）" },
+        { value: "suspend", label: "暂停域名（suspend）", tone: "danger" },
+        { value: "release", label: "恢复域名（release）" },
+      ]}
+    />
+  ),
+});
+
+const invoicesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/invoices",
+  component: () => (
+    <StaffModulePage
+      title="发票与退款"
+      subtitle="订单对账与受控原路退款"
+      endpoint="/api/v1/staff/invoices"
+      requiredRoles={["finance"]}
+      actions={[]}
+      extraRefundMode={true}
+      notice="仅财务岗位（finance）可执行退款；累计已退不得超过实付金额，不可手改已支付记录。"
+    />
+  ),
+});
+
+const mailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/mail",
+  component: () => (
+    <StaffModulePage
+      title="邮件投递与抑制"
+      subtitle="退信/投诉状态查看（绝不展示明文令牌）"
+      endpoint="/api/v1/staff/mail"
+      requiredRoles={["support", "security"]}
+      actions={[
+        { value: "send_verification", label: "重建验证流程" },
+        { value: "send_reset", label: "重建重置流程" },
+      ]}
+      notice="严格隐私保护：任何岗位均不可查看验证链接或密码重置令牌明文。"
+    />
+  ),
+});
+
+const jobsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/jobs",
+  component: () => (
+    <StaffModulePage
+      title="异步任务队列"
+      subtitle="失败任务幂等重试与取消"
+      endpoint="/api/v1/staff/jobs"
+      requiredRoles={["ops"]}
+      actions={[
+        { value: "retry", label: "幂等重试（retry）" },
+        { value: "cancel", label: "取消任务（cancel）", tone: "danger" },
+      ]}
+    />
+  ),
+});
+
+const flagsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/flags",
+  component: () => (
+    <StaffModulePage
+      title="功能开关"
+      subtitle="稳定 UUIDv5 映射 + expected_version 乐观锁"
+      endpoint="/api/v1/staff/flags"
+      requiredRoles={["ops"]}
+      actions={[
+        { value: "enable", label: "启用开关（enable）" },
+        { value: "disable", label: "关闭开关（disable）", tone: "danger" },
+      ]}
+      notice="生产功能开关变更须另获授权；服务端按 expected_version 防止并发覆盖。"
+    />
+  ),
+});
+
+const privacyRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/privacy",
+  component: () => (
+    <StaffModulePage
+      title="隐私权利请求"
+      subtitle="导出/更正/注销审核办结"
+      endpoint="/api/v1/staff/privacy"
+      requiredRoles={["security"]}
+      actions={[{ value: "complete", label: "标记已办结（complete）" }]}
+    />
+  ),
+});
+
+const staffRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/staff",
+  component: () => (
+    <StaffModulePage
+      title="员工管理"
+      subtitle="账号启停与角色核查（禁自提权）"
+      endpoint="/api/v1/staff/staff"
+      requiredRoles={["security"]}
+      actions={[
+        { value: "disable", label: "禁用员工（disable）", tone: "danger" },
+        { value: "enable", label: "启用员工（enable）" },
+      ]}
+      notice="服务端强制禁止员工自行提权或禁用自身账号。"
+    />
+  ),
+});
+
+const auditRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/audit",
+  component: () => (
+    <StaffModulePage
+      title="平台安全审计"
+      subtitle="只读不可篡改操作流水"
+      endpoint="/api/v1/staff/audit"
+      requiredRoles={["security"]}
+      actions={[]}
+    />
+  ),
+});
+
 const routeTree = rootRoute.addChildren([
   indexRoute,
   loginRoute,
   reportsRoute,
   reportDetailRoute,
+  usersRoute,
+  workspacesRoute,
+  resourcesRoute,
+  appealsRoute,
+  domainsRoute,
+  invoicesRoute,
+  mailRoute,
+  jobsRoute,
+  flagsRoute,
+  privacyRoute,
+  staffRoute,
+  auditRoute,
 ]);
 
 export const router = createRouter({
