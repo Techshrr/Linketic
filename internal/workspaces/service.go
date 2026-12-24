@@ -52,18 +52,18 @@ func NewService(pool *pgxpool.Pool, region string) *Service {
 	return &Service{Pool: pool, Region: region}
 }
 
-// Membership 查询用户在指定工作空间的当前角色（非成员返回 pgx.ErrNoRows）。
+// Membership 查询用户在指定工作空间的当前角色（强制校验 workspaces.region = 实例 REGION，跨区或非成员统一返回 pgx.ErrNoRows，AT-067）。
 func (s *Service) Membership(ctx context.Context, wid, userID uuid.UUID) (role string, region string, state string, err error) {
 	err = s.Pool.QueryRow(ctx, `
 		SELECT m.role, w.region, w.state
 		FROM members m
 		JOIN workspaces w ON w.id = m.workspace_id
-		WHERE m.workspace_id = $1 AND m.user_id = $2
-	`, wid, userID).Scan(&role, &region, &state)
+		WHERE m.workspace_id = $1 AND m.user_id = $2 AND w.region = $3
+	`, wid, userID, s.Region).Scan(&role, &region, &state)
 	return role, region, state, err
 }
 
-// HandleList 处理 GET /api/v1/workspaces。
+// HandleList 处理 GET /api/v1/workspaces（仅返回当前部署区域的工作空间，AT-067）。
 func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) {
 	principal, ok := httpapi.AuthPrincipalFromContext(r.Context())
 	if !ok {
@@ -75,10 +75,10 @@ func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) {
 		FROM members m
 		JOIN workspaces w ON w.id = m.workspace_id
 		JOIN plan_versions p ON p.id = w.plan_id
-		WHERE m.user_id = $1 AND w.state <> 'closed'
+		WHERE m.user_id = $1 AND w.state <> 'closed' AND w.region = $2
 		ORDER BY (w.personal_for IS NOT NULL) DESC, w.created_at ASC, w.id ASC
 		LIMIT 100
-	`, principal.UserID)
+	`, principal.UserID, s.Region)
 	if err != nil {
 		httpapi.WriteInternal(w, r)
 		return
@@ -125,8 +125,8 @@ func (s *Service) HandleGet(w http.ResponseWriter, r *http.Request) {
 		FROM members m
 		JOIN workspaces w ON w.id = m.workspace_id
 		JOIN plan_versions p ON p.id = w.plan_id
-		WHERE m.workspace_id = $1 AND m.user_id = $2
-	`, wid, principal.UserID).Scan(&id, &dto.Name, &dto.Slug, &dto.Role, &dto.Region, &dto.Tier, &dto.State)
+		WHERE m.workspace_id = $1 AND m.user_id = $2 AND w.region = $3
+	`, wid, principal.UserID, s.Region).Scan(&id, &dto.Name, &dto.Slug, &dto.Role, &dto.Region, &dto.Tier, &dto.State)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			httpapi.WriteNotFound(w, r)

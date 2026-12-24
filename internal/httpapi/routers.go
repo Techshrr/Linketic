@@ -272,7 +272,7 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 			"service": svc,
 			"region":  deps.Config.Region,
 			"version": "1.0.1",
-			"stage":   "M7",
+			"stage":   "M8",
 		})
 	})
 

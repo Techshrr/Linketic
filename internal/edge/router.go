@@ -35,7 +35,7 @@ func NewRouter(svc *Service, checks []httpapi.DependencyCheck) http.Handler {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"service":      serviceName,
 			"region":       svc.Config.Region,
-			"stage":        "M3",
+			"stage":        "M8",
 			"policy_fresh": svc.isPolicyFresh(),
 			"lease_ms":     svc.PolicyLease.Milliseconds(),
 		})

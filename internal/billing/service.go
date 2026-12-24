@@ -123,8 +123,9 @@ func (s *Service) requireOwner(w http.ResponseWriter, r *http.Request) (httpapi.
 	}
 	var role string
 	if err := s.Pool.QueryRow(r.Context(), `
-		SELECT role FROM members WHERE workspace_id = $1 AND user_id = $2
-	`, wid, p.UserID).Scan(&role); err != nil {
+		SELECT m.role FROM members m JOIN workspaces w ON w.id = m.workspace_id
+		WHERE m.workspace_id = $1 AND m.user_id = $2 AND w.region = $3
+	`, wid, p.UserID, s.Config.Region).Scan(&role); err != nil {
 		httpapi.WriteNotFound(w, r)
 		return p, uuid.Nil, false
 	}

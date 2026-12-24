@@ -889,8 +889,8 @@ func (s *Service) lookupRouteDB(ctx context.Context, dom DomainEntry, slug strin
 		JOIN workspaces w ON w.id = r.workspace_id
 		JOIN plan_versions pv ON pv.id = w.plan_id
 		LEFT JOIN files f ON f.id = r.file_id AND f.workspace_id = r.workspace_id
-		WHERE a.domain_id = $1 AND a.slug = $2
-	`, domUUID, slug).Scan(
+		WHERE a.domain_id = $1 AND a.slug = $2 AND w.region = $3
+	`, domUUID, slug, s.Config.Region).Scan(
 		&addrStatus, &resID, &wsID, &limitsRaw, &e.Kind, &e.State, &e.Review, &targetURL, &routingRaw, &payloadRaw,
 		&e.ActiveFrom, &e.ExpiresAt, &e.MaxClicks, &e.UsedCount, &e.Burn, &e.ConsumedAt,
 		&e.HasPassword, &e.Version, &e.PolicyVersion,

@@ -238,13 +238,13 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
                       {formatMoney(displayMinor, currency)}
                       <span className="plan-price-unit">/ 月</span>
                     </div>
-                    <p className="plan-price-sub">
+                    <p className="plan-price-sub" style={{ whiteSpace: "nowrap" }}>
                       {cycle === "year"
                         ? pair.year > 0
-                          ? `年付实际结算总额：${formatMoney(yearTotalMinor, currency)} / 年`
+                          ? `年付总额：${formatMoney(yearTotalMinor, currency)}/年`
                           : "永久免费沙箱配额"
                         : pair.month > 0
-                          ? `按月结算：${formatMoney(pair.month, currency)} / 月`
+                          ? `按月结算：${formatMoney(pair.month, currency)}/月`
                           : "无需绑定付款方式"}
                     </p>
                   </>

@@ -50,7 +50,10 @@ func (s *Service) HandleListKeys(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var role string
-	if err := s.Pool.QueryRow(r.Context(), `SELECT role FROM members WHERE workspace_id = $1 AND user_id = $2`, wid, p.UserID).Scan(&role); err != nil {
+	if err := s.Pool.QueryRow(r.Context(), `
+		SELECT m.role FROM members m JOIN workspaces w ON w.id = m.workspace_id
+		WHERE m.workspace_id = $1 AND m.user_id = $2 AND w.region = $3
+	`, wid, p.UserID, s.Config.Region).Scan(&role); err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
@@ -116,7 +119,10 @@ func (s *Service) HandleIssueKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var role string
-	if err := s.Pool.QueryRow(r.Context(), `SELECT role FROM members WHERE workspace_id = $1 AND user_id = $2`, wid, p.UserID).Scan(&role); err != nil {
+	if err := s.Pool.QueryRow(r.Context(), `
+		SELECT m.role FROM members m JOIN workspaces w ON w.id = m.workspace_id
+		WHERE m.workspace_id = $1 AND m.user_id = $2 AND w.region = $3
+	`, wid, p.UserID, s.Config.Region).Scan(&role); err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
@@ -208,7 +214,10 @@ func (s *Service) HandleRevokeKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var role string
-	if err := s.Pool.QueryRow(r.Context(), `SELECT role FROM members WHERE workspace_id = $1 AND user_id = $2`, wid, p.UserID).Scan(&role); err != nil {
+	if err := s.Pool.QueryRow(r.Context(), `
+		SELECT m.role FROM members m JOIN workspaces w ON w.id = m.workspace_id
+		WHERE m.workspace_id = $1 AND m.user_id = $2 AND w.region = $3
+	`, wid, p.UserID, s.Config.Region).Scan(&role); err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
@@ -286,8 +295,8 @@ func (s *Service) serveWithAPIKey(w http.ResponseWriter, r *http.Request, rawKey
 		JOIN members m ON m.workspace_id = ak.workspace_id AND m.user_id = ak.created_by
 		JOIN workspaces ws ON ws.id = ak.workspace_id
 		JOIN plan_versions pv ON pv.id = ws.plan_id
-		WHERE ak.digest = $1 AND ws.state = 'active'
-	`, digest).Scan(&keyID, &keyWID, &createdBy, &scopes, &expiresAt, &revokedAt, &userState, &userEpoch, &limitsBytes)
+		WHERE ak.digest = $1 AND ws.state = 'active' AND ws.region = $2
+	`, digest, s.Config.Region).Scan(&keyID, &keyWID, &createdBy, &scopes, &expiresAt, &revokedAt, &userState, &userEpoch, &limitsBytes)
 	if err != nil || revokedAt != nil || !expiresAt.After(time.Now().UTC()) || userState != "active" {
 		httpapi.WriteUnauthorized(w, r, "开发者密钥无效、已过期或签发者权限已失效。")
 		return

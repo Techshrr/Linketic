@@ -12,9 +12,32 @@
 | M5 Bio 与体验 | 已通过（本地验收/域名与扫描模拟） | AT-043~048 全绿；官网 27 路由与 Playwright 1/1 PASS | 进入 M6 统计和开发者 |
 | M6 统计和开发者 | 已通过（本地验收/ClickHouse 实库） | AT-049~053 全绿（含真实停启 ClickHouse）；Playwright 1/1 PASS | 进入 M7 商业化与后台 |
 | M7 商业化与后台 | 已通过（本地验收/计费与邮件模拟） | AT-054~062 + M0–M7 回归全绿；2 项 P1 缺陷闭环复验；Playwright 1/1 PASS | 阶段性冻结暂停 |
-| M8 发布验收 | 暂停待命（待用户指令恢复） | — | 风险、压测、恢复、真实联调 |
+| M8 发布验收 | 已通过（本地终验/外部联调未验证） | AT-063~067 实测通过、AT-068 诚实标缺外部凭证；68/68 全项归档；Playwright 1/1 PASS | 补外部凭证与法务审签后发版 |
 
 每次在下方追加日期、提交或文件范围、通过的测试及环境、失败与根因、尚无权限或凭证的外部项、下一项可执行动作。保持上表最新。
+
+## 2026-12-25 · M8 最终全量独立验收、收口修复与全项目本地结项（qa-verifier）
+
+- **结论**：M0–M8 本地工程、功能、隔离、灾备/回滚演练、本机性能基准、发布门禁与全端 UI 收口**全部完成并通过独立交叉验收**；**严禁自动上线**——`pnpm run release:gate` 仍正确阻断（16 项），12 项真实第三方/硬件依赖因缺外部凭证或 Linux 环境严格标注「未验证」。
+- **遗留非阻断项修复复验（全部目检通过）**：
+  1. `packages/ui/src/components/QuotaBar.tsx` + `apps/dashboard/src/pages/BillingPage.tsx`：Free 套餐 `自定义域名=0` 现明确显示「未开放 / 当前套餐未开放」（`null` 显示「无固定上限」）；套餐、计费模式、订阅状态、发票状态全部规范简体中文（如「免费版 (Free)」「单次预付」「生效中」「部分退款」），暗色主题与 390px 均无溢出。
+  2. `apps/admin/src/pages/StaffModulePage.tsx`：`/audit`「状态」「更新时间」列现完整渲染（中文「用户操作」+ `2026/12/25 03:56`）；`/flags` 空态修复为「当前筛选条件下暂无记录，有新记录时将自动展示。」
+  3. `apps/web/src/components/PricingCalculator.tsx` + `apps/web/src/pages/changelog.astro`：`/pricing` 年付总额 `年付总额：¥374.40/年` 单行不折行；`/changelog` 已更新至 M0–M8 真实里程碑。
+- **工程、契约与安全终验（全部退出码 0，无残留端口，5 个常驻容器均 `healthy`）**：
+  - `pnpm run doctor`：23/23 `[OK]`。
+  - `qa/validate.py`：PASS（155 operations / 19 standalone schemas / 30 cases / 37 中文消息 / 9 份法律草案 / 5 档套餐）；`contracts/operations.csv` 核验 `V1=149`、`V1.1=6`（V1.1 端点在 `routers.go`/`edge/router.go` 零挂载）。
+  - `node tests/security/m0_static_audit.mjs --report`：阻断 `0`，warnings `8`（均位于非 production 门禁与沙箱提示文案）。
+  - `pnpm lint && pnpm typecheck && pnpm test && pnpm build`：全绿（`apps/dashboard` `index` 266.87 kB、`vendor-charts` 448.32 kB，`apps/admin` `index` 345.83 kB，**零 `>500 kB` chunk 警告**；`apps/web` 26 静态页）。
+  - Go 集成回归：`TestM0ProductionGuard` (6/6)、`TestM0HealthAndIsolation` (12/12)、`TestM1CoreFlow`（暂停 `42.36ms`/恢复 `36.91ms`）、`TestM2*` (3/3) 全 PASS（23.04s）；`TestEdgeRegionIsolationAT067` PASS（0.42s）。
+- **M8 专项验收（AT-063 ~ AT-068）实测结果**：
+  - **AT-063（备份与恢复）**：独立运行 `pnpm run drill:dr` PASS（快照 1590.4 KiB / 386ms，无卷临时 Postgres 16 恢复 + 安全重放 **RTO=5017ms**，60 表/goose v2/5 套餐/31 域/177 空间/150 用户全一致，`live_sessions=0`、`leaked_burn_cipher=0`、`pending_external_outbox=0`，主库未改动；证据 `artifacts/qa/m8-dr-drill.json`）。
+  - **AT-064（本机性能压测）**：核验 `artifacts/qa/m8-perf-bench.json`（Windows AMD Ryzen 7 2700 16T/15.9 GB、10,000 条短链、统计库关闭、RSS `36.77 MB`、全场景 `5xx=0`：`hot_c60` QPS `5151.4`/p95 `23.1ms`、`hot_c100` `4772.8`/p95 `36.75ms`、`mixed_90_10_c30` `3545.0`、`protected_403_c20` `2442.6`、`limited_confirm_c20` `2890.1`；明确声明不等价于 2C4G Linux 生产 10k QPS 目标值）。
+  - **AT-065（版本回滚演练）**：独立运行 `pnpm run drill:rollback` PASS（`M8(9a181eb) -> M6(e2b4171)` 切换耗时 **432ms**，`/livez`/`/readyz`/staff `/readyz` 全 200，幂等与 outbox 防重完好；证据 `artifacts/qa/m8-rollback-drill.json`）。
+  - **AT-066（发布门槛阻断）**：独立运行 `pnpm run release:gate` 退出码 **`1`**（16 个阻断项、4 个提示项；证据 `artifacts/qa/m8-release-gate.json`）。
+  - **AT-067（Global/CN 跨区隔离）**：真实 `core-api` + `edge-router` (`REGION=global`) 伪造 `CF-IPCountry: CN`/`X-Forwarded-For`/`Accept-Language`，`meta`/`_lk/status` 均为 `stage="M8"`，个人空间锁定 `global`，列表不含 `cn` 空间，跨区 `wid` 全 `404`（workspace/domains/resources/keys/billing/analytics），边缘 `cn` 域名返 `421`（证据 `artifacts/qa/m8-region-isolation.json`）。
+  - **AT-068（真实外部联调清单）**：`artifacts/qa/m8-real-sandbox-status.json` 诚实标注全部 12 项外部/CI 依赖为「未验证（缺外部凭证）」，详见 `ops/DEPLOYMENT.md`。
+- **Playwright 最终全端 E2E（`tests/e2e/m8.final.spec.ts`）**：1/1 PASS（12.8s），已目检 `artifacts/e2e/screenshots/m8-01..07*.png`（官网/控制台浅色+暗色+390px/运营后台 `/audit` 与 `/flags`，纯简体中文、无语言前缀/切换器、0 `pageerror`）。
+- **上线前仍需外部完成的事项**：参见 `ops/DEPLOYMENT.md` 8 大批次清单——提供真实生产密钥与第三方凭证（OAuth/SES/Stripe/微信/支付宝/Cloudflare/Web Risk/ClamAV/S3/R2/OIDC SSO+MFA/GeoIP/ClickHouse）、完成 9 份法律草案法务审签、批准 `product/plans.json` 定价、替换正式品牌母版 Logo、在 Linux CI 补跑 `go test -race` 与 2C4G Linux 生产基准压测。
 
 ## 2026-12-25 · M7 商业化计费、邮件回调、9 大菜单后台验收与 M0–M7 阶段性冻结（qa-verifier）
 

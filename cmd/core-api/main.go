@@ -98,6 +98,7 @@ func main() {
 		fileSvc = &files.Service{Pool: pool}
 	}
 	resSvc := resources.NewService(pool, rdb, cfg.ShortHost, cfg.FileHost, cfg.AppEnv)
+	resSvc.Region = cfg.Region
 	resSvc.SetM4Deps(authSvc.Cipher, fileSvc.FetchObjectBytes)
 	staffSvc, err := staff.NewService(pool, rdb, cfg)
 	if err != nil {

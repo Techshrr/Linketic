@@ -95,8 +95,8 @@ func (s *Service) membership(r *http.Request, wid, uid uuid.UUID) (role, region 
 	err = s.Pool.QueryRow(r.Context(), `
 		SELECT m.role, w.region
 		FROM members m JOIN workspaces w ON w.id = m.workspace_id
-		WHERE m.workspace_id = $1 AND m.user_id = $2
-	`, wid, uid).Scan(&role, &region)
+		WHERE m.workspace_id = $1 AND m.user_id = $2 AND w.region = $3
+	`, wid, uid, s.Region).Scan(&role, &region)
 	return
 }
 

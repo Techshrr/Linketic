@@ -128,8 +128,8 @@ func (s *Service) membershipAndPlan(ctx context.Context, wid, uid uuid.UUID) (ro
 		FROM members m
 		JOIN workspaces w ON w.id = m.workspace_id
 		JOIN plan_versions p ON p.id = w.plan_id
-		WHERE m.workspace_id = $1 AND m.user_id = $2
-	`, wid, uid).Scan(&role, &limitsBytes)
+		WHERE m.workspace_id = $1 AND m.user_id = $2 AND w.region = $3
+	`, wid, uid, s.Config.Region).Scan(&role, &limitsBytes)
 	if err != nil {
 		return "", nil, false, err
 	}
@@ -575,8 +575,9 @@ func (s *Service) HandleDownloadExport(w http.ResponseWriter, r *http.Request) {
 	}
 	var role string
 	if err := s.Pool.QueryRow(r.Context(), `
-		SELECT role FROM members WHERE workspace_id = $1 AND user_id = $2
-	`, wid, p.UserID).Scan(&role); err != nil {
+		SELECT m.role FROM members m JOIN workspaces w ON w.id = m.workspace_id
+		WHERE m.workspace_id = $1 AND m.user_id = $2 AND w.region = $3
+	`, wid, p.UserID, s.Config.Region).Scan(&role); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			httpapi.WriteNotFound(w, r)
 			return

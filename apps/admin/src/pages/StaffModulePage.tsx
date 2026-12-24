@@ -30,6 +30,81 @@ export interface StaffActionOption {
   tone?: "primary" | "danger";
 }
 
+const STATE_LABEL_MAP: Record<string, { label: string; tone: "ok" | "warn" | "danger" | "neutral" | "brand" }> = {
+  active: { label: "正常", tone: "ok" },
+  paid: { label: "已支付", tone: "ok" },
+  succeeded: { label: "已完成", tone: "ok" },
+  enabled: { label: "已启用", tone: "ok" },
+  approved: { label: "已通过", tone: "ok" },
+  clean: { label: "扫描通过", tone: "ok" },
+  restored: { label: "已恢复", tone: "ok" },
+  completed: { label: "已办结", tone: "ok" },
+  sent: { label: "已发送", tone: "ok" },
+  delivered: { label: "已送达", tone: "ok" },
+  pending: { label: "待处理", tone: "warn" },
+  queued: { label: "排队中", tone: "warn" },
+  running: { label: "执行中", tone: "brand" },
+  received: { label: "待分派", tone: "warn" },
+  open: { label: "待处理", tone: "warn" },
+  partially_refunded: { label: "部分退款", tone: "warn" },
+  refunded: { label: "已退款", tone: "warn" },
+  cancelling: { label: "期末取消", tone: "warn" },
+  suspended: { label: "已暂停", tone: "danger" },
+  failed: { label: "失败", tone: "danger" },
+  blocked: { label: "已拦截", tone: "danger" },
+  rejected: { label: "已拒绝", tone: "danger" },
+  suppressed: { label: "已抑制", tone: "danger" },
+  disabled: { label: "已禁用", tone: "neutral" },
+  paused: { label: "已暂停", tone: "neutral" },
+  closed: { label: "已关闭", tone: "neutral" },
+  canceled: { label: "已取消", tone: "neutral" },
+  cancelled: { label: "已取消", tone: "neutral" },
+  released: { label: "已释放", tone: "neutral" },
+  recorded: { label: "已记录", tone: "brand" },
+  staff: { label: "员工操作", tone: "brand" },
+  user: { label: "用户操作", tone: "neutral" },
+  system: { label: "系统操作", tone: "neutral" },
+};
+
+function getStateMeta(raw: string | undefined) {
+  if (!raw) return { label: "已记录", tone: "neutral" as const };
+  const key = raw.toLowerCase();
+  return STATE_LABEL_MAP[key] ?? { label: raw, tone: "neutral" as const };
+}
+
+/**
+ * 兼容后端 StaffRow 与 /api/v1/staff/audit 的 AuditPage 两种行格式，
+ * 避免审计页出现空白状态列或更新时间列。
+ */
+function normalizeRow(raw: Record<string, unknown>): StaffRow {
+  if (typeof raw.label === "string" && typeof raw.state === "string" && typeof raw.updated_at === "string") {
+    return {
+      id: String(raw.id ?? ""),
+      label: raw.label,
+      state: raw.state,
+      updated_at: raw.updated_at,
+      facts: (raw.facts && typeof raw.facts === "object" ? raw.facts : {}) as Record<string, string>,
+      ...(typeof raw.key === "string" ? { key: raw.key } : {}),
+    };
+  }
+  const event = typeof raw.event === "string" ? raw.event : typeof raw.label === "string" ? raw.label : String(raw.id ?? "");
+  const actorKind = typeof raw.actor_kind === "string" ? raw.actor_kind : typeof raw.actor === "string" ? raw.actor : "recorded";
+  const createdAt = typeof raw.created_at === "string" ? raw.created_at : typeof raw.updated_at === "string" ? raw.updated_at : "";
+  const facts: Record<string, string> = {};
+  if (typeof raw.actor === "string" && raw.actor) facts.actor = raw.actor;
+  if (typeof raw.actor_kind === "string" && raw.actor_kind) facts.actor_kind = raw.actor_kind;
+  if (typeof raw.object_kind === "string" && raw.object_kind) facts.object_kind = raw.object_kind;
+  if (typeof raw.object_id === "string" && raw.object_id) facts.object_id = raw.object_id;
+  if (typeof raw.request_id === "string" && raw.request_id) facts.request_id = raw.request_id;
+  return {
+    id: String(raw.id ?? ""),
+    label: event,
+    state: actorKind || "recorded",
+    updated_at: createdAt,
+    facts,
+  };
+}
+
 function formatTime(iso: string | undefined): string {
   if (!iso) return "—";
   const d = new Date(iso);
@@ -45,7 +120,7 @@ function formatTime(iso: string | undefined): string {
 }
 
 /**
- * 通用员工管理模块页（严格对接 StaffRow { id, label, state, updated_at, facts }）。
+ * 通用员工管理模块页（严格对接 StaffRow 与 AuditPage 脱敏字段）。
  * 权限放行永远以后端 18082 RBAC 为准，前端仅展示岗位提示与受控白名单动作。
  */
 export function StaffModulePage({
@@ -77,7 +152,13 @@ export function StaffModulePage({
 
   const listQuery = useQuery({
     queryKey: ["staff", role ?? "anon", endpoint],
-    queryFn: () => staffFetch<{ items: StaffRow[]; next_cursor: string | null }>(endpoint),
+    queryFn: async () => {
+      const res = await staffFetch<{ items: Record<string, unknown>[]; next_cursor: string | null }>(endpoint);
+      return {
+        items: (res.items ?? []).map(normalizeRow),
+        next_cursor: res.next_cursor ?? null,
+      };
+    },
     enabled: Boolean(staff),
   });
 
@@ -162,7 +243,7 @@ export function StaffModulePage({
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
           <section className="adm-panel overflow-hidden">
             <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3">
-              <h2 className="text-sm font-semibold text-[var(--fg)]">记录列表（StaffRow）</h2>
+              <h2 className="text-sm font-semibold text-[var(--fg)]">记录列表</h2>
               <Button size="sm" variant="secondary" onClick={() => void listQuery.refetch()}>
                 刷新
               </Button>
@@ -179,7 +260,11 @@ export function StaffModulePage({
               <p className="p-8 text-center text-sm text-[var(--muted)]">正在加载…</p>
             ) : items.length === 0 ? (
               <div className="p-8">
-                <EmptyState kind="empty" title="当前无记录" />
+                <EmptyState
+                  kind="empty"
+                  title="当前无记录"
+                  description="当前筛选条件下暂无记录，有新记录时将自动展示。"
+                />
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -195,6 +280,7 @@ export function StaffModulePage({
                   <tbody className="divide-y divide-[var(--line)]">
                     {items.map((row) => {
                       const active = selected?.id === row.id;
+                      const sm = getStateMeta(row.state);
                       return (
                         <tr
                           key={row.id}
@@ -210,7 +296,7 @@ export function StaffModulePage({
                             <div className="lk-mono text-[11px] text-[var(--muted)]">{row.id}</div>
                           </td>
                           <td className="px-4 py-2.5">
-                            <StatusBadge tone={row.state === "active" || row.state === "paid" || row.state === "succeeded" ? "ok" : row.state === "suspended" || row.state === "failed" || row.state === "blocked" ? "danger" : "neutral"} icon="info" label={row.state} />
+                            <StatusBadge tone={sm.tone} icon="info" label={sm.label} />
                           </td>
                           <td className="px-4 py-2.5 text-xs text-[var(--muted)]">
                             {Object.entries(row.facts ?? {})

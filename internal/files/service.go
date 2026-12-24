@@ -47,6 +47,7 @@ type Service struct {
 	S3        *s3.Client
 	Presigner *s3.PresignClient
 	Bucket    string
+	AppRegion string
 }
 
 // NewService 从环境配置初始化 S3/MinIO 客户端（无配置时返回 nil S3 优雅禁用上传）。
@@ -86,6 +87,7 @@ func NewService(ctx context.Context, pool *pgxpool.Pool, cfg config.Config) (*Se
 		S3:        client,
 		Presigner: s3.NewPresignClient(client),
 		Bucket:    cfg.S3Bucket,
+		AppRegion: cfg.Region,
 	}, nil
 }
 
@@ -115,6 +117,13 @@ func (s *Service) requireStorageReady(w http.ResponseWriter, r *http.Request) bo
 }
 
 func (s *Service) membership(r *http.Request, wid, uid uuid.UUID) (role string, err error) {
+	if s.AppRegion != "" {
+		err = s.Pool.QueryRow(r.Context(), `
+			SELECT m.role FROM members m JOIN workspaces w ON w.id = m.workspace_id
+			WHERE m.workspace_id = $1 AND m.user_id = $2 AND w.region = $3
+		`, wid, uid, s.AppRegion).Scan(&role)
+		return
+	}
 	err = s.Pool.QueryRow(r.Context(), `
 		SELECT role FROM members WHERE workspace_id = $1 AND user_id = $2
 	`, wid, uid).Scan(&role)

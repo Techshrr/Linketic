@@ -32,6 +32,77 @@ import { useAuth } from "../lib/auth";
 import { buildScopePrefix, useScope } from "../lib/scope";
 import { formatDateTime } from "../lib/resourceStatus";
 
+function formatTierLabel(tier: string): string {
+  switch (tier.toLowerCase()) {
+    case "free":
+      return "免费版（Free）";
+    case "lite":
+      return "轻量版（Lite）";
+    case "pro":
+      return "专业版（Pro）";
+    case "business":
+      return "商业版（Business）";
+    case "enterprise":
+      return "企业版（Enterprise）";
+    default:
+      return tier;
+  }
+}
+
+function formatBillModeLabel(mode: string): string {
+  switch (mode.toLowerCase()) {
+    case "recurring":
+      return "自动续费";
+    case "prepaid":
+      return "单次预付";
+    case "free":
+      return "免费";
+    default:
+      return mode || "—";
+  }
+}
+
+function formatSubStatusLabel(status: string): string {
+  switch (status.toLowerCase()) {
+    case "active":
+      return "生效中";
+    case "cancelling":
+      return "期末取消";
+    case "past_due":
+      return "待补缴";
+    case "canceled":
+    case "cancelled":
+      return "已取消";
+    case "trialing":
+      return "试用中";
+    case "free":
+      return "免费";
+    default:
+      return status || "生效中";
+  }
+}
+
+function formatInvoiceState(state: string): { label: string; tone: "ok" | "warn" | "danger" | "neutral" } {
+  switch (state.toLowerCase()) {
+    case "paid":
+      return { label: "已支付", tone: "ok" };
+    case "open":
+      return { label: "待支付", tone: "warn" };
+    case "draft":
+      return { label: "草稿", tone: "neutral" };
+    case "void":
+      return { label: "已作废", tone: "neutral" };
+    case "uncollectible":
+      return { label: "无法收款", tone: "danger" };
+    case "partially_refunded":
+      return { label: "部分退款", tone: "warn" };
+    case "refunded":
+      return { label: "已全额退款", tone: "warn" };
+    default:
+      return { label: state, tone: "neutral" };
+  }
+}
+
 export function BillingPage() {
   const { slug } = useParams({ from: "/w/$slug/billing" });
   const { user, workspaces, loading } = useAuth();
@@ -184,10 +255,10 @@ export function BillingPage() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-base font-semibold text-[var(--fg)]">
-                    当前套餐：{bill?.tier ?? currentWs.tier}
+                    当前套餐：{formatTierLabel(bill?.tier ?? currentWs.tier)}
                   </h2>
                   <p className="mt-0.5 text-xs text-[var(--muted)]">
-                    模式：{bill?.mode || "—"} · 状态：{bill?.status || "active"}
+                    计费模式：{formatBillModeLabel(bill?.mode ?? "free")} · 状态：{formatSubStatusLabel(bill?.status ?? "active")}
                     {bill?.renew_at ? ` · 下次续费：${formatDateTime(bill.renew_at)}` : ""}
                     {bill?.end_at ? ` · 到期时间：${formatDateTime(bill.end_at)}` : ""}
                   </p>
@@ -237,7 +308,7 @@ export function BillingPage() {
                     label={formatMetricLabel(u.metric)}
                     used={u.used}
                     reserved={u.reserved}
-                    limit={u.limit ?? Math.max(u.used + u.reserved, 1)}
+                    limit={u.limit}
                   />
                 ))}
               </div>
@@ -348,24 +419,27 @@ export function BillingPage() {
                         </tr>
                       </thead>
                       <tbody>
-                        {invoices.map((inv) => (
-                          <tr key={inv.id}>
-                            <td className="lk-mono text-xs">{inv.id}</td>
-                            <td className="lk-tabular font-medium">
-                              {formatMoney(inv.amount_minor, inv.currency)}
-                            </td>
-                            <td>
-                              <StatusBadge
-                                tone={inv.state === "paid" ? "ok" : inv.state === "refunded" ? "warn" : "neutral"}
-                                icon="info"
-                                label={inv.state}
-                              />
-                            </td>
-                            <td className="lk-tabular text-xs text-[var(--muted)]">
-                              {formatDateTime(inv.created_at)}
-                            </td>
-                          </tr>
-                        ))}
+                        {invoices.map((inv) => {
+                          const invMeta = formatInvoiceState(inv.state);
+                          return (
+                            <tr key={inv.id}>
+                              <td className="lk-mono text-xs">{inv.id}</td>
+                              <td className="lk-tabular font-medium">
+                                {formatMoney(inv.amount_minor, inv.currency)}
+                              </td>
+                              <td>
+                                <StatusBadge
+                                  tone={invMeta.tone}
+                                  icon="info"
+                                  label={invMeta.label}
+                                />
+                              </td>
+                              <td className="lk-tabular text-xs text-[var(--muted)]">
+                                {formatDateTime(inv.created_at)}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>

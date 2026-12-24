@@ -102,6 +102,7 @@ type Service struct {
 	FetchObject  ObjectFetcher
 	ShortHost    string
 	FileHost     string
+	Region       string
 	ShortScheme  string // 开发默认 http，生产强制 https
 	BlockedHosts []string
 }
@@ -127,6 +128,15 @@ func (s *Service) buildShortURL(hostname, slug string) string {
 }
 
 func (s *Service) lookupMembership(ctx context.Context, wid, userID uuid.UUID) (role, region, wsState string, planID uuid.UUID, err error) {
+	if s.Region != "" {
+		err = s.Pool.QueryRow(ctx, `
+			SELECT m.role, w.region, w.state, w.plan_id
+			FROM members m
+			JOIN workspaces w ON w.id = m.workspace_id
+			WHERE m.workspace_id = $1 AND m.user_id = $2 AND w.region = $3
+		`, wid, userID, s.Region).Scan(&role, &region, &wsState, &planID)
+		return
+	}
 	err = s.Pool.QueryRow(ctx, `
 		SELECT m.role, w.region, w.state, w.plan_id
 		FROM members m
