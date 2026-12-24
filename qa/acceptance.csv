@@ -10,20 +10,20 @@ AT-008,M1,P0,首条发布,同键连续两次创建，审核通过,单一资源�
 AT-009,M1,P0,隔离,A 密钥读取或修改 B 的资源 ID,返回通用拒绝，不泄露任何内容,自动化通过,TestM1CoreFlow PASS：独立用户 B 分别用 A 空间 ID 与自身空间 ID GET 及 PATCH A 的资源 ID，4 个用例全部统一返回 HTTP 404 不泄露存在性与内容；代码审计确认 resources/service.go 全 SQL 绑定 workspace_id 且游标绑定 wid。,artifacts/qa/m1-live-check.json; tests/integration/m1_core_flow_test.go
 AT-010,M1,P0,撤回,多节点缓存预热后暂停，随后恢复,目标窗口内停止，恢复后地址不变,自动化通过（单节点本地网关）,TestM1CoreFlow + Playwright PASS：3 次预热缓存后验证欠 If-Match 返回 428、错版本返回 412；暂停后实测 28.07ms 停止分发（HTTP 410 无 Location），恢复后实测 24.82ms 复通 302 原目标；修改 target_url 立即停发重审。注：多节点/跨区断线见 AT-033。,artifacts/qa/m1-live-check.json; artifacts/e2e/screenshots/m1-06-detail-paused.png
 AT-011,M1,P0,审核故障,模拟扫描不可用与旧回调迟到,新内容保持未发布，旧结果不覆盖,自动化通过（本地 fixture 扫描器）,TestM1CoreFlow PASS：blocked.test 确定性拦截为 blocked 并释放预占（release: delta=0/reserved_delta=-1）且不可 302；timeout.test 置 draft/error 保持未发布且不可 302；delay.test(v1) 后立即改 v2 最终保留 v2 目标且不被 v1 迟到扫描覆盖，并正确结算预占（settle: delta=1/reserved_delta=-1）。,artifacts/qa/m1-live-check.json; tests/integration/m1_core_flow_test.go
-AT-012,M2,P0,找回重放,未知邮箱、纯社交、密码账号分别发起恢复,相同公开反馈，只有符合条件者可重置,未执行,,
-AT-013,M2,P0,过期凭证,重发后点击旧链接并推进时间,旧链接和过期链接均失败，可重新请求,未执行,,
-AT-014,M2,P0,撤销,另一个浏览器仍在线时重置密码,旧会话失效，MFA 仍开启,未执行,,
-AT-015,M2,P0,One Tap 注册,无账号授权并拒绝条款，再确认,拒绝不建号，确认后仅一个账号,未执行,,
-AT-016,M2,P0,同一 Google,按钮注册、One Tap 登录，反向再测,同一身份相同空间，欢迎信不重复,未执行,,
-AT-017,M2,P0,降级,关闭提示、阻断脚本、无 Google 会话,不等待提示，邮箱和其他入口可用,未执行,,
-AT-018,M2,P0,退出,主动退出后回首页,不自动登录，无退出循环,未执行,,
-AT-019,M2,P0,同邮箱,老账号首次使用未绑定提供方,必须验证老账号并主动确认,未执行,,
-AT-020,M2,P0,GitHub,隐藏邮箱、拒绝授权、改用户名,正确降级，不错误合并，不重复建号,未执行,,
-AT-021,M2,P0,身份校验,提交不匹配事务或过期挑战,安全拒绝，敏感值无日志,未执行,,
-AT-022,M2,P0,绑定,尝试移除最后登录方式,提示先添加替代方式并拒绝,未执行,,
-AT-023,M2,P0,MFA,重复使用恢复码和同一步动态口令,首次后失效，恢复码轮换完整,未执行,,
-AT-024,M2,P0,成员,错误邮箱接邀、离职后导出、唯一 Owner 退出,分别拒绝，历史资产保留,未执行,,
-AT-025,M2,P0,移交,目标接受后双方确认，同步发生移除,锁定并保证恰好一位 Owner,未执行,,
+AT-012,M2,P0,找回重放,未知邮箱、纯社交、密码账号分别发起恢复,相同公开反馈，只有符合条件者可重置,自动化通过,TestM2PasswordRecoverySessionsAndMFA 与 TestM2SocialAndLastCredential PASS：未知邮箱、纯社交 Google 账号与密码账号调用 POST /api/v1/auth/password/forgot 均返回相同 200 中性响应，仅密码账号收到重置链接（Mailpit 实收）。,artifacts/qa/m2-live-check.json; tests/integration/m2_identity_team_test.go
+AT-013,M2,P0,过期凭证,重发后点击旧链接并推进时间,旧链接和过期链接均失败，可重新请求,自动化通过（未推进系统时钟）,TestM2PasswordRecoverySessionsAndMFA PASS：重发找回邮件后旧重置令牌立即返回 410 ticket_expired；新令牌成功消费后重放亦返回 410；注：20m 自然过期 TTL 未推进时钟实测。,artifacts/qa/m2-live-check.json; tests/integration/m2_identity_team_test.go
+AT-014,M2,P0,撤销,另一个浏览器仍在线时重置密码,旧会话失效，MFA 仍开启,自动化通过,TestM2PasswordRecoverySessionsAndMFA PASS：两设备在线时完成重置密码，旧会话 1 与 2 均立即返回 401；使用新密码登录仍强制触发 next=mfa，MFA 未被关闭。,artifacts/qa/m2-live-check.json; tests/integration/m2_identity_team_test.go
+AT-015,M2,P0,One Tap 注册,无账号授权并拒绝条款，再确认,拒绝不建号，确认后仅一个账号,仅模拟（local_fixture）,TestM2SocialAndLastCredential + Playwright m2.flow.spec.ts PASS：新 Google 身份返回 next=consent，accept_terms=false 返回 400 不建号，确认后建号并进入唯一个人空间；真实 Google GIS One Tap 未联调。,artifacts/qa/m2-live-check.json; artifacts/e2e/screenshots/m2-02-login-social.png
+AT-016,M2,P0,同一 Google,按钮注册、One Tap 登录，反向再测,同一身份相同空间，欢迎信不重复,仅模拟（local_fixture）,TestM2SocialAndLastCredential PASS：button 注册并确认后，同一 Google sub 以 entry=onetap 登录直接返回 next=complete 且命中同一身份；真实 Google 授权未联调。,artifacts/qa/m2-live-check.json; tests/integration/m2_identity_team_test.go
+AT-017,M2,P0,降级,关闭提示、阻断脚本、无 Google 会话,不等待提示，邮箱和其他入口可用,自动化通过（无自动 GIS 脚本）,静态复查与 Playwright m2.flow.spec.ts PASS：官网与控制台均未自动加载外部 accounts.google.com/gsi/client 脚本，不阻塞邮箱密码登录与其他入口；真实 GIS 降级待联调。,artifacts/e2e/screenshots/m2-01-web-help.png; artifacts/e2e/screenshots/m2-02-login-social.png
+AT-018,M2,P0,退出,主动退出后回首页,不自动登录，无退出循环,自动化通过,Playwright m2.flow.spec.ts PASS：控制台点击「退出」后跳转 /login 并停留在登录页，无自动弹回或退出循环。,artifacts/qa/m2-live-check.json; tests/e2e/m2.flow.spec.ts
+AT-019,M2,P0,同邮箱,老账号首次使用未绑定提供方,必须验证老账号并主动确认,仅模拟（local_fixture）,TestM2SocialAndLastCredential PASS：已有已验证邮箱账号 A，未绑定 Google 同邮箱凭证提交后返回 next=link_required，未自动合并账号；真实 Google 未联调。,artifacts/qa/m2-live-check.json; tests/integration/m2_identity_team_test.go
+AT-020,M2,P0,GitHub,隐藏邮箱、拒绝授权、改用户名,正确降级，不错误合并，不重复建号,仅模拟（local_fixture）,TestM2SocialAndLastCredential PASS：GitHub noreply 邮箱正确降级为 next=supply_email，未错误合并或建号；真实 GitHub OAuth 授权与改用户名未联调。,artifacts/qa/m2-live-check.json; tests/integration/m2_identity_team_test.go
+AT-021,M2,P0,身份校验,提交不匹配事务或过期挑战,安全拒绝，敏感值无日志,自动化通过（local_fixture）,TestM2SocialAndLastCredential PASS：重放/失效 Google 事务返回 410 ticket_expired，已登录+step-up 后主动绑定 GitHub 成功，静态审查确认无敏感日志泄露。,artifacts/qa/m2-live-check.json; artifacts/qa/m0-static-audit.json
+AT-022,M2,P0,绑定,尝试移除最后登录方式,提示先添加替代方式并拒绝,自动化通过,TestM2SocialAndLastCredential PASS：纯 Google 社交账号解绑最后主凭据被拒绝；有密码账号绑定 GitHub 后允许正常解绑。注：UI 按钮文案待按绑定态区分。,artifacts/qa/m2-live-check.json; artifacts/e2e/screenshots/m2-03-security-desktop.png
+AT-023,M2,P0,MFA,重复使用恢复码和同一步动态口令,首次后失效，恢复码轮换完整,自动化通过,TestM2PasswordRecoverySessionsAndMFA PASS：开启 MFA 返回 10 个恢复码；恢复码首次登录成功、重放返回 401；同一步 TOTP 重放返回 401；轮换返回 10 个新恢复码。,artifacts/qa/m2-live-check.json; tests/integration/m2_identity_team_test.go
+AT-024,M2,P0,成员,错误邮箱接邀、离职后导出、唯一 Owner 退出,分别拒绝，历史资产保留,自动化通过（部分导出待 M6）,verify_m2_live.mjs + TestM2TeamInviteTransferAndClosure PASS：错邮箱接邀 403、Admin 禁邀 Admin 403、免费团队超席位 409、唯一 Owner 离开/注销账号 409 last_owner、移除旧 Owner 后访问立即 404；离线导出撤权待 AT-052。,artifacts/qa/m2-live-check.json; artifacts/e2e/screenshots/m2-05-members-desktop.png
+AT-025,M2,P0,移交,目标接受后双方确认，同步发生移除,锁定并保证恰好一位 Owner,自动化通过（顺序双步验证）,verify_m2_live.mjs PASS：Pro 团队 Owner step-up 发起移交 → Mailpit 实取令牌 → 错人接受 404 → 目标成员 step-up 接受 200；DB 核验 owner_count=1（原 Owner 降 admin、新 Owner 升 owner）且写入 workspace.ownership_transferred 审计。,artifacts/qa/m2-live-check.json; artifacts/e2e/screenshots/m2-06-settings-desktop.png
 AT-026,M3,P0,编辑竞态,两端读取同一版本后分别提交,第二次 412，可保留副本,未执行,,
 AT-027,M3,P0,路径归一,混合大小写、保留字、已删除短码,规范化与拒绝规则一致，不抢占墓碑,未执行,,
 AT-028,M3,P1,二维码,三种分辨率导出并解码，改目标后重扫,原地址不变，最新目标生效,未执行,,

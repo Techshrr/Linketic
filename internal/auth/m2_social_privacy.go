@@ -1,0 +1,923 @@
+package auth
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/linketic/linketic/internal/adapter/oauth"
+	"github.com/linketic/linketic/internal/httpapi"
+	"github.com/linketic/linketic/internal/platform/crypto"
+	"github.com/linketic/linketic/internal/platform/httpx"
+	"github.com/linketic/linketic/internal/platform/id"
+	"github.com/linketic/linketic/internal/platform/jsonx"
+	"github.com/linketic/linketic/internal/platform/tx"
+)
+
+// StartSocialInput 对应 StartSocialInput。
+type StartSocialInput struct {
+	Provider   string  `json:"provider"`
+	Intent     string  `json:"intent"`
+	ReturnPath *string `json:"return_path"`
+}
+
+func safeReturnPath(raw *string) string {
+	if raw == nil {
+		return "/"
+	}
+	p := strings.TrimSpace(*raw)
+	if p == "" || !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.Contains(p, "\\") {
+		return "/"
+	}
+	return p
+}
+
+// HandleStartSocial 处理 POST /api/v1/auth/social/start（5m auth_transactions）。
+func (s *Service) HandleStartSocial(w http.ResponseWriter, r *http.Request) {
+	if s.OAuth == nil {
+		httpapi.WriteForbidden(w, r, "feature_disabled", "暂未启用第三方登录", "当前环境未配置第三方身份服务。")
+		return
+	}
+	var input StartSocialInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "社交登录请求格式无效。", nil)
+		return
+	}
+	if input.Provider != "google" && input.Provider != "github" {
+		httpapi.WriteBadRequest(w, r, "仅支持 google 或 github 登录。", nil)
+		return
+	}
+	if input.Intent != "login" && input.Intent != "link" {
+		httpapi.WriteBadRequest(w, r, "intent 仅支持 login 或 link。", nil)
+		return
+	}
+
+	var boundUserID *uuid.UUID
+	if input.Intent == "link" {
+		p, ok := s.ResolveSession(r.Context(), r)
+		if !ok {
+			httpapi.WriteUnauthorized(w, r, "绑定第三方账号前请先登录。")
+			return
+		}
+		if !s.requireStepUp(w, r, p) {
+			return
+		}
+		boundUserID = &p.UserID
+	}
+
+	browserDigest, err := s.ensurePreCookie(w, r)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	txID := id.NewV7()
+	stateRaw, stateDigest, err := crypto.RandomToken(24)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	nonceRaw, nonceDigest, err := crypto.RandomToken(24)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	pkceVerifier, _, err := crypto.RandomToken(32)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	pkceCipher, err := s.Cipher.Encrypt([]byte(pkceVerifier), []byte("social:"+txID.String()))
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	ctxBytes, _ := json.Marshal(map[string]string{"nonce": nonceRaw, "state": stateRaw})
+	ctxCipher, err := s.Cipher.Encrypt(ctxBytes, []byte("social-ctx:"+txID.String()))
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+
+	if _, err := s.Pool.Exec(r.Context(), `
+		INSERT INTO auth_transactions (
+			id, intent, provider, user_id, browser_digest, state_digest, nonce_digest, pkce_cipher, context_cipher, return_path, expires_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+	`, txID, input.Intent, input.Provider, boundUserID, browserDigest, stateDigest, nonceDigest, pkceCipher, ctxCipher, safeReturnPath(input.ReturnPath), time.Now().UTC().Add(socialTxTTL)); err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"transaction":       txID.String(),
+		"nonce":             nonceRaw,
+		"authorization_url": oauth.BuildLocalAuthURL(input.Provider, stateRaw),
+	})
+}
+
+// GoogleCredentialInput 对应 GoogleCredentialInput。
+type GoogleCredentialInput struct {
+	Transaction string `json:"transaction"`
+	Credential  string `json:"credential"`
+	Entry       string `json:"entry"`
+}
+
+// HandleGoogleCredential 处理 POST /api/v1/auth/google/credential。
+func (s *Service) HandleGoogleCredential(w http.ResponseWriter, r *http.Request) {
+	if s.OAuth == nil {
+		httpapi.WriteForbidden(w, r, "feature_disabled", "暂未启用 Google 登录", "当前环境未配置 Google 身份服务。")
+		return
+	}
+	var input GoogleCredentialInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "Google 登录凭证格式无效。", nil)
+		return
+	}
+	if input.Entry != "button" && input.Entry != "onetap" {
+		httpapi.WriteBadRequest(w, r, "entry 仅支持 button 或 onetap。", nil)
+		return
+	}
+	txID, err := uuid.Parse(strings.TrimSpace(input.Transaction))
+	if err != nil {
+		httpx.WriteProblem(w, r, http.StatusGone, "ticket_expired", "登录事务无效", "请重新发起 Google 登录。", nil)
+		return
+	}
+	browserDigest, ok := s.readPreCookieDigest(r)
+	if !ok {
+		httpapi.WriteForbidden(w, r, "browser_mismatch", "无法校验登录浏览器", "请在同一浏览器窗口中重试。")
+		return
+	}
+
+	var intent, provider, returnPath string
+	var boundUserID *uuid.UUID
+	var ctxCipher []byte
+	err = s.Pool.QueryRow(r.Context(), `
+		UPDATE auth_transactions SET used_at = now()
+		WHERE id = $1 AND provider = 'google' AND browser_digest = $2 AND used_at IS NULL AND expires_at > now()
+		RETURNING intent, provider, user_id, context_cipher, return_path
+	`, txID, browserDigest).Scan(&intent, &provider, &boundUserID, &ctxCipher, &returnPath)
+	if err != nil {
+		httpx.WriteProblem(w, r, http.StatusGone, "ticket_expired", "登录事务已失效", "该登录请求已使用或已过期，请重试。", nil)
+		return
+	}
+
+	var txCtx map[string]string
+	if plain, err := s.Cipher.Decrypt(ctxCipher, []byte("social-ctx:"+txID.String())); err == nil {
+		_ = json.Unmarshal(plain, &txCtx)
+	}
+	ident, err := s.OAuth.VerifyGoogle(r.Context(), input.Credential, txCtx["nonce"])
+	if err != nil {
+		httpapi.WriteUnauthorized(w, r, err.Error())
+		return
+	}
+	s.completeSocialIdentity(w, r, intent, boundUserID, returnPath, ident)
+}
+
+// GithubExchangeInput 对应 GithubExchangeInput。
+type GithubExchangeInput struct {
+	Code  string `json:"code"`
+	State string `json:"state"`
+}
+
+// HandleGithubExchange 处理 POST /api/v1/auth/github/exchange。
+func (s *Service) HandleGithubExchange(w http.ResponseWriter, r *http.Request) {
+	if s.OAuth == nil {
+		httpapi.WriteForbidden(w, r, "feature_disabled", "暂未启用 GitHub 登录", "当前环境未配置 GitHub 身份服务。")
+		return
+	}
+	var input GithubExchangeInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "GitHub 授权参数格式无效。", nil)
+		return
+	}
+	stateDigest := crypto.SHA256Bytes([]byte(strings.TrimSpace(input.State)))
+	browserDigest, ok := s.readPreCookieDigest(r)
+	if !ok {
+		httpapi.WriteForbidden(w, r, "browser_mismatch", "无法校验登录浏览器", "请在同一浏览器窗口中重试。")
+		return
+	}
+
+	var txID uuid.UUID
+	var intent, returnPath string
+	var boundUserID *uuid.UUID
+	var pkceCipher []byte
+	err := s.Pool.QueryRow(r.Context(), `
+		UPDATE auth_transactions SET used_at = now()
+		WHERE state_digest = $1 AND provider = 'github' AND browser_digest = $2 AND used_at IS NULL AND expires_at > now()
+		RETURNING id, intent, user_id, pkce_cipher, return_path
+	`, stateDigest, browserDigest).Scan(&txID, &intent, &boundUserID, &pkceCipher, &returnPath)
+	if err != nil {
+		httpx.WriteProblem(w, r, http.StatusGone, "ticket_expired", "授权状态已失效", "GitHub 授权已过期或被重放，请重新发起。", nil)
+		return
+	}
+	verifierBytes, err := s.Cipher.Decrypt(pkceCipher, []byte("social:"+txID.String()))
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	ident, err := s.OAuth.ExchangeGitHub(r.Context(), input.Code, string(verifierBytes))
+	if err != nil {
+		httpapi.WriteUnauthorized(w, r, err.Error())
+		return
+	}
+	s.completeSocialIdentity(w, r, intent, boundUserID, returnPath, ident)
+}
+
+func (s *Service) completeSocialIdentity(w http.ResponseWriter, r *http.Request, intent string, boundUserID *uuid.UUID, returnPath string, ident oauth.VerifiedIdentity) {
+	// 1. 显式绑定意图（AT-021：必须已有会话+提权+归属匹配，严禁覆盖他人绑定）
+	if intent == "link" {
+		p, ok := s.ResolveSession(r.Context(), r)
+		if !ok || boundUserID == nil || p.UserID != *boundUserID {
+			httpapi.WriteUnauthorized(w, r, "绑定身份需要重新验证当前登录会话。")
+			return
+		}
+		if !s.requireStepUp(w, r, p) {
+			return
+		}
+		var ownerID uuid.UUID
+		err := s.Pool.QueryRow(r.Context(), `SELECT user_id FROM identities WHERE provider = $1 AND subject = $2`, ident.Provider, ident.Subject).Scan(&ownerID)
+		if err == nil && ownerID != p.UserID {
+			httpapi.WriteConflict(w, r, "identity_in_use", "该第三方账号已被他人绑定", "不能将已属于其他账号的身份转让或合并。")
+			return
+		}
+		if _, err := s.Pool.Exec(r.Context(), `
+			INSERT INTO identities (id, user_id, provider, subject)
+			VALUES ($1, $2, $3, $4)
+			ON CONFLICT (user_id, provider) DO UPDATE SET subject = EXCLUDED.subject
+		`, id.NewV7(), p.UserID, ident.Provider, ident.Subject); err != nil {
+			httpapi.WriteInternal(w, r)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"next": "complete", "return_path": returnPath})
+		return
+	}
+
+	// 2. 已绑定身份 -> 检查状态与 MFA -> 建会话
+	var userID uuid.UUID
+	var displayName, emailAddr, timeZone, userState string
+	var userEpoch int
+	err := s.Pool.QueryRow(r.Context(), `
+		SELECT u.id, u.display_name,
+		       COALESCE((SELECT address FROM user_emails ue WHERE ue.user_id = u.id AND ue.is_primary = true LIMIT 1), ''),
+		       u.time_zone, u.state, u.auth_epoch
+		FROM identities i
+		JOIN users u ON u.id = i.user_id
+		WHERE i.provider = $1 AND i.subject = $2
+	`, ident.Provider, ident.Subject).Scan(&userID, &displayName, &emailAddr, &timeZone, &userState, &userEpoch)
+	if err == nil {
+		if userState == "closing" {
+			rawChal, chalDigest, _ := crypto.RandomToken(32)
+			_, _ = s.Pool.Exec(r.Context(), `INSERT INTO action_tokens (id, purpose, digest, user_id, expires_at) VALUES ($1, 'closure_challenge', $2, $3, $4)`,
+				id.NewV7(), chalDigest, userID, time.Now().UTC().Add(mfaChallengeTTL))
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{"next": "closure_challenge", "challenge": rawChal})
+			return
+		}
+		if userState != "active" {
+			httpapi.WriteForbidden(w, r, "account_unavailable", "账号当前不可登录", "该账号已被限制或关闭。")
+			return
+		}
+		var hasMFA bool
+		_ = s.Pool.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM mfa_factors WHERE user_id = $1 AND confirmed_at IS NOT NULL AND disabled_at IS NULL)`, userID).Scan(&hasMFA)
+		if hasMFA {
+			rawChal, chalDigest, _ := crypto.RandomToken(32)
+			_, _ = s.Pool.Exec(r.Context(), `INSERT INTO action_tokens (id, purpose, digest, user_id, expires_at) VALUES ($1, 'mfa_challenge', $2, $3, $4)`,
+				id.NewV7(), chalDigest, userID, time.Now().UTC().Add(mfaChallengeTTL))
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{"next": "mfa", "challenge": rawChal})
+			return
+		}
+		resp, err := s.issueFullSession(r.Context(), w, r, userID, userEpoch, displayName, emailAddr, timeZone, userState)
+		if err != nil {
+			httpapi.WriteInternal(w, r)
+			return
+		}
+		resp["return_path"] = returnPath
+		httpx.WriteJSON(w, http.StatusOK, resp)
+		return
+	}
+
+	// 3. 未绑定且存在权威邮箱：检查是否命中已有已验证邮箱 -> 返回 link_required（绝不自动合并 AT-019）
+	if ident.AuthoritativeEmail && ident.Email != "" {
+		_, emailKey, ok := normalizeEmail(ident.Email)
+		if ok {
+			var hit bool
+			_ = s.Pool.QueryRow(r.Context(), `
+				SELECT EXISTS(
+					SELECT 1 FROM user_emails
+					WHERE email_key = $1 AND verified_at IS NOT NULL AND retired_at IS NULL
+				)
+			`, emailKey).Scan(&hit)
+			if hit {
+				httpx.WriteJSON(w, http.StatusOK, map[string]any{"next": "link_required"})
+				return
+			}
+		}
+	}
+
+	// 4. 首次第三方登录：签发临时 signup challenge（consent 或 supply_email），确认前绝不建号（AT-015/016）
+	browserDigest, _ := s.readPreCookieDigest(r)
+	rawChal, chalDigest, err := crypto.RandomToken(32)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	txID := id.NewV7()
+	payload, _ := json.Marshal(ident)
+	sealed, err := s.Cipher.Encrypt(payload, []byte("signup:"+txID.String()))
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	if _, err := s.Pool.Exec(r.Context(), `
+		INSERT INTO auth_transactions (id, intent, provider, browser_digest, state_digest, context_cipher, return_path, expires_at)
+		VALUES ($1, 'signup', $2, $3, $4, $5, $6, $7)
+	`, txID, ident.Provider, browserDigest, chalDigest, sealed, returnPath, time.Now().UTC().Add(socialTxTTL)); err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+
+	next := "consent"
+	if !ident.AuthoritativeEmail || ident.Email == "" {
+		next = "supply_email"
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"next":        next,
+		"challenge":   rawChal,
+		"return_path": returnPath,
+	})
+}
+
+// FinishSignupInput 对应 FinishSignupInput。
+type FinishSignupInput struct {
+	Challenge string `json:"challenge"`
+	Email     string `json:"email"`
+	Legal     struct {
+		TermsID     string `json:"terms_id"`
+		PrivacyID   string `json:"privacy_id"`
+		AcceptTerms bool   `json:"accept_terms"`
+		Marketing   bool   `json:"marketing"`
+	} `json:"legal"`
+}
+
+// HandleFinishSignup 处理 POST /api/v1/auth/social/finish（确认条款后才建号/空间/欢迎信）。
+func (s *Service) HandleFinishSignup(w http.ResponseWriter, r *http.Request) {
+	var input FinishSignupInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "注册确认参数格式无效。", nil)
+		return
+	}
+	if !input.Legal.AcceptTerms {
+		httpapi.WriteBadRequest(w, r, "请先同意服务条款。", map[string]string{"legal.accept_terms": "必须同意服务条款"})
+		return
+	}
+	termsID, err1 := uuid.Parse(strings.TrimSpace(input.Legal.TermsID))
+	privacyID, err2 := uuid.Parse(strings.TrimSpace(input.Legal.PrivacyID))
+	if err1 != nil || err2 != nil {
+		httpapi.WriteBadRequest(w, r, "法律条款版本无效。", nil)
+		return
+	}
+	chalDigest := crypto.SHA256Bytes([]byte(strings.TrimSpace(input.Challenge)))
+	var txID uuid.UUID
+	var ctxCipher []byte
+	var returnPath string
+	if err := s.Pool.QueryRow(r.Context(), `
+		UPDATE auth_transactions SET used_at = now()
+		WHERE state_digest = $1 AND intent = 'signup' AND used_at IS NULL AND expires_at > now()
+		RETURNING id, context_cipher, return_path
+	`, chalDigest).Scan(&txID, &ctxCipher, &returnPath); err != nil {
+		httpx.WriteProblem(w, r, http.StatusGone, "ticket_expired", "注册会话已失效", "请重新发起第三方登录。", nil)
+		return
+	}
+	plain, err := s.Cipher.Decrypt(ctxCipher, []byte("signup:"+txID.String()))
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	var ident oauth.VerifiedIdentity
+	if err := json.Unmarshal(plain, &ident); err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+
+	rawEmail := ident.Email
+	needsEmailVerify := false
+	if !ident.AuthoritativeEmail || rawEmail == "" {
+		rawEmail = input.Email
+		needsEmailVerify = true
+	}
+	displayEmail, emailKey, ok := normalizeEmail(rawEmail)
+	if !ok {
+		httpapi.WriteBadRequest(w, r, "请提供有效的邮箱地址。", map[string]string{"email": "邮箱格式无效"})
+		return
+	}
+
+	var exists bool
+	_ = s.Pool.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM user_emails WHERE email_key = $1 AND verified_at IS NOT NULL AND retired_at IS NULL)`, emailKey).Scan(&exists)
+	if exists {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"next": "link_required"})
+		return
+	}
+
+	userID := id.NewV7()
+	emailID := id.NewV7()
+	wsID := id.NewV7()
+	wsSlug := "p-" + strings.ReplaceAll(wsID.String()[:13], "-", "")
+	displayName := ident.DisplayName
+	if displayName == "" {
+		displayName = strings.Split(displayEmail, "@")[0]
+	}
+
+	userState := "active"
+	if needsEmailVerify {
+		userState = "pending"
+	}
+
+	err = tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		if _, err := pgtx.Exec(r.Context(), `
+			INSERT INTO users (id, display_name, time_zone, state, auth_epoch)
+			VALUES ($1, $2, 'Asia/Shanghai', $3, 1)
+		`, userID, displayName, userState); err != nil {
+			return err
+		}
+		if needsEmailVerify {
+			if _, err := pgtx.Exec(r.Context(), `
+				INSERT INTO user_emails (id, user_id, address, email_key, verified_at, is_primary)
+				VALUES ($1, $2, $3, $4, NULL, false)
+			`, emailID, userID, displayEmail, emailKey); err != nil {
+				return err
+			}
+		} else {
+			if _, err := pgtx.Exec(r.Context(), `
+				INSERT INTO user_emails (id, user_id, address, email_key, verified_at, is_primary)
+				VALUES ($1, $2, $3, $4, now(), true)
+			`, emailID, userID, displayEmail, emailKey); err != nil {
+				return err
+			}
+		}
+		if _, err := pgtx.Exec(r.Context(), `
+			INSERT INTO identities (id, user_id, provider, subject)
+			VALUES ($1, $2, $3, $4)
+		`, id.NewV7(), userID, ident.Provider, ident.Subject); err != nil {
+			return err
+		}
+		_, _ = pgtx.Exec(r.Context(), `INSERT INTO legal_events (id, user_id, version_id, source, action, purpose) VALUES ($1,$2,$3,'social_signup','accept','terms')`, id.NewV7(), userID, termsID)
+		_, _ = pgtx.Exec(r.Context(), `INSERT INTO legal_events (id, user_id, version_id, source, action, purpose) VALUES ($1,$2,$3,'social_signup','notice','privacy')`, id.NewV7(), userID, privacyID)
+
+		if needsEmailVerify {
+			rawTok, tokDigest, err := crypto.RandomToken(32)
+			if err != nil {
+				return err
+			}
+			tokID := id.NewV7()
+			if _, err := pgtx.Exec(r.Context(), `
+				INSERT INTO action_tokens (id, purpose, digest, user_id, binding_id, expires_at)
+				VALUES ($1, 'verify_email', $2, $3, $4, $5)
+			`, tokID, tokDigest, userID, emailID, time.Now().UTC().Add(verifyTokenTTL)); err != nil {
+				return err
+			}
+			verifyURL := strings.TrimRight(s.Config.AppOrigin, "/") + "/verify-email?token=" + rawTok
+			return s.enqueueMail(r.Context(), pgtx, nil, "verify", "verify:"+tokID.String(), displayEmail, emailKey, verifyURL, map[string]string{"expires": "24 小时"})
+		}
+
+		// 权威邮箱已确认，创建唯一个人空间并发送欢迎信
+		if _, err := pgtx.Exec(r.Context(), `
+			INSERT INTO workspaces (id, name, slug, personal_for, plan_id, region, state, billing_email)
+			VALUES ($1, '个人空间', $2, $3, $4, $5, 'active', $6)
+		`, wsID, wsSlug, userID, uuid.MustParse(FreePlanID), s.Config.Region, displayEmail); err != nil {
+			return err
+		}
+		if _, err := pgtx.Exec(r.Context(), `INSERT INTO members (workspace_id, user_id, role) VALUES ($1, $2, 'owner')`, wsID, userID); err != nil {
+			return err
+		}
+		return s.enqueueMail(r.Context(), pgtx, &wsID, "welcome", "welcome:"+userID.String(), displayEmail, emailKey,
+			strings.TrimRight(s.Config.AppOrigin, "/")+"/w/"+wsSlug+"/resources", map[string]string{"brand": s.Config.BrandName})
+	})
+	if err != nil {
+		httpapi.WriteConflict(w, r, "identity_exists", "账号或身份已存在", "请直接登录或更换其他方式。")
+		return
+	}
+
+	if needsEmailVerify {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"next": "verify_email"})
+		return
+	}
+	resp, err := s.issueFullSession(r.Context(), w, r, userID, 1, displayName, displayEmail, "Asia/Shanghai", "active")
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	resp["return_path"] = returnPath
+	httpx.WriteJSON(w, http.StatusOK, resp)
+}
+
+// HandleListNotifications 处理 GET /api/v1/me/notifications。
+func (s *Service) HandleListNotifications(w http.ResponseWriter, r *http.Request) {
+	p, ok := httpapi.AuthPrincipalFromContext(r.Context())
+	if !ok {
+		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	rows, err := s.Pool.Query(r.Context(), `
+		SELECT id, template_key, params, read_at, created_at
+		FROM notifications
+		WHERE user_id = $1
+		ORDER BY created_at DESC, id DESC
+		LIMIT 50
+	`, p.UserID)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	defer rows.Close()
+
+	items := make([]map[string]any, 0)
+	for rows.Next() {
+		var nid uuid.UUID
+		var tplKey string
+		var paramsBytes []byte
+		var readAt *time.Time
+		var createdAt time.Time
+		if err := rows.Scan(&nid, &tplKey, &paramsBytes, &readAt, &createdAt); err != nil {
+			httpapi.WriteInternal(w, r)
+			return
+		}
+		var params map[string]string
+		_ = json.Unmarshal(paramsBytes, &params)
+		title, body := formatNoticeSummary(tplKey, params)
+		item := map[string]any{
+			"id":         nid.String(),
+			"title":      title,
+			"body":       body,
+			"created_at": createdAt.UTC().Format(time.RFC3339),
+		}
+		if readAt != nil {
+			item["read_at"] = readAt.UTC().Format(time.RFC3339)
+		}
+		items = append(items, item)
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
+}
+
+func formatNoticeSummary(tplKey string, params map[string]string) (string, string) {
+	switch tplKey {
+	case "resource_approved":
+		return "短链安全审核通过", "你提交的短链已通过安全检查，现在可以公开访问。"
+	case "resource_blocked":
+		return "短链未通过安全审核", "该短链命中风险规则，已暂时限制分发，如有异议可提交申诉。"
+	case "resource_review_error":
+		return "安全审核暂未完成", "审核服务暂时不可用，该短链保持未发布状态。"
+	default:
+		reason := ""
+		if params != nil {
+			reason = params["reason"]
+		}
+		if reason == "" {
+			reason = "请查看详情。"
+		}
+		return "系统通知", reason
+	}
+}
+
+// HandleReadNotification 处理 POST /api/v1/me/notifications/{id}/read。
+func (s *Service) HandleReadNotification(w http.ResponseWriter, r *http.Request) {
+	p, ok := httpapi.AuthPrincipalFromContext(r.Context())
+	if !ok {
+		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	nid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	_, _ = s.Pool.Exec(r.Context(), `UPDATE notifications SET read_at = now() WHERE id = $1 AND user_id = $2`, nid, p.UserID)
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// HandleGetPreferences 处理 GET /api/v1/me/preferences。
+func (s *Service) HandleGetPreferences(w http.ResponseWriter, r *http.Request) {
+	p, ok := httpapi.AuthPrincipalFromContext(r.Context())
+	if !ok {
+		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	var cats []string
+	err := s.Pool.QueryRow(r.Context(), `SELECT optional_categories FROM notification_preferences WHERE user_id = $1`, p.UserID).Scan(&cats)
+	if errors.Is(err, pgx.ErrNoRows) || cats == nil {
+		cats = []string{}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"categories": cats})
+}
+
+// SettingsInput 对应 Settings。
+type SettingsInput struct {
+	Categories []string `json:"categories"`
+}
+
+// HandleUpdatePreferences 处理 PUT /api/v1/me/preferences。
+func (s *Service) HandleUpdatePreferences(w http.ResponseWriter, r *http.Request) {
+	p, ok := httpapi.AuthPrincipalFromContext(r.Context())
+	if !ok {
+		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	var input SettingsInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "通知偏好格式无效。", nil)
+		return
+	}
+	if input.Categories == nil {
+		input.Categories = []string{}
+	}
+	if _, err := s.Pool.Exec(r.Context(), `
+		INSERT INTO notification_preferences (user_id, optional_categories, updated_at)
+		VALUES ($1, $2, now())
+		ON CONFLICT (user_id) DO UPDATE SET optional_categories = EXCLUDED.optional_categories, updated_at = now()
+	`, p.UserID, input.Categories); err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"categories": input.Categories})
+}
+
+// PreferenceInput 对应 Preference。
+type PreferenceInput struct {
+	PolicyID string `json:"policy_id"`
+	Purpose  string `json:"purpose"`
+	Choice   string `json:"choice"`
+}
+
+// HandleConsent 处理 POST /api/v1/me/consents。
+func (s *Service) HandleConsent(w http.ResponseWriter, r *http.Request) {
+	p, ok := httpapi.AuthPrincipalFromContext(r.Context())
+	if !ok {
+		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	var input PreferenceInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "偏好参数无效。", nil)
+		return
+	}
+	pid, err := uuid.Parse(strings.TrimSpace(input.PolicyID))
+	if err != nil {
+		httpapi.WriteBadRequest(w, r, "政策版本编号无效。", nil)
+		return
+	}
+	_, _ = s.Pool.Exec(r.Context(), `
+		INSERT INTO legal_events (id, user_id, version_id, source, action, purpose)
+		VALUES ($1, $2, $3, 'account', $4, $5)
+	`, id.NewV7(), p.UserID, pid, input.Choice, input.Purpose)
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// PrivacyRequestInput 对应 PrivacyRequestInput。
+type PrivacyRequestInput struct {
+	Kind   string `json:"kind"`
+	Detail string `json:"detail"`
+}
+
+// HandlePrivacyRequest 处理 POST /api/v1/me/privacy（step-up；唯一团队 Owner 禁直接注销 AT-024）。
+func (s *Service) HandlePrivacyRequest(w http.ResponseWriter, r *http.Request) {
+	p, ok := httpapi.AuthPrincipalFromContext(r.Context())
+	if !ok {
+		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	if !s.requireStepUp(w, r, p) {
+		return
+	}
+	var input PrivacyRequestInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "隐私请求格式无效。", nil)
+		return
+	}
+	if input.Kind != "export" && input.Kind != "close" && input.Kind != "correct" {
+		httpapi.WriteBadRequest(w, r, "请求类型仅支持 export、close 或 correct。", nil)
+		return
+	}
+
+	if input.Kind == "close" {
+		// 唯一非个人团队 Owner 必须先移交或关闭团队
+		var teamOwnerCount int
+		_ = s.Pool.QueryRow(r.Context(), `
+			SELECT COUNT(*) FROM members m
+			JOIN workspaces w ON w.id = m.workspace_id
+			WHERE m.user_id = $1 AND m.role = 'owner' AND w.personal_for IS NULL AND w.state = 'active'
+		`, p.UserID).Scan(&teamOwnerCount)
+		if teamOwnerCount > 0 {
+			httpapi.WriteConflict(w, r, "last_owner", "仍担任团队所有者", "请先移交或关闭所有你负责的团队空间，再申请注销账号。")
+			return
+		}
+	}
+
+	jobID := id.NewV7()
+	state := "queued"
+	progress := 0
+	if input.Kind == "export" {
+		state = "queued"
+	} else {
+		state = "succeeded"
+		progress = 100
+	}
+	err := tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
+		if _, err := pgtx.Exec(r.Context(), `
+			INSERT INTO jobs (id, user_id, kind, state, progress)
+			VALUES ($1, $2, $3, $4, $5)
+		`, jobID, p.UserID, "privacy."+input.Kind, state, progress); err != nil {
+			return err
+		}
+		if _, err := pgtx.Exec(r.Context(), `
+			INSERT INTO privacy_requests (id, user_id, kind, state, job_id, due_at)
+			VALUES ($1, $2, $3, 'pending', $4, now() + interval '30 days')
+		`, id.NewV7(), p.UserID, input.Kind, jobID); err != nil {
+			return err
+		}
+		if input.Kind == "close" {
+			if _, err := pgtx.Exec(r.Context(), `UPDATE users SET state = 'closing', auth_epoch = auth_epoch + 1 WHERE id = $1`, p.UserID); err != nil {
+				return err
+			}
+			if _, err := pgtx.Exec(r.Context(), `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, p.UserID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	if input.Kind == "close" {
+		s.setCookie(w, s.sessionCookieName(), "", -1, true)
+	}
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{
+		"id":       jobID.String(),
+		"kind":     "privacy." + input.Kind,
+		"state":    state,
+		"progress": progress,
+	})
+}
+
+// HandlePersonalJob 处理 GET /api/v1/me/jobs/{id}。
+func (s *Service) HandlePersonalJob(w http.ResponseWriter, r *http.Request) {
+	p, ok := httpapi.AuthPrincipalFromContext(r.Context())
+	if !ok {
+		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	jid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	var kind, state string
+	var progress int
+	if err := s.Pool.QueryRow(r.Context(), `
+		SELECT kind, state, progress FROM jobs WHERE id = $1 AND user_id = $2
+	`, jid, p.UserID).Scan(&kind, &state, &progress); err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"id": jid.String(), "kind": kind, "state": state, "progress": progress,
+	})
+}
+
+// HandleCancelClosure 处理 POST /api/v1/auth/closure/cancel（冷静期内凭受限挑战令牌恢复账号）。
+func (s *Service) HandleCancelClosure(w http.ResponseWriter, r *http.Request) {
+	var input VerifyEmailInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil || strings.TrimSpace(input.Token) == "" {
+		httpapi.WriteBadRequest(w, r, "恢复令牌格式无效。", nil)
+		return
+	}
+	digest := crypto.SHA256Bytes([]byte(strings.TrimSpace(input.Token)))
+	var tokID, userID uuid.UUID
+	var expiresAt time.Time
+	var usedAt *time.Time
+	if err := s.Pool.QueryRow(r.Context(), `
+		SELECT id, user_id, expires_at, used_at FROM action_tokens
+		WHERE digest = $1 AND purpose = 'closure_challenge'
+	`, digest).Scan(&tokID, &userID, &expiresAt, &usedAt); err != nil || usedAt != nil || !expiresAt.After(time.Now().UTC()) {
+		httpx.WriteProblem(w, r, http.StatusGone, "ticket_expired", "恢复凭证已失效", "请重新登录后重试撤销注销。", nil)
+		return
+	}
+	err := tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
+		if _, err := pgtx.Exec(r.Context(), `UPDATE action_tokens SET used_at = now() WHERE id = $1`, tokID); err != nil {
+			return err
+		}
+		if _, err := pgtx.Exec(r.Context(), `UPDATE users SET state = 'active' WHERE id = $1 AND state = 'closing'`, userID); err != nil {
+			return err
+		}
+		_, err := pgtx.Exec(r.Context(), `UPDATE privacy_requests SET state = 'cancelled', finished_at = now() WHERE user_id = $1 AND kind = 'close' AND state = 'pending'`, userID)
+		return err
+	})
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	var displayName, emailAddr, timeZone, userState string
+	var userEpoch int
+	_ = s.Pool.QueryRow(r.Context(), `
+		SELECT u.display_name,
+		       COALESCE((SELECT address FROM user_emails ue WHERE ue.user_id = u.id AND ue.is_primary = true LIMIT 1), ''),
+		       u.time_zone, u.state, u.auth_epoch
+		FROM users u WHERE u.id = $1
+	`, userID).Scan(&displayName, &emailAddr, &timeZone, &userState, &userEpoch)
+	resp, err := s.issueFullSession(r.Context(), w, r, userID, userEpoch, displayName, emailAddr, timeZone, userState)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, resp)
+}
+
+// AppealInput 对应 AppealInput。
+type AppealInput struct {
+	ActionID string `json:"action_id"`
+	Detail   string `json:"detail"`
+}
+
+// HandleCreateAppeal 处理 POST /api/v1/me/appeals。
+func (s *Service) HandleCreateAppeal(w http.ResponseWriter, r *http.Request) {
+	p, ok := httpapi.AuthPrincipalFromContext(r.Context())
+	if !ok {
+		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	var input AppealInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "申诉参数无效。", nil)
+		return
+	}
+	actionID, err := uuid.Parse(strings.TrimSpace(input.ActionID))
+	if err != nil || strings.TrimSpace(input.Detail) == "" {
+		httpapi.WriteBadRequest(w, r, "请填写有效的处置编号与申诉说明。", nil)
+		return
+	}
+	var exists bool
+	_ = s.Pool.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM moderation_actions WHERE id = $1)`, actionID).Scan(&exists)
+	if !exists {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	appealID := id.NewV7()
+	sealed, err := s.Cipher.Encrypt([]byte(strings.TrimSpace(input.Detail)), []byte("appeal:"+appealID.String()))
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	if _, err := s.Pool.Exec(r.Context(), `
+		INSERT INTO appeals (id, action_id, user_id, body_cipher, state)
+		VALUES ($1, $2, $3, $4, 'pending')
+	`, appealID, actionID, p.UserID, sealed); err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"state": "pending"})
+}
+
+// HandleListAppeals 处理 GET /api/v1/me/appeals。
+func (s *Service) HandleListAppeals(w http.ResponseWriter, r *http.Request) {
+	p, ok := httpapi.AuthPrincipalFromContext(r.Context())
+	if !ok {
+		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	rows, err := s.Pool.Query(r.Context(), `
+		SELECT id, action_id, state, COALESCE(resolution, ''), created_at
+		FROM appeals
+		WHERE user_id = $1
+		ORDER BY created_at DESC
+		LIMIT 50
+	`, p.UserID)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	defer rows.Close()
+	items := make([]map[string]any, 0)
+	for rows.Next() {
+		var aid, actID uuid.UUID
+		var state, resolution string
+		var createdAt time.Time
+		if rows.Scan(&aid, &actID, &state, &resolution, &createdAt) == nil {
+			summary := "申诉处理中"
+			if resolution != "" {
+				summary = resolution
+			}
+			items = append(items, map[string]any{
+				"id":         aid.String(),
+				"category":   "appeal",
+				"state":      state,
+				"subject_id": actID.String(),
+				"summary":    summary,
+				"created_at": createdAt.UTC().Format(time.RFC3339),
+			})
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
+}

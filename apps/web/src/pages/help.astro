@@ -2,18 +2,118 @@
 import BaseLayout from "../layouts/BaseLayout.astro";
 ---
 
-<BaseLayout title="帮助中心 · Linketic">
-  <div class="site-container doc-page">
+<BaseLayout
+  title="帮助中心 · Linketic"
+  description="了解短链规则、安全审核流程、邮箱验证、密码找回、社交账号绑定以及联系与举报方式。"
+>
+  <div class="site-container doc-page help-page">
     <h1>帮助中心</h1>
-    <p class="doc-lead">常见使用问题、域名配置指引、账号安全与隐私说明。</p>
-    <div class="doc-card">
-      <p style="margin:0;color:var(--muted);">
-        当前为本地开发环境 M0 骨架页面。完整的域名向导、账号找回、取消订阅与故障排查文档将在后续里程碑补充。
-      </p>
-      <div style="display:flex;gap:12px;flex-wrap:wrap;">
-        <a href="/contact" class="lk-btn lk-btn-secondary">联系方式</a>
-        <a href="/abuse" class="lk-btn lk-btn-secondary">举报不当内容</a>
+    <p class="doc-lead">
+      查阅 Linketic 的短链规范、安全审核机制、账号与登录常见问题，以及联系支持与举报不当内容的入口。
+    </p>
+
+    <nav class="help-toc" aria-label="帮助目录">
+      <a href="#rules">短链规则</a>
+      <a href="#review">安全审核</a>
+      <a href="#account-faq">账号与登录</a>
+      <a href="#support">联系与举报</a>
+    </nav>
+
+    <section id="rules" class="help-section" aria-labelledby="rules-heading">
+      <h2 id="rules-heading">短链规则与别名规范</h2>
+      <div class="doc-card">
+        <ul class="help-list">
+          <li>
+            <strong>目标协议</strong>：仅支持以 <code>http://</code> 或 <code>https://</code> 开头的完整网址，禁止包含空格、账号密码信息段或危险内网地址。
+          </li>
+          <li>
+            <strong>别名格式</strong>：自定义别名会自动转为小写，仅允许英文字母、数字、连字符（<code>-</code>）和下划线（<code>_</code>），长度 2 至 128 个字符；系统保留词不可占用。
+          </li>
+          <li>
+            <strong>有效期与暂停</strong>：可按需设定过期时间；随时可在控制台暂停或恢复访问。暂停后访客将看到停用说明页，不再跳转到原目标网址。
+          </li>
+          <li>
+            <strong>修改目标网址</strong>：编辑已有短链的目标地址后，旧跳转会立即停止并重新进入安全审核，通过后再恢复公开访问，无需更换二维码。
+          </li>
+          <li>
+            <strong>首页草稿交接</strong>：官网首页「预览短链」仅在浏览器本地计算，不会上传输入内容。点击「登录并继续」后才创建 10 分钟一次性交接票据，跳转链接不包含原始网址或别名。
+          </li>
+        </ul>
       </div>
-    </div>
+    </section>
+
+    <section id="review" class="help-section" aria-labelledby="review-heading">
+      <h2 id="review-heading">安全审核流程</h2>
+      <div class="doc-card">
+        <ul class="help-list">
+          <li>
+            <strong>发布前审核</strong>：新建短链或修改目标网址后，资源会先进入「安全审核中」状态；审核通过前无法作为公开短链对外跳转。
+          </li>
+          <li>
+            <strong>审核拦截</strong>：若目标页面触发安全规则，资源会被标记为已拦截并释放预占额度，控制台内保留记录供核对。若您认为是误判，可在登录后提交申诉。
+          </li>
+          <li>
+            <strong>审核异常或超时</strong>：若安全检查服务暂时不可用，链接将保持未发布状态，不会直接对外放行，待恢复后可重试或联系支持。
+          </li>
+          <li>
+            <strong>隐私提示</strong>：公开短链与文件分享内容不应包含口令、私钥、访问令牌或个人敏感证件信息。
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="account-faq" class="help-section" aria-labelledby="faq-heading">
+      <h2 id="faq-heading">邮箱验证、密码找回与社交绑定</h2>
+      <div class="help-faq">
+        <details class="help-faq-item">
+          <summary>为什么打开验证邮件链接后，还要再点击一次「确认验证邮箱」？</summary>
+          <div class="help-faq-body">
+            部分企业邮箱和安全网关会在用户打开前自动预取邮件中的链接。采用打开页面后由您主动点击确认按钮提交，可以避免一次性验证令牌被预取器误消费。
+          </div>
+        </details>
+
+        <details class="help-faq-item">
+          <summary>没收到验证邮件怎么办？</summary>
+          <div class="help-faq-body">
+            请先检查垃圾邮件或广告邮件文件夹。确认邮箱拼写无误后，可在验证页面点击「重新发送验证邮件」（每次重发间隔 60 秒）。重新发送后，此前同一用途的旧验证链接会自动失效。
+          </div>
+        </details>
+
+        <details class="help-faq-item">
+          <summary>忘记密码如何找回？重置后旧设备会退出吗？</summary>
+          <div class="help-faq-body">
+            请在登录页点击「忘记密码」并输入注册邮箱。为保护账号隐私，系统对所有邮箱展示相同的提交提示。若该邮箱已验证且设置了口令，会收到 20 分钟有效的单次重置链接；完成重置后，所有旧登录会话将立即失效，已启用的双重验证会继续保留。
+          </div>
+        </details>
+
+        <details class="help-faq-item">
+          <summary>使用 Google 或 GitHub 登录时提示需要关联已有账号？</summary>
+          <div class="help-faq-body">
+            如果第三方账号的邮箱与已有账号相同，出于安全原因系统不会自动合并两个账号。请先使用原有的登录方式进入账号，再前往「账号安全」中主动完成第三方身份绑定。
+          </div>
+        </details>
+
+        <details class="help-faq-item">
+          <summary>为什么无法解绑某个登录方式？</summary>
+          <div class="help-faq-body">
+            系统要求每个账号至少保留一种可用的主登录方式（口令或已绑定的第三方账号）。双重验证（例如动态口令）属于二次校验，不作为独立主登录方式计算；如需解绑现有方式，请先增设口令或绑定其他可用方式。
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <section id="support" class="help-section" aria-labelledby="support-heading">
+      <h2 id="support-heading">联系与举报</h2>
+      <div class="doc-card">
+        <p style="margin:0;color:var(--muted);">
+          遇到钓鱼链接、恶意跳转、侵权内容或其他异常情况，无需登录即可直接提交举报。一般产品咨询与安全问题可通过联系方式页面查看支持说明。
+        </p>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;">
+          <a href="/abuse" class="lk-btn lk-btn-primary">举报不当内容</a>
+          <a href="/contact" class="lk-btn lk-btn-secondary">联系方式</a>
+          <a href="/status" class="lk-btn lk-btn-ghost">查看服务状态</a>
+        </div>
+      </div>
+    </section>
   </div>
 </BaseLayout>

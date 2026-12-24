@@ -33,11 +33,11 @@ type ScanPayload struct {
 }
 
 // Worker 执行异步资源安全审核：
-// - 外网/模拟扫描不持数据库锁
-// - 回写时锁定 resource 校验 version，旧版本扫描结果直接丢弃不覆盖（AT-011）
-// - 若用户已暂停或删除，不强行恢复为 active
-// - 幂等结算/释放预占额度（基于 usage_ledger 中 reserve:<resID> 权威原 period_key，
-//   即使 v1 首审完成前即修改为 v2 触发 rescan，也绝不滞留 reserved 或重复扣减）
+//   - 外网/模拟扫描不持数据库锁
+//   - 回写时锁定 resource 校验 version，旧版本扫描结果直接丢弃不覆盖（AT-011）
+//   - 若用户已暂停或删除，不强行恢复为 active
+//   - 幂等结算/释放预占额度（基于 usage_ledger 中 reserve:<resID> 权威原 period_key，
+//     即使 v1 首审完成前即修改为 v2 触发 rescan，也绝不滞留 reserved 或重复扣减）
 type Worker struct {
 	Pool    *pgxpool.Pool
 	Redis   *goredis.Client

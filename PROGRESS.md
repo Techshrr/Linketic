@@ -6,7 +6,7 @@
 |---|---|---|---|
 | M0 工程 | 已通过（本地验收） | AT-001~004 独立复验通过；Playwright 12/12 与静态审查 0 阻断 | 进入 M1 第一条短链 |
 | M1 第一条短链 | 已通过（本地验收） | AT-005~011 复验全部通过；账本缺陷已修且 SQL 守恒；Playwright 全链路 1/1 PASS | 进入 M2 身份与权限 |
-| M2 身份与权限 | 未开始 | — | 社交、恢复、协作 |
+| M2 身份与权限 | 已通过（本地验收/社交模拟） | AT-012~025 本地通过（社交为 local_fixture，真实 OAuth 未联调）；Playwright 1/1 PASS | 进入 M3 资源运营 |
 | M3 资源运营 | 未开始 | — | 审核、域名 |
 | M4 文件与文本 | 未开始 | — | 分片、单次读取 |
 | M5 Bio 与体验 | 未开始 | — | 编辑、前台、图标 |
@@ -15,6 +15,25 @@
 | M8 发布验收 | 未开始 | — | 风险、恢复、真实联调 |
 
 每次在下方追加日期、提交或文件范围、通过的测试及环境、失败与根因、尚无权限或凭证的外部项、下一项可执行动作。保持上表最新。
+
+## 2026-12-25 · M2 身份、安全、社交登录与多租户团队独立验收（qa-verifier）
+
+- **范围**：`internal/adapter/oauth`、`internal/auth/{totp,m2_security,m2_social_privacy,service}.go`、`internal/workspaces/m2_handlers.go`、`internal/httpapi`、`cmd/core-api`、`apps/web/src/pages/help.astro`、`packages/ui/src/components/{DomainWizard,DataTable}.tsx`、`apps/dashboard`（认证/社交/MFA/个人中心/团队治理/消息与申诉全量页面）、`tests/integration/m2_identity_team_test.go`、`tests/e2e/m2.flow.spec.ts`。
+- **实测命令与结果（全部退出码 0，仅本地隔离环境 Postgres/Redis/Mailpit 与合成数据）**：
+  - `pnpm lint` / `pnpm typecheck` / `pnpm test` / `pnpm build`：全绿通过（13 个 Go 测试包与 `qa/validate.py` PASS；5 个 Go 二进制及 3 个前端应用构建通过）。
+  - `node tests/security/m0_static_audit.mjs --report`：阻断 0，warnings 5（均为 `config.go`/`oauth.go`/`cmd/core-api/main.go` 生产门禁相关，人工复核安全）。
+  - `TestM2*`（3/3 PASS，14.10s）：
+    - `TestM2PasswordRecoverySessionsAndMFA`（4.58s）：AT-012 中性反馈、AT-013 重发旧链 410、AT-014 重置撤双旧会话 401 且保留 MFA、AT-023 恢复码单次核销/重放 401/同一步 TOTP 重放 401/轮换 10 新码。
+    - `TestM2SocialAndLastCredential`（1.98s）：AT-015/016 Google `consent` 拒条款 400 不建号/确认建号/`onetap` 同身份、AT-019 同邮箱 `link_required` 不自动合并、AT-020 GitHub `noreply` 降级 `supply_email`、AT-021 重放事务 410 与主动绑定、AT-022 纯社交禁解绑最后主凭据。
+    - `TestM2TeamInviteTransferAndClosure`（6.05s）：免费团队超席位 409、AT-024 唯一 Owner 禁退出/禁注销 409 `last_owner`、非成员审计 404、关闭团队后允许注销、通知与偏好 200。
+  - Pro 团队邀请与双步移交实测（`verify_m2_live.mjs` `[PRO_TEAM_PASS]`）：错邮箱接邀 403、正确接邀 200、Admin 禁邀 Admin 403、错人接受移交 404、目标接受移交 200；DB 实证 `owner_count=1`（原 Owner 降 `admin`、新 Owner 升 `owner`）、写入 `workspace.ownership_transferred` 审计、移除旧 Owner 后访问立即 404。
+  - Playwright `m2.flow.spec.ts`（1/1 PASS，14.9s）：`/help` 纯简体中文合规 → `/forgot-password` 中性反馈 → `/login` 显式标注「本地测试身份适配器」→ Google `local_fixture` `consent` 建号 → 遍历 `/account/{security,profile,notifications,privacy}`、`/inbox`、`/appeals`、`/w/$slug/{members,audit,settings}` 零 `pageerror` → 390px 安全设置无溢出 → AT-018 退出回 `/login` 不回弹。已目检 `m2-01/03/04/05` 截图。
+  - 测试进程已清理，4321/5173/5174/18080–18084 均无残留监听。
+- **非阻断 UX 观察（建议后续顺手优化）**：
+  1. `apps/dashboard` 安全页「已绑定登录方式」中未绑定提供方目前也展示「解绑 GitHub」，建议按已绑定态切换为「绑定 / 解绑」。
+  2. `GithubCallbackPage` 遇 `next !== "complete"`（如 `supply_email`/`consent`）时提示返回登录页，后续可原地承接补邮/确认表单。
+- **未联调 / 仅模拟说明**：AT-015/016/019/020 使用 `local_fixture` 本地适配器（生产强制禁用）；真实 Google GIS One Tap、GitHub OAuth、SES、20m 自然时钟过期、Linux CI `go test -race` 仍未联调/执行；AT-024 离职后导出撤权待 M6 AT-052。
+- **下一步**：建议进入 **M3（标签、文件夹、批量、历史、回收站、别名、二维码、有效期、自定义域名、审核与举报、边缘中断恢复）**。
 
 ## 2026-12-25 · M1 第一条短链全链路独立验收与缺陷复验（qa-verifier）
 

@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/linketic/linketic/internal/adapter/oauth"
 	"github.com/linketic/linketic/internal/auth"
 	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/platform/config"
@@ -52,12 +53,23 @@ func main() {
 	}
 	defer func() { _ = rdb.Close() }()
 
-	authSvc, err := auth.NewService(pool, cfg)
+	var oauthProvider oauth.Provider
+	if cfg.IsDevOrTest() && cfg.AuthMode == "local_fixture" {
+		op, err := oauth.NewLocalFixtureProvider(cfg.AppEnv)
+		if err != nil {
+			logger.Error("初始化本地社交登录适配器失败", slog.String("error", "oauth_init_failed"))
+			os.Exit(1)
+		}
+		oauthProvider = op
+	}
+
+	authSvc, err := auth.NewService(pool, cfg, oauthProvider)
 	if err != nil {
 		logger.Error("初始化认证服务失败", slog.String("error", "auth_init_failed"))
 		os.Exit(1)
 	}
 	wsSvc := workspaces.NewService(pool, cfg.Region)
+	wsSvc.SetSecurityDeps(authSvc.Cipher, cfg.AppOrigin)
 	resSvc := resources.NewService(pool, rdb, cfg.ShortHost, cfg.FileHost, cfg.AppEnv)
 
 	checks := []httpapi.DependencyCheck{

@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/linketic/linketic/internal/httpapi"
+	"github.com/linketic/linketic/internal/platform/crypto"
 	"github.com/linketic/linketic/internal/platform/httpx"
 )
 
@@ -40,8 +41,10 @@ type DomainDTO struct {
 
 // Service 提供工作空间与可用域名只读查询（严格租户隔离）。
 type Service struct {
-	Pool   *pgxpool.Pool
-	Region string
+	Pool      *pgxpool.Pool
+	Region    string
+	Cipher    *crypto.Cipher
+	AppOrigin string
 }
 
 // NewService 创建工作空间服务。

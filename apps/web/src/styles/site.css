@@ -673,6 +673,133 @@
   gap: var(--s4);
 }
 
+/* -------- 帮助中心 -------- */
+.help-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s6);
+}
+
+.help-toc {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  padding: var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+
+.help-toc a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 0 var(--s3);
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.help-toc a:hover {
+  color: var(--fg);
+  background: var(--surface-subtle);
+}
+
+.help-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  scroll-margin-top: calc(var(--topbar-height) + var(--s4));
+}
+
+.help-section h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  color: var(--fg);
+}
+
+.help-list {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--fg);
+}
+
+.help-list li strong {
+  color: var(--fg);
+}
+
+.help-list code {
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+  font-size: 13px;
+}
+
+.help-faq {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.help-faq-item {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.help-faq-item summary {
+  padding: var(--s4) var(--s5);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--fg);
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
+.help-faq-item summary::-webkit-details-marker {
+  display: none;
+}
+
+.help-faq-item summary::after {
+  content: "+";
+  flex: none;
+  font-size: 18px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.help-faq-item[open] summary::after {
+  content: "−";
+}
+
+.help-faq-item summary:hover {
+  background: var(--surface-subtle);
+}
+
+.help-faq-body {
+  padding: 0 var(--s5) var(--s4);
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--muted);
+}
+
 /* -------- 页脚 -------- */
 .site-footer {
   border-top: 1px solid var(--line);

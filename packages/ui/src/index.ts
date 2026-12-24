@@ -58,3 +58,19 @@ export { Alert, type AlertProps, type AlertTone } from "./components/Alert";
 export { BrandMark, type BrandMarkProps } from "./components/BrandMark";
 
 export { ThemeToggle, type ThemeMode, type ThemeToggleProps } from "./components/ThemeToggle";
+
+export {
+  DomainWizard,
+  type DomainDnsCategory,
+  type DomainDnsRecord,
+  type DomainWizardProps,
+  type DomainWizardStatus,
+} from "./components/DomainWizard";
+
+export {
+  DataTable,
+  type DataTableBulkResult,
+  type DataTableColumn,
+  type DataTableProps,
+  type DataTableSortState,
+} from "./components/DataTable";

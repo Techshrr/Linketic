@@ -1,0 +1,638 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import {
+  Alert,
+  Button,
+  ConfirmDialog,
+  CopyField,
+  EmptyState,
+  Field,
+  StatusBadge,
+  TextInput,
+} from "@linketic/ui";
+import { DashboardShell } from "../components/DashboardShell";
+import { StepUpDialog } from "../components/StepUpDialog";
+import { ApiError, formatApiError } from "../lib/api";
+import {
+  changeEmail,
+  changePassword,
+  confirmMfaEnrollment,
+  disableMfa,
+  getNotificationPreferences,
+  listSessions,
+  logoutAllDevices,
+  requestPrivacyAction,
+  revokeSession,
+  rotateRecoveryCodes,
+  startMfaEnrollment,
+  unlinkIdentity,
+  updateMe,
+  updateNotificationPreferences,
+  type MfaStartData,
+} from "../lib/apiM2";
+import { useAuth } from "../lib/auth";
+import { formatDateTime } from "../lib/resourceStatus";
+
+function RequireAuthGuard({ children, title }: { children: React.ReactNode; title: string }) {
+  const { user, loading } = useAuth();
+  if (loading) {
+    return (
+      <DashboardShell title={title}>
+        <div className="dash-panel p-8 text-center text-sm text-[var(--muted)]">正在加载账号信息…</div>
+      </DashboardShell>
+    );
+  }
+  if (!user) {
+    return (
+      <DashboardShell title={title}>
+        <div className="dash-panel p-8">
+          <EmptyState
+            kind="forbidden"
+            title="请先登录"
+            description="个人中心页面仅对已登录账号开放。"
+            action={
+              <Link to="/login" className="lk-btn lk-btn-primary lk-btn-md no-underline">
+                前往登录
+              </Link>
+            }
+          />
+        </div>
+      </DashboardShell>
+    );
+  }
+  return <>{children}</>;
+}
+
+export function ProfilePage() {
+  const { user, refreshAuth } = useAuth();
+  const [displayName, setDisplayName] = useState(user?.display_name ?? "");
+  const [timeZone, setTimeZone] = useState(user?.time_zone ?? "UTC");
+  const [pending, setPending] = useState(false);
+  const [msg, setMsg] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!user) return;
+    setDisplayName(user.display_name);
+    setTimeZone(user.time_zone || "UTC");
+  }, [user]);
+
+  const onSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    setPending(true);
+    setMsg(null);
+    try {
+      await updateMe({ display_name: displayName.trim(), time_zone: timeZone.trim() || "UTC" });
+      await refreshAuth();
+      setMsg({ tone: "ok", text: "个人资料已保存。" });
+    } catch (err) {
+      setMsg({ tone: "danger", text: formatApiError(err) });
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <RequireAuthGuard title="个人资料">
+      <DashboardShell title="个人资料" subtitle="管理显示名称与偏好时区">
+        <div className="dash-panel max-w-2xl space-y-5 p-6">
+          {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
+          <form className="space-y-4" onSubmit={onSubmit}>
+            <Field label="当前邮箱" help="如需更换邮箱，请前往「安全与登录」">
+              {(props) => <TextInput {...props} value={user?.email ?? ""} disabled />}
+            </Field>
+            <Field label="显示名称" required>
+              {(props) => (
+                <TextInput
+                  {...props}
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                />
+              )}
+            </Field>
+            <Field label="偏好时区" help="例如：Asia/Shanghai 或 UTC（统计报表窗口统一基于 UTC）">
+              {(props) => (
+                <TextInput
+                  {...props}
+                  value={timeZone}
+                  onChange={(e) => setTimeZone(e.target.value)}
+                />
+              )}
+            </Field>
+            <Button type="submit" variant="primary" pending={pending} loadingLabel="保存中…">
+              保存资料
+            </Button>
+          </form>
+        </div>
+      </DashboardShell>
+    </RequireAuthGuard>
+  );
+}
+
+export function SecurityPage() {
+  const { user, refreshAuth, logout } = useAuth();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+
+  const [notice, setNotice] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [stepUpOpen, setStepUpOpen] = useState(false);
+  const [pendingAction, setPendingAction] = useState<(() => Promise<void>) | null>(null);
+
+  const [newEmail, setNewEmail] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [mfaStart, setMfaStart] = useState<MfaStartData | null>(null);
+  const [mfaCode, setMfaCode] = useState("");
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
+  const [logoutAllOpen, setLogoutAllOpen] = useState(false);
+
+  const sessionsQuery = useQuery({
+    queryKey: ["account", user?.id ?? "anon", "sessions"],
+    queryFn: ({ signal }) => listSessions(signal),
+    enabled: Boolean(user),
+  });
+
+  const runWithStepUp = async (fn: () => Promise<void>) => {
+    setNotice(null);
+    try {
+      await fn();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 403 && err.code === "step_up_required") {
+        setPendingAction(() => fn);
+        setStepUpOpen(true);
+        return;
+      }
+      setNotice({ tone: "danger", text: formatApiError(err) });
+    }
+  };
+
+  return (
+    <RequireAuthGuard title="安全与登录">
+      <DashboardShell title="安全与登录" subtitle="设备会话、登录凭据、社交绑定与 TOTP 动态口令">
+        <div className="space-y-6">
+          {notice ? <Alert tone={notice.tone}>{notice.text}</Alert> : null}
+
+          {recoveryCodes ? (
+            <Alert tone="warn" title="请立即保存这 10 个单次恢复码（仅显示本次）">
+              <div className="mt-2 space-y-3">
+                <p className="text-xs">
+                  关闭此提示后将无法再次查看明文恢复码；每个恢复码仅可使用一次。
+                </p>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                  {recoveryCodes.map((code) => (
+                    <code
+                      key={code}
+                      className="rounded border border-[var(--line)] bg-[var(--surface)] px-2 py-1 text-center text-xs font-semibold text-[var(--fg)]"
+                    >
+                      {code}
+                    </code>
+                  ))}
+                </div>
+                <CopyField label="全部恢复码" value={recoveryCodes.join("\n")} copyLabel="复制全部" />
+                <Button variant="secondary" size="sm" onClick={() => setRecoveryCodes(null)}>
+                  我已安全保存，关闭提示
+                </Button>
+              </div>
+            </Alert>
+          ) : null}
+
+          {/* 活跃会话 */}
+          <section className="dash-panel space-y-4 p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold text-[var(--fg)]">已登录设备会话</h2>
+                <p className="text-xs text-[var(--muted)]">发现异常设备请立即撤销或退出所有设备</p>
+              </div>
+              <Button variant="danger" size="sm" onClick={() => setLogoutAllOpen(true)}>
+                退出所有设备
+              </Button>
+            </div>
+
+            {sessionsQuery.isLoading ? (
+              <p className="text-sm text-[var(--muted)]">正在加载会话列表…</p>
+            ) : (sessionsQuery.data ?? []).length === 0 ? (
+              <p className="text-sm text-[var(--muted)]">暂无会话记录。</p>
+            ) : (
+              <ul className="divide-y divide-[var(--line)]">
+                {(sessionsQuery.data ?? []).map((s) => (
+                  <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate font-medium text-[var(--fg)]">{s.device || "浏览器设备"}</span>
+                        {s.current ? <StatusBadge tone="ok" icon="ok" label="当前设备" /> : null}
+                      </div>
+                      <p className="lk-tabular text-xs text-[var(--muted)]">
+                        最近活跃：{formatDateTime(s.seen_at)} · 过期时间：{formatDateTime(s.expires_at)}
+                      </p>
+                    </div>
+                    {!s.current ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() =>
+                          void runWithStepUp(async () => {
+                            await revokeSession(s.id);
+                            await sessionsQuery.refetch();
+                            setNotice({ tone: "ok", text: "已撤销指定设备会话。" });
+                          })
+                        }
+                      >
+                        撤销
+                      </Button>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {/* 两步验证 TOTP */}
+          <section className="dash-panel space-y-4 p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold text-[var(--fg)]">两步验证（TOTP 动态口令）</h2>
+                <p className="text-xs text-[var(--muted)]">MFA 不能替代主登录凭据，建议同时保管单次恢复码</p>
+              </div>
+              <StatusBadge
+                tone={user?.mfa ? "ok" : "neutral"}
+                icon={user?.mfa ? "ok" : "pending"}
+                label={user?.mfa ? "已启用" : "未启用"}
+              />
+            </div>
+
+            {user?.mfa ? (
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() =>
+                    void runWithStepUp(async () => {
+                      const codes = await rotateRecoveryCodes();
+                      setRecoveryCodes(codes);
+                      setNotice({ tone: "ok", text: "已轮换生成 10 个新恢复码，旧恢复码已立即失效。" });
+                    })
+                  }
+                >
+                  轮换恢复码
+                </Button>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  onClick={() =>
+                    void runWithStepUp(async () => {
+                      await disableMfa();
+                      await refreshAuth();
+                      setNotice({ tone: "ok", text: "已关闭两步验证。" });
+                    })
+                  }
+                >
+                  关闭两步验证
+                </Button>
+              </div>
+            ) : mfaStart ? (
+              <div className="max-w-lg space-y-3">
+                <CopyField
+                  label="TOTP 绑定 URI（复制到验证器应用）"
+                  value={mfaStart.setup_uri}
+                  copyLabel="复制 URI"
+                />
+                <div className="flex flex-wrap gap-2">
+                  <div className="flex-1 min-w-[180px]">
+                    <TextInput
+                      aria-label="6 位动态口令"
+                      placeholder="输入验证器生成的 6 位数字"
+                      value={mfaCode}
+                      onChange={(e) => setMfaCode(e.target.value)}
+                    />
+                  </div>
+                  <Button
+                    variant="primary"
+                    onClick={() =>
+                      void runWithStepUp(async () => {
+                        const codes = await confirmMfaEnrollment(mfaStart.enrollment, mfaCode.trim());
+                        setRecoveryCodes(codes);
+                        setMfaStart(null);
+                        setMfaCode("");
+                        await refreshAuth();
+                        setNotice({ tone: "ok", text: "已成功开通两步验证，请立即保存下方 10 个恢复码。" });
+                      })
+                    }
+                  >
+                    确认开通
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() =>
+                  void runWithStepUp(async () => {
+                    const data = await startMfaEnrollment();
+                    setMfaStart(data);
+                  })
+                }
+              >
+                开通动态口令
+              </Button>
+            )}
+          </section>
+
+          {/* 凭据与邮箱 */}
+          <div className="grid gap-5 lg:grid-cols-2">
+            <section className="dash-panel space-y-3 p-6">
+              <h2 className="text-base font-semibold text-[var(--fg)]">增设或修改密码</h2>
+              <p className="text-xs text-[var(--muted)]">需近期身份验证；密码长度 15–128 个 Unicode 字符</p>
+              <Field label="新密码" autocomplete="new-password">
+                {(props) => (
+                  <TextInput
+                    {...props}
+                    type="password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="请输入 15 位以上新密码"
+                  />
+                )}
+              </Field>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() =>
+                  void runWithStepUp(async () => {
+                    await changePassword(newPassword);
+                    setNewPassword("");
+                    await refreshAuth();
+                    setNotice({ tone: "ok", text: "登录密码已更新。" });
+                  })
+                }
+              >
+                更新密码
+              </Button>
+            </section>
+
+            <section className="dash-panel space-y-3 p-6">
+              <h2 className="text-base font-semibold text-[var(--fg)]">修改绑定邮箱</h2>
+              <p className="text-xs text-[var(--muted)]">将先验证新邮箱再完成切换，并发送通知至原邮箱</p>
+              <Field label="新电子邮箱" autocomplete="email">
+                {(props) => (
+                  <TextInput
+                    {...props}
+                    type="email"
+                    value={newEmail}
+                    onChange={(e) => setNewEmail(e.target.value)}
+                    placeholder="new@example.com"
+                  />
+                )}
+              </Field>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() =>
+                  void runWithStepUp(async () => {
+                    await changeEmail(newEmail.trim());
+                    setNewEmail("");
+                    setNotice({ tone: "ok", text: "已发送验证邮件至新地址，请验证后完成换绑。" });
+                  })
+                }
+              >
+                发起换绑验证
+              </Button>
+            </section>
+          </div>
+
+          {/* 第三方身份 */}
+          <section className="dash-panel space-y-3 p-6">
+            <h2 className="text-base font-semibold text-[var(--fg)]">已绑定登录方式</h2>
+            <p className="text-xs text-[var(--muted)]">
+              当前凭据：<span className="lk-mono">{(user?.methods ?? []).join("、") || "password"}</span>。解绑后必须至少保留一种可用主凭据（MFA 不计入主凭据）。
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {(["google", "github"] as const).map((provider) => (
+                <Button
+                  key={provider}
+                  variant="secondary"
+                  size="sm"
+                  onClick={() =>
+                    void runWithStepUp(async () => {
+                      await unlinkIdentity(provider);
+                      await refreshAuth();
+                      setNotice({ tone: "ok", text: `已解绑 ${provider} 登录方式。` });
+                    })
+                  }
+                >
+                  解绑 {provider === "google" ? "Google" : "GitHub"}
+                </Button>
+              ))}
+            </div>
+          </section>
+        </div>
+
+        <StepUpDialog
+          open={stepUpOpen}
+          onClose={() => {
+            setStepUpOpen(false);
+            setPendingAction(null);
+          }}
+          onSuccess={() => {
+            setStepUpOpen(false);
+            const act = pendingAction;
+            setPendingAction(null);
+            if (act) void runWithStepUp(act);
+          }}
+        />
+
+        <ConfirmDialog
+          open={logoutAllOpen}
+          onOpenChange={setLogoutAllOpen}
+          title="确认退出所有设备？"
+          description="将递增账号会话版本（auth_epoch），立即使包括当前设备在内的全部浏览器会话失效。"
+          tone="danger"
+          confirmLabel="确认全部退出"
+          onConfirm={async () => {
+            setLogoutAllOpen(false);
+            await logoutAllDevices();
+            await logout();
+            queryClient.clear();
+            await navigate({ to: "/login" });
+          }}
+        />
+      </DashboardShell>
+    </RequireAuthGuard>
+  );
+}
+
+const OPTIONAL_NOTIFY_CATEGORIES = [
+  { key: "resource_moderation", label: "内容审核与处置通知" },
+  { key: "workspace_invite", label: "团队邀请与成员变更" },
+  { key: "product_updates", label: "产品更新与活动通知" },
+];
+
+export function NotificationsPrefPage() {
+  const { user } = useAuth();
+  const [selected, setSelected] = useState<string[]>([]);
+  const [pending, setPending] = useState(false);
+  const [msg, setMsg] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
+
+  const prefsQuery = useQuery({
+    queryKey: ["account", user?.id ?? "anon", "preferences"],
+    queryFn: ({ signal }) => getNotificationPreferences(signal),
+    enabled: Boolean(user),
+  });
+
+  useEffect(() => {
+    if (prefsQuery.data) setSelected(prefsQuery.data);
+  }, [prefsQuery.data]);
+
+  const toggle = (key: string) => {
+    setSelected((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
+  };
+
+  const handleSave = async () => {
+    setPending(true);
+    setMsg(null);
+    try {
+      const updated = await updateNotificationPreferences(selected);
+      setSelected(updated);
+      setMsg({ tone: "ok", text: "通知偏好已更新。" });
+    } catch (err) {
+      setMsg({ tone: "danger", text: formatApiError(err) });
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <RequireAuthGuard title="通知偏好">
+      <DashboardShell title="通知偏好" subtitle="必要的安全告警、验证与履约邮件不可关闭">
+        <div className="dash-panel max-w-2xl space-y-4 p-6">
+          {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
+
+          <div className="rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] p-4 text-sm">
+            <label className="flex items-center justify-between gap-3">
+              <span className="font-medium text-[var(--fg)]">账号安全、密码重置与账单履约邮件</span>
+              <input type="checkbox" checked disabled className="h-4 w-4 accent-[var(--brand)]" />
+            </label>
+            <p className="mt-1 text-xs text-[var(--muted)]">属于必要事务通知，始终开启。</p>
+          </div>
+
+          <div className="space-y-3">
+            {OPTIONAL_NOTIFY_CATEGORIES.map((item) => (
+              <label
+                key={item.key}
+                className="flex cursor-pointer items-center justify-between gap-3 rounded-[var(--radius-control)] border border-[var(--line)] p-4 text-sm"
+              >
+                <span className="text-[var(--fg)]">{item.label}</span>
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-[var(--brand)]"
+                  checked={selected.includes(item.key)}
+                  onChange={() => toggle(item.key)}
+                />
+              </label>
+            ))}
+          </div>
+
+          <Button variant="primary" pending={pending} loadingLabel="保存中…" onClick={() => void handleSave()}>
+            保存偏好
+          </Button>
+        </div>
+      </DashboardShell>
+    </RequireAuthGuard>
+  );
+}
+
+export function PrivacyPage() {
+  const [notice, setNotice] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [stepUpOpen, setStepUpOpen] = useState(false);
+  const [pendingAction, setPendingAction] = useState<(() => Promise<void>) | null>(null);
+  const [closeOpen, setCloseOpen] = useState(false);
+  const [lastJobId, setLastJobId] = useState<string | null>(null);
+
+  const runWithStepUp = async (fn: () => Promise<void>) => {
+    setNotice(null);
+    try {
+      await fn();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 403 && err.code === "step_up_required") {
+        setPendingAction(() => fn);
+        setStepUpOpen(true);
+        return;
+      }
+      setNotice({ tone: "danger", text: formatApiError(err) });
+    }
+  };
+
+  return (
+    <RequireAuthGuard title="隐私与注销">
+      <DashboardShell title="隐私与注销" subtitle="个人数据导出与账号关闭冷静期管理">
+        <div className="max-w-2xl space-y-5">
+          {notice ? <Alert tone={notice.tone}>{notice.text}</Alert> : null}
+
+          <section className="dash-panel space-y-3 p-6">
+            <h2 className="text-base font-semibold text-[var(--fg)]">导出个人数据</h2>
+            <p className="text-sm text-[var(--muted)]">
+              发起异步导出任务后，系统会生成短时有效的加密下载任务，完成后需鉴权访问。
+            </p>
+            <Button
+              variant="secondary"
+              onClick={() =>
+                void runWithStepUp(async () => {
+                  const job = await requestPrivacyAction("export", "用户主动申请导出个人数据");
+                  setLastJobId(job.id);
+                  setNotice({ tone: "ok", text: `已创建数据导出任务（任务 ID：${job.id}，状态：${job.state}）。` });
+                })
+              }
+            >
+              申请导出个人数据
+            </Button>
+            {lastJobId ? (
+              <p className="lk-mono text-xs text-[var(--muted)]">最近任务编号：{lastJobId}</p>
+            ) : null}
+          </section>
+
+          <section className="dash-panel space-y-3 border-[var(--danger)] p-6">
+            <h2 className="text-base font-semibold text-[var(--danger)]">注销个人账号</h2>
+            <p className="text-sm text-[var(--muted)]">
+              申请注销后账号将进入冷静期（期间可重新验证凭据撤销注销）。若您仍是某个团队空间的唯一所有者，须先移交所有权或关闭团队后才可注销。个人操作不会直接删除团队共享资产。
+            </p>
+            <Button variant="danger" onClick={() => setCloseOpen(true)}>
+              申请注销账号
+            </Button>
+          </section>
+        </div>
+
+        <ConfirmDialog
+          open={closeOpen}
+          onOpenChange={setCloseOpen}
+          title="确认申请注销账号？"
+          description="注销申请提交后将进入冷静期，冷静期内登录可选择撤销注销。"
+          impact="若仍是团队唯一所有者，服务端将阻断注销并提示先移交所有权。"
+          reversible={true}
+          tone="danger"
+          confirmLabel="确认申请注销"
+          onConfirm={async () => {
+            setCloseOpen(false);
+            await runWithStepUp(async () => {
+              const job = await requestPrivacyAction("close", "用户申请注销个人账号");
+              setLastJobId(job.id);
+              setNotice({ tone: "warn", text: `已提交注销申请（任务 ID：${job.id}）。冷静期内重新登录可撤销。` });
+            });
+          }}
+        />
+
+        <StepUpDialog
+          open={stepUpOpen}
+          onClose={() => {
+            setStepUpOpen(false);
+            setPendingAction(null);
+          }}
+          onSuccess={() => {
+            setStepUpOpen(false);
+            const act = pendingAction;
+            setPendingAction(null);
+            if (act) void runWithStepUp(act);
+          }}
+        />
+      </DashboardShell>
+    </RequireAuthGuard>
+  );
+}

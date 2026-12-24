@@ -304,6 +304,9 @@ func NewPostgresIdempotencyStore(pool *pgxpool.Pool, rdb ...*goredis.Client) *Po
 func isSensitiveReplayOperation(operation string) bool {
 	return strings.Contains(operation, "/api/v1/auth/") ||
 		strings.Contains(operation, "/api/v1/handoffs") ||
+		strings.Contains(operation, "/api/v1/me/mfa/") ||
+		strings.Contains(operation, "/invitations") ||
+		strings.Contains(operation, "/transfer") ||
 		strings.Contains(operation, "/staff/auth/")
 }
 

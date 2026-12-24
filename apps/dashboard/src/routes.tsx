@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   Link,
   Outlet,
@@ -10,14 +10,12 @@ import {
 } from "@tanstack/react-router";
 import {
   Alert,
-  BrandMark,
   Button,
   EmptyState,
   Field,
   Icon,
   StatusBadge,
   TextInput,
-  ThemeToggle,
 } from "@linketic/ui";
 import { DashboardShell } from "./components/DashboardShell";
 import {
@@ -25,17 +23,35 @@ import {
   createIdempotencyKey,
   fetchLegalPolicies,
   formatApiError,
-  loginAccount,
   readPendingHandoffTicket,
   registerAccount,
   resendVerificationEmail,
-  savePendingHandoffTicket,
   verifyEmailToken,
   type PolicyItem,
 } from "./lib/api";
 import { useAuth } from "./lib/auth";
 import { useScope } from "./lib/scope";
 import { formatRoleLabel } from "./lib/resourceStatus";
+import {
+  AuthLayout,
+  ForgotPasswordPage,
+  GithubCallbackPage,
+  LoginPage,
+  ResetPasswordPage,
+} from "./pages/AuthPages";
+import {
+  NotificationsPrefPage,
+  PrivacyPage,
+  ProfilePage,
+  SecurityPage,
+} from "./pages/AccountPages";
+import {
+  AcceptInvitePage,
+  AuditPage,
+  MembersPage,
+  WorkspaceSettingsPage,
+} from "./pages/WorkspacePages";
+import { AppealsPage, InboxPage } from "./pages/InboxAppealsPages";
 import { WorkspaceResourcesPage } from "./pages/WorkspaceResourcesPage";
 import { ResourceDetailPage } from "./pages/ResourceDetailPage";
 
@@ -157,200 +173,6 @@ function HomePage() {
         )}
       </div>
     </DashboardShell>
-  );
-}
-
-function AuthLayout({
-  title,
-  subtitle,
-  children,
-  footer,
-}: {
-  title: string;
-  subtitle: string;
-  children: ReactNode;
-  footer?: ReactNode;
-}) {
-  return (
-    <div className="dash-auth-shell">
-      <header className="flex h-[var(--topbar-height)] items-center justify-between border-b border-[var(--line)] bg-[var(--surface)] px-4 sm:px-6">
-        <BrandMark href="/" suffix="控制台" />
-        <div className="flex items-center gap-2">
-          <ThemeToggle />
-          <Link to="/" className="lk-btn lk-btn-ghost lk-btn-sm no-underline">
-            返回首页
-          </Link>
-        </div>
-      </header>
-
-      <main className="flex flex-1 items-center justify-center p-4 sm:p-8">
-        <div className="dash-auth-card space-y-6">
-          <header className="space-y-1.5">
-            <h1 className="text-2xl font-semibold tracking-tight text-[var(--fg)]">{title}</h1>
-            <p className="text-sm text-[var(--muted)]">{subtitle}</p>
-          </header>
-          {children}
-          {footer ? (
-            <div className="border-t border-[var(--line)] pt-4 text-sm text-[var(--muted)]">
-              {footer}
-            </div>
-          ) : null}
-        </div>
-      </main>
-    </div>
-  );
-}
-
-function LoginPage() {
-  const search = useSearch({ from: "/login" }) as { handoff?: string };
-  const navigate = useNavigate();
-  const { refreshAuth } = useAuth();
-
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [needsVerify, setNeedsVerify] = useState(false);
-
-  // 仅保存不透明 handoff 票据，URL 中严禁携带原始目标网址
-  useEffect(() => {
-    if (search.handoff && search.handoff.trim()) {
-      savePendingHandoffTicket(search.handoff.trim());
-    }
-  }, [search.handoff]);
-
-  const hasPendingHandoff = Boolean(search.handoff || readPendingHandoffTicket());
-
-  const onSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    setError(null);
-    setNeedsVerify(false);
-    if (!email.trim() || !password) {
-      setError("请输入电子邮箱和登录密码。");
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      const result = await loginAccount({
-        email: email.trim(),
-        password,
-      });
-
-      if (result.next === "verify_email") {
-        setNeedsVerify(true);
-        setError("您的电子邮箱尚未完成验证，请先验证邮箱后再登录使用。");
-        return;
-      }
-
-      const authState = await refreshAuth();
-      const firstSlug = authState.workspaces[0]?.slug;
-      const ticket = search.handoff?.trim() || readPendingHandoffTicket();
-      if (firstSlug) {
-        await navigate({
-          to: "/w/$slug/resources",
-          params: { slug: firstSlug },
-          search: ticket ? { handoff: ticket } : {},
-        });
-      } else {
-        await navigate({ to: "/" });
-      }
-    } catch (err) {
-      setError(formatApiError(err));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <AuthLayout
-      title="登录 Linketic"
-      subtitle="使用邮箱和密码登录用户控制台。登录态使用服务端可撤销会话 Cookie。"
-      footer={
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span>还没有账号？</span>
-          <Link to="/register" className="font-medium text-[var(--brand)]">
-            注册新账号
-          </Link>
-        </div>
-      }
-    >
-      <form className="space-y-4" onSubmit={onSubmit} noValidate>
-        {hasPendingHandoff ? (
-          <Alert tone="info" title="已接收来自官网的待确认草稿">
-            登录后将自动打开新建抽屉并预填草稿，确认后才会提交安全审核（不会自动发布）。
-          </Alert>
-        ) : null}
-
-        {error ? (
-          <Alert tone={needsVerify ? "warn" : "danger"} title={needsVerify ? "邮箱尚未验证" : "登录失败"}>
-            <div className="space-y-2">
-              <p>{error}</p>
-              {needsVerify ? (
-                <Link to="/verify-email" className="inline-block font-medium text-[var(--brand)]">
-                  前往重新发送验证邮件
-                </Link>
-              ) : null}
-            </div>
-          </Alert>
-        ) : null}
-
-        <Field label="电子邮箱" required autocomplete="email">
-          {(props) => (
-            <TextInput
-              {...props}
-              type="email"
-              inputMode="email"
-              placeholder="name@example.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          )}
-        </Field>
-
-        <Field
-          label="登录密码"
-          required
-          autocomplete="current-password"
-          help="支持粘贴与密码管理器自动填充"
-        >
-          {(props) => (
-            <div className="flex gap-2">
-              <TextInput
-                {...props}
-                type={showPassword ? "text" : "password"}
-                placeholder="请输入密码"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-              <Button
-                variant="secondary"
-                type="button"
-                onClick={() => setShowPassword((v) => !v)}
-                aria-pressed={showPassword}
-              >
-                {showPassword ? "隐藏" : "显示"}
-              </Button>
-            </div>
-          )}
-        </Field>
-
-        <Button
-          type="submit"
-          variant="primary"
-          fullWidth
-          pending={submitting}
-          loadingLabel="登录中…"
-        >
-          登录控制台
-        </Button>
-
-        <div className="rounded-[var(--radius-control)] border border-dashed border-[var(--line)] bg-[var(--surface-subtle)] p-3 text-xs text-[var(--muted)]">
-          第三方登录（Google Identity Services / One Tap 与 GitHub OAuth）将于 M2 阶段接入；在此之前仅保留安全占位。
-        </div>
-      </form>
-    </AuthLayout>
   );
 }
 
@@ -584,7 +406,6 @@ function VerifyEmailPage() {
     return () => window.clearInterval(timer);
   }, [cooldown]);
 
-  // 严格遵循 AT-006：GET 仅展示确认按钮，绝不自动调用 POST 消费令牌
   const handleConfirmVerify = async () => {
     if (!token) {
       setVerifyError("当前链接中未包含验证令牌，请直接点击邮件中的完整验证链接或重新发送。");
@@ -706,10 +527,6 @@ function VerifyEmailPage() {
             {cooldown > 0 ? `重新发送验证邮件（${cooldown}s）` : "重新发送验证邮件"}
           </Button>
         </form>
-
-        <p className="text-xs text-[var(--muted)]">
-          安全说明：验证令牌 24 小时有效、单次使用；本页声明 <code>no-referrer</code>，禁止加载任何外部统计或广告脚本。
-        </p>
       </div>
     </AuthLayout>
   );
@@ -739,66 +556,65 @@ function NotFoundPage() {
   );
 }
 
+const optTokenSearch = (search: Record<string, unknown>): { token?: string } =>
+  typeof search.token === "string" && search.token.trim()
+    ? { token: search.token.trim() }
+    : {};
+
+const optHandoffSearch = (search: Record<string, unknown>): { handoff?: string } =>
+  typeof search.handoff === "string" && search.handoff.trim()
+    ? { handoff: search.handoff.trim() }
+    : {};
+
 const rootRoute = createRootRoute({
   component: () => <Outlet />,
   notFoundComponent: NotFoundPage,
 });
 
-const indexRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/",
-  component: HomePage,
-});
+const indexRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: HomePage });
+const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: "/login", validateSearch: optHandoffSearch, component: LoginPage });
+const registerRoute = createRoute({ getParentRoute: () => rootRoute, path: "/register", component: RegisterPage });
+const verifyEmailRoute = createRoute({ getParentRoute: () => rootRoute, path: "/verify-email", validateSearch: optTokenSearch, component: VerifyEmailPage });
+const forgotPasswordRoute = createRoute({ getParentRoute: () => rootRoute, path: "/forgot-password", component: ForgotPasswordPage });
+const resetPasswordRoute = createRoute({ getParentRoute: () => rootRoute, path: "/reset-password", validateSearch: optTokenSearch, component: ResetPasswordPage });
+const githubCallbackRoute = createRoute({ getParentRoute: () => rootRoute, path: "/auth/github/callback", component: GithubCallbackPage });
 
-const loginRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/login",
-  validateSearch: (search: Record<string, unknown>): { handoff?: string } =>
-    typeof search.handoff === "string" && search.handoff.trim()
-      ? { handoff: search.handoff.trim() }
-      : {},
-  component: LoginPage,
-});
+const acceptInviteRoute = createRoute({ getParentRoute: () => rootRoute, path: "/invitations/accept", validateSearch: optTokenSearch, component: AcceptInvitePage });
 
-const registerRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/register",
-  component: RegisterPage,
-});
+const profileRoute = createRoute({ getParentRoute: () => rootRoute, path: "/account/profile", component: ProfilePage });
+const securityRoute = createRoute({ getParentRoute: () => rootRoute, path: "/account/security", component: SecurityPage });
+const notificationsPrefRoute = createRoute({ getParentRoute: () => rootRoute, path: "/account/notifications", component: NotificationsPrefPage });
+const privacyRoute = createRoute({ getParentRoute: () => rootRoute, path: "/account/privacy", component: PrivacyPage });
 
-const verifyEmailRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/verify-email",
-  validateSearch: (search: Record<string, unknown>): { token?: string } =>
-    typeof search.token === "string" && search.token.trim()
-      ? { token: search.token.trim() }
-      : {},
-  component: VerifyEmailPage,
-});
+const inboxRoute = createRoute({ getParentRoute: () => rootRoute, path: "/inbox", component: InboxPage });
+const appealsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/appeals", component: AppealsPage });
 
-const workspaceResourcesRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/w/$slug/resources",
-  validateSearch: (search: Record<string, unknown>): { handoff?: string } =>
-    typeof search.handoff === "string" && search.handoff.trim()
-      ? { handoff: search.handoff.trim() }
-      : {},
-  component: WorkspaceResourcesPage,
-});
-
-const resourceDetailRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/w/$slug/resources/$id",
-  component: ResourceDetailPage,
-});
+const workspaceResourcesRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/resources", validateSearch: optHandoffSearch, component: WorkspaceResourcesPage });
+const resourceDetailRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/resources/$id", component: ResourceDetailPage });
+const workspaceMembersRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/members", component: MembersPage });
+const workspaceAuditRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/audit", component: AuditPage });
+const workspaceSettingsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/settings", component: WorkspaceSettingsPage });
 
 const routeTree = rootRoute.addChildren([
   indexRoute,
   loginRoute,
   registerRoute,
   verifyEmailRoute,
+  forgotPasswordRoute,
+  resetPasswordRoute,
+  githubCallbackRoute,
+  acceptInviteRoute,
+  profileRoute,
+  securityRoute,
+  notificationsPrefRoute,
+  privacyRoute,
+  inboxRoute,
+  appealsRoute,
   workspaceResourcesRoute,
   resourceDetailRoute,
+  workspaceMembersRoute,
+  workspaceAuditRoute,
+  workspaceSettingsRoute,
 ]);
 
 export const router = createRouter({

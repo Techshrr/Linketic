@@ -4,7 +4,6 @@ import {
   BrandMark,
   Button,
   Icon,
-  IconButton,
   Menu,
   Select,
   StatusBadge,
@@ -59,6 +58,8 @@ export function DashboardShell({
   const workspaceItems: NavItem[] = [
     { label: "控制台概览", icon: "stats", to: "/" },
     { label: "资源库", icon: "url", to: "/w/$slug/resources", params: { slug: activeSlug } },
+    { label: "站内消息", icon: "notification", to: "/inbox" },
+    { label: "申诉记录", icon: "report", to: "/appeals" },
     { label: "文件存储", icon: "file", stageNote: "M4" },
     { label: "文本分享", icon: "text", stageNote: "M4" },
     { label: "个人主页", icon: "bio", stageNote: "M5" },
@@ -66,13 +67,20 @@ export function DashboardShell({
   ];
 
   const governanceItems: NavItem[] = [
-    { label: "数据分析", icon: "stats", stageNote: "M6" },
+    { label: "成员与权限", icon: "team", to: "/w/$slug/members", params: { slug: activeSlug } },
+    { label: "操作审计", icon: "history", to: "/w/$slug/audit", params: { slug: activeSlug } },
+    { label: "空间设置", icon: "settings", to: "/w/$slug/settings", params: { slug: activeSlug } },
     { label: "域名管理", icon: "domain", stageNote: "M3" },
-    { label: "成员与权限", icon: "team", stageNote: "M2" },
-    { label: "操作审计", icon: "history", stageNote: "M3" },
+    { label: "数据分析", icon: "stats", stageNote: "M6" },
     { label: "开发者 API", icon: "api", stageNote: "M6" },
     { label: "套餐与账单", icon: "billing", stageNote: "M7" },
-    { label: "空间设置", icon: "settings", stageNote: "M2" },
+  ];
+
+  const accountItems: NavItem[] = [
+    { label: "个人资料", icon: "team", to: "/account/profile" },
+    { label: "安全与登录", icon: "security", to: "/account/security" },
+    { label: "通知偏好", icon: "notification", to: "/account/notifications" },
+    { label: "隐私与注销", icon: "warning", to: "/account/privacy" },
   ];
 
   const renderNavItem = (item: NavItem) => {
@@ -86,7 +94,7 @@ export function DashboardShell({
       return (
         <Link
           key={item.label}
-          to={item.to as "/" | "/w/$slug/resources"}
+          to={item.to as never}
           params={item.params as never}
           className="dash-nav-link"
           data-active={isActive ? "true" : undefined}
@@ -189,8 +197,11 @@ export function DashboardShell({
           <div className="dash-nav-group-label">工作空间</div>
           {workspaceItems.map(renderNavItem)}
 
-          <div className="dash-nav-group-label mt-3">治理与开发</div>
+          <div className="dash-nav-group-label mt-3">团队与治理</div>
           {governanceItems.map(renderNavItem)}
+
+          <div className="dash-nav-group-label mt-3">个人账号</div>
+          {accountItems.map(renderNavItem)}
         </nav>
 
         <div className="border-t border-[var(--line)] p-3 text-xs text-[var(--muted)]">
@@ -205,7 +216,6 @@ export function DashboardShell({
                 {activeSlug}
               </span>
             </div>
-            <div className="pt-1 text-[11px]">权限与配额由服务端裁决</div>
           </div>
         </div>
       </aside>
@@ -234,13 +244,13 @@ export function DashboardShell({
 
           <div className="flex shrink-0 items-center gap-2">
             {user ? (
-              <div className="hidden items-center gap-2 md:flex">
-                <StatusBadge
-                  tone="ok"
-                  icon="ok"
-                  label={user.email}
-                />
-              </div>
+              <Link
+                to="/account/profile"
+                className="hidden no-underline md:inline-flex"
+                title="管理个人资料与安全"
+              >
+                <StatusBadge tone="ok" icon="ok" label={user.email} />
+              </Link>
             ) : (
               <div className="hidden sm:block">
                 <StatusBadge tone="neutral" icon="info" label="未登录" />
@@ -268,12 +278,14 @@ export function DashboardShell({
               </Link>
             )}
 
-            <IconButton
-              icon="notification"
-              label="通知中心（M2 开放）"
-              disabled
-              className="hidden sm:inline-flex"
-            />
+            <Link
+              to="/inbox"
+              className="lk-icon-btn hidden sm:inline-flex"
+              aria-label="站内消息"
+              title="站内消息"
+            >
+              <Icon name="notification" size="inline" />
+            </Link>
           </div>
         </header>
 

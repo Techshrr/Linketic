@@ -1,0 +1,216 @@
+import { useState, type FormEvent } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import {
+  Alert,
+  Button,
+  EmptyState,
+  Field,
+  StatusBadge,
+  TextArea,
+  TextInput,
+} from "@linketic/ui";
+import { DashboardShell } from "../components/DashboardShell";
+import { formatApiError } from "../lib/api";
+import { listAppeals, listNotifications, markNotificationRead, submitAppeal } from "../lib/apiM2";
+import { useAuth } from "../lib/auth";
+import { formatDateTime } from "../lib/resourceStatus";
+
+export function InboxPage() {
+  const { user } = useAuth();
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const noticesQuery = useQuery({
+    queryKey: ["account", user?.id ?? "anon", "notifications"],
+    queryFn: ({ signal }) => listNotifications(signal),
+    enabled: Boolean(user),
+  });
+
+  if (!user) {
+    return (
+      <DashboardShell title="站内消息">
+        <div className="dash-panel p-8">
+          <EmptyState
+            kind="forbidden"
+            title="请先登录查看消息中心"
+            action={
+              <Link to="/login" className="lk-btn lk-btn-primary lk-btn-md no-underline">
+                前往登录
+              </Link>
+            }
+          />
+        </div>
+      </DashboardShell>
+    );
+  }
+
+  const items = noticesQuery.data ?? [];
+
+  return (
+    <DashboardShell title="站内消息" subtitle="安全审核结果、成员变更与平台处置通知（不暴露举报人信息）">
+      <div className="space-y-4">
+        {msg ? <Alert tone="danger">{msg}</Alert> : null}
+        <div className="dash-panel overflow-hidden">
+          {noticesQuery.isLoading ? (
+            <p className="p-6 text-sm text-[var(--muted)]">正在加载消息…</p>
+          ) : items.length === 0 ? (
+            <div className="p-8">
+              <EmptyState kind="empty" title="暂无站内消息" description="系统通知与处置结果将展示在此处。" />
+            </div>
+          ) : (
+            <ul className="divide-y divide-[var(--line)]">
+              {items.map((n) => (
+                <li key={n.id} className="flex flex-wrap items-start justify-between gap-3 p-5">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-[var(--fg)]">{n.title}</span>
+                      <StatusBadge
+                        tone={n.read_at ? "neutral" : "brand"}
+                        icon={n.read_at ? "ok" : "info"}
+                        label={n.read_at ? "已读" : "未读"}
+                      />
+                    </div>
+                    <p className="text-sm text-[var(--muted)]">{n.body}</p>
+                    <p className="lk-tabular text-xs text-[var(--muted)]">{formatDateTime(n.created_at)}</p>
+                  </div>
+                  {!n.read_at ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() =>
+                        void markNotificationRead(n.id)
+                          .then(() => noticesQuery.refetch())
+                          .catch((err) => setMsg(formatApiError(err)))
+                      }
+                    >
+                      标为已读
+                    </Button>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    </DashboardShell>
+  );
+}
+
+export function AppealsPage() {
+  const { user } = useAuth();
+  const [actionId, setActionId] = useState("");
+  const [detail, setDetail] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [msg, setMsg] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
+
+  const appealsQuery = useQuery({
+    queryKey: ["account", user?.id ?? "anon", "appeals"],
+    queryFn: ({ signal }) => listAppeals(signal),
+    enabled: Boolean(user),
+  });
+
+  if (!user) {
+    return (
+      <DashboardShell title="申诉记录">
+        <div className="dash-panel p-8">
+          <EmptyState
+            kind="forbidden"
+            title="请先登录查看申诉记录"
+            action={
+              <Link to="/login" className="lk-btn lk-btn-primary lk-btn-md no-underline">
+                前往登录
+              </Link>
+            }
+          />
+        </div>
+      </DashboardShell>
+    );
+  }
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!actionId.trim() || !detail.trim()) {
+      setMsg({ tone: "danger", text: "请填写处置记录 ID 与申诉说明。" });
+      return;
+    }
+    setSubmitting(true);
+    setMsg(null);
+    try {
+      const res = await submitAppeal(actionId.trim(), detail.trim());
+      setActionId("");
+      setDetail("");
+      await appealsQuery.refetch();
+      setMsg({ tone: "ok", text: `申诉已提交（状态：${res.state}）。平台将由非原处置人员复核。` });
+    } catch (err) {
+      setMsg({ tone: "danger", text: formatApiError(err) });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const items = appealsQuery.data ?? [];
+
+  return (
+    <DashboardShell title="申诉记录" subtitle="对平台限制或误拦截发起复核申诉（不会暴露举报人信息）">
+      <div className="space-y-6">
+        {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
+
+        <section className="dash-panel max-w-2xl space-y-4 p-6">
+          <h2 className="text-base font-semibold text-[var(--fg)]">提交申诉</h2>
+          <form className="space-y-4" onSubmit={handleSubmit} noValidate>
+            <Field label="处置记录 ID" required help="可在站内处置通知或资源限制详情中找到">
+              {(props) => (
+                <TextInput
+                  {...props}
+                  placeholder="UUID 格式处置记录 ID"
+                  value={actionId}
+                  onChange={(e) => setActionId(e.target.value)}
+                />
+              )}
+            </Field>
+            <Field label="申诉说明" required help="请说明用途与整改情况">
+              {(props) => (
+                <TextArea
+                  {...props}
+                  rows={4}
+                  placeholder="请填写客观事实与复核理由…"
+                  value={detail}
+                  onChange={(e) => setDetail(e.target.value)}
+                />
+              )}
+            </Field>
+            <Button type="submit" variant="primary" pending={submitting} loadingLabel="提交中…">
+              提交复核申诉
+            </Button>
+          </form>
+        </section>
+
+        <section className="dash-panel overflow-hidden">
+          <div className="border-b border-[var(--line)] px-5 py-3.5">
+            <h2 className="text-base font-semibold text-[var(--fg)]">我的申诉</h2>
+          </div>
+          {items.length === 0 ? (
+            <div className="p-8">
+              <EmptyState kind="empty" title="暂无申诉记录" />
+            </div>
+          ) : (
+            <ul className="divide-y divide-[var(--line)]">
+              {items.map((item) => (
+                <li key={item.id} className="space-y-1 p-5 text-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="lk-mono text-xs font-medium text-[var(--fg)]">{item.id}</span>
+                    <StatusBadge tone="brand" icon="info" label={item.state} />
+                  </div>
+                  <p className="text-[var(--fg)]">{item.summary}</p>
+                  <p className="lk-tabular text-xs text-[var(--muted)]">
+                    分类：{item.category} · 提交时间：{formatDateTime(item.created_at)}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+    </DashboardShell>
+  );
+}

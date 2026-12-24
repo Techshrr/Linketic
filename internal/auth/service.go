@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/linketic/linketic/internal/adapter/oauth"
 	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/platform/audit"
 	"github.com/linketic/linketic/internal/platform/config"
@@ -36,7 +37,11 @@ const (
 
 	sessionAbsoluteTTL = 30 * 24 * time.Hour
 	sessionIdleTTL     = 7 * 24 * time.Hour
+	stepUpTTL          = 10 * time.Minute
 	verifyTokenTTL     = 24 * time.Hour
+	resetTokenTTL      = 20 * time.Minute
+	mfaChallengeTTL    = 5 * time.Minute
+	socialTxTTL        = 5 * time.Minute
 	resendCooldown     = 60 * time.Second
 	handoffTTL         = 10 * time.Minute
 
@@ -44,15 +49,16 @@ const (
 	preCookieDev  = "lk_pre"
 )
 
-// Service 实现 M1 身份认证、邮箱验证、会话管理、法律版本查询与官网草稿交接。
+// Service 实现 M1/M2 身份认证、邮箱验证、会话管理、MFA、社交登录、通知与隐私申诉。
 type Service struct {
 	Pool   *pgxpool.Pool
 	Config config.Config
 	Cipher *crypto.Cipher
+	OAuth  oauth.Provider
 }
 
 // NewService 创建认证服务实例。
-func NewService(pool *pgxpool.Pool, cfg config.Config) (*Service, error) {
+func NewService(pool *pgxpool.Pool, cfg config.Config, oauthProvider ...oauth.Provider) (*Service, error) {
 	if cfg.FieldEncryptionKey == "" {
 		return nil, errors.New("缺少 FIELD_ENCRYPTION_KEY，无法初始化认证加密器")
 	}
@@ -60,10 +66,15 @@ func NewService(pool *pgxpool.Pool, cfg config.Config) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("初始化 FIELD_ENCRYPTION_KEY 失败: %w", err)
 	}
+	var op oauth.Provider
+	if len(oauthProvider) > 0 {
+		op = oauthProvider[0]
+	}
 	return &Service{
 		Pool:   pool,
 		Config: cfg,
 		Cipher: cipher,
+		OAuth:  op,
 	}, nil
 }
 
@@ -225,10 +236,11 @@ func (s *Service) HandleBootstrap(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteInternal(w, r)
 		return
 	}
+	socialEnabled := s.OAuth != nil
 	providers := []map[string]any{
 		{"method": "password", "enabled": true},
-		{"method": "google", "enabled": false},
-		{"method": "github", "enabled": false},
+		{"method": "google", "enabled": socialEnabled},
+		{"method": "github", "enabled": socialEnabled},
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"csrf":      csrf,
@@ -521,14 +533,15 @@ func (s *Service) HandleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		var tokID, emailID uuid.UUID
+		var purpose string
 		var usedAt *time.Time
 		var expiresAt time.Time
 		err := pgtx.QueryRow(r.Context(), `
-			SELECT id, user_id, binding_id, expires_at, used_at
+			SELECT id, purpose, user_id, binding_id, expires_at, used_at
 			FROM action_tokens
-			WHERE digest = $1 AND purpose = 'verify_email'
+			WHERE digest = $1 AND purpose IN ('verify_email', 'change_email')
 			FOR UPDATE
-		`, digest).Scan(&tokID, &userID, &emailID, &expiresAt, &usedAt)
+		`, digest).Scan(&tokID, &purpose, &userID, &emailID, &expiresAt, &usedAt)
 		if err != nil {
 			return errExpired
 		}
@@ -560,6 +573,54 @@ func (s *Service) HandleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 		}
 		if taken {
 			return errConflict
+		}
+
+		if purpose == "change_email" {
+			// 记录原主邮箱并通知变更
+			var oldAddr, oldKey string
+			_ = pgtx.QueryRow(r.Context(), `
+				SELECT address, email_key FROM user_emails WHERE user_id = $1 AND is_primary = true
+			`, userID).Scan(&oldAddr, &oldKey)
+			if _, err := pgtx.Exec(r.Context(), `
+				UPDATE user_emails SET is_primary = false, retired_at = now()
+				WHERE user_id = $1 AND is_primary = true
+			`, userID); err != nil {
+				return err
+			}
+			if _, err := pgtx.Exec(r.Context(), `
+				UPDATE user_emails SET verified_at = now(), is_primary = true, retired_at = NULL
+				WHERE id = $1
+			`, emailID); err != nil {
+				return err
+			}
+			if _, err := pgtx.Exec(r.Context(), `
+				UPDATE action_tokens SET used_at = now()
+				WHERE user_id = $1 AND purpose = 'change_email' AND used_at IS NULL
+			`, userID); err != nil {
+				return err
+			}
+			if err := pgtx.QueryRow(r.Context(), `
+				SELECT display_name, time_zone, state, auth_epoch FROM users WHERE id = $1
+			`, userID).Scan(&displayName, &timeZone, &userState, &userEpoch); err != nil {
+				return err
+			}
+			if oldAddr != "" {
+				_ = s.enqueueMail(r.Context(), pgtx, nil, "email_changed", "emailchg-done:"+tokID.String(), oldAddr, oldKey,
+					strings.TrimRight(s.Config.AppOrigin, "/")+"/account/security",
+					map[string]string{"time": time.Now().UTC().Format("2006-01-02 15:04 UTC")})
+			}
+			sessID = id.NewV7()
+			if _, err := pgtx.Exec(r.Context(), `
+				INSERT INTO sessions (id, user_id, digest, epoch, device_label, expires_at)
+				VALUES ($1, $2, $3, $4, $5, $6)
+			`, sessID, userID, sessDigest, userEpoch, truncateStr(r.UserAgent(), 80), time.Now().UTC().Add(sessionAbsoluteTTL)); err != nil {
+				return err
+			}
+			_, err = audit.Record(r.Context(), pgtx, audit.Entry{
+				ActorKind: "user", ActorID: &userID, Event: "auth.email_changed",
+				ObjectKind: "user", ObjectID: &userID, RequestID: reqID,
+			})
+			return err
 		}
 
 		// 激活邮箱与用户
@@ -823,8 +884,56 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteUnauthorized(w, r, "邮箱或密码不正确。")
 		return
 	}
+	if userState == "closing" {
+		// 待注销冷静期仅签发受限恢复挑战令牌，禁止直接签发正式会话（见 docs/07-identity.md）
+		rawChal, chalDigest, err := crypto.RandomToken(32)
+		if err != nil {
+			httpapi.WriteInternal(w, r)
+			return
+		}
+		if _, err := s.Pool.Exec(r.Context(), `
+			INSERT INTO action_tokens (id, purpose, digest, user_id, expires_at)
+			VALUES ($1, 'closure_challenge', $2, $3, $4)
+		`, id.NewV7(), chalDigest, userID, time.Now().UTC().Add(mfaChallengeTTL)); err != nil {
+			httpapi.WriteInternal(w, r)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{
+			"next":      "closure_challenge",
+			"challenge": rawChal,
+		})
+		return
+	}
 	if userState != "active" {
 		httpapi.WriteForbidden(w, r, "account_unavailable", "账号当前不可登录", "账号处于受限、待验证或关闭状态。")
+		return
+	}
+
+	// 若已启用 MFA，仅签发 5 分钟 mfa_challenge，通过 /auth/mfa/verify 后才发正式会话
+	var hasMFA bool
+	_ = s.Pool.QueryRow(r.Context(), `
+		SELECT EXISTS(
+			SELECT 1 FROM mfa_factors
+			WHERE user_id = $1 AND confirmed_at IS NOT NULL AND disabled_at IS NULL
+		)
+	`, userID).Scan(&hasMFA)
+	if hasMFA {
+		rawChal, chalDigest, err := crypto.RandomToken(32)
+		if err != nil {
+			httpapi.WriteInternal(w, r)
+			return
+		}
+		if _, err := s.Pool.Exec(r.Context(), `
+			INSERT INTO action_tokens (id, purpose, digest, user_id, expires_at)
+			VALUES ($1, 'mfa_challenge', $2, $3, $4)
+		`, id.NewV7(), chalDigest, userID, time.Now().UTC().Add(mfaChallengeTTL)); err != nil {
+			httpapi.WriteInternal(w, r)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{
+			"next":      "mfa",
+			"challenge": rawChal,
+		})
 		return
 	}
 
@@ -864,6 +973,7 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	s.setCookie(w, s.sessionCookieName(), rawSession, int(sessionAbsoluteTTL.Seconds()), true)
 	csrf, _ := s.ensureCSRFCookie(w, r, true)
 
+	methods, mfaEnabled := s.loadUserAuthSummary(r.Context(), userID)
 	resp := map[string]any{
 		"next": "complete",
 		"csrf": csrf,
@@ -872,8 +982,8 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) {
 			DisplayName: displayName,
 			Email:       emailAddr,
 			TimeZone:    timeZone,
-			Methods:     []string{"password"},
-			MFA:         false,
+			Methods:     methods,
+			MFA:         mfaEnabled,
 			State:       userState,
 		},
 	}
@@ -914,8 +1024,7 @@ func (s *Service) HandleGetMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dto.ID = uid.String()
-	dto.Methods = []string{"password"}
-	dto.MFA = false
+	dto.Methods, dto.MFA = s.loadUserAuthSummary(r.Context(), uid)
 	httpx.WriteJSON(w, http.StatusOK, dto)
 }
 
