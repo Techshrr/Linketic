@@ -81,12 +81,12 @@ jobs:
           go run ./cmd/seed
           set -o pipefail
           go test -race -v -count=1 ./... | tee go-test-race.log
-          if grep -E '未设置 POSTGRES_DSN|Redis.*不可达|跳过.*集成测试|--- SKIP:' go-test-race.log; then
+          if grep -E -e '未设置 POSTGRES_DSN|Redis.*不可达|跳过.*集成测试|--- SKIP:' go-test-race.log; then
             echo "ERROR: 检测到数据库或 Redis 集成测试被静默跳过！" >&2
             exit 1
           fi
           go test -race -v -tags=integration -run TestM0ProductionGuard ./tests/integration/... | tee go-test-guard.log
-          if grep -E '--- SKIP:' go-test-guard.log; then
+          if grep -E -e '--- SKIP:' go-test-guard.log; then
             echo "ERROR: 检测到 TestM0ProductionGuard 被跳过！" >&2
             exit 1
           fi
