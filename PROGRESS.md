@@ -206,3 +206,8 @@
   4. `internal/httpapi/routers.go` 元信息端点返回 `"locale": "zh-CN"`（非参数或切换器），契约保持无 `locale` 字段。
 - **尚未联调 / 未验证**：全新空白机器冷克隆启动、MinIO、ClickHouse、真实邮件/OAuth/One Tap/支付/域名 DNS 与证书/威胁扫描服务、真实品牌母版与位图资产均未启动或未联调。
 - **下一步**：M0 退出标准已满足，建议立即进入 M1（首页真实输入草稿交接、注册与邮箱验证、个人空间、新建短链、模拟安全审核、网关 302 跳转、暂停/恢复与 Mailpit 测试收件箱）。
+
+## CI 兼容性修正 · 2026-12-25
+
+- 本地 libpq 的 PQconninfoParse 拒绝 URI 查询项 TimeZone，移除此项后解析成功。CI 用 PGTZ=UTC 指定 psql 时区，保留服务端 UTC 设置，执行 db-smoke 前校验 SHOW TimeZone。
+- 原推送的三个作业没有执行步骤。本次 Linux 检查结果以修复分支的 PR 为准。竞态测试步骤未设置数据库连接，不能据此判定所有数据库集成场景通过。
