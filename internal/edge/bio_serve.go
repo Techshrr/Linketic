@@ -128,6 +128,12 @@ func (s *Service) serveBioResource(w http.ResponseWriter, r *http.Request, entry
 
 	pageHTML := renderBioHTML(doc, theme, layout, brandColor, btnStyle, hideBrand, protected, fileURLs, time.Now().UTC())
 
+	// 公开/已解锁 Bio 可见页面计入 view 事件（HEAD 不进入此处）
+	entry.WorkspaceID = wsID.String()
+	entry.RetentionDays = parseRetentionDays(limitsRaw)
+	entry.Kind = "bio"
+	s.emitAnalyticsEvent(r, entry, "view", isPreviewBotUA(r.UserAgent()), 0, "")
+
 	// 安全 CSP：禁止任何脚本与任意第三方 iframe；允许 https 图片加载头像
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")

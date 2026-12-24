@@ -190,6 +190,8 @@ export function ensureComposeEnv() {
   ensure("S3_REGION", () => "us-east-1");
   ensure("CLICKHOUSE_USER", () => "linketic_local");
   ensure("CLICKHOUSE_PASSWORD", () => randHex(16));
+  ensure("CLICKHOUSE_DB", () => "linketic_analytics_dev");
+  ensure("CLICKHOUSE_HTTP_URL", () => "http://127.0.0.1:8123");
 
   if (changed || !fs.existsSync(COMPOSE_ENV_PATH)) {
     const lines = [
@@ -206,6 +208,9 @@ export function getLocalDatabaseDSNs() {
   const env = ensureComposeEnv();
   const user = encodeURIComponent(env.POSTGRES_USER);
   const pass = encodeURIComponent(env.POSTGRES_PASSWORD);
+  const chUser = encodeURIComponent(env.CLICKHOUSE_USER);
+  const chPass = encodeURIComponent(env.CLICKHOUSE_PASSWORD);
+  const chDb = env.CLICKHOUSE_DB || "linketic_analytics_dev";
   return {
     dev: `postgres://${user}:${pass}@127.0.0.1:54329/linketic_dev?sslmode=disable&TimeZone=UTC`,
     test: `postgres://${user}:${pass}@127.0.0.1:54329/linketic_test?sslmode=disable&TimeZone=UTC`,
@@ -213,6 +218,9 @@ export function getLocalDatabaseDSNs() {
     smtpHost: "127.0.0.1",
     smtpPort: 10259,
     mailpitApi: "http://127.0.0.1:8025",
+    clickhouseHttp: env.CLICKHOUSE_HTTP_URL || "http://127.0.0.1:8123",
+    clickhouseDb: chDb,
+    clickhouseDsn: `clickhouse://${chUser}:${chPass}@127.0.0.1:19000/${chDb}`,
   };
 }
 

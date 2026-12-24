@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   ROOT,
+  ensureComposeEnv,
   resolveGoToolchain,
   resolvePython,
   runCapture,
@@ -109,6 +110,20 @@ if (ps.status === 0 && ps.stdout.trim()) {
   }
 } else {
   warn("容器", "尚未启动本地基础设施（可运行 pnpm infra:up）");
+}
+
+// 检查 ClickHouse HTTP 探针与分析环境变量（非强制阻断）
+const composeEnv = ensureComposeEnv();
+const chUrl = (process.env.CLICKHOUSE_HTTP_URL || composeEnv.CLICKHOUSE_HTTP_URL || "http://127.0.0.1:8123").replace(/\/+$/, "");
+try {
+  const chRes = await fetch(`${chUrl}/ping`, { signal: AbortSignal.timeout(2000) });
+  if (chRes.ok) {
+    ok("ClickHouse", `${chUrl} (db=${composeEnv.CLICKHOUSE_DB || "linketic_analytics_dev"})`);
+  } else {
+    warn("ClickHouse", `${chUrl}/ping 返回 ${chRes.status}`);
+  }
+} catch {
+  warn("ClickHouse", `${chUrl} 不可达（可运行 pnpm infra:up 拉起，或保持统计优雅降级）`);
 }
 
 if (failed) {

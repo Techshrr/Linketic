@@ -115,14 +115,22 @@ func TestCSRFMiddleware(t *testing.T) {
 		t.Fatalf("有效 CSRF 期望 200，实际 %d", rec2.Code)
 	}
 
-	// Bearer 与 Cookie 混用拒绝（400）
+	// Bearer 与 Cookie 混用拒绝（400，含 GET）
 	req3 := httptest.NewRequest(http.MethodPost, "/api/v1/items", nil)
 	req3.Header.Set("Authorization", "Bearer lk_api_test_key")
 	req3.AddCookie(&http.Cookie{Name: CustomerSessionDevCookieName, Value: "sess-abc"})
 	rec3 := httptest.NewRecorder()
 	h.ServeHTTP(rec3, req3)
 	if rec3.Code != http.StatusBadRequest {
-		t.Fatalf("Bearer 与会话 Cookie 混用期望 400，实际 %d", rec3.Code)
+		t.Fatalf("POST Bearer 与会话 Cookie 混用期望 400，实际 %d", rec3.Code)
+	}
+	req3g := httptest.NewRequest(http.MethodGet, "/api/v1/items", nil)
+	req3g.Header.Set("Authorization", "Bearer lk_api_test_key")
+	req3g.AddCookie(&http.Cookie{Name: CustomerSessionDevCookieName, Value: "sess-abc"})
+	rec3g := httptest.NewRecorder()
+	h.ServeHTTP(rec3g, req3g)
+	if rec3g.Code != http.StatusBadRequest {
+		t.Fatalf("GET Bearer 与会话 Cookie 混用期望 400，实际 %d", rec3g.Code)
 	}
 
 	// 仅 Bearer 放行

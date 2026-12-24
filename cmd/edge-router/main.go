@@ -14,6 +14,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/linketic/linketic/internal/adapter/storage"
+	"github.com/linketic/linketic/internal/analytics"
 	"github.com/linketic/linketic/internal/edge"
 	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/platform/config"
@@ -72,6 +73,9 @@ func main() {
 		} else {
 			logger.Warn("初始化 S3/MinIO 客户端失败，文件代理将返回 503", slog.String("error", err.Error()))
 		}
+	}
+	if redisClient != nil {
+		edgeSvc.Analytics = analytics.NewProducer(ctx, redisClient, 4096, logger)
 	}
 	go edgeSvc.StartSyncLoop(ctx)
 

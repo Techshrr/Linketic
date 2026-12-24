@@ -59,6 +59,9 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id: string) {
+          if (id.includes("node_modules/recharts") || id.includes("node_modules/d3-") || id.includes("node_modules/victory-vendor")) {
+            return "vendor-charts";
+          }
           if (id.includes("node_modules/qrcode") || id.includes("node_modules/jsqr")) {
             return "vendor-qr";
           }

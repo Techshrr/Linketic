@@ -8,7 +8,7 @@ import (
 
 type authContextKey struct{}
 
-// AuthPrincipal 表示已通过会话认证的当前请求主体信息。
+// AuthPrincipal 表示已通过浏览器会话或开放 API 密钥认证的当前请求主体信息。
 type AuthPrincipal struct {
 	UserID    uuid.UUID
 	SessionID uuid.UUID
@@ -16,6 +16,10 @@ type AuthPrincipal struct {
 	State     string
 	Epoch     int
 	CSRFToken string
+
+	APIKeyID  *uuid.UUID
+	APIKeyWID *uuid.UUID
+	Scopes    []string
 }
 
 // WithAuthPrincipal 将已认证主体写入 context。

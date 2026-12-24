@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/linketic/linketic/internal/adapter/oauth"
+	"github.com/linketic/linketic/internal/analyticsapi"
 	"github.com/linketic/linketic/internal/auth"
 	"github.com/linketic/linketic/internal/domains"
 	"github.com/linketic/linketic/internal/files"
@@ -71,6 +72,11 @@ func main() {
 		logger.Error("初始化认证服务失败", slog.String("error", "auth_init_failed"))
 		os.Exit(1)
 	}
+	authSvc.SetRedis(rdb)
+	analyticsSvc := analyticsapi.NewService(pool, cfg)
+	if analyticsSvc.CHEndpoint == "" {
+		logger.Warn("未配置 CLICKHOUSE_HTTP_URL，统计查询接口将返回 503 analytics_delayed")
+	}
 	wsSvc := workspaces.NewService(pool, cfg.Region)
 	wsSvc.SetSecurityDeps(authSvc.Cipher, cfg.AppOrigin)
 	domSvc := domains.NewService(pool, rdb, cfg.Region, cfg.SaaSTarget, cfg.ShortHost, cfg.FileHost)
@@ -125,6 +131,7 @@ func main() {
 			Domains:          domSvc,
 			Files:            fileSvc,
 			Resources:        resSvc,
+			Analytics:        analyticsSvc,
 			Reports:          staffSvc,
 		}),
 		ReadHeaderTimeout: 5 * time.Second,

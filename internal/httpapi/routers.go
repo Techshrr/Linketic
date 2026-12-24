@@ -10,9 +10,10 @@ import (
 	"github.com/linketic/linketic/internal/platform/httpx"
 )
 
-// AuthHandlers 定义挂载到客户 API 的认证与账号安全处理器接口。
+// AuthHandlers 定义挂载到客户 API 的认证、账号安全与开放 API 密钥处理器接口。
 type AuthHandlers interface {
 	RequireSession(next http.Handler) http.Handler
+	RequireScope(scope string) func(http.Handler) http.Handler
 	HandleBootstrap(w http.ResponseWriter, r *http.Request)
 	HandleListPolicies(w http.ResponseWriter, r *http.Request)
 	HandleRegister(w http.ResponseWriter, r *http.Request)
@@ -53,8 +54,19 @@ type AuthHandlers interface {
 	HandleCreateAppeal(w http.ResponseWriter, r *http.Request)
 	HandleListAppeals(w http.ResponseWriter, r *http.Request)
 
+	HandleListKeys(w http.ResponseWriter, r *http.Request)
+	HandleIssueKey(w http.ResponseWriter, r *http.Request)
+	HandleRevokeKey(w http.ResponseWriter, r *http.Request)
+
 	HandleCreateHandoff(w http.ResponseWriter, r *http.Request)
 	HandleRedeemHandoff(w http.ResponseWriter, r *http.Request)
+}
+
+// AnalyticsHandlers 定义统计查询、异步导出与实时鉴权下载接口。
+type AnalyticsHandlers interface {
+	HandleSummary(w http.ResponseWriter, r *http.Request)
+	HandleExport(w http.ResponseWriter, r *http.Request)
+	HandleDownloadExport(w http.ResponseWriter, r *http.Request)
 }
 
 // WorkspaceHandlers 定义挂载到客户 API 的工作空间与团队协作处理器接口。
@@ -161,6 +173,7 @@ type RouterDeps struct {
 	Domains    DomainHandlers
 	Files      FileHandlers
 	Resources  ResourceHandlers
+	Analytics  AnalyticsHandlers
 	Reports    ReportHandlers
 	Staff      StaffHandlers
 	EdgeSlug   http.HandlerFunc
@@ -211,7 +224,7 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 			"service": svc,
 			"region":  deps.Config.Region,
 			"version": "1.0.1",
-			"stage":   "M3",
+			"stage":   "M6",
 		})
 	})
 
@@ -292,35 +305,14 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 					authed.Get("/workspaces/{wid}/audit", deps.Workspaces.HandleListAudit)
 				}
 				if deps.Domains != nil {
-					authed.Get("/workspaces/{wid}/domains", deps.Domains.HandleList)
 					authed.Post("/workspaces/{wid}/domains", deps.Domains.HandleCreate)
-					authed.Get("/workspaces/{wid}/domains/{id}", deps.Domains.HandleGet)
 					authed.Patch("/workspaces/{wid}/domains/{id}", deps.Domains.HandleEdit)
 					authed.Post("/workspaces/{wid}/domains/{id}/verify", deps.Domains.HandleVerify)
 					authed.Delete("/workspaces/{wid}/domains/{id}", deps.Domains.HandleDetach)
-				} else if deps.Workspaces != nil {
-					authed.Get("/workspaces/{wid}/domains", deps.Workspaces.HandleListDomains)
-				}
-				if deps.Files != nil {
-					authed.Post("/workspaces/{wid}/uploads", deps.Files.HandleCreateUpload)
-					authed.Get("/workspaces/{wid}/uploads/{id}", deps.Files.HandleGetUpload)
-					authed.Delete("/workspaces/{wid}/uploads/{id}", deps.Files.HandleAbortUpload)
-					authed.Get("/workspaces/{wid}/uploads/{id}/parts", deps.Files.HandleListParts)
-					authed.Post("/workspaces/{wid}/uploads/{id}/parts", deps.Files.HandleSignPart)
-					authed.Post("/workspaces/{wid}/uploads/{id}/complete", deps.Files.HandleCompleteUpload)
-					authed.Get("/workspaces/{wid}/files", deps.Files.HandleListFiles)
-					authed.Get("/workspaces/{wid}/files/{id}", deps.Files.HandleGetFile)
-					authed.Delete("/workspaces/{wid}/files/{id}", deps.Files.HandlePurgeFile)
 				}
 				if deps.Resources != nil {
-					authed.Get("/workspaces/{wid}/resources", deps.Resources.HandleList)
-					authed.Post("/workspaces/{wid}/resources", deps.Resources.HandleCreate)
 					authed.Post("/workspaces/{wid}/resources/import", deps.Resources.HandleImportCSV)
 					authed.Post("/workspaces/{wid}/resources/batch", deps.Resources.HandleBatch)
-					authed.Get("/workspaces/{wid}/resources/{id}", deps.Resources.HandleGet)
-					authed.Patch("/workspaces/{wid}/resources/{id}", deps.Resources.HandlePatch)
-					authed.Delete("/workspaces/{wid}/resources/{id}", deps.Resources.HandleDelete)
-					authed.Post("/workspaces/{wid}/resources/{id}/restore", deps.Resources.HandleRestore)
 					authed.Post("/workspaces/{wid}/resources/{id}/address", deps.Resources.HandleChangeAddress)
 					authed.Get("/workspaces/{wid}/resources/{id}/versions", deps.Resources.HandleListVersions)
 					authed.Post("/workspaces/{wid}/resources/{id}/restore-version", deps.Resources.HandleRestoreVersion)
@@ -328,7 +320,6 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 					authed.Get("/workspaces/{wid}/resources/{id}/bio", deps.Resources.HandleGetBioDraft)
 					authed.Put("/workspaces/{wid}/resources/{id}/bio", deps.Resources.HandleSaveBioDraft)
 					authed.Post("/workspaces/{wid}/resources/{id}/bio/publish", deps.Resources.HandlePublishBio)
-					authed.Get("/workspaces/{wid}/jobs/{id}", deps.Resources.HandleGetJob)
 
 					authed.Get("/workspaces/{wid}/tags", deps.Resources.HandleListTags)
 					authed.Post("/workspaces/{wid}/tags", deps.Resources.HandleCreateTag)
@@ -339,7 +330,48 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 					authed.Patch("/workspaces/{wid}/folders/{id}", deps.Resources.HandleEditFolder)
 					authed.Delete("/workspaces/{wid}/folders/{id}", deps.Resources.HandleDeleteFolder)
 				}
+				// 开发者密钥管理（仅浏览器登录会话 + Owner）
+				authed.Get("/workspaces/{wid}/keys", deps.Auth.HandleListKeys)
+				authed.Post("/workspaces/{wid}/keys", deps.Auth.HandleIssueKey)
+				authed.Delete("/workspaces/{wid}/keys/{id}", deps.Auth.HandleRevokeKey)
+
+				// 统计导出与下载（仅浏览器登录会话 + Admin/Owner，下载实时重校成员权限 AT-052）
+				if deps.Analytics != nil {
+					authed.Post("/workspaces/{wid}/analytics/export", deps.Analytics.HandleExport)
+					authed.Get("/workspaces/{wid}/jobs/{id}/download", deps.Analytics.HandleDownloadExport)
+				}
 			})
+
+			// 同时兼容浏览器会话或 Authorization: Bearer <api_key> 的显式 scope 接口（AT-053）
+			if deps.Domains != nil {
+				api.With(deps.Auth.RequireScope("domains.read")).Get("/workspaces/{wid}/domains", deps.Domains.HandleList)
+				api.With(deps.Auth.RequireScope("domains.read")).Get("/workspaces/{wid}/domains/{id}", deps.Domains.HandleGet)
+			} else if deps.Workspaces != nil {
+				api.With(deps.Auth.RequireScope("domains.read")).Get("/workspaces/{wid}/domains", deps.Workspaces.HandleListDomains)
+			}
+			if deps.Files != nil {
+				api.With(deps.Auth.RequireScope("files.write")).Post("/workspaces/{wid}/uploads", deps.Files.HandleCreateUpload)
+				api.With(deps.Auth.RequireScope("files.write")).Get("/workspaces/{wid}/uploads/{id}", deps.Files.HandleGetUpload)
+				api.With(deps.Auth.RequireScope("files.write")).Delete("/workspaces/{wid}/uploads/{id}", deps.Files.HandleAbortUpload)
+				api.With(deps.Auth.RequireScope("files.write")).Get("/workspaces/{wid}/uploads/{id}/parts", deps.Files.HandleListParts)
+				api.With(deps.Auth.RequireScope("files.write")).Post("/workspaces/{wid}/uploads/{id}/parts", deps.Files.HandleSignPart)
+				api.With(deps.Auth.RequireScope("files.write")).Post("/workspaces/{wid}/uploads/{id}/complete", deps.Files.HandleCompleteUpload)
+				api.With(deps.Auth.RequireScope("files.read")).Get("/workspaces/{wid}/files", deps.Files.HandleListFiles)
+				api.With(deps.Auth.RequireScope("files.read")).Get("/workspaces/{wid}/files/{id}", deps.Files.HandleGetFile)
+				api.With(deps.Auth.RequireScope("files.write")).Delete("/workspaces/{wid}/files/{id}", deps.Files.HandlePurgeFile)
+			}
+			if deps.Resources != nil {
+				api.With(deps.Auth.RequireScope("resources.read")).Get("/workspaces/{wid}/resources", deps.Resources.HandleList)
+				api.With(deps.Auth.RequireScope("resources.write")).Post("/workspaces/{wid}/resources", deps.Resources.HandleCreate)
+				api.With(deps.Auth.RequireScope("resources.read")).Get("/workspaces/{wid}/resources/{id}", deps.Resources.HandleGet)
+				api.With(deps.Auth.RequireScope("resources.write")).Patch("/workspaces/{wid}/resources/{id}", deps.Resources.HandlePatch)
+				api.With(deps.Auth.RequireScope("resources.write")).Delete("/workspaces/{wid}/resources/{id}", deps.Resources.HandleDelete)
+				api.With(deps.Auth.RequireScope("resources.write")).Post("/workspaces/{wid}/resources/{id}/restore", deps.Resources.HandleRestore)
+				api.With(deps.Auth.RequireScope("jobs.read")).Get("/workspaces/{wid}/jobs/{id}", deps.Resources.HandleGetJob)
+			}
+			if deps.Analytics != nil {
+				api.With(deps.Auth.RequireScope("analytics.read")).Post("/workspaces/{wid}/analytics/summary", deps.Analytics.HandleSummary)
+			}
 		})
 	}
 

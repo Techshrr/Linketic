@@ -634,6 +634,23 @@ func (s *Service) HandleClaim(w http.ResponseWriter, r *http.Request) {
 	if redirectURL != "" {
 		if dlToken != "" {
 			s.setDownloadCookie(w, resID.String(), dlToken, dlExp)
+		} else {
+			// 严限次 URL 领取成功后记录一次 click（文件则在 serveFileResource 实际传输后记录）
+			var wsIDStr string
+			var limitsRaw []byte
+			if qErr := s.Pool.QueryRow(r.Context(), `
+				SELECT r.workspace_id, pv.limits
+				FROM resources r JOIN workspaces w ON w.id = r.workspace_id JOIN plan_versions pv ON pv.id = w.plan_id
+				WHERE r.id = $1
+			`, resID).Scan(&wsIDStr, &limitsRaw); qErr == nil {
+				s.emitAnalyticsEvent(r, RouteEntry{
+					ResourceID:    resID.String(),
+					WorkspaceID:   wsIDStr,
+					DomainID:      domID.String(),
+					Kind:          "url",
+					RetentionDays: parseRetentionDays(limitsRaw),
+				}, "click", isPreviewBotUA(r.UserAgent()), 0, "")
+			}
 		}
 		setSafeVisitorHeaders(w)
 		w.Header().Set("Location", redirectURL)

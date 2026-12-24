@@ -10,11 +10,27 @@
 | M3 资源运营 | 已通过（本地验收/域名模拟） | AT-026~034 本地通过（域名/证书为 fixture）；Playwright 1/1 PASS | 进入 M4 文件与文本 |
 | M4 文件与文本 | 已通过（本地验收/MinIO 与扫描模拟） | AT-035~042 + M0–M2 回归全绿；Playwright 1/1 PASS | 冻结暂停 |
 | M5 Bio 与体验 | 已通过（本地验收/域名与扫描模拟） | AT-043~048 全绿；官网 27 路由与 Playwright 1/1 PASS | 进入 M6 统计和开发者 |
-| M6 统计和开发者 | 未开始 | — | 报表、API |
+| M6 统计和开发者 | 已通过（本地验收/ClickHouse 实库） | AT-049~053 全绿（含真实停启 ClickHouse）；Playwright 1/1 PASS | 进入 M7 商业化与后台 |
 | M7 商业化与后台 | 未开始 | — | 结账、管理 |
 | M8 发布验收 | 未开始 | — | 风险、恢复、真实联调 |
 
 每次在下方追加日期、提交或文件范围、通过的测试及环境、失败与根因、尚无权限或凭证的外部项、下一项可执行动作。保持上表最新。
+
+## 2026-12-25 · M6 异步分析管道、ClickHouse 统计、导出与 API 密钥独立验收（qa-verifier）
+
+- **范围**：`docker-compose.yml`（ClickHouse 24.12，`127.0.0.1:8123` / `19000`）、`scripts/db-migrate.mjs`、`internal/analytics`、`internal/analyticsapi`、`internal/auth/m6_keys.go`、`internal/httpapi`、`cmd/{core-api,edge-router,analytics-worker}`、`apps/dashboard`（`AnalyticsPage`/`DevelopersPage` + `recharts@3.11.3` 分包）、`tests/e2e/m6.flow.spec.ts`。
+- **实测结果（全部退出码 0，无残留端口，5 个 Docker 容器均 healthy）**：
+  - `pnpm run doctor`：23/23 `[OK]`（含 `linketic-clickhouse=healthy`、`http://127.0.0.1:8123`）。
+  - `pnpm lint && pnpm typecheck && pnpm test && pnpm build`：全绿通过（`apps/dashboard` 分包零 >500 kB 警告）。
+  - `node tests/security/m0_static_audit.mjs --report`：阻断 0、人工复核 warnings 7（均为 production 门禁处）。
+  - **AT-049 ~ AT-053（`verify_m6_live.mjs`，真实 ClickHouse 24.12 + Redis + Postgres）**：
+    - AT-049/051：重复 `event_id` 经 `FINAL` 精确去重（`clicks=4`），`visitor_day` 精确 32 字节；跨两天同访客 `daily_uv_sum=2`；`US(1)+CN(3)<10` 合并为「其他」=4。
+    - AT-050：实停 `linketic-clickhouse` 期间 `edge-router` 302 不受影响、`analytics-worker /readyz` 返 `200 degraded`、`summary` 返 `503 analytics_delayed`；已重启恢复 healthy。
+    - AT-052：Free 导出 403；Business 导出 `202`→下载 `200 text/csv`→降级 `viewer` 后立即 `403`。
+    - AT-053：无 step-up 403、明文仅首次返（`listLeakedSecret=false`）、混用 Bearer+Cookie(`GET`) 400、只读写操作 403、Free `rpm=10` 触发 `429 + Retry-After:55`、撤销后立即 401。
+  - **Playwright `m6.flow.spec.ts`**：1/1 PASS（7.2s），`/analytics` UTC 口径与双呈现、`/developers` 占位密钥示例与默认只读勾选、390px 无溢出。已目检 `m6-01/02/03` 截图。
+- **未联调 / 未测项**：真实 GeoIP 库、云托管 ClickHouse、24h 自然导出 URL 过期与 Linux CI `go test -race`。
+- **下一步**：建议进入 **M7（订阅、套餐、限额、对账、退款、后台全部菜单与审计、邮件事件联动）**。
 
 ## 2026-12-25 · M5 个人主页 Bio、官网全量页面、简体中文与无障碍独立验收（qa-verifier）
 

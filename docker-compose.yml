@@ -86,7 +86,7 @@ services:
       TZ: UTC
     ports:
       - "127.0.0.1:8123:8123"
-      - "127.0.0.1:9009:9000"
+      - "127.0.0.1:19000:9000"
     volumes:
       - linketic_chdata:/var/lib/clickhouse
     healthcheck:

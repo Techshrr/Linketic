@@ -71,8 +71,8 @@ export function DashboardShell({
     { label: "成员与权限", icon: "team", to: "/w/$slug/members", params: { slug: activeSlug } },
     { label: "操作审计", icon: "history", to: "/w/$slug/audit", params: { slug: activeSlug } },
     { label: "空间设置", icon: "settings", to: "/w/$slug/settings", params: { slug: activeSlug } },
-    { label: "数据分析", icon: "stats", stageNote: "M6" },
-    { label: "开发者 API", icon: "api", stageNote: "M6" },
+    { label: "数据分析", icon: "stats", to: "/w/$slug/analytics", params: { slug: activeSlug } },
+    { label: "开发者 API", icon: "api", to: "/w/$slug/developers", params: { slug: activeSlug } },
     { label: "套餐与账单", icon: "billing", stageNote: "M7" },
   ];
 

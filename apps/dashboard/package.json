@@ -23,7 +23,8 @@
     "marked": "18.4.4",
     "qrcode": "1.5.4",
     "react": "19.1.10",
-    "react-dom": "19.1.10"
+    "react-dom": "19.1.10",
+    "recharts": "3.11.3"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.5",

@@ -121,6 +121,7 @@ func (s *Service) serveTextResource(w http.ResponseWriter, r *http.Request, entr
 		s.renderStatusPage(w, r, http.StatusInternalServerError, "暂时无法读取内容", "解密内容失败，请稍后重试。")
 		return
 	}
+	s.emitAnalyticsEvent(r, entry, "view", isBot, 0, "")
 	s.renderTextPage(w, r, tp.Format, tp.Language, plaintext, false)
 }
 
@@ -348,6 +349,22 @@ func (s *Service) HandleConsume(w http.ResponseWriter, r *http.Request) {
 		s.invalidateResource(r.Context(), resID.String())
 		if s.Redis != nil {
 			_ = s.Redis.Publish(r.Context(), resources.EdgeWakeupChannel, resID.String()).Err()
+		}
+		// 仅采集无正文的元数据 view 事件（绝不记录明文/slug/标题）
+		var wsIDStr string
+		var limitsRaw []byte
+		if qErr := s.Pool.QueryRow(r.Context(), `
+			SELECT r.workspace_id, pv.limits
+			FROM resources r JOIN workspaces w ON w.id = r.workspace_id JOIN plan_versions pv ON pv.id = w.plan_id
+			WHERE r.id = $1
+		`, resID).Scan(&wsIDStr, &limitsRaw); qErr == nil {
+			s.emitAnalyticsEvent(r, RouteEntry{
+				ResourceID:    resID.String(),
+				WorkspaceID:   wsIDStr,
+				DomainID:      domID.String(),
+				Kind:          "text",
+				RetentionDays: parseRetentionDays(limitsRaw),
+			}, "view", isPreviewBotUA(r.UserAgent()), 0, "")
 		}
 		s.renderTextPage(w, r, wonFormat, wonLanguage, wonPlaintext, true)
 		return

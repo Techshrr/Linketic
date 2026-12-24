@@ -21,6 +21,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/linketic/linketic/internal/adapter/storage"
+	"github.com/linketic/linketic/internal/analytics"
 	"github.com/linketic/linketic/internal/platform/config"
 	"github.com/linketic/linketic/internal/platform/crypto"
 	"github.com/linketic/linketic/internal/platform/id"
@@ -66,6 +67,8 @@ type RouteEntry struct {
 	Found            bool          `json:"found"`
 	Tombstone        bool          `json:"tombstone,omitempty"`
 	ResourceID       string        `json:"resource_id,omitempty"`
+	WorkspaceID      string        `json:"workspace_id,omitempty"`
+	RetentionDays    int           `json:"retention_days,omitempty"`
 	Kind             string        `json:"kind,omitempty"`
 	DomainID         string        `json:"domain_id,omitempty"`
 	Hostname         string        `json:"hostname,omitempty"`
@@ -117,15 +120,17 @@ type l1DomainItem struct {
 // - OG / HEAD 脱敏（AT-029）：受保护/未审/暂停/封禁/限次资源绝不泄露 Location、标题、封面或扣次
 // - 时间窗与严格 max_clicks（AT-030）：确认页 + 主库事务锁定 + access_claims 去重 + 条件更新
 type Service struct {
-	Pool         *pgxpool.Pool
-	Redis        *goredis.Client
-	Cipher       *crypto.Cipher
-	Storage      *storage.Client
-	Config       config.Config
-	Logger       *slog.Logger
-	ConsumerKey  string
-	PolicyLease  time.Duration
-	challengeKey []byte
+	Pool              *pgxpool.Pool
+	Redis             *goredis.Client
+	Cipher            *crypto.Cipher
+	Storage           *storage.Client
+	Analytics         *analytics.Producer
+	AnalyticsDailyKey []byte
+	Config            config.Config
+	Logger            *slog.Logger
+	ConsumerKey       string
+	PolicyLease       time.Duration
+	challengeKey      []byte
 
 	mu                 sync.RWMutex
 	l1                 map[string]l1Item
@@ -163,18 +168,19 @@ func NewService(pool *pgxpool.Pool, rdb *goredis.Client, cfg config.Config, logg
 		_, _ = rand.Read(chKey)
 	}
 	return &Service{
-		Pool:         pool,
-		Redis:        rdb,
-		Config:       cfg,
-		Logger:       logger,
-		ConsumerKey:  "edge-router:" + cfg.Region + ":default",
-		PolicyLease:  ResolvePolicyLease(),
-		challengeKey: chKey,
-		l1:           make(map[string]l1Item),
-		l1Dom:        make(map[string]l1DomainItem),
-		resToKeys:    make(map[string]map[string]struct{}),
-		domToKeys:    make(map[string]map[string]struct{}),
-		domIDToHost:  make(map[string]string),
+		Pool:              pool,
+		Redis:             rdb,
+		Config:            cfg,
+		Logger:            logger,
+		ConsumerKey:       "edge-router:" + cfg.Region + ":default",
+		PolicyLease:       ResolvePolicyLease(),
+		AnalyticsDailyKey: analytics.EnsureDailyKey(cfg.AnalyticsDailyKey),
+		challengeKey:      chKey,
+		l1:                make(map[string]l1Item),
+		l1Dom:             make(map[string]l1DomainItem),
+		resToKeys:         make(map[string]map[string]struct{}),
+		domToKeys:         make(map[string]map[string]struct{}),
+		domIDToHost:       make(map[string]string),
 	}
 }
 
@@ -674,6 +680,9 @@ func (s *Service) ServeSlug(w http.ResponseWriter, r *http.Request) {
 	if redirectCode != http.StatusTemporaryRedirect {
 		redirectCode = http.StatusFound
 	}
+	if r.Method == http.MethodGet {
+		s.emitAnalyticsEvent(r, entry, "click", isBot, 0, "")
+	}
 	setSafeVisitorHeaders(w)
 	w.Header().Set("Location", entry.TargetURL)
 	w.WriteHeader(redirectCode)
@@ -854,6 +863,8 @@ func (s *Service) lookupRouteDB(ctx context.Context, dom DomainEntry, slug strin
 	var (
 		addrStatus    string
 		resID         uuid.UUID
+		wsID          uuid.UUID
+		limitsRaw     []byte
 		targetURL     *string
 		routingRaw    []byte
 		payloadRaw    []byte
@@ -868,17 +879,19 @@ func (s *Service) lookupRouteDB(ctx context.Context, dom DomainEntry, slug strin
 		e             RouteEntry
 	)
 	err = s.Pool.QueryRow(ctx, `
-		SELECT a.status, r.id, r.kind, r.state, r.review, r.target_url, r.routing, r.payload,
+		SELECT a.status, r.id, r.workspace_id, pv.limits, r.kind, r.state, r.review, r.target_url, r.routing, r.payload,
 		       r.active_from, r.expires_at, r.max_clicks, r.used_count, r.burn, r.consumed_at,
 		       (r.access_hash IS NOT NULL AND r.access_hash <> ''),
 		       r.version, r.policy_version,
 		       f.id, f.scan, f.deleted_at, f.bucket, f.object_key, f.filename, f.media_type, f.size_bytes
 		FROM addresses a
 		JOIN resources r ON r.id = a.resource_id
+		JOIN workspaces w ON w.id = r.workspace_id
+		JOIN plan_versions pv ON pv.id = w.plan_id
 		LEFT JOIN files f ON f.id = r.file_id AND f.workspace_id = r.workspace_id
 		WHERE a.domain_id = $1 AND a.slug = $2
 	`, domUUID, slug).Scan(
-		&addrStatus, &resID, &e.Kind, &e.State, &e.Review, &targetURL, &routingRaw, &payloadRaw,
+		&addrStatus, &resID, &wsID, &limitsRaw, &e.Kind, &e.State, &e.Review, &targetURL, &routingRaw, &payloadRaw,
 		&e.ActiveFrom, &e.ExpiresAt, &e.MaxClicks, &e.UsedCount, &e.Burn, &e.ConsumedAt,
 		&e.HasPassword, &e.Version, &e.PolicyVersion,
 		&fileID, &fileScan, &fileDeletedAt, &fileBucket, &fileObjectKey, &fileFilename, &fileMediaType, &fileSizeBytes,
@@ -903,6 +916,8 @@ func (s *Service) lookupRouteDB(ctx context.Context, dom DomainEntry, slug strin
 	}
 	e.Found = true
 	e.ResourceID = resID.String()
+	e.WorkspaceID = wsID.String()
+	e.RetentionDays = parseRetentionDays(limitsRaw)
 	e.DomainID = dom.ID
 	e.Hostname = dom.Hostname
 	e.DomainState = dom.State

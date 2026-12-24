@@ -1,8 +1,10 @@
-// pnpm db:migrate：使用 Goose 向 linketic_dev 与 linketic_test（可指定 --target=dev|test|all）应用 db/postgres 迁移
+// pnpm db:migrate：使用 Goose 向 linketic_dev 与 linketic_test 应用迁移，并幂等执行 ClickHouse 001_analytics.sql
+import fs from "node:fs";
 import path from "node:path";
 import {
   ROOT,
   assertSafeLocalTarget,
+  ensureComposeEnv,
   getLocalDatabaseDSNs,
   resolveGoToolchain,
   run,
@@ -35,4 +37,46 @@ for (const [label, dsn] of targets) {
   run(tc.goose, ["-dir", migrationsDir, "postgres", dsn, "up"]);
   run(tc.goose, ["-dir", migrationsDir, "postgres", dsn, "status"]);
 }
+
+// 幂等初始化 ClickHouse 分析表（若容器可达）
+const chFile = path.join(ROOT, "db", "clickhouse", "001_analytics.sql");
+if (fs.existsSync(chFile) && target !== "postgres-only") {
+  const composeEnv = ensureComposeEnv();
+  const chUrl = (process.env.CLICKHOUSE_HTTP_URL || composeEnv.CLICKHOUSE_HTTP_URL || "http://127.0.0.1:8123").replace(/\/+$/, "");
+  const chDb = composeEnv.CLICKHOUSE_DB || "linketic_analytics_dev";
+  const chUser = composeEnv.CLICKHOUSE_USER || "linketic_local";
+  const chPass = composeEnv.CLICKHOUSE_PASSWORD || "";
+  try {
+    const pingRes = await fetch(`${chUrl}/ping`, { signal: AbortSignal.timeout(2500) });
+    if (pingRes.ok) {
+      const auth = Buffer.from(`${chUser}:${chPass}`).toString("base64");
+      const ddl = fs.readFileSync(chFile, "utf8");
+      const resCreateDb = await fetch(`${chUrl}/`, {
+        method: "POST",
+        headers: { Authorization: `Basic ${auth}` },
+        body: `CREATE DATABASE IF NOT EXISTS ${chDb}`,
+      });
+      if (!resCreateDb.ok) throw new Error(`CREATE DATABASE 失败: ${resCreateDb.status} ${await resCreateDb.text()}`);
+      const resDdl = await fetch(`${chUrl}/?database=${encodeURIComponent(chDb)}`, {
+        method: "POST",
+        headers: { Authorization: `Basic ${auth}` },
+        body: ddl,
+      });
+      if (!resDdl.ok) throw new Error(`ClickHouse DDL 失败: ${resDdl.status} ${await resDdl.text()}`);
+      const resVerify = await fetch(`${chUrl}/?database=${encodeURIComponent(chDb)}&query=${encodeURIComponent("EXISTS TABLE analytics_events")}`, {
+        headers: { Authorization: `Basic ${auth}` },
+      });
+      const existsFlag = (await resVerify.text()).trim();
+      console.log(`正在迁移 [clickhouse] url=${chUrl} db=${chDb} analytics_events=${existsFlag === "1" ? "OK" : "MISSING"}`);
+      if (existsFlag !== "1") {
+        throw new Error("ClickHouse analytics_events 表校验失败");
+      }
+    } else {
+      console.log(`[WARN] ClickHouse 未就绪 (${chUrl}/ping status=${pingRes.status})，跳过分析表迁移。`);
+    }
+  } catch (err) {
+    console.log(`[WARN] ClickHouse 不可达或迁移失败: ${err.message}`);
+  }
+}
+
 console.log("数据库迁移完成。");

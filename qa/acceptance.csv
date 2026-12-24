@@ -47,11 +47,11 @@ AT-045,M5,P1,主题权益,免费用户要求去水印和认证标记,服务端�
 AT-046,M5,P0,根域,已有根跳转时绑定根主页,明确互斥，不能覆盖,自动化通过（fixture 域名）,verify_m5_live.mjs PASS：公共短域 root=true 返 409；root=true+slug 返 400；私有 Bio 域绑定根主页 201 slug="" 且 edge-router Host GET / 200 渲染 Bio；重复根主页返 409 slug_taken。,artifacts/qa/m5-live-check.json
 AT-047,M5,P1,简体中文,切换浏览器语言并以亮暗主题和 200% 缩放访问官网及控制台,页面保持简体中文且网址无语言前缀，关键控件和错误可读，长网址能复制,自动化通过,Playwright m5.flow.spec.ts PASS：强制 en-US locale + Accept-Language 访问官网 5 核心页与控制台均保持 lang="zh-CN"、无语言前缀/切换器；/pricing 在 1440/768/390/320 及 200% 等效视口(640x400)无横向溢出；官网 27 路由全 200（9 份法律草案含 noindex 与审阅警示）。,artifacts/qa/m5-live-check.json; artifacts/e2e/screenshots/m5-01-web-pricing-desktop.png; artifacts/e2e/screenshots/m5-02-web-legal-desktop.png; artifacts/e2e/screenshots/m5-03-web-pricing-390.png
 AT-048,M5,P0,无障碍,全键盘完成注册与主页发布,焦点可见、播报明确，不依赖拖动,自动化通过（基础键盘焦点与组件校验）,Playwright m5.flow.spec.ts PASS：注册页 Tab 焦点可见并完成流程；Bio 工作台接入 dnd-kit KeyboardSensor 与按钮上下移替代拖动；TextPage Markdown DOMPurify 已禁用 img/svg 远程图。,artifacts/e2e/screenshots/m5-04-bio-workbench-desktop.png; artifacts/e2e/screenshots/m5-07-edge-bio-dark-390.png
-AT-049,M6,P0,事件重放,消费者落库后中断并重投,相同事件仅统计一次,未执行,,
-AT-050,M6,P0,分析故障,关闭统计库后测试跳转和报表,跳转不受影响，报表标注延迟,未执行,,
-AT-051,M6,P0,访客口径,同一访客跨两天、多次访问,日内去重，跨日按日合计,未执行,,
-AT-052,M6,P0,导出,下载前撤销成员，再使用过期 URL,均拒绝，数据按套餐隔离,未执行,,
-AT-053,M6,P0,密钥,只读密钥执行创建并触发限流,拒绝写操作，限流有重试提示,未执行,,
+AT-049,M6,P0,事件重放,消费者落库后中断并重投,相同事件仅统计一次,自动化通过,verify_m6_live.mjs PASS：向真实 ClickHouse 24.12 重复插入相同 event_id（2 条）及 3 条今日点击，FINAL 查询精确去重为 clicks=4，visitor_day 长度精确 32 字节。,artifacts/qa/m6-live-check.json
+AT-050,M6,P0,分析故障,关闭统计库后测试跳转和报表,跳转不受影响，报表标注延迟,自动化通过,verify_m6_live.mjs PASS：实停 linketic-clickhouse 容器期间 edge-router 跳转仍 302、analytics-worker /readyz 返 200 degraded、summary 返 503 analytics_delayed；随后已重启恢复 healthy。,artifacts/qa/m6-live-check.json
+AT-051,M6,P0,访客口径,同一访客跨两天、多次访问,日内去重，跨日按日合计,自动化通过,verify_m6_live.mjs PASS：同一 visitor_day 跨两天多次访问，daily_uv_sum 精确按日合计为 2（日内去重）；US(1)+CN(3) 均 <10 合并为「其他」=4；UI 显式展示 UTC 与估算口径说明。,artifacts/qa/m6-live-check.json; artifacts/e2e/screenshots/m6-01-analytics-desktop.png
+AT-052,M6,P0,导出,下载前撤销成员，再使用过期 URL,均拒绝，数据按套餐隔离,自动化通过（降级撤权实测）,verify_m6_live.mjs PASS：Free 导出返 403 feature_disabled；Business 导出 202→下载 200 text/csv；将该管理员降级为 viewer 后立即再下载返 403；自然 24h URL 过期未推进时钟。,artifacts/qa/m6-live-check.json
+AT-053,M6,P0,密钥,只读密钥执行创建并触发限流,拒绝写操作，限流有重试提示,自动化通过,verify_m6_live.mjs PASS：无 step-up 建密钥 403、明文仅首次返回（listLeakedSecret=false）、GET 混用 Bearer+Cookie 400、只读密钥写操作 403、触发 Free rpm=10 返 429+Retry-After:55、撤销后立即 401。,artifacts/qa/m6-live-check.json; artifacts/e2e/screenshots/m6-03-developers-desktop.png
 AT-054,M7,P0,收款,回调重复 10 次，浏览器先返回,核验前不发权益，成功一次,未执行,,
 AT-055,M7,P0,乱序,退款和续费失败早于旧支付事件,以当前支付事实为准，不恢复过期权益,未执行,,
 AT-056,M7,P0,付款方式,微信支付选择自动订阅,前后端都拒绝，不生成错误订单,未执行,,

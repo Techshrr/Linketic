@@ -2,11 +2,12 @@
 import { COMPOSE_ENV_PATH, ensureComposeEnv, run, runCapture } from "./_env.mjs";
 
 const args = process.argv.slice(2);
-const profiles = ["--profile", "storage"];
-const services = ["postgres", "redis", "mailpit", "minio"];
-if (args.includes("--analytics") || args.includes("--all")) {
-  profiles.push("--profile", "analytics");
-  services.push("clickhouse");
+const profiles = ["--profile", "storage", "--profile", "analytics"];
+const services = ["postgres", "redis", "mailpit", "minio", "clickhouse"];
+if (args.includes("--minimal")) {
+  profiles.length = 0;
+  services.length = 0;
+  services.push("postgres", "redis", "mailpit");
 }
 
 const env = ensureComposeEnv();
@@ -58,5 +59,5 @@ if (services.includes("minio")) {
   console.log(`  MinIO      : S3 http://127.0.0.1:9000 | Console http://127.0.0.1:9001 | 私有桶 ${bucket}`);
 }
 if (services.includes("clickhouse")) {
-  console.log("  ClickHouse : HTTP http://127.0.0.1:8123 | Native 127.0.0.1:9009");
+  console.log(`  ClickHouse : HTTP ${env.CLICKHOUSE_HTTP_URL || "http://127.0.0.1:8123"} | Native 127.0.0.1:19000 | 库 ${env.CLICKHOUSE_DB || "linketic_analytics_dev"}`);
 }

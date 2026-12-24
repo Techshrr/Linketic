@@ -127,6 +127,13 @@ func CSRF(cfg CSRFConfig) func(http.Handler) http.Handler {
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hasBearer := hasBearerAuth(r)
+			hasSessionCookie := hasAnyCookie(r, cfg.SessionCookieNames)
+			// 任意 HTTP 方法均禁止 Bearer 令牌与浏览器会话 Cookie 混用（docs/16-api.md / AT-053）
+			if hasBearer && hasSessionCookie {
+				WriteBadRequest(w, r, "不允许同时使用 Bearer 令牌与浏览器会话 Cookie。", nil)
+				return
+			}
 			if !isWriteMethod(r.Method) {
 				next.ServeHTTP(w, r)
 				return
@@ -136,12 +143,6 @@ func CSRF(cfg CSRFConfig) func(http.Handler) http.Handler {
 				return
 			}
 
-			hasBearer := hasBearerAuth(r)
-			hasSessionCookie := hasAnyCookie(r, cfg.SessionCookieNames)
-			if hasBearer && hasSessionCookie {
-				WriteBadRequest(w, r, "不允许同时使用 Bearer 令牌与浏览器会话 Cookie。", nil)
-				return
-			}
 			if hasBearer && cfg.AllowBearerBypass {
 				next.ServeHTTP(w, r)
 				return

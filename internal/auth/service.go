@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/linketic/linketic/internal/adapter/oauth"
 	"github.com/linketic/linketic/internal/httpapi"
@@ -49,9 +50,10 @@ const (
 	preCookieDev  = "lk_pre"
 )
 
-// Service 实现 M1/M2 身份认证、邮箱验证、会话管理、MFA、社交登录、通知与隐私申诉。
+// Service 实现 M1/M2/M6 身份认证、邮箱验证、会话管理、MFA、社交登录、API 密钥与通知/申诉。
 type Service struct {
 	Pool   *pgxpool.Pool
+	Redis  *goredis.Client
 	Config config.Config
 	Cipher *crypto.Cipher
 	OAuth  oauth.Provider

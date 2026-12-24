@@ -374,5 +374,15 @@ func (s *Service) serveFileResource(w http.ResponseWriter, r *http.Request, entr
 		}
 		w.WriteHeader(http.StatusOK)
 	}
-	_, _ = io.Copy(w, rc)
+	copied, _ := io.Copy(w, rc)
+	var servedBytes uint64
+	if copied > 0 {
+		servedBytes = uint64(copied)
+	}
+	// 限次文件的后续 Range 续传只累计字节（download_bytes），不重复计 download 次数（AT-039 / docs/13）
+	evType := "download"
+	if isRange && !strings.HasPrefix(forwardRange, "bytes=0-") {
+		evType = "download_bytes"
+	}
+	s.emitAnalyticsEvent(r, entry, evType, isBot, servedBytes, "")
 }
