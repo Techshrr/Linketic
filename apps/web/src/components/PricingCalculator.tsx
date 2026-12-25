@@ -38,11 +38,11 @@ type Currency = "CNY" | "USD";
 const PLAN_INTENT_KEY = "linketic-plan-intent-v1";
 
 const TIER_META: Record<string, { name: string; tagline: string; featured?: boolean; enterprise?: boolean }> = {
-  free: { name: "Free", tagline: "适合个人试用短链、轻量文本与单个主页。" },
-  lite: { name: "Lite", tagline: "适合高频个人创作者与少量自有域名。" },
-  pro: { name: "Pro", tagline: "适合成长型团队协作、品牌域名与路由规则。", featured: true },
-  business: { name: "Business", tagline: "适合大规模分发、大容量存储与导出分析。" },
-  enterprise: { name: "Enterprise", tagline: "适合企业定制配额、专属协议与签约交付。", enterprise: true },
+  free: { name: "免费版", tagline: "适合个人试用短链、轻量文本与单个主页。" },
+  lite: { name: "轻量版", tagline: "适合高频个人创作者与少量自有域名。" },
+  pro: { name: "专业版", tagline: "适合成长型团队协作、品牌域名与路由规则。", featured: true },
+  business: { name: "商业版", tagline: "适合大规模分发、大容量存储与导出分析。" },
+  enterprise: { name: "企业版", tagline: "适合企业定制配额、专属协议与签约交付。", enterprise: true },
 };
 
 function formatDecimalBytes(bytes: number | null): string {
@@ -76,7 +76,7 @@ export interface PricingCalculatorProps {
 
 export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculatorProps) {
   const [plans, setPlans] = useState<PlanDraft[]>(initialPlans);
-  const [dataSource, setDataSource] = useState<"local" | "api">("local");
+  const [dataSource, setDataSource] = useState<"local" | "api" | "fallback">("local");
   const [cycle, setCycle] = useState<Cycle>("year");
   const [currency, setCurrency] = useState<Currency>("CNY");
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
@@ -84,12 +84,15 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
   const normalizedOrigin = appOrigin.replace(/\/$/, "");
   const loginHref = `${normalizedOrigin}/login`;
 
-  // 尝试拉取后端 /api/v1/plans 草案，失败或未启动时静默兜底 product/plans.json
+  // 仅当显式配置了 PUBLIC_API_ORIGIN 时才请求远端 /api/v1/plans，避免静态站每次进页报 404
   useEffect(() => {
+    const apiOrigin = (import.meta.env.PUBLIC_API_ORIGIN as string | undefined)?.trim();
+    if (!apiOrigin) return;
+    const base = apiOrigin.replace(/\/$/, "");
     let cancelled = false;
-    fetch("/api/v1/plans", { headers: { Accept: "application/json" } })
+    fetch(`${base}/api/v1/plans`, { headers: { Accept: "application/json" } })
       .then(async (res) => {
-        if (!res.ok) return null;
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return (await res.json()) as { items?: PlanDraft[] };
       })
       .then((data) => {
@@ -98,7 +101,7 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
         setDataSource("api");
       })
       .catch(() => {
-        // 本地静态预览兜底使用构建时注入的 product/plans.json
+        if (!cancelled) setDataSource("fallback");
       });
     return () => {
       cancelled = true;
@@ -157,9 +160,15 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
 
         <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           <StatusBadge
-            tone="neutral"
-            icon="info"
-            label={dataSource === "api" ? "已读取服务端草案" : "本地草案配置"}
+            tone={dataSource === "fallback" ? "warn" : "neutral"}
+            icon={dataSource === "fallback" ? "warn" : "info"}
+            label={
+              dataSource === "api"
+                ? "已读取服务端草案"
+                : dataSource === "fallback"
+                  ? "服务端不可达 · 使用本地草案"
+                  : "本地草案配置"
+            }
           />
           <div className="segmented-group" role="group" aria-label="选择展示币种">
             <button
@@ -238,7 +247,7 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
                       {formatMoney(displayMinor, currency)}
                       <span className="plan-price-unit">/ 月</span>
                     </div>
-                    <p className="plan-price-sub" style={{ whiteSpace: "nowrap" }}>
+                    <p className="plan-price-sub">
                       {cycle === "year"
                         ? pair.year > 0
                           ? `年付总额：${formatMoney(yearTotalMinor, currency)}/年`
@@ -298,7 +307,7 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
                 fullWidth
                 onClick={() => handleSelectPlan(plan)}
               >
-                {isEnterprise ? "联系我们" : plan.tier === "free" ? "以 Free 开始" : `暂存 ${meta.name} 意图`}
+                {isEnterprise ? "联系我们" : plan.tier === "free" ? "免费开始" : `选择${meta.name}`}
               </Button>
             </article>
           );
@@ -307,7 +316,7 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
 
       <section aria-labelledby="quota-matrix-heading" style={{ marginBottom: 40 }}>
         <h2 id="quota-matrix-heading" style={{ margin: "0 0 12px", fontSize: 22 }}>
-          完整配额对比表（十进制 GB / TB）
+          完整配额对比表
         </h2>
         <div className="table-scroll">
           <table className="data-grid">
@@ -404,7 +413,7 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
           </table>
         </div>
         <p style={{ margin: "10px 0 0", fontSize: 13, color: "var(--muted)" }}>
-          * Business 主页数无硬数量上限，但仍受合理使用与风控策略约束；Enterprise 项需双方签署书面协议后确定。
+          * 存储空间与流量均按十进制 GB / TB 计算。商业版主页数无硬数量上限，但仍受合理使用与风控策略约束；企业版项需双方签署书面协议后确定。
         </p>
       </section>
     </div>

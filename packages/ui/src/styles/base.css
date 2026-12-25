@@ -43,8 +43,50 @@ a {
   text-underline-offset: 3px;
 }
 
-a:hover {
-  color: var(--brand-hover);
+@media (hover: hover) and (pointer: fine) {
+  a:hover {
+    color: var(--brand-hover);
+  }
+}
+
+/* 浏览器默认表层定制：选中文本、光标与滚动条 */
+::selection {
+  background: var(--brand-soft);
+  color: var(--fg);
+}
+
+input,
+textarea,
+[contenteditable="true"] {
+  caret-color: var(--brand);
+}
+
+html {
+  scrollbar-color: color-mix(in srgb, var(--control) 55%, transparent) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--control) 48%, transparent);
+  border: 2px solid transparent;
+  background-clip: content-box;
+  border-radius: 999px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  ::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--control) 72%, transparent);
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
 }
 
 code,
@@ -91,20 +133,32 @@ pre,
   font-weight: 600;
   text-decoration: none;
   transform: translateY(-200%);
-  transition: transform var(--fast) var(--ease-standard);
+  transition: transform var(--fast) var(--ease-out);
 }
 
 .lk-skip-link:focus {
   transform: translateY(0);
 }
 
+/* 减弱动效：保留短时透明度与颜色反馈，仅停用位移、缩放与旋转类动画 */
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+  html {
+    scroll-behavior: auto;
+  }
+  .lk-spinner {
+    animation: none;
+    opacity: 0.7;
+  }
+  .lk-btn:active:not(:disabled):not([aria-disabled="true"]),
+  .lk-icon-btn:active:not(:disabled),
+  .lk-dialog,
+  .lk-table-col-menu,
+  .lk-skip-link {
+    transform: none !important;
+    animation: none !important;
+  }
+  .lk-quota-used,
+  .lk-quota-reserved {
+    transition: opacity 120ms ease-out;
   }
 }

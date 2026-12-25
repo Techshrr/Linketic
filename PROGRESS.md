@@ -16,6 +16,43 @@
 
 每次在下方追加日期、提交或文件范围、通过的测试及环境、失败与根因、尚无权限或凭证的外部项、下一项可执行动作。保持上表最新。
 
+## 2026-12-25 · 第二阶段 Wave 3/4A 全量回归、新版演练与历史勘误（qa-verifier）
+
+- **分支与基线**：`feat/phase2-audit-remediation`（基于已合并 PR #1 的 `main` `720a090ba4dd7cb5e38a385e6997b0129db59052`，未 commit/push）。
+- **捕获并闭环的阻断问题**：
+  - `cmd/worker/main.go:270-271` 曾误引用 `fileW.S3` 导致编译失败（实际为 `fileW.Storage *storage.Client`）；已退回 `@edge-worker` 修复（#206 → #209，同时补齐 `internal/adapter/storage/s3.go` 纯标准库 SigV4 幂等 `DeleteObject` 与单测），复验全部 5 个 Go 二进制编译通过。
+- **全量验证结果（全部退出码 0，无残留端口，5 个常驻 Docker 容器均 `healthy`）**：
+  - `pnpm run doctor`：23/23 `[OK]`。
+  - `.venv/Scripts/python.exe qa/validate.py`：PASS（155 ops / 19 schemas / 30 cases / 37 中文消息 / 9 法律草案 / 5 套餐）。
+  - `node tests/security/m0_static_audit.mjs --report`：阻断 `0`、人工复核 warnings `8`（均为非 production 门禁与类型定义）。
+  - `go vet ./internal/... ./cmd/{core-api,edge-router,analytics-worker}/...` + `go test -count=1 ./internal/...`（真实 `linketic_test` Postgres + Redis `63799`）：**26/26 测试包全 PASS，0 FK 清理报错**。
+  - `pnpm lint && pnpm typecheck && pnpm test && pnpm build`：全绿（全部 5 个 Go 二进制 `core-api`/`edge-router`/`worker`/`analytics-worker`/`seed` 构建成功；`apps/dashboard` `index` `290.33 kB`、`vendor-charts` `448.32 kB`，`apps/admin` `index` `353.34 kB`，**零 `>500 kB` chunk 警告**；`apps/web` 26 静态页）。
+  - **M0–M2 Go 集成回归**：`go test -v -count=1 -tags=integration ./tests/integration -run "TestM0|TestM1CoreFlow|TestM2"` PASS（`22.495s`：`TestM0ProductionGuard` 6/6 含 `FILESCAN_MODE=""` 阻断、`TestM0HealthAndIsolation` 12/12、`AT-010` 暂停 `33.79ms` / 恢复 `30.74ms`、`TestM2*` 3/3）。
+- **新版演练与门禁结果**：
+  - **AT-063（`pnpm run drill:dr`）**：`PASS`（动态比对源/恢复库，`1697.3 KiB` / `dump=630ms` / **`RTO=5821ms`**，60 表/goose v2/5 套餐/31 域/189 空间/162 用户全一致，`deleted_grants_revoked=true`、`live_sessions=0`、`leaked_burn_cipher=0`、`pending_external_outbox=0`；`artifacts/qa/m8-dr-drill.json`）。
+  - **AT-065（`pnpm run drill:rollback`）**：`PASS`（`working_tree_dirty: true`，`M8 -> 9a181eb[M7]` 切换 **`436ms`**，14/14 checks 全过，含真实 HTTP `/plans`、跨版本读回举报 `200`、旧版自身 `Idempotency-Key` 同键重放无重复与异体 `409` 冲突、`outbox` 防重；并如实记录 `expected_security_diff`：P0-01 将 `POST /api/v1/reports` 加入敏感不重放名单并将 `principal` 改为会话/匿名摘要隔离，导致跨版本匿名同键重放差异 `db_report_count_total=3`；`artifacts/qa/m8-rollback-drill.json`）。
+  - **AT-066（`pnpm run release:gate`）**：按预期阻断，退出码 **`1`**（**17 个阻断项 / 3 个提示项**，已含 `EMPTY_FILESCAN_MODE` 阻断；`artifacts/qa/m8-release-gate.json`）。
+- **历史勘误说明**：原 M8 记录（`2026-12-25 · M8 最终全量独立验收`）中 `m8-rollback-drill.json` 曾误将 `9a181eb`（实际为 **M7** 提交，真正 M8 为 `64154cd`）标为 M8 且跳过 M7 直接回滚至 `e2b4171`（M6），且仅测健康检查与裸 SQL；已于本轮 `scripts/rollback-drill.mjs` 彻底修正并如实保留勘误说明。
+- **未验证外部项（AT-068）**：Google OAuth/One Tap、GitHub OAuth、AWS SES v2/SNS、Stripe、支付宝/微信支付、Cloudflare for SaaS/Caddy TLS、Google Web Risk、ClamAV/HTTP 扫描、AWS S3/R2、员工 OIDC SSO+MFA、真实 GeoIP/云托管 ClickHouse 及 2C4G Linux 生产压测均缺真实外部凭证或硬件，严格标注为「未验证」（上述 6 大适配器代码已通过本地 `httptest`/TCP 协议单测，详见 `qa/audit/third-party-readiness.md`）。
+
+## 2026-12-25 · 第二阶段紧急冻结检查点（额度保护，Coordinator）
+
+- **状态**：因配额保护（Gemini 剩余 18%）按用户最高优先级指令**强制紧急冻结**；已停止 Wave 3 剩余任务及后台监控轮询，禁止自动推进或进入 Wave 4。
+- **当前分支与基线**：`feat/phase2-audit-remediation`（基于已合并 PR #1 的 `main` `720a090ba4dd7cb5e38a385e6997b0129db59052`）；**未 commit、未 push**，工作区全部已修改/新增文件、数据库及 Docker 数据卷完整保留。
+- **已完成项**：
+  - **Wave 1**：PR #1（`fix/ci-postgres-utc`）已修复 Linux `go test -race` 真实连 Postgres/Redis 零跳过执行（CI run `51661883942` 3/3 全绿）并合并至 `main`。
+  - **Wave 2**：`eng-auditor` 完成 `qa/audit/{engineering-audit,api-149-matrix,pages-and-features}.md`（P0=6 / P1=18 / P2=13）；`ux-auditor` 完成 `qa/audit/ui-ux-report.md`、`tests/e2e/audit_ux.spec.ts` 与 `artifacts/audit/ux-before/` 120 组基线截图（P0=1 / P1=7 / P2=7）。
+  - **Wave 3 已完成**：
+    - `arch-db`：`internal/platform/config/*` 6 适配器配置扩展、`scripts/{rollback-drill,dr-drill,release-gate}.mjs`、`ops/{env.example,DEPLOYMENT.md}`（配置与 `TestM0ProductionGuard` 6/6 已测通过）。
+    - `web-ui`：`packages/ui/**`、`apps/web/**` 全量整改与构建/Chrome 实测通过。
+- **冻结时进行中（仅保留已写入修改，未跑最终构建/单测）**：
+  - `app-console`（范围：`apps/dashboard/**`、`apps/admin/**`，含 `lib/meta.ts` 及多页面已写修改，待恢复后补完尾项并执行 `typecheck/build`）。
+  - `edge-worker`（范围：`internal/adapter/{domain,filescan,mail,oauth,threat}/*`、`internal/edge/*`、`internal/messaging/sns_verify*`、`internal/analytics/event.go`、`cmd/worker/main.go`，核心文件多数已写入，待恢复后核对完整度并执行 `go vet/test/build`）。
+  - `go-backend`（范围：`internal/{auth,domains,files,httpapi,resources,staff,workspaces}/*`、`internal/platform/{httpx,logx}/*` 等已有大量修改；尚待确认/补齐 `internal/billing/{service,stripe_client*}.go`、`internal/staff/m7_handlers.go`、`cmd/core-api/main.go` 及 Go 单测/集成验证）。
+- **未开始项（后续恢复执行位置）**：
+  1. 核对并收尾 `app-console`、`edge-worker`、`go-backend` 在 `feat/phase2-audit-remediation` 上的剩余修改与本地编译/单测验证；
+  2. 进入 **Wave 4**：`@qa-verifier` 全量回归与新版 `drill:dr`/`drill:rollback`、更新 `PROGRESS.md` 与 `qa/acceptance.csv` -> `@ux-auditor` 补拍 `ux-after/` 并更新 `qa/audit/ui-ux-report.md` -> `@eng-auditor` 复验 P0/P1/P2 并填实全部 5 份 `qa/audit/*.md` -> `@arch-db` 检查无敏感信息后提交、推送并开 PR #2 待 CI 全绿合并 -> 输出 10 份最终中文交付报告。
+
 ## 2026-12-25 · M8 最终全量独立验收、收口修复与全项目本地结项（qa-verifier）
 
 - **结论**：M0–M8 本地工程、功能、隔离、灾备/回滚演练、本机性能基准、发布门禁与全端 UI 收口**全部完成并通过独立交叉验收**；**严禁自动上线**——`pnpm run release:gate` 仍正确阻断（16 项），12 项真实第三方/硬件依赖因缺外部凭证或 Linux 环境严格标注「未验证」。
@@ -32,7 +69,7 @@
 - **M8 专项验收（AT-063 ~ AT-068）实测结果**：
   - **AT-063（备份与恢复）**：独立运行 `pnpm run drill:dr` PASS（快照 1590.4 KiB / 386ms，无卷临时 Postgres 16 恢复 + 安全重放 **RTO=5017ms**，60 表/goose v2/5 套餐/31 域/177 空间/150 用户全一致，`live_sessions=0`、`leaked_burn_cipher=0`、`pending_external_outbox=0`，主库未改动；证据 `artifacts/qa/m8-dr-drill.json`）。
   - **AT-064（本机性能压测）**：核验 `artifacts/qa/m8-perf-bench.json`（Windows AMD Ryzen 7 2700 16T/15.9 GB、10,000 条短链、统计库关闭、RSS `36.77 MB`、全场景 `5xx=0`：`hot_c60` QPS `5151.4`/p95 `23.1ms`、`hot_c100` `4772.8`/p95 `36.75ms`、`mixed_90_10_c30` `3545.0`、`protected_403_c20` `2442.6`、`limited_confirm_c20` `2890.1`；明确声明不等价于 2C4G Linux 生产 10k QPS 目标值）。
-  - **AT-065（版本回滚演练）**：独立运行 `pnpm run drill:rollback` PASS（`M8(9a181eb) -> M6(e2b4171)` 切换耗时 **432ms**，`/livez`/`/readyz`/staff `/readyz` 全 200，幂等与 outbox 防重完好；证据 `artifacts/qa/m8-rollback-drill.json`）。
+  - **AT-065（版本回滚演练）**：独立运行 `pnpm run drill:rollback` PASS（`M8(9a181eb) -> M6(e2b4171)` 切换耗时 **432ms**，`/livez`/`/readyz`/staff `/readyz` 全 200，幂等与 outbox 防重完好；证据 `artifacts/qa/m8-rollback-drill.json`）。*【历史勘误：此处原报告误将 M7 提交 `9a181eb` 标为 M8 且跳过 M7 回滚至 M6；已于第二阶段 Wave 4A 修正为紧邻回滚并升级真实 HTTP 读写兼容检查，详见上方最新记录。】*
   - **AT-066（发布门槛阻断）**：独立运行 `pnpm run release:gate` 退出码 **`1`**（16 个阻断项、4 个提示项；证据 `artifacts/qa/m8-release-gate.json`）。
   - **AT-067（Global/CN 跨区隔离）**：真实 `core-api` + `edge-router` (`REGION=global`) 伪造 `CF-IPCountry: CN`/`X-Forwarded-For`/`Accept-Language`，`meta`/`_lk/status` 均为 `stage="M8"`，个人空间锁定 `global`，列表不含 `cn` 空间，跨区 `wid` 全 `404`（workspace/domains/resources/keys/billing/analytics），边缘 `cn` 域名返 `421`（证据 `artifacts/qa/m8-region-isolation.json`）。
   - **AT-068（真实外部联调清单）**：`artifacts/qa/m8-real-sandbox-status.json` 诚实标注全部 12 项外部/CI 依赖为「未验证（缺外部凭证）」，详见 `ops/DEPLOYMENT.md`。

@@ -24,6 +24,13 @@ var sensitiveKeyFragments = []string{
 	"private_key",
 	"cipher",
 	"recovery_code",
+	"email",
+	"ip",
+	"signature",
+	"hmac",
+	"code_verifier",
+	"credential",
+	"receipt",
 }
 
 // New 创建带敏感字段自动脱敏的结构化 JSON 日志记录器。

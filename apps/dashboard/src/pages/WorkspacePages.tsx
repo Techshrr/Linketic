@@ -21,6 +21,7 @@ import {
   convertWorkspaceToTeam,
   createInvitation,
   createWorkspace,
+  editWorkspace,
   listInvitations,
   listMembers,
   listWorkspaceAudit,
@@ -34,6 +35,7 @@ import {
 import { useAuth } from "../lib/auth";
 import { buildScopePrefix, useScope } from "../lib/scope";
 import { formatDateTime, formatRoleLabel } from "../lib/resourceStatus";
+import { formatJobStateZh } from "../lib/meta";
 
 export function MembersPage() {
   const { slug } = useParams({ from: "/w/$slug/members" });
@@ -142,7 +144,14 @@ export function MembersPage() {
           <div className="border-b border-[var(--line)] px-5 py-3.5">
             <h2 className="text-base font-semibold text-[var(--fg)]">空间成员</h2>
           </div>
-          <div className="overflow-x-auto">
+          {membersQuery.isError ? (
+            <div className="p-6">
+              <EmptyState kind="error" title="加载成员列表失败" description={formatApiError(membersQuery.error)} />
+            </div>
+          ) : membersQuery.isLoading ? (
+            <p className="p-6 text-sm text-[var(--muted)]">正在加载成员…</p>
+          ) : (
+            <div className="overflow-x-auto">
             <table className="dash-table">
               <thead>
                 <tr>
@@ -192,14 +201,21 @@ export function MembersPage() {
                 ))}
               </tbody>
             </table>
-          </div>
+            </div>
+          )}
         </section>
 
         <section className="dash-panel overflow-hidden">
           <div className="border-b border-[var(--line)] px-5 py-3.5">
             <h2 className="text-base font-semibold text-[var(--fg)]">待接受邀请（7 天有效）</h2>
           </div>
-          {(invitesQuery.data ?? []).length === 0 ? (
+          {invitesQuery.isError ? (
+            <div className="p-6">
+              <EmptyState kind="error" title="加载邀请列表失败" description={formatApiError(invitesQuery.error)} />
+            </div>
+          ) : invitesQuery.isLoading ? (
+            <p className="p-5 text-sm text-[var(--muted)]">正在加载邀请…</p>
+          ) : (invitesQuery.data ?? []).length === 0 ? (
             <p className="p-5 text-sm text-[var(--muted)]">当前没有待接受的邀请。</p>
           ) : (
             <ul className="divide-y divide-[var(--line)]">
@@ -276,11 +292,17 @@ export function MembersPage() {
 
 export function AcceptInvitePage() {
   const search = useSearch({ from: "/invitations/accept" }) as { token?: string };
-  const token = search.token?.trim() ?? "";
+  const [token] = useState(() => search.token?.trim() ?? "");
   const navigate = useNavigate();
   const { refreshAuth } = useAuth();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (token && window.location.search.includes("token=")) {
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+  }, [token]);
 
   const handleAccept = async () => {
     if (!token) {
@@ -424,6 +446,7 @@ export function WorkspaceSettingsPage() {
   const wid = currentWs?.id;
 
   const [msg, setMsg] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [wsNameEdit, setWsNameEdit] = useState(currentWs?.name ?? "");
   const [newTeamName, setNewTeamName] = useState("");
   const [newTeamSlug, setNewTeamSlug] = useState("");
   const [transferUserId, setTransferUserId] = useState("");
@@ -432,6 +455,17 @@ export function WorkspaceSettingsPage() {
   const [closeOpen, setCloseOpen] = useState(false);
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<(() => Promise<void>) | null>(null);
+
+  const membersQuery = useQuery({
+    queryKey: ["account", user?.id ?? "anon", "settings-members", wid ?? ""],
+    queryFn: ({ signal }) => listMembers(wid as string, signal),
+    enabled: Boolean(user && wid && currentWs?.role === "owner"),
+  });
+
+  useEffect(() => {
+    if (!currentWs) return;
+    setWsNameEdit(currentWs.name);
+  }, [currentWs?.id, currentWs?.name]);
 
   const runWithStepUp = async (fn: () => Promise<void>) => {
     setMsg(null);
@@ -461,6 +495,31 @@ export function WorkspaceSettingsPage() {
     <DashboardShell title="空间设置" subtitle={`${currentWs.name}（${formatRoleLabel(currentWs.role)}）`}>
       <div className="max-w-2xl space-y-6">
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
+
+        {currentWs.role === "owner" || currentWs.role === "admin" ? (
+          <section className="dash-panel space-y-3 p-6">
+            <h2 className="text-base font-semibold text-[var(--fg)]">基本信息</h2>
+            <Field label="空间名称" help={`当前路径标识：${currentWs.slug}（仅创建时指定）`}>
+              {(props) => (
+                <TextInput {...props} value={wsNameEdit} onChange={(e) => setWsNameEdit(e.target.value)} />
+              )}
+            </Field>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!wsNameEdit.trim()}
+              onClick={() =>
+                void runWithStepUp(async () => {
+                  await editWorkspace(wid, { name: wsNameEdit.trim() });
+                  await refreshAuth();
+                  setMsg({ tone: "ok", text: "空间名称已更新。" });
+                })
+              }
+            >
+              保存空间名称
+            </Button>
+          </section>
+        ) : null}
 
         <section className="dash-panel space-y-3 p-6">
           <h2 className="text-base font-semibold text-[var(--fg)]">新建团队空间</h2>
@@ -503,7 +562,7 @@ export function WorkspaceSettingsPage() {
                   void runWithStepUp(async () => {
                     const job = await convertWorkspaceToTeam(wid, currentWs.slug);
                     await refreshAuth();
-                    setMsg({ tone: "ok", text: `已提交转换任务（ID：${job.id}，状态：${job.state}）。` });
+                    setMsg({ tone: "ok", text: `已提交转换任务（ID：${job.id}，状态：${formatJobStateZh(job.state)}）。` });
                   })
                 }
               >
@@ -516,10 +575,31 @@ export function WorkspaceSettingsPage() {
               <p className="text-xs text-[var(--muted)]">
                 移交需经对方接受确认后生效；移交完成后旧所有者签发的 API 密钥将自动撤销。
               </p>
-              <Field label="接收方用户 UUID">
-                {(props) => (
-                  <TextInput {...props} value={transferUserId} onChange={(e) => setTransferUserId(e.target.value)} placeholder="成员用户 UUID" />
-                )}
+              <Field label="接收方成员">
+                {(props) => {
+                  const candidates = (membersQuery.data ?? []).filter((m) => m.role !== "owner");
+                  return candidates.length > 0 ? (
+                    <Select
+                      {...props}
+                      value={transferUserId}
+                      onChange={(e) => setTransferUserId(e.target.value)}
+                    >
+                      <option value="">请选择空间成员…</option>
+                      {candidates.map((m) => (
+                        <option key={m.user_id} value={m.user_id}>
+                          {m.name || m.user_id}（{formatRoleLabel(m.role)}）
+                        </option>
+                      ))}
+                    </Select>
+                  ) : (
+                    <TextInput
+                      {...props}
+                      value={transferUserId}
+                      onChange={(e) => setTransferUserId(e.target.value)}
+                      placeholder="成员用户 UUID"
+                    />
+                  );
+                }}
               </Field>
               <Button
                 variant="secondary"

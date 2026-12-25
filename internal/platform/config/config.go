@@ -37,17 +37,52 @@ type Config struct {
 	S3Bucket      string
 	S3Region      string
 
-	MailMode     string
-	SMTPTestHost string
-	SMTPTestPort int
-	MailFrom     string
-	SupportEmail string
-	AbuseEmail   string
+	MailMode             string
+	SMTPTestHost         string
+	SMTPTestPort         int
+	MailFrom             string
+	SupportEmail         string
+	AbuseEmail           string
+	AWSRegion            string
+	SESFromAddress       string
+	SESAccessKeyID       string
+	SESSecretAccessKey   string
+	SESEndpointURL       string
+	SESConfigurationSet  string
+	SESWebhookSecret     string
+	SNSTopicARNAllowlist string
 
-	AuthMode    string
-	ThreatMode  string
-	BillingMode string
-	DomainMode  string
+	AuthMode           string
+	GoogleClientID     string
+	GoogleClientSecret string
+	GoogleJWKSURL      string
+	GitHubClientID     string
+	GitHubClientSecret string
+	GitHubRedirectURL  string
+
+	ThreatMode         string
+	WebRiskAPIKey      string
+	WebRiskEndpointURL string
+
+	FilescanMode      string
+	ClamAVAddr        string
+	FilescanHTTPURL   string
+	FilescanHTTPToken string
+
+	BillingMode         string
+	StripeSecretKey     string
+	StripeAPIBaseURL    string
+	StripeWebhookSecret string
+	StripePriceMapJSON  string
+
+	DomainMode           string
+	CloudflareAPIToken   string
+	CloudflareZoneID     string
+	CloudflareAPIBaseURL string
+	CaddyAskAllowedCIDRs string
+
+	ErrorBaseURL      string
+	TrustedProxyCIDRs string
 
 	SessionSecret      string
 	FieldEncryptionKey string
@@ -94,10 +129,40 @@ func Load() (Config, error) {
 		MailFrom:                  envOr("MAIL_FROM", "noreply@linketic.test"),
 		SupportEmail:              envOr("SUPPORT_EMAIL", "support@linketic.test"),
 		AbuseEmail:                envOr("ABUSE_EMAIL", "abuse@linketic.test"),
+		AWSRegion:                 envOr("AWS_REGION", envOr("SES_REGION", "")),
+		SESFromAddress:            strings.TrimSpace(os.Getenv("SES_FROM_ADDRESS")),
+		SESAccessKeyID:            strings.TrimSpace(os.Getenv("SES_ACCESS_KEY_ID")),
+		SESSecretAccessKey:        strings.TrimSpace(os.Getenv("SES_SECRET_ACCESS_KEY")),
+		SESEndpointURL:            strings.TrimSpace(os.Getenv("SES_ENDPOINT_URL")),
+		SESConfigurationSet:       strings.TrimSpace(os.Getenv("SES_CONFIGURATION_SET")),
+		SESWebhookSecret:          strings.TrimSpace(os.Getenv("SES_WEBHOOK_SECRET")),
+		SNSTopicARNAllowlist:      strings.TrimSpace(os.Getenv("SNS_TOPIC_ARN_ALLOWLIST")),
 		AuthMode:                  envOr("AUTH_MODE", "local_fixture"),
+		GoogleClientID:            strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")),
+		GoogleClientSecret:        strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET")),
+		GoogleJWKSURL:             strings.TrimSpace(os.Getenv("GOOGLE_JWKS_URL")),
+		GitHubClientID:            strings.TrimSpace(os.Getenv("GITHUB_CLIENT_ID")),
+		GitHubClientSecret:        strings.TrimSpace(os.Getenv("GITHUB_CLIENT_SECRET")),
+		GitHubRedirectURL:         strings.TrimSpace(os.Getenv("GITHUB_REDIRECT_URL")),
 		ThreatMode:                envOr("THREAT_MODE", "fixture"),
+		WebRiskAPIKey:             strings.TrimSpace(os.Getenv("WEBRISK_API_KEY")),
+		WebRiskEndpointURL:        strings.TrimSpace(os.Getenv("WEBRISK_ENDPOINT_URL")),
+		FilescanMode:              envOr("FILESCAN_MODE", defaultFilescanMode(appEnv)),
+		ClamAVAddr:                strings.TrimSpace(os.Getenv("CLAMAV_ADDR")),
+		FilescanHTTPURL:           strings.TrimSpace(os.Getenv("FILESCAN_HTTP_URL")),
+		FilescanHTTPToken:         strings.TrimSpace(os.Getenv("FILESCAN_HTTP_TOKEN")),
 		BillingMode:               envOr("BILLING_MODE", "fixture"),
+		StripeSecretKey:           strings.TrimSpace(os.Getenv("STRIPE_SECRET_KEY")),
+		StripeAPIBaseURL:          strings.TrimSpace(os.Getenv("STRIPE_API_BASE_URL")),
+		StripeWebhookSecret:       strings.TrimSpace(os.Getenv("STRIPE_WEBHOOK_SECRET")),
+		StripePriceMapJSON:        strings.TrimSpace(os.Getenv("STRIPE_PRICE_MAP_JSON")),
 		DomainMode:                envOr("DOMAIN_MODE", "fixture"),
+		CloudflareAPIToken:        strings.TrimSpace(os.Getenv("CLOUDFLARE_API_TOKEN")),
+		CloudflareZoneID:          strings.TrimSpace(os.Getenv("CLOUDFLARE_ZONE_ID")),
+		CloudflareAPIBaseURL:      strings.TrimSpace(os.Getenv("CLOUDFLARE_API_BASE_URL")),
+		CaddyAskAllowedCIDRs:      strings.TrimSpace(os.Getenv("CADDY_ASK_ALLOWED_CIDRS")),
+		ErrorBaseURL:              strings.TrimSpace(os.Getenv("ERROR_BASE_URL")),
+		TrustedProxyCIDRs:         strings.TrimSpace(os.Getenv("TRUSTED_PROXY_CIDRS")),
 		SessionSecret:             strings.TrimSpace(os.Getenv("SESSION_SECRET")),
 		FieldEncryptionKey:        strings.TrimSpace(os.Getenv("FIELD_ENCRYPTION_KEY")),
 		AnalyticsDailyKey:         strings.TrimSpace(os.Getenv("ANALYTICS_DAILY_KEY")),
@@ -152,11 +217,12 @@ func (c Config) Validate() error {
 			errs = append(errs, "生产环境禁止设置 DEV_SECRETS_PATH")
 		}
 		for name, mode := range map[string]string{
-			"AUTH_MODE":    c.AuthMode,
-			"THREAT_MODE":  c.ThreatMode,
-			"BILLING_MODE": c.BillingMode,
-			"DOMAIN_MODE":  c.DomainMode,
-			"MAIL_MODE":    c.MailMode,
+			"AUTH_MODE":     c.AuthMode,
+			"THREAT_MODE":   c.ThreatMode,
+			"BILLING_MODE":  c.BillingMode,
+			"DOMAIN_MODE":   c.DomainMode,
+			"MAIL_MODE":     c.MailMode,
+			"FILESCAN_MODE": c.FilescanMode,
 		} {
 			lower := strings.ToLower(strings.TrimSpace(mode))
 			if lower == "" || lower == "fixture" || lower == "local_fixture" || lower == "mailpit" || lower == "mock" || lower == "fake" {
@@ -165,6 +231,8 @@ func (c Config) Validate() error {
 		}
 		if c.SessionSecret == "" {
 			errs = append(errs, "生产环境缺少 SESSION_SECRET")
+		} else if len(c.SessionSecret) < 32 {
+			errs = append(errs, "生产环境 SESSION_SECRET 长度必须 >= 32")
 		}
 		if c.FieldEncryptionKey == "" {
 			errs = append(errs, "生产环境缺少 FIELD_ENCRYPTION_KEY")
@@ -173,6 +241,8 @@ func (c Config) Validate() error {
 		}
 		if c.AnalyticsDailyKey == "" {
 			errs = append(errs, "生产环境缺少 ANALYTICS_DAILY_KEY")
+		} else if len(c.AnalyticsDailyKey) < 32 {
+			errs = append(errs, "生产环境 ANALYTICS_DAILY_KEY 长度必须 >= 32")
 		}
 		if !c.CookieSecure {
 			errs = append(errs, "生产环境必须启用 COOKIE_SECURE=true")
@@ -185,6 +255,18 @@ func (c Config) Validate() error {
 			if !strings.HasPrefix(strings.ToLower(origin), "https://") {
 				errs = append(errs, fmt.Sprintf("生产环境 %s 必须使用 https://，当前=%q", name, origin))
 			}
+		}
+	}
+
+	if c.AppEnv == "staging" {
+		if c.DevSecretsPath != "" {
+			errs = append(errs, "预发环境禁止设置 DEV_SECRETS_PATH")
+		}
+		if c.SessionSecret != "" && len(c.SessionSecret) < 32 {
+			errs = append(errs, "预发环境 SESSION_SECRET 长度必须 >= 32")
+		}
+		if c.AnalyticsDailyKey != "" && len(c.AnalyticsDailyKey) < 32 {
+			errs = append(errs, "预发环境 ANALYTICS_DAILY_KEY 长度必须 >= 32")
 		}
 	}
 
@@ -207,6 +289,13 @@ func (c Config) SessionCookieName() string {
 		return "__Host-lk"
 	}
 	return "lk_dev_session"
+}
+
+func defaultFilescanMode(appEnv string) string {
+	if appEnv == "development" || appEnv == "test" {
+		return "fixture"
+	}
+	return ""
 }
 
 func envOr(key, fallback string) string {

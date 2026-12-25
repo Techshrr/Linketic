@@ -41,12 +41,17 @@ func NewRouter(svc *Service, checks []httpapi.DependencyCheck) http.Handler {
 		})
 	})
 
-	// /_lk/report：跳官网举报表单，严禁通过 URL 转发敏感查询串
-	r.Get("/_lk/report", func(w http.ResponseWriter, req *http.Request) {
+	// /_lk/report：跳官网举报表单（兼容 GET/HEAD，严禁通过 URL 转发敏感查询串）
+	reportHandler := func(w http.ResponseWriter, req *http.Request) {
 		target := strings.TrimRight(svc.Config.WebOrigin, "/") + "/abuse"
 		setSafeVisitorHeaders(w)
 		http.Redirect(w, req, target, http.StatusFound)
-	})
+	}
+	r.Get("/_lk/report", reportHandler)
+	r.Head("/_lk/report", reportHandler)
+
+	// Caddy On-Demand TLS 白名单检查端（仅允许回环或 CADDY_ASK_ALLOWED_CIDRS）
+	r.Get("/_internal/caddy/ask", svc.HandleCaddyAsk)
 
 	r.Post("/_lk/unlock", svc.HandleUnlock)
 	r.Post("/_lk/claim", svc.HandleClaim)

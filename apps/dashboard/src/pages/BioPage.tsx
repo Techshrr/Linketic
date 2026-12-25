@@ -93,14 +93,14 @@ function makeBlock(type: BioBlock["type"]): BioBlock {
         id,
         type: "file_card",
         visible: true,
-        data: { resource_id: makeUuid(), label: "下载资料" },
+        data: { resource_id: "", label: "下载资料" },
       };
     case "embed_media":
       return {
         id,
         type: "embed_media",
         visible: true,
-        data: { provider: "youtube", video_id: "dQw4w9WgXcQ" },
+        data: { provider: "youtube", video_id: "" },
       };
   }
 }
@@ -175,7 +175,7 @@ function SortableBlockItem({
           className="min-w-0 flex-1 text-left"
         >
           <div className="truncate font-medium text-[var(--fg)]">{title}</div>
-          <div className="text-[11px] text-[var(--muted)]">
+          <div className="text-xs text-[var(--muted)]">
             {BLOCK_TYPE_LABEL[block.type]}
             {!block.visible ? " · 已隐藏" : ""}
           </div>
@@ -274,7 +274,14 @@ export function BioPage() {
     enabled: Boolean(user && wid),
   });
 
+  const fileResourcesQuery = useQuery({
+    queryKey: [...basePrefix, "resources", "file-list-for-bio"],
+    queryFn: ({ signal }) => queryWorkspaceResources(wid as string, { kind: "file", limit: 50 }, signal),
+    enabled: Boolean(user && wid),
+  });
+
   const bioItems = bioListQuery.data?.items ?? [];
+  const fileResourceItems = fileResourcesQuery.data?.items ?? [];
   const bioDomains = (domainsQuery.data ?? []).filter(
     (d) => (d.purpose === "bio" || d.purpose === "short") && d.state === "active",
   );
@@ -323,7 +330,16 @@ export function BioPage() {
     };
   }, [user, wid, activeBioId]);
 
-  // 未保存离开拦截（beforeunload）
+  // 未保存离开拦截（beforeunload）与卸载时清理自动保存定时器
+  useEffect(() => {
+    return () => {
+      if (autosaveTimerRef.current !== null) {
+        window.clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = null;
+      }
+    };
+  }, []);
+
   useEffect(() => {
     if (!dirty) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -483,7 +499,7 @@ export function BioPage() {
   return (
     <DashboardShell
       title="个人主页（Bio）"
-      subtitle={`${currentWs.name} · 草稿自动保存与候选审核发布分离（dnd-kit 拖动 + 键盘排序）`}
+      subtitle={`${currentWs.name} · 草稿自动保存与候选审核发布分离（支持拖动与键盘排序）`}
       actions={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -525,6 +541,11 @@ export function BioPage() {
                     setFuture((f) => [doc, ...f]);
                     setDoc(prev);
                     setDirty(true);
+                    setSavingState("idle");
+                    if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
+                    autosaveTimerRef.current = window.setTimeout(() => {
+                      void persistDraft(prev);
+                    }, 800);
                   }}
                 >
                   撤销
@@ -540,6 +561,11 @@ export function BioPage() {
                     setPast((p) => [...p, doc]);
                     setDoc(next);
                     setDirty(true);
+                    setSavingState("idle");
+                    if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
+                    autosaveTimerRef.current = window.setTimeout(() => {
+                      void persistDraft(next);
+                    }, 800);
                   }}
                 >
                   重做
@@ -690,14 +716,7 @@ export function BioPage() {
             <EmptyState
               kind="empty"
               title="还没有个人主页"
-              description="点击「新建主页」创建一个基于草稿/发布分离流程的安全主页。"
-              action={
-                canWrite ? (
-                  <Button variant="primary" onClick={() => setCreateOpen(true)}>
-                    新建个人主页
-                  </Button>
-                ) : undefined
-              }
+              description="点击右上角「新建主页」按钮创建一个基于草稿/发布分离流程的安全主页。"
             />
           </div>
         ) : (
@@ -850,7 +869,7 @@ export function BioPage() {
                         }
                         if (b.type === "divider") {
                           return (
-                            <div key={b.id} className="col-span-full border-t border-current/15 pt-2 text-center text-[11px] opacity-60">
+                            <div key={b.id} className="col-span-full border-t border-current/15 pt-2 text-center text-xs opacity-60">
                               {b.data.label ?? ""}
                             </div>
                           );
@@ -902,7 +921,7 @@ export function BioPage() {
                   </div>
 
                   {!doc.theme.hide_platform_branding ? (
-                    <footer className="mt-6 border-t border-current/10 pt-3 text-center text-[11px] opacity-60">
+                    <footer className="mt-6 border-t border-current/10 pt-3 text-center text-xs opacity-60">
                       由 Linketic 强力驱动
                     </footer>
                   ) : null}
@@ -1106,6 +1125,236 @@ export function BioPage() {
                           />
                         )}
                       </Field>
+                    ) : selectedBlock.type === "social_bar" ? (
+                      <div className="space-y-3">
+                        {selectedBlock.data.links.map((item, idx) => (
+                          <div key={idx} className="space-y-2 rounded-[var(--radius-control)] border border-[var(--line)] p-2.5">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-medium text-[var(--muted)]">社交项 #{idx + 1}</span>
+                              <button
+                                type="button"
+                                className="text-xs text-[var(--danger)]"
+                                onClick={() =>
+                                  commitDoc((prev) => ({
+                                    ...prev,
+                                    blocks: prev.blocks.map((b) =>
+                                      b.id === selectedBlock.id && b.type === "social_bar"
+                                        ? {
+                                            ...b,
+                                            data: {
+                                              links: b.data.links.filter((_, i) => i !== idx),
+                                            },
+                                          }
+                                        : b,
+                                    ),
+                                  }))
+                                }
+                              >
+                                移除
+                              </button>
+                            </div>
+                            <TextInput
+                              aria-label={`社交名称 ${idx + 1}`}
+                              placeholder="显示名称（如 GitHub）"
+                              value={item.label}
+                              onChange={(e) =>
+                                commitDoc((prev) => ({
+                                  ...prev,
+                                  blocks: prev.blocks.map((b) =>
+                                    b.id === selectedBlock.id && b.type === "social_bar"
+                                      ? {
+                                          ...b,
+                                          data: {
+                                            links: b.data.links.map((l, i) =>
+                                              i === idx ? { ...l, label: e.target.value } : l,
+                                            ),
+                                          },
+                                        }
+                                      : b,
+                                  ),
+                                }))
+                              }
+                            />
+                            <Select
+                              aria-label={`社交平台标识 ${idx + 1}`}
+                              value={item.network}
+                              onChange={(e) =>
+                                commitDoc((prev) => ({
+                                  ...prev,
+                                  blocks: prev.blocks.map((b) =>
+                                    b.id === selectedBlock.id && b.type === "social_bar"
+                                      ? {
+                                          ...b,
+                                          data: {
+                                            links: b.data.links.map((l, i) =>
+                                              i === idx
+                                                ? {
+                                                    ...l,
+                                                    network: e.target.value as
+                                                      | "x"
+                                                      | "github"
+                                                      | "youtube"
+                                                      | "linkedin"
+                                                      | "instagram"
+                                                      | "website",
+                                                  }
+                                                : l,
+                                            ),
+                                          },
+                                        }
+                                      : b,
+                                  ),
+                                }))
+                              }
+                            >
+                              <option value="github">GitHub</option>
+                              <option value="x">X / Twitter</option>
+                              <option value="youtube">YouTube</option>
+                              <option value="linkedin">LinkedIn</option>
+                              <option value="instagram">Instagram</option>
+                              <option value="website">个人网站</option>
+                            </Select>
+                            <TextInput
+                              aria-label={`社交链接 ${idx + 1}`}
+                              type="url"
+                              placeholder="https://..."
+                              value={item.url}
+                              onChange={(e) =>
+                                commitDoc((prev) => ({
+                                  ...prev,
+                                  blocks: prev.blocks.map((b) =>
+                                    b.id === selectedBlock.id && b.type === "social_bar"
+                                      ? {
+                                          ...b,
+                                          data: {
+                                            links: b.data.links.map((l, i) =>
+                                              i === idx ? { ...l, url: e.target.value } : l,
+                                            ),
+                                          },
+                                        }
+                                      : b,
+                                  ),
+                                }))
+                              }
+                            />
+                          </div>
+                        ))}
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() =>
+                            commitDoc((prev) => ({
+                              ...prev,
+                              blocks: prev.blocks.map((b) =>
+                                b.id === selectedBlock.id && b.type === "social_bar"
+                                  ? {
+                                      ...b,
+                                      data: {
+                                        links: [...b.data.links, { label: "新社交链接", network: "website", url: "https://example.com" }],
+                                      },
+                                    }
+                                  : b,
+                              ),
+                            }))
+                          }
+                        >
+                          + 添加社交图标
+                        </Button>
+                      </div>
+                    ) : selectedBlock.type === "file_card" ? (
+                      <>
+                        <Field label="卡片按钮文案">
+                          {(props) => (
+                            <TextInput
+                              {...props}
+                              value={selectedBlock.data.label}
+                              onChange={(e) =>
+                                commitDoc((prev) => ({
+                                  ...prev,
+                                  blocks: prev.blocks.map((b) =>
+                                    b.id === selectedBlock.id && b.type === "file_card"
+                                      ? { ...b, data: { ...b.data, label: e.target.value } }
+                                      : b,
+                                  ),
+                                }))
+                              }
+                            />
+                          )}
+                        </Field>
+                        <Field label="关联文件分享资源" help="仅可选择当前空间内的文件分享资源">
+                          {(props) => (
+                            <Select
+                              {...props}
+                              value={selectedBlock.data.resource_id}
+                              onChange={(e) =>
+                                commitDoc((prev) => ({
+                                  ...prev,
+                                  blocks: prev.blocks.map((b) =>
+                                    b.id === selectedBlock.id && b.type === "file_card"
+                                      ? { ...b, data: { ...b.data, resource_id: e.target.value } }
+                                      : b,
+                                  ),
+                                }))
+                              }
+                            >
+                              <option value="">请选择已创建的文件分享…</option>
+                              {fileResourceItems.map((fr) => (
+                                <option key={fr.id} value={fr.id}>
+                                  {fr.title || fr.slug}（/{fr.slug}）
+                                </option>
+                              ))}
+                            </Select>
+                          )}
+                        </Field>
+                        {fileResourceItems.length === 0 ? (
+                          <p className="text-xs text-[var(--muted)]">
+                            当前空间暂无文件分享资源，请先在「文件存储」上传文件并创建公开分享。
+                          </p>
+                        ) : null}
+                      </>
+                    ) : selectedBlock.type === "embed_media" ? (
+                      <>
+                        <Field label="媒体平台">
+                          {(props) => (
+                            <Select
+                              {...props}
+                              value={selectedBlock.data.provider}
+                              onChange={(e) =>
+                                commitDoc((prev) => ({
+                                  ...prev,
+                                  blocks: prev.blocks.map((b) =>
+                                    b.id === selectedBlock.id && b.type === "embed_media"
+                                      ? { ...b, data: { ...b.data, provider: e.target.value as "youtube" | "vimeo" } }
+                                      : b,
+                                  ),
+                                }))
+                              }
+                            >
+                              <option value="youtube">YouTube</option>
+                              <option value="vimeo">Vimeo</option>
+                            </Select>
+                          )}
+                        </Field>
+                        <Field label="视频 ID" help="仅展示点击跳转卡片，不在访客页自动加载第三方 iframe">
+                          {(props) => (
+                            <TextInput
+                              {...props}
+                              placeholder={selectedBlock.data.provider === "vimeo" ? "例如：数字视频 ID" : "例如：11 位视频 ID"}
+                              value={selectedBlock.data.video_id}
+                              onChange={(e) =>
+                                commitDoc((prev) => ({
+                                  ...prev,
+                                  blocks: prev.blocks.map((b) =>
+                                    b.id === selectedBlock.id && b.type === "embed_media"
+                                      ? { ...b, data: { ...b.data, video_id: e.target.value.trim() } }
+                                      : b,
+                                  ),
+                                }))
+                              }
+                            />
+                          )}
+                        </Field>
+                      </>
                     ) : null}
                   </div>
                 ) : null}

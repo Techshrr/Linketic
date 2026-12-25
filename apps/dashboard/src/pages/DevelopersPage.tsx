@@ -26,13 +26,13 @@ import { buildScopePrefix, useScope } from "../lib/scope";
 import { formatDateTime } from "../lib/resourceStatus";
 
 const SCOPE_OPTIONS = [
-  { key: "resources.read", label: "resources.read（读取短链、文件分享与文本资源）" },
-  { key: "resources.write", label: "resources.write（创建/编辑/暂停资源）" },
-  { key: "files.read", label: "files.read（查询文件对象与扫描状态）" },
-  { key: "files.write", label: "files.write（初始化与完成文件上传）" },
-  { key: "domains.read", label: "domains.read（查询域名列表与验证状态）" },
-  { key: "analytics.read", label: "analytics.read（读取统计摘要）" },
-  { key: "jobs.read", label: "jobs.read（查询异步任务进度）" },
+  { key: "resources.read", label: "读取短链、文件与文本资源" },
+  { key: "resources.write", label: "创建、编辑与暂停资源" },
+  { key: "files.read", label: "查询文件与扫描状态" },
+  { key: "files.write", label: "初始化与完成文件上传" },
+  { key: "domains.read", label: "查询域名与验证状态" },
+  { key: "analytics.read", label: "读取统计摘要数据" },
+  { key: "jobs.read", label: "查询异步任务进度" },
 ];
 
 export function DevelopersPage() {
@@ -209,11 +209,14 @@ export function DevelopersPage() {
                       >
                         <input
                           type="checkbox"
-                          className="mt-0.5 h-4 w-4 accent-[var(--brand)]"
+                          className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
                           checked={selectedScopes.includes(opt.key)}
                           onChange={() => toggleScope(opt.key)}
                         />
-                        <span>{opt.label}</span>
+                        <span className="min-w-0 leading-snug">
+                          <code className="block font-semibold text-[var(--fg)]">{opt.key}</code>
+                          <span className="text-[var(--muted)]">{opt.label}</span>
+                        </span>
                       </label>
                     ))}
                   </div>
@@ -229,11 +232,28 @@ export function DevelopersPage() {
               <div className="border-b border-[var(--line)] px-5 py-3.5">
                 <h2 className="text-base font-semibold text-[var(--fg)]">已签发密钥</h2>
               </div>
-              {keysQuery.isLoading ? (
+              {keysQuery.isError ? (
+                <div className="p-8">
+                  <EmptyState
+                    kind="error"
+                    title="加载 API 密钥失败"
+                    description={formatApiError(keysQuery.error)}
+                    action={
+                      <Button variant="secondary" onClick={() => void keysQuery.refetch()}>
+                        重试
+                      </Button>
+                    }
+                  />
+                </div>
+              ) : keysQuery.isLoading ? (
                 <p className="p-6 text-sm text-[var(--muted)]">正在加载密钥列表…</p>
               ) : keys.length === 0 ? (
                 <div className="p-8">
-                  <EmptyState kind="empty" title="还没有签发 API 密钥" />
+                  <EmptyState
+                    kind="empty"
+                    title="还没有签发 API 密钥"
+                    description="签发密钥后，可通过开放 API 自动化管理资源与读取统计数据。"
+                  />
                 </div>
               ) : (
                 <div className="overflow-x-auto">

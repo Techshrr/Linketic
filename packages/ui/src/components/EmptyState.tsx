@@ -16,8 +16,8 @@ export interface EmptyStateProps {
 
 const DEFAULTS: Record<EmptyStateKind, { title: string; description: string }> = {
   empty: {
-    title: "还没有内容",
-    description: "点击下方按钮创建第一条记录，创建后可随时编辑、复制或暂停。",
+    title: "暂无记录",
+    description: "当前暂无可展示的数据记录。",
   },
   "no-match": {
     title: "没有找到匹配项",

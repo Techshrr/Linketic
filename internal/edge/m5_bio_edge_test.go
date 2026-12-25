@@ -89,8 +89,15 @@ func TestEdgeM5BioRootDomainAndBrandingEntitlement(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		bg := context.Background()
-		_, _ = pool.Exec(bg, `DELETE FROM addresses WHERE domain_id = $1`, bioDomID)
-		_, _ = pool.Exec(bg, `DELETE FROM domains WHERE id = $1`, bioDomID)
+		mustExec := func(q string, args ...any) {
+			if _, err := pool.Exec(bg, q, args...); err != nil {
+				t.Errorf("M5 Bio 清理失败 SQL=%q: %v", q, err)
+			}
+		}
+		mustExec(`DELETE FROM addresses WHERE domain_id = $1`, bioDomID)
+		mustExec(`DELETE FROM domain_checks WHERE domain_id = $1`, bioDomID)
+		mustExec(`DELETE FROM edge_changes WHERE entity_id = $1`, bioDomID)
+		mustExec(`DELETE FROM domains WHERE id = $1`, bioDomID)
 	})
 
 	bioDoc := BioDoc{

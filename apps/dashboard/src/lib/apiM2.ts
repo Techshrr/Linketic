@@ -488,3 +488,19 @@ export async function listWorkspaceAudit(
   if (error || !data) throw toApiErr(response, error);
   return data;
 }
+
+export async function editWorkspace(
+  wid: string,
+  input: { name: string },
+): Promise<WorkspaceItem> {
+  const csrf = await ensureCsrf();
+  const { data, error, response } = await apiClient.PATCH("/workspaces/{wid}", {
+    params: {
+      path: { wid },
+      header: { "Idempotency-Key": createIdempotencyKey(), "X-CSRF-Token": csrf },
+    },
+    body: input,
+  });
+  if (error || !data) throw toApiErr(response, error);
+  return data;
+}

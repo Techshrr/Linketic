@@ -62,13 +62,19 @@ function formatTime(iso: string | undefined): string {
 export function ReportsQueuePage() {
   const { staff, role } = useStaffAuth();
   const [stateFilter, setStateFilter] = useState("");
+  const [keyword, setKeyword] = useState("");
+  const [cursor, setCursor] = useState<string | undefined>(undefined);
+  const [cursorStack, setCursorStack] = useState<string[]>([]);
 
   const query = useQuery({
-    queryKey: ["staff", role ?? "anon", "reports", stateFilter],
+    queryKey: ["staff", role ?? "anon", "reports", stateFilter, cursor ?? ""],
     queryFn: () => {
-      const qs = stateFilter ? `?state=${encodeURIComponent(stateFilter)}` : "";
+      const qs = new URLSearchParams();
+      if (stateFilter) qs.set("state", stateFilter);
+      if (cursor) qs.set("cursor", cursor);
+      const suffix = qs.toString() ? `?${qs.toString()}` : "";
       return staffFetch<{ items: StaffReportRow[]; next_cursor: string | null }>(
-        `/api/v1/staff/reports${qs}`,
+        `/api/v1/staff/reports${suffix}`,
       );
     },
     enabled: Boolean(staff),
@@ -92,7 +98,17 @@ export function ReportsQueuePage() {
     );
   }
 
-  const items = query.data?.items ?? [];
+  const rawItems = query.data?.items ?? [];
+  const nextCursor = query.data?.next_cursor ?? null;
+  const items = rawItems.filter((r) => {
+    const q = keyword.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      r.id.toLowerCase().includes(q) ||
+      (r.summary ?? "").toLowerCase().includes(q) ||
+      (r.subject_id ?? "").toLowerCase().includes(q)
+    );
+  });
 
   return (
     <AdminShell
@@ -101,20 +117,35 @@ export function ReportsQueuePage() {
     >
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="w-48">
-            <Select
-              aria-label="按举报状态筛选"
-              value={stateFilter}
-              onChange={(e) => setStateFilter(e.target.value)}
-            >
-              <option value="">全部状态</option>
-              <option value="received">待分派</option>
-              <option value="triaged">已分派</option>
-              <option value="investigating">核查中</option>
-              <option value="restricted">已限制</option>
-              <option value="dismissed">已驳回</option>
-              <option value="restored">已恢复</option>
-            </Select>
+          <div className="flex flex-1 flex-wrap items-center gap-2">
+            <div className="w-full max-w-[260px]">
+              <TextInput
+                type="search"
+                aria-label="搜索举报工单"
+                placeholder="搜索摘要、工单 ID 或关联对象…"
+                value={keyword}
+                onChange={(e) => setKeyword(e.target.value)}
+              />
+            </div>
+            <div className="w-full max-w-[220px]">
+              <Select
+                aria-label="按举报状态筛选"
+                value={stateFilter}
+                onChange={(e) => {
+                  setStateFilter(e.target.value);
+                  setCursor(undefined);
+                  setCursorStack([]);
+                }}
+              >
+                <option value="">全部状态</option>
+                <option value="received">待分派</option>
+                <option value="triaged">已分派</option>
+                <option value="investigating">核查中</option>
+                <option value="restricted">已限制</option>
+                <option value="dismissed">已驳回</option>
+                <option value="restored">已恢复</option>
+              </Select>
+            </div>
           </div>
           <Button variant="secondary" size="sm" onClick={() => void query.refetch()}>
             刷新队列
@@ -145,7 +176,8 @@ export function ReportsQueuePage() {
               <EmptyState kind="empty" title="当前队列无举报工单" description="免登录举报提交后将按时间排序进入此队列。" />
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+              <div className="overflow-x-auto">
               <table className="w-full border-collapse text-sm">
                 <thead>
                   <tr className="border-b border-[var(--line)] text-left text-xs text-[var(--muted)]">
@@ -161,21 +193,21 @@ export function ReportsQueuePage() {
                   {items.map((row) => {
                     const meta = STATE_META[row.state] ?? { label: row.state, tone: "neutral" as const };
                     return (
-                      <tr key={row.id} className="hover:bg-[var(--surface-subtle)]">
-                        <td className="px-4 py-3">
+                      <tr key={row.id} className="adm-row-hover">
+                        <td className="max-w-[260px] px-4 py-3">
                           <Link
                             to="/reports/$id"
                             params={{ id: row.id }}
-                            className="font-medium text-[var(--fg)] no-underline hover:text-[var(--brand)]"
+                            className="block truncate font-medium text-[var(--fg)] no-underline hover:text-[var(--brand)]"
                           >
                             {row.summary || row.id}
                           </Link>
-                          <div className="lk-mono text-[11px] text-[var(--muted)]">{row.id}</div>
+                          <div className="lk-mono max-w-[200px] truncate text-xs text-[var(--muted)]" title={row.id}>{row.id}</div>
                         </td>
                         <td className="px-4 py-3 text-xs">
                           {CATEGORY_ZH[row.category] ?? row.category}
                         </td>
-                        <td className="lk-mono px-4 py-3 text-xs text-[var(--muted)]">
+                        <td className="lk-mono max-w-[160px] truncate px-4 py-3 text-xs text-[var(--muted)]" title={row.subject_id ?? ""}>
                           {row.subject_id ?? "—"}
                         </td>
                         <td className="px-4 py-3">
@@ -199,6 +231,35 @@ export function ReportsQueuePage() {
                 </tbody>
               </table>
             </div>
+            {cursorStack.length > 0 || nextCursor ? (
+              <div className="flex items-center justify-end gap-2 border-t border-[var(--line)] px-4 py-3">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={cursorStack.length === 0}
+                  onClick={() => {
+                    const prev = cursorStack[cursorStack.length - 1];
+                    setCursorStack((s) => s.slice(0, -1));
+                    setCursor(prev || undefined);
+                  }}
+                >
+                  上一页
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={!nextCursor}
+                  onClick={() => {
+                    if (!nextCursor) return;
+                    setCursorStack((s) => [...s, cursor ?? ""]);
+                    setCursor(nextCursor);
+                  }}
+                >
+                  下一页
+                </Button>
+              </div>
+            ) : null}
+          </>
           )}
         </div>
       </div>
@@ -320,25 +381,25 @@ export function ReportDetailPage() {
 
                 <dl className="grid gap-3 border-t border-[var(--line)] pt-4 text-sm sm:grid-cols-2">
                   <div className="rounded-[var(--radius-control)] bg-[var(--surface-subtle)] p-3">
-                    <dt className="text-[11px] font-medium text-[var(--muted)]">举报类别</dt>
+                    <dt className="text-xs font-medium text-[var(--muted)]">举报类别</dt>
                     <dd className="mt-1 text-xs font-medium text-[var(--fg)]">
-                      {CATEGORY_ZH[row.category] ?? row.category}（<code>{row.category}</code>）
+                      {CATEGORY_ZH[row.category] ?? row.category}
                     </dd>
                   </div>
                   <div className="rounded-[var(--radius-control)] bg-[var(--surface-subtle)] p-3">
-                    <dt className="text-[11px] font-medium text-[var(--muted)]">关联对象 ID</dt>
+                    <dt className="text-xs font-medium text-[var(--muted)]">关联对象 ID</dt>
                     <dd className="lk-mono mt-1 break-all text-xs font-medium text-[var(--fg)]">
                       {row.subject_id ?? "未关联内部资源"}
                     </dd>
                   </div>
                   <div className="rounded-[var(--radius-control)] bg-[var(--surface-subtle)] p-3">
-                    <dt className="text-[11px] font-medium text-[var(--muted)]">当前状态</dt>
+                    <dt className="text-xs font-medium text-[var(--muted)]">当前状态</dt>
                     <dd className="mt-1 text-xs font-medium text-[var(--fg)]">
-                      {meta?.label ?? row.state}（<code>{row.state}</code>）
+                      {meta?.label ?? row.state}
                     </dd>
                   </div>
                   <div className="rounded-[var(--radius-control)] bg-[var(--surface-subtle)] p-3">
-                    <dt className="text-[11px] font-medium text-[var(--muted)]">提交时间</dt>
+                    <dt className="text-xs font-medium text-[var(--muted)]">提交时间</dt>
                     <dd className="lk-tabular mt-1 text-xs font-medium text-[var(--fg)]">
                       {formatTime(row.created_at)}
                     </dd>

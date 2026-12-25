@@ -111,9 +111,18 @@ export function QuotaBar({
       >
         {isDisabled || hasLimit ? (
           <>
-            <span className="lk-quota-used" style={{ width: `${usedPct}%` }} />
+            <span
+              className="lk-quota-used"
+              style={{ transform: `scaleX(${usedPct / 100})` }}
+            />
             {safeReserved > 0 && !isDisabled ? (
-              <span className="lk-quota-reserved" style={{ width: `${reservedPct}%` }} />
+              <span
+                className="lk-quota-reserved"
+                style={{
+                  left: `${usedPct}%`,
+                  transform: `scaleX(${reservedPct / 100})`,
+                }}
+              />
             ) : null}
           </>
         ) : null}

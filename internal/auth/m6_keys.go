@@ -352,11 +352,14 @@ func (s *Service) serveWithAPIKey(w http.ResponseWriter, r *http.Request, rawKey
 		}
 	}
 
-	// 轻量更新 last_used_at
+	// 轻量节流更新 last_used_at（每 60s 最多写一次，ENG-P2-08）
 	go func(id uuid.UUID) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		_, _ = s.Pool.Exec(ctx, `UPDATE api_keys SET last_used_at = now() WHERE id = $1`, id)
+		_, _ = s.Pool.Exec(ctx, `
+			UPDATE api_keys SET last_used_at = now()
+			WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '60 seconds')
+		`, id)
 	}(keyID)
 
 	principal := httpapi.AuthPrincipal{

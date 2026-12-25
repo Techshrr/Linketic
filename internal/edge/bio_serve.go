@@ -73,7 +73,7 @@ func (s *Service) serveBioResource(w http.ResponseWriter, r *http.Request, entry
 		return
 	}
 
-	// 每次实时回源读取线上快照与套餐 hide_brand 权益（AT-045：绝不信任缓存或前端开关）
+	// 每次实时回源读取线上快照与套餐 hide_brand 权益（AT-045：绝不信任缓存或前端开关；封禁空间拒发 ENG-P0-03）
 	var (
 		wsID       uuid.UUID
 		payloadRaw []byte
@@ -84,8 +84,8 @@ func (s *Service) serveBioResource(w http.ResponseWriter, r *http.Request, entry
 		FROM resources r
 		JOIN workspaces w ON w.id = r.workspace_id
 		JOIN plan_versions pv ON pv.id = w.plan_id
-		WHERE r.id = $1
-	`, resUUID).Scan(&wsID, &payloadRaw, &limitsRaw)
+		WHERE r.id = $1 AND w.state = 'active' AND w.region = $2
+	`, resUUID, s.Config.Region).Scan(&wsID, &payloadRaw, &limitsRaw)
 	if err != nil {
 		s.renderServiceUnavailable(w, r)
 		return
@@ -322,7 +322,7 @@ func renderBioHTML(doc BioDoc, theme, layout, brandColor, btnStyle string, hideB
 				continue
 			}
 			blocksHTML.WriteString(fmt.Sprintf(
-				`<a class="card link-card btn-%s%s" href="%s" target="_blank" rel="noopener noreferrer nofollow"><span class="link-label">%s</span><span class="link-arrow" aria-hidden="true">↗</span></a>`+"\n",
+				`<a class="card link-card btn-%s%s" href="%s" target="_blank" rel="noopener noreferrer nofollow"><span class="link-label">%s</span><svg class="link-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7"/><path d="M8 7h9v9"/></svg></a>`+"\n",
 				htmltpl.EscapeString(btnStyle), spanClass, htmltpl.EscapeString(href), htmltpl.EscapeString(strings.TrimSpace(d.Label)),
 			))
 
@@ -433,7 +433,11 @@ func renderBioHTML(doc BioDoc, theme, layout, brandColor, btnStyle string, hideB
 
 	bg, surface, ink, muted, border := "#f4f6fa", "#ffffff", "#172033", "#475569", "#dce1e9"
 	if theme == "carbon_dark" {
-		bg, surface, ink, muted, border = "#0f172a", "#1e293b", "#f1f5f9", "#94a3b8", "#334155"
+		// 统一对齐主站 tokens.css 暗色高对比色板（>8:1）
+		bg, surface, ink, muted, border = "#10141c", "#171e2a", "#f2f5fa", "#b6c3d6", "#2b3547"
+		if brandColor == "#60a5fa" || brandColor == "#1649c6" {
+			brandColor = "#a0bbff"
+		}
 	}
 
 	return fmt.Sprintf(`<!DOCTYPE html>
@@ -456,8 +460,9 @@ h1{font-size:24px;margin:0 0 8px;word-break:break-word}
 .grid.layout-grid_2col,.grid.layout-bento{grid-template-columns:repeat(2,minmax(0,1fr))}
 .span-2{grid-column:1 / -1}
 @media(max-width:520px){.grid.layout-grid_2col,.grid.layout-bento{grid-template-columns:1fr}.wrap{padding:0}body{padding:20px 12px 32px}}
-.card{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;background:var(--surface);color:var(--ink);border:1px solid var(--border);text-decoration:none;font-weight:600;transition:transform .12s ease,border-color .12s ease;word-break:break-word}
-.card:hover{border-color:var(--brand);transform:translateY(-1px)}
+.card{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;background:var(--surface);color:var(--ink);border:1px solid var(--border);text-decoration:none;font-weight:600;transition:transform 140ms cubic-bezier(0.23,1,0.32,1),border-color 140ms cubic-bezier(0.23,1,0.32,1);word-break:break-word}
+@media(hover:hover) and (pointer:fine){.card:hover{border-color:var(--brand);transform:translateY(-1px)}}
+.card:active{transform:scale(0.98)}
 .card:focus-visible,.social-chip:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .btn-pill{border-radius:999px}
 .btn-rounded{border-radius:12px}
@@ -470,8 +475,9 @@ h1{font-size:24px;margin:0 0 8px;word-break:break-word}
 .blk-divider::before,.blk-divider::after{content:"";flex:1;height:1px;background:var(--border)}
 .blk-hr{border:none;border-top:1px solid var(--border);margin:10px 0}
 .social-bar{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:4px 0}
-.social-chip{padding:7px 14px;border-radius:999px;background:var(--surface);border:1px solid var(--border);color:var(--ink);text-decoration:none;font-size:14px;font-weight:500}
-.social-chip:hover{border-color:var(--brand);color:var(--brand)}
+.social-chip{padding:7px 14px;border-radius:999px;background:var(--surface);border:1px solid var(--border);color:var(--ink);text-decoration:none;font-size:14px;font-weight:500;transition:transform 140ms cubic-bezier(0.23,1,0.32,1),border-color 140ms cubic-bezier(0.23,1,0.32,1),color 140ms cubic-bezier(0.23,1,0.32,1)}
+@media(hover:hover) and (pointer:fine){.social-chip:hover{border-color:var(--brand);color:var(--brand)}}
+.social-chip:active{transform:scale(0.97)}
 .badge-file,.badge-muted{font-size:12px;padding:2px 8px;border-radius:999px;flex-shrink:0}
 .badge-file{background:var(--brand);color:#fff}
 .badge-muted{background:var(--border);color:var(--muted)}
@@ -481,7 +487,7 @@ h1{font-size:24px;margin:0 0 8px;word-break:break-word}
 .media-title{font-size:15px;font-weight:600}
 .media-sub{font-size:13px;color:var(--muted);font-weight:400}
 .bio-footer{margin-top:32px;padding-top:14px;border-top:1px solid var(--border);text-align:center;font-size:13px;color:var(--muted)}
-.bio-footer a{color:var(--brand);text-decoration:none}
+.bio-footer a{color:var(--brand);text-decoration:underline;text-underline-offset:3px}
 </style>
 </head>
 <body>

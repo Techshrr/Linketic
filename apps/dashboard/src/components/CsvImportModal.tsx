@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Field, Select, X } from "@linketic/ui";
 import { formatApiError } from "../lib/api";
 import { getWorkspaceJob } from "../lib/apiM3";
 import { importCsvResources, listFiles, type JobData } from "../lib/apiM4";
+import { formatJobStateZh } from "../lib/meta";
 
 export interface CsvImportModalProps {
   open: boolean;
@@ -14,7 +15,7 @@ export interface CsvImportModalProps {
 
 /**
  * CSV 批量导入弹窗（严格对齐 OpenAPI ImportCsvInput { file_id, dry_run }）。
- * 先调用 dry_run=true 预检，再确认正式异步导入并轮询 Job 进度。
+ * 先调用 dry_run=true 预检，再确认正式异步导入并轮询 Job 进度（关闭/卸载自动清理定时器）。
  */
 export function CsvImportModal({ open, onClose, workspaceId, onImported }: CsvImportModalProps) {
   const [selectedFileId, setSelectedFileId] = useState("");
@@ -22,6 +23,21 @@ export function CsvImportModal({ open, onClose, workspaceId, onImported }: CsvIm
   const [error, setError] = useState<string | null>(null);
   const [job, setJob] = useState<JobData | null>(null);
   const [dryRunDone, setDryRunDone] = useState(false);
+  const pollTimerRef = useRef<number | null>(null);
+
+  const stopPolling = () => {
+    if (pollTimerRef.current !== null) {
+      window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    if (!open) {
+      stopPolling();
+    }
+    return () => stopPolling();
+  }, [open]);
 
   const filesQuery = useQuery({
     queryKey: ["csv-import-files", workspaceId],
@@ -36,16 +52,17 @@ export function CsvImportModal({ open, onClose, workspaceId, onImported }: CsvIm
   );
 
   const pollJob = (jobId: string) => {
-    const timer = window.setInterval(() => {
+    stopPolling();
+    pollTimerRef.current = window.setInterval(() => {
       void getWorkspaceJob(workspaceId, jobId)
         .then((latest) => {
           setJob(latest);
           if (latest.state === "succeeded" || latest.state === "failed" || latest.state === "cancelled") {
-            window.clearInterval(timer);
+            stopPolling();
             if (latest.state === "succeeded") onImported();
           }
         })
-        .catch(() => window.clearInterval(timer));
+        .catch(() => stopPolling());
     }, 1000);
   };
 
@@ -101,6 +118,7 @@ export function CsvImportModal({ open, onClose, workspaceId, onImported }: CsvIm
                   setSelectedFileId(e.target.value);
                   setDryRunDone(false);
                   setJob(null);
+                  stopPolling();
                 }}
               >
                 <option value="">请选择文件…</option>
@@ -119,7 +137,7 @@ export function CsvImportModal({ open, onClose, workspaceId, onImported }: CsvIm
 
           {job ? (
             <Alert tone={job.state === "failed" ? "danger" : job.state === "succeeded" ? "ok" : "info"}>
-              任务 ID：<code className="text-xs">{job.id}</code> · 状态：<strong>{job.state}</strong> · 进度：{job.progress}%
+              任务 ID：<code className="text-xs">{job.id}</code> · 状态：<strong>{formatJobStateZh(job.state)}</strong> · 进度：{job.progress}%
               {job.error_code ? `（错误：${job.error_code}）` : ""}
             </Alert>
           ) : null}
@@ -135,7 +153,7 @@ export function CsvImportModal({ open, onClose, workspaceId, onImported }: CsvIm
               disabled={!selectedFileId}
               onClick={() => void runImport(true)}
             >
-              预检（dry_run）
+              执行预检
             </Button>
             <Button
               variant="primary"

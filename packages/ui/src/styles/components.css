@@ -14,8 +14,10 @@
   white-space: nowrap;
 }
 
-.lk-brand:hover {
-  color: var(--fg);
+@media (hover: hover) and (pointer: fine) {
+  .lk-brand:hover {
+    color: var(--fg);
+  }
 }
 
 .lk-brand-glyph {
@@ -50,15 +52,17 @@
   background: transparent;
   color: var(--fg);
   cursor: pointer;
-  transition: background-color var(--fast) var(--ease-standard),
-    border-color var(--fast) var(--ease-standard),
-    color var(--fast) var(--ease-standard),
-    transform var(--fast) var(--ease-standard);
+  transition: background-color var(--fast) var(--ease-out),
+    border-color var(--fast) var(--ease-out),
+    color var(--fast) var(--ease-out),
+    transform var(--fast) var(--ease-out);
 }
 
-.lk-icon-btn:hover:not(:disabled) {
-  background: var(--surface-subtle);
-  border-color: var(--line);
+@media (hover: hover) and (pointer: fine) {
+  .lk-icon-btn:hover:not(:disabled) {
+    background: var(--surface-subtle);
+    border-color: var(--line);
+  }
 }
 
 .lk-icon-btn:active:not(:disabled) {
@@ -113,15 +117,15 @@
   white-space: nowrap;
   cursor: pointer;
   user-select: none;
-  transition: background-color var(--fast) var(--ease-standard),
-    border-color var(--fast) var(--ease-standard),
-    color var(--fast) var(--ease-standard),
-    opacity var(--fast) var(--ease-standard),
-    transform var(--fast) var(--ease-standard);
+  transition: background-color var(--fast) var(--ease-out),
+    border-color var(--fast) var(--ease-out),
+    color var(--fast) var(--ease-out),
+    opacity var(--fast) var(--ease-out),
+    transform var(--fast) var(--ease-out);
 }
 
 .lk-btn:active:not(:disabled):not([aria-disabled="true"]) {
-  transform: translateY(1px);
+  transform: scale(0.97);
 }
 
 .lk-btn:disabled,
@@ -152,10 +156,12 @@
   border-color: var(--brand);
 }
 
-.lk-btn-primary:hover:not(:disabled):not([aria-disabled="true"]) {
-  background: var(--brand-hover);
-  border-color: var(--brand-hover);
-  color: var(--on-brand);
+@media (hover: hover) and (pointer: fine) {
+  .lk-btn-primary:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--brand-hover);
+    border-color: var(--brand-hover);
+    color: var(--on-brand);
+  }
 }
 
 .lk-btn-secondary {
@@ -164,10 +170,12 @@
   border-color: var(--line);
 }
 
-.lk-btn-secondary:hover:not(:disabled):not([aria-disabled="true"]) {
-  background: var(--surface-subtle);
-  border-color: var(--control);
-  color: var(--fg);
+@media (hover: hover) and (pointer: fine) {
+  .lk-btn-secondary:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--surface-subtle);
+    border-color: var(--control);
+    color: var(--fg);
+  }
 }
 
 .lk-btn-ghost {
@@ -176,24 +184,24 @@
   border-color: transparent;
 }
 
-.lk-btn-ghost:hover:not(:disabled):not([aria-disabled="true"]) {
-  background: var(--surface-subtle);
-  color: var(--fg);
+@media (hover: hover) and (pointer: fine) {
+  .lk-btn-ghost:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--surface-subtle);
+    color: var(--fg);
+  }
 }
 
 .lk-btn-danger {
   background: var(--danger);
-  color: #fff;
+  color: var(--on-danger);
   border-color: var(--danger);
 }
 
-[data-theme="dark"] .lk-btn-danger {
-  color: #2b060c;
-}
-
-.lk-btn-danger:hover:not(:disabled):not([aria-disabled="true"]) {
-  background: var(--danger-hover);
-  border-color: var(--danger-hover);
+@media (hover: hover) and (pointer: fine) {
+  .lk-btn-danger:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--danger-hover);
+    border-color: var(--danger-hover);
+  }
 }
 
 @media (max-width: 767px) {
@@ -258,10 +266,12 @@
   opacity: 0.85;
 }
 
-.lk-input:hover:not(:disabled):not([aria-invalid="true"]),
-.lk-select:hover:not(:disabled):not([aria-invalid="true"]),
-.lk-textarea:hover:not(:disabled):not([aria-invalid="true"]) {
-  border-color: var(--fg);
+@media (hover: hover) and (pointer: fine) {
+  .lk-input:hover:not(:disabled):not([aria-invalid="true"]),
+  .lk-select:hover:not(:disabled):not([aria-invalid="true"]),
+  .lk-textarea:hover:not(:disabled):not([aria-invalid="true"]) {
+    border-color: var(--fg);
+  }
 }
 
 .lk-input:disabled,
@@ -427,7 +437,6 @@
   gap: var(--s3);
   padding: var(--s3) var(--s4);
   border: 1px solid var(--line);
-  border-left-width: 3px;
   border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--fg);
@@ -463,7 +472,7 @@
 }
 
 .lk-alert-info {
-  border-left-color: var(--brand);
+  border-color: color-mix(in srgb, var(--brand) 28%, var(--line));
   background: var(--brand-soft);
 }
 .lk-alert-info .lk-alert-icon {
@@ -471,7 +480,7 @@
 }
 
 .lk-alert-ok {
-  border-left-color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 28%, var(--line));
   background: var(--ok-soft);
 }
 .lk-alert-ok .lk-alert-icon {
@@ -479,7 +488,7 @@
 }
 
 .lk-alert-warn {
-  border-left-color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 32%, var(--line));
   background: var(--warn-soft);
 }
 .lk-alert-warn .lk-alert-icon {
@@ -487,7 +496,7 @@
 }
 
 .lk-alert-danger {
-  border-left-color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 30%, var(--line));
   background: var(--danger-soft);
 }
 .lk-alert-danger .lk-alert-icon {
@@ -495,6 +504,37 @@
 }
 
 /* -------- ConfirmDialog -------- */
+@keyframes lk-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes lk-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes lk-popover-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 .lk-dialog-backdrop {
   position: fixed;
   inset: 0;
@@ -504,6 +544,7 @@
   justify-content: center;
   padding: var(--s4);
   background: var(--backdrop);
+  animation: lk-fade-in 150ms var(--ease-out);
 }
 
 .lk-dialog {
@@ -519,6 +560,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--s4);
+  animation: lk-dialog-in 180ms var(--ease-out);
 }
 
 .lk-dialog-header {
@@ -705,7 +747,6 @@
 
 .lk-quota-track {
   position: relative;
-  display: flex;
   width: 100%;
   height: 10px;
   overflow: hidden;
@@ -715,9 +756,14 @@
 }
 
 .lk-quota-used {
+  position: absolute;
+  inset: 0;
+  width: 100%;
   height: 100%;
   background: var(--brand);
-  transition: width var(--normal) var(--ease-standard);
+  transform-origin: left center;
+  transition: transform 180ms var(--ease-out);
+  will-change: transform;
 }
 
 .lk-quota[data-state="warn"] .lk-quota-used {
@@ -729,6 +775,10 @@
 }
 
 .lk-quota-reserved {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 100%;
   height: 100%;
   background: repeating-linear-gradient(
     -45deg,
@@ -737,7 +787,9 @@
     color-mix(in srgb, var(--warn) 32%, transparent) 4px,
     color-mix(in srgb, var(--warn) 32%, transparent) 8px
   );
-  transition: width var(--normal) var(--ease-standard);
+  transform-origin: left center;
+  transition: transform 180ms var(--ease-out);
+  will-change: transform;
 }
 
 .lk-quota-meta {
@@ -1037,6 +1089,8 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  transform-origin: top right;
+  animation: lk-popover-in 150ms var(--ease-out);
 }
 
 .lk-table-col-option {
@@ -1051,8 +1105,10 @@
   cursor: pointer;
 }
 
-.lk-table-col-option:hover {
-  background: var(--surface-subtle);
+@media (hover: hover) and (pointer: fine) {
+  .lk-table-col-option:hover {
+    background: var(--surface-subtle);
+  }
 }
 
 .lk-table-scroll {
@@ -1095,8 +1151,10 @@
   border-bottom: 0;
 }
 
-.lk-table tbody tr:hover {
-  background: color-mix(in srgb, var(--surface-subtle) 60%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  .lk-table tbody tr:hover {
+    background: color-mix(in srgb, var(--surface-subtle) 60%, transparent);
+  }
 }
 
 .lk-table tbody tr[data-selected="true"] {
@@ -1137,9 +1195,11 @@
   cursor: pointer;
 }
 
-.lk-table-sort-btn:hover {
-  color: var(--fg);
-  background: var(--surface-hover);
+@media (hover: hover) and (pointer: fine) {
+  .lk-table-sort-btn:hover {
+    color: var(--fg);
+    background: var(--surface-hover);
+  }
 }
 
 .lk-table-loading {

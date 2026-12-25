@@ -138,7 +138,7 @@ export function AdminShell({
                   <Icon name={item.icon} size="navigation" />
                   <span>{item.label}</span>
                 </span>
-                <span className="lk-mono text-[10px] text-[var(--muted)]">{item.role}</span>
+                <span className="lk-mono text-xs text-[var(--muted)]">{item.role}</span>
               </Link>
             );
           })}
@@ -177,12 +177,19 @@ export function AdminShell({
           <div className="flex shrink-0 items-center gap-2">
             {staff ? (
               <div className="hidden sm:block">
-                <StatusBadge
-                  tone="ok"
-                  icon="ok"
-                  label={staff.label || staff.display_name || staff.email || "授权员工"}
-                  reason={role ?? staff.facts?.role ?? undefined}
-                />
+                {(() => {
+                  const staffLabel = staff.label || staff.display_name || staff.email || "授权员工";
+                  const rawRole = role ?? staff.facts?.role ?? undefined;
+                  const showReason = Boolean(rawRole && !staffLabel.toLowerCase().includes(rawRole.toLowerCase()));
+                  return (
+                    <StatusBadge
+                      tone="ok"
+                      icon="ok"
+                      label={staffLabel}
+                      reason={showReason ? rawRole : undefined}
+                    />
+                  );
+                })()}
               </div>
             ) : (
               <div className="hidden sm:block">

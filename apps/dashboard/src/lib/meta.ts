@@ -1,0 +1,159 @@
+/**
+ * 控制台公共元信息（GET /api/v1/meta，不含任何敏感凭证）与统一简体中文格式化工具。
+ */
+export interface PublicMeta {
+  service?: string;
+  region?: string;
+  version?: string;
+  auth_mode?: "live" | "local_fixture" | string;
+  billing_mode?: "live" | "fixture" | string;
+  google_client_id?: string;
+  enable_google_onetap?: boolean;
+  edge_origin?: string;
+  web_origin?: string;
+}
+
+let metaPromise: Promise<PublicMeta> | null = null;
+let cachedMeta: PublicMeta | null = null;
+
+export async function fetchPublicMeta(): Promise<PublicMeta> {
+  if (cachedMeta) return cachedMeta;
+  if (!metaPromise) {
+    metaPromise = fetch("/api/v1/meta", {
+      method: "GET",
+      credentials: "include",
+      headers: { Accept: "application/json" },
+    })
+      .then(async (res) => {
+        if (!res.ok) return {};
+        const data = (await res.json()) as PublicMeta;
+        cachedMeta = data ?? {};
+        return cachedMeta;
+      })
+      .catch(() => ({}));
+  }
+  return metaPromise;
+}
+
+export function getEdgeTestUrl(slug: string, meta?: PublicMeta | null): string | null {
+  const configured =
+    (typeof import.meta.env.VITE_EDGE_ORIGIN === "string" ? import.meta.env.VITE_EDGE_ORIGIN.trim() : "") ||
+    meta?.edge_origin?.trim() ||
+    "";
+  const base = configured || (import.meta.env.DEV ? "http://127.0.0.1:18081" : "");
+  if (!base) return null;
+  const cleanBase = base.replace(/\/+$/, "");
+  const cleanSlug = slug.replace(/^\/+/, "");
+  return `${cleanBase}/${cleanSlug}`;
+}
+
+export function getWebLegalUrl(doc: "terms" | "privacy", meta?: PublicMeta | null): string {
+  const configured =
+    (typeof import.meta.env.VITE_WEB_ORIGIN === "string" ? import.meta.env.VITE_WEB_ORIGIN.trim() : "") ||
+    meta?.web_origin?.trim() ||
+    "";
+  const base = configured || (import.meta.env.DEV ? "http://127.0.0.1:4321" : "");
+  if (!base) return `/legal/${doc}`;
+  return `${base.replace(/\/+$/, "")}/legal/${doc}`;
+}
+
+/** 十进制字节格式化（1 GB = 1,000,000,000 B），与官网 /pricing 计费口径严格一致 */
+export function formatDecimalBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1_000) return `${Math.round(bytes)} B`;
+  if (bytes < 1_000_000) return `${(bytes / 1_000).toFixed(bytes % 1_000 === 0 ? 0 : 1)} KB`;
+  if (bytes < 1_000_000_000) return `${(bytes / 1_000_000).toFixed(bytes % 1_000_000 === 0 ? 0 : 1)} MB`;
+  if (bytes < 1_000_000_000_000) {
+    const gb = bytes / 1_000_000_000;
+    return `${Number.isInteger(gb) ? gb : gb.toFixed(2).replace(/\.?0+$/, "")} GB`;
+  }
+  const tb = bytes / 1_000_000_000_000;
+  return `${Number.isInteger(tb) ? tb : tb.toFixed(2).replace(/\.?0+$/, "")} TB`;
+}
+
+export function formatTierNameZh(tier: string): string {
+  switch (tier.toLowerCase()) {
+    case "free":
+      return "免费版";
+    case "lite":
+      return "轻量版";
+    case "pro":
+      return "专业版";
+    case "business":
+      return "商业版";
+    case "enterprise":
+      return "企业版";
+    default:
+      return tier;
+  }
+}
+
+export function formatJobStateZh(state: string): string {
+  switch (state.toLowerCase()) {
+    case "queued":
+      return "排队中";
+    case "running":
+      return "执行中";
+    case "succeeded":
+      return "已完成";
+    case "failed":
+      return "失败";
+    case "cancelled":
+    case "canceled":
+      return "已取消";
+    case "pending":
+      return "待处理";
+    default:
+      return state;
+  }
+}
+
+export function formatReviewZh(review: string): string {
+  switch (review.toLowerCase()) {
+    case "approved":
+      return "审核通过";
+    case "pending":
+      return "安全审核中";
+    case "blocked":
+      return "安全拦截";
+    case "error":
+      return "审核异常";
+    default:
+      return review;
+  }
+}
+
+export function formatAuthMethodZh(method: string): string {
+  switch (method.toLowerCase()) {
+    case "password":
+      return "邮箱密码";
+    case "google":
+      return "Google";
+    case "github":
+      return "GitHub";
+    default:
+      return method;
+  }
+}
+
+export function formatAppealStateZh(state: string): { label: string; tone: "brand" | "ok" | "warn" | "danger" | "neutral" } {
+  switch (state.toLowerCase()) {
+    case "received":
+      return { label: "已受理", tone: "warn" };
+    case "pending":
+    case "open":
+      return { label: "待复审", tone: "warn" };
+    case "needs_info":
+      return { label: "待补材料", tone: "warn" };
+    case "approved":
+    case "restored":
+      return { label: "已通过", tone: "ok" };
+    case "rejected":
+    case "dismissed":
+      return { label: "已驳回", tone: "danger" };
+    case "closed":
+      return { label: "已结案", tone: "neutral" };
+    default:
+      return { label: state, tone: "brand" };
+  }
+}

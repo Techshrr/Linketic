@@ -62,12 +62,11 @@
     font-size: 14px;
     font-weight: 500;
     text-decoration: none;
-    transition: background-color var(--fast) var(--ease-standard), color var(--fast) var(--ease-standard);
+    transition: background-color 140ms var(--ease-out, var(--ease-standard)), color 140ms var(--ease-out, var(--ease-standard)), transform 140ms var(--ease-out, var(--ease-standard));
   }
 
-  .dash-nav-link:hover {
-    background: var(--surface-subtle);
-    color: var(--fg);
+  .dash-nav-link:active {
+    transform: scale(0.97);
   }
 
   .dash-nav-link[data-active="true"] {
@@ -81,8 +80,28 @@
     cursor: default;
   }
 
-  .dash-nav-link[aria-disabled="true"]:hover {
-    background: transparent;
+  .dash-nav-link[aria-disabled="true"]:active {
+    transform: none;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .dash-nav-link:hover {
+      background: var(--surface-subtle);
+      color: var(--fg);
+    }
+
+    .dash-nav-link[aria-disabled="true"]:hover {
+      background: transparent;
+    }
+
+    .dash-table tbody tr:hover {
+      background: var(--surface-subtle);
+    }
+
+    .dash-ws-card:hover {
+      border-color: var(--brand);
+      background: var(--brand-soft);
+    }
   }
 
   .dash-main-col {
@@ -196,10 +215,6 @@
 
   .dash-table tbody tr:last-child td {
     border-bottom: none;
-  }
-
-  .dash-table tbody tr:hover {
-    background: var(--surface-subtle);
   }
 
   @media (max-width: 1023px) {

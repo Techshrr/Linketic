@@ -32,6 +32,7 @@ import {
 import { useAuth } from "./lib/auth";
 import { useScope } from "./lib/scope";
 import { formatRoleLabel } from "./lib/resourceStatus";
+import { formatTierNameZh, getWebLegalUrl } from "./lib/meta";
 import {
   AuthLayout,
   ForgotPasswordPage,
@@ -132,14 +133,14 @@ function HomePage() {
                   key={ws.id}
                   to="/w/$slug/resources"
                   params={{ slug: ws.slug }}
-                  className="flex flex-col gap-2 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface)] p-4 text-[var(--fg)] no-underline hover:border-[var(--brand)] hover:bg-[var(--brand-soft)]"
+                  className="dash-ws-card flex flex-col gap-2 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface)] p-4 text-[var(--fg)] no-underline transition-colors"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate font-semibold">{ws.name}</span>
                     <StatusBadge tone="brand" icon="info" label={formatRoleLabel(ws.role)} />
                   </div>
                   <span className="lk-mono text-xs text-[var(--muted)]">
-                    /w/{ws.slug}/resources · {ws.tier}
+                    /w/{ws.slug}/resources · {formatTierNameZh(ws.tier)}
                   </span>
                 </Link>
               ))}
@@ -185,6 +186,7 @@ function HomePage() {
 }
 
 function RegisterPage() {
+  const { meta } = useAuth();
   const [policies, setPolicies] = useState<PolicyItem[]>([]);
   const [policyError, setPolicyError] = useState<string | null>(null);
   const [email, setEmail] = useState("");
@@ -267,7 +269,7 @@ function RegisterPage() {
   return (
     <AuthLayout
       title="创建账号"
-      subtitle="注册后将发送邮箱验证链接，未验证邮箱不能公开分发内容。"
+      subtitle="注册后将发送验证邮件，完成邮箱验证即可公开分发链接与内容。"
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span>已有账号？</span>
@@ -327,25 +329,27 @@ function RegisterPage() {
             help="15–128 个 Unicode 字符，不截断、允许空格与密码管理器粘贴"
           >
             {(props) => (
-              <div className="flex gap-2">
+              <div className="relative">
                 <TextInput
                   {...props}
                   type={showPassword ? "text" : "password"}
                   placeholder="请输入 15 位以上密码"
+                  className="pr-14"
                   value={password}
                   onChange={(e) => {
                     setPassword(e.target.value);
                     idemKeyRef.current = createIdempotencyKey();
                   }}
                 />
-                <Button
-                  variant="secondary"
+                <button
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
                   aria-pressed={showPassword}
+                  aria-label={showPassword ? "隐藏密码" : "显示密码"}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded px-2 py-1 text-xs font-medium text-[var(--muted)] hover:text-[var(--fg)]"
                 >
                   {showPassword ? "隐藏" : "显示"}
-                </Button>
+                </button>
               </div>
             )}
           </Field>
@@ -358,10 +362,28 @@ function RegisterPage() {
               onChange={(e) => setAgreeTerms(e.target.checked)}
             />
             <span>
-              我已阅读并同意服务条款
-              {termsDoc ? <code className="ml-1 text-xs">({termsDoc.version})</code> : null}
-              、隐私告知
-              {privacyDoc ? <code className="ml-1 text-xs">({privacyDoc.version})</code> : null}。
+              我已阅读并同意
+              <a
+                href={getWebLegalUrl("terms", meta)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mx-1 font-medium text-[var(--brand)] underline underline-offset-2"
+                onClick={(e) => e.stopPropagation()}
+              >
+                服务条款
+              </a>
+              {termsDoc ? <code className="mr-1 text-xs text-[var(--muted)]">({termsDoc.version})</code> : null}
+              与
+              <a
+                href={getWebLegalUrl("privacy", meta)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mx-1 font-medium text-[var(--brand)] underline underline-offset-2"
+                onClick={(e) => e.stopPropagation()}
+              >
+                隐私告知
+              </a>
+              {privacyDoc ? <code className="text-xs text-[var(--muted)]">({privacyDoc.version})</code> : null}。
             </span>
           </label>
 
@@ -395,10 +417,18 @@ function VerifyEmailPage() {
   const navigate = useNavigate();
   const { refreshAuth } = useAuth();
 
-  const token = typeof search.token === "string" ? search.token.trim() : "";
+  const [token] = useState(() =>
+    typeof search.token === "string" ? search.token.trim() : "",
+  );
   const [verifying, setVerifying] = useState(false);
   const [verified, setVerified] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (token && window.location.search.includes("token=")) {
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+  }, [token]);
 
   const [resendEmail, setResendEmail] = useState("");
   const [resending, setResending] = useState(false);

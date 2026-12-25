@@ -56,11 +56,25 @@ pnpm bench:perf          # 10,000 条合成短链本机 edge-router 基准压测
 ## 3. 环境变量与安全门禁（AT-004）
 
 `APP_ENV=production` 时服务启动强制校验并拒绝启动：
-- 任意 `fixture` / `local_fixture` / `mailpit` / `mock` / `fake` 适配器模式
+- 任意 `fixture` / `local_fixture` / `mailpit` / `mock` / `fake` 适配器模式（覆盖 `AUTH_MODE`、`THREAT_MODE`、`BILLING_MODE`、`DOMAIN_MODE`、`MAIL_MODE`、`FILESCAN_MODE`）
 - 设置 `DEV_SECRETS_PATH`
-- 缺失 `SESSION_SECRET` / `FIELD_ENCRYPTION_KEY`（需 32 字节 base64 或 64 位 hex）/ `ANALYTICS_DAILY_KEY`
+- 缺失 `SESSION_SECRET`（长度必须 `>= 32`）/ `FIELD_ENCRYPTION_KEY`（32 字节 base64 或 64 位 hex）/ `ANALYTICS_DAILY_KEY`（长度必须 `>= 32`）
 - `COOKIE_SECURE=false`（生产强制启用 `__Host-` 前缀 + `Secure` + `HttpOnly` + `SameSite=Lax`）
 - 任一 `WEB_ORIGIN` / `APP_ORIGIN` / `STAFF_ORIGIN` 非 `https://`
+
+`APP_ENV=staging` 时同样禁止 `DEV_SECRETS_PATH`，并在提供 `SESSION_SECRET`/`ANALYTICS_DAILY_KEY` 时校验长度 `>= 32`。
+
+### 真实第三方适配器环境变量（完整占位见 `ops/env.example`，严禁提交真实密钥）
+
+| 模块 | 模式开关 | 关键环境变量 |
+|---|---|---|
+| OAuth / 登录 | `AUTH_MODE=oidc` | `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`GOOGLE_JWKS_URL`、`ENABLE_GOOGLE_ONETAP`、`GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`、`GITHUB_REDIRECT_URL` |
+| 事务邮件 / 回调 | `MAIL_MODE=ses` | `AWS_REGION`、`SES_FROM_ADDRESS`、`SES_ACCESS_KEY_ID`、`SES_SECRET_ACCESS_KEY`、`SES_ENDPOINT_URL`、`SES_CONFIGURATION_SET`、`SES_WEBHOOK_SECRET`、`SNS_TOPIC_ARN_ALLOWLIST` |
+| URL 威胁检测 | `THREAT_MODE=web_risk` | `WEBRISK_API_KEY`、`WEBRISK_ENDPOINT_URL` |
+| 文件恶意扫描 | `FILESCAN_MODE=clamav\|http` | `CLAMAV_ADDR`、`FILESCAN_HTTP_URL`、`FILESCAN_HTTP_TOKEN` |
+| 自定义域名 / TLS | `DOMAIN_MODE=cloudflare\|caddy` | `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ZONE_ID`、`CLOUDFLARE_API_BASE_URL`、`CADDY_ASK_ALLOWED_CIDRS` |
+| 商业计费 / 回调 | `BILLING_MODE=stripe` | `STRIPE_SECRET_KEY`、`STRIPE_API_BASE_URL`、`STRIPE_WEBHOOK_SECRET`、`STRIPE_PRICE_MAP_JSON` |
+| 杂项与反代 | — | `ERROR_BASE_URL`、`TRUSTED_PROXY_CIDRS` |
 
 区域隔离：每个部署实例通过 `REGION=global|cn` 绑定独立数据库、Redis、对象存储与分析库；严禁依据客户端 `X-Forwarded-For` 或 `CF-IPCountry` 自动跨区读写。
 

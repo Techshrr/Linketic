@@ -78,21 +78,25 @@ type RequestRefundInput struct {
 	Reason    string `json:"reason"`
 }
 
-// Service 提供计费视图、沙箱结账/取消/恢复/退款申请与 Stripe 签名回调处理（docs/18-billing-ops.md）。
+// Service 提供计费视图、结账/取消/恢复/退款申请与 Stripe 客户端/签名回调处理（docs/18-billing-ops.md）。
 type Service struct {
 	Pool          *pgxpool.Pool
 	Config        config.Config
 	Cipher        *crypto.Cipher
 	WebhookSecret string
+	Stripe        *StripeClient
 }
 
-// NewService 初始化计费服务；生产模式禁止使用 fixture 或缺失 STRIPE_WEBHOOK_SECRET。
+// NewService 初始化计费服务；生产模式禁止使用 fixture 或缺失 STRIPE_WEBHOOK_SECRET/STRIPE_SECRET_KEY。
 func NewService(pool *pgxpool.Pool, cfg config.Config) (*Service, error) {
 	cipher, err := crypto.NewCipherFromEncoded(cfg.FieldEncryptionKey)
 	if err != nil {
 		return nil, err
 	}
-	whSecret := strings.TrimSpace(os.Getenv("STRIPE_WEBHOOK_SECRET"))
+	whSecret := strings.TrimSpace(cfg.StripeWebhookSecret)
+	if whSecret == "" {
+		whSecret = strings.TrimSpace(os.Getenv("STRIPE_WEBHOOK_SECRET"))
+	}
 	if whSecret == "" {
 		if cfg.IsDevOrTest() && cfg.BillingMode == "fixture" {
 			// 仅开发/测试沙箱允许由 session_secret 派生固定本地验签密钥，绝不进入生产路径
@@ -102,11 +106,20 @@ func NewService(pool *pgxpool.Pool, cfg config.Config) (*Service, error) {
 			return nil, errors.New("缺少 STRIPE_WEBHOOK_SECRET，拒绝初始化计费回调验签")
 		}
 	}
+	var stripeCli *StripeClient
+	if strings.EqualFold(cfg.BillingMode, "stripe") {
+		sc, err := NewStripeClient(cfg.StripeSecretKey, cfg.StripeAPIBaseURL, cfg.StripePriceMapJSON)
+		if err != nil {
+			return nil, err
+		}
+		stripeCli = sc
+	}
 	return &Service{
 		Pool:          pool,
 		Config:        cfg,
 		Cipher:        cipher,
 		WebhookSecret: whSecret,
+		Stripe:        stripeCli,
 	}, nil
 }
 
@@ -302,9 +315,22 @@ func (s *Service) HandleGetInvoiceReceipt(w http.ResponseWriter, r *http.Request
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]string{
-		"url": fmt.Sprintf("%s/receipts/%s", sandboxPortalBaseURL, invID.String()),
-	})
+	if strings.EqualFold(s.Config.BillingMode, "stripe") && s.Stripe != nil {
+		u, err := s.Stripe.GetInvoiceHostedURL(r.Context(), providerRef)
+		if err != nil {
+			httpx.WriteProblem(w, r, http.StatusBadGateway, "provider_error", "获取凭证失败", "支付渠道暂未返回凭证链接，请稍后重试。", nil)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]string{"url": u})
+		return
+	}
+	if s.Config.IsDevOrTest() && s.Config.BillingMode == "fixture" {
+		httpx.WriteJSON(w, http.StatusOK, map[string]string{
+			"url": fmt.Sprintf("%s/receipts/%s", sandboxPortalBaseURL, invID.String()),
+		})
+		return
+	}
+	httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "temporarily_unavailable", "凭证查询暂不可用", "当前环境未配置真实支付凭证渠道。", nil)
 }
 
 // HandleCheckout 处理 POST /api/v1/workspaces/{wid}/billing/checkout（owner+stepup）。
@@ -375,7 +401,50 @@ func (s *Service) HandleCheckout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if s.Config.BillingMode != "fixture" {
+	var wsSlug string
+	_ = s.Pool.QueryRow(r.Context(), `SELECT slug FROM workspaces WHERE id = $1`, wid).Scan(&wsSlug)
+	billingURL := strings.TrimRight(s.Config.AppOrigin, "/") + "/w/" + wsSlug + "/billing"
+
+	if strings.EqualFold(s.Config.BillingMode, "stripe") && s.Stripe != nil {
+		priceID, ok := s.Stripe.ResolvePriceID(tier, cur, input.Period)
+		if !ok {
+			httpapi.WriteBadRequest(w, r, "当前套餐/币种/周期未配置对应的 Stripe 价格标识。", nil)
+			return
+		}
+		var custRef string
+		_ = s.Pool.QueryRow(r.Context(), `SELECT customer_ref FROM subscriptions WHERE workspace_id = $1 AND provider = 'stripe' ORDER BY period_end DESC LIMIT 1`, wid).Scan(&custRef)
+		idempKey := strings.TrimSpace(r.Header.Get(httpapi.IdempotencyHeaderName))
+		if idempKey == "" {
+			idempKey = id.NewV7().String()
+		}
+		checkoutURL, err := s.Stripe.CreateCheckoutSession(r.Context(), CheckoutSessionParams{
+			WorkspaceID: wid.String(),
+			PlanID:      planID.String(),
+			PriceID:     priceID,
+			CustomerRef: custRef,
+			Method:      input.Method,
+			Mode:        input.Mode,
+			SuccessURL:  billingURL + "?checkout=success",
+			CancelURL:   billingURL + "?checkout=cancelled",
+		}, idempKey)
+		if err != nil {
+			httpx.WriteProblem(w, r, http.StatusBadGateway, "provider_error", "创建结账会话失败", "支付渠道暂时不可用，请稍后重试。", nil)
+			return
+		}
+		_, _ = audit.Record(r.Context(), s.Pool, audit.Entry{
+			WorkspaceID: &wid, ActorKind: "user", ActorID: &p.UserID,
+			Event: "billing.checkout_created", ObjectKind: "workspace", ObjectID: &wid,
+			RequestID: logx.RequestIDFromContext(r.Context()),
+			Facts: map[string]any{
+				"tier": tier, "period": input.Period, "currency": cur,
+				"method": input.Method, "mode": input.Mode, "sandbox": false,
+			},
+		})
+		httpx.WriteJSON(w, http.StatusOK, map[string]string{"url": checkoutURL})
+		return
+	}
+
+	if !s.Config.IsDevOrTest() || s.Config.BillingMode != "fixture" {
 		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "temporarily_unavailable",
 			"支付渠道未就绪", "当前环境尚未配置真实支付渠道，请联系管理员。", nil)
 		return
@@ -406,7 +475,32 @@ func (s *Service) HandlePortal(w http.ResponseWriter, r *http.Request) {
 	if !s.requireStepUp(w, r, p) {
 		return
 	}
-	if s.Config.BillingMode != "fixture" {
+	if strings.EqualFold(s.Config.BillingMode, "stripe") && s.Stripe != nil {
+		var custRef, wsSlug string
+		err := s.Pool.QueryRow(r.Context(), `
+			SELECT s.customer_ref, w.slug FROM subscriptions s
+			JOIN workspaces w ON w.id = s.workspace_id
+			WHERE s.workspace_id = $1 AND s.provider = 'stripe' AND s.customer_ref <> ''
+			ORDER BY s.period_end DESC LIMIT 1
+		`, wid).Scan(&custRef, &wsSlug)
+		if err != nil {
+			httpapi.WriteConflict(w, r, "no_billing_customer", "暂无外部支付档案", "请先完成一次付费订阅后再打开支付管理门户。")
+			return
+		}
+		retURL := strings.TrimRight(s.Config.AppOrigin, "/") + "/w/" + wsSlug + "/billing"
+		idempKey := strings.TrimSpace(r.Header.Get(httpapi.IdempotencyHeaderName))
+		if idempKey == "" {
+			idempKey = id.NewV7().String()
+		}
+		portalURL, err := s.Stripe.CreatePortalSession(r.Context(), custRef, retURL, idempKey)
+		if err != nil {
+			httpx.WriteProblem(w, r, http.StatusBadGateway, "provider_error", "打开支付门户失败", "支付渠道暂时不可用，请稍后重试。", nil)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]string{"url": portalURL})
+		return
+	}
+	if !s.Config.IsDevOrTest() || s.Config.BillingMode != "fixture" {
 		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "temporarily_unavailable",
 			"支付管理暂不可用", "当前环境尚未接入真实支付渠道。", nil)
 		return
@@ -427,17 +521,23 @@ func (s *Service) HandleCancelPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	var subID uuid.UUID
 	var periodEnd time.Time
+	var extID, provider string
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		if err := tx.Acquire(r.Context(), pgtx, tx.LockSet{Workspaces: []uuid.UUID{wid}}); err != nil {
 			return err
 		}
 		err := pgtx.QueryRow(r.Context(), `
-			SELECT id, period_end FROM subscriptions
+			SELECT id, period_end, provider, external_id FROM subscriptions
 			WHERE workspace_id = $1 AND status IN ('active','trialing')
 			ORDER BY period_end DESC LIMIT 1 FOR UPDATE
-		`, wid).Scan(&subID, &periodEnd)
+		`, wid).Scan(&subID, &periodEnd, &provider, &extID)
 		if err != nil {
 			return err
+		}
+		if strings.EqualFold(s.Config.BillingMode, "stripe") && s.Stripe != nil && provider == "stripe" && extID != "" {
+			if err := s.Stripe.SetCancelAtPeriodEnd(r.Context(), extID, true, "cancel:"+subID.String()); err != nil {
+				return err
+			}
 		}
 		if _, err := pgtx.Exec(r.Context(), `UPDATE subscriptions SET cancel_at_end = true WHERE id = $1`, subID); err != nil {
 			return err
@@ -481,16 +581,22 @@ func (s *Service) HandleResumePlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var subID uuid.UUID
+	var provider, extID string
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		if err := tx.Acquire(r.Context(), pgtx, tx.LockSet{Workspaces: []uuid.UUID{wid}}); err != nil {
 			return err
 		}
 		if err := pgtx.QueryRow(r.Context(), `
-			SELECT id FROM subscriptions
+			SELECT id, provider, external_id FROM subscriptions
 			WHERE workspace_id = $1 AND status IN ('active','trialing')
 			ORDER BY period_end DESC LIMIT 1 FOR UPDATE
-		`, wid).Scan(&subID); err != nil {
+		`, wid).Scan(&subID, &provider, &extID); err != nil {
 			return err
+		}
+		if strings.EqualFold(s.Config.BillingMode, "stripe") && s.Stripe != nil && provider == "stripe" && extID != "" {
+			if err := s.Stripe.SetCancelAtPeriodEnd(r.Context(), extID, false, "resume:"+subID.String()); err != nil {
+				return err
+			}
 		}
 		if _, err := pgtx.Exec(r.Context(), `UPDATE subscriptions SET cancel_at_end = false WHERE id = $1`, subID); err != nil {
 			return err
@@ -605,15 +711,18 @@ func (s *Service) enqueueOwnerBillingMail(ctx context.Context, pgtx pgx.Tx, wid 
 	if s.Cipher == nil {
 		return
 	}
-	var ownerEmail, emailKey string
+	var ownerEmail, emailKey, wsSlug string
 	if err := pgtx.QueryRow(ctx, `
-		SELECT ue.address, ue.email_key
-		FROM members m JOIN user_emails ue ON ue.user_id = m.user_id AND ue.is_primary = true
+		SELECT ue.address, ue.email_key, w.slug
+		FROM members m
+		JOIN user_emails ue ON ue.user_id = m.user_id AND ue.is_primary = true
+		JOIN workspaces w ON w.id = m.workspace_id
 		WHERE m.workspace_id = $1 AND m.role = 'owner'
 		LIMIT 1
-	`, wid).Scan(&ownerEmail, &emailKey); err != nil {
+	`, wid).Scan(&ownerEmail, &emailKey, &wsSlug); err != nil {
 		return
 	}
+	actionURL := strings.TrimRight(s.Config.AppOrigin, "/") + "/w/" + wsSlug + "/billing"
 	mailID := id.NewV7()
 	aad := "mail:" + mailID.String()
 	rc, err := s.Cipher.Encrypt([]byte(ownerEmail), []byte(aad))
@@ -631,7 +740,7 @@ func (s *Service) enqueueOwnerBillingMail(ctx context.Context, pgtx pgx.Tx, wid 
 			"recipient_cipher": base64.StdEncoding.EncodeToString(rc),
 			"recipient_digest": base64.StdEncoding.EncodeToString(crypto.SHA256Bytes([]byte(emailKey))),
 			"aad":              aad,
-			"action_url":       "",
+			"action_url":       actionURL,
 			"vars":             vars,
 		},
 	})

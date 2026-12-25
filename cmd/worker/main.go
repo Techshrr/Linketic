@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -79,12 +80,12 @@ func main() {
 		logger.Error("加载邮件模板目录失败", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
-	mailSender, err := mail.NewMailpitSender(cfg.AppEnv, cfg.SMTPTestHost, cfg.SMTPTestPort, cfg.MailFrom, cat)
+	mailSender, err := mail.NewSender(cfg, cat)
 	if err != nil {
 		logger.Error("初始化邮件适配器失败", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
-	scanner, err := threat.NewFixtureScanner(cfg.AppEnv)
+	scanner, err := threat.NewScanner(cfg)
 	if err != nil {
 		logger.Error("初始化安全扫描适配器失败", slog.String("error", err.Error()))
 		os.Exit(1)
@@ -102,7 +103,7 @@ func main() {
 		Scanner: scanner,
 		Logger:  logger,
 	}
-	domainProvider, err := domain.NewProvider(cfg.AppEnv, cfg.DomainMode)
+	domainProvider, err := domain.NewProviderFromConfig(cfg)
 	if err != nil {
 		logger.Error("初始化域名适配器失败", slog.String("error", err.Error()))
 		os.Exit(1)
@@ -118,7 +119,7 @@ func main() {
 		Provider: domainProvider,
 		Logger:   logger,
 	}
-	fileScanner, err := filescan.NewScanner(cfg.AppEnv, cfg.ThreatMode)
+	fileScanner, err := filescan.NewScannerFromConfig(cfg)
 	if err != nil {
 		logger.Error("初始化文件扫描适配器失败", slog.String("error", err.Error()))
 		os.Exit(1)
@@ -257,6 +258,19 @@ func runOutboxLoop(ctx context.Context, pool *pgxpool.Pool, mailW *messaging.Wor
 					handleErr = domainW.HandleDetach(ctx, rec)
 				case "file.scan":
 					handleErr = fileW.HandleOutbox(ctx, rec)
+				case "file.purge":
+					var p struct {
+						Bucket    string `json:"bucket"`
+						ObjectKey string `json:"object_key"`
+					}
+					if err := json.Unmarshal(rec.Payload, &p); err != nil {
+						logger.Warn("file.purge 载荷无效，跳过", slog.String("error", err.Error()))
+					} else if fileW.Storage != nil && fileW.Storage.Configured() && p.Bucket != "" && p.ObjectKey != "" {
+						handleErr = fileW.Storage.DeleteObject(ctx, p.Bucket, p.ObjectKey)
+					} else {
+						logger.Warn("file.purge 缺少对象存储客户端或键值，已记录待人工对账",
+							slog.String("business_key", rec.BusinessKey))
+					}
 				case "csv.import":
 					handleErr = csvW.HandleOutbox(ctx, rec)
 				case "bio.publish":

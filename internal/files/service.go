@@ -774,6 +774,7 @@ func (s *Service) HandleGetFile(w http.ResponseWriter, r *http.Request) {
 }
 
 // HandlePurgeFile 处理 DELETE /api/v1/workspaces/{wid}/files/{id}（仅未引用文件可删，释放存储额度）。
+// ENG-P1-10：事务内锁行校验含 Bio file_card 在内全部引用，先提交软删与 outbox 异步删除任务，严禁先删 S3 且吞错。
 func (s *Service) HandlePurgeFile(w http.ResponseWriter, r *http.Request) {
 	p, ok := httpapi.AuthPrincipalFromContext(r.Context())
 	if !ok {
@@ -795,40 +796,101 @@ func (s *Service) HandlePurgeFile(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "只读成员无权删除文件。")
 		return
 	}
-	var refCount int
-	_ = s.Pool.QueryRow(r.Context(), `SELECT COUNT(*) FROM resources WHERE workspace_id = $1 AND file_id = $2 AND deleted_at IS NULL`, wid, fid).Scan(&refCount)
-	if refCount > 0 {
-		httpapi.WriteConflict(w, r, "file_in_use", "文件仍被分享引用", "请先将引用该文件的分享资源移入回收站后再删除。")
-		return
-	}
-	var bucket, objectKey string
-	var sz int64
-	if err := s.Pool.QueryRow(r.Context(), `SELECT bucket, object_key, size_bytes FROM files WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NULL`, fid, wid).Scan(&bucket, &objectKey, &sz); err != nil {
-		httpapi.WriteNotFound(w, r)
-		return
-	}
-	if s.S3 != nil {
-		_, _ = s.S3.DeleteObject(r.Context(), &s3.DeleteObjectInput{Bucket: aws.String(bucket), Key: aws.String(objectKey)})
-	}
+
+	errInUse := errors.New("file_in_use")
+	errNotFound := errors.New("not_found")
 	jobID := id.NewV7()
-	_ = tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
-		_, _ = pgtx.Exec(r.Context(), `UPDATE files SET deleted_at = now() WHERE id = $1 AND workspace_id = $2`, fid, wid)
+	var bucket, objectKey string
+
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		var sz int64
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT bucket, object_key, size_bytes FROM files
+			WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NULL
+			FOR UPDATE
+		`, fid, wid).Scan(&bucket, &objectKey, &sz); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errNotFound
+			}
+			return err
+		}
+		var refCount int
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT COUNT(*) FROM resources
+			WHERE workspace_id = $1 AND deleted_at IS NULL
+			  AND (
+			    file_id = $2
+			    OR (kind = 'bio' AND payload::text LIKE '%' || $3 || '%')
+			  )
+		`, wid, fid, fid.String()).Scan(&refCount); err != nil {
+			return err
+		}
+		var draftRefCount int
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT COUNT(*) FROM bio_drafts bd
+			JOIN resources r ON r.id = bd.resource_id
+			WHERE r.workspace_id = $1 AND r.deleted_at IS NULL
+			  AND bd.draft::text LIKE '%' || $2 || '%'
+		`, wid, fid.String()).Scan(&draftRefCount); err != nil {
+			return err
+		}
+		if refCount+draftRefCount > 0 {
+			return errInUse
+		}
+		if _, err := pgtx.Exec(r.Context(), `UPDATE files SET deleted_at = now() WHERE id = $1 AND workspace_id = $2`, fid, wid); err != nil {
+			return err
+		}
 		tag, err := pgtx.Exec(r.Context(), `
 			INSERT INTO usage_ledger (id, workspace_id, metric, period_key, event_key, delta, reserved_delta)
 			VALUES ($1, $2, 'bytes_stored', $3, $4, $5, 0)
 			ON CONFLICT (workspace_id, metric, event_key) DO NOTHING
 		`, id.NewV7(), wid, storagePeriodKey, "purge_file:"+fid.String(), -sz)
-		if err == nil && tag.RowsAffected() == 1 {
-			_, _ = pgtx.Exec(r.Context(), `
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 1 {
+			if _, err := pgtx.Exec(r.Context(), `
 				UPDATE usage_buckets SET used = GREATEST(0, used - $3)
 				WHERE workspace_id = $1 AND metric = 'bytes_stored' AND period_key = $2
-			`, wid, storagePeriodKey, sz)
+			`, wid, storagePeriodKey, sz); err != nil {
+				return err
+			}
 		}
-		_, _ = pgtx.Exec(r.Context(), `
+		if _, err := outbox.Enqueue(r.Context(), pgtx, outbox.Event{
+			WorkspaceID: &wid,
+			Topic:       "file.purge",
+			BusinessKey: "purge:" + fid.String(),
+			Payload: map[string]any{
+				"file_id":      fid.String(),
+				"workspace_id": wid.String(),
+				"bucket":       bucket,
+				"object_key":   objectKey,
+			},
+		}); err != nil {
+			return err
+		}
+		if _, err := pgtx.Exec(r.Context(), `
 			INSERT INTO jobs (id, workspace_id, user_id, kind, state, progress)
 			VALUES ($1,$2,$3,'file.purge','succeeded',100)
-		`, jobID, wid, p.UserID)
+		`, jobID, wid, p.UserID); err != nil {
+			return err
+		}
 		return nil
 	})
+	if txErr != nil {
+		switch {
+		case errors.Is(txErr, errNotFound):
+			httpapi.WriteNotFound(w, r)
+		case errors.Is(txErr, errInUse):
+			httpapi.WriteConflict(w, r, "file_in_use", "文件仍被分享或主页引用", "请先将引用该文件的分享资源或主页卡片移除后再删除。")
+		default:
+			httpapi.WriteInternal(w, r)
+		}
+		return
+	}
+	// DB 提交后再尽力清理对象存储（失败留 outbox/对账补偿，不影响一致性）
+	if s.S3 != nil && bucket != "" && objectKey != "" {
+		_, _ = s.S3.DeleteObject(r.Context(), &s3.DeleteObjectInput{Bucket: aws.String(bucket), Key: aws.String(objectKey)})
+	}
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"id": jobID.String(), "kind": "file.purge", "state": "succeeded", "progress": 100})
 }

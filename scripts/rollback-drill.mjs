@@ -1,12 +1,12 @@
-// pnpm drill:rollback（AT-065）：双版本兼容迁移与回滚演练（在隔离临时 PostgreSQL 上实测）
-// 导出上一提交 e2b4171 至 .local/rollback-prev/，对比当前版与上一版 core-api 启停与防重行为
+// pnpm drill:rollback（AT-065）：紧邻版本兼容迁移与真实 HTTP 读写/幂等回滚演练（在隔离临时 PostgreSQL 上实测）
+// 默认回滚目标 prevCommit=9a181eb（M7），与当前 HEAD 对比启停、HTTP 读写兼容性与 Idempotency-Key/outbox 防重
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { ROOT, buildChildEnv, resolveGoToolchain, run, runCapture } from "./_env.mjs";
 
-const prevCommit = process.env.ROLLBACK_PREV_COMMIT || "e2b4171";
+const prevCommit = process.env.ROLLBACK_PREV_COMMIT || "9a181eb";
 const prevDir = path.join(ROOT, ".local", "rollback-prev");
 const tmpName = "linketic-rollback-ephemeral";
 const tmpPort = 54392;
@@ -117,22 +117,60 @@ try {
   ]);
   tmpStarted = true;
   for (let i = 0; i < 40; i++) {
-    const chk = execDocker(["exec", tmpName, "pg_isready", "-U", tmpUser, "-d", tmpDb], { allowFail: true });
+    const chk = execDocker(["exec", tmpName, "psql", "-U", tmpUser, "-d", tmpDb, "-c", "SELECT 1"], { allowFail: true });
     if (chk.status === 0) break;
     await new Promise((r) => setTimeout(r, 500));
   }
-  run(tc.goose, ["-dir", path.join(ROOT, "db", "postgres"), "postgres", dsn, "up"]);
+  let migrated = false;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const mig = run(tc.goose, ["-dir", path.join(ROOT, "db", "postgres"), "postgres", dsn, "up"], { allowFail: true });
+    if (mig.status === 0) {
+      migrated = true;
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 600));
+  }
+  if (!migrated) throw new Error("Goose 迁移临时数据库重试 5 次仍失败");
 
-  console.log("3/5 启动当前版 core-api 写入测试幂等键与 outbox...");
+  const curHeadLine = runCapture("git", ["log", "-1", "--format=%h %s"]).stdout.trim();
+  const prevCommitLine = runCapture("git", ["log", "-1", "--format=%h %s", prevCommit]).stdout.trim();
+  const workingTreeDirty = runCapture("git", ["status", "--short"]).stdout.trim() !== "";
+
+  console.log("3/5 启动当前版 core-api 并通过真实 HTTP 写入合成数据与幂等请求...");
   activeChild = startCoreAPI(curBin);
   const curLive = await waitHealth(`http://127.0.0.1:${apiPort}/livez`);
   const curReady = await waitHealth(`http://127.0.0.1:${apiPort}/readyz`);
   const curMeta = await (await fetch(`http://127.0.0.1:${apiPort}/api/v1/meta`)).json();
+  const curPlansRes = await fetch(`http://127.0.0.1:${apiPort}/api/v1/plans`);
+  const curPlansJson = await curPlansRes.json();
 
-  // 写入一条带幂等键与 outbox 的兼容数据
+  // 通过真实 HTTP bootstrap + CSRF + Idempotency-Key 创建举报记录（写入 DB 与 idempotency 表）
+  const bootRes = await fetch(`http://127.0.0.1:${apiPort}/api/v1/auth/bootstrap`);
+  const bootCookies = bootRes.headers.getSetCookie ? bootRes.headers.getSetCookie() : [bootRes.headers.get("set-cookie") || ""];
+  const cookieHeader = bootCookies.map((c) => c.split(";")[0]).filter(Boolean).join("; ");
+  const bootJson = await bootRes.json();
+  const csrf = bootJson.csrf || "";
+  const idemKey = crypto.randomUUID();
+  const reportBody = JSON.stringify({
+    url: "https://phish-drill.example.org/test",
+    category: "phishing",
+    detail: "rollback drill synthetic report",
+  });
+  const createRepRes = await fetch(`http://127.0.0.1:${apiPort}/api/v1/reports`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-CSRF-Token": csrf,
+      "Idempotency-Key": idemKey,
+      Origin: "http://127.0.0.1:5173",
+      Cookie: cookieHeader,
+    },
+    body: reportBody,
+  });
+  const createRepJson = await createRepRes.json();
+
+  // 同时写入一条 outbox 唯一业务键记录验证库级防重
   const testSql = `
-    INSERT INTO idempotency (principal, operation, request_key, body_digest, result_ref, response_code, expires_at)
-    VALUES ('rb:user', 'create_url', 'rb-idem-key-001', E'\\\\x01020304', 'res-rb-001', 201, now() + interval '1 day');
     INSERT INTO outbox (id, topic, business_key, payload)
     VALUES ('00000000-0000-4000-8000-000000009001', 'mail.send', 'rb:biz:001', '{"template":"welcome"}');
   `;
@@ -142,7 +180,7 @@ try {
   await stopChild(activeChild);
   activeChild = null;
 
-  console.log(`4/5 回滚切回上一版 (${prevCommit}) 并验证兼容与防重...`);
+  console.log(`4/5 回滚切回上一版 (${prevCommitLine}) 并验证真实 HTTP 读写兼容与防重...`);
   const rbStart = Date.now();
   activeChild = startCoreAPI(prevBin);
   const prevLive = await waitHealth(`http://127.0.0.1:${apiPort}/livez`);
@@ -151,25 +189,105 @@ try {
   const prevStaffReady = await waitHealth(`http://127.0.0.1:${staffPort}/readyz`);
   const rollbackMs = Date.now() - rbStart;
 
-  // 验证重复插入同幂等键与 outbox.business_key 被库级防重拦截
-  const dupIdem = execDocker([
-    "exec", tmpName, "psql", "-U", tmpUser, "-d", tmpDb, "-At", "-c",
-    "INSERT INTO idempotency (principal, operation, request_key, body_digest, expires_at) VALUES ('rb:user','create_url','rb-idem-key-001',E'\\\\x01020304',now()+interval '1 day') ON CONFLICT DO NOTHING;",
-  ]);
+  // 验证 1：旧版 HTTP 读取套餐列表
+  const prevPlansRes = await fetch(`http://127.0.0.1:${apiPort}/api/v1/plans`);
+  const prevPlansJson = await prevPlansRes.json();
+
+  // 验证 2：旧版 HTTP 用当前版签发的一次性 receipt 查询举报状态（跨版本 DB 读写兼容）
+  const prevBootRes = await fetch(`http://127.0.0.1:${apiPort}/api/v1/auth/bootstrap`);
+  const prevBootCookies = prevBootRes.headers.getSetCookie ? prevBootRes.headers.getSetCookie() : [prevBootRes.headers.get("set-cookie") || ""];
+  const prevCookieHeader = prevBootCookies.map((c) => c.split(";")[0]).filter(Boolean).join("; ");
+  const prevBootJson = await prevBootRes.json();
+  const prevStatusRes = await fetch(`http://127.0.0.1:${apiPort}/api/v1/reports/status`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-CSRF-Token": prevBootJson.csrf || "",
+      "Idempotency-Key": crypto.randomUUID(),
+      Origin: "http://127.0.0.1:5173",
+      Cookie: prevCookieHeader,
+    },
+    body: JSON.stringify({ receipt: createRepJson.receipt || "" }),
+  });
+
+  // 验证 3a：跨版本同键对 POST /api/v1/reports 的行为差异（预期 P0-01 安全升级差异：
+  // 当前版已修复全局 anonymous 幂等泄露并把 reports 纳入敏感不重放名单，故旧版按 anonymous 重放会新建第 2 条记录）
+  const crossVerReplayRes = await fetch(`http://127.0.0.1:${apiPort}/api/v1/reports`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-CSRF-Token": prevBootJson.csrf || "",
+      "Idempotency-Key": idemKey,
+      Origin: "http://127.0.0.1:5173",
+      Cookie: prevCookieHeader,
+    },
+    body: reportBody,
+  });
+  const countAfterCrossVer = Number(execDocker(["exec", tmpName, "psql", "-U", tmpUser, "-d", tmpDb, "-At", "-c", "SELECT count(*) FROM reports;"]).stdout.trim());
+
+  // 验证 3b：旧版自身连续两次同 Idempotency-Key 重放（仅写 1 行）与同键异体 409 冲突
+  const prevIdemKey = crypto.randomUUID();
+  const prevFirstRes = await fetch(`http://127.0.0.1:${apiPort}/api/v1/reports`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-CSRF-Token": prevBootJson.csrf || "",
+      "Idempotency-Key": prevIdemKey,
+      Origin: "http://127.0.0.1:5173",
+      Cookie: prevCookieHeader,
+    },
+    body: reportBody,
+  });
+  const prevReplayRes = await fetch(`http://127.0.0.1:${apiPort}/api/v1/reports`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-CSRF-Token": prevBootJson.csrf || "",
+      "Idempotency-Key": prevIdemKey,
+      Origin: "http://127.0.0.1:5173",
+      Cookie: prevCookieHeader,
+    },
+    body: reportBody,
+  });
+  const conflictRepRes = await fetch(`http://127.0.0.1:${apiPort}/api/v1/reports`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-CSRF-Token": prevBootJson.csrf || "",
+      "Idempotency-Key": prevIdemKey,
+      Origin: "http://127.0.0.1:5173",
+      Cookie: prevCookieHeader,
+    },
+    body: JSON.stringify({
+      url: "https://different-drill.example.org/test",
+      category: "spam",
+      detail: "conflicting body",
+    }),
+  });
+
+  // 验证 4：DB 层 reports 与 outbox 唯一键防重
+  const reportCount = Number(execDocker(["exec", tmpName, "psql", "-U", tmpUser, "-d", tmpDb, "-At", "-c", "SELECT count(*) FROM reports;"]).stdout.trim());
+  const prevSelfAddedRows = reportCount - countAfterCrossVer;
   const dupOutbox = execDocker([
     "exec", tmpName, "psql", "-U", tmpUser, "-d", tmpDb, "-At", "-c",
     "INSERT INTO outbox (id, topic, business_key, payload) VALUES ('00000000-0000-4000-8000-000000009002','mail.send','rb:biz:001','{}') ON CONFLICT (topic, business_key) DO NOTHING;",
   ]);
-  const idemCount = Number(execDocker(["exec", tmpName, "psql", "-U", tmpUser, "-d", tmpDb, "-At", "-c", "SELECT count(*) FROM idempotency;"]).stdout.trim());
   const finalOutboxCount = Number(execDocker(["exec", tmpName, "psql", "-U", tmpUser, "-d", tmpDb, "-At", "-c", "SELECT count(*) FROM outbox;"]).stdout.trim());
 
   const checks = {
     cur_live_200: curLive === 200,
     cur_ready_200: curReady === 200,
+    cur_meta_ok: Boolean(curMeta && curMeta.stage),
+    cur_plans_200: curPlansRes.status === 200 && Array.isArray(curPlansJson.items) && curPlansJson.items.length > 0,
+    cur_report_created_201: createRepRes.status === 201 && Boolean(createRepJson.receipt),
     prev_live_200: prevLive === 200,
     prev_ready_200: prevReady === 200,
     prev_staff_ready_200: prevStaffReady === 200,
-    idempotency_dedup_intact: dupIdem.stdout.includes("INSERT 0 0") && idemCount === 1,
+    prev_meta_ok: Boolean(prevMeta && prevMeta.stage),
+    prev_plans_200: prevPlansRes.status === 200 && Array.isArray(prevPlansJson.items) && prevPlansJson.items.length === curPlansJson.items.length,
+    prev_reads_cur_report_200: prevStatusRes.status === 200,
+    prev_self_idempotency_replay_no_dup: prevFirstRes.status === 201 && (prevReplayRes.status === 200 || prevReplayRes.status === 201) && prevSelfAddedRows === 1,
+    prev_self_idempotency_conflict_409: conflictRepRes.status === 409,
     outbox_dedup_intact: dupOutbox.stdout.includes("INSERT 0 0") && finalOutboxCount === 1,
   };
   const passed = Object.values(checks).every(Boolean);
@@ -177,12 +295,33 @@ try {
   const report = {
     executed_at: new Date().toISOString(),
     prev_commit: prevCommit,
+    prev_commit_info: prevCommitLine,
     current_head: runCapture("git", ["rev-parse", "--short", "HEAD"]).stdout.trim(),
+    current_head_info: curHeadLine,
+    working_tree_dirty: workingTreeDirty,
     cur_meta_stage: curMeta.stage || null,
     prev_meta_stage: prevMeta.stage || null,
     rollback_switch_ms: rollbackMs,
+    http_probes: {
+      cur_report_status: createRepRes.status,
+      prev_plans_status: prevPlansRes.status,
+      prev_report_lookup_status: prevStatusRes.status,
+      cross_version_reports_replay_status: crossVerReplayRes.status,
+      cross_version_reports_count_after_replay: countAfterCrossVer,
+      prev_self_first_status: prevFirstRes.status,
+      prev_self_replay_status: prevReplayRes.status,
+      prev_self_conflict_status: conflictRepRes.status,
+      prev_self_added_rows: prevSelfAddedRows,
+      db_report_count_total: reportCount,
+    },
+    expected_security_diff: {
+      finding: "P0-01",
+      cross_version_replay_reused_cur_row: countAfterCrossVer === 1,
+      explanation: "当前版修复 P0-01 后将 POST /api/v1/reports 加入敏感不重放名单并将 principal 从全局 anonymous 改为会话/匿名摘要隔离；回滚到 9a181eb(M7) 时跨版本同键重放产生差异属预期安全变更，而非数据损坏。",
+    },
     checks,
     passed,
+    correction_note: "历史 m8-rollback-drill.json 曾误将 9a181eb(M7) 标为 M8 且默认从 e2b4171(M6) 演练；本脚本已修正为紧邻回滚 9a181eb(M7) 并升级为真实 HTTP 读写与幂等冲突验证。",
   };
   fs.writeFileSync(reportPath, JSON.stringify(report, null, 2) + "\n", "utf8");
   console.log(`回滚演练结果: ${passed ? "PASS" : "FAIL"} | 切换耗时=${rollbackMs}ms | 报告 -> ${path.relative(ROOT, reportPath)}`);

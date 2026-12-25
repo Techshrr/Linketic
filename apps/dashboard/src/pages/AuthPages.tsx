@@ -29,6 +29,45 @@ import {
 } from "../lib/apiM2";
 import { useAuth } from "../lib/auth";
 
+declare global {
+  interface Window {
+    google?: {
+      accounts?: {
+        id?: {
+          initialize: (cfg: {
+            client_id: string;
+            callback: (resp: { credential?: string; select_by?: string }) => void;
+            auto_select?: boolean;
+            cancel_on_tap_outside?: boolean;
+          }) => void;
+          renderButton: (el: HTMLElement, opts: Record<string, unknown>) => void;
+          prompt: () => void;
+          disableAutoSelect?: () => void;
+        };
+      };
+    };
+  }
+}
+
+function GoogleIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" className="shrink-0">
+      <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.54 5.54 0 0 1-2.4 3.63v3h3.86c2.26-2.08 3.56-5.15 3.56-8.87z" />
+      <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.15-4.07 1.15-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09A12 12 0 0 0 12 24z" />
+      <path fill="#FBBC05" d="M5.27 14.28A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.37-2.28V6.63H1.29A12 12 0 0 0 0 12c0 1.94.46 3.77 1.29 5.37l3.98-3.09z" />
+      <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.63l3.98 3.09c.95-2.85 3.6-4.97 6.73-4.97z" />
+    </svg>
+  );
+}
+
+function GitHubIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="shrink-0">
+      <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56v-2c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.04 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.58.23 2.75.11 3.04.74.81 1.19 1.83 1.19 3.09 0 4.42-2.69 5.39-5.25 5.68.41.35.78 1.05.78 2.12v3.14c0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z" />
+    </svg>
+  );
+}
+
 export function AuthLayout({
   title,
   subtitle,
@@ -40,14 +79,25 @@ export function AuthLayout({
   children: ReactNode;
   footer?: ReactNode;
 }) {
+  const { meta } = useAuth();
+  const webOrigin =
+    (typeof import.meta.env.VITE_WEB_ORIGIN === "string" ? import.meta.env.VITE_WEB_ORIGIN.trim() : "") ||
+    meta?.web_origin?.trim() ||
+    (import.meta.env.DEV ? "http://127.0.0.1:4321" : "");
+
   return (
     <div className="dash-auth-shell">
       <header className="flex h-[var(--topbar-height)] items-center justify-between border-b border-[var(--line)] bg-[var(--surface)] px-4 sm:px-6">
         <BrandMark href="/" suffix="控制台" />
         <div className="flex items-center gap-2">
           <ThemeToggle />
+          {webOrigin ? (
+            <a href={webOrigin} className="lk-btn lk-btn-ghost lk-btn-sm no-underline">
+              返回官网
+            </a>
+          ) : null}
           <Link to="/" className="lk-btn lk-btn-ghost lk-btn-sm no-underline">
-            返回首页
+            控制台
           </Link>
         </div>
       </header>
@@ -73,7 +123,10 @@ export function AuthLayout({
 export function LoginPage() {
   const search = useSearch({ from: "/login" }) as { handoff?: string };
   const navigate = useNavigate();
-  const { refreshAuth } = useAuth();
+  const { refreshAuth, meta } = useAuth();
+  const isLiveGoogle = meta?.auth_mode === "live" && Boolean(meta?.google_client_id);
+  const googleBtnRef = useRef<HTMLDivElement | null>(null);
+  const [gisFailed, setGisFailed] = useState(false);
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -115,6 +168,79 @@ export function LoginPage() {
       cancelled = true;
     };
   }, [nextState]);
+
+  // 真实生产模式动态加载 Google Identity Services 与可选 One Tap
+  useEffect(() => {
+    if (!isLiveGoogle || !meta?.google_client_id || nextState) return;
+    let cancelled = false;
+    const initGis = () => {
+      if (cancelled || !window.google?.accounts?.id) return;
+      try {
+        window.google.accounts.id.initialize({
+          client_id: meta.google_client_id as string,
+          auto_select: false,
+          cancel_on_tap_outside: true,
+          callback: (resp) => {
+            if (!resp.credential) return;
+            const entry = resp.select_by && resp.select_by.includes("btn") ? "button" : "onetap";
+            void (async () => {
+              setError(null);
+              setSubmitting(true);
+              try {
+                const started = await startSocialAuth("google", "login", "/");
+                const result = await submitGoogleCredential(started.transaction, resp.credential as string, entry);
+                await handleLoginResult(result);
+              } catch (err) {
+                setError(formatApiError(err));
+              } finally {
+                setSubmitting(false);
+              }
+            })();
+          },
+        });
+        if (googleBtnRef.current) {
+          googleBtnRef.current.innerHTML = "";
+          window.google.accounts.id.renderButton(googleBtnRef.current, {
+            theme: "outline",
+            size: "large",
+            text: "signin_with",
+            locale: "zh_CN",
+          });
+        }
+        if (meta.enable_google_onetap) {
+          window.google.accounts.id.prompt();
+        }
+      } catch {
+        if (!cancelled) setGisFailed(true);
+      }
+    };
+
+    const existing = document.querySelector<HTMLScriptElement>('script[src="https://accounts.google.com/gsi/client"]');
+    if (window.google?.accounts?.id) {
+      initGis();
+      return () => {
+        cancelled = true;
+      };
+    }
+    const script = existing ?? document.createElement("script");
+    if (!existing) {
+      script.src = "https://accounts.google.com/gsi/client";
+      script.async = true;
+      script.defer = true;
+      document.head.appendChild(script);
+    }
+    const onLoad = () => initGis();
+    const onErr = () => {
+      if (!cancelled) setGisFailed(true);
+    };
+    script.addEventListener("load", onLoad);
+    script.addEventListener("error", onErr);
+    return () => {
+      cancelled = true;
+      script.removeEventListener("load", onLoad);
+      script.removeEventListener("error", onErr);
+    };
+  }, [isLiveGoogle, meta?.google_client_id, meta?.enable_google_onetap, nextState]);
 
   const completeAndRedirect = async () => {
     const authState = await refreshAuth();
@@ -440,22 +566,24 @@ export function LoginPage() {
 
           <Field label="登录密码" required autocomplete="current-password" help="支持粘贴与密码管理器自动填充">
             {(props) => (
-              <div className="flex gap-2">
+              <div className="relative">
                 <TextInput
                   {...props}
                   type={showPassword ? "text" : "password"}
                   placeholder="请输入密码"
+                  className="pr-14"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                 />
-                <Button
-                  variant="secondary"
+                <button
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
                   aria-pressed={showPassword}
+                  aria-label={showPassword ? "隐藏密码" : "显示密码"}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded px-2 py-1 text-xs font-medium text-[var(--muted)] hover:text-[var(--fg)]"
                 >
                   {showPassword ? "隐藏" : "显示"}
-                </Button>
+                </button>
               </div>
             )}
           </Field>
@@ -465,28 +593,57 @@ export function LoginPage() {
           </Button>
         </form>
 
-        <div className="border-t border-[var(--line)] pt-4 space-y-2.5">
-          <div className="grid grid-cols-2 gap-2">
-            <Button
-              variant="secondary"
-              pending={socialBusy === "google"}
-              onClick={() => void handleStartGoogle()}
-            >
-              Google 登录
-            </Button>
-            <Button
-              variant="secondary"
-              pending={socialBusy === "github"}
-              onClick={() => void handleStartGithub()}
-            >
-              GitHub 登录
-            </Button>
+        <div className="space-y-3 pt-1">
+          <div className="flex items-center gap-3 text-xs text-[var(--muted)]">
+            <span className="h-px flex-1 bg-[var(--line)]" aria-hidden="true" />
+            <span>或使用第三方账号</span>
+            <span className="h-px flex-1 bg-[var(--line)]" aria-hidden="true" />
           </div>
+
+          {isLiveGoogle && !gisFailed ? (
+            <div className="space-y-2">
+              <div ref={googleBtnRef} className="flex justify-center" />
+              <Button
+                variant="secondary"
+                fullWidth
+                pending={socialBusy === "github"}
+                onClick={() => void handleStartGithub()}
+              >
+                <GitHubIcon />
+                <span>使用 GitHub 登录</span>
+              </Button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                variant="secondary"
+                pending={socialBusy === "google"}
+                onClick={() => void handleStartGoogle()}
+              >
+                <GoogleIcon />
+                <span>Google 登录</span>
+              </Button>
+              <Button
+                variant="secondary"
+                pending={socialBusy === "github"}
+                onClick={() => void handleStartGithub()}
+              >
+                <GitHubIcon />
+                <span>GitHub 登录</span>
+              </Button>
+            </div>
+          )}
+
+          {gisFailed ? (
+            <p className="text-center text-xs text-[var(--warn)]">
+              Google 登录脚本加载失败，不影响邮箱密码或 GitHub 登录。
+            </p>
+          ) : null}
 
           {googleTx ? (
             <div className="space-y-2 rounded-[var(--radius-control)] border border-dashed border-[var(--warn)] bg-[var(--warn-soft)] p-3">
               <p className="text-xs font-medium text-[var(--warn)]">
-                本地测试身份适配器（非真实 Google 授权）
+                本地测试模式：身份适配器（非真实 Google 授权）
               </p>
               <TextInput
                 aria-label="测试凭据标识"
@@ -497,11 +654,11 @@ export function LoginPage() {
                 提交本地测试凭据
               </Button>
             </div>
-          ) : (
-            <p className="text-center text-[11px] text-[var(--muted)]">
-              开发环境启用本地测试身份适配器，非真实 Google / GitHub 授权。
+          ) : !isLiveGoogle ? (
+            <p className="text-center text-xs text-[var(--muted)]">
+              本地测试模式：使用模拟身份适配器，非真实第三方授权。
             </p>
-          )}
+          ) : null}
         </div>
       </div>
     </AuthLayout>
@@ -571,12 +728,18 @@ export function ForgotPasswordPage() {
 
 export function ResetPasswordPage() {
   const search = useSearch({ from: "/reset-password" }) as { token?: string };
-  const token = search.token?.trim() ?? "";
+  const [token] = useState(() => search.token?.trim() ?? "");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [pending, setPending] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (token && window.location.search.includes("token=")) {
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+  }, [token]);
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();

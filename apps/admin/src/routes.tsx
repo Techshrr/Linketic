@@ -36,7 +36,7 @@ function WorkbenchPage() {
   ];
 
   return (
-    <AdminShell title="运营工作台" subtitle="Linketic 独立管理面（完整 9 大菜单已就绪）">
+    <AdminShell title="运营工作台" subtitle="Linketic 独立管理面 · 14 个受控模块">
       <div className="space-y-6">
         <Alert tone="warn" title="隔离边界说明">
           本应用仅代理 <code>/api/v1/staff</code> 与 <code>/staff/auth</code> →{" "}
@@ -48,11 +48,11 @@ function WorkbenchPage() {
             <Link
               key={s.to}
               to={s.to}
-              className="adm-panel flex flex-col gap-1.5 p-4 text-[var(--fg)] no-underline hover:border-[var(--brand)] hover:bg-[var(--brand-soft)]"
+              className="adm-panel adm-shortcut flex flex-col gap-1.5 p-4 text-[var(--fg)] no-underline transition-colors"
             >
               <span className="font-semibold">{s.label}</span>
               <span className="text-xs text-[var(--muted)]">{s.desc}</span>
-              <span className="lk-mono text-[10px] text-[var(--brand)]">{s.role}</span>
+              <span className="lk-mono text-xs text-[var(--brand)]">{s.role}</span>
             </Link>
           ))}
         </section>
@@ -121,47 +121,53 @@ function StaffLoginPage() {
       </header>
 
       <main className="flex flex-1 items-center justify-center p-4 sm:p-8">
-        <section className="adm-panel w-full max-w-md space-y-5 p-6 sm:p-8">
-          <header className="space-y-1.5">
-            <StatusBadge tone="warn" icon="danger" label="仅限开发环境测试使用" />
-            <h1 className="pt-1 text-2xl font-semibold text-[var(--fg)]">员工身份登录</h1>
-            <p className="text-sm text-[var(--muted)]">
-              生产环境仅支持员工专用 OIDC SSO + 强制 MFA；普通客户账号将被服务端拒绝。
-            </p>
-          </header>
-
-          {error ? <Alert tone="danger">{error}</Alert> : null}
-
-          <Alert tone="warn" title="本地模拟登录警告">
-            仅在 <code>development/test</code> 模式下调用 <code>POST /staff/auth/dev-login</code>，无硬编码管理员密码。
+        <div className="w-full max-w-md space-y-4">
+          <Alert tone="warn" title="本地模拟登录提示">
+            仅在开发或测试环境下调用 <code>POST /staff/auth/dev-login</code>，生产环境将完全禁用此入口并强制启用员工 SSO 与两步验证。
           </Alert>
 
-          <Field label="选择测试员工角色">
-            {(props) => (
-              <Select
-                {...props}
-                value={selectedRole}
-                onChange={(e) => setSelectedRole(e.target.value as StaffRole)}
-              >
-                <option value="review">review（审核、举报与申诉）</option>
-                <option value="support">support（客服、账号与邮件）</option>
-                <option value="finance">finance（财务与退款）</option>
-                <option value="ops">ops（域名、任务与开关）</option>
-                <option value="security">security（安全、员工、隐私与审计）</option>
-              </Select>
-            )}
-          </Field>
+          <section className="adm-panel w-full space-y-5 p-6 sm:p-8">
+            <header className="space-y-1.5">
+              <StatusBadge tone="warn" icon="danger" label="仅限开发环境测试使用" />
+              <h1 className="pt-1 text-2xl font-semibold text-[var(--fg)]">员工身份登录</h1>
+              <p className="text-sm text-[var(--muted)]">
+                生产环境仅支持员工专用 OIDC SSO + 强制 MFA；普通客户账号将被服务端拒绝。
+              </p>
+            </header>
 
-          <Button
-            variant="primary"
-            fullWidth
-            pending={pending}
-            loadingLabel="登录中…"
-            onClick={() => void handleDevLogin()}
-          >
-            本地开发员工模拟登录（{selectedRole}）
-          </Button>
-        </section>
+            {error ? (
+              <p role="alert" className="rounded-[var(--radius-control)] border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] bg-[var(--danger-soft)] px-3 py-2 text-sm text-[var(--danger)]">
+                {error}
+              </p>
+            ) : null}
+
+            <Field label="选择测试员工角色">
+              {(props) => (
+                <Select
+                  {...props}
+                  value={selectedRole}
+                  onChange={(e) => setSelectedRole(e.target.value as StaffRole)}
+                >
+                  <option value="review">审核岗（review · 举报与申诉）</option>
+                  <option value="support">客服岗（support · 账号与邮件）</option>
+                  <option value="finance">财务岗（finance · 发票与退款）</option>
+                  <option value="ops">运维岗（ops · 域名、任务与开关）</option>
+                  <option value="security">安全岗（security · 员工、隐私与审计）</option>
+                </Select>
+              )}
+            </Field>
+
+            <Button
+              variant="primary"
+              fullWidth
+              pending={pending}
+              loadingLabel="登录中…"
+              onClick={() => void handleDevLogin()}
+            >
+              本地开发员工模拟登录（{selectedRole}）
+            </Button>
+          </section>
+        </div>
       </main>
     </div>
   );
@@ -255,12 +261,15 @@ const appealsRoute = createRoute({
       title="申诉复审"
       subtitle="须由非原处置员工复核"
       endpoint="/api/v1/staff/appeals"
+      actionSuffix="/decisions"
+      supportsDetail={false}
       requiredRoles={["review", "security"]}
       actions={[
-        { value: "approve", label: "批准申诉（approve）" },
-        { value: "reject", label: "驳回申诉（reject）", tone: "danger" },
+        { value: "approve", label: "批准申诉" },
+        { value: "reject", label: "驳回申诉", tone: "danger" },
+        { value: "request_info", label: "要求补充材料" },
       ]}
-      notice="后端强制约束 reviewed_by ≠ agent_id，禁止原处置员工自审。"
+      notice="服务端强制禁止原处置员工自审，须由另一位有权员工完成复核。"
     />
   ),
 });
@@ -340,14 +349,14 @@ const flagsRoute = createRoute({
   component: () => (
     <StaffModulePage
       title="功能开关"
-      subtitle="稳定 UUIDv5 映射 + expected_version 乐观锁"
+      subtitle="受控开关状态与并发版本保护"
       endpoint="/api/v1/staff/flags"
       requiredRoles={["ops"]}
       actions={[
-        { value: "enable", label: "启用开关（enable）" },
-        { value: "disable", label: "关闭开关（disable）", tone: "danger" },
+        { value: "enable", label: "启用开关" },
+        { value: "disable", label: "关闭开关", tone: "danger" },
       ]}
-      notice="生产功能开关变更须另获授权；服务端按 expected_version 防止并发覆盖。"
+      notice="生产环境功能开关变更须另获授权；服务端采用乐观锁防止并发覆盖。"
     />
   ),
 });
@@ -392,6 +401,7 @@ const auditRoute = createRoute({
       title="平台安全审计"
       subtitle="只读不可篡改操作流水"
       endpoint="/api/v1/staff/audit"
+      supportsDetail={false}
       requiredRoles={["security"]}
       actions={[]}
     />

@@ -42,6 +42,14 @@ export async function listWorkspaceInvoices(wid: string, signal?: AbortSignal): 
   return data.items;
 }
 
+export async function getInvoiceReceipt(wid: string, id: string): Promise<string> {
+  const { data, error, response } = await apiClient.GET("/workspaces/{wid}/billing/invoices/{id}", {
+    params: { path: { wid, id } },
+  });
+  if (error || !data) throw toApiErr(response, error);
+  return data.url;
+}
+
 export async function createCheckout(wid: string, input: CheckoutInput): Promise<string> {
   const csrf = await ensureCsrf();
   const { data, error, response } = await apiClient.POST("/workspaces/{wid}/billing/checkout", {

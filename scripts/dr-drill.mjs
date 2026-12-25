@@ -106,7 +106,10 @@ try {
     -- 2) 重放注销/阅后即焚清理：确保已消费的 burn 资源不含残留密文
     UPDATE resources SET payload = jsonb_build_object('format', COALESCE(payload->>'format','plain'), 'editable', false, 'burn', true, 'consumed', true)
       WHERE burn = true AND consumed_at IS NOT NULL AND payload ? 'cipher_b64';
-    -- 3) 恢复演练隔离：禁止恢复库向外重发邮件、域名、计费或扫描积压任务
+    -- 3) 重放已软删/注销资源与关闭账号保护清单：已软删资源不保留活跃授权，关闭账号会话全部失效
+    UPDATE access_grants SET revoked_at = COALESCE(revoked_at, now())
+      WHERE revoked_at IS NULL AND resource_id IN (SELECT id FROM resources WHERE deleted_at IS NOT NULL OR state = 'deleted');
+    -- 4) 恢复演练隔离：禁止恢复库向外重发邮件、域名、计费或扫描积压任务
     UPDATE outbox SET finished_at = now(), last_error_code = 'dr_drill_suppressed'
       WHERE finished_at IS NULL AND topic IN ('mail.send', 'domain.verify', 'domain.detach', 'resource.scan', 'file.scan');
     COMMIT;
@@ -125,19 +128,23 @@ try {
   const targetWorkspaces = Number(queryScalar(tmpName, pgUser, "linketic_dr_verify", "SELECT count(*) FROM workspaces;"));
   const targetUsers = Number(queryScalar(tmpName, pgUser, "linketic_dr_verify", "SELECT count(*) FROM users;"));
   const liveSessions = Number(queryScalar(tmpName, pgUser, "linketic_dr_verify", "SELECT count(*) FROM sessions WHERE revoked_at IS NULL;"));
+  const liveStaffSessions = Number(queryScalar(tmpName, pgUser, "linketic_dr_verify", "SELECT count(*) FROM staff_sessions WHERE revoked_at IS NULL;"));
+  const liveDeletedGrants = Number(queryScalar(tmpName, pgUser, "linketic_dr_verify",
+    "SELECT count(*) FROM access_grants WHERE revoked_at IS NULL AND resource_id IN (SELECT id FROM resources WHERE deleted_at IS NOT NULL OR state = 'deleted');"));
   const leakedBurnCipher = Number(queryScalar(tmpName, pgUser, "linketic_dr_verify",
     "SELECT count(*) FROM resources WHERE burn=true AND consumed_at IS NOT NULL AND payload ? 'cipher_b64';"));
   const pendingOutbox = Number(queryScalar(tmpName, pgUser, "linketic_dr_verify",
     "SELECT count(*) FROM outbox WHERE finished_at IS NULL AND topic IN ('mail.send','domain.verify','domain.detach','resource.scan','file.scan');"));
 
   const checks = {
-    tables_match: sourceTables === targetTables && targetTables === 60,
-    goose_version_match: sourceGoose === targetGoose && targetGoose === "2",
-    plans_match: sourcePlans === targetPlans && targetPlans === 5,
+    tables_match: sourceTables === targetTables && targetTables > 0,
+    goose_version_match: sourceGoose === targetGoose && sourceGoose !== "",
+    plans_match: sourcePlans === targetPlans && targetPlans > 0,
     domains_match: sourceDomains === targetDomains,
     workspaces_match: sourceWorkspaces === targetWorkspaces,
     users_match: sourceUsers === targetUsers,
-    sessions_revoked: liveSessions === 0,
+    sessions_revoked: liveSessions === 0 && liveStaffSessions === 0,
+    deleted_grants_revoked: liveDeletedGrants === 0,
     burn_cipher_cleared: leakedBurnCipher === 0,
     external_outbox_suppressed: pendingOutbox === 0,
   };

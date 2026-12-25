@@ -80,20 +80,27 @@ func openTestDeps(t *testing.T) (*pgxpool.Pool, *goredis.Client, uuid.UUID, uuid
 	t.Cleanup(func() {
 		bg := context.Background()
 		if rdb != nil {
-			for _, sl := range []string{"sec01", "sched1", "exp01", "lim03", "dead01", "nope99", "sync01"} {
+			for _, sl := range []string{"sec01", "sched1", "exp01", "lim03", "dead01", "nope99", "sync01", "burn01", "file01"} {
 				_ = rdb.Del(bg, redisKeyPrefix+host+"/"+sl).Err()
 			}
 		}
-		_, _ = pool.Exec(bg, `DELETE FROM access_claims WHERE resource_id IN (SELECT id FROM resources WHERE workspace_id = $1)`, wsID)
-		_, _ = pool.Exec(bg, `DELETE FROM access_grants WHERE resource_id IN (SELECT id FROM resources WHERE workspace_id = $1)`, wsID)
-		_, _ = pool.Exec(bg, `DELETE FROM addresses WHERE workspace_id = $1`, wsID)
-		_, _ = pool.Exec(bg, `DELETE FROM edge_changes WHERE entity_id IN (SELECT id FROM resources WHERE workspace_id = $1)`, wsID)
-		_, _ = pool.Exec(bg, `DELETE FROM resources WHERE workspace_id = $1`, wsID)
-		_, _ = pool.Exec(bg, `DELETE FROM domain_checks WHERE domain_id = $1`, domID)
-		_, _ = pool.Exec(bg, `DELETE FROM edge_changes WHERE entity_id = $1`, domID)
-		_, _ = pool.Exec(bg, `DELETE FROM domains WHERE id = $1`, domID)
-		_, _ = pool.Exec(bg, `DELETE FROM workspaces WHERE id = $1`, wsID)
-		_, _ = pool.Exec(bg, `DELETE FROM users WHERE id = $1`, userID)
+		mustExec := func(q string, args ...any) {
+			if _, err := pool.Exec(bg, q, args...); err != nil {
+				t.Errorf("测试清理失败 SQL=%q: %v", q, err)
+			}
+		}
+		mustExec(`DELETE FROM access_claims WHERE resource_id IN (SELECT id FROM resources WHERE workspace_id = $1)`, wsID)
+		mustExec(`DELETE FROM access_grants WHERE resource_id IN (SELECT id FROM resources WHERE workspace_id = $1)`, wsID)
+		mustExec(`DELETE FROM addresses WHERE workspace_id = $1`, wsID)
+		mustExec(`DELETE FROM edge_changes WHERE entity_id IN (SELECT id FROM resources WHERE workspace_id = $1)`, wsID)
+		mustExec(`DELETE FROM resources WHERE workspace_id = $1`, wsID)
+		mustExec(`DELETE FROM files WHERE workspace_id = $1`, wsID)
+		mustExec(`DELETE FROM uploads WHERE workspace_id = $1`, wsID)
+		mustExec(`DELETE FROM domain_checks WHERE domain_id = $1`, domID)
+		mustExec(`DELETE FROM edge_changes WHERE entity_id = $1`, domID)
+		mustExec(`DELETE FROM domains WHERE id = $1`, domID)
+		mustExec(`DELETE FROM workspaces WHERE id = $1`, wsID)
+		mustExec(`DELETE FROM users WHERE id = $1`, userID)
 	})
 
 	return pool, rdb, userID, wsID, domID
