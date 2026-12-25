@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import {
@@ -57,6 +57,16 @@ export function AnalyticsPage() {
   const [includeBots, setIncludeBots] = useState(false);
   const [exportMsg, setExportMsg] = useState<{ tone: "ok" | "warn" | "danger"; text: string; downloadUrl?: string } | null>(null);
   const [exporting, setExporting] = useState(false);
+  const pollTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pollTimerRef.current !== null) {
+        window.clearInterval(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setWorkspaceScope({ workspaceId: wid ?? null, workspaceSlug: slug });
@@ -122,22 +132,36 @@ export function AnalyticsPage() {
         tone: "ok",
         text: `已创建导出任务（${job.id}），正在生成防公式注入的安全 CSV…`,
       });
-      const timer = window.setInterval(() => {
+      if (pollTimerRef.current !== null) {
+        window.clearInterval(pollTimerRef.current);
+      }
+      pollTimerRef.current = window.setInterval(() => {
         void getWorkspaceJob(wid, job.id)
           .then((latest) => {
             if (latest.state === "succeeded") {
-              window.clearInterval(timer);
+              if (pollTimerRef.current !== null) {
+                window.clearInterval(pollTimerRef.current);
+                pollTimerRef.current = null;
+              }
               setExportMsg({
                 tone: "ok",
                 text: "统计 CSV 已生成完成，下载时服务端将再次校验您的管理员权限。",
                 downloadUrl: latest.result_url || `/api/v1/workspaces/${encodeURIComponent(wid)}/jobs/${encodeURIComponent(job.id)}/download`,
               });
             } else if (latest.state === "failed" || latest.state === "cancelled") {
-              window.clearInterval(timer);
+              if (pollTimerRef.current !== null) {
+                window.clearInterval(pollTimerRef.current);
+                pollTimerRef.current = null;
+              }
               setExportMsg({ tone: "danger", text: `导出任务失败（${latest.error_code ?? latest.state}）。` });
             }
           })
-          .catch(() => window.clearInterval(timer));
+          .catch(() => {
+            if (pollTimerRef.current !== null) {
+              window.clearInterval(pollTimerRef.current);
+              pollTimerRef.current = null;
+            }
+          });
       }, 1000);
     } catch (err) {
       setExportMsg({ tone: "danger", text: formatApiError(err) });
@@ -182,7 +206,7 @@ export function AnalyticsPage() {
                 )}
               </Field>
             </div>
-            <label className="mb-2 flex cursor-pointer items-center gap-2 text-xs text-[var(--fg)]">
+            <label className="flex h-[var(--control-height)] cursor-pointer items-center gap-2 text-xs text-[var(--fg)]">
               <input
                 type="checkbox"
                 className="h-4 w-4 accent-[var(--brand)]"

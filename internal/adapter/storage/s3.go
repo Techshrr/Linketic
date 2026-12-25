@@ -157,6 +157,26 @@ func (c *Client) GetObject(ctx context.Context, bucket, objectKey, rangeHeader s
 	}, nil
 }
 
+// DeleteObject 幂等删除私有对象（204/200/404 均视为已删除）。
+func (c *Client) DeleteObject(ctx context.Context, bucket, objectKey string) error {
+	if strings.TrimSpace(objectKey) == "" {
+		return nil
+	}
+	req, err := c.newSignedRequest(ctx, http.MethodDelete, bucket, objectKey, nil, "", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
+	return fmt.Errorf("S3 DeleteObject 失败: status=%d", resp.StatusCode)
+}
+
 // AbortMultipartUpload 幂等终止未完成的分片上传（404/NoSuchUpload 视为已清理成功）。
 func (c *Client) AbortMultipartUpload(ctx context.Context, bucket, objectKey, uploadID string) error {
 	if strings.TrimSpace(uploadID) == "" {

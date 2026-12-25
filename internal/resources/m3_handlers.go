@@ -835,14 +835,27 @@ func (s *Service) HandleRestoreVersion(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	role, _, _, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
+	role, _, wsState, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
+		return
+	}
+	if wsState != "active" {
+		httpapi.WriteForbidden(w, r, "workspace_unavailable", "空间当前不可编辑", "工作空间已暂停或关闭。")
 		return
 	}
 	if role == "viewer" {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "只读成员无权回退版本。")
 		return
+	}
+	var expectedVer *int64
+	if ifMatch := strings.TrimSpace(r.Header.Get("If-Match")); ifMatch != "" {
+		v, err := parseETagVersion(ifMatch)
+		if err != nil {
+			httpapi.WriteBadRequest(w, r, "If-Match 版本格式无效。", nil)
+			return
+		}
+		expectedVer = &v
 	}
 	var input RestoreVersionInput
 	if err := jsonx.DecodeStrict(r.Body, &input); err != nil || input.Version < 1 {
@@ -850,15 +863,32 @@ func (s *Service) HandleRestoreVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	errNotFound := errors.New("not_found")
+	errForbidden := errors.New("forbidden")
+	errConflict := errors.New("version_conflict")
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		if err := tx.Acquire(r.Context(), pgtx, tx.LockSet{Workspaces: []uuid.UUID{wid}, Resources: []uuid.UUID{resID}}); err != nil {
 			return err
+		}
+		var kind string
+		var createdBy uuid.UUID
+		var curVer, curPolicyVer int64
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT kind, created_by, version, policy_version
+			FROM resources WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NULL
+		`, resID, wid).Scan(&kind, &createdBy, &curVer, &curPolicyVer); err != nil {
+			return errNotFound
+		}
+		if role == "member" && createdBy != p.UserID {
+			return errForbidden
+		}
+		if expectedVer != nil && curVer != *expectedVer {
+			return errConflict
 		}
 		var snapBytes []byte
 		if err := pgtx.QueryRow(r.Context(), `
 			SELECT rev.snapshot FROM revisions rev
 			JOIN resources r ON r.id = rev.resource_id
-			WHERE rev.resource_id = $1 AND rev.version = $2 AND r.workspace_id = $3
+			WHERE rev.resource_id = $1 AND rev.version = $2 AND r.workspace_id = $3 AND r.deleted_at IS NULL
 		`, resID, input.Version, wid).Scan(&snapBytes); err != nil {
 			return errNotFound
 		}
@@ -869,11 +899,6 @@ func (s *Service) HandleRestoreVersion(w http.ResponseWriter, r *http.Request) {
 			Bio       json.RawMessage `json:"bio"`
 		}
 		if err := json.Unmarshal(snapBytes, &snap); err != nil {
-			return err
-		}
-		var kind string
-		var curVer, curPolicyVer int64
-		if err := pgtx.QueryRow(r.Context(), `SELECT kind, version, policy_version FROM resources WHERE id = $1`, resID).Scan(&kind, &curVer, &curPolicyVer); err != nil {
 			return err
 		}
 		// Bio 回退历史版本：以新草稿写入 bio_drafts，绝不直接越过审核覆盖线上快照（docs/12-bio.md）
@@ -899,6 +924,7 @@ func (s *Service) HandleRestoreVersion(w http.ResponseWriter, r *http.Request) {
 		`, resID, snap.Title, snap.TargetURL, routing, newVer, newPolicyVer); err != nil {
 			return err
 		}
+		_ = saveRevision(r.Context(), pgtx, resID, newVer, p.UserID, "pending", snap.Title, snap.TargetURL, routing)
 		if snap.TargetURL != nil {
 			if _, err := outbox.Enqueue(r.Context(), pgtx, outbox.Event{
 				WorkspaceID: &wid, Topic: "resource.scan", BusinessKey: fmt.Sprintf("%s:v%d", resID.String(), newVer),
@@ -918,7 +944,14 @@ func (s *Service) HandleRestoreVersion(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if txErr != nil {
-		httpapi.WriteNotFound(w, r)
+		switch {
+		case errors.Is(txErr, errForbidden):
+			httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "普通成员仅可回退自己创建的资源版本。")
+		case errors.Is(txErr, errConflict):
+			httpx.WriteProblem(w, r, http.StatusPreconditionFailed, "version_conflict", "资源版本冲突", "该资源已被更新，请刷新后重试。", nil)
+		default:
+			httpapi.WriteNotFound(w, r)
+		}
 		return
 	}
 	if s.Redis != nil {
@@ -954,7 +987,8 @@ func (s *Service) HandlePreview(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	if _, _, _, _, err := s.lookupMembership(r.Context(), wid, p.UserID); err != nil {
+	role, _, _, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
+	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
@@ -965,7 +999,7 @@ func (s *Service) HandlePreview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	detail, _, err := s.loadDetail(r.Context(), wid, resID)
+	detail, createdBy, err := s.loadDetail(r.Context(), wid, resID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
@@ -974,7 +1008,9 @@ func (s *Service) HandlePreview(w http.ResponseWriter, r *http.Request) {
 		"outcome": detail.EffectiveStatus,
 		"rule":    "default",
 	}
-	if detail.EffectiveStatus == "active" && detail.TargetURL != nil {
+	// ENG-P1-08：viewer 与非创建者 member 严禁通过预览接口窥探原始 target_url
+	canSeeTarget := role == "owner" || role == "admin" || (role == "member" && createdBy == p.UserID)
+	if canSeeTarget && detail.EffectiveStatus == "active" && detail.TargetURL != nil {
 		out["url"] = *detail.TargetURL
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)

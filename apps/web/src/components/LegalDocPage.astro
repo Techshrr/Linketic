@@ -75,7 +75,7 @@ const isOrderedList = bodyLines.length > 0 && bodyLines.every((l) => /^\d+\.\s+/
           <button
             type="button"
             class="lk-btn lk-btn-secondary lk-btn-sm no-print"
-            onclick="window.print()"
+            data-print-trigger
           >
             打印或保存 PDF
           </button>
@@ -111,4 +111,11 @@ const isOrderedList = bodyLines.length > 0 && bodyLines.every((l) => /^\d+\.\s+/
       </article>
     </div>
   </div>
+  <script>
+    document.querySelectorAll<HTMLButtonElement>("[data-print-trigger]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        window.print();
+      });
+    });
+  </script>
 </BaseLayout>

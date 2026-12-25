@@ -3,11 +3,34 @@ package httpx
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"regexp"
+	"strings"
+	"sync/atomic"
 
 	"github.com/linketic/linketic/internal/platform/id"
 	"github.com/linketic/linketic/internal/platform/logx"
 )
+
+var configuredErrorBaseURL atomic.Value
+
+// SetErrorBaseURL 配置 Problem Details type 字段的基址（非生产回退 ERROR_BASE_URL 或默认测试域名）。
+func SetErrorBaseURL(baseURL string) {
+	v := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if v != "" {
+		configuredErrorBaseURL.Store(v)
+	}
+}
+
+func errorBaseURL() string {
+	if v, ok := configuredErrorBaseURL.Load().(string); ok && v != "" {
+		return v
+	}
+	if env := strings.TrimRight(strings.TrimSpace(os.Getenv("ERROR_BASE_URL")), "/"); env != "" {
+		return env
+	}
+	return "https://errors.linketic.test"
+}
 
 // Problem 对应 contracts/schemas/Problem.json 的简体中文错误响应结构。
 type Problem struct {
@@ -63,7 +86,7 @@ func WriteProblem(w http.ResponseWriter, r *http.Request, status int, code, titl
 		w.Header().Set("X-Request-Id", reqID)
 	}
 	p := Problem{
-		Type:      "https://errors.linketic.test/" + code,
+		Type:      errorBaseURL() + "/" + code,
 		Title:     title,
 		Status:    status,
 		Code:      code,

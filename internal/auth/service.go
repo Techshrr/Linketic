@@ -326,6 +326,9 @@ func normalizeEmail(raw string) (display, key string, ok bool) {
 // HandleRegister 处理 POST /api/v1/auth/register。
 // 始终返回中性下一步 verify_email（防止枚举已注册邮箱）。
 func (s *Service) HandleRegister(w http.ResponseWriter, r *http.Request) {
+	if !s.checkRateLimit(w, r, "register_ip", clientIPKey(r), 20, time.Minute) {
+		return
+	}
 	var input RegisterInput
 	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
 		httpapi.WriteBadRequest(w, r, "注册信息格式不正确或包含未知字段。", nil)
@@ -737,6 +740,7 @@ func (s *Service) HandleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 	s.setCookie(w, s.sessionCookieName(), rawSession, int(sessionAbsoluteTTL.Seconds()), true)
 	csrf, _ := s.ensureCSRFCookie(w, r, true)
 
+	methods, mfa := s.loadUserAuthSummary(r.Context(), userID)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"next": "complete",
 		"csrf": csrf,
@@ -745,8 +749,8 @@ func (s *Service) HandleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 			DisplayName: displayName,
 			Email:       emailAddr,
 			TimeZone:    timeZone,
-			Methods:     []string{"password"},
-			MFA:         false,
+			Methods:     methods,
+			MFA:         mfa,
 			State:       userState,
 		},
 	})
@@ -860,9 +864,15 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteBadRequest(w, r, "登录信息格式无效。", nil)
 		return
 	}
+	if !s.checkRateLimit(w, r, "login_ip", clientIPKey(r), 30, time.Minute) {
+		return
+	}
 	_, emailKey, ok := normalizeEmail(input.Email)
 	if !ok || input.Password == "" {
 		httpapi.WriteUnauthorized(w, r, "邮箱或密码不正确。")
+		return
+	}
+	if !s.checkRateLimit(w, r, "login_email", emailKey, 15, 5*time.Minute) {
 		return
 	}
 
@@ -886,32 +896,11 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteUnauthorized(w, r, "邮箱或密码不正确。")
 		return
 	}
-	if userState == "closing" {
-		// 待注销冷静期仅签发受限恢复挑战令牌，禁止直接签发正式会话（见 docs/07-identity.md）
-		rawChal, chalDigest, err := crypto.RandomToken(32)
-		if err != nil {
-			httpapi.WriteInternal(w, r)
-			return
-		}
-		if _, err := s.Pool.Exec(r.Context(), `
-			INSERT INTO action_tokens (id, purpose, digest, user_id, expires_at)
-			VALUES ($1, 'closure_challenge', $2, $3, $4)
-		`, id.NewV7(), chalDigest, userID, time.Now().UTC().Add(mfaChallengeTTL)); err != nil {
-			httpapi.WriteInternal(w, r)
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"next":      "closure_challenge",
-			"challenge": rawChal,
-		})
-		return
-	}
-	if userState != "active" {
+	// 先查 MFA，再判断 closing（ENG-P0-02：已启用 MFA 的 closing 账号必须先通过 MFA，严禁直接签发 closure_challenge）
+	if userState != "active" && userState != "closing" {
 		httpapi.WriteForbidden(w, r, "account_unavailable", "账号当前不可登录", "账号处于受限、待验证或关闭状态。")
 		return
 	}
-
-	// 若已启用 MFA，仅签发 5 分钟 mfa_challenge，通过 /auth/mfa/verify 后才发正式会话
 	var hasMFA bool
 	_ = s.Pool.QueryRow(r.Context(), `
 		SELECT EXISTS(
@@ -920,22 +909,11 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		)
 	`, userID).Scan(&hasMFA)
 	if hasMFA {
-		rawChal, chalDigest, err := crypto.RandomToken(32)
-		if err != nil {
-			httpapi.WriteInternal(w, r)
-			return
-		}
-		if _, err := s.Pool.Exec(r.Context(), `
-			INSERT INTO action_tokens (id, purpose, digest, user_id, expires_at)
-			VALUES ($1, 'mfa_challenge', $2, $3, $4)
-		`, id.NewV7(), chalDigest, userID, time.Now().UTC().Add(mfaChallengeTTL)); err != nil {
-			httpapi.WriteInternal(w, r)
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"next":      "mfa",
-			"challenge": rawChal,
-		})
+		s.issueChallenge(w, r, userID, "mfa_challenge", "mfa")
+		return
+	}
+	if userState == "closing" {
+		s.issueChallenge(w, r, userID, "closure_challenge", "closure_challenge")
 		return
 	}
 

@@ -10,7 +10,7 @@ import (
 )
 
 func TestClientSignsAndReadsRangeAndAborts(t *testing.T) {
-	var sawAuth, sawRange, sawAbort bool
+	var sawAuth, sawRange, sawAbort, sawDelete bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 ") {
 			sawAuth = true
@@ -26,6 +26,11 @@ func TestClientSignsAndReadsRangeAndAborts(t *testing.T) {
 		}
 		if r.Method == http.MethodDelete && r.URL.Query().Get("uploadId") == "u-123" {
 			sawAbort = true
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Method == http.MethodDelete && r.URL.Query().Get("uploadId") == "" {
+			sawDelete = true
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -62,7 +67,10 @@ func TestClientSignsAndReadsRangeAndAborts(t *testing.T) {
 	if err := c.AbortMultipartUpload(context.Background(), "", "ws/obj/a.txt", "u-123"); err != nil {
 		t.Fatal(err)
 	}
-	if !sawAuth || !sawRange || !sawAbort {
-		t.Fatalf("期望 auth/range/abort 全命中，实际 %v/%v/%v", sawAuth, sawRange, sawAbort)
+	if err := c.DeleteObject(context.Background(), "", "ws/obj/a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if !sawAuth || !sawRange || !sawAbort || !sawDelete {
+		t.Fatalf("期望 auth/range/abort/delete 全命中，实际 %v/%v/%v/%v", sawAuth, sawRange, sawAbort, sawDelete)
 	}
 }

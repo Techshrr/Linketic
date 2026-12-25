@@ -180,8 +180,11 @@ export function FilesPage() {
             if (!putRes.ok) {
               throw new Error(`分片 #${partNum} 上传失败（HTTP ${putRes.status}）`);
             }
-            const etag = putRes.headers.get("ETag") ?? `"part-${partNum}"`;
-            doneMap.set(partNum, etag);
+            const rawEtag = putRes.headers.get("ETag");
+            if (!rawEtag || !rawEtag.trim()) {
+              throw new Error(`分片 #${partNum} 上传响应缺少 ETag 校验头，请检查存储服务 CORS ExposeHeaders 配置。`);
+            }
+            doneMap.set(partNum, rawEtag);
             uploaded = true;
           } catch (err) {
             lastErr = err;
@@ -268,16 +271,21 @@ export function FilesPage() {
       subtitle={`${currentWs.name} · 私有桶分片上传，物理扫描状态与公开分享状态严格分离`}
       actions={
         <div className="flex flex-wrap items-center gap-2">
-          <div className="w-48">
-            <Select
-              aria-label="默认文件分享域名"
-              value={selectedDomainId}
-              onChange={(e) => setSelectedDomainId(e.target.value)}
-            >
-              {fileDomains.map((d) => (
-                <option key={d.id} value={d.id}>{d.hostname}</option>
-              ))}
-            </Select>
+          <div className="flex items-center gap-2">
+            <label htmlFor="files-domain-select" className="shrink-0 text-xs font-medium text-[var(--muted)]">
+              分享域名
+            </label>
+            <div className="w-44">
+              <Select
+                id="files-domain-select"
+                value={selectedDomainId}
+                onChange={(e) => setSelectedDomainId(e.target.value)}
+              >
+                {fileDomains.map((d) => (
+                  <option key={d.id} value={d.id}>{d.hostname}</option>
+                ))}
+              </Select>
+            </div>
           </div>
           <label
             className={`lk-btn lk-btn-primary lk-btn-sm ${!canWrite ? "pointer-events-none opacity-60" : "cursor-pointer"}`}
@@ -299,6 +307,26 @@ export function FilesPage() {
     >
       <div className="space-y-6">
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
+
+        {canWrite ? (
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              handleSelectFiles(e.dataTransfer.files);
+            }}
+            className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-panel)] border border-dashed border-[var(--line-strong)] bg-[var(--surface-subtle)] px-5 py-4 text-sm"
+          >
+            <div className="space-y-0.5">
+              <p className="font-medium text-[var(--fg)]">拖拽文件到此区域，或点击右上角「选择文件上传」</p>
+              <p className="text-xs text-[var(--muted)]">
+                支持 8 MiB 分片断点续传；上传后将自动执行安全扫描，仅通过扫描的文件可生成公开直链。
+              </p>
+            </div>
+          </div>
+        ) : null}
 
         {/* 分享成功后的多格式复制区 */}
         {sharedResource ? (
@@ -366,8 +394,8 @@ export function FilesPage() {
                   </div>
                   <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
                     <div
-                      className="h-full bg-[var(--brand)] transition-[width] duration-150"
-                      style={{ width: `${item.progress}%` }}
+                      className="h-full w-full origin-left bg-[var(--brand)] transition-transform duration-150"
+                      style={{ transform: `scaleX(${Math.max(0, Math.min(1, item.progress / 100))})` }}
                     />
                   </div>
                   {item.error ? <p className="text-xs text-[var(--danger)]">{item.error}</p> : null}
@@ -383,7 +411,20 @@ export function FilesPage() {
           <div className="border-b border-[var(--line)] px-5 py-3.5">
             <h2 className="text-base font-semibold text-[var(--fg)]">私有文件对象列表</h2>
           </div>
-          {filesQuery.isLoading ? (
+          {filesQuery.isError ? (
+            <div className="p-8">
+              <EmptyState
+                kind="error"
+                title="加载文件列表失败"
+                description={formatApiError(filesQuery.error)}
+                action={
+                  <Button variant="secondary" onClick={() => void filesQuery.refetch()}>
+                    重试
+                  </Button>
+                }
+              />
+            </div>
+          ) : filesQuery.isLoading ? (
             <p className="p-8 text-center text-sm text-[var(--muted)]">正在加载文件…</p>
           ) : files.length === 0 ? (
             <div className="p-8">

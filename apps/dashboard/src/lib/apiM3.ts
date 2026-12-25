@@ -318,3 +318,42 @@ export async function detachCustomDomain(
   });
   if (error) throw toApiErr(response, error);
 }
+
+export async function editCustomDomain(
+  wid: string,
+  id: string,
+  version: number,
+  input: { default_url?: string | null },
+): Promise<DomainItem> {
+  const csrf = await ensureCsrf();
+  const { data, error, response } = await apiClient.PATCH("/workspaces/{wid}/domains/{id}", {
+    params: {
+      path: { wid, id },
+      header: {
+        "If-Match": `"${version}"`,
+        "Idempotency-Key": createIdempotencyKey(),
+        "X-CSRF-Token": csrf,
+      },
+    },
+    body: input,
+  });
+  if (error || !data) throw toApiErr(response, error);
+  return data;
+}
+
+export async function editFolder(
+  wid: string,
+  id: string,
+  name: string,
+): Promise<FolderItem> {
+  const csrf = await ensureCsrf();
+  const { data, error, response } = await apiClient.PATCH("/workspaces/{wid}/folders/{id}", {
+    params: {
+      path: { wid, id },
+      header: { "Idempotency-Key": createIdempotencyKey(), "X-CSRF-Token": csrf },
+    },
+    body: { name },
+  });
+  if (error || !data) throw toApiErr(response, error);
+  return data;
+}

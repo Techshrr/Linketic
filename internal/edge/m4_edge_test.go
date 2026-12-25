@@ -256,11 +256,18 @@ func TestEdgeM4IntegrationFileAndBurn(t *testing.T) {
 		fileID := id.NewV7()
 		resID := id.NewV7()
 		t.Cleanup(func() {
-			_, _ = pool.Exec(context.Background(), `DELETE FROM addresses WHERE resource_id = $1`, resID)
-			_, _ = pool.Exec(context.Background(), `DELETE FROM access_grants WHERE resource_id = $1`, resID)
-			_, _ = pool.Exec(context.Background(), `DELETE FROM resources WHERE id = $1`, resID)
-			_, _ = pool.Exec(context.Background(), `DELETE FROM files WHERE id = $1`, fileID)
-			_, _ = pool.Exec(context.Background(), `DELETE FROM uploads WHERE id = $1`, upID)
+			bg := context.Background()
+			mustExec := func(q string, args ...any) {
+				if _, err := pool.Exec(bg, q, args...); err != nil {
+					t.Errorf("AT-039 清理失败 SQL=%q: %v", q, err)
+				}
+			}
+			mustExec(`DELETE FROM access_claims WHERE resource_id = $1`, resID)
+			mustExec(`DELETE FROM access_grants WHERE resource_id = $1`, resID)
+			mustExec(`DELETE FROM addresses WHERE resource_id = $1`, resID)
+			mustExec(`DELETE FROM resources WHERE id = $1`, resID)
+			mustExec(`DELETE FROM files WHERE id = $1`, fileID)
+			mustExec(`DELETE FROM uploads WHERE id = $1`, upID)
 		})
 
 		objKey := "ws/" + upID.String() + "/demo.txt"

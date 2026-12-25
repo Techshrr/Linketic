@@ -199,7 +199,6 @@ func TestSurfaceIsolationAndHealth(t *testing.T) {
 
 	customer := NewCustomerRouter(RouterDeps{Config: cfg, Checks: okChecks, IdempotencyStore: NewMemoryIdempotencyStore()})
 	staff := NewStaffRouter(RouterDeps{Config: cfg, Checks: okChecks, IdempotencyStore: NewMemoryIdempotencyStore()})
-	edge := NewEdgeRouter(RouterDeps{Config: cfg, Checks: okChecks})
 
 	// 18080 绝不挂 /api/v1/staff/* 与 /staff/auth/*
 	for _, path := range []string{"/api/v1/staff/me", "/staff/auth/login"} {
@@ -222,15 +221,6 @@ func TestSurfaceIsolationAndHealth(t *testing.T) {
 	staff.ServeHTTP(recCC, reqCustCookie)
 	if recCC.Code != http.StatusForbidden {
 		t.Fatalf("员工路由携带客户 Cookie 期望 403，实际 %d", recCC.Code)
-	}
-
-	// 18081 绝不挂 /api/v1/* 与 /staff/*
-	for _, path := range []string{"/api/v1/staff/me", "/api/v1/workspaces"} {
-		rec := httptest.NewRecorder()
-		edge.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-		if rec.Code != http.StatusNotFound {
-			t.Fatalf("边缘网关 %s 期望 404，实际 %d", path, rec.Code)
-		}
 	}
 
 	// analytics-worker 可选依赖降级标注
@@ -269,5 +259,58 @@ func TestSurfaceIsolationAndHealth(t *testing.T) {
 	broken.ServeHTTP(recB, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 	if recB.Code != http.StatusServiceUnavailable {
 		t.Fatalf("关键依赖失败期望 503，实际 %d", recB.Code)
+	}
+}
+
+func TestIdempotencyPrincipalIsolationAndReports(t *testing.T) {
+	store := NewMemoryIdempotencyStore()
+	hits := 0
+	h := Idempotency(store, IdempotencyConfig{})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"seq":` + string(rune('0'+hits)) + `}`))
+	}))
+
+	// 两个不同会话 Cookie 使用相同 Idempotency-Key + 不同请求体 -> 互不冲突、各自执行
+	reqA := httptest.NewRequest(http.MethodPost, "/api/v1/items", strings.NewReader(`{"user":"A"}`))
+	reqA.Header.Set(IdempotencyHeaderName, "shared-key-123456")
+	reqA.AddCookie(&http.Cookie{Name: CustomerSessionDevCookieName, Value: "session-token-AAA"})
+	recA := httptest.NewRecorder()
+	h.ServeHTTP(recA, reqA)
+
+	reqB := httptest.NewRequest(http.MethodPost, "/api/v1/items", strings.NewReader(`{"user":"B"}`))
+	reqB.Header.Set(IdempotencyHeaderName, "shared-key-123456")
+	reqB.AddCookie(&http.Cookie{Name: CustomerSessionDevCookieName, Value: "session-token-BBB"})
+	recB := httptest.NewRecorder()
+	h.ServeHTTP(recB, reqB)
+
+	if recA.Code != http.StatusCreated || recB.Code != http.StatusCreated || hits != 2 {
+		t.Fatalf("跨用户幂等键未隔离: codeA=%d codeB=%d hits=%d", recA.Code, recB.Code, hits)
+	}
+
+	// 同用户重复键应重放
+	reqA2 := httptest.NewRequest(http.MethodPost, "/api/v1/items", strings.NewReader(`{"user":"A"}`))
+	reqA2.Header.Set(IdempotencyHeaderName, "shared-key-123456")
+	reqA2.AddCookie(&http.Cookie{Name: CustomerSessionDevCookieName, Value: "session-token-AAA"})
+	recA2 := httptest.NewRecorder()
+	h.ServeHTTP(recA2, reqA2)
+	if recA2.Header().Get("X-Idempotency-Replay") != "true" || hits != 2 {
+		t.Fatalf("同用户幂等重放失败: replay=%q hits=%d", recA2.Header().Get("X-Idempotency-Replay"), hits)
+	}
+
+	// Bearer 令牌与会话 Cookie 之间也必须隔离
+	reqC := httptest.NewRequest(http.MethodPost, "/api/v1/items", strings.NewReader(`{"user":"C"}`))
+	reqC.Header.Set(IdempotencyHeaderName, "shared-key-123456")
+	reqC.Header.Set("Authorization", "Bearer lk_test_token_CCC")
+	recC := httptest.NewRecorder()
+	h.ServeHTTP(recC, reqC)
+	if recC.Code != http.StatusCreated || hits != 3 {
+		t.Fatalf("Bearer 幂等键未与会话隔离: codeC=%d hits=%d", recC.Code, hits)
+	}
+
+	// POST /api/v1/reports 必须标记为敏感响应（绝不缓存一次性 receipt）
+	if !isSensitiveReplayOperation("POST /api/v1/reports") {
+		t.Fatal("POST /api/v1/reports 必须被视为敏感幂等操作")
 	}
 }

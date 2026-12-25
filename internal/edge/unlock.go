@@ -308,6 +308,13 @@ func (s *Service) HandleUnlock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// ENG-P1-01：解锁防暴力破解限流（按 resource_id + IP 摘要，5 分钟最多 10 次）
+	if s.checkUnlockRateLimited(r.Context(), resID.String(), r.RemoteAddr) {
+		w.Header().Set("Retry-After", "60")
+		s.renderPasswordPage(w, r, http.StatusTooManyRequests, challengeToken, "密码尝试次数过多，请稍后再试。")
+		return
+	}
+
 	if len(pwd) < 1 || len(pwd) > 128 {
 		s.renderPasswordPage(w, r, http.StatusForbidden, challengeToken, "访问密码不正确，请重新输入。")
 		return
@@ -317,6 +324,8 @@ func (s *Service) HandleUnlock(w http.ResponseWriter, r *http.Request) {
 		s.renderPasswordPage(w, r, http.StatusForbidden, challengeToken, "访问密码不正确，请重新输入。")
 		return
 	}
+	// 解锁成功清空失败计数
+	s.resetUnlockRateLimit(r.Context(), resID.String(), r.RemoteAddr)
 
 	// 签发 30 分钟且不超过资源 expires_at 的短效资源隔离授权
 	grantExp := now.Add(grantMaxDuration)
@@ -679,6 +688,34 @@ func (s *Service) hasValidGrantTx(ctx context.Context, pgtx pgx.Tx, r *http.Requ
 		)
 	`, digest, resUUID, policyVersion).Scan(&ok)
 	return ok, err
+}
+
+func (s *Service) unlockRateLimitKey(resID, remoteAddr string) string {
+	ip := stripPort(remoteAddr)
+	sum := sha256.Sum256([]byte("lk-unlock-rl:" + resID + ":" + ip))
+	return "lk:rl:unlock:" + hex.EncodeToString(sum[:8])
+}
+
+func (s *Service) checkUnlockRateLimited(ctx context.Context, resID, remoteAddr string) bool {
+	if s.Redis == nil {
+		return false
+	}
+	key := s.unlockRateLimitKey(resID, remoteAddr)
+	count, err := s.Redis.Incr(ctx, key).Result()
+	if err != nil {
+		return false
+	}
+	if count == 1 {
+		_ = s.Redis.Expire(ctx, key, 5*time.Minute).Err()
+	}
+	return count > 10
+}
+
+func (s *Service) resetUnlockRateLimit(ctx context.Context, resID, remoteAddr string) {
+	if s.Redis == nil {
+		return
+	}
+	_ = s.Redis.Del(ctx, s.unlockRateLimitKey(resID, remoteAddr)).Err()
 }
 
 func (s *Service) renderEffectiveDenied(w http.ResponseWriter, r *http.Request, effective string) {

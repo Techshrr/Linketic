@@ -3,6 +3,7 @@ package auth
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -113,10 +114,24 @@ func (s *Service) HandleStartSocial(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	authURL := oauth.BuildLocalAuthURL(input.Provider, stateRaw)
+	if s.OAuth.Mode() == "live" {
+		if urlBuilder, ok := s.OAuth.(interface {
+			BuildAuthURL(provider, state, nonce, codeChallenge string) (string, error)
+		}); ok {
+			built, err := urlBuilder.BuildAuthURL(input.Provider, stateRaw, nonceRaw, pkceVerifier)
+			if err != nil {
+				httpapi.WriteInternal(w, r)
+				return
+			}
+			authURL = built
+		}
+	}
+
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"transaction":       txID.String(),
 		"nonce":             nonceRaw,
-		"authorization_url": oauth.BuildLocalAuthURL(input.Provider, stateRaw),
+		"authorization_url": authURL,
 	})
 }
 
@@ -270,24 +285,18 @@ func (s *Service) completeSocialIdentity(w http.ResponseWriter, r *http.Request,
 		WHERE i.provider = $1 AND i.subject = $2
 	`, ident.Provider, ident.Subject).Scan(&userID, &displayName, &emailAddr, &timeZone, &userState, &userEpoch)
 	if err == nil {
-		if userState == "closing" {
-			rawChal, chalDigest, _ := crypto.RandomToken(32)
-			_, _ = s.Pool.Exec(r.Context(), `INSERT INTO action_tokens (id, purpose, digest, user_id, expires_at) VALUES ($1, 'closure_challenge', $2, $3, $4)`,
-				id.NewV7(), chalDigest, userID, time.Now().UTC().Add(mfaChallengeTTL))
-			httpx.WriteJSON(w, http.StatusOK, map[string]any{"next": "closure_challenge", "challenge": rawChal})
-			return
-		}
-		if userState != "active" {
+		if userState != "active" && userState != "closing" {
 			httpapi.WriteForbidden(w, r, "account_unavailable", "账号当前不可登录", "该账号已被限制或关闭。")
 			return
 		}
 		var hasMFA bool
 		_ = s.Pool.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM mfa_factors WHERE user_id = $1 AND confirmed_at IS NOT NULL AND disabled_at IS NULL)`, userID).Scan(&hasMFA)
 		if hasMFA {
-			rawChal, chalDigest, _ := crypto.RandomToken(32)
-			_, _ = s.Pool.Exec(r.Context(), `INSERT INTO action_tokens (id, purpose, digest, user_id, expires_at) VALUES ($1, 'mfa_challenge', $2, $3, $4)`,
-				id.NewV7(), chalDigest, userID, time.Now().UTC().Add(mfaChallengeTTL))
-			httpx.WriteJSON(w, http.StatusOK, map[string]any{"next": "mfa", "challenge": rawChal})
+			s.issueChallenge(w, r, userID, "mfa_challenge", "mfa")
+			return
+		}
+		if userState == "closing" {
+			s.issueChallenge(w, r, userID, "closure_challenge", "closure_challenge")
 			return
 		}
 		resp, err := s.issueFullSession(r.Context(), w, r, userID, userEpoch, displayName, emailAddr, timeZone, userState)
@@ -380,15 +389,20 @@ func (s *Service) HandleFinishSignup(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteBadRequest(w, r, "法律条款版本无效。", nil)
 		return
 	}
+	browserDigest, ok := s.readPreCookieDigest(r)
+	if !ok {
+		httpapi.WriteForbidden(w, r, "browser_mismatch", "无法校验注册浏览器", "请在同一浏览器窗口中完成注册确认。")
+		return
+	}
 	chalDigest := crypto.SHA256Bytes([]byte(strings.TrimSpace(input.Challenge)))
 	var txID uuid.UUID
 	var ctxCipher []byte
 	var returnPath string
 	if err := s.Pool.QueryRow(r.Context(), `
 		UPDATE auth_transactions SET used_at = now()
-		WHERE state_digest = $1 AND intent = 'signup' AND used_at IS NULL AND expires_at > now()
+		WHERE state_digest = $1 AND intent = 'signup' AND browser_digest = $2 AND used_at IS NULL AND expires_at > now()
 		RETURNING id, context_cipher, return_path
-	`, chalDigest).Scan(&txID, &ctxCipher, &returnPath); err != nil {
+	`, chalDigest, browserDigest).Scan(&txID, &ctxCipher, &returnPath); err != nil {
 		httpx.WriteProblem(w, r, http.StatusGone, "ticket_expired", "注册会话已失效", "请重新发起第三方登录。", nil)
 		return
 	}
@@ -464,8 +478,17 @@ func (s *Service) HandleFinishSignup(w http.ResponseWriter, r *http.Request) {
 		`, id.NewV7(), userID, ident.Provider, ident.Subject); err != nil {
 			return err
 		}
-		_, _ = pgtx.Exec(r.Context(), `INSERT INTO legal_events (id, user_id, version_id, source, action, purpose) VALUES ($1,$2,$3,'social_signup','accept','terms')`, id.NewV7(), userID, termsID)
-		_, _ = pgtx.Exec(r.Context(), `INSERT INTO legal_events (id, user_id, version_id, source, action, purpose) VALUES ($1,$2,$3,'social_signup','notice','privacy')`, id.NewV7(), userID, privacyID)
+		if _, err := pgtx.Exec(r.Context(), `INSERT INTO legal_events (id, user_id, version_id, source, action, purpose) VALUES ($1,$2,$3,'social_signup','accept','terms')`, id.NewV7(), userID, termsID); err != nil {
+			return err
+		}
+		if _, err := pgtx.Exec(r.Context(), `INSERT INTO legal_events (id, user_id, version_id, source, action, purpose) VALUES ($1,$2,$3,'social_signup','notice','privacy')`, id.NewV7(), userID, privacyID); err != nil {
+			return err
+		}
+		if input.Legal.Marketing {
+			if _, err := pgtx.Exec(r.Context(), `INSERT INTO legal_events (id, user_id, version_id, source, action, purpose) VALUES ($1,$2,$3,'social_signup','consent','marketing')`, id.NewV7(), userID, privacyID); err != nil {
+				return err
+			}
+		}
 
 		if needsEmailVerify {
 			rawTok, tokDigest, err := crypto.RandomToken(32)
@@ -715,16 +738,27 @@ func (s *Service) HandlePrivacyRequest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if input.Kind == "export" {
+		// ENG-P1-03：当前尚未部署自动化个人数据导出 Worker，明确返回 501 提示联系客服人工办理，避免虚假永久排队
+		httpx.WriteProblem(w, r, http.StatusNotImplemented, "feature_unavailable", "自助数据导出暂未开放", "当前环境尚未接入异步数据导出任务，请通过联系页面提交人工导出申请。", nil)
+		return
+	}
 	jobID := id.NewV7()
 	state := "queued"
 	progress := 0
-	if input.Kind == "export" {
+	if input.Kind == "correct" {
 		state = "queued"
-	} else {
-		state = "succeeded"
-		progress = 100
+		progress = 0
 	}
 	err := tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
+		if input.Kind == "correct" && strings.TrimSpace(input.Detail) != "" {
+			if _, err := pgtx.Exec(r.Context(), `
+				INSERT INTO notifications (id, user_id, template_key, params)
+				VALUES ($1, $2, 'privacy_correct_received', $3)
+			`, id.NewV7(), p.UserID, fmt.Sprintf(`{"job_id":%q,"note_len":%d}`, jobID.String(), len([]rune(strings.TrimSpace(input.Detail))))); err != nil {
+				return err
+			}
+		}
 		if _, err := pgtx.Exec(r.Context(), `
 			INSERT INTO jobs (id, user_id, kind, state, progress)
 			VALUES ($1, $2, $3, $4, $5)
@@ -788,6 +822,7 @@ func (s *Service) HandlePersonalJob(w http.ResponseWriter, r *http.Request) {
 }
 
 // HandleCancelClosure 处理 POST /api/v1/auth/closure/cancel（冷静期内凭受限挑战令牌恢复账号）。
+// ENG-P0-02：在事务内 FOR UPDATE + AND used_at IS NULL 原子核销防并发重放。
 func (s *Service) HandleCancelClosure(w http.ResponseWriter, r *http.Request) {
 	var input VerifyEmailInput
 	if err := jsonx.DecodeStrict(r.Body, &input); err != nil || strings.TrimSpace(input.Token) == "" {
@@ -795,27 +830,34 @@ func (s *Service) HandleCancelClosure(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	digest := crypto.SHA256Bytes([]byte(strings.TrimSpace(input.Token)))
-	var tokID, userID uuid.UUID
-	var expiresAt time.Time
-	var usedAt *time.Time
-	if err := s.Pool.QueryRow(r.Context(), `
-		SELECT id, user_id, expires_at, used_at FROM action_tokens
-		WHERE digest = $1 AND purpose = 'closure_challenge'
-	`, digest).Scan(&tokID, &userID, &expiresAt, &usedAt); err != nil || usedAt != nil || !expiresAt.After(time.Now().UTC()) {
-		httpx.WriteProblem(w, r, http.StatusGone, "ticket_expired", "恢复凭证已失效", "请重新登录后重试撤销注销。", nil)
-		return
-	}
-	err := tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
-		if _, err := pgtx.Exec(r.Context(), `UPDATE action_tokens SET used_at = now() WHERE id = $1`, tokID); err != nil {
-			return err
+	errExpired := errors.New("ticket_expired")
+	var userID uuid.UUID
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		var tokID uuid.UUID
+		var expiresAt time.Time
+		var usedAt *time.Time
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT id, user_id, expires_at, used_at FROM action_tokens
+			WHERE digest = $1 AND purpose = 'closure_challenge'
+			FOR UPDATE
+		`, digest).Scan(&tokID, &userID, &expiresAt, &usedAt); err != nil || usedAt != nil || !expiresAt.After(time.Now().UTC()) {
+			return errExpired
+		}
+		tag, err := pgtx.Exec(r.Context(), `UPDATE action_tokens SET used_at = now() WHERE id = $1 AND used_at IS NULL`, tokID)
+		if err != nil || tag.RowsAffected() != 1 {
+			return errExpired
 		}
 		if _, err := pgtx.Exec(r.Context(), `UPDATE users SET state = 'active' WHERE id = $1 AND state = 'closing'`, userID); err != nil {
 			return err
 		}
-		_, err := pgtx.Exec(r.Context(), `UPDATE privacy_requests SET state = 'cancelled', finished_at = now() WHERE user_id = $1 AND kind = 'close' AND state = 'pending'`, userID)
+		_, err = pgtx.Exec(r.Context(), `UPDATE privacy_requests SET state = 'cancelled', finished_at = now() WHERE user_id = $1 AND kind = 'close' AND state = 'pending'`, userID)
 		return err
 	})
-	if err != nil {
+	if txErr != nil {
+		if errors.Is(txErr, errExpired) {
+			httpx.WriteProblem(w, r, http.StatusGone, "ticket_expired", "恢复凭证已失效", "请重新登录后重试撤销注销。", nil)
+			return
+		}
 		httpapi.WriteInternal(w, r)
 		return
 	}
@@ -854,18 +896,35 @@ func (s *Service) HandleCreateAppeal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actionID, err := uuid.Parse(strings.TrimSpace(input.ActionID))
-	if err != nil || strings.TrimSpace(input.Detail) == "" {
+	detail := strings.TrimSpace(input.Detail)
+	if err != nil || detail == "" {
 		httpapi.WriteBadRequest(w, r, "请填写有效的处置编号与申诉说明。", nil)
 		return
 	}
-	var exists bool
-	_ = s.Pool.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM moderation_actions WHERE id = $1)`, actionID).Scan(&exists)
-	if !exists {
+	if len([]rune(detail)) > 4000 {
+		httpapi.WriteBadRequest(w, r, "申诉说明不能超过 4000 个字符。", map[string]string{"detail": "超过长度限制"})
+		return
+	}
+	// ENG-P1-04：严格校验处置动作归属当前用户或其所属工作空间，防 IDOR
+	var owned bool
+	_ = s.Pool.QueryRow(r.Context(), `
+		SELECT EXISTS(
+			SELECT 1 FROM moderation_actions ma
+			WHERE ma.id = $1
+			  AND (
+			    (ma.object_kind = 'user' AND ma.object_id = $2)
+			    OR (ma.object_kind = 'workspace' AND EXISTS(SELECT 1 FROM members m WHERE m.workspace_id = ma.object_id AND m.user_id = $2))
+			    OR (ma.object_kind = 'resource' AND EXISTS(SELECT 1 FROM resources res JOIN members m ON m.workspace_id = res.workspace_id WHERE res.id = ma.object_id AND m.user_id = $2))
+			    OR (ma.object_kind = 'domain' AND EXISTS(SELECT 1 FROM domains d JOIN members m ON m.workspace_id = d.workspace_id WHERE d.id = ma.object_id AND m.user_id = $2))
+			  )
+		)
+	`, actionID, p.UserID).Scan(&owned)
+	if !owned {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
 	appealID := id.NewV7()
-	sealed, err := s.Cipher.Encrypt([]byte(strings.TrimSpace(input.Detail)), []byte("appeal:"+appealID.String()))
+	sealed, err := s.Cipher.Encrypt([]byte(detail), []byte("appeal:"+appealID.String()))
 	if err != nil {
 		httpapi.WriteInternal(w, r)
 		return

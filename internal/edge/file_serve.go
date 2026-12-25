@@ -379,9 +379,21 @@ func (s *Service) serveFileResource(w http.ResponseWriter, r *http.Request, entr
 	if copied > 0 {
 		servedBytes = uint64(copied)
 	}
-	// 限次文件的后续 Range 续传只累计字节（download_bytes），不重复计 download 次数（AT-039 / docs/13）
+	// 限次文件的后续 Range 续传只累计字节（download_bytes），不重复计 download 次数（AT-039 / ENG-P2-11）
 	evType := "download"
-	if isRange && !strings.HasPrefix(forwardRange, "bytes=0-") {
+	if entry.MaxClicks != nil {
+		if cookie, cErr := r.Cookie(s.downloadCookieName(entry.ResourceID)); cErr == nil && s.Redis != nil && strings.TrimSpace(cookie.Value) != "" {
+			sessSum := sha256.Sum256([]byte(cookie.Value))
+			dedupeKey := "lk:dl:counted:" + hex.EncodeToString(sessSum[:8])
+			// 仅会话首个有效响应计 download，后续重试或 Range 分段均仅计 download_bytes
+			okFirst, _ := s.Redis.SetNX(r.Context(), dedupeKey, "1", downloadGrantDuration).Result()
+			if !okFirst {
+				evType = "download_bytes"
+			}
+		} else if isRange && !strings.HasPrefix(forwardRange, "bytes=0-") {
+			evType = "download_bytes"
+		}
+	} else if isRange && !strings.HasPrefix(forwardRange, "bytes=0-") {
 		evType = "download_bytes"
 	}
 	s.emitAnalyticsEvent(r, entry, evType, isBot, servedBytes, "")

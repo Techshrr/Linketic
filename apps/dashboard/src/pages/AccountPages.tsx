@@ -26,6 +26,7 @@ import {
   revokeSession,
   rotateRecoveryCodes,
   startMfaEnrollment,
+  startSocialAuth,
   unlinkIdentity,
   updateMe,
   updateNotificationPreferences,
@@ -33,6 +34,7 @@ import {
 } from "../lib/apiM2";
 import { useAuth } from "../lib/auth";
 import { formatDateTime } from "../lib/resourceStatus";
+import { formatAuthMethodZh, formatJobStateZh } from "../lib/meta";
 
 function RequireAuthGuard({ children, title }: { children: React.ReactNode; title: string }) {
   const { user, loading } = useAuth();
@@ -207,7 +209,11 @@ export function SecurityPage() {
               </Button>
             </div>
 
-            {sessionsQuery.isLoading ? (
+            {sessionsQuery.isError ? (
+              <Alert tone="danger">
+                会话列表加载失败：{formatApiError(sessionsQuery.error)}
+              </Alert>
+            ) : sessionsQuery.isLoading ? (
               <p className="text-sm text-[var(--muted)]">正在加载会话列表…</p>
             ) : (sessionsQuery.data ?? []).length === 0 ? (
               <p className="text-sm text-[var(--muted)]">暂无会话记录。</p>
@@ -403,7 +409,11 @@ export function SecurityPage() {
           <section className="dash-panel space-y-3 p-6">
             <h2 className="text-base font-semibold text-[var(--fg)]">已绑定登录方式</h2>
             <p className="text-xs text-[var(--muted)]">
-              当前凭据：<span className="lk-mono">{(user?.methods ?? []).join("、") || "password"}</span>。解绑后必须至少保留一种可用主凭据（MFA 不计入主凭据）。
+              当前凭据：
+              <span className="font-medium text-[var(--fg)]">
+                {(user?.methods ?? []).map(formatAuthMethodZh).join("、") || "邮箱密码"}
+              </span>
+              。解绑后必须至少保留一种可用主凭据（MFA 不计入主凭据）。
             </p>
             <div className="flex flex-wrap gap-2">
               {(["google", "github"] as const).map((provider) => {
@@ -425,14 +435,26 @@ export function SecurityPage() {
                     解绑 {label}
                   </Button>
                 ) : (
-                  <Link
+                  <Button
                     key={provider}
-                    to="/login"
-                    className="lk-btn lk-btn-ghost lk-btn-sm no-underline"
-                    title={`前往登录流程发起绑定 ${label}`}
+                    variant="secondary"
+                    size="sm"
+                    onClick={() =>
+                      void runWithStepUp(async () => {
+                        const started = await startSocialAuth(provider, "link", "/account/security");
+                        if (started.authorization_url) {
+                          window.location.assign(started.authorization_url);
+                          return;
+                        }
+                        setNotice({
+                          tone: "warn",
+                          text: `已发起 ${label} 绑定事务，但当前环境未配置外部 OAuth 跳转地址（本地测试模式）。`,
+                        });
+                      })
+                    }
                   >
                     绑定 {label}
-                  </Link>
+                  </Button>
                 );
               })}
             </div>
@@ -519,6 +541,16 @@ export function NotificationsPrefPage() {
         <div className="dash-panel max-w-2xl space-y-4 p-6">
           {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
 
+          {prefsQuery.isError ? (
+            <Alert tone="danger">
+              加载通知偏好失败：{formatApiError(prefsQuery.error)}
+            </Alert>
+          ) : null}
+
+          {prefsQuery.isLoading ? (
+            <p className="text-sm text-[var(--muted)]">正在加载通知偏好…</p>
+          ) : null}
+
           <div className="rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] p-4 text-sm">
             <label className="flex items-center justify-between gap-3">
               <span className="font-medium text-[var(--fg)]">账号安全、密码重置与账单履约邮件</span>
@@ -544,7 +576,7 @@ export function NotificationsPrefPage() {
             ))}
           </div>
 
-          <Button variant="primary" pending={pending} loadingLabel="保存中…" onClick={() => void handleSave()}>
+          <Button variant="primary" pending={pending} disabled={prefsQuery.isLoading || prefsQuery.isError} loadingLabel="保存中…" onClick={() => void handleSave()}>
             保存偏好
           </Button>
         </div>
@@ -558,6 +590,7 @@ export function PrivacyPage() {
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<(() => Promise<void>) | null>(null);
   const [closeOpen, setCloseOpen] = useState(false);
+  const [correctDetail, setCorrectDetail] = useState("");
   const [lastJobId, setLastJobId] = useState<string | null>(null);
 
   const runWithStepUp = async (fn: () => Promise<void>) => {
@@ -591,7 +624,7 @@ export function PrivacyPage() {
                 void runWithStepUp(async () => {
                   const job = await requestPrivacyAction("export", "用户主动申请导出个人数据");
                   setLastJobId(job.id);
-                  setNotice({ tone: "ok", text: `已创建数据导出任务（任务 ID：${job.id}，状态：${job.state}）。` });
+                  setNotice({ tone: "ok", text: `已创建数据导出任务（任务 ID：${job.id}，状态：${formatJobStateZh(job.state)}）。` });
                 })
               }
             >
@@ -600,6 +633,37 @@ export function PrivacyPage() {
             {lastJobId ? (
               <p className="lk-mono text-xs text-[var(--muted)]">最近任务编号：{lastJobId}</p>
             ) : null}
+          </section>
+
+          <section className="dash-panel space-y-3 p-6">
+            <h2 className="text-base font-semibold text-[var(--fg)]">申请更正个人数据</h2>
+            <p className="text-sm text-[var(--muted)]">
+              如发现账号档案或关联记录存在不准确之处，请填写需要更正的具体内容。
+            </p>
+            <Field label="更正说明">
+              {(props) => (
+                <TextInput
+                  {...props}
+                  placeholder="请描述需要更正的字段与正确信息…"
+                  value={correctDetail}
+                  onChange={(e) => setCorrectDetail(e.target.value)}
+                />
+              )}
+            </Field>
+            <Button
+              variant="secondary"
+              disabled={!correctDetail.trim()}
+              onClick={() =>
+                void runWithStepUp(async () => {
+                  const job = await requestPrivacyAction("correct", correctDetail.trim());
+                  setLastJobId(job.id);
+                  setCorrectDetail("");
+                  setNotice({ tone: "ok", text: `已提交数据更正申请（任务 ID：${job.id}，状态：${formatJobStateZh(job.state)}）。` });
+                })
+              }
+            >
+              提交更正申请
+            </Button>
           </section>
 
           <section className="dash-panel space-y-3 border-[var(--danger)] p-6">

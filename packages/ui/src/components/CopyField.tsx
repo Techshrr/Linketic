@@ -128,7 +128,7 @@ export function CopyField({
           onFocus={(event) => event.currentTarget.select()}
         />
         <Button
-          variant={state === "copied" ? "secondary" : "secondary"}
+          variant="secondary"
           leadingIcon={state === "copied" ? "copied" : "copy"}
           disabled={disabled || !value}
           onClick={handleCopy}

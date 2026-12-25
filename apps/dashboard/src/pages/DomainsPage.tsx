@@ -16,7 +16,7 @@ import {
 import { DashboardShell } from "../components/DashboardShell";
 import { StepUpDialog } from "../components/StepUpDialog";
 import { ApiError, fetchWorkspaceDomains, formatApiError, type DomainItem } from "../lib/api";
-import { createCustomDomain, detachCustomDomain, verifyCustomDomain } from "../lib/apiM3";
+import { createCustomDomain, detachCustomDomain, editCustomDomain, verifyCustomDomain } from "../lib/apiM3";
 import { useAuth } from "../lib/auth";
 import { buildScopePrefix, useScope } from "../lib/scope";
 
@@ -69,6 +69,8 @@ export function DomainsPage() {
   const [checkingId, setCheckingId] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
   const [detachTarget, setDetachTarget] = useState<DomainItem | null>(null);
+  const [editingDomainId, setEditingDomainId] = useState<string | null>(null);
+  const [editingDefaultUrl, setEditingDefaultUrl] = useState("");
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<(() => Promise<void>) | null>(null);
 
@@ -196,7 +198,20 @@ export function DomainsPage() {
 
         <section className="space-y-4">
           <h2 className="text-base font-semibold text-[var(--fg)]">自定义域名</h2>
-          {customDomains.length === 0 ? (
+          {domainsQuery.isError ? (
+            <div className="dash-panel p-8">
+              <EmptyState
+                kind="error"
+                title="加载域名列表失败"
+                description={formatApiError(domainsQuery.error)}
+                action={
+                  <Button variant="secondary" onClick={() => void domainsQuery.refetch()}>
+                    重试
+                  </Button>
+                }
+              />
+            </div>
+          ) : customDomains.length === 0 ? (
             <div className="dash-panel p-8">
               <EmptyState kind="empty" title="尚未绑定自定义域名" description="添加私有域名后，可在此查看 TXT/CNAME/DCV 记录与签发状态。" />
             </div>
@@ -233,9 +248,63 @@ export function DomainsPage() {
                   }
                   footerActions={
                     canManage && d.state !== "released" && d.state !== "detaching" ? (
-                      <Button variant="danger" size="sm" onClick={() => setDetachTarget(d)}>
-                        解除绑定
-                      </Button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {editingDomainId === d.id ? (
+                          <form
+                            className="flex flex-wrap items-center gap-2"
+                            onSubmit={(ev) => {
+                              ev.preventDefault();
+                              const trimmed = editingDefaultUrl.trim();
+                              void runWithStepUp(async () => {
+                                await editCustomDomain(wid, d.id, d.version, {
+                                  default_url: trimmed || null,
+                                });
+                                setEditingDomainId(null);
+                                await domainsQuery.refetch();
+                                setMsg({
+                                  tone: "ok",
+                                  text: trimmed
+                                    ? `已更新 ${d.hostname} 的默认根跳转地址。`
+                                    : `已清除 ${d.hostname} 的默认根跳转地址。`,
+                                });
+                              });
+                            }}
+                          >
+                            <TextInput
+                              aria-label="默认根跳转地址"
+                              type="url"
+                              placeholder="https://example.com（留空清除）"
+                              value={editingDefaultUrl}
+                              onChange={(e) => setEditingDefaultUrl(e.target.value)}
+                              className="w-56"
+                            />
+                            <Button type="submit" variant="primary" size="sm">
+                              保存
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setEditingDomainId(null)}
+                            >
+                              取消
+                            </Button>
+                          </form>
+                        ) : (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => {
+                              setEditingDomainId(d.id);
+                              setEditingDefaultUrl("");
+                            }}
+                          >
+                            设置兜底跳转
+                          </Button>
+                        )}
+                        <Button variant="danger" size="sm" onClick={() => setDetachTarget(d)}>
+                          解除绑定
+                        </Button>
+                      </div>
                     ) : null
                   }
                 />

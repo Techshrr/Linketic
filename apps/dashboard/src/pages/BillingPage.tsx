@@ -21,6 +21,7 @@ import {
   createCheckout,
   formatMetricLabel,
   formatMoney,
+  getInvoiceReceipt,
   getWorkspaceBill,
   listPlans,
   listWorkspaceInvoices,
@@ -31,6 +32,7 @@ import {
 import { useAuth } from "../lib/auth";
 import { buildScopePrefix, useScope } from "../lib/scope";
 import { formatDateTime } from "../lib/resourceStatus";
+import { formatDecimalBytes } from "../lib/meta";
 
 function formatTierLabel(tier: string): string {
   switch (tier.toLowerCase()) {
@@ -235,7 +237,7 @@ export function BillingPage() {
     >
       <div className="space-y-6">
         <Alert tone="warn" title="沙箱计费提示">
-          当前环境使用本地沙箱计费模拟器（<code>BILLING_MODE=fixture</code>），不会发起任何真实信用卡、支付宝或微信支付扣款。
+          当前为本地沙箱计费模式，不会产生真实信用卡、支付宝或微信支付扣款。
         </Alert>
 
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
@@ -245,7 +247,7 @@ export function BillingPage() {
             <EmptyState
               kind="forbidden"
               title="仅空间所有者可管理订阅与付款"
-              description={`当前工作空间处于「${currentWs.tier}」套餐。如需升级额度、查看发票或申请退款，请联系空间所有者。`}
+              description={`当前工作空间处于「${formatTierLabel(currentWs.tier)}」套餐。如需升级额度、查看发票或申请退款，请联系空间所有者。`}
             />
           </div>
         ) : (
@@ -302,15 +304,19 @@ export function BillingPage() {
               </div>
 
               <div className="grid gap-4 pt-2 md:grid-cols-2">
-                {(bill?.usage ?? []).map((u) => (
-                  <QuotaBar
-                    key={u.metric}
-                    label={formatMetricLabel(u.metric)}
-                    used={u.used}
-                    reserved={u.reserved}
-                    limit={u.limit}
-                  />
-                ))}
+                {(bill?.usage ?? []).map((u) => {
+                  const isByteMetric = u.metric === "bytes_stored" || u.metric === "bytes_egress";
+                  return (
+                    <QuotaBar
+                      key={u.metric}
+                      label={formatMetricLabel(u.metric)}
+                      used={u.used}
+                      reserved={u.reserved}
+                      limit={u.limit}
+                      formatValue={isByteMetric ? formatDecimalBytes : undefined}
+                    />
+                  );
+                })}
               </div>
             </section>
 
@@ -324,7 +330,7 @@ export function BillingPage() {
                       <Select {...props} value={planId} onChange={(e) => setPlanId(e.target.value)}>
                         {upgradePlans.map((p) => (
                           <option key={p.id} value={p.id}>
-                            {p.tier.toUpperCase()}
+                            {formatTierLabel(p.tier)}
                           </option>
                         ))}
                       </Select>
@@ -405,7 +411,11 @@ export function BillingPage() {
                 </div>
                 {invoices.length === 0 ? (
                   <div className="p-8">
-                    <EmptyState kind="empty" title="暂无发票记录" />
+                    <EmptyState
+                      kind="empty"
+                      title="暂无发票记录"
+                      description="完成套餐订阅或续费后，电子发票与收据将展示在此处。"
+                    />
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
@@ -416,6 +426,7 @@ export function BillingPage() {
                           <th>金额</th>
                           <th>状态</th>
                           <th>时间</th>
+                          <th className="text-right">操作</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -436,6 +447,30 @@ export function BillingPage() {
                               </td>
                               <td className="lk-tabular text-xs text-[var(--muted)]">
                                 {formatDateTime(inv.created_at)}
+                              </td>
+                              <td className="whitespace-nowrap text-right">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() =>
+                                      void runWithStepUp(async () => {
+                                        const url = await getInvoiceReceipt(wid, inv.id);
+                                        setCheckoutUrl(url);
+                                        setMsg({ tone: "ok", text: `已获取发票收据地址：${url}` });
+                                      })
+                                    }
+                                  >
+                                    收据
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    onClick={() => setRefundInvoiceId(inv.id)}
+                                  >
+                                    退款
+                                  </Button>
+                                </div>
                               </td>
                             </tr>
                           );

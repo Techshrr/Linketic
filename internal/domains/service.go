@@ -433,9 +433,35 @@ func (s *Service) HandleEdit(w http.ResponseWriter, r *http.Request) {
 			curNF = &u
 		}
 	}
-	if _, err := s.Pool.Exec(r.Context(), `UPDATE domains SET default_url = $3, not_found_url = $4, version = version + 1 WHERE id = $1 AND workspace_id = $2`, domID, wid, curDef, curNF); err != nil {
+	var newVer int64
+	if err := tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
+		if err := pgtx.QueryRow(r.Context(), `
+			UPDATE domains SET default_url = $3, not_found_url = $4, version = version + 1
+			WHERE id = $1 AND workspace_id = $2
+			RETURNING version
+		`, domID, wid, curDef, curNF).Scan(&newVer); err != nil {
+			return err
+		}
+		if _, err := pgtx.Exec(r.Context(), `
+			INSERT INTO edge_changes (entity, entity_id, version, effect)
+			VALUES ('domain', $1, $2, 'upsert')
+			ON CONFLICT (entity, entity_id, version) DO NOTHING
+		`, domID, newVer); err != nil {
+			return err
+		}
+		_, err := audit.Record(r.Context(), pgtx, audit.Entry{
+			WorkspaceID: &wid, ActorKind: "user", ActorID: &p.UserID,
+			Event: "domain.edited", ObjectKind: "domain", ObjectID: &domID,
+			RequestID: logx.RequestIDFromContext(r.Context()),
+			Facts:     map[string]any{"version": newVer},
+		})
+		return err
+	}); err != nil {
 		httpapi.WriteInternal(w, r)
 		return
+	}
+	if s.Redis != nil {
+		_ = s.Redis.Publish(r.Context(), resources.EdgeWakeupChannel, domID.String()).Err()
 	}
 	dto, ver, err := s.loadDomain(r, wid, region, domID)
 	if err != nil {
@@ -608,7 +634,7 @@ func (s *Service) loadDomain(r *http.Request, wid uuid.UUID, region string, domI
 	}
 	var problem string
 	_ = s.Pool.QueryRow(r.Context(), `
-		SELECT COALESCE(details->>'reason', '') FROM domain_checks
+		SELECT COALESCE(details->>'reason', details->>'message', details->>'reason_code', '') FROM domain_checks
 		WHERE domain_id = $1 AND result <> 'ok'
 		ORDER BY checked_at DESC LIMIT 1
 	`, domID).Scan(&problem)

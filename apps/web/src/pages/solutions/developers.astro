@@ -39,7 +39,7 @@ const appOrigin = import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173";
     <div class="doc-card">
       <h2 style="margin:0;font-size:18px;">推荐使用模板与登录后入口</h2>
       <p style="margin:0;font-size:14px;color:var(--muted);">
-        模板组合：Markdown 文档链接 + <code>burn=true</code> 单次文本 + 仅必要范围的 API 密钥（M6 开放）。登录后前往 <code>/w/{"{空间标识}"}/files</code> 与 <code>/text</code>。
+        模板组合：Markdown 文档链接 + <code>burn=true</code> 单次文本 + 最小权限 API 密钥。登录后前往 <code>/w/{"{空间标识}"}/files</code>、<code>/text</code> 与 <code>/developers</code>。
       </p>
       <div style="display:flex;gap:12px;flex-wrap:wrap;">
         <a href="/docs" class="lk-btn lk-btn-primary">阅读 API 文档</a>

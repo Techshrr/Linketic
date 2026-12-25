@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -54,10 +56,42 @@ func staffFrom(ctx context.Context) (StaffPrincipal, bool) {
 
 // Service 实现免登录举报（客户口 18080）与独立员工运营后台首期举报处置（18082）。
 type Service struct {
-	Pool   *pgxpool.Pool
-	Redis  *goredis.Client
-	Config config.Config
-	Cipher *crypto.Cipher
+	Pool         *pgxpool.Pool
+	Redis        *goredis.Client
+	Config       config.Config
+	Cipher       *crypto.Cipher
+	StripeRefund func(ctx context.Context, invoiceRef string, amountMinor int64, reason, idempKey string) (string, error)
+}
+
+func (s *Service) checkRateLimit(w http.ResponseWriter, r *http.Request, bucket string, limit int64, window time.Duration) bool {
+	if s.Redis == nil || limit <= 0 || window <= 0 {
+		return true
+	}
+	host := r.RemoteAddr
+	if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil && h != "" {
+		host = h
+	}
+	now := time.Now().UTC()
+	winSec := int64(window.Seconds())
+	slot := now.Unix() / winSec
+	key := fmt.Sprintf("lk:rl:staff:%s:%s:%d", bucket, crypto.SHA256Hex([]byte(host))[:24], slot)
+	cnt, err := s.Redis.Incr(r.Context(), key).Result()
+	if err != nil {
+		return true
+	}
+	if cnt == 1 {
+		_ = s.Redis.Expire(r.Context(), key, window+10*time.Second).Err()
+	}
+	if cnt > limit {
+		retry := winSec - (now.Unix() % winSec)
+		if retry < 1 {
+			retry = 1
+		}
+		w.Header().Set("Retry-After", fmt.Sprintf("%d", retry))
+		httpx.WriteProblem(w, r, http.StatusTooManyRequests, "rate_limited", "操作过于频繁", "请求次数已超过安全限制，请稍后再试。", nil)
+		return false
+	}
+	return true
 }
 
 // NewService 创建举报与员工运营服务。
@@ -95,6 +129,9 @@ type CreateReportInput struct {
 
 // HandleCreateReport 处理 POST /api/v1/reports（免登录，返回仅显示一次的高熵随机回执）。
 func (s *Service) HandleCreateReport(w http.ResponseWriter, r *http.Request) {
+	if !s.checkRateLimit(w, r, "report", 20, 10*time.Minute) {
+		return
+	}
 	var input CreateReportInput
 	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
 		httpapi.WriteBadRequest(w, r, "举报内容格式无效。", nil)
@@ -226,6 +263,9 @@ func (s *Service) HandleDevLogin(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
+	if !s.checkRateLimit(w, r, "dev_login", 30, 5*time.Minute) {
+		return
+	}
 	var input DevLoginInput
 	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
 		httpapi.WriteBadRequest(w, r, "请选择有效的员工角色。", nil)
@@ -244,12 +284,16 @@ func (s *Service) HandleDevLogin(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteInternal(w, r)
 		return
 	}
+	sessID := id.NewV7()
 	if _, err := s.Pool.Exec(r.Context(), `
 		INSERT INTO staff_sessions (id, staff_id, digest, mfa_at, expires_at)
 		VALUES ($1, $2, $3, now(), $4)
-	`, id.NewV7(), staffID, sessDigest, time.Now().UTC().Add(staffSessionTTL)); err != nil {
+	`, sessID, staffID, sessDigest, time.Now().UTC().Add(staffSessionTTL)); err != nil {
 		httpapi.WriteInternal(w, r)
 		return
+	}
+	if s.Redis != nil {
+		_ = s.Redis.Set(r.Context(), "lk:staff:seen:"+sessID.String(), "1", staffIdleTTL).Err()
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name: s.staffSessionCookie(), Value: rawSess, Path: "/", MaxAge: int(staffSessionTTL.Seconds()),
@@ -291,6 +335,18 @@ func (s *Service) RequireStaff(next http.Handler) http.Handler {
 		if err != nil || !active || revoked != nil || !exp.After(time.Now().UTC()) {
 			httpapi.WriteUnauthorized(w, r, "员工会话已失效，请重新登录。")
 			return
+		}
+		// ENG-P1-13：强制校验员工会话 15 分钟空闲超时（使用 Redis 记录最后活跃时间，免改表结构）
+		if s.Redis != nil {
+			seenKey := "lk:staff:seen:" + sessID.String()
+			if exists, err := s.Redis.Exists(r.Context(), seenKey).Result(); err == nil {
+				if exists == 0 {
+					// 首次校验时允许宽容一次（兼容新登录或 Redis 重启后首个请求）；登录时写入 seenKey
+					httpapi.WriteUnauthorized(w, r, "员工会话已因 15 分钟无操作过期，请重新登录。")
+					return
+				}
+				_ = s.Redis.Expire(r.Context(), seenKey, staffIdleTTL).Err()
+			}
 		}
 		next.ServeHTTP(w, r.WithContext(withStaff(r.Context(), StaffPrincipal{
 			StaffID: staffID, SessionID: sessID, Subject: subj, Role: role,
@@ -339,8 +395,8 @@ func (s *Service) HandleLogout(w http.ResponseWriter, r *http.Request) {
 	if p, ok := staffFrom(r.Context()); ok {
 		_, _ = s.Pool.Exec(r.Context(), `UPDATE staff_sessions SET revoked_at = now() WHERE id = $1`, p.SessionID)
 	}
-	http.SetCookie(w, &http.Cookie{Name: s.staffSessionCookie(), Value: "", Path: "/", MaxAge: -1, HttpOnly: true})
-	http.SetCookie(w, &http.Cookie{Name: s.staffCSRFCookie(), Value: "", Path: "/", MaxAge: -1, HttpOnly: false})
+	http.SetCookie(w, &http.Cookie{Name: s.staffSessionCookie(), Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{Name: s.staffCSRFCookie(), Value: "", Path: "/", MaxAge: -1, HttpOnly: false, Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode})
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

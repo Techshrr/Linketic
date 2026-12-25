@@ -26,11 +26,7 @@ if (appEnv !== "production") {
 for (const key of ["AUTH_MODE", "THREAT_MODE", "BILLING_MODE", "DOMAIN_MODE", "MAIL_MODE", "FILESCAN_MODE"]) {
   const val = get(key).toLowerCase();
   if (!val) {
-    if (key !== "FILESCAN_MODE") {
-      addBlocker(`EMPTY_${key}`, "adapters", `缺少必需适配器配置 ${key}`);
-    } else {
-      addWarning("UNSET_FILESCAN_MODE", "adapters", "未显式设置 FILESCAN_MODE（生产环境需确认指向真实扫描服务）");
-    }
+    addBlocker(`EMPTY_${key}`, "adapters", `缺少必需适配器配置 ${key}`);
     continue;
   }
   if (["fixture", "local_fixture", "mailpit", "mock", "fake"].includes(val)) {
@@ -46,8 +42,8 @@ for (const key of ["SESSION_SECRET", "FIELD_ENCRYPTION_KEY", "ANALYTICS_DAILY_KE
   const val = get(key);
   if (!val) {
     addBlocker(`MISSING_${key}`, "secrets", `生产环境缺少必需密钥 ${key}`);
-  } else if (val.length < 24 || /changeme|example|test|dev|placeholder/i.test(val)) {
-    addBlocker(`WEAK_${key}`, "secrets", `${key} 疑似弱密钥或占位值`);
+  } else if (val.length < 32 || /changeme|example|test|dev|placeholder/i.test(val)) {
+    addBlocker(`WEAK_${key}`, "secrets", `${key} 长度不足 32 或疑似弱密钥/占位值（须与 config.Validate 对齐）`);
   }
 }
 if (get("COOKIE_SECURE").toLowerCase() !== "true") {

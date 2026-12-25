@@ -20,6 +20,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/id"
 	"github.com/linketic/linketic/internal/platform/jsonx"
 	"github.com/linketic/linketic/internal/platform/logx"
+	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/tx"
 	"github.com/linketic/linketic/internal/resources"
 )
@@ -281,10 +282,10 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		var wsID uuid.UUID
 		var amountMinor int64
-		var status string
+		var status, invProviderRef string
 		if err := pgtx.QueryRow(r.Context(), `
-			SELECT workspace_id, amount_minor, status FROM invoices WHERE id = $1 FOR UPDATE
-		`, invID).Scan(&wsID, &amountMinor, &status); err != nil {
+			SELECT workspace_id, amount_minor, status, provider_ref FROM invoices WHERE id = $1 FOR UPDATE
+		`, invID).Scan(&wsID, &amountMinor, &status, &invProviderRef); err != nil {
 			return err
 		}
 
@@ -320,12 +321,24 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 			return errExceed
 		}
 
+		actualRefundRef := providerRef
+		// ENG-P1-12：BILLING_MODE=stripe 时真实调用 Stripe Refunds API（幂等键复用 request_id）
+		if strings.EqualFold(s.Config.BillingMode, "stripe") && s.StripeRefund != nil && invProviderRef != "" {
+			extRef, err := s.StripeRefund(r.Context(), invProviderRef, input.AmountMinor, reason, strings.TrimSpace(input.RequestID))
+			if err != nil {
+				return err
+			}
+			if extRef != "" {
+				actualRefundRef = extRef
+			}
+		}
+
 		refID := id.NewV7()
 		tag, err := pgtx.Exec(r.Context(), `
 			INSERT INTO refunds (id, invoice_id, amount_minor, provider_ref, reason, status)
 			VALUES ($1, $2, $3, $4, $5, 'succeeded')
 			ON CONFLICT (provider_ref) DO NOTHING
-		`, refID, invID, input.AmountMinor, providerRef, reason)
+		`, refID, invID, input.AmountMinor, actualRefundRef, reason)
 		if err != nil {
 			return err
 		}
@@ -341,6 +354,28 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 		}
 		if _, err := pgtx.Exec(r.Context(), `UPDATE invoices SET status = $2 WHERE id = $1`, invID, finalState); err != nil {
 			return err
+		}
+		// ENG-P1-12：联动完结关联的 pending 退款申请与 billing.refund 任务；全额退款收回付费权益（保留资产不删档）
+		_, _ = pgtx.Exec(r.Context(), `
+			UPDATE refunds SET status = 'succeeded' WHERE invoice_id = $1 AND status = 'pending' AND id <> $2
+		`, invID, refID)
+		_, _ = pgtx.Exec(r.Context(), `
+			UPDATE jobs SET state = 'succeeded', progress = 100, updated_at = now()
+			WHERE workspace_id = $1 AND kind = 'billing.refund' AND state = 'queued'
+		`, wsID)
+		if finalState == "refunded" {
+			freePlanID := uuid.MustParse("00000000-0000-4000-8000-000000000051")
+			_, _ = pgtx.Exec(r.Context(), `
+				UPDATE subscriptions SET status = 'canceled', cancel_at_end = true
+				WHERE id = (SELECT subscription_id FROM invoices WHERE id = $1) AND status <> 'canceled'
+			`, invID)
+			_, _ = pgtx.Exec(r.Context(), `
+				UPDATE entitlements SET ends_at = now()
+				WHERE workspace_id = $1 AND (ends_at IS NULL OR ends_at > now())
+			`, wsID)
+			_, _ = pgtx.Exec(r.Context(), `
+				UPDATE workspaces SET plan_id = $2 WHERE id = $1
+			`, wsID, freePlanID)
 		}
 		return writeStaffAudit(r.Context(), pgtx, p, "staff.invoice_refunded", "invoice", &invID, logx.RequestIDFromContext(r.Context()),
 			map[string]any{"workspace_id": wsID.String(), "amount_minor": input.AmountMinor, "total_refunded": newTotal, "reason": reason})
@@ -633,6 +668,7 @@ func (s *Service) HandleActWorkspace(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteBadRequest(w, r, "不支持的工作空间处置动作。", nil)
 		return
 	}
+	var wakeIDs []uuid.UUID
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		tag, err := pgtx.Exec(r.Context(), `UPDATE workspaces SET state = $2 WHERE id = $1`, wid, newState)
 		if err != nil {
@@ -640,6 +676,44 @@ func (s *Service) HandleActWorkspace(w http.ResponseWriter, r *http.Request) {
 		}
 		if tag.RowsAffected() == 0 {
 			return pgx.ErrNoRows
+		}
+		// ENG-P0-03：封禁/解封工作空间时同步写入所有未删除资源的 edge_changes，使边缘网关立即停发/恢复
+		rows, err := pgtx.Query(r.Context(), `
+			SELECT id, state, review, policy_version FROM resources
+			WHERE workspace_id = $1 AND deleted_at IS NULL FOR UPDATE
+		`, wid)
+		if err == nil {
+			type rItem struct {
+				id     uuid.UUID
+				state  string
+				review string
+				pv     int64
+			}
+			var list []rItem
+			for rows.Next() {
+				var it rItem
+				if rows.Scan(&it.id, &it.state, &it.review, &it.pv) == nil {
+					list = append(list, it)
+				}
+			}
+			rows.Close()
+			for _, it := range list {
+				eff := "invalidate"
+				if newState == "active" && it.state == "active" && it.review == "approved" {
+					eff = "upsert"
+				}
+				newPV := it.pv + 1
+				if _, err := pgtx.Exec(r.Context(), `UPDATE resources SET policy_version = $2, updated_at = now() WHERE id = $1`, it.id, newPV); err != nil {
+					return err
+				}
+				if _, err := pgtx.Exec(r.Context(), `
+					INSERT INTO edge_changes (entity, entity_id, version, effect)
+					VALUES ('resource', $1, $2, $3) ON CONFLICT (entity, entity_id, version) DO NOTHING
+				`, it.id, newPV, eff); err != nil {
+					return err
+				}
+				wakeIDs = append(wakeIDs, it.id)
+			}
 		}
 		return writeStaffAudit(r.Context(), pgtx, p, "staff.workspace_"+input.Action, "workspace", &wid, logx.RequestIDFromContext(r.Context()),
 			map[string]any{"state": newState, "reason": input.Reason})
@@ -651,6 +725,11 @@ func (s *Service) HandleActWorkspace(w http.ResponseWriter, r *http.Request) {
 		}
 		httpapi.WriteInternal(w, r)
 		return
+	}
+	if s.Redis != nil {
+		for _, rid := range wakeIDs {
+			_ = s.Redis.Publish(r.Context(), resources.EdgeWakeupChannel, rid.String()).Err()
+		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": newState, "reason": "工作空间状态已更新。"})
 }
@@ -842,24 +921,54 @@ func (s *Service) HandleActDomain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	newState := ""
+	edgeEffect := ""
 	switch input.Action {
 	case "suspend":
 		newState = "suspended"
-	case "restore", "release":
+		edgeEffect = "invalidate"
+	case "restore":
 		newState = "active"
+		edgeEffect = "upsert"
+	case "release":
+		// ENG-P0-05：release 必须置为 released（绝非 active）并失效边缘缓存
+		newState = "released"
+		edgeEffect = "invalidate"
 	case "retry":
 		newState = "pending"
 	default:
 		httpapi.WriteBadRequest(w, r, "不支持的域名操作动作。", nil)
 		return
 	}
+	var newVer int64
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
-		tag, err := pgtx.Exec(r.Context(), `UPDATE domains SET state = $2, version = version + 1 WHERE id = $1`, did, newState)
-		if err != nil {
+		var wsID *uuid.UUID
+		if err := pgtx.QueryRow(r.Context(), `
+			UPDATE domains SET state = $2, version = version + 1 WHERE id = $1
+			RETURNING version, workspace_id
+		`, did, newState).Scan(&newVer, &wsID); err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 0 {
-			return pgx.ErrNoRows
+		if edgeEffect != "" {
+			if _, err := pgtx.Exec(r.Context(), `
+				INSERT INTO edge_changes (entity, entity_id, version, effect)
+				VALUES ('domain', $1, $2, $3) ON CONFLICT (entity, entity_id, version) DO NOTHING
+			`, did, newVer, edgeEffect); err != nil {
+				return err
+			}
+		}
+		if input.Action == "retry" {
+			if _, err := outbox.Enqueue(r.Context(), pgtx, outbox.Event{
+				WorkspaceID: wsID,
+				Topic:       "domain.verify",
+				BusinessKey: fmt.Sprintf("staff_dom_retry:%s:v%d", did.String(), newVer),
+				Payload: map[string]any{
+					"domain_id":    did.String(),
+					"workspace_id": uuidStrOrEmpty(wsID),
+					"version":      newVer,
+				},
+			}); err != nil {
+				return err
+			}
 		}
 		return writeStaffAudit(r.Context(), pgtx, p, "staff.domain_"+input.Action, "domain", &did, logx.RequestIDFromContext(r.Context()),
 			map[string]any{"state": newState, "reason": input.Reason})
@@ -872,7 +981,17 @@ func (s *Service) HandleActDomain(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteInternal(w, r)
 		return
 	}
+	if edgeEffect != "" && s.Redis != nil {
+		_ = s.Redis.Publish(r.Context(), resources.EdgeWakeupChannel, did.String()).Err()
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": newState, "reason": "域名状态已更新。"})
+}
+
+func uuidStrOrEmpty(id *uuid.UUID) string {
+	if id == nil {
+		return ""
+	}
+	return id.String()
 }
 
 // --- 5. invoices（仅 finance 读） ---
@@ -1015,27 +1134,37 @@ func (s *Service) HandleActMail(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteBadRequest(w, r, "不支持的邮件支持动作。", nil)
 		return
 	}
+	// ENG-P1-13：严格校验是否存在待投递 outbox 载荷，避免仅改 DB 状态假装重发成功
+	var tplKey string
+	var exists bool
+	if err := s.Pool.QueryRow(r.Context(), `SELECT template_key FROM mail_messages WHERE id = $1`, mid).Scan(&tplKey); err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	_ = s.Pool.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM outbox WHERE topic = 'mail.send' AND payload->>'mail_id' = $1)`, mid.String()).Scan(&exists)
+	if !exists {
+		httpx.WriteProblem(w, r, http.StatusNotImplemented, "replay_unavailable", "暂不支持直接重发该历史邮件", "该邮件的原始投递任务已归档或不包含可重放载荷，请引导用户在控制台重新发起。", nil)
+		return
+	}
 	newState := "queued"
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
-		tag, err := pgtx.Exec(r.Context(), `UPDATE mail_messages SET state = $2 WHERE id = $1`, mid, newState)
-		if err != nil {
+		if _, err := pgtx.Exec(r.Context(), `UPDATE mail_messages SET state = $2 WHERE id = $1`, mid, newState); err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 0 {
-			return pgx.ErrNoRows
+		if _, err := pgtx.Exec(r.Context(), `
+			UPDATE outbox SET finished_at = NULL, lease_until = NULL, available_at = now(), attempts = 0, last_error_code = NULL
+			WHERE topic = 'mail.send' AND payload->>'mail_id' = $1
+		`, mid.String()); err != nil {
+			return err
 		}
 		return writeStaffAudit(r.Context(), pgtx, p, "staff.mail_"+input.Action, "mail", &mid, logx.RequestIDFromContext(r.Context()),
-			map[string]any{"action": input.Action, "reason": input.Reason})
+			map[string]any{"action": input.Action, "template_key": tplKey, "reason": input.Reason})
 	})
 	if txErr != nil {
-		if errors.Is(txErr, pgx.ErrNoRows) {
-			httpapi.WriteNotFound(w, r)
-			return
-		}
 		httpapi.WriteInternal(w, r)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": newState, "reason": "邮件任务已重新排队。"})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": newState, "reason": "邮件任务已重新投递至发送队列。"})
 }
 
 // --- 7. jobs（ops） ---

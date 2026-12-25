@@ -198,10 +198,10 @@ export function QrCodeModal({ open, onClose, shortUrl, slug }: QrCodeModalProps)
         <div className="mt-4 space-y-4">
           <div className="flex justify-center rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] p-4">
             {svgMarkup ? (
-              <div
-                className="h-52 w-52 overflow-hidden rounded bg-white p-1"
-                aria-label={`短链 ${shortUrl} 二维码预览`}
-                dangerouslySetInnerHTML={{ __html: svgMarkup }}
+              <img
+                src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMarkup)}`}
+                alt={`短链 ${shortUrl} 二维码预览`}
+                className="h-52 w-52 rounded bg-white p-1"
               />
             ) : (
               <div className="flex h-52 w-52 items-center justify-center text-xs text-[var(--muted)]">

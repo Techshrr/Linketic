@@ -26,16 +26,18 @@ import {
   changeResourceAddress,
   deleteResource,
   listResourceVersions,
+  previewResource,
   restoreResourceVersion,
 } from "../lib/apiM3";
 import { useAuth } from "../lib/auth";
 import { buildScopePrefix, useScope } from "../lib/scope";
 import { formatDateTime, getResourceStatusMeta } from "../lib/resourceStatus";
+import { formatReviewZh, getEdgeTestUrl } from "../lib/meta";
 
 export function ResourceDetailPage() {
   const { slug, id } = useParams({ from: "/w/$slug/resources/$id" });
   const navigate = useNavigate();
-  const { user, workspaces, loading: authLoading } = useAuth();
+  const { user, workspaces, loading: authLoading, meta: publicMeta } = useAuth();
   const { scope, setWorkspaceScope } = useScope();
   const queryClient = useQueryClient();
 
@@ -95,6 +97,7 @@ export function ResourceDetailPage() {
   const [conflict, setConflict] = useState<{ message: string; localTarget: string } | null>(null);
   const [confirmAction, setConfirmAction] = useState<"pause" | "resume" | "delete" | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
+  const [previewInfo, setPreviewInfo] = useState<string | null>(null);
 
   useEffect(() => {
     if (!resource) return;
@@ -413,15 +416,42 @@ export function ResourceDetailPage() {
                       <Icon name="external" size="inline" />
                       <span>打开测试</span>
                     </a>
-                    <a
-                      href={`http://127.0.0.1:18081/${resource.slug}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="lk-btn lk-btn-ghost lk-btn-sm no-underline"
+                    {(() => {
+                      const edgeUrl = getEdgeTestUrl(resource.slug, publicMeta);
+                      return edgeUrl ? (
+                        <a
+                          href={edgeUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="lk-btn lk-btn-ghost lk-btn-sm no-underline"
+                        >
+                          网关跳转测试
+                        </a>
+                      ) : null;
+                    })()}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setPreviewInfo(null);
+                        void previewResource(wid, resource.id)
+                          .then((pv) => {
+                            const statusText = pv.url
+                              ? `命中目标：${pv.url}${pv.rule ? `（规则：${pv.rule}）` : ""}`
+                              : `当前路由结果：${pv.outcome}${pv.rule ? `（规则：${pv.rule}）` : ""}`;
+                            setPreviewInfo(statusText);
+                          })
+                          .catch((err) => setFeedback({ tone: "danger", text: formatApiError(err) }));
+                      }}
                     >
-                      本地网关测试（18081）
-                    </a>
+                      路由预览
+                    </Button>
                   </div>
+                  {previewInfo ? (
+                    <Alert tone="info" title="路由预览结果">
+                      <span className="lk-mono break-all text-xs">{previewInfo}</span>
+                    </Alert>
+                  ) : null}
                 </div>
               ) : (
                 <Alert tone={resource.review === "blocked" ? "danger" : "warn"} title={meta.label}>
@@ -598,7 +628,22 @@ export function ResourceDetailPage() {
             <div className="border-b border-[var(--line)] px-5 py-3.5">
               <h2 className="text-base font-semibold text-[var(--fg)]">历史版本（快照不保存明文密码）</h2>
             </div>
-            {(versionsQuery.data ?? []).length === 0 ? (
+            {versionsQuery.isError ? (
+              <div className="p-8">
+                <EmptyState
+                  kind="error"
+                  title="加载历史版本失败"
+                  description={formatApiError(versionsQuery.error)}
+                  action={
+                    <Button variant="secondary" onClick={() => void versionsQuery.refetch()}>
+                      重试
+                    </Button>
+                  }
+                />
+              </div>
+            ) : versionsQuery.isLoading ? (
+              <p className="p-8 text-center text-sm text-[var(--muted)]">正在加载历史版本…</p>
+            ) : (versionsQuery.data ?? []).length === 0 ? (
               <div className="p-8">
                 <EmptyState kind="empty" title="暂无历史版本记录" />
               </div>
@@ -617,7 +662,7 @@ export function ResourceDetailPage() {
                     {(versionsQuery.data ?? []).map((v) => (
                       <tr key={v.id}>
                         <td className="lk-mono font-medium">v{v.version}</td>
-                        <td>{v.review}</td>
+                        <td>{formatReviewZh(v.review)}</td>
                         <td className="lk-tabular text-xs text-[var(--muted)]">{formatDateTime(v.created_at)}</td>
                         <td className="text-right">
                           {canEdit && v.version !== resource.version ? (

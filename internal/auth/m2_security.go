@@ -134,6 +134,9 @@ type ForgotPasswordInput struct {
 
 // HandleForgotPassword 处理 POST /api/v1/auth/password/forgot（中性响应防枚举）。
 func (s *Service) HandleForgotPassword(w http.ResponseWriter, r *http.Request) {
+	if !s.checkRateLimit(w, r, "forgot_ip", clientIPKey(r), 10, 5*time.Minute) {
+		return
+	}
 	var input ForgotPasswordInput
 	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
 		httpapi.WriteBadRequest(w, r, "请求格式无效。", nil)
@@ -142,6 +145,9 @@ func (s *Service) HandleForgotPassword(w http.ResponseWriter, r *http.Request) {
 	displayEmail, emailKey, ok := normalizeEmail(input.Email)
 	if !ok {
 		httpapi.WriteBadRequest(w, r, "请输入有效的邮箱地址。", map[string]string{"email": "邮箱格式无效"})
+		return
+	}
+	if !s.checkRateLimit(w, r, "forgot_email", emailKey, 5, 10*time.Minute) {
 		return
 	}
 
@@ -312,6 +318,9 @@ func (s *Service) HandleStepUp(w http.ResponseWriter, r *http.Request) {
 	p, ok := httpapi.AuthPrincipalFromContext(r.Context())
 	if !ok {
 		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	if !s.checkRateLimit(w, r, "stepup_user", p.UserID.String(), 10, 5*time.Minute) {
 		return
 	}
 	var input StepUpInput
@@ -520,6 +529,9 @@ func (s *Service) HandleChangeEmail(w http.ResponseWriter, r *http.Request) {
 	if !s.requireStepUp(w, r, p) {
 		return
 	}
+	if !s.checkRateLimit(w, r, "change_email_user", p.UserID.String(), 5, 10*time.Minute) {
+		return
+	}
 	var input ChangeEmailInput
 	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
 		httpapi.WriteBadRequest(w, r, "邮箱参数无效。", nil)
@@ -596,11 +608,21 @@ func (s *Service) HandleChangePassword(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"password": err.Error()})
 		return
 	}
-	if _, err := s.Pool.Exec(r.Context(), `
-		INSERT INTO credentials (user_id, password_hash, changed_at)
-		VALUES ($1, $2, now())
-		ON CONFLICT (user_id) DO UPDATE SET password_hash = EXCLUDED.password_hash, changed_at = now()
-	`, p.UserID, pwHash); err != nil {
+	if err := tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
+		if _, err := pgtx.Exec(r.Context(), `
+			INSERT INTO credentials (user_id, password_hash, changed_at)
+			VALUES ($1, $2, now())
+			ON CONFLICT (user_id) DO UPDATE SET password_hash = EXCLUDED.password_hash, changed_at = now()
+		`, p.UserID, pwHash); err != nil {
+			return err
+		}
+		// ENG-P2-08：修改密码后撤销除当前会话外的全部其他设备会话
+		_, err := pgtx.Exec(r.Context(), `
+			UPDATE sessions SET revoked_at = now()
+			WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL
+		`, p.UserID, p.SessionID)
+		return err
+	}); err != nil {
 		httpapi.WriteInternal(w, r)
 		return
 	}
@@ -849,81 +871,116 @@ type VerifyMfaInput struct {
 }
 
 // HandleVerifyMFA 处理 POST /api/v1/auth/mfa/verify（5m challenge，支持 6 位 TOTP 或单次恢复码 AT-023）。
+// ENG-P1-02：将恢复码/TOTP 消耗与 action_tokens 核销合并至同一事务并 FOR UPDATE，防并发误烧恢复码。
+// ENG-P0-02：核销通过后若用户处于 closing 状态，改为签发 closure_challenge 而非直接发正式会话。
 func (s *Service) HandleVerifyMFA(w http.ResponseWriter, r *http.Request) {
+	if !s.checkRateLimit(w, r, "mfa_ip", clientIPKey(r), 20, 5*time.Minute) {
+		return
+	}
 	var input VerifyMfaInput
 	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
 		httpapi.WriteBadRequest(w, r, "二次验证参数无效。", nil)
 		return
 	}
-	chalDigest := crypto.SHA256Bytes([]byte(strings.TrimSpace(input.Challenge)))
-	var tokID, userID, factorID uuid.UUID
-	var expiresAt time.Time
-	var usedAt *time.Time
-	if err := s.Pool.QueryRow(r.Context(), `
-		SELECT id, user_id, expires_at, used_at FROM action_tokens
-		WHERE digest = $1 AND purpose = 'mfa_challenge'
-	`, chalDigest).Scan(&tokID, &userID, &expiresAt, &usedAt); err != nil || usedAt != nil || !expiresAt.After(time.Now().UTC()) {
-		httpx.WriteProblem(w, r, http.StatusGone, "ticket_expired", "验证会话已失效", "二次验证已过期或已使用，请重新登录。", nil)
+	chalStr := strings.TrimSpace(input.Challenge)
+	if chalStr == "" {
+		httpapi.WriteBadRequest(w, r, "缺少验证挑战令牌。", nil)
 		return
 	}
-
-	var secretCipher []byte
-	var lastStep *int64
-	if err := s.Pool.QueryRow(r.Context(), `
-		SELECT id, secret_cipher, last_step FROM mfa_factors
-		WHERE user_id = $1 AND confirmed_at IS NOT NULL AND disabled_at IS NULL
-		LIMIT 1
-	`, userID).Scan(&factorID, &secretCipher, &lastStep); err != nil {
-		httpapi.WriteUnauthorized(w, r, "未找到有效的两步验证器。")
+	if !s.checkRateLimit(w, r, "mfa_chal", chalStr, 5, 5*time.Minute) {
 		return
 	}
-
+	chalDigest := crypto.SHA256Bytes([]byte(chalStr))
 	cleanCode := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(input.Code), "-", ""))
-	verified := false
 
-	// 1) 尝试 6 位 TOTP
-	if len(cleanCode) == 6 {
-		if secretBytes, err := s.Cipher.Decrypt(secretCipher, []byte("mfa:"+factorID.String())); err == nil {
-			if step, ok := VerifyTOTP(string(secretBytes), cleanCode, lastStep, time.Now().UTC()); ok {
-				_, _ = s.Pool.Exec(r.Context(), `UPDATE mfa_factors SET last_step = $2 WHERE id = $1`, factorID, step)
+	errExpired := errors.New("ticket_expired")
+	errInvalidCode := errors.New("invalid_code")
+	var userID uuid.UUID
+	var displayName, emailAddr, timeZone, userState string
+	var userEpoch int
+
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		var tokID uuid.UUID
+		var expiresAt time.Time
+		var usedAt *time.Time
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT id, user_id, expires_at, used_at FROM action_tokens
+			WHERE digest = $1 AND purpose = 'mfa_challenge'
+			FOR UPDATE
+		`, chalDigest).Scan(&tokID, &userID, &expiresAt, &usedAt); err != nil || usedAt != nil || !expiresAt.After(time.Now().UTC()) {
+			return errExpired
+		}
+
+		var factorID uuid.UUID
+		var secretCipher []byte
+		var lastStep *int64
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT id, secret_cipher, last_step FROM mfa_factors
+			WHERE user_id = $1 AND confirmed_at IS NOT NULL AND disabled_at IS NULL
+			LIMIT 1
+			FOR UPDATE
+		`, userID).Scan(&factorID, &secretCipher, &lastStep); err != nil {
+			return errInvalidCode
+		}
+
+		verified := false
+		if len(cleanCode) == 6 {
+			if secretBytes, err := s.Cipher.Decrypt(secretCipher, []byte("mfa:"+factorID.String())); err == nil {
+				if step, ok := VerifyTOTP(string(secretBytes), cleanCode, lastStep, time.Now().UTC()); ok {
+					if _, err := pgtx.Exec(r.Context(), `UPDATE mfa_factors SET last_step = $2 WHERE id = $1`, factorID, step); err != nil {
+						return err
+					}
+					verified = true
+				}
+			}
+		}
+		if !verified && len(cleanCode) >= 8 {
+			rcDigest := crypto.SHA256Bytes([]byte(cleanCode))
+			tag, err := pgtx.Exec(r.Context(), `
+				UPDATE recovery_codes SET used_at = now()
+				WHERE factor_id = $1 AND digest = $2 AND used_at IS NULL
+			`, factorID, rcDigest)
+			if err == nil && tag.RowsAffected() == 1 {
 				verified = true
 			}
 		}
-	}
-	// 2) 若非 TOTP，尝试单次恢复码（原子核销防重放）
-	if !verified && len(cleanCode) >= 8 {
-		rcDigest := crypto.SHA256Bytes([]byte(cleanCode))
-		tag, err := s.Pool.Exec(r.Context(), `
-			UPDATE recovery_codes SET used_at = now()
-			WHERE factor_id = $1 AND digest = $2 AND used_at IS NULL
-		`, factorID, rcDigest)
-		if err == nil && tag.RowsAffected() == 1 {
-			verified = true
+		if !verified {
+			return errInvalidCode
 		}
-	}
-	if !verified {
-		httpapi.WriteUnauthorized(w, r, "动态口令或恢复码无效，或已被使用。")
+
+		tag, err := pgtx.Exec(r.Context(), `UPDATE action_tokens SET used_at = now() WHERE id = $1 AND used_at IS NULL`, tokID)
+		if err != nil || tag.RowsAffected() != 1 {
+			return errExpired
+		}
+
+		return pgtx.QueryRow(r.Context(), `
+			SELECT u.display_name,
+			       COALESCE((SELECT address FROM user_emails ue WHERE ue.user_id = u.id AND ue.is_primary = true LIMIT 1), ''),
+			       u.time_zone, u.state, u.auth_epoch
+			FROM users u WHERE u.id = $1
+		`, userID).Scan(&displayName, &emailAddr, &timeZone, &userState, &userEpoch)
+	})
+	if txErr != nil {
+		switch {
+		case errors.Is(txErr, errExpired):
+			httpx.WriteProblem(w, r, http.StatusGone, "ticket_expired", "验证会话已失效", "二次验证已过期或已使用，请重新登录。", nil)
+		case errors.Is(txErr, errInvalidCode):
+			httpapi.WriteUnauthorized(w, r, "动态口令或恢复码无效，或已被使用。")
+		default:
+			httpapi.WriteInternal(w, r)
+		}
 		return
 	}
 
-	// 消费 challenge 令牌并签发正式会话
-	tag, err := s.Pool.Exec(r.Context(), `UPDATE action_tokens SET used_at = now() WHERE id = $1 AND used_at IS NULL`, tokID)
-	if err != nil || tag.RowsAffected() != 1 {
-		httpx.WriteProblem(w, r, http.StatusGone, "ticket_expired", "验证会话已使用", "请重新登录。", nil)
+	if userState == "closing" {
+		s.issueChallenge(w, r, userID, "closure_challenge", "closure_challenge")
+		return
+	}
+	if userState != "active" {
+		httpapi.WriteForbidden(w, r, "account_unavailable", "账号当前不可登录", "账号处于受限、待验证或关闭状态。")
 		return
 	}
 
-	var displayName, emailAddr, timeZone, userState string
-	var userEpoch int
-	if err := s.Pool.QueryRow(r.Context(), `
-		SELECT u.display_name,
-		       COALESCE((SELECT address FROM user_emails ue WHERE ue.user_id = u.id AND ue.is_primary = true LIMIT 1), ''),
-		       u.time_zone, u.state, u.auth_epoch
-		FROM users u WHERE u.id = $1
-	`, userID).Scan(&displayName, &emailAddr, &timeZone, &userState, &userEpoch); err != nil {
-		httpapi.WriteInternal(w, r)
-		return
-	}
 	resp, err := s.issueFullSession(r.Context(), w, r, userID, userEpoch, displayName, emailAddr, timeZone, userState)
 	if err != nil {
 		httpapi.WriteInternal(w, r)

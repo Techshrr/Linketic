@@ -8,8 +8,8 @@ import (
 )
 
 const commonPageCSS = `
-:root{--bg:#f4f6fa;--card:#ffffff;--ink:#172033;--muted:#475569;--border:#dce1e9;--input-border:#cbd5e1;--brand:#1649c6;--brand-hover:#123ca8;--err-bg:#fef2f2;--err-ink:#b91c1c;--err-border:#fecaca}
-@media(prefers-color-scheme:dark){:root{--bg:#0f172a;--card:#1e293b;--ink:#f1f5f9;--muted:#94a3b8;--border:#334155;--input-border:#475569;--brand:#3b82f6;--brand-hover:#2563eb;--err-bg:#450a0a;--err-ink:#fecaca;--err-border:#7f1d1d}}
+:root{--bg:#f4f6fa;--card:#ffffff;--ink:#172033;--muted:#475569;--border:#dce1e9;--input-border:#cbd5e1;--brand:#1649c6;--brand-hover:#123ca8;--err-bg:#fef2f2;--err-ink:#b91c1c;--err-border:#fecaca;--ease-out:cubic-bezier(0.23,1,0.32,1)}
+@media(prefers-color-scheme:dark){:root{--bg:#10141c;--card:#171e2a;--ink:#f2f5fa;--muted:#b6c3d6;--border:#2b3547;--input-border:#3b4861;--brand:#a0bbff;--brand-hover:#c2d4ff;--err-bg:#381218;--err-ink:#fecaca;--err-border:#6e2430}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:20px 14px}
 main{max-width:460px;width:100%;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:28px;box-shadow:0 4px 16px rgba(15,23,42,.08);word-break:break-word}
@@ -20,12 +20,14 @@ p{margin:0 0 18px;color:var(--muted)}
 label{display:block;font-size:14px;font-weight:600;margin-bottom:6px;color:var(--ink)}
 input[type="password"]{width:100%;padding:10px 12px;border:1px solid var(--input-border);background:var(--card);color:var(--ink);border-radius:8px;font-size:16px;margin-bottom:16px}
 input[type="password"]:focus-visible{outline:2px solid var(--brand);outline-offset:1px;border-color:var(--brand)}
-button{width:100%;padding:11px 16px;border:none;border-radius:8px;background:var(--brand);color:#fff;font-size:15px;font-weight:600;cursor:pointer}
-button:hover{background:var(--brand-hover)}
+button{width:100%;padding:11px 16px;border:none;border-radius:8px;background:var(--brand);color:#ffffff;font-size:15px;font-weight:600;cursor:pointer;transition:transform 140ms var(--ease-out),background-color 140ms var(--ease-out)}
+@media(prefers-color-scheme:dark){button{color:#0f172a}}
+@media(hover:hover) and (pointer:fine){button:hover{background:var(--brand-hover)}}
+button:active{transform:scale(0.97)}
 button:focus-visible,a:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .hint{font-size:13px;color:var(--muted);margin:12px 0 0}
 footer{font-size:13px;color:var(--muted);border-top:1px solid var(--border);padding-top:14px;margin-top:20px}
-a{color:var(--brand);text-decoration:none}
+a{color:var(--brand);text-decoration:underline;text-underline-offset:3px}
 `
 
 func setSafeVisitorHeaders(w http.ResponseWriter) {

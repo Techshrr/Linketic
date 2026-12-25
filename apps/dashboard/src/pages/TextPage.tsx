@@ -27,6 +27,7 @@ import { createTextResource, formatBytes } from "../lib/apiM4";
 import { useAuth } from "../lib/auth";
 import { buildScopePrefix, useScope } from "../lib/scope";
 import { getResourceStatusMeta } from "../lib/resourceStatus";
+import { getEdgeTestUrl } from "../lib/meta";
 
 const MAX_CHARS = 100_000;
 const MAX_BYTES = 400 * 1024; // 400 KiB
@@ -57,7 +58,7 @@ function validateJsonWithLineCol(raw: string): { ok: true } | { ok: false; messa
 
 export function TextPage() {
   const { slug } = useParams({ from: "/w/$slug/text" });
-  const { user, workspaces, loading } = useAuth();
+  const { user, workspaces, loading, meta } = useAuth();
   const { scope, setWorkspaceScope } = useScope();
   const currentWs = useMemo(() => workspaces.find((w) => w.slug === slug) ?? null, [workspaces, slug]);
   const wid = currentWs?.id;
@@ -235,14 +236,19 @@ export function TextPage() {
                   <Button variant="secondary" size="sm" leadingIcon="qr" onClick={() => setQrOpen(true)}>
                     二维码
                   </Button>
-                  <a
-                    href={`http://127.0.0.1:18081/${created.slug}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
-                  >
-                    本地网关测试（18081）
-                  </a>
+                  {(() => {
+                    const edgeUrl = getEdgeTestUrl(created.slug, meta);
+                    return edgeUrl ? (
+                      <a
+                        href={edgeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
+                      >
+                        网关跳转测试
+                      </a>
+                    ) : null;
+                  })()}
                   <Link
                     to="/w/$slug/resources/$id"
                     params={{ slug: currentWs.slug, id: created.id }}

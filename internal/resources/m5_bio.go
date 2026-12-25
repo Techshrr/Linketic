@@ -1,10 +1,10 @@
 package resources
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -656,31 +656,71 @@ func (s *Service) HandleSaveBioDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var raw bytes.Buffer
-	if _, err := raw.ReadFrom(r.Body); err != nil {
+	const maxBioDraftBytes = 512 * 1024
+	limitedBody, err := io.ReadAll(io.LimitReader(r.Body, maxBioDraftBytes+1))
+	if err != nil {
 		httpapi.WriteBadRequest(w, r, "读取草稿内容失败。", nil)
 		return
 	}
+	if len(limitedBody) > maxBioDraftBytes {
+		httpapi.WritePayloadTooLarge(w, r, "主页草稿体积超出 512 KiB 上限。")
+		return
+	}
 	hideBrandAllowed := s.checkHideBrandEntitlement(r, wid)
-	bioDoc, errStatus, errCode, errMsg := ValidateBioDocument(raw.Bytes(), hideBrandAllowed, s.BlockedHosts)
+	bioDoc, errStatus, errCode, errMsg := ValidateBioDocument(limitedBody, hideBrandAllowed, s.BlockedHosts)
 	if errStatus != 0 {
 		httpx.WriteProblem(w, r, errStatus, errCode, "草稿校验未通过", errMsg, nil)
 		return
+	}
+	// ENG-P1-09：校验所有 file_card 引用的文件分享资源归属当前工作空间且未删除
+	for _, blk := range bioDoc.Blocks {
+		if blk.Type == "file_card" && len(blk.Data) > 0 {
+			var fc struct {
+				ResourceID string `json:"resource_id"`
+			}
+			if err := json.Unmarshal(blk.Data, &fc); err != nil {
+				httpapi.WriteBadRequest(w, r, "文件卡片组件数据无效。", nil)
+				return
+			}
+			if strings.TrimSpace(fc.ResourceID) != "" {
+				rfid, ferr := uuid.Parse(strings.TrimSpace(fc.ResourceID))
+				if ferr != nil {
+					httpapi.WriteBadRequest(w, r, "文件卡片引用的资源编号无效。", nil)
+					return
+				}
+				var okFile bool
+				_ = s.Pool.QueryRow(r.Context(), `
+					SELECT EXISTS(
+						SELECT 1 FROM resources
+						WHERE id = $1 AND workspace_id = $2 AND kind = 'file' AND deleted_at IS NULL
+					)
+				`, rfid, wid).Scan(&okFile)
+				if !okFile {
+					httpapi.WriteBadRequest(w, r, "文件卡片只能引用当前工作空间内的有效文件分享资源。", nil)
+					return
+				}
+			}
+		}
 	}
 	bioJSON, _ := json.Marshal(bioDoc)
 
 	var newVer int64
 	errNotFound := errors.New("not_found")
 	errConflict := errors.New("version_conflict")
+	errForbidden := errors.New("forbidden")
 	txErr := tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
 		var curVer int64
+		var createdBy uuid.UUID
 		if err := pgtx.QueryRow(r.Context(), `
-			SELECT bd.version
+			SELECT bd.version, r.created_by
 			FROM bio_drafts bd JOIN resources r ON r.id = bd.resource_id
 			WHERE bd.resource_id = $1 AND r.workspace_id = $2 AND r.deleted_at IS NULL
 			FOR UPDATE OF bd
-		`, resID, wid).Scan(&curVer); err != nil {
+		`, resID, wid).Scan(&curVer, &createdBy); err != nil {
 			return errNotFound
+		}
+		if role == "member" && createdBy != p.UserID {
+			return errForbidden
 		}
 		if curVer != expectedVer {
 			return errConflict
@@ -693,6 +733,10 @@ func (s *Service) HandleSaveBioDraft(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if txErr != nil {
+		if errors.Is(txErr, errForbidden) {
+			httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "普通成员仅可编辑自己创建的主页草稿。")
+			return
+		}
 		if errors.Is(txErr, errConflict) {
 			httpx.WriteProblem(w, r, http.StatusPreconditionFailed, "version_conflict", "草稿版本冲突", "该主页草稿已在其他窗口更新，请先刷新对比并保留本地副本。", nil)
 			return
@@ -742,12 +786,17 @@ func (s *Service) HandlePublishBio(w http.ResponseWriter, r *http.Request) {
 
 	var draftBytes json.RawMessage
 	var curDraftVer, curResVer int64
+	var createdBy uuid.UUID
 	if err := s.Pool.QueryRow(r.Context(), `
-		SELECT bd.draft, bd.version, r.version
+		SELECT bd.draft, bd.version, r.version, r.created_by
 		FROM bio_drafts bd JOIN resources r ON r.id = bd.resource_id
 		WHERE bd.resource_id = $1 AND r.workspace_id = $2 AND r.kind = 'bio' AND r.deleted_at IS NULL
-	`, resID, wid).Scan(&draftBytes, &curDraftVer, &curResVer); err != nil {
+	`, resID, wid).Scan(&draftBytes, &curDraftVer, &curResVer, &createdBy); err != nil {
 		httpapi.WriteNotFound(w, r)
+		return
+	}
+	if role == "member" && createdBy != p.UserID {
+		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "普通成员仅可发布自己创建的主页。")
 		return
 	}
 	if curDraftVer != input.DraftVersion {

@@ -252,7 +252,8 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 		AllowBearerBypass: true,
 	}))
 	r.Use(Idempotency(deps.IdempotencyStore, IdempotencyConfig{
-		SkipPaths: []string{"/livez", "/readyz"},
+		SkipPaths: []string{"/livez", "/readyz", "/callbacks/stripe", "/callbacks/ses"},
+		Logger:    deps.Logger,
 	}))
 
 	r.Get("/livez", LivezHandler(svc, deps.Config.AppEnv, deps.Config.Region))
@@ -268,12 +269,25 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 	r.HandleFunc("/staff/auth/*", denyStaff)
 
 	r.Get("/api/v1/meta", func(w http.ResponseWriter, _ *http.Request) {
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"service": svc,
-			"region":  deps.Config.Region,
-			"version": "1.0.1",
-			"stage":   "M8",
-		})
+		edgeScheme := "https"
+		if deps.Config.IsDevOrTest() {
+			edgeScheme = "http"
+		}
+		meta := map[string]any{
+			"service":              svc,
+			"region":               deps.Config.Region,
+			"version":              "1.0.1",
+			"stage":                "M8",
+			"auth_mode":            deps.Config.AuthMode,
+			"enable_google_onetap": deps.Config.EnableGoogleOneTap && deps.Config.AuthMode == "live" && deps.Config.GoogleClientID != "",
+			"billing_mode":         deps.Config.BillingMode,
+			"edge_origin":          edgeScheme + "://" + deps.Config.ShortHost,
+			"web_origin":           deps.Config.WebOrigin,
+		}
+		if deps.Config.AuthMode == "live" && deps.Config.GoogleClientID != "" {
+			meta["google_client_id"] = deps.Config.GoogleClientID
+		}
+		httpx.WriteJSON(w, http.StatusOK, meta)
 	})
 
 	// 独立无会话回调端点（严格校验 HMAC 签名，已跳过 Origin/CSRF）
@@ -474,6 +488,7 @@ func NewStaffRouter(deps RouterDeps) http.Handler {
 	}))
 	r.Use(Idempotency(deps.IdempotencyStore, IdempotencyConfig{
 		SkipPaths: []string{"/livez", "/readyz"},
+		Logger:    deps.Logger,
 	}))
 
 	r.Get("/livez", LivezHandler(svc, deps.Config.AppEnv, deps.Config.Region))
@@ -546,49 +561,6 @@ func NewStaffRouter(deps RouterDeps) http.Handler {
 	}
 
 	r.NotFound(WriteNotFound)
-	r.MethodNotAllowed(WriteMethodNotAllowed)
-	return r
-}
-
-// NewEdgeRouter 构建访客边缘网关路由树（127.0.0.1:18081）。
-func NewEdgeRouter(deps RouterDeps) http.Handler {
-	r := chi.NewRouter()
-	svc := deps.ServiceName
-	if svc == "" {
-		svc = "edge-router"
-	}
-
-	r.Use(RequestID)
-	r.Use(SecurityHeaders)
-	r.Use(Recoverer(deps.Logger))
-
-	r.Get("/livez", LivezHandler(svc, deps.Config.AppEnv, deps.Config.Region))
-	r.Get("/readyz", ReadyzHandler(svc, deps.Config.AppEnv, deps.Config.Region, deps.Checks))
-
-	denyAdmin := func(w http.ResponseWriter, req *http.Request) {
-		WriteNotFound(w, req)
-	}
-	r.HandleFunc("/api", denyAdmin)
-	r.HandleFunc("/api/*", denyAdmin)
-	r.HandleFunc("/staff", denyAdmin)
-	r.HandleFunc("/staff/*", denyAdmin)
-
-	r.Get("/_lk/status", func(w http.ResponseWriter, _ *http.Request) {
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"service": svc,
-			"region":  deps.Config.Region,
-			"stage":   "M3",
-		})
-	})
-
-	if deps.EdgeSlug != nil {
-		r.Get("/{slug}", deps.EdgeSlug)
-		r.Head("/{slug}", deps.EdgeSlug)
-	}
-
-	r.NotFound(func(w http.ResponseWriter, req *http.Request) {
-		httpx.WriteProblem(w, req, http.StatusNotFound, "not_found", "链接不存在", "未找到对应的短链或内容，请检查访问地址是否正确。", nil)
-	})
 	r.MethodNotAllowed(WriteMethodNotAllowed)
 	return r
 }

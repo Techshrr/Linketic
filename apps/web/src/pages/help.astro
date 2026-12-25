@@ -6,18 +6,24 @@ import BaseLayout from "../layouts/BaseLayout.astro";
   title="帮助中心 · Linketic"
   description="了解短链规则、安全审核流程、邮箱验证、密码找回、社交账号绑定以及联系与举报方式。"
 >
-  <div class="site-container doc-page help-page">
-    <h1>帮助中心</h1>
-    <p class="doc-lead">
-      查阅 Linketic 的短链规范、安全审核机制、账号与登录常见问题，以及联系支持与举报不当内容的入口。
-    </p>
+  <div class="site-container page-wide">
+    <div class="page-hero">
+      <h1>帮助中心</h1>
+      <p class="doc-lead" style="margin-bottom:0;text-wrap:balance;">
+        查阅 Linketic 的短链规范、安全审核、账号常见问题，以及联系支持与举报不当内容的入口。
+      </p>
+    </div>
 
-    <nav class="help-toc" aria-label="帮助目录">
-      <a href="#rules">短链规则</a>
-      <a href="#review">安全审核</a>
-      <a href="#account-faq">账号与登录</a>
-      <a href="#support">联系与举报</a>
-    </nav>
+    <div class="doc-layout">
+      <aside class="doc-sidebar" aria-label="帮助目录">
+        <p class="doc-sidebar-title">本页内容</p>
+        <a href="#rules">短链规则</a>
+        <a href="#review">安全审核</a>
+        <a href="#account-faq">账号与登录</a>
+        <a href="#support">联系与举报</a>
+      </aside>
+
+      <div class="doc-article help-page">
 
     <section id="rules" class="help-section" aria-labelledby="rules-heading">
       <h2 id="rules-heading">短链规则与别名规范</h2>
@@ -115,5 +121,7 @@ import BaseLayout from "../layouts/BaseLayout.astro";
         </div>
       </div>
     </section>
+      </div>
+    </div>
   </div>
 </BaseLayout>

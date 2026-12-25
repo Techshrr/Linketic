@@ -336,16 +336,56 @@ func (s *Service) HandleClose(w http.ResponseWriter, r *http.Request) {
 	}
 	jobID := id.NewV7()
 	errNotTeam := errors.New("cannot_close_personal")
+	errConfirmMismatch := errors.New("confirmation_mismatch")
+	var wakeIDs []uuid.UUID
 	txErr := tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
 		var personalFor *uuid.UUID
-		if err := pgtx.QueryRow(r.Context(), `SELECT personal_for FROM workspaces WHERE id = $1 FOR UPDATE`, wid).Scan(&personalFor); err != nil {
+		var wsName, wsSlug string
+		if err := pgtx.QueryRow(r.Context(), `SELECT personal_for, name, slug FROM workspaces WHERE id = $1 AND region = $2 FOR UPDATE`, wid, s.Region).Scan(&personalFor, &wsName, &wsSlug); err != nil {
 			return err
 		}
 		if personalFor != nil {
 			return errNotTeam
 		}
+		conf := strings.TrimSpace(input.Confirmation)
+		if !strings.EqualFold(conf, wsSlug) && conf != strings.TrimSpace(wsName) {
+			return errConfirmMismatch
+		}
 		if _, err := pgtx.Exec(r.Context(), `UPDATE workspaces SET state = 'closing' WHERE id = $1`, wid); err != nil {
 			return err
+		}
+		// ENG-P1-05：撤销全部 API 密钥、未接受邀请，并写入资源 edge_changes 立即停发
+		if _, err := pgtx.Exec(r.Context(), `UPDATE api_keys SET revoked_at = now() WHERE workspace_id = $1 AND revoked_at IS NULL`, wid); err != nil {
+			return err
+		}
+		if _, err := pgtx.Exec(r.Context(), `UPDATE invitations SET revoked_at = now() WHERE workspace_id = $1 AND accepted_at IS NULL AND revoked_at IS NULL`, wid); err != nil {
+			return err
+		}
+		resRows, err := pgtx.Query(r.Context(), `
+			SELECT id, policy_version FROM resources WHERE workspace_id = $1 AND deleted_at IS NULL FOR UPDATE
+		`, wid)
+		if err == nil {
+			type rv struct {
+				id  uuid.UUID
+				ver int64
+			}
+			var rvs []rv
+			for resRows.Next() {
+				var item rv
+				if resRows.Scan(&item.id, &item.ver) == nil {
+					rvs = append(rvs, item)
+				}
+			}
+			resRows.Close()
+			for _, item := range rvs {
+				newPV := item.ver + 1
+				_, _ = pgtx.Exec(r.Context(), `UPDATE resources SET policy_version = $2, updated_at = now() WHERE id = $1`, item.id, newPV)
+				_, _ = pgtx.Exec(r.Context(), `
+					INSERT INTO edge_changes (entity, entity_id, version, effect)
+					VALUES ('resource', $1, $2, 'invalidate') ON CONFLICT (entity, entity_id, version) DO NOTHING
+				`, item.id, newPV)
+				wakeIDs = append(wakeIDs, item.id)
+			}
 		}
 		if _, err := pgtx.Exec(r.Context(), `
 			INSERT INTO jobs (id, workspace_id, user_id, kind, state, progress)
@@ -353,7 +393,7 @@ func (s *Service) HandleClose(w http.ResponseWriter, r *http.Request) {
 		`, jobID, wid, p.UserID); err != nil {
 			return err
 		}
-		_, err := audit.Record(r.Context(), pgtx, audit.Entry{
+		_, err = audit.Record(r.Context(), pgtx, audit.Entry{
 			WorkspaceID: &wid, ActorKind: "user", ActorID: &p.UserID,
 			Event: "workspace.closing", ObjectKind: "workspace", ObjectID: &wid, RequestID: reqIDFrom(r),
 		})
@@ -364,9 +404,14 @@ func (s *Service) HandleClose(w http.ResponseWriter, r *http.Request) {
 			httpapi.WriteConflict(w, r, "cannot_close_personal", "不可单独关闭个人空间", "如需停用个人空间，请前往账号隐私页申请注销账号。")
 			return
 		}
+		if errors.Is(txErr, errConfirmMismatch) {
+			httpapi.WriteBadRequest(w, r, "确认内容与空间名称或标识不一致，请重新输入。", map[string]string{"confirmation": "与空间标识不匹配"})
+			return
+		}
 		httpapi.WriteInternal(w, r)
 		return
 	}
+	_ = wakeIDs
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"id": jobID.String(), "kind": "workspace.close", "state": "succeeded", "progress": 100})
 }
 
@@ -751,13 +796,29 @@ func (s *Service) HandleResendInvitation(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var emailKey, irole, wsName string
+	var limitsBytes []byte
 	if err := s.Pool.QueryRow(r.Context(), `
-		SELECT i.email_key, i.role, w.name
-		FROM invitations i JOIN workspaces w ON w.id = i.workspace_id
-		WHERE i.id = $1 AND i.workspace_id = $2 AND i.accepted_at IS NULL AND i.revoked_at IS NULL
-	`, invID, wid).Scan(&emailKey, &irole, &wsName); err != nil {
+		SELECT i.email_key, i.role, w.name, pv.limits
+		FROM invitations i
+		JOIN workspaces w ON w.id = i.workspace_id
+		JOIN plan_versions pv ON pv.id = w.plan_id
+		WHERE i.id = $1 AND i.workspace_id = $2 AND i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > now() AND w.state = 'active'
+	`, invID, wid).Scan(&emailKey, &irole, &wsName, &limitsBytes); err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
+	}
+	var limits struct {
+		Seats *int `json:"seats"`
+	}
+	_ = json.Unmarshal(limitsBytes, &limits)
+	if limits.Seats != nil {
+		var memberCnt, pendingCnt int
+		_ = s.Pool.QueryRow(r.Context(), `SELECT COUNT(*) FROM members WHERE workspace_id = $1`, wid).Scan(&memberCnt)
+		_ = s.Pool.QueryRow(r.Context(), `SELECT COUNT(*) FROM invitations WHERE workspace_id = $1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now() AND id <> $2`, wid, invID).Scan(&pendingCnt)
+		if memberCnt+pendingCnt+1 > *limits.Seats {
+			httpapi.WriteConflict(w, r, "seat_limit_reached", "席位已满", "当前空间席位已达套餐上限，无法重发该邀请。")
+			return
+		}
 	}
 	rawTok, tokDigest, err := crypto.RandomToken(32)
 	if err != nil {

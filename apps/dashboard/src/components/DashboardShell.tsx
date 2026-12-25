@@ -117,7 +117,7 @@ export function DashboardShell({
         <span className="dash-nav-label flex flex-1 items-center justify-between gap-2">
           <span>{item.label}</span>
           {item.stageNote ? (
-            <span className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--muted)]">
+            <span className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-xs font-medium text-[var(--muted)]">
               {item.stageNote}
             </span>
           ) : null}
@@ -168,7 +168,7 @@ export function DashboardShell({
 
         {workspaces.length > 0 ? (
           <div className="dash-sidebar-footer-text border-b border-[var(--line)] p-3">
-            <label htmlFor="workspace-switcher" className="mb-1 block text-[11px] font-medium text-[var(--muted)]">
+            <label htmlFor="workspace-switcher" className="mb-1 block text-xs font-medium text-[var(--muted)]">
               切换工作空间
             </label>
             <Select

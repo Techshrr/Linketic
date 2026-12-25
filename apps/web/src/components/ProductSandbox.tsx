@@ -173,7 +173,7 @@ export function ProductSandbox({ mode }: ProductSandboxProps) {
               <div className="bio-link-pill">官网</div>
               <div className="bio-link-pill">文档</div>
             </div>
-            <span style={{ fontSize: 11, color: "var(--muted)" }}>由 Linketic 强力驱动（付费套餐可隐藏）</span>
+            <span style={{ fontSize: 12, color: "var(--muted)" }}>由 Linketic 强力驱动（付费套餐可隐藏）</span>
           </div>
         </div>
       ) : null}

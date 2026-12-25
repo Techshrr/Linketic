@@ -22,6 +22,7 @@ import (
 	"github.com/linketic/linketic/internal/messaging"
 	"github.com/linketic/linketic/internal/platform/config"
 	"github.com/linketic/linketic/internal/platform/db"
+	"github.com/linketic/linketic/internal/platform/httpx"
 	"github.com/linketic/linketic/internal/platform/logx"
 	"github.com/linketic/linketic/internal/platform/redis"
 	"github.com/linketic/linketic/internal/resources"
@@ -35,6 +36,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "core-api 启动被拒绝: %v\n", err)
 		os.Exit(1)
 	}
+	httpx.SetErrorBaseURL(cfg.ErrorBaseURL)
 	logger := logx.New("core-api", cfg.AppEnv, slog.LevelInfo)
 
 	if cfg.PostgresDSN == "" || cfg.RedisURL == "" {
@@ -60,10 +62,24 @@ func main() {
 	defer func() { _ = rdb.Close() }()
 
 	var oauthProvider oauth.Provider
-	if cfg.IsDevOrTest() && cfg.AuthMode == "local_fixture" {
+	switch {
+	case cfg.IsDevOrTest() && cfg.AuthMode == "local_fixture":
 		op, err := oauth.NewLocalFixtureProvider(cfg.AppEnv)
 		if err != nil {
 			logger.Error("初始化本地社交登录适配器失败", slog.String("error", "oauth_init_failed"))
+			os.Exit(1)
+		}
+		oauthProvider = op
+	case cfg.AuthMode == "live":
+		op, err := oauth.NewLiveProvider(oauth.LiveConfig{
+			GoogleClientID:     cfg.GoogleClientID,
+			GoogleJWKSURL:      cfg.GoogleJWKSURL,
+			GitHubClientID:     cfg.GitHubClientID,
+			GitHubClientSecret: cfg.GitHubClientSecret,
+			GitHubRedirectURL:  cfg.GitHubRedirectURL,
+		})
+		if err != nil {
+			logger.Error("初始化真实 OAuth 适配器失败", slog.String("error", "oauth_live_init_failed"))
 			os.Exit(1)
 		}
 		oauthProvider = op
@@ -84,7 +100,14 @@ func main() {
 		logger.Error("初始化计费服务失败", slog.String("error", "billing_init_failed"))
 		os.Exit(1)
 	}
-	sesSecret := os.Getenv("SES_WEBHOOK_SECRET")
+	sesSecret := cfg.SESWebhookSecret
+	if sesSecret == "" {
+		sesSecret = os.Getenv("SES_WEBHOOK_SECRET")
+	}
+	if !cfg.IsDevOrTest() && sesSecret == "" && cfg.SNSTopicARNAllowlist == "" {
+		logger.Error("非开发模式缺少 SES_WEBHOOK_SECRET 与 SNS_TOPIC_ARN_ALLOWLIST，拒绝启动")
+		os.Exit(1)
+	}
 	if sesSecret == "" && cfg.IsDevOrTest() {
 		sesSecret = cfg.SessionSecret
 	}
@@ -104,6 +127,9 @@ func main() {
 	if err != nil {
 		logger.Error("初始化举报与员工运营服务失败", slog.String("error", "staff_init_failed"))
 		os.Exit(1)
+	}
+	if billingSvc.Stripe != nil {
+		staffSvc.StripeRefund = billingSvc.Stripe.CreateRefund
 	}
 
 	checks := []httpapi.DependencyCheck{

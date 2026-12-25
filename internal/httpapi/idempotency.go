@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"regexp"
 	"strings"
@@ -66,6 +68,43 @@ type IdempotencyConfig struct {
 	TTL           time.Duration
 	PrincipalFunc func(r *http.Request) string
 	SkipPaths     []string
+	Logger        *slog.Logger
+}
+
+// DefaultIdempotencyPrincipal 基于已认证主体、Bearer 令牌摘要、会话/前置 Cookie 摘要或客户端来源哈希生成隔离的幂等 principal。
+// 严格避免全局共享 "anonymous" 造成跨用户 409 冲突或响应体泄露（ENG-P0-01）。
+func DefaultIdempotencyPrincipal(r *http.Request) string {
+	if p, ok := AuthPrincipalFromContext(r.Context()); ok {
+		if p.APIKeyID != nil {
+			return "key:" + p.APIKeyID.String()
+		}
+		return "user:" + p.UserID.String()
+	}
+	authHdr := strings.TrimSpace(r.Header.Get("Authorization"))
+	if len(authHdr) > 7 && strings.EqualFold(authHdr[:7], "bearer ") {
+		raw := strings.TrimSpace(authHdr[7:])
+		if raw != "" {
+			return "bearer:" + crypto.SHA256Hex([]byte(raw))[:32]
+		}
+	}
+	for _, name := range []string{
+		StaffSessionCookieName, StaffSessionDevCookieName, "lk_dev_staff",
+		CustomerSessionCookieName, CustomerSessionDevCookieName,
+	} {
+		if c, err := r.Cookie(name); err == nil && strings.TrimSpace(c.Value) != "" {
+			return "sess:" + crypto.SHA256Hex([]byte(name + ":" + strings.TrimSpace(c.Value)))[:32]
+		}
+	}
+	for _, name := range []string{"__Host-lk-pre", "lk_pre"} {
+		if c, err := r.Cookie(name); err == nil && strings.TrimSpace(c.Value) != "" {
+			return "pre:" + crypto.SHA256Hex([]byte(name + ":" + strings.TrimSpace(c.Value)))[:32]
+		}
+	}
+	host := r.RemoteAddr
+	if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil && h != "" {
+		host = h
+	}
+	return "anon:" + crypto.SHA256Hex([]byte(host + "\x00" + r.UserAgent()))[:32]
 }
 
 // Idempotency 中间件实现同键重放与同键异体 409 冲突检测。
@@ -78,12 +117,7 @@ func Idempotency(store IdempotencyStore, cfg IdempotencyConfig) func(http.Handle
 	}
 	principalFn := cfg.PrincipalFunc
 	if principalFn == nil {
-		principalFn = func(r *http.Request) string {
-			if p, ok := AuthPrincipalFromContext(r.Context()); ok {
-				return "user:" + p.UserID.String()
-			}
-			return "anonymous"
-		}
+		principalFn = DefaultIdempotencyPrincipal
 	}
 	skip := make(map[string]struct{}, len(cfg.SkipPaths))
 	for _, p := range cfg.SkipPaths {
@@ -158,7 +192,9 @@ func Idempotency(store IdempotencyStore, cfg IdempotencyConfig) func(http.Handle
 			completed := false
 			defer func() {
 				if !completed {
-					_ = store.Release(context.Background(), principal, operation, key)
+					if err := store.Release(context.Background(), principal, operation, key); err != nil && cfg.Logger != nil {
+						cfg.Logger.Warn("释放异常请求幂等键失败", slog.String("operation", operation))
+					}
 				}
 			}()
 
@@ -166,14 +202,18 @@ func Idempotency(store IdempotencyStore, cfg IdempotencyConfig) func(http.Handle
 			completed = true
 
 			if rec.status >= 500 {
-				_ = store.Release(r.Context(), principal, operation, key)
+				if err := store.Release(r.Context(), principal, operation, key); err != nil && cfg.Logger != nil {
+					cfg.Logger.Warn("释放 5xx 幂等键失败", slog.String("operation", operation))
+				}
 				return
 			}
-			_ = store.Save(r.Context(), principal, operation, key, CachedResponse{
+			if err := store.Save(r.Context(), principal, operation, key, CachedResponse{
 				Status:      rec.status,
 				ContentType: rec.Header().Get("Content-Type"),
 				Body:        bytes.Clone(rec.body.Bytes()),
-			})
+			}); err != nil && cfg.Logger != nil {
+				cfg.Logger.Warn("保存幂等响应失败", slog.String("operation", operation), slog.Int("status", rec.status))
+			}
 		})
 	}
 }
@@ -305,6 +345,7 @@ func isSensitiveReplayOperation(operation string) bool {
 	return strings.Contains(operation, "/api/v1/auth/") ||
 		strings.Contains(operation, "/api/v1/handoffs") ||
 		strings.Contains(operation, "/api/v1/me/mfa/") ||
+		strings.Contains(operation, "/api/v1/reports") ||
 		strings.Contains(operation, "/invitations") ||
 		strings.Contains(operation, "/transfer") ||
 		strings.Contains(operation, "/keys") ||

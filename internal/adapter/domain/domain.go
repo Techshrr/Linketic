@@ -135,7 +135,7 @@ func (f *FixtureProvider) VerifyAndIssue(ctx context.Context, req VerifyRequest)
 			Details: map[string]any{
 				"provider":         "fixture",
 				"hostname":         host,
-				"expected_txt":     "_linketic." + host,
+				"expected_txt":     "_linketic-verify." + host,
 				"expected_cname":   req.TargetCNAME,
 				"simulated_reason": "txt_mismatch",
 			},

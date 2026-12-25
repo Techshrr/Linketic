@@ -15,6 +15,20 @@ import { formatApiError } from "../lib/api";
 import { listAppeals, listNotifications, markNotificationRead, submitAppeal } from "../lib/apiM2";
 import { useAuth } from "../lib/auth";
 import { formatDateTime } from "../lib/resourceStatus";
+import { formatAppealStateZh } from "../lib/meta";
+
+const CATEGORY_ZH: Record<string, string> = {
+  resource: "资源",
+  workspace: "工作空间",
+  account: "账号",
+  domain: "域名",
+  phishing: "钓鱼欺诈",
+  malware: "恶意软件",
+  copyright: "侵权内容",
+  spam: "垃圾信息",
+  privacy: "侵犯隐私",
+  other: "其他",
+};
 
 export function InboxPage() {
   const { user } = useAuth();
@@ -51,7 +65,20 @@ export function InboxPage() {
       <div className="space-y-4">
         {msg ? <Alert tone="danger">{msg}</Alert> : null}
         <div className="dash-panel overflow-hidden">
-          {noticesQuery.isLoading ? (
+          {noticesQuery.isError ? (
+            <div className="p-8">
+              <EmptyState
+                kind="error"
+                title="加载站内消息失败"
+                description={formatApiError(noticesQuery.error)}
+                action={
+                  <Button variant="secondary" onClick={() => void noticesQuery.refetch()}>
+                    重试
+                  </Button>
+                }
+              />
+            </div>
+          ) : noticesQuery.isLoading ? (
             <p className="p-6 text-sm text-[var(--muted)]">正在加载消息…</p>
           ) : items.length === 0 ? (
             <div className="p-8">
@@ -140,7 +167,7 @@ export function AppealsPage() {
       setActionId("");
       setDetail("");
       await appealsQuery.refetch();
-      setMsg({ tone: "ok", text: `申诉已提交（状态：${res.state}）。平台将由非原处置人员复核。` });
+      setMsg({ tone: "ok", text: `申诉已提交（状态：${formatAppealStateZh(res.state).label}）。平台将由非原处置人员复核。` });
     } catch (err) {
       setMsg({ tone: "danger", text: formatApiError(err) });
     } finally {
@@ -189,24 +216,42 @@ export function AppealsPage() {
           <div className="border-b border-[var(--line)] px-5 py-3.5">
             <h2 className="text-base font-semibold text-[var(--fg)]">我的申诉</h2>
           </div>
-          {items.length === 0 ? (
+          {appealsQuery.isError ? (
             <div className="p-8">
-              <EmptyState kind="empty" title="暂无申诉记录" />
+              <EmptyState
+                kind="error"
+                title="加载申诉记录失败"
+                description={formatApiError(appealsQuery.error)}
+                action={
+                  <Button variant="secondary" onClick={() => void appealsQuery.refetch()}>
+                    重试
+                  </Button>
+                }
+              />
+            </div>
+          ) : appealsQuery.isLoading ? (
+            <p className="p-6 text-sm text-[var(--muted)]">正在加载申诉记录…</p>
+          ) : items.length === 0 ? (
+            <div className="p-8">
+              <EmptyState kind="empty" title="暂无申诉记录" description="您提交的复核申诉及处置进度将展示在此处。" />
             </div>
           ) : (
             <ul className="divide-y divide-[var(--line)]">
-              {items.map((item) => (
-                <li key={item.id} className="space-y-1 p-5 text-sm">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="lk-mono text-xs font-medium text-[var(--fg)]">{item.id}</span>
-                    <StatusBadge tone="brand" icon="info" label={item.state} />
-                  </div>
-                  <p className="text-[var(--fg)]">{item.summary}</p>
-                  <p className="lk-tabular text-xs text-[var(--muted)]">
-                    分类：{item.category} · 提交时间：{formatDateTime(item.created_at)}
-                  </p>
-                </li>
-              ))}
+              {items.map((item) => {
+                const sm = formatAppealStateZh(item.state);
+                return (
+                  <li key={item.id} className="space-y-1 p-5 text-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="lk-mono text-xs font-medium text-[var(--fg)]">{item.id}</span>
+                      <StatusBadge tone={sm.tone} icon="info" label={sm.label} />
+                    </div>
+                    <p className="text-[var(--fg)]">{item.summary}</p>
+                    <p className="lk-tabular text-xs text-[var(--muted)]">
+                      分类：{CATEGORY_ZH[item.category] ?? item.category} · 提交时间：{formatDateTime(item.created_at)}
+                    </p>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>

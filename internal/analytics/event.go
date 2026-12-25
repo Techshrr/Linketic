@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -136,13 +137,44 @@ func (m RequestMeta) UALabel() string {
 }
 
 func extractClientIP(r *http.Request) string {
-	if h := strings.TrimSpace(r.RemoteAddr); h != "" {
-		if ip, _, err := net.SplitHostPort(h); err == nil {
-			return ip
-		}
-		return h
+	remoteIP := strings.TrimSpace(r.RemoteAddr)
+	if h, _, err := net.SplitHostPort(remoteIP); err == nil {
+		remoteIP = h
 	}
-	return ""
+	// ENG-P2-03：仅当直连来源位于 TRUSTED_PROXY_CIDRS 时才采信 X-Forwarded-For 最左有效 IP
+	if cidrs := strings.TrimSpace(os.Getenv("TRUSTED_PROXY_CIDRS")); cidrs != "" && isTrustedProxy(remoteIP, cidrs) {
+		if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+			parts := strings.Split(xff, ",")
+			if len(parts) > 0 {
+				cand := strings.TrimSpace(parts[0])
+				if net.ParseIP(cand) != nil {
+					return cand
+				}
+			}
+		}
+	}
+	return remoteIP
+}
+
+func isTrustedProxy(ipStr, cidrsCSV string) bool {
+	ip := net.ParseIP(strings.TrimSpace(ipStr))
+	if ip == nil {
+		return false
+	}
+	for _, raw := range strings.Split(cidrsCSV, ",") {
+		entry := strings.TrimSpace(raw)
+		if entry == "" {
+			continue
+		}
+		if _, cidr, err := net.ParseCIDR(entry); err == nil {
+			if cidr.Contains(ip) {
+				return true
+			}
+		} else if allowed := net.ParseIP(entry); allowed != nil && allowed.Equal(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // ExtractRefererHost 仅保留来源 URL 的小写主机名（严禁携带路径或查询串）。

@@ -71,10 +71,30 @@
     font-weight: 500;
     white-space: nowrap;
     text-decoration: none;
+    transition: background-color 140ms var(--ease-out, var(--ease-standard)), color 140ms var(--ease-out, var(--ease-standard)), transform 140ms var(--ease-out, var(--ease-standard));
   }
 
-  .adm-nav-item:hover {
-    background: var(--surface-subtle);
+  @media (hover: hover) and (pointer: fine) {
+    .adm-nav-item:hover {
+      background: var(--surface-subtle);
+    }
+
+    .adm-nav-item[aria-disabled="true"]:hover {
+      background: transparent;
+    }
+
+    .adm-row-hover:hover {
+      background: var(--surface-subtle);
+    }
+
+    .adm-shortcut:hover {
+      border-color: var(--brand);
+      background: var(--brand-soft);
+    }
+  }
+
+  .adm-nav-item:active {
+    transform: scale(0.97);
   }
 
   .adm-nav-item[data-active="true"] {
@@ -88,8 +108,8 @@
     cursor: default;
   }
 
-  .adm-nav-item[aria-disabled="true"]:hover {
-    background: transparent;
+  .adm-nav-item[aria-disabled="true"]:active {
+    transform: none;
   }
 
   .adm-main-col {

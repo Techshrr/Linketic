@@ -23,6 +23,8 @@ import {
 } from "../lib/api";
 import { buildScopePrefix, useScope } from "../lib/scope";
 import { getResourceStatusMeta, normalizeSlugPreview } from "../lib/resourceStatus";
+import { useAuth } from "../lib/auth";
+import { getEdgeTestUrl } from "../lib/meta";
 
 export interface CreateUrlDrawerProps {
   open: boolean;
@@ -44,6 +46,7 @@ export function CreateUrlDrawer({
   onCreated,
 }: CreateUrlDrawerProps) {
   const { scope } = useScope();
+  const { meta } = useAuth();
   const queryClient = useQueryClient();
   const [targetUrl, setTargetUrl] = useState(initialTargetUrl);
   const [slug, setSlug] = useState("");
@@ -255,15 +258,20 @@ export function CreateUrlDrawer({
                       <Icon name="external" size="inline" />
                       <span>打开测试</span>
                     </a>
-                    <a
-                      href={`http://127.0.0.1:18081/${created.slug}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="lk-btn lk-btn-ghost lk-btn-md no-underline"
-                      title="本地开发网关直连测试地址"
-                    >
-                      <span>本地网关测试（18081）</span>
-                    </a>
+                    {(() => {
+                      const edgeUrl = getEdgeTestUrl(created.slug, meta);
+                      return edgeUrl ? (
+                        <a
+                          href={edgeUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="lk-btn lk-btn-ghost lk-btn-md no-underline"
+                          title="边缘网关跳转测试地址"
+                        >
+                          <span>网关跳转测试</span>
+                        </a>
+                      ) : null;
+                    })()}
                   </div>
                 </div>
               ) : (
