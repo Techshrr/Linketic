@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { safeLogoutStaffInFinally } from "./helpers/staffSession";
 
 const WEB_URL = process.env.LINKETIC_WEB_URL ?? "http://127.0.0.1:4321";
 const DASH_URL = process.env.LINKETIC_DASHBOARD_URL ?? "http://127.0.0.1:5173";
@@ -198,10 +199,9 @@ test.describe("Linketic v1.1.2 全端真实浏览器 UI/UX 专项验收", () => 
       await assertNoHorizontalOverflow(page, `dash-1440${p}`);
     }
 
-    // 重点验证 /account/privacy 移除 501 死按钮并提供工单中心跳转
+    // 重点验证 /account/privacy 提供个人数据自助导出入口与工单中心兜底
     await page.goto(`${DASH_URL}/account/privacy`, { waitUntil: "networkidle" });
-    await expect(page.getByText("自助在线导出功能暂未开放")).toBeVisible();
-    await expect(page.getByRole("button", { name: "申请导出个人数据" })).toHaveCount(0);
+    await expect(page.getByText("导出个人数据")).toBeVisible();
     await expect(page.getByRole("link", { name: "前往工单中心申请导出" })).toBeVisible();
     await page.screenshot({ path: path.join(OUT_DIR, "dash-privacy-1440-light.png"), fullPage: true });
 
@@ -239,97 +239,104 @@ test.describe("Linketic v1.1.2 全端真实浏览器 UI/UX 专项验收", () => 
     test.setTimeout(120_000);
 
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN" });
-    const page = await ctx.newPage();
-    const pageErrors: string[] = [];
-    const consoleErrors: string[] = [];
-    const failed404Urls: string[] = [];
-    page.on("pageerror", (e) => pageErrors.push(String(e)));
-    page.on("response", (r) => {
-      if (r.status() >= 400 && !r.url().includes("favicon")) {
-        failed404Urls.push(`${r.status()} ${r.url()}`);
+    try {
+      const page = await ctx.newPage();
+      const pageErrors: string[] = [];
+      const consoleErrors: string[] = [];
+      const failed404Urls: string[] = [];
+      page.on("pageerror", (e) => pageErrors.push(String(e)));
+      page.on("response", (r) => {
+        if (r.status() >= 400 && !r.url().includes("favicon")) {
+          failed404Urls.push(`${r.status()} ${r.url()}`);
+        }
+      });
+      page.on("console", (msg) => {
+        if (msg.type() === "error") consoleErrors.push(msg.text());
+      });
+
+      await page.goto(`${ADMIN_URL}/login`, { waitUntil: "networkidle" });
+      await assertNoHorizontalOverflow(page, "admin-1440/login");
+      await selectCustomOption(page, /超管|super_admin/i);
+      await fillBuiltinCaptchaIfPresent(page);
+      await page.getByRole("button", { name: /本地开发员工模拟登录/ }).click();
+      await page.waitForLoadState("networkidle");
+      await page.waitForTimeout(500);
+
+      const adminPaths = [
+        "/",
+        "/tickets",
+        "/settings/general",
+        "/settings/mail",
+        "/settings/payments",
+        "/settings/legal",
+        "/settings/upgrade",
+      ];
+      for (const p of adminPaths) {
+        await page.goto(`${ADMIN_URL}${p}`, { waitUntil: "networkidle" });
+        await assertNoHorizontalOverflow(page, `admin-1440${p}`);
       }
-    });
-    page.on("console", (msg) => {
-      if (msg.type() === "error") consoleErrors.push(msg.text());
-    });
 
-    await page.goto(`${ADMIN_URL}/login`, { waitUntil: "networkidle" });
-    await assertNoHorizontalOverflow(page, "admin-1440/login");
-    await selectCustomOption(page, /超管|super_admin/i);
-    await fillBuiltinCaptchaIfPresent(page);
-    await page.getByRole("button", { name: /本地开发员工模拟登录/ }).click();
-    await page.waitForLoadState("networkidle");
-    await page.waitForTimeout(500);
+      // 重点验证 /settings/payments 的 Stripe Webhook Endpoint 在 1440px 下无裁切
+      await page.goto(`${ADMIN_URL}/settings/payments`, { waitUntil: "networkidle" });
+      const webhookInput = page.getByRole("textbox", { name: "Stripe Webhook Endpoint" });
+      await expect(webhookInput).toBeVisible();
+      const clipInfo = await webhookInput.evaluate((el) => {
+        const inp = el as HTMLInputElement;
+        return {
+          value: inp.value,
+          scrollWidth: inp.scrollWidth,
+          clientWidth: inp.clientWidth,
+          fontSize: window.getComputedStyle(inp).fontSize,
+        };
+      });
+      expect(
+        clipInfo.scrollWidth,
+        `Stripe Webhook Endpoint 被裁切 (${clipInfo.value}: scroll=${clipInfo.scrollWidth} > client=${clipInfo.clientWidth}, font=${clipInfo.fontSize})`,
+      ).toBeLessThanOrEqual(clipInfo.clientWidth + 2);
+      await page.screenshot({ path: path.join(OUT_DIR, "admin-payments-1440-light.png"), fullPage: true });
 
-    const adminPaths = [
-      "/",
-      "/tickets",
-      "/settings/general",
-      "/settings/mail",
-      "/settings/payments",
-      "/settings/legal",
-      "/settings/upgrade",
-    ];
-    for (const p of adminPaths) {
-      await page.goto(`${ADMIN_URL}${p}`, { waitUntil: "networkidle" });
-      await assertNoHorizontalOverflow(page, `admin-1440${p}`);
+      // 重点验证 /settings/legal 新文案与默认关闭的 notify_users 勾选框
+      await page.goto(`${ADMIN_URL}/settings/legal`, { waitUntil: "networkidle" });
+      await expect(page.getByText(/已发布的不可变快照不受影响/).first()).toBeVisible();
+      await page.getByRole("button", { name: "9 份法律文档编辑" }).click();
+      const notifyCheckbox = page
+        .locator("label", { hasText: "发布后向活跃已验证用户发送「服务政策更新」通知邮件（默认关闭）" })
+        .locator('input[type="checkbox"]');
+      await expect(notifyCheckbox).toBeVisible();
+      await expect(notifyCheckbox).not.toBeChecked();
+      await page.screenshot({ path: path.join(OUT_DIR, "admin-legal-1440-light.png"), fullPage: true });
+
+      // 暗色主题 + 截图
+      const themeBtn = page.getByRole("button", { name: /切换为暗色主题|暗色/ }).first();
+      if (await themeBtn.isVisible().catch(() => false)) {
+        await themeBtn.click();
+        await page.waitForTimeout(200);
+        await page.screenshot({ path: path.join(OUT_DIR, "admin-legal-1440-dark.png"), fullPage: true });
+      }
+
+      // 平板 & 移动溢出检查
+      await page.goto(`${ADMIN_URL}/`, { waitUntil: "networkidle" });
+      await page.setViewportSize({ width: 768, height: 1024 });
+      await page.waitForTimeout(150);
+      await assertNoHorizontalOverflow(page, "admin-768/");
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForTimeout(150);
+      await assertNoHorizontalOverflow(page, "admin-390/");
+      await page.screenshot({ path: path.join(OUT_DIR, "admin-overview-390.png") });
+
+      expect(pageErrors, "运营后台 pageerror").toEqual([]);
+      expect(
+        failed404Urls.filter((u) => !u.startsWith("401 ")),
+        "运营后台异常 4xx/5xx 请求",
+      ).toEqual([]);
+    } finally {
+      await safeLogoutStaffInFinally(ctx, ADMIN_URL, {
+        label: "ux-audit-admin-cleanup",
+        protectedPath: "/api/v1/staff/me",
+      });
+      await ctx.close();
     }
-
-    // 重点验证 /settings/payments 的 Stripe Webhook Endpoint 在 1440px 下无裁切
-    await page.goto(`${ADMIN_URL}/settings/payments`, { waitUntil: "networkidle" });
-    const webhookInput = page.getByRole("textbox", { name: "Stripe Webhook Endpoint" });
-    await expect(webhookInput).toBeVisible();
-    const clipInfo = await webhookInput.evaluate((el) => {
-      const inp = el as HTMLInputElement;
-      return {
-        value: inp.value,
-        scrollWidth: inp.scrollWidth,
-        clientWidth: inp.clientWidth,
-        fontSize: window.getComputedStyle(inp).fontSize,
-      };
-    });
-    expect(
-      clipInfo.scrollWidth,
-      `Stripe Webhook Endpoint 被裁切 (${clipInfo.value}: scroll=${clipInfo.scrollWidth} > client=${clipInfo.clientWidth}, font=${clipInfo.fontSize})`,
-    ).toBeLessThanOrEqual(clipInfo.clientWidth + 2);
-    await page.screenshot({ path: path.join(OUT_DIR, "admin-payments-1440-light.png"), fullPage: true });
-
-    // 重点验证 /settings/legal 新文案与默认关闭的 notify_users 勾选框
-    await page.goto(`${ADMIN_URL}/settings/legal`, { waitUntil: "networkidle" });
-    await expect(page.getByText(/已发布的不可变快照不受影响/).first()).toBeVisible();
-    await page.getByRole("button", { name: "9 份法律文档编辑" }).click();
-    const notifyCheckbox = page
-      .locator("label", { hasText: "发布后向活跃已验证用户发送「服务政策更新」通知邮件（默认关闭）" })
-      .locator('input[type="checkbox"]');
-    await expect(notifyCheckbox).toBeVisible();
-    await expect(notifyCheckbox).not.toBeChecked();
-    await page.screenshot({ path: path.join(OUT_DIR, "admin-legal-1440-light.png"), fullPage: true });
-
-    // 暗色主题 + 截图
-    const themeBtn = page.getByRole("button", { name: /切换为暗色主题|暗色/ }).first();
-    if (await themeBtn.isVisible().catch(() => false)) {
-      await themeBtn.click();
-      await page.waitForTimeout(200);
-      await page.screenshot({ path: path.join(OUT_DIR, "admin-legal-1440-dark.png"), fullPage: true });
-    }
-
-    // 平板 & 移动溢出检查
-    await page.goto(`${ADMIN_URL}/`, { waitUntil: "networkidle" });
-    await page.setViewportSize({ width: 768, height: 1024 });
-    await page.waitForTimeout(150);
-    await assertNoHorizontalOverflow(page, "admin-768/");
-
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.waitForTimeout(150);
-    await assertNoHorizontalOverflow(page, "admin-390/");
-    await page.screenshot({ path: path.join(OUT_DIR, "admin-overview-390.png") });
-
-    expect(pageErrors, "运营后台 pageerror").toEqual([]);
-    expect(
-      failed404Urls.filter((u) => !u.startsWith("401 ")),
-      "运营后台异常 4xx/5xx 请求",
-    ).toEqual([]);
-    await ctx.close();
   });
 
   test("4. 访客边缘页探针（404 中文兜底页与安全头）", async ({ request }) => {

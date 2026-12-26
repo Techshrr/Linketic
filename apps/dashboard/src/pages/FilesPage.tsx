@@ -30,6 +30,7 @@ import {
 import { useAuth } from "../lib/auth";
 import { buildScopePrefix, useScope } from "../lib/scope";
 import { formatDateTime } from "../lib/resourceStatus";
+import { getRuntimeConfig } from "../lib/runtimeConfig";
 
 interface QueueItem {
   localId: string;
@@ -91,7 +92,10 @@ export function FilesPage() {
 
   useEffect(() => {
     if (selectedDomainId || fileDomains.length === 0) return;
-    const preferred = fileDomains.find((d) => d.hostname === "f.content.test") ?? fileDomains[0];
+    const preferredHost = getRuntimeConfig().fileHost?.toLowerCase();
+    const preferred =
+      (preferredHost ? fileDomains.find((d) => d.hostname.toLowerCase() === preferredHost) : undefined) ??
+      fileDomains[0];
     if (preferred) setSelectedDomainId(preferred.id);
   }, [fileDomains, selectedDomainId]);
 

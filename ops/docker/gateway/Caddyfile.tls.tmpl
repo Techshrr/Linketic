@@ -1,0 +1,152 @@
+# Linketic 自带 Caddy HTTPS 网关模板（仅无面板 Linux 选择 docker-compose.gateway.yml 时启用）
+# 约束：零 basic_auth、零 /_mailpit/ 公开路由、严格隔离员工 18082 与客户 18080、支持自定义域 On-Demand TLS
+{
+	email __ACME_EMAIL__
+	admin off
+	http_port __HTTP_PORT__
+	https_port __HTTPS_PORT__
+	on_demand_tls {
+		ask http://__EDGE_UPSTREAM__/_internal/caddy/ask
+	}
+}
+
+# 1. 官网
+__WEB_HOST__ {
+	@blocked path /api/v1/staff /api/v1/staff/* /staff/auth /staff/auth/* /_mailpit /_mailpit/*
+	handle @blocked {
+		respond "Not Found" 404
+	}
+
+	@api path /api/v1/* /callbacks/stripe /callbacks/ses
+	handle @api {
+		reverse_proxy __CORE_UPSTREAM__ {
+			header_up Host {host}
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	@runtime_cfg path /runtime-config.js
+	handle @runtime_cfg {
+		header Cache-Control "no-store, no-cache, must-revalidate"
+		root * __STATIC_DIR__/web
+		file_server
+	}
+
+	handle {
+		root * __STATIC_DIR__/web
+		file_server
+		try_files {path} {path}/index.html {path}.html /404.html
+	}
+}
+
+# 2. 用户控制台
+__APP_HOST__ {
+	@blocked path /api/v1/staff /api/v1/staff/* /staff/auth /staff/auth/* /_mailpit /_mailpit/*
+	handle @blocked {
+		respond "Not Found" 404
+	}
+
+	@api path /api/v1/* /callbacks/stripe /callbacks/ses
+	handle @api {
+		reverse_proxy __CORE_UPSTREAM__ {
+			header_up Host {host}
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	@runtime_cfg path /runtime-config.js
+	handle @runtime_cfg {
+		header Cache-Control "no-store, no-cache, must-revalidate"
+		root * __STATIC_DIR__/dashboard
+		file_server
+	}
+
+	handle {
+		root * __STATIC_DIR__/dashboard
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+# 3. 平台运营后台
+__ADMIN_HOST__ {
+	@blocked_mailpit path /_mailpit /_mailpit/*
+	handle @blocked_mailpit {
+		respond "Not Found" 404
+	}
+
+	@staff_api path /api/v1/staff /api/v1/staff/* /staff/auth /staff/auth/*
+	handle @staff_api {
+		reverse_proxy __STAFF_UPSTREAM__ {
+			header_up Host {host}
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	@blocked_customer_api path /api/* /callbacks/*
+	handle @blocked_customer_api {
+		respond "Not Found" 404
+	}
+
+	@runtime_cfg path /runtime-config.js
+	handle @runtime_cfg {
+		header Cache-Control "no-store, no-cache, must-revalidate"
+		root * __STATIC_DIR__/admin
+		file_server
+	}
+
+	handle {
+		root * __STATIC_DIR__/admin
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+# 4. 系统短链域与文件域
+__SHORT_HOST__, __FILE_HOST__ {
+	@blocked path /api /api/* /staff /staff/* /_internal /_internal/* /_mailpit /_mailpit/*
+	handle @blocked {
+		respond "Not Found" 404
+	}
+
+	handle {
+		reverse_proxy __EDGE_UPSTREAM__ {
+			header_up Host {host}
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+			flush_interval -1
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 60s
+			}
+		}
+	}
+}
+
+# 5. 自定义域名按需签发 HTTPS（经 edge-router /_internal/caddy/ask 白名单校验）
+https:// {
+	tls {
+		on_demand
+	}
+
+	@blocked path /api /api/* /staff /staff/* /_internal /_internal/* /_mailpit /_mailpit/*
+	handle @blocked {
+		respond "Not Found" 404
+	}
+
+	handle {
+		reverse_proxy __EDGE_UPSTREAM__ {
+			header_up Host {host}
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+			flush_interval -1
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 60s
+			}
+		}
+	}
+}

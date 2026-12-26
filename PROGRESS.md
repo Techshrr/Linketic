@@ -1,5 +1,35 @@
 # 实施进度
 
+> **当前状态（2026-12-27 01:57，推进 PR 与 CI 验收）**：已基于 `main`（`417c29c` / `v1.1.3`）在独立分支 **`release/v1.1.4`** 完成 R2 交付包全部代码、安装器、Docker 三路线（**`verify_docker_routes.mjs` 30/30 PASS**）、站长手册（21 份 + 4 个离线 HTML）、`README.md` 重整、测试服遗留 4 项安全处置及独立交叉验收（`qa-auditor` 抓到并闭环两处 P1）。现准备推送分支发起面向 `main` 的 PR 并运行免费 GitHub Actions CI（含 Linux `go test -race`）。
+
+## 2026-12-27 · v1.1.4（R2）核心开发、测试服 4 项安全处置与独立验收
+
+- **分支与基线**：`release/v1.1.4`（自 `417c29ca5da5da95f520c83632fb237eed0323c2` 切出），根目录 `VERSION=1.1.4`，数据库迁移至 `008_privacy_exports.sql`（绝未改 `001`–`007`）。
+- **测试服遗留 4 项已闭环（零泄密，详见 `scratch/staging-6-items-audit.md`）**：
+  1. 项 01（测试库口令轮换）：核实 `linketic_staging` 独占角色与 `docker exec` 管理通道后生成 32 字节强随机新口令并原子更新 PG 与 `.env`，重启 4 服务，验证 `NEW_PW_ACCEPTED=True`、`OLD_PW_REJECTED=True`、`PG_DUMP_OK=True`（`PGPASSFILE`）、`18080–18084` 全 `200/200`（已附 Gmail SMTP 换密操作卡）。
+  2. 项 03（残留管理员会话）：仅定向撤销唯一确认的脚本遗留会话 `01a2b328..`（`task-4486`）；严格保留站长本人会话 `01a2b320..` 及历史未知会话 `01a2b277..`。
+  3. 项 05（邮件开关）：站长刚于 `2026-12-26T16:17Z–16:29Z` 通过真实 SMTP 收到 `verify`/`welcome`/`ticket_created` 3 封信（队列 0 积压），按 R2 保留测试服配置；默认模板与隔离环境全为 `ALLOW_REAL_EMAIL=false` + Mailpit。
+  4. 项 06（新增数据）：只读确认为站长本人体验注册/验证/建短链（`3edf4g9d`）/传文件（`9keccje8`）/提工单自然产生，未触碰原样保留。
+- **五大开发/文档交付（全部 `[done]`）**：
+  - `be-export`：`008_privacy_exports.sql`、`internal/platform/version`（`Version="1.1.4"`, `ExpectedSchema=8`, 动态 `Stage()`/`DeployMode()`，零 `V1.1.2` 硬编码）、完整个人数据自助导出（白名单+UTF-8 ZIP+AES-256-GCM+冷却/重试/清理+`export` 邮件）、后台禁手工完成导出与 docker 禁在线执行升级、40/40 邮件矩阵（39+1）、OpenAPI 214 ops / 路由 208/208 全绿。
+  - `ops-native`：`cmd/linketic-cli`、`ops/install.sh`（`--check`/`--plan`/`--install`）、`ops/linketicctl`、`ops/upgrade/linketic-upgrade.sh`（彻底改为 `0600 PGPASSFILE` 脱敏）、`ops/native/`、`ops/env.example`、`scripts/build-release.{ps1,sh}`（修复 Windows tar 丢 `+x` 权限，改用 Python `tarfile` 写 `0755`/`0644`）、`upgrade-drill.mjs` 10/10 含合成敏感标记零泄漏。
+  - `ops-docker`：`ops/docker/` 多阶段镜像（`184MB`，非 root，零 `basic_auth`/零 `/_mailpit/`/零 `docker.sock`）、单一基线派生 `linux`/`bt`/`1panel` 编排与 `docker-ctl.sh`、`dist/docker/` 发行包与离线镜像归档（不含基础依赖镜像）；`verify_docker_routes.mjs --skip-build` **已达 `PASS=30, FAIL=0`**（员工登录 `200`/upgrade `200`/docker exec 拒 `409`；客户 `login=200 ws=201 dom=200 link=201 redir=302 pause=200 pausedEdge=410 exports=200 analytics=200`；原有 9 个容器零影响）。
+  - `fe-compat`：冻结现有视觉，重生成 `packages/api-client/`，补齐隐私导出 UI、后台 `/privacy` 隔离、后台 `/settings/upgrade` docker 禁用、`/runtime-config.js`、`/docs` `/help` `/changelog`、Playwright 退出 CSRF 修复（`v114_staff_logout_cleanup.spec.ts`）与 `v114_privacy_export.spec.ts` 4/4 passed，5/5 包 `lint`/`typecheck`/`build` 全绿。
+  - `docs-manual`：`docs/operator/` 21 份简体中文文档（12 章 + 4 份独立部署教程 + 5 份辅助件）、重整首页 `README.md`（保留 9 行法律占位符对照表通过 `qa/validate.py`）、`docs/runtime-config-matrix.md`、`dist/manual/` 4 个零外链离线 HTML。
+- **独立验收（`qa-auditor` `[done]`，`artifacts/audit/v114-acceptance-ledger.csv`）**：
+  - 抓到并闭环两处真 P1（`qa/validate.py:69` 法律占位符表缺失；Windows tar 丢失 `+x` 权限）。
+  - 干净 `Debian 12` 容器免 `chmod` 照书复装复验 PASS（`2114ms`）；`dr-drill` / `rollback-drill` / `upgrade-drill` / `release-gate` / `m0_static_audit` 全 PASS。
+  - PR 前统计：45 项中 **通过 31 / 未验 14 / 失败 0**（`#43` 已通过 `30/30` 实测）。
+- **收尾流水线（执行中）**：推送 `release/v1.1.4` 建 PR → 免费 GitHub Actions CI（含 Linux `go test -race`）→ 合并 `main` → 基于最终 `main` SHA 封存正式产物并发布 `v1.1.4` Release + 回下载复验 → 备份并升级原测试服至 `v1.1.4`（含隔离库 `pg_restore` 演练与 Playwright 退出回归）→ 精确租约清理 4 条已合并分支（`feat/phase2-audit-remediation`、`fix/ci-postgres-utc`、`fix/v1.1.2-review-remediation`、`release/v1.1.4`）→ 输出 12 项最终报告。
+- **本地候选包（仅供复验，正式发版需从最终 `main` SHA 重建）**：
+  - `dist/releases/linketic-v1.1.4-linux-amd64.tar.gz`（SHA-256 `044d978e3261b1943198c4b772875ce38b847506a9b07462db6ba27c7cccfbc3`）
+  - `dist/docker/linketic-v1.1.4-docker-bundle.tar.gz`（SHA-256 `e7ca1b1e61968fd7fbc4625d8334eb5321090418b0c372d4efc824bc02afb0ce`）
+  - `dist/docker/linketic-v1.1.4-docker-images-amd64.tar.gz`（SHA-256 `2174021d27bbc934197c4360160ef78dd033e85445b582bbb84f2f0f6a8a8702`）
+
+---
+
+> 历史基线记录（`v1.1.2` / `v1.1.3`）保留如下：
+
 当前代码基线为 **`v1.1.2`**（`main` `ad8c0cc` / Tag `v1.1.2`，数据库期望迁移版本 `7`；当前在分支 `fix/v1.1.2-review-remediation` 完成复查验收单第 1–6 项修复、**40 套邮件模板闭环（38 自动触发 + 1 显式人工广播 `policy` + 1 未来功能/人工办理 `export`）**、全平台功能复核、UI/UX 专项验收及并行测试稳定性加固，已通过独立复验 `v112-verifier`（0 P0 / 0 P1）并准备推送发起 PR 与运行免费 CI；暂不合并 `main`、不创建 Tag/Release、不部署服务器）。M0–M8 与 V4.5–V9.1 均已完成本地验收；正式收款、外部邮件、真实 OAuth、法务审签与正式在线升级默认按环境总开关受控关闭。最新校验见下方记录与 [docs/runtime-config-matrix.md](docs/runtime-config-matrix.md)、[qa/audit/mail-template-matrix.md](qa/audit/mail-template-matrix.md)。
 
 | 阶段 | 状态 | 测试与证据 | 下一步 |

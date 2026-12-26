@@ -9,6 +9,8 @@ import {
   type IconName,
 } from "@linketic/ui";
 
+import { getRuntimeConfig } from "../lib/runtimeConfig";
+
 export interface SiteHeaderProps {
   currentPath: string;
   appOrigin: string;
@@ -69,9 +71,15 @@ export function SiteHeader({
   const [menuOpen, setMenuOpen] = useState(false);
   const [megaOpen, setMegaOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const [effectiveAppOrigin, setEffectiveAppOrigin] = useState(appOrigin);
   const megaRef = useRef<HTMLDivElement>(null);
   const closeTimerRef = useRef<number | null>(null);
   const megaOpenedByRef = useRef<"hover" | "click" | null>(null);
+
+  useEffect(() => {
+    const rcOrigin = getRuntimeConfig().appOrigin;
+    if (rcOrigin) setEffectiveAppOrigin(rcOrigin);
+  }, []);
 
   useEffect(() => {
     const update = () => {
@@ -141,7 +149,7 @@ export function SiteHeader({
     }, 140);
   };
 
-  const normalizedOrigin = appOrigin.replace(/\/$/, "");
+  const normalizedOrigin = effectiveAppOrigin.replace(/\/$/, "");
   const loginHref = `${normalizedOrigin}/login`;
   const registerHref = `${normalizedOrigin}/register`;
   const isProductActive =

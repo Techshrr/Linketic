@@ -265,6 +265,8 @@ func (s *Service) HandleGetUpgradeOverview(w http.ResponseWriter, r *http.Reques
 	diskFree := queryDiskFreeBytes(s.upgradeBaseDir())
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"version":            version.Version,
+		"stage":              version.Stage(),
+		"deploy_mode":        version.DeployMode(),
 		"commit":             version.GitCommit,
 		"build_time":         version.BuildTime,
 		"os":                 runtime.GOOS,
@@ -491,8 +493,10 @@ func (s *Service) HandleUpgradePreflight(w http.ResponseWriter, r *http.Request)
 		checks = append(checks, checkItem{Key: "lock", Label: "并发升级互斥锁", Status: "ok", Detail: "空闲，无并发升级任务"})
 	}
 
-	// 5. 升级助手脚本与环境总开关 UPGRADE_ALLOW_LIVE_EXEC
-	if strings.TrimSpace(s.Config.UpgradeHelperCmd) == "" {
+	// 5. 部署模式与升级助手脚本（Docker 模式禁止调用宿主机 systemctl 升级助手）
+	if version.DeployMode() == "docker" {
+		checks = append(checks, checkItem{Key: "helper", Label: "部署模式与升级入口（deploy_mode=docker）", Status: "warn", Detail: "当前运行于 Docker 容器模式，禁止执行宿主机 systemctl 升级助手，请改用宝塔面板、1Panel 或 Docker Compose 更新镜像并重启容器"})
+	} else if strings.TrimSpace(s.Config.UpgradeHelperCmd) == "" {
 		checks = append(checks, checkItem{Key: "helper", Label: "升级执行助手（UPGRADE_HELPER_CMD）", Status: "warn", Detail: "未配置真实执行助手，当前仅支持预检、上传校验与演练模式（Dry-run）"})
 	} else if !s.Config.UpgradeAllowLiveExec {
 		checks = append(checks, checkItem{Key: "helper", Label: "升级执行助手（UPGRADE_HELPER_CMD）", Status: "warn", Detail: "已配置助手，但环境总开关 UPGRADE_ALLOW_LIVE_EXEC=false，已按安全默认暂停正式在线升级"})
@@ -659,6 +663,10 @@ func (s *Service) HandleExecuteUpgrade(w http.ResponseWriter, r *http.Request) {
 	}
 	if input.Source != "online" && input.Source != "upload" {
 		httpapi.WriteBadRequest(w, r, "升级来源仅支持 online 或 upload。", nil)
+		return
+	}
+	if !input.DryRun && version.DeployMode() == "docker" {
+		httpapi.WriteConflict(w, r, "docker_deploy_mode", "容器部署不支持宿主机升级助手", "当前运行于 Docker 容器模式（deploy_mode=docker），已拒绝执行 systemctl 升级助手。请改用宝塔面板、1Panel 或 Docker Compose 拉取/导入新镜像并重启更新。")
 		return
 	}
 	if !input.DryRun && !s.Config.UpgradeAllowLiveExec {
@@ -920,6 +928,10 @@ type rollbackUpgradeInput struct {
 func (s *Service) HandleRollbackUpgrade(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.requireSuperAdmin(w, r)
 	if !ok {
+		return
+	}
+	if version.DeployMode() == "docker" {
+		httpapi.WriteConflict(w, r, "docker_deploy_mode", "容器部署不支持宿主机回滚助手", "当前运行于 Docker 容器模式（deploy_mode=docker），已拒绝执行 systemctl 回滚助手。请改用宝塔面板、1Panel 或 Docker Compose 切换旧镜像标签并重启恢复。")
 		return
 	}
 	var input rollbackUpgradeInput

@@ -430,7 +430,8 @@ func (s *Service) RuntimeMeta(ctx context.Context) map[string]any {
 	meta := map[string]any{
 		"region":                 s.Config.Region,
 		"version":                version.Version,
-		"stage":                  "V1.1.2",
+		"stage":                  version.Stage(),
+		"deploy_mode":            version.DeployMode(),
 		"brand_name":             g.BrandName,
 		"subtitle":               g.Subtitle,
 		"icp_number":             g.ICPNumber,
@@ -456,8 +457,12 @@ func (s *Service) RuntimeMeta(ctx context.Context) map[string]any {
 			"allow_paid_checkout":     s.Config.AllowPaidCheckout,
 			"upgrade_allow_live_exec": s.Config.UpgradeAllowLiveExec,
 		},
-		"edge_origin": edgeScheme + "://" + s.Config.ShortHost,
-		"web_origin":  s.Config.WebOrigin,
+		"edge_origin":  edgeScheme + "://" + s.Config.ShortHost,
+		"web_origin":   s.Config.WebOrigin,
+		"app_origin":   s.Config.AppOrigin,
+		"staff_origin": s.Config.StaffOrigin,
+		"short_host":   s.Config.ShortHost,
+		"file_host":    s.Config.FileHost,
 	}
 	if googleEnabled && hasGoogleCred {
 		meta["google_client_id"] = g.GoogleClientID

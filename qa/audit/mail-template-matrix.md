@@ -1,25 +1,25 @@
 # Linketic 40 套简体中文邮件模板触发与投递对照表
 
-> 更新日期：2026-12-26（分支 `fix/v1.1.2-review-remediation`）。本表以 `product/mail/catalog.json`（全部 40 个模板键）与 `internal/` 非测试源码实际 `outbox.Enqueue(topic="mail.send")` 调用点为唯一事实依据。
+> 更新日期：2026-12-27（分支 `release/v1.1.4`）。本表以 `product/mail/catalog.json`（全部 40 个模板键）与 `internal/` 非测试源码实际 `outbox.Enqueue(topic="mail.send")` 调用点为唯一事实依据。
 >
 > **状态口径**：
-> - **已触发（38 套）**：业务链路或 Worker 定时任务中存在真实 `outbox (topic="mail.send")` 入队调用（含可选通知偏好校验与幂等业务键），下方附精确 `file:line`。
+> - **已触发（39 套）**：业务链路或 Worker 定时任务中存在真实 `outbox (topic="mail.send")` 入队调用（含可选通知偏好校验与幂等业务键），下方附精确 `file:line`。
 > - **人工广播（1 套）**：`policy` 默认关闭，**仅当**超级管理员在保存法律文档时同时勾选「正式发布」与「通知活跃已验证用户」（`published=true && notify_users=true`）才触发群发。
-> - **未来功能/人工办理（1 套）**：`export` 对应的自助在线导出 Worker 暂未开放（`POST /api/v1/me/privacy` `kind=export` 当前返回 `501`，控制台隐私页已诚实引导通过工单中心人工办理）。
+> - **未来功能/人工办理（0 套）**：原 `export` 已于 v1.1.4 接通异步个人数据自助导出 Worker（`internal/privacy/export_worker.go:762`），仅在导出完成后单次发送含站内登录入口与期限的通知邮件（无附件、无直链）。
 >
 > **本轮已完成闭环**：`quota` 空 `action_url` 缺陷已修复（现为 `<AppOrigin>/w/<slug>/billing`）；全站可选分类默认偏好已统一为 `resource_moderation`/`workspace_invite` 默认开启、`product_updates` 默认关闭。
 
 | # | 模板键 (`template_key`) | 分类 | 触发状态 | 业务代码入口 / 核查说明 | 退信抑制 / 偏好 |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `verify` | account | **已触发** | `internal/auth/service.go:503`, `internal/auth/service.go:867`, `internal/auth/m2_social_privacy.go:560` | 必要事务 |
-| 2 | `welcome` | account | **已触发** | `internal/auth/service.go:712`, `internal/auth/m2_social_privacy.go:573`（后台测试发送：`internal/staff/settings_handlers.go:459`） | 抑制列表保护 |
+| 1 | `verify` | account | **已触发** | `internal/auth/service.go:503`, `internal/auth/service.go:867`, `internal/auth/m2_social_privacy.go:564` | 必要事务 |
+| 2 | `welcome` | account | **已触发** | `internal/auth/service.go:712`, `internal/auth/m2_social_privacy.go:577`（后台测试发送：`internal/staff/settings_handlers.go:459`） | 抑制列表保护 |
 | 3 | `reset` | security | **已触发** | `internal/auth/m2_security.go:219` | 必要事务 |
 | 4 | `social_help` | security | **已触发** | `internal/auth/m2_security.go:190` | 抑制列表保护 |
 | 5 | `password_changed` | security | **已触发** | `internal/auth/m2_security.go:298`, `internal/auth/m2_security.go:652` | 必要事务 |
 | 6 | `email_verify` | security | **已触发** | `internal/auth/m2_security.go:587` | 必要事务 |
 | 7 | `email_changed` | security | **已触发** | `internal/auth/service.go:644` | 必要事务 |
 | 8 | `device` | security | **已触发** | `internal/auth/service.go:987`, `internal/auth/m2_security.go:129`（仅历史会话后首次出现的新设备触发） | 必要安全提醒 |
-| 9 | `identity_linked` | security | **已触发** | `internal/auth/m2_social_privacy.go:311` | 抑制列表保护 |
+| 9 | `identity_linked` | security | **已触发** | `internal/auth/m2_social_privacy.go:315` | 抑制列表保护 |
 | 10 | `identity_removed` | security | **已触发** | `internal/auth/m2_security.go:729`（`HandleUnlinkIdentity`） | 必要安全提醒 |
 | 11 | `mfa_changed` | security | **已触发** | `internal/auth/m2_security.go:862`, `internal/auth/m2_security.go:896`, `internal/auth/m2_security.go:941` | 必要安全提醒 |
 | 12 | `invite` | team | **已触发** | `internal/workspaces/m2_handlers.go:747`, `internal/workspaces/m2_handlers.go:838` | 抑制列表保护 |
@@ -45,17 +45,19 @@
 | 32 | `refunded` | billing | **已触发** | `internal/billing/stripe_callback.go:739`, `internal/staff/m7_handlers.go:446`（Webhook 与财务退款） | 必要履约 |
 | 33 | `quota` | billing | **已触发** | `internal/resources/quota.go:175`（已修复 `action_url` 为账单页地址） | 必要履约 |
 | 34 | `policy` | privacy | **人工广播** | `internal/staff/settings_handlers.go:1020`（默认关闭，仅 `published=true && notify_users=true` 触发） | 必要事务（写 `legal_events`） |
-| 35 | `export` | privacy | **未来功能/人工办理** | 自助导出 Worker 暂未开放（`POST /api/v1/me/privacy` `kind=export` 返 `501`，引导工单中心人工办理） | 必要事务 |
-| 36 | `closing` | privacy | **已触发** | `internal/auth/m2_social_privacy.go:842`（`HandlePrivacyRequest` `kind=close` 同事务入队） | 必要事务 |
-| 37 | `closed` | privacy | **已触发** | `internal/moderation/privacy_closer.go:102`, `internal/staff/m7_handlers.go:762`, `internal/staff/m7_handlers.go:2023` | 必要事务 |
+| 35 | `export` | privacy | **已触发** | `internal/privacy/export_worker.go:762`（个人数据自助导出完成后单次通知，仅含登录后站内入口与有效期，无附件/直链） | 必要事务 |
+| 36 | `closing` | privacy | **已触发** | `internal/auth/m2_social_privacy.go:867`（`HandlePrivacyRequest` `kind=close` 同事务入队） | 必要事务 |
+| 37 | `closed` | privacy | **已触发** | `internal/moderation/privacy_closer.go:102`, `internal/staff/m7_handlers.go:724` | 必要事务 |
 | 38 | `ticket_created` | account | **已触发** | `internal/staff/tickets.go:562` | 抑制列表保护 |
 | 39 | `ticket_replied` | account | **已触发** | `internal/staff/tickets.go:1488` | 抑制列表保护 |
 | 40 | `ticket_resolved` | account | **已触发** | `internal/staff/tickets.go:1390` | 抑制列表保护 |
 
-- **源码实证统计**：合计 **40 套**（与 `product/mail/catalog.json` 键集合完全一致）；其中 **38 套**业务/定时自动触发，**1 套**超管显式人工广播（`policy`，默认关闭），**1 套**诚实标注未来功能/人工办理（`export`）。
+- **源码实证统计**：合计 **40 套**（与 `product/mail/catalog.json` 键集合完全一致）；其中 **39 套**业务/定时自动触发，**1 套**超管显式人工广播（`policy`，默认关闭），**0 套**未来功能。
 - **测试证据**：
   - `internal/messaging/templates_test.go`（`TestAll40ChineseMailTemplates`、`TestSESCallbackSuppressionAndDedup`）
-  - `internal/messaging/mail_matrix_evidence_test.go`（`TestMailTemplateQueueEvidence`：校验 40 键覆盖、38+1+1 口径、39 套引用源码真实性、中文渲染及 `outbox` → `messaging.Worker` → 本地 Mailpit 投递）
+  - `internal/messaging/mail_matrix_evidence_test.go`（`TestMailTemplateQueueEvidence`：校验 40 键覆盖、39+1+0 口径、40 套引用源码真实性、中文渲染及 `outbox` → `messaging.Worker` → 本地 Mailpit 投递）
+  - `internal/messaging/mail_guard_test.go`（邮件关闭/异常/重启/重试/DB 读失败 0 外发、恢复开关不重放旧件）
+  - `internal/privacy/export_test.go`（导出全链路触发单次 `export` 邮件）
   - `internal/billing/mail_hooks_test.go`（`TestBillingMailHooksAndMailpit`）
   - `internal/staff/mail_hooks_test.go`（`TestStaffMailHooksAndPolicyBroadcast`）
   - `internal/resources/quota_mail_test.go`（`TestQuotaMailActionURLAndMailpitDelivery`）

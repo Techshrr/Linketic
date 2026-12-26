@@ -1,0 +1,25 @@
+# 1Panel OpenResty 反向代理配置模板：短链域（__SHORT_HOST__）、文件域（__FILE_HOST__）与自定义域
+# 完整透传 Host、X-Forwarded-Proto、真实来源 IP 与 Range/If-Range 头；关闭缓冲支持大文件断点续传。
+# 注意：OpenResty 站点 SSL 仅对已配置证书的域名生效；新增客户自定义域需单独在 1Panel 申请证书或使用 Cloudflare SaaS。
+
+location ~ ^/(api|staff|_internal|_mailpit)(/|$) {
+    return 404;
+}
+
+location / {
+    proxy_pass http://linketic-gateway:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Range $http_range;
+    proxy_set_header If-Range $http_if_range;
+    proxy_set_header Connection "";
+    proxy_connect_timeout 5s;
+    proxy_send_timeout 120s;
+    proxy_read_timeout 120s;
+    proxy_buffering off;
+    proxy_request_buffering off;
+    client_max_body_size 16m;
+}

@@ -1,0 +1,30 @@
+[Unit]
+Description=Linketic 核心 API 服务（客户 18080 / 员工 18082）
+Documentation=https://github.com/Techshrr/Linketic
+After=network-online.target postgresql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{RUN_USER}}
+Group={{RUN_GROUP}}
+WorkingDirectory={{INSTALL_ROOT}}
+EnvironmentFile={{ENV_FILE}}
+Environment=LINKETIC_DEPLOY_MODE=native
+ExecStart={{INSTALL_ROOT}}/bin/core-api
+Restart=always
+RestartSec=3s
+TimeoutStopSec=20s
+LimitNOFILE=65536
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths={{DATA_DIR}} {{LOG_DIR}} {{BACKUP_DIR}}
+
+StandardOutput=append:{{LOG_DIR}}/core-api.log
+StandardError=append:{{LOG_DIR}}/core-api.err.log
+
+[Install]
+WantedBy=multi-user.target

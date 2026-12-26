@@ -23,10 +23,13 @@ import {
   changePassword,
   confirmMfaEnrollment,
   disableMfa,
+  downloadPrivacyExport,
   getNotificationPreferences,
+  listPrivacyExports,
   listSessions,
   logoutAllDevices,
   requestPrivacyAction,
+  retryPrivacyExport,
   revokeSession,
   rotateRecoveryCodes,
   startMfaEnrollment,
@@ -36,11 +39,12 @@ import {
   updateMe,
   updateNotificationPreferences,
   type MfaStartData,
+  type PrivacyExportItem,
 } from "../lib/apiM2";
 import { useAuth } from "../lib/auth";
 import { loadGoogleGisScript } from "../lib/googleGis";
 import { formatDateTime } from "../lib/resourceStatus";
-import { formatAuthMethodZh, formatJobStateZh, isLocalHostname } from "../lib/meta";
+import { formatAuthMethodZh, formatDecimalBytes, formatJobStateZh, isLocalHostname } from "../lib/meta";
 
 function RequireAuthGuard({ children, title }: { children: React.ReactNode; title: string }) {
   const { user, loading } = useAuth();
@@ -808,13 +812,57 @@ export function NotificationsPrefPage() {
   );
 }
 
+function getPrivacyExportStateMeta(state: PrivacyExportItem["state"]): {
+  label: string;
+  tone: "ok" | "warn" | "danger" | "neutral" | "brand";
+  icon: "ok" | "pending" | "danger" | "info";
+} {
+  switch (state) {
+    case "queued":
+      return { label: "排队中", tone: "warn", icon: "pending" };
+    case "running":
+      return { label: "生成中", tone: "brand", icon: "pending" };
+    case "ready":
+      return { label: "可下载", tone: "ok", icon: "ok" };
+    case "failed":
+      return { label: "生成失败", tone: "danger", icon: "danger" };
+    case "expired":
+      return { label: "已过期", tone: "neutral", icon: "info" };
+    case "deleted":
+      return { label: "已清理", tone: "neutral", icon: "info" };
+    case "cancelled":
+      return { label: "已取消", tone: "neutral", icon: "info" };
+    default:
+      return { label: state, tone: "neutral", icon: "info" };
+  }
+}
+
 export function PrivacyPage() {
+  const { user } = useAuth();
   const [notice, setNotice] = useState<{ tone: "ok" | "warn" | "danger" | "info"; text: string } | null>(null);
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<(() => Promise<void>) | null>(null);
   const [closeOpen, setCloseOpen] = useState(false);
   const [correctDetail, setCorrectDetail] = useState("");
+  const [requestingExport, setRequestingExport] = useState(false);
+  const [busyExportId, setBusyExportId] = useState<string | null>(null);
   const [lastJobId, setLastJobId] = useState<string | null>(null);
+
+  const exportsQuery = useQuery({
+    queryKey: ["account", user?.id ?? "anon", "privacy-exports"],
+    queryFn: ({ signal }) => listPrivacyExports(signal),
+    enabled: Boolean(user),
+    refetchInterval: (q) => {
+      const items = q.state.data?.items ?? [];
+      return items.some((it) => it.state === "queued" || it.state === "running") ? 2500 : false;
+    },
+  });
+
+  const exportPage = exportsQuery.data;
+  const exportItems = exportPage?.items ?? [];
+  const exportPolicy = exportPage?.policy;
+  const exportAvailable = exportPage ? exportPage.available : true;
+  const hasActiveExport = exportItems.some((it) => it.state === "queued" || it.state === "running");
 
   const runWithStepUp = async (fn: () => Promise<void>) => {
     setNotice(null);
@@ -830,21 +878,187 @@ export function PrivacyPage() {
     }
   };
 
+  const handleRequestExport = () => {
+    void runWithStepUp(async () => {
+      setRequestingExport(true);
+      try {
+        const job = await requestPrivacyAction("export", "用户申请自助导出个人数据");
+        setLastJobId(job.id);
+        await exportsQuery.refetch();
+        setNotice({
+          tone: "ok",
+          text: `已提交个人数据导出申请（任务 ID：${job.id}，状态：${formatJobStateZh(job.state)}）。生成完成后将发送站内通知与邮件提醒（不含附件或直链）。`,
+        });
+      } finally {
+        setRequestingExport(false);
+      }
+    });
+  };
+
+  const handleDownloadExport = (item: PrivacyExportItem) => {
+    void runWithStepUp(async () => {
+      setBusyExportId(item.id);
+      try {
+        const filename = await downloadPrivacyExport(item.id, item.filename);
+        await exportsQuery.refetch();
+        setNotice({ tone: "ok", text: `已开始下载导出包：${filename}` });
+      } finally {
+        setBusyExportId(null);
+      }
+    });
+  };
+
+  const handleRetryExport = (item: PrivacyExportItem) => {
+    void runWithStepUp(async () => {
+      setBusyExportId(item.id);
+      try {
+        await retryPrivacyExport(item.id);
+        await exportsQuery.refetch();
+        setNotice({ tone: "ok", text: "已重新加入个人数据导出队列，请稍候刷新查看进度。" });
+      } finally {
+        setBusyExportId(null);
+      }
+    });
+  };
+
   return (
     <RequireAuthGuard title="隐私与注销">
       <DashboardShell title="隐私与注销" subtitle="个人数据导出与账号关闭冷静期管理">
         <div className="grid gap-5 lg:grid-cols-2">
-          {notice ? <Alert tone={notice.tone}>{notice.text}</Alert> : null}
+          {notice ? (
+            <div className="lg:col-span-2">
+              <Alert tone={notice.tone}>{notice.text}</Alert>
+            </div>
+          ) : null}
 
-          <section className="dash-panel space-y-3 p-6">
-            <h2 className="text-base font-semibold text-[var(--fg)]">导出个人数据</h2>
-            <p className="text-sm leading-relaxed text-[var(--muted)]">
-              自助在线导出功能暂未开放。如需导出账号档案或相关记录副本，请通过工单中心提交人工数据导出申请，支持团队核验身份后协助办理。
-            </p>
+          <section className="dash-panel space-y-4 p-6 lg:col-span-2">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 flex-1 space-y-1">
+                <h2 className="text-base font-semibold text-[var(--fg)]">导出个人数据</h2>
+                <p className="text-sm leading-relaxed text-[var(--muted)]">
+                  申请异步打包本人资料、邮箱验证状态、安全活动摘要、授权与同意记录、可见个人空间资源元数据、本人提交的工单及账单摘要（UTF-8 JSON ZIP，含中文说明与数据字典；不含他人资料、团队私有数据、原始上传文件、密钥或令牌）。
+                </p>
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="shrink-0"
+                disabled={exportsQuery.isFetching}
+                onClick={() => void exportsQuery.refetch()}
+              >
+                刷新状态
+              </Button>
+            </div>
+
+            {exportPolicy ? (
+              <p className="text-xs text-[var(--muted)]">
+                导出策略：每 {exportPolicy.cooldown_hours} 小时可申请 1 次 · 有效期 {exportPolicy.ttl_hours} 小时 · 单包上限 {formatDecimalBytes(exportPolicy.max_bytes)} · 最多重试 {exportPolicy.max_attempts} 次（失败不永久锁定）。
+              </p>
+            ) : (
+              <p className="text-xs text-[var(--muted)]">
+                默认策略：每 24 小时可申请 1 次 · 下载有效期 24 小时 · 失败可重试且不永久锁定；完成后仅发送站内入口通知（不含附件或直链）。
+              </p>
+            )}
+
+            {exportsQuery.isError ? (
+              <Alert tone="danger" title="加载导出记录失败">
+                {formatApiError(exportsQuery.error)}
+              </Alert>
+            ) : null}
+
+            {exportPage && !exportAvailable ? (
+              <Alert tone="warn" title="当前环境暂不支持自助在线导出">
+                {exportPage.unavailable_reason || "私有导出存储尚未配置或暂不可用，请通过工单中心提交人工数据导出申请。"}
+              </Alert>
+            ) : null}
+
             <div className="flex flex-wrap items-center gap-2 pt-1">
+              <Button
+                variant="primary"
+                pending={requestingExport}
+                loadingLabel="提交申请中…"
+                disabled={exportsQuery.isLoading || !exportAvailable || hasActiveExport}
+                onClick={handleRequestExport}
+              >
+                {hasActiveExport ? "导出生成中…" : "申请导出个人数据"}
+              </Button>
               <Link to="/tickets" className="lk-btn lk-btn-secondary lk-btn-md no-underline">
                 前往工单中心申请导出
               </Link>
+              {lastJobId ? (
+                <span className="lk-mono text-xs text-[var(--muted)]">最近任务：{lastJobId}</span>
+              ) : null}
+            </div>
+
+            <div className="border-t border-[var(--line)] pt-4">
+              <h3 className="mb-2 text-sm font-medium text-[var(--fg)]">导出任务记录</h3>
+              {exportsQuery.isLoading ? (
+                <Skeleton lines={2} height={18} gap={10} label="正在加载导出记录" />
+              ) : exportItems.length === 0 ? (
+                <p className="text-sm text-[var(--muted)]">暂无个人数据导出记录。</p>
+              ) : (
+                <ul className="divide-y divide-[var(--line)]">
+                  {exportItems.map((item) => {
+                    const meta = getPrivacyExportStateMeta(item.state);
+                    const isBusy = busyExportId === item.id;
+                    return (
+                      <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="truncate font-medium text-[var(--fg)]">
+                              {item.filename || `个人数据导出（${item.id.slice(0, 8)}）`}
+                            </span>
+                            <StatusBadge tone={meta.tone} icon={meta.icon} label={meta.label} />
+                          </div>
+                          <p className="lk-tabular text-xs text-[var(--muted)]">
+                            申请时间：{formatDateTime(item.created_at)}
+                            {item.ready_at ? ` · 就绪：${formatDateTime(item.ready_at)}` : ""}
+                            {item.expires_at ? ` · 过期：${formatDateTime(item.expires_at)}` : ""}
+                            {item.size_bytes > 0 ? ` · 大小：${formatDecimalBytes(item.size_bytes)}` : ""}
+                            {item.downloaded_count > 0 ? ` · 已下载 ${item.downloaded_count} 次` : ""}
+                            {item.attempts > 0 ? ` · 尝试 ${item.attempts}/${item.max_attempts}` : ""}
+                          </p>
+                          {item.sha256 ? (
+                            <p className="lk-mono text-xs text-[var(--muted)]">
+                              SHA-256：{item.sha256.slice(0, 16)}…
+                            </p>
+                          ) : null}
+                          {item.state === "failed" && (item.error_detail || item.error_code) ? (
+                            <p className="text-xs text-[var(--danger)]">
+                              失败原因：{item.error_detail || item.error_code}
+                            </p>
+                          ) : null}
+                        </div>
+                        <div className="flex shrink-0 flex-wrap items-center gap-2">
+                          {item.can_download ? (
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              pending={isBusy}
+                              loadingLabel="下载中…"
+                              onClick={() => handleDownloadExport(item)}
+                            >
+                              下载导出包
+                            </Button>
+                          ) : null}
+                          {item.can_retry ? (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              pending={isBusy}
+                              loadingLabel="重试中…"
+                              disabled={!exportAvailable || hasActiveExport}
+                              onClick={() => handleRetryExport(item)}
+                            >
+                              重试导出
+                            </Button>
+                          ) : null}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </div>
           </section>
 

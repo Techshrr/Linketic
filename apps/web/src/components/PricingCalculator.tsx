@@ -80,13 +80,23 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
   const [cycle, setCycle] = useState<Cycle>("year");
   const [currency, setCurrency] = useState<Currency>("CNY");
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [effectiveAppOrigin, setEffectiveAppOrigin] = useState(appOrigin);
 
-  const normalizedOrigin = appOrigin.replace(/\/$/, "");
+  useEffect(() => {
+    const rc = (window as Window & { __LINKETIC_CONFIG__?: { appOrigin?: string } }).__LINKETIC_CONFIG__;
+    if (rc && typeof rc.appOrigin === "string" && rc.appOrigin.trim()) {
+      setEffectiveAppOrigin(rc.appOrigin.trim());
+    }
+  }, []);
+
+  const normalizedOrigin = effectiveAppOrigin.replace(/\/$/, "");
   const loginHref = `${normalizedOrigin}/login`;
 
-  // 仅当显式配置了 PUBLIC_API_ORIGIN 时才请求远端 /api/v1/plans，避免静态站每次进页报 404
+  // 优先读取运行时配置 apiOrigin，其次回退 build 期 PUBLIC_API_ORIGIN，避免静态站无 API 时报 404
   useEffect(() => {
-    const apiOrigin = (import.meta.env.PUBLIC_API_ORIGIN as string | undefined)?.trim();
+    const rc = (window as Window & { __LINKETIC_CONFIG__?: { apiOrigin?: string } }).__LINKETIC_CONFIG__;
+    const runtimeApi = rc && typeof rc.apiOrigin === "string" ? rc.apiOrigin.trim() : "";
+    const apiOrigin = runtimeApi || (import.meta.env.PUBLIC_API_ORIGIN as string | undefined)?.trim();
     if (!apiOrigin) return;
     const base = apiOrigin.replace(/\/$/, "");
     let cancelled = false;

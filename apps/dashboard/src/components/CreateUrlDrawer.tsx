@@ -25,6 +25,7 @@ import { buildScopePrefix, useScope } from "../lib/scope";
 import { getResourceStatusMeta, normalizeSlugPreview } from "../lib/resourceStatus";
 import { useAuth } from "../lib/auth";
 import { getEdgeTestUrl } from "../lib/meta";
+import { getRuntimeConfig } from "../lib/runtimeConfig";
 
 export interface CreateUrlDrawerProps {
   open: boolean;
@@ -84,11 +85,14 @@ export function CreateUrlDrawer({
     return () => window.clearTimeout(focusTimer);
   }, [open, initialTargetUrl]);
 
-  // 自动选择默认公共短域 s.gojet.test（否则首个可用短域）
+  // 自动选择运行时配置的默认公共短域（否则首个可用短域）
   useEffect(() => {
     if (!open || domainId) return;
     if (shortDomains.length === 0) return;
-    const preferred = shortDomains.find((d) => d.hostname === "s.gojet.test") ?? shortDomains[0];
+    const preferredHost = getRuntimeConfig().shortHost?.toLowerCase();
+    const preferred =
+      (preferredHost ? shortDomains.find((d) => d.hostname.toLowerCase() === preferredHost) : undefined) ??
+      shortDomains[0];
     if (preferred) setDomainId(preferred.id);
   }, [open, domainId, shortDomains]);
 

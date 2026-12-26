@@ -1,0 +1,30 @@
+[Unit]
+Description=Linketic 边缘分发网关（18081）
+Documentation=https://github.com/Techshrr/Linketic
+After=network-online.target postgresql.service redis-server.service linketic-core-api.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{RUN_USER}}
+Group={{RUN_GROUP}}
+WorkingDirectory={{INSTALL_ROOT}}
+EnvironmentFile={{ENV_FILE}}
+Environment=LINKETIC_DEPLOY_MODE=native
+ExecStart={{INSTALL_ROOT}}/bin/edge-router
+Restart=always
+RestartSec=3s
+TimeoutStopSec=20s
+LimitNOFILE=65536
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths={{DATA_DIR}} {{LOG_DIR}}
+
+StandardOutput=append:{{LOG_DIR}}/edge-router.log
+StandardError=append:{{LOG_DIR}}/edge-router.err.log
+
+[Install]
+WantedBy=multi-user.target

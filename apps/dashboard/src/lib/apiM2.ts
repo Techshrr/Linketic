@@ -23,6 +23,9 @@ export type AuditItem = components["schemas"]["Audit"];
 export type NoticeItem = components["schemas"]["Notice"];
 export type AppealItem = components["schemas"]["Case"];
 export type JobData = components["schemas"]["Job"];
+export type PrivacyExportItem = components["schemas"]["PrivacyExport"];
+export type PrivacyExportPage = components["schemas"]["PrivacyExportPage"];
+export type PrivacyExportPolicy = components["schemas"]["PrivacyExportPolicy"];
 
 function toApiErr(response: Response, errorBody: unknown): ApiError {
   if (errorBody && typeof errorBody === "object") {
@@ -269,6 +272,73 @@ export async function requestPrivacyAction(
   });
   if (error || !data) throw toApiErr(response, error);
   return data;
+}
+
+export async function listPrivacyExports(signal?: AbortSignal): Promise<PrivacyExportPage> {
+  const { data, error, response } = await apiClient.GET("/me/privacy/exports", { signal });
+  if (error || !data) throw toApiErr(response, error);
+  return data;
+}
+
+export async function retryPrivacyExport(id: string): Promise<PrivacyExportItem> {
+  const csrf = await ensureCsrf();
+  const { data, error, response } = await apiClient.POST("/me/privacy/exports/{id}/retry", {
+    params: {
+      path: { id },
+      header: { "Idempotency-Key": createIdempotencyKey(), "X-CSRF-Token": csrf },
+    },
+  });
+  if (error || !data) throw toApiErr(response, error);
+  return data;
+}
+
+function parseDownloadFilename(header: string | null, fallback?: string): string {
+  if (header) {
+    const utf8Match = header.match(/filename\*\s*=\s*UTF-8''([^;]+)/i);
+    if (utf8Match?.[1]) {
+      try {
+        return decodeURIComponent(utf8Match[1].trim().replace(/^"|"$/g, ""));
+      } catch {
+        return utf8Match[1].trim().replace(/^"|"$/g, "");
+      }
+    }
+    const plainMatch = header.match(/filename\s*=\s*"?([^";]+)"?/i);
+    if (plainMatch?.[1]) return plainMatch[1].trim();
+  }
+  return fallback?.trim() || "linketic-privacy-export.zip";
+}
+
+export async function downloadPrivacyExport(id: string, fallbackFilename?: string): Promise<string> {
+  const res = await fetch(`/api/v1/me/privacy/exports/${encodeURIComponent(id)}/download`, {
+    method: "GET",
+    credentials: "include",
+    cache: "no-store",
+    headers: { Accept: "application/zip, application/problem+json, application/json" },
+  });
+  if (!res.ok) {
+    let body: unknown;
+    try {
+      body = await res.json();
+    } catch {
+      body = undefined;
+    }
+    throw toApiErr(res, body);
+  }
+  const filename = parseDownloadFilename(res.headers.get("Content-Disposition"), fallbackFilename);
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  try {
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.rel = "noopener";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  return filename;
 }
 
 // -------- 通知、偏好、申诉 --------

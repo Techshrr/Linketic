@@ -1,0 +1,318 @@
+package main
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/linketic/linketic/internal/platform/version"
+)
+
+func TestRedactSensitiveAndParseDSNMeta(t *testing.T) {
+	rawErr := "dial failed postgres://lk_app:SYNTH_SECRET_98765@127.0.0.1:5432/linketic_prod?sslmode=disable password=MY_PASS_XYZ token=TOK_ABC"
+	redacted := redactSensitive(rawErr)
+	for _, secret := range []string{"SYNTH_SECRET_98765", "MY_PASS_XYZ", "TOK_ABC"} {
+		if strings.Contains(redacted, secret) {
+			t.Fatalf("脱敏失败，残留敏感标记 %s: %s", secret, redacted)
+		}
+	}
+	meta, err := parseDSNMeta("postgres://lk_mig:SYNTH_PASS@db.internal:5433/linketic_prod?sslmode=require")
+	if err != nil {
+		t.Fatalf("parseDSNMeta 失败: %v", err)
+	}
+	if meta.Host != "db.internal" || meta.Port != "5433" || meta.User != "lk_mig" || meta.Database != "linketic_prod" {
+		t.Fatalf("DSN 解析字段错误: %+v", meta)
+	}
+	kvMeta, err := parseDSNMeta("host=10.0.0.5 port=5432 user=lk_app password=NEVER_RETURN dbname=lk_db")
+	if err != nil {
+		t.Fatalf("KV DSN 解析失败: %v", err)
+	}
+	if kvMeta.Host != "10.0.0.5" || kvMeta.User != "lk_app" || kvMeta.Database != "lk_db" {
+		t.Fatalf("KV DSN 解析错误: %+v", kvMeta)
+	}
+}
+
+func TestExtractGooseUpSQL(t *testing.T) {
+	src := `-- +goose Up
+CREATE TABLE foo (id int);
+-- +goose StatementBegin
+DO $$ BEGIN PERFORM 1; END $$;
+-- +goose StatementEnd
+-- +goose Down
+DROP TABLE foo;
+`
+	got := extractGooseUpSQL(src)
+	if !strings.Contains(got, "CREATE TABLE foo") || !strings.Contains(got, "DO $$") {
+		t.Fatalf("Up SQL 缺失: %s", got)
+	}
+	if strings.Contains(got, "DROP TABLE foo") || strings.Contains(got, "StatementBegin") || strings.Contains(got, "StatementEnd") {
+		t.Fatalf("未正确剔除 Down 或 Goose 注释: %s", got)
+	}
+}
+
+func TestRenderSiteTwoDomainSwitchesZeroResiduals(t *testing.T) {
+	dir := t.TempDir()
+	webDir := filepath.Join(dir, "web")
+	dashDir := filepath.Join(dir, "dashboard")
+	adminDir := filepath.Join(dir, "admin")
+	legalDir := filepath.Join(webDir, "legal")
+	for _, d := range []string{webDir, dashDir, adminDir, legalDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write := func(rel, content string) {
+		if err := os.WriteFile(filepath.Join(dir, rel), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write("web/index.html", `<!doctype html><html lang="zh-CN" data-api-origin="http://127.0.0.1:18080"><head>
+<link rel="canonical" href="https://www.linketic.com/" />
+<meta property="og:url" content="https://www.linketic.com/" />
+<meta property="og:image" content="https://www.linketic.com/og-card.png" />
+<script type="application/ld+json">{"url":"https://www.linketic.com/"}</script>
+</head><body><a href="http://127.0.0.1:5173/login">登录</a><a href="https://s.gojet.test/demo">示例</a></body></html>`)
+	write("web/legal/terms.html", `<!doctype html><html lang="zh-CN"><head><link rel="canonical" href="https://www.linketic.test/legal/terms" /></head><body><a href="https://app.linketic.test/register">注册</a></body></html>`)
+	write("web/robots.txt", "User-agent: *\nSitemap: https://www.linketic.com/sitemap.xml\n")
+	write("web/sitemap.xml", "<urlset><url><loc>https://www.linketic.com/</loc></url></urlset>\n")
+	write("web/llms.txt", "官方地址：https://www.linketic.com\n")
+	write("dashboard/index.html", `<!doctype html><html lang="zh-CN"><head><title>控制台</title></head><body><a href="http://localhost:4321">官网</a></body></html>`)
+	write("admin/index.html", `<!doctype html><html lang="zh-CN"><head><title>后台</title></head><body></body></html>`)
+
+	// 拒绝未带 --allow-test-hosts 的 .test 域名
+	if err := cmdRenderSite([]string{
+		"--static-dir", dir,
+		"--web-origin", "https://www.bad.test",
+		"--app-origin", "https://app.bad.test",
+		"--staff-origin", "https://admin.bad.test",
+		"--short-host", "s.bad.test",
+	}); err == nil {
+		t.Fatal("未传 --allow-test-hosts 时必须拒绝 .test 域名")
+	}
+
+	// 第一次切换：域名套 A
+	if err := cmdRenderSite([]string{
+		"--static-dir", dir,
+		"--web-origin", "https://www.alpha-links.example",
+		"--app-origin", "https://app.alpha-links.example",
+		"--staff-origin", "https://ops.alpha-links.example",
+		"--short-host", "s.alpha-go.example",
+		"--file-host", "f.alpha-dl.example",
+		"--saas-target", "edge.alpha-go.example",
+		"--brand-name", "AlphaLinks",
+	}); err != nil {
+		t.Fatalf("第一次 render-site (Alpha) 失败: %v", err)
+	}
+
+	// 验证 runtime-config.js 无敏感信息且脚本标签只注入一次
+	for _, app := range []string{"web", "dashboard", "admin"} {
+		rcBytes, err := os.ReadFile(filepath.Join(dir, app, "runtime-config.js"))
+		if err != nil {
+			t.Fatalf("缺少 %s/runtime-config.js: %v", app, err)
+		}
+		rc := string(rcBytes)
+		if !strings.Contains(rc, "https://www.alpha-links.example") || !strings.Contains(rc, "s.alpha-go.example") {
+			t.Fatalf("%s/runtime-config.js 缺少 Alpha 域名: %s", app, rc)
+		}
+		if strings.Contains(rc, "POSTGRES") || strings.Contains(rc, "SECRET") || strings.Contains(rc, "PASSWORD") {
+			t.Fatalf("runtime-config.js 严禁包含密钥字段: %s", rc)
+		}
+	}
+
+	// 第二次切换：域名套 B（必须完整替换 Alpha，零残留！）
+	if err := cmdRenderSite([]string{
+		"--static-dir", dir,
+		"--web-origin", "https://www.beta-share.example",
+		"--app-origin", "https://console.beta-share.example",
+		"--staff-origin", "https://staff.beta-share.example",
+		"--short-host", "go.beta-s.example",
+		"--file-host", "dl.beta-f.example",
+		"--saas-target", "cname.beta-edge.example",
+		"--brand-name", "BetaShare",
+	}); err != nil {
+		t.Fatalf("第二次 render-site (Beta) 失败: %v", err)
+	}
+
+	checkFiles := []string{"web/index.html", "web/legal/terms.html", "web/robots.txt", "web/sitemap.xml", "web/llms.txt", "dashboard/index.html", "admin/index.html"}
+	for _, rel := range checkFiles {
+		b, err := os.ReadFile(filepath.Join(dir, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		txt := string(b)
+		for _, forbidden := range []string{"alpha-links.example", "alpha-go.example", "localhost", "127.0.0.1", "gojet.test", "linketic.test", "www.linketic.com"} {
+			if strings.Contains(txt, forbidden) {
+				t.Errorf("%s 残留旧域名或本地地址 %q:\n%s", rel, forbidden, txt)
+			}
+		}
+		if strings.HasSuffix(rel, ".html") {
+			if cnt := strings.Count(txt, "/runtime-config.js"); cnt != 1 {
+				t.Errorf("%s 中 /runtime-config.js 注入次数应为 1，实际=%d", rel, cnt)
+			}
+		}
+	}
+
+	// 单独 --check 也必须通过
+	if err := cmdRenderSite([]string{
+		"--static-dir", dir,
+		"--check",
+		"--web-origin", "https://www.beta-share.example",
+		"--app-origin", "https://console.beta-share.example",
+		"--staff-origin", "https://staff.beta-share.example",
+		"--short-host", "go.beta-s.example",
+		"--file-host", "dl.beta-f.example",
+		"--saas-target", "cname.beta-edge.example",
+	}); err != nil {
+		t.Fatalf("render-site --check 失败: %v", err)
+	}
+}
+
+func makeFakePackage(t *testing.T, root string, withProdSignoff bool) {
+	t.Helper()
+	mustWrite := func(rel, content string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, b := range []string{"core-api", "worker", "edge-router", "analytics-worker", "linketic-cli"} {
+		mustWrite("bin/"+b, "stub-bin")
+	}
+	schemaVer := version.ExpectedSchema
+	if schemaVer < 8 {
+		schemaVer = 8
+	}
+	for i := 1; i <= schemaVer; i++ {
+		name := "db/postgres/00" + string(rune('0'+i)) + "_m.sql"
+		if i >= 10 {
+			name = "db/postgres/010_m.sql"
+		}
+		mustWrite(name, "-- +goose Up\nSELECT 1;\n")
+	}
+	mustWrite("db/clickhouse/001_analytics.sql", "CREATE TABLE analytics_events (x UInt8) ENGINE=Memory;")
+	mustWrite("product/mail/catalog.json", "{}")
+	mustWrite("product/mail/layout.html", "<html></html>")
+	mustWrite("product/mail/layout.txt", "mail")
+	if withProdSignoff {
+		mustWrite("product/plans.json", `[{"tier":"free","published_at":"2026-12-27T00:00:00Z","approved":true}]`)
+		mustWrite("product/ui/logo-master.svg", `<svg xmlns="http://www.w3.org/2000/svg"></svg>`)
+	} else {
+		mustWrite("product/plans.json", `[{"tier":"free"}]`)
+	}
+	legalContent := "正式条款正文"
+	if !withProdSignoff {
+		legalContent = "草案 {{company_name}}"
+	}
+	for _, doc := range []string{"abuse", "aup", "billing", "cookies", "dpa", "privacy", "retention", "sla", "terms"} {
+		mustWrite("product/legal/"+doc+".md", legalContent)
+	}
+	for _, app := range []string{"web", "dashboard", "admin"} {
+		mustWrite("static/"+app+"/index.html", "<html></html>")
+	}
+	mustWrite("ops/install.sh", "#!/usr/bin/env bash\n")
+	mustWrite("ops/linketicctl", "#!/usr/bin/env bash\n")
+	mustWrite("ops/upgrade/linketic-upgrade.sh", "#!/usr/bin/env bash\n")
+	mustWrite("README-站长必读.txt", "说明")
+	manifest, _ := json.Marshal(map[string]any{
+		"version":               version.Version,
+		"target_schema_version": schemaVer,
+		"commit":                "abc1234",
+		"components":            []string{"core-api"},
+	})
+	mustWrite("manifest.json", string(manifest))
+}
+
+func TestReleaseGateThreeColumnsAndMissingAssetFails(t *testing.T) {
+	// 1. 空目录必须失败（绝不跳过缺失资产）
+	emptyDir := t.TempDir()
+	colEmpty := checkInstallable(emptyDir, "")
+	if colEmpty.Passed || len(colEmpty.Blockers) < 5 {
+		t.Fatalf("空目录必须阻断「工程可安装」，实际 passed=%v blockers=%d", colEmpty.Passed, len(colEmpty.Blockers))
+	}
+
+	// 2. 完整未签审包：installable 通过，production 阻断
+	pkgDir := t.TempDir()
+	makeFakePackage(t, pkgDir, false)
+	envFile := filepath.Join(pkgDir, "staging.env")
+	encKey := base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
+	_ = os.WriteFile(envFile, []byte(strings.Join([]string{
+		"APP_ENV=staging",
+		"POSTGRES_DSN=postgres://u:p@127.0.0.1:5432/lk_staging",
+		"REDIS_URL=redis://127.0.0.1:6379/0",
+		"SESSION_SECRET=staging-session-secret-0123456789abcdef",
+		"FIELD_ENCRYPTION_KEY=" + encKey,
+		"ANALYTICS_DAILY_KEY=staging-analytics-key-0123456789abcdef",
+		"WEB_ORIGIN=https://www.stg.example",
+		"APP_ORIGIN=https://app.stg.example",
+		"STAFF_ORIGIN=https://ops.stg.example",
+		"SHORT_HOST=s.stg.example",
+		"ALLOW_REAL_EMAIL=true",
+	}, "\n")+"\n"), 0o600)
+
+	if err := cmdReleaseGate([]string{"--root", pkgDir, "--env-file", envFile, "--mode", "installable"}); err != nil {
+		t.Fatalf("完整包 --mode installable 应通过，实际=%v", err)
+	}
+	if err := cmdReleaseGate([]string{"--root", pkgDir, "--env-file", envFile, "--mode", "staging"}); err != nil {
+		t.Fatalf("测试服完整配置 --mode staging 应通过，实际=%v", err)
+	}
+	if err := cmdReleaseGate([]string{"--root", pkgDir, "--env-file", envFile, "--mode", "production"}); err == nil {
+		t.Fatal("未签审包 + staging 环境 --mode production 必须失败")
+	}
+
+	// 3. 完整签审 + 合法 production 配置 + 批准标志：三栏全过
+	prodDir := t.TempDir()
+	makeFakePackage(t, prodDir, true)
+	prodEnv := filepath.Join(prodDir, "prod.env")
+	_ = os.WriteFile(prodEnv, []byte(strings.Join([]string{
+		"APP_ENV=production",
+		"POSTGRES_DSN=postgres://u:p@db.internal:5432/lk_prod",
+		"REDIS_URL=redis://redis.internal:6379/0",
+		"SESSION_SECRET=prod-s3ss10n-k3y-9876543210-zyxwvutsrq",
+		"FIELD_ENCRYPTION_KEY=" + encKey,
+		"ANALYTICS_DAILY_KEY=prod-4n4lyt1cs-k3y-9876543210-zyxwvuts",
+		"COOKIE_SECURE=true",
+		"AUTH_MODE=oidc",
+		"THREAT_MODE=web_risk",
+		"BILLING_MODE=stripe",
+		"DOMAIN_MODE=cloudflare",
+		"MAIL_MODE=ses",
+		"FILESCAN_MODE=clamav",
+		"WEB_ORIGIN=https://www.real-brand.example",
+		"APP_ORIGIN=https://app.real-brand.example",
+		"STAFF_ORIGIN=https://ops.real-brand.example",
+		"SHORT_HOST=s.real-brand.example",
+		"FILE_HOST=f.real-brand.example",
+		"SAAS_TARGET=cname.real-brand.example",
+		"PRODUCTION_APPROVED=true",
+	}, "\n")+"\n"), 0o600)
+	if err := cmdReleaseGate([]string{"--root", prodDir, "--env-file", prodEnv, "--mode", "all", "--effective-version", version.Version}); err != nil {
+		t.Fatalf("合法签审生产配置 --mode all 应通过，实际=%v", err)
+	}
+}
+
+func TestVersionStageAndEmailHelpers(t *testing.T) {
+	orig := version.Version
+	t.Cleanup(func() { version.Version = orig })
+	version.Version = "1.1.4"
+	if got := version.Stage(); got != "V1.1.4" {
+		t.Fatalf("version.Stage() 错误: %s", got)
+	}
+	version.Version = "9.8.7"
+	if got := version.Stage(); got != "V9.8.7" {
+		t.Fatalf("version.Stage() 动态版本错误: %s", got)
+	}
+	if masked := maskEmail("owner@example.com"); masked != "o***r@example.com" {
+		t.Fatalf("maskEmail 错误: %s", masked)
+	}
+	if err := cmdAdminRecover([]string{"--email", "owner@example.com"}); err == nil {
+		t.Fatal("admin recover 缺少 --reason 必须报错")
+	}
+}

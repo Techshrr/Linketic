@@ -14,11 +14,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/linketic/linketic/internal/platform/id"
+	"github.com/linketic/linketic/internal/platform/version"
 )
 
 func buildTestTarGz(t *testing.T, entries map[string]string) []byte {
@@ -105,9 +107,28 @@ func TestV9OnlineUpgradeLifecycleAndSecurity(t *testing.T) {
 	// 1. ops 可读总览，不可写配置或执行
 	recOv := httptest.NewRecorder()
 	svc.HandleGetUpgradeOverview(recOv, reqWithStaff(http.MethodGet, "/api/v1/staff/system/upgrade", nil, pOps, nil))
-	if recOv.Code != http.StatusOK || !strings.Contains(recOv.Body.String(), `"db_schema_expected":7`) {
+	wantSchema := `"db_schema_expected":` + strconv.Itoa(version.ExpectedSchema)
+	if recOv.Code != http.StatusOK || !strings.Contains(recOv.Body.String(), wantSchema) || !strings.Contains(recOv.Body.String(), `"deploy_mode":"`) {
 		t.Fatalf("ops 读取升级总览失败: %d %s", recOv.Code, recOv.Body.String())
 	}
+	// 1b. docker 模式下禁止执行真实升级或回滚（提示改用面板/Docker Compose）
+	t.Setenv("LINKETIC_DEPLOY_MODE", "docker")
+	recDockerOv := httptest.NewRecorder()
+	svc.HandleGetUpgradeOverview(recDockerOv, reqWithStaff(http.MethodGet, "/api/v1/staff/system/upgrade", nil, pOps, nil))
+	if recDockerOv.Code != http.StatusOK || !strings.Contains(recDockerOv.Body.String(), `"deploy_mode":"docker"`) {
+		t.Fatalf("docker 模式应返回 deploy_mode=docker: %d %s", recDockerOv.Code, recDockerOv.Body.String())
+	}
+	recDockerExec := httptest.NewRecorder()
+	svc.HandleExecuteUpgrade(recDockerExec, reqWithStaff(http.MethodPost, "/api/v1/staff/system/upgrade/execute", map[string]any{"source": "upload", "dry_run": false}, pSuper, nil))
+	if recDockerExec.Code != http.StatusConflict || !strings.Contains(recDockerExec.Body.String(), "docker_deploy_mode") {
+		t.Fatalf("docker 模式真实 execute 应返 409 docker_deploy_mode，实际 %d %s", recDockerExec.Code, recDockerExec.Body.String())
+	}
+	recDockerRB := httptest.NewRecorder()
+	svc.HandleRollbackUpgrade(recDockerRB, reqWithStaff(http.MethodPost, "/api/v1/staff/system/upgrade/rollback", map[string]any{"run_id": id.NewV7().String()}, pSuper, nil))
+	if recDockerRB.Code != http.StatusConflict || !strings.Contains(recDockerRB.Body.String(), "docker_deploy_mode") {
+		t.Fatalf("docker 模式 rollback 应返 409 docker_deploy_mode，实际 %d %s", recDockerRB.Code, recDockerRB.Body.String())
+	}
+	t.Setenv("LINKETIC_DEPLOY_MODE", "native")
 	recOpsDeny := httptest.NewRecorder()
 	svc.HandleUpdateUpgradeConfig(recOpsDeny, reqWithStaff(http.MethodPut, "/api/v1/staff/system/upgrade/config", map[string]any{"channel": "stable", "keep_backups": 3}, pOps, nil))
 	if recOpsDeny.Code != http.StatusForbidden {
@@ -378,5 +399,59 @@ func TestV9UpgradeEarlyExitRecoveryAndStaleReconcile(t *testing.T) {
 	}
 	if st, hasFin := checkState(doneRolledBack.String()); st != "rolled_back" || !hasFin {
 		t.Fatalf("已完成 rolled_back 任务绝不能被覆盖，实际 state=%q hasFin=%v", st, hasFin)
+	}
+}
+
+func TestStaffPrivacyForbidsManualExportComplete(t *testing.T) {
+	svc := openV9SettingsTestSvc(t)
+	pool := svc.Pool
+	ctx := context.Background()
+
+	userID, staffID, prID, expID := id.NewV7(), id.NewV7(), id.NewV7(), id.NewV7()
+	sfx := strings.ReplaceAll(userID.String(), "-", "")[22:]
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = pool.Exec(bg, `DELETE FROM privacy_exports WHERE id = $1`, expID)
+		_, _ = pool.Exec(bg, `DELETE FROM privacy_requests WHERE id = $1`, prID)
+		_, _ = pool.Exec(bg, `DELETE FROM users WHERE id = $1`, userID)
+		_, _ = pool.Exec(bg, `DELETE FROM staff WHERE id = $1`, staffID)
+	})
+
+	if _, err := pool.Exec(ctx, `INSERT INTO users (id, display_name, state) VALUES ($1, '导出后台测试用户', 'active')`, userID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO staff (id, sso_subject, role, active, display_name) VALUES ($1, $2, 'security', true, '隐私安全员')`, staffID, "priv-sec-"+sfx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO privacy_requests (id, user_id, kind, state) VALUES ($1, $2, 'export', 'pending')`, prID, userID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO privacy_exports (id, user_id, privacy_request_id, state, storage_backend, object_key) VALUES ($1, $2, $3, 'queued', 'local', 'privacy-exports/secret-should-not-leak')`, expID, userID, prID); err != nil {
+		t.Fatal(err)
+	}
+
+	pSec := StaffPrincipal{StaffID: staffID, Role: "security", Subject: "priv-sec-" + sfx}
+
+	// 1. 详情接口返回安全进度 facts，绝不泄露 object_key
+	recGet := httptest.NewRecorder()
+	svc.HandleGetPrivacy(recGet, reqWithStaff(http.MethodGet, "/api/v1/staff/privacy/"+prID.String(), nil, pSec, map[string]string{"id": prID.String()}))
+	if recGet.Code != http.StatusOK {
+		t.Fatalf("HandleGetPrivacy 失败: %d %s", recGet.Code, recGet.Body.String())
+	}
+	bodyGet := recGet.Body.String()
+	if !strings.Contains(bodyGet, `"export_state":"queued"`) || strings.Contains(bodyGet, "secret-should-not-leak") {
+		t.Fatalf("HandleGetPrivacy 进度或脱敏不符: %s", bodyGet)
+	}
+
+	// 2. 禁止人工 complete / resolve 无文件导出任务
+	for _, act := range []string{"complete", "resolve"} {
+		recAct := httptest.NewRecorder()
+		svc.HandleActPrivacy(recAct, reqWithStaff(http.MethodPost, "/api/v1/staff/privacy/"+prID.String()+"/actions", map[string]any{
+			"action": act,
+			"reason": "尝试人工标记完成",
+		}, pSec, map[string]string{"id": prID.String()}))
+		if recAct.Code != http.StatusConflict || !strings.Contains(recAct.Body.String(), "export_manual_complete_forbidden") {
+			t.Fatalf("action=%s 对导出任务必须返 409 export_manual_complete_forbidden，实际 %d %s", act, recAct.Code, recAct.Body.String())
+		}
 	}
 }

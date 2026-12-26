@@ -32,6 +32,9 @@ readNotice,POST,/me/notifications/{id}/read,已读,session,V1,-,Ok
 preferences,GET,/me/preferences,通知偏好,session,V1,-,Settings
 updatePreferences,PUT,/me/preferences,更新通知偏好,session,V1,Settings,Settings
 privacyRequest,POST,/me/privacy,数据请求,stepup,V1,PrivacyRequestInput,Job
+listPrivacyExports,GET,/me/privacy/exports,个人数据导出记录与策略状态,session,V1,-,PrivacyExportPage
+downloadPrivacyExport,GET,/me/privacy/exports/{id}/download,受控下载个人数据导出包,stepup,V1,-,binary
+retryPrivacyExport,POST,/me/privacy/exports/{id}/retry,重试失败的个人数据导出任务,stepup,V1,-,PrivacyExport
 personalJob,GET,/me/jobs/{id},个人任务,session,V1,-,Job
 consent,POST,/me/consents,更新可选偏好,session,V1,Preference,Ok
 listPolicies,GET,/legal,生效中的政策,public,V1,-,PolicyPage

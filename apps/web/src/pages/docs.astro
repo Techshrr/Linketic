@@ -113,12 +113,12 @@ const createBioExample = fs.readFileSync(path.join(examplesDir, "create-bio.json
                 <tr>
                   <td>501</td>
                   <td><code>feature_unavailable</code></td>
-                  <td>当前功能尚未开放。例如 <code>POST /api/v1/me/privacy</code> 中 <code>kind=export</code> 自助在线导出暂未开放，请引导用户前往控制台「工单中心」（<code>/tickets</code>）提交人工办理申请。</td>
+                  <td>当前功能尚未开放。请根据响应说明引导用户查看可用替代渠道或联系控制台「工单中心」（<code>/tickets</code>）。</td>
                 </tr>
                 <tr>
                   <td>503</td>
-                  <td><code>temporarily_unavailable</code> / <code>policy_stale</code></td>
-                  <td>仅对幂等请求自动退避重试，保留页面输入。</td>
+                  <td><code>temporarily_unavailable</code> / <code>policy_stale</code> / <code>export_unavailable</code></td>
+                  <td>依赖服务暂不可用或个人数据导出私有存储未配置。仅对幂等请求自动退避重试，保留页面输入；若提示 <code>export_unavailable</code>，请引导用户前往控制台「工单中心」（<code>/tickets</code>）提交人工协助。</td>
                 </tr>
               </tbody>
             </table>

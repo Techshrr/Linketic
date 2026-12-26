@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# Linketic Linux amd64 发布包一键构建脚本（Linux/macOS）
+# 从根目录 VERSION 读取版本（缺失 VERSION 或 GitCommit 立即报错），
+# 自动核对 db/postgres/*.sql 最高编号与 internal/platform/version.ExpectedSchema 一致。
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+VERSION=""
+CHANNEL="stable"
+CHANGELOG="版本升级与独立安装发布包"
+INCLUDE_STATIC=0
+SCHEMA_COMPAT="backward_compatible"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --version) VERSION="$2"; shift 2 ;;
+    --channel) CHANNEL="$2"; shift 2 ;;
+    --changelog) CHANGELOG="$2"; shift 2 ;;
+    --include-static) INCLUDE_STATIC=1; shift ;;
+    --schema-compatibility) SCHEMA_COMPAT="$2"; shift 2 ;;
+    *) echo "未知参数: $1" >&2; exit 2 ;;
+  esac
+done
+
+if [[ -z "$VERSION" ]]; then
+  if [[ ! -f "$ROOT/VERSION" ]]; then
+    echo "错误：缺少根目录 VERSION 文件，禁止构建发布包" >&2
+    exit 1
+  fi
+  VERSION="$(tr -d '[:space:]' < "$ROOT/VERSION")"
+fi
+if [[ -z "$VERSION" ]]; then
+  echo "错误：VERSION 不能为空" >&2
+  exit 1
+fi
+
+COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || true)"
+if [[ -z "$COMMIT" ]]; then
+  echo "错误：无法获取有效的 Git 提交哈希（GitCommit），禁止构建发布包" >&2
+  exit 1
+fi
+
+if [[ "$SCHEMA_COMPAT" != "backward_compatible" && "$SCHEMA_COMPAT" != "manual_db_restore_required" ]]; then
+  echo "错误：--schema-compatibility 仅支持 backward_compatible 或 manual_db_restore_required" >&2
+  exit 2
+fi
+
+MAX_SCHEMA=0
+for f in "$ROOT"/db/postgres/*.sql; do
+  [[ -e "$f" ]] || continue
+  base="$(basename "$f")"
+  if [[ "$base" =~ ^([0-9]+)_ ]]; then
+    n=$((10#${BASH_REMATCH[1]}))
+    (( n > MAX_SCHEMA )) && MAX_SCHEMA="$n"
+  fi
+done
+if (( MAX_SCHEMA <= 0 )); then
+  echo "错误：db/postgres/ 未找到任何迁移 SQL 文件" >&2
+  exit 1
+fi
+
+EXPECTED_SCHEMA="$(grep -oE 'ExpectedSchema[[:space:]]*=[[:space:]]*[0-9]+' "$ROOT/internal/platform/version/version.go" | grep -oE '[0-9]+' | head -n1 || true)"
+if [[ -z "$EXPECTED_SCHEMA" ]]; then
+  echo "错误：无法从 internal/platform/version/version.go 读取 ExpectedSchema" >&2
+  exit 1
+fi
+if [[ "$MAX_SCHEMA" != "$EXPECTED_SCHEMA" ]]; then
+  echo "错误：迁移编号不一致：db/postgres 最高编号=${MAX_SCHEMA}，version.ExpectedSchema=${EXPECTED_SCHEMA}" >&2
+  exit 1
+fi
+
+OUT_DIR="$ROOT/dist/releases"
+STAGE="$OUT_DIR/stage-v${VERSION}"
+if [[ -e "$STAGE" ]]; then
+  echo "错误：暂存目录已存在，请先手动清理: $STAGE" >&2
+  exit 1
+fi
+mkdir -p "$STAGE/bin" "$STAGE/db/postgres" "$STAGE/db/clickhouse" "$STAGE/product" "$STAGE/ops/upgrade" "$STAGE/ops/native"
+
+GO_BIN="${ROOT}/.local/go/bin/go"
+if [[ ! -x "$GO_BIN" ]]; then
+  GO_BIN="$(command -v go || true)"
+fi
+if [[ -z "$GO_BIN" ]]; then
+  echo "错误：未找到 Go 工具链" >&2
+  exit 1
+fi
+
+BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+LDFLAGS="-s -w -X github.com/linketic/linketic/internal/platform/version.Version=${VERSION} -X github.com/linketic/linketic/internal/platform/version.GitCommit=${COMMIT} -X github.com/linketic/linketic/internal/platform/version.BuildTime=${BUILD_TIME}"
+
+COMPONENTS='"core-api","worker","edge-router","analytics-worker","linketic-cli","db_postgres","db_clickhouse","product_mail","product_legal","product_plans","ops_native"'
+for svc in core-api worker edge-router analytics-worker linketic-cli; do
+  echo "编译 ${svc} (linux/amd64)..."
+  (cd "$ROOT" && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 "$GO_BIN" build -trimpath -ldflags "$LDFLAGS" -o "$STAGE/bin/$svc" "./cmd/$svc")
+done
+
+cp "$ROOT"/db/postgres/*.sql "$STAGE/db/postgres/"
+cp "$ROOT"/db/clickhouse/*.sql "$STAGE/db/clickhouse/"
+cp -a "$ROOT/product/mail" "$STAGE/product/mail"
+cp -a "$ROOT/product/legal" "$STAGE/product/legal"
+cp "$ROOT/product/plans.json" "$STAGE/product/plans.json"
+if [[ -f "$ROOT/product/ui/logo-master.svg" ]]; then
+  mkdir -p "$STAGE/product/ui"
+  cp "$ROOT/product/ui/logo-master.svg" "$STAGE/product/ui/logo-master.svg"
+fi
+
+cp "$ROOT/ops/install.sh" "$STAGE/ops/install.sh"
+cp "$ROOT/ops/linketicctl" "$STAGE/ops/linketicctl"
+cp "$ROOT/ops/upgrade/linketic-upgrade.sh" "$STAGE/ops/upgrade/linketic-upgrade.sh"
+cp "$ROOT/ops/env.example" "$STAGE/ops/env.example"
+cp -a "$ROOT/ops/native/." "$STAGE/ops/native/"
+cp "$ROOT/ops/native/README-站长必读.txt" "$STAGE/README-站长必读.txt"
+chmod 0755 "$STAGE/ops/install.sh" "$STAGE/ops/linketicctl" "$STAGE/ops/upgrade/linketic-upgrade.sh"
+
+FRONTEND_VER="external"
+if [[ "$INCLUDE_STATIC" -eq 1 ]]; then
+  for app in web dashboard admin; do
+    DIST_DIR="$ROOT/apps/$app/dist"
+    if [[ ! -d "$DIST_DIR" ]]; then
+      echo "错误：缺少前端构建产物 ${DIST_DIR}，请先运行 pnpm build" >&2
+      exit 1
+    fi
+    mkdir -p "$STAGE/static/$app"
+    cp -a "$DIST_DIR/." "$STAGE/static/$app/"
+    COMPONENTS="${COMPONENTS},\"static_${app}\""
+  done
+  FRONTEND_VER="$VERSION"
+fi
+
+cat > "$STAGE/manifest.json" <<EOF
+{
+  "version": "${VERSION}",
+  "stage": "V${VERSION}",
+  "frontend_version": "${FRONTEND_VER}",
+  "channel": "${CHANNEL}",
+  "target_schema_version": ${MAX_SCHEMA},
+  "schema_compatibility": "${SCHEMA_COMPAT}",
+  "components": [${COMPONENTS}],
+  "changelog_md": "${CHANGELOG}",
+  "released_at": "${BUILD_TIME}",
+  "commit": "${COMMIT}",
+  "arch": "linux/amd64"
+}
+EOF
+
+ARCHIVE="$OUT_DIR/linketic-v${VERSION}-linux-amd64.tar.gz"
+tar -czf "$ARCHIVE" -C "$STAGE" .
+HASH="$(sha256sum "$ARCHIVE" | awk '{print $1}')"
+printf '%s  %s\n' "$HASH" "$(basename "$ARCHIVE")" > "$OUT_DIR/SHA256SUMS"
+echo "构建完成: $ARCHIVE"
+echo "版本: ${VERSION} (commit=${COMMIT}, schema=v${MAX_SCHEMA})"
+echo "SHA256: $HASH"

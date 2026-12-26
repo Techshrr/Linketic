@@ -14,6 +14,8 @@ import {
   type IconName,
 } from "@linketic/ui";
 
+import { getRuntimeConfig } from "../lib/runtimeConfig";
+
 type ComposerTab = "url" | "file" | "text" | "bio";
 
 interface TabDef {
@@ -243,7 +245,18 @@ export function HomeComposer({
     gy: 30,
   });
 
-  const normalizedOrigin = appOrigin.replace(/\/$/, "");
+  const [effectiveAppOrigin, setEffectiveAppOrigin] = useState(appOrigin);
+  const [effectivePreviewDomain, setEffectivePreviewDomain] = useState(previewDomain);
+  const [effectiveWebOrigin, setEffectiveWebOrigin] = useState("https://www.linketic.com");
+
+  useEffect(() => {
+    const rc = getRuntimeConfig();
+    if (rc.appOrigin) setEffectiveAppOrigin(rc.appOrigin);
+    if (rc.shortHost) setEffectivePreviewDomain(rc.shortHost);
+    if (rc.webOrigin) setEffectiveWebOrigin(rc.webOrigin.replace(/\/+$/, ""));
+  }, []);
+
+  const normalizedOrigin = effectiveAppOrigin.replace(/\/$/, "");
   const loginHref = `${normalizedOrigin}/login`;
 
   useEffect(() => {
@@ -290,7 +303,7 @@ export function HomeComposer({
   // 实时计算右栏短链预览（纯本地哈希，零网络请求）
   const liveUrlSeed = urlInput.trim() || "https://example.com/campaign/spring";
   const liveShortCode = normalizedAlias || buildSampleCode(liveUrlSeed);
-  const liveShortUrl = preview?.sampleShortUrl || `https://${previewDomain}/${liveShortCode}`;
+  const liveShortUrl = preview?.sampleShortUrl || `https://${effectivePreviewDomain}/${liveShortCode}`;
   const liveTargetHost = useMemo(() => {
     if (preview?.targetHost) return preview.targetHost;
     try {
@@ -302,11 +315,11 @@ export function HomeComposer({
     return "example.com";
   }, [preview?.targetHost, urlInput]);
 
-  // 真二维码编码当前输入的合法 http(s) URL（空/无效时兜底 https://www.linketic.com）
+  // 真二维码编码当前输入的合法 http(s) URL（空/无效时兜底当前站点根地址）
   const qrValue = useMemo(() => {
     if (preview?.normalizedUrl) return preview.normalizedUrl;
     const candidate = urlInput.trim();
-    if (!candidate) return "https://www.linketic.com";
+    if (!candidate) return effectiveWebOrigin;
     try {
       const parsed = new URL(candidate);
       if (parsed.protocol === "http:" || parsed.protocol === "https:") {
@@ -315,8 +328,8 @@ export function HomeComposer({
     } catch {
       // 无效 URL 兜底品牌官网地址，保证随时可真码扫描
     }
-    return "https://www.linketic.com";
-  }, [preview?.normalizedUrl, urlInput]);
+    return effectiveWebOrigin;
+  }, [preview?.normalizedUrl, urlInput, effectiveWebOrigin]);
 
   const effectiveFile = fileMeta ?? {
     name: "linketic-release-v1.0.zip",
@@ -340,7 +353,7 @@ export function HomeComposer({
     return {
       normalizedUrl: parsed.href,
       targetHost: parsed.host,
-      sampleShortUrl: `https://${previewDomain}/${code}`,
+      sampleShortUrl: `https://${effectivePreviewDomain}/${code}`,
       cleanAlias,
       expiryLabel: chosenOption?.label ?? "长期有效",
     };

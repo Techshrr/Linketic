@@ -1,0 +1,326 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Linketic 统一容器入口脚本（支持角色：core-api|edge-router|worker|analytics-worker|init|gateway|cli）
+export LINKETIC_DEPLOY_MODE="docker"
+
+ROLE="${1:-core-api}"
+if [[ $# -gt 0 ]]; then
+  shift
+fi
+
+STATIC_SRC="${LINKETIC_STATIC_SRC:-/app/static-src}"
+STATIC_OUT="${LINKETIC_STATIC_DIR:-/var/lib/linketic/static}"
+CADDY_WORK_DIR="${LINKETIC_CADDY_WORK_DIR:-/tmp/linketic-caddy}"
+
+log() {
+  printf '[linketic-entrypoint][%s] %s\n' "${ROLE}" "$*"
+}
+
+die() {
+  printf '[linketic-entrypoint][%s][ERROR] %s\n' "${ROLE}" "$*" >&2
+  exit 1
+}
+
+# 从 URL/Origin 提取纯主机名（不含协议、路径、端口）
+extract_host() {
+  local raw="${1:-}"
+  raw="${raw#http://}"
+  raw="${raw#https://}"
+  raw="${raw%%/*}"
+  raw="${raw%%\?*}"
+  raw="${raw%%#*}"
+  # 剥离端口号（保留 IPv6 暂不做复杂处理，域名均不含冒号）
+  raw="${raw%%:*}"
+  printf '%s' "${raw}"
+}
+
+# 从 URL 提取协议（http/https）
+extract_scheme() {
+  local raw="${1:-https://}"
+  if [[ "${raw}" == http://* ]]; then
+    printf 'http'
+  else
+    printf 'https'
+  fi
+}
+
+# 安全解析 POSTGRES_DSN 的主机和端口并等待 TCP 就绪（不把含密码 DSN 传入命令行或日志）
+wait_for_postgres() {
+  local dsn="${POSTGRES_DSN:-}"
+  local max_wait="${DB_WAIT_TIMEOUT_SECONDS:-90}"
+  local elapsed=0
+
+  if [[ -z "${dsn}" ]]; then
+    die "缺少环境变量 POSTGRES_DSN"
+  fi
+
+  local host_port host port
+  # 仅解析 @host:port/ 片段（不打印 DSN）
+  host_port="$(printf '%s' "${dsn}" | sed -E 's#^[a-zA-Z0-9+]+://([^@]*@)?([^/?]+).*$#\2#')"
+  if [[ "${host_port}" == *:* ]]; then
+    host="${host_port%%:*}"
+    port="${host_port##*:}"
+  else
+    host="${host_port}"
+    port="5432"
+  fi
+
+  if [[ -z "${host}" ]]; then
+    die "无法从 POSTGRES_DSN 解析数据库主机地址"
+  fi
+
+  log "等待 PostgreSQL 就绪（${host}:${port}，最长 ${max_wait}s）..."
+  while ! pg_isready -h "${host}" -p "${port}" -t 3 >/dev/null 2>&1; do
+    elapsed=$((elapsed + 2))
+    if (( elapsed >= max_wait )); then
+      die "等待 PostgreSQL 超时（${host}:${port}），请检查数据库容器状态或外接库网络连通性"
+    fi
+    sleep 2
+  done
+  log "PostgreSQL 已就绪（${host}:${port}）"
+}
+
+render_static_site() {
+  local web_origin="${WEB_ORIGIN:-}"
+  local app_origin="${APP_ORIGIN:-}"
+  local staff_origin="${STAFF_ORIGIN:-}"
+  local short_host="${SHORT_HOST:-}"
+  local file_host="${FILE_HOST:-}"
+  local brand_name="${BRAND_NAME:-Linketic}"
+
+  if [[ -z "${web_origin}" || -z "${app_origin}" || -z "${staff_origin}" ]]; then
+    die "渲染静态站点需要配置 WEB_ORIGIN、APP_ORIGIN、STAFF_ORIGIN"
+  fi
+
+  mkdir -p "${STATIC_OUT}/web" "${STATIC_OUT}/dashboard" "${STATIC_OUT}/admin"
+
+  # 每次从镜像内只读模板复制到运行目录，再由 linketic-cli render-site 刷新域名与 runtime-config.js
+  # 绝不触碰数据库、密钥、账户或对象存储文件
+  rm -rf "${STATIC_OUT}/web/"* "${STATIC_OUT}/dashboard/"* "${STATIC_OUT}/admin/"*
+  cp -a "${STATIC_SRC}/web/." "${STATIC_OUT}/web/"
+  cp -a "${STATIC_SRC}/dashboard/." "${STATIC_OUT}/dashboard/"
+  cp -a "${STATIC_SRC}/admin/." "${STATIC_OUT}/admin/"
+
+  local edge_scheme
+  edge_scheme="$(extract_scheme "${app_origin}")"
+  local edge_origin=""
+  if [[ -n "${short_host}" ]]; then
+    edge_origin="${edge_scheme}://${short_host}"
+  fi
+  local file_origin=""
+  if [[ -n "${file_host}" ]]; then
+    file_origin="${edge_scheme}://${file_host}"
+  fi
+
+  log "正在刷新三端静态站点与 runtime-config.js（品牌=${brand_name}）..."
+  if /app/bin/linketic-cli render-site \
+    --static-dir "${STATIC_OUT}" \
+    --web-origin "${web_origin}" \
+    --app-origin "${app_origin}" \
+    --staff-origin "${staff_origin}" \
+    --short-host "${short_host}" \
+    --file-host "${file_host}" \
+    --brand-name "${brand_name}" \
+    >/tmp/linketic-render.log 2>&1; then
+    log "静态站点域名渲染完成"
+  else
+    # 兼容诊断：仅当 CLI 返回明确参数差异时打印安全日志（不含密钥）
+    cat /tmp/linketic-render.log >&2 || true
+    die "linketic-cli render-site 执行失败"
+  fi
+
+  # 兜底确保三端均存在 runtime-config.js（仅公开域名配置，绝不含任何密钥）
+  local rc_json
+  rc_json="$(jq -n \
+    --arg webOrigin "${web_origin}" \
+    --arg appOrigin "${app_origin}" \
+    --arg staffOrigin "${staff_origin}" \
+    --arg edgeOrigin "${edge_origin}" \
+    --arg fileOrigin "${file_origin}" \
+    --arg shortHost "${short_host}" \
+    --arg fileHost "${file_host}" \
+    --arg brandName "${brand_name}" \
+    --arg version "${LINKETIC_VERSION:-}" \
+    --arg deployMode "docker" \
+    '{
+      webOrigin: $webOrigin,
+      appOrigin: $appOrigin,
+      staffOrigin: $staffOrigin,
+      edgeOrigin: $edgeOrigin,
+      fileOrigin: $fileOrigin,
+      shortHost: $shortHost,
+      fileHost: $fileHost,
+      brandName: $brandName,
+      version: $version,
+      deployMode: $deployMode
+    }')"
+  for app in web dashboard admin; do
+    if [[ ! -f "${STATIC_OUT}/${app}/runtime-config.js" ]]; then
+      printf 'window.__LINKETIC_CONFIG__ = %s;\n' "${rc_json}" > "${STATIC_OUT}/${app}/runtime-config.js"
+    fi
+  done
+}
+
+render_caddyfile() {
+  local mode="${GATEWAY_MODE:-internal}"
+  local tmpl="/app/gateway/Caddyfile.internal.tmpl"
+  if [[ "${mode}" == "tls" ]]; then
+    tmpl="/app/gateway/Caddyfile.tls.tmpl"
+  fi
+  if [[ ! -f "${tmpl}" ]]; then
+    die "未找到网关配置模板：${tmpl}"
+  fi
+
+  local web_host app_host admin_host short_host file_host s3_host
+  web_host="$(extract_host "${WEB_ORIGIN:-}")"
+  app_host="$(extract_host "${APP_ORIGIN:-}")"
+  admin_host="$(extract_host "${STAFF_ORIGIN:-}")"
+  short_host="$(extract_host "${SHORT_HOST:-}")"
+  file_host="$(extract_host "${FILE_HOST:-}")"
+  s3_host="$(extract_host "${S3_PUBLIC_HOST:-}")"
+
+  if [[ -z "${web_host}" || -z "${app_host}" || -z "${admin_host}" || -z "${short_host}" || -z "${file_host}" ]]; then
+    die "网关启动缺少必要域名变量（WEB_ORIGIN / APP_ORIGIN / STAFF_ORIGIN / SHORT_HOST / FILE_HOST）"
+  fi
+
+  local core_upstream="${CORE_API_UPSTREAM:-core-api:18080}"
+  local staff_upstream="${STAFF_API_UPSTREAM:-core-api:18082}"
+  local edge_upstream="${EDGE_ROUTER_UPSTREAM:-edge-router:18081}"
+  local s3_upstream="${S3_UPSTREAM:-minio:9000}"
+  local http_port="${GATEWAY_INTERNAL_HTTP_PORT:-8080}"
+  local https_port="${GATEWAY_INTERNAL_HTTPS_PORT:-8443}"
+  local acme_email="${ACME_EMAIL:-admin@${web_host#www.}}"
+
+  local s3_block=""
+  if [[ -n "${s3_host}" ]]; then
+    if [[ "${mode}" == "tls" ]]; then
+      s3_block="$(cat <<EOF
+${s3_host} {
+  request_body {
+    max_size 512MB
+  }
+  reverse_proxy ${s3_upstream} {
+    header_up Host {upstream_hostport}
+    header_up X-Real-IP {remote_host}
+    header_up X-Forwarded-Proto {scheme}
+    flush_interval -1
+  }
+}
+EOF
+)"
+    else
+      s3_block="$(cat <<EOF
+http://${s3_host}:${http_port} {
+  request_body {
+    max_size 512MB
+  }
+  reverse_proxy ${s3_upstream} {
+    header_up Host {upstream_hostport}
+    header_up X-Real-IP {remote_host}
+    header_up X-Forwarded-Proto {header.X-Forwarded-Proto}
+    flush_interval -1
+  }
+}
+EOF
+)"
+    fi
+  fi
+
+  mkdir -p "${CADDY_WORK_DIR}"
+  local out="${CADDY_WORK_DIR}/Caddyfile"
+  sed \
+    -e "s|__WEB_HOST__|${web_host}|g" \
+    -e "s|__APP_HOST__|${app_host}|g" \
+    -e "s|__ADMIN_HOST__|${admin_host}|g" \
+    -e "s|__SHORT_HOST__|${short_host}|g" \
+    -e "s|__FILE_HOST__|${file_host}|g" \
+    -e "s|__CORE_UPSTREAM__|${core_upstream}|g" \
+    -e "s|__STAFF_UPSTREAM__|${staff_upstream}|g" \
+    -e "s|__EDGE_UPSTREAM__|${edge_upstream}|g" \
+    -e "s|__HTTP_PORT__|${http_port}|g" \
+    -e "s|__HTTPS_PORT__|${https_port}|g" \
+    -e "s|__STATIC_DIR__|${STATIC_OUT}|g" \
+    -e "s|__ACME_EMAIL__|${acme_email}|g" \
+    "${tmpl}" > "${out}"
+
+  if [[ -n "${s3_block}" ]]; then
+    printf '\n%s\n' "${s3_block}" >> "${out}"
+  fi
+
+  # 校验网关配置合法性
+  /usr/local/bin/caddy validate --config "${out}" --adapter caddyfile >/dev/null
+  log "网关配置校验通过（mode=${mode}，http_port=${http_port}）"
+}
+
+run_init() {
+  wait_for_postgres
+
+  local max_ch_wait=20
+  if [[ -n "${CLICKHOUSE_DSN:-}" ]]; then
+    local ch_host_port ch_host ch_port ch_elapsed=0
+    ch_host_port="$(printf '%s' "${CLICKHOUSE_DSN}" | sed -E 's#^[a-zA-Z0-9+]+://([^@]*@)?([^/?]+).*$#\2#')"
+    ch_host="${ch_host_port%%:*}"
+    ch_port="${ch_host_port##*:}"
+    if [[ "${ch_host_port}" != *:* ]]; then
+      ch_port="8123"
+    fi
+    if [[ -n "${ch_host}" ]]; then
+      log "等待 ClickHouse 就绪（${ch_host}:${ch_port}，最长 ${max_ch_wait}s）..."
+      while ! curl -fsS --max-time 2 "http://${ch_host}:${ch_port}/ping" >/dev/null 2>&1; do
+        ch_elapsed=$((ch_elapsed + 2))
+        if (( ch_elapsed >= max_ch_wait )); then
+          log "警告：ClickHouse 暂未响应，跳过等待（统计服务支持优雅降级，不阻断核心部署）"
+          break
+        fi
+        sleep 2
+      done
+    fi
+  fi
+
+  # 幂等初始化数据库：绝不导入测试用户/演示订单，绝不重置已有密钥/账户/文件
+  log "正在执行幂等数据库初始化（linketic-cli db-init）..."
+  local init_args=(--migrations-dir /app/db/postgres --clickhouse-dir /app/db/clickhouse --legal-dir /app/product/legal)
+  if [[ -n "${POSTGRES_MIGRATE_DSN:-}" ]]; then
+    /app/bin/linketic-cli db-init "${init_args[@]}"
+  elif [[ -n "${MIGRATION_POSTGRES_DSN:-}" ]]; then
+    POSTGRES_MIGRATE_DSN="${MIGRATION_POSTGRES_DSN}" /app/bin/linketic-cli db-init "${init_args[@]}"
+  else
+    /app/bin/linketic-cli db-init "${init_args[@]}"
+  fi
+  log "数据库初始化完成"
+
+  # 同时刷新共享静态目录（如已挂载）
+  if [[ -n "${WEB_ORIGIN:-}" && -n "${APP_ORIGIN:-}" && -n "${STAFF_ORIGIN:-}" && -w "${STATIC_OUT}" ]]; then
+    render_static_site
+  fi
+}
+
+case "${ROLE}" in
+  core-api)
+    exec /app/bin/core-api "$@"
+    ;;
+  edge-router)
+    exec /app/bin/edge-router "$@"
+    ;;
+  worker)
+    exec /app/bin/worker "$@"
+    ;;
+  analytics-worker)
+    exec /app/bin/analytics-worker "$@"
+    ;;
+  init)
+    run_init "$@"
+    ;;
+  gateway)
+    render_static_site
+    render_caddyfile
+    exec /usr/local/bin/caddy run --config "${CADDY_WORK_DIR}/Caddyfile" --adapter caddyfile
+    ;;
+  cli)
+    exec /app/bin/linketic-cli "$@"
+    ;;
+  *)
+    die "未知容器角色：${ROLE}（支持：core-api|edge-router|worker|analytics-worker|init|gateway|cli）"
+    ;;
+esac
