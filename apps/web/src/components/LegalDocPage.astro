@@ -20,6 +20,11 @@ const siteOrigin = (
   "https://www.linketic.com"
 ).replace(/\/$/, "");
 const apiOrigin = (import.meta.env.PUBLIC_API_ORIGIN || "").replace(/\/$/, "");
+const isLocalBuild = siteOrigin.includes("127.0.0.1") || siteOrigin.includes("localhost");
+const hasUnresolvedPlaceholders = /\{\{[a-z0-9_]+\}\}/i.test(rawMd);
+const showPendingPublication = !isLocalBuild && hasUnresolvedPlaceholders;
+const PENDING_PUBLICATION_TEXT =
+  "本法律文件当前正由法务团队审签发布中，正式版本生效后将在此处公示。如需咨询请联系平台支持团队。";
 
 function escapeHtml(str: string): string {
   return str
@@ -167,21 +172,30 @@ for (let i = bodyStart; i < rawLines.length; i += 1) {
 }
 
 const pageUrl = `${siteOrigin}/legal/${currentDoc.slug}`;
+const displayHeading = showPendingPublication ? currentDoc.label : heading;
+const pageTitle = showPendingPublication
+  ? `${currentDoc.label} · 法律中心 · Linketic`
+  : `${heading}（审阅草案） · 法律中心 · Linketic`;
+const pageDescription = showPendingPublication
+  ? `Linketic ${currentDoc.label}正由法务团队审签发布中，正式版本生效后将在此处公示。`
+  : `Linketic ${heading} 简体中文审阅草案，参照 GDPR、CCPA/CPRA、PIPL、DMCA 与 DSA 核心原则编制，未获审签前不作为正式生效文本。`;
 const legalJsonLd = {
   "@context": "https://schema.org",
   "@type": "WebPage",
-  name: `${heading}（审阅草案）`,
+  name: showPendingPublication ? currentDoc.label : `${heading}（审阅草案）`,
   url: pageUrl,
   inLanguage: "zh-CN",
-  description: `Linketic ${heading} 简体中文审阅草案，含待确认法务占位字段。`,
+  description: showPendingPublication
+    ? `Linketic ${currentDoc.label}正由法务团队审签发布中，正式版本生效后将在此处公示。`
+    : `Linketic ${heading} 简体中文审阅草案，含待确认法务占位字段。`,
   isPartOf: { "@id": `${siteOrigin}/#website` },
 };
 ---
 
-{/* 保持 noIndex={true} 以兼容 tests/e2e/m8.final.spec.ts:45 对 /legal/terms 审阅草案防收录断言 */}
+{/* 保持 noIndex={true} 以兼容未发布前防收录保护及 tests/e2e/m8.final.spec.ts 断言 */}
 <BaseLayout
-  title={`${heading}（审阅草案） · 法律中心 · Linketic`}
-  description={`Linketic ${heading} 简体中文审阅草案，参照 GDPR、CCPA/CPRA、PIPL、DMCA 与 DSA 核心原则编制，未获审签前不作为正式生效文本。`}
+  title={pageTitle}
+  description={pageDescription}
   noIndex={true}
   ogType="article"
   breadcrumbs={[
@@ -195,19 +209,29 @@ const legalJsonLd = {
     <div class="page-hero">
       <h1>法律中心</h1>
       <p class="doc-lead" style="margin-bottom:0;">
-        集中存放服务条款、隐私、可接受使用、退款、数据保存与企业附件草案。
+        {showPendingPublication
+          ? "集中存放服务条款、隐私、可接受使用、退款、数据保存与企业附件。"
+          : "集中存放服务条款、隐私、可接受使用、退款、数据保存与企业附件草案。"}
       </p>
     </div>
 
     <div style="margin-bottom:24px;" data-legal-alert-wrap>
-      <Alert tone="warn" title="开发环境审阅草案，含待确认法务占位字段，未获审签不得公开发布">
-        以下正文直接读取自 <code>product/legal/{currentDoc.slug}.md</code>。高亮标记的 <code>{"{{变量}}"}</code> 需按运营主体、适用地区与实际供应商逐项审签替换；DPA 与 SLA 仅在双方正式签署后生效。
-      </Alert>
+      {showPendingPublication ? (
+        <Alert tone="info" title="文件审签发布准备中">
+          {PENDING_PUBLICATION_TEXT}
+        </Alert>
+      ) : (
+        <Alert tone="warn" title="开发环境审阅草案，含待确认法务占位字段，未获审签不得公开发布">
+          以下正文直接读取自 <code>product/legal/{currentDoc.slug}.md</code>。高亮标记的 <code>{"{{变量}}"}</code> 需按运营主体、适用地区与实际供应商逐项审签替换；DPA 与 SLA 仅在双方正式签署后生效。
+        </Alert>
+      )}
     </div>
 
     <div class="doc-layout">
       <aside class="doc-sidebar" aria-label="法律文档目录">
-        <p class="doc-sidebar-title">全部草案（9 份）</p>
+        <p class="doc-sidebar-title">
+          {showPendingPublication ? "全部文档（9 份）" : "全部草案（9 份）"}
+        </p>
         {LEGAL_DOCS.map((item) => (
           <a
             href={`/legal/${item.slug}`}
@@ -224,7 +248,7 @@ const legalJsonLd = {
         data-api-origin={apiOrigin}
       >
         <div class="legal-head">
-          <h2 class="legal-title" data-legal-title>{heading}</h2>
+          <h2 class="legal-title" data-legal-title>{displayHeading}</h2>
           <button
             type="button"
             class="lk-btn lk-btn-secondary lk-btn-sm no-print"
@@ -234,83 +258,106 @@ const legalJsonLd = {
           </button>
         </div>
 
-        {metaLine ? (
+        {showPendingPublication ? (
+          <p class="legal-meta" data-legal-meta>正式版本审签发布准备中</p>
+        ) : metaLine ? (
           <p class="legal-meta" data-legal-meta set:html={renderInline(metaLine)} />
-        ) : null}
+        ) : (
+          <p class="legal-meta" data-legal-meta hidden></p>
+        )}
 
-        {toc.length > 0 ? (
-          <nav class="legal-toc no-print" aria-label="本页章节目录" data-legal-toc>
-            <p class="legal-toc-title">本页章节</p>
-            <div class="legal-toc-links" data-legal-toc-links>
-              {toc.map((item) => (
-                <a href={`#${item.id}`}>{item.text}</a>
-              ))}
-            </div>
-          </nav>
-        ) : null}
+        <nav
+          class="legal-toc no-print"
+          aria-label="本页章节目录"
+          data-legal-toc
+          style={showPendingPublication || toc.length === 0 ? "display:none;" : undefined}
+        >
+          <p class="legal-toc-title">本页章节</p>
+          <div class="legal-toc-links" data-legal-toc-links>
+            {!showPendingPublication && toc.map((item) => (
+              <a href={`#${item.id}`}>{item.text}</a>
+            ))}
+          </div>
+        </nav>
 
         <div class="legal-body" data-legal-body>
-          {blocks.map((block) => {
-            if (block.type === "h2") {
-              return <h2 id={block.id} class="legal-h2">{block.text}</h2>;
-            }
-            if (block.type === "h3") {
-              return <h3 id={block.id} class="legal-h3">{block.text}</h3>;
-            }
-            if (block.type === "ul") {
-              return (
-                <ul>
-                  {block.items.map((item) => (
-                    <li set:html={renderInline(item)} />
-                  ))}
-                </ul>
-              );
-            }
-            if (block.type === "ol") {
-              return (
-                <ol>
-                  {block.items.map((item) => (
-                    <li set:html={renderInline(item)} />
-                  ))}
-                </ol>
-              );
-            }
-            if (block.type === "table") {
-              return (
-                <div class="table-scroll">
-                  <table class="data-grid">
-                    <thead>
-                      <tr>
-                        {block.headers.map((th) => (
-                          <th scope="col" set:html={renderInline(th)} />
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {block.rows.map((row) => (
+          {showPendingPublication ? (
+            <p>{PENDING_PUBLICATION_TEXT}</p>
+          ) : (
+            blocks.map((block) => {
+              if (block.type === "h2") {
+                return <h2 id={block.id} class="legal-h2">{block.text}</h2>;
+              }
+              if (block.type === "h3") {
+                return <h3 id={block.id} class="legal-h3">{block.text}</h3>;
+              }
+              if (block.type === "ul") {
+                return (
+                  <ul>
+                    {block.items.map((item) => (
+                      <li set:html={renderInline(item)} />
+                    ))}
+                  </ul>
+                );
+              }
+              if (block.type === "ol") {
+                return (
+                  <ol>
+                    {block.items.map((item) => (
+                      <li set:html={renderInline(item)} />
+                    ))}
+                  </ol>
+                );
+              }
+              if (block.type === "table") {
+                return (
+                  <div class="table-scroll">
+                    <table class="data-grid">
+                      <thead>
                         <tr>
-                          {row.map((td) => (
-                            <td set:html={renderInline(td)} />
+                          {block.headers.map((th) => (
+                            <th scope="col" set:html={renderInline(th)} />
                           ))}
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              );
-            }
-            return <p set:html={renderInline(block.text)} />;
-          })}
+                      </thead>
+                      <tbody>
+                        {block.rows.map((row) => (
+                          <tr>
+                            {row.map((td) => (
+                              <td set:html={renderInline(td)} />
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              }
+              return <p set:html={renderInline(block.text)} />;
+            })
+          )}
         </div>
 
         <div class="legal-footer no-print" data-legal-footer>
-          <span>版本来源：<code>product/legal/{currentDoc.slug}.md</code></span>
-          <span>·</span>
-          <span data-legal-status>状态：审阅草案（禁止收录）</span>
-          <span>·</span>
-          <a href="/abuse">举报入口</a>
-          <span>·</span>
-          <a href="/contact">联系方式</a>
+          {showPendingPublication ? (
+            <>
+              <span data-legal-status>状态：审签准备中</span>
+              <span>·</span>
+              <a href="/abuse">举报入口</a>
+              <span>·</span>
+              <a href="/contact">联系方式</a>
+            </>
+          ) : (
+            <>
+              <span>版本来源：<code>product/legal/{currentDoc.slug}.md</code></span>
+              <span>·</span>
+              <span data-legal-status>状态：审阅草案（禁止收录）</span>
+              <span>·</span>
+              <a href="/abuse">举报入口</a>
+              <span>·</span>
+              <a href="/contact">联系方式</a>
+            </>
+          )}
         </div>
       </article>
     </div>
@@ -330,11 +377,18 @@ const legalJsonLd = {
         .replaceAll('"', "&quot;");
     }
 
+    const PLACEHOLDER_RE = new RegExp("\\x7b\\x7b([a-z0-9_]+)\\x7d\\x7d", "gi");
+    const OPEN_BRACES = [123, 123].map((c) => String.fromCharCode(c)).join("");
+    const CLOSE_BRACES = [125, 125].map((c) => String.fromCharCode(c)).join("");
+
     function inlineMd(text: string): string {
       return esc(text)
         .replace(/`([^`]+)`/g, "<code>$1</code>")
         .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-        .replace(/\{\{([a-z0-9_]+)\}\}/gi, '<span class="legal-placeholder">{{$1}}</span>');
+        .replace(
+          PLACEHOLDER_RE,
+          `<span class="legal-placeholder">${OPEN_BRACES}$1${CLOSE_BRACES}</span>`,
+        );
     }
 
     function renderPublishedMarkdown(md: string): { html: string; tocHtml: string } {
@@ -450,14 +504,19 @@ const legalJsonLd = {
             if (data.version) parts.push(`版本：${data.version}`);
             if (data.updated_at) parts.push(`更新日期：${data.updated_at.slice(0, 10)}`);
             metaEl.textContent = parts.join(" · ");
+            metaEl.hidden = false;
           }
           const { html, tocHtml } = renderPublishedMarkdown(data.markdown);
           const bodyEl = article.querySelector<HTMLElement>("[data-legal-body]");
           if (bodyEl && html) bodyEl.innerHTML = html;
           const tocLinks = article.querySelector<HTMLElement>("[data-legal-toc-links]");
           const tocWrap = article.querySelector<HTMLElement>("[data-legal-toc]");
-          if (tocLinks && tocHtml) tocLinks.innerHTML = tocHtml;
-          else if (tocWrap && !tocHtml) tocWrap.style.display = "none";
+          if (tocLinks && tocHtml) {
+            tocLinks.innerHTML = tocHtml;
+            if (tocWrap) tocWrap.style.display = "";
+          } else if (tocWrap && !tocHtml) {
+            tocWrap.style.display = "none";
+          }
           const alertWrap = document.querySelector<HTMLElement>("[data-legal-alert-wrap]");
           if (alertWrap) alertWrap.style.display = "none";
           const statusEl = article.querySelector<HTMLElement>("[data-legal-status]");

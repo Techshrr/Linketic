@@ -64,11 +64,14 @@ func NewSESSender(cfg SESConfig) (*SESSender, error) {
 	}, nil
 }
 
-// NewSender 根据配置工厂化构造邮件发送器（production 强制拒绝 mailpit）。
+// NewSender 根据配置工厂化构造邮件发送器（production 强制拒绝 mailpit；关闭 ALLOW_REAL_EMAIL 时绝不构造真实 SMTP/SES 客户端）。
 func NewSender(cfg config.Config, cat *Catalog) (Sender, error) {
 	mode := strings.ToLower(strings.TrimSpace(cfg.MailMode))
 	switch mode {
 	case "ses":
+		if !cfg.AllowRealEmail {
+			return NewBlockedSender("ses"), nil
+		}
 		return NewSESSender(SESConfig{
 			Region:           cfg.AWSRegion,
 			FromAddress:      cfg.SESFromAddress,
@@ -79,6 +82,9 @@ func NewSender(cfg config.Config, cat *Catalog) (Sender, error) {
 			Catalog:          cat,
 		})
 	case "smtp":
+		if !cfg.AllowRealEmail {
+			return NewBlockedSender("smtp"), nil
+		}
 		from := strings.TrimSpace(cfg.MailFrom)
 		if from == "" || strings.HasSuffix(strings.ToLower(from), "@linketic.test") {
 			if strings.TrimSpace(cfg.SMTPUsername) != "" && strings.Contains(cfg.SMTPUsername, "@") {
@@ -97,7 +103,7 @@ func NewSender(cfg config.Config, cat *Catalog) (Sender, error) {
 	case "mailpit", "":
 		return NewMailpitSender(cfg.AppEnv, cfg.SMTPTestHost, cfg.SMTPTestPort, cfg.MailFrom, cat)
 	default:
-		return nil, fmt.Errorf("不支持的 MAIL_MODE=%q", cfg.MailMode)
+		return nil, fmt.Errorf("%w: 不支持的 MAIL_MODE=%q", ErrMailConfigInvalid, cfg.MailMode)
 	}
 }
 

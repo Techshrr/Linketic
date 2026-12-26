@@ -63,10 +63,11 @@ type bioCandidateBlock struct {
 //   - 仅当全部 approved 且版本未过期时，原子切换 resources.payload、写入 revisions 与 edge_changes
 //   - 任一外链 blocked/error 时，若此前已有已审线上版本，绝不覆盖 resources.payload / review / state
 type BioWorker struct {
-	Pool    *pgxpool.Pool
-	Redis   *goredis.Client
-	Scanner threat.Scanner
-	Logger  *slog.Logger
+	Pool            *pgxpool.Pool
+	Redis           *goredis.Client
+	Scanner         threat.Scanner
+	ScannerResolver func(ctx context.Context) (threat.Scanner, string, error)
+	Logger          *slog.Logger
 }
 
 // extractBioExternalURLs 提取候选 Bio 中所有需安全扫描的去重外部 URL。
@@ -144,7 +145,23 @@ func (w *BioWorker) HandleOutbox(ctx context.Context, rec outbox.Record) error {
 	var docMeta bioCandidateDoc
 	_ = json.Unmarshal(p.Bio, &docMeta)
 
-	// 1. 事务外逐一执行安全扫描
+	// 1. 事务外动态解析扫描器并逐一执行安全扫描（禁止失败回落启动 w.Scanner）
+	activeScanner := w.Scanner
+	activeMode := ""
+	if w.ScannerResolver != nil {
+		resolved, mode, rErr := w.ScannerResolver(ctx)
+		if rErr != nil {
+			return fmt.Errorf("bio_threat_scanner_resolve_failed: %w", rErr)
+		}
+		activeMode = mode
+		activeScanner = resolved
+	} else if activeScanner != nil {
+		activeMode = activeScanner.Mode()
+	}
+	if activeMode == "" {
+		activeMode = "disabled"
+	}
+
 	type urlScanOutcome struct {
 		url     string
 		digest  []byte
@@ -155,29 +172,35 @@ func (w *BioWorker) HandleOutbox(ctx context.Context, rec outbox.Record) error {
 	finalVerdict := threat.VerdictApproved
 	var failedURL, failedReason string
 
-	for _, u := range urls {
-		scanCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		res, scanErr := w.Scanner.ScanURL(scanCtx, u)
-		cancel()
-		if scanErr != nil && res.Verdict == "" {
-			res = threat.Result{Verdict: threat.VerdictError, Provider: w.Scanner.Mode(), Reason: "扫描服务暂时异常"}
-		}
-		outcomes = append(outcomes, urlScanOutcome{
-			url:     u,
-			digest:  crypto.SHA256Bytes([]byte(u)),
-			verdict: res.Verdict,
-			reason:  res.Reason,
-		})
-		if res.Verdict == threat.VerdictBlocked {
-			finalVerdict = threat.VerdictBlocked
-			failedURL = u
-			failedReason = res.Reason
-			break
-		}
-		if res.Verdict != threat.VerdictApproved && finalVerdict == threat.VerdictApproved {
-			finalVerdict = threat.VerdictError
-			failedURL = u
-			failedReason = res.Reason
+	if activeScanner == nil || activeMode == "disabled" {
+		finalVerdict = threat.VerdictError
+		failedReason = "后台已停用威胁检测，主页变更保持待审核状态"
+	} else {
+		activeMode = activeScanner.Mode()
+		for _, u := range urls {
+			scanCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			res, scanErr := activeScanner.ScanURL(scanCtx, u)
+			cancel()
+			if scanErr != nil && res.Verdict == "" {
+				res = threat.Result{Verdict: threat.VerdictError, Provider: activeMode, Reason: "扫描服务暂时异常"}
+			}
+			outcomes = append(outcomes, urlScanOutcome{
+				url:     u,
+				digest:  crypto.SHA256Bytes([]byte(u)),
+				verdict: res.Verdict,
+				reason:  res.Reason,
+			})
+			if res.Verdict == threat.VerdictBlocked {
+				finalVerdict = threat.VerdictBlocked
+				failedURL = u
+				failedReason = res.Reason
+				break
+			}
+			if res.Verdict != threat.VerdictApproved && finalVerdict == threat.VerdictApproved {
+				finalVerdict = threat.VerdictError
+				failedURL = u
+				failedReason = res.Reason
+			}
 		}
 	}
 
@@ -232,7 +255,7 @@ func (w *BioWorker) HandleOutbox(ctx context.Context, rec outbox.Record) error {
 			if _, err := pgtx.Exec(ctx, `
 				INSERT INTO scans (id, resource_id, version, target_digest, provider, verdict)
 				VALUES ($1, $2, $3, $4, $5, $6)
-			`, id.NewV7(), resID, max(1, p.ExpectedResourceVersion), overallDigest, w.Scanner.Mode(), string(finalVerdict)); err != nil {
+			`, id.NewV7(), resID, max(1, p.ExpectedResourceVersion), overallDigest, activeMode, string(finalVerdict)); err != nil {
 				return err
 			}
 		} else {
@@ -240,7 +263,7 @@ func (w *BioWorker) HandleOutbox(ctx context.Context, rec outbox.Record) error {
 				if _, err := pgtx.Exec(ctx, `
 					INSERT INTO scans (id, resource_id, version, target_digest, provider, verdict)
 					VALUES ($1, $2, $3, $4, $5, $6)
-				`, id.NewV7(), resID, max(1, p.ExpectedResourceVersion), o.digest, w.Scanner.Mode(), string(o.verdict)); err != nil {
+				`, id.NewV7(), resID, max(1, p.ExpectedResourceVersion), o.digest, activeMode, string(o.verdict)); err != nil {
 					return err
 				}
 			}

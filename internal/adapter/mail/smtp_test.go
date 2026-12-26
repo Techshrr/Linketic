@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"errors"
 	"math/big"
 	"net"
 	"path/filepath"
@@ -221,28 +222,44 @@ func TestSMTPSenderStartTLSAndAuthPlain(t *testing.T) {
 
 func TestNewSenderSMTPFactoryValidation(t *testing.T) {
 	cat := testCatalog(t)
-	if _, err := NewSender(config.Config{AppEnv: "production", MailMode: "smtp"}, cat); err == nil {
+	// 环境总开关 ALLOW_REAL_EMAIL=false 时必须直接返回 BlockedSender（绝不构造真实 SMTP/SES 客户端）
+	for _, mode := range []string{"smtp", "ses"} {
+		bs, err := NewSender(config.Config{AppEnv: "production", MailMode: mode, AllowRealEmail: false}, cat)
+		if err != nil {
+			t.Fatalf("expected BlockedSender without error for mode=%s, got %v", mode, err)
+		}
+		if _, ok := bs.(*BlockedSender); !ok {
+			t.Fatalf("expected *BlockedSender for mode=%s, got %T", mode, bs)
+		}
+		if _, err := bs.Send(context.Background(), Message{To: "u@example.com"}); !errors.Is(err, ErrRealEmailDisabled) {
+			t.Fatalf("expected ErrRealEmailDisabled from BlockedSender, got %v", err)
+		}
+	}
+
+	if _, err := NewSender(config.Config{AppEnv: "production", MailMode: "smtp", AllowRealEmail: true}, cat); err == nil {
 		t.Fatal("expected error when SMTP_HOST missing")
 	}
 	if _, err := NewSender(config.Config{
-		AppEnv:       "production",
-		MailMode:     "smtp",
-		SMTPHost:     "smtp.example.com",
-		SMTPPort:     587,
-		SMTPUsername: "noreply@example.com",
-		SMTPStartTLS: true,
+		AppEnv:         "production",
+		MailMode:       "smtp",
+		AllowRealEmail: true,
+		SMTPHost:       "smtp.example.com",
+		SMTPPort:       587,
+		SMTPUsername:   "noreply@example.com",
+		SMTPStartTLS:   true,
 	}, cat); err == nil {
 		t.Fatal("expected error when SMTP_PASSWORD missing")
 	}
 	s, err := NewSender(config.Config{
-		AppEnv:       "production",
-		MailMode:     "smtp",
-		SMTPHost:     "smtp.example.com",
-		SMTPPort:     587,
-		SMTPUsername: "noreply@example.com",
-		SMTPPassword: "mock-password",
-		MailFrom:     "noreply@linketic.test",
-		SMTPStartTLS: true,
+		AppEnv:         "production",
+		MailMode:       "smtp",
+		AllowRealEmail: true,
+		SMTPHost:       "smtp.example.com",
+		SMTPPort:       587,
+		SMTPUsername:   "noreply@example.com",
+		SMTPPassword:   "mock-password",
+		MailFrom:       "noreply@linketic.test",
+		SMTPStartTLS:   true,
 	}, cat)
 	if err != nil {
 		t.Fatalf("expected production smtp sender ok, got %v", err)

@@ -37,14 +37,14 @@ type Record struct {
 	Attempts    int
 }
 
-// Enqueue 幂等插入 outbox 记录（按 topic+business_key 去重，见 docs/17-data.md）。
-func Enqueue(ctx context.Context, q Execer, ev Event) (uuid.UUID, error) {
+// EnqueueWithInserted 幂等插入 outbox 记录，并返回本次是否真实新增行（inserted=false 表示命中 topic+business_key 去重）。
+func EnqueueWithInserted(ctx context.Context, q Execer, ev Event) (uuid.UUID, bool, error) {
 	if ev.Topic == "" || ev.BusinessKey == "" {
-		return uuid.Nil, fmt.Errorf("outbox topic 与 business_key 不能为空")
+		return uuid.Nil, false, fmt.Errorf("outbox topic 与 business_key 不能为空")
 	}
 	payloadBytes, err := json.Marshal(ev.Payload)
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("序列化 outbox payload 失败: %w", err)
+		return uuid.Nil, false, fmt.Errorf("序列化 outbox payload 失败: %w", err)
 	}
 	avail := ev.AvailableAt
 	if avail.IsZero() {
@@ -55,15 +55,21 @@ func Enqueue(ctx context.Context, q Execer, ev Event) (uuid.UUID, error) {
 	if ev.WorkspaceID != nil {
 		ws = *ev.WorkspaceID
 	}
-	_, err = q.Exec(ctx, `
+	tag, err := q.Exec(ctx, `
 		INSERT INTO outbox (id, workspace_id, topic, business_key, payload, available_at)
 		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (topic, business_key) DO NOTHING
 	`, eventID, ws, ev.Topic, ev.BusinessKey, payloadBytes, avail)
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("写入 outbox 失败: %w", err)
+		return uuid.Nil, false, fmt.Errorf("写入 outbox 失败: %w", err)
 	}
-	return eventID, nil
+	return eventID, tag.RowsAffected() > 0, nil
+}
+
+// Enqueue 幂等插入 outbox 记录（按 topic+business_key 去重，见 docs/17-data.md）。
+func Enqueue(ctx context.Context, q Execer, ev Event) (uuid.UUID, error) {
+	eventID, _, err := EnqueueWithInserted(ctx, q, ev)
+	return eventID, err
 }
 
 // ClaimBatch 使用 FOR UPDATE SKIP LOCKED 短租约抢占一批可执行事件。

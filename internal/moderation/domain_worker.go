@@ -15,11 +15,14 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	domainadapter "github.com/linketic/linketic/internal/adapter/domain"
+	"github.com/linketic/linketic/internal/messaging"
 	"github.com/linketic/linketic/internal/platform/audit"
+	"github.com/linketic/linketic/internal/platform/crypto"
 	"github.com/linketic/linketic/internal/platform/id"
 	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/tx"
 	"github.com/linketic/linketic/internal/resources"
+	"github.com/linketic/linketic/internal/settings"
 )
 
 // DomainVerifyPayload 对应 outbox 中 topic="domain.verify" 的载荷结构。
@@ -43,10 +46,45 @@ type DomainDetachPayload struct {
 
 // DomainWorker 处理自定义域名验证/签发（domain.verify）与异步解绑释放（domain.detach）。
 type DomainWorker struct {
-	Pool     *pgxpool.Pool
-	Redis    *goredis.Client
-	Provider domainadapter.Provider
-	Logger   *slog.Logger
+	Pool             *pgxpool.Pool
+	Redis            *goredis.Client
+	Provider         domainadapter.Provider
+	ProviderResolver func(ctx context.Context) (domainadapter.Provider, string, error)
+	Cipher           *crypto.Cipher
+	AppOrigin        string
+	WebOrigin        string
+	Logger           *slog.Logger
+}
+
+func (w *DomainWorker) domainsURL(ctx context.Context, pgtx pgx.Tx, wsID uuid.UUID) string {
+	base := strings.TrimRight(strings.TrimSpace(w.AppOrigin), "/")
+	if base == "" {
+		base = "http://127.0.0.1:5173"
+	}
+	var slug string
+	_ = pgtx.QueryRow(ctx, `SELECT slug FROM workspaces WHERE id = $1`, wsID).Scan(&slug)
+	if strings.TrimSpace(slug) == "" {
+		return base + "/account/profile"
+	}
+	return base + "/w/" + strings.TrimSpace(slug) + "/domains"
+}
+
+// resolveProvider 解析当前生效的域名适配器。若注入了 ProviderResolver，解析失败绝不回落启动 w.Provider。
+func (w *DomainWorker) resolveProvider(ctx context.Context) (domainadapter.Provider, string, error) {
+	if w.ProviderResolver != nil {
+		p, mode, err := w.ProviderResolver(ctx)
+		if err != nil {
+			return nil, mode, err
+		}
+		if p == nil {
+			return nil, mode, errors.New("domain_provider_unavailable")
+		}
+		return p, mode, nil
+	}
+	if w.Provider == nil {
+		return nil, "", errors.New("domain_provider_unavailable")
+	}
+	return w.Provider, w.Provider.Mode(), nil
 }
 
 // HandleVerify 处理单条 domain.verify 事件。
@@ -103,10 +141,55 @@ func (w *DomainWorker) HandleVerify(ctx context.Context, rec outbox.Record) erro
 		ownership = *curOwnership
 	}
 
+	// 动态解析域名适配器与环境总开关（禁止失败时回落默认 Provider，0 外部写请求）
+	activeProvider, activeMode, pErr := w.resolveProvider(ctx)
+	if pErr != nil {
+		reasonCode := "provider_resolve_failed"
+		auditEvent := "domain.verify_failed"
+		msg := "域名适配器解析失败，已阻断外部验证请求"
+		retryable := true
+		if errors.Is(pErr, settings.ErrExternalPublishDisabled) {
+			reasonCode = "external_publish_disabled"
+			auditEvent = "domain.verify_blocked"
+			msg = "环境总开关 ALLOW_EXTERNAL_PUBLISH=false，已阻断外部域名验证请求"
+			retryable = false
+		}
+		detailsJSON, _ := json.Marshal(map[string]any{
+			"reason_code": reasonCode,
+			"message":     msg,
+			"reason":      msg,
+			"provider":    activeMode,
+			"retryable":   retryable,
+			"error":       pErr.Error(),
+		})
+		_, _ = w.Pool.Exec(ctx, `
+			INSERT INTO domain_checks (id, domain_id, kind, result, details)
+			VALUES ($1, $2, 'verify', 'failed', $3)
+		`, id.NewV7(), domID, detailsJSON)
+		_ = tx.WithTx(ctx, w.Pool, func(pgtx pgx.Tx) error {
+			_, _ = audit.Record(ctx, pgtx, audit.Entry{
+				WorkspaceID: &wsID,
+				ActorKind:   "system",
+				ActorID:     actorPtr,
+				Event:       auditEvent,
+				ObjectKind:  "domain",
+				ObjectID:    &domID,
+				RequestID:   rec.BusinessKey,
+				Facts: map[string]any{
+					"hostname":    hostname,
+					"provider":    activeMode,
+					"reason_code": reasonCode,
+				},
+			})
+			return nil
+		})
+		return pErr
+	}
+
 	// 事务外调用外部/模拟域名适配器
 	vCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	res, verifyErr := w.Provider.VerifyAndIssue(vCtx, domainadapter.VerifyRequest{
+	res, verifyErr := activeProvider.VerifyAndIssue(vCtx, domainadapter.VerifyRequest{
 		DomainID:        domID.String(),
 		Hostname:        hostname,
 		OwnershipRecord: ownership,
@@ -152,7 +235,7 @@ func (w *DomainWorker) HandleVerify(ctx context.Context, rec outbox.Record) erro
 				"message":      "DNS 所有权与路由校验通过",
 				"ownership_ok": true,
 				"routing_ok":   true,
-				"provider":     w.Provider.Mode(),
+				"provider":     activeProvider.Mode(),
 			})
 			_, _ = pgtx.Exec(ctx, `
 				INSERT INTO domain_checks (id, domain_id, kind, result, details)
@@ -185,7 +268,7 @@ func (w *DomainWorker) HandleVerify(ctx context.Context, rec outbox.Record) erro
 			"routing_ok":   res.RoutingOK,
 			"dcv_ok":       res.DCVOK,
 			"retryable":    res.Retryable,
-			"provider":     w.Provider.Mode(),
+			"provider":     activeProvider.Mode(),
 		}
 		if newState != "active" && strings.TrimSpace(res.Message) != "" {
 			details["reason"] = strings.TrimSpace(res.Message)
@@ -274,6 +357,21 @@ func (w *DomainWorker) HandleVerify(ctx context.Context, rec outbox.Record) erro
 				"version":     newVer,
 			},
 		})
+		if w.Cipher != nil && (newState == "active" || newState == "failed") {
+			tplKey := "domain_ok"
+			if newState == "failed" {
+				tplKey = "dns_error"
+			}
+			wsCopy := wsID
+			_, _ = messaging.EnqueueWorkspaceOwnerMail(ctx, pgtx, w.Cipher, wsID, messaging.MailRequest{
+				WorkspaceID:      &wsCopy,
+				TemplateKey:      tplKey,
+				BusinessKey:      fmt.Sprintf("%s:%s:%d", tplKey, domID.String(), newVer),
+				ActionURL:        w.domainsURL(ctx, pgtx, wsID),
+				OptionalCategory: "resource_moderation",
+				Vars:             map[string]string{"host": hostname},
+			})
+		}
 		return nil
 	})
 	if txErr != nil {
@@ -345,13 +443,61 @@ func (w *DomainWorker) HandleDetach(ctx context.Context, rec outbox.Record) erro
 	}
 
 	if curState != "released" {
+		// 解绑路径同样执行动态适配器与环境总开关校验：禁用时 0 外部调用且绝不释放域名！
+		activeProvider, activeMode, pErr := w.resolveProvider(ctx)
+		if pErr != nil {
+			reasonCode := "provider_resolve_failed"
+			checkResult := "failed"
+			auditEvent := "domain.detach_failed"
+			msg := "域名适配器解析失败，已中止解绑且未释放域名"
+			if errors.Is(pErr, settings.ErrExternalPublishDisabled) {
+				reasonCode = "external_publish_disabled"
+				checkResult = "blocked"
+				auditEvent = "domain.detach_blocked"
+				msg = "环境总开关 ALLOW_EXTERNAL_PUBLISH=false，已阻断外部域名解绑请求且未释放域名"
+			}
+			if hasJob {
+				_, _ = w.Pool.Exec(ctx, `UPDATE jobs SET state = 'failed', error_code = $2, updated_at = now() WHERE id = $1`, jobID, reasonCode)
+			}
+			detailsJSON, _ := json.Marshal(map[string]any{
+				"reason_code": reasonCode,
+				"message":     msg,
+				"provider":    activeMode,
+				"released":    false,
+				"error":       pErr.Error(),
+			})
+			_, _ = w.Pool.Exec(ctx, `
+				INSERT INTO domain_checks (id, domain_id, kind, result, details)
+				VALUES ($1, $2, 'detach', $3, $4)
+			`, id.NewV7(), domID, checkResult, detailsJSON)
+			_ = tx.WithTx(ctx, w.Pool, func(pgtx pgx.Tx) error {
+				_, _ = audit.Record(ctx, pgtx, audit.Entry{
+					WorkspaceID: &wsID,
+					ActorKind:   "system",
+					ActorID:     actorPtr,
+					Event:       auditEvent,
+					ObjectKind:  "domain",
+					ObjectID:    &domID,
+					RequestID:   reqID,
+					Facts: map[string]any{
+						"hostname":    curHost,
+						"provider":    activeMode,
+						"reason_code": reasonCode,
+						"released":    false,
+					},
+				})
+				return nil
+			})
+			return pErr
+		}
+
 		ref := ""
 		if curProviderRef != nil {
 			ref = *curProviderRef
 		}
 		dCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
-		dRes, dErr := w.Provider.Detach(dCtx, domainadapter.DetachRequest{
+		dRes, dErr := activeProvider.Detach(dCtx, domainadapter.DetachRequest{
 			DomainID:    domID.String(),
 			Hostname:    curHost,
 			ProviderRef: ref,
@@ -475,6 +621,17 @@ func (w *DomainWorker) HandleDetach(ctx context.Context, rec outbox.Record) erro
 				"version":              newVer,
 			},
 		})
+		if w.Cipher != nil {
+			wsCopy := wsID
+			_, _ = messaging.EnqueueWorkspaceOwnerMail(ctx, pgtx, w.Cipher, wsID, messaging.MailRequest{
+				WorkspaceID:      &wsCopy,
+				TemplateKey:      "detached",
+				BusinessKey:      fmt.Sprintf("detached:%s:%d", domID.String(), newVer),
+				ActionURL:        w.domainsURL(ctx, pgtx, wsID),
+				OptionalCategory: "resource_moderation",
+				Vars:             map[string]string{"host": curHost},
+			})
+		}
 		return nil
 	})
 	if txErr != nil {

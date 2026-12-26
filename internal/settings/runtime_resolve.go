@@ -5,12 +5,20 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 
+	domainadapter "github.com/linketic/linketic/internal/adapter/domain"
+	"github.com/linketic/linketic/internal/adapter/filescan"
 	"github.com/linketic/linketic/internal/adapter/oauth"
+	"github.com/linketic/linketic/internal/adapter/storage"
+	"github.com/linketic/linketic/internal/adapter/threat"
 )
+
+// ErrExternalPublishDisabled 表示环境总开关 ALLOW_EXTERNAL_PUBLISH=false，禁止向外部域名服务发起写请求。
+var ErrExternalPublishDisabled = errors.New("external_publish_disabled_by_env: 环境总开关 ALLOW_EXTERNAL_PUBLISH=false，禁止向外部域名供应商发起写请求")
 
 // PaymentsRuntime 表示结合数据库设置与环境变量上限后的最终生效支付配置。
 type PaymentsRuntime struct {
@@ -104,9 +112,131 @@ func (s *Service) EffectiveDomainRuntime(ctx context.Context) (DomainsValue, Dom
 	v, sec, _, _ := s.LoadDomains(ctx)
 	mode := strings.ToLower(strings.TrimSpace(v.DomainMode))
 	if mode == "cloudflare" && !s.Config.AllowExternalPublish {
-		return v, sec, true, "环境总开关 ALLOW_EXTERNAL_PUBLISH=false，禁止向外部 Cloudflare 写入域名配置。"
+		return v, sec, true, "环境总开关 ALLOW_EXTERNAL_PUBLISH=false，禁止向外部 Cloudflare 发起验证/解绑写请求。"
 	}
 	return v, sec, false, "当前生效模式：" + mode
+}
+
+// ResolveDomainProvider 实时读取 system_settings('domains') 并构造域名适配器。
+// 铁律：DB 读失败 fail-closed；mode=cloudflare 且 ALLOW_EXTERNAL_PUBLISH=false 时严禁构造外部客户端，直接返回 ErrExternalPublishDisabled。
+func (s *Service) ResolveDomainProvider(ctx context.Context) (domainadapter.Provider, string, error) {
+	v, sec, _, _, err := s.LoadDomainsStrict(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	mode := strings.ToLower(strings.TrimSpace(v.DomainMode))
+	switch mode {
+	case "cloudflare":
+		if !s.Config.AllowExternalPublish {
+			return nil, "cloudflare", fmt.Errorf("%w (mode=cloudflare)", ErrExternalPublishDisabled)
+		}
+		p, pErr := domainadapter.NewCloudflareProvider(sec.CloudflareAPIToken, v.CloudflareZoneID, v.CloudflareAPIBaseURL)
+		if pErr != nil {
+			return nil, "cloudflare", fmt.Errorf("domain_provider_config_invalid: %w", pErr)
+		}
+		return p, "cloudflare", nil
+	case "caddy":
+		return domainadapter.NewCaddyProvider(), "caddy", nil
+	case "fixture", "":
+		p, pErr := domainadapter.NewFixtureProvider(s.Config.AppEnv)
+		if pErr != nil {
+			return nil, "fixture", pErr
+		}
+		return p, "fixture", nil
+	default:
+		return nil, mode, fmt.Errorf("domain_provider_config_invalid: 不支持的域名模式 %q", mode)
+	}
+}
+
+// ResolveThreatScanner 实时读取 system_settings('security') 并构造 URL 威胁检测适配器（DB 读失败 fail-closed）。
+func (s *Service) ResolveThreatScanner(ctx context.Context) (threat.Scanner, string, error) {
+	v, sec, _, _, err := s.LoadSecurityStrict(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	mode := strings.ToLower(strings.TrimSpace(v.ThreatMode))
+	switch mode {
+	case "disabled":
+		return nil, "disabled", nil
+	case "webrisk":
+		sc, sErr := threat.NewWebRiskScanner(threat.WebRiskConfig{
+			APIKey:      sec.WebRiskAPIKey,
+			EndpointURL: v.WebRiskEndpointURL,
+		})
+		if sErr != nil {
+			return nil, "webrisk", fmt.Errorf("threat_scanner_config_invalid: %w", sErr)
+		}
+		return sc, "webrisk", nil
+	case "fixture", "":
+		sc, sErr := threat.NewFixtureScanner(s.Config.AppEnv)
+		if sErr != nil {
+			return nil, "fixture", sErr
+		}
+		return sc, "fixture", nil
+	default:
+		return nil, mode, fmt.Errorf("threat_scanner_config_invalid: 不支持的威胁检测模式 %q", mode)
+	}
+}
+
+// ResolveFileScanner 实时读取 system_settings('security') 并构造文件安全扫描适配器（DB 读失败 fail-closed）。
+func (s *Service) ResolveFileScanner(ctx context.Context) (filescan.Scanner, string, error) {
+	v, sec, _, _, err := s.LoadSecurityStrict(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	mode := strings.ToLower(strings.TrimSpace(v.FilescanMode))
+	switch mode {
+	case "disabled":
+		return nil, "disabled", nil
+	case "clamav":
+		sc, sErr := filescan.NewClamAVScanner(v.ClamAVAddr)
+		if sErr != nil {
+			return nil, "clamav", fmt.Errorf("file_scanner_config_invalid: %w", sErr)
+		}
+		return sc, "clamav", nil
+	case "http":
+		sc, sErr := filescan.NewHTTPScanner(v.FilescanHTTPURL, sec.FilescanHTTPToken, nil)
+		if sErr != nil {
+			return nil, "http", fmt.Errorf("file_scanner_config_invalid: %w", sErr)
+		}
+		return sc, "http", nil
+	case "fixture", "":
+		sc, sErr := filescan.NewFixtureScanner(s.Config.AppEnv)
+		if sErr != nil {
+			return nil, "fixture", sErr
+		}
+		return sc, "fixture", nil
+	default:
+		return nil, mode, fmt.Errorf("file_scanner_config_invalid: 不支持的文件扫描模式 %q", mode)
+	}
+}
+
+// EffectiveStorageConfig 按“DB 优先、环境变量兜底”合并对象存储启动配置。
+// 注意：DB 读取或解密失败时直接返回错误，严禁静默覆盖或伪造配置。
+func (s *Service) EffectiveStorageConfig(ctx context.Context) (storage.Config, error) {
+	cfg := storage.ConfigFromEnv(s.Config.S3Endpoint, s.Config.S3Bucket, s.Config.S3Region)
+	v, sec, _, _, exists, err := s.LoadStorageStrict(ctx)
+	if err != nil {
+		return storage.Config{}, err
+	}
+	if exists {
+		if ep := strings.TrimRight(strings.TrimSpace(v.S3Endpoint), "/"); ep != "" {
+			cfg.Endpoint = ep
+		}
+		if b := strings.TrimSpace(v.S3Bucket); b != "" {
+			cfg.Bucket = b
+		}
+		if r := strings.TrimSpace(v.S3Region); r != "" {
+			cfg.Region = r
+		}
+		if ak := strings.TrimSpace(v.S3AccessKeyID); ak != "" {
+			cfg.AccessKey = ak
+		}
+		if sk := strings.TrimSpace(sec.S3SecretAccessKey); sk != "" {
+			cfg.SecretKey = sk
+		}
+	}
+	return cfg, nil
 }
 
 type cachedOAuth struct {
@@ -229,20 +359,20 @@ func (s *Service) BuildModuleRuntimeMeta(ctx context.Context, module string) Run
 		return RuntimeMetaInfo{
 			ApplyMode:        "realtime",
 			EnvLocked:        locked,
-			EffectiveSummary: summary,
+			EffectiveSummary: fmt.Sprintf("%s（仅 domain_mode 与 Cloudflare 凭据由 Worker 逐任务热读取；short_host / file_host / saas_target / caddy_ask_allowed_cidrs 仅环境变量生效；reserved_root_domains 当前仅存档未接入运行期拦截）", summary),
 		}
 	case KeyStorage:
 		return RuntimeMetaInfo{
 			ApplyMode:        "restart_required",
 			EnvLocked:        false,
-			EffectiveSummary: "对象存储连接（S3 Endpoint/Bucket/密钥）变更需重启 core-api 与 worker 后生效；分发参数即时生效。",
+			EffectiveSummary: "对象存储连接（S3 Endpoint/Bucket/Region/AccessKey/SecretKey）在 core-api、worker 与 edge-router 启动时按 DB 优先/环境变量兜底读取，变更需重启生效；分发参数（签名 TTL、最大上传、禁用扩展名、默认跳转码/短码长度、自定义短码、阅后即焚、智能路由、Webhook 开关）当前仅存档未接入运行期策略。",
 		}
 	case KeySecurity:
 		sec, _, _, _ := s.LoadSecurity(ctx)
 		return RuntimeMetaInfo{
 			ApplyMode:        "realtime",
 			EnvLocked:        false,
-			EffectiveSummary: fmt.Sprintf("URL 威胁检测：%s；文件扫描：%s（Worker 逐任务热读取，信任代理 CIDR 需重启生效）", sec.ThreatMode, sec.FilescanMode),
+			EffectiveSummary: fmt.Sprintf("URL 威胁检测：%s；文件扫描：%s（扫描模式与凭据由 Worker 逐任务热读取；trusted_proxy_cidrs 仅环境变量生效；auto_review_*、blocked_domains/keywords/ips、reserved_slugs 当前仅存档未接入运行期策略）", sec.ThreatMode, sec.FilescanMode),
 		}
 	case KeyOperations:
 		ops, _, _ := s.LoadOperations(ctx)

@@ -218,15 +218,28 @@ func NewService(pool *pgxpool.Pool, cip *crypto.Cipher, cfg config.Config) *Serv
 	}
 }
 
-func (s *Service) decryptSecrets(key string, raw []byte, out any) {
-	if s.Cipher == nil || len(raw) == 0 {
-		return
+func (s *Service) decryptSecretsStrict(key string, raw []byte, out any) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	if s.Cipher == nil {
+		return fmt.Errorf("加密器未初始化，无法解密 system_settings(%s) 密钥", key)
 	}
 	plain, err := s.Cipher.Decrypt(raw, []byte("system-settings:"+key))
-	if err != nil || len(plain) == 0 {
-		return
+	if err != nil {
+		return fmt.Errorf("解密 system_settings(%s) 密钥失败: %w", key, err)
 	}
-	_ = json.Unmarshal(plain, out)
+	if len(plain) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(plain, out); err != nil {
+		return fmt.Errorf("解析 system_settings(%s) 密钥 JSON 失败: %w", key, err)
+	}
+	return nil
+}
+
+func (s *Service) decryptSecrets(key string, raw []byte, out any) {
+	_ = s.decryptSecretsStrict(key, raw, out)
 }
 
 func (s *Service) encryptSecrets(key string, in any) ([]byte, error) {
@@ -240,20 +253,23 @@ func (s *Service) encryptSecrets(key string, in any) ([]byte, error) {
 	return s.Cipher.Encrypt(raw, []byte("system-settings:"+key))
 }
 
-func (s *Service) loadRow(ctx context.Context, key string) (valBytes []byte, secBytes []byte, version int, updatedAt *time.Time, exists bool) {
+func (s *Service) loadRow(ctx context.Context, key string) (valBytes []byte, secBytes []byte, version int, updatedAt *time.Time, exists bool, err error) {
 	if s.Pool == nil {
-		return nil, nil, 0, nil, false
+		return nil, nil, 0, nil, false, nil
 	}
 	var ts time.Time
-	err := s.Pool.QueryRow(ctx, `
+	err = s.Pool.QueryRow(ctx, `
 		SELECT value, secrets_cipher, version, updated_at
 		FROM system_settings
 		WHERE key = $1
 	`, key).Scan(&valBytes, &secBytes, &version, &ts)
 	if err != nil {
-		return nil, nil, 0, nil, false
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil, 0, nil, false, nil
+		}
+		return nil, nil, 0, nil, false, err
 	}
-	return valBytes, secBytes, version, &ts, true
+	return valBytes, secBytes, version, &ts, true, nil
 }
 
 func (s *Service) saveRow(ctx context.Context, key string, val any, sec any, actorID *uuid.UUID) (int, time.Time, error) {
@@ -317,12 +333,19 @@ func (s *Service) defaultGeneral() (GeneralValue, GeneralSecrets) {
 	return v, sec
 }
 
-// LoadGeneral 读取合并环境变量回落后的 General 配置。
-func (s *Service) LoadGeneral(ctx context.Context) (GeneralValue, GeneralSecrets, int, *time.Time) {
+// LoadGeneralStrict 读取 General 配置，区分 pgx.ErrNoRows 与真实 DB 错误。
+func (s *Service) LoadGeneralStrict(ctx context.Context) (GeneralValue, GeneralSecrets, int, *time.Time, error) {
 	v, sec := s.defaultGeneral()
-	valBytes, secBytes, ver, ts, exists := s.loadRow(ctx, KeyGeneral)
+	valBytes, secBytes, ver, ts, exists, err := s.loadRow(ctx, KeyGeneral)
+	if err != nil {
+		return v, sec, 0, nil, fmt.Errorf("general_settings_load_failed: %w", err)
+	}
 	if exists {
-		_ = json.Unmarshal(valBytes, &v)
+		if len(valBytes) > 0 {
+			if err := json.Unmarshal(valBytes, &v); err != nil {
+				return v, sec, ver, ts, fmt.Errorf("general_settings_invalid: %w", err)
+			}
+		}
 		s.decryptSecrets(KeyGeneral, secBytes, &sec)
 	}
 	if strings.TrimSpace(v.BrandName) == "" {
@@ -334,6 +357,12 @@ func (s *Service) LoadGeneral(ctx context.Context) (GeneralValue, GeneralSecrets
 	if v.ClosureCoolingDays < 7 || v.ClosureCoolingDays > 90 {
 		v.ClosureCoolingDays = 30
 	}
+	return v, sec, ver, ts, nil
+}
+
+// LoadGeneral 读取合并环境变量回落后的 General 配置（兼容既有调用方）。
+func (s *Service) LoadGeneral(ctx context.Context) (GeneralValue, GeneralSecrets, int, *time.Time) {
+	v, sec, ver, ts, _ := s.LoadGeneralStrict(ctx)
 	return v, sec, ver, ts
 }
 
@@ -473,13 +502,22 @@ func (s *Service) defaultMail() (MailValue, MailSecrets) {
 	return v, sec
 }
 
-// LoadMail 读取邮件设置。
-func (s *Service) LoadMail(ctx context.Context) (MailValue, MailSecrets, int, *time.Time) {
+// LoadMailStrict 读取邮件设置，区分 pgx.ErrNoRows 与真实 DB/JSON/解密错误（严禁静默回退默认值）。
+func (s *Service) LoadMailStrict(ctx context.Context) (MailValue, MailSecrets, int, *time.Time, error) {
 	v, sec := s.defaultMail()
-	valBytes, secBytes, ver, ts, exists := s.loadRow(ctx, KeyMail)
+	valBytes, secBytes, ver, ts, exists, err := s.loadRow(ctx, KeyMail)
+	if err != nil {
+		return v, sec, 0, nil, fmt.Errorf("mail_settings_load_failed: %w", err)
+	}
 	if exists {
-		_ = json.Unmarshal(valBytes, &v)
-		s.decryptSecrets(KeyMail, secBytes, &sec)
+		if len(valBytes) > 0 {
+			if err := json.Unmarshal(valBytes, &v); err != nil {
+				return v, sec, ver, ts, fmt.Errorf("%w: 邮件配置 JSON 无效: %v", mail.ErrMailConfigInvalid, err)
+			}
+		}
+		if err := s.decryptSecretsStrict(KeyMail, secBytes, &sec); err != nil {
+			return v, sec, ver, ts, fmt.Errorf("%w: %v", mail.ErrMailConfigInvalid, err)
+		}
 	}
 	if v.SMTPPort <= 0 {
 		v.SMTPPort = 587
@@ -487,6 +525,12 @@ func (s *Service) LoadMail(ctx context.Context) (MailValue, MailSecrets, int, *t
 	if v.SMTPTestPort <= 0 {
 		v.SMTPTestPort = 10259
 	}
+	return v, sec, ver, ts, nil
+}
+
+// LoadMail 读取邮件设置（兼容既有后台处理器签名）。
+func (s *Service) LoadMail(ctx context.Context) (MailValue, MailSecrets, int, *time.Time) {
+	v, sec, ver, ts, _ := s.LoadMailStrict(ctx)
 	return v, sec, ver, ts
 }
 
@@ -502,7 +546,10 @@ func (s *Service) SaveMail(ctx context.Context, v MailValue, smtpPwd, sesKey, se
 		return 0, time.Time{}, errors.New("生产环境禁止启用 Mailpit 模式")
 	}
 	v.MailMode = mode
-	_, curSec, _, _ := s.LoadMail(ctx)
+	_, curSec, _, _, err := s.LoadMailStrict(ctx)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
 	if clearSMTP {
 		curSec.SMTPPassword = ""
 	} else if smtpPwd != nil && *smtpPwd != "" {
@@ -521,9 +568,12 @@ func (s *Service) SaveMail(ctx context.Context, v MailValue, smtpPwd, sesKey, se
 	return s.saveRow(ctx, KeyMail, v, curSec, actorID)
 }
 
-// BuildCatalog 加载合并数据库模板覆盖后的邮件模板目录。
+// BuildCatalog 加载合并数据库模板覆盖后的邮件模板目录（DB 读失败直接向上报错）。
 func (s *Service) BuildCatalog(ctx context.Context) (*mail.Catalog, error) {
-	g, _, _, _ := s.LoadGeneral(ctx)
+	g, _, _, _, err := s.LoadGeneralStrict(ctx)
+	if err != nil {
+		return nil, err
+	}
 	allowedHosts := extractHosts(s.Config.WebOrigin, s.Config.AppOrigin)
 	supportURL := strings.TrimRight(s.Config.WebOrigin, "/") + "/contact"
 	cat, err := mail.LoadCatalog(s.MailDir, g.BrandName, supportURL, allowedHosts)
@@ -532,34 +582,43 @@ func (s *Service) BuildCatalog(ctx context.Context) (*mail.Catalog, error) {
 	}
 	if s.Pool != nil {
 		rows, err := s.Pool.Query(ctx, `SELECT template_key, subject, body, cta FROM mail_template_overrides`)
-		if err == nil {
-			defer rows.Close()
-			for rows.Next() {
-				var k, subj, body, cta string
-				if rows.Scan(&k, &subj, &body, &cta) == nil {
-					if tpl, ok := cat.Templates[k]; ok {
-						tpl.Subject = subj
-						tpl.Body = body
-						tpl.CTA = cta
-						cat.Templates[k] = tpl
-					}
-				}
+		if err != nil {
+			return nil, fmt.Errorf("mail_template_overrides_load_failed: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var k, subj, body, cta string
+			if err := rows.Scan(&k, &subj, &body, &cta); err != nil {
+				return nil, fmt.Errorf("mail_template_overrides_scan_failed: %w", err)
 			}
+			if tpl, ok := cat.Templates[k]; ok {
+				tpl.Subject = subj
+				tpl.Body = body
+				tpl.CTA = cta
+				cat.Templates[k] = tpl
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return nil, fmt.Errorf("mail_template_overrides_iter_failed: %w", err)
 		}
 	}
 	return cat, nil
 }
 
 // BuildEffectiveSender 根据当前数据库系统设置构造生效邮件发送器（若 disabled 返回 nil, "disabled", nil）。
+// DB 读失败绝不回退默认值；ALLOW_REAL_EMAIL=false 且为 smtp/ses 时返回包裹 mail.ErrRealEmailDisabled 的错误；配置无效返回包裹 mail.ErrMailConfigInvalid 的错误。
 func (s *Service) BuildEffectiveSender(ctx context.Context, cat *mail.Catalog) (mail.Sender, string, error) {
-	mv, msec, _, _ := s.LoadMail(ctx)
+	mv, msec, _, _, err := s.LoadMailStrict(ctx)
+	if err != nil {
+		return nil, "", err
+	}
 	mode := strings.ToLower(strings.TrimSpace(mv.MailMode))
 	switch mode {
 	case "disabled":
 		return nil, "disabled", nil
 	case "smtp":
 		if !s.Config.AllowRealEmail {
-			return nil, "smtp", errors.New("real_email_disabled_by_env: 环境总开关 ALLOW_REAL_EMAIL=false，禁止通过 SMTP 发送真实外部邮件")
+			return nil, "smtp", fmt.Errorf("%w: 环境总开关 ALLOW_REAL_EMAIL=false，禁止通过 SMTP 发送真实外部邮件", mail.ErrRealEmailDisabled)
 		}
 		from := strings.TrimSpace(mv.MailFrom)
 		if from == "" && strings.Contains(mv.SMTPUsername, "@") {
@@ -574,10 +633,13 @@ func (s *Service) BuildEffectiveSender(ctx context.Context, cat *mail.Catalog) (
 			StartTLS: mv.SMTPStartTLS,
 			Catalog:  cat,
 		})
-		return sender, "smtp", err
+		if err != nil {
+			return nil, "smtp", fmt.Errorf("%w: %v", mail.ErrMailConfigInvalid, err)
+		}
+		return sender, "smtp", nil
 	case "ses":
 		if !s.Config.AllowRealEmail {
-			return nil, "ses", errors.New("real_email_disabled_by_env: 环境总开关 ALLOW_REAL_EMAIL=false，禁止通过 SES 发送真实外部邮件")
+			return nil, "ses", fmt.Errorf("%w: 环境总开关 ALLOW_REAL_EMAIL=false，禁止通过 SES 发送真实外部邮件", mail.ErrRealEmailDisabled)
 		}
 		sender, err := mail.NewSESSender(mail.SESConfig{
 			Region:           mv.AWSRegion,
@@ -588,20 +650,37 @@ func (s *Service) BuildEffectiveSender(ctx context.Context, cat *mail.Catalog) (
 			ConfigurationSet: mv.SESConfigurationSet,
 			Catalog:          cat,
 		})
-		return sender, "ses", err
+		if err != nil {
+			return nil, "ses", fmt.Errorf("%w: %v", mail.ErrMailConfigInvalid, err)
+		}
+		return sender, "ses", nil
 	case "mailpit", "":
 		sender, err := mail.NewMailpitSender(s.Config.AppEnv, mv.SMTPTestHost, mv.SMTPTestPort, mv.MailFrom, cat)
-		return sender, "mailpit", err
+		if err != nil {
+			return nil, "mailpit", fmt.Errorf("%w: %v", mail.ErrMailConfigInvalid, err)
+		}
+		return sender, "mailpit", nil
 	default:
-		return nil, mode, fmt.Errorf("不支持的邮件模式: %s", mode)
+		return nil, mode, fmt.Errorf("%w: 不支持的邮件模式 %q", mail.ErrMailConfigInvalid, mode)
 	}
 }
 
-// ResolveSender 供 Worker 动态使用（每次发送前读取最新覆盖模板与配置）。
+// ResolveSender 供 Worker 动态使用（每次发送前先校验邮件配置与环境总开关，再加载最新覆盖模板）。
 func (s *Service) ResolveSender(ctx context.Context) (mail.Sender, string, error) {
-	cat, err := s.BuildCatalog(ctx)
+	mv, _, _, _, err := s.LoadMailStrict(ctx)
 	if err != nil {
 		return nil, "", err
+	}
+	mode := strings.ToLower(strings.TrimSpace(mv.MailMode))
+	if mode == "disabled" {
+		return nil, "disabled", nil
+	}
+	if (mode == "smtp" || mode == "ses") && !s.Config.AllowRealEmail {
+		return nil, mode, fmt.Errorf("%w: 环境总开关 ALLOW_REAL_EMAIL=false，禁止通过 %s 发送真实外部邮件", mail.ErrRealEmailDisabled, strings.ToUpper(mode))
+	}
+	cat, err := s.BuildCatalog(ctx)
+	if err != nil {
+		return nil, mode, err
 	}
 	return s.BuildEffectiveSender(ctx, cat)
 }
@@ -741,8 +820,8 @@ func (s *Service) defaultPayments() (PaymentsValue, PaymentsSecrets) {
 // LoadPayments 读取支付设置。
 func (s *Service) LoadPayments(ctx context.Context) (PaymentsValue, PaymentsSecrets, int, *time.Time) {
 	v, sec := s.defaultPayments()
-	valBytes, secBytes, ver, ts, exists := s.loadRow(ctx, KeyPayments)
-	if exists {
+	valBytes, secBytes, ver, ts, exists, err := s.loadRow(ctx, KeyPayments)
+	if err == nil && exists {
 		_ = json.Unmarshal(valBytes, &v)
 		s.decryptSecrets(KeyPayments, secBytes, &sec)
 	}
@@ -818,8 +897,8 @@ func (s *Service) defaultLegal() LegalValue {
 // LoadLegal 读取法律主体变量配置。
 func (s *Service) LoadLegal(ctx context.Context) (LegalValue, int, *time.Time) {
 	v := s.defaultLegal()
-	valBytes, _, ver, ts, exists := s.loadRow(ctx, KeyLegal)
-	if exists {
+	valBytes, _, ver, ts, exists, err := s.loadRow(ctx, KeyLegal)
+	if err == nil && exists {
 		_ = json.Unmarshal(valBytes, &v)
 	}
 	return v, ver, ts
@@ -973,8 +1052,8 @@ func (s *Service) defaultSEO() SEOValue {
 // GetSEO 读取生效 SEO 与推广设置（DB 未配置时回落默认权威值）。
 func (s *Service) GetSEO(ctx context.Context) (SEOValue, int, *time.Time) {
 	v := s.defaultSEO()
-	valBytes, _, ver, ts, exists := s.loadRow(ctx, KeySEO)
-	if exists {
+	valBytes, _, ver, ts, exists, err := s.loadRow(ctx, KeySEO)
+	if err == nil && exists {
 		_ = json.Unmarshal(valBytes, &v)
 	}
 	if v.TwitterCard != "summary_large_image" && v.TwitterCard != "summary" {

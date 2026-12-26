@@ -45,6 +45,7 @@ type Service struct {
 	Region    string
 	Cipher    *crypto.Cipher
 	AppOrigin string
+	WebOrigin string
 }
 
 // NewService 创建工作空间服务。

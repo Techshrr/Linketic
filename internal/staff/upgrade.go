@@ -220,6 +220,7 @@ func (s *Service) HandleGetUpgradeOverview(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	ctx := r.Context()
+	s.ReconcileStaleUpgradeRuns(ctx)
 	cfgVal, cfgSec, _ := s.loadUpgradeConfig(ctx)
 	var activeRun map[string]any
 	recentRuns := make([]map[string]any, 0, 15)
@@ -668,6 +669,7 @@ func (s *Service) HandleExecuteUpgrade(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteConflict(w, r, "helper_not_configured", "未配置真实升级执行助手", "当前节点未配置 UPGRADE_HELPER_CMD，无法执行进程外原子替换；请先勾选「演练模式（Dry-run）」体验完整流程，或在宿主机部署 ops/upgrade/linketic-upgrade.sh。")
 		return
 	}
+	s.ReconcileStaleUpgradeRuns(r.Context())
 	var activeCnt int
 	_ = s.Pool.QueryRow(r.Context(), `
 		SELECT COUNT(*) FROM upgrade_runs
@@ -724,15 +726,150 @@ func (s *Service) HandleExecuteUpgrade(w http.ResponseWriter, r *http.Request) {
 			"--url", strings.TrimSpace(input.PackageURL),
 			"--sha256", strings.TrimSpace(input.PackageSHA256),
 		)
+		cmd.Env = append(os.Environ(), "LINKETIC_RUN_STATE_DIR="+s.upgradeRunStateDir())
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 		if err := cmd.Start(); err != nil {
 			s.appendUpgradeStep(context.Background(), runID, "failed", "launch", "error", "启动升级助手失败："+err.Error(), true)
 			httpapi.WriteInternal(w, r)
 			return
 		}
+		go s.watchUpgradeHelper(runID, cmd)
 	}
 
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"run_id": runID.String(), "dry_run": input.DryRun})
+}
+
+func (s *Service) upgradeRunStateDir() string {
+	return filepath.Join(s.upgradeBaseDir(), "run-states")
+}
+
+func (s *Service) effectiveUpgradeStaleTimeout() time.Duration {
+	if s.UpgradeStaleTimeout > 0 {
+		return s.UpgradeStaleTimeout
+	}
+	return 15 * time.Minute
+}
+
+type helperStateFile struct {
+	State      string `json:"state"`
+	Step       string `json:"step"`
+	Reason     string `json:"reason"`
+	FinishedAt string `json:"finished_at"`
+}
+
+func (s *Service) readHelperStateFile(runID uuid.UUID) (helperStateFile, bool) {
+	var st helperStateFile
+	p := filepath.Join(s.upgradeRunStateDir(), runID.String()+".status")
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return st, false
+	}
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return st, false
+	}
+	switch st.State {
+	case "succeeded", "rolled_back", "failed":
+		return st, true
+	default:
+		return st, false
+	}
+}
+
+func (s *Service) finalizeRunIfNonTerminal(ctx context.Context, runID uuid.UUID, state, step, status, detail string) {
+	entry, _ := json.Marshal([]upgradeStepLog{{
+		Step:   step,
+		Status: status,
+		Detail: detail,
+		At:     time.Now().UTC().Format(time.RFC3339),
+	}})
+	_, _ = s.Pool.Exec(ctx, `
+		UPDATE upgrade_runs
+		SET state = $2, step_logs = step_logs || $3::jsonb,
+		    error_message = CASE WHEN $4 = 'error' THEN $5 ELSE error_message END,
+		    finished_at = now()
+		WHERE id = $1
+		  AND finished_at IS NULL
+		  AND state IN ('pending','preflight','backing_up','migrating','swapping','verifying')
+	`, runID, state, entry, status, detail)
+}
+
+func (s *Service) watchUpgradeHelper(runID uuid.UUID, cmd *exec.Cmd) {
+	err := cmd.Wait()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if sf, ok := s.readHelperStateFile(runID); ok {
+		step := sf.Step
+		if step == "" {
+			step = "reconcile"
+		}
+		status := "ok"
+		if sf.State == "failed" {
+			status = "error"
+		} else if sf.State == "rolled_back" {
+			status = "warn"
+		}
+		detail := sf.Reason
+		if detail == "" {
+			detail = "从状态文件恢复终态: " + sf.State
+		}
+		s.finalizeRunIfNonTerminal(ctx, runID, sf.State, step, status, detail)
+		return
+	}
+	detail := "升级助手已退出但未写入数据库终态"
+	if err != nil {
+		detail = "升级助手异常退出: " + err.Error()
+	}
+	s.finalizeRunIfNonTerminal(ctx, runID, "failed", "watcher", "error", detail)
+}
+
+// ReconcileStaleUpgradeRuns 从状态文件回放终态，并将超时失联的非终态任务收敛为 failed。
+func (s *Service) ReconcileStaleUpgradeRuns(ctx context.Context) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT id, started_at
+		FROM upgrade_runs
+		WHERE finished_at IS NULL
+		  AND state IN ('pending','preflight','backing_up','migrating','swapping','verifying')
+	`)
+	if err != nil {
+		return
+	}
+	type activeItem struct {
+		id        uuid.UUID
+		startedAt time.Time
+	}
+	var items []activeItem
+	for rows.Next() {
+		var it activeItem
+		if rows.Scan(&it.id, &it.startedAt) == nil {
+			items = append(items, it)
+		}
+	}
+	rows.Close()
+
+	staleBefore := time.Now().UTC().Add(-s.effectiveUpgradeStaleTimeout())
+	for _, it := range items {
+		if sf, ok := s.readHelperStateFile(it.id); ok {
+			step := sf.Step
+			if step == "" {
+				step = "reconcile"
+			}
+			status := "ok"
+			if sf.State == "failed" {
+				status = "error"
+			} else if sf.State == "rolled_back" {
+				status = "warn"
+			}
+			detail := sf.Reason
+			if detail == "" {
+				detail = "从状态文件回放终态: " + sf.State
+			}
+			s.finalizeRunIfNonTerminal(ctx, it.id, sf.State, step, status, detail)
+			continue
+		}
+		if it.startedAt.Before(staleBefore) {
+			s.finalizeRunIfNonTerminal(ctx, it.id, "failed", "reconcile_timeout", "error", "升级任务超时失联且无终态记录，已收敛为 failed 以解除重试锁")
+		}
+	}
 }
 
 func (s *Service) runDryRunUpgrade(runID uuid.UUID, toVer string) {
@@ -817,6 +954,7 @@ func (s *Service) HandleRollbackUpgrade(w http.ResponseWriter, r *http.Request) 
 		httpapi.WriteConflict(w, r, "helper_not_configured", "未配置真实升级执行助手", "当前节点未配置 UPGRADE_HELPER_CMD，请在宿主机执行回滚脚本。")
 		return
 	}
+	s.ReconcileStaleUpgradeRuns(r.Context())
 	rbID := id.NewV7()
 	initLogs, _ := json.Marshal([]upgradeStepLog{{Step: "rollback_queued", Status: "ok", Detail: "已发起一键回滚至 " + targetFromVer, At: time.Now().UTC().Format(time.RFC3339)}})
 	if _, err := s.Pool.Exec(r.Context(), `
@@ -829,11 +967,13 @@ func (s *Service) HandleRollbackUpgrade(w http.ResponseWriter, r *http.Request) 
 	_ = writeStaffAudit(r.Context(), s.Pool, p, "staff.upgrade_rollback", "upgrade_run", &rbID, logx.RequestIDFromContext(r.Context()),
 		map[string]any{"target_run_id": targetID.String(), "backup_path": bakPath, "super_admin_override": true})
 	cmd := exec.Command(s.Config.UpgradeHelperCmd, "--run-id", rbID.String(), "--source", "rollback", "--backup-path", bakPath)
+	cmd.Env = append(os.Environ(), "LINKETIC_RUN_STATE_DIR="+s.upgradeRunStateDir())
 	if err := cmd.Start(); err != nil {
 		s.appendUpgradeStep(context.Background(), rbID, "failed", "launch", "error", "启动回滚助手失败："+err.Error(), true)
 		httpapi.WriteInternal(w, r)
 		return
 	}
+	go s.watchUpgradeHelper(rbID, cmd)
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"run_id": rbID.String()})
 }
 
@@ -842,6 +982,7 @@ func (s *Service) HandleGetUpgradeRun(w http.ResponseWriter, r *http.Request) {
 	if _, ok := requireAnyRole(w, r, "ops"); !ok {
 		return
 	}
+	s.ReconcileStaleUpgradeRuns(r.Context())
 	runID, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		httpapi.WriteNotFound(w, r)

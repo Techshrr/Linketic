@@ -102,6 +102,7 @@ type Service struct {
 	FetchObject  ObjectFetcher
 	ShortHost    string
 	FileHost     string
+	AppOrigin    string
 	Region       string
 	ShortScheme  string // 开发默认 http，生产强制 https
 	BlockedHosts []string

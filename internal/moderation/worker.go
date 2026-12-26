@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,6 +15,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/linketic/linketic/internal/adapter/threat"
+	"github.com/linketic/linketic/internal/messaging"
 	"github.com/linketic/linketic/internal/platform/crypto"
 	"github.com/linketic/linketic/internal/platform/id"
 	"github.com/linketic/linketic/internal/platform/outbox"
@@ -39,10 +41,14 @@ type ScanPayload struct {
 //   - 幂等结算/释放预占额度（基于 usage_ledger 中 reserve:<resID> 权威原 period_key，
 //     即使 v1 首审完成前即修改为 v2 触发 rescan，也绝不滞留 reserved 或重复扣减）
 type Worker struct {
-	Pool    *pgxpool.Pool
-	Redis   *goredis.Client
-	Scanner threat.Scanner
-	Logger  *slog.Logger
+	Pool            *pgxpool.Pool
+	Redis           *goredis.Client
+	Scanner         threat.Scanner
+	ScannerResolver func(ctx context.Context) (threat.Scanner, string, error)
+	Cipher          *crypto.Cipher
+	AppOrigin       string
+	WebOrigin       string
+	Logger          *slog.Logger
 }
 
 // HandleOutbox 处理单条 resource.scan 事件。
@@ -60,12 +66,34 @@ func (w *Worker) HandleOutbox(ctx context.Context, rec outbox.Record) error {
 		return errors.New("invalid_workspace_id")
 	}
 
-	// 1. 事务外执行安全扫描
-	scanCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	scanRes, scanErr := w.Scanner.ScanURL(scanCtx, p.TargetURL)
-	if scanErr != nil && scanRes.Verdict == "" {
-		scanRes = threat.Result{Verdict: threat.VerdictError, Provider: w.Scanner.Mode(), Reason: "扫描器异常"}
+	// 1. 事务外动态解析并执行安全扫描（若注入 ScannerResolver，失败绝不回落启动 w.Scanner）
+	activeScanner := w.Scanner
+	activeMode := ""
+	if w.ScannerResolver != nil {
+		resolved, mode, rErr := w.ScannerResolver(ctx)
+		if rErr != nil {
+			return fmt.Errorf("threat_scanner_resolve_failed: %w", rErr)
+		}
+		activeMode = mode
+		activeScanner = resolved
+	} else if activeScanner != nil {
+		activeMode = activeScanner.Mode()
+	}
+
+	var scanRes threat.Result
+	var scanErr error
+	if activeMode == "disabled" || activeScanner == nil {
+		if activeMode == "" {
+			activeMode = "disabled"
+		}
+		scanRes = threat.Result{Verdict: threat.VerdictError, Provider: activeMode, Reason: "后台已停用威胁检测，资源保持未发布待人工审核"}
+	} else {
+		scanCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		scanRes, scanErr = activeScanner.ScanURL(scanCtx, p.TargetURL)
+		if scanErr != nil && scanRes.Verdict == "" {
+			scanRes = threat.Result{Verdict: threat.VerdictError, Provider: activeScanner.Mode(), Reason: "扫描器异常"}
+		}
 	}
 	targetDigest := crypto.SHA256Bytes([]byte(p.TargetURL))
 
@@ -156,6 +184,28 @@ func (w *Worker) HandleOutbox(ctx context.Context, rec outbox.Record) error {
 				if err := finalizeReservation(ctx, pgtx, wsID, resID, reservePeriodKey, false); err != nil {
 					return err
 				}
+			}
+			if w.Cipher != nil {
+				appealBase := strings.TrimRight(strings.TrimSpace(w.AppOrigin), "/")
+				if appealBase == "" {
+					appealBase = "http://127.0.0.1:5173"
+				}
+				reasonText := strings.TrimSpace(scanRes.Reason)
+				if reasonText == "" {
+					reasonText = "目标地址未通过安全策略校验"
+				}
+				wsCopy := wsID
+				_, _ = messaging.EnqueueUserMail(ctx, pgtx, w.Cipher, createdBy, messaging.MailRequest{
+					WorkspaceID:      &wsCopy,
+					TemplateKey:      "restricted",
+					BusinessKey:      fmt.Sprintf("restricted:scan:%s:%d", resID.String(), p.Version),
+					ActionURL:        appealBase + "/appeals",
+					OptionalCategory: "resource_moderation",
+					Vars: map[string]string{
+						"reason": reasonText,
+						"ref":    resID.String(),
+					},
+				})
 			}
 		default:
 			// 超时/故障：保持未发布（draft/error），绝不自动判安全

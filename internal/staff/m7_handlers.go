@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/linketic/linketic/internal/httpapi"
+	"github.com/linketic/linketic/internal/messaging"
 	"github.com/linketic/linketic/internal/platform/audit"
 	"github.com/linketic/linketic/internal/platform/httpx"
 	"github.com/linketic/linketic/internal/platform/id"
@@ -23,6 +24,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/password"
 	"github.com/linketic/linketic/internal/platform/tx"
+	"github.com/linketic/linketic/internal/privacy"
 	"github.com/linketic/linketic/internal/resources"
 )
 
@@ -217,11 +219,12 @@ func (s *Service) HandleDecideAppeal(w http.ResponseWriter, r *http.Request) {
 		}
 		if newState == "approved" && objKind == "resource" {
 			// AT-034：申诉通过仅解除平台 blocked 封禁，保留用户原 paused/expired 态
+			var wsID, createdBy uuid.UUID
 			var curState string
 			var curPolicyVer int64
 			if err := pgtx.QueryRow(r.Context(), `
-				SELECT state, policy_version FROM resources WHERE id = $1 FOR UPDATE
-			`, objID).Scan(&curState, &curPolicyVer); err == nil {
+				SELECT workspace_id, created_by, state, policy_version FROM resources WHERE id = $1 FOR UPDATE
+			`, objID).Scan(&wsID, &createdBy, &curState, &curPolicyVer); err == nil {
 				newPolicyVer := curPolicyVer + 1
 				effect := "invalidate"
 				if curState == "active" {
@@ -236,6 +239,25 @@ func (s *Service) HandleDecideAppeal(w http.ResponseWriter, r *http.Request) {
 					ON CONFLICT (entity, entity_id, version) DO NOTHING
 				`, objID, newPolicyVer, effect)
 				wakeResID = objID
+				s.notifyResourceMail(r.Context(), pgtx, wsID, createdBy, "appeal_result",
+					"appeal_result:"+apID.String()+":"+newState,
+					s.appURL("/appeals"),
+					map[string]string{"ref": apID.String()[:8], "result": appealStateLabelZH(newState)},
+				)
+				s.notifyResourceMail(r.Context(), pgtx, wsID, createdBy, "restored",
+					fmt.Sprintf("appeal_restored:%s:%d", objID.String(), newPolicyVer),
+					s.workspaceURL(r.Context(), pgtx, wsID, "/resources"),
+					map[string]string{"ref": objID.String()[:8]},
+				)
+			}
+		} else if objKind == "resource" {
+			var wsID, createdBy uuid.UUID
+			if err := pgtx.QueryRow(r.Context(), `SELECT workspace_id, created_by FROM resources WHERE id = $1`, objID).Scan(&wsID, &createdBy); err == nil {
+				s.notifyResourceMail(r.Context(), pgtx, wsID, createdBy, "appeal_result",
+					"appeal_result:"+apID.String()+":"+newState,
+					s.appURL("/appeals"),
+					map[string]string{"ref": apID.String()[:8], "result": appealStateLabelZH(newState)},
+				)
 			}
 		}
 		auditFacts := map[string]any{"action": input.Action, "state": newState}
@@ -307,11 +329,11 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		var wsID uuid.UUID
 		var amountMinor int64
-		var status, invProviderRef, invPIRef, invChargeRef string
+		var status, currency, invProviderRef, invPIRef, invChargeRef string
 		if err := pgtx.QueryRow(r.Context(), `
-			SELECT workspace_id, amount_minor, status, provider_ref, COALESCE(payment_intent_ref,''), COALESCE(charge_ref,'')
+			SELECT workspace_id, amount_minor, status, currency, provider_ref, COALESCE(payment_intent_ref,''), COALESCE(charge_ref,'')
 			FROM invoices WHERE id = $1 FOR UPDATE
-		`, invID).Scan(&wsID, &amountMinor, &status, &invProviderRef, &invPIRef, &invChargeRef); err != nil {
+		`, invID).Scan(&wsID, &amountMinor, &status, &currency, &invProviderRef, &invPIRef, &invChargeRef); err != nil {
 			return err
 		}
 
@@ -415,6 +437,21 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 				UPDATE workspaces SET plan_id = $2 WHERE id = $1
 			`, wsID, freePlanID)
 		}
+		wsCopy := wsID
+		curLabel := strings.ToUpper(strings.TrimSpace(currency))
+		if curLabel == "" {
+			curLabel = "USD"
+		}
+		_, _ = messaging.EnqueueWorkspaceOwnerMail(r.Context(), pgtx, s.Cipher, wsID, messaging.MailRequest{
+			WorkspaceID: &wsCopy,
+			TemplateKey: "refunded",
+			BusinessKey: "staff_refunded:" + refID.String(),
+			ActionURL:   s.workspaceURL(r.Context(), pgtx, wsID, "/billing"),
+			Vars: map[string]string{
+				"amount": fmt.Sprintf("%s %.2f", curLabel, float64(input.AmountMinor)/100.0),
+				"ref":    invProviderRef,
+			},
+		})
 		return writeStaffAudit(r.Context(), pgtx, p, "staff.invoice_refunded", "invoice", &invID, logx.RequestIDFromContext(r.Context()),
 			map[string]any{"workspace_id": wsID.String(), "amount_minor": input.AmountMinor, "total_refunded": newTotal, "reason": reason})
 	})
@@ -627,6 +664,7 @@ func (s *Service) HandleActUser(w http.ResponseWriter, r *http.Request) {
 	}
 	var resMsg = "账号状态已更新。"
 	var wakeIDs []uuid.UUID
+	var closeAssets privacy.CloseAssetsResult
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		switch input.Action {
 		case "update":
@@ -676,52 +714,18 @@ func (s *Service) HandleActUser(w http.ResponseWriter, r *http.Request) {
 			if tag.RowsAffected() == 0 {
 				return pgx.ErrNoRows
 			}
-			_, _ = pgtx.Exec(r.Context(), `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, uid)
-			_, _ = pgtx.Exec(r.Context(), `UPDATE api_keys SET revoked_at = now() WHERE created_by = $1 AND revoked_at IS NULL`, uid)
-			// 关闭该用户的个人空间（若无其他 owner），并吊销该空间密钥、待接受邀请及边缘资源
-			var personalWSID uuid.UUID
-			if err := pgtx.QueryRow(r.Context(), `SELECT id FROM workspaces WHERE personal_for = $1 FOR UPDATE`, uid).Scan(&personalWSID); err == nil {
-				var otherOwners int
-				_ = pgtx.QueryRow(r.Context(), `
-					SELECT COUNT(*) FROM members WHERE workspace_id = $1 AND role = 'owner' AND user_id <> $2
-				`, personalWSID, uid).Scan(&otherOwners)
-				if otherOwners == 0 {
-					_, _ = pgtx.Exec(r.Context(), `UPDATE workspaces SET state = 'closed' WHERE id = $1`, personalWSID)
-					_, _ = pgtx.Exec(r.Context(), `UPDATE api_keys SET revoked_at = now() WHERE workspace_id = $1 AND revoked_at IS NULL`, personalWSID)
-					_, _ = pgtx.Exec(r.Context(), `
-						UPDATE invitations SET revoked_at = now()
-						WHERE workspace_id = $1 AND accepted_at IS NULL AND revoked_at IS NULL
-					`, personalWSID)
-					rRows, rErr := pgtx.Query(r.Context(), `
-						SELECT id, policy_version FROM resources
-						WHERE workspace_id = $1 AND deleted_at IS NULL FOR UPDATE
-					`, personalWSID)
-					if rErr == nil {
-						type rItem struct {
-							id uuid.UUID
-							pv int64
-						}
-						var rList []rItem
-						for rRows.Next() {
-							var it rItem
-							if rRows.Scan(&it.id, &it.pv) == nil {
-								rList = append(rList, it)
-							}
-						}
-						rRows.Close()
-						for _, it := range rList {
-							newPV := it.pv + 1
-							_, _ = pgtx.Exec(r.Context(), `UPDATE resources SET policy_version = $2, updated_at = now() WHERE id = $1`, it.id, newPV)
-							_, _ = pgtx.Exec(r.Context(), `
-								INSERT INTO edge_changes (entity, entity_id, version, effect)
-								VALUES ('resource', $1, $2, 'invalidate') ON CONFLICT (entity, entity_id, version) DO NOTHING
-							`, it.id, newPV)
-							wakeIDs = append(wakeIDs, it.id)
-						}
-					}
-				}
+			assets, err := privacy.ClosePersonalWorkspaceAndAssets(r.Context(), pgtx, uid)
+			if err != nil {
+				return err
 			}
+			closeAssets = assets
 			resMsg = "用户账号已关闭并吊销全部活跃会话、API 密钥及个人空间边缘资源。"
+			_, _ = messaging.EnqueueUserMail(r.Context(), pgtx, s.Cipher, uid, messaging.MailRequest{
+				TemplateKey: "closed",
+				BusinessKey: "account_closed:" + uid.String(),
+				ActionURL:   s.webURL("/contact"),
+				Vars:        map[string]string{"time": time.Now().UTC().Format("2006-01-02 15:04 UTC")},
+			})
 		default:
 			tag, err := pgtx.Exec(r.Context(), `
 				UPDATE users SET state = $2, auth_epoch = auth_epoch + CASE WHEN $2 = 'suspended' THEN 1 ELSE 0 END
@@ -759,6 +763,7 @@ func (s *Service) HandleActUser(w http.ResponseWriter, r *http.Request) {
 			_ = s.Redis.Publish(r.Context(), resources.EdgeWakeupChannel, rid.String()).Err()
 		}
 	}
+	privacy.PublishEdgeInvalidations(r.Context(), s.Redis, closeAssets)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": newState, "reason": resMsg})
 }
 
@@ -1061,9 +1066,10 @@ func (s *Service) HandleActResource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		var wsID, createdBy uuid.UUID
 		var curState, curReview string
 		var curPolicyVer int64
-		if err := pgtx.QueryRow(r.Context(), `SELECT state, review, policy_version FROM resources WHERE id = $1 FOR UPDATE`, rid).Scan(&curState, &curReview, &curPolicyVer); err != nil {
+		if err := pgtx.QueryRow(r.Context(), `SELECT workspace_id, created_by, state, review, policy_version FROM resources WHERE id = $1 FOR UPDATE`, rid).Scan(&wsID, &createdBy, &curState, &curReview, &curPolicyVer); err != nil {
 			return err
 		}
 		newPolicyVer := curPolicyVer + 1
@@ -1088,6 +1094,19 @@ func (s *Service) HandleActResource(w http.ResponseWriter, r *http.Request) {
 			INSERT INTO edge_changes (entity, entity_id, version, effect)
 			VALUES ('resource', $1, $2, $3) ON CONFLICT (entity, entity_id, version) DO NOTHING
 		`, rid, newPolicyVer, effect)
+		if input.Action == "suspend" || input.Action == "reject" {
+			s.notifyResourceMail(r.Context(), pgtx, wsID, createdBy, "restricted",
+				fmt.Sprintf("staff_res_restricted:%s:%d", rid.String(), newPolicyVer),
+				s.appURL("/appeals"),
+				map[string]string{"ref": rid.String()[:8], "reason": input.Reason},
+			)
+		} else if input.Action == "restore" || input.Action == "approve" {
+			s.notifyResourceMail(r.Context(), pgtx, wsID, createdBy, "restored",
+				fmt.Sprintf("staff_res_restored:%s:%d", rid.String(), newPolicyVer),
+				s.workspaceURL(r.Context(), pgtx, wsID, "/resources"),
+				map[string]string{"ref": rid.String()[:8]},
+			)
+		}
 		facts := map[string]any{"review": newRev, "prev_review": curReview, "reason": input.Reason}
 		if input.Action == "delete" {
 			facts["super_admin_override"] = true
@@ -1940,7 +1959,7 @@ func (s *Service) HandleActPrivacy(w http.ResponseWriter, r *http.Request) {
 	}
 	newState := ""
 	switch input.Action {
-	case "complete", "resolve":
+	case "complete", "resolve", "retry":
 		newState = "completed"
 	case "reject":
 		newState = "rejected"
@@ -1948,20 +1967,140 @@ func (s *Service) HandleActPrivacy(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteBadRequest(w, r, "不支持的隐私请求处理动作。", nil)
 		return
 	}
+	var reqKind string
+	if err := s.Pool.QueryRow(r.Context(), `SELECT kind FROM privacy_requests WHERE id = $1`, prid).Scan(&reqKind); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			httpapi.WriteNotFound(w, r)
+			return
+		}
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	if input.Action == "retry" && reqKind != "close" {
+		httpapi.WriteBadRequest(w, r, "仅账号注销请求支持重试动作。", nil)
+		return
+	}
+	reqIDStr := logx.RequestIDFromContext(r.Context())
+	if newState == "completed" && reqKind == "close" {
+		cRes, cErr := privacy.FinalizeCloseRequest(r.Context(), s.Pool, s.Redis, s.Cipher, privacy.CloseOptions{
+			RequestID:    prid,
+			RequireDue:   false,
+			AllowOnHold:  true,
+			ActorKind:    "staff",
+			ActorID:      &p.StaffID,
+			RequestIDStr: reqIDStr,
+			ActionURL:    s.webURL("/contact"),
+		})
+		if cErr != nil {
+			if errors.Is(cErr, privacy.ErrCloseRequestNotFound) {
+				httpapi.WriteNotFound(w, r)
+				return
+			}
+			httpapi.WriteInternal(w, r)
+			return
+		}
+		if cRes.Blocked || cRes.OnHold {
+			_ = writeStaffAudit(r.Context(), s.Pool, p, "staff.privacy_blocked", "privacy_request", &prid, reqIDStr,
+				map[string]any{"outcome": "blocked", "state": "on_hold", "blockers": cRes.Blockers, "action": input.Action, "reason": input.Reason})
+			httpx.WriteProblem(w, r, http.StatusConflict, "close_blocked", "账号注销存在阻断条件",
+				"请先解除以下阻断条件后再完成注销："+strings.Join(cRes.Blockers, "、"),
+				map[string]string{"state": "on_hold", "blockers": strings.Join(cRes.Blockers, ",")})
+			return
+		}
+		if cRes.NotDue {
+			_ = writeStaffAudit(r.Context(), s.Pool, p, "staff.privacy_not_due", "privacy_request", &prid, reqIDStr,
+				map[string]any{"outcome": "not_due", "state": cRes.State, "action": input.Action, "reason": input.Reason})
+			httpx.WriteProblem(w, r, http.StatusConflict, "close_not_due", "注销冷静期尚未届满",
+				"当前注销申请仍在冷静期内，暂不可完成注销。", map[string]string{"state": cRes.State})
+			return
+		}
+		if cRes.Cancelled {
+			_ = writeStaffAudit(r.Context(), s.Pool, p, "staff.privacy_cancelled", "privacy_request", &prid, reqIDStr,
+				map[string]any{"outcome": "cancelled", "state": "cancelled", "action": input.Action, "reason": input.Reason})
+			httpx.WriteProblem(w, r, http.StatusConflict, "privacy_request_cancelled", "注销申请已取消",
+				"用户已撤销该注销申请，无法再完成注销。", map[string]string{"state": "cancelled"})
+			return
+		}
+		if cRes.Rejected {
+			_ = writeStaffAudit(r.Context(), s.Pool, p, "staff.privacy_rejected", "privacy_request", &prid, reqIDStr,
+				map[string]any{"outcome": "rejected", "state": "rejected", "action": input.Action, "reason": input.Reason})
+			httpx.WriteProblem(w, r, http.StatusConflict, "privacy_request_rejected", "注销申请已驳回",
+				"该注销申请已被驳回，无法再完成注销。", map[string]string{"state": "rejected"})
+			return
+		}
+		if cRes.AlreadyClosed {
+			_ = writeStaffAudit(r.Context(), s.Pool, p, "staff.privacy_already_completed", "privacy_request", &prid, reqIDStr,
+				map[string]any{"outcome": "already_completed", "state": "completed", "already_closed": true, "action": input.Action, "reason": input.Reason})
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{
+				"state":          "completed",
+				"outcome":        "already_completed",
+				"already_closed": true,
+				"reason":         "该账号已完成注销。",
+			})
+			return
+		}
+		if cRes.Completed {
+			_ = writeStaffAudit(r.Context(), s.Pool, p, "staff.privacy_"+input.Action, "privacy_request", &prid, reqIDStr,
+				map[string]any{"outcome": "completed", "state": "completed", "already_closed": false, "reason": input.Reason})
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{
+				"state":          "completed",
+				"outcome":        "completed",
+				"already_closed": false,
+				"reason":         "账号注销已完成并停服个人空间与边缘资源。",
+			})
+			return
+		}
+		httpapi.WriteConflict(w, r, "privacy_request_finalized", "请求状态已变更", "当前隐私请求状态不允许完成注销。")
+		return
+	}
+	errFinalized := errors.New("privacy_request_finalized")
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
-		tag, err := pgtx.Exec(r.Context(), `UPDATE privacy_requests SET state = $2, finished_at = now() WHERE id = $1`, prid, newState)
-		if err != nil {
+		var lockedKind, lockedState string
+		var reqUserID uuid.UUID
+		var jobID *uuid.UUID
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT kind, state, user_id, job_id FROM privacy_requests WHERE id = $1 FOR UPDATE
+		`, prid).Scan(&lockedKind, &lockedState, &reqUserID, &jobID); err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 0 {
-			return pgx.ErrNoRows
+		if input.Action == "reject" {
+			if lockedState != "pending" && lockedState != "on_hold" {
+				return errFinalized
+			}
+			if _, err := pgtx.Exec(r.Context(), `
+				UPDATE privacy_requests SET state = 'rejected', finished_at = now() WHERE id = $1
+			`, prid); err != nil {
+				return err
+			}
+			if jobID != nil {
+				_, _ = pgtx.Exec(r.Context(), `UPDATE jobs SET state = 'failed', error_code = 'rejected', updated_at = now() WHERE id = $1`, *jobID)
+			}
+			if lockedKind == "close" {
+				_, _ = pgtx.Exec(r.Context(), `UPDATE users SET state = 'active' WHERE id = $1 AND state = 'closing'`, reqUserID)
+			}
+		} else {
+			if lockedState != "pending" && lockedState != "on_hold" {
+				return errFinalized
+			}
+			if _, err := pgtx.Exec(r.Context(), `
+				UPDATE privacy_requests SET state = $2, finished_at = now() WHERE id = $1
+			`, prid, newState); err != nil {
+				return err
+			}
+			if jobID != nil {
+				_, _ = pgtx.Exec(r.Context(), `UPDATE jobs SET state = 'succeeded', progress = 100, updated_at = now() WHERE id = $1`, *jobID)
+			}
 		}
-		return writeStaffAudit(r.Context(), pgtx, p, "staff.privacy_"+input.Action, "privacy_request", &prid, logx.RequestIDFromContext(r.Context()),
+		return writeStaffAudit(r.Context(), pgtx, p, "staff.privacy_"+input.Action, "privacy_request", &prid, reqIDStr,
 			map[string]any{"state": newState, "reason": input.Reason})
 	})
 	if txErr != nil {
 		if errors.Is(txErr, pgx.ErrNoRows) {
 			httpapi.WriteNotFound(w, r)
+			return
+		}
+		if errors.Is(txErr, errFinalized) {
+			httpapi.WriteConflict(w, r, "privacy_request_finalized", "请求已处于终态", "该隐私请求已完成、取消或驳回，不能再修改状态。")
 			return
 		}
 		httpapi.WriteInternal(w, r)
@@ -2219,4 +2358,17 @@ func (s *Service) HandleActStaff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": finalState, "reason": "员工账号状态已更新。"})
+}
+
+func appealStateLabelZH(state string) string {
+	switch state {
+	case "approved":
+		return "申诉通过，平台限制已解除"
+	case "rejected":
+		return "申诉未通过，维持原处理决定"
+	case "needs_info":
+		return "需要补充说明材料"
+	default:
+		return "已更新"
+	}
 }

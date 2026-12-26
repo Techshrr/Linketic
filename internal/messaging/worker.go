@@ -39,6 +39,25 @@ type Worker struct {
 	Logger         *slog.Logger
 }
 
+// recordMailAuditState 幂等写入或更新 mail_messages 审计状态（绝不覆盖已 sent 记录）。
+func (w *Worker) recordMailAuditState(ctx context.Context, msgID uuid.UUID, templateKey string, rcBytes, rdBytes []byte, dedupeKey, state, providerRef string) {
+	var refVal any
+	if strings.TrimSpace(providerRef) != "" {
+		refVal = strings.TrimSpace(providerRef)
+	}
+	_, _ = w.Pool.Exec(ctx, `
+		INSERT INTO mail_messages (id, template_key, recipient_cipher, recipient_digest, dedupe_key, provider_ref, state, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + interval '24 hours')
+		ON CONFLICT (dedupe_key) DO UPDATE
+		SET state = CASE WHEN mail_messages.state = 'sent' THEN 'sent' ELSE EXCLUDED.state END,
+		    provider_ref = CASE
+		        WHEN mail_messages.state = 'sent' THEN mail_messages.provider_ref
+		        WHEN EXCLUDED.provider_ref IS NOT NULL THEN EXCLUDED.provider_ref
+		        ELSE mail_messages.provider_ref
+		    END
+	`, msgID, templateKey, rcBytes, rdBytes, dedupeKey, refVal, state)
+}
+
 // HandleOutbox 处理单条 mail.send 事件：先幂等写 mail_messages，再解密并投递。
 func (w *Worker) HandleOutbox(ctx context.Context, rec outbox.Record) error {
 	var p MailPayload
@@ -67,35 +86,50 @@ func (w *Worker) HandleOutbox(ctx context.Context, rec outbox.Record) error {
 		msgID = parsed
 	}
 	if suppressed {
-		_, _ = w.Pool.Exec(ctx, `
-			INSERT INTO mail_messages (id, template_key, recipient_cipher, recipient_digest, dedupe_key, state, expires_at)
-			VALUES ($1, $2, $3, $4, $5, 'suppressed', now() + interval '24 hours')
-			ON CONFLICT (dedupe_key) DO NOTHING
-		`, msgID, p.TemplateKey, rcBytes, rdBytes, rec.BusinessKey)
+		w.recordMailAuditState(ctx, msgID, p.TemplateKey, rcBytes, rdBytes, rec.BusinessKey, "suppressed", "")
 		return nil
 	}
 
-	// 动态解析后台最新邮件通道与覆盖模板（DB 未配置则回落启动环境变量 Sender）
+	// 动态解析后台最新邮件通道与覆盖模板：若注入了 SenderResolver，解析失败严禁回落启动 w.Sender！
 	activeSender := w.Sender
 	if w.SenderResolver != nil {
 		resolved, mode, rErr := w.SenderResolver(ctx)
 		if rErr != nil {
-			if activeSender == nil {
-				return fmt.Errorf("mail_sender_resolve_failed: %w", rErr)
+			if errors.Is(rErr, mail.ErrRealEmailDisabled) {
+				// provider_ref 在 001_core.sql 有 UNIQUE 约束，附带 msgID 防止多封拦截邮件触发 23505 唯一冲突
+				w.recordMailAuditState(ctx, msgID, p.TemplateKey, rcBytes, rdBytes, rec.BusinessKey, "suppressed", "blocked:env_guard:"+msgID.String())
+				if w.Logger != nil {
+					w.Logger.Warn("邮件发送被环境总开关阻断，已标记 suppressed 不再重试",
+						slog.String("mode", mode),
+						slog.String("template", p.TemplateKey),
+						slog.String("error", rErr.Error()),
+					)
+				}
+				return rErr
 			}
+			w.recordMailAuditState(ctx, msgID, p.TemplateKey, rcBytes, rdBytes, rec.BusinessKey, "failed", "")
 			if w.Logger != nil {
-				w.Logger.Warn("动态解析系统邮件配置失败，回落默认 Sender", slog.String("mode", mode), slog.String("error", rErr.Error()))
+				w.Logger.Warn("动态解析系统邮件配置失败，按 fail-closed 拦截（禁止回落默认 Sender）",
+					slog.String("mode", mode),
+					slog.String("template", p.TemplateKey),
+					slog.String("error", rErr.Error()),
+				)
 			}
-		} else if mode == "disabled" {
-			_, _ = w.Pool.Exec(ctx, `
-				INSERT INTO mail_messages (id, template_key, recipient_cipher, recipient_digest, dedupe_key, state, expires_at)
-				VALUES ($1, $2, $3, $4, $5, 'suppressed', now() + interval '24 hours')
-				ON CONFLICT (dedupe_key) DO NOTHING
-			`, msgID, p.TemplateKey, rcBytes, rdBytes, rec.BusinessKey)
-			return nil
-		} else if resolved != nil {
-			activeSender = resolved
+			return fmt.Errorf("mail_sender_resolve_failed: %w", rErr)
 		}
+		if mode == "disabled" {
+			w.recordMailAuditState(ctx, msgID, p.TemplateKey, rcBytes, rdBytes, rec.BusinessKey, "suppressed", "blocked:mail_disabled:"+msgID.String())
+			return nil
+		}
+		if resolved == nil {
+			w.recordMailAuditState(ctx, msgID, p.TemplateKey, rcBytes, rdBytes, rec.BusinessKey, "failed", "")
+			return fmt.Errorf("%w: 解析器未返回有效发送器 (mode=%s)", mail.ErrMailConfigInvalid, mode)
+		}
+		activeSender = resolved
+	}
+	if activeSender == nil {
+		w.recordMailAuditState(ctx, msgID, p.TemplateKey, rcBytes, rdBytes, rec.BusinessKey, "failed", "")
+		return fmt.Errorf("%w: 未配置邮件发送器", mail.ErrMailConfigInvalid)
 	}
 
 	// 幂等登记 mail_messages
@@ -123,6 +157,10 @@ func (w *Worker) HandleOutbox(ctx context.Context, rec outbox.Record) error {
 		MessageID:   msgID.String(),
 	})
 	if err != nil {
+		if errors.Is(err, mail.ErrRealEmailDisabled) {
+			w.recordMailAuditState(ctx, msgID, p.TemplateKey, rcBytes, rdBytes, rec.BusinessKey, "suppressed", "blocked:env_guard:"+msgID.String())
+			return err
+		}
 		_, _ = w.Pool.Exec(ctx, `UPDATE mail_messages SET state = 'failed' WHERE dedupe_key = $1`, rec.BusinessKey)
 		return fmt.Errorf("smtp_send_failed: %w", err)
 	}

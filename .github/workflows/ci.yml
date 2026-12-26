@@ -14,20 +14,30 @@ concurrency:
 
 jobs:
   contracts-and-docs:
-    name: 契约与中文规范校验
+    name: 契约、安全审计、升级演练与中文规范校验
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: |
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: 校验 OpenAPI、operations.csv 与中文规范
+        run: |
           python -m venv .venv
           .venv/bin/pip install -r qa/requirements.txt
           .venv/bin/python qa/validate.py
+      - name: 校验契约与后端路由一致性
+        run: node tests/contract/route_parity_check.mjs
+      - name: 执行 M0 静态安全与规范审查
+        run: node tests/security/m0_static_audit.mjs --report
+      - name: 执行升级与回滚脚本沙箱演练（5 场景）
+        run: node scripts/upgrade-drill.mjs
 
   go-and-db:
-    name: Go 静态检查、迁移、冒烟与单测
+    name: Go 静态检查、迁移、冒烟、单测与核心集成测试
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -53,6 +63,20 @@ jobs:
           --health-interval=3s
           --health-timeout=3s
           --health-retries=20
+      mailpit:
+        image: axllent/mailpit:v1.21.8
+        env:
+          MP_SMTP_BIND_ADDR: 0.0.0.0:1025
+          MP_UI_BIND_ADDR: 0.0.0.0:8025
+          TZ: UTC
+        ports:
+          - 127.0.0.1:10259:1025
+          - 127.0.0.1:8025:8025
+        options: >-
+          --health-cmd="wget -q -O - http://127.0.0.1:8025/api/v1/info"
+          --health-interval=3s
+          --health-timeout=3s
+          --health-retries=20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -67,12 +91,21 @@ jobs:
           test -z "$(gofmt -l cmd internal)"
           go vet ./...
           go build ./...
-      - name: 空库迁移、db-smoke、幂等种子与竞态集成测试
+      - name: 空库迁移、db-smoke、幂等种子与竞态单测
         env:
           APP_ENV: test
+          REGION: global
           PGTZ: UTC
           POSTGRES_DSN: postgres://linketic_ci:ci_ephemeral_only_password@127.0.0.1:54329/linketic_test?sslmode=disable
           REDIS_URL: redis://127.0.0.1:63799/0
+          SMTP_TEST_HOST: 127.0.0.1
+          SMTP_TEST_PORT: "10259"
+          MAIL_MODE: mailpit
+          WEB_ORIGIN: http://127.0.0.1:4321
+          APP_ORIGIN: http://127.0.0.1:5173
+          STAFF_ORIGIN: http://127.0.0.1:5174
+          LINKETIC_MAILPIT_URL: http://127.0.0.1:8025
+          LINKETIC_APP_ORIGIN: http://127.0.0.1:5173
         run: |
           goose -dir db/postgres postgres "$POSTGRES_DSN" up
           test "$(psql -X "$POSTGRES_DSN" -Atc 'SHOW TimeZone')" = UTC
@@ -85,9 +118,104 @@ jobs:
             echo "ERROR: 检测到数据库或 Redis 集成测试被静默跳过！" >&2
             exit 1
           fi
+      - name: 免费 Runner 核心集成测试（M0 生产门禁、健康与隔离、M1 主链路、M2 身份与团队）
+        # 覆盖边界：本步骤使用免费 ubuntu-latest Runner + Postgres/Redis/Mailpit 容器，不启动 MinIO、ClickHouse、ClamAV 或真实第三方。
+        # - analytics-worker 在未配置 CLICKHOUSE_HTTP_URL/DSN 时以优雅降级模式运行（/livez=200，/readyz=200 或 503 降级）。
+        # - 文件上传/对象存储（MinIO）、分析事件落盘（ClickHouse）、浏览器 E2E、真实 OAuth/SES/Stripe/Cloudflare 需在专项环境单独验证。
+        env:
+          APP_ENV: test
+          REGION: global
+          PGTZ: UTC
+          POSTGRES_DSN: postgres://linketic_ci:ci_ephemeral_only_password@127.0.0.1:54329/linketic_test?sslmode=disable
+          REDIS_URL: redis://127.0.0.1:63799/0
+          SMTP_TEST_HOST: 127.0.0.1
+          SMTP_TEST_PORT: "10259"
+          MAIL_MODE: mailpit
+          WEB_ORIGIN: http://127.0.0.1:4321
+          APP_ORIGIN: http://127.0.0.1:5173
+          STAFF_ORIGIN: http://127.0.0.1:5174
+          AUTH_MODE: local_fixture
+          THREAT_MODE: fixture
+          BILLING_MODE: fixture
+          DOMAIN_MODE: fixture
+          FILESCAN_MODE: fixture
+          LINKETIC_CORE_API_URL: http://127.0.0.1:18080
+          LINKETIC_EDGE_ROUTER_URL: http://127.0.0.1:18081
+          LINKETIC_STAFF_API_URL: http://127.0.0.1:18082
+          LINKETIC_WORKER_URL: http://127.0.0.1:18083
+          LINKETIC_ANALYTICS_WORKER_URL: http://127.0.0.1:18084
+          LINKETIC_MAILPIT_URL: http://127.0.0.1:8025
+          LINKETIC_APP_ORIGIN: http://127.0.0.1:5173
+        run: |
+          set -euo pipefail
+          mkdir -p dist/bin /tmp/lk-ci-logs
+          go build -o dist/bin/core-api ./cmd/core-api
+          go build -o dist/bin/edge-router ./cmd/edge-router
+          go build -o dist/bin/worker ./cmd/worker
+          go build -o dist/bin/analytics-worker ./cmd/analytics-worker
+
+          # 临时随机密钥，仅用于当前 ephemeral CI job
+          export SESSION_SECRET="$(openssl rand -base64 36 | tr -d '\n')"
+          export FIELD_ENCRYPTION_KEY="$(openssl rand -base64 32 | tr -d '\n')"
+          export ANALYTICS_DAILY_KEY="$(openssl rand -base64 36 | tr -d '\n')"
+
           go test -race -v -tags=integration -run TestM0ProductionGuard ./tests/integration/... | tee go-test-guard.log
           if grep -E -e '--- SKIP:' go-test-guard.log; then
             echo "ERROR: 检测到 TestM0ProductionGuard 被跳过！" >&2
+            exit 1
+          fi
+
+          pids=()
+          cleanup() {
+            for pid in "${pids[@]:-}"; do
+              if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+                kill "$pid" 2>/dev/null || true
+              fi
+            done
+            wait || true
+          }
+          trap cleanup EXIT
+
+          ./dist/bin/core-api >/tmp/lk-ci-logs/core-api.log 2>&1 &
+          pids+=("$!")
+          ./dist/bin/edge-router >/tmp/lk-ci-logs/edge-router.log 2>&1 &
+          pids+=("$!")
+          ./dist/bin/worker >/tmp/lk-ci-logs/worker.log 2>&1 &
+          pids+=("$!")
+          ./dist/bin/analytics-worker >/tmp/lk-ci-logs/analytics-worker.log 2>&1 &
+          pids+=("$!")
+
+          wait_url() {
+            local url="$1"
+            for _ in $(seq 1 60); do
+              if curl -fsS "$url" >/dev/null 2>&1; then
+                return 0
+              fi
+              sleep 0.5
+            done
+            echo "ERROR: 服务未按时就绪: $url" >&2
+            for f in /tmp/lk-ci-logs/*.log; do
+              echo "=== $f (tail) ===" >&2
+              tail -n 60 "$f" >&2 || true
+            done
+            exit 1
+          }
+
+          wait_url http://127.0.0.1:18080/readyz
+          wait_url http://127.0.0.1:18081/readyz
+          wait_url http://127.0.0.1:18082/readyz
+          wait_url http://127.0.0.1:18083/readyz
+          wait_url http://127.0.0.1:18084/livez
+
+          if ! go test -race -v -tags=integration -run 'TestM0HealthAndIsolation|TestM1CoreFlow|TestM2' ./tests/integration/... | tee go-test-integration.log; then
+            for f in /tmp/lk-ci-logs/*.log; do
+              echo "=== $f (tail) ===" >&2
+              tail -n 60 "$f" >&2 || true
+            done
+            exit 1
+          fi
+          if grep -E -e '--- SKIP:' go-test-integration.log; then
+            echo "ERROR: 检测到核心集成测试被静默跳过！" >&2
             exit 1
           fi
 

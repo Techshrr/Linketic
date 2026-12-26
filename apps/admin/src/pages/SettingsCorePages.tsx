@@ -285,10 +285,7 @@ export function GeneralSettingsPage() {
                       <TextInput {...props} disabled={!canEdit} value={publicSecurityBeian} onChange={(e) => setPublicSecurityBeian(e.target.value)} placeholder="例如 京公网安备11010502000000号" />
                     )}
                   </Field>
-                  <Field
-                    label="密码最小长度（8–32 位）"
-                    help="默认 8 位（允许范围 8–32 位），系统始终强制包含大写字母、小写字母、数字与特殊符号 4 类混合并拦截常见弱口令。"
-                  >
+                  <Field label="密码最小长度（8–32 位）" help="默认 8 位（允许范围 8–32 位），系统始终强制包含大写字母、小写字母、数字与特殊符号 4 类混合并拦截常见弱口令。">
                     {(props) => (
                       <TextInput {...props} type="number" min="8" max="32" disabled={!canEdit} value={minPasswordLength} onChange={(e) => setMinPasswordLength(e.target.value)} />
                     )}
@@ -1163,10 +1160,10 @@ export function PaymentsSettingsPage() {
               </div>
             </section>
 
-            <aside className="space-y-5">
-              <section className="adm-panel space-y-3 p-6">
+            <aside className="min-w-0 space-y-5">
+              <section className="adm-panel min-w-0 space-y-3 p-6">
                 <h2 className="text-sm font-semibold text-[var(--fg)]">Webhook 回调地址</h2>
-                <CopyField label="Stripe Webhook Endpoint" value={data.webhook_url} />
+                <CopyField label="Stripe Webhook Endpoint" value={data.webhook_url} className="w-full" />
                 <p className="text-xs leading-relaxed text-[var(--muted)]">
                   请在支付平台控制台登记以上 HTTPS 回调地址，并确保签名密钥正确保存。
                 </p>

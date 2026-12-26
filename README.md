@@ -1,11 +1,11 @@
 # Linketic · 多租户链接与内容分发平台（当前基线 v1.1.2）
 
-**当前状态**：已完成 M0–M8、V4.5–V9.1 及 `v1.1.1` 复核整改加固（PR #4 已合入 `main`，数据库迁移版本 `7`），准备发布 **`v1.1.2`** 预发布候选版。正式收款、第三方登录真实联调、法务审签发布与生产在线升级仍处于受控关闭状态，须人工配置凭证并完成放行清单后启用。
+**当前状态**：已完成 M0–M8、V4.5–V9.1、`v1.1.1` 复核整改加固（PR #4 已合入 `main`，数据库迁移版本 `7`），并发布 **`v1.1.2`** 预发布候选版（`ad8c0cc` / Tag `v1.1.2`）；当前在整改分支 `fix/v1.1.2-review-remediation` 完成复查验收单第 1–6 项修复、**40 套邮件模板闭环（38 自动触发 + 1 显式人工广播 + 1 未来功能/人工办理）**、全平台功能复核及 UI/UX 专项验收，已推送分支待 PR 独立复查与 CI 验收（暂不合并 `main`、不创建 Tag/Release、不部署服务器）。正式收款、第三方登录真实联调、法务审签发布与生产在线升级仍处于受控关闭状态，须人工配置凭证并完成放行清单后启用。
 
 - **本地启动与验收入口**：`pnpm run doctor` → `pnpm infra:up` → `pnpm db:migrate` → `pnpm db:seed` → `pnpm dev`
-- **常用校验**：`pnpm lint` / `pnpm typecheck` / `pnpm test` / `pnpm build` / `node tests/contract/route_parity_check.mjs` / `node scripts/upgrade-drill.mjs` / `node scripts/release-gate.mjs --env-file ops/env.example`
+- **常用校验**：`pnpm lint` / `pnpm typecheck` / `pnpm test` / `pnpm build` / `node tests/contract/route_parity_check.mjs` / `node scripts/upgrade-drill.mjs` / `node scripts/dr-drill.mjs` / `node scripts/rollback-drill.mjs` / `node scripts/release-gate.mjs --env-file ops/env.example`
 - **运行时配置优先级**：详见 [docs/runtime-config-matrix.md](docs/runtime-config-matrix.md)
-- **邮件模板对照表**：详见 [qa/audit/mail-template-matrix.md](qa/audit/mail-template-matrix.md)
+- **邮件模板对照表（40 套：38+1+1）**：详见 [qa/audit/mail-template-matrix.md](qa/audit/mail-template-matrix.md)
 
 ---
 

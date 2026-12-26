@@ -20,6 +20,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/id"
 	"github.com/linketic/linketic/internal/platform/jsonx"
 	"github.com/linketic/linketic/internal/platform/tx"
+	"github.com/linketic/linketic/internal/privacy"
 )
 
 // StartSocialInput 对应 StartSocialInput。
@@ -684,7 +685,10 @@ func (s *Service) HandleGetPreferences(w http.ResponseWriter, r *http.Request) {
 	}
 	var cats []string
 	err := s.Pool.QueryRow(r.Context(), `SELECT optional_categories FROM notification_preferences WHERE user_id = $1`, p.UserID).Scan(&cats)
-	if errors.Is(err, pgx.ErrNoRows) || cats == nil {
+	if errors.Is(err, pgx.ErrNoRows) {
+		// 未自定义偏好时返回产品默认开启的可选类别（与 messaging.ShouldSendOptional 保持一致）
+		cats = []string{"resource_moderation", "workspace_invite"}
+	} else if cats == nil {
 		cats = []string{}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"categories": cats})
@@ -779,15 +783,20 @@ func (s *Service) HandlePrivacyRequest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if input.Kind == "close" {
-		// 唯一非个人团队 Owner 必须先移交或关闭团队
-		var teamOwnerCount int
-		_ = s.Pool.QueryRow(r.Context(), `
-			SELECT COUNT(*) FROM members m
-			JOIN workspaces w ON w.id = m.workspace_id
-			WHERE m.user_id = $1 AND m.role = 'owner' AND w.personal_for IS NULL AND w.state = 'active'
-		`, p.UserID).Scan(&teamOwnerCount)
-		if teamOwnerCount > 0 {
-			httpapi.WriteConflict(w, r, "last_owner", "仍担任团队所有者", "请先移交或关闭所有你负责的团队空间，再申请注销账号。")
+		blockers, err := privacy.CheckCloseBlockers(r.Context(), s.Pool, p.UserID)
+		if err != nil {
+			httpapi.WriteInternal(w, r)
+			return
+		}
+		for _, b := range blockers {
+			if b == "active_team_owner" {
+				httpapi.WriteConflict(w, r, "last_owner", "仍担任团队所有者", "请先移交或关闭所有你负责的团队空间，再申请注销账号。")
+				return
+			}
+		}
+		if len(blockers) > 0 {
+			httpx.WriteProblem(w, r, http.StatusConflict, "close_blocked", "当前无法提交注销申请",
+				"请先处理完个人空间的有效订阅、付费权益、未结账单或未决申诉举报后再申请注销。", map[string]string{"blockers": strings.Join(blockers, ",")})
 			return
 		}
 	}
@@ -831,6 +840,16 @@ func (s *Service) HandlePrivacyRequest(w http.ResponseWriter, r *http.Request) {
 			}
 			if _, err := pgtx.Exec(r.Context(), `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, p.UserID); err != nil {
 				return err
+			}
+			var primaryEmail, primaryEmailKey string
+			if qErr := pgtx.QueryRow(r.Context(), `SELECT address, email_key FROM user_emails WHERE user_id = $1 AND is_primary = true AND retired_at IS NULL LIMIT 1`, p.UserID).Scan(&primaryEmail, &primaryEmailKey); qErr == nil && primaryEmail != "" {
+				dueStr := time.Now().UTC().Add(30 * 24 * time.Hour).Format("2006-01-02 15:04 UTC")
+				privURL := strings.TrimRight(s.Config.AppOrigin, "/") + "/account/privacy"
+				if err := s.enqueueMail(r.Context(), pgtx, nil, "closing", "closing:"+jobID.String(), primaryEmail, primaryEmailKey, privURL, map[string]string{
+					"expires": dueStr,
+				}); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -901,11 +920,43 @@ func (s *Service) HandleCancelClosure(w http.ResponseWriter, r *http.Request) {
 		if err != nil || tag.RowsAffected() != 1 {
 			return errExpired
 		}
+		// 先锁用户行核验处于 closing 状态，绝不误激活已关户账号
+		var curUserState string
+		if err := pgtx.QueryRow(r.Context(), `SELECT state FROM users WHERE id = $1 FOR UPDATE`, userID).Scan(&curUserState); err != nil || curUserState != "closing" {
+			return errExpired
+		}
 		if _, err := pgtx.Exec(r.Context(), `UPDATE users SET state = 'active' WHERE id = $1 AND state = 'closing'`, userID); err != nil {
 			return err
 		}
-		_, err = pgtx.Exec(r.Context(), `UPDATE privacy_requests SET state = 'cancelled', finished_at = now() WHERE user_id = $1 AND kind = 'close' AND state = 'pending'`, userID)
-		return err
+		rows, err := pgtx.Query(r.Context(), `
+			UPDATE privacy_requests
+			SET state = 'cancelled', finished_at = now()
+			WHERE user_id = $1 AND kind = 'close' AND state IN ('pending','on_hold')
+			RETURNING job_id
+		`, userID)
+		if err != nil {
+			return err
+		}
+		var jobIDs []uuid.UUID
+		for rows.Next() {
+			var jid *uuid.UUID
+			if rows.Scan(&jid) == nil && jid != nil {
+				jobIDs = append(jobIDs, *jid)
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, jid := range jobIDs {
+			if _, err := pgtx.Exec(r.Context(), `
+				UPDATE jobs SET state = 'cancelled', updated_at = now()
+				WHERE id = $1 AND state NOT IN ('succeeded','cancelled')
+			`, jid); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if txErr != nil {
 		if errors.Is(txErr, errExpired) {

@@ -13,6 +13,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -35,6 +36,31 @@ func signStripeEvent(secret string, body []byte, now time.Time) string {
 	mac.Write([]byte("."))
 	mac.Write(body)
 	return fmt.Sprintf("t=%s,v1=%s", ts, hex.EncodeToString(mac.Sum(nil)))
+}
+
+var billingSettingsLocks sync.Map
+
+func acquireBillingSettingsLock(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	if _, loaded := billingSettingsLocks.LoadOrStore(t, true); loaded {
+		// 同一个测试多次调用 openBillingRemediationSvc 时直接复用已持有的会话级锁，避免自锁死
+		return
+	}
+	lockConn, err := pool.Acquire(context.Background())
+	if err != nil {
+		billingSettingsLocks.Delete(t)
+		t.Fatal(err)
+	}
+	if _, err := lockConn.Exec(context.Background(), `SELECT pg_advisory_lock(781234901234567)`); err != nil {
+		lockConn.Release()
+		billingSettingsLocks.Delete(t)
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = lockConn.Exec(context.Background(), `SELECT pg_advisory_unlock(781234901234567)`)
+		lockConn.Release()
+		billingSettingsLocks.Delete(t)
+	})
 }
 
 func openBillingRemediationSvc(t *testing.T, stripeBaseURL string, allowPaid bool) (*Service, *pgxpool.Pool, uuid.UUID, uuid.UUID, uuid.UUID) {
@@ -77,6 +103,8 @@ func openBillingRemediationSvc(t *testing.T, stripeBaseURL string, allowPaid boo
 	svc.Settings = setSvc
 
 	ctx := context.Background()
+	// 跨包并行测试互斥锁：每个 *testing.T 仅加锁一次，LIFO 确保 DELETE 清理结束后才解锁释放
+	acquireBillingSettingsLock(t, pool)
 	userID := id.NewV7()
 	wsID := id.NewV7()
 	sessID := id.NewV7()
