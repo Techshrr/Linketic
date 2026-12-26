@@ -69,6 +69,20 @@ func TestV9OverviewAndSystemSettings(t *testing.T) {
 	pool := svc.Pool
 	ctx := context.Background()
 
+	// 跨包并行测试互斥锁：序列化对全局单例表 system_settings 的读写与清理（LIFO：先注册解锁，再注册 DELETE）
+	lockConn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lockConn.Exec(ctx, `SELECT pg_advisory_lock(781234901234567)`); err != nil {
+		lockConn.Release()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = lockConn.Exec(context.Background(), `SELECT pg_advisory_unlock(781234901234567)`)
+		lockConn.Release()
+	})
+
 	superID, secID := id.NewV7(), id.NewV7()
 	sfx := strings.ReplaceAll(superID.String(), "-", "")[22:]
 	testDocVer := "v9-test-" + sfx

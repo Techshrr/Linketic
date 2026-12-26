@@ -4,31 +4,29 @@ import (
 	"context"
 	"log/slog"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	goredis "github.com/redis/go-redis/v9"
 
-	"github.com/linketic/linketic/internal/messaging"
-	"github.com/linketic/linketic/internal/platform/audit"
 	"github.com/linketic/linketic/internal/platform/crypto"
-	"github.com/linketic/linketic/internal/platform/tx"
+	"github.com/linketic/linketic/internal/privacy"
 )
 
-// PrivacyCloser 定期完成已过冷静期的账号注销请求，原子置 closed、记录审计并入队 closed 邮件。
+// PrivacyCloser 定期完成已过冷静期的账号注销请求，统一调用 internal/privacy 闭环与边缘失效。
 type PrivacyCloser struct {
 	Pool      *pgxpool.Pool
+	Redis     *goredis.Client
 	Cipher    *crypto.Cipher
 	AppOrigin string
 	WebOrigin string
 	Logger    *slog.Logger
 }
 
-// FinalizeDueClosuresOnce 扫描并完成到期注销请求，返回本次处理完成的数量。
+// FinalizeDueClosuresOnce 扫描并处理到期注销请求，返回本次完成关户的数量。
 func (c *PrivacyCloser) FinalizeDueClosuresOnce(ctx context.Context) (int, error) {
 	rows, err := c.Pool.Query(ctx, `
-		SELECT id, user_id, job_id
+		SELECT id
 		FROM privacy_requests
 		WHERE kind = 'close'
 		  AND state = 'pending'
@@ -40,16 +38,11 @@ func (c *PrivacyCloser) FinalizeDueClosuresOnce(ctx context.Context) (int, error
 	if err != nil {
 		return 0, err
 	}
-	type closeRow struct {
-		reqID  uuid.UUID
-		userID uuid.UUID
-		jobID  *uuid.UUID
-	}
-	var list []closeRow
+	var ids []uuid.UUID
 	for rows.Next() {
-		var r closeRow
-		if err := rows.Scan(&r.reqID, &r.userID, &r.jobID); err == nil {
-			list = append(list, r)
+		var rid uuid.UUID
+		if err := rows.Scan(&rid); err == nil {
+			ids = append(ids, rid)
 		}
 	}
 	rows.Close()
@@ -67,54 +60,20 @@ func (c *PrivacyCloser) FinalizeDueClosuresOnce(ctx context.Context) (int, error
 	contactURL := contactBase + "/contact"
 
 	completed := 0
-	for _, item := range list {
-		var didComplete bool
-		err := tx.WithTx(ctx, c.Pool, func(pgtx pgx.Tx) error {
-			tag, uErr := pgtx.Exec(ctx, `
-				UPDATE privacy_requests
-				SET state = 'completed', finished_at = now()
-				WHERE id = $1 AND state = 'pending'
-			`, item.reqID)
-			if uErr != nil || tag.RowsAffected() == 0 {
-				return uErr
-			}
-			if item.jobID != nil {
-				_, _ = pgtx.Exec(ctx, `UPDATE jobs SET state = 'succeeded', progress = 100, updated_at = now() WHERE id = $1`, *item.jobID)
-			}
-			if _, uErr := pgtx.Exec(ctx, `UPDATE users SET state = 'closed', auth_epoch = auth_epoch + 1 WHERE id = $1`, item.userID); uErr != nil {
-				return uErr
-			}
-			_, _ = pgtx.Exec(ctx, `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, item.userID)
-			nowStr := time.Now().UTC().Format("2006-01-02 15:04 UTC")
-			_, _ = audit.Record(ctx, pgtx, audit.Entry{
-				ActorKind:  "system",
-				Event:      "privacy.account_closed",
-				ObjectKind: "user",
-				ObjectID:   &item.userID,
-				RequestID:  "closed:" + item.reqID.String(),
-				Facts: map[string]any{
-					"privacy_request_id": item.reqID.String(),
-					"closed_at":          nowStr,
-				},
-			})
-			if c.Cipher != nil {
-				_, _ = messaging.EnqueueUserMail(ctx, pgtx, c.Cipher, item.userID, messaging.MailRequest{
-					TemplateKey: "closed",
-					BusinessKey: "closed:" + item.reqID.String(),
-					ActionURL:   contactURL,
-					Vars:        map[string]string{"time": nowStr},
-				})
-			}
-			didComplete = true
-			return nil
+	for _, reqID := range ids {
+		res, err := privacy.FinalizeCloseRequest(ctx, c.Pool, c.Redis, c.Cipher, privacy.CloseOptions{
+			RequestID:  reqID,
+			RequireDue: true,
+			ActorKind:  "system",
+			ActionURL:  contactURL,
 		})
 		if err != nil {
 			if c.Logger != nil {
-				c.Logger.Warn("完成到期注销请求失败", slog.String("request_id", item.reqID.String()), slog.String("error", err.Error()))
+				c.Logger.Warn("完成到期注销请求失败", slog.String("request_id", reqID.String()), slog.String("error", err.Error()))
 			}
 			continue
 		}
-		if didComplete {
+		if res.Completed {
 			completed++
 		}
 	}

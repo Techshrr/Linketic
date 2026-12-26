@@ -953,7 +953,7 @@ func (s *Service) HandleUpdateLegalDoc(w http.ResponseWriter, r *http.Request) {
 	digestHex := hex.EncodeToString(sum[:])
 
 	errImmutable := errors.New("version_immutable")
-	notifiedUsers := 0
+	enqueuedUsers, dedupedUsers, suppressedUsers, failedUsers := 0, 0, 0, 0
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		var legalVersionID uuid.UUID
 		if input.Published {
@@ -988,6 +988,7 @@ func (s *Service) HandleUpdateLegalDoc(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		// 仅当超管显式同时勾选 Published 与 NotifyUsers 时，为活跃已验证用户幂等广播政策更新邮件
+		enqueuedUsers, dedupedUsers, suppressedUsers, failedUsers = 0, 0, 0, 0
 		if input.Published && input.NotifyUsers {
 			rows, qErr := pgtx.Query(r.Context(), `
 				SELECT DISTINCT u.id, ue.address, ue.email_key
@@ -1016,7 +1017,7 @@ func (s *Service) HandleUpdateLegalDoc(w http.ResponseWriter, r *http.Request) {
 			policyURL := s.webURL("/legal/" + slug)
 			for _, rec := range recipients {
 				bizKey := fmt.Sprintf("policy:%s:%s:%s", slug, ver, rec.uid.String())
-				sent, err := messaging.EnqueueEmailMail(r.Context(), pgtx, s.Cipher, rec.addr, rec.emailKey, messaging.MailRequest{
+				status, err := messaging.EnqueueEmailMailDetailed(r.Context(), pgtx, s.Cipher, rec.addr, rec.emailKey, messaging.MailRequest{
 					TemplateKey: "policy",
 					BusinessKey: bizKey,
 					ActionURL:   policyURL,
@@ -1025,8 +1026,13 @@ func (s *Service) HandleUpdateLegalDoc(w http.ResponseWriter, r *http.Request) {
 						"time":     effTime,
 					},
 				})
-				if err == nil && sent {
-					notifiedUsers++
+				if err != nil {
+					failedUsers++
+					continue
+				}
+				switch status {
+				case messaging.MailStatusEnqueued:
+					enqueuedUsers++
 					if legalVersionID != uuid.Nil {
 						if sp, spErr := pgtx.Begin(r.Context()); spErr == nil {
 							_, insErr := sp.Exec(r.Context(), `
@@ -1041,6 +1047,12 @@ func (s *Service) HandleUpdateLegalDoc(w http.ResponseWriter, r *http.Request) {
 							}
 						}
 					}
+				case messaging.MailStatusDeduplicated:
+					dedupedUsers++
+				case messaging.MailStatusSuppressed:
+					suppressedUsers++
+				default:
+					failedUsers++
 				}
 			}
 		}
@@ -1050,7 +1062,11 @@ func (s *Service) HandleUpdateLegalDoc(w http.ResponseWriter, r *http.Request) {
 				"version":              ver,
 				"published":            input.Published,
 				"notify_users":         input.Published && input.NotifyUsers,
-				"notified_users":       notifiedUsers,
+				"notified_users":       enqueuedUsers,
+				"enqueued_users":       enqueuedUsers,
+				"deduped_users":        dedupedUsers,
+				"suppressed_users":     suppressedUsers,
+				"failed_users":         failedUsers,
 				"digest":               digestHex,
 				"super_admin_override": true,
 			})

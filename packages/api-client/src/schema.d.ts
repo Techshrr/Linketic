@@ -525,7 +525,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 数据请求 */
+        /**
+         * 数据请求
+         * @description 提交个人数据请求。其中 kind=close 发起 30 天冷静期账号注销；kind=export 自助在线导出暂未开放（返回 501 feature_unavailable），请通过工单中心 /tickets 人工办理。
+         */
         post: operations["privacyRequest"];
         delete?: never;
         options?: never;
@@ -5465,13 +5468,22 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 成功 */
+            /** @description 成功（已接受注销申请或数据请求任务） */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["Job"];
+                };
+            };
+            /** @description 功能暂未开放（kind=export 自助导出暂未开放，请通过工单中心 /tickets 人工办理） */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description 请求失败 */
@@ -8030,8 +8042,8 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 成功 */
-            200: {
+            /** @description 已创建 */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -528,9 +528,51 @@ func TestStripeBasilLifecycle(t *testing.T) {
 	assertEvent(evFullRef, "processed")
 	assertInvoice(inv2Ref, 2900, "refunded")
 	assertSubStatus(subRef, "canceled")
-	assertPlan(freePlanID)
 	assertEntitlementEnd("stripe:"+subRef, fullRefTime, false)
-	assertEntitlementEnd("stripe:cs:"+prepaidCS, fullRefTime, false)
+	// 多权益隔离：退订循环账单 inv2Ref 不得误伤独立的预付权益 prepaidCS，空间仍保持 Pro
+	assertPlan(proPlanID)
+	assertEntitlementEnd("stripe:cs:"+prepaidCS, p2Start.AddDate(0, 1, 0), true)
+
+	// 继续退掉最后一条独立预付权益 prepaidCS 后，才收回至 Free 并保留全部资产
+	evPrepaidRef := "evt_remed_" + sfx + "_basil_prerefund"
+	prepaidRefTime := p2Start.Add(6 * time.Hour)
+	prepaidRefBody, _ := json.Marshal(map[string]any{
+		"id":          evPrepaidRef,
+		"type":        "charge.refunded",
+		"api_version": StripeAPIVersion,
+		"created":     prepaidRefTime.Unix(),
+		"data": map[string]any{
+			"object": map[string]any{
+				"id":              "ch_basil_prepaid_" + sfx,
+				"invoice":         prepaidCS,
+				"payment_intent":  "pi_basil_prepaid_" + sfx,
+				"amount_refunded": 9900,
+				"currency":        "usd",
+			},
+		},
+	})
+	if rec := postStripeCallback(svc, prepaidRefBody); rec.Code != http.StatusOK {
+		t.Fatalf("场景7 独立预付全额退款失败: %d %s", rec.Code, rec.Body.String())
+	}
+	assertEvent(evPrepaidRef, "processed")
+	assertInvoice(prepaidCS, 9900, "refunded")
+	assertEntitlementEnd("stripe:cs:"+prepaidCS, prepaidRefTime, false)
+	// 场景4 补建的 orphanSubRef 仍处于 active Pro，先校验多权益/订阅隔离仍保留 Pro，再取消该订阅后回退 Free
+	assertPlan(proPlanID)
+	evOrphanDel := "evt_remed_" + sfx + "_basil_orphandel"
+	orphanDelBody, _ := json.Marshal(map[string]any{
+		"id":          evOrphanDel,
+		"type":        "customer.subscription.deleted",
+		"api_version": StripeAPIVersion,
+		"created":     prepaidRefTime.Add(time.Minute).Unix(),
+		"data": map[string]any{
+			"object": map[string]any{"id": orphanSubRef, "status": "canceled"},
+		},
+	})
+	if rec := postStripeCallback(svc, orphanDelBody); rec.Code != http.StatusOK {
+		t.Fatalf("场景7 取消 orphanSubRef 失败: %d %s", rec.Code, rec.Body.String())
+	}
+	assertPlan(freePlanID)
 
 	// 资产保留校验（AT-057）：文件和域名绝不能被删除或释放
 	var filesKept, domainsKept int

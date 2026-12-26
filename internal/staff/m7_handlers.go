@@ -24,6 +24,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/password"
 	"github.com/linketic/linketic/internal/platform/tx"
+	"github.com/linketic/linketic/internal/privacy"
 	"github.com/linketic/linketic/internal/resources"
 )
 
@@ -663,6 +664,7 @@ func (s *Service) HandleActUser(w http.ResponseWriter, r *http.Request) {
 	}
 	var resMsg = "账号状态已更新。"
 	var wakeIDs []uuid.UUID
+	var closeAssets privacy.CloseAssetsResult
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		switch input.Action {
 		case "update":
@@ -712,51 +714,11 @@ func (s *Service) HandleActUser(w http.ResponseWriter, r *http.Request) {
 			if tag.RowsAffected() == 0 {
 				return pgx.ErrNoRows
 			}
-			_, _ = pgtx.Exec(r.Context(), `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, uid)
-			_, _ = pgtx.Exec(r.Context(), `UPDATE api_keys SET revoked_at = now() WHERE created_by = $1 AND revoked_at IS NULL`, uid)
-			// 关闭该用户的个人空间（若无其他 owner），并吊销该空间密钥、待接受邀请及边缘资源
-			var personalWSID uuid.UUID
-			if err := pgtx.QueryRow(r.Context(), `SELECT id FROM workspaces WHERE personal_for = $1 FOR UPDATE`, uid).Scan(&personalWSID); err == nil {
-				var otherOwners int
-				_ = pgtx.QueryRow(r.Context(), `
-					SELECT COUNT(*) FROM members WHERE workspace_id = $1 AND role = 'owner' AND user_id <> $2
-				`, personalWSID, uid).Scan(&otherOwners)
-				if otherOwners == 0 {
-					_, _ = pgtx.Exec(r.Context(), `UPDATE workspaces SET state = 'closed' WHERE id = $1`, personalWSID)
-					_, _ = pgtx.Exec(r.Context(), `UPDATE api_keys SET revoked_at = now() WHERE workspace_id = $1 AND revoked_at IS NULL`, personalWSID)
-					_, _ = pgtx.Exec(r.Context(), `
-						UPDATE invitations SET revoked_at = now()
-						WHERE workspace_id = $1 AND accepted_at IS NULL AND revoked_at IS NULL
-					`, personalWSID)
-					rRows, rErr := pgtx.Query(r.Context(), `
-						SELECT id, policy_version FROM resources
-						WHERE workspace_id = $1 AND deleted_at IS NULL FOR UPDATE
-					`, personalWSID)
-					if rErr == nil {
-						type rItem struct {
-							id uuid.UUID
-							pv int64
-						}
-						var rList []rItem
-						for rRows.Next() {
-							var it rItem
-							if rRows.Scan(&it.id, &it.pv) == nil {
-								rList = append(rList, it)
-							}
-						}
-						rRows.Close()
-						for _, it := range rList {
-							newPV := it.pv + 1
-							_, _ = pgtx.Exec(r.Context(), `UPDATE resources SET policy_version = $2, updated_at = now() WHERE id = $1`, it.id, newPV)
-							_, _ = pgtx.Exec(r.Context(), `
-								INSERT INTO edge_changes (entity, entity_id, version, effect)
-								VALUES ('resource', $1, $2, 'invalidate') ON CONFLICT (entity, entity_id, version) DO NOTHING
-							`, it.id, newPV)
-							wakeIDs = append(wakeIDs, it.id)
-						}
-					}
-				}
+			assets, err := privacy.ClosePersonalWorkspaceAndAssets(r.Context(), pgtx, uid)
+			if err != nil {
+				return err
 			}
+			closeAssets = assets
 			resMsg = "用户账号已关闭并吊销全部活跃会话、API 密钥及个人空间边缘资源。"
 			_, _ = messaging.EnqueueUserMail(r.Context(), pgtx, s.Cipher, uid, messaging.MailRequest{
 				TemplateKey: "closed",
@@ -801,6 +763,7 @@ func (s *Service) HandleActUser(w http.ResponseWriter, r *http.Request) {
 			_ = s.Redis.Publish(r.Context(), resources.EdgeWakeupChannel, rid.String()).Err()
 		}
 	}
+	privacy.PublishEdgeInvalidations(r.Context(), s.Redis, closeAssets)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": newState, "reason": resMsg})
 }
 
@@ -2004,6 +1967,52 @@ func (s *Service) HandleActPrivacy(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteBadRequest(w, r, "不支持的隐私请求处理动作。", nil)
 		return
 	}
+	if newState == "completed" {
+		var reqKind string
+		if err := s.Pool.QueryRow(r.Context(), `SELECT kind FROM privacy_requests WHERE id = $1`, prid).Scan(&reqKind); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				httpapi.WriteNotFound(w, r)
+				return
+			}
+			httpapi.WriteInternal(w, r)
+			return
+		}
+		if reqKind == "close" {
+			cRes, cErr := privacy.FinalizeCloseRequest(r.Context(), s.Pool, s.Redis, s.Cipher, privacy.CloseOptions{
+				RequestID:    prid,
+				RequireDue:   false,
+				ActorKind:    "staff",
+				ActorID:      &p.StaffID,
+				RequestIDStr: logx.RequestIDFromContext(r.Context()),
+				ActionURL:    s.webURL("/contact"),
+			})
+			if cErr != nil {
+				if errors.Is(cErr, privacy.ErrCloseRequestNotFound) {
+					httpapi.WriteNotFound(w, r)
+					return
+				}
+				httpapi.WriteInternal(w, r)
+				return
+			}
+			if cRes.Blocked {
+				httpx.WriteProblem(w, r, http.StatusConflict, "close_blocked", "账号注销存在阻断条件",
+					"请先解除以下阻断条件后再完成注销："+strings.Join(cRes.Blockers, "、"), map[string]string{"blockers": strings.Join(cRes.Blockers, ",")})
+				return
+			}
+			_ = writeStaffAudit(r.Context(), s.Pool, p, "staff.privacy_"+input.Action, "privacy_request", &prid, logx.RequestIDFromContext(r.Context()),
+				map[string]any{"state": "completed", "reason": input.Reason, "already_closed": cRes.AlreadyClosed, "cancelled": cRes.Cancelled})
+			outState := "completed"
+			outMsg := "账号注销已完成并停服个人空间与边缘资源。"
+			if cRes.Cancelled {
+				outState = "cancelled"
+				outMsg = "用户已撤销注销申请，请求已标记为取消。"
+			} else if cRes.AlreadyClosed {
+				outMsg = "该账号已完成注销。"
+			}
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": outState, "reason": outMsg})
+			return
+		}
+	}
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		var reqKind string
 		var reqUserID uuid.UUID
@@ -2012,19 +2021,6 @@ func (s *Service) HandleActPrivacy(w http.ResponseWriter, r *http.Request) {
 			RETURNING kind, user_id
 		`, prid, newState).Scan(&reqKind, &reqUserID); err != nil {
 			return err
-		}
-		if newState == "completed" && reqKind == "close" {
-			_, _ = pgtx.Exec(r.Context(), `
-				UPDATE users SET state = 'closed', closed_at = COALESCE(closed_at, now()), auth_epoch = auth_epoch + 1
-				WHERE id = $1 AND state = 'closing'
-			`, reqUserID)
-			_, _ = pgtx.Exec(r.Context(), `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, reqUserID)
-			_, _ = messaging.EnqueueUserMail(r.Context(), pgtx, s.Cipher, reqUserID, messaging.MailRequest{
-				TemplateKey: "closed",
-				BusinessKey: "account_closed:" + reqUserID.String(),
-				ActionURL:   s.webURL("/contact"),
-				Vars:        map[string]string{"time": time.Now().UTC().Format("2006-01-02 15:04 UTC")},
-			})
 		}
 		return writeStaffAudit(r.Context(), pgtx, p, "staff.privacy_"+input.Action, "privacy_request", &prid, logx.RequestIDFromContext(r.Context()),
 			map[string]any{"state": newState, "reason": input.Reason})

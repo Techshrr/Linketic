@@ -68,14 +68,28 @@ func defaultOptionalPreference(cat string) bool {
 	}
 }
 
-// EnqueueEmailMail 对已知收件人邮箱直接加密并幂等写入 mail.send outbox 事件。
-func EnqueueEmailMail(ctx context.Context, q outbox.Execer, cip *crypto.Cipher, toEmail, emailKey string, req MailRequest) (bool, error) {
+// MailEnqueueStatus 表示一次邮件入队尝试的精确结果。
+type MailEnqueueStatus string
+
+const (
+	// MailStatusEnqueued 本次真实新增了 outbox 待投递记录。
+	MailStatusEnqueued MailEnqueueStatus = "enqueued"
+	// MailStatusDeduplicated 命中 outbox(topic, business_key) 幂等去重，未新增邮件。
+	MailStatusDeduplicated MailEnqueueStatus = "deduplicated"
+	// MailStatusSuppressed 因用户偏好关闭、缺少可用邮箱或未配置加密器而跳过发送。
+	MailStatusSuppressed MailEnqueueStatus = "suppressed"
+	// MailStatusFailed 加密或写入 outbox 失败。
+	MailStatusFailed MailEnqueueStatus = "failed"
+)
+
+// EnqueueEmailMailDetailed 对已知收件人邮箱加密并幂等写入 mail.send outbox 事件，返回精确入队状态。
+func EnqueueEmailMailDetailed(ctx context.Context, q outbox.Execer, cip *crypto.Cipher, toEmail, emailKey string, req MailRequest) (MailEnqueueStatus, error) {
 	if cip == nil || q == nil {
-		return false, nil
+		return MailStatusSuppressed, nil
 	}
 	addr := strings.TrimSpace(toEmail)
 	if addr == "" || !strings.Contains(addr, "@") {
-		return false, nil
+		return MailStatusSuppressed, nil
 	}
 	ek := strings.ToLower(strings.TrimSpace(emailKey))
 	if ek == "" {
@@ -83,7 +97,7 @@ func EnqueueEmailMail(ctx context.Context, q outbox.Execer, cip *crypto.Cipher, 
 	}
 	actionURL := strings.TrimSpace(req.ActionURL)
 	if actionURL == "" {
-		return false, errors.New("mail action_url 不能为空")
+		return MailStatusFailed, errors.New("mail action_url 不能为空")
 	}
 	vars := req.Vars
 	if vars == nil {
@@ -93,9 +107,9 @@ func EnqueueEmailMail(ctx context.Context, q outbox.Execer, cip *crypto.Cipher, 
 	aad := "mail:" + mailID.String()
 	rc, err := cip.Encrypt([]byte(addr), []byte(aad))
 	if err != nil {
-		return false, err
+		return MailStatusFailed, err
 	}
-	_, err = outbox.Enqueue(ctx, q, outbox.Event{
+	_, inserted, err := outbox.EnqueueWithInserted(ctx, q, outbox.Event{
 		WorkspaceID: req.WorkspaceID,
 		Topic:       "mail.send",
 		BusinessKey: req.BusinessKey,
@@ -110,20 +124,32 @@ func EnqueueEmailMail(ctx context.Context, q outbox.Execer, cip *crypto.Cipher, 
 		},
 	})
 	if err != nil {
-		return false, err
+		return MailStatusFailed, err
 	}
-	return true, nil
+	if !inserted {
+		return MailStatusDeduplicated, nil
+	}
+	return MailStatusEnqueued, nil
 }
 
-// EnqueueUserMail 查询用户主邮箱（优先已验证、未退役），校验可选通知偏好后幂等入队 mail.send。
-// 返回 enqueued=true 表示已写入 outbox；无可用邮箱或被用户偏好抑制时返回 (false, nil)。
-func EnqueueUserMail(ctx context.Context, q QueryExecer, cip *crypto.Cipher, userID uuid.UUID, req MailRequest) (bool, error) {
+// EnqueueEmailMail 对已知收件人邮箱直接加密并幂等写入 mail.send outbox 事件。
+// 仅在本次真实新增 outbox 记录时返回 true。
+func EnqueueEmailMail(ctx context.Context, q outbox.Execer, cip *crypto.Cipher, toEmail, emailKey string, req MailRequest) (bool, error) {
+	status, err := EnqueueEmailMailDetailed(ctx, q, cip, toEmail, emailKey, req)
+	return status == MailStatusEnqueued, err
+}
+
+// EnqueueUserMailDetailed 查询用户主邮箱（优先已验证、未退役），校验可选通知偏好后幂等入队 mail.send。
+func EnqueueUserMailDetailed(ctx context.Context, q QueryExecer, cip *crypto.Cipher, userID uuid.UUID, req MailRequest) (MailEnqueueStatus, error) {
 	if cip == nil || q == nil || userID == uuid.Nil {
-		return false, nil
+		return MailStatusSuppressed, nil
 	}
 	allowed, err := ShouldSendOptional(ctx, q, userID, req.OptionalCategory)
-	if err != nil || !allowed {
-		return false, err
+	if err != nil {
+		return MailStatusFailed, err
+	}
+	if !allowed {
+		return MailStatusSuppressed, nil
 	}
 	var toEmail, emailKey string
 	err = q.QueryRow(ctx, `
@@ -135,17 +161,24 @@ func EnqueueUserMail(ctx context.Context, q QueryExecer, cip *crypto.Cipher, use
 	`, userID).Scan(&toEmail, &emailKey)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return false, nil
+			return MailStatusSuppressed, nil
 		}
-		return false, err
+		return MailStatusFailed, err
 	}
-	return EnqueueEmailMail(ctx, q, cip, toEmail, emailKey, req)
+	return EnqueueEmailMailDetailed(ctx, q, cip, toEmail, emailKey, req)
 }
 
-// EnqueueWorkspaceOwnerMail 查询工作空间所有者 user_id 并调用 EnqueueUserMail 幂等入队。
-func EnqueueWorkspaceOwnerMail(ctx context.Context, q QueryExecer, cip *crypto.Cipher, wid uuid.UUID, req MailRequest) (bool, error) {
+// EnqueueUserMail 查询用户主邮箱（优先已验证、未退役），校验可选通知偏好后幂等入队 mail.send。
+// 返回 enqueued=true 表示本次真实新增了 outbox 记录；去重、无可用邮箱或被偏好抑制时返回 (false, nil)。
+func EnqueueUserMail(ctx context.Context, q QueryExecer, cip *crypto.Cipher, userID uuid.UUID, req MailRequest) (bool, error) {
+	status, err := EnqueueUserMailDetailed(ctx, q, cip, userID, req)
+	return status == MailStatusEnqueued, err
+}
+
+// EnqueueWorkspaceOwnerMailDetailed 查询工作空间所有者 user_id 并调用 EnqueueUserMailDetailed 幂等入队。
+func EnqueueWorkspaceOwnerMailDetailed(ctx context.Context, q QueryExecer, cip *crypto.Cipher, wid uuid.UUID, req MailRequest) (MailEnqueueStatus, error) {
 	if cip == nil || q == nil || wid == uuid.Nil {
-		return false, nil
+		return MailStatusSuppressed, nil
 	}
 	var ownerID uuid.UUID
 	err := q.QueryRow(ctx, `
@@ -153,13 +186,19 @@ func EnqueueWorkspaceOwnerMail(ctx context.Context, q QueryExecer, cip *crypto.C
 	`, wid).Scan(&ownerID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return false, nil
+			return MailStatusSuppressed, nil
 		}
-		return false, err
+		return MailStatusFailed, err
 	}
 	if req.WorkspaceID == nil {
 		wsCopy := wid
 		req.WorkspaceID = &wsCopy
 	}
-	return EnqueueUserMail(ctx, q, cip, ownerID, req)
+	return EnqueueUserMailDetailed(ctx, q, cip, ownerID, req)
+}
+
+// EnqueueWorkspaceOwnerMail 查询工作空间所有者 user_id 并调用 EnqueueUserMail 幂等入队。
+func EnqueueWorkspaceOwnerMail(ctx context.Context, q QueryExecer, cip *crypto.Cipher, wid uuid.UUID, req MailRequest) (bool, error) {
+	status, err := EnqueueWorkspaceOwnerMailDetailed(ctx, q, cip, wid, req)
+	return status == MailStatusEnqueued, err
 }

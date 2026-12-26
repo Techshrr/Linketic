@@ -12,6 +12,9 @@ BACKUP_PATH=""
 INSTALL_ROOT="${LINKETIC_ROOT:-/opt/linketic}"
 BACKUP_ROOT="${LINKETIC_BACKUP_ROOT:-/opt/linketic/backups}"
 DB_ENV_FILE="${LINKETIC_ENV_FILE:-/opt/linketic/.env}"
+RUN_STATE_DIR="${LINKETIC_RUN_STATE_DIR:-}"
+BACKUP_COMPLETE=0
+TERMINAL_WRITTEN=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -37,20 +40,56 @@ if [[ -f "$DB_ENV_FILE" ]]; then
   set +a
 fi
 
+# 支持在 .env 中覆写 LINKETIC_RUN_STATE_DIR
+if [[ -z "$RUN_STATE_DIR" && -n "${LINKETIC_RUN_STATE_DIR:-}" ]]; then
+  RUN_STATE_DIR="$LINKETIC_RUN_STATE_DIR"
+fi
+
+write_state_file() {
+  local state="$1" step="$2" reason="$3" finished_at="${4:-}"
+  if [[ -z "$RUN_STATE_DIR" ]]; then
+    return 0
+  fi
+  mkdir -p "$RUN_STATE_DIR" 2>/dev/null || return 0
+  local safe_reason="${reason//\\/\\\\}"
+  safe_reason="${safe_reason//\"/\'}"
+  safe_reason="${safe_reason//$'\r'/}"
+  safe_reason="${safe_reason//$'\n'/ }"
+  local tmp_file="${RUN_STATE_DIR}/${RUN_ID}.status.tmp.$$"
+  local dst_file="${RUN_STATE_DIR}/${RUN_ID}.status"
+  printf '{"state":"%s","step":"%s","reason":"%s","finished_at":"%s","pid":%d}\n' \
+    "$state" "$step" "$safe_reason" "$finished_at" "$$" > "$tmp_file" 2>/dev/null || return 0
+  mv -f "$tmp_file" "$dst_file" 2>/dev/null || rm -f "$tmp_file" 2>/dev/null || true
+}
+
 log_step() {
   local state="$1" step="$2" status="$3" detail="$4" finished="${5:-false}"
   local now; now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  local payload; payload="$(printf '[{"step":"%s","status":"%s","detail":"%s","at":"%s"}]' "$step" "$status" "${detail//\"/\'}" "$now")"
+  local safe_detail="${detail//\"/\'}"
+  local safe_sql_detail="${safe_detail//\'/\'\'}"
+  local payload; payload="$(printf '[{"step":"%s","status":"%s","detail":"%s","at":"%s"}]' "$step" "$status" "$safe_detail" "$now")"
+  local payload_sql="${payload//\'/\'\'}"
   if [[ -n "${POSTGRES_DSN:-}" ]] && command -v psql >/dev/null 2>&1; then
     if [[ "$finished" == "true" ]]; then
       psql "$POSTGRES_DSN" -v ON_ERROR_STOP=0 -c \
-        "UPDATE upgrade_runs SET state='${state}', step_logs=step_logs||'${payload}'::jsonb, finished_at=now(), error_message=CASE WHEN '${status}'='error' THEN '${detail//\'/}' ELSE error_message END WHERE id='${RUN_ID}';" >/dev/null || true
+        "UPDATE upgrade_runs SET state='${state}', step_logs=step_logs||'${payload_sql}'::jsonb, finished_at=now(), error_message=CASE WHEN '${status}'='error' THEN '${safe_sql_detail}' ELSE error_message END WHERE id='${RUN_ID}';" >/dev/null || true
     else
       psql "$POSTGRES_DSN" -v ON_ERROR_STOP=0 -c \
-        "UPDATE upgrade_runs SET state='${state}', step_logs=step_logs||'${payload}'::jsonb WHERE id='${RUN_ID}';" >/dev/null || true
+        "UPDATE upgrade_runs SET state='${state}', step_logs=step_logs||'${payload_sql}'::jsonb WHERE id='${RUN_ID}';" >/dev/null || true
     fi
   fi
+  if [[ "$finished" == "true" ]]; then
+    TERMINAL_WRITTEN=1
+    write_state_file "$state" "$step" "$detail" "$now"
+  fi
   echo "[$now] [$state] [$step/$status] $detail"
+}
+
+fail_early() {
+  local step="$1" reason="$2"
+  echo "$reason" >&2
+  log_step "failed" "$step" "error" "$reason" true
+  exit 1
 }
 
 wait_healthy() {
@@ -152,6 +191,18 @@ restore_backup() {
   return 0
 }
 
+WORKDIR=""
+on_exit() {
+  local rc=$?
+  if [[ -n "$WORKDIR" && -d "$WORKDIR" ]]; then
+    rm -rf "$WORKDIR"
+  fi
+  if [[ "$rc" -ne 0 && "$TERMINAL_WRITTEN" -eq 0 ]]; then
+    log_step "failed" "exit" "error" "升级脚本异常退出（exit=${rc}）" true
+  fi
+}
+trap on_exit EXIT
+
 if [[ "$SOURCE" == "rollback" ]]; then
   if restore_backup "$BACKUP_PATH"; then
     exit 0
@@ -162,7 +213,6 @@ fi
 TS="$(date -u +%Y%m%dT%H%M%SZ)"
 BACKUP_DIR="${BACKUP_ROOT}/bak-${TS}-${RUN_ID:0:8}"
 WORKDIR="$(mktemp -d -t lk-upgrade-XXXXXX)"
-trap 'rm -rf "$WORKDIR"' EXIT
 
 on_err() {
   local code=$?
@@ -171,13 +221,13 @@ on_err() {
   if [[ "$exit_code" -eq 0 ]]; then
     exit_code=1
   fi
-  log_step "failed" "error" "error" "升级步骤失败（exit=${exit_code}），触发自动回滚"
-  if [[ -d "$BACKUP_DIR" ]]; then
+  log_step "failed" "error" "error" "升级步骤失败（exit=${exit_code}），检查是否允许自动回滚"
+  if [[ "$BACKUP_COMPLETE" -eq 1 && -d "$BACKUP_DIR" ]]; then
     if ! restore_backup "$BACKUP_DIR"; then
       exit "$exit_code"
     fi
   else
-    log_step "failed" "error" "error" "升级步骤失败且无可用备份目录，无法自动回滚" true
+    log_step "failed" "error" "error" "备份未完成，禁止从不完整目录回滚" true
   fi
   exit "$exit_code"
 }
@@ -185,23 +235,25 @@ trap on_err ERR
 
 log_step "preflight" "preflight" "ok" "校验升级源与工作环境"
 if [[ "$SOURCE" == "online" ]]; then
-  [[ -n "$PACKAGE_URL" ]] || { echo "缺少 --url"; exit 1; }
+  if [[ -z "$PACKAGE_URL" ]]; then
+    fail_early "preflight" "缺少 --url"
+  fi
   PACKAGE_PATH="$WORKDIR/release.tar.gz"
   curl -fsSL --proto '=https' --tlsv1.2 "$PACKAGE_URL" -o "$PACKAGE_PATH"
 fi
-[[ -f "$PACKAGE_PATH" ]] || { echo "升级包不存在: $PACKAGE_PATH"; exit 1; }
+if [[ ! -f "$PACKAGE_PATH" ]]; then
+  fail_early "preflight" "升级包不存在: $PACKAGE_PATH"
+fi
 
 ACTUAL_SHA="$(sha256sum "$PACKAGE_PATH" | awk '{print $1}')"
 if [[ -n "$EXPECTED_SHA256" && "${ACTUAL_SHA,,}" != "${EXPECTED_SHA256,,}" ]]; then
-  echo "SHA-256 校验失败: actual=$ACTUAL_SHA expected=$EXPECTED_SHA256" >&2
-  exit 1
+  fail_early "preflight" "SHA-256 校验失败: actual=$ACTUAL_SHA expected=$EXPECTED_SHA256"
 fi
 
 log_step "backing_up" "backup" "ok" "强制完整备份数据库、二进制与静态资源到 $BACKUP_DIR"
 mkdir -p "$BACKUP_DIR/bin"
 if [[ -z "${POSTGRES_DSN:-}" ]] || ! command -v pg_dump >/dev/null 2>&1 || ! command -v pg_restore >/dev/null 2>&1 || ! command -v psql >/dev/null 2>&1; then
-  echo "缺少 POSTGRES_DSN 或 pg_dump/pg_restore/psql 工具，严禁在无完整备份下执行升级" >&2
-  exit 1
+  fail_early "backup" "缺少 POSTGRES_DSN 或 pg_dump/pg_restore/psql 工具，严禁在无完整备份下执行升级"
 fi
 PREV_VERSION="${LINKETIC_CURRENT_VERSION:-}"
 if [[ -z "$PREV_VERSION" ]] && command -v curl >/dev/null 2>&1; then
@@ -211,7 +263,6 @@ PREV_VERSION="$(printf '%s' "$PREV_VERSION" | tr -d '"\r\n\\')"
 
 pg_dump --format=custom "$POSTGRES_DSN" > "$BACKUP_DIR/db.dump"
 pg_restore --list "$BACKUP_DIR/db.dump" >/dev/null
-psql "$POSTGRES_DSN" -v ON_ERROR_STOP=1 -c "UPDATE upgrade_runs SET backup_path='${BACKUP_DIR}' WHERE id='${RUN_ID}';" >/dev/null
 cp -a "$INSTALL_ROOT/bin/." "$BACKUP_DIR/bin/"
 cp -a "$INSTALL_ROOT/product" "$BACKUP_DIR/product"
 if [[ -d "$INSTALL_ROOT/static" ]]; then
@@ -223,6 +274,9 @@ fi
 DB_DUMP_SHA="$(sha256sum "$BACKUP_DIR/db.dump" | awk '{print $1}')"
 printf '{"run_id":"%s","created_at":"%s","prev_version":"%s","db_dump_sha256":"%s","schema_compatibility":"backward_compatible"}\n' \
   "$RUN_ID" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$PREV_VERSION" "$DB_DUMP_SHA" > "$BACKUP_DIR/backup-manifest.json"
+# 仅在数据库转储、清单验证、文件复制与 backup-manifest.json 全部完成后才允许标记备份完成并记录 backup_path
+BACKUP_COMPLETE=1
+psql "$POSTGRES_DSN" -v ON_ERROR_STOP=1 -c "UPDATE upgrade_runs SET backup_path='${BACKUP_DIR}' WHERE id='${RUN_ID}';" >/dev/null
 
 log_step "migrating" "extract" "ok" "解压升级包并执行事务化增量 SQL 迁移"
 EXTRACT="$WORKDIR/pkg"

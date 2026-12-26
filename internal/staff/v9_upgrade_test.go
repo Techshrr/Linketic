@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -69,6 +71,19 @@ func TestV9OnlineUpgradeLifecycleAndSecurity(t *testing.T) {
 	svc.Config.UpgradeDir = t.TempDir()
 
 	superID, opsID := id.NewV7(), id.NewV7()
+	// 跨包并行测试互斥锁：序列化对全局单例表 system_settings 的读写与清理（LIFO：先注册解锁，再注册 DELETE）
+	lockConn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lockConn.Exec(ctx, `SELECT pg_advisory_lock(781234901234567)`); err != nil {
+		lockConn.Release()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = lockConn.Exec(context.Background(), `SELECT pg_advisory_unlock(781234901234567)`)
+		lockConn.Release()
+	})
 	sfx := strings.ReplaceAll(superID.String(), "-", "")[22:]
 	t.Cleanup(func() {
 		bg := context.Background()
@@ -206,4 +221,162 @@ func TestV9OnlineUpgradeLifecycleAndSecurity(t *testing.T) {
 		t.Fatalf("dry_run 期望最终 succeeded，实际 %q", finalState)
 	}
 	_ = os.RemoveAll(svc.Config.UpgradeDir)
+}
+
+func TestV9UpgradeEarlyExitRecoveryAndStaleReconcile(t *testing.T) {
+	svc := openV9SettingsTestSvc(t)
+	pool := svc.Pool
+	ctx := context.Background()
+	svc.Config.UpgradeDir = t.TempDir()
+	svc.Config.UpgradeAllowLiveExec = true
+	svc.UpgradeStaleTimeout = 5 * time.Minute
+
+	superID := id.NewV7()
+	sfx := strings.ReplaceAll(superID.String(), "-", "")[22:]
+	stateDir := filepath.Join(svc.Config.UpgradeDir, "run-states")
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = pool.Exec(bg, `DELETE FROM upgrade_runs WHERE started_by = $1`, superID)
+		_, _ = pool.Exec(bg, `DELETE FROM audit_log WHERE actor_id = $1`, superID)
+		_, _ = pool.Exec(bg, `DELETE FROM staff WHERE id = $1`, superID)
+		_ = os.RemoveAll(svc.Config.UpgradeDir)
+	})
+	if _, err := pool.Exec(ctx, `INSERT INTO staff (id, sso_subject, role, active, display_name) VALUES ($1, $2, 'super_admin', true, 'UP恢复超管')`, superID, "up-rec-"+sfx); err != nil {
+		t.Fatal(err)
+	}
+	pSuper := StaffPrincipal{StaffID: superID, Role: "super_admin", Subject: "up-rec-" + sfx}
+
+	// 场景 A：helper 提前退出且退出时 DB 暂不可达（仅写了状态文件），watcher / Reconcile 必须恢复终态为 failed 并允许立即重试 202（而非 409 upgrade_in_progress）
+	var helperScript string
+	if runtime.GOOS == "windows" {
+		helperScript = filepath.Join(svc.Config.UpgradeDir, "fail-helper.cmd")
+		body := "@echo off\r\nif not \"%LINKETIC_RUN_STATE_DIR%\"==\"\" (\r\n  mkdir \"%LINKETIC_RUN_STATE_DIR%\" 2>nul\r\n  echo {\"state\":\"failed\",\"step\":\"backup\",\"reason\":\"helper提前失败\",\"finished_at\":\"2026-12-26T12:00:00Z\"} > \"%LINKETIC_RUN_STATE_DIR%\\%2.status\"\r\n)\r\nexit /b 1\r\n"
+		if err := os.WriteFile(helperScript, []byte(body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		helperScript = filepath.Join(svc.Config.UpgradeDir, "fail-helper.sh")
+		body := "#!/bin/sh\nif [ -n \"$LINKETIC_RUN_STATE_DIR\" ]; then\n  mkdir -p \"$LINKETIC_RUN_STATE_DIR\" 2>/dev/null || true\n  printf '%s\\n' '{\"state\":\"failed\",\"step\":\"backup\",\"reason\":\"helper提前失败\",\"finished_at\":\"2026-12-26T12:00:00Z\"}' > \"$LINKETIC_RUN_STATE_DIR/$2.status\"\nfi\nexit 1\n"
+		if err := os.WriteFile(helperScript, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc.Config.UpgradeHelperCmd = helperScript
+
+	recExec := httptest.NewRecorder()
+	svc.HandleExecuteUpgrade(recExec, reqWithStaff(http.MethodPost, "/api/v1/staff/system/upgrade/execute", map[string]any{
+		"source": "upload", "to_version": "1.2.1", "dry_run": false,
+	}, pSuper, nil))
+	if recExec.Code != http.StatusAccepted {
+		t.Fatalf("首次启动升级失败: %d %s", recExec.Code, recExec.Body.String())
+	}
+	var execOut map[string]any
+	_ = json.Unmarshal(recExec.Body.Bytes(), &execOut)
+	firstRunID := execOut["run_id"].(string)
+
+	var st1 string
+	var fin1 string
+	for i := 0; i < 30; i++ {
+		time.Sleep(100 * time.Millisecond)
+		recGet := httptest.NewRecorder()
+		svc.HandleGetUpgradeRun(recGet, reqWithStaff(http.MethodGet, "/api/v1/staff/system/upgrade/runs/"+firstRunID, nil, pSuper, map[string]string{"id": firstRunID}))
+		if recGet.Code == http.StatusOK {
+			var obj map[string]any
+			_ = json.Unmarshal(recGet.Body.Bytes(), &obj)
+			st1, _ = obj["state"].(string)
+			fin1, _ = obj["finished_at"].(string)
+			if st1 == "failed" && fin1 != "" {
+				break
+			}
+		}
+	}
+	if st1 != "failed" || fin1 == "" {
+		t.Fatalf("helper 提前失败后未收敛为 failed + finished_at: state=%q finished_at=%q", st1, fin1)
+	}
+
+	// 立即可重试（不应再 409 upgrade_in_progress）
+	recRetry := httptest.NewRecorder()
+	svc.HandleExecuteUpgrade(recRetry, reqWithStaff(http.MethodPost, "/api/v1/staff/system/upgrade/execute", map[string]any{
+		"source": "upload", "to_version": "1.2.2", "dry_run": true,
+	}, pSuper, nil))
+	if recRetry.Code != http.StatusAccepted {
+		t.Fatalf("失败收敛后应立即可重试 202，实际 %d: %s", recRetry.Code, recRetry.Body.String())
+	}
+	// 等 dry_run 结束
+	var retryOut map[string]any
+	_ = json.Unmarshal(recRetry.Body.Bytes(), &retryOut)
+	retryID := retryOut["run_id"].(string)
+	for i := 0; i < 25; i++ {
+		time.Sleep(120 * time.Millisecond)
+		recG := httptest.NewRecorder()
+		svc.HandleGetUpgradeRun(recG, reqWithStaff(http.MethodGet, "/api/v1/staff/system/upgrade/runs/"+retryID, nil, pSuper, map[string]string{"id": retryID}))
+		var o map[string]any
+		_ = json.Unmarshal(recG.Body.Bytes(), &o)
+		if o["state"] == "succeeded" {
+			break
+		}
+	}
+
+	// 场景 B：模拟失联超时任务（preflight / backing_up）与新鲜任务 / 已完成任务（succeeded / rolled_back）共存
+	stalePreflight := id.NewV7()
+	staleBacking := id.NewV7()
+	freshActive := id.NewV7()
+	doneSucceeded := id.NewV7()
+	doneRolledBack := id.NewV7()
+	oldAt := time.Now().UTC().Add(-20 * time.Minute)
+	nowAt := time.Now().UTC()
+	for _, row := range []struct {
+		rid   string
+		state string
+		start time.Time
+		fin   *time.Time
+	}{
+		{stalePreflight.String(), "preflight", oldAt, nil},
+		{staleBacking.String(), "backing_up", oldAt, nil},
+		{freshActive.String(), "preflight", nowAt, nil},
+		{doneSucceeded.String(), "succeeded", oldAt, &oldAt},
+		{doneRolledBack.String(), "rolled_back", oldAt, &oldAt},
+	} {
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO upgrade_runs (id, from_version, to_version, source, state, started_by, started_at, finished_at)
+			VALUES ($1, '1.1.2', '1.2.3', 'upload', $2, $3, $4, $5)
+		`, row.rid, row.state, superID, row.start, row.fin); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 场景 C：为 staleBacking 写入状态文件 state=rolled_back，验证 Reconcile 优先回放状态文件而不误判为 failed
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, staleBacking.String()+".status"),
+		[]byte(`{"state":"rolled_back","step":"rollback","reason":"db_blip_recovered","finished_at":"2026-12-26T12:05:00Z"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	svc.ReconcileStaleUpgradeRuns(ctx)
+
+	checkState := func(rid string) (string, bool) {
+		var st string
+		var fin *time.Time
+		if err := pool.QueryRow(ctx, `SELECT state, finished_at FROM upgrade_runs WHERE id = $1`, rid).Scan(&st, &fin); err != nil {
+			t.Fatal(err)
+		}
+		return st, fin != nil
+	}
+	if st, hasFin := checkState(stalePreflight.String()); st != "failed" || !hasFin {
+		t.Fatalf("超时无状态文件 preflight 应收敛为 failed+finished_at，实际 state=%q hasFin=%v", st, hasFin)
+	}
+	if st, hasFin := checkState(staleBacking.String()); st != "rolled_back" || !hasFin {
+		t.Fatalf("有状态文件的 backing_up 应回放为 rolled_back+finished_at，实际 state=%q hasFin=%v", st, hasFin)
+	}
+	if st, hasFin := checkState(freshActive.String()); st != "preflight" || hasFin {
+		t.Fatalf("新鲜活跃任务绝不能被误判，实际 state=%q hasFin=%v", st, hasFin)
+	}
+	if st, hasFin := checkState(doneSucceeded.String()); st != "succeeded" || !hasFin {
+		t.Fatalf("已完成 succeeded 任务绝不能被覆盖，实际 state=%q hasFin=%v", st, hasFin)
+	}
+	if st, hasFin := checkState(doneRolledBack.String()); st != "rolled_back" || !hasFin {
+		t.Fatalf("已完成 rolled_back 任务绝不能被覆盖，实际 state=%q hasFin=%v", st, hasFin)
+	}
 }

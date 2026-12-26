@@ -20,6 +20,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/id"
 	"github.com/linketic/linketic/internal/platform/jsonx"
 	"github.com/linketic/linketic/internal/platform/tx"
+	"github.com/linketic/linketic/internal/privacy"
 )
 
 // StartSocialInput 对应 StartSocialInput。
@@ -782,15 +783,20 @@ func (s *Service) HandlePrivacyRequest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if input.Kind == "close" {
-		// 唯一非个人团队 Owner 必须先移交或关闭团队
-		var teamOwnerCount int
-		_ = s.Pool.QueryRow(r.Context(), `
-			SELECT COUNT(*) FROM members m
-			JOIN workspaces w ON w.id = m.workspace_id
-			WHERE m.user_id = $1 AND m.role = 'owner' AND w.personal_for IS NULL AND w.state = 'active'
-		`, p.UserID).Scan(&teamOwnerCount)
-		if teamOwnerCount > 0 {
-			httpapi.WriteConflict(w, r, "last_owner", "仍担任团队所有者", "请先移交或关闭所有你负责的团队空间，再申请注销账号。")
+		blockers, err := privacy.CheckCloseBlockers(r.Context(), s.Pool, p.UserID)
+		if err != nil {
+			httpapi.WriteInternal(w, r)
+			return
+		}
+		for _, b := range blockers {
+			if b == "active_team_owner" {
+				httpapi.WriteConflict(w, r, "last_owner", "仍担任团队所有者", "请先移交或关闭所有你负责的团队空间，再申请注销账号。")
+				return
+			}
+		}
+		if len(blockers) > 0 {
+			httpx.WriteProblem(w, r, http.StatusConflict, "close_blocked", "当前无法提交注销申请",
+				"请先处理完个人空间的有效订阅、付费权益、未结账单或未决申诉举报后再申请注销。", map[string]string{"blockers": strings.Join(blockers, ",")})
 			return
 		}
 	}

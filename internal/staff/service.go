@@ -60,13 +60,14 @@ func staffFrom(ctx context.Context) (StaffPrincipal, bool) {
 
 // Service 实现免登录举报（客户口 18080）与独立员工运营后台全量能力（18082）。
 type Service struct {
-	Pool         *pgxpool.Pool
-	Redis        *goredis.Client
-	Config       config.Config
-	Cipher       *crypto.Cipher
-	Captcha      *captcha.Service
-	Settings     *settings.Service
-	StripeRefund func(ctx context.Context, invoiceRef string, amountMinor int64, reason, idempKey string) (string, error)
+	Pool                *pgxpool.Pool
+	Redis               *goredis.Client
+	Config              config.Config
+	Cipher              *crypto.Cipher
+	Captcha             *captcha.Service
+	Settings            *settings.Service
+	UpgradeStaleTimeout time.Duration
+	StripeRefund        func(ctx context.Context, invoiceRef string, amountMinor int64, reason, idempKey string) (string, error)
 }
 
 func (s *Service) checkRateLimit(w http.ResponseWriter, r *http.Request, bucket string, limit int64, window time.Duration) bool {

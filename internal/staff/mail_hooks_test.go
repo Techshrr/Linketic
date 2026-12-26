@@ -269,6 +269,49 @@ func TestStaffMailHooksAndPolicyBroadcast(t *testing.T) {
 	if notifyCnt != 1 {
 		t.Fatalf("显式勾选 notify_users=true 时应给活跃已验证用户入队 policy 邮件，实际 %d", notifyCnt)
 	}
+	// 同版本连续第二次保存 notify_users=true：必须严格去重，已通知用户无重复 legal_events，且审计 enqueued_users == 实际新增 legal_events 行数
+	var leBefore int
+	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM legal_events WHERE version_id IN (SELECT id FROM legal_versions WHERE document='terms' AND version=$1)`, legalVerNo+"-b").Scan(&leBefore)
+	var selfBefore int
+	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM legal_events WHERE user_id=$1 AND version_id IN (SELECT id FROM legal_versions WHERE document='terms' AND version=$2)`, userID, legalVerNo+"-b").Scan(&selfBefore)
+	recNotifyDup := httptest.NewRecorder()
+	svc.HandleUpdateLegalDoc(recNotifyDup, makeStaffReq(http.MethodPut, "/api/v1/staff/settings/legal/docs/terms", "slug", "terms", map[string]any{
+		"title": "服务条款", "markdown": "正式测试条款正文更新版（无占位符）。", "version": legalVerNo + "-b", "published": true, "notify_users": true,
+	}))
+	if recNotifyDup.Code != http.StatusOK {
+		t.Fatalf("同版本二次保存 notify_users=true 失败: %d %s", recNotifyDup.Code, recNotifyDup.Body.String())
+	}
+	var leAfter int
+	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM legal_events WHERE version_id IN (SELECT id FROM legal_versions WHERE document='terms' AND version=$1)`, legalVerNo+"-b").Scan(&leAfter)
+	var dupRows int
+	_ = pool.QueryRow(ctx, `
+		SELECT COUNT(*) FROM (
+			SELECT user_id FROM legal_events
+			WHERE version_id IN (SELECT id FROM legal_versions WHERE document='terms' AND version=$1)
+			GROUP BY user_id HAVING COUNT(*) > 1
+		) d
+	`, legalVerNo+"-b").Scan(&dupRows)
+	if dupRows != 0 {
+		t.Fatalf("同版本二次保存产生重复 legal_events（同一用户多条）: dup_users=%d", dupRows)
+	}
+	var selfAfter int
+	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM legal_events WHERE user_id=$1 AND version_id IN (SELECT id FROM legal_versions WHERE document='terms' AND version=$2)`, userID, legalVerNo+"-b").Scan(&selfAfter)
+	if selfBefore != 1 || selfAfter != 1 {
+		t.Fatalf("已通知测试用户 legal_events 必须恒为 1: before=%d after=%d", selfBefore, selfAfter)
+	}
+	var enqUsers, notifiedUsers, dedupUsers int
+	if err := pool.QueryRow(ctx, `
+		SELECT (facts->>'enqueued_users')::int, (facts->>'notified_users')::int, (facts->>'deduped_users')::int
+		FROM audit_log
+		WHERE event='staff.legal_doc_updated' AND facts->>'version'=$1
+		ORDER BY created_at DESC LIMIT 1
+	`, legalVerNo+"-b").Scan(&enqUsers, &notifiedUsers, &dedupUsers); err != nil {
+		t.Fatalf("读取二次广播审计事实失败: %v", err)
+	}
+	// 并行跑测时可能恰好有其他包新插入临时用户，此时仅允许新增用户计入 enqueued_users/legal_events，已通知用户必为 deduped
+	if enqUsers != notifiedUsers || enqUsers != (leAfter-leBefore) || dedupUsers < 1 {
+		t.Fatalf("二次广播审计计数与实际新增 legal_events 不一致: enqueued=%d notified=%d deduped=%d delta_le=%d", enqUsers, notifiedUsers, dedupUsers, leAfter-leBefore)
+	}
 	// 收集本测试产生的 policy bizKeys 以便清理
 	pRows, _ := pool.Query(ctx, `SELECT business_key FROM outbox WHERE topic='mail.send' AND business_key LIKE $1`, "policy:terms:"+legalVerNo+"-b:%")
 	for pRows.Next() {

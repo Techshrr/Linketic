@@ -270,6 +270,26 @@ func (s *Service) buildBill(ctx context.Context, wid uuid.UUID) (BillDTO, error)
 		} else {
 			renewAt = &endStr
 		}
+	} else {
+		// 无 subscriptions 行时检查是否存在活跃预付 entitlements，准确呈现 prepaid 状态与到期时间
+		var maxEnd *time.Time
+		var hasActivePrepaid bool
+		_ = s.Pool.QueryRow(ctx, `
+			SELECT COUNT(*) > 0, MAX(ends_at)
+			FROM entitlements
+			WHERE workspace_id = $1
+			  AND COALESCE(benefits->>'mode', '') = 'prepaid'
+			  AND COALESCE(benefits->>'status', '') NOT IN ('expired', 'refunded')
+			  AND (ends_at IS NULL OR ends_at > now())
+		`, wid).Scan(&hasActivePrepaid, &maxEnd)
+		if hasActivePrepaid {
+			mode = "prepaid"
+			status = "active"
+			if maxEnd != nil {
+				endStr := maxEnd.UTC().Format(time.RFC3339)
+				endAt = &endStr
+			}
+		}
 	}
 
 	now := time.Now().UTC()

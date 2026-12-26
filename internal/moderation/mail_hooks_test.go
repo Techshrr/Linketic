@@ -16,10 +16,13 @@ import (
 	"github.com/linketic/linketic/internal/adapter/filescan"
 	"github.com/linketic/linketic/internal/adapter/mail"
 	"github.com/linketic/linketic/internal/adapter/threat"
+	"github.com/linketic/linketic/internal/billing"
 	"github.com/linketic/linketic/internal/messaging"
+	"github.com/linketic/linketic/internal/platform/config"
 	"github.com/linketic/linketic/internal/platform/crypto"
 	"github.com/linketic/linketic/internal/platform/id"
 	"github.com/linketic/linketic/internal/platform/outbox"
+	"github.com/linketic/linketic/internal/platform/secrets"
 )
 
 func TestModerationAndScheduledMailHooks(t *testing.T) {
@@ -49,22 +52,28 @@ func TestModerationAndScheduledMailHooks(t *testing.T) {
 	uID, uCloseID, wsID := id.NewV7(), id.NewV7(), id.NewV7()
 	resID, upID, fID := id.NewV7(), id.NewV7(), id.NewV7()
 	domOKID, domBadID, domExpID, domDetID, jobDetID := id.NewV7(), id.NewV7(), id.NewV7(), id.NewV7(), id.NewV7()
-	subRecID, subPreID, subDownID, privReqID, privJobID := id.NewV7(), id.NewV7(), id.NewV7(), id.NewV7(), id.NewV7()
+	subRecID, subDownID, privReqID, privJobID := id.NewV7(), id.NewV7(), id.NewV7(), id.NewV7()
 	freePlanID := uuid.MustParse("00000000-0000-4000-8000-000000000051")
 	proPlanID := uuid.MustParse("00000000-0000-4000-8000-000000000053")
 	sfx := strings.ReplaceAll(wsID.String(), "-", "")[20:]
 	ownerEmail := "modmail-" + sfx + "@linketic.test"
 	closeEmail := "modclose-" + sfx + "@linketic.test"
+	preCS := "cs_modpre_" + sfx
 
 	t.Cleanup(func() {
 		bg := context.Background()
+		_, _ = pool.Exec(bg, `DELETE FROM provider_events WHERE event_id LIKE $1`, "evt_modpre_"+sfx+"%")
 		_, _ = pool.Exec(bg, `DELETE FROM mail_messages WHERE recipient_digest = ANY($1)`, [][]byte{crypto.SHA256Bytes([]byte(ownerEmail)), crypto.SHA256Bytes([]byte(closeEmail))})
-		_, _ = pool.Exec(bg, `DELETE FROM outbox WHERE workspace_id = $1 OR business_key = $2`, wsID, "closed:"+privReqID.String())
+		_, _ = pool.Exec(bg, `DELETE FROM outbox WHERE workspace_id = $1 OR business_key = $2`, wsID, "account_closed:"+uCloseID.String())
 		_, _ = pool.Exec(bg, `DELETE FROM notifications WHERE user_id = ANY($1)`, []uuid.UUID{uID, uCloseID})
 		_, _ = pool.Exec(bg, `DELETE FROM audit_log WHERE workspace_id = $1 OR object_id = $2`, wsID, uCloseID)
 		_, _ = pool.Exec(bg, `DELETE FROM privacy_requests WHERE id = $1`, privReqID)
 		_, _ = pool.Exec(bg, `DELETE FROM jobs WHERE id = ANY($1)`, []uuid.UUID{jobDetID, privJobID})
-		_, _ = pool.Exec(bg, `DELETE FROM subscriptions WHERE id = ANY($1)`, []uuid.UUID{subRecID, subPreID, subDownID})
+		_, _ = pool.Exec(bg, `DELETE FROM refunds WHERE invoice_id IN (SELECT id FROM invoices WHERE workspace_id = $1)`, wsID)
+		_, _ = pool.Exec(bg, `DELETE FROM invoices WHERE workspace_id = $1`, wsID)
+		_, _ = pool.Exec(bg, `DELETE FROM billing_checkout_sessions WHERE workspace_id = $1`, wsID)
+		_, _ = pool.Exec(bg, `DELETE FROM entitlements WHERE workspace_id = $1`, wsID)
+		_, _ = pool.Exec(bg, `DELETE FROM subscriptions WHERE id = ANY($1)`, []uuid.UUID{subRecID, subDownID})
 		_, _ = pool.Exec(bg, `DELETE FROM domain_checks WHERE domain_id = ANY($1)`, []uuid.UUID{domOKID, domBadID, domExpID, domDetID})
 		_, _ = pool.Exec(bg, `DELETE FROM edge_changes WHERE entity_id = ANY($1)`, []uuid.UUID{resID, domOKID, domBadID, domExpID, domDetID})
 		_, _ = pool.Exec(bg, `DELETE FROM scans WHERE resource_id = $1 OR file_id = $2`, resID, fID)
@@ -135,12 +144,42 @@ func TestModerationAndScheduledMailHooks(t *testing.T) {
 		cancel bool
 	}{
 		{subRecID, "rec-" + sfx, "recurring", false},
-		{subPreID, "pre-" + sfx, "prepaid", false},
 		{subDownID, "dwn-" + sfx, "recurring", true},
 	} {
 		if _, err := pool.Exec(ctx, `INSERT INTO subscriptions (id, workspace_id, plan_id, provider, external_id, customer_ref, status, mode, period_start, period_end, cancel_at_end) VALUES ($1,$2,$3,'stripe',$4,'cus_test','active',$5,now()-interval '25 days',now()+interval '2 days',$6)`, s.id, wsID, proPlanID, s.ext, s.mode, s.cancel); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// 通过真实 Stripe 回调创建预付订单与权益（绝不手工插 subscriptions）
+	ds, _, err := secrets.EnsureDevSecretsFile(t.TempDir()+"/dev.json", "test", "2026-12-26T00:00:00Z", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	billSvc, err := billing.NewService(pool, config.Config{
+		AppEnv: "test", Region: "global", AppOrigin: "http://127.0.0.1:5173",
+		BillingMode: "stripe", AllowPaidCheckout: true,
+		StripeSecretKey: "sk_test_mod_123", StripeWebhookSecret: "whsec_test_mod_123",
+		SessionSecret: ds.SessionSecret, FieldEncryptionKey: ds.FieldEncryptionKey, AnalyticsDailyKey: ds.AnalyticsDailyKey,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	billSvc.Cipher = cip
+	postTestStripeEvent(t, billSvc, map[string]any{
+		"id": "evt_modpre_" + sfx + "_cs", "type": "checkout.session.completed",
+		"api_version": billing.StripeAPIVersion, "created": time.Now().UTC().Unix(),
+		"data": map[string]any{
+			"object": map[string]any{
+				"id": preCS, "client_reference_id": wsID.String(), "customer": "cus_modpre_" + sfx,
+				"payment_intent": "pi_modpre_" + sfx, "charge": "ch_modpre_" + sfx, "payment_status": "paid",
+				"mode": "payment", "amount_total": 12900, "currency": "cny",
+				"metadata": map[string]string{"workspace_id": wsID.String(), "plan_id": proPlanID.String(), "mode": "prepaid", "period": "month"},
+			},
+		},
+	})
+	// 将预付权益到期时间调入 2 天窗口以便触发 manual_renew 提醒
+	if _, err := pool.Exec(ctx, `UPDATE entitlements SET ends_at = now() + interval '2 days' WHERE workspace_id = $1 AND source_key = $2`, wsID, "stripe:cs:"+preCS); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO jobs (id, user_id, kind, state, progress) VALUES ($1,$2,'privacy.close','queued',0)`, privJobID, uCloseID); err != nil {
 		t.Fatal(err)
@@ -217,7 +256,7 @@ func TestModerationAndScheduledMailHooks(t *testing.T) {
 		FROM outbox
 		WHERE topic = 'mail.send'
 		  AND (workspace_id = $1 OR business_key = $2)
-	`, wsID, "closed:"+privReqID.String())
+	`, wsID, "account_closed:"+uCloseID.String())
 	if err != nil {
 		t.Fatal(err)
 	}

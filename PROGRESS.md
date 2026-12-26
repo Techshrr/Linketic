@@ -16,6 +16,22 @@
 
 每次在下方追加日期、提交或文件范围、通过的测试及环境、失败与根因、尚无权限或凭证的外部项、下一项可执行动作。保持上表最新。
 
+## 2026-12-26 · PR #6 合并前复核四项核心问题与同批补查修复（fix/v1.1.2-review-remediation）
+
+- **分支与边界**：基于 `a4175db` 在原 PR #6 分支 `fix/v1.1.2-review-remediation` 完成全部四项核心问题与同批补查代码项、独立复验（`v112-verifier`，已拦截并修复 `v9_upgrade_test.go` Linux 脚本兼容 P0）及跨包并行稳定性加固。**未合并 `main`、未创建 Tag/Release、未部署服务器、未改动 `db/postgres/001`–`007` 与 `.github/workflows/ci.yml`。**
+- **已修复项（TDD 先红后绿）**：
+  1. **问题 1（统一自动与手工账号注销闭环 + 个人空间停服与边缘失效）**：新增 `internal/privacy/close.go`（`CheckCloseBlockers`、`ClosePersonalWorkspaceAndAssets`、`PublishEdgeInvalidations`、`FinalizeCloseRequest`），单事务锁 `privacy_requests` + `users`，核验到期/已撤销(`active -> cancelled`)/已关幂等及 6 类阻断（转 `on_hold`、不写 `finished_at`、0 封邮件）；无阻断仅关停个人空间绝不物理删资产、保留团队空间、吊销会话/API Key/邀请、递增资源与域名版本写 `edge_changes('invalidate')` 并提交后唤醒 Redis，统一规范业务键 `account_closed:<userID>`；`PrivacyCloser`（`cmd/worker/main.go` 注入 Redis）、`staff.HandleActPrivacy`（阻断返 `409 close_blocked`）、`staff.HandleActUser` `delete` 与 `auth.HandlePrivacyRequest`（保留团队 Owner `409 last_owner`）全部复用。新增 `internal/privacy/close_test.go` 实测双并发仅 1 封 Mailpit 及热缓存（`SyncChanges`）与冷启动 `edge.Service` 均拒发个人短链、团队短链保持 302。
+  2. **问题 2（续费邮件价格准确）**：`internal/moderation/billing_reconcile.go` 以 `resolveRenewalAmount` 替代原优先选 CNY 月价逻辑，交叉核验结账会话、最新已付发票、周期跨度与 `plan_versions.prices[currency][period]`；仅无歧义一致时输出如 `USD 182.40`，否则输出 `以账单页核对为准的续费金额`；`cancel_at_end=true` 仅发 `downgrade`。
+  3. **问题 3（真实一次性预付全生命周期，零手工 `subscriptions`）**：`billing_reconcile.go` 直接扫描预付 `entitlements` 发 7d/3d/1d `manual_renew`（提前续费或更晚活跃订阅自动跳过），并回收过期权益按 `enterprise>business>pro>lite>free` 重算最高有效套餐（仅无剩余时降回 Free 保留文件/域名）；`internal/billing/stripe_callback.go` 全额退款仅撤销匹配发票权益并重算；`internal/billing/service.go`（`buildBill`）无订阅时按活跃预付权益返 `mode="prepaid"`。移除 `internal/moderation/mail_hooks_test.go` 手工预付 `subscriptions`，新增 `internal/moderation/billing_prepaid_and_retry_test.go` 经真实 `HandleStripeCallback` 验证完整生命周期；同步强化 `stripe_basil_test.go` 场景 7 多权益隔离断言。
+  4. **问题 4（升级提前退出终态、失联任务核对与 SQL 实测演练）**：`ops/upgrade/linketic-upgrade.sh`（严格 LF）新增 `BACKUP_COMPLETE`、`TERMINAL_WRITTEN`、`fail_early`、`on_exit` 及 `LINKETIC_RUN_STATE_DIR` 状态文件，全部提前退出路径写 `state='failed'` + `finished_at=now()`，备份未完成严禁回滚；`internal/staff/upgrade.go` 新增 `watchUpgradeHelper` 与 `ReconcileStaleUpgradeRuns`（SQL 严格限定 `finished_at IS NULL` 与非终态，绝不误判已完成/新鲜活跃任务）；`scripts/upgrade-drill.mjs` 全部 mock `psql` 记录 `psql.sql.log` 真实 SQL，追加演练 6/7/8（缺 `pg_dump`/包不存在/SHA 不符）。`internal/staff/v9_upgrade_test.go` 改为按 `runtime.GOOS` 生成 `.cmd`/`#!/bin/sh`（`0o755`, LF）并新增 `TestV9UpgradeEarlyExitRecoveryAndStaleReconcile`。
+  5. **同批补查 1–3**：`outbox.EnqueueWithInserted` 与 `messaging.EnqueueEmailMailDetailed` 精准区分 `enqueued`/`deduplicated`/`suppressed`/`failed`，`HandleUpdateLegalDoc` 仅新增入队写 `legal_events`；`BillingReconciler` 与 `DomainCertChecker` 单事务 + advisory lock 实现通知与邮件原子重试；`contracts/openapi.yaml` 将 `issueKey` `'200'` 改为 `'201'` 并补充 `/me/privacy` `501` 导出说明，重生成 `packages/api-client/src/schema.d.ts`，同步更新 `docs.astro` 与 `help.astro` 并新增 `internal/auth/m6_keys_test.go`。
+  6. **并行测试稳定性加固**：对读写全局单例表 `system_settings` 的 6 个测试文件加跨包 `pg_advisory_lock(781234901234567)`（LIFO 先注册解锁再注册 DELETE，`billing_remediation_test.go` 以 `sync.Map` 避免单测双调用自锁死）；修正 `internal/staff/mail_hooks_test.go` 并行跑测时全表扫描二次广播计数断言（校验同用户零重复 `legal_events` 且 `enqueued_users == 实际新增行数`）。
+- **本地实测结果（隔离环境，零敏感信息）**：
+  - 3 轮并行 `system_settings` 敏感包（`moderation`/`staff`/`messaging`/`settings`/`billing`）：`ROUND_1_EXIT=0`、`ROUND_2_EXIT=0`、`ROUND_3_EXIT=0`。
+  - 全量并行 `go test -count=1 -v ./...`：**`29/29` 包通过、`112` 个顶层测试通过、`0` 失败、`0` 跳过**（另 `v112-verifier` 首次含子测试统计 201 PASS / 0 FAIL / 0 SKIP）。
+  - `node scripts/upgrade-drill.mjs`：**PASS**（9 静态检查 + 隔离自检 + 8 项沙箱演练含真实 SQL 断言）；`qa/validate.py`、`route_parity_check.mjs`（V1 205/205）、`m0_static_audit.mjs --report`（`findings=0`）、`pnpm --dir packages/api-client run generate`、`pnpm -r lint/typecheck/build`（9 页法律静态 HTML `Draft=0`/`Braces=0`）：**全部 PASS**。
+- **运维待办（代码外）**：单独通过授权运维流程轮换曾出现在旧命令错误输出中的测试库连接口令并检查留存日志（未进入 Git 历史，不在任何文档/PR/回复中粘贴值）。
+
 ## 2026-12-26 · v1.1.2 40 套邮件闭环、全平台复核、UI/UX 终验与 PR 准备（fix/v1.1.2-review-remediation）
 
 - **分支与边界**：基于 `7f1d45f` 在分支 `fix/v1.1.2-review-remediation` 完成全部 4 条并行工作线（`guard-worker`、`stripe-mail`、`upgrade-ci`、`frontend-ui`）、并行测试竞态修复与独立验证 `v112-verifier` 复核（**0 P0 / 0 P1**）。准备推送远程并创建面向 `main` 的 PR 跑免费 `ubuntu-latest` CI；**暂不合并 `main`、不创建 Tag/Release、不部署服务器、未触碰 `001`–`007` 迁移与 `openforum-*` 容器。**

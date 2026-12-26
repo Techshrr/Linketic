@@ -185,6 +185,7 @@ func main() {
 	}
 	privacyCloser := &moderation.PrivacyCloser{
 		Pool:      pool,
+		Redis:     rdb,
 		Cipher:    cipher,
 		AppOrigin: cfg.AppOrigin,
 		WebOrigin: cfg.WebOrigin,

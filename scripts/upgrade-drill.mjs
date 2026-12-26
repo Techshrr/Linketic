@@ -1,4 +1,4 @@
-// P0-05 隔离演练脚本：静态检查 + 受控沙箱 5 场景实演（不触碰真实服务、数据库或生产环境）
+// P0-05 隔离演练脚本：静态检查 + 受控沙箱 8 场景实演（不触碰真实服务、数据库或生产环境）
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -80,6 +80,16 @@ const checks = [
     name: "禁止无条件静默吞掉二进制或静态文件备份错误",
     pass: !script.includes('cp -a "$INSTALL_ROOT/bin/." "$BACKUP_DIR/bin/" 2>/dev/null || true'),
   },
+  {
+    name: "提前退出终态保障（fail_early / BACKUP_COMPLETE / on_exit / 状态文件）",
+    pass:
+      script.includes("BACKUP_COMPLETE=0") &&
+      script.includes("BACKUP_COMPLETE=1") &&
+      script.includes("fail_early()") &&
+      script.includes("TERMINAL_WRITTEN=0") &&
+      script.includes("LINKETIC_RUN_STATE_DIR") &&
+      script.includes("备份未完成，禁止从不完整目录回滚"),
+  },
 ];
 
 // 受控沙箱基础 POSIX 工具白名单（精确省略 pg_dump，且绝不把 /usr/bin 或 /bin 加回子进程 PATH）
@@ -111,7 +121,6 @@ const ALLOWED_POSIX_TOOLS = [
 function buildSandboxBin(bashBin, sandboxBin) {
   fs.mkdirSync(sandboxBin, { recursive: true });
   const lookupCmd = ALLOWED_POSIX_TOOLS.map((t) => `printf '%s=%s\\n' '${t}' "$(command -v '${t}' 2>/dev/null || true)"`).join("; ");
-  // 仅在查找基础工具绝对路径时指定系统工具目录；实际演练子进程 PATH 严格只含 mockBin:sandboxBin
   const lookupPath = process.platform === "win32"
     ? `${toPosix(path.dirname(bashBin))}:/usr/bin:/bin`
     : (process.env.PATH || "/usr/bin:/bin");
@@ -132,7 +141,6 @@ function buildSandboxBin(bashBin, sandboxBin) {
     }
     const target = path.join(sandboxBin, name);
     if (process.platform === "win32") {
-      // Windows 下使用 exec wrapper 避免复制单个 exe 丢失 msys-2.0.dll，同时保持子进程 PATH 不含 /usr/bin 或 /mingw64/bin
       const bashPosix = toPosix(bashBin);
       const wrapper = `#!${bashPosix}\nexec "${resolved}" "$@"\n`;
       fs.writeFileSync(target, wrapper, { encoding: "utf8", mode: 0o755 });
@@ -159,8 +167,18 @@ function readCallLines(file) {
   return fs.readFileSync(file, "utf8").trim().split(/\r?\n/).filter(Boolean);
 }
 
+function writeRecordingPsql(mockBin, sqlLogPath) {
+  writeExecutable(
+    mockBin,
+    "psql",
+    `#!/bin/bash
+printf '%s\\n' "$*" >> "${toPosix(sqlLogPath)}"
+exit 0
+`,
+  );
+}
+
 function runInSandbox(bashBin, args, env) {
-  // 在受控 shell 内显式覆写并清空命令哈希，防止 Git\bin\bash.exe 等包装器篡改 PATH
   const runner = 'export PATH="$1"; hash -r; shift; script="$1"; shift; source "$script" "$@"';
   const res = spawnSync(bashBin, ["--noprofile", "--norc", "-c", runner, "lk-sandbox", env.PATH, toPosix(scriptPath), ...args], {
     env,
@@ -178,7 +196,6 @@ function runInSandbox(bashBin, args, env) {
 
 function makeBaseEnv(mockBin, sandboxBin, installRoot, backupRoot, envFile, extra = {}) {
   return {
-    // 仅暴露最小环境变量与受控 PATH，绝不将 /usr/bin、/bin、/mingw64/bin 或宿主机 PATH 漏入子进程
     PATH: `${toPosix(mockBin)}:${toPosix(sandboxBin)}`,
     BASH_ENV: "",
     SYSTEMROOT: process.env.SYSTEMROOT || "C:\\Windows",
@@ -213,15 +230,19 @@ if (bashBin) {
       const sDir = path.join(tmp, name);
       const installRoot = path.join(sDir, "opt");
       const backupRoot = path.join(sDir, "backups");
+      const stateDir = path.join(sDir, "run-states");
       const mockBin = path.join(sDir, "mockbin");
       const envFile = path.join(sDir, "test.env");
+      const sqlLog = path.join(sDir, "psql.sql.log");
+      const svcLog = path.join(sDir, "systemctl.log");
       fs.mkdirSync(path.join(installRoot, "bin"), { recursive: true });
       fs.mkdirSync(path.join(installRoot, "product"), { recursive: true });
       fs.mkdirSync(backupRoot, { recursive: true });
+      fs.mkdirSync(stateDir, { recursive: true });
       fs.mkdirSync(mockBin, { recursive: true });
       fs.writeFileSync(path.join(installRoot, "bin", "core-api"), "old-bin", "utf8");
       fs.writeFileSync(envFile, "POSTGRES_DSN=postgres://dummy:dummy@127.0.0.1:1/none\n", "utf8");
-      return { sDir, installRoot, backupRoot, mockBin, envFile };
+      return { sDir, installRoot, backupRoot, stateDir, mockBin, envFile, sqlLog, svcLog };
     };
 
     const setupBackup = (backupRoot, manifest) => {
@@ -233,7 +254,7 @@ if (bashBin) {
       return bakDir;
     };
 
-    // 前置沙箱隔离自检：验证子进程 PATH 不含 /usr/bin、/mingw64/bin、/bin，且 pg_dump/curl 不可见
+    // 前置沙箱隔离自检
     {
       const s = setupScenario("preflight-isolation");
       const env = makeBaseEnv(s.mockBin, sandboxBin, s.installRoot, s.backupRoot, s.envFile);
@@ -247,25 +268,28 @@ if (bashBin) {
         { env, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" },
       );
       const out = checkRes.stdout || "";
-      const pathOk = out.includes(`PATH=${env.PATH}\n`);
-      const noPgDump = out.includes("PG_DUMP=\n");
-      const noCurl = out.includes("CURL=\n");
+      const pass =
+        checkRes.status === 0 &&
+        out.includes(`PATH=${env.PATH}\n`) &&
+        out.includes("PG_DUMP=\n") &&
+        out.includes("CURL=\n");
       sandboxResults.push({
         name: "沙箱隔离自检：受控 PATH 严格排除 /usr/bin 与 /mingw64/bin（pg_dump 与宿主机 curl 不可见）",
-        pass: checkRes.status === 0 && pathOk && noPgDump && noCurl,
+        pass,
         output: out.trim(),
       });
     }
 
-    // 演练 1：缺失 pg_dump（精确省略 pg_dump，保留 mock psql 与 pg_restore）
+    // 演练 1：缺失 pg_dump
     {
       const s = setupScenario("case1-no-pgdump");
       const pkgPath = path.join(s.sDir, "pkg.tar.gz");
       fs.writeFileSync(pkgPath, "not-used-without-backup", "utf8");
-      writeExecutable(s.mockBin, "psql", "#!/bin/bash\nexit 0\n");
+      writeRecordingPsql(s.mockBin, s.sqlLog);
       writeExecutable(s.mockBin, "pg_restore", "#!/bin/bash\nexit 0\n");
       const env = makeBaseEnv(s.mockBin, sandboxBin, s.installRoot, s.backupRoot, s.envFile, {
         LINKETIC_CURRENT_VERSION: "1.1.2",
+        LINKETIC_RUN_STATE_DIR: toPosix(s.stateDir),
       });
       const res = runInSandbox(
         bashBin,
@@ -293,79 +317,87 @@ if (bashBin) {
         schema_compatibility: "backward_compatible",
         prev_version: "1.1.2",
       });
-      const svcLog = path.join(s.sDir, "systemctl.log");
-      writeExecutable(s.mockBin, "systemctl", `#!/bin/bash\necho "$*" >> "${toPosix(svcLog)}"\nexit 1\n`);
+      writeRecordingPsql(s.mockBin, s.sqlLog);
+      writeExecutable(s.mockBin, "systemctl", `#!/bin/bash\necho "$*" >> "${toPosix(s.svcLog)}"\nexit 1\n`);
       writeExecutable(s.mockBin, "curl", "#!/bin/bash\necho '{\"version\":\"1.1.2\"}'\nexit 0\n");
       const env = makeBaseEnv(s.mockBin, sandboxBin, s.installRoot, s.backupRoot, s.envFile, {
         LINKETIC_HEALTH_TIMEOUT_SEC: "2",
+        LINKETIC_RUN_STATE_DIR: toPosix(s.stateDir),
       });
       const res = runInSandbox(
         bashBin,
         ["--run-id", "drill-2", "--source", "rollback", "--backup-path", toPosix(bakDir)],
         env,
       );
-      const svcCalls = readCallLines(svcLog);
+      const svcCalls = readCallLines(s.svcLog);
+      const sqlLines = readCallLines(s.sqlLog);
+      const lastSql = sqlLines[sqlLines.length - 1] || "";
       const pass =
         res.status !== 0 &&
         svcCalls.length >= 1 &&
-        res.combined.includes("failed") &&
-        !res.combined.includes("rolled_back");
+        lastSql.includes("state='failed'") &&
+        lastSql.includes("finished_at=now()") &&
+        !lastSql.includes("rolled_back");
       sandboxResults.push({
-        name: "沙箱演练 2：回滚时 systemctl restart 失败必须报错退出且不含 rolled_back",
+        name: "沙箱演练 2：回滚时 systemctl restart 失败必须报错退出且 SQL 记 failed 不含 rolled_back",
         pass,
         exit_code: res.status,
         systemctl_calls: svcCalls.length,
-        output: res.combined.trim(),
+        last_sql: lastSql,
       });
     }
 
-    // 演练 3：回滚后健康探针失败（curl 返回 503/非 0）
+    // 演练 3：回滚后健康探针失败
     {
       const s = setupScenario("case3-health-fail");
       const bakDir = setupBackup(s.backupRoot, {
         schema_compatibility: "backward_compatible",
         prev_version: "1.1.2",
       });
-      const svcLog = path.join(s.sDir, "systemctl.log");
       const curlLog = path.join(s.sDir, "curl.log");
-      writeExecutable(s.mockBin, "systemctl", `#!/bin/bash\necho "$*" >> "${toPosix(svcLog)}"\nexit 0\n`);
+      writeRecordingPsql(s.mockBin, s.sqlLog);
+      writeExecutable(s.mockBin, "systemctl", `#!/bin/bash\necho "$*" >> "${toPosix(s.svcLog)}"\nexit 0\n`);
       writeExecutable(s.mockBin, "curl", `#!/bin/bash\necho "\${@: -1}" >> "${toPosix(curlLog)}"\necho 'HTTP 503' >&2\nexit 22\n`);
       const env = makeBaseEnv(s.mockBin, sandboxBin, s.installRoot, s.backupRoot, s.envFile, {
         LINKETIC_HEALTH_TIMEOUT_SEC: "2",
+        LINKETIC_RUN_STATE_DIR: toPosix(s.stateDir),
       });
       const res = runInSandbox(
         bashBin,
         ["--run-id", "drill-3", "--source", "rollback", "--backup-path", toPosix(bakDir)],
         env,
       );
-      const svcCalls = readCallLines(svcLog);
+      const svcCalls = readCallLines(s.svcLog);
       const curlCalls = readCallLines(curlLog);
+      const sqlLines = readCallLines(s.sqlLog);
+      const lastSql = sqlLines[sqlLines.length - 1] || "";
       const pass =
         res.status !== 0 &&
         svcCalls.length === 4 &&
         curlCalls.length >= 1 &&
-        res.combined.includes("failed") &&
-        !res.combined.includes("rolled_back");
+        lastSql.includes("state='failed'") &&
+        lastSql.includes("finished_at=now()") &&
+        !lastSql.includes("rolled_back");
       sandboxResults.push({
-        name: "沙箱演练 3：回滚后健康探针失败必须报错退出且不含 rolled_back",
+        name: "沙箱演练 3：回滚后健康探针失败必须报错退出且 SQL 记 failed 不含 rolled_back",
         pass,
         exit_code: res.status,
         systemctl_calls: svcCalls.length,
         curl_calls: curlCalls.length,
-        output: res.combined.trim(),
+        last_sql: lastSql,
       });
     }
 
-    // 演练 4：回滚后健康探针 200 但版本不匹配（9.9.9 != 1.1.2）
+    // 演练 4：回滚后版本不匹配
     {
       const s = setupScenario("case4-version-mismatch");
       const bakDir = setupBackup(s.backupRoot, {
         schema_compatibility: "backward_compatible",
         prev_version: "1.1.2",
       });
-      const svcLog = path.join(s.sDir, "systemctl.log");
       const curlLog = path.join(s.sDir, "curl.log");
-      writeExecutable(s.mockBin, "systemctl", `#!/bin/bash\necho "$*" >> "${toPosix(svcLog)}"\nexit 0\n`);
+      writeRecordingPsql(s.mockBin, s.sqlLog);
+      writeExecutable(s.mockBin, "systemctl", `#!/bin/bash\necho "$*" >> "${toPosix(s.svcLog)}"\nexit 0\n`);
       writeExecutable(
         s.mockBin,
         "curl",
@@ -382,42 +414,46 @@ exit 0
       );
       const env = makeBaseEnv(s.mockBin, sandboxBin, s.installRoot, s.backupRoot, s.envFile, {
         LINKETIC_HEALTH_TIMEOUT_SEC: "2",
+        LINKETIC_RUN_STATE_DIR: toPosix(s.stateDir),
       });
       const res = runInSandbox(
         bashBin,
         ["--run-id", "drill-4", "--source", "rollback", "--backup-path", toPosix(bakDir)],
         env,
       );
-      const svcCalls = readCallLines(svcLog);
+      const svcCalls = readCallLines(s.svcLog);
       const curlCalls = readCallLines(curlLog);
       const hitMeta = curlCalls.some((u) => u.endsWith("/api/v1/meta"));
+      const sqlLines = readCallLines(s.sqlLog);
+      const lastSql = sqlLines[sqlLines.length - 1] || "";
       const pass =
         res.status !== 0 &&
         svcCalls.length === 4 &&
         hitMeta &&
-        res.combined.includes("failed") &&
-        !res.combined.includes("rolled_back");
+        lastSql.includes("state='failed'") &&
+        lastSql.includes("finished_at=now()") &&
+        !lastSql.includes("rolled_back");
       sandboxResults.push({
-        name: "沙箱演练 4：回滚后版本不匹配（9.9.9 != 1.1.2）必须报错退出且不含 rolled_back",
+        name: "沙箱演练 4：回滚后版本不匹配（9.9.9 != 1.1.2）必须报错退出且 SQL 记 failed 不含 rolled_back",
         pass,
         exit_code: res.status,
         systemctl_calls: svcCalls.length,
         hit_meta: hitMeta,
-        output: res.combined.trim(),
+        last_sql: lastSql,
       });
     }
 
-    // 演练 5：manual_db_restore_required 回滚 + 健康与版本匹配 + pg_restore 零调用哨兵
+    // 演练 5：manual_db_restore_required 回滚
     {
       const s = setupScenario("case5-manual-db-restore");
       const bakDir = setupBackup(s.backupRoot, {
         schema_compatibility: "manual_db_restore_required",
         prev_version: "1.1.2",
       });
-      const svcLog = path.join(s.sDir, "systemctl.log");
       const curlLog = path.join(s.sDir, "curl.log");
       const sentinelFile = path.join(s.sDir, "pg_restore.called");
-      writeExecutable(s.mockBin, "systemctl", `#!/bin/bash\necho "$*" >> "${toPosix(svcLog)}"\nexit 0\n`);
+      writeRecordingPsql(s.mockBin, s.sqlLog);
+      writeExecutable(s.mockBin, "systemctl", `#!/bin/bash\necho "$*" >> "${toPosix(s.svcLog)}"\nexit 0\n`);
       writeExecutable(
         s.mockBin,
         "curl",
@@ -442,14 +478,17 @@ exit 99
       );
       const env = makeBaseEnv(s.mockBin, sandboxBin, s.installRoot, s.backupRoot, s.envFile, {
         LINKETIC_HEALTH_TIMEOUT_SEC: "5",
+        LINKETIC_RUN_STATE_DIR: toPosix(s.stateDir),
       });
       const res = runInSandbox(
         bashBin,
         ["--run-id", "drill-5", "--source", "rollback", "--backup-path", toPosix(bakDir)],
         env,
       );
-      const svcCalls = readCallLines(svcLog);
+      const svcCalls = readCallLines(s.svcLog);
       const curlCalls = readCallLines(curlLog);
+      const sqlLines = readCallLines(s.sqlLog);
+      const lastSql = sqlLines[sqlLines.length - 1] || "";
       const hitMeta = curlCalls.some((u) => u.endsWith("/api/v1/meta"));
       const hitPlans = curlCalls.some((u) => u.endsWith("/api/v1/plans"));
       const restoredOK = fs.readFileSync(path.join(s.installRoot, "bin", "core-api"), "utf8") === "restored-bin";
@@ -460,6 +499,8 @@ exit 99
         hitMeta &&
         hitPlans &&
         restoredOK &&
+        lastSql.includes("state='rolled_back'") &&
+        lastSql.includes("finished_at=now()") &&
         res.combined.includes("MANUAL_DB_RESTORE_REQUIRED=true") &&
         res.combined.includes("禁止自动用旧 db.dump 覆盖新数据") &&
         pgRestoreCalls === 0;
@@ -471,7 +512,128 @@ exit 99
         hit_meta: hitMeta,
         hit_plans: hitPlans,
         pg_restore_calls: pgRestoreCalls,
-        output: res.combined.trim(),
+        last_sql: lastSql,
+      });
+    }
+
+    // 演练 6：提前失败（缺 pg_dump）-> 断言 SQL 最终写 failed+finished_at、无 backup_path、零 systemctl、状态文件=failed
+    {
+      const s = setupScenario("case6-early-no-pgdump-sql");
+      const pkgPath = path.join(s.sDir, "pkg.tar.gz");
+      fs.writeFileSync(pkgPath, "synthetic-pkg", "utf8");
+      writeRecordingPsql(s.mockBin, s.sqlLog);
+      writeExecutable(s.mockBin, "pg_restore", "#!/bin/bash\nexit 0\n");
+      writeExecutable(s.mockBin, "systemctl", `#!/bin/bash\necho "$*" >> "${toPosix(s.svcLog)}"\nexit 0\n`);
+      const env = makeBaseEnv(s.mockBin, sandboxBin, s.installRoot, s.backupRoot, s.envFile, {
+        LINKETIC_CURRENT_VERSION: "1.1.2",
+        LINKETIC_RUN_STATE_DIR: toPosix(s.stateDir),
+      });
+      const res = runInSandbox(
+        bashBin,
+        ["--run-id", "drill-6", "--source", "upload", "--package", toPosix(pkgPath)],
+        env,
+      );
+      const sqlLines = readCallLines(s.sqlLog);
+      const lastSql = sqlLines[sqlLines.length - 1] || "";
+      const anyBackupPath = sqlLines.some((l) => l.includes("backup_path="));
+      const svcCalls = readCallLines(s.svcLog).length;
+      const oldStillIntact = fs.readFileSync(path.join(s.installRoot, "bin", "core-api"), "utf8") === "old-bin";
+      const stateFile = path.join(s.stateDir, "drill-6.status");
+      const stateContent = fs.existsSync(stateFile) ? fs.readFileSync(stateFile, "utf8") : "";
+      const pass =
+        res.status === 1 &&
+        lastSql.includes("UPDATE upgrade_runs") &&
+        lastSql.includes("state='failed'") &&
+        lastSql.includes("finished_at=now()") &&
+        !anyBackupPath &&
+        svcCalls === 0 &&
+        oldStillIntact &&
+        stateContent.includes('"state":"failed"');
+      sandboxResults.push({
+        name: "沙箱演练 6：缺 pg_dump 提前失败必须落库 failed+finished_at（无 backup_path、零回滚）",
+        pass,
+        exit_code: res.status,
+        systemctl_calls: svcCalls,
+        any_backup_path: anyBackupPath,
+        state_file: stateContent.trim(),
+        last_sql: lastSql,
+      });
+    }
+
+    // 演练 7：提前失败（升级包不存在）-> SQL failed+finished_at、无 backup_path、零 systemctl
+    {
+      const s = setupScenario("case7-early-missing-pkg");
+      const missingPkg = path.join(s.sDir, "does-not-exist.tar.gz");
+      writeRecordingPsql(s.mockBin, s.sqlLog);
+      writeExecutable(s.mockBin, "systemctl", `#!/bin/bash\necho "$*" >> "${toPosix(s.svcLog)}"\nexit 0\n`);
+      const env = makeBaseEnv(s.mockBin, sandboxBin, s.installRoot, s.backupRoot, s.envFile, {
+        LINKETIC_RUN_STATE_DIR: toPosix(s.stateDir),
+      });
+      const res = runInSandbox(
+        bashBin,
+        ["--run-id", "drill-7", "--source", "upload", "--package", toPosix(missingPkg)],
+        env,
+      );
+      const sqlLines = readCallLines(s.sqlLog);
+      const lastSql = sqlLines[sqlLines.length - 1] || "";
+      const anyBackupPath = sqlLines.some((l) => l.includes("backup_path="));
+      const svcCalls = readCallLines(s.svcLog).length;
+      const oldStillIntact = fs.readFileSync(path.join(s.installRoot, "bin", "core-api"), "utf8") === "old-bin";
+      const pass =
+        res.status === 1 &&
+        res.stderr.includes("升级包不存在") &&
+        lastSql.includes("UPDATE upgrade_runs") &&
+        lastSql.includes("state='failed'") &&
+        lastSql.includes("finished_at=now()") &&
+        !anyBackupPath &&
+        svcCalls === 0 &&
+        oldStillIntact;
+      sandboxResults.push({
+        name: "沙箱演练 7：升级包不存在提前失败必须落库 failed+finished_at（无 backup_path、零回滚）",
+        pass,
+        exit_code: res.status,
+        systemctl_calls: svcCalls,
+        any_backup_path: anyBackupPath,
+        last_sql: lastSql,
+      });
+    }
+
+    // 演练 8：提前失败（SHA-256 校验和不符）-> SQL failed+finished_at、无 backup_path、零 systemctl
+    {
+      const s = setupScenario("case8-early-sha-mismatch");
+      const pkgPath = path.join(s.sDir, "pkg.tar.gz");
+      fs.writeFileSync(pkgPath, "synthetic-pkg-bytes", "utf8");
+      writeRecordingPsql(s.mockBin, s.sqlLog);
+      writeExecutable(s.mockBin, "systemctl", `#!/bin/bash\necho "$*" >> "${toPosix(s.svcLog)}"\nexit 0\n`);
+      const env = makeBaseEnv(s.mockBin, sandboxBin, s.installRoot, s.backupRoot, s.envFile, {
+        LINKETIC_RUN_STATE_DIR: toPosix(s.stateDir),
+      });
+      const res = runInSandbox(
+        bashBin,
+        ["--run-id", "drill-8", "--source", "upload", "--package", toPosix(pkgPath), "--sha256", "0".repeat(64)],
+        env,
+      );
+      const sqlLines = readCallLines(s.sqlLog);
+      const lastSql = sqlLines[sqlLines.length - 1] || "";
+      const anyBackupPath = sqlLines.some((l) => l.includes("backup_path="));
+      const svcCalls = readCallLines(s.svcLog).length;
+      const oldStillIntact = fs.readFileSync(path.join(s.installRoot, "bin", "core-api"), "utf8") === "old-bin";
+      const pass =
+        res.status === 1 &&
+        res.stderr.includes("SHA-256 校验失败") &&
+        lastSql.includes("UPDATE upgrade_runs") &&
+        lastSql.includes("state='failed'") &&
+        lastSql.includes("finished_at=now()") &&
+        !anyBackupPath &&
+        svcCalls === 0 &&
+        oldStillIntact;
+      sandboxResults.push({
+        name: "沙箱演练 8：SHA-256 不符提前失败必须落库 failed+finished_at（无 backup_path、零回滚）",
+        pass,
+        exit_code: res.status,
+        systemctl_calls: svcCalls,
+        any_backup_path: anyBackupPath,
+        last_sql: lastSql,
       });
     }
   } finally {
@@ -488,7 +650,7 @@ const report = {
   sandbox_results: sandboxResults,
   passed:
     checks.every((c) => c.pass) &&
-    sandboxResults.length === 6 &&
+    sandboxResults.length === 9 &&
     sandboxResults.every((c) => c.pass) &&
     bashSyntax === "PASS",
 };
@@ -505,10 +667,10 @@ for (const c of [...checks, ...sandboxResults]) {
     if ("exit_code" in c) console.log(`  exit_code=${c.exit_code}`);
     if (c.stderr) console.log(`  stderr=${c.stderr}`);
     if (c.output) console.log(`  output=${c.output}`);
+    if ("last_sql" in c) console.log(`  last_sql=${c.last_sql}`);
+    if ("state_file" in c) console.log(`  state_file=${c.state_file}`);
     if ("systemctl_calls" in c) console.log(`  systemctl_calls=${c.systemctl_calls}`);
-    if ("curl_calls" in c) console.log(`  curl_calls=${c.curl_calls}`);
-    if ("hit_meta" in c) console.log(`  hit_meta=${c.hit_meta}`);
-    if ("hit_plans" in c) console.log(`  hit_plans=${c.hit_plans}`);
+    if ("any_backup_path" in c) console.log(`  any_backup_path=${c.any_backup_path}`);
     if ("pg_restore_calls" in c) console.log(`  pg_restore_calls=${c.pg_restore_calls}`);
   }
 }

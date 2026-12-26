@@ -48,6 +48,7 @@ const createBioExample = fs.readFileSync(path.join(examplesDir, "create-bio.json
             <li><strong>浏览器会话</strong>：先调用 <code>GET /api/v1/auth/bootstrap</code> 获取匿名预会话与 <code>csrf</code>，所有非 GET 写操作携带 <code>X-CSRF-Token</code>。</li>
             <li><strong>Bearer 客户端</strong>：使用显式作用域的密钥（正式前缀 <code>lk_live_</code>，测试前缀 <code>lk_test_</code>；格式示例：<code>Authorization: Bearer &lt;API_TOKEN_PLACEHOLDER&gt;</code>），<strong>严禁与浏览器会话 Cookie 混用</strong>。可选作用域包括：<code>resources.read</code>、<code>resources.write</code>、<code>files.read</code>、<code>files.write</code>、<code>domains.read</code>、<code>analytics.read</code>、<code>jobs.read</code>。</li>
             <li><strong>工作空间路由</strong>：统一使用路径参数 <code>/workspaces/{"{wid}"}</code>，服务端强制验证成员身份与角色权限。</li>
+            <li><strong>签发 API 密钥</strong>：调用 <code>POST /api/v1/workspaces/{"{wid}"}/keys</code> 成功时返回 <code>201 Created</code>（密钥明文仅在本次响应返回一次，请妥善保管）。</li>
           </ul>
         </section>
 
@@ -108,6 +109,11 @@ const createBioExample = fs.readFileSync(path.join(examplesDir, "create-bio.json
                   <td>413 / 429</td>
                   <td><code>file_too_large</code> / <code>rate_limited</code></td>
                   <td>提示大小上限或依据 <code>Retry-After</code> 退避。</td>
+                </tr>
+                <tr>
+                  <td>501</td>
+                  <td><code>feature_unavailable</code></td>
+                  <td>当前功能尚未开放。例如 <code>POST /api/v1/me/privacy</code> 中 <code>kind=export</code> 自助在线导出暂未开放，请引导用户前往控制台「工单中心」（<code>/tickets</code>）提交人工办理申请。</td>
                 </tr>
                 <tr>
                   <td>503</td>

@@ -669,12 +669,13 @@ func (s *Service) handleChargeRefunded(ctx context.Context, pgtx pgx.Tx, wid uui
 
 	var invID uuid.UUID
 	var subUUID *uuid.UUID
+	var invProviderRef, checkoutSessionRef string
 	var amountMinor int64
 	err := pgtx.QueryRow(ctx, `
-		SELECT id, subscription_id, amount_minor FROM invoices
+		SELECT id, subscription_id, provider_ref, COALESCE(checkout_session_ref, ''), amount_minor FROM invoices
 		WHERE provider_ref = $1 OR ($2 <> '' AND charge_ref = $2) OR ($3 <> '' AND payment_intent_ref = $3)
 		ORDER BY created_at DESC LIMIT 1 FOR UPDATE
-	`, invRef, chargeRef, obj.PaymentIntent).Scan(&invID, &subUUID, &amountMinor)
+	`, invRef, chargeRef, obj.PaymentIntent).Scan(&invID, &subUUID, &invProviderRef, &checkoutSessionRef, &amountMinor)
 	refundAmt := obj.AmountRefunded
 	if refundAmt <= 0 {
 		refundAmt = obj.Amount
@@ -693,6 +694,7 @@ func (s *Service) handleChargeRefunded(ctx context.Context, pgtx pgx.Tx, wid uui
 		if err != nil {
 			return err
 		}
+		invProviderRef = invRef
 		amountMinor = amt
 	} else if err != nil {
 		return err
@@ -714,20 +716,45 @@ func (s *Service) handleChargeRefunded(ctx context.Context, pgtx pgx.Tx, wid uui
 		`, id.NewV7(), invID, refundAmt, "re_"+obj.ID)
 	}
 	if fullRefund {
+		matchedSubExt := subRef
 		if subRef != "" {
 			_, _ = pgtx.Exec(ctx, `
 				UPDATE subscriptions SET status = 'canceled', cancel_at_end = true
 				WHERE provider='stripe' AND external_id=$1
 			`, subRef)
 		} else if subUUID != nil {
-			_, _ = pgtx.Exec(ctx, `
+			_ = pgtx.QueryRow(ctx, `
 				UPDATE subscriptions SET status = 'canceled', cancel_at_end = true
 				WHERE id=$1
-			`, *subUUID)
+				RETURNING external_id
+			`, *subUUID).Scan(&matchedSubExt)
 		}
-		// 终止权益并回退至 Free，保留全部超额文件与域名（AT-057）
-		_, _ = pgtx.Exec(ctx, `UPDATE entitlements SET ends_at = $2 WHERE workspace_id = $1 AND (ends_at IS NULL OR ends_at > $2)`, wid, eventTime)
-		_, _ = pgtx.Exec(ctx, `UPDATE workspaces SET plan_id = $2 WHERE id = $1`, wid, freePlanID)
+		// 仅撤销与被退发票匹配的权益（标记 benefits.status='refunded'），再重算空间最高有效套餐（AT-057）
+		matchKeys := []string{}
+		for _, cand := range []string{checkoutSessionRef, invProviderRef, invRef} {
+			cand = strings.TrimSpace(cand)
+			if cand != "" {
+				matchKeys = append(matchKeys, "stripe:cs:"+cand, "stripe:"+cand)
+			}
+		}
+		if matchedSubExt != "" {
+			matchKeys = append(matchKeys, "stripe:"+matchedSubExt)
+		}
+		if len(matchKeys) > 0 {
+			_, _ = pgtx.Exec(ctx, `
+				UPDATE entitlements
+				SET ends_at = LEAST(COALESCE(ends_at, $2), $2),
+				    benefits = COALESCE(benefits, '{}'::jsonb) || jsonb_build_object('status', 'refunded', 'refunded_at', $3::text)
+				WHERE workspace_id = $1 AND source_key = ANY($4)
+			`, wid, eventTime, eventTime.UTC().Format(time.RFC3339), matchKeys)
+		}
+		nextPlanID, err := recomputeWorkspacePlan(ctx, pgtx, wid, freePlanID, eventTime)
+		if err != nil {
+			return err
+		}
+		if _, err := pgtx.Exec(ctx, `UPDATE workspaces SET plan_id = $2 WHERE id = $1`, wid, nextPlanID); err != nil {
+			return err
+		}
 	}
 	_, _ = audit.Record(ctx, pgtx, audit.Entry{
 		WorkspaceID: &wid, ActorKind: "system",
@@ -802,4 +829,80 @@ func nonEmpty(v, fallback string) string {
 		return fallback
 	}
 	return v
+}
+
+func tierRank(tier string) int {
+	switch strings.ToLower(strings.TrimSpace(tier)) {
+	case "enterprise":
+		return 5
+	case "business":
+		return 4
+	case "pro":
+		return 3
+	case "lite":
+		return 2
+	case "free":
+		return 1
+	default:
+		return 0
+	}
+}
+
+// recomputeWorkspacePlan 根据工作空间剩余有效权益与活跃订阅重算最高套餐（enterprise>business>pro>lite>free）。
+func recomputeWorkspacePlan(ctx context.Context, pgtx pgx.Tx, wid, freePlanID uuid.UUID, at time.Time) (uuid.UUID, error) {
+	bestID := freePlanID
+	bestRank := tierRank("free")
+
+	// 1. 检查未到期且未被标记 expired/refunded 的权益
+	rows, err := pgtx.Query(ctx, `
+		SELECT COALESCE(e.benefits->>'plan_id', ''), COALESCE(pv.tier, '')
+		FROM entitlements e
+		LEFT JOIN plan_versions pv ON pv.id::text = e.benefits->>'plan_id'
+		WHERE e.workspace_id = $1
+		  AND COALESCE(e.benefits->>'status', '') NOT IN ('expired', 'refunded')
+		  AND (e.ends_at IS NULL OR e.ends_at > $2)
+	`, wid, at)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	for rows.Next() {
+		var rawPlan, tier string
+		if rows.Scan(&rawPlan, &tier) == nil {
+			if pid, pErr := uuid.Parse(strings.TrimSpace(rawPlan)); pErr == nil {
+				if r := tierRank(tier); r > bestRank {
+					bestRank = r
+					bestID = pid
+				}
+			}
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return uuid.Nil, err
+	}
+
+	// 2. 检查活跃订阅
+	subRows, err := pgtx.Query(ctx, `
+		SELECT s.plan_id, pv.tier
+		FROM subscriptions s
+		JOIN plan_versions pv ON pv.id = s.plan_id
+		WHERE s.workspace_id = $1
+		  AND s.status IN ('active', 'trialing', 'past_due')
+		  AND s.period_end > $2
+	`, wid, at)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	for subRows.Next() {
+		var pid uuid.UUID
+		var tier string
+		if subRows.Scan(&pid, &tier) == nil {
+			if r := tierRank(tier); r > bestRank {
+				bestRank = r
+				bestID = pid
+			}
+		}
+	}
+	subRows.Close()
+	return bestID, subRows.Err()
 }
