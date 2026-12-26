@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/linketic/linketic/internal/httpapi"
+	"github.com/linketic/linketic/internal/messaging"
 	"github.com/linketic/linketic/internal/platform/audit"
 	"github.com/linketic/linketic/internal/platform/crypto"
 	"github.com/linketic/linketic/internal/platform/httpx"
@@ -40,6 +41,28 @@ var wsSlugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{1,63}$`)
 func (s *Service) SetSecurityDeps(cipher *crypto.Cipher, appOrigin string) {
 	s.Cipher = cipher
 	s.AppOrigin = appOrigin
+}
+
+func (s *Service) supportContactURL() string {
+	base := strings.TrimRight(strings.TrimSpace(s.WebOrigin), "/")
+	if base == "" {
+		base = strings.TrimRight(strings.TrimSpace(s.AppOrigin), "/")
+	}
+	if base == "" {
+		base = "http://127.0.0.1:4321"
+	}
+	return base + "/contact"
+}
+
+func (s *Service) membersURL(slug string) string {
+	base := strings.TrimRight(strings.TrimSpace(s.AppOrigin), "/")
+	if base == "" {
+		base = "http://127.0.0.1:5173"
+	}
+	if strings.TrimSpace(slug) == "" {
+		return base + "/account/profile"
+	}
+	return base + "/w/" + strings.TrimSpace(slug) + "/members"
 }
 
 func (s *Service) requireStepUp(w http.ResponseWriter, r *http.Request, p httpapi.AuthPrincipal) bool {
@@ -521,6 +544,22 @@ func (s *Service) HandleEditMember(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteInternal(w, r)
 		return
 	}
+	if targetRole != input.Role {
+		var wsName, wsSlug string
+		_ = s.Pool.QueryRow(r.Context(), `SELECT name, slug FROM workspaces WHERE id = $1`, wid).Scan(&wsName, &wsSlug)
+		wsCopy := wid
+		_, _ = messaging.EnqueueUserMail(r.Context(), s.Pool, s.Cipher, targetUID, messaging.MailRequest{
+			WorkspaceID:      &wsCopy,
+			TemplateKey:      "role_changed",
+			BusinessKey:      "role_changed:" + wid.String() + ":" + targetUID.String() + ":" + id.NewV7().String(),
+			ActionURL:        s.membersURL(wsSlug),
+			OptionalCategory: "workspace_invite",
+			Vars: map[string]string{
+				"role":  roleLabelZH(input.Role),
+				"space": wsName,
+			},
+		})
+	}
 	_, _ = audit.Record(r.Context(), s.Pool, audit.Entry{
 		WorkspaceID: &wid, ActorKind: "user", ActorID: &p.UserID,
 		Event: "member.role_updated", ObjectKind: "user", ObjectID: &targetUID, RequestID: reqIDFrom(r),
@@ -570,6 +609,8 @@ func (s *Service) HandleRemoveMember(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var wsName string
+	_ = s.Pool.QueryRow(r.Context(), `SELECT name FROM workspaces WHERE id = $1`, wid).Scan(&wsName)
 	err = tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
 		if _, err := pgtx.Exec(r.Context(), `DELETE FROM members WHERE workspace_id = $1 AND user_id = $2`, wid, targetUID); err != nil {
 			return err
@@ -578,6 +619,17 @@ func (s *Service) HandleRemoveMember(w http.ResponseWriter, r *http.Request) {
 		if _, err := pgtx.Exec(r.Context(), `UPDATE api_keys SET revoked_at = now() WHERE workspace_id = $1 AND created_by = $2 AND revoked_at IS NULL`, wid, targetUID); err != nil {
 			return err
 		}
+		wsCopy := wid
+		_, _ = messaging.EnqueueUserMail(r.Context(), pgtx, s.Cipher, targetUID, messaging.MailRequest{
+			WorkspaceID:      &wsCopy,
+			TemplateKey:      "removed",
+			BusinessKey:      "removed:" + wid.String() + ":" + targetUID.String() + ":" + id.NewV7().String(),
+			ActionURL:        s.supportContactURL(),
+			OptionalCategory: "workspace_invite",
+			Vars: map[string]string{
+				"space": wsName,
+			},
+		})
 		_, err := audit.Record(r.Context(), pgtx, audit.Entry{
 			WorkspaceID: &wid, ActorKind: "user", ActorID: &p.UserID,
 			Event: "member.removed", ObjectKind: "user", ObjectID: &targetUID, RequestID: reqIDFrom(r),
@@ -866,8 +918,36 @@ func (s *Service) HandleRevokeInvitation(w http.ResponseWriter, r *http.Request)
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	_, _ = s.Pool.Exec(r.Context(), `UPDATE invitations SET revoked_at = now() WHERE id = $1 AND workspace_id = $2`, invID, wid)
-	_, _ = s.Pool.Exec(r.Context(), `UPDATE action_tokens SET used_at = now() WHERE binding_id = $1 AND purpose = 'workspace_invite' AND used_at IS NULL`, invID)
+	var invEmailKey, wsName string
+	err = s.Pool.QueryRow(r.Context(), `
+		SELECT i.email_key, w.name
+		FROM invitations i
+		JOIN workspaces w ON w.id = i.workspace_id
+		WHERE i.id = $1 AND i.workspace_id = $2 AND i.accepted_at IS NULL AND i.revoked_at IS NULL
+	`, invID, wid).Scan(&invEmailKey, &wsName)
+	if err == nil && invEmailKey != "" {
+		_ = tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
+			tag, uErr := pgtx.Exec(r.Context(), `UPDATE invitations SET revoked_at = now() WHERE id = $1 AND workspace_id = $2 AND revoked_at IS NULL`, invID, wid)
+			if uErr != nil || tag.RowsAffected() == 0 {
+				return uErr
+			}
+			_, _ = pgtx.Exec(r.Context(), `UPDATE action_tokens SET used_at = now() WHERE binding_id = $1 AND purpose = 'workspace_invite' AND used_at IS NULL`, invID)
+			wsCopy := wid
+			_, _ = messaging.EnqueueEmailMail(r.Context(), pgtx, s.Cipher, invEmailKey, invEmailKey, messaging.MailRequest{
+				WorkspaceID: &wsCopy,
+				TemplateKey: "invite_cancelled",
+				BusinessKey: "invite_cancelled:" + invID.String(),
+				ActionURL:   s.supportContactURL(),
+				Vars: map[string]string{
+					"space": wsName,
+				},
+			})
+			return nil
+		})
+	} else {
+		_, _ = s.Pool.Exec(r.Context(), `UPDATE invitations SET revoked_at = now() WHERE id = $1 AND workspace_id = $2`, invID, wid)
+		_, _ = s.Pool.Exec(r.Context(), `UPDATE action_tokens SET used_at = now() WHERE binding_id = $1 AND purpose = 'workspace_invite' AND used_at IS NULL`, invID)
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

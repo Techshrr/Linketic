@@ -101,10 +101,14 @@ func main() {
 		Logger:         logger,
 	}
 	modWorker := &moderation.Worker{
-		Pool:    pool,
-		Redis:   rdb,
-		Scanner: scanner,
-		Logger:  logger,
+		Pool:            pool,
+		Redis:           rdb,
+		Scanner:         scanner,
+		ScannerResolver: settingsSvc.ResolveThreatScanner,
+		Cipher:          cipher,
+		AppOrigin:       cfg.AppOrigin,
+		WebOrigin:       cfg.WebOrigin,
+		Logger:          logger,
 	}
 	domainProvider, err := domain.NewProviderFromConfig(cfg)
 	if err != nil {
@@ -117,10 +121,14 @@ func main() {
 		Logger: logger,
 	}
 	domainWorker := &moderation.DomainWorker{
-		Pool:     pool,
-		Redis:    rdb,
-		Provider: domainProvider,
-		Logger:   logger,
+		Pool:             pool,
+		Redis:            rdb,
+		Provider:         domainProvider,
+		ProviderResolver: settingsSvc.ResolveDomainProvider,
+		Cipher:           cipher,
+		AppOrigin:        cfg.AppOrigin,
+		WebOrigin:        cfg.WebOrigin,
+		Logger:           logger,
 	}
 	fileScanner, err := filescan.NewScannerFromConfig(cfg)
 	if err != nil {
@@ -128,8 +136,10 @@ func main() {
 		os.Exit(1)
 	}
 	var s3Client *storage.Client
-	s3Cfg := storage.ConfigFromEnv(cfg.S3Endpoint, cfg.S3Bucket, cfg.S3Region)
-	if s3Cfg.Endpoint != "" {
+	s3Cfg, s3Err := settingsSvc.EffectiveStorageConfig(ctx)
+	if s3Err != nil {
+		logger.Warn("读取对象存储配置失败，文件扫描将保持 fail-closed 待处理状态", slog.String("error", s3Err.Error()))
+	} else if s3Cfg.Endpoint != "" {
 		if c, sErr := storage.NewClient(s3Cfg); sErr == nil {
 			s3Client = c
 		} else {
@@ -137,11 +147,15 @@ func main() {
 		}
 	}
 	fileWorker := &moderation.FileWorker{
-		Pool:    pool,
-		Redis:   rdb,
-		Scanner: fileScanner,
-		Storage: s3Client,
-		Logger:  logger,
+		Pool:            pool,
+		Redis:           rdb,
+		Scanner:         fileScanner,
+		ScannerResolver: settingsSvc.ResolveFileScanner,
+		Storage:         s3Client,
+		Cipher:          cipher,
+		AppOrigin:       cfg.AppOrigin,
+		WebOrigin:       cfg.WebOrigin,
+		Logger:          logger,
 	}
 	csvWorker := &moderation.CSVWorker{
 		Pool:         pool,
@@ -149,20 +163,40 @@ func main() {
 		Logger:       logger,
 	}
 	bioWorker := &moderation.BioWorker{
-		Pool:    pool,
-		Redis:   rdb,
-		Scanner: scanner,
-		Logger:  logger,
+		Pool:            pool,
+		Redis:           rdb,
+		Scanner:         scanner,
+		ScannerResolver: settingsSvc.ResolveThreatScanner,
+		Logger:          logger,
 	}
 	billingReconciler := &moderation.BillingReconciler{
-		Pool:   pool,
-		Logger: logger,
+		Pool:      pool,
+		Cipher:    cipher,
+		AppOrigin: cfg.AppOrigin,
+		WebOrigin: cfg.WebOrigin,
+		Logger:    logger,
+	}
+	domainCertChecker := &moderation.DomainCertChecker{
+		Pool:      pool,
+		Cipher:    cipher,
+		AppOrigin: cfg.AppOrigin,
+		WebOrigin: cfg.WebOrigin,
+		Logger:    logger,
+	}
+	privacyCloser := &moderation.PrivacyCloser{
+		Pool:      pool,
+		Cipher:    cipher,
+		AppOrigin: cfg.AppOrigin,
+		WebOrigin: cfg.WebOrigin,
+		Logger:    logger,
 	}
 
 	// 启动 outbox 异步消费循环（每 300ms 轮询一次，FOR UPDATE SKIP LOCKED 短租约）
 	go runOutboxLoop(ctx, pool, mailWorker, modWorker, batchWorker, domainWorker, fileWorker, csvWorker, bioWorker, billingReconciler, logger)
 	go runExpiredUploadCleanupLoop(ctx, fileWorker, logger)
 	go runBillingReconcileLoop(ctx, billingReconciler, logger)
+	go runDomainCertCheckLoop(ctx, domainCertChecker, logger)
+	go runPrivacyCloseLoop(ctx, privacyCloser, logger)
 
 	checks := []httpapi.DependencyCheck{
 		{
@@ -286,6 +320,23 @@ func runOutboxLoop(ctx context.Context, pool *pgxpool.Pool, mailW *messaging.Wor
 				}
 
 				if handleErr != nil {
+					if rec.Topic == "mail.send" && errors.Is(handleErr, mail.ErrRealEmailDisabled) {
+						_ = outbox.MarkFinished(ctx, pool, rec.ID)
+						logger.Warn("邮件任务被环境总开关阻断，已结束 outbox 不再重试",
+							slog.String("business_key", rec.BusinessKey),
+							slog.String("error", truncateErr(handleErr.Error())),
+						)
+						continue
+					}
+					if (rec.Topic == "domain.verify" || rec.Topic == "domain.detach") && errors.Is(handleErr, settings.ErrExternalPublishDisabled) {
+						_ = outbox.MarkFinished(ctx, pool, rec.ID)
+						logger.Warn("域名外部发布任务被环境总开关阻断，已结束 outbox 不再重试",
+							slog.String("topic", rec.Topic),
+							slog.String("business_key", rec.BusinessKey),
+							slog.String("error", truncateErr(handleErr.Error())),
+						)
+						continue
+					}
 					var retryAfter time.Duration
 					if rec.Topic == "mail.send" {
 						var ok bool
@@ -373,6 +424,56 @@ func runBillingReconcileLoop(ctx context.Context, reconciler *moderation.Billing
 				}
 			} else if n > 0 {
 				logger.Info("定时执行账单宽限提醒", slog.Int("count", n))
+			}
+		}
+	}
+}
+
+func runDomainCertCheckLoop(ctx context.Context, checker *moderation.DomainCertChecker, logger *slog.Logger) {
+	if n, err := checker.CheckExpiringOnce(ctx); err != nil {
+		logger.Warn("启动执行域名证书到期检查失败", slog.String("error", err.Error()))
+	} else if n > 0 {
+		logger.Info("启动执行域名证书到期提醒", slog.Int("count", n))
+	}
+
+	ticker := time.NewTicker(1 * time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if n, err := checker.CheckExpiringOnce(ctx); err != nil {
+				if ctx.Err() == nil {
+					logger.Warn("定时执行域名证书到期检查失败", slog.String("error", err.Error()))
+				}
+			} else if n > 0 {
+				logger.Info("定时执行域名证书到期提醒", slog.Int("count", n))
+			}
+		}
+	}
+}
+
+func runPrivacyCloseLoop(ctx context.Context, closer *moderation.PrivacyCloser, logger *slog.Logger) {
+	if n, err := closer.FinalizeDueClosuresOnce(ctx); err != nil {
+		logger.Warn("启动执行到期注销清理失败", slog.String("error", err.Error()))
+	} else if n > 0 {
+		logger.Info("启动完成到期注销请求", slog.Int("count", n))
+	}
+
+	ticker := time.NewTicker(1 * time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if n, err := closer.FinalizeDueClosuresOnce(ctx); err != nil {
+				if ctx.Err() == nil {
+					logger.Warn("定时执行到期注销清理失败", slog.String("error", err.Error()))
+				}
+			} else if n > 0 {
+				logger.Info("定时完成到期注销请求", slog.Int("count", n))
 			}
 		}
 	}

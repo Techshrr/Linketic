@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -66,12 +67,22 @@ func (s *Service) defaultStorage() (StorageValue, StorageSecrets) {
 	}, StorageSecrets{}
 }
 
-func (s *Service) LoadStorage(ctx context.Context) (StorageValue, StorageSecrets, int, *time.Time) {
+// LoadStorageStrict 读取存储设置，区分 pgx.ErrNoRows 与真实 DB/JSON/解密错误。
+func (s *Service) LoadStorageStrict(ctx context.Context) (StorageValue, StorageSecrets, int, *time.Time, bool, error) {
 	v, sec := s.defaultStorage()
-	valBytes, secBytes, ver, ts, exists := s.loadRow(ctx, KeyStorage)
+	valBytes, secBytes, ver, ts, exists, err := s.loadRow(ctx, KeyStorage)
+	if err != nil {
+		return v, sec, 0, nil, false, fmt.Errorf("storage_settings_load_failed: %w", err)
+	}
 	if exists {
-		_ = json.Unmarshal(valBytes, &v)
-		s.decryptSecrets(KeyStorage, secBytes, &sec)
+		if len(valBytes) > 0 {
+			if err := json.Unmarshal(valBytes, &v); err != nil {
+				return v, sec, ver, ts, true, fmt.Errorf("storage_settings_invalid: %w", err)
+			}
+		}
+		if err := s.decryptSecretsStrict(KeyStorage, secBytes, &sec); err != nil {
+			return v, sec, ver, ts, true, fmt.Errorf("storage_settings_decrypt_failed: %w", err)
+		}
 	}
 	if v.BlockedExtensions == nil {
 		v.BlockedExtensions = []string{}
@@ -88,6 +99,11 @@ func (s *Service) LoadStorage(ctx context.Context) (StorageValue, StorageSecrets
 	if v.DefaultSlugLength < 6 || v.DefaultSlugLength > 12 {
 		v.DefaultSlugLength = 6
 	}
+	return v, sec, ver, ts, exists, nil
+}
+
+func (s *Service) LoadStorage(ctx context.Context) (StorageValue, StorageSecrets, int, *time.Time) {
+	v, sec, ver, ts, _, _ := s.LoadStorageStrict(ctx)
 	return v, sec, ver, ts
 }
 
@@ -104,7 +120,10 @@ func (s *Service) SaveStorage(ctx context.Context, v StorageValue, secretKey *st
 	if v.MaxUploadMB < 1 || v.MaxUploadMB > 10240 {
 		return 0, time.Time{}, errors.New("最大上传体积需在 1–10240 MB 之间")
 	}
-	_, curSec, _, _ := s.LoadStorage(ctx)
+	_, curSec, _, _, _, err := s.LoadStorageStrict(ctx)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
 	if clearSecret {
 		curSec.S3SecretAccessKey = ""
 	} else if secretKey != nil && strings.TrimSpace(*secretKey) != "" {
@@ -148,16 +167,31 @@ func (s *Service) defaultDomains() (DomainsValue, DomainsSecrets) {
 	}, DomainsSecrets{CloudflareAPIToken: s.Config.CloudflareAPIToken}
 }
 
-func (s *Service) LoadDomains(ctx context.Context) (DomainsValue, DomainsSecrets, int, *time.Time) {
+// LoadDomainsStrict 读取域名设置，区分 pgx.ErrNoRows 与真实 DB/JSON/解密错误。
+func (s *Service) LoadDomainsStrict(ctx context.Context) (DomainsValue, DomainsSecrets, int, *time.Time, error) {
 	v, sec := s.defaultDomains()
-	valBytes, secBytes, ver, ts, exists := s.loadRow(ctx, KeyDomains)
+	valBytes, secBytes, ver, ts, exists, err := s.loadRow(ctx, KeyDomains)
+	if err != nil {
+		return v, sec, 0, nil, fmt.Errorf("domain_settings_load_failed: %w", err)
+	}
 	if exists {
-		_ = json.Unmarshal(valBytes, &v)
-		s.decryptSecrets(KeyDomains, secBytes, &sec)
+		if len(valBytes) > 0 {
+			if err := json.Unmarshal(valBytes, &v); err != nil {
+				return v, sec, ver, ts, fmt.Errorf("domain_settings_invalid: %w", err)
+			}
+		}
+		if err := s.decryptSecretsStrict(KeyDomains, secBytes, &sec); err != nil {
+			return v, sec, ver, ts, fmt.Errorf("domain_settings_decrypt_failed: %w", err)
+		}
 	}
 	if v.ReservedRootDomains == nil {
 		v.ReservedRootDomains = []string{}
 	}
+	return v, sec, ver, ts, nil
+}
+
+func (s *Service) LoadDomains(ctx context.Context) (DomainsValue, DomainsSecrets, int, *time.Time) {
+	v, sec, ver, ts, _ := s.LoadDomainsStrict(ctx)
 	return v, sec, ver, ts
 }
 
@@ -170,7 +204,10 @@ func (s *Service) SaveDomains(ctx context.Context, v DomainsValue, cfToken *stri
 		return 0, time.Time{}, errors.New("生产环境禁止使用 fixture 域名模式")
 	}
 	v.DomainMode = mode
-	_, curSec, _, _ := s.LoadDomains(ctx)
+	_, curSec, _, _, err := s.LoadDomainsStrict(ctx)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
 	if clearCFToken {
 		curSec.CloudflareAPIToken = ""
 	} else if cfToken != nil && strings.TrimSpace(*cfToken) != "" {
@@ -228,12 +265,22 @@ func (s *Service) defaultSecurity() (SecurityValue, SecuritySecrets) {
 		}
 }
 
-func (s *Service) LoadSecurity(ctx context.Context) (SecurityValue, SecuritySecrets, int, *time.Time) {
+// LoadSecurityStrict 读取安全与风控设置，区分 pgx.ErrNoRows 与真实 DB/JSON/解密错误。
+func (s *Service) LoadSecurityStrict(ctx context.Context) (SecurityValue, SecuritySecrets, int, *time.Time, error) {
 	v, sec := s.defaultSecurity()
-	valBytes, secBytes, ver, ts, exists := s.loadRow(ctx, KeySecurity)
+	valBytes, secBytes, ver, ts, exists, err := s.loadRow(ctx, KeySecurity)
+	if err != nil {
+		return v, sec, 0, nil, fmt.Errorf("security_settings_load_failed: %w", err)
+	}
 	if exists {
-		_ = json.Unmarshal(valBytes, &v)
-		s.decryptSecrets(KeySecurity, secBytes, &sec)
+		if len(valBytes) > 0 {
+			if err := json.Unmarshal(valBytes, &v); err != nil {
+				return v, sec, ver, ts, fmt.Errorf("security_settings_invalid: %w", err)
+			}
+		}
+		if err := s.decryptSecretsStrict(KeySecurity, secBytes, &sec); err != nil {
+			return v, sec, ver, ts, fmt.Errorf("security_settings_decrypt_failed: %w", err)
+		}
 	}
 	if v.BlockedDomains == nil {
 		v.BlockedDomains = []string{}
@@ -247,6 +294,11 @@ func (s *Service) LoadSecurity(ctx context.Context) (SecurityValue, SecuritySecr
 	if v.BlockedIPs == nil {
 		v.BlockedIPs = []string{}
 	}
+	return v, sec, ver, ts, nil
+}
+
+func (s *Service) LoadSecurity(ctx context.Context) (SecurityValue, SecuritySecrets, int, *time.Time) {
+	v, sec, ver, ts, _ := s.LoadSecurityStrict(ctx)
 	return v, sec, ver, ts
 }
 
@@ -261,7 +313,10 @@ func (s *Service) SaveSecurity(ctx context.Context, v SecurityValue, webRiskKey,
 	}
 	v.ThreatMode = tm
 	v.FilescanMode = fm
-	_, curSec, _, _ := s.LoadSecurity(ctx)
+	_, curSec, _, _, err := s.LoadSecurityStrict(ctx)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
 	if clearWebRisk {
 		curSec.WebRiskAPIKey = ""
 	} else if webRiskKey != nil && strings.TrimSpace(*webRiskKey) != "" {
@@ -316,8 +371,8 @@ func (s *Service) defaultOperations() OperationsValue {
 
 func (s *Service) LoadOperations(ctx context.Context) (OperationsValue, int, *time.Time) {
 	v := s.defaultOperations()
-	valBytes, _, ver, ts, exists := s.loadRow(ctx, KeyOperations)
-	if exists {
+	valBytes, _, ver, ts, exists, err := s.loadRow(ctx, KeyOperations)
+	if err == nil && exists {
 		_ = json.Unmarshal(valBytes, &v)
 	}
 	if v.TicketsRateLimitPer10m <= 0 {

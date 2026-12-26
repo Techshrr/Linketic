@@ -5,27 +5,34 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/linketic/linketic/internal/messaging"
 	"github.com/linketic/linketic/internal/platform/audit"
+	"github.com/linketic/linketic/internal/platform/crypto"
 	"github.com/linketic/linketic/internal/platform/id"
 )
 
-// BillingReconciler 定期扫描即将到期或已设为期末取消的订阅，幂等写入降级前 7/3/1 天站内提醒（AT-057）。
+// BillingReconciler 定期扫描即将到期或已设为期末取消的订阅，幂等写入降级前 7/3/1 天站内提醒与事务邮件（AT-057）。
 type BillingReconciler struct {
-	Pool   *pgxpool.Pool
-	Logger *slog.Logger
+	Pool      *pgxpool.Pool
+	Cipher    *crypto.Cipher
+	AppOrigin string
+	WebOrigin string
+	Logger    *slog.Logger
 }
 
 // ReconcileOnce 执行一次订阅到期与降级宽限提醒对账，返回本次新发送的提醒数。
 func (r *BillingReconciler) ReconcileOnce(ctx context.Context) (int, error) {
 	rows, err := r.Pool.Query(ctx, `
-		SELECT s.id, s.workspace_id, s.period_end, s.cancel_at_end, s.status, w.name
+		SELECT s.id, s.workspace_id, s.period_end, s.cancel_at_end, s.status, s.mode, w.name, w.slug, p.prices
 		FROM subscriptions s
 		JOIN workspaces w ON w.id = s.workspace_id
+		JOIN plan_versions p ON p.id = s.plan_id
 		WHERE s.status IN ('active', 'trialing', 'past_due')
 		  AND s.period_end > now()
 		  AND s.period_end <= now() + interval '7 days 1 hour'
@@ -39,18 +46,26 @@ func (r *BillingReconciler) ReconcileOnce(ctx context.Context) (int, error) {
 		periodEnd   time.Time
 		cancelAtEnd bool
 		status      string
+		mode        string
 		wsName      string
+		wsSlug      string
+		pricesJSON  []byte
 	}
 	var subs []subRow
 	for rows.Next() {
 		var sr subRow
-		if err := rows.Scan(&sr.id, &sr.wsID, &sr.periodEnd, &sr.cancelAtEnd, &sr.status, &sr.wsName); err == nil {
+		if err := rows.Scan(&sr.id, &sr.wsID, &sr.periodEnd, &sr.cancelAtEnd, &sr.status, &sr.mode, &sr.wsName, &sr.wsSlug, &sr.pricesJSON); err == nil {
 			subs = append(subs, sr)
 		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return 0, err
+	}
+
+	baseURL := strings.TrimRight(strings.TrimSpace(r.AppOrigin), "/")
+	if baseURL == "" {
+		baseURL = "http://127.0.0.1:5173"
 	}
 
 	sent := 0
@@ -78,8 +93,12 @@ func (r *BillingReconciler) ReconcileOnce(ctx context.Context) (int, error) {
 		}
 
 		noticeKind := "renewal_upcoming"
+		mailTpl := "renewal"
 		if s.cancelAtEnd {
 			noticeKind = "downgrade_grace_notice"
+			mailTpl = "downgrade"
+		} else if strings.EqualFold(strings.TrimSpace(s.mode), "prepaid") {
+			mailTpl = "manual_renew"
 		}
 		noticeKey := fmt.Sprintf("sub:%s:%s:%s:%s", s.id.String(), s.periodEnd.UTC().Format("2006-01-02"), noticeKind, bucket)
 
@@ -123,10 +142,50 @@ func (r *BillingReconciler) ReconcileOnce(ctx context.Context) (int, error) {
 				"cancel_at_end": s.cancelAtEnd,
 			},
 		})
+		if r.Cipher != nil {
+			actionURL := baseURL + "/account/profile"
+			if strings.TrimSpace(s.wsSlug) != "" {
+				actionURL = baseURL + "/w/" + strings.TrimSpace(s.wsSlug) + "/billing"
+			}
+			expiresStr := s.periodEnd.UTC().Format("2006-01-02 15:04 UTC")
+			vars := map[string]string{}
+			switch mailTpl {
+			case "renewal":
+				vars["amount"] = formatPlanRenewalAmount(s.pricesJSON)
+				vars["time"] = expiresStr
+			case "manual_renew":
+				vars["expires"] = expiresStr
+			case "downgrade":
+				vars["time"] = expiresStr
+			}
+			wsCopy := s.wsID
+			_, _ = messaging.EnqueueUserMail(ctx, r.Pool, r.Cipher, ownerID, messaging.MailRequest{
+				WorkspaceID: &wsCopy,
+				TemplateKey: mailTpl,
+				BusinessKey: mailTpl + ":" + noticeKey,
+				ActionURL:   actionURL,
+				Vars:        vars,
+			})
+		}
 		sent++
 	}
 	if r.Logger != nil && sent > 0 {
 		r.Logger.Info("账单到期/降级宽限提醒对账完成", slog.Int("sent", sent))
 	}
 	return sent, nil
+}
+
+func formatPlanRenewalAmount(pricesJSON []byte) string {
+	var m map[string]map[string]int64
+	if err := json.Unmarshal(pricesJSON, &m); err != nil {
+		return "按当前方案计费"
+	}
+	for _, cur := range []string{"CNY", "USD"} {
+		if row, ok := m[cur]; ok {
+			if amt, ok := row["month"]; ok && amt > 0 {
+				return fmt.Sprintf("%s %.2f", cur, float64(amt)/100.0)
+			}
+		}
+	}
+	return "按当前方案计费"
 }

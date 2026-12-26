@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -104,11 +105,31 @@ func (s *Service) issueFullSession(ctx context.Context, w http.ResponseWriter, r
 		return nil, err
 	}
 	sessID := id.NewV7()
+	deviceLabel := truncateStr(strings.TrimSpace(r.UserAgent()), 80)
+	if deviceLabel == "" {
+		deviceLabel = "未知设备"
+	}
+	var hadHistory, seenDevice bool
+	_ = s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE user_id = $1)`, userID).Scan(&hadHistory)
+	if hadHistory {
+		_ = s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE user_id = $1 AND lower(btrim(device_label)) = lower(btrim($2)))`, userID, deviceLabel).Scan(&seenDevice)
+	}
 	if _, err := s.Pool.Exec(ctx, `
 		INSERT INTO sessions (id, user_id, digest, epoch, device_label, expires_at)
 		VALUES ($1, $2, $3, $4, $5, $6)
-	`, sessID, userID, sessDigest, userEpoch, truncateStr(r.UserAgent(), 80), time.Now().UTC().Add(sessionAbsoluteTTL)); err != nil {
+	`, sessID, userID, sessDigest, userEpoch, deviceLabel, time.Now().UTC().Add(sessionAbsoluteTTL)); err != nil {
 		return nil, err
+	}
+	if hadHistory && !seenDevice && strings.TrimSpace(emailAddr) != "" {
+		_, emailKey, ok := normalizeEmail(emailAddr)
+		if !ok {
+			emailKey = strings.ToLower(strings.TrimSpace(emailAddr))
+		}
+		secURL := strings.TrimRight(s.Config.AppOrigin, "/") + "/account/security"
+		_ = s.enqueueMail(ctx, s.Pool, nil, "device", "device:"+sessID.String(), emailAddr, emailKey, secURL, map[string]string{
+			"device": deviceLabel,
+			"time":   time.Now().UTC().Format(time.RFC3339),
+		})
 	}
 	s.setCookie(w, s.sessionCookieName(), rawSession, int(sessionAbsoluteTTL.Seconds()), true)
 	csrf, _ := s.ensureCSRFCookie(w, r, true)
@@ -695,7 +716,22 @@ func (s *Service) HandleUnlinkIdentity(w http.ResponseWriter, r *http.Request) {
 			return errLast
 		}
 		_, err = pgtx.Exec(r.Context(), `DELETE FROM identities WHERE user_id = $1 AND provider = $2`, p.UserID, input.Provider)
-		return err
+		if err != nil {
+			return err
+		}
+		var primaryEmail, primaryEmailKey string
+		if qErr := pgtx.QueryRow(r.Context(), `SELECT address, email_key FROM user_emails WHERE user_id = $1 AND is_primary = true AND retired_at IS NULL LIMIT 1`, p.UserID).Scan(&primaryEmail, &primaryEmailKey); qErr == nil && primaryEmail != "" {
+			provLabel := "Google"
+			if input.Provider == "github" {
+				provLabel = "GitHub"
+			}
+			secURL := strings.TrimRight(s.Config.AppOrigin, "/") + "/account/security"
+			_ = s.enqueueMail(r.Context(), pgtx, nil, "identity_removed",
+				fmt.Sprintf("identity_removed:%s:%s:%s", p.UserID.String(), input.Provider, id.NewV7().String()),
+				primaryEmail, primaryEmailKey, secURL,
+				map[string]string{"provider": provLabel, "time": time.Now().UTC().Format(time.RFC3339)})
+		}
+		return nil
 	})
 	if txErr != nil {
 		if errors.Is(txErr, errLast) {
@@ -817,6 +853,16 @@ func (s *Service) HandleConfirmMFA(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
+		if strings.TrimSpace(p.Email) != "" {
+			_, emailKey, ok := normalizeEmail(p.Email)
+			if !ok {
+				emailKey = strings.ToLower(strings.TrimSpace(p.Email))
+			}
+			secURL := strings.TrimRight(s.Config.AppOrigin, "/") + "/account/security"
+			_ = s.enqueueMail(r.Context(), pgtx, nil, "mfa_changed", "mfa_changed:confirm:"+factorID.String(), p.Email, emailKey, secURL, map[string]string{
+				"time": time.Now().UTC().Format(time.RFC3339),
+			})
+		}
 		return nil
 	})
 	if err != nil {
@@ -836,10 +882,20 @@ func (s *Service) HandleDisableMFA(w http.ResponseWriter, r *http.Request) {
 	if !s.requireStepUp(w, r, p) {
 		return
 	}
-	_, err := s.Pool.Exec(r.Context(), `UPDATE mfa_factors SET disabled_at = now() WHERE user_id = $1 AND disabled_at IS NULL`, p.UserID)
+	tag, err := s.Pool.Exec(r.Context(), `UPDATE mfa_factors SET disabled_at = now() WHERE user_id = $1 AND disabled_at IS NULL`, p.UserID)
 	if err != nil {
 		httpapi.WriteInternal(w, r)
 		return
+	}
+	if tag.RowsAffected() > 0 && strings.TrimSpace(p.Email) != "" {
+		_, emailKey, ok := normalizeEmail(p.Email)
+		if !ok {
+			emailKey = strings.ToLower(strings.TrimSpace(p.Email))
+		}
+		secURL := strings.TrimRight(s.Config.AppOrigin, "/") + "/account/security"
+		_ = s.enqueueMail(r.Context(), s.Pool, nil, "mfa_changed", "mfa_changed:disable:"+p.UserID.String()+":"+id.NewV7().String(), p.Email, emailKey, secURL, map[string]string{
+			"time": time.Now().UTC().Format(time.RFC3339),
+		})
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -875,6 +931,16 @@ func (s *Service) HandleRotateRecoveryCodes(w http.ResponseWriter, r *http.Reque
 			if _, err := pgtx.Exec(r.Context(), `INSERT INTO recovery_codes (id, factor_id, digest) VALUES ($1, $2, $3)`, id.NewV7(), factorID, digest); err != nil {
 				return err
 			}
+		}
+		if strings.TrimSpace(p.Email) != "" {
+			_, emailKey, ok := normalizeEmail(p.Email)
+			if !ok {
+				emailKey = strings.ToLower(strings.TrimSpace(p.Email))
+			}
+			secURL := strings.TrimRight(s.Config.AppOrigin, "/") + "/account/security"
+			_ = s.enqueueMail(r.Context(), pgtx, nil, "mfa_changed", "mfa_changed:rotate:"+factorID.String()+":"+id.NewV7().String(), p.Email, emailKey, secURL, map[string]string{
+				"time": time.Now().UTC().Format(time.RFC3339),
+			})
 		}
 		return nil
 	})

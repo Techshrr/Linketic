@@ -3,7 +3,9 @@ package moderation
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net"
@@ -13,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -172,5 +175,165 @@ func TestP0_06_FileWorkerFullStreamAndRetryOnReadError(t *testing.T) {
 	_ = pool.QueryRow(ctx, `SELECT scan FROM files WHERE id=$1`, fID).Scan(&stClean)
 	if stClean != "clean" || clamReceived.Load() != fileSize {
 		t.Fatalf("期望 scan=clean 且全量扫描 %d 字节，实际 scan=%q received=%d", fileSize, stClean, clamReceived.Load())
+	}
+}
+
+func TestHTTPFileScannerFullStreamRetryLifecycle(t *testing.T) {
+	dsn := strings.TrimSpace(os.Getenv("POSTGRES_DSN"))
+	if dsn == "" {
+		t.Skip("跳过 HTTP FileWorker 集成测试：未设置 POSTGRES_DSN")
+	}
+	if !strings.Contains(dsn, "linketic_test") {
+		t.Fatalf("安全拦截：仅允许 linketic_test 库，当前 DSN=%q", dsn)
+	}
+	pool, err := pgxpool.New(context.Background(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+
+	const fileSize = 180 * 1024
+	content := bytes.Repeat([]byte("Q"), fileSize)
+	sum := sha256.Sum256(content)
+	fileSHA := hex.EncodeToString(sum[:])
+
+	var truncateS3 atomic.Bool
+	s3Srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rng := r.Header.Get("Range")
+		if strings.HasPrefix(rng, "bytes=0-") {
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(content[:64*1024])
+			return
+		}
+		w.Header().Set("Content-Length", "184320")
+		w.WriteHeader(http.StatusOK)
+		if truncateS3.Load() {
+			_, _ = w.Write(content[:40*1024])
+			return
+		}
+		_, _ = w.Write(content)
+	}))
+	defer s3Srv.Close()
+
+	// mode: 0=short_read, 1=timeout, 2=ok
+	var scanMode atomic.Int32
+	scanSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch scanMode.Load() {
+		case 0:
+			_, _ = io.Copy(io.Discard, r.Body)
+			_ = json.NewEncoder(w).Encode(map[string]any{"verdict": "clean", "bytes_scanned": 1024})
+		case 1:
+			time.Sleep(250 * time.Millisecond)
+			_ = json.NewEncoder(w).Encode(map[string]any{"verdict": "clean", "bytes_scanned": fileSize})
+		default:
+			b, _ := io.ReadAll(r.Body)
+			bs := sha256.Sum256(b)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"verdict":       "clean",
+				"reason":        "full stream verified",
+				"bytes_scanned": len(b),
+				"sha256":        hex.EncodeToString(bs[:]),
+			})
+		}
+	}))
+	defer scanSrv.Close()
+
+	s3Cli, err := storage.NewClient(storage.Config{
+		Endpoint:  s3Srv.URL,
+		Region:    "us-east-1",
+		Bucket:    "test-bucket",
+		AccessKey: "test-ak",
+		SecretKey: "test-sk",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpCli := scanSrv.Client()
+	httpCli.Timeout = 80 * time.Millisecond
+	httpScanner, err := filescan.NewHTTPScanner(scanSrv.URL, "tok-http", httpCli)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	uID, wsID, upID, fID := id.NewV7(), id.NewV7(), id.NewV7(), id.NewV7()
+	freePlanID := uuid.MustParse("00000000-0000-4000-8000-000000000051")
+	sfx := strings.ReplaceAll(wsID.String(), "-", "")[20:]
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = pool.Exec(bg, `DELETE FROM notifications WHERE user_id=$1`, uID)
+		_, _ = pool.Exec(bg, `DELETE FROM scans WHERE file_id=$1`, fID)
+		_, _ = pool.Exec(bg, `DELETE FROM audit_log WHERE workspace_id=$1`, wsID)
+		_, _ = pool.Exec(bg, `DELETE FROM files WHERE id=$1`, fID)
+		_, _ = pool.Exec(bg, `DELETE FROM uploads WHERE id=$1`, upID)
+		_, _ = pool.Exec(bg, `DELETE FROM members WHERE workspace_id=$1`, wsID)
+		_, _ = pool.Exec(bg, `DELETE FROM workspaces WHERE id=$1`, wsID)
+		_, _ = pool.Exec(bg, `DELETE FROM users WHERE id=$1`, uID)
+	})
+
+	if _, err := pool.Exec(ctx, `INSERT INTO users (id, display_name, state) VALUES ($1, 'HTTP扫描测试', 'active')`, uID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO workspaces (id, name, slug, plan_id, region) VALUES ($1, 'HTTP扫描空间', $2, $3, 'global')`, wsID, "ws-hscan-"+sfx, freePlanID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO members (workspace_id, user_id, role) VALUES ($1, $2, 'owner')`, wsID, uID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO uploads (id, workspace_id, created_by, filename, object_key, declared_bytes, content_type, state, expires_at) VALUES ($1,$2,$3,'doc.pdf',$4,$5,'application/pdf','completed',now()+interval '1 hour')`, upID, wsID, uID, "hobj/"+sfx, fileSize); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO files (id, workspace_id, upload_id, provider, bucket, object_key, sha256, filename, media_type, size_bytes, scan) VALUES ($1,$2,$3,'s3','test-bucket',$4,$5,'doc.pdf','application/pdf',$6,'pending')`, fID, wsID, upID, "hobj/"+sfx, fileSHA, fileSize); err != nil {
+		t.Fatal(err)
+	}
+
+	fw := &FileWorker{Pool: pool, Scanner: httpScanner, Storage: s3Cli}
+	payload, _ := json.Marshal(FileScanPayload{
+		FileID: fID.String(), WorkspaceID: wsID.String(), Bucket: "test-bucket", ObjectKey: "hobj/" + sfx,
+		Filename: "doc.pdf", MediaType: "application/pdf", SizeBytes: fileSize, SHA256: fileSHA,
+	})
+	rec := outbox.Record{BusinessKey: "hscan-" + sfx, Payload: payload}
+
+	// 1. 流截断 -> 保持 pending 且返回可重试错误
+	truncateS3.Store(true)
+	scanMode.Store(2)
+	if err := fw.HandleOutbox(ctx, rec); err == nil {
+		t.Fatal("流截断必须返回可重试错误")
+	}
+	var st string
+	_ = pool.QueryRow(ctx, `SELECT scan FROM files WHERE id=$1`, fID).Scan(&st)
+	if st != "pending" {
+		t.Fatalf("流截断后必须保持 pending，实际 %q", st)
+	}
+
+	// 2. 服务端少读 -> 保持 pending 且返回可重试错误
+	truncateS3.Store(false)
+	scanMode.Store(0)
+	if err := fw.HandleOutbox(ctx, rec); err == nil {
+		t.Fatal("服务端少读必须返回可重试错误")
+	}
+	_ = pool.QueryRow(ctx, `SELECT scan FROM files WHERE id=$1`, fID).Scan(&st)
+	if st != "pending" {
+		t.Fatalf("服务端少读后必须保持 pending，实际 %q", st)
+	}
+
+	// 3. 服务端超时 -> 保持 pending 且返回可重试错误
+	scanMode.Store(1)
+	if err := fw.HandleOutbox(ctx, rec); err == nil {
+		t.Fatal("扫描超时必须返回可重试错误")
+	}
+	_ = pool.QueryRow(ctx, `SELECT scan FROM files WHERE id=$1`, fID).Scan(&st)
+	if st != "pending" {
+		t.Fatalf("扫描超时后必须保持 pending，实际 %q", st)
+	}
+
+	// 4. 第二次重试恢复正常全量扫描 -> clean
+	scanMode.Store(2)
+	if err := fw.HandleOutbox(ctx, rec); err != nil {
+		t.Fatalf("恢复后全量扫描重试失败: %v", err)
+	}
+	_ = pool.QueryRow(ctx, `SELECT scan FROM files WHERE id=$1`, fID).Scan(&st)
+	if st != "clean" {
+		t.Fatalf("恢复全量扫描后期望 clean，实际 %q", st)
 	}
 }

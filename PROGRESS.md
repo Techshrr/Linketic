@@ -1,6 +1,6 @@
 # 实施进度
 
-当前代码基线为 **`v1.1.2`**（PR #4 `b5420e3` 已合入 `main`，数据库期望迁移版本 `7`，发布分支 `release/v1.1.2` 正在对齐版本号与预发布准备）。M0–M8 与 V4.5–V9.1 均已完成本地验收；正式收款、外部邮件、真实 OAuth、法务审签与正式在线升级默认按环境总开关受控关闭。最新校验见下方记录与 [docs/runtime-config-matrix.md](docs/runtime-config-matrix.md)、[qa/audit/mail-template-matrix.md](qa/audit/mail-template-matrix.md)。
+当前代码基线为 **`v1.1.2`**（`main` `ad8c0cc` / Tag `v1.1.2`，数据库期望迁移版本 `7`；当前在分支 `fix/v1.1.2-review-remediation` 完成复查验收单第 1–6 项修复、**40 套邮件模板闭环（38 自动触发 + 1 显式人工广播 `policy` + 1 未来功能/人工办理 `export`）**、全平台功能复核、UI/UX 专项验收及并行测试稳定性加固，已通过独立复验 `v112-verifier`（0 P0 / 0 P1）并准备推送发起 PR 与运行免费 CI；暂不合并 `main`、不创建 Tag/Release、不部署服务器）。M0–M8 与 V4.5–V9.1 均已完成本地验收；正式收款、外部邮件、真实 OAuth、法务审签与正式在线升级默认按环境总开关受控关闭。最新校验见下方记录与 [docs/runtime-config-matrix.md](docs/runtime-config-matrix.md)、[qa/audit/mail-template-matrix.md](qa/audit/mail-template-matrix.md)。
 
 | 阶段 | 状态 | 测试与证据 | 下一步 |
 |---|---|---|---|
@@ -15,6 +15,61 @@
 | M8 发布验收 | 已通过（本地终验/外部联调未验证） | AT-063~067 实测通过、AT-068 诚实标缺外部凭证；68/68 全项归档；Playwright 1/1 PASS | 补外部凭证与法务审签后发版 |
 
 每次在下方追加日期、提交或文件范围、通过的测试及环境、失败与根因、尚无权限或凭证的外部项、下一项可执行动作。保持上表最新。
+
+## 2026-12-26 · v1.1.2 40 套邮件闭环、全平台复核、UI/UX 终验与 PR 准备（fix/v1.1.2-review-remediation）
+
+- **分支与边界**：基于 `7f1d45f` 在分支 `fix/v1.1.2-review-remediation` 完成全部 4 条并行工作线（`guard-worker`、`stripe-mail`、`upgrade-ci`、`frontend-ui`）、并行测试竞态修复与独立验证 `v112-verifier` 复核（**0 P0 / 0 P1**）。准备推送远程并创建面向 `main` 的 PR 跑免费 `ubuntu-latest` CI；**暂不合并 `main`、不创建 Tag/Release、不部署服务器、未触碰 `001`–`007` 迁移与 `openforum-*` 容器。**
+- **核心整改与交付**：
+  1. **40 套邮件模板完整闭环（38 + 1 + 1）**：
+     - 通用辅助：`internal/messaging/enqueue.go`（`ShouldSendOptional` / `EnqueueEmailMail` / `EnqueueUserMail` / `EnqueueWorkspaceOwnerMail`，已修复 `user_emails` `ORDER BY id ASC`）。
+     - `quota` 修复：`internal/resources/quota.go:175` 空 `action_url` 修复为 `<AppOrigin>/w/<slug>/billing`（`cmd/core-api/main.go` 注入 `AppOrigin`）。
+     - 认证/安全/团队/审核/定时任务：`device`（`auth/service.go:987`、`m2_security.go:129`）、`identity_removed`（`:729`）、`mfa_changed`（`:862/:896/:941`）、`closing`（`m2_social_privacy.go:842`，`HandleGetPreferences` 默认返回 `["resource_moderation","workspace_invite"]`）、`invite_cancelled`/`role_changed`/`removed`（`workspaces/m2_handlers.go:938/:553/:625`）、`scan_rejected`（`file_worker.go:268`）、`restricted`（`worker.go:200`）、`domain_ok`/`dns_error`/`detached`（`domain_worker.go:361/:363/:368/:628`）、新增 `domain_cert_checker.go`（`cert_expiring` 每小时 14d/7d/1d 桶幂等）、升级 `billing_reconcile.go`（`renewal`/`manual_renew`/`downgrade` 7d/3d/1d 桶幂等）、新增 `privacy_closer.go`（`closed` 每小时巡检）；`cmd/worker/main.go` 挂接全部循环。
+     - 计费与运营后台：`paid`/`payment_failed`/`refunded`/`downgrade`（`billing/stripe_callback.go:435/:610/:651/:739/:793`，同步修复 `applyStripeEvent:271` 对缺 `subscription` 字段的 `sub_*` 回退 `obj.ID`）、`report_received`/`restricted`/`restored`/`appeal_result`/`refunded`/`closed`（`staff/service.go`、`staff/m7_handlers.go`）及 `policy`（`staff/settings_handlers.go:1020`，默认关闭、仅 `published=true && notify_users=true` 群发并写 `legal_events`）。
+     - 诚实标注与实证：更新 [qa/audit/mail-template-matrix.md](qa/audit/mail-template-matrix.md)（**40 套 = 38 自动触发 + 1 显式人工广播 `policy` + 1 未来功能/人工办理 `export`**），`TestMailTemplateQueueEvidence` 实证 Mailpit 投递 **39/39**。
+  2. **并行测试稳定性加固（收尾发现并根治）**：
+     - `internal/auth/mail_hooks_test.go`：原查询未按测试自身 ID 过滤 `outbox`，跨包并行时误捞其他随机密钥加密的行触发 `recipient_decrypt_failed`；现严格按 `uID`、`factorID`、`closeJobID` 过滤并清理。
+     - `internal/staff/settings_handlers.go:1030`：`HandleUpdateLegalDoc` 群发写入 `legal_events` 时原忽略错误会在并发删用户场景下触发 FK 报错中止整个 PG 事务（`25P02`）；现改为 pgx Savepoint + `INSERT ... SELECT ... WHERE EXISTS (SELECT 1 FROM users WHERE id = $2)` 安全隔离。
+  3. **全平台细节与 UI/UX 专项修复**：
+     - `apps/dashboard/src/pages/AccountPages.tsx`（`PrivacyPage`）：移除返回 `501` 的自助导出死按钮，替换为诚实说明并导流 `/tickets` 人工办理。
+     - `apps/admin/src/pages/SettingsContentPages.tsx`（`LegalSettingsPage`）：更正主体变量保存说明，新增默认关闭「发布后向活跃已验证用户发送『服务政策更新』通知邮件」勾选框（仅发布时可用）。
+     - `packages/ui/src/styles/components.css` 与 `apps/admin/src/pages/SettingsCorePages.tsx`：修复 `CopyField` 导致 `Stripe Webhook Endpoint` 右侧边缘裁切问题（`1440px` 无裁切）。
+     - `apps/dashboard/src/pages/AuthPages.tsx`：收口本地测试适配器提示至 `isLocalDev`；`apps/web/src/pages/docs.astro`：补齐 7 个 API Key scope 与 `lk_live_`/`lk_test_` 前缀规范。
+     - `.github/workflows/ci.yml`：免费 `ubuntu-latest` 补齐 `REGION`/`SMTP_TEST_*`/`MAIL_MODE`/`WEB_ORIGIN`/`APP_ORIGIN`/`STAFF_ORIGIN`/`LINKETIC_MAILPIT_URL` 等环境变量以实跑全量邮件钩子测试。
+- **独立验证与实测计数**：
+  - `gofmt`（LF 归一化）：`GOFMT_DIRTY_COUNT=0`；`go vet ./...` Exit `0`；`go build ./...` Exit `0`。
+  - 全量并行 Go 单测与 DB/Mailpit 集成测试（`go test -count=1 -v ./...`）：**`28/28` 包通过、`106` 个测试通过、`0` 失败、`0` 跳过**；额外连续复跑 7 个邮件钩子包并行测试 **`7/7` 通过、`0` 失败**。
+  - 契约与静态审计：`qa/validate.py` PASS（211 ops / 40 mail / 9 legal）；`route_parity_check.mjs` PASS（V1 205/205, V1.1 6 项规划）；`m0_static_audit.mjs --report`（`findings=0`, `warnings=18`）；`ci.yml` YAML 校验 PASS。
+  - 隔离运维演练：`upgrade-drill.mjs` PASS；`dr-drill.mjs` 次轮 PASS（首轮遇 `pg_isready` 启动竞态，快照 `2023.2 KiB`、RTO `8982ms`、69 表、goose `7`、10/10）；`rollback-drill.mjs` PASS（14/14、切换 `612ms`）；`release-gate.mjs --env-file ops/env.example` 按预期退出 `1`（**20 项阻断 + 3 项提示**）。
+  - 三端构建与法律静态安全：`@linketic/dashboard`（最大 chunk `448.32 kB`）、`@linketic/admin`（最大 chunk `330.24 kB`，`v112-verifier` 复建）、`@linketic/web`（26 页，`PUBLIC_SITE_ORIGIN=https://www.linketic.com`，9 页法律静态 HTML 全为 `审阅草案=0`、`{{=0`）。
+  - 浏览器 UI/UX 验收：`tests/e2e/full_platform_ux_audit.spec.ts` **`4 passed (52.9s)`**，12 张截图保存于 `artifacts/audit/v112-final-ux/`（桌面 `1440×900` / 平板 `768×1024` / 移动 `390×844`、浅/暗主题、键盘焦点与零横向溢出）。
+- **低优先级非阻断记录 / 尚未真实联调 / 阻断项**：
+  - 非阻断差异：`contracts/openapi.yaml:4788` `issueKey` 声明 `200` 而 `internal/auth/m6_keys.go:195` 返回 `201`；`scripts/dr-drill.mjs:77` 建议由 `pg_isready` 改为 `psql -c "SELECT 1"`；`export` 自助在线导出 Worker 暂未开放（已诚实标注并导流 `/tickets`）。
+  - 未真实联调：真实公网 SMTP/AWS SES 外发、Cloudflare 写操作与公网 DNS、Web Risk/HTTP 外部扫描网关、Google OAuth 生产 Client ID、Stripe 真实收单与 Webhook、Linux systemd 升级回滚、20 项 `release-gate` 生产阻断项签批与配置（9 份法务文本、5 档套餐审批、正式品牌母版 Logo、生产密钥与正式域名）。
+
+## 2026-12-26 · v1.1.2 复查与修复验收（fix/v1.1.2-review-remediation）
+
+- **分支与边界**：基于 `main`（`ad8c0cc` / Tag `v1.1.2`）在本地独立分支 `fix/v1.1.2-review-remediation` 通过 Swarm 分工完成第 1–6 项修复与 3 项补查，并经独立验证者 `v112-verifier` 实测通过（**0 P0 / 0 P1**）。**未推送远程、未合入 `main`、未部署、未删库清卷、未触碰 `001`–`007` 迁移。**
+- **已修复项（逐项对应验收单）**：
+  1. **邮件总开关关闭/读失败/配置无效零外发**：`internal/adapter/mail/{mail,ses}.go` 新增 `ErrRealEmailDisabled`、`ErrMailConfigInvalid` 与 `BlockedSender`；`mail.NewSender` 在 `!AllowRealEmail` 且为 `smtp`/`ses` 时绝不构造真实客户端；`internal/settings/service.go` 的 `loadRow` 区分 `pgx.ErrNoRows` 与 DB 故障（新增 `Load*Strict`）并向上传播；`internal/messaging/worker.go` 与 `cmd/worker/main.go` 严禁在解析失败时回落启动 `w.Sender`，拦截标记 `suppressed`（`blocked:env_guard:<msgID>`）直接完结 outbox，DB/无效配置标记 `failed` 可重试；新增 `internal/messaging/mail_guard_test.go`。
+  2. **域名/扫描运行期同步与存储真实性**：`internal/settings/runtime_resolve.go` 新增 `ErrExternalPublishDisabled`、`ResolveDomainProvider`、`ResolveThreatScanner`、`ResolveFileScanner`、`EffectiveStorageConfig`；`cmd/worker/main.go`、`domain_worker.go`（`HandleVerify` 与 `HandleDetach` 双路径）、`worker.go`、`bio_worker.go`、`file_worker.go` 全部接入热解析且失败不回落；`cmd/{core-api,worker,edge-router}/main.go` 启动接入 `EffectiveStorageConfig`（DB 优先、环境变量兜底）；`BuildModuleRuntimeMeta`、`docs/runtime-config-matrix.md` 与 `apps/admin/src/pages/SettingsExtendedPages.tsx` 逐字段统一标注 `realtime` / `restart_required` / `env_only`（`readOnly`）/ `stored_only`；新增 `internal/moderation/runtime_sync_test.go`。
+  3. **HTTP 文件全量流式扫描**：`internal/adapter/filescan/live.go` 在 `OpenContent != nil` 时流式发送 `application/octet-stream` 与 `X-Linketic-*` 头，严格校验 `totalSent`、SHA-256 及服务端回传 `bytes_scanned == totalSent` 方标 `FullScan=true`（样本模式强制 `FullScan=false`）；扩充 `live_test.go` 与 `file_worker_test.go`，保留 ClamAV 200 KiB 回归。
+  4. **升级回滚判定与诚实沙箱演练**：`ops/upgrade/linketic-upgrade.sh`（严格 LF）记录 `prev_version`、移除 `systemctl restart ... || true`、强制重启与 `wait_healthy`（含版本匹配与 `/api/v1/plans`）通过后才记 `rolled_back`；`manual_db_restore_required` 仅在健康与版本校验通过后输出 `MANUAL_DB_RESTORE_REQUIRED=true` 且零调用 `pg_restore`；`scripts/upgrade-drill.mjs` 采用白名单受控 `sandboxBin`（精确省略 `pg_dump`，非 exit 127 误通过）覆盖全部 5 项沙箱演练与哨兵校验。
+  5. **共用 Google GIS 加载器与安全页直达绑定**：新增 `apps/dashboard/src/lib/googleGis.ts`（幂等加载、失败移除节点可重试），`AuthPages.tsx` 与 `AccountPages.tsx` 共用；`/account/security` 支持直达/刷新绑定、取消清理、脚本失败提示与「重试加载」；新增 `tests/e2e/v112_remediation.spec.ts`。
+  6. **Stripe `2025-03-31.basil` 适配**：`internal/billing/stripe_client.go` 固定 `Stripe-Version: 2025-03-31.basil` 并以 `?expand[]=payments` 兼容 Basil `payments.data` 与旧顶层字段；`stripe_callback.go` 解析 `api_version`、`parent.subscription_details.{subscription,metadata}` 与 `lines.data[].period`；新增 `internal/billing/stripe_basil_test.go` 覆盖全部 7 场景（首单、续费、失败、重复/乱序/孤儿恢复、预付、部分退款、全额退款）。
+  7. **补查 1（邮件矩阵实证）**：源码实证重核 `qa/audit/mail-template-matrix.md`（总计 **40 套**：**已触发 15 套**、**待接入/保留 25 套**；`device` 已纠偏归待接入，`transfer` 与 `catalog.json` 一致），新增 `internal/messaging/mail_matrix_evidence_test.go` 经本地 Mailpit 实测 15 套投递成功。（顺带记录范围外待办：`internal/resources/quota.go:177` 构造 `quota` 邮件传空 `action_url`。）
+  8. **补查 2（法律静态首屏 HTML 零草案）**：`apps/web/src/components/LegalDocPage.astro` 在 `!isLocalBuild && hasUnresolvedPlaceholders` 时直接于静态 HTML（含 `<title>`、`description`、JSON-LD、Alert、正文）渲染「审签发布准备中」，无 JS/慢网/API 失败均零草案、零 `{{` 占位符。
+  9. **补查 3（免费 CI 覆盖增强）**：`.github/workflows/ci.yml` 在免费 `ubuntu-latest` 接入 `route_parity_check.mjs`、`m0_static_audit.mjs --report`、`upgrade-drill.mjs` 及 `axllent/mailpit` 服务容器实跑 `TestM0HealthAndIsolation|TestM1CoreFlow|TestM2`（注释诚实标注边界，未触发远端 CI）。
+- **独立验证结果（`v112-verifier`，隔离环境 / 本地替身，零 SKIP）**：
+  - `go test -v -count=1 ./internal/adapter/mail/... ./internal/messaging/...`：**PASS**（`mail` `4.521s`、`messaging` `3.715s`，含 `TestMailGuard_DisabledReadFailInvalidAndMailpit` 与 `TestMailTemplateQueueEvidence`）
+  - `go test -v -count=1 ./internal/settings/... ./internal/moderation/...`：**PASS**（`settings` `1.712s`、`moderation` `6.420s`，含 `TestRuntimeSync_DomainGuardsHotSwitchAndStorage`）
+  - `go test -v -count=1 ./internal/adapter/filescan/...`：**PASS**（`4.505s`，含 HTTP 全量/截断/少读/SHA 不匹配/超时/重试与 ClamAV 200 KiB 回归）
+  - `go test -v -count=1 ./internal/billing/...`：**PASS**（`1.986s`，含 `TestStripeBasilLifecycle` 7 场景）
+  - `D:\Git\bin\bash.exe -n ops/upgrade/linketic-upgrade.sh` & `node scripts/upgrade-drill.mjs`：**PASS**（8 项静态 + 1 项隔离自检 + 5 项沙箱演练）
+  - `@linketic/dashboard` / `@linketic/admin` typecheck+build：**PASS**（最大 chunk `448.32 kB` / `329.30 kB`）
+  - `PUBLIC_SITE_ORIGIN=https://www.linketic.com pnpm --filter @linketic/web build`：**PASS**（9 页 `legal/*/index.html` 全为 `审阅草案=0`、`{{=0`、`product/legal/=0`）
+  - Playwright `v112_remediation.spec.ts`（`desktop-1440`）：**4 passed (`13.3s`)**
+  - `qa/validate.py`、`route_parity_check.mjs`（V1 205/205）、`m0_static_audit.mjs --report`（0 findings, 18 warnings）、`ci.yml` YAML 校验、LF `gofmt`（`DIRTY_COUNT=0`）、`go vet ./...`、`go build ./...`：**全部 PASS**。
+- **尚未真实联调 / 范围外待办**：真实公网 SMTP/SES 外发、Cloudflare 外部写操作、Web Risk/HTTP 扫描网关、Google OAuth 生产 Client ID 回调、Stripe `2025-03-31.basil` 真实账号与 Webhook、Linux 宿主机 systemd 升级/回滚、GitHub Actions 远端 CI 运行（待推送后触发）、9 份法律审签/5 档定价审批/品牌母版，以及 `internal/resources/quota.go:177` 空 `action_url` 修复。
 
 ## 2026-12-26 · v1.1.1 仓库复核与整改（fix/v1.1.1-audit-remediation）
 

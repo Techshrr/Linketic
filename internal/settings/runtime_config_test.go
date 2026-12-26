@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/linketic/linketic/internal/adapter/mail"
 	"github.com/linketic/linketic/internal/platform/config"
 	"github.com/linketic/linketic/internal/platform/crypto"
 	"github.com/linketic/linketic/internal/platform/version"
@@ -79,16 +81,45 @@ func TestP0_03_RuntimeGuardsAndUnifiedVersion(t *testing.T) {
 		_, _ = svc.Pool.Exec(context.Background(), `DELETE FROM system_settings WHERE key IN ('mail','payments')`)
 	})
 
-	// 1. 环境 ALLOW_REAL_EMAIL=false 时，即使 DB 配置为 ses 且带凭据，BuildEffectiveSender 必须拒绝外发
+	// 1. 环境 ALLOW_REAL_EMAIL=false 时，即使 DB 配置为 ses 且带凭据，BuildEffectiveSender 必须返回 ErrRealEmailDisabled
 	cat, err := svc.BuildCatalog(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, mode, err := svc.BuildEffectiveSender(ctx, cat); err == nil || !strings.Contains(err.Error(), "real_email_disabled_by_env") {
-		t.Fatalf("ALLOW_REAL_EMAIL=false 时严禁放行外部邮件发送器（实际 mode=%q, err=%v）", mode, err)
+	if _, mode, err := svc.BuildEffectiveSender(ctx, cat); !errors.Is(err, mail.ErrRealEmailDisabled) {
+		t.Fatalf("ALLOW_REAL_EMAIL=false 时严禁放行外部邮件发送器，期望 ErrRealEmailDisabled（实际 mode=%q, err=%v）", mode, err)
 	}
 	if sesHits.Load() != 0 {
 		t.Fatalf("环境总开关关闭时 SES 替身命中必须为 0，实际 %d", sesHits.Load())
+	}
+
+	// 1b. DB 读取失败时绝不能静默回退默认值
+	badPool, err := pgxpool.New(ctx, os.Getenv("POSTGRES_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	badPool.Close()
+	badSvc := NewService(badPool, svc.Cipher, cfg)
+	badSvc.MailDir = svc.MailDir
+	if _, _, _, _, err := badSvc.LoadMailStrict(ctx); err == nil || !strings.Contains(err.Error(), "mail_settings_load_failed") {
+		t.Fatalf("DB 读失败时 LoadMailStrict 必须向上传播错误，实际 %v", err)
+	}
+	if _, _, err := badSvc.ResolveSender(ctx); err == nil || !strings.Contains(err.Error(), "mail_settings_load_failed") {
+		t.Fatalf("DB 读失败时 ResolveSender 必须向上传播错误，实际 %v", err)
+	}
+
+	// 1c. 存储/域名/安全运行期元信息不得虚假宣称全字段即时生效
+	stMeta := svc.BuildModuleRuntimeMeta(ctx, KeyStorage)
+	if stMeta.ApplyMode != "restart_required" || strings.Contains(stMeta.EffectiveSummary, "分发参数即时生效") {
+		t.Fatalf("storage RuntimeMeta 不真实: %+v", stMeta)
+	}
+	domMeta := svc.BuildModuleRuntimeMeta(ctx, KeyDomains)
+	if !strings.Contains(domMeta.EffectiveSummary, "short_host") || !strings.Contains(domMeta.EffectiveSummary, "仅环境变量生效") {
+		t.Fatalf("domains RuntimeMeta 未如实说明 env-only 字段: %+v", domMeta)
+	}
+	secMeta := svc.BuildModuleRuntimeMeta(ctx, KeySecurity)
+	if !strings.Contains(secMeta.EffectiveSummary, "trusted_proxy_cidrs") || !strings.Contains(secMeta.EffectiveSummary, "仅环境变量生效") {
+		t.Fatalf("security RuntimeMeta 未如实说明 env-only 字段: %+v", secMeta)
 	}
 
 	// 2. 环境 ALLOW_PAID_CHECKOUT=false 时，即使 DB 将 allow_paid_checkout 设为 true，EffectivePayments 必须锁死为 disabled

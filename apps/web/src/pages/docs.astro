@@ -46,7 +46,7 @@ const createBioExample = fs.readFileSync(path.join(examplesDir, "create-bio.json
           <h2 style="margin:0;font-size:20px;">鉴权与 CSRF</h2>
           <ul class="help-list" style="font-size:14px;">
             <li><strong>浏览器会话</strong>：先调用 <code>GET /api/v1/auth/bootstrap</code> 获取匿名预会话与 <code>csrf</code>，所有非 GET 写操作携带 <code>X-CSRF-Token</code>。</li>
-            <li><strong>Bearer 客户端</strong>：使用显式作用域的密钥（格式示例：<code>Authorization: Bearer &lt;API_TOKEN_PLACEHOLDER&gt;</code>），<strong>严禁与浏览器会话 Cookie 混用</strong>。</li>
+            <li><strong>Bearer 客户端</strong>：使用显式作用域的密钥（正式前缀 <code>lk_live_</code>，测试前缀 <code>lk_test_</code>；格式示例：<code>Authorization: Bearer &lt;API_TOKEN_PLACEHOLDER&gt;</code>），<strong>严禁与浏览器会话 Cookie 混用</strong>。可选作用域包括：<code>resources.read</code>、<code>resources.write</code>、<code>files.read</code>、<code>files.write</code>、<code>domains.read</code>、<code>analytics.read</code>、<code>jobs.read</code>。</li>
             <li><strong>工作空间路由</strong>：统一使用路径参数 <code>/workspaces/{"{wid}"}</code>，服务端强制验证成员身份与角色权限。</li>
           </ul>
         </section>

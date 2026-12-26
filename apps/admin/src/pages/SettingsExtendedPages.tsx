@@ -665,7 +665,10 @@ export function StorageSettingsPage() {
       setS3Secret("");
       setClearS3Secret(false);
       await query.refetch();
-      setFeedback({ tone: "ok", text: "存储与分发策略已保存，密钥已加密入库。" });
+      setFeedback({
+        tone: "ok",
+        text: "存储与分发配置已加密入库。S3 连接参数须重启 core-api / worker / edge-router 后生效；其余未接线分发开关仅存档保留。",
+      });
     } catch (err) {
       setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存存储设置失败。" });
     } finally {
@@ -702,10 +705,16 @@ export function StorageSettingsPage() {
         <form className="adm-split-7-5" onSubmit={handleSave} noValidate>
           <section className="adm-panel divide-y divide-[var(--line)]">
             <div className="space-y-4 p-6">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">对象存储凭证（S3 / R2 / MinIO）</h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm font-semibold text-[var(--fg)]">对象存储凭证（S3 / R2 / MinIO）</h2>
+                  <StatusBadge tone="neutral" label="重启 core-api / worker / edge-router 后生效" />
+                </div>
                 <StatusBadge tone={data.has_s3_secret_access_key ? "ok" : "neutral"} label={data.has_s3_secret_access_key ? "已配密钥" : "使用环境变量"} />
               </div>
+              <p className="text-xs text-[var(--muted)]">
+                启动时按数据库优先、环境变量兜底读取；变更后必须重启 <code>core-api</code>、<code>worker</code> 与 <code>edge-router</code> 才会重建对象存储客户端。
+              </p>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="S3 Endpoint" help="例如 https://xxx.r2.cloudflarestorage.com">
                   {(props) => <TextInput {...props} disabled={!canEdit} value={s3Endpoint} onChange={(e) => setS3Endpoint(e.target.value)} placeholder="http://127.0.0.1:19000" />}
@@ -744,16 +753,19 @@ export function StorageSettingsPage() {
             </div>
 
             <div className="space-y-4 p-6">
-              <h2 className="text-sm font-semibold text-[var(--fg)]">文件上传与签名安全边界</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-semibold text-[var(--fg)]">文件上传与签名安全边界</h2>
+                <StatusBadge tone="warn" label="当前仅入库（未接入运行时拦截）" />
+              </div>
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="签名下载 URL 有效期（秒）" help="范围 60–86400 秒，推荐 300 秒。">
+                <Field label="签名下载 URL 有效期（秒）" help="范围 60–86400 秒，推荐 300 秒（当前仅入库保留，尚未接入热路径）。">
                   {(props) => <TextInput {...props} type="number" min="60" max="86400" disabled={!canEdit} value={signedTtl} onChange={(e) => setSignedTtl(e.target.value)} />}
                 </Field>
-                <Field label="单文件最大上传体积（MB）" help="范围 1–10240 MB。">
+                <Field label="单文件最大上传体积（MB）" help="范围 1–10240 MB（当前仅入库保留，实际限制由套餐与服务默认控制）。">
                   {(props) => <TextInput {...props} type="number" min="1" max="10240" disabled={!canEdit} value={maxUploadMb} onChange={(e) => setMaxUploadMb(e.target.value)} />}
                 </Field>
               </div>
-              <Field label={`禁止上传的扩展名（${blockedExtList.length} 项）`} help="每行一个或用逗号分隔，不区分大小写（无需加点号）。">
+              <Field label={`禁止上传的扩展名（${blockedExtList.length} 项）`} help="每行一个或用逗号分隔，不区分大小写（无需加点号；当前仅入库保留）。">
                 {(props) => (
                   <TextArea {...props} rows={3} disabled={!canEdit} value={blockedExtText} onChange={(e) => setBlockedExtText(e.target.value)} placeholder="exe&#10;bat&#10;cmd&#10;ps1" />
                 )}
@@ -761,7 +773,13 @@ export function StorageSettingsPage() {
             </div>
 
             <div className="space-y-4 p-6">
-              <h2 className="text-sm font-semibold text-[var(--fg)]">短链分发默认策略</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-semibold text-[var(--fg)]">短链分发默认策略</h2>
+                <StatusBadge tone="warn" label="仅存档 / 未接入运行期" />
+              </div>
+              <p className="text-xs text-[var(--muted)]">
+                以下默认参数及开关当前仅存档保留，不会在请求热路径动态覆盖服务端行为；智能路由与 Webhook 开关实际以环境变量 <code>ENABLE_SMART_ROUTING</code> / <code>ENABLE_WEBHOOKS</code>（需重启）为准。
+              </p>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="默认重定向状态码">
                   {(props) => (
@@ -941,7 +959,10 @@ export function DomainsSettingsPage() {
       setCfToken("");
       setClearCfToken(false);
       await query.refetch();
-      setFeedback({ tone: "ok", text: "域名与证书配置已保存，后续自定义域名核验将按新策略执行。" });
+      setFeedback({
+        tone: "ok",
+        text: "域名与证书模式已保存，后续域名核验与解绑任务将按新策略热读取执行；标有「仅环境变量生效（需重启）」的主机与 CIDR 须通过环境变量变更并重启服务。",
+      });
     } catch (err) {
       setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存域名设置失败。" });
     } finally {
@@ -978,7 +999,13 @@ export function DomainsSettingsPage() {
         <form className="adm-split-7-5" onSubmit={handleSave} noValidate>
           <section className="adm-panel divide-y divide-[var(--line)]">
             <fieldset className="space-y-3 p-6">
-              <legend className="text-sm font-semibold text-[var(--fg)]">自定义域证书签发模式</legend>
+              <legend className="flex flex-wrap items-center gap-2 text-sm font-semibold text-[var(--fg)]">
+                <span>自定义域证书签发模式</span>
+                <StatusBadge tone="ok" label="Worker 逐任务热读取" />
+              </legend>
+              <p className="text-xs text-[var(--muted)]">
+                受环境总开关 <code>ALLOW_EXTERNAL_PUBLISH</code> 锁控；关闭时 <code>cloudflare</code> 模式的核验与解绑均禁止向外部发起写请求。
+              </p>
               <div className="grid gap-2.5 sm:grid-cols-3">
                 {[
                   { value: "caddy", title: "Caddy 自动签发", desc: "通过 On-Demand TLS Ask 接口按需签发 Let's Encrypt 证书。" },
@@ -1008,16 +1035,22 @@ export function DomainsSettingsPage() {
             </fieldset>
 
             <div className="space-y-4 p-6">
-              <h2 className="text-sm font-semibold text-[var(--fg)]">共享分发主机与接入目标</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-semibold text-[var(--fg)]">共享分发主机与接入目标</h2>
+                <StatusBadge tone="warn" label="仅环境变量生效（需重启）" />
+              </div>
+              <p className="text-xs text-[var(--muted)]">
+                以下字段为只读展示，实际仅读取启动环境变量（<code>SHORT_HOST</code>、<code>FILE_HOST</code>、<code>SAAS_TARGET</code>），修改后须重启 <code>core-api</code> / <code>worker</code> / <code>edge-router</code> 生效。
+              </p>
               <div className="grid gap-4 sm:grid-cols-3">
-                <Field label="默认短链主机">
-                  {(props) => <TextInput {...props} disabled={!canEdit} value={shortHost} onChange={(e) => setShortHost(e.target.value)} placeholder="go.linketic.com" />}
+                <Field label="默认短链主机" help="仅环境变量 SHORT_HOST 生效（需重启）">
+                  {(props) => <TextInput {...props} readOnly aria-readonly="true" value={shortHost} placeholder="go.linketic.com" />}
                 </Field>
-                <Field label="默认文件主机">
-                  {(props) => <TextInput {...props} disabled={!canEdit} value={fileHost} onChange={(e) => setFileHost(e.target.value)} placeholder="dl.linketic.com" />}
+                <Field label="默认文件主机" help="仅环境变量 FILE_HOST 生效（需重启）">
+                  {(props) => <TextInput {...props} readOnly aria-readonly="true" value={fileHost} placeholder="dl.linketic.com" />}
                 </Field>
-                <Field label="SaaS CNAME 目标">
-                  {(props) => <TextInput {...props} disabled={!canEdit} value={saasTarget} onChange={(e) => setSaasTarget(e.target.value)} placeholder="edge.linketic.com" />}
+                <Field label="SaaS CNAME 目标" help="仅环境变量 SAAS_TARGET 生效（需重启）">
+                  {(props) => <TextInput {...props} readOnly aria-readonly="true" value={saasTarget} placeholder="edge.linketic.com" />}
                 </Field>
               </div>
             </div>
@@ -1058,11 +1091,14 @@ export function DomainsSettingsPage() {
             ) : null}
 
             <div className="space-y-4 p-6">
-              <h2 className="text-sm font-semibold text-[var(--fg)]">安全边界与保留根域</h2>
-              <Field label="Caddy Ask 允许来源 CIDR" help="逗号分隔的网段白名单（如 127.0.0.1/32,10.0.0.0/8），防止外部探测已绑定域名。">
-                {(props) => <TextInput {...props} disabled={!canEdit} value={caddyCidrs} onChange={(e) => setCaddyCidrs(e.target.value)} placeholder="127.0.0.1/32" />}
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-semibold text-[var(--fg)]">安全边界与保留根域</h2>
+                <StatusBadge tone="warn" label="CIDR 仅环境变量生效（需重启）" />
+              </div>
+              <Field label="Caddy Ask 允许来源 CIDR" help="仅环境变量 CADDY_ASK_ALLOWED_CIDRS 生效（需重启 core-api）。逗号分隔的网段白名单（如 127.0.0.1/32,10.0.0.0/8）。">
+                {(props) => <TextInput {...props} readOnly aria-readonly="true" value={caddyCidrs} placeholder="127.0.0.1/32" />}
               </Field>
-              <Field label={`平台保留根域清单（${reservedCount} 项）`} help="每行一个或用逗号分隔；客户不可绑定清单内根域或其受保护子域。">
+              <Field label={`平台保留根域清单（${reservedCount} 项）`} help="每行一个或用逗号分隔（当前仅存档/未接入运行期，实际保留域由启动时环境变量派生）。">
                 {(props) => <TextArea {...props} rows={3} disabled={!canEdit} value={reservedRootsText} onChange={(e) => setReservedRootsText(e.target.value)} placeholder="linketic.com&#10;example.com" />}
               </Field>
             </div>
@@ -1223,7 +1259,10 @@ export function SecuritySettingsPage() {
       setClearWebRiskKey(false);
       setClearFilescanToken(false);
       await query.refetch();
-      setFeedback({ tone: "ok", text: "安全与风控策略已保存，密钥均已加密落库。" });
+      setFeedback({
+        tone: "ok",
+        text: "安全与风控设置已加密落库。扫描引擎模式与密钥将在 Worker 新任务中热读取生效；TRUSTED_PROXY_CIDRS 仅环境变量生效（需重启）。",
+      });
     } catch (err) {
       setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存安全风控设置失败。" });
     } finally {
@@ -1263,7 +1302,10 @@ export function SecuritySettingsPage() {
         <form className="adm-split-7-5" onSubmit={handleSave} noValidate>
           <section className="adm-panel divide-y divide-[var(--line)]">
             <div className="space-y-4 p-6">
-              <h2 className="text-sm font-semibold text-[var(--fg)]">恶意网址威胁检测（Web Risk）</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-semibold text-[var(--fg)]">恶意网址威胁检测（Web Risk）</h2>
+                <StatusBadge tone="ok" label="Worker 逐任务热读取" />
+              </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="威胁检测模式">
                   {(props) => (
@@ -1302,7 +1344,10 @@ export function SecuritySettingsPage() {
             </div>
 
             <div className="space-y-4 p-6">
-              <h2 className="text-sm font-semibold text-[var(--fg)]">文件病毒扫描引擎</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-semibold text-[var(--fg)]">文件病毒扫描引擎</h2>
+                <StatusBadge tone="ok" label="Worker 逐任务热读取" />
+              </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="扫描引擎模式">
                   {(props) => (
@@ -1352,7 +1397,10 @@ export function SecuritySettingsPage() {
             </div>
 
             <div className="space-y-4 p-6">
-              <h2 className="text-sm font-semibold text-[var(--fg)]">自动风控复审触发</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-semibold text-[var(--fg)]">自动风控复审触发</h2>
+                <StatusBadge tone="warn" label="当前仅入库（未接入热路径）" />
+              </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="adm-toggle-row cursor-pointer">
                   <div>
@@ -1372,23 +1420,29 @@ export function SecuritySettingsPage() {
             </div>
 
             <div className="space-y-4 p-6">
-              <h2 className="text-sm font-semibold text-[var(--fg)]">拦截清单与网络边界</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-semibold text-[var(--fg)]">拦截清单与网络边界</h2>
+                <StatusBadge tone="warn" label="CIDR 仅环境变量生效（需重启）" />
+              </div>
+              <p className="text-xs text-[var(--muted)]">
+                <code>TRUSTED_PROXY_CIDRS</code> 仅环境变量生效（需重启 <code>core-api</code> / <code>edge-router</code>）；下方黑名单与保留别名列表当前仅入库保留，尚未接入请求热路径拦截。
+              </p>
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label={`黑名单域名（${blockedDomainsCount} 项）`} help="每行一个域名，禁止作为跳转目标。">
+                <Field label={`黑名单域名（${blockedDomainsCount} 项）`} help="每行一个域名，禁止作为跳转目标（当前仅入库保留）。">
                   {(props) => <TextArea {...props} rows={4} disabled={!canEdit} value={blockedDomainsText} onChange={(e) => setBlockedDomainsText(e.target.value)} placeholder="phishing.example" />}
                 </Field>
-                <Field label={`敏感关键词（${blockedKeywordsCount} 项）`} help="每行一个关键词，匹配标题或正文内容。">
+                <Field label={`敏感关键词（${blockedKeywordsCount} 项）`} help="每行一个关键词，匹配标题或正文内容（当前仅入库保留）。">
                   {(props) => <TextArea {...props} rows={4} disabled={!canEdit} value={blockedKeywordsText} onChange={(e) => setBlockedKeywordsText(e.target.value)} />}
                 </Field>
-                <Field label={`平台保留别名（${reservedSlugsCount} 项）`} help="禁止客户自定义注册的短码路径（如 admin、api）。">
+                <Field label={`平台保留别名（${reservedSlugsCount} 项）`} help="禁止客户自定义注册的短码路径（当前校验使用内置清单，此项仅入库保留）。">
                   {(props) => <TextArea {...props} rows={4} disabled={!canEdit} value={reservedSlugsText} onChange={(e) => setReservedSlugsText(e.target.value)} />}
                 </Field>
-                <Field label={`IP 黑名单（${blockedIpsCount} 项）`} help="每行一个 IP 或 CIDR，用于临时封禁恶意来源。">
+                <Field label={`IP 黑名单（${blockedIpsCount} 项）`} help="每行一个 IP 或 CIDR，用于临时封禁恶意来源（当前仅入库保留）。">
                   {(props) => <TextArea {...props} rows={4} disabled={!canEdit} value={blockedIpsText} onChange={(e) => setBlockedIpsText(e.target.value)} />}
                 </Field>
               </div>
-              <Field label="受信任反向代理 CIDR" help="逗号分隔，仅来自受信任反代的 X-Forwarded-For 头才会被采信。">
-                {(props) => <TextInput {...props} disabled={!canEdit} value={trustedProxyCidrs} onChange={(e) => setTrustedProxyCidrs(e.target.value)} placeholder="127.0.0.1/32,10.0.0.0/8" />}
+              <Field label="受信任反向代理 CIDR" help="仅环境变量 TRUSTED_PROXY_CIDRS 生效（需重启 core-api / edge-router）。逗号分隔，仅来自受信任反代的 X-Forwarded-For 头才会被采信。">
+                {(props) => <TextInput {...props} readOnly aria-readonly="true" value={trustedProxyCidrs} placeholder="127.0.0.1/32,10.0.0.0/8" />}
               </Field>
             </div>
 

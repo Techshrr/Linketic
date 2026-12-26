@@ -22,6 +22,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/db"
 	"github.com/linketic/linketic/internal/platform/logx"
 	"github.com/linketic/linketic/internal/platform/redis"
+	"github.com/linketic/linketic/internal/settings"
 )
 
 func main() {
@@ -58,16 +59,21 @@ func main() {
 	}
 
 	edgeSvc := edge.NewService(pool, redisClient, cfg, logger)
+	var cipher *crypto.Cipher
 	if cfg.FieldEncryptionKey != "" {
 		if c, err := crypto.NewCipherFromEncoded(cfg.FieldEncryptionKey); err == nil {
+			cipher = c
 			edgeSvc.Cipher = c
 		} else {
 			logger.Error("初始化 FIELD_ENCRYPTION_KEY 失败", slog.String("error", "cipher_init_failed"))
 			os.Exit(1)
 		}
 	}
-	s3Cfg := storage.ConfigFromEnv(cfg.S3Endpoint, cfg.S3Bucket, cfg.S3Region)
-	if s3Cfg.Endpoint != "" {
+	settingsSvc := settings.NewService(pool, cipher, cfg)
+	s3Cfg, s3Err := settingsSvc.EffectiveStorageConfig(ctx)
+	if s3Err != nil {
+		logger.Warn("读取对象存储启动配置失败，文件代理将返回 503", slog.String("error", s3Err.Error()))
+	} else if s3Cfg.Endpoint != "" {
 		if sc, err := storage.NewClient(s3Cfg); err == nil {
 			edgeSvc.Storage = sc
 		} else {
