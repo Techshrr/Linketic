@@ -401,7 +401,7 @@ func (s *Service) RuntimeMeta(ctx context.Context) map[string]any {
 	meta := map[string]any{
 		"region":                 s.Config.Region,
 		"version":                version.Version,
-		"stage":                  "V1.1.1",
+		"stage":                  "V1.1.2",
 		"brand_name":             g.BrandName,
 		"subtitle":               g.Subtitle,
 		"icp_number":             g.ICPNumber,

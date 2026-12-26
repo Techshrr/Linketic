@@ -1,7 +1,7 @@
 ﻿# Linketic Linux amd64 发布包一键构建脚本（Windows PowerShell）
 # 产物：dist/releases/linketic-v<Version>-linux-amd64.tar.gz 及 SHA256SUMS
 param(
-  [string]$Version = "1.1.1",
+  [string]$Version = "1.1.2",
   [string]$Channel = "stable",
   [string]$Changelog = "版本升级包",
   [switch]$IncludeStatic,

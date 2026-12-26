@@ -343,7 +343,7 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 			meta = map[string]any{
 				"region":               deps.Config.Region,
 				"version":              version.Version,
-				"stage":                "V1.1.1",
+				"stage":                "V1.1.2",
 				"brand_name":           deps.Config.BrandName,
 				"allow_registration":   true,
 				"min_password_length":  8,

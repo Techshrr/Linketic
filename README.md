@@ -1,6 +1,6 @@
-# Linketic · 多租户链接与内容分发平台（当前基线 v1.1.1）
+# Linketic · 多租户链接与内容分发平台（当前基线 v1.1.2）
 
-**当前状态**：已完成 M0–M8 及 V4.5–V9.1 全栈开发与本地/CI 验证（`main` 基线 Tag `v1.1.1`），并在分支 `fix/v1.1.1-audit-remediation` 完成复核整改加固。正式收款、第三方登录真实联调、法务审签发布与生产在线升级仍处于受控关闭状态，须人工配置凭证并完成放行清单后启用。
+**当前状态**：已完成 M0–M8、V4.5–V9.1 及 `v1.1.1` 复核整改加固（PR #4 已合入 `main`，数据库迁移版本 `7`），准备发布 **`v1.1.2`** 预发布候选版。正式收款、第三方登录真实联调、法务审签发布与生产在线升级仍处于受控关闭状态，须人工配置凭证并完成放行清单后启用。
 
 - **本地启动与验收入口**：`pnpm run doctor` → `pnpm infra:up` → `pnpm db:migrate` → `pnpm db:seed` → `pnpm dev`
 - **常用校验**：`pnpm lint` / `pnpm typecheck` / `pnpm test` / `pnpm build` / `node tests/contract/route_parity_check.mjs` / `node scripts/upgrade-drill.mjs` / `node scripts/release-gate.mjs --env-file ops/env.example`

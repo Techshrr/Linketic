@@ -1,6 +1,6 @@
 # 实施进度
 
-当前代码基线为 **`v1.1.1`**（`main` `376c50a` / Tag `v1.1.1`；当前在本地独立分支 `fix/v1.1.1-audit-remediation` 完成复核整改加固，未推送远程）。M0–M8 与 V4.5–V9.1 均已完成本地验收；正式收款、外部邮件、真实 OAuth、法务审签与正式在线升级默认按环境总开关受控关闭。最新校验见下方记录与 [docs/runtime-config-matrix.md](docs/runtime-config-matrix.md)、[qa/audit/mail-template-matrix.md](qa/audit/mail-template-matrix.md)。
+当前代码基线为 **`v1.1.2`**（PR #4 `b5420e3` 已合入 `main`，数据库期望迁移版本 `7`，发布分支 `release/v1.1.2` 正在对齐版本号与预发布准备）。M0–M8 与 V4.5–V9.1 均已完成本地验收；正式收款、外部邮件、真实 OAuth、法务审签与正式在线升级默认按环境总开关受控关闭。最新校验见下方记录与 [docs/runtime-config-matrix.md](docs/runtime-config-matrix.md)、[qa/audit/mail-template-matrix.md](qa/audit/mail-template-matrix.md)。
 
 | 阶段 | 状态 | 测试与证据 | 下一步 |
 |---|---|---|---|
