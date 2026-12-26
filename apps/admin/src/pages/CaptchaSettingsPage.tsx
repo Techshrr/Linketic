@@ -1,9 +1,10 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Alert,
   Button,
   CardGridSkeleton,
+  CopyField,
   EmptyState,
   Field,
   PasswordInput,
@@ -13,6 +14,8 @@ import {
   TextInput,
 } from "@linketic/ui";
 import { SettingsLayout } from "../components/SettingsNav";
+import { extractHostname } from "../lib/auditLabels";
+import { getRuntimeConfig } from "../lib/runtimeConfig";
 import { useStaffAuth } from "../lib/staffAuth";
 import { StaffApiError, staffFetch } from "../lib/staffClient";
 
@@ -144,6 +147,7 @@ export function CaptchaSettingsPage() {
   const [version, setVersion] = useState(1);
   const [updatedAt, setUpdatedAt] = useState("");
   const [saving, setSaving] = useState(false);
+  const [copiedAllHosts, setCopiedAllHosts] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
 
   const settingsQuery = useQuery({
@@ -151,6 +155,50 @@ export function CaptchaSettingsPage() {
     queryFn: () => staffFetch<CaptchaAdminSettings>("/api/v1/staff/captcha"),
     enabled: Boolean(staff),
   });
+
+  const originsQuery = useQuery({
+    queryKey: ["staff", role ?? "anon", "settings-general-origins"],
+    queryFn: () =>
+      staffFetch<{
+        runtime_origins?: {
+          web_origin?: string;
+          app_origin?: string;
+          staff_origin?: string;
+        };
+      }>("/api/v1/staff/settings/general"),
+    enabled: Boolean(staff),
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  const turnstileHostItems = useMemo(() => {
+    const rt = getRuntimeConfig();
+    const apiOrigins = originsQuery.data?.runtime_origins;
+    const browserOrigin = typeof window !== "undefined" ? window.location.origin : "";
+    const candidates: Array<{ label: string; origin: string }> = [
+      { label: "客户控制台", origin: apiOrigins?.app_origin || rt.appOrigin || "" },
+      { label: "平台运营后台", origin: apiOrigins?.staff_origin || rt.staffOrigin || browserOrigin },
+      { label: "官网站点", origin: apiOrigins?.web_origin || rt.webOrigin || "" },
+    ];
+    const seen = new Set<string>();
+    const list: Array<{ label: string; hostname: string }> = [];
+    for (const item of candidates) {
+      const host = extractHostname(item.origin);
+      if (!host || seen.has(host)) continue;
+      seen.add(host);
+      list.push({ label: item.label, hostname: host });
+    }
+    return list;
+  }, [originsQuery.data]);
+
+  const handleCopyAllTurnstileHosts = () => {
+    if (!navigator.clipboard || turnstileHostItems.length === 0) return;
+    const text = turnstileHostItems.map((h) => h.hostname).join("\n");
+    void navigator.clipboard.writeText(text).then(() => {
+      setCopiedAllHosts(true);
+      window.setTimeout(() => setCopiedAllHosts(false), 1800);
+    });
+  };
 
   useEffect(() => {
     const data = settingsQuery.data;
@@ -254,7 +302,7 @@ export function CaptchaSettingsPage() {
   return (
     <SettingsLayout
       title="安全校验"
-      subtitle={`全局安全校验引擎与场景策略 · 允许角色：security / super_admin · 当前：${role ?? "—"}`}
+      subtitle="全局人机安全校验引擎与登录/注册场景策略"
     >
       <div className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -304,37 +352,41 @@ export function CaptchaSettingsPage() {
           <form className="adm-split-7-5" onSubmit={handleSave} noValidate>
             {/* 左栏：6 选 1 引擎与密钥配置 */}
             <section className="adm-panel divide-y divide-[var(--line)]">
-              <fieldset className="space-y-3 p-6">
-                <legend className="text-sm font-semibold text-[var(--fg)]">验证引擎</legend>
-                <p className="text-xs text-[var(--muted)]">
-                  全站同一时间启用一套验证引擎。切换第三方引擎前请确认对应公开键与服务端密钥已填写完整。
-                </p>
-                <div className="grid gap-2.5 pt-1 sm:grid-cols-2">
-                  {PROVIDER_OPTIONS.map((opt) => {
-                    const selected = activeProvider === opt.value;
-                    return (
-                      <label
-                        key={opt.value}
-                        className="adm-provider-option"
-                        data-selected={selected ? "true" : undefined}
-                      >
-                        <input
-                          type="radio"
-                          name="active_provider"
-                          value={opt.value}
-                          checked={selected}
-                          onChange={() => setActiveProvider(opt.value)}
-                          className="mt-1 h-4 w-4 shrink-0 accent-[var(--brand)]"
-                        />
-                        <span className="min-w-0 space-y-0.5">
-                          <span className="block text-sm font-medium text-[var(--fg)]">{opt.title}</span>
-                          <span className="block text-xs leading-relaxed text-[var(--muted)]">{opt.desc}</span>
-                        </span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </fieldset>
+              <div className="p-6">
+                <fieldset className="m-0 border-0 p-0">
+                  <legend className="mb-2 block w-full text-sm font-semibold text-[var(--fg)]">
+                    验证引擎
+                  </legend>
+                  <p className="mb-3 text-xs text-[var(--muted)]">
+                    全站同一时间启用一套验证引擎。切换第三方引擎前请确认对应公开键与服务端密钥已填写完整。
+                  </p>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    {PROVIDER_OPTIONS.map((opt) => {
+                      const selected = activeProvider === opt.value;
+                      return (
+                        <label
+                          key={opt.value}
+                          className="adm-provider-option"
+                          data-selected={selected ? "true" : undefined}
+                        >
+                          <input
+                            type="radio"
+                            name="active_provider"
+                            value={opt.value}
+                            checked={selected}
+                            onChange={() => setActiveProvider(opt.value)}
+                            className="mt-1 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                          />
+                          <span className="min-w-0 space-y-0.5">
+                            <span className="block text-sm font-medium text-[var(--fg)]">{opt.title}</span>
+                            <span className="block text-xs leading-relaxed text-[var(--muted)]">{opt.desc}</span>
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              </div>
 
               {selectedThirdParty ? (
                 <div className="space-y-4 p-6">
@@ -434,6 +486,45 @@ export function CaptchaSettingsPage() {
                           )}
                         </Field>
                       ) : null}
+                    </div>
+                  ) : null}
+
+                  {selectedThirdParty === "turnstile" ? (
+                    <div className="space-y-3 rounded-[10px] border border-[var(--line)] bg-[var(--surface-subtle)] p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-xs font-semibold text-[var(--fg)]">
+                          Cloudflare Turnstile 主机名白名单配置引导
+                        </h3>
+                        {turnstileHostItems.length > 1 ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={handleCopyAllTurnstileHosts}
+                          >
+                            {copiedAllHosts ? "已复制全部主机名" : "复制全部主机名"}
+                          </Button>
+                        ) : null}
+                      </div>
+                      <Alert tone="warn">
+                        Turnstile 仅配置根域名不会自动放行独立子域，请将以下全部主机名逐一加入 Cloudflare Turnstile「主机名管理」白名单，否则对应子域的登录/注册验证将失败。
+                      </Alert>
+                      {turnstileHostItems.length > 0 ? (
+                        <div className="grid gap-2.5 sm:grid-cols-1">
+                          {turnstileHostItems.map((item) => (
+                            <CopyField
+                              key={item.hostname}
+                              label={item.label}
+                              value={item.hostname}
+                              className="w-full"
+                            />
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-[var(--muted)]">
+                          请将控制台、运营后台与官网所使用的全部子域名（如 app.example.com、admin.example.com、www.example.com）加入白名单。
+                        </p>
+                      )}
                     </div>
                   ) : null}
 

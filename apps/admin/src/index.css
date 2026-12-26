@@ -6,42 +6,6 @@
 
 @layer components {
   /* -------------------------------------------------------------------------
-   * 顶部紧凑安全隔离标识条（32px · 光学克制）
-   * ------------------------------------------------------------------------- */
-  .adm-banner {
-    min-height: 32px;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 4px var(--s4);
-    padding: 4px var(--s8);
-    background: color-mix(in srgb, var(--surface-subtle) 82%, transparent);
-    -webkit-backdrop-filter: blur(12px);
-    backdrop-filter: blur(12px);
-    color: var(--fg);
-    border-bottom: 1px solid var(--glass-border, var(--line));
-    font-size: 12px;
-    font-weight: 500;
-    line-height: 1.4;
-  }
-
-  .adm-banner-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 9999px;
-    background: var(--ok);
-    flex-shrink: 0;
-  }
-
-  .adm-banner-meta {
-    font-size: 12px;
-    font-weight: 400;
-    color: var(--muted);
-    white-space: nowrap;
-  }
-
-  /* -------------------------------------------------------------------------
    * 双世界主外壳：V6 Porcelain Lumina (#f2f5fc) / Obsidian Aurora (#060913)
    * ------------------------------------------------------------------------- */
   .adm-app {
@@ -338,6 +302,7 @@
     position: relative;
     display: flex;
     flex-direction: column;
+    height: 100%;
     gap: 8px;
     padding: 18px 20px;
     border-radius: var(--radius-panel);
@@ -368,6 +333,66 @@
       transform: translateY(-2px);
       border-color: color-mix(in srgb, var(--brand) 38%, var(--glass-border, var(--line)));
       box-shadow: var(--shadow-card-hover);
+    }
+  }
+
+  .adm-status-strip {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding: 12px;
+    border-radius: var(--radius-panel);
+    border: 1px solid var(--glass-border, var(--line));
+    background: var(--surface-elevated, var(--surface));
+    box-shadow:
+      var(--glass-highlight, inset 0 1px 0 rgba(255, 255, 255, 0.9)),
+      var(--shadow-sm);
+  }
+
+  [data-theme="dark"] .adm-status-strip {
+    background: rgba(13, 19, 36, 0.86);
+    border-color: var(--glass-border, rgba(96, 165, 250, 0.16));
+  }
+
+  @media (min-width: 640px) {
+    .adm-status-strip {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+
+  @media (min-width: 1120px) {
+    .adm-status-strip {
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+  }
+
+  .adm-status-tile {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    padding: 8px 10px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    background: color-mix(in srgb, var(--surface-subtle) 65%, transparent);
+    text-decoration: none;
+    transition:
+      border-color 140ms var(--ease-out),
+      background-color 140ms var(--ease-out);
+  }
+
+  [data-theme="dark"] .adm-status-tile {
+    background: rgba(255, 255, 255, 0.025);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .adm-status-tile:hover {
+      border-color: color-mix(in srgb, var(--brand) 30%, var(--line));
+      background: var(--surface-subtle);
+    }
+
+    [data-theme="dark"] .adm-status-tile:hover {
+      background: rgba(255, 255, 255, 0.055);
     }
   }
 
@@ -446,6 +471,7 @@
   .adm-setting-shortcut {
     display: flex;
     flex-direction: column;
+    height: 100%;
     gap: 6px;
     padding: 16px 18px;
     border-radius: var(--radius-panel);
@@ -507,7 +533,7 @@
   }
 
   /* -------------------------------------------------------------------------
-   * 系统设置中心统一二级导航与 SEO / OG 预览卡
+   * 系统设置中心统一二级导航与 SEO / OG 预览卡（分组自适应折行，零横向裁切）
    * ------------------------------------------------------------------------- */
   .adm-settings-nav {
     border-radius: var(--radius-panel);
@@ -516,7 +542,7 @@
     box-shadow:
       var(--glass-highlight, inset 0 1px 0 rgba(255, 255, 255, 0.9)),
       var(--shadow-sm);
-    padding: 8px 12px;
+    padding: 10px 14px;
   }
 
   [data-theme="dark"] .adm-settings-nav {
@@ -524,53 +550,39 @@
     border-color: var(--glass-border, rgba(96, 165, 250, 0.16));
   }
 
-  .adm-settings-nav-scroll {
+  .adm-settings-nav-groups {
     display: flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
-    overflow-x: auto;
-    padding-bottom: 2px;
-    scrollbar-width: thin;
-    scrollbar-color: color-mix(in srgb, var(--muted) 26%, transparent) transparent;
-  }
-
-  @media (min-width: 1480px) {
-    .adm-settings-nav-scroll {
-      flex-wrap: wrap;
-      row-gap: 8px;
-    }
+    gap: 8px 18px;
   }
 
   .adm-settings-nav-group {
-    display: inline-flex;
-    flex-shrink: 0;
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
-  }
-
-  .adm-settings-nav-sep {
-    width: 1px;
-    height: 20px;
-    background: var(--line);
-    margin-right: 4px;
-    flex-shrink: 0;
+    gap: 4px 6px;
+    min-width: 0;
   }
 
   .adm-settings-nav-label {
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 600;
     color: var(--muted);
     white-space: nowrap;
-    padding-right: 2px;
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: var(--surface-subtle);
+    border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+    margin-right: 2px;
   }
 
   .adm-settings-tab {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    min-height: 32px;
-    padding: 0 10px;
+    gap: 5px;
+    min-height: 30px;
+    padding: 0 9px;
     border-radius: 8px;
     font-size: 13px;
     font-weight: 500;
@@ -945,10 +957,6 @@
       background: var(--backdrop);
       z-index: 40;
       animation: adm-scrim-in 180ms var(--ease-out);
-    }
-
-    .adm-banner {
-      padding: 4px var(--s4);
     }
 
     .adm-topbar,

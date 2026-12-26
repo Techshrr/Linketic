@@ -13,6 +13,7 @@ import {
   TextInput,
 } from "@linketic/ui";
 import { SettingsLayout } from "../components/SettingsNav";
+import { formatMailCategory, formatMailTemplate } from "../lib/auditLabels";
 import { useStaffAuth } from "../lib/staffAuth";
 import { StaffApiError, staffFetch } from "../lib/staffClient";
 
@@ -65,7 +66,11 @@ export function MailTemplatesPage() {
     return allItems.filter((item) => {
       if (categoryFilter && item.category !== categoryFilter) return false;
       if (!q) return true;
-      return item.key.toLowerCase().includes(q) || item.subject.toLowerCase().includes(q);
+      return (
+        item.key.toLowerCase().includes(q) ||
+        item.subject.toLowerCase().includes(q) ||
+        formatMailTemplate(item.key).toLowerCase().includes(q)
+      );
     });
   }, [allItems, categoryFilter, keyword]);
 
@@ -204,7 +209,7 @@ export function MailTemplatesPage() {
                 <Select aria-label="按分类筛选" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
                   <option value="">全部分类（{allItems.length}）</option>
                   {categories.map((cat) => (
-                    <option key={cat} value={cat}>{cat}</option>
+                    <option key={cat} value={cat}>{formatMailCategory(cat)}</option>
                   ))}
                 </Select>
               </div>
@@ -221,10 +226,15 @@ export function MailTemplatesPage() {
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="lk-mono truncate text-xs font-semibold text-[var(--fg)]">{item.key}</span>
+                        <span className="truncate text-xs font-semibold text-[var(--fg)]">
+                          {formatMailTemplate(item.key)}
+                        </span>
                         {item.customized ? <StatusBadge tone="brand" label="已自定义" /> : null}
                       </div>
-                      <div className="mt-1 truncate text-xs text-[var(--muted)]">{item.subject}</div>
+                      <div className="mt-0.5 truncate text-xs text-[var(--muted)]">{item.subject}</div>
+                      <div className="lk-mono mt-0.5 truncate text-[11px] text-[var(--muted)] opacity-75">
+                        {formatMailCategory(item.category)} · {item.key}
+                      </div>
                     </button>
                   );
                 })}
@@ -237,8 +247,12 @@ export function MailTemplatesPage() {
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-3">
                     <div>
-                      <h2 className="lk-mono text-sm font-semibold text-[var(--fg)]">{activeItem.key}</h2>
-                      <p className="text-xs text-[var(--muted)]">分类：{activeItem.category}</p>
+                      <h2 className="text-sm font-semibold text-[var(--fg)]">
+                        {formatMailTemplate(activeItem.key)}
+                      </h2>
+                      <p className="text-xs text-[var(--muted)]">
+                        分类：{formatMailCategory(activeItem.category)} · 模板编码：<span className="lk-mono">{activeItem.key}</span>
+                      </p>
                     </div>
                     <StatusBadge tone={activeItem.customized ? "brand" : "neutral"} label={activeItem.customized ? "已自定义" : "系统默认"} />
                   </div>
@@ -450,7 +464,7 @@ export function PlansSettingsPage() {
         body: JSON.stringify({ limits: limitsDraft, prices }),
       });
       await query.refetch();
-      setFeedback({ tone: "ok", text: `套餐「${PLAN_LABELS[activePlan.tier] ?? activePlan.tier}」已更新并同步至 /api/v1/plans。` });
+      setFeedback({ tone: "ok", text: `套餐「${PLAN_LABELS[activePlan.tier] ?? activePlan.tier}」已更新并同步至全站定价与配额校验。` });
     } catch (err) {
       setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存套餐失败。" });
     } finally {
@@ -494,7 +508,7 @@ export function PlansSettingsPage() {
                   className="adm-plan-tab"
                 >
                   <span className="text-sm font-semibold text-[var(--fg)]">{PLAN_LABELS[p.tier] ?? p.tier}</span>
-                  <span className="lk-mono text-xs text-[var(--muted)]">{p.tier} · v{p.revision}</span>
+                  <span className="lk-tabular text-xs text-[var(--muted)]">修订版本 v{p.revision}</span>
                   <span className="lk-tabular text-xs text-[var(--muted)]">当前空间：{p.workspace_count}</span>
                 </button>
               ))}
@@ -503,7 +517,7 @@ export function PlansSettingsPage() {
             <form className="adm-split-7-5" onSubmit={handleSave} noValidate>
               <section className="adm-panel divide-y divide-[var(--line)]">
                 <div className="space-y-4 p-6">
-                  <h2 className="text-sm font-semibold text-[var(--fg)]">配额上限配置（勾选「不限」存为 null）</h2>
+                  <h2 className="text-sm font-semibold text-[var(--fg)]">配额上限配置（勾选「不限」表示无固定上限）</h2>
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     {LIMIT_FIELDS.map((lf) => {
                       const val = limitsDraft[lf.key];
@@ -715,19 +729,19 @@ function renderSafeMarkdownPreview(md: string): string {
 }
 
 const LEGAL_VAR_LABELS: Array<{ key: keyof LegalVariables; label: string }> = [
-  { key: "operator", label: "运营主体名称（operator）" },
-  { key: "registered_address", label: "注册地址（registered_address）" },
-  { key: "effective_date", label: "生效日期（effective_date）" },
-  { key: "version", label: "默认版本号（version）" },
-  { key: "privacy_contact", label: "隐私联系邮箱（privacy_contact）" },
-  { key: "abuse_contact", label: "滥用举报邮箱（abuse_contact）" },
-  { key: "billing_contact", label: "账单联系邮箱（billing_contact）" },
-  { key: "support_contact", label: "客服支持邮箱（support_contact）" },
-  { key: "regional_notice", label: "地区说明（regional_notice）" },
-  { key: "jurisdiction", label: "适用法律与管辖地（jurisdiction）" },
-  { key: "refund_window", label: "退款窗口期（refund_window）" },
-  { key: "retention_days", label: "保留天数说明（retention_days）" },
-  { key: "sla_target", label: "可用性目标（sla_target）" },
+  { key: "operator", label: "运营主体名称" },
+  { key: "registered_address", label: "注册地址" },
+  { key: "effective_date", label: "生效日期" },
+  { key: "version", label: "默认版本号" },
+  { key: "privacy_contact", label: "隐私联系邮箱" },
+  { key: "abuse_contact", label: "滥用举报邮箱" },
+  { key: "billing_contact", label: "账单联系邮箱" },
+  { key: "support_contact", label: "客服支持邮箱" },
+  { key: "regional_notice", label: "地区说明" },
+  { key: "jurisdiction", label: "适用法律与管辖地" },
+  { key: "refund_window", label: "退款窗口期" },
+  { key: "retention_days", label: "保留天数说明" },
+  { key: "sla_target", label: "可用性目标" },
 ];
 
 export function LegalSettingsPage() {
@@ -851,7 +865,7 @@ export function LegalSettingsPage() {
   };
 
   return (
-    <SettingsLayout title="法律中心" subtitle="运营主体参数变量与 9 份国际规范法律文档发布管理">
+    <SettingsLayout title="法律与合规" subtitle="运营主体参数变量与 9 份规范法律文档发布管理">
       <div className="space-y-5">
         {!canEdit ? <Alert tone="info">当前角色仅具备只读查看权限；修改主体参数与发布法律文档须超级管理员权限。</Alert> : null}
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}

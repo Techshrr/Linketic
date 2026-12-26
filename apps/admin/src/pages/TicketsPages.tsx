@@ -15,6 +15,7 @@ import {
   TextInput,
 } from "@linketic/ui";
 import { AdminShell } from "../components/AdminShell";
+import { formatObjectKind, formatStaffRole } from "../lib/auditLabels";
 import { useStaffAuth } from "../lib/staffAuth";
 import { StaffApiError, staffFetch } from "../lib/staffClient";
 
@@ -109,15 +110,6 @@ const EVENT_LABEL_ZH: Record<string, string> = {
   status_change: "状态流转",
   assign: "认领 / 转派",
   approval: "审批记录",
-};
-
-const ROLE_ZH: Record<string, string> = {
-  super_admin: "超级管理员",
-  security: "安全岗",
-  review: "审核岗",
-  support: "客服岗",
-  finance: "财务岗",
-  ops: "运维岗",
 };
 
 function formatTime(iso: string | undefined): string {
@@ -268,7 +260,7 @@ export function TicketsQueuePage() {
       <div className="space-y-5">
         <Alert tone="info">
           {isSuperAdmin
-            ? "超级管理员拥有全量工单的直通审批、字段编辑与删除权限（系统将自动写入 super_admin_override 审计标记）。"
+            ? "超级管理员拥有全量工单的审批、编辑与删除权限，所有变更将自动记录至安全审计流水。"
             : "内部审批工单须由非提交人且非创建人的其他有权员工或超级管理员完成审批；公开回复与结单将自动邮件通知客户。"}
         </Alert>
 
@@ -407,7 +399,7 @@ export function TicketsQueuePage() {
                   >
                     {Object.entries(CATEGORY_ZH).map(([k, v]) => (
                       <option key={k} value={k}>
-                        {v}（{k}）
+                        {v}
                       </option>
                     ))}
                   </Select>
@@ -420,10 +412,10 @@ export function TicketsQueuePage() {
                     value={newPriority}
                     onChange={(e) => setNewPriority(e.target.value)}
                   >
-                    <option value="low">低（low）</option>
-                    <option value="normal">普通（normal）</option>
-                    <option value="high">高（high）</option>
-                    <option value="urgent">紧急（urgent）</option>
+                    <option value="low">低</option>
+                    <option value="normal">普通</option>
+                    <option value="high">高</option>
+                    <option value="urgent">紧急</option>
                   </Select>
                 )}
               </Field>
@@ -462,12 +454,12 @@ export function TicketsQueuePage() {
                     onChange={(e) => setNewRelatedKind(e.target.value)}
                   >
                     <option value="">不关联</option>
-                    <option value="user">账号（user）</option>
-                    <option value="workspace">工作空间（workspace）</option>
-                    <option value="resource">资源（resource）</option>
-                    <option value="domain">域名（domain）</option>
-                    <option value="invoice">账单（invoice）</option>
-                    <option value="report">举报（report）</option>
+                    <option value="user">客户账号</option>
+                    <option value="workspace">工作空间</option>
+                    <option value="resource">内容资源</option>
+                    <option value="domain">域名</option>
+                    <option value="invoice">账单发票</option>
+                    <option value="report">举报工单</option>
                   </Select>
                 )}
               </Field>
@@ -1030,8 +1022,9 @@ export function TicketDetailPage() {
                   {ticket.related_kind || ticket.related_id ? (
                     <div className="flex justify-between gap-3 border-b border-[var(--line)] pb-2">
                       <dt className="text-[var(--muted)]">关联对象</dt>
-                      <dd className="lk-mono break-all text-right font-medium text-[var(--fg)]">
-                        {ticket.related_kind ?? "object"}：{ticket.related_id ?? "—"}
+                      <dd className="break-all text-right font-medium text-[var(--fg)]">
+                        {formatObjectKind(ticket.related_kind)}：
+                        <span className="lk-mono">{ticket.related_id ?? "—"}</span>
                       </dd>
                     </div>
                   ) : null}
@@ -1201,7 +1194,7 @@ export function TicketDetailPage() {
                         <option value="">请选择启用员工…</option>
                         {staffOptions.map((opt) => (
                           <option key={opt.id} value={opt.id}>
-                            {opt.label}（{ROLE_ZH[opt.role] ?? opt.role}）
+                            {opt.label}（{formatStaffRole(opt.role)}）
                           </option>
                         ))}
                       </Select>
@@ -1233,7 +1226,7 @@ export function TicketDetailPage() {
                   </Alert>
                 ) : isSelfSubmitted && isSuperAdmin ? (
                   <Alert tone="info">
-                    超级管理员可直通审批本工单（将记录 super_admin_override 审计标记）。
+                    超级管理员可直接完成本工单审批，系统将自动记入审计流水。
                   </Alert>
                 ) : null}
 

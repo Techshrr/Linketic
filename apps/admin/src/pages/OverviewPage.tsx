@@ -8,6 +8,7 @@ import {
   type IconName,
 } from "@linketic/ui";
 import { AdminShell } from "../components/AdminShell";
+import { formatActorKind, formatAuditEvent, formatObjectKind } from "../lib/auditLabels";
 import { useStaffAuth } from "../lib/staffAuth";
 import { staffFetch } from "../lib/staffClient";
 
@@ -107,12 +108,6 @@ const TICKET_STATUS_META: Record<string, { label: string; tone: "neutral" | "bra
   closed: { label: "已关闭", tone: "neutral" },
 };
 
-const ACTOR_ZH: Record<string, string> = {
-  staff: "员工",
-  user: "客户",
-  system: "系统",
-};
-
 function formatTime(iso: string | undefined): string {
   if (!iso) return "—";
   const d = new Date(iso);
@@ -164,7 +159,6 @@ const QUICK_SETTINGS: Array<{
 
 export function OverviewPage() {
   const { staff, role } = useStaffAuth();
-  const isSuperAdmin = role === "super_admin";
   const displayName = staff
     ? staff.label || staff.display_name || staff.email || "授权员工"
     : "授权员工";
@@ -248,111 +242,128 @@ export function OverviewPage() {
       ]
     : [];
 
+  const statusTiles: Array<{
+    label: string;
+    value: string;
+    dotColor: string;
+    to:
+      | "/settings/general"
+      | "/settings/seo"
+      | "/settings/domains"
+      | "/settings/security"
+      | "/settings/captcha"
+      | "/settings/mail"
+      | "/settings/payments"
+      | "/settings/operations"
+      | "/settings/legal";
+  }> = summary
+    ? [
+        {
+          label: "站点品牌",
+          value: summary.brand_name || "Linketic",
+          dotColor: "var(--brand)",
+          to: "/settings/general",
+        },
+        {
+          label: "自助注册",
+          value: summary.allow_registration ? "已开放" : "已暂停",
+          dotColor: summary.allow_registration ? "var(--ok)" : "var(--warn)",
+          to: "/settings/general",
+        },
+        {
+          label: "搜索引擎",
+          value: summary.allow_indexing === false ? "禁止收录" : "允许收录",
+          dotColor: summary.allow_indexing === false ? "var(--warn)" : "var(--ok)",
+          to: "/settings/seo",
+        },
+        {
+          label: "域名签发",
+          value: DOMAIN_MODE_ZH[summary.domain_mode ?? ""] ?? (summary.domain_mode || "—"),
+          dotColor: summary.domain_mode === "fixture" ? "var(--warn)" : "var(--accent)",
+          to: "/settings/domains",
+        },
+        {
+          label: "风控扫描",
+          value: THREAT_MODE_ZH[summary.threat_mode ?? ""] ?? (summary.threat_mode || "—"),
+          dotColor: summary.threat_mode === "disabled" ? "var(--warn)" : "var(--ok)",
+          to: "/settings/security",
+        },
+        {
+          label: "安全校验",
+          value: CAPTCHA_ZH[summary.captcha_provider] ?? summary.captcha_provider,
+          dotColor: summary.captcha_provider === "none" ? "var(--warn)" : "var(--ok)",
+          to: "/settings/captcha",
+        },
+        {
+          label: "邮件服务",
+          value: MAIL_MODE_ZH[summary.mail_mode] ?? summary.mail_mode,
+          dotColor: summary.mail_mode === "disabled" ? "var(--warn)" : "var(--accent)",
+          to: "/settings/mail",
+        },
+        {
+          label: "支付计费",
+          value: BILLING_MODE_ZH[summary.billing_mode] ?? summary.billing_mode,
+          dotColor: summary.billing_mode === "disabled" ? "var(--muted)" : "var(--brand)",
+          to: "/settings/payments",
+        },
+        {
+          label: "客户工单",
+          value: summary.tickets_enabled === false ? "暂停受理" : "开放受理",
+          dotColor: summary.tickets_enabled === false ? "var(--warn)" : "var(--ok)",
+          to: "/settings/operations",
+        },
+        {
+          label: "法律文档",
+          value: `已发布 ${summary.legal_published_count}/9`,
+          dotColor: summary.legal_published_count >= 9 ? "var(--ok)" : "var(--warn)",
+          to: "/settings/legal",
+        },
+      ]
+    : [];
+
   return (
     <AdminShell
       title="运营工作台"
-      subtitle={
-        isSuperAdmin
-          ? "实时平台态势与系统治理总览 · 超级管理员 Root 直通"
-          : "实时平台态势与受控业务处理入口"
-      }
+      subtitle="实时平台态势与运营治理总览"
     >
       <div className="space-y-6">
-        {/* 顶部欢迎区 + 实时运行状态芯片条 */}
-        <section className="flex flex-col gap-4 border-b border-[var(--line)] pb-5 xl:flex-row xl:items-end xl:justify-between">
-          <div className="min-w-0 space-y-1">
-            <h2 className="lk-h2 truncate">
-              欢迎回来，{displayName}
-            </h2>
-            <p className="lk-caption">
-              {isSuperAdmin
-                ? "所有系统设置、工单审批与风控处置均已开放最高直通权限，并写入安全审计流水。"
-                : "点击任意指标卡片或待办工单即可进入对应模块继续处理。"}
-            </p>
+        {/* 顶部欢迎区 + 规整的系统运行状态摘要网格 */}
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div className="min-w-0 space-y-1">
+              <h2 className="lk-h2 truncate">欢迎回来，{displayName}</h2>
+              <p className="lk-caption">
+                查看核心运行指标、待办工单与安全审计动态，点击任意卡片进入对应模块处理。
+              </p>
+            </div>
+            {summary?.maintenance_mode ? (
+              <Link to="/settings/general" className="no-underline">
+                <StatusBadge tone="danger" label="站点维护模式已开启" />
+              </Link>
+            ) : null}
           </div>
 
           {overviewQuery.isLoading ? (
-            <div className="flex flex-wrap gap-2" aria-hidden="true">
-              {[0, 1, 2, 3, 4, 5].map((idx) => (
-                <Skeleton key={idx} width={108} height={28} radius={999} />
+            <div className="adm-status-strip" aria-hidden="true">
+              {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((idx) => (
+                <Skeleton key={idx} width="100%" height={48} radius={9} />
               ))}
             </div>
-          ) : summary ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <Link to="/settings/general" className="adm-status-chip">
-                <span className="adm-status-chip-dot bg-[var(--brand)]" aria-hidden="true" />
-                <span>品牌：{summary.brand_name}</span>
-              </Link>
-              {summary.maintenance_mode ? (
-                <Link to="/settings/general" className="adm-status-chip">
-                  <span className="adm-status-chip-dot bg-[var(--danger)]" aria-hidden="true" />
-                  <span>维护模式已开启</span>
+          ) : statusTiles.length > 0 ? (
+            <div className="adm-status-strip" aria-label="系统运行状态摘要">
+              {statusTiles.map((tile) => (
+                <Link key={tile.label} to={tile.to} className="adm-status-tile">
+                  <span className="text-[11px] text-[var(--muted)]">{tile.label}</span>
+                  <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-[var(--fg)]">
+                    <span
+                      className="adm-status-chip-dot"
+                      style={{ background: tile.dotColor }}
+                      aria-hidden="true"
+                    />
+                    <span className="lk-tabular truncate">{tile.value}</span>
+                  </span>
                 </Link>
-              ) : null}
-              <Link to="/settings/general" className="adm-status-chip">
-                <span
-                  className="adm-status-chip-dot"
-                  style={{ background: summary.allow_registration ? "var(--ok)" : "var(--warn)" }}
-                  aria-hidden="true"
-                />
-                <span>{summary.allow_registration ? "开放注册" : "暂停注册"}</span>
-              </Link>
-              <Link to="/settings/seo" className="adm-status-chip">
-                <span
-                  className="adm-status-chip-dot"
-                  style={{ background: summary.allow_indexing === false ? "var(--warn)" : "var(--ok)" }}
-                  aria-hidden="true"
-                />
-                <span>{summary.allow_indexing === false ? "禁止收录" : "允许收录"}</span>
-              </Link>
-              <Link to="/settings/domains" className="adm-status-chip">
-                <span
-                  className="adm-status-chip-dot"
-                  style={{ background: summary.domain_mode === "fixture" ? "var(--warn)" : "var(--accent)" }}
-                  aria-hidden="true"
-                />
-                <span>域名：{DOMAIN_MODE_ZH[summary.domain_mode ?? ""] ?? (summary.domain_mode || "—")}</span>
-              </Link>
-              <Link to="/settings/security" className="adm-status-chip">
-                <span
-                  className="adm-status-chip-dot"
-                  style={{ background: summary.threat_mode === "disabled" ? "var(--warn)" : "var(--ok)" }}
-                  aria-hidden="true"
-                />
-                <span>风控：{THREAT_MODE_ZH[summary.threat_mode ?? ""] ?? (summary.threat_mode || "—")}</span>
-              </Link>
-              <Link to="/settings/operations" className="adm-status-chip">
-                <span
-                  className="adm-status-chip-dot"
-                  style={{ background: summary.tickets_enabled === false ? "var(--warn)" : "var(--ok)" }}
-                  aria-hidden="true"
-                />
-                <span>{summary.tickets_enabled === false ? "工单暂停" : "工单开放"}</span>
-              </Link>
-              <Link to="/settings/captcha" className="adm-status-chip">
-                <span
-                  className="adm-status-chip-dot"
-                  style={{ background: summary.captcha_provider === "none" ? "var(--warn)" : "var(--ok)" }}
-                  aria-hidden="true"
-                />
-                <span>验证：{CAPTCHA_ZH[summary.captcha_provider] ?? summary.captcha_provider}</span>
-              </Link>
-              <Link to="/settings/mail" className="adm-status-chip">
-                <span
-                  className="adm-status-chip-dot"
-                  style={{ background: summary.mail_mode === "disabled" ? "var(--warn)" : "var(--accent)" }}
-                  aria-hidden="true"
-                />
-                <span>邮件：{MAIL_MODE_ZH[summary.mail_mode] ?? summary.mail_mode}</span>
-              </Link>
-              <Link to="/settings/payments" className="adm-status-chip">
-                <span className="adm-status-chip-dot bg-[var(--indigo,var(--brand))]" aria-hidden="true" />
-                <span>计费：{BILLING_MODE_ZH[summary.billing_mode] ?? summary.billing_mode}</span>
-              </Link>
-              <Link to="/settings/legal" className="adm-status-chip">
-                <span className="adm-status-chip-dot bg-[var(--ok)]" aria-hidden="true" />
-                <span className="lk-tabular">法律已发 {summary.legal_published_count}/9</span>
-              </Link>
+              ))}
             </div>
           ) : null}
         </section>
@@ -452,9 +463,11 @@ export function OverviewPage() {
                     className="flex items-center justify-between gap-3 px-5 py-2.5 text-xs"
                   >
                     <div className="min-w-0 space-y-0.5">
-                      <div className="lk-mono truncate font-medium text-[var(--fg)]">{ev.event}</div>
+                      <div className="truncate font-medium text-[var(--fg)]">
+                        {formatAuditEvent(ev.event)}
+                      </div>
                       <div className="text-[var(--muted)]">
-                        {ACTOR_ZH[ev.actor_kind] ?? ev.actor_kind} · {ev.object_kind || "system"}
+                        {formatActorKind(ev.actor_kind)} · {formatObjectKind(ev.object_kind)}
                       </div>
                     </div>
                     <span className="lk-tabular shrink-0 text-[var(--muted)]">
@@ -467,7 +480,7 @@ export function OverviewPage() {
           </div>
         </section>
 
-        {/* 底部 4×2 系统设置快捷入口（8 格满行，无空槽） */}
+        {/* 底部 4×3 系统设置快捷入口（12 格满行，等高对齐） */}
         <section className="space-y-3" aria-label="系统设置快捷入口">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-[var(--fg)]">系统设置与核心治理</h3>

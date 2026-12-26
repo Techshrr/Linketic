@@ -22,7 +22,8 @@ import {
   ThemeToggle,
   type CaptchaSubmission,
 } from "@linketic/ui";
-import { AdminShell, IsolationBanner } from "./components/AdminShell";
+import { AdminShell } from "./components/AdminShell";
+import { formatStaffRole } from "./lib/auditLabels";
 import { useStaffAuth, type StaffRole } from "./lib/staffAuth";
 import { getStaffCsrfToken } from "./lib/staffClient";
 import { CaptchaSettingsPage } from "./pages/CaptchaSettingsPage";
@@ -206,7 +207,6 @@ function StaffLoginPage() {
 
   return (
     <div className="adm-auth-shell">
-      <IsolationBanner />
       <header className="adm-auth-header">
         <BrandMark href="/login" suffix="平台运营后台" />
         <ThemeToggle />
@@ -311,12 +311,12 @@ function StaffLoginPage() {
                       value={selectedRole}
                       onChange={(e) => setSelectedRole(e.target.value as StaffRole)}
                     >
-                      <option value="super_admin">超级管理员（super_admin · 全模块）</option>
-                      <option value="security">安全岗（security · 验证、员工与审计）</option>
-                      <option value="review">审核岗（review · 举报与申诉）</option>
-                      <option value="support">客服岗（support · 账号与邮件）</option>
-                      <option value="finance">财务岗（finance · 发票与退款）</option>
-                      <option value="ops">运维岗（ops · 域名、任务与开关）</option>
+                      <option value="super_admin">超级管理员 · 全模块管理</option>
+                      <option value="security">安全岗 · 验证、员工与审计</option>
+                      <option value="review">审核岗 · 举报与申诉</option>
+                      <option value="support">客服岗 · 账号与邮件</option>
+                      <option value="finance">财务岗 · 发票与退款</option>
+                      <option value="ops">运维岗 · 域名、任务与开关</option>
                     </Select>
                   )}
                 </Field>
@@ -327,7 +327,7 @@ function StaffLoginPage() {
                   loadingLabel="登录中…"
                   onClick={() => void handleDevLogin()}
                 >
-                  本地开发员工模拟登录（{selectedRole}）
+                  本地开发员工模拟登录（{formatStaffRole(selectedRole)}）
                 </Button>
               </div>
             ) : null}
@@ -347,7 +347,7 @@ function NotFoundPage() {
         <p className="lk-body max-w-md text-[var(--muted)]">
           请核对访问路径是否正确，或返回运营工作台继续处理待办事项。
         </p>
-        <Link to="/" className="lk-btn lk-btn-primary lk-btn-md whitespace-nowrap no-underline">
+        <Link to="/" className="lk-btn lk-btn-primary whitespace-nowrap no-underline">
           返回运营工作台
         </Link>
       </div>
@@ -426,18 +426,18 @@ const usersRoute = createRoute({
     <RequireStaffAuth>
       <StaffModulePage
         title="账号管理"
-        subtitle="邮箱与账号状态查看及受控处置"
+        subtitle="客户邮箱与账号状态查看及受控处置"
         endpoint="/api/v1/staff/users"
         requiredRoles={["support", "security"]}
         actions={[
-          { value: "freeze", label: "冻结账号（security）", tone: "danger" },
-          { value: "restore", label: "解冻恢复（security）" },
-          { value: "verify_email", label: "强制验证邮箱（super_admin）", superAdminOnly: true },
-          { value: "update", label: "修改显示名（super_admin）", superAdminOnly: true },
-          { value: "delete", label: "删除/注销账号（super_admin）", tone: "danger", superAdminOnly: true },
+          { value: "freeze", label: "冻结账号", tone: "danger" },
+          { value: "restore", label: "解冻恢复" },
+          { value: "verify_email", label: "人工验证邮箱", superAdminOnly: true },
+          { value: "update", label: "修改显示名称", superAdminOnly: true },
+          { value: "delete", label: "注销并删除账号", tone: "danger", superAdminOnly: true },
         ]}
-        notice="客服岗位（support）默认仅只读；冻结/解冻账号由安全岗位（security）执行。"
-        superAdminNotice="超级管理员可查看完整邮箱并直接执行强制验证邮箱、修改显示名与注销删除账号（均记入审计）。"
+        notice="客服岗位默认仅只读；冻结与解冻账号须由安全岗位执行。"
+        superAdminNotice="超级管理员可查看完整邮箱，并可执行人工验证邮箱、修改显示名称与注销删除账号（均自动记入安全审计）。"
       />
     </RequireStaffAuth>
   ),
@@ -450,15 +450,15 @@ const workspacesRoute = createRoute({
     <RequireStaffAuth>
       <StaffModulePage
         title="工作空间管理"
-        subtitle="空间状态、套餐与配额摘要"
+        subtitle="空间状态、套餐档位与配额摘要"
         endpoint="/api/v1/staff/workspaces"
         requiredRoles={["support", "security"]}
         actions={[
-          { value: "suspend", label: "暂停空间（security）", tone: "danger" },
-          { value: "release", label: "解除限制（security）" },
-          { value: "set_plan", label: "调整套餐档位（super_admin）", superAdminOnly: true },
-          { value: "update", label: "重命名空间（super_admin）", superAdminOnly: true },
-          { value: "delete", label: "归档停发空间（super_admin）", tone: "danger", superAdminOnly: true },
+          { value: "suspend", label: "暂停工作空间", tone: "danger" },
+          { value: "release", label: "解除空间限制" },
+          { value: "set_plan", label: "调整套餐档位", superAdminOnly: true },
+          { value: "update", label: "重命名工作空间", superAdminOnly: true },
+          { value: "delete", label: "归档并停发空间", tone: "danger", superAdminOnly: true },
         ]}
         superAdminNotice="超级管理员可直接调整空间套餐档位、重命名空间或归档停发全空间资源（立即刷新边缘缓存）。"
       />
@@ -473,15 +473,15 @@ const resourcesRoute = createRoute({
     <RequireStaffAuth>
       <StaffModulePage
         title="资源审核管理"
-        subtitle="全局资源风控摘要"
+        subtitle="全局内容资源审核与分发状态管控"
         endpoint="/api/v1/staff/resources"
         requiredRoles={["review", "security"]}
         actions={[
-          { value: "suspend", label: "限制/暂停分发（suspend）", tone: "danger" },
+          { value: "suspend", label: "限制 / 暂停分发", tone: "danger" },
           { value: "restore", label: "恢复分发（保留原暂停态）" },
-          { value: "approve", label: "直接审核通过（super_admin）", superAdminOnly: true },
-          { value: "reject", label: "驳回拦截（super_admin）", tone: "danger", superAdminOnly: true },
-          { value: "delete", label: "强制删除并全网失效（super_admin）", tone: "danger", superAdminOnly: true },
+          { value: "approve", label: "审核通过并上线", superAdminOnly: true },
+          { value: "reject", label: "驳回并拦截", tone: "danger", superAdminOnly: true },
+          { value: "delete", label: "强制删除并全网失效", tone: "danger", superAdminOnly: true },
         ]}
       />
     </RequireStaffAuth>
@@ -495,7 +495,7 @@ const appealsRoute = createRoute({
     <RequireStaffAuth>
       <StaffModulePage
         title="申诉复审"
-        subtitle="申诉裁决与审核状态管理"
+        subtitle="客户申诉裁决与复核状态管理"
         endpoint="/api/v1/staff/appeals"
         actionSuffix="/decisions"
         supportsDetail={false}
@@ -506,7 +506,7 @@ const appealsRoute = createRoute({
           { value: "request_info", label: "要求补充材料" },
         ]}
         notice="服务端强制禁止原处置员工自审，须由另一位有权员工完成复核。"
-        superAdminNotice="超级管理员可直通复审裁决（自动写入 super_admin_override 审计标记）。"
+        superAdminNotice="超级管理员可直接完成申诉复审裁决，系统将自动写入复核审计记录。"
       />
     </RequireStaffAuth>
   ),
@@ -519,19 +519,19 @@ const domainsRoute = createRoute({
     <RequireStaffAuth>
       <StaffModulePage
         title="域名与证书"
-        subtitle="主机验证状态、接入服务商与异常处置"
+        subtitle="平台共享域与客户自定义域状态、接入服务商及异常处置"
         endpoint="/api/v1/staff/domains"
         requiredRoles={["ops", "security"]}
         actions={[
-          { value: "retry", label: "重新触发核验（retry）" },
-          { value: "suspend", label: "暂停域名（suspend）", tone: "danger" },
-          { value: "release", label: "释放域名（release）", tone: "danger" },
-          { value: "restore", label: "恢复域名（restore）" },
-          { value: "force_activate", label: "免等待强制激活（super_admin）", superAdminOnly: true },
-          { value: "delete", label: "彻底删除自定义域（super_admin）", tone: "danger", superAdminOnly: true },
+          { value: "retry", label: "重新触发核验" },
+          { value: "suspend", label: "暂停域名解析", tone: "danger" },
+          { value: "release", label: "释放域名", tone: "danger" },
+          { value: "restore", label: "恢复域名分发" },
+          { value: "force_activate", label: "免等待强制激活", superAdminOnly: true },
+          { value: "delete", label: "彻底删除自定义域", tone: "danger", superAdminOnly: true },
         ]}
         notice="重新核验将按当前接入服务商（Caddy 自动签发 / Cloudflare SaaS）重新派发验证任务；暂停或释放将立即刷新边缘缓存并记入审计。"
-        superAdminNotice="超级管理员可免等待强制激活域名或彻底删除自定义域（平台共享域受保护禁止删除）。"
+        superAdminNotice="超级管理员可新增平台共享短链/文件/主页域名（自动同步至服务状态页），也可强制激活或删除自定义域名。"
       />
     </RequireStaffAuth>
   ),
@@ -549,7 +549,7 @@ const invoicesRoute = createRoute({
         requiredRoles={["finance"]}
         actions={[]}
         extraRefundMode={true}
-        notice="仅财务岗位（finance）可执行退款；累计已退不得超过实付金额，不可手改已支付记录。"
+        notice="仅财务岗位可执行退款；累计已退金额不得超过实付金额，不可手工篡改已支付账单记录。"
       />
     </RequireStaffAuth>
   ),
@@ -562,12 +562,12 @@ const mailRoute = createRoute({
     <RequireStaffAuth>
       <StaffModulePage
         title="邮件投递与抑制"
-        subtitle="退信/投诉状态查看（绝不展示明文令牌）"
+        subtitle="事务邮件发送、退信与投诉状态查看（不展示明文令牌）"
         endpoint="/api/v1/staff/mail"
         requiredRoles={["support", "security"]}
         actions={[
-          { value: "send_verification", label: "重建验证流程" },
-          { value: "send_reset", label: "重建重置流程" },
+          { value: "send_verification", label: "重建验证邮件流程" },
+          { value: "send_reset", label: "重建密码重置流程" },
         ]}
         notice="严格隐私保护：任何岗位均不可查看验证链接或密码重置令牌明文。"
       />
@@ -582,12 +582,12 @@ const jobsRoute = createRoute({
     <RequireStaffAuth>
       <StaffModulePage
         title="异步任务队列"
-        subtitle="失败任务幂等重试与取消"
+        subtitle="后台任务执行进度、幂等重试与取消"
         endpoint="/api/v1/staff/jobs"
         requiredRoles={["ops"]}
         actions={[
-          { value: "retry", label: "幂等重试（retry）" },
-          { value: "cancel", label: "取消任务（cancel）", tone: "danger" },
+          { value: "retry", label: "幂等重试任务" },
+          { value: "cancel", label: "取消任务", tone: "danger" },
         ]}
       />
     </RequireStaffAuth>
@@ -609,7 +609,7 @@ const flagsRoute = createRoute({
           { value: "disable", label: "关闭开关", tone: "danger" },
         ]}
         notice="生产环境功能开关变更须另获授权；服务端采用乐观锁防止并发覆盖。"
-        superAdminNotice="超级管理员支持新建/删除功能开关，并可免手填版本号直接切换开关状态。"
+        superAdminNotice="超级管理员支持新建与删除功能开关，并可直接切换开关状态。"
       />
     </RequireStaffAuth>
   ),
@@ -622,10 +622,10 @@ const privacyRoute = createRoute({
     <RequireStaffAuth>
       <StaffModulePage
         title="隐私权利请求"
-        subtitle="导出任务进度查看 / 更正 / 注销审核办结"
+        subtitle="数据导出进度查看、更正与账号注销审核办结"
         endpoint="/api/v1/staff/privacy"
         requiredRoles={["security"]}
-        actions={[{ value: "complete", label: "标记已办结（complete）" }]}
+        actions={[{ value: "complete", label: "标记已办结" }]}
         notice="个人数据导出仅展示任务进度与状态，禁止下载用户导出包，禁止对无文件导出任务手工标记完成。"
       />
     </RequireStaffAuth>
