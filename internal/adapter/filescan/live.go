@@ -427,6 +427,8 @@ func (h *HTTPScanner) scanFullStream(ctx context.Context, req ScanRequest) (Scan
 func NewScannerFromConfig(cfg config.Config) (Scanner, error) {
 	mode := strings.ToLower(strings.TrimSpace(cfg.FilescanMode))
 	switch mode {
+	case "disabled":
+		return nil, nil
 	case "clamav":
 		return NewClamAVScanner(cfg.ClamAVAddr)
 	case "http":

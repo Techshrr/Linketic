@@ -158,7 +158,10 @@ func (s *Service) ResolveThreatScanner(ctx context.Context) (threat.Scanner, str
 	switch mode {
 	case "disabled":
 		return nil, "disabled", nil
-	case "webrisk":
+	case "webrisk", "web_risk":
+		if strings.TrimSpace(sec.WebRiskAPIKey) == "" {
+			return nil, "disabled", nil
+		}
 		sc, sErr := threat.NewWebRiskScanner(threat.WebRiskConfig{
 			APIKey:      sec.WebRiskAPIKey,
 			EndpointURL: v.WebRiskEndpointURL,
@@ -189,12 +192,18 @@ func (s *Service) ResolveFileScanner(ctx context.Context) (filescan.Scanner, str
 	case "disabled":
 		return nil, "disabled", nil
 	case "clamav":
+		if strings.TrimSpace(v.ClamAVAddr) == "" {
+			return nil, "disabled", nil
+		}
 		sc, sErr := filescan.NewClamAVScanner(v.ClamAVAddr)
 		if sErr != nil {
 			return nil, "clamav", fmt.Errorf("file_scanner_config_invalid: %w", sErr)
 		}
 		return sc, "clamav", nil
 	case "http":
+		if strings.TrimSpace(v.FilescanHTTPURL) == "" {
+			return nil, "disabled", nil
+		}
 		sc, sErr := filescan.NewHTTPScanner(v.FilescanHTTPURL, sec.FilescanHTTPToken, nil)
 		if sErr != nil {
 			return nil, "http", fmt.Errorf("file_scanner_config_invalid: %w", sErr)

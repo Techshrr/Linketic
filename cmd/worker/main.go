@@ -87,10 +87,17 @@ func main() {
 		logger.Error("初始化邮件适配器失败", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
-	scanner, err := threat.NewScanner(cfg)
-	if err != nil {
-		logger.Error("初始化安全扫描适配器失败", slog.String("error", err.Error()))
-		os.Exit(1)
+	var scanner threat.Scanner
+	threatModeLower := strings.ToLower(strings.TrimSpace(cfg.ThreatMode))
+	if (threatModeLower == "webrisk" || threatModeLower == "web_risk") && strings.TrimSpace(cfg.WebRiskAPIKey) == "" {
+		logger.Warn("未配置 WEBRISK_API_KEY，URL 威胁检测启动期保持未配置关闭状态（待运营后台配置，资源保持待审核 fail-closed）")
+	} else {
+		var sErr error
+		scanner, sErr = threat.NewScanner(cfg)
+		if sErr != nil {
+			logger.Error("初始化安全扫描适配器失败", slog.String("error", sErr.Error()))
+			os.Exit(1)
+		}
 	}
 
 	settingsSvc := settings.NewService(pool, cipher, cfg)
@@ -131,10 +138,19 @@ func main() {
 		WebOrigin:        cfg.WebOrigin,
 		Logger:           logger,
 	}
-	fileScanner, err := filescan.NewScannerFromConfig(cfg)
-	if err != nil {
-		logger.Error("初始化文件扫描适配器失败", slog.String("error", err.Error()))
-		os.Exit(1)
+	var fileScanner filescan.Scanner
+	fsModeLower := strings.ToLower(strings.TrimSpace(cfg.FilescanMode))
+	if (fsModeLower == "clamav" && strings.TrimSpace(cfg.ClamAVAddr) == "") ||
+		(fsModeLower == "http" && strings.TrimSpace(cfg.FilescanHTTPURL) == "") {
+		logger.Warn("未配置文件安全扫描服务端地址，文件扫描启动期保持未配置关闭状态（待运营后台配置，文件保持 pending fail-closed）",
+			slog.String("filescan_mode", fsModeLower))
+	} else {
+		var fErr error
+		fileScanner, fErr = filescan.NewScannerFromConfig(cfg)
+		if fErr != nil {
+			logger.Error("初始化文件扫描适配器失败", slog.String("error", fErr.Error()))
+			os.Exit(1)
+		}
 	}
 	var s3Client *storage.Client
 	s3Cfg, s3Err := settingsSvc.EffectiveStorageConfig(ctx)

@@ -56,7 +56,9 @@ func NewWebRiskScanner(cfg WebRiskConfig) (*WebRiskScanner, error) {
 func NewScanner(cfg config.Config) (Scanner, error) {
 	mode := strings.ToLower(strings.TrimSpace(cfg.ThreatMode))
 	switch mode {
-	case "webrisk":
+	case "disabled":
+		return nil, nil
+	case "webrisk", "web_risk":
 		return NewWebRiskScanner(WebRiskConfig{
 			APIKey:      cfg.WebRiskAPIKey,
 			EndpointURL: cfg.WebRiskEndpointURL,

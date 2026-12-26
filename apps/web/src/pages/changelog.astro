@@ -4,6 +4,18 @@ import { StatusBadge } from "@linketic/ui";
 
 const RELEASES = [
   {
+    version: "v1.1.6",
+    tone: "ok" as const,
+    icon: "ok" as const,
+    title: "根治 Docker 生产首装 CRLF 与零假密钥启动问题，新增 init-env 与教程同步",
+    items: [
+      "新增 .gitattributes 并在 Dockerfile 强制规范化 LF，构建脚本内置容器 cli version 与零 CRLF 门禁，彻底根治 Windows 构建镜像启动 exit 127。",
+      "支持生产环境在未填写可选第三方凭证（Google/GitHub、SES Webhook、Stripe、WebRisk、ClamAV）时以 fail-closed 安全关闭状态正常启动，进运营后台按需启用。",
+      "docker-ctl.sh 新增一键 init-env 子命令（自动生成 7 组强随机密钥并同步全部连接串）并增强 check 防坑检测；修复 THREAT_MODE=webrisk 与 TRUSTED_PROXY_CIDRS 默认值。",
+      "docker-bundle 改为扁平打包（解压直得 bt/、linux/、1panel/），并全面同步三份 Docker 与原生部署教程、离线手册与 Windows PS 5.1 打包脚本。",
+    ],
+  },
+  {
     version: "v1.1.5",
     tone: "ok" as const,
     icon: "ok" as const,

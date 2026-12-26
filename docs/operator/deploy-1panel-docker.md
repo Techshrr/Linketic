@@ -1,6 +1,6 @@
-# 独立教程：1Panel 面板 + 容器编排部署 Linketic v1.1.4
+# 独立教程：1Panel 面板 + 容器编排部署 Linketic v1.1.6
 
-> **适用版本**：Linketic v1.1.4（`linux/amd64`）  
+> **适用版本**：Linketic v1.1.6（`linux/amd64`）  
 > **适用读者**：已安装 **1Panel** 的 Linux 服务器站长（**无需先读宝塔 / Linux CLI / 原生教程**）  
 > **实测状态说明**：本教程按 1Panel v2 容器编排与 OpenResty 反向代理架构撰写（与 `docker-compose.1panel.yml` 基线一致）；具体真机验收状态请以 Release 发布说明与验收台账为准（若无授权 1Panel 真机，将明确标注为「编排与反代模板已校验，待真机面板复验」）。  
 > **操作账号**：1Panel 管理员 + FinalShell SSH（`root`/`sudo`）  
@@ -26,15 +26,15 @@
 
 ## 2. 下载、校验并解压 Docker 发行包
 
-1. **在 Windows 下载以下 3 个 Release 文件**（**忽略** `Source code`）：
-   - `linketic-v1.1.4-docker-bundle.tar.gz`
-   - `linketic-v1.1.4-docker-images-amd64.tar.gz`
+1. **在 Windows 下载以下 3 个 Release 文件**（**忽略** `Source code` 与原生安装版 `linux-amd64.tar.gz`）：
+   - `linketic-v1.1.6-docker-bundle.tar.gz`
+   - `linketic-v1.1.6-docker-images-amd64.tar.gz`
    - `SHA256SUMS`
 2. **在 Windows PowerShell 校验**：
 
 ```powershell
 Set-Location "$env:USERPROFILE\Downloads"
-Get-FileHash -Algorithm SHA256 .\linketic-v1.1.4-docker-bundle.tar.gz, .\linketic-v1.1.4-docker-images-amd64.tar.gz
+Get-FileHash -Algorithm SHA256 .\linketic-v1.1.6-docker-bundle.tar.gz, .\linketic-v1.1.6-docker-images-amd64.tar.gz
 Get-Content .\SHA256SUMS
 ```
 
@@ -49,7 +49,7 @@ sudo mkdir -p /opt/linketic-1panel && sudo chmod 750 /opt/linketic-1panel
 ```bash
 cd /opt/linketic-1panel
 sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf linketic-v1.1.4-docker-bundle.tar.gz --no-same-owner -C /opt/linketic-1panel
+tar -xzf linketic-v1.1.6-docker-bundle.tar.gz --no-same-owner -C /opt/linketic-1panel
 docker network inspect 1panel-network >/dev/null 2>&1 && echo "1panel-network OK" || echo "缺少 1panel-network，请先在 1Panel 安装或启动 OpenResty"
 ```
 
@@ -60,35 +60,26 @@ docker network inspect 1panel-network >/dev/null 2>&1 && echo "1panel-network OK
 ## 3. 导入预编译应用镜像
 
 ```bash
-docker load -i /opt/linketic-1panel/linketic-v1.1.4-docker-images-amd64.tar.gz
+docker load -i /opt/linketic-1panel/linketic-v1.1.6-docker-images-amd64.tar.gz
 docker images | grep linketic
 ```
 
-   预期输出：可见固定标签 `linketic/linketic:1.1.4`（**无 `latest`**）。注：当前离线镜像归档**仅包含应用镜像**，不包含 PostgreSQL / Redis / ClickHouse / MinIO 基础依赖镜像，首次启动时需服务器可拉取依赖镜像。
+   预期输出：可见固定标签 `linketic/linketic:1.1.6`（**无 `latest`**）。注：当前离线镜像归档**仅包含应用镜像**，不包含 PostgreSQL / Redis / ClickHouse / MinIO 基础依赖镜像，首次启动时需服务器可拉取依赖镜像。
 
 ---
 
-## 4. 在 1Panel 目录准备 `.env`（含主密钥与域名）
+## 4. 在 1Panel 目录一键生成 `.env`（含主密钥与域名）
 
 ```bash
 cd /opt/linketic-1panel/1panel
-cp .env.example .env
-chmod 600 .env
-openssl rand -base64 32
-openssl rand -base64 32
-openssl rand -base64 32
+bash ./docker-ctl.sh init-env --domain example.com
+bash ./docker-ctl.sh check
 ```
 
-打开 1Panel → **主机 → 文件**（或 FinalShell 编辑）修改 `/opt/linketic-1panel/1panel/.env`：
-- `APP_ENV=production`、`REGION=global`（或 `cn`）、`COOKIE_SECURE=true`
-- `WEB_ORIGIN=https://www.example.com`
-- `APP_ORIGIN=https://app.example.com`
-- `STAFF_ORIGIN=https://admin.example.com`
-- `SHORT_HOST=s.example.com`、`FILE_HOST=f.example.com`、`SAAS_TARGET=origin.example.com`
-- `TRUSTED_PROXY_CIDRS` 填入 `1panel-network` 的子网 CIDR（可用 `docker network inspect 1panel-network` 查询 `Subnet`）。
-- 分别填入上面生成的 `SESSION_SECRET`、`FIELD_ENCRYPTION_KEY`、`ANALYTICS_DAILY_KEY`（**立刻离线备份 `.env`！**）。
-- 设置强随机 `POSTGRES_PASSWORD`、`REDIS_PASSWORD`、`MINIO_ROOT_PASSWORD`。
-- 保持默认关闭：`ALLOW_REAL_EMAIL=false`、`ALLOW_PAID_CHECKOUT=false`、`ALLOW_EXTERNAL_PUBLISH=false`。
+   （把 `example.com` 换为你的主域名，国内单区加 `--region cn`；完成后立刻离线备份 `/opt/linketic-1panel/1panel/.env`！）
+   - 第 7、8 节的邮件 / Google / GitHub / WebRisk / ClamAV / Cloudflare / Stripe **首次安装可全部留空**，启动后登录运营后台网页按需配置。
+   - 如需精简 `TRUSTED_PROXY_CIDRS`，可用 `docker network inspect 1panel-network` 查看子网 CIDR。
+   - 保持默认关闭：`ALLOW_REAL_EMAIL=false`、`ALLOW_PAID_CHECKOUT=false`、`ALLOW_EXTERNAL_PUBLISH=false`。
 
 ---
 
@@ -125,7 +116,7 @@ docker compose -p linketic exec -it core-api linketic-cli admin init
 
 1. **入口**：1Panel → **网站** → **创建网站** → **反向代理**。
 2. 逐个为 `www.example.com`、`app.example.com`、`admin.example.com`、`s.example.com`、`f.example.com` 创建反向代理站点：
-   - 代理地址填 `/opt/linketic-1panel/1panel/openresty/` 模板中对应的 `1panel-network` 网关别名 **`linketic-gateway`** 与内网端口（`http://linketic-gateway:8080`，详见 4 份模板：`www.conf.tmpl`、`app.conf.tmpl`、`admin.conf.tmpl`、`edge.conf.tmpl`）；
+   - 代理地址填 `/opt/linketic-1panel/1panel/openresty/` 模板中对应的 `1panel-network` 网关别名 **`linketic-gateway`** 与内网端口（`http://linketic-gateway:8080`，详见 4 份模板：`www.conf`、`app.conf`、`admin.conf`、`edge.conf`）；
    - 开启 **HTTPS** 并通过 1Panel 免费申请 Let's Encrypt 证书；
    - 在每个站点的 OpenResty 配置核对透传 `Host`、`X-Forwarded-Proto https`、`X-Real-IP`、`X-Forwarded-For`；
    - 为 `app.example.com` 放宽上传体大小与超时（如 `client_max_body_size 500m;`）；

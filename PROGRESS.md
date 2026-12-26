@@ -1,6 +1,8 @@
 # 实施进度
 
-> **当前状态（2026-12-27，`v1.1.5` 补丁修复）**：基于 `main`（`a5fec46` / Tag `v1.1.4`）在 `fix/v1.1.5-render-site-and-previews` 修复两处问题：1）`cmd/linketic-cli/render_site.go` 彻底移除对 `*.linketic.com` 的硬编码残留封禁并限定仅扫描 `web`/`dashboard`/`admin` 静态子目录（绝不误扫 `bak-*` 备份目录），补单测 `TestRenderSiteOfficialLinketicDomainPasses`；2）将 10 张已确认脱敏预览图入库 `docs/assets/previews/`，修复 GitHub `README.md` 与 `docs/operator/*.md` 裂图。
+> **当前状态（2026-12-27，`v1.1.6` 宝塔实机安装根治版）**：基于 `main`（`6a29a3d` / Tag `v1.1.5`）在 `fix/v1.1.6-docker-prod-boot-and-docs` 根治阿里云宝塔实机装机暴露的全部 6 处真实缺陷：1）生产零假密钥安全启动（可选第三方凭证未配置时 fail-closed 正常启动）；2）`.gitattributes` + `Dockerfile` 强制 LF + 构建后容器冒烟与零 CRLF 门禁；3）`docker-bundle` 扁平打包免 `--strip-components=1`；4）`docker-ctl.sh` 新增 `init-env` 与增强 `check` 防坑；5）修正 `.env.docker.example`（`THREAT_MODE=webrisk`、含 `127.0.0.1/32`）与 `build-release.ps1` PS 5.1 引号兼容；6）同步全套 `docs/operator/*.md` 教程与离线手册至 `v1.1.6`（含宝塔弹窗必选 `.env`、`init`/`minio-init` 正常退出提示及 `bt/nginx/*.conf` 文件名）。
+
+> **历史记录（2026-12-27，`v1.1.5` 补丁修复）**：基于 `main`（`a5fec46` / Tag `v1.1.4`）在 `fix/v1.1.5-render-site-and-previews` 修复两处问题：1）`cmd/linketic-cli/render_site.go` 彻底移除对 `*.linketic.com` 的硬编码残留封禁并限定仅扫描 `web`/`dashboard`/`admin` 静态子目录（绝不误扫 `bak-*` 备份目录），补单测 `TestRenderSiteOfficialLinketicDomainPasses`；2）将 10 张已确认脱敏预览图入库 `docs/assets/previews/`，修复 GitHub `README.md` 与 `docs/operator/*.md` 裂图。
 
 ---
 
