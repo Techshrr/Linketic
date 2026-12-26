@@ -20,7 +20,7 @@
 | **安全与 MFA** | `/account/security` | 修改密码、绑定/解绑 Google 与 GitHub（禁止解绑最后一项主凭据）、启用 TOTP 两步验证与**一次性恢复码**（务必离线保存，丢码且丢手机需联系运营核验） |
 | **通知偏好** | `/account/notifications` | `resource_moderation`（资源处置）与 `workspace_invite`（团队邀请）默认开启，`product_updates`（产品更新）默认关闭；安全/计费必要事务邮件不可退订 |
 
-![控制台注册页脱敏截图](../../artifacts/audit/v113-staging-verify/app-register-1440-light.png)
+![控制台注册页脱敏截图](../assets/previews/app-register-1440-light.png)
 
 ---
 
@@ -63,7 +63,7 @@
    - **严禁包含**：他人资料、团队私有数据、内部运营备注、原始上传文件、阅后即焚正文、访客明细、密码散列、MFA 种子、恢复码、完整 API 密钥、令牌、签名链接与支付敏感信息。
 4. **规则与限制**：生成完成后会发送一封 `export` 提醒邮件（全站 40 套简体中文邮件模板现为 **39 自动触发 + 1 人工广播 `policy`**，**不含附件或免登录直链**），须登录控制台下载 AES-256-GCM 加密打包的 UTF-8 ZIP（再次校验会话 + step-up + 账号未注销 + 归属 + 有效期 + 完整性）；默认 **24 小时有效**、`PRIVACY_EXPORT_COOLDOWN_HOURS` 冷却期内重复申请返回 `429`（含 `Retry-After`），已有活跃任务返回 `409`，失败任务不永久锁定，可直接点击「重试」。若对象存储尚未配置，接口返回 `503 export_unavailable`（绝不虚假排队），页面会明确提示不可用原因并提供工单兜底入口。
 
-![v1.1.4 控制台个人数据自助导出页脱敏截图](../../artifacts/audit/v114-fe-verify/dash-privacy-1440-light.png)
+![v1.1.4 控制台个人数据自助导出页脱敏截图](../assets/previews/dash-privacy-1440-light.png)
 
 ### 账号注销与冷静期撤销
 - 申请注销后账号进入冷静期（默认 `closure_cooling_days` 天），期间会收到 `closing` 确认邮件，可随时登录控制台点击「撤销注销」。

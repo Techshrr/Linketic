@@ -105,4 +105,4 @@ uname -m && cat /etc/os-release && free -h && df -h / && timedatectl status
 
 6. **界面预览（脱敏参考）**：
 
-![Linketic 官网首页桌面端脱敏截图](../../artifacts/audit/v113-staging-verify/www-home-1440-light.png)
+![Linketic 官网首页桌面端脱敏截图](../assets/previews/www-home-1440-light.png)

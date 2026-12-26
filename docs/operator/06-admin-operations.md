@@ -47,7 +47,7 @@
 | 12 | **工单与数据** | `/settings/operations` | 即时生效 | 工单入口开关与说明（停用返回 `403 tickets_disabled`） |
 | 13 | **系统升级** | `/settings/upgrade` | 即时生效 | 显示当前版本、Schema、磁盘余量、`deploy_mode`、预检与演练；Docker 模式禁调用宿主机升级助手 |
 
-![支付渠道设置页脱敏截图](../../artifacts/audit/v113-staging-verify/admin-payments-1440-light.png)
+![支付渠道设置页脱敏截图](../assets/previews/admin-payments-1440-light.png)
 
 ---
 
@@ -77,7 +77,7 @@
 2. **重要隐私保护原则（v1.1.4）**：运营后台仅用于查看申请状态、处理挂起注销重试或审核失败原因——**后台严禁下载用户的个人导出包，也严禁将无文件的导出任务手工标记为已完成（后端强制返回 `409 export_manual_complete_forbidden`）**。
 3. 遇到导出任务失败时，可核查存储配置与 `异步任务`（`/jobs`）日志；用户可在自己的控制台点击重试。
 
-![v1.1.4 运营后台隐私权利请求页（严禁下载导出包与手工标完成）](../../artifacts/audit/v114-fe-verify/admin-privacy-1440-light.png)
+![v1.1.4 运营后台隐私权利请求页（严禁下载导出包与手工标完成）](../assets/previews/admin-privacy-1440-light.png)
 
 ### 实操 6：检查系统版本与升级预检
 1. 进入「系统设置 → 系统升级」（`/settings/upgrade`）。

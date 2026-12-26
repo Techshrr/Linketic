@@ -40,6 +40,7 @@ var defaultLegacyPairs = func(st renderedState) [][2]string {
 		{"https://www.linketic.com", st.WebOrigin},
 		{"https://app.linketic.com", st.AppOrigin},
 		{"https://admin.linketic.com", st.StaffOrigin},
+		{"https://s.linketic.com", st.EdgeOrigin},
 		{"https://www.linketic.test", st.WebOrigin},
 		{"https://app.linketic.test", st.AppOrigin},
 		{"https://admin.linketic.test", st.StaffOrigin},
@@ -69,10 +70,19 @@ var defaultLegacyPairs = func(st renderedState) [][2]string {
 		{"www.linketic.com", hostOnly(st.WebOrigin)},
 		{"app.linketic.com", hostOnly(st.AppOrigin)},
 		{"admin.linketic.com", hostOnly(st.StaffOrigin)},
+		{"s.linketic.com", st.ShortHost},
+		{"f.linketic.com", st.FileHost},
 	}
 }
 
 var (
+	defaultSourceHosts = []string{
+		"www.linketic.com",
+		"app.linketic.com",
+		"admin.linketic.com",
+		"s.linketic.com",
+		"f.linketic.com",
+	}
 	textSiteExts = map[string]bool{
 		".html":        true,
 		".htm":         true,
@@ -84,8 +94,25 @@ var (
 		".json":        true,
 		".webmanifest": true,
 	}
-	reResidualForbidden = regexp.MustCompile(`(?i)(https?://(?:localhost|127\.0\.0\.1)(?::\d+)?|\b(?:www|app|admin)\.linketic\.(?:test|com)\b|\bs\.gojet\.test\b|\bf\.content\.test\b|\bcname\.edge\.test\b|https?://[a-z0-9.-]+\.test\b)`)
+	// 仅封禁本地回环与 .test 占位域名；绝不硬编码封禁正式域名 *.linketic.com。
+	reResidualForbidden = regexp.MustCompile(`(?i)(https?://(?:localhost|127\.0\.0\.1)(?::\d+)?|\b(?:www|app|admin)\.linketic\.test\b|\bs\.gojet\.test\b|\bf\.content\.test\b|\bcname\.edge\.test\b|https?://[a-z0-9.-]+\.test\b)`)
 )
+
+// resolveStaticScanRoots 在传入安装根目录（如 /opt/linketic）时仅返回存在的 web/dashboard/admin 静态子目录，
+// 避免误扫 bak-*、ops、product、db、bin 等非静态目录；若子目录均不存在则回退扫描 staticDir 本身。
+func resolveStaticScanRoots(staticDir string) []string {
+	roots := make([]string, 0, 3)
+	for _, app := range []string{"web", "dashboard", "admin"} {
+		candidate := filepath.Join(staticDir, app)
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+			roots = append(roots, candidate)
+		}
+	}
+	if len(roots) == 0 {
+		return []string{staticDir}
+	}
+	return roots
+}
 
 func cmdRenderSite(args []string) error {
 	fset := flag.NewFlagSet("render-site", flag.ContinueOnError)
@@ -198,46 +225,49 @@ func cmdRenderSite(args []string) error {
 	filteredPairs := dedupAndSortPairs(pairs)
 
 	runtimeJS := buildRuntimeConfigJS(st)
+	scanRoots := resolveStaticScanRoots(*staticDir)
 	filesScanned := 0
 	filesUpdated := 0
 
 	if !*checkOnly {
-		err = filepath.WalkDir(*staticDir, func(path string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if d.IsDir() {
-				return nil
-			}
-			base := d.Name()
-			if base == renderedStateFilename || base == "runtime-config.js" {
-				return nil
-			}
-			ext := strings.ToLower(filepath.Ext(base))
-			if !textSiteExts[ext] {
-				return nil
-			}
-			raw, rErr := os.ReadFile(path)
-			if rErr != nil {
-				return rErr
-			}
-			filesScanned++
-			orig := string(raw)
-			updated := applyReplacements(orig, filteredPairs)
-			if ext == ".html" || ext == ".htm" {
-				updated = ensureRuntimeConfigScript(updated)
-				updated = updateHTMLMetaData(updated, st)
-			}
-			if updated != orig {
-				if wErr := os.WriteFile(path, []byte(updated), 0o644); wErr != nil {
-					return wErr
+		for _, rootDir := range scanRoots {
+			err = filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, walkErr error) error {
+				if walkErr != nil {
+					return walkErr
 				}
-				filesUpdated++
+				if d.IsDir() {
+					return nil
+				}
+				base := d.Name()
+				if base == renderedStateFilename || base == "runtime-config.js" {
+					return nil
+				}
+				ext := strings.ToLower(filepath.Ext(base))
+				if !textSiteExts[ext] {
+					return nil
+				}
+				raw, rErr := os.ReadFile(path)
+				if rErr != nil {
+					return rErr
+				}
+				filesScanned++
+				orig := string(raw)
+				updated := applyReplacements(orig, filteredPairs)
+				if ext == ".html" || ext == ".htm" {
+					updated = ensureRuntimeConfigScript(updated)
+					updated = updateHTMLMetaData(updated, st)
+				}
+				if updated != orig {
+					if wErr := os.WriteFile(path, []byte(updated), 0o644); wErr != nil {
+						return wErr
+					}
+					filesUpdated++
+				}
+				return nil
+			})
+			if err != nil {
+				return fmt.Errorf("刷新静态资源失败: %w", err)
 			}
-			return nil
-		})
-		if err != nil {
-			return fmt.Errorf("刷新静态资源失败: %w", err)
 		}
 
 		// 写入三端 runtime-config.js（存在对应子目录则写入）
@@ -264,18 +294,53 @@ func cmdRenderSite(args []string) error {
 		}
 	}
 
-	// 自检残留旧站、localhost、127.0.0.1、.test 链接
+	// 自检残留旧站、localhost、127.0.0.1、.test 链接（仅扫静态子目录，且目标主机自身永不误报）
 	residuals := make([]string, 0)
 	if !*allowTest {
-		oldHosts := make([]string, 0)
-		if hasPrev {
-			for _, h := range []string{hostOnly(prev.WebOrigin), hostOnly(prev.AppOrigin), hostOnly(prev.StaffOrigin), prev.ShortHost, prev.FileHost, prev.SaaSTarget} {
-				if h != "" && h != hostOnly(st.WebOrigin) && h != hostOnly(st.AppOrigin) && h != hostOnly(st.StaffOrigin) && h != st.ShortHost && h != st.FileHost && h != st.SaaSTarget {
-					oldHosts = append(oldHosts, h)
-				}
+		targetHosts := make(map[string]bool)
+		for _, h := range []string{
+			hostOnly(st.WebOrigin),
+			hostOnly(st.AppOrigin),
+			hostOnly(st.APIOrigin),
+			hostOnly(st.StaffOrigin),
+			hostOnly(st.EdgeOrigin),
+			strings.ToLower(st.ShortHost),
+			strings.ToLower(st.FileHost),
+			strings.ToLower(st.SaaSTarget),
+		} {
+			if h != "" {
+				targetHosts[h] = true
 			}
 		}
-		residuals = scanResiduals(*staticDir, oldHosts)
+		// 若部署目标位于 *.linketic.com（官方域名），不将任何 *.linketic.com 子域视作旧占位残留
+		isOfficialLinketic := false
+		for h := range targetHosts {
+			if h == "linketic.com" || strings.HasSuffix(h, ".linketic.com") {
+				isOfficialLinketic = true
+				break
+			}
+		}
+		seenOld := make(map[string]bool)
+		oldHosts := make([]string, 0)
+		addOld := func(h string) {
+			hl := strings.ToLower(strings.TrimSpace(h))
+			if hl == "" || targetHosts[hl] || seenOld[hl] {
+				return
+			}
+			seenOld[hl] = true
+			oldHosts = append(oldHosts, hl)
+		}
+		if hasPrev {
+			for _, h := range []string{hostOnly(prev.WebOrigin), hostOnly(prev.AppOrigin), hostOnly(prev.StaffOrigin), prev.ShortHost, prev.FileHost, prev.SaaSTarget} {
+				addOld(h)
+			}
+		}
+		if !isOfficialLinketic {
+			for _, h := range defaultSourceHosts {
+				addOld(h)
+			}
+		}
+		residuals = scanResiduals(*staticDir, scanRoots, oldHosts)
 	}
 
 	res := map[string]any{
@@ -444,49 +509,52 @@ func buildRuntimeConfigJS(st renderedState) string {
 	return fmt.Sprintf("window.__LINKETIC_CONFIG__ = Object.freeze(%s);\n", string(b))
 }
 
-func scanResiduals(root string, oldHosts []string) []string {
+func scanResiduals(baseRoot string, scanRoots []string, oldHosts []string) []string {
 	var hits []string
 	var oldHostRegs []*regexp.Regexp
 	for _, h := range oldHosts {
 		oldHostRegs = append(oldHostRegs, regexp.MustCompile(`(?i)\b`+regexp.QuoteMeta(h)+`\b`))
 	}
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		base := d.Name()
-		if base == renderedStateFilename {
-			return nil
-		}
-		ext := strings.ToLower(filepath.Ext(base))
-		if ext != ".html" && ext != ".htm" && ext != ".xml" && ext != ".txt" && ext != ".webmanifest" && base != "runtime-config.js" {
-			return nil
-		}
-		raw, rErr := os.ReadFile(path)
-		if rErr != nil {
-			return nil
-		}
-		rel, _ := filepath.Rel(root, path)
-		rel = filepath.ToSlash(rel)
-		lines := strings.Split(string(raw), "\n")
-		for idx, line := range lines {
-			// 允许打包脚本/文档中的明确注释提示行跳过吗？对于业务静态页严格扫描！
-			if m := reResidualForbidden.FindString(line); m != "" {
-				// 跳过纯 CSS/HTML 无关说明或保留明确示例标注 data-example="true"
-				if !strings.Contains(line, `data-example="true"`) {
-					hits = append(hits, fmt.Sprintf("%s:%d -> %s", rel, idx+1, m))
+	for _, root := range scanRoots {
+		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return nil
+			}
+			base := d.Name()
+			if base == renderedStateFilename {
+				return nil
+			}
+			ext := strings.ToLower(filepath.Ext(base))
+			if ext != ".html" && ext != ".htm" && ext != ".xml" && ext != ".txt" && ext != ".webmanifest" && base != "runtime-config.js" {
+				return nil
+			}
+			raw, rErr := os.ReadFile(path)
+			if rErr != nil {
+				return nil
+			}
+			rel, _ := filepath.Rel(baseRoot, path)
+			rel = filepath.ToSlash(rel)
+			lines := strings.Split(string(raw), "\n")
+			for idx, line := range lines {
+				if m := reResidualForbidden.FindString(line); m != "" {
+					if !strings.Contains(line, `data-example="true"`) {
+						hits = append(hits, fmt.Sprintf("%s:%d -> %s", rel, idx+1, m))
+					}
+				}
+				for _, re := range oldHostRegs {
+					if m := re.FindString(line); m != "" {
+						hits = append(hits, fmt.Sprintf("%s:%d -> 旧域名 %s", rel, idx+1, m))
+					}
+				}
+				if len(hits) >= 50 {
+					return errors.New("stop")
 				}
 			}
-			for _, re := range oldHostRegs {
-				if m := re.FindString(line); m != "" {
-					hits = append(hits, fmt.Sprintf("%s:%d -> 旧域名 %s", rel, idx+1, m))
-				}
-			}
-			if len(hits) >= 50 {
-				return errors.New("stop")
-			}
+			return nil
+		})
+		if len(hits) >= 50 {
+			break
 		}
-		return nil
-	})
+	}
 	return hits
 }

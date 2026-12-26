@@ -37,7 +37,7 @@
 | 8 | `retention` | 数据保留与删除政策 | `operator`、`privacy_contact`、`privacy_url`、`retention_table`、`effective_date`、`version` | `/legal/retention` |
 | 9 | `sla` | 服务可用性说明（SLA） | `operator`、`customer`、`contract_reference`、`service_scope`、`service_targets`、`measurement_rules`、`credit_rules`、`effective_date`、`version` | `/legal/sla` |
 
-![官网法律中心审签准备中脱敏截图](../../artifacts/audit/v113-staging-verify/www-legal-terms-1440.png)
+![官网法律中心审签准备中脱敏截图](../assets/previews/www-legal-terms-1440.png)
 
 ---
 
