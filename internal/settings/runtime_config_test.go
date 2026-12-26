@@ -55,24 +55,24 @@ func TestP0_03_RuntimeGuardsAndUnifiedVersion(t *testing.T) {
 	defer sesSrv.Close()
 
 	cfg := config.Config{
-		AppEnv:         "test",
-		Region:         "global",
-		BrandName:      "Linketic",
-		WebOrigin:      "http://127.0.0.1:4321",
-		AppOrigin:      "http://127.0.0.1:5173",
-		StaffOrigin:    "http://127.0.0.1:5174",
-		ShortHost:      "s.gojet.test",
-		FileHost:       "f.content.test",
-		MailMode:          "ses",
-		AWSRegion:         "us-east-1",
-		SESFromAddress:    "noreply@example.com",
-		SESAccessKeyID:    "test-ak",
+		AppEnv:             "test",
+		Region:             "global",
+		BrandName:          "Linketic",
+		WebOrigin:          "http://127.0.0.1:4321",
+		AppOrigin:          "http://127.0.0.1:5173",
+		StaffOrigin:        "http://127.0.0.1:5174",
+		ShortHost:          "s.gojet.test",
+		FileHost:           "f.content.test",
+		MailMode:           "ses",
+		AWSRegion:          "us-east-1",
+		SESFromAddress:     "noreply@example.com",
+		SESAccessKeyID:     "test-ak",
 		SESSecretAccessKey: "test-sk",
-		SESEndpointURL:    sesSrv.URL,
-		AllowRealEmail:    false, // 环境总开关关闭！
-		AllowPaidCheckout: false, // 环境总开关关闭！
-		BillingMode:       "stripe",
-		StripeSecretKey:   "sk_test_fake",
+		SESEndpointURL:     sesSrv.URL,
+		AllowRealEmail:     false, // 环境总开关关闭！
+		AllowPaidCheckout:  false, // 环境总开关关闭！
+		BillingMode:        "stripe",
+		StripeSecretKey:    "sk_test_fake",
 	}
 	svc := openSettingsRemediationSvc(t, cfg)
 	t.Cleanup(func() {

@@ -14,18 +14,18 @@ import (
 
 // PaymentsRuntime 表示结合数据库设置与环境变量上限后的最终生效支付配置。
 type PaymentsRuntime struct {
-	BillingMode               string            `json:"billing_mode"`
-	EffectiveMode             string            `json:"effective_mode"` // live | sandbox | disabled
-	DBAllowPaidCheckout       bool              `json:"db_allow_paid_checkout"`
-	EnvAllowPaidCheckout      bool              `json:"env_allow_paid_checkout"`
-	EffectiveAllowPaid        bool              `json:"effective_allow_paid"`
-	EnvLocked                 bool              `json:"env_locked"`
-	StripeSecretKey           string            `json:"-"`
-	StripeWebhookSecret       string            `json:"-"`
-	StripeAPIBaseURL          string            `json:"-"`
-	StripePriceMap            map[string]string `json:"-"`
-	StripePublishableKey      string            `json:"-"`
-	DisabledReason            string            `json:"disabled_reason,omitempty"`
+	BillingMode          string            `json:"billing_mode"`
+	EffectiveMode        string            `json:"effective_mode"` // live | sandbox | disabled
+	DBAllowPaidCheckout  bool              `json:"db_allow_paid_checkout"`
+	EnvAllowPaidCheckout bool              `json:"env_allow_paid_checkout"`
+	EffectiveAllowPaid   bool              `json:"effective_allow_paid"`
+	EnvLocked            bool              `json:"env_locked"`
+	StripeSecretKey      string            `json:"-"`
+	StripeWebhookSecret  string            `json:"-"`
+	StripeAPIBaseURL     string            `json:"-"`
+	StripePriceMap       map[string]string `json:"-"`
+	StripePublishableKey string            `json:"-"`
+	DisabledReason       string            `json:"disabled_reason,omitempty"`
 }
 
 // EffectivePayments 合并数据库 payments 设置与环境总开关 ALLOW_PAID_CHECKOUT。

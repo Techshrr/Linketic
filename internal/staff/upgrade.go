@@ -854,5 +854,3 @@ func (s *Service) HandleGetUpgradeRun(w http.ResponseWriter, r *http.Request) {
 	}
 	httpx.WriteJSON(w, http.StatusOK, item)
 }
-
-

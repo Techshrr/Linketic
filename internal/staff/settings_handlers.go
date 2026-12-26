@@ -226,7 +226,7 @@ func (s *Service) HandleGetGeneralSettings(w http.ResponseWriter, r *http.Reques
 			"short_host":   s.Config.ShortHost,
 			"file_host":    s.Config.FileHost,
 		},
-		"version": ver,
+		"version":      ver,
 		"runtime_meta": s.Settings.BuildModuleRuntimeMeta(r.Context(), settings.KeyGeneral),
 	}
 	if ts != nil {
@@ -880,9 +880,9 @@ func (s *Service) HandleGetLegalSettings(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	resp := map[string]any{
-		"variables": v,
-		"docs":      docs,
-		"version":   ver,
+		"variables":    v,
+		"docs":         docs,
+		"version":      ver,
 		"runtime_meta": s.Settings.BuildModuleRuntimeMeta(r.Context(), settings.KeyLegal),
 	}
 	if ts != nil {
