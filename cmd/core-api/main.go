@@ -15,7 +15,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/linketic/linketic/internal/adapter/oauth"
+	"github.com/linketic/linketic/internal/adapter/storage"
 	"github.com/linketic/linketic/internal/analyticsapi"
 	"github.com/linketic/linketic/internal/auth"
 	"github.com/linketic/linketic/internal/billing"
@@ -129,10 +136,10 @@ func main() {
 	brandDomain, reservedHosts := deriveDomainConfig(cfg)
 	domSvc.BrandDomain = brandDomain
 	domSvc.ReservedHosts = reservedHosts
-	fileSvc, err := files.NewService(ctx, pool, cfg)
+	fileSvc, err := initFilesServiceFromSettings(ctx, pool, cfg, settingsSvc, logger)
 	if err != nil {
-		logger.Warn("对象存储初始化跳过，文件上传接口将返回 503", slog.String("error", "s3_init_skipped"))
-		fileSvc = &files.Service{Pool: pool}
+		logger.Warn("对象存储初始化跳过，文件上传接口将返回 503", slog.String("error", err.Error()))
+		fileSvc = &files.Service{Pool: pool, AppRegion: cfg.Region}
 	}
 	resSvc := resources.NewService(pool, rdb, cfg.ShortHost, cfg.FileHost, cfg.AppEnv)
 	resSvc.Region = cfg.Region
@@ -252,6 +259,49 @@ func main() {
 		}()
 	}
 	wg.Wait()
+}
+
+// initFilesServiceFromSettings 按 DB 优先、环境变量兜底读取 S3 连接配置（重启生效，不回写进程环境变量）。
+func initFilesServiceFromSettings(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, settingsSvc *settings.Service, logger *slog.Logger) (*files.Service, error) {
+	s3Cfg, err := settingsSvc.EffectiveStorageConfig(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("storage_settings_load_failed: %w", err)
+	}
+	if strings.TrimSpace(s3Cfg.Endpoint) == "" || strings.TrimSpace(s3Cfg.Bucket) == "" {
+		return &files.Service{Pool: pool, AppRegion: cfg.Region}, nil
+	}
+	if s3Cfg.AccessKey == "" || s3Cfg.SecretKey == "" {
+		return nil, errors.New("s3_credentials_missing")
+	}
+	return buildFilesService(ctx, pool, cfg.Region, s3Cfg, logger)
+}
+
+func buildFilesService(ctx context.Context, pool *pgxpool.Pool, appRegion string, s3Cfg storage.Config, logger *slog.Logger) (*files.Service, error) {
+	region := s3Cfg.Region
+	if region == "" {
+		region = "us-east-1"
+	}
+	awsCfg, err := awsconfig.LoadDefaultConfig(ctx,
+		awsconfig.WithRegion(region),
+		awsconfig.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(s3Cfg.AccessKey, s3Cfg.SecretKey, "")),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("s3_config_init_failed: %w", err)
+	}
+	client := s3.NewFromConfig(awsCfg, func(o *s3.Options) {
+		o.BaseEndpoint = aws.String(s3Cfg.Endpoint)
+		o.UsePathStyle = true
+	})
+	if logger != nil {
+		logger.Info("已加载对象存储启动配置", slog.String("bucket", s3Cfg.Bucket), slog.String("region", region))
+	}
+	return &files.Service{
+		Pool:      pool,
+		S3:        client,
+		Presigner: s3.NewPresignClient(client),
+		Bucket:    s3Cfg.Bucket,
+		AppRegion: appRegion,
+	}, nil
 }
 
 // deriveDomainConfig 从运行配置中的 Origin / Host 自动解析平台根域与保留主机清单，消除硬编码。

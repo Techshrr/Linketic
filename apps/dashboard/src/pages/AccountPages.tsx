@@ -38,6 +38,7 @@ import {
   type MfaStartData,
 } from "../lib/apiM2";
 import { useAuth } from "../lib/auth";
+import { loadGoogleGisScript } from "../lib/googleGis";
 import { formatDateTime } from "../lib/resourceStatus";
 import { formatAuthMethodZh, formatJobStateZh, isLocalHostname } from "../lib/meta";
 
@@ -158,40 +159,88 @@ export function SecurityPage() {
   const [logoutAllOpen, setLogoutAllOpen] = useState(false);
   const [googleLinkTx, setGoogleLinkTx] = useState<{ transaction: string; nonce: string } | null>(null);
   const [googleLinkFixture, setGoogleLinkFixture] = useState("fixture-google:sub-link:demo@linketic.test");
+  const [googleGisStatus, setGoogleGisStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [googleGisError, setGoogleGisError] = useState<string | null>(null);
+  const [googleGisRetryEpoch, setGoogleGisRetryEpoch] = useState(0);
   const googleLinkBtnRef = useRef<HTMLDivElement | null>(null);
+  const isLiveGoogleLink = meta?.auth_mode === "live" && Boolean(meta?.google_client_id);
 
-  useEffect(() => {
-    if (!googleLinkTx || meta?.auth_mode !== "live" || !meta?.google_client_id || !window.google?.accounts?.id) return;
-    window.google.accounts.id.initialize({
-      client_id: meta.google_client_id,
-      nonce: googleLinkTx.nonce,
-      auto_select: false,
-      cancel_on_tap_outside: true,
-      callback: (resp) => {
-        if (!resp.credential) return;
-        void (async () => {
-          try {
-            await submitGoogleCredential(googleLinkTx.transaction, resp.credential as string, "button");
-            setGoogleLinkTx(null);
-            await refreshAuth();
-            setNotice({ tone: "ok", text: "已成功绑定 Google 登录方式。" });
-          } catch (err) {
-            setGoogleLinkTx(null);
-            setNotice({ tone: "danger", text: formatApiError(err) });
-          }
-        })();
-      },
-    });
+  const clearGoogleLinkState = (cancelNotice?: string) => {
+    setGoogleLinkTx(null);
+    setGoogleGisStatus("idle");
+    setGoogleGisError(null);
     if (googleLinkBtnRef.current) {
       googleLinkBtnRef.current.innerHTML = "";
-      window.google.accounts.id.renderButton(googleLinkBtnRef.current, {
-        theme: "outline",
-        size: "medium",
-        text: "continue_with",
-        locale: "zh_CN",
-      });
     }
-  }, [googleLinkTx, meta?.auth_mode, meta?.google_client_id, refreshAuth]);
+    if (cancelNotice) {
+      setNotice({ tone: "info", text: cancelNotice });
+    }
+  };
+
+  useEffect(() => {
+    if (!googleLinkTx || !isLiveGoogleLink || !meta?.google_client_id) return;
+    let cancelled = false;
+    setGoogleGisStatus("loading");
+    setGoogleGisError(null);
+
+    const mountGoogleButton = async () => {
+      try {
+        await loadGoogleGisScript();
+        if (cancelled) return;
+        const gisId = window.google?.accounts?.id;
+        if (!gisId) {
+          throw new Error("未检测到 Google 授权组件接口");
+        }
+        const activeTx = googleLinkTx;
+        gisId.initialize({
+          client_id: meta.google_client_id as string,
+          nonce: activeTx.nonce,
+          auto_select: false,
+          cancel_on_tap_outside: true,
+          callback: (resp) => {
+            if (!resp.credential) return;
+            void (async () => {
+              try {
+                await submitGoogleCredential(activeTx.transaction, resp.credential as string, "button");
+                clearGoogleLinkState();
+                await refreshAuth();
+                setNotice({ tone: "ok", text: "已成功绑定 Google 登录方式。" });
+              } catch (err) {
+                clearGoogleLinkState();
+                setNotice({ tone: "danger", text: formatApiError(err) });
+              }
+            })();
+          },
+        });
+        if (googleLinkBtnRef.current) {
+          googleLinkBtnRef.current.innerHTML = "";
+          gisId.renderButton(googleLinkBtnRef.current, {
+            theme: "outline",
+            size: "medium",
+            text: "continue_with",
+            locale: "zh_CN",
+          });
+        }
+        setGoogleGisStatus("ready");
+      } catch (err) {
+        if (cancelled) return;
+        if (googleLinkBtnRef.current) {
+          googleLinkBtnRef.current.innerHTML = "";
+        }
+        setGoogleGisStatus("error");
+        setGoogleGisError(
+          err instanceof Error && err.message
+            ? `${err.message}，请检查网络或点击重试加载。`
+            : "Google 授权脚本加载失败，请检查网络或点击重试加载。",
+        );
+      }
+    };
+
+    void mountGoogleButton();
+    return () => {
+      cancelled = true;
+    };
+  }, [googleLinkTx, isLiveGoogleLink, meta?.google_client_id, googleGisRetryEpoch, refreshAuth]);
 
   const sessionsQuery = useQuery({
     queryKey: ["account", user?.id ?? "anon", "sessions"],
@@ -499,17 +548,19 @@ export function SecurityPage() {
                     key={provider}
                     variant="secondary"
                     size="sm"
+                    disabled={provider === "google" && googleLinkTx !== null}
                     onClick={() =>
                       void runWithStepUp(async () => {
                         const started = await startSocialAuth(provider, "link", "/account/security");
                         if (provider === "google") {
-                          // P0-01：Google 绑定走 GIS ID Token（携带本事务 nonce）内联完成，不再误跳无回调授权码 URL
+                          // P0-01：Google 绑定走 GIS ID Token（携带本事务 nonce）内联完成，动态加载 GIS 支持直达安全页与失败重试
+                          setGoogleGisError(null);
                           setGoogleLinkTx({ transaction: started.transaction, nonce: started.nonce ?? "" });
                           setNotice({
                             tone: "info",
                             text:
                               meta?.auth_mode === "live"
-                                ? "已准备 Google 绑定事务，请点击下方按钮完成账号授权绑定。"
+                                ? "已准备 Google 绑定事务，正在加载授权按钮。"
                                 : "已发起本地 Google 绑定事务，请在下方测试适配器中确认绑定。",
                           });
                           return;
@@ -525,17 +576,64 @@ export function SecurityPage() {
                       })
                     }
                   >
-                    绑定 {label}
+                    {provider === "google" && googleLinkTx !== null ? "绑定进行中…" : `绑定 ${label}`}
                   </Button>
                 );
               })}
             </div>
             {googleLinkTx ? (
-              <div className="mt-3 max-w-md space-y-2 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] p-3">
-                {meta?.auth_mode === "live" && meta?.google_client_id ? (
+              <div
+                data-testid="google-link-panel"
+                className="mt-3 max-w-md space-y-2.5 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] p-3"
+              >
+                {isLiveGoogleLink ? (
                   <>
-                    <p className="text-xs text-[var(--muted)]">请在下方完成 Google 账号确认绑定：</p>
-                    <div ref={googleLinkBtnRef} />
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-medium text-[var(--fg)]">Google 账号绑定</p>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => clearGoogleLinkState("已取消 Google 绑定事务。")}
+                      >
+                        取消绑定
+                      </Button>
+                    </div>
+                    {googleGisStatus === "loading" ? (
+                      <p className="text-xs text-[var(--muted)]" role="status">
+                        正在加载 Google 授权组件…
+                      </p>
+                    ) : null}
+                    {googleGisStatus === "error" ? (
+                      <div className="space-y-2">
+                        <Alert tone="danger">
+                          {googleGisError || "Google 授权脚本加载失败，请重试。"}
+                        </Alert>
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => setGoogleGisRetryEpoch((epoch) => epoch + 1)}
+                          >
+                            重试加载
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => clearGoogleLinkState("已取消 Google 绑定事务。")}
+                          >
+                            取消
+                          </Button>
+                        </div>
+                      </div>
+                    ) : null}
+                    {googleGisStatus === "ready" ? (
+                      <p className="text-xs text-[var(--muted)]">请在下方点击按钮完成 Google 账号确认绑定：</p>
+                    ) : null}
+                    <div
+                      ref={googleLinkBtnRef}
+                      data-testid="google-link-button-host"
+                      className={googleGisStatus === "error" ? "hidden" : "min-h-[40px]"}
+                    />
                   </>
                 ) : isLocalHostname() ? (
                   <>
@@ -552,7 +650,7 @@ export function SecurityPage() {
                         onClick={() =>
                           void runWithStepUp(async () => {
                             await submitGoogleCredential(googleLinkTx.transaction, googleLinkFixture.trim(), "button");
-                            setGoogleLinkTx(null);
+                            clearGoogleLinkState();
                             await refreshAuth();
                             setNotice({ tone: "ok", text: "已绑定 Google 登录方式（本地测试适配）。" });
                           })
@@ -560,13 +658,26 @@ export function SecurityPage() {
                       >
                         确认绑定
                       </Button>
-                      <Button size="sm" variant="ghost" onClick={() => setGoogleLinkTx(null)}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => clearGoogleLinkState("已取消 Google 绑定事务。")}
+                      >
                         取消
                       </Button>
                     </div>
                   </>
                 ) : (
-                  <p className="text-xs text-[var(--warn)]">当前环境未配置 Google GIS 客户端，暂无法绑定。</p>
+                  <div className="space-y-2">
+                    <p className="text-xs text-[var(--warn)]">当前环境未配置 Google GIS 客户端，暂无法绑定。</p>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => clearGoogleLinkState("已取消 Google 绑定事务。")}
+                    >
+                      取消绑定
+                    </Button>
+                  </div>
                 )}
               </div>
             ) : null}

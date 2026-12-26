@@ -39,10 +39,11 @@ type ScanPayload struct {
 //   - 幂等结算/释放预占额度（基于 usage_ledger 中 reserve:<resID> 权威原 period_key，
 //     即使 v1 首审完成前即修改为 v2 触发 rescan，也绝不滞留 reserved 或重复扣减）
 type Worker struct {
-	Pool    *pgxpool.Pool
-	Redis   *goredis.Client
-	Scanner threat.Scanner
-	Logger  *slog.Logger
+	Pool            *pgxpool.Pool
+	Redis           *goredis.Client
+	Scanner         threat.Scanner
+	ScannerResolver func(ctx context.Context) (threat.Scanner, string, error)
+	Logger          *slog.Logger
 }
 
 // HandleOutbox 处理单条 resource.scan 事件。
@@ -60,12 +61,34 @@ func (w *Worker) HandleOutbox(ctx context.Context, rec outbox.Record) error {
 		return errors.New("invalid_workspace_id")
 	}
 
-	// 1. 事务外执行安全扫描
-	scanCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	scanRes, scanErr := w.Scanner.ScanURL(scanCtx, p.TargetURL)
-	if scanErr != nil && scanRes.Verdict == "" {
-		scanRes = threat.Result{Verdict: threat.VerdictError, Provider: w.Scanner.Mode(), Reason: "扫描器异常"}
+	// 1. 事务外动态解析并执行安全扫描（若注入 ScannerResolver，失败绝不回落启动 w.Scanner）
+	activeScanner := w.Scanner
+	activeMode := ""
+	if w.ScannerResolver != nil {
+		resolved, mode, rErr := w.ScannerResolver(ctx)
+		if rErr != nil {
+			return fmt.Errorf("threat_scanner_resolve_failed: %w", rErr)
+		}
+		activeMode = mode
+		activeScanner = resolved
+	} else if activeScanner != nil {
+		activeMode = activeScanner.Mode()
+	}
+
+	var scanRes threat.Result
+	var scanErr error
+	if activeMode == "disabled" || activeScanner == nil {
+		if activeMode == "" {
+			activeMode = "disabled"
+		}
+		scanRes = threat.Result{Verdict: threat.VerdictError, Provider: activeMode, Reason: "后台已停用威胁检测，资源保持未发布待人工审核"}
+	} else {
+		scanCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		scanRes, scanErr = activeScanner.ScanURL(scanCtx, p.TargetURL)
+		if scanErr != nil && scanRes.Verdict == "" {
+			scanRes = threat.Result{Verdict: threat.VerdictError, Provider: activeScanner.Mode(), Reason: "扫描器异常"}
+		}
 	}
 	targetDigest := crypto.SHA256Bytes([]byte(p.TargetURL))
 

@@ -3,14 +3,18 @@ package filescan
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/linketic/linketic/internal/platform/config"
 )
@@ -151,5 +155,163 @@ func TestClamAVAndHTTPScanners(t *testing.T) {
 	})
 	if err != nil || resMal.Verdict != VerdictRejected {
 		t.Fatalf("全量扫描必须检出 150 KiB 处的测试恶意特征: res=%+v err=%v", resMal, err)
+	}
+}
+
+type failingReader struct {
+	data []byte
+	pos  int
+	err  error
+}
+
+func (f *failingReader) Read(p []byte) (int, error) {
+	if f.pos < len(f.data) {
+		n := copy(p, f.data[f.pos:])
+		f.pos += n
+		return n, nil
+	}
+	return 0, f.err
+}
+
+func TestHTTPScannerFullStreamVerification(t *testing.T) {
+	data := bytes.Repeat([]byte("H"), 200*1024)
+	sum := sha256.Sum256(data)
+	wantSHA := hex.EncodeToString(sum[:])
+
+	// 1. 正常全量流式扫描
+	var gotCT, gotFileID, gotFilename, gotSHAHeader, gotFullHdr string
+	var gotBytes int64
+	srvOK := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotCT = r.Header.Get("Content-Type")
+		gotFileID = r.Header.Get("X-Linketic-File-Id")
+		gotFilename = r.Header.Get("X-Linketic-Filename")
+		gotSHAHeader = r.Header.Get("X-Linketic-SHA256")
+		gotFullHdr = r.Header.Get("X-Linketic-Full-Scan")
+		b, _ := io.ReadAll(r.Body)
+		gotBytes = int64(len(b))
+		s := sha256.Sum256(b)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"verdict":       "clean",
+			"reason":        "all bytes clean",
+			"bytes_scanned": gotBytes,
+			"sha256":        hex.EncodeToString(s[:]),
+		})
+	}))
+	defer srvOK.Close()
+
+	hs, err := NewHTTPScanner(srvOK.URL, "tok-1", srvOK.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := hs.Scan(context.Background(), ScanRequest{
+		FileID:      "file-123",
+		WorkspaceID: "ws-456",
+		Filename:    "报告.pdf",
+		MediaType:   "application/pdf",
+		SizeBytes:   int64(len(data)),
+		SHA256:      wantSHA,
+		OpenContent: func(context.Context) (io.ReadCloser, int64, error) {
+			return io.NopCloser(bytes.NewReader(data)), int64(len(data)), nil
+		},
+	})
+	if err != nil || res.Verdict != VerdictClean || !res.FullScan || res.BytesScanned != int64(len(data)) {
+		t.Fatalf("HTTP 全量扫描失败: res=%+v err=%v", res, err)
+	}
+	if gotCT != "application/octet-stream" || gotFileID != "file-123" || gotFullHdr != "true" || gotSHAHeader != wantSHA || gotBytes != int64(len(data)) || !strings.Contains(gotFilename, "%") {
+		t.Fatalf("请求头或字节数不符: ct=%q fid=%q fname=%q sha=%q full=%q bytes=%d", gotCT, gotFileID, gotFilename, gotSHAHeader, gotFullHdr, gotBytes)
+	}
+
+	// 2. 流截断（Read 中途报错）-> VerdictError + FullScan=false
+	resTrunc, err := hs.Scan(context.Background(), ScanRequest{
+		FileID:    "file-trunc",
+		Filename:  "trunc.bin",
+		SizeBytes: int64(len(data)),
+		SHA256:    wantSHA,
+		OpenContent: func(context.Context) (io.ReadCloser, int64, error) {
+			return io.NopCloser(&failingReader{data: data[:32*1024], err: errors.New("stream truncated")}), int64(len(data)), nil
+		},
+	})
+	if err == nil || resTrunc.Verdict != VerdictError || resTrunc.FullScan {
+		t.Fatalf("流截断必须返回 VerdictError 且 FullScan=false: res=%+v err=%v", resTrunc, err)
+	}
+
+	// 3. 服务端少读（bytes_scanned < totalSent）-> VerdictError + FullScan=false
+	srvShort := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.CopyN(io.Discard, r.Body, 1024)
+		_, _ = io.Copy(io.Discard, r.Body)
+		_ = json.NewEncoder(w).Encode(map[string]any{"verdict": "clean", "bytes_scanned": 1024})
+	}))
+	defer srvShort.Close()
+	hsShort, _ := NewHTTPScanner(srvShort.URL, "", srvShort.Client())
+	resShort, err := hsShort.Scan(context.Background(), ScanRequest{
+		FileID:    "file-short",
+		Filename:  "short.bin",
+		SizeBytes: int64(len(data)),
+		OpenContent: func(context.Context) (io.ReadCloser, int64, error) {
+			return io.NopCloser(bytes.NewReader(data)), int64(len(data)), nil
+		},
+	})
+	if err == nil || resShort.Verdict != VerdictError || resShort.FullScan {
+		t.Fatalf("服务端少读必须返回 VerdictError 且 FullScan=false: res=%+v err=%v", resShort, err)
+	}
+
+	// 4. 服务端缺少 bytes_scanned -> VerdictError + FullScan=false
+	srvMissing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		_ = json.NewEncoder(w).Encode(map[string]any{"verdict": "clean", "reason": "no count"})
+	}))
+	defer srvMissing.Close()
+	hsMissing, _ := NewHTTPScanner(srvMissing.URL, "", srvMissing.Client())
+	resMissing, err := hsMissing.Scan(context.Background(), ScanRequest{
+		FileID:    "file-missing",
+		Filename:  "missing.bin",
+		SizeBytes: int64(len(data)),
+		OpenContent: func(context.Context) (io.ReadCloser, int64, error) {
+			return io.NopCloser(bytes.NewReader(data)), int64(len(data)), nil
+		},
+	})
+	if err == nil || resMissing.Verdict != VerdictError || resMissing.FullScan {
+		t.Fatalf("缺少 bytes_scanned 必须返回 VerdictError 且 FullScan=false: res=%+v err=%v", resMissing, err)
+	}
+
+	// 5. 服务端 SHA-256 不匹配 -> VerdictError + FullScan=false
+	srvBadSHA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n, _ := io.Copy(io.Discard, r.Body)
+		_ = json.NewEncoder(w).Encode(map[string]any{"verdict": "clean", "bytes_scanned": n, "sha256": strings.Repeat("0", 64)})
+	}))
+	defer srvBadSHA.Close()
+	hsBadSHA, _ := NewHTTPScanner(srvBadSHA.URL, "", srvBadSHA.Client())
+	resBadSHA, err := hsBadSHA.Scan(context.Background(), ScanRequest{
+		FileID:    "file-badsha",
+		Filename:  "badsha.bin",
+		SizeBytes: int64(len(data)),
+		SHA256:    wantSHA,
+		OpenContent: func(context.Context) (io.ReadCloser, int64, error) {
+			return io.NopCloser(bytes.NewReader(data)), int64(len(data)), nil
+		},
+	})
+	if err == nil || resBadSHA.Verdict != VerdictError || resBadSHA.FullScan {
+		t.Fatalf("SHA-256 不匹配必须返回 VerdictError 且 FullScan=false: res=%+v err=%v", resBadSHA, err)
+	}
+
+	// 6. 超时 -> VerdictError + FullScan=false
+	srvSlow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(250 * time.Millisecond)
+		_ = json.NewEncoder(w).Encode(map[string]any{"verdict": "clean", "bytes_scanned": len(data)})
+	}))
+	defer srvSlow.Close()
+	slowCli := srvSlow.Client()
+	slowCli.Timeout = 50 * time.Millisecond
+	hsSlow, _ := NewHTTPScanner(srvSlow.URL, "", slowCli)
+	resSlow, err := hsSlow.Scan(context.Background(), ScanRequest{
+		FileID:    "file-slow",
+		Filename:  "slow.bin",
+		SizeBytes: int64(len(data)),
+		OpenContent: func(context.Context) (io.ReadCloser, int64, error) {
+			return io.NopCloser(bytes.NewReader(data)), int64(len(data)), nil
+		},
+	})
+	if err == nil || resSlow.Verdict != VerdictError || resSlow.FullScan {
+		t.Fatalf("超时必须返回 VerdictError 且 FullScan=false: res=%+v err=%v", resSlow, err)
 	}
 }

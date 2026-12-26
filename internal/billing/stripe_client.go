@@ -13,7 +13,11 @@ import (
 	"time"
 )
 
-const defaultStripeAPIBaseURL = "https://api.stripe.com"
+const (
+	defaultStripeAPIBaseURL = "https://api.stripe.com"
+	// StripeAPIVersion 固定全部 Stripe REST 请求使用的 API 版本（Basil）。
+	StripeAPIVersion = "2025-03-31.basil"
+)
 
 // StripeClient 是纯标准库实现的 Stripe REST 客户端（支持 checkout/sessions、billing_portal/sessions、subscriptions、refunds）。
 type StripeClient struct {
@@ -67,6 +71,7 @@ func (c *StripeClient) postForm(ctx context.Context, path string, form url.Value
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Authorization", "Bearer "+c.SecretKey)
+	req.Header.Set("Stripe-Version", StripeAPIVersion)
 	if strings.TrimSpace(idempKey) != "" {
 		req.Header.Set("Idempotency-Key", strings.TrimSpace(idempKey))
 	}
@@ -107,6 +112,7 @@ func (c *StripeClient) getJSON(ctx context.Context, path string, out any) error 
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.SecretKey)
+	req.Header.Set("Stripe-Version", StripeAPIVersion)
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
 		return err
@@ -269,15 +275,47 @@ func (c *StripeClient) CreateRefund(ctx context.Context, paymentRef string, amou
 }
 
 // GetInvoicePaymentRefs 查询 Stripe 发票关联的 payment_intent 与 charge 引用。
+// 兼容 Basil (2025-03-31.basil) 的 payments.data[].payment.{payment_intent,charge} 与旧版顶层字段。
 func (c *StripeClient) GetInvoicePaymentRefs(ctx context.Context, invoiceRef string) (paymentIntent, charge string, err error) {
 	var resp struct {
 		PaymentIntent string `json:"payment_intent"`
 		Charge        string `json:"charge"`
+		Payments      struct {
+			Data []struct {
+				Status  string `json:"status"`
+				Payment struct {
+					Type          string `json:"type"`
+					PaymentIntent string `json:"payment_intent"`
+					Charge        string `json:"charge"`
+				} `json:"payment"`
+			} `json:"data"`
+		} `json:"payments"`
 	}
-	if err := c.getJSON(ctx, "/v1/invoices/"+url.PathEscape(invoiceRef), &resp); err != nil {
+	if err := c.getJSON(ctx, "/v1/invoices/"+url.PathEscape(invoiceRef)+"?expand[]=payments", &resp); err != nil {
 		return "", "", err
 	}
-	return strings.TrimSpace(resp.PaymentIntent), strings.TrimSpace(resp.Charge), nil
+	pi := strings.TrimSpace(resp.PaymentIntent)
+	ch := strings.TrimSpace(resp.Charge)
+	// 优先从 Basil payments.data 中挑选已支付记录的支付对象引用
+	for _, item := range resp.Payments.Data {
+		if pi == "" && strings.TrimSpace(item.Payment.PaymentIntent) != "" && (item.Status == "" || item.Status == "paid") {
+			pi = strings.TrimSpace(item.Payment.PaymentIntent)
+		}
+		if ch == "" && strings.TrimSpace(item.Payment.Charge) != "" && (item.Status == "" || item.Status == "paid") {
+			ch = strings.TrimSpace(item.Payment.Charge)
+		}
+	}
+	if pi == "" || ch == "" {
+		for _, item := range resp.Payments.Data {
+			if pi == "" && strings.TrimSpace(item.Payment.PaymentIntent) != "" {
+				pi = strings.TrimSpace(item.Payment.PaymentIntent)
+			}
+			if ch == "" && strings.TrimSpace(item.Payment.Charge) != "" {
+				ch = strings.TrimSpace(item.Payment.Charge)
+			}
+		}
+	}
+	return pi, ch, nil
 }
 
 // GetInvoiceHostedURL 获取 Stripe 发票凭证托管链接。

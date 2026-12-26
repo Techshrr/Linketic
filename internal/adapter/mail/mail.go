@@ -47,10 +47,37 @@ type Rendered struct {
 	Text    string
 }
 
+// 邮件通道环境锁与配置校验哨兵错误。
+var (
+	ErrRealEmailDisabled = errors.New("real_email_disabled_by_env: 环境总开关 ALLOW_REAL_EMAIL=false，禁止发送真实外部邮件")
+	ErrMailConfigInvalid = errors.New("mail_config_invalid: 邮件通道配置缺失或无效")
+)
+
 // Sender 抽象事务邮件发送适配器。
 type Sender interface {
 	Send(ctx context.Context, msg Message) (providerRef string, err error)
 	Mode() string
+}
+
+// BlockedSender 为环境总开关关闭时返回的阻断占位发送器（严格 0 外部调用）。
+type BlockedSender struct {
+	TargetMode string
+}
+
+// NewBlockedSender 创建阻断外部邮件发送的占位适配器。
+func NewBlockedSender(targetMode string) *BlockedSender {
+	return &BlockedSender{TargetMode: strings.ToLower(strings.TrimSpace(targetMode))}
+}
+
+func (b *BlockedSender) Mode() string {
+	if b == nil || b.TargetMode == "" {
+		return "blocked"
+	}
+	return "blocked:" + b.TargetMode
+}
+
+func (b *BlockedSender) Send(_ context.Context, _ Message) (string, error) {
+	return "", fmt.Errorf("%w (mode=%s)", ErrRealEmailDisabled, b.Mode())
 }
 
 // Catalog 管理受控简体中文邮件模板与布局。

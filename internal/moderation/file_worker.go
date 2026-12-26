@@ -44,11 +44,12 @@ type FileScanPayload struct {
 
 // FileWorker 处理物理文件扫描（file.scan）与过期分片上传清理。
 type FileWorker struct {
-	Pool    *pgxpool.Pool
-	Redis   *goredis.Client
-	Scanner filescan.Scanner
-	Storage *storage.Client
-	Logger  *slog.Logger
+	Pool            *pgxpool.Pool
+	Redis           *goredis.Client
+	Scanner         filescan.Scanner
+	ScannerResolver func(ctx context.Context) (filescan.Scanner, string, error)
+	Storage         *storage.Client
+	Logger          *slog.Logger
 }
 
 // HandleOutbox 处理单条 file.scan 事件。
@@ -94,6 +95,26 @@ func (w *FileWorker) HandleOutbox(ctx context.Context, rec outbox.Record) error 
 		return nil
 	}
 
+	// 动态解析文件扫描器（若注入 ScannerResolver，解析失败严禁回落启动 w.Scanner，保持 pending 等待重试）
+	activeScanner := w.Scanner
+	activeMode := ""
+	if w.ScannerResolver != nil {
+		resolved, mode, rErr := w.ScannerResolver(ctx)
+		if rErr != nil {
+			return fmt.Errorf("file_scanner_resolve_failed: %w", rErr)
+		}
+		activeMode = mode
+		activeScanner = resolved
+	} else if activeScanner != nil {
+		activeMode = activeScanner.Mode()
+	}
+	if activeScanner != nil {
+		activeMode = activeScanner.Mode()
+	}
+	if activeMode == "" {
+		activeMode = "disabled"
+	}
+
 	// 1. 头部 ≤64 KiB 仅用于快速魔数/主动网页格式识别；2. 若有对象存储则通过 OpenContent 流式全量扫描完整字节（P0-06）。
 	var sample []byte
 	var storageReadFailed bool
@@ -121,17 +142,19 @@ func (w *FileWorker) HandleOutbox(ctx context.Context, rec outbox.Record) error 
 			}
 			return rcFull, meta.ContentLength, nil
 		}
-	} else if dbSize > 0 && w.Scanner.Mode() != "fixture" {
+	} else if dbSize > 0 && activeScanner != nil && activeMode != "fixture" {
 		// 非 fixture 真实扫描模式下缺少对象存储读取能力时严禁假定 clean
 		storageReadFailed = true
 	}
 
 	var scanRes filescan.ScanResult
 	var scanErr error
-	if storageReadFailed {
-		scanRes = filescan.ScanResult{Verdict: filescan.VerdictError, Provider: w.Scanner.Mode(), Reason: "无法完整读取待扫描对象，保持待处理状态等待重试"}
+	if activeScanner == nil || activeMode == "disabled" {
+		scanRes = filescan.ScanResult{Verdict: filescan.VerdictError, Provider: activeMode, Reason: "后台已停用文件安全扫描，保持待处理状态"}
+	} else if storageReadFailed {
+		scanRes = filescan.ScanResult{Verdict: filescan.VerdictError, Provider: activeMode, Reason: "无法完整读取待扫描对象，保持待处理状态等待重试"}
 	} else {
-		scanRes, scanErr = w.Scanner.Scan(ctx, filescan.ScanRequest{
+		scanRes, scanErr = activeScanner.Scan(ctx, filescan.ScanRequest{
 			FileID:      fileID.String(),
 			WorkspaceID: wsID.String(),
 			Filename:    dbFilename,
@@ -142,13 +165,13 @@ func (w *FileWorker) HandleOutbox(ctx context.Context, rec outbox.Record) error 
 			OpenContent: openContentFn,
 		})
 		if scanErr != nil && scanRes.Verdict == "" {
-			scanRes = filescan.ScanResult{Verdict: filescan.VerdictError, Provider: w.Scanner.Mode(), Reason: "文件扫描服务异常"}
+			scanRes = filescan.ScanResult{Verdict: filescan.VerdictError, Provider: activeMode, Reason: "文件扫描服务异常"}
 		}
 		// 若配置了对象存储且有非零字节，但未完成全量字节扫描，绝不标记 clean
 		if scanRes.Verdict == filescan.VerdictClean && openContentFn != nil && dbSize > 0 && (!scanRes.FullScan || scanRes.BytesScanned != dbSize) {
 			scanRes = filescan.ScanResult{
 				Verdict:      filescan.VerdictError,
-				Provider:     w.Scanner.Mode(),
+				Provider:     activeMode,
 				Reason:       fmt.Sprintf("文件全量扫描未完成（已扫 %d / 期望 %d）", scanRes.BytesScanned, dbSize),
 				BytesScanned: scanRes.BytesScanned,
 			}
@@ -156,7 +179,7 @@ func (w *FileWorker) HandleOutbox(ctx context.Context, rec outbox.Record) error 
 	}
 	// 纵深防御：即使扩展名被伪装，也拦截常见主动网页与可执行魔数
 	if scanRes.Verdict == filescan.VerdictClean && hasDangerousMagicBytes(sample) {
-		scanRes = filescan.ScanResult{Verdict: filescan.VerdictRejected, Provider: w.Scanner.Mode(), Reason: "文件内容魔数命中危险可执行或主动网页类型", BytesScanned: scanRes.BytesScanned, FullScan: scanRes.FullScan}
+		scanRes = filescan.ScanResult{Verdict: filescan.VerdictRejected, Provider: activeMode, Reason: "文件内容魔数命中危险可执行或主动网页类型", BytesScanned: scanRes.BytesScanned, FullScan: scanRes.FullScan}
 	}
 
 	// 预查该上传/文件的 bytes_stored 权威预占记录（若有）

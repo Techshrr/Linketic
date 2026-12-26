@@ -44,27 +44,7 @@ import {
   verifyMfaLogin,
 } from "../lib/apiM2";
 import { useAuth } from "../lib/auth";
-
-declare global {
-  interface Window {
-    google?: {
-      accounts?: {
-        id?: {
-          initialize: (cfg: {
-            client_id: string;
-            nonce?: string;
-            callback: (resp: { credential?: string; select_by?: string }) => void;
-            auto_select?: boolean;
-            cancel_on_tap_outside?: boolean;
-          }) => void;
-          renderButton: (el: HTMLElement, opts: Record<string, unknown>) => void;
-          prompt: () => void;
-          disableAutoSelect?: () => void;
-        };
-      };
-    };
-  }
-}
+import { loadGoogleGisScript } from "../lib/googleGis";
 
 function GoogleIcon() {
   return (
@@ -232,9 +212,12 @@ export function LoginPage() {
   useEffect(() => {
     if (!isLiveGoogle || !meta?.google_client_id || nextState) return;
     let cancelled = false;
+    setGisFailed(false);
+
     const initGis = async () => {
-      if (cancelled || !window.google?.accounts?.id) return;
       try {
+        await loadGoogleGisScript();
+        if (cancelled || !window.google?.accounts?.id) return;
         const started = await startSocialAuth("google", "login", safeNext ?? "/");
         if (cancelled) return;
         liveGoogleTxRef.current = { transaction: started.transaction, nonce: started.nonce ?? "" };
@@ -286,32 +269,9 @@ export function LoginPage() {
       }
     };
 
-    const existing = document.querySelector<HTMLScriptElement>('script[src="https://accounts.google.com/gsi/client"]');
-    if (window.google?.accounts?.id) {
-      void initGis();
-      return () => {
-        cancelled = true;
-      };
-    }
-    const script = existing ?? document.createElement("script");
-    if (!existing) {
-      script.src = "https://accounts.google.com/gsi/client";
-      script.async = true;
-      script.defer = true;
-      document.head.appendChild(script);
-    }
-    const onLoad = () => {
-      void initGis();
-    };
-    const onErr = () => {
-      if (!cancelled) setGisFailed(true);
-    };
-    script.addEventListener("load", onLoad);
-    script.addEventListener("error", onErr);
+    void initGis();
     return () => {
       cancelled = true;
-      script.removeEventListener("load", onLoad);
-      script.removeEventListener("error", onErr);
     };
   }, [isLiveGoogle, meta?.google_client_id, meta?.enable_google_onetap, nextState, safeNext, gisTxEpoch]);
 
