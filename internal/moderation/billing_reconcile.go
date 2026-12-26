@@ -25,14 +25,22 @@ const (
 	ambiguousRenewalAmountText = "以账单页核对为准的续费金额"
 )
 
-// BillingReconciler 定期扫描即将到期或已设为期末取消的订阅、预付权益到期提醒与权益过期回收（AT-057）。
+// BillingReconciler 定期扫描即将到期或已设为期末取消的订阅、预付权益到期提醒、未来权益生效切换与权益过期回收（AT-057）。
 type BillingReconciler struct {
 	Pool          *pgxpool.Pool
 	Cipher        *crypto.Cipher
 	AppOrigin     string
 	WebOrigin     string
 	Logger        *slog.Logger
+	Now           func() time.Time
 	enqueueMailFn func(ctx context.Context, q messaging.QueryExecer, cip *crypto.Cipher, userID uuid.UUID, req messaging.MailRequest) (messaging.MailEnqueueStatus, error)
+}
+
+func (r *BillingReconciler) nowUTC() time.Time {
+	if r != nil && r.Now != nil {
+		return r.Now().UTC()
+	}
+	return time.Now().UTC()
 }
 
 func (r *BillingReconciler) enqueueUserMail(ctx context.Context, q messaging.QueryExecer, userID uuid.UUID, req messaging.MailRequest) (messaging.MailEnqueueStatus, error) {
@@ -42,14 +50,19 @@ func (r *BillingReconciler) enqueueUserMail(ctx context.Context, q messaging.Que
 	return messaging.EnqueueUserMailDetailed(ctx, q, r.Cipher, userID, req)
 }
 
-// ReconcileOnce 执行一次订阅提醒、预付权益提醒与到期权益回收对账，返回本次新发送的提醒/回收数。
+// ReconcileOnce 执行一次未来权益生效激活、订阅提醒、预付权益提醒与到期权益回收对账，返回本次新发送的提醒/回收数。
 func (r *BillingReconciler) ReconcileOnce(ctx context.Context) (int, error) {
-	now := time.Now().UTC()
+	now := r.nowUTC()
 	baseURL := strings.TrimRight(strings.TrimSpace(r.AppOrigin), "/")
 	if baseURL == "" {
 		baseURL = "http://127.0.0.1:5173"
 	}
 	sent := 0
+
+	// 0. 激活已到达 starts_at 的未来权益（如当前单已退款降 Free，未来单到达 starts_at 自动恢复 Pro）
+	if err := r.activateStartedEntitlements(ctx, now); err != nil {
+		return sent, err
+	}
 
 	// 1. 定期订阅即将到期 / 期末取消提醒（7d/3d/1d 桶）
 	nSub, err := r.reconcileSubscriptions(ctx, now, baseURL)
@@ -157,6 +170,47 @@ func (r *BillingReconciler) reconcileSubscriptions(ctx context.Context, now time
 	return sent, nil
 }
 
+func (r *BillingReconciler) activateStartedEntitlements(ctx context.Context, now time.Time) error {
+	rows, err := r.Pool.Query(ctx, `
+		SELECT DISTINCT e.workspace_id
+		FROM entitlements e
+		WHERE COALESCE(e.benefits->>'status', '') NOT IN ('expired', 'refunded')
+		  AND e.starts_at <= $1
+		  AND (e.ends_at IS NULL OR e.ends_at > $1)
+	`, now)
+	if err != nil {
+		return err
+	}
+	var wsIDs []uuid.UUID
+	for rows.Next() {
+		var wid uuid.UUID
+		if rows.Scan(&wid) == nil {
+			wsIDs = append(wsIDs, wid)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	freePlanID := uuid.MustParse(billingFreePlanIDStr)
+	for _, wid := range wsIDs {
+		if err := tx.WithTx(ctx, r.Pool, func(pgtx pgx.Tx) error {
+			if err := tx.Acquire(ctx, pgtx, tx.LockSet{Workspaces: []uuid.UUID{wid}}); err != nil {
+				return err
+			}
+			nextPlanID, err := recomputeWorkspacePlanForModeration(ctx, pgtx, wid, freePlanID, now)
+			if err != nil {
+				return err
+			}
+			_, err = pgtx.Exec(ctx, `UPDATE workspaces SET plan_id = $2 WHERE id = $1 AND plan_id <> $2`, wid, nextPlanID)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (r *BillingReconciler) reconcilePrepaidReminders(ctx context.Context, now time.Time, baseURL string) (int, error) {
 	rows, err := r.Pool.Query(ctx, `
 		SELECT e.id, e.workspace_id, e.source_key, e.ends_at, w.name, w.slug
@@ -164,10 +218,11 @@ func (r *BillingReconciler) reconcilePrepaidReminders(ctx context.Context, now t
 		JOIN workspaces w ON w.id = e.workspace_id
 		WHERE COALESCE(e.benefits->>'mode', '') = 'prepaid'
 		  AND COALESCE(e.benefits->>'status', '') NOT IN ('expired', 'refunded')
+		  AND e.starts_at <= $1
 		  AND e.ends_at IS NOT NULL
 		  AND e.ends_at > $1
 		  AND e.ends_at <= $1 + interval '7 days 1 hour'
-		  -- 若空间已有更晚结束的活跃定期订阅（未设期末取消）或覆盖超过当前权益的其他有效权益（提前续费），跳过旧提醒
+		  -- 若空间已有更晚结束的活跃定期订阅（未设期末取消）或连续/重叠覆盖超过当前权益的其他有效权益（提前续费），跳过旧提醒
 		  AND NOT EXISTS (
 		      SELECT 1 FROM subscriptions s
 		      WHERE s.workspace_id = e.workspace_id
@@ -180,6 +235,7 @@ func (r *BillingReconciler) reconcilePrepaidReminders(ctx context.Context, now t
 		      WHERE e2.workspace_id = e.workspace_id
 		        AND e2.id <> e.id
 		        AND COALESCE(e2.benefits->>'status', '') NOT IN ('expired', 'refunded')
+		        AND e2.starts_at <= e.ends_at
 		        AND (e2.ends_at IS NULL OR e2.ends_at > e.ends_at)
 		  )
 	`, now)
@@ -612,6 +668,7 @@ func recomputeWorkspacePlanForModeration(ctx context.Context, pgtx pgx.Tx, wid, 
 		LEFT JOIN plan_versions pv ON pv.id::text = e.benefits->>'plan_id'
 		WHERE e.workspace_id = $1
 		  AND COALESCE(e.benefits->>'status', '') NOT IN ('expired', 'refunded')
+		  AND e.starts_at <= $2
 		  AND (e.ends_at IS NULL OR e.ends_at > $2)
 	`, wid, at)
 	if err != nil {

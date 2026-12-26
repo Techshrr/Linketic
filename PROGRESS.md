@@ -16,6 +16,23 @@
 
 每次在下方追加日期、提交或文件范围、通过的测试及环境、失败与根因、尚无权限或凭证的外部项、下一项可执行动作。保持上表最新。
 
+## 2026-12-26 · PR #6（`13cd455`）两项补修：注销挂起恢复重试 + 同套餐预付顺延（仅本地提交，未推送）
+
+- **分支与边界**：基于 `13cd455` 在 `fix/v1.1.2-review-remediation` 严格限定两项补修并经 `v112-verifier` 独立全面复验通过（**0 P0 / 0 P1**）。**仅本地提交，暂未推送、未合并、未打 Tag、未部署、未改 `db/postgres/001`–`007` 与 `.github/workflows/ci.yml`。**
+- **已修复项（TDD 先红后绿）**：
+  1. **注销挂起后的恢复、重试及后台状态一致性**（`internal/privacy/close.go`、`internal/staff/m7_handlers.go`、`internal/auth/m2_social_privacy.go`、`internal/staff/privacy_close_remediation_test.go`）：
+     - 红态复现：`on_hold` 第 2 次 `HandleActPrivacy(complete)` 误返 `200 {"state":"completed"}` 并写完成审计。
+     - 修复：`CloseOptions.AllowOnHold`、`CloseResult.{Rejected,State,DueAt}`；事务内锁 `privacy_requests` + `users`，精确区分 `completed`/`already_completed`/`on_hold`（`409 close_blocked`）/`not_due`（`409 close_not_due`）/`cancelled`（`409 privacy_request_cancelled`）/`rejected`（`409 privacy_request_rejected`）；后台新增明确 `retry` 动作，`reject` 终态保护 `409 privacy_request_finalized`；`HandleCancelClosure` 锁 `users FOR UPDATE`（非 `closing` 返 `410`）同步取消 `pending`/`on_hold` 与关联 jobs；并发双击恰 1 次 `completed` + 1 次 `already_completed`、1 条 `privacy.account_closed` 审计、1 封 Mailpit `closed` 邮件、热/冷 `edge.Service` 均拒发个人短链且团队保持 302。
+  2. **同套餐预付提前续费顺延与退款/到期一致性**（`internal/billing/stripe_callback.go`、`internal/billing/service.go`、`internal/moderation/billing_reconcile.go`、`internal/billing/prepaid_extension_test.go`、`internal/moderation/billing_prepaid_and_retry_test.go`）：
+     - 红态复现：原至 `2027-05-15` 在 `2027-05-10` 续 1 月误得 `2027-06-10`（重叠 5 天）。
+     - 修复：`billing.Service` 与 `BillingReconciler` 增加可选 `Now func() time.Time`；`handleCheckoutSessionCompleted` 在工作空间行锁内按同 `tier` 未到期预付权益 `MAX(ends_at)` 顺延（月付 `05-15→06-15`、年付 `2027-06-15→2028-06-15`），同会话重复回调早退幂等，双并发各延 1 月（`+2 月`），过期/已退/跨套餐从 `eventTime` 起算；`recomputeWorkspacePlan` / `recomputeWorkspacePlanForModeration` / `reconcilePrepaidReminders` 严格带 `starts_at <= now`；新增 `activateStartedEntitlements`（退当前单回落 Free 不提前授予未来单，到达 `starts_at` 自动激活 Pro）；退未来单恢复旧提醒与 `end_at`；`GET /billing` 连续拼接同 `tier` 覆盖期无空隙误报；Mailpit `paid`/`manual_renew`/`downgrade` 日期一致。
+- **独立验证结果（`v112-verifier`，隔离库 + Redis + Mailpit）**：
+  - 全量并行 `go test -count=1 -v ./...`：**`exit=0`，`PKGS_OK=29`，`PKGS_FAIL=0`，`TESTS_PASS=204`（含子测试），`TESTS_FAIL=0`，`TESTS_SKIP=0`**。
+  - `gofmt`（LF 归一化）：`dirty=0`；`go vet ./...`：`0`；`go build ./...`：`0`。
+  - `qa/validate.py`、`route_parity_check.mjs`（V1 205/205）、`scripts/upgrade-drill.mjs`（9 静态 + 隔离自检 + 8 沙箱）：**全部 PASS**。
+  - 卫生扫描：`FORBIDDEN_CHANGED=0`、`BAD_PATHS=0`、`SECRET_HITS=0`。
+- **尚未验证项**：未执行远端 `git push` 及 GitHub Actions Linux `go test -race` 复跑；未接入真实 Stripe/SES/Cloudflare/生产环境；测试库旧口令轮换仍作为运维待办单列。
+
 ## 2026-12-26 · PR #6 合并前复核四项核心问题与同批补查修复（fix/v1.1.2-review-remediation）
 
 - **分支与边界**：基于 `a4175db` 在原 PR #6 分支 `fix/v1.1.2-review-remediation` 完成全部四项核心问题与同批补查代码项、独立复验（`v112-verifier`，已拦截并修复 `v9_upgrade_test.go` Linux 脚本兼容 P0）及跨包并行稳定性加固。**未合并 `main`、未创建 Tag/Release、未部署服务器、未改动 `db/postgres/001`–`007` 与 `.github/workflows/ci.yml`。**

@@ -478,8 +478,9 @@ func TestIssue3_PrepaidWebhookLifecycleNoSubscriptions(t *testing.T) {
 		t.Fatalf("空间已有更晚有效权益（提前续费），不应再对旧权益发送 manual_renew，实际 %d", newMRCnt)
 	}
 
-	// 4. 旧权益 cs1 到期 -> 仅回收 cs1（benefits.status='expired'），保留 cs2 与 Pro
+	// 4. 旧权益 cs1 到期 -> 因 cs2 原先顺延在 cs1 的 ends_at(+12h) 之后，把 cs1 设为 now-1m 同时同步平移 cs2 的 starts_at 到 now-1m（模拟真实到达切换时刻）
 	_, _ = pool.Exec(ctx, `UPDATE entitlements SET ends_at = now() - interval '1 minute' WHERE workspace_id=$1 AND source_key=$2`, wsID, "stripe:cs:"+cs1)
+	_, _ = pool.Exec(ctx, `UPDATE entitlements SET starts_at = now() - interval '1 minute' WHERE workspace_id=$1 AND source_key=$2`, wsID, "stripe:cs:"+cs2)
 	if _, err := br.ReconcileOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -490,7 +491,7 @@ func TestIssue3_PrepaidWebhookLifecycleNoSubscriptions(t *testing.T) {
 		t.Fatalf("cs1 到期应仅标 expired 且保留 Pro: cs1.status=%q plan=%s", st1, wsPlan)
 	}
 
-	// 5. 多权益下退款 cs1 -> 仅影响 cs1，再新增 cs3 模拟退款 cs2 时仍保留 cs3 与 Pro
+	// 5. 多权益下退款 cs2 时仍保留 cs3 与 Pro
 	cs3 := "cs_pre3_" + sfx
 	postTestStripeEvent(t, billSvc, map[string]any{
 		"id": "evt_pre_" + sfx + "_cs3", "type": "checkout.session.completed",
@@ -504,6 +505,8 @@ func TestIssue3_PrepaidWebhookLifecycleNoSubscriptions(t *testing.T) {
 			},
 		},
 	})
+	// 将 cs3 调为已生效重叠覆盖（测试多条已生效权益下退 cs2 保留 cs3 与 Pro）
+	_, _ = pool.Exec(ctx, `UPDATE entitlements SET starts_at = now() - interval '1 minute' WHERE workspace_id=$1 AND source_key=$2`, wsID, "stripe:cs:"+cs3)
 	// 退 cs2，应保留 cs3 与 Pro
 	postTestStripeEvent(t, billSvc, map[string]any{
 		"id": "evt_pre_" + sfx + "_ref2", "type": "charge.refunded",
@@ -572,6 +575,174 @@ func TestIssue3_PrepaidWebhookLifecycleNoSubscriptions(t *testing.T) {
 	}
 
 	_ = base64.StdEncoding
+}
+
+func TestPrepaidExtendedTimelineRemindersSwitchAndFutureActivation(t *testing.T) {
+	pool, cip, cfg := openTestPoolAndEnv(t)
+	ctx := context.Background()
+	billSvc, err := billing.NewService(pool, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	br := &BillingReconciler{Pool: pool, Cipher: cip, AppOrigin: cfg.AppOrigin, WebOrigin: cfg.WebOrigin}
+
+	uID, wsID, upID, fID, domID := id.NewV7(), id.NewV7(), id.NewV7(), id.NewV7(), id.NewV7()
+	freePlanID := uuid.MustParse("00000000-0000-4000-8000-000000000051")
+	proPlanID := uuid.MustParse("00000000-0000-4000-8000-000000000053")
+	sfx := strings.ReplaceAll(wsID.String(), "-", "")[20:]
+	email := "pretimeline-" + sfx + "@linketic.test"
+	cs1, cs2 := "cs_tl1_"+sfx, "cs_tl2_"+sfx
+
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = pool.Exec(bg, `DELETE FROM provider_events WHERE event_id LIKE $1`, "evt_tl_"+sfx+"%")
+		_, _ = pool.Exec(bg, `DELETE FROM mail_messages WHERE recipient_digest=$1`, crypto.SHA256Bytes([]byte(email)))
+		_, _ = pool.Exec(bg, `DELETE FROM outbox WHERE workspace_id=$1`, wsID)
+		_, _ = pool.Exec(bg, `DELETE FROM notifications WHERE user_id=$1`, uID)
+		_, _ = pool.Exec(bg, `DELETE FROM audit_log WHERE workspace_id=$1`, wsID)
+		_, _ = pool.Exec(bg, `DELETE FROM refunds WHERE invoice_id IN (SELECT id FROM invoices WHERE workspace_id=$1)`, wsID)
+		_, _ = pool.Exec(bg, `DELETE FROM invoices WHERE workspace_id=$1`, wsID)
+		_, _ = pool.Exec(bg, `DELETE FROM billing_checkout_sessions WHERE workspace_id=$1`, wsID)
+		_, _ = pool.Exec(bg, `DELETE FROM entitlements WHERE workspace_id=$1`, wsID)
+		_, _ = pool.Exec(bg, `DELETE FROM domains WHERE id=$1`, domID)
+		_, _ = pool.Exec(bg, `DELETE FROM files WHERE id=$1`, fID)
+		_, _ = pool.Exec(bg, `DELETE FROM uploads WHERE id=$1`, upID)
+		_, _ = pool.Exec(bg, `DELETE FROM members WHERE workspace_id=$1`, wsID)
+		_, _ = pool.Exec(bg, `DELETE FROM workspaces WHERE id=$1`, wsID)
+		_, _ = pool.Exec(bg, `DELETE FROM user_emails WHERE user_id=$1`, uID)
+		_, _ = pool.Exec(bg, `DELETE FROM users WHERE id=$1`, uID)
+	})
+
+	_, _ = pool.Exec(ctx, `INSERT INTO users (id, display_name, state) VALUES ($1,'时间线用户','active')`, uID)
+	_, _ = pool.Exec(ctx, `INSERT INTO user_emails (id, user_id, address, email_key, verified_at, is_primary) VALUES ($1,$2,$3,$4,now(),true)`, id.NewV7(), uID, email, strings.ToLower(email))
+	_, _ = pool.Exec(ctx, `INSERT INTO workspaces (id, name, slug, plan_id, region) VALUES ($1,'时间线空间',$2,$3,'global')`, wsID, "ws-tl-"+sfx, freePlanID)
+	_, _ = pool.Exec(ctx, `INSERT INTO members (workspace_id, user_id, role) VALUES ($1,$2,'owner')`, wsID, uID)
+	sha := strings.Repeat("d", 64)
+	objKey := "tl/" + sfx + "/keep.pdf"
+	_, _ = pool.Exec(ctx, `INSERT INTO uploads (id, workspace_id, created_by, filename, object_key, declared_bytes, expected_sha256, content_type, state, expires_at) VALUES ($1,$2,$3,'keep.pdf',$4,100,$5,'application/pdf','completed',now()+interval '1 day')`, upID, wsID, uID, objKey, sha)
+	_, _ = pool.Exec(ctx, `INSERT INTO files (id, workspace_id, upload_id, provider, bucket, object_key, sha256, filename, media_type, size_bytes, scan) VALUES ($1,$2,$3,'s3','test-bucket',$4,$5,'keep.pdf','application/pdf',100,'clean')`, fID, wsID, upID, objKey, sha)
+	_, _ = pool.Exec(ctx, `INSERT INTO domains (id, workspace_id, hostname, purpose, region, provider, state) VALUES ($1,$2,$3,'short','global','cloudflare','active')`, domID, wsID, "tl-"+sfx+".example.test")
+
+	buy := func(evID, csID, pi, ch string, at time.Time) {
+		t.Helper()
+		postTestStripeEvent(t, billSvc, map[string]any{
+			"id": evID, "type": "checkout.session.completed",
+			"api_version": billing.StripeAPIVersion, "created": at.Unix(),
+			"data": map[string]any{"object": map[string]any{
+				"id": csID, "client_reference_id": wsID.String(), "customer": "cus_tl_" + sfx,
+				"payment_intent": pi, "charge": ch, "payment_status": "paid",
+				"mode": "payment", "amount_total": 12900, "currency": "cny",
+				"metadata": map[string]string{"workspace_id": wsID.String(), "plan_id": proPlanID.String(), "mode": "prepaid", "period": "month"},
+			}},
+		})
+	}
+	reconcileAt := func(at time.Time) {
+		t.Helper()
+		br.Now = func() time.Time { return at }
+		if _, err := br.ReconcileOnce(ctx); err != nil {
+			t.Fatalf("ReconcileOnce(%s) 失败: %v", at.Format(time.RFC3339), err)
+		}
+	}
+
+	// 1. 04-15 首购 (04-15..05-15)，05-10 提前续费 (05-15..06-15)
+	buy("evt_tl_"+sfx+"_cs1", cs1, "pi_tl1_"+sfx, "ch_tl1_"+sfx, time.Date(2027, 4, 15, 0, 0, 0, 0, time.UTC))
+	buy("evt_tl_"+sfx+"_cs2", cs2, "pi_tl2_"+sfx, "ch_tl2_"+sfx, time.Date(2027, 5, 10, 0, 0, 0, 0, time.UTC))
+
+	// 2. 05-10 与 05-14：0 提醒 0 降级
+	reconcileAt(time.Date(2027, 5, 10, 1, 0, 0, 0, time.UTC))
+	reconcileAt(time.Date(2027, 5, 14, 0, 0, 0, 0, time.UTC))
+	var mrCnt, dgCnt int
+	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM outbox WHERE workspace_id=$1 AND payload->>'template_key'='manual_renew'`, wsID).Scan(&mrCnt)
+	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM outbox WHERE workspace_id=$1 AND payload->>'template_key'='downgrade'`, wsID).Scan(&dgCnt)
+	if mrCnt != 0 || dgCnt != 0 {
+		t.Fatalf("原到期窗口(05-10/05-14)不应提醒或降级: mr=%d dg=%d", mrCnt, dgCnt)
+	}
+
+	// 3. 05-15T00:00:01Z：仅旧单 cs1 标 expired，空间保持 Pro（0 降级邮件）
+	reconcileAt(time.Date(2027, 5, 15, 0, 0, 1, 0, time.UTC))
+	var st1, wsPlan string
+	_ = pool.QueryRow(ctx, `SELECT COALESCE(benefits->>'status','') FROM entitlements WHERE workspace_id=$1 AND source_key=$2`, wsID, "stripe:cs:"+cs1).Scan(&st1)
+	_ = pool.QueryRow(ctx, `SELECT plan_id FROM workspaces WHERE id=$1`, wsID).Scan(&wsPlan)
+	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM outbox WHERE workspace_id=$1 AND payload->>'template_key'='downgrade'`, wsID).Scan(&dgCnt)
+	if st1 != "expired" || wsPlan != proPlanID.String() || dgCnt != 0 {
+		t.Fatalf("05-15 切换异常: cs1=%q plan=%s dg=%d", st1, wsPlan, dgCnt)
+	}
+
+	// 4. 06-08 / 06-12 / 06-14：恰 3 封 manual_renew，且正文均含 2027-06-15
+	reconcileAt(time.Date(2027, 6, 8, 12, 0, 0, 0, time.UTC))
+	reconcileAt(time.Date(2027, 6, 12, 12, 0, 0, 0, time.UTC))
+	reconcileAt(time.Date(2027, 6, 14, 12, 0, 0, 0, time.UTC))
+	tpls, mailIDs := deliverPendingWorkspaceMails(t, pool, cip, wsID)
+	bodies := deliverOutboxToMailpitAndFetchText(t, pool, cip, mailIDs)
+	mrCnt = 0
+	for i, tpl := range tpls {
+		if tpl == "manual_renew" {
+			mrCnt++
+			if !strings.Contains(bodies[mailIDs[i]], "2027-06-15") {
+				t.Fatalf("manual_renew 正文应包含 2027-06-15，实际:\n%s", bodies[mailIDs[i]])
+			}
+		}
+	}
+	if mrCnt != 3 {
+		t.Fatalf("06-08/06-12/06-14 应恰好产生 3 封 manual_renew，实际 %d", mrCnt)
+	}
+
+	// 5. 06-15T00:00:01Z：降回 Free（保留文件/域名）+ 1 封 downgrade
+	reconcileAt(time.Date(2027, 6, 15, 0, 0, 1, 0, time.UTC))
+	_ = pool.QueryRow(ctx, `SELECT plan_id FROM workspaces WHERE id=$1`, wsID).Scan(&wsPlan)
+	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM outbox WHERE workspace_id=$1 AND payload->>'template_key'='downgrade'`, wsID).Scan(&dgCnt)
+	if wsPlan != freePlanID.String() || dgCnt != 1 {
+		t.Fatalf("06-15 到期应降回 Free 并产生 1 封 downgrade: plan=%s dg=%d", wsPlan, dgCnt)
+	}
+
+	// 6. 退款恢复验证：新购 cs3(07-01..08-01) 与 cs4(08-01..09-01)，07-10 退 cs3 -> 空间立刻回落 Free；
+	//    到达 08-01T00:00:01Z 后经 BillingReconciler 自动激活 cs4 恢复 Pro 且 end_at=2027-09-01！
+	cs3, cs4 := "cs_tl3_"+sfx, "cs_tl4_"+sfx
+	buy("evt_tl_"+sfx+"_cs3", cs3, "pi_tl3_"+sfx, "ch_tl3_"+sfx, time.Date(2027, 7, 1, 0, 0, 0, 0, time.UTC))
+	buy("evt_tl_"+sfx+"_cs4", cs4, "pi_tl4_"+sfx, "ch_tl4_"+sfx, time.Date(2027, 7, 10, 0, 0, 0, 0, time.UTC))
+	postTestStripeEvent(t, billSvc, map[string]any{
+		"id": "evt_tl_" + sfx + "_ref3", "type": "charge.refunded",
+		"api_version": billing.StripeAPIVersion, "created": time.Date(2027, 7, 10, 1, 0, 0, 0, time.UTC).Unix(),
+		"data": map[string]any{"object": map[string]any{"id": "ch_tl3_" + sfx, "invoice": cs3, "payment_intent": "pi_tl3_" + sfx, "amount_refunded": 12900, "currency": "cny"}},
+	})
+	_ = pool.QueryRow(ctx, `SELECT plan_id FROM workspaces WHERE id=$1`, wsID).Scan(&wsPlan)
+	if wsPlan != freePlanID.String() {
+		t.Fatalf("07-10 退掉当前单 cs3 后未来单 cs4 尚未生效，必须回落 Free，实际 %s", wsPlan)
+	}
+	reconcileAt(time.Date(2027, 8, 1, 0, 0, 1, 0, time.UTC))
+	_ = pool.QueryRow(ctx, `SELECT plan_id FROM workspaces WHERE id=$1`, wsID).Scan(&wsPlan)
+	if wsPlan != proPlanID.String() {
+		t.Fatalf("08-01T00:00:01Z 到达未来单 cs4 starts_at 后应自动恢复 Pro，实际 %s", wsPlan)
+	}
+	// 验证文件/域名始终保留
+	var keptFiles, keptDoms int
+	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM files WHERE id=$1 AND deleted_at IS NULL`, fID).Scan(&keptFiles)
+	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM domains WHERE id=$1 AND state='active'`, domID).Scan(&keptDoms)
+	if keptFiles != 1 || keptDoms != 1 {
+		t.Fatalf("全流程资产必须保留: files=%d domains=%d", keptFiles, keptDoms)
+	}
+
+	// 7. 退未来单后原单提醒恢复：新购 cs5(10-01..11-01) 与 cs6(11-01..12-01)，10-20 退 cs6，10-28 必须恢复 cs5 的 manual_renew 提醒
+	cs5, cs6 := "cs_tl5_"+sfx, "cs_tl6_"+sfx
+	buy("evt_tl_"+sfx+"_cs5", cs5, "pi_tl5_"+sfx, "ch_tl5_"+sfx, time.Date(2027, 10, 1, 0, 0, 0, 0, time.UTC))
+	buy("evt_tl_"+sfx+"_cs6", cs6, "pi_tl6_"+sfx, "ch_tl6_"+sfx, time.Date(2027, 10, 10, 0, 0, 0, 0, time.UTC))
+	reconcileAt(time.Date(2027, 10, 28, 0, 0, 0, 0, time.UTC))
+	var cs5MRBefore int
+	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM outbox WHERE workspace_id=$1 AND payload->>'template_key'='manual_renew' AND business_key LIKE '%' || (SELECT id::text FROM entitlements WHERE workspace_id=$1 AND source_key=$2) || '%'`, wsID, "stripe:cs:"+cs5).Scan(&cs5MRBefore)
+	if cs5MRBefore != 0 {
+		t.Fatalf("未来单 cs6 有效期间不应提醒 cs5，实际 %d", cs5MRBefore)
+	}
+	postTestStripeEvent(t, billSvc, map[string]any{
+		"id": "evt_tl_" + sfx + "_ref6", "type": "charge.refunded",
+		"api_version": billing.StripeAPIVersion, "created": time.Date(2027, 10, 28, 1, 0, 0, 0, time.UTC).Unix(),
+		"data": map[string]any{"object": map[string]any{"id": "ch_tl6_" + sfx, "invoice": cs6, "payment_intent": "pi_tl6_" + sfx, "amount_refunded": 12900, "currency": "cny"}},
+	})
+	reconcileAt(time.Date(2027, 10, 28, 2, 0, 0, 0, time.UTC))
+	var cs5MRAfter int
+	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM outbox WHERE workspace_id=$1 AND payload->>'template_key'='manual_renew' AND business_key LIKE '%' || (SELECT id::text FROM entitlements WHERE workspace_id=$1 AND source_key=$2) || '%'`, wsID, "stripe:cs:"+cs5).Scan(&cs5MRAfter)
+	if cs5MRAfter != 1 {
+		t.Fatalf("退掉未来单 cs6 后，10-28 应恢复对 cs5 的 manual_renew 提醒，实际 %d", cs5MRAfter)
+	}
 }
 
 func TestSupp2_AtomicNotificationAndMailRetry(t *testing.T) {

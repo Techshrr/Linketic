@@ -403,17 +403,71 @@ func (s *Service) handleCheckoutSessionCompleted(ctx context.Context, pgtx pgx.T
 		return err
 	}
 
-	// 单次预付首单：若 payment_status=paid，立即建发票（记录 payment_intent_ref）并开通权益
+	// 单次预付首单/续费：若 payment_status=paid，按工作空间串行锁顺延同套餐剩余有效期并防乱序/重复
 	if mode == "prepaid" && strings.EqualFold(obj.PaymentStatus, "paid") {
 		invRef := obj.Invoice
 		if invRef == "" {
 			invRef = sessRef
 		}
-		periodStart := eventTime
-		periodEnd := eventTime.AddDate(0, 1, 0)
-		if period == "year" {
-			periodEnd = eventTime.AddDate(1, 0, 0)
+		sourceKey := "stripe:cs:" + sessRef
+
+		// 乱序退款防线：若该订单/支付对象已存在退款终态发票，直接跳过，不授权益也不发 paid 邮件
+		var refundedExists bool
+		_ = pgtx.QueryRow(ctx, `
+			SELECT EXISTS(
+				SELECT 1 FROM invoices
+				WHERE workspace_id = $1
+				  AND status IN ('refunded', 'partially_refunded')
+				  AND (provider_ref = $2 OR checkout_session_ref = $3
+				       OR ($4 <> '' AND payment_intent_ref = $4)
+				       OR ($5 <> '' AND charge_ref = $5))
+			)
+		`, wid, invRef, sessRef, obj.PaymentIntent, obj.Charge).Scan(&refundedExists)
+		if refundedExists {
+			return nil
 		}
+
+		// 幂等优先：同 checkout session 权益已存在则直接返回，绝不再顺延或改写起止时间
+		var existingStart, existingEnd time.Time
+		var existingStatus string
+		if eErr := pgtx.QueryRow(ctx, `
+			SELECT starts_at, ends_at, COALESCE(benefits->>'status', '')
+			FROM entitlements
+			WHERE workspace_id = $1 AND source_key = $2
+			FOR UPDATE
+		`, wid, sourceKey).Scan(&existingStart, &existingEnd, &existingStatus); eErr == nil {
+			return nil
+		}
+
+		// 查询目标套餐 tier，同空间同 tier 未到期预付权益从 MAX(ends_at) 顺延；首购/已失效/跨套餐从 eventTime 起算
+		var targetTier string
+		_ = pgtx.QueryRow(ctx, `SELECT tier FROM plan_versions WHERE id = $1`, planID).Scan(&targetTier)
+		targetTier = strings.ToLower(strings.TrimSpace(targetTier))
+
+		periodStart := eventTime.UTC()
+		if targetTier != "" {
+			var maxEnd *time.Time
+			_ = pgtx.QueryRow(ctx, `
+				SELECT MAX(e.ends_at)
+				FROM entitlements e
+				LEFT JOIN plan_versions pv ON pv.id::text = e.benefits->>'plan_id'
+				WHERE e.workspace_id = $1
+				  AND e.source_key <> $2
+				  AND COALESCE(e.benefits->>'mode', '') = 'prepaid'
+				  AND COALESCE(e.benefits->>'status', '') NOT IN ('expired', 'refunded')
+				  AND lower(COALESCE(pv.tier, e.benefits->>'tier', '')) = $3
+				  AND e.ends_at IS NOT NULL
+				  AND e.ends_at > $4
+			`, wid, sourceKey, targetTier, eventTime.UTC()).Scan(&maxEnd)
+			if maxEnd != nil && maxEnd.UTC().After(periodStart) {
+				periodStart = maxEnd.UTC()
+			}
+		}
+		periodEnd := periodStart.AddDate(0, 1, 0)
+		if period == "year" {
+			periodEnd = periodStart.AddDate(1, 0, 0)
+		}
+
 		invID := id.NewV7()
 		amt := obj.AmountTotal
 		if amt == 0 {
@@ -425,13 +479,27 @@ func (s *Service) handleCheckoutSessionCompleted(ctx context.Context, pgtx pgx.T
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'paid')
 			ON CONFLICT (provider_ref) DO NOTHING
 		`, invID, wid, invRef, obj.PaymentIntent, obj.Charge, sessRef, amt, cur)
-		benefits, _ := json.Marshal(map[string]any{"plan_id": planID.String(), "mode": "prepaid"})
-		_, _ = pgtx.Exec(ctx, `
+		benefits, _ := json.Marshal(map[string]any{
+			"plan_id": planID.String(),
+			"tier":    targetTier,
+			"mode":    "prepaid",
+			"period":  period,
+		})
+		if _, err := pgtx.Exec(ctx, `
 			INSERT INTO entitlements (id, workspace_id, source_key, benefits, starts_at, ends_at)
 			VALUES ($1,$2,$3,$4,$5,$6)
-			ON CONFLICT (workspace_id, source_key) DO UPDATE SET benefits = EXCLUDED.benefits, ends_at = EXCLUDED.ends_at
-		`, id.NewV7(), wid, "stripe:cs:"+sessRef, benefits, periodStart, periodEnd)
-		_, _ = pgtx.Exec(ctx, `UPDATE workspaces SET plan_id = $2 WHERE id = $1`, wid, planID)
+			ON CONFLICT (workspace_id, source_key) DO NOTHING
+		`, id.NewV7(), wid, sourceKey, benefits, periodStart, periodEnd); err != nil {
+			return err
+		}
+		freePlanID := uuid.MustParse(freePlanIDStr)
+		nextPlanID, err := recomputeWorkspacePlan(ctx, pgtx, wid, freePlanID, eventTime.UTC())
+		if err != nil {
+			return err
+		}
+		if _, err := pgtx.Exec(ctx, `UPDATE workspaces SET plan_id = $2 WHERE id = $1`, wid, nextPlanID); err != nil {
+			return err
+		}
 		s.enqueueOwnerBillingMail(ctx, pgtx, wid, "paid", "billing_paid_cs:"+invRef, map[string]string{
 			"amount":  formatMoneyMinor(cur, amt),
 			"ref":     invRef,
@@ -853,13 +921,14 @@ func recomputeWorkspacePlan(ctx context.Context, pgtx pgx.Tx, wid, freePlanID uu
 	bestID := freePlanID
 	bestRank := tierRank("free")
 
-	// 1. 检查未到期且未被标记 expired/refunded 的权益
+	// 1. 检查已生效（starts_at <= at）、未到期且未被标记 expired/refunded 的权益
 	rows, err := pgtx.Query(ctx, `
 		SELECT COALESCE(e.benefits->>'plan_id', ''), COALESCE(pv.tier, '')
 		FROM entitlements e
 		LEFT JOIN plan_versions pv ON pv.id::text = e.benefits->>'plan_id'
 		WHERE e.workspace_id = $1
 		  AND COALESCE(e.benefits->>'status', '') NOT IN ('expired', 'refunded')
+		  AND e.starts_at <= $2
 		  AND (e.ends_at IS NULL OR e.ends_at > $2)
 	`, wid, at)
 	if err != nil {

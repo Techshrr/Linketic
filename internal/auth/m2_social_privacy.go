@@ -920,11 +920,43 @@ func (s *Service) HandleCancelClosure(w http.ResponseWriter, r *http.Request) {
 		if err != nil || tag.RowsAffected() != 1 {
 			return errExpired
 		}
+		// 先锁用户行核验处于 closing 状态，绝不误激活已关户账号
+		var curUserState string
+		if err := pgtx.QueryRow(r.Context(), `SELECT state FROM users WHERE id = $1 FOR UPDATE`, userID).Scan(&curUserState); err != nil || curUserState != "closing" {
+			return errExpired
+		}
 		if _, err := pgtx.Exec(r.Context(), `UPDATE users SET state = 'active' WHERE id = $1 AND state = 'closing'`, userID); err != nil {
 			return err
 		}
-		_, err = pgtx.Exec(r.Context(), `UPDATE privacy_requests SET state = 'cancelled', finished_at = now() WHERE user_id = $1 AND kind = 'close' AND state = 'pending'`, userID)
-		return err
+		rows, err := pgtx.Query(r.Context(), `
+			UPDATE privacy_requests
+			SET state = 'cancelled', finished_at = now()
+			WHERE user_id = $1 AND kind = 'close' AND state IN ('pending','on_hold')
+			RETURNING job_id
+		`, userID)
+		if err != nil {
+			return err
+		}
+		var jobIDs []uuid.UUID
+		for rows.Next() {
+			var jid *uuid.UUID
+			if rows.Scan(&jid) == nil && jid != nil {
+				jobIDs = append(jobIDs, *jid)
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, jid := range jobIDs {
+			if _, err := pgtx.Exec(r.Context(), `
+				UPDATE jobs SET state = 'cancelled', updated_at = now()
+				WHERE id = $1 AND state NOT IN ('succeeded','cancelled')
+			`, jid); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if txErr != nil {
 		if errors.Is(txErr, errExpired) {

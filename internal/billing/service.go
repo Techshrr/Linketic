@@ -87,6 +87,14 @@ type Service struct {
 	WebhookSecret string
 	Stripe        *StripeClient
 	Settings      *settings.Service
+	Now           func() time.Time
+}
+
+func (s *Service) nowUTC() time.Time {
+	if s != nil && s.Now != nil {
+		return s.Now().UTC()
+	}
+	return time.Now().UTC()
 }
 
 func (s *Service) effectivePayments(ctx context.Context) settings.PaymentsRuntime {
@@ -244,6 +252,7 @@ func (s *Service) buildBill(ctx context.Context, wid uuid.UUID) (BillDTO, error)
 	}
 	_ = json.Unmarshal(limitsBytes, &limits)
 
+	now := s.nowUTC()
 	mode := "prepaid"
 	status := "active"
 	var renewAt, endAt *string
@@ -255,9 +264,11 @@ func (s *Service) buildBill(ctx context.Context, wid uuid.UUID) (BillDTO, error)
 		SELECT mode, status, period_end, cancel_at_end
 		FROM subscriptions
 		WHERE workspace_id = $1
+		  AND status IN ('active', 'trialing', 'past_due')
+		  AND period_end > $2
 		ORDER BY period_end DESC
 		LIMIT 1
-	`, wid).Scan(&subMode, &subStatus, &periodEnd, &cancelAtEnd)
+	`, wid, now).Scan(&subMode, &subStatus, &periodEnd, &cancelAtEnd)
 	if err == nil {
 		mode = subMode
 		status = subStatus
@@ -271,28 +282,89 @@ func (s *Service) buildBill(ctx context.Context, wid uuid.UUID) (BillDTO, error)
 			renewAt = &endStr
 		}
 	} else {
-		// 无 subscriptions 行时检查是否存在活跃预付 entitlements，准确呈现 prepaid 状态与到期时间
-		var maxEnd *time.Time
-		var hasActivePrepaid bool
-		_ = s.Pool.QueryRow(ctx, `
-			SELECT COUNT(*) > 0, MAX(ends_at)
-			FROM entitlements
-			WHERE workspace_id = $1
-			  AND COALESCE(benefits->>'mode', '') = 'prepaid'
-			  AND COALESCE(benefits->>'status', '') NOT IN ('expired', 'refunded')
-			  AND (ends_at IS NULL OR ends_at > now())
-		`, wid).Scan(&hasActivePrepaid, &maxEnd)
-		if hasActivePrepaid {
-			mode = "prepaid"
-			status = "active"
-			if maxEnd != nil {
-				endStr := maxEnd.UTC().Format(time.RFC3339)
-				endAt = &endStr
+		// 无活跃订阅时仅从真正覆盖 now 的非过期/未退款预付权益取最高 tier，并连续拼接后续同 tier 权益（遇到空隙停止）
+		rows, qErr := s.Pool.Query(ctx, `
+			SELECT e.starts_at, e.ends_at, COALESCE(pv.tier, e.benefits->>'tier', '')
+			FROM entitlements e
+			LEFT JOIN plan_versions pv ON pv.id::text = e.benefits->>'plan_id'
+			WHERE e.workspace_id = $1
+			  AND COALESCE(e.benefits->>'mode', '') = 'prepaid'
+			  AND COALESCE(e.benefits->>'status', '') NOT IN ('expired', 'refunded')
+			  AND (e.ends_at IS NULL OR e.ends_at > $2)
+			ORDER BY e.starts_at ASC, e.ends_at ASC NULLS LAST
+		`, wid, now)
+		if qErr == nil {
+			type entSpan struct {
+				startsAt time.Time
+				endsAt   *time.Time
+				tier     string
+			}
+			var spans []entSpan
+			for rows.Next() {
+				var sp entSpan
+				if rows.Scan(&sp.startsAt, &sp.endsAt, &sp.tier) == nil {
+					sp.startsAt = sp.startsAt.UTC()
+					if sp.endsAt != nil {
+						eu := sp.endsAt.UTC()
+						sp.endsAt = &eu
+					}
+					sp.tier = strings.ToLower(strings.TrimSpace(sp.tier))
+					spans = append(spans, sp)
+				}
+			}
+			rows.Close()
+
+			bestRank := 0
+			bestTier := ""
+			var curEnd *time.Time
+			infinite := false
+			for _, sp := range spans {
+				if !sp.startsAt.After(now) {
+					r := tierRank(sp.tier)
+					if r > bestRank {
+						bestRank = r
+						bestTier = sp.tier
+						curEnd = sp.endsAt
+						infinite = sp.endsAt == nil
+					} else if r == bestRank && bestTier != "" {
+						if sp.endsAt == nil {
+							infinite = true
+							curEnd = nil
+						} else if !infinite && (curEnd == nil || sp.endsAt.After(*curEnd)) {
+							curEnd = sp.endsAt
+						}
+					}
+				}
+			}
+			if bestTier != "" && !infinite && curEnd != nil {
+				// 连续拼接同 tier 的未来已购权益（e.starts_at <= curEnd，遇空隙立即停止）
+				for _, sp := range spans {
+					if sp.tier != bestTier || !sp.startsAt.After(now) {
+						continue
+					}
+					if !sp.startsAt.After(*curEnd) {
+						if sp.endsAt == nil {
+							infinite = true
+							curEnd = nil
+							break
+						}
+						if sp.endsAt.After(*curEnd) {
+							curEnd = sp.endsAt
+						}
+					}
+				}
+			}
+			if bestTier != "" {
+				mode = "prepaid"
+				status = "active"
+				if !infinite && curEnd != nil {
+					endStr := curEnd.UTC().Format(time.RFC3339)
+					endAt = &endStr
+				}
 			}
 		}
 	}
 
-	now := time.Now().UTC()
 	periodKey := now.Format("2006-01")
 	nextMonth := time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339)
 

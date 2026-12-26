@@ -27,6 +27,7 @@ var ErrCloseRequestNotFound = errors.New("privacy_close_request_not_found")
 type CloseOptions struct {
 	RequestID    uuid.UUID
 	RequireDue   bool
+	AllowOnHold  bool
 	ActorKind    string // system | staff
 	ActorID      *uuid.UUID
 	RequestIDStr string
@@ -46,10 +47,13 @@ type CloseResult struct {
 	Completed     bool
 	AlreadyClosed bool
 	Cancelled     bool
+	Rejected      bool
 	OnHold        bool
 	Blocked       bool
 	Blockers      []string
 	NotDue        bool
+	State         string
+	DueAt         *time.Time
 	UserID        uuid.UUID
 	JobID         *uuid.UUID
 	Assets        CloseAssetsResult
@@ -329,25 +333,40 @@ func FinalizeCloseRequest(ctx context.Context, pool *pgxpool.Pool, rdb *goredis.
 		}
 		out.UserID = userID
 		out.JobID = jobID
+		out.State = prState
+		out.DueAt = dueAt
 
 		if kind != "close" {
 			return ErrCloseRequestNotFound
 		}
-		if prState != "pending" {
-			if prState == "completed" {
-				out.AlreadyClosed = true
-			} else if prState == "cancelled" {
-				out.Cancelled = true
-			} else if prState == "on_hold" {
-				out.OnHold = true
-			}
+		switch prState {
+		case "completed":
+			out.AlreadyClosed = true
 			return nil
-		}
-		if opts.RequireDue {
-			if dueAt == nil || dueAt.After(time.Now().UTC()) {
-				out.NotDue = true
+		case "cancelled":
+			out.Cancelled = true
+			return nil
+		case "rejected":
+			out.Rejected = true
+			return nil
+		case "on_hold":
+			if !opts.AllowOnHold {
+				out.OnHold = true
+				out.Blocked = true
 				return nil
 			}
+		case "pending":
+			// 正常进入冷静期与阻断校验
+		default:
+			return nil
+		}
+		if opts.RequireDue && dueAt == nil {
+			out.NotDue = true
+			return nil
+		}
+		if dueAt != nil && dueAt.After(time.Now().UTC()) {
+			out.NotDue = true
+			return nil
 		}
 
 		var userState string
@@ -362,25 +381,39 @@ func FinalizeCloseRequest(ctx context.Context, pool *pgxpool.Pool, rdb *goredis.
 			out.AlreadyClosed = true
 			return nil
 		case "active":
-			if _, err := pgtx.Exec(ctx, `UPDATE privacy_requests SET state = 'cancelled', finished_at = now() WHERE id = $1`, opts.RequestID); err != nil {
+			if _, err := pgtx.Exec(ctx, `UPDATE privacy_requests SET state = 'cancelled', finished_at = now() WHERE id = $1 AND state IN ('pending','on_hold')`, opts.RequestID); err != nil {
 				return err
 			}
 			if jobID != nil {
-				_, _ = pgtx.Exec(ctx, `UPDATE jobs SET state = 'cancelled', updated_at = now() WHERE id = $1`, *jobID)
+				_, _ = pgtx.Exec(ctx, `UPDATE jobs SET state = 'cancelled', updated_at = now() WHERE id = $1 AND state NOT IN ('succeeded','cancelled')`, *jobID)
 			}
 			out.Cancelled = true
+			out.State = "cancelled"
 			return nil
 		case "closing":
 			// 继续执行阻断校验与关户
 		default:
-			if _, err := pgtx.Exec(ctx, `UPDATE privacy_requests SET state = 'on_hold' WHERE id = $1`, opts.RequestID); err != nil {
+			if _, err := pgtx.Exec(ctx, `UPDATE privacy_requests SET state = 'on_hold', finished_at = NULL WHERE id = $1 AND state IN ('pending','on_hold')`, opts.RequestID); err != nil {
 				return err
 			}
 			if jobID != nil {
 				_, _ = pgtx.Exec(ctx, `UPDATE jobs SET state = 'failed', error_code = $2, updated_at = now() WHERE id = $1`, *jobID, "user_state_"+userState)
 			}
+			_, _ = audit.Record(ctx, pgtx, audit.Entry{
+				ActorKind:  actorKind,
+				ActorID:    opts.ActorID,
+				Event:      "privacy.account_close_blocked",
+				ObjectKind: "user",
+				ObjectID:   &userID,
+				RequestID:  reqIDStr,
+				Facts: map[string]any{
+					"privacy_request_id": opts.RequestID.String(),
+					"blockers":           []string{"user_state_" + userState},
+				},
+			})
 			out.OnHold = true
 			out.Blocked = true
+			out.State = "on_hold"
 			out.Blockers = []string{"user_state_" + userState}
 			return nil
 		}
@@ -390,7 +423,7 @@ func FinalizeCloseRequest(ctx context.Context, pool *pgxpool.Pool, rdb *goredis.
 			return err
 		}
 		if len(blockers) > 0 {
-			if _, err := pgtx.Exec(ctx, `UPDATE privacy_requests SET state = 'on_hold' WHERE id = $1`, opts.RequestID); err != nil {
+			if _, err := pgtx.Exec(ctx, `UPDATE privacy_requests SET state = 'on_hold', finished_at = NULL WHERE id = $1 AND state IN ('pending','on_hold')`, opts.RequestID); err != nil {
 				return err
 			}
 			if jobID != nil {
@@ -410,6 +443,7 @@ func FinalizeCloseRequest(ctx context.Context, pool *pgxpool.Pool, rdb *goredis.
 			})
 			out.OnHold = true
 			out.Blocked = true
+			out.State = "on_hold"
 			out.Blockers = blockers
 			return nil
 		}
@@ -417,17 +451,18 @@ func FinalizeCloseRequest(ctx context.Context, pool *pgxpool.Pool, rdb *goredis.
 		tag, err := pgtx.Exec(ctx, `
 			UPDATE privacy_requests
 			SET state = 'completed', finished_at = now()
-			WHERE id = $1 AND state = 'pending'
+			WHERE id = $1 AND state IN ('pending','on_hold')
 		`, opts.RequestID)
 		if err != nil {
 			return err
 		}
 		if tag.RowsAffected() != 1 {
 			out.AlreadyClosed = true
+			out.State = "completed"
 			return nil
 		}
 		if jobID != nil {
-			_, _ = pgtx.Exec(ctx, `UPDATE jobs SET state = 'succeeded', progress = 100, updated_at = now() WHERE id = $1`, *jobID)
+			_, _ = pgtx.Exec(ctx, `UPDATE jobs SET state = 'succeeded', progress = 100, error_code = NULL, updated_at = now() WHERE id = $1`, *jobID)
 		}
 		uTag, err := pgtx.Exec(ctx, `
 			UPDATE users
@@ -439,6 +474,7 @@ func FinalizeCloseRequest(ctx context.Context, pool *pgxpool.Pool, rdb *goredis.
 		}
 		if uTag.RowsAffected() == 0 {
 			out.AlreadyClosed = true
+			out.State = "completed"
 			return nil
 		}
 
@@ -475,6 +511,7 @@ func FinalizeCloseRequest(ctx context.Context, pool *pgxpool.Pool, rdb *goredis.
 			}
 		}
 		out.Completed = true
+		out.State = "completed"
 		return nil
 	})
 	if err != nil {

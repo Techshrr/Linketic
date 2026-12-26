@@ -1959,7 +1959,7 @@ func (s *Service) HandleActPrivacy(w http.ResponseWriter, r *http.Request) {
 	}
 	newState := ""
 	switch input.Action {
-	case "complete", "resolve":
+	case "complete", "resolve", "retry":
 		newState = "completed"
 	case "reject":
 		newState = "rejected"
@@ -1967,67 +1967,140 @@ func (s *Service) HandleActPrivacy(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteBadRequest(w, r, "不支持的隐私请求处理动作。", nil)
 		return
 	}
-	if newState == "completed" {
-		var reqKind string
-		if err := s.Pool.QueryRow(r.Context(), `SELECT kind FROM privacy_requests WHERE id = $1`, prid).Scan(&reqKind); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+	var reqKind string
+	if err := s.Pool.QueryRow(r.Context(), `SELECT kind FROM privacy_requests WHERE id = $1`, prid).Scan(&reqKind); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			httpapi.WriteNotFound(w, r)
+			return
+		}
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	if input.Action == "retry" && reqKind != "close" {
+		httpapi.WriteBadRequest(w, r, "仅账号注销请求支持重试动作。", nil)
+		return
+	}
+	reqIDStr := logx.RequestIDFromContext(r.Context())
+	if newState == "completed" && reqKind == "close" {
+		cRes, cErr := privacy.FinalizeCloseRequest(r.Context(), s.Pool, s.Redis, s.Cipher, privacy.CloseOptions{
+			RequestID:    prid,
+			RequireDue:   false,
+			AllowOnHold:  true,
+			ActorKind:    "staff",
+			ActorID:      &p.StaffID,
+			RequestIDStr: reqIDStr,
+			ActionURL:    s.webURL("/contact"),
+		})
+		if cErr != nil {
+			if errors.Is(cErr, privacy.ErrCloseRequestNotFound) {
 				httpapi.WriteNotFound(w, r)
 				return
 			}
 			httpapi.WriteInternal(w, r)
 			return
 		}
-		if reqKind == "close" {
-			cRes, cErr := privacy.FinalizeCloseRequest(r.Context(), s.Pool, s.Redis, s.Cipher, privacy.CloseOptions{
-				RequestID:    prid,
-				RequireDue:   false,
-				ActorKind:    "staff",
-				ActorID:      &p.StaffID,
-				RequestIDStr: logx.RequestIDFromContext(r.Context()),
-				ActionURL:    s.webURL("/contact"),
-			})
-			if cErr != nil {
-				if errors.Is(cErr, privacy.ErrCloseRequestNotFound) {
-					httpapi.WriteNotFound(w, r)
-					return
-				}
-				httpapi.WriteInternal(w, r)
-				return
-			}
-			if cRes.Blocked {
-				httpx.WriteProblem(w, r, http.StatusConflict, "close_blocked", "账号注销存在阻断条件",
-					"请先解除以下阻断条件后再完成注销："+strings.Join(cRes.Blockers, "、"), map[string]string{"blockers": strings.Join(cRes.Blockers, ",")})
-				return
-			}
-			_ = writeStaffAudit(r.Context(), s.Pool, p, "staff.privacy_"+input.Action, "privacy_request", &prid, logx.RequestIDFromContext(r.Context()),
-				map[string]any{"state": "completed", "reason": input.Reason, "already_closed": cRes.AlreadyClosed, "cancelled": cRes.Cancelled})
-			outState := "completed"
-			outMsg := "账号注销已完成并停服个人空间与边缘资源。"
-			if cRes.Cancelled {
-				outState = "cancelled"
-				outMsg = "用户已撤销注销申请，请求已标记为取消。"
-			} else if cRes.AlreadyClosed {
-				outMsg = "该账号已完成注销。"
-			}
-			httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": outState, "reason": outMsg})
+		if cRes.Blocked || cRes.OnHold {
+			_ = writeStaffAudit(r.Context(), s.Pool, p, "staff.privacy_blocked", "privacy_request", &prid, reqIDStr,
+				map[string]any{"outcome": "blocked", "state": "on_hold", "blockers": cRes.Blockers, "action": input.Action, "reason": input.Reason})
+			httpx.WriteProblem(w, r, http.StatusConflict, "close_blocked", "账号注销存在阻断条件",
+				"请先解除以下阻断条件后再完成注销："+strings.Join(cRes.Blockers, "、"),
+				map[string]string{"state": "on_hold", "blockers": strings.Join(cRes.Blockers, ",")})
 			return
 		}
+		if cRes.NotDue {
+			_ = writeStaffAudit(r.Context(), s.Pool, p, "staff.privacy_not_due", "privacy_request", &prid, reqIDStr,
+				map[string]any{"outcome": "not_due", "state": cRes.State, "action": input.Action, "reason": input.Reason})
+			httpx.WriteProblem(w, r, http.StatusConflict, "close_not_due", "注销冷静期尚未届满",
+				"当前注销申请仍在冷静期内，暂不可完成注销。", map[string]string{"state": cRes.State})
+			return
+		}
+		if cRes.Cancelled {
+			_ = writeStaffAudit(r.Context(), s.Pool, p, "staff.privacy_cancelled", "privacy_request", &prid, reqIDStr,
+				map[string]any{"outcome": "cancelled", "state": "cancelled", "action": input.Action, "reason": input.Reason})
+			httpx.WriteProblem(w, r, http.StatusConflict, "privacy_request_cancelled", "注销申请已取消",
+				"用户已撤销该注销申请，无法再完成注销。", map[string]string{"state": "cancelled"})
+			return
+		}
+		if cRes.Rejected {
+			_ = writeStaffAudit(r.Context(), s.Pool, p, "staff.privacy_rejected", "privacy_request", &prid, reqIDStr,
+				map[string]any{"outcome": "rejected", "state": "rejected", "action": input.Action, "reason": input.Reason})
+			httpx.WriteProblem(w, r, http.StatusConflict, "privacy_request_rejected", "注销申请已驳回",
+				"该注销申请已被驳回，无法再完成注销。", map[string]string{"state": "rejected"})
+			return
+		}
+		if cRes.AlreadyClosed {
+			_ = writeStaffAudit(r.Context(), s.Pool, p, "staff.privacy_already_completed", "privacy_request", &prid, reqIDStr,
+				map[string]any{"outcome": "already_completed", "state": "completed", "already_closed": true, "action": input.Action, "reason": input.Reason})
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{
+				"state":          "completed",
+				"outcome":        "already_completed",
+				"already_closed": true,
+				"reason":         "该账号已完成注销。",
+			})
+			return
+		}
+		if cRes.Completed {
+			_ = writeStaffAudit(r.Context(), s.Pool, p, "staff.privacy_"+input.Action, "privacy_request", &prid, reqIDStr,
+				map[string]any{"outcome": "completed", "state": "completed", "already_closed": false, "reason": input.Reason})
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{
+				"state":          "completed",
+				"outcome":        "completed",
+				"already_closed": false,
+				"reason":         "账号注销已完成并停服个人空间与边缘资源。",
+			})
+			return
+		}
+		httpapi.WriteConflict(w, r, "privacy_request_finalized", "请求状态已变更", "当前隐私请求状态不允许完成注销。")
+		return
 	}
+	errFinalized := errors.New("privacy_request_finalized")
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
-		var reqKind string
+		var lockedKind, lockedState string
 		var reqUserID uuid.UUID
+		var jobID *uuid.UUID
 		if err := pgtx.QueryRow(r.Context(), `
-			UPDATE privacy_requests SET state = $2, finished_at = now() WHERE id = $1
-			RETURNING kind, user_id
-		`, prid, newState).Scan(&reqKind, &reqUserID); err != nil {
+			SELECT kind, state, user_id, job_id FROM privacy_requests WHERE id = $1 FOR UPDATE
+		`, prid).Scan(&lockedKind, &lockedState, &reqUserID, &jobID); err != nil {
 			return err
 		}
-		return writeStaffAudit(r.Context(), pgtx, p, "staff.privacy_"+input.Action, "privacy_request", &prid, logx.RequestIDFromContext(r.Context()),
+		if input.Action == "reject" {
+			if lockedState != "pending" && lockedState != "on_hold" {
+				return errFinalized
+			}
+			if _, err := pgtx.Exec(r.Context(), `
+				UPDATE privacy_requests SET state = 'rejected', finished_at = now() WHERE id = $1
+			`, prid); err != nil {
+				return err
+			}
+			if jobID != nil {
+				_, _ = pgtx.Exec(r.Context(), `UPDATE jobs SET state = 'failed', error_code = 'rejected', updated_at = now() WHERE id = $1`, *jobID)
+			}
+			if lockedKind == "close" {
+				_, _ = pgtx.Exec(r.Context(), `UPDATE users SET state = 'active' WHERE id = $1 AND state = 'closing'`, reqUserID)
+			}
+		} else {
+			if lockedState != "pending" && lockedState != "on_hold" {
+				return errFinalized
+			}
+			if _, err := pgtx.Exec(r.Context(), `
+				UPDATE privacy_requests SET state = $2, finished_at = now() WHERE id = $1
+			`, prid, newState); err != nil {
+				return err
+			}
+			if jobID != nil {
+				_, _ = pgtx.Exec(r.Context(), `UPDATE jobs SET state = 'succeeded', progress = 100, updated_at = now() WHERE id = $1`, *jobID)
+			}
+		}
+		return writeStaffAudit(r.Context(), pgtx, p, "staff.privacy_"+input.Action, "privacy_request", &prid, reqIDStr,
 			map[string]any{"state": newState, "reason": input.Reason})
 	})
 	if txErr != nil {
 		if errors.Is(txErr, pgx.ErrNoRows) {
 			httpapi.WriteNotFound(w, r)
+			return
+		}
+		if errors.Is(txErr, errFinalized) {
+			httpapi.WriteConflict(w, r, "privacy_request_finalized", "请求已处于终态", "该隐私请求已完成、取消或驳回，不能再修改状态。")
 			return
 		}
 		httpapi.WriteInternal(w, r)
