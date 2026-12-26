@@ -172,6 +172,57 @@ func TestRenderSiteTwoDomainSwitchesZeroResiduals(t *testing.T) {
 	}
 }
 
+func TestRenderSiteOfficialLinketicDomainPasses(t *testing.T) {
+	dir := t.TempDir()
+	for _, sub := range []string{"web", "dashboard", "admin", "bak-v113/web"} {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(rel, content string) {
+		if err := os.WriteFile(filepath.Join(dir, rel), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("web/index.html", `<!doctype html><html lang="zh-CN"><head><link rel="canonical" href="https://www.linketic.com/" /></head><body><a href="https://app.linketic.com/login">登录</a><a href="https://s.linketic.com/abc">短链</a><a href="https://f.linketic.com/file">文件</a></body></html>`)
+	write("dashboard/index.html", `<!doctype html><html lang="zh-CN"><head><title>控制台</title></head><body><a href="https://www.linketic.com">官网</a></body></html>`)
+	write("admin/index.html", `<!doctype html><html lang="zh-CN"><head><title>后台</title></head><body><a href="https://admin.linketic.com">后台</a></body></html>`)
+	bakOrig := `<!doctype html><html><body>http://127.0.0.1:4321 www.linketic.test</body></html>`
+	write("bak-v113/web/index.html", bakOrig)
+
+	args := []string{
+		"--static-dir", dir,
+		"--web-origin", "https://www.linketic.com",
+		"--app-origin", "https://app.linketic.com",
+		"--staff-origin", "https://admin.linketic.com",
+		"--short-host", "s.linketic.com",
+		"--file-host", "f.linketic.com",
+		"--saas-target", "s3.linketic.com",
+	}
+	if err := cmdRenderSite(args); err != nil {
+		t.Fatalf("正式域名 *.linketic.com 执行 render-site 必须成功，实际失败: %v", err)
+	}
+	if err := cmdRenderSite(append([]string{"--check"}, args...)); err != nil {
+		t.Fatalf("正式域名 *.linketic.com 执行 render-site --check 必须成功，实际失败: %v", err)
+	}
+	for _, app := range []string{"web", "dashboard", "admin"} {
+		rc, err := os.ReadFile(filepath.Join(dir, app, "runtime-config.js"))
+		if err != nil {
+			t.Fatalf("缺少 %s/runtime-config.js: %v", app, err)
+		}
+		txt := string(rc)
+		for _, want := range []string{"https://www.linketic.com", "https://app.linketic.com", "https://admin.linketic.com", "s.linketic.com", "f.linketic.com", "s3.linketic.com"} {
+			if !strings.Contains(txt, want) {
+				t.Errorf("%s/runtime-config.js 缺少 %q: %s", app, want, txt)
+			}
+		}
+	}
+	bakAfter, err := os.ReadFile(filepath.Join(dir, "bak-v113/web/index.html"))
+	if err != nil || string(bakAfter) != bakOrig {
+		t.Fatalf("render-site 不得修改或扫描 bak-* 备份目录")
+	}
+}
+
 func makeFakePackage(t *testing.T, root string, withProdSignoff bool) {
 	t.Helper()
 	mustWrite := func(rel, content string) {

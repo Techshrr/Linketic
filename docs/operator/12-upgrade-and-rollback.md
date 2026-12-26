@@ -27,7 +27,7 @@
 
 打开运营后台「系统设置 → 系统升级」（`/settings/upgrade`）：
 
-![v1.1.4 运营后台系统升级页（Docker 容器部署模式提示与禁用宿主机执行）](../../artifacts/audit/v114-fe-verify/admin-upgrade-docker-1440-light.png)
+![v1.1.4 运营后台系统升级页（Docker 容器部署模式提示与禁用宿主机执行）](../assets/previews/admin-upgrade-docker-1440-light.png)
 
 - **在线执行默认关闭**（`UPGRADE_ALLOW_LIVE_EXEC=false`）：此时页面**仅开放只读检查、上传校验与 Dry-run 演练**，点击演练不会替换任何真实二进制或重启服务，**不能把“点一下按钮就在线升级”误解为默认开启**！
 - **Docker 部署模式**（v1.1.4 新增 `deploy_mode: "docker"`）：后台明确识别当前为容器部署，**严禁调用宿主机 `systemctl` 升级助手**，并提示改用宝塔 / 1Panel / Docker Compose CLI 更新。

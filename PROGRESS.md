@@ -1,6 +1,10 @@
 # 实施进度
 
-> **当前状态（2026-12-27 01:57，推进 PR 与 CI 验收）**：已基于 `main`（`417c29c` / `v1.1.3`）在独立分支 **`release/v1.1.4`** 完成 R2 交付包全部代码、安装器、Docker 三路线（**`verify_docker_routes.mjs` 30/30 PASS**）、站长手册（21 份 + 4 个离线 HTML）、`README.md` 重整、测试服遗留 4 项安全处置及独立交叉验收（`qa-auditor` 抓到并闭环两处 P1）。现准备推送分支发起面向 `main` 的 PR 并运行免费 GitHub Actions CI（含 Linux `go test -race`）。
+> **当前状态（2026-12-27，`v1.1.5` 补丁修复）**：基于 `main`（`a5fec46` / Tag `v1.1.4`）在 `fix/v1.1.5-render-site-and-previews` 修复两处问题：1）`cmd/linketic-cli/render_site.go` 彻底移除对 `*.linketic.com` 的硬编码残留封禁并限定仅扫描 `web`/`dashboard`/`admin` 静态子目录（绝不误扫 `bak-*` 备份目录），补单测 `TestRenderSiteOfficialLinketicDomainPasses`；2）将 10 张已确认脱敏预览图入库 `docs/assets/previews/`，修复 GitHub `README.md` 与 `docs/operator/*.md` 裂图。
+
+---
+
+> **历史记录（2026-12-27 `v1.1.4` 正式发版）**：PR #7 合入 `main`（`a5fec460de0aca43370af8fae65419fbda6a1aaf`），PR CI `51986162183` 与 `main` CI `51986455832` 双 3/3 `pass`，已发布正式 Release `v1.1.4` 并完成测试服升级验收。
 
 ## 2026-12-27 · v1.1.4（R2）核心开发、测试服 4 项安全处置与独立验收
 

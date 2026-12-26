@@ -4,6 +4,17 @@ import { StatusBadge } from "@linketic/ui";
 
 const RELEASES = [
   {
+    version: "v1.1.5",
+    tone: "ok" as const,
+    icon: "ok" as const,
+    title: "修复 *.linketic.com 正式域名 render-site 误报与 GitHub 预览图显示",
+    items: [
+      "修复 linketic-cli render-site 将 www/app/admin/s/f.linketic.com 硬编码判定为待替换残留的问题：正式部署在 *.linketic.com（含 linketic.com / www / app / admin / s / f / s3）时返回 exit 0 与空 residuals。",
+      "修复 render-site 传入安装根目录（如 /opt/linketic）时误扫 bak-* 备份目录的问题，现严格仅扫描 web / dashboard / admin 静态子目录。",
+      "将 10 张已脱敏产品预览截图正式入库 docs/assets/previews/，修复 GitHub README 与站长手册预览图裂图。",
+    ],
+  },
+  {
     version: "v1.1.4",
     tone: "ok" as const,
     icon: "ok" as const,

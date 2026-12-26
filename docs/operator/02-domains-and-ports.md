@@ -108,4 +108,4 @@ caddy validate --config /etc/caddy/Caddyfile
 
 ## 5. 访客异常页预览（脱敏参考）
 
-![短链访客 404 页面脱敏截图](../../artifacts/audit/v113-staging-verify/edge-404-1440-light.png)
+![短链访客 404 页面脱敏截图](../assets/previews/edge-404-1440-light.png)

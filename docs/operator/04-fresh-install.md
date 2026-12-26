@@ -57,4 +57,4 @@
 
 安装完毕后，请先打开官网 `https://www.example.com`、控制台 `https://app.example.com` 与后台 `https://admin.example.com/login` 确认均可正常加载且无证书报错，然后进入 [05 · 配置参考与首次接管](05-config-and-admin-takeover.md)。
 
-![控制台登录页脱敏截图](../../artifacts/audit/v113-staging-verify/app-login-1440-light.png)
+![控制台登录页脱敏截图](../assets/previews/app-login-1440-light.png)

@@ -121,4 +121,4 @@ bash ./docker-ctl.sh admin-init
 3. **操作要点**：确认顶部角色显示「超级管理员 · Root 直通」。日常审核/客服/财务建议另建对应岗位账号（`security` / `review` / `support` / `finance` / `ops`），遵循最小权限原则。
 4. **权限不足排查**：若某岗位员工打开设置页提示 403，属于服务端权限隔离正常工作，需由 `super_admin` 调整或操作。
 
-![运营工作台脱敏截图](../../artifacts/audit/v113-staging-verify/admin-overview-1440-light.png)
+![运营工作台脱敏截图](../assets/previews/admin-overview-1440-light.png)
