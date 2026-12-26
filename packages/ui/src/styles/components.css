@@ -1273,25 +1273,31 @@
 .lk-copy-row {
   display: flex;
   align-items: stretch;
-  gap: var(--s2);
+  gap: 10px;
   min-width: 0;
+  width: 100%;
 }
 
 .lk-copy-input {
-  flex: 1 1 auto;
+  flex: 1 1 0%;
+  width: 100%;
   min-width: 0;
   min-height: var(--control-height);
-  padding: 8px 12px;
+  padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
   background: var(--surface-subtle);
   color: var(--fg);
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 12px;
   line-height: 20px;
   transition: border-color 150ms var(--ease-standard),
     background-color 150ms var(--ease-standard),
     box-shadow 150ms var(--ease-standard);
+}
+
+.lk-copy-btn {
+  flex-shrink: 0;
 }
 
 .lk-copy-input:focus-visible {

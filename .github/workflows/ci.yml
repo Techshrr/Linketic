@@ -94,9 +94,18 @@ jobs:
       - name: 空库迁移、db-smoke、幂等种子与竞态单测
         env:
           APP_ENV: test
+          REGION: global
           PGTZ: UTC
           POSTGRES_DSN: postgres://linketic_ci:ci_ephemeral_only_password@127.0.0.1:54329/linketic_test?sslmode=disable
           REDIS_URL: redis://127.0.0.1:63799/0
+          SMTP_TEST_HOST: 127.0.0.1
+          SMTP_TEST_PORT: "10259"
+          MAIL_MODE: mailpit
+          WEB_ORIGIN: http://127.0.0.1:4321
+          APP_ORIGIN: http://127.0.0.1:5173
+          STAFF_ORIGIN: http://127.0.0.1:5174
+          LINKETIC_MAILPIT_URL: http://127.0.0.1:8025
+          LINKETIC_APP_ORIGIN: http://127.0.0.1:5173
         run: |
           goose -dir db/postgres postgres "$POSTGRES_DSN" up
           test "$(psql -X "$POSTGRES_DSN" -Atc 'SHOW TimeZone')" = UTC
@@ -122,6 +131,9 @@ jobs:
           SMTP_TEST_HOST: 127.0.0.1
           SMTP_TEST_PORT: "10259"
           MAIL_MODE: mailpit
+          WEB_ORIGIN: http://127.0.0.1:4321
+          APP_ORIGIN: http://127.0.0.1:5173
+          STAFF_ORIGIN: http://127.0.0.1:5174
           AUTH_MODE: local_fixture
           THREAT_MODE: fixture
           BILLING_MODE: fixture

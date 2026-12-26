@@ -268,6 +268,9 @@ var (
 func (s *Service) applyStripeEvent(ctx context.Context, pgtx pgx.Tx, ev stripeEvent, eventTime time.Time) error {
 	obj := ev.Data.Object
 	subRef := obj.SubscriptionID()
+	if subRef == "" && obj.ID != "" && (ev.Type == "customer.subscription.deleted" || ev.Type == "customer.subscription.updated" || strings.HasPrefix(obj.ID, "sub_")) {
+		subRef = strings.TrimSpace(obj.ID)
+	}
 	var wid uuid.UUID
 	if rawWID := obj.Meta("workspace_id"); rawWID != "" {
 		parsed, err := uuid.Parse(rawWID)
@@ -429,6 +432,11 @@ func (s *Service) handleCheckoutSessionCompleted(ctx context.Context, pgtx pgx.T
 			ON CONFLICT (workspace_id, source_key) DO UPDATE SET benefits = EXCLUDED.benefits, ends_at = EXCLUDED.ends_at
 		`, id.NewV7(), wid, "stripe:cs:"+sessRef, benefits, periodStart, periodEnd)
 		_, _ = pgtx.Exec(ctx, `UPDATE workspaces SET plan_id = $2 WHERE id = $1`, wid, planID)
+		s.enqueueOwnerBillingMail(ctx, pgtx, wid, "paid", "billing_paid_cs:"+invRef, map[string]string{
+			"amount":  formatMoneyMinor(cur, amt),
+			"ref":     invRef,
+			"expires": periodEnd.UTC().Format("2006-01-02"),
+		})
 	}
 	return nil
 }
@@ -599,6 +607,11 @@ func (s *Service) handleInvoicePaid(ctx context.Context, pgtx pgx.Tx, wid uuid.U
 		RequestID: id.NewV7().String(),
 		Facts:     map[string]any{"provider_ref": invRef, "amount_minor": obj.AmountPaid, "currency": cur},
 	})
+	s.enqueueOwnerBillingMail(ctx, pgtx, wid, "paid", "billing_paid:"+invRef, map[string]string{
+		"amount":  formatMoneyMinor(cur, obj.AmountPaid),
+		"ref":     invRef,
+		"expires": periodEnd.UTC().Format("2006-01-02"),
+	})
 	return nil
 }
 
@@ -627,6 +640,17 @@ func (s *Service) handleInvoiceFailed(ctx context.Context, pgtx pgx.Tx, wid uuid
 		Event: "billing.payment_failed", ObjectKind: "workspace", ObjectID: &wid,
 		RequestID: id.NewV7().String(),
 		Facts:     map[string]any{"provider_ref": invRef, "at": eventTime.Format(time.RFC3339)},
+	})
+	refLabel := invRef
+	if refLabel == "" {
+		refLabel = subRef
+	}
+	if refLabel == "" {
+		refLabel = wid.String()[:8]
+	}
+	s.enqueueOwnerBillingMail(ctx, pgtx, wid, "payment_failed", "billing_payment_failed:"+refLabel+":"+eventTime.UTC().Format("20060102"), map[string]string{
+		"ref":     refLabel,
+		"expires": eventTime.UTC().AddDate(0, 0, 7).Format("2006-01-02"),
 	})
 	return nil
 }
@@ -711,6 +735,12 @@ func (s *Service) handleChargeRefunded(ctx context.Context, pgtx pgx.Tx, wid uui
 		RequestID: id.NewV7().String(),
 		Facts:     map[string]any{"provider_ref": invRef, "amount_refunded": refundAmt, "full": fullRefund},
 	})
+	if refundAmt > 0 {
+		s.enqueueOwnerBillingMail(ctx, pgtx, wid, "refunded", "billing_refunded:"+obj.ID, map[string]string{
+			"amount": formatMoneyMinor(obj.Currency, refundAmt),
+			"ref":    invRef,
+		})
+	}
 	return nil
 }
 
@@ -755,6 +785,13 @@ func (s *Service) handleSubscriptionDeleted(ctx context.Context, pgtx pgx.Tx, wi
 		Event: "billing.downgraded_assets_preserved", ObjectKind: "workspace", ObjectID: &wid,
 		RequestID: id.NewV7().String(),
 		Facts:     map[string]any{"files_preserved": filesKept, "domains_preserved": domainsKept},
+	})
+	subKey := obj.ID
+	if subKey == "" {
+		subKey = wid.String()[:8]
+	}
+	s.enqueueOwnerBillingMail(ctx, pgtx, wid, "downgrade", "billing_downgrade:"+subKey+":"+eventTime.UTC().Format("20060102"), map[string]string{
+		"time": eventTime.UTC().Format("2006-01-02 15:04 UTC"),
 	})
 	return nil
 }

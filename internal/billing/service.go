@@ -822,7 +822,10 @@ func (s *Service) enqueueOwnerBillingMail(ctx context.Context, pgtx pgx.Tx, wid 
 	`, wid).Scan(&ownerEmail, &emailKey, &wsSlug); err != nil {
 		return
 	}
-	actionURL := strings.TrimRight(s.Config.AppOrigin, "/") + "/w/" + wsSlug + "/billing"
+	actionURL := strings.TrimRight(s.Config.AppOrigin, "/") + "/account/profile"
+	if strings.TrimSpace(wsSlug) != "" {
+		actionURL = strings.TrimRight(s.Config.AppOrigin, "/") + "/w/" + strings.TrimSpace(wsSlug) + "/billing"
+	}
 	mailID := id.NewV7()
 	aad := "mail:" + mailID.String()
 	rc, err := s.Cipher.Encrypt([]byte(ownerEmail), []byte(aad))
@@ -844,4 +847,12 @@ func (s *Service) enqueueOwnerBillingMail(ctx context.Context, pgtx pgx.Tx, wid 
 			"vars":             vars,
 		},
 	})
+}
+
+func formatMoneyMinor(currency string, amountMinor int64) string {
+	cur := strings.ToUpper(strings.TrimSpace(currency))
+	if cur == "" {
+		cur = "USD"
+	}
+	return fmt.Sprintf("%s %.2f", cur, float64(amountMinor)/100.0)
 }

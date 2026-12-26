@@ -16,6 +16,7 @@ import (
 
 	"github.com/linketic/linketic/internal/adapter/mail"
 	"github.com/linketic/linketic/internal/httpapi"
+	"github.com/linketic/linketic/internal/messaging"
 	"github.com/linketic/linketic/internal/platform/httpx"
 	"github.com/linketic/linketic/internal/platform/id"
 	"github.com/linketic/linketic/internal/platform/jsonx"
@@ -912,10 +913,11 @@ func (s *Service) HandleUpdateLegalSettings(w http.ResponseWriter, r *http.Reque
 }
 
 type updateLegalDocInput struct {
-	Title     string `json:"title"`
-	Markdown  string `json:"markdown"`
-	Version   string `json:"version"`
-	Published bool   `json:"published"`
+	Title       string `json:"title"`
+	Markdown    string `json:"markdown"`
+	Version     string `json:"version"`
+	Published   bool   `json:"published"`
+	NotifyUsers bool   `json:"notify_users"`
 }
 
 func (s *Service) HandleUpdateLegalDoc(w http.ResponseWriter, r *http.Request) {
@@ -951,20 +953,23 @@ func (s *Service) HandleUpdateLegalDoc(w http.ResponseWriter, r *http.Request) {
 	digestHex := hex.EncodeToString(sum[:])
 
 	errImmutable := errors.New("version_immutable")
+	notifiedUsers := 0
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		var legalVersionID uuid.UUID
 		if input.Published {
 			var existingDigest string
 			qErr := pgtx.QueryRow(r.Context(), `
-				SELECT digest FROM legal_versions WHERE document = $1 AND version = $2 FOR UPDATE
-			`, slug, ver).Scan(&existingDigest)
+				SELECT id, digest FROM legal_versions WHERE document = $1 AND version = $2 FOR UPDATE
+			`, slug, ver).Scan(&legalVersionID, &existingDigest)
 			if qErr == nil && existingDigest != digestHex {
 				return errImmutable
 			}
 			if errors.Is(qErr, pgx.ErrNoRows) {
+				legalVersionID = id.NewV7()
 				if _, err := pgtx.Exec(r.Context(), `
 					INSERT INTO legal_versions (id, document, version, digest, content_key, title, rendered_markdown, published_by, is_immutable, effective_at)
 					VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, now())
-				`, id.NewV7(), slug, ver, digestHex, "legal:"+slug+":"+ver, title, renderedMD, p.StaffID); err != nil {
+				`, legalVersionID, slug, ver, digestHex, "legal:"+slug+":"+ver, title, renderedMD, p.StaffID); err != nil {
 					return err
 				}
 			}
@@ -982,8 +987,73 @@ func (s *Service) HandleUpdateLegalDoc(w http.ResponseWriter, r *http.Request) {
 		`, slug, title, md, ver, input.Published, p.StaffID); err != nil {
 			return err
 		}
+		// 仅当超管显式同时勾选 Published 与 NotifyUsers 时，为活跃已验证用户幂等广播政策更新邮件
+		if input.Published && input.NotifyUsers {
+			rows, qErr := pgtx.Query(r.Context(), `
+				SELECT DISTINCT u.id, ue.address, ue.email_key
+				FROM users u
+				JOIN user_emails ue ON ue.user_id = u.id AND ue.is_primary = true
+				WHERE u.state = 'active' AND ue.verified_at IS NOT NULL
+				ORDER BY u.id
+			`)
+			if qErr != nil {
+				return qErr
+			}
+			type recipient struct {
+				uid      uuid.UUID
+				addr     string
+				emailKey string
+			}
+			var recipients []recipient
+			for rows.Next() {
+				var rec recipient
+				if rows.Scan(&rec.uid, &rec.addr, &rec.emailKey) == nil {
+					recipients = append(recipients, rec)
+				}
+			}
+			rows.Close()
+			effTime := time.Now().UTC().Format("2006-01-02 15:04 UTC")
+			policyURL := s.webURL("/legal/" + slug)
+			for _, rec := range recipients {
+				bizKey := fmt.Sprintf("policy:%s:%s:%s", slug, ver, rec.uid.String())
+				sent, err := messaging.EnqueueEmailMail(r.Context(), pgtx, s.Cipher, rec.addr, rec.emailKey, messaging.MailRequest{
+					TemplateKey: "policy",
+					BusinessKey: bizKey,
+					ActionURL:   policyURL,
+					Vars: map[string]string{
+						"document": title,
+						"time":     effTime,
+					},
+				})
+				if err == nil && sent {
+					notifiedUsers++
+					if legalVersionID != uuid.Nil {
+						if sp, spErr := pgtx.Begin(r.Context()); spErr == nil {
+							_, insErr := sp.Exec(r.Context(), `
+								INSERT INTO legal_events (id, user_id, version_id, source, action, purpose)
+								SELECT $1, u.id, $3, $4, 'notice', $5
+								FROM users u WHERE u.id = $2
+							`, id.NewV7(), rec.uid, legalVersionID, "staff:"+p.StaffID.String(), "policy_mail:"+ver)
+							if insErr == nil {
+								_ = sp.Commit(r.Context())
+							} else {
+								_ = sp.Rollback(r.Context())
+							}
+						}
+					}
+				}
+			}
+		}
 		return writeStaffAudit(r.Context(), pgtx, p, "staff.legal_doc_updated", "legal_doc", nil, logx.RequestIDFromContext(r.Context()),
-			map[string]any{"slug": slug, "version": ver, "published": input.Published, "digest": digestHex, "super_admin_override": true})
+			map[string]any{
+				"slug":                 slug,
+				"version":              ver,
+				"published":            input.Published,
+				"notify_users":         input.Published && input.NotifyUsers,
+				"notified_users":       notifiedUsers,
+				"digest":               digestHex,
+				"super_admin_override": true,
+			})
 	})
 	if txErr != nil {
 		if errors.Is(txErr, errImmutable) {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,6 +15,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/linketic/linketic/internal/adapter/threat"
+	"github.com/linketic/linketic/internal/messaging"
 	"github.com/linketic/linketic/internal/platform/crypto"
 	"github.com/linketic/linketic/internal/platform/id"
 	"github.com/linketic/linketic/internal/platform/outbox"
@@ -43,6 +45,9 @@ type Worker struct {
 	Redis           *goredis.Client
 	Scanner         threat.Scanner
 	ScannerResolver func(ctx context.Context) (threat.Scanner, string, error)
+	Cipher          *crypto.Cipher
+	AppOrigin       string
+	WebOrigin       string
 	Logger          *slog.Logger
 }
 
@@ -179,6 +184,28 @@ func (w *Worker) HandleOutbox(ctx context.Context, rec outbox.Record) error {
 				if err := finalizeReservation(ctx, pgtx, wsID, resID, reservePeriodKey, false); err != nil {
 					return err
 				}
+			}
+			if w.Cipher != nil {
+				appealBase := strings.TrimRight(strings.TrimSpace(w.AppOrigin), "/")
+				if appealBase == "" {
+					appealBase = "http://127.0.0.1:5173"
+				}
+				reasonText := strings.TrimSpace(scanRes.Reason)
+				if reasonText == "" {
+					reasonText = "目标地址未通过安全策略校验"
+				}
+				wsCopy := wsID
+				_, _ = messaging.EnqueueUserMail(ctx, pgtx, w.Cipher, createdBy, messaging.MailRequest{
+					WorkspaceID:      &wsCopy,
+					TemplateKey:      "restricted",
+					BusinessKey:      fmt.Sprintf("restricted:scan:%s:%d", resID.String(), p.Version),
+					ActionURL:        appealBase + "/appeals",
+					OptionalCategory: "resource_moderation",
+					Vars: map[string]string{
+						"reason": reasonText,
+						"ref":    resID.String(),
+					},
+				})
 			}
 		default:
 			// 超时/故障：保持未发布（draft/error），绝不自动判安全

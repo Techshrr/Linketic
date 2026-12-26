@@ -18,6 +18,7 @@ import (
 
 	"github.com/linketic/linketic/internal/adapter/filescan"
 	"github.com/linketic/linketic/internal/adapter/storage"
+	"github.com/linketic/linketic/internal/messaging"
 	"github.com/linketic/linketic/internal/platform/audit"
 	"github.com/linketic/linketic/internal/platform/crypto"
 	"github.com/linketic/linketic/internal/platform/id"
@@ -49,6 +50,9 @@ type FileWorker struct {
 	Scanner         filescan.Scanner
 	ScannerResolver func(ctx context.Context) (filescan.Scanner, string, error)
 	Storage         *storage.Client
+	Cipher          *crypto.Cipher
+	AppOrigin       string
+	WebOrigin       string
 	Logger          *slog.Logger
 }
 
@@ -247,6 +251,29 @@ func (w *FileWorker) HandleOutbox(ctx context.Context, rec outbox.Record) error 
 				if err := finalizeBytesReservation(ctx, pgtx, wsID, dbUploadID, fileID, reservePeriod, dbSize, false); err != nil {
 					return err
 				}
+			}
+			// 校验可选通知偏好（resource_moderation）并幂等入队 scan_rejected 邮件
+			if w.Cipher != nil {
+				appealBase := strings.TrimRight(strings.TrimSpace(w.AppOrigin), "/")
+				if appealBase == "" {
+					appealBase = "http://127.0.0.1:5173"
+				}
+				reasonText := strings.TrimSpace(scanRes.Reason)
+				if reasonText == "" {
+					reasonText = "未通过安全策略校验"
+				}
+				wsCopy := wsID
+				_, _ = messaging.EnqueueUserMail(ctx, pgtx, w.Cipher, createdBy, messaging.MailRequest{
+					WorkspaceID:      &wsCopy,
+					TemplateKey:      "scan_rejected",
+					BusinessKey:      "scan_rejected:" + fileID.String(),
+					ActionURL:        appealBase + "/appeals",
+					OptionalCategory: "resource_moderation",
+					Vars: map[string]string{
+						"reason": reasonText,
+						"ref":    fileID.String(),
+					},
+				})
 			}
 			// 若已有资源引用该文件，立即暂停并写 edge_changes 撤下
 			rows, err := pgtx.Query(ctx, `

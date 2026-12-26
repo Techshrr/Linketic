@@ -754,6 +754,7 @@ export function LegalSettingsPage() {
   const [docTitle, setDocTitle] = useState("");
   const [docVersion, setDocVersion] = useState("v1.0");
   const [docPublished, setDocPublished] = useState(false);
+  const [docNotifyUsers, setDocNotifyUsers] = useState(false);
   const [docMarkdown, setDocMarkdown] = useState("");
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
@@ -781,6 +782,7 @@ export function LegalSettingsPage() {
     setDocTitle(activeDoc.title);
     setDocVersion(activeDoc.version);
     setDocPublished(activeDoc.published);
+    setDocNotifyUsers(false);
     setDocMarkdown(activeDoc.markdown);
     setFeedback(null);
   }, [activeDoc?.slug]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -804,7 +806,10 @@ export function LegalSettingsPage() {
         body: JSON.stringify(varsDraft),
       });
       await query.refetch();
-      setFeedback({ tone: "ok", text: "法律主体参数已保存，已发布文档将自动替换变量。" });
+      setFeedback({
+        tone: "ok",
+        text: "法律主体参数已保存，将在草稿预览及下次发布新版本时自动替换变量，已发布的不可变快照不受影响。",
+      });
     } catch (err) {
       setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存失败。" });
     } finally {
@@ -824,14 +829,18 @@ export function LegalSettingsPage() {
           title: docTitle.trim(),
           version: docVersion.trim(),
           published: docPublished,
+          notify_users: docPublished && docNotifyUsers,
           markdown: docMarkdown,
         }),
       });
+      setDocNotifyUsers(false);
       await query.refetch();
       setFeedback({
         tone: "ok",
         text: docPublished
-          ? `「${docTitle}」（${docVersion}）已发布并同步写入注册同意版本表。`
+          ? docNotifyUsers
+            ? `「${docTitle}」（${docVersion}）已发布，并已入队向活跃已验证用户发送政策更新通知邮件。`
+            : `「${docTitle}」（${docVersion}）已发布并同步写入注册同意版本表。`
           : `「${docTitle}」已保存为草稿。`,
       });
     } catch (err) {
@@ -870,7 +879,7 @@ export function LegalSettingsPage() {
           <form className="adm-panel space-y-5 p-6" onSubmit={handleSaveVars} noValidate>
             <div>
               <h2 className="text-sm font-semibold text-[var(--fg)]">全局主体参数（自动替换文档中的 {`{{token}}`}）</h2>
-              <p className="mt-1 text-xs text-[var(--muted)]">修改后将在 `/api/v1/legal/public/{`{slug}`}` 与文档预览中实时替换生效。</p>
+              <p className="mt-1 text-xs text-[var(--muted)]">修改后将在草稿预览及下次发布新版本时自动替换变量，已发布的不可变快照不受影响。</p>
             </div>
             <div className="grid gap-4 md:grid-cols-2">
               {LEGAL_VAR_LABELS.map((item) => (
@@ -930,7 +939,34 @@ export function LegalSettingsPage() {
                       <div className="text-sm font-medium text-[var(--fg)]">正式发布此文档</div>
                       <div className="text-xs text-[var(--muted)]">发布后将同步写入注册同意版本表并向官网公开接口提供。</div>
                     </div>
-                    <input type="checkbox" disabled={!canEdit} checked={docPublished} onChange={(e) => setDocPublished(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[var(--brand)]" />
+                    <input
+                      type="checkbox"
+                      disabled={!canEdit}
+                      checked={docPublished}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setDocPublished(checked);
+                        if (!checked) setDocNotifyUsers(false);
+                      }}
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                    />
+                  </label>
+                  <label className={`adm-toggle-row ${canEdit && docPublished ? "cursor-pointer" : "opacity-60"}`}>
+                    <div>
+                      <div className="text-sm font-medium text-[var(--fg)]">
+                        发布后向活跃已验证用户发送「服务政策更新」通知邮件（默认关闭）
+                      </div>
+                      <div className="text-xs text-[var(--muted)]">
+                        仅在勾选「正式发布此文档」且显式开启本选项时触发通知广播，避免误发。
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      disabled={!canEdit || !docPublished}
+                      checked={docPublished && docNotifyUsers}
+                      onChange={(e) => setDocNotifyUsers(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                    />
                   </label>
                   <Field label="Markdown 正文" required>
                     {(props) => (
@@ -953,17 +989,17 @@ export function LegalSettingsPage() {
                   ) : null}
                 </section>
 
-                <section className="adm-panel flex flex-col overflow-hidden">
-                  <div className="flex items-center justify-between border-b border-[var(--line)] px-5 py-3">
-                    <h2 className="text-sm font-semibold text-[var(--fg)]">安全实时渲染预览（含变量替换）</h2>
-                    <StatusBadge tone={docPublished ? "ok" : "warn"} label={docPublished ? "将正式发布" : "审阅草稿"} />
-                  </div>
-                  <div
-                    className="adm-legal-preview max-h-[680px] overflow-y-auto p-6"
-                    // previewHtml 已通过 renderSafeMarkdownPreview 全量 HTML 转义
-                    dangerouslySetInnerHTML={{ __html: previewHtml }}
-                  />
-                </section>
+        <section className="adm-panel flex flex-col overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-5 py-3">
+            <h2 className="text-sm font-semibold text-[var(--fg)]">安全实时渲染预览（含变量替换）</h2>
+            <StatusBadge tone={docPublished ? "ok" : "warn"} label={docPublished ? "将正式发布" : "审阅草稿"} />
+          </div>
+          <div
+            className="adm-legal-preview max-h-[680px] overflow-y-auto p-6"
+            // previewHtml 已通过 renderSafeMarkdownPreview 全量 HTML 转义
+            dangerouslySetInnerHTML={{ __html: previewHtml }}
+          />
+        </section>
               </form>
             ) : null}
           </div>

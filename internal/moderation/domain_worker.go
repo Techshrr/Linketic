@@ -15,7 +15,9 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	domainadapter "github.com/linketic/linketic/internal/adapter/domain"
+	"github.com/linketic/linketic/internal/messaging"
 	"github.com/linketic/linketic/internal/platform/audit"
+	"github.com/linketic/linketic/internal/platform/crypto"
 	"github.com/linketic/linketic/internal/platform/id"
 	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/tx"
@@ -48,7 +50,23 @@ type DomainWorker struct {
 	Redis            *goredis.Client
 	Provider         domainadapter.Provider
 	ProviderResolver func(ctx context.Context) (domainadapter.Provider, string, error)
+	Cipher           *crypto.Cipher
+	AppOrigin        string
+	WebOrigin        string
 	Logger           *slog.Logger
+}
+
+func (w *DomainWorker) domainsURL(ctx context.Context, pgtx pgx.Tx, wsID uuid.UUID) string {
+	base := strings.TrimRight(strings.TrimSpace(w.AppOrigin), "/")
+	if base == "" {
+		base = "http://127.0.0.1:5173"
+	}
+	var slug string
+	_ = pgtx.QueryRow(ctx, `SELECT slug FROM workspaces WHERE id = $1`, wsID).Scan(&slug)
+	if strings.TrimSpace(slug) == "" {
+		return base + "/account/profile"
+	}
+	return base + "/w/" + strings.TrimSpace(slug) + "/domains"
 }
 
 // resolveProvider 解析当前生效的域名适配器。若注入了 ProviderResolver，解析失败绝不回落启动 w.Provider。
@@ -339,6 +357,21 @@ func (w *DomainWorker) HandleVerify(ctx context.Context, rec outbox.Record) erro
 				"version":     newVer,
 			},
 		})
+		if w.Cipher != nil && (newState == "active" || newState == "failed") {
+			tplKey := "domain_ok"
+			if newState == "failed" {
+				tplKey = "dns_error"
+			}
+			wsCopy := wsID
+			_, _ = messaging.EnqueueWorkspaceOwnerMail(ctx, pgtx, w.Cipher, wsID, messaging.MailRequest{
+				WorkspaceID:      &wsCopy,
+				TemplateKey:      tplKey,
+				BusinessKey:      fmt.Sprintf("%s:%s:%d", tplKey, domID.String(), newVer),
+				ActionURL:        w.domainsURL(ctx, pgtx, wsID),
+				OptionalCategory: "resource_moderation",
+				Vars:             map[string]string{"host": hostname},
+			})
+		}
 		return nil
 	})
 	if txErr != nil {
@@ -588,6 +621,17 @@ func (w *DomainWorker) HandleDetach(ctx context.Context, rec outbox.Record) erro
 				"version":              newVer,
 			},
 		})
+		if w.Cipher != nil {
+			wsCopy := wsID
+			_, _ = messaging.EnqueueWorkspaceOwnerMail(ctx, pgtx, w.Cipher, wsID, messaging.MailRequest{
+				WorkspaceID:      &wsCopy,
+				TemplateKey:      "detached",
+				BusinessKey:      fmt.Sprintf("detached:%s:%d", domID.String(), newVer),
+				ActionURL:        w.domainsURL(ctx, pgtx, wsID),
+				OptionalCategory: "resource_moderation",
+				Vars:             map[string]string{"host": curHost},
+			})
+		}
 		return nil
 	})
 	if txErr != nil {

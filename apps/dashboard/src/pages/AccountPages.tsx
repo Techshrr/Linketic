@@ -838,24 +838,14 @@ export function PrivacyPage() {
 
           <section className="dash-panel space-y-3 p-6">
             <h2 className="text-base font-semibold text-[var(--fg)]">导出个人数据</h2>
-            <p className="text-sm text-[var(--muted)]">
-              发起异步导出任务后，系统会生成短时有效的加密下载任务，完成后需鉴权访问。
+            <p className="text-sm leading-relaxed text-[var(--muted)]">
+              自助在线导出功能暂未开放。如需导出账号档案或相关记录副本，请通过工单中心提交人工数据导出申请，支持团队核验身份后协助办理。
             </p>
-            <Button
-              variant="secondary"
-              onClick={() =>
-                void runWithStepUp(async () => {
-                  const job = await requestPrivacyAction("export", "用户主动申请导出个人数据");
-                  setLastJobId(job.id);
-                  setNotice({ tone: "ok", text: `已创建数据导出任务（任务 ID：${job.id}，状态：${formatJobStateZh(job.state)}）。` });
-                })
-              }
-            >
-              申请导出个人数据
-            </Button>
-            {lastJobId ? (
-              <p className="lk-mono text-xs text-[var(--muted)]">最近任务编号：{lastJobId}</p>
-            ) : null}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <Link to="/tickets" className="lk-btn lk-btn-secondary lk-btn-md no-underline">
+                前往工单中心申请导出
+              </Link>
+            </div>
           </section>
 
           <section className="dash-panel space-y-3 p-6">

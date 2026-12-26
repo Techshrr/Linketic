@@ -105,6 +105,9 @@ func main() {
 		Redis:           rdb,
 		Scanner:         scanner,
 		ScannerResolver: settingsSvc.ResolveThreatScanner,
+		Cipher:          cipher,
+		AppOrigin:       cfg.AppOrigin,
+		WebOrigin:       cfg.WebOrigin,
 		Logger:          logger,
 	}
 	domainProvider, err := domain.NewProviderFromConfig(cfg)
@@ -122,6 +125,9 @@ func main() {
 		Redis:            rdb,
 		Provider:         domainProvider,
 		ProviderResolver: settingsSvc.ResolveDomainProvider,
+		Cipher:           cipher,
+		AppOrigin:        cfg.AppOrigin,
+		WebOrigin:        cfg.WebOrigin,
 		Logger:           logger,
 	}
 	fileScanner, err := filescan.NewScannerFromConfig(cfg)
@@ -146,6 +152,9 @@ func main() {
 		Scanner:         fileScanner,
 		ScannerResolver: settingsSvc.ResolveFileScanner,
 		Storage:         s3Client,
+		Cipher:          cipher,
+		AppOrigin:       cfg.AppOrigin,
+		WebOrigin:       cfg.WebOrigin,
 		Logger:          logger,
 	}
 	csvWorker := &moderation.CSVWorker{
@@ -161,14 +170,33 @@ func main() {
 		Logger:          logger,
 	}
 	billingReconciler := &moderation.BillingReconciler{
-		Pool:   pool,
-		Logger: logger,
+		Pool:      pool,
+		Cipher:    cipher,
+		AppOrigin: cfg.AppOrigin,
+		WebOrigin: cfg.WebOrigin,
+		Logger:    logger,
+	}
+	domainCertChecker := &moderation.DomainCertChecker{
+		Pool:      pool,
+		Cipher:    cipher,
+		AppOrigin: cfg.AppOrigin,
+		WebOrigin: cfg.WebOrigin,
+		Logger:    logger,
+	}
+	privacyCloser := &moderation.PrivacyCloser{
+		Pool:      pool,
+		Cipher:    cipher,
+		AppOrigin: cfg.AppOrigin,
+		WebOrigin: cfg.WebOrigin,
+		Logger:    logger,
 	}
 
 	// 启动 outbox 异步消费循环（每 300ms 轮询一次，FOR UPDATE SKIP LOCKED 短租约）
 	go runOutboxLoop(ctx, pool, mailWorker, modWorker, batchWorker, domainWorker, fileWorker, csvWorker, bioWorker, billingReconciler, logger)
 	go runExpiredUploadCleanupLoop(ctx, fileWorker, logger)
 	go runBillingReconcileLoop(ctx, billingReconciler, logger)
+	go runDomainCertCheckLoop(ctx, domainCertChecker, logger)
+	go runPrivacyCloseLoop(ctx, privacyCloser, logger)
 
 	checks := []httpapi.DependencyCheck{
 		{
@@ -396,6 +424,56 @@ func runBillingReconcileLoop(ctx context.Context, reconciler *moderation.Billing
 				}
 			} else if n > 0 {
 				logger.Info("定时执行账单宽限提醒", slog.Int("count", n))
+			}
+		}
+	}
+}
+
+func runDomainCertCheckLoop(ctx context.Context, checker *moderation.DomainCertChecker, logger *slog.Logger) {
+	if n, err := checker.CheckExpiringOnce(ctx); err != nil {
+		logger.Warn("启动执行域名证书到期检查失败", slog.String("error", err.Error()))
+	} else if n > 0 {
+		logger.Info("启动执行域名证书到期提醒", slog.Int("count", n))
+	}
+
+	ticker := time.NewTicker(1 * time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if n, err := checker.CheckExpiringOnce(ctx); err != nil {
+				if ctx.Err() == nil {
+					logger.Warn("定时执行域名证书到期检查失败", slog.String("error", err.Error()))
+				}
+			} else if n > 0 {
+				logger.Info("定时执行域名证书到期提醒", slog.Int("count", n))
+			}
+		}
+	}
+}
+
+func runPrivacyCloseLoop(ctx context.Context, closer *moderation.PrivacyCloser, logger *slog.Logger) {
+	if n, err := closer.FinalizeDueClosuresOnce(ctx); err != nil {
+		logger.Warn("启动执行到期注销清理失败", slog.String("error", err.Error()))
+	} else if n > 0 {
+		logger.Info("启动完成到期注销请求", slog.Int("count", n))
+	}
+
+	ticker := time.NewTicker(1 * time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if n, err := closer.FinalizeDueClosuresOnce(ctx); err != nil {
+				if ctx.Err() == nil {
+					logger.Warn("定时执行到期注销清理失败", slog.String("error", err.Error()))
+				}
+			} else if n > 0 {
+				logger.Info("定时完成到期注销请求", slog.Int("count", n))
 			}
 		}
 	}

@@ -684,7 +684,10 @@ func (s *Service) HandleGetPreferences(w http.ResponseWriter, r *http.Request) {
 	}
 	var cats []string
 	err := s.Pool.QueryRow(r.Context(), `SELECT optional_categories FROM notification_preferences WHERE user_id = $1`, p.UserID).Scan(&cats)
-	if errors.Is(err, pgx.ErrNoRows) || cats == nil {
+	if errors.Is(err, pgx.ErrNoRows) {
+		// 未自定义偏好时返回产品默认开启的可选类别（与 messaging.ShouldSendOptional 保持一致）
+		cats = []string{"resource_moderation", "workspace_invite"}
+	} else if cats == nil {
 		cats = []string{}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"categories": cats})
@@ -831,6 +834,16 @@ func (s *Service) HandlePrivacyRequest(w http.ResponseWriter, r *http.Request) {
 			}
 			if _, err := pgtx.Exec(r.Context(), `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, p.UserID); err != nil {
 				return err
+			}
+			var primaryEmail, primaryEmailKey string
+			if qErr := pgtx.QueryRow(r.Context(), `SELECT address, email_key FROM user_emails WHERE user_id = $1 AND is_primary = true AND retired_at IS NULL LIMIT 1`, p.UserID).Scan(&primaryEmail, &primaryEmailKey); qErr == nil && primaryEmail != "" {
+				dueStr := time.Now().UTC().Add(30 * 24 * time.Hour).Format("2006-01-02 15:04 UTC")
+				privURL := strings.TrimRight(s.Config.AppOrigin, "/") + "/account/privacy"
+				if err := s.enqueueMail(r.Context(), pgtx, nil, "closing", "closing:"+jobID.String(), primaryEmail, primaryEmailKey, privURL, map[string]string{
+					"expires": dueStr,
+				}); err != nil {
+					return err
+				}
 			}
 		}
 		return nil

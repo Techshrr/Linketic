@@ -965,13 +965,29 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	if reqID == "" {
 		reqID = id.NewV7().String()
 	}
+	deviceLabel := truncateStr(strings.TrimSpace(r.UserAgent()), 80)
+	if deviceLabel == "" {
+		deviceLabel = "未知设备"
+	}
 
 	err = tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
+		var hadHistory, seenDevice bool
+		_ = pgtx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM sessions WHERE user_id = $1)`, userID).Scan(&hadHistory)
+		if hadHistory {
+			_ = pgtx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM sessions WHERE user_id = $1 AND lower(btrim(device_label)) = lower(btrim($2)))`, userID, deviceLabel).Scan(&seenDevice)
+		}
 		if _, err := pgtx.Exec(r.Context(), `
 			INSERT INTO sessions (id, user_id, digest, epoch, device_label, expires_at)
 			VALUES ($1, $2, $3, $4, $5, $6)
-		`, sessID, userID, sessDigest, userEpoch, truncateStr(r.UserAgent(), 80), time.Now().UTC().Add(sessionAbsoluteTTL)); err != nil {
+		`, sessID, userID, sessDigest, userEpoch, deviceLabel, time.Now().UTC().Add(sessionAbsoluteTTL)); err != nil {
 			return err
+		}
+		if hadHistory && !seenDevice {
+			secURL := strings.TrimRight(s.Config.AppOrigin, "/") + "/account/security"
+			_ = s.enqueueMail(r.Context(), pgtx, nil, "device", "device:"+sessID.String(), emailAddr, emailKey, secURL, map[string]string{
+				"device": deviceLabel,
+				"time":   time.Now().UTC().Format(time.RFC3339),
+			})
 		}
 		_, err := audit.Record(r.Context(), pgtx, audit.Entry{
 			ActorKind:  "user",

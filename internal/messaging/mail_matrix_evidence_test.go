@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -25,23 +24,6 @@ type matrixRow struct {
 	Key    string
 	Status string
 	Source string
-}
-
-type recordingMailSender struct {
-	mu      sync.Mutex
-	catalog *mail.Catalog
-	sent    []string
-}
-
-func (r *recordingMailSender) Mode() string { return "recording" }
-func (r *recordingMailSender) Send(_ context.Context, msg mail.Message) (string, error) {
-	if _, err := r.catalog.Render(msg); err != nil {
-		return "", err
-	}
-	r.mu.Lock()
-	r.sent = append(r.sent, msg.TemplateKey)
-	r.mu.Unlock()
-	return "rec-" + id.NewV7().String(), nil
 }
 
 func parseMailTemplateMatrix(t *testing.T, matrixPath string) []matrixRow {
@@ -66,7 +48,7 @@ func parseMailTemplateMatrix(t *testing.T, matrixPath string) []matrixRow {
 }
 
 func mailpitAvailable(apiBase string) bool {
-	client := &http.Client{Timeout: 800 * time.Millisecond}
+	client := &http.Client{Timeout: 1200 * time.Millisecond}
 	resp, err := client.Get(strings.TrimRight(apiBase, "/") + "/api/v1/messages")
 	if err != nil {
 		return false
@@ -76,8 +58,8 @@ func mailpitAvailable(apiBase string) bool {
 }
 
 // TestMailTemplateQueueEvidence 核验 qa/audit/mail-template-matrix.md 与 product/mail/catalog.json
-// 及 internal/ 源码 100% 一致，并通过 outbox 入队 -> messaging.Worker -> 本地 Mailpit/内存 Sender
-// 验证全部「已触发」模板真实投递闭环。
+// 及 internal/ 源码 100% 一致（38 套已触发 + 1 套人工广播 policy + 1 套未来功能/人工办理 export），
+// 并通过 outbox 入队 -> messaging.Worker -> 本地 Mailpit 验证全部 39 套可投递模板真实送达（零 SKIP）。
 func TestMailTemplateQueueEvidence(t *testing.T) {
 	repoRoot := filepath.Join("..", "..")
 	matrixPath := filepath.Join(repoRoot, "qa", "audit", "mail-template-matrix.md")
@@ -97,8 +79,8 @@ func TestMailTemplateQueueEvidence(t *testing.T) {
 	}
 
 	seen := map[string]matrixRow{}
-	var triggered []matrixRow
-	var pendingCount int
+	var activeRows []matrixRow
+	var triggeredCount, broadcastCount, futureCount int
 	for _, row := range rows {
 		if _, dup := seen[row.Key]; dup {
 			t.Fatalf("矩阵存在重复模板键: %s", row.Key)
@@ -107,10 +89,17 @@ func TestMailTemplateQueueEvidence(t *testing.T) {
 			t.Fatalf("矩阵包含不存在于 catalog.json 的模板键: %s", row.Key)
 		}
 		seen[row.Key] = row
-		if strings.HasPrefix(row.Status, "已触发") {
-			triggered = append(triggered, row)
-		} else {
-			pendingCount++
+		switch {
+		case strings.HasPrefix(row.Status, "已触发"):
+			triggeredCount++
+			activeRows = append(activeRows, row)
+		case strings.HasPrefix(row.Status, "人工广播"):
+			broadcastCount++
+			activeRows = append(activeRows, row)
+		case strings.HasPrefix(row.Status, "未来功能"):
+			futureCount++
+		default:
+			t.Fatalf("模板 %s 状态未知: %q", row.Key, row.Status)
 		}
 	}
 	for k := range cat.Templates {
@@ -119,38 +108,40 @@ func TestMailTemplateQueueEvidence(t *testing.T) {
 		}
 	}
 
-	// 核查关键纠偏：device 未入队邮件；transfer 为正式键名
-	if strings.HasPrefix(seen["device"].Status, "已触发") {
-		t.Fatalf("device 仅作为会话字段未调用 mail.send，不得标为已触发")
+	if triggeredCount != 38 || broadcastCount != 1 || futureCount != 1 {
+		t.Fatalf("矩阵口径不符: 期望 已触发=38 人工广播=1 未来功能=1，实际 %d/%d/%d", triggeredCount, broadcastCount, futureCount)
 	}
-	if !strings.HasPrefix(seen["transfer"].Status, "已触发") {
-		t.Fatalf("transfer 在 internal/workspaces/m2_handlers.go 中真实入队，应标为已触发")
+	if !strings.HasPrefix(seen["policy"].Status, "人工广播") {
+		t.Fatalf("policy 必须标注为人工广播（默认关闭），实际 %q", seen["policy"].Status)
+	}
+	if !strings.HasPrefix(seen["export"].Status, "未来功能") {
+		t.Fatalf("export 必须诚实标注为未来功能/人工办理，实际 %q", seen["export"].Status)
 	}
 
-	// (c) 核验每个「已触发」行引用的源码文件确实存在该模板键
+	// (c) 核验全部 39 套（已触发 + 人工广播）行引用的源码文件确实存在该模板键字面量
 	reCite := regexp.MustCompile(`internal/[a-zA-Z0-9_/\-]+\.go:\d+`)
-	for _, row := range triggered {
+	for _, row := range activeRows {
 		cites := reCite.FindAllString(row.Source, -1)
 		if len(cites) == 0 {
-			t.Fatalf("已触发模板 %s 缺少精确 file:line 源码引用: %s", row.Key, row.Source)
+			t.Fatalf("模板 %s 缺少精确 file:line 源码引用: %s", row.Key, row.Source)
 		}
 		matchedAny := false
 		for _, cite := range cites {
 			parts := strings.SplitN(cite, ":", 2)
 			srcBytes, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(parts[0])))
 			if err != nil {
-				t.Fatalf("已触发模板 %s 引用的源码文件无法读取 (%s): %v", row.Key, cite, err)
+				t.Fatalf("模板 %s 引用的源码文件无法读取 (%s): %v", row.Key, cite, err)
 			}
 			if strings.Contains(string(srcBytes), `"`+row.Key+`"`) {
 				matchedAny = true
 			}
 		}
 		if !matchedAny {
-			t.Fatalf("已触发模板 %s 引用的源码文件中均未找到模板键字面量: %s", row.Key, row.Source)
+			t.Fatalf("模板 %s 引用的源码文件中均未找到模板键字面量: %s", row.Key, row.Source)
 		}
 	}
 
-	// (a) 校验全部「已触发」模板可正常渲染为简体中文邮件
+	// (a) 校验全部 39 套模板可正常渲染为简体中文邮件
 	buildVars := func(key string) map[string]string {
 		tpl := cat.Templates[key]
 		vars := make(map[string]string, len(tpl.Variables))
@@ -159,7 +150,7 @@ func TestMailTemplateQueueEvidence(t *testing.T) {
 		}
 		return vars
 	}
-	for _, row := range triggered {
+	for _, row := range activeRows {
 		rendered, err := cat.Render(mail.Message{
 			TemplateKey: row.Key,
 			To:          "matrix@example.org",
@@ -167,21 +158,23 @@ func TestMailTemplateQueueEvidence(t *testing.T) {
 			Vars:        buildVars(row.Key),
 		})
 		if err != nil {
-			t.Fatalf("已触发模板 %s 中文渲染失败: %v", row.Key, err)
+			t.Fatalf("模板 %s 中文渲染失败: %v", row.Key, err)
 		}
 		if strings.TrimSpace(rendered.Subject) == "" || strings.TrimSpace(rendered.HTML) == "" || strings.TrimSpace(rendered.Text) == "" {
-			t.Fatalf("已触发模板 %s 渲染输出存在空字段", row.Key)
+			t.Fatalf("模板 %s 渲染输出存在空字段", row.Key)
 		}
 	}
 
-	// (b) 通过本地 outbox 入队 -> messaging.Worker -> 本地 Mailpit (10259/8025) 或内存记录 Sender 实测验证投递成功
+	// (b) 强制要求连接 linketic_test 与本地 Mailpit (10259/8025)，实测 39 套全投递成功（零 SKIP）
 	dsn := strings.TrimSpace(os.Getenv("POSTGRES_DSN"))
 	if dsn == "" {
-		t.Logf("统计: 已触发=%d 待接入/保留=%d（未设置 POSTGRES_DSN，已完成矩阵/源码/渲染校验，跳过 outbox 投递）", len(triggered), pendingCount)
-		return
+		t.Fatal("必须设置 POSTGRES_DSN 指向 linketic_test（零 SKIP）")
 	}
 	if !strings.Contains(dsn, "linketic_test") {
 		t.Fatalf("安全拦截：仅允许 linketic_test 库，当前 %q", dsn)
+	}
+	if !mailpitAvailable("http://127.0.0.1:8025") {
+		t.Fatal("本地 Mailpit (http://127.0.0.1:8025) 不可达，无法完成实测投递验证（零 SKIP）")
 	}
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, dsn)
@@ -199,21 +192,10 @@ func TestMailTemplateQueueEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var sender mail.Sender
-	var recSender *recordingMailSender
-	useMailpit := mailpitAvailable("http://127.0.0.1:8025")
-	if useMailpit {
-		ms, err := mail.NewMailpitSender("test", "127.0.0.1", 10259, "noreply@linketic.test", cat)
-		if err != nil {
-			t.Fatal(err)
-		}
-		sender = ms
-	} else {
-		recSender = &recordingMailSender{catalog: cat}
-		sender = recSender
-		t.Logf("本地 Mailpit (127.0.0.1:8025) 不可达，回退使用内存 recordingMailSender 完成 Worker 投递闭环验证")
+	sender, err := mail.NewMailpitSender("test", "127.0.0.1", 10259, "noreply@linketic.test", cat)
+	if err != nil {
+		t.Fatal(err)
 	}
-
 	worker := &Worker{Pool: pool, Sender: sender, Cipher: cip}
 	batchTag := id.NewV7().String()[24:]
 	var bizKeys []string
@@ -226,7 +208,7 @@ func TestMailTemplateQueueEvidence(t *testing.T) {
 		}
 	})
 
-	for _, row := range triggered {
+	for _, row := range activeRows {
 		mid := id.NewV7()
 		mailIDs = append(mailIDs, mid.String())
 		bizKey := "matrix-ev-" + batchTag + "-" + row.Key
@@ -275,35 +257,30 @@ func TestMailTemplateQueueEvidence(t *testing.T) {
 		}
 	}
 
-	if useMailpit {
-		resp, err := http.Get("http://127.0.0.1:8025/api/v1/messages?limit=200")
-		if err != nil {
-			t.Fatalf("查询 Mailpit API 失败: %v", err)
-		}
-		defer func() { _ = resp.Body.Close() }()
-		var mp struct {
-			Messages []struct {
-				MessageID string `json:"MessageID"`
-			} `json:"messages"`
-		}
-		if err := json.NewDecoder(resp.Body).Decode(&mp); err != nil {
-			t.Fatalf("解析 Mailpit API 响应失败: %v", err)
-		}
-		found := 0
-		for _, mid := range mailIDs {
-			for _, m := range mp.Messages {
-				if strings.Contains(m.MessageID, mid) {
-					found++
-					break
-				}
+	resp, err := http.Get("http://127.0.0.1:8025/api/v1/messages?limit=300")
+	if err != nil {
+		t.Fatalf("查询 Mailpit API 失败: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var mp struct {
+		Messages []struct {
+			MessageID string `json:"MessageID"`
+		} `json:"messages"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&mp); err != nil {
+		t.Fatalf("解析 Mailpit API 响应失败: %v", err)
+	}
+	found := 0
+	for _, mid := range mailIDs {
+		for _, m := range mp.Messages {
+			if strings.Contains(m.MessageID, mid) {
+				found++
+				break
 			}
 		}
-		if found != len(triggered) {
-			t.Fatalf("Mailpit 收到邮件数量不符: got=%d want=%d", found, len(triggered))
-		}
-	} else if len(recSender.sent) != len(triggered) {
-		t.Fatalf("recordingMailSender 发送数量不符: got=%d want=%d", len(recSender.sent), len(triggered))
 	}
-
-	t.Logf("邮件矩阵实证通过: 总计=40 已触发=%d 待接入/保留=%d 投递通道=%s", len(triggered), pendingCount, sender.Mode())
+	if found != len(activeRows) {
+		t.Fatalf("Mailpit 收到邮件数量不符: got=%d want=%d", found, len(activeRows))
+	}
+	t.Logf("邮件矩阵实证通过: 总计=40 已触发=%d 人工广播=%d 未来功能=%d 投递通道=mailpit 实收=%d", triggeredCount, broadcastCount, futureCount, found)
 }

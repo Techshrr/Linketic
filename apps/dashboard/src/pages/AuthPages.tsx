@@ -366,7 +366,11 @@ export function LoginPage() {
     try {
       const started = await startSocialAuth("google", "login", "/");
       setGoogleTx(started.transaction);
-      setNotice("已创建 Google 登录事务。当前环境未加载外部 GIS 脚本，可使用下方本地测试适配器演练完整状态机。");
+      setNotice(
+        isLocalDev
+          ? "已创建 Google 登录事务。当前环境未加载外部 GIS 脚本，可使用下方本地测试适配器演练完整状态机。"
+          : "Google 登录组件尚未就绪，请稍后重试或使用邮箱密码登录。",
+      );
     } catch (err) {
       setGoogleUnavailable(true);
       setError(formatApiError(err));

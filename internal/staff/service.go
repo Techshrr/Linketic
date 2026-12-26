@@ -18,6 +18,7 @@ import (
 
 	"github.com/linketic/linketic/internal/captcha"
 	"github.com/linketic/linketic/internal/httpapi"
+	"github.com/linketic/linketic/internal/messaging"
 	"github.com/linketic/linketic/internal/platform/audit"
 	"github.com/linketic/linketic/internal/platform/config"
 	"github.com/linketic/linketic/internal/platform/crypto"
@@ -204,6 +205,15 @@ func (s *Service) HandleCreateReport(w http.ResponseWriter, r *http.Request) {
 	`, reportID, linkedResID, urlCipher, input.Category, bodyCipher, reporterCipher, receiptDigest); err != nil {
 		httpapi.WriteInternal(w, r)
 		return
+	}
+	if input.Email != nil && strings.Contains(strings.TrimSpace(*input.Email), "@") {
+		reporterEmail := strings.TrimSpace(*input.Email)
+		_, _ = messaging.EnqueueEmailMail(r.Context(), s.Pool, s.Cipher, reporterEmail, strings.ToLower(reporterEmail), messaging.MailRequest{
+			TemplateKey: "report_received",
+			BusinessKey: "report_received:" + reportID.String(),
+			ActionURL:   s.webURL("/abuse"),
+			Vars:        map[string]string{"ref": rawReceipt},
+		})
 	}
 
 	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
@@ -614,7 +624,9 @@ func (s *Service) HandleDecideReport(w http.ResponseWriter, r *http.Request) {
 		if resID != nil {
 			var curVer, curPolicyVer int64
 			var curState string
-			if err := pgtx.QueryRow(r.Context(), `SELECT state, version, policy_version FROM resources WHERE id = $1 FOR UPDATE`, *resID).Scan(&curState, &curVer, &curPolicyVer); err == nil {
+			var wsID uuid.UUID
+			var createdBy uuid.UUID
+			if err := pgtx.QueryRow(r.Context(), `SELECT workspace_id, created_by, state, version, policy_version FROM resources WHERE id = $1 FOR UPDATE`, *resID).Scan(&wsID, &createdBy, &curState, &curVer, &curPolicyVer); err == nil {
 				newResReview := ""
 				effect := ""
 				switch input.Action {
@@ -641,6 +653,19 @@ func (s *Service) HandleDecideReport(w http.ResponseWriter, r *http.Request) {
 						ON CONFLICT (entity, entity_id, version) DO NOTHING
 					`, *resID, newPolicyVer, effect)
 					wakeResID = *resID
+					if input.Action == "suspend" {
+						s.notifyResourceMail(r.Context(), pgtx, wsID, createdBy, "restricted",
+							fmt.Sprintf("report_res_restricted:%s:%d", resID.String(), newPolicyVer),
+							s.appURL("/appeals"),
+							map[string]string{"ref": resID.String()[:8], "reason": reason},
+						)
+					} else if input.Action == "restore" {
+						s.notifyResourceMail(r.Context(), pgtx, wsID, createdBy, "restored",
+							fmt.Sprintf("report_res_restored:%s:%d", resID.String(), newPolicyVer),
+							s.workspaceURL(r.Context(), pgtx, wsID, "/resources"),
+							map[string]string{"ref": resID.String()[:8]},
+						)
+					}
 				}
 			}
 		}
@@ -696,4 +721,47 @@ func (s *Service) HandleDecideReport(w http.ResponseWriter, r *http.Request) {
 		_ = s.Redis.Publish(r.Context(), resources.EdgeWakeupChannel, wakeResID.String()).Err()
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": newState, "reason": reportStateZH(newState)})
+}
+
+func (s *Service) appURL(path string) string {
+	base := strings.TrimRight(s.Config.AppOrigin, "/")
+	if base == "" {
+		base = "http://127.0.0.1:5173"
+	}
+	return base + path
+}
+
+func (s *Service) webURL(path string) string {
+	base := strings.TrimRight(s.Config.WebOrigin, "/")
+	if base == "" {
+		base = "http://127.0.0.1:4321"
+	}
+	return base + path
+}
+
+func (s *Service) workspaceURL(ctx context.Context, q messaging.QueryExecer, wid uuid.UUID, suffix string) string {
+	var slug string
+	_ = q.QueryRow(ctx, `SELECT slug FROM workspaces WHERE id = $1`, wid).Scan(&slug)
+	slug = strings.TrimSpace(slug)
+	if slug == "" {
+		return s.appURL("/account/profile")
+	}
+	return s.appURL("/w/" + slug + suffix)
+}
+
+func (s *Service) notifyResourceMail(ctx context.Context, q messaging.QueryExecer, wid, createdBy uuid.UUID, templateKey, bizKey, actionURL string, vars map[string]string) {
+	wsCopy := wid
+	req := messaging.MailRequest{
+		WorkspaceID: &wsCopy,
+		TemplateKey: templateKey,
+		BusinessKey: bizKey,
+		ActionURL:   actionURL,
+		Vars:        vars,
+	}
+	if createdBy != uuid.Nil {
+		if sent, err := messaging.EnqueueUserMail(ctx, q, s.Cipher, createdBy, req); err == nil && sent {
+			return
+		}
+	}
+	_, _ = messaging.EnqueueWorkspaceOwnerMail(ctx, q, s.Cipher, wid, req)
 }

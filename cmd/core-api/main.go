@@ -131,6 +131,7 @@ func main() {
 	sesCallback := messaging.NewSESCallbackHandler(pool, sesSecret, cfg.AppEnv, logger)
 	wsSvc := workspaces.NewService(pool, cfg.Region)
 	wsSvc.SetSecurityDeps(authSvc.Cipher, cfg.AppOrigin)
+	wsSvc.WebOrigin = cfg.WebOrigin
 	domSvc := domains.NewService(pool, rdb, cfg.Region, cfg.SaaSTarget, cfg.ShortHost, cfg.FileHost)
 	domSvc.DomainMode = cfg.DomainMode
 	brandDomain, reservedHosts := deriveDomainConfig(cfg)
@@ -143,6 +144,7 @@ func main() {
 	}
 	resSvc := resources.NewService(pool, rdb, cfg.ShortHost, cfg.FileHost, cfg.AppEnv)
 	resSvc.Region = cfg.Region
+	resSvc.AppOrigin = cfg.AppOrigin
 	resSvc.SetM4Deps(authSvc.Cipher, fileSvc.FetchObjectBytes)
 	staffSvc, err := staff.NewService(pool, rdb, cfg)
 	if err != nil {

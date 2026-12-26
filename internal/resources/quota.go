@@ -2,17 +2,16 @@ package resources
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/linketic/linketic/internal/platform/crypto"
+	"github.com/linketic/linketic/internal/messaging"
 	"github.com/linketic/linketic/internal/platform/id"
-	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/tx"
 )
 
@@ -45,13 +44,13 @@ func (s *Service) reserveOrConsumeCreationQuota(
 	settleImmediate bool,
 ) error {
 	var limitsBytes []byte
-	var wsName string
+	var wsName, wsSlug string
 	if err := pgtx.QueryRow(ctx, `
-		SELECT w.name, p.limits
+		SELECT w.name, w.slug, p.limits
 		FROM workspaces w
 		JOIN plan_versions p ON p.id = w.plan_id
 		WHERE w.id = $1
-	`, wid).Scan(&wsName, &limitsBytes); err != nil {
+	`, wid).Scan(&wsName, &wsSlug, &limitsBytes); err != nil {
 		return err
 	}
 	var limits struct {
@@ -109,7 +108,7 @@ func (s *Service) reserveOrConsumeCreationQuota(
 			hitNow := newTotal*100 >= limit*threshold
 			hitPrev := prevTotal*100 >= limit*threshold
 			if hitNow && !hitPrev {
-				if err := s.emitQuotaAlert(ctx, pgtx, wid, wsName, "creations", periodKey, threshold); err != nil {
+				if err := s.emitQuotaAlert(ctx, pgtx, wid, wsName, wsSlug, "creations", periodKey, threshold); err != nil {
 					return err
 				}
 			}
@@ -118,7 +117,7 @@ func (s *Service) reserveOrConsumeCreationQuota(
 	return nil
 }
 
-func (s *Service) emitQuotaAlert(ctx context.Context, pgtx pgx.Tx, wid uuid.UUID, wsName, metric, periodKey string, threshold int64) error {
+func (s *Service) emitQuotaAlert(ctx context.Context, pgtx pgx.Tx, wid uuid.UUID, wsName, wsSlug, metric, periodKey string, threshold int64) error {
 	pctLabel := fmt.Sprintf("%d%%", threshold)
 	bizKey := fmt.Sprintf("quota:%s:%s:%s:%d", wid.String(), metric, periodKey, threshold)
 
@@ -162,30 +161,26 @@ func (s *Service) emitQuotaAlert(ctx context.Context, pgtx pgx.Tx, wid uuid.UUID
 	}
 
 	if s.Cipher != nil {
-		mailID := id.NewV7()
-		aad := "mail:" + mailID.String()
-		rc, err := s.Cipher.Encrypt([]byte(ownerEmail), []byte(aad))
-		if err == nil {
-			wsCopy := wid
-			_, _ = outbox.Enqueue(ctx, pgtx, outbox.Event{
-				WorkspaceID: &wsCopy,
-				Topic:       "mail.send",
-				BusinessKey: bizKey,
-				Payload: map[string]any{
-					"template_key":     "quota",
-					"mail_id":          mailID.String(),
-					"recipient_cipher": base64.StdEncoding.EncodeToString(rc),
-					"recipient_digest": base64.StdEncoding.EncodeToString(crypto.SHA256Bytes([]byte(emailKey))),
-					"aad":              aad,
-					"action_url":       "",
-					"vars": map[string]string{
-						"metric":  "本月创建量",
-						"percent": pctLabel,
-						"space":   wsName,
-					},
-				},
-			})
+		base := strings.TrimRight(strings.TrimSpace(s.AppOrigin), "/")
+		if base == "" {
+			base = "http://127.0.0.1:5173"
 		}
+		actionURL := base + "/account/profile"
+		if strings.TrimSpace(wsSlug) != "" {
+			actionURL = base + "/w/" + strings.TrimSpace(wsSlug) + "/billing"
+		}
+		wsCopy := wid
+		_, _ = messaging.EnqueueEmailMail(ctx, pgtx, s.Cipher, ownerEmail, emailKey, messaging.MailRequest{
+			WorkspaceID: &wsCopy,
+			TemplateKey: "quota",
+			BusinessKey: bizKey,
+			ActionURL:   actionURL,
+			Vars: map[string]string{
+				"metric":  "本月创建量",
+				"percent": pctLabel,
+				"space":   wsName,
+			},
+		})
 	}
 	return nil
 }
