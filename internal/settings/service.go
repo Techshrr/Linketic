@@ -1,0 +1,1045 @@
+package settings
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/linketic/linketic/internal/adapter/mail"
+	"github.com/linketic/linketic/internal/platform/config"
+	"github.com/linketic/linketic/internal/platform/crypto"
+)
+
+const (
+	KeyGeneral    = "general"
+	KeyMail       = "mail"
+	KeyPayments   = "payments"
+	KeyLegal      = "legal"
+	KeySEO        = "seo"
+	KeyStorage    = "storage"
+	KeyDomains    = "domains"
+	KeySecurity   = "security"
+	KeyOperations = "operations"
+)
+
+// SEOPageOverride 表示单页 SEO 覆盖规则。
+type SEOPageOverride struct {
+	Path        string `json:"path"`
+	Title       string `json:"title"`
+	Keywords    string `json:"keywords"`
+	Description string `json:"description"`
+}
+
+// SEOValue 表示全站 SEO 与推广设置。
+type SEOValue struct {
+	SiteTitle              string            `json:"site_title"`
+	TitleTemplate          string            `json:"title_template"`
+	MetaKeywords           string            `json:"meta_keywords"`
+	MetaDescription        string            `json:"meta_description"`
+	OGTitle                string            `json:"og_title"`
+	OGDescription          string            `json:"og_description"`
+	OGImageURL             string            `json:"og_image_url"`
+	TwitterCard            string            `json:"twitter_card"`
+	CanonicalOrigin        string            `json:"canonical_origin"`
+	AllowIndexing          bool              `json:"allow_indexing"`
+	AllowAICrawlers        bool              `json:"allow_ai_crawlers"`
+	GoogleSiteVerification string            `json:"google_site_verification"`
+	BingSiteVerification   string            `json:"bing_site_verification"`
+	BaiduSiteVerification  string            `json:"baidu_site_verification"`
+	LLMSSummary            string            `json:"llms_summary"`
+	PageOverrides          []SEOPageOverride `json:"page_overrides"`
+}
+
+// LegalDocSlugs 定义 9 份官方标准法律文档标识与中文标题。
+var LegalDocSlugs = []struct {
+	Slug  string
+	Title string
+}{
+	{Slug: "terms", Title: "服务条款"},
+	{Slug: "privacy", Title: "隐私政策"},
+	{Slug: "aup", Title: "可接受使用政策"},
+	{Slug: "abuse", Title: "滥用与违规举报政策"},
+	{Slug: "billing", Title: "计费与退款政策"},
+	{Slug: "cookies", Title: "Cookie 与存储说明"},
+	{Slug: "dpa", Title: "数据处理协议（DPA）"},
+	{Slug: "retention", Title: "数据保留与删除政策"},
+	{Slug: "sla", Title: "服务可用性说明（SLA）"},
+}
+
+var legalSlugTitleMap = func() map[string]string {
+	m := make(map[string]string, len(LegalDocSlugs))
+	for _, d := range LegalDocSlugs {
+		m[d.Slug] = d.Title
+	}
+	return m
+}()
+
+// IsValidLegalSlug 校验法律文档标识是否受支持。
+func IsValidLegalSlug(slug string) bool {
+	_, ok := legalSlugTitleMap[strings.TrimSpace(slug)]
+	return ok
+}
+
+// DefaultLegalTitle 返回法律文档默认中文标题。
+func DefaultLegalTitle(slug string) string {
+	return legalSlugTitleMap[strings.TrimSpace(slug)]
+}
+
+var placeholderRe = regexp.MustCompile(`\{([a-z_]+)\}`)
+var hanRe = regexp.MustCompile(`[\x{4e00}-\x{9fff}]`)
+
+// GeneralValue 为站点基础与登录方式的公开/非敏感字段。
+type GeneralValue struct {
+	BrandName           string `json:"brand_name"`
+	Subtitle            string `json:"subtitle"`
+	ICPNumber           string `json:"icp_number"`
+	PublicSecurityBeian string `json:"public_security_beian"`
+	SupportEmail        string `json:"support_email"`
+	AbuseEmail          string `json:"abuse_email"`
+	AllowRegistration   bool   `json:"allow_registration"`
+	AnnouncementEnabled bool   `json:"announcement_enabled"`
+	AnnouncementText    string `json:"announcement_text"`
+	AnnouncementURL     string `json:"announcement_url"`
+	MaintenanceMode     bool   `json:"maintenance_mode"`
+	MaintenanceMessage  string `json:"maintenance_message"`
+	MinPasswordLength   int    `json:"min_password_length"`
+	ClosureCoolingDays  int    `json:"closure_cooling_days"`
+	AuthMode            string `json:"auth_mode"`
+	GoogleEnabled       bool   `json:"google_enabled"`
+	GoogleClientID      string `json:"google_client_id"`
+	EnableGoogleOneTap  bool   `json:"enable_google_onetap"`
+	GitHubEnabled       bool   `json:"github_enabled"`
+	GitHubClientID      string `json:"github_client_id"`
+	GitHubRedirectURL   string `json:"github_redirect_url"`
+}
+
+// GeneralSecrets 为加密落库的 OAuth 密钥。
+type GeneralSecrets struct {
+	GoogleClientSecret string `json:"google_client_secret,omitempty"`
+	GitHubClientSecret string `json:"github_client_secret,omitempty"`
+}
+
+// MailValue 为邮件发送方式非敏感配置。
+type MailValue struct {
+	MailMode            string `json:"mail_mode"` // smtp | ses | mailpit | disabled
+	MailFrom            string `json:"mail_from"`
+	SMTPHost            string `json:"smtp_host"`
+	SMTPPort            int    `json:"smtp_port"`
+	SMTPUsername        string `json:"smtp_username"`
+	SMTPStartTLS        bool   `json:"smtp_starttls"`
+	SMTPTestHost        string `json:"smtp_test_host"`
+	SMTPTestPort        int    `json:"smtp_test_port"`
+	AWSRegion           string `json:"aws_region"`
+	SESFromAddress      string `json:"ses_from_address"`
+	SESEndpointURL      string `json:"ses_endpoint_url"`
+	SESConfigurationSet string `json:"ses_configuration_set"`
+}
+
+// MailSecrets 为加密落库的邮件密钥。
+type MailSecrets struct {
+	SMTPPassword       string `json:"smtp_password,omitempty"`
+	SESAccessKeyID     string `json:"ses_access_key_id,omitempty"`
+	SESSecretAccessKey string `json:"ses_secret_access_key,omitempty"`
+}
+
+// PaymentsValue 为支付网关非敏感配置。
+type PaymentsValue struct {
+	BillingMode          string            `json:"billing_mode"` // stripe | sandbox | disabled
+	AllowPaidCheckout    bool              `json:"allow_paid_checkout"`
+	StripePublishableKey string            `json:"stripe_publishable_key"`
+	StripeAPIBaseURL     string            `json:"stripe_api_base_url"`
+	StripePriceMap       map[string]string `json:"stripe_price_map"`
+	AlipayEnabled        bool              `json:"alipay_enabled"`
+	AlipayAppID          string            `json:"alipay_app_id"`
+	WechatEnabled        bool              `json:"wechat_enabled"`
+	WechatMchID          string            `json:"wechat_mch_id"`
+	WechatAppID          string            `json:"wechat_app_id"`
+}
+
+// PaymentsSecrets 为加密落库的支付密钥。
+type PaymentsSecrets struct {
+	StripeSecretKey     string `json:"stripe_secret_key,omitempty"`
+	StripeWebhookSecret string `json:"stripe_webhook_secret,omitempty"`
+	AlipayPrivateKey    string `json:"alipay_private_key,omitempty"`
+	WechatAPIV3Key      string `json:"wechat_api_v3_key,omitempty"`
+}
+
+// LegalValue 为法律主体参数变量（用于动态替换 {{token}} 占位符）。
+type LegalValue struct {
+	Operator       string `json:"operator"`
+	RegisteredAddr string `json:"registered_address"`
+	EffectiveDate  string `json:"effective_date"`
+	Version        string `json:"version"`
+	PrivacyContact string `json:"privacy_contact"`
+	AbuseContact   string `json:"abuse_contact"`
+	BillingContact string `json:"billing_contact"`
+	SupportContact string `json:"support_contact"`
+	RegionalNotice string `json:"regional_notice"`
+	Jurisdiction   string `json:"jurisdiction"`
+	RefundWindow   string `json:"refund_window"`
+	RetentionDays  string `json:"retention_days"`
+	SlaTarget      string `json:"sla_target"`
+}
+
+// Service 提供运行时系统设置、邮件模板覆盖与法律文档发布覆盖的统一读写与缓存。
+type Service struct {
+	Pool        *pgxpool.Pool
+	Cipher      *crypto.Cipher
+	Config      config.Config
+	MailDir     string
+	LegalDir    string
+	mu          sync.RWMutex
+	cacheSender mail.Sender
+	cacheSig    string
+}
+
+// NewService 创建系统设置服务。
+func NewService(pool *pgxpool.Pool, cip *crypto.Cipher, cfg config.Config) *Service {
+	return &Service{
+		Pool:     pool,
+		Cipher:   cip,
+		Config:   cfg,
+		MailDir:  filepath.Join("product", "mail"),
+		LegalDir: filepath.Join("product", "legal"),
+	}
+}
+
+func (s *Service) decryptSecrets(key string, raw []byte, out any) {
+	if s.Cipher == nil || len(raw) == 0 {
+		return
+	}
+	plain, err := s.Cipher.Decrypt(raw, []byte("system-settings:"+key))
+	if err != nil || len(plain) == 0 {
+		return
+	}
+	_ = json.Unmarshal(plain, out)
+}
+
+func (s *Service) encryptSecrets(key string, in any) ([]byte, error) {
+	if s.Cipher == nil {
+		return nil, errors.New("加密器未初始化，无法安全保存敏感配置")
+	}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return nil, err
+	}
+	return s.Cipher.Encrypt(raw, []byte("system-settings:"+key))
+}
+
+func (s *Service) loadRow(ctx context.Context, key string) (valBytes []byte, secBytes []byte, version int, updatedAt *time.Time, exists bool) {
+	if s.Pool == nil {
+		return nil, nil, 0, nil, false
+	}
+	var ts time.Time
+	err := s.Pool.QueryRow(ctx, `
+		SELECT value, secrets_cipher, version, updated_at
+		FROM system_settings
+		WHERE key = $1
+	`, key).Scan(&valBytes, &secBytes, &version, &ts)
+	if err != nil {
+		return nil, nil, 0, nil, false
+	}
+	return valBytes, secBytes, version, &ts, true
+}
+
+func (s *Service) saveRow(ctx context.Context, key string, val any, sec any, actorID *uuid.UUID) (int, time.Time, error) {
+	valBytes, err := json.Marshal(val)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	secBytes, err := s.encryptSecrets(key, sec)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	var newVer int
+	var ts time.Time
+	err = s.Pool.QueryRow(ctx, `
+		INSERT INTO system_settings (key, value, secrets_cipher, version, updated_by, updated_at)
+		VALUES ($1, $2, $3, 1, $4, now())
+		ON CONFLICT (key) DO UPDATE SET
+			value = EXCLUDED.value,
+			secrets_cipher = EXCLUDED.secrets_cipher,
+			version = system_settings.version + 1,
+			updated_by = EXCLUDED.updated_by,
+			updated_at = now()
+		RETURNING version, updated_at
+	`, key, valBytes, secBytes, actorID).Scan(&newVer, &ts)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	if key == KeyMail || key == KeyGeneral {
+		s.mu.Lock()
+		s.cacheSender = nil
+		s.cacheSig = ""
+		s.mu.Unlock()
+	}
+	return newVer, ts, nil
+}
+
+// --- 1. General ---
+
+func (s *Service) defaultGeneral() (GeneralValue, GeneralSecrets) {
+	v := GeneralValue{
+		BrandName:          nonEmpty(s.Config.BrandName, "Linketic"),
+		Subtitle:           "一个链接，分享网址、文件、文本和主页。",
+		SupportEmail:       s.Config.SupportEmail,
+		AbuseEmail:         s.Config.AbuseEmail,
+		AllowRegistration:  true,
+		MinPasswordLength:  8,
+		ClosureCoolingDays: 30,
+		AuthMode:           nonEmpty(s.Config.AuthMode, "local_fixture"),
+		GoogleEnabled:      s.Config.AuthMode == "live" && s.Config.GoogleClientID != "",
+		GoogleClientID:     s.Config.GoogleClientID,
+		EnableGoogleOneTap: s.Config.EnableGoogleOneTap,
+		GitHubEnabled:      s.Config.AuthMode == "live" && s.Config.GitHubClientID != "",
+		GitHubClientID:     s.Config.GitHubClientID,
+		GitHubRedirectURL:  s.Config.GitHubRedirectURL,
+	}
+	sec := GeneralSecrets{
+		GoogleClientSecret: s.Config.GoogleClientSecret,
+		GitHubClientSecret: s.Config.GitHubClientSecret,
+	}
+	return v, sec
+}
+
+// LoadGeneral 读取合并环境变量回落后的 General 配置。
+func (s *Service) LoadGeneral(ctx context.Context) (GeneralValue, GeneralSecrets, int, *time.Time) {
+	v, sec := s.defaultGeneral()
+	valBytes, secBytes, ver, ts, exists := s.loadRow(ctx, KeyGeneral)
+	if exists {
+		_ = json.Unmarshal(valBytes, &v)
+		s.decryptSecrets(KeyGeneral, secBytes, &sec)
+	}
+	if strings.TrimSpace(v.BrandName) == "" {
+		v.BrandName = "Linketic"
+	}
+	if v.MinPasswordLength < 8 || v.MinPasswordLength > 32 {
+		v.MinPasswordLength = 8
+	}
+	if v.ClosureCoolingDays < 7 || v.ClosureCoolingDays > 90 {
+		v.ClosureCoolingDays = 30
+	}
+	return v, sec, ver, ts
+}
+
+// SaveGeneral 保存 General 配置（空密钥保留原密文，clear_* 显式清空）。
+func (s *Service) SaveGeneral(ctx context.Context, v GeneralValue, googleSecret, githubSecret *string, clearGoogle, clearGitHub bool, actorID *uuid.UUID) (int, time.Time, error) {
+	if v.MinPasswordLength == 0 {
+		v.MinPasswordLength = 8
+	}
+	if v.MinPasswordLength < 8 || v.MinPasswordLength > 32 {
+		return 0, time.Time{}, errors.New("最小密码长度需在 8–32 之间")
+	}
+	if v.ClosureCoolingDays == 0 {
+		v.ClosureCoolingDays = 30
+	}
+	if v.ClosureCoolingDays < 7 || v.ClosureCoolingDays > 90 {
+		return 0, time.Time{}, errors.New("注销冷静期天数需在 7–90 之间")
+	}
+	_, curSec, _, _ := s.LoadGeneral(ctx)
+	if clearGoogle {
+		curSec.GoogleClientSecret = ""
+	} else if googleSecret != nil && strings.TrimSpace(*googleSecret) != "" {
+		curSec.GoogleClientSecret = strings.TrimSpace(*googleSecret)
+	}
+	if clearGitHub {
+		curSec.GitHubClientSecret = ""
+	} else if githubSecret != nil && strings.TrimSpace(*githubSecret) != "" {
+		curSec.GitHubClientSecret = strings.TrimSpace(*githubSecret)
+	}
+	v.BrandName = nonEmpty(strings.TrimSpace(v.BrandName), "Linketic")
+	v.Subtitle = strings.TrimSpace(v.Subtitle)
+	v.ICPNumber = strings.TrimSpace(v.ICPNumber)
+	v.PublicSecurityBeian = strings.TrimSpace(v.PublicSecurityBeian)
+	v.SupportEmail = strings.TrimSpace(v.SupportEmail)
+	v.AbuseEmail = strings.TrimSpace(v.AbuseEmail)
+	v.AnnouncementText = strings.TrimSpace(v.AnnouncementText)
+	v.AnnouncementURL = strings.TrimSpace(v.AnnouncementURL)
+	v.MaintenanceMessage = strings.TrimSpace(v.MaintenanceMessage)
+	v.GoogleClientID = strings.TrimSpace(v.GoogleClientID)
+	v.GitHubClientID = strings.TrimSpace(v.GitHubClientID)
+	v.GitHubRedirectURL = strings.TrimSpace(v.GitHubRedirectURL)
+	if v.AuthMode == "" {
+		v.AuthMode = nonEmpty(s.Config.AuthMode, "local_fixture")
+	}
+	return s.saveRow(ctx, KeyGeneral, v, curSec, actorID)
+}
+
+// RuntimeMeta 返回供 /api/v1/meta 使用的公开运行时元数据（绝不泄露密钥）。
+func (s *Service) RuntimeMeta(ctx context.Context) map[string]any {
+	g, sec, _, _ := s.LoadGeneral(ctx)
+	ops, _, _ := s.LoadOperations(ctx)
+	edgeScheme := "https"
+	if s.Config.IsDevOrTest() {
+		edgeScheme = "http"
+	}
+	hasGoogleCred := g.GoogleClientID != ""
+	hasGitHubCred := g.GitHubClientID != "" && sec.GitHubClientSecret != ""
+	// 非本地开发且未配置真实凭证时严禁误显 OAuth 按钮或「本地测试模式」
+	googleEnabled := g.GoogleEnabled && hasGoogleCred
+	githubEnabled := g.GitHubEnabled && hasGitHubCred
+	if s.Config.IsDevOrTest() && g.AuthMode == "local_fixture" {
+		googleEnabled = g.GoogleEnabled
+		githubEnabled = g.GitHubEnabled
+	}
+	meta := map[string]any{
+		"region":                s.Config.Region,
+		"version":               "1.0.1",
+		"stage":                 "V9",
+		"brand_name":            g.BrandName,
+		"subtitle":              g.Subtitle,
+		"icp_number":            g.ICPNumber,
+		"public_security_beian": g.PublicSecurityBeian,
+		"announcement_enabled":  g.AnnouncementEnabled,
+		"announcement_text":     g.AnnouncementText,
+		"announcement_url":      g.AnnouncementURL,
+		"maintenance_mode":      g.MaintenanceMode,
+		"maintenance_message":   g.MaintenanceMessage,
+		"tickets_enabled":       ops.TicketsEnabled,
+		"allow_registration":    g.AllowRegistration,
+		"min_password_length":   g.MinPasswordLength,
+		"auth_mode":             g.AuthMode,
+		"google_enabled":        googleEnabled,
+		"github_enabled":        githubEnabled,
+		"enable_google_onetap":  g.EnableGoogleOneTap && googleEnabled && hasGoogleCred,
+		"billing_mode":          s.EffectiveBillingMode(ctx),
+		"edge_origin":           edgeScheme + "://" + s.Config.ShortHost,
+		"web_origin":            s.Config.WebOrigin,
+	}
+	if googleEnabled && hasGoogleCred {
+		meta["google_client_id"] = g.GoogleClientID
+	}
+	return meta
+}
+
+// IsRegistrationAllowed 检查当前是否允许公开新用户注册。
+func (s *Service) IsRegistrationAllowed(ctx context.Context) bool {
+	g, _, _, _ := s.LoadGeneral(ctx)
+	return g.AllowRegistration
+}
+
+// --- 2. Mail ---
+
+func (s *Service) defaultMail() (MailValue, MailSecrets) {
+	v := MailValue{
+		MailMode:            nonEmpty(strings.ToLower(s.Config.MailMode), "mailpit"),
+		MailFrom:            s.Config.MailFrom,
+		SMTPHost:            s.Config.SMTPHost,
+		SMTPPort:            s.Config.SMTPPort,
+		SMTPUsername:        s.Config.SMTPUsername,
+		SMTPStartTLS:        s.Config.SMTPStartTLS,
+		SMTPTestHost:        s.Config.SMTPTestHost,
+		SMTPTestPort:        s.Config.SMTPTestPort,
+		AWSRegion:           s.Config.AWSRegion,
+		SESFromAddress:      s.Config.SESFromAddress,
+		SESEndpointURL:      s.Config.SESEndpointURL,
+		SESConfigurationSet: s.Config.SESConfigurationSet,
+	}
+	if v.SMTPPort <= 0 {
+		v.SMTPPort = 587
+	}
+	if v.SMTPTestPort <= 0 {
+		v.SMTPTestPort = 10259
+	}
+	sec := MailSecrets{
+		SMTPPassword:       s.Config.SMTPPassword,
+		SESAccessKeyID:     s.Config.SESAccessKeyID,
+		SESSecretAccessKey: s.Config.SESSecretAccessKey,
+	}
+	return v, sec
+}
+
+// LoadMail 读取邮件设置。
+func (s *Service) LoadMail(ctx context.Context) (MailValue, MailSecrets, int, *time.Time) {
+	v, sec := s.defaultMail()
+	valBytes, secBytes, ver, ts, exists := s.loadRow(ctx, KeyMail)
+	if exists {
+		_ = json.Unmarshal(valBytes, &v)
+		s.decryptSecrets(KeyMail, secBytes, &sec)
+	}
+	if v.SMTPPort <= 0 {
+		v.SMTPPort = 587
+	}
+	if v.SMTPTestPort <= 0 {
+		v.SMTPTestPort = 10259
+	}
+	return v, sec, ver, ts
+}
+
+// SaveMail 保存邮件设置（空密钥保留原密文，clear_* 清空）。
+func (s *Service) SaveMail(ctx context.Context, v MailValue, smtpPwd, sesKey, sesSecret *string, clearSMTP, clearSESKey, clearSESSecret bool, actorID *uuid.UUID) (int, time.Time, error) {
+	mode := strings.ToLower(strings.TrimSpace(v.MailMode))
+	switch mode {
+	case "smtp", "ses", "mailpit", "disabled":
+	default:
+		return 0, time.Time{}, errors.New("不支持的邮件发送模式（仅支持 smtp / ses / mailpit / disabled）")
+	}
+	if s.Config.AppEnv == "production" && mode == "mailpit" {
+		return 0, time.Time{}, errors.New("生产环境禁止启用 Mailpit 模式")
+	}
+	v.MailMode = mode
+	_, curSec, _, _ := s.LoadMail(ctx)
+	if clearSMTP {
+		curSec.SMTPPassword = ""
+	} else if smtpPwd != nil && *smtpPwd != "" {
+		curSec.SMTPPassword = *smtpPwd
+	}
+	if clearSESKey {
+		curSec.SESAccessKeyID = ""
+	} else if sesKey != nil && strings.TrimSpace(*sesKey) != "" {
+		curSec.SESAccessKeyID = strings.TrimSpace(*sesKey)
+	}
+	if clearSESSecret {
+		curSec.SESSecretAccessKey = ""
+	} else if sesSecret != nil && strings.TrimSpace(*sesSecret) != "" {
+		curSec.SESSecretAccessKey = strings.TrimSpace(*sesSecret)
+	}
+	return s.saveRow(ctx, KeyMail, v, curSec, actorID)
+}
+
+// BuildCatalog 加载合并数据库模板覆盖后的邮件模板目录。
+func (s *Service) BuildCatalog(ctx context.Context) (*mail.Catalog, error) {
+	g, _, _, _ := s.LoadGeneral(ctx)
+	allowedHosts := extractHosts(s.Config.WebOrigin, s.Config.AppOrigin)
+	supportURL := strings.TrimRight(s.Config.WebOrigin, "/") + "/contact"
+	cat, err := mail.LoadCatalog(s.MailDir, g.BrandName, supportURL, allowedHosts)
+	if err != nil {
+		return nil, err
+	}
+	if s.Pool != nil {
+		rows, err := s.Pool.Query(ctx, `SELECT template_key, subject, body, cta FROM mail_template_overrides`)
+		if err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var k, subj, body, cta string
+				if rows.Scan(&k, &subj, &body, &cta) == nil {
+					if tpl, ok := cat.Templates[k]; ok {
+						tpl.Subject = subj
+						tpl.Body = body
+						tpl.CTA = cta
+						cat.Templates[k] = tpl
+					}
+				}
+			}
+		}
+	}
+	return cat, nil
+}
+
+// BuildEffectiveSender 根据当前数据库系统设置构造生效邮件发送器（若 disabled 返回 nil, "disabled", nil）。
+func (s *Service) BuildEffectiveSender(ctx context.Context, cat *mail.Catalog) (mail.Sender, string, error) {
+	mv, msec, _, _ := s.LoadMail(ctx)
+	mode := strings.ToLower(strings.TrimSpace(mv.MailMode))
+	switch mode {
+	case "disabled":
+		return nil, "disabled", nil
+	case "smtp":
+		from := strings.TrimSpace(mv.MailFrom)
+		if from == "" && strings.Contains(mv.SMTPUsername, "@") {
+			from = strings.TrimSpace(mv.SMTPUsername)
+		}
+		sender, err := mail.NewSMTPSender(mail.SMTPConfig{
+			Host:     mv.SMTPHost,
+			Port:     mv.SMTPPort,
+			Username: mv.SMTPUsername,
+			Password: msec.SMTPPassword,
+			From:     from,
+			StartTLS: mv.SMTPStartTLS,
+			Catalog:  cat,
+		})
+		return sender, "smtp", err
+	case "ses":
+		sender, err := mail.NewSESSender(mail.SESConfig{
+			Region:           mv.AWSRegion,
+			FromAddress:      mv.SESFromAddress,
+			AccessKeyID:      msec.SESAccessKeyID,
+			SecretAccessKey:  msec.SESSecretAccessKey,
+			EndpointURL:      mv.SESEndpointURL,
+			ConfigurationSet: mv.SESConfigurationSet,
+			Catalog:          cat,
+		})
+		return sender, "ses", err
+	case "mailpit", "":
+		sender, err := mail.NewMailpitSender(s.Config.AppEnv, mv.SMTPTestHost, mv.SMTPTestPort, mv.MailFrom, cat)
+		return sender, "mailpit", err
+	default:
+		return nil, mode, fmt.Errorf("不支持的邮件模式: %s", mode)
+	}
+}
+
+// ResolveSender 供 Worker 动态使用（每次发送前读取最新覆盖模板与配置）。
+func (s *Service) ResolveSender(ctx context.Context) (mail.Sender, string, error) {
+	cat, err := s.BuildCatalog(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	return s.BuildEffectiveSender(ctx, cat)
+}
+
+// MailTemplateView 表示合并默认与自定义覆盖后的邮件模板视图。
+type MailTemplateView struct {
+	Key        string   `json:"key"`
+	Category   string   `json:"category"`
+	Action     string   `json:"action"`
+	Variables  []string `json:"variables"`
+	Subject    string   `json:"subject"`
+	Body       string   `json:"body"`
+	CTA        string   `json:"cta"`
+	Customized bool     `json:"customized"`
+	UpdatedAt  *string  `json:"updated_at,omitempty"`
+}
+
+// ListMailTemplates 返回全部 40 套模板及自定义状态。
+func (s *Service) ListMailTemplates(ctx context.Context) ([]MailTemplateView, error) {
+	baseCat, err := mail.LoadCatalog(s.MailDir, "Linketic", strings.TrimRight(s.Config.WebOrigin, "/")+"/contact", extractHosts(s.Config.WebOrigin, s.Config.AppOrigin))
+	if err != nil {
+		return nil, err
+	}
+	type overrideRow struct {
+		subj, body, cta string
+		ts              time.Time
+	}
+	overrides := make(map[string]overrideRow)
+	if s.Pool != nil {
+		rows, err := s.Pool.Query(ctx, `SELECT template_key, subject, body, cta, updated_at FROM mail_template_overrides`)
+		if err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var k string
+				var o overrideRow
+				if rows.Scan(&k, &o.subj, &o.body, &o.cta, &o.ts) == nil {
+					overrides[k] = o
+				}
+			}
+		}
+	}
+	keys := make([]string, 0, len(baseCat.Templates))
+	for k := range baseCat.Templates {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]MailTemplateView, 0, len(keys))
+	for _, k := range keys {
+		tpl := baseCat.Templates[k]
+		view := MailTemplateView{
+			Key:       k,
+			Category:  tpl.Category,
+			Action:    tpl.Action,
+			Variables: tpl.Variables,
+			Subject:   tpl.Subject,
+			Body:      tpl.Body,
+			CTA:       tpl.CTA,
+		}
+		if o, ok := overrides[k]; ok {
+			view.Subject = o.subj
+			view.Body = o.body
+			view.CTA = o.cta
+			view.Customized = true
+			tsStr := o.ts.UTC().Format(time.RFC3339)
+			view.UpdatedAt = &tsStr
+		}
+		out = append(out, view)
+	}
+	return out, nil
+}
+
+// ValidateMailTemplate 校验模板覆盖内容的中文要求、换行注入与占位符集合。
+func (s *Service) ValidateMailTemplate(key, subject, body, cta string) (mail.Template, error) {
+	baseCat, err := mail.LoadCatalog(s.MailDir, "Linketic", strings.TrimRight(s.Config.WebOrigin, "/")+"/contact", extractHosts(s.Config.WebOrigin, s.Config.AppOrigin))
+	if err != nil {
+		return mail.Template{}, err
+	}
+	tpl, ok := baseCat.Templates[key]
+	if !ok {
+		return mail.Template{}, errors.New("未知邮件模板标识")
+	}
+	subj := strings.TrimSpace(subject)
+	b := strings.TrimSpace(body)
+	c := strings.TrimSpace(cta)
+	if subj == "" || b == "" || c == "" {
+		return mail.Template{}, errors.New("邮件主题、正文与按钮文案均不能为空")
+	}
+	if strings.ContainsAny(subj, "\r\n") || strings.ContainsAny(c, "\r\n") {
+		return mail.Template{}, errors.New("邮件主题与按钮文案不允许包含换行符")
+	}
+	if !hanRe.MatchString(subj) || !hanRe.MatchString(b) || !hanRe.MatchString(c) {
+		return mail.Template{}, errors.New("邮件主题、正文与按钮文案均须包含简体中文")
+	}
+	allowed := make(map[string]bool, len(tpl.Variables))
+	for _, v := range tpl.Variables {
+		allowed[v] = true
+	}
+	found := make(map[string]bool)
+	for _, m := range placeholderRe.FindAllStringSubmatch(subj+" "+b, -1) {
+		name := m[1]
+		if !allowed[name] {
+			return mail.Template{}, fmt.Errorf("检测到未登记的占位符 {%s}", name)
+		}
+		found[name] = true
+	}
+	for _, v := range tpl.Variables {
+		if !found[v] {
+			return mail.Template{}, fmt.Errorf("缺少必需占位符 {%s}", v)
+		}
+	}
+	tpl.Subject = subj
+	tpl.Body = b
+	tpl.CTA = c
+	return tpl, nil
+}
+
+// --- 3. Payments ---
+
+func (s *Service) defaultPayments() (PaymentsValue, PaymentsSecrets) {
+	priceMap := map[string]string{}
+	if s.Config.StripePriceMapJSON != "" {
+		_ = json.Unmarshal([]byte(s.Config.StripePriceMapJSON), &priceMap)
+	}
+	v := PaymentsValue{
+		BillingMode:       nonEmpty(strings.ToLower(s.Config.BillingMode), "fixture"),
+		AllowPaidCheckout: s.Config.AllowPaidCheckout,
+		StripeAPIBaseURL:  s.Config.StripeAPIBaseURL,
+		StripePriceMap:    priceMap,
+	}
+	sec := PaymentsSecrets{
+		StripeSecretKey:     s.Config.StripeSecretKey,
+		StripeWebhookSecret: s.Config.StripeWebhookSecret,
+	}
+	return v, sec
+}
+
+// LoadPayments 读取支付设置。
+func (s *Service) LoadPayments(ctx context.Context) (PaymentsValue, PaymentsSecrets, int, *time.Time) {
+	v, sec := s.defaultPayments()
+	valBytes, secBytes, ver, ts, exists := s.loadRow(ctx, KeyPayments)
+	if exists {
+		_ = json.Unmarshal(valBytes, &v)
+		s.decryptSecrets(KeyPayments, secBytes, &sec)
+	}
+	if v.StripePriceMap == nil {
+		v.StripePriceMap = map[string]string{}
+	}
+	return v, sec, ver, ts
+}
+
+// EffectiveBillingMode 返回当前生效计费模式。
+func (s *Service) EffectiveBillingMode(ctx context.Context) string {
+	v, _, _, _ := s.LoadPayments(ctx)
+	return nonEmpty(v.BillingMode, "fixture")
+}
+
+// SavePayments 保存支付设置（空密钥保留原密文，clear_* 清空）。
+func (s *Service) SavePayments(ctx context.Context, v PaymentsValue, stripeSecret, stripeWebhook, alipayKey, wechatKey *string, clearStripeSecret, clearStripeWebhook, clearAlipayKey, clearWechatKey bool, actorID *uuid.UUID) (int, time.Time, error) {
+	mode := strings.ToLower(strings.TrimSpace(v.BillingMode))
+	switch mode {
+	case "stripe", "sandbox", "fixture", "disabled":
+	default:
+		return 0, time.Time{}, errors.New("不支持的计费模式（仅支持 stripe / sandbox / disabled）")
+	}
+	v.BillingMode = mode
+	if v.StripePriceMap == nil {
+		v.StripePriceMap = map[string]string{}
+	}
+	_, curSec, _, _ := s.LoadPayments(ctx)
+	if clearStripeSecret {
+		curSec.StripeSecretKey = ""
+	} else if stripeSecret != nil && strings.TrimSpace(*stripeSecret) != "" {
+		curSec.StripeSecretKey = strings.TrimSpace(*stripeSecret)
+	}
+	if clearStripeWebhook {
+		curSec.StripeWebhookSecret = ""
+	} else if stripeWebhook != nil && strings.TrimSpace(*stripeWebhook) != "" {
+		curSec.StripeWebhookSecret = strings.TrimSpace(*stripeWebhook)
+	}
+	if clearAlipayKey {
+		curSec.AlipayPrivateKey = ""
+	} else if alipayKey != nil && strings.TrimSpace(*alipayKey) != "" {
+		curSec.AlipayPrivateKey = strings.TrimSpace(*alipayKey)
+	}
+	if clearWechatKey {
+		curSec.WechatAPIV3Key = ""
+	} else if wechatKey != nil && strings.TrimSpace(*wechatKey) != "" {
+		curSec.WechatAPIV3Key = strings.TrimSpace(*wechatKey)
+	}
+	return s.saveRow(ctx, KeyPayments, v, curSec, actorID)
+}
+
+// --- 4. Legal ---
+
+func (s *Service) defaultLegal() LegalValue {
+	g, _, _, _ := s.LoadGeneral(context.Background())
+	return LegalValue{
+		Operator:       nonEmpty(g.BrandName, "Linketic"),
+		RegisteredAddr: "（待填写运营主体地址）",
+		EffectiveDate:  time.Now().UTC().Format("2006-01-02"),
+		Version:        "v1.0",
+		PrivacyContact: nonEmpty(g.SupportEmail, "support@linketic.com"),
+		AbuseContact:   nonEmpty(g.AbuseEmail, "abuse@linketic.com"),
+		BillingContact: nonEmpty(g.SupportEmail, "support@linketic.com"),
+		SupportContact: nonEmpty(g.SupportEmail, "support@linketic.com"),
+		RegionalNotice: "面向简体中文（zh-CN）用户提供服务",
+		Jurisdiction:   "（待填写适用法律与管辖地）",
+		RefundWindow:   "7 天",
+		RetentionDays:  "30 天",
+		SlaTarget:      "99.5%（非承诺参考值）",
+	}
+}
+
+// LoadLegal 读取法律主体变量配置。
+func (s *Service) LoadLegal(ctx context.Context) (LegalValue, int, *time.Time) {
+	v := s.defaultLegal()
+	valBytes, _, ver, ts, exists := s.loadRow(ctx, KeyLegal)
+	if exists {
+		_ = json.Unmarshal(valBytes, &v)
+	}
+	return v, ver, ts
+}
+
+// SaveLegal 保存法律主体变量配置。
+func (s *Service) SaveLegal(ctx context.Context, v LegalValue, actorID *uuid.UUID) (int, time.Time, error) {
+	return s.saveRow(ctx, KeyLegal, v, map[string]string{}, actorID)
+}
+
+// ApplyLegalVars 将 {{token}} 占位符替换为后台配置的法律主体参数。
+func (s *Service) ApplyLegalVars(md string, lv LegalValue) string {
+	appBase := strings.TrimRight(s.Config.AppOrigin, "/")
+	webBase := strings.TrimRight(s.Config.WebOrigin, "/")
+	rep := map[string]string{
+		"operator":           lv.Operator,
+		"registered_address": lv.RegisteredAddr,
+		"effective_date":     lv.EffectiveDate,
+		"version":            lv.Version,
+		"privacy_contact":    lv.PrivacyContact,
+		"abuse_contact":      lv.AbuseContact,
+		"billing_contact":    lv.BillingContact,
+		"support_contact":    lv.SupportContact,
+		"regional_notice":    lv.RegionalNotice,
+		"jurisdiction":       lv.Jurisdiction,
+		"refund_window":      lv.RefundWindow,
+		"retention_days":     lv.RetentionDays,
+		"sla_target":         lv.SlaTarget,
+		"abuse_url":          webBase + "/abuse",
+		"appeal_url":         appBase + "/appeals",
+		"privacy_url":        appBase + "/account",
+		"billing_url":        webBase + "/pricing",
+	}
+	out := md
+	for k, v := range rep {
+		if strings.TrimSpace(v) != "" {
+			out = strings.ReplaceAll(out, "{{"+k+"}}", v)
+		}
+	}
+	return out
+}
+
+// LegalDocView 为法律文档详情（含默认回落与替换预览）。
+type LegalDocView struct {
+	Slug             string  `json:"slug"`
+	Title            string  `json:"title"`
+	Markdown         string  `json:"markdown"`
+	RenderedMarkdown string  `json:"rendered_markdown"`
+	Version          string  `json:"version"`
+	Published        bool    `json:"published"`
+	Customized       bool    `json:"customized"`
+	UpdatedAt        *string `json:"updated_at,omitempty"`
+}
+
+// LoadLegalDoc 读取单份法律文档（DB 覆盖优先，回落到 product/legal/<slug>.md）。
+func (s *Service) LoadLegalDoc(ctx context.Context, slug string) (LegalDocView, error) {
+	if !IsValidLegalSlug(slug) {
+		return LegalDocView{}, errors.New("未知的法律文档标识")
+	}
+	lv, _, _ := s.LoadLegal(ctx)
+	doc := LegalDocView{
+		Slug:    slug,
+		Title:   DefaultLegalTitle(slug),
+		Version: nonEmpty(lv.Version, "v1.0"),
+	}
+	if b, err := os.ReadFile(filepath.Join(s.LegalDir, slug+".md")); err == nil {
+		doc.Markdown = string(b)
+	}
+	if s.Pool != nil {
+		var title, md, ver string
+		var pub bool
+		var ts time.Time
+		err := s.Pool.QueryRow(ctx, `
+			SELECT title, markdown, version, published, updated_at
+			FROM legal_doc_overrides
+			WHERE slug = $1
+		`, slug).Scan(&title, &md, &ver, &pub, &ts)
+		if err == nil {
+			doc.Title = title
+			doc.Markdown = md
+			doc.Version = ver
+			doc.Published = pub
+			doc.Customized = true
+			tsStr := ts.UTC().Format(time.RFC3339)
+			doc.UpdatedAt = &tsStr
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return LegalDocView{}, err
+		}
+	}
+	doc.RenderedMarkdown = s.ApplyLegalVars(doc.Markdown, lv)
+	return doc, nil
+}
+
+// ListLegalDocs 返回全部 9 份法律文档状态。
+func (s *Service) ListLegalDocs(ctx context.Context) ([]LegalDocView, error) {
+	out := make([]LegalDocView, 0, len(LegalDocSlugs))
+	for _, item := range LegalDocSlugs {
+		doc, err := s.LoadLegalDoc(ctx, item.Slug)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, doc)
+	}
+	return out, nil
+}
+
+func extractHosts(origins ...string) []string {
+	var hosts []string
+	for _, raw := range origins {
+		u, err := url.Parse(strings.TrimSpace(raw))
+		if err == nil && u.Host != "" {
+			hosts = append(hosts, u.Host)
+		}
+	}
+	return hosts
+}
+
+func nonEmpty(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return strings.TrimSpace(a)
+	}
+	return b
+}
+
+// --- 5. SEO & Promotion Settings ---
+
+func (s *Service) defaultSEO() SEOValue {
+	g, _, _, _ := s.LoadGeneral(context.Background())
+	brand := nonEmpty(g.BrandName, "Linketic")
+	origin := strings.TrimRight(strings.TrimSpace(s.Config.WebOrigin), "/")
+	if origin == "" {
+		origin = "https://www.linketic.com"
+	}
+	return SEOValue{
+		SiteTitle:       brand + " · 一个链接，分享网址、文件、文本和主页。",
+		TitleTemplate:   "{title} · " + brand,
+		MetaKeywords:    "短链接,文件分享,阅后即焚文本,个人主页,自定义域名,多租户分发,Linketic",
+		MetaDescription: "面向团队与创作者的简体中文多租户链接与内容分发平台：支持短网址、文件下载、加密阅后即焚文本、个人主页与自定义域名。",
+		OGTitle:         brand + " · 一个链接，分享网址、文件、文本和主页。",
+		OGDescription:   "统一管理短网址、文件交付、加密文本与公开主页，严格多租户隔离与安全审计。",
+		OGImageURL:      origin + "/og-card.png",
+		TwitterCard:     "summary_large_image",
+		CanonicalOrigin: origin,
+		AllowIndexing:   true,
+		AllowAICrawlers: true,
+		LLMSSummary:     brand + " 是一款仅提供简体中文（zh-CN）的多租户链接与内容分发平台，覆盖短网址、文件分享、加密阅后即焚文本、个人主页与自定义域名管理。",
+		PageOverrides:   []SEOPageOverride{},
+	}
+}
+
+// GetSEO 读取生效 SEO 与推广设置（DB 未配置时回落默认权威值）。
+func (s *Service) GetSEO(ctx context.Context) (SEOValue, int, *time.Time) {
+	v := s.defaultSEO()
+	valBytes, _, ver, ts, exists := s.loadRow(ctx, KeySEO)
+	if exists {
+		_ = json.Unmarshal(valBytes, &v)
+	}
+	if v.TwitterCard != "summary_large_image" && v.TwitterCard != "summary" {
+		v.TwitterCard = "summary_large_image"
+	}
+	if v.PageOverrides == nil {
+		v.PageOverrides = []SEOPageOverride{}
+	}
+	if strings.TrimSpace(v.TitleTemplate) == "" {
+		v.TitleTemplate = "{title} · Linketic"
+	}
+	return v, ver, ts
+}
+
+// ValidateSEOPagePath 校验单页覆盖路径安全性（必须以 / 开头，禁 .. 与换行/查询字符）。
+func ValidateSEOPagePath(raw string) (string, error) {
+	p := strings.TrimSpace(raw)
+	if p == "" || !strings.HasPrefix(p, "/") {
+		return "", errors.New("页面路径必须以 / 开头")
+	}
+	if strings.Contains(p, "..") || strings.ContainsAny(p, "\r\n\t \\?#") {
+		return "", errors.New("页面路径包含非法字符")
+	}
+	if len(p) > 200 {
+		return "", errors.New("页面路径长度不能超过 200 字符")
+	}
+	if len(p) > 1 {
+		p = strings.TrimRight(p, "/")
+	}
+	return p, nil
+}
+
+// SaveSEO 校验并持久化 SEO 设置。
+func (s *Service) SaveSEO(ctx context.Context, staffID *uuid.UUID, v SEOValue) (int, time.Time, error) {
+	v.SiteTitle = strings.TrimSpace(v.SiteTitle)
+	if v.SiteTitle == "" || len([]rune(v.SiteTitle)) > 120 {
+		return 0, time.Time{}, errors.New("站点标题长度需在 1–120 个字符之间")
+	}
+	v.TitleTemplate = nonEmpty(strings.TrimSpace(v.TitleTemplate), "{title} · Linketic")
+	if v.TwitterCard != "summary_large_image" && v.TwitterCard != "summary" {
+		return 0, time.Time{}, errors.New("twitter_card 仅支持 summary_large_image 或 summary")
+	}
+	if og := strings.TrimSpace(v.OGImageURL); og != "" {
+		if strings.ContainsAny(og, "\r\n ") || (!strings.HasPrefix(og, "https://") && !strings.HasPrefix(og, "http://") && !strings.HasPrefix(og, "/")) {
+			return 0, time.Time{}, errors.New("OG 图片地址须为 http(s):// 或以 / 开头的站内路径")
+		}
+		v.OGImageURL = og
+	}
+	if orig := strings.TrimSpace(v.CanonicalOrigin); orig != "" {
+		u, err := url.Parse(orig)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return 0, time.Time{}, errors.New("canonical_origin 须为有效的 http(s):// 站点地址")
+		}
+		v.CanonicalOrigin = strings.TrimRight(orig, "/")
+	}
+	v.MetaKeywords = strings.TrimSpace(v.MetaKeywords)
+	v.MetaDescription = strings.TrimSpace(v.MetaDescription)
+	v.OGTitle = strings.TrimSpace(v.OGTitle)
+	v.OGDescription = strings.TrimSpace(v.OGDescription)
+	v.GoogleSiteVerification = strings.TrimSpace(v.GoogleSiteVerification)
+	v.BingSiteVerification = strings.TrimSpace(v.BingSiteVerification)
+	v.BaiduSiteVerification = strings.TrimSpace(v.BaiduSiteVerification)
+	v.LLMSSummary = strings.TrimSpace(v.LLMSSummary)
+
+	seen := make(map[string]bool, len(v.PageOverrides))
+	cleaned := make([]SEOPageOverride, 0, len(v.PageOverrides))
+	for _, ov := range v.PageOverrides {
+		normPath, err := ValidateSEOPagePath(ov.Path)
+		if err != nil {
+			return 0, time.Time{}, fmt.Errorf("覆盖路径 %q 无效：%w", ov.Path, err)
+		}
+		if seen[normPath] {
+			return 0, time.Time{}, fmt.Errorf("存在重复的页面覆盖路径 %q", normPath)
+		}
+		seen[normPath] = true
+		cleaned = append(cleaned, SEOPageOverride{
+			Path:        normPath,
+			Title:       strings.TrimSpace(ov.Title),
+			Keywords:    strings.TrimSpace(ov.Keywords),
+			Description: strings.TrimSpace(ov.Description),
+		})
+	}
+	v.PageOverrides = cleaned
+	return s.saveRow(ctx, KeySEO, v, map[string]string{}, staffID)
+}

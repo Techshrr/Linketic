@@ -1,13 +1,15 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   Alert,
   Button,
+  ConfirmDialog,
   EmptyState,
   Field,
   Select,
   StatusBadge,
+  TableSkeleton,
   TextArea,
   TextInput,
 } from "@linketic/ui";
@@ -28,6 +30,7 @@ export interface StaffActionOption {
   value: string;
   label: string;
   tone?: "primary" | "danger";
+  superAdminOnly?: boolean;
 }
 
 const STATE_LABEL_MAP: Record<string, { label: string; tone: "ok" | "warn" | "danger" | "neutral" | "brand" }> = {
@@ -78,6 +81,7 @@ const STATE_LABEL_MAP: Record<string, { label: string; tone: "ok" | "warn" | "da
 };
 
 const FACT_LABEL_MAP: Record<string, string> = {
+  email: "完整邮箱",
   email_masked: "掩码邮箱",
   auth_epoch: "会话版本",
   mfa: "两步验证",
@@ -85,9 +89,13 @@ const FACT_LABEL_MAP: Record<string, string> = {
   tier: "套餐",
   kind: "类型",
   region: "区域",
+  provider: "接入服务商",
   owner_id: "所有者 ID",
+  owner_state: "业务状态",
   workspace: "所属空间",
   workspace_id: "空间 ID",
+  slug: "空间标识",
+  time_zone: "时区",
   hostname: "域名",
   purpose: "用途",
   review: "审核状态",
@@ -109,7 +117,21 @@ const FACT_LABEL_MAP: Record<string, string> = {
   object_kind: "对象类型",
   object_id: "对象 ID",
   request_id: "请求编号",
+  requested_at: "申请时间",
   created_at: "创建时间",
+};
+
+const PURPOSE_LABEL_MAP: Record<string, string> = {
+  short_link: "短链域名",
+  file_download: "文件下载域",
+  bio_page: "个人主页域",
+  custom: "自定义域名",
+};
+
+const PROVIDER_LABEL_MAP: Record<string, string> = {
+  platform: "平台共享域",
+  caddy: "Caddy 自动签发",
+  cloudflare: "Cloudflare SaaS",
 };
 
 function getStateMeta(raw: string | undefined) {
@@ -126,7 +148,9 @@ function formatFactValue(key: string, val: string): string {
   if (!val) return "—";
   if (key === "mfa") return val === "true" ? "已启用" : val === "false" ? "未启用" : val;
   if (key === "actor_kind") return getStateMeta(val).label;
-  if (key === "review" || key === "status") return getStateMeta(val).label;
+  if (key === "review" || key === "status" || key === "owner_state") return getStateMeta(val).label;
+  if (key === "purpose") return PURPOSE_LABEL_MAP[val.toLowerCase()] ?? val;
+  if (key === "provider") return PROVIDER_LABEL_MAP[val.toLowerCase()] ?? val;
   return val;
 }
 
@@ -216,6 +240,7 @@ export function StaffModulePage({
   requiredRoles,
   actions,
   notice,
+  superAdminNotice,
   extraRefundMode = false,
   actionSuffix = "/actions",
   supportsDetail = true,
@@ -226,17 +251,31 @@ export function StaffModulePage({
   requiredRoles: string[];
   actions: StaffActionOption[];
   notice?: string;
+  superAdminNotice?: string;
   extraRefundMode?: boolean;
   actionSuffix?: "/actions" | "/decisions";
   supportsDetail?: boolean;
 }) {
   const { staff, role } = useStaffAuth();
+  const isSuperAdmin = role === "super_admin";
+  const isFlagsModule = endpoint.endsWith("/flags");
+  const isUsersModule = endpoint.endsWith("/users");
+  const isWorkspacesModule = endpoint.endsWith("/workspaces");
+
+  const visibleActions = useMemo(
+    () => actions.filter((opt) => isSuperAdmin || !opt.superAdminOnly),
+    [actions, isSuperAdmin],
+  );
+
   const [selected, setSelected] = useState<StaffRow | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [action, setAction] = useState(actions[0]?.value ?? "");
+  const [action, setAction] = useState(visibleActions[0]?.value ?? "");
   const [reason, setReason] = useState("");
   const [reviewOf, setReviewOf] = useState("");
   const [expectedVersion, setExpectedVersion] = useState("");
+  const [editDisplayName, setEditDisplayName] = useState("");
+  const [editWorkspaceName, setEditWorkspaceName] = useState("");
+  const [planTier, setPlanTier] = useState("pro");
   const [refundAmount, setRefundAmount] = useState("");
   const [refundRequestId, setRefundRequestId] = useState<string>(() => createIdempotencyKey());
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -245,7 +284,21 @@ export function StaffModulePage({
   const [cursor, setCursor] = useState<string | undefined>(undefined);
   const [cursorStack, setCursorStack] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [confirmFlagDeleteOpen, setConfirmFlagDeleteOpen] = useState(false);
+  const [showCreateFlag, setShowCreateFlag] = useState(false);
+  const [newFlagKey, setNewFlagKey] = useState("");
+  const [newFlagEnabled, setNewFlagEnabled] = useState(false);
+  const [newFlagReason, setNewFlagReason] = useState("");
+  const [creatingFlag, setCreatingFlag] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+
+  useEffect(() => {
+    const first = visibleActions[0];
+    if (first && !visibleActions.some((a) => a.value === action)) {
+      setAction(first.value);
+    }
+  }, [visibleActions, action]);
 
   const listQuery = useQuery({
     queryKey: ["staff", role ?? "anon", endpoint, cursor ?? "", stateFilter],
@@ -305,6 +358,11 @@ export function StaffModulePage({
   const handleSelectRow = (row: StaffRow) => {
     setSelected(row);
     setExpectedVersion(row.facts?.version ?? "");
+    setEditDisplayName(isUsersModule ? row.label : "");
+    setEditWorkspaceName(isWorkspacesModule ? row.label : "");
+    if (isWorkspacesModule && row.facts?.tier) {
+      setPlanTier(row.facts.tier);
+    }
     setFeedback(null);
     if (extraRefundMode) {
       // 切换发票时重置幂等请求 ID，重试提交同一笔退款时保持不变
@@ -339,13 +397,8 @@ export function StaffModulePage({
   const invoiceRefundedMinor = Number(selected?.facts?.refunded_minor ?? 0);
   const invoiceRemainingMinor = Math.max(0, invoiceAmountMinor - invoiceRefundedMinor);
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
+  const executeSubmit = async () => {
     if (!selected) return;
-    if (!reason.trim()) {
-      setFeedback({ tone: "warn", text: "请填写操作事由（记入审计日志）。" });
-      return;
-    }
     setBusy(true);
     setFeedback(null);
     try {
@@ -370,24 +423,39 @@ export function StaffModulePage({
             amount_minor: amount,
             request_id: refundRequestId,
             reason: reason.trim(),
-            ...(reviewOf.trim() ? { review_of: reviewOf.trim() } : {}),
+            ...(!isSuperAdmin && reviewOf.trim() ? { review_of: reviewOf.trim() } : {}),
           }),
         });
         setRefundAmount("");
         setRefundRequestId(createIdempotencyKey());
       } else {
+        const body: Record<string, unknown> = {
+          action,
+          reason: reason.trim(),
+        };
+        if (!isSuperAdmin && reviewOf.trim()) {
+          body.review_of = reviewOf.trim();
+        }
+        if (!isSuperAdmin && expectedVersion.trim()) {
+          body.expected_version = Number(expectedVersion);
+        }
+        if (isUsersModule && action === "update") {
+          body.display_name = editDisplayName.trim();
+        }
+        if (isWorkspacesModule && action === "update") {
+          body.name = editWorkspaceName.trim();
+        }
+        if (isWorkspacesModule && action === "set_plan") {
+          body.plan_tier = planTier;
+        }
         await staffFetch(`${endpoint}/${encodeURIComponent(selected.id)}${actionSuffix}`, {
           method: "POST",
-          body: JSON.stringify({
-            action,
-            reason: reason.trim(),
-            ...(reviewOf.trim() ? { review_of: reviewOf.trim() } : {}),
-            ...(expectedVersion.trim() ? { expected_version: Number(expectedVersion) } : {}),
-          }),
+          body: JSON.stringify(body),
         });
       }
       setReason("");
       setReviewOf("");
+      setConfirmDeleteOpen(false);
       await listQuery.refetch();
       if (supportsDetail) {
         const fresh = await staffFetch<Record<string, unknown>>(`${endpoint}/${encodeURIComponent(selected.id)}`).catch(() => null);
@@ -395,12 +463,91 @@ export function StaffModulePage({
       }
       setFeedback({ tone: "ok", text: "操作已提交并记录审计日志。" });
     } catch (err) {
+      setConfirmDeleteOpen(false);
       setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "操作失败。" });
     } finally {
       setBusy(false);
     }
   };
 
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!selected) return;
+    if (!reason.trim()) {
+      setFeedback({ tone: "warn", text: "请填写操作事由（记入审计日志）。" });
+      return;
+    }
+    if (!extraRefundMode && isUsersModule && action === "update" && !editDisplayName.trim()) {
+      setFeedback({ tone: "warn", text: "请输入 1–80 个字符的新显示名称。" });
+      return;
+    }
+    if (!extraRefundMode && isWorkspacesModule && action === "update" && !editWorkspaceName.trim()) {
+      setFeedback({ tone: "warn", text: "请输入 1–100 个字符的新工作空间名称。" });
+      return;
+    }
+    if (!extraRefundMode && action === "delete") {
+      setConfirmDeleteOpen(true);
+      return;
+    }
+    await executeSubmit();
+  };
+
+  const handleCreateFlag = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!newFlagKey.trim()) {
+      setFeedback({ tone: "warn", text: "请填写功能开关键名（如 feature.demo）。" });
+      return;
+    }
+    if (!newFlagReason.trim()) {
+      setFeedback({ tone: "warn", text: "请填写新建开关的原因。" });
+      return;
+    }
+    setCreatingFlag(true);
+    setFeedback(null);
+    try {
+      await staffFetch("/api/v1/staff/flags", {
+        method: "POST",
+        body: JSON.stringify({
+          key: newFlagKey.trim(),
+          enabled: newFlagEnabled,
+          reason: newFlagReason.trim(),
+        }),
+      });
+      setNewFlagKey("");
+      setNewFlagEnabled(false);
+      setNewFlagReason("");
+      setShowCreateFlag(false);
+      await listQuery.refetch();
+      setFeedback({ tone: "ok", text: "已创建功能开关并记录审计日志。" });
+    } catch (err) {
+      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "创建功能开关失败。" });
+    } finally {
+      setCreatingFlag(false);
+    }
+  };
+
+  const handleDeleteFlag = async () => {
+    if (!selected) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await staffFetch(`/api/v1/staff/flags/${encodeURIComponent(selected.id)}`, {
+        method: "DELETE",
+      });
+      setConfirmFlagDeleteOpen(false);
+      setSelected(null);
+      await listQuery.refetch();
+      setFeedback({ tone: "ok", text: "功能开关已删除并记录审计日志。" });
+    } catch (err) {
+      setConfirmFlagDeleteOpen(false);
+      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "删除功能开关失败。" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const activeNotice = isSuperAdmin && superAdminNotice ? superAdminNotice : notice;
+  const activeActionOption = visibleActions.find((opt) => opt.value === action);
   const showDetailColumn = !listQuery.isError && filteredItems.length > 0;
 
   return (
@@ -408,13 +555,13 @@ export function StaffModulePage({
       title={title}
       subtitle={`${subtitle} · 允许角色：${requiredRoles.join(" / ")} · 当前：${role ?? "—"}`}
     >
-      <div className="space-y-4">
-        {notice ? <Alert tone="info">{notice}</Alert> : null}
+      <div className="space-y-5">
+        {activeNotice ? <Alert tone="info">{activeNotice}</Alert> : null}
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-1 flex-wrap items-center gap-2">
-            <div className="w-full max-w-[260px]">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
+            <div className="w-full max-w-[280px]">
               <TextInput
                 type="search"
                 aria-label="筛选记录"
@@ -444,17 +591,81 @@ export function StaffModulePage({
               </div>
             ) : null}
           </div>
-          <Button size="sm" variant="secondary" onClick={() => void listQuery.refetch()}>
-            刷新
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={() => void listQuery.refetch()}>
+              刷新
+            </Button>
+            {isFlagsModule && isSuperAdmin ? (
+              <Button
+                size="sm"
+                variant={showCreateFlag ? "secondary" : "primary"}
+                onClick={() => {
+                  setShowCreateFlag((v) => !v);
+                  setFeedback(null);
+                }}
+              >
+                {showCreateFlag ? "收起新建" : "新建功能开关"}
+              </Button>
+            ) : null}
+          </div>
         </div>
 
-        <div className={showDetailColumn ? "grid gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]" : ""}>
+        {isFlagsModule && isSuperAdmin && showCreateFlag ? (
+          <section className="adm-panel p-5" aria-label="新建功能开关">
+            <h2 className="text-sm font-semibold text-[var(--fg)]">新建功能开关</h2>
+            <form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={handleCreateFlag} noValidate>
+              <Field label="开关键名" required>
+                {(props) => (
+                  <TextInput
+                    {...props}
+                    placeholder="例如：feature.custom_domain_beta"
+                    value={newFlagKey}
+                    onChange={(e) => setNewFlagKey(e.target.value)}
+                  />
+                )}
+              </Field>
+              <Field label="变更原因" required>
+                {(props) => (
+                  <TextInput
+                    {...props}
+                    placeholder="说明创建用途…"
+                    value={newFlagReason}
+                    onChange={(e) => setNewFlagReason(e.target.value)}
+                  />
+                )}
+              </Field>
+              <div className="flex flex-wrap items-center justify-between gap-3 sm:col-span-2">
+                <label className="flex cursor-pointer items-center gap-2 text-sm text-[var(--fg)]">
+                  <input
+                    type="checkbox"
+                    checked={newFlagEnabled}
+                    onChange={(e) => setNewFlagEnabled(e.target.checked)}
+                    className="h-4 w-4 accent-[var(--brand)]"
+                  />
+                  <span>创建后立即启用</span>
+                </label>
+                <div className="flex items-center gap-2">
+                  <Button size="sm" variant="secondary" onClick={() => setShowCreateFlag(false)}>
+                    取消
+                  </Button>
+                  <Button size="sm" type="submit" variant="primary" pending={creatingFlag}>
+                    确认创建
+                  </Button>
+                </div>
+              </div>
+            </form>
+          </section>
+        ) : null}
+
+        <div className={showDetailColumn ? "grid gap-5 lg:grid-cols-[minmax(0,1.65fr)_minmax(300px,1fr)] xl:grid-cols-[minmax(0,1.76fr)_minmax(320px,1fr)]" : ""}>
           <section className="adm-panel overflow-hidden">
             <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3">
               <h2 className="text-sm font-semibold text-[var(--fg)]">
                 记录列表{filteredItems.length > 0 ? `（本页 ${filteredItems.length} 条）` : ""}
               </h2>
+              {listQuery.isFetching && !listQuery.isLoading ? (
+                <span className="text-xs text-[var(--muted)]">同步中…</span>
+              ) : null}
             </div>
             {listQuery.isError ? (
               <div className="p-8">
@@ -465,7 +676,10 @@ export function StaffModulePage({
                 />
               </div>
             ) : listQuery.isLoading ? (
-              <p className="p-8 text-center text-sm text-[var(--muted)]">正在加载…</p>
+              <div className="p-4" role="status" aria-label="正在加载记录列表">
+                <span className="sr-only">正在加载…</span>
+                <TableSkeleton rows={5} cols={4} />
+              </div>
             ) : filteredItems.length === 0 ? (
               <div className="p-8">
                 <EmptyState
@@ -476,14 +690,14 @@ export function StaffModulePage({
               </div>
             ) : (
               <>
-                <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-sm">
+                <div className="adm-table-wrap">
+                  <table className="adm-table w-full border-collapse text-sm">
                     <thead>
-                      <tr className="border-b border-[var(--line)] text-left text-xs text-[var(--muted)]">
-                        <th className="px-4 py-2.5 font-semibold">名称 / ID</th>
-                        <th className="whitespace-nowrap px-4 py-2.5 font-semibold">状态</th>
-                        <th className="px-4 py-2.5 font-semibold">摘要</th>
-                        <th className="whitespace-nowrap px-4 py-2.5 font-semibold">更新时间</th>
+                      <tr className="text-left text-xs text-[var(--muted)]">
+                        <th className="whitespace-nowrap px-3.5 py-2.5 font-semibold">名称 / ID</th>
+                        <th className="whitespace-nowrap px-3 py-2.5 font-semibold">状态</th>
+                        <th className="whitespace-nowrap px-3 py-2.5 font-semibold">摘要</th>
+                        <th className="whitespace-nowrap px-3.5 py-2.5 font-semibold">更新时间</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--line)]">
@@ -499,17 +713,18 @@ export function StaffModulePage({
                           <tr
                             key={row.id}
                             onClick={() => handleSelectRow(row)}
-                            className={`cursor-pointer ${active ? "bg-[var(--brand-soft)]" : "adm-row-hover"}`}
+                            aria-selected={active}
+                            className={`cursor-pointer ${active ? "adm-row-selected" : "adm-row-hover"}`}
                           >
-                            <td className="max-w-[220px] px-4 py-2.5">
+                            <td className="max-w-[180px] px-3.5 py-3">
                               <div className="truncate font-medium text-[var(--fg)]">{row.label}</div>
                               <div className="mt-0.5 flex items-center gap-1.5">
-                                <span className="lk-mono max-w-[148px] truncate text-xs text-[var(--muted)]" title={row.id}>
+                                <span className="lk-mono max-w-[106px] truncate text-xs text-[var(--muted)]" title={row.id}>
                                   {row.id}
                                 </span>
                                 <button
                                   type="button"
-                                  className="shrink-0 rounded px-1 text-xs text-[var(--brand)] hover:bg-[var(--brand-soft)]"
+                                  className="shrink-0 whitespace-nowrap rounded px-1 py-0.5 text-xs text-[var(--muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--fg)]"
                                   aria-label={`复制 ID ${row.id}`}
                                   onClick={(ev) => {
                                     ev.stopPropagation();
@@ -520,13 +735,13 @@ export function StaffModulePage({
                                 </button>
                               </div>
                             </td>
-                            <td className="whitespace-nowrap px-4 py-2.5">
+                            <td className="whitespace-nowrap px-3 py-3">
                               <StatusBadge tone={sm.tone} icon="info" label={sm.label} />
                             </td>
-                            <td className="max-w-[260px] truncate px-4 py-2.5 text-xs text-[var(--muted)]" title={summaryText}>
+                            <td className="max-w-[168px] truncate px-3 py-3 text-xs text-[var(--muted)]" title={summaryText}>
                               {summaryText || "—"}
                             </td>
-                            <td className="lk-tabular whitespace-nowrap px-4 py-2.5 text-xs text-[var(--muted)]">
+                            <td className="lk-tabular whitespace-nowrap px-3.5 py-3 text-xs text-[var(--muted)]">
                               {formatTime(row.updated_at)}
                             </td>
                           </tr>
@@ -569,23 +784,25 @@ export function StaffModulePage({
           </section>
 
           {showDetailColumn ? (
-            <section className="adm-panel self-start space-y-4 p-5 lg:sticky lg:top-6">
-              <div className="flex items-center justify-between gap-2">
+            <section className="adm-panel adm-detail-sticky self-start space-y-4 p-5">
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] pb-3">
                 <h2 className="truncate text-sm font-semibold text-[var(--fg)]">
-                  {selected ? `详情与操作：${selected.label}` : "请选择左侧记录"}
+                  {selected ? `详情与操作：${selected.label}` : "详情与受控处置"}
                 </h2>
                 {detailLoading ? (
-                  <span className="shrink-0 text-xs text-[var(--muted)]">同步详情…</span>
+                  <span className="shrink-0 whitespace-nowrap text-xs text-[var(--muted)]">同步详情…</span>
                 ) : null}
               </div>
 
               {!selected ? (
-                <p className="text-xs text-[var(--muted)]">点击左侧任意行可查看白名单脱敏摘要并执行受控操作。</p>
+                <p className="py-4 text-xs leading-relaxed text-[var(--muted)]">
+                  点击左侧任意记录行可查看白名单脱敏摘要并执行受控操作。所有操作均写入不可篡改审计流水。
+                </p>
               ) : (
                 <div className="space-y-4">
-                  <dl className="grid gap-2 text-xs">
+                  <dl className="divide-y divide-[var(--line)] text-xs">
                     {Object.entries(selected.facts ?? {}).map(([k, v]) => (
-                      <div key={k} className="flex justify-between gap-3 rounded bg-[var(--surface-subtle)] px-3 py-2">
+                      <div key={k} className="flex justify-between gap-3 py-2">
                         <dt className="shrink-0 text-[var(--muted)]">{formatFactLabel(k)}</dt>
                         <dd className="lk-mono break-all text-right font-medium text-[var(--fg)]">
                           {formatFactValue(k, v)}
@@ -594,11 +811,11 @@ export function StaffModulePage({
                     ))}
                   </dl>
 
-                  {actions.length > 0 || extraRefundMode ? (
+                  {visibleActions.length > 0 || extraRefundMode ? (
                     <form className="space-y-3 border-t border-[var(--line)] pt-4" onSubmit={handleSubmit}>
                       {extraRefundMode ? (
-                        <div className="space-y-2">
-                          <div className="rounded bg-[var(--surface-subtle)] px-3 py-2 text-xs text-[var(--muted)]">
+                        <div className="space-y-2.5">
+                          <div className="rounded-[9px] bg-[var(--surface-subtle)] px-3 py-2.5 text-xs leading-relaxed text-[var(--muted)]">
                             币种：<strong className="text-[var(--fg)]">{invoiceCurrency}</strong>
                             {" · "}实付：<strong className="lk-tabular text-[var(--fg)]">{formatMinorMoney(invoiceAmountMinor, invoiceCurrency)}</strong>
                             {" · "}剩余可退：<strong className="lk-tabular text-[var(--fg)]">{formatMinorMoney(invoiceRemainingMinor, invoiceCurrency)}</strong>（{invoiceRemainingMinor} 最小单位）
@@ -625,13 +842,55 @@ export function StaffModulePage({
                         <Field label="执行动作" required>
                           {(props) => (
                             <Select {...props} value={action} onChange={(e) => setAction(e.target.value)}>
-                              {actions.map((opt) => (
+                              {visibleActions.map((opt) => (
                                 <option key={opt.value} value={opt.value}>{opt.label}</option>
                               ))}
                             </Select>
                           )}
                         </Field>
                       )}
+
+                      {!extraRefundMode && isUsersModule && action === "update" ? (
+                        <Field label="新显示名称（1–80 字）" required>
+                          {(props) => (
+                            <TextInput
+                              {...props}
+                              maxLength={80}
+                              value={editDisplayName}
+                              onChange={(e) => setEditDisplayName(e.target.value)}
+                              placeholder="输入新的用户显示名称"
+                            />
+                          )}
+                        </Field>
+                      ) : null}
+
+                      {!extraRefundMode && isWorkspacesModule && action === "update" ? (
+                        <Field label="新工作空间名称（1–100 字）" required>
+                          {(props) => (
+                            <TextInput
+                              {...props}
+                              maxLength={100}
+                              value={editWorkspaceName}
+                              onChange={(e) => setEditWorkspaceName(e.target.value)}
+                              placeholder="输入新的空间名称"
+                            />
+                          )}
+                        </Field>
+                      ) : null}
+
+                      {!extraRefundMode && isWorkspacesModule && action === "set_plan" ? (
+                        <Field label="目标套餐档位" required>
+                          {(props) => (
+                            <Select {...props} value={planTier} onChange={(e) => setPlanTier(e.target.value)}>
+                              <option value="free">免费版（free）</option>
+                              <option value="lite">轻量版（lite）</option>
+                              <option value="pro">专业版（pro）</option>
+                              <option value="business">商业版（business）</option>
+                              <option value="enterprise">企业定制版（enterprise）</option>
+                            </Select>
+                          )}
+                        </Field>
+                      ) : null}
 
                       <Field label="操作事由（必填，记入审计）" required>
                         {(props) => (
@@ -645,7 +904,7 @@ export function StaffModulePage({
                         )}
                       </Field>
 
-                      {!extraRefundMode && endpoint.endsWith("/flags") ? (
+                      {!extraRefundMode && isFlagsModule && !isSuperAdmin ? (
                         <Field label="期望版本（防止并发覆盖）">
                           {(props) => (
                             <TextInput
@@ -658,20 +917,43 @@ export function StaffModulePage({
                         </Field>
                       ) : null}
 
-                      <Field label="原决策 ID（双人复核时填写）">
-                        {(props) => (
-                          <TextInput
-                            {...props}
-                            placeholder="可选 UUID"
-                            value={reviewOf}
-                            onChange={(e) => setReviewOf(e.target.value)}
-                          />
-                        )}
-                      </Field>
+                      {!isSuperAdmin ? (
+                        <Field label="原决策 ID（双人复核时填写）">
+                          {(props) => (
+                            <TextInput
+                              {...props}
+                              placeholder="可选 UUID"
+                              value={reviewOf}
+                              onChange={(e) => setReviewOf(e.target.value)}
+                            />
+                          )}
+                        </Field>
+                      ) : null}
 
-                      <Button type="submit" variant={extraRefundMode ? "danger" : "primary"} fullWidth pending={busy}>
-                        {extraRefundMode ? "执行原路退款" : "提交受控操作"}
+                      <Button
+                        type="submit"
+                        variant={extraRefundMode || activeActionOption?.tone === "danger" ? "danger" : "primary"}
+                        fullWidth
+                        pending={busy}
+                      >
+                        {extraRefundMode
+                          ? "执行原路退款"
+                          : action === "delete"
+                            ? "确认删除（二次校验）"
+                            : "提交受控操作"}
                       </Button>
+
+                      {isFlagsModule && isSuperAdmin ? (
+                        <Button
+                          type="button"
+                          variant="danger"
+                          fullWidth
+                          disabled={busy}
+                          onClick={() => setConfirmFlagDeleteOpen(true)}
+                        >
+                          删除此功能开关
+                        </Button>
+                      ) : null}
                     </form>
                   ) : (
                     <p className="text-xs text-[var(--muted)]">本模块当前为只读视图。</p>
@@ -682,6 +964,32 @@ export function StaffModulePage({
           ) : null}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        onOpenChange={setConfirmDeleteOpen}
+        title="确认执行删除 / 注销操作"
+        targetName={selected?.label}
+        description="将对该对象执行不可逆的高危处置，并立即吊销或失效相关会话与边缘分发；操作全量记入安全审计。"
+        reversible={false}
+        confirmLabel="确认执行"
+        tone="danger"
+        pending={busy}
+        onConfirm={() => void executeSubmit()}
+      />
+
+      <ConfirmDialog
+        open={confirmFlagDeleteOpen}
+        onOpenChange={setConfirmFlagDeleteOpen}
+        title="确认删除功能开关"
+        targetName={selected?.key ?? selected?.label}
+        description="将删除该功能开关，操作不可恢复并记入安全审计。"
+        reversible={false}
+        confirmLabel="确认删除"
+        tone="danger"
+        pending={busy}
+        onConfirm={() => void handleDeleteFlag()}
+      />
     </AdminShell>
   );
 }

@@ -3,7 +3,15 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 import { ProductSandbox } from "../../components/ProductSandbox";
 ---
 
-<BaseLayout title="短网址 · 产品能力 · Linketic" description="了解 Linketic 短网址的公开范围、别名规范、安全审核与本地可重置沙箱。">
+<BaseLayout
+  title="短网址 · 产品能力 · Linketic"
+  description="了解 Linketic 短网址与动态二维码的公开范围、别名规范、安全审核与本地可重置沙箱。改目标不换码，印刷海报无需返工。"
+  keywords="短网址,动态二维码,自定义别名,链接密码,链接过期,Linketic"
+  breadcrumbs={[
+    { name: "首页", path: "/" },
+    { name: "短网址与二维码", path: "/products/links" },
+  ]}
+>
   <div class="site-container page-wide">
     <nav class="page-subnav" aria-label="产品能力切换">
       <a href="/products/links" class="page-subnav-link" aria-current="page">短网址</a>
@@ -14,7 +22,7 @@ import { ProductSandbox } from "../../components/ProductSandbox";
 
     <div class="page-hero">
       <h1>短网址与二维码</h1>
-      <p class="doc-lead" style="margin-bottom:0;">
+      <p class="doc-lead" style="margin-bottom:0;max-width:none;">
         稳定短地址、可修改目标、访问密码、时间窗与严格限次。活动结束后可随时暂停，无需撤回已印刷的二维码。
       </p>
     </div>
@@ -44,8 +52,8 @@ import { ProductSandbox } from "../../components/ProductSandbox";
     </div>
 
     <div style="display:flex;gap:12px;flex-wrap:wrap;">
-      <a href="/?tab=url" class="lk-btn lk-btn-primary">去首页预选「短网址」体验</a>
-      <a href="/help#rules" class="lk-btn lk-btn-secondary">查看短链规则帮助</a>
+      <a href="/?tab=url" class="lk-btn lk-btn-primary"><span class="lk-btn-label">去首页预选「短网址」体验</span></a>
+      <a href="/help#rules" class="lk-btn lk-btn-secondary"><span class="lk-btn-label">查看短链规则帮助</span></a>
     </div>
   </div>
 </BaseLayout>

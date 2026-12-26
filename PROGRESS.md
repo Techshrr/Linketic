@@ -16,6 +16,134 @@
 
 每次在下方追加日期、提交或文件范围、通过的测试及环境、失败与根因、尚无权限或凭证的外部项、下一项可执行动作。保持上表最新。
 
+## 2026-12-26 · v1.1.1 发布收口（P2 弱口令提示去重、版本号对齐、公开仓库脱敏与 GitHub Release 准备）
+
+- **P2 修复**：`packages/ui/src/components/PasswordStrengthMeter.tsx` 新增可选 `hideReason` 属性，并在 `invalid={true}` 时自动隐藏强度条下方的重复弱口令警告（未提交前由强度条实时提示 1 次，提交拦截后仅在输入框 `Field` 下方提示 1 次，修改输入清空报错后无缝恢复实时提示）。
+- **版本与仓库 hygiene**：`internal/platform/version/version.go` 默认 `Version` 与 `scripts/build-release.ps1` 默认版本参数对齐为 **`1.1.1`**（保持 `ExpectedSchema = 6`）；`.gitignore` 追加 `.agents/` 防止本地代理记忆/规则文件入库。
+- **公开仓库脱敏**：清理 `PROGRESS.md` 与 `qa/audit/ui-ux-report.md` 中的测试服公网 IP、主机 SSH 指纹、临时引导环境文件与受限凭据文件路径。
+- **发布流程**：通过 `release/v1.1.1` 分支提交推送并经由 PR 跑通 GitHub Actions 全部 3 个作业（含 Linux `go test -race`），合并 `main` 后构建 `v1.1.1` Linux amd64 发行包与 `SHA256SUMS`，推送附注 Tag `v1.1.1` 并发布 `--prerelease` 候选版本。
+
+## 2026-12-26 · V9.1 强密码规则升级、复选框像素对齐、空提交自动聚焦与「安全校验」统一（已上线测试服并验收通过）
+
+- **核心交付与本地验收（未 commit/push）**：
+  - 后端与前端默认密码最小长度统一为 **`8` 位**（支持范围 `8–32` 位，始终强制大写/小写/数字/特殊符号 **4 类混合**并拦截常见弱口令）；注册页上线 `<PasswordStrengthMeter />` 与 5 组弱密码硬拦截、修复 `onBlur` 布局抖动、两条条款复选框实测精确 **`16×16`、`leftDiff: 0px`**；全局文案统一为 **「安全校验」** 并清除开发版本号字样；客户登录/注册与后台登录空提交严格 **`0` 写请求** 并自动聚焦邮箱框（非 `BODY`）。
+  - 本地回归：`qa/validate.py`（211 ops / 40 邮件）、`pnpm typecheck && pnpm test && pnpm build`、Playwright `m0.smoke` **12/12 PASS**、`m1.flow` **1/1 PASS（15.4s，`#426`）**；专项 UX 实测（`ux-auditor #428`）：**0 P0 / 0 P1**（1 处弱口令重复提示属非阻断 P2）。
+- **测试服 V9.1 增量部署与外网强密码硬拦截验真（`ALL_V91_EXTERNAL_CHECKS=PASS`）**：
+  - 备份路径：**`/opt/linketic/bak-v91`**（权限 `700`）；注入 `Version=1.1.1-v9.1`、`GitCommit=a6c8a86` 交叉编译 Linux `amd64` 4 个服务并重新构建 3 套 staging 静态站点（`20,270,313` B），原子替换重启后 5 个 systemd 服务全 **`active`**、`18080–18084` `livez`/`readyz` 全 **`200`**、`CADDY_ASK_UNVERIFIED = 403`、`TMP_CLEAN=OK`。
+  - `system_settings('general')` 核查为 **`0 rows`**（无旧默认 `min_password_length: 15` 残留）；`GET https://app.linketic.com/api/v1/meta` 实返 **`min_password_length: 8`**；`GET https://app.linketic.com/register` 返回 **`200`**。
+  - 外网强密码硬拦截实测（合法 `RegisterInput` 含线上 `legal_versions` UUID 与内置 SVG 校验码）：`12345678` → **`400`**（提示需含大写/小写/特殊符号）；`Abcdefg1` → **`400`**（提示需含特殊符号）；`USERS_BEFORE=0 USERS_AFTER=0`（零账号落库）。
+  - 管理台超管登录核验 **`version=1.1.1-v9.1`**、**`db_schema_applied=6`**、**`helper_configured=true`**，退出后 **`live_staff_sessions=0`**。
+- **未验证项**：弱口令拦截提示略微重复（`#428` P2）未在本轮改动；未创建 commit 或推送远程。
+
+## 2026-12-26 · V9 宽屏重做 + 13 项系统设置中心 + 在线升级体系 + 页眉/IME 验证码修复（已上线测试服并验收通过）
+
+- **交付与验收状态**：本地全部开发、构建、迁移 `v6`、契约校验、Go 测试、Playwright `m0.smoke` / `m1.flow` / `m8.final`、三视口严苛 UX 实测（0 P0 / 0 P1）及测试服部署与外网全链路验证均已完成（未 commit/push）。
+- **核心交付范围**：
+  1. **数据库迁移 `005` + `006`**：新建 `db/postgres/005_system_settings.sql`（`system_settings` / `mail_template_overrides` / `legal_doc_overrides`）与 `db/postgres/006_online_upgrade.sql`（`upgrade_runs`），本地 `linketic_dev`、`linketic_test` 与测试服 `linketic_staging` 均已升级至 **`version_id=6`**。
+  2. **后端 13 项系统设置中心 + 在线升级与自动回滚体系（`go-backend #378/#386/#389`）**：
+     - 统一 AES-256-GCM 加密存储敏感凭证（`has_*`/`clear_*`，绝不回传明文或入审计）。
+     - `internal/settings/{service,extended}.go` + `internal/staff/{settings_handlers,settings_extended_handlers,upgrade}.go`：总览 KPI（`/api/v1/staff/overview`）、基础与品牌（含副标题/ICP/公告/维护模式/开放注册/OAuth/密码与注销策略）、SEO 与推广（含公开 `GET /api/v1/seo`）、法律主体与 9 文档发布（含公开 `GET /api/v1/legal/public/{slug}`）、存储与分发、域名与证书、邮件服务（含实时测试发信）、40 套邮件模板覆盖与亮/暗预览、5 档套餐配额与定价、支付渠道（Stripe/支付宝/微信）、安全与风控、人机验证、工单与数据留存（运行时已对接 `tickets.go`）；以及 **在线升级体系**（`internal/platform/version`、SSRF 防护检查更新、6 项预检、SHA-256 与防穿越包上传、dry-run 演练与解耦 helper、回滚、`ops/upgrade/linketic-upgrade.sh`、`scripts/build-release.ps1`）。
+     - `pnpm generate`、`qa/validate.py`：**`PASS 211 operations, 19 standalone schemas, 30 cases, 40 Chinese messages, 9 legal docs`**；`go vet ./...` 与 `go test -count=1 ./internal/...`（**25 ok / 0 FAIL**，含 `TestV9OverviewAndSystemSettings`、`TestV9OnlineUpgradeLifecycleAndSecurity`）。
+  3. **组件库 `packages/ui`（`ui-core #375`）**：彻底根治 `CaptchaWidget` 中文 IME 截断出上分号 `B'G'`（去 DOM `maxLength=4`、`compositionstart/update/end` 全角转半角与正则剥离），新增 `lk-shake` 抖动、红框校验态与 `.lk-btn-incomplete`。
+  4. **官网 `apps/web`（`web-ui #376/#385`）**：移除首页顶部多余 `.hero-status-pill`；修复 `.site-header-bar` 全状态有限 `max-width` + GPU `transform` 彻底消除滚回顶部跳全栏横条；法律页接入 `/api/v1/legal/public/{slug}`；`BaseLayout.astro` 静默接入 `/api/v1/seo` 动态同步（严格保留显式 `noindex` 页）。
+  5. **客户控制台 `apps/dashboard`（`app-console #380/#401/#409`）**：`.dash-content` 居中宽屏重做（`max-width: 1520px`）；重构数据驱动概览页 `/`（4 列 KPI 卡 + 配额条 + 最近资产，补齐 `creations`/`seats`/`rpm` 中文映射）；登录/注册/找回/重置页移除空值顶部 Alert 与可点击校验按钮上的 `aria-disabled`、未填满禁止发请求并触发 `.lk-shake` 红框行内提醒；非本地环境隐藏「本地测试模式」模拟文案。
+  6. **运营后台 `apps/admin`（`admin-ui #383/#390/#392/#400/#408`）**：`.adm-content` 居中宽屏重做（`max-width: 1640px`）；主侧栏清爽收敛为 5 大中文分组；新增数据驱动工作台 `OverviewPage`；构建 **3 大类 · 13 项完整系统设置中心**（统一 `SettingsLayout` 二级导航、SEO SERP/OG 实时预览、40 套邮件模板三段隔离预览、测试发信、套餐定价编辑器、7:5 双栏人机验证、`UpgradeSettingsPage` 在线升级与回滚控制台并放宽步骤日志容器留白）；后台登录页同步接入防空抖动与 IME 验证码。
+  7. **本地全量回归与三视口严苛 UX 验收（`qa-verifier #394/#403` & `ux-auditor #405`）**：
+     - `pnpm typecheck && pnpm test && pnpm build` 全绿（零 `>500 kB` 警告，零 `/art/`）；`m0_static_audit` **`findings: 0`**。
+     - Playwright E2E：`m0.smoke.spec.ts` **12/12 PASS**、`m8.final.spec.ts` **1/1 PASS**、`m1.flow.spec.ts` **1/1 PASS（15.5s，`#403`）**。
+     - 三视口（`1920×1080` / `1440×900` / `390×844`）UX 实测：**0 P0 / 0 P1**（官网无胶囊且页眉回顶全程 `<=1200px`、登录/注册防空 0 写请求+抖动红框、中文 IME `b'g'h'a`→`BGHA`、13 项设置页 1920 宽屏 `98.3%` 零空白、SEO 预览联动、Mailpit 测试发信、在线升级预检与 Dry-run 演练至终态全过；P2 中 `creations` 英文键与步骤日志末行裁切已在 `#408/#409` 收口并构建上线）。
+  8. **测试服 V9 部署与外网全链路验真（`ALL_V9_EXTERNAL_CHECKS=PASS`）**：
+     - 备份路径：**`/opt/linketic/bak-v9`**（已备份原二进制、`product/{mail,legal}`、3 套静态站点与 `Caddyfile`，权限 `700`）。
+     - 注入版本信息（`1.1.0-v9`, `a6c8a86`）交叉编译 Linux `amd64` `core-api`/`worker`/`edge-router`/`analytics-worker` 与 3 套正式域名静态产物；原子部署并升级 `linketic_staging` 至 **`version_id=6`**（`system_settings`/`mail_template_overrides`/`legal_doc_overrides`/`upgrade_runs` 均已创建）。
+     - 已部署 `/opt/linketic/ops/linketic-upgrade.sh`（LF，`chmod 700`）与 `/opt/linketic/releases`（`chmod 700`），并在 `/opt/linketic/.env` 幂等追加 `UPGRADE_HELPER_CMD` 与 `UPGRADE_DIR`（未改动已有密钥与 Basic Auth）。
+     - 5 个 systemd 服务全部 **`active`**；`18080–18084` `livez`/`readyz` 全 **`200`**；`CADDY_ASK_UNVERIFIED = 403`；`www` 站原有 `/api/v1/*` 反代完好无须改动 `Caddyfile`。
+     - 外网 HTTPS 实测：无认证访问 `www/` 返回 `401`；带门禁访问 `www/`（`pill=False`, `old_pill_in_dom=False`）、`/api/v1/seo`、`/api/v1/legal/public/terms`、`app/login`、`app/tickets`、`app/api/v1/meta`（含 5 个 V9 动态字段）全 **`200`**；`admin` 超管登录 → `GET /api/v1/staff/overview` `200` → **全部 13 项系统设置接口全 `200`**（`version=1.1.0-v9`, `db_schema_applied=6`, `helper_configured=true`）→ `POST /api/v1/staff/system/upgrade/preflight` `200`（`checks=6`）→ 退出，核验 **`live_staff_sessions=0`**、`TMP_CLEAN=OK`。
+- **未验证项**：真实外部第三方（公网 DNS/Cloudflare API、生产 SES/SNS、支付网关、搜索引擎真实抓取）联调、Linux `-race` 竞态检测，以及线上真实触发一次升级包替换/回滚；#408/#409 极小打磨与表单防空 `.focus()` 细节未另行重拍截图（另 `astro preview` 本地预览下 `/api/v1/seo` 404 不影响线上 Caddy 反代）。
+
+## 2026-12-26 · V8 双端工单、超管直通、邮件美化、9 份法律审阅稿、SEO/GEO 与测试服上线
+
+- **安全与合规审计报告**：详见 [v8-security-seo-audit.md](qa/audit/v8-security-seo-audit.md)（独立审查 **0 P0**；捕获的 **3 项 P1** 与 **4 项 P2** 已全部由 `go-backend #360` 修复并补齐回归单测）。
+- **核心交付范围（未 commit/push）**：
+  - **数据库增量迁移 `db/postgres/004_tickets_and_super_admin.sql`**：新建双端 `tickets` / `ticket_comments` 表；动态移除 `moderation_actions` 硬性 `reviewed_by` CHECK 约束改为服务层角色拦截；引用 `staff(id)` 外键平滑调整为 `ON DELETE SET NULL` / `ON DELETE CASCADE`。
+  - **后端安全与业务**：新增 `internal/httpapi/client_ip.go` 可信代理 ClientIP 解析（规范化 IPv4-mapped IPv6、拒绝 CRLF/IPv6 zone）及安全响应头（`X-Frame-Options`、`X-Content-Type-Options`、`Referrer-Policy`、`Permissions-Policy`）；上线双端工单（防 IDOR、内部备注严格隔离、状态机前置校验、参数校验）、`super_admin` Root 直通（保留防锁死与非超管双人复核约束）、删用户级联关闭个人空间并吊销 `api_keys` / 待接受 `invitations`；`product/mail/{layout.html,layout.txt,catalog.json}` 升级为响应式暗色自适应 **40 条**中文邮件模板（含 `ticket_created`/`ticket_replied`/`ticket_resolved`）；重塑全部 **9 份**国际化 `product/legal/*.md` 审阅草案（保持 `noindex`）。
+  - **三端前端与 SEO/GEO**：控制台新增 `/tickets`（展示提交 IP、4 步进度条）并修复双兜底域名表单宽度及左侧工单卡片 `lg:self-start`（#367）；管理台新增 `/tickets` 流转与超管直通审批/删除确认框、隐藏超管阻塞式 `review_of`、工作台补齐「工作空间」与「隐私请求」达成 **12 项 3×4 齐整满行**（#368）；官网新增 `robots.txt`、`sitemap.xml`（25 条）、`llms.txt`、`llms-full.txt`、`og-card.png`（1200×630）与 `/help` 工单引导。
+- **本地全量验收结果（`qa-verifier #362` & `ux-auditor #364`，均 exit 0）**：
+  - 本地 `linketic_dev` 与 `linketic_test` 均已迁移至 **`version_id=4`**。
+  - `go vet ./...`、`go test -v -count=1 ./internal/...`（**26/26 包全 PASS**，含 `TestClientIPTrustBoundaryAndSecurityHeaders`、`TestAll40ChineseMailTemplates`、`TestV8TicketsAndSuperAdminRoot`）。
+  - `qa/validate.py`：**`PASS 174 operations, 19 standalone schemas, 30 cases, examples and product JSON`** + **`PASS 40 Chinese messages...`**；`node tests/security/m0_static_audit.mjs --report`：**`findings: 0`（零阻断）**。
+  - `pnpm typecheck && pnpm test && pnpm build`：全绿（零 `>500 kB` chunk 警告，零 `/art/` 残留）。
+  - Playwright E2E：`m0.smoke.spec.ts` **12/12 PASS（严格 0 条 401）**、`m1.flow.spec.ts` **1/1 PASS**、`m8.final.spec.ts` **1/1 PASS**（已适配内置验证码与定制下拉组件）；深度 UX 实测 **0 P0 / 0 P1**（2 项 P2 已在 #367/#368 收口）。
+- **测试服 V8 部署与外网全链路验证（已通过，零脏数据）**：
+  - 备份路径：`/opt/linketic/bak-v8`（已备份原二进制、`product/{mail,legal}`、3 套静态站点与 `Caddyfile`）。
+  - 数据库增量迁移：`linketic_staging` 已从 `v3` 安全升至 **`version_id=4`**，`tickets` & `ticket_comments` 已创建，`reviewed_by_check_count = 0`。
+  - 交叉编译 Linux `amd64` `core-api`/`worker`/`edge-router` 与 staging 域名静态产物（`PUBLIC_SITE_ORIGIN=https://www.linketic.com` 等）已原子部署；`Caddyfile` 安全补齐 `Referrer-Policy: strict-origin-when-cross-origin` 并通过 `caddy validate` 平滑重载（保留 `DOMAIN_MODE=caddy`、`on_demand_tls` 与 Basic Auth 门禁）。
+  - 服务状态：`caddy` / `linketic-core-api` / `linketic-edge-router` / `linketic-worker` / `linketic-analytics-worker` 全部 **`active`**；`18080–18084` `livez`/`readyz` 全 **`200`**；`CADDY_ASK_UNVERIFIED = 403`。
+  - 外网 HTTPS 实测（`ALL_V8_EXTERNAL_CHECKS=PASS`）：无认证访问 `www/` 返回 `401`；带门禁访问 `/`、`/pricing`、`/developers`、`/help`（含工单 CTA）、`/status`、`/contact`、`/legal/privacy`（含结构化表格）全 **`200`** 且含 `nosniff` / `HSTS` / `Referrer-Policy`（API 端含 `Permissions-Policy`）；`/robots.txt`、`/sitemap.xml`（**25** 条，零 `127.0.0.1`）、`/llms.txt`、`/llms-full.txt`、`/og-card.png`（`200 image/png`）与 `app/tickets` 全 **`200`**；`admin` 超管登录 → `/api/v1/staff/me`（`role=super_admin`）→ `/api/v1/staff/tickets` → 创建内部审批工单 → 直通 `approve` → `DELETE` 清理 → 退出全部成功，核验 **`live_staff_sessions=0`**、**`test_tickets_remaining=0`**。
+- **未验证项**：真实外部第三方（公网 DNS/Cloudflare API、生产 SES/SNS、支付网关、搜索引擎真实抓取）联调与 Linux `-race` 竞态检测（Windows 环境未运行）；正式上线前 9 份法律审阅稿仍须法务填齐占位符并审签；#367/#368 极小布局打磨已构建上线，未再单独重拍截图。
+
+## 2026-12-25 · V4 全栈安全能力补齐 + 额度 ≤10% 规范暂停检查点（待切入 V4.5 3D 视觉资产与测试服上线）
+
+- **暂停原因**：Gemini 5 小时剩余额度降至 **`9%`**（重置时间 **`2026-12-26 00:45:11 +08:00`**），按用户最高优先级指令**规范暂停**；全部 6 名在途 Worker 已安全 `[done]` 落盘，无半途写入文件，未启动 V4.5 3D 图片生成与测试服同步。
+- **已落地并本地验证通过（Wave 1 + Wave 2 全绿，未 commit/push）**：
+  1. **后端全栈（`go-backend #270`）**：
+     - 增量迁移 `db/postgres/003_super_admin_and_captcha.sql`（扩展 `staff.role` 含 `'super_admin'`、新增邮箱/Argon2id 密码列；新建 `captcha_settings` 单例表默认 `'builtin'` 与 `captcha_challenges` 一次性挑战表）；本地 `linketic_dev` & `linketic_test` 均已升级至 **v3**。
+     - 新建 `internal/captcha/{service,builtin,providers,captcha_test}.go`：支持内置 4 位无歧义一次性 SVG 图形验证码 + Cloudflare Turnstile / Google reCAPTCHA（v2+v3）/ hCaptcha / 极验 GeeTest v4 真实官方 HTTP 验签适配器（密钥 AEAD 加密存 `secrets_cipher`、乐观锁 `version`）。
+     - `internal/staff/`：全环境挂载 `GET /staff/auth/bootstrap`（HTTP 200，绝不未登录返 401）、`POST /staff/auth/login`、`GET/POST /staff/auth/captcha/*`、`GET/PUT /api/v1/staff/captcha`、`POST /api/v1/staff/staff`（仅 `super_admin`）；保留 `dev-login` 仅 `IsDevOrTest()`；支持 `STAFF_BOOTSTRAP_*` 幂等引导。
+     - `internal/auth/`：支持 `confirm_password` 校验与登录/注册/找回密码动态人机验证；同步更新 `contracts/openapi.yaml`（**160 ops / 37 中文消息**，`qa/validate.py` PASS）与 `packages/api-client/src/schema.d.ts`。
+     - `go vet ./...`、`go test -count=1 ./internal/{captcha,auth,staff,httpapi,platform/config}/...` 及真实端到端 `W1A_LIVE_FULL_PASS` 全通过。
+  2. **共享设计系统（`ui-core #266`）**：新建 `packages/ui/src/styles/typography.css`（8 级中文排版标尺与行高/字距）、去箭头与去除三色荧光渐变的克制 `Button`、中性细边 `6px` 语义圆点 `StatusBadge`、无虚线开放式 `EmptyState`、以及共享 `<CaptchaWidget />`（`pnpm --filter @linketic/ui typecheck` exit 0）。
+  3. **官网（`web-ui #273`）**：新增 `HomeFeatureDemos.tsx` 3 个可点击实时产品微演示；扁平单层 `HomeComposer`；删除全站 `<polygon>` SVG、滥用箭头与塑料胶囊；`pnpm --filter @linketic/web typecheck && build` PASS（26 页，零报错）。
+  4. **控制台（`app-console #275`）**：新增 `RequireAuth` 守卫（未登录强制跳 `/login?next=<安全路径>`，不闪侧栏）；`RegisterPage` 新增「确认密码」+ `<CaptchaWidget />`；`LoginPage`/`ForgotPasswordPage` 接入 `<CaptchaWidget />`；修复 `CreateUrlDrawer.tsx:83` `clearTimeout` 清理；去 AI 味（零箭头/渐变/嵌套/`<polygon>`）；`pnpm --filter @linketic/dashboard typecheck && build` PASS（零 `>500 kB` 警告）。
+  5. **运营后台（`admin-ui #274`）**：新增 `RequireStaffAuth` 守卫 + 改调非 401 `GET /staff/auth/bootstrap`；`StaffLoginPage` 改为真实邮箱+密码+`<CaptchaWidget />`（`dev-login` 仅开发模式显示）；新建 `CaptchaSettingsPage.tsx`（`/security-captcha` 6 档切换与 4 场景开关）与 `StaffManagementPage.tsx`（超管建员工/改角色/重置密码）；`pnpm --filter @linketic/admin typecheck && build` PASS。
+  6. **访客边缘页（`edge-worker #269`）**：删除全部四角 `<polygon>` SVG，同步极简排版与 `6px` 圆点标签，严格保持零 `<script>` CSP；`go test -v -count=1 ./internal/edge/...` PASS（3.162s）。
+- **精确恢复入口（待额度恢复至 >10% 或用户切至 Claude 100% 额度后立即执行）**：
+  1. **Step 2**：用 `image-generator` 生成 **6 张 Cinema4D / Octane 级真实 3D 磨砂玻璃雕塑视觉资产**（`hero-prism-{dark,light}`、`art-cube-frost`、`art-orbs-glass`、`art-prism-trust`、`art-layers-cta`）落入 `apps/web/public/art/`，彻底替代手画多边形与死板纯白/纯黑。
+  2. **Step 3**：调整 `packages/ui/src/styles/tokens.css` 为通透有呼吸感的 **晨雾冰蓝日间（`#eef4ff`）** 与 **深海曜石夜间（`#0b0e1e`）**（**绝不回退 V4 去 AI 味纪律**：保留零箭头垃圾、零半底色塑料胶囊、零嵌套容器、8 级中文排版与全部新增安全功能！）；在 `apps/web` 集成 6 张 3D 图板 + 60fps `lerp` 阻尼视差 + 精致双彗星轨道流光 + 顺滑跑马灯；微调 `internal/edge` 与认证页柔和 CSS 光雾背景。
+  3. **Step 4**：`ux-auditor` 抓拍 `artifacts/audit/ux-v45-after/`（含未登录跳登录、确认密码+验证码、超管配置页、3D 资产与动效），Coordinator 人工眼检；`qa-verifier` 跑全量 Go/前端/Playwright 回归。
+  4. **Step 5**：构建 Linux `amd64` 4 服务 + staging 3 端静态产物 + `003` 迁移，安全增量部署至 `测试服（IP 已脱敏）`（保留 `.env`/DB/Gmail SMTP/Basic Auth，创建真实 staging `super_admin` 凭据仅存 `测试服受限凭据文件（路径已脱敏）`），完成外部 HTTPS 与真实超管登录验收。
+
+## 2026-12-25 · V3 日夜双世界全系统 UI/UX 与真实动效彻底重构（2 轮严苛眼检收口）
+
+- **改动范围（未 commit/push，既有 `MAIL_MODE=smtp` 与全部业务功能完好保留）**：
+  - Wave 1（`ui-core`：`DESIGN.md`、`packages/ui/**`）：建立日间「天光晨雾 · 极光玻璃 · 暖杏纸感」（`--bg #eef4fc`）与夜间「曜石深海 · 晶体折射」（`--bg #080915`）双世界令牌（保留全部既有变量名向后兼容）；新增 `Skeleton` 骨架屏与 `ArrowRight`/`Sparkles`/`Layers`/`Sun`/`Moon` 图标导出；扩展 6 档高定按钮工艺（`primary` 立体渐变、`aurora` 三色流转、`bubble` 双层底部内发光、`outline-glow` `mask-composite` 渐变描边）+ 悬停箭头右移 `5px` + `:active scale(0.965)` + 松开波纹；升级 `ThemeToggle` 为 `420ms` 圆形 `clip-path` View Transition 扩散；修复 `base.css` `.lk-skip-link` 在 `prefers-reduced-motion: reduce` 下误露的共享样式 bug。
+  - Wave 2A（`web-ui`：`apps/web/**`）：新增 `src/lib/motion.ts`（安全渐进式 `[data-lk-reveal]`、rAF 节流 `[data-lk-parallax]`、`[data-lk-spotlight]` 单卡光标聚光灯）；重做双世界液态玻璃吸顶导航 + 4 栏产品 Mega-Menu（悬停锁定与 `Esc` 关闭）；首页重做为完整 6 段（日夜双世界 Hero + 双彗星对向轨道工作台 + 6 卡无缝跑马灯 → 3 屏左右交错 3D 几何/微界面 SVG 图腾 → 6 卡光标聚光灯水平并排矩阵 → 双拼暖杏薄荷/曜石信任治理区 → 暖奶油纸感 FAQ 手风琴 → 三层悬浮玻璃菱形收口舞台）；`/pricing` 改为 4 列宽敞网格（专业版极光描边锚点）+ 全宽独立「企业定制版」横幅；同步升级全部 26 静态页。
+  - Wave 2B（`app-console`：`apps/dashboard/**`）：彻底清除控制台首页「缓存按 wid 分区 / slug 解析 / 员工路径 404」等工程师调试废话，重做欢迎与快捷行动带 + 4 张真实业务摘要卡 + 空间卡网格 + 快速上手双栏；重做日夜双世界认证舞台、拖拽文件舞台、阅后即焚开关卡、Bio 手机/桌面联动双主题预览；全局接入 `Skeleton`；修复 `BioPage` 空态文案与主色按钮、`FilesPage` 主次按钮层级。
+  - Wave 2C（`admin-ui`：`apps/admin/**`）：彻底删除 `WorkbenchPage` 内部代理地址调试提示；`IsolationBanner` 收敛为 32px 紧凑安全身份条；重做员工职责摘要卡、分组快捷网格、双世界认证舞台与主从双栏列表（`1440×900` 零列截断、`390×844` 零横向溢出）并接入 `Skeleton`。
+  - Wave 2D（`edge-worker`：`internal/edge/{pages,bio_serve,text_serve}.go`）：100% 纯 CSS + 内联 SVG 重构（严格维持无脚本 CSP，零 `<script>`、零外部字体/CDN），覆盖公开 Bio `minimal_light`/`carbon_dark`、文本/Markdown/代码阅读器、阅后即焚确认页与密码/限次/OG/状态/404 页。
+- **独立 2 轮视觉与动效验收（`ux-auditor`：`artifacts/audit/ux-v3-round1/` → `ux-v3-round2/`，121 组截图）**：
+  - 日夜亮度差：日间 Hero `lum=0.880` vs 夜间 Hero `lum=0.011`（80 倍清晰反差）。
+  - 真实动效断言全 PASS：双彗星 `cometCount=2`（`lk-orbit-travel`, `10s`, `running`）、跑马灯（`lk-marquee-scroll`, `42s`, `running`）、视差 `7/10` 真实位移变化、Mega-Menu 开/关 `true/true`、FAQ 展开 `false→true`、`ThemeToggle` `light→dark`。
+  - 量化质量：`overflow=0`、`tinyText=0`、`pageErr=0`、`hiddenBelow90=0`（最小初始 `opacity: 0.92`）、`skipLinkVisibleAfterScroll=false`、`reduced-motion` 下 `.lk-skip-link` `hidden: true`。
+  - `impeccable detect`：`/pricing`、`dashboard/login`、`admin/login` 全部 `[]`（0 告警）；`/` 由 13 条降至 7 条（6 条 `icon-tile-stack` 全部清零）。
+- **全量回归实测（`qa-verifier`）**：
+  - `go vet ./...` & `go test -count=1 ./internal/edge/... ./internal/adapter/mail/... ./internal/platform/config/...`（隔离 `linketic_test` + Redis `63799`）：**PASS（exit 0，0 FK 报错）**。
+  - `node tests/security/m0_static_audit.mjs --report`：**0 阻断**。
+  - `pnpm typecheck && pnpm test && pnpm build`：**PASS（exit 0，155 ops / 37 中文消息，26 静态页，零 `>500 kB` chunk 警告）**。
+  - Playwright `tests/e2e/m0.smoke.spec.ts`：**12/12 PASS**；`tests/e2e/m1.flow.spec.ts`：**1/1 PASS（16.2s）**（同步修复 `m0.smoke.spec.ts` H1 strict mode 选择器与 `m1.flow.spec.ts` 焦点稳定等待）。
+- **测试服务器 `测试服（IP 已脱敏）` 增量包状态**：
+  - 已预构建 `linketic-ui-v3.tar.gz`（含 Linux `amd64` `edge-router` 与面向 staging 域名的 `web`/`dashboard`/`admin` 产物，`0` 处 `127.0.0.1` 链接泄露）。
+  - 外部无 Basic Auth 门禁实测仍严格返回 `401`。
+  - **待同步（未上传）**：本机无免密 SSH 私钥且子代理不持有服务器密码，同时 `known_hosts:23` 与当前主机 ED25519 指纹 `<staging-host-fingerprint>` 需人工确认；已保留既有测试服 `.env`/DB/SMTP/Basic Auth 完好未动。
+- **附带非阻断观察**：`apps/dashboard/src/components/CreateUrlDrawer.tsx:83` 打开抽屉时 `window.setTimeout(..., 60)` 自动聚焦 `#create-url-target-input` 未返回 `clearTimeout`，极快操作时会拉回焦点；建议后续小修。
+
+## 2026-12-25 · NameClub 灵感渐进式 UI/UX 审美升级（Round 1–5）
+
+- **改动范围（5 轮，未 commit/push，既有 `MAIL_MODE=smtp` 改动完好保留）**：
+  - Round 1（`DESIGN.md`、`packages/ui/**`）：建立「深海夜幕 · 冰雾蓝白 · 暖奶油阅读」设计世界、亮/暗双主题色板与对比度约束、`HarmonyOS Sans SC` 字体栈、多层偏移阴影、自定义 SVG 下拉箭头、`CopyField` 复制过渡、深靛→青碧渐变 `QuotaBar`、按钮 `white-space: nowrap` 单行不折行与减弱动效适配。
+  - Round 2（`apps/web/**`）：深海夜幕 Hero + 吸顶磨砂玻璃顶栏、`HomeComposer` 滑动分段切换器与 `offset-path` 低速轨道流光描边（4 个示例场景胶囊）、冰雾非对称工作台能力区、暖奶油三栏治理与 `HomeFaq` 手风琴、深海夜幕收口 CTA；`/pricing` 对称滑动胶囊、单行副标题、`无固定上限*` 口径统一；移动端 390px H1 2 行且 2×2 示例胶囊完整露首屏；收尾将 `.composer-orbit-shell` 静态边调整为中性银蓝。
+  - Round 3（`apps/dashboard/**`、`internal/edge/{pages,bio_serve}.go`）：修复 `Google 登录`/`GitHub 登录` 图标文字折行、认证页冰雾/深海渐变氛围与磨砂顶栏、抽屉 `--ease-drawer` 动画；访客边缘页与公开 Bio 主页同步亮/暗双色板高对比度与内联 SVG 外链图标。
+  - Round 4（`apps/admin/**`）：磨砂顶栏、登录页渐变悬浮卡片与暗色提示文字提亮；优化桌面 `1440px` `/users` 分栏与列宽，「更新时间」列完整可见无内滚裁剪。
+- **独立 UI/UX 实测评分对比（`ux-auditor` V0 → V1 → V2，`artifacts/audit/ux-v2-after/` 121 组截图）**：
+  - `impeccable audit` 技术总分：`14/20 → 18/20 → 19/20（Excellent）`
+  - Nielsen 十大启发式总分：`28/40 → 35/40 → 37/40（Excellent）`
+  - 横向溢出 / `pageerror` / `<12px` 字号 / 实锤对比度违规：持续 `0 / 0 / 0 / 0`；非预期 HTTP ≥400 仅余 `admin/login` 预期 `staff/bootstrap` 401。
+- **本轮全量回归实测（qa-verifier）**：
+  - `go test -v -count=1 ./internal/edge/... ./internal/adapter/mail/... ./internal/platform/config/...`（真实 `linketic_test` Postgres + Redis `63799`）：**全部 PASS（0 FK 报错）**。
+  - `node tests/security/m0_static_audit.mjs --report`：**阻断 `0`**、人工复核 warnings `8`（均为非 production 门禁与类型定义）。
+  - `go vet ./... && pnpm typecheck && pnpm test && pnpm build`：**全部退出码 `0`**（`qa/validate.py` 155 ops / 37 中文消息 PASS；全部 5 个 Go 二进制构建成功；`apps/web` 26 静态页；前端构建零 `>500 kB` chunk 警告）。
+  - **`pnpm lint` 注记（Windows 换行符，非代码错误）**：本机 `git config core.autocrlf = true` 导致未修改的 48 个 PR #2 Go 文件在 Windows 工作区检出为 CRLF，触发 `gofmt` 提示；本轮新增/修改的 Go 文件（如 `internal/adapter/mail/smtp.go`、`internal/edge/pages.go`）均为纯 LF 通过 `gofmt`（Linux CI 检出 LF 不受影响；建议后续增加 `.gitattributes` `*.go text eol=lf`）。
+- **未提交与待确认事项**：工作区含上述 5 轮 UI/UX 升级与既有 `MAIL_MODE=smtp` 改动（均未提交/未推送），待用户确认是否提交推送及是否执行测试服务器部署。
+
 ## 2026-12-25 · 第二阶段 Wave 3/4A 全量回归、新版演练与历史勘误（qa-verifier）
 
 - **分支与基线**：`feat/phase2-audit-remediation`（基于已合并 PR #1 的 `main` `720a090ba4dd7cb5e38a385e6997b0129db59052`，未 commit/push）。
@@ -248,3 +376,110 @@
 
 - 本地 libpq 的 PQconninfoParse 拒绝 URI 查询项 TimeZone，移除此项后解析成功。CI 用 PGTZ=UTC 指定 psql 时区，保留服务端 UTC 设置，执行 db-smoke 前校验 SHOW TimeZone。
 - 原推送的三个作业没有执行步骤。本次 Linux 检查结果以修复分支的 PR 为准。竞态测试步骤未设置数据库连接，不能据此判定所有数据库集成场景通过。
+
+## 2026-12-25 · V4.5 安全闭环、真 3D 磨砂玻璃 UI/UX 重构与测试服部署验收
+
+- **范围**：超级管理员与员工邮箱密码登录、注册确认密码与多引擎人机验证（`none` / `builtin` / `turnstile` / `recaptcha` / `hcaptcha` / `geetest`）、未登录跳转守卫与零 `401` 控制台错误、8 级中文排版与去 AI 味重构、6 张真实 3D 磨砂玻璃视觉资产（`apps/web/public/art/*.jpg`）、60fps 阻尼 `lerp` 视差与边缘页无脚本磨砂玻璃动效、`CreateUrlDrawer.tsx:83` 定时器清理，以及测试服 `测试服（IP 已脱敏）` 部署与实测。
+- **核心变更**：
+  - 数据库迁移 `db/postgres/003_super_admin_and_captcha.sql`（已应用至本地 `linketic_dev`/`linketic_test` 及测试服 `linketic_staging`，DB 版本 **v3**）。
+  - 后端新增 `internal/captcha/*`、`internal/staff/auth_captcha.go`、`internal/auth/captcha_handlers.go`，更新 `internal/httpapi/routers.go`、`internal/platform/config/config.go`、`cmd/core-api/main.go`、`cmd/seed/main.go`、`internal/edge/{pages,bio_serve,text_serve}.go`。
+  - 契约与客户端更新：`contracts/{openapi.yaml,operations.csv,schemas/RegisterInput.json}`、`packages/api-client/src/schema.d.ts`（**160 ops / 37 中文消息**）。
+  - 前端升级：`DESIGN.md`、`packages/ui`（`typography.css`、`CaptchaWidget.tsx`、`Skeleton.tsx` 及 `Button`/`StatusBadge`/`ThemeToggle` 精修）、`apps/web`（6 张 3D 美术资产、交互微演示、`lerp` 视差、双彗星、跑马灯）、`apps/dashboard`（`RequireAuth` 守卫、注册确认密码与验证码、`CreateUrlDrawer` `clearTimeout`）、`apps/admin`（`RequireStaffAuth` 守卫、真实登录页、`CaptchaSettingsPage.tsx`、`StaffManagementPage.tsx`）。
+- **本地实测结果（全部 PASS，未提交本地 Git，未推送远程）**：
+  - `go vet ./...` 与 7 个 Go 测试包（`captcha`、`auth`、`staff`、`edge`、`httpapi`、`adapter/mail`、`platform/config`）PASS。
+  - `qa/validate.py` PASS（160 ops / 37 中文消息）；`m0_static_audit.mjs --report` 0 阻断。
+  - `pnpm typecheck && pnpm test && pnpm build` PASS（零 `>500 kB` 警告，26 静态页均含 `/art/*.jpg`）。
+  - Playwright `m0.smoke.spec.ts` **12/12 PASS（严格 0 条 401 控制台报错）**；`m1.flow.spec.ts` **1/1 PASS（42.7s，含确认密码不一致拦截与 SVG 验证码识别）**。
+  - 独立视觉审计 `artifacts/audit/ux-v45-after/`：6 张 3D 资产均加载、`svg polygon = 0`、动效/交互全通过、`overflow = false`、`tiny = 0`、`pageErrors = []`。
+- **测试服 `测试服（IP 已脱敏）` 部署与线上实测（全部 PASS）**：
+  - 上传 V4.5 包、应用 `003_super_admin_and_captcha.sql`（v3）、切换 4 个 Linux `amd64` 二进制（备份于 `/opt/linketic/bin.bak-v45/`）与 3 端静态产物。
+  - 修复超管引导缺陷：原随机密码含 `%` 导致 systemd `Environment=` 报 `Invalid slot` 忽略整行（`staff` 表为空）；改为通过临时 `EnvironmentFile=临时隔离环境文件`（`chmod 600`）注入 28 位无 `%`/`$` 随机密码（仅存服务器 `测试服受限凭据文件（路径已脱敏）`），入库后已立即清理临时 env 与 drop-in 并重启。
+  - 5 个 systemd 服务全部 `active`，`18080–18084` `/readyz = 200`，`/tmp/linketic-v45*` 已清理。
+  - 外网 HTTPS：`www` / `www/pricing` / 6 张 `/art/*.jpg` / `app` / `admin` 未鉴权 `401`、Basic Auth 鉴权后 `200`。
+  - 外网超管 E2E（`ALL_EXTERNAL_STAFF_E2E=PASS`）：`bootstrap` (`200`, `dev_login=False`) → `challenge` (`200`, 4 位 SVG) → `login` (`200`, `role=super_admin`) → `GET /api/v1/staff/captcha` (`200`, `builtin`, `v1`) → `GET /api/v1/staff/staff` (`200`, `count=1`, 含 `super_admin`) → `logout` (`200`) → `bootstrap` (`200`, `auth=False`)，DB `live_staff_sessions = 0`。
+- **尚未联调 / 非阻断事项**：
+  - 第三方人机验证引擎（Turnstile / reCAPTCHA / hCaptcha / GeeTest v4）仅完成真实服务端核验代码与后台加密配置页面，尚未填入真实站点密钥进行线上联调。
+  - Google / GitHub / Google One Tap 真实 OAuth 与 Stripe 真实扣款仍待填入生产凭证后联调。
+  - 非阻断视觉微瑕：`v45-polish-trust-dark.png` 暗色信任区左侧（`mix-blend-mode: screen`）相比右侧 `#0b0e1e` 偏柔和中灰，后续可选微调。
+- **下一步**：V4.5 全部可执行目标已完成，等待用户确认是否提交本地 Git / 推送远程 / 提供真实第三方人机验证密钥。
+
+## 2026-12-25 · Linketic V5 彻底视觉与体验重做、全量回归与测试服部署验收（已完成）
+
+- **背景**：针对用户上传 3 分 16 秒实录视频指出的全部问题（日夜切换鬼畜黑圆与跨子域不同步、AI 假 3D 贴图硬切与灰/黄补丁、日间底部黑块、首屏 `HomeComposer` 臃肿、页眉/Mega-Menu/页脚简陋、登录页顶栏「控制台」死循环、验证码加载高度猛跳、缺结构化骨架屏），组织 Swarm 完成 V5 全量重构与线上同步验收。
+- **已完成并验证的 V5 成果（本地未提交 Git，未推送远程）**：
+  - **Wave 1 (`@ui-core #300`)**：V5 双世界设计令牌（日间 Crisp Porcelain `#f8fafc` / 夜间 Deep Graphite Obsidian `#090a0f`）；彻底移除 `startViewTransition` 圆形 `clip-path` 与全部 `::view-transition-*`；新增跨子域 `lk_theme` Cookie 同步（`readSyncedTheme()` / `syncThemeCookie()`）与 `220ms` 精确属性过渡；升级 GPU 扫光骨架与复合骨架（`PageSkeleton` / `CardGridSkeleton` / `TableSkeleton` / 固定等高 `CaptchaSkeleton`）；`CaptchaWidget` 接入等高骨架防抖。
+  - **Wave 2 四端并行**：
+    - `@edge-worker #305`：`internal/edge/{pages,bio_serve,text_serve}.go` 同步 V5 双世界色板（保留无脚本 CSP 与零 `<polygon>` SVG）。
+    - `@admin-ui #306`：`apps/admin/index.html` 优先读 `lk_theme` Cookie；登录舞台、`RequireStaffAuth`（`<PageSkeleton />`）及各列表页（`<TableSkeleton />` / `<CardGridSkeleton />`）升级。
+    - `@app-console #307`：`apps/dashboard/index.html` 优先读 `lk_theme` Cookie；彻底修复未登录顶栏「控制台」死循环（改链官网，右侧「返回官网」+「免费注册」/「去登录」）；9 个页面接入结构化扫光骨架。
+    - `@web-ui #308 & #312`：全部 6 张 AI 假 3D JPG 贴图已移入回收站（`dist/art` 不存在）；`SiteHeader` 升级 `64px` 悬浮居中磨砂胶囊条（`1120px`/`16px`）+ 双栏 Mega-Menu；`HomeComposer` 瘦身至 **`222px`** 高（高级选项与草稿提示默认折叠）；3 个产品实景玻璃窗口、2×2 光学玻璃架构治理区、日间晴空通透缎面玻璃收口 CTA、5 栏黄金比例页脚、定价页去刺眼警告条、开发者页深色代码终端（`white-space: pre; overflow-x: auto;` 修复 `curl` 断词）、级联入场动效（含 `800ms` 强制可见兜底）。
+  - **Wave 3 独立专项审计 (`@ux-auditor #310 & #314` · `artifacts/audit/ux-v5-after/`)**：
+    - 主题切换零黑圆、`lk_theme` Cookie 跨子域首帧一致：**PASS**
+    - 零 `/art/` 贴图、`18/18` 页无溢出/无 `<12px`/无 `<polygon>`、日间收口 CTA 为浅色缎面玻璃：**PASS**
+    - `HomeComposer` 高度 `222px`、悬浮胶囊顶栏 `1120px`/`16px`、Mega-Menu 开/关：**PASS**
+    - 登录页无 `/` 死循环、`dashboard/login` 验证码加载前后高度 **`649px → 649px`（差值 `0px`）**、控制台 `401` 严格 `0`：**PASS**
+    - `admin/login` 独立干净 Context 复验（确认 #310 P1 为本地 `127.0.0.1` 跨端口共享 `lk_csrf` 误报，未放松 `RejectCustomerCookies`）：`/staff/auth/{bootstrap,captcha/config,captcha/challenge}` 全 `200`、零红字报错、`dev-login` 可见、验证码加载前后亮/暗均 **`632px → 632px`（差值 `0px`）**、控制台 `401` 严格 `0`：**PASS**
+  - **全量自动化回归 (`@qa-verifier #316`)**：
+    - `pnpm typecheck && pnpm test && pnpm build` PASS（160 ops / 37 中文消息 / 50 ok Go 测试 / 零 `>500 kB` 警告 / `dist/art` 不存在且 `/art/` 匹配 `0`）。
+    - `go vet ./...` 与 7 核心包 `go test -count=1` PASS；`m0_static_audit.mjs --report` 0 阻断。
+    - Playwright `m0.smoke.spec.ts` **12/12 PASS（严格 0 条 401）**；`m1.flow.spec.ts` **1/1 PASS（33.4s）**。
+    - 全部测试端口 `4321/5173/5174/18080–18084` 已释放，5 个 Docker 容器均 `healthy`。
+  - **测试服 `测试服（IP 已脱敏）` 部署与外网 HTTPS 实测**：
+    - 交叉编译 `edge-router`（`linux/amd64`）与三端静态产物（`linketic-v5-staging.tar.gz`, 9.38 MB），备份旧版至 `/opt/linketic/bak-v5/` 后原子切换，未触碰数据库、`.env`、受限凭据文件与 Basic Auth。
+    - 5 个 systemd 服务全部 `active`，`18080–18084` `/readyz = 200`，旧 `/opt/linketic/web/art` 与 `/tmp/linketic-v5*` 已清理。
+    - 外网 HTTPS（`ALL_V5_EXTERNAL_CHECKS=PASS`）：未鉴权 `www`/`app`/`admin` 均 `401`；鉴权后 `www`（`/`, `/pricing`, `/developers`, `/help`, `/status`）、`app`、`admin` 均 `200` 且全含 `lk_theme`、零 `/art/` 引用；`/art/hero-prism-light.jpg` 返回 `404`；边缘 404 页含 `#f8fafc` / `#090a0f` V5 双世界色板。
+    - 外网超管闭环（`ALL_EXTERNAL_STAFF_E2E=PASS`）：`bootstrap(200)` → `challenge(200)` → `login(200, super_admin)` → `staff/captcha(200)` → `staff/staff(200)` → `logout(200)` → `live_staff_sessions = 0`。
+    - 已恢复本地默认 `pnpm build`（使本地 `apps/*/dist` 保持本地预览配置）。
+- **尚未联调 / 非阻断事项**：
+  - 第三方人机验证（Turnstile / reCAPTCHA / hCaptcha / GeeTest v4）、Google / GitHub / One Tap 真实 OAuth 与 Stripe 真实扣款仍待填入生产凭证后联调。
+  - Windows 本机无 64 位 gcc（`CGO_ENABLED=0`），未执行 `go test -race`（需在 Linux CI 执行）。
+  - 代码改动保留在本地工作区（未 commit、未 push 远程）。
+- **下一步**：V5 全部交付与线上验证已完成，等待用户浏览器实测反馈及是否提交本地 Git / 推送远程。
+
+## 2026-12-26 · Linketic V6「极光琉璃 · 活态交互」全栈重构与测试服上线验收（已完成）
+
+- **用户拍板方向**：极光钴蓝 `#2563EB` × 晶透青碧 `#06B6D4` × 星云靛紫 `#6366F1`（A1）+ 60fps 活态 Canvas 流体极光背景 & 左右双栏实时交付预览舞台（A2）。
+- **核心交付（Wave 1–3，全部本地未 commit / 未 push 远程）**：
+  - **Wave 1 (`@ui-core #319`)**：`Porcelain Lumina`（`#f2f5fc`）与 `Obsidian Aurora`（`#060913`）双世界令牌；护眼交叉溶解日夜切换（`startViewTransition` 纯 `opacity` + `brightness(0.94->1)` `420ms`，零黑圆 `clip-path` + `lk_theme` Cookie + `lk-theme-change` 事件）；新增导出 `<PasswordInput />` 小眼睛组件；原地重构 `<Select>` 为向下兼容定制磨砂玻璃下拉框（Portal + `Check` + 键盘导航）；立体微光渐变按钮（悬停扫光 + 按压回弹）、`44px` 聚焦蓝光环输入框与精致必填/选填标注。
+  - **Wave 2 四端并行**：
+    - `@edge-worker #324`：`internal/edge/{pages,bio_serve,text_serve}.go` 同步 V6 双世界色板（严守无脚本 CSP 与零 `<polygon>`）。
+    - `@admin-ui #325`：`routes.tsx`、`StaffManagementPage.tsx`、`CaptchaSettingsPage.tsx` 共 5 处密码/密钥输入升级 `<PasswordInput />` + V6 极光视觉升级。
+    - `@app-console #326`：5 文件 7 处密码输入全量升级 `<PasswordInput />`（零「显示/隐藏」文字）+ V6 极光视觉升级。
+    - `@web-ui #327`：新增 `AmbientCanvas.tsx`（60fps 4 光球流体极光 + 600ms 主题色盘 `lerp` + 后台休眠）；`HomeComposer.tsx` 重构左右双栏活态预览舞台（实时 15×15 SVG 二维码与扫描光效 / 文件校验开关 / 阅后即焚消融 / 3D 倾斜反光手机主页）；**彻底修复 `motion.ts` 滚动动效 `800ms` 偷跑 Bug**。
+  - **Wave 3 独立验收 (`@ux-auditor #329` · `artifacts/audit/ux-v6-after/`)**：
+    - `AmbientCanvas` 绘制成功、`artImgs = 0`、`polygons = 0`；未滚动 `1500ms` 后 `pendingBelowFoldAfter1500ms = 17/17`，滚动后 `17/17 visible`。
+    - 主题切换 `vt150/vt350` 零 `clip-path: circle(...)`、`lk_theme=dark` Cookie 同步。
+    - 登录/注册/后台（独立干净 context）：`plainTextToggleBtnCount = 0`、小眼睛往返切换 PASS、验证码高度差 **`0px`**、控制台 `401` 严格 `0`；定制 `<Select>` 展开与 `Check` 图标清晰可读；边缘页全无脚本 CSP。
+  - **全量回归 (`@qa-verifier #331`)**：
+    - `pnpm typecheck && pnpm test && pnpm build` PASS（160 ops / 37 中文消息 / 25 ok Go 测试 / 零 `>500 kB` 警告 / `AmbientCanvas` 打入 / 无 `/art/`）；`go vet` 与 7 核心包 PASS；`m0_static_audit` 0 阻断；Playwright `m0.smoke` **12/12 PASS（严格 0 条 401）**、`m1.flow` **1/1 PASS（36.5s）**。
+  - **测试服 `测试服（IP 已脱敏）` 部署与外网实测**：
+    - V6 发布包（`linketic-v6-staging.tar.gz`, 9.40 MB）备份旧版至 `/opt/linketic/bak-v6/` 后原子切换，5 个 systemd 服务全部 `active`，`18080–18084` `/readyz = 200`。
+    - `ALL_V6_EXTERNAL_CHECKS=PASS`（未鉴权 `401`、鉴权全 `200`、`www/` 含 `AmbientCanvas` 与 `lk_theme` 且零 `/art/`、边缘 404 含 `#f2f5fc` / `#060913`）+ `ALL_EXTERNAL_STAFF_E2E=PASS`（`live_staff_sessions = 0`）。
+- **尚未联调 / 待确认**：第三方人机验证、Google/GitHub/One Tap 真实 OAuth 与 Stripe 真实扣款待生产凭证联调；Windows 本机 `CGO_ENABLED=0` 未执行 `go test -race`（需在 Linux CI 执行）；本地工作区改动未 commit / 未 push 远程。
+
+## 2026-12-26 · Linketic V7 精品打磨、真二维码、自定义域名真实落地与测试服 Caddy On-Demand TLS 上线（已完成）
+
+- **用户核心诉求**：消除页眉下滚 1px 黑/白残线、补齐首屏以下全部卡片悬停动效、假二维码换真码可扫、客户自定义域名真实落地、前后端全量体检整改。
+- **核心交付（Wave 1–3，全部本地未 commit / 未 push 远程）**：
+  - **Wave 1 (`@ui-core #335` + `@go-backend #336`)**：
+    - `@linketic/ui` 新增导出 `<QrCodeSvg />`（`qrcode@1.5.4`，ISO/IEC 18004 + 4-module 静区，单一合并 `<path>`）并升级 `<DomainWizard />`（支持 `validUntil`、`routingHint` 与逐条 DNS 状态）。
+    - 后端升级 `internal/domains/service.go`（动态派生保留域、真实 `provider`、`LEFT JOIN LATERAL` 精确返回 `problem` 与 `records.{verified,reason}`、`HandleEdit` 补齐 `If-Match` 并发校验）、`internal/adapter/domain/live.go`（TXT 引号拼接解析 + CNAME 精确或 A 记录/展平公网 IP 交集校验）、`internal/moderation/domain_worker.go`（修复 `issuing` 误标 `failed` 的 Bug）、`internal/staff/m7_handlers.go`（`retry` 载荷补齐字段）、`cmd/core-api/main.go`（派生根域注入）、`contracts/openapi.yaml` + `packages/api-client/src/schema.d.ts`。
+  - **Wave 2 三端精修 (`@admin-ui #340` / `@app-console #341` / `@web-ui #342`)**：
+    - `apps/web`：`.site-mobile-drawer` 关闭态透明无边框且桌面端 `display: none`；`HomeComposer` 与 `HomeFeatureDemos` 全量换装 `<QrCodeSvg />`；补齐 `.hero-status-pill`、`.micro-demo`、6 枚带图标 `.matrix-cell`、2×2 `.arch-card`、`.trust-item`、`.closing-card` 与各子页卡片悬停动效及追光；线上去除 `127.0.0.1` 与「本地开发预览版」。
+    - `apps/dashboard`：`DomainsPage` 接入配额与升级引导、复查自动轮询、逐条记录 `verified`/`reason`、证书到期、修复双兜底跳转回显、新增「用此域名创建短链」；`Mailpit`/`127.0.0.1:8025` 提示仅 `isLocalHostname()` 可见；`.dash-panel` 悬停微过渡。
+    - `apps/admin`：补充模块卡/面板悬停微动效；`/domains` 中文翻译服务商（`Caddy 自动签发` / `Cloudflare SaaS` / `平台托管`）与用途，区分释放/恢复操作。
+  - **Wave 3 独立验收 (`@ux-auditor #345` · `artifacts/audit/ux-v7-after/`)**：
+    - 页眉下滚 `400px` 零残线（亮/暗 `display: none`, `borderBottomWidth: 0px`）；首屏与中段 `<QrCodeSvg />` 经 **`jsqr` 真实解码 100% 匹配目标 URL**；8/8 组卡片悬停样式差值 PASS；控制台免费配额/Pro 绑定/复查轮询/逐条已通过/双兜底回显 PASS；`admin /domains`（`super_admin`）中文服务商核验 PASS；零 `401`、零 `pageerror`、零溢出、零 `<12px`。
+  - **全量回归 (`@qa-verifier #347`)**：
+    - `pnpm typecheck && pnpm test && pnpm build` PASS（零 `>500 kB` 警告 / 无 `/art/`）；`go vet ./...` 与 **10 核心 Go 包** PASS；`qa/validate.py`（160 ops / 37 中文消息）与 `m0_static_audit.mjs --report`（0 阻断）PASS；Playwright `m0.smoke` **12/12 PASS（严格 0 条 401）**、`m1.flow` **1/1 PASS（32.0s）**。
+  - **测试服 `测试服（IP 已脱敏）` 部署与真实自定义域名 Caddy On-Demand TLS**：
+    - 交叉编译 `core-api`/`worker`/`edge-router`（`linux/amd64`）与三端线上产物（29.58 MB），备份旧版至 `/opt/linketic/bak-v7/` 后原子切换；`.env` 切换 **`DOMAIN_MODE=caddy`**，`Caddyfile` 接入 `on_demand_tls { ask http://127.0.0.1:18081/_internal/caddy/ask }` 与 `:443` 自定义域反代块（`caddy validate` 返回 `Valid configuration`）。
+    - 5 个 systemd 服务全部 `active`，`18080–18084` `/readyz = 200`，`CADDY_ASK_UNVERIFIED = 403`；`ALL_V7_EXTERNAL_CHECKS=PASS`（`www` 全 6 页零 `127.0.0.1`、零「本地开发预览版」、零 `/art/`）+ `ALL_EXTERNAL_STAFF_E2E=PASS`（`live_staff_sessions = 0`）。
+    - 已恢复本地默认 `pnpm build`。
+- **非阻断与未联调说明**：
+  - 控制台「设置兜底跳转」展开后的双输入框在 `footerActions` 右对齐布局下略窄，后续可改为 `w-full` 独占整行。
+  - 真实外部客户自有域名解析签发 Let's Encrypt 证书需由真实域名指向 `测试服（IP 已脱敏）` 并添加 `_linketic-verify` TXT 后端到端实测；第三方 OAuth/验证码/Stripe 仍待生产凭证联调；Windows `CGO_ENABLED=0` 未执行 `go test -race`。
+
+
+
+

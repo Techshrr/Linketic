@@ -129,6 +129,8 @@ export function CopyField({
         />
         <Button
           variant="secondary"
+          className="lk-copy-btn"
+          data-copied={state === "copied" ? "true" : undefined}
           leadingIcon={state === "copied" ? "copied" : "copy"}
           disabled={disabled || !value}
           onClick={handleCopy}

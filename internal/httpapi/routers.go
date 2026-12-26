@@ -15,6 +15,8 @@ type AuthHandlers interface {
 	RequireSession(next http.Handler) http.Handler
 	RequireScope(scope string) func(http.Handler) http.Handler
 	HandleBootstrap(w http.ResponseWriter, r *http.Request)
+	HandleCaptchaConfig(w http.ResponseWriter, r *http.Request)
+	HandleCaptchaChallenge(w http.ResponseWriter, r *http.Request)
 	HandleListPolicies(w http.ResponseWriter, r *http.Request)
 	HandleRegister(w http.ResponseWriter, r *http.Request)
 	HandleVerifyEmail(w http.ResponseWriter, r *http.Request)
@@ -155,16 +157,29 @@ type FileHandlers interface {
 	HandlePurgeFile(w http.ResponseWriter, r *http.Request)
 }
 
-// ReportHandlers 定义公共免登录举报接口（18080）。
+// ReportHandlers 定义公共免登录举报接口、公开法律文档与客户工单接口（18080）。
 type ReportHandlers interface {
 	HandleCreateReport(w http.ResponseWriter, r *http.Request)
 	HandleReportStatus(w http.ResponseWriter, r *http.Request)
+	HandlePublicLegalDoc(w http.ResponseWriter, r *http.Request)
+	HandlePublicSEO(w http.ResponseWriter, r *http.Request)
+	HandleListCustomerTickets(w http.ResponseWriter, r *http.Request)
+	HandleCreateCustomerTicket(w http.ResponseWriter, r *http.Request)
+	HandleGetCustomerTicket(w http.ResponseWriter, r *http.Request)
+	HandleCustomerTicketComment(w http.ResponseWriter, r *http.Request)
 }
 
-// StaffHandlers 定义独立员工后台接口（仅 18082，V1 全量 9 大菜单）。
+// StaffHandlers 定义独立员工后台接口（仅 18082，V1 全量 9 大菜单 + 真实密码登录 + 人机验证配置 + 超级管理员）。
 type StaffHandlers interface {
 	RequireStaff(next http.Handler) http.Handler
 	HandleDevLogin(w http.ResponseWriter, r *http.Request)
+	HandlePublicBootstrap(w http.ResponseWriter, r *http.Request)
+	HandlePasswordLogin(w http.ResponseWriter, r *http.Request)
+	HandlePublicCaptchaConfig(w http.ResponseWriter, r *http.Request)
+	HandlePublicCaptchaChallenge(w http.ResponseWriter, r *http.Request)
+	HandleGetCaptchaSettings(w http.ResponseWriter, r *http.Request)
+	HandleUpdateCaptchaSettings(w http.ResponseWriter, r *http.Request)
+	HandleCreateStaff(w http.ResponseWriter, r *http.Request)
 	HandleBootstrap(w http.ResponseWriter, r *http.Request)
 	HandleMe(w http.ResponseWriter, r *http.Request)
 	HandleLogout(w http.ResponseWriter, r *http.Request)
@@ -196,14 +211,59 @@ type StaffHandlers interface {
 	HandleGetJob(w http.ResponseWriter, r *http.Request)
 	HandleActJob(w http.ResponseWriter, r *http.Request)
 	HandleListFlags(w http.ResponseWriter, r *http.Request)
+	HandleCreateFlag(w http.ResponseWriter, r *http.Request)
 	HandleGetFlag(w http.ResponseWriter, r *http.Request)
 	HandleActFlag(w http.ResponseWriter, r *http.Request)
+	HandleDeleteFlag(w http.ResponseWriter, r *http.Request)
 	HandleListPrivacy(w http.ResponseWriter, r *http.Request)
 	HandleGetPrivacy(w http.ResponseWriter, r *http.Request)
 	HandleActPrivacy(w http.ResponseWriter, r *http.Request)
 	HandleListStaff(w http.ResponseWriter, r *http.Request)
 	HandleGetStaff(w http.ResponseWriter, r *http.Request)
 	HandleActStaff(w http.ResponseWriter, r *http.Request)
+	HandleListStaffTickets(w http.ResponseWriter, r *http.Request)
+	HandleCreateStaffTicket(w http.ResponseWriter, r *http.Request)
+	HandleGetStaffTicket(w http.ResponseWriter, r *http.Request)
+	HandlePatchStaffTicket(w http.ResponseWriter, r *http.Request)
+	HandleDeleteStaffTicket(w http.ResponseWriter, r *http.Request)
+	HandleAssignStaffTicket(w http.ResponseWriter, r *http.Request)
+	HandleTransitionStaffTicket(w http.ResponseWriter, r *http.Request)
+	HandleStaffTicketComment(w http.ResponseWriter, r *http.Request)
+	HandleOverview(w http.ResponseWriter, r *http.Request)
+	HandleGetGeneralSettings(w http.ResponseWriter, r *http.Request)
+	HandleUpdateGeneralSettings(w http.ResponseWriter, r *http.Request)
+	HandleGetMailSettings(w http.ResponseWriter, r *http.Request)
+	HandleUpdateMailSettings(w http.ResponseWriter, r *http.Request)
+	HandleTestMailSettings(w http.ResponseWriter, r *http.Request)
+	HandleListMailTemplates(w http.ResponseWriter, r *http.Request)
+	HandleUpdateMailTemplate(w http.ResponseWriter, r *http.Request)
+	HandleResetMailTemplate(w http.ResponseWriter, r *http.Request)
+	HandlePreviewMailTemplate(w http.ResponseWriter, r *http.Request)
+	HandleListAdminPlans(w http.ResponseWriter, r *http.Request)
+	HandleUpdateAdminPlan(w http.ResponseWriter, r *http.Request)
+	HandleGetPaymentSettings(w http.ResponseWriter, r *http.Request)
+	HandleUpdatePaymentSettings(w http.ResponseWriter, r *http.Request)
+	HandleGetLegalSettings(w http.ResponseWriter, r *http.Request)
+	HandleUpdateLegalSettings(w http.ResponseWriter, r *http.Request)
+	HandleUpdateLegalDoc(w http.ResponseWriter, r *http.Request)
+	HandleGetSEOSettings(w http.ResponseWriter, r *http.Request)
+	HandleUpdateSEOSettings(w http.ResponseWriter, r *http.Request)
+	HandleGetStorageSettings(w http.ResponseWriter, r *http.Request)
+	HandleUpdateStorageSettings(w http.ResponseWriter, r *http.Request)
+	HandleGetDomainsSettings(w http.ResponseWriter, r *http.Request)
+	HandleUpdateDomainsSettings(w http.ResponseWriter, r *http.Request)
+	HandleGetSecuritySettings(w http.ResponseWriter, r *http.Request)
+	HandleUpdateSecuritySettings(w http.ResponseWriter, r *http.Request)
+	HandleGetOperationsSettings(w http.ResponseWriter, r *http.Request)
+	HandleUpdateOperationsSettings(w http.ResponseWriter, r *http.Request)
+	HandleGetUpgradeOverview(w http.ResponseWriter, r *http.Request)
+	HandleUpdateUpgradeConfig(w http.ResponseWriter, r *http.Request)
+	HandleCheckUpgrade(w http.ResponseWriter, r *http.Request)
+	HandleUpgradePreflight(w http.ResponseWriter, r *http.Request)
+	HandleUploadUpgrade(w http.ResponseWriter, r *http.Request)
+	HandleExecuteUpgrade(w http.ResponseWriter, r *http.Request)
+	HandleRollbackUpgrade(w http.ResponseWriter, r *http.Request)
+	HandleGetUpgradeRun(w http.ResponseWriter, r *http.Request)
 }
 
 // RouterDeps 定义构建各表面 HTTP 路由树所需的基础依赖。
@@ -214,17 +274,18 @@ type RouterDeps struct {
 	IdempotencyStore IdempotencyStore
 	ServiceName      string
 
-	Auth        AuthHandlers
-	Workspaces  WorkspaceHandlers
-	Domains     DomainHandlers
-	Files       FileHandlers
-	Resources   ResourceHandlers
-	Analytics   AnalyticsHandlers
-	Billing     BillingHandlers
-	SESCallback http.Handler
-	Reports     ReportHandlers
-	Staff       StaffHandlers
-	EdgeSlug    http.HandlerFunc
+	Auth         AuthHandlers
+	Workspaces   WorkspaceHandlers
+	Domains      DomainHandlers
+	Files        FileHandlers
+	Resources    ResourceHandlers
+	Analytics    AnalyticsHandlers
+	Billing      BillingHandlers
+	SESCallback  http.Handler
+	Reports      ReportHandlers
+	Staff        StaffHandlers
+	EdgeSlug     http.HandlerFunc
+	MetaProvider func(r *http.Request) map[string]any
 }
 
 // NewCustomerRouter 构建客户 API 路由树（127.0.0.1:18080）。
@@ -268,25 +329,34 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 	r.HandleFunc("/staff/auth", denyStaff)
 	r.HandleFunc("/staff/auth/*", denyStaff)
 
-	r.Get("/api/v1/meta", func(w http.ResponseWriter, _ *http.Request) {
-		edgeScheme := "https"
-		if deps.Config.IsDevOrTest() {
-			edgeScheme = "http"
+	r.Get("/api/v1/meta", func(w http.ResponseWriter, req *http.Request) {
+		var meta map[string]any
+		if deps.MetaProvider != nil {
+			meta = deps.MetaProvider(req)
 		}
-		meta := map[string]any{
-			"service":              svc,
-			"region":               deps.Config.Region,
-			"version":              "1.0.1",
-			"stage":                "M8",
-			"auth_mode":            deps.Config.AuthMode,
-			"enable_google_onetap": deps.Config.EnableGoogleOneTap && deps.Config.AuthMode == "live" && deps.Config.GoogleClientID != "",
-			"billing_mode":         deps.Config.BillingMode,
-			"edge_origin":          edgeScheme + "://" + deps.Config.ShortHost,
-			"web_origin":           deps.Config.WebOrigin,
+		if meta == nil {
+			edgeScheme := "https"
+			if deps.Config.IsDevOrTest() {
+				edgeScheme = "http"
+			}
+			meta = map[string]any{
+				"region":               deps.Config.Region,
+				"version":              "1.0.1",
+				"stage":                "V9",
+				"brand_name":           deps.Config.BrandName,
+				"allow_registration":   true,
+				"min_password_length":  8,
+				"auth_mode":            deps.Config.AuthMode,
+				"enable_google_onetap": deps.Config.EnableGoogleOneTap && deps.Config.AuthMode == "live" && deps.Config.GoogleClientID != "",
+				"billing_mode":         deps.Config.BillingMode,
+				"edge_origin":          edgeScheme + "://" + deps.Config.ShortHost,
+				"web_origin":           deps.Config.WebOrigin,
+			}
+			if deps.Config.AuthMode == "live" && deps.Config.GoogleClientID != "" {
+				meta["google_client_id"] = deps.Config.GoogleClientID
+			}
 		}
-		if deps.Config.AuthMode == "live" && deps.Config.GoogleClientID != "" {
-			meta["google_client_id"] = deps.Config.GoogleClientID
-		}
+		meta["service"] = svc
 		httpx.WriteJSON(w, http.StatusOK, meta)
 	})
 
@@ -301,6 +371,8 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 	if deps.Auth != nil {
 		r.Route("/api/v1", func(api chi.Router) {
 			api.Get("/auth/bootstrap", deps.Auth.HandleBootstrap)
+			api.Get("/auth/captcha/config", deps.Auth.HandleCaptchaConfig)
+			api.Post("/auth/captcha/challenge", deps.Auth.HandleCaptchaChallenge)
 			api.Get("/legal", deps.Auth.HandleListPolicies)
 			if deps.Resources != nil {
 				api.Get("/plans", deps.Resources.HandleListPlans)
@@ -321,6 +393,8 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 			api.Post("/handoffs", deps.Auth.HandleCreateHandoff)
 
 			if deps.Reports != nil {
+				api.Get("/seo", deps.Reports.HandlePublicSEO)
+				api.Get("/legal/public/{slug}", deps.Reports.HandlePublicLegalDoc)
 				api.Post("/reports", deps.Reports.HandleCreateReport)
 				api.Post("/reports/status", deps.Reports.HandleReportStatus)
 			}
@@ -352,6 +426,13 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 				authed.Get("/me/jobs/{id}", deps.Auth.HandlePersonalJob)
 				authed.Post("/me/appeals", deps.Auth.HandleCreateAppeal)
 				authed.Get("/me/appeals", deps.Auth.HandleListAppeals)
+
+				if deps.Reports != nil {
+					authed.Get("/tickets", deps.Reports.HandleListCustomerTickets)
+					authed.Post("/tickets", deps.Reports.HandleCreateCustomerTicket)
+					authed.Get("/tickets/{id}", deps.Reports.HandleGetCustomerTicket)
+					authed.Post("/tickets/{id}/comments", deps.Reports.HandleCustomerTicketComment)
+				}
 
 				authed.Post("/handoffs/redeem", deps.Auth.HandleRedeemHandoff)
 
@@ -528,14 +609,62 @@ func NewStaffRouter(deps RouterDeps) http.Handler {
 			sr.Get("/jobs/{id}", deps.Staff.HandleGetJob)
 			sr.Post("/jobs/{id}/actions", deps.Staff.HandleActJob)
 			sr.Get("/flags", deps.Staff.HandleListFlags)
+			sr.Post("/flags", deps.Staff.HandleCreateFlag)
 			sr.Get("/flags/{id}", deps.Staff.HandleGetFlag)
 			sr.Post("/flags/{id}/actions", deps.Staff.HandleActFlag)
+			sr.Delete("/flags/{id}", deps.Staff.HandleDeleteFlag)
 			sr.Get("/privacy", deps.Staff.HandleListPrivacy)
 			sr.Get("/privacy/{id}", deps.Staff.HandleGetPrivacy)
 			sr.Post("/privacy/{id}/actions", deps.Staff.HandleActPrivacy)
 			sr.Get("/staff", deps.Staff.HandleListStaff)
+			sr.Post("/staff", deps.Staff.HandleCreateStaff)
 			sr.Get("/staff/{id}", deps.Staff.HandleGetStaff)
 			sr.Post("/staff/{id}/actions", deps.Staff.HandleActStaff)
+			sr.Get("/tickets", deps.Staff.HandleListStaffTickets)
+			sr.Post("/tickets", deps.Staff.HandleCreateStaffTicket)
+			sr.Get("/tickets/{id}", deps.Staff.HandleGetStaffTicket)
+			sr.Patch("/tickets/{id}", deps.Staff.HandlePatchStaffTicket)
+			sr.Delete("/tickets/{id}", deps.Staff.HandleDeleteStaffTicket)
+			sr.Post("/tickets/{id}/assign", deps.Staff.HandleAssignStaffTicket)
+			sr.Post("/tickets/{id}/transition", deps.Staff.HandleTransitionStaffTicket)
+			sr.Post("/tickets/{id}/comments", deps.Staff.HandleStaffTicketComment)
+			sr.Get("/captcha", deps.Staff.HandleGetCaptchaSettings)
+			sr.Put("/captcha", deps.Staff.HandleUpdateCaptchaSettings)
+			sr.Get("/overview", deps.Staff.HandleOverview)
+			sr.Get("/settings/general", deps.Staff.HandleGetGeneralSettings)
+			sr.Put("/settings/general", deps.Staff.HandleUpdateGeneralSettings)
+			sr.Get("/settings/mail", deps.Staff.HandleGetMailSettings)
+			sr.Put("/settings/mail", deps.Staff.HandleUpdateMailSettings)
+			sr.Post("/settings/mail/test", deps.Staff.HandleTestMailSettings)
+			sr.Get("/settings/mail-templates", deps.Staff.HandleListMailTemplates)
+			sr.Put("/settings/mail-templates/{key}", deps.Staff.HandleUpdateMailTemplate)
+			sr.Post("/settings/mail-templates/{key}/reset", deps.Staff.HandleResetMailTemplate)
+			sr.Post("/settings/mail-templates/{key}/preview", deps.Staff.HandlePreviewMailTemplate)
+			sr.Get("/settings/plans", deps.Staff.HandleListAdminPlans)
+			sr.Put("/settings/plans/{id}", deps.Staff.HandleUpdateAdminPlan)
+			sr.Get("/settings/payments", deps.Staff.HandleGetPaymentSettings)
+			sr.Put("/settings/payments", deps.Staff.HandleUpdatePaymentSettings)
+			sr.Get("/settings/legal", deps.Staff.HandleGetLegalSettings)
+			sr.Put("/settings/legal", deps.Staff.HandleUpdateLegalSettings)
+			sr.Put("/settings/legal/docs/{slug}", deps.Staff.HandleUpdateLegalDoc)
+			sr.Get("/settings/seo", deps.Staff.HandleGetSEOSettings)
+			sr.Put("/settings/seo", deps.Staff.HandleUpdateSEOSettings)
+			sr.Get("/settings/storage", deps.Staff.HandleGetStorageSettings)
+			sr.Put("/settings/storage", deps.Staff.HandleUpdateStorageSettings)
+			sr.Get("/settings/domains", deps.Staff.HandleGetDomainsSettings)
+			sr.Put("/settings/domains", deps.Staff.HandleUpdateDomainsSettings)
+			sr.Get("/settings/security", deps.Staff.HandleGetSecuritySettings)
+			sr.Put("/settings/security", deps.Staff.HandleUpdateSecuritySettings)
+			sr.Get("/settings/operations", deps.Staff.HandleGetOperationsSettings)
+			sr.Put("/settings/operations", deps.Staff.HandleUpdateOperationsSettings)
+			sr.Get("/system/upgrade", deps.Staff.HandleGetUpgradeOverview)
+			sr.Put("/system/upgrade/config", deps.Staff.HandleUpdateUpgradeConfig)
+			sr.Post("/system/upgrade/check", deps.Staff.HandleCheckUpgrade)
+			sr.Post("/system/upgrade/preflight", deps.Staff.HandleUpgradePreflight)
+			sr.Post("/system/upgrade/upload", deps.Staff.HandleUploadUpgrade)
+			sr.Post("/system/upgrade/execute", deps.Staff.HandleExecuteUpgrade)
+			sr.Post("/system/upgrade/rollback", deps.Staff.HandleRollbackUpgrade)
+			sr.Get("/system/upgrade/runs/{id}", deps.Staff.HandleGetUpgradeRun)
 		})
 	} else {
 		r.Route("/api/v1/staff", func(sr chi.Router) {
@@ -545,8 +674,15 @@ func NewStaffRouter(deps RouterDeps) http.Handler {
 		})
 	}
 
-	if deps.Config.IsDevOrTest() {
-		r.Route("/staff/auth", func(ar chi.Router) {
+	// 员工认证入口：bootstrap / 邮箱密码登录 / 人机验证在**所有环境**挂载；仅 dev-login 限定 IsDevOrTest()。
+	r.Route("/staff/auth", func(ar chi.Router) {
+		if deps.Staff != nil {
+			ar.Get("/bootstrap", deps.Staff.HandlePublicBootstrap)
+			ar.Post("/login", deps.Staff.HandlePasswordLogin)
+			ar.Get("/captcha/config", deps.Staff.HandlePublicCaptchaConfig)
+			ar.Post("/captcha/challenge", deps.Staff.HandlePublicCaptchaChallenge)
+		}
+		if deps.Config.IsDevOrTest() {
 			ar.Get("/status", func(w http.ResponseWriter, _ *http.Request) {
 				httpx.WriteJSON(w, http.StatusOK, map[string]any{
 					"mode":    deps.Config.AuthMode,
@@ -557,8 +693,8 @@ func NewStaffRouter(deps RouterDeps) http.Handler {
 			if deps.Staff != nil {
 				ar.Post("/dev-login", deps.Staff.HandleDevLogin)
 			}
-		})
-	}
+		}
+	})
 
 	r.NotFound(WriteNotFound)
 	r.MethodNotAllowed(WriteMethodNotAllowed)

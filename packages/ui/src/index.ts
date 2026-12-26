@@ -6,9 +6,14 @@ export {
   ICON_STROKE_WIDTH,
   Icon,
   IconButton,
+  ArrowRight,
   ChevronDown,
   ChevronUp,
+  Layers,
   Menu,
+  Moon,
+  Sparkles,
+  Sun,
   X,
   type IconName,
   type IconProps,
@@ -25,15 +30,25 @@ export {
 
 export {
   Field,
+  PasswordInput,
   Select,
   TextArea,
   TextInput,
   type FieldControlProps,
   type FieldProps,
+  type PasswordInputProps,
   type SelectProps,
   type TextAreaProps,
   type TextInputProps,
 } from "./components/Field";
+
+export {
+  PasswordStrengthMeter,
+  evaluatePasswordStrength,
+  type PasswordRuleCheck,
+  type PasswordStrengthMeterProps,
+  type PasswordStrengthResult,
+} from "./components/PasswordStrengthMeter";
 
 export { CopyField, type CopyFieldProps } from "./components/CopyField";
 
@@ -57,7 +72,39 @@ export { Alert, type AlertProps, type AlertTone } from "./components/Alert";
 
 export { BrandMark, type BrandMarkProps } from "./components/BrandMark";
 
-export { ThemeToggle, type ThemeMode, type ThemeToggleProps } from "./components/ThemeToggle";
+export {
+  ThemeToggle,
+  readSyncedTheme,
+  syncThemeCookie,
+  type ThemeMode,
+  type ThemeToggleProps,
+} from "./components/ThemeToggle";
+
+export {
+  Skeleton,
+  PageSkeleton,
+  CardGridSkeleton,
+  TableSkeleton,
+  CaptchaSkeleton,
+  type SkeletonProps,
+  type PageSkeletonProps,
+  type CardGridSkeletonProps,
+  type TableSkeletonProps,
+  type CaptchaSkeletonProps,
+} from "./components/Skeleton";
+
+export {
+  CaptchaWidget,
+  type CaptchaProviderType,
+  type CaptchaScene,
+  type CaptchaSubmission,
+  type CaptchaWidgetProps,
+} from "./components/CaptchaWidget";
+
+export {
+  QrCodeSvg,
+  type QrCodeSvgProps,
+} from "./components/QrCodeSvg";
 
 export {
   DomainWizard,

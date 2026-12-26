@@ -2,53 +2,161 @@
 import "@linketic/ui/styles.css";
 import "../styles/site.css";
 import { SiteHeader } from "../components/SiteHeader";
+import { AmbientCanvas } from "../components/AmbientCanvas";
+
+interface BreadcrumbItem {
+  name: string;
+  path: string;
+}
 
 interface Props {
   title: string;
   description?: string;
   noIndex?: boolean;
+  /** 首页首屏启用悬浮通透导航 */
+  heroOverDark?: boolean;
+  ogType?: "website" | "article";
+  ogImage?: string;
+  keywords?: string;
+  breadcrumbs?: readonly BreadcrumbItem[];
+  jsonLd?: Record<string, unknown> | Array<Record<string, unknown>>;
 }
 
 const {
   title,
   description = "一个链接，分享网址、文件、文本和主页。面向运营、开发者、创作者与团队的简体中文链接与内容分发平台。",
   noIndex = false,
+  heroOverDark = false,
+  ogType = "website",
+  ogImage,
+  keywords,
+  breadcrumbs,
+  jsonLd,
 } = Astro.props;
 
 const appOrigin = import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173";
-const currentPath = Astro.url.pathname;
-const canonicalUrl = new URL(currentPath, Astro.site || "http://127.0.0.1:4321").toString();
+const apiOrigin = (import.meta.env.PUBLIC_API_ORIGIN || "").replace(/\/$/, "");
+const siteOrigin = (
+  import.meta.env.PUBLIC_SITE_ORIGIN ||
+  Astro.site?.toString() ||
+  "https://www.linketic.com"
+).replace(/\/$/, "");
+const isLocalPreview =
+  !siteOrigin || siteOrigin.includes("127.0.0.1") || siteOrigin.includes("localhost");
+
+const rawPath = Astro.url.pathname;
+const normalizedPath =
+  rawPath.length > 1 && rawPath.endsWith("/") ? rawPath.slice(0, -1) : rawPath || "/";
+const canonicalUrl = `${siteOrigin}${normalizedPath}`;
+const resolvedOgImage = ogImage
+  ? ogImage.startsWith("http")
+    ? ogImage
+    : `${siteOrigin}${ogImage.startsWith("/") ? "" : "/"}${ogImage}`
+  : `${siteOrigin}/og-card.png`;
+
+const robotsContent = noIndex
+  ? "noindex, nofollow"
+  : "index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1";
+
+const structuredData: Array<Record<string, unknown>> = [
+  {
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    "@id": `${siteOrigin}/#organization`,
+    name: "Linketic",
+    url: `${siteOrigin}/`,
+    logo: `${siteOrigin}/icon-512.svg`,
+    description: "面向运营、开发者、创作者与团队的简体中文多租户链接与内容分发平台。",
+    sameAs: [],
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    "@id": `${siteOrigin}/#website`,
+    name: "Linketic",
+    url: `${siteOrigin}/`,
+    inLanguage: "zh-CN",
+    publisher: { "@id": `${siteOrigin}/#organization` },
+  },
+];
+
+if (breadcrumbs && breadcrumbs.length > 0) {
+  structuredData.push({
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: breadcrumbs.map((item, idx) => ({
+      "@type": "ListItem",
+      position: idx + 1,
+      name: item.name,
+      item: `${siteOrigin}${item.path.startsWith("/") ? item.path : `/${item.path}`}`,
+    })),
+  });
+}
+
+if (jsonLd) {
+  if (Array.isArray(jsonLd)) {
+    structuredData.push(...jsonLd);
+  } else {
+    structuredData.push(jsonLd);
+  }
+}
+
+function serializeJsonLd(data: Array<Record<string, unknown>>): string {
+  return JSON.stringify(data).replace(/</g, "\\u003c");
+}
 ---
 
 <!doctype html>
-<html lang="zh-CN">
+<html
+  lang="zh-CN"
+  data-api-origin={apiOrigin}
+  data-page-path={normalizedPath}
+  data-static-noindex={noIndex ? "true" : "false"}
+>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#1649c6" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#10141c" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f2f5fc" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#060913" media="(prefers-color-scheme: dark)" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <title>{title}</title>
     <meta name="description" content={description} />
+    {keywords ? <meta name="keywords" content={keywords} /> : null}
     <link rel="canonical" href={canonicalUrl} />
-    {noIndex ? <meta name="robots" content="noindex, nofollow" /> : null}
+    <link rel="alternate" hreflang="zh-CN" href={canonicalUrl} />
+    <link rel="alternate" hreflang="x-default" href={canonicalUrl} />
+    <meta name="robots" content={robotsContent} />
     <meta property="og:locale" content="zh_CN" />
-    <meta property="og:type" content="website" />
+    <meta property="og:type" content={ogType} />
     <meta property="og:site_name" content="Linketic" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonicalUrl} />
+    <meta property="og:image" content={resolvedOgImage} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Linketic · 一个链接，分享网址、文件、文本和主页。" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={resolvedOgImage} />
+    <script type="application/ld+json" set:html={serializeJsonLd(structuredData)} />
     <script is:inline>
       (function () {
         try {
-          var saved = localStorage.getItem("linketic-theme");
-          var theme =
-            saved === "dark" || saved === "light"
-              ? saved
-              : window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+          var m = document.cookie.match(/(?:^|;\s*)lk_theme=(light|dark)(?:;|$)/);
+          var theme = m ? m[1] : null;
+          if (!theme) {
+            var saved = localStorage.getItem("linketic-theme");
+            if (saved === "dark" || saved === "light") theme = saved;
+          }
+          if (!theme) {
+            theme =
+              window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
                 ? "dark"
                 : "light";
+          }
           document.documentElement.setAttribute("data-theme", theme);
         } catch (e) {
           document.documentElement.setAttribute("data-theme", "light");
@@ -56,34 +164,235 @@ const canonicalUrl = new URL(currentPath, Astro.site || "http://127.0.0.1:4321")
       })();
     </script>
   </head>
-  <body>
+  <body class={heroOverDark ? "has-hero-stage" : undefined}>
+    <div id="lk-read-progress" class="lk-read-progress" aria-hidden="true"></div>
     <a class="lk-skip-link" href="#main-content">跳到主要内容</a>
     <div class="site-shell">
-      <SiteHeader client:load currentPath={currentPath} appOrigin={appOrigin} />
+      <AmbientCanvas client:idle />
+      <SiteHeader
+        client:load
+        currentPath={rawPath}
+        appOrigin={appOrigin}
+        heroOverDark={heroOverDark}
+      />
 
       <main id="main-content" class="site-main" tabindex="-1">
         <slot />
       </main>
 
       <footer class="site-footer">
-        <div class="site-container site-footer-inner">
-          <div class="site-footer-meta">
-            <span class="lk-brand" style="font-size:16px">Linketic</span>
-            <p class="site-footer-copy">简体中文 · 本地开发预览版（未正式开售）</p>
+        <div class="site-footer-beam" aria-hidden="true"></div>
+        <div class="site-container site-footer-main">
+          <div class="site-footer-brand-col">
+            <a href="/" class="lk-brand site-footer-brand">
+              <svg
+                class="lk-brand-glyph"
+                viewBox="0 0 24 24"
+                width="20"
+                height="20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <path d="M9.5 14.5 14.5 9.5" />
+                <path d="M11 7.2 12.6 5.6a3.9 3.9 0 0 1 5.5 5.5L16.5 12.7" />
+                <path d="M13 16.8 11.4 18.4a3.9 3.9 0 0 1-5.5-5.5l1.6-1.6" />
+              </svg>
+              <span>Linketic</span>
+            </a>
+            <p class="site-footer-copy">一个链接，分享网址、文件、文本和主页。</p>
+            <a href="/status" class="site-footer-status">
+              <span class="lk-status-dot lk-status-dot-ok" aria-hidden="true"></span>
+              <span>查看服务状态</span>
+            </a>
+            <p class="site-footer-note">
+              {isLocalPreview
+                ? "简体中文 · 本地开发预览版（未正式开售）"
+                : "简体中文 · 公开预览版（未正式开售）"}
+            </p>
           </div>
-          <nav class="site-footer-links" aria-label="页脚导航">
-            <a href="/products/links">产品</a>
-            <a href="/solutions/teams">方案</a>
-            <a href="/pricing">定价</a>
-            <a href="/docs">文档</a>
-            <a href="/changelog">更新日志</a>
-            <a href="/legal/terms">法律</a>
-            <a href="/abuse">举报</a>
-            <a href="/status">服务状态</a>
-            <a href="/contact">联系方式</a>
-          </nav>
+
+          <div class="site-footer-nav-grid" aria-label="页脚导航">
+            <div class="site-footer-col">
+              <p class="site-footer-col-title">产品能力</p>
+              <a href="/products/links">短网址与二维码</a>
+              <a href="/products/files">受控文件分发</a>
+              <a href="/products/text">文本与阅后即焚</a>
+              <a href="/products/bio">创作者主页</a>
+            </div>
+            <div class="site-footer-col">
+              <p class="site-footer-col-title">方案与开发</p>
+              <a href="/solutions/teams">团队协作</a>
+              <a href="/solutions/developers">开发者方案</a>
+              <a href="/pricing">定价与配额</a>
+              <a href="/docs">API 文档</a>
+              <a href="/changelog">更新日志</a>
+            </div>
+            <div class="site-footer-col">
+              <p class="site-footer-col-title">支持与治理</p>
+              <a href="/help">帮助中心</a>
+              <a href="/abuse">举报不当内容</a>
+              <a href="/status">服务状态</a>
+              <a href="/contact">联系方式</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="site-container site-footer-bottom">
+          <p class="site-footer-legal-note">
+            {isLocalPreview ? "© Linketic 开发预览环境" : "© Linketic"}
+          </p>
+          <div class="site-footer-legal-links" aria-label="法律快捷链接">
+            <a href="/legal/terms">服务条款</a>
+            <a href="/legal/privacy">隐私说明</a>
+            <a href="/legal/aup">使用准则</a>
+            <a href="/legal/billing">订阅与退款</a>
+          </div>
         </div>
       </footer>
     </div>
+
+    <script>
+      import { initMotion } from "../lib/motion";
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", initMotion, { once: true });
+      } else {
+        initMotion();
+      }
+
+      interface SEOPageOverride {
+        path?: string;
+        title?: string;
+        keywords?: string;
+        description?: string;
+      }
+
+      interface PublicSEOConfig {
+        site_title?: string;
+        title_template?: string;
+        meta_keywords?: string;
+        meta_description?: string;
+        og_title?: string;
+        og_description?: string;
+        og_image_url?: string;
+        twitter_card?: string;
+        allow_indexing?: boolean;
+        google_site_verification?: string;
+        bing_site_verification?: string;
+        baidu_site_verification?: string;
+        page_overrides?: SEOPageOverride[];
+      }
+
+      function normalizeSeoPath(p: string): string {
+        const clean = (p || "/").split("?")[0] || "/";
+        return clean.length > 1 && clean.endsWith("/") ? clean.slice(0, -1) : clean || "/";
+      }
+
+      function upsertMeta(attr: "name" | "property", key: string, value: string): void {
+        const trimmed = value.trim();
+        if (!trimmed) return;
+        let el = document.head.querySelector<HTMLMetaElement>(`meta[${attr}="${key}"]`);
+        if (!el) {
+          el = document.createElement("meta");
+          el.setAttribute(attr, key);
+          document.head.appendChild(el);
+        }
+        el.setAttribute("content", trimmed);
+      }
+
+      (function syncPublicSeo() {
+        try {
+          const root = document.documentElement;
+          const apiBase = (root.dataset.apiOrigin || "").replace(/\/$/, "");
+          const currentPath = normalizeSeoPath(root.dataset.pagePath || window.location.pathname);
+          const staticNoIndex = root.dataset.staticNoindex === "true";
+
+          fetch(`${apiBase}/api/v1/seo`, {
+            method: "GET",
+            headers: { Accept: "application/json" },
+          })
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data: PublicSEOConfig | null) => {
+              if (!data || typeof data !== "object") return;
+
+              const overrides = Array.isArray(data.page_overrides) ? data.page_overrides : [];
+              const matched = overrides.find(
+                (item) => item && typeof item.path === "string" && normalizeSeoPath(item.path) === currentPath,
+              );
+
+              let nextTitle = "";
+              if (currentPath === "/") {
+                if (matched?.title?.trim()) nextTitle = matched.title.trim();
+                else if (data.site_title?.trim()) nextTitle = data.site_title.trim();
+              } else if (matched?.title?.trim()) {
+                const rawTitle = matched.title.trim();
+                const tpl = data.title_template?.trim() || "";
+                nextTitle = tpl.includes("{title}") ? tpl.replace("{title}", rawTitle) : rawTitle;
+              }
+              if (nextTitle) document.title = nextTitle;
+
+              const nextDesc =
+                matched?.description?.trim() ||
+                (currentPath === "/" ? data.meta_description?.trim() || "" : "");
+              if (nextDesc) upsertMeta("name", "description", nextDesc);
+
+              const nextKeywords =
+                matched?.keywords?.trim() ||
+                (currentPath === "/" ? data.meta_keywords?.trim() || "" : "");
+              if (nextKeywords) upsertMeta("name", "keywords", nextKeywords);
+
+              const nextOgTitle =
+                matched?.title?.trim() ||
+                (currentPath === "/" ? data.og_title?.trim() || nextTitle : nextTitle);
+              if (nextOgTitle) {
+                upsertMeta("property", "og:title", nextOgTitle);
+                upsertMeta("name", "twitter:title", nextOgTitle);
+              }
+
+              const nextOgDesc =
+                matched?.description?.trim() ||
+                (currentPath === "/" ? data.og_description?.trim() || nextDesc : nextDesc);
+              if (nextOgDesc) {
+                upsertMeta("property", "og:description", nextOgDesc);
+                upsertMeta("name", "twitter:description", nextOgDesc);
+              }
+
+              if (data.og_image_url?.trim()) {
+                const imgUrl = data.og_image_url.trim();
+                upsertMeta("property", "og:image", imgUrl);
+                upsertMeta("name", "twitter:image", imgUrl);
+              }
+
+              if (data.twitter_card === "summary_large_image" || data.twitter_card === "summary") {
+                upsertMeta("name", "twitter:card", data.twitter_card);
+              }
+
+              // 安全红线：静态页显式 noIndex=true（如 /legal/terms）绝不改为 index
+              if (!staticNoIndex && data.allow_indexing === false) {
+                upsertMeta("name", "robots", "noindex, nofollow");
+              }
+
+              if (data.google_site_verification?.trim()) {
+                upsertMeta("name", "google-site-verification", data.google_site_verification);
+              }
+              if (data.bing_site_verification?.trim()) {
+                upsertMeta("name", "msvalidate.01", data.bing_site_verification);
+              }
+              if (data.baidu_site_verification?.trim()) {
+                upsertMeta("name", "baidu-site-verification", data.baidu_site_verification);
+              }
+            })
+            .catch(() => {
+              // 静默降级：保留静态默认 SEO 标签，零控制台报错
+            });
+        } catch {
+          // 静默降级
+        }
+      })();
+    </script>
   </body>
 </html>

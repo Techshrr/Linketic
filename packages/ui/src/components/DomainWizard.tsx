@@ -40,6 +40,10 @@ export interface DomainWizardProps {
   status: DomainWizardStatus;
   /** 整体状态原因或最近一次复查说明 */
   statusReason?: string;
+  /** 可选证书到期时间说明 */
+  validUntil?: string;
+  /** 可选路由配置提示（如支持 CNAME 指向目标或根域 A 记录展平） */
+  routingHint?: string;
   /** DNS 记录清单 */
   records: readonly DomainDnsRecord[];
   /** 验证截止时间或下次复查时间说明 */
@@ -80,6 +84,8 @@ export function DomainWizard({
   purposeLabel,
   status,
   statusReason,
+  validUntil,
+  routingHint,
   records,
   scheduleNote,
   defaultExpanded = true,
@@ -112,6 +118,9 @@ export function DomainWizard({
               label={meta.label}
               reason={statusReason}
             />
+            {validUntil ? (
+              <span className="lk-dw-meta-pill lk-tabular">证书到期：{validUntil}</span>
+            ) : null}
           </div>
         </div>
 
@@ -152,38 +161,41 @@ export function DomainWizard({
         <div className="lk-dw-body">
           <Alert tone="info" title="配置提醒">
             请按记录类别在 DNS 服务商处添加对应条目。切勿删除现有的邮件 MX 或主站根记录。
+            {routingHint ? <span className="lk-dw-routing-hint">{routingHint}</span> : null}
           </Alert>
 
           {records.length === 0 ? (
             <p className="lk-dw-empty">当前暂无需要配置的 DNS 记录。</p>
           ) : (
             <ul className="lk-dw-records">
-              {records.map((rec) => (
-                <li key={rec.id} className="lk-dw-record">
-                  <div className="lk-dw-record-head">
-                    <div className="lk-dw-record-meta">
-                      <span className="lk-dw-cat">{CATEGORY_LABEL[rec.category]}</span>
-                      <span className="lk-dw-type lk-mono">{rec.type}</span>
+              {records.map((rec) => {
+                const badgeTone: StatusTone = rec.verified ? "ok" : rec.reason ? "danger" : "warn";
+                const badgeIcon = rec.verified ? "ok" : rec.reason ? "danger" : "pending";
+                const badgeLabel = rec.verified ? "已通过" : rec.reason ? "需处理" : "待检测";
+
+                return (
+                  <li key={rec.id} className="lk-dw-record" data-verified={rec.verified ? "true" : undefined}>
+                    <div className="lk-dw-record-head">
+                      <div className="lk-dw-record-meta">
+                        <span className="lk-dw-cat">{CATEGORY_LABEL[rec.category]}</span>
+                        <span className="lk-dw-type lk-mono">{rec.type}</span>
+                      </div>
+                      <StatusBadge tone={badgeTone} icon={badgeIcon} label={badgeLabel} />
                     </div>
-                    <StatusBadge
-                      tone={rec.verified ? "ok" : rec.reason ? "danger" : "warn"}
-                      icon={rec.verified ? "ok" : rec.reason ? "danger" : "pending"}
-                      label={rec.verified ? "已通过" : rec.reason ? "需处理" : "待检测"}
-                    />
-                  </div>
 
-                  {rec.reason ? (
-                    <p className="lk-dw-record-reason" role="status">
-                      复查原因：{rec.reason}
-                    </p>
-                  ) : null}
+                    {rec.reason ? (
+                      <p className="lk-dw-record-reason" role="status">
+                        复查原因：{rec.reason}
+                      </p>
+                    ) : null}
 
-                  <div className="lk-dw-record-fields">
-                    <CopyField label="主机记录（名称）" value={rec.name} />
-                    <CopyField label="记录值（目标）" value={rec.value} />
-                  </div>
-                </li>
-              ))}
+                    <div className="lk-dw-record-fields">
+                      <CopyField label="主机记录（名称）" value={rec.name} />
+                      <CopyField label="记录值（目标）" value={rec.value} />
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           )}
 

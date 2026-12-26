@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -18,6 +17,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/linketic/linketic/internal/adapter/oauth"
+	"github.com/linketic/linketic/internal/captcha"
 	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/platform/audit"
 	"github.com/linketic/linketic/internal/platform/config"
@@ -30,6 +30,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/password"
 	"github.com/linketic/linketic/internal/platform/tx"
 	"github.com/linketic/linketic/internal/resources"
+	"github.com/linketic/linketic/internal/settings"
 )
 
 const (
@@ -52,11 +53,13 @@ const (
 
 // Service 实现 M1/M2/M6 身份认证、邮箱验证、会话管理、MFA、社交登录、API 密钥与通知/申诉。
 type Service struct {
-	Pool   *pgxpool.Pool
-	Redis  *goredis.Client
-	Config config.Config
-	Cipher *crypto.Cipher
-	OAuth  oauth.Provider
+	Pool     *pgxpool.Pool
+	Redis    *goredis.Client
+	Config   config.Config
+	Cipher   *crypto.Cipher
+	OAuth    oauth.Provider
+	Captcha  *captcha.Service
+	Settings *settings.Service
 }
 
 // NewService 创建认证服务实例。
@@ -244,10 +247,12 @@ func (s *Service) HandleBootstrap(w http.ResponseWriter, r *http.Request) {
 		{"method": "google", "enabled": socialEnabled},
 		{"method": "github", "enabled": socialEnabled},
 	}
+	_, authenticated := s.ResolveSession(r.Context(), r)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"csrf":      csrf,
-		"providers": providers,
-		"region":    s.Config.Region,
+		"csrf":          csrf,
+		"providers":     providers,
+		"region":        s.Config.Region,
+		"authenticated": authenticated,
 	})
 }
 
@@ -295,9 +300,11 @@ func (s *Service) HandleListPolicies(w http.ResponseWriter, r *http.Request) {
 
 // RegisterInput 对应 contracts/schemas/RegisterInput.json。
 type RegisterInput struct {
-	Email    string `json:"email"`
-	Password string `json:"password"`
-	Legal    struct {
+	Email           string              `json:"email"`
+	Password        string              `json:"password"`
+	ConfirmPassword *string             `json:"confirm_password,omitempty"`
+	Captcha         *captcha.Submission `json:"captcha,omitempty"`
+	Legal           struct {
 		TermsID     string `json:"terms_id"`
 		PrivacyID   string `json:"privacy_id"`
 		AcceptTerms bool   `json:"accept_terms"`
@@ -326,6 +333,10 @@ func normalizeEmail(raw string) (display, key string, ok bool) {
 // HandleRegister 处理 POST /api/v1/auth/register。
 // 始终返回中性下一步 verify_email（防止枚举已注册邮箱）。
 func (s *Service) HandleRegister(w http.ResponseWriter, r *http.Request) {
+	if s.Settings != nil && !s.Settings.IsRegistrationAllowed(r.Context()) {
+		httpapi.WriteForbidden(w, r, "registration_disabled", "暂未开放新用户注册", "管理员当前已暂停公开注册，如需开通请联系支持团队。")
+		return
+	}
 	if !s.checkRateLimit(w, r, "register_ip", clientIPKey(r), 20, time.Minute) {
 		return
 	}
@@ -339,14 +350,34 @@ func (s *Service) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteBadRequest(w, r, "请输入有效的邮箱地址。", map[string]string{"email": "邮箱格式无效"})
 		return
 	}
-	pwLen := utf8.RuneCountInString(input.Password)
-	if pwLen < 15 || pwLen > 128 {
-		httpapi.WriteBadRequest(w, r, "密码长度需在 15–128 个字符之间。", map[string]string{"password": "需为 15–128 个字符"})
+	minPwLen := password.DefaultMinPasswordLen
+	if s.Settings != nil {
+		g, _, _, _ := s.Settings.LoadGeneral(r.Context())
+		if g.MinPasswordLength >= password.DefaultMinPasswordLen {
+			minPwLen = g.MinPasswordLength
+		}
+	}
+	if err := password.ValidatePolicyWithMin(input.Password, minPwLen); err != nil {
+		httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"password": err.Error()})
+		return
+	}
+	if password.ContainsEmailLocal(input.Password, displayEmail) {
+		httpapi.WriteBadRequest(w, r, "密码不能包含您的邮箱用户名，请更换其他组合。", map[string]string{"password": "不能包含邮箱用户名"})
+		return
+	}
+	if input.ConfirmPassword != nil && *input.ConfirmPassword != input.Password {
+		httpapi.WriteBadRequest(w, r, "两次输入的密码不一致，请重新核对。", map[string]string{"confirm_password": "两次密码不一致"})
 		return
 	}
 	if !input.Legal.AcceptTerms {
 		httpapi.WriteBadRequest(w, r, "请先阅读并同意服务条款。", map[string]string{"legal.accept_terms": "必须同意服务条款"})
 		return
+	}
+	if s.Captcha != nil {
+		if err := s.Captcha.Verify(r.Context(), captcha.SceneRegister, input.Captcha, ""); err != nil {
+			httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"captcha": err.Error()})
+			return
+		}
 	}
 	termsID, err1 := uuid.Parse(strings.TrimSpace(input.Legal.TermsID))
 	privacyID, err2 := uuid.Parse(strings.TrimSpace(input.Legal.PrivacyID))
@@ -355,7 +386,7 @@ func (s *Service) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	pwHash, err := password.Hash(input.Password)
+	pwHash, err := password.HashWithMin(input.Password, minPwLen)
 	if err != nil {
 		httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"password": err.Error()})
 		return
@@ -852,9 +883,10 @@ func (s *Service) HandleResendVerification(w http.ResponseWriter, r *http.Reques
 
 // LoginInput 对应 LoginInput。
 type LoginInput struct {
-	Email      string  `json:"email"`
-	Password   string  `json:"password"`
-	ReturnPath *string `json:"return_path"`
+	Email      string              `json:"email"`
+	Password   string              `json:"password"`
+	ReturnPath *string             `json:"return_path"`
+	Captcha    *captcha.Submission `json:"captcha,omitempty"`
 }
 
 // HandleLogin 处理 POST /api/v1/auth/login（统一错误文案、轮换会话与 CSRF）。
@@ -874,6 +906,12 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.checkRateLimit(w, r, "login_email", emailKey, 15, 5*time.Minute) {
 		return
+	}
+	if s.Captcha != nil {
+		if err := s.Captcha.Verify(r.Context(), captcha.SceneLogin, input.Captcha, ""); err != nil {
+			httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"captcha": err.Error()})
+			return
+		}
 	}
 
 	var userID uuid.UUID

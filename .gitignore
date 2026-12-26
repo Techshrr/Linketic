@@ -25,3 +25,4 @@ artifacts/
 *.backup
 .DS_Store
 Thumbs.db
+.agents/

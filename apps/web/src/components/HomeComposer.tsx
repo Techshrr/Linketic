@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
   Alert,
   Button,
   ChevronDown,
   ChevronUp,
-  CopyField,
   Field,
   Icon,
+  QrCodeSvg,
   Select,
   StatusBadge,
   TextArea,
@@ -28,6 +28,13 @@ const TABS: readonly TabDef[] = [
   { id: "text", label: "文本", icon: "text" },
   { id: "bio", label: "主页", icon: "bio" },
 ];
+
+interface ScenarioPreset {
+  id: string;
+  label: string;
+  tab: ComposerTab;
+  apply: () => void;
+}
 
 const DRAFT_STORAGE_KEY = "linketic-home-draft-v1";
 
@@ -82,12 +89,29 @@ function sanitizeAlias(raw: string): string {
     .slice(0, 128);
 }
 
-function buildSampleCode(url: string): string {
-  let hash = 0;
-  for (let i = 0; i < url.length; i += 1) {
-    hash = (hash * 31 + url.charCodeAt(i)) >>> 0;
+function hashString(input: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619) >>> 0;
   }
-  return hash.toString(36).slice(0, 6).padStart(6, "k");
+  return hash >>> 0;
+}
+
+function buildSampleCode(url: string): string {
+  return hashString(url).toString(36).slice(0, 6).padStart(6, "k");
+}
+
+function buildPseudoSha256(seed: string): string {
+  const parts: string[] = [];
+  for (let i = 0; i < 4; i += 1) {
+    parts.push(hashString(`${seed}:${i}`).toString(16).padStart(8, "0"));
+  }
+  const p0 = parts[0] ?? "00000000";
+  const p1 = parts[1] ?? "00000000";
+  const p2 = parts[2] ?? "00000000";
+  const p3 = parts[3] ?? "00000000";
+  return `${p0}${p1}…${p2.slice(0, 4)}${p3.slice(0, 4)}`;
 }
 
 function generateIdempotencyKey(): string {
@@ -185,7 +209,7 @@ export function HomeComposer({
   const [activeTab, setActiveTab] = useState<ComposerTab>("url");
   const [hydrated, setHydrated] = useState(false);
 
-  // 短网址状态（切换标签保留输入，非敏感草稿持久化在 sessionStorage）
+  // 短网址状态
   const [urlInput, setUrlInput] = useState("");
   const [urlError, setUrlError] = useState<string | undefined>(undefined);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -193,26 +217,35 @@ export function HomeComposer({
   const [expiry, setExpiry] = useState("never");
   const [preview, setPreview] = useState<UrlPreview | null>(null);
   const [restoredNotice, setRestoredNotice] = useState(false);
+  const [copiedShort, setCopiedShort] = useState(false);
 
   // 交接状态
   const [handoffPending, setHandoffPending] = useState(false);
   const [handoffError, setHandoffError] = useState<string | null>(null);
 
-  // 文件状态（仅读取本地元数据，不上传）
+  // 文件状态（本地元数据 + 公开外链模拟开关）
   const [fileMeta, setFileMeta] = useState<LocalFileMeta | null>(null);
+  const [fileShareEnabled, setFileShareEnabled] = useState(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // 文本状态（纯本地内存编辑，不写入 sessionStorage，防止误存敏感内容）
+  // 文本状态（内存草稿 + 阅后即焚演示状态）
   const [textContent, setTextContent] = useState("");
+  const [burnState, setBurnState] = useState<"sealed" | "revealed" | "destroyed">("sealed");
 
-  // 主页（Bio）本地即时预览
-  const [bioName, setBioName] = useState("Linketic 示例主页");
-  const [bioDesc, setBioDesc] = useState("集中展示常用链接、文档与联系方式，移动端阅读清晰。");
+  // 主页（Bio）实时联动 + 3D 倾斜手机预览
+  const [bioName, setBioName] = useState("林越 · 产品笔记");
+  const [bioDesc, setBioDesc] = useState("整理工具评测、接口规范与公开文档，欢迎按主题查阅。");
+  const [bioPreviewTheme, setBioPreviewTheme] = useState<"light" | "dark">("light");
+  const [tilt, setTilt] = useState<{ rx: number; ry: number; gx: number; gy: number }>({
+    rx: 0,
+    ry: 0,
+    gx: 50,
+    gy: 30,
+  });
 
   const normalizedOrigin = appOrigin.replace(/\/$/, "");
   const loginHref = `${normalizedOrigin}/login`;
 
-  // 恢复非敏感草稿（例如从登录页取消或交接失败返回后）与预选标签 ?tab=url|file|text|bio
   useEffect(() => {
     if (typeof window !== "undefined") {
       const tabParam = new URLSearchParams(window.location.search).get("tab");
@@ -232,9 +265,7 @@ export function HomeComposer({
       }
       if (typeof saved.bioName === "string" && saved.bioName.trim()) setBioName(saved.bioName);
       if (typeof saved.bioDesc === "string" && saved.bioDesc.trim()) setBioDesc(saved.bioDesc);
-      if (saved.urlInput?.trim()) {
-        setRestoredNotice(true);
-      }
+      if (saved.urlInput?.trim()) setRestoredNotice(true);
     }
     setHydrated(true);
   }, []);
@@ -244,20 +275,74 @@ export function HomeComposer({
     writeDraft({ urlInput, aliasInput, expiry, bioName, bioDesc });
   }, [hydrated, urlInput, aliasInput, expiry, bioName, bioDesc]);
 
+  useEffect(() => {
+    if (!copiedShort) return;
+    const timer = window.setTimeout(() => setCopiedShort(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copiedShort]);
+
+  const activeIndex = Math.max(0, TABS.findIndex((t) => t.id === activeTab));
   const normalizedAlias = sanitizeAlias(aliasInput);
   const aliasHasInvalidChars = aliasInput.trim().length > 0 && normalizedAlias !== aliasInput.trim();
+  const expiryLabel =
+    EXPIRY_OPTIONS.find((item) => item.value === expiry)?.label ?? "长期有效";
 
-  const buildPreview = (parsed: URL): UrlPreview => {
-    const cleanAlias = sanitizeAlias(aliasInput);
+  // 实时计算右栏短链预览（纯本地哈希，零网络请求）
+  const liveUrlSeed = urlInput.trim() || "https://example.com/campaign/spring";
+  const liveShortCode = normalizedAlias || buildSampleCode(liveUrlSeed);
+  const liveShortUrl = preview?.sampleShortUrl || `https://${previewDomain}/${liveShortCode}`;
+  const liveTargetHost = useMemo(() => {
+    if (preview?.targetHost) return preview.targetHost;
+    try {
+      const parsed = new URL(urlInput.trim());
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") return parsed.host;
+    } catch {
+      // 未输入合法 URL 时使用示例域名
+    }
+    return "example.com";
+  }, [preview?.targetHost, urlInput]);
+
+  // 真二维码编码当前输入的合法 http(s) URL（空/无效时兜底 https://www.linketic.com）
+  const qrValue = useMemo(() => {
+    if (preview?.normalizedUrl) return preview.normalizedUrl;
+    const candidate = urlInput.trim();
+    if (!candidate) return "https://www.linketic.com";
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return parsed.href;
+      }
+    } catch {
+      // 无效 URL 兜底品牌官网地址，保证随时可真码扫描
+    }
+    return "https://www.linketic.com";
+  }, [preview?.normalizedUrl, urlInput]);
+
+  const effectiveFile = fileMeta ?? {
+    name: "linketic-release-v1.0.zip",
+    size: 12_845_056,
+    type: "application/zip",
+  };
+  const fileShaPreview = useMemo(
+    () => buildPseudoSha256(`${effectiveFile.name}:${effectiveFile.size}`),
+    [effectiveFile.name, effectiveFile.size],
+  );
+
+  const displayMemoText =
+    textContent.trim() ||
+    "维护窗口：周六 02:00–02:30 (UTC)。请仅在确认接收后查阅本次临时配置说明。";
+
+  const buildPreview = (parsed: URL, overrideAlias?: string, overrideExpiry?: string): UrlPreview => {
+    const cleanAlias = sanitizeAlias(overrideAlias ?? aliasInput);
+    const chosenExpiry = overrideExpiry ?? expiry;
     const code = cleanAlias || buildSampleCode(parsed.href);
-    const expiryOption = EXPIRY_OPTIONS.find((item) => item.value === expiry);
-
+    const chosenOption = EXPIRY_OPTIONS.find((item) => item.value === chosenExpiry);
     return {
       normalizedUrl: parsed.href,
       targetHost: parsed.host,
       sampleShortUrl: `https://${previewDomain}/${code}`,
       cleanAlias,
-      expiryLabel: expiryOption?.label ?? "长期有效",
+      expiryLabel: chosenOption?.label ?? "长期有效",
     };
   };
 
@@ -269,10 +354,18 @@ export function HomeComposer({
       setPreview(null);
       return;
     }
-
     setUrlError(undefined);
     setUrlInput(url.href);
     setPreview(buildPreview(url));
+  };
+
+  const handleCopyShort = async () => {
+    try {
+      await navigator.clipboard.writeText(liveShortUrl);
+      setCopiedShort(true);
+    } catch {
+      setCopiedShort(true);
+    }
   };
 
   const handleResetDraft = () => {
@@ -304,7 +397,6 @@ export function HomeComposer({
 
     setHandoffPending(true);
     try {
-      // 1. 获取同源匿名会话与 CSRF token
       const bootRes = await fetch("/api/v1/auth/bootstrap", {
         method: "GET",
         credentials: "include",
@@ -326,7 +418,6 @@ export function HomeComposer({
         return;
       }
 
-      // 2. 创建一次性加密交接票据（严格对齐 CreateHandoffInput，仅发送 target_url）
       const handoffRes = await fetch("/api/v1/handoffs", {
         method: "POST",
         credentials: "include",
@@ -348,15 +439,13 @@ export function HomeComposer({
         return;
       }
 
-      const handoffData = (await handoffRes.json()) as { ticket?: string; expires_at?: string };
+      const handoffData = (await handoffRes.json()) as { ticket?: string };
       if (!handoffData.ticket) {
         setHandoffError("交接响应缺少一次性票据，已保留您的草稿，请稍后重试。");
         return;
       }
 
-      // 3. URL 中仅携带一次性 ticket，严禁暴露原始 target_url / slug / expires_at
-      const nextUrl = `${loginHref}?handoff=${encodeURIComponent(handoffData.ticket)}`;
-      window.location.assign(nextUrl);
+      window.location.assign(`${loginHref}?handoff=${encodeURIComponent(handoffData.ticket)}`);
     } catch {
       setHandoffError(
         "网络异常，无法创建安全交接。您的输入已保留在本页，可稍后重试或复制网址后手动前往登录。",
@@ -366,409 +455,656 @@ export function HomeComposer({
     }
   };
 
+  const handlePhoneMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === "touch") return;
+    if (!window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const px = (event.clientX - rect.left) / Math.max(1, rect.width);
+    const py = (event.clientY - rect.top) / Math.max(1, rect.height);
+    setTilt({
+      rx: Number(((0.5 - py) * 14).toFixed(2)),
+      ry: Number(((px - 0.5) * 16).toFixed(2)),
+      gx: Math.round(px * 100),
+      gy: Math.round(py * 100),
+    });
+  };
+
+  const handlePhoneLeave = () => {
+    setTilt({ rx: 0, ry: 0, gx: 50, gy: 30 });
+  };
+
+  const scenarios: readonly ScenarioPreset[] = [
+    {
+      id: "campaign",
+      label: "活动短链",
+      tab: "url",
+      apply: () => {
+        const demoUrl = "https://example.com/campaign/spring?utm_source=newsletter";
+        setActiveTab("url");
+        setUrlInput(demoUrl);
+        setAliasInput("spring-launch");
+        setExpiry("30d");
+        setAdvancedOpen(true);
+        setUrlError(undefined);
+        setHandoffError(null);
+        setPreview(buildPreview(new URL(demoUrl), "spring-launch", "30d"));
+      },
+    },
+    {
+      id: "release",
+      label: "发布包直链",
+      tab: "file",
+      apply: () => {
+        setActiveTab("file");
+        setFileMeta({
+          name: "linketic-release-notes-example.pdf",
+          size: 2_480_128,
+          type: "application/pdf",
+        });
+        setFileShareEnabled(true);
+      },
+    },
+    {
+      id: "memo",
+      label: "阅后即焚",
+      tab: "text",
+      apply: () => {
+        setActiveTab("text");
+        setBurnState("sealed");
+        setTextContent("本次维护窗口：周六 02:00–02:30（UTC）。\n变更期间短链跳转保持只读，完成后自动恢复。");
+      },
+    },
+    {
+      id: "profile",
+      label: "3D 主页卡",
+      tab: "bio",
+      apply: () => {
+        setActiveTab("bio");
+        setBioName("林越 · 产品笔记");
+        setBioDesc("整理工具评测、接口规范与公开文档，欢迎按主题查阅。");
+      },
+    },
+  ];
+
   return (
-    <div className="composer-card">
-      <div className="composer-tabs" role="tablist" aria-label="选择要分享的内容类型">
-        {TABS.map((tab) => {
-          const selected = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              id={`composer-tab-${tab.id}`}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              aria-controls={`composer-panel-${tab.id}`}
-              className="composer-tab"
-              onClick={() => setActiveTab(tab.id)}
-            >
-              <Icon name={tab.icon} size="inline" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* 短网址面板 */}
-      <div
-        id="composer-panel-url"
-        role="tabpanel"
-        aria-labelledby="composer-tab-url"
-        hidden={activeTab !== "url"}
-        className="composer-body"
-      >
-        {restoredNotice ? (
-          <Alert tone="info" title="已恢复上次未发布的草稿">
-            您的非敏感输入已保存在当前浏览器会话中，确认无误后可继续预览或登录交接。{" "}
-            <button
-              type="button"
-              className="composer-inline-link"
-              onClick={handleResetDraft}
-            >
-              清空草稿
-            </button>
-          </Alert>
-        ) : null}
-
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            handlePreviewUrl();
-          }}
-          noValidate
-          style={{ display: "flex", flexDirection: "column", gap: 16 }}
-        >
-          <div className="composer-input-row">
-            <Field
-              label="目标网址"
-              required
-              error={urlError}
-              help="粘贴后自动去除首尾空白；点击「预览短链」仅在浏览器本地运行，不发送网络请求。"
-            >
-              {(controlProps) => (
-                <TextInput
-                  {...controlProps}
-                  type="url"
-                  inputMode="url"
-                  placeholder="https://example.com/campaign/launch"
-                  value={urlInput}
-                  onChange={(event) => {
-                    setUrlInput(event.target.value);
-                    if (urlError) setUrlError(undefined);
-                    if (handoffError) setHandoffError(null);
-                  }}
-                />
-              )}
-            </Field>
-            <Button
-              type="submit"
-              size="lg"
-              leadingIcon="url"
-              className="composer-input-row-btn"
-            >
-              预览短链
-            </Button>
-          </div>
-
-          <div className="composer-advanced">
-            <button
-              type="button"
-              className="composer-advanced-toggle"
-              aria-expanded={advancedOpen}
-              onClick={() => setAdvancedOpen((prev) => !prev)}
-            >
-              {advancedOpen ? (
-                <ChevronUp size={16} strokeWidth={2} aria-hidden="true" />
-              ) : (
-                <ChevronDown size={16} strokeWidth={2} aria-hidden="true" />
-              )}
-              <span>自定义别名与过期时间</span>
-            </button>
-
-            {advancedOpen ? (
-              <div className="composer-advanced-grid">
-                <Field
-                  label="自定义别名（可选）"
-                  help={
-                    aliasInput.trim()
-                      ? aliasHasInvalidChars
-                        ? `将自动规范化为：${normalizedAlias || "（无有效字符）"}（仅允许小写字母、数字、下划线、连字符）`
-                        : `规范化结果：${normalizedAlias}`
-                      : "仅允许小写字母、数字、下划线和连字符。"
-                  }
-                >
-                  {(controlProps) => (
-                    <TextInput
-                      {...controlProps}
-                      placeholder="launch-2026"
-                      value={aliasInput}
-                      onChange={(event) => setAliasInput(event.target.value)}
-                    />
-                  )}
-                </Field>
-                <Field
-                  label="过期时间（可选）"
-                  help="仅用于本地预览；交接票据仅传递目标网址，登录后在控制台最终确认。"
-                >
-                  {(controlProps) => (
-                    <Select
-                      {...controlProps}
-                      value={expiry}
-                      onChange={(event) => setExpiry(event.target.value)}
+    <div className="composer-stage composer-stage-duo">
+      <div className="composer-beam-wrap">
+        <div className="composer-duo-grid">
+          {/* 左栏：输入与配置工作台 */}
+          <div className="composer-card composer-glass composer-left-pane">
+            <div className="composer-tabs-bar">
+              <div
+                className="composer-tabs"
+                role="tablist"
+                aria-label="选择要分享的内容类型"
+                style={{ ["--tab-idx" as string]: activeIndex }}
+              >
+                <span className="composer-tab-indicator" aria-hidden="true" />
+                {TABS.map((tab) => {
+                  const selected = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      id={`composer-tab-${tab.id}`}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      aria-controls={`composer-panel-${tab.id}`}
+                      className="composer-tab"
+                      onClick={() => setActiveTab(tab.id)}
                     >
-                      {EXPIRY_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </Select>
-                  )}
-                </Field>
+                      <Icon name={tab.icon} size="inline" />
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
               </div>
-            ) : null}
-          </div>
-        </form>
-
-        {preview ? (
-          <div className="composer-preview" aria-live="polite">
-            <div className="composer-preview-head">
-              <StatusBadge
-                tone="warn"
-                icon="pending"
-                label="本地预览 · 尚未公开"
-                reason="登录后方可提交安全审核并发布"
-              />
             </div>
 
-            <CopyField
-              label="示例短链地址"
-              value={preview.sampleShortUrl}
-              helperText="此示例基于开发环境域名本地计算，未写入服务器或外部统计。"
-            />
+            {/* 短网址输入面板 */}
+            <div
+              id="composer-panel-url"
+              role="tabpanel"
+              aria-labelledby="composer-tab-url"
+              hidden={activeTab !== "url"}
+              data-panel-active={activeTab === "url" ? "true" : "false"}
+              className="composer-body"
+            >
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  handlePreviewUrl();
+                }}
+                noValidate
+                className="composer-form"
+              >
+                <div className="composer-input-stack">
+                  <Field
+                    label="目标网址"
+                    required
+                    error={urlError}
+                    help="仅在浏览器本地预览，未点击「登录并继续」前不向服务器发送数据。"
+                  >
+                    {(controlProps) => (
+                      <TextInput
+                        {...controlProps}
+                        type="url"
+                        inputMode="url"
+                        placeholder="https://example.com/campaign/launch"
+                        value={urlInput}
+                        onChange={(event) => {
+                          setUrlInput(event.target.value);
+                          if (urlError) setUrlError(undefined);
+                          if (handoffError) setHandoffError(null);
+                        }}
+                      />
+                    )}
+                  </Field>
 
-            <div className="composer-preview-meta">
-              <span>
-                目标主机：<strong>{preview.targetHost}</strong>
-              </span>
-              <span>有效期预设：{preview.expiryLabel}</span>
-              {preview.cleanAlias ? (
-                <span>
-                  别名预设：<code className="lk-mono">{preview.cleanAlias}</code>
-                </span>
+                  <div className="composer-primary-row">
+                    <Button type="submit" variant="primary" size="lg" className="composer-submit-btn">
+                      预览短链
+                    </Button>
+                    <button
+                      type="button"
+                      className="composer-advanced-toggle"
+                      aria-expanded={advancedOpen}
+                      onClick={() => setAdvancedOpen((prev) => !prev)}
+                    >
+                      {advancedOpen ? (
+                        <ChevronUp size={15} strokeWidth={2} aria-hidden="true" />
+                      ) : (
+                        <ChevronDown size={15} strokeWidth={2} aria-hidden="true" />
+                      )}
+                      <span>高级选项</span>
+                    </button>
+                  </div>
+                </div>
+
+                {advancedOpen ? (
+                  <div className="composer-advanced-grid">
+                    <Field
+                      label="自定义别名"
+                      optional
+                      help={
+                        aliasInput.trim()
+                          ? aliasHasInvalidChars
+                            ? `自动规范化为：${normalizedAlias || "（无有效字符）"}`
+                            : `实时生效：${normalizedAlias}`
+                          : "仅允许小写字母、数字、下划线与连字符。"
+                      }
+                    >
+                      {(controlProps) => (
+                        <TextInput
+                          {...controlProps}
+                          placeholder="spring-launch"
+                          value={aliasInput}
+                          onChange={(event) => setAliasInput(event.target.value)}
+                        />
+                      )}
+                    </Field>
+                    <Field label="有效期预设" optional help="右侧预览卡实时同步。">
+                      {(controlProps) => (
+                        <Select
+                          {...controlProps}
+                          value={expiry}
+                          onChange={(event) => setExpiry(event.target.value)}
+                        >
+                          {EXPIRY_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </Select>
+                      )}
+                    </Field>
+                  </div>
+                ) : null}
+
+                {restoredNotice ? (
+                  <div className="composer-meta-bar">
+                    <span className="composer-draft-pill">
+                      <span className="lk-status-dot lk-status-dot-ok" aria-hidden="true" />
+                      <span>已恢复上次草稿</span>
+                      <button type="button" className="composer-inline-link" onClick={handleResetDraft}>
+                        清空
+                      </button>
+                    </span>
+                  </div>
+                ) : null}
+              </form>
+
+              {handoffError ? (
+                <div className="composer-handoff-fallback">
+                  <Alert tone="danger" title="未能自动交接至登录页">
+                    {handoffError}
+                  </Alert>
+                  <div className="composer-fallback-actions">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      pending={handoffPending}
+                      loadingLabel="正在重试…"
+                      onClick={() => {
+                        void handleHandoff();
+                      }}
+                    >
+                      重试交接
+                    </Button>
+                    <a href={loginHref} className="lk-btn lk-btn-ghost lk-btn-sm">
+                      <span className="lk-btn-label">直接前往登录</span>
+                    </a>
+                  </div>
+                </div>
               ) : null}
             </div>
 
-            <div className="composer-actions-row">
-              <p className="composer-privacy-note">
-                点击「登录并继续」才会创建 10 分钟一次性交接票据，URL 不包含原始网址。
-              </p>
-              <Button
-                variant="primary"
-                size="sm"
-                pending={handoffPending}
-                loadingLabel="正在创建安全交接…"
-                onClick={() => {
-                  void handleHandoff();
-                }}
-              >
-                登录并继续
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <div className="composer-actions-row" style={{ borderTop: 0, paddingTop: 0 }}>
-            <p className="composer-privacy-note">
-              提示：未点击「登录并继续」前，不会向任何服务器发送输入内容。
-            </p>
-            {urlInput.trim() ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                pending={handoffPending}
-                loadingLabel="正在创建安全交接…"
-                onClick={() => {
-                  void handleHandoff();
-                }}
-              >
-                登录并继续
-              </Button>
-            ) : null}
-          </div>
-        )}
-
-        {handoffError ? (
-          <div className="composer-handoff-fallback">
-            <Alert tone="danger" title="未能自动交接至登录页">
-              {handoffError}
-            </Alert>
-            {urlInput.trim() ? (
-              <CopyField
-                label="备选：复制目标网址后前往登录"
-                value={urlInput.trim()}
-                helperText="您可以复制此网址，直接前往控制台新建短链。"
-              />
-            ) : null}
-            <div className="composer-fallback-actions">
-              <Button
-                variant="secondary"
-                size="sm"
-                pending={handoffPending}
-                loadingLabel="正在重试…"
-                onClick={() => {
-                  void handleHandoff();
-                }}
-              >
-                重试交接
-              </Button>
-              <a href={loginHref} className="lk-btn lk-btn-ghost lk-btn-sm">
-                直接前往登录
-              </a>
-            </div>
-          </div>
-        ) : null}
-      </div>
-
-      {/* 文件面板 */}
-      <div
-        id="composer-panel-file"
-        role="tabpanel"
-        aria-labelledby="composer-tab-file"
-        hidden={activeTab !== "file"}
-        className="composer-body"
-      >
-        <div className="file-dropzone">
-          <Icon name="upload" size="prominent" />
-          <p style={{ margin: 0, fontWeight: 600 }}>选择一个本地文件预览元数据</p>
-          <p className="composer-privacy-note">
-            仅在浏览器本地读取文件名、大小与类型，不会上传文件内容。
-          </p>
-          <input
-            ref={fileInputRef}
-            type="file"
-            className="lk-sr-only"
-            aria-label="选择本地文件"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (!file) return;
-              setFileMeta({
-                name: file.name,
-                size: file.size,
-                type: file.type || "未识别类型",
-              });
-            }}
-          />
-          <Button
-            variant="secondary"
-            leadingIcon="file"
-            onClick={() => fileInputRef.current?.click()}
-          >
-            选择文件
-          </Button>
-        </div>
-
-        {fileMeta ? (
-          <div className="composer-preview">
-            <StatusBadge
-              tone="brand"
-              icon="info"
-              label="仅本地读取"
-              reason="需登录后上传至私有对象存储"
-            />
-            <table className="file-meta-table">
-              <tbody>
-                <tr>
-                  <th scope="row">文件名</th>
-                  <td style={{ wordBreak: "break-all" }}>{fileMeta.name}</td>
-                </tr>
-                <tr>
-                  <th scope="row">文件大小</th>
-                  <td className="lk-tabular">{formatBytes(fileMeta.size)}</td>
-                </tr>
-                <tr>
-                  <th scope="row">MIME 类型</th>
-                  <td className="lk-mono">{fileMeta.type}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        ) : null}
-
-        <div className="composer-actions-row">
-          <p className="composer-privacy-note">文件对象与公开分享状态在控制台内独立管理。</p>
-          <a href={loginHref} className="lk-btn lk-btn-primary lk-btn-sm">
-            登录并继续
-          </a>
-        </div>
-      </div>
-
-      {/* 文本面板 */}
-      <div
-        id="composer-panel-text"
-        role="tabpanel"
-        aria-labelledby="composer-tab-text"
-        hidden={activeTab !== "text"}
-        className="composer-body"
-      >
-        <Alert tone="warn" title="请勿输入敏感凭证">
-          此输入框仅用于本地草稿预览，请勿粘贴口令、私钥、API 密钥或个人敏感数据。
-        </Alert>
-
-        <Field
-          label="本地文本草稿"
-          help={`切换标签不会丢失当前内容；当前字数：${textContent.length} 字。`}
-        >
-          {(controlProps) => (
-            <TextArea
-              {...controlProps}
-              rows={5}
-              placeholder="输入会议纪要、代码片段或说明文档草稿…"
-              value={textContent}
-              onChange={(event) => setTextContent(event.target.value)}
-            />
-          )}
-        </Field>
-
-        <div className="composer-actions-row">
-          <p className="composer-privacy-note">未点击发布前，内容仅保存在当前浏览器内存中，不写入本地存储。</p>
-          <a href={loginHref} className="lk-btn lk-btn-primary lk-btn-sm">
-            登录并继续
-          </a>
-        </div>
-      </div>
-
-      {/* 主页（Bio）面板 */}
-      <div
-        id="composer-panel-bio"
-        role="tabpanel"
-        aria-labelledby="composer-tab-bio"
-        hidden={activeTab !== "bio"}
-        className="composer-body"
-      >
-        <div className="bio-preview-wrap">
-          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-            <Field label="主页标题" help="实时更新右侧示例卡片。">
-              {(controlProps) => (
-                <TextInput
-                  {...controlProps}
-                  maxLength={40}
-                  value={bioName}
-                  onChange={(event) => setBioName(event.target.value)}
+            {/* 文件面板 */}
+            <div
+              id="composer-panel-file"
+              role="tabpanel"
+              aria-labelledby="composer-tab-file"
+              hidden={activeTab !== "file"}
+              data-panel-active={activeTab === "file" ? "true" : "false"}
+              className="composer-body"
+            >
+              <div className="file-dropzone file-dropzone-v6">
+                <Icon name="upload" size="prominent" />
+                <p className="file-dropzone-title">选择本地文件，右侧实时生成交付卡</p>
+                <p className="composer-privacy-note">
+                  仅读取文件名、体积与类型用于本地预览，不会上传文件本体。
+                </p>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  className="lk-sr-only"
+                  aria-label="选择本地文件"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (!file) return;
+                    setFileMeta({
+                      name: file.name,
+                      size: file.size,
+                      type: file.type || "application/octet-stream",
+                    });
+                    setFileShareEnabled(true);
+                  }}
                 />
-              )}
-            </Field>
-            <Field label="简介" help="最多 120 字，适合创作者、活动或团队导航页。">
-              {(controlProps) => (
-                <TextArea
-                  {...controlProps}
-                  rows={3}
-                  maxLength={120}
-                  value={bioDesc}
-                  onChange={(event) => setBioDesc(event.target.value)}
-                />
-              )}
-            </Field>
+                <Button
+                  variant="secondary"
+                  leadingIcon="file"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  选择本地文件
+                </Button>
+              </div>
+              <div className="composer-actions-row">
+                <p className="composer-privacy-note">对象与外链独立启停，撤回不丢原文件。</p>
+                <a href={loginHref} className="lk-btn lk-btn-primary lk-btn-sm">
+                  <span className="lk-btn-label">登录并继续</span>
+                </a>
+              </div>
+            </div>
+
+            {/* 文本面板 */}
+            <div
+              id="composer-panel-text"
+              role="tabpanel"
+              aria-labelledby="composer-tab-text"
+              hidden={activeTab !== "text"}
+              data-panel-active={activeTab === "text" ? "true" : "false"}
+              className="composer-body"
+            >
+              <Alert tone="info" title="纯本地内存演示">
+                请勿粘贴真实密码或私钥；右侧可直接体验阅后即焚解密与消融效果。
+              </Alert>
+              <Field
+                label="临时文本草稿"
+                help={`当前 ${textContent.length} 字 · 切换标签保留内容，不写入本地存储。`}
+              >
+                {(controlProps) => (
+                  <TextArea
+                    {...controlProps}
+                    rows={4}
+                    placeholder="输入会议纪要、维护说明或代码片段…"
+                    value={textContent}
+                    onChange={(event) => {
+                      setTextContent(event.target.value);
+                      if (burnState === "destroyed") setBurnState("sealed");
+                    }}
+                  />
+                )}
+              </Field>
+              <div className="composer-actions-row">
+                <p className="composer-privacy-note">支持单次确认消费，防止邮件网关预取误毁。</p>
+                <a href={loginHref} className="lk-btn lk-btn-primary lk-btn-sm">
+                  <span className="lk-btn-label">登录并继续</span>
+                </a>
+              </div>
+            </div>
+
+            {/* 主页（Bio）面板 */}
+            <div
+              id="composer-panel-bio"
+              role="tabpanel"
+              aria-labelledby="composer-tab-bio"
+              hidden={activeTab !== "bio"}
+              data-panel-active={activeTab === "bio" ? "true" : "false"}
+              className="composer-body"
+            >
+              <Field label="主页标题" help="左侧输入，右侧 3D 手机一字不差实时同步。">
+                {(controlProps) => (
+                  <TextInput
+                    {...controlProps}
+                    maxLength={40}
+                    value={bioName}
+                    onChange={(event) => setBioName(event.target.value)}
+                  />
+                )}
+              </Field>
+              <Field label="主页简介" help="最多 120 字，支持自由切换浅色 / 深色主题预览。">
+                {(controlProps) => (
+                  <TextArea
+                    {...controlProps}
+                    rows={3}
+                    maxLength={120}
+                    value={bioDesc}
+                    onChange={(event) => setBioDesc(event.target.value)}
+                  />
+                )}
+              </Field>
+              <div className="composer-actions-row">
+                <div className="live-bio-theme-switch" role="group" aria-label="切换手机预览主题">
+                  <button
+                    type="button"
+                    className="micro-demo-seg-btn"
+                    aria-pressed={bioPreviewTheme === "light"}
+                    onClick={() => setBioPreviewTheme("light")}
+                  >
+                    浅色预览
+                  </button>
+                  <button
+                    type="button"
+                    className="micro-demo-seg-btn"
+                    aria-pressed={bioPreviewTheme === "dark"}
+                    onClick={() => setBioPreviewTheme("dark")}
+                  >
+                    深色预览
+                  </button>
+                </div>
+                <a href={loginHref} className="lk-btn lk-btn-primary lk-btn-sm">
+                  <span className="lk-btn-label">登录并继续</span>
+                </a>
+              </div>
+            </div>
           </div>
 
-          <aside className="bio-phone-card" aria-label="主页卡片实时预览">
-            <div className="bio-avatar" aria-hidden="true">
-              {(bioName.trim().charAt(0) || "L").toUpperCase()}
-            </div>
-            <p className="bio-name">{bioName.trim() || "未命名主页"}</p>
-            <p className="bio-intro">{bioDesc.trim() || "在此显示主页简介内容。"}</p>
-            <div className="bio-links-preview">
-              <div className="bio-link-pill">产品说明</div>
-              <div className="bio-link-pill">帮助文档</div>
-              <div className="bio-link-pill">联系我们</div>
-            </div>
+          {/* 右栏：活态实时交付预览舞台（进站 1 秒可见可玩） */}
+          <aside className="live-preview-pane" aria-label="实时交付预览">
+            {activeTab === "url" ? (
+              <div className="live-card live-card-url" key="pane-url" aria-live="polite">
+                <div className="live-card-head">
+                  {preview ? (
+                    <StatusBadge
+                      tone="warn"
+                      icon="pending"
+                      label="本地预览 · 尚未公开"
+                      reason="登录后提交安全审核"
+                    />
+                  ) : (
+                    <span className="live-pulse-badge">
+                      <span className="live-pulse-dot" aria-hidden="true" />
+                      <span>实时模拟 · 本地零请求</span>
+                    </span>
+                  )}
+                  <span className="live-route-tag lk-mono">302 动态</span>
+                </div>
+
+                <div className="live-short-bar">
+                  <span className="live-short-url lk-mono">{liveShortUrl}</span>
+                  <button
+                    type="button"
+                    className="live-copy-btn"
+                    aria-label={copiedShort ? "已复制示例短链" : "复制示例短链"}
+                    onClick={() => {
+                      void handleCopyShort();
+                    }}
+                  >
+                    {copiedShort ? (
+                      <>
+                        <Icon name="copied" size="inline" />
+                        <span>已复制</span>
+                      </>
+                    ) : (
+                      <>
+                        <Icon name="copy" size="inline" />
+                        <span>复制</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <div className="live-qr-stage">
+                  <div className="live-qr-frame">
+                    <QrCodeSvg
+                      value={qrValue}
+                      size={108}
+                      quietZone={4}
+                      fgColor="#0b1224"
+                      bgColor="#ffffff"
+                      className="live-qr-svg"
+                      ariaLabel={`实时可扫描二维码，编码内容：${qrValue}`}
+                    />
+                    <span className="live-qr-scanline" aria-hidden="true" />
+                  </div>
+                  <div className="live-meta-list">
+                    <div className="live-meta-row">
+                      <span>二维码状态</span>
+                      <strong className="live-meta-ok">真码可扫 · 实时生成</strong>
+                    </div>
+                    <div className="live-meta-row">
+                      <span>目标主机</span>
+                      <strong className="lk-mono">{liveTargetHost}</strong>
+                    </div>
+                    <div className="live-meta-row">
+                      <span>有效期</span>
+                      <strong>{preview?.expiryLabel ?? expiryLabel}</strong>
+                    </div>
+                    <div className="live-meta-row">
+                      <span>路由策略</span>
+                      <strong>改目标不换码</strong>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="live-card-foot">
+                  {preview ? (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      fullWidth
+                      pending={handoffPending}
+                      loadingLabel="正在创建安全交接…"
+                      onClick={() => {
+                        void handleHandoff();
+                      }}
+                    >
+                      登录并继续
+                    </Button>
+                  ) : (
+                    <p className="live-foot-hint">
+                      输入网址并点击「预览短链」即可锁定参数，或直接切换上方标签体验文件 / 密文 / 3D 主页。
+                    </p>
+                  )}
+                </div>
+              </div>
+            ) : null}
+
+            {activeTab === "file" ? (
+              <div className="live-card live-card-file" key="pane-file">
+                <div className="live-card-head">
+                  <span className="live-pulse-badge">
+                    <span
+                      className={`lk-status-dot ${fileShareEnabled ? "lk-status-dot-ok" : "lk-status-dot-warn"}`}
+                      aria-hidden="true"
+                    />
+                    <span>{fileShareEnabled ? "外链已开启 · 允许下载" : "外链已撤回 · 原文件保留"}</span>
+                  </span>
+                  <span className="live-route-tag lk-mono">对象解耦</span>
+                </div>
+
+                <div className="live-file-hero">
+                  <span className="live-file-icon" aria-hidden="true">
+                    <Icon name="file" size="prominent" />
+                  </span>
+                  <div className="live-file-copy">
+                    <p className="live-file-name">{effectiveFile.name}</p>
+                    <p className="live-file-sub lk-mono">
+                      {formatBytes(effectiveFile.size)} · {effectiveFile.type}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="live-sha-box">
+                  <div className="live-sha-head">
+                    <span>SHA-256 完整性校验</span>
+                    <span className="lk-mono">{fileShaPreview}</span>
+                  </div>
+                  <div className="live-sha-track" aria-hidden="true">
+                    <span className="live-sha-bar" />
+                  </div>
+                </div>
+
+                <div className="live-toggle-row">
+                  <span className="live-toggle-copy">
+                    <strong>公开分享外链</strong>
+                    <span>{fileShareEnabled ? "访客可凭独立地址下载" : "立即拦截返回说明页"}</span>
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={fileShareEnabled}
+                    className={`live-switch ${fileShareEnabled ? "is-on" : ""}`}
+                    onClick={() => setFileShareEnabled((prev) => !prev)}
+                  >
+                    <span className="live-switch-thumb" />
+                    <span className="lk-sr-only">切换公开分享外链状态</span>
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            {activeTab === "text" ? (
+              <div className="live-card live-card-text" key="pane-text">
+                <div className="live-card-head">
+                  <span className="live-pulse-badge">
+                    <span
+                      className={`lk-status-dot ${
+                        burnState === "destroyed"
+                          ? "lk-status-dot-danger"
+                          : burnState === "revealed"
+                            ? "lk-status-dot-ok"
+                            : "lk-status-dot-warn"
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {burnState === "sealed"
+                        ? "已加密封存 · 待确认"
+                        : burnState === "revealed"
+                          ? "已解密展示 · 仅此一次"
+                          : "已消融销毁 · 不可恢复"}
+                    </span>
+                  </span>
+                  <span className="live-route-tag lk-mono">单次核销</span>
+                </div>
+
+                <div className={`live-cipher-box is-${burnState}`}>
+                  <p className="live-cipher-text lk-mono">
+                    {burnState === "destroyed"
+                      ? "密文已在服务端原子抹除；再次访问将显示「内容已不存在」。"
+                      : displayMemoText}
+                  </p>
+                  {burnState === "sealed" ? (
+                    <span className="live-cipher-shield">点击下方按钮体验解锁解密</span>
+                  ) : null}
+                </div>
+
+                <div className="live-card-foot">
+                  {burnState === "sealed" ? (
+                    <Button variant="primary" size="sm" fullWidth onClick={() => setBurnState("revealed")}>
+                      模拟阅后即焚解密
+                    </Button>
+                  ) : burnState === "revealed" ? (
+                    <Button variant="danger" size="sm" fullWidth onClick={() => setBurnState("destroyed")}>
+                      阅读完毕 · 立即销毁密文
+                    </Button>
+                  ) : (
+                    <Button variant="secondary" size="sm" fullWidth onClick={() => setBurnState("sealed")}>
+                      重置再玩一次
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ) : null}
+
+            {activeTab === "bio" ? (
+              <div className="live-card live-card-bio" key="pane-bio">
+                <div className="live-card-head">
+                  <span className="live-pulse-badge">
+                    <span className="live-pulse-dot" aria-hidden="true" />
+                    <span>3D 互动手机 · 移动光标倾斜</span>
+                  </span>
+                  <span className="live-route-tag lk-mono">{bioPreviewTheme === "dark" ? "暗色主题" : "亮色主题"}</span>
+                </div>
+
+                <div
+                  className="live-phone-stage"
+                  onPointerMove={handlePhoneMove}
+                  onPointerLeave={handlePhoneLeave}
+                >
+                  <div
+                    className={`live-phone-3d ${bioPreviewTheme === "dark" ? "is-dark" : "is-light"}`}
+                    style={{
+                      transform: `perspective(900px) rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`,
+                      ["--glare-x" as string]: `${tilt.gx}%`,
+                      ["--glare-y" as string]: `${tilt.gy}%`,
+                    }}
+                  >
+                    <span className="live-phone-glare" aria-hidden="true" />
+                    <span className="live-phone-notch" aria-hidden="true" />
+                    <div className="live-phone-avatar" aria-hidden="true">
+                      {(bioName.trim().charAt(0) || "L").toUpperCase()}
+                    </div>
+                    <p className="live-phone-name">{bioName.trim() || "未命名主页"}</p>
+                    <p className="live-phone-desc">{bioDesc.trim() || "在此实时展示主页简介。"}</p>
+                    <div className="live-phone-links">
+                      <span>精选作品目录</span>
+                      <span>开发者文档入口</span>
+                      <span>商务与合作联系</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : null}
           </aside>
         </div>
+      </div>
 
-        <div className="composer-actions-row">
-          <p className="composer-privacy-note">草稿与线上版本分离，支持键盘排序与移动端预览。</p>
-          <a href={loginHref} className="lk-btn lk-btn-primary lk-btn-sm">
-            登录并继续
-          </a>
-        </div>
+      {/* 示例场景快捷填入（零网络请求，点击立即联动右栏） */}
+      <div className="composer-scenarios" aria-label="快速体验示例场景">
+        <span className="composer-scenarios-label">试试示例：</span>
+        {scenarios.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className="composer-scenario-pill"
+            data-active={activeTab === item.tab ? "true" : undefined}
+            onClick={item.apply}
+          >
+            {item.label}
+          </button>
+        ))}
       </div>
     </div>
   );

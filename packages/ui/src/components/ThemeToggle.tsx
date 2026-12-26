@@ -1,16 +1,42 @@
 import { useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import { Moon, Sun } from "lucide-react";
 import { cn } from "../utils/cn";
 
 export type ThemeMode = "light" | "dark";
 
 const STORAGE_KEY = "linketic-theme";
+const COOKIE_NAME = "lk_theme";
+const COOKIE_MAX_AGE = 31536000;
+const SWITCH_ATTR = "data-theme-switching";
+const SWITCH_DURATION_MS = 260;
 
-function readInitialTheme(): ThemeMode {
-  if (typeof document !== "undefined") {
-    const attr = document.documentElement.getAttribute("data-theme");
-    if (attr === "dark" || attr === "light") return attr;
-  }
+let switchTimer: number | null = null;
+
+type DocumentWithViewTransition = Document & {
+  startViewTransition?: (updateCallback: () => void) => { finished: Promise<void> };
+};
+
+function readCookieTheme(): ThemeMode | null {
+  if (typeof document === "undefined") return null;
+  const match = document.cookie.match(new RegExp(`(?:^|;\\s*)${COOKIE_NAME}=(light|dark)(?:;|$)`));
+  return match?.[1] === "dark" || match?.[1] === "light" ? match[1] : null;
+}
+
+/** 写入跨子域同步 Cookie（linketic.com 及其子域共享 Domain=.linketic.com） */
+export function syncThemeCookie(theme: ThemeMode): void {
+  if (typeof document === "undefined" || typeof window === "undefined") return;
+  const host = window.location.hostname.toLowerCase();
+  const isLinketicDomain = host === "linketic.com" || host.endsWith(".linketic.com");
+  const domainPart = isLinketicDomain ? "; Domain=.linketic.com" : "";
+  document.cookie = `${COOKIE_NAME}=${theme}; Path=/; Max-Age=${COOKIE_MAX_AGE}; SameSite=Lax${domainPart}`;
+}
+
+/** 读取跨子域统一主题偏好（优先级：Cookie > localStorage > DOM data-theme > 系统偏好） */
+export function readSyncedTheme(): ThemeMode {
+  const fromCookie = readCookieTheme();
+  if (fromCookie) return fromCookie;
+
   if (typeof window !== "undefined") {
     try {
       const saved = window.localStorage.getItem(STORAGE_KEY);
@@ -18,11 +44,50 @@ function readInitialTheme(): ThemeMode {
     } catch {
       // 忽略禁用存储的浏览器环境
     }
-    if (window.matchMedia?.("(prefers-color-scheme: dark)").matches) {
-      return "dark";
+  }
+
+  if (typeof document !== "undefined") {
+    const attr = document.documentElement.getAttribute("data-theme");
+    if (attr === "dark" || attr === "light") return attr;
+  }
+
+  if (typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches) {
+    return "dark";
+  }
+
+  return "light";
+}
+
+function persistTheme(next: ThemeMode) {
+  if (typeof document !== "undefined") {
+    document.documentElement.setAttribute("data-theme", next);
+  }
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, next);
+    } catch {
+      // 忽略禁用存储的浏览器环境
     }
   }
-  return "light";
+  syncThemeCookie(next);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("lk-theme-change", { detail: { theme: next } }));
+  }
+}
+
+function applyThemeFallback(next: ThemeMode, withTransition: boolean) {
+  if (typeof document !== "undefined" && withTransition && typeof window !== "undefined") {
+    const root = document.documentElement;
+    if (switchTimer !== null) {
+      window.clearTimeout(switchTimer);
+    }
+    root.setAttribute(SWITCH_ATTR, "true");
+    switchTimer = window.setTimeout(() => {
+      root.removeAttribute(SWITCH_ATTR);
+      switchTimer = null;
+    }, SWITCH_DURATION_MS);
+  }
+  persistTheme(next);
 }
 
 export interface ThemeToggleProps {
@@ -34,41 +99,72 @@ export function ThemeToggle({ className }: ThemeToggleProps) {
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    setTheme(readInitialTheme());
+    const synced = readSyncedTheme();
+    setTheme(synced);
+    if (typeof document !== "undefined") {
+      document.documentElement.setAttribute("data-theme", synced);
+    }
+    syncThemeCookie(synced);
     setMounted(true);
   }, []);
 
   const toggle = () => {
     const next: ThemeMode = theme === "dark" ? "light" : "dark";
-    setTheme(next);
-    if (typeof document !== "undefined") {
-      document.documentElement.setAttribute("data-theme", next);
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    const doc = typeof document !== "undefined" ? (document as DocumentWithViewTransition) : null;
+
+    if (reducedMotion) {
+      persistTheme(next);
+      setTheme(next);
+      return;
     }
-    if (typeof window !== "undefined") {
+
+    if (doc && typeof doc.startViewTransition === "function") {
       try {
-        window.localStorage.setItem(STORAGE_KEY, next);
+        doc.startViewTransition(() => {
+          flushSync(() => {
+            persistTheme(next);
+            setTheme(next);
+          });
+        });
+        return;
       } catch {
-        // 忽略禁用存储的浏览器环境
+        // 回退至精准属性过渡
       }
     }
+
+    applyThemeFallback(next, true);
+    setTheme(next);
   };
 
-  const label = theme === "dark" ? "切换为亮色主题" : "切换为暗色主题";
+  const isDark = mounted && theme === "dark";
+  const label = isDark ? "切换为亮色主题" : "切换为暗色主题";
 
   return (
     <button
       type="button"
-      className={cn("lk-icon-btn", className)}
+      className={cn("lk-icon-btn lk-theme-toggle", className)}
       onClick={toggle}
       aria-label={label}
       title={label}
-      aria-pressed={mounted ? theme === "dark" : undefined}
+      aria-pressed={mounted ? isDark : undefined}
     >
-      {mounted && theme === "dark" ? (
-        <Sun size={18} strokeWidth={1.8} aria-hidden="true" />
-      ) : (
-        <Moon size={18} strokeWidth={1.8} aria-hidden="true" />
-      )}
+      <span className="lk-theme-icon-stack" aria-hidden="true">
+        <Sun
+          size={18}
+          strokeWidth={1.8}
+          className="lk-theme-icon lk-theme-icon-sun"
+          data-active={isDark ? "true" : "false"}
+        />
+        <Moon
+          size={18}
+          strokeWidth={1.8}
+          className="lk-theme-icon lk-theme-icon-moon"
+          data-active={isDark ? "false" : "true"}
+        />
+      </span>
     </button>
   );
 }

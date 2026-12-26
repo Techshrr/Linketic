@@ -32,13 +32,14 @@ type MailPayload struct {
 
 // Worker 处理事务发件箱中的邮件投递任务。
 type Worker struct {
-	Pool   *pgxpool.Pool
-	Sender mail.Sender
-	Cipher *crypto.Cipher
-	Logger *slog.Logger
+	Pool           *pgxpool.Pool
+	Sender         mail.Sender
+	SenderResolver func(ctx context.Context) (mail.Sender, string, error)
+	Cipher         *crypto.Cipher
+	Logger         *slog.Logger
 }
 
-// HandleOutbox 处理单条 mail.send 事件：先幂等写 mail_messages，再解密并投递至 Mailpit。
+// HandleOutbox 处理单条 mail.send 事件：先幂等写 mail_messages，再解密并投递。
 func (w *Worker) HandleOutbox(ctx context.Context, rec outbox.Record) error {
 	var p MailPayload
 	if err := json.Unmarshal(rec.Payload, &p); err != nil {
@@ -74,6 +75,29 @@ func (w *Worker) HandleOutbox(ctx context.Context, rec outbox.Record) error {
 		return nil
 	}
 
+	// 动态解析后台最新邮件通道与覆盖模板（DB 未配置则回落启动环境变量 Sender）
+	activeSender := w.Sender
+	if w.SenderResolver != nil {
+		resolved, mode, rErr := w.SenderResolver(ctx)
+		if rErr != nil {
+			if activeSender == nil {
+				return fmt.Errorf("mail_sender_resolve_failed: %w", rErr)
+			}
+			if w.Logger != nil {
+				w.Logger.Warn("动态解析系统邮件配置失败，回落默认 Sender", slog.String("mode", mode), slog.String("error", rErr.Error()))
+			}
+		} else if mode == "disabled" {
+			_, _ = w.Pool.Exec(ctx, `
+				INSERT INTO mail_messages (id, template_key, recipient_cipher, recipient_digest, dedupe_key, state, expires_at)
+				VALUES ($1, $2, $3, $4, $5, 'suppressed', now() + interval '24 hours')
+				ON CONFLICT (dedupe_key) DO NOTHING
+			`, msgID, p.TemplateKey, rcBytes, rdBytes, rec.BusinessKey)
+			return nil
+		} else if resolved != nil {
+			activeSender = resolved
+		}
+	}
+
 	// 幂等登记 mail_messages
 	var existingState string
 	err = w.Pool.QueryRow(ctx, `
@@ -91,7 +115,7 @@ func (w *Worker) HandleOutbox(ctx context.Context, rec outbox.Record) error {
 
 	sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	providerRef, err := w.Sender.Send(sendCtx, mail.Message{
+	providerRef, err := activeSender.Send(sendCtx, mail.Message{
 		TemplateKey: p.TemplateKey,
 		To:          toAddr,
 		ActionURL:   p.ActionURL,
@@ -111,7 +135,7 @@ func (w *Worker) HandleOutbox(ctx context.Context, rec outbox.Record) error {
 		w.Logger.Info("事务邮件已投递",
 			slog.String("template", p.TemplateKey),
 			slog.String("provider_ref", providerRef),
-			slog.String("mode", w.Sender.Mode()),
+			slog.String("mode", activeSender.Mode()),
 		)
 	}
 	return nil

@@ -1,4 +1,4 @@
-/* Linketic 基础样式与无障碍重置 */
+/* Linketic V6 基础样式、浏览器默认表层定制、护眼电影级交叉溶解主题切换与无障碍重置 */
 *,
 *::before,
 *::after {
@@ -8,12 +8,14 @@
 html {
   font-family: var(--font);
   font-size: 16px;
-  line-height: 1.5;
+  line-height: 1.55;
   color: var(--fg);
   background-color: var(--bg);
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   scroll-padding-top: calc(var(--topbar-height) + var(--s4));
+  scrollbar-color: color-mix(in srgb, var(--control) 44%, transparent) transparent;
+  scrollbar-width: thin;
 }
 
 body {
@@ -26,6 +28,7 @@ body {
   line-height: 24px;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
 [hidden] {
@@ -37,21 +40,41 @@ svg {
   display: block;
 }
 
+input[type="checkbox"],
+input[type="radio"] {
+  flex-shrink: 0;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
 a {
-  color: var(--brand);
+  color: var(--fg);
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
+  transition: color var(--fast) var(--ease-standard);
 }
 
 @media (hover: hover) and (pointer: fine) {
   a:hover {
-    color: var(--brand-hover);
+    color: var(--brand);
+  }
+  [data-theme="dark"] a:hover {
+    color: var(--accent-ink);
   }
 }
 
-/* 浏览器默认表层定制：选中文本、光标与滚动条 */
+/* 浏览器默认表层定制：选中文本、光标与细滚动条 */
 ::selection {
-  background: var(--brand-soft);
+  background: color-mix(in srgb, var(--brand) 18%, var(--surface));
+  color: var(--fg);
+}
+
+[data-theme="dark"] ::selection {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
   color: var(--fg);
 }
 
@@ -61,13 +84,15 @@ textarea,
   caret-color: var(--brand);
 }
 
-html {
-  scrollbar-color: color-mix(in srgb, var(--control) 55%, transparent) transparent;
+[data-theme="dark"] input,
+[data-theme="dark"] textarea,
+[data-theme="dark"] [contenteditable="true"] {
+  caret-color: var(--accent);
 }
 
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
@@ -75,7 +100,7 @@ html {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--control) 48%, transparent);
+  background: color-mix(in srgb, var(--control) 36%, transparent);
   border: 2px solid transparent;
   background-clip: content-box;
   border-radius: 999px;
@@ -83,7 +108,7 @@ html {
 
 @media (hover: hover) and (pointer: fine) {
   ::-webkit-scrollbar-thumb:hover {
-    background: color-mix(in srgb, var(--control) 72%, transparent);
+    background: color-mix(in srgb, var(--control) 62%, transparent);
     border: 2px solid transparent;
     background-clip: content-box;
   }
@@ -119,7 +144,7 @@ pre,
   border: 0;
 }
 
-/* 跳过导航链接 */
+/* 跳过导航链接（默认隐藏，严格仅在聚焦时显现，兼容减弱动效无位移） */
 .lk-skip-link {
   position: fixed;
   top: var(--s3);
@@ -132,33 +157,132 @@ pre,
   font-size: 14px;
   font-weight: 600;
   text-decoration: none;
+  box-shadow: var(--shadow-md);
+  opacity: 0;
+  pointer-events: none;
+  clip-path: inset(50%);
   transform: translateY(-200%);
-  transition: transform var(--fast) var(--ease-out);
+  transition: transform var(--fast) var(--ease-out),
+    opacity var(--fast) var(--ease-out);
 }
 
-.lk-skip-link:focus {
+.lk-skip-link:focus,
+.lk-skip-link:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+  clip-path: none;
   transform: translateY(0);
 }
 
-/* 减弱动效：保留短时透明度与颜色反馈，仅停用位移、缩放与旋转类动画 */
+/* 护眼电影级日夜交叉溶解（严禁任何 clip-path 几何圆！） */
+@keyframes lk-theme-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes lk-theme-fade-in {
+  from {
+    opacity: 0;
+    filter: brightness(0.94);
+  }
+  to {
+    opacity: 1;
+    filter: brightness(1);
+  }
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  mix-blend-mode: normal;
+  animation-duration: 420ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  animation-fill-mode: both;
+}
+
+::view-transition-old(root) {
+  animation-name: lk-theme-fade-out;
+}
+
+::view-transition-new(root) {
+  animation-name: lk-theme-fade-in;
+}
+
+/* 降级方案：不支持 View Transitions 的浏览器使用精准属性柔和过渡（严禁 transition: all） */
+[data-theme-switching="true"] body,
+[data-theme-switching="true"] header,
+[data-theme-switching="true"] footer,
+[data-theme-switching="true"] main,
+[data-theme-switching="true"] section,
+[data-theme-switching="true"] aside,
+[data-theme-switching="true"] article,
+[data-theme-switching="true"] .lk-btn,
+[data-theme-switching="true"] .lk-input,
+[data-theme-switching="true"] .lk-card {
+  transition: background-color 240ms var(--ease-out),
+    color 240ms var(--ease-out),
+    border-color 240ms var(--ease-out),
+    box-shadow 240ms var(--ease-out);
+}
+
+/* 减弱动效：保留清晰短时色值/透明度反馈，停用位移、缩放、旋转、扫光与溶解 */
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
   }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
   .lk-spinner {
     animation: none;
-    opacity: 0.7;
+    opacity: 0.72;
   }
+  .lk-skeleton::after {
+    animation: none !important;
+    opacity: 0 !important;
+  }
+  .lk-skeleton {
+    animation: lk-skeleton-pulse 1.8s var(--ease-in-out) infinite;
+  }
+  .lk-btn::before {
+    display: none !important;
+  }
+  .lk-btn:hover:not(:disabled):not([aria-disabled="true"]),
   .lk-btn:active:not(:disabled):not([aria-disabled="true"]),
+  .lk-btn-arrow,
   .lk-icon-btn:active:not(:disabled),
+  .lk-theme-icon,
+  .lk-copy-btn[data-copied="true"] .lk-icon,
   .lk-dialog,
   .lk-table-col-menu,
-  .lk-skip-link {
+  .lk-select-popover,
+  .lk-select-chevron,
+  .lk-password-toggle:active:not(:disabled),
+  .lk-shake,
+  .lk-skip-link,
+  .lk-segmented-thumb {
     transform: none !important;
+    animation: none !important;
+  }
+  .lk-dialog-backdrop {
     animation: none !important;
   }
   .lk-quota-used,
   .lk-quota-reserved {
-    transition: opacity 120ms ease-out;
+    transition: opacity 120ms var(--ease-out);
+  }
+  .lk-copy-feedback,
+  .lk-copy-input,
+  .lk-btn,
+  .lk-icon-btn,
+  .lk-theme-icon,
+  .lk-segmented-item {
+    transition: opacity 120ms var(--ease-out), color 120ms var(--ease-out),
+      background-color 120ms var(--ease-out), border-color 120ms var(--ease-out);
   }
 }

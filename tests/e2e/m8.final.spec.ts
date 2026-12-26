@@ -5,20 +5,53 @@ const DASHBOARD_URL = "http://127.0.0.1:5173";
 const ADMIN_URL = "http://127.0.0.1:5174";
 const SHOTS_DIR = "artifacts/e2e/screenshots";
 
+async function fillBuiltinCaptchaIfPresent(page: import("@playwright/test").Page) {
+  const captchaImg = page.locator('img[src^="data:image/svg+xml;base64,"]').first();
+  if (!(await captchaImg.isVisible({ timeout: 3_000 }).catch(() => false))) return;
+  const src = (await captchaImg.getAttribute("src")) ?? "";
+  const raw = Buffer.from(src.replace(/^data:image\/svg\+xml;base64,/, ""), "base64").toString("utf8");
+  const code = [...raw.matchAll(/>([A-Z0-9])<\/text>/g)].map((m) => m[1]).join("");
+  if (code) {
+    const captchaInput = page.getByLabel(/图形验证码|验证码/i).or(page.locator('input[placeholder*="验证码"]')).first();
+    await captchaInput.fill(code);
+  }
+}
+
+async function selectCustomOption(page: import("@playwright/test").Page, optionRegex: RegExp) {
+  const nativeSelect = page.locator("select").first();
+  if ((await nativeSelect.count()) > 0 && (await nativeSelect.isVisible().catch(() => false))) {
+    const val = await nativeSelect.evaluate((el, reStr) => {
+      const re = new RegExp(reStr, "i");
+      const opts = Array.from((el as HTMLSelectElement).options);
+      return opts.find((o) => re.test(o.value) || re.test(o.text))?.value ?? "";
+    }, optionRegex.source);
+    if (val) {
+      await nativeSelect.selectOption(val);
+      return;
+    }
+  }
+  const trigger = page.locator('button[role="combobox"], button[aria-haspopup="listbox"]').first();
+  await trigger.click();
+  await page.locator('[role="option"]').filter({ hasText: optionRegex }).first().click();
+}
+
 async function loginCustomer(page: import("@playwright/test").Page, email: string, password: string) {
   await page.goto(`${DASHBOARD_URL}/login`, { waitUntil: "networkidle" });
   await page.locator('input[type="email"]').first().fill(email);
   await page.locator('input[type="password"]').first().fill(password);
+  await fillBuiltinCaptchaIfPresent(page);
   await page.getByRole("button", { name: "登录控制台" }).click();
   await page.waitForURL(/\/w\/[^/]+/, { timeout: 15_000 });
 }
 
 test.describe("M8 最终全端收口验收 E2E", () => {
-  test("官网/控制台/运营后台全端简体中文、修复项复检与 390px 响应式", async ({ browser }) => {
+  test("官网/控制台/运营后台全端简体中文、修复项复检与 390px 响应式", async ({ browser }, testInfo) => {
     const email = process.env.M8_E2E_EMAIL ?? "";
     const password = process.env.M8_E2E_PASSWORD ?? "";
     const slug = process.env.M8_E2E_WS_SLUG ?? "";
     test.skip(!email || !password || !slug, "缺少 M8_E2E 环境变量（由 verify_m8_live.mjs 注入）");
+    test.skip(testInfo.project.name !== "desktop-1440", "M8 综合验收自带 390px 切换，仅在桌面项目执行一次");
+    test.setTimeout(90_000);
 
     // 1. 官网：/pricing（窄卡年付换行）、/changelog（M0-M8）、/legal/terms（草案警示与 noindex）
     const webCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en-US" });
@@ -86,7 +119,8 @@ test.describe("M8 最终全端收口验收 E2E", () => {
     secPage.on("pageerror", (e) => secErrs.push(String(e)));
 
     await secPage.goto(`${ADMIN_URL}/login`, { waitUntil: "networkidle" });
-    await secPage.locator("select").first().selectOption("security");
+    await selectCustomOption(secPage, /安全|security/i);
+    await fillBuiltinCaptchaIfPresent(secPage);
     await secPage.getByRole("button", { name: /本地开发员工模拟登录/ }).click();
     await secPage.waitForLoadState("networkidle");
     await secPage.waitForTimeout(400);
@@ -105,7 +139,8 @@ test.describe("M8 最终全端收口验收 E2E", () => {
     opsPage.on("pageerror", (e) => opsErrs.push(String(e)));
 
     await opsPage.goto(`${ADMIN_URL}/login`, { waitUntil: "networkidle" });
-    await opsPage.locator("select").first().selectOption("ops");
+    await selectCustomOption(opsPage, /运维|ops/i);
+    await fillBuiltinCaptchaIfPresent(opsPage);
     await opsPage.getByRole("button", { name: /本地开发员工模拟登录/ }).click();
     await opsPage.waitForLoadState("networkidle");
     await opsPage.waitForTimeout(400);

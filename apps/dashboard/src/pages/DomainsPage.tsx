@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useParams } from "@tanstack/react-router";
+import { Link, useParams } from "@tanstack/react-router";
 import {
   Alert,
   Button,
@@ -9,6 +9,8 @@ import {
   EmptyState,
   Field,
   Select,
+  StatusBadge,
+  TableSkeleton,
   TextInput,
   type DomainDnsRecord,
   type DomainWizardStatus,
@@ -17,8 +19,13 @@ import { DashboardShell } from "../components/DashboardShell";
 import { StepUpDialog } from "../components/StepUpDialog";
 import { ApiError, fetchWorkspaceDomains, formatApiError, type DomainItem } from "../lib/api";
 import { createCustomDomain, detachCustomDomain, editCustomDomain, verifyCustomDomain } from "../lib/apiM3";
+import { getWorkspaceBill } from "../lib/apiM7";
 import { useAuth } from "../lib/auth";
+import { formatDateTime } from "../lib/resourceStatus";
 import { buildScopePrefix, useScope } from "../lib/scope";
+
+const VERIFY_POLL_INTERVAL_MS = 1200;
+const VERIFY_POLL_MAX_ATTEMPTS = 12;
 
 function mapDomainStatus(state: DomainItem["state"]): DomainWizardStatus {
   switch (state) {
@@ -42,18 +49,45 @@ function mapDnsRecords(domain: DomainItem): DomainDnsRecord[] {
     const p = (rec.purpose || "").toLowerCase();
     const category = p.includes("dcv") || p.includes("cert")
       ? "dcv"
-      : p.includes("rout") || rec.record_type === "CNAME" || rec.record_type === "A"
+      : p.includes("rout") || rec.record_type === "CNAME" || rec.record_type === "A" || rec.record_type === "AAAA"
         ? "routing"
         : "ownership";
+    const typedRec = rec as DomainItem["records"][number] & { verified?: boolean; reason?: string };
+    const fallbackVerified =
+      domain.state === "active" || (category === "ownership" && (domain.state === "verified" || domain.state === "issuing"));
     return {
       id: `${domain.id}-${idx}`,
       category,
       type: rec.record_type,
       name: rec.host,
       value: rec.value,
-      verified: domain.state === "active" || (category === "ownership" && domain.state === "verified"),
+      verified: typeof typedRec.verified === "boolean" ? typedRec.verified : fallbackVerified,
+      reason: typedRec.reason || undefined,
     };
   });
+}
+
+function stateLabelZh(state: DomainItem["state"]): string {
+  switch (state) {
+    case "active":
+      return "已生效";
+    case "issuing":
+      return "证书签发中";
+    case "verified":
+      return "所有权已验证";
+    case "pending":
+      return "待验证 DNS";
+    case "failed":
+      return "验证异常";
+    case "suspended":
+      return "已暂停";
+    case "detaching":
+      return "正在解除";
+    case "released":
+      return "已释放";
+    default:
+      return state;
+  }
 }
 
 export function DomainsPage() {
@@ -67,12 +101,32 @@ export function DomainsPage() {
   const [purpose, setPurpose] = useState<"short" | "file" | "bio">("short");
   const [submitting, setSubmitting] = useState(false);
   const [checkingId, setCheckingId] = useState<string | null>(null);
-  const [msg, setMsg] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ tone: "ok" | "warn" | "danger" | "info"; text: string } | null>(null);
   const [detachTarget, setDetachTarget] = useState<DomainItem | null>(null);
   const [editingDomainId, setEditingDomainId] = useState<string | null>(null);
   const [editingDefaultUrl, setEditingDefaultUrl] = useState("");
+  const [editingNotFoundUrl, setEditingNotFoundUrl] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<(() => Promise<void>) | null>(null);
+
+  const pollTimerRef = useRef<number | null>(null);
+  const unmountedRef = useRef(false);
+
+  const clearPollTimer = () => {
+    if (pollTimerRef.current !== null) {
+      window.clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      clearPollTimer();
+    };
+  }, []);
 
   useEffect(() => {
     setWorkspaceScope({ workspaceId: wid ?? null, workspaceSlug: slug });
@@ -84,6 +138,12 @@ export function DomainsPage() {
     enabled: Boolean(user && wid),
     refetchInterval: (q) =>
       (q.state.data ?? []).some((d) => d.state === "issuing" || d.state === "detaching") ? 2000 : false,
+  });
+
+  const billQuery = useQuery({
+    queryKey: [...buildScopePrefix({ ...scope, workspaceId: wid ?? null }), "billing-summary"],
+    queryFn: ({ signal }) => getWorkspaceBill(wid as string, signal),
+    enabled: Boolean(user && wid),
   });
 
   const runWithStepUp = async (fn: () => Promise<void>) => {
@@ -100,10 +160,70 @@ export function DomainsPage() {
     }
   };
 
+  const pollDomainVerification = (
+    targetId: string,
+    targetHostname: string,
+    initialVersion: number,
+    initialState: DomainItem["state"],
+  ) => {
+    clearPollTimer();
+    let attempts = 0;
+
+    const tick = async () => {
+      if (unmountedRef.current || !wid) return;
+      attempts += 1;
+      try {
+        const refreshed = await domainsQuery.refetch();
+        const latest = (refreshed.data ?? []).find((item) => item.id === targetId);
+        if (latest && (latest.version !== initialVersion || latest.state !== initialState)) {
+          clearPollTimer();
+          setCheckingId(null);
+          if (latest.state === "active") {
+            setMsg({ tone: "ok", text: `域名 ${targetHostname} 验证通过并已正式生效。` });
+          } else if (latest.state === "issuing" || latest.state === "verified") {
+            setMsg({
+              tone: "info",
+              text: `域名 ${targetHostname} 所有权已通过，当前状态：${stateLabelZh(latest.state)}，正在自动完成后续签发。`,
+            });
+          } else {
+            const detail = latest.problem?.trim();
+            setMsg({
+              tone: "warn",
+              text: detail
+                ? `域名 ${targetHostname} 复查完成（${stateLabelZh(latest.state)}）：${detail}`
+                : `域名 ${targetHostname} 复查完成，当前状态：${stateLabelZh(latest.state)}。`,
+            });
+          }
+          return;
+        }
+      } catch {
+        // 单次轮询失败不中断重试
+      }
+
+      if (attempts >= VERIFY_POLL_MAX_ATTEMPTS || unmountedRef.current) {
+        clearPollTimer();
+        setCheckingId(null);
+        setMsg({
+          tone: "info",
+          text: `已提交 ${targetHostname} 的 DNS 复查任务，后台仍在核验中，稍后刷新页面查看最新结果。`,
+        });
+        return;
+      }
+
+      pollTimerRef.current = window.setTimeout(() => {
+        void tick();
+      }, VERIFY_POLL_INTERVAL_MS);
+    };
+
+    pollTimerRef.current = window.setTimeout(() => {
+      void tick();
+    }, VERIFY_POLL_INTERVAL_MS);
+  };
+
   if (loading) {
     return (
       <DashboardShell title="域名管理">
-        <div className="dash-panel p-8 text-center text-sm text-[var(--muted)]">正在加载域名…</div>
+        <TableSkeleton rows={4} cols={4} />
       </DashboardShell>
     );
   }
@@ -122,6 +242,12 @@ export function DomainsPage() {
   const sharedDomains = allDomains.filter((d) => d.shared);
   const customDomains = allDomains.filter((d) => !d.shared);
 
+  const domainUsage = (billQuery.data?.usage ?? []).find((u) => u.metric === "domains");
+  const quotaUsed = domainUsage ? domainUsage.used : customDomains.filter((d) => d.state !== "released").length;
+  const quotaLimit = domainUsage ? domainUsage.limit : undefined;
+  const quotaExhausted = typeof quotaLimit === "number" && quotaLimit > 0 && quotaUsed >= quotaLimit;
+  const quotaBlockedFree = quotaLimit === 0;
+
   const handleBind = async (event: FormEvent) => {
     event.preventDefault();
     const cleaned = hostname.trim();
@@ -134,7 +260,7 @@ export function DomainsPage() {
     try {
       const created = await createCustomDomain(wid, cleaned, purpose);
       setHostname("");
-      await domainsQuery.refetch();
+      await Promise.all([domainsQuery.refetch(), billQuery.refetch()]);
       setMsg({
         tone: "ok",
         text: `已添加域名 ${created.hostname}，请按下方 DNS 向导添加记录并点击「立即复查 DNS」。`,
@@ -150,6 +276,54 @@ export function DomainsPage() {
     <DashboardShell title="域名管理" subtitle={`${currentWs.name} · 共享平台域只读，自定义域名须通过 TXT 所有权验证`}>
       <div className="space-y-6">
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
+
+        {/* 配额概览 */}
+        <section className="dash-panel flex flex-wrap items-center justify-between gap-4 px-6 py-4">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="text-sm font-semibold text-[var(--fg)]">
+                自定义域名配额：已用{" "}
+                <span className="lk-tabular">{quotaUsed}</span> / 上限{" "}
+                <span className="lk-tabular">
+                  {quotaLimit === null ? "不限" : typeof quotaLimit === "number" ? quotaLimit : "—"}
+                </span>
+              </span>
+              {quotaBlockedFree ? (
+                <StatusBadge tone="warn" icon="info" label="当前套餐不含自定义域名" />
+              ) : quotaExhausted ? (
+                <StatusBadge tone="warn" icon="warn" label="配额已用满" />
+              ) : null}
+            </div>
+            <p className="text-xs text-[var(--muted)]">
+              支持 CNAME 指向目标主机，或使用根域 A 记录 / CNAME 展平（公网 IP 一致即通过校验）。
+            </p>
+          </div>
+          <Link
+            to="/w/$slug/billing"
+            params={{ slug: currentWs.slug }}
+            className="lk-btn lk-btn-secondary lk-btn-sm whitespace-nowrap no-underline"
+          >
+            {quotaBlockedFree || quotaExhausted ? "升级套餐解锁更多配额" : "查看配额与账单"}
+          </Link>
+        </section>
+
+        {quotaBlockedFree ? (
+          <section className="dash-panel flex flex-wrap items-center justify-between gap-4 p-6">
+            <div className="space-y-1">
+              <h2 className="text-base font-semibold text-[var(--fg)]">升级套餐以绑定专属品牌域名</h2>
+              <p className="text-sm text-[var(--muted)]">
+                当前免费版仅支持使用下方只读公共平台域名；升级至付费套餐后即可绑定自定义短链域、文件域与个人主页域并自动签发 HTTPS 证书。
+              </p>
+            </div>
+            <Link
+              to="/w/$slug/billing"
+              params={{ slug: currentWs.slug }}
+              className="lk-btn lk-btn-primary lk-btn-md whitespace-nowrap no-underline"
+            >
+              前往套餐与账单升级
+            </Link>
+          </section>
+        ) : null}
 
         {canManage ? (
           <section className="dash-panel space-y-4 p-6">
@@ -167,6 +341,7 @@ export function DomainsPage() {
                       {...props}
                       placeholder="go.example.com"
                       value={hostname}
+                      disabled={quotaBlockedFree}
                       onChange={(e) => setHostname(e.target.value)}
                     />
                   )}
@@ -178,6 +353,7 @@ export function DomainsPage() {
                     <Select
                       {...props}
                       value={purpose}
+                      disabled={quotaBlockedFree}
                       onChange={(e) => setPurpose(e.target.value as "short" | "file" | "bio")}
                     >
                       <option value="short">短网址</option>
@@ -187,7 +363,13 @@ export function DomainsPage() {
                   )}
                 </Field>
               </div>
-              <Button type="submit" variant="primary" pending={submitting} loadingLabel="创建中…">
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={quotaBlockedFree || quotaExhausted}
+                pending={submitting}
+                loadingLabel="创建中…"
+              >
                 添加域名并生成 DNS
               </Button>
             </form>
@@ -224,6 +406,8 @@ export function DomainsPage() {
                   purposeLabel={d.purpose === "short" ? "短网址" : d.purpose === "file" ? "文件域" : "个人主页"}
                   status={mapDomainStatus(d.state)}
                   statusReason={d.problem || undefined}
+                  validUntil={d.valid_until ? formatDateTime(d.valid_until) : undefined}
+                  routingHint="支持 CNAME 指向目标主机，或使用根域 A 记录 / CNAME 展平（公网 IP 一致即通过校验）。"
                   records={mapDnsRecords(d)}
                   checking={checkingId === d.id}
                   checkDisabled={!canManage || d.state === "detaching" || d.state === "released"}
@@ -236,76 +420,117 @@ export function DomainsPage() {
                           setMsg(null);
                           try {
                             await verifyCustomDomain(wid, d.id);
-                            await domainsQuery.refetch();
-                            setMsg({ tone: "ok", text: `已发起 ${d.hostname} DNS 与证书复查。` });
+                            setMsg({
+                              tone: "info",
+                              text: `已发起 ${d.hostname} DNS 与证书复查，正在自动轮询结果…`,
+                            });
+                            pollDomainVerification(d.id, d.hostname, d.version, d.state);
                           } catch (err) {
-                            setMsg({ tone: "danger", text: formatApiError(err) });
-                          } finally {
                             setCheckingId(null);
+                            setMsg({ tone: "danger", text: formatApiError(err) });
                           }
                         }
                       : undefined
                   }
                   footerActions={
-                    canManage && d.state !== "released" && d.state !== "detaching" ? (
-                      <div className="flex flex-wrap items-center gap-2">
-                        {editingDomainId === d.id ? (
-                          <form
-                            className="flex flex-wrap items-center gap-2"
-                            onSubmit={(ev) => {
-                              ev.preventDefault();
-                              const trimmed = editingDefaultUrl.trim();
-                              void runWithStepUp(async () => {
+                    <div className="flex w-full flex-wrap items-center justify-end gap-2">
+                      {canManage && d.state !== "released" && d.state !== "detaching" && editingDomainId === d.id ? (
+                        <form
+                          className="flex w-full flex-col gap-3 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] p-4 text-left"
+                          onSubmit={(ev) => {
+                            ev.preventDefault();
+                            const defaultTrimmed = editingDefaultUrl.trim();
+                            const notFoundTrimmed = editingNotFoundUrl.trim();
+                            setSavingEdit(true);
+                            void runWithStepUp(async () => {
+                              try {
                                 await editCustomDomain(wid, d.id, d.version, {
-                                  default_url: trimmed || null,
+                                  default_url: defaultTrimmed || null,
+                                  not_found_url: notFoundTrimmed || null,
                                 });
                                 setEditingDomainId(null);
                                 await domainsQuery.refetch();
                                 setMsg({
                                   tone: "ok",
-                                  text: trimmed
-                                    ? `已更新 ${d.hostname} 的默认根跳转地址。`
-                                    : `已清除 ${d.hostname} 的默认根跳转地址。`,
+                                  text: `已保存 ${d.hostname} 的兜底跳转设置（版本已更新）。`,
                                 });
-                              });
-                            }}
-                          >
-                            <TextInput
-                              aria-label="默认根跳转地址"
-                              type="url"
-                              placeholder="https://example.com（留空清除）"
-                              value={editingDefaultUrl}
-                              onChange={(e) => setEditingDefaultUrl(e.target.value)}
-                              className="w-56"
-                            />
-                            <Button type="submit" variant="primary" size="sm">
-                              保存
-                            </Button>
+                              } finally {
+                                setSavingEdit(false);
+                              }
+                            });
+                          }}
+                        >
+                          <div className="grid gap-3 md:grid-cols-2">
+                            <Field label="默认根路径跳转" optional help="留空则清除">
+                              {(props) => (
+                                <TextInput
+                                  {...props}
+                                  type="url"
+                                  placeholder="https://example.com"
+                                  value={editingDefaultUrl}
+                                  onChange={(e) => setEditingDefaultUrl(e.target.value)}
+                                />
+                              )}
+                            </Field>
+                            <Field label="404 未命中兜底跳转" optional help="留空则清除">
+                              {(props) => (
+                                <TextInput
+                                  {...props}
+                                  type="url"
+                                  placeholder="https://example.com/404"
+                                  value={editingNotFoundUrl}
+                                  onChange={(e) => setEditingNotFoundUrl(e.target.value)}
+                                />
+                              )}
+                            </Field>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-end gap-2">
                             <Button
                               variant="ghost"
                               size="sm"
+                              disabled={savingEdit}
                               onClick={() => setEditingDomainId(null)}
                             >
                               取消
                             </Button>
-                          </form>
-                        ) : (
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => {
-                              setEditingDomainId(d.id);
-                              setEditingDefaultUrl("");
-                            }}
-                          >
-                            设置兜底跳转
-                          </Button>
-                        )}
-                        <Button variant="danger" size="sm" onClick={() => setDetachTarget(d)}>
-                          解除绑定
-                        </Button>
-                      </div>
-                    ) : null
+                            <Button type="submit" variant="primary" size="sm" pending={savingEdit} loadingLabel="保存中…">
+                              保存设置
+                            </Button>
+                          </div>
+                        </form>
+                      ) : (
+                        <>
+                          {d.state === "active" && d.purpose === "short" ? (
+                            <Link
+                              to="/w/$slug/resources"
+                              params={{ slug: currentWs.slug }}
+                              className="lk-btn lk-btn-secondary lk-btn-sm whitespace-nowrap no-underline"
+                            >
+                              用此域名创建短链
+                            </Link>
+                          ) : null}
+
+                          {canManage && d.state !== "released" && d.state !== "detaching" ? (
+                            <>
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => {
+                                  setEditingDomainId(d.id);
+                                  setEditingDefaultUrl(d.default_url ?? "");
+                                  setEditingNotFoundUrl(d.not_found_url ?? "");
+                                }}
+                              >
+                                设置兜底跳转
+                              </Button>
+                              <Button variant="danger" size="sm" onClick={() => setDetachTarget(d)}>
+                                解除绑定
+                              </Button>
+                            </>
+                          ) : null}
+                        </>
+                      )}
+                    </div>
                   }
                 />
               ))}
@@ -360,7 +585,7 @@ export function DomainsPage() {
           if (!d) return;
           await runWithStepUp(async () => {
             await detachCustomDomain(wid, d.id, d.version);
-            await domainsQuery.refetch();
+            await Promise.all([domainsQuery.refetch(), billQuery.refetch()]);
             setMsg({ tone: "warn", text: `已发起解除域名 ${d.hostname} 的异步作业，原地址将转为墓碑态。` });
           });
         }}

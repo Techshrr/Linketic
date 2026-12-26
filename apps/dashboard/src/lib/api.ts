@@ -15,6 +15,7 @@ export type DomainItem = components["schemas"]["Domain"];
 export type ResourceItem = components["schemas"]["Resource"];
 export type ResourceDetail = components["schemas"]["Detail"];
 export type ResourcePage = components["schemas"]["ResourcePage"];
+export type CaptchaSubmission = components["schemas"]["CaptchaSubmission"];
 
 let csrfTokenMemory: string | null = null;
 let bootstrapPromise: Promise<BootstrapData> | null = null;
@@ -154,6 +155,8 @@ export async function fetchLegalPolicies(): Promise<PolicyItem[]> {
 export async function registerAccount(input: {
   email: string;
   password: string;
+  confirm_password?: string;
+  captcha?: CaptchaSubmission | null;
   terms_id: string;
   privacy_id: string;
   marketing: boolean;
@@ -170,6 +173,8 @@ export async function registerAccount(input: {
     body: {
       email: input.email,
       password: input.password,
+      ...(input.confirm_password !== undefined ? { confirm_password: input.confirm_password } : {}),
+      ...(input.captcha ? { captcha: input.captcha } : {}),
       legal: {
         terms_id: input.terms_id,
         privacy_id: input.privacy_id,
@@ -187,6 +192,7 @@ export async function loginAccount(input: {
   email: string;
   password: string;
   return_path?: string;
+  captcha?: CaptchaSubmission | null;
   idempotencyKey?: string;
 }): Promise<LoginResult> {
   const csrf = await ensureCsrf();
@@ -201,6 +207,7 @@ export async function loginAccount(input: {
       email: input.email,
       password: input.password,
       ...(input.return_path ? { return_path: input.return_path } : {}),
+      ...(input.captcha ? { captcha: input.captcha } : {}),
     },
   });
   if (error || !data) throw toApiError(response, error);
@@ -395,6 +402,165 @@ export async function patchResource(
   if (error || !data) throw toApiError(response, error);
   const nextEtag = response.headers.get("ETag") ?? `"${data.version}"`;
   return { data, etag: nextEtag };
+}
+
+// -------- 客户工单支持（18080，严禁携带或信任任何客户端自报 IP） --------
+export type CustomerTicketCategory = "support" | "billing" | "domain" | "abuse" | "ops";
+export type TicketPriority = "low" | "normal" | "high" | "urgent";
+export type TicketStatus =
+  | "open"
+  | "in_progress"
+  | "pending_approval"
+  | "approved"
+  | "rejected"
+  | "resolved"
+  | "closed";
+
+export interface CustomerTicketComment {
+  id: string;
+  author_kind: "user" | "staff" | "system";
+  author_id?: string;
+  author_label: string;
+  event_type: "comment" | "internal_note" | "status_change" | "assign" | "approval";
+  internal: boolean;
+  body: string;
+  created_at: string;
+}
+
+export interface CustomerTicketItem {
+  id: string;
+  ticket_no: string;
+  workspace_id?: string;
+  workspace_name?: string;
+  category: CustomerTicketCategory | string;
+  priority: TicketPriority | string;
+  status: TicketStatus | string;
+  title: string;
+  description: string;
+  created_ip: string;
+  version: number;
+  created_at: string;
+  updated_at: string;
+  closed_at?: string;
+  comments?: CustomerTicketComment[];
+}
+
+export interface CustomerTicketListResponse {
+  items: CustomerTicketItem[];
+  next_cursor: string | null;
+  client_ip: string;
+}
+
+export async function listCustomerTickets(
+  params?: { status?: string; category?: string; limit?: number },
+  signal?: AbortSignal,
+): Promise<CustomerTicketListResponse> {
+  const qs = new URLSearchParams();
+  if (params?.status) qs.set("status", params.status);
+  if (params?.category) qs.set("category", params.category);
+  if (params?.limit) qs.set("limit", String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const res = await fetch(`/api/v1/tickets${suffix}`, {
+    method: "GET",
+    credentials: "include",
+    cache: "no-store",
+    headers: { Accept: "application/json" },
+    signal,
+  });
+  if (!res.ok) {
+    let body: unknown = undefined;
+    try {
+      body = await res.json();
+    } catch {
+      // ignore
+    }
+    throw toApiError(res, body);
+  }
+  return (await res.json()) as CustomerTicketListResponse;
+}
+
+export async function createCustomerTicket(input: {
+  category: CustomerTicketCategory;
+  priority: TicketPriority;
+  title: string;
+  description: string;
+  workspace_id?: string;
+}): Promise<CustomerTicketItem> {
+  const csrf = await ensureCsrf();
+  const res = await fetch("/api/v1/tickets", {
+    method: "POST",
+    credentials: "include",
+    cache: "no-store",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      "X-CSRF-Token": csrf,
+      "Idempotency-Key": createIdempotencyKey(),
+    },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    let body: unknown = undefined;
+    try {
+      body = await res.json();
+    } catch {
+      // ignore
+    }
+    throw toApiError(res, body);
+  }
+  return (await res.json()) as CustomerTicketItem;
+}
+
+export async function getCustomerTicket(
+  id: string,
+  signal?: AbortSignal,
+): Promise<CustomerTicketItem> {
+  const res = await fetch(`/api/v1/tickets/${encodeURIComponent(id)}`, {
+    method: "GET",
+    credentials: "include",
+    cache: "no-store",
+    headers: { Accept: "application/json" },
+    signal,
+  });
+  if (!res.ok) {
+    let body: unknown = undefined;
+    try {
+      body = await res.json();
+    } catch {
+      // ignore
+    }
+    throw toApiError(res, body);
+  }
+  return (await res.json()) as CustomerTicketItem;
+}
+
+export async function replyCustomerTicket(
+  id: string,
+  body: string,
+): Promise<{ comment: CustomerTicketComment; status: string }> {
+  const csrf = await ensureCsrf();
+  const res = await fetch(`/api/v1/tickets/${encodeURIComponent(id)}/comments`, {
+    method: "POST",
+    credentials: "include",
+    cache: "no-store",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      "X-CSRF-Token": csrf,
+      "Idempotency-Key": createIdempotencyKey(),
+    },
+    body: JSON.stringify({ body }),
+  });
+  if (!res.ok) {
+    let errBody: unknown = undefined;
+    try {
+      errBody = await res.json();
+    } catch {
+      // ignore
+    }
+    throw toApiError(res, errBody);
+  }
+  return (await res.json()) as { comment: CustomerTicketComment; status: string };
 }
 
 // -------- handoff 票据暂存（仅存不透明 ticket，严禁存原始 URL/口令） --------

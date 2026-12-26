@@ -40,6 +40,11 @@ type Config struct {
 	MailMode             string
 	SMTPTestHost         string
 	SMTPTestPort         int
+	SMTPHost             string
+	SMTPPort             int
+	SMTPUsername         string
+	SMTPPassword         string
+	SMTPStartTLS         bool
 	MailFrom             string
 	SupportEmail         string
 	AbuseEmail           string
@@ -84,6 +89,13 @@ type Config struct {
 	ErrorBaseURL      string
 	TrustedProxyCIDRs string
 
+	StaffBootstrapEmail    string
+	StaffBootstrapPassword string
+	StaffBootstrapName     string
+
+	UpgradeHelperCmd string
+	UpgradeDir       string
+
 	SessionSecret      string
 	FieldEncryptionKey string
 	AnalyticsDailyKey  string
@@ -126,6 +138,11 @@ func Load() (Config, error) {
 		MailMode:                  envOr("MAIL_MODE", "mailpit"),
 		SMTPTestHost:              envOr("SMTP_TEST_HOST", "127.0.0.1"),
 		SMTPTestPort:              envIntOr("SMTP_TEST_PORT", 10259),
+		SMTPHost:                  strings.TrimSpace(os.Getenv("SMTP_HOST")),
+		SMTPPort:                  envIntOr("SMTP_PORT", 587),
+		SMTPUsername:              strings.TrimSpace(os.Getenv("SMTP_USERNAME")),
+		SMTPPassword:              os.Getenv("SMTP_PASSWORD"),
+		SMTPStartTLS:              envBoolOr("SMTP_STARTTLS", true),
 		MailFrom:                  envOr("MAIL_FROM", "noreply@linketic.test"),
 		SupportEmail:              envOr("SUPPORT_EMAIL", "support@linketic.test"),
 		AbuseEmail:                envOr("ABUSE_EMAIL", "abuse@linketic.test"),
@@ -163,6 +180,11 @@ func Load() (Config, error) {
 		CaddyAskAllowedCIDRs:      strings.TrimSpace(os.Getenv("CADDY_ASK_ALLOWED_CIDRS")),
 		ErrorBaseURL:              strings.TrimSpace(os.Getenv("ERROR_BASE_URL")),
 		TrustedProxyCIDRs:         strings.TrimSpace(os.Getenv("TRUSTED_PROXY_CIDRS")),
+		StaffBootstrapEmail:       strings.TrimSpace(os.Getenv("STAFF_BOOTSTRAP_EMAIL")),
+		StaffBootstrapPassword:    os.Getenv("STAFF_BOOTSTRAP_PASSWORD"),
+		StaffBootstrapName:        strings.TrimSpace(os.Getenv("STAFF_BOOTSTRAP_NAME")),
+		UpgradeHelperCmd:          strings.TrimSpace(os.Getenv("UPGRADE_HELPER_CMD")),
+		UpgradeDir:                envOr("UPGRADE_DIR", ""),
 		SessionSecret:             strings.TrimSpace(os.Getenv("SESSION_SECRET")),
 		FieldEncryptionKey:        strings.TrimSpace(os.Getenv("FIELD_ENCRYPTION_KEY")),
 		AnalyticsDailyKey:         strings.TrimSpace(os.Getenv("ANALYTICS_DAILY_KEY")),

@@ -7,7 +7,9 @@ import {
   EmptyState,
   Field,
   Select,
+  Skeleton,
   StatusBadge,
+  TableSkeleton,
   TextArea,
   TextInput,
 } from "@linketic/ui";
@@ -170,23 +172,26 @@ export function ReportsQueuePage() {
               />
             </div>
           ) : query.isLoading ? (
-            <p className="p-8 text-center text-sm text-[var(--muted)]">正在加载举报队列…</p>
+            <div className="p-4" role="status" aria-label="正在加载举报队列">
+              <span className="sr-only">正在加载举报队列…</span>
+              <TableSkeleton rows={5} cols={6} />
+            </div>
           ) : items.length === 0 ? (
             <div className="p-8">
               <EmptyState kind="empty" title="当前队列无举报工单" description="免登录举报提交后将按时间排序进入此队列。" />
             </div>
           ) : (
             <>
-              <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-sm">
+              <div className="adm-table-wrap">
+              <table className="adm-table w-full border-collapse text-sm">
                 <thead>
-                  <tr className="border-b border-[var(--line)] text-left text-xs text-[var(--muted)]">
-                    <th className="px-4 py-3 font-semibold">摘要 / 工单 ID</th>
-                    <th className="px-4 py-3 font-semibold">类别</th>
-                    <th className="px-4 py-3 font-semibold">关联对象</th>
-                    <th className="px-4 py-3 font-semibold">状态</th>
-                    <th className="px-4 py-3 font-semibold">提交时间</th>
-                    <th className="px-4 py-3 text-right font-semibold">操作</th>
+                  <tr className="text-left text-xs text-[var(--muted)]">
+                    <th className="whitespace-nowrap px-4 py-3 font-semibold">摘要 / 工单 ID</th>
+                    <th className="whitespace-nowrap px-3.5 py-3 font-semibold">类别</th>
+                    <th className="whitespace-nowrap px-3.5 py-3 font-semibold">关联对象</th>
+                    <th className="whitespace-nowrap px-3.5 py-3 font-semibold">状态</th>
+                    <th className="whitespace-nowrap px-3.5 py-3 font-semibold">提交时间</th>
+                    <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">操作</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--line)]">
@@ -198,29 +203,29 @@ export function ReportsQueuePage() {
                           <Link
                             to="/reports/$id"
                             params={{ id: row.id }}
-                            className="block truncate font-medium text-[var(--fg)] no-underline hover:text-[var(--brand)]"
+                            className="block truncate font-medium text-[var(--fg)] no-underline hover:text-[var(--accent-ink)]"
                           >
                             {row.summary || row.id}
                           </Link>
                           <div className="lk-mono max-w-[200px] truncate text-xs text-[var(--muted)]" title={row.id}>{row.id}</div>
                         </td>
-                        <td className="px-4 py-3 text-xs">
+                        <td className="whitespace-nowrap px-3.5 py-3 text-xs text-[var(--fg)]">
                           {CATEGORY_ZH[row.category] ?? row.category}
                         </td>
-                        <td className="lk-mono max-w-[160px] truncate px-4 py-3 text-xs text-[var(--muted)]" title={row.subject_id ?? ""}>
+                        <td className="lk-mono max-w-[160px] truncate px-3.5 py-3 text-xs text-[var(--muted)]" title={row.subject_id ?? ""}>
                           {row.subject_id ?? "—"}
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="whitespace-nowrap px-3.5 py-3">
                           <StatusBadge tone={meta.tone} icon="info" label={meta.label} />
                         </td>
-                        <td className="lk-tabular px-4 py-3 text-xs text-[var(--muted)]">
+                        <td className="lk-tabular whitespace-nowrap px-3.5 py-3 text-xs text-[var(--muted)]">
                           {formatTime(row.created_at)}
                         </td>
-                        <td className="px-4 py-3 text-right">
+                        <td className="whitespace-nowrap px-4 py-3 text-right">
                           <Link
                             to="/reports/$id"
                             params={{ id: row.id }}
-                            className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
+                            className="lk-btn lk-btn-secondary lk-btn-sm shrink-0 whitespace-nowrap no-underline"
                           >
                             处理详情
                           </Link>
@@ -270,9 +275,10 @@ export function ReportsQueuePage() {
 export function ReportDetailPage() {
   const { id } = useParams({ from: "/reports/$id" });
   const { staff, role } = useStaffAuth();
+  const isSuperAdmin = role === "super_admin";
 
   const [action, setAction] = useState<
-    "assign" | "suspend" | "reject" | "restore" | "approve" | "request_info"
+    "assign" | "suspend" | "reject" | "restore" | "approve" | "request_info" | "resolve"
   >("suspend");
   const [reason, setReason] = useState("");
   const [reviewOf, setReviewOf] = useState("");
@@ -313,7 +319,7 @@ export function ReportDetailPage() {
         body: JSON.stringify({
           action,
           reason: reason.trim(),
-          ...(reviewOf.trim() ? { review_of: reviewOf.trim() } : {}),
+          ...(!isSuperAdmin && reviewOf.trim() ? { review_of: reviewOf.trim() } : {}),
           ...(note.trim() ? { note: note.trim() } : {}),
         }),
       });
@@ -341,8 +347,8 @@ export function ReportDetailPage() {
     >
       <div className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <Link to="/reports" className="lk-btn lk-btn-ghost lk-btn-sm no-underline">
-            ← 返回举报队列
+          <Link to="/reports" className="lk-btn lk-btn-ghost lk-btn-sm whitespace-nowrap no-underline">
+            返回举报队列
           </Link>
           <Button variant="secondary" size="sm" onClick={() => void detailQuery.refetch()}>
             刷新工单
@@ -360,7 +366,26 @@ export function ReportDetailPage() {
             />
           </div>
         ) : !row ? (
-          <div className="adm-panel p-8 text-center text-sm text-[var(--muted)]">正在加载工单…</div>
+          <div className="grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]" role="status" aria-label="正在加载举报工单">
+            <span className="sr-only">正在加载工单…</span>
+            <section className="adm-panel space-y-4 p-6">
+              <Skeleton width="66%" height={24} radius={8} />
+              <Skeleton width="34%" height={14} radius={6} />
+              <Skeleton width="100%" height={64} radius={10} />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Skeleton width="100%" height={64} radius={10} />
+                <Skeleton width="100%" height={64} radius={10} />
+                <Skeleton width="100%" height={64} radius={10} />
+                <Skeleton width="100%" height={64} radius={10} />
+              </div>
+            </section>
+            <section className="adm-panel space-y-4 p-6">
+              <Skeleton width="48%" height={20} radius={7} />
+              <Skeleton width="100%" height={40} radius={10} />
+              <Skeleton width="100%" height={96} radius={10} />
+              <Skeleton width="100%" height={42} radius={10} />
+            </section>
+          </div>
         ) : (
           <div className="grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
             <div className="space-y-5">
@@ -379,28 +404,28 @@ export function ReportDetailPage() {
                   举报人联系信息已与被举报方严格隔离；审核时请优先查阅安全快照与扫描摘要，勿直接访问不可信外链。
                 </Alert>
 
-                <dl className="grid gap-3 border-t border-[var(--line)] pt-4 text-sm sm:grid-cols-2">
-                  <div className="rounded-[var(--radius-control)] bg-[var(--surface-subtle)] p-3">
-                    <dt className="text-xs font-medium text-[var(--muted)]">举报类别</dt>
-                    <dd className="mt-1 text-xs font-medium text-[var(--fg)]">
+                <dl className="grid gap-x-6 gap-y-3 border-t border-[var(--line)] pt-4 text-sm sm:grid-cols-2">
+                  <div className="border-b border-[var(--line)] pb-2.5">
+                    <dt className="text-xs text-[var(--muted)]">举报类别</dt>
+                    <dd className="mt-1 text-sm font-medium text-[var(--fg)]">
                       {CATEGORY_ZH[row.category] ?? row.category}
                     </dd>
                   </div>
-                  <div className="rounded-[var(--radius-control)] bg-[var(--surface-subtle)] p-3">
-                    <dt className="text-xs font-medium text-[var(--muted)]">关联对象 ID</dt>
+                  <div className="border-b border-[var(--line)] pb-2.5">
+                    <dt className="text-xs text-[var(--muted)]">关联对象 ID</dt>
                     <dd className="lk-mono mt-1 break-all text-xs font-medium text-[var(--fg)]">
                       {row.subject_id ?? "未关联内部资源"}
                     </dd>
                   </div>
-                  <div className="rounded-[var(--radius-control)] bg-[var(--surface-subtle)] p-3">
-                    <dt className="text-xs font-medium text-[var(--muted)]">当前状态</dt>
-                    <dd className="mt-1 text-xs font-medium text-[var(--fg)]">
+                  <div className="border-b border-[var(--line)] pb-2.5 sm:border-b-0 sm:pb-0">
+                    <dt className="text-xs text-[var(--muted)]">当前状态</dt>
+                    <dd className="mt-1 text-sm font-medium text-[var(--fg)]">
                       {meta?.label ?? row.state}
                     </dd>
                   </div>
-                  <div className="rounded-[var(--radius-control)] bg-[var(--surface-subtle)] p-3">
-                    <dt className="text-xs font-medium text-[var(--muted)]">提交时间</dt>
-                    <dd className="lk-tabular mt-1 text-xs font-medium text-[var(--fg)]">
+                  <div>
+                    <dt className="text-xs text-[var(--muted)]">提交时间</dt>
+                    <dd className="lk-tabular mt-1 text-sm font-medium text-[var(--fg)]">
                       {formatTime(row.created_at)}
                     </dd>
                   </div>
@@ -410,9 +435,17 @@ export function ReportDetailPage() {
 
             <section className="adm-panel space-y-4 p-6">
               <div>
-                <h2 className="text-base font-semibold text-[var(--fg)]">处置与双人复核</h2>
+                <h2 className="text-base font-semibold text-[var(--fg)]">
+                  {isSuperAdmin ? "超管直通处置" : "处置与双人复核"}
+                </h2>
                 <p className="mt-0.5 text-xs text-[var(--muted)]">
-                  高影响处置须由另一位有权员工填写原决策 ID（<code>review_of</code>）复核通过；恢复仅移除本次平台封禁限制，保留原暂停、过期与访问密码。
+                  {isSuperAdmin
+                    ? "超级管理员可直接裁决与恢复（自动记入 super_admin_override 审计标记）；恢复仅移除平台封禁限制，保留原暂停、过期与访问密码。"
+                    : (
+                      <>
+                        高影响处置须由另一位有权员工填写原决策 ID（<code>review_of</code>）复核通过；恢复仅移除本次平台封禁限制，保留原暂停、过期与访问密码。
+                      </>
+                    )}
                 </p>
               </div>
 
@@ -430,7 +463,8 @@ export function ReportDetailPage() {
                             | "reject"
                             | "restore"
                             | "approve"
-                            | "request_info",
+                            | "request_info"
+                            | "resolve",
                         )
                       }
                     >
@@ -438,8 +472,11 @@ export function ReportDetailPage() {
                       <option value="request_info">要求补充证据（request_info）</option>
                       <option value="suspend">局部限制/暂停（suspend）</option>
                       <option value="reject">驳回举报（reject）</option>
-                      <option value="approve">复核通过（approve · 需 review_of）</option>
+                      <option value="approve">
+                        {isSuperAdmin ? "审核通过（approve）" : "复核通过（approve · 需 review_of）"}
+                      </option>
                       <option value="restore">恢复限制（restore · 保留原暂停/密码）</option>
+                      <option value="resolve">结案办结（resolve）</option>
                     </Select>
                   )}
                 </Field>
@@ -456,19 +493,21 @@ export function ReportDetailPage() {
                   )}
                 </Field>
 
-                <Field
-                  label="原决策 ID（双人复核时填写）"
-                  help="服务端强制校验复核人与原处置人不能为同一员工（reviewed_by ≠ agent_id）"
-                >
-                  {(props) => (
-                    <TextInput
-                      {...props}
-                      placeholder="UUID 格式原 moderation_actions ID"
-                      value={reviewOf}
-                      onChange={(e) => setReviewOf(e.target.value)}
-                    />
-                  )}
-                </Field>
+                {!isSuperAdmin ? (
+                  <Field
+                    label="原决策 ID（双人复核时填写）"
+                    help="服务端强制校验复核人与原处置人不能为同一员工（reviewed_by ≠ agent_id）"
+                  >
+                    {(props) => (
+                      <TextInput
+                        {...props}
+                        placeholder="UUID 格式原 moderation_actions ID"
+                        value={reviewOf}
+                        onChange={(e) => setReviewOf(e.target.value)}
+                      />
+                    )}
+                  </Field>
+                ) : null}
 
                 <Field label="内部备注（可选，不对用户展示）">
                   {(props) => (

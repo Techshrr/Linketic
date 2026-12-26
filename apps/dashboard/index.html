@@ -10,13 +10,17 @@
     <script>
       (function () {
         try {
+          var m = document.cookie.match(/(?:^|;\s*)lk_theme=(light|dark)(?:;|$)/);
+          var cookieTheme = m ? m[1] : null;
           var saved = window.localStorage.getItem("linketic-theme");
           var theme =
-            saved === "dark" || saved === "light"
-              ? saved
-              : window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
-                ? "dark"
-                : "light";
+            cookieTheme === "dark" || cookieTheme === "light"
+              ? cookieTheme
+              : saved === "dark" || saved === "light"
+                ? saved
+                : window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+                  ? "dark"
+                  : "light";
           document.documentElement.setAttribute("data-theme", theme);
         } catch (e) {}
       })();

@@ -63,6 +63,7 @@ export function DashboardShell({
     { label: "回收站", icon: "trash", to: "/w/$slug/trash", params: { slug: activeSlug } },
     { label: "站内消息", icon: "notification", to: "/inbox" },
     { label: "申诉记录", icon: "report", to: "/appeals" },
+    { label: "工单支持", icon: "warning", to: "/tickets" },
     { label: "个人主页", icon: "bio", to: "/w/$slug/bio", params: { slug: activeSlug } },
   ];
 
@@ -204,18 +205,12 @@ export function DashboardShell({
           {accountItems.map(renderNavItem)}
         </nav>
 
-        <div className="border-t border-[var(--line)] p-3 text-xs text-[var(--muted)]">
-          <div className="dash-sidebar-footer-text space-y-1">
-            <div className="flex items-center justify-between">
-              <span>区域分区</span>
-              <span className="lk-mono font-medium text-[var(--fg)]">{scope.region}</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span>当前空间</span>
-              <span className="lk-mono max-w-[130px] truncate font-medium text-[var(--fg)]">
-                {activeSlug}
-              </span>
-            </div>
+        <div className="border-t border-[var(--line)] p-3">
+          <div className="dash-sidebar-footer-text dash-sidebar-meta">
+            <span className="truncate font-medium text-[var(--fg)]">{activeSlug}</span>
+            <span className="lk-mono shrink-0 rounded-full border border-[var(--line)] bg-[var(--surface)] px-2 py-0.5 text-xs text-[var(--muted)]">
+              {scope.region}
+            </span>
           </div>
         </div>
       </aside>
@@ -289,7 +284,7 @@ export function DashboardShell({
           </div>
         </header>
 
-        <main id="dashboard-main" className="dash-content">
+        <main id="dashboard-main" key={pathname} className="dash-content dash-view-enter">
           {actions ? (
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
               {actions}

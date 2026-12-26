@@ -3,7 +3,15 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 const appOrigin = import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173";
 ---
 
-<BaseLayout title="开发者方案 · Linketic" description="了解开发者如何使用 Linketic 管理受控文件交付、一次性敏感文本与标准 REST API。">
+<BaseLayout
+  title="开发者方案 · Linketic"
+  description="了解开发者如何使用 Linketic 管理受控文件交付、一次性敏感文本与带幂等及强 ETag 的标准 REST API。"
+  keywords="开发者 API,REST 接口,幂等键,ETag 乐观锁,文件直链,Linketic"
+  breadcrumbs={[
+    { name: "首页", path: "/" },
+    { name: "开发者方案", path: "/solutions/developers" },
+  ]}
+>
   <div class="site-container page-wide">
     <nav class="page-subnav" aria-label="解决方案切换">
       <a href="/solutions/teams" class="page-subnav-link">团队与运营</a>
@@ -42,7 +50,7 @@ const appOrigin = import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173";
         模板组合：Markdown 文档链接 + <code>burn=true</code> 单次文本 + 最小权限 API 密钥。登录后前往 <code>/w/{"{空间标识}"}/files</code>、<code>/text</code> 与 <code>/developers</code>。
       </p>
       <div style="display:flex;gap:12px;flex-wrap:wrap;">
-        <a href="/docs" class="lk-btn lk-btn-primary">阅读 API 文档</a>
+        <a href="/docs" class="lk-btn lk-btn-primary"><span class="lk-btn-label">阅读 API 文档</span></a>
         <a href={`${appOrigin.replace(/\/$/, "")}/login`} class="lk-btn lk-btn-secondary">前往控制台</a>
       </div>
     </div>

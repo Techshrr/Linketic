@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,6 +16,7 @@ import (
 type fakeDNSResolver struct {
 	txts   map[string][]string
 	cnames map[string]string
+	ips    map[string][]net.IPAddr
 }
 
 func (f fakeDNSResolver) LookupTXT(_ context.Context, name string) ([]string, error) {
@@ -29,6 +31,15 @@ func (f fakeDNSResolver) LookupCNAME(_ context.Context, host string) (string, er
 	v, ok := f.cnames[host]
 	if !ok {
 		return "", errors.New("no cname")
+	}
+	return v, nil
+}
+
+func (f fakeDNSResolver) LookupIPAddr(_ context.Context, host string) ([]net.IPAddr, error) {
+	clean := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	v, ok := f.ips[clean]
+	if !ok {
+		return nil, errors.New("no ip")
 	}
 	return v, nil
 }
@@ -119,5 +130,71 @@ func TestCloudflareAndCaddyProviders(t *testing.T) {
 	// 生产拒绝 fixture
 	if _, err := NewProviderFromConfig(config.Config{AppEnv: "production", DomainMode: "fixture"}); err == nil {
 		t.Fatal("生产必须拒绝 fixture DOMAIN_MODE")
+	}
+}
+
+func TestDNSVerificationEdgeCases(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. TXT 带引号、空白与多段拼接
+	txtRes := fakeDNSResolver{
+		txts: map[string][]string{
+			"_linketic-verify.quoted.example":   {`  "lk-tok-quoted"  `},
+			"_linketic-verify.split.example":    {`"linketic-verify=" "abc123def"`},
+			"_linketic-verify.mismatch.example": {`"linketic-verify=wrong"`},
+		},
+	}
+	if !verifyDNSTXT(ctx, txtRes, "_linketic-verify.quoted.example", "lk-tok-quoted") {
+		t.Fatal("期望带引号与空白的 TXT 记录匹配通过")
+	}
+	if !verifyDNSTXT(ctx, txtRes, "_linketic-verify.split.example", "linketic-verify=abc123def") {
+		t.Fatal("期望多段引号拼接的 TXT 记录匹配通过")
+	}
+	if verifyDNSTXT(ctx, txtRes, "_linketic-verify.mismatch.example", "linketic-verify=expected") {
+		t.Fatal("期望不匹配的 TXT 记录被拒绝")
+	}
+	if verifyDNSTXT(ctx, txtRes, "_linketic-verify.missing.example", "lk-tok") {
+		t.Fatal("期望缺失的 TXT 记录被拒绝")
+	}
+
+	// 2. CNAME 精确匹配 + A 记录/展平 IP 交集 + 错误 IP 拒绝 + 环回/链路本地 IP 拒绝
+	routeRes := fakeDNSResolver{
+		cnames: map[string]string{
+			"exact.example": "edge.linketic.com.",
+		},
+		ips: map[string][]net.IPAddr{
+			"edge.linketic.com": {
+				{IP: net.ParseIP("203.0.113.10")},
+				{IP: net.ParseIP("2001:db8::10")},
+			},
+			"apex.example": {
+				{IP: net.ParseIP("198.51.100.2")},
+				{IP: net.ParseIP("::ffff:203.0.113.10")}, // IPv4-mapped 应与 203.0.113.10 命中交集
+			},
+			"wrongip.example": {
+				{IP: net.ParseIP("198.51.100.99")},
+			},
+			"loopback.example": {
+				{IP: net.ParseIP("127.0.0.1")},
+				{IP: net.ParseIP("169.254.169.254")},
+			},
+			"localedge.example": {
+				{IP: net.ParseIP("127.0.0.1")},
+				{IP: net.ParseIP("169.254.169.254")},
+			},
+		},
+	}
+
+	if !verifyDNSCNAME(ctx, routeRes, "exact.example", "edge.linketic.com") {
+		t.Fatal("期望 CNAME 精确匹配通过")
+	}
+	if !verifyDNSCNAME(ctx, routeRes, "apex.example", "edge.linketic.com") {
+		t.Fatal("期望根域 A 记录 / CNAME 展平 IP 交集匹配通过")
+	}
+	if verifyDNSCNAME(ctx, routeRes, "wrongip.example", "edge.linketic.com") {
+		t.Fatal("期望错误 IP 不交集时被拒绝")
+	}
+	if verifyDNSCNAME(ctx, routeRes, "loopback.example", "localedge.example") {
+		t.Fatal("期望仅环回/链路本地 IP 交集时被拒绝")
 	}
 }

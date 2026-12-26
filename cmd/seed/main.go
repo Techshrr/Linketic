@@ -53,17 +53,20 @@ var users = []seedUser{
 }
 
 type seedStaff struct {
-	ID      string
-	Subject string
-	Role    string
+	ID          string
+	Subject     string
+	Role        string
+	Email       string
+	DisplayName string
 }
 
 var staffList = []seedStaff{
-	{ID: "00000000-0000-4000-8000-000000000401", Subject: "local-dev:support", Role: "support"},
-	{ID: "00000000-0000-4000-8000-000000000402", Subject: "local-dev:review", Role: "review"},
-	{ID: "00000000-0000-4000-8000-000000000403", Subject: "local-dev:finance", Role: "finance"},
-	{ID: "00000000-0000-4000-8000-000000000404", Subject: "local-dev:ops", Role: "ops"},
-	{ID: "00000000-0000-4000-8000-000000000405", Subject: "local-dev:security", Role: "security"},
+	{ID: "00000000-0000-4000-8000-000000000401", Subject: "local-dev:support", Role: "support", Email: "support@linketic.test", DisplayName: "本地客服支持"},
+	{ID: "00000000-0000-4000-8000-000000000402", Subject: "local-dev:review", Role: "review", Email: "review@linketic.test", DisplayName: "本地内容审核"},
+	{ID: "00000000-0000-4000-8000-000000000403", Subject: "local-dev:finance", Role: "finance", Email: "finance@linketic.test", DisplayName: "本地财务结算"},
+	{ID: "00000000-0000-4000-8000-000000000404", Subject: "local-dev:ops", Role: "ops", Email: "ops@linketic.test", DisplayName: "本地平台运维"},
+	{ID: "00000000-0000-4000-8000-000000000405", Subject: "local-dev:security", Role: "security", Email: "security@linketic.test", DisplayName: "本地安全合规"},
+	{ID: "00000000-0000-4000-8000-000000000406", Subject: "local-dev:super_admin", Role: "super_admin", Email: "superadmin@linketic.test", DisplayName: "本地超级管理员"},
 }
 
 type seedLegal struct {
@@ -158,8 +161,8 @@ func run() error {
 	if err := seedWorkspaceBioDomain(ctx, tx); err != nil {
 		return err
 	}
-	// 5. 本地员工账号（support/review/finance/ops/security）
-	if err := seedStaffAccounts(ctx, tx); err != nil {
+	// 5. 本地员工账号（含 super_admin，补齐 email/display_name/Argon2id password_hash）
+	if err := seedStaffAccounts(ctx, tx, ds); err != nil {
 		return err
 	}
 
@@ -173,7 +176,7 @@ func run() error {
 	fmt.Println("  私有主页域 : bio.team-a.test (global, cloudflare, team-a)")
 	fmt.Println("  测试法律版 : terms / privacy / aup (0.1.0-dev-only，仅开发环境测试版，非正式法律文本)")
 	fmt.Println("  合成空间   : team-a (Pro 四角色) / team-b (Pro 独立 Owner) / personal-p (Free 个人)")
-	fmt.Println("  员工账号   : support / review / finance / ops / security (local-dev:*)")
+	fmt.Println("  员工账号   : support / review / finance / ops / security / super_admin (local-dev:*，含邮箱与随机密码)")
 	fmt.Printf("  随机口令键 : %s（明文仅保存在 %s）\n", strings.Join(passwordKeys, ", "), secretsPath)
 	return nil
 }
@@ -366,13 +369,27 @@ func seedWorkspaceBioDomain(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
-func seedStaffAccounts(ctx context.Context, tx pgx.Tx) error {
+func seedStaffAccounts(ctx context.Context, tx pgx.Tx, ds secrets.DevSecrets) error {
 	for _, s := range staffList {
+		emailKey := strings.ToLower(strings.TrimSpace(s.Email))
+		plain := ds.SeedPasswords["staff_"+s.Role]
+		var phc string
+		if plain != "" {
+			hashed, err := password.Hash(plain)
+			if err != nil {
+				return fmt.Errorf("生成员工 %s 密码哈希失败: %w", s.Subject, err)
+			}
+			phc = hashed
+		}
 		_, err := tx.Exec(ctx, `
-			INSERT INTO staff (id, sso_subject, role, active)
-			VALUES ($1, $2, $3, true)
-			ON CONFLICT (sso_subject) DO NOTHING
-		`, id.MustParse(s.ID), s.Subject, s.Role)
+			INSERT INTO staff (id, sso_subject, role, active, email, email_key, display_name, password_hash, updated_at)
+			VALUES ($1, $2, $3, true, $4, $5, $6, NULLIF($7, ''), now())
+			ON CONFLICT (sso_subject) DO UPDATE SET
+			  email = COALESCE(staff.email, EXCLUDED.email),
+			  email_key = COALESCE(staff.email_key, EXCLUDED.email_key),
+			  display_name = COALESCE(staff.display_name, EXCLUDED.display_name),
+			  password_hash = COALESCE(NULLIF(staff.password_hash, ''), EXCLUDED.password_hash)
+		`, id.MustParse(s.ID), s.Subject, s.Role, s.Email, emailKey, s.DisplayName, phc)
 		if err != nil {
 			return fmt.Errorf("写入员工账号 %s 失败: %w", s.Subject, err)
 		}

@@ -5,8 +5,13 @@ export interface PublicMeta {
   service?: string;
   region?: string;
   version?: string;
+  brand_name?: string;
+  allow_registration?: boolean;
+  min_password_length?: number;
   auth_mode?: "live" | "local_fixture" | string;
   billing_mode?: "live" | "fixture" | string;
+  google_enabled?: boolean;
+  github_enabled?: boolean;
   google_client_id?: string;
   enable_google_onetap?: boolean;
   edge_origin?: string;
@@ -33,6 +38,12 @@ export async function fetchPublicMeta(): Promise<PublicMeta> {
       .catch(() => ({}));
   }
   return metaPromise;
+}
+
+export function isLocalHostname(): boolean {
+  if (typeof window === "undefined") return false;
+  const host = window.location.hostname.toLowerCase();
+  return host === "127.0.0.1" || host === "localhost";
 }
 
 export function getEdgeTestUrl(slug: string, meta?: PublicMeta | null): string | null {

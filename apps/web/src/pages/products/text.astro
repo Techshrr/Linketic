@@ -3,7 +3,15 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 import { ProductSandbox } from "../../components/ProductSandbox";
 ---
 
-<BaseLayout title="文本与阅后即焚 · 产品能力 · Linketic" description="了解 Linketic 加密文本分享、Markdown 安全渲染、JSON 校验与单次阅后即焚机制。">
+<BaseLayout
+  title="文本与阅后即焚 · 产品能力 · Linketic"
+  description="了解 Linketic 加密文本分享、Markdown 安全清洗渲染、JSON 校验与防预取单次阅后即焚机制。"
+  keywords="加密文本分享,阅后即焚,Markdown 安全渲染,JSON 校验,Linketic"
+  breadcrumbs={[
+    { name: "首页", path: "/" },
+    { name: "文本与阅后即焚", path: "/products/text" },
+  ]}
+>
   <div class="site-container page-wide">
     <nav class="page-subnav" aria-label="产品能力切换">
       <a href="/products/links" class="page-subnav-link">短网址</a>
@@ -43,7 +51,7 @@ import { ProductSandbox } from "../../components/ProductSandbox";
     </div>
 
     <div style="display:flex;gap:12px;flex-wrap:wrap;">
-      <a href="/?tab=text" class="lk-btn lk-btn-primary">去首页预选「文本」体验</a>
+      <a href="/?tab=text" class="lk-btn lk-btn-primary"><span class="lk-btn-label">去首页预选「文本」体验</span></a>
       <a href="/help#review" class="lk-btn lk-btn-secondary">查看安全审核说明</a>
     </div>
   </div>

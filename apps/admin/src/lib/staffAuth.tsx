@@ -7,9 +7,16 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { setStaffCsrfToken, StaffApiError, staffFetch } from "./staffClient";
+import type { CaptchaSubmission } from "@linketic/ui";
+import { setStaffCsrfToken, staffFetch } from "./staffClient";
 
-export type StaffRole = "support" | "review" | "finance" | "ops" | "security";
+export type StaffRole =
+  | "super_admin"
+  | "support"
+  | "review"
+  | "finance"
+  | "ops"
+  | "security";
 
 export interface StaffProfile {
   id: string;
@@ -21,11 +28,25 @@ export interface StaffProfile {
   facts?: Record<string, string>;
 }
 
+interface BootstrapResponse {
+  authenticated: boolean;
+  dev_login_enabled: boolean;
+  csrf: string;
+  staff: StaffProfile | null;
+  role: string | null;
+}
+
 export interface StaffAuthContextValue {
   staff: StaffProfile | null;
   role: string | null;
   loading: boolean;
+  devLoginEnabled: boolean;
   refreshStaff: () => Promise<StaffProfile | null>;
+  login: (
+    email: string,
+    password: string,
+    captcha?: CaptchaSubmission | null,
+  ) => Promise<StaffProfile>;
   devLogin: (role: StaffRole) => Promise<StaffProfile>;
   logout: () => Promise<void>;
 }
@@ -36,24 +57,24 @@ export function StaffAuthProvider({ children }: { children: ReactNode }) {
   const [staff, setStaff] = useState<StaffProfile | null>(null);
   const [role, setRole] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [devLoginEnabled, setDevLoginEnabled] = useState(false);
 
   const refreshStaff = useCallback(async () => {
     try {
-      const boot = await staffFetch<{ csrf: string; role?: string }>("/api/v1/staff/bootstrap");
-      setStaffCsrfToken(boot.csrf);
-      if (boot.role) setRole(boot.role);
-      const me = await staffFetch<StaffProfile>("/api/v1/staff/me");
-      setStaff(me);
-      setRole(me.role ?? boot.role ?? null);
-      setLoading(false);
-      return me;
-    } catch (err) {
-      if (err instanceof StaffApiError && (err.status === 401 || err.status === 403)) {
-        setStaff(null);
-        setRole(null);
+      const boot = await staffFetch<BootstrapResponse>("/staff/auth/bootstrap");
+      if (boot.csrf) setStaffCsrfToken(boot.csrf);
+      setDevLoginEnabled(Boolean(boot.dev_login_enabled));
+      if (boot.authenticated && boot.staff) {
+        setStaff(boot.staff);
+        setRole(boot.role ?? boot.staff.role ?? null);
         setLoading(false);
-        return null;
+        return boot.staff;
       }
+      setStaff(null);
+      setRole(null);
+      setLoading(false);
+      return null;
+    } catch {
       setStaff(null);
       setRole(null);
       setLoading(false);
@@ -65,21 +86,62 @@ export function StaffAuthProvider({ children }: { children: ReactNode }) {
     void refreshStaff();
   }, [refreshStaff]);
 
-  const devLogin = useCallback(async (selectedRole: StaffRole) => {
-    const res = await staffFetch<{ csrf?: string; role?: string; staff?: StaffProfile }>(
-      "/staff/auth/dev-login",
-      {
+  const login = useCallback(
+    async (
+      email: string,
+      password: string,
+      captcha?: CaptchaSubmission | null,
+    ) => {
+      const res = await staffFetch<{
+        csrf?: string;
+        role?: string;
+        staff: StaffProfile;
+      }>("/staff/auth/login", {
         method: "POST",
-        body: JSON.stringify({ role: selectedRole }),
-      },
-    );
+        body: JSON.stringify({
+          email: email.trim(),
+          password,
+          ...(captcha ? { captcha } : {}),
+        }),
+      });
+      if (res.csrf) setStaffCsrfToken(res.csrf);
+      setStaff(res.staff);
+      setRole(res.role ?? res.staff.role ?? null);
+      setLoading(false);
+      return res.staff;
+    },
+    [],
+  );
+
+  const devLogin = useCallback(async (selectedRole: StaffRole) => {
+    const res = await staffFetch<{
+      csrf?: string;
+      role?: string;
+      staff?: StaffProfile;
+    }>("/staff/auth/dev-login", {
+      method: "POST",
+      body: JSON.stringify({ role: selectedRole }),
+    });
     if (res.csrf) setStaffCsrfToken(res.csrf);
-    const boot = await staffFetch<{ csrf: string; role?: string }>("/api/v1/staff/bootstrap");
-    setStaffCsrfToken(boot.csrf);
-    const me = await staffFetch<StaffProfile>("/api/v1/staff/me");
-    setStaff(me);
-    setRole(me.role ?? boot.role ?? selectedRole);
-    return me;
+    const boot = await staffFetch<BootstrapResponse>("/staff/auth/bootstrap");
+    if (boot.csrf) setStaffCsrfToken(boot.csrf);
+    setDevLoginEnabled(Boolean(boot.dev_login_enabled));
+    if (boot.authenticated && boot.staff) {
+      setStaff(boot.staff);
+      setRole(boot.role ?? boot.staff.role ?? selectedRole);
+      setLoading(false);
+      return boot.staff;
+    }
+    const fallback = res.staff ?? {
+      id: selectedRole,
+      label: selectedRole,
+      role: selectedRole,
+      state: "active",
+    };
+    setStaff(fallback);
+    setRole(res.role ?? selectedRole);
+    setLoading(false);
+    return fallback;
   }, []);
 
   const logout = useCallback(async () => {
@@ -96,11 +158,24 @@ export function StaffAuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<StaffAuthContextValue>(
-    () => ({ staff, role, loading, refreshStaff, devLogin, logout }),
-    [staff, role, loading, refreshStaff, devLogin, logout],
+    () => ({
+      staff,
+      role,
+      loading,
+      devLoginEnabled,
+      refreshStaff,
+      login,
+      devLogin,
+      logout,
+    }),
+    [staff, role, loading, devLoginEnabled, refreshStaff, login, devLogin, logout],
   );
 
-  return <StaffAuthContext.Provider value={value}>{children}</StaffAuthContext.Provider>;
+  return (
+    <StaffAuthContext.Provider value={value}>
+      {children}
+    </StaffAuthContext.Provider>
+  );
 }
 
 export function useStaffAuth(): StaffAuthContextValue {

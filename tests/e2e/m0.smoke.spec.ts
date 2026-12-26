@@ -39,7 +39,7 @@ test.describe('M0 烟雾与隔离验证', () => {
     const resp = await page.goto(WEB_URL, { waitUntil: 'networkidle' });
     expect(resp?.status()).toBe(200);
     await assertZhCNNoSwitcher(page);
-    await expect(page.getByText('一个链接，分享网址、文件、文本和主页。')).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: /一个链接，\s*分享网址、文件、文本和主页。/ })).toBeVisible();
 
     await page.screenshot({
       path: path.join(SHOT_DIR, `m0-web-${testInfo.project.name}.png`),
@@ -57,6 +57,7 @@ test.describe('M0 烟雾与隔离验证', () => {
 
     const resp = await page.goto(DASHBOARD_URL, { waitUntil: 'networkidle' });
     expect(resp?.status()).toBe(200);
+    await page.waitForURL(/\/login/, { timeout: 10_000 });
     await assertZhCNNoSwitcher(page);
 
     // 验证控制台开发代理显式拦截员工路径
@@ -79,8 +80,9 @@ test.describe('M0 烟雾与隔离验证', () => {
 
     const resp = await page.goto(ADMIN_URL, { waitUntil: 'networkidle' });
     expect(resp?.status()).toBe(200);
+    await page.waitForURL(/\/login/, { timeout: 10_000 });
     await assertZhCNNoSwitcher(page);
-    await expect(page.getByText('平台运营后台')).toBeVisible();
+    await expect(page.getByText('平台运营后台').first()).toBeVisible();
 
     await page.screenshot({
       path: path.join(SHOT_DIR, `m0-admin-${testInfo.project.name}.png`),

@@ -3,7 +3,15 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 import { ProductSandbox } from "../../components/ProductSandbox";
 ---
 
-<BaseLayout title="文件分发 · 产品能力 · Linketic" description="了解 Linketic 受控文件分发、分片上传、安全扫描、断点续传与套餐上限。">
+<BaseLayout
+  title="文件分发 · 产品能力 · Linketic"
+  description="了解 Linketic 受控文件分发、分片上传、安全扫描、断点续传与外链解耦机制。私有对象存储托管，撤回外链不丢原文件。"
+  keywords="受控文件分发,分片上传,断点续传,文件直链,安全扫描,Linketic"
+  breadcrumbs={[
+    { name: "首页", path: "/" },
+    { name: "受控文件分发", path: "/products/files" },
+  ]}
+>
   <div class="site-container page-wide">
     <nav class="page-subnav" aria-label="产品能力切换">
       <a href="/products/links" class="page-subnav-link">短网址</a>
@@ -44,7 +52,7 @@ import { ProductSandbox } from "../../components/ProductSandbox";
     </div>
 
     <div style="display:flex;gap:12px;flex-wrap:wrap;">
-      <a href="/?tab=file" class="lk-btn lk-btn-primary">去首页预选「文件」体验</a>
+      <a href="/?tab=file" class="lk-btn lk-btn-primary"><span class="lk-btn-label">去首页预选「文件」体验</span></a>
       <a href="/pricing" class="lk-btn lk-btn-secondary">查看存储配额对比</a>
     </div>
   </div>

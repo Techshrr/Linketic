@@ -3,7 +3,15 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 import { ProductSandbox } from "../../components/ProductSandbox";
 ---
 
-<BaseLayout title="个人主页 Bio · 产品能力 · Linketic" description="了解 Linketic Bio 主页工作台、草稿与发布分离、V1 主题、键盘排序与自有域名根路径绑定。">
+<BaseLayout
+  title="个人主页 Bio · 产品能力 · Linketic"
+  description="了解 Linketic Bio 个人主页工作台、草稿与发布分离、V1 双套主题、纯键盘排序与自有域名根路径绑定。"
+  keywords="个人主页,Bio 链接页,创作者主页,自有域名根路径,Linketic"
+  breadcrumbs={[
+    { name: "首页", path: "/" },
+    { name: "创作者主页 Bio", path: "/products/bio" },
+  ]}
+>
   <div class="site-container page-wide">
     <nav class="page-subnav" aria-label="产品能力切换">
       <a href="/products/links" class="page-subnav-link">短网址</a>
@@ -44,7 +52,7 @@ import { ProductSandbox } from "../../components/ProductSandbox";
     </div>
 
     <div style="display:flex;gap:12px;flex-wrap:wrap;">
-      <a href="/?tab=bio" class="lk-btn lk-btn-primary">去首页预选「主页」体验</a>
+      <a href="/?tab=bio" class="lk-btn lk-btn-primary"><span class="lk-btn-label">去首页预选「主页」体验</span></a>
       <a href="/solutions/creators" class="lk-btn lk-btn-secondary">查看创作者方案</a>
     </div>
   </div>

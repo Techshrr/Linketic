@@ -9,6 +9,7 @@ import {
   EmptyState,
   Select,
   StatusBadge,
+  TableSkeleton,
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
 import { QrCodeModal } from "../components/QrCodeModal";
@@ -64,6 +65,7 @@ export function FilesPage() {
   const [sharedResource, setSharedResource] = useState<ResourceDetail | null>(null);
   const [qrTarget, setQrTarget] = useState<ResourceDetail | null>(null);
   const [purgeTarget, setPurgeTarget] = useState<FileItem | null>(null);
+  const [dragging, setDragging] = useState(false);
   const cancelMapRef = useRef<Map<string, boolean>>(new Map());
 
   useEffect(() => {
@@ -96,7 +98,7 @@ export function FilesPage() {
   if (loading) {
     return (
       <DashboardShell title="文件存储">
-        <div className="dash-panel p-8 text-center text-sm text-[var(--muted)]">加载中…</div>
+        <TableSkeleton rows={5} cols={5} />
       </DashboardShell>
     );
   }
@@ -288,9 +290,9 @@ export function FilesPage() {
             </div>
           </div>
           <label
-            className={`lk-btn lk-btn-primary lk-btn-sm ${!canWrite ? "pointer-events-none opacity-60" : "cursor-pointer"}`}
+            className={`lk-btn lk-btn-secondary lk-btn-sm ${!canWrite ? "pointer-events-none opacity-60" : "cursor-pointer"}`}
           >
-            <span>选择文件上传</span>
+            <span className="lk-btn-label">选择文件上传</span>
             <input
               type="file"
               multiple
@@ -310,21 +312,47 @@ export function FilesPage() {
 
         {canWrite ? (
           <div
+            data-dragging={dragging ? "true" : "false"}
+            onDragEnter={(e) => {
+              e.preventDefault();
+              setDragging(true);
+            }}
             onDragOver={(e) => {
               e.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={(e) => {
+              e.preventDefault();
+              setDragging(false);
             }}
             onDrop={(e) => {
               e.preventDefault();
+              setDragging(false);
               handleSelectFiles(e.dataTransfer.files);
             }}
-            className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-panel)] border border-dashed border-[var(--line-strong)] bg-[var(--surface-subtle)] px-5 py-4 text-sm"
+            className="dash-dropzone flex flex-wrap items-center justify-between gap-4 px-6 py-6 text-sm"
           >
-            <div className="space-y-0.5">
-              <p className="font-medium text-[var(--fg)]">拖拽文件到此区域，或点击右上角「选择文件上传」</p>
+            <div className="space-y-1">
+              <p className="text-base font-semibold text-[var(--fg)]">
+                {dragging ? "松开即可加入分片上传队列" : "拖拽文件到此区域，或点击选择文件上传"}
+              </p>
               <p className="text-xs text-[var(--muted)]">
                 支持 8 MiB 分片断点续传；上传后将自动执行安全扫描，仅通过扫描的文件可生成公开直链。
               </p>
             </div>
+            <label className="lk-btn lk-btn-primary lk-btn-sm cursor-pointer">
+              <span className="lk-btn-label">选择文件</span>
+              <input
+                type="file"
+                multiple
+                className="sr-only"
+                disabled={!canWrite}
+                onChange={(e) => {
+                  handleSelectFiles(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+            </label>
           </div>
         ) : null}
 
@@ -425,7 +453,9 @@ export function FilesPage() {
               />
             </div>
           ) : filesQuery.isLoading ? (
-            <p className="p-8 text-center text-sm text-[var(--muted)]">正在加载文件…</p>
+            <div className="p-4">
+              <TableSkeleton rows={5} cols={5} />
+            </div>
           ) : files.length === 0 ? (
             <div className="p-8">
               <EmptyState kind="empty" title="还没有上传文件" description="上传后文件将先存私有桶并执行安全扫描，仅扫描通过后可创建公开直链。" />

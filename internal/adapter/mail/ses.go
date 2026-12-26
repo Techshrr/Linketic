@@ -78,6 +78,22 @@ func NewSender(cfg config.Config, cat *Catalog) (Sender, error) {
 			ConfigurationSet: cfg.SESConfigurationSet,
 			Catalog:          cat,
 		})
+	case "smtp":
+		from := strings.TrimSpace(cfg.MailFrom)
+		if from == "" || strings.HasSuffix(strings.ToLower(from), "@linketic.test") {
+			if strings.TrimSpace(cfg.SMTPUsername) != "" && strings.Contains(cfg.SMTPUsername, "@") {
+				from = strings.TrimSpace(cfg.SMTPUsername)
+			}
+		}
+		return NewSMTPSender(SMTPConfig{
+			Host:     cfg.SMTPHost,
+			Port:     cfg.SMTPPort,
+			Username: cfg.SMTPUsername,
+			Password: cfg.SMTPPassword,
+			From:     from,
+			StartTLS: cfg.SMTPStartTLS,
+			Catalog:  cat,
+		})
 	case "mailpit", "":
 		return NewMailpitSender(cfg.AppEnv, cfg.SMTPTestHost, cfg.SMTPTestPort, cfg.MailFrom, cat)
 	default:

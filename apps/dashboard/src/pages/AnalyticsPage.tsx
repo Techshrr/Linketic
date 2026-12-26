@@ -15,9 +15,11 @@ import {
 import {
   Alert,
   Button,
+  CardGridSkeleton,
   EmptyState,
   Field,
   Select,
+  Skeleton,
   StatusBadge,
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
@@ -96,7 +98,10 @@ export function AnalyticsPage() {
   if (loading) {
     return (
       <DashboardShell title="数据分析">
-        <div className="dash-panel p-8 text-center text-sm text-[var(--muted)]">加载中…</div>
+        <div className="space-y-4">
+          <CardGridSkeleton count={4} />
+          <div className="dash-panel p-6"><Skeleton width="100%" height={240} radius={12} /></div>
+        </div>
       </DashboardShell>
     );
   }
@@ -309,8 +314,8 @@ export function AnalyticsPage() {
               </div>
 
               {statsQuery.isLoading ? (
-                <div className="flex h-64 items-center justify-center text-sm text-[var(--muted)]">
-                  正在加载统计图表…
+                <div className="space-y-3 py-4">
+                  <Skeleton width="100%" height={248} radius={12} label="正在加载统计图表" />
                 </div>
               ) : buckets.length === 0 ? (
                 <div className="py-10">
@@ -328,19 +333,35 @@ export function AnalyticsPage() {
                         <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" />
                         <XAxis dataKey="key" tick={{ fontSize: 12, fill: "var(--muted)" }} />
                         <YAxis tick={{ fontSize: 12, fill: "var(--muted)" }} />
-                        <Tooltip />
-                        <Line type="monotone" dataKey="clicks" name="点击" stroke="var(--brand)" strokeWidth={2} />
-                        <Line type="monotone" dataKey="views" name="浏览" stroke="var(--ok)" strokeWidth={2} />
-                        <Line type="monotone" dataKey="downloads" name="下载" stroke="var(--warn)" strokeWidth={2} />
+                        <Tooltip
+                          contentStyle={{
+                            backgroundColor: "var(--surface-elevated)",
+                            borderColor: "var(--glass-border)",
+                            borderRadius: "10px",
+                            color: "var(--fg)",
+                            boxShadow: "var(--shadow-md)",
+                          }}
+                        />
+                        <Line type="monotone" dataKey="clicks" name="点击" stroke="var(--accent)" strokeWidth={2.25} dot={{ r: 3 }} activeDot={{ r: 5 }} />
+                        <Line type="monotone" dataKey="views" name="浏览" stroke="var(--ok)" strokeWidth={2} dot={{ r: 3 }} />
+                        <Line type="monotone" dataKey="downloads" name="下载" stroke="var(--warn)" strokeWidth={2} dot={{ r: 3 }} />
                       </LineChart>
                     ) : (
                       <BarChart data={buckets}>
                         <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" />
                         <XAxis dataKey="key" tick={{ fontSize: 12, fill: "var(--muted)" }} />
                         <YAxis tick={{ fontSize: 12, fill: "var(--muted)" }} />
-                        <Tooltip />
-                        <Bar dataKey="clicks" name="点击" fill="var(--brand)" radius={[4, 4, 0, 0]} />
-                        <Bar dataKey="views" name="浏览" fill="var(--ok)" radius={[4, 4, 0, 0]} />
+                        <Tooltip
+                          contentStyle={{
+                            backgroundColor: "var(--surface-elevated)",
+                            borderColor: "var(--glass-border)",
+                            borderRadius: "10px",
+                            color: "var(--fg)",
+                            boxShadow: "var(--shadow-md)",
+                          }}
+                        />
+                        <Bar dataKey="clicks" name="点击" fill="var(--accent)" radius={[6, 6, 0, 0]} />
+                        <Bar dataKey="views" name="浏览" fill="var(--ok)" radius={[6, 6, 0, 0]} />
                       </BarChart>
                     )}
                   </ResponsiveContainer>

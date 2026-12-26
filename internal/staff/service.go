@@ -2,7 +2,6 @@ package staff
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -17,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	goredis "github.com/redis/go-redis/v9"
 
+	"github.com/linketic/linketic/internal/captcha"
 	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/platform/audit"
 	"github.com/linketic/linketic/internal/platform/config"
@@ -27,6 +27,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/logx"
 	"github.com/linketic/linketic/internal/platform/tx"
 	"github.com/linketic/linketic/internal/resources"
+	"github.com/linketic/linketic/internal/settings"
 )
 
 const (
@@ -37,10 +38,12 @@ const (
 
 // StaffPrincipal 表示当前独立员工会话主体。
 type StaffPrincipal struct {
-	StaffID   uuid.UUID
-	SessionID uuid.UUID
-	Subject   string
-	Role      string
+	StaffID     uuid.UUID
+	SessionID   uuid.UUID
+	Subject     string
+	Role        string
+	Email       string
+	DisplayName string
 }
 
 type staffCtxKey struct{}
@@ -54,12 +57,14 @@ func staffFrom(ctx context.Context) (StaffPrincipal, bool) {
 	return p, ok
 }
 
-// Service 实现免登录举报（客户口 18080）与独立员工运营后台首期举报处置（18082）。
+// Service 实现免登录举报（客户口 18080）与独立员工运营后台全量能力（18082）。
 type Service struct {
 	Pool         *pgxpool.Pool
 	Redis        *goredis.Client
 	Config       config.Config
 	Cipher       *crypto.Cipher
+	Captcha      *captcha.Service
+	Settings     *settings.Service
 	StripeRefund func(ctx context.Context, invoiceRef string, amountMinor int64, reason, idempKey string) (string, error)
 }
 
@@ -381,12 +386,23 @@ func (s *Service) HandleMe(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteUnauthorized(w, r, "")
 		return
 	}
+	label := p.Subject
+	if p.DisplayName != "" {
+		label = p.DisplayName
+	}
+	facts := map[string]string{"role": p.Role}
+	if p.Email != "" {
+		facts["email"] = p.Email
+	}
+	if p.DisplayName != "" {
+		facts["display_name"] = p.DisplayName
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"id":         p.StaffID.String(),
-		"label":      p.Subject,
+		"label":      label,
 		"state":      "active",
 		"updated_at": time.Now().UTC().Format(time.RFC3339),
-		"facts":      map[string]string{"role": p.Role},
+		"facts":      facts,
 	})
 }
 
@@ -406,8 +422,8 @@ func requireReviewRole(w http.ResponseWriter, r *http.Request) (StaffPrincipal, 
 		httpapi.WriteUnauthorized(w, r, "")
 		return StaffPrincipal{}, false
 	}
-	if p.Role != "review" && p.Role != "security" {
-		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅审核或安全岗位可处理举报工单。")
+	if p.Role != "review" && p.Role != "security" && p.Role != "super_admin" {
+		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅审核、安全或超级管理员岗位可处理举报工单。")
 		return StaffPrincipal{}, false
 	}
 	return p, true
@@ -551,6 +567,10 @@ func (s *Service) HandleDecideReport(w http.ResponseWriter, r *http.Request) {
 		newState = "investigating"
 	case "suspend":
 		newState = "restricted"
+	case "approve":
+		newState = "approved"
+	case "request_info":
+		newState = "needs_info"
 	case "reject":
 		newState = "dismissed"
 	case "restore":
@@ -564,27 +584,33 @@ func (s *Service) HandleDecideReport(w http.ResponseWriter, r *http.Request) {
 
 	errSelfReview := errors.New("self_review_forbidden")
 	var wakeResID uuid.UUID
+	var superAdminOverride bool
 	reqID := logx.RequestIDFromContext(r.Context())
 	if reqID == "" {
 		reqID = id.NewV7().String()
 	}
 
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
-		// 若是双人复核（review_of），强制校验复核人 != 原处置人（DB 亦有 CHECK 兜底）
+		// 若是双人复核（review_of），合并加锁读取原动作 agent_id；普通员工强制校验复核人 != 原处置人，超管直通并记录审计标记
+		var origAgent *uuid.UUID
 		if reviewOfID != nil {
-			var origAgent uuid.UUID
-			if err := pgtx.QueryRow(r.Context(), `SELECT agent_id FROM moderation_actions WHERE id = $1`, *reviewOfID).Scan(&origAgent); err != nil {
+			if err := pgtx.QueryRow(r.Context(), `SELECT agent_id FROM moderation_actions WHERE id = $1 FOR UPDATE`, *reviewOfID).Scan(&origAgent); err != nil {
 				return errors.New("review_target_not_found")
 			}
-			if origAgent == p.StaffID {
-				return errSelfReview
+			if origAgent != nil && *origAgent == p.StaffID {
+				if p.Role != "super_admin" {
+					return errSelfReview
+				}
+				superAdminOverride = true
 			}
 			if _, err := pgtx.Exec(r.Context(), `UPDATE moderation_actions SET reviewed_by = $2 WHERE id = $1`, *reviewOfID, p.StaffID); err != nil {
 				return err
 			}
+		} else if p.Role == "super_admin" && (input.Action == "restore" || input.Action == "approve") {
+			superAdminOverride = true
 		}
 
-		// 若关联了资源，按动作同步更新 review（恢复仅解除平台封禁，绝不覆盖用户原 paused/expired/password 态 AT-034！）
+		// 若关联了资源，按动作同步更新 review（恢复/通过仅解除平台封禁，绝不覆盖用户原 paused/expired/password 态 AT-034！）
 		if resID != nil {
 			var curVer, curPolicyVer int64
 			var curState string
@@ -595,8 +621,8 @@ func (s *Service) HandleDecideReport(w http.ResponseWriter, r *http.Request) {
 				case "suspend":
 					newResReview = "blocked"
 					effect = "invalidate"
-				case "restore":
-					// AT-034 关键防线：仅把 review 从 blocked 改回 approved，绝不强制把 paused 改为 active！
+				case "restore", "approve":
+					// AT-034 关键防线：仅把 review 改回 approved，绝不强制把 paused 改为 active！
 					newResReview = "approved"
 					if curState == "active" {
 						effect = "upsert"
@@ -629,12 +655,12 @@ func (s *Service) HandleDecideReport(w http.ResponseWriter, r *http.Request) {
 			objKind = "resource"
 		}
 		var revBy *uuid.UUID
-		if reviewOfID != nil {
-			revBy = &p.StaffID
-		}
 		var agentID = p.StaffID
 		if reviewOfID != nil {
-			_ = pgtx.QueryRow(r.Context(), `SELECT agent_id FROM moderation_actions WHERE id = $1`, *reviewOfID).Scan(&agentID)
+			revBy = &p.StaffID
+			if origAgent != nil {
+				agentID = *origAgent
+			}
 		}
 		actID := id.NewV7()
 		var evRef any = nil
@@ -647,12 +673,14 @@ func (s *Service) HandleDecideReport(w http.ResponseWriter, r *http.Request) {
 		`, actID, rid, objKind, objID, input.Action, reason, evRef, agentID, revBy); err != nil {
 			return err
 		}
-		facts, _ := json.Marshal(map[string]any{"action": input.Action, "report_state": newState, "reason": reason})
-		_ = facts
+		auditFacts := map[string]any{"action": input.Action, "state": newState, "reason": reason}
+		if superAdminOverride {
+			auditFacts["super_admin_override"] = true
+		}
 		_, err := audit.Record(r.Context(), pgtx, audit.Entry{
 			ActorKind: "staff", ActorID: &p.StaffID, Event: "staff.report_" + input.Action,
 			ObjectKind: "report", ObjectID: &rid, RequestID: reqID,
-			Facts: map[string]any{"action": input.Action, "state": newState},
+			Facts: auditFacts,
 		})
 		return err
 	})

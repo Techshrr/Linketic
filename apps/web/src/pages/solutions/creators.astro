@@ -3,7 +3,15 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 const appOrigin = import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173";
 ---
 
-<BaseLayout title="创作者方案 · Linketic" description="了解创作者如何在移动端与键盘环境下编排 Bio 主页并安全分离草稿与线上版本。">
+<BaseLayout
+  title="创作者方案 · Linketic"
+  description="了解创作者如何在移动端与键盘环境下编排 Bio 聚合主页，分离草稿与线上版本并绑定自有域名根路径。"
+  keywords="创作者方案,作品集主页,Bio 导航页,移动端预览,Linketic"
+  breadcrumbs={[
+    { name: "首页", path: "/" },
+    { name: "创作者方案", path: "/solutions/creators" },
+  ]}
+>
   <div class="site-container page-wide">
     <nav class="page-subnav" aria-label="解决方案切换">
       <a href="/solutions/teams" class="page-subnav-link">团队与运营</a>
@@ -42,7 +50,7 @@ const appOrigin = import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173";
         模板组合：<code>minimal_light</code> 主题 + 单列或双列布局 + 社交栏。登录后前往 <code>/w/{"{空间标识}"}/bio</code> 开始制作。
       </p>
       <div style="display:flex;gap:12px;flex-wrap:wrap;">
-        <a href="/?tab=bio" class="lk-btn lk-btn-primary">试用主页即时预览</a>
+        <a href="/?tab=bio" class="lk-btn lk-btn-primary"><span class="lk-btn-label">试用主页即时预览</span></a>
         <a href={`${appOrigin.replace(/\/$/, "")}/register`} class="lk-btn lk-btn-secondary">免费开始</a>
       </div>
     </div>

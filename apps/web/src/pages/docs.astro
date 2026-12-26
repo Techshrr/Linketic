@@ -7,7 +7,16 @@ const examplesDir = path.resolve(process.cwd(), "../../contracts/examples");
 const createBioExample = fs.readFileSync(path.join(examplesDir, "create-bio.json"), "utf8").trim();
 ---
 
-<BaseLayout title="API 文档与规范 · Linketic" description="查阅 Linketic REST API 鉴权、幂等、ETag 乐观锁、游标分页、错误码、限流与版本策略。">
+<BaseLayout
+  title="API 文档与规范 · Linketic"
+  description="查阅 Linketic REST API 鉴权、CSRF、幂等键、强 ETag 乐观锁、游标分页、错误码、限流与版本策略。"
+  keywords="Linketic API 文档,CSRF 鉴权,Idempotency-Key,ETag 乐观锁,游标分页,错误码"
+  breadcrumbs={[
+    { name: "首页", path: "/" },
+    { name: "开发者与 API", path: "/developers" },
+    { name: "API 文档与规范", path: "/docs" },
+  ]}
+>
   <div class="site-container page-wide">
     <nav class="page-subnav" aria-label="开发者导航">
       <a href="/developers" class="page-subnav-link">快速开始</a>

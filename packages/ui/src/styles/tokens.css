@@ -1,21 +1,65 @@
-/* 同步自 product/ui/tokens.css —— Linketic 设计令牌（亮暗双主题） */
+/* Linketic V6 设计令牌 —— 「极光琉璃 · 活态交互」（极光钴蓝 #2563EB × 晶透青碧 #06B6D4 × 星云靛紫 #6366F1，保留全部既有变量名向后兼容） */
 :root {
   color-scheme: light;
-  --bg: #f7f8fa;
-  --surface: #fff;
-  --fg: #172033;
-  --muted: #506079;
-  --line: #dce1e9;
-  --control: #788599;
-  --brand: #1649c6;
-  --on-brand: #fff;
-  --focus: #2857d9;
-  --ok: #12683d;
-  --warn: #884600;
-  --danger: #b32230;
-  --on-danger: #fff;
-  --font: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+
+  /* Porcelain Lumina 护眼珠光浅蓝画布（非刺眼满屏纯白） */
+  --bg: #f2f5fc;
+  --bg-sky-top: #e6f0ff;
+  --bg-sky-mid: #f2f5fc;
+
+  /* 表面与高透极光琉璃材质 */
+  --surface: #ffffff;
+  --surface-elevated: rgba(255, 255, 255, 0.94);
+  --surface-subtle: #eaf0fa;
+  --surface-hover: #dfe8f7;
+  --glass-bg: rgba(255, 255, 255, 0.76);
+  --glass-border: rgba(37, 99, 235, 0.12);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.96);
+
+  /* 前景与描边 */
+  --fg: #0b1224;
+  --muted: #4b5a78;
+  --line: rgba(15, 23, 42, 0.09);
+  --control: #64748b;
+
+  /* 品牌三极色与焦点 */
+  --brand: #2563eb;
+  --brand-hover: #1d4ed8;
+  --on-brand: #ffffff;
+  --focus: #2563eb;
+  --indigo: #6366f1;
+
+  /* 语义状态（均 ≥ 4.5:1 on white） */
+  --ok: #15803d;
+  --warn: #b45309;
+  --danger: #dc2626;
+  --on-danger: #ffffff;
+
+  /* 晶透青碧强调与温润阅读区（保留既有变量名兼容下游） */
+  --accent: #06b6d4;
+  --accent-ink: #0e7490;
+  --accent-bright: #22d3ee;
+  --mint: #15803d;
+  --gold: #b45309;
+  --cream-bg: #f8f6f2;
+  --cream-line: rgba(37, 99, 235, 0.10);
+  --cream-ink: #0b1224;
+  --navy-top: #060913;
+  --navy-mid: #0d1324;
+  --navy-deep: #131c34;
+  --navy-surface: #0d1324;
+  --navy-line: rgba(96, 165, 250, 0.16);
+
+  /* V6 核心光学渐变 */
+  --grad-brand: linear-gradient(135deg, #2563eb 0%, #3b82f6 52%, #06b6d4 100%);
+  --grad-primary-btn: linear-gradient(180deg, #3b82f6 0%, #2563eb 55%, #1d4ed8 100%);
+  --grad-aurora: linear-gradient(135deg, #2563eb 0%, #3b82f6 52%, #06b6d4 100%);
+
+  /* 中文友好系统字体栈（零外部网络字体） */
+  --font: system-ui, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* 间距标尺 */
   --s1: 4px;
   --s2: 8px;
   --s3: 12px;
@@ -24,74 +68,131 @@
   --s6: 24px;
   --s8: 32px;
   --s12: 48px;
-  --radius-control: 8px;
-  --radius-panel: 12px;
-  --fast: 140ms;
-  --normal: 200ms;
 
-  /* 基于原生令牌计算的派生色（自动随亮暗主题切换） */
-  --surface-subtle: #eff2f6;
-  --surface-hover: #e8edf4;
-  --brand-hover: #123ca6;
-  --brand-soft: color-mix(in srgb, var(--brand) 9%, var(--surface));
-  --ok-soft: color-mix(in srgb, var(--ok) 10%, var(--surface));
-  --warn-soft: color-mix(in srgb, var(--warn) 10%, var(--surface));
-  --danger-soft: color-mix(in srgb, var(--danger) 9%, var(--surface));
-  --danger-hover: #931926;
-  --shadow-sm: 0 1px 2px rgba(23, 32, 51, 0.06);
-  --shadow-md: 0 10px 30px rgba(23, 32, 51, 0.12);
-  --backdrop: rgba(16, 20, 28, 0.48);
+  /* V6 圆角与动效时长 */
+  --radius-control: 10px;
+  --radius-panel: 16px;
+  --radius-dialog: 18px;
+  --fast: 150ms;
+  --normal: 220ms;
 
-  /* 尺寸基准（docs/04-design.md） */
-  --control-height: 40px;
-  --control-height-sm: 34px;
+  /* 低饱和派生柔和底色 */
+  --brand-soft: color-mix(in srgb, var(--brand) 7%, var(--surface));
+  --accent-soft: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  --ok-soft: color-mix(in srgb, var(--ok) 6%, var(--surface));
+  --warn-soft: color-mix(in srgb, var(--warn) 6%, var(--surface));
+  --danger-soft: color-mix(in srgb, var(--danger) 6%, var(--surface));
+  --danger-hover: #b91c1c;
+
+  /* V6 多层光学投影与弥散彩影 */
+  --shadow-brand: 0 6px 20px -4px rgba(37, 99, 235, 0.42), 0 2px 6px rgba(15, 23, 42, 0.08);
+  --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(37, 99, 235, 0.04);
+  --shadow-md: 0 16px 40px -8px rgba(15, 23, 42, 0.10), 0 4px 12px rgba(37, 99, 235, 0.06);
+  --shadow-card-hover: 0 20px 44px -10px rgba(37, 99, 235, 0.16), 0 6px 16px rgba(15, 23, 42, 0.06);
+  --backdrop: rgba(11, 18, 36, 0.44);
+
+  /* 自定义下拉箭头 */
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%234b5a78' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+
+  /* 尺寸基准 */
+  --control-height: 44px;
+  --control-height-sm: 36px;
   --control-height-lg: 48px;
   --touch-target: 44px;
-  --topbar-height: 56px;
-  --sidebar-width: 224px;
-  --container-max: 1160px;
+  --topbar-height: 60px;
+  --sidebar-width: 228px;
+  --container-max: 1180px;
+
+  /* 自定义动效曲线（严禁 ease-in） */
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 }
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg: #10141c;
-  --surface: #171e2a;
-  --fg: #f2f5fa;
-  --muted: #b6c3d6;
-  --line: #344052;
-  --control: #8997ad;
-  --brand: #a0bbff;
-  --on-brand: #0d204b;
-  --focus: #bbceff;
-  --ok: #79dcac;
-  --warn: #ffd387;
-  --danger: #ff9fa8;
-  --on-danger: #2b060c;
 
-  --surface-subtle: #1e2736;
-  --surface-hover: #253042;
-  --brand-hover: #b8cbff;
-  --brand-soft: color-mix(in srgb, var(--brand) 14%, var(--surface));
-  --ok-soft: color-mix(in srgb, var(--ok) 14%, var(--surface));
-  --warn-soft: color-mix(in srgb, var(--warn) 14%, var(--surface));
-  --danger-soft: color-mix(in srgb, var(--danger) 14%, var(--surface));
-  --danger-hover: #ffb6bd;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
-  --shadow-md: 0 12px 34px rgba(0, 0, 0, 0.42);
-  --backdrop: rgba(4, 7, 12, 0.68);
+  /* Obsidian Aurora 深邃午夜极光画布 */
+  --bg: #060913;
+  --bg-sky-top: #0b1228;
+  --bg-sky-mid: #060913;
+
+  /* 光学边缘分层表面 */
+  --surface: #0d1324;
+  --surface-elevated: #131c34;
+  --surface-subtle: #10182d;
+  --surface-hover: #182342;
+  --glass-bg: rgba(13, 19, 36, 0.74);
+  --glass-border: rgba(96, 165, 250, 0.16);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+
+  /* 前景与描边 */
+  --fg: #f3f7ff;
+  --muted: #94a7c8;
+  --line: rgba(148, 163, 184, 0.14);
+  --control: #64748b;
+
+  /* 品牌三极色与焦点 */
+  --brand: #3b82f6;
+  --brand-hover: #60a5fa;
+  --on-brand: #ffffff;
+  --focus: #38bdf8;
+  --indigo: #818cf8;
+
+  /* 语义状态（高可读清晰对比度） */
+  --ok: #4ade80;
+  --warn: #fbbf24;
+  --danger: #f87171;
+  --on-danger: #1a0606;
+
+  /* 极光青碧强调与暗读区 */
+  --accent: #22d3ee;
+  --accent-ink: #67e8f9;
+  --accent-bright: #38bdf8;
+  --mint: #4ade80;
+  --gold: #fbbf24;
+  --cream-bg: #0b1020;
+  --cream-line: rgba(96, 165, 250, 0.14);
+  --cream-ink: #f3f7ff;
+  --navy-top: #060913;
+  --navy-mid: #0d1324;
+  --navy-deep: #131c34;
+  --navy-surface: #0d1324;
+  --navy-line: rgba(96, 165, 250, 0.16);
+
+  /* 夜间极光渐变 */
+  --grad-brand: linear-gradient(135deg, #60a5fa 0%, #22d3ee 50%, #818cf8 100%);
+  --grad-primary-btn: linear-gradient(135deg, #3b82f6 0%, #2563eb 55%, #0891b2 100%);
+  --grad-aurora: linear-gradient(135deg, #60a5fa 0%, #22d3ee 50%, #818cf8 100%);
+
+  /* 夜间低饱和派生底色 */
+  --brand-soft: color-mix(in srgb, var(--brand) 12%, var(--surface));
+  --accent-soft: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  --ok-soft: color-mix(in srgb, var(--ok) 10%, var(--surface));
+  --warn-soft: color-mix(in srgb, var(--warn) 10%, var(--surface));
+  --danger-soft: color-mix(in srgb, var(--danger) 10%, var(--surface));
+  --danger-hover: #fca5a5;
+
+  /* 夜间深邃投影与光学描边光晕 */
+  --shadow-brand: 0 8px 26px -4px rgba(59, 130, 246, 0.48), 0 0 0 1px rgba(147, 197, 253, 0.22) inset;
+  --shadow-sm: 0 4px 16px rgba(2, 6, 23, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-md: 0 22px 54px -10px rgba(2, 6, 23, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --shadow-card-hover: 0 24px 52px -10px rgba(2, 6, 23, 0.76), 0 0 0 1px rgba(56, 189, 248, 0.28);
+  --backdrop: rgba(2, 5, 14, 0.72);
+
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2394a7c8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 }
 
 :focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 3px;
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {
   :root {
-    --fast: 0ms;
-    --normal: 0ms;
+    --fast: 100ms;
+    --normal: 120ms;
   }
 }

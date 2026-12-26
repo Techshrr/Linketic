@@ -1,5 +1,7 @@
 ﻿operationId,method,path,summary,permission,phase,request,response
 bootstrap,GET,/auth/bootstrap,获取匿名会话与CSRF,public,V1,-,Bootstrap
+captchaConfig,GET,/auth/captcha/config,获取公开人机验证配置,public,V1,-,CaptchaPublicConfig
+captchaChallenge,POST,/auth/captcha/challenge,获取内置图形验证码挑战,public,V1,CaptchaChallengeInput,CaptchaChallenge
 register,POST,/auth/register,邮箱注册,public,V1,RegisterInput,LoginResult
 login,POST,/auth/login,邮箱登录,public,V1,LoginInput,LoginResult
 logout,POST,/auth/logout,当前设备退出,session,V1,-,Ok
@@ -149,8 +151,62 @@ staffListPrivacy,GET,/staff/privacy,后台列表 privacy,staff:security,V1,-,Sta
 staffReadPrivacy,GET,/staff/privacy/{id},后台详情 privacy,staff:security,V1,-,StaffRow
 staffActPrivacy,POST,/staff/privacy/{id}/actions,后台操作 privacy,staff:security,V1,Decision,State
 staffListStaff,GET,/staff/staff,后台列表 staff,staff:security,V1,-,StaffRowPage
+staffCreateStaff,POST,/staff/staff,新建员工账号,staff:super_admin,V1,CreateStaffInput,StaffRow
+staffGetCaptcha,GET,/staff/captcha,读取人机验证配置,staff:security,V1,-,CaptchaAdminSettings
+staffUpdateCaptcha,PUT,/staff/captcha,更新人机验证配置,staff:security,V1,CaptchaUpdateInput,CaptchaAdminSettings
 staffReadStaff,GET,/staff/staff/{id},后台详情 staff,staff:security,V1,-,StaffRow
 staffActStaff,POST,/staff/staff/{id}/actions,后台操作 staff,staff:security,V1,Decision,State
 convertWorkspace,POST,/workspaces/{wid}/convert,个人空间转团队,owner+stepup,V1,CloseWorkspaceInput,Job
 acceptTransfer,POST,/workspaces/{wid}/transfer/accept,接受所有权移交,member+stepup,V1,AcceptInviteInput,Ok
 cancelClosure,POST,/auth/closure/cancel,身份验证后取消注销,public,V1,VerifyEmailInput,LoginResult
+listTickets,GET,/tickets,我的服务工单列表,session,V1,-,TicketPage
+createTicket,POST,/tickets,提交服务工单,session,V1,CreateTicketInput,TicketDetail
+getTicket,GET,/tickets/{id},服务工单详情,session,V1,-,TicketDetail
+commentTicket,POST,/tickets/{id}/comments,追加公开回复,session,V1,TicketCommentInput,TicketCommentResult
+staffCreateFlag,POST,/staff/flags,新建功能开关,staff:super_admin,V1,CreateFlagInput,StaffRow
+staffDeleteFlag,DELETE,/staff/flags/{id},删除功能开关,staff:super_admin,V1,-,Ok
+staffListTickets,GET,/staff/tickets,员工工单列表,staff:all,V1,-,StaffTicketPage
+staffCreateTicket,POST,/staff/tickets,发起内部协同或审批工单,staff:all,V1,CreateStaffTicketInput,TicketDetail
+staffGetTicket,GET,/staff/tickets/{id},员工工单详情,staff:all,V1,-,TicketDetail
+staffPatchTicket,PATCH,/staff/tickets/{id},修改工单字段,staff:all,V1,PatchStaffTicketInput,TicketDetail
+staffDeleteTicket,DELETE,/staff/tickets/{id},删除工单,staff:super_admin,V1,-,Ok
+staffAssignTicket,POST,/staff/tickets/{id}/assign,认领或转派工单,staff:all,V1,AssignTicketInput,TicketDetail
+staffTransitionTicket,POST,/staff/tickets/{id}/transition,工单流转与审批,staff:all,V1,TransitionTicketInput,TicketDetail
+staffCommentTicket,POST,/staff/tickets/{id}/comments,员工回复或添加内部备注,staff:all,V1,StaffTicketCommentInput,TicketCommentResult
+publicLegalDoc,GET,/legal/public/{slug},获取已发布法律文档正文,public,V1,-,PublicLegalDoc
+staffOverview,GET,/staff/overview,运营后台总览KPI与运行摘要,staff:all,V1,-,StaffOverview
+staffGetGeneralSettings,GET,/staff/settings/general,读取站点基础与登录方式设置,staff:security,V1,-,object
+staffUpdateGeneralSettings,PUT,/staff/settings/general,更新站点基础与登录方式设置,staff:super_admin,V1,object,object
+staffGetMailSettings,GET,/staff/settings/mail,读取邮件发送通道设置,staff:ops,V1,-,object
+staffUpdateMailSettings,PUT,/staff/settings/mail,更新邮件发送通道设置,staff:super_admin,V1,object,object
+staffTestMailSettings,POST,/staff/settings/mail/test,发送测试邮件,staff:super_admin,V1,object,object
+staffListMailTemplates,GET,/staff/settings/mail-templates,邮件模板列表,staff:ops,V1,-,object
+staffUpdateMailTemplate,PUT,/staff/settings/mail-templates/{key},更新邮件模板覆盖,staff:super_admin,V1,object,object
+staffResetMailTemplate,POST,/staff/settings/mail-templates/{key}/reset,恢复默认邮件模板,staff:super_admin,V1,-,object
+staffPreviewMailTemplate,POST,/staff/settings/mail-templates/{key}/preview,预览邮件模板渲染结果,staff:ops,V1,object,object
+staffListAdminPlans,GET,/staff/settings/plans,读取套餐版本与使用统计,staff:finance,V1,-,object
+staffUpdateAdminPlan,PUT,/staff/settings/plans/{id},更新套餐配额与价格,staff:super_admin,V1,object,object
+staffGetPaymentSettings,GET,/staff/settings/payments,读取支付网关设置,staff:finance,V1,-,object
+staffUpdatePaymentSettings,PUT,/staff/settings/payments,更新支付网关设置,staff:super_admin,V1,object,object
+staffGetLegalSettings,GET,/staff/settings/legal,读取法律主体参数与文档列表,staff:security,V1,-,object
+staffUpdateLegalSettings,PUT,/staff/settings/legal,更新法律主体参数,staff:super_admin,V1,object,object
+staffUpdateLegalDoc,PUT,/staff/settings/legal/docs/{slug},保存并可选发布法律文档,staff:super_admin,V1,object,object
+publicSEO,GET,/seo,获取全站公开SEO与推广配置,public,V1,-,object
+staffGetSEOSettings,GET,/staff/settings/seo,读取全站SEO与推广设置,staff:ops,V1,-,object
+staffUpdateSEOSettings,PUT,/staff/settings/seo,更新全站SEO与推广设置,staff:super_admin,V1,object,object
+staffGetStorageSettings,GET,/staff/settings/storage,读取对象存储与分发策略设置,staff:ops,V1,-,object
+staffUpdateStorageSettings,PUT,/staff/settings/storage,更新对象存储与分发策略设置,staff:super_admin,V1,object,object
+staffGetDomainsSettings,GET,/staff/settings/domains,读取自定义域名与TLS设置,staff:ops,V1,-,object
+staffUpdateDomainsSettings,PUT,/staff/settings/domains,更新自定义域名与TLS设置,staff:super_admin,V1,object,object
+staffGetSecuritySettings,GET,/staff/settings/security,读取安全与风控设置,staff:security,V1,-,object
+staffUpdateSecuritySettings,PUT,/staff/settings/security,更新安全与风控设置,staff:super_admin,V1,object,object
+staffGetOperationsSettings,GET,/staff/settings/operations,读取工单与运维留存设置,staff:support,V1,-,object
+staffUpdateOperationsSettings,PUT,/staff/settings/operations,更新工单与运维留存设置,staff:super_admin,V1,object,object
+staffGetUpgradeOverview,GET,/staff/system/upgrade,在线升级状态与历史记录,staff:ops,V1,-,object
+staffUpdateUpgradeConfig,PUT,/staff/system/upgrade/config,更新发布源与备份配置,staff:super_admin,V1,object,object
+staffCheckUpgrade,POST,/staff/system/upgrade/check,检查在线更新,staff:super_admin,V1,-,object
+staffUpgradePreflight,POST,/staff/system/upgrade/preflight,升级前环境预检,staff:super_admin,V1,-,object
+staffUploadUpgrade,POST,/staff/system/upgrade/upload,上传并校验离线升级包,staff:super_admin,V1,-,object
+staffExecuteUpgrade,POST,/staff/system/upgrade/execute,执行或演练升级任务,staff:super_admin,V1,object,object
+staffRollbackUpgrade,POST,/staff/system/upgrade/rollback,一键回滚至备份快照,staff:super_admin,V1,object,object
+staffGetUpgradeRun,GET,/staff/system/upgrade/runs/{id},轮询升级执行日志,staff:ops,V1,-,object

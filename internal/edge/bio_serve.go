@@ -322,7 +322,7 @@ func renderBioHTML(doc BioDoc, theme, layout, brandColor, btnStyle string, hideB
 				continue
 			}
 			blocksHTML.WriteString(fmt.Sprintf(
-				`<a class="card link-card btn-%s%s" href="%s" target="_blank" rel="noopener noreferrer nofollow"><span class="link-label">%s</span><svg class="link-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7"/><path d="M8 7h9v9"/></svg></a>`+"\n",
+				`<a class="card link-card btn-%s%s" href="%s" target="_blank" rel="noopener noreferrer nofollow"><span class="link-label">%s</span><svg class="link-ext" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></a>`+"\n",
 				htmltpl.EscapeString(btnStyle), spanClass, htmltpl.EscapeString(href), htmltpl.EscapeString(strings.TrimSpace(d.Label)),
 			))
 
@@ -389,13 +389,13 @@ func renderBioHTML(doc BioDoc, theme, layout, brandColor, btnStyle string, hideB
 			}
 			if !ok {
 				blocksHTML.WriteString(fmt.Sprintf(
-					`<div class="card file-card file-disabled%s"><span>%s</span><span class="badge-muted">暂不可用</span></div>`+"\n",
+					`<div class="card file-card file-disabled%s"><span class="card-main-row"><svg class="card-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/></svg><span>%s</span></span><span class="pill-tag"><span class="dot" aria-hidden="true"></span>暂不可用</span></div>`+"\n",
 					spanClass, htmltpl.EscapeString(label),
 				))
 				continue
 			}
 			blocksHTML.WriteString(fmt.Sprintf(
-				`<a class="card file-card btn-%s%s" href="%s" target="_blank" rel="noopener noreferrer"><span>%s</span><span class="badge-file">文件</span></a>`+"\n",
+				`<a class="card file-card btn-%s%s" href="%s" target="_blank" rel="noopener noreferrer"><span class="card-main-row"><svg class="card-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M12 12v6"/><path d="m9.5 15.5 2.5 2.5 2.5-2.5"/></svg><span>%s</span></span><span class="pill-tag"><span class="dot dot-ok" aria-hidden="true"></span>文件</span></a>`+"\n",
 				htmltpl.EscapeString(btnStyle), spanClass, htmltpl.EscapeString(fURL), htmltpl.EscapeString(label),
 			))
 
@@ -420,24 +420,57 @@ func renderBioHTML(doc BioDoc, theme, layout, brandColor, btnStyle string, hideB
 				continue
 			}
 			blocksHTML.WriteString(fmt.Sprintf(
-				`<a class="card media-card%s" href="%s" target="_blank" rel="noopener noreferrer nofollow"><div class="media-badge">%s 外部视频</div><div class="media-title">点击前往 %s 安全观看</div><div class="media-sub">为保护隐私，本页不自动加载第三方播放器</div></a>`+"\n",
+				`<a class="card media-card%s" href="%s" target="_blank" rel="noopener noreferrer nofollow"><div class="media-copy"><div class="media-meta"><span class="dot" aria-hidden="true"></span>%s 外部视频</div><div class="media-title">点击前往 %s 安全观看</div><div class="media-sub">为保护隐私，本页不自动加载第三方播放器</div></div><svg class="link-ext" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></a>`+"\n",
 				spanClass, htmltpl.EscapeString(watchURL), htmltpl.EscapeString(providerName), htmltpl.EscapeString(providerName),
 			))
 		}
 	}
 
-	footerHTML := `<footer class="bio-footer"><span>由 Linketic 强力驱动</span> · <a href="/_lk/report">举报异常主页</a></footer>`
+	footerHTML := `<footer class="bio-footer"><span>由 Linketic 强力驱动</span><span class="sep" aria-hidden="true">·</span><a href="/_lk/report">举报异常主页</a></footer>`
 	if hideBrand {
 		footerHTML = `<footer class="bio-footer"><a href="/_lk/report">举报异常主页</a></footer>`
 	}
 
-	bg, surface, ink, muted, border := "#f4f6fa", "#ffffff", "#172033", "#475569", "#dce1e9"
+	// V6 双世界：minimal_light（Porcelain Lumina）/ carbon_dark（Obsidian Aurora）
+	scheme := "light"
+	bg := "#f2f5fc"
+	bgGlow := "radial-gradient(ellipse 68% 48% at 18% 0%,rgba(37,99,235,0.09),transparent 62%),radial-gradient(ellipse 56% 42% at 86% 6%,rgba(6,182,212,0.08),transparent 60%),radial-gradient(ellipse 52% 40% at 52% 100%,rgba(99,102,241,0.06),transparent 64%)"
+	surface := "rgba(255,255,255,0.88)"
+	surfaceHover := "#ffffff"
+	ink := "#0b1224"
+	muted := "#4b5a78"
+	border := "rgba(37,99,235,0.12)"
+	borderHover := "rgba(37,99,235,0.32)"
+	accentInk := "#0e7490"
+	focus := "#2563eb"
+	ok := "#15803d"
+	onBrand := "#ffffff"
+	glassBlur := "14px"
+	cardShadow := "0 6px 20px rgba(15,23,42,0.05),0 1px 3px rgba(37,99,235,0.04),inset 0 1px 0 rgba(255,255,255,0.96)"
+	cardShadowHover := "0 20px 44px -10px rgba(37,99,235,0.16),0 6px 16px rgba(15,23,42,0.06),inset 0 1px 0 rgba(255,255,255,0.98)"
+
 	if theme == "carbon_dark" {
-		// 统一对齐主站 tokens.css 暗色高对比色板（>8:1）
-		bg, surface, ink, muted, border = "#10141c", "#171e2a", "#f2f5fa", "#b6c3d6", "#2b3547"
+		scheme = "dark"
+		bg = "#060913"
+		bgGlow = "radial-gradient(ellipse 68% 48% at 18% 0%,rgba(59,130,246,0.14),transparent 62%),radial-gradient(ellipse 56% 42% at 86% 8%,rgba(34,211,238,0.10),transparent 60%),radial-gradient(ellipse 54% 40% at 50% 100%,rgba(99,102,241,0.10),transparent 64%)"
+		surface = "rgba(13,19,36,0.82)"
+		surfaceHover = "rgba(19,28,52,0.92)"
+		ink = "#f3f7ff"
+		muted = "#94a7c8"
+		border = "rgba(96,165,250,0.16)"
+		borderHover = "rgba(56,189,248,0.36)"
+		accentInk = "#67e8f9"
+		focus = "#38bdf8"
+		ok = "#4ade80"
+		onBrand = "#ffffff"
+		glassBlur = "16px"
+		cardShadow = "0 10px 28px rgba(2,6,23,0.50),0 2px 8px rgba(2,6,23,0.34),inset 0 1px 0 rgba(255,255,255,0.08)"
+		cardShadowHover = "0 24px 52px -10px rgba(2,6,23,0.76),0 0 0 1px rgba(56,189,248,0.28),inset 0 1px 0 rgba(255,255,255,0.12)"
 		if brandColor == "#60a5fa" || brandColor == "#1649c6" {
-			brandColor = "#a0bbff"
+			brandColor = "#3b82f6"
 		}
+	} else if brandColor == "#1649c6" {
+		brandColor = "#2563eb"
 	}
 
 	return fmt.Sprintf(`<!DOCTYPE html>
@@ -447,47 +480,58 @@ func renderBioHTML(doc BioDoc, theme, layout, brandColor, btnStyle string, hideB
 <meta name="viewport" content="width=device-width, initial-scale=1">
 %s<title>%s</title>
 <style>
-:root{--bg:%s;--surface:%s;--ink:%s;--muted:%s;--border:%s;--brand:%s}
+:root{color-scheme:%s;--bg:%s;--bg-glow:%s;--surface:%s;--surface-hover:%s;--ink:%s;--muted:%s;--border:%s;--border-hover:%s;--brand:%s;--accent-ink:%s;--focus:%s;--ok:%s;--on-brand:%s;--glass-blur:%s;--shadow-card:%s;--shadow-hover:%s;--ease-out:cubic-bezier(0.23,1,0.32,1)}
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;padding:24px 16px 40px}
-.wrap{max-width:640px;margin:0 auto}
-.profile{text-align:center;margin-bottom:24px}
-.avatar{width:88px;height:88px;border-radius:50%%;object-fit:cover;border:2px solid var(--border);margin:0 auto 14px;display:block}
-.avatar-fallback{display:flex;align-items:center;justify-content:center;font-size:32px;font-weight:700;background:var(--brand);color:#fff;border-color:transparent}
-h1{font-size:24px;margin:0 0 8px;word-break:break-word}
-.bio-text{margin:0 auto;max-width:480px;color:var(--muted);font-size:15px;white-space:pre-line;word-break:break-word}
-.grid{display:grid;gap:12px;grid-template-columns:1fr}
+::selection{background:color-mix(in srgb,var(--focus) 16%%,transparent);color:var(--ink)}
+html{min-height:100%%}
+body{margin:0;min-height:100vh;overflow-x:hidden;background-color:var(--bg);background-image:var(--bg-glow);background-attachment:fixed;color:var(--ink);font:14px/1.68 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","HarmonyOS Sans SC","Microsoft YaHei",sans-serif;padding:48px 16px 56px}
+.wrap{max-width:580px;margin:0 auto;animation:lk-rise 220ms var(--ease-out) both}
+.profile{text-align:center;margin-bottom:32px;padding:0 8px}
+.avatar{width:88px;height:88px;border-radius:50%%;object-fit:cover;display:block;margin:0 auto 16px;border:1px solid var(--border);box-shadow:var(--shadow-card)}
+.avatar-fallback{display:flex;align-items:center;justify-content:center;font-size:32px;font-weight:600;background:var(--brand);color:var(--on-brand);border-color:transparent}
+h1{font-size:24px;font-weight:650;margin:0 0 10px;line-height:1.28;letter-spacing:-0.02em;word-break:break-word;text-wrap:balance;color:var(--ink)}
+.bio-text{margin:0 auto;max-width:46ch;color:var(--muted);font-size:14px;line-height:1.68;white-space:pre-line;word-break:break-word}
+.grid{display:grid;gap:10px;grid-template-columns:1fr}
 .grid.layout-grid_2col,.grid.layout-bento{grid-template-columns:repeat(2,minmax(0,1fr))}
 .span-2{grid-column:1 / -1}
-@media(max-width:520px){.grid.layout-grid_2col,.grid.layout-bento{grid-template-columns:1fr}.wrap{padding:0}body{padding:20px 12px 32px}}
-.card{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;background:var(--surface);color:var(--ink);border:1px solid var(--border);text-decoration:none;font-weight:600;transition:transform 140ms cubic-bezier(0.23,1,0.32,1),border-color 140ms cubic-bezier(0.23,1,0.32,1);word-break:break-word}
-@media(hover:hover) and (pointer:fine){.card:hover{border-color:var(--brand);transform:translateY(-1px)}}
-.card:active{transform:scale(0.98)}
-.card:focus-visible,.social-chip:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
-.btn-pill{border-radius:999px}
-.btn-rounded{border-radius:12px}
-.btn-sharp{border-radius:2px}
-.btn-outline{border-radius:12px;background:transparent;border:2px solid var(--brand);color:var(--ink)}
-.btn-shadow{border-radius:12px;box-shadow:3px 3px 0 var(--brand)}
-.link-arrow{color:var(--brand);flex-shrink:0}
-.blk-heading{font-size:15px;font-weight:700;margin:12px 2px 2px;color:var(--muted)}
-.blk-divider{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:13px;margin:8px 0}
+@media(max-width:520px){.grid.layout-grid_2col,.grid.layout-bento{grid-template-columns:1fr}body{padding:32px 14px 44px}.avatar{width:80px;height:80px}h1{font-size:21px}}
+.card{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:50px;padding:13px 16px;background:var(--surface);-webkit-backdrop-filter:blur(var(--glass-blur));backdrop-filter:blur(var(--glass-blur));color:var(--ink);border:1px solid var(--border);text-decoration:none;font-weight:500;font-size:14px;line-height:1.5;box-shadow:var(--shadow-card);transition:border-color 180ms var(--ease-out),background-color 180ms var(--ease-out),box-shadow 180ms var(--ease-out),transform 160ms var(--ease-out);word-break:break-word}
+@media(hover:hover) and (pointer:fine){.card:hover{background:var(--surface-hover);border-color:var(--border-hover);box-shadow:var(--shadow-hover);transform:translateY(-1.5px)}}
+.card:active{transform:scale(0.975)}
+.card:focus-visible,.social-chip:focus-visible,.bio-footer a:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.btn-pill{border-radius:999px;padding-left:20px;padding-right:18px}
+.btn-rounded{border-radius:10px}
+.btn-sharp{border-radius:4px}
+.btn-outline{border-radius:10px;background:transparent;border:1px solid var(--ink);color:var(--ink);box-shadow:none}
+.btn-shadow{border-radius:10px;box-shadow:var(--shadow-hover)}
+.card-main-row{display:inline-flex;align-items:center;gap:10px;min-width:0}
+.card-ico{color:var(--muted);flex-shrink:0}
+.link-label{min-width:0}
+.link-ext{color:var(--muted);flex-shrink:0;transition:color 160ms var(--ease-out)}
+@media(hover:hover) and (pointer:fine){.card:hover .link-ext{color:var(--ink)}}
+.blk-heading{font-size:13px;font-weight:600;margin:18px 2px 2px;color:var(--muted);line-height:1.4}
+.blk-divider{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:13px;line-height:1.5;margin:12px 0}
 .blk-divider::before,.blk-divider::after{content:"";flex:1;height:1px;background:var(--border)}
-.blk-hr{border:none;border-top:1px solid var(--border);margin:10px 0}
-.social-bar{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:4px 0}
-.social-chip{padding:7px 14px;border-radius:999px;background:var(--surface);border:1px solid var(--border);color:var(--ink);text-decoration:none;font-size:14px;font-weight:500;transition:transform 140ms cubic-bezier(0.23,1,0.32,1),border-color 140ms cubic-bezier(0.23,1,0.32,1),color 140ms cubic-bezier(0.23,1,0.32,1)}
-@media(hover:hover) and (pointer:fine){.social-chip:hover{border-color:var(--brand);color:var(--brand)}}
-.social-chip:active{transform:scale(0.97)}
-.badge-file,.badge-muted{font-size:12px;padding:2px 8px;border-radius:999px;flex-shrink:0}
-.badge-file{background:var(--brand);color:#fff}
-.badge-muted{background:var(--border);color:var(--muted)}
+.blk-hr{border:none;border-top:1px solid var(--border);margin:12px 0}
+.social-bar{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:8px 0}
+.social-chip{min-height:36px;display:inline-flex;align-items:center;padding:6px 14px;border-radius:999px;background:var(--surface);-webkit-backdrop-filter:blur(var(--glass-blur));backdrop-filter:blur(var(--glass-blur));border:1px solid var(--border);color:var(--ink);text-decoration:none;font-size:13px;font-weight:500;line-height:1.4;box-shadow:var(--shadow-card);transition:border-color 160ms var(--ease-out),background-color 160ms var(--ease-out),transform 160ms var(--ease-out)}
+@media(hover:hover) and (pointer:fine){.social-chip:hover{background:var(--surface-hover);border-color:var(--border-hover);transform:translateY(-1px)}}
+.social-chip:active{transform:scale(0.975)}
+.pill-tag{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;line-height:1;padding:5px 9px;border-radius:999px;background:var(--surface);border:1px solid var(--border);color:var(--muted);flex-shrink:0;white-space:nowrap}
+.dot{width:6px;height:6px;border-radius:50%%;background:var(--muted);flex-shrink:0}
+.dot-ok{background:var(--ok)}
 .file-disabled{opacity:.65;cursor:not-allowed}
-.media-card{flex-direction:column;align-items:flex-start;gap:4px;border-radius:12px}
-.media-badge{font-size:12px;color:var(--brand);font-weight:700}
-.media-title{font-size:15px;font-weight:600}
-.media-sub{font-size:13px;color:var(--muted);font-weight:400}
-.bio-footer{margin-top:32px;padding-top:14px;border-top:1px solid var(--border);text-align:center;font-size:13px;color:var(--muted)}
-.bio-footer a{color:var(--brand);text-decoration:underline;text-underline-offset:3px}
+.media-card{border-radius:10px;padding:14px 16px;align-items:center}
+.media-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.media-meta{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);font-weight:500;line-height:1.4}
+.media-title{font-size:14px;font-weight:600;color:var(--ink);line-height:1.45}
+.media-sub{font-size:13px;color:var(--muted);font-weight:400;line-height:1.55}
+.bio-footer{margin-top:40px;padding-top:18px;border-top:1px solid var(--border);text-align:center;font-size:13px;line-height:1.55;color:var(--muted);display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px}
+.bio-footer .sep{opacity:0.6}
+.bio-footer a{color:var(--accent-ink);text-decoration:underline;text-underline-offset:3px;transition:color 160ms var(--ease-out)}
+@media(hover:hover) and (pointer:fine){.bio-footer a:hover{color:var(--ink)}}
+@keyframes lk-rise{from{opacity:0.9;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+@media(prefers-reduced-motion:reduce){.wrap{animation:none}.card:hover,.card:active,.social-chip:hover,.social-chip:active{transform:none}.card,.social-chip,.link-ext,.bio-footer a{transition-duration:100ms;transition-property:opacity,color,background-color,border-color}}
 </style>
 </head>
 <body>
@@ -505,7 +549,7 @@ h1{font-size:24px;margin:0 0 8px;word-break:break-word}
 </html>`,
 		metaBuilder.String(),
 		htmltpl.EscapeString(titleText),
-		bg, surface, ink, muted, border, brandColor,
+		scheme, bg, bgGlow, surface, surfaceHover, ink, muted, border, borderHover, brandColor, accentInk, focus, ok, onBrand, glassBlur, cardShadow, cardShadowHover,
 		avatarHTML,
 		htmltpl.EscapeString(displayName),
 		bioTextHTML,

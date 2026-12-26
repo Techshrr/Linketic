@@ -241,3 +241,77 @@ func TestDomainWorkerVerifyRetryAndDetach(t *testing.T) {
 			domState, domVer, ver2, addrStatus, activeGrants, jobState)
 	}
 }
+
+type staticDomainProvider struct {
+	res domainadapter.VerifyResult
+}
+
+func (p staticDomainProvider) Mode() string { return "cloudflare" }
+
+func (p staticDomainProvider) VerifyAndIssue(_ context.Context, _ domainadapter.VerifyRequest) (domainadapter.VerifyResult, error) {
+	return p.res, nil
+}
+
+func (p staticDomainProvider) Detach(_ context.Context, _ domainadapter.DetachRequest) (domainadapter.DetachResult, error) {
+	return domainadapter.DetachResult{Released: true}, nil
+}
+
+func TestDomainWorkerIssuingStatePreserved(t *testing.T) {
+	pool, rdb, userID, wsID := openWorkerTestDeps(t)
+	ctx := context.Background()
+	dw := &DomainWorker{
+		Pool:  pool,
+		Redis: rdb,
+		Provider: staticDomainProvider{
+			res: domainadapter.VerifyResult{
+				State:       "issuing",
+				ReasonCode:  "ssl_issuing",
+				Message:     "域名已登记，等待 TLS 证书签发完成",
+				OwnershipOK: true,
+				RoutingOK:   true,
+				DCVOK:       false,
+				ProviderRef: "cf-issuing-1",
+				Retryable:   true,
+			},
+		},
+	}
+
+	domID := id.NewV7()
+	rawDom := strings.ReplaceAll(domID.String(), "-", "")
+	host := fmt.Sprintf("iss-%s.brand.test", rawDom[len(rawDom)-10:])
+	_, err := pool.Exec(ctx, `
+		INSERT INTO domains (id, workspace_id, hostname, purpose, region, provider, state, ownership_record)
+		VALUES ($1, $2, $3, 'short', 'global', 'cloudflare', 'pending', 'lk-txt-token')
+	`, domID, wsID, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	vp, _ := json.Marshal(DomainVerifyPayload{
+		DomainID: domID.String(), WorkspaceID: wsID.String(), Hostname: host,
+		OwnershipRecord: "lk-txt-token", TargetCNAME: "edge.linketic.com", ActorID: userID.String(),
+	})
+	if err := dw.HandleVerify(ctx, outbox.Record{ID: id.NewV7(), Topic: "domain.verify", BusinessKey: "dv:iss:" + domID.String(), Payload: vp}); err != nil {
+		t.Fatal(err)
+	}
+
+	var state, provRef string
+	_ = pool.QueryRow(ctx, `SELECT state, COALESCE(provider_ref, '') FROM domains WHERE id = $1`, domID).Scan(&state, &provRef)
+	if state != "issuing" || provRef != "cf-issuing-1" {
+		t.Fatalf("期望 issuing 与 provider_ref=cf-issuing-1，实际 state=%s ref=%s", state, provRef)
+	}
+	var chkResult string
+	var chkDetails []byte
+	if err := pool.QueryRow(ctx, `
+		SELECT result, details FROM domain_checks WHERE domain_id = $1 AND kind = 'verify' ORDER BY checked_at DESC, id DESC LIMIT 1
+	`, domID).Scan(&chkResult, &chkDetails); err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(chkDetails, &parsed); err != nil {
+		t.Fatalf("domain_checks details 不是合法 JSON: %v", err)
+	}
+	if chkResult != "issuing" || parsed["ownership_ok"] != true || parsed["routing_ok"] != true || parsed["dcv_ok"] != false || parsed["reason"] != "域名已登记，等待 TLS 证书签发完成" {
+		t.Fatalf("domain_checks 记录不符: result=%s details=%s", chkResult, string(chkDetails))
+	}
+}

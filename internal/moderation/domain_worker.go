@@ -148,11 +148,34 @@ func (w *DomainWorker) HandleVerify(ctx context.Context, rec outbox.Record) erro
 
 		// 记录阶段检查轨迹（pending -> verified -> issuing -> active/failed）
 		if res.OwnershipOK && res.RoutingOK && lockedState == "pending" {
-			d, _ := json.Marshal(map[string]any{"message": "DNS 所有权与 CNAME 校验通过", "provider": w.Provider.Mode()})
+			d, _ := json.Marshal(map[string]any{
+				"message":      "DNS 所有权与路由校验通过",
+				"ownership_ok": true,
+				"routing_ok":   true,
+				"provider":     w.Provider.Mode(),
+			})
 			_, _ = pgtx.Exec(ctx, `
 				INSERT INTO domain_checks (id, domain_id, kind, result, details)
 				VALUES ($1, $2, 'dns_ownership', 'verified', $3)
 			`, id.NewV7(), domID, d)
+		}
+
+		newState := "failed"
+		effect := "invalidate"
+		auditEvent := "domain.verify_failed"
+		switch res.State {
+		case "active":
+			newState = "active"
+			effect = "upsert"
+			auditEvent = "domain.verified"
+		case "issuing":
+			newState = "issuing"
+			effect = "invalidate"
+			auditEvent = "domain.issuing"
+		case "verified":
+			newState = "verified"
+			effect = "invalidate"
+			auditEvent = "domain.verified"
 		}
 
 		details := map[string]any{
@@ -164,6 +187,9 @@ func (w *DomainWorker) HandleVerify(ctx context.Context, rec outbox.Record) erro
 			"retryable":    res.Retryable,
 			"provider":     w.Provider.Mode(),
 		}
+		if newState != "active" && strings.TrimSpace(res.Message) != "" {
+			details["reason"] = strings.TrimSpace(res.Message)
+		}
 		for k, v := range res.Details {
 			details[k] = v
 		}
@@ -172,21 +198,13 @@ func (w *DomainWorker) HandleVerify(ctx context.Context, rec outbox.Record) erro
 		if _, err := pgtx.Exec(ctx, `
 			INSERT INTO domain_checks (id, domain_id, kind, result, details)
 			VALUES ($1, $2, 'verify', $3, $4)
-		`, id.NewV7(), domID, res.State, detailsJSON); err != nil {
+		`, id.NewV7(), domID, newState, detailsJSON); err != nil {
 			return err
 		}
 
-		newState := "failed"
-		effect := "invalidate"
-		auditEvent := "domain.verify_failed"
-		if res.State == "active" {
-			newState = "active"
-			effect = "upsert"
-			auditEvent = "domain.verified"
-		}
-
 		newVer := lockedVer + 1
-		if newState == "active" {
+		switch newState {
+		case "active":
 			if _, err := pgtx.Exec(ctx, `
 				UPDATE domains
 				SET state = 'active',
@@ -198,7 +216,29 @@ func (w *DomainWorker) HandleVerify(ctx context.Context, rec outbox.Record) erro
 			`, domID, wsID, res.ProviderRef, res.ValidUntil, newVer); err != nil {
 				return err
 			}
-		} else {
+		case "issuing":
+			if _, err := pgtx.Exec(ctx, `
+				UPDATE domains
+				SET state = 'issuing',
+				    provider_ref = COALESCE(NULLIF($3, ''), provider_ref),
+				    verified_at = COALESCE(verified_at, now()),
+				    version = $4
+				WHERE id = $1 AND workspace_id = $2
+			`, domID, wsID, res.ProviderRef, newVer); err != nil {
+				return err
+			}
+		case "verified":
+			if _, err := pgtx.Exec(ctx, `
+				UPDATE domains
+				SET state = 'verified',
+				    provider_ref = COALESCE(NULLIF($3, ''), provider_ref),
+				    verified_at = COALESCE(verified_at, now()),
+				    version = $4
+				WHERE id = $1 AND workspace_id = $2
+			`, domID, wsID, res.ProviderRef, newVer); err != nil {
+				return err
+			}
+		default:
 			if _, err := pgtx.Exec(ctx, `
 				UPDATE domains
 				SET state = 'failed',
