@@ -1,6 +1,6 @@
 # 02 · 上线前填写表与域名
 
-> **适用版本**：Linketic v1.1.6  
+> **适用版本**：Linketic v1.1.7  
 > **前提条件**：已完成服务器选型并拥有一个可管理的域名（示例统一使用 `example.com`）  
 > **操作账号**：域名 DNS 控制台账号 + 服务器 SSH（只读预检）  
 > **目标机器**：DNS 管理后台与目标 Linux 服务器  
@@ -23,11 +23,12 @@
 | `admin.example.com` | **是** | 平台运营后台（独立员工会话） | `STAFF_ORIGIN`（含 `https://`） | `A` → 服务器 IP | 建议仅 DNS，可叠加 IP 白名单 | Caddy / 宝塔 / 1Panel |
 | `s.example.com` | **是** | 短链、文本、Bio 主页访客入口 | `SHORT_HOST`（**不含** `https://`） | `A` → 服务器 IP | 取决于是否走 CF | Caddy / 宝塔 / 1Panel |
 | `f.example.com` | **是** | 文件直链与受控下载访客入口 | `FILE_HOST`（**不含** `https://`） | `A` → 服务器 IP | 若用 CF 注意大文件响应与缓存规则 | Caddy / 宝塔 / 1Panel |
+| `s3.example.com` | 内置 MinIO 必配 | 浏览器 HTTPS 文件直传公网入口（反代至内网 MinIO，仍保持私有桶） | `S3_PUBLIC_HOST`（不含协议）与 `S3_PUBLIC_ENDPOINT`（含 `https://`） | `A` → 服务器 IP | 建议先 **仅 DNS** 或确保允许大文件 PUT；**必保原始 `Host`** | Caddy / 宝塔 / 1Panel |
 | `origin.example.com` | 按需 | 访客绑定自定义域名时的 CNAME 目标 | `SAAS_TARGET`（**不含** `https://`） | `A` → 服务器 IP（**勿直接填 IP 给客户**） | 仅 DNS（灰色云朵） | Caddy 按需发证 / CF for SaaS |
 
 > **常见误区**：
 > - 把 `example.com`（根域）做 301 跳转**不等于**短链服务，短链必须将独立子域 `s.example.com` 转发给 `edge-router`（`18081`）。
-> - `WEB_ORIGIN` / `APP_ORIGIN` / `STAFF_ORIGIN` **必须带 `https://` 且不带末尾斜杠**；`SHORT_HOST` / `FILE_HOST` / `SAAS_TARGET` **只写主机名，不带协议和路径**。
+> - `WEB_ORIGIN` / `APP_ORIGIN` / `STAFF_ORIGIN` / `S3_PUBLIC_ENDPOINT` **必须带 `https://` 且不带末尾斜杠**；`SHORT_HOST` / `FILE_HOST` / `S3_PUBLIC_HOST` / `SAAS_TARGET` **只写主机名，不带协议和路径**。
 
 ---
 
@@ -70,7 +71,7 @@
 4. **独立可复制命令**：
 
 ```bash
-for h in www app admin s f; do echo -n "$h.example.com -> "; getent ahostsv4 "$h.example.com" | awk 'NR==1{print $1}'; done
+for h in www app admin s f s3; do echo -n "$h.example.com -> "; getent ahostsv4 "$h.example.com" | awk 'NR==1{print $1}'; done
 ```
 
    预期输出：每行末尾都显示你的服务器公网 IPv4。预计耗时：2–5 秒。下一步：检查防火墙与 Caddy 配置（如选用原生路线）。

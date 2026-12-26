@@ -1,6 +1,6 @@
 # 06 · 运营后台与日常管理
 
-> **适用版本**：Linketic v1.1.6  
+> **适用版本**：Linketic v1.1.7  
 > **前提条件**：已使用 `super_admin` 或相应岗位员工账号登录 `https://admin.example.com`  
 > **操作账号**：授权员工账号（客户账号无法登录后台）  
 > **目标机器**：浏览器访问运营后台  
@@ -17,7 +17,7 @@
 | 分组 | 菜单项 | 主要路由 | 用途 |
 | --- | --- | --- | --- |
 | **运营总览** | 运营工作台 / 工单流转 | `/`、`/tickets` | 查看用户、空间、资源、域名、待办工单、待核风控、邮件投递与最近审计 |
-| **客户与资产** | 账号管理 / 工作空间 / 资源管理 / 域名与证书 | `/users`、`/workspaces`、`/resources`、`/domains` | 检索并处置账号、查看空间配额、暂停或恢复资源、核验自定义域名 |
+| **客户与资产** | 账号管理 / 工作空间 / 资源管理 / 域名与证书 | `/users`、`/workspaces`、`/resources`、`/domains` | 检索并处置账号、查看空间配额、暂停或恢复资源、核验自定义域名及新增平台共享短链/文件/主页域（实时同步官网 `/status`） |
 | **风控与交易** | 举报队列 / 申诉复审 / 发票与退款 / 邮件投递 | `/reports`、`/appeals`、`/invoices`、`/mail` | 受理举报与申诉、财务发票查看与退款（未开真付时禁用）、查看发送状态 |
 | **系统设置** | 站点与合规 / 分发与邮件 / 商业与风控 / 系统升级 | `/settings/*` | 13 个子设置页（见下节逐项说明） |
 | **运维与安全** | 员工管理 / 功能开关 / 异步任务 / 隐私请求 / 安全审计 | `/staff`、`/flags`、`/jobs`、`/privacy`、`/audit` | 员工账号、开关、任务重试、隐私申请进度、全链路不可篡改审计 |
@@ -33,17 +33,17 @@
 
 | # | 子标签页 | 路由 | 生效方式 | 重点说明与恢复方式 |
 | --- | --- | --- | --- | --- |
-| 1 | **基础与品牌** | `/settings/general` | 即时生效 | 品牌名、副标题、备案号、公告栏、维护模式、注册开关、Google/GitHub 登录 |
-| 2 | **SEO 与推广** | `/settings/seo` | 即时生效 | 标题模板、关键词、OG 分享图、收录开关、站点验证代码（保留草案 `noindex`） |
+| 1 | **基础与品牌** | `/settings/general` | 即时生效 | 品牌名、副标题、备案号、公告栏、维护模式、注册开关、Google（含已获授权 JavaScript 来源复制框）/GitHub 登录 |
+| 2 | **SEO 与推广** | `/settings/seo` | 即时生效 | 标题模板、关键词、OG 分享图预览（自动解析官网完整地址）、收录开关、站点验证代码（保留草案 `noindex`） |
 | 3 | **法律与合规** | `/settings/legal` | 发布新版本即时生效 | 9 份法律文本与主体变量；已发布版本不可原地改写，含 `{{...}}` 禁发布 |
-| 4 | **存储与分发** | `/settings/storage` | **连接参数重启生效** | S3/R2 端点、桶、区域、Access/Secret Key（**注**：TTL/上限/扩展名/默认重定向等字段当前仅存档未接入运行期） |
-| 5 | **域名与证书** | `/settings/domains` | 提供商即时 / 主机仅 env | `domain_mode`、`cloudflare_*` 即时生效；`SHORT_HOST`/`FILE_HOST`/`SAAS_TARGET`/`CADDY_ASK_ALLOWED_CIDRS` 仅 env 生效 |
+| 4 | **存储与分发** | `/settings/storage` | **连接参数重启生效** | 内网 `S3_ENDPOINT`、浏览器直传公网端点 `S3_PUBLIC_ENDPOINT`（如 `https://s3.example.com`）、桶、区域、Access/Secret Key（**注**：TTL/上限/扩展名/默认重定向等字段当前仅存档未接入运行期） |
+| 5 | **域名与证书** | `/settings/domains` | 提供商即时 / 主机仅 env | `domain_mode`、`cloudflare_*` 即时生效；`SHORT_HOST`/`FILE_HOST`/`SAAS_TARGET`/`CADDY_ASK_ALLOWED_CIDRS` 仅 env 生效；共享域管理见 `/domains` |
 | 6 | **邮件服务** | `/settings/mail` | 即时生效 | SMTP / AWS SES / Mailpit / 停用；含「发送测试邮件」按钮；受 `ALLOW_REAL_EMAIL` 锁定 |
 | 7 | **邮件模板** | `/settings/mail-templates` | 即时生效 | 覆盖 40 套简体中文邮件模板；删除覆盖即恢复系统默认模板 |
 | 8 | **套餐与定价** | `/settings/plans` | 即时生效 | 5 档套餐配额与价格；正式开售需人工审批置 `published_at` |
 | 9 | **支付渠道** | `/settings/payments` | 即时生效 | Stripe 模式与密钥、支付宝/微信配置页；受 `ALLOW_PAID_CHECKOUT` 锁定 |
 | 10 | **安全与风控** | `/settings/security` | 扫描器即时 / CIDR 仅 env | Web Risk、ClamAV/HTTP 扫描（`disabled` 或失败均 fail-closed 不自动放行） |
-| 11 | **安全校验** | `/settings/captcha` | 即时生效 | 登录/注册图形验证码与 Turnstile 配置（带乐观锁防并发覆盖） |
+| 11 | **安全校验** | `/settings/captcha` | 即时生效 | 登录/注册图形验证码与 Cloudflare Turnstile 配置（展示须同时放行的 `app`/`admin`/`www` 三个子域名，带乐观锁防并发覆盖） |
 | 12 | **工单与数据** | `/settings/operations` | 即时生效 | 工单入口开关与说明（停用返回 `403 tickets_disabled`） |
 | 13 | **系统升级** | `/settings/upgrade` | 即时生效 | 显示当前版本、Schema、磁盘余量、`deploy_mode`、预检与演练；Docker 模式禁调用宿主机升级助手 |
 

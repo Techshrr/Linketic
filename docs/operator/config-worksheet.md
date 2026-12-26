@@ -1,4 +1,4 @@
-# Linketic v1.1.6 · 生产环境配置填写表
+# Linketic v1.1.7 · 生产环境配置填写表
 
 > **用途**：上线前规划与核对用清单。**严禁在此表或公开文档中填写任何真实密码、API Key 或私钥！**（真实密钥请仅保存在服务器权限为 `0600` 的 `.env` 文件及离线密码管理器中。）
 
@@ -22,6 +22,8 @@
 | `STAFF_ORIGIN` | `https://admin.example.com` | `__________________` | `[ ] 是` | 同上 |
 | `SHORT_HOST` | `s.example.com`（无 https） | `__________________` | `[ ] 是` | 同上 |
 | `FILE_HOST` | `f.example.com`（无 https） | `__________________` | `[ ] 是` | 同上 |
+| `S3_PUBLIC_HOST` | `s3.example.com`（无 https，内置 MinIO 必配） | `__________________` | `[ ] 是 / 外置跳过` | 同上 |
+| `S3_PUBLIC_ENDPOINT` | `https://s3.example.com`（内置 MinIO 必配） | `__________________` | `[ ] 是 / 外置跳过` | 同上 |
 | `SAAS_TARGET` | `origin.example.com`（无 https） | `__________________` | `[ ] 是 / 暂不启用` | Caddy 按需 / CF for SaaS |
 | `TRUSTED_PROXY_CIDRS` | `127.0.0.1/32` | `__________________` | — | 反代网段 CIDR |
 

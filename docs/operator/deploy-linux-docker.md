@@ -1,6 +1,6 @@
-# 独立教程：无面板 Linux + Docker Compose 部署 Linketic v1.1.6
+# 独立教程：无面板 Linux + Docker Compose 部署 Linketic v1.1.7
 
-> **适用版本**：Linketic v1.1.6（`linux/amd64`）  
+> **适用版本**：Linketic v1.1.7（`linux/amd64`）  
 > **适用读者**：使用干净 Linux 服务器、不安装宝塔或 1Panel 的站长（**无需先读其他教程**）  
 > **操作账号**：FinalShell SSH（`root` 或具 `sudo` 权限的用户）  
 > **目标机器**：Debian 12 / 13 或 Ubuntu 22.04 / 24.04 LTS（`x86_64`）  
@@ -25,14 +25,14 @@ docker version && docker compose version
 ## 2. 下载、校验并解压 Docker 发行包
 
 1. **在 Windows 下载 Release 中的 3 个文件**（忽略 `Source code` 与原生安装版 `linux-amd64.tar.gz`）：
-   - `linketic-v1.1.6-docker-bundle.tar.gz`
-   - `linketic-v1.1.6-docker-images-amd64.tar.gz`
+   - `linketic-v1.1.7-docker-bundle.tar.gz`
+   - `linketic-v1.1.7-docker-images-amd64.tar.gz`
    - `SHA256SUMS`
 2. **在 Windows PowerShell 校验**：
 
 ```powershell
 Set-Location "$env:USERPROFILE\Downloads"
-Get-FileHash -Algorithm SHA256 .\linketic-v1.1.6-docker-bundle.tar.gz, .\linketic-v1.1.6-docker-images-amd64.tar.gz
+Get-FileHash -Algorithm SHA256 .\linketic-v1.1.7-docker-bundle.tar.gz, .\linketic-v1.1.7-docker-images-amd64.tar.gz
 Get-Content .\SHA256SUMS
 ```
 
@@ -47,7 +47,7 @@ sudo mkdir -p /opt/linketic-docker && sudo chmod 750 /opt/linketic-docker
 ```bash
 cd /opt/linketic-docker
 sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf linketic-v1.1.6-docker-bundle.tar.gz --no-same-owner -C /opt/linketic-docker
+tar -xzf linketic-v1.1.7-docker-bundle.tar.gz --no-same-owner -C /opt/linketic-docker
 ls -la /opt/linketic-docker/linux
 ```
 
@@ -58,11 +58,11 @@ ls -la /opt/linketic-docker/linux
 ## 3. 导入预编译应用镜像
 
 ```bash
-docker load -i /opt/linketic-docker/linketic-v1.1.6-docker-images-amd64.tar.gz
+docker load -i /opt/linketic-docker/linketic-v1.1.7-docker-images-amd64.tar.gz
 docker images | grep linketic
 ```
 
-   预期输出：显示固定版本标签 `linketic/linketic:1.1.6`（架构 `linux/amd64`，**无 `latest`**）。注：当前离线镜像归档**仅包含应用镜像**，不包含基础依赖镜像（`postgres:16-alpine`、`redis:7-alpine`、`clickhouse/clickhouse-server:24.12-alpine` 与 MinIO），首次启动时由服务器拉取。
+   预期输出：显示固定版本标签 `linketic/linketic:1.1.7`（架构 `linux/amd64`，**无 `latest`**）。注：当前离线镜像归档**仅包含应用镜像**，不包含基础依赖镜像（`postgres:16-alpine`、`redis:7-alpine`、`clickhouse/clickhouse-server:24.12-alpine` 与 MinIO），首次启动时由服务器拉取。
 
 ---
 
@@ -74,7 +74,7 @@ bash ./docker-ctl.sh init-env --domain example.com
 bash ./docker-ctl.sh check
 ```
 
-   预期输出：自动生成 `0600` 权限的 `/opt/linketic-docker/linux/.env`（写入域名、7 组强随机密钥并同步全部数据库/Redis/ClickHouse/MinIO 连接串），且 `check` 打印「编排文件与环境变量静默校验通过（未回显任何密钥）」。
+   预期输出：自动生成 `0600` 权限的 `/opt/linketic-docker/linux/.env`（写入域名、7 组强随机密钥、`S3_PUBLIC_HOST=s3.<主域>`、`S3_PUBLIC_ENDPOINT=https://s3.<主域>` 并同步全部数据库/Redis/ClickHouse/MinIO 连接串），且 `check` 打印「编排文件与环境变量静默校验通过（未回显任何密钥）」。
    - 把 `example.com` 换为你的主域名；国内单区加 `--region cn`。**完成后立刻离线备份 `.env`！**
    - 第 7、8 节的邮件 / Google / GitHub / WebRisk / ClamAV / Cloudflare / Stripe **首次安装可全部留空**，启动后登录运营后台按需配置。
    - 如需**外置** PostgreSQL/Redis/ClickHouse/S3，再手动调整 `.env` 对应 DSN/Endpoint 与 `COMPOSE_PROFILES`。
@@ -92,6 +92,8 @@ ss -tulpn | grep -E ':(80|443)\s' || echo "80/443 空闲，可启动自带 Caddy
 USE_GATEWAY=1 bash ./docker-ctl.sh up
 ```
 
+   （确保 `www`/`app`/`admin`/`s`/`f` 及内置 MinIO 直传域 `s3.example.com` 的 DNS A 记录均指向本服务器 IP，自带 Caddy 网关会自动申请 HTTPS 证书并处理 SigV4 `Host` 透传与浏览器直传 CORS。）
+
 ### 选项 B：服务器已有 Nginx / Caddy 等网关占用 `80/443`
 
 ```bash
@@ -99,7 +101,7 @@ cd /opt/linketic-docker/linux
 bash ./docker-ctl.sh up
 ```
 
-   （此时内网网关仅绑定 `127.0.0.1:18088`（`GATEWAY_HTTP_PORT`），请将本机已有网关的 5 个域名转发至该回环端口，**绝不抢占 80/443**。）
+   （此时内网网关仅绑定 `127.0.0.1:18088`（`GATEWAY_HTTP_PORT`），请将本机已有网关的 5 个业务域名以及内置 MinIO 直传域 `s3.example.com` 转发至该回环端口并保留原始 `Host` 头与 `client_max_body_size 512m`，**绝不抢占 80/443**。）
 
 等待约 20–45 秒后检查状态与版本：
 
@@ -108,7 +110,7 @@ bash ./docker-ctl.sh status
 bash ./docker-ctl.sh version
 ```
 
-   预期输出：`init` 容器已幂等完成 `001`–`008` 迁移并正常退出（exit 0），其余服务均为 `healthy` / `running`，且 `version` 返回 `1.1.6` 与 `deploy_mode: "docker"`。
+   预期输出：`init` 容器已幂等完成 `001`–`008` 迁移并正常退出（exit 0），其余服务均为 `healthy` / `running`，且 `version` 返回 `1.1.7` 与 `deploy_mode: "docker"`。
 
 ---
 
@@ -143,8 +145,8 @@ bash ./docker-ctl.sh admin-init
 | 备份 PostgreSQL 与配置元信息 | `bash ./docker-ctl.sh backup` |
 | 核验备份归档完整性 | `bash ./docker-ctl.sh verify-backup <备份文件>` |
 | 恢复备份到当前空库 | `bash ./docker-ctl.sh restore <备份文件>` |
-| 保留数据升级版本 | 先 `backup` → `docker load -i <新镜像>` → `bash ./docker-ctl.sh upgrade linketic/linketic:<新版本>` |
-| 回滚到上一稳定镜像 | `bash ./docker-ctl.sh rollback linketic/linketic:1.1.4`（**严禁加 `-v` 删卷！**） |
+| 保留数据升级（如 `v1.1.6` → `v1.1.7`） | 先 `backup` → 解压新 bundle（勿覆盖 `.env`）并 `docker load` → 补齐 `S3_PUBLIC_HOST`/`S3_PUBLIC_ENDPOINT` → `bash ./docker-ctl.sh upgrade linketic/linketic:1.1.7`（自带网关加 `USE_GATEWAY=1`） |
+| 回滚到上一稳定镜像 | `bash ./docker-ctl.sh rollback linketic/linketic:1.1.6`（**严禁加 `-v` 删卷！**） |
 | 发布门禁校验 | `bash ./docker-ctl.sh release-gate` |
 
 > **安全警示**：**绝不**执行 `docker compose down -v` 或 `docker system prune -a --volumes`——那会永久删除数据库和用户上传的文件！

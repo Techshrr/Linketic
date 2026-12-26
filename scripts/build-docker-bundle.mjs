@@ -362,6 +362,7 @@ function main() {
       __ADMIN_HOST__: "admin.example.com",
       __SHORT_HOST__: "s.example.com",
       __FILE_HOST__: "f.example.com",
+      __S3_HOST__: "s3.example.com",
       __GATEWAY_PORT__: "18088",
     },
   );
@@ -385,6 +386,7 @@ function main() {
       __ADMIN_HOST__: "admin.example.com",
       __SHORT_HOST__: "s.example.com",
       __FILE_HOST__: "f.example.com",
+      __S3_HOST__: "s3.example.com",
     },
   );
 

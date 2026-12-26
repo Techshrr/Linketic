@@ -1,0 +1,26 @@
+# 宝塔面板 Nginx 反向代理站点配置模板：内置对象存储公网直传域（__S3_HOST__）
+# 使用方式：
+#   1) 在 DNS 将 __S3_HOST__（A 记录）解析到本服务器 IP；
+#   2) 在宝塔「网站 → 添加站点」为 __S3_HOST__ 创建纯静态站点、申请 SSL 证书并开启强制 HTTPS；
+#   3) 将下列规则放入站点配置文件 server { ... } 内（上游指向内网网关 http://127.0.0.1:__GATEWAY_PORT__）。
+# 关键防坑：
+#   - 必须保留 `proxy_set_header Host $host;`（透传原始 __S3_HOST__），严禁改写为 127.0.0.1 或 minio:9000，否则 AWS SigV4 签名必报 SignatureDoesNotMatch；
+#   - 大文件直传须保留 `client_max_body_size 512m;`（按需可调大）与 `proxy_request_buffering off;`；
+#   - 严禁加 basic_auth、严禁拦截 OPTIONS 预检，切勿在 Nginx 额外叠加重复的 Access-Control-Allow-Origin（CORS 与 ETag 暴露头已由内网网关按 APP_ORIGIN 精确下发）；
+#   - MinIO 仍保持私有桶，严禁设匿名公开读，一切读写均受预签名 URL 过期时间与签名校验保护。
+
+location / {
+    proxy_pass http://127.0.0.1:__GATEWAY_PORT__;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Connection "";
+    proxy_connect_timeout 10s;
+    proxy_send_timeout 300s;
+    proxy_read_timeout 300s;
+    proxy_buffering off;
+    proxy_request_buffering off;
+    client_max_body_size 512m;
+}

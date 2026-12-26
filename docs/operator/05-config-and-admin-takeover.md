@@ -1,6 +1,6 @@
 # 05 · 配置参考与首次接管
 
-> **适用版本**：Linketic v1.1.6  
+> **适用版本**：Linketic v1.1.7  
 > **前提条件**：已完成全新安装并生成 `.env`  
 > **操作账号**：Linux `root`/`sudo`（环境变量与 `admin init`）+ 超级管理员（运营后台）  
 > **目标机器**：目标 Linux 服务器 + 浏览器运营后台  
@@ -57,7 +57,9 @@ openssl rand -base64 32   # 分别用于 SESSION_SECRET、FIELD_ENCRYPTION_KEY�
 | **PostgreSQL 连接** | `POSTGRES_DSN` | **高密** | 重启生效 | 正式环境建议使用运行角色；升级脚本自动解析为 `0600` 临时 `PGPASSFILE` |
 | Redis 连接 | `REDIS_URL` | **高密** | 重启生效 | 例：`redis://:密码@127.0.0.1:6379/0` |
 | ClickHouse 连接 | `CLICKHOUSE_DSN` | **高密** | 重启生效 | 例：`http://用户:密码@127.0.0.1:8123/linketic_analytics` |
-| S3/R2 端点 | `S3_ENDPOINT` | 普通 | 重启生效 | DB 优先、env 兜底；DB 读失败拒绝静默回退 |
+| S3/R2 内网端点 | `S3_ENDPOINT` | 普通 | 重启生效 | 服务端读写端点（内置 MinIO 为 `http://minio:9000`）；DB 优先、env 兜底，DB 读失败拒绝静默回退 |
+| S3 公网直传端点 | `S3_PUBLIC_ENDPOINT` | 普通 | 重启生效 | 浏览器 HTTPS 分片直传预签名端点（如 `https://s3.example.com`）；支持后台 `/settings/storage` 配置；空时按 `S3_PUBLIC_HOST` 派生 |
+| S3 公网反代域名 | `S3_PUBLIC_HOST` | 普通 | 重启网关 | Docker 网关反代至 `minio:9000` 的独立域名（如 `s3.example.com`），透传 SigV4 `Host` 并处理精确 `APP_ORIGIN` CORS |
 | 私有桶名称 | `S3_PRIVATE_BUCKET` | 普通 | 重启生效 | **严禁**设为公开可读桶 |
 | S3 区域 | `S3_REGION` | 普通 | 重启生效 | Cloudflare R2 填 `auto` |
 | S3 Access Key | `S3_ACCESS_KEY_ID` | **高密** | 重启生效 | 兼容 `S3_ACCESS_KEY` 别名 |
@@ -118,7 +120,7 @@ bash ./docker-ctl.sh admin-init
 
 1. **目标与当前画面**：打开 `https://admin.example.com/login`，使用刚创建的邮箱与密码登录。
 2. **操作入口**：浏览器 → `https://admin.example.com` → 左侧菜单「运维与安全」→「员工管理」。
-3. **操作要点**：确认顶部角色显示「超级管理员 · Root 直通」。日常审核/客服/财务建议另建对应岗位账号（`security` / `review` / `support` / `finance` / `ops`），遵循最小权限原则。
+3. **操作要点**：确认顶部角色显示「超级管理员」。日常审核/客服/财务建议另建对应岗位账号（`security` / `review` / `support` / `finance` / `ops`），遵循最小权限原则。
 4. **权限不足排查**：若某岗位员工打开设置页提示 403，属于服务端权限隔离正常工作，需由 `super_admin` 调整或操作。
 
 ![运营工作台脱敏截图](../assets/previews/admin-overview-1440-light.png)

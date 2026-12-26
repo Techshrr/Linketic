@@ -150,6 +150,7 @@ cmd_init_env() {
     -e "s|^FILE_HOST=.*|FILE_HOST=f.${domain}|" \
     -e "s|^SAAS_TARGET=.*|SAAS_TARGET=s.${domain}|" \
     -e "s|^S3_PUBLIC_HOST=.*|S3_PUBLIC_HOST=s3.${domain}|" \
+    -e "s|^S3_PUBLIC_ENDPOINT=.*|S3_PUBLIC_ENDPOINT=https://s3.${domain}|" \
     -e "s|^TRUSTED_PROXY_CIDRS=.*|TRUSTED_PROXY_CIDRS=127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16|" \
     -e "s|^CADDY_ASK_ALLOWED_CIDRS=.*|CADDY_ASK_ALLOWED_CIDRS=127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16|" \
     -e "s|^SESSION_SECRET=.*|SESSION_SECRET=${ss}|" \
@@ -169,6 +170,7 @@ cmd_init_env() {
   mv "${ENV_FILE}.tmp" "${ENV_FILE}"
   info "已生成 ${ENV_FILE}（权限 0600，主域名=${domain}，区域=${region}，未回显任何密钥）"
   info "已自动填充 7 组强随机密钥/密码并同步 PostgreSQL/Redis/ClickHouse/MinIO 连接串"
+  info "已配置对象存储公网直传端点：S3_PUBLIC_HOST=s3.${domain} / S3_PUBLIC_ENDPOINT=https://s3.${domain}（使用内置 MinIO 时请为 s3.${domain} 配置 DNS 与 HTTPS 反代）"
   info "第 7、8 节第三方配置（邮件/OAuth/风控/扫描/支付）可留空，启动后在运营后台按需填写"
   info "重要：请立即将 ${ENV_FILE} 离线安全备份（丢失 FIELD_ENCRYPTION_KEY 将无法解密历史密文）"
 }
@@ -201,6 +203,26 @@ cmd_check() {
   fi
   if [[ -n "${rd_pw}" && "${rd_url}" != *"@"* ]]; then
     die "${ENV_FILE} 已设置 REDIS_PASSWORD，但 REDIS_URL 未携带密码认证！请改为 redis://:<密码>@redis:6379/0（否则 core-api/worker 会报 redis_connect_failed）"
+  fi
+  local app_origin s3_ep s3_ep_lower s3_pub_ep s3_pub_host
+  app_origin="$(read_env_val APP_ORIGIN)"
+  s3_ep="$(read_env_val S3_ENDPOINT)"
+  s3_ep_lower="$(printf '%s' "${s3_ep}" | tr '[:upper:]' '[:lower:]')"
+  s3_pub_ep="$(read_env_val S3_PUBLIC_ENDPOINT)"
+  s3_pub_host="$(read_env_val S3_PUBLIC_HOST)"
+  if [[ "${app_origin}" == https://* && "${s3_ep_lower}" == http://*minio* ]]; then
+    if [[ -z "${s3_pub_ep}" ]]; then
+      if [[ -n "${s3_pub_host}" ]]; then
+        printf '[docker-ctl][WARN] 检测到 APP_ORIGIN 为 HTTPS 且使用内置 MinIO（%s），当前未显式设置 S3_PUBLIC_ENDPOINT（系统将按 S3_PUBLIC_HOST=%s 派生 https://%s）；建议在 %s 中显式补充 S3_PUBLIC_ENDPOINT=https://%s，并为 %s 配置 DNS 与 HTTPS 反向代理。\n' \
+          "${s3_ep}" "${s3_pub_host}" "${s3_pub_host}" "${ENV_FILE}" "${s3_pub_host}" "${s3_pub_host}" >&2
+      else
+        printf '[docker-ctl][WARN] 检测到 APP_ORIGIN 为 HTTPS 且使用内置 MinIO（%s），但未配置 S3_PUBLIC_ENDPOINT（且 S3_PUBLIC_HOST 为空）！浏览器 HTTPS 页面直传内网 HTTP 地址将触发 Mixed Content 导致文件无法上传；请在 %s 补充 S3_PUBLIC_HOST=s3.<主域> 与 S3_PUBLIC_ENDPOINT=https://s3.<主域>，并在 DNS 与面板中为 s3.<主域> 配置 HTTPS 反代。\n' \
+          "${s3_ep}" "${ENV_FILE}" >&2
+      fi
+    elif [[ "${s3_pub_ep}" != https://* ]]; then
+      printf '[docker-ctl][WARN] 检测到 APP_ORIGIN 为 HTTPS，但 S3_PUBLIC_ENDPOINT=%s 不是 https:// 地址！浏览器直传文件将被拦截（Mixed Content），请改为 https://s3.<主域>。\n' \
+        "${s3_pub_ep}" >&2
+    fi
   fi
   # 静默校验，严禁将展开后含秘密的配置打印到终端或日志
   dc config -q
@@ -335,7 +357,7 @@ cmd_restore() {
 
 cmd_upgrade() {
   local new_image="${1:-}"
-  [[ -n "${new_image}" ]] || die "请指定新版本镜像（例如：linketic/linketic:1.1.6）"
+  [[ -n "${new_image}" ]] || die "请指定新版本镜像（例如：linketic/linketic:1.1.7）"
   check_env
   local prev_image
   prev_image="$(read_env_val LINKETIC_IMAGE)"
@@ -353,7 +375,7 @@ cmd_upgrade() {
 
 cmd_rollback() {
   local old_image="${1:-}"
-  [[ -n "${old_image}" ]] || die "请指定要回滚的历史镜像标签（例如：linketic/linketic:1.1.5）"
+  [[ -n "${old_image}" ]] || die "请指定要回滚的历史镜像标签（例如：linketic/linketic:1.1.6）"
   check_env
   info "正在回滚至镜像：${old_image}（保留所有数据卷，不执行破坏性 DDL）..."
   sed -i -E "s|^LINKETIC_IMAGE=.*|LINKETIC_IMAGE=${old_image}|" "${ENV_FILE}"

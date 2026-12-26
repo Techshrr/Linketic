@@ -45,6 +45,20 @@ extract_scheme() {
   fi
 }
 
+# 判断主机名是否为合法公网域名（排除空值、localhost、IPv4/IPv6）
+is_public_domain() {
+  local h="${1:-}"
+  h="$(printf '%s' "${h}" | tr '[:upper:]' '[:lower:]')"
+  [[ -n "${h}" ]] || return 1
+  [[ "${h}" == *.* ]] || return 1
+  [[ "${h}" != "localhost" && "${h}" != *.localhost ]] || return 1
+  [[ "${h}" != *:* && "${h}" != *"["* && "${h}" != *"]"* ]] || return 1
+  if [[ "${h}" =~ ^[0-9]+(\.[0-9]+){3}$ ]]; then
+    return 1
+  fi
+  return 0
+}
+
 # 安全解析 POSTGRES_DSN 的主机和端口并等待 TCP 就绪（不把含密码 DSN 传入命令行或日志）
 wait_for_postgres() {
   local dsn="${POSTGRES_DSN:-}"
@@ -178,10 +192,43 @@ render_caddyfile() {
   admin_host="$(extract_host "${STAFF_ORIGIN:-}")"
   short_host="$(extract_host "${SHORT_HOST:-}")"
   file_host="$(extract_host "${FILE_HOST:-}")"
-  s3_host="$(extract_host "${S3_PUBLIC_HOST:-}")"
 
   if [[ -z "${web_host}" || -z "${app_host}" || -z "${admin_host}" || -z "${short_host}" || -z "${file_host}" ]]; then
     die "网关启动缺少必要域名变量（WEB_ORIGIN / APP_ORIGIN / STAFF_ORIGIN / SHORT_HOST / FILE_HOST）"
+  fi
+
+  local app_origin="${APP_ORIGIN:-}"
+  app_origin="${app_origin%/}"
+  if [[ "${app_origin}" != http://* && "${app_origin}" != https://* ]]; then
+    app_origin="$(extract_scheme "${WEB_ORIGIN:-https://}")://${app_host}"
+  fi
+
+  local s3_ep_lower s3_ep_host s3_pub_ep_host
+  s3_ep_lower="$(printf '%s' "${S3_ENDPOINT:-}" | tr '[:upper:]' '[:lower:]')"
+  s3_ep_host="$(extract_host "${S3_ENDPOINT:-}")"
+  s3_pub_ep_host="$(extract_host "${S3_PUBLIC_ENDPOINT:-}")"
+
+  s3_host="$(extract_host "${S3_PUBLIC_HOST:-}")"
+  if [[ -z "${s3_host}" && -n "${s3_pub_ep_host}" ]]; then
+    # 仅在内置 MinIO（或未指定 S3_ENDPOINT）或公网端点主机与内网 S3 主机不同时，由本机网关反代
+    if [[ -z "${s3_ep_host}" || "${s3_ep_lower}" == *minio* || "${s3_pub_ep_host}" != "${s3_ep_host}" ]]; then
+      s3_host="${s3_pub_ep_host}"
+    fi
+  fi
+  if [[ -z "${s3_host}" && "${s3_ep_lower}" == *minio* ]] && is_public_domain "${web_host}"; then
+    local base_domain="${web_host#www.}"
+    if is_public_domain "${base_domain}"; then
+      s3_host="s3.${base_domain}"
+      log "未显式配置 S3_PUBLIC_HOST/S3_PUBLIC_ENDPOINT，已按内置 MinIO 自动派生公网反代域名：${s3_host}"
+    fi
+  fi
+  if [[ -n "${s3_host}" ]]; then
+    case "${s3_host}" in
+      "${web_host}"|"${app_host}"|"${admin_host}"|"${short_host}"|"${file_host}")
+        log "警告：S3 反代域名 ${s3_host} 与既有站点域名冲突，跳过附加独立 S3 网关块"
+        s3_host=""
+        ;;
+    esac
   fi
 
   local core_upstream="${CORE_API_UPSTREAM:-core-api:18080}"
@@ -194,37 +241,80 @@ render_caddyfile() {
 
   local s3_block=""
   if [[ -n "${s3_host}" ]]; then
+    local s3_site_addr s3_real_ip s3_proto
     if [[ "${mode}" == "tls" ]]; then
-      s3_block="$(cat <<EOF
-${s3_host} {
-  request_body {
-    max_size 512MB
-  }
-  reverse_proxy ${s3_upstream} {
-    header_up Host {upstream_hostport}
-    header_up X-Real-IP {remote_host}
-    header_up X-Forwarded-Proto {scheme}
-    flush_interval -1
-  }
-}
-EOF
-)"
+      s3_site_addr="${s3_host}"
+      s3_real_ip="{remote_host}"
+      s3_proto="{scheme}"
     else
-      s3_block="$(cat <<EOF
-http://${s3_host}:${http_port} {
+      s3_site_addr="http://${s3_host}:${http_port}"
+      s3_real_ip="{http.request.header.X-Real-IP}"
+      s3_proto="{http.request.header.X-Forwarded-Proto}"
+    fi
+
+    s3_block="$(cat <<EOF
+${s3_site_addr} {
   request_body {
     max_size 512MB
   }
-  reverse_proxy ${s3_upstream} {
-    header_up Host {upstream_hostport}
-    header_up X-Real-IP {remote_host}
-    header_up X-Forwarded-Proto {header.X-Forwarded-Proto}
-    flush_interval -1
+
+  @cors_preflight {
+    method OPTIONS
+    header Origin "${app_origin}"
+  }
+  handle @cors_preflight {
+    header Access-Control-Allow-Origin "${app_origin}"
+    header Access-Control-Allow-Methods "PUT, GET, HEAD, OPTIONS"
+    header Access-Control-Allow-Headers "Content-Type, Content-MD5, Authorization, x-amz-content-sha256, x-amz-date, x-amz-security-token, x-amz-user-agent, x-amz-checksum-crc32"
+    header Access-Control-Expose-Headers "ETag"
+    header Access-Control-Max-Age "3600"
+    header Vary "Origin"
+    respond "" 204
+  }
+
+  @cors_origin {
+    header Origin "${app_origin}"
+  }
+  handle @cors_origin {
+    header {
+      Access-Control-Allow-Origin "${app_origin}"
+      Access-Control-Expose-Headers "ETag"
+      Vary "Origin"
+      defer
+    }
+    reverse_proxy ${s3_upstream} {
+      header_up Host {host}
+      header_up X-Real-IP ${s3_real_ip}
+      header_up X-Forwarded-Proto ${s3_proto}
+      header_down -Access-Control-Allow-Origin
+      header_down -Access-Control-Allow-Methods
+      header_down -Access-Control-Allow-Headers
+      header_down -Access-Control-Expose-Headers
+      header_down -Access-Control-Max-Age
+      header_down -Access-Control-Allow-Credentials
+      header_down -Vary
+      flush_interval -1
+    }
+  }
+
+  handle {
+    reverse_proxy ${s3_upstream} {
+      header_up Host {host}
+      header_up X-Real-IP ${s3_real_ip}
+      header_up X-Forwarded-Proto ${s3_proto}
+      header_down -Access-Control-Allow-Origin
+      header_down -Access-Control-Allow-Methods
+      header_down -Access-Control-Allow-Headers
+      header_down -Access-Control-Expose-Headers
+      header_down -Access-Control-Max-Age
+      header_down -Access-Control-Allow-Credentials
+      flush_interval -1
+    }
   }
 }
 EOF
 )"
-    fi
+    log "已启用对象存储公网反代：${s3_site_addr} -> ${s3_upstream}（SigV4 Host 透传，CORS Origin=${app_origin}）"
   fi
 
   mkdir -p "${CADDY_WORK_DIR}"

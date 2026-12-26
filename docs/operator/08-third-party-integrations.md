@@ -1,6 +1,6 @@
 # 08 · 真实第三方服务接入
 
-> **适用版本**：Linketic v1.1.6  
+> **适用版本**：Linketic v1.1.7  
 > **前提条件**：已完成基础部署并可登录运营后台（`super_admin`）  
 > **操作账号**：各第三方云平台管理员 + Linketic `super_admin` + 服务器 SSH  
 > **目标机器**：第三方控制台 → Linketic 后台 / `.env`  
@@ -37,7 +37,7 @@
 - **状态**：已实现，缺真实凭证未联调。可能费用：免费（Google Cloud OAuth 同意屏幕）。
 - **在哪里申请**：Google Cloud Console → API 和服务 → 凭据 → 创建 OAuth 客户端 ID（应用类型：**Web 应用**）（核对入口：`https://console.cloud.google.com/apis/credentials`，核对时间 2026-12）。
 - **哪些值填哪里**：
-  - 在 Google 后台「**已获授权的 JavaScript 来源**」填入 `https://app.example.com`（不带末尾斜杠）。
+  - **关键必填项（勿漏配！）**：在 Google Cloud Console 凭据的「**已获授权的 JavaScript 来源（Authorized JavaScript origins）**」中精确填入 **`https://app.<主域>`**（例如 `https://app.example.com`，**不带末尾斜杠**，不要错填 `www` 或 `admin`）。运营后台「系统设置 → 基础与品牌」已直接提供一键只读复制框。
   - 复制 `Client ID` 和 `Client Secret`，填入 Linketic 后台「系统设置 → 基础与品牌」→ Google 登录（或 `.env` 中 `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`；`GOOGLE_JWKS_URL` 默认谷歌官方地址一般留空）。
 - **如何启用**：后台勾选「启用 Google 登录」并将认证模式切为 `oidc`（生产 `.env` 设 `AUTH_MODE=oidc`）。
 - **成功现象**：访问 `https://app.example.com/login` 显示 Google 登录按钮；点击完成授权后可登录/注册（同邮箱会提示绑定 `link_required`）。
@@ -97,7 +97,8 @@
 - **状态**：已实现（S3 兼容 SigV4），待云端真实凭证联调。费用：按 R2 存储/操作量计费（免费额度外按官方收费）。
 - **在哪里申请**：Cloudflare Dashboard → R2 → 创建**私有桶**（严禁开启公开 R2.dev 或公开域名）→ 管理 R2 API 令牌（仅限该桶对象读写）。
 - **哪些值填哪里**：后台「系统设置 → 存储与分发」或 `.env`：
-  - `S3_ENDPOINT`：`https://<ACCOUNT_ID>.r2.cloudflarestorage.com`
+  - `S3_ENDPOINT`：`https://<ACCOUNT_ID>.r2.cloudflarestorage.com`（服务端内网/出站访问端点）
+  - `S3_PUBLIC_ENDPOINT`：外置 R2 时可留空（自动回退至 `S3_ENDPOINT`）或填写相同地址；**不要**设置 `S3_PUBLIC_HOST` 让本机网关错误接管 R2 域名
   - `S3_PRIVATE_BUCKET`：你的私有桶名
   - `S3_REGION`：`auto`
   - `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY`：令牌密钥
@@ -107,11 +108,14 @@
 - **失败排查**：上传卡住无 ETag → 检查 CORS `ExposeHeaders`；返回 503 → 核查端点/密钥或 DB 解密是否失败（系统拒绝静默回退）。
 - **如何关闭**：清掉或切换回内置 MinIO（Docker 路线），注意迁移历史对象否则旧文件无法下载。
 
-## 7. S3 兼容存储（AWS S3 / MinIO / 阿里云 OSS S3 协议等）
+## 7. S3 兼容存储（AWS S3 / 内置 MinIO / 阿里云 OSS S3 协议等）
 
-- **状态**：已实现并在本地 MinIO 完整实测（上传、Range 206、彻底删除）。
-- **配置方法**：与第 6 节完全一致，填写对应供应商的 `S3_ENDPOINT`、`S3_PRIVATE_BUCKET`、`S3_REGION`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY`；必须为**私有桶**并配置 `ExposeHeaders: ["ETag"]`。
-- **注意**：修改连接参数后需重启服务。
+- **状态**：已实现并在本地与 Docker 内置 MinIO 完整实测（公网 HTTPS 直传、Range 206、彻底删除）。
+- **配置方法**：与第 6 节基本一致，但若使用 **Docker 内置 MinIO**（或内网自建 MinIO）需注意区分两个端点：
+  - `S3_ENDPOINT`：服务端内网访问地址（例如 `http://minio:9000`），供 `core-api`、`worker`、`edge-router` 在容器内网读写。
+  - `S3_PUBLIC_ENDPOINT`（及 `S3_PUBLIC_HOST`）：浏览器 HTTPS 直传公网地址（例如 `https://s3.example.com` / `s3.example.com`），供预签名分片上传 URL 使用，**避免 HTTPS 页面直传 `http://minio:9000` 触发 Mixed Content**。
+  - **反向代理与 SigV4 铁律**：在宝塔 Nginx、1Panel OpenResty 或 Caddy 反代 `s3.<主域>` 时，**必须保留原始 `Host` 头（`proxy_set_header Host $host;` / `header_up Host {host}`）**，严禁改写为 `minio:9000` 或 `127.0.0.1`，否则 MinIO 验签必报 `SignatureDoesNotMatch`。Linketic v1.1.7 内网网关已自动按 `APP_ORIGIN` 精确处理 `OPTIONS` 预检与 `Access-Control-Expose-Headers: ETag`；私有桶严禁改为匿名公开读。
+- **注意**：修改连接参数（含 `S3_PUBLIC_ENDPOINT`）后需重启 `core-api`、`worker`、`edge-router` 与 `gateway` 生效。
 
 ## 8. Cloudflare 自定义域名（Cloudflare for SaaS）
 
@@ -151,9 +155,15 @@
 
 ## 12. 人机验证（内置图形验证码 / Cloudflare Turnstile）
 
-- **状态**：**内置图形验证码已完整可用（零外部依赖）**；Cloudflare Turnstile 预留支持，需真实 Site Key 与 Secret Key。
-- **配置路径**：运营后台「系统设置 → 安全校验」（`/settings/captcha`），支持乐观锁防并发覆盖，密钥 AES-256-GCM 加密存库。
-- **如何关闭/回退**：若 Turnstile 网络不可达导致用户无法登录，可立即切回「内置图形验证码」并保存即时生效。
+- **状态**：**内置图形验证码已完整可用（零外部依赖）**；Cloudflare Turnstile 已完整支持，需真实 Site Key 与 Secret Key。
+- **在哪里申请**：Cloudflare Dashboard → Turnstile → 添加小组件（核对时间 2026-12）。
+- **关键必填项（必须放行三个子域名！）**：在 Cloudflare Turnstile 小组件的「**主机名管理（Hostname Management）**」中，**必须将以下三个子域名全部加入白名单**（运营后台 `/settings/captcha` 会根据当前运行域名自动列出并提供一键复制）：
+  - `app.<主域>`（用户控制台登录、注册与敏感操作）
+  - `admin.<主域>`（平台运营后台登录）
+  - `www.<主域>`（官网免登录举报等公开表单）
+  - **切勿只填根域名 `example.com` 或漏填任一子域**——Turnstile 不会默认放行未列入白名单的独立子域名，漏填会导致对应页面验证失败（错误码 `110200` / 域名不匹配）。
+- **配置路径**：运营后台「系统设置 → 安全校验」（`/settings/captcha`），支持乐观锁防并发覆盖，Secret Key 使用 AES-256-GCM 加密存库。
+- **如何关闭/回退**：若 Turnstile 域名配置错误或网络不可达导致用户无法登录，可立即切回「内置图形验证码」并保存即时生效。
 
 ## 13. Stripe 支付（订阅、预付、退款与 Webhook）
 

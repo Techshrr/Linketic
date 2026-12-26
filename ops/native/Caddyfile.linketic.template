@@ -19,6 +19,15 @@
 		}
 	}
 
+	# 显式允许跨子域预览官网 OG 分享图（供后台 /settings/seo 预览）
+	@og_card path /og-card.png
+	handle @og_card {
+		header Cross-Origin-Resource-Policy "cross-origin"
+		header Cache-Control "public, max-age=3600"
+		root * {{INSTALL_ROOT}}/static/web
+		file_server
+	}
+
 	handle {
 		root * {{INSTALL_ROOT}}/static/web
 		try_files {path} {path}/index.html {path}.html /404.html
