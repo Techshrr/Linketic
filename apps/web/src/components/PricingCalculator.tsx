@@ -92,15 +92,10 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
   const normalizedOrigin = effectiveAppOrigin.replace(/\/$/, "");
   const loginHref = `${normalizedOrigin}/login`;
 
-  // 优先读取运行时配置 apiOrigin，其次回退 build 期 PUBLIC_API_ORIGIN，避免静态站无 API 时报 404
+  // 默认走同源 /api/v1/plans，避免跨域请求控制面域名触发 CORS；离线或纯静态预览时平滑回退本地草案
   useEffect(() => {
-    const rc = (window as Window & { __LINKETIC_CONFIG__?: { apiOrigin?: string } }).__LINKETIC_CONFIG__;
-    const runtimeApi = rc && typeof rc.apiOrigin === "string" ? rc.apiOrigin.trim() : "";
-    const apiOrigin = runtimeApi || (import.meta.env.PUBLIC_API_ORIGIN as string | undefined)?.trim();
-    if (!apiOrigin) return;
-    const base = apiOrigin.replace(/\/$/, "");
     let cancelled = false;
-    fetch(`${base}/api/v1/plans`, { headers: { Accept: "application/json" } })
+    fetch("/api/v1/plans", { headers: { Accept: "application/json" } })
       .then(async (res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return (await res.json()) as { items?: PlanDraft[] };

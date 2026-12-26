@@ -26,7 +26,7 @@ import {
   type TicketPriority,
 } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { formatDateTime } from "../lib/resourceStatus";
+import { formatDateTime, formatRoleLabel } from "../lib/resourceStatus";
 
 const CATEGORY_OPTIONS: Array<{ value: CustomerTicketCategory; label: string }> = [
   { value: "support", label: "技术支持" },
@@ -190,7 +190,7 @@ export function TicketsPage() {
             kind="forbidden"
             title="请先登录查看工单支持"
             action={
-              <Link to="/login" className="lk-btn lk-btn-primary lk-btn-md no-underline">
+              <Link to="/login" className="lk-btn lk-btn-primary no-underline">
                 前往登录
               </Link>
             }
@@ -380,7 +380,7 @@ export function TicketsPage() {
                       <option value="">不关联特定空间</option>
                       {workspaces.map((ws) => (
                         <option key={ws.id} value={ws.id}>
-                          {ws.name}（{ws.slug}）
+                          {ws.name}（{formatRoleLabel(ws.role)}）
                         </option>
                       ))}
                     </Select>
@@ -449,10 +449,10 @@ export function TicketsPage() {
           </section>
         ) : null}
 
-        {/* 工单列表与详情双栏 */}
-        <section className="grid gap-6 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
+        {/* 工单列表与详情双栏（1280px+ 双栏并排，窄桌面单栏堆叠防元信息挤贴） */}
+        <section className="grid gap-6 xl:grid-cols-[minmax(0,340px)_minmax(0,1fr)]">
           {/* 左栏：筛选与工单列表 */}
-          <div className="dash-panel flex flex-col overflow-hidden lg:self-start">
+          <div className="dash-panel flex flex-col overflow-hidden xl:self-start">
             <div className="space-y-3 border-b border-[var(--line)] p-4">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-[var(--fg)]">
@@ -648,22 +648,22 @@ export function TicketsPage() {
                 </ol>
 
                 {/* 元信息 */}
-                <dl className="grid gap-3 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] p-4 text-xs sm:grid-cols-3">
-                  <div>
-                    <dt className="text-[var(--muted)]">提交 IP</dt>
-                    <dd className="lk-mono mt-1 font-medium text-[var(--fg)]">
+                <dl className="grid grid-cols-1 gap-x-6 gap-y-3 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] p-4 text-xs sm:grid-cols-2 xl:grid-cols-3">
+                  <div className="min-w-0">
+                    <dt className="text-[var(--muted)]">来源 IP</dt>
+                    <dd className="lk-mono mt-1 break-all font-medium text-[var(--fg)]">
                       {selectedTicket.created_ip || "未记录"}
                     </dd>
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <dt className="text-[var(--muted)]">创建时间</dt>
-                    <dd className="lk-tabular mt-1 font-medium text-[var(--fg)]">
+                    <dd className="lk-tabular mt-1 whitespace-nowrap font-medium text-[var(--fg)]">
                       {formatDateTime(selectedTicket.created_at)}
                     </dd>
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <dt className="text-[var(--muted)]">最近更新</dt>
-                    <dd className="lk-tabular mt-1 font-medium text-[var(--fg)]">
+                    <dd className="lk-tabular mt-1 whitespace-nowrap font-medium text-[var(--fg)]">
                       {formatDateTime(selectedTicket.updated_at)}
                     </dd>
                   </div>

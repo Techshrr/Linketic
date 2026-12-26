@@ -38,15 +38,15 @@ import { formatDecimalBytes } from "../lib/meta";
 function formatTierLabel(tier: string): string {
   switch (tier.toLowerCase()) {
     case "free":
-      return "免费版（Free）";
+      return "免费版";
     case "lite":
-      return "轻量版（Lite）";
+      return "轻量版";
     case "pro":
-      return "专业版（Pro）";
+      return "专业版";
     case "business":
-      return "商业版（Business）";
+      return "商业版";
     case "enterprise":
-      return "企业版（Enterprise）";
+      return "企业版";
     default:
       return tier;
   }
@@ -351,7 +351,7 @@ export function BillingPage() {
             </section>
 
             {/* 升级结账 */}
-            <section className="dash-panel max-w-4xl space-y-4 p-6">
+            <section className="dash-panel space-y-4 p-6">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-base font-semibold text-[var(--fg)]">
                   {isCheckoutDisabled ? "升级套餐（暂未开售）" : isLiveBilling ? "升级套餐" : "升级套餐（测试模式）"}
@@ -554,11 +554,11 @@ export function BillingPage() {
                 <p className="text-xs text-[var(--muted)]">
                   退款申请提交后将由财务岗位复核并按原路处理（累计已退不得超过实付金额）。
                 </p>
-                <Field label="待退款发票 ID">
+                <Field label="待退款发票编号">
                   {(props) => (
                     <TextInput
                       {...props}
-                      placeholder="UUID 格式发票 ID"
+                      placeholder="请输入发票编号"
                       value={refundInvoiceId}
                       onChange={(e) => setRefundInvoiceId(e.target.value)}
                     />

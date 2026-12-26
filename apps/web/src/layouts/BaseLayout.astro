@@ -35,7 +35,6 @@ const {
 } = Astro.props;
 
 const appOrigin = import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173";
-const apiOrigin = (import.meta.env.PUBLIC_API_ORIGIN || "").replace(/\/$/, "");
 const siteOrigin = (
   import.meta.env.PUBLIC_SITE_ORIGIN ||
   Astro.site?.toString() ||
@@ -109,7 +108,6 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
 <!doctype html>
 <html
   lang="zh-CN"
-  data-api-origin={apiOrigin}
   data-page-path={normalizedPath}
   data-static-noindex={noIndex ? "true" : "false"}
 >
@@ -308,12 +306,11 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
       (function syncPublicSeo() {
         try {
           const root = document.documentElement;
-          const rc = (window as Window & { __LINKETIC_CONFIG__?: { apiOrigin?: string } }).__LINKETIC_CONFIG__;
-          const apiBase = ((rc && typeof rc.apiOrigin === "string" ? rc.apiOrigin : "") || root.dataset.apiOrigin || "").replace(/\/$/, "");
           const currentPath = normalizeSeoPath(root.dataset.pagePath || window.location.pathname);
           const staticNoIndex = root.dataset.staticNoindex === "true";
 
-          fetch(`${apiBase}/api/v1/seo`, {
+          // 统一使用同源 /api/v1/seo，避免官网跨域请求控制面域名被 CORS 拦截
+          fetch("/api/v1/seo", {
             method: "GET",
             headers: { Accept: "application/json" },
           })

@@ -67,7 +67,7 @@ function RequireAuthGuard({ children, title }: { children: React.ReactNode; titl
             title="请先登录"
             description="个人中心页面仅对已登录账号开放。"
             action={
-              <Link to="/login" className="lk-btn lk-btn-primary lk-btn-md no-underline">
+              <Link to="/login" className="lk-btn lk-btn-primary no-underline">
                 前往登录
               </Link>
             }
@@ -217,10 +217,13 @@ export function SecurityPage() {
           },
         });
         if (googleLinkBtnRef.current) {
+          const isDarkTheme = document.documentElement.getAttribute("data-theme") === "dark";
           googleLinkBtnRef.current.innerHTML = "";
           gisId.renderButton(googleLinkBtnRef.current, {
-            theme: "outline",
-            size: "medium",
+            type: "standard",
+            theme: isDarkTheme ? "filled_black" : "outline",
+            size: "large",
+            shape: "rectangular",
             text: "continue_with",
             locale: "zh_CN",
           });
@@ -706,7 +709,7 @@ export function SecurityPage() {
           open={logoutAllOpen}
           onOpenChange={setLogoutAllOpen}
           title="确认退出所有设备？"
-          description="将递增账号会话版本（auth_epoch），立即使包括当前设备在内的全部浏览器会话失效。"
+          description="将立即使包括当前设备在内的全部浏览器会话失效，所有设备均需重新登录。"
           tone="danger"
           confirmLabel="确认全部退出"
           onConfirm={async () => {
@@ -982,7 +985,7 @@ export function PrivacyPage() {
               >
                 {hasActiveExport ? "导出生成中…" : "申请导出个人数据"}
               </Button>
-              <Link to="/tickets" className="lk-btn lk-btn-secondary lk-btn-md no-underline">
+              <Link to="/tickets" className="lk-btn lk-btn-secondary no-underline">
                 前往工单中心申请导出
               </Link>
               {lastJobId ? (

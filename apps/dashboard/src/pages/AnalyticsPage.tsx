@@ -34,6 +34,7 @@ import {
 import { useAuth } from "../lib/auth";
 import { buildScopePrefix, useScope } from "../lib/scope";
 import { formatDateTime } from "../lib/resourceStatus";
+import { formatJobStateZh } from "../lib/meta";
 
 const GROUP_OPTIONS: Array<{ value: StatsQueryInput["group_by"]; label: string }> = [
   { value: "timeseries", label: "时间趋势" },
@@ -158,7 +159,10 @@ export function AnalyticsPage() {
                 window.clearInterval(pollTimerRef.current);
                 pollTimerRef.current = null;
               }
-              setExportMsg({ tone: "danger", text: `导出任务失败（${latest.error_code ?? latest.state}）。` });
+              setExportMsg({
+                tone: "danger",
+                text: `导出任务未完成（当前状态：${formatJobStateZh(latest.state)}），请稍后重试。`,
+              });
             }
           })
           .catch(() => {
@@ -262,8 +266,8 @@ export function AnalyticsPage() {
         ) : null}
 
         {isDelayed ? (
-          <Alert tone="warn" title="统计数据延迟（analytics_delayed）">
-            分析库当前暂时不可用或正在同步积压事件。访客短链跳转与访问控制不受任何影响，请稍后点击刷新。
+          <Alert tone="warn" title="统计数据同步延迟">
+            分析服务当前暂时不可用或正在同步积压事件。访客短链跳转与访问控制不受任何影响，请稍后点击刷新。
           </Alert>
         ) : statsQuery.isError ? (
           <div className="dash-panel p-8">
@@ -281,7 +285,7 @@ export function AnalyticsPage() {
         ) : (
           <>
             {/* 核心指标汇总 */}
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
               <div className="dash-panel p-4">
                 <div className="text-xs text-[var(--muted)]">链接点击</div>
                 <div className="lk-tabular mt-1 text-2xl font-semibold text-[var(--fg)]">{totalClicks.toLocaleString()}</div>
@@ -382,7 +386,7 @@ export function AnalyticsPage() {
                       <th>点击</th>
                       <th>浏览</th>
                       <th>下载</th>
-                      <th>日 UV 之和（估算）</th>
+                      <th>日独立访客之和（估算）</th>
                       <th>流量</th>
                     </tr>
                   </thead>

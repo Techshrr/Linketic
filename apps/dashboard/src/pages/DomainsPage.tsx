@@ -22,6 +22,7 @@ import { createCustomDomain, detachCustomDomain, editCustomDomain, verifyCustomD
 import { getWorkspaceBill } from "../lib/apiM7";
 import { useAuth } from "../lib/auth";
 import { formatDateTime } from "../lib/resourceStatus";
+import { formatRegionZh } from "../lib/meta";
 import { buildScopePrefix, useScope } from "../lib/scope";
 
 const VERIFY_POLL_INTERVAL_MS = 1200;
@@ -318,7 +319,7 @@ export function DomainsPage() {
             <Link
               to="/w/$slug/billing"
               params={{ slug: currentWs.slug }}
-              className="lk-btn lk-btn-primary lk-btn-md whitespace-nowrap no-underline"
+              className="lk-btn lk-btn-primary whitespace-nowrap no-underline"
             >
               前往套餐与账单升级
             </Link>
@@ -393,6 +394,10 @@ export function DomainsPage() {
                 }
               />
             </div>
+          ) : domainsQuery.isLoading ? (
+            <div className="dash-panel p-4">
+              <TableSkeleton rows={3} cols={4} />
+            </div>
           ) : customDomains.length === 0 ? (
             <div className="dash-panel p-8">
               <EmptyState kind="empty" title="尚未绑定自定义域名" description="添加私有域名后，可在此查看 TXT/CNAME/DCV 记录与签发状态。" />
@@ -411,7 +416,7 @@ export function DomainsPage() {
                   records={mapDnsRecords(d)}
                   checking={checkingId === d.id}
                   checkDisabled={!canManage || d.state === "detaching" || d.state === "released"}
-                  scheduleNote={`当前版本 v${d.version} · 区域 ${d.region}`}
+                  scheduleNote={`当前版本 v${d.version} · 区域 ${formatRegionZh(d.region)}`}
                   defaultExpanded={d.state !== "active"}
                   onCheckNow={
                     canManage
@@ -557,8 +562,14 @@ export function DomainsPage() {
                   <tr key={d.id}>
                     <td className="lk-mono font-medium text-[var(--fg)]">{d.hostname}</td>
                     <td>{d.purpose === "short" ? "短网址" : d.purpose === "file" ? "文件分发" : "个人主页"}</td>
-                    <td className="lk-mono text-xs text-[var(--muted)]">{d.region}</td>
-                    <td className="text-xs text-[var(--ok)]">正常可用（平台托管）</td>
+                    <td className="text-xs text-[var(--muted)]">{formatRegionZh(d.region)}</td>
+                    <td>
+                      <StatusBadge
+                        tone={d.state === "active" ? "ok" : d.state === "suspended" || d.state === "failed" ? "danger" : "warn"}
+                        icon={d.state === "active" ? "ok" : d.state === "suspended" || d.state === "failed" ? "paused" : "pending"}
+                        label={d.state === "active" ? "正常可用（平台托管）" : stateLabelZh(d.state)}
+                      />
+                    </td>
                   </tr>
                 ))}
               </tbody>

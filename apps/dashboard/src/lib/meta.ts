@@ -110,6 +110,19 @@ export function formatDecimalBytes(bytes: number): string {
   return `${Number.isInteger(tb) ? tb : tb.toFixed(2).replace(/\.?0+$/, "")} TB`;
 }
 
+export function formatRegionZh(region: string | null | undefined): string {
+  switch ((region ?? "").trim().toLowerCase()) {
+    case "global":
+      return "全球区域";
+    case "cn":
+      return "中国内地";
+    case "":
+      return "默认区域";
+    default:
+      return region ?? "默认区域";
+  }
+}
+
 export function formatTierNameZh(tier: string): string {
   switch (tier.toLowerCase()) {
     case "free":

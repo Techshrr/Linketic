@@ -76,6 +76,10 @@ export function TrashPage() {
             <div className="p-8">
               <EmptyState kind="error" title="加载回收站失败" description={formatApiError(trashQuery.error)} />
             </div>
+          ) : trashQuery.isLoading ? (
+            <div className="p-4">
+              <TableSkeleton rows={4} cols={5} />
+            </div>
           ) : items.length === 0 ? (
             <div className="p-8">
               <EmptyState kind="empty" title="回收站为空" description="没有待恢复的已删除资源。" />

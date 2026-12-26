@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
+  Alert,
   BrandMark,
   Button,
   Icon,
@@ -14,6 +15,7 @@ import {
 import { useAuth } from "../lib/auth";
 import { useScope } from "../lib/scope";
 import { formatRoleLabel } from "../lib/resourceStatus";
+import { formatRegionZh } from "../lib/meta";
 
 interface NavItem {
   label: string;
@@ -36,11 +38,18 @@ export function DashboardShell({
 }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [refreshingWs, setRefreshingWs] = useState(false);
   const { scope } = useScope();
-  const { user, workspaces, logout } = useAuth();
+  const { user, workspaces, loading: authLoading, refreshAuth, logout } = useAuth();
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const activeSlug = scope.workspaceSlug ?? workspaces[0]?.slug ?? "personal-p";
+  const activeWs =
+    workspaces.find((ws) => ws.slug === scope.workspaceSlug) ??
+    workspaces[0] ??
+    null;
+  const activeSlug = activeWs?.slug ?? null;
+  const hasWorkspace = activeSlug !== null;
+  const regionLabel = formatRegionZh(activeWs?.region ?? scope.region);
 
   useEffect(() => {
     setDrawerOpen(false);
@@ -55,26 +64,31 @@ export function DashboardShell({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [drawerOpen]);
 
+  const wsRoute = (to: string): Pick<NavItem, "to" | "params" | "stageNote"> =>
+    activeSlug
+      ? { to, params: { slug: activeSlug } }
+      : { stageNote: "需可用空间" };
+
   const workspaceItems: NavItem[] = [
     { label: "控制台概览", icon: "stats", to: "/" },
-    { label: "资源库", icon: "url", to: "/w/$slug/resources", params: { slug: activeSlug } },
-    { label: "文件存储", icon: "file", to: "/w/$slug/files", params: { slug: activeSlug } },
-    { label: "文本分享", icon: "text", to: "/w/$slug/text", params: { slug: activeSlug } },
-    { label: "回收站", icon: "trash", to: "/w/$slug/trash", params: { slug: activeSlug } },
+    { label: "资源库", icon: "url", ...wsRoute("/w/$slug/resources") },
+    { label: "文件存储", icon: "file", ...wsRoute("/w/$slug/files") },
+    { label: "文本分享", icon: "text", ...wsRoute("/w/$slug/text") },
+    { label: "回收站", icon: "trash", ...wsRoute("/w/$slug/trash") },
     { label: "站内消息", icon: "notification", to: "/inbox" },
     { label: "申诉记录", icon: "report", to: "/appeals" },
     { label: "工单支持", icon: "warning", to: "/tickets" },
-    { label: "个人主页", icon: "bio", to: "/w/$slug/bio", params: { slug: activeSlug } },
+    { label: "个人主页", icon: "bio", ...wsRoute("/w/$slug/bio") },
   ];
 
   const governanceItems: NavItem[] = [
-    { label: "域名管理", icon: "domain", to: "/w/$slug/domains", params: { slug: activeSlug } },
-    { label: "成员与权限", icon: "team", to: "/w/$slug/members", params: { slug: activeSlug } },
-    { label: "操作审计", icon: "history", to: "/w/$slug/audit", params: { slug: activeSlug } },
-    { label: "空间设置", icon: "settings", to: "/w/$slug/settings", params: { slug: activeSlug } },
-    { label: "数据分析", icon: "stats", to: "/w/$slug/analytics", params: { slug: activeSlug } },
-    { label: "开发者 API", icon: "api", to: "/w/$slug/developers", params: { slug: activeSlug } },
-    { label: "套餐与账单", icon: "billing", to: "/w/$slug/billing", params: { slug: activeSlug } },
+    { label: "域名管理", icon: "domain", ...wsRoute("/w/$slug/domains") },
+    { label: "成员与权限", icon: "team", ...wsRoute("/w/$slug/members") },
+    { label: "操作审计", icon: "history", ...wsRoute("/w/$slug/audit") },
+    { label: "空间设置", icon: "settings", ...wsRoute("/w/$slug/settings") },
+    { label: "数据分析", icon: "stats", ...wsRoute("/w/$slug/analytics") },
+    { label: "开发者 API", icon: "api", ...wsRoute("/w/$slug/developers") },
+    { label: "套餐与账单", icon: "billing", ...wsRoute("/w/$slug/billing") },
   ];
 
   const accountItems: NavItem[] = [
@@ -112,12 +126,16 @@ export function DashboardShell({
         key={item.label}
         className="dash-nav-link"
         aria-disabled="true"
-        title={`计划于 ${item.stageNote ?? "后续阶段"} 开放`}
+        title={
+          !hasWorkspace
+            ? "当前账号暂无可用工作空间，请先刷新同步空间"
+            : `计划于 ${item.stageNote ?? "后续阶段"} 开放`
+        }
       >
         <Icon name={item.icon} size="navigation" />
         <span className="dash-nav-label flex flex-1 items-center justify-between gap-2">
           <span>{item.label}</span>
-          {item.stageNote ? (
+          {hasWorkspace && item.stageNote ? (
             <span className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-xs font-medium text-[var(--muted)]">
               {item.stageNote}
             </span>
@@ -125,6 +143,15 @@ export function DashboardShell({
         </span>
       </span>
     );
+  };
+
+  const handleRefreshWorkspaces = async () => {
+    setRefreshingWs(true);
+    try {
+      await refreshAuth();
+    } finally {
+      setRefreshingWs(false);
+    }
   };
 
   const handleLogout = async () => {
@@ -167,7 +194,7 @@ export function DashboardShell({
           </button>
         </div>
 
-        {workspaces.length > 0 ? (
+        {workspaces.length > 0 && activeSlug ? (
           <div className="dash-sidebar-footer-text border-b border-[var(--line)] p-3">
             <label htmlFor="workspace-switcher" className="mb-1 block text-xs font-medium text-[var(--muted)]">
               切换工作空间
@@ -192,6 +219,20 @@ export function DashboardShell({
               ))}
             </Select>
           </div>
+        ) : user && !authLoading ? (
+          <div className="dash-sidebar-footer-text space-y-2 border-b border-[var(--line)] p-3">
+            <p className="text-xs font-medium text-[var(--warn)]">暂未检测到可用工作空间</p>
+            <Button
+              variant="secondary"
+              size="sm"
+              fullWidth
+              pending={refreshingWs}
+              loadingLabel="刷新中…"
+              onClick={() => void handleRefreshWorkspaces()}
+            >
+              刷新空间列表
+            </Button>
+          </div>
         ) : null}
 
         <nav className="dash-nav">
@@ -207,9 +248,11 @@ export function DashboardShell({
 
         <div className="border-t border-[var(--line)] p-3">
           <div className="dash-sidebar-footer-text dash-sidebar-meta">
-            <span className="truncate font-medium text-[var(--fg)]">{activeSlug}</span>
-            <span className="lk-mono shrink-0 rounded-full border border-[var(--line)] bg-[var(--surface)] px-2 py-0.5 text-xs text-[var(--muted)]">
-              {scope.region}
+            <span className="truncate font-medium text-[var(--fg)]" title={activeWs ? activeWs.name : "未分配工作空间"}>
+              {activeWs ? activeWs.name : "暂无工作空间"}
+            </span>
+            <span className="shrink-0 rounded-full border border-[var(--line)] bg-[var(--surface)] px-2 py-0.5 text-xs text-[var(--muted)]">
+              {regionLabel}
             </span>
           </div>
         </div>
@@ -285,6 +328,26 @@ export function DashboardShell({
         </header>
 
         <main id="dashboard-main" key={pathname} className="dash-content dash-view-enter">
+          {user && !authLoading && !hasWorkspace ? (
+            <div className="mb-5">
+              <Alert tone="warn" title="当前账号尚未分配可用工作空间">
+                <div className="mt-1 flex flex-wrap items-center justify-between gap-3">
+                  <span>
+                    空间级菜单已暂时禁用，请点击右侧按钮重新同步；若刚完成人工邮箱验证，请稍候刷新或提交工单联系支持团队。
+                  </span>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    pending={refreshingWs}
+                    loadingLabel="同步中…"
+                    onClick={() => void handleRefreshWorkspaces()}
+                  >
+                    重新加载空间
+                  </Button>
+                </div>
+              </Alert>
+            </div>
+          ) : null}
           {actions ? (
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
               {actions}

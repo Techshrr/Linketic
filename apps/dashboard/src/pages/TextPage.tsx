@@ -455,7 +455,15 @@ export function TextPage() {
           <section className="dash-panel flex flex-col overflow-hidden">
             <header className="flex items-center justify-between border-b border-[var(--line)] px-5 py-3.5">
               <h2 className="text-sm font-semibold text-[var(--fg)]">
-                本地安全预览（{format === "markdown" ? "DOMPurify 清洗" : format}）
+                本地安全预览（
+                {format === "markdown"
+                  ? "Markdown 安全渲染"
+                  : format === "code"
+                    ? "代码片段"
+                    : format === "json"
+                      ? "JSON 格式"
+                      : "纯文本"}
+                ）
               </h2>
               <span className="lk-tabular text-xs text-[var(--muted)]">
                 {formatBytes(byteCount)}

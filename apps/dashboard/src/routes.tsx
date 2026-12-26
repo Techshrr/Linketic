@@ -42,21 +42,35 @@ import {
   registerAccount,
   resendVerificationEmail,
   verifyEmailToken,
+  type LoginResult,
   type PolicyItem,
 } from "./lib/api";
-import { listNotifications } from "./lib/apiM2";
+import {
+  cancelAccountClosure,
+  finishSocialSignup,
+  listNotifications,
+  verifyMfaLogin,
+} from "./lib/apiM2";
 import { getWorkspaceBill } from "./lib/apiM7";
 import { useAuth } from "./lib/auth";
 import { useScope } from "./lib/scope";
 import { formatDateTime, formatRoleLabel, getResourceStatusMeta } from "./lib/resourceStatus";
-import { formatDecimalBytes, formatTierNameZh, getWebLegalUrl, isLocalHostname } from "./lib/meta";
+import {
+  formatDecimalBytes,
+  formatRegionZh,
+  formatTierNameZh,
+  getWebLegalUrl,
+  isLocalHostname,
+} from "./lib/meta";
 import { safeNextPath } from "./lib/redirect";
 import {
   AuthLayout,
+  AuthNextStepView,
   ForgotPasswordPage,
   GithubCallbackPage,
   LoginPage,
   ResetPasswordPage,
+  SocialAuthSection,
   triggerShake,
 } from "./pages/AuthPages";
 import {
@@ -139,12 +153,7 @@ function HomePage() {
         : user?.state === "suspended"
           ? { tone: "danger" as const, icon: "danger" as const, label: "已限制" }
           : { tone: "neutral" as const, icon: "pending" as const, label: "待验证" };
-  const regionLabel =
-    scope.region === "cn"
-      ? "中国大陆（CN）"
-      : scope.region === "global"
-        ? "全球节点（Global）"
-        : scope.region;
+  const regionLabel = formatRegionZh(activeWs?.region ?? scope.region);
 
   const resourcesQuery = useQuery({
     queryKey: ["overview", scope.region, user?.id ?? "anon", activeWid ?? "none", "resources"],
@@ -245,14 +254,14 @@ function HomePage() {
                 <Link
                   to="/w/$slug/resources"
                   params={{ slug: activeWs.slug }}
-                  className="lk-btn lk-btn-primary lk-btn-md whitespace-nowrap no-underline"
+                  className="lk-btn lk-btn-primary whitespace-nowrap no-underline"
                 >
                   新建短链
                 </Link>
                 <Link
                   to="/w/$slug/files"
                   params={{ slug: activeWs.slug }}
-                  className="lk-btn lk-btn-secondary lk-btn-md whitespace-nowrap no-underline"
+                  className="lk-btn lk-btn-secondary whitespace-nowrap no-underline"
                 >
                   上传文件
                 </Link>
@@ -260,7 +269,7 @@ function HomePage() {
             ) : null}
             <Link
               to="/tickets"
-              className="lk-btn lk-btn-ghost lk-btn-md whitespace-nowrap no-underline"
+              className="lk-btn lk-btn-ghost whitespace-nowrap no-underline"
             >
               提交工单
             </Link>
@@ -553,7 +562,7 @@ function HomePage() {
                           <StatusBadge tone="brand" icon="info" label={formatRoleLabel(ws.role)} />
                         </div>
                         <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
-                          <span className="lk-mono">{ws.slug}</span>
+                          <span>{ws.slug.startsWith("p-") ? "个人默认空间" : "团队协作空间"}</span>
                           <span>·</span>
                           <span>{formatTierNameZh(ws.tier)}</span>
                         </div>
@@ -611,7 +620,7 @@ function HomePage() {
 function RegisterPage() {
   const search = useSearch({ from: "/register" }) as { next?: string };
   const navigate = useNavigate();
-  const { user, loading, meta } = useAuth();
+  const { user, loading, meta, refreshAuth } = useAuth();
   const [policies, setPolicies] = useState<PolicyItem[]>([]);
   const [policyError, setPolicyError] = useState<string | null>(null);
   const [email, setEmail] = useState("");
@@ -624,9 +633,12 @@ function RegisterPage() {
   const [captchaRefreshKey, setCaptchaRefreshKey] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitted, setSubmitted] = useState(false);
   const [captchaShakeKey, setCaptchaShakeKey] = useState(0);
+  const [socialNextState, setSocialNextState] = useState<LoginResult["next"] | null>(null);
+  const [socialChallenge, setSocialChallenge] = useState("");
   const emailRef = useRef<HTMLDivElement | null>(null);
   const passwordRef = useRef<HTMLDivElement | null>(null);
   const confirmRef = useRef<HTMLDivElement | null>(null);
@@ -640,13 +652,44 @@ function RegisterPage() {
   const safeNext = safeNextPath(search.next);
 
   useEffect(() => {
-    if (loading || !user || submitted) return;
+    if (loading || !user || submitted || socialNextState) return;
     if (safeNext) {
       window.location.replace(safeNext);
       return;
     }
     void navigate({ to: "/", replace: true });
-  }, [loading, user, submitted, safeNext, navigate]);
+  }, [loading, user, submitted, socialNextState, safeNext, navigate]);
+
+  const handleSocialResult = async (result: LoginResult) => {
+    if (result.next === "complete") {
+      const authState = await refreshAuth();
+      if (safeNext) {
+        window.location.replace(safeNext);
+        return;
+      }
+      const firstSlug = authState.workspaces[0]?.slug;
+      const ticket = readPendingHandoffTicket();
+      if (firstSlug) {
+        await navigate({
+          to: "/w/$slug/resources",
+          params: { slug: firstSlug },
+          search: ticket ? { handoff: ticket } : {},
+        });
+      } else {
+        await navigate({ to: "/" });
+      }
+      return;
+    }
+    setSocialNextState(result.next);
+    setSocialChallenge(result.challenge ?? "");
+    if (result.next === "verify_email") {
+      setError("您的电子邮箱尚未完成验证，请先验证邮箱后再登录。");
+    } else if (result.next === "link_required") {
+      setNotice("检测到已有同邮箱账号。为保护账号安全，系统不会自动合并；请先登录原账号，再前往「安全与登录」主动绑定。");
+    } else if (result.next === "pending") {
+      setNotice("账号正在等待审核或处理，请稍后重试。");
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -770,6 +813,70 @@ function RegisterPage() {
     }
   };
 
+  if (
+    socialNextState === "mfa" ||
+    socialNextState === "consent" ||
+    socialNextState === "supply_email" ||
+    socialNextState === "closure_challenge"
+  ) {
+    return (
+      <AuthNextStepView
+        nextState={socialNextState}
+        challenge={socialChallenge}
+        error={error}
+        submitting={submitting}
+        onSubmitMfa={async (code) => {
+          setError(null);
+          setSubmitting(true);
+          try {
+            const res = await verifyMfaLogin(socialChallenge, code);
+            await handleSocialResult(res);
+          } catch (err) {
+            setError(formatApiError(err));
+          } finally {
+            setSubmitting(false);
+          }
+        }}
+        onSubmitSocialConsent={async (input) => {
+          setError(null);
+          setSubmitting(true);
+          try {
+            const res = await finishSocialSignup({
+              challenge: socialChallenge,
+              terms_id: input.termsId,
+              privacy_id: input.privacyId,
+              marketing: input.marketing,
+              ...(input.email ? { email: input.email } : {}),
+            });
+            await handleSocialResult(res);
+          } catch (err) {
+            setError(formatApiError(err));
+          } finally {
+            setSubmitting(false);
+          }
+        }}
+        onCancelClosure={async () => {
+          setError(null);
+          setSubmitting(true);
+          try {
+            const res = await cancelAccountClosure(socialChallenge);
+            await handleSocialResult(res);
+          } catch (err) {
+            setError(formatApiError(err));
+          } finally {
+            setSubmitting(false);
+          }
+        }}
+        onReset={() => {
+          setSocialNextState(null);
+          setSocialChallenge("");
+          setError(null);
+          setNotice(null);
+        }}
+      />
+    );
+  }
+
   return (
     <AuthLayout
       title="创建账号"
@@ -797,7 +904,7 @@ function RegisterPage() {
               "请前往您的邮箱查收验证邮件（若未收到请检查垃圾邮件箱或重新发送）。"
             )}
           </p>
-          <Link to="/verify-email" className="lk-btn lk-btn-secondary lk-btn-md w-full no-underline">
+          <Link to="/verify-email" className="lk-btn lk-btn-secondary w-full no-underline">
             前往邮箱验证页
           </Link>
         </div>
@@ -806,12 +913,15 @@ function RegisterPage() {
           <Alert tone="info" title="暂未开放新账号注册">
             平台当前已暂停开放自助注册。如您已有账号，请直接登录；如需企业开通协助，请联系平台管理员。
           </Alert>
-          <Link to="/login" className="lk-btn lk-btn-primary lk-btn-md w-full no-underline">
+          <Link to="/login" className="lk-btn lk-btn-primary w-full no-underline">
             前往登录
           </Link>
         </div>
       ) : (
-        <form className="space-y-4" onSubmit={onSubmit} noValidate>
+        <div className="space-y-4">
+          {notice ? <Alert tone="info">{notice}</Alert> : null}
+
+          <form className="space-y-4" onSubmit={onSubmit} noValidate>
           {policyError ? (
             <Alert tone="warn" title="加载法律版本失败">
               {policyError}
@@ -986,7 +1096,17 @@ function RegisterPage() {
           >
             创建账号并继续
           </Button>
-        </form>
+          </form>
+
+          <SocialAuthSection
+            mode="register"
+            returnPath={safeNext ?? "/"}
+            disabled={submitting}
+            onResult={handleSocialResult}
+            onError={setError}
+            onNotice={setNotice}
+          />
+        </div>
       )}
     </AuthLayout>
   );
@@ -1159,12 +1279,12 @@ function NotFoundPage() {
           title="未找到请求的页面"
           description="请检查网址是否正确，或返回控制台首页继续操作。"
           action={
-            <Link to="/" className="lk-btn lk-btn-primary lk-btn-md no-underline">
+            <Link to="/" className="lk-btn lk-btn-primary no-underline">
               返回控制台首页
             </Link>
           }
           secondaryAction={
-            <Link to="/login" className="lk-btn lk-btn-secondary lk-btn-md no-underline">
+            <Link to="/login" className="lk-btn lk-btn-secondary no-underline">
               前往登录
             </Link>
           }
