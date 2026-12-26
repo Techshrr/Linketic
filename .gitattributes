@@ -1,0 +1,12 @@
+# Linketic 文本文件行尾约定：Linux 容器与脚本一律保持 LF
+*.sh text eol=lf
+*.sql text eol=lf
+*.tmpl text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.conf text eol=lf
+ops/linketicctl text eol=lf
+Dockerfile text eol=lf
+ops/docker/Dockerfile text eol=lf
+.env.example text eol=lf
+*.env.example text eol=lf

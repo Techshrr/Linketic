@@ -52,7 +52,7 @@ sudo linketicctl status
 
 ### 步骤 2：上传并校验 v1.1.4 安装包
 
-按 [03 · 下载、验包与上传](03-download-verify-upload.md) 把 `linketic-v1.1.4-linux-amd64.tar.gz` 与 `SHA256SUMS` 放入 `/opt/linketic-pkg/` 并确认 `sha256sum -c` 显示 `OK`。
+按 [03 · 下载、验包与上传](03-download-verify-upload.md) 把 `linketic-v1.1.6-linux-amd64.tar.gz` 与 `SHA256SUMS` 放入 `/opt/linketic-pkg/` 并确认 `sha256sum -c` 显示 `OK`。
 
 ### 步骤 3：执行原子升级（自动强制先备份）
 
@@ -62,7 +62,7 @@ sudo linketicctl status
 4. **独立可复制命令**：
 
 ```bash
-sudo linketicctl upgrade --package /opt/linketic-pkg/linketic-v1.1.4-linux-amd64.tar.gz --sha256 <SHA256>
+sudo linketicctl upgrade --package /opt/linketic-pkg/linketic-v1.1.6-linux-amd64.tar.gz --sha256 <SHA256>
 ```
 
    预期输出：依次打印 `preflight` → `backing_up` → `migrating` → `swapping` → `verifying` → `succeeded`，**全过程日志不含数据库口令或完整 DSN**。预计耗时：30–90 秒。
@@ -79,7 +79,7 @@ sudo linketicctl status
 sudo linketicctl logs core-api
 ```
 
-   预期输出：`"version":"1.1.4"`、`"deploy_mode":"native"`、Schema `v8 / v8`；打开浏览器按 **`Ctrl+Shift+R`** 强制刷新控制台与运营后台，确认隐私导出入口与系统升级页显示正常。
+   预期输出：`"version":"1.1.6"`、`"deploy_mode":"native"`、Schema `v8 / v8`；打开浏览器按 **`Ctrl+Shift+R`** 强制刷新控制台与运营后台，确认隐私导出入口与系统升级页显示正常。
 
 ---
 
@@ -90,7 +90,7 @@ sudo linketicctl logs core-api
 3. **更新镜像标签并重建容器**（保持项目名与卷名不变，仅更新应用服务，**切勿加 `-v` 删除卷**）：
    - **宝塔 / 1Panel**：在原编排项目中修改镜像版本标签后点击「更新/重新部署」。
    - **Linux CLI**：运行 `bash ./docker-ctl.sh upgrade linketic/linketic:<新版本>`（内部保持原 `.env` 与数据卷，先备份后切换 `LINKETIC_IMAGE` 重建并做健康检查）。
-4. **失败回滚**：`bash ./docker-ctl.sh rollback linketic/linketic:1.1.4`（切回旧镜像标签重建，**绝不清卷**）；若涉及不兼容 Schema 变更，必须先停写再人工用备份 `db.dump` 恢复。
+4. **失败回滚**：`bash ./docker-ctl.sh rollback linketic/linketic:1.1.6`（切回旧镜像标签重建，**绝不清卷**）；若涉及不兼容 Schema 变更，必须先停写再人工用备份 `db.dump` 恢复。
 
 ---
 

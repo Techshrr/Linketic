@@ -195,7 +195,7 @@ with tarfile.open(archive, "w:gz") as tf:
             with open(full, "rb") as f:
                 tf.addfile(ti, f)
 '@
-& $PyBin -c $PackPy $Stage $Archive
+$PackPy | & $PyBin - $Stage $Archive
 if ($LASTEXITCODE -ne 0) { throw "打包 tar.gz 失败（Python tarfile）" }
 $Hash = (Get-FileHash -Algorithm SHA256 $Archive).Hash.ToLower()
 [System.IO.File]::WriteAllText((Join-Path $OutDir "SHA256SUMS"), "$Hash  $(Split-Path -Leaf $Archive)`n", [System.Text.UTF8Encoding]::new($false))

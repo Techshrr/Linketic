@@ -246,8 +246,12 @@ type SecuritySecrets struct {
 }
 
 func (s *Service) defaultSecurity() (SecurityValue, SecuritySecrets) {
+	threatMode := nonEmpty(strings.ToLower(strings.TrimSpace(s.Config.ThreatMode)), "fixture")
+	if threatMode == "web_risk" {
+		threatMode = "webrisk"
+	}
 	return SecurityValue{
-			ThreatMode:               nonEmpty(strings.ToLower(s.Config.ThreatMode), "fixture"),
+			ThreatMode:               threatMode,
 			WebRiskEndpointURL:       s.Config.WebRiskEndpointURL,
 			FilescanMode:             nonEmpty(strings.ToLower(s.Config.FilescanMode), "fixture"),
 			ClamAVAddr:               s.Config.ClamAVAddr,

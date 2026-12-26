@@ -63,7 +63,9 @@ Linketic Docker 运维工具 (docker-ctl.sh)
 用法：./docker-ctl.sh <命令> [参数]
 
 常用命令：
-  check                 检查 Docker、Compose 版本、编排语法（静默不回显密钥）
+  check                 检查 Docker、Compose 版本、.env 防坑项与编排语法（静默不回显密钥）
+  init-env [选项]       一键生成 0600 .env（自动填域名、7 组强随机密钥并同步全部连接串）
+                        选项：--domain <主域名>  --region <global|cn>  --force
   gen-secrets           输出随机密钥片段（需人工写入 .env）
   up                    启动全部服务（先执行幂等 init，再拉起应用与网关）
   stop                  停止服务（保留全部数据卷）
@@ -89,12 +91,117 @@ Linketic Docker 运维工具 (docker-ctl.sh)
 EOF
 }
 
+cmd_init_env() {
+  local domain=""
+  local region="global"
+  local force=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --domain) domain="${2:-}"; shift 2 ;;
+      --region) region="${2:-}"; shift 2 ;;
+      --force) force=1; shift ;;
+      *) die "未知参数：$1（用法：./docker-ctl.sh init-env --domain example.com [--region global|cn] [--force]）" ;;
+    esac
+  done
+  local tmpl="${SCRIPT_DIR}/.env.example"
+  [[ -f "${tmpl}" ]] || die "未找到模板文件 ${tmpl}"
+  if [[ -f "${ENV_FILE}" && "${force}" != "1" ]]; then
+    die "已存在 ${ENV_FILE}！为防止覆盖历史密钥导致旧数据无法解密，默认拒绝覆盖；确认全新初始化请加 --force"
+  fi
+  if [[ -z "${domain}" ]]; then
+    if [[ -t 0 ]]; then
+      read -r -p "请输入你的主域名（例如 example.com，不要带 https:// 或 www.）: " domain
+    else
+      die "非交互环境请通过 --domain <主域名> 指定域名"
+    fi
+  fi
+  domain="${domain#https://}"
+  domain="${domain#http://}"
+  domain="${domain%%/*}"
+  domain="${domain#www.}"
+  domain="$(printf '%s' "${domain}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+  [[ -n "${domain}" && "${domain}" == *.* ]] || die "域名格式无效：${domain}（示例：example.com）"
+  [[ "${region}" == "global" || "${region}" == "cn" ]] || die "不支持的 --region=${region}（仅允许 global 或 cn）"
+  command -v openssl >/dev/null 2>&1 || die "缺少 openssl，请先安装 openssl"
+
+  local ss fek adk pg_pw rd_pw ch_pw mn_pw
+  ss="$(openssl rand -hex 32)"
+  fek="$(openssl rand -hex 32)"
+  adk="$(openssl rand -hex 32)"
+  pg_pw="$(openssl rand -hex 24)"
+  rd_pw="$(openssl rand -hex 24)"
+  ch_pw="$(openssl rand -hex 24)"
+  mn_pw="$(openssl rand -hex 24)"
+
+  local pg_user ch_user pg_db ch_db mn_user
+  pg_user="$(grep -E '^POSTGRES_USER=' "${tmpl}" | tail -n 1 | cut -d= -f2- || echo linketic)"
+  pg_db="$(grep -E '^POSTGRES_DB=' "${tmpl}" | tail -n 1 | cut -d= -f2- || echo linketic_prod)"
+  ch_user="$(grep -E '^CLICKHOUSE_USER=' "${tmpl}" | tail -n 1 | cut -d= -f2- || echo linketic)"
+  ch_db="$(grep -E '^CLICKHOUSE_DB=' "${tmpl}" | tail -n 1 | cut -d= -f2- || echo linketic_analytics)"
+  mn_user="$(grep -E '^MINIO_ROOT_USER=' "${tmpl}" | tail -n 1 | cut -d= -f2- || echo linketic_s3_admin)"
+
+  tr -d '\r' < "${tmpl}" > "${ENV_FILE}.tmp"
+  sed -i \
+    -e "s|^REGION=.*|REGION=${region}|" \
+    -e "s|^WEB_ORIGIN=.*|WEB_ORIGIN=https://www.${domain}|" \
+    -e "s|^APP_ORIGIN=.*|APP_ORIGIN=https://app.${domain}|" \
+    -e "s|^STAFF_ORIGIN=.*|STAFF_ORIGIN=https://admin.${domain}|" \
+    -e "s|^SHORT_HOST=.*|SHORT_HOST=s.${domain}|" \
+    -e "s|^FILE_HOST=.*|FILE_HOST=f.${domain}|" \
+    -e "s|^SAAS_TARGET=.*|SAAS_TARGET=s.${domain}|" \
+    -e "s|^S3_PUBLIC_HOST=.*|S3_PUBLIC_HOST=s3.${domain}|" \
+    -e "s|^TRUSTED_PROXY_CIDRS=.*|TRUSTED_PROXY_CIDRS=127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16|" \
+    -e "s|^CADDY_ASK_ALLOWED_CIDRS=.*|CADDY_ASK_ALLOWED_CIDRS=127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16|" \
+    -e "s|^SESSION_SECRET=.*|SESSION_SECRET=${ss}|" \
+    -e "s|^FIELD_ENCRYPTION_KEY=.*|FIELD_ENCRYPTION_KEY=${fek}|" \
+    -e "s|^ANALYTICS_DAILY_KEY=.*|ANALYTICS_DAILY_KEY=${adk}|" \
+    -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=${pg_pw}|" \
+    -e "s|^POSTGRES_DSN=.*|POSTGRES_DSN=postgres://${pg_user}:${pg_pw}@postgres:5432/${pg_db}?sslmode=disable|" \
+    -e "s|^REDIS_PASSWORD=.*|REDIS_PASSWORD=${rd_pw}|" \
+    -e "s|^REDIS_URL=.*|REDIS_URL=redis://:${rd_pw}@redis:6379/0|" \
+    -e "s|^CLICKHOUSE_PASSWORD=.*|CLICKHOUSE_PASSWORD=${ch_pw}|" \
+    -e "s|^CLICKHOUSE_DSN=.*|CLICKHOUSE_DSN=http://${ch_user}:${ch_pw}@clickhouse:8123/${ch_db}|" \
+    -e "s|^MINIO_ROOT_PASSWORD=.*|MINIO_ROOT_PASSWORD=${mn_pw}|" \
+    -e "s|^S3_ACCESS_KEY_ID=.*|S3_ACCESS_KEY_ID=${mn_user}|" \
+    -e "s|^S3_SECRET_ACCESS_KEY=.*|S3_SECRET_ACCESS_KEY=${mn_pw}|" \
+    "${ENV_FILE}.tmp"
+  chmod 600 "${ENV_FILE}.tmp"
+  mv "${ENV_FILE}.tmp" "${ENV_FILE}"
+  info "已生成 ${ENV_FILE}（权限 0600，主域名=${domain}，区域=${region}，未回显任何密钥）"
+  info "已自动填充 7 组强随机密钥/密码并同步 PostgreSQL/Redis/ClickHouse/MinIO 连接串"
+  info "第 7、8 节第三方配置（邮件/OAuth/风控/扫描/支付）可留空，启动后在运营后台按需填写"
+  info "重要：请立即将 ${ENV_FILE} 离线安全备份（丢失 FIELD_ENCRYPTION_KEY 将无法解密历史密文）"
+}
+
 cmd_check() {
   command -v docker >/dev/null 2>&1 || die "未安装 Docker Engine"
   docker compose version >/dev/null 2>&1 || die "未安装 Docker Compose 插件"
   info "Docker: $(docker version --format '{{.Server.Version}}' 2>/dev/null || echo '未知')"
   info "Compose: $(docker compose version --short 2>/dev/null || echo '未知')"
   check_env
+  # 静默防坑校验（绝不回显任何敏感值）
+  if LC_ALL=C grep -q $'\r' "${ENV_FILE}"; then
+    die "${ENV_FILE} 含 Windows 换行符 (CRLF)，请执行 sed -i 's/\\r$//' ${ENV_FILE} 修复"
+  fi
+  for k in SESSION_SECRET FIELD_ENCRYPTION_KEY ANALYTICS_DAILY_KEY POSTGRES_PASSWORD MINIO_ROOT_PASSWORD; do
+    if [[ -z "$(read_env_val "${k}")" ]]; then
+      die "${ENV_FILE} 缺少必填项 ${k}（可执行 ./docker-ctl.sh init-env --domain 你的域名 一键生成）"
+    fi
+  done
+  local pg_dsn ch_dsn rd_pw rd_url
+  pg_dsn="$(read_env_val POSTGRES_DSN)"
+  ch_dsn="$(read_env_val CLICKHOUSE_DSN)"
+  rd_pw="$(read_env_val REDIS_PASSWORD)"
+  rd_url="$(read_env_val REDIS_URL)"
+  if [[ -z "${pg_dsn}" || "${pg_dsn}" == *"请替换"* ]]; then
+    die "${ENV_FILE} 的 POSTGRES_DSN 未填写或仍含中文占位符「请替换」，请填入真实连接串（特殊字符需 URL 编码）"
+  fi
+  if [[ -n "${ch_dsn}" && "${ch_dsn}" == *"请替换"* ]]; then
+    die "${ENV_FILE} 的 CLICKHOUSE_DSN 仍含中文占位符「请替换」，请替换为实际密码"
+  fi
+  if [[ -n "${rd_pw}" && "${rd_url}" != *"@"* ]]; then
+    die "${ENV_FILE} 已设置 REDIS_PASSWORD，但 REDIS_URL 未携带密码认证！请改为 redis://:<密码>@redis:6379/0（否则 core-api/worker 会报 redis_connect_failed）"
+  fi
   # 静默校验，严禁将展开后含秘密的配置打印到终端或日志
   dc config -q
   info "编排文件与环境变量静默校验通过（未回显任何密钥）"
@@ -228,7 +335,7 @@ cmd_restore() {
 
 cmd_upgrade() {
   local new_image="${1:-}"
-  [[ -n "${new_image}" ]] || die "请指定新版本镜像（例如：linketic/linketic:1.1.5）"
+  [[ -n "${new_image}" ]] || die "请指定新版本镜像（例如：linketic/linketic:1.1.6）"
   check_env
   local prev_image
   prev_image="$(read_env_val LINKETIC_IMAGE)"
@@ -246,7 +353,7 @@ cmd_upgrade() {
 
 cmd_rollback() {
   local old_image="${1:-}"
-  [[ -n "${old_image}" ]] || die "请指定要回滚的历史镜像标签（例如：linketic/linketic:1.1.4）"
+  [[ -n "${old_image}" ]] || die "请指定要回滚的历史镜像标签（例如：linketic/linketic:1.1.5）"
   check_env
   info "正在回滚至镜像：${old_image}（保留所有数据卷，不执行破坏性 DDL）..."
   sed -i -E "s|^LINKETIC_IMAGE=.*|LINKETIC_IMAGE=${old_image}|" "${ENV_FILE}"
@@ -268,6 +375,7 @@ fi
 case "${ACTION}" in
   help|-h|--help) cmd_help ;;
   check) cmd_check ;;
+  init-env) cmd_init_env "$@" ;;
   gen-secrets) cmd_gen_secrets ;;
   up) cmd_up ;;
   stop) cmd_stop ;;

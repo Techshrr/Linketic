@@ -1,6 +1,6 @@
-# 独立教程：无面板 Linux + Docker Compose 部署 Linketic v1.1.4
+# 独立教程：无面板 Linux + Docker Compose 部署 Linketic v1.1.6
 
-> **适用版本**：Linketic v1.1.4（`linux/amd64`）  
+> **适用版本**：Linketic v1.1.6（`linux/amd64`）  
 > **适用读者**：使用干净 Linux 服务器、不安装宝塔或 1Panel 的站长（**无需先读其他教程**）  
 > **操作账号**：FinalShell SSH（`root` 或具 `sudo` 权限的用户）  
 > **目标机器**：Debian 12 / 13 或 Ubuntu 22.04 / 24.04 LTS（`x86_64`）  
@@ -24,15 +24,15 @@ docker version && docker compose version
 
 ## 2. 下载、校验并解压 Docker 发行包
 
-1. **在 Windows 下载 Release 中的 3 个文件**（忽略 `Source code`）：
-   - `linketic-v1.1.4-docker-bundle.tar.gz`
-   - `linketic-v1.1.4-docker-images-amd64.tar.gz`
+1. **在 Windows 下载 Release 中的 3 个文件**（忽略 `Source code` 与原生安装版 `linux-amd64.tar.gz`）：
+   - `linketic-v1.1.6-docker-bundle.tar.gz`
+   - `linketic-v1.1.6-docker-images-amd64.tar.gz`
    - `SHA256SUMS`
 2. **在 Windows PowerShell 校验**：
 
 ```powershell
 Set-Location "$env:USERPROFILE\Downloads"
-Get-FileHash -Algorithm SHA256 .\linketic-v1.1.4-docker-bundle.tar.gz, .\linketic-v1.1.4-docker-images-amd64.tar.gz
+Get-FileHash -Algorithm SHA256 .\linketic-v1.1.6-docker-bundle.tar.gz, .\linketic-v1.1.6-docker-images-amd64.tar.gz
 Get-Content .\SHA256SUMS
 ```
 
@@ -47,7 +47,7 @@ sudo mkdir -p /opt/linketic-docker && sudo chmod 750 /opt/linketic-docker
 ```bash
 cd /opt/linketic-docker
 sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf linketic-v1.1.4-docker-bundle.tar.gz --no-same-owner -C /opt/linketic-docker
+tar -xzf linketic-v1.1.6-docker-bundle.tar.gz --no-same-owner -C /opt/linketic-docker
 ls -la /opt/linketic-docker/linux
 ```
 
@@ -58,43 +58,27 @@ ls -la /opt/linketic-docker/linux
 ## 3. 导入预编译应用镜像
 
 ```bash
-docker load -i /opt/linketic-docker/linketic-v1.1.4-docker-images-amd64.tar.gz
+docker load -i /opt/linketic-docker/linketic-v1.1.6-docker-images-amd64.tar.gz
 docker images | grep linketic
 ```
 
-   预期输出：显示固定版本标签 `linketic/linketic:1.1.4`（架构 `linux/amd64`，**无 `latest`**）。注：当前离线镜像归档**仅包含应用镜像**，不包含基础依赖镜像（`postgres:16-alpine`、`redis:7-alpine`、`clickhouse/clickhouse-server:24.12-alpine` 与 MinIO），首次启动时由服务器拉取。
+   预期输出：显示固定版本标签 `linketic/linketic:1.1.6`（架构 `linux/amd64`，**无 `latest`**）。注：当前离线镜像归档**仅包含应用镜像**，不包含基础依赖镜像（`postgres:16-alpine`、`redis:7-alpine`、`clickhouse/clickhouse-server:24.12-alpine` 与 MinIO），首次启动时由服务器拉取。
 
 ---
 
-## 4. 生成并填写 `.env` 配置
+## 4. 一键生成并校验 `.env` 配置
 
 ```bash
 cd /opt/linketic-docker/linux
-cp .env.example .env
-chmod 600 .env
-for k in SESSION_SECRET FIELD_ENCRYPTION_KEY ANALYTICS_DAILY_KEY; do echo "$k=$(openssl rand -base64 32)"; done
-```
-
-编辑 `/opt/linketic-docker/linux/.env`（可用 `nano .env` 或 FinalShell 文件编辑器），**将 `example.com` 替换为你的域名**：
-- `APP_ENV=production`、`REGION=global`（国内填 `cn`）、`COOKIE_SECURE=true`
-- `WEB_ORIGIN=https://www.example.com`
-- `APP_ORIGIN=https://app.example.com`
-- `STAFF_ORIGIN=https://admin.example.com`
-- `SHORT_HOST=s.example.com`、`FILE_HOST=f.example.com`、`SAAS_TARGET=origin.example.com`
-- 将刚才生成的 3 行随机主密钥填入 `.env`（**完成后立刻加密离线备份 `.env`！**）。
-- 设置强随机 `POSTGRES_PASSWORD`、`REDIS_PASSWORD`、`MINIO_ROOT_PASSWORD`。
-- 如需**外置** PostgreSQL/Redis/ClickHouse/S3，填对应 DSN/Endpoint 并在 Compose profile 中关闭重复的内置容器。
-- 保持默认关闭：`ALLOW_REAL_EMAIL=false`、`ALLOW_PAID_CHECKOUT=false`、`ALLOW_EXTERNAL_PUBLISH=false`。
-
-**生成强随机密钥与静默校验配置**（不会把秘密打印到终端或日志！）：
-
-```bash
-cd /opt/linketic-docker/linux
-bash ./docker-ctl.sh gen-secrets
+bash ./docker-ctl.sh init-env --domain example.com
 bash ./docker-ctl.sh check
 ```
 
-   预期输出：`gen-secrets` 打印 7 组随机密钥供粘贴到 `.env`；`check` 执行 `docker compose config -q` 并提示「编排文件与环境变量静默校验通过（未回显任何密钥）」。
+   预期输出：自动生成 `0600` 权限的 `/opt/linketic-docker/linux/.env`（写入域名、7 组强随机密钥并同步全部数据库/Redis/ClickHouse/MinIO 连接串），且 `check` 打印「编排文件与环境变量静默校验通过（未回显任何密钥）」。
+   - 把 `example.com` 换为你的主域名；国内单区加 `--region cn`。**完成后立刻离线备份 `.env`！**
+   - 第 7、8 节的邮件 / Google / GitHub / WebRisk / ClamAV / Cloudflare / Stripe **首次安装可全部留空**，启动后登录运营后台按需配置。
+   - 如需**外置** PostgreSQL/Redis/ClickHouse/S3，再手动调整 `.env` 对应 DSN/Endpoint 与 `COMPOSE_PROFILES`。
+   - 保持默认关闭：`ALLOW_REAL_EMAIL=false`、`ALLOW_PAID_CHECKOUT=false`、`ALLOW_EXTERNAL_PUBLISH=false`。
 
 ---
 
@@ -124,7 +108,7 @@ bash ./docker-ctl.sh status
 bash ./docker-ctl.sh version
 ```
 
-   预期输出：`init` 容器已幂等完成 `001`–`008` 迁移并正常退出（exit 0），其余服务均为 `healthy` / `running`，且 `version` 返回 `1.1.4` 与 `deploy_mode: "docker"`。
+   预期输出：`init` 容器已幂等完成 `001`–`008` 迁移并正常退出（exit 0），其余服务均为 `healthy` / `running`，且 `version` 返回 `1.1.6` 与 `deploy_mode: "docker"`。
 
 ---
 

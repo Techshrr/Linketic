@@ -83,18 +83,22 @@ func main() {
 		}
 		oauthProvider = op
 	case cfg.AuthMode == "live":
-		op, err := oauth.NewLiveProvider(oauth.LiveConfig{
-			GoogleClientID:     cfg.GoogleClientID,
-			GoogleJWKSURL:      cfg.GoogleJWKSURL,
-			GitHubClientID:     cfg.GitHubClientID,
-			GitHubClientSecret: cfg.GitHubClientSecret,
-			GitHubRedirectURL:  cfg.GitHubRedirectURL,
-		})
-		if err != nil {
-			logger.Error("初始化真实 OAuth 适配器失败", slog.String("error", "oauth_live_init_failed"))
-			os.Exit(1)
+		if cfg.GoogleClientID == "" && cfg.GitHubClientID == "" && cfg.GitHubClientSecret == "" {
+			logger.Warn("未配置 Google/GitHub OAuth 环境变量，第三方登录启动期保持关闭，可在运营后台系统设置随时配置")
+		} else {
+			op, err := oauth.NewLiveProvider(oauth.LiveConfig{
+				GoogleClientID:     cfg.GoogleClientID,
+				GoogleJWKSURL:      cfg.GoogleJWKSURL,
+				GitHubClientID:     cfg.GitHubClientID,
+				GitHubClientSecret: cfg.GitHubClientSecret,
+				GitHubRedirectURL:  cfg.GitHubRedirectURL,
+			})
+			if err != nil {
+				logger.Error("初始化真实 OAuth 适配器失败", slog.String("error", "oauth_live_init_failed"))
+				os.Exit(1)
+			}
+			oauthProvider = op
 		}
-		oauthProvider = op
 	}
 
 	authSvc, err := auth.NewService(pool, cfg, oauthProvider)
@@ -121,9 +125,12 @@ func main() {
 	if sesSecret == "" {
 		sesSecret = os.Getenv("SES_WEBHOOK_SECRET")
 	}
-	if !cfg.IsDevOrTest() && sesSecret == "" && cfg.SNSTopicARNAllowlist == "" {
-		logger.Error("非开发模式缺少 SES_WEBHOOK_SECRET 与 SNS_TOPIC_ARN_ALLOWLIST，拒绝启动")
+	if !cfg.IsDevOrTest() && strings.EqualFold(cfg.MailMode, "ses") && cfg.AllowRealEmail && sesSecret == "" && cfg.SNSTopicARNAllowlist == "" {
+		logger.Error("已启用真实 SES 发信但缺少 SES_WEBHOOK_SECRET 与 SNS_TOPIC_ARN_ALLOWLIST，拒绝启动")
 		os.Exit(1)
+	}
+	if !cfg.IsDevOrTest() && sesSecret == "" && cfg.SNSTopicARNAllowlist == "" {
+		logger.Warn("未配置 SES_WEBHOOK_SECRET 与 SNS_TOPIC_ARN_ALLOWLIST，/callbacks/ses 将保持 503 fail-closed 待后台或环境变量配置")
 	}
 	if sesSecret == "" && cfg.IsDevOrTest() {
 		sesSecret = cfg.SessionSecret

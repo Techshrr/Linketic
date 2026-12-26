@@ -393,9 +393,13 @@ function main() {
   // 安全审计：阻止任何 .env、私钥、docker.sock、basic_auth 进入发行包
   assertSafeBundle(STAGE_DIR);
 
-  // 打包 bundle tar.gz
+  // 扁平打包 bundle tar.gz：解压至 /opt/linketic-docker 后直接可见 bt/、linux/、1panel/，无需 --strip-components=1
   if (fs.existsSync(BUNDLE_TAR)) fs.rmSync(BUNDLE_TAR, { force: true });
-  execFileSync("tar", ["-czf", BUNDLE_TAR, "-C", OUT_DIR, BUNDLE_NAME], { stdio: "inherit" });
+  execFileSync(
+    "tar",
+    ["-czf", BUNDLE_TAR, "-C", STAGE_DIR, "bt", "linux", "1panel", "README-Docker三种部署入口.md"],
+    { stdio: "inherit" },
+  );
 
   let imageDigest = "";
   let imageArch = "linux/amd64";
@@ -423,6 +427,32 @@ function main() {
       ],
       { stdio: "inherit" },
     );
+
+    // 强门禁冒烟检查：确保容器入口可执行、版本号正确，且关键脚本/SQL/模板零 CRLF（彻底杜绝 exit 127）
+    console.log(`执行镜像 ${APP_IMAGE} 启动冒烟与零 CRLF 门禁校验...`);
+    const cliVerOut = execFileSync("docker", ["run", "--rm", APP_IMAGE, "cli", "version"], {
+      encoding: "utf8",
+    });
+    if (!cliVerOut.includes(VERSION)) {
+      throw new Error(`镜像冒烟失败：cli version 输出未包含版本号 ${VERSION}：${cliVerOut.trim()}`);
+    }
+    const crlfOut = execFileSync(
+      "docker",
+      [
+        "run",
+        "--rm",
+        "--entrypoint",
+        "sh",
+        APP_IMAGE,
+        "-c",
+        'hits=""; for f in $(find /app/entrypoint.sh /app/gateway /app/db -type f); do awk "/\\r$/{print FILENAME; exit}" "$f" | grep -q . && hits="$hits $f"; done; if [ -n "$hits" ]; then echo "CRLF_DETECTED:$hits" >&2; exit 1; fi; echo "ZERO_CRLF_OK"',
+      ],
+      { encoding: "utf8" },
+    );
+    if (!crlfOut.includes("ZERO_CRLF_OK")) {
+      throw new Error(`镜像 CRLF 门禁未通过：${crlfOut}`);
+    }
+    console.log(`镜像冒烟通过：${APP_IMAGE}（cli version OK，ZERO_CRLF_OK）`);
   }
 
   if (EXPORT_IMAGES) {

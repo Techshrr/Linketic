@@ -166,17 +166,13 @@ func NewService(pool *pgxpool.Pool, cfg config.Config) (*Service, error) {
 	if whSecret == "" {
 		whSecret = strings.TrimSpace(os.Getenv("STRIPE_WEBHOOK_SECRET"))
 	}
-	if whSecret == "" {
-		if cfg.IsDevOrTest() && cfg.BillingMode == "fixture" {
-			// 仅开发/测试沙箱允许由 session_secret 派生固定本地验签密钥，绝不进入生产路径
-			sum := crypto.SHA256Bytes([]byte("linketic-dev-stripe-webhook:" + cfg.SessionSecret))
-			whSecret = fmt.Sprintf("whsec_dev_%x", sum[:16])
-		} else {
-			return nil, errors.New("缺少 STRIPE_WEBHOOK_SECRET，拒绝初始化计费回调验签")
-		}
+	if whSecret == "" && cfg.IsDevOrTest() && cfg.BillingMode == "fixture" {
+		// 仅开发/测试沙箱允许由 session_secret 派生固定本地验签密钥，绝不进入生产路径
+		sum := crypto.SHA256Bytes([]byte("linketic-dev-stripe-webhook:" + cfg.SessionSecret))
+		whSecret = fmt.Sprintf("whsec_dev_%x", sum[:16])
 	}
 	var stripeCli *StripeClient
-	if strings.EqualFold(cfg.BillingMode, "stripe") {
+	if strings.EqualFold(cfg.BillingMode, "stripe") && strings.TrimSpace(cfg.StripeSecretKey) != "" {
 		sc, err := NewStripeClient(cfg.StripeSecretKey, cfg.StripeAPIBaseURL, cfg.StripePriceMapJSON)
 		if err != nil {
 			return nil, err
