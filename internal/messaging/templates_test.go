@@ -20,14 +20,14 @@ import (
 	"github.com/linketic/linketic/internal/platform/outbox"
 )
 
-func TestAll37ChineseMailTemplates(t *testing.T) {
+func TestAll40ChineseMailTemplates(t *testing.T) {
 	mailDir := filepath.Join("..", "..", "product", "mail")
 	cat, err := mail.LoadCatalog(mailDir, "Linketic", "https://www.linketic.example/contact", []string{"www.linketic.example", "app.linketic.example"})
 	if err != nil {
 		t.Fatalf("加载 catalog 失败: %v", err)
 	}
-	if len(cat.Templates) != 37 {
-		t.Fatalf("期望 37 类简体中文邮件模板，实际 %d", len(cat.Templates))
+	if len(cat.Templates) != 40 {
+		t.Fatalf("期望 40 类简体中文邮件模板，实际 %d", len(cat.Templates))
 	}
 
 	for key, tpl := range cat.Templates {

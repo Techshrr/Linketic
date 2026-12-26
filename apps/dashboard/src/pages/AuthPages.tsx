@@ -4,11 +4,25 @@ import {
   Alert,
   BrandMark,
   Button,
+  CaptchaWidget,
   Field,
+  PasswordInput,
+  PasswordStrengthMeter,
   TextInput,
   ThemeToggle,
+  evaluatePasswordStrength,
+  type CaptchaSubmission,
 } from "@linketic/ui";
+
+/** 无损重触发水平抖动动画（不改变 React key，确保输入框焦点绝不丢失） */
+export function triggerShake(el: HTMLElement | null) {
+  if (!el) return;
+  el.classList.remove("lk-shake");
+  void el.offsetWidth;
+  el.classList.add("lk-shake");
+}
 import {
+  ensureCsrf,
   fetchLegalPolicies,
   formatApiError,
   loginAccount,
@@ -17,6 +31,8 @@ import {
   type LoginResult,
   type PolicyItem,
 } from "../lib/api";
+import { safeNextPath } from "../lib/redirect";
+import { isLocalHostname } from "../lib/meta";
 import {
   cancelAccountClosure,
   exchangeGithubCode,
@@ -73,11 +89,13 @@ export function AuthLayout({
   subtitle,
   children,
   footer,
+  navAction = "login",
 }: {
   title: string;
   subtitle: string;
   children: ReactNode;
   footer?: ReactNode;
+  navAction?: "login" | "register" | "none";
 }) {
   const { meta } = useAuth();
   const webOrigin =
@@ -87,18 +105,24 @@ export function AuthLayout({
 
   return (
     <div className="dash-auth-shell">
-      <header className="flex h-[var(--topbar-height)] items-center justify-between border-b border-[var(--line)] bg-[var(--surface)] px-4 sm:px-6">
-        <BrandMark href="/" suffix="控制台" />
+      <header className="dash-auth-header">
+        <BrandMark href={webOrigin || "/login"} suffix="控制台" />
         <div className="flex items-center gap-2">
-          <ThemeToggle />
           {webOrigin ? (
-            <a href={webOrigin} className="lk-btn lk-btn-ghost lk-btn-sm no-underline">
+            <a href={webOrigin} className="lk-btn lk-btn-ghost lk-btn-sm whitespace-nowrap no-underline">
               返回官网
             </a>
           ) : null}
-          <Link to="/" className="lk-btn lk-btn-ghost lk-btn-sm no-underline">
-            控制台
-          </Link>
+          <ThemeToggle />
+          {navAction === "register" ? (
+            <Link to="/register" className="lk-btn lk-btn-secondary lk-btn-sm whitespace-nowrap no-underline">
+              免费注册
+            </Link>
+          ) : navAction === "login" ? (
+            <Link to="/login" className="lk-btn lk-btn-secondary lk-btn-sm whitespace-nowrap no-underline">
+              去登录
+            </Link>
+          ) : null}
         </div>
       </header>
 
@@ -121,19 +145,49 @@ export function AuthLayout({
 }
 
 export function LoginPage() {
-  const search = useSearch({ from: "/login" }) as { handoff?: string };
+  const search = useSearch({ from: "/login" }) as { handoff?: string; next?: string };
   const navigate = useNavigate();
-  const { refreshAuth, meta } = useAuth();
-  const isLiveGoogle = meta?.auth_mode === "live" && Boolean(meta?.google_client_id);
+  const { user, loading, refreshAuth, meta } = useAuth();
+  const isLocalDev = isLocalHostname();
+  const allowGoogle =
+    typeof meta?.google_enabled === "boolean"
+      ? meta.google_enabled
+      : isLocalDev && (meta?.auth_mode === "local_fixture" || Boolean(meta?.google_client_id));
+  const allowGithub =
+    typeof meta?.github_enabled === "boolean"
+      ? meta.github_enabled
+      : isLocalDev && meta?.auth_mode === "local_fixture";
+  const showSocialSection = allowGoogle || allowGithub;
+  const isLiveGoogle = allowGoogle && meta?.auth_mode === "live" && Boolean(meta?.google_client_id);
   const googleBtnRef = useRef<HTMLDivElement | null>(null);
   const [gisFailed, setGisFailed] = useState(false);
 
+  const emailInputRef = useRef<HTMLDivElement | null>(null);
+  const passwordInputRef = useRef<HTMLDivElement | null>(null);
+  const captchaInputRef = useRef<HTMLInputElement | null>(null);
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
+  const [captcha, setCaptcha] = useState<CaptchaSubmission | null>(null);
+  const [captchaReady, setCaptchaReady] = useState(true);
+  const [captchaRefreshKey, setCaptchaRefreshKey] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string; captcha?: string }>({});
+  const [captchaShakeKey, setCaptchaShakeKey] = useState(0);
+
+  const safeNext = safeNextPath(search.next);
+
+  // 已登录用户访问 /login 自动回跳安全目标或控制台首页
+  useEffect(() => {
+    if (loading || !user || nextState) return;
+    if (safeNext) {
+      window.location.replace(safeNext);
+      return;
+    }
+    void navigate({ to: "/", replace: true });
+  }, [loading, user, safeNext, navigate]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 处理 LoginResult.next 多分支状态机
   const [nextState, setNextState] = useState<LoginResult["next"] | null>(null);
@@ -244,6 +298,10 @@ export function LoginPage() {
 
   const completeAndRedirect = async () => {
     const authState = await refreshAuth();
+    if (safeNext) {
+      window.location.replace(safeNext);
+      return;
+    }
     const firstSlug = authState.workspaces[0]?.slug;
     const ticket = search.handoff?.trim() || readPendingHandoffTicket();
     if (firstSlug) {
@@ -273,20 +331,50 @@ export function LoginPage() {
     }
   };
 
+  const isLoginFormComplete = Boolean(email.trim()) && Boolean(password) && captchaReady;
+
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setError(null);
     setNotice(null);
-    if (!email.trim() || !password) {
-      setError("请输入电子邮箱和登录密码。");
+
+    const nextFieldErrors: { email?: string; password?: string; captcha?: string } = {};
+    let firstInvalidEl: HTMLElement | null = null;
+
+    if (!email.trim()) {
+      nextFieldErrors.email = "请输入电子邮箱。";
+      triggerShake(emailInputRef.current);
+      firstInvalidEl = firstInvalidEl ?? (emailInputRef.current?.querySelector("input") ?? null);
+    }
+    if (!password) {
+      nextFieldErrors.password = "请输入登录密码。";
+      triggerShake(passwordInputRef.current);
+      firstInvalidEl = firstInvalidEl ?? (passwordInputRef.current?.querySelector("input") ?? null);
+    }
+    if (!captchaReady) {
+      nextFieldErrors.captcha = "请输入 4 位验证码。";
+      setCaptchaShakeKey((k) => k + 1);
+      firstInvalidEl = firstInvalidEl ?? captchaInputRef.current;
+    }
+
+    if (Object.keys(nextFieldErrors).length > 0) {
+      setFieldErrors(nextFieldErrors);
+      firstInvalidEl?.focus();
       return;
     }
+
+    setFieldErrors({});
     setSubmitting(true);
     try {
-      const result = await loginAccount({ email: email.trim(), password });
+      const result = await loginAccount({
+        email: email.trim(),
+        password,
+        ...(captcha ? { captcha } : {}),
+      });
       await handleLoginResult(result);
     } catch (err) {
       setError(formatApiError(err));
+      setCaptchaRefreshKey((k) => k + 1);
     } finally {
       setSubmitting(false);
     }
@@ -455,19 +543,19 @@ export function LoginPage() {
               )}
             </Field>
           ) : null}
-          <label className="flex cursor-pointer items-start gap-2.5 text-sm text-[var(--fg)]">
+          <label className="flex cursor-pointer items-start gap-2.5 text-sm leading-snug text-[var(--fg)]">
             <input
               type="checkbox"
-              className="mt-1 h-4 w-4 accent-[var(--brand)]"
+              className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
               checked={agreeTerms}
               onChange={(e) => setAgreeTerms(e.target.checked)}
             />
             <span>我已阅读并同意服务条款与隐私告知。</span>
           </label>
-          <label className="flex cursor-pointer items-start gap-2.5 text-xs text-[var(--muted)]">
+          <label className="flex cursor-pointer items-start gap-2.5 text-xs leading-snug text-[var(--muted)]">
             <input
               type="checkbox"
-              className="mt-0.5 h-4 w-4 accent-[var(--brand)]"
+              className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
               checked={marketing}
               onChange={(e) => setMarketing(e.target.checked)}
             />
@@ -513,6 +601,7 @@ export function LoginPage() {
     <AuthLayout
       title="登录 Linketic"
       subtitle="使用邮箱密码或已绑定身份登录控制台。退出后不会自动弹回第三方登录。"
+      navAction="register"
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Link to="/forgot-password" className="text-[var(--muted)] hover:text-[var(--fg)]">
@@ -551,139 +640,202 @@ export function LoginPage() {
         ) : null}
 
         <form className="space-y-4" onSubmit={onSubmit} noValidate>
-          <Field label="电子邮箱" required autocomplete="email">
-            {(props) => (
-              <TextInput
-                {...props}
-                type="email"
-                inputMode="email"
-                placeholder="name@example.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-            )}
-          </Field>
-
-          <Field label="登录密码" required autocomplete="current-password" help="支持粘贴与密码管理器自动填充">
-            {(props) => (
-              <div className="relative">
+          <div ref={emailInputRef} className={fieldErrors.email ? "lk-field-invalid" : undefined}>
+            <Field label="电子邮箱" required autocomplete="email" error={fieldErrors.email}>
+              {(props) => (
                 <TextInput
                   {...props}
-                  type={showPassword ? "text" : "password"}
-                  placeholder="请输入密码"
-                  className="pr-14"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  type="email"
+                  inputMode="email"
+                  placeholder="name@example.com"
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (fieldErrors.email) setFieldErrors((prev) => ({ ...prev, email: undefined }));
+                  }}
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((v) => !v)}
-                  aria-pressed={showPassword}
-                  aria-label={showPassword ? "隐藏密码" : "显示密码"}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded px-2 py-1 text-xs font-medium text-[var(--muted)] hover:text-[var(--fg)]"
-                >
-                  {showPassword ? "隐藏" : "显示"}
-                </button>
-              </div>
-            )}
-          </Field>
+              )}
+            </Field>
+          </div>
 
-          <Button type="submit" variant="primary" fullWidth pending={submitting} loadingLabel="登录中…">
+          <div ref={passwordInputRef} className={fieldErrors.password ? "lk-field-invalid" : undefined}>
+            <Field label="登录密码" required autocomplete="current-password" help="支持粘贴与密码管理器自动填充" error={fieldErrors.password}>
+              {(props) => (
+                <PasswordInput
+                  {...props}
+                  placeholder="请输入密码"
+                  value={password}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (fieldErrors.password) setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                  }}
+                />
+              )}
+            </Field>
+          </div>
+
+          <CaptchaWidget
+            scene="login"
+            configEndpoint="/api/v1/auth/captcha/config"
+            challengeEndpoint="/api/v1/auth/captcha/challenge"
+            getHeaders={async () => ({ "X-CSRF-Token": await ensureCsrf() })}
+            refreshKey={captchaRefreshKey}
+            disabled={submitting}
+            invalid={Boolean(fieldErrors.captcha)}
+            error={fieldErrors.captcha}
+            shakeKey={captchaShakeKey}
+            inputRef={captchaInputRef}
+            onChange={(sub, ready) => {
+              setCaptcha(sub);
+              setCaptchaReady(ready);
+              if (ready && fieldErrors.captcha) {
+                setFieldErrors((prev) => ({ ...prev, captcha: undefined }));
+              }
+            }}
+          />
+
+          <Button
+            type="submit"
+            variant="primary"
+            fullWidth
+            pending={submitting}
+            loadingLabel="登录中…"
+            data-incomplete={!isLoginFormComplete ? "true" : undefined}
+            className={!isLoginFormComplete ? "lk-btn-incomplete" : undefined}
+          >
             登录控制台
           </Button>
         </form>
 
-        <div className="space-y-3 pt-1">
-          <div className="flex items-center gap-3 text-xs text-[var(--muted)]">
-            <span className="h-px flex-1 bg-[var(--line)]" aria-hidden="true" />
-            <span>或使用第三方账号</span>
-            <span className="h-px flex-1 bg-[var(--line)]" aria-hidden="true" />
-          </div>
-
-          {isLiveGoogle && !gisFailed ? (
-            <div className="space-y-2">
-              <div ref={googleBtnRef} className="flex justify-center" />
-              <Button
-                variant="secondary"
-                fullWidth
-                pending={socialBusy === "github"}
-                onClick={() => void handleStartGithub()}
-              >
-                <GitHubIcon />
-                <span>使用 GitHub 登录</span>
-              </Button>
+        {showSocialSection ? (
+          <div className="space-y-3 pt-1">
+            <div className="flex items-center gap-3 text-xs text-[var(--muted)]">
+              <span className="h-px flex-1 bg-[var(--line)]" aria-hidden="true" />
+              <span>或使用第三方账号</span>
+              <span className="h-px flex-1 bg-[var(--line)]" aria-hidden="true" />
             </div>
-          ) : (
-            <div className="grid grid-cols-2 gap-2">
-              <Button
-                variant="secondary"
-                pending={socialBusy === "google"}
-                onClick={() => void handleStartGoogle()}
-              >
-                <GoogleIcon />
-                <span>Google 登录</span>
-              </Button>
-              <Button
-                variant="secondary"
-                pending={socialBusy === "github"}
-                onClick={() => void handleStartGithub()}
-              >
-                <GitHubIcon />
-                <span>GitHub 登录</span>
-              </Button>
-            </div>
-          )}
 
-          {gisFailed ? (
-            <p className="text-center text-xs text-[var(--warn)]">
-              Google 登录脚本加载失败，不影响邮箱密码或 GitHub 登录。
-            </p>
-          ) : null}
+            {isLiveGoogle && !gisFailed ? (
+              <div className="space-y-2">
+                <div ref={googleBtnRef} className="flex justify-center" />
+                {allowGithub ? (
+                  <Button
+                    variant="secondary"
+                    fullWidth
+                    pending={socialBusy === "github"}
+                    onClick={() => void handleStartGithub()}
+                  >
+                    <span className="inline-flex items-center justify-center gap-2 whitespace-nowrap">
+                      <GitHubIcon />
+                      <span>使用 GitHub 登录</span>
+                    </span>
+                  </Button>
+                ) : null}
+              </div>
+            ) : (
+              <div className={allowGoogle && allowGithub ? "grid grid-cols-2 gap-2.5" : "grid grid-cols-1 gap-2.5"}>
+                {allowGoogle ? (
+                  <Button
+                    variant="secondary"
+                    pending={socialBusy === "google"}
+                    onClick={() => void handleStartGoogle()}
+                  >
+                    <span className="inline-flex items-center justify-center gap-2 whitespace-nowrap">
+                      <GoogleIcon />
+                      <span>Google 登录</span>
+                    </span>
+                  </Button>
+                ) : null}
+                {allowGithub ? (
+                  <Button
+                    variant="secondary"
+                    pending={socialBusy === "github"}
+                    onClick={() => void handleStartGithub()}
+                  >
+                    <span className="inline-flex items-center justify-center gap-2 whitespace-nowrap">
+                      <GitHubIcon />
+                      <span>GitHub 登录</span>
+                    </span>
+                  </Button>
+                ) : null}
+              </div>
+            )}
 
-          {googleTx ? (
-            <div className="space-y-2 rounded-[var(--radius-control)] border border-dashed border-[var(--warn)] bg-[var(--warn-soft)] p-3">
-              <p className="text-xs font-medium text-[var(--warn)]">
-                本地测试模式：身份适配器（非真实 Google 授权）
+            {gisFailed ? (
+              <p className="text-center text-xs text-[var(--warn)]">
+                Google 登录脚本加载失败，不影响邮箱密码登录。
               </p>
-              <TextInput
-                aria-label="测试凭据标识"
-                value={googleFixtureToken}
-                onChange={(e) => setGoogleFixtureToken(e.target.value)}
-              />
-              <Button size="sm" variant="primary" fullWidth pending={submitting} onClick={() => void handleGoogleFixtureSubmit()}>
-                提交本地测试凭据
-              </Button>
-            </div>
-          ) : !isLiveGoogle ? (
-            <p className="text-center text-xs text-[var(--muted)]">
-              本地测试模式：使用模拟身份适配器，非真实第三方授权。
-            </p>
-          ) : null}
-        </div>
+            ) : null}
+
+            {googleTx && isLocalDev ? (
+              <div className="space-y-2 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] p-3">
+                <p className="text-xs font-medium text-[var(--fg)]">
+                  本地测试模式：身份适配器（非真实 Google 授权）
+                </p>
+                <TextInput
+                  aria-label="测试凭据标识"
+                  value={googleFixtureToken}
+                  onChange={(e) => setGoogleFixtureToken(e.target.value)}
+                />
+                <Button size="sm" variant="primary" fullWidth pending={submitting} onClick={() => void handleGoogleFixtureSubmit()}>
+                  提交本地测试凭据
+                </Button>
+              </div>
+            ) : !isLiveGoogle && isLocalDev ? (
+              <p className="text-center text-xs text-[var(--muted)]">
+                本地测试模式：使用模拟身份适配器，非真实第三方授权。
+              </p>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </AuthLayout>
   );
 }
 
 export function ForgotPasswordPage() {
+  const emailRef = useRef<HTMLDivElement | null>(null);
+  const captchaRef = useRef<HTMLInputElement | null>(null);
   const [email, setEmail] = useState("");
+  const [captcha, setCaptcha] = useState<CaptchaSubmission | null>(null);
+  const [captchaReady, setCaptchaReady] = useState(true);
+  const [captchaRefreshKey, setCaptchaRefreshKey] = useState(0);
   const [pending, setPending] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ email?: string; captcha?: string }>({});
+  const [captchaShakeKey, setCaptchaShakeKey] = useState(0);
+
+  const isComplete = Boolean(email.trim()) && captchaReady;
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    setError(null);
+    const nextErrs: { email?: string; captcha?: string } = {};
+    let firstInvalid: HTMLElement | null = null;
     if (!email.trim()) {
-      setError("请输入电子邮箱。");
+      nextErrs.email = "请输入电子邮箱。";
+      triggerShake(emailRef.current);
+      firstInvalid = firstInvalid ?? (emailRef.current?.querySelector("input") ?? null);
+    }
+    if (!captchaReady) {
+      nextErrs.captcha = "请输入 4 位验证码。";
+      setCaptchaShakeKey((k) => k + 1);
+      firstInvalid = firstInvalid ?? captchaRef.current;
+    }
+    if (Object.keys(nextErrs).length > 0) {
+      setFieldErrors(nextErrs);
+      firstInvalid?.focus();
       return;
     }
+    setFieldErrors({});
     setPending(true);
-    setError(null);
     try {
-      await forgotPassword(email.trim());
+      await forgotPassword(email.trim(), captcha);
       setSubmitted(true);
     } catch (err) {
       setError(formatApiError(err));
+      setCaptchaRefreshKey((k) => k + 1);
     } finally {
       setPending(false);
     }
@@ -701,23 +853,55 @@ export function ForgotPasswordPage() {
     >
       {submitted ? (
         <Alert tone="ok" title="已受理请求">
-          如果该邮箱可用于找回账号，我们会发送下一步说明。请在 20 分钟内查收邮件（本地开发环境见 Mailpit）。
+          {isLocalHostname()
+            ? "如果该邮箱可用于找回账号，我们会发送下一步说明。请在 20 分钟内查收邮件（本地开发环境见 Mailpit）。"
+            : "如果该邮箱可用于找回账号，我们会发送下一步说明。请在 20 分钟内查收邮件（若未收到请检查垃圾邮件箱或稍后重试）。"}
         </Alert>
       ) : (
         <form className="space-y-4" onSubmit={onSubmit} noValidate>
           {error ? <Alert tone="danger">{error}</Alert> : null}
-          <Field label="电子邮箱" required autocomplete="email">
-            {(props) => (
-              <TextInput
-                {...props}
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@example.com"
-              />
-            )}
-          </Field>
-          <Button type="submit" variant="primary" fullWidth pending={pending} loadingLabel="提交中…">
+          <div ref={emailRef} className={fieldErrors.email ? "lk-field-invalid" : undefined}>
+            <Field label="电子邮箱" required autocomplete="email" error={fieldErrors.email}>
+              {(props) => (
+                <TextInput
+                  {...props}
+                  type="email"
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (fieldErrors.email) setFieldErrors((prev) => ({ ...prev, email: undefined }));
+                  }}
+                  placeholder="name@example.com"
+                />
+              )}
+            </Field>
+          </div>
+          <CaptchaWidget
+            scene="forgot_password"
+            configEndpoint="/api/v1/auth/captcha/config"
+            challengeEndpoint="/api/v1/auth/captcha/challenge"
+            getHeaders={async () => ({ "X-CSRF-Token": await ensureCsrf() })}
+            refreshKey={captchaRefreshKey}
+            disabled={pending}
+            invalid={Boolean(fieldErrors.captcha)}
+            error={fieldErrors.captcha}
+            shakeKey={captchaShakeKey}
+            inputRef={captchaRef}
+            onChange={(sub, ready) => {
+              setCaptcha(sub);
+              setCaptchaReady(ready);
+              if (ready && fieldErrors.captcha) setFieldErrors((prev) => ({ ...prev, captcha: undefined }));
+            }}
+          />
+          <Button
+            type="submit"
+            variant="primary"
+            fullWidth
+            pending={pending}
+            loadingLabel="提交中…"
+            data-incomplete={!isComplete ? "true" : undefined}
+            className={!isComplete ? "lk-btn-incomplete" : undefined}
+          >
             发送重置说明
           </Button>
         </form>
@@ -728,12 +912,17 @@ export function ForgotPasswordPage() {
 
 export function ResetPasswordPage() {
   const search = useSearch({ from: "/reset-password" }) as { token?: string };
+  const { meta } = useAuth();
+  const minPwLen = Math.max(8, Math.min(32, meta?.min_password_length ?? 8));
   const [token] = useState(() => search.token?.trim() ?? "");
+  const passwordRef = useRef<HTMLDivElement | null>(null);
+  const confirmRef = useRef<HTMLDivElement | null>(null);
   const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [pending, setPending] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ password?: string; confirmPassword?: string }>({});
 
   useEffect(() => {
     if (token && window.location.search.includes("token=")) {
@@ -741,19 +930,39 @@ export function ResetPasswordPage() {
     }
   }, [token]);
 
+  const pwEval = evaluatePasswordStrength(password, minPwLen);
+  const isComplete = pwEval.valid && confirmPassword === password;
+
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    setError(null);
     if (!token) {
       setError("缺少有效的重置令牌，请从重置邮件中的完整链接进入。");
       return;
     }
-    const len = [...password].length;
-    if (len < 15 || len > 128) {
-      setError("新密码长度需为 15–128 个 Unicode 字符。");
+    const nextErrs: { password?: string; confirmPassword?: string } = {};
+    let firstInvalid: HTMLElement | null = null;
+    if (!pwEval.valid) {
+      nextErrs.password = pwEval.reason || `密码需至少 ${minPwLen} 位且同时包含大小写字母、数字与特殊符号。`;
+      triggerShake(passwordRef.current);
+      firstInvalid = firstInvalid ?? (passwordRef.current?.querySelector("input") ?? null);
+    }
+    if (!confirmPassword) {
+      nextErrs.confirmPassword = "请再次输入新密码进行确认。";
+      triggerShake(confirmRef.current);
+      firstInvalid = firstInvalid ?? (confirmRef.current?.querySelector("input") ?? null);
+    } else if (confirmPassword !== password) {
+      nextErrs.confirmPassword = "两次输入的密码不一致。";
+      triggerShake(confirmRef.current);
+      firstInvalid = firstInvalid ?? (confirmRef.current?.querySelector("input") ?? null);
+    }
+    if (Object.keys(nextErrs).length > 0) {
+      setFieldErrors(nextErrs);
+      firstInvalid?.focus();
       return;
     }
+    setFieldErrors({});
     setPending(true);
-    setError(null);
     try {
       await resetPassword(token, password);
       setDone(true);
@@ -789,27 +998,47 @@ export function ResetPasswordPage() {
           {!token ? (
             <Alert tone="warn">未检测到重置令牌参数，请重新发起找回密码请求。</Alert>
           ) : null}
-          <Field label="设置新密码" required autocomplete="new-password" help="15–128 个 Unicode 字符">
-            {(props) => (
-              <div className="flex gap-2">
-                <TextInput
+          <div ref={passwordRef} className={fieldErrors.password ? "lk-field-invalid space-y-2" : "space-y-2"}>
+            <Field label="设置新密码" required autocomplete="new-password" error={fieldErrors.password}>
+              {(props) => (
+                <PasswordInput
                   {...props}
-                  type={showPassword ? "text" : "password"}
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="请输入 15 位以上新密码"
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (fieldErrors.password) setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                  }}
+                  placeholder={`请输入 ${minPwLen} 位以上强密码`}
                 />
-                <Button
-                  variant="secondary"
-                  type="button"
-                  onClick={() => setShowPassword((v) => !v)}
-                >
-                  {showPassword ? "隐藏" : "显示"}
-                </Button>
-              </div>
-            )}
-          </Field>
-          <Button type="submit" variant="primary" fullWidth pending={pending} disabled={!token} loadingLabel="提交中…">
+              )}
+            </Field>
+            <PasswordStrengthMeter password={password} minLength={minPwLen} invalid={Boolean(fieldErrors.password)} />
+          </div>
+          <div ref={confirmRef} className={fieldErrors.confirmPassword ? "lk-field-invalid" : undefined}>
+            <Field label="确认新密码" required autocomplete="new-password" error={fieldErrors.confirmPassword}>
+              {(props) => (
+                <PasswordInput
+                  {...props}
+                  value={confirmPassword}
+                  onChange={(e) => {
+                    setConfirmPassword(e.target.value);
+                    if (fieldErrors.confirmPassword) setFieldErrors((prev) => ({ ...prev, confirmPassword: undefined }));
+                  }}
+                  placeholder="请再次输入新密码"
+                />
+              )}
+            </Field>
+          </div>
+          <Button
+            type="submit"
+            variant="primary"
+            fullWidth
+            pending={pending}
+            disabled={!token}
+            loadingLabel="提交中…"
+            data-incomplete={token && !isComplete ? "true" : undefined}
+            className={token && !isComplete ? "lk-btn-incomplete" : undefined}
+          >
             确认重置密码
           </Button>
         </form>
@@ -930,10 +1159,10 @@ export function GithubCallbackPage() {
               )}
             </Field>
           ) : null}
-          <label className="flex cursor-pointer items-start gap-2.5 text-sm text-[var(--fg)]">
+          <label className="flex cursor-pointer items-start gap-2.5 text-sm leading-snug text-[var(--fg)]">
             <input
               type="checkbox"
-              className="mt-1 h-4 w-4 accent-[var(--brand)]"
+              className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
               checked={agreeTerms}
               onChange={(e) => setAgreeTerms(e.target.checked)}
             />

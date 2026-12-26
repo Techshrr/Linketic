@@ -1,0 +1,525 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  Alert,
+  Button,
+  CardGridSkeleton,
+  EmptyState,
+  Field,
+  PasswordInput,
+  Select,
+  Skeleton,
+  StatusBadge,
+  TextInput,
+} from "@linketic/ui";
+import { SettingsLayout } from "../components/SettingsNav";
+import { useStaffAuth } from "../lib/staffAuth";
+import { StaffApiError, staffFetch } from "../lib/staffClient";
+
+type CaptchaProvider =
+  | "builtin"
+  | "turnstile"
+  | "recaptcha"
+  | "hcaptcha"
+  | "geetest"
+  | "none";
+
+interface ProviderAdminView {
+  site_key?: string;
+  captcha_id?: string;
+  recaptcha_mode?: "v2" | "v3";
+  min_score?: number;
+  has_secret: boolean;
+}
+
+interface CaptchaAdminSettings {
+  active_provider: CaptchaProvider;
+  enable_login: boolean;
+  enable_register: boolean;
+  enable_forgot_password: boolean;
+  enable_staff_login: boolean;
+  providers: Record<string, ProviderAdminView>;
+  version: number;
+  updated_at: string;
+}
+
+interface ProviderDraft {
+  site_key: string;
+  captcha_id: string;
+  recaptcha_mode: "v2" | "v3";
+  min_score: string;
+  secret: string;
+  clear_secret: boolean;
+  has_secret: boolean;
+}
+
+const PROVIDER_OPTIONS: Array<{
+  value: CaptchaProvider;
+  title: string;
+  desc: string;
+}> = [
+  {
+    value: "builtin",
+    title: "系统内置图形验证码",
+    desc: "本地生成一次性 4 位 SVG 字符挑战，零外部依赖，默认推荐。",
+  },
+  {
+    value: "turnstile",
+    title: "Cloudflare Turnstile",
+    desc: "低干扰现代验证，需配置 Site Key 与 Secret Key。",
+  },
+  {
+    value: "recaptcha",
+    title: "Google reCAPTCHA",
+    desc: "支持 v2 交互勾选与 v3 无感评分模式，需配置站点与服务端密钥。",
+  },
+  {
+    value: "hcaptcha",
+    title: "hCaptcha",
+    desc: "隐私友好型第三方验证，需配置 Site Key 与 Secret Key。",
+  },
+  {
+    value: "geetest",
+    title: "极验 GeeTest v4",
+    desc: "适合国内访问环境的行为验证，需配置 Captcha ID 与 Captcha Key。",
+  },
+  {
+    value: "none",
+    title: "暂不启用",
+    desc: "关闭全部场景的安全校验（仅建议排查故障或内网隔离环境使用）。",
+  },
+];
+
+const THIRD_PARTY_KEYS = ["turnstile", "recaptcha", "hcaptcha", "geetest"] as const;
+
+function buildEmptyDrafts(): Record<(typeof THIRD_PARTY_KEYS)[number], ProviderDraft> {
+  return {
+    turnstile: { site_key: "", captcha_id: "", recaptcha_mode: "v2", min_score: "0.5", secret: "", clear_secret: false, has_secret: false },
+    recaptcha: { site_key: "", captcha_id: "", recaptcha_mode: "v2", min_score: "0.5", secret: "", clear_secret: false, has_secret: false },
+    hcaptcha: { site_key: "", captcha_id: "", recaptcha_mode: "v2", min_score: "0.5", secret: "", clear_secret: false, has_secret: false },
+    geetest: { site_key: "", captcha_id: "", recaptcha_mode: "v2", min_score: "0.5", secret: "", clear_secret: false, has_secret: false },
+  };
+}
+
+function hydrateDrafts(settings: CaptchaAdminSettings) {
+  const next = buildEmptyDrafts();
+  for (const key of THIRD_PARTY_KEYS) {
+    const view = settings.providers?.[key];
+    if (!view) continue;
+    next[key] = {
+      site_key: view.site_key ?? "",
+      captcha_id: view.captcha_id ?? "",
+      recaptcha_mode: view.recaptcha_mode === "v3" ? "v3" : "v2",
+      min_score: typeof view.min_score === "number" && view.min_score > 0 ? String(view.min_score) : "0.5",
+      secret: "",
+      clear_secret: false,
+      has_secret: Boolean(view.has_secret),
+    };
+  }
+  return next;
+}
+
+function formatUpdatedAt(iso: string | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return new Intl.DateTimeFormat("zh-CN", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(d);
+}
+
+export function CaptchaSettingsPage() {
+  const { staff, role } = useStaffAuth();
+  const [activeProvider, setActiveProvider] = useState<CaptchaProvider>("builtin");
+  const [enableLogin, setEnableLogin] = useState(true);
+  const [enableRegister, setEnableRegister] = useState(true);
+  const [enableForgot, setEnableForgot] = useState(true);
+  const [enableStaffLogin, setEnableStaffLogin] = useState(true);
+  const [drafts, setDrafts] = useState(buildEmptyDrafts);
+  const [version, setVersion] = useState(1);
+  const [updatedAt, setUpdatedAt] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+
+  const settingsQuery = useQuery({
+    queryKey: ["staff", role ?? "anon", "captcha-settings"],
+    queryFn: () => staffFetch<CaptchaAdminSettings>("/api/v1/staff/captcha"),
+    enabled: Boolean(staff),
+  });
+
+  useEffect(() => {
+    const data = settingsQuery.data;
+    if (!data) return;
+    setActiveProvider(data.active_provider);
+    setEnableLogin(Boolean(data.enable_login));
+    setEnableRegister(Boolean(data.enable_register));
+    setEnableForgot(Boolean(data.enable_forgot_password));
+    setEnableStaffLogin(Boolean(data.enable_staff_login));
+    setDrafts(hydrateDrafts(data));
+    setVersion(data.version);
+    setUpdatedAt(data.updated_at);
+  }, [settingsQuery.data]);
+
+  const updateDraft = (key: (typeof THIRD_PARTY_KEYS)[number], patch: Partial<ProviderDraft>) => {
+    setDrafts((prev) => ({
+      ...prev,
+      [key]: { ...prev[key], ...patch },
+    }));
+  };
+
+  const handleSave = async (event: FormEvent) => {
+    event.preventDefault();
+    setSaving(true);
+    setFeedback(null);
+
+    const providersPayload: Record<string, Record<string, unknown>> = {};
+    for (const key of THIRD_PARTY_KEYS) {
+      const d = drafts[key];
+      const entry: Record<string, unknown> = {};
+      if (key === "geetest") {
+        entry.captcha_id = d.captcha_id.trim();
+      } else {
+        entry.site_key = d.site_key.trim();
+      }
+      if (key === "recaptcha") {
+        entry.recaptcha_mode = d.recaptcha_mode;
+        const scoreNum = Number(d.min_score);
+        if (Number.isFinite(scoreNum) && scoreNum > 0 && scoreNum <= 1) {
+          entry.min_score = scoreNum;
+        }
+      }
+      if (d.clear_secret) {
+        entry.clear_secret = true;
+      } else if (d.secret.trim()) {
+        entry.secret = d.secret.trim();
+      }
+      providersPayload[key] = entry;
+    }
+
+    try {
+      const saved = await staffFetch<CaptchaAdminSettings>("/api/v1/staff/captcha", {
+        method: "PUT",
+        body: JSON.stringify({
+          active_provider: activeProvider,
+          enable_login: enableLogin,
+          enable_register: enableRegister,
+          enable_forgot_password: enableForgot,
+          enable_staff_login: enableStaffLogin,
+          providers: providersPayload,
+          expected_version: version,
+        }),
+      });
+      setActiveProvider(saved.active_provider);
+      setEnableLogin(Boolean(saved.enable_login));
+      setEnableRegister(Boolean(saved.enable_register));
+      setEnableForgot(Boolean(saved.enable_forgot_password));
+      setEnableStaffLogin(Boolean(saved.enable_staff_login));
+      setDrafts(hydrateDrafts(saved));
+      setVersion(saved.version);
+      setUpdatedAt(saved.updated_at);
+      setFeedback({ tone: "ok", text: `验证策略已保存（当前版本 v${saved.version}），新请求将立即生效。` });
+    } catch (err) {
+      if (err instanceof StaffApiError && err.status === 409) {
+        setFeedback({ tone: "warn", text: `${err.message} 请点击右上角「重新加载」获取最新配置后再保存。` });
+      } else {
+        setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存验证配置失败。" });
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const selectedThirdParty =
+    activeProvider === "turnstile" ||
+    activeProvider === "recaptcha" ||
+    activeProvider === "hcaptcha" ||
+    activeProvider === "geetest"
+      ? activeProvider
+      : null;
+
+  const sceneRows = [
+    { id: "cap-scene-login", label: "客户登录", desc: "控制台邮箱密码登录", checked: enableLogin, onChange: setEnableLogin },
+    { id: "cap-scene-register", label: "客户注册", desc: "新账号自助注册", checked: enableRegister, onChange: setEnableRegister },
+    { id: "cap-scene-forgot", label: "找回密码", desc: "发送密码重置邮件", checked: enableForgot, onChange: setEnableForgot },
+    { id: "cap-scene-staff", label: "后台员工登录", desc: "平台运营后台账号密码登录", checked: enableStaffLogin, onChange: setEnableStaffLogin },
+  ];
+
+  const activeProviderMeta = PROVIDER_OPTIONS.find((p) => p.value === activeProvider);
+
+  return (
+    <SettingsLayout
+      title="安全校验"
+      subtitle={`全局安全校验引擎与场景策略 · 允许角色：security / super_admin · 当前：${role ?? "—"}`}
+    >
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--muted)]">
+            <StatusBadge
+              tone={activeProvider === "none" ? "warn" : "ok"}
+              label={activeProvider === "none" ? "未启用验证" : `当前：${activeProviderMeta?.title ?? activeProvider}`}
+            />
+            <span className="lk-tabular">版本 v{version}</span>
+            {updatedAt ? <span className="lk-tabular">更新于 {formatUpdatedAt(updatedAt)}</span> : null}
+          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              setFeedback(null);
+              void settingsQuery.refetch();
+            }}
+          >
+            重新加载
+          </Button>
+        </div>
+
+        {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
+
+        {settingsQuery.isError ? (
+          <div className="adm-panel p-8">
+            <EmptyState
+              kind={settingsQuery.error instanceof StaffApiError && settingsQuery.error.status === 403 ? "forbidden" : "error"}
+              title={settingsQuery.error instanceof StaffApiError && settingsQuery.error.status === 403 ? "当前员工角色无权配置安全验证" : "加载验证配置失败"}
+              description={settingsQuery.error instanceof Error ? settingsQuery.error.message : "请稍后重试。"}
+            />
+          </div>
+        ) : settingsQuery.isLoading ? (
+          <div className="adm-split-7-5" role="status" aria-label="正在加载验证配置">
+            <span className="sr-only">正在加载…</span>
+            <section className="adm-panel space-y-5 p-6">
+              <Skeleton width="30%" height={18} radius={6} />
+              <CardGridSkeleton count={6} />
+            </section>
+            <section className="adm-panel space-y-4 p-6">
+              <Skeleton width="42%" height={18} radius={6} />
+              <Skeleton lines={4} height={14} radius={6} />
+            </section>
+          </div>
+        ) : (
+          <form className="adm-split-7-5" onSubmit={handleSave} noValidate>
+            {/* 左栏：6 选 1 引擎与密钥配置 */}
+            <section className="adm-panel divide-y divide-[var(--line)]">
+              <fieldset className="space-y-3 p-6">
+                <legend className="text-sm font-semibold text-[var(--fg)]">验证引擎</legend>
+                <p className="text-xs text-[var(--muted)]">
+                  全站同一时间启用一套验证引擎。切换第三方引擎前请确认对应公开键与服务端密钥已填写完整。
+                </p>
+                <div className="grid gap-2.5 pt-1 sm:grid-cols-2">
+                  {PROVIDER_OPTIONS.map((opt) => {
+                    const selected = activeProvider === opt.value;
+                    return (
+                      <label
+                        key={opt.value}
+                        className="adm-provider-option"
+                        data-selected={selected ? "true" : undefined}
+                      >
+                        <input
+                          type="radio"
+                          name="active_provider"
+                          value={opt.value}
+                          checked={selected}
+                          onChange={() => setActiveProvider(opt.value)}
+                          className="mt-1 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                        />
+                        <span className="min-w-0 space-y-0.5">
+                          <span className="block text-sm font-medium text-[var(--fg)]">{opt.title}</span>
+                          <span className="block text-xs leading-relaxed text-[var(--muted)]">{opt.desc}</span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
+
+              {selectedThirdParty ? (
+                <div className="space-y-4 p-6">
+                  <div>
+                    <h2 className="text-sm font-semibold text-[var(--fg)]">
+                      {PROVIDER_OPTIONS.find((p) => p.value === selectedThirdParty)?.title} 参数配置
+                    </h2>
+                    <p className="mt-1 text-xs text-[var(--muted)]">
+                      服务端密钥经加密存储且绝不回传明文；保存后仅显示配置状态。
+                    </p>
+                  </div>
+
+                  {selectedThirdParty === "geetest" ? (
+                    <>
+                      <Field label="Captcha ID（公开参数）" required>
+                        {(props) => (
+                          <TextInput
+                            {...props}
+                            value={drafts.geetest.captcha_id}
+                            onChange={(e) => updateDraft("geetest", { captcha_id: e.target.value })}
+                            placeholder="填写极验 v4 Captcha ID"
+                          />
+                        )}
+                      </Field>
+                      <Field
+                        label="Captcha Key（服务端密钥）"
+                        help={drafts.geetest.has_secret ? "已配置密钥，留空保留原值。" : "首次启用必须填写。"}
+                      >
+                        {(props) => (
+                          <PasswordInput
+                            {...props}
+                            autoComplete="new-password"
+                            value={drafts.geetest.secret}
+                            disabled={drafts.geetest.clear_secret}
+                            onChange={(e) => updateDraft("geetest", { secret: e.target.value })}
+                            placeholder={drafts.geetest.has_secret ? "已配置，留空保留原值" : "输入 Captcha Key"}
+                          />
+                        )}
+                      </Field>
+                    </>
+                  ) : (
+                    <>
+                      <Field label="Site Key（公开站点键）" required>
+                        {(props) => (
+                          <TextInput
+                            {...props}
+                            value={drafts[selectedThirdParty].site_key}
+                            onChange={(e) => updateDraft(selectedThirdParty, { site_key: e.target.value })}
+                            placeholder="填写服务商提供的 Site Key"
+                          />
+                        )}
+                      </Field>
+                      <Field
+                        label="Secret Key（服务端密钥）"
+                        help={drafts[selectedThirdParty].has_secret ? "已配置密钥，留空保留原值。" : "首次启用必须填写。"}
+                      >
+                        {(props) => (
+                          <PasswordInput
+                            {...props}
+                            autoComplete="new-password"
+                            value={drafts[selectedThirdParty].secret}
+                            disabled={drafts[selectedThirdParty].clear_secret}
+                            onChange={(e) => updateDraft(selectedThirdParty, { secret: e.target.value })}
+                            placeholder={drafts[selectedThirdParty].has_secret ? "已配置，留空保留原值" : "输入 Secret Key"}
+                          />
+                        )}
+                      </Field>
+                    </>
+                  )}
+
+                  {selectedThirdParty === "recaptcha" ? (
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <Field label="reCAPTCHA 模式">
+                        {(props) => (
+                          <Select
+                            {...props}
+                            value={drafts.recaptcha.recaptcha_mode}
+                            onChange={(e) => updateDraft("recaptcha", { recaptcha_mode: e.target.value === "v3" ? "v3" : "v2" })}
+                          >
+                            <option value="v2">v2 交互勾选模式</option>
+                            <option value="v3">v3 无感风险评分模式</option>
+                          </Select>
+                        )}
+                      </Field>
+                      {drafts.recaptcha.recaptcha_mode === "v3" ? (
+                        <Field label="最低放行分值（0.1–1.0）" help="推荐 0.5">
+                          {(props) => (
+                            <TextInput
+                              {...props}
+                              type="number"
+                              step="0.1"
+                              min="0.1"
+                              max="1"
+                              value={drafts.recaptcha.min_score}
+                              onChange={(e) => updateDraft("recaptcha", { min_score: e.target.value })}
+                            />
+                          )}
+                        </Field>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {drafts[selectedThirdParty].has_secret ? (
+                    <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                      <input
+                        type="checkbox"
+                        checked={drafts[selectedThirdParty].clear_secret}
+                        onChange={(e) =>
+                          updateDraft(selectedThirdParty, {
+                            clear_secret: e.target.checked,
+                            ...(e.target.checked ? { secret: "" } : {}),
+                          })
+                        }
+                        className="h-3.5 w-3.5 accent-[var(--danger)]"
+                      />
+                      <span>清空已保存密钥（同时需切换至其他引擎或重新填写密钥）</span>
+                    </label>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4">
+                <span className="text-xs text-[var(--muted)]">保存变更将自动记录至平台安全审计流水。</span>
+                <Button type="submit" variant="primary" pending={saving} loadingLabel="保存中…">
+                  保存配置
+                </Button>
+              </div>
+            </section>
+
+            {/* 右栏：4 场景启用矩阵、实时状态与安全说明 */}
+            <aside className="space-y-5">
+              <section className="adm-panel space-y-3 p-6">
+                <h2 className="text-sm font-semibold text-[var(--fg)]">生效场景矩阵</h2>
+                <p className="text-xs text-[var(--muted)]">
+                  按场景独立开启或关闭安全校验；当引擎设为「暂不启用」时以下开关不会触发拦截。
+                </p>
+                <div className="space-y-2.5 pt-1">
+                  {sceneRows.map((item) => (
+                    <label key={item.id} htmlFor={item.id} className="adm-toggle-row cursor-pointer">
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium text-[var(--fg)]">{item.label}</div>
+                        <div className="text-xs text-[var(--muted)]">{item.desc}</div>
+                      </div>
+                      <input
+                        id={item.id}
+                        type="checkbox"
+                        checked={item.checked}
+                        onChange={(e) => item.onChange(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                      />
+                    </label>
+                  ))}
+                </div>
+              </section>
+
+              <section className="adm-panel space-y-3 p-6">
+                <h2 className="text-sm font-semibold text-[var(--fg)]">当前配置摘要</h2>
+                <dl className="divide-y divide-[var(--line)] text-xs">
+                  <div className="flex justify-between gap-3 py-2">
+                    <dt className="text-[var(--muted)]">当前引擎</dt>
+                    <dd className="font-medium text-[var(--fg)]">{activeProviderMeta?.title ?? activeProvider}</dd>
+                  </div>
+                  <div className="flex justify-between gap-3 py-2">
+                    <dt className="text-[var(--muted)]">已启用场景</dt>
+                    <dd className="lk-tabular font-medium text-[var(--fg)]">
+                      {activeProvider === "none" ? 0 : sceneRows.filter((s) => s.checked).length} / 4
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-3 py-2">
+                    <dt className="text-[var(--muted)]">配置版本</dt>
+                    <dd className="lk-tabular font-medium text-[var(--fg)]">v{version}</dd>
+                  </div>
+                  <div className="flex justify-between gap-3 py-2">
+                    <dt className="text-[var(--muted)]">最近更新</dt>
+                    <dd className="lk-tabular text-[var(--fg)]">{formatUpdatedAt(updatedAt)}</dd>
+                  </div>
+                </dl>
+                <p className="text-xs leading-relaxed text-[var(--muted)]">
+                  内置图形验证码已支持中文输入法防上分号自动清洗，并采用数据库一次性原子消费与乐观锁并发保护。
+                </p>
+              </section>
+            </aside>
+          </form>
+        )}
+      </div>
+    </SettingsLayout>
+  );
+}

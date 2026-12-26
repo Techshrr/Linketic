@@ -1,0 +1,372 @@
+package settings
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+func cleanStringSlice(in []string) []string {
+	if len(in) == 0 {
+		return []string{}
+	}
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		item := strings.TrimSpace(s)
+		if item == "" || seen[item] {
+			continue
+		}
+		seen[item] = true
+		out = append(out, item)
+	}
+	return out
+}
+
+// --- 6. Storage & Distribution Settings ---
+
+type StorageValue struct {
+	S3Endpoint          string   `json:"s3_endpoint"`
+	S3Bucket            string   `json:"s3_bucket"`
+	S3Region            string   `json:"s3_region"`
+	S3AccessKeyID       string   `json:"s3_access_key_id"`
+	SignedURLTTLSeconds int      `json:"signed_url_ttl_seconds"`
+	MaxUploadMB         int      `json:"max_upload_mb"`
+	BlockedExtensions   []string `json:"blocked_extensions"`
+	DefaultRedirectCode string   `json:"default_redirect_code"`
+	DefaultSlugLength   int      `json:"default_slug_length"`
+	AllowCustomSlug     bool     `json:"allow_custom_slug"`
+	EnableBurnAfterRead bool     `json:"enable_burn_after_read"`
+	EnableSmartRouting  bool     `json:"enable_smart_routing"`
+	EnableWebhooks      bool     `json:"enable_webhooks"`
+}
+
+type StorageSecrets struct {
+	S3SecretAccessKey string `json:"s3_secret_access_key,omitempty"`
+}
+
+func (s *Service) defaultStorage() (StorageValue, StorageSecrets) {
+	return StorageValue{
+		S3Endpoint:          s.Config.S3Endpoint,
+		S3Bucket:            s.Config.S3Bucket,
+		S3Region:            nonEmpty(s.Config.S3Region, "us-east-1"),
+		SignedURLTTLSeconds: 300,
+		MaxUploadMB:         500,
+		BlockedExtensions:   []string{"exe", "bat", "cmd", "scr", "ps1", "msi"},
+		DefaultRedirectCode: "302",
+		DefaultSlugLength:   6,
+		AllowCustomSlug:     true,
+		EnableBurnAfterRead: true,
+		EnableSmartRouting:  s.Config.EnableSmartRouting,
+		EnableWebhooks:      s.Config.EnableWebhooks,
+	}, StorageSecrets{}
+}
+
+func (s *Service) LoadStorage(ctx context.Context) (StorageValue, StorageSecrets, int, *time.Time) {
+	v, sec := s.defaultStorage()
+	valBytes, secBytes, ver, ts, exists := s.loadRow(ctx, KeyStorage)
+	if exists {
+		_ = json.Unmarshal(valBytes, &v)
+		s.decryptSecrets(KeyStorage, secBytes, &sec)
+	}
+	if v.BlockedExtensions == nil {
+		v.BlockedExtensions = []string{}
+	}
+	if v.SignedURLTTLSeconds <= 0 {
+		v.SignedURLTTLSeconds = 300
+	}
+	if v.MaxUploadMB <= 0 {
+		v.MaxUploadMB = 500
+	}
+	if v.DefaultRedirectCode != "301" && v.DefaultRedirectCode != "302" {
+		v.DefaultRedirectCode = "302"
+	}
+	if v.DefaultSlugLength < 6 || v.DefaultSlugLength > 12 {
+		v.DefaultSlugLength = 6
+	}
+	return v, sec, ver, ts
+}
+
+func (s *Service) SaveStorage(ctx context.Context, v StorageValue, secretKey *string, clearSecret bool, actorID *uuid.UUID) (int, time.Time, error) {
+	if v.DefaultRedirectCode != "301" && v.DefaultRedirectCode != "302" {
+		return 0, time.Time{}, errors.New("默认重定向状态码仅支持 302 或 301")
+	}
+	if v.DefaultSlugLength < 6 || v.DefaultSlugLength > 12 {
+		return 0, time.Time{}, errors.New("默认短码长度需在 6–12 之间")
+	}
+	if v.SignedURLTTLSeconds < 60 || v.SignedURLTTLSeconds > 86400 {
+		return 0, time.Time{}, errors.New("签名 URL 有效期需在 60–86400 秒之间")
+	}
+	if v.MaxUploadMB < 1 || v.MaxUploadMB > 10240 {
+		return 0, time.Time{}, errors.New("最大上传体积需在 1–10240 MB 之间")
+	}
+	_, curSec, _, _ := s.LoadStorage(ctx)
+	if clearSecret {
+		curSec.S3SecretAccessKey = ""
+	} else if secretKey != nil && strings.TrimSpace(*secretKey) != "" {
+		curSec.S3SecretAccessKey = strings.TrimSpace(*secretKey)
+	}
+	v.S3Endpoint = strings.TrimSpace(v.S3Endpoint)
+	v.S3Bucket = strings.TrimSpace(v.S3Bucket)
+	v.S3Region = strings.TrimSpace(v.S3Region)
+	v.S3AccessKeyID = strings.TrimSpace(v.S3AccessKeyID)
+	v.BlockedExtensions = cleanStringSlice(v.BlockedExtensions)
+	return s.saveRow(ctx, KeyStorage, v, curSec, actorID)
+}
+
+// --- 7. Domains & TLS Settings ---
+
+type DomainsValue struct {
+	DomainMode           string   `json:"domain_mode"` // caddy | cloudflare | fixture
+	ShortHost            string   `json:"short_host"`
+	FileHost             string   `json:"file_host"`
+	SaaSTarget           string   `json:"saas_target"`
+	CloudflareZoneID     string   `json:"cloudflare_zone_id"`
+	CloudflareAPIBaseURL string   `json:"cloudflare_api_base_url"`
+	CaddyAskAllowedCIDRs string   `json:"caddy_ask_allowed_cidrs"`
+	ReservedRootDomains  []string `json:"reserved_root_domains"`
+}
+
+type DomainsSecrets struct {
+	CloudflareAPIToken string `json:"cloudflare_api_token,omitempty"`
+}
+
+func (s *Service) defaultDomains() (DomainsValue, DomainsSecrets) {
+	return DomainsValue{
+		DomainMode:           nonEmpty(strings.ToLower(s.Config.DomainMode), "caddy"),
+		ShortHost:            s.Config.ShortHost,
+		FileHost:             s.Config.FileHost,
+		SaaSTarget:           s.Config.SaaSTarget,
+		CloudflareZoneID:     s.Config.CloudflareZoneID,
+		CloudflareAPIBaseURL: s.Config.CloudflareAPIBaseURL,
+		CaddyAskAllowedCIDRs: s.Config.CaddyAskAllowedCIDRs,
+		ReservedRootDomains:  []string{},
+	}, DomainsSecrets{CloudflareAPIToken: s.Config.CloudflareAPIToken}
+}
+
+func (s *Service) LoadDomains(ctx context.Context) (DomainsValue, DomainsSecrets, int, *time.Time) {
+	v, sec := s.defaultDomains()
+	valBytes, secBytes, ver, ts, exists := s.loadRow(ctx, KeyDomains)
+	if exists {
+		_ = json.Unmarshal(valBytes, &v)
+		s.decryptSecrets(KeyDomains, secBytes, &sec)
+	}
+	if v.ReservedRootDomains == nil {
+		v.ReservedRootDomains = []string{}
+	}
+	return v, sec, ver, ts
+}
+
+func (s *Service) SaveDomains(ctx context.Context, v DomainsValue, cfToken *string, clearCFToken bool, actorID *uuid.UUID) (int, time.Time, error) {
+	mode := strings.ToLower(strings.TrimSpace(v.DomainMode))
+	if mode != "caddy" && mode != "cloudflare" && mode != "fixture" {
+		return 0, time.Time{}, errors.New("域名模式仅支持 caddy / cloudflare / fixture")
+	}
+	if s.Config.AppEnv == "production" && mode == "fixture" {
+		return 0, time.Time{}, errors.New("生产环境禁止使用 fixture 域名模式")
+	}
+	v.DomainMode = mode
+	_, curSec, _, _ := s.LoadDomains(ctx)
+	if clearCFToken {
+		curSec.CloudflareAPIToken = ""
+	} else if cfToken != nil && strings.TrimSpace(*cfToken) != "" {
+		curSec.CloudflareAPIToken = strings.TrimSpace(*cfToken)
+	}
+	v.ShortHost = strings.TrimSpace(v.ShortHost)
+	v.FileHost = strings.TrimSpace(v.FileHost)
+	v.SaaSTarget = strings.TrimSpace(v.SaaSTarget)
+	v.CloudflareZoneID = strings.TrimSpace(v.CloudflareZoneID)
+	v.CloudflareAPIBaseURL = strings.TrimSpace(v.CloudflareAPIBaseURL)
+	v.CaddyAskAllowedCIDRs = strings.TrimSpace(v.CaddyAskAllowedCIDRs)
+	v.ReservedRootDomains = cleanStringSlice(v.ReservedRootDomains)
+	return s.saveRow(ctx, KeyDomains, v, curSec, actorID)
+}
+
+// --- 8. Security & Risk Control Settings ---
+
+type SecurityValue struct {
+	ThreatMode               string   `json:"threat_mode"` // webrisk | fixture | disabled
+	WebRiskEndpointURL       string   `json:"webrisk_endpoint_url"`
+	FilescanMode             string   `json:"filescan_mode"` // clamav | http | fixture | disabled
+	ClamAVAddr               string   `json:"clamav_addr"`
+	FilescanHTTPURL          string   `json:"filescan_http_url"`
+	AutoReviewOnCreate       bool     `json:"auto_review_on_create"`
+	AutoReviewOnTargetChange bool     `json:"auto_review_on_target_change"`
+	BlockedDomains           []string `json:"blocked_domains"`
+	BlockedKeywords          []string `json:"blocked_keywords"`
+	ReservedSlugs            []string `json:"reserved_slugs"`
+	TrustedProxyCIDRs        string   `json:"trusted_proxy_cidrs"`
+	BlockedIPs               []string `json:"blocked_ips"`
+}
+
+type SecuritySecrets struct {
+	WebRiskAPIKey     string `json:"webrisk_api_key,omitempty"`
+	FilescanHTTPToken string `json:"filescan_http_token,omitempty"`
+}
+
+func (s *Service) defaultSecurity() (SecurityValue, SecuritySecrets) {
+	return SecurityValue{
+			ThreatMode:               nonEmpty(strings.ToLower(s.Config.ThreatMode), "fixture"),
+			WebRiskEndpointURL:       s.Config.WebRiskEndpointURL,
+			FilescanMode:             nonEmpty(strings.ToLower(s.Config.FilescanMode), "fixture"),
+			ClamAVAddr:               s.Config.ClamAVAddr,
+			FilescanHTTPURL:          s.Config.FilescanHTTPURL,
+			AutoReviewOnCreate:       true,
+			AutoReviewOnTargetChange: true,
+			BlockedDomains:           []string{},
+			BlockedKeywords:          []string{},
+			ReservedSlugs:            []string{"admin", "api", "login", "register", "abuse", "robots", "status", "help", "auth", "assets", "support", "billing", "logout"},
+			TrustedProxyCIDRs:        s.Config.TrustedProxyCIDRs,
+			BlockedIPs:               []string{},
+		}, SecuritySecrets{
+			WebRiskAPIKey:     s.Config.WebRiskAPIKey,
+			FilescanHTTPToken: s.Config.FilescanHTTPToken,
+		}
+}
+
+func (s *Service) LoadSecurity(ctx context.Context) (SecurityValue, SecuritySecrets, int, *time.Time) {
+	v, sec := s.defaultSecurity()
+	valBytes, secBytes, ver, ts, exists := s.loadRow(ctx, KeySecurity)
+	if exists {
+		_ = json.Unmarshal(valBytes, &v)
+		s.decryptSecrets(KeySecurity, secBytes, &sec)
+	}
+	if v.BlockedDomains == nil {
+		v.BlockedDomains = []string{}
+	}
+	if v.BlockedKeywords == nil {
+		v.BlockedKeywords = []string{}
+	}
+	if v.ReservedSlugs == nil {
+		v.ReservedSlugs = []string{}
+	}
+	if v.BlockedIPs == nil {
+		v.BlockedIPs = []string{}
+	}
+	return v, sec, ver, ts
+}
+
+func (s *Service) SaveSecurity(ctx context.Context, v SecurityValue, webRiskKey, scanToken *string, clearWebRisk, clearScanToken bool, actorID *uuid.UUID) (int, time.Time, error) {
+	tm := strings.ToLower(strings.TrimSpace(v.ThreatMode))
+	if tm != "webrisk" && tm != "fixture" && tm != "disabled" {
+		return 0, time.Time{}, errors.New("威胁检测模式仅支持 webrisk / fixture / disabled")
+	}
+	fm := strings.ToLower(strings.TrimSpace(v.FilescanMode))
+	if fm != "clamav" && fm != "http" && fm != "fixture" && fm != "disabled" {
+		return 0, time.Time{}, errors.New("文件扫描模式仅支持 clamav / http / fixture / disabled")
+	}
+	v.ThreatMode = tm
+	v.FilescanMode = fm
+	_, curSec, _, _ := s.LoadSecurity(ctx)
+	if clearWebRisk {
+		curSec.WebRiskAPIKey = ""
+	} else if webRiskKey != nil && strings.TrimSpace(*webRiskKey) != "" {
+		curSec.WebRiskAPIKey = strings.TrimSpace(*webRiskKey)
+	}
+	if clearScanToken {
+		curSec.FilescanHTTPToken = ""
+	} else if scanToken != nil && strings.TrimSpace(*scanToken) != "" {
+		curSec.FilescanHTTPToken = strings.TrimSpace(*scanToken)
+	}
+	v.WebRiskEndpointURL = strings.TrimSpace(v.WebRiskEndpointURL)
+	v.ClamAVAddr = strings.TrimSpace(v.ClamAVAddr)
+	v.FilescanHTTPURL = strings.TrimSpace(v.FilescanHTTPURL)
+	v.TrustedProxyCIDRs = strings.TrimSpace(v.TrustedProxyCIDRs)
+	v.BlockedDomains = cleanStringSlice(v.BlockedDomains)
+	v.BlockedKeywords = cleanStringSlice(v.BlockedKeywords)
+	v.ReservedSlugs = cleanStringSlice(v.ReservedSlugs)
+	v.BlockedIPs = cleanStringSlice(v.BlockedIPs)
+	return s.saveRow(ctx, KeySecurity, v, curSec, actorID)
+}
+
+// --- 9. Operations & Tickets Settings ---
+
+type OperationsValue struct {
+	TicketsEnabled         bool   `json:"tickets_enabled"`
+	TicketsRateLimitPer10m int    `json:"tickets_rate_limit_per_10m"`
+	TicketsDefaultPriority string `json:"tickets_default_priority"` // low | normal | high | urgent
+	TicketsDefaultStaffID  string `json:"tickets_default_staff_id"`
+	TicketsAutoCloseDays   int    `json:"tickets_auto_close_days"`
+	TicketsNotifyCreated   bool   `json:"tickets_notify_created"`
+	TicketsNotifyReplied   bool   `json:"tickets_notify_replied"`
+	TicketsNotifyResolved  bool   `json:"tickets_notify_resolved"`
+	TrashRetentionDays     int    `json:"trash_retention_days"`
+	AnalyticsRetentionDays int    `json:"analytics_retention_days"`
+	AuditRetentionDays     int    `json:"audit_retention_days"`
+}
+
+func (s *Service) defaultOperations() OperationsValue {
+	return OperationsValue{
+		TicketsEnabled:         true,
+		TicketsRateLimitPer10m: 15,
+		TicketsDefaultPriority: "normal",
+		TicketsAutoCloseDays:   7,
+		TicketsNotifyCreated:   true,
+		TicketsNotifyReplied:   true,
+		TicketsNotifyResolved:  true,
+		TrashRetentionDays:     30,
+		AnalyticsRetentionDays: 365,
+		AuditRetentionDays:     1095,
+	}
+}
+
+func (s *Service) LoadOperations(ctx context.Context) (OperationsValue, int, *time.Time) {
+	v := s.defaultOperations()
+	valBytes, _, ver, ts, exists := s.loadRow(ctx, KeyOperations)
+	if exists {
+		_ = json.Unmarshal(valBytes, &v)
+	}
+	if v.TicketsRateLimitPer10m <= 0 {
+		v.TicketsRateLimitPer10m = 15
+	}
+	if v.TicketsDefaultPriority == "" {
+		v.TicketsDefaultPriority = "normal"
+	}
+	if v.TicketsAutoCloseDays <= 0 {
+		v.TicketsAutoCloseDays = 7
+	}
+	if v.TrashRetentionDays <= 0 {
+		v.TrashRetentionDays = 30
+	}
+	if v.AnalyticsRetentionDays <= 0 {
+		v.AnalyticsRetentionDays = 365
+	}
+	if v.AuditRetentionDays <= 0 {
+		v.AuditRetentionDays = 1095
+	}
+	return v, ver, ts
+}
+
+func (s *Service) SaveOperations(ctx context.Context, v OperationsValue, actorID *uuid.UUID) (int, time.Time, error) {
+	if v.TicketsRateLimitPer10m < 1 || v.TicketsRateLimitPer10m > 200 {
+		return 0, time.Time{}, errors.New("工单提交限流需在 1–200 次/10分钟之间")
+	}
+	switch v.TicketsDefaultPriority {
+	case "low", "normal", "high", "urgent":
+	default:
+		return 0, time.Time{}, errors.New("默认工单优先级仅支持 low / normal / high / urgent")
+	}
+	v.TicketsDefaultStaffID = strings.TrimSpace(v.TicketsDefaultStaffID)
+	if v.TicketsDefaultStaffID != "" {
+		if _, err := uuid.Parse(v.TicketsDefaultStaffID); err != nil {
+			return 0, time.Time{}, errors.New("默认分派员工 ID 格式无效")
+		}
+	}
+	if v.TicketsAutoCloseDays < 1 || v.TicketsAutoCloseDays > 90 {
+		return 0, time.Time{}, errors.New("工单自动关闭天数需在 1–90 之间")
+	}
+	if v.TrashRetentionDays < 7 || v.TrashRetentionDays > 365 {
+		return 0, time.Time{}, errors.New("回收站留存天数需在 7–365 之间")
+	}
+	if v.AnalyticsRetentionDays < 30 || v.AnalyticsRetentionDays > 3650 {
+		return 0, time.Time{}, errors.New("分析数据留存天数需在 30–3650 之间")
+	}
+	if v.AuditRetentionDays < 90 || v.AuditRetentionDays > 3650 {
+		return 0, time.Time{}, errors.New("审计日志留存天数需在 90–3650 之间")
+	}
+	return s.saveRow(ctx, KeyOperations, v, map[string]string{}, actorID)
+}

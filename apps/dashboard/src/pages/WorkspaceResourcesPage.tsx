@@ -10,6 +10,7 @@ import {
   Icon,
   Select,
   StatusBadge,
+  TableSkeleton,
   TextInput,
   type DataTableColumn,
 } from "@linketic/ui";
@@ -202,9 +203,7 @@ export function WorkspaceResourcesPage() {
   if (authLoading) {
     return (
       <DashboardShell title="资源库" subtitle={`工作空间：${slug}`}>
-        <div className="dash-panel p-8 text-center text-sm text-[var(--muted)]">
-          正在核验会话与工作空间权限…
-        </div>
+        <TableSkeleton rows={6} cols={5} />
       </DashboardShell>
     );
   }
@@ -533,7 +532,7 @@ export function WorkspaceResourcesPage() {
               </Select>
             </div>
 
-            <div className="ml-auto flex w-full gap-2 sm:w-auto">
+            <div className="ml-auto flex w-full items-center gap-2 sm:w-auto">
               <Button
                 variant="secondary"
                 size="sm"
@@ -823,7 +822,9 @@ export function WorkspaceResourcesPage() {
               />
             </div>
           ) : resourcesQuery.isLoading ? (
-            <p className="p-6 text-center text-sm text-[var(--muted)]">正在加载资源…</p>
+            <div className="p-4">
+              <TableSkeleton rows={5} cols={3} />
+            </div>
           ) : items.length === 0 ? (
             <div className="p-6">
               <EmptyState kind={hasFilters ? "no-match" : "empty"} description={hasFilters ? "未找到符合当前筛选条件的资源。" : "点击右上角「新建短网址」创建第一条链接。"} />

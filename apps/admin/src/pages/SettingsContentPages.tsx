@@ -1,0 +1,974 @@
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  Alert,
+  Button,
+  ConfirmDialog,
+  EmptyState,
+  Field,
+  Select,
+  Skeleton,
+  StatusBadge,
+  TextArea,
+  TextInput,
+} from "@linketic/ui";
+import { SettingsLayout } from "../components/SettingsNav";
+import { useStaffAuth } from "../lib/staffAuth";
+import { StaffApiError, staffFetch } from "../lib/staffClient";
+
+/* ============================================================================
+ * 3. 邮件模板管理（/settings/mail-templates · 三段式宽屏工作台）
+ * ============================================================================ */
+interface MailTemplateItem {
+  key: string;
+  category: string;
+  action: string;
+  variables: string[];
+  subject: string;
+  body: string;
+  cta: string;
+  customized: boolean;
+  updated_at?: string;
+}
+
+export function MailTemplatesPage() {
+  const { staff, role } = useStaffAuth();
+  const canEdit = role === "super_admin";
+
+  const [categoryFilter, setCategoryFilter] = useState("");
+  const [keyword, setKeyword] = useState("");
+  const [selectedKey, setSelectedKey] = useState<string>("");
+  const [subject, setSubject] = useState("");
+  const [body, setBody] = useState("");
+  const [cta, setCta] = useState("");
+  const [previewMode, setPreviewMode] = useState<"html" | "text">("html");
+  const [previewTheme, setPreviewTheme] = useState<"light" | "dark">("light");
+  const [previewData, setPreviewData] = useState<{ subject: string; html: string; text: string } | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
+  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+
+  const query = useQuery({
+    queryKey: ["staff", role ?? "anon", "settings-mail-templates"],
+    queryFn: () => staffFetch<{ items: MailTemplateItem[] }>("/api/v1/staff/settings/mail-templates"),
+    enabled: Boolean(staff),
+  });
+
+  const allItems = query.data?.items ?? [];
+  const categories = useMemo(
+    () => Array.from(new Set(allItems.map((i) => i.category).filter(Boolean))).sort(),
+    [allItems],
+  );
+  const filteredItems = useMemo(() => {
+    const q = keyword.trim().toLowerCase();
+    return allItems.filter((item) => {
+      if (categoryFilter && item.category !== categoryFilter) return false;
+      if (!q) return true;
+      return item.key.toLowerCase().includes(q) || item.subject.toLowerCase().includes(q);
+    });
+  }, [allItems, categoryFilter, keyword]);
+
+  const activeItem = useMemo(
+    () => allItems.find((i) => i.key === selectedKey) ?? filteredItems[0] ?? allItems[0] ?? null,
+    [allItems, filteredItems, selectedKey],
+  );
+
+  useEffect(() => {
+    if (!activeItem) return;
+    if (selectedKey !== activeItem.key) {
+      setSelectedKey(activeItem.key);
+    }
+    setSubject(activeItem.subject);
+    setBody(activeItem.body);
+    setCta(activeItem.cta);
+    setFeedback(null);
+    setPreviewData(null);
+  }, [activeItem?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const runPreview = async (key: string, s: string, b: string, c: string) => {
+    setPreviewBusy(true);
+    try {
+      const res = await staffFetch<{ subject: string; html: string; text: string }>(
+        `/api/v1/staff/settings/mail-templates/${encodeURIComponent(key)}/preview`,
+        { method: "POST", body: JSON.stringify({ subject: s, body: b, cta: c }) },
+      );
+      setPreviewData(res);
+    } catch (err) {
+      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "渲染预览失败。" });
+    } finally {
+      setPreviewBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!activeItem) return;
+    const timer = window.setTimeout(() => {
+      void runPreview(activeItem.key, subject, body, cta);
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [activeItem?.key, subject, body, cta]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleSave = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeItem || !canEdit) return;
+    setSaving(true);
+    setFeedback(null);
+    try {
+      await staffFetch(`/api/v1/staff/settings/mail-templates/${encodeURIComponent(activeItem.key)}`, {
+        method: "PUT",
+        body: JSON.stringify({ subject, body, cta }),
+      });
+      await query.refetch();
+      setFeedback({ tone: "ok", text: `模板「${activeItem.key}」已保存，新邮件将实时生效。` });
+    } catch (err) {
+      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存模板失败。" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleReset = async () => {
+    if (!activeItem || !canEdit) return;
+    setSaving(true);
+    try {
+      const resetItem = await staffFetch<MailTemplateItem>(
+        `/api/v1/staff/settings/mail-templates/${encodeURIComponent(activeItem.key)}/reset`,
+        { method: "POST", body: JSON.stringify({}) },
+      );
+      setSubject(resetItem.subject);
+      setBody(resetItem.body);
+      setCta(resetItem.cta);
+      setResetOpen(false);
+      await query.refetch();
+      setFeedback({ tone: "ok", text: `模板「${activeItem.key}」已恢复默认文案。` });
+    } catch (err) {
+      setResetOpen(false);
+      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "恢复默认失败。" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const insertVar = (v: string) => {
+    const token = `{${v}}`;
+    setBody((prev) => `${prev}${token}`);
+    if (navigator.clipboard) {
+      void navigator.clipboard.writeText(token).catch(() => {});
+    }
+  };
+
+  const iframeHtml = useMemo(() => {
+    if (!previewData?.html) return "";
+    if (previewTheme === "dark") {
+      return previewData.html.replace(
+        "<head>",
+        '<head><style>:root{color-scheme:dark}body{background:#0b1020!important;color:#f1f5f9!important}</style>',
+      );
+    }
+    return previewData.html;
+  }, [previewData?.html, previewTheme]);
+
+  return (
+    <SettingsLayout title="邮件模板" subtitle={`全部 ${allItems.length || 40} 套中文事务邮件 · 编辑与安全沙箱实时预览`}>
+      <div className="space-y-4">
+        {!canEdit ? <Alert tone="info">当前角色仅支持浏览与预览模板；保存或恢复默认须超级管理员权限。</Alert> : null}
+        {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
+
+        {query.isError ? (
+          <div className="adm-panel p-8">
+            <EmptyState
+              kind={query.error instanceof StaffApiError && query.error.status === 403 ? "forbidden" : "error"}
+              title="无法加载邮件模板"
+              description={query.error instanceof Error ? query.error.message : "请重试。"}
+            />
+          </div>
+        ) : query.isLoading ? (
+          <div className="adm-tpl-grid">
+            <section className="adm-panel p-4"><Skeleton lines={10} height={30} radius={6} /></section>
+            <section className="adm-panel p-5"><Skeleton lines={7} height={38} radius={8} /></section>
+            <section className="adm-panel p-5"><Skeleton width="100%" height={420} radius={10} /></section>
+          </div>
+        ) : (
+          <div className="adm-tpl-grid">
+            {/* 左栏：40 套模板列表 */}
+            <aside className="adm-panel flex max-h-[760px] flex-col overflow-hidden">
+              <div className="space-y-2 border-b border-[var(--line)] p-3">
+                <TextInput
+                  type="search"
+                  aria-label="搜索模板"
+                  placeholder="搜索模板键或主题…"
+                  value={keyword}
+                  onChange={(e) => setKeyword(e.target.value)}
+                />
+                <Select aria-label="按分类筛选" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
+                  <option value="">全部分类（{allItems.length}）</option>
+                  {categories.map((cat) => (
+                    <option key={cat} value={cat}>{cat}</option>
+                  ))}
+                </Select>
+              </div>
+              <div className="flex-1 divide-y divide-[var(--line)] overflow-y-auto">
+                {filteredItems.map((item) => {
+                  const active = activeItem?.key === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => setSelectedKey(item.key)}
+                      className={`w-full px-3.5 py-2.5 text-left transition-colors ${
+                        active ? "adm-row-selected" : "adm-row-hover"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="lk-mono truncate text-xs font-semibold text-[var(--fg)]">{item.key}</span>
+                        {item.customized ? <StatusBadge tone="brand" label="已自定义" /> : null}
+                      </div>
+                      <div className="mt-1 truncate text-xs text-[var(--muted)]">{item.subject}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </aside>
+
+            {/* 中栏：编辑器 */}
+            <form className="adm-panel space-y-4 p-5" onSubmit={handleSave} noValidate>
+              {activeItem ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-3">
+                    <div>
+                      <h2 className="lk-mono text-sm font-semibold text-[var(--fg)]">{activeItem.key}</h2>
+                      <p className="text-xs text-[var(--muted)]">分类：{activeItem.category}</p>
+                    </div>
+                    <StatusBadge tone={activeItem.customized ? "brand" : "neutral"} label={activeItem.customized ? "已自定义" : "系统默认"} />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <span className="text-xs font-medium text-[var(--muted)]">可用变量（点击追加至正文并复制）</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {activeItem.variables.length === 0 ? (
+                        <span className="text-xs text-[var(--muted)]">无占位变量</span>
+                      ) : (
+                        activeItem.variables.map((v) => (
+                          <button key={v} type="button" className="adm-var-chip" onClick={() => insertVar(v)}>
+                            {`{${v}}`}
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </div>
+
+                  <Field label="邮件主题（必须包含全部必填变量且无换行）" required>
+                    {(props) => <TextInput {...props} disabled={!canEdit} value={subject} onChange={(e) => setSubject(e.target.value)} />}
+                  </Field>
+
+                  <Field label="正文内容（简体中文）" required>
+                    {(props) => <TextArea {...props} rows={10} disabled={!canEdit} value={body} onChange={(e) => setBody(e.target.value)} />}
+                  </Field>
+
+                  <Field label="按钮文案（CTA）" required>
+                    {(props) => <TextInput {...props} disabled={!canEdit} value={cta} onChange={(e) => setCta(e.target.value)} />}
+                  </Field>
+
+                  {canEdit ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-4">
+                      <Button size="sm" variant="secondary" disabled={!activeItem.customized || saving} onClick={() => setResetOpen(true)}>
+                        恢复默认文案
+                      </Button>
+                      <Button type="submit" size="sm" variant="primary" pending={saving} loadingLabel="保存中…">
+                        保存覆盖模板
+                      </Button>
+                    </div>
+                  ) : null}
+                </>
+              ) : (
+                <p className="py-12 text-center text-sm text-[var(--muted)]">请从左侧选择模板。</p>
+              )}
+            </form>
+
+            {/* 右栏：安全沙箱实时预览 */}
+            <section className="adm-panel flex flex-col overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-4 py-3">
+                <div className="flex items-center gap-1.5">
+                  <Button size="sm" variant={previewMode === "html" ? "primary" : "secondary"} onClick={() => setPreviewMode("html")}>
+                    HTML 预览
+                  </Button>
+                  <Button size="sm" variant={previewMode === "text" ? "primary" : "secondary"} onClick={() => setPreviewMode("text")}>
+                    纯文本
+                  </Button>
+                </div>
+                {previewMode === "html" ? (
+                  <div className="flex items-center gap-1.5">
+                    <Button size="sm" variant={previewTheme === "light" ? "primary" : "ghost"} onClick={() => setPreviewTheme("light")}>
+                      亮色
+                    </Button>
+                    <Button size="sm" variant={previewTheme === "dark" ? "primary" : "ghost"} onClick={() => setPreviewTheme("dark")}>
+                      暗色
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="border-b border-[var(--line)] bg-[var(--surface-subtle)] px-4 py-2 text-xs text-[var(--muted)]">
+                主题预览：<strong className="text-[var(--fg)]">{previewData?.subject ?? subject}</strong>
+                {previewBusy ? <span className="ml-2">渲染中…</span> : null}
+              </div>
+
+              {previewMode === "html" ? (
+                <iframe
+                  title="邮件 HTML 预览"
+                  sandbox=""
+                  srcDoc={iframeHtml}
+                  className="min-h-[560px] w-full flex-1 border-0 bg-[var(--bg)]"
+                />
+              ) : (
+                <pre className="min-h-[560px] flex-1 overflow-auto whitespace-pre-wrap p-4 font-mono text-xs leading-relaxed text-[var(--fg)]">
+                  {previewData?.text ?? ""}
+                </pre>
+              )}
+            </section>
+          </div>
+        )}
+      </div>
+
+      <ConfirmDialog
+        open={resetOpen}
+        onOpenChange={setResetOpen}
+        title="确认恢复默认模板"
+        targetName={activeItem?.key}
+        description="将清除数据库中的自定义覆盖并恢复为系统内置默认中文模板。"
+        reversible={true}
+        confirmLabel="恢复默认"
+        pending={saving}
+        onConfirm={() => void handleReset()}
+      />
+    </SettingsLayout>
+  );
+}
+
+/* ============================================================================
+ * 4. 套餐与定价设置（/settings/plans）
+ * ============================================================================ */
+interface PlanItem {
+  id: string;
+  tier: string;
+  revision: number;
+  limits: Record<string, number | boolean | null>;
+  prices: {
+    CNY?: { month?: number; year?: number };
+    USD?: { month?: number; year?: number };
+  };
+  workspace_count: number;
+  published_at?: string;
+}
+
+const PLAN_LABELS: Record<string, string> = {
+  free: "免费版",
+  lite: "轻量版",
+  pro: "专业版",
+  business: "商业版",
+  enterprise: "企业定制版",
+};
+
+const LIMIT_FIELDS: Array<{ key: string; label: string; unit: string }> = [
+  { key: "creations", label: "月创建配额", unit: "个/月" },
+  { key: "bytes_stored", label: "存储容量上限", unit: "字节" },
+  { key: "bytes_file", label: "单文件上限", unit: "字节" },
+  { key: "bytes_egress", label: "月出站流量上限", unit: "字节" },
+  { key: "domains", label: "自定义域名数", unit: "个" },
+  { key: "bio", label: "个人主页数", unit: "个" },
+  { key: "days", label: "统计保留天数", unit: "天" },
+  { key: "seats", label: "团队席位数", unit: "人" },
+  { key: "rpm", label: "API 速率上限", unit: "次/分钟" },
+];
+
+const BOOL_CAPS: Array<{ key: string; label: string; desc: string }> = [
+  { key: "smart", label: "智能路由规则", desc: "支持地区/设备/语言条件分流" },
+  { key: "hide_brand", label: "隐藏品牌标识", desc: "允许在公开页隐藏平台角标" },
+  { key: "csv", label: "CSV 批量导出", desc: "允许导出统计明细与审计表格" },
+];
+
+function minorToYuan(val: number | undefined): string {
+  if (typeof val !== "number" || !Number.isFinite(val)) return "";
+  return (val / 100).toString();
+}
+
+function yuanToMinor(raw: string): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 0) return 0;
+  return Math.round(num * 100);
+}
+
+export function PlansSettingsPage() {
+  const { staff, role } = useStaffAuth();
+  const canEdit = role === "super_admin";
+
+  const [selectedId, setSelectedId] = useState("");
+  const [limitsDraft, setLimitsDraft] = useState<Record<string, number | boolean | null>>({});
+  const [cnyMonth, setCnyMonth] = useState("0");
+  const [cnyYear, setCnyYear] = useState("0");
+  const [usdMonth, setUsdMonth] = useState("0");
+  const [usdYear, setUsdYear] = useState("0");
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
+
+  const query = useQuery({
+    queryKey: ["staff", role ?? "anon", "settings-plans"],
+    queryFn: () => staffFetch<{ items: PlanItem[] }>("/api/v1/staff/settings/plans"),
+    enabled: Boolean(staff),
+  });
+
+  const items = query.data?.items ?? [];
+  const activePlan = items.find((p) => p.id === selectedId) ?? items[0] ?? null;
+
+  useEffect(() => {
+    if (!activePlan) return;
+    if (selectedId !== activePlan.id) setSelectedId(activePlan.id);
+    setLimitsDraft({ ...activePlan.limits });
+    setCnyMonth(minorToYuan(activePlan.prices?.CNY?.month));
+    setCnyYear(minorToYuan(activePlan.prices?.CNY?.year));
+    setUsdMonth(minorToYuan(activePlan.prices?.USD?.month));
+    setUsdYear(minorToYuan(activePlan.prices?.USD?.year));
+    setFeedback(null);
+  }, [activePlan?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleSave = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!activePlan || !canEdit) return;
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const prices =
+        activePlan.tier === "enterprise" && !cnyMonth && !usdMonth
+          ? {}
+          : {
+              CNY: { month: yuanToMinor(cnyMonth), year: yuanToMinor(cnyYear) },
+              USD: { month: yuanToMinor(usdMonth), year: yuanToMinor(usdYear) },
+            };
+      await staffFetch(`/api/v1/staff/settings/plans/${encodeURIComponent(activePlan.id)}`, {
+        method: "PUT",
+        body: JSON.stringify({ limits: limitsDraft, prices }),
+      });
+      await query.refetch();
+      setFeedback({ tone: "ok", text: `套餐「${PLAN_LABELS[activePlan.tier] ?? activePlan.tier}」已更新并同步至 /api/v1/plans。` });
+    } catch (err) {
+      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存套餐失败。" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <SettingsLayout title="套餐与定价" subtitle="5 档套餐配额上限、功能开关与 CNY/USD 双币种价格">
+      <div className="space-y-5">
+        {!canEdit ? <Alert tone="info">当前角色仅具备只读查看权限；调整配额与定价须超级管理员权限。</Alert> : null}
+        {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
+
+        {query.isError ? (
+          <div className="adm-panel p-8">
+            <EmptyState
+              kind={query.error instanceof StaffApiError && query.error.status === 403 ? "forbidden" : "error"}
+              title="无法加载套餐配置"
+              description={query.error instanceof Error ? query.error.message : "请重试。"}
+            />
+          </div>
+        ) : query.isLoading || !activePlan ? (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+              {[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} width="100%" height={76} radius={12} />)}
+            </div>
+            <div className="adm-split-7-5">
+              <section className="adm-panel p-6"><Skeleton lines={8} height={36} radius={8} /></section>
+              <section className="adm-panel p-6"><Skeleton lines={6} height={36} radius={8} /></section>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+              {items.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  data-active={activePlan.id === p.id ? "true" : undefined}
+                  onClick={() => setSelectedId(p.id)}
+                  className="adm-plan-tab"
+                >
+                  <span className="text-sm font-semibold text-[var(--fg)]">{PLAN_LABELS[p.tier] ?? p.tier}</span>
+                  <span className="lk-mono text-xs text-[var(--muted)]">{p.tier} · v{p.revision}</span>
+                  <span className="lk-tabular text-xs text-[var(--muted)]">当前空间：{p.workspace_count}</span>
+                </button>
+              ))}
+            </div>
+
+            <form className="adm-split-7-5" onSubmit={handleSave} noValidate>
+              <section className="adm-panel divide-y divide-[var(--line)]">
+                <div className="space-y-4 p-6">
+                  <h2 className="text-sm font-semibold text-[var(--fg)]">配额上限配置（勾选「不限」存为 null）</h2>
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {LIMIT_FIELDS.map((lf) => {
+                      const val = limitsDraft[lf.key];
+                      const isUnlimited = val === null || val === undefined;
+                      return (
+                        <div key={lf.key} className="space-y-1.5 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] p-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-medium text-[var(--fg)]">{lf.label}</span>
+                            <label className="flex cursor-pointer items-center gap-1 text-xs text-[var(--muted)]">
+                              <input
+                                type="checkbox"
+                                disabled={!canEdit}
+                                checked={isUnlimited}
+                                onChange={(e) =>
+                                  setLimitsDraft((prev) => ({
+                                    ...prev,
+                                    [lf.key]: e.target.checked ? null : 0,
+                                  }))
+                                }
+                                className="h-3.5 w-3.5 accent-[var(--brand)]"
+                              />
+                              <span>不限</span>
+                            </label>
+                          </div>
+                          <TextInput
+                            type="number"
+                            min="0"
+                            disabled={!canEdit || isUnlimited}
+                            value={isUnlimited ? "" : String(val)}
+                            placeholder={isUnlimited ? "无固定上限" : lf.unit}
+                            onChange={(e) =>
+                              setLimitsDraft((prev) => ({
+                                ...prev,
+                                [lf.key]: Number(e.target.value) || 0,
+                              }))
+                            }
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-3 p-6">
+                  <h2 className="text-sm font-semibold text-[var(--fg)]">高级能力开关</h2>
+                  <div className="grid gap-2.5 sm:grid-cols-3">
+                    {BOOL_CAPS.map((cap) => (
+                      <label key={cap.key} className="adm-toggle-row cursor-pointer">
+                        <div>
+                          <div className="text-sm font-medium text-[var(--fg)]">{cap.label}</div>
+                          <div className="text-xs text-[var(--muted)]">{cap.desc}</div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          disabled={!canEdit}
+                          checked={Boolean(limitsDraft[cap.key])}
+                          onChange={(e) =>
+                            setLimitsDraft((prev) => ({
+                              ...prev,
+                              [cap.key]: e.target.checked,
+                            }))
+                          }
+                          className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 px-6 py-4">
+                  <span className="text-xs text-[var(--muted)]">修改将实时同步至全站配额校验与前台定价接口。</span>
+                  {canEdit ? (
+                    <Button type="submit" variant="primary" pending={saving} loadingLabel="保存中…">
+                      保存套餐配置
+                    </Button>
+                  ) : null}
+                </div>
+              </section>
+
+              <aside className="space-y-5">
+                <section className="adm-panel space-y-4 p-6">
+                  <h2 className="text-sm font-semibold text-[var(--fg)]">双币种价格（元 / 美元）</h2>
+                  <p className="text-xs text-[var(--muted)]">界面按主单位输入，保存时自动换算为分/美分整数入库。</p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="CNY 月付（元）">
+                      {(props) => <TextInput {...props} type="number" step="0.01" min="0" disabled={!canEdit} value={cnyMonth} onChange={(e) => setCnyMonth(e.target.value)} />}
+                    </Field>
+                    <Field label="CNY 年付（元）">
+                      {(props) => <TextInput {...props} type="number" step="0.01" min="0" disabled={!canEdit} value={cnyYear} onChange={(e) => setCnyYear(e.target.value)} />}
+                    </Field>
+                    <Field label="USD 月付（美元）">
+                      {(props) => <TextInput {...props} type="number" step="0.01" min="0" disabled={!canEdit} value={usdMonth} onChange={(e) => setUsdMonth(e.target.value)} />}
+                    </Field>
+                    <Field label="USD 年付（美元）">
+                      {(props) => <TextInput {...props} type="number" step="0.01" min="0" disabled={!canEdit} value={usdYear} onChange={(e) => setUsdYear(e.target.value)} />}
+                    </Field>
+                  </div>
+                </section>
+
+                <section className="adm-panel space-y-3 p-6">
+                  <h2 className="text-sm font-semibold text-[var(--fg)]">前台卡片预览</h2>
+                  <div className="space-y-2 rounded-[12px] border border-[var(--line)] bg-[var(--surface-subtle)] p-4">
+                    <div className="flex items-center justify-between">
+                      <span className="text-base font-semibold text-[var(--fg)]">{PLAN_LABELS[activePlan.tier] ?? activePlan.tier}</span>
+                      <StatusBadge tone="brand" label={`${activePlan.workspace_count} 个空间`} />
+                    </div>
+                    <div className="lk-tabular text-2xl font-semibold text-[var(--fg)]">
+                      {activePlan.tier === "enterprise" && !Number(cnyMonth) ? "按需报价" : `¥${cnyMonth || "0"} / 月`}
+                    </div>
+                    <div className="lk-tabular text-xs text-[var(--muted)]">
+                      年付 ¥{cnyYear || "0"} · 美元 ${usdMonth || "0"}/月
+                    </div>
+                    <div className="border-t border-[var(--line)] pt-2 text-xs text-[var(--muted)]">
+                      自定义域名：{limitsDraft.domains === null ? "不限" : String(limitsDraft.domains ?? 0)} · 团队席位：{limitsDraft.seats === null ? "不限" : String(limitsDraft.seats ?? 0)}
+                    </div>
+                  </div>
+                </section>
+              </aside>
+            </form>
+          </>
+        )}
+      </div>
+    </SettingsLayout>
+  );
+}
+
+/* ============================================================================
+ * 6. 法律中心配置（/settings/legal）
+ * ============================================================================ */
+interface LegalVariables {
+  operator: string;
+  registered_address: string;
+  effective_date: string;
+  version: string;
+  privacy_contact: string;
+  abuse_contact: string;
+  billing_contact: string;
+  support_contact: string;
+  regional_notice: string;
+  jurisdiction: string;
+  refund_window: string;
+  retention_days: string;
+  sla_target: string;
+}
+
+interface LegalDocView {
+  slug: string;
+  title: string;
+  markdown: string;
+  rendered_markdown: string;
+  version: string;
+  published: boolean;
+  customized: boolean;
+  updated_at?: string;
+}
+
+function renderSafeMarkdownPreview(md: string): string {
+  const esc = (s: string) =>
+    s
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  const inline = (s: string) =>
+    esc(s)
+      .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+      .replace(/`([^`]+)`/g, "<code>$1</code>");
+
+  const lines = md.split(/\r?\n/);
+  const out: string[] = [];
+  let inList = false;
+  let inTable = false;
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) {
+      if (inList) { out.push("</ul>"); inList = false; }
+      if (inTable) { out.push("</tbody></table>"); inTable = false; }
+      continue;
+    }
+    if (line.startsWith("|") && line.endsWith("|")) {
+      if (/^\|[\s|:-]+\|$/.test(line)) continue;
+      const cells = line.slice(1, -1).split("|").map((c) => c.trim());
+      if (!inTable) {
+        out.push("<table><thead><tr>" + cells.map((c) => `<th>${inline(c)}</th>`).join("") + "</tr></thead><tbody>");
+        inTable = true;
+      } else {
+        out.push("<tr>" + cells.map((c) => `<td>${inline(c)}</td>`).join("") + "</tr>");
+      }
+      continue;
+    }
+    if (inTable) { out.push("</tbody></table>"); inTable = false; }
+    if (line.startsWith("## ")) {
+      if (inList) { out.push("</ul>"); inList = false; }
+      out.push(`<h2>${inline(line.slice(3))}</h2>`);
+    } else if (line.startsWith("### ")) {
+      if (inList) { out.push("</ul>"); inList = false; }
+      out.push(`<h3>${inline(line.slice(4))}</h3>`);
+    } else if (line.startsWith("- ") || line.startsWith("* ")) {
+      if (!inList) { out.push("<ul>"); inList = true; }
+      out.push(`<li>${inline(line.slice(2))}</li>`);
+    } else {
+      if (inList) { out.push("</ul>"); inList = false; }
+      out.push(`<p>${inline(line)}</p>`);
+    }
+  }
+  if (inList) out.push("</ul>");
+  if (inTable) out.push("</tbody></table>");
+  return out.join("");
+}
+
+const LEGAL_VAR_LABELS: Array<{ key: keyof LegalVariables; label: string }> = [
+  { key: "operator", label: "运营主体名称（operator）" },
+  { key: "registered_address", label: "注册地址（registered_address）" },
+  { key: "effective_date", label: "生效日期（effective_date）" },
+  { key: "version", label: "默认版本号（version）" },
+  { key: "privacy_contact", label: "隐私联系邮箱（privacy_contact）" },
+  { key: "abuse_contact", label: "滥用举报邮箱（abuse_contact）" },
+  { key: "billing_contact", label: "账单联系邮箱（billing_contact）" },
+  { key: "support_contact", label: "客服支持邮箱（support_contact）" },
+  { key: "regional_notice", label: "地区说明（regional_notice）" },
+  { key: "jurisdiction", label: "适用法律与管辖地（jurisdiction）" },
+  { key: "refund_window", label: "退款窗口期（refund_window）" },
+  { key: "retention_days", label: "保留天数说明（retention_days）" },
+  { key: "sla_target", label: "可用性目标（sla_target）" },
+];
+
+export function LegalSettingsPage() {
+  const { staff, role } = useStaffAuth();
+  const canEdit = role === "super_admin";
+
+  const [tab, setTab] = useState<"vars" | "docs">("vars");
+  const [varsDraft, setVarsDraft] = useState<LegalVariables>({
+    operator: "",
+    registered_address: "",
+    effective_date: "",
+    version: "v1.0",
+    privacy_contact: "",
+    abuse_contact: "",
+    billing_contact: "",
+    support_contact: "",
+    regional_notice: "",
+    jurisdiction: "",
+    refund_window: "",
+    retention_days: "",
+    sla_target: "",
+  });
+  const [selectedSlug, setSelectedSlug] = useState("terms");
+  const [docTitle, setDocTitle] = useState("");
+  const [docVersion, setDocVersion] = useState("v1.0");
+  const [docPublished, setDocPublished] = useState(false);
+  const [docMarkdown, setDocMarkdown] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
+
+  const query = useQuery({
+    queryKey: ["staff", role ?? "anon", "settings-legal"],
+    queryFn: () =>
+      staffFetch<{ variables: LegalVariables; docs: LegalDocView[]; version: number; updated_at?: string }>(
+        "/api/v1/staff/settings/legal",
+      ),
+    enabled: Boolean(staff),
+  });
+
+  useEffect(() => {
+    if (!query.data?.variables) return;
+    setVarsDraft(query.data.variables);
+  }, [query.data?.variables]);
+
+  const docs = query.data?.docs ?? [];
+  const activeDoc = docs.find((d) => d.slug === selectedSlug) ?? docs[0] ?? null;
+
+  useEffect(() => {
+    if (!activeDoc) return;
+    if (selectedSlug !== activeDoc.slug) setSelectedSlug(activeDoc.slug);
+    setDocTitle(activeDoc.title);
+    setDocVersion(activeDoc.version);
+    setDocPublished(activeDoc.published);
+    setDocMarkdown(activeDoc.markdown);
+    setFeedback(null);
+  }, [activeDoc?.slug]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const previewHtml = useMemo(() => {
+    let md = docMarkdown;
+    for (const [k, v] of Object.entries(varsDraft)) {
+      if (v.trim()) md = md.replaceAll(`{{${k}}}`, v);
+    }
+    return renderSafeMarkdownPreview(md);
+  }, [docMarkdown, varsDraft]);
+
+  const handleSaveVars = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!canEdit) return;
+    setSaving(true);
+    setFeedback(null);
+    try {
+      await staffFetch("/api/v1/staff/settings/legal", {
+        method: "PUT",
+        body: JSON.stringify(varsDraft),
+      });
+      await query.refetch();
+      setFeedback({ tone: "ok", text: "法律主体参数已保存，已发布文档将自动替换变量。" });
+    } catch (err) {
+      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存失败。" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveDoc = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeDoc || !canEdit) return;
+    setSaving(true);
+    setFeedback(null);
+    try {
+      await staffFetch(`/api/v1/staff/settings/legal/docs/${encodeURIComponent(activeDoc.slug)}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          title: docTitle.trim(),
+          version: docVersion.trim(),
+          published: docPublished,
+          markdown: docMarkdown,
+        }),
+      });
+      await query.refetch();
+      setFeedback({
+        tone: "ok",
+        text: docPublished
+          ? `「${docTitle}」（${docVersion}）已发布并同步写入注册同意版本表。`
+          : `「${docTitle}」已保存为草稿。`,
+      });
+    } catch (err) {
+      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存文档失败。" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <SettingsLayout title="法律中心" subtitle="运营主体参数变量与 9 份国际规范法律文档发布管理">
+      <div className="space-y-5">
+        {!canEdit ? <Alert tone="info">当前角色仅具备只读查看权限；修改主体参数与发布法律文档须超级管理员权限。</Alert> : null}
+        {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant={tab === "vars" ? "primary" : "secondary"} onClick={() => setTab("vars")}>
+            主体参数配置
+          </Button>
+          <Button size="sm" variant={tab === "docs" ? "primary" : "secondary"} onClick={() => setTab("docs")}>
+            9 份法律文档编辑
+          </Button>
+        </div>
+
+        {query.isError ? (
+          <div className="adm-panel p-8">
+            <EmptyState
+              kind={query.error instanceof StaffApiError && query.error.status === 403 ? "forbidden" : "error"}
+              title="无法加载法律中心配置"
+              description={query.error instanceof Error ? query.error.message : "请重试。"}
+            />
+          </div>
+        ) : query.isLoading ? (
+          <section className="adm-panel p-6"><Skeleton lines={8} height={36} radius={8} /></section>
+        ) : tab === "vars" ? (
+          <form className="adm-panel space-y-5 p-6" onSubmit={handleSaveVars} noValidate>
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--fg)]">全局主体参数（自动替换文档中的 {`{{token}}`}）</h2>
+              <p className="mt-1 text-xs text-[var(--muted)]">修改后将在 `/api/v1/legal/public/{`{slug}`}` 与文档预览中实时替换生效。</p>
+            </div>
+            <div className="grid gap-4 md:grid-cols-2">
+              {LEGAL_VAR_LABELS.map((item) => (
+                <Field key={item.key} label={item.label}>
+                  {(props) => (
+                    <TextInput
+                      {...props}
+                      disabled={!canEdit}
+                      value={varsDraft[item.key] ?? ""}
+                      onChange={(e) => setVarsDraft((prev) => ({ ...prev, [item.key]: e.target.value }))}
+                    />
+                  )}
+                </Field>
+              ))}
+            </div>
+            {canEdit ? (
+              <div className="flex justify-end border-t border-[var(--line)] pt-4">
+                <Button type="submit" variant="primary" pending={saving} loadingLabel="保存中…">
+                  保存主体参数
+                </Button>
+              </div>
+            ) : null}
+          </form>
+        ) : (
+          <div className="space-y-4">
+            <div className="flex flex-wrap gap-2">
+              {docs.map((d) => (
+                <button
+                  key={d.slug}
+                  type="button"
+                  onClick={() => setSelectedSlug(d.slug)}
+                  className={`adm-status-chip cursor-pointer ${selectedSlug === d.slug ? "border-[var(--brand)] text-[var(--brand)]" : ""}`}
+                >
+                  <span
+                    className="adm-status-chip-dot"
+                    style={{ background: d.published ? "var(--ok)" : "var(--muted)" }}
+                    aria-hidden="true"
+                  />
+                  <span>{d.title}</span>
+                </button>
+              ))}
+            </div>
+
+            {activeDoc ? (
+              <form className="grid gap-5 lg:grid-cols-2" onSubmit={handleSaveDoc} noValidate>
+                <section className="adm-panel space-y-4 p-5">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="文档标题" required>
+                      {(props) => <TextInput {...props} disabled={!canEdit} value={docTitle} onChange={(e) => setDocTitle(e.target.value)} />}
+                    </Field>
+                    <Field label="版本号" required>
+                      {(props) => <TextInput {...props} disabled={!canEdit} value={docVersion} onChange={(e) => setDocVersion(e.target.value)} placeholder="v1.0" />}
+                    </Field>
+                  </div>
+                  <label className="adm-toggle-row cursor-pointer">
+                    <div>
+                      <div className="text-sm font-medium text-[var(--fg)]">正式发布此文档</div>
+                      <div className="text-xs text-[var(--muted)]">发布后将同步写入注册同意版本表并向官网公开接口提供。</div>
+                    </div>
+                    <input type="checkbox" disabled={!canEdit} checked={docPublished} onChange={(e) => setDocPublished(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[var(--brand)]" />
+                  </label>
+                  <Field label="Markdown 正文" required>
+                    {(props) => (
+                      <TextArea
+                        {...props}
+                        rows={18}
+                        disabled={!canEdit}
+                        className="font-mono text-xs"
+                        value={docMarkdown}
+                        onChange={(e) => setDocMarkdown(e.target.value)}
+                      />
+                    )}
+                  </Field>
+                  {canEdit ? (
+                    <div className="flex justify-end border-t border-[var(--line)] pt-3">
+                      <Button type="submit" variant="primary" pending={saving} loadingLabel="保存中…">
+                        {docPublished ? "保存并发布" : "保存为草稿"}
+                      </Button>
+                    </div>
+                  ) : null}
+                </section>
+
+                <section className="adm-panel flex flex-col overflow-hidden">
+                  <div className="flex items-center justify-between border-b border-[var(--line)] px-5 py-3">
+                    <h2 className="text-sm font-semibold text-[var(--fg)]">安全实时渲染预览（含变量替换）</h2>
+                    <StatusBadge tone={docPublished ? "ok" : "warn"} label={docPublished ? "将正式发布" : "审阅草稿"} />
+                  </div>
+                  <div
+                    className="adm-legal-preview max-h-[680px] overflow-y-auto p-6"
+                    // previewHtml 已通过 renderSafeMarkdownPreview 全量 HTML 转义
+                    dangerouslySetInnerHTML={{ __html: previewHtml }}
+                  />
+                </section>
+              </form>
+            ) : null}
+          </div>
+        )}
+      </div>
+    </SettingsLayout>
+  );
+}

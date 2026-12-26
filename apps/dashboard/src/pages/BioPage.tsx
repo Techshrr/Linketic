@@ -26,6 +26,7 @@ import {
   Field,
   Icon,
   Select,
+  Skeleton,
   StatusBadge,
   TextArea,
   TextInput,
@@ -252,6 +253,7 @@ export function BioPage() {
   const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
   const [mobilePane, setMobilePane] = useState<"edit" | "preview">("edit");
+  const [previewDevice, setPreviewDevice] = useState<"mobile" | "desktop">("mobile");
   const [publishing, setPublishing] = useState(false);
 
   const [past, setPast] = useState<BioDoc[]>([]);
@@ -403,7 +405,11 @@ export function BioPage() {
   if (loading) {
     return (
       <DashboardShell title="个人主页">
-        <div className="dash-panel p-8 text-center text-sm text-[var(--muted)]">加载中…</div>
+        <div className="grid gap-4 lg:grid-cols-[290px_minmax(0,1fr)_310px]">
+          <div className="dash-panel space-y-3 p-4"><Skeleton lines={6} height={16} /></div>
+          <div className="dash-panel space-y-3 p-6"><Skeleton width="40%" height={20} /><Skeleton lines={5} height={18} /></div>
+          <div className="dash-panel space-y-3 p-4"><Skeleton lines={6} height={16} /></div>
+        </div>
       </DashboardShell>
     );
   }
@@ -521,7 +527,7 @@ export function BioPage() {
 
             <Button
               size="sm"
-              variant="secondary"
+              variant={doc ? "secondary" : "primary"}
               disabled={!canWrite}
               onClick={() => setCreateOpen((v) => !v)}
             >
@@ -716,7 +722,7 @@ export function BioPage() {
             <EmptyState
               kind="empty"
               title="还没有个人主页"
-              description="点击右上角「新建主页」按钮创建一个基于草稿/发布分离流程的安全主页。"
+              description="点击上方「新建主页」按钮，创建草稿与发布分离的个人主页。"
             />
           </div>
         ) : (
@@ -826,15 +832,41 @@ export function BioPage() {
                 </DndContext>
               </section>
 
-              {/* 中栏：手机预览 */}
+              {/* 中栏：拟态手机 / 桌面实时预览 */}
               <section
-                className={`dash-panel flex items-start justify-center p-6 ${mobilePane === "edit" ? "hidden lg:flex" : "flex"}`}
+                className={`dash-panel flex flex-col items-center gap-4 p-5 ${mobilePane === "edit" ? "hidden lg:flex" : "flex"}`}
               >
+                <div className="flex w-full items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[var(--muted)]">
+                    实时预览 · {isDarkPreview ? "曜石深海" : "晨雾极简"}
+                  </span>
+                  <div className="lk-segmented" role="group" aria-label="预览视口切换">
+                    <button
+                      type="button"
+                      className="lk-segmented-btn"
+                      data-active={previewDevice === "mobile" ? "true" : undefined}
+                      onClick={() => setPreviewDevice("mobile")}
+                    >
+                      手机
+                    </button>
+                    <button
+                      type="button"
+                      className="lk-segmented-btn"
+                      data-active={previewDevice === "desktop" ? "true" : undefined}
+                      onClick={() => setPreviewDevice("desktop")}
+                    >
+                      桌面
+                    </button>
+                  </div>
+                </div>
+
                 <div
-                  className="w-full max-w-[360px] rounded-[28px] border-[6px] border-[var(--line)] p-5 shadow-md"
+                  className={`w-full overflow-hidden rounded-[20px] border border-[var(--line)] p-5 transition-[max-width] duration-200 ${
+                    previewDevice === "mobile" ? "max-w-[356px]" : "max-w-[540px]"
+                  }`}
                   style={{
-                    backgroundColor: isDarkPreview ? "#10141c" : "#ffffff",
-                    color: isDarkPreview ? "#f2f5fa" : "#172033",
+                    background: isDarkPreview ? "#09090b" : "#f7f8fa",
+                    color: isDarkPreview ? "#f4f5f7" : "#0a0f1a",
                   }}
                 >
                   <div className="mb-4 text-center">

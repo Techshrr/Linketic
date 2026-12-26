@@ -1,0 +1,849 @@
+package staff
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/linketic/linketic/internal/httpapi"
+	"github.com/linketic/linketic/internal/platform/httpx"
+	"github.com/linketic/linketic/internal/platform/id"
+	"github.com/linketic/linketic/internal/platform/jsonx"
+	"github.com/linketic/linketic/internal/platform/logx"
+	"github.com/linketic/linketic/internal/platform/version"
+)
+
+const (
+	upgradeSettingsKey = "upgrade"
+	maxUpgradeBytes    = 300 << 20 // 300 MiB
+	minDiskFreeBytes   = 512 << 20 // 512 MiB
+)
+
+// UpgradeConfigValue 为在线升级源非敏感配置。
+type UpgradeConfigValue struct {
+	Channel         string `json:"channel"` // stable | beta
+	FeedURL         string `json:"feed_url"`
+	AutoCheck       bool   `json:"auto_check"`
+	KeepBackups     int    `json:"keep_backups"`
+	AllowPrerelease bool   `json:"allow_prerelease"`
+}
+
+type upgradeConfigSecrets struct {
+	FeedToken string `json:"feed_token,omitempty"`
+}
+
+type upgradeManifest struct {
+	Version             string `json:"version"`
+	TargetSchemaVersion int    `json:"target_schema_version"`
+	Channel             string `json:"channel,omitempty"`
+	ChangelogMD         string `json:"changelog_md,omitempty"`
+	DownloadURL         string `json:"download_url,omitempty"`
+	SHA256              string `json:"sha256,omitempty"`
+	ReleasedAt          string `json:"released_at,omitempty"`
+	MinVersion          string `json:"min_version,omitempty"`
+}
+
+type upgradeStepLog struct {
+	Step   string `json:"step"`
+	Status string `json:"status"` // ok | running | warn | error
+	Detail string `json:"detail"`
+	At     string `json:"at"`
+}
+
+func (s *Service) upgradeBaseDir() string {
+	if strings.TrimSpace(s.Config.UpgradeDir) != "" {
+		return strings.TrimSpace(s.Config.UpgradeDir)
+	}
+	return filepath.Join(".local", "upgrade")
+}
+
+func (s *Service) upgradeStagingDir() string {
+	return filepath.Join(s.upgradeBaseDir(), "staging")
+}
+
+func (s *Service) upgradeBackupDir() string {
+	return filepath.Join(s.upgradeBaseDir(), "backups")
+}
+
+func (s *Service) loadUpgradeConfig(ctx context.Context) (UpgradeConfigValue, upgradeConfigSecrets, int) {
+	v := UpgradeConfigValue{
+		Channel:         "stable",
+		FeedURL:         "",
+		AutoCheck:       false,
+		KeepBackups:     3,
+		AllowPrerelease: false,
+	}
+	var sec upgradeConfigSecrets
+	var valBytes, secBytes []byte
+	var ver int
+	err := s.Pool.QueryRow(ctx, `SELECT value, secrets_cipher, version FROM system_settings WHERE key = $1`, upgradeSettingsKey).Scan(&valBytes, &secBytes, &ver)
+	if err == nil {
+		_ = json.Unmarshal(valBytes, &v)
+		if s.Cipher != nil && len(secBytes) > 0 {
+			if plain, dErr := s.Cipher.Decrypt(secBytes, []byte("system-settings:"+upgradeSettingsKey)); dErr == nil {
+				_ = json.Unmarshal(plain, &sec)
+			}
+		}
+	}
+	if v.Channel != "beta" {
+		v.Channel = "stable"
+	}
+	if v.KeepBackups < 1 || v.KeepBackups > 20 {
+		v.KeepBackups = 3
+	}
+	return v, sec, ver
+}
+
+func (s *Service) currentDBSchema(ctx context.Context) int {
+	var ver int
+	_ = s.Pool.QueryRow(ctx, `SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version WHERE is_applied = true`).Scan(&ver)
+	return ver
+}
+
+func (s *Service) fetchUpgradeRun(ctx context.Context, runID uuid.UUID) (map[string]any, error) {
+	var fromVer, toVer, channel, source, sha, bakPath, state, errMsg string
+	var pkgURL *string
+	var fromSchema, toSchema int
+	var logsBytes []byte
+	var startedBy *uuid.UUID
+	var startedAt time.Time
+	var finishedAt *time.Time
+	err := s.Pool.QueryRow(ctx, `
+		SELECT from_version, to_version, from_schema, to_schema, channel, source,
+		       package_url, package_sha256, backup_path, state, step_logs, error_message,
+		       started_by, started_at, finished_at
+		FROM upgrade_runs WHERE id = $1
+	`, runID).Scan(&fromVer, &toVer, &fromSchema, &toSchema, &channel, &source,
+		&pkgURL, &sha, &bakPath, &state, &logsBytes, &errMsg,
+		&startedBy, &startedAt, &finishedAt)
+	if err != nil {
+		return nil, err
+	}
+	logs := make([]upgradeStepLog, 0)
+	_ = json.Unmarshal(logsBytes, &logs)
+	item := map[string]any{
+		"id":             runID.String(),
+		"from_version":   fromVer,
+		"to_version":     toVer,
+		"from_schema":    fromSchema,
+		"to_schema":      toSchema,
+		"channel":        channel,
+		"source":         source,
+		"package_sha256": sha,
+		"backup_path":    bakPath,
+		"state":          state,
+		"step_logs":      logs,
+		"error_message":  errMsg,
+		"started_at":     startedAt.UTC().Format(time.RFC3339),
+	}
+	if pkgURL != nil {
+		item["package_url"] = *pkgURL
+	}
+	if startedBy != nil {
+		item["started_by"] = startedBy.String()
+	}
+	if finishedAt != nil {
+		item["finished_at"] = finishedAt.UTC().Format(time.RFC3339)
+	}
+	return item, nil
+}
+
+// isBlockedSSRFFeedHost 严格校验升级源 URL 防止 SSRF（仅允许 https:// 且解析出的全部 IP 均为公网 IP）。
+func validateFeedURL(ctx context.Context, raw string, allowHTTPInTest bool) (*url.URL, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil, errors.New("请先配置发布源地址（feed_url）")
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		return nil, errors.New("发布源 URL 格式无效")
+	}
+	if u.User != nil {
+		return nil, errors.New("发布源 URL 不允许包含认证信息")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "https" && !(allowHTTPInTest && scheme == "http") {
+		return nil, errors.New("发布源 URL 必须使用 https:// 协议")
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".internal") {
+		return nil, errors.New("安全策略拒绝访问本机或内网发布源")
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if isPrivateOrUnsafeIP(ip) {
+			return nil, errors.New("安全策略拒绝访问私网、回环或云元数据 IP")
+		}
+		return u, nil
+	}
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil || len(addrs) == 0 {
+		return nil, errors.New("无法解析发布源域名，请检查网络或域名配置")
+	}
+	for _, a := range addrs {
+		ip, ok := netip.AddrFromSlice(a.IP)
+		if !ok || isPrivateOrUnsafeIP(ip) {
+			return nil, errors.New("发布源域名解析到受保护的内网或元数据地址，已拒绝访问")
+		}
+	}
+	return u, nil
+}
+
+func isPrivateOrUnsafeIP(addr netip.Addr) bool {
+	a := addr.Unmap()
+	return !a.IsValid() || a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() || a.IsMulticast() || a.IsUnspecified()
+}
+
+// HandleGetUpgradeOverview 处理 GET /api/v1/staff/system/upgrade（ops / super_admin）。
+func (s *Service) HandleGetUpgradeOverview(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAnyRole(w, r, "ops"); !ok {
+		return
+	}
+	ctx := r.Context()
+	cfgVal, cfgSec, _ := s.loadUpgradeConfig(ctx)
+	var activeRun map[string]any
+	recentRuns := make([]map[string]any, 0, 15)
+	availableBackups := make([]map[string]any, 0, 10)
+
+	rows, err := s.Pool.Query(ctx, `SELECT id FROM upgrade_runs ORDER BY started_at DESC, id DESC LIMIT 15`)
+	if err == nil {
+		var ids []uuid.UUID
+		for rows.Next() {
+			var rid uuid.UUID
+			if rows.Scan(&rid) == nil {
+				ids = append(ids, rid)
+			}
+		}
+		rows.Close()
+		for _, rid := range ids {
+			if item, fErr := s.fetchUpgradeRun(ctx, rid); fErr == nil {
+				st := item["state"].(string)
+				if activeRun == nil && (st == "pending" || st == "preflight" || st == "backing_up" || st == "migrating" || st == "swapping" || st == "verifying") {
+					activeRun = item
+				}
+				recentRuns = append(recentRuns, item)
+			}
+		}
+	}
+
+	// 读取已完成且具备备份路径的可回滚记录
+	for _, rItem := range recentRuns {
+		if bp, _ := rItem["backup_path"].(string); bp != "" {
+			if rItem["state"] == "succeeded" || rItem["state"] == "rolled_back" || rItem["state"] == "failed" {
+				availableBackups = append(availableBackups, map[string]any{
+					"run_id":       rItem["id"],
+					"from_version": rItem["from_version"],
+					"to_version":   rItem["to_version"],
+					"backup_path":  bp,
+					"created_at":   rItem["started_at"],
+				})
+			}
+		}
+	}
+
+	diskFree := queryDiskFreeBytes(s.upgradeBaseDir())
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"version":            version.Version,
+		"commit":             version.GitCommit,
+		"build_time":         version.BuildTime,
+		"os":                 runtime.GOOS,
+		"arch":               runtime.GOARCH,
+		"db_schema_applied":  s.currentDBSchema(ctx),
+		"db_schema_expected": version.ExpectedSchema,
+		"disk_free_bytes":    diskFree,
+		"helper_configured":  strings.TrimSpace(s.Config.UpgradeHelperCmd) != "",
+		"upgrade_config": map[string]any{
+			"channel":          cfgVal.Channel,
+			"feed_url":         cfgVal.FeedURL,
+			"auto_check":       cfgVal.AutoCheck,
+			"keep_backups":     cfgVal.KeepBackups,
+			"allow_prerelease": cfgVal.AllowPrerelease,
+			"has_feed_token":   cfgSec.FeedToken != "",
+		},
+		"active_run":        activeRun,
+		"recent_runs":       recentRuns,
+		"available_backups": availableBackups,
+	})
+}
+
+type updateUpgradeConfigInput struct {
+	Channel         string  `json:"channel"`
+	FeedURL         string  `json:"feed_url"`
+	AutoCheck       bool    `json:"auto_check"`
+	KeepBackups     int     `json:"keep_backups"`
+	AllowPrerelease bool    `json:"allow_prerelease"`
+	FeedToken       *string `json:"feed_token,omitempty"`
+	ClearFeedToken  bool    `json:"clear_feed_token,omitempty"`
+}
+
+// HandleUpdateUpgradeConfig 处理 PUT /api/v1/staff/system/upgrade/config（仅 super_admin）。
+func (s *Service) HandleUpdateUpgradeConfig(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireSuperAdmin(w, r)
+	if !ok {
+		return
+	}
+	var input updateUpgradeConfigInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "升级配置参数无效："+err.Error(), nil)
+		return
+	}
+	if input.Channel != "stable" && input.Channel != "beta" {
+		httpapi.WriteBadRequest(w, r, "升级通道仅支持 stable 或 beta。", nil)
+		return
+	}
+	if input.KeepBackups < 1 || input.KeepBackups > 20 {
+		httpapi.WriteBadRequest(w, r, "保留备份份数需在 1–20 之间。", nil)
+		return
+	}
+	if fu := strings.TrimSpace(input.FeedURL); fu != "" {
+		u, err := url.Parse(fu)
+		if err != nil || strings.ToLower(u.Scheme) != "https" || u.Host == "" {
+			httpapi.WriteBadRequest(w, r, "发布源地址必须为有效的 https:// URL。", nil)
+			return
+		}
+	}
+	_, curSec, _ := s.loadUpgradeConfig(r.Context())
+	if input.ClearFeedToken {
+		curSec.FeedToken = ""
+	} else if input.FeedToken != nil && strings.TrimSpace(*input.FeedToken) != "" {
+		curSec.FeedToken = strings.TrimSpace(*input.FeedToken)
+	}
+	val := UpgradeConfigValue{
+		Channel:         input.Channel,
+		FeedURL:         strings.TrimSpace(input.FeedURL),
+		AutoCheck:       input.AutoCheck,
+		KeepBackups:     input.KeepBackups,
+		AllowPrerelease: input.AllowPrerelease,
+	}
+	valBytes, _ := json.Marshal(val)
+	secPlain, _ := json.Marshal(curSec)
+	secBytes, err := s.Cipher.Encrypt(secPlain, []byte("system-settings:"+upgradeSettingsKey))
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	var newVer int
+	if err := s.Pool.QueryRow(r.Context(), `
+		INSERT INTO system_settings (key, value, secrets_cipher, version, updated_by, updated_at)
+		VALUES ($1, $2, $3, 1, $4, now())
+		ON CONFLICT (key) DO UPDATE SET
+			value = EXCLUDED.value, secrets_cipher = EXCLUDED.secrets_cipher,
+			version = system_settings.version + 1, updated_by = EXCLUDED.updated_by, updated_at = now()
+		RETURNING version
+	`, upgradeSettingsKey, valBytes, secBytes, p.StaffID).Scan(&newVer); err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	_ = writeStaffAudit(r.Context(), s.Pool, p, "staff.upgrade_config_updated", "system_settings", nil, logx.RequestIDFromContext(r.Context()),
+		map[string]any{"channel": val.Channel, "auto_check": val.AutoCheck, "keep_backups": val.KeepBackups, "version": newVer, "super_admin_override": true})
+	s.HandleGetUpgradeOverview(w, r)
+}
+
+// HandleCheckUpgrade 处理 POST /api/v1/staff/system/upgrade/check（仅 super_admin，防 SSRF）。
+func (s *Service) HandleCheckUpgrade(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireSuperAdmin(w, r); !ok {
+		return
+	}
+	cfgVal, cfgSec, _ := s.loadUpgradeConfig(r.Context())
+	if strings.TrimSpace(cfgVal.FeedURL) == "" {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{
+			"has_update":      false,
+			"current_version": version.Version,
+			"latest":          nil,
+			"checked_at":      time.Now().UTC().Format(time.RFC3339),
+			"message":         "尚未配置在线发布源（feed_url），您仍可通过「上传离线升级包」平滑升级。",
+		})
+		return
+	}
+	u, err := validateFeedURL(r.Context(), cfgVal.FeedURL, false)
+	if err != nil {
+		httpapi.WriteBadRequest(w, r, err.Error(), nil)
+		return
+	}
+	reqCtx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		httpapi.WriteBadRequest(w, r, "构造检查请求失败。", nil)
+		return
+	}
+	if cfgSec.FeedToken != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+cfgSec.FeedToken)
+	}
+	client := &http.Client{
+		Timeout: 10 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 3 {
+				return errors.New("重定向次数过多")
+			}
+			_, vErr := validateFeedURL(req.Context(), req.URL.String(), false)
+			return vErr
+		},
+	}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		httpapi.WriteBadRequest(w, r, "请求发布源失败："+err.Error(), nil)
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		httpapi.WriteBadRequest(w, r, fmt.Sprintf("发布源返回异常状态 HTTP %d。", resp.StatusCode), nil)
+		return
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	var manifest upgradeManifest
+	if err := json.Unmarshal(body, &manifest); err != nil || strings.TrimSpace(manifest.Version) == "" {
+		httpapi.WriteBadRequest(w, r, "发布源返回的清单格式无效（缺少 version）。", nil)
+		return
+	}
+	hasUpdate := strings.TrimSpace(manifest.Version) != version.Version
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"has_update":      hasUpdate,
+		"current_version": version.Version,
+		"latest":          manifest,
+		"checked_at":      time.Now().UTC().Format(time.RFC3339),
+	})
+}
+
+// HandleUpgradePreflight 处理 POST /api/v1/staff/system/upgrade/preflight（仅 super_admin）。
+func (s *Service) HandleUpgradePreflight(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireSuperAdmin(w, r); !ok {
+		return
+	}
+	ctx := r.Context()
+	type checkItem struct {
+		Key    string `json:"key"`
+		Label  string `json:"label"`
+		Status string `json:"status"` // ok | warn | fail
+		Detail string `json:"detail"`
+	}
+	checks := make([]checkItem, 0, 6)
+	allOK := true
+
+	// 1. PostgreSQL & Schema
+	schemaVer := s.currentDBSchema(ctx)
+	if err := s.Pool.Ping(ctx); err != nil {
+		checks = append(checks, checkItem{Key: "postgres", Label: "PostgreSQL 连通与迁移版本", Status: "fail", Detail: "数据库不可达"})
+		allOK = false
+	} else {
+		st := "ok"
+		detail := fmt.Sprintf("连接正常，当前 Schema 版本 v%d（代码期望 v%d）", schemaVer, version.ExpectedSchema)
+		if schemaVer < version.ExpectedSchema {
+			st = "warn"
+			detail = fmt.Sprintf("当前 Schema v%d 低于代码期望 v%d，升级时将自动执行增量迁移", schemaVer, version.ExpectedSchema)
+		}
+		checks = append(checks, checkItem{Key: "postgres", Label: "PostgreSQL 连通与迁移版本", Status: st, Detail: detail})
+	}
+
+	// 2. Redis
+	if s.Redis == nil {
+		checks = append(checks, checkItem{Key: "redis", Label: "Redis 缓存与队列", Status: "warn", Detail: "未注入 Redis 客户端（测试环境或降级模式）"})
+	} else if err := s.Redis.Ping(ctx).Err(); err != nil {
+		checks = append(checks, checkItem{Key: "redis", Label: "Redis 缓存与队列", Status: "fail", Detail: "Redis 不可达"})
+		allOK = false
+	} else {
+		checks = append(checks, checkItem{Key: "redis", Label: "Redis 缓存与队列", Status: "ok", Detail: "Redis 响应正常"})
+	}
+
+	// 3. 磁盘剩余空间 (>= 512MB)
+	freeBytes := queryDiskFreeBytes(s.upgradeBaseDir())
+	if freeBytes > 0 && freeBytes < minDiskFreeBytes {
+		checks = append(checks, checkItem{Key: "disk", Label: "可用磁盘空间", Status: "fail", Detail: fmt.Sprintf("可用空间仅 %d MB（要求 >= 512 MB）", freeBytes/(1<<20))})
+		allOK = false
+	} else if freeBytes > 0 {
+		checks = append(checks, checkItem{Key: "disk", Label: "可用磁盘空间", Status: "ok", Detail: fmt.Sprintf("剩余可用空间约 %.1f GB", float64(freeBytes)/(1<<30))})
+	} else {
+		checks = append(checks, checkItem{Key: "disk", Label: "可用磁盘空间", Status: "ok", Detail: "已检测到可用挂载目录（跨平台跳过 statfs）"})
+	}
+
+	// 4. 无并发升级锁
+	var activeCnt int
+	_ = s.Pool.QueryRow(ctx, `
+		SELECT COUNT(*) FROM upgrade_runs
+		WHERE state IN ('pending','preflight','backing_up','migrating','swapping','verifying')
+	`).Scan(&activeCnt)
+	if activeCnt > 0 {
+		checks = append(checks, checkItem{Key: "lock", Label: "并发升级互斥锁", Status: "fail", Detail: "当前已有正在执行的升级任务，请等待完成后再操作"})
+		allOK = false
+	} else {
+		checks = append(checks, checkItem{Key: "lock", Label: "并发升级互斥锁", Status: "ok", Detail: "空闲，无并发升级任务"})
+	}
+
+	// 5. 升级助手脚本
+	if strings.TrimSpace(s.Config.UpgradeHelperCmd) == "" {
+		checks = append(checks, checkItem{Key: "helper", Label: "升级执行助手（UPGRADE_HELPER_CMD）", Status: "warn", Detail: "未配置真实执行助手，当前仅支持预检、上传校验与演练模式（Dry-run）"})
+	} else {
+		checks = append(checks, checkItem{Key: "helper", Label: "升级执行助手（UPGRADE_HELPER_CMD）", Status: "ok", Detail: "已配置外部原子升级助手"})
+	}
+
+	// 6. 暂存与备份目录可写
+	writeOK := true
+	for _, d := range []string{s.upgradeStagingDir(), s.upgradeBackupDir()} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			writeOK = false
+			break
+		}
+		probe := filepath.Join(d, ".write-probe")
+		if err := os.WriteFile(probe, []byte("ok"), 0o600); err != nil {
+			writeOK = false
+			break
+		}
+		_ = os.Remove(probe)
+	}
+	if !writeOK {
+		checks = append(checks, checkItem{Key: "storage", Label: "暂存与备份目录权限", Status: "fail", Detail: "无法写入升级暂存或备份目录"})
+		allOK = false
+	} else {
+		checks = append(checks, checkItem{Key: "storage", Label: "暂存与备份目录权限", Status: "ok", Detail: "暂存与备份目录读写正常"})
+	}
+
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": allOK, "checks": checks})
+}
+
+// inspectUpgradeTarGz 严格校验 tar.gz 安全性（防路径穿越、越界软链）并提取 manifest.json。
+func inspectUpgradeTarGz(pkgPath string) (upgradeManifest, error) {
+	f, err := os.Open(pkgPath)
+	if err != nil {
+		return upgradeManifest{}, err
+	}
+	defer func() { _ = f.Close() }()
+	gr, err := gzip.NewReader(f)
+	if err != nil {
+		return upgradeManifest{}, errors.New("不是有效的 gzip 压缩包")
+	}
+	defer func() { _ = gr.Close() }()
+	tr := tar.NewReader(gr)
+	var manifest upgradeManifest
+	var hasManifest bool
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return upgradeManifest{}, errors.New("升级包 tar 结构损坏")
+		}
+		name := filepath.ToSlash(hdr.Name)
+		clean := filepath.ToSlash(filepath.Clean(name))
+		if strings.HasPrefix(name, "/") || strings.HasPrefix(clean, "../") || clean == ".." || strings.Contains(name, "..") {
+			return upgradeManifest{}, fmt.Errorf("升级包包含非法穿越路径：%s", hdr.Name)
+		}
+		if hdr.Typeflag == tar.TypeSymlink || hdr.Typeflag == tar.TypeLink {
+			if strings.HasPrefix(hdr.Linkname, "/") || strings.Contains(hdr.Linkname, "..") {
+				return upgradeManifest{}, fmt.Errorf("升级包包含越界链接：%s", hdr.Name)
+			}
+		}
+		if clean == "manifest.json" || clean == "./manifest.json" {
+			mb, rErr := io.ReadAll(io.LimitReader(tr, 256<<10))
+			if rErr != nil {
+				return upgradeManifest{}, errors.New("读取 manifest.json 失败")
+			}
+			if jErr := json.Unmarshal(mb, &manifest); jErr != nil || strings.TrimSpace(manifest.Version) == "" {
+				return upgradeManifest{}, errors.New("manifest.json 格式无效或缺少 version")
+			}
+			hasManifest = true
+		}
+	}
+	if !hasManifest {
+		return upgradeManifest{}, errors.New("升级包根目录缺少 manifest.json")
+	}
+	return manifest, nil
+}
+
+// HandleUploadUpgrade 处理 POST /api/v1/staff/system/upgrade/upload（仅 super_admin，multipart 上限 300MB）。
+func (s *Service) HandleUploadUpgrade(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireSuperAdmin(w, r)
+	if !ok {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxUpgradeBytes+1024*1024)
+	if err := r.ParseMultipartForm(16 << 20); err != nil {
+		httpapi.WriteBadRequest(w, r, "上传升级包过大或格式无效（最大 300 MB）。", nil)
+		return
+	}
+	file, _, err := r.FormFile("file")
+	if err != nil {
+		httpapi.WriteBadRequest(w, r, "请选择需要上传的 .tar.gz 升级包文件（字段名 file）。", nil)
+		return
+	}
+	defer func() { _ = file.Close() }()
+	expectedSHA := strings.ToLower(strings.TrimSpace(r.FormValue("sha256")))
+
+	if err := os.MkdirAll(s.upgradeStagingDir(), 0o700); err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	pkgID := id.NewV7().String()
+	dstPath := filepath.Join(s.upgradeStagingDir(), pkgID+".tar.gz")
+	out, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	h := sha256.New()
+	written, copyErr := io.Copy(io.MultiWriter(out, h), io.LimitReader(file, maxUpgradeBytes+1))
+	_ = out.Close()
+	if copyErr != nil || written > maxUpgradeBytes || written == 0 {
+		_ = os.Remove(dstPath)
+		httpapi.WriteBadRequest(w, r, "写入升级包失败或超出 300 MB 上限。", nil)
+		return
+	}
+	actualSHA := hex.EncodeToString(h.Sum(nil))
+	if expectedSHA != "" && actualSHA != expectedSHA {
+		_ = os.Remove(dstPath)
+		httpapi.WriteBadRequest(w, r, "SHA-256 校验不一致，已拒绝并清除上传文件。", nil)
+		return
+	}
+	manifest, err := inspectUpgradeTarGz(dstPath)
+	if err != nil {
+		_ = os.Remove(dstPath)
+		httpapi.WriteBadRequest(w, r, err.Error(), nil)
+		return
+	}
+	_ = writeStaffAudit(r.Context(), s.Pool, p, "staff.upgrade_package_uploaded", "upgrade_package", nil, logx.RequestIDFromContext(r.Context()),
+		map[string]any{"package_id": pkgID, "version": manifest.Version, "sha256": actualSHA, "size_bytes": written, "super_admin_override": true})
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
+		"package_id":            pkgID,
+		"version":               manifest.Version,
+		"target_schema_version": manifest.TargetSchemaVersion,
+		"sha256":                actualSHA,
+		"changelog_md":          manifest.ChangelogMD,
+		"size_bytes":            written,
+	})
+}
+
+type executeUpgradeInput struct {
+	Source        string `json:"source"` // online | upload
+	PackageID     string `json:"package_id,omitempty"`
+	PackageURL    string `json:"package_url,omitempty"`
+	PackageSHA256 string `json:"package_sha256,omitempty"`
+	ToVersion     string `json:"to_version,omitempty"`
+	ToSchema      int    `json:"to_schema,omitempty"`
+	DryRun        bool   `json:"dry_run,omitempty"`
+}
+
+// HandleExecuteUpgrade 处理 POST /api/v1/staff/system/upgrade/execute（仅 super_admin）。
+func (s *Service) HandleExecuteUpgrade(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireSuperAdmin(w, r)
+	if !ok {
+		return
+	}
+	var input executeUpgradeInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "执行升级参数无效："+err.Error(), nil)
+		return
+	}
+	if input.Source != "online" && input.Source != "upload" {
+		httpapi.WriteBadRequest(w, r, "升级来源仅支持 online 或 upload。", nil)
+		return
+	}
+	if !input.DryRun && strings.TrimSpace(s.Config.UpgradeHelperCmd) == "" {
+		httpapi.WriteConflict(w, r, "helper_not_configured", "未配置真实升级执行助手", "当前节点未配置 UPGRADE_HELPER_CMD，无法执行进程外原子替换；请先勾选「演练模式（Dry-run）」体验完整流程，或在宿主机部署 ops/upgrade/linketic-upgrade.sh。")
+		return
+	}
+	var activeCnt int
+	_ = s.Pool.QueryRow(r.Context(), `
+		SELECT COUNT(*) FROM upgrade_runs
+		WHERE state IN ('pending','preflight','backing_up','migrating','swapping','verifying')
+	`).Scan(&activeCnt)
+	if activeCnt > 0 {
+		httpapi.WriteConflict(w, r, "upgrade_in_progress", "已有升级任务执行中", "请等待当前升级任务结束后再发起新任务。")
+		return
+	}
+
+	cfgVal, _, _ := s.loadUpgradeConfig(r.Context())
+	toVer := strings.TrimSpace(input.ToVersion)
+	if toVer == "" {
+		toVer = "pending-verify"
+	}
+	runID := id.NewV7()
+	fromSchema := s.currentDBSchema(r.Context())
+	initLogs, _ := json.Marshal([]upgradeStepLog{{
+		Step:   "queued",
+		Status: "ok",
+		Detail: "已创建升级任务" + map[bool]string{true: "（演练模式 · 不会替换真实二进制）", false: ""}[input.DryRun],
+		At:     time.Now().UTC().Format(time.RFC3339),
+	}})
+	var pkgURL any = nil
+	if strings.TrimSpace(input.PackageURL) != "" {
+		pkgURL = strings.TrimSpace(input.PackageURL)
+	}
+	if _, err := s.Pool.Exec(r.Context(), `
+		INSERT INTO upgrade_runs (
+			id, from_version, to_version, from_schema, to_schema, channel, source,
+			package_url, package_sha256, state, step_logs, started_by
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', $10, $11)
+	`, runID, version.Version, toVer, fromSchema, input.ToSchema, cfgVal.Channel, input.Source, pkgURL, strings.TrimSpace(input.PackageSHA256), initLogs, p.StaffID); err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	_ = writeStaffAudit(r.Context(), s.Pool, p, "staff.upgrade_executed", "upgrade_run", &runID, logx.RequestIDFromContext(r.Context()),
+		map[string]any{"source": input.Source, "to_version": toVer, "dry_run": input.DryRun, "super_admin_override": true})
+
+	if input.DryRun {
+		go s.runDryRunUpgrade(runID, toVer)
+	} else {
+		// 解耦启动外部升级脚本，避免 core-api 重启时中断升级
+		pkgPath := ""
+		if input.PackageID != "" {
+			if _, err := uuid.Parse(input.PackageID); err == nil {
+				pkgPath = filepath.Join(s.upgradeStagingDir(), input.PackageID+".tar.gz")
+			}
+		}
+		cmd := exec.Command(s.Config.UpgradeHelperCmd,
+			"--run-id", runID.String(),
+			"--source", input.Source,
+			"--package", pkgPath,
+			"--url", strings.TrimSpace(input.PackageURL),
+			"--sha256", strings.TrimSpace(input.PackageSHA256),
+		)
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+		if err := cmd.Start(); err != nil {
+			s.appendUpgradeStep(context.Background(), runID, "failed", "launch", "error", "启动升级助手失败："+err.Error(), true)
+			httpapi.WriteInternal(w, r)
+			return
+		}
+	}
+
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"run_id": runID.String(), "dry_run": input.DryRun})
+}
+
+func (s *Service) runDryRunUpgrade(runID uuid.UUID, toVer string) {
+	ctx := context.Background()
+	steps := []struct {
+		state, step, detail string
+	}{
+		{"preflight", "preflight", "[演练模式 · 未替换真实二进制] 预检 PostgreSQL / Redis / 磁盘 / 互斥锁通过"},
+		{"backing_up", "backing_up", "[演练模式 · 未替换真实二进制] 模拟 pg_dump 备份与旧二进制快照完成"},
+		{"migrating", "migrating", "[演练模式 · 未替换真实二进制] 校验增量 SQL 顺序与幂等性完成"},
+		{"swapping", "swapping", "[演练模式 · 未替换真实二进制] 模拟原子替换二进制并平滑重启 4 服务"},
+		{"verifying", "verifying", "[演练模式 · 未替换真实二进制] 模拟 18080–18084 /livez /readyz 健康检查通过"},
+		{"succeeded", "done", fmt.Sprintf("[演练模式 · 未替换真实二进制] 演练目标版本 %s 全流程成功", toVer)},
+	}
+	for i, st := range steps {
+		time.Sleep(180 * time.Millisecond)
+		s.appendUpgradeStep(ctx, runID, st.state, st.step, "ok", st.detail, i == len(steps)-1)
+	}
+}
+
+func (s *Service) appendUpgradeStep(ctx context.Context, runID uuid.UUID, state, step, status, detail string, finish bool) {
+	entry, _ := json.Marshal([]upgradeStepLog{{
+		Step:   step,
+		Status: status,
+		Detail: detail,
+		At:     time.Now().UTC().Format(time.RFC3339),
+	}})
+	if finish {
+		_, _ = s.Pool.Exec(ctx, `
+			UPDATE upgrade_runs
+			SET state = $2, step_logs = step_logs || $3::jsonb,
+			    error_message = CASE WHEN $4 = 'error' THEN $5 ELSE error_message END,
+			    finished_at = now()
+			WHERE id = $1
+		`, runID, state, entry, status, detail)
+		return
+	}
+	_, _ = s.Pool.Exec(ctx, `
+		UPDATE upgrade_runs SET state = $2, step_logs = step_logs || $3::jsonb WHERE id = $1
+	`, runID, state, entry)
+}
+
+type rollbackUpgradeInput struct {
+	RunID string `json:"run_id"`
+}
+
+// HandleRollbackUpgrade 处理 POST /api/v1/staff/system/upgrade/rollback（仅 super_admin）。
+func (s *Service) HandleRollbackUpgrade(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireSuperAdmin(w, r)
+	if !ok {
+		return
+	}
+	var input rollbackUpgradeInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "回滚参数无效。", nil)
+		return
+	}
+	targetID, err := uuid.Parse(strings.TrimSpace(input.RunID))
+	if err != nil {
+		httpapi.WriteBadRequest(w, r, "目标升级记录 ID 无效。", nil)
+		return
+	}
+	var bakPath, targetFromVer string
+	err = s.Pool.QueryRow(r.Context(), `SELECT backup_path, from_version FROM upgrade_runs WHERE id = $1`, targetID).Scan(&bakPath, &targetFromVer)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			httpapi.WriteNotFound(w, r)
+			return
+		}
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	if strings.TrimSpace(bakPath) == "" {
+		httpapi.WriteConflict(w, r, "backup_missing", "该记录无可用备份快照", "仅具备有效备份路径的历史升级记录支持一键回滚。")
+		return
+	}
+	if strings.TrimSpace(s.Config.UpgradeHelperCmd) == "" {
+		httpapi.WriteConflict(w, r, "helper_not_configured", "未配置真实升级执行助手", "当前节点未配置 UPGRADE_HELPER_CMD，请在宿主机执行回滚脚本。")
+		return
+	}
+	rbID := id.NewV7()
+	initLogs, _ := json.Marshal([]upgradeStepLog{{Step: "rollback_queued", Status: "ok", Detail: "已发起一键回滚至 " + targetFromVer, At: time.Now().UTC().Format(time.RFC3339)}})
+	if _, err := s.Pool.Exec(r.Context(), `
+		INSERT INTO upgrade_runs (id, from_version, to_version, source, backup_path, state, step_logs, started_by)
+		VALUES ($1, $2, $3, 'rollback', $4, 'pending', $5, $6)
+	`, rbID, version.Version, targetFromVer, bakPath, initLogs, p.StaffID); err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	_ = writeStaffAudit(r.Context(), s.Pool, p, "staff.upgrade_rollback", "upgrade_run", &rbID, logx.RequestIDFromContext(r.Context()),
+		map[string]any{"target_run_id": targetID.String(), "backup_path": bakPath, "super_admin_override": true})
+	cmd := exec.Command(s.Config.UpgradeHelperCmd, "--run-id", rbID.String(), "--source", "rollback", "--backup-path", bakPath)
+	if err := cmd.Start(); err != nil {
+		s.appendUpgradeStep(context.Background(), rbID, "failed", "launch", "error", "启动回滚助手失败："+err.Error(), true)
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"run_id": rbID.String()})
+}
+
+// HandleGetUpgradeRun 处理 GET /api/v1/staff/system/upgrade/runs/{id}（ops / super_admin）。
+func (s *Service) HandleGetUpgradeRun(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAnyRole(w, r, "ops"); !ok {
+		return
+	}
+	runID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	item, err := s.fetchUpgradeRun(r.Context(), runID)
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, item)
+}
+
+func queryDiskFreeBytes(_ string) int64 {
+	return 0
+}

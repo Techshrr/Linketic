@@ -1,0 +1,55 @@
+# Linketic
+
+> 一个链接，分享网址、文件、文本和主页。面向运营、开发者、创作者与团队的简体中文多租户链接与内容分发平台。
+
+官方规范地址：https://www.linketic.com
+语言范围：简体中文（zh-CN）
+当前状态：公开预览版（未正式开售；不展示虚构认证、客户背书或未签署的 SLA 百分比）
+
+## 核心产品能力
+
+- [短网址与二维码](https://www.linketic.com/products/links)：动态路由、自定义别名、访问密码、有效时间窗、最大访问次数、一键暂停恢复及可核验 SVG/PNG 二维码。修改目标网址后自动重新进入安全审核，已印刷二维码无需更换。
+- [受控文件分发](https://www.linketic.com/products/files)：私有对象存储分片直传、SHA-256 完整性校验、安全扫描隔离与 Range 断点续传。物理文件对象与公开分享外链彻底解耦，撤回外链不丢失原文件。
+- [文本与阅后即焚](https://www.linketic.com/products/text)：支持纯文本、Markdown 安全清洗渲染、代码与 JSON 语法校验；加密存储正文，阅后即焚采用确认页防预取，仅首次主动确认后解密一次并抹除密文。
+- [创作者主页 Bio](https://www.linketic.com/products/bio)：草稿与线上版本分离，支持 6 种结构化模块、双套可发布主题（简明白 / 深色碳黑）、纯键盘排序与自有域名根路径绑定。
+
+## 解决方案
+
+- [团队协作方案](https://www.linketic.com/solutions/teams)：多租户空间、4 角色权限模型（所有者/管理员/成员/只读）、品牌域名接入与离职权限同步收回。
+- [开发者方案](https://www.linketic.com/solutions/developers)：标准 REST API、幂等键、强 ETag 乐观锁、受控文件交付与一次性排查文本。
+- [创作者方案](https://www.linketic.com/solutions/creators)：移动端与键盘友好的聚合导航页制作、审核发布与历史版本回退。
+
+## 架构与安全隔离边界
+
+- 双域物理隔离：官网与控制台、访客边缘跳转网关、平台运营后台采用独立域、独立认证与独立 Cookie 作用域。
+- 一次性原子核销：邮箱验证、首页交接票据、验证码与阅后即焚均采用一次性消费并防邮件网关预取误毁。
+- 无脚本访客安全：访客状态页、文本页与 Bio 主页执行严格 CSP，禁止用户注入脚本、内联事件及危险协议跳转。
+- 透明 UTC 口径：月度创建量、出口流量与访问统计按 UTC 自然月计算，耗尽自动停发，不进行未授权自动扣款。
+
+## 定价与开发者入口
+
+- [定价与配额](https://www.linketic.com/pricing)：Free、Lite、Pro、Business 与 Enterprise 沙箱草案方案（以最终开售公告为准）。
+- [开发者与 API](https://www.linketic.com/developers)：基于 OpenAPI 3.1 契约的快速开始与合成请求示例。
+- [API 文档与规范](https://www.linketic.com/docs)：鉴权、CSRF、幂等键、强 ETag 乐观锁、游标分页、错误码与限流说明。
+- [帮助中心](https://www.linketic.com/help)：短链规则、安全审核、账号与登录 FAQ 及服务工单引导。
+- [举报不当内容](https://www.linketic.com/abuse)：免登录举报钓鱼、恶意软件或侵权链接，凭一次性回执编号查询进度。
+- [服务状态](https://www.linketic.com/status)：透明状态页（无监控源时仅显示未知，不虚构可用率）。
+- [更新日志](https://www.linketic.com/changelog)：真实工程里程碑记录。
+- [联系方式](https://www.linketic.com/contact)：支持、工单与合规渠道说明。
+
+## 法律与治理中心（审阅草案）
+
+- [服务条款](https://www.linketic.com/legal/terms)
+- [隐私政策](https://www.linketic.com/legal/privacy)
+- [可接受使用政策](https://www.linketic.com/legal/aup)
+- [举报、侵权与申诉](https://www.linketic.com/legal/abuse)
+- [订阅、取消与退款](https://www.linketic.com/legal/billing)
+- [Cookie 与偏好](https://www.linketic.com/legal/cookies)
+- [企业数据处理附件（DPA）](https://www.linketic.com/legal/dpa)
+- [数据保存与删除](https://www.linketic.com/legal/retention)
+- [企业服务等级附件（SLA）](https://www.linketic.com/legal/sla)
+
+## 扩展资料
+
+- [完整产品事实手册（llms-full.txt）](https://www.linketic.com/llms-full.txt)
+- [站点地图（sitemap.xml）](https://www.linketic.com/sitemap.xml)

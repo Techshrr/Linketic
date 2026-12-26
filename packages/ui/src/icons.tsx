@@ -1,5 +1,6 @@
 import type { ComponentType, ButtonHTMLAttributes } from "react";
 import {
+  ArrowRight,
   Bell,
   ChartNoAxesCombined,
   Check,
@@ -17,8 +18,10 @@ import {
   Globe,
   History,
   KeyRound,
+  Layers,
   Link2,
   Menu,
+  Moon,
   PanelsTopLeft,
   Pause,
   Play,
@@ -29,6 +32,8 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Sparkles,
+  Sun,
   Trash2,
   TriangleAlert,
   Upload,
@@ -83,6 +88,11 @@ export const ICON_MAP = {
   external: ExternalLink,
   settings: Settings,
   history: History,
+  arrowRight: ArrowRight,
+  sparkles: Sparkles,
+  layers: Layers,
+  sun: Sun,
+  moon: Moon,
 } as const satisfies Record<string, ComponentType<LucideProps>>;
 
 export type IconName = keyof typeof ICON_MAP;
@@ -150,6 +160,7 @@ export function IconButton({
 }
 
 export {
+  ArrowRight,
   Link2,
   File,
   FileText,
@@ -184,4 +195,8 @@ export {
   ExternalLink,
   Settings,
   History,
+  Sparkles,
+  Layers,
+  Sun,
+  Moon,
 };

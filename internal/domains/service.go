@@ -33,29 +33,114 @@ const stepUpDuration = 10 * time.Minute
 
 // Service 提供自定义域名绑定、DNS 记录生成、主动复查与安全解绑（docs/14-domains.md）。
 type Service struct {
-	Pool        *pgxpool.Pool
-	Redis       *goredis.Client
-	Region      string
-	SaaSTarget  string
-	ShortHost   string
-	FileHost    string
-	BrandDomain string
+	Pool          *pgxpool.Pool
+	Redis         *goredis.Client
+	Region        string
+	SaaSTarget    string
+	ShortHost     string
+	FileHost      string
+	BrandDomain   string
+	DomainMode    string
+	ReservedHosts []string
 }
 
 // NewService 创建自定义域名服务。
 func NewService(pool *pgxpool.Pool, rdb *goredis.Client, region, saasTarget, shortHost, fileHost string) *Service {
-	if saasTarget == "" {
-		saasTarget = "cname.edge.test"
-	}
 	return &Service{
-		Pool:        pool,
-		Redis:       rdb,
-		Region:      region,
-		SaaSTarget:  saasTarget,
-		ShortHost:   shortHost,
-		FileHost:    fileHost,
-		BrandDomain: "linketic.test",
+		Pool:       pool,
+		Redis:      rdb,
+		Region:     region,
+		SaaSTarget: strings.TrimSpace(saasTarget),
+		ShortHost:  strings.TrimSpace(shortHost),
+		FileHost:   strings.TrimSpace(fileHost),
 	}
+}
+
+// providerName 返回符合数据库 CHECK 约束（'cloudflare' | 'caddy'）的域名适配器名称。
+// 说明：db/postgres/001_core.sql 约束 domains.provider 仅允许 platform/cloudflare/caddy，
+// 其中 platform 仅限共享域名（workspace_id IS NULL），因此开发态 fixture 归一化为 caddy。
+func (s *Service) providerName() string {
+	switch strings.ToLower(strings.TrimSpace(s.DomainMode)) {
+	case "cloudflare":
+		return "cloudflare"
+	case "caddy":
+		return "caddy"
+	default:
+		return "caddy"
+	}
+}
+
+func (s *Service) reservedHosts() []string {
+	seen := make(map[string]struct{})
+	out := make([]string, 0, 3+len(s.ReservedHosts))
+	add := func(h string) {
+		h = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(h), "."))
+		if h == "" {
+			return
+		}
+		if _, ok := seen[h]; ok {
+			return
+		}
+		seen[h] = struct{}{}
+		out = append(out, h)
+	}
+	add(s.ShortHost)
+	add(s.FileHost)
+	add(s.BrandDomain)
+	for _, h := range s.ReservedHosts {
+		add(h)
+	}
+	return out
+}
+
+// domainCheckSnapshot 表示最近一次 verify 检查记录。
+type domainCheckSnapshot struct {
+	Result  string
+	Details map[string]any
+}
+
+func parseDomainCheck(result *string, rawDetails []byte) *domainCheckSnapshot {
+	if result == nil || strings.TrimSpace(*result) == "" {
+		return nil
+	}
+	snap := &domainCheckSnapshot{
+		Result:  strings.TrimSpace(*result),
+		Details: map[string]any{},
+	}
+	if len(rawDetails) > 0 {
+		_ = json.Unmarshal(rawDetails, &snap.Details)
+	}
+	return snap
+}
+
+func detailString(details map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if v, ok := details[k]; ok {
+			if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+				return strings.TrimSpace(s)
+			}
+		}
+	}
+	return ""
+}
+
+func detailBool(details map[string]any, key string) (bool, bool) {
+	if v, ok := details[key]; ok {
+		if b, ok := v.(bool); ok {
+			return b, true
+		}
+	}
+	return false, false
+}
+
+func (s *Service) extractProblem(state string, check *domainCheckSnapshot) string {
+	if check == nil || state == "active" || state == "released" {
+		return ""
+	}
+	if check.Result == "ok" || check.Result == "active" || check.Result == "verified" {
+		return ""
+	}
+	return detailString(check.Details, "reason", "message", "reason_code")
 }
 
 // NormalizeHostname 规范化域名为 ASCII 小写 FQDN，拒绝 IP、通配符、本机/内网及平台保留域。
@@ -110,30 +195,66 @@ func (s *Service) requireStepUp(w http.ResponseWriter, r *http.Request, p httpap
 	return true
 }
 
-func (s *Service) buildRecords(hostname, ownershipRecord string, isShared bool) []map[string]string {
+func (s *Service) buildRecords(hostname, ownershipRecord string, isShared bool, state string, check *domainCheckSnapshot) []map[string]any {
 	if isShared {
-		return []map[string]string{}
+		return []map[string]any{}
 	}
-	records := []map[string]string{
-		{
-			"record_type": "CNAME",
-			"host":        hostname,
-			"value":       s.SaaSTarget,
-			"purpose":     "routing",
-		},
+	routingRec := map[string]any{
+		"record_type": "CNAME",
+		"host":        hostname,
+		"value":       s.SaaSTarget,
+		"purpose":     "routing",
 	}
+	var txtRec map[string]any
 	if ownershipRecord != "" {
-		records = append(records, map[string]string{
+		txtRec = map[string]any{
 			"record_type": "TXT",
 			"host":        "_linketic-verify." + hostname,
 			"value":       ownershipRecord,
 			"purpose":     "ownership",
-		})
+		}
+	}
+
+	if check != nil && state != "released" {
+		msg := detailString(check.Details, "reason", "message", "reason_code")
+		if ownershipOK, hasOwn := detailBool(check.Details, "ownership_ok"); hasOwn {
+			if txtRec != nil {
+				txtRec["verified"] = ownershipOK
+				if !ownershipOK && msg != "" {
+					txtRec["reason"] = msg
+				}
+			}
+			// 仅在所有权已通过或检查结果显式包含 routing_ok=true 时标定路由记录状态，
+			// 避免所有权未过导致尚未执行 CNAME 校验时被误报为 CNAME 错误。
+			if routingOK, hasRoute := detailBool(check.Details, "routing_ok"); hasRoute && (ownershipOK || routingOK) {
+				routingRec["verified"] = routingOK
+				if !routingOK && msg != "" {
+					routingRec["reason"] = msg
+				}
+			} else if ownershipOK && (state == "active" || state == "issuing" || state == "verified") {
+				routingRec["verified"] = true
+			}
+		} else if state == "active" {
+			routingRec["verified"] = true
+			if txtRec != nil {
+				txtRec["verified"] = true
+			}
+		}
+	} else if state == "active" {
+		routingRec["verified"] = true
+		if txtRec != nil {
+			txtRec["verified"] = true
+		}
+	}
+
+	records := []map[string]any{routingRec}
+	if txtRec != nil {
+		records = append(records, txtRec)
 	}
 	return records
 }
 
-func (s *Service) domainToDTO(id uuid.UUID, wsID *uuid.UUID, hostname, purpose, region, state string, ownRec, defaultURL, notFoundURL *string, validUntil *time.Time, version int64, problem string) map[string]any {
+func (s *Service) domainToDTO(id uuid.UUID, wsID *uuid.UUID, hostname, purpose, region, state string, ownRec, defaultURL, notFoundURL *string, validUntil *time.Time, version int64, check *domainCheckSnapshot) map[string]any {
 	own := ""
 	if ownRec != nil {
 		own = *ownRec
@@ -145,7 +266,7 @@ func (s *Service) domainToDTO(id uuid.UUID, wsID *uuid.UUID, hostname, purpose, 
 		"purpose":       purpose,
 		"region":        region,
 		"state":         state,
-		"records":       s.buildRecords(hostname, own, shared),
+		"records":       s.buildRecords(hostname, own, shared, state, check),
 		"default_url":   defaultURL,
 		"not_found_url": notFoundURL,
 		"version":       version,
@@ -154,7 +275,7 @@ func (s *Service) domainToDTO(id uuid.UUID, wsID *uuid.UUID, hostname, purpose, 
 	if validUntil != nil {
 		dto["valid_until"] = validUntil.UTC().Format(time.RFC3339)
 	}
-	if problem != "" {
+	if problem := s.extractProblem(state, check); problem != "" {
 		dto["problem"] = problem
 	}
 	return dto
@@ -178,11 +299,20 @@ func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := s.Pool.Query(r.Context(), `
-		SELECT id, workspace_id, hostname, purpose, region, state, ownership_record, default_url, not_found_url, valid_until, version
-		FROM domains
-		WHERE region = $1
-		  AND (workspace_id = $2 OR (workspace_id IS NULL AND provider = 'platform' AND state = 'active'))
-		ORDER BY (workspace_id IS NULL) DESC, created_at DESC
+		SELECT d.id, d.workspace_id, d.hostname, d.purpose, d.region, d.state,
+		       d.ownership_record, d.default_url, d.not_found_url, d.valid_until, d.version,
+		       lc.result, lc.details
+		FROM domains d
+		LEFT JOIN LATERAL (
+			SELECT dc.result, dc.details
+			FROM domain_checks dc
+			WHERE dc.domain_id = d.id AND dc.kind = 'verify' AND dc.checked_at >= d.created_at
+			ORDER BY dc.checked_at DESC, dc.id DESC
+			LIMIT 1
+		) lc ON true
+		WHERE d.region = $1
+		  AND (d.workspace_id = $2 OR (d.workspace_id IS NULL AND d.provider = 'platform' AND d.state = 'active'))
+		ORDER BY (d.workspace_id IS NULL) DESC, d.created_at DESC
 		LIMIT 100
 	`, region, wid)
 	if err != nil {
@@ -196,11 +326,13 @@ func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) {
 		var did uuid.UUID
 		var wsID *uuid.UUID
 		var host, purpose, reg, state string
-		var own, defURL, nfURL *string
+		var own, defURL, nfURL, checkResult *string
 		var validUntil *time.Time
 		var ver int64
-		if rows.Scan(&did, &wsID, &host, &purpose, &reg, &state, &own, &defURL, &nfURL, &validUntil, &ver) == nil {
-			items = append(items, s.domainToDTO(did, wsID, host, purpose, reg, state, own, defURL, nfURL, validUntil, ver, ""))
+		var checkDetails []byte
+		if rows.Scan(&did, &wsID, &host, &purpose, &reg, &state, &own, &defURL, &nfURL, &validUntil, &ver, &checkResult, &checkDetails) == nil {
+			check := parseDomainCheck(checkResult, checkDetails)
+			items = append(items, s.domainToDTO(did, wsID, host, purpose, reg, state, own, defURL, nfURL, validUntil, ver, check))
 		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
@@ -242,11 +374,12 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteBadRequest(w, r, "域名用途仅支持 short、file 或 bio。", nil)
 		return
 	}
-	host, err := NormalizeHostname(input.Hostname, s.ShortHost, s.FileHost, s.BrandDomain)
+	host, err := NormalizeHostname(input.Hostname, s.reservedHosts()...)
 	if err != nil {
 		httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"hostname": err.Error()})
 		return
 	}
+	provider := s.providerName()
 
 	rawTok, _, err := crypto.RandomToken(16)
 	if err != nil {
@@ -297,18 +430,19 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) {
 			version = existVer + 1
 			if _, err := pgtx.Exec(r.Context(), `
 				UPDATE domains
-				SET workspace_id = $2, purpose = $3, region = $4, state = 'pending',
-				    ownership_record = $5, verified_at = NULL, valid_until = NULL, version = $6
+				SET workspace_id = $2, purpose = $3, region = $4, provider = $7, state = 'pending',
+				    ownership_record = $5, provider_ref = NULL, verified_at = NULL, valid_until = NULL,
+				    default_url = NULL, not_found_url = NULL, version = $6, created_at = now()
 				WHERE id = $1
-			`, domID, wid, input.Purpose, region, txtValue, version); err != nil {
+			`, domID, wid, input.Purpose, region, txtValue, version, provider); err != nil {
 				return err
 			}
 		} else if errors.Is(err, pgx.ErrNoRows) {
 			domID = id.NewV7()
 			if _, err := pgtx.Exec(r.Context(), `
 				INSERT INTO domains (id, workspace_id, hostname, purpose, region, provider, state, ownership_record, version)
-				VALUES ($1, $2, $3, $4, $5, 'cloudflare', 'pending', $6, 1)
-			`, domID, wid, host, input.Purpose, region, txtValue); err != nil {
+				VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, 1)
+			`, domID, wid, host, input.Purpose, region, provider, txtValue); err != nil {
 				var pgErr *pgconn.PgError
 				if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 					return errInUse
@@ -341,7 +475,7 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("ETag", fmt.Sprintf(`"%d"`, version))
-	httpx.WriteJSON(w, http.StatusCreated, s.domainToDTO(domID, &wid, host, input.Purpose, region, "pending", &txtValue, nil, nil, nil, version, ""))
+	httpx.WriteJSON(w, http.StatusCreated, s.domainToDTO(domID, &wid, host, input.Purpose, region, "pending", &txtValue, nil, nil, nil, version, nil))
 }
 
 // HandleGet 处理 GET /api/v1/workspaces/{wid}/domains/{id}。
@@ -399,47 +533,87 @@ func (s *Service) HandleEdit(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅所有者或管理员可修改域名兜底设置。")
 		return
 	}
+	ifMatch := strings.TrimSpace(r.Header.Get("If-Match"))
+	if ifMatch == "" {
+		httpx.WriteProblem(w, r, http.StatusPreconditionRequired, "version_required", "缺少版本标识", "修改域名兜底设置必须携带 If-Match 请求头，请先重新读取最新详情。", nil)
+		return
+	}
+	expectedVer, err := parseDomainETag(ifMatch)
+	if err != nil {
+		httpapi.WriteBadRequest(w, r, "If-Match 请求头格式无效，示例：\"1\"。", nil)
+		return
+	}
 	var input EditDomainInput
 	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
 		httpapi.WriteBadRequest(w, r, "修改参数无效。", nil)
 		return
 	}
-	var curDef, curNF *string
-	if err := s.Pool.QueryRow(r.Context(), `SELECT default_url, not_found_url FROM domains WHERE id = $1 AND workspace_id = $2`, domID, wid).Scan(&curDef, &curNF); err != nil {
-		httpapi.WriteNotFound(w, r)
+	if !input.DefaultURL.Set && !input.NotFoundURL.Set {
+		httpapi.WriteBadRequest(w, r, "请至少提供 default_url 或 not_found_url 之一。", nil)
 		return
 	}
-	if input.DefaultURL.Set {
-		if input.DefaultURL.Null {
-			curDef = nil
-		} else {
-			u, err := resources.ValidateTargetURL(input.DefaultURL.Value, []string{s.ShortHost, s.FileHost})
-			if err != nil {
-				httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"default_url": err.Error()})
-				return
-			}
-			curDef = &u
+	reserved := s.reservedHosts()
+	var validatedDef, validatedNF *string
+	if input.DefaultURL.Set && !input.DefaultURL.Null {
+		u, err := resources.ValidateTargetURL(input.DefaultURL.Value, reserved)
+		if err != nil {
+			httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"default_url": err.Error()})
+			return
 		}
+		validatedDef = &u
 	}
-	if input.NotFoundURL.Set {
-		if input.NotFoundURL.Null {
-			curNF = nil
-		} else {
-			u, err := resources.ValidateTargetURL(input.NotFoundURL.Value, []string{s.ShortHost, s.FileHost})
-			if err != nil {
-				httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"not_found_url": err.Error()})
-				return
-			}
-			curNF = &u
+	if input.NotFoundURL.Set && !input.NotFoundURL.Null {
+		u, err := resources.ValidateTargetURL(input.NotFoundURL.Value, reserved)
+		if err != nil {
+			httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"not_found_url": err.Error()})
+			return
 		}
+		validatedNF = &u
 	}
+
+	errNotFound := errors.New("not_found")
+	errVersionConflict := errors.New("version_conflict")
+	errUnavailable := errors.New("domain_unavailable")
 	var newVer int64
 	if err := tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
+		var curDef, curNF *string
+		var curVer int64
+		var curState string
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT default_url, not_found_url, version, state
+			FROM domains WHERE id = $1 AND workspace_id = $2
+			FOR UPDATE
+		`, domID, wid).Scan(&curDef, &curNF, &curVer, &curState); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errNotFound
+			}
+			return err
+		}
+		if curState == "released" || curState == "detaching" {
+			return errUnavailable
+		}
+		if curVer != expectedVer {
+			return errVersionConflict
+		}
+		if input.DefaultURL.Set {
+			if input.DefaultURL.Null {
+				curDef = nil
+			} else {
+				curDef = validatedDef
+			}
+		}
+		if input.NotFoundURL.Set {
+			if input.NotFoundURL.Null {
+				curNF = nil
+			} else {
+				curNF = validatedNF
+			}
+		}
 		if err := pgtx.QueryRow(r.Context(), `
 			UPDATE domains SET default_url = $3, not_found_url = $4, version = version + 1
-			WHERE id = $1 AND workspace_id = $2
+			WHERE id = $1 AND workspace_id = $2 AND version = $5
 			RETURNING version
-		`, domID, wid, curDef, curNF).Scan(&newVer); err != nil {
+		`, domID, wid, curDef, curNF, expectedVer).Scan(&newVer); err != nil {
 			return err
 		}
 		if _, err := pgtx.Exec(r.Context(), `
@@ -457,6 +631,18 @@ func (s *Service) HandleEdit(w http.ResponseWriter, r *http.Request) {
 		})
 		return err
 	}); err != nil {
+		if errors.Is(err, errNotFound) {
+			httpapi.WriteNotFound(w, r)
+			return
+		}
+		if errors.Is(err, errUnavailable) {
+			httpapi.WriteConflict(w, r, "domain_unavailable", "域名当前不可编辑", "解绑中或已释放的域名不能修改兜底设置。")
+			return
+		}
+		if errors.Is(err, errVersionConflict) {
+			httpx.WriteProblem(w, r, http.StatusPreconditionFailed, "version_conflict", "版本已过期", "域名配置已被其他人更新，请刷新后重试。", nil)
+			return
+		}
 		httpapi.WriteInternal(w, r)
 		return
 	}
@@ -618,25 +804,41 @@ func (s *Service) HandleDetach(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func parseDomainETag(raw string) (int64, error) {
+	s := strings.TrimSpace(raw)
+	s = strings.TrimPrefix(s, "W/")
+	s = strings.Trim(s, `"`)
+	var ver int64
+	if _, err := fmt.Sscanf(s, "%d", &ver); err != nil || ver < 1 {
+		return 0, errors.New("invalid etag")
+	}
+	return ver, nil
+}
+
 func (s *Service) loadDomain(r *http.Request, wid uuid.UUID, region string, domID uuid.UUID) (map[string]any, int64, error) {
 	var wsID *uuid.UUID
 	var host, purpose, reg, state string
-	var own, defURL, nfURL *string
+	var own, defURL, nfURL, checkResult *string
 	var validUntil *time.Time
 	var ver int64
+	var checkDetails []byte
 	err := s.Pool.QueryRow(r.Context(), `
-		SELECT workspace_id, hostname, purpose, region, state, ownership_record, default_url, not_found_url, valid_until, version
-		FROM domains
-		WHERE id = $1 AND region = $2 AND (workspace_id = $3 OR workspace_id IS NULL)
-	`, domID, region, wid).Scan(&wsID, &host, &purpose, &reg, &state, &own, &defURL, &nfURL, &validUntil, &ver)
+		SELECT d.workspace_id, d.hostname, d.purpose, d.region, d.state,
+		       d.ownership_record, d.default_url, d.not_found_url, d.valid_until, d.version,
+		       lc.result, lc.details
+		FROM domains d
+		LEFT JOIN LATERAL (
+			SELECT dc.result, dc.details
+			FROM domain_checks dc
+			WHERE dc.domain_id = d.id AND dc.kind = 'verify' AND dc.checked_at >= d.created_at
+			ORDER BY dc.checked_at DESC, dc.id DESC
+			LIMIT 1
+		) lc ON true
+		WHERE d.id = $1 AND d.region = $2 AND (d.workspace_id = $3 OR d.workspace_id IS NULL)
+	`, domID, region, wid).Scan(&wsID, &host, &purpose, &reg, &state, &own, &defURL, &nfURL, &validUntil, &ver, &checkResult, &checkDetails)
 	if err != nil {
 		return nil, 0, err
 	}
-	var problem string
-	_ = s.Pool.QueryRow(r.Context(), `
-		SELECT COALESCE(details->>'reason', details->>'message', details->>'reason_code', '') FROM domain_checks
-		WHERE domain_id = $1 AND result <> 'ok'
-		ORDER BY checked_at DESC LIMIT 1
-	`, domID).Scan(&problem)
-	return s.domainToDTO(domID, wsID, host, purpose, reg, state, own, defURL, nfURL, validUntil, ver, problem), ver, nil
+	check := parseDomainCheck(checkResult, checkDetails)
+	return s.domainToDTO(domID, wsID, host, purpose, reg, state, own, defURL, nfURL, validUntil, ver, check), ver, nil
 }

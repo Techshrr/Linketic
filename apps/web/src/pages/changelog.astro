@@ -107,7 +107,15 @@ const RELEASES = [
 ] as const;
 ---
 
-<BaseLayout title="更新日志 · Linketic" description="记录 Linketic 各阶段真实开发里程碑与本地验收进展。">
+<BaseLayout
+  title="更新日志 · Linketic"
+  description="记录 Linketic 各阶段真实开发里程碑与本地验收进展，不含未交付宣传或虚构发布日期。"
+  keywords="Linketic 更新日志,版本里程碑,功能演进"
+  breadcrumbs={[
+    { name: "首页", path: "/" },
+    { name: "更新日志", path: "/changelog" },
+  ]}
+>
   <div class="site-container doc-page" style="max-width:860px;">
     <h1>更新日志</h1>
     <p class="doc-lead">

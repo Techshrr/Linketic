@@ -8,8 +8,12 @@ import {
   CopyField,
   EmptyState,
   Field,
+  PasswordInput,
+  PasswordStrengthMeter,
+  Skeleton,
   StatusBadge,
   TextInput,
+  evaluatePasswordStrength,
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
 import { StepUpDialog } from "../components/StepUpDialog";
@@ -41,7 +45,10 @@ function RequireAuthGuard({ children, title }: { children: React.ReactNode; titl
   if (loading) {
     return (
       <DashboardShell title={title}>
-        <div className="dash-panel p-8 text-center text-sm text-[var(--muted)]">正在加载账号信息…</div>
+        <div className="dash-panel space-y-3 p-6">
+          <Skeleton width="30%" height={20} />
+          <Skeleton lines={4} height={14} label="正在加载账号信息" />
+        </div>
       </DashboardShell>
     );
   }
@@ -97,7 +104,7 @@ export function ProfilePage() {
   return (
     <RequireAuthGuard title="个人资料">
       <DashboardShell title="个人资料" subtitle="管理显示名称与偏好时区">
-        <div className="dash-panel max-w-2xl space-y-5 p-6">
+        <div className="dash-panel max-w-4xl space-y-5 p-6">
           {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
           <form className="space-y-4" onSubmit={onSubmit}>
             <Field label="当前邮箱" help="如需更换邮箱，请前往「安全与登录」">
@@ -132,7 +139,8 @@ export function ProfilePage() {
 }
 
 export function SecurityPage() {
-  const { user, refreshAuth, logout } = useAuth();
+  const { user, meta, refreshAuth, logout } = useAuth();
+  const minPwLen = Math.max(8, Math.min(32, meta?.min_password_length ?? 8));
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -142,6 +150,7 @@ export function SecurityPage() {
 
   const [newEmail, setNewEmail] = useState("");
   const [newPassword, setNewPassword] = useState("");
+  const [pwError, setPwError] = useState<string | null>(null);
   const [mfaStart, setMfaStart] = useState<MfaStartData | null>(null);
   const [mfaCode, setMfaCode] = useState("");
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
@@ -214,7 +223,7 @@ export function SecurityPage() {
                 会话列表加载失败：{formatApiError(sessionsQuery.error)}
               </Alert>
             ) : sessionsQuery.isLoading ? (
-              <p className="text-sm text-[var(--muted)]">正在加载会话列表…</p>
+              <Skeleton lines={3} height={18} gap={12} label="正在加载会话列表" />
             ) : (sessionsQuery.data ?? []).length === 0 ? (
               <p className="text-sm text-[var(--muted)]">暂无会话记录。</p>
             ) : (
@@ -347,29 +356,43 @@ export function SecurityPage() {
           <div className="grid gap-5 lg:grid-cols-2">
             <section className="dash-panel space-y-3 p-6">
               <h2 className="text-base font-semibold text-[var(--fg)]">增设或修改密码</h2>
-              <p className="text-xs text-[var(--muted)]">需近期身份验证；密码长度 15–128 个 Unicode 字符</p>
-              <Field label="新密码" autocomplete="new-password">
+              <p className="text-xs text-[var(--muted)]">需近期身份验证；须同时包含大小写字母、数字与特殊符号</p>
+              <Field label="新密码" autocomplete="new-password" error={pwError ?? undefined}>
                 {(props) => (
-                  <TextInput
+                  <PasswordInput
                     {...props}
-                    type="password"
                     value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="请输入 15 位以上新密码"
+                    onChange={(e) => {
+                      setNewPassword(e.target.value);
+                      if (pwError) setPwError(null);
+                    }}
+                    placeholder={`请输入 ${minPwLen} 位以上强密码`}
                   />
                 )}
               </Field>
+              <PasswordStrengthMeter
+                password={newPassword}
+                minLength={minPwLen}
+                emailHint={user?.email}
+                invalid={Boolean(pwError)}
+              />
               <Button
                 variant="secondary"
                 size="sm"
-                onClick={() =>
+                onClick={() => {
+                  const res = evaluatePasswordStrength(newPassword, minPwLen, user?.email);
+                  if (!res.valid) {
+                    setPwError(res.reason || `密码强度未达标：需至少 ${minPwLen} 位并包含大小写字母、数字与特殊符号。`);
+                    return;
+                  }
+                  setPwError(null);
                   void runWithStepUp(async () => {
                     await changePassword(newPassword);
                     setNewPassword("");
                     await refreshAuth();
                     setNotice({ tone: "ok", text: "登录密码已更新。" });
-                  })
-                }
+                  });
+                }}
               >
                 更新密码
               </Button>
@@ -538,7 +561,7 @@ export function NotificationsPrefPage() {
   return (
     <RequireAuthGuard title="通知偏好">
       <DashboardShell title="通知偏好" subtitle="必要的安全告警、验证与履约邮件不可关闭">
-        <div className="dash-panel max-w-2xl space-y-4 p-6">
+        <div className="dash-panel max-w-4xl space-y-4 p-6">
           {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
 
           {prefsQuery.isError ? (
@@ -548,13 +571,13 @@ export function NotificationsPrefPage() {
           ) : null}
 
           {prefsQuery.isLoading ? (
-            <p className="text-sm text-[var(--muted)]">正在加载通知偏好…</p>
+            <Skeleton lines={3} height={22} gap={12} label="正在加载通知偏好" />
           ) : null}
 
           <div className="rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] p-4 text-sm">
             <label className="flex items-center justify-between gap-3">
               <span className="font-medium text-[var(--fg)]">账号安全、密码重置与账单履约邮件</span>
-              <input type="checkbox" checked disabled className="h-4 w-4 accent-[var(--brand)]" />
+              <input type="checkbox" checked disabled className="h-4 w-4 shrink-0 accent-[var(--brand)]" />
             </label>
             <p className="mt-1 text-xs text-[var(--muted)]">属于必要事务通知，始终开启。</p>
           </div>
@@ -568,7 +591,7 @@ export function NotificationsPrefPage() {
                 <span className="text-[var(--fg)]">{item.label}</span>
                 <input
                   type="checkbox"
-                  className="h-4 w-4 accent-[var(--brand)]"
+                  className="h-4 w-4 shrink-0 accent-[var(--brand)]"
                   checked={selected.includes(item.key)}
                   onChange={() => toggle(item.key)}
                 />
@@ -610,7 +633,7 @@ export function PrivacyPage() {
   return (
     <RequireAuthGuard title="隐私与注销">
       <DashboardShell title="隐私与注销" subtitle="个人数据导出与账号关闭冷静期管理">
-        <div className="max-w-2xl space-y-5">
+        <div className="grid gap-5 lg:grid-cols-2">
           {notice ? <Alert tone={notice.tone}>{notice.text}</Alert> : null}
 
           <section className="dash-panel space-y-3 p-6">

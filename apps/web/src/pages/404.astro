@@ -3,12 +3,19 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 ---
 
 <BaseLayout title="页面未找到 · Linketic" noIndex={true}>
-  <div class="site-container doc-page" style="text-align:center;">
-    <h1>页面未找到</h1>
-    <p class="doc-lead">访问的地址不存在或已移动，请检查网址后重试。</p>
+  <div class="site-container notfound-stage">
+    <p class="notfound-code lk-tabular" aria-hidden="true">404</p>
+    <h1 class="lk-h1" style="margin-bottom:12px;">页面未找到</h1>
+    <p class="lk-lead" style="margin:0 auto 28px;max-width:46ch;">
+      访问的地址不存在或已移动，请检查网址后重试，或返回首页继续使用。
+    </p>
     <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;">
-      <a href="/" class="lk-btn lk-btn-primary">返回首页</a>
-      <a href="/help" class="lk-btn lk-btn-secondary">帮助中心</a>
+      <a href="/" class="lk-btn lk-btn-primary lk-btn-lg">
+        <span class="lk-btn-label">返回首页</span>
+      </a>
+      <a href="/help" class="lk-btn lk-btn-secondary lk-btn-lg">
+        <span class="lk-btn-label">帮助中心</span>
+      </a>
     </div>
   </div>
 </BaseLayout>

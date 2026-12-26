@@ -139,10 +139,16 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
   return (
     <div>
       <div className="pricing-controls">
-        <div className="segmented-group" role="group" aria-label="选择计费周期">
+        <div
+          className="segmented-sliding"
+          role="group"
+          aria-label="选择计费周期"
+          style={{ ["--seg-idx" as string]: cycle === "month" ? 0 : 1 }}
+        >
+          <span className="segmented-sliding-thumb" aria-hidden="true" />
           <button
             type="button"
-            className="segmented-btn"
+            className="segmented-sliding-btn"
             aria-pressed={cycle === "month"}
             onClick={() => setCycle("month")}
           >
@@ -150,7 +156,7 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
           </button>
           <button
             type="button"
-            className="segmented-btn"
+            className="segmented-sliding-btn"
             aria-pressed={cycle === "year"}
             onClick={() => setCycle("year")}
           >
@@ -170,10 +176,16 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
                   : "本地草案配置"
             }
           />
-          <div className="segmented-group" role="group" aria-label="选择展示币种">
+          <div
+            className="segmented-sliding"
+            role="group"
+            aria-label="选择展示币种"
+            style={{ ["--seg-idx" as string]: currency === "CNY" ? 0 : 1 }}
+          >
+            <span className="segmented-sliding-thumb" aria-hidden="true" />
             <button
               type="button"
-              className="segmented-btn"
+              className="segmented-sliding-btn"
               aria-pressed={currency === "CNY"}
               onClick={() => setCurrency("CNY")}
             >
@@ -181,7 +193,7 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
             </button>
             <button
               type="button"
-              className="segmented-btn"
+              className="segmented-sliding-btn"
               aria-pressed={currency === "USD"}
               onClick={() => setCurrency("USD")}
             >
@@ -208,111 +220,144 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
       ) : null}
 
       <div className="pricing-grid">
-        {plans.map((plan) => {
-          const meta = TIER_META[plan.tier] ?? {
-            name: plan.tier,
-            tagline: "按空间配额计费。",
-          };
-          const pair = plan.prices[currency];
-          const isEnterprise = plan.tier === "enterprise" || !pair;
-          const displayMinor = pair
-            ? cycle === "year"
-              ? Math.round(pair.year / 12)
-              : pair.month
-            : 0;
-          const yearTotalMinor = pair ? pair.year : 0;
+        {plans
+          .filter((p) => p.tier !== "enterprise")
+          .map((plan) => {
+            const meta = TIER_META[plan.tier] ?? {
+              name: plan.tier,
+              tagline: "按空间配额计费。",
+            };
+            const pair = plan.prices[currency];
+            const displayMinor = pair
+              ? cycle === "year"
+                ? Math.round(pair.year / 12)
+                : pair.month
+              : 0;
+            const yearTotalMinor = pair ? pair.year : 0;
 
-          return (
-            <article
-              key={plan.id}
-              className={`plan-card${meta.featured ? " plan-card-featured" : ""}`}
-            >
-              <div>
-                <div className="plan-head">
-                  <h2 className="plan-name">{meta.name}</h2>
-                  {meta.featured ? <StatusBadge tone="brand" icon="info" label="推荐" /> : null}
+            return (
+              <article
+                key={plan.id}
+                className={`plan-card${meta.featured ? " plan-card-featured" : ""}`}
+              >
+                <div>
+                  <div className="plan-head">
+                    <h2 className="plan-name">{meta.name}</h2>
+                    {meta.featured ? <StatusBadge tone="brand" icon="info" label="推荐" /> : null}
+                  </div>
+                  <p className="plan-tagline">{meta.tagline}</p>
                 </div>
-                <p className="plan-tagline">{meta.tagline}</p>
-              </div>
 
-              <div className="plan-price-wrap">
-                {isEnterprise ? (
-                  <>
-                    <div className="plan-price">联系签约</div>
-                    <p className="plan-price-sub">按协议定义配额与交付范围</p>
-                  </>
-                ) : (
-                  <>
-                    <div className="plan-price">
-                      {formatMoney(displayMinor, currency)}
-                      <span className="plan-price-unit">/ 月</span>
-                    </div>
-                    <p className="plan-price-sub">
-                      {cycle === "year"
+                <div className="plan-price-wrap" key={`${cycle}-${currency}`}>
+                  <div className="plan-price lk-tabular">
+                    {formatMoney(displayMinor, currency)}
+                    <span className="plan-price-unit">/ 月</span>
+                  </div>
+                  <p className="plan-price-sub lk-tabular">
+                    {pair
+                      ? cycle === "year"
                         ? pair.year > 0
                           ? `年付总额：${formatMoney(yearTotalMinor, currency)}/年`
                           : "永久免费沙箱配额"
                         : pair.month > 0
                           ? `按月结算：${formatMoney(pair.month, currency)}/月`
-                          : "无需绑定付款方式"}
-                    </p>
-                  </>
-                )}
-              </div>
+                          : "无需绑定付款方式"
+                      : "按协议定制"}
+                  </p>
+                </div>
 
-              <ul className="plan-features">
-                <li>
-                  <span>月度创建</span>
-                  <strong>{formatLimitCount(plan.limits.creations)}</strong>
-                </li>
-                <li>
-                  <span>存储空间</span>
-                  <strong>{formatDecimalBytes(plan.limits.bytes_stored)}</strong>
-                </li>
-                <li>
-                  <span>单文件上限</span>
-                  <strong>{formatDecimalBytes(plan.limits.bytes_file)}</strong>
-                </li>
-                <li>
-                  <span>月出口流量</span>
-                  <strong>{formatDecimalBytes(plan.limits.bytes_egress)}</strong>
-                </li>
-                <li>
-                  <span>自有域名</span>
-                  <strong>{formatLimitCount(plan.limits.domains)}</strong>
-                </li>
-                <li>
-                  <span>个人主页</span>
-                  <strong>
-                    {plan.tier === "business" && plan.limits.bio === null
-                      ? "无硬上限*"
-                      : formatLimitCount(plan.limits.bio)}
-                  </strong>
-                </li>
-                <li>
-                  <span>席位 / API</span>
-                  <strong>
-                    {plan.limits.seats === null ? "定制" : `${plan.limits.seats} 人`} ·{" "}
-                    {plan.limits.rpm === null ? "定制" : `${plan.limits.rpm}/分`}
-                  </strong>
-                </li>
-                <li>
-                  <span>去主页水印</span>
-                  <strong>{plan.limits.hide_brand ? "支持" : "不支持"}</strong>
-                </li>
-              </ul>
+                <ul className="plan-features">
+                  <li>
+                    <span>月度创建</span>
+                    <strong className="lk-tabular">{formatLimitCount(plan.limits.creations)}</strong>
+                  </li>
+                  <li>
+                    <span>存储空间</span>
+                    <strong className="lk-tabular">{formatDecimalBytes(plan.limits.bytes_stored)}</strong>
+                  </li>
+                  <li>
+                    <span>单文件上限</span>
+                    <strong className="lk-tabular">{formatDecimalBytes(plan.limits.bytes_file)}</strong>
+                  </li>
+                  <li>
+                    <span>月出口流量</span>
+                    <strong className="lk-tabular">{formatDecimalBytes(plan.limits.bytes_egress)}</strong>
+                  </li>
+                  <li>
+                    <span>自有域名</span>
+                    <strong className="lk-tabular">{formatLimitCount(plan.limits.domains)}</strong>
+                  </li>
+                  <li>
+                    <span>个人主页</span>
+                    <strong className="lk-tabular">
+                      {plan.tier === "business" && plan.limits.bio === null
+                        ? "无固定上限*"
+                        : formatLimitCount(plan.limits.bio)}
+                    </strong>
+                  </li>
+                  <li>
+                    <span>席位 / API</span>
+                    <strong className="lk-tabular">
+                      {plan.limits.seats === null ? "定制" : `${plan.limits.seats} 人`} ·{" "}
+                      {plan.limits.rpm === null ? "定制" : `${plan.limits.rpm}/分`}
+                    </strong>
+                  </li>
+                  <li>
+                    <span>去主页水印</span>
+                    <strong>{plan.limits.hide_brand ? "支持" : "不支持"}</strong>
+                  </li>
+                </ul>
 
-              <Button
-                variant={meta.featured ? "primary" : "secondary"}
-                fullWidth
-                onClick={() => handleSelectPlan(plan)}
-              >
-                {isEnterprise ? "联系我们" : plan.tier === "free" ? "免费开始" : `选择${meta.name}`}
-              </Button>
-            </article>
-          );
-        })}
+                <Button
+                  variant={meta.featured ? "primary" : "secondary"}
+                  fullWidth
+                  onClick={() => handleSelectPlan(plan)}
+                >
+                  {plan.tier === "free" ? "免费开始" : `选择${meta.name}`}
+                </Button>
+              </article>
+            );
+          })}
       </div>
+
+      {(() => {
+        const entPlan = plans.find((p) => p.tier === "enterprise");
+        if (!entPlan) return null;
+        return (
+          <article className="plan-enterprise-banner">
+            <div className="plan-enterprise-copy">
+              <div className="plan-head" style={{ justifyContent: "flex-start" }}>
+                <h2 className="plan-name" style={{ fontSize: 22 }}>
+                  企业定制版
+                </h2>
+                <StatusBadge tone="neutral" icon="info" label="协议交付" />
+              </div>
+              <p className="plan-enterprise-desc">
+                面向大型组织提供定制创建配额、专属私有域策略、独立对象存储隔离、审计保留与书面协议交付。
+              </p>
+              <div className="plan-enterprise-highlights">
+                <span>月度创建：无固定上限</span>
+                <span>存储与出口：按协议定制</span>
+                <span>席位与 API 速率：专属配额</span>
+                <span>隐藏主页品牌标识：默认支持</span>
+              </div>
+            </div>
+            <div className="plan-enterprise-cta">
+              <div className="plan-price" style={{ fontSize: 26 }}>
+                联系签约
+              </div>
+              <p className="plan-price-sub">按协议定义配额与交付范围</p>
+              <Button
+                variant="secondary"
+                size="lg"
+                onClick={() => handleSelectPlan(entPlan)}
+              >
+                联系我们
+              </Button>
+            </div>
+          </article>
+        );
+      })()}
 
       <section aria-labelledby="quota-matrix-heading" style={{ marginBottom: 40 }}>
         <h2 id="quota-matrix-heading" style={{ margin: "0 0 12px", fontSize: 22 }}>

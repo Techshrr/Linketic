@@ -73,13 +73,13 @@ test.describe('M1 第一条短链真实全链路 E2E', () => {
     const email = `e2e-${suffix}@linketic.test`;
     const password = `Linketic!E2E#2026-${suffix}`;
 
-    // 1. 官网输入网址、本地预览零请求，发起交接（URL 绝不含原 target_url）
+    // 1. 官网加载完成后再监听预览操作：确保填写目标网址与本地预览期间零 /api/v1/ 请求（排除进站只读 GET /api/v1/seo）
+    await page.goto(WEB_URL, { waitUntil: 'networkidle' });
     let apiCallsDuringPreview = 0;
     const onReq = (req: import('@playwright/test').Request) => {
       if (req.url().includes('/api/v1/')) apiCallsDuringPreview++;
     };
     page.on('request', onReq);
-    await page.goto(WEB_URL, { waitUntil: 'networkidle' });
     await page.locator('input[type="url"]').first().fill(targetUrl);
     await page.getByRole('button', { name: '预览短链' }).click();
     await expect(page.getByText('本地预览 · 尚未公开')).toBeVisible();
@@ -92,11 +92,33 @@ test.describe('M1 第一条短链真实全链路 E2E', () => {
     expect(page.url()).not.toContain('example.org');
     await page.screenshot({ path: path.join(SHOT_DIR, 'm1-02-dashboard-login-handoff.png'), fullPage: true });
 
-    // 2. 前往注册页完成注册
+    // 2. 前往注册页：先验证确认密码不一致阻断，再解析真实 SVG 内置图形验证码完成注册
     await page.goto(`${DASHBOARD_URL}/register`, { waitUntil: 'networkidle' });
     await page.locator('input[type="email"]').fill(email);
-    await page.locator('input[type="password"]').first().fill(password);
+    const pwInputs = page.locator('input[type="password"]');
+    await expect(pwInputs).toHaveCount(2);
+    await pwInputs.nth(0).fill(password);
+    await pwInputs.nth(1).fill(`${password}-mismatch`);
     await page.locator('input[type="checkbox"]').first().check();
+
+    const captchaImg = page.locator('img[src^="data:image/svg+xml;base64,"]').first();
+    await expect(captchaImg).toBeVisible({ timeout: 10_000 });
+    const decodeSvgCode = async () => {
+      const src = (await captchaImg.getAttribute('src')) ?? '';
+      const raw = Buffer.from(src.replace(/^data:image\/svg\+xml;base64,/, ''), 'base64').toString('utf8');
+      return [...raw.matchAll(/>([A-Z0-9])<\/text>/g)].map((m) => m[1]).join('');
+    };
+    const captchaInput = page.getByLabel(/图形验证码|验证码/i).or(page.locator('input[placeholder*="验证码"]')).first();
+    const firstCode = await decodeSvgCode();
+    expect(firstCode).toHaveLength(4);
+    await captchaInput.fill(firstCode);
+
+    // 确认密码不一致必须前端拦截提示
+    await page.getByRole('button', { name: /注册|创建账号/ }).click();
+    await expect(page.getByText(/两次输入的密码不一致/)).toBeVisible({ timeout: 5_000 });
+
+    // 修正确认密码并提交真实注册
+    await pwInputs.nth(1).fill(password);
     await page.screenshot({ path: path.join(SHOT_DIR, 'm1-03-dashboard-register.png'), fullPage: true });
     await page.getByRole('button', { name: /注册|创建账号/ }).click();
     await expect(page.getByText(/我们已向您的邮箱发送验证邮件/)).toBeVisible({ timeout: 10_000 });
@@ -127,7 +149,8 @@ test.describe('M1 第一条短链真实全链路 E2E', () => {
     const drawerTarget = page.locator('#create-url-target-input');
     await expect(drawerTarget).toHaveValue(targetUrl);
 
-    // 填写大写别名确认规范化预览
+    // 填写大写别名确认规范化预览（等待抽屉打开后 60ms 自动聚焦完成，避免聚焦竞态）
+    await page.waitForTimeout(150);
     await page.locator('input[placeholder*="launch-2026"]').fill(customAlias);
     await expect(page.getByText(`/${expectedSlug}`)).toBeVisible();
     await page.getByRole('button', { name: '创建短网址' }).click();

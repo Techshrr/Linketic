@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -21,10 +22,11 @@ const (
 	defaultCloudflareBaseURL = "https://api.cloudflare.com/client/v4"
 )
 
-// DNSResolver 抽象 DNS TXT/CNAME 解析（便于单元测试注入假解析器）。
+// DNSResolver 抽象 DNS TXT/CNAME/IP 解析（便于单元测试注入假解析器）。
 type DNSResolver interface {
 	LookupTXT(ctx context.Context, name string) ([]string, error)
 	LookupCNAME(ctx context.Context, host string) (string, error)
+	LookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, error)
 }
 
 type netDNSResolver struct {
@@ -37,6 +39,10 @@ func (n netDNSResolver) LookupTXT(ctx context.Context, name string) ([]string, e
 
 func (n netDNSResolver) LookupCNAME(ctx context.Context, host string) (string, error) {
 	return n.r.LookupCNAME(ctx, host)
+}
+
+func (n netDNSResolver) LookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, error) {
+	return n.r.LookupIPAddr(ctx, host)
 }
 
 // CloudflareProvider 实现 Cloudflare for SaaS Custom Hostnames REST 客户端。
@@ -96,7 +102,7 @@ func (c *CloudflareProvider) VerifyAndIssue(ctx context.Context, req VerifyReque
 		return VerifyResult{
 			State:       "failed",
 			ReasonCode:  "cname_conflict",
-			Message:     "CNAME 记录未指向目标地址：" + req.TargetCNAME,
+			Message:     "CNAME 或解析 IP 未指向目标地址：" + req.TargetCNAME,
 			OwnershipOK: true,
 			RoutingOK:   false,
 			Retryable:   true,
@@ -239,7 +245,7 @@ func (c *CaddyProvider) VerifyAndIssue(ctx context.Context, req VerifyRequest) (
 		return VerifyResult{
 			State:       "failed",
 			ReasonCode:  "cname_conflict",
-			Message:     "CNAME 记录未指向目标地址：" + req.TargetCNAME,
+			Message:     "CNAME 或解析 IP 未指向目标地址：" + req.TargetCNAME,
 			OwnershipOK: true,
 			RoutingOK:   false,
 			Retryable:   true,
@@ -249,7 +255,7 @@ func (c *CaddyProvider) VerifyAndIssue(ctx context.Context, req VerifyRequest) (
 	validUntil := time.Now().UTC().Add(90 * 24 * time.Hour)
 	return VerifyResult{
 		State:       "active",
-		Message:     "DNS 所有权与 CNAME 校验通过，已加入 Caddy 按需签发白名单",
+		Message:     "DNS 所有权与路由校验通过，已加入 Caddy 按需签发白名单",
 		OwnershipOK: true,
 		RoutingOK:   true,
 		DCVOK:       true,
@@ -282,18 +288,70 @@ func NewProviderFromConfig(cfg config.Config) (Provider, error) {
 	}
 }
 
+// cleanTXTRecord 去除 TXT 记录两端空白与外层引号，并兼容多段引号拼接（如 `"part1" "part2"`）。
+func cleanTXTRecord(raw string) string {
+	s := strings.TrimSpace(raw)
+	if !strings.Contains(s, `"`) {
+		return s
+	}
+	var b strings.Builder
+	inQuote := false
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if escaped {
+			b.WriteByte(ch)
+			escaped = false
+			continue
+		}
+		if ch == '\\' && inQuote {
+			escaped = true
+			continue
+		}
+		if ch == '"' {
+			inQuote = !inQuote
+			continue
+		}
+		// 多段引号之间的分隔空白不计入拼接值
+		if !inQuote && (ch == ' ' || ch == '\t') {
+			continue
+		}
+		b.WriteByte(ch)
+	}
+	return strings.TrimSpace(b.String())
+}
+
 func verifyDNSTXT(ctx context.Context, resolver DNSResolver, txtHost, expected string) bool {
 	records, err := resolver.LookupTXT(ctx, txtHost)
 	if err != nil {
 		return false
 	}
-	want := strings.TrimSpace(expected)
+	want := cleanTXTRecord(expected)
+	if want == "" {
+		return false
+	}
 	for _, r := range records {
-		if strings.TrimSpace(r) == want {
+		if cleanTXTRecord(r) == want {
 			return true
 		}
 	}
 	return false
+}
+
+func parseValidPublicIPs(addrs []net.IPAddr) map[netip.Addr]struct{} {
+	out := make(map[netip.Addr]struct{}, len(addrs))
+	for _, a := range addrs {
+		addr, ok := netip.AddrFromSlice(a.IP)
+		if !ok {
+			continue
+		}
+		addr = addr.Unmap()
+		if !addr.IsValid() || addr.IsUnspecified() || addr.IsLoopback() || addr.IsMulticast() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() {
+			continue
+		}
+		out[addr] = struct{}{}
+	}
+	return out
 }
 
 func verifyDNSCNAME(ctx context.Context, resolver DNSResolver, host, expectedTarget string) bool {
@@ -301,10 +359,29 @@ func verifyDNSCNAME(ctx context.Context, resolver DNSResolver, host, expectedTar
 	if want == "" {
 		return true
 	}
-	got, err := resolver.LookupCNAME(ctx, host)
-	if err != nil {
+	if got, err := resolver.LookupCNAME(ctx, host); err == nil {
+		cleanGot := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(got), "."))
+		if cleanGot == want {
+			return true
+		}
+	}
+	// 兼容根域 A 记录、Cloudflare Proxy 或 CNAME 展平：比对解析出的有效 IP 交集
+	hostAddrs, err1 := resolver.LookupIPAddr(ctx, host)
+	if err1 != nil || len(hostAddrs) == 0 {
 		return false
 	}
-	cleanGot := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(got), "."))
-	return cleanGot == want
+	targetAddrs, err2 := resolver.LookupIPAddr(ctx, want)
+	if err2 != nil || len(targetAddrs) == 0 {
+		return false
+	}
+	hostSet := parseValidPublicIPs(hostAddrs)
+	if len(hostSet) == 0 {
+		return false
+	}
+	for ip := range parseValidPublicIPs(targetAddrs) {
+		if _, ok := hostSet[ip]; ok {
+			return true
+		}
+	}
+	return false
 }

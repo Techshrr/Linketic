@@ -7,6 +7,7 @@ import {
   EmptyState,
   Field,
   StatusBadge,
+  TableSkeleton,
   TextArea,
   TextInput,
 } from "@linketic/ui";
@@ -79,7 +80,7 @@ export function InboxPage() {
               />
             </div>
           ) : noticesQuery.isLoading ? (
-            <p className="p-6 text-sm text-[var(--muted)]">正在加载消息…</p>
+            <div className="p-4"><TableSkeleton rows={4} cols={3} /></div>
           ) : items.length === 0 ? (
             <div className="p-8">
               <EmptyState kind="empty" title="暂无站内消息" description="系统通知与处置结果将展示在此处。" />
@@ -182,7 +183,7 @@ export function AppealsPage() {
       <div className="space-y-6">
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
 
-        <section className="dash-panel max-w-2xl space-y-4 p-6">
+        <section className="dash-panel max-w-4xl space-y-4 p-6">
           <h2 className="text-base font-semibold text-[var(--fg)]">提交申诉</h2>
           <form className="space-y-4" onSubmit={handleSubmit} noValidate>
             <Field label="处置记录 ID" required help="可在站内处置通知或资源限制详情中找到">
@@ -230,10 +231,19 @@ export function AppealsPage() {
               />
             </div>
           ) : appealsQuery.isLoading ? (
-            <p className="p-6 text-sm text-[var(--muted)]">正在加载申诉记录…</p>
+            <div className="p-4"><TableSkeleton rows={4} cols={3} /></div>
           ) : items.length === 0 ? (
             <div className="p-8">
-              <EmptyState kind="empty" title="暂无申诉记录" description="您提交的复核申诉及处置进度将展示在此处。" />
+              <EmptyState
+                kind="empty"
+                title="暂无申诉记录"
+                description="如资源或账号被处置，可在此提交复核申诉；一般使用咨询请前往「工单支持」。"
+                action={
+                  <Link to="/tickets" className="lk-btn lk-btn-secondary lk-btn-sm no-underline">
+                    前往工单支持
+                  </Link>
+                }
+              />
             </div>
           ) : (
             <ul className="divide-y divide-[var(--line)]">

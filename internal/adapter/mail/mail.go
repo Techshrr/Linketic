@@ -245,6 +245,50 @@ func NewMailpitSender(appEnv, host string, port int, from string, catalog *Catal
 
 func (s *MailpitSender) Mode() string { return "mailpit" }
 
+func buildMultipartMIME(brand, from, to, subject, textBody, htmlBody, providerRef string) []byte {
+	msgDomain := extractEmailDomain(from)
+	var boundaryBuf [12]byte
+	_, _ = rand.Read(boundaryBuf[:])
+	boundary := "lk_" + hex.EncodeToString(boundaryBuf[:])
+
+	encodedSubject := mime.QEncoding.Encode("utf-8", subject)
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, "From: %s <%s>\r\n", mime.QEncoding.Encode("utf-8", brand), from)
+	fmt.Fprintf(&buf, "To: <%s>\r\n", to)
+	fmt.Fprintf(&buf, "Subject: %s\r\n", encodedSubject)
+	fmt.Fprintf(&buf, "Message-ID: <%s@%s>\r\n", providerRef, msgDomain)
+	fmt.Fprintf(&buf, "Date: %s\r\n", time.Now().UTC().Format(time.RFC1123Z))
+	buf.WriteString("MIME-Version: 1.0\r\n")
+	fmt.Fprintf(&buf, "Content-Type: multipart/alternative; boundary=\"%s\"\r\n", boundary)
+	buf.WriteString("\r\n")
+
+	fmt.Fprintf(&buf, "--%s\r\n", boundary)
+	buf.WriteString("Content-Type: text/plain; charset=utf-8\r\n")
+	buf.WriteString("Content-Transfer-Encoding: base64\r\n\r\n")
+	buf.WriteString(wrapBase64([]byte(textBody)))
+	buf.WriteString("\r\n")
+
+	fmt.Fprintf(&buf, "--%s\r\n", boundary)
+	buf.WriteString("Content-Type: text/html; charset=utf-8\r\n")
+	buf.WriteString("Content-Transfer-Encoding: base64\r\n\r\n")
+	buf.WriteString(wrapBase64([]byte(htmlBody)))
+	buf.WriteString("\r\n")
+
+	fmt.Fprintf(&buf, "--%s--\r\n", boundary)
+	return buf.Bytes()
+}
+
+func extractEmailDomain(addr string) string {
+	s := strings.TrimSpace(addr)
+	if idx := strings.LastIndex(s, "@"); idx >= 0 && idx+1 < len(s) {
+		dom := strings.TrimRight(strings.TrimSpace(s[idx+1:]), ">")
+		if dom != "" && !strings.ContainsAny(dom, " \t\r\n") {
+			return strings.ToLower(dom)
+		}
+	}
+	return "linketic.local"
+}
+
 // Send 渲染并通过 SMTP 发送 multipart/alternative 邮件至 Mailpit。
 func (s *MailpitSender) Send(ctx context.Context, msg Message) (string, error) {
 	if strings.ContainsAny(msg.To, "\r\n") || !strings.Contains(msg.To, "@") {
@@ -254,39 +298,13 @@ func (s *MailpitSender) Send(ctx context.Context, msg Message) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var boundaryBuf [12]byte
-	_, _ = rand.Read(boundaryBuf[:])
-	boundary := "lk_" + hex.EncodeToString(boundaryBuf[:])
-
 	providerRef := msg.MessageID
 	if providerRef == "" {
-		providerRef = "mailpit-" + hex.EncodeToString(boundaryBuf[:])
+		var refBuf [12]byte
+		_, _ = rand.Read(refBuf[:])
+		providerRef = "mailpit-" + hex.EncodeToString(refBuf[:])
 	}
-
-	encodedSubject := mime.QEncoding.Encode("utf-8", rendered.Subject)
-	var buf bytes.Buffer
-	fmt.Fprintf(&buf, "From: %s <%s>\r\n", mime.QEncoding.Encode("utf-8", s.Catalog.Brand), s.From)
-	fmt.Fprintf(&buf, "To: <%s>\r\n", msg.To)
-	fmt.Fprintf(&buf, "Subject: %s\r\n", encodedSubject)
-	fmt.Fprintf(&buf, "Message-ID: <%s@linketic.test>\r\n", providerRef)
-	fmt.Fprintf(&buf, "Date: %s\r\n", time.Now().UTC().Format(time.RFC1123Z))
-	buf.WriteString("MIME-Version: 1.0\r\n")
-	fmt.Fprintf(&buf, "Content-Type: multipart/alternative; boundary=\"%s\"\r\n", boundary)
-	buf.WriteString("\r\n")
-
-	fmt.Fprintf(&buf, "--%s\r\n", boundary)
-	buf.WriteString("Content-Type: text/plain; charset=utf-8\r\n")
-	buf.WriteString("Content-Transfer-Encoding: base64\r\n\r\n")
-	buf.WriteString(wrapBase64([]byte(rendered.Text)))
-	buf.WriteString("\r\n")
-
-	fmt.Fprintf(&buf, "--%s\r\n", boundary)
-	buf.WriteString("Content-Type: text/html; charset=utf-8\r\n")
-	buf.WriteString("Content-Transfer-Encoding: base64\r\n\r\n")
-	buf.WriteString(wrapBase64([]byte(rendered.HTML)))
-	buf.WriteString("\r\n")
-
-	fmt.Fprintf(&buf, "--%s--\r\n", boundary)
+	raw := buildMultipartMIME(s.Catalog.Brand, s.From, msg.To, rendered.Subject, rendered.Text, rendered.HTML, providerRef)
 
 	addr := fmt.Sprintf("%s:%d", s.Host, s.Port)
 	var d net.Dialer
@@ -311,7 +329,7 @@ func (s *MailpitSender) Send(ctx context.Context, msg Message) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("SMTP DATA 失败: %w", err)
 	}
-	if _, err := wc.Write(buf.Bytes()); err != nil {
+	if _, err := wc.Write(raw); err != nil {
 		_ = wc.Close()
 		return "", fmt.Errorf("写入邮件正文失败: %w", err)
 	}

@@ -1,16 +1,76 @@
+# Linketic robots.txt
+# 说明：本地开发预览环境同样返回本文件；生产规范站点为 https://www.linketic.com
+
 User-agent: *
 Allow: /
+Allow: /legal/
 Disallow: /api/
 Disallow: /staff/
+Disallow: /w/
+Disallow: /account/
 Disallow: /login
 Disallow: /register
 Disallow: /verify-email
 Disallow: /forgot-password
 Disallow: /reset-password
-Disallow: /w/
-Disallow: /account/
 Disallow: /inbox
 Disallow: /appeals
-Disallow: /legal/
+Disallow: /tickets
 
-Sitemap: /sitemap.xml
+# 显式允许主流搜索引擎与 AI 检索爬虫抓取公开规范页面
+User-agent: Googlebot
+Allow: /
+Allow: /legal/
+Disallow: /api/
+Disallow: /staff/
+Disallow: /w/
+Disallow: /account/
+Disallow: /login
+Disallow: /register
+Disallow: /tickets
+
+User-agent: Bingbot
+Allow: /
+Allow: /legal/
+Disallow: /api/
+Disallow: /staff/
+Disallow: /w/
+Disallow: /account/
+Disallow: /login
+Disallow: /register
+Disallow: /tickets
+
+User-agent: OAI-SearchBot
+Allow: /
+Allow: /legal/
+Disallow: /api/
+Disallow: /staff/
+Disallow: /w/
+Disallow: /account/
+Disallow: /login
+Disallow: /register
+Disallow: /tickets
+
+User-agent: PerplexityBot
+Allow: /
+Allow: /legal/
+Disallow: /api/
+Disallow: /staff/
+Disallow: /w/
+Disallow: /account/
+Disallow: /login
+Disallow: /register
+Disallow: /tickets
+
+User-agent: Claude-SearchBot
+Allow: /
+Allow: /legal/
+Disallow: /api/
+Disallow: /staff/
+Disallow: /w/
+Disallow: /account/
+Disallow: /login
+Disallow: /register
+Disallow: /tickets
+
+Sitemap: https://www.linketic.com/sitemap.xml

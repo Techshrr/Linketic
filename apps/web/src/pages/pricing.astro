@@ -3,35 +3,72 @@ import fs from "node:fs";
 import path from "node:path";
 import BaseLayout from "../layouts/BaseLayout.astro";
 import { PricingCalculator, type PlanDraft } from "../components/PricingCalculator";
-import { Alert } from "@linketic/ui";
 
 const plansPath = path.resolve(process.cwd(), "../../product/plans.json");
 const initialPlans = JSON.parse(fs.readFileSync(plansPath, "utf8")) as PlanDraft[];
 const appOrigin = import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173";
+
+const PRICING_FAQ_LD = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  mainEntity: [
+    {
+      "@type": "Question",
+      name: "取消订阅或降级会删除我的文件和自定义域名吗？",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "取消订阅默认在当前已付周期结束后生效。宽限期结束后超额部分仅置为只读或暂停，不会未经确认自动删除文件或释放自有域名。",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "月度出口流量耗尽后会发生什么？",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "流量耗尽仅暂停对应文件分发并说明恢复日期（按 UTC 自然月重置），禁止未授权的超额自动扣款。",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "年付如何结算？",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "所有年付方案均明确展示实际年结算总额、币种、税费口径与续费方式；当前为公开预览沙箱草案，尚未授权正式收费。",
+      },
+    },
+  ],
+};
 ---
 
 <BaseLayout
   title="定价与配额 · Linketic"
   description="查看 Linketic Free、Lite、Pro、Business 与 Enterprise 沙箱草案定价、月年付总额、配额对比、降级与退款规则。"
+  keywords="Linketic 定价,套餐配额,短链收费,文件流量配额,自有域名套餐"
+  breadcrumbs={[
+    { name: "首页", path: "/" },
+    { name: "定价与配额", path: "/pricing" },
+  ]}
+  jsonLd={PRICING_FAQ_LD}
 >
   <div class="site-container page-wide">
     <div class="page-hero">
       <h1>定价与配额</h1>
-      <p class="doc-lead" style="margin-bottom:0;">
+      <p class="doc-lead" style="margin-bottom:0;max-width:none;">
         按工作空间统一管理订阅与用量。月度创建与出口流量按 UTC 自然月重置，不会在未经确认前自动扣款。
       </p>
     </div>
 
-    <div style="margin-bottom:24px;">
-      <Alert tone="warn" title="当前为沙箱草案定价，正式开售以最终公告为准">
-        以下价格与配额同步自 <code>product/plans.json</code> 开发配置，仅供评审与沙箱验证，尚未授权正式收费。税费与最终结算总额将在结账确认页按地区与币种明确展示。
-      </Alert>
+    <div class="pricing-notice-bar" role="note">
+      <span class="lk-status-dot" aria-hidden="true"></span>
+      <span>
+        当前为沙箱草案定价，正式开售以最终公告为准；价格与配额同步自 <code>product/plans.json</code>，尚未授权正式收费。
+      </span>
     </div>
 
     <PricingCalculator client:load initialPlans={initialPlans} appOrigin={appOrigin} />
 
     <div class="two-col-grid">
-      <div class="doc-card">
+      <div class="doc-card" data-lk-spotlight>
         <h2 style="margin:0;font-size:18px;">降级与超额规则</h2>
         <ul class="help-list" style="font-size:14px;">
           <li>取消订阅默认在当前已付周期结束后生效，生效前可随时撤回。</li>

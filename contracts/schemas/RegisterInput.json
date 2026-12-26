@@ -14,6 +14,15 @@
       "maxLength": 128,
       "writeOnly": true
     },
+    "confirm_password": {
+      "type": "string",
+      "minLength": 15,
+      "maxLength": 128,
+      "writeOnly": true
+    },
+    "captcha": {
+      "$ref": "#/$defs/CaptchaSubmission"
+    },
     "legal": {
       "$ref": "#/$defs/Legal"
     }
@@ -25,6 +34,53 @@
     "legal"
   ],
   "$defs": {
+    "CaptchaSubmission": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "none",
+            "builtin",
+            "turnstile",
+            "recaptcha",
+            "hcaptcha",
+            "geetest"
+          ]
+        },
+        "challenge_id": {
+          "type": "string"
+        },
+        "answer": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "token": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "lot_number": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "captcha_output": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "pass_token": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "gen_time": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "provider"
+      ]
+    },
     "Legal": {
       "type": "object",
       "properties": {

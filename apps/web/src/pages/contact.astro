@@ -1,19 +1,59 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
+
+const appOrigin = (import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173").replace(/\/$/, "");
+const ticketsHref = `${appOrigin}/tickets`;
+const siteOrigin = import.meta.env.PUBLIC_SITE_ORIGIN || Astro.site?.toString() || "";
+const isLocalPreview =
+  !siteOrigin || siteOrigin.includes("127.0.0.1") || siteOrigin.includes("localhost");
 ---
 
-<BaseLayout title="联系方式 · Linketic" description="获取 Linketic 支持、企业方案沟通、安全披露与滥用举报入口。">
-  <div class="site-container doc-page">
+<BaseLayout
+  title="联系方式 · Linketic"
+  description="获取 Linketic 服务工单提交入口、企业方案沟通、安全披露与免登录滥用举报渠道说明。"
+  keywords="Linketic 联系方式,服务工单,技术支持,举报滥用,合规咨询"
+  breadcrumbs={[
+    { name: "首页", path: "/" },
+    { name: "联系方式", path: "/contact" },
+  ]}
+>
+  <div class="site-container doc-page" style="max-width:880px;">
     <h1>联系方式</h1>
-    <p class="doc-lead">获取产品支持、安全报告、企业咨询与合规联系渠道说明。</p>
+    <p class="doc-lead">获取产品支持、服务工单、安全报告与合规联系渠道说明。</p>
+
+    <div class="ticket-guide-card" style="margin-bottom:20px;">
+      <div class="ticket-guide-head">
+        <h3>提交服务工单（已登录用户）</h3>
+        <span class="lk-status-dot-badge">
+          <span class="lk-status-dot lk-status-dot-ok" aria-hidden="true"></span>
+          <span>推荐渠道</span>
+        </span>
+      </div>
+      <p class="ticket-guide-desc">
+        涉及账户安全、工作空间权限、自定义域名解析、账单发票或接口排查的问题，推荐前往控制台提交服务工单以获得完整跟进记录。
+      </p>
+      <p class="ticket-guide-note">
+        提交工单时将自动记录当前客户端 IP 以便安全排查，并通过事务邮件实时同步工单受理、回复与结单进度。请勿在工单正文中粘贴登录口令、私钥或完整银行卡号。
+      </p>
+      <div class="ticket-guide-actions">
+        <a href={ticketsHref} class="lk-btn lk-btn-primary">
+          <span class="lk-btn-label">前往控制台提交工单</span>
+        </a>
+        <a href="/help" class="lk-btn lk-btn-secondary">查阅帮助中心</a>
+      </div>
+    </div>
+
     <div class="doc-card">
-      <p style="margin:0;color:var(--muted);font-size:14px;line-height:1.65;">
-        当前为本地开发环境预览版本，正式对外客服邮箱、法务送达地址与安全披露邮箱将在上线准备阶段经审签后公示。在正式发布前，我们不会填造任何虚构地址或电话。
+      <h2 style="margin:0;font-size:18px;">访客举报与公开邮箱公示说明</h2>
+      <p style="margin:0;color:var(--muted);font-size:14px;line-height:1.7;">
+        {isLocalPreview
+          ? "当前为本地开发环境预览版本，正式对外客服邮箱、法务送达地址与安全披露邮箱将在上线准备阶段经审签后公示。在正式发布前，我们不会填造任何虚构地址或电话。"
+          : "当前为公开预览版本，正式对外客服邮箱、法务送达地址与安全披露邮箱将在正式上线前经审签后公示。在此之前，访客违规举报请走免登录举报通道，已注册用户技术支持请通过服务工单联系。"}
       </p>
       <div style="display:flex;gap:12px;flex-wrap:wrap;">
-        <a href="/abuse" class="lk-btn lk-btn-primary">举报不当内容</a>
-        <a href="/help" class="lk-btn lk-btn-secondary">帮助中心</a>
+        <a href="/abuse" class="lk-btn lk-btn-secondary"><span class="lk-btn-label">免登录举报不当内容</span></a>
         <a href="/legal/privacy" class="lk-btn lk-btn-ghost">查看隐私政策草案</a>
+        <a href="/status" class="lk-btn lk-btn-ghost">服务状态</a>
       </div>
     </div>
   </div>

@@ -5,6 +5,7 @@ import {
   ensureCsrf,
   resetCsrfCache,
   setCsrfToken,
+  type CaptchaSubmission,
   type LoginResult,
   type UserData,
   type WorkspaceItem,
@@ -31,11 +32,14 @@ function toApiErr(response: Response, errorBody: unknown): ApiError {
 }
 
 // -------- 密码恢复与再验证 --------
-export async function forgotPassword(email: string): Promise<void> {
+export async function forgotPassword(
+  email: string,
+  captcha?: CaptchaSubmission | null,
+): Promise<void> {
   const csrf = await ensureCsrf();
   const { error, response } = await apiClient.POST("/auth/password/forgot", {
     params: { header: { "Idempotency-Key": createIdempotencyKey(), "X-CSRF-Token": csrf } },
-    body: { email },
+    body: { email, ...(captcha ? { captcha } : {}) },
   });
   if (error) throw toApiErr(response, error);
 }

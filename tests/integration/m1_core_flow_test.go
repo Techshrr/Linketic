@@ -5,6 +5,7 @@ package integration
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -178,6 +179,41 @@ func countMailpitMessages(t *testing.T, mailpitURL, toEmail, subjectContains str
 }
 
 var verifyTokenRe = regexp.MustCompile(`token=([A-Za-z0-9._~-]+)`)
+var svgCaptchaCharRe = regexp.MustCompile(`>([A-Z0-9])</text>`)
+
+// solveBuiltinCaptcha 调用真实人机验证挑战端点并解析内置 SVG 图形验证码（仅限测试 helper，零业务后门）。
+func solveBuiltinCaptcha(t *testing.T, s *apiSession, coreURL, scene string) map[string]any {
+	t.Helper()
+	resp, body := s.do(t, http.MethodPost, coreURL+"/api/v1/auth/captcha/challenge", map[string]any{"scene": scene}, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("获取图形验证码挑战失败 (%d): %s", resp.StatusCode, body)
+	}
+	var out struct {
+		ChallengeID string `json:"challenge_id"`
+		SVGDataURI  string `json:"svg_data_uri"`
+	}
+	if err := json.Unmarshal([]byte(body), &out); err != nil || out.ChallengeID == "" {
+		t.Fatalf("解析验证码挑战失败: %v body=%s", err, body)
+	}
+	rawB64 := strings.TrimPrefix(out.SVGDataURI, "data:image/svg+xml;base64,")
+	svgBytes, err := base64.StdEncoding.DecodeString(rawB64)
+	if err != nil {
+		t.Fatalf("解码 SVG 验证码失败: %v", err)
+	}
+	matches := svgCaptchaCharRe.FindAllStringSubmatch(string(svgBytes), -1)
+	if len(matches) != 4 {
+		t.Fatalf("解析 SVG 验证码字符数异常: %d svg=%s", len(matches), string(svgBytes))
+	}
+	var code strings.Builder
+	for _, m := range matches {
+		code.WriteString(m[1])
+	}
+	return map[string]any{
+		"provider":     "builtin",
+		"challenge_id": out.ChallengeID,
+		"answer":       code.String(),
+	}
+}
 
 func extractVerifyToken(t *testing.T, mailDetailJSON string) string {
 	t.Helper()
@@ -241,8 +277,10 @@ func registerAndVerifyUserWithSession(t *testing.T, s *apiSession, coreURL, mail
 	pass := "Linketic!Test#2026-" + randHex(4)
 
 	regResp, regBody := s.do(t, http.MethodPost, coreURL+"/api/v1/auth/register", map[string]any{
-		"email":    email,
-		"password": pass,
+		"email":            email,
+		"password":         pass,
+		"confirm_password": pass,
+		"captcha":          solveBuiltinCaptcha(t, s, coreURL, "register"),
 		"legal": map[string]any{
 			"terms_id":     termsID,
 			"privacy_id":   privacyID,
@@ -290,6 +328,7 @@ func registerAndVerifyUserWithSession(t *testing.T, s *apiSession, coreURL, mail
 	loginResp, loginBody := s.do(t, http.MethodPost, coreURL+"/api/v1/auth/login", map[string]any{
 		"email":    email,
 		"password": pass,
+		"captcha":  solveBuiltinCaptcha(t, s, coreURL, "login"),
 	}, nil)
 	if loginResp.StatusCode != http.StatusOK {
 		t.Fatalf("登录期望 200，实际 %d: %s", loginResp.StatusCode, loginBody)

@@ -9,7 +9,9 @@ import {
   EmptyState,
   Field,
   Select,
+  Skeleton,
   StatusBadge,
+  TableSkeleton,
   TextInput,
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
@@ -82,7 +84,10 @@ export function DevelopersPage() {
   if (loading) {
     return (
       <DashboardShell title="开发者 API">
-        <div className="dash-panel p-8 text-center text-sm text-[var(--muted)]">加载中…</div>
+        <div className="dash-panel space-y-3 p-6">
+          <Skeleton width="30%" height={20} />
+          <Skeleton lines={4} height={16} />
+        </div>
       </DashboardShell>
     );
   }
@@ -167,7 +172,7 @@ export function DevelopersPage() {
           </Alert>
         ) : (
           <>
-            <section className="dash-panel max-w-2xl space-y-4 p-6">
+            <section className="dash-panel max-w-4xl space-y-4 p-6">
               <h2 className="text-base font-semibold text-[var(--fg)]">生成新 API 密钥</h2>
               <form className="space-y-4" onSubmit={handleIssue}>
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -246,7 +251,9 @@ export function DevelopersPage() {
                   />
                 </div>
               ) : keysQuery.isLoading ? (
-                <p className="p-6 text-sm text-[var(--muted)]">正在加载密钥列表…</p>
+                <div className="p-4">
+                  <TableSkeleton rows={3} cols={4} />
+                </div>
               ) : keys.length === 0 ? (
                 <div className="p-8">
                   <EmptyState

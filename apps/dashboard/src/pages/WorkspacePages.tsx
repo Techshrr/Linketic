@@ -9,6 +9,7 @@ import {
   Field,
   Select,
   StatusBadge,
+  TableSkeleton,
   TextInput,
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
@@ -68,7 +69,7 @@ export function MembersPage() {
   if (loading) {
     return (
       <DashboardShell title="成员与权限">
-        <div className="dash-panel p-8 text-center text-sm text-[var(--muted)]">加载中…</div>
+        <TableSkeleton rows={4} cols={4} />
       </DashboardShell>
     );
   }
@@ -149,7 +150,7 @@ export function MembersPage() {
               <EmptyState kind="error" title="加载成员列表失败" description={formatApiError(membersQuery.error)} />
             </div>
           ) : membersQuery.isLoading ? (
-            <p className="p-6 text-sm text-[var(--muted)]">正在加载成员…</p>
+            <div className="p-4"><TableSkeleton rows={4} cols={4} /></div>
           ) : (
             <div className="overflow-x-auto">
             <table className="dash-table">
@@ -214,7 +215,7 @@ export function MembersPage() {
               <EmptyState kind="error" title="加载邀请列表失败" description={formatApiError(invitesQuery.error)} />
             </div>
           ) : invitesQuery.isLoading ? (
-            <p className="p-5 text-sm text-[var(--muted)]">正在加载邀请…</p>
+            <div className="p-4"><TableSkeleton rows={2} cols={3} /></div>
           ) : (invitesQuery.data ?? []).length === 0 ? (
             <p className="p-5 text-sm text-[var(--muted)]">当前没有待接受的邀请。</p>
           ) : (
@@ -493,7 +494,7 @@ export function WorkspaceSettingsPage() {
 
   return (
     <DashboardShell title="空间设置" subtitle={`${currentWs.name}（${formatRoleLabel(currentWs.role)}）`}>
-      <div className="max-w-2xl space-y-6">
+      <div className="max-w-4xl space-y-6">
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
 
         {currentWs.role === "owner" || currentWs.role === "admin" ? (

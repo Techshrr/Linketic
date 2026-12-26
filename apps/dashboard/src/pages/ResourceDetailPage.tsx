@@ -9,7 +9,9 @@ import {
   EmptyState,
   Field,
   Icon,
+  PasswordInput,
   Select,
+  Skeleton,
   StatusBadge,
   TextInput,
 } from "@linketic/ui";
@@ -117,8 +119,9 @@ export function ResourceDetailPage() {
   if (authLoading || detailQuery.isLoading) {
     return (
       <DashboardShell title="资源详情" subtitle={`工作空间：${slug}`}>
-        <div className="dash-panel p-8 text-center text-sm text-[var(--muted)]">
-          正在加载资源详情…
+        <div className="dash-panel space-y-4 p-6">
+          <Skeleton width="36%" height={22} />
+          <Skeleton lines={4} height={16} label="正在加载资源详情" />
         </div>
       </DashboardShell>
     );
@@ -483,7 +486,7 @@ export function ResourceDetailPage() {
 
             <section className="dash-panel space-y-4 p-6">
               <h2 className="text-base font-semibold text-[var(--fg)]">编辑目标网址与备注</h2>
-              <form className="max-w-2xl space-y-4" onSubmit={handleSaveOverview} noValidate>
+              <form className="max-w-4xl space-y-4" onSubmit={handleSaveOverview} noValidate>
                 <Field label="标题备注">
                   {(props) => (
                     <TextInput {...props} value={titleInput} disabled={!canEdit || actionPending} onChange={(e) => setTitleInput(e.target.value)} />
@@ -503,7 +506,7 @@ export function ResourceDetailPage() {
             {canEdit ? (
               <section className="dash-panel space-y-4 p-6">
                 <h2 className="text-base font-semibold text-[var(--fg)]">更换短链地址</h2>
-                <form className="max-w-2xl space-y-4" onSubmit={handleChangeAddress}>
+                <form className="max-w-4xl space-y-4" onSubmit={handleChangeAddress}>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <Field label="目标域名">
                       {(props) => (
@@ -539,7 +542,7 @@ export function ResourceDetailPage() {
         ) : null}
 
         {tab === "access" ? (
-          <section className="dash-panel max-w-2xl space-y-4 p-6">
+          <section className="dash-panel max-w-4xl space-y-4 p-6">
             <h2 className="text-base font-semibold text-[var(--fg)]">访问策略与路由设置</h2>
             <form className="space-y-4" onSubmit={handleSaveAccess}>
               <Field
@@ -547,9 +550,8 @@ export function ResourceDetailPage() {
                 help="修改或清除密码后，所有旧访客解锁授权将立即失效"
               >
                 {(props) => (
-                  <TextInput
+                  <PasswordInput
                     {...props}
-                    type="password"
                     value={passwordInput}
                     disabled={!canEdit || clearPassword}
                     onChange={(e) => setPasswordInput(e.target.value)}
@@ -642,7 +644,9 @@ export function ResourceDetailPage() {
                 />
               </div>
             ) : versionsQuery.isLoading ? (
-              <p className="p-8 text-center text-sm text-[var(--muted)]">正在加载历史版本…</p>
+              <div className="space-y-3 p-6">
+                <Skeleton lines={3} height={18} gap={12} label="正在加载历史版本" />
+              </div>
             ) : (versionsQuery.data ?? []).length === 0 ? (
               <div className="p-8">
                 <EmptyState kind="empty" title="暂无历史版本记录" />

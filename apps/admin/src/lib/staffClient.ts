@@ -47,7 +47,7 @@ export async function staffFetch<T>(path: string, init: RequestInit = {}): Promi
     if (staffCsrfToken && !headers.has("X-CSRF-Token")) {
       headers.set("X-CSRF-Token", staffCsrfToken);
     }
-    if (init.body && !headers.has("Content-Type")) {
+    if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
     }
   }

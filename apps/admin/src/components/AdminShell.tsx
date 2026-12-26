@@ -1,65 +1,170 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   BrandMark,
   Button,
   Icon,
   Menu,
-  StatusBadge,
   ThemeToggle,
   X,
   type IconName,
 } from "@linketic/ui";
 import { useStaffAuth } from "../lib/staffAuth";
+import { staffFetch } from "../lib/staffClient";
+
+type AdminNavPath =
+  | "/"
+  | "/tickets"
+  | "/users"
+  | "/workspaces"
+  | "/resources"
+  | "/domains"
+  | "/reports"
+  | "/appeals"
+  | "/invoices"
+  | "/mail"
+  | "/settings/general"
+  | "/settings/seo"
+  | "/settings/legal"
+  | "/settings/storage"
+  | "/settings/domains"
+  | "/settings/mail"
+  | "/settings/mail-templates"
+  | "/settings/plans"
+  | "/settings/payments"
+  | "/settings/security"
+  | "/settings/captcha"
+  | "/settings/operations"
+  | "/settings/upgrade"
+  | "/staff"
+  | "/flags"
+  | "/jobs"
+  | "/privacy"
+  | "/audit";
 
 interface StaffMenuItem {
   label: string;
-  role: string;
   icon: IconName;
-  to:
-    | "/"
-    | "/users"
-    | "/workspaces"
-    | "/resources"
-    | "/reports"
-    | "/appeals"
-    | "/domains"
-    | "/invoices"
-    | "/mail"
-    | "/jobs"
-    | "/flags"
-    | "/privacy"
-    | "/staff"
-    | "/audit";
+  to: AdminNavPath;
+  badgeKey?: "tickets" | "reports" | "appeals";
+  matchPrefixes?: string[];
 }
 
-const STAFF_MENUS: StaffMenuItem[] = [
-  { label: "运营工作台", role: "各岗", icon: "stats", to: "/" },
-  { label: "账号管理", role: "support", icon: "team", to: "/users" },
-  { label: "工作空间", role: "support", icon: "team", to: "/workspaces" },
-  { label: "资源管理", role: "review", icon: "url", to: "/resources" },
-  { label: "举报队列", role: "review", icon: "review", to: "/reports" },
-  { label: "申诉复审", role: "review", icon: "report", to: "/appeals" },
-  { label: "域名与证书", role: "ops", icon: "domain", to: "/domains" },
-  { label: "发票与退款", role: "finance", icon: "billing", to: "/invoices" },
-  { label: "邮件投递", role: "support", icon: "notification", to: "/mail" },
-  { label: "异步任务", role: "ops", icon: "history", to: "/jobs" },
-  { label: "功能开关", role: "ops", icon: "settings", to: "/flags" },
-  { label: "隐私请求", role: "security", icon: "warning", to: "/privacy" },
-  { label: "员工管理", role: "security", icon: "security", to: "/staff" },
-  { label: "安全审计", role: "security", icon: "history", to: "/audit" },
+interface StaffMenuGroup {
+  title: string;
+  items: StaffMenuItem[];
+}
+
+const STAFF_MENU_GROUPS: StaffMenuGroup[] = [
+  {
+    title: "运营总览",
+    items: [
+      { label: "运营工作台", icon: "stats", to: "/" },
+      { label: "工单流转", icon: "report", to: "/tickets", badgeKey: "tickets" },
+    ],
+  },
+  {
+    title: "客户与资产",
+    items: [
+      { label: "账号管理", icon: "team", to: "/users" },
+      { label: "工作空间", icon: "bio", to: "/workspaces" },
+      { label: "资源管理", icon: "url", to: "/resources" },
+      { label: "域名与证书", icon: "domain", to: "/domains" },
+    ],
+  },
+  {
+    title: "风控与交易",
+    items: [
+      { label: "举报队列", icon: "review", to: "/reports", badgeKey: "reports" },
+      { label: "申诉复审", icon: "history", to: "/appeals", badgeKey: "appeals" },
+      { label: "发票与退款", icon: "billing", to: "/invoices" },
+      { label: "邮件投递", icon: "notification", to: "/mail" },
+    ],
+  },
+  {
+    title: "系统设置",
+    items: [
+      {
+        label: "站点与合规",
+        icon: "settings",
+        to: "/settings/general",
+        matchPrefixes: ["/settings/general", "/settings/seo", "/settings/legal"],
+      },
+      {
+        label: "分发与邮件",
+        icon: "domain",
+        to: "/settings/storage",
+        matchPrefixes: [
+          "/settings/storage",
+          "/settings/domains",
+          "/settings/mail",
+          "/settings/mail-templates",
+        ],
+      },
+      {
+        label: "商业与风控",
+        icon: "security",
+        to: "/settings/plans",
+        matchPrefixes: [
+          "/settings/plans",
+          "/settings/payments",
+          "/settings/security",
+          "/settings/captcha",
+          "/settings/operations",
+          "/security-captcha",
+        ],
+      },
+      {
+        label: "系统升级",
+        icon: "history",
+        to: "/settings/upgrade",
+        matchPrefixes: ["/settings/upgrade"],
+      },
+    ],
+  },
+  {
+    title: "运维与安全",
+    items: [
+      { label: "员工管理", icon: "team", to: "/staff" },
+      { label: "功能开关", icon: "settings", to: "/flags" },
+      { label: "异步任务", icon: "history", to: "/jobs" },
+      { label: "隐私请求", icon: "warning", to: "/privacy" },
+      { label: "安全审计", icon: "file", to: "/audit" },
+    ],
+  },
 ];
 
+const ROLE_LABEL_ZH: Record<string, string> = {
+  super_admin: "超级管理员 · Root 直通",
+  security: "安全岗",
+  review: "审核岗",
+  support: "客服岗",
+  finance: "财务岗",
+  ops: "运维岗",
+};
+
+interface OverviewBadgeResponse {
+  kpis?: {
+    tickets_open?: number;
+    tickets_pending_approval?: number;
+    reports_pending?: number;
+    appeals_pending?: number;
+  };
+}
+
 export function IsolationBanner() {
+  const { role } = useStaffAuth();
+  const isSuperAdmin = role === "super_admin";
+
   return (
     <div className="adm-banner" role="banner" aria-label="系统隔离提示">
-      <div className="flex items-center gap-2">
-        <Icon name="warning" size="inline" />
-        <span>平台运营后台 · 仅限授权员工</span>
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="adm-banner-dot" aria-hidden="true" />
+        <span className="truncate">平台运营后台 · 仅限授权员工</span>
       </div>
-      <span className="text-xs font-normal">
-        独立会话（<code>__Host-lk-staff</code>）· 仅代理 <code>/api/v1/staff</code> 与{" "}
-        <code>/staff/auth</code> · 拒绝客户身份
+      <span className="adm-banner-meta hidden sm:inline">
+        {isSuperAdmin ? "超级管理员 · 最高权限直通" : "独立会话 · 双人复核"}
       </span>
     </div>
   );
@@ -78,6 +183,22 @@ export function AdminShell({
   const { staff, role, logout } = useStaffAuth();
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const isSuperAdmin = role === "super_admin";
+
+  const badgeQuery = useQuery({
+    queryKey: ["staff", role ?? "anon", "overview"],
+    queryFn: () => staffFetch<OverviewBadgeResponse>("/api/v1/staff/overview"),
+    enabled: Boolean(staff),
+    staleTime: 30_000,
+  });
+
+  const badges = {
+    tickets:
+      (badgeQuery.data?.kpis?.tickets_open ?? 0) +
+      (badgeQuery.data?.kpis?.tickets_pending_approval ?? 0),
+    reports: badgeQuery.data?.kpis?.reports_pending ?? 0,
+    appeals: badgeQuery.data?.kpis?.appeals_pending ?? 0,
+  };
 
   useEffect(() => {
     setDrawerOpen(false);
@@ -91,6 +212,12 @@ export function AdminShell({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [drawerOpen]);
+
+  const staffLabel = staff
+    ? staff.label || staff.display_name || staff.email || "授权员工"
+    : "";
+  const rawRole = staff ? (role ?? staff.facts?.role ?? "") : "";
+  const roleBadgeText = rawRole ? (ROLE_LABEL_ZH[rawRole] ?? rawRole) : "授权员工";
 
   return (
     <div className="adm-app">
@@ -123,31 +250,51 @@ export function AdminShell({
         </div>
 
         <nav className="adm-nav">
-          {STAFF_MENUS.map((item) => {
-            const isActive =
-              item.to === "/" ? pathname === "/" : pathname.startsWith(item.to);
-            return (
-              <Link
-                key={item.to}
-                to={item.to}
-                className="adm-nav-item"
-                data-active={isActive ? "true" : undefined}
-                aria-current={isActive ? "page" : undefined}
-              >
-                <span className="flex items-center gap-2.5">
-                  <Icon name={item.icon} size="navigation" />
-                  <span>{item.label}</span>
-                </span>
-                <span className="lk-mono text-xs text-[var(--muted)]">{item.role}</span>
-              </Link>
-            );
-          })}
+          {STAFF_MENU_GROUPS.map((group) => (
+            <div key={group.title} className="flex flex-col gap-0.5">
+              <div className="adm-nav-group-title">{group.title}</div>
+              {group.items.map((item) => {
+                const isActive =
+                  item.to === "/"
+                    ? pathname === "/"
+                    : item.matchPrefixes
+                      ? item.matchPrefixes.some(
+                          (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+                        )
+                      : pathname === item.to || pathname.startsWith(`${item.to}/`);
+                const badgeCount = item.badgeKey ? badges[item.badgeKey] : 0;
+                return (
+                  <Link
+                    key={item.to}
+                    to={item.to}
+                    className="adm-nav-item"
+                    data-active={isActive ? "true" : undefined}
+                    aria-current={isActive ? "page" : undefined}
+                  >
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <Icon name={item.icon} size="inline" />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {badgeCount > 0 ? (
+                      <span className="adm-nav-badge" aria-label={`待处理 ${badgeCount} 项`}>
+                        {badgeCount > 99 ? "99+" : badgeCount}
+                      </span>
+                    ) : null}
+                  </Link>
+                );
+              })}
+            </div>
+          ))}
         </nav>
 
-        <div className="border-t border-[var(--line)] p-3 text-xs text-[var(--muted)]">
-          <p className="font-medium text-[var(--fg)]">默认只读 · 双人复核</p>
-          <p className="mt-1 leading-relaxed">
-            所有检索记录操作员与事由，权限放行由服务端裁决。
+        <div className="adm-sidebar-footer">
+          <p className="font-medium text-[var(--fg)]">
+            {isSuperAdmin ? "Root 全权治理 · 全链路审计" : "默认只读 · 双人复核"}
+          </p>
+          <p className="mt-1">
+            {isSuperAdmin
+              ? "超级管理员可直接配置、裁决与改删，变更实时生效并审计留痕。"
+              : "所有检索与处置均写入审计流水，权限由服务端裁决。"}
           </p>
         </div>
       </aside>
@@ -167,35 +314,37 @@ export function AdminShell({
               <Menu size={20} strokeWidth={1.8} aria-hidden="true" />
             </button>
             <div className="min-w-0">
-              <h1 className="truncate text-base font-semibold text-[var(--fg)]">{title}</h1>
+              <h1 className="truncate text-[15px] font-semibold tracking-tight text-[var(--fg)]">
+                {title}
+              </h1>
               {subtitle ? (
                 <p className="truncate text-xs text-[var(--muted)]">{subtitle}</p>
               ) : null}
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2.5">
             {staff ? (
-              <div className="hidden sm:block">
-                {(() => {
-                  const staffLabel = staff.label || staff.display_name || staff.email || "授权员工";
-                  const rawRole = role ?? staff.facts?.role ?? undefined;
-                  const showReason = Boolean(rawRole && !staffLabel.toLowerCase().includes(rawRole.toLowerCase()));
-                  return (
-                    <StatusBadge
-                      tone="ok"
-                      icon="ok"
-                      label={staffLabel}
-                      reason={showReason ? rawRole : undefined}
-                    />
-                  );
-                })()}
-              </div>
-            ) : (
-              <div className="hidden sm:block">
-                <StatusBadge tone="warn" icon="pending" label="未认证" reason="需员工登录" />
-              </div>
-            )}
+              <>
+                <span
+                  className="adm-role-chip hidden md:inline-flex"
+                  data-super={isSuperAdmin ? "true" : undefined}
+                  title={staffLabel}
+                >
+                  <span className="max-w-[110px] truncate">{staffLabel}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{roleBadgeText}</span>
+                </span>
+                <Link
+                  to="/settings/general"
+                  className="lk-icon-btn shrink-0 no-underline"
+                  aria-label="站点设置"
+                  title="站点与认证设置"
+                >
+                  <Icon name="settings" size="toolbar" />
+                </Link>
+              </>
+            ) : null}
             <ThemeToggle />
             {staff ? (
               <Button
@@ -208,7 +357,7 @@ export function AdminShell({
                 退出
               </Button>
             ) : (
-              <Link to="/login" className="lk-btn lk-btn-secondary lk-btn-sm no-underline">
+              <Link to="/login" className="lk-btn lk-btn-secondary lk-btn-sm whitespace-nowrap no-underline">
                 员工登录
               </Link>
             )}
@@ -216,7 +365,9 @@ export function AdminShell({
         </header>
 
         <main id="admin-main" className="adm-content">
-          {children}
+          <div key={pathname} className="adm-route-enter">
+            {children}
+          </div>
         </main>
       </div>
     </div>

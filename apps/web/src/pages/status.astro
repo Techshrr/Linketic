@@ -1,9 +1,21 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
 import { StatusBadge } from "@linketic/ui";
+
+const siteOrigin = import.meta.env.PUBLIC_SITE_ORIGIN || Astro.site?.toString() || "";
+const isLocalPreview =
+  !siteOrigin || siteOrigin.includes("127.0.0.1") || siteOrigin.includes("localhost");
 ---
 
-<BaseLayout title="服务状态 · Linketic" description="查看 Linketic 服务状态来源说明；监控不可用时仅显示未知，不虚构可用率或 SLA。">
+<BaseLayout
+  title="服务状态 · Linketic"
+  description="查看 Linketic 服务状态来源说明；监控不可用时仅显示未知，不虚构可用率或 SLA。"
+  keywords="Linketic 服务状态,系统健康检查,透明状态页"
+  breadcrumbs={[
+    { name: "首页", path: "/" },
+    { name: "服务状态", path: "/status" },
+  ]}
+>
   <div class="site-container doc-page">
     <h1>服务状态</h1>
     <p class="doc-lead">展示平台核心组件运行状态、来源与更新时间。</p>
@@ -13,7 +25,11 @@ import { StatusBadge } from "@linketic/ui";
           tone="neutral"
           icon="pending"
           label="状态未知"
-          reason="当前为本地开发环境，尚未接入生产监控数据源"
+          reason={
+            isLocalPreview
+              ? "当前为本地开发环境，尚未接入生产监控数据源"
+              : "尚未接入外部监控探测数据源，不展示模拟可用率"
+          }
         />
       </div>
       <div class="table-scroll">
@@ -28,7 +44,13 @@ import { StatusBadge } from "@linketic/ui";
           <tbody>
             <tr>
               <td>官网静态站</td>
-              <td><StatusBadge tone="brand" icon="info" label="本地测试" /></td>
+              <td>
+                <StatusBadge
+                  tone="brand"
+                  icon="info"
+                  label={isLocalPreview ? "本地测试" : "可访问"}
+                />
+              </td>
               <td>健康检查端点：<a href="/health">/health</a></td>
             </tr>
             <tr>

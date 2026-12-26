@@ -21,6 +21,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/jsonx"
 	"github.com/linketic/linketic/internal/platform/logx"
 	"github.com/linketic/linketic/internal/platform/outbox"
+	"github.com/linketic/linketic/internal/platform/password"
 	"github.com/linketic/linketic/internal/platform/tx"
 	"github.com/linketic/linketic/internal/resources"
 )
@@ -48,6 +49,9 @@ func requireAnyRole(w http.ResponseWriter, r *http.Request, roles ...string) (St
 	if !ok {
 		httpapi.WriteUnauthorized(w, r, "")
 		return StaffPrincipal{}, false
+	}
+	if p.Role == "super_admin" {
+		return p, true
 	}
 	for _, role := range roles {
 		if p.Role == role {
@@ -79,6 +83,20 @@ func parseDecisionInput(w http.ResponseWriter, r *http.Request) (DecisionInput, 
 		return DecisionInput{}, false
 	}
 	input.Reason = strings.TrimSpace(input.Reason)
+	return input, true
+}
+
+func parseExtendedActionInput(w http.ResponseWriter, r *http.Request) (StaffActionInput, bool) {
+	var input StaffActionInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "操作参数无效："+err.Error(), nil)
+		return StaffActionInput{}, false
+	}
+	input.Reason = strings.TrimSpace(input.Reason)
+	if input.Reason == "" {
+		httpapi.WriteBadRequest(w, r, "请填写操作原因。", nil)
+		return StaffActionInput{}, false
+	}
 	return input, true
 }
 
@@ -173,6 +191,7 @@ func (s *Service) HandleDecideAppeal(w http.ResponseWriter, r *http.Request) {
 
 	errSelfReview := errors.New("self_review_forbidden")
 	var wakeResID uuid.UUID
+	var superAdminOverride bool
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		var agentID *uuid.UUID
 		var objKind string
@@ -186,7 +205,10 @@ func (s *Service) HandleDecideAppeal(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if agentID != nil && *agentID == p.StaffID {
-			return errSelfReview
+			if p.Role != "super_admin" {
+				return errSelfReview
+			}
+			superAdminOverride = true
 		}
 		if _, err := pgtx.Exec(r.Context(), `
 			UPDATE appeals SET state = $2, reviewer_id = $3, resolution = $4 WHERE id = $1
@@ -216,8 +238,11 @@ func (s *Service) HandleDecideAppeal(w http.ResponseWriter, r *http.Request) {
 				wakeResID = objID
 			}
 		}
-		return writeStaffAudit(r.Context(), pgtx, p, "staff.appeal_"+input.Action, "appeal", &apID, logx.RequestIDFromContext(r.Context()),
-			map[string]any{"action": input.Action, "state": newState})
+		auditFacts := map[string]any{"action": input.Action, "state": newState}
+		if superAdminOverride {
+			auditFacts["super_admin_override"] = true
+		}
+		return writeStaffAudit(r.Context(), pgtx, p, "staff.appeal_"+input.Action, "appeal", &apID, logx.RequestIDFromContext(r.Context()), auditFacts)
 	})
 	if txErr != nil {
 		if errors.Is(txErr, pgx.ErrNoRows) {
@@ -478,10 +503,11 @@ func (s *Service) HandleListAudit(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
 }
 
-// --- 1. users（support/security 读，security 动作） ---
+// --- 1. users（support/security 读，security 动作，super_admin 享完整邮箱/改名/手动验证/删除） ---
 
 func (s *Service) HandleListUsers(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireAnyRole(w, r, "support", "security"); !ok {
+	p, ok := requireAnyRole(w, r, "support", "security")
+	if !ok {
 		return
 	}
 	rows, err := s.Pool.Query(r.Context(), `
@@ -502,9 +528,13 @@ func (s *Service) HandleListUsers(w http.ResponseWriter, r *http.Request) {
 		var ts time.Time
 		var epoch int
 		if rows.Scan(&uid, &name, &st, &ts, &epoch, &email) == nil {
+			facts := map[string]string{"email_masked": maskEmailShort(email), "auth_epoch": strconv.Itoa(epoch)}
+			if p.Role == "super_admin" && email != "" {
+				facts["email"] = email
+			}
 			items = append(items, StaffRow{
 				ID: uid.String(), Label: name, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
-				Facts: map[string]string{"email_masked": maskEmailShort(email), "auth_epoch": strconv.Itoa(epoch)},
+				Facts: facts,
 			})
 		}
 	}
@@ -512,7 +542,8 @@ func (s *Service) HandleListUsers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) HandleGetUser(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireAnyRole(w, r, "support", "security"); !ok {
+	p, ok := requireAnyRole(w, r, "support", "security")
+	if !ok {
 		return
 	}
 	uid, err := uuid.Parse(chi.URLParam(r, "id"))
@@ -524,16 +555,21 @@ func (s *Service) HandleGetUser(w http.ResponseWriter, r *http.Request) {
 	var ts time.Time
 	var epoch int
 	if err := s.Pool.QueryRow(r.Context(), `
-		SELECT u.display_name, u.state, u.time_zone, u.created_at, u.auth_epoch, COALESCE(ue.address, '')
-		FROM users u LEFT JOIN user_emails ue ON ue.user_id = u.id AND ue.is_primary = true
+		SELECT u.display_name, u.state, u.time_zone, u.created_at, u.auth_epoch,
+		       COALESCE((SELECT address FROM user_emails WHERE user_id = u.id ORDER BY is_primary DESC, verified_at DESC NULLS LAST LIMIT 1), '')
+		FROM users u
 		WHERE u.id = $1
 	`, uid).Scan(&name, &st, &tz, &ts, &epoch, &email); err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
+	facts := map[string]string{"email_masked": maskEmailShort(email), "time_zone": tz, "auth_epoch": strconv.Itoa(epoch)}
+	if p.Role == "super_admin" && email != "" {
+		facts["email"] = email
+	}
 	httpx.WriteJSON(w, http.StatusOK, StaffRow{
 		ID: uid.String(), Label: name, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
-		Facts: map[string]string{"email_masked": maskEmailShort(email), "time_zone": tz, "auth_epoch": strconv.Itoa(epoch)},
+		Facts: facts,
 	})
 }
 
@@ -547,8 +583,13 @@ func (s *Service) HandleActUser(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	input, ok := parseDecisionInput(w, r)
+	input, ok := parseExtendedActionInput(w, r)
 	if !ok {
+		return
+	}
+	// super_admin 专属动作：手动验证邮箱 / 修改显示名 / 软删除注销
+	if (input.Action == "verify_email" || input.Action == "update" || input.Action == "delete") && p.Role != "super_admin" {
+		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅超级管理员可执行该账号管理动作。")
 		return
 	}
 	newState := ""
@@ -557,26 +598,140 @@ func (s *Service) HandleActUser(w http.ResponseWriter, r *http.Request) {
 		newState = "suspended"
 	case "restore":
 		newState = "active"
+	case "verify_email":
+		newState = "active"
+	case "update":
+		if input.DisplayName == nil || strings.TrimSpace(*input.DisplayName) == "" || len([]rune(strings.TrimSpace(*input.DisplayName))) > 80 {
+			httpapi.WriteBadRequest(w, r, "请提供 1–80 个字符的 display_name。", nil)
+			return
+		}
+	case "delete":
+		// DB 约束 users.state IN ('pending','active','suspended','closing','closed')，使用 'closed' 作为不可逆注销/软删终态
+		newState = "closed"
 	default:
 		httpapi.WriteBadRequest(w, r, "不支持的账号处置动作。", nil)
 		return
 	}
+	var resMsg = "账号状态已更新。"
+	var wakeIDs []uuid.UUID
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
-		tag, err := pgtx.Exec(r.Context(), `
-			UPDATE users SET state = $2, auth_epoch = auth_epoch + CASE WHEN $2 = 'suspended' THEN 1 ELSE 0 END
-			WHERE id = $1
-		`, uid, newState)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return pgx.ErrNoRows
-		}
-		if newState == "suspended" {
+		switch input.Action {
+		case "update":
+			dispName := strings.TrimSpace(*input.DisplayName)
+			if err := pgtx.QueryRow(r.Context(), `
+				UPDATE users SET display_name = $2 WHERE id = $1 RETURNING state
+			`, uid, dispName).Scan(&newState); err != nil {
+				return err
+			}
+			resMsg = "用户资料已更新。"
+		case "verify_email":
+			tag, err := pgtx.Exec(r.Context(), `
+				UPDATE users SET state = 'active' WHERE id = $1 AND state <> 'closed'
+			`, uid)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				return pgx.ErrNoRows
+			}
+			// 若已有主邮箱则刷新验证时间；否则将最新未退役邮箱标为已验证主邮箱
+			var hasPrimary bool
+			_ = pgtx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM user_emails WHERE user_id = $1 AND is_primary = true)`, uid).Scan(&hasPrimary)
+			if hasPrimary {
+				_, err = pgtx.Exec(r.Context(), `
+					UPDATE user_emails SET verified_at = COALESCE(verified_at, now())
+					WHERE user_id = $1 AND is_primary = true
+				`, uid)
+			} else {
+				_, err = pgtx.Exec(r.Context(), `
+					UPDATE user_emails SET verified_at = COALESCE(verified_at, now()), is_primary = true
+					WHERE id = (SELECT id FROM user_emails WHERE user_id = $1 AND retired_at IS NULL ORDER BY id DESC LIMIT 1)
+				`, uid)
+			}
+			if err != nil {
+				return err
+			}
+			resMsg = "账号邮箱已手动核验并激活。"
+		case "delete":
+			tag, err := pgtx.Exec(r.Context(), `
+				UPDATE users SET state = 'closed', closed_at = COALESCE(closed_at, now()), auth_epoch = auth_epoch + 1
+				WHERE id = $1
+			`, uid)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				return pgx.ErrNoRows
+			}
 			_, _ = pgtx.Exec(r.Context(), `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, uid)
+			_, _ = pgtx.Exec(r.Context(), `UPDATE api_keys SET revoked_at = now() WHERE created_by = $1 AND revoked_at IS NULL`, uid)
+			// 关闭该用户的个人空间（若无其他 owner），并吊销该空间密钥、待接受邀请及边缘资源
+			var personalWSID uuid.UUID
+			if err := pgtx.QueryRow(r.Context(), `SELECT id FROM workspaces WHERE personal_for = $1 FOR UPDATE`, uid).Scan(&personalWSID); err == nil {
+				var otherOwners int
+				_ = pgtx.QueryRow(r.Context(), `
+					SELECT COUNT(*) FROM members WHERE workspace_id = $1 AND role = 'owner' AND user_id <> $2
+				`, personalWSID, uid).Scan(&otherOwners)
+				if otherOwners == 0 {
+					_, _ = pgtx.Exec(r.Context(), `UPDATE workspaces SET state = 'closed' WHERE id = $1`, personalWSID)
+					_, _ = pgtx.Exec(r.Context(), `UPDATE api_keys SET revoked_at = now() WHERE workspace_id = $1 AND revoked_at IS NULL`, personalWSID)
+					_, _ = pgtx.Exec(r.Context(), `
+						UPDATE invitations SET revoked_at = now()
+						WHERE workspace_id = $1 AND accepted_at IS NULL AND revoked_at IS NULL
+					`, personalWSID)
+					rRows, rErr := pgtx.Query(r.Context(), `
+						SELECT id, policy_version FROM resources
+						WHERE workspace_id = $1 AND deleted_at IS NULL FOR UPDATE
+					`, personalWSID)
+					if rErr == nil {
+						type rItem struct {
+							id uuid.UUID
+							pv int64
+						}
+						var rList []rItem
+						for rRows.Next() {
+							var it rItem
+							if rRows.Scan(&it.id, &it.pv) == nil {
+								rList = append(rList, it)
+							}
+						}
+						rRows.Close()
+						for _, it := range rList {
+							newPV := it.pv + 1
+							_, _ = pgtx.Exec(r.Context(), `UPDATE resources SET policy_version = $2, updated_at = now() WHERE id = $1`, it.id, newPV)
+							_, _ = pgtx.Exec(r.Context(), `
+								INSERT INTO edge_changes (entity, entity_id, version, effect)
+								VALUES ('resource', $1, $2, 'invalidate') ON CONFLICT (entity, entity_id, version) DO NOTHING
+							`, it.id, newPV)
+							wakeIDs = append(wakeIDs, it.id)
+						}
+					}
+				}
+			}
+			resMsg = "用户账号已关闭并吊销全部活跃会话、API 密钥及个人空间边缘资源。"
+		default:
+			tag, err := pgtx.Exec(r.Context(), `
+				UPDATE users SET state = $2, auth_epoch = auth_epoch + CASE WHEN $2 = 'suspended' THEN 1 ELSE 0 END
+				WHERE id = $1
+			`, uid, newState)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				return pgx.ErrNoRows
+			}
+			if newState == "suspended" {
+				_, _ = pgtx.Exec(r.Context(), `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, uid)
+			}
 		}
-		return writeStaffAudit(r.Context(), pgtx, p, "staff.user_"+input.Action, "user", &uid, logx.RequestIDFromContext(r.Context()),
-			map[string]any{"state": newState, "reason": input.Reason})
+		facts := map[string]any{"state": newState, "reason": input.Reason}
+		if input.DisplayName != nil {
+			facts["display_name"] = strings.TrimSpace(*input.DisplayName)
+		}
+		if p.Role == "super_admin" {
+			facts["super_admin_override"] = true
+		}
+		return writeStaffAudit(r.Context(), pgtx, p, "staff.user_"+input.Action, "user", &uid, logx.RequestIDFromContext(r.Context()), facts)
 	})
 	if txErr != nil {
 		if errors.Is(txErr, pgx.ErrNoRows) {
@@ -586,7 +741,12 @@ func (s *Service) HandleActUser(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteInternal(w, r)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": newState, "reason": "账号状态已更新。"})
+	if s.Redis != nil {
+		for _, rid := range wakeIDs {
+			_ = s.Redis.Publish(r.Context(), resources.EdgeWakeupChannel, rid.String()).Err()
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": newState, "reason": resMsg})
 }
 
 // --- 2. workspaces（support/security 读，security 动作） ---
@@ -654,8 +814,12 @@ func (s *Service) HandleActWorkspace(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	input, ok := parseDecisionInput(w, r)
+	input, ok := parseExtendedActionInput(w, r)
 	if !ok {
+		return
+	}
+	if (input.Action == "set_plan" || input.Action == "update" || input.Action == "delete") && p.Role != "super_admin" {
+		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅超级管理员可执行该工作空间管理动作。")
 		return
 	}
 	newState := ""
@@ -664,63 +828,123 @@ func (s *Service) HandleActWorkspace(w http.ResponseWriter, r *http.Request) {
 		newState = "suspended"
 	case "release", "restore":
 		newState = "active"
+	case "delete":
+		newState = "closed"
+	case "set_plan":
+		if input.PlanTier == nil || strings.TrimSpace(*input.PlanTier) == "" {
+			httpapi.WriteBadRequest(w, r, "请提供目标套餐档位（plan_tier）。", nil)
+			return
+		}
+	case "update":
+		if input.Name == nil || strings.TrimSpace(*input.Name) == "" || len([]rune(strings.TrimSpace(*input.Name))) > 100 {
+			httpapi.WriteBadRequest(w, r, "请提供 1–100 个字符的工作空间名称（name）。", nil)
+			return
+		}
 	default:
 		httpapi.WriteBadRequest(w, r, "不支持的工作空间处置动作。", nil)
 		return
 	}
 	var wakeIDs []uuid.UUID
+	errPlanNotFound := errors.New("plan_not_found")
+	var resMsg = "工作空间状态已更新。"
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
-		tag, err := pgtx.Exec(r.Context(), `UPDATE workspaces SET state = $2 WHERE id = $1`, wid, newState)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return pgx.ErrNoRows
-		}
-		// ENG-P0-03：封禁/解封工作空间时同步写入所有未删除资源的 edge_changes，使边缘网关立即停发/恢复
-		rows, err := pgtx.Query(r.Context(), `
-			SELECT id, state, review, policy_version FROM resources
-			WHERE workspace_id = $1 AND deleted_at IS NULL FOR UPDATE
-		`, wid)
-		if err == nil {
-			type rItem struct {
-				id     uuid.UUID
-				state  string
-				review string
-				pv     int64
+		switch input.Action {
+		case "set_plan":
+			tier := strings.ToLower(strings.TrimSpace(*input.PlanTier))
+			var planID uuid.UUID
+			if err := pgtx.QueryRow(r.Context(), `
+				SELECT id FROM plan_versions WHERE tier = $1 ORDER BY revision DESC LIMIT 1
+			`, tier).Scan(&planID); err != nil {
+				return errPlanNotFound
 			}
-			var list []rItem
-			for rows.Next() {
-				var it rItem
-				if rows.Scan(&it.id, &it.state, &it.review, &it.pv) == nil {
-					list = append(list, it)
+			if err := pgtx.QueryRow(r.Context(), `
+				UPDATE workspaces SET plan_id = $2 WHERE id = $1 RETURNING state
+			`, wid, planID).Scan(&newState); err != nil {
+				return err
+			}
+			resMsg = "工作空间套餐档位已更新为 " + tier + "。"
+		case "update":
+			wsName := strings.TrimSpace(*input.Name)
+			if err := pgtx.QueryRow(r.Context(), `
+				UPDATE workspaces SET name = $2 WHERE id = $1 RETURNING state
+			`, wid, wsName).Scan(&newState); err != nil {
+				return err
+			}
+			resMsg = "工作空间名称已更新。"
+		default:
+			tag, err := pgtx.Exec(r.Context(), `UPDATE workspaces SET state = $2 WHERE id = $1`, wid, newState)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				return pgx.ErrNoRows
+			}
+			// ENG-P0-03：封禁/解封/关闭工作空间时同步写入所有未删除资源的 edge_changes，使边缘网关立即停发/恢复
+			rows, err := pgtx.Query(r.Context(), `
+				SELECT id, state, review, policy_version FROM resources
+				WHERE workspace_id = $1 AND deleted_at IS NULL FOR UPDATE
+			`, wid)
+			if err == nil {
+				type rItem struct {
+					id     uuid.UUID
+					state  string
+					review string
+					pv     int64
+				}
+				var list []rItem
+				for rows.Next() {
+					var it rItem
+					if rows.Scan(&it.id, &it.state, &it.review, &it.pv) == nil {
+						list = append(list, it)
+					}
+				}
+				rows.Close()
+				for _, it := range list {
+					eff := "invalidate"
+					if newState == "active" && it.state == "active" && it.review == "approved" {
+						eff = "upsert"
+					}
+					newPV := it.pv + 1
+					if _, err := pgtx.Exec(r.Context(), `UPDATE resources SET policy_version = $2, updated_at = now() WHERE id = $1`, it.id, newPV); err != nil {
+						return err
+					}
+					if _, err := pgtx.Exec(r.Context(), `
+						INSERT INTO edge_changes (entity, entity_id, version, effect)
+						VALUES ('resource', $1, $2, $3) ON CONFLICT (entity, entity_id, version) DO NOTHING
+					`, it.id, newPV, eff); err != nil {
+						return err
+					}
+					wakeIDs = append(wakeIDs, it.id)
 				}
 			}
-			rows.Close()
-			for _, it := range list {
-				eff := "invalidate"
-				if newState == "active" && it.state == "active" && it.review == "approved" {
-					eff = "upsert"
-				}
-				newPV := it.pv + 1
-				if _, err := pgtx.Exec(r.Context(), `UPDATE resources SET policy_version = $2, updated_at = now() WHERE id = $1`, it.id, newPV); err != nil {
-					return err
-				}
-				if _, err := pgtx.Exec(r.Context(), `
-					INSERT INTO edge_changes (entity, entity_id, version, effect)
-					VALUES ('resource', $1, $2, $3) ON CONFLICT (entity, entity_id, version) DO NOTHING
-				`, it.id, newPV, eff); err != nil {
-					return err
-				}
-				wakeIDs = append(wakeIDs, it.id)
+			if input.Action == "delete" {
+				_, _ = pgtx.Exec(r.Context(), `UPDATE api_keys SET revoked_at = now() WHERE workspace_id = $1 AND revoked_at IS NULL`, wid)
+				_, _ = pgtx.Exec(r.Context(), `
+					UPDATE invitations SET revoked_at = now()
+					WHERE workspace_id = $1 AND accepted_at IS NULL AND revoked_at IS NULL
+				`, wid)
+				resMsg = "工作空间已关闭，已吊销全部 API 密钥与待接受邀请并下线边缘资源。"
 			}
 		}
-		return writeStaffAudit(r.Context(), pgtx, p, "staff.workspace_"+input.Action, "workspace", &wid, logx.RequestIDFromContext(r.Context()),
-			map[string]any{"state": newState, "reason": input.Reason})
+		facts := map[string]any{"state": newState, "reason": input.Reason}
+		if input.PlanTier != nil {
+			facts["plan_tier"] = strings.ToLower(strings.TrimSpace(*input.PlanTier))
+		}
+		if input.Name != nil {
+			facts["name"] = strings.TrimSpace(*input.Name)
+		}
+		if input.Action == "set_plan" || input.Action == "update" || input.Action == "delete" {
+			facts["super_admin_override"] = true
+		}
+		return writeStaffAudit(r.Context(), pgtx, p, "staff.workspace_"+input.Action, "workspace", &wid, logx.RequestIDFromContext(r.Context()), facts)
 	})
 	if txErr != nil {
 		if errors.Is(txErr, pgx.ErrNoRows) {
 			httpapi.WriteNotFound(w, r)
+			return
+		}
+		if errors.Is(txErr, errPlanNotFound) {
+			httpapi.WriteBadRequest(w, r, "无效的套餐档位，仅支持 free/lite/pro/business/enterprise。", nil)
 			return
 		}
 		httpapi.WriteInternal(w, r)
@@ -731,7 +955,7 @@ func (s *Service) HandleActWorkspace(w http.ResponseWriter, r *http.Request) {
 			_ = s.Redis.Publish(r.Context(), resources.EdgeWakeupChannel, rid.String()).Err()
 		}
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": newState, "reason": "工作空间状态已更新。"})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": newState, "reason": resMsg})
 }
 
 // --- 3. resources（review / security） ---
@@ -807,37 +1031,55 @@ func (s *Service) HandleActResource(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if input.Action == "delete" && p.Role != "super_admin" {
+		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅超级管理员可直接删除资源。")
+		return
+	}
 	newRev := ""
 	switch input.Action {
 	case "suspend", "reject":
 		newRev = "blocked"
 	case "restore", "approve":
 		newRev = "approved"
+	case "delete":
+		newRev = "deleted"
 	default:
 		httpapi.WriteBadRequest(w, r, "不支持的资源处置动作。", nil)
 		return
 	}
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
-		var curState string
+		var curState, curReview string
 		var curPolicyVer int64
-		if err := pgtx.QueryRow(r.Context(), `SELECT state, policy_version FROM resources WHERE id = $1 FOR UPDATE`, rid).Scan(&curState, &curPolicyVer); err != nil {
+		if err := pgtx.QueryRow(r.Context(), `SELECT state, review, policy_version FROM resources WHERE id = $1 FOR UPDATE`, rid).Scan(&curState, &curReview, &curPolicyVer); err != nil {
 			return err
 		}
 		newPolicyVer := curPolicyVer + 1
 		effect := "invalidate"
-		// AT-034：绝不将用户原 paused 态改为 active
-		if newRev == "approved" && curState == "active" {
-			effect = "upsert"
-		}
-		if _, err := pgtx.Exec(r.Context(), `UPDATE resources SET review = $2, policy_version = $3, updated_at = now() WHERE id = $1`, rid, newRev, newPolicyVer); err != nil {
-			return err
+		if input.Action == "delete" {
+			if _, err := pgtx.Exec(r.Context(), `
+				UPDATE resources SET state = 'deleted', deleted_at = COALESCE(deleted_at, now()), policy_version = $2, updated_at = now()
+				WHERE id = $1
+			`, rid, newPolicyVer); err != nil {
+				return err
+			}
+		} else {
+			// AT-034：绝不将用户原 paused 态改为 active
+			if newRev == "approved" && curState == "active" {
+				effect = "upsert"
+			}
+			if _, err := pgtx.Exec(r.Context(), `UPDATE resources SET review = $2, policy_version = $3, updated_at = now() WHERE id = $1`, rid, newRev, newPolicyVer); err != nil {
+				return err
+			}
 		}
 		_, _ = pgtx.Exec(r.Context(), `
 			INSERT INTO edge_changes (entity, entity_id, version, effect)
 			VALUES ('resource', $1, $2, $3) ON CONFLICT (entity, entity_id, version) DO NOTHING
 		`, rid, newPolicyVer, effect)
-		return writeStaffAudit(r.Context(), pgtx, p, "staff.resource_"+input.Action, "resource", &rid, logx.RequestIDFromContext(r.Context()),
-			map[string]any{"review": newRev, "reason": input.Reason})
+		facts := map[string]any{"review": newRev, "prev_review": curReview, "reason": input.Reason}
+		if input.Action == "delete" {
+			facts["super_admin_override"] = true
+		}
+		return writeStaffAudit(r.Context(), pgtx, p, "staff.resource_"+input.Action, "resource", &rid, logx.RequestIDFromContext(r.Context()), facts)
 	})
 	if txErr != nil {
 		if errors.Is(txErr, pgx.ErrNoRows) {
@@ -850,7 +1092,11 @@ func (s *Service) HandleActResource(w http.ResponseWriter, r *http.Request) {
 	if s.Redis != nil {
 		_ = s.Redis.Publish(r.Context(), resources.EdgeWakeupChannel, rid.String()).Err()
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": newRev, "reason": "资源审核状态已更新。"})
+	msg := "资源审核状态已更新。"
+	if input.Action == "delete" {
+		msg = "资源已删除并从边缘网关下线。"
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": newRev, "reason": msg})
 }
 
 // --- 4. domains（ops） ---
@@ -920,6 +1166,10 @@ func (s *Service) HandleActDomain(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if (input.Action == "force_activate" || input.Action == "delete") && p.Role != "super_admin" {
+		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅超级管理员可强制激活或删除域名。")
+		return
+	}
 	newState := ""
 	edgeEffect := ""
 	switch input.Action {
@@ -929,8 +1179,11 @@ func (s *Service) HandleActDomain(w http.ResponseWriter, r *http.Request) {
 	case "restore":
 		newState = "active"
 		edgeEffect = "upsert"
-	case "release":
-		// ENG-P0-05：release 必须置为 released（绝非 active）并失效边缘缓存
+	case "force_activate":
+		newState = "active"
+		edgeEffect = "upsert"
+	case "release", "delete":
+		// ENG-P0-05：release/delete 必须置为 released（绝非 active）并失效边缘缓存
 		newState = "released"
 		edgeEffect = "invalidate"
 	case "retry":
@@ -939,14 +1192,48 @@ func (s *Service) HandleActDomain(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteBadRequest(w, r, "不支持的域名操作动作。", nil)
 		return
 	}
+	errPlatformProtected := errors.New("platform_domain_protected")
 	var newVer int64
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		var wsID *uuid.UUID
+		var hostname, prov string
+		var ownRec *string
 		if err := pgtx.QueryRow(r.Context(), `
-			UPDATE domains SET state = $2, version = version + 1 WHERE id = $1
-			RETURNING version, workspace_id
-		`, did, newState).Scan(&newVer, &wsID); err != nil {
+			SELECT workspace_id, hostname, ownership_record, provider FROM domains WHERE id = $1 FOR UPDATE
+		`, did).Scan(&wsID, &hostname, &ownRec, &prov); err != nil {
 			return err
+		}
+		if input.Action == "delete" && (wsID == nil || prov == "platform") {
+			return errPlatformProtected
+		}
+		if input.Action == "force_activate" {
+			if err := pgtx.QueryRow(r.Context(), `
+				UPDATE domains SET state = 'active', verified_at = COALESCE(verified_at, now()),
+				    valid_until = COALESCE(valid_until, now() + interval '90 days'), version = version + 1
+				WHERE id = $1 RETURNING version
+			`, did).Scan(&newVer); err != nil {
+				return err
+			}
+		} else if input.Action == "delete" {
+			// 解绑删除自定义域：置 released 并将其关联地址置为 tombstone
+			if err := pgtx.QueryRow(r.Context(), `
+				UPDATE domains SET state = 'released', provider_ref = NULL, valid_until = NULL, version = version + 1
+				WHERE id = $1 RETURNING version
+			`, did).Scan(&newVer); err != nil {
+				return err
+			}
+			_, _ = pgtx.Exec(r.Context(), `UPDATE addresses SET status = 'tombstone' WHERE domain_id = $1 AND status <> 'tombstone'`, did)
+			_, _ = pgtx.Exec(r.Context(), `
+				UPDATE access_grants SET revoked_at = now()
+				WHERE revoked_at IS NULL AND resource_id IN (SELECT resource_id FROM addresses WHERE domain_id = $1)
+			`, did)
+		} else {
+			if err := pgtx.QueryRow(r.Context(), `
+				UPDATE domains SET state = $2, version = version + 1 WHERE id = $1
+				RETURNING version
+			`, did, newState).Scan(&newVer); err != nil {
+				return err
+			}
 		}
 		if edgeEffect != "" {
 			if _, err := pgtx.Exec(r.Context(), `
@@ -957,25 +1244,39 @@ func (s *Service) HandleActDomain(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if input.Action == "retry" {
+			own := ""
+			if ownRec != nil {
+				own = *ownRec
+			}
 			if _, err := outbox.Enqueue(r.Context(), pgtx, outbox.Event{
 				WorkspaceID: wsID,
 				Topic:       "domain.verify",
 				BusinessKey: fmt.Sprintf("staff_dom_retry:%s:v%d", did.String(), newVer),
 				Payload: map[string]any{
-					"domain_id":    did.String(),
-					"workspace_id": uuidStrOrEmpty(wsID),
-					"version":      newVer,
+					"domain_id":        did.String(),
+					"workspace_id":     uuidStrOrEmpty(wsID),
+					"hostname":         hostname,
+					"ownership_record": own,
+					"target_cname":     s.Config.SaaSTarget,
+					"version":          newVer,
 				},
 			}); err != nil {
 				return err
 			}
 		}
-		return writeStaffAudit(r.Context(), pgtx, p, "staff.domain_"+input.Action, "domain", &did, logx.RequestIDFromContext(r.Context()),
-			map[string]any{"state": newState, "reason": input.Reason})
+		facts := map[string]any{"state": newState, "reason": input.Reason}
+		if input.Action == "force_activate" || input.Action == "delete" {
+			facts["super_admin_override"] = true
+		}
+		return writeStaffAudit(r.Context(), pgtx, p, "staff.domain_"+input.Action, "domain", &did, logx.RequestIDFromContext(r.Context()), facts)
 	})
 	if txErr != nil {
 		if errors.Is(txErr, pgx.ErrNoRows) {
 			httpapi.WriteNotFound(w, r)
+			return
+		}
+		if errors.Is(txErr, errPlatformProtected) {
+			httpapi.WriteConflict(w, r, "platform_domain_protected", "平台域名受保护", "禁止删除平台共享域名，仅可删除客户自定义域名。")
 			return
 		}
 		httpapi.WriteInternal(w, r)
@@ -1349,6 +1650,125 @@ func (s *Service) HandleGetFlag(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// CreateFlagInput 为超级管理员新建功能开关入参。
+type CreateFlagInput struct {
+	Key     string `json:"key"`
+	Enabled bool   `json:"enabled"`
+	Reason  string `json:"reason"`
+}
+
+// HandleCreateFlag 处理 POST /api/v1/staff/flags（严格仅 super_admin）。
+func (s *Service) HandleCreateFlag(w http.ResponseWriter, r *http.Request) {
+	p, ok := staffFrom(r.Context())
+	if !ok {
+		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	if p.Role != "super_admin" {
+		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅超级管理员可新建功能开关。")
+		return
+	}
+	var input CreateFlagInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "开关参数无效："+err.Error(), nil)
+		return
+	}
+	key := strings.TrimSpace(input.Key)
+	if len(key) < 2 || len(key) > 64 {
+		httpapi.WriteBadRequest(w, r, "开关标识（key）长度需在 2–64 个字符之间。", map[string]string{"key": "长度无效"})
+		return
+	}
+	for _, ch := range key {
+		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.') {
+			httpapi.WriteBadRequest(w, r, "开关标识仅允许字母、数字、下划线、连字符或点号。", map[string]string{"key": "格式无效"})
+			return
+		}
+	}
+	reason := strings.TrimSpace(input.Reason)
+	if reason == "" {
+		httpapi.WriteBadRequest(w, r, "请填写创建原因。", map[string]string{"reason": "必填"})
+		return
+	}
+	fid := flagIDFromKey(key)
+	errExists := errors.New("flag_exists")
+	var ts time.Time
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		var exists bool
+		_ = pgtx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM flags WHERE key = $1)`, key).Scan(&exists)
+		if exists {
+			return errExists
+		}
+		if err := pgtx.QueryRow(r.Context(), `
+			INSERT INTO flags (key, enabled, reason, version, updated_by, updated_at)
+			VALUES ($1, $2, $3, 1, $4, now())
+			RETURNING updated_at
+		`, key, input.Enabled, reason, p.StaffID).Scan(&ts); err != nil {
+			return err
+		}
+		return writeStaffAudit(r.Context(), pgtx, p, "staff.flag_created", "flag", &fid, logx.RequestIDFromContext(r.Context()),
+			map[string]any{"key": key, "enabled": input.Enabled, "reason": reason})
+	})
+	if txErr != nil {
+		if errors.Is(txErr, errExists) {
+			httpapi.WriteConflict(w, r, "flag_exists", "功能开关已存在", "请勿重复创建同名开关标识。")
+			return
+		}
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	st := "disabled"
+	if input.Enabled {
+		st = "enabled"
+	}
+	httpx.WriteJSON(w, http.StatusCreated, StaffRow{
+		ID: fid.String(), Key: key, Label: key, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
+		Facts: map[string]string{"key": key, "reason": reason, "version": "1"},
+	})
+}
+
+// HandleDeleteFlag 处理 DELETE /api/v1/staff/flags/{id}（严格仅 super_admin）。
+func (s *Service) HandleDeleteFlag(w http.ResponseWriter, r *http.Request) {
+	p, ok := staffFrom(r.Context())
+	if !ok {
+		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	if p.Role != "super_admin" {
+		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅超级管理员可删除功能开关。")
+		return
+	}
+	fid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	key, ok := s.resolveFlagKeyByID(r.Context(), fid)
+	if !ok {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		tag, err := pgtx.Exec(r.Context(), `DELETE FROM flags WHERE key = $1`, key)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return pgx.ErrNoRows
+		}
+		return writeStaffAudit(r.Context(), pgtx, p, "staff.flag_deleted", "flag", &fid, logx.RequestIDFromContext(r.Context()),
+			map[string]any{"key": key})
+	})
+	if txErr != nil {
+		if errors.Is(txErr, pgx.ErrNoRows) {
+			httpapi.WriteNotFound(w, r)
+			return
+		}
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 func (s *Service) HandleActFlag(w http.ResponseWriter, r *http.Request) {
 	p, ok := requireAnyRole(w, r, "ops")
 	if !ok {
@@ -1363,7 +1783,7 @@ func (s *Service) HandleActFlag(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if input.ExpectedVersion == nil || *input.ExpectedVersion < 1 {
+	if (input.ExpectedVersion == nil || *input.ExpectedVersion < 1) && p.Role != "super_admin" {
 		httpapi.WriteBadRequest(w, r, "切换功能开关必须提供当前版本号（expected_version）。", nil)
 		return
 	}
@@ -1384,21 +1804,36 @@ func (s *Service) HandleActFlag(w http.ResponseWriter, r *http.Request) {
 	}
 
 	errConflict := errors.New("version_conflict")
+	var usedVersion int64
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		if input.ExpectedVersion != nil && *input.ExpectedVersion >= 1 {
+			usedVersion = *input.ExpectedVersion
+		} else {
+			if err := pgtx.QueryRow(r.Context(), `SELECT version FROM flags WHERE key = $1 FOR UPDATE`, key).Scan(&usedVersion); err != nil {
+				return err
+			}
+		}
 		tag, err := pgtx.Exec(r.Context(), `
 			UPDATE flags SET enabled = $2, reason = $3, version = version + 1, updated_by = $4, updated_at = now()
 			WHERE key = $1 AND version = $5
-		`, key, targetEnabled, input.Reason, p.StaffID, *input.ExpectedVersion)
+		`, key, targetEnabled, input.Reason, p.StaffID, usedVersion)
 		if err != nil {
 			return err
 		}
 		if tag.RowsAffected() == 0 {
 			return errConflict
 		}
-		return writeStaffAudit(r.Context(), pgtx, p, "staff.flag_"+input.Action, "flag", &fid, logx.RequestIDFromContext(r.Context()),
-			map[string]any{"key": key, "enabled": targetEnabled, "new_version": *input.ExpectedVersion + 1, "reason": input.Reason})
+		facts := map[string]any{"key": key, "enabled": targetEnabled, "new_version": usedVersion + 1, "reason": input.Reason}
+		if input.ExpectedVersion == nil {
+			facts["super_admin_override"] = true
+		}
+		return writeStaffAudit(r.Context(), pgtx, p, "staff.flag_"+input.Action, "flag", &fid, logx.RequestIDFromContext(r.Context()), facts)
 	})
 	if txErr != nil {
+		if errors.Is(txErr, pgx.ErrNoRows) {
+			httpapi.WriteNotFound(w, r)
+			return
+		}
 		if errors.Is(txErr, errConflict) {
 			httpapi.WriteConflict(w, r, "version_conflict", "开关版本已变更", "该功能开关已被其他人修改，请刷新页面后重试。")
 			return
@@ -1522,14 +1957,15 @@ func (s *Service) HandleActPrivacy(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": newState, "reason": "隐私请求状态已更新。"})
 }
 
-// --- 10. staff（security，严禁自禁用或自提权） ---
+// --- 10. staff（security / super_admin，严禁自禁用、自降权或停用最后一名活跃 super_admin） ---
 
 func (s *Service) HandleListStaff(w http.ResponseWriter, r *http.Request) {
 	if _, ok := requireAnyRole(w, r, "security"); !ok {
 		return
 	}
 	rows, err := s.Pool.Query(r.Context(), `
-		SELECT id, sso_subject, role, active, created_at FROM staff ORDER BY created_at ASC LIMIT $1
+		SELECT id, sso_subject, role, active, COALESCE(email, ''), COALESCE(display_name, ''), created_at
+		FROM staff ORDER BY created_at ASC LIMIT $1
 	`, parsePageLimit(r))
 	if err != nil {
 		httpapi.WriteInternal(w, r)
@@ -1539,17 +1975,24 @@ func (s *Service) HandleListStaff(w http.ResponseWriter, r *http.Request) {
 	items := make([]StaffRow, 0)
 	for rows.Next() {
 		var sid uuid.UUID
-		var subj, role string
+		var subj, role, email, dispName string
 		var active bool
 		var ts time.Time
-		if rows.Scan(&sid, &subj, &role, &active, &ts) == nil {
+		if rows.Scan(&sid, &subj, &role, &active, &email, &dispName, &ts) == nil {
 			st := "disabled"
 			if active {
 				st = "active"
 			}
+			facts := map[string]string{"role": role}
+			if email != "" {
+				facts["email_masked"] = maskEmailShort(email)
+			}
+			if dispName != "" {
+				facts["display_name"] = dispName
+			}
 			items = append(items, StaffRow{
-				ID: sid.String(), Label: subj, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
-				Facts: map[string]string{"role": role},
+				ID: sid.String(), Label: nonEmptyStr(dispName, subj), State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
+				Facts: facts,
 			})
 		}
 	}
@@ -1565,10 +2008,13 @@ func (s *Service) HandleGetStaff(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	var subj, role string
+	var subj, role, email, dispName string
 	var active bool
 	var ts time.Time
-	if err := s.Pool.QueryRow(r.Context(), `SELECT sso_subject, role, active, created_at FROM staff WHERE id = $1`, sid).Scan(&subj, &role, &active, &ts); err != nil {
+	if err := s.Pool.QueryRow(r.Context(), `
+		SELECT sso_subject, role, active, COALESCE(email, ''), COALESCE(display_name, ''), created_at
+		FROM staff WHERE id = $1
+	`, sid).Scan(&subj, &role, &active, &email, &dispName, &ts); err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
@@ -1576,10 +2022,32 @@ func (s *Service) HandleGetStaff(w http.ResponseWriter, r *http.Request) {
 	if active {
 		st = "active"
 	}
+	facts := map[string]string{"role": role}
+	if email != "" {
+		facts["email_masked"] = maskEmailShort(email)
+	}
+	if dispName != "" {
+		facts["display_name"] = dispName
+	}
 	httpx.WriteJSON(w, http.StatusOK, StaffRow{
-		ID: sid.String(), Label: subj, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
-		Facts: map[string]string{"role": role},
+		ID: sid.String(), Label: nonEmptyStr(dispName, subj), State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
+		Facts: facts,
 	})
+}
+
+// StaffActionInput 扩展支持超管动作 set_role / reset_password / delete / update / verify_email / set_plan（向后兼容 DecisionInput）。
+type StaffActionInput struct {
+	Action          string  `json:"action"`
+	Reason          string  `json:"reason"`
+	EvidenceRef     *string `json:"evidence_ref,omitempty"`
+	ReviewOf        *string `json:"review_of,omitempty"`
+	ExpectedVersion *int64  `json:"expected_version,omitempty"`
+	Note            *string `json:"note,omitempty"`
+	Role            *string `json:"role,omitempty"`
+	Password        *string `json:"password,omitempty"`
+	DisplayName     *string `json:"display_name,omitempty"`
+	Name            *string `json:"name,omitempty"`
+	PlanTier        *string `json:"plan_tier,omitempty"`
 }
 
 func (s *Service) HandleActStaff(w http.ResponseWriter, r *http.Request) {
@@ -1592,50 +2060,150 @@ func (s *Service) HandleActStaff(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	// 严禁自我禁用或自改权限
+	// 严禁自我禁用、自降权、自删或修改本人账号
 	if sid == p.StaffID {
-		httpapi.WriteForbidden(w, r, "self_action_forbidden", "禁止操作本人账号", "安全人员不可停用或修改自己的员工账号。")
+		httpapi.WriteForbidden(w, r, "self_action_forbidden", "禁止操作本人账号", "不可停用、删除或修改自己的员工账号权限。")
 		return
 	}
-	input, ok := parseDecisionInput(w, r)
-	if !ok {
+	var input StaffActionInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "操作参数无效："+err.Error(), nil)
 		return
 	}
-	var active bool
-	switch input.Action {
-	case "disable":
-		active = false
-	case "enable":
-		active = true
-	default:
-		httpapi.WriteBadRequest(w, r, "员工账号管理仅支持 enable 或 disable 操作。", nil)
+	reason := strings.TrimSpace(input.Reason)
+	if reason == "" {
+		httpapi.WriteBadRequest(w, r, "请填写操作原因。", nil)
 		return
 	}
+
+	// set_role / reset_password / delete 严格仅允许 super_admin
+	if (input.Action == "set_role" || input.Action == "reset_password" || input.Action == "delete") && p.Role != "super_admin" {
+		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅超级管理员可调整员工角色、重置密码或删除员工账号。")
+		return
+	}
+
+	errLastSuper := errors.New("last_super_admin")
+	var finalState string
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
-		tag, err := pgtx.Exec(r.Context(), `UPDATE staff SET active = $2 WHERE id = $1`, sid, active)
-		if err != nil {
+		var curRole string
+		var curActive bool
+		if err := pgtx.QueryRow(r.Context(), `SELECT role, active FROM staff WHERE id = $1 FOR UPDATE`, sid).Scan(&curRole, &curActive); err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 0 {
-			return pgx.ErrNoRows
+		if curRole == "super_admin" && p.Role != "super_admin" {
+			return errors.New("cannot_modify_super_admin")
 		}
-		if !active {
+
+		switch input.Action {
+		case "disable":
+			if curRole == "super_admin" && curActive {
+				var activeSupers int
+				_ = pgtx.QueryRow(r.Context(), `SELECT COUNT(*) FROM staff WHERE role = 'super_admin' AND active = true`).Scan(&activeSupers)
+				if activeSupers <= 1 {
+					return errLastSuper
+				}
+			}
+			if _, err := pgtx.Exec(r.Context(), `UPDATE staff SET active = false, updated_at = now() WHERE id = $1`, sid); err != nil {
+				return err
+			}
 			_, _ = pgtx.Exec(r.Context(), `UPDATE staff_sessions SET revoked_at = now() WHERE staff_id = $1 AND revoked_at IS NULL`, sid)
+			finalState = "disabled"
+		case "enable":
+			if _, err := pgtx.Exec(r.Context(), `UPDATE staff SET active = true, updated_at = now() WHERE id = $1`, sid); err != nil {
+				return err
+			}
+			finalState = "active"
+		case "delete":
+			if curRole == "super_admin" && curActive {
+				var activeSupers int
+				_ = pgtx.QueryRow(r.Context(), `SELECT COUNT(*) FROM staff WHERE role = 'super_admin' AND active = true`).Scan(&activeSupers)
+				if activeSupers <= 1 {
+					return errLastSuper
+				}
+			}
+			// 迁移 004 已将全部引用 staff(id) 的外键改为 ON DELETE SET NULL（会话为 CASCADE），保留历史审计完整性
+			if _, err := pgtx.Exec(r.Context(), `DELETE FROM staff WHERE id = $1`, sid); err != nil {
+				return err
+			}
+			finalState = "deleted"
+		case "set_role":
+			if input.Role == nil || !validStaffRoles[strings.TrimSpace(*input.Role)] {
+				return errors.New("invalid_role")
+			}
+			newRole := strings.TrimSpace(*input.Role)
+			if curRole == "super_admin" && newRole != "super_admin" && curActive {
+				var activeSupers int
+				_ = pgtx.QueryRow(r.Context(), `SELECT COUNT(*) FROM staff WHERE role = 'super_admin' AND active = true`).Scan(&activeSupers)
+				if activeSupers <= 1 {
+					return errLastSuper
+				}
+			}
+			if _, err := pgtx.Exec(r.Context(), `UPDATE staff SET role = $2, updated_at = now() WHERE id = $1`, sid, newRole); err != nil {
+				return err
+			}
+			_, _ = pgtx.Exec(r.Context(), `UPDATE staff_sessions SET revoked_at = now() WHERE staff_id = $1 AND revoked_at IS NULL`, sid)
+			finalState = "active"
+			if !curActive {
+				finalState = "disabled"
+			}
+		case "reset_password":
+			if input.Password == nil {
+				return errors.New("invalid_password")
+			}
+			minPwLen := password.DefaultMinPasswordLen
+			if s.Settings != nil {
+				g, _, _, _ := s.Settings.LoadGeneral(r.Context())
+				if g.MinPasswordLength >= password.DefaultMinPasswordLen {
+					minPwLen = g.MinPasswordLength
+				}
+			}
+			if err := password.ValidatePolicyWithMin(*input.Password, minPwLen); err != nil {
+				return err
+			}
+			phc, err := password.HashWithMin(*input.Password, minPwLen)
+			if err != nil {
+				return err
+			}
+			if _, err := pgtx.Exec(r.Context(), `UPDATE staff SET password_hash = $2, updated_at = now() WHERE id = $1`, sid, phc); err != nil {
+				return err
+			}
+			_, _ = pgtx.Exec(r.Context(), `UPDATE staff_sessions SET revoked_at = now() WHERE staff_id = $1 AND revoked_at IS NULL`, sid)
+			finalState = "active"
+			if !curActive {
+				finalState = "disabled"
+			}
+		default:
+			return errors.New("invalid_action")
 		}
-		return writeStaffAudit(r.Context(), pgtx, p, "staff.account_"+input.Action, "staff", &sid, logx.RequestIDFromContext(r.Context()),
-			map[string]any{"active": active, "reason": input.Reason})
+
+		facts := map[string]any{"action": input.Action, "reason": reason, "prev_role": curRole}
+		if input.Role != nil {
+			facts["new_role"] = strings.TrimSpace(*input.Role)
+		}
+		return writeStaffAudit(r.Context(), pgtx, p, "staff.account_"+input.Action, "staff", &sid, logx.RequestIDFromContext(r.Context()), facts)
 	})
 	if txErr != nil {
-		if errors.Is(txErr, pgx.ErrNoRows) {
+		switch {
+		case errors.Is(txErr, pgx.ErrNoRows):
 			httpapi.WriteNotFound(w, r)
-			return
+		case errors.Is(txErr, errLastSuper):
+			httpapi.WriteConflict(w, r, "last_super_admin", "不可操作最后一名超级管理员", "系统至少需要保留一名启用中的超级管理员账号。")
+		case txErr.Error() == "cannot_modify_super_admin":
+			httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅超级管理员可管理超级管理员账号。")
+		case txErr.Error() == "invalid_role":
+			httpapi.WriteBadRequest(w, r, "请选择有效的员工角色。", nil)
+		case txErr.Error() == "invalid_password":
+			httpapi.WriteBadRequest(w, r, "新密码未达到安全强度要求（至少 8 位且包含大小写字母、数字与特殊符号）。", nil)
+		case txErr.Error() == "invalid_action":
+			httpapi.WriteBadRequest(w, r, "员工账号管理仅支持 enable、disable、set_role、reset_password 或 delete 操作。", nil)
+		default:
+			if strings.HasPrefix(txErr.Error(), "密码") || strings.HasPrefix(txErr.Error(), "该密码") {
+				httpapi.WriteBadRequest(w, r, txErr.Error(), map[string]string{"password": txErr.Error()})
+				return
+			}
+			httpapi.WriteInternal(w, r)
 		}
-		httpapi.WriteInternal(w, r)
 		return
 	}
-	st := "disabled"
-	if active {
-		st = "active"
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": st, "reason": "员工账号状态已更新。"})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": finalState, "reason": "员工账号状态已更新。"})
 }

@@ -4,13 +4,25 @@ import path from "node:path";
 import BaseLayout from "../layouts/BaseLayout.astro";
 import { Alert } from "@linketic/ui";
 
+const appOrigin = import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173";
+const isLocalPreview =
+  !appOrigin || appOrigin.includes("127.0.0.1") || appOrigin.includes("localhost");
+
 const examplesDir = path.resolve(process.cwd(), "../../contracts/examples");
 const createUrlExample = fs.readFileSync(path.join(examplesDir, "create-url.json"), "utf8").trim();
 const createTextExample = fs.readFileSync(path.join(examplesDir, "create-text.json"), "utf8").trim();
 const conflictExample = fs.readFileSync(path.join(examplesDir, "conflict.json"), "utf8").trim();
 ---
 
-<BaseLayout title="开发者与 API · Linketic" description="Linketic 开发者快速开始、契约规范、合成请求示例与接口文档入口。">
+<BaseLayout
+  title="开发者与 API · Linketic"
+  description="Linketic 开发者快速开始、OpenAPI 3.1 契约规范、合成请求示例与接口文档入口。"
+  keywords="Linketic API,OpenAPI 3.1,开发者快速开始,curl 示例,错误响应规范"
+  breadcrumbs={[
+    { name: "首页", path: "/" },
+    { name: "开发者与 API", path: "/developers" },
+  ]}
+>
   <div class="site-container page-wide">
     <nav class="page-subnav" aria-label="开发者导航">
       <a href="/developers" class="page-subnav-link" aria-current="page">快速开始</a>
@@ -25,37 +37,50 @@ const conflictExample = fs.readFileSync(path.join(examplesDir, "conflict.json"),
     </div>
 
     <div style="margin-bottom:24px;">
-      <Alert tone="info" title="本地开发环境代理说明">
-        官网与控制台同源 <code>/api/v1</code> 代理至本地 <code>http://127.0.0.1:18080</code>，并显式拒绝 <code>/api/v1/staff/*</code>（返回 404）。控制台内已支持签发、轮换与撤销 API 密钥。
-      </Alert>
+      {isLocalPreview ? (
+        <Alert tone="info" title="本地开发环境代理说明">
+          官网与控制台同源 <code>/api/v1</code> 代理至本地 <code>http://127.0.0.1:18080</code>，并显式拒绝 <code>/api/v1/staff/*</code>（返回 404）。控制台内已支持签发、轮换与撤销 API 密钥。
+        </Alert>
+      ) : (
+        <Alert tone="info" title="正式 API 接入与安全隔离说明">
+          管理接口统一通过同源 <code>/api/v1</code> 网关提供，与访客跳转域名物理隔离，并拒绝外部调用任何运营管理接口（<code>/api/v1/staff/*</code> 返回 404）。请在控制台签发、轮换与撤销工作空间 API 密钥。
+        </Alert>
+      )}
     </div>
 
     <div class="two-col-grid" style="margin-bottom:24px;">
-      <div class="doc-card">
-        <h2 style="margin:0;font-size:18px;">创建短链示例（curl）</h2>
-        <pre class="code-block"><code>{`curl -X POST "https://<API_ORIGIN>/api/v1/workspaces/<WORKSPACE_ID>/resources" \\
+      <section class="dev-terminal">
+        <div class="dev-terminal-bar">
+          <div class="micro-demo-dots" aria-hidden="true"><span /><span /><span /></div>
+          <span class="lk-mono">POST /resources · curl</span>
+        </div>
+        <pre class="dev-terminal-code"><code>{`curl -X POST \\
+  "https://<API_ORIGIN>/api/v1/workspaces/<WORKSPACE_ID>/resources" \\
   -H "Authorization: Bearer <API_TOKEN_PLACEHOLDER>" \\
   -H "Content-Type: application/json" \\
   -H "Idempotency-Key: <UUID_V4>" \\
   -d '${createUrlExample}'`}</code></pre>
-      </div>
+      </section>
 
-      <div class="doc-card">
-        <h2 style="margin:0;font-size:18px;">创建阅后即焚文本示例</h2>
-        <pre class="code-block"><code>{createTextExample}</code></pre>
-      </div>
+      <section class="dev-terminal">
+        <div class="dev-terminal-bar">
+          <div class="micro-demo-dots" aria-hidden="true"><span /><span /><span /></div>
+          <span class="lk-mono">create-text.json</span>
+        </div>
+        <pre class="dev-terminal-code"><code>{createTextExample}</code></pre>
+      </section>
     </div>
 
-    <div class="doc-card" style="margin-bottom:24px;">
-      <h2 style="margin:0;font-size:18px;">标准错误响应（Problem Details）</h2>
-      <p style="margin:0;font-size:14px;color:var(--muted);">
-        所有错误统一返回 <code>application/problem+json</code> 与简体中文标题/详情，附带稳定 <code>code</code> 与 <code>request_id</code>：
-      </p>
-      <pre class="code-block"><code>{conflictExample}</code></pre>
-    </div>
+    <section class="dev-terminal" style="margin-bottom:24px;">
+      <div class="dev-terminal-bar">
+        <div class="micro-demo-dots" aria-hidden="true"><span /><span /><span /></div>
+        <span class="lk-mono">application/problem+json · 错误响应示例</span>
+      </div>
+      <pre class="dev-terminal-code"><code>{conflictExample}</code></pre>
+    </section>
 
     <div style="display:flex;gap:12px;flex-wrap:wrap;">
-      <a href="/docs" class="lk-btn lk-btn-primary">查看完整鉴权、分页与限流文档</a>
+      <a href="/docs" class="lk-btn lk-btn-primary"><span class="lk-btn-label">查看完整鉴权、分页与限流文档</span></a>
       <a href="/solutions/developers" class="lk-btn lk-btn-secondary">开发者方案示例</a>
     </div>
   </div>

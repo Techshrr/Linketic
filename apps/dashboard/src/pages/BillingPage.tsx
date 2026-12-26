@@ -4,6 +4,7 @@ import { useParams } from "@tanstack/react-router";
 import {
   Alert,
   Button,
+  CardGridSkeleton,
   ConfirmDialog,
   EmptyState,
   Field,
@@ -192,7 +193,7 @@ export function BillingPage() {
   if (loading) {
     return (
       <DashboardShell title="套餐与账单">
-        <div className="dash-panel p-8 text-center text-sm text-[var(--muted)]">加载中…</div>
+        <CardGridSkeleton count={4} />
       </DashboardShell>
     );
   }
@@ -253,13 +254,13 @@ export function BillingPage() {
         ) : (
           <>
             {/* 当前订阅与配额 */}
-            <section className="dash-panel space-y-4 p-6">
+            <section className="dash-panel space-y-5 p-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-base font-semibold text-[var(--fg)]">
+                <div className="space-y-1">
+                  <h2 className="text-base font-semibold tracking-tight text-[var(--fg)]">
                     当前套餐：{formatTierLabel(bill?.tier ?? currentWs.tier)}
                   </h2>
-                  <p className="mt-0.5 text-xs text-[var(--muted)]">
+                  <p className="text-xs text-[var(--muted)]">
                     计费模式：{formatBillModeLabel(bill?.mode ?? "free")} · 状态：{formatSubStatusLabel(bill?.status ?? "active")}
                     {bill?.renew_at ? ` · 下次续费：${formatDateTime(bill.renew_at)}` : ""}
                     {bill?.end_at ? ` · 到期时间：${formatDateTime(bill.end_at)}` : ""}
@@ -303,7 +304,7 @@ export function BillingPage() {
                 </div>
               </div>
 
-              <div className="grid gap-4 pt-2 md:grid-cols-2">
+              <div className="grid gap-5 border-t border-[var(--line)] pt-5 md:grid-cols-2">
                 {(bill?.usage ?? []).map((u) => {
                   const isByteMetric = u.metric === "bytes_stored" || u.metric === "bytes_egress";
                   return (
@@ -321,7 +322,7 @@ export function BillingPage() {
             </section>
 
             {/* 升级结账 */}
-            <section className="dash-panel max-w-2xl space-y-4 p-6">
+            <section className="dash-panel max-w-4xl space-y-4 p-6">
               <h2 className="text-base font-semibold text-[var(--fg)]">升级套餐（沙箱结账）</h2>
               <form className="space-y-4" onSubmit={handleCheckout}>
                 <div className="grid gap-3 sm:grid-cols-2">

@@ -1,91 +1,438 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
 import { HomeComposer } from "../components/HomeComposer";
-import { Icon } from "@linketic/ui";
+import { HomeFaq } from "../components/HomeFaq";
+import {
+  BurnAndBioDemo,
+  DynamicLinkDemo,
+  FileDecoupleDemo,
+} from "../components/HomeFeatureDemos";
+import { Icon, type IconName } from "@linketic/ui";
 
 const appOrigin = import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173";
+const registerHref = `${appOrigin.replace(/\/$/, "")}/register`;
+const siteOrigin = (
+  import.meta.env.PUBLIC_SITE_ORIGIN ||
+  Astro.site?.toString() ||
+  "https://www.linketic.com"
+).replace(/\/$/, "");
+
+const HOME_JSON_LD = [
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    name: "Linketic",
+    url: `${siteOrigin}/`,
+    applicationCategory: "BusinessApplication",
+    operatingSystem: "Web",
+    inLanguage: "zh-CN",
+    description:
+      "面向运营、开发者、创作者与团队的简体中文多租户链接与内容分发平台，统一提供短网址与二维码、受控文件分发、轻量文本与阅后即焚及个人主页 Bio。",
+    offers: {
+      "@type": "Offer",
+      price: "0",
+      priceCurrency: "USD",
+      description: "Free 免费基础版（公开预览沙箱草案，正式开售以最终公告为准）",
+    },
+    publisher: { "@id": `${siteOrigin}/#organization` },
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: [
+      {
+        "@type": "Question",
+        name: "绑定自有域名需要哪些 DNS 步骤？会影响原有主站吗？",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "系统为每个空间生成独立的 TXT 所有权验证令牌，并将特定子域名 CNAME 指向区域接入目标，验证通过后再进入证书签发流程；不会要求修改主站根记录或现有邮件 MX 记录。",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "新建或修改短链后为什么需要先通过安全审核？",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "为降低钓鱼欺诈、恶意跳转与违规分发风险，新建短链或变更目标网址后会自动进入安全审核，通过后再对外恢复跳转；已印刷二维码保持不变。",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "文件对象与公开分享链接为什么要分开管理？",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "对象与外链解耦后，您可以随时撤回公开外链而不删除私有对象存储中的原文件，并清晰区分已用容量与上传中预占额度。",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "阅后即焚文本和访问密码能阻止内容被保存吗？",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "阅后即焚仅保证在首次主动确认读取后停止再次交付并抹除密文；访问密码可限制未授权请求，但两者均无法阻止已获授权接收者在本地复制或截图。",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "访问统计按什么时区口径计算？是否包含机器人流量？",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "统计窗口与月度配额按 UTC 自然月计算，明确标示更新时间与估算口径，并支持区分常规访问与过滤流量。",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "团队成员离职后，之前创建的链接和凭证会怎样？",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "所有资产归属团队空间。移除成员后，其旧会话与相关凭证同步失效，已有链接、文件与域名安全留存于团队空间中。",
+        },
+      },
+    ],
+  },
+];
+
+interface MarqueeItem {
+  tag: string;
+  title: string;
+  meta: string;
+  icon: IconName;
+  href: string;
+}
+
+const MARQUEE_ITEMS: readonly MarqueeItem[] = [
+  {
+    tag: "活动短链 · 演示示例",
+    title: "s.gojet.test/launch-q4",
+    meta: "改目标不换二维码 · 安全审核通过",
+    icon: "url",
+    href: "/products/links",
+  },
+  {
+    tag: "安装包分发 · 演示示例",
+    title: "linketic-cli-v1.0.zip",
+    meta: "私有分片直传 · 公开链接独立启停",
+    icon: "file",
+    href: "/products/files",
+  },
+  {
+    tag: "阅后即焚 · 演示示例",
+    title: "维护窗口确认说明",
+    meta: "首次点击确认后返回明文并抹除密文",
+    icon: "text",
+    href: "/products/text",
+  },
+  {
+    tag: "创作者主页 · 演示示例",
+    title: "林越 · 产品笔记",
+    meta: "草稿与线上分离 · 双套可发布主题",
+    icon: "bio",
+    href: "/products/bio",
+  },
+  {
+    tag: "自有域名 · 演示示例",
+    title: "go.brand-demo.test",
+    meta: "TXT 所有权校验 · CNAME 证书跟踪",
+    icon: "domain",
+    href: "/solutions/teams",
+  },
+  {
+    tag: "权限审计 · 演示示例",
+    title: "4 角色协作空间",
+    meta: "离职成员会话与凭证同步失效",
+    icon: "security",
+    href: "/solutions/teams",
+  },
+];
+
+interface ScenarioCell {
+  title: string;
+  desc: string;
+  href: string;
+  cta: string;
+  icon: IconName;
+}
+
+const SCENARIO_CELLS: readonly ScenarioCell[] = [
+  {
+    title: "营销投放短链",
+    desc: "统一维护多渠道落地页、自定义别名与有效期；印刷物料上的二维码无需返工即可随时切换目标。",
+    href: "/products/links",
+    cta: "了解短网址",
+    icon: "url",
+  },
+  {
+    title: "构建产物分发",
+    desc: "大文件分片上传并校验完整性，通过安全扫描后才允许公开分享；额度已用与预占分离显示。",
+    href: "/products/files",
+    cta: "了解文件分发",
+    icon: "file",
+  },
+  {
+    title: "技术文档与密文",
+    desc: "支持纯文本、Markdown 与 JSON 语法检查；敏感配置说明可开启访问密码或阅后即焚单次销毁。",
+    href: "/products/text",
+    cta: "了解文本能力",
+    icon: "text",
+  },
+  {
+    title: "创作者导航主页",
+    desc: "聚合作品、课程、社群与联络方式，实时预览桌面与移动端排版，发布前不影响线上访客。",
+    href: "/products/bio",
+    cta: "了解个人主页",
+    icon: "bio",
+  },
+  {
+    title: "品牌私有域名",
+    desc: "公共域名只读保护，自有域名通过向导逐项核验 DNS 记录，避免误改主站根记录或邮件解析。",
+    href: "/solutions/teams",
+    cta: "了解域名治理",
+    icon: "domain",
+  },
+  {
+    title: "团队权限与审计",
+    desc: "区分所有者、管理员、成员与只读四种角色，所有资产归属团队空间，关键变更记入审计流水。",
+    href: "/solutions/teams",
+    cta: "了解团队方案",
+    icon: "security",
+  },
+];
+
+const ARCH_METRICS = [
+  {
+    label: "双域物理隔离",
+    detail: "控制面、访客网关与员工后台独立部署与认证，互不穿透。",
+  },
+  {
+    label: "一次性原子核销",
+    detail: "邮箱验证、交接票据、验证码与阅后即焚均采用一次性消费。",
+  },
+  {
+    label: "全链路操作审计",
+    detail: "新建、改目标、停用、成员变更与域名接入均留存审计记录。",
+  },
+  {
+    label: "UTC 透明配额",
+    detail: "月度创建与流量按 UTC 自然月计算，耗尽自动停发不偷扣。",
+  },
+] as const;
 ---
 
-<BaseLayout title="Linketic · 一个链接，分享网址、文件、文本和主页">
-  <section class="hero-section" aria-labelledby="hero-heading">
-    <div class="site-container">
+<BaseLayout
+  title="Linketic · 一个链接，分享网址、文件、文本和主页。"
+  description="面向运营、开发者、创作者与团队的多租户链接与内容分发平台：短网址与真码二维码、受控文件直链、加密文本与阅后即焚、个人主页 Bio 与品牌自有域名。"
+  keywords="Linketic,短网址,二维码生成,文件分发,阅后即焚,个人主页 Bio,自定义域名,多租户链接平台"
+  heroOverDark={true}
+  jsonLd={HOME_JSON_LD}
+>
+  {/* Section 1：纯净光学双世界 Hero + 极简聚焦工作台 + 轻量化跑马灯 */}
+  <section class="hero-stage" aria-labelledby="hero-heading">
+    <div class="hero-grid-bg" aria-hidden="true"></div>
+    <div class="hero-aurora" aria-hidden="true"></div>
+
+    <div class="site-container hero-stage-inner">
       <div class="hero-header">
-        <h1 id="hero-heading" class="hero-title">
-          一个链接，<br class="hero-title-br" />分享网址、文件、文本和主页。
+        <h1 id="hero-heading" class="lk-display hero-title hero-seq-1">
+          一个链接，<br /><span class="hero-gradient-text">分享网址、文件、文本和主页。</span>
         </h1>
-        <p class="hero-subtitle">
-          一次创建，统一管理短链、受控文件、轻量文本与个人主页；发布后可随时修改目标、查看用量、交接成员或暂停访问。
+        <p class="lk-lead hero-subtitle hero-seq-2">
+          统一管理短链、受控文件、轻量文本与个人主页；发布后可随时修改目标、核对用量或暂停访问。
         </p>
       </div>
 
-      <HomeComposer client:load appOrigin={appOrigin} previewDomain="s.gojet.test" />
+      <div class="hero-seq-3">
+        <HomeComposer client:load appOrigin={appOrigin} />
+      </div>
     </div>
-  </section>
 
-  <section class="section-block" aria-labelledby="capabilities-heading">
-    <div class="site-container">
-      <div class="section-heading">
-        <h2 id="capabilities-heading">四类分享形态，一套管理工作台</h2>
-        <p>
-          无论是活动投放、文档交付还是个人名片页，都在同一空间内统一维护访问状态与审计记录。
-        </p>
-      </div>
-
-      <div class="feature-grid">
-        <article class="feature-card">
-          <div class="feature-card-head">
-            <Icon name="url" size="toolbar" className="feature-icon-inline" />
-            <h3>短网址与二维码</h3>
-          </div>
-          <p>支持自定义别名、有效期与暂停恢复。更新目标地址无需重新更换二维码。</p>
-        </article>
-
-        <article class="feature-card">
-          <div class="feature-card-head">
-            <Icon name="file" size="toolbar" className="feature-icon-inline" />
-            <h3>受控文件分发</h3>
-          </div>
-          <p>文件对象与公开分享状态分开管理，支持撤回公开链接、查看存储已用与预占。</p>
-        </article>
-
-        <article class="feature-card">
-          <div class="feature-card-head">
-            <Icon name="text" size="toolbar" className="feature-icon-inline" />
-            <h3>轻量文本与代码</h3>
-          </div>
-          <p>快速分享说明文档或日志片段，可设置访问密码与过期时间，便于协作核对。</p>
-        </article>
-
-        <article class="feature-card">
-          <div class="feature-card-head">
-            <Icon name="bio" size="toolbar" className="feature-icon-inline" />
-            <h3>创作者与团队主页</h3>
-          </div>
-          <p>草稿与线上版本分离，支持移动端阅读与全程键盘操作排序。</p>
-        </article>
+    <div class="showcase-marquee" aria-label="核心能力演示示例滚动展示">
+      <div class="showcase-marquee-track">
+        {[...MARQUEE_ITEMS, ...MARQUEE_ITEMS].map((item, idx) => (
+          <a
+            href={item.href}
+            class="showcase-marquee-card"
+            aria-hidden={idx >= MARQUEE_ITEMS.length ? "true" : undefined}
+            tabIndex={idx >= MARQUEE_ITEMS.length ? -1 : undefined}
+          >
+            <Icon name={item.icon} size="inline" className="showcase-marquee-icon" />
+            <span class="showcase-marquee-copy">
+              <span class="showcase-marquee-tag">{item.tag}</span>
+              <span class="showcase-marquee-title">{item.title}</span>
+              <span class="showcase-marquee-meta">{item.meta}</span>
+            </span>
+          </a>
+        ))}
       </div>
     </div>
   </section>
 
-  <section class="section-block" aria-labelledby="governance-heading">
+  {/* Section 2：三屏产品实景玻璃窗口微演示 */}
+  <section class="feature-stagger-section" aria-labelledby="stagger-heading">
     <div class="site-container">
-      <div class="section-heading">
-        <h2 id="governance-heading">为持续运营与团队协作设计</h2>
-        <p>从域名归属到成员变更，每一步都有明确的权限边界与可追溯记录。</p>
+      <div class="section-center-head" data-lk-reveal>
+        <h2 id="stagger-heading" class="lk-h1">从创建到撤回，每类分享都有清晰秩序</h2>
+        <p class="lk-lead">将散落在不同工具里的短链、文件托管、临时文本与个人导航页收敛至同一安全工作空间。</p>
       </div>
 
-      <div class="capability-split">
-        <div class="capability-item">
-          <h3>品牌域名</h3>
-          <p>公共域名只读保护，自有域名通过向导校验 DNS 记录并跟踪续签状态。</p>
+      <article class="stagger-row">
+        <div class="stagger-visual" data-lk-reveal>
+          <DynamicLinkDemo client:load />
         </div>
-        <div class="capability-item">
-          <h3>访问统计</h3>
-          <p>明确标示 UTC 统计窗口、更新时间和估算口径，区分常规访问与过滤流量。</p>
+        <div class="stagger-copy" data-lk-reveal data-lk-stagger="1">
+          <h3 class="lk-h2">短网址与二维码，改目标无需返工</h3>
+          <p class="lk-body">
+            支持自定义别名、访问密码、过期时间与一键暂停恢复。修改目标网址后自动重新触发安全审核，通过即恢复跳转，已印刷海报上的二维码始终有效。
+          </p>
+          <ul class="stagger-points">
+            <li>支持导出前本地解码核验，防止错印错链</li>
+            <li>所有新建与目标变更完整记录空间审计日志</li>
+            <li>到期自动切换为清晰说明页，杜绝死链报错</li>
+          </ul>
+          <a href="/products/links" class="lk-btn lk-btn-secondary">
+            <span class="lk-btn-label">了解短网址</span>
+          </a>
         </div>
-        <div class="capability-item">
-          <h3>团队权限与审计</h3>
-          <p>区分所有者、管理员、成员与只读角色；移除离职成员后旧会话与凭证同步失效。</p>
+      </article>
+
+      <article class="stagger-row stagger-row-reverse">
+        <div class="stagger-visual" data-lk-reveal>
+          <FileDecoupleDemo client:load />
+        </div>
+        <div class="stagger-copy" data-lk-reveal data-lk-stagger="1">
+          <h3 class="lk-h2">受控文件分发，对象与外链彻底解耦</h3>
+          <p class="lk-body">
+            文件上传至私有对象存储，通过哈希校验与安全扫描后方可生成公开分享链接。您可以随时撤回外链而保留原文件，并清晰区分已用容量与上传中预占额度。
+          </p>
+          <ul class="stagger-points">
+            <li>支持大文件分片上传与断网续传，降低失败成本</li>
+            <li>回收站保留与彻底清理独立确认，杜绝误删</li>
+            <li>月度出口流量按 UTC 自然月统计，耗尽自动停发不偷扣</li>
+          </ul>
+          <a href="/products/files" class="lk-btn lk-btn-secondary">
+            <span class="lk-btn-label">了解文件分发</span>
+          </a>
+        </div>
+      </article>
+
+      <article class="stagger-row">
+        <div class="stagger-visual" data-lk-reveal>
+          <BurnAndBioDemo client:load />
+        </div>
+        <div class="stagger-copy" data-lk-reveal data-lk-stagger="1">
+          <h3 class="lk-h2">轻量文本与个人主页，安全且体面</h3>
+          <p class="lk-body">
+            文本分享支持纯文本、Markdown、代码与 JSON 校验，并可启用单次确认消费防止邮件预取误毁；创作者主页将草稿与线上版本隔离，内置双套可发布主题并支持移动端实时预览。
+          </p>
+          <ul class="stagger-points">
+            <li>阅后即焚仅在首次主动确认后解密一次并立即抹除密文</li>
+            <li>主页模块支持键盘排序与私有域名根路径绑定</li>
+            <li>可按套餐隐藏底部平台标识，保持品牌统一</li>
+          </ul>
+          <div class="stagger-btn-row">
+            <a href="/products/text" class="lk-btn lk-btn-secondary">
+              <span class="lk-btn-label">了解文本与密文</span>
+            </a>
+            <a href="/products/bio" class="lk-btn lk-btn-ghost">
+              <span class="lk-btn-label">了解个人主页</span>
+            </a>
+          </div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  {/* Section 3：1px 细线 Bento 场景矩阵（柔和光标追光） */}
+  <section class="scenarios-section" aria-labelledby="scenarios-heading">
+    <div class="site-container">
+      <div class="section-center-head" data-lk-reveal>
+        <h2 id="scenarios-heading" class="lk-h1">覆盖个人创作到企业协作的常用分发场景</h2>
+        <p class="lk-lead">每项能力都配有清晰的权限边界、独立安全默认与可查证的操作记录。</p>
+      </div>
+
+      <div class="matrix-grid" data-lk-reveal>
+        {SCENARIO_CELLS.map((cell) => (
+          <a href={cell.href} class="matrix-cell" data-lk-spotlight>
+            <span class="matrix-cell-icon" aria-hidden="true">
+              <Icon name={cell.icon} size="toolbar" />
+            </span>
+            <h3 class="lk-h3">{cell.title}</h3>
+            <p class="lk-body matrix-cell-desc">{cell.desc}</p>
+            <span class="matrix-cell-cta">{cell.cta}</span>
+          </a>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  {/* Section 4：结构化双栏「信任与团队治理」（零拼图补丁，左 2×2 光学玻璃架构卡） */}
+  <section class="trust-section" aria-labelledby="governance-heading">
+    <div class="site-container trust-grid">
+      <div class="arch-grid" data-lk-reveal>
+        {ARCH_METRICS.map((item, idx) => (
+          <div class="arch-card" data-lk-spotlight data-lk-reveal data-lk-stagger={idx}>
+            <span class="arch-card-index lk-mono">0{idx + 1}</span>
+            <h3 class="lk-h3">{item.label}</h3>
+            <p class="lk-caption">{item.detail}</p>
+          </div>
+        ))}
+      </div>
+
+      <div class="trust-content" data-lk-reveal data-lk-stagger="1">
+        <h2 id="governance-heading" class="lk-h1">为持续运营与团队协作设计</h2>
+        <p class="lk-lead">
+          从域名归属到离职交接，每一步都有清晰的权限边界、可核对口径与审计记录。
+        </p>
+        <div class="trust-list">
+          <div class="trust-item">
+            <h3 class="lk-h3">品牌域名保护</h3>
+            <p class="lk-body">公共域名只读保护，自有域名通过向导逐项核验 TXT 所有权与 CNAME 接入目标，并跟踪证书签发与续签提醒。</p>
+          </div>
+          <div class="trust-item">
+            <h3 class="lk-h3">透明 UTC 统计口径</h3>
+            <p class="lk-body">明确标示 UTC 统计窗口、更新时间和估算口径，支持区分常规访问与过滤流量，不虚构实时指标或成功率。</p>
+          </div>
+          <div class="trust-item">
+            <h3 class="lk-h3">离职权限同步收回</h3>
+            <p class="lk-body">区分所有者、管理员、成员与只读角色；移除离职成员后旧会话与相应凭证同步失效，资产留存团队空间。</p>
+          </div>
+        </div>
+        <div class="trust-cta-row">
+          <a href={registerHref} class="lk-btn lk-btn-primary">
+            <span class="lk-btn-label">创建免费工作空间</span>
+          </a>
+          <a href="/solutions/teams" class="lk-btn lk-btn-secondary">
+            <span class="lk-btn-label">了解团队方案</span>
+          </a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  {/* Section 5：暖纸感 FAQ 手风琴 */}
+  <section class="cream-band" aria-labelledby="home-faq-heading">
+    <div class="site-container cream-faq-grid">
+      <div class="cream-faq-intro" data-lk-reveal>
+        <h2 id="home-faq-heading" class="lk-h1">常见问题</h2>
+        <p class="lk-lead">关于域名验证、安全审核、文件隔离与团队权限的直白说明。</p>
+        <a href="/help" class="cream-faq-more">查看完整帮助中心</a>
+      </div>
+      <HomeFaq client:load />
+    </div>
+  </section>
+
+  {/* Section 6：日间晴空通透缎面玻璃大卡（亮度 >0.65）/ 夜间深空曜石极光大卡 */}
+  <section class="closing-stage" aria-labelledby="closing-cta-heading">
+    <div class="site-container">
+      <div class="closing-card" data-lk-spotlight data-lk-reveal>
+        <h2 id="closing-cta-heading" class="lk-h1">把散落各处的分享收归清晰一处</h2>
+        <p class="lk-lead">从一条可随时暂停与核对的短链开始，按需扩展自有域名、文件托管与团队协作。</p>
+        <div class="closing-cta-actions">
+          <a href={registerHref} class="lk-btn lk-btn-primary lk-btn-lg">
+            <span class="lk-btn-label">立即开始使用</span>
+          </a>
+          <a href="/pricing" class="lk-btn lk-btn-secondary lk-btn-lg">
+            <span class="lk-btn-label">查看套餐与定价</span>
+          </a>
         </div>
       </div>
     </div>

@@ -9,7 +9,9 @@ import {
   CopyField,
   EmptyState,
   Field,
+  PasswordInput,
   Select,
+  Skeleton,
   StatusBadge,
   TextArea,
   TextInput,
@@ -139,7 +141,10 @@ export function TextPage() {
   if (loading) {
     return (
       <DashboardShell title="文本分享">
-        <div className="dash-panel p-8 text-center text-sm text-[var(--muted)]">加载中…</div>
+        <div className="dash-panel space-y-3 p-6">
+          <Skeleton width="28%" height={20} />
+          <Skeleton lines={5} height={14} />
+        </div>
       </DashboardShell>
     );
   }
@@ -385,7 +390,7 @@ export function TextPage() {
               <Alert tone="ok">JSON 语法校验通过。</Alert>
             ) : null}
 
-            <div className="space-y-2.5 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] p-4">
+            <div data-active={burn ? "true" : "false"} className="dash-burn-card space-y-2.5 p-4">
               <label className="flex cursor-pointer items-start gap-2.5 text-sm text-[var(--fg)]">
                 <input
                   type="checkbox"
@@ -421,9 +426,8 @@ export function TextPage() {
 
             <Field label="访问密码（可选）" help="访客解锁后方可查看正文（阅后即焚模式需先解锁再确认消费）">
               {(props) => (
-                <TextInput
+                <PasswordInput
                   {...props}
-                  type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="可选，6–128 位字符"
@@ -433,7 +437,7 @@ export function TextPage() {
 
             <Button
               type="submit"
-              variant="primary"
+              variant={burn ? "danger" : "primary"}
               fullWidth
               disabled={!canWrite || overLimit}
               pending={submitting}

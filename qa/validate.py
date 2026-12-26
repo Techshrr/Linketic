@@ -43,7 +43,7 @@ layout_html=read('product/mail/layout.html')
 layout_txt=read('product/mail/layout.txt')
 import html
 from html.parser import HTMLParser
-assert len(mail)==37 and 'lang="zh-CN"' in layout_html
+assert len(mail)==40 and 'lang="zh-CN"' in layout_html
 assert 'locale' not in json.dumps(spec) and 'locale' not in read('db/postgres/001_core.sql')
 assert 'language' not in load('product/ui/icons.json')['mapping']
 for key,item in mail.items():

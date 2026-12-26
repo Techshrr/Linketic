@@ -3,7 +3,15 @@ import BaseLayout from "../../layouts/BaseLayout.astro";
 const appOrigin = import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173";
 ---
 
-<BaseLayout title="团队协作方案 · Linketic" description="了解市场与运营团队如何在同一空间内管理短链、品牌域名、成员权限与交接。">
+<BaseLayout
+  title="团队协作方案 · Linketic"
+  description="了解市场与运营团队如何在同一多租户空间内管理短链、品牌自有域名、4 角色权限、审计流水与离职交接。"
+  keywords="团队短链管理,品牌域名,多租户权限,审计日志,Linketic"
+  breadcrumbs={[
+    { name: "首页", path: "/" },
+    { name: "团队协作方案", path: "/solutions/teams" },
+  ]}
+>
   <div class="site-container page-wide">
     <nav class="page-subnav" aria-label="解决方案切换">
       <a href="/solutions/teams" class="page-subnav-link" aria-current="page">团队与运营</a>
@@ -42,8 +50,8 @@ const appOrigin = import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173";
         模板组合：品牌短域 + 文件夹分类 + 30 天到期备用页。登录后前往控制台 <code>/w/{"{空间标识}"}/resources</code> 与 <code>/members</code> 开始配置。
       </p>
       <div style="display:flex;gap:12px;flex-wrap:wrap;">
-        <a href={`${appOrigin.replace(/\/$/, "")}/register`} class="lk-btn lk-btn-primary">创建团队空间</a>
-        <a href="/pricing" class="lk-btn lk-btn-secondary">查看席位与配额</a>
+        <a href={`${appOrigin.replace(/\/$/, "")}/register`} class="lk-btn lk-btn-primary"><span class="lk-btn-label">创建团队空间</span></a>
+        <a href="/pricing" class="lk-btn lk-btn-secondary"><span class="lk-btn-label">查看席位与配额</span></a>
       </div>
     </div>
   </div>

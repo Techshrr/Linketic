@@ -383,6 +383,7 @@ func (s *Service) renderBurnConfirmPage(w http.ResponseWriter, r *http.Request, 
 	if r.Method == http.MethodHead {
 		return
 	}
+	flameHead := `<div class="head-row"><div class="icon-mark tone-err" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5c.8 3.2 4.5 5 5.6 8.8A6 6 0 1 1 6.2 13c0-2.6 1.5-4.8 3.1-6.5-.1 1.6.7 2.8 1.6 3.3-.2-2.6.5-5.3 1.1-7.3Z"/></svg></div><span class="status-pill"><span class="dot dot-err" aria-hidden="true"></span>仅限一次</span></div>`
 	page := fmt.Sprintf(`<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -394,19 +395,228 @@ func (s *Service) renderBurnConfirmPage(w http.ResponseWriter, r *http.Request, 
 </head>
 <body>
 <main>
+%s
 <h1>阅后即焚内容</h1>
 <p>该分享仅允许读取一次。打开后服务端将永久清除密文，任何后续刷新、转发或重复打开都将失效。</p>
 <form method="post" action="/_lk/consume">
 <input type="hidden" name="challenge" value="%s">
-<button type="submit">读取一次，打开后即失效</button>
+<button type="submit" class="btn-burn">读取一次，打开后即失效</button>
 </form>
 <p class="hint">服务端仅保证一次领取；请自行确认浏览环境安全。</p>
-<footer>由 Linketic 提供单次销毁保护 · <a href="/_lk/report">举报异常链接</a></footer>
+<footer><span>由 Linketic 提供单次销毁保护</span><a href="/_lk/report">举报异常链接</a></footer>
 </main>
 </body>
-</html>`, commonPageCSS, htmltpl.EscapeString(challenge))
+</html>`, commonPageCSS, flameHead, htmltpl.EscapeString(challenge))
 	_, _ = w.Write([]byte(page))
 }
+
+const textReaderCSS = `
+:root{
+  color-scheme:light dark;
+  --bg:#f2f5fc;
+  --bg-glow:radial-gradient(ellipse 68% 48% at 18% 0%,rgba(37,99,235,0.09),transparent 62%),radial-gradient(ellipse 56% 42% at 86% 6%,rgba(6,182,212,0.08),transparent 60%),radial-gradient(ellipse 52% 40% at 52% 100%,rgba(99,102,241,0.06),transparent 64%);
+  --card:rgba(255,255,255,0.88);
+  --code-bg:#eaf0fa;
+  --ink:#0b1224;
+  --muted:#4b5a78;
+  --line:rgba(37,99,235,0.12);
+  --accent:#06b6d4;
+  --accent-ink:#0e7490;
+  --focus:#2563eb;
+  --ok:#15803d;
+  --warn:#b45309;
+  --warn-bg:#f8f5ef;
+  --warn-line:rgba(180,83,9,0.18);
+  --glass-blur:14px;
+  --shadow:0 16px 40px -8px rgba(15,23,42,0.10),0 4px 12px rgba(37,99,235,0.06),inset 0 1px 0 rgba(255,255,255,0.96);
+  --scroll-thumb:rgba(75,90,120,0.28);
+  --ease-out:cubic-bezier(0.23,1,0.32,1);
+}
+@media(prefers-color-scheme:dark){
+  :root{
+    --bg:#060913;
+    --bg-glow:radial-gradient(ellipse 68% 48% at 18% 0%,rgba(59,130,246,0.14),transparent 62%),radial-gradient(ellipse 56% 42% at 86% 8%,rgba(34,211,238,0.10),transparent 60%),radial-gradient(ellipse 54% 40% at 50% 100%,rgba(99,102,241,0.10),transparent 64%);
+    --card:rgba(13,19,36,0.82);
+    --code-bg:#10182d;
+    --ink:#f3f7ff;
+    --muted:#94a7c8;
+    --line:rgba(96,165,250,0.16);
+    --accent:#22d3ee;
+    --accent-ink:#67e8f9;
+    --focus:#38bdf8;
+    --ok:#4ade80;
+    --warn:#fbbf24;
+    --warn-bg:#131724;
+    --warn-line:rgba(251,191,36,0.22);
+    --glass-blur:16px;
+    --shadow:0 22px 54px -10px rgba(2,6,23,0.72),0 4px 14px rgba(2,6,23,0.44),inset 0 1px 0 rgba(255,255,255,0.10);
+    --scroll-thumb:rgba(148,167,200,0.32);
+  }
+}
+*{box-sizing:border-box}
+::selection{background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--ink)}
+html{min-height:100%}
+body{
+  margin:0;
+  min-height:100vh;
+  overflow-x:hidden;
+  background-color:var(--bg);
+  background-image:var(--bg-glow);
+  background-attachment:fixed;
+  color:var(--ink);
+  font:14px/1.68 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","HarmonyOS Sans SC","Microsoft YaHei",sans-serif;
+  padding:32px 16px 48px;
+}
+main{
+  max-width:820px;
+  margin:0 auto;
+  background:var(--card);
+  -webkit-backdrop-filter:blur(var(--glass-blur));
+  backdrop-filter:blur(var(--glass-blur));
+  border:1px solid var(--line);
+  border-radius:14px;
+  padding:24px 28px 20px;
+  box-shadow:var(--shadow);
+  animation:lk-rise 220ms var(--ease-out) both;
+}
+.head{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  margin-bottom:20px;
+  padding-bottom:16px;
+  border-bottom:1px solid var(--line);
+}
+.head-title{display:flex;align-items:center;gap:10px;min-width:0}
+.doc-ico{
+  width:32px;
+  height:32px;
+  border-radius:8px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  background:var(--code-bg);
+  border:1px solid var(--line);
+  color:var(--ink);
+  flex-shrink:0;
+}
+h1{font-size:18px;font-weight:600;margin:0;letter-spacing:-0.015em;line-height:1.32;color:var(--ink)}
+.head-meta{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.meta-pill{
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  font-size:12px;
+  font-weight:500;
+  line-height:1;
+  padding:5px 10px;
+  border-radius:999px;
+  background:var(--code-bg);
+  border:1px solid var(--line);
+  color:var(--muted);
+  white-space:nowrap;
+}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--muted);flex-shrink:0}
+.dot-ok{background:var(--ok)}
+.dot-warn{background:var(--warn)}
+.burn-warn{
+  display:flex;
+  align-items:flex-start;
+  gap:10px;
+  background:var(--warn-bg);
+  border:1px solid var(--warn-line);
+  color:var(--ink);
+  border-radius:8px;
+  padding:11px 13px;
+  margin-bottom:18px;
+  font-size:13px;
+  line-height:1.55;
+}
+.burn-warn svg{flex-shrink:0;margin-top:2px;color:var(--warn)}
+pre{
+  margin:0;
+  background:var(--code-bg);
+  border-radius:10px;
+  padding:16px 18px;
+  overflow-x:auto;
+  font:13.5px/1.72 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono",monospace;
+  font-variant-numeric:tabular-nums;
+  color:var(--ink);
+  white-space:pre-wrap;
+  word-break:break-word;
+  scrollbar-width:thin;
+  scrollbar-color:var(--scroll-thumb) transparent;
+}
+.md{max-width:72ch;color:var(--ink);font-size:15px;line-height:1.72}
+.md h1,.md h2,.md h3,.md h4{margin:22px 0 10px;line-height:1.35;text-wrap:balance;letter-spacing:-0.01em}
+.md h1:first-child,.md h2:first-child,.md h3:first-child{margin-top:0}
+.md p{margin:10px 0}
+.md blockquote{
+  margin:12px 0;
+  padding:10px 14px;
+  border:1px solid var(--line);
+  border-radius:8px;
+  background:var(--code-bg);
+  color:var(--muted);
+}
+.md code{
+  background:var(--code-bg);
+  padding:2px 6px;
+  border-radius:5px;
+  font:0.9em/1.4 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;
+}
+.md pre{margin:12px 0}
+.md pre code{background:transparent;padding:0;font-size:13.5px}
+.md ul{padding-left:22px;margin:10px 0}
+.md li{margin:4px 0}
+.img-blocked{
+  display:inline-flex;
+  align-items:center;
+  font-size:13px;
+  line-height:1.4;
+  color:var(--muted);
+  background:var(--code-bg);
+  border:1px solid var(--line);
+  padding:2px 8px;
+  border-radius:6px;
+}
+a{
+  color:var(--accent-ink);
+  text-decoration:underline;
+  text-underline-offset:3px;
+  transition:color 160ms var(--ease-out);
+}
+@media(hover:hover) and (pointer:fine){a:hover{color:var(--ink)}}
+a:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+footer{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  font-size:13px;
+  line-height:1.55;
+  color:var(--muted);
+  border-top:1px solid var(--line);
+  padding-top:14px;
+  margin-top:22px;
+}
+@keyframes lk-rise{
+  from{opacity:0.9;transform:translateY(8px)}
+  to{opacity:1;transform:translateY(0)}
+}
+@media(max-width:520px){
+  body{padding:18px 12px 32px}
+  main{padding:18px 16px 16px}
+  pre{padding:14px}
+}
+@media(prefers-reduced-motion:reduce){
+  main{animation:none}
+  a{transition-duration:100ms;transition-property:opacity,color}
+}
+`
 
 func (s *Service) renderTextPage(w http.ResponseWriter, r *http.Request, format, language, content string, burned bool) {
 	setSafeVisitorHeaders(w)
@@ -439,10 +649,14 @@ func (s *Service) renderTextPage(w http.ResponseWriter, r *http.Request, format,
 		bodyHTML = fmt.Sprintf(`<pre>%s</pre>`, htmltpl.EscapeString(content))
 	}
 
+	statusPill := `<span class="meta-pill"><span class="dot dot-ok" aria-hidden="true"></span>安全只读</span>`
 	burnBanner := ""
 	if burned {
-		burnBanner = `<div class="burn-warn" role="alert">此内容为阅后即焚分享，服务端已永久销毁密文。关闭或刷新本页后将无法再次查看，请立即妥善保存所需信息。</div>`
+		statusPill = `<span class="meta-pill"><span class="dot dot-warn" aria-hidden="true"></span>已销毁 · 仅本次可见</span>`
+		burnBanner = `<div class="burn-warn" role="alert"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9.5v4.5"/><path d="M12 17h.01"/></svg><span>此内容为阅后即焚分享，服务端已永久销毁密文。关闭或刷新本页后将无法再次查看，请立即妥善保存所需信息。</span></div>`
 	}
+
+	docIcon := `<div class="doc-ico" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/></svg></div>`
 
 	page := fmt.Sprintf(`<!DOCTYPE html>
 <html lang="zh-CN">
@@ -451,34 +665,20 @@ func (s *Service) renderTextPage(w http.ResponseWriter, r *http.Request, format,
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <title>分享文本 · Linketic</title>
-<style>
-body{margin:0;background:#f4f6fa;color:#172033;font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;padding:24px;box-sizing:border-box}
-main{max-width:860px;margin:0 auto;background:#fff;border:1px solid #dce1e9;border-radius:12px;padding:28px;box-shadow:0 4px 16px rgba(15,23,42,.05)}
-.head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid #e2e8f0}
-h1{font-size:20px;margin:0}
-.badge{font-size:12px;padding:3px 10px;border-radius:999px;background:#eef2ff;color:#1e40af;font-weight:600}
-.burn-warn{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:8px;padding:12px 14px;margin-bottom:16px;font-size:14px}
-pre{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:16px;overflow-x:auto;font:14px/1.6 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;white-space:pre-wrap;word-break:break-word;margin:0}
-.md h1,.md h2,.md h3,.md h4{margin:16px 0 8px}
-.md p{margin:8px 0}
-.md blockquote{margin:10px 0;padding:8px 14px;border-left:3px solid #94a3b8;background:#f8fafc;color:#475569}
-.md code{background:#f1f5f9;padding:2px 5px;border-radius:4px;font-size:.92em}
-.md pre code{background:transparent;padding:0}
-.md ul{padding-left:22px}
-.img-blocked{display:inline-block;font-size:13px;color:#64748b;background:#f1f5f9;padding:2px 8px;border-radius:4px}
-a{color:#1649c6}
-footer{font-size:13px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:14px;margin-top:20px}
-</style>
+<style>%s</style>
 </head>
 <body>
 <main>
-<div class="head"><h1>分享文本</h1><span class="badge">%s</span></div>
+<header class="head">
+<div class="head-title">%s<h1>分享文本</h1></div>
+<div class="head-meta"><span class="meta-pill">%s</span>%s</div>
+</header>
 %s
 %s
-<footer>由 Linketic 提供安全文本展示（禁止检索与脚本执行） · <a href="/_lk/report">举报异常链接</a></footer>
+<footer><span>由 Linketic 提供安全文本展示（禁止检索与脚本执行）</span><a href="/_lk/report">举报异常链接</a></footer>
 </main>
 </body>
-</html>`, htmltpl.EscapeString(badge), burnBanner, bodyHTML)
+</html>`, textReaderCSS, docIcon, htmltpl.EscapeString(badge), statusPill, burnBanner, bodyHTML)
 	_, _ = w.Write([]byte(page))
 }
 

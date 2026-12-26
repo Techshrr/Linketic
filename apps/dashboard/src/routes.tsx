@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   Link,
   Outlet,
@@ -6,39 +6,58 @@ import {
   createRoute,
   createRouter,
   useNavigate,
+  useRouterState,
   useSearch,
 } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import {
   Alert,
   Button,
+  CaptchaWidget,
+  CardGridSkeleton,
   EmptyState,
   Field,
   Icon,
+  PageSkeleton,
+  PasswordInput,
+  PasswordStrengthMeter,
+  QuotaBar,
   StatusBadge,
   TextInput,
+  evaluatePasswordStrength,
+  type CaptchaSubmission,
+  type IconName,
 } from "@linketic/ui";
 import { DashboardShell } from "./components/DashboardShell";
 import {
   ApiError,
   createIdempotencyKey,
+  ensureCsrf,
   fetchLegalPolicies,
+  fetchWorkspaceDomains,
+  fetchWorkspaceResources,
   formatApiError,
+  listCustomerTickets,
   readPendingHandoffTicket,
   registerAccount,
   resendVerificationEmail,
   verifyEmailToken,
   type PolicyItem,
 } from "./lib/api";
+import { listNotifications } from "./lib/apiM2";
+import { getWorkspaceBill } from "./lib/apiM7";
 import { useAuth } from "./lib/auth";
 import { useScope } from "./lib/scope";
-import { formatRoleLabel } from "./lib/resourceStatus";
-import { formatTierNameZh, getWebLegalUrl } from "./lib/meta";
+import { formatDateTime, formatRoleLabel, getResourceStatusMeta } from "./lib/resourceStatus";
+import { formatDecimalBytes, formatTierNameZh, getWebLegalUrl, isLocalHostname } from "./lib/meta";
+import { safeNextPath } from "./lib/redirect";
 import {
   AuthLayout,
   ForgotPasswordPage,
   GithubCallbackPage,
   LoginPage,
   ResetPasswordPage,
+  triggerShake,
 } from "./pages/AuthPages";
 import {
   NotificationsPrefPage,
@@ -53,6 +72,7 @@ import {
   WorkspaceSettingsPage,
 } from "./pages/WorkspacePages";
 import { AppealsPage, InboxPage } from "./pages/InboxAppealsPages";
+import { TicketsPage } from "./pages/TicketsPage";
 import { WorkspaceResourcesPage } from "./pages/WorkspaceResourcesPage";
 import { ResourceDetailPage } from "./pages/ResourceDetailPage";
 import { TrashPage } from "./pages/TrashPage";
@@ -64,141 +84,569 @@ import { AnalyticsPage } from "./pages/AnalyticsPage";
 import { DevelopersPage } from "./pages/DevelopersPage";
 import { BillingPage } from "./pages/BillingPage";
 
+/**
+ * 强制未登录守卫：加载中仅渲染极简居中状态（绝不闪侧栏）；
+ * 未登录立即跳转 /login?next=<安全相对路径>。
+ */
+function RequireAuth({ children }: { children: ReactNode }) {
+  const { user, loading } = useAuth();
+  const navigate = useNavigate();
+  const locationHref = useRouterState({
+    select: (s) => `${s.location.pathname}${s.location.searchStr ?? ""}`,
+  });
+
+  useEffect(() => {
+    if (loading || user) return;
+    const next = safeNextPath(locationHref);
+    void navigate({
+      to: "/login",
+      search: next ? { next } : {},
+      replace: true,
+    });
+  }, [loading, user, locationHref, navigate]);
+
+  if (loading || !user) {
+    return <PageSkeleton label="正在验证登录状态…" />;
+  }
+
+  return <>{children}</>;
+}
+
+function withAuth(Component: () => ReactNode) {
+  return function GuardedRoute() {
+    return (
+      <RequireAuth>
+        <Component />
+      </RequireAuth>
+    );
+  };
+}
+
 function HomePage() {
   const { scope } = useScope();
   const { user, workspaces, loading } = useAuth();
   const firstWorkspace = workspaces[0];
+  const activeSlug = scope.workspaceSlug ?? firstWorkspace?.slug ?? null;
+  const activeWs = workspaces.find((ws) => ws.slug === activeSlug) ?? firstWorkspace ?? null;
+  const activeWid = activeWs?.id;
+  const greetingName = user?.display_name?.trim() || user?.email || "";
+  const isActive = user?.state === "active";
+  const accountBadge =
+    user?.state === "active"
+      ? { tone: "ok" as const, icon: "ok" as const, label: "账号正常" }
+      : user?.state === "closing"
+        ? { tone: "warn" as const, icon: "warn" as const, label: "注销冷静期" }
+        : user?.state === "suspended"
+          ? { tone: "danger" as const, icon: "danger" as const, label: "已限制" }
+          : { tone: "neutral" as const, icon: "pending" as const, label: "待验证" };
+  const regionLabel =
+    scope.region === "cn"
+      ? "中国大陆（CN）"
+      : scope.region === "global"
+        ? "全球节点（Global）"
+        : scope.region;
+
+  const resourcesQuery = useQuery({
+    queryKey: ["overview", scope.region, user?.id ?? "anon", activeWid ?? "none", "resources"],
+    queryFn: ({ signal }) => fetchWorkspaceResources(activeWid as string, { limit: 6 }, signal),
+    enabled: Boolean(user && activeWid),
+  });
+
+  const domainsQuery = useQuery({
+    queryKey: ["overview", scope.region, user?.id ?? "anon", activeWid ?? "none", "domains"],
+    queryFn: ({ signal }) => fetchWorkspaceDomains(activeWid as string, signal),
+    enabled: Boolean(user && activeWid),
+  });
+
+  const billQuery = useQuery({
+    queryKey: ["overview", scope.region, user?.id ?? "anon", activeWid ?? "none", "billing"],
+    queryFn: ({ signal }) => getWorkspaceBill(activeWid as string, signal),
+    enabled: Boolean(user && activeWid),
+  });
+
+  const ticketsQuery = useQuery({
+    queryKey: ["overview", user?.id ?? "anon", "tickets"],
+    queryFn: ({ signal }) => listCustomerTickets({ limit: 10 }, signal),
+    enabled: Boolean(user),
+  });
+
+  const noticesQuery = useQuery({
+    queryKey: ["overview", user?.id ?? "anon", "notifications"],
+    queryFn: ({ signal }) => listNotifications(signal),
+    enabled: Boolean(user),
+  });
+
+  const recentResources = resourcesQuery.data?.items ?? [];
+  const allDomains = domainsQuery.data ?? [];
+  const activeCustomDomains = allDomains.filter((d) => !d.shared && d.state === "active").length;
+  const customDomainTotal = allDomains.filter((d) => !d.shared && d.state !== "released").length;
+  const openTickets = (ticketsQuery.data?.items ?? []).filter(
+    (t) => t.status !== "closed" && t.status !== "resolved",
+  ).length;
+  const unreadNotices = (noticesQuery.data ?? []).filter((n) => !n.read_at).length;
+  const usageItems = billQuery.data?.usage ?? [];
+
+  const quickActions: Array<{
+    title: string;
+    icon: IconName;
+    to: "/w/$slug/resources" | "/w/$slug/files" | "/w/$slug/text" | "/w/$slug/bio";
+  }> = [
+    { title: "短网址", icon: "url", to: "/w/$slug/resources" },
+    { title: "文件存储", icon: "file", to: "/w/$slug/files" },
+    { title: "文本分享", icon: "text", to: "/w/$slug/text" },
+    { title: "个人主页", icon: "bio", to: "/w/$slug/bio" },
+  ];
+
+  const kpiLoading = loading || (Boolean(activeWid) && (resourcesQuery.isLoading || domainsQuery.isLoading || billQuery.isLoading));
+
+  const formatKindLabel = (kind: string): { label: string; icon: IconName } => {
+    switch (kind) {
+      case "file":
+        return { label: "文件", icon: "file" };
+      case "text":
+        return { label: "文本", icon: "text" };
+      case "bio":
+        return { label: "主页", icon: "bio" };
+      default:
+        return { label: "短链", icon: "url" };
+    }
+  };
 
   return (
     <DashboardShell
       title="控制台概览"
-      subtitle="管理短网址、文件、文本分享与个人主页（简体中文工作区）"
+      subtitle="统一管理短网址、文件分发、文本分享、自定义域名与支持工单"
     >
       <div className="space-y-6">
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-          <div className="dash-panel p-5">
-            <div className="flex items-center justify-between text-sm text-[var(--muted)]">
-              <span>当前区域</span>
-              <Icon name="domain" size="inline" />
+        {/* 顶部欢迎头与主行动按钮 */}
+        <section className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--line)] pb-5">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="lk-h1">
+                {greetingName ? `欢迎回来，${greetingName}` : "控制台概览"}
+              </h2>
+              {user ? (
+                <StatusBadge
+                  tone={accountBadge.tone}
+                  icon={accountBadge.icon}
+                  label={accountBadge.label}
+                  reason={isActive ? undefined : "以服务端状态为准"}
+                />
+              ) : null}
             </div>
-            <div className="lk-mono mt-2 text-lg font-semibold text-[var(--fg)]">
-              {scope.region}
-            </div>
-            <p className="mt-1 text-xs text-[var(--muted)]">前端缓存按区域 / 账号 / wid 分区</p>
+            <p className="text-sm text-[var(--muted)]">
+              当前空间：{activeWs ? `${activeWs.name}（${formatTierNameZh(activeWs.tier)}）` : "尚未选择"} · 区域 {regionLabel}
+            </p>
           </div>
 
-          <div className="dash-panel p-5">
-            <div className="flex items-center justify-between text-sm text-[var(--muted)]">
-              <span>会话状态</span>
-              <Icon name="security" size="inline" />
-            </div>
-            <div className="mt-2">
-              <StatusBadge
-                tone={user ? "ok" : "neutral"}
-                icon={user ? "ok" : "pending"}
-                label={loading ? "检查中…" : user ? "已登录" : "未登录"}
-                reason="以服务端会话校验为准"
-              />
-            </div>
-          </div>
-
-          <div className="dash-panel p-5">
-            <div className="flex items-center justify-between text-sm text-[var(--muted)]">
-              <span>可用工作空间</span>
-              <Icon name="team" size="inline" />
-            </div>
-            <div className="lk-tabular mt-2 text-lg font-semibold text-[var(--fg)]">
-              {user ? `${workspaces.length} 个` : "—"}
-            </div>
-            <p className="mt-1 text-xs text-[var(--muted)]">路径 slug 将在服务端解析为 wid</p>
-          </div>
-
-          <div className="dash-panel p-5">
-            <div className="flex items-center justify-between text-sm text-[var(--muted)]">
-              <span>接口隔离边界</span>
-              <Icon name="api" size="inline" />
-            </div>
-            <div className="mt-2">
-              <StatusBadge tone="ok" label="已启用" reason="拒绝员工路径 404" />
-            </div>
-          </div>
-        </div>
-
-        {user && workspaces.length > 0 ? (
-          <section className="dash-panel space-y-4 p-6">
-            <h2 className="text-lg font-semibold text-[var(--fg)]">我的工作空间</h2>
-            <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-              {workspaces.map((ws) => (
+          <div className="flex flex-wrap items-center gap-2">
+            {activeWs ? (
+              <>
                 <Link
-                  key={ws.id}
                   to="/w/$slug/resources"
-                  params={{ slug: ws.slug }}
-                  className="dash-ws-card flex flex-col gap-2 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface)] p-4 text-[var(--fg)] no-underline transition-colors"
+                  params={{ slug: activeWs.slug }}
+                  className="lk-btn lk-btn-primary lk-btn-md whitespace-nowrap no-underline"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate font-semibold">{ws.name}</span>
-                    <StatusBadge tone="brand" icon="info" label={formatRoleLabel(ws.role)} />
-                  </div>
-                  <span className="lk-mono text-xs text-[var(--muted)]">
-                    /w/{ws.slug}/resources · {formatTierNameZh(ws.tier)}
-                  </span>
+                  新建短链
                 </Link>
-              ))}
-            </div>
-          </section>
+                <Link
+                  to="/w/$slug/files"
+                  params={{ slug: activeWs.slug }}
+                  className="lk-btn lk-btn-secondary lk-btn-md whitespace-nowrap no-underline"
+                >
+                  上传文件
+                </Link>
+              </>
+            ) : null}
+            <Link
+              to="/tickets"
+              className="lk-btn lk-btn-ghost lk-btn-md whitespace-nowrap no-underline"
+            >
+              提交工单
+            </Link>
+          </div>
+        </section>
+
+        {/* 4 列实时 KPI 指标卡 */}
+        {kpiLoading ? (
+          <CardGridSkeleton count={4} />
         ) : (
-          <section className="dash-panel p-6">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="max-w-2xl space-y-2">
-                <h2 className="text-lg font-semibold text-[var(--fg)]">开始使用 Linketic</h2>
-                <p className="text-sm text-[var(--muted)]">
-                  登录后将优先返回原任务，其次进入最近授权的工作空间；未验证邮箱的账号不可公开分发内容。
-                </p>
+          <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="dash-kpi-card">
+              <div className="flex items-center justify-between text-xs font-medium text-[var(--muted)]">
+                <span>近期资源资产</span>
+                <Icon name="url" size="inline" />
               </div>
-              <div className="flex flex-wrap gap-2">
-                {firstWorkspace ? (
-                  <Link
-                    to="/w/$slug/resources"
-                    params={{ slug: firstWorkspace.slug }}
-                    className="lk-btn lk-btn-primary lk-btn-md no-underline"
-                  >
-                    <Icon name="url" size="inline" />
-                    <span>进入资源库</span>
+              <div className="lk-tabular text-3xl font-semibold tracking-tight text-[var(--fg)]">
+                {resourcesQuery.isError ? "—" : recentResources.length}
+              </div>
+              <div className="text-xs text-[var(--muted)]">
+                {activeWs ? (
+                  <Link to="/w/$slug/resources" params={{ slug: activeWs.slug }} className="text-[var(--accent-ink)] hover:underline">
+                    进入完整资源库
                   </Link>
                 ) : (
-                  <Link to="/login" className="lk-btn lk-btn-primary lk-btn-md no-underline">
-                    <span>登录控制台</span>
-                  </Link>
+                  "按工作空间隔离管理"
                 )}
-                <Link to="/register" className="lk-btn lk-btn-secondary lk-btn-md no-underline">
-                  <span>注册账号</span>
+              </div>
+            </div>
+
+            <div className="dash-kpi-card">
+              <div className="flex items-center justify-between text-xs font-medium text-[var(--muted)]">
+                <span>自定义域名</span>
+                <Icon name="domain" size="inline" />
+              </div>
+              <div className="lk-tabular text-3xl font-semibold tracking-tight text-[var(--fg)]">
+                {domainsQuery.isError ? "—" : activeCustomDomains}
+                <span className="ml-1.5 text-sm font-normal text-[var(--muted)]">
+                  / {domainsQuery.isError ? "—" : customDomainTotal} 已生效
+                </span>
+              </div>
+              <div className="text-xs text-[var(--muted)]">
+                {activeWs ? (
+                  <Link to="/w/$slug/domains" params={{ slug: activeWs.slug }} className="text-[var(--accent-ink)] hover:underline">
+                    管理 DNS 与证书
+                  </Link>
+                ) : (
+                  "支持 CNAME 与 A 记录展平"
+                )}
+              </div>
+            </div>
+
+            <div className="dash-kpi-card">
+              <div className="flex items-center justify-between text-xs font-medium text-[var(--muted)]">
+                <span>当前套餐与空间</span>
+                <Icon name="billing" size="inline" />
+              </div>
+              <div className="text-2xl font-semibold tracking-tight text-[var(--fg)]">
+                {activeWs ? formatTierNameZh(activeWs.tier) : "免费版"}
+              </div>
+              <div className="text-xs text-[var(--muted)]">
+                共 {workspaces.length} 个空间 ·{" "}
+                {activeWs ? (
+                  <Link to="/w/$slug/billing" params={{ slug: activeWs.slug }} className="text-[var(--accent-ink)] hover:underline">
+                    配额与账单
+                  </Link>
+                ) : (
+                  "查看配额"
+                )}
+              </div>
+            </div>
+
+            <div className="dash-kpi-card">
+              <div className="flex items-center justify-between text-xs font-medium text-[var(--muted)]">
+                <span>工单与未读通知</span>
+                <Icon name="notification" size="inline" />
+              </div>
+              <div className="lk-tabular text-3xl font-semibold tracking-tight text-[var(--fg)]">
+                {ticketsQuery.isError ? "—" : openTickets}
+                <span className="ml-1.5 text-sm font-normal text-[var(--muted)]">
+                  待处理 · {noticesQuery.isError ? "—" : unreadNotices} 未读
+                </span>
+              </div>
+              <div className="flex items-center gap-3 text-xs text-[var(--muted)]">
+                <Link to="/tickets" className="text-[var(--accent-ink)] hover:underline">
+                  工单支持
                 </Link>
-                <Link to="/verify-email" className="lk-btn lk-btn-ghost lk-btn-md no-underline">
-                  <span>邮箱验证页</span>
+                <Link to="/inbox" className="text-[var(--accent-ink)] hover:underline">
+                  站内消息
                 </Link>
               </div>
             </div>
           </section>
         )}
+
+        {/* 宽屏 7:5 双栏主体 */}
+        <section className="grid gap-6 xl:grid-cols-12">
+          {/* 左 7 列：最近资源 + 快捷入口 */}
+          <div className="space-y-6 xl:col-span-7">
+            <div className="dash-panel overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-5 py-4">
+                <div>
+                  <h2 className="text-base font-semibold text-[var(--fg)]">最近资源资产</h2>
+                  <p className="text-xs text-[var(--muted)]">点击条目直达详情配置跳转、密码保护与访问统计</p>
+                </div>
+                {activeWs ? (
+                  <Link
+                    to="/w/$slug/resources"
+                    params={{ slug: activeWs.slug }}
+                    className="lk-btn lk-btn-ghost lk-btn-sm no-underline"
+                  >
+                    查看全部
+                  </Link>
+                ) : null}
+              </div>
+
+              {resourcesQuery.isLoading ? (
+                <div className="space-y-3 p-5">
+                  <CardGridSkeleton count={2} />
+                </div>
+              ) : resourcesQuery.isError ? (
+                <div className="p-6">
+                  <EmptyState
+                    kind="error"
+                    title="加载资源概览失败"
+                    description={formatApiError(resourcesQuery.error)}
+                    action={
+                      <Button variant="secondary" size="sm" onClick={() => void resourcesQuery.refetch()}>
+                        重试
+                      </Button>
+                    }
+                  />
+                </div>
+              ) : recentResources.length === 0 ? (
+                <div className="p-8">
+                  <EmptyState
+                    kind="empty"
+                    title="当前空间还没有分发资源"
+                    description="创建第一条短网址、上传文件或发布文本后，将在此实时显示。"
+                    action={
+                      activeWs ? (
+                        <Link
+                          to="/w/$slug/resources"
+                          params={{ slug: activeWs.slug }}
+                          className="lk-btn lk-btn-primary lk-btn-sm no-underline"
+                        >
+                          立即创建
+                        </Link>
+                      ) : undefined
+                    }
+                  />
+                </div>
+              ) : (
+                <ul className="divide-y divide-[var(--line)]">
+                  {recentResources.map((item) => {
+                    const kindMeta = formatKindLabel(item.resource_type);
+                    const statusMeta = getResourceStatusMeta(item);
+                    return (
+                      <li key={item.id} className="dash-ws-card flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+                        <div className="flex min-w-0 flex-1 items-center gap-3">
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-[var(--glass-border)] bg-[var(--surface-subtle)] text-[var(--brand)]">
+                            <Icon name={kindMeta.icon} size="inline" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              {activeWs ? (
+                                <Link
+                                  to="/w/$slug/resources/$id"
+                                  params={{ slug: activeWs.slug, id: item.id }}
+                                  className="truncate text-sm font-medium text-[var(--fg)] no-underline hover:text-[var(--accent-ink)]"
+                                >
+                                  {item.title || item.short_url || item.id}
+                                </Link>
+                              ) : (
+                                <span className="truncate text-sm font-medium text-[var(--fg)]">
+                                  {item.title || item.short_url || item.id}
+                                </span>
+                              )}
+                              <span className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-xs text-[var(--muted)]">
+                                {kindMeta.label}
+                              </span>
+                            </div>
+                            <div className="lk-mono mt-0.5 truncate text-xs text-[var(--muted)]">
+                              {item.short_url || "尚未分配公开短链"}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-3">
+                          <StatusBadge tone={statusMeta.tone} icon={statusMeta.icon} label={statusMeta.label} />
+                          <span className="lk-tabular hidden text-xs text-[var(--muted)] sm:inline">
+                            {formatDateTime(item.updated_at)}
+                          </span>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+
+            {activeWs ? (
+              <div className="dash-panel space-y-3 p-5">
+                <h2 className="text-sm font-semibold text-[var(--fg)]">常用功能入口</h2>
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                  {quickActions.map((act) => (
+                    <Link
+                      key={act.to}
+                      to={act.to}
+                      params={{ slug: activeWs.slug }}
+                      className="dash-quick-link flex items-center justify-center gap-2 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface)] px-3 py-2.5 text-sm font-medium text-[var(--fg)] no-underline"
+                    >
+                      <Icon name={act.icon} size="inline" />
+                      <span>{act.title}</span>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          {/* 右 5 列：配额明细 + 工作空间清单 + 安全与工单卡 */}
+          <div className="space-y-6 xl:col-span-5">
+            <div className="dash-panel space-y-4 p-5">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-base font-semibold text-[var(--fg)]">空间配额消耗</h2>
+                {activeWs ? (
+                  <Link
+                    to="/w/$slug/billing"
+                    params={{ slug: activeWs.slug }}
+                    className="text-xs font-medium text-[var(--accent-ink)] hover:underline"
+                  >
+                    升级套餐
+                  </Link>
+                ) : null}
+              </div>
+
+              {billQuery.isLoading ? (
+                <CardGridSkeleton count={2} />
+              ) : usageItems.length === 0 ? (
+                <p className="text-xs text-[var(--muted)]">暂无可展示的配额统计数据。</p>
+              ) : (
+                <div className="space-y-3.5">
+                  {usageItems.slice(0, 4).map((u) => {
+                    const isByte = u.metric.includes("byte");
+                    const labelMap: Record<string, string> = {
+                      creations: "本月创建量",
+                      links_month: "本月创建资源",
+                      bytes_stored: "文件存储空间",
+                      bytes_egress: "本月分发流量",
+                      domains: "自定义域名",
+                      bio: "个人主页数量",
+                      members: "团队成员席位",
+                      seats: "团队成员席位",
+                      rpm: "接口调用速率",
+                    };
+                    return (
+                      <QuotaBar
+                        key={u.metric}
+                        label={labelMap[u.metric] ?? u.metric}
+                        used={u.used}
+                        reserved={u.reserved}
+                        limit={u.limit}
+                        formatValue={isByte ? formatDecimalBytes : undefined}
+                      />
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="dash-panel overflow-hidden">
+              <div className="flex items-center justify-between border-b border-[var(--line)] px-5 py-3.5">
+                <h2 className="text-sm font-semibold text-[var(--fg)]">我的工作空间（{workspaces.length}）</h2>
+              </div>
+              {workspaces.length === 0 ? (
+                <p className="p-5 text-xs text-[var(--muted)]">暂无可用工作空间。</p>
+              ) : (
+                <div className="divide-y divide-[var(--line)]">
+                  {workspaces.map((ws) => (
+                    <div key={ws.id} className="dash-ws-card flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <Link
+                            to="/w/$slug/resources"
+                            params={{ slug: ws.slug }}
+                            className="truncate text-sm font-semibold text-[var(--fg)] no-underline hover:text-[var(--accent-ink)]"
+                          >
+                            {ws.name}
+                          </Link>
+                          <StatusBadge tone="brand" icon="info" label={formatRoleLabel(ws.role)} />
+                        </div>
+                        <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
+                          <span className="lk-mono">{ws.slug}</span>
+                          <span>·</span>
+                          <span>{formatTierNameZh(ws.tier)}</span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <Link
+                          to="/w/$slug/resources"
+                          params={{ slug: ws.slug }}
+                          className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
+                        >
+                          进入
+                        </Link>
+                        <Link
+                          to="/w/$slug/domains"
+                          params={{ slug: ws.slug }}
+                          className="lk-btn lk-btn-ghost lk-btn-sm no-underline"
+                        >
+                          域名
+                        </Link>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="dash-panel space-y-3 p-5">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-[var(--fg)]">安全与支持</h2>
+                <StatusBadge
+                  tone={user?.mfa ? "ok" : "warn"}
+                  icon={user?.mfa ? "ok" : "pending"}
+                  label={user?.mfa ? "两步验证已开启" : "建议开启两步验证"}
+                />
+              </div>
+              <p className="text-xs leading-relaxed text-[var(--muted)]">
+                敏感文本支持阅后即焚与密码保护；如遇域名校验、账单或风控问题，可提交支持工单获取协助。
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Link to="/account/security" className="lk-btn lk-btn-secondary lk-btn-sm no-underline">
+                  管理账号安全
+                </Link>
+                <Link to="/tickets" className="lk-btn lk-btn-ghost lk-btn-sm no-underline">
+                  工单支持中心
+                </Link>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
     </DashboardShell>
   );
 }
 
 function RegisterPage() {
-  const { meta } = useAuth();
+  const search = useSearch({ from: "/register" }) as { next?: string };
+  const navigate = useNavigate();
+  const { user, loading, meta } = useAuth();
   const [policies, setPolicies] = useState<PolicyItem[]>([]);
   const [policyError, setPolicyError] = useState<string | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [agreeTerms, setAgreeTerms] = useState(false);
   const [marketingOptIn, setMarketingOptIn] = useState(false);
+  const [captcha, setCaptcha] = useState<CaptchaSubmission | null>(null);
+  const [captchaReady, setCaptchaReady] = useState(true);
+  const [captchaRefreshKey, setCaptchaRefreshKey] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitted, setSubmitted] = useState(false);
+  const [captchaShakeKey, setCaptchaShakeKey] = useState(0);
+  const emailRef = useRef<HTMLDivElement | null>(null);
+  const passwordRef = useRef<HTMLDivElement | null>(null);
+  const confirmRef = useRef<HTMLDivElement | null>(null);
+  const captchaRef = useRef<HTMLInputElement | null>(null);
+  const termsWrapRef = useRef<HTMLDivElement | null>(null);
+  const termsRef = useRef<HTMLInputElement | null>(null);
   const idemKeyRef = useRef<string>(createIdempotencyKey());
+  const registrationClosed = meta?.allow_registration === false;
+  const minPwLen = Math.max(8, Math.min(32, meta?.min_password_length ?? 8));
+
+  const safeNext = safeNextPath(search.next);
+
+  useEffect(() => {
+    if (loading || !user || submitted) return;
+    if (safeNext) {
+      window.location.replace(safeNext);
+      return;
+    }
+    void navigate({ to: "/", replace: true });
+  }, [loading, user, submitted, safeNext, navigate]);
 
   useEffect(() => {
     let cancelled = false;
@@ -218,35 +666,90 @@ function RegisterPage() {
   const termsDoc = policies.find((p) => p.document === "terms");
   const privacyDoc = policies.find((p) => p.document === "privacy");
 
+  const syncConfirmError = (nextPw: string, nextConfirm: string) => {
+    const mismatch = Boolean(nextConfirm) && (nextConfirm.length >= nextPw.length || !nextPw.startsWith(nextConfirm)) && nextConfirm !== nextPw;
+    setFieldErrors((prev) => {
+      if (mismatch) {
+        if (prev.confirm_password === "两次输入的密码不一致。") return prev;
+        return { ...prev, confirm_password: "两次输入的密码不一致。" };
+      }
+      if (!prev.confirm_password) return prev;
+      const copy = { ...prev };
+      delete copy.confirm_password;
+      return copy;
+    });
+  };
+
+  const pwEval = evaluatePasswordStrength(password, minPwLen, email);
+  const isRegComplete =
+    Boolean(email.trim()) &&
+    pwEval.valid &&
+    confirmPassword === password &&
+    agreeTerms &&
+    captchaReady;
+
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setError(null);
-    setFieldErrors({});
+
+    if (registrationClosed) {
+      setError("平台当前已暂停开放新账号注册，请稍后再试。");
+      return;
+    }
+
+    const nextErrs: Record<string, string> = {};
+    let firstInvalid: HTMLElement | null = null;
 
     const trimmedEmail = email.trim();
     if (!trimmedEmail) {
-      setFieldErrors({ email: "请输入电子邮箱。" });
-      return;
+      nextErrs.email = "请输入电子邮箱。";
+      triggerShake(emailRef.current);
+      firstInvalid = firstInvalid ?? (emailRef.current?.querySelector("input") ?? null);
     }
-    const len = [...password].length;
-    if (len < 15 || len > 128) {
-      setFieldErrors({ password: "密码长度需为 15–128 个 Unicode 字符（允许空格与粘贴）。" });
-      return;
+    if (!pwEval.valid) {
+      nextErrs.password = pwEval.reason || `密码需至少 ${minPwLen} 位且同时包含大小写字母、数字与特殊符号。`;
+      triggerShake(passwordRef.current);
+      firstInvalid = firstInvalid ?? (passwordRef.current?.querySelector("input") ?? null);
+    }
+    if (!confirmPassword) {
+      nextErrs.confirm_password = "请再次输入密码进行确认。";
+      triggerShake(confirmRef.current);
+      firstInvalid = firstInvalid ?? (confirmRef.current?.querySelector("input") ?? null);
+    } else if (confirmPassword !== password) {
+      nextErrs.confirm_password = "两次输入的密码不一致。";
+      triggerShake(confirmRef.current);
+      firstInvalid = firstInvalid ?? (confirmRef.current?.querySelector("input") ?? null);
+    }
+    if (!captchaReady) {
+      nextErrs.captcha = "请输入 4 位验证码。";
+      setCaptchaShakeKey((k) => k + 1);
+      firstInvalid = firstInvalid ?? captchaRef.current;
     }
     if (!agreeTerms) {
-      setError("请先阅读并同意服务条款与隐私告知。");
+      nextErrs.terms = "请先阅读并勾选同意服务条款与隐私告知。";
+      triggerShake(termsWrapRef.current);
+      firstInvalid = firstInvalid ?? termsRef.current;
+    }
+
+    if (Object.keys(nextErrs).length > 0) {
+      setFieldErrors(nextErrs);
+      firstInvalid?.focus();
       return;
     }
+
     if (!termsDoc || !privacyDoc) {
       setError("当前未能加载生效中的服务条款版本，请稍后刷新页面重试。");
       return;
     }
 
+    setFieldErrors({});
     setSubmitting(true);
     try {
       await registerAccount({
         email: trimmedEmail,
         password,
+        confirm_password: confirmPassword,
+        captcha,
         terms_id: termsDoc.id,
         privacy_id: privacyDoc.id,
         marketing: marketingOptIn,
@@ -255,6 +758,7 @@ function RegisterPage() {
       setSubmitted(true);
     } catch (err) {
       setError(formatApiError(err));
+      setCaptchaRefreshKey((k) => k + 1);
       if (err instanceof ApiError && err.fieldErrors) {
         setFieldErrors(err.fieldErrors);
       }
@@ -269,11 +773,11 @@ function RegisterPage() {
   return (
     <AuthLayout
       title="创建账号"
-      subtitle="注册后将发送验证邮件，完成邮箱验证即可公开分发链接与内容。"
+      subtitle="完成邮箱验证后即可公开分发链接、文件与主页。"
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span>已有账号？</span>
-          <Link to="/login" className="font-medium text-[var(--brand)]">
+          <Link to="/login" className="font-medium text-[var(--accent-ink)]">
             直接登录
           </Link>
         </div>
@@ -284,11 +788,26 @@ function RegisterPage() {
           <Alert tone="ok" title="请查收验证邮件">
             我们已向您的邮箱发送验证邮件，请在收件箱中点击确认。如果该邮箱已注册，也会收到中性引导说明。
           </Alert>
-          <p className="text-xs text-[var(--muted)]">
-            本地开发可在测试收件箱（Mailpit <code>http://127.0.0.1:8025</code>）查看邮件与验证链接。
+          <p className="lk-caption">
+            {isLocalHostname() ? (
+              <>
+                本地开发可在测试收件箱（Mailpit <code>http://127.0.0.1:8025</code>）查看邮件与验证链接。
+              </>
+            ) : (
+              "请前往您的邮箱查收验证邮件（若未收到请检查垃圾邮件箱或重新发送）。"
+            )}
           </p>
           <Link to="/verify-email" className="lk-btn lk-btn-secondary lk-btn-md w-full no-underline">
             前往邮箱验证页
+          </Link>
+        </div>
+      ) : registrationClosed ? (
+        <div className="space-y-4">
+          <Alert tone="info" title="暂未开放新账号注册">
+            平台当前已暂停开放自助注册。如您已有账号，请直接登录；如需企业开通协助，请联系平台管理员。
+          </Alert>
+          <Link to="/login" className="lk-btn lk-btn-primary lk-btn-md w-full no-underline">
+            前往登录
           </Link>
         </div>
       ) : (
@@ -305,92 +824,151 @@ function RegisterPage() {
             </Alert>
           ) : null}
 
-          <Field label="电子邮箱" required autocomplete="email" error={fieldErrors.email}>
-            {(props) => (
-              <TextInput
-                {...props}
-                type="email"
-                inputMode="email"
-                placeholder="name@example.com"
-                value={email}
-                onChange={(e) => {
-                  setEmail(e.target.value);
-                  idemKeyRef.current = createIdempotencyKey();
-                }}
-              />
-            )}
-          </Field>
-
-          <Field
-            label="设置密码"
-            required
-            autocomplete="new-password"
-            error={fieldErrors.password}
-            help="15–128 个 Unicode 字符，不截断、允许空格与密码管理器粘贴"
-          >
-            {(props) => (
-              <div className="relative">
+          <div ref={emailRef} className={fieldErrors.email ? "lk-field-invalid" : undefined}>
+            <Field label="电子邮箱" required autocomplete="email" error={fieldErrors.email}>
+              {(props) => (
                 <TextInput
                   {...props}
-                  type={showPassword ? "text" : "password"}
-                  placeholder="请输入 15 位以上密码"
-                  className="pr-14"
-                  value={password}
+                  type="email"
+                  inputMode="email"
+                  placeholder="name@example.com"
+                  value={email}
                   onChange={(e) => {
-                    setPassword(e.target.value);
+                    setEmail(e.target.value);
                     idemKeyRef.current = createIdempotencyKey();
+                    if (fieldErrors.email) setFieldErrors((prev) => ({ ...prev, email: "" }));
                   }}
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((v) => !v)}
-                  aria-pressed={showPassword}
-                  aria-label={showPassword ? "隐藏密码" : "显示密码"}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded px-2 py-1 text-xs font-medium text-[var(--muted)] hover:text-[var(--fg)]"
+              )}
+            </Field>
+          </div>
+
+          <div ref={passwordRef} className={fieldErrors.password ? "lk-field-invalid space-y-2" : "space-y-2"}>
+            <Field
+              label="设置密码"
+              required
+              autocomplete="new-password"
+              error={fieldErrors.password}
+            >
+              {(props) => (
+                <PasswordInput
+                  {...props}
+                  placeholder={`请输入 ${minPwLen} 位以上强密码`}
+                  value={password}
+                  onChange={(e) => {
+                    const nextPw = e.target.value;
+                    setPassword(nextPw);
+                    idemKeyRef.current = createIdempotencyKey();
+                    if (fieldErrors.password) setFieldErrors((prev) => ({ ...prev, password: "" }));
+                    if (confirmPassword) syncConfirmError(nextPw, confirmPassword);
+                  }}
+                />
+              )}
+            </Field>
+            <PasswordStrengthMeter password={password} minLength={minPwLen} emailHint={email} invalid={Boolean(fieldErrors.password)} />
+          </div>
+
+          <div ref={confirmRef} className={fieldErrors.confirm_password ? "lk-field-invalid" : undefined}>
+            <Field
+              label="确认密码"
+              required
+              autocomplete="new-password"
+              error={fieldErrors.confirm_password}
+            >
+              {(props) => (
+                <PasswordInput
+                  {...props}
+                  placeholder="请再次输入密码"
+                  value={confirmPassword}
+                  onChange={(e) => {
+                    const nextConfirm = e.target.value;
+                    setConfirmPassword(nextConfirm);
+                    idemKeyRef.current = createIdempotencyKey();
+                    syncConfirmError(password, nextConfirm);
+                  }}
+                />
+              )}
+            </Field>
+          </div>
+
+          <CaptchaWidget
+            scene="register"
+            configEndpoint="/api/v1/auth/captcha/config"
+            challengeEndpoint="/api/v1/auth/captcha/challenge"
+            getHeaders={async () => ({ "X-CSRF-Token": await ensureCsrf() })}
+            refreshKey={captchaRefreshKey}
+            disabled={submitting}
+            invalid={Boolean(fieldErrors.captcha)}
+            error={fieldErrors.captcha}
+            shakeKey={captchaShakeKey}
+            inputRef={captchaRef}
+            onChange={(sub, ready) => {
+              setCaptcha(sub);
+              setCaptchaReady(ready);
+              if (ready && fieldErrors.captcha) {
+                setFieldErrors((prev) => {
+                  const copy = { ...prev };
+                  delete copy.captcha;
+                  return copy;
+                });
+              }
+            }}
+          />
+
+          <div ref={termsWrapRef} className={fieldErrors.terms ? "lk-field-invalid space-y-1" : "space-y-1"}>
+            <label className="flex cursor-pointer items-start gap-2.5 text-sm leading-snug text-[var(--fg)]">
+              <input
+                ref={termsRef}
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                checked={agreeTerms}
+                aria-invalid={fieldErrors.terms ? true : undefined}
+                onChange={(e) => {
+                  setAgreeTerms(e.target.checked);
+                  if (e.target.checked && fieldErrors.terms) {
+                    setFieldErrors((prev) => {
+                      const copy = { ...prev };
+                      delete copy.terms;
+                      return copy;
+                    });
+                  }
+                }}
+              />
+              <span>
+                我已阅读并同意
+                <a
+                  href={getWebLegalUrl("terms", meta)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={termsDoc ? `当前生效版本：${termsDoc.version}` : undefined}
+                  className="mx-1 font-medium text-[var(--accent-ink)] underline underline-offset-2"
+                  onClick={(e) => e.stopPropagation()}
                 >
-                  {showPassword ? "隐藏" : "显示"}
-                </button>
-              </div>
-            )}
-          </Field>
+                  服务条款
+                </a>
+                与
+                <a
+                  href={getWebLegalUrl("privacy", meta)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={privacyDoc ? `当前生效版本：${privacyDoc.version}` : undefined}
+                  className="mx-1 font-medium text-[var(--accent-ink)] underline underline-offset-2"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  隐私告知
+                </a>
+                。
+              </span>
+            </label>
+            {fieldErrors.terms ? (
+              <p className="text-xs text-[var(--danger)]" role="alert">{fieldErrors.terms}</p>
+            ) : null}
+          </div>
 
-          <label className="flex cursor-pointer items-start gap-2.5 text-sm text-[var(--fg)]">
+          <label className="flex cursor-pointer items-start gap-2.5 text-xs leading-snug text-[var(--muted)]">
             <input
               type="checkbox"
-              className="mt-1 h-4 w-4 accent-[var(--brand)]"
-              checked={agreeTerms}
-              onChange={(e) => setAgreeTerms(e.target.checked)}
-            />
-            <span>
-              我已阅读并同意
-              <a
-                href={getWebLegalUrl("terms", meta)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="mx-1 font-medium text-[var(--brand)] underline underline-offset-2"
-                onClick={(e) => e.stopPropagation()}
-              >
-                服务条款
-              </a>
-              {termsDoc ? <code className="mr-1 text-xs text-[var(--muted)]">({termsDoc.version})</code> : null}
-              与
-              <a
-                href={getWebLegalUrl("privacy", meta)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="mx-1 font-medium text-[var(--brand)] underline underline-offset-2"
-                onClick={(e) => e.stopPropagation()}
-              >
-                隐私告知
-              </a>
-              {privacyDoc ? <code className="text-xs text-[var(--muted)]">({privacyDoc.version})</code> : null}。
-            </span>
-          </label>
-
-          <label className="flex cursor-pointer items-start gap-2.5 text-xs text-[var(--muted)]">
-            <input
-              type="checkbox"
-              className="mt-0.5 h-4 w-4 accent-[var(--brand)]"
+              className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
               checked={marketingOptIn}
               onChange={(e) => setMarketingOptIn(e.target.checked)}
             />
@@ -403,6 +981,8 @@ function RegisterPage() {
             fullWidth
             pending={submitting}
             loadingLabel="提交中…"
+            data-incomplete={!isRegComplete ? "true" : undefined}
+            className={!isRegComplete ? "lk-btn-incomplete" : undefined}
           >
             创建账号并继续
           </Button>
@@ -497,7 +1077,7 @@ function VerifyEmailPage() {
       subtitle="为避免邮件安全扫描或预取器误消费令牌，本页加载时不会自动验证，请主动点击按钮完成验证。"
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <Link to="/login" className="font-medium text-[var(--brand)]">
+          <Link to="/login" className="font-medium text-[var(--accent-ink)]">
             返回登录
           </Link>
           <Link to="/" className="text-[var(--muted)]">
@@ -599,6 +1179,25 @@ const optTokenSearch = (search: Record<string, unknown>): { token?: string } =>
     ? { token: search.token.trim() }
     : {};
 
+const optNextSearch = (search: Record<string, unknown>): { next?: string } => {
+  const safe = safeNextPath(search.next);
+  return safe ? { next: safe } : {};
+};
+
+const optLoginSearch = (
+  search: Record<string, unknown>,
+): { handoff?: string; next?: string } => {
+  const out: { handoff?: string; next?: string } = {};
+  if (typeof search.handoff === "string" && search.handoff.trim()) {
+    out.handoff = search.handoff.trim();
+  }
+  const safe = safeNextPath(search.next);
+  if (safe) {
+    out.next = safe;
+  }
+  return out;
+};
+
 const optHandoffSearch = (search: Record<string, unknown>): { handoff?: string } =>
   typeof search.handoff === "string" && search.handoff.trim()
     ? { handoff: search.handoff.trim() }
@@ -609,9 +1208,9 @@ const rootRoute = createRootRoute({
   notFoundComponent: NotFoundPage,
 });
 
-const indexRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: HomePage });
-const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: "/login", validateSearch: optHandoffSearch, component: LoginPage });
-const registerRoute = createRoute({ getParentRoute: () => rootRoute, path: "/register", component: RegisterPage });
+const indexRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: withAuth(HomePage) });
+const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: "/login", validateSearch: optLoginSearch, component: LoginPage });
+const registerRoute = createRoute({ getParentRoute: () => rootRoute, path: "/register", validateSearch: optNextSearch, component: RegisterPage });
 const verifyEmailRoute = createRoute({ getParentRoute: () => rootRoute, path: "/verify-email", validateSearch: optTokenSearch, component: VerifyEmailPage });
 const forgotPasswordRoute = createRoute({ getParentRoute: () => rootRoute, path: "/forgot-password", component: ForgotPasswordPage });
 const resetPasswordRoute = createRoute({ getParentRoute: () => rootRoute, path: "/reset-password", validateSearch: optTokenSearch, component: ResetPasswordPage });
@@ -619,27 +1218,28 @@ const githubCallbackRoute = createRoute({ getParentRoute: () => rootRoute, path:
 
 const acceptInviteRoute = createRoute({ getParentRoute: () => rootRoute, path: "/invitations/accept", validateSearch: optTokenSearch, component: AcceptInvitePage });
 
-const profileRoute = createRoute({ getParentRoute: () => rootRoute, path: "/account/profile", component: ProfilePage });
-const securityRoute = createRoute({ getParentRoute: () => rootRoute, path: "/account/security", component: SecurityPage });
-const notificationsPrefRoute = createRoute({ getParentRoute: () => rootRoute, path: "/account/notifications", component: NotificationsPrefPage });
-const privacyRoute = createRoute({ getParentRoute: () => rootRoute, path: "/account/privacy", component: PrivacyPage });
+const profileRoute = createRoute({ getParentRoute: () => rootRoute, path: "/account/profile", component: withAuth(ProfilePage) });
+const securityRoute = createRoute({ getParentRoute: () => rootRoute, path: "/account/security", component: withAuth(SecurityPage) });
+const notificationsPrefRoute = createRoute({ getParentRoute: () => rootRoute, path: "/account/notifications", component: withAuth(NotificationsPrefPage) });
+const privacyRoute = createRoute({ getParentRoute: () => rootRoute, path: "/account/privacy", component: withAuth(PrivacyPage) });
 
-const inboxRoute = createRoute({ getParentRoute: () => rootRoute, path: "/inbox", component: InboxPage });
-const appealsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/appeals", component: AppealsPage });
+const inboxRoute = createRoute({ getParentRoute: () => rootRoute, path: "/inbox", component: withAuth(InboxPage) });
+const appealsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/appeals", component: withAuth(AppealsPage) });
+const ticketsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/tickets", component: withAuth(TicketsPage) });
 
-const workspaceResourcesRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/resources", validateSearch: optHandoffSearch, component: WorkspaceResourcesPage });
-const workspaceFilesRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/files", component: FilesPage });
-const workspaceTextRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/text", component: TextPage });
-const workspaceBioRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/bio", component: BioPage });
-const workspaceAnalyticsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/analytics", component: AnalyticsPage });
-const workspaceDevelopersRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/developers", component: DevelopersPage });
-const workspaceBillingRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/billing", component: BillingPage });
-const workspaceTrashRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/trash", component: TrashPage });
-const workspaceDomainsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/domains", component: DomainsPage });
-const resourceDetailRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/resources/$id", component: ResourceDetailPage });
-const workspaceMembersRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/members", component: MembersPage });
-const workspaceAuditRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/audit", component: AuditPage });
-const workspaceSettingsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/settings", component: WorkspaceSettingsPage });
+const workspaceResourcesRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/resources", validateSearch: optHandoffSearch, component: withAuth(WorkspaceResourcesPage) });
+const workspaceFilesRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/files", component: withAuth(FilesPage) });
+const workspaceTextRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/text", component: withAuth(TextPage) });
+const workspaceBioRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/bio", component: withAuth(BioPage) });
+const workspaceAnalyticsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/analytics", component: withAuth(AnalyticsPage) });
+const workspaceDevelopersRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/developers", component: withAuth(DevelopersPage) });
+const workspaceBillingRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/billing", component: withAuth(BillingPage) });
+const workspaceTrashRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/trash", component: withAuth(TrashPage) });
+const workspaceDomainsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/domains", component: withAuth(DomainsPage) });
+const resourceDetailRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/resources/$id", component: withAuth(ResourceDetailPage) });
+const workspaceMembersRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/members", component: withAuth(MembersPage) });
+const workspaceAuditRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/audit", component: withAuth(AuditPage) });
+const workspaceSettingsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/settings", component: withAuth(WorkspaceSettingsPage) });
 
 const routeTree = rootRoute.addChildren([
   indexRoute,
@@ -656,6 +1256,7 @@ const routeTree = rootRoute.addChildren([
   privacyRoute,
   inboxRoute,
   appealsRoute,
+  ticketsRoute,
   workspaceResourcesRoute,
   workspaceFilesRoute,
   workspaceTextRoute,

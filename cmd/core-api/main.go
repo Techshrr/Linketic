@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -16,6 +19,7 @@ import (
 	"github.com/linketic/linketic/internal/analyticsapi"
 	"github.com/linketic/linketic/internal/auth"
 	"github.com/linketic/linketic/internal/billing"
+	"github.com/linketic/linketic/internal/captcha"
 	"github.com/linketic/linketic/internal/domains"
 	"github.com/linketic/linketic/internal/files"
 	"github.com/linketic/linketic/internal/httpapi"
@@ -26,6 +30,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/logx"
 	"github.com/linketic/linketic/internal/platform/redis"
 	"github.com/linketic/linketic/internal/resources"
+	"github.com/linketic/linketic/internal/settings"
 	"github.com/linketic/linketic/internal/staff"
 	"github.com/linketic/linketic/internal/workspaces"
 )
@@ -91,6 +96,10 @@ func main() {
 		os.Exit(1)
 	}
 	authSvc.SetRedis(rdb)
+	settingsSvc := settings.NewService(pool, authSvc.Cipher, cfg)
+	authSvc.Settings = settingsSvc
+	captchaSvc := captcha.NewService(pool, authSvc.Cipher)
+	authSvc.Captcha = captchaSvc
 	analyticsSvc := analyticsapi.NewService(pool, cfg)
 	if analyticsSvc.CHEndpoint == "" {
 		logger.Warn("未配置 CLICKHOUSE_HTTP_URL，统计查询接口将返回 503 analytics_delayed")
@@ -115,6 +124,10 @@ func main() {
 	wsSvc := workspaces.NewService(pool, cfg.Region)
 	wsSvc.SetSecurityDeps(authSvc.Cipher, cfg.AppOrigin)
 	domSvc := domains.NewService(pool, rdb, cfg.Region, cfg.SaaSTarget, cfg.ShortHost, cfg.FileHost)
+	domSvc.DomainMode = cfg.DomainMode
+	brandDomain, reservedHosts := deriveDomainConfig(cfg)
+	domSvc.BrandDomain = brandDomain
+	domSvc.ReservedHosts = reservedHosts
 	fileSvc, err := files.NewService(ctx, pool, cfg)
 	if err != nil {
 		logger.Warn("对象存储初始化跳过，文件上传接口将返回 503", slog.String("error", "s3_init_skipped"))
@@ -126,6 +139,12 @@ func main() {
 	staffSvc, err := staff.NewService(pool, rdb, cfg)
 	if err != nil {
 		logger.Error("初始化举报与员工运营服务失败", slog.String("error", "staff_init_failed"))
+		os.Exit(1)
+	}
+	staffSvc.Captcha = captchaSvc
+	staffSvc.Settings = settingsSvc
+	if err := staff.EnsureBootstrapSuperAdmin(ctx, staffSvc, cfg.StaffBootstrapEmail, cfg.StaffBootstrapPassword, cfg.StaffBootstrapName); err != nil {
+		logger.Error("引导初始化超级管理员失败", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
 	if billingSvc.Stripe != nil {
@@ -174,6 +193,7 @@ func main() {
 			Billing:          billingSvc,
 			SESCallback:      sesCallback,
 			Reports:          staffSvc,
+			MetaProvider:     func(r *http.Request) map[string]any { return settingsSvc.RuntimeMeta(r.Context()) },
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
@@ -231,4 +251,69 @@ func main() {
 		}()
 	}
 	wg.Wait()
+}
+
+// deriveDomainConfig 从运行配置中的 Origin / Host 自动解析平台根域与保留主机清单，消除硬编码。
+func deriveDomainConfig(cfg config.Config) (string, []string) {
+	seen := make(map[string]struct{})
+	reserved := make([]string, 0, 8)
+	addHost := func(h string) {
+		h = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(h), "."))
+		if h == "" || net.ParseIP(h) != nil || h == "localhost" || strings.HasSuffix(h, ".localhost") || !strings.Contains(h, ".") {
+			return
+		}
+		if _, ok := seen[h]; ok {
+			return
+		}
+		seen[h] = struct{}{}
+		reserved = append(reserved, h)
+	}
+	originHost := func(raw string) string {
+		u, err := url.Parse(strings.TrimSpace(raw))
+		if err != nil {
+			return ""
+		}
+		return u.Hostname()
+	}
+
+	candidates := []string{
+		originHost(cfg.WebOrigin),
+		originHost(cfg.AppOrigin),
+		originHost(cfg.StaffOrigin),
+		cfg.ShortHost,
+		cfg.FileHost,
+		cfg.SaaSTarget,
+	}
+	brandDomain := ""
+	for _, c := range candidates {
+		addHost(c)
+		if brandDomain == "" {
+			if root := extractRootDomain(c); root != "" {
+				brandDomain = root
+			}
+		}
+	}
+	if brandDomain != "" {
+		addHost(brandDomain)
+	}
+	return brandDomain, reserved
+}
+
+func extractRootDomain(host string) string {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if h == "" || net.ParseIP(h) != nil || h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return ""
+	}
+	parts := strings.Split(h, ".")
+	if len(parts) < 2 {
+		return ""
+	}
+	if len(parts) >= 3 {
+		lastTwo := parts[len(parts)-2] + "." + parts[len(parts)-1]
+		switch lastTwo {
+		case "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn", "co.uk", "org.uk", "co.jp", "com.hk", "com.tw", "com.sg":
+			return strings.Join(parts[len(parts)-3:], ".")
+		}
+	}
+	return strings.Join(parts[len(parts)-2:], ".")
 }

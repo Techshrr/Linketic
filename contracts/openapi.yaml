@@ -29,6 +29,78 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /auth/captcha/config:
+    get:
+      operationId: captchaConfig
+      tags:
+      - auth
+      summary: 获取公开人机验证配置
+      security: []
+      x-permission: public
+      x-phase: V1
+      parameters:
+      - name: scene
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - login
+          - register
+          - forgot_password
+          - staff_login
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaptchaPublicConfig'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /auth/captcha/challenge:
+    post:
+      operationId: captchaChallenge
+      tags:
+      - auth
+      summary: 获取内置图形验证码挑战
+      security: []
+      x-permission: public
+      x-phase: V1
+      parameters:
+      - name: scene
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - login
+          - register
+          - forgot_password
+          - staff_login
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaptchaChallenge'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CaptchaChallengeInput'
   /auth/register:
     post:
       operationId: register
@@ -1375,6 +1447,45 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/Preference'
+  /seo:
+    get:
+      operationId: publicSEO
+      tags:
+      - meta
+      summary: 获取全站公开SEO与推广配置
+      security: []
+      x-permission: public
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /legal/public/{slug}:
+    get:
+      operationId: publicLegalDoc
+      tags:
+      - legal
+      summary: 获取已发布法律文档正文
+      security: []
+      x-permission: public
+      x-phase: V1
+      parameters:
+      - name: slug
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicLegalDoc'
   /legal:
     get:
       operationId: listPolicies
@@ -6481,6 +6592,142 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/Decision'
+  /tickets:
+    get:
+      operationId: listTickets
+      tags:
+      - tickets
+      summary: 我的服务工单列表
+      security:
+      - SessionCookie: []
+      x-permission: session
+      x-phase: V1
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: category
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketPage'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    post:
+      operationId: createTicket
+      tags:
+      - tickets
+      summary: 提交服务工单
+      security:
+      - SessionCookie: []
+      x-permission: session
+      x-phase: V1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTicketInput'
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketDetail'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /tickets/{id}:
+    get:
+      operationId: getTicket
+      tags:
+      - tickets
+      summary: 服务工单详情
+      security:
+      - SessionCookie: []
+      x-permission: session
+      x-phase: V1
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketDetail'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /tickets/{id}/comments:
+    post:
+      operationId: commentTicket
+      tags:
+      - tickets
+      summary: 追加公开回复
+      security:
+      - SessionCookie: []
+      x-permission: session
+      x-phase: V1
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TicketCommentInput'
+      responses:
+        '201':
+          description: 已回复
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketCommentResult'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /staff/flags:
     get:
       operationId: staffListFlags
@@ -6526,6 +6773,28 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/StaffRowPage'
+    post:
+      operationId: staffCreateFlag
+      tags:
+      - staff
+      summary: 新建功能开关
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateFlagInput'
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffRow'
         default:
           description: 请求失败
           content:
@@ -6533,6 +6802,35 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
   /staff/flags/{id}:
+    delete:
+      operationId: staffDeleteFlag
+      tags:
+      - staff
+      summary: 删除功能开关
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     get:
       operationId: staffReadFlags
       tags:
@@ -6794,6 +7092,1190 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+    post:
+      operationId: staffCreateStaff
+      tags:
+      - staff
+      summary: 新建员工账号
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+      - name: X-CSRF-Token
+        in: header
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffRow'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateStaffInput'
+  /staff/tickets:
+    get:
+      operationId: staffListTickets
+      tags:
+      - staff
+      summary: 员工工单列表
+      security:
+      - StaffCookie: []
+      x-permission: staff:all
+      x-phase: V1
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: category
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: priority
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: mine
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - name: pending_approval
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffTicketPage'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    post:
+      operationId: staffCreateTicket
+      tags:
+      - staff
+      summary: 发起内部协同或审批工单
+      security:
+      - StaffCookie: []
+      x-permission: staff:all
+      x-phase: V1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateStaffTicketInput'
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketDetail'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /staff/tickets/{id}:
+    get:
+      operationId: staffGetTicket
+      tags:
+      - staff
+      summary: 员工工单详情
+      security:
+      - StaffCookie: []
+      x-permission: staff:all
+      x-phase: V1
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketDetail'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    patch:
+      operationId: staffPatchTicket
+      tags:
+      - staff
+      summary: 修改工单字段
+      security:
+      - StaffCookie: []
+      x-permission: staff:all
+      x-phase: V1
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchStaffTicketInput'
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketDetail'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    delete:
+      operationId: staffDeleteTicket
+      tags:
+      - staff
+      summary: 删除工单
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /staff/tickets/{id}/assign:
+    post:
+      operationId: staffAssignTicket
+      tags:
+      - staff
+      summary: 认领或转派工单
+      security:
+      - StaffCookie: []
+      x-permission: staff:all
+      x-phase: V1
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssignTicketInput'
+      responses:
+        '200':
+          description: 已指派
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketDetail'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /staff/tickets/{id}/transition:
+    post:
+      operationId: staffTransitionTicket
+      tags:
+      - staff
+      summary: 工单流转与审批
+      security:
+      - StaffCookie: []
+      x-permission: staff:all
+      x-phase: V1
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransitionTicketInput'
+      responses:
+        '200':
+          description: 已流转
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketDetail'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /staff/tickets/{id}/comments:
+    post:
+      operationId: staffCommentTicket
+      tags:
+      - staff
+      summary: 员工回复或添加内部备注
+      security:
+      - StaffCookie: []
+      x-permission: staff:all
+      x-phase: V1
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StaffTicketCommentInput'
+      responses:
+        '201':
+          description: 已记录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketCommentResult'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /staff/overview:
+    get:
+      operationId: staffOverview
+      tags:
+      - staff
+      summary: 运营后台总览KPI与运行摘要
+      security:
+      - StaffCookie: []
+      x-permission: staff:all
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffOverview'
+  /staff/settings/general:
+    get:
+      operationId: staffGetGeneralSettings
+      tags:
+      - staff
+      summary: 读取站点基础与登录方式设置
+      security:
+      - StaffCookie: []
+      x-permission: staff:security
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+    put:
+      operationId: staffUpdateGeneralSettings
+      tags:
+      - staff
+      summary: 更新站点基础与登录方式设置
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/settings/mail:
+    get:
+      operationId: staffGetMailSettings
+      tags:
+      - staff
+      summary: 读取邮件发送通道设置
+      security:
+      - StaffCookie: []
+      x-permission: staff:ops
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+    put:
+      operationId: staffUpdateMailSettings
+      tags:
+      - staff
+      summary: 更新邮件发送通道设置
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/settings/mail/test:
+    post:
+      operationId: staffTestMailSettings
+      tags:
+      - staff
+      summary: 发送测试邮件
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                to:
+                  type: string
+                  format: email
+              required:
+              - to
+      responses:
+        '200':
+          description: 已发送
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/settings/mail-templates:
+    get:
+      operationId: staffListMailTemplates
+      tags:
+      - staff
+      summary: 邮件模板列表
+      security:
+      - StaffCookie: []
+      x-permission: staff:ops
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/settings/mail-templates/{key}:
+    put:
+      operationId: staffUpdateMailTemplate
+      tags:
+      - staff
+      summary: 更新邮件模板覆盖
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      parameters:
+      - name: key
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/settings/mail-templates/{key}/reset:
+    post:
+      operationId: staffResetMailTemplate
+      tags:
+      - staff
+      summary: 恢复默认邮件模板
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      parameters:
+      - name: key
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 已重置
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/settings/mail-templates/{key}/preview:
+    post:
+      operationId: staffPreviewMailTemplate
+      tags:
+      - staff
+      summary: 预览邮件模板渲染结果
+      security:
+      - StaffCookie: []
+      x-permission: staff:ops
+      x-phase: V1
+      parameters:
+      - name: key
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/settings/plans:
+    get:
+      operationId: staffListAdminPlans
+      tags:
+      - staff
+      summary: 读取套餐版本与使用统计
+      security:
+      - StaffCookie: []
+      x-permission: staff:finance
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/settings/plans/{id}:
+    put:
+      operationId: staffUpdateAdminPlan
+      tags:
+      - staff
+      summary: 更新套餐配额与价格
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/settings/payments:
+    get:
+      operationId: staffGetPaymentSettings
+      tags:
+      - staff
+      summary: 读取支付网关设置
+      security:
+      - StaffCookie: []
+      x-permission: staff:finance
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+    put:
+      operationId: staffUpdatePaymentSettings
+      tags:
+      - staff
+      summary: 更新支付网关设置
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/settings/legal:
+    get:
+      operationId: staffGetLegalSettings
+      tags:
+      - staff
+      summary: 读取法律主体参数与文档列表
+      security:
+      - StaffCookie: []
+      x-permission: staff:security
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+    put:
+      operationId: staffUpdateLegalSettings
+      tags:
+      - staff
+      summary: 更新法律主体参数
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/settings/legal/docs/{slug}:
+    put:
+      operationId: staffUpdateLegalDoc
+      tags:
+      - staff
+      summary: 保存并可选发布法律文档
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      parameters:
+      - name: slug
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: 已保存
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/settings/seo:
+    get:
+      operationId: staffGetSEOSettings
+      tags:
+      - staff
+      summary: 读取全站SEO与推广设置
+      security:
+      - StaffCookie: []
+      x-permission: staff:ops
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+    put:
+      operationId: staffUpdateSEOSettings
+      tags:
+      - staff
+      summary: 更新全站SEO与推广设置
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/settings/storage:
+    get:
+      operationId: staffGetStorageSettings
+      tags:
+      - staff
+      summary: 读取对象存储与分发策略设置
+      security:
+      - StaffCookie: []
+      x-permission: staff:ops
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+    put:
+      operationId: staffUpdateStorageSettings
+      tags:
+      - staff
+      summary: 更新对象存储与分发策略设置
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/settings/domains:
+    get:
+      operationId: staffGetDomainsSettings
+      tags:
+      - staff
+      summary: 读取自定义域名与TLS设置
+      security:
+      - StaffCookie: []
+      x-permission: staff:ops
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+    put:
+      operationId: staffUpdateDomainsSettings
+      tags:
+      - staff
+      summary: 更新自定义域名与TLS设置
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/settings/security:
+    get:
+      operationId: staffGetSecuritySettings
+      tags:
+      - staff
+      summary: 读取安全与风控设置
+      security:
+      - StaffCookie: []
+      x-permission: staff:security
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+    put:
+      operationId: staffUpdateSecuritySettings
+      tags:
+      - staff
+      summary: 更新安全与风控设置
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/settings/operations:
+    get:
+      operationId: staffGetOperationsSettings
+      tags:
+      - staff
+      summary: 读取工单与运维留存设置
+      security:
+      - StaffCookie: []
+      x-permission: staff:support
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+    put:
+      operationId: staffUpdateOperationsSettings
+      tags:
+      - staff
+      summary: 更新工单与运维留存设置
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/system/upgrade:
+    get:
+      operationId: staffGetUpgradeOverview
+      tags:
+      - staff
+      summary: 在线升级状态与历史记录
+      security:
+      - StaffCookie: []
+      x-permission: staff:ops
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/system/upgrade/config:
+    put:
+      operationId: staffUpdateUpgradeConfig
+      tags:
+      - staff
+      summary: 更新发布源与备份配置
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/system/upgrade/check:
+    post:
+      operationId: staffCheckUpgrade
+      tags:
+      - staff
+      summary: 检查在线更新
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/system/upgrade/preflight:
+    post:
+      operationId: staffUpgradePreflight
+      tags:
+      - staff
+      summary: 升级前环境预检
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/system/upgrade/upload:
+    post:
+      operationId: staffUploadUpgrade
+      tags:
+      - staff
+      summary: 上传并校验离线升级包
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      responses:
+        '201':
+          description: 已暂存校验
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/system/upgrade/execute:
+    post:
+      operationId: staffExecuteUpgrade
+      tags:
+      - staff
+      summary: 执行或演练升级任务
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '202':
+          description: 已受理
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/system/upgrade/rollback:
+    post:
+      operationId: staffRollbackUpgrade
+      tags:
+      - staff
+      summary: 一键回滚至备份快照
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '202':
+          description: 已受理
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/system/upgrade/runs/{id}:
+    get:
+      operationId: staffGetUpgradeRun
+      tags:
+      - staff
+      summary: 轮询升级执行日志
+      security:
+      - StaffCookie: []
+      x-permission: staff:ops
+      x-phase: V1
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/captcha:
+    get:
+      operationId: staffGetCaptcha
+      tags:
+      - staff
+      summary: 读取人机验证配置
+      security:
+      - StaffCookie: []
+      x-permission: staff:security
+      x-phase: V1
+      parameters: []
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaptchaAdminSettings'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    put:
+      operationId: staffUpdateCaptcha
+      tags:
+      - staff
+      summary: 更新人机验证配置
+      security:
+      - StaffCookie: []
+      x-permission: staff:security
+      x-phase: V1
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+      - name: X-CSRF-Token
+        in: header
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaptchaAdminSettings'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CaptchaUpdateInput'
   /staff/staff/{id}:
     get:
       operationId: staffReadStaff
@@ -8625,6 +10107,10 @@ components:
           type: string
         purpose:
           type: string
+        verified:
+          type: boolean
+        reason:
+          type: string
       additionalProperties: false
       required:
       - record_type
@@ -9155,6 +10641,13 @@ components:
           - retry
           - disable
           - enable
+          - set_role
+          - reset_password
+          - verify_email
+          - update
+          - delete
+          - set_plan
+          - force_activate
           - send_verification
           - send_reset
           - assign
@@ -9181,6 +10674,36 @@ components:
           type: string
           minLength: 1
           maxLength: 500
+        role:
+          type: string
+          enum:
+          - support
+          - review
+          - finance
+          - ops
+          - security
+          - super_admin
+        password:
+          type: string
+          minLength: 12
+          maxLength: 128
+          writeOnly: true
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        plan_tier:
+          type: string
+          enum:
+          - free
+          - lite
+          - pro
+          - business
+          - enterprise
       additionalProperties: false
       required:
       - action
@@ -9280,6 +10803,13 @@ components:
           minLength: 15
           maxLength: 128
           writeOnly: true
+        confirm_password:
+          type: string
+          minLength: 15
+          maxLength: 128
+          writeOnly: true
+        captcha:
+          $ref: '#/components/schemas/CaptchaSubmission'
         legal:
           $ref: '#/components/schemas/Legal'
       additionalProperties: false
@@ -9302,6 +10832,8 @@ components:
           type: string
           minLength: 1
           maxLength: 512
+        captcha:
+          $ref: '#/components/schemas/CaptchaSubmission'
       additionalProperties: false
       required:
       - email
@@ -9333,6 +10865,8 @@ components:
           type: string
           format: email
           maxLength: 254
+        captcha:
+          $ref: '#/components/schemas/CaptchaSubmission'
       additionalProperties: false
       required:
       - email
@@ -10391,3 +11925,685 @@ components:
       required:
       - csrf
       - role
+    CaptchaSubmission:
+      type: object
+      properties:
+        provider:
+          type: string
+          enum:
+          - none
+          - builtin
+          - turnstile
+          - recaptcha
+          - hcaptcha
+          - geetest
+        challenge_id:
+          type: string
+        answer:
+          type: string
+          maxLength: 16
+        token:
+          type: string
+          maxLength: 4096
+        lot_number:
+          type: string
+          maxLength: 256
+        captcha_output:
+          type: string
+          maxLength: 4096
+        pass_token:
+          type: string
+          maxLength: 512
+        gen_time:
+          type: string
+          maxLength: 64
+      additionalProperties: false
+      required:
+      - provider
+    CaptchaChallengeInput:
+      type: object
+      properties:
+        scene:
+          type: string
+          enum:
+          - login
+          - register
+          - forgot_password
+          - staff_login
+      additionalProperties: false
+    CaptchaPublicConfig:
+      type: object
+      properties:
+        provider:
+          type: string
+          enum:
+          - none
+          - builtin
+          - turnstile
+          - recaptcha
+          - hcaptcha
+          - geetest
+        active_provider:
+          type: string
+          enum:
+          - none
+          - builtin
+          - turnstile
+          - recaptcha
+          - hcaptcha
+          - geetest
+        enabled:
+          type: boolean
+        site_key:
+          type: string
+        captcha_id:
+          type: string
+        recaptcha_mode:
+          type: string
+          enum:
+          - v2
+          - v3
+        scenes:
+          type: object
+          additionalProperties:
+            type: boolean
+      additionalProperties: false
+      required:
+      - provider
+      - active_provider
+      - enabled
+      - scenes
+    CaptchaChallenge:
+      type: object
+      properties:
+        challenge_id:
+          type: string
+          format: uuid
+        svg_data_uri:
+          type: string
+        expires_in:
+          type: integer
+          minimum: 1
+      additionalProperties: false
+      required:
+      - challenge_id
+      - svg_data_uri
+      - expires_in
+    CaptchaAdminProvider:
+      type: object
+      properties:
+        site_key:
+          type: string
+        captcha_id:
+          type: string
+        recaptcha_mode:
+          type: string
+        min_score:
+          type: number
+        has_secret:
+          type: boolean
+      additionalProperties: false
+      required:
+      - has_secret
+    CaptchaAdminSettings:
+      type: object
+      properties:
+        active_provider:
+          type: string
+          enum:
+          - none
+          - builtin
+          - turnstile
+          - recaptcha
+          - hcaptcha
+          - geetest
+        enable_login:
+          type: boolean
+        enable_register:
+          type: boolean
+        enable_forgot_password:
+          type: boolean
+        enable_staff_login:
+          type: boolean
+        providers:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/CaptchaAdminProvider'
+        version:
+          type: integer
+          minimum: 1
+        updated_at:
+          type: string
+          format: date-time
+      additionalProperties: false
+      required:
+      - active_provider
+      - enable_login
+      - enable_register
+      - enable_forgot_password
+      - enable_staff_login
+      - providers
+      - version
+      - updated_at
+    CaptchaUpdateProvider:
+      type: object
+      properties:
+        site_key:
+          type: string
+        captcha_id:
+          type: string
+        recaptcha_mode:
+          type: string
+        min_score:
+          type: number
+        secret:
+          type: string
+          writeOnly: true
+        clear_secret:
+          type: boolean
+      additionalProperties: false
+    CaptchaUpdateInput:
+      type: object
+      properties:
+        active_provider:
+          type: string
+          enum:
+          - none
+          - builtin
+          - turnstile
+          - recaptcha
+          - hcaptcha
+          - geetest
+        enable_login:
+          type: boolean
+        enable_register:
+          type: boolean
+        enable_forgot_password:
+          type: boolean
+        enable_staff_login:
+          type: boolean
+        providers:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/CaptchaUpdateProvider'
+        expected_version:
+          type: integer
+          minimum: 1
+      additionalProperties: false
+      required:
+      - active_provider
+      - enable_login
+      - enable_register
+      - enable_forgot_password
+      - enable_staff_login
+      - expected_version
+    CreateStaffInput:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        role:
+          type: string
+          enum:
+          - support
+          - review
+          - finance
+          - ops
+          - security
+          - super_admin
+        password:
+          type: string
+          minLength: 12
+          maxLength: 128
+          writeOnly: true
+      additionalProperties: false
+      required:
+      - email
+      - display_name
+      - role
+      - password
+    CreateFlagInput:
+      type: object
+      properties:
+        key:
+          type: string
+          minLength: 2
+          maxLength: 64
+        enabled:
+          type: boolean
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+      additionalProperties: false
+      required:
+      - key
+      - enabled
+      - reason
+    TicketComment:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        author_kind:
+          type: string
+          enum:
+          - user
+          - staff
+          - system
+        author_id:
+          type: string
+          format: uuid
+        author_label:
+          type: string
+        event_type:
+          type: string
+          enum:
+          - comment
+          - internal_note
+          - status_change
+          - assign
+          - approval
+        internal:
+          type: boolean
+        body:
+          type: string
+        meta:
+          type: object
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - author_kind
+      - author_label
+      - event_type
+      - internal
+      - body
+      - created_at
+    TicketDetail:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        ticket_no:
+          type: string
+        workspace_id:
+          type: string
+          format: uuid
+        workspace_name:
+          type: string
+        user_id:
+          type: string
+          format: uuid
+        user_label:
+          type: string
+        category:
+          type: string
+          enum:
+          - support
+          - approval
+          - abuse
+          - billing
+          - domain
+          - ops
+        priority:
+          type: string
+          enum:
+          - low
+          - normal
+          - high
+          - urgent
+        status:
+          type: string
+          enum:
+          - open
+          - in_progress
+          - pending_approval
+          - approved
+          - rejected
+          - resolved
+          - closed
+        title:
+          type: string
+        description:
+          type: string
+        related_kind:
+          type: string
+        related_id:
+          type: string
+          format: uuid
+        created_by_kind:
+          type: string
+          enum:
+          - user
+          - staff
+        created_by_id:
+          type: string
+          format: uuid
+        created_ip:
+          type: string
+        assigned_staff_id:
+          type: string
+          format: uuid
+        assigned_staff_label:
+          type: string
+        submitted_by_staff_id:
+          type: string
+          format: uuid
+        submitted_by_label:
+          type: string
+        approved_by_staff_id:
+          type: string
+          format: uuid
+        approved_by_label:
+          type: string
+        decision_note:
+          type: string
+        version:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        closed_at:
+          type: string
+          format: date-time
+        comments:
+          type: array
+          items:
+            $ref: '#/components/schemas/TicketComment'
+        staff_options:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                format: uuid
+              role:
+                type: string
+              label:
+                type: string
+            required:
+            - id
+            - role
+            - label
+      required:
+      - id
+      - ticket_no
+      - category
+      - priority
+      - status
+      - title
+      - description
+      - created_ip
+      - version
+      - created_at
+      - updated_at
+    TicketPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TicketDetail'
+        next_cursor:
+          type:
+          - string
+          - 'null'
+        client_ip:
+          type: string
+      required:
+      - items
+      - client_ip
+    StaffTicketPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TicketDetail'
+        counts:
+          type: object
+          additionalProperties:
+            type: integer
+        next_cursor:
+          type:
+          - string
+          - 'null'
+      required:
+      - items
+      - counts
+    CreateTicketInput:
+      type: object
+      properties:
+        category:
+          type: string
+          enum:
+          - support
+          - billing
+          - domain
+          - abuse
+          - ops
+        priority:
+          type: string
+          enum:
+          - low
+          - normal
+          - high
+          - urgent
+        title:
+          type: string
+          minLength: 2
+          maxLength: 120
+        description:
+          type: string
+          minLength: 5
+          maxLength: 4000
+        workspace_id:
+          type: string
+          format: uuid
+      additionalProperties: false
+      required:
+      - category
+      - title
+      - description
+    CreateStaffTicketInput:
+      type: object
+      properties:
+        category:
+          type: string
+          enum:
+          - support
+          - approval
+          - abuse
+          - billing
+          - domain
+          - ops
+        priority:
+          type: string
+          enum:
+          - low
+          - normal
+          - high
+          - urgent
+        title:
+          type: string
+          minLength: 2
+          maxLength: 120
+        description:
+          type: string
+          minLength: 5
+          maxLength: 4000
+        related_kind:
+          type: string
+        related_id:
+          type: string
+          format: uuid
+        workspace_id:
+          type: string
+          format: uuid
+        assigned_staff_id:
+          type: string
+          format: uuid
+        submit_approval:
+          type: boolean
+      additionalProperties: false
+      required:
+      - category
+      - title
+      - description
+    PatchStaffTicketInput:
+      type: object
+      properties:
+        title:
+          type: string
+          minLength: 2
+          maxLength: 120
+        description:
+          type: string
+          minLength: 5
+          maxLength: 4000
+        category:
+          type: string
+          enum:
+          - support
+          - approval
+          - abuse
+          - billing
+          - domain
+          - ops
+        priority:
+          type: string
+          enum:
+          - low
+          - normal
+          - high
+          - urgent
+        status:
+          type: string
+          enum:
+          - open
+          - in_progress
+          - pending_approval
+          - approved
+          - rejected
+          - resolved
+          - closed
+      additionalProperties: false
+    AssignTicketInput:
+      type: object
+      properties:
+        staff_id:
+          type: string
+          format: uuid
+        note:
+          type: string
+          maxLength: 500
+      additionalProperties: false
+    TransitionTicketInput:
+      type: object
+      properties:
+        action:
+          type: string
+          enum:
+          - start
+          - submit_approval
+          - approve
+          - reject
+          - resolve
+          - close
+          - reopen
+        note:
+          type: string
+          maxLength: 500
+      additionalProperties: false
+      required:
+      - action
+    TicketCommentInput:
+      type: object
+      properties:
+        body:
+          type: string
+          minLength: 1
+          maxLength: 4000
+      additionalProperties: false
+      required:
+      - body
+    StaffTicketCommentInput:
+      type: object
+      properties:
+        body:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        internal:
+          type: boolean
+      additionalProperties: false
+      required:
+      - body
+    TicketCommentResult:
+      type: object
+      properties:
+        comment:
+          $ref: '#/components/schemas/TicketComment'
+        status:
+          type: string
+      required:
+      - comment
+    PublicLegalDoc:
+      type: object
+      properties:
+        slug:
+          type: string
+        title:
+          type: string
+        version:
+          type: string
+        markdown:
+          type: string
+        published:
+          type: boolean
+        updated_at:
+          type: string
+          format: date-time
+      required:
+      - slug
+      - published
+    StaffOverview:
+      type: object
+      properties:
+        kpis:
+          type: object
+          additionalProperties:
+            type: integer
+        settings_summary:
+          type: object
+          additionalProperties: true
+        recent_audit:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        recent_tickets:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+      required:
+      - kpis
+      - settings_summary
+      - recent_audit
+      - recent_tickets

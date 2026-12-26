@@ -1,15 +1,78 @@
 <!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{subject}}</title></head>
-<body style="background:#f3f5f8;color:#172033;font:16px/1.65 Arial,sans-serif;margin:0">
-<div style="display:none;max-height:0;overflow:hidden">{{preheader}}</div>
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center" style="padding:24px 12px">
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#fff;text-align:left"><tr><td style="padding:32px">
-<strong style="font-size:18px">{{brand}}</strong>
-<h1 style="font-size:23px;line-height:1.3;margin:26px 0 14px">{{subject}}</h1>
-<p>{{body}}</p>
-<p style="margin:26px 0"><a href="{{action_url}}" style="background:#1649c6;color:white;padding:12px 18px;display:inline-block;text-decoration:none;border-radius:7px">{{cta}}</a></p>
-<p style="font-size:13px;color:#506079;overflow-wrap:anywhere;word-break:break-all">{{action_url}}</p>
-<hr style="border:0;border-top:1px solid #dce1e9;margin:24px 0">
-<p style="font-size:13px;color:#506079">{{footer}} <a href="{{support_url}}">{{support_label}}</a></p>
-</td></tr></table></td></tr></table>
-</body></html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="supported-color-schemes" content="light dark">
+  <title>{{subject}}</title>
+  <style>
+    :root { color-scheme: light dark; supported-color-schemes: light dark; }
+    @media (prefers-color-scheme: dark) {
+      .lk-body { background-color: #060913 !important; color: #e2e8f0 !important; }
+      .lk-card { background-color: #0d1324 !important; border-color: #1e293b !important; }
+      .lk-brand { color: #f8fafc !important; }
+      .lk-badge { background-color: rgba(59, 130, 246, 0.16) !important; color: #93c5fd !important; border-color: rgba(96, 165, 250, 0.28) !important; }
+      .lk-title { color: #f8fafc !important; }
+      .lk-text { color: #cbd5e1 !important; }
+      .lk-link-box { background-color: #131c34 !important; border-color: #243252 !important; color: #94a3b8 !important; }
+      .lk-divider { border-top-color: #1e293b !important; }
+      .lk-footer { color: #94a3b8 !important; }
+      .lk-footer a { color: #60a5fa !important; }
+    }
+  </style>
+</head>
+<body class="lk-body" style="margin:0;padding:0;background-color:#f2f5fc;color:#0b1224;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',Arial,sans-serif;font-size:15px;line-height:1.75;-webkit-font-smoothing:antialiased;">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">{{preheader}}</div>
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" class="lk-body" style="background-color:#f2f5fc;">
+    <tr>
+      <td align="center" style="padding:32px 14px;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" class="lk-card" style="max-width:580px;background-color:#ffffff;border:1px solid #dbe4f3;border-radius:16px;overflow:hidden;text-align:left;box-shadow:0 12px 32px -12px rgba(15,23,42,0.12);">
+          <tr>
+            <td height="3" style="height:3px;line-height:3px;font-size:0;background-color:#2563eb;background-image:linear-gradient(90deg,#2563eb 0%,#06b6d4 100%);">&nbsp;</td>
+          </tr>
+          <tr>
+            <td style="padding:28px 32px 32px 32px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                <tr>
+                  <td valign="middle">
+                    <span class="lk-brand" style="display:inline-block;font-size:18px;font-weight:700;letter-spacing:-0.02em;color:#0b1224;">{{brand}}</span>
+                  </td>
+                  <td align="right" valign="middle">
+                    <span class="lk-badge" style="display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;color:#1d4ed8;background-color:#eff6ff;border:1px solid #bfdbfe;">安全事务通知</span>
+                  </td>
+                </tr>
+              </table>
+
+              <h1 class="lk-title" style="margin:26px 0 14px 0;font-size:22px;font-weight:700;line-height:1.35;color:#0b1224;">{{subject}}</h1>
+
+              <p class="lk-text" style="margin:0 0 24px 0;font-size:15px;line-height:1.75;color:#334155;">{{body}}</p>
+
+              <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 24px 0;">
+                <tr>
+                  <td align="center" style="border-radius:10px;background-color:#2563eb;background-image:linear-gradient(180deg,#3b82f6 0%,#2563eb 100%);box-shadow:0 6px 16px -4px rgba(37,99,235,0.42);">
+                    <a href="{{action_url}}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:12px 24px;font-size:15px;font-weight:600;line-height:1.2;color:#ffffff;text-decoration:none;border-radius:10px;">{{cta}}</a>
+                  </td>
+                </tr>
+              </table>
+
+              <div class="lk-link-box" style="margin:0 0 24px 0;padding:12px 14px;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;font-size:12px;line-height:1.6;color:#64748b;overflow-wrap:anywhere;word-break:break-all;">
+                如按钮无法打开，请将以下安全链接复制到浏览器地址栏访问：<br>
+                <span style="color:#2563eb;word-break:break-all;">{{action_url}}</span>
+              </div>
+
+              <hr class="lk-divider" style="border:0;border-top:1px solid #e2e8f0;margin:24px 0 18px 0;">
+
+              <p class="lk-footer" style="margin:0;font-size:12px;line-height:1.7;color:#64748b;">
+                {{footer}}<br>
+                安全提示：我们不会通过邮件向您索要密码、验证码或完整支付凭据；请核对地址栏是否为官方域名。<br>
+                如需协助，请访问 <a href="{{support_url}}" target="_blank" rel="noopener noreferrer" style="color:#2563eb;text-decoration:none;font-weight:500;">{{support_label}}</a>。
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

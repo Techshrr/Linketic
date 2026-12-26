@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
-import { Alert, Button, ConfirmDialog, EmptyState, StatusBadge } from "@linketic/ui";
+import { Alert, Button, ConfirmDialog, EmptyState, StatusBadge, TableSkeleton } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
 import { formatApiError, type ResourceItem } from "../lib/api";
 import { queryWorkspaceResources, restoreResource } from "../lib/apiM3";
@@ -33,7 +33,7 @@ export function TrashPage() {
   if (loading) {
     return (
       <DashboardShell title="回收站">
-        <div className="dash-panel p-8 text-center text-sm text-[var(--muted)]">正在加载回收站…</div>
+        <TableSkeleton rows={4} cols={4} />
       </DashboardShell>
     );
   }

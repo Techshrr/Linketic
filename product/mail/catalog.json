@@ -388,5 +388,41 @@
     "subject": "账号已关闭",
     "body": "你的账号已于 {time} 关闭。数据将按公布的留存规则处理。",
     "cta": "联系支持"
+  },
+  "ticket_created": {
+    "category": "account",
+    "action": "support",
+    "variables": [
+      "created_ip",
+      "ticket_no",
+      "title"
+    ],
+    "subject": "工单已受理：{ticket_no}",
+    "body": "我们已收到你的服务工单「{title}」（编号 {ticket_no}），提交来源 IP 为 {created_ip}。支持团队将尽快处理并同步进展。",
+    "cta": "查看工单详情"
+  },
+  "ticket_replied": {
+    "category": "account",
+    "action": "support",
+    "variables": [
+      "reply_preview",
+      "ticket_no",
+      "title"
+    ],
+    "subject": "工单收到新回复：{ticket_no}",
+    "body": "工单「{title}」（编号 {ticket_no}）有新的公开回复：{reply_preview}",
+    "cta": "查看并回复"
+  },
+  "ticket_resolved": {
+    "category": "account",
+    "action": "support",
+    "variables": [
+      "status_label",
+      "ticket_no",
+      "title"
+    ],
+    "subject": "工单状态已更新：{ticket_no}",
+    "body": "你的服务工单「{title}」（编号 {ticket_no}）当前状态已更新为：{status_label}。如需继续协助，可随时登录工单中心补充说明。",
+    "cta": "查看工单"
   }
 }

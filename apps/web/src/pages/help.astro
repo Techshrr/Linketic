@@ -1,10 +1,66 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
+
+const appOrigin = (import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173").replace(/\/$/, "");
+const ticketsHref = `${appOrigin}/tickets`;
+
+const HELP_FAQ_LD = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  mainEntity: [
+    {
+      "@type": "Question",
+      name: "为什么打开验证邮件链接后，还要再点击一次「确认验证邮箱」？",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "部分企业邮箱和安全网关会在用户打开前自动预取邮件中的链接。采用打开页面后由您主动点击确认按钮提交，可以避免一次性验证令牌被预取器误消费。",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "没收到验证邮件怎么办？",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "请先检查垃圾邮件或广告邮件文件夹。确认邮箱拼写无误后，可在验证页面点击「重新发送验证邮件」（每次重发间隔 60 秒）。重新发送后，此前同一用途的旧验证链接会自动失效。",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "忘记密码如何找回？重置后旧设备会退出吗？",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "请在登录页点击「忘记密码」并输入注册邮箱。若该邮箱已验证且设置了口令，会收到 20 分钟有效的单次重置链接；完成重置后，所有旧登录会话将立即失效，已启用的双重验证会继续保留。",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "使用 Google 或 GitHub 登录时提示需要关联已有账号？",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "如果第三方账号的邮箱与已有账号相同，出于安全原因系统不会自动合并两个账号。请先使用原有的登录方式进入账号，再前往「账号安全」中主动完成第三方身份绑定。",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "为什么无法解绑某个登录方式？",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "系统要求每个账号至少保留一种可用的主登录方式（口令或已绑定的第三方账号）。双重验证属于二次校验，不作为独立主登录方式计算；如需解绑现有方式，请先增设口令或绑定其他可用方式。",
+      },
+    },
+  ],
+};
 ---
 
 <BaseLayout
   title="帮助中心 · Linketic"
-  description="了解短链规则、安全审核流程、邮箱验证、密码找回、社交账号绑定以及联系与举报方式。"
+  description="了解短链规则、安全审核流程、邮箱验证、密码找回、社交账号绑定、服务工单提交与违规举报方式。"
+  keywords="Linketic 帮助中心,短链规则,安全审核,邮箱验证,服务工单,举报入口"
+  breadcrumbs={[
+    { name: "首页", path: "/" },
+    { name: "帮助中心", path: "/help" },
+  ]}
+  jsonLd={HELP_FAQ_LD}
 >
   <div class="site-container page-wide">
     <div class="page-hero">
@@ -109,14 +165,35 @@ import BaseLayout from "../layouts/BaseLayout.astro";
     </section>
 
     <section id="support" class="help-section" aria-labelledby="support-heading">
-      <h2 id="support-heading">联系与举报</h2>
+      <h2 id="support-heading">联系支持、服务工单与违规举报</h2>
+      <div class="ticket-guide-card" style="margin-bottom:16px;">
+        <div class="ticket-guide-head">
+          <h3>提交服务工单（已登录用户）</h3>
+          <span class="lk-status-dot-badge">
+            <span class="lk-status-dot lk-status-dot-ok" aria-hidden="true"></span>
+            <span>全程邮件进度同步</span>
+          </span>
+        </div>
+        <p class="ticket-guide-desc">
+          遇到账号、账单、域名接入、接口调用或功能故障时，请在控制台提交服务工单，支持追踪受理、回复与结单状态。
+        </p>
+        <p class="ticket-guide-note">
+          安全说明：提交工单时系统将自动记录当前客户端 IP 以便安全排查与风控核验，并通过事务邮件同步受理、客服回复与结单通知。
+        </p>
+        <div class="ticket-guide-actions">
+          <a href={ticketsHref} class="lk-btn lk-btn-primary">
+            <span class="lk-btn-label">前往控制台提交工单</span>
+          </a>
+          <a href="/contact" class="lk-btn lk-btn-secondary">联系方式说明</a>
+        </div>
+      </div>
+
       <div class="doc-card">
-        <p style="margin:0;color:var(--muted);">
-          遇到钓鱼链接、恶意跳转、侵权内容或其他异常情况，无需登录即可直接提交举报。一般产品咨询与安全问题可通过联系方式页面查看支持说明。
+        <p style="margin:0;color:var(--muted);font-size:14px;line-height:1.65;">
+          遇到钓鱼链接、恶意跳转、侵权内容或其他异常情况，无需登录即可直接通过举报通道提交证据并凭一次性回执编号查询进度。
         </p>
         <div style="display:flex;gap:12px;flex-wrap:wrap;">
-          <a href="/abuse" class="lk-btn lk-btn-primary">举报不当内容</a>
-          <a href="/contact" class="lk-btn lk-btn-secondary">联系方式</a>
+          <a href="/abuse" class="lk-btn lk-btn-secondary"><span class="lk-btn-label">举报不当内容</span></a>
           <a href="/status" class="lk-btn lk-btn-ghost">查看服务状态</a>
         </div>
       </div>

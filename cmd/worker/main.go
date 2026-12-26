@@ -33,6 +33,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/redis"
 	"github.com/linketic/linketic/internal/platform/tx"
+	"github.com/linketic/linketic/internal/settings"
 )
 
 func main() {
@@ -91,11 +92,13 @@ func main() {
 		os.Exit(1)
 	}
 
+	settingsSvc := settings.NewService(pool, cipher, cfg)
 	mailWorker := &messaging.Worker{
-		Pool:   pool,
-		Sender: mailSender,
-		Cipher: cipher,
-		Logger: logger,
+		Pool:           pool,
+		Sender:         mailSender,
+		SenderResolver: settingsSvc.ResolveSender,
+		Cipher:         cipher,
+		Logger:         logger,
 	}
 	modWorker := &moderation.Worker{
 		Pool:    pool,

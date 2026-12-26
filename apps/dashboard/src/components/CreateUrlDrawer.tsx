@@ -80,7 +80,8 @@ export function CreateUrlDrawer({
     setError(null);
     setFieldErrors({});
     setCreated(null);
-    window.setTimeout(() => document.getElementById(firstInputId)?.focus(), 60);
+    const focusTimer = window.setTimeout(() => document.getElementById(firstInputId)?.focus(), 60);
+    return () => window.clearTimeout(focusTimer);
   }, [open, initialTargetUrl]);
 
   // 自动选择默认公共短域 s.gojet.test（否则首个可用短域）

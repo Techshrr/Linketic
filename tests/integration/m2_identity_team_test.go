@@ -84,7 +84,10 @@ func TestM2PasswordRecoverySessionsAndMFA(t *testing.T) {
 	sess1, emailA, passA, _ := registerAndVerifyUser(t, coreURL, mailpitURL, origin, "m2-sec")
 	sess2 := newAPISession(t, origin)
 	sess2.bootstrap(t, coreURL)
-	l2, l2Body := sess2.do(t, http.MethodPost, coreURL+"/api/v1/auth/login", map[string]any{"email": emailA, "password": passA}, nil)
+	l2, l2Body := sess2.do(t, http.MethodPost, coreURL+"/api/v1/auth/login", map[string]any{
+		"email": emailA, "password": passA,
+		"captcha": solveBuiltinCaptcha(t, sess2, coreURL, "login"),
+	}, nil)
 	if l2.StatusCode != http.StatusOK {
 		t.Fatalf("第二设备登录失败 (%d): %s", l2.StatusCode, l2Body)
 	}
@@ -141,8 +144,14 @@ func TestM2PasswordRecoverySessionsAndMFA(t *testing.T) {
 	anon := newAPISession(t, origin)
 	anon.bootstrap(t, coreURL)
 	// AT-012：未知邮箱与已有密码邮箱返回完全一致的中性反馈
-	fUnknown, fUnknownBody := anon.do(t, http.MethodPost, coreURL+"/api/v1/auth/password/forgot", map[string]any{"email": "no-such-" + randHex(4) + "@linketic.test"}, nil)
-	fKnown1, fKnown1Body := anon.do(t, http.MethodPost, coreURL+"/api/v1/auth/password/forgot", map[string]any{"email": emailA}, nil)
+	fUnknown, fUnknownBody := anon.do(t, http.MethodPost, coreURL+"/api/v1/auth/password/forgot", map[string]any{
+		"email":   "no-such-" + randHex(4) + "@linketic.test",
+		"captcha": solveBuiltinCaptcha(t, anon, coreURL, "forgot_password"),
+	}, nil)
+	fKnown1, fKnown1Body := anon.do(t, http.MethodPost, coreURL+"/api/v1/auth/password/forgot", map[string]any{
+		"email":   emailA,
+		"captcha": solveBuiltinCaptcha(t, anon, coreURL, "forgot_password"),
+	}, nil)
 	if fUnknown.StatusCode != http.StatusOK || fKnown1.StatusCode != http.StatusOK || fUnknownBody != fKnown1Body {
 		t.Fatalf("AT-012 找回密码反馈不一致: unknown=(%d,%s) known=(%d,%s)", fUnknown.StatusCode, fUnknownBody, fKnown1.StatusCode, fKnown1Body)
 	}
@@ -151,7 +160,10 @@ func TestM2PasswordRecoverySessionsAndMFA(t *testing.T) {
 
 	// AT-013：重发后旧重置链接必须失效
 	time.Sleep(1100 * time.Millisecond)
-	_, _ = anon.do(t, http.MethodPost, coreURL+"/api/v1/auth/password/forgot", map[string]any{"email": emailA}, nil)
+	_, _ = anon.do(t, http.MethodPost, coreURL+"/api/v1/auth/password/forgot", map[string]any{
+		"email":   emailA,
+		"captcha": solveBuiltinCaptcha(t, anon, coreURL, "forgot_password"),
+	}, nil)
 	// 等新邮件抵达并抽出新 token（与旧 token 不同）
 	var newResetToken string
 	deadline := time.Now().Add(15 * time.Second)
@@ -226,7 +238,10 @@ func TestM2PasswordRecoverySessionsAndMFA(t *testing.T) {
 	}
 
 	// 使用新密码登录 -> 必须触发 MFA challenge（证明 MFA 未被重置关闭）
-	lNew, lNewBody := anon.do(t, http.MethodPost, coreURL+"/api/v1/auth/login", map[string]any{"email": emailA, "password": newPass}, nil)
+	lNew, lNewBody := anon.do(t, http.MethodPost, coreURL+"/api/v1/auth/login", map[string]any{
+		"email": emailA, "password": newPass,
+		"captcha": solveBuiltinCaptcha(t, anon, coreURL, "login"),
+	}, nil)
 	if lNew.StatusCode != http.StatusOK {
 		t.Fatalf("新密码登录失败 (%d): %s", lNew.StatusCode, lNewBody)
 	}
@@ -247,7 +262,10 @@ func TestM2PasswordRecoverySessionsAndMFA(t *testing.T) {
 	anon.bootstrap(t, coreURL)
 
 	// 再发起一次登录验证同一恢复码无法重放
-	lAgain, lAgainBody := anon.do(t, http.MethodPost, coreURL+"/api/v1/auth/login", map[string]any{"email": emailA, "password": newPass}, nil)
+	lAgain, lAgainBody := anon.do(t, http.MethodPost, coreURL+"/api/v1/auth/login", map[string]any{
+		"email": emailA, "password": newPass,
+		"captcha": solveBuiltinCaptcha(t, anon, coreURL, "login"),
+	}, nil)
 	if lAgain.StatusCode != http.StatusOK {
 		t.Fatalf("再次登录失败: %s", lAgainBody)
 	}
@@ -377,7 +395,10 @@ func TestM2SocialAndLastCredential(t *testing.T) {
 	}
 
 	// AT-012 纯社交账号找回密码仅发原登录方式帮助（无重置 token）
-	anonG, _ := s2.do(t, http.MethodPost, coreURL+"/api/v1/auth/password/forgot", map[string]any{"email": newGEmail}, nil)
+	anonG, _ := s2.do(t, http.MethodPost, coreURL+"/api/v1/auth/password/forgot", map[string]any{
+		"email":   newGEmail,
+		"captcha": solveBuiltinCaptcha(t, s2, coreURL, "forgot_password"),
+	}, nil)
 	if anonG.StatusCode != http.StatusOK {
 		t.Fatalf("AT-012 纯社交找回期望 200 中性响应，实际 %d", anonG.StatusCode)
 	}

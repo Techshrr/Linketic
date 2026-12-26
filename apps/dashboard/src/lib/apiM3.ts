@@ -323,7 +323,7 @@ export async function editCustomDomain(
   wid: string,
   id: string,
   version: number,
-  input: { default_url?: string | null },
+  input: { default_url?: string | null; not_found_url?: string | null },
 ): Promise<DomainItem> {
   const csrf = await ensureCsrf();
   const { data, error, response } = await apiClient.PATCH("/workspaces/{wid}/domains/{id}", {

@@ -1,0 +1,101 @@
+/* Linketic V4 八级中文语义排版标尺（严格控制字号阶梯、行高呼吸感与字距） */
+:root {
+  --text-display: clamp(32px, 4.2vw, 52px);
+  --lh-display: 1.16;
+  --ls-display: -0.025em;
+
+  --text-h1: clamp(24px, 2.8vw, 32px);
+  --lh-h1: 1.28;
+  --ls-h1: -0.02em;
+
+  --text-h2: clamp(20px, 2.2vw, 24px);
+  --lh-h2: 1.35;
+  --ls-h2: -0.015em;
+
+  --text-h3: 16px;
+  --lh-h3: 1.45;
+  --ls-h3: -0.01em;
+
+  --text-lead: 16px;
+  --lh-lead: 1.68;
+
+  --text-body: 14px;
+  --lh-body: 1.68;
+
+  --text-caption: 13px;
+  --lh-caption: 1.55;
+
+  --text-label: 13px;
+  --lh-label: 1.4;
+}
+
+.lk-display {
+  margin: 0;
+  font-size: var(--text-display);
+  font-weight: 700;
+  line-height: var(--lh-display);
+  letter-spacing: var(--ls-display);
+  color: var(--fg);
+  text-wrap: balance;
+}
+
+.lk-h1 {
+  margin: 0;
+  font-size: var(--text-h1);
+  font-weight: 650;
+  line-height: var(--lh-h1);
+  letter-spacing: var(--ls-h1);
+  color: var(--fg);
+  text-wrap: balance;
+}
+
+.lk-h2 {
+  margin: 0;
+  font-size: var(--text-h2);
+  font-weight: 600;
+  line-height: var(--lh-h2);
+  letter-spacing: var(--ls-h2);
+  color: var(--fg);
+  text-wrap: balance;
+}
+
+.lk-h3 {
+  margin: 0;
+  font-size: var(--text-h3);
+  font-weight: 600;
+  line-height: var(--lh-h3);
+  letter-spacing: var(--ls-h3);
+  color: var(--fg);
+}
+
+.lk-lead {
+  margin: 0;
+  font-size: var(--text-lead);
+  font-weight: 400;
+  line-height: var(--lh-lead);
+  color: var(--muted);
+}
+
+.lk-body {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 400;
+  line-height: var(--lh-body);
+  color: var(--fg);
+}
+
+.lk-caption {
+  margin: 0;
+  font-size: var(--text-caption);
+  font-weight: 400;
+  line-height: var(--lh-caption);
+  color: var(--muted);
+}
+
+.lk-label {
+  margin: 0;
+  font-size: var(--text-label);
+  font-weight: 500;
+  line-height: var(--lh-label);
+  color: var(--fg);
+}

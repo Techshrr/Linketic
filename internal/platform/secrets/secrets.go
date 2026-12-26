@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"unicode"
 )
 
 // DevSecrets 保存仅限 development/test 使用的随机本地密钥（位于 .local/dev-secrets.json，绝不提交）。
@@ -113,11 +115,11 @@ func EnsureDevSecretsFile(path, appEnv, nowRFC3339 string, passwordKeys []string
 	}
 	for _, k := range passwordKeys {
 		if ds.SeedPasswords[k] == "" {
-			v, err := randomB64(18)
+			v, err := randomStrongPassword()
 			if err != nil {
 				return DevSecrets{}, false, err
 			}
-			ds.SeedPasswords[k] = "Lk-" + v
+			ds.SeedPasswords[k] = v
 			changed = true
 		}
 	}
@@ -142,4 +144,82 @@ func randomB64(n int) (string, error) {
 		return "", fmt.Errorf("生成随机密钥失败: %w", err)
 	}
 	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// randomStrongPassword 生成满足强密码策略（含大小写字母、数字、特殊符号且无连续 4 个相同字符）的本地种子口令。
+func randomStrongPassword() (string, error) {
+	const (
+		upper  = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+		lower  = "abcdefghijkmnopqrstuvwxyz"
+		digits = "23456789"
+		symbol = "-_!@#*"
+	)
+	pick := func(alphabet string) (byte, error) {
+		var b [1]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return 0, fmt.Errorf("生成随机口令失败: %w", err)
+		}
+		return alphabet[int(b[0])%len(alphabet)], nil
+	}
+	for range 16 {
+		u, err := pick(upper)
+		if err != nil {
+			return "", err
+		}
+		l, err := pick(lower)
+		if err != nil {
+			return "", err
+		}
+		d, err := pick(digits)
+		if err != nil {
+			return "", err
+		}
+		s, err := pick(symbol)
+		if err != nil {
+			return "", err
+		}
+		tail, err := randomB64(16)
+		if err != nil {
+			return "", err
+		}
+		cand := "Lk" + string([]byte{u, l, d, s}) + "-" + tail
+		if hasAllClasses(cand) && !hasRepeatedRun(cand, 4) {
+			return cand, nil
+		}
+	}
+	return "", errors.New("无法生成满足强密码策略的随机口令")
+}
+
+func hasAllClasses(s string) bool {
+	var u, l, d, sym bool
+	for _, r := range s {
+		switch {
+		case unicode.IsUpper(r):
+			u = true
+		case unicode.IsLower(r):
+			l = true
+		case unicode.IsDigit(r):
+			d = true
+		case !unicode.IsSpace(r):
+			sym = true
+		}
+	}
+	return u && l && d && sym && !strings.ContainsAny(s, " \t\r\n")
+}
+
+func hasRepeatedRun(s string, runLen int) bool {
+	var prev rune
+	count := 0
+	for _, r := range s {
+		if r == prev {
+			count++
+			if count >= runLen {
+				return true
+			}
+		} else {
+			prev = r
+			count = 1
+		}
+	}
+	return false
 }

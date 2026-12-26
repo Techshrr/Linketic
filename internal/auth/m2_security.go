@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/linketic/linketic/internal/captcha"
 	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/platform/audit"
 	"github.com/linketic/linketic/internal/platform/crypto"
@@ -129,7 +130,8 @@ func (s *Service) issueFullSession(ctx context.Context, w http.ResponseWriter, r
 
 // ForgotPasswordInput 对应 ForgotPasswordInput。
 type ForgotPasswordInput struct {
-	Email string `json:"email"`
+	Email   string              `json:"email"`
+	Captcha *captcha.Submission `json:"captcha,omitempty"`
 }
 
 // HandleForgotPassword 处理 POST /api/v1/auth/password/forgot（中性响应防枚举）。
@@ -149,6 +151,12 @@ func (s *Service) HandleForgotPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.checkRateLimit(w, r, "forgot_email", emailKey, 5, 10*time.Minute) {
 		return
+	}
+	if s.Captcha != nil {
+		if err := s.Captcha.Verify(r.Context(), captcha.SceneForgotPassword, input.Captcha, ""); err != nil {
+			httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"captcha": err.Error()})
+			return
+		}
 	}
 
 	var userID uuid.UUID
@@ -226,12 +234,18 @@ func (s *Service) HandleResetPassword(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteBadRequest(w, r, "重置密码参数无效。", nil)
 		return
 	}
-	pwLen := utf8.RuneCountInString(input.Password)
-	if pwLen < 15 || pwLen > 128 {
-		httpapi.WriteBadRequest(w, r, "新密码长度需在 15–128 个字符之间。", map[string]string{"password": "需为 15–128 个字符"})
+	minPwLen := password.DefaultMinPasswordLen
+	if s.Settings != nil {
+		g, _, _, _ := s.Settings.LoadGeneral(r.Context())
+		if g.MinPasswordLength >= password.DefaultMinPasswordLen {
+			minPwLen = g.MinPasswordLength
+		}
+	}
+	if err := password.ValidatePolicyWithMin(input.Password, minPwLen); err != nil {
+		httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"password": err.Error()})
 		return
 	}
-	pwHash, err := password.Hash(input.Password)
+	pwHash, err := password.HashWithMin(input.Password, minPwLen)
 	if err != nil {
 		httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"password": err.Error()})
 		return
@@ -599,11 +613,18 @@ func (s *Service) HandleChangePassword(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteBadRequest(w, r, "密码参数无效。", nil)
 		return
 	}
-	if pwLen := utf8.RuneCountInString(input.Password); pwLen < 15 || pwLen > 128 {
-		httpapi.WriteBadRequest(w, r, "密码长度需在 15–128 个字符之间。", map[string]string{"password": "需为 15–128 个字符"})
+	minPwLen := password.DefaultMinPasswordLen
+	if s.Settings != nil {
+		g, _, _, _ := s.Settings.LoadGeneral(r.Context())
+		if g.MinPasswordLength >= password.DefaultMinPasswordLen {
+			minPwLen = g.MinPasswordLength
+		}
+	}
+	if err := password.ValidatePolicyWithMin(input.Password, minPwLen); err != nil {
+		httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"password": err.Error()})
 		return
 	}
-	pwHash, err := password.Hash(input.Password)
+	pwHash, err := password.HashWithMin(input.Password, minPwLen)
 	if err != nil {
 		httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"password": err.Error()})
 		return
