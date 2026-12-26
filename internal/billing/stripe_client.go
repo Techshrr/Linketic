@@ -126,13 +126,22 @@ func (c *StripeClient) getJSON(ctx context.Context, path string, out any) error 
 }
 
 // CreateCheckoutSession 创建 Stripe 结账会话（支持 subscription 自动续费与 payment 单次预付）。
+// 同时写入 client_reference_id、顶层 metadata 以及 subscription_data/payment_intent_data metadata，
+// 确保后续 invoice.paid / payment_intent / charge 回调均可可靠关联。
 func (c *StripeClient) CreateCheckoutSession(ctx context.Context, params CheckoutSessionParams, idempKey string) (string, error) {
+	_, u, err := c.CreateCheckoutSessionWithID(ctx, params, idempKey)
+	return u, err
+}
+
+// CreateCheckoutSessionWithID 创建 Stripe Checkout Session 并返回 (sessionID, checkoutURL)。
+func (c *StripeClient) CreateCheckoutSessionWithID(ctx context.Context, params CheckoutSessionParams, idempKey string) (string, string, error) {
 	mode := "payment"
 	if params.Mode == "recurring" {
 		mode = "subscription"
 	}
 	form := url.Values{}
 	form.Set("mode", mode)
+	form.Set("client_reference_id", params.WorkspaceID)
 	form.Set("success_url", params.SuccessURL)
 	form.Set("cancel_url", params.CancelURL)
 	form.Set("line_items[0][price]", params.PriceID)
@@ -140,6 +149,24 @@ func (c *StripeClient) CreateCheckoutSession(ctx context.Context, params Checkou
 	form.Set("metadata[workspace_id]", params.WorkspaceID)
 	form.Set("metadata[plan_id]", params.PlanID)
 	form.Set("metadata[mode]", params.Mode)
+	if params.Period != "" {
+		form.Set("metadata[period]", params.Period)
+	}
+	if mode == "subscription" {
+		form.Set("subscription_data[metadata][workspace_id]", params.WorkspaceID)
+		form.Set("subscription_data[metadata][plan_id]", params.PlanID)
+		form.Set("subscription_data[metadata][mode]", params.Mode)
+		if params.Period != "" {
+			form.Set("subscription_data[metadata][period]", params.Period)
+		}
+	} else {
+		form.Set("payment_intent_data[metadata][workspace_id]", params.WorkspaceID)
+		form.Set("payment_intent_data[metadata][plan_id]", params.PlanID)
+		form.Set("payment_intent_data[metadata][mode]", params.Mode)
+		if params.Period != "" {
+			form.Set("payment_intent_data[metadata][period]", params.Period)
+		}
+	}
 	if params.CustomerRef != "" {
 		form.Set("customer", params.CustomerRef)
 	}
@@ -153,15 +180,16 @@ func (c *StripeClient) CreateCheckoutSession(ctx context.Context, params Checkou
 		form.Set("payment_method_types[0]", "card")
 	}
 	var resp struct {
+		ID  string `json:"id"`
 		URL string `json:"url"`
 	}
 	if err := c.postForm(ctx, "/v1/checkout/sessions", form, idempKey, &resp); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if resp.URL == "" {
-		return "", errors.New("stripe_missing_checkout_url")
+		return "", "", errors.New("stripe_missing_checkout_url")
 	}
-	return resp.URL, nil
+	return resp.ID, resp.URL, nil
 }
 
 // CheckoutSessionParams 描述 Stripe Checkout Session 参数。
@@ -172,6 +200,7 @@ type CheckoutSessionParams struct {
 	CustomerRef string
 	Method      string
 	Mode        string
+	Period      string
 	SuccessURL  string
 	CancelURL   string
 }
@@ -201,14 +230,30 @@ func (c *StripeClient) SetCancelAtPeriodEnd(ctx context.Context, subExternalID s
 }
 
 // CreateRefund 按金额与幂等键创建 Stripe 退款。
-func (c *StripeClient) CreateRefund(ctx context.Context, invoiceRef string, amountMinor int64, reason, idempKey string) (string, error) {
+// Stripe /v1/refunds 仅接受 charge (ch_*) 或 payment_intent (pi_*)；若传入旧发票号 (in_*)，先反查其关联的支付对象。
+func (c *StripeClient) CreateRefund(ctx context.Context, paymentRef string, amountMinor int64, reason, idempKey string) (string, error) {
+	ref := strings.TrimSpace(paymentRef)
+	if strings.HasPrefix(ref, "in_") {
+		piRef, chRef, err := c.GetInvoicePaymentRefs(ctx, ref)
+		if err != nil {
+			return "", fmt.Errorf("无法解析发票 %s 对应的实际支付对象: %w", ref, err)
+		}
+		if chRef != "" {
+			ref = chRef
+		} else if piRef != "" {
+			ref = piRef
+		} else {
+			return "", fmt.Errorf("发票 %s 缺少 payment_intent 或 charge 引用，无法自动退款", ref)
+		}
+	}
 	form := url.Values{}
-	if strings.HasPrefix(invoiceRef, "ch_") {
-		form.Set("charge", invoiceRef)
-	} else if strings.HasPrefix(invoiceRef, "pi_") {
-		form.Set("payment_intent", invoiceRef)
-	} else {
-		form.Set("invoice", invoiceRef)
+	switch {
+	case strings.HasPrefix(ref, "ch_"):
+		form.Set("charge", ref)
+	case strings.HasPrefix(ref, "pi_"):
+		form.Set("payment_intent", ref)
+	default:
+		return "", fmt.Errorf("unsupported_refund_ref: 仅支持 ch_* 或 pi_* 支付引用（收到 %q）", paymentRef)
 	}
 	form.Set("amount", strconv.FormatInt(amountMinor, 10))
 	if reason != "" {
@@ -221,6 +266,18 @@ func (c *StripeClient) CreateRefund(ctx context.Context, invoiceRef string, amou
 		return "", err
 	}
 	return resp.ID, nil
+}
+
+// GetInvoicePaymentRefs 查询 Stripe 发票关联的 payment_intent 与 charge 引用。
+func (c *StripeClient) GetInvoicePaymentRefs(ctx context.Context, invoiceRef string) (paymentIntent, charge string, err error) {
+	var resp struct {
+		PaymentIntent string `json:"payment_intent"`
+		Charge        string `json:"charge"`
+	}
+	if err := c.getJSON(ctx, "/v1/invoices/"+url.PathEscape(invoiceRef), &resp); err != nil {
+		return "", "", err
+	}
+	return strings.TrimSpace(resp.PaymentIntent), strings.TrimSpace(resp.Charge), nil
 }
 
 // GetInvoiceHostedURL 获取 Stripe 发票凭证托管链接。

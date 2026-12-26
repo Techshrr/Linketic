@@ -226,7 +226,8 @@ func (s *Service) HandleGetGeneralSettings(w http.ResponseWriter, r *http.Reques
 			"short_host":   s.Config.ShortHost,
 			"file_host":    s.Config.FileHost,
 		},
-		"version": ver,
+		"version":      ver,
+		"runtime_meta": s.Settings.BuildModuleRuntimeMeta(r.Context(), settings.KeyGeneral),
 	}
 	if ts != nil {
 		resp["updated_at"] = ts.UTC().Format(time.RFC3339)
@@ -344,6 +345,7 @@ func (s *Service) HandleGetMailSettings(w http.ResponseWriter, r *http.Request) 
 		"ses_endpoint_url":      v.SESEndpointURL,
 		"ses_configuration_set": v.SESConfigurationSet,
 		"version":               ver,
+		"runtime_meta":          s.Settings.BuildModuleRuntimeMeta(r.Context(), settings.KeyMail),
 	}
 	if ts != nil {
 		resp["updated_at"] = ts.UTC().Format(time.RFC3339)
@@ -789,6 +791,7 @@ func (s *Service) HandleGetPaymentSettings(w http.ResponseWriter, r *http.Reques
 		"has_wechat_api_v3_key":     sec.WechatAPIV3Key != "",
 		"webhook_url":               strings.TrimRight(s.Config.AppOrigin, "/") + "/callbacks/stripe",
 		"version":                   ver,
+		"runtime_meta":              s.Settings.BuildModuleRuntimeMeta(r.Context(), settings.KeyPayments),
 	}
 	if ts != nil {
 		resp["updated_at"] = ts.UTC().Format(time.RFC3339)
@@ -877,9 +880,10 @@ func (s *Service) HandleGetLegalSettings(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	resp := map[string]any{
-		"variables": v,
-		"docs":      docs,
-		"version":   ver,
+		"variables":    v,
+		"docs":         docs,
+		"version":      ver,
+		"runtime_meta": s.Settings.BuildModuleRuntimeMeta(r.Context(), settings.KeyLegal),
 	}
 	if ts != nil {
 		resp["updated_at"] = ts.UTC().Format(time.RFC3339)
@@ -936,10 +940,35 @@ func (s *Service) HandleUpdateLegalDoc(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteBadRequest(w, r, "法律文档正文不能为空。", nil)
 		return
 	}
-	sum := sha256.Sum256([]byte(md))
+	lv, _, _ := s.Settings.LoadLegal(r.Context())
+	renderedMD := s.Settings.ApplyLegalVars(md, lv)
+	if input.Published && strings.Contains(renderedMD, "{{") && strings.Contains(renderedMD, "}}") {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, "unresolved_legal_tokens",
+			"法律文本仍含未填写占位符", "正式发布前请先补齐所有 {{...}} 变量（如运营主体、地址、管辖地等），或取消勾选正式发布保存为草稿。", nil)
+		return
+	}
+	sum := sha256.Sum256([]byte(renderedMD))
 	digestHex := hex.EncodeToString(sum[:])
 
+	errImmutable := errors.New("version_immutable")
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		if input.Published {
+			var existingDigest string
+			qErr := pgtx.QueryRow(r.Context(), `
+				SELECT digest FROM legal_versions WHERE document = $1 AND version = $2 FOR UPDATE
+			`, slug, ver).Scan(&existingDigest)
+			if qErr == nil && existingDigest != digestHex {
+				return errImmutable
+			}
+			if errors.Is(qErr, pgx.ErrNoRows) {
+				if _, err := pgtx.Exec(r.Context(), `
+					INSERT INTO legal_versions (id, document, version, digest, content_key, title, rendered_markdown, published_by, is_immutable, effective_at)
+					VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, now())
+				`, id.NewV7(), slug, ver, digestHex, "legal:"+slug+":"+ver, title, renderedMD, p.StaffID); err != nil {
+					return err
+				}
+			}
+		}
 		if _, err := pgtx.Exec(r.Context(), `
 			INSERT INTO legal_doc_overrides (slug, title, markdown, version, published, updated_by, updated_at)
 			VALUES ($1, $2, $3, $4, $5, $6, now())
@@ -953,21 +982,14 @@ func (s *Service) HandleUpdateLegalDoc(w http.ResponseWriter, r *http.Request) {
 		`, slug, title, md, ver, input.Published, p.StaffID); err != nil {
 			return err
 		}
-		if input.Published {
-			if _, err := pgtx.Exec(r.Context(), `
-				INSERT INTO legal_versions (id, document, version, digest, content_key, effective_at)
-				VALUES ($1, $2, $3, $4, $5, now())
-				ON CONFLICT (document, version) DO UPDATE SET
-					digest = EXCLUDED.digest,
-					effective_at = EXCLUDED.effective_at
-			`, id.NewV7(), slug, ver, digestHex, "legal:"+slug+":"+ver); err != nil {
-				return err
-			}
-		}
 		return writeStaffAudit(r.Context(), pgtx, p, "staff.legal_doc_updated", "legal_doc", nil, logx.RequestIDFromContext(r.Context()),
-			map[string]any{"slug": slug, "version": ver, "published": input.Published, "super_admin_override": true})
+			map[string]any{"slug": slug, "version": ver, "published": input.Published, "digest": digestHex, "super_admin_override": true})
 	})
 	if txErr != nil {
+		if errors.Is(txErr, errImmutable) {
+			httpapi.WriteConflict(w, r, "version_immutable", "已发布版本不可原地修改", "该法律版本号已固化发布；为确保历史用户同意记录可追溯，请递增版本号后发布新版本。")
+			return
+		}
 		httpapi.WriteInternal(w, r)
 		return
 	}
@@ -979,11 +1001,32 @@ func (s *Service) HandleUpdateLegalDoc(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, doc)
 }
 
-// HandlePublicLegalDoc 处理 GET /api/v1/legal/public/{slug}（客户/官网只读公开接口，未发布返 200 published:false 避免浏览器控制台 404）。
+// HandlePublicLegalDoc 处理 GET /api/v1/legal/public/{slug}（优先返回 legal_versions 不可变已发布快照，不随草稿变量漂移）。
 func (s *Service) HandlePublicLegalDoc(w http.ResponseWriter, r *http.Request) {
 	slug := strings.TrimSpace(chi.URLParam(r, "slug"))
 	if !settings.IsValidLegalSlug(slug) || s.Settings == nil {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"slug": slug, "published": false})
+		return
+	}
+	var snapTitle, snapVer, snapMD, snapDigest string
+	var snapAt time.Time
+	err := s.Pool.QueryRow(r.Context(), `
+		SELECT title, version, rendered_markdown, digest, effective_at
+		FROM legal_versions
+		WHERE document = $1 AND rendered_markdown <> ''
+		ORDER BY effective_at DESC, id DESC LIMIT 1
+	`, slug).Scan(&snapTitle, &snapVer, &snapMD, &snapDigest, &snapAt)
+	if err == nil {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{
+			"slug":       slug,
+			"published":  true,
+			"title":      nonEmptyStr(snapTitle, settings.DefaultLegalTitle(slug)),
+			"version":    snapVer,
+			"digest":     snapDigest,
+			"markdown":   snapMD,
+			"immutable":  true,
+			"updated_at": snapAt.UTC().Format(time.RFC3339),
+		})
 		return
 	}
 	doc, err := s.Settings.LoadLegalDoc(r.Context(), slug)

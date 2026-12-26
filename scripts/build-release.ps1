@@ -3,7 +3,10 @@
 param(
   [string]$Version = "1.1.1",
   [string]$Channel = "stable",
-  [string]$Changelog = "版本升级包"
+  [string]$Changelog = "版本升级包",
+  [switch]$IncludeStatic,
+  [ValidateSet("backward_compatible", "manual_db_restore_required")]
+  [string]$SchemaCompatibility = "backward_compatible"
 )
 $ErrorActionPreference = "Stop"
 
@@ -28,6 +31,7 @@ if (-not $Commit) { $Commit = "local" }
 $BuildTime = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
 $Ldflags = "-s -w -X github.com/linketic/linketic/internal/platform/version.Version=$Version -X github.com/linketic/linketic/internal/platform/version.GitCommit=$Commit -X github.com/linketic/linketic/internal/platform/version.BuildTime=$BuildTime"
 
+$components = @("core-api", "worker", "edge-router", "analytics-worker", "db_migrations", "product_mail", "product_legal")
 foreach ($svc in @("core-api", "worker", "edge-router", "analytics-worker")) {
   Write-Host "编译 $svc (linux/amd64)..."
   & $Go build -trimpath -ldflags $Ldflags -o "$Stage\bin\$svc" "./cmd/$svc"
@@ -38,10 +42,25 @@ Copy-Item "$Root\db\postgres\*.sql" "$Stage\db\postgres\" -Force
 Copy-Item "$Root\product\mail" "$Stage\product\mail" -Recurse -Force
 Copy-Item "$Root\product\legal" "$Stage\product\legal" -Recurse -Force
 
+if ($IncludeStatic) {
+  foreach ($app in @("web", "dashboard", "admin")) {
+    $distPath = Join-Path $Root "apps\$app\dist"
+    if (-not (Test-Path $distPath)) {
+      throw "缺少前端构建产物 $distPath，请先运行 pnpm build 后再加 -IncludeStatic"
+    }
+    New-Item -ItemType Directory -Force -Path "$Stage\static\$app" | Out-Null
+    Copy-Item "$distPath\*" "$Stage\static\$app\" -Recurse -Force
+    $components += "static_$app"
+  }
+}
+
 $Manifest = @{
   version = $Version
+  frontend_version = if ($IncludeStatic) { $Version } else { "external" }
   channel = $Channel
-  target_schema_version = 6
+  target_schema_version = 7
+  schema_compatibility = $SchemaCompatibility
+  components = $components
   changelog_md = $Changelog
   released_at = $BuildTime
   commit = $Commit

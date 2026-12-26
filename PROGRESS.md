@@ -1,6 +1,6 @@
 # 实施进度
 
-当前交接点为规范包。未创建应用，尚无正式仓库、线上服务或验收账号。现有静态校验见 qa/VERIFICATION.md。第一项工作为 M0 的目录核验和本地环境初始化。
+当前代码基线为 **`v1.1.1`**（`main` `376c50a` / Tag `v1.1.1`；当前在本地独立分支 `fix/v1.1.1-audit-remediation` 完成复核整改加固，未推送远程）。M0–M8 与 V4.5–V9.1 均已完成本地验收；正式收款、外部邮件、真实 OAuth、法务审签与正式在线升级默认按环境总开关受控关闭。最新校验见下方记录与 [docs/runtime-config-matrix.md](docs/runtime-config-matrix.md)、[qa/audit/mail-template-matrix.md](qa/audit/mail-template-matrix.md)。
 
 | 阶段 | 状态 | 测试与证据 | 下一步 |
 |---|---|---|---|
@@ -15,6 +15,31 @@
 | M8 发布验收 | 已通过（本地终验/外部联调未验证） | AT-063~067 实测通过、AT-068 诚实标缺外部凭证；68/68 全项归档；Playwright 1/1 PASS | 补外部凭证与法务审签后发版 |
 
 每次在下方追加日期、提交或文件范围、通过的测试及环境、失败与根因、尚无权限或凭证的外部项、下一项可执行动作。保持上表最新。
+
+## 2026-12-26 · v1.1.1 仓库复核与整改（fix/v1.1.1-audit-remediation）
+
+- **分支与边界**：基于 `main`（`376c50a` / Tag `v1.1.1`）创建本地独立分支 `fix/v1.1.1-audit-remediation`；未推送远程、未合入 `main`、未触碰测试服与生产环境。
+- **已修复项（P0 → P1 → P2 + 复核期间发现的附带问题）**：
+  - **数据库增量迁移 `007`**：新增 `db/postgres/007_billing_orders_and_legal_snapshots.sql`（`billing_checkout_sessions` 表、`invoices` 支付关联字段、`provider_events` 对账状态字段、`legal_versions` 不可变发布快照字段），`internal/platform/version/version.go` 对齐 `ExpectedSchema = 7`。
+  - **P0-01 / P0-02（Google GIS Nonce 与 GitHub PKCE S256）**：`internal/adapter/oauth/live.go` 导出 `PKCEChallengeS256`；`internal/auth/m2_social_privacy.go` 修复 PKCE S256 挑战、live Google 返回空 `authorization_url` 与 `expires_in`、强制校验 `nonce`、绑定成功入队 `identity_linked` 邮件；`apps/dashboard/src/pages/{AuthPages,AccountPages}.tsx` 严格改为先调 `startSocialAuth` 再以同 `nonce` 初始化 GIS（含自动重建事务与内联绑定）。
+  - **P0-03（统一运行期配置源与环境总开关）**：新增 `UPGRADE_ALLOW_LIVE_EXEC`（默认 `false`）与 `internal/settings/runtime_resolve.go`；`ALLOW_REAL_EMAIL=false` 拦截 `smtp`/`ses` 真实发信、`ALLOW_PAID_CHECKOUT=false` 锁定 `billing_effective_mode=disabled`；统一 `/api/v1/meta` 与设置页版本为 `version.Version`（`"1.1.1"`）；8 个后台设置 GET 接口全部返回 `runtime_meta` 并在 `apps/admin/src/pages/{SettingsCorePages,SettingsExtendedPages}.tsx` 全量挂载 `<RuntimeMetaBanner />`；热读取 DB OAuth 配置并校验开放注册开关；附带修复 `defaultGeneral()` 在 `IsDevOrTest() && local_fixture` 下默认启用模拟 Google/GitHub 登录（显式保存仍可覆盖）；新增 `docs/runtime-config-matrix.md`。
+  - **P0-04（Stripe 结账关联、动态密钥与合规退款）**：`internal/billing/{stripe_client,stripe_callback,service}.go` 与 `internal/staff/m7_handlers.go` 补齐 `billing_checkout_sessions` 持久化与 `client_reference_id`/`subscription_data[metadata]`、`CreateRefund` 优先解析 `ch_*`/`pi_*`（严禁传 `in_*`）、动态读取 Webhook 密钥、孤儿业务事件标 `needs_reconciliation` 并返 HTTP `500`。
+  - **P0-05（在线升级安全加固）**：`internal/staff/{upgrade,disk_unix,disk_windows}.go` 磁盘未知 fail-closed、`UPGRADE_ALLOW_LIVE_EXEC=false` 拒绝真实执行/回滚（演练可用）；`scripts/build-release.ps1` 对齐 `target_schema_version=7` 与组件元数据；加固 `ops/upgrade/linketic-upgrade.sh`（`pg_dump`/`pg_restore --list`、`backup-manifest.json`、单事务 SQL、健康与版本核验、拒绝自动覆盖 DB）；新增 `scripts/upgrade-drill.mjs`（探测 `D:\Git\bin\bash.exe`）。
+  - **P0-06（全量流式文件扫描与失败重试）**：`internal/adapter/filescan/{filescan,live}.go` 与 `internal/moderation/file_worker.go` 改为 `OpenContent` 全量流式扫描，读取/扫描异常保持 `files.scan='pending'` 并返回可重试错误。
+  - **P1 / P2 收口**：`legal_versions` 发布态不可变快照与未替换 `{{...}}` 拒绝（`400 unresolved_legal_tokens` / `409 version_immutable`）；`apps/web/src/components/LegalDocPage.astro` 非本地域名隐藏未发布草案占位符；新增 `qa/audit/mail-template-matrix.md`（40 套模板映射）、`tests/contract/route_parity_check.mjs`（205/205 V1 + 6 V1.1 规划）；`scripts/release-gate.mjs` 分组展示环境阻塞与人工签批项（零伪造审批）；`internal/httpapi/routers.go` 回退版本对齐 `1.1.1`；`apps/dashboard/src/pages/BillingPage.tsx` 支持 `billing_effective_mode` 与 `?checkout=success|cancelled`，**复核期间发现并修复两处问题**：将 `checkoutParam` `useEffect` 上移至提前 `return` 之前消除 React Hooks 顺序违例，并将副标题与「沙箱计费提示」改为按计费模式动态呈现。
+- **验证命令与实测结果（本地隔离/协议替身）**：
+  - 迁移与数据库：`pnpm db:migrate`（`linketic_dev`、`linketic_test` 均达 version `7`）、`qa/db-smoke.sql`、`cmd/seed` — **PASS**。
+  - 契约与静态审计：`qa/validate.py`（`211 ops / 19 schemas / 30 cases / 40 mail / 9 legal`）、`node tests/contract/route_parity_check.mjs`（`205/205 V1, 0 missing, 6 V1.1`）、`node tests/security/m0_static_audit.mjs --report`（`findings: 0, warnings: 17`）— **PASS**。
+  - 升级脚本演练：`node scripts/upgrade-drill.mjs`（`D:\Git\bin\bash.exe -n` + 6 项静态检查 + 2 次沙箱演练）— **PASS**。
+  - Go 编译与单测：`go vet ./... && go build ./... && go test -count=1 ./...`（**28/28 包全 PASS，0 skip**）；新增定向回归：`TestP0_02_GitHubPKCE_S256_EndToEnd`、`TestP0_01_GoogleTransactionNonceAndLinkAudit`、`TestP0_03_RuntimeGuardsAndUnifiedVersion`、`TestP0_03_And_P0_04_StripeCheckoutWebhookAndRefund`、`TestP0_06_FileWorkerFullStreamAndRetryOnReadError`、`TestV9OverviewAndSystemSettings`、`TestV9OnlineUpgradeLifecycleAndSecurity` 均 **PASS**。
+  - Go 集成测试（`tests/integration/...`，`-tags=integration`，连隔离 4 服务 + Mailpit）：`TestM0ProductionGuard`、`TestM0HealthAndIsolation`、`TestM1CoreFlow`、`TestM2PasswordRecoverySessionsAndMFA`、`TestM2SocialAndLastCredential`、`TestM2TeamInviteTransferAndClosure` — **6/6 PASS**（Mailpit 累计 `456` 封）。
+  - 前端构建：`pnpm typecheck && pnpm build`（零 `>500 kB` chunk，`BillingPage.tsx` 与 `SettingsExtendedPages.tsx` 改动后已分别复跑 `@linketic/admin` 与 `@linketic/dashboard` 类型检查与构建）— **PASS**。
+  - Playwright E2E（`--config tests/e2e/playwright.config.ts`，系统 Chrome `channel: 'chrome'`）：
+    - `m0.smoke.spec.ts`（4 视口：`desktop-1440`/`tablet-768`/`mobile-390`/`mobile-320`，`web` 经 `astro dev` 代理验证 `/api/v1/seo=200` 与 `/api/v1/staff/me=404`；注：裸 `astro preview` 不挂载 Vite 代理故 `/api/v1/seo` 返回 404）— **12/12 PASS**。
+    - `m1.flow.spec.ts`（`desktop-1440`）— **1/1 PASS**（15.8s）。
+    - `v111_remediation.spec.ts`（`desktop-1440`，含 GIS nonce 时序、键盘焦点、亮暗主题、390px 无溢出、后台 500 失败态与环境锁横幅、`billing_effective_mode=disabled` + `?checkout=cancelled`）— **3/3 PASS**（零 `pageerror`，截图落盘 `artifacts/audit/v111-remediation/`，未入库）。
+    - `m8.final.spec.ts`：**1 skipped**（未注入 `M8_E2E_EMAIL`/`M8_E2E_PASSWORD`/`M8_E2E_WS_SLUG`）。
+- **未验证项 / 外部待办**：真实 Google OAuth / One Tap、GitHub OAuth、Stripe 正式/沙箱收单与退款、SES/SNS 投递与退信投诉、Cloudflare 自定义域与公网 DNS、Web Risk / ClamAV 真实服务联调；9 份法律文件正式法务审签、5 档套餐正式定价审批、最终矢量品牌母版；本分支的 Linux `go test -race` CI 复跑（待授权推送后触发）；另记录 1 处轻微视觉瑕疵：1440px 下后台支付设置右侧 `Stripe Webhook Endpoint` 输入框末尾字符 `e` 边缘略紧。
 
 ## 2026-12-26 · v1.1.1 发布收口（P2 弱口令提示去重、版本号对齐、公开仓库脱敏与 GitHub Release 准备）
 

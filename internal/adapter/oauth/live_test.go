@@ -93,9 +93,14 @@ func TestLiveProviderGoogleVerifyAndGitHubExchange(t *testing.T) {
 		t.Fatalf("期望 Mode=live，实际 %q", lp.Mode())
 	}
 
-	// BuildAuthURL
-	authURL, err := lp.BuildAuthURL("github", "st123", "", "chal123")
-	if err != nil || !strings.Contains(authURL, "client_id=gh-client-id") || !strings.Contains(authURL, "code_challenge=chal123") {
+	// BuildAuthURL + PKCE S256 挑战值校验
+	verifier := "pkce-verifier-sample-1234567890"
+	challenge := PKCEChallengeS256(verifier)
+	if challenge == verifier || len(challenge) != 43 {
+		t.Fatalf("PKCEChallengeS256 输出异常: %q", challenge)
+	}
+	authURL, err := lp.BuildAuthURL("github", "st123", "", challenge)
+	if err != nil || !strings.Contains(authURL, "client_id=gh-client-id") || !strings.Contains(authURL, "code_challenge="+challenge) || !strings.Contains(authURL, "code_challenge_method=S256") {
 		t.Fatalf("BuildAuthURL 异常: url=%q err=%v", authURL, err)
 	}
 

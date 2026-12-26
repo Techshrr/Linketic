@@ -109,6 +109,7 @@ func main() {
 		logger.Error("初始化计费服务失败", slog.String("error", "billing_init_failed"))
 		os.Exit(1)
 	}
+	billingSvc.Settings = settingsSvc
 	sesSecret := cfg.SESWebhookSecret
 	if sesSecret == "" {
 		sesSecret = os.Getenv("SES_WEBHOOK_SECRET")

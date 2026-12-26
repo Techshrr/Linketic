@@ -264,6 +264,28 @@ func TestV9OverviewAndSystemSettings(t *testing.T) {
 	if recPublic.Code != http.StatusOK || !strings.Contains(recPublic.Body.String(), `"published":true`) || !strings.Contains(recPublic.Body.String(), "测试运营主体有限公司") {
 		t.Fatalf("公开法律文档接口返回异常: %d %s", recPublic.Code, recPublic.Body.String())
 	}
+	// 7.1 未解析 {{...}} 占位符禁止正式发布 (400 unresolved_legal_tokens)
+	recUnres := httptest.NewRecorder()
+	svc.HandleUpdateLegalDoc(recUnres, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/legal/docs/privacy", map[string]any{
+		"title":     "含占位符",
+		"version":   testDocVer + "-bad",
+		"markdown":  "主体 {{unknown_legal_token}}。",
+		"published": true,
+	}, pSuper, map[string]string{"slug": "privacy"}))
+	if recUnres.Code != http.StatusBadRequest || !strings.Contains(recUnres.Body.String(), "unresolved_legal_tokens") {
+		t.Fatalf("含未解析占位符的文档必须拒绝发布 400: %d %s", recUnres.Code, recUnres.Body.String())
+	}
+	// 7.2 已发布版本不可原地篡改 (409 version_immutable)
+	recMut := httptest.NewRecorder()
+	svc.HandleUpdateLegalDoc(recMut, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/legal/docs/privacy", map[string]any{
+		"title":     "隐私政策（篡改尝试）",
+		"version":   testDocVer,
+		"markdown":  "## 被原地改写的正文",
+		"published": true,
+	}, pSuper, map[string]string{"slug": "privacy"}))
+	if recMut.Code != http.StatusConflict || !strings.Contains(recMut.Body.String(), "version_immutable") {
+		t.Fatalf("同版本号修改已发布法律正文应返 409 version_immutable: %d %s", recMut.Code, recMut.Body.String())
+	}
 	// 未发布文档返回 200 published:false
 	recUnpub := httptest.NewRecorder()
 	svc.HandlePublicLegalDoc(recUnpub, reqWithUser(http.MethodGet, "/api/v1/legal/public/sla", nil, reqPrincipalEmpty(), "", nil, map[string]string{"slug": "sla"}))

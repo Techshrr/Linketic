@@ -90,7 +90,7 @@ func TestV9OnlineUpgradeLifecycleAndSecurity(t *testing.T) {
 	// 1. ops 可读总览，不可写配置或执行
 	recOv := httptest.NewRecorder()
 	svc.HandleGetUpgradeOverview(recOv, reqWithStaff(http.MethodGet, "/api/v1/staff/system/upgrade", nil, pOps, nil))
-	if recOv.Code != http.StatusOK || !strings.Contains(recOv.Body.String(), `"db_schema_expected":6`) {
+	if recOv.Code != http.StatusOK || !strings.Contains(recOv.Body.String(), `"db_schema_expected":7`) {
 		t.Fatalf("ops 读取升级总览失败: %d %s", recOv.Code, recOv.Body.String())
 	}
 	recOpsDeny := httptest.NewRecorder()
@@ -136,7 +136,7 @@ func TestV9OnlineUpgradeLifecycleAndSecurity(t *testing.T) {
 	}
 
 	goodTar := buildTestTarGz(t, map[string]string{
-		"manifest.json": `{"version":"1.2.0","target_schema_version":6,"changelog_md":"修复若干问题"}`,
+		"manifest.json": `{"version":"1.2.0","target_schema_version":7,"changelog_md":"修复若干问题"}`,
 		"bin/core-api":  "stub",
 	})
 	sum := sha256.Sum256(goodTar)
@@ -156,7 +156,19 @@ func TestV9OnlineUpgradeLifecycleAndSecurity(t *testing.T) {
 		t.Fatalf("合法升级包上传失败: %d %s", recGood.Code, recGood.Body.String())
 	}
 
-	// 5. 未配置 helper 时真实执行返 409；dry_run 完整流转至 succeeded
+	// 5. 未开启 UPGRADE_ALLOW_LIVE_EXEC 时拒真实执行 (409 upgrade_live_disabled)；开启但无 helper 时返 409 helper_not_configured；dry_run 完整流转至 succeeded
+	if free := queryDiskFreeBytes(svc.Config.UpgradeDir); free <= 0 {
+		t.Fatalf("queryDiskFreeBytes 必须返回真实可用字节数，实际 %d", free)
+	}
+	recGate := httptest.NewRecorder()
+	svc.HandleExecuteUpgrade(recGate, reqWithStaff(http.MethodPost, "/api/v1/staff/system/upgrade/execute", map[string]any{
+		"source": "upload", "to_version": "1.2.0", "dry_run": false,
+	}, pSuper, nil))
+	if recGate.Code != http.StatusConflict || !strings.Contains(recGate.Body.String(), "upgrade_live_disabled") {
+		t.Fatalf("UPGRADE_ALLOW_LIVE_EXEC=false 执行真实升级应返 409 upgrade_live_disabled，实际 %d %s", recGate.Code, recGate.Body.String())
+	}
+
+	svc.Config.UpgradeAllowLiveExec = true
 	recNoHelper := httptest.NewRecorder()
 	svc.HandleExecuteUpgrade(recNoHelper, reqWithStaff(http.MethodPost, "/api/v1/staff/system/upgrade/execute", map[string]any{
 		"source": "upload", "to_version": "1.2.0", "dry_run": false,

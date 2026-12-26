@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 )
 
@@ -25,15 +26,19 @@ type ScanRequest struct {
 	MediaType   string
 	SizeBytes   int64
 	SHA256      string
-	// SampleBytes 可选的文件头部/样本字节（用于特征匹配；大文件不要求全量读入内存）。
+	// SampleBytes 可选的文件头部字节（仅用于魔数/格式识别，不能代表全量扫描）。
 	SampleBytes []byte
+	// OpenContent 可选的全量流读取器；提供时适配器必须流式扫描完整内容。
+	OpenContent func(ctx context.Context) (io.ReadCloser, int64, error)
 }
 
 // ScanResult 表示扫描器返回值。
 type ScanResult struct {
-	Verdict  Verdict
-	Provider string
-	Reason   string
+	Verdict      Verdict
+	Provider     string
+	Reason       string
+	BytesScanned int64
+	FullScan     bool
 }
 
 // Scanner 抽象独立文件安全扫描适配器。
@@ -109,14 +114,62 @@ func (f *FixtureScanner) Scan(ctx context.Context, req ScanRequest) (ScanResult,
 	}
 
 	// 检查样本字节特征（如 EICAR 测试字符串）
-	if len(req.SampleBytes) > 0 {
-		upper := bytes.ToUpper(req.SampleBytes)
-		if bytes.Contains(upper, []byte("EICAR-STANDARD-ANTIVIRUS-TEST-FILE")) ||
-			bytes.Contains(upper, []byte("X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR")) ||
-			bytes.Contains(upper, []byte("LINKETIC-TEST-MALWARE")) {
-			return ScanResult{Verdict: VerdictRejected, Provider: "fixture", Reason: "文件内容命中恶意特征签名"}, nil
-		}
+	if matchFixtureMalware(req.SampleBytes) {
+		return ScanResult{Verdict: VerdictRejected, Provider: "fixture", Reason: "文件内容命中恶意特征签名"}, nil
 	}
 
-	return ScanResult{Verdict: VerdictClean, Provider: "fixture", Reason: "通过本地模拟文件安全检查"}, nil
+	var scanned int64
+	fullScan := false
+	if req.OpenContent != nil {
+		rc, _, err := req.OpenContent(ctx)
+		if err != nil {
+			return ScanResult{Verdict: VerdictError, Provider: "fixture", Reason: "打开文件流进行全量扫描失败"}, err
+		}
+		defer func() { _ = rc.Close() }()
+		buf := make([]byte, 64*1024)
+		var overlap []byte
+		for {
+			n, rErr := rc.Read(buf)
+			if n > 0 {
+				scanned += int64(n)
+				chunk := buf[:n]
+				window := chunk
+				if len(overlap) > 0 {
+					window = make([]byte, 0, len(overlap)+len(chunk))
+					window = append(window, overlap...)
+					window = append(window, chunk...)
+				}
+				if matchFixtureMalware(window) {
+					return ScanResult{Verdict: VerdictRejected, Provider: "fixture", Reason: "文件全量扫描命中恶意特征签名", BytesScanned: scanned, FullScan: true}, nil
+				}
+				if len(window) > 128 {
+					overlap = append(overlap[:0], window[len(window)-128:]...)
+				} else {
+					overlap = append(overlap[:0], window...)
+				}
+			}
+			if rErr == io.EOF {
+				break
+			}
+			if rErr != nil {
+				return ScanResult{Verdict: VerdictError, Provider: "fixture", Reason: "读取文件流中断", BytesScanned: scanned}, rErr
+			}
+		}
+		if req.SizeBytes > 0 && scanned != req.SizeBytes {
+			return ScanResult{Verdict: VerdictError, Provider: "fixture", Reason: fmt.Sprintf("全量扫描字节数不完整（已读 %d / 期望 %d）", scanned, req.SizeBytes), BytesScanned: scanned}, errors.New("incomplete_scan_stream")
+		}
+		fullScan = true
+	}
+
+	return ScanResult{Verdict: VerdictClean, Provider: "fixture", Reason: "通过本地模拟文件安全检查", BytesScanned: scanned, FullScan: fullScan}, nil
+}
+
+func matchFixtureMalware(data []byte) bool {
+	if len(data) == 0 {
+		return false
+	}
+	upper := bytes.ToUpper(data)
+	return bytes.Contains(upper, []byte("EICAR-STANDARD-ANTIVIRUS-TEST-FILE")) ||
+		bytes.Contains(upper, []byte("X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR")) ||
+		bytes.Contains(upper, []byte("LINKETIC-TEST-MALWARE"))
 }

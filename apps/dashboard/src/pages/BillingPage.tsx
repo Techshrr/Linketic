@@ -108,7 +108,11 @@ function formatInvoiceState(state: string): { label: string; tone: "ok" | "warn"
 
 export function BillingPage() {
   const { slug } = useParams({ from: "/w/$slug/billing" });
-  const { user, workspaces, loading } = useAuth();
+  const { user, workspaces, loading, meta } = useAuth();
+  const billingEffectiveMode = meta?.billing_effective_mode ?? (meta?.billing_mode === "stripe" ? "live" : meta?.billing_mode === "disabled" ? "disabled" : "sandbox");
+  const isCheckoutDisabled = billingEffectiveMode === "disabled";
+  const isLiveBilling = billingEffectiveMode === "live";
+  const checkoutParam = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("checkout") : null;
   const { scope, setWorkspaceScope } = useScope();
   const currentWs = useMemo(() => workspaces.find((w) => w.slug === slug) ?? null, [workspaces, slug]);
   const wid = currentWs?.id;
@@ -124,7 +128,7 @@ export function BillingPage() {
   const [refundInvoiceId, setRefundInvoiceId] = useState("");
   const [refundReason, setRefundReason] = useState("");
   const [cancelOpen, setCancelOpen] = useState(false);
-  const [msg, setMsg] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ tone: "ok" | "warn" | "danger" | "info"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<(() => Promise<void>) | null>(null);
@@ -132,6 +136,14 @@ export function BillingPage() {
   useEffect(() => {
     setWorkspaceScope({ workspaceId: wid ?? null, workspaceSlug: slug });
   }, [wid, slug, setWorkspaceScope]);
+
+  useEffect(() => {
+    if (checkoutParam === "success") {
+      setMsg({ tone: "ok", text: "支付请求已提交，系统正在等待支付渠道回调确认权益（通常数秒内生效）。" });
+    } else if (checkoutParam === "cancelled") {
+      setMsg({ tone: "info", text: "已取消本次结账操作，未产生任何扣款。" });
+    }
+  }, [checkoutParam]);
 
   // AT-056 双层拦截：微信/支付宝仅支持单次预付，自动切换为 prepaid
   const isWalletMethod = method === "alipay" || method === "wechat_pay";
@@ -209,6 +221,10 @@ export function BillingPage() {
 
   const handleCheckout = async (e: FormEvent) => {
     e.preventDefault();
+    if (isCheckoutDisabled) {
+      setMsg({ tone: "info", text: "当前环境暂未开放付费结账，仅展示定价与配额参考。" });
+      return;
+    }
     const policy = (policiesQuery.data ?? []).find((p) => p.document === "terms") ?? policiesQuery.data?.[0];
     if (!planId || !policy) {
       setMsg({ tone: "warn", text: "未能加载套餐或条款版本，请刷新页面重试。" });
@@ -224,22 +240,35 @@ export function BillingPage() {
         policy_id: policy.id,
       });
       setCheckoutUrl(url);
-      setMsg({ tone: "ok", text: "已创建沙箱结账会话（不会产生真实扣款）。" });
+      setMsg({
+        tone: "ok",
+        text: isLiveBilling
+          ? "已创建收银台会话，请点击下方按钮前往付款。"
+          : "已创建测试结账会话（不会产生真实扣款）。",
+      });
     });
   };
 
   const bill = billQuery.data;
   const invoices = invoicesQuery.data ?? [];
 
+  const billingSubtitle = isCheckoutDisabled
+    ? `${currentWs.name} · 当前暂未开放付费结账，仅展示配额与套餐参考`
+    : isLiveBilling
+      ? `${currentWs.name} · 正式计费与账单管理`
+      : `${currentWs.name} · 当前为沙箱计费测试，不产生真实扣款`;
+
   return (
     <DashboardShell
       title="套餐与账单"
-      subtitle={`${currentWs.name} · 当前为沙箱计费测试，不产生真实扣款`}
+      subtitle={billingSubtitle}
     >
       <div className="space-y-6">
-        <Alert tone="warn" title="沙箱计费提示">
-          当前为本地沙箱计费模式，不会产生真实信用卡、支付宝或微信支付扣款。
-        </Alert>
+        {!isLiveBilling && !isCheckoutDisabled ? (
+          <Alert tone="warn" title="沙箱计费提示">
+            当前为本地沙箱计费模式，不会产生真实信用卡、支付宝或微信支付扣款。
+          </Alert>
+        ) : null}
 
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
 
@@ -275,7 +304,7 @@ export function BillingPage() {
                       void runWithStepUp(async () => {
                         const url = await openBillingPortal(wid);
                         setCheckoutUrl(url);
-                        setMsg({ tone: "ok", text: "已生成沙箱账单管理链接。" });
+                        setMsg({ tone: "ok", text: isLiveBilling ? "已生成账单门户链接。" : "已生成测试账单管理链接。" });
                       })
                     }
                   >
@@ -323,7 +352,20 @@ export function BillingPage() {
 
             {/* 升级结账 */}
             <section className="dash-panel max-w-4xl space-y-4 p-6">
-              <h2 className="text-base font-semibold text-[var(--fg)]">升级套餐（沙箱结账）</h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-semibold text-[var(--fg)]">
+                  {isCheckoutDisabled ? "升级套餐（暂未开售）" : isLiveBilling ? "升级套餐" : "升级套餐（测试模式）"}
+                </h2>
+                <StatusBadge
+                  tone={isCheckoutDisabled ? "neutral" : isLiveBilling ? "ok" : "warn"}
+                  label={isCheckoutDisabled ? "暂未开放结账" : isLiveBilling ? "正式结账" : "沙箱测试"}
+                />
+              </div>
+              {isCheckoutDisabled ? (
+                <Alert tone="info">
+                  当前环境尚未开放付费结账，以下套餐与配额仅作参考；不会发起任何扣款请求。
+                </Alert>
+              ) : null}
               <form className="space-y-4" onSubmit={handleCheckout}>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <Field label="目标套餐">
@@ -392,13 +434,38 @@ export function BillingPage() {
                   </Alert>
                 ) : null}
 
-                <Button type="submit" variant="primary" pending={busy} loadingLabel="创建结账会话…">
-                  发起沙箱结账
+                <Button
+                  type="submit"
+                  variant="primary"
+                  pending={busy}
+                  disabled={isCheckoutDisabled}
+                  loadingLabel="创建结账会话…"
+                >
+                  {isCheckoutDisabled ? "暂未开放结账" : isLiveBilling ? "前往收银台付款" : "发起测试结账"}
                 </Button>
 
                 {checkoutUrl ? (
-                  <Alert tone="ok" title="沙箱会话地址已生成">
-                    <span className="lk-mono break-all text-xs">{checkoutUrl}</span>
+                  <Alert tone="ok" title={isLiveBilling ? "会话链接已就绪" : "测试会话链接已生成"}>
+                    <div className="mt-1 flex flex-wrap items-center gap-2">
+                      <a
+                        href={checkoutUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="lk-btn lk-btn-primary lk-btn-sm no-underline"
+                      >
+                        立即打开链接
+                      </a>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          if (navigator.clipboard) void navigator.clipboard.writeText(checkoutUrl);
+                          setMsg({ tone: "ok", text: "已复制链接至剪贴板。" });
+                        }}
+                      >
+                        复制链接
+                      </Button>
+                    </div>
                   </Alert>
                 ) : null}
               </form>

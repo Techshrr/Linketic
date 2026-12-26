@@ -94,38 +94,69 @@ func (w *FileWorker) HandleOutbox(ctx context.Context, rec outbox.Record) error 
 		return nil
 	}
 
-	// 事务外读取对象头部样本字节（≤64 KiB）进行魔数与特征扫描
+	// 1. 头部 ≤64 KiB 仅用于快速魔数/主动网页格式识别；2. 若有对象存储则通过 OpenContent 流式全量扫描完整字节（P0-06）。
 	var sample []byte
+	var storageReadFailed bool
+	var openContentFn func(context.Context) (io.ReadCloser, int64, error)
 	if w.Storage != nil && w.Storage.Configured() {
 		rCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		rc, _, gErr := w.Storage.GetObject(rCtx, dbBucket, dbObjectKey, fmt.Sprintf("bytes=0-%d", fileScanSampleBytes-1))
 		if gErr == nil {
 			sample, _ = io.ReadAll(io.LimitReader(rc, fileScanSampleBytes))
 			_ = rc.Close()
-		} else if w.Logger != nil {
-			w.Logger.Warn("读取文件扫描样本失败，仅执行元数据与规则检查",
-				slog.String("file_id", fileID.String()),
-				slog.String("error", gErr.Error()),
-			)
+		} else {
+			storageReadFailed = true
+			if w.Logger != nil {
+				w.Logger.Warn("读取文件头部魔数样本失败，禁止放行",
+					slog.String("file_id", fileID.String()),
+					slog.String("error", gErr.Error()),
+				)
+			}
 		}
 		cancel()
+		openContentFn = func(sctx context.Context) (io.ReadCloser, int64, error) {
+			rcFull, meta, err := w.Storage.GetObject(sctx, dbBucket, dbObjectKey, "")
+			if err != nil {
+				return nil, 0, err
+			}
+			return rcFull, meta.ContentLength, nil
+		}
+	} else if dbSize > 0 && w.Scanner.Mode() != "fixture" {
+		// 非 fixture 真实扫描模式下缺少对象存储读取能力时严禁假定 clean
+		storageReadFailed = true
 	}
 
-	scanRes, scanErr := w.Scanner.Scan(ctx, filescan.ScanRequest{
-		FileID:      fileID.String(),
-		WorkspaceID: wsID.String(),
-		Filename:    dbFilename,
-		MediaType:   dbMediaType,
-		SizeBytes:   dbSize,
-		SHA256:      dbSHA256,
-		SampleBytes: sample,
-	})
-	if scanErr != nil && scanRes.Verdict == "" {
-		scanRes = filescan.ScanResult{Verdict: filescan.VerdictError, Provider: w.Scanner.Mode(), Reason: "文件扫描服务异常"}
+	var scanRes filescan.ScanResult
+	var scanErr error
+	if storageReadFailed {
+		scanRes = filescan.ScanResult{Verdict: filescan.VerdictError, Provider: w.Scanner.Mode(), Reason: "无法完整读取待扫描对象，保持待处理状态等待重试"}
+	} else {
+		scanRes, scanErr = w.Scanner.Scan(ctx, filescan.ScanRequest{
+			FileID:      fileID.String(),
+			WorkspaceID: wsID.String(),
+			Filename:    dbFilename,
+			MediaType:   dbMediaType,
+			SizeBytes:   dbSize,
+			SHA256:      dbSHA256,
+			SampleBytes: sample,
+			OpenContent: openContentFn,
+		})
+		if scanErr != nil && scanRes.Verdict == "" {
+			scanRes = filescan.ScanResult{Verdict: filescan.VerdictError, Provider: w.Scanner.Mode(), Reason: "文件扫描服务异常"}
+		}
+		// 若配置了对象存储且有非零字节，但未完成全量字节扫描，绝不标记 clean
+		if scanRes.Verdict == filescan.VerdictClean && openContentFn != nil && dbSize > 0 && (!scanRes.FullScan || scanRes.BytesScanned != dbSize) {
+			scanRes = filescan.ScanResult{
+				Verdict:      filescan.VerdictError,
+				Provider:     w.Scanner.Mode(),
+				Reason:       fmt.Sprintf("文件全量扫描未完成（已扫 %d / 期望 %d）", scanRes.BytesScanned, dbSize),
+				BytesScanned: scanRes.BytesScanned,
+			}
+		}
 	}
 	// 纵深防御：即使扩展名被伪装，也拦截常见主动网页与可执行魔数
 	if scanRes.Verdict == filescan.VerdictClean && hasDangerousMagicBytes(sample) {
-		scanRes = filescan.ScanResult{Verdict: filescan.VerdictRejected, Provider: w.Scanner.Mode(), Reason: "文件内容魔数命中危险可执行或主动网页类型"}
+		scanRes = filescan.ScanResult{Verdict: filescan.VerdictRejected, Provider: w.Scanner.Mode(), Reason: "文件内容魔数命中危险可执行或主动网页类型", BytesScanned: scanRes.BytesScanned, FullScan: scanRes.FullScan}
 	}
 
 	// 预查该上传/文件的 bytes_stored 权威预占记录（若有）
@@ -168,10 +199,15 @@ func (w *FileWorker) HandleOutbox(ctx context.Context, rec outbox.Record) error 
 		}
 
 		newScan := string(scanRes.Verdict)
-		if _, err := pgtx.Exec(ctx, `
-			UPDATE files SET scan = $3 WHERE id = $1 AND workspace_id = $2
-		`, fileID, wsID, newScan); err != nil {
-			return err
+		if scanRes.Verdict != filescan.VerdictError {
+			if _, err := pgtx.Exec(ctx, `
+				UPDATE files SET scan = $3 WHERE id = $1 AND workspace_id = $2
+			`, fileID, wsID, newScan); err != nil {
+				return err
+			}
+		} else {
+			// P0-06：读取或扫描异常保持 files.scan='pending'（绝不放行），并在事务后返回错误触发 outbox 重试
+			newScan = "pending"
 		}
 
 		noticeKey := "file_scan_clean"
@@ -244,15 +280,20 @@ func (w *FileWorker) HandleOutbox(ctx context.Context, rec outbox.Record) error 
 			ObjectID:    &fileID,
 			RequestID:   rec.BusinessKey,
 			Facts: map[string]any{
-				"verdict":  newScan,
-				"provider": scanRes.Provider,
-				"bytes":    dbSize,
+				"verdict":       newScan,
+				"provider":      scanRes.Provider,
+				"bytes":         dbSize,
+				"bytes_scanned": scanRes.BytesScanned,
+				"full_scan":     scanRes.FullScan,
 			},
 		})
 		return nil
 	})
 	if txErr != nil {
 		return txErr
+	}
+	if scanRes.Verdict == filescan.VerdictError {
+		return fmt.Errorf("file_scan_retryable: %s", scanRes.Reason)
 	}
 
 	if w.Redis != nil {
