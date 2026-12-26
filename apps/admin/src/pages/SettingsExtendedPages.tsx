@@ -779,15 +779,15 @@ export function StorageSettingsPage() {
               </p>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field
-                  label="服务端内网端点（S3_ENDPOINT）"
-                  help="供 core-api / worker 内部读写使用，例如内置 MinIO 填 http://minio:9000 或云端 S3/R2 端点。"
+                  label="服务端内网端点"
+                  help="对应环境变量 S3_ENDPOINT，供 core-api / worker 内部读写使用（如内置 MinIO 填 http://minio:9000 或云端 S3/R2 端点）。"
                 >
                   {(props) => <TextInput {...props} disabled={!canEdit} value={s3Endpoint} onChange={(e) => setS3Endpoint(e.target.value)} placeholder="http://minio:9000" />}
                 </Field>
                 <Field
-                  label="浏览器直传公网端点（S3_PUBLIC_ENDPOINT）"
+                  label="浏览器直传公网端点"
                   optional
-                  help="用于签发浏览器 HTTPS 直传预签名 URL（如 https://s3.example.com）；使用内网 MinIO 时必填以防 Mixed Content 拦截，留空则回退服务端端点。"
+                  help="对应环境变量 S3_PUBLIC_ENDPOINT，用于签发浏览器 HTTPS 直传预签名 URL（如 https://s3.example.com）；使用内网 MinIO 时必填以防 Mixed Content 拦截，留空则回退服务端端点。"
                 >
                   {(props) => <TextInput {...props} disabled={!canEdit} value={s3PublicEndpoint} onChange={(e) => setS3PublicEndpoint(e.target.value)} placeholder="https://s3.example.com" />}
                 </Field>
