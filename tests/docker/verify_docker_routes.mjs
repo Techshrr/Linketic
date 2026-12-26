@@ -568,8 +568,25 @@ async function main() {
     } catch {
       wid = "";
     }
+    const domRes = wid
+      ? await httpReq({
+          port: GATEWAY_PORT,
+          host: "app.alpha.example",
+          reqPath: `/api/v1/workspaces/${wid}/domains`,
+          headers: custHeaders(),
+        })
+      : { status: 0, text: "" };
+    let domainId = "";
+    try {
+      const domJson = JSON.parse(domRes.text);
+      const list = domJson.items || [];
+      const shortDom = list.find((d) => d.hostname === "s.alpha.example" || d.purpose === "link" || d.purpose === "short") || list.find((d) => d.purpose !== "file" && d.purpose !== "bio");
+      domainId = (shortDom && shortDom.id) || "";
+    } catch {
+      domainId = "";
+    }
     const slug = "dk" + crypto.randomBytes(3).toString("hex");
-    const linkRes = wid
+    const linkRes = wid && domainId
       ? await httpReq({
           port: GATEWAY_PORT,
           host: "app.alpha.example",
@@ -577,7 +594,8 @@ async function main() {
           reqPath: `/api/v1/workspaces/${wid}/resources`,
           headers: custHeaders({ "Idempotency-Key": crypto.randomUUID() }),
           body: JSON.stringify({
-            kind: "url",
+            resource_type: "url",
+            domain_id: domainId,
             title: "Docker验收短链",
             slug,
             target_url: "https://example.org/docker-ok",
@@ -586,15 +604,31 @@ async function main() {
       : { status: 0, text: "" };
     let rid = "";
     try {
-      rid = JSON.parse(linkRes.text).id || "";
+      const linkJson = JSON.parse(linkRes.text);
+      rid = linkJson.id || (linkJson.resource && linkJson.resource.id) || "";
     } catch {
       rid = "";
     }
-    // 立即发布/设为 active 以便验证边缘跳转（隔离库）
+    // 轮询等待 worker 审核变为 active 且边缘 302 生效（最多 10s）
+    let redirRes = { status: 0, headers: {} };
     if (rid) {
-      await new Promise((r) => setTimeout(r, 800));
+      for (let i = 0; i < 20; i++) {
+        redirRes = await httpReq({ port: GATEWAY_PORT, host: "s.alpha.example", reqPath: `/${slug}` });
+        if (redirRes.status === 302 || redirRes.status === 301 || redirRes.status === 307) break;
+        await new Promise((r) => setTimeout(r, 500));
+      }
     }
-    const redirRes = slug ? await httpReq({ port: GATEWAY_PORT, host: "s.alpha.example", reqPath: `/${slug}` }) : { status: 0, headers: {} };
+    // 获取资源详情 ETag 后携带 If-Match 暂停短链
+    let etag = "";
+    if (wid && rid) {
+      const detRes = await httpReq({
+        port: GATEWAY_PORT,
+        host: "app.alpha.example",
+        reqPath: `/api/v1/workspaces/${wid}/resources/${rid}`,
+        headers: custHeaders(),
+      });
+      etag = detRes.headers?.etag || "";
+    }
     // 暂停短链并校验不再 302
     const pauseRes = wid && rid
       ? await httpReq({
@@ -602,12 +636,21 @@ async function main() {
           host: "app.alpha.example",
           method: "PATCH",
           reqPath: `/api/v1/workspaces/${wid}/resources/${rid}`,
-          headers: custHeaders({ "Idempotency-Key": crypto.randomUUID() }),
-          body: JSON.stringify({ state: "paused" }),
+          headers: custHeaders({
+            "Idempotency-Key": crypto.randomUUID(),
+            ...(etag ? { "If-Match": etag } : {}),
+          }),
+          body: JSON.stringify({ status: "paused" }),
         })
-      : { status: 0 };
-    await new Promise((r) => setTimeout(r, 500));
-    const pausedRes = slug ? await httpReq({ port: GATEWAY_PORT, host: "s.alpha.example", reqPath: `/${slug}` }) : { status: 0 };
+      : { status: 0, text: "" };
+    let pausedRes = { status: 0 };
+    if (slug) {
+      for (let i = 0; i < 10; i++) {
+        pausedRes = await httpReq({ port: GATEWAY_PORT, host: "s.alpha.example", reqPath: `/${slug}` });
+        if (pausedRes.status === 410 || pausedRes.status === 404 || pausedRes.status === 403 || pausedRes.status === 423) break;
+        await new Promise((r) => setTimeout(r, 300));
+      }
+    }
     // 导出策略与统计摘要
     const expList = await httpReq({
       port: GATEWAY_PORT,
@@ -622,13 +665,19 @@ async function main() {
           method: "POST",
           reqPath: `/api/v1/workspaces/${wid}/analytics/summary`,
           headers: custHeaders({ "Idempotency-Key": crypto.randomUUID() }),
-          body: JSON.stringify({ window: "7d" }),
+          body: JSON.stringify({
+            from: new Date(Date.now() - 86400_000).toISOString(),
+            to: new Date(Date.now() + 3600_000).toISOString(),
+            group_by: "timeseries",
+          }),
         })
-      : { status: 0 };
+      : { status: 0, text: "" };
+    const redirOk = redirRes.status === 302 || redirRes.status === 301 || redirRes.status === 307;
+    const pausedOk = pausedRes.status === 410 || pausedRes.status === 404 || pausedRes.status === 403 || pausedRes.status === 423;
     record(
       "客户注册/登录/建空间/短链跳转与暂停/导出策略/统计闭环",
-      custLogin.status === 200 && wsRes.status === 201 && linkRes.status === 201 && expList.status === 200 && (anaRes.status === 200 || anaRes.status === 503),
-      `login=${custLogin.status} ws=${wsRes.status} link=${linkRes.status} redir=${redirRes.status} pause=${pauseRes.status} pausedEdge=${pausedRes.status} exports=${expList.status} analytics=${anaRes.status}${custLogin.status !== 200 ? " body=" + custLogin.text.slice(0, 120) : ""}`,
+      custLogin.status === 200 && wsRes.status === 201 && linkRes.status === 201 && redirOk && pauseRes.status === 200 && pausedOk && expList.status === 200 && (anaRes.status === 200 || anaRes.status === 503),
+      `login=${custLogin.status} ws=${wsRes.status} dom=${domRes.status} link=${linkRes.status} redir=${redirRes.status} pause=${pauseRes.status} pausedEdge=${pausedRes.status} exports=${expList.status} analytics=${anaRes.status}${linkRes.status !== 201 ? " linkBody=" + linkRes.text.slice(0, 320) : ""}${domRes.status === 200 && linkRes.status !== 201 ? " domBody=" + domRes.text.slice(0, 220) : ""}${anaRes.status !== 200 && anaRes.status !== 503 ? " anaBody=" + anaRes.text.slice(0, 220) : ""}`,
     );
 
     // 7. 验证两套域名切换（刷新网关后无旧站残留）
