@@ -629,23 +629,20 @@ func (s *Service) HandleDecideReport(w http.ResponseWriter, r *http.Request) {
 			var createdBy uuid.UUID
 			if err := pgtx.QueryRow(r.Context(), `SELECT workspace_id, created_by, state, version, policy_version FROM resources WHERE id = $1 FOR UPDATE`, *resID).Scan(&wsID, &createdBy, &curState, &curVer, &curPolicyVer); err == nil {
 				newResReview := ""
+				nextResState := curState
 				effect := ""
 				switch input.Action {
 				case "suspend":
 					newResReview = "blocked"
 					effect = "invalidate"
 				case "restore", "approve":
-					// AT-034 关键防线：仅把 review 改回 approved，绝不强制把 paused 改为 active！
+					// P1-6 & AT-034：draft 审核通过自动上线为 active 并 upsert；用户原 paused 态绝不改为 active！
 					newResReview = "approved"
-					if curState == "active" {
-						effect = "upsert"
-					} else {
-						effect = "invalidate"
-					}
+					nextResState, effect = resolveResourceApproveTransition(curState)
 				}
 				if newResReview != "" {
 					newPolicyVer := curPolicyVer + 1
-					if _, err := pgtx.Exec(r.Context(), `UPDATE resources SET review = $2, policy_version = $3, updated_at = now() WHERE id = $1`, *resID, newResReview, newPolicyVer); err != nil {
+					if _, err := pgtx.Exec(r.Context(), `UPDATE resources SET state = $2, review = $3, policy_version = $4, updated_at = now() WHERE id = $1`, *resID, nextResState, newResReview, newPolicyVer); err != nil {
 						return err
 					}
 					_, _ = pgtx.Exec(r.Context(), `

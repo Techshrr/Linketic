@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
@@ -21,14 +22,27 @@ import (
 	"github.com/linketic/linketic/internal/platform/password"
 )
 
+var (
+	adminStdin           io.Reader = os.Stdin
+	adminStderr          io.Writer = os.Stderr
+	isInteractiveStdin             = defaultIsInteractiveStdin
+	hiddenPasswordReader           = promptHidden
+)
+
+func defaultIsInteractiveStdin() bool {
+	fi, err := os.Stdin.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
 func cmdAdmin(args []string) error {
 	if len(args) == 0 || isHelpFlag(args[0]) {
 		fmt.Println(`用法:
-  linketic-cli admin init    --env-file <path> --email <email> [--display-name <name>] [--password-stdin|--password-file <path>]
+  linketic-cli admin init    [--env-file <path>] [--email <email>] [--display-name <name>] [--password-stdin|--password-file <path>|--password <pwd>]
   linketic-cli admin recover --env-file <path> --email <email> --reason <审计原因> [--reactivate] [--revoke-sessions=true] [--password-stdin|--password-file <path>]
 
 安全约定:
-  - 严禁通过命令行参数传递明文密码，默认在交互式终端隐藏回显读取。
+  - 交互终端未传 --email 或密码参数时，admin init 会自动进入简体中文交互引导，并在输入密码时隐藏回显。
+  - 自动化/非交互场景推荐使用 --password-stdin 或 --password-file（权限 0600），尽量避免 --password 明文留在 shell 历史。
   - admin init 仅允许首次创建首位 super_admin；若已存在任何 super_admin 将立即拒绝。
   - admin recover 仅允许恢复已有 super_admin，必须提供 --reason，默认撤销该账号全部旧会话并写入 audit_log。
   - 任何输出与审计记录均不包含明文口令。`)
@@ -46,10 +60,11 @@ func cmdAdmin(args []string) error {
 
 func cmdAdminInit(args []string) error {
 	fs := flag.NewFlagSet("admin init", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
+	fs.SetOutput(adminStderr)
 	envFile := fs.String("env-file", "", "环境配置文件路径（如 /opt/linketic/.env）")
-	email := fs.String("email", "", "首位超级管理员邮箱（必填）")
+	email := fs.String("email", "", "首位超级管理员邮箱（交互终端可省略并按提示输入）")
 	displayName := fs.String("display-name", "超级管理员", "显示名称")
+	pwFlag := fs.String("password", "", "超级管理员密码（非交互场景建议改用 --password-stdin 或 --password-file）")
 	pwStdin := fs.Bool("password-stdin", false, "从标准输入读取密码（第一行，不回显）")
 	pwFile := fs.String("password-file", "", "从受保护文件读取密码（建议权限 0600）")
 	asJSON := fs.Bool("json", false, "以 JSON 格式输出结果")
@@ -60,9 +75,9 @@ func cmdAdminInit(args []string) error {
 		return errUsage
 	}
 
-	displayEmail, emailKey, ok := normalizeEmail(*email)
-	if !ok {
-		return errors.New("请提供有效的超级管理员邮箱（--email）")
+	displayEmail, emailKey, plainPW, err := resolveAdminInitCredentials(*email, *pwFlag, *pwStdin, *pwFile)
+	if err != nil {
+		return err
 	}
 	fileVals, err := loadEnvFile(*envFile)
 	if err != nil {
@@ -73,8 +88,7 @@ func cmdAdminInit(args []string) error {
 		return errors.New("缺少 POSTGRES_DSN，请通过 --env-file 或环境变量提供")
 	}
 
-	plainPW, err := readSecretPassword(*pwStdin, *pwFile, true)
-	if err != nil {
+	if err := password.ValidatePolicy(plainPW); err != nil {
 		return err
 	}
 	if password.ContainsEmailLocal(plainPW, displayEmail) {
@@ -350,7 +364,71 @@ func maskEmail(email string) string {
 	return email[:1] + "***" + email[at-1:]
 }
 
+const adminInitNonInteractiveUsage = "用法示例：linketic-cli admin init --env-file /opt/linketic/.env --email admin@example.com --password-stdin（或使用 --password-file <path> / --password <pwd>）"
+
+// resolveAdminInitCredentials 解析 admin init 所需的邮箱与密码：
+// 1. 保持 --email / --password / --password-stdin / --password-file 完全向后兼容；
+// 2. 交互终端下未传 --email 或未传密码来源时，优雅提供简体中文交互提示；
+// 3. 非交互终端下缺参时返回清晰简体中文用法说明。
+func resolveAdminInitCredentials(rawEmail, rawPassword string, pwStdin bool, pwFile string) (displayEmail, emailKey, plainPW string, err error) {
+	sourceCount := 0
+	if rawPassword != "" {
+		sourceCount++
+	}
+	if pwStdin {
+		sourceCount++
+	}
+	if strings.TrimSpace(pwFile) != "" {
+		sourceCount++
+	}
+	if sourceCount > 1 {
+		return "", "", "", errors.New("--password、--password-stdin 与 --password-file 仅能指定其中一种")
+	}
+
+	interactive := isInteractiveStdin()
+	var lineReader *bufio.Reader
+	getReader := func() *bufio.Reader {
+		if lineReader == nil {
+			lineReader = bufio.NewReader(adminStdin)
+		}
+		return lineReader
+	}
+
+	emailVal := strings.TrimSpace(rawEmail)
+	if emailVal == "" {
+		if !interactive {
+			return "", "", "", errors.New("非交互模式必须提供 --email 超级管理员邮箱。" + adminInitNonInteractiveUsage)
+		}
+		fmt.Fprint(adminStderr, "请输入首位超级管理员邮箱（如 admin@example.com）: ")
+		line, rErr := getReader().ReadString('\n')
+		if rErr != nil && strings.TrimSpace(line) == "" {
+			return "", "", "", fmt.Errorf("读取超级管理员邮箱失败: %w", rErr)
+		}
+		emailVal = strings.TrimSpace(line)
+	}
+	var ok bool
+	displayEmail, emailKey, ok = normalizeEmail(emailVal)
+	if !ok {
+		return "", "", "", errors.New("超级管理员邮箱格式无效，请提供如 admin@example.com 的有效邮箱地址")
+	}
+
+	if rawPassword != "" {
+		fmt.Fprintln(adminStderr, "提示：已通过 --password 接收密码；生产自动化脚本建议改用 --password-stdin 或 --password-file（权限 0600）以防明文留在命令行历史。")
+		return displayEmail, emailKey, rawPassword, nil
+	}
+
+	plainPW, err = readSecretPasswordWithReader(pwStdin, pwFile, true, getReader)
+	if err != nil {
+		return "", "", "", err
+	}
+	return displayEmail, emailKey, plainPW, nil
+}
+
 func readSecretPassword(fromStdin bool, fromFile string, confirmIfTTY bool) (string, error) {
+	return readSecretPasswordWithReader(fromStdin, fromFile, confirmIfTTY, nil)
+}
+
+func readSecretPasswordWithReader(fromStdin bool, fromFile string, confirmIfTTY bool, existingReader func() *bufio.Reader) (string, error) {
 	if fromStdin && strings.TrimSpace(fromFile) != "" {
 		return "", errors.New("--password-stdin 与 --password-file 不能同时指定")
 	}
@@ -360,7 +438,7 @@ func readSecretPassword(fromStdin bool, fromFile string, confirmIfTTY bool) (str
 			return "", fmt.Errorf("无法读取密码文件: %w", err)
 		}
 		if runtime.GOOS != "windows" && st.Mode().Perm()&0o077 != 0 {
-			fmt.Fprintf(os.Stderr, "警告：密码文件 %s 权限过于宽松（建议 chmod 0600）\n", fromFile)
+			fmt.Fprintf(adminStderr, "警告：密码文件 %s 权限过于宽松（建议 chmod 0600）\n", fromFile)
 		}
 		raw, err := os.ReadFile(fromFile)
 		if err != nil {
@@ -373,28 +451,36 @@ func readSecretPassword(fromStdin bool, fromFile string, confirmIfTTY bool) (str
 		return pw, nil
 	}
 	if fromStdin {
-		sc := bufio.NewScanner(os.Stdin)
-		if !sc.Scan() {
+		var r *bufio.Reader
+		if existingReader != nil {
+			r = existingReader()
+		} else {
+			r = bufio.NewReader(adminStdin)
+		}
+		line, err := r.ReadString('\n')
+		if err != nil && line == "" {
 			return "", errors.New("未能从标准输入读取到密码")
 		}
-		pw := strings.TrimRight(sc.Text(), "\r\n")
+		pw := strings.TrimRight(line, "\r\n")
 		if pw == "" {
 			return "", errors.New("输入的密码为空")
 		}
 		return pw, nil
 	}
 
-	fi, err := os.Stdin.Stat()
-	if err != nil || fi.Mode()&os.ModeCharDevice == 0 {
-		return "", errors.New("当前非交互式终端，请使用 --password-stdin 或 --password-file 传入密码")
+	if !isInteractiveStdin() {
+		return "", errors.New("当前为非交互式终端，请通过 --password-stdin、--password-file 或 --password 提供密码。" + adminInitNonInteractiveUsage)
 	}
 
-	pw1, err := promptHidden("请输入强密码（不回显，至少 8 位含大小写/数字/符号）: ")
+	pw1, err := hiddenPasswordReader("请输入强密码（不回显，至少 8 位含大小写/数字/符号）: ")
 	if err != nil {
 		return "", err
 	}
+	if strings.TrimSpace(pw1) == "" {
+		return "", errors.New("密码不能为空")
+	}
 	if confirmIfTTY {
-		pw2, err := promptHidden("请再次输入密码确认: ")
+		pw2, err := hiddenPasswordReader("请再次输入密码确认: ")
 		if err != nil {
 			return "", err
 		}
@@ -406,22 +492,22 @@ func readSecretPassword(fromStdin bool, fromFile string, confirmIfTTY bool) (str
 }
 
 func promptHidden(prompt string) (string, error) {
-	fmt.Fprint(os.Stderr, prompt)
+	fmt.Fprint(adminStderr, prompt)
 	if runtime.GOOS != "windows" {
 		if err := exec.Command("stty", "-echo").Run(); err == nil {
 			defer func() {
 				_ = exec.Command("stty", "echo").Run()
-				fmt.Fprintln(os.Stderr)
+				fmt.Fprintln(adminStderr)
 			}()
 		}
 	}
-	reader := bufio.NewReader(os.Stdin)
+	reader := bufio.NewReader(adminStdin)
 	line, err := reader.ReadString('\n')
 	if err != nil && line == "" {
 		return "", fmt.Errorf("读取密码失败: %w", err)
 	}
 	if runtime.GOOS == "windows" {
-		fmt.Fprintln(os.Stderr)
+		fmt.Fprintln(adminStderr)
 	}
 	return strings.TrimRight(line, "\r\n"), nil
 }

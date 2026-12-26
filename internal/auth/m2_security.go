@@ -25,6 +25,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/password"
 	"github.com/linketic/linketic/internal/platform/tx"
+	"github.com/linketic/linketic/internal/workspaces"
 )
 
 func (s *Service) loadUserAuthSummary(ctx context.Context, userID uuid.UUID) ([]string, bool) {
@@ -108,6 +109,12 @@ func (s *Service) issueFullSession(ctx context.Context, w http.ResponseWriter, r
 	deviceLabel := truncateStr(strings.TrimSpace(r.UserAgent()), 80)
 	if deviceLabel == "" {
 		deviceLabel = "未知设备"
+	}
+	if userState == "active" {
+		_ = tx.WithRetry(ctx, s.Pool, 3, func(pgtx pgx.Tx) error {
+			_, _, _, err := workspaces.EnsurePersonalWorkspaceTx(ctx, pgtx, userID, s.Config.Region, emailAddr)
+			return err
+		})
 	}
 	var hadHistory, seenDevice bool
 	_ = s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE user_id = $1)`, userID).Scan(&hadHistory)

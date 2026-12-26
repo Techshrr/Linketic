@@ -24,6 +24,14 @@ func WriteUnauthorized(w http.ResponseWriter, r *http.Request, detail string) {
 	httpx.WriteProblem(w, r, http.StatusUnauthorized, "session_expired", "需要身份验证", detail, nil)
 }
 
+// WriteInvalidCredentials 返回 401 invalid_credentials（用于账号密码不匹配或未验证登录失败）。
+func WriteInvalidCredentials(w http.ResponseWriter, r *http.Request, detail string) {
+	if detail == "" {
+		detail = "邮箱或密码不正确。"
+	}
+	httpx.WriteProblem(w, r, http.StatusUnauthorized, "invalid_credentials", "邮箱或密码不正确", detail, nil)
+}
+
 // WriteForbidden 返回 403 forbidden。
 func WriteForbidden(w http.ResponseWriter, r *http.Request, code, title, detail string) {
 	if code == "" {

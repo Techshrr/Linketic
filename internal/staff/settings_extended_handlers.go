@@ -23,6 +23,7 @@ func (s *Service) HandleGetStorageSettings(w http.ResponseWriter, r *http.Reques
 	v, sec, ver, ts := s.Settings.LoadStorage(r.Context())
 	resp := map[string]any{
 		"s3_endpoint":              v.S3Endpoint,
+		"s3_public_endpoint":       v.S3PublicEndpoint,
 		"s3_bucket":                v.S3Bucket,
 		"s3_region":                v.S3Region,
 		"s3_access_key_id":         v.S3AccessKeyID,
@@ -47,6 +48,7 @@ func (s *Service) HandleGetStorageSettings(w http.ResponseWriter, r *http.Reques
 
 type updateStorageSettingsInput struct {
 	S3Endpoint          string   `json:"s3_endpoint"`
+	S3PublicEndpoint    string   `json:"s3_public_endpoint"`
 	S3Bucket            string   `json:"s3_bucket"`
 	S3Region            string   `json:"s3_region"`
 	S3AccessKeyID       string   `json:"s3_access_key_id"`
@@ -75,6 +77,7 @@ func (s *Service) HandleUpdateStorageSettings(w http.ResponseWriter, r *http.Req
 	}
 	v := settings.StorageValue{
 		S3Endpoint:          input.S3Endpoint,
+		S3PublicEndpoint:    input.S3PublicEndpoint,
 		S3Bucket:            input.S3Bucket,
 		S3Region:            input.S3Region,
 		S3AccessKeyID:       input.S3AccessKeyID,
@@ -94,7 +97,7 @@ func (s *Service) HandleUpdateStorageSettings(w http.ResponseWriter, r *http.Req
 		return
 	}
 	_ = writeStaffAudit(r.Context(), s.Pool, p, "staff.settings_storage_updated", "system_settings", nil, logx.RequestIDFromContext(r.Context()),
-		map[string]any{"s3_bucket": v.S3Bucket, "max_upload_mb": v.MaxUploadMB, "default_redirect_code": v.DefaultRedirectCode, "version": ver, "super_admin_override": true})
+		map[string]any{"s3_bucket": v.S3Bucket, "s3_public_endpoint": v.S3PublicEndpoint, "max_upload_mb": v.MaxUploadMB, "default_redirect_code": v.DefaultRedirectCode, "version": ver, "super_admin_override": true})
 	s.HandleGetStorageSettings(w, r)
 }
 

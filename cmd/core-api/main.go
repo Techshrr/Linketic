@@ -15,10 +15,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
-	awsconfig "github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/credentials"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/linketic/linketic/internal/adapter/oauth"
@@ -48,7 +44,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "core-api 启动被拒绝: %v\n", err)
 		os.Exit(1)
 	}
-	httpx.SetErrorBaseURL(cfg.ErrorBaseURL)
+	httpx.SetErrorBaseURL(httpx.ResolveErrorBaseURL(cfg.ErrorBaseURL, cfg.WebOrigin))
 	logger := logx.New("core-api", cfg.AppEnv, slog.LevelInfo)
 
 	if cfg.PostgresDSN == "" || cfg.RedisURL == "" {
@@ -211,6 +207,7 @@ func main() {
 			SESCallback:      sesCallback,
 			Reports:          staffSvc,
 			MetaProvider:     func(r *http.Request) map[string]any { return settingsSvc.RuntimeMeta(r.Context()) },
+			StatusHandler:    staffSvc.HandlePublicStatus,
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
@@ -286,31 +283,22 @@ func initFilesServiceFromSettings(ctx context.Context, pool *pgxpool.Pool, cfg c
 }
 
 func buildFilesService(ctx context.Context, pool *pgxpool.Pool, appRegion string, s3Cfg storage.Config, logger *slog.Logger) (*files.Service, error) {
-	region := s3Cfg.Region
-	if region == "" {
-		region = "us-east-1"
-	}
-	awsCfg, err := awsconfig.LoadDefaultConfig(ctx,
-		awsconfig.WithRegion(region),
-		awsconfig.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(s3Cfg.AccessKey, s3Cfg.SecretKey, "")),
-	)
+	svc, err := files.NewServiceFromStorageConfig(ctx, pool, appRegion, s3Cfg)
 	if err != nil {
-		return nil, fmt.Errorf("s3_config_init_failed: %w", err)
+		return nil, err
 	}
-	client := s3.NewFromConfig(awsCfg, func(o *s3.Options) {
-		o.BaseEndpoint = aws.String(s3Cfg.Endpoint)
-		o.UsePathStyle = true
-	})
 	if logger != nil {
-		logger.Info("已加载对象存储启动配置", slog.String("bucket", s3Cfg.Bucket), slog.String("region", region))
+		region := strings.TrimSpace(s3Cfg.Region)
+		if region == "" {
+			region = "us-east-1"
+		}
+		logger.Info("已加载对象存储启动配置",
+			slog.String("bucket", s3Cfg.Bucket),
+			slog.String("region", region),
+			slog.Bool("has_public_presign_endpoint", strings.TrimSpace(s3Cfg.PublicEndpoint) != ""),
+		)
 	}
-	return &files.Service{
-		Pool:      pool,
-		S3:        client,
-		Presigner: s3.NewPresignClient(client),
-		Bucket:    s3Cfg.Bucket,
-		AppRegion: appRegion,
-	}, nil
+	return svc, nil
 }
 
 // deriveDomainConfig 从运行配置中的 Origin / Host 自动解析平台根域与保留主机清单，消除硬编码。

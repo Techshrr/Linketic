@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -13,7 +14,9 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/linketic/linketic/internal/domains"
 	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/messaging"
 	"github.com/linketic/linketic/internal/platform/audit"
@@ -26,6 +29,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/tx"
 	"github.com/linketic/linketic/internal/privacy"
 	"github.com/linketic/linketic/internal/resources"
+	"github.com/linketic/linketic/internal/workspaces"
 )
 
 // flagNamespaceUUID 固定命名空间，用于对已登记的功能开关 key 做确定性 UUIDv5 映射。
@@ -117,10 +121,24 @@ func writeStaffAudit(ctx context.Context, q audit.Execer, p StaffPrincipal, even
 func maskEmailShort(addr string) string {
 	addr = strings.TrimSpace(addr)
 	at := strings.IndexByte(addr, '@')
-	if at <= 1 || at >= len(addr)-1 {
+	if at < 1 || at >= len(addr)-1 {
 		return "***"
 	}
 	return addr[:1] + "***" + addr[at:]
+}
+
+// resolveResourceApproveTransition 计算资源审核通过后的目标状态与边缘推送动作：
+// - draft -> active + upsert（审核通过自动上线并推送边缘生效）
+// - active -> active + upsert
+// - paused -> paused + invalidate（严守 AT-034：绝不把用户手动暂停态自动恢复为 active！）
+// - 其余状态（如 deleted）保持原态 + invalidate。
+func resolveResourceApproveTransition(curState string) (nextState string, effect string) {
+	switch curState {
+	case "draft", "active":
+		return "active", "upsert"
+	default:
+		return curState, "invalidate"
+	}
 }
 
 // --- 申诉复审（review / security，严禁自审） ---
@@ -218,7 +236,7 @@ func (s *Service) HandleDecideAppeal(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if newState == "approved" && objKind == "resource" {
-			// AT-034：申诉通过仅解除平台 blocked 封禁，保留用户原 paused/expired 态
+			// 审核/申诉通过：draft 自动上线为 active 并推送 upsert；严守 AT-034，用户原 paused 态绝不自动改为 active
 			var wsID, createdBy uuid.UUID
 			var curState string
 			var curPolicyVer int64
@@ -226,13 +244,10 @@ func (s *Service) HandleDecideAppeal(w http.ResponseWriter, r *http.Request) {
 				SELECT workspace_id, created_by, state, policy_version FROM resources WHERE id = $1 FOR UPDATE
 			`, objID).Scan(&wsID, &createdBy, &curState, &curPolicyVer); err == nil {
 				newPolicyVer := curPolicyVer + 1
-				effect := "invalidate"
-				if curState == "active" {
-					effect = "upsert"
-				}
+				nextResState, effect := resolveResourceApproveTransition(curState)
 				_, _ = pgtx.Exec(r.Context(), `
-					UPDATE resources SET review = 'approved', policy_version = $2, updated_at = now() WHERE id = $1
-				`, objID, newPolicyVer)
+					UPDATE resources SET state = $2, review = 'approved', policy_version = $3, updated_at = now() WHERE id = $1
+				`, objID, nextResState, newPolicyVer)
 				_, _ = pgtx.Exec(r.Context(), `
 					INSERT INTO edge_changes (entity, entity_id, version, effect)
 					VALUES ('resource', $1, $2, $3)
@@ -561,9 +576,14 @@ func (s *Service) HandleListUsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := s.Pool.Query(r.Context(), `
-		SELECT u.id, u.display_name, u.state, u.created_at, u.auth_epoch, COALESCE(ue.address, '')
+		SELECT u.id, u.display_name, u.state, u.created_at, u.auth_epoch,
+		       COALESCE((
+		           SELECT address FROM user_emails
+		           WHERE user_id = u.id
+		           ORDER BY is_primary DESC, (retired_at IS NULL) DESC, verified_at DESC NULLS LAST, id DESC
+		           LIMIT 1
+		       ), '')
 		FROM users u
-		LEFT JOIN user_emails ue ON ue.user_id = u.id AND ue.is_primary = true
 		ORDER BY u.created_at DESC LIMIT $1
 	`, parsePageLimit(r))
 	if err != nil {
@@ -606,7 +626,12 @@ func (s *Service) HandleGetUser(w http.ResponseWriter, r *http.Request) {
 	var epoch int
 	if err := s.Pool.QueryRow(r.Context(), `
 		SELECT u.display_name, u.state, u.time_zone, u.created_at, u.auth_epoch,
-		       COALESCE((SELECT address FROM user_emails WHERE user_id = u.id ORDER BY is_primary DESC, verified_at DESC NULLS LAST LIMIT 1), '')
+		       COALESCE((
+		           SELECT address FROM user_emails
+		           WHERE user_id = u.id
+		           ORDER BY is_primary DESC, (retired_at IS NULL) DESC, verified_at DESC NULLS LAST, id DESC
+		           LIMIT 1
+		       ), '')
 		FROM users u
 		WHERE u.id = $1
 	`, uid).Scan(&name, &st, &tz, &ts, &epoch, &email); err != nil {
@@ -702,7 +727,17 @@ func (s *Service) HandleActUser(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return err
 			}
-			resMsg = "账号邮箱已手动核验并激活。"
+			var primaryEmail string
+			_ = pgtx.QueryRow(r.Context(), `
+				SELECT address FROM user_emails
+				WHERE user_id = $1 AND retired_at IS NULL
+				ORDER BY is_primary DESC, verified_at DESC NULLS LAST, id DESC
+				LIMIT 1
+			`, uid).Scan(&primaryEmail)
+			if _, _, _, err := workspaces.EnsurePersonalWorkspaceTx(r.Context(), pgtx, uid, s.Config.Region, primaryEmail); err != nil {
+				return err
+			}
+			resMsg = "账号邮箱已手动核验并激活，默认个人空间已就绪。"
 		case "delete":
 			tag, err := pgtx.Exec(r.Context(), `
 				UPDATE users SET state = 'closed', closed_at = COALESCE(closed_at, now()), auth_epoch = auth_epoch + 1
@@ -1082,11 +1117,13 @@ func (s *Service) HandleActResource(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		} else {
-			// AT-034：绝不将用户原 paused 态改为 active
-			if newRev == "approved" && curState == "active" {
-				effect = "upsert"
+			// P1-6：审核通过时若原 state='draft' 则自动上线为 'active' 并推送 'upsert'；
+			// 严守 AT-034：原 state='paused' 绝不能被改为 'active'！
+			nextState := curState
+			if newRev == "approved" {
+				nextState, effect = resolveResourceApproveTransition(curState)
 			}
-			if _, err := pgtx.Exec(r.Context(), `UPDATE resources SET review = $2, policy_version = $3, updated_at = now() WHERE id = $1`, rid, newRev, newPolicyVer); err != nil {
+			if _, err := pgtx.Exec(r.Context(), `UPDATE resources SET state = $2, review = $3, policy_version = $4, updated_at = now() WHERE id = $1`, rid, nextState, newRev, newPolicyVer); err != nil {
 				return err
 			}
 		}
@@ -1131,15 +1168,41 @@ func (s *Service) HandleActResource(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": newRev, "reason": msg})
 }
 
-// --- 4. domains（ops） ---
+// --- 4. domains（ops 读/处置，super_admin 新增平台共享域） ---
+
+func domainScopeFromWS(wsID *uuid.UUID) string {
+	if wsID == nil {
+		return "platform"
+	}
+	return "custom"
+}
+
+func buildDomainFacts(wsID *uuid.UUID, purp, reg, prov string, defURL, nfURL *string, verifiedAt *time.Time) map[string]string {
+	facts := map[string]string{
+		"scope":    domainScopeFromWS(wsID),
+		"purpose":  purp,
+		"region":   reg,
+		"provider": prov,
+	}
+	if defURL != nil && strings.TrimSpace(*defURL) != "" {
+		facts["default_url"] = strings.TrimSpace(*defURL)
+	}
+	if nfURL != nil && strings.TrimSpace(*nfURL) != "" {
+		facts["not_found_url"] = strings.TrimSpace(*nfURL)
+	}
+	if verifiedAt != nil {
+		facts["verified_at"] = verifiedAt.UTC().Format(time.RFC3339)
+	}
+	return facts
+}
 
 func (s *Service) HandleListDomains(w http.ResponseWriter, r *http.Request) {
 	if _, ok := requireAnyRole(w, r, "ops"); !ok {
 		return
 	}
 	rows, err := s.Pool.Query(r.Context(), `
-		SELECT id, hostname, purpose, region, provider, state, created_at
-		FROM domains ORDER BY created_at DESC LIMIT $1
+		SELECT id, workspace_id, hostname, purpose, region, provider, state, default_url, not_found_url, verified_at, created_at
+		FROM domains ORDER BY (workspace_id IS NULL) DESC, created_at DESC LIMIT $1
 	`, parsePageLimit(r))
 	if err != nil {
 		httpapi.WriteInternal(w, r)
@@ -1149,16 +1212,200 @@ func (s *Service) HandleListDomains(w http.ResponseWriter, r *http.Request) {
 	items := make([]StaffRow, 0)
 	for rows.Next() {
 		var did uuid.UUID
+		var wsID *uuid.UUID
 		var host, purp, reg, prov, st string
+		var defURL, nfURL *string
+		var verifiedAt *time.Time
 		var ts time.Time
-		if rows.Scan(&did, &host, &purp, &reg, &prov, &st, &ts) == nil {
+		if rows.Scan(&did, &wsID, &host, &purp, &reg, &prov, &st, &defURL, &nfURL, &verifiedAt, &ts) == nil {
 			items = append(items, StaffRow{
 				ID: did.String(), Label: host, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
-				Facts: map[string]string{"purpose": purp, "region": reg, "provider": prov},
+				Facts: buildDomainFacts(wsID, purp, reg, prov, defURL, nfURL, verifiedAt),
 			})
 		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
+}
+
+// CreatePlatformDomainInput 为超级管理员添加平台共享域名入参（POST /api/v1/staff/domains）。
+type CreatePlatformDomainInput struct {
+	Hostname    string  `json:"hostname"`
+	Purpose     string  `json:"purpose"`
+	Region      string  `json:"region"`
+	State       string  `json:"state"`
+	DefaultURL  *string `json:"default_url,omitempty"`
+	NotFoundURL *string `json:"not_found_url,omitempty"`
+	Reason      *string `json:"reason,omitempty"`
+}
+
+func (s *Service) controlPlaneHosts() []string {
+	var hosts []string
+	for _, raw := range []string{s.Config.WebOrigin, s.Config.AppOrigin, s.Config.StaffOrigin} {
+		if u, err := url.Parse(strings.TrimSpace(raw)); err == nil && u.Hostname() != "" {
+			hosts = append(hosts, strings.ToLower(strings.TrimSuffix(u.Hostname(), ".")))
+		}
+	}
+	return hosts
+}
+
+func validateOptionalDomainFallbackURL(raw *string, hostname, fieldLabel string) (*string, error) {
+	if raw == nil || strings.TrimSpace(*raw) == "" {
+		return nil, nil
+	}
+	v := strings.TrimSpace(*raw)
+	if strings.ContainsAny(v, " \t\r\n") {
+		return nil, fmt.Errorf("%s 不允许包含空白字符或换行", fieldLabel)
+	}
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+		return nil, fmt.Errorf("%s 须为合法的 http:// 或 https:// 网址", fieldLabel)
+	}
+	if strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), hostname) {
+		return nil, fmt.Errorf("%s 不能指向当前域名 %s 自身", fieldLabel, hostname)
+	}
+	return &v, nil
+}
+
+// HandleCreateDomain 处理 POST /api/v1/staff/domains（仅 super_admin，新增平台共享短链/文件/主页域名）。
+func (s *Service) HandleCreateDomain(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireSuperAdmin(w, r)
+	if !ok {
+		return
+	}
+	var input CreatePlatformDomainInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "平台共享域名参数无效："+err.Error(), nil)
+		return
+	}
+	hostname, err := domains.NormalizeHostname(input.Hostname)
+	if err != nil {
+		httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"hostname": err.Error()})
+		return
+	}
+	for _, ctrl := range s.controlPlaneHosts() {
+		if hostname == ctrl {
+			httpapi.WriteBadRequest(w, r, "平台共享域名不能与官网、控制台或运营后台控制面域名相同。", map[string]string{"hostname": "与控制面域名冲突"})
+			return
+		}
+	}
+
+	purpose := strings.ToLower(strings.TrimSpace(input.Purpose))
+	if purpose == "" {
+		purpose = "short"
+	}
+	switch purpose {
+	case "short", "file", "bio":
+	default:
+		httpapi.WriteBadRequest(w, r, "域名用途仅支持 short（短链域）、file（文件域）或 bio（主页域）。", map[string]string{"purpose": "用途无效"})
+		return
+	}
+
+	region := strings.ToLower(strings.TrimSpace(input.Region))
+	if region == "" {
+		region = strings.ToLower(strings.TrimSpace(s.Config.Region))
+	}
+	if region == "" {
+		region = "global"
+	}
+	if region != "global" && region != "cn" {
+		httpapi.WriteBadRequest(w, r, "服务区域仅支持 global（全球区域）或 cn（中国内地）。", map[string]string{"region": "区域无效"})
+		return
+	}
+
+	state := strings.ToLower(strings.TrimSpace(input.State))
+	if state == "" {
+		state = "active"
+	}
+	if state != "active" && state != "pending" {
+		httpapi.WriteBadRequest(w, r, "初始状态仅支持 active（正常分发）或 pending（待验证）。", map[string]string{"state": "状态无效"})
+		return
+	}
+
+	defaultURL, err := validateOptionalDomainFallbackURL(input.DefaultURL, hostname, "默认跳转地址（default_url）")
+	if err != nil {
+		httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"default_url": err.Error()})
+		return
+	}
+	notFoundURL, err := validateOptionalDomainFallbackURL(input.NotFoundURL, hostname, "404 回落地址（not_found_url）")
+	if err != nil {
+		httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"not_found_url": err.Error()})
+		return
+	}
+
+	reason := "添加平台共享域名"
+	if input.Reason != nil && strings.TrimSpace(*input.Reason) != "" {
+		reason = strings.TrimSpace(*input.Reason)
+	}
+
+	did := id.NewV7()
+	errDomainExists := errors.New("domain_exists")
+	var createdAt time.Time
+	var verifiedAt *time.Time
+
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		var exists bool
+		if err := pgtx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM domains WHERE hostname = $1)`, hostname).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			return errDomainExists
+		}
+		var verAtArg any
+		if state == "active" {
+			now := time.Now().UTC()
+			verAtArg = now
+			verifiedAt = &now
+		} else {
+			verifiedAt = nil
+		}
+		if err := pgtx.QueryRow(r.Context(), `
+			INSERT INTO domains (id, workspace_id, hostname, purpose, region, provider, state, verified_at, default_url, not_found_url, version)
+			VALUES ($1, NULL, $2, $3, $4, 'platform', $5, $6, $7, $8, 1)
+			RETURNING created_at
+		`, did, hostname, purpose, region, state, verAtArg, defaultURL, notFoundURL).Scan(&createdAt); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+				return errDomainExists
+			}
+			return err
+		}
+		if _, err := pgtx.Exec(r.Context(), `
+			INSERT INTO edge_changes (entity, entity_id, version, effect)
+			VALUES ('domain', $1, 1, 'upsert')
+			ON CONFLICT (entity, entity_id, version) DO NOTHING
+		`, did); err != nil {
+			return err
+		}
+		facts := map[string]any{
+			"hostname":             hostname,
+			"scope":                "platform",
+			"purpose":              purpose,
+			"region":               region,
+			"state":                state,
+			"reason":               reason,
+			"super_admin_override": true,
+		}
+		return writeStaffAudit(r.Context(), pgtx, p, "staff.domain_created", "domain", &did, logx.RequestIDFromContext(r.Context()), facts)
+	})
+	if txErr != nil {
+		if errors.Is(txErr, errDomainExists) {
+			httpapi.WriteConflict(w, r, "domain_exists", "域名已存在", "该域名已在平台中登记，请勿重复添加。")
+			return
+		}
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	if s.Redis != nil {
+		_ = s.Redis.Publish(r.Context(), resources.EdgeWakeupChannel, did.String()).Err()
+	}
+
+	httpx.WriteJSON(w, http.StatusCreated, StaffRow{
+		ID:        did.String(),
+		Label:     hostname,
+		State:     state,
+		UpdatedAt: createdAt.UTC().Format(time.RFC3339),
+		Facts:     buildDomainFacts(nil, purpose, region, "platform", defaultURL, notFoundURL, verifiedAt),
+	})
 }
 
 func (s *Service) HandleGetDomain(w http.ResponseWriter, r *http.Request) {
@@ -1170,17 +1417,21 @@ func (s *Service) HandleGetDomain(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
+	var wsID *uuid.UUID
 	var host, purp, reg, prov, st string
+	var defURL, nfURL *string
+	var verifiedAt *time.Time
 	var ts time.Time
 	if err := s.Pool.QueryRow(r.Context(), `
-		SELECT hostname, purpose, region, provider, state, created_at FROM domains WHERE id = $1
-	`, did).Scan(&host, &purp, &reg, &prov, &st, &ts); err != nil {
+		SELECT workspace_id, hostname, purpose, region, provider, state, default_url, not_found_url, verified_at, created_at
+		FROM domains WHERE id = $1
+	`, did).Scan(&wsID, &host, &purp, &reg, &prov, &st, &defURL, &nfURL, &verifiedAt, &ts); err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, StaffRow{
 		ID: did.String(), Label: host, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
-		Facts: map[string]string{"purpose": purp, "region": reg, "provider": prov},
+		Facts: buildDomainFacts(wsID, purp, reg, prov, defURL, nfURL, verifiedAt),
 	})
 }
 
@@ -1236,7 +1487,17 @@ func (s *Service) HandleActDomain(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if input.Action == "delete" && (wsID == nil || prov == "platform") {
-			return errPlatformProtected
+			// 核心默认平台域（SHORT_HOST / FILE_HOST）或仍绑定有未失效地址的平台共享域受保护，拒绝删除；
+			// 其余后台新增且无活跃地址引用的平台共享域允许超管释放下线（released）并实时失效边缘缓存。
+			isDefaultCore := strings.EqualFold(hostname, strings.TrimSpace(s.Config.ShortHost)) ||
+				strings.EqualFold(hostname, strings.TrimSpace(s.Config.FileHost))
+			var activeAddrCount int64
+			_ = pgtx.QueryRow(r.Context(), `
+				SELECT COUNT(*) FROM addresses WHERE domain_id = $1 AND status <> 'tombstone'
+			`, did).Scan(&activeAddrCount)
+			if isDefaultCore || activeAddrCount > 0 {
+				return errPlatformProtected
+			}
 		}
 		if input.Action == "force_activate" {
 			if err := pgtx.QueryRow(r.Context(), `
@@ -1308,7 +1569,7 @@ func (s *Service) HandleActDomain(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(txErr, errPlatformProtected) {
-			httpapi.WriteConflict(w, r, "platform_domain_protected", "平台域名受保护", "禁止删除平台共享域名，仅可删除客户自定义域名。")
+			httpapi.WriteConflict(w, r, "platform_domain_protected", "平台域名受保护", "核心默认平台域名或仍有活跃链接绑定的平台共享域名不可删除；可先停用或迁移链接后再操作。")
 			return
 		}
 		httpapi.WriteInternal(w, r)

@@ -377,7 +377,7 @@ func (s *Service) HandleConsume(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) renderBurnConfirmPage(w http.ResponseWriter, r *http.Request, challenge string) {
-	setSafeVisitorHeaders(w)
+	setSafeVisitorFormHeaders(w)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodHead {

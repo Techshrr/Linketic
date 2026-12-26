@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"os"
@@ -365,5 +366,79 @@ func TestVersionStageAndEmailHelpers(t *testing.T) {
 	}
 	if err := cmdAdminRecover([]string{"--email", "owner@example.com"}); err == nil {
 		t.Fatal("admin recover 缺少 --reason 必须报错")
+	}
+}
+
+func TestP2_8_AdminInitInteractiveAndCompatibility(t *testing.T) {
+	origStdin := adminStdin
+	origStderr := adminStderr
+	origInteractive := isInteractiveStdin
+	origHidden := hiddenPasswordReader
+	t.Cleanup(func() {
+		adminStdin = origStdin
+		adminStderr = origStderr
+		isInteractiveStdin = origInteractive
+		hiddenPasswordReader = origHidden
+	})
+
+	// 1. 非交互模式缺 --email -> 返回明确中文用法说明
+	isInteractiveStdin = func() bool { return false }
+	var errBuf bytes.Buffer
+	adminStderr = &errBuf
+	if _, _, _, err := resolveAdminInitCredentials("", "", false, ""); err == nil || !strings.Contains(err.Error(), "--email") || !strings.Contains(err.Error(), "linketic-cli admin init") {
+		t.Fatalf("非交互模式缺 --email 应返回中文用法说明，实际 err=%v", err)
+	}
+
+	// 2. 非交互模式缺密码参数 -> 返回明确中文用法说明
+	if _, _, _, err := resolveAdminInitCredentials("admin@example.com", "", false, ""); err == nil || !strings.Contains(err.Error(), "--password-stdin") {
+		t.Fatalf("非交互模式缺密码应返回中文用法说明，实际 err=%v", err)
+	}
+
+	// 3. 向后兼容 --email + --password 与 --password-stdin
+	disp, key, pw, err := resolveAdminInitCredentials("Admin@Example.com", "Strong#Pass123", false, "")
+	if err != nil || disp != "Admin@example.com" || key != "admin@example.com" || pw != "Strong#Pass123" {
+		t.Fatalf("--email/--password 兼容失败: disp=%q key=%q err=%v", disp, key, err)
+	}
+	adminStdin = strings.NewReader("Stdin#Pass456\n")
+	_, _, pw2, err := resolveAdminInitCredentials("admin@example.com", "", true, "")
+	if err != nil || pw2 != "Stdin#Pass456" {
+		t.Fatalf("--password-stdin 兼容失败: pw=%q err=%v", pw2, err)
+	}
+
+	// 4. 同时指定多个密码来源 -> 拒绝
+	if _, _, _, err := resolveAdminInitCredentials("admin@example.com", "Strong#Pass123", true, ""); err == nil {
+		t.Fatal("同时传 --password 与 --password-stdin 必须报错")
+	}
+
+	// 5. 交互终端未传 --email 与 --password -> 优雅中文交互提示并校验两次密码一致
+	isInteractiveStdin = func() bool { return true }
+	errBuf.Reset()
+	adminStdin = strings.NewReader("ops@example.com\n")
+	calls := 0
+	hiddenPasswordReader = func(prompt string) (string, error) {
+		calls++
+		errBuf.WriteString(prompt)
+		return "Interactive#Pass789", nil
+	}
+	disp, key, pw3, err := resolveAdminInitCredentials("", "", false, "")
+	if err != nil || disp != "ops@example.com" || key != "ops@example.com" || pw3 != "Interactive#Pass789" || calls != 2 {
+		t.Fatalf("交互模式输入失败: disp=%q pw=%q calls=%d err=%v", disp, pw3, calls, err)
+	}
+	if !strings.Contains(errBuf.String(), "请输入首位超级管理员邮箱") || !strings.Contains(errBuf.String(), "请再次输入密码确认") {
+		t.Fatalf("缺少优雅中文交互提示: %s", errBuf.String())
+	}
+
+	// 6. 交互模式两次密码不一致 -> 返回中文错误
+	adminStdin = strings.NewReader("ops@example.com\n")
+	mismatchCalls := 0
+	hiddenPasswordReader = func(prompt string) (string, error) {
+		mismatchCalls++
+		if mismatchCalls == 1 {
+			return "First#Pass123", nil
+		}
+		return "Second#Pass456", nil
+	}
+	if _, _, _, err := resolveAdminInitCredentials("", "", false, ""); err == nil || !strings.Contains(err.Error(), "两次输入的密码不一致") {
+		t.Fatalf("两次密码不一致应报错，实际 err=%v", err)
 	}
 }

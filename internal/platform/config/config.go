@@ -30,12 +30,13 @@ type Config struct {
 	WorkerHealthAddr          string
 	AnalyticsWorkerHealthAddr string
 
-	PostgresDSN   string
-	RedisURL      string
-	ClickHouseDSN string
-	S3Endpoint    string
-	S3Bucket      string
-	S3Region      string
+	PostgresDSN      string
+	RedisURL         string
+	ClickHouseDSN    string
+	S3Endpoint       string
+	S3PublicEndpoint string
+	S3Bucket         string
+	S3Region         string
 
 	MailMode             string
 	SMTPTestHost         string
@@ -134,6 +135,7 @@ func Load() (Config, error) {
 		RedisURL:                  strings.TrimSpace(os.Getenv("REDIS_URL")),
 		ClickHouseDSN:             strings.TrimSpace(os.Getenv("CLICKHOUSE_DSN")),
 		S3Endpoint:                strings.TrimSpace(os.Getenv("S3_ENDPOINT")),
+		S3PublicEndpoint:          ResolveS3PublicEndpoint(os.Getenv("S3_PUBLIC_ENDPOINT"), os.Getenv("S3_PUBLIC_HOST"), envOr("APP_ORIGIN", "http://127.0.0.1:5173")),
 		S3Bucket:                  strings.TrimSpace(os.Getenv("S3_PRIVATE_BUCKET")),
 		S3Region:                  strings.TrimSpace(os.Getenv("S3_REGION")),
 		MailMode:                  envOr("MAIL_MODE", "mailpit"),
@@ -320,6 +322,28 @@ func defaultFilescanMode(appEnv string) string {
 		return "fixture"
 	}
 	return ""
+}
+
+// ResolveS3PublicEndpoint 解析对象存储公网预签名端点：
+// 优先使用 S3_PUBLIC_ENDPOINT；若为空且 S3_PUBLIC_HOST 非空，按 APP_ORIGIN 协议派生 <scheme>://<S3_PUBLIC_HOST>。
+func ResolveS3PublicEndpoint(rawEndpoint, rawHost, appOrigin string) string {
+	if ep := strings.TrimRight(strings.TrimSpace(rawEndpoint), "/"); ep != "" {
+		return ep
+	}
+	host := strings.TrimSpace(rawHost)
+	if host == "" {
+		return ""
+	}
+	host = strings.TrimRight(host, "/")
+	lowerHost := strings.ToLower(host)
+	if strings.HasPrefix(lowerHost, "https://") || strings.HasPrefix(lowerHost, "http://") {
+		return host
+	}
+	scheme := "https"
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(appOrigin)), "http://") {
+		scheme = "http"
+	}
+	return scheme + "://" + host
 }
 
 func envOr(key, fallback string) string {

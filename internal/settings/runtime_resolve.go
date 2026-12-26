@@ -224,6 +224,9 @@ func (s *Service) ResolveFileScanner(ctx context.Context) (filescan.Scanner, str
 // 注意：DB 读取或解密失败时直接返回错误，严禁静默覆盖或伪造配置。
 func (s *Service) EffectiveStorageConfig(ctx context.Context) (storage.Config, error) {
 	cfg := storage.ConfigFromEnv(s.Config.S3Endpoint, s.Config.S3Bucket, s.Config.S3Region)
+	if cfg.PublicEndpoint == "" {
+		cfg.PublicEndpoint = strings.TrimRight(strings.TrimSpace(s.Config.S3PublicEndpoint), "/")
+	}
 	v, sec, _, _, exists, err := s.LoadStorageStrict(ctx)
 	if err != nil {
 		return storage.Config{}, err
@@ -231,6 +234,9 @@ func (s *Service) EffectiveStorageConfig(ctx context.Context) (storage.Config, e
 	if exists {
 		if ep := strings.TrimRight(strings.TrimSpace(v.S3Endpoint), "/"); ep != "" {
 			cfg.Endpoint = ep
+		}
+		if pep := strings.TrimRight(strings.TrimSpace(v.S3PublicEndpoint), "/"); pep != "" {
+			cfg.PublicEndpoint = pep
 		}
 		if b := strings.TrimSpace(v.S3Bucket); b != "" {
 			cfg.Bucket = b
@@ -374,7 +380,7 @@ func (s *Service) BuildModuleRuntimeMeta(ctx context.Context, module string) Run
 		return RuntimeMetaInfo{
 			ApplyMode:        "restart_required",
 			EnvLocked:        false,
-			EffectiveSummary: "对象存储连接（S3 Endpoint/Bucket/Region/AccessKey/SecretKey）在 core-api、worker 与 edge-router 启动时按 DB 优先/环境变量兜底读取，变更需重启生效；分发参数（签名 TTL、最大上传、禁用扩展名、默认跳转码/短码长度、自定义短码、阅后即焚、智能路由、Webhook 开关）当前仅存档未接入运行期策略。",
+			EffectiveSummary: "对象存储连接（S3 Endpoint/Public Endpoint/Bucket/Region/AccessKey/SecretKey）在 core-api、worker 与 edge-router 启动时按 DB 优先/环境变量兜底读取，变更需重启生效；分发参数（签名 TTL、最大上传、禁用扩展名、默认跳转码/短码长度、自定义短码、阅后即焚、智能路由、Webhook 开关）当前仅存档未接入运行期策略。",
 		}
 	case KeySecurity:
 		sec, _, _, _ := s.LoadSecurity(ctx)

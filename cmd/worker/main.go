@@ -29,6 +29,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/config"
 	"github.com/linketic/linketic/internal/platform/crypto"
 	"github.com/linketic/linketic/internal/platform/db"
+	"github.com/linketic/linketic/internal/platform/httpx"
 	"github.com/linketic/linketic/internal/platform/logx"
 	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/redis"
@@ -43,6 +44,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "worker 启动被拒绝: %v\n", err)
 		os.Exit(1)
 	}
+	httpx.SetErrorBaseURL(httpx.ResolveErrorBaseURL(cfg.ErrorBaseURL, cfg.WebOrigin))
 	logger := logx.New("worker", cfg.AppEnv, slog.LevelInfo)
 
 	if cfg.PostgresDSN == "" || cfg.RedisURL == "" {
@@ -82,7 +84,7 @@ func main() {
 		logger.Error("加载邮件模板目录失败", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
-	mailSender, err := mail.NewSender(cfg, cat)
+	mailSender, err := initStartupMailSender(cfg, cat, logger)
 	if err != nil {
 		logger.Error("初始化邮件适配器失败", slog.String("error", err.Error()))
 		os.Exit(1)
@@ -553,4 +555,50 @@ func truncateErr(s string) string {
 		return s[:120]
 	}
 	return s
+}
+
+// initStartupMailSender 初始化启动期邮件适配器。
+// 当 ALLOW_REAL_EMAIL=true 且 MAIL_MODE 为 smtp/ses，但环境变量尚未配置 SMTP_HOST 或 SES 凭据时，
+// 不阻断 worker 启动，而是打印简体中文 Warn 日志并将启动期 mailSender 置为 nil，
+// 运行时由 settingsSvc.ResolveSender 按数据库系统设置实时解析（DB 也未配置则严格 fail-closed 拦截）。
+func initStartupMailSender(cfg config.Config, cat *mail.Catalog, logger *slog.Logger) (mail.Sender, error) {
+	sender, err := mail.NewSender(cfg, cat)
+	if err == nil {
+		return sender, nil
+	}
+	mode := strings.ToLower(strings.TrimSpace(cfg.MailMode))
+	if cfg.AllowRealEmail && (mode == "smtp" || mode == "ses") && isMissingEnvMailCredentials(cfg, mode) {
+		if logger != nil {
+			logger.Warn("环境变量未配置外部邮件参数，启动期邮件发送器已置空；运行时将按运营后台系统设置实时解析（若后台也未配置将严格 fail-closed 拦截）",
+				slog.String("mail_mode", mode),
+				slog.String("detail", err.Error()),
+			)
+		}
+		return nil, nil
+	}
+	return nil, err
+}
+
+func isMissingEnvMailCredentials(cfg config.Config, mode string) bool {
+	switch mode {
+	case "smtp":
+		if strings.TrimSpace(cfg.SMTPHost) == "" {
+			return true
+		}
+		if strings.TrimSpace(cfg.SMTPUsername) != "" && cfg.SMTPPassword == "" {
+			return true
+		}
+		from := strings.TrimSpace(cfg.MailFrom)
+		if from == "" || !strings.Contains(from, "@") {
+			return true
+		}
+		return false
+	case "ses":
+		return strings.TrimSpace(cfg.AWSRegion) == "" ||
+			strings.TrimSpace(cfg.SESFromAddress) == "" ||
+			strings.TrimSpace(cfg.SESAccessKeyID) == "" ||
+			strings.TrimSpace(cfg.SESSecretAccessKey) == ""
+	default:
+		return false
+	}
 }

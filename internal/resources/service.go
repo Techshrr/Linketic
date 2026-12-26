@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -128,6 +129,14 @@ func (s *Service) buildShortURL(hostname, slug string) string {
 	return s.ShortScheme + "://" + hostname + "/" + slug
 }
 
+// resolveListKindFilter 优先读取 resource_type，为空时兼容读取 kind。
+func resolveListKindFilter(values url.Values) string {
+	if v := strings.TrimSpace(values.Get("resource_type")); v != "" {
+		return v
+	}
+	return strings.TrimSpace(values.Get("kind"))
+}
+
 func (s *Service) lookupMembership(ctx context.Context, wid, userID uuid.UUID) (role, region, wsState string, planID uuid.UUID, err error) {
 	if s.Region != "" {
 		err = s.Pool.QueryRow(ctx, `
@@ -176,7 +185,7 @@ func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	kindFilter := strings.TrimSpace(r.URL.Query().Get("resource_type"))
+	kindFilter := resolveListKindFilter(r.URL.Query())
 	statusFilter := strings.TrimSpace(r.URL.Query().Get("status"))
 	tagIDFilter := strings.TrimSpace(r.URL.Query().Get("tag_id"))
 	folderIDFilter := strings.TrimSpace(r.URL.Query().Get("folder_id"))
