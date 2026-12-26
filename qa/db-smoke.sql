@@ -26,5 +26,10 @@ BEGIN
  IF NOT FOUND THEN RAISE EXCEPTION 'first claim lost'; END IF;
  UPDATE resources SET used_count=used_count+1 WHERE id=a AND used_count<max_clicks;
  IF FOUND THEN RAISE EXCEPTION 'duplicate claim'; END IF;
+ -- 008 privacy_exports constraints smoke check
+ INSERT INTO privacy_exports(id,user_id,state,storage_backend) VALUES('30000000-0000-4000-8000-000000000001',a,'queued','local');
+ BEGIN INSERT INTO privacy_exports(id,user_id,state,storage_backend) VALUES('30000000-0000-4000-8000-000000000002',a,'running','local'); RAISE EXCEPTION 'duplicate active export'; EXCEPTION WHEN unique_violation THEN NULL; END;
+ BEGIN INSERT INTO privacy_exports(id,user_id,state,storage_backend) VALUES('30000000-0000-4000-8000-000000000003',b,'invalid_state','local'); RAISE EXCEPTION 'invalid export state'; EXCEPTION WHEN check_violation THEN NULL; END;
+ BEGIN INSERT INTO privacy_exports(id,user_id,state,storage_backend,sha256) VALUES('30000000-0000-4000-8000-000000000004',b,'ready','s3','not-hex'); RAISE EXCEPTION 'invalid export sha256'; EXCEPTION WHEN check_violation THEN NULL; END;
 END $test$;
 ROLLBACK;

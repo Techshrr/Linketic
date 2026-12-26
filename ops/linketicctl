@@ -1,0 +1,463 @@
+#!/usr/bin/env bash
+# Linketic Linux 原生日常运维管理工具 (linketicctl)
+# 安全红线：
+# - logs 默认脱敏 DSN/口令/令牌
+# - backup / verify-backup / restore 均使用 0600 临时 PGPASSFILE，严禁将含密码 DSN 传入命令行参数
+# - 所有退出与失败路径必清理临时凭据文件
+set -euo pipefail
+
+INSTALL_ROOT="${LINKETIC_ROOT:-/opt/linketic}"
+ENV_FILE="${LINKETIC_ENV_FILE:-${INSTALL_ROOT}/.env}"
+BACKUP_ROOT="${LINKETIC_BACKUP_ROOT:-${INSTALL_ROOT}/backups}"
+LOG_DIR="${LINKETIC_LOG_DIR:-/var/log/linketic}"
+CLI_BIN="${INSTALL_ROOT}/bin/linketic-cli"
+UPGRADE_SCRIPT="${INSTALL_ROOT}/ops/upgrade/linketic-upgrade.sh"
+SERVICES=(linketic-core-api linketic-edge-router linketic-worker linketic-analytics-worker)
+TEMP_PGPASS=""
+
+cleanup_pgpass() {
+  if [[ -n "${TEMP_PGPASS:-}" && -f "$TEMP_PGPASS" ]]; then
+    rm -f "$TEMP_PGPASS" 2>/dev/null || true
+  fi
+  TEMP_PGPASS=""
+  unset PGPASSFILE PGPASSWORD 2>/dev/null || true
+}
+trap cleanup_pgpass EXIT
+
+redact_stream() {
+  sed -E \
+    -e 's#((postgres(ql)?|redis(s)?|clickhouse|https?)://[^:/[:space:]@]+:)[^@[:space:]/]+@#\1***@#gi' \
+    -e 's#([Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss]|[Pp][Ww][Dd]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Tt][Oo][Kk][Ee][Nn]|[Aa][Pp][Ii]_?[Kk][Ee][Yy])=[^[:space:]&;",]+#\1=***#g' \
+    -e 's#(Authorization:[[:space:]]*Bearer[[:space:]]+)[^[:space:]]+#\1***#gi'
+}
+
+urldecode_safe() {
+  local s="${1:-}"
+  s="${s//\\/\\\\}"
+  s="${s//+/ }"
+  s="${s//%/\\x}"
+  printf '%b' "$s"
+}
+
+escape_pgpass() {
+  local v="${1:-}"
+  v="${v//\\/\\\\}"
+  v="${v//:/\\:}"
+  printf '%s' "$v"
+}
+
+load_env() {
+  if [[ -f "$ENV_FILE" ]]; then
+    set -a
+    # shellcheck disable=SC1090
+    source "$ENV_FILE"
+    set +a
+  fi
+}
+
+setup_pg_env_from_dsn() {
+  local raw_dsn="$1"
+  [[ -z "$raw_dsn" ]] && return 1
+  local pg_host="" pg_port="5432" pg_user="" pg_pass="" pg_db="" pg_ssl=""
+  if [[ "$raw_dsn" =~ ^postgres(ql)?:// ]]; then
+    local rest="${raw_dsn#*://}" query=""
+    if [[ "$rest" == *\?* ]]; then query="${rest#*\?}"; rest="${rest%%\?*}"; fi
+    local authority="$rest"
+    if [[ "$rest" == */* ]]; then authority="${rest%%/*}"; pg_db="${rest#*/}"; fi
+    local hostport="$authority"
+    if [[ "$authority" == *@* ]]; then
+      local userinfo="${authority%@*}"
+      hostport="${authority##*@}"
+      if [[ "$userinfo" == *:* ]]; then
+        pg_user="$(urldecode_safe "${userinfo%%:*}")"
+        pg_pass="$(urldecode_safe "${userinfo#*:}")"
+      else
+        pg_user="$(urldecode_safe "$userinfo")"
+      fi
+    fi
+    if [[ "$hostport" == *:* ]]; then
+      pg_host="${hostport%%:*}"; pg_port="${hostport##*:}"
+    else
+      pg_host="$hostport"
+    fi
+    if [[ -n "$query" ]]; then
+      local old_ifs="$IFS"; IFS='&'
+      for pair in $query; do
+        [[ "$pair" == sslmode=* ]] && pg_ssl="${pair#sslmode=}"
+      done
+      IFS="$old_ifs"
+    fi
+  else
+    local tok k v
+    for tok in $raw_dsn; do
+      [[ "$tok" != *=* ]] && continue
+      k="${tok%%=*}"; v="${tok#*=}"
+      v="${v#\'}" ; v="${v%\'}"; v="${v#\"}" ; v="${v%\"}"
+      case "${k,,}" in
+        host) pg_host="$v" ;;
+        port) pg_port="$v" ;;
+        user) pg_user="$v" ;;
+        password) pg_pass="$v" ;;
+        dbname|database) pg_db="$v" ;;
+        sslmode) pg_ssl="$v" ;;
+      esac
+    done
+  fi
+  [[ -z "$pg_host" || -z "$pg_db" ]] && return 1
+  pg_port="${pg_port:-5432}"
+  pg_user="${pg_user:-postgres}"
+  cleanup_pgpass
+  TEMP_PGPASS="$(mktemp -t lkctl-pgpass-XXXXXX)"
+  chmod 0600 "$TEMP_PGPASS"
+  printf '%s:%s:%s:%s:%s\n' \
+    "$(escape_pgpass "$pg_host")" \
+    "$(escape_pgpass "$pg_port")" \
+    "$(escape_pgpass "$pg_db")" \
+    "$(escape_pgpass "$pg_user")" \
+    "$(escape_pgpass "$pg_pass")" > "$TEMP_PGPASS"
+  export PGHOST="$pg_host" PGPORT="$pg_port" PGUSER="$pg_user" PGDATABASE="$pg_db" PGPASSFILE="$TEMP_PGPASS"
+  [[ -n "$pg_ssl" ]] && export PGSSLMODE="$pg_ssl"
+  unset POSTGRES_DSN POSTGRES_MIGRATE_DSN PGPASSWORD
+  return 0
+}
+
+usage() {
+  cat <<'EOF'
+Linketic 日常运维工具 (linketicctl)
+
+用法:
+  linketicctl <子命令> [参数]
+
+子命令:
+  status                         查看 4 个 systemd 服务、18080–18084 健康状态与版本信息
+  doctor                         执行全面健康与安全诊断（磁盘/权限/依赖/门禁）
+  logs [服务名] [--lines N] [--raw]
+                                 查看日志（默认脱敏 DSN/密码/令牌；服务名: core-api|edge-router|worker|analytics-worker）
+  start|stop|restart [服务名|all] 控制服务启停
+  config-check                   校验 .env 权限、配置门禁与 Caddy 配置语法
+  reload                         校验配置后平滑重载 Caddy 并重启服务
+  admin init|recover [...]       委托 linketic-cli 执行首位超管初始化或受审计恢复
+  backup [--out DIR]             使用 0600 PGPASSFILE 备份数据库、静态站点、配置与清单
+  verify-backup <备份目录>       校验备份清单、db.dump SHA-256 与 pg_restore --list
+  restore <备份目录> [--db-dsn DSN] [--confirm]
+                                 恢复备份快照（须显式传 --confirm，严禁无确认覆盖现库）
+  upgrade --package <tar.gz> [--sha256 HEX] [--run-id ID]
+                                 调用原子升级脚本升级（自动备份与失败回滚）
+  rollback <备份目录> [--run-id ID]
+                                 回滚至指定备份目录并验证健康探针与版本
+  version [--json]               输出当前程序版本与部署模式
+  apply-domain [--env-file PATH] 根据 .env 域名无编译刷新三端静态站点与 runtime-config.js
+  release-gate [--mode ...] [--json]
+                                 执行三栏发布门禁检查
+EOF
+}
+
+cmd_status() {
+  echo "=== Linketic 服务状态 ==="
+  if [[ -x "$CLI_BIN" ]]; then
+    "$CLI_BIN" version || true
+  fi
+  echo "--- systemd 服务 ---"
+  local fail=0
+  if command -v systemctl >/dev/null 2>&1; then
+    for svc in "${SERVICES[@]}"; do
+      local st; st="$(systemctl is-active "$svc" 2>/dev/null || echo "unknown")"
+      echo "  ${svc}: ${st}"
+      [[ "$st" != "active" ]] && fail=1
+    done
+  else
+    echo "  [提示] 未检测到 systemctl"
+  fi
+  echo "--- 内部健康探针 ---"
+  if command -v curl >/dev/null 2>&1; then
+    for port in 18080 18081 18082 18083 18084; do
+      local live="FAIL" ready="FAIL"
+      curl -fsS "http://127.0.0.1:${port}/livez" >/dev/null 2>&1 && live="OK" || fail=1
+      curl -fsS "http://127.0.0.1:${port}/readyz" >/dev/null 2>&1 && ready="OK" || fail=1
+      echo "  127.0.0.1:${port}  livez=${live}  readyz=${ready}"
+    done
+  fi
+  return "$fail"
+}
+
+cmd_doctor() {
+  load_env
+  local issues=0
+  echo "=== Linketic 系统诊断 (doctor) ==="
+  if [[ -f "$ENV_FILE" ]]; then
+    local perm; perm="$(stat -c '%a' "$ENV_FILE" 2>/dev/null || echo "unknown")"
+    echo "  .env 文件: 存在（权限=${perm}）"
+    if [[ "$perm" != "600" && "$perm" != "640" && "$perm" != "unknown" ]]; then
+      echo "  [建议] 请收紧权限: chmod 0600 ${ENV_FILE}"
+      issues=$((issues + 1))
+    fi
+  else
+    echo "  [错误] 缺少 ${ENV_FILE}"
+    issues=$((issues + 1))
+  fi
+  if [[ -x "$CLI_BIN" ]]; then
+    "$CLI_BIN" release-gate --root "$INSTALL_ROOT" --env-file "$ENV_FILE" --mode staging || issues=$((issues + 1))
+  else
+    echo "  [错误] 缺少 ${CLI_BIN}"
+    issues=$((issues + 1))
+  fi
+  if command -v caddy >/dev/null 2>&1 && [[ -f /etc/caddy/Caddyfile ]]; then
+    caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1 && echo "  Caddy 配置: OK" || { echo "  [错误] Caddy 配置校验失败"; issues=$((issues + 1)); }
+  fi
+  local free_mb; free_mb="$(df -Pm "$INSTALL_ROOT" 2>/dev/null | awk 'NR==2 {print $4}' || echo "0")"
+  echo "  可用磁盘: ${free_mb} MB"
+  if [[ "$free_mb" =~ ^[0-9]+$ && "$free_mb" -lt 1024 ]]; then
+    echo "  [警告] 可用磁盘不足 1GB，请及时清理旧备份或扩容"
+    issues=$((issues + 1))
+  fi
+  echo "  UTC 时间: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  return "$issues"
+}
+
+cmd_logs() {
+  local svc="${1:-core-api}"
+  shift || true
+  local lines=100 raw=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --lines) lines="$2"; shift 2 ;;
+      --raw) raw=1; shift ;;
+      *) echo "未知 logs 参数: $1" >&2; exit 2 ;;
+    esac
+  done
+  case "$svc" in
+    core-api|edge-router|worker|analytics-worker) ;;
+    linketic-core-api|linketic-edge-router|linketic-worker|linketic-analytics-worker) svc="${svc#linketic-}" ;;
+    *) echo "未知服务名: ${svc}（支持 core-api/edge-router/worker/analytics-worker）" >&2; exit 2 ;;
+  esac
+  local log_file="${LOG_DIR}/${svc}.log"
+  local stream_cmd
+  if [[ -f "$log_file" ]]; then
+    stream_cmd=(tail -n "$lines" "$log_file")
+  elif command -v journalctl >/dev/null 2>&1; then
+    stream_cmd=(journalctl -u "linketic-${svc}" -n "$lines" --no-pager)
+  else
+    echo "未找到日志文件 ${log_file} 且无 journalctl" >&2
+    return 1
+  fi
+  if [[ "$raw" -eq 1 ]]; then
+    "${stream_cmd[@]}"
+  else
+    "${stream_cmd[@]}" | redact_stream
+  fi
+}
+
+cmd_svc() {
+  local action="$1" target="${2:-all}"
+  if ! command -v systemctl >/dev/null 2>&1; then
+    echo "错误：当前系统无 systemctl" >&2; return 1
+  fi
+  if [[ "$target" == "all" ]]; then
+    for s in "${SERVICES[@]}"; do
+      systemctl "$action" "$s"
+    done
+  else
+    [[ "$target" != linketic-* ]] && target="linketic-${target}"
+    systemctl "$action" "$target"
+  fi
+}
+
+cmd_backup() {
+  load_env
+  local ts out_dir=""
+  ts="$(date -u +%Y%m%dT%H%M%SZ)"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --out) out_dir="$2"; shift 2 ;;
+      *) echo "未知 backup 参数: $1" >&2; exit 2 ;;
+    esac
+  done
+  out_dir="${out_dir:-${BACKUP_ROOT}/manual-${ts}}"
+  if ! command -v pg_dump >/dev/null 2>&1 || ! command -v pg_restore >/dev/null 2>&1; then
+    echo "错误：缺少 pg_dump 或 pg_restore 工具" >&2; return 1
+  fi
+  local dsn="${POSTGRES_MIGRATE_DSN:-${POSTGRES_DSN:-}}"
+  if ! setup_pg_env_from_dsn "$dsn"; then
+    echo "错误：无法从 ${ENV_FILE} 解析 PostgreSQL 连接信息" >&2; return 1
+  fi
+  umask 077
+  mkdir -p "$out_dir/bin"
+  echo "开始备份至 ${out_dir}（使用 0600 临时 PGPASSFILE，命令参数零密码）..."
+  pg_dump -w --format=custom > "${out_dir}/db.dump"
+  pg_restore --list "${out_dir}/db.dump" >/dev/null
+  cp -a "${INSTALL_ROOT}/bin/." "${out_dir}/bin/" 2>/dev/null || true
+  [[ -d "${INSTALL_ROOT}/product" ]] && cp -a "${INSTALL_ROOT}/product" "${out_dir}/product"
+  [[ -d "${INSTALL_ROOT}/static" ]] && cp -a "${INSTALL_ROOT}/static" "${out_dir}/static"
+  [[ -f "$ENV_FILE" ]] && install -m 0600 "$ENV_FILE" "${out_dir}/env.backup"
+  [[ -f /etc/caddy/sites-enabled/linketic.caddy ]] && cp -a /etc/caddy/sites-enabled/linketic.caddy "${out_dir}/linketic.caddy"
+  local prev_ver="unknown" db_sha
+  [[ -f "${INSTALL_ROOT}/manifest.json" ]] && prev_ver="$(grep -oE '"version"[[:space:]]*:[[:space:]]*"[^"]+"' "${INSTALL_ROOT}/manifest.json" | head -n1 | cut -d'"' -f4 || echo "unknown")"
+  db_sha="$(sha256sum "${out_dir}/db.dump" | awk '{print $1}')"
+  cat > "${out_dir}/backup-manifest.json" <<EOF
+{"created_at":"$(date -u +%Y-%m-%dT%H:%M:%SZ)","prev_version":"${prev_ver}","db_dump_sha256":"${db_sha}","schema_compatibility":"backward_compatible","includes":["db.dump","bin","product","static","env.backup"]}
+EOF
+  echo "备份完成：${out_dir}"
+  echo "  db.dump SHA-256: ${db_sha}"
+  echo "  异机保存提示：请将该目录加密同步至异机私有存储；env.backup 含 FIELD_ENCRYPTION_KEY，严禁公开！"
+  echo "  校验命令：linketicctl verify-backup ${out_dir}"
+}
+
+cmd_verify_backup() {
+  local dir="${1:-}"
+  if [[ -z "$dir" || ! -d "$dir" ]]; then
+    echo "用法: linketicctl verify-backup <备份目录>" >&2; return 2
+  fi
+  [[ -f "${dir}/backup-manifest.json" ]] || { echo "校验失败：缺少 backup-manifest.json" >&2; return 1; }
+  [[ -f "${dir}/db.dump" ]] || { echo "校验失败：缺少 db.dump" >&2; return 1; }
+  local expected actual
+  expected="$(grep -oE '"db_dump_sha256"[[:space:]]*:[[:space:]]*"[^"]+"' "${dir}/backup-manifest.json" | head -n1 | cut -d'"' -f4 || true)"
+  actual="$(sha256sum "${dir}/db.dump" | awk '{print $1}')"
+  if [[ -n "$expected" && "${expected,,}" != "${actual,,}" ]]; then
+    echo "校验失败：db.dump SHA-256 不匹配（expected=${expected}, actual=${actual}）" >&2; return 1
+  fi
+  command -v pg_restore >/dev/null 2>&1 || { echo "错误：缺少 pg_restore 工具" >&2; return 1; }
+  local entries
+  entries="$(pg_restore --list "${dir}/db.dump" | wc -l | tr -d ' ')"
+  echo "备份校验通过（仅目录级验证，建议定期在隔离库实际演练 restore）："
+  echo "  目录: ${dir}"
+  echo "  db.dump SHA-256: ${actual}"
+  echo "  归档对象数: ${entries}"
+}
+
+cmd_restore() {
+  load_env
+  local dir="${1:-}"
+  shift || true
+  if [[ -z "$dir" || ! -d "$dir" ]]; then
+    echo "用法: linketicctl restore <备份目录> [--db-dsn DSN] --confirm" >&2; return 2
+  fi
+  local target_dsn="${POSTGRES_MIGRATE_DSN:-${POSTGRES_DSN:-}}" confirm=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --db-dsn) target_dsn="$2"; shift 2 ;;
+      --confirm) confirm=1; shift ;;
+      *) echo "未知 restore 参数: $1" >&2; exit 2 ;;
+    esac
+  done
+  if [[ "$confirm" -ne 1 ]]; then
+    echo "安全拦截：restore 将向目标数据库写入备份数据，请核对目标库并显式传入 --confirm！" >&2
+    return 1
+  fi
+  cmd_verify_backup "$dir"
+  if ! setup_pg_env_from_dsn "$target_dsn"; then
+    echo "错误：缺少有效的目标 PostgreSQL 连接串" >&2; return 1
+  fi
+  echo "正在恢复 PostgreSQL 到 ${PGHOST}:${PGPORT}/${PGDATABASE}（使用 0600 临时 PGPASSFILE）..."
+  pg_restore -w --clean --if-exists --no-owner --no-privileges -d "$PGDATABASE" "${dir}/db.dump"
+  echo "数据库恢复完成！"
+  echo "恢复顺序提醒：Redis 中限流/缓存可重建，但若涉及邮件/分析 Streams 队列请核对幂等防重后再恢复 worker。"
+}
+
+cmd_config_check() {
+  load_env
+  local fail=0
+  if [[ -f "$ENV_FILE" ]]; then
+    echo ".env 存在: ${ENV_FILE}"
+  else
+    echo "缺少 ${ENV_FILE}" >&2; fail=1
+  fi
+  "$CLI_BIN" release-gate --root "$INSTALL_ROOT" --env-file "$ENV_FILE" --mode staging || fail=1
+  if command -v caddy >/dev/null 2>&1 && [[ -f /etc/caddy/Caddyfile ]]; then
+    caddy validate --config /etc/caddy/Caddyfile || fail=1
+  fi
+  return "$fail"
+}
+
+cmd_upgrade() {
+  local pkg="" sha="" run_id=""
+  run_id="cli-$(date -u +%Y%m%d%H%M%S)"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --package) pkg="$2"; shift 2 ;;
+      --sha256) sha="$2"; shift 2 ;;
+      --run-id) run_id="$2"; shift 2 ;;
+      *) echo "未知 upgrade 参数: $1" >&2; exit 2 ;;
+    esac
+  done
+  [[ -z "$pkg" ]] && { echo "缺少 --package <tar.gz>" >&2; return 2; }
+  local args=(--run-id "$run_id" --source upload --package "$pkg")
+  [[ -n "$sha" ]] && args+=(--sha256 "$sha")
+  bash "$UPGRADE_SCRIPT" "${args[@]}"
+}
+
+cmd_rollback() {
+  local bak="${1:-}"
+  shift || true
+  [[ -z "$bak" ]] && { echo "用法: linketicctl rollback <备份目录> [--run-id ID]" >&2; return 2; }
+  local run_id="rb-$(date -u +%Y%m%d%H%M%S)"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --run-id) run_id="$2"; shift 2 ;;
+      *) echo "未知 rollback 参数: $1" >&2; exit 2 ;;
+    esac
+  done
+  bash "$UPGRADE_SCRIPT" --run-id "$run_id" --source rollback --backup-path "$bak"
+}
+
+cmd_apply_domain() {
+  local ef="$ENV_FILE"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --env-file) ef="$2"; shift 2 ;;
+      *) echo "未知 apply-domain 参数: $1" >&2; exit 2 ;;
+    esac
+  done
+  "$CLI_BIN" render-site --env-file "$ef" --static-dir "${INSTALL_ROOT}/static"
+  echo "静态站点已按新域名刷新；若同步变更了 Caddy 域名配置，请执行 caddy validate && systemctl reload caddy。"
+}
+
+SUB="${1:-}"
+shift || true
+case "$SUB" in
+  status) cmd_status "$@" ;;
+  doctor) cmd_doctor "$@" ;;
+  logs) cmd_logs "$@" ;;
+  start|stop|restart) cmd_svc "$SUB" "$@" ;;
+  config-check) cmd_config_check "$@" ;;
+  reload)
+    cmd_config_check
+    if command -v systemctl >/dev/null 2>&1; then
+      systemctl reload caddy 2>/dev/null || true
+    fi
+    cmd_svc restart all
+    ;;
+  admin)
+    if [[ $# -ge 1 ]]; then
+      sub_admin="$1"; shift
+      has_env=0
+      for a in "$@"; do [[ "$a" == "--env-file" || "$a" == --env-file=* ]] && has_env=1; done
+      if [[ "$has_env" -eq 1 ]]; then
+        "$CLI_BIN" admin "$sub_admin" "$@"
+      else
+        "$CLI_BIN" admin "$sub_admin" --env-file "$ENV_FILE" "$@"
+      fi
+    else
+      "$CLI_BIN" admin --help
+    fi
+    ;;
+  backup) cmd_backup "$@" ;;
+  verify-backup) cmd_verify_backup "$@" ;;
+  restore) cmd_restore "$@" ;;
+  upgrade) cmd_upgrade "$@" ;;
+  rollback) cmd_rollback "$@" ;;
+  version) "$CLI_BIN" version "$@" ;;
+  apply-domain) cmd_apply_domain "$@" ;;
+  release-gate)
+    has_env=0; has_root=0
+    for a in "$@"; do
+      [[ "$a" == "--env-file" || "$a" == --env-file=* ]] && has_env=1
+      [[ "$a" == "--root" || "$a" == --root=* ]] && has_root=1
+    done
+    rg_args=()
+    [[ "$has_root" -eq 0 ]] && rg_args+=(--root "$INSTALL_ROOT")
+    [[ "$has_env" -eq 0 ]] && rg_args+=(--env-file "$ENV_FILE")
+    "$CLI_BIN" release-gate "${rg_args[@]}" "$@"
+    ;;
+  ""|-h|--help|help) usage ;;
+  *) echo "未知子命令: ${SUB}" >&2; usage >&2; exit 2 ;;
+esac

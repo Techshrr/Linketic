@@ -1,0 +1,144 @@
+# 独立教程：1Panel 面板 + 容器编排部署 Linketic v1.1.4
+
+> **适用版本**：Linketic v1.1.4（`linux/amd64`）  
+> **适用读者**：已安装 **1Panel** 的 Linux 服务器站长（**无需先读宝塔 / Linux CLI / 原生教程**）  
+> **实测状态说明**：本教程按 1Panel v2 容器编排与 OpenResty 反向代理架构撰写（与 `docker-compose.1panel.yml` 基线一致）；具体真机验收状态请以 Release 发布说明与验收台账为准（若无授权 1Panel 真机，将明确标注为「编排与反代模板已校验，待真机面板复验」）。  
+> **操作账号**：1Panel 管理员 + FinalShell SSH（`root`/`sudo`）  
+> **是否影响共存站点**：否（仅网关容器接入外部 `1panel-network`，后端服务与数据库全部隔离在内部网络，**不挂载 `docker.sock`**）  
+> **预计耗时**：20–30 分钟
+
+> **版本提示**：1Panel v1 与 v2 在「编排」菜单路径与表单细节上略有差异（v2 入口为左侧 **容器 → 编排**）；本教程以 1Panel v2 免费核心功能为准，**不依赖任何付费专业版插件**。
+
+---
+
+## 1. 准备条件与域名清单
+
+1. 一台 `x86_64`（`amd64`）Linux 服务器（建议 Debian 12+ / Ubuntu 22.04+，4 GB 以上内存，15 GB 以上可用磁盘）。
+2. 已安装 **1Panel** 且已启用 **OpenResty**（确认外部 Docker 网络 `1panel-network` 已存在）。
+3. 5 个域名已在 DNS 控制台指向本服务器 IP（示例 `example.com`，请替换）：
+   - `www.example.com`（官网）
+   - `app.example.com`（用户控制台与 API）
+   - `admin.example.com`（平台运营后台）
+   - `s.example.com`（短链与 Bio 访客）
+   - `f.example.com`（文件下载访客）
+
+---
+
+## 2. 下载、校验并解压 Docker 发行包
+
+1. **在 Windows 下载以下 3 个 Release 文件**（**忽略** `Source code`）：
+   - `linketic-v1.1.4-docker-bundle.tar.gz`
+   - `linketic-v1.1.4-docker-images-amd64.tar.gz`
+   - `SHA256SUMS`
+2. **在 Windows PowerShell 校验**：
+
+```powershell
+Set-Location "$env:USERPROFILE\Downloads"
+Get-FileHash -Algorithm SHA256 .\linketic-v1.1.4-docker-bundle.tar.gz, .\linketic-v1.1.4-docker-images-amd64.tar.gz
+Get-Content .\SHA256SUMS
+```
+
+3. **在 FinalShell 创建独立目录、上传并复核**：
+
+```bash
+sudo mkdir -p /opt/linketic-1panel && sudo chmod 750 /opt/linketic-1panel
+```
+
+   用 FinalShell SFTP 上传上述 3 个文件到 `/opt/linketic-1panel/` 后执行：
+
+```bash
+cd /opt/linketic-1panel
+sha256sum -c --ignore-missing SHA256SUMS
+tar -xzf linketic-v1.1.4-docker-bundle.tar.gz --no-same-owner -C /opt/linketic-1panel
+docker network inspect 1panel-network >/dev/null 2>&1 && echo "1panel-network OK" || echo "缺少 1panel-network，请先在 1Panel 安装或启动 OpenResty"
+```
+
+   预期输出：全部 `OK` 且打印 `1panel-network OK`。
+
+---
+
+## 3. 导入预编译应用镜像
+
+```bash
+docker load -i /opt/linketic-1panel/linketic-v1.1.4-docker-images-amd64.tar.gz
+docker images | grep linketic
+```
+
+   预期输出：可见固定标签 `linketic/linketic:1.1.4`（**无 `latest`**）。注：当前离线镜像归档**仅包含应用镜像**，不包含 PostgreSQL / Redis / ClickHouse / MinIO 基础依赖镜像，首次启动时需服务器可拉取依赖镜像。
+
+---
+
+## 4. 在 1Panel 目录准备 `.env`（含主密钥与域名）
+
+```bash
+cd /opt/linketic-1panel/1panel
+cp .env.example .env
+chmod 600 .env
+openssl rand -base64 32
+openssl rand -base64 32
+openssl rand -base64 32
+```
+
+打开 1Panel → **主机 → 文件**（或 FinalShell 编辑）修改 `/opt/linketic-1panel/1panel/.env`：
+- `APP_ENV=production`、`REGION=global`（或 `cn`）、`COOKIE_SECURE=true`
+- `WEB_ORIGIN=https://www.example.com`
+- `APP_ORIGIN=https://app.example.com`
+- `STAFF_ORIGIN=https://admin.example.com`
+- `SHORT_HOST=s.example.com`、`FILE_HOST=f.example.com`、`SAAS_TARGET=origin.example.com`
+- `TRUSTED_PROXY_CIDRS` 填入 `1panel-network` 的子网 CIDR（可用 `docker network inspect 1panel-network` 查询 `Subnet`）。
+- 分别填入上面生成的 `SESSION_SECRET`、`FIELD_ENCRYPTION_KEY`、`ANALYTICS_DAILY_KEY`（**立刻离线备份 `.env`！**）。
+- 设置强随机 `POSTGRES_PASSWORD`、`REDIS_PASSWORD`、`MINIO_ROOT_PASSWORD`。
+- 保持默认关闭：`ALLOW_REAL_EMAIL=false`、`ALLOW_PAID_CHECKOUT=false`、`ALLOW_EXTERNAL_PUBLISH=false`。
+
+---
+
+## 5. 在 1Panel「容器 → 编排」创建项目（确保面板可管理启停！）
+
+> **关键提醒**：务必在 **1Panel 面板内**创建编排！如果直接在命令行用 `docker compose up -d` 创建外部项目，1Panel 面板中只会显示为“只读/外部管理”，无法完整控制编辑与更新。
+
+1. **入口**：登录 1Panel 面板 → 左侧 **容器** → **编排** → **创建编排**。
+2. **填写项目信息**：
+   - **名称**：`linketic`（后续升级保持不变，确保数据卷持续复用）
+   - **来源**：选择 **路径选择**（或「编辑」粘贴 `/opt/linketic-1panel/1panel/docker-compose.1panel.yml` 内容），并确保工作目录与挂载相对路径指向 `/opt/linketic-1panel/1panel`（含 `.env` 文件）。
+   - **环境变量**：确认面板加载了同目录 `.env`（若面板提供独立「环境变量」输入框，可将非秘密路径变量核对一致，勿把密码贴进工单或截图）。
+3. 点击 **确认** 启动。在编排列表中验证 1Panel 能正常点击「停止 / 启动 / 重启 / 查看日志」。
+4. 核对健康与网络隔离：
+   - 仅 `gateway`（内网网关）接入 `1panel-network`；
+   - PostgreSQL、Redis、ClickHouse、MinIO、`core-api`、`worker` 仅在内部私有网络 `linketic-internal` 互通，不向公网开放也不暴露在 `1panel-network`。
+
+---
+
+## 6. 创建首位超级管理员
+
+```bash
+cd /opt/linketic-1panel/1panel
+docker compose -p linketic exec -it core-api linketic-cli admin init
+```
+
+   按提示输入邮箱、显示名与隐藏密码，完成后即可在后台登录（无默认密码，二次执行自动拒绝）。
+
+---
+
+## 7. 配置 OpenResty 反向代理与 SSL 证书
+
+> **网络模式要点**：OpenResty 运行在 1Panel 的 `1panel-network` 容器网络内，**不要照搬宿主机 `127.0.0.1` 作为反向代理上游地址！** 应使用 `docker-compose.1panel.yml` 中接入 `1panel-network` 的网关服务名/别名与内网端口（详见 `/opt/linketic-1panel/1panel/` 内的 OpenResty 模板）。
+
+1. **入口**：1Panel → **网站** → **创建网站** → **反向代理**。
+2. 逐个为 `www.example.com`、`app.example.com`、`admin.example.com`、`s.example.com`、`f.example.com` 创建反向代理站点：
+   - 代理地址填 `/opt/linketic-1panel/1panel/openresty/` 模板中对应的 `1panel-network` 网关别名 **`linketic-gateway`** 与内网端口（`http://linketic-gateway:8080`，详见 4 份模板：`www.conf.tmpl`、`app.conf.tmpl`、`admin.conf.tmpl`、`edge.conf.tmpl`）；
+   - 开启 **HTTPS** 并通过 1Panel 免费申请 Let's Encrypt 证书；
+   - 在每个站点的 OpenResty 配置核对透传 `Host`、`X-Forwarded-Proto https`、`X-Real-IP`、`X-Forwarded-For`；
+   - 为 `app.example.com` 放宽上传体大小与超时（如 `client_max_body_size 500m;`）；
+   - 为 `f.example.com` 关闭响应缓冲确保 Range 下载顺畅。
+3. **自定义域名限制说明**：OpenResty 固定站点证书仅覆盖手工添加的 5 个域名；如需客户任意自定义域名自动发证，请在第 08 章接入 **Cloudflare for SaaS**。
+
+---
+
+## 8. 验证、备份、更新与回滚
+
+1. **验收验证**：访问 `www`/`app`/`admin` 确认 HTTPS 绿色正常且无 502；登录后台核对 `deploy_mode` 显示为 `docker`；创建空间、短链、测试暂停与文件上传下载；重启服务器或编排确认数据不丢。
+2. **备份与更新**：
+   - 先备份数据库与离线保存 `.env`；
+   - 上传并 `docker load` 新版本镜像包；
+   - 在 1Panel **容器 → 编排 → `linketic` → 编辑**，将镜像标签从 `v1.1.4` 改为新版本号并点击「确认 / 重建」（**严禁勾选删除数据卷**）。
+3. **回滚**：在 1Panel 编辑编排把镜像标签改回 `v1.1.4` 重新部署即可。若涉及不兼容 Schema 变更，先停写再人工用备份 `db.dump` 恢复。

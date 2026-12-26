@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,11 +15,13 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/linketic/linketic/internal/adapter/oauth"
+	"github.com/linketic/linketic/internal/adapter/storage"
 	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/platform/crypto"
 	"github.com/linketic/linketic/internal/platform/httpx"
 	"github.com/linketic/linketic/internal/platform/id"
 	"github.com/linketic/linketic/internal/platform/jsonx"
+	"github.com/linketic/linketic/internal/platform/logx"
 	"github.com/linketic/linketic/internal/platform/tx"
 	"github.com/linketic/linketic/internal/privacy"
 )
@@ -802,8 +805,24 @@ func (s *Service) HandlePrivacyRequest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if input.Kind == "export" {
-		// ENG-P1-03：当前尚未部署自动化个人数据导出 Worker，明确返回 501 提示联系客服人工办理，避免虚假永久排队
-		httpx.WriteProblem(w, r, http.StatusNotImplemented, "feature_unavailable", "自助数据导出暂未开放", "当前环境尚未接入异步数据导出任务，请通过联系页面提交人工导出申请。", nil)
+		policy, store, storeErr := s.resolvePrivacyExportDeps(r.Context())
+		if storeErr != nil {
+			httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "export_unavailable", "个人数据导出暂不可用",
+				"读取导出私有存储配置失败，请稍后再试或联系管理员通过工单处理。", nil)
+			return
+		}
+		res, err := privacy.EnqueueExport(r.Context(), s.Pool, store, s.Cipher, policy, p.UserID, logx.RequestIDFromContext(r.Context()), time.Now().UTC())
+		if err != nil {
+			s.writePrivacyExportError(w, r, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusAccepted, map[string]any{
+			"id":        res.JobID.String(),
+			"export_id": res.ExportID.String(),
+			"kind":      "privacy.export",
+			"state":     res.State,
+			"progress":  0,
+		})
 		return
 	}
 	jobID := id.NewV7()
@@ -867,6 +886,154 @@ func (s *Service) HandlePrivacyRequest(w http.ResponseWriter, r *http.Request) {
 		"state":    state,
 		"progress": progress,
 	})
+}
+
+// resolvePrivacyExportDeps 读取导出策略并解析私有对象存储（DB 存储设置优先、环境变量回退，绝不隐式创建虚假存储）。
+func (s *Service) resolvePrivacyExportDeps(ctx context.Context) (privacy.ExportPolicy, privacy.ExportStore, error) {
+	policy := privacy.LoadExportPolicyFromEnv()
+	var s3Cfg storage.Config
+	if s.Settings != nil {
+		cfg, err := s.Settings.EffectiveStorageConfig(ctx)
+		if err != nil {
+			return policy, nil, err
+		}
+		s3Cfg = cfg
+	} else {
+		s3Cfg = storage.ConfigFromEnv(s.Config.S3Endpoint, s.Config.S3Bucket, s.Config.S3Region)
+	}
+	store, err := privacy.ResolveExportStore(ctx, policy, s3Cfg)
+	if err != nil {
+		return policy, nil, err
+	}
+	return policy, store, nil
+}
+
+func (s *Service) writePrivacyExportError(w http.ResponseWriter, r *http.Request, err error) {
+	var rlErr *privacy.RateLimitError
+	switch {
+	case errors.Is(err, privacy.ErrExportUnavailable):
+		detail := strings.TrimSpace(strings.TrimPrefix(err.Error(), privacy.ErrExportUnavailable.Error()+":"))
+		if detail == "" {
+			detail = "当前环境尚未配置导出私有存储，暂不支持自助导出；请通过工单中心提交人工申请。"
+		}
+		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "export_unavailable", "个人数据导出暂不可用", detail, nil)
+	case errors.As(err, &rlErr):
+		secs := int(rlErr.RetryAfter.Seconds())
+		if secs < 1 {
+			secs = 1
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		httpx.WriteProblem(w, r, http.StatusTooManyRequests, "export_rate_limited", "导出请求过于频繁",
+			fmt.Sprintf("已达到个人数据导出频率上限，请于 %s 后重试。", rlErr.NextAt.UTC().Format("2006-01-02 15:04 UTC")),
+			map[string]string{"next_at": rlErr.NextAt.UTC().Format(time.RFC3339)})
+	case errors.Is(err, privacy.ErrExportAlreadyActive):
+		httpapi.WriteConflict(w, r, "export_in_progress", "已有进行中的导出任务", "请等待当前个人数据导出任务完成后再发起新的申请。")
+	case errors.Is(err, privacy.ErrExportUserClosed):
+		httpapi.WriteForbidden(w, r, "account_closed", "账号已关闭", "已注销的账号不可申请、重试或下载个人数据导出包。")
+	case errors.Is(err, privacy.ErrExportNotFound):
+		httpapi.WriteNotFound(w, r)
+	case errors.Is(err, privacy.ErrExportNotReady):
+		httpapi.WriteConflict(w, r, "export_not_ready", "导出包尚未就绪", "请等待后台任务生成完成后再下载。")
+	case errors.Is(err, privacy.ErrExportExpired):
+		httpx.WriteProblem(w, r, http.StatusGone, "export_expired", "导出包已过期或已清理", "该导出文件已超过保留期限或被系统安全清理，请重新发起导出申请。", nil)
+	case errors.Is(err, privacy.ErrExportNotRetryable):
+		httpapi.WriteConflict(w, r, "export_not_retryable", "当前状态不允许重试", "仅失败（failed）状态的导出任务支持手动重试。")
+	case errors.Is(err, privacy.ErrExportIntegrityFail):
+		httpx.WriteProblem(w, r, http.StatusInternalServerError, "export_integrity_failed", "导出包完整性校验失败", "为保护您的数据安全，已阻断本次下载，请联系管理员或重新生成导出包。", nil)
+	default:
+		httpapi.WriteInternal(w, r)
+	}
+}
+
+// HandleListPrivacyExports 处理 GET /api/v1/me/privacy/exports。
+func (s *Service) HandleListPrivacyExports(w http.ResponseWriter, r *http.Request) {
+	p, ok := httpapi.AuthPrincipalFromContext(r.Context())
+	if !ok {
+		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	policy, store, storeErr := s.resolvePrivacyExportDeps(r.Context())
+	if storeErr != nil {
+		httpx.WriteJSON(w, http.StatusOK, privacy.ExportListResponse{
+			Available:         false,
+			UnavailableReason: "读取导出存储配置失败，暂不支持自助导出；请通过工单中心申请人工协助。",
+			Policy:            policy.Public(),
+			Items:             make([]privacy.ExportRecord, 0),
+		})
+		return
+	}
+	resp, err := privacy.ListExports(r.Context(), s.Pool, store, s.Cipher, policy, p.UserID, time.Now().UTC())
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, resp)
+}
+
+// HandleDownloadPrivacyExport 处理 GET /api/v1/me/privacy/exports/{id}/download。
+// 二次校验会话、step-up、账号未 closed、归属、未过期与 AES-256-GCM / SHA-256 完整性。
+func (s *Service) HandleDownloadPrivacyExport(w http.ResponseWriter, r *http.Request) {
+	p, ok := httpapi.AuthPrincipalFromContext(r.Context())
+	if !ok {
+		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	if !s.requireStepUp(w, r, p) {
+		return
+	}
+	exportID, err := uuid.Parse(strings.TrimSpace(chi.URLParam(r, "id")))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	_, store, storeErr := s.resolvePrivacyExportDeps(r.Context())
+	if storeErr != nil {
+		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "export_unavailable", "个人数据导出暂不可用",
+			"读取导出私有存储配置失败，请稍后再试。", nil)
+		return
+	}
+	res, err := privacy.DownloadExport(r.Context(), s.Pool, store, s.Cipher, p.UserID, exportID, logx.RequestIDFromContext(r.Context()), time.Now().UTC())
+	if err != nil {
+		s.writePrivacyExportError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", res.ContentType)
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, res.Filename))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Export-SHA256", res.SHA256)
+	w.Header().Set("Content-Length", strconv.FormatInt(res.SizeBytes, 10))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(res.Data)
+}
+
+// HandleRetryPrivacyExport 处理 POST /api/v1/me/privacy/exports/{id}/retry。
+func (s *Service) HandleRetryPrivacyExport(w http.ResponseWriter, r *http.Request) {
+	p, ok := httpapi.AuthPrincipalFromContext(r.Context())
+	if !ok {
+		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	if !s.requireStepUp(w, r, p) {
+		return
+	}
+	exportID, err := uuid.Parse(strings.TrimSpace(chi.URLParam(r, "id")))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	policy, store, storeErr := s.resolvePrivacyExportDeps(r.Context())
+	if storeErr != nil {
+		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "export_unavailable", "个人数据导出暂不可用",
+			"读取导出私有存储配置失败，请稍后再试。", nil)
+		return
+	}
+	rec, err := privacy.RetryExport(r.Context(), s.Pool, store, s.Cipher, policy, p.UserID, exportID, logx.RequestIDFromContext(r.Context()), time.Now().UTC())
+	if err != nil {
+		s.writePrivacyExportError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusAccepted, rec)
 }
 
 // HandlePersonalJob 处理 GET /api/v1/me/jobs/{id}。

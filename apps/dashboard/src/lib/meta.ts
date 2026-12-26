@@ -1,3 +1,5 @@
+import { getRuntimeConfig } from "./runtimeConfig";
+
 /**
  * 控制台公共元信息（GET /api/v1/meta，不含任何敏感凭证）与统一简体中文格式化工具。
  */
@@ -5,6 +7,8 @@ export interface PublicMeta {
   service?: string;
   region?: string;
   version?: string;
+  stage?: string;
+  deploy_mode?: "docker" | "native" | string;
   brand_name?: string;
   allow_registration?: boolean;
   min_password_length?: number;
@@ -18,6 +22,10 @@ export interface PublicMeta {
   enable_google_onetap?: boolean;
   edge_origin?: string;
   web_origin?: string;
+  app_origin?: string;
+  staff_origin?: string;
+  short_host?: string;
+  file_host?: string;
 }
 
 let metaPromise: Promise<PublicMeta> | null = null;
@@ -48,8 +56,30 @@ export function isLocalHostname(): boolean {
   return host === "127.0.0.1" || host === "localhost";
 }
 
-export function getEdgeTestUrl(slug: string, meta?: PublicMeta | null): string | null {
+export function getWebOrigin(meta?: PublicMeta | null): string {
+  const rc = getRuntimeConfig();
   const configured =
+    rc.webOrigin ||
+    (typeof import.meta.env.VITE_WEB_ORIGIN === "string" ? import.meta.env.VITE_WEB_ORIGIN.trim() : "") ||
+    meta?.web_origin?.trim() ||
+    "";
+  return (configured || (import.meta.env.DEV ? "http://127.0.0.1:4321" : "")).replace(/\/+$/, "");
+}
+
+export function getAppOrigin(meta?: PublicMeta | null): string {
+  const rc = getRuntimeConfig();
+  const configured =
+    rc.appOrigin ||
+    (typeof import.meta.env.VITE_APP_ORIGIN === "string" ? import.meta.env.VITE_APP_ORIGIN.trim() : "") ||
+    meta?.app_origin?.trim() ||
+    "";
+  return (configured || (typeof window !== "undefined" ? window.location.origin : "")).replace(/\/+$/, "");
+}
+
+export function getEdgeTestUrl(slug: string, meta?: PublicMeta | null): string | null {
+  const rc = getRuntimeConfig();
+  const configured =
+    rc.edgeOrigin ||
     (typeof import.meta.env.VITE_EDGE_ORIGIN === "string" ? import.meta.env.VITE_EDGE_ORIGIN.trim() : "") ||
     meta?.edge_origin?.trim() ||
     "";
@@ -61,13 +91,9 @@ export function getEdgeTestUrl(slug: string, meta?: PublicMeta | null): string |
 }
 
 export function getWebLegalUrl(doc: "terms" | "privacy", meta?: PublicMeta | null): string {
-  const configured =
-    (typeof import.meta.env.VITE_WEB_ORIGIN === "string" ? import.meta.env.VITE_WEB_ORIGIN.trim() : "") ||
-    meta?.web_origin?.trim() ||
-    "";
-  const base = configured || (import.meta.env.DEV ? "http://127.0.0.1:4321" : "");
+  const base = getWebOrigin(meta);
   if (!base) return `/legal/${doc}`;
-  return `${base.replace(/\/+$/, "")}/legal/${doc}`;
+  return `${base}/legal/${doc}`;
 }
 
 /** 十进制字节格式化（1 GB = 1,000,000,000 B），与官网 /pricing 计费口径严格一致 */

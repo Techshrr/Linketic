@@ -1,0 +1,102 @@
+# Linketic 独立 Caddy 站点片段（建议放至 /etc/caddy/sites-enabled/linketic.caddy，并在主 Caddyfile 中 import）
+# 安全红线：
+# - 仅对外开放 80/443；禁止暴露 18080/18081/18082/18083/18084 内部端口
+# - 严禁加 basic_auth、严禁公开 /_mailpit/
+# - 官网与控制台严禁转发 /api/v1/staff* 与 /staff/auth*
+# - 共存其他站点时切勿覆盖整份 /etc/caddy/Caddyfile
+
+{{WEB_HOST}} {
+	encode gzip zstd
+
+	@blocked_staff path /api/v1/staff* /staff/auth* /_mailpit*
+	respond @blocked_staff 404
+
+	handle /api/v1/* {
+		reverse_proxy 127.0.0.1:18080 {
+			header_up Host {host}
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	handle {
+		root * {{INSTALL_ROOT}}/static/web
+		try_files {path} {path}/index.html {path}.html /404.html
+		file_server
+	}
+}
+
+{{APP_HOST}} {
+	encode gzip zstd
+
+	@blocked_staff path /api/v1/staff* /staff/auth* /_mailpit*
+	respond @blocked_staff 404
+
+	handle /api/v1/* {
+		reverse_proxy 127.0.0.1:18080 {
+			header_up Host {host}
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	handle /callbacks/* {
+		reverse_proxy 127.0.0.1:18080 {
+			header_up Host {host}
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	handle /auth/* {
+		reverse_proxy 127.0.0.1:18080 {
+			header_up Host {host}
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	handle {
+		root * {{INSTALL_ROOT}}/static/dashboard
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+{{STAFF_HOST}} {
+	encode gzip zstd
+
+	@blocked_mailpit path /_mailpit*
+	respond @blocked_mailpit 404
+
+	handle /api/v1/staff/* {
+		reverse_proxy 127.0.0.1:18082 {
+			header_up Host {host}
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	handle /staff/auth/* {
+		reverse_proxy 127.0.0.1:18082 {
+			header_up Host {host}
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	handle {
+		root * {{INSTALL_ROOT}}/static/admin
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+{{SHORT_HOST}}, {{FILE_HOST}} {
+	encode gzip zstd
+	reverse_proxy 127.0.0.1:18081 {
+		header_up Host {host}
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+	}
+}

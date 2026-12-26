@@ -14,6 +14,7 @@ import {
   TextInput,
 } from "@linketic/ui";
 import { SettingsLayout } from "../components/SettingsNav";
+import { getRuntimeConfig } from "../lib/runtimeConfig";
 import { useStaffAuth } from "../lib/staffAuth";
 import { StaffApiError, staffFetch } from "../lib/staffClient";
 
@@ -70,6 +71,8 @@ interface UpgradeBackup {
 
 interface UpgradeOverviewResponse {
   version: string;
+  stage?: string;
+  deploy_mode?: "docker" | "native" | string;
   commit: string;
   build_time: string;
   os: string;
@@ -411,6 +414,8 @@ export function UpgradeSettingsPage() {
   };
 
   const data = overviewQuery.data;
+  const deployMode = (data?.deploy_mode || getRuntimeConfig().deployMode || "native").toLowerCase();
+  const isDockerMode = deployMode === "docker";
   const schemaMatched = data ? data.db_schema_applied >= data.db_schema_expected : true;
   const activeRunView = runQuery.data ?? data?.active_run ?? data?.recent_runs?.[0] ?? null;
   const activeIsRunning = activeRunView ? ACTIVE_STATES.has(activeRunView.state) : false;
@@ -420,6 +425,11 @@ export function UpgradeSettingsPage() {
       title="系统升级"
       subtitle="在线检查更新、升级前体检、离线包校验、演练与一键自动回滚"
     >
+      {isDockerMode ? (
+        <Alert tone="warn" title="当前为容器部署模式（Docker）">
+          检测到当前实例运行在容器环境中，已禁用宿主机升级助手执行与原地回滚。请使用宝塔面板、1Panel 或 Docker Compose 拉取对应版本镜像并按站长手册完成平滑升级或回滚；本页仍支持查看运行版本、数据库 Schema 状态、检查更新与升级前体检。
+        </Alert>
+      ) : null}
       {!canEdit ? (
         <Alert tone="info">当前角色仅具备只读查看权限；检查更新、体检、上传升级包、执行升级与回滚须使用超级管理员账号。</Alert>
       ) : null}
@@ -480,11 +490,21 @@ export function UpgradeSettingsPage() {
             <div className="space-y-1">
               <div className="text-xs text-[var(--muted)]">原子升级助手</div>
               <StatusBadge
-                tone={data.helper_configured ? "ok" : "warn"}
-                label={data.helper_configured ? "已就绪" : "未配置（仅演练）"}
+                tone={isDockerMode ? "warn" : data.helper_configured ? "ok" : "warn"}
+                label={
+                  isDockerMode
+                    ? "容器部署（已禁用）"
+                    : data.helper_configured
+                      ? "已就绪"
+                      : "未配置（仅演练）"
+                }
               />
               <div className="text-xs text-[var(--muted)]">
-                {data.helper_configured ? "支持真实替换与自动回滚" : "仅支持预检、校验与 Dry-run"}
+                {isDockerMode
+                  ? "请改用宝塔 / 1Panel / Docker Compose"
+                  : data.helper_configured
+                    ? "支持真实替换与自动回滚"
+                    : "仅支持预检、校验与 Dry-run"}
               </div>
             </div>
           </section>
@@ -698,7 +718,16 @@ export function UpgradeSettingsPage() {
                         >
                           演练升级流程（Dry-run）
                         </Button>
-                        {data.helper_configured && checkResult?.has_update && checkResult.latest ? (
+                        {isDockerMode ? (
+                          <Button
+                            type="button"
+                            variant="primary"
+                            disabled
+                            title="容器部署模式已禁用宿主机升级执行，请通过宝塔 / 1Panel / Docker Compose 更新镜像"
+                          >
+                            开始真实升级（容器模式已禁用）
+                          </Button>
+                        ) : data.helper_configured && checkResult?.has_update && checkResult.latest ? (
                           <Button
                             type="button"
                             variant="primary"
@@ -810,7 +839,16 @@ export function UpgradeSettingsPage() {
                           >
                             演练离线包（Dry-run）
                           </Button>
-                          {data.helper_configured ? (
+                          {isDockerMode ? (
+                            <Button
+                              type="button"
+                              variant="primary"
+                              disabled
+                              title="容器部署模式已禁用宿主机升级执行，请通过宝塔 / 1Panel / Docker Compose 更新镜像"
+                            >
+                              执行真实升级（容器模式已禁用）
+                            </Button>
+                          ) : data.helper_configured ? (
                             <Button
                               type="button"
                               variant="primary"
@@ -957,6 +995,12 @@ export function UpgradeSettingsPage() {
                               type="button"
                               size="sm"
                               variant="secondary"
+                              disabled={isDockerMode}
+                              title={
+                                isDockerMode
+                                  ? "容器部署模式请通过宝塔 / 1Panel / Docker Compose 回滚镜像版本"
+                                  : undefined
+                              }
                               onClick={() => setRollbackTarget(backup)}
                             >
                               <Icon name="history" size="inline" />

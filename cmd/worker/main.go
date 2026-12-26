@@ -33,6 +33,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/redis"
 	"github.com/linketic/linketic/internal/platform/tx"
+	"github.com/linketic/linketic/internal/privacy"
 	"github.com/linketic/linketic/internal/settings"
 )
 
@@ -191,13 +192,27 @@ func main() {
 		WebOrigin: cfg.WebOrigin,
 		Logger:    logger,
 	}
+	exportPolicy := privacy.LoadExportPolicyFromEnv()
+	exportStore, expStoreErr := privacy.ResolveExportStore(ctx, exportPolicy, s3Cfg)
+	if expStoreErr != nil {
+		logger.Warn("初始化个人数据导出存储失败，导出任务将返回不可用状态", slog.String("error", expStoreErr.Error()))
+	}
+	exportWorker := &privacy.ExportWorker{
+		Pool:      pool,
+		Store:     exportStore,
+		Cipher:    cipher,
+		Policy:    exportPolicy,
+		AppOrigin: cfg.AppOrigin,
+		Logger:    logger,
+	}
 
 	// 启动 outbox 异步消费循环（每 300ms 轮询一次，FOR UPDATE SKIP LOCKED 短租约）
-	go runOutboxLoop(ctx, pool, mailWorker, modWorker, batchWorker, domainWorker, fileWorker, csvWorker, bioWorker, billingReconciler, logger)
+	go runOutboxLoop(ctx, pool, mailWorker, modWorker, batchWorker, domainWorker, fileWorker, csvWorker, bioWorker, billingReconciler, exportWorker, logger)
 	go runExpiredUploadCleanupLoop(ctx, fileWorker, logger)
 	go runBillingReconcileLoop(ctx, billingReconciler, logger)
 	go runDomainCertCheckLoop(ctx, domainCertChecker, logger)
 	go runPrivacyCloseLoop(ctx, privacyCloser, logger)
+	go runPrivacyExportLoop(ctx, exportWorker, logger)
 
 	checks := []httpapi.DependencyCheck{
 		{
@@ -256,7 +271,7 @@ func main() {
 	_ = srv.Shutdown(shutdownCtx)
 }
 
-func runOutboxLoop(ctx context.Context, pool *pgxpool.Pool, mailW *messaging.Worker, modW *moderation.Worker, batchW *moderation.BatchWorker, domainW *moderation.DomainWorker, fileW *moderation.FileWorker, csvW *moderation.CSVWorker, bioW *moderation.BioWorker, billingR *moderation.BillingReconciler, logger *slog.Logger) {
+func runOutboxLoop(ctx context.Context, pool *pgxpool.Pool, mailW *messaging.Worker, modW *moderation.Worker, batchW *moderation.BatchWorker, domainW *moderation.DomainWorker, fileW *moderation.FileWorker, csvW *moderation.CSVWorker, bioW *moderation.BioWorker, billingR *moderation.BillingReconciler, exportW *privacy.ExportWorker, logger *slog.Logger) {
 	ticker := time.NewTicker(300 * time.Millisecond)
 	defer ticker.Stop()
 
@@ -315,6 +330,8 @@ func runOutboxLoop(ctx context.Context, pool *pgxpool.Pool, mailW *messaging.Wor
 					handleErr = bioW.HandleOutbox(ctx, rec)
 				case "billing.reconcile":
 					_, handleErr = billingR.ReconcileOnce(ctx)
+				case "privacy.export":
+					handleErr = exportW.HandleOutbox(ctx, rec)
 				default:
 					// 未知主题标记完成避免死循环堵塞队列
 					logger.Warn("忽略未知 outbox 主题", slog.String("topic", rec.Topic))
@@ -475,6 +492,41 @@ func runPrivacyCloseLoop(ctx context.Context, closer *moderation.PrivacyCloser, 
 				}
 			} else if n > 0 {
 				logger.Info("定时完成到期注销请求", slog.Int("count", n))
+			}
+		}
+	}
+}
+
+func runPrivacyExportLoop(ctx context.Context, exportW *privacy.ExportWorker, logger *slog.Logger) {
+	if n, err := exportW.CleanupExpiredExports(ctx, 50); err != nil {
+		logger.Warn("启动清理过期个人数据导出文件失败", slog.String("error", err.Error()))
+	} else if n > 0 {
+		logger.Info("启动已清理过期个人数据导出文件", slog.Int("count", n))
+	}
+
+	claimTicker := time.NewTicker(15 * time.Second)
+	cleanupTicker := time.NewTicker(10 * time.Minute)
+	defer claimTicker.Stop()
+	defer cleanupTicker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-claimTicker.C:
+			if n, err := exportW.ClaimAndProcessBatch(ctx, 5); err != nil {
+				if ctx.Err() == nil {
+					logger.Warn("轮询个人数据导出任务失败", slog.String("error", err.Error()))
+				}
+			} else if n > 0 {
+				logger.Info("已处理个人数据导出任务", slog.Int("count", n))
+			}
+		case <-cleanupTicker.C:
+			if n, err := exportW.CleanupExpiredExports(ctx, 50); err != nil {
+				if ctx.Err() == nil {
+					logger.Warn("定时清理过期个人数据导出文件失败", slog.String("error", err.Error()))
+				}
+			} else if n > 0 {
+				logger.Info("定时已清理过期个人数据导出文件", slog.Int("count", n))
 			}
 		}
 	}

@@ -53,6 +53,9 @@ type AuthHandlers interface {
 	HandleUpdatePreferences(w http.ResponseWriter, r *http.Request)
 	HandleConsent(w http.ResponseWriter, r *http.Request)
 	HandlePrivacyRequest(w http.ResponseWriter, r *http.Request)
+	HandleListPrivacyExports(w http.ResponseWriter, r *http.Request)
+	HandleDownloadPrivacyExport(w http.ResponseWriter, r *http.Request)
+	HandleRetryPrivacyExport(w http.ResponseWriter, r *http.Request)
 	HandlePersonalJob(w http.ResponseWriter, r *http.Request)
 	HandleCreateAppeal(w http.ResponseWriter, r *http.Request)
 	HandleListAppeals(w http.ResponseWriter, r *http.Request)
@@ -343,7 +346,8 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 			meta = map[string]any{
 				"region":               deps.Config.Region,
 				"version":              version.Version,
-				"stage":                "V1.1.2",
+				"stage":                version.Stage(),
+				"deploy_mode":          version.DeployMode(),
 				"brand_name":           deps.Config.BrandName,
 				"allow_registration":   true,
 				"min_password_length":  8,
@@ -352,6 +356,10 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 				"billing_mode":         deps.Config.BillingMode,
 				"edge_origin":          edgeScheme + "://" + deps.Config.ShortHost,
 				"web_origin":           deps.Config.WebOrigin,
+				"app_origin":           deps.Config.AppOrigin,
+				"staff_origin":         deps.Config.StaffOrigin,
+				"short_host":           deps.Config.ShortHost,
+				"file_host":            deps.Config.FileHost,
 			}
 			if deps.Config.AuthMode == "live" && deps.Config.GoogleClientID != "" {
 				meta["google_client_id"] = deps.Config.GoogleClientID
@@ -424,6 +432,9 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 				authed.Put("/me/preferences", deps.Auth.HandleUpdatePreferences)
 				authed.Post("/me/consents", deps.Auth.HandleConsent)
 				authed.Post("/me/privacy", deps.Auth.HandlePrivacyRequest)
+				authed.Get("/me/privacy/exports", deps.Auth.HandleListPrivacyExports)
+				authed.Get("/me/privacy/exports/{id}/download", deps.Auth.HandleDownloadPrivacyExport)
+				authed.Post("/me/privacy/exports/{id}/retry", deps.Auth.HandleRetryPrivacyExport)
 				authed.Get("/me/jobs/{id}", deps.Auth.HandlePersonalJob)
 				authed.Post("/me/appeals", deps.Auth.HandleCreateAppeal)
 				authed.Get("/me/appeals", deps.Auth.HandleListAppeals)

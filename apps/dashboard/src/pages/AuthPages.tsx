@@ -32,7 +32,7 @@ import {
   type PolicyItem,
 } from "../lib/api";
 import { safeNextPath } from "../lib/redirect";
-import { isLocalHostname } from "../lib/meta";
+import { getWebOrigin, isLocalHostname } from "../lib/meta";
 import {
   cancelAccountClosure,
   exchangeGithubCode,
@@ -79,10 +79,7 @@ export function AuthLayout({
   navAction?: "login" | "register" | "none";
 }) {
   const { meta } = useAuth();
-  const webOrigin =
-    (typeof import.meta.env.VITE_WEB_ORIGIN === "string" ? import.meta.env.VITE_WEB_ORIGIN.trim() : "") ||
-    meta?.web_origin?.trim() ||
-    (import.meta.env.DEV ? "http://127.0.0.1:4321" : "");
+  const webOrigin = getWebOrigin(meta);
 
   return (
     <div className="dash-auth-shell">

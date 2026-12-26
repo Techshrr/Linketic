@@ -1335,7 +1335,7 @@ paths:
       tags:
       - me
       summary: 数据请求
-      description: 提交个人数据请求。其中 kind=close 发起 30 天冷静期账号注销；kind=export 自助在线导出暂未开放（返回 501 feature_unavailable），请通过工单中心 /tickets 人工办理。
+      description: 提交个人数据请求。支持 kind=export（异步个人数据自助导出，需近期验证并受存储可用性与频率策略约束）、kind=close（30 天冷静期账号注销）与 kind=correct（更正申请）。
       security:
       - SessionCookie: []
       x-permission: stepup
@@ -1357,13 +1357,25 @@ paths:
           maxLength: 256
       responses:
         '202':
-          description: 成功（已接受注销申请或数据请求任务）
+          description: 成功（已受理导出、更正或注销申请任务）
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Job'
-        '501':
-          description: 功能暂未开放（kind=export 自助导出暂未开放，请通过工单中心 /tickets 人工办理）
+        '409':
+          description: 存在冲突（如已有进行中的导出任务或注销前置条件未满足）
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: 超出导出频率限制
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: 导出存储或功能暂不可用（附明确中文原因，不创建虚假队列）
           content:
             application/problem+json:
               schema:
@@ -1380,6 +1392,155 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/PrivacyRequestInput'
+  /me/privacy/exports:
+    get:
+      operationId: listPrivacyExports
+      tags:
+      - me
+      summary: 个人数据导出记录与策略状态
+      description: 查询当前用户的个人数据导出任务列表、可用性与配置策略（有效期、频率、容量上限）。
+      security:
+      - SessionCookie: []
+      x-permission: session
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrivacyExportPage'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /me/privacy/exports/{id}/download:
+    get:
+      operationId: downloadPrivacyExport
+      tags:
+      - me
+      summary: 受控下载个人数据导出包
+      description: 再次校验会话、近期验证（step-up）、账号状态、归属、有效期与文件完整性（AES-256-GCM + SHA-256）后返回 UTF-8 ZIP 导出包。
+      security:
+      - SessionCookie: []
+      x-permission: stepup
+      x-phase: V1
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: 成功返回加密校验后的 ZIP 压缩包
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        '403':
+          description: 需要近期验证或账号已关闭
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: 导出记录不存在或不属于当前用户
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: 导出包尚未就绪
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '410':
+          description: 导出包已过期或已清理
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: 导出存储当前不可用
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /me/privacy/exports/{id}/retry:
+    post:
+      operationId: retryPrivacyExport
+      tags:
+      - me
+      summary: 重试失败的个人数据导出任务
+      description: 需近期验证（step-up）；仅允许重试本人处于 failed 状态的导出任务。
+      security:
+      - SessionCookie: []
+      x-permission: stepup
+      x-phase: V1
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+      - name: X-CSRF-Token
+        in: header
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+      responses:
+        '202':
+          description: 已重新加入导出队列
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrivacyExport'
+        '404':
+          description: 导出记录不存在或不属于当前用户
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: 当前状态不允许重试或已有活跃导出任务
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: 导出存储当前不可用
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /me/jobs/{id}:
     get:
       operationId: personalJob
@@ -8585,6 +8746,9 @@ components:
           maxLength: 4096
         error_code:
           type: string
+        export_id:
+          type: string
+          format: uuid
       additionalProperties: false
       required:
       - id
@@ -11105,6 +11269,117 @@ components:
       additionalProperties: false
       required:
       - kind
+    PrivacyExportPolicy:
+      type: object
+      properties:
+        ttl_hours:
+          type: integer
+          minimum: 1
+        cooldown_hours:
+          type: integer
+          minimum: 0
+        max_bytes:
+          type: integer
+          minimum: 1
+        max_attempts:
+          type: integer
+          minimum: 1
+      additionalProperties: false
+      required:
+      - ttl_hours
+      - cooldown_hours
+      - max_bytes
+      - max_attempts
+    PrivacyExport:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        job_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+        state:
+          type: string
+          enum:
+          - queued
+          - running
+          - ready
+          - failed
+          - expired
+          - deleted
+          - cancelled
+        filename:
+          type: string
+        content_type:
+          type: string
+        size_bytes:
+          type: integer
+          minimum: 0
+        sha256:
+          type: string
+        attempts:
+          type: integer
+          minimum: 0
+        max_attempts:
+          type: integer
+          minimum: 1
+        error_code:
+          type: string
+        error_detail:
+          type: string
+        downloaded_count:
+          type: integer
+          minimum: 0
+        created_at:
+          type: string
+          format: date-time
+        ready_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        expires_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        can_download:
+          type: boolean
+        can_retry:
+          type: boolean
+      additionalProperties: false
+      required:
+      - id
+      - state
+      - size_bytes
+      - attempts
+      - max_attempts
+      - downloaded_count
+      - created_at
+      - can_download
+      - can_retry
+    PrivacyExportPage:
+      type: object
+      properties:
+        available:
+          type: boolean
+        unavailable_reason:
+          type: string
+        policy:
+          $ref: '#/components/schemas/PrivacyExportPolicy'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PrivacyExport'
+      additionalProperties: false
+      required:
+      - available
+      - unavailable_reason
+      - policy
+      - items
     PolicyPage:
       type: object
       properties:

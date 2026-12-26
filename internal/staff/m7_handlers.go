@@ -1887,8 +1887,12 @@ func (s *Service) HandleListPrivacy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := s.Pool.Query(r.Context(), `
-		SELECT id, kind, state, requested_at, finished_at
-		FROM privacy_requests ORDER BY requested_at DESC LIMIT $1
+		SELECT pr.id, pr.kind, pr.state, pr.requested_at, pr.finished_at,
+		       COALESCE(pe.state, ''), COALESCE(pe.size_bytes, 0), COALESCE(pe.attempts, 0),
+		       COALESCE(pe.max_attempts, 0), pe.expires_at, COALESCE(pe.error_code, '')
+		FROM privacy_requests pr
+		LEFT JOIN privacy_exports pe ON pe.privacy_request_id = pr.id
+		ORDER BY pr.requested_at DESC LIMIT $1
 	`, parsePageLimit(r))
 	if err != nil {
 		httpapi.WriteInternal(w, r)
@@ -1898,17 +1902,31 @@ func (s *Service) HandleListPrivacy(w http.ResponseWriter, r *http.Request) {
 	items := make([]StaffRow, 0)
 	for rows.Next() {
 		var prid uuid.UUID
-		var kind, st string
+		var kind, st, expState, expErr string
+		var expSize int64
+		var expAttempts, expMaxAttempts int
 		var reqAt time.Time
-		var finAt *time.Time
-		if rows.Scan(&prid, &kind, &st, &reqAt, &finAt) == nil {
+		var finAt, expAt *time.Time
+		if rows.Scan(&prid, &kind, &st, &reqAt, &finAt, &expState, &expSize, &expAttempts, &expMaxAttempts, &expAt, &expErr) == nil {
 			updated := reqAt
 			if finAt != nil {
 				updated = *finAt
 			}
+			facts := map[string]string{"kind": kind, "requested_at": reqAt.UTC().Format(time.RFC3339)}
+			if kind == "export" && expState != "" {
+				facts["export_state"] = expState
+				facts["size_bytes"] = strconv.FormatInt(expSize, 10)
+				facts["attempts"] = fmt.Sprintf("%d/%d", expAttempts, expMaxAttempts)
+				if expAt != nil {
+					facts["expires_at"] = expAt.UTC().Format(time.RFC3339)
+				}
+				if expErr != "" {
+					facts["error_code"] = expErr
+				}
+			}
 			items = append(items, StaffRow{
 				ID: prid.String(), Label: kind, State: st, UpdatedAt: updated.UTC().Format(time.RFC3339),
-				Facts: map[string]string{"kind": kind, "requested_at": reqAt.UTC().Format(time.RFC3339)},
+				Facts: facts,
 			})
 		}
 	}
@@ -1924,12 +1942,19 @@ func (s *Service) HandleGetPrivacy(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	var kind, st string
+	var kind, st, expState, expErr string
+	var expSize int64
+	var expAttempts, expMaxAttempts int
 	var reqAt time.Time
-	var finAt *time.Time
+	var finAt, expAt *time.Time
 	if err := s.Pool.QueryRow(r.Context(), `
-		SELECT kind, state, requested_at, finished_at FROM privacy_requests WHERE id = $1
-	`, prid).Scan(&kind, &st, &reqAt, &finAt); err != nil {
+		SELECT pr.kind, pr.state, pr.requested_at, pr.finished_at,
+		       COALESCE(pe.state, ''), COALESCE(pe.size_bytes, 0), COALESCE(pe.attempts, 0),
+		       COALESCE(pe.max_attempts, 0), pe.expires_at, COALESCE(pe.error_code, '')
+		FROM privacy_requests pr
+		LEFT JOIN privacy_exports pe ON pe.privacy_request_id = pr.id
+		WHERE pr.id = $1
+	`, prid).Scan(&kind, &st, &reqAt, &finAt, &expState, &expSize, &expAttempts, &expMaxAttempts, &expAt, &expErr); err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
@@ -1937,9 +1962,21 @@ func (s *Service) HandleGetPrivacy(w http.ResponseWriter, r *http.Request) {
 	if finAt != nil {
 		updated = *finAt
 	}
+	facts := map[string]string{"kind": kind, "requested_at": reqAt.UTC().Format(time.RFC3339)}
+	if kind == "export" && expState != "" {
+		facts["export_state"] = expState
+		facts["size_bytes"] = strconv.FormatInt(expSize, 10)
+		facts["attempts"] = fmt.Sprintf("%d/%d", expAttempts, expMaxAttempts)
+		if expAt != nil {
+			facts["expires_at"] = expAt.UTC().Format(time.RFC3339)
+		}
+		if expErr != "" {
+			facts["error_code"] = expErr
+		}
+	}
 	httpx.WriteJSON(w, http.StatusOK, StaffRow{
 		ID: prid.String(), Label: kind, State: st, UpdatedAt: updated.UTC().Format(time.RFC3339),
-		Facts: map[string]string{"kind": kind, "requested_at": reqAt.UTC().Format(time.RFC3339)},
+		Facts: facts,
 	})
 }
 
@@ -1978,6 +2015,11 @@ func (s *Service) HandleActPrivacy(w http.ResponseWriter, r *http.Request) {
 	}
 	if input.Action == "retry" && reqKind != "close" {
 		httpapi.WriteBadRequest(w, r, "仅账号注销请求支持重试动作。", nil)
+		return
+	}
+	if reqKind == "export" && newState == "completed" {
+		httpapi.WriteConflict(w, r, "export_manual_complete_forbidden", "禁止手工完成导出任务",
+			"个人数据导出必须由后台导出 Worker 生成加密文件并完成完整性校验后自动标记完成；后台不支持手工完成无文件的导出请求，亦不提供用户导出包下载。")
 		return
 	}
 	reqIDStr := logx.RequestIDFromContext(r.Context())

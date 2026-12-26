@@ -30,6 +30,7 @@ import { useAuth } from "../lib/auth";
 import { buildScopePrefix, useScope } from "../lib/scope";
 import { getResourceStatusMeta } from "../lib/resourceStatus";
 import { getEdgeTestUrl } from "../lib/meta";
+import { getRuntimeConfig } from "../lib/runtimeConfig";
 
 const MAX_CHARS = 100_000;
 const MAX_BYTES = 400 * 1024; // 400 KiB
@@ -97,7 +98,10 @@ export function TextPage() {
 
   useEffect(() => {
     if (domainId || shortDomains.length === 0) return;
-    const preferred = shortDomains.find((d) => d.hostname === "s.gojet.test") ?? shortDomains[0];
+    const preferredHost = getRuntimeConfig().shortHost?.toLowerCase();
+    const preferred =
+      (preferredHost ? shortDomains.find((d) => d.hostname.toLowerCase() === preferredHost) : undefined) ??
+      shortDomains[0];
     if (preferred) setDomainId(preferred.id);
   }, [domainId, shortDomains]);
 

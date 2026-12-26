@@ -1,0 +1,131 @@
+# Linketic 内网反向代理网关模板（由上游宝塔 Nginx / 1Panel OpenResty / 已有 Caddy 终结 HTTPS 后转发至此）
+# 约束：零 basic_auth、零 /_mailpit/ 公开路由、严格隔离员工 18082 与客户 18080、保留 Range/Host/Real-IP/Proto
+{
+	auto_https off
+	admin off
+	servers {
+		protocols h1 h2c
+		trusted_proxies static 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 127.0.0.0/8 ::1
+	}
+}
+
+# 1. 官网（__WEB_HOST__）— 仅代理客户 API，严禁 /api/v1/staff*、/staff/auth*、/_mailpit*
+http://__WEB_HOST__:__HTTP_PORT__ {
+	@blocked path /api/v1/staff /api/v1/staff/* /staff/auth /staff/auth/* /_mailpit /_mailpit/*
+	handle @blocked {
+		respond "Not Found" 404
+	}
+
+	@api path /api/v1/* /callbacks/stripe /callbacks/ses
+	handle @api {
+		reverse_proxy __CORE_UPSTREAM__ {
+			header_up Host {host}
+			header_up X-Real-IP {http.request.header.X-Real-IP}
+			header_up X-Forwarded-Proto {http.request.header.X-Forwarded-Proto}
+		}
+	}
+
+	@runtime_cfg path /runtime-config.js
+	handle @runtime_cfg {
+		header Cache-Control "no-store, no-cache, must-revalidate"
+		root * __STATIC_DIR__/web
+		file_server
+	}
+
+	handle {
+		root * __STATIC_DIR__/web
+		file_server
+		try_files {path} {path}/index.html {path}.html /404.html
+	}
+}
+
+# 2. 用户控制台（__APP_HOST__）— SPA 刷新支持，仅代理客户 API，严禁员工路径与 /_mailpit*
+http://__APP_HOST__:__HTTP_PORT__ {
+	@blocked path /api/v1/staff /api/v1/staff/* /staff/auth /staff/auth/* /_mailpit /_mailpit/*
+	handle @blocked {
+		respond "Not Found" 404
+	}
+
+	@api path /api/v1/* /callbacks/stripe /callbacks/ses
+	handle @api {
+		reverse_proxy __CORE_UPSTREAM__ {
+			header_up Host {host}
+			header_up X-Real-IP {http.request.header.X-Real-IP}
+			header_up X-Forwarded-Proto {http.request.header.X-Forwarded-Proto}
+		}
+	}
+
+	@runtime_cfg path /runtime-config.js
+	handle @runtime_cfg {
+		header Cache-Control "no-store, no-cache, must-revalidate"
+		root * __STATIC_DIR__/dashboard
+		file_server
+	}
+
+	handle {
+		root * __STATIC_DIR__/dashboard
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+# 3. 平台运营后台（__ADMIN_HOST__）— 仅代理员工 18082，严禁客户 API 与 /_mailpit*
+http://__ADMIN_HOST__:__HTTP_PORT__ {
+	@blocked_mailpit path /_mailpit /_mailpit/*
+	handle @blocked_mailpit {
+		respond "Not Found" 404
+	}
+
+	@staff_api path /api/v1/staff /api/v1/staff/* /staff/auth /staff/auth/*
+	handle @staff_api {
+		reverse_proxy __STAFF_UPSTREAM__ {
+			header_up Host {host}
+			header_up X-Real-IP {http.request.header.X-Real-IP}
+			header_up X-Forwarded-Proto {http.request.header.X-Forwarded-Proto}
+		}
+	}
+
+	@blocked_customer_api path /api/* /callbacks/*
+	handle @blocked_customer_api {
+		respond "Not Found" 404
+	}
+
+	@runtime_cfg path /runtime-config.js
+	handle @runtime_cfg {
+		header Cache-Control "no-store, no-cache, must-revalidate"
+		root * __STATIC_DIR__/admin
+		file_server
+	}
+
+	handle {
+		root * __STATIC_DIR__/admin
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+# 4. 短链域（__SHORT_HOST__）、文件域（__FILE_HOST__）及所有自定义域名 — 转发边缘网关，保留 Range 与原始 Host
+http://__SHORT_HOST__:__HTTP_PORT__, http://__FILE_HOST__:__HTTP_PORT__, http://:__HTTP_PORT__ {
+	@health path /_gw/healthz
+	handle @health {
+		respond "ok" 200
+	}
+
+	@blocked path /api /api/* /staff /staff/* /_internal /_internal/* /_mailpit /_mailpit/*
+	handle @blocked {
+		respond "Not Found" 404
+	}
+
+	handle {
+		reverse_proxy __EDGE_UPSTREAM__ {
+			header_up Host {host}
+			header_up X-Real-IP {http.request.header.X-Real-IP}
+			header_up X-Forwarded-Proto {http.request.header.X-Forwarded-Proto}
+			flush_interval -1
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 60s
+			}
+		}
+	}
+}

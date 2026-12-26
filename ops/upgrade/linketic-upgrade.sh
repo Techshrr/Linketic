@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
-# Linketic 原子在线升级与失败自动回滚脚本（仅在 Linux 宿主机由 systemd/super_admin helper 触发）
-# 严禁触碰 /opt/linketic/.env 中的已有密钥、TLS 证书与 Docker 数据卷。
+# Linketic 原子在线升级与失败自动回滚脚本（仅在 Linux 宿主机由 systemd/super_admin helper 或 linketicctl 触发）
+# 安全红线：
+# 1. 严禁触碰 .env 中的已有密钥、TLS 证书与用户数据卷。
+# 2. 严禁把完整含密码 POSTGRES_DSN 作为命令行参数传给 psql / pg_dump / pg_restore；
+#    统一改用 0600 临时 PGPASSFILE + PGHOST/PGPORT/PGUSER/PGDATABASE 环境变量，退出/失败必清理。
+# 3. 所有日志、错误输出与状态文件均经过敏感凭据脱敏，故障路径零 DSN/口令回显。
 set -euo pipefail
 
 RUN_ID=""
@@ -15,6 +19,9 @@ DB_ENV_FILE="${LINKETIC_ENV_FILE:-/opt/linketic/.env}"
 RUN_STATE_DIR="${LINKETIC_RUN_STATE_DIR:-}"
 BACKUP_COMPLETE=0
 TERMINAL_WRITTEN=0
+TEMP_PGPASS=""
+PG_CONN_READY=0
+WORKDIR=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -33,6 +40,146 @@ if [[ -z "$RUN_ID" ]]; then
   exit 2
 fi
 
+redact_sensitive() {
+  local s="${1:-}"
+  printf '%s' "$s" | sed -E \
+    -e 's#((postgres(ql)?|redis(s)?|clickhouse|https?)://[^:/[:space:]@]+:)[^@[:space:]/]+@#\1***@#gi' \
+    -e 's#([Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss]|[Pp][Ww][Dd]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Tt][Oo][Kk][Ee][Nn])=[^[:space:]&;]+#\1=***#g'
+}
+
+urldecode_safe() {
+  local s="${1:-}"
+  s="${s//\\/\\\\}"
+  s="${s//+/ }"
+  s="${s//%/\\x}"
+  printf '%b' "$s"
+}
+
+escape_pgpass() {
+  local v="${1:-}"
+  v="${v//\\/\\\\}"
+  v="${v//:/\\:}"
+  printf '%s' "$v"
+}
+
+cleanup_pgpass() {
+  if [[ -n "${TEMP_PGPASS:-}" && -f "$TEMP_PGPASS" ]]; then
+    rm -f "$TEMP_PGPASS" 2>/dev/null || true
+  fi
+  TEMP_PGPASS=""
+  unset PGPASSFILE PGPASSWORD 2>/dev/null || true
+  PG_CONN_READY=0
+}
+
+# 解析 POSTGRES_MIGRATE_DSN 或 POSTGRES_DSN 并生成 0600 临时 PGPASSFILE，绝不将密码暴露到进程参数
+setup_pg_env() {
+  local raw_dsn="${POSTGRES_MIGRATE_DSN:-${POSTGRES_DSN:-}}"
+  if [[ -z "$raw_dsn" ]]; then
+    PG_CONN_READY=0
+    return 1
+  fi
+  # 若外部已显式提供受控 PGPASSFILE 且未带 URL 密码则直接沿用
+  if [[ -n "${PGHOST:-}" && -n "${PGUSER:-}" && -n "${PGDATABASE:-}" && -n "${PGPASSFILE:-}" && -f "${PGPASSFILE:-}" ]]; then
+    PG_CONN_READY=1
+    return 0
+  fi
+
+  local pg_host="" pg_port="5432" pg_user="" pg_pass="" pg_db="" pg_ssl=""
+  if [[ "$raw_dsn" =~ ^postgres(ql)?:// ]]; then
+    local rest="${raw_dsn#*://}"
+    local query=""
+    if [[ "$rest" == *\?* ]]; then
+      query="${rest#*\?}"
+      rest="${rest%%\?*}"
+    fi
+    local authority="$rest"
+    if [[ "$rest" == */* ]]; then
+      authority="${rest%%/*}"
+      pg_db="${rest#*/}"
+    fi
+    local hostport="$authority"
+    if [[ "$authority" == *@* ]]; then
+      local userinfo="${authority%@*}"
+      hostport="${authority##*@}"
+      if [[ "$userinfo" == *:* ]]; then
+        pg_user="$(urldecode_safe "${userinfo%%:*}")"
+        pg_pass="$(urldecode_safe "${userinfo#*:}")"
+      else
+        pg_user="$(urldecode_safe "$userinfo")"
+      fi
+    fi
+    if [[ "$hostport" == \[*\]:* ]]; then
+      pg_host="${hostport%%]:*}"
+      pg_host="${pg_host#\[}"
+      pg_port="${hostport##*]:}"
+    elif [[ "$hostport" == *:* ]]; then
+      pg_host="${hostport%%:*}"
+      pg_port="${hostport##*:}"
+    else
+      pg_host="$hostport"
+    fi
+    if [[ -n "$query" ]]; then
+      local old_ifs="$IFS"
+      IFS='&'
+      for pair in $query; do
+        if [[ "$pair" == sslmode=* ]]; then
+          pg_ssl="${pair#sslmode=}"
+        fi
+      done
+      IFS="$old_ifs"
+    fi
+  else
+    # libpq key=value 格式
+    local tok k v
+    for tok in $raw_dsn; do
+      [[ "$tok" != *=* ]] && continue
+      k="${tok%%=*}"
+      v="${tok#*=}"
+      v="${v#\'}" ; v="${v%\'}"
+      v="${v#\"}" ; v="${v%\"}"
+      case "${k,,}" in
+        host) pg_host="$v" ;;
+        port) pg_port="$v" ;;
+        user) pg_user="$v" ;;
+        password) pg_pass="$v" ;;
+        dbname|database) pg_db="$v" ;;
+        sslmode) pg_ssl="$v" ;;
+      esac
+    done
+  fi
+
+  if [[ -z "$pg_host" || -z "$pg_db" ]]; then
+    return 1
+  fi
+  pg_port="${pg_port:-5432}"
+  pg_user="${pg_user:-postgres}"
+
+  cleanup_pgpass
+  local pgpass_file
+  pgpass_file="$(mktemp -t lk-pgpass-XXXXXX)"
+  chmod 0600 "$pgpass_file"
+  printf '%s:%s:%s:%s:%s\n' \
+    "$(escape_pgpass "$pg_host")" \
+    "$(escape_pgpass "$pg_port")" \
+    "$(escape_pgpass "$pg_db")" \
+    "$(escape_pgpass "$pg_user")" \
+    "$(escape_pgpass "$pg_pass")" > "$pgpass_file"
+
+  TEMP_PGPASS="$pgpass_file"
+  export PGHOST="$pg_host"
+  export PGPORT="$pg_port"
+  export PGUSER="$pg_user"
+  export PGDATABASE="$pg_db"
+  export PGPASSFILE="$pgpass_file"
+  if [[ -n "$pg_ssl" ]]; then
+    export PGSSLMODE="$pg_ssl"
+  fi
+  # 清空环境变量里的完整 DSN，减少子进程意外泄露面
+  unset POSTGRES_DSN POSTGRES_MIGRATE_DSN PGPASSWORD
+  PG_CONN_READY=1
+  return 0
+}
+
 if [[ -f "$DB_ENV_FILE" ]]; then
   set -a
   # shellcheck disable=SC1090
@@ -40,10 +187,12 @@ if [[ -f "$DB_ENV_FILE" ]]; then
   set +a
 fi
 
-# 支持在 .env 中覆写 LINKETIC_RUN_STATE_DIR
 if [[ -z "$RUN_STATE_DIR" && -n "${LINKETIC_RUN_STATE_DIR:-}" ]]; then
   RUN_STATE_DIR="$LINKETIC_RUN_STATE_DIR"
 fi
+
+# 立刻解析数据库连接为 0600 PGPASSFILE（失败不立即退出，留给备份前 fail_early 检查）
+setup_pg_env || true
 
 write_state_file() {
   local state="$1" step="$2" reason="$3" finished_at="${4:-}"
@@ -51,7 +200,9 @@ write_state_file() {
     return 0
   fi
   mkdir -p "$RUN_STATE_DIR" 2>/dev/null || return 0
-  local safe_reason="${reason//\\/\\\\}"
+  local safe_reason
+  safe_reason="$(redact_sensitive "$reason")"
+  safe_reason="${safe_reason//\\/\\\\}"
   safe_reason="${safe_reason//\"/\'}"
   safe_reason="${safe_reason//$'\r'/}"
   safe_reason="${safe_reason//$'\n'/ }"
@@ -65,30 +216,32 @@ write_state_file() {
 log_step() {
   local state="$1" step="$2" status="$3" detail="$4" finished="${5:-false}"
   local now; now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  local safe_detail="${detail//\"/\'}"
+  local clean_detail; clean_detail="$(redact_sensitive "$detail")"
+  local safe_detail="${clean_detail//\"/\'}"
   local safe_sql_detail="${safe_detail//\'/\'\'}"
   local payload; payload="$(printf '[{"step":"%s","status":"%s","detail":"%s","at":"%s"}]' "$step" "$status" "$safe_detail" "$now")"
   local payload_sql="${payload//\'/\'\'}"
-  if [[ -n "${POSTGRES_DSN:-}" ]] && command -v psql >/dev/null 2>&1; then
+  if [[ "$PG_CONN_READY" -eq 1 ]] && command -v psql >/dev/null 2>&1; then
     if [[ "$finished" == "true" ]]; then
-      psql "$POSTGRES_DSN" -v ON_ERROR_STOP=0 -c \
-        "UPDATE upgrade_runs SET state='${state}', step_logs=step_logs||'${payload_sql}'::jsonb, finished_at=now(), error_message=CASE WHEN '${status}'='error' THEN '${safe_sql_detail}' ELSE error_message END WHERE id='${RUN_ID}';" >/dev/null || true
+      psql -w -v ON_ERROR_STOP=0 -c \
+        "UPDATE upgrade_runs SET state='${state}', step_logs=step_logs||'${payload_sql}'::jsonb, finished_at=now(), error_message=CASE WHEN '${status}'='error' THEN '${safe_sql_detail}' ELSE error_message END WHERE id='${RUN_ID}';" >/dev/null 2>&1 || true
     else
-      psql "$POSTGRES_DSN" -v ON_ERROR_STOP=0 -c \
-        "UPDATE upgrade_runs SET state='${state}', step_logs=step_logs||'${payload_sql}'::jsonb WHERE id='${RUN_ID}';" >/dev/null || true
+      psql -w -v ON_ERROR_STOP=0 -c \
+        "UPDATE upgrade_runs SET state='${state}', step_logs=step_logs||'${payload_sql}'::jsonb WHERE id='${RUN_ID}';" >/dev/null 2>&1 || true
     fi
   fi
   if [[ "$finished" == "true" ]]; then
     TERMINAL_WRITTEN=1
-    write_state_file "$state" "$step" "$detail" "$now"
+    write_state_file "$state" "$step" "$clean_detail" "$now"
   fi
-  echo "[$now] [$state] [$step/$status] $detail"
+  echo "[$now] [$state] [$step/$status] $clean_detail"
 }
 
 fail_early() {
   local step="$1" reason="$2"
-  echo "$reason" >&2
-  log_step "failed" "$step" "error" "$reason" true
+  local clean_reason; clean_reason="$(redact_sensitive "$reason")"
+  echo "$clean_reason" >&2
+  log_step "failed" "$step" "error" "$clean_reason" true
   exit 1
 }
 
@@ -137,7 +290,7 @@ restore_backup() {
     return 1
   fi
   log_step "backing_up" "rollback" "warn" "开始从备份快照自动回滚: $target_bak"
-  for bin in core-api worker edge-router analytics-worker; do
+  for bin in core-api worker edge-router analytics-worker linketic-cli; do
     if [[ -f "$target_bak/bin/$bin" ]]; then
       if ! install -m 0755 "$target_bak/bin/$bin" "$INSTALL_ROOT/bin/$bin"; then
         log_step "failed" "rollback" "error" "恢复二进制失败: $bin" true
@@ -191,17 +344,27 @@ restore_backup() {
   return 0
 }
 
-WORKDIR=""
 on_exit() {
   local rc=$?
-  if [[ -n "$WORKDIR" && -d "$WORKDIR" ]]; then
-    rm -rf "$WORKDIR"
+  if [[ -n "${WORKDIR:-}" && -d "$WORKDIR" ]]; then
+    rm -rf "$WORKDIR" 2>/dev/null || true
   fi
   if [[ "$rc" -ne 0 && "$TERMINAL_WRITTEN" -eq 0 ]]; then
     log_step "failed" "exit" "error" "升级脚本异常退出（exit=${rc}）" true
   fi
+  cleanup_pgpass
 }
 trap on_exit EXIT
+
+# 可选互斥锁，避免与 install.sh 或另一次 upgrade 并发执行
+if command -v flock >/dev/null 2>&1; then
+  LOCK_FILE="${LINKETIC_LOCK_FILE:-${INSTALL_ROOT}/.linketic-ops.lock}"
+  mkdir -p "$(dirname "$LOCK_FILE")" 2>/dev/null || true
+  exec 9>"$LOCK_FILE"
+  if ! flock -n 9; then
+    fail_early "lock" "检测到另一安装、升级或回滚任务正在运行，请等待结束后重试"
+  fi
+fi
 
 if [[ "$SOURCE" == "rollback" ]]; then
   if restore_backup "$BACKUP_PATH"; then
@@ -252,7 +415,7 @@ fi
 
 log_step "backing_up" "backup" "ok" "强制完整备份数据库、二进制与静态资源到 $BACKUP_DIR"
 mkdir -p "$BACKUP_DIR/bin"
-if [[ -z "${POSTGRES_DSN:-}" ]] || ! command -v pg_dump >/dev/null 2>&1 || ! command -v pg_restore >/dev/null 2>&1 || ! command -v psql >/dev/null 2>&1; then
+if [[ "$PG_CONN_READY" -ne 1 ]] || ! command -v pg_dump >/dev/null 2>&1 || ! command -v pg_restore >/dev/null 2>&1 || ! command -v psql >/dev/null 2>&1; then
   fail_early "backup" "缺少 POSTGRES_DSN 或 pg_dump/pg_restore/psql 工具，严禁在无完整备份下执行升级"
 fi
 PREV_VERSION="${LINKETIC_CURRENT_VERSION:-}"
@@ -261,7 +424,8 @@ if [[ -z "$PREV_VERSION" ]] && command -v curl >/dev/null 2>&1; then
 fi
 PREV_VERSION="$(printf '%s' "$PREV_VERSION" | tr -d '"\r\n\\')"
 
-pg_dump --format=custom "$POSTGRES_DSN" > "$BACKUP_DIR/db.dump"
+# 仅通过 PGPASSFILE + PGHOST/PGPORT/PGUSER/PGDATABASE 认证，命令参数零密码
+pg_dump -w --format=custom > "$BACKUP_DIR/db.dump"
 pg_restore --list "$BACKUP_DIR/db.dump" >/dev/null
 cp -a "$INSTALL_ROOT/bin/." "$BACKUP_DIR/bin/"
 cp -a "$INSTALL_ROOT/product" "$BACKUP_DIR/product"
@@ -276,7 +440,7 @@ printf '{"run_id":"%s","created_at":"%s","prev_version":"%s","db_dump_sha256":"%
   "$RUN_ID" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$PREV_VERSION" "$DB_DUMP_SHA" > "$BACKUP_DIR/backup-manifest.json"
 # 仅在数据库转储、清单验证、文件复制与 backup-manifest.json 全部完成后才允许标记备份完成并记录 backup_path
 BACKUP_COMPLETE=1
-psql "$POSTGRES_DSN" -v ON_ERROR_STOP=1 -c "UPDATE upgrade_runs SET backup_path='${BACKUP_DIR}' WHERE id='${RUN_ID}';" >/dev/null
+psql -w -v ON_ERROR_STOP=1 -c "UPDATE upgrade_runs SET backup_path='${BACKUP_DIR}' WHERE id='${RUN_ID}';" >/dev/null
 
 log_step "migrating" "extract" "ok" "解压升级包并执行事务化增量 SQL 迁移"
 EXTRACT="$WORKDIR/pkg"
@@ -295,18 +459,18 @@ if [[ -d "$EXTRACT/db/postgres" ]]; then
     base="$(basename "$f")"
     ver="$(echo "$base" | grep -oE '^[0-9]+' | sed 's/^0*//')"
     [[ -z "$ver" ]] && continue
-    applied="$(psql "$POSTGRES_DSN" -v ON_ERROR_STOP=1 -t -A -c "SELECT COUNT(*) FROM goose_db_version WHERE version_id=${ver} AND is_applied=true;" | tr -d ' ')"
+    applied="$(psql -w -v ON_ERROR_STOP=1 -t -A -c "SELECT COUNT(*) FROM goose_db_version WHERE version_id=${ver} AND is_applied=true;" | tr -d ' ')"
     if [[ "$applied" == "0" ]]; then
       {
-        awk '/-- \+goose Down/{exit} {print}' "$f" | sed '/-- +goose Statement/d'
+        awk '/-- \+goose Down/{exit} {print}' "$f" | sed '/-- +goose Statement/d; /-- +goose Up/d'
         printf "\nINSERT INTO goose_db_version (version_id, is_applied) VALUES (%s, true);\n" "$ver"
-      } | psql "$POSTGRES_DSN" --single-transaction -v ON_ERROR_STOP=1
+      } | psql -w --single-transaction -v ON_ERROR_STOP=1
     fi
   done
 fi
 
 log_step "swapping" "swap" "ok" "原子替换二进制与静态站点并重启 systemd 服务"
-for bin in core-api worker edge-router analytics-worker; do
+for bin in core-api worker edge-router analytics-worker linketic-cli; do
   if [[ -f "$EXTRACT/bin/$bin" ]]; then
     install -m 0755 "$EXTRACT/bin/$bin" "$INSTALL_ROOT/bin/${bin}.new"
     mv -f "$INSTALL_ROOT/bin/${bin}.new" "$INSTALL_ROOT/bin/$bin"

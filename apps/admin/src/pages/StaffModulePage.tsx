@@ -46,8 +46,13 @@ const STATE_LABEL_MAP: Record<string, { label: string; tone: "ok" | "warn" | "da
   delivered: { label: "已送达", tone: "ok" },
   verified: { label: "已验证", tone: "ok" },
   pending: { label: "待处理", tone: "warn" },
+  deleted: { label: "已清理", tone: "neutral" },
   queued: { label: "排队中", tone: "warn" },
   running: { label: "执行中", tone: "brand" },
+  exporting: { label: "生成中", tone: "brand" },
+  ready: { label: "可下载", tone: "ok" },
+  expired: { label: "已过期", tone: "neutral" },
+  on_hold: { label: "已挂起", tone: "warn" },
   received: { label: "待分派", tone: "warn" },
   triaged: { label: "已分派", tone: "brand" },
   investigating: { label: "核查中", tone: "brand" },
@@ -119,6 +124,15 @@ const FACT_LABEL_MAP: Record<string, string> = {
   request_id: "请求编号",
   requested_at: "申请时间",
   created_at: "创建时间",
+  expires_at: "过期时间",
+  finished_at: "完成时间",
+  size_bytes: "导出包大小",
+  sha256: "SHA-256 摘要",
+  job_id: "关联任务 ID",
+  download_count: "下载次数",
+  error_message: "失败原因",
+  storage_backend: "存储状态",
+  progress_pct: "导出进度",
 };
 
 const PURPOSE_LABEL_MAP: Record<string, string> = {
@@ -140,6 +154,15 @@ function getStateMeta(raw: string | undefined) {
   return STATE_LABEL_MAP[key] ?? { label: raw, tone: "neutral" as const };
 }
 
+function formatRowLabel(row: StaffRow, isPrivacyModule: boolean): string {
+  if (!isPrivacyModule) return row.label;
+  const low = row.label.toLowerCase();
+  if (low === "export") return "个人数据导出";
+  if (low === "close") return "账号注销";
+  if (low === "correct") return "数据更正";
+  return row.label;
+}
+
 function formatFactLabel(key: string): string {
   return FACT_LABEL_MAP[key] ?? key;
 }
@@ -149,6 +172,12 @@ function formatFactValue(key: string, val: string): string {
   if (key === "mfa") return val === "true" ? "已启用" : val === "false" ? "未启用" : val;
   if (key === "actor_kind") return getStateMeta(val).label;
   if (key === "review" || key === "status" || key === "owner_state") return getStateMeta(val).label;
+  if (key === "kind") {
+    const low = val.toLowerCase();
+    if (low === "export") return "个人数据导出";
+    if (low === "close") return "账号注销";
+    if (low === "correct") return "数据更正";
+  }
   if (key === "purpose") return PURPOSE_LABEL_MAP[val.toLowerCase()] ?? val;
   if (key === "provider") return PROVIDER_LABEL_MAP[val.toLowerCase()] ?? val;
   return val;
@@ -261,6 +290,7 @@ export function StaffModulePage({
   const isFlagsModule = endpoint.endsWith("/flags");
   const isUsersModule = endpoint.endsWith("/users");
   const isWorkspacesModule = endpoint.endsWith("/workspaces");
+  const isPrivacyModule = endpoint.endsWith("/privacy");
 
   const visibleActions = useMemo(
     () => actions.filter((opt) => isSuperAdmin || !opt.superAdminOnly),
@@ -717,7 +747,7 @@ export function StaffModulePage({
                             className={`cursor-pointer ${active ? "adm-row-selected" : "adm-row-hover"}`}
                           >
                             <td className="max-w-[180px] px-3.5 py-3">
-                              <div className="truncate font-medium text-[var(--fg)]">{row.label}</div>
+                              <div className="truncate font-medium text-[var(--fg)]">{formatRowLabel(row, isPrivacyModule)}</div>
                               <div className="mt-0.5 flex items-center gap-1.5">
                                 <span className="lk-mono max-w-[106px] truncate text-xs text-[var(--muted)]" title={row.id}>
                                   {row.id}
@@ -787,7 +817,7 @@ export function StaffModulePage({
             <section className="adm-panel adm-detail-sticky self-start space-y-4 p-5">
               <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] pb-3">
                 <h2 className="truncate text-sm font-semibold text-[var(--fg)]">
-                  {selected ? `详情与操作：${selected.label}` : "详情与受控处置"}
+                  {selected ? `详情与操作：${formatRowLabel(selected, isPrivacyModule)}` : "详情与受控处置"}
                 </h2>
                 {detailLoading ? (
                   <span className="shrink-0 whitespace-nowrap text-xs text-[var(--muted)]">同步详情…</span>
@@ -811,7 +841,13 @@ export function StaffModulePage({
                     ))}
                   </dl>
 
-                  {visibleActions.length > 0 || extraRefundMode ? (
+                  {isPrivacyModule && (selected.facts?.kind ?? selected.label ?? "").toLowerCase() === "export" ? (
+                    <div className="border-t border-[var(--line)] pt-4">
+                      <Alert tone="info" title="个人数据导出受隐私隔离保护">
+                        个人数据导出任务由系统异步生成、加密存储并校验完整性。运营后台仅可查看任务进度，不支持手工标记完成，亦严禁下载用户导出包。
+                      </Alert>
+                    </div>
+                  ) : visibleActions.length > 0 || extraRefundMode ? (
                     <form className="space-y-3 border-t border-[var(--line)] pt-4" onSubmit={handleSubmit}>
                       {extraRefundMode ? (
                         <div className="space-y-2.5">

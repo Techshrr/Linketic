@@ -527,9 +527,69 @@ export interface paths {
         put?: never;
         /**
          * 数据请求
-         * @description 提交个人数据请求。其中 kind=close 发起 30 天冷静期账号注销；kind=export 自助在线导出暂未开放（返回 501 feature_unavailable），请通过工单中心 /tickets 人工办理。
+         * @description 提交个人数据请求。支持 kind=export（异步个人数据自助导出，需近期验证并受存储可用性与频率策略约束）、kind=close（30 天冷静期账号注销）与 kind=correct（更正申请）。
          */
         post: operations["privacyRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/privacy/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 个人数据导出记录与策略状态
+         * @description 查询当前用户的个人数据导出任务列表、可用性与配置策略（有效期、频率、容量上限）。
+         */
+        get: operations["listPrivacyExports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/privacy/exports/{id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 受控下载个人数据导出包
+         * @description 再次校验会话、近期验证（step-up）、账号状态、归属、有效期与文件完整性（AES-256-GCM + SHA-256）后返回 UTF-8 ZIP 导出包。
+         */
+        get: operations["downloadPrivacyExport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/privacy/exports/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 重试失败的个人数据导出任务
+         * @description 需近期验证（step-up）；仅允许重试本人处于 failed 状态的导出任务。
+         */
+        post: operations["retryPrivacyExport"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2983,6 +3043,8 @@ export interface components {
             /** Format: uri */
             result_url?: string;
             error_code?: string;
+            /** Format: uuid */
+            export_id?: string;
         };
         Utm: {
             source?: string;
@@ -3851,6 +3913,40 @@ export interface components {
             /** @enum {string} */
             kind: "export" | "close" | "correct";
             detail?: string;
+        };
+        PrivacyExportPolicy: {
+            ttl_hours: number;
+            cooldown_hours: number;
+            max_bytes: number;
+            max_attempts: number;
+        };
+        PrivacyExport: {
+            /** Format: uuid */
+            id: string;
+            job_id?: string | null;
+            /** @enum {string} */
+            state: "queued" | "running" | "ready" | "failed" | "expired" | "deleted" | "cancelled";
+            filename?: string;
+            content_type?: string;
+            size_bytes: number;
+            sha256?: string;
+            attempts: number;
+            max_attempts: number;
+            error_code?: string;
+            error_detail?: string;
+            downloaded_count: number;
+            /** Format: date-time */
+            created_at: string;
+            ready_at?: string | null;
+            expires_at?: string | null;
+            can_download: boolean;
+            can_retry: boolean;
+        };
+        PrivacyExportPage: {
+            available: boolean;
+            unavailable_reason: string;
+            policy: components["schemas"]["PrivacyExportPolicy"];
+            items: components["schemas"]["PrivacyExport"][];
         };
         PolicyPage: {
             items: components["schemas"]["Policy"][];
@@ -5468,7 +5564,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 成功（已接受注销申请或数据请求任务） */
+            /** @description 成功（已受理导出、更正或注销申请任务） */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -5477,8 +5573,192 @@ export interface operations {
                     "application/json": components["schemas"]["Job"];
                 };
             };
-            /** @description 功能暂未开放（kind=export 自助导出暂未开放，请通过工单中心 /tickets 人工办理） */
-            501: {
+            /** @description 存在冲突（如已有进行中的导出任务或注销前置条件未满足） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 超出导出频率限制 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 导出存储或功能暂不可用（附明确中文原因，不创建虚假队列） */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listPrivacyExports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyExportPage"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    downloadPrivacyExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功返回加密校验后的 ZIP 压缩包 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            /** @description 需要近期验证或账号已关闭 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 导出记录不存在或不属于当前用户 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 导出包尚未就绪 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 导出包已过期或已清理 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 导出存储当前不可用 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    retryPrivacyExport: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+                "X-CSRF-Token"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已重新加入导出队列 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyExport"];
+                };
+            };
+            /** @description 导出记录不存在或不属于当前用户 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 当前状态不允许重试或已有活跃导出任务 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 导出存储当前不可用 */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

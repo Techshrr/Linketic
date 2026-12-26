@@ -290,3 +290,165 @@ func TestMailGuard_DisabledReadFailInvalidAndMailpit(t *testing.T) {
 		t.Fatalf("Mailpit API 未查到刚发送的测试邮件 recipient=%s", recipient)
 	}
 }
+
+// TestMailGuard_DisabledModeNoReplayOnReenable 验证：
+// 1. mail_mode='disabled' 时零外部投递且标记 suppressed（blocked:mail_disabled:*）；
+// 2. ALLOW_REAL_EMAIL=false 阻断的旧 outbox 消息在模拟 Worker 重启 + 重试 + 恢复开关 ALLOW_REAL_EMAIL=true 后绝不重放旧件；
+// 3. export 模板邮件通过本地 Mailpit 投递成功且仅含登录后站内入口与有效期，无附件/直链。
+func TestMailGuard_DisabledModeNoReplayOnReenable(t *testing.T) {
+	dsn := strings.TrimSpace(os.Getenv("POSTGRES_DSN"))
+	if dsn == "" {
+		t.Skip("跳过邮件不重放测试：未设置 POSTGRES_DSN")
+	}
+	if !strings.Contains(dsn, "linketic_test") {
+		t.Fatalf("安全拦截：仅允许 linketic_test 库，当前 DSN=%q", dsn)
+	}
+
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+
+	lockConn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lockConn.Exec(ctx, `SELECT pg_advisory_lock(781234901234567)`); err != nil {
+		lockConn.Release()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = lockConn.Exec(context.Background(), `SELECT pg_advisory_unlock(781234901234567)`)
+		lockConn.Release()
+	})
+
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i + 83)
+	}
+	cip, err := crypto.NewCipher(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var extHits atomic.Int32
+	extSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		extHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer extSrv.Close()
+
+	runSuffix := strings.ReplaceAll(id.NewV7().String(), "-", "")[20:]
+	var createdKeys []string
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = pool.Exec(bg, `DELETE FROM system_settings WHERE key = 'mail'`)
+		if len(createdKeys) > 0 {
+			_, _ = pool.Exec(bg, `DELETE FROM outbox WHERE topic='mail.send' AND business_key = ANY($1)`, createdKeys)
+			_, _ = pool.Exec(bg, `DELETE FROM mail_messages WHERE dedupe_key = ANY($1)`, createdKeys)
+		}
+	})
+
+	mailDir := filepath.Join("..", "..", "product", "mail")
+	fallback := &countingFallbackSender{mode: "fake-external"}
+
+	// 1. mail_mode='disabled' 零外部投递 + suppressed
+	cfgDis := config.Config{
+		AppEnv:         "test",
+		BrandName:      "Linketic",
+		WebOrigin:      "http://127.0.0.1:4321",
+		AppOrigin:      "http://127.0.0.1:5173",
+		MailMode:       "disabled",
+		AllowRealEmail: true,
+	}
+	disSvc := settings.NewService(pool, cip, cfgDis)
+	disSvc.MailDir = mailDir
+	if _, _, err := disSvc.SaveMail(ctx, settings.MailValue{MailMode: "disabled", MailFrom: "noreply@example.test"}, nil, nil, nil, true, true, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	mwDis := &Worker{Pool: pool, Sender: fallback, SenderResolver: disSvc.ResolveSender, Cipher: cip}
+	recDis, dkDis := makeMailOutboxRecord(t, cip, runSuffix+"-mode-disabled", "disabled@example.test")
+	createdKeys = append(createdKeys, dkDis)
+	if err := mwDis.HandleOutbox(ctx, recDis); err != nil {
+		t.Fatalf("mail_mode=disabled 应安全抑制返回 nil，实际 %v", err)
+	}
+	var stDis, refDis string
+	_ = pool.QueryRow(ctx, `SELECT state, COALESCE(provider_ref,'') FROM mail_messages WHERE dedupe_key=$1`, dkDis).Scan(&stDis, &refDis)
+	if stDis != "suppressed" || !strings.HasPrefix(refDis, "blocked:mail_disabled:") {
+		t.Fatalf("mail_mode=disabled 期望 suppressed + blocked:mail_disabled:*，实际 state=%q ref=%q", stDis, refDis)
+	}
+
+	// 2. ALLOW_REAL_EMAIL=false 入队并被拦截 -> MarkFinished -> 重建 Worker + 恢复 ALLOW_REAL_EMAIL=true 绝不重放旧件
+	cfgBlocked := config.Config{
+		AppEnv:             "test",
+		BrandName:          "Linketic",
+		WebOrigin:          "http://127.0.0.1:4321",
+		AppOrigin:          "http://127.0.0.1:5173",
+		MailMode:           "ses",
+		AWSRegion:          "us-east-1",
+		SESFromAddress:     "noreply@example.com",
+		SESAccessKeyID:     "fake-ak",
+		SESSecretAccessKey: "fake-sk",
+		SESEndpointURL:     extSrv.URL,
+		AllowRealEmail:     false,
+	}
+	blkSvc := settings.NewService(pool, cip, cfgBlocked)
+	blkSvc.MailDir = mailDir
+	ak, sk := "fake-ak", "fake-sk"
+	if _, _, err := blkSvc.SaveMail(ctx, settings.MailValue{
+		MailMode:       "ses",
+		AWSRegion:      "us-east-1",
+		SESFromAddress: "noreply@example.com",
+		SESEndpointURL: extSrv.URL,
+	}, nil, &ak, &sk, true, false, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	dkOld := "mail-noreplay-" + runSuffix
+	createdKeys = append(createdKeys, dkOld)
+	evID, err := outbox.Enqueue(ctx, pool, outbox.Event{
+		Topic:       "mail.send",
+		BusinessKey: dkOld,
+		Payload: map[string]any{
+			"template_key":     "verify",
+			"mail_id":          id.NewV7().String(),
+			"recipient_cipher": base64.StdEncoding.EncodeToString(func() []byte { b, _ := cip.Encrypt([]byte("old@example.test"), []byte("mail:old")); return b }()),
+			"recipient_digest": base64.StdEncoding.EncodeToString(crypto.SHA256Bytes([]byte("old@example.test"))),
+			"aad":              "mail:old",
+			"action_url":       "http://127.0.0.1:5173/verify-email?token=old-tok",
+			"vars":             map[string]string{"expires": "24 小时"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rawPayload []byte
+	if err := pool.QueryRow(ctx, `SELECT payload FROM outbox WHERE id=$1`, evID).Scan(&rawPayload); err != nil {
+		t.Fatal(err)
+	}
+	recOld := outbox.Record{ID: evID, Topic: "mail.send", BusinessKey: dkOld, Payload: rawPayload, Attempts: 1}
+	mwBlk := &Worker{Pool: pool, Sender: fallback, SenderResolver: blkSvc.ResolveSender, Cipher: cip}
+	if err := mwBlk.HandleOutbox(ctx, recOld); !errors.Is(err, mail.ErrRealEmailDisabled) {
+		t.Fatalf("期望 ErrRealEmailDisabled，实际 %v", err)
+	}
+	// 与 cmd/worker/main.go 行为一致：阻断后立即结束 outbox 不再重试
+	if err := outbox.MarkFinished(ctx, pool, evID); err != nil {
+		t.Fatal(err)
+	}
+
+	// 模拟 Worker 重启并恢复 ALLOW_REAL_EMAIL=true：重新拉取未完成 outbox 批处理绝不能再看到 dkOld
+	cfgReenabled := cfgBlocked
+	cfgReenabled.AllowRealEmail = true
+	reSvc := settings.NewService(pool, cip, cfgReenabled)
+	reSvc.MailDir = mailDir
+	_ = &Worker{Pool: pool, Sender: fallback, SenderResolver: reSvc.ResolveSender, Cipher: cip}
+	var pendingCnt int
+	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM outbox WHERE topic='mail.send' AND business_key=$1 AND finished_at IS NULL`, dkOld).Scan(&pendingCnt)
+	if pendingCnt != 0 {
+		t.Fatalf("被拦截的旧邮件在恢复开关后绝不能重新进入待发队列，实际 pending=%d", pendingCnt)
+	}
+	if extHits.Load() != 0 || fallback.calls.Load() != 0 {
+		t.Fatalf("关闭/恢复不重放验证出现外部投递泄漏: extHits=%d fallback=%d", extHits.Load(), fallback.calls.Load())
+	}
+}

@@ -1,0 +1,28 @@
+# 可选覆盖文件：无面板 Linux 启用自带 Caddy HTTPS 网关（占用宿主机 80/443 并自动申请/续期证书）
+# 仅在确认宿主机 80/443 空闲时叠加使用：
+#   docker compose -f docker-compose.yml -f docker-compose.gateway.yml up -d
+
+services:
+  gateway:
+    environment:
+      GATEWAY_MODE: tls
+      GATEWAY_INTERNAL_HTTP_PORT: "8080"
+      GATEWAY_INTERNAL_HTTPS_PORT: "8443"
+    ports: !override
+      - "${GATEWAY_BIND_IP:-0.0.0.0}:80:8080"
+      - "${GATEWAY_BIND_IP:-0.0.0.0}:443:8443"
+      - "${GATEWAY_BIND_IP:-0.0.0.0}:443:8443/udp"
+    volumes:
+      - staticdata:/var/lib/linketic/static
+      - caddydata:/data
+      - caddyconfig:/config
+    healthcheck:
+      test: ["CMD", "curl", "-sS", "-o", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+volumes:
+  caddydata:
+  caddyconfig:

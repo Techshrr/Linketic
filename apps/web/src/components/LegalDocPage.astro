@@ -468,7 +468,12 @@ const legalJsonLd = {
     // 静默拉取后台已发布的正式法律文本；正式非本地域名下若未发布且含占位符审阅稿，隐藏占位符正文避免对外展示未签发模板
     const article = document.querySelector<HTMLElement>("[data-legal-slug]");
     const slug = article?.dataset.legalSlug;
-    const configuredApiOrigin = article?.dataset.apiOrigin || "";
+    const rc = (window as Window & { __LINKETIC_CONFIG__?: { apiOrigin?: string } }).__LINKETIC_CONFIG__;
+    const configuredApiOrigin = (
+      (rc && typeof rc.apiOrigin === "string" ? rc.apiOrigin : "") ||
+      article?.dataset.apiOrigin ||
+      ""
+    ).replace(/\/$/, "");
     const isLocalHost =
       window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost";
     const hideDraftIfUnpublished = () => {

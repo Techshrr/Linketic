@@ -622,10 +622,11 @@ const privacyRoute = createRoute({
     <RequireStaffAuth>
       <StaffModulePage
         title="隐私权利请求"
-        subtitle="导出/更正/注销审核办结"
+        subtitle="导出任务进度查看 / 更正 / 注销审核办结"
         endpoint="/api/v1/staff/privacy"
         requiredRoles={["security"]}
         actions={[{ value: "complete", label: "标记已办结（complete）" }]}
+        notice="个人数据导出仅展示任务进度与状态，禁止下载用户导出包，禁止对无文件导出任务手工标记完成。"
       />
     </RequireStaffAuth>
   ),

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { safeLogoutStaffInFinally } from "./helpers/staffSession";
 
 const WEB_URL = "http://127.0.0.1:4321";
 const DASHBOARD_URL = "http://127.0.0.1:5173";
@@ -114,41 +115,55 @@ test.describe("M8 最终全端收口验收 E2E", () => {
 
     // 3. 运营后台 /audit（状态与更新时间列完整显示）与 /flags（空态文案修复）
     const secCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN" });
-    const secPage = await secCtx.newPage();
-    const secErrs: string[] = [];
-    secPage.on("pageerror", (e) => secErrs.push(String(e)));
+    try {
+      const secPage = await secCtx.newPage();
+      const secErrs: string[] = [];
+      secPage.on("pageerror", (e) => secErrs.push(String(e)));
 
-    await secPage.goto(`${ADMIN_URL}/login`, { waitUntil: "networkidle" });
-    await selectCustomOption(secPage, /安全|security/i);
-    await fillBuiltinCaptchaIfPresent(secPage);
-    await secPage.getByRole("button", { name: /本地开发员工模拟登录/ }).click();
-    await secPage.waitForLoadState("networkidle");
-    await secPage.waitForTimeout(400);
-    await secPage.goto(`${ADMIN_URL}/audit`, { waitUntil: "networkidle" });
-    await expect(secPage.getByRole("heading", { name: "安全审计" })).toBeVisible();
-    const auditBody = await secPage.locator("table tbody").innerText();
-    expect(auditBody).not.toContain("—\n—");
-    expect(auditBody).toMatch(/202\d/);
-    await secPage.screenshot({ path: `${SHOTS_DIR}/m8-06-admin-audit-fixed.png`, fullPage: true });
-    expect(secErrs).toEqual([]);
-    await secCtx.close();
+      await secPage.goto(`${ADMIN_URL}/login`, { waitUntil: "networkidle" });
+      await selectCustomOption(secPage, /安全|security/i);
+      await fillBuiltinCaptchaIfPresent(secPage);
+      await secPage.getByRole("button", { name: /本地开发员工模拟登录/ }).click();
+      await secPage.waitForLoadState("networkidle");
+      await secPage.waitForTimeout(400);
+      await secPage.goto(`${ADMIN_URL}/audit`, { waitUntil: "networkidle" });
+      await expect(secPage.getByRole("heading", { name: "安全审计" })).toBeVisible();
+      const auditBody = await secPage.locator("table tbody").innerText();
+      expect(auditBody).not.toContain("—\n—");
+      expect(auditBody).toMatch(/202\d/);
+      await secPage.screenshot({ path: `${SHOTS_DIR}/m8-06-admin-audit-fixed.png`, fullPage: true });
+      expect(secErrs).toEqual([]);
+    } finally {
+      await safeLogoutStaffInFinally(secCtx, ADMIN_URL, {
+        label: "m8-security-cleanup",
+        protectedPath: "/api/v1/staff/me",
+      });
+      await secCtx.close();
+    }
 
     const opsCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN" });
-    const opsPage = await opsCtx.newPage();
-    const opsErrs: string[] = [];
-    opsPage.on("pageerror", (e) => opsErrs.push(String(e)));
+    try {
+      const opsPage = await opsCtx.newPage();
+      const opsErrs: string[] = [];
+      opsPage.on("pageerror", (e) => opsErrs.push(String(e)));
 
-    await opsPage.goto(`${ADMIN_URL}/login`, { waitUntil: "networkidle" });
-    await selectCustomOption(opsPage, /运维|ops/i);
-    await fillBuiltinCaptchaIfPresent(opsPage);
-    await opsPage.getByRole("button", { name: /本地开发员工模拟登录/ }).click();
-    await opsPage.waitForLoadState("networkidle");
-    await opsPage.waitForTimeout(400);
-    await opsPage.goto(`${ADMIN_URL}/flags`, { waitUntil: "networkidle" });
-    const flagsText = await opsPage.locator("main").innerText();
-    expect(flagsText).not.toContain("点击下方按钮创建第一条记录");
-    await opsPage.screenshot({ path: `${SHOTS_DIR}/m8-07-admin-flags-fixed.png`, fullPage: true });
-    expect(opsErrs).toEqual([]);
-    await opsCtx.close();
+      await opsPage.goto(`${ADMIN_URL}/login`, { waitUntil: "networkidle" });
+      await selectCustomOption(opsPage, /运维|ops/i);
+      await fillBuiltinCaptchaIfPresent(opsPage);
+      await opsPage.getByRole("button", { name: /本地开发员工模拟登录/ }).click();
+      await opsPage.waitForLoadState("networkidle");
+      await opsPage.waitForTimeout(400);
+      await opsPage.goto(`${ADMIN_URL}/flags`, { waitUntil: "networkidle" });
+      const flagsText = await opsPage.locator("main").innerText();
+      expect(flagsText).not.toContain("点击下方按钮创建第一条记录");
+      await opsPage.screenshot({ path: `${SHOTS_DIR}/m8-07-admin-flags-fixed.png`, fullPage: true });
+      expect(opsErrs).toEqual([]);
+    } finally {
+      await safeLogoutStaffInFinally(opsCtx, ADMIN_URL, {
+        label: "m8-ops-cleanup",
+        protectedPath: "/api/v1/staff/me",
+      });
+      await opsCtx.close();
+    }
   });
 });
