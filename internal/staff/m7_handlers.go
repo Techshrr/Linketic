@@ -307,10 +307,11 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		var wsID uuid.UUID
 		var amountMinor int64
-		var status, invProviderRef string
+		var status, invProviderRef, invPIRef, invChargeRef string
 		if err := pgtx.QueryRow(r.Context(), `
-			SELECT workspace_id, amount_minor, status, provider_ref FROM invoices WHERE id = $1 FOR UPDATE
-		`, invID).Scan(&wsID, &amountMinor, &status, &invProviderRef); err != nil {
+			SELECT workspace_id, amount_minor, status, provider_ref, COALESCE(payment_intent_ref,''), COALESCE(charge_ref,'')
+			FROM invoices WHERE id = $1 FOR UPDATE
+		`, invID).Scan(&wsID, &amountMinor, &status, &invProviderRef, &invPIRef, &invChargeRef); err != nil {
 			return err
 		}
 
@@ -347,9 +348,21 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 		}
 
 		actualRefundRef := providerRef
-		// ENG-P1-12：BILLING_MODE=stripe 时真实调用 Stripe Refunds API（幂等键复用 request_id）
-		if strings.EqualFold(s.Config.BillingMode, "stripe") && s.StripeRefund != nil && invProviderRef != "" {
-			extRef, err := s.StripeRefund(r.Context(), invProviderRef, input.AmountMinor, reason, strings.TrimSpace(input.RequestID))
+		// ENG-P1-12 / P0-04：优先使用已落库的 charge_ref / payment_intent_ref，旧发票号交由 CreateRefund 先反查 Stripe 发票
+		refundTargetRef := invChargeRef
+		if refundTargetRef == "" {
+			refundTargetRef = invPIRef
+		}
+		if refundTargetRef == "" {
+			refundTargetRef = invProviderRef
+		}
+		allowExternalRefund := strings.EqualFold(s.Config.BillingMode, "stripe") && s.Config.AllowPaidCheckout
+		if s.Settings != nil {
+			rt := s.Settings.EffectivePayments(r.Context())
+			allowExternalRefund = rt.EffectiveMode == "live" && !rt.EnvLocked
+		}
+		if allowExternalRefund && s.StripeRefund != nil && refundTargetRef != "" {
+			extRef, err := s.StripeRefund(r.Context(), refundTargetRef, input.AmountMinor, reason, strings.TrimSpace(input.RequestID))
 			if err != nil {
 				return err
 			}

@@ -93,4 +93,63 @@ func TestClamAVAndHTTPScanners(t *testing.T) {
 	if !strings.Contains(cs.Mode(), "clamav") {
 		t.Fatalf("unexpected mode: %q", cs.Mode())
 	}
+
+	// P0-06：验证 200 KiB 文件全量流式扫描（绝非仅 64 KiB 头部样本）与 150 KiB 处恶意特征检出
+	var receivedBytes int64
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		cmd := make([]byte, 10)
+		_, _ = io.ReadFull(conn, cmd)
+		var lenBuf [4]byte
+		for {
+			if _, err := io.ReadFull(conn, lenBuf[:]); err != nil {
+				return
+			}
+			n := binary.BigEndian.Uint32(lenBuf[:])
+			if n == 0 {
+				break
+			}
+			k, _ := io.CopyN(io.Discard, conn, int64(n))
+			receivedBytes += k
+		}
+		_, _ = conn.Write([]byte("stream: OK\x00"))
+	}()
+	fullData := bytes.Repeat([]byte("Z"), 200*1024)
+	csFull, _ := NewClamAVScanner(ln.Addr().String())
+	resFull, err := csFull.Scan(context.Background(), ScanRequest{
+		Filename:    "big.bin",
+		SizeBytes:   int64(len(fullData)),
+		SampleBytes: fullData[:64*1024],
+		OpenContent: func(context.Context) (io.ReadCloser, int64, error) {
+			return io.NopCloser(bytes.NewReader(fullData)), int64(len(fullData)), nil
+		},
+	})
+	if err != nil || resFull.Verdict != VerdictClean || !resFull.FullScan || resFull.BytesScanned != int64(len(fullData)) || receivedBytes != int64(len(fullData)) {
+		t.Fatalf("ClamAV 全量流式扫描字节数不匹配: res=%+v received=%d err=%v", resFull, receivedBytes, err)
+	}
+
+	// 在 150 KiB 处埋入测试特征串（远超 64 KiB 头部样本）
+	payloadMal := bytes.Repeat([]byte("B"), 200*1024)
+	copy(payloadMal[150*1024:], []byte("LINKETIC-TEST-MALWARE"))
+	fx, _ := NewFixtureScanner("test")
+	resMal, err := fx.Scan(context.Background(), ScanRequest{
+		Filename:    "clean-name.bin",
+		SizeBytes:   int64(len(payloadMal)),
+		SampleBytes: payloadMal[:64*1024],
+		OpenContent: func(context.Context) (io.ReadCloser, int64, error) {
+			return io.NopCloser(bytes.NewReader(payloadMal)), int64(len(payloadMal)), nil
+		},
+	})
+	if err != nil || resMal.Verdict != VerdictRejected {
+		t.Fatalf("全量扫描必须检出 150 KiB 处的测试恶意特征: res=%+v err=%v", resMal, err)
+	}
 }

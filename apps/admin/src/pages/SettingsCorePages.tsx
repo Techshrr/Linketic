@@ -16,6 +16,28 @@ import { SettingsLayout } from "../components/SettingsNav";
 import { useStaffAuth } from "../lib/staffAuth";
 import { StaffApiError, staffFetch } from "../lib/staffClient";
 
+export interface SettingsRuntimeMeta {
+  apply_mode: "realtime" | "restart_required" | string;
+  env_locked: boolean;
+  effective_summary: string;
+}
+
+export function RuntimeMetaBanner({ meta }: { meta?: SettingsRuntimeMeta }) {
+  if (!meta) return null;
+  const isRestart = meta.apply_mode === "restart_required";
+  return (
+    <Alert tone={meta.env_locked ? "warn" : "info"}>
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <StatusBadge
+          tone={meta.env_locked ? "warn" : isRestart ? "neutral" : "ok"}
+          label={meta.env_locked ? "受环境总开关限制" : isRestart ? "需重启生效" : "即时生效"}
+        />
+        <span>{meta.effective_summary}</span>
+      </div>
+    </Alert>
+  );
+}
+
 function formatUpdatedAt(iso: string | undefined): string {
   if (!iso) return "尚未自定义保存（当前使用环境变量默认值）";
   const d = new Date(iso);
@@ -66,6 +88,7 @@ interface GeneralSettingsData {
   };
   version: number;
   updated_at?: string;
+  runtime_meta?: SettingsRuntimeMeta;
 }
 
 export function GeneralSettingsPage() {
@@ -198,6 +221,7 @@ export function GeneralSettingsPage() {
         {!canEdit ? (
           <Alert tone="info">当前角色仅具备只读查看权限；修改系统设置须使用超级管理员账号。</Alert>
         ) : null}
+        <RuntimeMetaBanner meta={data?.runtime_meta} />
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
         {query.isError ? (
@@ -686,6 +710,7 @@ export function MailSettingsPage() {
     <SettingsLayout title="邮件服务" subtitle="事务邮件投递通道与实时连通性测试">
       <div className="space-y-5">
         {!canEdit ? <Alert tone="info">当前角色仅具备只读查看权限；修改通道与发送测试邮件须超级管理员权限。</Alert> : null}
+        <RuntimeMetaBanner meta={(data as { runtime_meta?: SettingsRuntimeMeta } | undefined)?.runtime_meta} />
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
         {query.isError ? (
@@ -1006,6 +1031,7 @@ export function PaymentsSettingsPage() {
     <SettingsLayout title="支付渠道" subtitle="计费模式、Stripe、支付宝与微信支付加密配置">
       <div className="space-y-5">
         {!canEdit ? <Alert tone="info">当前角色仅具备只读查看权限；修改支付渠道须超级管理员权限。</Alert> : null}
+        <RuntimeMetaBanner meta={(data as { runtime_meta?: SettingsRuntimeMeta } | undefined)?.runtime_meta} />
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
         {query.isError ? (

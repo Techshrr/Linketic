@@ -465,15 +465,16 @@ func (s *Service) HandleUpgradePreflight(w http.ResponseWriter, r *http.Request)
 		checks = append(checks, checkItem{Key: "redis", Label: "Redis 缓存与队列", Status: "ok", Detail: "Redis 响应正常"})
 	}
 
-	// 3. 磁盘剩余空间 (>= 512MB)
+	// 3. 磁盘剩余空间 (>= 512MB；未知或无法读取一律 fail，绝不静默放行)
 	freeBytes := queryDiskFreeBytes(s.upgradeBaseDir())
-	if freeBytes > 0 && freeBytes < minDiskFreeBytes {
+	if freeBytes <= 0 {
+		checks = append(checks, checkItem{Key: "disk", Label: "可用磁盘空间", Status: "fail", Detail: "无法探测挂载目录剩余磁盘空间，已按安全默认阻断正式升级"})
+		allOK = false
+	} else if freeBytes < minDiskFreeBytes {
 		checks = append(checks, checkItem{Key: "disk", Label: "可用磁盘空间", Status: "fail", Detail: fmt.Sprintf("可用空间仅 %d MB（要求 >= 512 MB）", freeBytes/(1<<20))})
 		allOK = false
-	} else if freeBytes > 0 {
-		checks = append(checks, checkItem{Key: "disk", Label: "可用磁盘空间", Status: "ok", Detail: fmt.Sprintf("剩余可用空间约 %.1f GB", float64(freeBytes)/(1<<30))})
 	} else {
-		checks = append(checks, checkItem{Key: "disk", Label: "可用磁盘空间", Status: "ok", Detail: "已检测到可用挂载目录（跨平台跳过 statfs）"})
+		checks = append(checks, checkItem{Key: "disk", Label: "可用磁盘空间", Status: "ok", Detail: fmt.Sprintf("剩余可用空间约 %.1f GB", float64(freeBytes)/(1<<30))})
 	}
 
 	// 4. 无并发升级锁
@@ -489,11 +490,13 @@ func (s *Service) HandleUpgradePreflight(w http.ResponseWriter, r *http.Request)
 		checks = append(checks, checkItem{Key: "lock", Label: "并发升级互斥锁", Status: "ok", Detail: "空闲，无并发升级任务"})
 	}
 
-	// 5. 升级助手脚本
+	// 5. 升级助手脚本与环境总开关 UPGRADE_ALLOW_LIVE_EXEC
 	if strings.TrimSpace(s.Config.UpgradeHelperCmd) == "" {
 		checks = append(checks, checkItem{Key: "helper", Label: "升级执行助手（UPGRADE_HELPER_CMD）", Status: "warn", Detail: "未配置真实执行助手，当前仅支持预检、上传校验与演练模式（Dry-run）"})
+	} else if !s.Config.UpgradeAllowLiveExec {
+		checks = append(checks, checkItem{Key: "helper", Label: "升级执行助手（UPGRADE_HELPER_CMD）", Status: "warn", Detail: "已配置助手，但环境总开关 UPGRADE_ALLOW_LIVE_EXEC=false，已按安全默认暂停正式在线升级"})
 	} else {
-		checks = append(checks, checkItem{Key: "helper", Label: "升级执行助手（UPGRADE_HELPER_CMD）", Status: "ok", Detail: "已配置外部原子升级助手"})
+		checks = append(checks, checkItem{Key: "helper", Label: "升级执行助手（UPGRADE_HELPER_CMD）", Status: "ok", Detail: "已配置外部原子升级助手且环境允许执行"})
 	}
 
 	// 6. 暂存与备份目录可写
@@ -657,6 +660,10 @@ func (s *Service) HandleExecuteUpgrade(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteBadRequest(w, r, "升级来源仅支持 online 或 upload。", nil)
 		return
 	}
+	if !input.DryRun && !s.Config.UpgradeAllowLiveExec {
+		httpapi.WriteConflict(w, r, "upgrade_live_disabled", "已暂停正式在线升级", "环境总开关 UPGRADE_ALLOW_LIVE_EXEC=false。请先使用「演练模式（Dry-run）」验证或按 ops/DEPLOYMENT.md 执行人工受控升级。")
+		return
+	}
 	if !input.DryRun && strings.TrimSpace(s.Config.UpgradeHelperCmd) == "" {
 		httpapi.WriteConflict(w, r, "helper_not_configured", "未配置真实升级执行助手", "当前节点未配置 UPGRADE_HELPER_CMD，无法执行进程外原子替换；请先勾选「演练模式（Dry-run）」体验完整流程，或在宿主机部署 ops/upgrade/linketic-upgrade.sh。")
 		return
@@ -802,6 +809,10 @@ func (s *Service) HandleRollbackUpgrade(w http.ResponseWriter, r *http.Request) 
 		httpapi.WriteConflict(w, r, "backup_missing", "该记录无可用备份快照", "仅具备有效备份路径的历史升级记录支持一键回滚。")
 		return
 	}
+	if !s.Config.UpgradeAllowLiveExec {
+		httpapi.WriteConflict(w, r, "upgrade_live_disabled", "已暂停在线自动回滚", "环境总开关 UPGRADE_ALLOW_LIVE_EXEC=false，请在宿主机核验备份清单后执行受控恢复。")
+		return
+	}
 	if strings.TrimSpace(s.Config.UpgradeHelperCmd) == "" {
 		httpapi.WriteConflict(w, r, "helper_not_configured", "未配置真实升级执行助手", "当前节点未配置 UPGRADE_HELPER_CMD，请在宿主机执行回滚脚本。")
 		return
@@ -844,6 +855,4 @@ func (s *Service) HandleGetUpgradeRun(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, item)
 }
 
-func queryDiskFreeBytes(_ string) int64 {
-	return 0
-}
+

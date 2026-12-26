@@ -26,6 +26,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/logx"
 	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/tx"
+	"github.com/linketic/linketic/internal/settings"
 )
 
 const (
@@ -85,6 +86,66 @@ type Service struct {
 	Cipher        *crypto.Cipher
 	WebhookSecret string
 	Stripe        *StripeClient
+	Settings      *settings.Service
+}
+
+func (s *Service) effectivePayments(ctx context.Context) settings.PaymentsRuntime {
+	if s.Settings != nil {
+		return s.Settings.EffectivePayments(ctx)
+	}
+	mode := strings.ToLower(strings.TrimSpace(s.Config.BillingMode))
+	rt := settings.PaymentsRuntime{
+		BillingMode:          mode,
+		EffectiveMode:        "disabled",
+		DBAllowPaidCheckout:  s.Config.AllowPaidCheckout,
+		EnvAllowPaidCheckout: s.Config.AllowPaidCheckout,
+		StripeSecretKey:      s.Config.StripeSecretKey,
+		StripeWebhookSecret:  s.WebhookSecret,
+		StripeAPIBaseURL:     s.Config.StripeAPIBaseURL,
+	}
+	switch {
+	case (mode == "fixture" || mode == "sandbox") && s.Config.IsDevOrTest():
+		rt.EffectiveMode = "sandbox"
+		rt.EffectiveAllowPaid = true
+	case mode == "stripe" && s.Config.AllowPaidCheckout && s.Stripe != nil:
+		rt.EffectiveMode = "live"
+		rt.EffectiveAllowPaid = true
+	default:
+		rt.DisabledReason = "当前环境未开启结账功能。"
+	}
+	return rt
+}
+
+func (s *Service) effectiveStripeClient(ctx context.Context, rt settings.PaymentsRuntime) (*StripeClient, error) {
+	if s.Stripe != nil && s.Settings == nil {
+		return s.Stripe, nil
+	}
+	if rt.StripeSecretKey == "" {
+		if s.Stripe != nil {
+			return s.Stripe, nil
+		}
+		return nil, errors.New("缺少 Stripe Secret Key")
+	}
+	if s.Stripe != nil && s.Stripe.SecretKey == rt.StripeSecretKey &&
+		strings.TrimRight(s.Stripe.BaseURL, "/") == strings.TrimRight(nonEmptyStr(rt.StripeAPIBaseURL, defaultStripeAPIBaseURL), "/") {
+		if len(rt.StripePriceMap) > 0 {
+			s.Stripe.PriceMap = rt.StripePriceMap
+		}
+		return s.Stripe, nil
+	}
+	pmBytes, _ := json.Marshal(rt.StripePriceMap)
+	cli, err := NewStripeClient(rt.StripeSecretKey, rt.StripeAPIBaseURL, string(pmBytes))
+	if err != nil {
+		return nil, err
+	}
+	return cli, nil
+}
+
+func nonEmptyStr(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return strings.TrimSpace(a)
+	}
+	return b
 }
 
 // NewService 初始化计费服务；生产模式禁止使用 fixture 或缺失 STRIPE_WEBHOOK_SECRET/STRIPE_SECRET_KEY。
@@ -405,8 +466,20 @@ func (s *Service) HandleCheckout(w http.ResponseWriter, r *http.Request) {
 	_ = s.Pool.QueryRow(r.Context(), `SELECT slug FROM workspaces WHERE id = $1`, wid).Scan(&wsSlug)
 	billingURL := strings.TrimRight(s.Config.AppOrigin, "/") + "/w/" + wsSlug + "/billing"
 
-	if strings.EqualFold(s.Config.BillingMode, "stripe") && s.Stripe != nil {
-		priceID, ok := s.Stripe.ResolvePriceID(tier, cur, input.Period)
+	rt := s.effectivePayments(r.Context())
+	if !rt.EffectiveAllowPaid || rt.EffectiveMode == "disabled" {
+		httpapi.WriteForbidden(w, r, "checkout_disabled", "暂未开放结账", nonEmptyStr(rt.DisabledReason, "当前环境或后台设置未开启结账功能。"))
+		return
+	}
+
+	if rt.EffectiveMode == "live" {
+		stripeCli, err := s.effectiveStripeClient(r.Context(), rt)
+		if err != nil || stripeCli == nil {
+			httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "temporarily_unavailable",
+				"支付渠道未就绪", "当前环境尚未配置有效的 Stripe 凭据，请联系管理员。", nil)
+			return
+		}
+		priceID, ok := stripeCli.ResolvePriceID(tier, cur, input.Period)
 		if !ok {
 			httpapi.WriteBadRequest(w, r, "当前套餐/币种/周期未配置对应的 Stripe 价格标识。", nil)
 			return
@@ -417,19 +490,28 @@ func (s *Service) HandleCheckout(w http.ResponseWriter, r *http.Request) {
 		if idempKey == "" {
 			idempKey = id.NewV7().String()
 		}
-		checkoutURL, err := s.Stripe.CreateCheckoutSession(r.Context(), CheckoutSessionParams{
+		sessionID, checkoutURL, err := stripeCli.CreateCheckoutSessionWithID(r.Context(), CheckoutSessionParams{
 			WorkspaceID: wid.String(),
 			PlanID:      planID.String(),
 			PriceID:     priceID,
 			CustomerRef: custRef,
 			Method:      input.Method,
 			Mode:        input.Mode,
+			Period:      input.Period,
 			SuccessURL:  billingURL + "?checkout=success",
 			CancelURL:   billingURL + "?checkout=cancelled",
 		}, idempKey)
 		if err != nil {
 			httpx.WriteProblem(w, r, http.StatusBadGateway, "provider_error", "创建结账会话失败", "支付渠道暂时不可用，请稍后重试。", nil)
 			return
+		}
+		if sessionID != "" {
+			_, _ = s.Pool.Exec(r.Context(), `
+				INSERT INTO billing_checkout_sessions (
+					id, workspace_id, plan_id, provider, session_ref, customer_ref, mode, period, currency, method, status, created_by
+				) VALUES ($1,$2,$3,'stripe',$4,$5,$6,$7,$8,$9,'open',$10)
+				ON CONFLICT (session_ref) DO NOTHING
+			`, id.NewV7(), wid, planID, sessionID, custRef, input.Mode, input.Period, cur, input.Method, p.UserID)
 		}
 		_, _ = audit.Record(r.Context(), s.Pool, audit.Entry{
 			WorkspaceID: &wid, ActorKind: "user", ActorID: &p.UserID,
@@ -438,13 +520,14 @@ func (s *Service) HandleCheckout(w http.ResponseWriter, r *http.Request) {
 			Facts: map[string]any{
 				"tier": tier, "period": input.Period, "currency": cur,
 				"method": input.Method, "mode": input.Mode, "sandbox": false,
+				"session_ref": sessionID,
 			},
 		})
 		httpx.WriteJSON(w, http.StatusOK, map[string]string{"url": checkoutURL})
 		return
 	}
 
-	if !s.Config.IsDevOrTest() || s.Config.BillingMode != "fixture" {
+	if !s.Config.IsDevOrTest() || rt.EffectiveMode != "sandbox" {
 		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "temporarily_unavailable",
 			"支付渠道未就绪", "当前环境尚未配置真实支付渠道，请联系管理员。", nil)
 		return
@@ -475,9 +558,16 @@ func (s *Service) HandlePortal(w http.ResponseWriter, r *http.Request) {
 	if !s.requireStepUp(w, r, p) {
 		return
 	}
-	if strings.EqualFold(s.Config.BillingMode, "stripe") && s.Stripe != nil {
+	rt := s.effectivePayments(r.Context())
+	if rt.EffectiveMode == "live" {
+		stripeCli, err := s.effectiveStripeClient(r.Context(), rt)
+		if err != nil || stripeCli == nil {
+			httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "temporarily_unavailable",
+				"支付管理暂不可用", "当前环境尚未配置有效的 Stripe 凭据。", nil)
+			return
+		}
 		var custRef, wsSlug string
-		err := s.Pool.QueryRow(r.Context(), `
+		err = s.Pool.QueryRow(r.Context(), `
 			SELECT s.customer_ref, w.slug FROM subscriptions s
 			JOIN workspaces w ON w.id = s.workspace_id
 			WHERE s.workspace_id = $1 AND s.provider = 'stripe' AND s.customer_ref <> ''
@@ -492,7 +582,7 @@ func (s *Service) HandlePortal(w http.ResponseWriter, r *http.Request) {
 		if idempKey == "" {
 			idempKey = id.NewV7().String()
 		}
-		portalURL, err := s.Stripe.CreatePortalSession(r.Context(), custRef, retURL, idempKey)
+		portalURL, err := stripeCli.CreatePortalSession(r.Context(), custRef, retURL, idempKey)
 		if err != nil {
 			httpx.WriteProblem(w, r, http.StatusBadGateway, "provider_error", "打开支付门户失败", "支付渠道暂时不可用，请稍后重试。", nil)
 			return
@@ -500,9 +590,9 @@ func (s *Service) HandlePortal(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]string{"url": portalURL})
 		return
 	}
-	if !s.Config.IsDevOrTest() || s.Config.BillingMode != "fixture" {
+	if !s.Config.IsDevOrTest() || rt.EffectiveMode != "sandbox" {
 		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "temporarily_unavailable",
-			"支付管理暂不可用", "当前环境尚未接入真实支付渠道。", nil)
+			"支付管理暂不可用", nonEmptyStr(rt.DisabledReason, "当前环境尚未接入真实支付渠道。"), nil)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]string{
@@ -534,9 +624,14 @@ func (s *Service) HandleCancelPlan(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		if strings.EqualFold(s.Config.BillingMode, "stripe") && s.Stripe != nil && provider == "stripe" && extID != "" {
-			if err := s.Stripe.SetCancelAtPeriodEnd(r.Context(), extID, true, "cancel:"+subID.String()); err != nil {
-				return err
+		rt := s.effectivePayments(r.Context())
+		if rt.EffectiveMode == "live" && provider == "stripe" && extID != "" {
+			if stripeCli, sErr := s.effectiveStripeClient(r.Context(), rt); sErr == nil && stripeCli != nil {
+				if err := stripeCli.SetCancelAtPeriodEnd(r.Context(), extID, true, "cancel:"+subID.String()); err != nil {
+					return err
+				}
+			} else if sErr != nil {
+				return sErr
 			}
 		}
 		if _, err := pgtx.Exec(r.Context(), `UPDATE subscriptions SET cancel_at_end = true WHERE id = $1`, subID); err != nil {
@@ -593,9 +688,14 @@ func (s *Service) HandleResumePlan(w http.ResponseWriter, r *http.Request) {
 		`, wid).Scan(&subID, &provider, &extID); err != nil {
 			return err
 		}
-		if strings.EqualFold(s.Config.BillingMode, "stripe") && s.Stripe != nil && provider == "stripe" && extID != "" {
-			if err := s.Stripe.SetCancelAtPeriodEnd(r.Context(), extID, false, "resume:"+subID.String()); err != nil {
-				return err
+		rt := s.effectivePayments(r.Context())
+		if rt.EffectiveMode == "live" && provider == "stripe" && extID != "" {
+			if stripeCli, sErr := s.effectiveStripeClient(r.Context(), rt); sErr == nil && stripeCli != nil {
+				if err := stripeCli.SetCancelAtPeriodEnd(r.Context(), extID, false, "resume:"+subID.String()); err != nil {
+					return err
+				}
+			} else if sErr != nil {
+				return sErr
 			}
 		}
 		if _, err := pgtx.Exec(r.Context(), `UPDATE subscriptions SET cancel_at_end = false WHERE id = $1`, subID); err != nil {

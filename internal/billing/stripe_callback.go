@@ -35,19 +35,25 @@ type stripeEvent struct {
 }
 
 type stripeEventObject struct {
-	ID             string            `json:"id"`
-	Customer       string            `json:"customer"`
-	Subscription   string            `json:"subscription"`
-	Invoice        string            `json:"invoice"`
-	AmountPaid     int64             `json:"amount_paid"`
-	AmountRefunded int64             `json:"amount_refunded"`
-	Amount         int64             `json:"amount"`
-	Currency       string            `json:"currency"`
-	Status         string            `json:"status"`
-	PeriodStart    int64             `json:"period_start"`
-	PeriodEnd      int64             `json:"period_end"`
-	CancelAtEnd    bool              `json:"cancel_at_period_end"`
-	Metadata       map[string]string `json:"metadata"`
+	ID                string            `json:"id"`
+	ClientReferenceID string            `json:"client_reference_id"`
+	Customer          string            `json:"customer"`
+	Subscription      string            `json:"subscription"`
+	Invoice           string            `json:"invoice"`
+	PaymentIntent     string            `json:"payment_intent"`
+	Charge            string            `json:"charge"`
+	PaymentStatus     string            `json:"payment_status"`
+	Mode              string            `json:"mode"`
+	AmountPaid        int64             `json:"amount_paid"`
+	AmountTotal       int64             `json:"amount_total"`
+	AmountRefunded    int64             `json:"amount_refunded"`
+	Amount            int64             `json:"amount"`
+	Currency          string            `json:"currency"`
+	Status            string            `json:"status"`
+	PeriodStart       int64             `json:"period_start"`
+	PeriodEnd         int64             `json:"period_end"`
+	CancelAtEnd       bool              `json:"cancel_at_period_end"`
+	Metadata          map[string]string `json:"metadata"`
 }
 
 // VerifyStripeSignature 严格校验 Stripe-Signature 请求头（t=<unix>,v1=<hex_hmac_sha256>）。
@@ -111,7 +117,13 @@ func (s *Service) HandleStripeCallback(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteBadRequest(w, r, "无法读取回调请求体。", nil)
 		return
 	}
-	if !VerifyStripeSignature(raw, r.Header.Get("Stripe-Signature"), s.WebhookSecret, time.Now().UTC()) {
+	whSecret := s.WebhookSecret
+	if s.Settings != nil {
+		if rt := s.Settings.EffectivePayments(r.Context()); rt.StripeWebhookSecret != "" {
+			whSecret = rt.StripeWebhookSecret
+		}
+	}
+	if !VerifyStripeSignature(raw, r.Header.Get("Stripe-Signature"), whSecret, time.Now().UTC()) {
 		httpx.WriteProblem(w, r, http.StatusUnauthorized, "invalid_signature", "回调签名无效", "Stripe 回调签名或时间戳校验未通过。", nil)
 		return
 	}
@@ -135,27 +147,43 @@ func (s *Service) HandleStripeCallback(w http.ResponseWriter, r *http.Request) {
 			"event_created": eventTime.Unix(),
 		})
 		tag, err := pgtx.Exec(r.Context(), `
-			INSERT INTO provider_events (provider, event_id, kind, object_ref, minimal_payload)
-			VALUES ('stripe', $1, $2, $3, $4)
+			INSERT INTO provider_events (provider, event_id, kind, object_ref, minimal_payload, status)
+			VALUES ('stripe', $1, $2, $3, $4, 'processing')
 			ON CONFLICT (provider, event_id) DO NOTHING
 		`, ev.ID, ev.Type, ev.Data.Object.ID, minimal)
 		if err != nil {
 			return err
 		}
 		if tag.RowsAffected() == 0 {
-			duplicate = true
-			return nil
+			// 若先前为 needs_reconciliation 或 failed，允许重投恢复处理
+			var prevStatus string
+			_ = pgtx.QueryRow(r.Context(), `SELECT status FROM provider_events WHERE provider='stripe' AND event_id=$1`, ev.ID).Scan(&prevStatus)
+			if prevStatus != "needs_reconciliation" && prevStatus != "failed" {
+				duplicate = true
+				return nil
+			}
+			_, _ = pgtx.Exec(r.Context(), `UPDATE provider_events SET retry_count = retry_count + 1 WHERE provider='stripe' AND event_id=$1`, ev.ID)
 		}
 
 		if err := s.applyStripeEvent(r.Context(), pgtx, ev, eventTime); err != nil {
 			return err
 		}
 		_, err = pgtx.Exec(r.Context(), `
-			UPDATE provider_events SET processed_at = now() WHERE provider = 'stripe' AND event_id = $1
+			UPDATE provider_events SET processed_at = now(), status = 'processed', error_detail = '' WHERE provider = 'stripe' AND event_id = $1
 		`, ev.ID)
 		return err
 	})
 	if err != nil {
+		if errors.Is(err, errNeedsReconciliation) {
+			// 记录需对账状态并返 500，让 Stripe 回调重试或运维人工核对，严禁静默返 200 吞单
+			_, _ = s.Pool.Exec(r.Context(), `
+				INSERT INTO provider_events (provider, event_id, kind, object_ref, minimal_payload, status, error_detail)
+				VALUES ('stripe', $1, $2, $3, '{}'::jsonb, 'needs_reconciliation', $4)
+				ON CONFLICT (provider, event_id) DO UPDATE SET status = 'needs_reconciliation', error_detail = EXCLUDED.error_detail, processed_at = NULL, retry_count = provider_events.retry_count + 1
+			`, ev.ID, ev.Type, ev.Data.Object.ID, "missing_workspace_association")
+			httpx.WriteProblem(w, r, http.StatusInternalServerError, "reconciliation_required", "回调关联待对账", "暂未能匹配对应工作空间，已进入重试与对账队列。", nil)
+			return
+		}
 		if errors.Is(err, errBadStripeRef) {
 			httpapi.WriteBadRequest(w, r, "回调事件缺少必要的工作空间或套餐标识。", nil)
 			return
@@ -166,7 +194,10 @@ func (s *Service) HandleStripeCallback(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "duplicate": duplicate})
 }
 
-var errBadStripeRef = errors.New("bad_stripe_ref")
+var (
+	errBadStripeRef        = errors.New("bad_stripe_ref")
+	errNeedsReconciliation = errors.New("needs_reconciliation")
+)
 
 func (s *Service) applyStripeEvent(ctx context.Context, pgtx pgx.Tx, ev stripeEvent, eventTime time.Time) error {
 	obj := ev.Data.Object
@@ -177,21 +208,42 @@ func (s *Service) applyStripeEvent(ctx context.Context, pgtx pgx.Tx, ev stripeEv
 			return errBadStripeRef
 		}
 		wid = parsed
-	} else {
-		// 从已有订阅或发票反查工作空间
-		if obj.Subscription != "" {
+	} else if rawRef := strings.TrimSpace(obj.ClientReferenceID); rawRef != "" {
+		if parsed, err := uuid.Parse(rawRef); err == nil {
+			wid = parsed
+		}
+	}
+	if wid == uuid.Nil {
+		// 从 checkout_sessions、已有订阅或发票（含 payment_intent / charge）多路反查工作空间
+		if obj.ID != "" && ev.Type == "checkout.session.completed" {
+			_ = pgtx.QueryRow(ctx, `SELECT workspace_id FROM billing_checkout_sessions WHERE provider='stripe' AND session_ref=$1`, obj.ID).Scan(&wid)
+		}
+		if wid == uuid.Nil && obj.Subscription != "" {
 			_ = pgtx.QueryRow(ctx, `SELECT workspace_id FROM subscriptions WHERE provider='stripe' AND external_id=$1`, obj.Subscription).Scan(&wid)
+		}
+		if wid == uuid.Nil && obj.Subscription != "" {
+			_ = pgtx.QueryRow(ctx, `SELECT workspace_id FROM billing_checkout_sessions WHERE provider='stripe' AND subscription_ref=$1 ORDER BY created_at DESC LIMIT 1`, obj.Subscription).Scan(&wid)
 		}
 		if wid == uuid.Nil && obj.Invoice != "" {
 			_ = pgtx.QueryRow(ctx, `SELECT workspace_id FROM invoices WHERE provider_ref=$1`, obj.Invoice).Scan(&wid)
 		}
+		if wid == uuid.Nil && obj.PaymentIntent != "" {
+			_ = pgtx.QueryRow(ctx, `SELECT workspace_id FROM invoices WHERE payment_intent_ref=$1 LIMIT 1`, obj.PaymentIntent).Scan(&wid)
+		}
+		if wid == uuid.Nil && obj.Charge != "" {
+			_ = pgtx.QueryRow(ctx, `SELECT workspace_id FROM invoices WHERE charge_ref=$1 LIMIT 1`, obj.Charge).Scan(&wid)
+		}
 		if wid == uuid.Nil && obj.ID != "" {
-			_ = pgtx.QueryRow(ctx, `SELECT workspace_id FROM invoices WHERE provider_ref=$1`, obj.ID).Scan(&wid)
+			_ = pgtx.QueryRow(ctx, `SELECT workspace_id FROM invoices WHERE provider_ref=$1 OR payment_intent_ref=$1 OR charge_ref=$1 LIMIT 1`, obj.ID).Scan(&wid)
 		}
 	}
 	if wid == uuid.Nil {
-		// 无关或测试 ping 事件，记录去重后直接确认
-		return nil
+		switch ev.Type {
+		case "checkout.session.completed", "invoice.paid", "invoice.payment_failed", "charge.refunded":
+			return errNeedsReconciliation
+		default:
+			return nil
+		}
 	}
 
 	// 按固定锁序锁定工作空间，串行化所有计费状态变更（AT-054/AT-055）
@@ -200,6 +252,8 @@ func (s *Service) applyStripeEvent(ctx context.Context, pgtx pgx.Tx, ev stripeEv
 	}
 
 	switch ev.Type {
+	case "checkout.session.completed":
+		return s.handleCheckoutSessionCompleted(ctx, pgtx, wid, obj, eventTime)
 	case "invoice.paid":
 		return s.handleInvoicePaid(ctx, pgtx, wid, obj, eventTime)
 	case "invoice.payment_failed":
@@ -213,6 +267,98 @@ func (s *Service) applyStripeEvent(ctx context.Context, pgtx pgx.Tx, ev stripeEv
 	default:
 		return nil
 	}
+}
+
+func (s *Service) handleCheckoutSessionCompleted(ctx context.Context, pgtx pgx.Tx, wid uuid.UUID, obj stripeEventObject, eventTime time.Time) error {
+	sessRef := strings.TrimSpace(obj.ID)
+	planID, ok := s.resolvePlanID(ctx, pgtx, obj)
+	period := strings.ToLower(strings.TrimSpace(obj.Metadata["period"]))
+	if !ok && sessRef != "" {
+		var dbPlan uuid.UUID
+		var dbPeriod string
+		if err := pgtx.QueryRow(ctx, `SELECT plan_id, period FROM billing_checkout_sessions WHERE session_ref=$1`, sessRef).Scan(&dbPlan, &dbPeriod); err == nil {
+			planID = dbPlan
+			if period == "" {
+				period = dbPeriod
+			}
+			ok = true
+		}
+	}
+	if !ok {
+		_ = pgtx.QueryRow(ctx, `SELECT plan_id FROM workspaces WHERE id = $1`, wid).Scan(&planID)
+	}
+	if period != "year" {
+		period = "month"
+	}
+	mode := obj.Metadata["mode"]
+	if mode != "prepaid" && obj.Mode == "payment" {
+		mode = "prepaid"
+	} else if mode != "prepaid" {
+		mode = "recurring"
+	}
+
+	if sessRef != "" {
+		_, _ = pgtx.Exec(ctx, `
+			INSERT INTO billing_checkout_sessions (
+				id, workspace_id, plan_id, provider, session_ref, customer_ref, subscription_ref, payment_intent_ref, invoice_ref, mode, period, currency, method, status, completed_at
+			) VALUES ($1,$2,$3,'stripe',$4,$5,$6,$7,$8,$9,$10,$11,'card','completed',now())
+			ON CONFLICT (session_ref) DO UPDATE SET
+				customer_ref = CASE WHEN EXCLUDED.customer_ref <> '' THEN EXCLUDED.customer_ref ELSE billing_checkout_sessions.customer_ref END,
+				subscription_ref = CASE WHEN EXCLUDED.subscription_ref <> '' THEN EXCLUDED.subscription_ref ELSE billing_checkout_sessions.subscription_ref END,
+				payment_intent_ref = CASE WHEN EXCLUDED.payment_intent_ref <> '' THEN EXCLUDED.payment_intent_ref ELSE billing_checkout_sessions.payment_intent_ref END,
+				invoice_ref = CASE WHEN EXCLUDED.invoice_ref <> '' THEN EXCLUDED.invoice_ref ELSE billing_checkout_sessions.invoice_ref END,
+				status = 'completed',
+				completed_at = COALESCE(billing_checkout_sessions.completed_at, now())
+		`, id.NewV7(), wid, planID, sessRef, obj.Customer, obj.Subscription, obj.PaymentIntent, obj.Invoice, mode, period, strings.ToUpper(nonEmpty(obj.Currency, "USD")))
+	}
+
+	// 订阅首单：建立 subscriptions 关联，供后续无 metadata 的 invoice.paid 精确反查
+	if obj.Subscription != "" {
+		periodStart := eventTime
+		periodEnd := eventTime.AddDate(0, 1, 0)
+		if period == "year" {
+			periodEnd = eventTime.AddDate(1, 0, 0)
+		}
+		_, err := pgtx.Exec(ctx, `
+			INSERT INTO subscriptions (id, workspace_id, plan_id, provider, external_id, customer_ref, status, mode, period_start, period_end, cancel_at_end)
+			VALUES ($1,$2,$3,'stripe',$4,$5,'active',$6,$7,$8,false)
+			ON CONFLICT (provider, external_id) DO UPDATE SET
+				customer_ref = CASE WHEN EXCLUDED.customer_ref <> '' THEN EXCLUDED.customer_ref ELSE subscriptions.customer_ref END
+		`, id.NewV7(), wid, planID, obj.Subscription, obj.Customer, mode, periodStart, periodEnd)
+		return err
+	}
+
+	// 单次预付首单：若 payment_status=paid，立即建发票（记录 payment_intent_ref）并开通权益
+	if mode == "prepaid" && strings.EqualFold(obj.PaymentStatus, "paid") {
+		invRef := obj.Invoice
+		if invRef == "" {
+			invRef = sessRef
+		}
+		periodStart := eventTime
+		periodEnd := eventTime.AddDate(0, 1, 0)
+		if period == "year" {
+			periodEnd = eventTime.AddDate(1, 0, 0)
+		}
+		invID := id.NewV7()
+		amt := obj.AmountTotal
+		if amt == 0 {
+			amt = obj.AmountPaid
+		}
+		cur := strings.ToUpper(nonEmpty(obj.Currency, "USD"))
+		_, _ = pgtx.Exec(ctx, `
+			INSERT INTO invoices (id, workspace_id, provider_ref, payment_intent_ref, charge_ref, checkout_session_ref, amount_minor, currency, status)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'paid')
+			ON CONFLICT (provider_ref) DO NOTHING
+		`, invID, wid, invRef, obj.PaymentIntent, obj.Charge, sessRef, amt, cur)
+		benefits, _ := json.Marshal(map[string]any{"plan_id": planID.String(), "mode": "prepaid"})
+		_, _ = pgtx.Exec(ctx, `
+			INSERT INTO entitlements (id, workspace_id, source_key, benefits, starts_at, ends_at)
+			VALUES ($1,$2,$3,$4,$5,$6)
+			ON CONFLICT (workspace_id, source_key) DO UPDATE SET benefits = EXCLUDED.benefits, ends_at = EXCLUDED.ends_at
+		`, id.NewV7(), wid, "stripe:cs:"+sessRef, benefits, periodStart, periodEnd)
+		_, _ = pgtx.Exec(ctx, `UPDATE workspaces SET plan_id = $2 WHERE id = $1`, wid, planID)
+	}
+	return nil
 }
 
 func (s *Service) resolvePlanID(ctx context.Context, pgtx pgx.Tx, obj stripeEventObject) (uuid.UUID, bool) {
@@ -251,6 +397,10 @@ func (s *Service) handleInvoicePaid(ctx context.Context, pgtx pgx.Tx, wid uuid.U
 	}
 
 	planID, ok := s.resolvePlanID(ctx, pgtx, obj)
+	if !ok && obj.Subscription != "" {
+		_ = pgtx.QueryRow(ctx, `SELECT plan_id FROM subscriptions WHERE provider='stripe' AND external_id=$1`, obj.Subscription).Scan(&planID)
+		ok = planID != uuid.Nil
+	}
 	if !ok {
 		_ = pgtx.QueryRow(ctx, `SELECT plan_id FROM workspaces WHERE id = $1`, wid).Scan(&planID)
 	}
@@ -332,12 +482,19 @@ func (s *Service) handleInvoicePaid(ctx context.Context, pgtx pgx.Tx, wid uuid.U
 			invStatus = "refunded"
 		}
 		if _, err := pgtx.Exec(ctx, `
-			INSERT INTO invoices (id, workspace_id, subscription_id, provider_ref, amount_minor, currency, status)
-			VALUES ($1,$2,$3,$4,$5,$6,$7)
+			INSERT INTO invoices (id, workspace_id, subscription_id, provider_ref, payment_intent_ref, charge_ref, amount_minor, currency, status)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
 			ON CONFLICT (provider_ref) DO NOTHING
-		`, existingInvID, wid, subID, invRef, obj.AmountPaid, cur, invStatus); err != nil {
+		`, existingInvID, wid, subID, invRef, obj.PaymentIntent, obj.Charge, obj.AmountPaid, cur, invStatus); err != nil {
 			return err
 		}
+	} else {
+		_, _ = pgtx.Exec(ctx, `
+			UPDATE invoices SET
+				payment_intent_ref = CASE WHEN $2 <> '' THEN $2 ELSE payment_intent_ref END,
+				charge_ref = CASE WHEN $3 <> '' THEN $3 ELSE charge_ref END
+			WHERE id = $1
+		`, existingInvID, obj.PaymentIntent, obj.Charge)
 	}
 
 	if stale {
@@ -410,7 +567,11 @@ func (s *Service) handleChargeRefunded(ctx context.Context, pgtx pgx.Tx, wid uui
 
 	var invID uuid.UUID
 	var amountMinor int64
-	err := pgtx.QueryRow(ctx, `SELECT id, amount_minor FROM invoices WHERE provider_ref = $1 FOR UPDATE`, invRef).Scan(&invID, &amountMinor)
+	err := pgtx.QueryRow(ctx, `
+		SELECT id, amount_minor FROM invoices
+		WHERE provider_ref = $1 OR ($2 <> '' AND charge_ref = $2) OR ($3 <> '' AND payment_intent_ref = $3)
+		ORDER BY created_at DESC LIMIT 1 FOR UPDATE
+	`, invRef, obj.Charge, obj.PaymentIntent).Scan(&invID, &amountMinor)
 	refundAmt := obj.AmountRefunded
 	if refundAmt <= 0 {
 		refundAmt = obj.Amount

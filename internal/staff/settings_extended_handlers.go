@@ -37,6 +37,7 @@ func (s *Service) HandleGetStorageSettings(w http.ResponseWriter, r *http.Reques
 		"enable_smart_routing":     v.EnableSmartRouting,
 		"enable_webhooks":          v.EnableWebhooks,
 		"version":                  ver,
+		"runtime_meta":             s.Settings.BuildModuleRuntimeMeta(r.Context(), settings.KeyStorage),
 	}
 	if ts != nil {
 		resp["updated_at"] = ts.UTC().Format(time.RFC3339)
@@ -118,6 +119,7 @@ func (s *Service) HandleGetDomainsSettings(w http.ResponseWriter, r *http.Reques
 		"caddy_ask_allowed_cidrs":  v.CaddyAskAllowedCIDRs,
 		"reserved_root_domains":    v.ReservedRootDomains,
 		"version":                  ver,
+		"runtime_meta":             s.Settings.BuildModuleRuntimeMeta(r.Context(), settings.KeyDomains),
 	}
 	if ts != nil {
 		resp["updated_at"] = ts.UTC().Format(time.RFC3339)
@@ -194,6 +196,7 @@ func (s *Service) HandleGetSecuritySettings(w http.ResponseWriter, r *http.Reque
 		"trusted_proxy_cidrs":          v.TrustedProxyCIDRs,
 		"blocked_ips":                  v.BlockedIPs,
 		"version":                      ver,
+		"runtime_meta":                 s.Settings.BuildModuleRuntimeMeta(r.Context(), settings.KeySecurity),
 	}
 	if ts != nil {
 		resp["updated_at"] = ts.UTC().Format(time.RFC3339)
@@ -277,6 +280,7 @@ func (s *Service) HandleGetOperationsSettings(w http.ResponseWriter, r *http.Req
 		"analytics_retention_days":   v.AnalyticsRetentionDays,
 		"audit_retention_days":       v.AuditRetentionDays,
 		"version":                    ver,
+		"runtime_meta":               s.Settings.BuildModuleRuntimeMeta(r.Context(), settings.KeyOperations),
 	}
 	if ts != nil {
 		resp["updated_at"] = ts.UTC().Format(time.RFC3339)

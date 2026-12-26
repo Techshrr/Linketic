@@ -9,7 +9,9 @@ export interface PublicMeta {
   allow_registration?: boolean;
   min_password_length?: number;
   auth_mode?: "live" | "local_fixture" | string;
-  billing_mode?: "live" | "fixture" | string;
+  billing_mode?: "live" | "stripe" | "sandbox" | "fixture" | "disabled" | string;
+  billing_effective_mode?: "live" | "sandbox" | "disabled" | string;
+  allow_paid_checkout?: boolean;
   google_enabled?: boolean;
   github_enabled?: boolean;
   google_client_id?: string;

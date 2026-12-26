@@ -101,6 +101,12 @@ func NewLiveProvider(cfg LiveConfig) (*LiveProvider, error) {
 
 func (p *LiveProvider) Mode() string { return "live" }
 
+// PKCEChallengeS256 将随机 code_verifier 转为符合 RFC 7636 的 S256 code_challenge（BASE64URL-no-pad(SHA256(verifier))）。
+func PKCEChallengeS256(verifier string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(verifier)))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
 // BuildAuthURL 构造真实的 Google / GitHub OAuth 授权跳转地址。
 func (p *LiveProvider) BuildAuthURL(provider, state, nonce, codeChallenge string) (string, error) {
 	state = strings.TrimSpace(state)

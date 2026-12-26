@@ -1,4 +1,15 @@
-# Linketic · 全新系统开发包 1.0.1 · 简体中文版
+# Linketic · 多租户链接与内容分发平台（当前基线 v1.1.1）
+
+**当前状态**：已完成 M0–M8 及 V4.5–V9.1 全栈开发与本地/CI 验证（`main` 基线 Tag `v1.1.1`），并在分支 `fix/v1.1.1-audit-remediation` 完成复核整改加固。正式收款、第三方登录真实联调、法务审签发布与生产在线升级仍处于受控关闭状态，须人工配置凭证并完成放行清单后启用。
+
+- **本地启动与验收入口**：`pnpm run doctor` → `pnpm infra:up` → `pnpm db:migrate` → `pnpm db:seed` → `pnpm dev`
+- **常用校验**：`pnpm lint` / `pnpm typecheck` / `pnpm test` / `pnpm build` / `node tests/contract/route_parity_check.mjs` / `node scripts/upgrade-drill.mjs` / `node scripts/release-gate.mjs --env-file ops/env.example`
+- **运行时配置优先级**：详见 [docs/runtime-config-matrix.md](docs/runtime-config-matrix.md)
+- **邮件模板对照表**：详见 [qa/audit/mail-template-matrix.md](qa/audit/mail-template-matrix.md)
+
+---
+
+> 以下保留最初 1.0.1 规范包交付地图与历史索引，供追溯查阅。
 
 **用途**　交给 Antigravity 从一个全新工作区实施项目。包内有可验证的接口、建库脚本和验收样例，应用服务、网页和真实第三方接入尚待开发。版本 1.0.1 是本次新系统的开发基线，历史评审编号独立。
 

@@ -21,6 +21,7 @@ import (
 	"github.com/linketic/linketic/internal/adapter/mail"
 	"github.com/linketic/linketic/internal/platform/config"
 	"github.com/linketic/linketic/internal/platform/crypto"
+	"github.com/linketic/linketic/internal/platform/version"
 )
 
 const (
@@ -292,6 +293,7 @@ func (s *Service) saveRow(ctx context.Context, key string, val any, sec any, act
 // --- 1. General ---
 
 func (s *Service) defaultGeneral() (GeneralValue, GeneralSecrets) {
+	isLocalFixture := s.Config.IsDevOrTest() && (s.Config.AuthMode == "" || s.Config.AuthMode == "local_fixture")
 	v := GeneralValue{
 		BrandName:          nonEmpty(s.Config.BrandName, "Linketic"),
 		Subtitle:           "一个链接，分享网址、文件、文本和主页。",
@@ -301,10 +303,10 @@ func (s *Service) defaultGeneral() (GeneralValue, GeneralSecrets) {
 		MinPasswordLength:  8,
 		ClosureCoolingDays: 30,
 		AuthMode:           nonEmpty(s.Config.AuthMode, "local_fixture"),
-		GoogleEnabled:      s.Config.AuthMode == "live" && s.Config.GoogleClientID != "",
+		GoogleEnabled:      isLocalFixture || (s.Config.AuthMode == "live" && s.Config.GoogleClientID != ""),
 		GoogleClientID:     s.Config.GoogleClientID,
 		EnableGoogleOneTap: s.Config.EnableGoogleOneTap,
-		GitHubEnabled:      s.Config.AuthMode == "live" && s.Config.GitHubClientID != "",
+		GitHubEnabled:      isLocalFixture || (s.Config.AuthMode == "live" && s.Config.GitHubClientID != ""),
 		GitHubClientID:     s.Config.GitHubClientID,
 		GitHubRedirectURL:  s.Config.GitHubRedirectURL,
 	}
@@ -395,29 +397,38 @@ func (s *Service) RuntimeMeta(ctx context.Context) map[string]any {
 		googleEnabled = g.GoogleEnabled
 		githubEnabled = g.GitHubEnabled
 	}
+	payRT := s.EffectivePayments(ctx)
 	meta := map[string]any{
-		"region":                s.Config.Region,
-		"version":               "1.0.1",
-		"stage":                 "V9",
-		"brand_name":            g.BrandName,
-		"subtitle":              g.Subtitle,
-		"icp_number":            g.ICPNumber,
-		"public_security_beian": g.PublicSecurityBeian,
-		"announcement_enabled":  g.AnnouncementEnabled,
-		"announcement_text":     g.AnnouncementText,
-		"announcement_url":      g.AnnouncementURL,
-		"maintenance_mode":      g.MaintenanceMode,
-		"maintenance_message":   g.MaintenanceMessage,
-		"tickets_enabled":       ops.TicketsEnabled,
-		"allow_registration":    g.AllowRegistration,
-		"min_password_length":   g.MinPasswordLength,
-		"auth_mode":             g.AuthMode,
-		"google_enabled":        googleEnabled,
-		"github_enabled":        githubEnabled,
-		"enable_google_onetap":  g.EnableGoogleOneTap && googleEnabled && hasGoogleCred,
-		"billing_mode":          s.EffectiveBillingMode(ctx),
-		"edge_origin":           edgeScheme + "://" + s.Config.ShortHost,
-		"web_origin":            s.Config.WebOrigin,
+		"region":                 s.Config.Region,
+		"version":                version.Version,
+		"stage":                  "V1.1.1",
+		"brand_name":             g.BrandName,
+		"subtitle":               g.Subtitle,
+		"icp_number":             g.ICPNumber,
+		"public_security_beian":  g.PublicSecurityBeian,
+		"announcement_enabled":   g.AnnouncementEnabled,
+		"announcement_text":      g.AnnouncementText,
+		"announcement_url":       g.AnnouncementURL,
+		"maintenance_mode":       g.MaintenanceMode,
+		"maintenance_message":    g.MaintenanceMessage,
+		"tickets_enabled":        ops.TicketsEnabled,
+		"allow_registration":     g.AllowRegistration,
+		"min_password_length":    g.MinPasswordLength,
+		"auth_mode":              g.AuthMode,
+		"google_enabled":         googleEnabled,
+		"github_enabled":         githubEnabled,
+		"enable_google_onetap":   g.EnableGoogleOneTap && googleEnabled && hasGoogleCred,
+		"billing_mode":           payRT.BillingMode,
+		"billing_effective_mode": payRT.EffectiveMode,
+		"allow_paid_checkout":    payRT.EffectiveAllowPaid,
+		"env_guards": map[string]bool{
+			"allow_real_email":        s.Config.AllowRealEmail,
+			"allow_external_publish":  s.Config.AllowExternalPublish,
+			"allow_paid_checkout":     s.Config.AllowPaidCheckout,
+			"upgrade_allow_live_exec": s.Config.UpgradeAllowLiveExec,
+		},
+		"edge_origin": edgeScheme + "://" + s.Config.ShortHost,
+		"web_origin":  s.Config.WebOrigin,
 	}
 	if googleEnabled && hasGoogleCred {
 		meta["google_client_id"] = g.GoogleClientID
@@ -547,6 +558,9 @@ func (s *Service) BuildEffectiveSender(ctx context.Context, cat *mail.Catalog) (
 	case "disabled":
 		return nil, "disabled", nil
 	case "smtp":
+		if !s.Config.AllowRealEmail {
+			return nil, "smtp", errors.New("real_email_disabled_by_env: 环境总开关 ALLOW_REAL_EMAIL=false，禁止通过 SMTP 发送真实外部邮件")
+		}
 		from := strings.TrimSpace(mv.MailFrom)
 		if from == "" && strings.Contains(mv.SMTPUsername, "@") {
 			from = strings.TrimSpace(mv.SMTPUsername)
@@ -562,6 +576,9 @@ func (s *Service) BuildEffectiveSender(ctx context.Context, cat *mail.Catalog) (
 		})
 		return sender, "smtp", err
 	case "ses":
+		if !s.Config.AllowRealEmail {
+			return nil, "ses", errors.New("real_email_disabled_by_env: 环境总开关 ALLOW_REAL_EMAIL=false，禁止通过 SES 发送真实外部邮件")
+		}
 		sender, err := mail.NewSESSender(mail.SESConfig{
 			Region:           mv.AWSRegion,
 			FromAddress:      mv.SESFromAddress,

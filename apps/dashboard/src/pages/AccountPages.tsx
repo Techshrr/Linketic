@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
@@ -31,6 +31,7 @@ import {
   rotateRecoveryCodes,
   startMfaEnrollment,
   startSocialAuth,
+  submitGoogleCredential,
   unlinkIdentity,
   updateMe,
   updateNotificationPreferences,
@@ -38,7 +39,7 @@ import {
 } from "../lib/apiM2";
 import { useAuth } from "../lib/auth";
 import { formatDateTime } from "../lib/resourceStatus";
-import { formatAuthMethodZh, formatJobStateZh } from "../lib/meta";
+import { formatAuthMethodZh, formatJobStateZh, isLocalHostname } from "../lib/meta";
 
 function RequireAuthGuard({ children, title }: { children: React.ReactNode; title: string }) {
   const { user, loading } = useAuth();
@@ -144,7 +145,7 @@ export function SecurityPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const [notice, setNotice] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [notice, setNotice] = useState<{ tone: "ok" | "warn" | "danger" | "info"; text: string } | null>(null);
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<(() => Promise<void>) | null>(null);
 
@@ -155,6 +156,42 @@ export function SecurityPage() {
   const [mfaCode, setMfaCode] = useState("");
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [logoutAllOpen, setLogoutAllOpen] = useState(false);
+  const [googleLinkTx, setGoogleLinkTx] = useState<{ transaction: string; nonce: string } | null>(null);
+  const [googleLinkFixture, setGoogleLinkFixture] = useState("fixture-google:sub-link:demo@linketic.test");
+  const googleLinkBtnRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!googleLinkTx || meta?.auth_mode !== "live" || !meta?.google_client_id || !window.google?.accounts?.id) return;
+    window.google.accounts.id.initialize({
+      client_id: meta.google_client_id,
+      nonce: googleLinkTx.nonce,
+      auto_select: false,
+      cancel_on_tap_outside: true,
+      callback: (resp) => {
+        if (!resp.credential) return;
+        void (async () => {
+          try {
+            await submitGoogleCredential(googleLinkTx.transaction, resp.credential as string, "button");
+            setGoogleLinkTx(null);
+            await refreshAuth();
+            setNotice({ tone: "ok", text: "已成功绑定 Google 登录方式。" });
+          } catch (err) {
+            setGoogleLinkTx(null);
+            setNotice({ tone: "danger", text: formatApiError(err) });
+          }
+        })();
+      },
+    });
+    if (googleLinkBtnRef.current) {
+      googleLinkBtnRef.current.innerHTML = "";
+      window.google.accounts.id.renderButton(googleLinkBtnRef.current, {
+        theme: "outline",
+        size: "medium",
+        text: "continue_with",
+        locale: "zh_CN",
+      });
+    }
+  }, [googleLinkTx, meta?.auth_mode, meta?.google_client_id, refreshAuth]);
 
   const sessionsQuery = useQuery({
     queryKey: ["account", user?.id ?? "anon", "sessions"],
@@ -465,13 +502,25 @@ export function SecurityPage() {
                     onClick={() =>
                       void runWithStepUp(async () => {
                         const started = await startSocialAuth(provider, "link", "/account/security");
+                        if (provider === "google") {
+                          // P0-01：Google 绑定走 GIS ID Token（携带本事务 nonce）内联完成，不再误跳无回调授权码 URL
+                          setGoogleLinkTx({ transaction: started.transaction, nonce: started.nonce ?? "" });
+                          setNotice({
+                            tone: "info",
+                            text:
+                              meta?.auth_mode === "live"
+                                ? "已准备 Google 绑定事务，请点击下方按钮完成账号授权绑定。"
+                                : "已发起本地 Google 绑定事务，请在下方测试适配器中确认绑定。",
+                          });
+                          return;
+                        }
                         if (started.authorization_url) {
                           window.location.assign(started.authorization_url);
                           return;
                         }
                         setNotice({
                           tone: "warn",
-                          text: `已发起 ${label} 绑定事务，但当前环境未配置外部 OAuth 跳转地址（本地测试模式）。`,
+                          text: `已发起 ${label} 绑定事务，但当前环境未配置外部 OAuth 跳转地址。`,
                         });
                       })
                     }
@@ -481,6 +530,46 @@ export function SecurityPage() {
                 );
               })}
             </div>
+            {googleLinkTx ? (
+              <div className="mt-3 max-w-md space-y-2 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] p-3">
+                {meta?.auth_mode === "live" && meta?.google_client_id ? (
+                  <>
+                    <p className="text-xs text-[var(--muted)]">请在下方完成 Google 账号确认绑定：</p>
+                    <div ref={googleLinkBtnRef} />
+                  </>
+                ) : isLocalHostname() ? (
+                  <>
+                    <p className="text-xs font-medium text-[var(--fg)]">本地测试模式：Google 绑定凭据（非真实授权）</p>
+                    <TextInput
+                      aria-label="绑定测试凭据"
+                      value={googleLinkFixture}
+                      onChange={(e) => setGoogleLinkFixture(e.target.value)}
+                    />
+                    <div className="flex gap-2">
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() =>
+                          void runWithStepUp(async () => {
+                            await submitGoogleCredential(googleLinkTx.transaction, googleLinkFixture.trim(), "button");
+                            setGoogleLinkTx(null);
+                            await refreshAuth();
+                            setNotice({ tone: "ok", text: "已绑定 Google 登录方式（本地测试适配）。" });
+                          })
+                        }
+                      >
+                        确认绑定
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => setGoogleLinkTx(null)}>
+                        取消
+                      </Button>
+                    </div>
+                  </>
+                ) : (
+                  <p className="text-xs text-[var(--warn)]">当前环境未配置 Google GIS 客户端，暂无法绑定。</p>
+                )}
+              </div>
+            ) : null}
           </section>
         </div>
 
@@ -609,7 +698,7 @@ export function NotificationsPrefPage() {
 }
 
 export function PrivacyPage() {
-  const [notice, setNotice] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [notice, setNotice] = useState<{ tone: "ok" | "warn" | "danger" | "info"; text: string } | null>(null);
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<(() => Promise<void>) | null>(null);
   const [closeOpen, setCloseOpen] = useState(false);

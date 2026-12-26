@@ -8,6 +8,7 @@ import (
 
 	"github.com/linketic/linketic/internal/platform/config"
 	"github.com/linketic/linketic/internal/platform/httpx"
+	"github.com/linketic/linketic/internal/platform/version"
 )
 
 // AuthHandlers 定义挂载到客户 API 的认证、账号安全与开放 API 密钥处理器接口。
@@ -341,8 +342,8 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 			}
 			meta = map[string]any{
 				"region":               deps.Config.Region,
-				"version":              "1.0.1",
-				"stage":                "V9",
+				"version":              version.Version,
+				"stage":                "V1.1.1",
 				"brand_name":           deps.Config.BrandName,
 				"allow_registration":   true,
 				"min_password_length":  8,

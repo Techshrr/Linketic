@@ -146,9 +146,16 @@ fs.writeFileSync(outPath, JSON.stringify(report, null, 2) + "\n", "utf8");
 
 console.log(`=== Linketic 生产发布门禁检查 (AT-066) ===`);
 console.log(`检查来源: ${report.env_file} | APP_ENV=${appEnv}`);
-console.log(`阻断项: ${blockers.length} | 提示项: ${warnings.length}`);
-for (const b of blockers) {
-  console.error(`[BLOCK] ${b.code}: ${b.detail}`);
+const envBlockers = blockers.filter((b) => !["legal", "billing", "brand"].includes(b.category));
+const signoffBlockers = blockers.filter((b) => ["legal", "billing", "brand"].includes(b.category));
+console.log(`阻断项总计: ${blockers.length}（环境/适配器: ${envBlockers.length} | 法务/套餐/品牌待签: ${signoffBlockers.length}） | 提示项: ${warnings.length}`);
+if (envBlockers.length > 0) {
+  console.error("\n--- 环境与适配器门禁 ---");
+  for (const b of envBlockers) console.error(`[BLOCK] ${b.code}: ${b.detail}`);
+}
+if (signoffBlockers.length > 0) {
+  console.error("\n--- 运营/法务/品牌待签项（绝不伪造） ---");
+  for (const b of signoffBlockers) console.error(`[SIGNOFF] ${b.code}: ${b.detail}`);
 }
 for (const w of warnings) {
   console.log(`[WARN]  ${w.code}: ${w.detail}`);

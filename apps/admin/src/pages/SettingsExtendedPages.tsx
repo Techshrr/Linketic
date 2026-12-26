@@ -15,6 +15,7 @@ import {
   TextInput,
 } from "@linketic/ui";
 import { SettingsLayout } from "../components/SettingsNav";
+import { RuntimeMetaBanner, type SettingsRuntimeMeta } from "./SettingsCorePages";
 import { useStaffAuth } from "../lib/staffAuth";
 import { StaffApiError, staffFetch } from "../lib/staffClient";
 
@@ -235,6 +236,7 @@ export function SeoSettingsPage() {
       {!canEdit ? (
         <Alert tone="info">当前角色仅具备只读查看权限；修改 SEO 与推广规则须使用超级管理员账号。</Alert>
       ) : null}
+      <RuntimeMetaBanner meta={(query.data as { runtime_meta?: SettingsRuntimeMeta } | undefined)?.runtime_meta} />
       {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
       {query.isError ? (
@@ -680,6 +682,7 @@ export function StorageSettingsPage() {
       subtitle="对象存储（S3 / R2 / MinIO）、上传边界与短链分发默认策略"
     >
       {!canEdit ? <Alert tone="info">当前角色仅具备只读查看权限；修改存储与分发策略须超级管理员权限。</Alert> : null}
+      <RuntimeMetaBanner meta={(query.data as { runtime_meta?: SettingsRuntimeMeta } | undefined)?.runtime_meta} />
       {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
       {query.isError ? (
@@ -955,6 +958,7 @@ export function DomainsSettingsPage() {
       subtitle="自定义域 TLS 签发架构、共享分发域名与平台保留根域清单"
     >
       {!canEdit ? <Alert tone="info">当前角色仅具备只读查看权限；修改域名与 TLS 策略须超级管理员权限。</Alert> : null}
+      <RuntimeMetaBanner meta={(query.data as { runtime_meta?: SettingsRuntimeMeta } | undefined)?.runtime_meta} />
       {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
       {query.isError ? (
@@ -1239,6 +1243,7 @@ export function SecuritySettingsPage() {
       subtitle="恶意网址扫描、文件查毒、自动复审开关与黑名单拦截策略"
     >
       {!canEdit ? <Alert tone="info">当前角色仅具备只读查看权限；修改安全与风控策略须超级管理员权限。</Alert> : null}
+      <RuntimeMetaBanner meta={(query.data as { runtime_meta?: SettingsRuntimeMeta } | undefined)?.runtime_meta} />
       {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
       {query.isError ? (
@@ -1555,6 +1560,7 @@ export function OperationsSettingsPage() {
       subtitle="客户工单入口、限流通知策略与核心数据生命周期留存"
     >
       {!canEdit ? <Alert tone="info">当前角色仅具备只读查看权限；修改工单与数据留存策略须超级管理员权限。</Alert> : null}
+      <RuntimeMetaBanner meta={(query.data as { runtime_meta?: SettingsRuntimeMeta } | undefined)?.runtime_meta} />
       {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
       {query.isError ? (

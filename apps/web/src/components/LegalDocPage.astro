@@ -411,10 +411,22 @@ const legalJsonLd = {
       return { html: out.join(""), tocHtml: tocItems.join("") };
     }
 
-    // 静默拉取后台已发布的正式法律文本；未发布或接口不可达时保持静态审阅稿且零报错
+    // 静默拉取后台已发布的正式法律文本；正式非本地域名下若未发布且含占位符审阅稿，隐藏占位符正文避免对外展示未签发模板
     const article = document.querySelector<HTMLElement>("[data-legal-slug]");
     const slug = article?.dataset.legalSlug;
     const configuredApiOrigin = article?.dataset.apiOrigin || "";
+    const isLocalHost =
+      window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost";
+    const hideDraftIfUnpublished = () => {
+      if (isLocalHost || !article) return;
+      const bodyEl = article.querySelector<HTMLElement>("[data-legal-body]");
+      if (bodyEl && bodyEl.querySelector(".legal-placeholder")) {
+        bodyEl.innerHTML =
+          '<p>本法律文件当前正由法务审签发布中，正式版本生效后将在此处公示。如需咨询请联系平台支持团队。</p>';
+        const statusEl = article.querySelector<HTMLElement>("[data-legal-status]");
+        if (statusEl) statusEl.textContent = "状态：审签准备中";
+      }
+    };
     if (article && slug) {
       const endpoint = `${configuredApiOrigin}/api/v1/legal/public/${encodeURIComponent(slug)}`;
       fetch(endpoint, { method: "GET", headers: { Accept: "application/json" } })
@@ -427,6 +439,7 @@ const legalJsonLd = {
           updated_at?: string;
         } | null) => {
           if (!data || data.published !== true || typeof data.markdown !== "string" || !data.markdown.trim()) {
+            hideDraftIfUnpublished();
             return;
           }
           const titleEl = article.querySelector<HTMLElement>("[data-legal-title]");

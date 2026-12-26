@@ -74,19 +74,34 @@ restore_backup() {
   for svc in linketic-core-api linketic-edge-router linketic-worker linketic-analytics-worker; do
     systemctl restart "$svc" || true
   done
-  log_step "rolled_back" "rollback" "warn" "已自动回滚至升级前快照并重启服务" true
+  if [[ -n "$target_bak" && -f "$target_bak/backup-manifest.json" ]] && grep -q '"schema_compatibility"[[:space:]]*:[[:space:]]*"manual_db_restore_required"' "$target_bak/backup-manifest.json"; then
+    log_step "rolled_back" "rollback_notice" "warn" "检测到不兼容迁移标记：仅回滚程序与静态资源，禁止自动用旧 db.dump 覆盖新数据，请按备份清单人工核对恢复数据库" true
+    exit 0
+  fi
+  log_step "rolled_back" "rollback" "warn" "已自动回滚至升级前程序快照并重启服务（未覆盖数据库数据）" true
 }
 
 wait_healthy() {
-  local deadline=$((SECONDS + 30))
+  local expected_ver="${1:-}"
+  local deadline=$((SECONDS + 35))
   while [[ $SECONDS -lt $deadline ]]; do
     local ok=1
     for port in 18080 18081 18082 18083 18084; do
-      if ! curl -fsS "http://127.0.0.1:${port}/livez" >/dev/null 2>&1; then
+      if ! curl -fsS "http://127.0.0.1:${port}/livez" >/dev/null 2>&1 || ! curl -fsS "http://127.0.0.1:${port}/readyz" >/dev/null 2>&1; then
         ok=0; break
       fi
     done
-    if [[ $ok -eq 1 ]]; then return 0; fi
+    if [[ $ok -eq 1 ]]; then
+      if [[ -n "$expected_ver" ]]; then
+        if ! curl -fsS "http://127.0.0.1:18080/api/v1/meta" | grep -q "\"version\":\"${expected_ver}\""; then
+          sleep 1; continue
+        fi
+      fi
+      if ! curl -fsS "http://127.0.0.1:18080/api/v1/plans" >/dev/null 2>&1; then
+        sleep 1; continue
+      fi
+      return 0
+    fi
     sleep 1
   done
   return 1
@@ -130,33 +145,50 @@ if [[ -n "$EXPECTED_SHA256" && "${ACTUAL_SHA,,}" != "${EXPECTED_SHA256,,}" ]]; t
   exit 1
 fi
 
-log_step "backing_up" "backup" "ok" "备份数据库、二进制与静态资源到 $BACKUP_DIR"
+log_step "backing_up" "backup" "ok" "强制完整备份数据库、二进制与静态资源到 $BACKUP_DIR"
 mkdir -p "$BACKUP_DIR/bin"
-if [[ -n "${POSTGRES_DSN:-}" ]] && command -v pg_dump >/dev/null 2>&1; then
-  pg_dump --format=custom "$POSTGRES_DSN" > "$BACKUP_DIR/db.dump"
+if [[ -z "${POSTGRES_DSN:-}" ]] || ! command -v pg_dump >/dev/null 2>&1 || ! command -v pg_restore >/dev/null 2>&1 || ! command -v psql >/dev/null 2>&1; then
+  echo "缺少 POSTGRES_DSN 或 pg_dump/pg_restore/psql 工具，严禁在无完整备份下执行升级" >&2
+  exit 1
 fi
-if [[ -n "${POSTGRES_DSN:-}" ]] && command -v psql >/dev/null 2>&1; then
-  psql "$POSTGRES_DSN" -c "UPDATE upgrade_runs SET backup_path='${BACKUP_DIR}' WHERE id='${RUN_ID}';" >/dev/null || true
+pg_dump --format=custom "$POSTGRES_DSN" > "$BACKUP_DIR/db.dump"
+pg_restore --list "$BACKUP_DIR/db.dump" >/dev/null
+psql "$POSTGRES_DSN" -v ON_ERROR_STOP=1 -c "UPDATE upgrade_runs SET backup_path='${BACKUP_DIR}' WHERE id='${RUN_ID}';" >/dev/null
+cp -a "$INSTALL_ROOT/bin/." "$BACKUP_DIR/bin/"
+cp -a "$INSTALL_ROOT/product" "$BACKUP_DIR/product"
+if [[ -d "$INSTALL_ROOT/static" ]]; then
+  cp -a "$INSTALL_ROOT/static" "$BACKUP_DIR/static"
 fi
-cp -a "$INSTALL_ROOT/bin/." "$BACKUP_DIR/bin/" 2>/dev/null || true
-cp -a "$INSTALL_ROOT/product" "$BACKUP_DIR/product" 2>/dev/null || true
-cp -a "$INSTALL_ROOT/static" "$BACKUP_DIR/static" 2>/dev/null || true
-cp -a /etc/caddy/Caddyfile "$BACKUP_DIR/Caddyfile" 2>/dev/null || true
+if [[ -f /etc/caddy/Caddyfile ]]; then
+  cp -a /etc/caddy/Caddyfile "$BACKUP_DIR/Caddyfile"
+fi
+DB_DUMP_SHA="$(sha256sum "$BACKUP_DIR/db.dump" | awk '{print $1}')"
+printf '{"run_id":"%s","created_at":"%s","db_dump_sha256":"%s","schema_compatibility":"backward_compatible"}\n' \
+  "$RUN_ID" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$DB_DUMP_SHA" > "$BACKUP_DIR/backup-manifest.json"
 
-log_step "migrating" "extract" "ok" "解压升级包并执行增量 SQL 迁移"
+log_step "migrating" "extract" "ok" "解压升级包并执行事务化增量 SQL 迁移"
 EXTRACT="$WORKDIR/pkg"
 mkdir -p "$EXTRACT"
 tar -xzf "$PACKAGE_PATH" --no-same-owner -C "$EXTRACT"
+TARGET_VERSION=""
+if [[ -f "$EXTRACT/manifest.json" ]]; then
+  TARGET_VERSION="$(grep -oE '"version"[[:space:]]*:[[:space:]]*"[^"]+"' "$EXTRACT/manifest.json" | head -n1 | cut -d'"' -f4 || true)"
+  if grep -q '"schema_compatibility"[[:space:]]*:[[:space:]]*"manual_db_restore_required"' "$EXTRACT/manifest.json"; then
+    sed -i 's/"backward_compatible"/"manual_db_restore_required"/' "$BACKUP_DIR/backup-manifest.json" || true
+  fi
+fi
 
-if [[ -d "$EXTRACT/db/postgres" && -n "${POSTGRES_DSN:-}" ]]; then
+if [[ -d "$EXTRACT/db/postgres" ]]; then
   for f in $(ls "$EXTRACT/db/postgres"/*.sql | sort); do
     base="$(basename "$f")"
     ver="$(echo "$base" | grep -oE '^[0-9]+' | sed 's/^0*//')"
     [[ -z "$ver" ]] && continue
-    applied="$(psql "$POSTGRES_DSN" -t -A -c "SELECT COUNT(*) FROM goose_db_version WHERE version_id=${ver} AND is_applied=true;" | tr -d ' ')"
+    applied="$(psql "$POSTGRES_DSN" -v ON_ERROR_STOP=1 -t -A -c "SELECT COUNT(*) FROM goose_db_version WHERE version_id=${ver} AND is_applied=true;" | tr -d ' ')"
     if [[ "$applied" == "0" ]]; then
-      awk '/-- \+goose Down/{exit} {print}' "$f" | sed '/-- +goose Statement/d' | psql "$POSTGRES_DSN" -v ON_ERROR_STOP=1
-      psql "$POSTGRES_DSN" -v ON_ERROR_STOP=1 -c "INSERT INTO goose_db_version (version_id, is_applied) VALUES (${ver}, true);"
+      {
+        awk '/-- \+goose Down/{exit} {print}' "$f" | sed '/-- +goose Statement/d'
+        printf "\nINSERT INTO goose_db_version (version_id, is_applied) VALUES (%s, true);\n" "$ver"
+      } | psql "$POSTGRES_DSN" --single-transaction -v ON_ERROR_STOP=1
     fi
   done
 fi
@@ -178,6 +210,6 @@ for svc in linketic-core-api linketic-edge-router linketic-worker linketic-analy
   systemctl restart "$svc"
 done
 
-log_step "verifying" "healthcheck" "ok" "等待 18080–18084 健康探针就绪（最长 30 秒）"
-wait_healthy
-log_step "succeeded" "done" "ok" "升级成功并通过全服务健康检查" true
+log_step "verifying" "healthcheck" "ok" "等待 18080–18084 livez/readyz、版本与业务冒烟就绪（最长 35 秒）"
+wait_healthy "$TARGET_VERSION"
+log_step "succeeded" "done" "ok" "升级成功并通过全服务 readyz、版本校验与业务冒烟" true

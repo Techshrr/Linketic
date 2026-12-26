@@ -52,6 +52,7 @@ declare global {
         id?: {
           initialize: (cfg: {
             client_id: string;
+            nonce?: string;
             callback: (resp: { credential?: string; select_by?: string }) => void;
             auto_select?: boolean;
             cancel_on_tap_outside?: boolean;
@@ -224,27 +225,43 @@ export function LoginPage() {
   }, [nextState]);
 
   // 真实生产模式动态加载 Google Identity Services 与可选 One Tap
+  // P0-01：严格先创建服务端事务获取 nonce，再以同一 nonce 初始化 GIS，按钮与 One Tap 共用对应事务；失效后自动重签。
+  const liveGoogleTxRef = useRef<{ transaction: string; nonce: string } | null>(null);
+  const [gisTxEpoch, setGisTxEpoch] = useState(0);
+
   useEffect(() => {
     if (!isLiveGoogle || !meta?.google_client_id || nextState) return;
     let cancelled = false;
-    const initGis = () => {
+    const initGis = async () => {
       if (cancelled || !window.google?.accounts?.id) return;
       try {
+        const started = await startSocialAuth("google", "login", safeNext ?? "/");
+        if (cancelled) return;
+        liveGoogleTxRef.current = { transaction: started.transaction, nonce: started.nonce ?? "" };
         window.google.accounts.id.initialize({
           client_id: meta.google_client_id as string,
+          nonce: started.nonce,
           auto_select: false,
           cancel_on_tap_outside: true,
           callback: (resp) => {
             if (!resp.credential) return;
+            const activeTx = liveGoogleTxRef.current;
+            if (!activeTx?.transaction) {
+              setGisTxEpoch((e) => e + 1);
+              setError("Google 登录事务已失效，已为您重新准备，请再试一次。");
+              return;
+            }
             const entry = resp.select_by && resp.select_by.includes("btn") ? "button" : "onetap";
             void (async () => {
               setError(null);
               setSubmitting(true);
               try {
-                const started = await startSocialAuth("google", "login", "/");
-                const result = await submitGoogleCredential(started.transaction, resp.credential as string, entry);
+                const result = await submitGoogleCredential(activeTx.transaction, resp.credential as string, entry);
+                liveGoogleTxRef.current = null;
                 await handleLoginResult(result);
               } catch (err) {
+                liveGoogleTxRef.current = null;
+                setGisTxEpoch((e) => e + 1);
                 setError(formatApiError(err));
               } finally {
                 setSubmitting(false);
@@ -271,7 +288,7 @@ export function LoginPage() {
 
     const existing = document.querySelector<HTMLScriptElement>('script[src="https://accounts.google.com/gsi/client"]');
     if (window.google?.accounts?.id) {
-      initGis();
+      void initGis();
       return () => {
         cancelled = true;
       };
@@ -283,7 +300,9 @@ export function LoginPage() {
       script.defer = true;
       document.head.appendChild(script);
     }
-    const onLoad = () => initGis();
+    const onLoad = () => {
+      void initGis();
+    };
     const onErr = () => {
       if (!cancelled) setGisFailed(true);
     };
@@ -294,7 +313,7 @@ export function LoginPage() {
       script.removeEventListener("load", onLoad);
       script.removeEventListener("error", onErr);
     };
-  }, [isLiveGoogle, meta?.google_client_id, meta?.enable_google_onetap, nextState]);
+  }, [isLiveGoogle, meta?.google_client_id, meta?.enable_google_onetap, nextState, safeNext, gisTxEpoch]);
 
   const completeAndRedirect = async () => {
     const authState = await refreshAuth();
@@ -1082,6 +1101,11 @@ export function GithubCallbackPage() {
         if (result.next === "complete") {
           setStatus("授权成功，正在进入工作空间…");
           const authState = await refreshAuth();
+          const safeReturn = safeNextPath((result as { return_path?: string }).return_path);
+          if (safeReturn && safeReturn !== "/") {
+            window.location.replace(safeReturn);
+            return;
+          }
           const slug = authState.workspaces[0]?.slug;
           await navigate(
             slug

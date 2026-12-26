@@ -106,6 +106,7 @@ type Config struct {
 	AllowRealEmail       bool
 	AllowExternalPublish bool
 	AllowPaidCheckout    bool
+	UpgradeAllowLiveExec bool
 	EnableGoogleOneTap   bool
 	EnableSmartRouting   bool
 	EnableWebhooks       bool
@@ -193,6 +194,7 @@ func Load() (Config, error) {
 		AllowRealEmail:            envBoolOr("ALLOW_REAL_EMAIL", false),
 		AllowExternalPublish:      envBoolOr("ALLOW_EXTERNAL_PUBLISH", false),
 		AllowPaidCheckout:         envBoolOr("ALLOW_PAID_CHECKOUT", false),
+		UpgradeAllowLiveExec:      envBoolOr("UPGRADE_ALLOW_LIVE_EXEC", false),
 		EnableGoogleOneTap:        envBoolOr("ENABLE_GOOGLE_ONETAP", false),
 		EnableSmartRouting:        envBoolOr("ENABLE_SMART_ROUTING", false),
 		EnableWebhooks:            envBoolOr("ENABLE_WEBHOOKS", false),

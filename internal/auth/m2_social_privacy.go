@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,12 +40,27 @@ func safeReturnPath(raw *string) string {
 	return p
 }
 
+// resolveOAuthProvider 优先从后台动态设置读取对应第三方登录适配器，无 Settings 时回退至启动期注入实例。
+func (s *Service) resolveOAuthProvider(ctx context.Context, provider string) (oauth.Provider, bool) {
+	if s.Settings != nil {
+		p, ok, err := s.Settings.ResolveOAuthProvider(ctx, provider)
+		if err != nil {
+			return nil, false
+		}
+		if ok && p != nil {
+			return p, true
+		}
+		// 若数据库已明确保存 general 设置或当前环境已禁用，严禁绕过回退到启动期实例
+		return nil, false
+	}
+	if s.OAuth == nil {
+		return nil, false
+	}
+	return s.OAuth, true
+}
+
 // HandleStartSocial 处理 POST /api/v1/auth/social/start（5m auth_transactions）。
 func (s *Service) HandleStartSocial(w http.ResponseWriter, r *http.Request) {
-	if s.OAuth == nil {
-		httpapi.WriteForbidden(w, r, "feature_disabled", "暂未启用第三方登录", "当前环境未配置第三方身份服务。")
-		return
-	}
 	var input StartSocialInput
 	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
 		httpapi.WriteBadRequest(w, r, "社交登录请求格式无效。", nil)
@@ -56,6 +72,11 @@ func (s *Service) HandleStartSocial(w http.ResponseWriter, r *http.Request) {
 	}
 	if input.Intent != "login" && input.Intent != "link" {
 		httpapi.WriteBadRequest(w, r, "intent 仅支持 login 或 link。", nil)
+		return
+	}
+	op, enabled := s.resolveOAuthProvider(r.Context(), input.Provider)
+	if !enabled || op == nil {
+		httpapi.WriteForbidden(w, r, "feature_disabled", "暂未启用第三方登录", "当前环境未启用或未配置该第三方身份服务。")
 		return
 	}
 
@@ -115,11 +136,14 @@ func (s *Service) HandleStartSocial(w http.ResponseWriter, r *http.Request) {
 	}
 
 	authURL := oauth.BuildLocalAuthURL(input.Provider, stateRaw)
-	if s.OAuth.Mode() == "live" {
-		if urlBuilder, ok := s.OAuth.(interface {
+	if op.Mode() == "live" {
+		if input.Provider == "google" {
+			// live 模式下 Google 统一走 GIS ID Token（携带本事务 nonce），不再返回误导性的授权码跳转地址。
+			authURL = ""
+		} else if urlBuilder, ok := op.(interface {
 			BuildAuthURL(provider, state, nonce, codeChallenge string) (string, error)
 		}); ok {
-			built, err := urlBuilder.BuildAuthURL(input.Provider, stateRaw, nonceRaw, pkceVerifier)
+			built, err := urlBuilder.BuildAuthURL(input.Provider, stateRaw, nonceRaw, oauth.PKCEChallengeS256(pkceVerifier))
 			if err != nil {
 				httpapi.WriteInternal(w, r)
 				return
@@ -132,6 +156,7 @@ func (s *Service) HandleStartSocial(w http.ResponseWriter, r *http.Request) {
 		"transaction":       txID.String(),
 		"nonce":             nonceRaw,
 		"authorization_url": authURL,
+		"expires_in":        int(socialTxTTL.Seconds()),
 	})
 }
 
@@ -144,8 +169,9 @@ type GoogleCredentialInput struct {
 
 // HandleGoogleCredential 处理 POST /api/v1/auth/google/credential。
 func (s *Service) HandleGoogleCredential(w http.ResponseWriter, r *http.Request) {
-	if s.OAuth == nil {
-		httpapi.WriteForbidden(w, r, "feature_disabled", "暂未启用 Google 登录", "当前环境未配置 Google 身份服务。")
+	op, enabled := s.resolveOAuthProvider(r.Context(), "google")
+	if !enabled || op == nil {
+		httpapi.WriteForbidden(w, r, "feature_disabled", "暂未启用 Google 登录", "当前环境未启用或未配置 Google 身份服务。")
 		return
 	}
 	var input GoogleCredentialInput
@@ -185,7 +211,12 @@ func (s *Service) HandleGoogleCredential(w http.ResponseWriter, r *http.Request)
 	if plain, err := s.Cipher.Decrypt(ctxCipher, []byte("social-ctx:"+txID.String())); err == nil {
 		_ = json.Unmarshal(plain, &txCtx)
 	}
-	ident, err := s.OAuth.VerifyGoogle(r.Context(), input.Credential, txCtx["nonce"])
+	expectedNonce := strings.TrimSpace(txCtx["nonce"])
+	if op.Mode() == "live" && expectedNonce == "" {
+		httpapi.WriteUnauthorized(w, r, "登录事务缺少有效 nonce，请重新发起。")
+		return
+	}
+	ident, err := op.VerifyGoogle(r.Context(), input.Credential, expectedNonce)
 	if err != nil {
 		httpapi.WriteUnauthorized(w, r, err.Error())
 		return
@@ -201,8 +232,9 @@ type GithubExchangeInput struct {
 
 // HandleGithubExchange 处理 POST /api/v1/auth/github/exchange。
 func (s *Service) HandleGithubExchange(w http.ResponseWriter, r *http.Request) {
-	if s.OAuth == nil {
-		httpapi.WriteForbidden(w, r, "feature_disabled", "暂未启用 GitHub 登录", "当前环境未配置 GitHub 身份服务。")
+	op, enabled := s.resolveOAuthProvider(r.Context(), "github")
+	if !enabled || op == nil {
+		httpapi.WriteForbidden(w, r, "feature_disabled", "暂未启用 GitHub 登录", "当前环境未启用或未配置 GitHub 身份服务。")
 		return
 	}
 	var input GithubExchangeInput
@@ -235,7 +267,7 @@ func (s *Service) HandleGithubExchange(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteInternal(w, r)
 		return
 	}
-	ident, err := s.OAuth.ExchangeGitHub(r.Context(), input.Code, string(verifierBytes))
+	ident, err := op.ExchangeGitHub(r.Context(), input.Code, string(verifierBytes))
 	if err != nil {
 		httpapi.WriteUnauthorized(w, r, err.Error())
 		return
@@ -267,6 +299,19 @@ func (s *Service) completeSocialIdentity(w http.ResponseWriter, r *http.Request,
 		`, id.NewV7(), p.UserID, ident.Provider, ident.Subject); err != nil {
 			httpapi.WriteInternal(w, r)
 			return
+		}
+		var primaryEmail, primaryEmailKey string
+		_ = s.Pool.QueryRow(r.Context(), `SELECT address, email_key FROM user_emails WHERE user_id = $1 AND is_primary = true AND retired_at IS NULL LIMIT 1`, p.UserID).Scan(&primaryEmail, &primaryEmailKey)
+		if primaryEmail != "" {
+			provLabel := "Google"
+			if ident.Provider == "github" {
+				provLabel = "GitHub"
+			}
+			secURL := strings.TrimRight(s.Config.AppOrigin, "/") + "/account/security"
+			_ = s.enqueueMail(r.Context(), s.Pool, nil, "identity_linked",
+				fmt.Sprintf("identity_linked:%s:%s", p.UserID.String(), id.NewV7().String()),
+				primaryEmail, primaryEmailKey, secURL,
+				map[string]string{"provider": provLabel, "time": time.Now().UTC().Format(time.RFC3339)})
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"next": "complete", "return_path": returnPath})
 		return
@@ -327,7 +372,12 @@ func (s *Service) completeSocialIdentity(w http.ResponseWriter, r *http.Request,
 		}
 	}
 
-	// 4. 首次第三方登录：签发临时 signup challenge（consent 或 supply_email），确认前绝不建号（AT-015/016）
+	// 4. 首次第三方登录：统一检查注册开关（老用户登录已在上方分支放行）
+	if s.Settings != nil && !s.Settings.IsRegistrationAllowed(r.Context()) {
+		httpapi.WriteForbidden(w, r, "registration_disabled", "暂未开放新用户注册", "管理员当前已暂停公开注册；已有账号仍可继续登录。")
+		return
+	}
+	// 签发临时 signup challenge（consent 或 supply_email），确认前绝不建号（AT-015/016）
 	browserDigest, _ := s.readPreCookieDigest(r)
 	rawChal, chalDigest, err := crypto.RandomToken(32)
 	if err != nil {
@@ -374,6 +424,10 @@ type FinishSignupInput struct {
 
 // HandleFinishSignup 处理 POST /api/v1/auth/social/finish（确认条款后才建号/空间/欢迎信）。
 func (s *Service) HandleFinishSignup(w http.ResponseWriter, r *http.Request) {
+	if s.Settings != nil && !s.Settings.IsRegistrationAllowed(r.Context()) {
+		httpapi.WriteForbidden(w, r, "registration_disabled", "暂未开放新用户注册", "管理员当前已暂停公开注册；已有账号仍可继续登录。")
+		return
+	}
 	var input FinishSignupInput
 	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
 		httpapi.WriteBadRequest(w, r, "注册确认参数格式无效。", nil)
