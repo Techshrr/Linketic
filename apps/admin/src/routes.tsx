@@ -21,6 +21,7 @@ import {
   Select,
   ThemeToggle,
   type CaptchaSubmission,
+  type PageSkeletonVariant,
 } from "@linketic/ui";
 import { AdminShell } from "./components/AdminShell";
 import { formatStaffRole } from "./lib/auditLabels";
@@ -59,13 +60,28 @@ function getSafeNextPath(raw: unknown): string {
   return trimmed;
 }
 
+function resolveAdminSkeletonVariant(pathname: string): PageSkeletonVariant {
+  if (pathname === "/" || pathname === "") {
+    return "admin";
+  }
+  if (pathname.startsWith("/settings/") || pathname === "/security-captcha") {
+    return "admin-settings";
+  }
+  return "admin-table";
+}
+
 function RequireStaffAuth({ children }: { children: ReactNode }) {
   const { staff, loading } = useStaffAuth();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const searchStr = useRouterState({ select: (s) => s.location.searchStr });
 
   if (loading) {
-    return <PageSkeleton label="正在校验员工会话…" />;
+    return (
+      <PageSkeleton
+        variant={resolveAdminSkeletonVariant(pathname)}
+        label="正在校验员工会话…"
+      />
+    );
   }
 
   if (!staff) {

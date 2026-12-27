@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { useParams } from "@tanstack/react-router";
-import { CardGridSkeleton, EmptyState, Skeleton } from "@linketic/ui";
+import { AnalyticsStageSkeleton, EmptyState, KpiStripSkeleton, Skeleton } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
 import { AnalyticsInsightBoard } from "../components/AnalyticsInsightBoard";
 import { useAuth } from "../lib/auth";
@@ -23,11 +23,20 @@ export function AnalyticsPage() {
   if (loading) {
     return (
       <DashboardShell title="数据分析">
-        <div className="space-y-4">
-          <CardGridSkeleton count={4} />
-          <div className="dash-panel p-6">
-            <Skeleton width="100%" height={280} radius={12} />
+        <div className="space-y-5" role="status" aria-label="正在加载数据分析">
+          <div className="dash-panel flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Skeleton width={208} height={34} radius={9} />
+              <Skeleton width={104} height={34} radius={8} />
+              <Skeleton width={168} height={34} radius={8} />
+            </div>
+            <div className="flex items-center gap-2">
+              <Skeleton width={64} height={34} radius={8} />
+              <Skeleton width={96} height={34} radius={8} />
+            </div>
           </div>
+          <KpiStripSkeleton cols={5} />
+          <AnalyticsStageSkeleton showStatusBar />
         </div>
       </DashboardShell>
     );
