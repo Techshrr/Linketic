@@ -341,6 +341,50 @@ type RuntimeMetaInfo struct {
 	EffectiveSummary string `json:"effective_summary"`
 }
 
+// localizeBoolZH 将布尔值格式化为简体中文开关描述。
+func localizeBoolZH(v bool) string {
+	if v {
+		return "已开放"
+	}
+	return "已关闭"
+}
+
+// localizeModeZH 将常见运行模式枚举格式化为简体中文说明。
+func localizeModeZH(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "live":
+		return "正式生产模式"
+	case "local_fixture", "fixture":
+		return "本地测试模式"
+	case "sandbox":
+		return "沙箱测试模式"
+	case "oidc":
+		return "标准 OIDC 模式"
+	case "stripe":
+		return "Stripe 支付"
+	case "smtp":
+		return "SMTP 邮件服务"
+	case "ses":
+		return "AWS SES 邮件服务"
+	case "mailpit":
+		return "本地 Mailpit 收件箱"
+	case "cloudflare":
+		return "Cloudflare 托管"
+	case "caddy":
+		return "Caddy 自动证书"
+	case "webrisk", "web_risk":
+		return "Google Web Risk"
+	case "clamav":
+		return "ClamAV 反病毒"
+	case "http":
+		return "HTTP 扫描服务"
+	case "disabled", "":
+		return "已停用"
+	default:
+		return mode
+	}
+}
+
 // BuildModuleRuntimeMeta 生成指定设置模块的权威生效方式与锁状态说明。
 func (s *Service) BuildModuleRuntimeMeta(ctx context.Context, module string) RuntimeMetaInfo {
 	switch module {
@@ -349,18 +393,18 @@ func (s *Service) BuildModuleRuntimeMeta(ctx context.Context, module string) Run
 		return RuntimeMetaInfo{
 			ApplyMode:        "realtime",
 			EnvLocked:        false,
-			EffectiveSummary: fmt.Sprintf("注册：%v；密码最小 %d 位；认证模式：%s（即时生效）", g.AllowRegistration, g.MinPasswordLength, g.AuthMode),
+			EffectiveSummary: fmt.Sprintf("注册：%s；密码最小 %d 位；认证模式：%s（即时生效）", localizeBoolZH(g.AllowRegistration), g.MinPasswordLength, localizeModeZH(g.AuthMode)),
 		}
 	case KeyMail:
 		_, mode, locked, summary := s.EffectiveMailGuard(ctx)
 		return RuntimeMetaInfo{
 			ApplyMode:        "realtime",
 			EnvLocked:        locked,
-			EffectiveSummary: fmt.Sprintf("模式：%s · %s", mode, summary),
+			EffectiveSummary: fmt.Sprintf("模式：%s · %s", localizeModeZH(mode), summary),
 		}
 	case KeyPayments:
 		rt := s.EffectivePayments(ctx)
-		sum := fmt.Sprintf("配置模式：%s · 生效模式：%s", rt.BillingMode, rt.EffectiveMode)
+		sum := fmt.Sprintf("配置模式：%s · 生效模式：%s", localizeModeZH(rt.BillingMode), localizeModeZH(rt.EffectiveMode))
 		if rt.DisabledReason != "" {
 			sum += "（" + rt.DisabledReason + "）"
 		}
@@ -370,7 +414,11 @@ func (s *Service) BuildModuleRuntimeMeta(ctx context.Context, module string) Run
 			EffectiveSummary: sum,
 		}
 	case KeyDomains:
-		_, _, locked, summary := s.EffectiveDomainRuntime(ctx)
+		v, _, locked, _ := s.EffectiveDomainRuntime(ctx)
+		summary := "当前生效模式：" + localizeModeZH(v.DomainMode)
+		if locked {
+			summary = "环境总开关 ALLOW_EXTERNAL_PUBLISH=false，禁止向外部 Cloudflare 发起验证/解绑写请求。"
+		}
 		return RuntimeMetaInfo{
 			ApplyMode:        "realtime",
 			EnvLocked:        locked,
@@ -387,14 +435,14 @@ func (s *Service) BuildModuleRuntimeMeta(ctx context.Context, module string) Run
 		return RuntimeMetaInfo{
 			ApplyMode:        "realtime",
 			EnvLocked:        false,
-			EffectiveSummary: fmt.Sprintf("URL 威胁检测：%s；文件扫描：%s（扫描模式与凭据由 Worker 逐任务热读取；trusted_proxy_cidrs 仅环境变量生效；auto_review_*、blocked_domains/keywords/ips、reserved_slugs 当前仅存档未接入运行期策略）", sec.ThreatMode, sec.FilescanMode),
+			EffectiveSummary: fmt.Sprintf("URL 威胁检测：%s；文件扫描：%s（扫描模式与凭据由 Worker 逐任务热读取；trusted_proxy_cidrs 仅环境变量生效；auto_review_*、blocked_domains/keywords/ips、reserved_slugs 当前仅存档未接入运行期策略）", localizeModeZH(sec.ThreatMode), localizeModeZH(sec.FilescanMode)),
 		}
 	case KeyOperations:
 		ops, _, _ := s.LoadOperations(ctx)
 		return RuntimeMetaInfo{
 			ApplyMode:        "realtime",
 			EnvLocked:        false,
-			EffectiveSummary: fmt.Sprintf("客户工单：%v；限频：%d/10m（即时生效）", ops.TicketsEnabled, ops.TicketsRateLimitPer10m),
+			EffectiveSummary: fmt.Sprintf("客户工单：%s；限频：%d/10m（即时生效）", localizeBoolZH(ops.TicketsEnabled), ops.TicketsRateLimitPer10m),
 		}
 	default:
 		return RuntimeMetaInfo{

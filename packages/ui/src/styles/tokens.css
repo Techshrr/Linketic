@@ -1,24 +1,34 @@
-/* Linketic v1.1.8 设计令牌 —— 克制高质感瑞士/现代 SaaS 视觉体系（保留全部既有变量名向后兼容） */
+/* Linketic v1.1.9 设计令牌 2.0 —— 90% 精炼中性色阶 + 10% 精准语义品牌色
+ * 保留全部既有 CSS 变量名向后兼容；克制光感、表面材质层次与 1px 架构细边。
+ */
 :root {
   color-scheme: light;
 
-  /* 亮色画布与表面层次：干净微冷灰底 + 纯白卡片 + 清晰细边 */
-  --bg: #f7f8fa;
-  --bg-sky-top: #f2f4f8;
-  --bg-sky-mid: #f7f8fa;
+  /* 浅色画布与表面层次：温润微冷画布 + 纯白卡片 + 清晰层次对比 */
+  --bg: #f8fafc;
+  --bg-canvas: #ffffff;
+  --bg-sky-top: #f3f6fb;
+  --bg-sky-mid: #f8fafc;
 
   --surface: #ffffff;
   --surface-elevated: #ffffff;
-  --surface-subtle: #f1f3f6;
-  --surface-hover: #e9ecf1;
-  --glass-bg: rgba(255, 255, 255, 0.92);
-  --glass-border: #e5e7eb;
-  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  --surface-subtle: #f1f5f9;
+  --surface-hover: #e8eef5;
+  --glass-bg: rgba(255, 255, 255, 0.88);
+  --glass-border: rgba(15, 23, 42, 0.085);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.86);
+
+  /* Inset Panel 工作台容器令牌 */
+  --shell-bg: #f1f5f9;
+  --shell-panel-bg: #ffffff;
+  --shell-panel-radius: 14px;
 
   /* 前景与描边（正文与次级文本均满足 WCAG AA ≥ 4.5:1） */
-  --fg: #0f172a;
-  --muted: #526071;
-  --line: rgba(15, 23, 42, 0.09);
+  --fg: #090d16;
+  --muted: #526072;
+  --line: rgba(15, 23, 42, 0.085);
+  --line-strong: rgba(15, 23, 42, 0.14);
+  --inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.86);
   --control: #64748b;
 
   /* 品牌色与焦点 */
@@ -28,30 +38,69 @@
   --focus: #2563eb;
   --indigo: #4f46e5;
 
+  /* 质感主按钮顶光微渐变令牌 */
+  --btn-primary-bg: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%);
+  --btn-primary-bg-hover: linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%);
+  --btn-primary-border: #1d4ed8;
+  --btn-primary-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+
   /* 语义状态（均 ≥ 4.5:1 on white） */
   --ok: #15803d;
   --warn: #b45309;
   --danger: #dc2626;
   --on-danger: #ffffff;
 
-  /* 兼容辅助色与深色区块令牌（收敛荧光青紫，保持工程克制） */
+  /* 5 套精准语义色微底令牌（适合 18px 图标微底与高对比文字色，WCAG AA ≥ 4.5:1） */
+  --tone-blue-bg: #eff6ff;
+  --tone-blue-border: rgba(37, 99, 235, 0.18);
+  --tone-blue-fg: #1d4ed8;
+
+  --tone-green-bg: #f0fdf4;
+  --tone-green-border: rgba(21, 128, 61, 0.18);
+  --tone-green-fg: #15803d;
+
+  --tone-amber-bg: #fffbeb;
+  --tone-amber-border: rgba(180, 83, 9, 0.20);
+  --tone-amber-fg: #92400e;
+
+  --tone-red-bg: #fef2f2;
+  --tone-red-border: rgba(220, 38, 38, 0.18);
+  --tone-red-fg: #b91c1c;
+
+  --tone-purple-bg: #f5f3ff;
+  --tone-purple-border: rgba(109, 40, 217, 0.18);
+  --tone-purple-fg: #6d28d9;
+
+  /* 可控丝绸光感舞台变量（克制低饱和氛围光，无赛博霓虹） */
+  --stage-glow-primary: radial-gradient(
+    ellipse 68% 52% at 50% -10%,
+    rgba(37, 99, 235, 0.085),
+    transparent 72%
+  );
+  --stage-glow-secondary: radial-gradient(
+    ellipse 50% 42% at 82% 8%,
+    rgba(79, 70, 229, 0.045),
+    transparent 70%
+  );
+
+  /* 兼容辅助色与深色区块令牌 */
   --accent: #0284c7;
   --accent-ink: #0369a1;
   --accent-bright: #0ea5e9;
   --mint: #15803d;
   --gold: #b45309;
-  --cream-bg: #f7f8fa;
-  --cream-line: rgba(15, 23, 42, 0.08);
-  --cream-ink: #0f172a;
-  --navy-top: #090b10;
-  --navy-mid: #111520;
-  --navy-deep: #161b28;
-  --navy-surface: #111520;
+  --cream-bg: #f8fafc;
+  --cream-line: rgba(15, 23, 42, 0.085);
+  --cream-ink: #090d16;
+  --navy-top: #08090a;
+  --navy-mid: #101319;
+  --navy-deep: #151923;
+  --navy-surface: #101319;
   --navy-line: rgba(255, 255, 255, 0.08);
 
-  /* 兼容旧渐变变量名：统一收敛为沉稳品牌实色，消除廉价三色极光渐变 */
-  --grad-brand: #2563eb;
-  --grad-primary-btn: #2563eb;
+  /* 兼容旧渐变变量名：收敛为克制顶光品牌渐变，杜绝彩虹霓虹 */
+  --grad-brand: var(--btn-primary-bg);
+  --grad-primary-btn: var(--btn-primary-bg);
   --grad-aurora: #2563eb;
 
   /* 中文友好系统字体栈（零外部网络字体） */
@@ -75,23 +124,28 @@
   --fast: 150ms;
   --normal: 200ms;
 
-  /* 低饱和语义派生浅底（4%–6% 柔和染色） */
-  --brand-soft: color-mix(in srgb, var(--brand) 5%, var(--surface));
-  --accent-soft: color-mix(in srgb, var(--brand) 5%, var(--surface));
-  --ok-soft: color-mix(in srgb, var(--ok) 5%, var(--surface));
+  /* 低饱和语义派生浅底（5%–6% 柔和染色） */
+  --brand-soft: color-mix(in srgb, var(--brand) 6%, var(--surface));
+  --accent-soft: color-mix(in srgb, var(--brand) 6%, var(--surface));
+  --ok-soft: color-mix(in srgb, var(--ok) 6%, var(--surface));
   --warn-soft: color-mix(in srgb, var(--warn) 6%, var(--surface));
   --danger-soft: color-mix(in srgb, var(--danger) 5%, var(--surface));
   --danger-hover: #b91c1c;
 
-  /* 沉稳低偏移中性微影（零霓虹彩色发光阴影） */
-  --shadow-brand: 0 1px 2px rgba(15, 23, 42, 0.12);
-  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 1px rgba(15, 23, 42, 0.02);
-  --shadow-md: 0 8px 24px -6px rgba(15, 23, 42, 0.09), 0 2px 6px -1px rgba(15, 23, 42, 0.04);
-  --shadow-card-hover: 0 6px 16px -4px rgba(15, 23, 42, 0.08), 0 2px 4px -1px rgba(15, 23, 42, 0.04);
-  --backdrop: rgba(15, 23, 42, 0.44);
+  /* 细腻多层微影（带偏移与柔化模糊，低透明克制蓝影） */
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.035);
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.045),
+    0 1px 1px rgba(15, 23, 42, 0.025);
+  --shadow-md: 0 10px 28px -8px rgba(15, 23, 42, 0.09),
+    0 2px 6px -1px rgba(15, 23, 42, 0.04);
+  --shadow-card-hover: 0 10px 24px -8px rgba(15, 23, 42, 0.085),
+    0 2px 6px -2px rgba(15, 23, 42, 0.04);
+  --shadow-brand: 0 1px 2px rgba(37, 99, 235, 0.20),
+    0 4px 12px -4px rgba(37, 99, 235, 0.18);
+  --backdrop: rgba(9, 13, 22, 0.44);
 
   /* 自定义下拉箭头 */
-  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23526071' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23526072' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 
   /* 尺寸基准 */
   --control-height: 44px;
@@ -102,10 +156,10 @@
   --sidebar-width: 228px;
   --container-max: 1180px;
 
-  /* 自定义动效曲线（快速响应收尾曲线，无慢起步缓动） */
+  /* 自定义动效曲线（指数缓出、微弹性、抽屉收尾） */
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
-  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.42, 0.64, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 }
@@ -113,23 +167,30 @@
 [data-theme="dark"] {
   color-scheme: dark;
 
-  /* 暗色画布与层级面板：深邃中性碳黑底 + 清晰面板层级 + 细腻亮边 */
-  --bg: #090b10;
-  --bg-sky-top: #0d1018;
-  --bg-sky-mid: #090b10;
+  /* 深色画布与层级面板：精炼深炭底 + 清晰表面阶梯 + 1px 微亮边与顶部内高光 */
+  --bg: #08090a;
+  --bg-canvas: #0b0d11;
+  --bg-sky-top: #0d1016;
+  --bg-sky-mid: #08090a;
 
-  --surface: #111520;
-  --surface-elevated: #161b28;
-  --surface-subtle: #171c29;
-  --surface-hover: #1e2434;
-  --glass-bg: rgba(17, 21, 32, 0.92);
+  --surface: #101319;
+  --surface-elevated: #151923;
+  --surface-subtle: #181d28;
+  --surface-hover: #1f2634;
+  --glass-bg: rgba(16, 19, 25, 0.88);
   --glass-border: rgba(255, 255, 255, 0.08);
-  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+
+  /* 深色 Inset Panel 工作台容器令牌 */
+  --shell-bg: #08090a;
+  --shell-panel-bg: #101319;
 
   /* 前景与描边 */
-  --fg: #f1f5f9;
-  --muted: #94a3b8;
+  --fg: #f3f5f8;
+  --muted: #8b95a7;
   --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.14);
+  --inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.07);
   --control: #64748b;
 
   /* 品牌色与焦点 */
@@ -139,50 +200,94 @@
   --focus: #60a5fa;
   --indigo: #818cf8;
 
+  /* 深色质感主按钮顶光微渐变 */
+  --btn-primary-bg: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%);
+  --btn-primary-bg-hover: linear-gradient(180deg, #4b8ff7 0%, #2b6cef 100%);
+  --btn-primary-border: rgba(96, 165, 250, 0.36);
+  --btn-primary-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+
   /* 语义状态（深色背景高可读对比度） */
   --ok: #4ade80;
   --warn: #fbbf24;
   --danger: #f87171;
   --on-danger: #ffffff;
 
-  /* 兼容辅助色（去荧光青雾，保持统一冷蓝中性色阶） */
+  /* 深色 5 套精准语义色微底令牌（均 ≥ 4.5:1） */
+  --tone-blue-bg: rgba(59, 130, 246, 0.14);
+  --tone-blue-border: rgba(96, 165, 250, 0.24);
+  --tone-blue-fg: #93c5fd;
+
+  --tone-green-bg: rgba(34, 197, 94, 0.13);
+  --tone-green-border: rgba(74, 222, 128, 0.22);
+  --tone-green-fg: #86efac;
+
+  --tone-amber-bg: rgba(245, 158, 11, 0.13);
+  --tone-amber-border: rgba(251, 191, 36, 0.22);
+  --tone-amber-fg: #fcd34d;
+
+  --tone-red-bg: rgba(239, 68, 68, 0.13);
+  --tone-red-border: rgba(248, 113, 113, 0.24);
+  --tone-red-fg: #fca5a5;
+
+  --tone-purple-bg: rgba(139, 92, 246, 0.14);
+  --tone-purple-border: rgba(167, 139, 250, 0.24);
+  --tone-purple-fg: #c4b5fd;
+
+  /* 深色可控丝绸光感舞台变量 */
+  --stage-glow-primary: radial-gradient(
+    ellipse 66% 48% at 50% -12%,
+    rgba(59, 130, 246, 0.14),
+    transparent 72%
+  );
+  --stage-glow-secondary: radial-gradient(
+    ellipse 46% 38% at 84% 6%,
+    rgba(129, 140, 248, 0.07),
+    transparent 70%
+  );
+
+  /* 兼容辅助色 */
   --accent: #60a5fa;
   --accent-ink: #93c5fd;
   --accent-bright: #60a5fa;
   --mint: #4ade80;
   --gold: #fbbf24;
-  --cream-bg: #0d111a;
+  --cream-bg: #0b0d11;
   --cream-line: rgba(255, 255, 255, 0.08);
-  --cream-ink: #f1f5f9;
-  --navy-top: #090b10;
-  --navy-mid: #111520;
-  --navy-deep: #161b28;
-  --navy-surface: #111520;
+  --cream-ink: #f3f5f8;
+  --navy-top: #08090a;
+  --navy-mid: #101319;
+  --navy-deep: #151923;
+  --navy-surface: #101319;
   --navy-line: rgba(255, 255, 255, 0.08);
 
-  /* 兼容旧渐变变量名：收敛为实色品牌蓝 */
-  --grad-brand: #3b82f6;
-  --grad-primary-btn: #3b82f6;
+  /* 兼容旧渐变变量名 */
+  --grad-brand: var(--btn-primary-bg);
+  --grad-primary-btn: var(--btn-primary-bg);
   --grad-aurora: #3b82f6;
 
   /* 暗色低饱和派生底色 */
-  --brand-soft: color-mix(in srgb, var(--brand) 10%, var(--surface));
-  --accent-soft: color-mix(in srgb, var(--brand) 9%, var(--surface));
-  --ok-soft: color-mix(in srgb, var(--ok) 8%, var(--surface));
-  --warn-soft: color-mix(in srgb, var(--warn) 8%, var(--surface));
-  --danger-soft: color-mix(in srgb, var(--danger) 8%, var(--surface));
+  --brand-soft: color-mix(in srgb, var(--brand) 11%, var(--surface));
+  --accent-soft: color-mix(in srgb, var(--brand) 10%, var(--surface));
+  --ok-soft: color-mix(in srgb, var(--ok) 9%, var(--surface));
+  --warn-soft: color-mix(in srgb, var(--warn) 9%, var(--surface));
+  --danger-soft: color-mix(in srgb, var(--danger) 9%, var(--surface));
   --danger-hover: #b91c1c;
 
-  /* 暗色中性微影与细腻高光边（零蓝色霓虹外晕） */
-  --shadow-brand: 0 1px 2px rgba(0, 0, 0, 0.32);
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.04);
-  --shadow-md: 0 12px 28px -8px rgba(0, 0, 0, 0.52), 0 2px 6px rgba(0, 0, 0, 0.28),
+  /* 暗色细腻多层微影与顶部内高光 */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.32),
     inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  --shadow-card-hover: 0 8px 20px -6px rgba(0, 0, 0, 0.46),
-    0 0 0 1px rgba(255, 255, 255, 0.11);
+  --shadow-md: 0 14px 32px -10px rgba(0, 0, 0, 0.62),
+    0 2px 6px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-card-hover: 0 12px 26px -8px rgba(0, 0, 0, 0.54),
+    inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --shadow-brand: 0 1px 2px rgba(0, 0, 0, 0.42),
+    0 4px 14px -4px rgba(59, 130, 246, 0.28);
   --backdrop: rgba(4, 6, 12, 0.72);
 
-  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238b95a7' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 }
 
 :focus-visible {

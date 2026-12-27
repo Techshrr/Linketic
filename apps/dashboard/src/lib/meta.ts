@@ -1,3 +1,4 @@
+import type { BrandAssets } from "@linketic/ui";
 import { getRuntimeConfig } from "./runtimeConfig";
 
 /**
@@ -10,6 +11,7 @@ export interface PublicMeta {
   stage?: string;
   deploy_mode?: "docker" | "native" | string;
   brand_name?: string;
+  brand_assets?: BrandAssets;
   allow_registration?: boolean;
   min_password_length?: number;
   auth_mode?: "live" | "local_fixture" | string;
@@ -123,9 +125,11 @@ export function formatRegionZh(region: string | null | undefined): string {
   }
 }
 
-export function formatTierNameZh(tier: string): string {
-  switch (tier.toLowerCase()) {
+export function formatTierNameZh(tier: string | null | undefined): string {
+  const norm = (tier ?? "").trim().toLowerCase();
+  switch (norm) {
     case "free":
+    case "":
       return "免费版";
     case "lite":
       return "轻量版";
@@ -136,12 +140,13 @@ export function formatTierNameZh(tier: string): string {
     case "enterprise":
       return "企业版";
     default:
-      return tier;
+      return tier ?? "免费版";
   }
 }
 
-export function formatJobStateZh(state: string): string {
-  switch (state.toLowerCase()) {
+export function formatJobStateZh(state: string | null | undefined): string {
+  const norm = (state ?? "").trim().toLowerCase();
+  switch (norm) {
     case "queued":
       return "排队中";
     case "running":
@@ -154,46 +159,55 @@ export function formatJobStateZh(state: string): string {
     case "canceled":
       return "已取消";
     case "pending":
+    case "":
       return "待处理";
     default:
-      return state;
+      return state ?? "待处理";
   }
 }
 
-export function formatReviewZh(review: string): string {
-  switch (review.toLowerCase()) {
+export function formatReviewZh(review: string | null | undefined): string {
+  const norm = (review ?? "").trim().toLowerCase();
+  switch (norm) {
     case "approved":
       return "审核通过";
     case "pending":
+    case "":
       return "安全审核中";
     case "blocked":
       return "安全拦截";
     case "error":
       return "审核异常";
     default:
-      return review;
+      return review ?? "安全审核中";
   }
 }
 
-export function formatAuthMethodZh(method: string): string {
-  switch (method.toLowerCase()) {
+export function formatAuthMethodZh(method: string | null | undefined): string {
+  const norm = (method ?? "").trim().toLowerCase();
+  switch (norm) {
     case "password":
+    case "":
       return "邮箱密码";
     case "google":
       return "Google";
     case "github":
       return "GitHub";
     default:
-      return method;
+      return method ?? "邮箱密码";
   }
 }
 
-export function formatAppealStateZh(state: string): { label: string; tone: "brand" | "ok" | "warn" | "danger" | "neutral" } {
-  switch (state.toLowerCase()) {
+export function formatAppealStateZh(
+  state: string | null | undefined,
+): { label: string; tone: "brand" | "ok" | "warn" | "danger" | "neutral" } {
+  const norm = (state ?? "").trim().toLowerCase();
+  switch (norm) {
     case "received":
       return { label: "已受理", tone: "warn" };
     case "pending":
     case "open":
+    case "":
       return { label: "待复审", tone: "warn" };
     case "needs_info":
       return { label: "待补材料", tone: "warn" };
@@ -206,6 +220,6 @@ export function formatAppealStateZh(state: string): { label: string; tone: "bran
     case "closed":
       return { label: "已结案", tone: "neutral" };
     default:
-      return { label: state, tone: "brand" };
+      return { label: state ?? "待复审", tone: "brand" };
   }
 }

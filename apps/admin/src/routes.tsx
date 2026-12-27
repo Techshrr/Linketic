@@ -215,10 +215,18 @@ function StaffLoginPage() {
       <main className="flex flex-1 items-center justify-center p-4 sm:p-8">
         <div className="w-full max-w-[432px]">
           <section className="adm-auth-card w-full space-y-6 p-6 sm:p-8">
-            <header className="space-y-1.5">
-              <h1 className="lk-h1">员工身份登录</h1>
+            <header className="space-y-2">
+              <div className="flex items-center gap-2.5">
+                <span className="lk-icon-chip lk-icon-chip-sm lk-icon-chip-blue" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10" />
+                    <path d="m9 12 2 2 4-4" />
+                  </svg>
+                </span>
+                <h1 className="lk-h1">员工身份登录</h1>
+              </div>
               <p className="lk-caption">
-                仅限授权员工登录，普通客户账号无法访问。
+                仅限授权员工登录，普通客户账号无法访问。所有管理操作均记录至安全审计。
               </p>
             </header>
 

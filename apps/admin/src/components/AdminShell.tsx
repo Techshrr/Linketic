@@ -113,14 +113,9 @@ const STAFF_MENU_GROUPS: StaffMenuGroup[] = [
           "/settings/security",
           "/settings/captcha",
           "/settings/operations",
+          "/settings/upgrade",
           "/security-captcha",
         ],
-      },
-      {
-        label: "系统升级",
-        icon: "history",
-        to: "/settings/upgrade",
-        matchPrefixes: ["/settings/upgrade"],
       },
     ],
   },
@@ -217,7 +212,7 @@ export function AdminShell({
         aria-label="运营后台菜单"
       >
         <div className="adm-sidebar-header">
-          <BrandMark href="/" suffix="后台" />
+          <BrandMark href="/" suffix="后台" size="sm" />
           <button
             type="button"
             className="lk-icon-btn adm-mobile-trigger"
@@ -267,83 +262,104 @@ export function AdminShell({
         </nav>
 
         <div className="adm-sidebar-footer">
-          <p className="font-medium text-[var(--fg)]">平台运营后台</p>
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-medium text-[var(--fg)]">平台运营后台</span>
+            {isSuperAdmin ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--tone-blue-bg)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--tone-blue-fg)]">
+                Root
+              </span>
+            ) : null}
+          </div>
           <p className="mt-0.5">所有管理操作均记录至安全审计。</p>
         </div>
       </aside>
 
       <div className="adm-main-col">
-        <header className="adm-topbar">
-          <div className="flex min-w-0 items-center gap-3">
-            <button
-              type="button"
-              className="lk-icon-btn adm-mobile-trigger"
-              onClick={() => setDrawerOpen(true)}
-              aria-label="打开菜单"
-              aria-expanded={drawerOpen}
-            >
-              <Menu size={20} strokeWidth={1.8} aria-hidden="true" />
-            </button>
-            <div className="min-w-0">
-              <h1 className="truncate text-[15px] font-semibold tracking-tight text-[var(--fg)]">
-                {title}
-              </h1>
-              {subtitle ? (
-                <p className="truncate text-xs text-[var(--muted)]">{subtitle}</p>
-              ) : null}
-            </div>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2.5">
-            {staff ? (
-              <>
-                <span
-                  className="adm-role-chip hidden md:inline-flex"
-                  data-super={isSuperAdmin ? "true" : undefined}
-                  title={showSeparateName ? `${staffLabel} · ${roleBadgeText}` : roleBadgeText}
-                >
-                  {showSeparateName ? (
-                    <>
-                      <span className="max-w-[120px] truncate">{staffLabel}</span>
-                      <span aria-hidden="true">·</span>
-                    </>
-                  ) : null}
-                  <span>{roleBadgeText}</span>
-                </span>
-                <Link
-                  to="/settings/general"
-                  className="lk-icon-btn shrink-0 no-underline"
-                  aria-label="站点设置"
-                  title="站点与认证设置"
-                >
-                  <Icon name="settings" size="toolbar" />
-                </Link>
-              </>
-            ) : null}
-            <ThemeToggle />
-            {staff ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  void logout().then(() => navigate({ to: "/login" }));
-                }}
+        <div className="adm-inset-surface">
+          <header className="adm-topbar">
+            <div className="flex min-w-0 items-center gap-3">
+              <button
+                type="button"
+                className="lk-icon-btn adm-mobile-trigger"
+                onClick={() => setDrawerOpen(true)}
+                aria-label="打开菜单"
+                aria-expanded={drawerOpen}
               >
-                退出
-              </Button>
-            ) : (
-              <Link to="/login" className="lk-btn lk-btn-secondary lk-btn-sm whitespace-nowrap no-underline">
-                员工登录
-              </Link>
-            )}
-          </div>
-        </header>
+                <Menu size={20} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+              <div className="min-w-0">
+                <h1 className="truncate text-[15px] font-semibold tracking-tight text-[var(--fg)]">
+                  {title}
+                </h1>
+                {subtitle ? (
+                  <p className="truncate text-xs text-[var(--muted)]">{subtitle}</p>
+                ) : null}
+              </div>
+            </div>
 
-        <main id="admin-main" className="adm-content">
-          <div key={pathname} className="adm-route-enter">
-            {children}
-          </div>
-        </main>
+            <div className="flex shrink-0 items-center gap-2">
+              {staff ? (
+                <>
+                  <span
+                    className="adm-role-chip hidden md:inline-flex"
+                    data-super={isSuperAdmin ? "true" : undefined}
+                    title={
+                      isSuperAdmin
+                        ? `${staffLabel} · ${roleBadgeText}（Root 最高直通权限）`
+                        : showSeparateName
+                          ? `${staffLabel} · ${roleBadgeText}`
+                          : roleBadgeText
+                    }
+                  >
+                    {isSuperAdmin ? (
+                      <span className="adm-root-dot" aria-hidden="true" />
+                    ) : null}
+                    {showSeparateName ? (
+                      <>
+                        <span className="max-w-[120px] truncate">{staffLabel}</span>
+                        <span aria-hidden="true">·</span>
+                      </>
+                    ) : null}
+                    <span>{isSuperAdmin ? "超级管理员 Root" : roleBadgeText}</span>
+                  </span>
+                  <Link
+                    to="/settings/general"
+                    className="lk-icon-btn shrink-0 no-underline"
+                    aria-label="站点设置"
+                    title="站点与品牌设置"
+                  >
+                    <Icon name="settings" size="toolbar" />
+                  </Link>
+                </>
+              ) : null}
+              <ThemeToggle />
+              {staff ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    void logout().then(() => navigate({ to: "/login" }));
+                  }}
+                >
+                  退出
+                </Button>
+              ) : (
+                <Link
+                  to="/login"
+                  className="lk-btn lk-btn-secondary lk-btn-sm whitespace-nowrap no-underline"
+                >
+                  员工登录
+                </Link>
+              )}
+            </div>
+          </header>
+
+          <main id="admin-main" className="adm-content">
+            <div key={pathname} className="adm-route-enter">
+              {children}
+            </div>
+          </main>
+        </div>
       </div>
     </div>
   );

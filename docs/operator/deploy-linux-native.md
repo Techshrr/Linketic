@@ -1,6 +1,6 @@
-# 独立教程：无面板 Linux 原生 systemd 部署 Linketic v1.1.8
+# 独立教程：无面板 Linux 原生 systemd 部署 Linketic v1.1.9
 
-> **适用版本**：Linketic v1.1.8（`linux/amd64`）  
+> **适用版本**：Linketic v1.1.9（`linux/amd64`）  
 > **适用读者**：希望轻量化直装（无面板）或维持现有原生 systemd + Caddy 架构的站长（**无需先读 Docker 教程**）  
 > **操作账号**：FinalShell SSH（`root` 或具 `sudo` 权限的用户）  
 > **目标机器**：Debian 12 / 13 或 Ubuntu 22.04 / 24.04 LTS（`x86_64`）  
@@ -22,13 +22,13 @@
 ## 2. 下载、校验并解压原生发行包
 
 1. **在 Windows 下载以下 2 个 Release 文件**（忽略 `Source code`）：
-   - `linketic-v1.1.8-linux-amd64.tar.gz`
+   - `linketic-v1.1.9-linux-amd64.tar.gz`
    - `SHA256SUMS`
 2. **在 Windows PowerShell 校验**：
 
 ```powershell
 Set-Location "$env:USERPROFILE\Downloads"
-Get-FileHash -Algorithm SHA256 .\linketic-v1.1.8-linux-amd64.tar.gz
+Get-FileHash -Algorithm SHA256 .\linketic-v1.1.9-linux-amd64.tar.gz
 Get-Content .\SHA256SUMS
 ```
 
@@ -44,7 +44,7 @@ sudo mkdir -p /opt/linketic-pkg && sudo chmod 750 /opt/linketic-pkg
 cd /opt/linketic-pkg
 sha256sum -c --ignore-missing SHA256SUMS
 mkdir -p /opt/linketic-pkg/extracted
-tar -xzf linketic-v1.1.8-linux-amd64.tar.gz --no-same-owner -C /opt/linketic-pkg/extracted
+tar -xzf linketic-v1.1.9-linux-amd64.tar.gz --no-same-owner -C /opt/linketic-pkg/extracted
 ls -la /opt/linketic-pkg/extracted
 ```
 
@@ -80,7 +80,7 @@ sudo bash ops/install.sh --install
 2. 输入 PostgreSQL（区分迁移角色与运行角色）、Redis、ClickHouse 与 S3/R2 私有桶连接信息（**敏感输入自动隐藏，不回显不记日志**）。
 3. 自动生成三大核心主密钥写入 `/opt/linketic/.env`（权限 `0600`；若已有 `.env` 会严格保护不覆盖）。
 4. 调用 `linketic-cli render-site` 无编译刷新三端静态文件 `runtime-config.js` 与 HTML 域名。
-5. 调用 `linketic-cli db-init` 幂等执行 `001`–`008` 与 ClickHouse `001_analytics.sql`（**绝不导入测试用户或演示订单**）。
+5. 调用 `linketic-cli db-init` 幂等执行 `001`–`009` 与 ClickHouse `001_analytics.sql`（**绝不导入测试用户或演示订单**）。
 6. 安装 `linketic-core-api`、`linketic-edge-router`、`linketic-worker`、`linketic-analytics-worker` 四个 systemd 服务、`logrotate` 日志轮转规则与 Caddy 配置片段。
 
 > **中断续装**：中途断线只需重新运行 `sudo bash ops/install.sh --install`，安装器会从已完成步骤继续，**不会覆盖已有密钥与数据**。
@@ -107,7 +107,7 @@ sudo linketicctl doctor
 curl -fsS http://127.0.0.1:18080/api/v1/meta
 ```
 
-   预期输出：交互式创建首位 `super_admin` 成功（无默认密码），4 个服务均为 `active`，`/api/v1/meta` 返回 `"version":"1.1.8"`、`"deploy_mode":"native"`、Schema `v8`。
+   预期输出：交互式创建首位 `super_admin` 成功（无默认密码），4 个服务均为 `active`，`/api/v1/meta` 返回 `"version":"1.1.9"`、`"deploy_mode":"native"`、Schema `v9`。
 
    **立刻离线备份 `/opt/linketic/.env`！** 丢失 `FIELD_ENCRYPTION_KEY` 将导致数据库内所有加密字段永久无法解密。
 

@@ -37,7 +37,7 @@ export const SETTINGS_GROUPS: SettingsNavGroup[] = [
     label: "站点与合规",
     items: [
       { label: "基础与品牌", to: "/settings/general", icon: "settings" },
-      { label: "SEO 与推广", to: "/settings/seo", icon: "stats" },
+      { label: "SEO 与 GEO", to: "/settings/seo", icon: "stats" },
       { label: "法律与合规", to: "/settings/legal", icon: "file" },
     ],
   },
@@ -75,33 +75,45 @@ export function isSettingsItemActive(pathname: string, item: SettingsNavItem): b
   return prefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }
 
+export function findActiveSettingsGroup(pathname: string): SettingsNavGroup {
+  for (const group of SETTINGS_GROUPS) {
+    if (group.items.some((item) => isSettingsItemActive(pathname, item))) {
+      return group;
+    }
+  }
+  return SETTINGS_GROUPS[0]!;
+}
+
+/**
+ * 干净单行下划线轻页签：
+ * 仅展示当前路由所属分组内的页签（3 / 4 / 6 项），彻底移除旧版双行 13 按钮堆叠盒。
+ */
 export function SettingsSubNav() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const group = findActiveSettingsGroup(pathname);
 
   return (
-    <nav className="adm-settings-nav" aria-label="系统设置中心导航">
-      <div className="adm-settings-nav-groups">
-        {SETTINGS_GROUPS.map((group) => (
-          <div key={group.id} className="adm-settings-nav-group">
-            <span className="adm-settings-nav-label">{group.label}</span>
-            {group.items.map((item) => {
-              const active = isSettingsItemActive(pathname, item);
-              return (
-                <Link
-                  key={item.to}
-                  to={item.to}
-                  className="adm-settings-tab"
-                  data-active={active ? "true" : undefined}
-                  aria-current={active ? "page" : undefined}
-                >
-                  <Icon name={item.icon} size="inline" />
-                  <span>{item.label}</span>
-                </Link>
-              );
-            })}
-          </div>
-        ))}
+    <nav className="adm-underline-nav" aria-label={`${group.label}设置页签`}>
+      <div className="adm-underline-tabs">
+        {group.items.map((item) => {
+          const active = isSettingsItemActive(pathname, item);
+          return (
+            <Link
+              key={item.to}
+              to={item.to}
+              className="adm-underline-tab"
+              data-active={active ? "true" : undefined}
+              aria-current={active ? "page" : undefined}
+            >
+              <Icon name={item.icon} size="inline" />
+              <span>{item.label}</span>
+            </Link>
+          );
+        })}
       </div>
+      <span className="adm-underline-group-label hidden sm:inline">
+        {group.label}
+      </span>
     </nav>
   );
 }

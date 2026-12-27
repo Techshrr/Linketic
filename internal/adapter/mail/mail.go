@@ -83,6 +83,7 @@ func (b *BlockedSender) Send(_ context.Context, _ Message) (string, error) {
 // Catalog 管理受控简体中文邮件模板与布局。
 type Catalog struct {
 	Brand        string
+	BrandLogoURL string
 	SupportURL   string
 	SupportLabel string
 	Footer       string
@@ -164,8 +165,9 @@ func (c *Catalog) Render(msg Message) (Rendered, error) {
 		preheader = string([]rune(preheader)[:90]) + "…"
 	}
 
+	escapedBrand := htmltpl.EscapeString(c.Brand)
 	htmlOut := replaceLayout(c.LayoutHTML, map[string]string{
-		"brand":         htmltpl.EscapeString(c.Brand),
+		"brand":         escapedBrand,
 		"subject":       htmltpl.EscapeString(subject),
 		"preheader":     htmltpl.EscapeString(preheader),
 		"body":          htmltpl.EscapeString(bodyText),
@@ -175,6 +177,15 @@ func (c *Catalog) Render(msg Message) (Rendered, error) {
 		"support_label": htmltpl.EscapeString(c.SupportLabel),
 		"support_url":   htmltpl.EscapeString(c.SupportURL),
 	})
+	if logoURL := strings.TrimSpace(c.BrandLogoURL); logoURL != "" && (strings.HasPrefix(logoURL, "https://") || strings.HasPrefix(logoURL, "http://")) {
+		brandSpan := fmt.Sprintf(`<span class="lk-brand" style="display:inline-block;font-size:15px;font-weight:700;letter-spacing:-0.02em;line-height:1.4;color:#111827;">%s</span>`, escapedBrand)
+		logoImg := fmt.Sprintf(
+			`<img src="%s" alt="%s" height="24" style="display:block;max-height:26px;max-width:160px;width:auto;height:auto;border:0;outline:none;text-decoration:none;" />`,
+			htmltpl.EscapeString(logoURL),
+			escapedBrand,
+		)
+		htmlOut = strings.Replace(htmlOut, brandSpan, logoImg, 1)
+	}
 	textOut := replaceLayout(c.LayoutText, map[string]string{
 		"brand":         c.Brand,
 		"subject":       subject,

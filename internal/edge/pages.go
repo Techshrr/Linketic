@@ -35,17 +35,17 @@ const commonPageCSS = `
 }
 @media(prefers-color-scheme:dark){
   :root{
-    --bg:#0b0d12;
-    --card:#11151d;
-    --surface-subtle:#181d27;
+    --bg:#08090A;
+    --card:#111318;
+    --surface-subtle:#171A21;
     --ink:#f3f4f6;
     --muted:#9ca3af;
-    --line:#1f2430;
-    --input-bg:#0d1117;
-    --input-border:#2b3240;
-    --brand:#f3f4f6;
-    --brand-hover:#ffffff;
-    --on-brand:#111827;
+    --line:rgba(255,255,255,0.08);
+    --input-bg:#0d1015;
+    --input-border:rgba(255,255,255,0.12);
+    --brand:#3b82f6;
+    --brand-hover:#60a5fa;
+    --on-brand:#ffffff;
     --link:#93c5fd;
     --focus:#60a5fa;
     --ok:#4ade80;
@@ -56,7 +56,7 @@ const commonPageCSS = `
     --on-danger:#ffffff;
     --err-bg:rgba(239,68,68,0.10);
     --err-line:rgba(248,113,113,0.24);
-    --shadow-card:0 1px 3px rgba(0,0,0,0.40);
+    --shadow-card:inset 0 1px 0 rgba(255,255,255,0.06),0 18px 40px rgba(0,0,0,0.45);
   }
 }
 *{box-sizing:border-box}
@@ -231,6 +231,8 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--focus);outline-offs
   font-size:12px;
   line-height:1.4;
 }
+.brand-logo-wrap{display:inline-flex;align-items:center;gap:8px;font-weight:600;color:var(--ink)}
+.brand-logo-img{height:18px;width:auto;max-width:110px;display:block;border-radius:3px}
 footer{
   font-size:13px;
   line-height:1.55;
@@ -296,12 +298,25 @@ func statusBadgeHTML(code int) string {
 	return fmt.Sprintf(`<div class="head-row"><div class="icon-mark%s" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">%s</svg></div>%s</div>`, tone, svg, pill)
 }
 
+func (s *Service) footerBrandHTML(r *http.Request) string {
+	brand := strings.TrimSpace(s.Config.BrandName)
+	if brand == "" {
+		brand = "Linketic"
+	}
+	if s.BrandLogoProvider != nil {
+		if logo := strings.TrimSpace(s.BrandLogoProvider(r.Context())); logo != "" && (strings.HasPrefix(logo, "https://") || strings.HasPrefix(logo, "http://")) {
+			return fmt.Sprintf(`<span class="brand-logo-wrap"><img class="brand-logo-img" src="%s" alt="%s" referrerpolicy="no-referrer"></span>`, htmltpl.EscapeString(logo), htmltpl.EscapeString(brand))
+		}
+	}
+	return `<span>` + htmltpl.EscapeString(brand) + `</span>`
+}
+
 func setSafeVisitorHeaders(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src https: http:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 }
 
 // setSafeVisitorFormHeaders 用于含同源 <form method="post"> 提交的访客交互页（密码解锁、限次确认、阅后即焚确认）：
@@ -333,7 +348,7 @@ func (s *Service) renderStatusPage(w http.ResponseWriter, r *http.Request, code 
 %s
 <h1>%s</h1>
 <p>%s</p>
-<footer><span>Linketic</span><a href="/_lk/report">举报此链接</a></footer>
+<footer>%s<a href="/_lk/report">举报此链接</a></footer>
 </main>
 </body>
 </html>`,
@@ -342,6 +357,7 @@ func (s *Service) renderStatusPage(w http.ResponseWriter, r *http.Request, code 
 		statusBadgeHTML(code),
 		htmltpl.EscapeString(title),
 		htmltpl.EscapeString(detail),
+		s.footerBrandHTML(r),
 	)
 	_, _ = w.Write([]byte(page))
 }
@@ -381,7 +397,7 @@ func (s *Service) renderPasswordPage(w http.ResponseWriter, r *http.Request, cod
 <button type="submit">继续访问</button>
 </form>
 <p class="hint">输入密码不会消耗访问次数，如忘记密码请联系分享者。</p>
-<footer><span>Linketic</span><a href="/_lk/report">举报此链接</a></footer>
+<footer>%s<a href="/_lk/report">举报此链接</a></footer>
 </main>
 </body>
 </html>`,
@@ -389,6 +405,7 @@ func (s *Service) renderPasswordPage(w http.ResponseWriter, r *http.Request, cod
 		lockHead,
 		errHTML,
 		htmltpl.EscapeString(challenge),
+		s.footerBrandHTML(r),
 	)
 	_, _ = w.Write([]byte(page))
 }
@@ -421,7 +438,7 @@ func (s *Service) renderConfirmClaimPage(w http.ResponseWriter, r *http.Request,
 <input type="hidden" name="claim_key" value="%s">
 <button type="submit">继续访问</button>
 </form>
-<footer><span>Linketic</span><a href="/_lk/report">举报此链接</a></footer>
+<footer>%s<a href="/_lk/report">举报此链接</a></footer>
 </main>
 </body>
 </html>`,
@@ -429,6 +446,7 @@ func (s *Service) renderConfirmClaimPage(w http.ResponseWriter, r *http.Request,
 		shieldHead,
 		htmltpl.EscapeString(challenge),
 		htmltpl.EscapeString(claimKey),
+		s.footerBrandHTML(r),
 	)
 	_, _ = w.Write([]byte(page))
 }
@@ -469,7 +487,7 @@ func (s *Service) renderOGPreviewPage(w http.ResponseWriter, r *http.Request, og
 %s
 <h1>%s</h1>
 <p>%s</p>
-<footer><span>Linketic</span><a href="/_lk/report">举报此链接</a></footer>
+<footer>%s<a href="/_lk/report">举报此链接</a></footer>
 </main>
 </body>
 </html>`,
@@ -479,6 +497,7 @@ func (s *Service) renderOGPreviewPage(w http.ResponseWriter, r *http.Request, og
 		linkHead,
 		htmltpl.EscapeString(title),
 		htmltpl.EscapeString(desc),
+		s.footerBrandHTML(r),
 	)
 	_, _ = w.Write([]byte(page))
 }

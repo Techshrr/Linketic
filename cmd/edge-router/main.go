@@ -72,6 +72,13 @@ func main() {
 		}
 	}
 	settingsSvc := settings.NewService(pool, cipher, cfg)
+	edgeSvc.BrandLogoProvider = func(c context.Context) string {
+		ba := settingsSvc.BuildBrandAssetsPublic(c)
+		if ba.LogoDarkURL != "" {
+			return ba.LogoDarkURL
+		}
+		return ba.LogoLightURL
+	}
 	s3Cfg, s3Err := settingsSvc.EffectiveStorageConfig(ctx)
 	if s3Err != nil {
 		logger.Warn("读取对象存储启动配置失败，文件代理将返回 503", slog.String("error", s3Err.Error()))

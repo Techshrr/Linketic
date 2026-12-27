@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Button,
@@ -11,8 +11,10 @@ import {
   Skeleton,
   StatusBadge,
   TextInput,
+  toast,
   useFeedback,
 } from "@linketic/ui";
+import { BrandAssetsCenter } from "../components/BrandAssetUploader";
 import { MetaNote } from "../components/MetaNote";
 import { SettingsLayout } from "../components/SettingsNav";
 import { getRuntimeConfig } from "../lib/runtimeConfig";
@@ -103,6 +105,7 @@ interface GeneralSettingsData {
 
 export function GeneralSettingsPage() {
   const { staff, role } = useStaffAuth();
+  const queryClient = useQueryClient();
   const canEdit = role === "super_admin";
 
   const [brandName, setBrandName] = useState("Linketic");
@@ -212,6 +215,14 @@ export function GeneralSettingsPage() {
       setClearGoogleSecret(false);
       setClearGithubSecret(false);
       await query.refetch();
+      void queryClient.invalidateQueries({ queryKey: ["staff", role ?? "anon", "overview"] });
+      void queryClient.invalidateQueries({ queryKey: ["staff", role ?? "anon", "brand-assets"] });
+      void queryClient.invalidateQueries({ queryKey: ["staff", role ?? "anon", "seo-preview"] });
+      toast.show({
+        tone: "ok",
+        title: "基础与品牌设置已保存",
+        message: "前台元信息与品牌名称已同步更新。",
+      });
       setFeedback({ tone: "ok", text: "基础与品牌设置已保存，前台配置已同步更新。" });
     } catch (err) {
       setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存失败，请稍后重试。" });
@@ -238,6 +249,8 @@ export function GeneralSettingsPage() {
         ) : null}
         <RuntimeMetaBanner meta={data?.runtime_meta} />
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
+
+        <BrandAssetsCenter canEdit={canEdit} />
 
         {query.isError ? (
           <div className="adm-panel p-8">

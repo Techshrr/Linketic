@@ -1,5 +1,7 @@
 ﻿operationId,method,path,summary,permission,phase,request,response
 bootstrap,GET,/auth/bootstrap,获取匿名会话与CSRF,public,V1,-,Bootstrap
+getSession,GET,/auth/session,跨子域探测当前登录态,public,V1,-,object
+getPublicBrandAsset,GET,/brand-assets/{slot},公开读取品牌资产二进制,public,V1,-,binary
 captchaConfig,GET,/auth/captcha/config,获取公开人机验证配置,public,V1,-,CaptchaPublicConfig
 captchaChallenge,POST,/auth/captcha/challenge,获取内置图形验证码挑战,public,V1,CaptchaChallengeInput,CaptchaChallenge
 register,POST,/auth/register,邮箱注册,public,V1,RegisterInput,LoginResult
@@ -29,6 +31,7 @@ disableMfa,POST,/me/mfa/disable,关闭动态口令,stepup,V1,-,Ok
 rotateCodes,POST,/me/mfa/recovery,轮换恢复码,stepup,V1,-,Codes
 notifications,GET,/me/notifications,消息中心,session,V1,-,NoticePage
 readNotice,POST,/me/notifications/{id}/read,已读,session,V1,-,Ok
+readAllNotices,POST,/me/notifications/read-all,全部站内信已读,session,V1,-,object
 preferences,GET,/me/preferences,通知偏好,session,V1,-,Settings
 updatePreferences,PUT,/me/preferences,更新通知偏好,session,V1,Settings,Settings
 privacyRequest,POST,/me/privacy,数据请求,stepup,V1,PrivacyRequestInput,Job
@@ -99,6 +102,7 @@ editDomain,PATCH,/workspaces/{wid}/domains/{id},修改兜底,admin,V1,EditDomain
 detachDomain,DELETE,/workspaces/{wid}/domains/{id},解除绑定,admin+stepup,V1,-,Job
 verifyDomain,POST,/workspaces/{wid}/domains/{id}/verify,DNS与证书复查,admin,V1,-,Domain
 summary,POST,/workspaces/{wid}/analytics/summary,统计摘要,scope:analytics.read,V1,StatsQuery,Stats
+analyticsInsights,POST,/workspaces/{wid}/analytics/insights,全景访问统计洞察,scope:analytics.read,V1,object,object
 exportStats,POST,/workspaces/{wid}/analytics/export,统计导出,admin,V1,StatsQuery,Job
 utms,GET,/workspaces/{wid}/utm,查询模板,member,V1.1,-,TemplatePage
 createUtm,POST,/workspaces/{wid}/utm,创建模板,member,V1.1,CreateUtmInput,Template
@@ -197,6 +201,10 @@ staffUpdateLegalDoc,PUT,/staff/settings/legal/docs/{slug},保存并可选发布�
 publicSEO,GET,/seo,获取全站公开SEO与推广配置,public,V1,-,object
 staffGetSEOSettings,GET,/staff/settings/seo,读取全站SEO与推广设置,staff:ops,V1,-,object
 staffUpdateSEOSettings,PUT,/staff/settings/seo,更新全站SEO与推广设置,staff:super_admin,V1,object,object
+staffPreviewSEOSettings,GET,/staff/settings/seo/preview,预览SEO与GEO产物及体检得分,staff:ops,V1,-,object
+staffListBrandAssets,GET,/staff/settings/brand-assets,读取全部品牌资产槽位元信息,staff:ops,V1,-,object
+staffUploadBrandAsset,POST,/staff/settings/brand-assets/{slot},上传或替换品牌资产,staff:super_admin,V1,multipart,object
+staffDeleteBrandAsset,DELETE,/staff/settings/brand-assets/{slot},删除品牌资产,staff:super_admin,V1,-,object
 staffGetStorageSettings,GET,/staff/settings/storage,读取对象存储与分发策略设置,staff:ops,V1,-,object
 staffUpdateStorageSettings,PUT,/staff/settings/storage,更新对象存储与分发策略设置,staff:super_admin,V1,object,object
 staffGetDomainsSettings,GET,/staff/settings/domains,读取自定义域名与TLS设置,staff:ops,V1,-,object

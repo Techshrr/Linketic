@@ -83,7 +83,7 @@ export function DynamicLinkDemo() {
               size={84}
               quietZone={4}
               fgColor="#0b1224"
-              bgColor="#ffffff"
+              bgColor="transparent"
               ariaLabel={`演示二维码，目标：${current.target}`}
             />
           </div>

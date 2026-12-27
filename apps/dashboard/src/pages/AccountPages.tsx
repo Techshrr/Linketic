@@ -167,16 +167,12 @@ export function SecurityPage() {
   const [googleGisStatus, setGoogleGisStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [googleGisError, setGoogleGisError] = useState<string | null>(null);
   const [googleGisRetryEpoch, setGoogleGisRetryEpoch] = useState(0);
-  const googleLinkBtnRef = useRef<HTMLDivElement | null>(null);
   const isLiveGoogleLink = meta?.auth_mode === "live" && Boolean(meta?.google_client_id);
 
   const clearGoogleLinkState = (cancelNotice?: string) => {
     setGoogleLinkTx(null);
     setGoogleGisStatus("idle");
     setGoogleGisError(null);
-    if (googleLinkBtnRef.current) {
-      googleLinkBtnRef.current.innerHTML = "";
-    }
     if (cancelNotice) {
       setNotice({ tone: "info", text: cancelNotice });
     }
@@ -188,53 +184,17 @@ export function SecurityPage() {
     setGoogleGisStatus("loading");
     setGoogleGisError(null);
 
-    const mountGoogleButton = async () => {
+    const prepareOAuth2 = async () => {
       try {
         await loadGoogleGisScript();
         if (cancelled) return;
-        const gisId = window.google?.accounts?.id;
-        if (!gisId) {
-          throw new Error("未检测到 Google 授权组件接口");
-        }
-        const activeTx = googleLinkTx;
-        gisId.initialize({
-          client_id: meta.google_client_id as string,
-          nonce: activeTx.nonce,
-          auto_select: false,
-          cancel_on_tap_outside: true,
-          callback: (resp) => {
-            if (!resp.credential) return;
-            void (async () => {
-              try {
-                await submitGoogleCredential(activeTx.transaction, resp.credential as string, "button");
-                clearGoogleLinkState();
-                await refreshAuth();
-                setNotice({ tone: "ok", text: "已成功绑定 Google 登录方式。" });
-              } catch (err) {
-                clearGoogleLinkState();
-                setNotice({ tone: "danger", text: formatApiError(err) });
-              }
-            })();
-          },
-        });
-        if (googleLinkBtnRef.current) {
-          const isDarkTheme = document.documentElement.getAttribute("data-theme") === "dark";
-          googleLinkBtnRef.current.innerHTML = "";
-          gisId.renderButton(googleLinkBtnRef.current, {
-            type: "standard",
-            theme: isDarkTheme ? "filled_black" : "outline",
-            size: "large",
-            shape: "rectangular",
-            text: "continue_with",
-            locale: "zh_CN",
-          });
+        const oauth2 = window.google?.accounts?.oauth2;
+        if (!oauth2 || typeof oauth2.initTokenClient !== "function") {
+          throw new Error("未检测到 Google OAuth2 授权组件接口");
         }
         setGoogleGisStatus("ready");
       } catch (err) {
         if (cancelled) return;
-        if (googleLinkBtnRef.current) {
-          googleLinkBtnRef.current.innerHTML = "";
-        }
         setGoogleGisStatus("error");
         setGoogleGisError(
           err instanceof Error && err.message
@@ -244,11 +204,46 @@ export function SecurityPage() {
       }
     };
 
-    void mountGoogleButton();
+    void prepareOAuth2();
     return () => {
       cancelled = true;
     };
-  }, [googleLinkTx, isLiveGoogleLink, meta?.google_client_id, googleGisRetryEpoch, refreshAuth]);
+  }, [googleLinkTx, isLiveGoogleLink, meta?.google_client_id, googleGisRetryEpoch]);
+
+  const handleConfirmGoogleLink = () => {
+    if (!googleLinkTx || !meta?.google_client_id) return;
+    const oauth2 = window.google?.accounts?.oauth2;
+    if (!oauth2 || typeof oauth2.initTokenClient !== "function") {
+      setGoogleGisStatus("error");
+      setGoogleGisError("Google OAuth2 授权组件尚未就绪，请点击重试加载。");
+      return;
+    }
+    const activeTx = googleLinkTx;
+    const tokenClient = oauth2.initTokenClient({
+      client_id: meta.google_client_id,
+      scope: "openid email profile",
+      callback: (resp) => {
+        if (resp.error || !resp.access_token) {
+          if (resp.error && resp.error !== "access_denied") {
+            setNotice({ tone: "danger", text: resp.error_description || "Google 授权未完成，请重试。" });
+          }
+          return;
+        }
+        void (async () => {
+          try {
+            await submitGoogleCredential(activeTx.transaction, resp.access_token as string, "button");
+            clearGoogleLinkState();
+            await refreshAuth();
+            setNotice({ tone: "ok", text: "已成功绑定 Google 登录方式。" });
+          } catch (err) {
+            clearGoogleLinkState();
+            setNotice({ tone: "danger", text: formatApiError(err) });
+          }
+        })();
+      },
+    });
+    tokenClient.requestAccessToken({ prompt: "select_account" });
+  };
 
   const sessionsQuery = useQuery({
     queryKey: ["account", user?.id ?? "anon", "sessions"],
@@ -635,13 +630,24 @@ export function SecurityPage() {
                       </div>
                     ) : null}
                     {googleGisStatus === "ready" ? (
-                      <p className="text-xs text-[var(--muted)]">请在下方点击按钮完成 Google 账号确认绑定：</p>
+                      <>
+                        <p className="text-xs text-[var(--muted)]">请点击下方按钮打开 Google 账号选择器完成绑定：</p>
+                        <button
+                          type="button"
+                          data-testid="google-link-button-host"
+                          className="dash-social-btn"
+                          onClick={handleConfirmGoogleLink}
+                        >
+                          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" className="shrink-0">
+                            <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.54 5.54 0 0 1-2.4 3.63v3h3.86c2.26-2.08 3.56-5.15 3.56-8.87z" />
+                            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.15-4.07 1.15-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09A12 12 0 0 0 12 24z" />
+                            <path fill="#FBBC05" d="M5.27 14.28A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.37-2.28V6.63H1.29A12 12 0 0 0 0 12c0 1.94.46 3.77 1.29 5.37l3.98-3.09z" />
+                            <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.63l3.98 3.09c.95-2.85 3.6-4.97 6.73-4.97z" />
+                          </svg>
+                          <span>选择 Google 账号并绑定</span>
+                        </button>
+                      </>
                     ) : null}
-                    <div
-                      ref={googleLinkBtnRef}
-                      data-testid="google-link-button-host"
-                      className={googleGisStatus === "error" ? "hidden" : "min-h-[40px]"}
-                    />
                   </>
                 ) : isLocalHostname() ? (
                   <>

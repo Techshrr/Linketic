@@ -104,7 +104,12 @@ function translateEffectiveStatus(code: string): string {
       return "关联域名暂不可用";
     case "quota_exceeded":
     case "click_limit_reached":
+    case "limit_reached":
       return "已达访问上限";
+    case "exhausted":
+      return "已达访问上限或已销毁";
+    case "burned":
+      return "阅后即焚已销毁";
     case "paused":
       return "已暂停";
     case "pending_review":

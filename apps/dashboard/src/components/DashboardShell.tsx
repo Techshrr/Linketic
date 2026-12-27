@@ -70,28 +70,28 @@ export function DashboardShell({
       : { stageNote: "需可用空间" };
 
   const workspaceItems: NavItem[] = [
-    { label: "控制台概览", icon: "stats", to: "/" },
+    { label: "控制台概览", icon: "layers", to: "/" },
     { label: "资源库", icon: "url", ...wsRoute("/w/$slug/resources") },
     { label: "文件存储", icon: "file", ...wsRoute("/w/$slug/files") },
     { label: "文本分享", icon: "text", ...wsRoute("/w/$slug/text") },
-    { label: "回收站", icon: "trash", ...wsRoute("/w/$slug/trash") },
-    { label: "站内消息", icon: "notification", to: "/inbox" },
-    { label: "申诉记录", icon: "report", to: "/appeals" },
-    { label: "工单支持", icon: "warning", to: "/tickets" },
     { label: "个人主页", icon: "bio", ...wsRoute("/w/$slug/bio") },
+    { label: "数据分析", icon: "stats", ...wsRoute("/w/$slug/analytics") },
+    { label: "回收站", icon: "trash", ...wsRoute("/w/$slug/trash") },
   ];
 
   const governanceItems: NavItem[] = [
     { label: "域名管理", icon: "domain", ...wsRoute("/w/$slug/domains") },
     { label: "成员与权限", icon: "team", ...wsRoute("/w/$slug/members") },
-    { label: "操作审计", icon: "history", ...wsRoute("/w/$slug/audit") },
-    { label: "空间设置", icon: "settings", ...wsRoute("/w/$slug/settings") },
-    { label: "数据分析", icon: "stats", ...wsRoute("/w/$slug/analytics") },
     { label: "开发者 API", icon: "api", ...wsRoute("/w/$slug/developers") },
     { label: "套餐与账单", icon: "billing", ...wsRoute("/w/$slug/billing") },
+    { label: "操作审计", icon: "history", ...wsRoute("/w/$slug/audit") },
+    { label: "空间设置", icon: "settings", ...wsRoute("/w/$slug/settings") },
   ];
 
-  const accountItems: NavItem[] = [
+  const supportAndAccountItems: NavItem[] = [
+    { label: "站内消息", icon: "notification", to: "/inbox" },
+    { label: "申诉记录", icon: "report", to: "/appeals" },
+    { label: "工单支持", icon: "warning", to: "/tickets" },
     { label: "个人资料", icon: "team", to: "/account/profile" },
     { label: "安全与登录", icon: "security", to: "/account/security" },
     { label: "通知偏好", icon: "notification", to: "/account/notifications" },
@@ -116,7 +116,7 @@ export function DashboardShell({
           aria-current={isActive ? "page" : undefined}
         >
           <Icon name={item.icon} size="navigation" />
-          <span className="dash-nav-label">{item.label}</span>
+          <span className="dash-nav-label truncate">{item.label}</span>
         </Link>
       );
     }
@@ -136,7 +136,7 @@ export function DashboardShell({
         <span className="dash-nav-label flex flex-1 items-center justify-between gap-2">
           <span>{item.label}</span>
           {hasWorkspace && item.stageNote ? (
-            <span className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-xs font-medium text-[var(--muted)]">
+            <span className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--muted)]">
               {item.stageNote}
             </span>
           ) : null}
@@ -195,166 +195,192 @@ export function DashboardShell({
         </div>
 
         {workspaces.length > 0 && activeSlug ? (
-          <div className="dash-sidebar-footer-text border-b border-[var(--line)] p-3">
-            <label htmlFor="workspace-switcher" className="mb-1 block text-xs font-medium text-[var(--muted)]">
-              切换工作空间
-            </label>
-            <Select
-              id="workspace-switcher"
-              value={activeSlug}
-              onChange={(e) => {
-                const nextSlug = e.target.value;
-                if (nextSlug) {
-                  void navigate({
-                    to: "/w/$slug/resources",
-                    params: { slug: nextSlug },
-                  });
-                }
-              }}
-            >
-              {workspaces.map((ws) => (
-                <option key={ws.id} value={ws.slug}>
-                  {ws.name}（{formatRoleLabel(ws.role)}）
-                </option>
-              ))}
-            </Select>
+          <div className="dash-ws-switcher-wrap">
+            <div className="dash-ws-switcher-box">
+              <label
+                htmlFor="workspace-switcher"
+                className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-[var(--muted)]"
+              >
+                <span>当前空间</span>
+                <span>{regionLabel}</span>
+              </label>
+              <Select
+                id="workspace-switcher"
+                className="h-8 pl-2.5 pr-7 text-[12.5px]"
+                value={activeSlug}
+                onChange={(e) => {
+                  const nextSlug = e.target.value;
+                  if (nextSlug) {
+                    void navigate({
+                      to: "/w/$slug/resources",
+                      params: { slug: nextSlug },
+                    });
+                  }
+                }}
+              >
+                {workspaces.map((ws) => (
+                  <option key={ws.id} value={ws.slug}>
+                    {ws.name}（{formatRoleLabel(ws.role)}）
+                  </option>
+                ))}
+              </Select>
+            </div>
           </div>
         ) : user && !authLoading ? (
-          <div className="dash-sidebar-footer-text space-y-2 border-b border-[var(--line)] p-3">
-            <p className="text-xs font-medium text-[var(--warn)]">暂未检测到可用工作空间</p>
-            <Button
-              variant="secondary"
-              size="sm"
-              fullWidth
-              pending={refreshingWs}
-              loadingLabel="刷新中…"
-              onClick={() => void handleRefreshWorkspaces()}
-            >
-              刷新空间列表
-            </Button>
+          <div className="dash-ws-switcher-wrap">
+            <div className="dash-ws-switcher-box space-y-2">
+              <p className="text-xs font-medium text-[var(--warn)]">暂未检测到可用工作空间</p>
+              <Button
+                variant="secondary"
+                size="sm"
+                fullWidth
+                pending={refreshingWs}
+                loadingLabel="刷新中…"
+                onClick={() => void handleRefreshWorkspaces()}
+              >
+                刷新空间列表
+              </Button>
+            </div>
           </div>
         ) : null}
 
         <nav className="dash-nav">
-          <div className="dash-nav-group-label">工作空间</div>
+          <div className="dash-nav-group-label">分发工作台</div>
           {workspaceItems.map(renderNavItem)}
 
-          <div className="dash-nav-group-label mt-3">团队与治理</div>
+          <div className="dash-nav-group-label">团队与治理</div>
           {governanceItems.map(renderNavItem)}
 
-          <div className="dash-nav-group-label mt-3">个人账号</div>
-          {accountItems.map(renderNavItem)}
+          <div className="dash-nav-group-label">支持与账号</div>
+          {supportAndAccountItems.map(renderNavItem)}
         </nav>
 
-        <div className="border-t border-[var(--line)] p-3">
+        <div className="p-3 pt-1">
           <div className="dash-sidebar-footer-text dash-sidebar-meta">
-            <span className="truncate font-medium text-[var(--fg)]" title={activeWs ? activeWs.name : "未分配工作空间"}>
+            <span
+              className="truncate font-medium text-[var(--fg)]"
+              title={activeWs ? activeWs.name : "未分配工作空间"}
+            >
               {activeWs ? activeWs.name : "暂无工作空间"}
             </span>
-            <span className="shrink-0 rounded-full border border-[var(--line)] bg-[var(--surface)] px-2 py-0.5 text-xs text-[var(--muted)]">
-              {regionLabel}
+            <span className="shrink-0 rounded-full border border-[var(--line)] bg-[var(--surface)] px-2 py-0.5 text-[11px] text-[var(--muted)]">
+              {activeWs ? formatRoleLabel(activeWs.role) : regionLabel}
             </span>
           </div>
         </div>
       </aside>
 
       <div className="dash-main-col">
-        <header className="dash-topbar">
-          <div className="flex min-w-0 items-center gap-3">
-            <button
-              type="button"
-              className="lk-icon-btn dash-mobile-trigger"
-              onClick={() => setDrawerOpen(true)}
-              aria-label="打开导航菜单"
-              aria-expanded={drawerOpen}
-            >
-              <Menu size={20} strokeWidth={1.8} aria-hidden="true" />
-            </button>
-            <div className="min-w-0">
-              <h1 className="truncate text-base font-semibold leading-tight text-[var(--fg)]">
-                {title}
-              </h1>
-              {subtitle ? (
-                <p className="truncate text-xs text-[var(--muted)]">{subtitle}</p>
-              ) : null}
-            </div>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2">
-            {user ? (
-              <Link
-                to="/account/profile"
-                className="hidden no-underline md:inline-flex"
-                title="管理个人资料与安全"
+        <div className="dash-panel-frame">
+          <header className="dash-topbar">
+            <div className="flex min-w-0 items-center gap-3">
+              <button
+                type="button"
+                className="lk-icon-btn dash-mobile-trigger"
+                onClick={() => setDrawerOpen(true)}
+                aria-label="打开导航菜单"
+                aria-expanded={drawerOpen}
               >
-                <StatusBadge tone="ok" icon="ok" label={user.email} />
-              </Link>
-            ) : (
-              <div className="hidden sm:block">
-                <StatusBadge tone="neutral" icon="info" label="未登录" />
+                <Menu size={20} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+              <div className="min-w-0">
+                <h1 className="truncate text-[15px] font-semibold tracking-tight text-[var(--fg)]">
+                  {title}
+                </h1>
+                {subtitle ? (
+                  <p className="truncate text-xs text-[var(--muted)]">{subtitle}</p>
+                ) : null}
               </div>
-            )}
+            </div>
 
-            <ThemeToggle />
-
-            {user ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                pending={loggingOut}
-                loadingLabel="退出中…"
-                onClick={() => void handleLogout()}
-              >
-                退出
-              </Button>
-            ) : (
-              <Link
-                to="/login"
-                className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
-              >
-                登录
-              </Link>
-            )}
-
-            <Link
-              to="/inbox"
-              className="lk-icon-btn hidden sm:inline-flex"
-              aria-label="站内消息"
-              title="站内消息"
-            >
-              <Icon name="notification" size="inline" />
-            </Link>
-          </div>
-        </header>
-
-        <main id="dashboard-main" key={pathname} className="dash-content dash-view-enter">
-          {user && !authLoading && !hasWorkspace ? (
-            <div className="mb-5">
-              <Alert tone="warn" title="当前账号尚未分配可用工作空间">
-                <div className="mt-1 flex flex-wrap items-center justify-between gap-3">
-                  <span>
-                    空间级菜单已暂时禁用，请点击右侧按钮重新同步；若刚完成人工邮箱验证，请稍候刷新或提交工单联系支持团队。
-                  </span>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    pending={refreshingWs}
-                    loadingLabel="同步中…"
-                    onClick={() => void handleRefreshWorkspaces()}
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+              {user ? (() => {
+                const accountLabel =
+                  user.email?.trim() ||
+                  user.display_name?.trim() ||
+                  (user.state === "suspended" ? "账号已限制" : user.state === "closing" ? "注销冷静期" : "会话正常");
+                const accountTone =
+                  user.state === "suspended" ? "danger" : user.state === "closing" ? "warn" : "ok";
+                const accountTip = user.email?.trim()
+                  ? `当前账号：${user.email}（点击管理个人资料与安全）`
+                  : "账号会话正常（点击管理个人资料与安全）";
+                return (
+                  <Link
+                    to="/account/profile"
+                    className="hidden max-w-[220px] no-underline md:inline-flex"
+                    aria-label={accountTip}
+                    title={accountTip}
                   >
-                    重新加载空间
-                  </Button>
+                    <StatusBadge tone={accountTone} icon={accountTone} label={accountLabel} />
+                  </Link>
+                );
+              })() : (
+                <div className="hidden sm:block">
+                  <StatusBadge tone="neutral" icon="info" label="未登录" />
                 </div>
-              </Alert>
+              )}
+
+              <Link
+                to="/inbox"
+                className="lk-icon-btn hidden sm:inline-flex"
+                aria-label="站内消息"
+                title="站内消息"
+              >
+                <Icon name="notification" size="inline" />
+              </Link>
+
+              <ThemeToggle />
+
+              {user ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  pending={loggingOut}
+                  loadingLabel="退出中…"
+                  onClick={() => void handleLogout()}
+                >
+                  退出
+                </Button>
+              ) : (
+                <Link
+                  to="/login"
+                  className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
+                >
+                  登录
+                </Link>
+              )}
             </div>
-          ) : null}
-          {actions ? (
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-              {actions}
-            </div>
-          ) : null}
-          {children}
-        </main>
+          </header>
+
+          <main id="dashboard-main" key={pathname} className="dash-content dash-view-enter">
+            {user && !authLoading && !hasWorkspace ? (
+              <div className="mb-5">
+                <Alert tone="warn" title="当前账号尚未分配可用工作空间">
+                  <div className="mt-1 flex flex-wrap items-center justify-between gap-3">
+                    <span>
+                      空间级菜单已暂时禁用，请点击右侧按钮重新同步；若刚完成人工邮箱验证，请稍候刷新或提交工单联系支持团队。
+                    </span>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      pending={refreshingWs}
+                      loadingLabel="同步中…"
+                      onClick={() => void handleRefreshWorkspaces()}
+                    >
+                      重新加载空间
+                    </Button>
+                  </div>
+                </Alert>
+              </div>
+            ) : null}
+            {actions ? (
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                {actions}
+              </div>
+            ) : null}
+            {children}
+          </main>
+        </div>
       </div>
     </div>
   );

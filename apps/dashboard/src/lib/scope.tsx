@@ -68,6 +68,8 @@ export function ScopeProvider({
     ...DEFAULT_SCOPE,
     region: initialRegion,
   });
+  const scopeRef = useRef<ScopeState>(scope);
+  scopeRef.current = scope;
   const abortRef = useRef<AbortController>(new AbortController());
 
   const abortAndRenew = useCallback(() => {
@@ -77,37 +79,42 @@ export function ScopeProvider({
 
   const setWorkspaceScope = useCallback(
     (next: { workspaceId: string | null; workspaceSlug: string | null }) => {
-      setScope((prev) => {
-        if (prev.workspaceId === next.workspaceId && prev.workspaceSlug === next.workspaceSlug) {
-          return prev;
-        }
+      const prev = scopeRef.current;
+      if (prev.workspaceId === next.workspaceId && prev.workspaceSlug === next.workspaceSlug) {
+        return;
+      }
+      // 仅在从一个有效空间切换到另一空间时取消旧空间在途查询，避免首次挂载或切入新空间误杀新查询
+      if (prev.workspaceId && prev.workspaceId !== next.workspaceId) {
         abortAndRenew();
         void queryClient.cancelQueries({
-          queryKey: ["scope", prev.region, prev.accountId ?? "anon"],
+          queryKey: ["scope", prev.region, prev.accountId ?? "anon", prev.workspaceId],
         });
-        return {
-          ...prev,
-          workspaceId: next.workspaceId,
-          workspaceSlug: next.workspaceSlug,
-        };
-      });
+      }
+      const nextState: ScopeState = {
+        ...prev,
+        workspaceId: next.workspaceId,
+        workspaceSlug: next.workspaceSlug,
+      };
+      scopeRef.current = nextState;
+      setScope(nextState);
     },
     [abortAndRenew, queryClient],
   );
 
   const setAccountScope = useCallback(
     (accountId: string | null) => {
-      setScope((prev) => {
-        if (prev.accountId === accountId) return prev;
-        abortAndRenew();
-        queryClient.clear();
-        return {
-          ...prev,
-          accountId,
-          workspaceId: null,
-          workspaceSlug: null,
-        };
-      });
+      const prev = scopeRef.current;
+      if (prev.accountId === accountId) return;
+      abortAndRenew();
+      queryClient.clear();
+      const nextState: ScopeState = {
+        ...prev,
+        accountId,
+        workspaceId: null,
+        workspaceSlug: null,
+      };
+      scopeRef.current = nextState;
+      setScope(nextState);
     },
     [abortAndRenew, queryClient],
   );
@@ -116,10 +123,12 @@ export function ScopeProvider({
     (qc: QueryClient) => {
       abortAndRenew();
       qc.clear();
-      setScope((prev) => ({
+      const nextState: ScopeState = {
         ...DEFAULT_SCOPE,
-        region: prev.region,
-      }));
+        region: scopeRef.current.region,
+      };
+      scopeRef.current = nextState;
+      setScope(nextState);
     },
     [abortAndRenew],
   );

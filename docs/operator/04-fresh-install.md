@@ -1,6 +1,6 @@
 # 04 · 全新安装总览与引导
 
-> **适用版本**：Linketic v1.1.8  
+> **适用版本**：Linketic v1.1.9  
 > **前提条件**：已完成 [01 服务器选型](01-overview-and-server.md)、[02 域名解析](02-domains-and-ports.md) 与 [03 验包上传](03-download-verify-upload.md)  
 > **操作账号**：SSH `root` 或具 `sudo` 权限的用户（面板路线另需面板管理员账号）  
 > **目标机器**：目标 Linux 服务器  
@@ -32,7 +32,7 @@
 | 系统与环境预检 | 检查架构、内存、磁盘、端口、已有面板/反代、Docker/依赖 | 决定是否共存或更换服务器 |
 | 私密主密钥生成 | 自动生成高强度 `SESSION_SECRET`、`FIELD_ENCRYPTION_KEY`、`ANALYTICS_DAILY_KEY`（绝不在日志打印明文） | 安装完成后**立刻离线备份 `.env`** |
 | 域名渲染 | 调用 `linketic-cli render-site` 生成无编译三端 `runtime-config.js` 并替换静态页面 canonical/OG/法律链接 | 提前在 DNS 控制台解析 5 个子域 |
-| 数据库初始化 | 等待数据库就绪 → 校验空库/项目标识 → 幂等执行 PostgreSQL `001`–`008` 与 ClickHouse `001_analytics.sql`（**绝不导入测试用户或演示订单**） | 外置数据库时提前准备库与账号 |
+| 数据库初始化 | 等待数据库就绪 → 校验空库/项目标识 → 幂等执行 PostgreSQL `001`–`009` 与 ClickHouse `001_analytics.sql`（**绝不导入测试用户或演示订单**） | 外置数据库时提前准备库与账号 |
 | 首位超级管理员 | 提供交互式一次性命令 `admin init`（隐藏输入密码，不输出明文，二次运行拒绝） | 保存好自己的邮箱与强密码（建议开启 MFA） |
 | 反向代理与证书 | 原生路线生成 Caddy 片段；Docker 路线提供网关/Nginx/OpenResty 模板 | 面板路线需逐个站点新建反代并申请 SSL |
 | 第三方服务 | 默认全部安全关闭（`ALLOW_REAL_EMAIL=false`、`ALLOW_PAID_CHECKOUT=false`、`ALLOW_EXTERNAL_PUBLISH=false`） | 验收通过后按 [第 08 章](08-third-party-integrations.md) 逐项接入 |

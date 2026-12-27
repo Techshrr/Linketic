@@ -1,10 +1,12 @@
 /**
- * Linketic 轻量滚动交互脚本：
+ * Linketic 轻量滚动交互与微光脚本（v1.1.9）：
  * 1. 顶部 2px GPU scaleX 滚动阅读进度条（#lk-read-progress）
- * 2. 滚动进入视口渐现（[data-lk-reveal]）：首屏元素直接可见，视口下方随滚动平滑显现
+ * 2. 滚动进入视口渐现（[data-lk-reveal]）：首屏元素直接可见，视口下方自然交错显现
+ * 3. 克制鼠标局部微光（[data-lk-spotlight]）：仅桌面精细指针 + 非减弱动效下生效
  */
 
 const REDUCED_QUERY = "(prefers-reduced-motion: reduce)";
+const FINE_HOVER_QUERY = "(hover: hover) and (pointer: fine)";
 
 function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && window.matchMedia(REDUCED_QUERY).matches;
@@ -59,7 +61,8 @@ function initReveals(): void {
       el.dataset.lkRevealState = "pending";
       const stagger = el.dataset.lkStagger;
       if (stagger) {
-        el.style.setProperty("--lk-stagger-delay", `${Number(stagger) * 55}ms`);
+        const delay = Math.min(240, Math.max(0, Number(stagger) * 45));
+        el.style.setProperty("--lk-stagger-delay", `${delay}ms`);
       }
       pending.push(el);
     }
@@ -114,6 +117,34 @@ function initReveals(): void {
   window.addEventListener("resize", scheduleSweep, { passive: true });
 }
 
+function initSpotlights(): void {
+  if (prefersReducedMotion()) return;
+  if (typeof window === "undefined" || !window.matchMedia(FINE_HOVER_QUERY).matches) return;
+
+  const targets = Array.from(
+    document.querySelectorAll<HTMLElement>(
+      ".matrix-cell, .arch-card, .plan-card, .step-card",
+    ),
+  );
+  if (targets.length === 0) return;
+
+  for (const el of targets) {
+    el.setAttribute("data-lk-spotlight", "true");
+    el.addEventListener(
+      "pointermove",
+      (event: PointerEvent) => {
+        if (event.pointerType === "touch") return;
+        const rect = el.getBoundingClientRect();
+        const x = event.clientX - rect.left;
+        const y = event.clientY - rect.top;
+        el.style.setProperty("--mx", `${x.toFixed(1)}px`);
+        el.style.setProperty("--my", `${y.toFixed(1)}px`);
+      },
+      { passive: true },
+    );
+  }
+}
+
 let initialized = false;
 
 export function initMotion(): void {
@@ -121,4 +152,5 @@ export function initMotion(): void {
   initialized = true;
   initReadProgress();
   initReveals();
+  initSpotlights();
 }

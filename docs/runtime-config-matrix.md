@@ -1,6 +1,6 @@
 # Linketic 运行时配置来源与优先级矩阵
 
-> 适用版本：Linketic **`v1.1.8`**（数据库 Schema `v8`）。本表明确每项后台设置与环境变量之间的实际读取方、生效时机、环境总开关上限、未接线字段与故障回退规则（与 `BuildModuleRuntimeMeta`、`internal/platform/config` 及服务启动逻辑严格一致）。
+> 适用版本：Linketic **`v1.1.9`**（数据库 Schema `v9`）。本表明确每项后台设置与环境变量之间的实际读取方、生效时机、环境总开关上限、未接线字段与故障回退规则（与 `BuildModuleRuntimeMeta`、`internal/platform/config` 及服务启动逻辑严格一致）。
 
 | 模块 | 数据库键 | 环境变量总开关 / 启动项 | 主要读取方 | 生效时机（逐字段口径） | 环境锁 / 铁律 |
 | --- | --- | --- | --- | --- | --- |

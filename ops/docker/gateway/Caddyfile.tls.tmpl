@@ -12,12 +12,12 @@
 
 # 1. 官网
 __WEB_HOST__ {
-	@blocked path /api/v1/staff /api/v1/staff/* /staff/auth /staff/auth/* /_mailpit /_mailpit/*
+	@blocked path /api/v1/staff /api/v1/staff/* /staff/auth /staff/auth/* /_mailpit /_mailpit/* /_seo /_seo/*
 	handle @blocked {
 		respond "Not Found" 404
 	}
 
-	@api path /api/v1/* /callbacks/stripe /callbacks/ses
+	@api path /api/v1/* /callbacks/stripe /callbacks/ses /robots.txt /sitemap.xml /llms.txt /llms-full.txt /brand-assets/*
 	handle @api {
 		reverse_proxy __CORE_UPSTREAM__ {
 			header_up Host {host}
@@ -42,10 +42,26 @@ __WEB_HOST__ {
 		file_server
 	}
 
-	handle {
+	@static_assets path /_astro/* /assets/* *.js *.css *.png *.jpg *.jpeg *.webp *.avif *.gif *.svg *.ico *.woff *.woff2 *.ttf *.json *.txt *.xml
+	handle @static_assets {
 		root * __STATIC_DIR__/web
 		file_server
-		try_files {path} {path}/index.html {path}.html /404.html
+	}
+
+	# 官网 HTML 路由：代理至 core-api /_seo/web 动态注入最新 Meta / JSON-LD，上游失败时静态回退
+	handle {
+		rewrite * /_seo/web{path}
+		reverse_proxy __CORE_UPSTREAM__ {
+			header_up Host {host}
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+			@fallback status 404 502 503 504
+			handle_response @fallback {
+				root * __STATIC_DIR__/web
+				try_files {http.request.orig_uri.path} {http.request.orig_uri.path}/index.html {http.request.orig_uri.path}.html /404.html
+				file_server
+			}
+		}
 	}
 }
 
@@ -56,7 +72,7 @@ __APP_HOST__ {
 		respond "Not Found" 404
 	}
 
-	@api path /api/v1/* /callbacks/stripe /callbacks/ses
+	@api path /api/v1/* /callbacks/stripe /callbacks/ses /brand-assets/*
 	handle @api {
 		reverse_proxy __CORE_UPSTREAM__ {
 			header_up Host {host}
@@ -86,7 +102,7 @@ __ADMIN_HOST__ {
 		respond "Not Found" 404
 	}
 
-	@staff_api path /api/v1/staff /api/v1/staff/* /staff/auth /staff/auth/*
+	@staff_api path /api/v1/staff /api/v1/staff/* /staff/auth /staff/auth/* /api/v1/brand-assets/* /brand-assets/*
 	handle @staff_api {
 		reverse_proxy __STAFF_UPSTREAM__ {
 			header_up Host {host}

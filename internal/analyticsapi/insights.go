@@ -1,0 +1,814 @@
+package analyticsapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"net/url"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"github.com/linketic/linketic/internal/analytics"
+	"github.com/linketic/linketic/internal/httpapi"
+	"github.com/linketic/linketic/internal/platform/httpx"
+	"github.com/linketic/linketic/internal/platform/jsonx"
+)
+
+// InsightsQuery 定义全景统计查询请求体。
+type InsightsQuery struct {
+	From        string  `json:"from"`
+	To          string  `json:"to"`
+	Interval    *string `json:"interval,omitempty"`
+	ResourceID  *string `json:"resource_id,omitempty"`
+	DomainID    *string `json:"domain_id,omitempty"`
+	IncludeBots *bool   `json:"include_bots,omitempty"`
+	TimeZone    *string `json:"time_zone,omitempty"`
+}
+
+// InsightsEdgeNode 描述当前查询服务对应的边缘接入节点参考信息。
+type InsightsEdgeNode struct {
+	Code   string  `json:"code"`
+	NameZH string  `json:"name_zh"`
+	Lat    float64 `json:"lat"`
+	Lng    float64 `json:"lng"`
+}
+
+// InsightsTotals 为全景概览核心汇总指标。
+type InsightsTotals struct {
+	Clicks       int64   `json:"clicks"`
+	Views        int64   `json:"views"`
+	Downloads    int64   `json:"downloads"`
+	Total        int64   `json:"total"`
+	DailyUVSum   int64   `json:"daily_uv_sum"`
+	Bytes        int64   `json:"bytes"`
+	StatusEvents int64   `json:"status_events"`
+	BotEvents    int64   `json:"bot_events"`
+	SuccessRate  float64 `json:"success_rate"` // 0..100
+}
+
+// InsightsSeriesPoint 为时间序列点（含被拦截/拒绝状态计数）。
+type InsightsSeriesPoint struct {
+	Key             string `json:"key"`
+	Clicks          int64  `json:"clicks"`
+	Views           int64  `json:"views"`
+	Downloads       int64  `json:"downloads"`
+	DailyUVSum      int64  `json:"daily_uv_sum"`
+	Bytes           int64  `json:"bytes"`
+	BlockedOrDenied int64  `json:"blocked_or_denied"`
+}
+
+// InsightsCountry 为国家级聚合（1 次访问即可点亮地球仪）。
+type InsightsCountry struct {
+	Code      string  `json:"code"`
+	NameZH    string  `json:"name_zh"`
+	Lat       float64 `json:"lat"`
+	Lng       float64 `json:"lng"`
+	Clicks    int64   `json:"clicks"`
+	Views     int64   `json:"views"`
+	Downloads int64   `json:"downloads"`
+	Total     int64   `json:"total"`
+	Bytes     int64   `json:"bytes"`
+	Share     float64 `json:"share"` // 0..100
+}
+
+// InsightsProvince 为中国省份聚合。
+type InsightsProvince struct {
+	Code   string  `json:"code"`
+	NameZH string  `json:"name_zh"`
+	Lat    float64 `json:"lat"`
+	Lng    float64 `json:"lng"`
+	Total  int64   `json:"total"`
+	Share  float64 `json:"share"`
+}
+
+// InsightsDimensionItem 为设备/OS/浏览器/来源/UTM/状态分布通用项。
+type InsightsDimensionItem struct {
+	Key   string  `json:"key"`
+	Label string  `json:"label"`
+	Count int64   `json:"count"`
+	Share float64 `json:"share"`
+}
+
+// InsightsTopResource 为 Top 资源项（反查 PG 补齐真实标题、slug 与 kind）。
+type InsightsTopResource struct {
+	ResourceID string `json:"resource_id"`
+	Title      string `json:"title"`
+	Slug       string `json:"slug"`
+	Kind       string `json:"kind"`
+	Clicks     int64  `json:"clicks"`
+	Views      int64  `json:"views"`
+	Downloads  int64  `json:"downloads"`
+	Total      int64  `json:"total"`
+	Bytes      int64  `json:"bytes"`
+}
+
+// InsightsRecentEvent 为最近 25 条脱敏访问动态流（绝无完整 IP/URL/原始 UA）。
+type InsightsRecentEvent struct {
+	EventID    string `json:"event_id"`
+	OccurredAt string `json:"occurred_at"`
+	ResourceID string `json:"resource_id"`
+	Title      string `json:"title"`
+	Slug       string `json:"slug"`
+	Kind       string `json:"kind"`
+	EventType  string `json:"event_type"`
+	Outcome    string `json:"outcome"`
+	HTTPStatus int    `json:"http_status"`
+	Country    string `json:"country"`
+	CountryZH  string `json:"country_zh"`
+	Region     string `json:"region"`
+	City       string `json:"city"`
+	Device     string `json:"device"`
+	Browser    string `json:"browser"`
+	IsBot      bool   `json:"is_bot"`
+}
+
+// InsightsResponse 为 POST /api/v1/workspaces/{wid}/analytics/insights 的完整响应。
+type InsightsResponse struct {
+	AsOf         string                  `json:"as_of"`
+	EdgeNode     InsightsEdgeNode        `json:"edge_node"`
+	Totals       InsightsTotals          `json:"totals"`
+	Timeseries   []InsightsSeriesPoint   `json:"timeseries"`
+	Countries    []InsightsCountry       `json:"countries"`
+	CNProvinces  []InsightsProvince      `json:"cn_provinces"`
+	Cities       []Bucket                `json:"cities"`
+	Outcomes     []InsightsDimensionItem `json:"outcomes"`
+	Devices      []InsightsDimensionItem `json:"devices"`
+	OSes         []InsightsDimensionItem `json:"oses"`
+	Browsers     []InsightsDimensionItem `json:"browsers"`
+	Referers     []InsightsDimensionItem `json:"referers"`
+	UTMSources   []InsightsDimensionItem `json:"utm_sources"`
+	TopResources []InsightsTopResource   `json:"top_resources"`
+	RecentEvents []InsightsRecentEvent   `json:"recent_events"`
+}
+
+func (s *Service) edgeNodeMeta() InsightsEdgeNode {
+	if strings.EqualFold(s.Config.Region, "cn") {
+		return InsightsEdgeNode{Code: "CN-SHA", NameZH: "华东 · 上海边缘节点", Lat: 31.2304, Lng: 121.4737}
+	}
+	return InsightsEdgeNode{Code: "GLOBAL-SGP", NameZH: "亚太 · 新加坡边缘节点", Lat: 1.3521, Lng: 103.8198}
+}
+
+func (s *Service) queryCHRaw(ctx context.Context, sqlQuery string) ([]byte, error) {
+	if s.CHEndpoint == "" {
+		return nil, errors.New("clickhouse_not_configured")
+	}
+	u, err := url.Parse(s.CHEndpoint + "/")
+	if err != nil {
+		return nil, err
+	}
+	q := u.Query()
+	if s.CHDatabase != "" {
+		q.Set("database", s.CHDatabase)
+	}
+	q.Set("output_format_json_quote_64bit_integers", "0")
+	u.RawQuery = q.Encode()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), strings.NewReader(sqlQuery))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "text/plain; charset=utf-8")
+	if s.CHUser != "" {
+		req.SetBasicAuth(s.CHUser, s.CHPassword)
+	}
+	resp, err := s.HTTPClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("clickhouse_status_%d", resp.StatusCode)
+	}
+	return body, nil
+}
+
+func round1(v float64) float64 {
+	return math.Round(v*10) / 10
+}
+
+func outcomeLabelZH(code string) string {
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case "ok", "ok_redirect":
+		return "正常跳转"
+	case "ok_view":
+		return "正常浏览"
+	case "ok_download":
+		return "正常下载"
+	case "password_required":
+		return "需访问密码"
+	case "confirm_required":
+		return "限次确认页"
+	case "paused":
+		return "已暂停"
+	case "expired":
+		return "已过期"
+	case "scheduled":
+		return "未生效"
+	case "exhausted":
+		return "已耗尽/已焚"
+	case "blocked":
+		return "风控拦截"
+	case "not_found":
+		return "不存在"
+	default:
+		if code == "" {
+			return "其他"
+		}
+		return code
+	}
+}
+
+func buildWhereConditions(wid uuid.UUID, fromT, toT time.Time, resID, domID *uuid.UUID, includeBots bool) string {
+	conds := []string{
+		fmt.Sprintf("workspace_id = toUUID('%s')", wid.String()),
+		fmt.Sprintf("occurred_at >= toDateTime64('%s', 3, 'UTC')", chTime(fromT)),
+		fmt.Sprintf("occurred_at < toDateTime64('%s', 3, 'UTC')", chTime(toT)),
+		"purge_at > now()",
+		"is_test = 0",
+	}
+	if !includeBots {
+		conds = append(conds, "is_bot = 0")
+	}
+	if resID != nil {
+		conds = append(conds, fmt.Sprintf("resource_id = toUUID('%s')", resID.String()))
+	}
+	if domID != nil {
+		conds = append(conds, fmt.Sprintf("domain_id = toUUID('%s')", domID.String()))
+	}
+	return strings.Join(conds, " AND ")
+}
+
+type resMetaPG struct {
+	Title string
+	Slug  string
+	Kind  string
+}
+
+func (s *Service) lookupResourceMeta(ctx context.Context, wid uuid.UUID, ids []string) map[string]resMetaPG {
+	out := make(map[string]resMetaPG, len(ids))
+	if s.Pool == nil || len(ids) == 0 {
+		return out
+	}
+	uuids := make([]uuid.UUID, 0, len(ids))
+	for _, raw := range ids {
+		if idVal, err := uuid.Parse(raw); err == nil {
+			uuids = append(uuids, idVal)
+		}
+	}
+	if len(uuids) == 0 {
+		return out
+	}
+	rows, err := s.Pool.Query(ctx, `
+		SELECT r.id, COALESCE(r.title, ''), r.kind, COALESCE(a.slug, '')
+		FROM resources r
+		LEFT JOIN addresses a ON a.resource_id = r.id AND a.status = 'primary'
+		WHERE r.workspace_id = $1 AND r.id = ANY($2)
+	`, wid, uuids)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var rid uuid.UUID
+		var title, kind, slug string
+		if rows.Scan(&rid, &title, &kind, &slug) == nil {
+			if strings.TrimSpace(title) == "" {
+				if slug != "" {
+					title = "/" + slug
+				} else {
+					title = rid.String()[:8]
+				}
+			}
+			out[rid.String()] = resMetaPG{Title: title, Slug: slug, Kind: kind}
+		}
+	}
+	return out
+}
+
+func toDimensionItems(counts map[string]int64, labelFn func(string) string, limit int) []InsightsDimensionItem {
+	type kv struct {
+		k string
+		v int64
+	}
+	list := make([]kv, 0, len(counts))
+	var sum int64
+	for k, v := range counts {
+		if v <= 0 {
+			continue
+		}
+		list = append(list, kv{k: k, v: v})
+		sum += v
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].v != list[j].v {
+			return list[i].v > list[j].v
+		}
+		return list[i].k < list[j].k
+	})
+	if limit > 0 && len(list) > limit {
+		list = list[:limit]
+	}
+	out := make([]InsightsDimensionItem, 0, len(list))
+	for _, it := range list {
+		label := it.k
+		if labelFn != nil {
+			label = labelFn(it.k)
+		}
+		share := 0.0
+		if sum > 0 {
+			share = round1(float64(it.v) * 100 / float64(sum))
+		}
+		out = append(out, InsightsDimensionItem{Key: it.k, Label: label, Count: it.v, Share: share})
+	}
+	return out
+}
+
+// HandleInsights 处理 POST /api/v1/workspaces/{wid}/analytics/insights。
+func (s *Service) HandleInsights(w http.ResponseWriter, r *http.Request) {
+	p, ok := httpapi.AuthPrincipalFromContext(r.Context())
+	if !ok {
+		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	wid, err := uuid.Parse(chi.URLParam(r, "wid"))
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	_, daysLimit, _, err := s.membershipAndPlan(r.Context(), wid, p.UserID)
+	if err != nil {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	var raw InsightsQuery
+	if err := jsonx.DecodeStrict(r.Body, &raw); err != nil {
+		httpapi.WriteBadRequest(w, r, "全景统计参数无效："+err.Error(), nil)
+		return
+	}
+	sq := StatsQuery{
+		From:        raw.From,
+		To:          raw.To,
+		GroupBy:     "timeseries",
+		Interval:    raw.Interval,
+		ResourceID:  raw.ResourceID,
+		DomainID:    raw.DomainID,
+		IncludeBots: raw.IncludeBots,
+		TimeZone:    raw.TimeZone,
+	}
+	fromT, toT, interval, resID, domID, includeBots, err := s.parseAndValidateQuery(sq, daysLimit)
+	if err != nil {
+		httpapi.WriteBadRequest(w, r, err.Error(), nil)
+		return
+	}
+	ctx := r.Context()
+	where := buildWhereConditions(wid, fromT, toT, resID, domID, includeBots)
+	whereWithBots := buildWhereConditions(wid, fromT, toT, resID, domID, true)
+
+	// 1. 汇总（包含 bot_events 与 status_events）
+	totalsSQL := fmt.Sprintf(`
+SELECT
+    toInt64(countIf(event_type IN ('click','bio_click'))) AS clicks,
+    toInt64(countIf(event_type = 'view')) AS views,
+    toInt64(countIf(event_type = 'download')) AS downloads,
+    toInt64(countIf(event_type = 'status')) AS status_events,
+    toInt64(uniqExactIf(visitor_day, visitor_day != toFixedString('', 32) AND event_type != 'status')) AS daily_uv_sum,
+    toInt64(sum(served_bytes)) AS bytes
+FROM analytics_events FINAL
+WHERE %s
+FORMAT JSONEachRow`, where)
+	totalsRaw, err := s.queryCHRaw(ctx, totalsSQL)
+	if err != nil {
+		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "analytics_delayed",
+			"统计数据暂不可用", "分析服务暂时延迟或不可达（temporarily_unavailable），不影响正常短链访问，请稍后重试。", nil)
+		return
+	}
+	var totals InsightsTotals
+	if line := strings.TrimSpace(string(totalsRaw)); line != "" {
+		var tr struct {
+			Clicks       json.Number `json:"clicks"`
+			Views        json.Number `json:"views"`
+			Downloads    json.Number `json:"downloads"`
+			StatusEvents json.Number `json:"status_events"`
+			DailyUVSum   json.Number `json:"daily_uv_sum"`
+			Bytes        json.Number `json:"bytes"`
+		}
+		if json.Unmarshal([]byte(line), &tr) == nil {
+			totals.Clicks, _ = parseCHInt64(tr.Clicks)
+			totals.Views, _ = parseCHInt64(tr.Views)
+			totals.Downloads, _ = parseCHInt64(tr.Downloads)
+			totals.StatusEvents, _ = parseCHInt64(tr.StatusEvents)
+			totals.DailyUVSum, _ = parseCHInt64(tr.DailyUVSum)
+			totals.Bytes, _ = parseCHInt64(tr.Bytes)
+		}
+	}
+	totals.Total = totals.Clicks + totals.Views + totals.Downloads
+	if denom := totals.Total + totals.StatusEvents; denom > 0 {
+		totals.SuccessRate = round1(float64(totals.Total) * 100 / float64(denom))
+	} else {
+		totals.SuccessRate = 100
+	}
+	if botRaw, bErr := s.queryCHRaw(ctx, fmt.Sprintf(`SELECT toInt64(countIf(is_bot = 1)) AS bot_events FROM analytics_events FINAL WHERE %s FORMAT JSONEachRow`, whereWithBots)); bErr == nil {
+		var br struct {
+			BotEvents json.Number `json:"bot_events"`
+		}
+		if json.Unmarshal([]byte(strings.TrimSpace(string(botRaw))), &br) == nil {
+			totals.BotEvents, _ = parseCHInt64(br.BotEvents)
+		}
+	}
+
+	// 2. 时间序列
+	var tsKeyExpr string
+	switch interval {
+	case "hour":
+		tsKeyExpr = "formatDateTime(toStartOfHour(occurred_at, 'UTC'), '%Y-%m-%dT%H:00:00Z')"
+	case "month":
+		tsKeyExpr = "formatDateTime(toStartOfMonth(occurred_at, 'UTC'), '%Y-%m-01T00:00:00Z')"
+	default:
+		tsKeyExpr = "formatDateTime(toStartOfDay(occurred_at, 'UTC'), '%Y-%m-%dT00:00:00Z')"
+	}
+	tsSQL := fmt.Sprintf(`
+SELECT
+    k AS key,
+    toInt64(sum(c)) AS clicks,
+    toInt64(sum(v)) AS views,
+    toInt64(sum(d)) AS downloads,
+    toInt64(sum(uv)) AS daily_uv_sum,
+    toInt64(sum(b)) AS bytes,
+    toInt64(sum(blk)) AS blocked_or_denied
+FROM (
+    SELECT
+        %s AS k,
+        toDate(occurred_at, 'UTC') AS utc_day,
+        countIf(event_type IN ('click','bio_click')) AS c,
+        countIf(event_type = 'view') AS v,
+        countIf(event_type = 'download') AS d,
+        uniqExactIf(visitor_day, visitor_day != toFixedString('', 32) AND event_type != 'status') AS uv,
+        sum(served_bytes) AS b,
+        countIf(event_type = 'status') AS blk
+    FROM analytics_events FINAL
+    WHERE %s
+    GROUP BY k, utc_day
+)
+GROUP BY k
+ORDER BY k ASC
+LIMIT 1000
+FORMAT JSONEachRow`, tsKeyExpr, where)
+	timeseries := make([]InsightsSeriesPoint, 0)
+	if rawTS, err := s.queryCHRaw(ctx, tsSQL); err == nil {
+		for _, line := range strings.Split(strings.TrimSpace(string(rawTS)), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			var r struct {
+				Key       string      `json:"key"`
+				Clicks    json.Number `json:"clicks"`
+				Views     json.Number `json:"views"`
+				Downloads json.Number `json:"downloads"`
+				UV        json.Number `json:"daily_uv_sum"`
+				Bytes     json.Number `json:"bytes"`
+				Blocked   json.Number `json:"blocked_or_denied"`
+			}
+			if json.Unmarshal([]byte(line), &r) == nil {
+				var pt InsightsSeriesPoint
+				pt.Key = r.Key
+				pt.Clicks, _ = parseCHInt64(r.Clicks)
+				pt.Views, _ = parseCHInt64(r.Views)
+				pt.Downloads, _ = parseCHInt64(r.Downloads)
+				pt.DailyUVSum, _ = parseCHInt64(r.UV)
+				pt.Bytes, _ = parseCHInt64(r.Bytes)
+				pt.BlockedOrDenied, _ = parseCHInt64(r.Blocked)
+				timeseries = append(timeseries, pt)
+			}
+		}
+	}
+
+	// 3. 国家级（1 次即可点亮地球仪，不合并「其他」）
+	countries := make([]InsightsCountry, 0)
+	countrySQL := fmt.Sprintf(`
+SELECT
+    if(country = '', 'UNKNOWN', upper(country)) AS code,
+    toInt64(countIf(event_type IN ('click','bio_click'))) AS clicks,
+    toInt64(countIf(event_type = 'view')) AS views,
+    toInt64(countIf(event_type = 'download')) AS downloads,
+    toInt64(sum(served_bytes)) AS bytes
+FROM analytics_events FINAL
+WHERE %s AND event_type != 'status'
+GROUP BY code
+ORDER BY (clicks + views + downloads) DESC
+LIMIT 120
+FORMAT JSONEachRow`, where)
+	var countryTotal int64
+	if rawC, err := s.queryCHRaw(ctx, countrySQL); err == nil {
+		for _, line := range strings.Split(strings.TrimSpace(string(rawC)), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			var r struct {
+				Code      string      `json:"code"`
+				Clicks    json.Number `json:"clicks"`
+				Views     json.Number `json:"views"`
+				Downloads json.Number `json:"downloads"`
+				Bytes     json.Number `json:"bytes"`
+			}
+			if json.Unmarshal([]byte(line), &r) == nil {
+				cVal, _ := parseCHInt64(r.Clicks)
+				vVal, _ := parseCHInt64(r.Views)
+				dVal, _ := parseCHInt64(r.Downloads)
+				bVal, _ := parseCHInt64(r.Bytes)
+				tot := cVal + vVal + dVal
+				if tot <= 0 {
+					continue
+				}
+				info := analytics.LookupCountry(r.Code)
+				countries = append(countries, InsightsCountry{
+					Code:      info.Code,
+					NameZH:    info.NameZH,
+					Lat:       info.Lat,
+					Lng:       info.Lng,
+					Clicks:    cVal,
+					Views:     vVal,
+					Downloads: dVal,
+					Total:     tot,
+					Bytes:     bVal,
+				})
+				countryTotal += tot
+			}
+		}
+	}
+	for i := range countries {
+		if countryTotal > 0 {
+			countries[i].Share = round1(float64(countries[i].Total) * 100 / float64(countryTotal))
+		}
+	}
+
+	// 4. 中国省份
+	cnProvinces := make([]InsightsProvince, 0)
+	provSQL := fmt.Sprintf(`
+SELECT
+    region,
+    toInt64(count()) AS total
+FROM analytics_events FINAL
+WHERE %s AND event_type != 'status' AND upper(country) = 'CN' AND region != '' AND region != 'unknown'
+GROUP BY region
+ORDER BY total DESC
+LIMIT 40
+FORMAT JSONEachRow`, where)
+	var provSum int64
+	provAgg := make(map[string]int64)
+	if rawP, err := s.queryCHRaw(ctx, provSQL); err == nil {
+		for _, line := range strings.Split(strings.TrimSpace(string(rawP)), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			var r struct {
+				Region string      `json:"region"`
+				Total  json.Number `json:"total"`
+			}
+			if json.Unmarshal([]byte(line), &r) == nil {
+				n, _ := parseCHInt64(r.Total)
+				if n <= 0 {
+					continue
+				}
+				norm := analytics.NormalizeCNProvince(r.Region)
+				if norm == "" {
+					continue
+				}
+				provAgg[norm] += n
+				provSum += n
+			}
+		}
+	}
+	for name, cnt := range provAgg {
+		pInfo, ok := analytics.CNProvinceDirectory[name]
+		if !ok {
+			pInfo = analytics.ProvinceInfo{Code: name, NameZH: name}
+		}
+		share := 0.0
+		if provSum > 0 {
+			share = round1(float64(cnt) * 100 / float64(provSum))
+		}
+		cnProvinces = append(cnProvinces, InsightsProvince{
+			Code:   pInfo.Code,
+			NameZH: pInfo.NameZH,
+			Lat:    pInfo.Lat,
+			Lng:    pInfo.Lng,
+			Total:  cnt,
+			Share:  share,
+		})
+	}
+	sort.Slice(cnProvinces, func(i, j int) bool {
+		if cnProvinces[i].Total != cnProvinces[j].Total {
+			return cnProvinces[i].Total > cnProvinces[j].Total
+		}
+		return cnProvinces[i].NameZH < cnProvinces[j].NameZH
+	})
+
+	// 5. 城市级（严格保留 <10 合并为「其他」隐私阈值）
+	cityBuckets, _ := s.queryClickHouse(ctx, buildSummarySQL(wid, fromT, toT, "city", interval, resID, domID, includeBots))
+	cities := applyGeoPrivacyThreshold("city", cityBuckets)
+
+	// 6. 分布维度 helper
+	queryCountMap := func(expr, extraCond string) map[string]int64 {
+		m := map[string]int64{}
+		sqlStr := fmt.Sprintf(`
+SELECT %s AS k, toInt64(count()) AS c
+FROM analytics_events FINAL
+WHERE %s %s
+GROUP BY k
+ORDER BY c DESC
+LIMIT 30
+FORMAT JSONEachRow`, expr, where, extraCond)
+		if rawB, err := s.queryCHRaw(ctx, sqlStr); err == nil {
+			for _, line := range strings.Split(strings.TrimSpace(string(rawB)), "\n") {
+				line = strings.TrimSpace(line)
+				if line == "" {
+					continue
+				}
+				var r struct {
+					K string      `json:"k"`
+					C json.Number `json:"c"`
+				}
+				if json.Unmarshal([]byte(line), &r) == nil {
+					cnt, _ := parseCHInt64(r.C)
+					m[r.K] += cnt
+				}
+			}
+		}
+		return m
+	}
+
+	outcomes := toDimensionItems(queryCountMap("if(outcome = '', 'ok', outcome)", ""), outcomeLabelZH, 20)
+	devices := toDimensionItems(queryCountMap("if(device = '', 'unknown', device)", "AND event_type != 'status'"), nil, 10)
+	oses := toDimensionItems(queryCountMap("if(os = '', 'other', os)", "AND event_type != 'status'"), nil, 10)
+	browsers := toDimensionItems(queryCountMap("if(browser = '', 'other', browser)", "AND event_type != 'status'"), nil, 10)
+	referers := toDimensionItems(queryCountMap("if(referer_host = '', '直接访问', referer_host)", "AND event_type != 'status'"), nil, 15)
+	utmSources := toDimensionItems(queryCountMap("if(utm_source = '', '无', utm_source)", "AND event_type != 'status'"), nil, 15)
+
+	// 7. Top 资源（反查 PG 真实标题/slug/kind）
+	topResources := make([]InsightsTopResource, 0)
+	topResSQL := fmt.Sprintf(`
+SELECT
+    toString(resource_id) AS rid,
+    toInt64(countIf(event_type IN ('click','bio_click'))) AS clicks,
+    toInt64(countIf(event_type = 'view')) AS views,
+    toInt64(countIf(event_type = 'download')) AS downloads,
+    toInt64(sum(served_bytes)) AS bytes
+FROM analytics_events FINAL
+WHERE %s AND event_type != 'status'
+GROUP BY rid
+ORDER BY (clicks + views + downloads) DESC
+LIMIT 15
+FORMAT JSONEachRow`, where)
+	topIDs := make([]string, 0)
+	if rawR, err := s.queryCHRaw(ctx, topResSQL); err == nil {
+		for _, line := range strings.Split(strings.TrimSpace(string(rawR)), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			var r struct {
+				RID       string      `json:"rid"`
+				Clicks    json.Number `json:"clicks"`
+				Views     json.Number `json:"views"`
+				Downloads json.Number `json:"downloads"`
+				Bytes     json.Number `json:"bytes"`
+			}
+			if json.Unmarshal([]byte(line), &r) == nil {
+				cVal, _ := parseCHInt64(r.Clicks)
+				vVal, _ := parseCHInt64(r.Views)
+				dVal, _ := parseCHInt64(r.Downloads)
+				bVal, _ := parseCHInt64(r.Bytes)
+				topResources = append(topResources, InsightsTopResource{
+					ResourceID: r.RID,
+					Clicks:     cVal,
+					Views:      vVal,
+					Downloads:  dVal,
+					Total:      cVal + vVal + dVal,
+					Bytes:      bVal,
+				})
+				topIDs = append(topIDs, r.RID)
+			}
+		}
+	}
+
+	// 8. 最近 25 条脱敏动态流
+	recentEvents := make([]InsightsRecentEvent, 0)
+	recentSQL := fmt.Sprintf(`
+SELECT
+    toString(event_id) AS event_id,
+    formatDateTime(occurred_at, '%%Y-%%m-%%dT%%H:%%i:%%sZ', 'UTC') AS occurred_at,
+    toString(resource_id) AS resource_id,
+    kind,
+    event_type,
+    outcome,
+    toInt64(http_status) AS http_status,
+    country,
+    region,
+    city,
+    device,
+    browser,
+    is_bot
+FROM analytics_events FINAL
+WHERE %s
+ORDER BY occurred_at DESC
+LIMIT 25
+FORMAT JSONEachRow`, whereWithBots)
+	if rawEv, err := s.queryCHRaw(ctx, recentSQL); err == nil {
+		for _, line := range strings.Split(strings.TrimSpace(string(rawEv)), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			var r struct {
+				EventID    string      `json:"event_id"`
+				OccurredAt string      `json:"occurred_at"`
+				ResourceID string      `json:"resource_id"`
+				Kind       string      `json:"kind"`
+				EventType  string      `json:"event_type"`
+				Outcome    string      `json:"outcome"`
+				HTTPStatus json.Number `json:"http_status"`
+				Country    string      `json:"country"`
+				Region     string      `json:"region"`
+				City       string      `json:"city"`
+				Device     string      `json:"device"`
+				Browser    string      `json:"browser"`
+				IsBot      uint8       `json:"is_bot"`
+			}
+			if json.Unmarshal([]byte(line), &r) == nil {
+				st, _ := parseCHInt64(r.HTTPStatus)
+				cInfo := analytics.LookupCountry(r.Country)
+				recentEvents = append(recentEvents, InsightsRecentEvent{
+					EventID:    r.EventID,
+					OccurredAt: r.OccurredAt,
+					ResourceID: r.ResourceID,
+					Kind:       r.Kind,
+					EventType:  r.EventType,
+					Outcome:    r.Outcome,
+					HTTPStatus: int(st),
+					Country:    cInfo.Code,
+					CountryZH:  cInfo.NameZH,
+					Region:     r.Region,
+					City:       r.City,
+					Device:     r.Device,
+					Browser:    r.Browser,
+					IsBot:      r.IsBot == 1,
+				})
+				topIDs = append(topIDs, r.ResourceID)
+			}
+		}
+	}
+
+	// 批量反查 PG 真实资源标题与 slug
+	metaMap := s.lookupResourceMeta(ctx, wid, topIDs)
+	for i := range topResources {
+		if m, ok := metaMap[topResources[i].ResourceID]; ok {
+			topResources[i].Title = m.Title
+			topResources[i].Slug = m.Slug
+			topResources[i].Kind = m.Kind
+		} else {
+			topResources[i].Title = topResources[i].ResourceID[:min(8, len(topResources[i].ResourceID))]
+		}
+	}
+	for i := range recentEvents {
+		if m, ok := metaMap[recentEvents[i].ResourceID]; ok {
+			recentEvents[i].Title = m.Title
+			recentEvents[i].Slug = m.Slug
+			if recentEvents[i].Kind == "" {
+				recentEvents[i].Kind = m.Kind
+			}
+		}
+	}
+
+	httpx.WriteJSON(w, http.StatusOK, InsightsResponse{
+		AsOf:         time.Now().UTC().Format(time.RFC3339),
+		EdgeNode:     s.edgeNodeMeta(),
+		Totals:       totals,
+		Timeseries:   timeseries,
+		Countries:    countries,
+		CNProvinces:  cnProvinces,
+		Cities:       cities,
+		Outcomes:     outcomes,
+		Devices:      devices,
+		OSes:         oses,
+		Browsers:     browsers,
+		Referers:     referers,
+		UTMSources:   utmSources,
+		TopResources: topResources,
+		RecentEvents: recentEvents,
+	})
+}

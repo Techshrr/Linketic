@@ -88,17 +88,17 @@ func (c *ClickHouseClient) Ping(ctx context.Context) error {
 
 const insertEventsQuery = `INSERT INTO analytics_events (
 event_id, occurred_at, workspace_id, resource_id, domain_id,
-kind, event_type, visitor_day,
+kind, event_type, http_status, outcome, visitor_day,
 country, region, city, device, os, browser,
 referer_host, utm_source, utm_medium, utm_campaign, utm_content, utm_term,
 variant, is_bot, is_test, served_bytes, purge_at
 ) SELECT
 event_id, occurred_at, workspace_id, resource_id, domain_id,
-kind, event_type, unhex(visitor_day_hex),
+kind, event_type, http_status, outcome, unhex(visitor_day_hex),
 country, region, city, device, os, browser,
 referer_host, utm_source, utm_medium, utm_campaign, utm_content, utm_term,
 variant, is_bot, is_test, served_bytes, purge_at
-FROM input('event_id UUID, occurred_at DateTime64(3, \'UTC\'), workspace_id UUID, resource_id UUID, domain_id UUID, kind String, event_type String, visitor_day_hex String, country String, region String, city String, device String, os String, browser String, referer_host String, utm_source String, utm_medium String, utm_campaign String, utm_content String, utm_term String, variant String, is_bot UInt8, is_test UInt8, served_bytes UInt64, purge_at DateTime(\'UTC\')')
+FROM input('event_id UUID, occurred_at DateTime64(3, \'UTC\'), workspace_id UUID, resource_id UUID, domain_id UUID, kind String, event_type String, http_status UInt16, outcome String, visitor_day_hex String, country String, region String, city String, device String, os String, browser String, referer_host String, utm_source String, utm_medium String, utm_campaign String, utm_content String, utm_term String, variant String, is_bot UInt8, is_test UInt8, served_bytes UInt64, purge_at DateTime(\'UTC\')')
 FORMAT JSONEachRow`
 
 // InsertBatch 批量以 JSONEachRow 写入 analytics_events（通过 unhex 精确写入 FixedString(32)）。
@@ -116,6 +116,12 @@ func (c *ClickHouseClient) InsertBatch(ctx context.Context, events []Event) erro
 		// 防御性校验：保证 visitor_day_hex 恰好 64 位合法 hex（32 字节）
 		if len(ev.VisitorDayHex) != 64 {
 			ev.VisitorDayHex = strings.Repeat("0", 64)
+		}
+		if ev.HTTPStatus == 0 {
+			ev.HTTPStatus = 200
+		}
+		if strings.TrimSpace(ev.Outcome) == "" {
+			ev.Outcome = "ok"
 		}
 		if err := enc.Encode(ev); err != nil {
 			return err

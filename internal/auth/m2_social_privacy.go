@@ -679,6 +679,28 @@ func (s *Service) HandleReadNotification(w http.ResponseWriter, r *http.Request)
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+// HandleReadAllNotifications 处理 POST /api/v1/me/notifications/read-all。
+func (s *Service) HandleReadAllNotifications(w http.ResponseWriter, r *http.Request) {
+	p, ok := httpapi.AuthPrincipalFromContext(r.Context())
+	if !ok {
+		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	tag, err := s.Pool.Exec(r.Context(), `
+		UPDATE notifications
+		SET read_at = now()
+		WHERE user_id = $1 AND read_at IS NULL
+	`, p.UserID)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"updated": tag.RowsAffected(),
+	})
+}
+
 // HandleGetPreferences 处理 GET /api/v1/me/preferences。
 func (s *Service) HandleGetPreferences(w http.ResponseWriter, r *http.Request) {
 	p, ok := httpapi.AuthPrincipalFromContext(r.Context())

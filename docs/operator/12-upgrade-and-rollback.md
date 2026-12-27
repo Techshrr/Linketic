@@ -1,6 +1,6 @@
 # 12 · 升级与回滚
 
-> **适用版本**：Linketic v1.1.3（原生）→ v1.1.8，以及 Docker v1.1.4 / v1.1.6 / v1.1.7 → v1.1.8 保留数据升级  
+> **适用版本**：Linketic v1.1.3（原生）→ v1.1.9，以及 Docker v1.1.4 / v1.1.6 / v1.1.7 / v1.1.8 → v1.1.9 保留数据升级  
 > **前提条件**：已完成至少一次可校验的完整备份  
 > **操作账号**：SSH `root`/`sudo`（或面板管理员）  
 > **目标机器**：现有 Linketic 服务器  
@@ -18,8 +18,8 @@
 
 | 当前版本 | 目标版本 | Schema 变化 | 推荐升级方式 | 能否自动回滚 |
 | --- | --- | --- | --- | --- |
-| 原生 `v1.1.3` / `v1.1.6` / `v1.1.7` | 原生 `v1.1.8` | `v7` → **`v8`**（若已为 `v8` 则零 DDL 幂等通过） | 命令行 `linketicctl upgrade` | 程序自动回滚；不兼容标记则提示人工恢复 DB |
-| Docker `v1.1.7`（或 `v1.1.4`/`v1.1.5`/`v1.1.6`） | Docker `v1.1.8` | 保持 `v8`（零破坏性变更） | 宝塔 / 1Panel / `docker-ctl.sh upgrade` | 切回 `linketic/linketic:1.1.7`；**绝不清卷** |
+| 原生 `v1.1.3` / `v1.1.6` / `v1.1.7` | 原生 `v1.1.9` | `v7` → **`v8`**（若已为 `v8` 则零 DDL 幂等通过） | 命令行 `linketicctl upgrade` | 程序自动回滚；不兼容标记则提示人工恢复 DB |
+| Docker `v1.1.7`（或 `v1.1.4`/`v1.1.5`/`v1.1.6`） | Docker `v1.1.9` | 保持 `v8`（零破坏性变更） | 宝塔 / 1Panel / `docker-ctl.sh upgrade` | 切回 `linketic/linketic:1.1.7`；**绝不清卷** |
 
 ---
 
@@ -50,9 +50,9 @@ sudo linketicctl status
 
    预期输出：JSON 中显示当前 `"version":"1.1.3"`、`expected_schema` / `schema_version` 为 `7`，四个 systemd 服务均 `active`。预计耗时：2 秒。
 
-### 步骤 2：上传并校验 v1.1.8 安装包
+### 步骤 2：上传并校验 v1.1.9 安装包
 
-按 [03 · 下载、验包与上传](03-download-verify-upload.md) 把 `linketic-v1.1.8-linux-amd64.tar.gz` 与 `SHA256SUMS` 放入 `/opt/linketic-pkg/` 并确认 `sha256sum -c` 显示 `OK`。
+按 [03 · 下载、验包与上传](03-download-verify-upload.md) 把 `linketic-v1.1.9-linux-amd64.tar.gz` 与 `SHA256SUMS` 放入 `/opt/linketic-pkg/` 并确认 `sha256sum -c` 显示 `OK`。
 
 ### 步骤 3：执行原子升级（自动强制先备份）
 
@@ -62,7 +62,7 @@ sudo linketicctl status
 4. **独立可复制命令**：
 
 ```bash
-sudo linketicctl upgrade --package /opt/linketic-pkg/linketic-v1.1.8-linux-amd64.tar.gz --sha256 <SHA256>
+sudo linketicctl upgrade --package /opt/linketic-pkg/linketic-v1.1.9-linux-amd64.tar.gz --sha256 <SHA256>
 ```
 
    预期输出：依次打印 `preflight` → `backing_up` → `migrating` → `swapping` → `verifying` → `succeeded`，**全过程日志不含数据库口令或完整 DSN**。预计耗时：30–90 秒。
@@ -79,18 +79,18 @@ sudo linketicctl status
 sudo linketicctl logs core-api
 ```
 
-   预期输出：`"version":"1.1.8"`、`"deploy_mode":"native"`、Schema `v8 / v8`；打开浏览器按 **`Ctrl+Shift+R`** 强制刷新控制台与运营后台，确认隐私导出入口与系统升级页显示正常。
+   预期输出：`"version":"1.1.9"`、`"deploy_mode":"native"`、Schema `v8 / v8`；打开浏览器按 **`Ctrl+Shift+R`** 强制刷新控制台与运营后台，确认隐私导出入口与系统升级页显示正常。
 
 ---
 
-## 4. Docker 安装：从 `v1.1.6` / `v1.1.7` 保留数据无痛升级到 `v1.1.8`（及回滚）
+## 4. Docker 安装：从 `v1.1.6` / `v1.1.7` 保留数据无痛升级到 `v1.1.9`（及回滚）
 
-> **升级要点**：升级到 `v1.1.8` 时**保留所有数据卷与原有 `.env` 密钥**。若从 `v1.1.7` 升级，原有 `s3.<主域>` 反代与 `.env` 可直接沿用，仅需导入新镜像并平滑重建；若从 `v1.1.6` 及更早版本升级，请同步新版编排、补齐 `S3_PUBLIC_HOST`/`S3_PUBLIC_ENDPOINT` 并为 `s3.<主域>` 配好 HTTPS 反代。
+> **升级要点**：升级到 `v1.1.9` 时**保留所有数据卷与原有 `.env` 密钥**。若从 `v1.1.7` 升级，原有 `s3.<主域>` 反代与 `.env` 可直接沿用，仅需导入新镜像并平滑重建；若从 `v1.1.6` 及更早版本升级，请同步新版编排、补齐 `S3_PUBLIC_HOST`/`S3_PUBLIC_ENDPOINT` 并为 `s3.<主域>` 配好 HTTPS 反代。
 
 1. **先备份**：进入原部署目录（如 `/opt/linketic-docker/linux`、`bt` 或 `1panel`）执行 `bash ./docker-ctl.sh backup`，记下备份路径并确认 `.env` 已离线备份。
-2. **上传并导入 `v1.1.8` 资产**（按固定版本标签，**不要用 `latest`**）：
-   - 上传 `linketic-v1.1.8-docker-bundle.tar.gz`、`linketic-v1.1.8-docker-images-amd64.tar.gz` 与 `SHA256SUMS` 到 `/opt/linketic-docker/`（1Panel 为 `/opt/linketic-1panel/`），执行 `sha256sum -c --ignore-missing SHA256SUMS` 确认全部 `OK`。
-   - 导入新镜像：`docker load -i linketic-v1.1.8-docker-images-amd64.tar.gz`。
+2. **上传并导入 `v1.1.9` 资产**（按固定版本标签，**不要用 `latest`**）：
+   - 上传 `linketic-v1.1.9-docker-bundle.tar.gz`、`linketic-v1.1.9-docker-images-amd64.tar.gz` 与 `SHA256SUMS` 到 `/opt/linketic-docker/`（1Panel 为 `/opt/linketic-1panel/`），执行 `sha256sum -c --ignore-missing SHA256SUMS` 确认全部 `OK`。
+   - 导入新镜像：`docker load -i linketic-v1.1.9-docker-images-amd64.tar.gz`。
    - 解压新 bundle 同步新版 `docker-compose*.yml`、`docker-ctl.sh` 与 `s3.conf` 反代模板（解压包内只有 `.env.example`，**不会覆盖**你现有的 `.env`）。
 3. **保留密钥并自动补齐 `S3_PUBLIC_HOST` / `S3_PUBLIC_ENDPOINT`**（仅使用内置 MinIO 时执行；外置 R2/AWS S3 跳过）：
    ```bash
@@ -109,9 +109,9 @@ sudo linketicctl logs core-api
    - **宝塔 / 1Panel**：按新版 `bt/nginx/s3.conf` 或 `1panel/openresty/s3.conf` 为 `s3.<主域>` 添加反代站点并申请 HTTPS 证书（确保保留 `Host $host` 与 `client_max_body_size 512m`）；
    - **无面板自带 Caddy 网关**：确认 DNS 生效即可由 Caddy 自动签发证书。
 5. **平滑重建应用容器**（保持项目名 `linketic` 与卷名不变，**切勿加 `-v` 删除卷**）：
-   - **宝塔 / 1Panel**：将 `.env` 中 `LINKETIC_IMAGE` 改为 `linketic/linketic:1.1.8`，在原编排项目同步新版 Compose 内容后点击「重新部署 / 更新」。
-   - **Linux CLI**：运行 `bash ./docker-ctl.sh upgrade linketic/linketic:1.1.8`（自带 Caddy 网关前加 `USE_GATEWAY=1`；脚本内部会先备份再切换 `LINKETIC_IMAGE` 平滑重建并等待健康检查）。
-6. **升级后核验**：运行 `bash ./docker-ctl.sh status && bash ./docker-ctl.sh version` 确认返回 `1.1.8`；打开控制台测试上传小文件，确认预签名直传 `https://s3.<主域>` 返回 200 且浏览器零 Mixed Content / 零 `SignatureDoesNotMatch`。
+   - **宝塔 / 1Panel**：将 `.env` 中 `LINKETIC_IMAGE` 改为 `linketic/linketic:1.1.9`，在原编排项目同步新版 Compose 内容后点击「重新部署 / 更新」。
+   - **Linux CLI**：运行 `bash ./docker-ctl.sh upgrade linketic/linketic:1.1.9`（自带 Caddy 网关前加 `USE_GATEWAY=1`；脚本内部会先备份再切换 `LINKETIC_IMAGE` 平滑重建并等待健康检查）。
+6. **升级后核验**：运行 `bash ./docker-ctl.sh status && bash ./docker-ctl.sh version` 确认返回 `1.1.9`；打开控制台测试上传小文件，确认预签名直传 `https://s3.<主域>` 返回 200 且浏览器零 Mixed Content / 零 `SignatureDoesNotMatch`。
 7. **失败回滚**：`bash ./docker-ctl.sh rollback linketic/linketic:1.1.7`（切回旧镜像标签重建，**绝不清卷**）；若涉及不兼容 Schema 变更，必须先停写再人工用备份 `db.dump` 恢复。
 
 ---
