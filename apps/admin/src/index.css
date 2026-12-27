@@ -6,30 +6,18 @@
 
 @layer components {
   /* -------------------------------------------------------------------------
-   * 双世界主外壳：V6 Porcelain Lumina (#f2f5fc) / Obsidian Aurora (#060913)
+   * 平台运营后台主外壳：干净中性画布 + 单层实体面板
    * ------------------------------------------------------------------------- */
   .adm-app {
     display: grid;
-    grid-template-columns: 252px minmax(0, 1fr);
+    grid-template-columns: 248px minmax(0, 1fr);
     min-height: 100vh;
     color: var(--fg);
-    background:
-      radial-gradient(60% 44% at 8% 0%, rgba(37, 99, 235, 0.08) 0%, transparent 66%),
-      radial-gradient(50% 38% at 92% 4%, rgba(6, 182, 212, 0.07) 0%, transparent 64%),
-      radial-gradient(44% 34% at 68% 100%, rgba(99, 102, 241, 0.05) 0%, transparent 68%),
-      var(--bg);
-  }
-
-  [data-theme="dark"] .adm-app {
-    background:
-      radial-gradient(58% 44% at 10% 0%, rgba(59, 130, 246, 0.11) 0%, transparent 68%),
-      radial-gradient(48% 38% at 92% 6%, rgba(34, 211, 238, 0.08) 0%, transparent 66%),
-      radial-gradient(46% 36% at 62% 100%, rgba(129, 140, 248, 0.07) 0%, transparent 70%),
-      var(--bg);
+    background: var(--bg);
   }
 
   /* -------------------------------------------------------------------------
-   * 左侧光学磨砂侧栏（252px · 5 大清爽中文分组）
+   * 左侧主导航栏（实体底色 + 1px 细线分隔）
    * ------------------------------------------------------------------------- */
   .adm-sidebar {
     position: sticky;
@@ -37,17 +25,10 @@
     height: 100vh;
     display: flex;
     flex-direction: column;
-    background: var(--glass-bg);
-    -webkit-backdrop-filter: blur(16px) saturate(135%);
-    backdrop-filter: blur(16px) saturate(135%);
-    border-right: 1px solid var(--glass-border, var(--line));
-    box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.4);
+    background: var(--surface);
+    border-right: 1px solid var(--line);
     z-index: 30;
-    transition: transform 240ms var(--ease-drawer);
-  }
-
-  [data-theme="dark"] .adm-sidebar {
-    box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.04);
+    transition: transform 220ms var(--ease-drawer);
   }
 
   .adm-sidebar-header {
@@ -56,7 +37,7 @@
     align-items: center;
     justify-content: space-between;
     padding: 0 var(--s4);
-    border-bottom: 1px solid var(--glass-border, var(--line));
+    border-bottom: 1px solid var(--line);
     gap: var(--s2);
   }
 
@@ -86,7 +67,7 @@
     gap: var(--s2);
     min-height: 36px;
     padding: 0 10px;
-    border-radius: 9px;
+    border-radius: 8px;
     color: var(--muted);
     font-size: 13px;
     font-weight: 500;
@@ -96,25 +77,22 @@
     transition:
       background-color 140ms var(--ease-out),
       color 140ms var(--ease-out),
-      box-shadow 160ms var(--ease-out),
       transform 120ms var(--ease-out);
   }
 
   .adm-nav-item:active {
-    transform: scale(0.97);
+    transform: scale(0.98);
   }
 
   .adm-nav-item[data-active="true"] {
     background: color-mix(in srgb, var(--brand) 10%, var(--surface));
     color: var(--brand);
     font-weight: 600;
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 22%, transparent);
   }
 
   [data-theme="dark"] .adm-nav-item[data-active="true"] {
-    background: rgba(59, 130, 246, 0.16);
+    background: color-mix(in srgb, var(--brand) 16%, var(--surface));
     color: var(--fg);
-    box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.3);
   }
 
   .adm-nav-badge {
@@ -143,7 +121,7 @@
   }
 
   .adm-sidebar-footer {
-    border-top: 1px solid var(--glass-border, var(--line));
+    border-top: 1px solid var(--line);
     padding: var(--s3) var(--s4);
     font-size: 12px;
     line-height: 1.55;
@@ -157,12 +135,12 @@
     }
 
     [data-theme="dark"] .adm-nav-item:hover {
-      background: rgba(255, 255, 255, 0.045);
+      background: rgba(255, 255, 255, 0.05);
     }
   }
 
   /* -------------------------------------------------------------------------
-   * 主内容列与光学磨砂吸顶栏（1920px 宽屏居中无死白）
+   * 主内容列与吸顶顶栏（清晰中性边界）
    * ------------------------------------------------------------------------- */
   .adm-main-col {
     display: flex;
@@ -180,18 +158,8 @@
     justify-content: space-between;
     gap: var(--s3);
     padding: 0 var(--s8);
-    background: var(--glass-bg);
-    -webkit-backdrop-filter: blur(16px) saturate(135%);
-    backdrop-filter: blur(16px) saturate(135%);
-    border-bottom: 1px solid var(--glass-border, var(--line));
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
-    transition:
-      background-color 180ms var(--ease-out),
-      border-color 180ms var(--ease-out);
-  }
-
-  [data-theme="dark"] .adm-topbar {
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
   }
 
   .adm-role-chip {
@@ -202,28 +170,28 @@
     border-radius: 999px;
     font-size: 12px;
     font-weight: 500;
-    border: 1px solid var(--glass-border, var(--line));
-    background: color-mix(in srgb, var(--surface) 80%, transparent);
+    border: 1px solid var(--line);
+    background: var(--surface-subtle);
     color: var(--fg);
     white-space: nowrap;
   }
 
   .adm-role-chip[data-super="true"] {
-    border-color: color-mix(in srgb, var(--brand) 36%, var(--glass-border, var(--line)));
+    border-color: color-mix(in srgb, var(--brand) 30%, var(--line));
     color: var(--brand);
     background: color-mix(in srgb, var(--brand) 7%, var(--surface));
   }
 
   [data-theme="dark"] .adm-role-chip[data-super="true"] {
-    border-color: rgba(96, 165, 250, 0.36);
-    color: var(--accent-ink);
-    background: rgba(59, 130, 246, 0.14);
+    border-color: color-mix(in srgb, var(--brand) 36%, var(--line));
+    color: var(--fg);
+    background: color-mix(in srgb, var(--brand) 16%, var(--surface));
   }
 
   .adm-content {
     flex: 1;
     width: 100%;
-    max-width: 1640px;
+    max-width: 1600px;
     margin: 0 auto;
     padding: 24px 32px 48px;
   }
@@ -231,7 +199,7 @@
   @keyframes adm-route-in {
     from {
       opacity: 0;
-      transform: translateY(4px);
+      transform: translateY(2px);
     }
     to {
       opacity: 1;
@@ -240,36 +208,35 @@
   }
 
   .adm-route-enter {
-    animation: adm-route-in 160ms var(--ease-out) both;
+    animation: adm-route-in 140ms var(--ease-out) both;
   }
 
   /* -------------------------------------------------------------------------
-   * 光学面板、宽屏双栏/三段网格与 KPI 卡片
+   * 实体单层面板、宽屏网格与安静元信息条（声明一次层级：1px 细边 + 克制微影）
    * ------------------------------------------------------------------------- */
   .adm-panel {
-    background: var(--surface-elevated, var(--surface));
-    border: 1px solid var(--glass-border, var(--line));
-    border-radius: var(--radius-panel);
-    box-shadow:
-      var(--glass-highlight, inset 0 1px 0 rgba(255, 255, 255, 0.9)),
-      var(--shadow-sm);
-    transition:
-      border-color 180ms var(--ease-out),
-      box-shadow 180ms var(--ease-out);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   }
 
   [data-theme="dark"] .adm-panel {
-    background: rgba(13, 19, 36, 0.86);
-    border-color: var(--glass-border, rgba(96, 165, 250, 0.16));
-    box-shadow:
-      var(--glass-highlight, inset 0 1px 0 rgba(255, 255, 255, 0.08)),
-      var(--shadow-sm);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
   }
 
-  @media (hover: hover) and (pointer: fine) {
-    .adm-panel:hover {
-      border-color: color-mix(in srgb, var(--brand) 26%, var(--glass-border, var(--line)));
-    }
+  .adm-meta-note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: 9px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--muted);
   }
 
   .adm-split-7-5 {
@@ -305,23 +272,20 @@
     height: 100%;
     gap: 8px;
     padding: 18px 20px;
-    border-radius: var(--radius-panel);
-    background: var(--surface-elevated, var(--surface));
-    border: 1px solid var(--glass-border, var(--line));
-    box-shadow:
-      var(--glass-highlight, inset 0 1px 0 rgba(255, 255, 255, 0.9)),
-      var(--shadow-sm);
+    border-radius: 12px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
     color: var(--fg);
     text-decoration: none;
     transition:
-      border-color 160ms var(--ease-out),
-      box-shadow 180ms var(--ease-out),
-      transform 160ms var(--ease-out);
+      border-color 150ms var(--ease-out),
+      box-shadow 150ms var(--ease-out),
+      transform 120ms var(--ease-out);
   }
 
   [data-theme="dark"] .adm-kpi-card {
-    background: rgba(13, 19, 36, 0.86);
-    border-color: var(--glass-border, rgba(96, 165, 250, 0.16));
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
   }
 
   .adm-kpi-card:active {
@@ -330,9 +294,13 @@
 
   @media (hover: hover) and (pointer: fine) {
     .adm-kpi-card:hover {
-      transform: translateY(-2px);
-      border-color: color-mix(in srgb, var(--brand) 38%, var(--glass-border, var(--line)));
-      box-shadow: var(--shadow-card-hover);
+      border-color: color-mix(in srgb, var(--brand) 36%, var(--line));
+      box-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.08);
+    }
+
+    [data-theme="dark"] .adm-kpi-card:hover {
+      border-color: color-mix(in srgb, var(--brand) 42%, var(--line));
+      box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.4);
     }
   }
 
@@ -340,18 +308,15 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
-    padding: 12px;
-    border-radius: var(--radius-panel);
-    border: 1px solid var(--glass-border, var(--line));
-    background: var(--surface-elevated, var(--surface));
-    box-shadow:
-      var(--glass-highlight, inset 0 1px 0 rgba(255, 255, 255, 0.9)),
-      var(--shadow-sm);
+    padding: 10px;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   }
 
   [data-theme="dark"] .adm-status-strip {
-    background: rgba(13, 19, 36, 0.86);
-    border-color: var(--glass-border, rgba(96, 165, 250, 0.16));
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
   }
 
   @media (min-width: 640px) {
@@ -372,9 +337,9 @@
     gap: 4px;
     min-width: 0;
     padding: 8px 10px;
-    border-radius: 9px;
+    border-radius: 8px;
     border: 1px solid transparent;
-    background: color-mix(in srgb, var(--surface-subtle) 65%, transparent);
+    background: var(--surface-subtle);
     text-decoration: none;
     transition:
       border-color 140ms var(--ease-out),
@@ -382,17 +347,17 @@
   }
 
   [data-theme="dark"] .adm-status-tile {
-    background: rgba(255, 255, 255, 0.025);
+    background: rgba(255, 255, 255, 0.03);
   }
 
   @media (hover: hover) and (pointer: fine) {
     .adm-status-tile:hover {
       border-color: color-mix(in srgb, var(--brand) 30%, var(--line));
-      background: var(--surface-subtle);
+      background: var(--surface);
     }
 
     [data-theme="dark"] .adm-status-tile:hover {
-      background: rgba(255, 255, 255, 0.055);
+      background: rgba(255, 255, 255, 0.06);
     }
   }
 
@@ -402,7 +367,7 @@
     gap: 7px;
     padding: 5px 11px;
     border-radius: 999px;
-    border: 1px solid var(--glass-border, var(--line));
+    border: 1px solid var(--line);
     background: var(--surface);
     color: var(--fg);
     font-size: 12px;
@@ -410,8 +375,8 @@
     text-decoration: none;
     white-space: nowrap;
     transition:
-      border-color 150ms var(--ease-out),
-      background-color 150ms var(--ease-out);
+      border-color 140ms var(--ease-out),
+      background-color 140ms var(--ease-out);
   }
 
   .adm-status-chip-dot {
@@ -433,8 +398,8 @@
     align-items: center;
     padding: 2px 8px;
     border-radius: 6px;
-    border: 1px solid color-mix(in srgb, var(--brand) 28%, var(--line));
-    background: color-mix(in srgb, var(--brand) 7%, var(--surface));
+    border: 1px solid color-mix(in srgb, var(--brand) 24%, var(--line));
+    background: color-mix(in srgb, var(--brand) 6%, var(--surface));
     color: var(--brand);
     font-family: var(--font-mono);
     font-size: 12px;
@@ -447,25 +412,31 @@
 
   [data-theme="dark"] .adm-var-chip {
     color: var(--accent-ink);
-    background: rgba(59, 130, 246, 0.14);
-    border-color: rgba(96, 165, 250, 0.28);
+    background: color-mix(in srgb, var(--brand) 14%, var(--surface));
+    border-color: color-mix(in srgb, var(--brand) 30%, var(--line));
   }
 
   @media (hover: hover) and (pointer: fine) {
     .adm-var-chip:hover {
-      background: color-mix(in srgb, var(--brand) 14%, var(--surface));
+      background: color-mix(in srgb, var(--brand) 12%, var(--surface));
     }
   }
 
+  /* 拍平的开关配置行：不套外层小卡片，配合 divide-y 细线清爽排布 */
   .adm-toggle-row {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    gap: 12px;
-    padding: 12px 14px;
-    border-radius: var(--radius-control);
-    border: 1px solid var(--glass-border, var(--line));
-    background: var(--surface);
+    gap: 16px;
+    padding: 12px 0;
+  }
+
+  .adm-toggle-row:first-child {
+    padding-top: 2px;
+  }
+
+  .adm-toggle-row:last-child {
+    padding-bottom: 2px;
   }
 
   .adm-setting-shortcut {
@@ -474,28 +445,35 @@
     height: 100%;
     gap: 6px;
     padding: 16px 18px;
-    border-radius: var(--radius-panel);
+    border-radius: 12px;
     background: var(--surface);
-    border: 1px solid var(--glass-border, var(--line));
-    box-shadow: var(--shadow-sm);
+    border: 1px solid var(--line);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
     color: var(--fg);
     text-decoration: none;
     transition:
-      border-color 160ms var(--ease-out),
-      box-shadow 180ms var(--ease-out),
-      transform 160ms var(--ease-out);
+      border-color 150ms var(--ease-out),
+      box-shadow 150ms var(--ease-out),
+      transform 120ms var(--ease-out);
   }
 
   [data-theme="dark"] .adm-setting-shortcut {
-    background: rgba(13, 19, 36, 0.86);
-    border-color: var(--glass-border, rgba(96, 165, 250, 0.16));
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
+  }
+
+  .adm-setting-shortcut:active {
+    transform: scale(0.985);
   }
 
   @media (hover: hover) and (pointer: fine) {
     .adm-setting-shortcut:hover {
-      transform: translateY(-2px);
-      border-color: color-mix(in srgb, var(--brand) 38%, var(--glass-border, var(--line)));
-      box-shadow: var(--shadow-card-hover);
+      border-color: color-mix(in srgb, var(--brand) 36%, var(--line));
+      box-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.08);
+    }
+
+    [data-theme="dark"] .adm-setting-shortcut:hover {
+      border-color: color-mix(in srgb, var(--brand) 42%, var(--line));
+      box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.4);
     }
   }
 
@@ -505,49 +483,40 @@
     align-items: flex-start;
     gap: 4px;
     padding: 14px 16px;
-    border-radius: var(--radius-panel);
-    border: 1px solid var(--glass-border, var(--line));
+    border-radius: 12px;
+    border: 1px solid var(--line);
     background: var(--surface);
     color: var(--fg);
     text-align: left;
     cursor: pointer;
     transition:
-      border-color 160ms var(--ease-out),
-      background-color 160ms var(--ease-out),
-      box-shadow 160ms var(--ease-out);
+      border-color 140ms var(--ease-out),
+      background-color 140ms var(--ease-out);
   }
 
   .adm-plan-tab[data-active="true"] {
     border-color: var(--brand);
-    background: color-mix(in srgb, var(--brand) 7%, var(--surface));
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--brand) 18%, transparent);
-  }
-
-  [data-theme="dark"] .adm-plan-tab {
-    background: rgba(13, 19, 36, 0.82);
+    background: color-mix(in srgb, var(--brand) 6%, var(--surface));
   }
 
   [data-theme="dark"] .adm-plan-tab[data-active="true"] {
-    background: rgba(59, 130, 246, 0.14);
+    background: color-mix(in srgb, var(--brand) 14%, var(--surface));
     border-color: var(--brand);
   }
 
   /* -------------------------------------------------------------------------
-   * 系统设置中心统一二级导航与 SEO / OG 预览卡（分组自适应折行，零横向裁切）
+   * 系统设置中心二级导航与 SEO / OG 预览卡
    * ------------------------------------------------------------------------- */
   .adm-settings-nav {
-    border-radius: var(--radius-panel);
-    border: 1px solid var(--glass-border, var(--line));
-    background: var(--surface-elevated, var(--surface));
-    box-shadow:
-      var(--glass-highlight, inset 0 1px 0 rgba(255, 255, 255, 0.9)),
-      var(--shadow-sm);
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
     padding: 10px 14px;
   }
 
   [data-theme="dark"] .adm-settings-nav {
-    background: rgba(13, 19, 36, 0.86);
-    border-color: var(--glass-border, rgba(96, 165, 250, 0.16));
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
   }
 
   .adm-settings-nav-groups {
@@ -573,7 +542,7 @@
     padding: 2px 7px;
     border-radius: 6px;
     background: var(--surface-subtle);
-    border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+    border: 1px solid var(--line);
     margin-right: 2px;
   }
 
@@ -583,7 +552,7 @@
     gap: 5px;
     min-height: 30px;
     padding: 0 9px;
-    border-radius: 8px;
+    border-radius: 7px;
     font-size: 13px;
     font-weight: 500;
     color: var(--muted);
@@ -592,25 +561,22 @@
     transition:
       background-color 140ms var(--ease-out),
       color 140ms var(--ease-out),
-      box-shadow 140ms var(--ease-out),
       transform 120ms var(--ease-out);
   }
 
   .adm-settings-tab:active {
-    transform: scale(0.97);
+    transform: scale(0.98);
   }
 
   .adm-settings-tab[data-active="true"] {
     background: color-mix(in srgb, var(--brand) 10%, var(--surface));
     color: var(--brand);
     font-weight: 600;
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 26%, transparent);
   }
 
   [data-theme="dark"] .adm-settings-tab[data-active="true"] {
-    background: rgba(59, 130, 246, 0.16);
+    background: color-mix(in srgb, var(--brand) 16%, var(--surface));
     color: var(--fg);
-    box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.32);
   }
 
   @media (hover: hover) and (pointer: fine) {
@@ -625,13 +591,13 @@
   }
 
   .adm-serp-card {
-    border-radius: 12px;
+    border-radius: 10px;
     border: 1px solid var(--line);
-    background: var(--surface);
-    padding: 16px 18px;
+    background: var(--surface-subtle);
+    padding: 14px 16px;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 5px;
   }
 
   .adm-serp-url {
@@ -642,7 +608,7 @@
   }
 
   .adm-serp-title {
-    font-size: 17px;
+    font-size: 16px;
     font-weight: 600;
     line-height: 1.35;
     color: #1a0dab;
@@ -672,7 +638,7 @@
 
   .adm-og-card {
     overflow: hidden;
-    border-radius: 12px;
+    border-radius: 10px;
     border: 1px solid var(--line);
     background: var(--surface);
   }
@@ -685,10 +651,7 @@
     justify-content: center;
     overflow: hidden;
     border-bottom: 1px solid var(--line);
-    background:
-      radial-gradient(60% 70% at 18% 20%, rgba(37, 99, 235, 0.16) 0%, transparent 70%),
-      radial-gradient(50% 60% at 88% 82%, rgba(6, 182, 212, 0.16) 0%, transparent 70%),
-      var(--surface-subtle);
+    background: var(--surface-subtle);
   }
 
   /* 法律 Markdown 预览排版 */
@@ -745,7 +708,7 @@
   }
 
   /* -------------------------------------------------------------------------
-   * 主从表格（高可读中性表头、柔和整行选中态，零单侧粗竖条）
+   * 主从表格（干净表头、柔和整行悬停与选中态）
    * ------------------------------------------------------------------------- */
   .adm-table-wrap {
     overflow-x: auto;
@@ -754,7 +717,7 @@
   }
 
   .adm-table thead tr {
-    border-bottom: 1px solid var(--glass-border, var(--line));
+    border-bottom: 1px solid var(--line);
     background: var(--surface-subtle);
   }
 
@@ -764,17 +727,19 @@
 
   .adm-row-selected {
     background: color-mix(in srgb, var(--brand) 7%, var(--surface));
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 22%, transparent);
   }
 
   [data-theme="dark"] .adm-row-selected {
-    background: rgba(59, 130, 246, 0.12);
-    box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.28);
+    background: color-mix(in srgb, var(--brand) 14%, var(--surface));
   }
 
   @media (hover: hover) and (pointer: fine) {
     .adm-row-hover:hover {
       background: color-mix(in srgb, var(--surface-subtle) 65%, transparent);
+    }
+
+    [data-theme="dark"] .adm-row-hover:hover {
+      background: rgba(255, 255, 255, 0.03);
     }
   }
 
@@ -786,7 +751,7 @@
   }
 
   /* -------------------------------------------------------------------------
-   * 员工登录舞台：V6 极光双世界光场 + 光学磨砂玻璃卡
+   * 员工登录页：干净中性画布 + 单层实体卡片
    * ------------------------------------------------------------------------- */
   .adm-auth-shell {
     min-height: 100vh;
@@ -794,19 +759,7 @@
     flex-direction: column;
     overflow-x: clip;
     color: var(--fg);
-    background:
-      radial-gradient(64% 48% at 50% 0%, rgba(37, 99, 235, 0.12) 0%, transparent 68%),
-      radial-gradient(48% 38% at 86% 84%, rgba(6, 182, 212, 0.09) 0%, transparent 66%),
-      radial-gradient(42% 34% at 14% 78%, rgba(99, 102, 241, 0.07) 0%, transparent 68%),
-      var(--bg);
-  }
-
-  [data-theme="dark"] .adm-auth-shell {
-    background:
-      radial-gradient(62% 48% at 50% 0%, rgba(59, 130, 246, 0.16) 0%, transparent 68%),
-      radial-gradient(46% 38% at 14% 82%, rgba(34, 211, 238, 0.1) 0%, transparent 66%),
-      radial-gradient(44% 36% at 86% 74%, rgba(129, 140, 248, 0.09) 0%, transparent 68%),
-      var(--bg);
+    background: var(--bg);
   }
 
   .adm-auth-header {
@@ -818,52 +771,36 @@
     align-items: center;
     justify-content: space-between;
     padding: 0 var(--s6);
-    background: var(--glass-bg);
-    -webkit-backdrop-filter: blur(16px) saturate(140%);
-    backdrop-filter: blur(16px) saturate(140%);
-    border-bottom: 1px solid var(--glass-border, var(--line));
-    box-shadow: var(--glass-highlight, inset 0 1px 0 rgba(255, 255, 255, 0.8));
-  }
-
-  [data-theme="dark"] .adm-auth-header {
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
   }
 
   .adm-auth-card {
-    background: rgba(255, 255, 255, 0.9);
-    -webkit-backdrop-filter: blur(20px) saturate(145%);
-    backdrop-filter: blur(20px) saturate(145%);
-    border: 1px solid var(--glass-border, var(--line));
-    border-radius: var(--radius-dialog);
-    box-shadow:
-      var(--glass-highlight, inset 0 1px 0 rgba(255, 255, 255, 0.96)),
-      var(--shadow-md);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    box-shadow: 0 2px 10px -2px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
   }
 
   [data-theme="dark"] .adm-auth-card {
-    background: rgba(13, 19, 36, 0.84);
-    border-color: var(--glass-border, rgba(96, 165, 250, 0.18));
-    box-shadow:
-      var(--glass-highlight, inset 0 1px 0 rgba(255, 255, 255, 0.1)),
-      var(--shadow-md);
+    box-shadow: 0 4px 16px -4px rgba(0, 0, 0, 0.4);
   }
 
   /* -------------------------------------------------------------------------
-   * 人机验证单选行
+   * 引擎与通道单选选项行
    * ------------------------------------------------------------------------- */
   .adm-provider-option {
     display: flex;
     align-items: flex-start;
     gap: 10px;
     padding: 12px 14px;
-    border-radius: var(--radius-control);
-    border: 1px solid var(--glass-border, var(--line));
+    border-radius: 9px;
+    border: 1px solid var(--line);
     background: var(--surface);
     cursor: pointer;
     transition:
       border-color 140ms var(--ease-out),
-      background-color 140ms var(--ease-out),
-      box-shadow 140ms var(--ease-out);
+      background-color 140ms var(--ease-out);
   }
 
   .adm-provider-option[data-selected="true"] {
@@ -871,10 +808,13 @@
     background: color-mix(in srgb, var(--brand) 6%, var(--surface));
   }
 
+  [data-theme="dark"] .adm-provider-option[data-selected="true"] {
+    background: color-mix(in srgb, var(--brand) 14%, var(--surface));
+  }
+
   @media (hover: hover) and (pointer: fine) {
     .adm-provider-option:hover {
-      border-color: color-mix(in srgb, var(--brand) 38%, var(--line));
-      box-shadow: var(--shadow-sm);
+      border-color: color-mix(in srgb, var(--brand) 36%, var(--line));
     }
   }
 
@@ -917,8 +857,7 @@
     .adm-nav-item:active,
     .adm-settings-tab:active,
     .adm-kpi-card:active,
-    .adm-kpi-card:hover,
-    .adm-setting-shortcut:hover {
+    .adm-setting-shortcut:active {
       transform: none;
     }
 
@@ -940,9 +879,9 @@
       position: fixed;
       top: 0;
       left: 0;
-      width: 272px;
+      width: 268px;
       transform: translateX(-100%);
-      box-shadow: var(--shadow-md);
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
       z-index: 50;
     }
 

@@ -14,8 +14,10 @@ import {
   TextArea,
   TextInput,
   evaluatePasswordStrength,
+  useFeedback,
 } from "@linketic/ui";
 import { AdminShell } from "../components/AdminShell";
+import { MetaNote } from "../components/MetaNote";
 import { useStaffAuth, type StaffRole } from "../lib/staffAuth";
 import { StaffApiError, staffFetch } from "../lib/staffClient";
 import type { StaffRow } from "./StaffModulePage";
@@ -78,10 +80,10 @@ export function StaffManagementPage() {
   const [acting, setActing] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
-  const [feedback, setFeedback] = useState<{
+  const [feedback, setFeedback] = useFeedback<{
     tone: "ok" | "warn" | "danger";
     text: string;
-  } | null>(null);
+  }>();
 
   const listQuery = useQuery({
     queryKey: ["staff", role ?? "anon", "staff-list"],
@@ -191,19 +193,19 @@ export function StaffManagementPage() {
       await listQuery.refetch();
       if (action === "delete") {
         setSelected(null);
-        setFeedback({ tone: "ok", text: "员工账号已删除并保留审计历史。" });
+        setFeedback({ tone: "ok", text: "员工账号已删除，历史审计记录已保留。" });
       } else {
         const fresh = await staffFetch<StaffRow>(
           `/api/v1/staff/staff/${encodeURIComponent(selected.id)}`,
         ).catch(() => null);
         if (fresh) setSelected(fresh);
-        setFeedback({ tone: "ok", text: "员工账号变更已生效并记录审计日志。" });
+        setFeedback({ tone: "ok", text: "员工账号已更新并记录审计。" });
       }
     } catch (err) {
       setConfirmDeleteOpen(false);
       setFeedback({
         tone: "danger",
-        text: err instanceof Error ? err.message : "执行员工操作失败。",
+        text: err instanceof Error ? err.message : "操作失败，请稍后重试。",
       });
     } finally {
       setActing(false);
@@ -214,7 +216,7 @@ export function StaffManagementPage() {
     event.preventDefault();
     if (!selected) return;
     if (!reason.trim()) {
-      setFeedback({ tone: "warn", text: "请填写操作事由（记入安全审计日志）。" });
+      setFeedback({ tone: "warn", text: "请填写操作事由。" });
       return;
     }
     if (action === "reset_password") {
@@ -236,12 +238,12 @@ export function StaffManagementPage() {
   return (
     <AdminShell
       title="员工管理"
-      subtitle="员工账号启停、角色授权与密码重置"
+      subtitle="管理员工账号与角色权限"
     >
       <div className="space-y-5">
-        <Alert tone="info">
-          服务端强制禁止员工自我禁用、自我降权或停用最后一名启用中的超级管理员。
-        </Alert>
+        <MetaNote>
+          禁止禁用、降权本人账号或停用最后一名启用中的超级管理员。
+        </MetaNote>
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
         <div className="flex flex-wrap items-center justify-between gap-3">

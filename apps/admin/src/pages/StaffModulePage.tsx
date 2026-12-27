@@ -12,8 +12,10 @@ import {
   TableSkeleton,
   TextArea,
   TextInput,
+  useFeedback,
 } from "@linketic/ui";
 import { AdminShell } from "../components/AdminShell";
+import { MetaNote } from "../components/MetaNote";
 import {
   formatActorKind,
   formatAuditEvent,
@@ -172,7 +174,7 @@ const FACT_LABEL_MAP: Record<string, string> = {
   priority: "优先级",
   created_ip: "来源 IP",
   internal: "内部备注",
-  super_admin_override: "超管直通",
+  super_admin_override: "管理员执行",
 };
 
 const PROVIDER_LABEL_MAP: Record<string, string> = {
@@ -505,7 +507,7 @@ export function StaffModulePage({
   const [newDomainNotFoundUrl, setNewDomainNotFoundUrl] = useState("");
   const [newDomainReason, setNewDomainReason] = useState("");
   const [creatingDomain, setCreatingDomain] = useState(false);
-  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
 
   useEffect(() => {
     const first = visibleActions[0];
@@ -685,10 +687,10 @@ export function StaffModulePage({
         const fresh = await staffFetch<Record<string, unknown>>(`${endpoint}/${encodeURIComponent(selected.id)}`).catch(() => null);
         if (fresh) setSelected(normalizeRow(fresh));
       }
-      setFeedback({ tone: "ok", text: "操作已提交并记录审计日志。" });
+      setFeedback({ tone: "ok", text: "操作已提交并记录审计。" });
     } catch (err) {
       setConfirmDeleteOpen(false);
-      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "操作失败。" });
+      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "操作失败，请稍后重试。" });
     } finally {
       setBusy(false);
     }
@@ -698,7 +700,7 @@ export function StaffModulePage({
     e.preventDefault();
     if (!selected) return;
     if (!reason.trim()) {
-      setFeedback({ tone: "warn", text: "请填写操作事由（记入审计日志）。" });
+      setFeedback({ tone: "warn", text: "请填写操作事由。" });
       return;
     }
     if (!extraRefundMode && isUsersModule && action === "update" && !editDisplayName.trim()) {
@@ -805,12 +807,12 @@ export function StaffModulePage({
       }
       setFeedback({
         tone: "ok",
-        text: `平台共享域名「${host}」已写入并同步至服务状态页 /status；请确保 DNS 解析、反向代理与 SSL 证书已绑定该域名。`,
+        text: `平台共享域名「${host}」已添加并同步至服务状态页，请确认 DNS 与 SSL 证书已生效。`,
       });
     } catch (err) {
       setFeedback({
         tone: "danger",
-        text: err instanceof Error ? err.message : "添加平台共享域名失败。",
+        text: err instanceof Error ? err.message : "添加平台共享域名失败，请稍后重试。",
       });
     } finally {
       setCreatingDomain(false);
@@ -824,7 +826,7 @@ export function StaffModulePage({
   return (
     <AdminShell title={title} subtitle={subtitle}>
       <div className="space-y-5">
-        {activeNotice ? <Alert tone="info">{activeNotice}</Alert> : null}
+        {activeNotice ? <MetaNote>{activeNotice}</MetaNote> : null}
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1224,9 +1226,9 @@ export function StaffModulePage({
 
                   {isPrivacyModule && (selected.facts?.kind ?? selected.label ?? "").toLowerCase() === "export" ? (
                     <div className="border-t border-[var(--line)] pt-4">
-                      <Alert tone="info" title="个人数据导出受隐私隔离保护">
-                        个人数据导出任务由系统异步生成、加密存储并校验完整性。运营后台仅可查看任务进度，不支持手工标记完成，亦严禁下载用户导出包。
-                      </Alert>
+                      <MetaNote badge="个人数据导出受隐私隔离保护">
+                        导出任务由系统异步生成并加密存储，后台仅查看进度，不支持手工标记完成或下载导出包。
+                      </MetaNote>
                     </div>
                   ) : visibleActions.length > 0 || extraRefundMode ? (
                     <form className="space-y-3 border-t border-[var(--line)] pt-4" onSubmit={handleSubmit}>
@@ -1360,19 +1362,7 @@ export function StaffModulePage({
                             : "提交受控操作"}
                       </Button>
 
-                      {isDomainsModule && isSuperAdmin ? (
-              <Button
-                size="sm"
-                variant={showCreateDomain ? "secondary" : "primary"}
-                onClick={() => {
-                  setShowCreateDomain((v) => !v);
-                  setFeedback(null);
-                }}
-              >
-                {showCreateDomain ? "收起表单" : "添加平台共享域名"}
-              </Button>
-            ) : null}
-            {isFlagsModule && isSuperAdmin ? (
+                      {isFlagsModule && isSuperAdmin ? (
                         <Button
                           type="button"
                           variant="danger"

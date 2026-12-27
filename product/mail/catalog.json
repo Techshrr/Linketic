@@ -6,7 +6,7 @@
       "expires"
     ],
     "subject": "验证你的邮箱",
-    "body": "请在 {expires} 前确认此邮箱，以完成账号注册。如果不是你本人申请，请忽略。",
+    "body": "请在 {expires} 前验证此邮箱地址以完成注册。如果不是你本人操作，忽略这封邮件即可。",
     "cta": "确认邮箱"
   },
   "welcome": {
@@ -16,7 +16,7 @@
       "brand"
     ],
     "subject": "欢迎使用 {brand}",
-    "body": "你的个人工作空间已就绪。试着发布第一条短链，并在资源库随时暂停或编辑。",
+    "body": "你的个人工作空间已经准备好，现在就可以创建第一条短链，并随时在资源库中编辑或暂停。",
     "cta": "打开资源库"
   },
   "reset": {
@@ -26,7 +26,7 @@
       "expires"
     ],
     "subject": "重置登录密码",
-    "body": "我们收到了重置申请。链接将在 {expires} 失效且只能使用一次。若未申请，请忽略。",
+    "body": "点击下方按钮可设置新的登录密码。该链接仅限使用一次，将于 {expires} 失效。如非本人申请，忽略此邮件即可。",
     "cta": "重置密码"
   },
   "social_help": {
@@ -35,8 +35,8 @@
     "variables": [
       "provider"
     ],
-    "subject": "如何登录你的账号",
-    "body": "你使用 {provider} 登录。请从官方登录页继续，当前无需重置密码。",
+    "subject": "账号登录方式说明",
+    "body": "你的账号通过 {provider} 登录，无需设置或重置密码。请直接前往登录页继续使用。",
     "cta": "前往登录"
   },
   "password_changed": {
@@ -45,8 +45,8 @@
     "variables": [
       "time"
     ],
-    "subject": "登录密码已更新",
-    "body": "你的密码于 {time} 更新，旧会话已撤销。若非本人操作，请立即联系支持。",
+    "subject": "登录密码已修改",
+    "body": "你的账号密码已于 {time} 修改，原有登录会话均已退出。如果不是你本人操作，请尽快检查账号安全并联系我们。",
     "cta": "检查账号安全"
   },
   "email_verify": {
@@ -56,8 +56,8 @@
       "expires"
     ],
     "subject": "确认新的邮箱地址",
-    "body": "请在 {expires} 前确认新邮箱。未发起此操作请勿继续。",
-    "cta": "确认邮箱"
+    "body": "请在 {expires} 前确认此邮箱作为新的账号邮箱。如非本人申请，请忽略这封邮件。",
+    "cta": "确认新邮箱"
   },
   "email_changed": {
     "category": "security",
@@ -65,8 +65,8 @@
     "variables": [
       "time"
     ],
-    "subject": "账号邮箱已更改",
-    "body": "账号的联系邮箱已于 {time} 更新。若未经授权请立即联系我们。",
+    "subject": "账号邮箱已变更",
+    "body": "你的账号邮箱已于 {time} 变更。如非本人操作，请尽快检查账号安全并联系我们。",
     "cta": "检查账号安全"
   },
   "device": {
@@ -76,9 +76,9 @@
       "device",
       "time"
     ],
-    "subject": "发现新设备登录",
-    "body": "{time} 有设备 {device} 登录。若不认识，请检查并撤销会话。",
-    "cta": "检查账号安全"
+    "subject": "新设备登录提醒",
+    "body": "你的账号于 {time} 在新设备（{device}）上登录。如果不熟悉这次登录，请立即检查并注销可疑会话。",
+    "cta": "检查登录设备"
   },
   "identity_linked": {
     "category": "security",
@@ -87,8 +87,8 @@
       "provider",
       "time"
     ],
-    "subject": "已关联登录方式",
-    "body": "{provider} 已于 {time} 关联。若非本人操作请立即检查账号。",
+    "subject": "已关联第三方登录方式",
+    "body": "你的账号已于 {time} 关联 {provider} 登录。如非本人操作，请尽快检查账号安全。",
     "cta": "检查账号安全"
   },
   "identity_removed": {
@@ -98,8 +98,8 @@
       "provider",
       "time"
     ],
-    "subject": "已移除登录方式",
-    "body": "{provider} 已于 {time} 从账号移除。如有异常，请立即联系支持。",
+    "subject": "已解除第三方登录方式",
+    "body": "{provider} 已于 {time} 从你的账号解除关联。如非本人操作，请尽快检查账号安全。",
     "cta": "检查账号安全"
   },
   "mfa_changed": {
@@ -108,8 +108,8 @@
     "variables": [
       "time"
     ],
-    "subject": "两步验证设置变更",
-    "body": "两步验证于 {time} 发生变更。请核实是否为本人操作。",
+    "subject": "两步验证设置已变更",
+    "body": "你的账号两步验证设置已于 {time} 变更。如非本人操作，请立即检查账号安全。",
     "cta": "检查账号安全"
   },
   "invite": {
@@ -122,7 +122,7 @@
       "space"
     ],
     "subject": "邀请你加入 {space}",
-    "body": "{inviter} 邀请你以 {role} 身份加入。邀请有效至 {expires}，请使用受邀邮箱确认。",
+    "body": "{inviter} 邀请你以 {role} 身份加入工作空间「{space}」。该邀请有效期至 {expires}，请使用受邀邮箱登录确认。",
     "cta": "查看邀请"
   },
   "invite_cancelled": {
@@ -131,8 +131,8 @@
     "variables": [
       "space"
     ],
-    "subject": "邀请已撤销",
-    "body": "工作空间 {space} 的邀请已失效。需要加入请联系邀请人。",
+    "subject": "工作空间邀请已撤销",
+    "body": "来自工作空间「{space}」的加入邀请已被撤销。如需重新加入，请联系空间管理员。",
     "cta": "联系支持"
   },
   "role_changed": {
@@ -142,9 +142,9 @@
       "role",
       "space"
     ],
-    "subject": "成员权限已更新",
-    "body": "你在 {space} 的新角色为 {role}，现已生效。",
-    "cta": "查看成员"
+    "subject": "工作空间权限已调整",
+    "body": "你在工作空间「{space}」的角色已调整为 {role}，新权限现已生效。",
+    "cta": "查看空间成员"
   },
   "removed": {
     "category": "team",
@@ -152,8 +152,8 @@
     "variables": [
       "space"
     ],
-    "subject": "工作空间权限已移除",
-    "body": "你已不再有权访问 {space}。如有疑问请联系该空间负责人。",
+    "subject": "你已被移出工作空间",
+    "body": "你已不再是工作空间「{space}」的成员，无法继续访问其中的资源。如有疑问，请联系该空间负责人。",
     "cta": "联系支持"
   },
   "transfer": {
@@ -163,9 +163,9 @@
       "space",
       "time"
     ],
-    "subject": "工作空间所有权变更",
-    "body": "{space} 的所有权于 {time} 变更。请核对成员和计费权限。",
-    "cta": "查看成员"
+    "subject": "工作空间所有权已移交",
+    "body": "工作空间「{space}」的所有权已于 {time} 完成移交，请及时核对空间成员与计费权限。",
+    "cta": "查看空间成员"
   },
   "scan_rejected": {
     "category": "safety",
@@ -174,8 +174,8 @@
       "reason",
       "ref"
     ],
-    "subject": "文件未通过安全审核",
-    "body": "文件编号 {ref} 暂不能公开。原因类别为 {reason}，如有异议可申请复核。",
+    "subject": "文件未通过安全检查",
+    "body": "文件（编号 {ref}）因「{reason}」未能通过安全检查，暂无法公开访问。如认为属于误判，你可以提交复核申请。",
     "cta": "查看审核记录"
   },
   "report_received": {
@@ -184,9 +184,9 @@
     "variables": [
       "ref"
     ],
-    "subject": "举报已受理",
-    "body": "我们已受理编号 {ref} 的举报。请保留回执，以便查询进度。",
-    "cta": "查询进度"
+    "subject": "已收到你的举报反馈",
+    "body": "我们已收到你提交的举报（回执编号 {ref}），将在核实后尽快处理。你可以随时通过该编号查询处理进度。",
+    "cta": "查询处理进度"
   },
   "restricted": {
     "category": "safety",
@@ -195,8 +195,8 @@
       "reason",
       "ref"
     ],
-    "subject": "分享已暂停",
-    "body": "资源 {ref} 因 {reason} 暂停分发。你可以提交补充资料申请复核。",
+    "subject": "分享链接已被限制访问",
+    "body": "资源（编号 {ref}）因「{reason}」已被暂时限制访问。如有异议，你可以补充说明并申请复核。",
     "cta": "查看审核记录"
   },
   "appeal_result": {
@@ -206,8 +206,8 @@
       "ref",
       "result"
     ],
-    "subject": "申诉已有结果",
-    "body": "编号 {ref} 的处理结果为 {result}。请查看详情和后续步骤。",
+    "subject": "申诉处理结果通知",
+    "body": "你提交的申诉（编号 {ref}）已完成复核，处理结果为：{result}。你可以前往审核记录查看详细说明。",
     "cta": "查看审核记录"
   },
   "restored": {
@@ -216,8 +216,8 @@
     "variables": [
       "ref"
     ],
-    "subject": "资源限制已解除",
-    "body": "资源 {ref} 的平台限制已解除。你设置的暂停或有效期仍然适用。",
+    "subject": "资源访问限制已解除",
+    "body": "资源（编号 {ref}）的平台访问限制现已解除。如果你此前自行设置了暂停或有效期，原有设置仍会保留。",
     "cta": "打开资源库"
   },
   "domain_ok": {
@@ -226,8 +226,8 @@
     "variables": [
       "host"
     ],
-    "subject": "域名已生效",
-    "body": "{host} 已完成验证和证书签发，可以使用。",
+    "subject": "自定义域名已启用",
+    "body": "域名 {host} 已完成解析验证与 HTTPS 证书签发，现在可以用于创建和访问分享链接。",
     "cta": "管理域名"
   },
   "dns_error": {
@@ -236,9 +236,9 @@
     "variables": [
       "host"
     ],
-    "subject": "需要检查域名解析",
-    "body": "{host} 的 DNS 校验未通过。请检查记录后重新验证。",
-    "cta": "管理域名"
+    "subject": "域名解析验证未通过",
+    "body": "域名 {host} 的 DNS 解析记录暂未通过校验。请核对解析配置后，返回域名管理页重新验证。",
+    "cta": "检查域名配置"
   },
   "cert_expiring": {
     "category": "domain",
@@ -247,9 +247,9 @@
       "expires",
       "host"
     ],
-    "subject": "域名证书即将到期",
-    "body": "{host} 的证书将于 {expires} 到期。请检查自动续期状态。",
-    "cta": "管理域名"
+    "subject": "域名 HTTPS 证书即将到期",
+    "body": "域名 {host} 的 HTTPS 证书将于 {expires} 到期，请及时检查域名解析与自动续期状态，以免影响正常访问。",
+    "cta": "检查域名证书"
   },
   "detached": {
     "category": "domain",
@@ -257,8 +257,8 @@
     "variables": [
       "host"
     ],
-    "subject": "域名已解绑",
-    "body": "{host} 已解除绑定。请核对相关地址并移除不再需要的 DNS 记录。",
+    "subject": "自定义域名已解绑",
+    "body": "域名 {host} 已从当前工作空间解绑。如果不再继续使用，建议一并清理域名服务商处的对应 DNS 记录。",
     "cta": "管理域名"
   },
   "paid": {
@@ -270,8 +270,8 @@
       "ref"
     ],
     "subject": "付款已确认",
-    "body": "已收到 {amount}，账单编号 {ref}，服务期至 {expires}。",
-    "cta": "查看账单与用量"
+    "body": "已收到你的付款 {amount}（账单编号 {ref}），当前套餐服务有效期至 {expires}。",
+    "cta": "查看账单详情"
   },
   "renewal": {
     "category": "billing",
@@ -280,9 +280,9 @@
       "amount",
       "time"
     ],
-    "subject": "订阅即将续费",
-    "body": "预计于 {time} 自动收取 {amount}。你可在续费前管理或取消。",
-    "cta": "查看账单与用量"
+    "subject": "订阅即将自动续费",
+    "body": "你的订阅预计将于 {time} 自动续费，扣款金额为 {amount}。如需调整方案或取消自动续费，可在扣款前随时操作。",
+    "cta": "管理订阅"
   },
   "manual_renew": {
     "category": "billing",
@@ -290,9 +290,9 @@
     "variables": [
       "expires"
     ],
-    "subject": "服务即将到期",
-    "body": "当前服务将于 {expires} 到期，不会自动扣款。如需继续，请手动续费。",
-    "cta": "查看账单与用量"
+    "subject": "套餐服务即将到期",
+    "body": "你的当前套餐将于 {expires} 到期，到期后不会自动扣款。如需保持服务不中断，请提前手动续费。",
+    "cta": "前往续费"
   },
   "payment_failed": {
     "category": "billing",
@@ -301,9 +301,9 @@
       "expires",
       "ref"
     ],
-    "subject": "付款未完成",
-    "body": "账单 {ref} 暂未支付，请在 {expires} 前检查付款方式。",
-    "cta": "查看账单与用量"
+    "subject": "账单扣款未成功",
+    "body": "账单 {ref} 暂未能完成支付。为避免服务受影响，请在 {expires} 前检查付款方式或手动完成支付。",
+    "cta": "处理账单"
   },
   "downgrade": {
     "category": "billing",
@@ -312,8 +312,8 @@
       "time"
     ],
     "subject": "请确认降级保留项目",
-    "body": "套餐将于 {time} 变更。请提前选择要保留的域名和成员。",
-    "cta": "查看账单与用量"
+    "body": "你的套餐将于 {time} 生效变更。如果当前用量超出新套餐额度，请提前选择需要保留的域名与空间成员。",
+    "cta": "管理套餐与用量"
   },
   "cancelled": {
     "category": "billing",
@@ -322,8 +322,8 @@
       "expires"
     ],
     "subject": "自动续费已取消",
-    "body": "当前权益保留至 {expires}。此后不会自动续费。",
-    "cta": "查看账单与用量"
+    "body": "你已取消自动续费。现有套餐权益将保留至 {expires}，到期后不再自动扣款。",
+    "cta": "查看订阅状态"
   },
   "refunded": {
     "category": "billing",
@@ -332,9 +332,9 @@
       "amount",
       "ref"
     ],
-    "subject": "退款已处理",
-    "body": "已向原支付渠道提交 {amount} 退款，编号 {ref}。具体到账时间由付款机构决定。",
-    "cta": "查看账单与用量"
+    "subject": "退款已发出",
+    "body": "我们已将 {amount} 原路退回至你的支付渠道（账单编号 {ref}），具体到账时间以银行或支付机构为准。",
+    "cta": "查看账单记录"
   },
   "quota": {
     "category": "billing",
@@ -344,9 +344,9 @@
       "percent",
       "space"
     ],
-    "subject": "用量达到 {percent}",
-    "body": "{space} 的 {metric} 已用 {percent}。请查看限制和下一次重置时间。",
-    "cta": "查看账单与用量"
+    "subject": "用量提醒：已使用 {percent}",
+    "body": "工作空间「{space}」的 {metric} 已使用 {percent}，你可以查看当前配额详情与下一次重置时间。",
+    "cta": "查看用量详情"
   },
   "policy": {
     "category": "privacy",
@@ -355,9 +355,9 @@
       "document",
       "time"
     ],
-    "subject": "服务政策更新",
-    "body": "{document} 的新版本将于 {time} 生效。请查看变化和可选择的操作。",
-    "cta": "阅读政策"
+    "subject": "条款与政策更新通知",
+    "body": "《{document}》的新版本将于 {time} 生效。你可以点击下方链接查看主要更新内容。",
+    "cta": "查看更新内容"
   },
   "export": {
     "category": "privacy",
@@ -365,9 +365,9 @@
     "variables": [
       "expires"
     ],
-    "subject": "数据导出已就绪",
-    "body": "请在 {expires} 前重新验证身份并下载。请勿转发下载凭据。",
-    "cta": "管理数据"
+    "subject": "你的数据导出包已准备好",
+    "body": "你申请导出的数据现已生成，请在 {expires} 前验证身份并下载。为保护隐私，请勿将下载链接转发给他人。",
+    "cta": "前往下载"
   },
   "closing": {
     "category": "privacy",
@@ -375,9 +375,9 @@
     "variables": [
       "expires"
     ],
-    "subject": "已收到注销申请",
-    "body": "请在 {expires} 前检查申请，如需保留账号可在截止前撤销。",
-    "cta": "管理数据"
+    "subject": "已收到你的账号注销申请",
+    "body": "你的账号将于 {expires} 正式关闭。如果改变了主意，在截止时间之前随时可以登录撤销申请。",
+    "cta": "查看注销申请"
   },
   "closed": {
     "category": "privacy",
@@ -385,8 +385,8 @@
     "variables": [
       "time"
     ],
-    "subject": "账号已关闭",
-    "body": "你的账号已于 {time} 关闭。数据将按公布的留存规则处理。",
+    "subject": "你的账号已完成注销",
+    "body": "你的账号已于 {time} 正式关闭，相关数据将按照隐私政策与数据留存规则处理。感谢曾经使用过我们的服务。",
     "cta": "联系支持"
   },
   "ticket_created": {
@@ -397,9 +397,9 @@
       "ticket_no",
       "title"
     ],
-    "subject": "工单已受理：{ticket_no}",
-    "body": "我们已收到你的服务工单「{title}」（编号 {ticket_no}），提交来源 IP 为 {created_ip}。支持团队将尽快处理并同步进展。",
-    "cta": "查看工单详情"
+    "subject": "已收到你的工单：{ticket_no}",
+    "body": "我们已收到工单「{title}」（编号 {ticket_no}，提交来源 IP：{created_ip}），支持团队会尽快跟进并在有进展时通知你。",
+    "cta": "查看工单"
   },
   "ticket_replied": {
     "category": "account",
@@ -409,8 +409,8 @@
       "ticket_no",
       "title"
     ],
-    "subject": "工单收到新回复：{ticket_no}",
-    "body": "工单「{title}」（编号 {ticket_no}）有新的公开回复：{reply_preview}",
+    "subject": "工单有新回复：{ticket_no}",
+    "body": "工单「{title}」（编号 {ticket_no}）收到了新回复：{reply_preview}",
     "cta": "查看并回复"
   },
   "ticket_resolved": {
@@ -421,8 +421,8 @@
       "ticket_no",
       "title"
     ],
-    "subject": "工单状态已更新：{ticket_no}",
-    "body": "你的服务工单「{title}」（编号 {ticket_no}）当前状态已更新为：{status_label}。如需继续协助，可随时登录工单中心补充说明。",
+    "subject": "工单状态更新：{ticket_no}",
+    "body": "工单「{title}」（编号 {ticket_no}）的状态已更新为「{status_label}」。如果仍需协助，随时可以在工单中继续回复。",
     "cta": "查看工单"
   }
 }

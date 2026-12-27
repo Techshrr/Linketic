@@ -410,7 +410,7 @@ export function AbuseForm() {
                 {...controlProps}
                 type="url"
                 inputMode="url"
-                placeholder="https://s.gojet.test/example"
+                placeholder="https://s.example.com/example"
                 value={url}
                 onChange={(event) => {
                   setUrl(event.target.value);

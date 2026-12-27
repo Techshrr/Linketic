@@ -267,8 +267,8 @@ export function AdminShell({
         </nav>
 
         <div className="adm-sidebar-footer">
-          <p className="font-medium text-[var(--fg)]">独立安全管理面</p>
-          <p className="mt-0.5">全部查看与变更操作均自动写入安全审计流水。</p>
+          <p className="font-medium text-[var(--fg)]">平台运营后台</p>
+          <p className="mt-0.5">所有管理操作均记录至安全审计。</p>
         </div>
       </aside>
 

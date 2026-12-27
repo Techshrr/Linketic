@@ -12,6 +12,7 @@ import {
   Skeleton,
   StatusBadge,
   TextInput,
+  useFeedback,
 } from "@linketic/ui";
 import { SettingsLayout } from "../components/SettingsNav";
 import { extractHostname } from "../lib/auditLabels";
@@ -148,7 +149,7 @@ export function CaptchaSettingsPage() {
   const [updatedAt, setUpdatedAt] = useState("");
   const [saving, setSaving] = useState(false);
   const [copiedAllHosts, setCopiedAllHosts] = useState(false);
-  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
 
   const settingsQuery = useQuery({
     queryKey: ["staff", role ?? "anon", "captcha-settings"],
@@ -270,12 +271,12 @@ export function CaptchaSettingsPage() {
       setDrafts(hydrateDrafts(saved));
       setVersion(saved.version);
       setUpdatedAt(saved.updated_at);
-      setFeedback({ tone: "ok", text: `验证策略已保存（当前版本 v${saved.version}），新请求将立即生效。` });
+      setFeedback({ tone: "ok", text: `安全校验设置已保存（版本 v${saved.version}），立即生效。` });
     } catch (err) {
       if (err instanceof StaffApiError && err.status === 409) {
-        setFeedback({ tone: "warn", text: `${err.message} 请点击右上角「重新加载」获取最新配置后再保存。` });
+        setFeedback({ tone: "warn", text: "配置已被他人更新，请先点击「重新加载」获取最新内容后再保存。" });
       } else {
-        setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存验证配置失败。" });
+        setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存安全校验配置失败，请稍后重试。" });
       }
     } finally {
       setSaving(false);
@@ -302,7 +303,7 @@ export function CaptchaSettingsPage() {
   return (
     <SettingsLayout
       title="安全校验"
-      subtitle="全局人机安全校验引擎与登录/注册场景策略"
+      subtitle="配置验证码服务商与启用场景"
     >
       <div className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -490,10 +491,10 @@ export function CaptchaSettingsPage() {
                   ) : null}
 
                   {selectedThirdParty === "turnstile" ? (
-                    <div className="space-y-3 rounded-[10px] border border-[var(--line)] bg-[var(--surface-subtle)] p-4">
+                    <div className="space-y-3 border-t border-[var(--line)] pt-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h3 className="text-xs font-semibold text-[var(--fg)]">
-                          Cloudflare Turnstile 主机名白名单配置引导
+                          Cloudflare Turnstile 主机名白名单
                         </h3>
                         {turnstileHostItems.length > 1 ? (
                           <Button
@@ -506,9 +507,9 @@ export function CaptchaSettingsPage() {
                           </Button>
                         ) : null}
                       </div>
-                      <Alert tone="warn">
-                        Turnstile 仅配置根域名不会自动放行独立子域，请将以下全部主机名逐一加入 Cloudflare Turnstile「主机名管理」白名单，否则对应子域的登录/注册验证将失败。
-                      </Alert>
+                      <p className="text-xs leading-relaxed text-[var(--warn)]">
+                        仅填写根域名不会自动放行独立子域，请将以下全部主机名加入 Cloudflare Turnstile「主机名管理」白名单。
+                      </p>
                       {turnstileHostItems.length > 0 ? (
                         <div className="grid gap-2.5 sm:grid-cols-1">
                           {turnstileHostItems.map((item) => (
@@ -555,14 +556,14 @@ export function CaptchaSettingsPage() {
               </div>
             </section>
 
-            {/* 右栏：4 场景启用矩阵、实时状态与安全说明 */}
+            {/* 右栏：启用场景与当前摘要 */}
             <aside className="space-y-5">
-              <section className="adm-panel space-y-3 p-6">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">生效场景矩阵</h2>
+              <section className="adm-panel space-y-2 p-6">
+                <h2 className="text-sm font-semibold text-[var(--fg)]">启用场景</h2>
                 <p className="text-xs text-[var(--muted)]">
-                  按场景独立开启或关闭安全校验；当引擎设为「暂不启用」时以下开关不会触发拦截。
+                  按场景分别开关安全校验；当引擎设为「暂不启用」时以下开关不生效。
                 </p>
-                <div className="space-y-2.5 pt-1">
+                <div className="divide-y divide-[var(--line)] pt-2">
                   {sceneRows.map((item) => (
                     <label key={item.id} htmlFor={item.id} className="adm-toggle-row cursor-pointer">
                       <div className="min-w-0">
@@ -604,7 +605,7 @@ export function CaptchaSettingsPage() {
                   </div>
                 </dl>
                 <p className="text-xs leading-relaxed text-[var(--muted)]">
-                  内置图形验证码已支持中文输入法防上分号自动清洗，并采用数据库一次性原子消费与乐观锁并发保护。
+                  内置图形验证码本地生成且一次有效，不依赖第三方网络服务。
                 </p>
               </section>
             </aside>

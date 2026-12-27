@@ -154,7 +154,7 @@ export function TextArea({ className, ...rest }: TextAreaProps) {
   return <textarea className={cn("lk-textarea", className)} {...rest} />;
 }
 
-/* -------- Select（原地重构定制磨砂玻璃下拉框，100% 向下兼容 <option>/<optgroup>） -------- */
+/* -------- Select（定制无障碍下拉框，100% 向下兼容 <option>/<optgroup>） -------- */
 interface ParsedOption {
   kind: "option";
   key: string;

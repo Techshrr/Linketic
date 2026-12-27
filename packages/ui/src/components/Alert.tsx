@@ -14,14 +14,14 @@ export interface AlertProps {
 function renderAlertIcon(tone: AlertTone) {
   switch (tone) {
     case "ok":
-      return <CheckCircle2 size={18} strokeWidth={1.8} className="lk-alert-icon" aria-hidden="true" />;
+      return <CheckCircle2 size={16} strokeWidth={1.9} className="lk-alert-icon" aria-hidden="true" />;
     case "warn":
-      return <TriangleAlert size={18} strokeWidth={1.8} className="lk-alert-icon" aria-hidden="true" />;
+      return <TriangleAlert size={16} strokeWidth={1.9} className="lk-alert-icon" aria-hidden="true" />;
     case "danger":
-      return <ShieldAlert size={18} strokeWidth={1.8} className="lk-alert-icon" aria-hidden="true" />;
+      return <ShieldAlert size={16} strokeWidth={1.9} className="lk-alert-icon" aria-hidden="true" />;
     case "info":
     default:
-      return <Info size={18} strokeWidth={1.8} className="lk-alert-icon" aria-hidden="true" />;
+      return <Info size={16} strokeWidth={1.9} className="lk-alert-icon" aria-hidden="true" />;
   }
 }
 

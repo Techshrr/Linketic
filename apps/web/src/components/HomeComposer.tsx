@@ -206,7 +206,7 @@ export interface HomeComposerProps {
 
 export function HomeComposer({
   appOrigin,
-  previewDomain = "s.gojet.test",
+  previewDomain = "s.example.com",
 }: HomeComposerProps) {
   const [activeTab, setActiveTab] = useState<ComposerTab>("url");
   const [hydrated, setHydrated] = useState(false);
@@ -768,9 +768,9 @@ export function HomeComposer({
               data-panel-active={activeTab === "text" ? "true" : "false"}
               className="composer-body"
             >
-              <Alert tone="info" title="纯本地内存演示">
-                请勿粘贴真实密码或私钥；右侧可直接体验阅后即焚解密与消融效果。
-              </Alert>
+              <p className="composer-privacy-note">
+                仅在本地内存中演示，请勿粘贴真实密码或私钥；右侧可直接体验阅后即焚解密与销毁流程。
+              </p>
               <Field
                 label="临时文本草稿"
                 help={`当前 ${textContent.length} 字 · 切换标签保留内容，不写入本地存储。`}
@@ -866,8 +866,8 @@ export function HomeComposer({
                     />
                   ) : (
                     <span className="live-pulse-badge">
-                      <span className="live-pulse-dot" aria-hidden="true" />
-                      <span>实时模拟 · 本地零请求</span>
+                      <span className="lk-status-dot lk-status-dot-ok" aria-hidden="true" />
+                      <span>本地实时预览</span>
                     </span>
                   )}
                   <span className="live-route-tag lk-mono">302 动态</span>
@@ -908,7 +908,6 @@ export function HomeComposer({
                       className="live-qr-svg"
                       ariaLabel={`实时可扫描二维码，编码内容：${qrValue}`}
                     />
-                    <span className="live-qr-scanline" aria-hidden="true" />
                   </div>
                   <div className="live-meta-list">
                     <div className="live-meta-row">
@@ -1054,7 +1053,7 @@ export function HomeComposer({
                     </Button>
                   ) : (
                     <Button variant="secondary" size="sm" fullWidth onClick={() => setBurnState("sealed")}>
-                      重置再玩一次
+                      重新演示
                     </Button>
                   )}
                 </div>
@@ -1065,8 +1064,8 @@ export function HomeComposer({
               <div className="live-card live-card-bio" key="pane-bio">
                 <div className="live-card-head">
                   <span className="live-pulse-badge">
-                    <span className="live-pulse-dot" aria-hidden="true" />
-                    <span>3D 互动手机 · 移动光标倾斜</span>
+                    <span className="lk-status-dot lk-status-dot-ok" aria-hidden="true" />
+                    <span>3D 手机预览 · 移动光标倾斜</span>
                   </span>
                   <span className="live-route-tag lk-mono">{bioPreviewTheme === "dark" ? "暗色主题" : "亮色主题"}</span>
                 </div>

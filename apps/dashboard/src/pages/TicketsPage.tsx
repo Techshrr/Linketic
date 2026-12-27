@@ -12,6 +12,7 @@ import {
   TableSkeleton,
   TextArea,
   TextInput,
+  useFeedback,
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
 import {
@@ -137,7 +138,7 @@ export function TicketsPage() {
 
   const [replyBody, setReplyBody] = useState("");
   const [replying, setReplying] = useState(false);
-  const [msg, setMsg] = useState<{ tone: "ok" | "warn" | "danger" | "info"; text: string } | null>(null);
+  const [msg, setMsg] = useFeedback<{ tone: "ok" | "warn" | "danger" | "info"; text: string }>();
 
   const listKey = ["account", user?.id ?? "anon", "tickets", statusFilter, categoryFilter] as const;
 
@@ -231,7 +232,7 @@ export function TicketsPage() {
       await queryClient.invalidateQueries({ queryKey: ["account", user.id, "ticket-detail", created.id] });
       setMsg({
         tone: "ok",
-        text: `工单 ${created.ticket_no} 已受理，我们已向您的主邮箱发送确认邮件。`,
+        text: `工单 ${created.ticket_no} 已提交，确认邮件已发送。`,
       });
     } catch (err) {
       setMsg({ tone: "danger", text: formatApiError(err) });
@@ -259,7 +260,7 @@ export function TicketsPage() {
       ]);
       setMsg({
         tone: "ok",
-        text: res.status === "open" ? "回复已发送，工单已重新打开通知支持团队。" : "回复已发送给支持团队。",
+        text: res.status === "open" ? "回复已发送，工单已重新打开。" : "回复已发送。",
       });
     } catch (err) {
       setMsg({ tone: "danger", text: formatApiError(err) });
@@ -286,43 +287,29 @@ export function TicketsPage() {
   return (
     <DashboardShell
       title="工单支持"
-      subtitle="提交技术、域名、账单或风控协助请求，处理进度将同步至站内与绑定邮箱"
+      subtitle="提交技术、域名、账单或账号问题"
+      actions={
+        <div className="flex w-full flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-[var(--muted)]">
+            处理进度同步邮件通知；如为资源误判复核，请前往「申诉记录」。
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant={createOpen ? "secondary" : "primary"}
+              size="sm"
+              onClick={() => setCreateOpen((v) => !v)}
+            >
+              {createOpen ? "收起新建表单" : "新建工单"}
+            </Button>
+            <Link to="/appeals" className="lk-btn lk-btn-ghost lk-btn-sm no-underline">
+              申诉记录
+            </Link>
+          </div>
+        </div>
+      }
     >
       <div className="space-y-6">
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
-
-        {/* 工单支持引导条 */}
-        <section className="dash-panel grid gap-4 p-5 md:grid-cols-3">
-          <div className="space-y-1">
-            <h2 className="text-sm font-semibold text-[var(--fg)]">处理流程与邮件通知</h2>
-            <p className="text-xs leading-relaxed text-[var(--muted)]">
-              已受理 → 处理中 → 已解决 / 已关闭。工单创建、支持回复与结单时，系统会自动向您的主邮箱发送事务通知。
-            </p>
-          </div>
-          <div className="space-y-1">
-            <h2 className="text-sm font-semibold text-[var(--fg)]">建议附带排查信息</h2>
-            <p className="text-xs leading-relaxed text-[var(--muted)]">
-              请注明相关域名或短链编号、发生时间、页面报错文案或请求编号，便于团队快速定位问题。
-            </p>
-          </div>
-          <div className="flex flex-col justify-between gap-2">
-            <p className="text-xs leading-relaxed text-[var(--muted)]">
-              如为资源误判/封禁复核，请前往「申诉记录」提交正式复审，处理链路更专精。
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant={createOpen ? "secondary" : "primary"}
-                size="sm"
-                onClick={() => setCreateOpen((v) => !v)}
-              >
-                {createOpen ? "收起新建表单" : "新建工单"}
-              </Button>
-              <Link to="/appeals" className="lk-btn lk-btn-ghost lk-btn-sm no-underline">
-                前往申诉记录
-              </Link>
-            </div>
-          </div>
-        </section>
 
         {/* 新建工单表单（含下方真实提交 IP 提示） */}
         {createOpen ? (
@@ -672,7 +659,7 @@ export function TicketsPage() {
                 {/* 原始描述 */}
                 <section className="space-y-2">
                   <h3 className="text-sm font-semibold text-[var(--fg)]">问题描述</h3>
-                  <div className="whitespace-pre-wrap break-words rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface)] p-4 text-sm leading-relaxed text-[var(--fg)]">
+                  <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-[var(--fg)]">
                     {selectedTicket.description}
                   </div>
                 </section>
@@ -681,28 +668,23 @@ export function TicketsPage() {
                 <section className="space-y-3 border-t border-[var(--line)] pt-5">
                   <h3 className="text-sm font-semibold text-[var(--fg)]">沟通与处理记录</h3>
                   {(selectedTicket.comments ?? []).length === 0 ? (
-                    <p className="text-xs text-[var(--muted)]">暂无回复记录，支持团队处理后将第一时间在此与邮件通知您。</p>
+                    <p className="text-xs text-[var(--muted)]">暂无回复记录，支持团队处理后将在此与邮件通知您。</p>
                   ) : (
-                    <ul className="space-y-3">
+                    <ul className="divide-y divide-[var(--line)]">
                       {(selectedTicket.comments ?? []).map((c) => {
                         const isStaff = c.author_kind === "staff";
-                        const isSystem = c.author_kind === "system";
                         return (
                           <li
                             key={c.id}
-                            className={`space-y-1.5 rounded-[var(--radius-control)] border p-3.5 text-sm ${
-                              isStaff
-                                ? "border-[color-mix(in_srgb,var(--brand)_26%,var(--line))] bg-[color-mix(in_srgb,var(--brand)_5%,transparent)]"
-                                : isSystem
-                                  ? "border-[var(--line)] bg-[var(--surface-subtle)]"
-                                  : "border-[var(--line)] bg-[var(--surface)]"
+                            className={`space-y-1.5 py-3.5 first:pt-0 text-sm ${
+                              isStaff ? "rounded-[var(--radius-control)] bg-[var(--brand-soft)] px-3.5" : ""
                             }`}
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                               <span className="font-semibold text-[var(--fg)]">
                                 {commentAuthorLabel(c)}
                                 {isStaff ? (
-                                  <span className="ml-1.5 font-normal text-[var(--accent-ink)]">官方回复</span>
+                                  <span className="ml-1.5 font-normal text-[var(--brand)]">官方回复</span>
                                 ) : null}
                               </span>
                               <span className="lk-tabular text-[var(--muted)]">
@@ -722,24 +704,22 @@ export function TicketsPage() {
                 {/* 追加回复 / 已关闭引导 */}
                 <section className="space-y-3 border-t border-[var(--line)] pt-5">
                   {selectedTicket.status === "closed" ? (
-                    <Alert tone="info" title="工单已关闭">
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <span>已关闭的工单不可继续回复。若问题再次出现或有后续疑问，可基于此单快速发起关联工单。</span>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => openRelatedFollowUp(selectedTicket)}
-                        >
-                          新建关联工单
-                        </Button>
-                      </div>
-                    </Alert>
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-control)] bg-[var(--surface-subtle)] px-4 py-3 text-xs text-[var(--muted)]">
+                      <span>工单已关闭，如需继续跟进可发起关联工单。</span>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => openRelatedFollowUp(selectedTicket)}
+                      >
+                        新建关联工单
+                      </Button>
+                    </div>
                   ) : (
                     <form className="space-y-3" onSubmit={handleReply}>
                       {selectedTicket.status === "resolved" ? (
-                        <Alert tone="info">
-                          当前工单已标记为「已解决」。发送补充回复将自动重新打开工单并通知支持团队。
-                        </Alert>
+                        <p className="text-xs text-[var(--muted)]">
+                          当前工单已标记为「已解决」，发送回复将自动重新打开工单。
+                        </p>
                       ) : null}
                       <Field label="追加回复" help="支持团队将收到您的补充说明">
                         {(props) => (

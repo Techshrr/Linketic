@@ -10,6 +10,8 @@ import {
   TableSkeleton,
   TextArea,
   TextInput,
+  toast,
+  useFeedback,
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
 import { formatApiError } from "../lib/api";
@@ -62,7 +64,7 @@ export function InboxPage() {
   const items = noticesQuery.data ?? [];
 
   return (
-    <DashboardShell title="站内消息" subtitle="安全审核结果、成员变更与平台处置通知（不暴露举报人信息）">
+    <DashboardShell title="站内消息" subtitle="审核结果、成员变更与平台通知">
       <div className="space-y-4">
         {msg ? <Alert tone="danger">{msg}</Alert> : null}
         <div className="dash-panel overflow-hidden">
@@ -107,8 +109,15 @@ export function InboxPage() {
                       size="sm"
                       onClick={() =>
                         void markNotificationRead(n.id)
-                          .then(() => noticesQuery.refetch())
-                          .catch((err) => setMsg(formatApiError(err)))
+                          .then(() => {
+                            toast.ok("已标为已读");
+                            return noticesQuery.refetch();
+                          })
+                          .catch((err) => {
+                            const detail = formatApiError(err);
+                            setMsg(detail);
+                            toast.danger(detail);
+                          })
                       }
                     >
                       标为已读
@@ -129,7 +138,7 @@ export function AppealsPage() {
   const [actionId, setActionId] = useState("");
   const [detail, setDetail] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [msg, setMsg] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
+  const [msg, setMsg] = useFeedback<{ tone: "ok" | "danger"; text: string }>();
 
   const appealsQuery = useQuery({
     queryKey: ["account", user?.id ?? "anon", "appeals"],
@@ -168,7 +177,7 @@ export function AppealsPage() {
       setActionId("");
       setDetail("");
       await appealsQuery.refetch();
-      setMsg({ tone: "ok", text: `申诉已提交（状态：${formatAppealStateZh(res.state).label}）。平台将由非原处置人员复核。` });
+      setMsg({ tone: "ok", text: `申诉已提交（${formatAppealStateZh(res.state).label}），将由专人复核。` });
     } catch (err) {
       setMsg({ tone: "danger", text: formatApiError(err) });
     } finally {
@@ -179,7 +188,7 @@ export function AppealsPage() {
   const items = appealsQuery.data ?? [];
 
   return (
-    <DashboardShell title="申诉记录" subtitle="对平台限制或误拦截发起复核申诉（不会暴露举报人信息）">
+    <DashboardShell title="申诉记录" subtitle="对平台限制或误拦截提交复核申诉">
       <div className="space-y-6">
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
 

@@ -11,7 +11,9 @@ import {
   StatusBadge,
   TextArea,
   TextInput,
+  useFeedback,
 } from "@linketic/ui";
+import { MetaNote } from "../components/MetaNote";
 import { SettingsLayout } from "../components/SettingsNav";
 import { formatMailCategory, formatMailTemplate } from "../lib/auditLabels";
 import { useStaffAuth } from "../lib/staffAuth";
@@ -48,7 +50,7 @@ export function MailTemplatesPage() {
   const [previewBusy, setPreviewBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
-  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
 
   const query = useQuery({
     queryKey: ["staff", role ?? "anon", "settings-mail-templates"],
@@ -125,9 +127,9 @@ export function MailTemplatesPage() {
         body: JSON.stringify({ subject, body, cta }),
       });
       await query.refetch();
-      setFeedback({ tone: "ok", text: `模板「${activeItem.key}」已保存，新邮件将实时生效。` });
+      setFeedback({ tone: "ok", text: `已保存「${formatMailTemplate(activeItem.key)}」，新发送的邮件将立即生效。` });
     } catch (err) {
-      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存模板失败。" });
+      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存模板失败，请稍后重试。" });
     } finally {
       setSaving(false);
     }
@@ -146,10 +148,10 @@ export function MailTemplatesPage() {
       setCta(resetItem.cta);
       setResetOpen(false);
       await query.refetch();
-      setFeedback({ tone: "ok", text: `模板「${activeItem.key}」已恢复默认文案。` });
+      setFeedback({ tone: "ok", text: `「${formatMailTemplate(activeItem.key)}」已恢复默认文案。` });
     } catch (err) {
       setResetOpen(false);
-      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "恢复默认失败。" });
+      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "恢复默认失败，请稍后重试。" });
     } finally {
       setSaving(false);
     }
@@ -175,9 +177,9 @@ export function MailTemplatesPage() {
   }, [previewData?.html, previewTheme]);
 
   return (
-    <SettingsLayout title="邮件模板" subtitle={`全部 ${allItems.length || 40} 套中文事务邮件 · 编辑与安全沙箱实时预览`}>
+    <SettingsLayout title="邮件模板" subtitle={`编辑并预览 ${allItems.length || 40} 套中文事务邮件`}>
       <div className="space-y-4">
-        {!canEdit ? <Alert tone="info">当前角色仅支持浏览与预览模板；保存或恢复默认须超级管理员权限。</Alert> : null}
+        {!canEdit ? <MetaNote badge="只读模式">当前角色仅可浏览与预览模板，修改或恢复默认需超级管理员权限。</MetaNote> : null}
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
         {query.isError ? (
@@ -424,7 +426,7 @@ export function PlansSettingsPage() {
   const [usdMonth, setUsdMonth] = useState("0");
   const [usdYear, setUsdYear] = useState("0");
   const [saving, setSaving] = useState(false);
-  const [feedback, setFeedback] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
+  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "danger"; text: string }>();
 
   const query = useQuery({
     queryKey: ["staff", role ?? "anon", "settings-plans"],
@@ -464,18 +466,18 @@ export function PlansSettingsPage() {
         body: JSON.stringify({ limits: limitsDraft, prices }),
       });
       await query.refetch();
-      setFeedback({ tone: "ok", text: `套餐「${PLAN_LABELS[activePlan.tier] ?? activePlan.tier}」已更新并同步至全站定价与配额校验。` });
+      setFeedback({ tone: "ok", text: `「${PLAN_LABELS[activePlan.tier] ?? activePlan.tier}」套餐配置已保存。` });
     } catch (err) {
-      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存套餐失败。" });
+      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存套餐失败，请稍后重试。" });
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <SettingsLayout title="套餐与定价" subtitle="5 档套餐配额上限、功能开关与 CNY/USD 双币种价格">
+    <SettingsLayout title="套餐与定价" subtitle="管理 5 档套餐配额、功能开关与价格">
       <div className="space-y-5">
-        {!canEdit ? <Alert tone="info">当前角色仅具备只读查看权限；调整配额与定价须超级管理员权限。</Alert> : null}
+        {!canEdit ? <MetaNote badge="只读模式">当前角色仅可查看，调整套餐配额与价格需超级管理员权限。</MetaNote> : null}
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
         {query.isError ? (
@@ -518,12 +520,12 @@ export function PlansSettingsPage() {
               <section className="adm-panel divide-y divide-[var(--line)]">
                 <div className="space-y-4 p-6">
                   <h2 className="text-sm font-semibold text-[var(--fg)]">配额上限配置（勾选「不限」表示无固定上限）</h2>
-                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="grid gap-x-5 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
                     {LIMIT_FIELDS.map((lf) => {
                       const val = limitsDraft[lf.key];
                       const isUnlimited = val === null || val === undefined;
                       return (
-                        <div key={lf.key} className="space-y-1.5 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] p-3">
+                        <div key={lf.key} className="space-y-1.5">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-xs font-medium text-[var(--fg)]">{lf.label}</span>
                             <label className="flex cursor-pointer items-center gap-1 text-xs text-[var(--muted)]">
@@ -561,9 +563,9 @@ export function PlansSettingsPage() {
                   </div>
                 </div>
 
-                <div className="space-y-3 p-6">
+                <div className="space-y-2 p-6">
                   <h2 className="text-sm font-semibold text-[var(--fg)]">高级能力开关</h2>
-                  <div className="grid gap-2.5 sm:grid-cols-3">
+                  <div className="divide-y divide-[var(--line)]">
                     {BOOL_CAPS.map((cap) => (
                       <label key={cap.key} className="adm-toggle-row cursor-pointer">
                         <div>
@@ -588,7 +590,7 @@ export function PlansSettingsPage() {
                 </div>
 
                 <div className="flex items-center justify-between gap-3 px-6 py-4">
-                  <span className="text-xs text-[var(--muted)]">修改将实时同步至全站配额校验与前台定价接口。</span>
+                  <span className="text-xs text-[var(--muted)]">保存后立即同步至配额校验与前台定价展示。</span>
                   {canEdit ? (
                     <Button type="submit" variant="primary" pending={saving} loadingLabel="保存中…">
                       保存套餐配置
@@ -600,7 +602,7 @@ export function PlansSettingsPage() {
               <aside className="space-y-5">
                 <section className="adm-panel space-y-4 p-6">
                   <h2 className="text-sm font-semibold text-[var(--fg)]">双币种价格（元 / 美元）</h2>
-                  <p className="text-xs text-[var(--muted)]">界面按主单位输入，保存时自动换算为分/美分整数入库。</p>
+                  <p className="text-xs text-[var(--muted)]">按主单位输入，保存时自动换算为分/美分存储。</p>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <Field label="CNY 月付（元）">
                       {(props) => <TextInput {...props} type="number" step="0.01" min="0" disabled={!canEdit} value={cnyMonth} onChange={(e) => setCnyMonth(e.target.value)} />}
@@ -618,19 +620,19 @@ export function PlansSettingsPage() {
                 </section>
 
                 <section className="adm-panel space-y-3 p-6">
-                  <h2 className="text-sm font-semibold text-[var(--fg)]">前台卡片预览</h2>
-                  <div className="space-y-2 rounded-[12px] border border-[var(--line)] bg-[var(--surface-subtle)] p-4">
-                    <div className="flex items-center justify-between">
-                      <span className="text-base font-semibold text-[var(--fg)]">{PLAN_LABELS[activePlan.tier] ?? activePlan.tier}</span>
-                      <StatusBadge tone="brand" label={`${activePlan.workspace_count} 个空间`} />
-                    </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold text-[var(--fg)]">前台定价预览</h2>
+                    <StatusBadge tone="brand" label={`${activePlan.workspace_count} 个空间`} />
+                  </div>
+                  <div className="space-y-1.5 border-t border-[var(--line)] pt-3">
+                    <div className="text-sm font-semibold text-[var(--fg)]">{PLAN_LABELS[activePlan.tier] ?? activePlan.tier}</div>
                     <div className="lk-tabular text-2xl font-semibold text-[var(--fg)]">
                       {activePlan.tier === "enterprise" && !Number(cnyMonth) ? "按需报价" : `¥${cnyMonth || "0"} / 月`}
                     </div>
                     <div className="lk-tabular text-xs text-[var(--muted)]">
                       年付 ¥{cnyYear || "0"} · 美元 ${usdMonth || "0"}/月
                     </div>
-                    <div className="border-t border-[var(--line)] pt-2 text-xs text-[var(--muted)]">
+                    <div className="pt-1 text-xs text-[var(--muted)]">
                       自定义域名：{limitsDraft.domains === null ? "不限" : String(limitsDraft.domains ?? 0)} · 团队席位：{limitsDraft.seats === null ? "不限" : String(limitsDraft.seats ?? 0)}
                     </div>
                   </div>
@@ -771,7 +773,7 @@ export function LegalSettingsPage() {
   const [docNotifyUsers, setDocNotifyUsers] = useState(false);
   const [docMarkdown, setDocMarkdown] = useState("");
   const [saving, setSaving] = useState(false);
-  const [feedback, setFeedback] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
+  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "danger"; text: string }>();
 
   const query = useQuery({
     queryKey: ["staff", role ?? "anon", "settings-legal"],
@@ -822,10 +824,10 @@ export function LegalSettingsPage() {
       await query.refetch();
       setFeedback({
         tone: "ok",
-        text: "法律主体参数已保存，将在草稿预览及下次发布新版本时自动替换变量，已发布的不可变快照不受影响。",
+        text: "法律主体信息已保存，将在草稿预览及下次发布新版本时自动应用，已发布的不可变快照不受影响。",
       });
     } catch (err) {
-      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存失败。" });
+      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存失败，请稍后重试。" });
     } finally {
       setSaving(false);
     }
@@ -853,21 +855,21 @@ export function LegalSettingsPage() {
         tone: "ok",
         text: docPublished
           ? docNotifyUsers
-            ? `「${docTitle}」（${docVersion}）已发布，并已入队向活跃已验证用户发送政策更新通知邮件。`
-            : `「${docTitle}」（${docVersion}）已发布并同步写入注册同意版本表。`
+            ? `「${docTitle}」（${docVersion}）已发布，并已加入用户政策更新邮件队列。`
+            : `「${docTitle}」（${docVersion}）已发布生效。`
           : `「${docTitle}」已保存为草稿。`,
       });
     } catch (err) {
-      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存文档失败。" });
+      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存文档失败，请稍后重试。" });
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <SettingsLayout title="法律与合规" subtitle="运营主体参数变量与 9 份规范法律文档发布管理">
+    <SettingsLayout title="法律与合规" subtitle="维护主体信息并发布法律文档">
       <div className="space-y-5">
-        {!canEdit ? <Alert tone="info">当前角色仅具备只读查看权限；修改主体参数与发布法律文档须超级管理员权限。</Alert> : null}
+        {!canEdit ? <MetaNote badge="只读模式">当前角色仅可查看，修改主体信息与发布文档需超级管理员权限。</MetaNote> : null}
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
         <div className="flex flex-wrap items-center gap-2">
@@ -948,40 +950,42 @@ export function LegalSettingsPage() {
                       {(props) => <TextInput {...props} disabled={!canEdit} value={docVersion} onChange={(e) => setDocVersion(e.target.value)} placeholder="v1.0" />}
                     </Field>
                   </div>
-                  <label className="adm-toggle-row cursor-pointer">
-                    <div>
-                      <div className="text-sm font-medium text-[var(--fg)]">正式发布此文档</div>
-                      <div className="text-xs text-[var(--muted)]">发布后将同步写入注册同意版本表并向官网公开接口提供。</div>
-                    </div>
-                    <input
-                      type="checkbox"
-                      disabled={!canEdit}
-                      checked={docPublished}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setDocPublished(checked);
-                        if (!checked) setDocNotifyUsers(false);
-                      }}
-                      className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
-                    />
-                  </label>
-                  <label className={`adm-toggle-row ${canEdit && docPublished ? "cursor-pointer" : "opacity-60"}`}>
-                    <div>
-                      <div className="text-sm font-medium text-[var(--fg)]">
-                        发布后向活跃已验证用户发送「服务政策更新」通知邮件（默认关闭）
+                  <div className="divide-y divide-[var(--line)] border-y border-[var(--line)]">
+                    <label className="adm-toggle-row cursor-pointer">
+                      <div>
+                        <div className="text-sm font-medium text-[var(--fg)]">正式发布此文档</div>
+                        <div className="text-xs text-[var(--muted)]">发布后将同步至注册同意版本与官网法律中心。</div>
                       </div>
-                      <div className="text-xs text-[var(--muted)]">
-                        仅在勾选「正式发布此文档」且显式开启本选项时触发通知广播，避免误发。
+                      <input
+                        type="checkbox"
+                        disabled={!canEdit}
+                        checked={docPublished}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setDocPublished(checked);
+                          if (!checked) setDocNotifyUsers(false);
+                        }}
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                      />
+                    </label>
+                    <label className={`adm-toggle-row ${canEdit && docPublished ? "cursor-pointer" : "opacity-60"}`}>
+                      <div>
+                        <div className="text-sm font-medium text-[var(--fg)]">
+                          发布后向活跃已验证用户发送「服务政策更新」通知邮件（默认关闭）
+                        </div>
+                        <div className="text-xs text-[var(--muted)]">
+                          仅在勾选「正式发布此文档」且显式开启本选项时触发通知广播，避免误发。
+                        </div>
                       </div>
-                    </div>
-                    <input
-                      type="checkbox"
-                      disabled={!canEdit || !docPublished}
-                      checked={docPublished && docNotifyUsers}
-                      onChange={(e) => setDocNotifyUsers(e.target.checked)}
-                      className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
-                    />
-                  </label>
+                      <input
+                        type="checkbox"
+                        disabled={!canEdit || !docPublished}
+                        checked={docPublished && docNotifyUsers}
+                        onChange={(e) => setDocNotifyUsers(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                      />
+                    </label>
+                  </div>
                   <Field label="Markdown 正文" required>
                     {(props) => (
                       <TextArea

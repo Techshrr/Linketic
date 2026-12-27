@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
+import { Toaster } from "@linketic/ui";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { AuthProvider } from "./lib/auth";
 import { ScopeProvider } from "./lib/scope";
@@ -33,6 +34,7 @@ createRoot(rootEl).render(
         <ScopeProvider initialRegion="global" queryClient={queryClient}>
           <AuthProvider>
             <RouterProvider router={router} />
+            <Toaster />
           </AuthProvider>
         </ScopeProvider>
       </QueryClientProvider>

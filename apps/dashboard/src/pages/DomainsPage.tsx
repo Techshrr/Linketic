@@ -14,6 +14,7 @@ import {
   TextInput,
   type DomainDnsRecord,
   type DomainWizardStatus,
+  useFeedback,
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
 import { StepUpDialog } from "../components/StepUpDialog";
@@ -102,7 +103,7 @@ export function DomainsPage() {
   const [purpose, setPurpose] = useState<"short" | "file" | "bio">("short");
   const [submitting, setSubmitting] = useState(false);
   const [checkingId, setCheckingId] = useState<string | null>(null);
-  const [msg, setMsg] = useState<{ tone: "ok" | "warn" | "danger" | "info"; text: string } | null>(null);
+  const [msg, setMsg] = useFeedback<{ tone: "ok" | "warn" | "danger" | "info"; text: string }>();
   const [detachTarget, setDetachTarget] = useState<DomainItem | null>(null);
   const [editingDomainId, setEditingDomainId] = useState<string | null>(null);
   const [editingDefaultUrl, setEditingDefaultUrl] = useState("");
@@ -180,11 +181,11 @@ export function DomainsPage() {
           clearPollTimer();
           setCheckingId(null);
           if (latest.state === "active") {
-            setMsg({ tone: "ok", text: `域名 ${targetHostname} 验证通过并已正式生效。` });
+            setMsg({ tone: "ok", text: `域名 ${targetHostname} 已验证生效。` });
           } else if (latest.state === "issuing" || latest.state === "verified") {
             setMsg({
               tone: "info",
-              text: `域名 ${targetHostname} 所有权已通过，当前状态：${stateLabelZh(latest.state)}，正在自动完成后续签发。`,
+              text: `域名 ${targetHostname} 所有权已通过，当前状态：${stateLabelZh(latest.state)}。`,
             });
           } else {
             const detail = latest.problem?.trim();
@@ -264,7 +265,7 @@ export function DomainsPage() {
       await Promise.all([domainsQuery.refetch(), billQuery.refetch()]);
       setMsg({
         tone: "ok",
-        text: `已添加域名 ${created.hostname}，请按下方 DNS 向导添加记录并点击「立即复查 DNS」。`,
+        text: `域名 ${created.hostname} 已添加，请按指引配置 DNS 记录。`,
       });
     } catch (err) {
       setMsg({ tone: "danger", text: formatApiError(err) });
@@ -274,7 +275,7 @@ export function DomainsPage() {
   };
 
   return (
-    <DashboardShell title="域名管理" subtitle={`${currentWs.name} · 共享平台域只读，自定义域名须通过 TXT 所有权验证`}>
+    <DashboardShell title="域名管理" subtitle={currentWs.name}>
       <div className="space-y-6">
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
 
@@ -375,12 +376,17 @@ export function DomainsPage() {
               </Button>
             </form>
           </section>
-        ) : (
-          <Alert tone="info">当前角色为只读或普通成员；绑定、复查与解除自定义域名需管理员或所有者权限。</Alert>
-        )}
+        ) : null}
 
         <section className="space-y-4">
-          <h2 className="text-base font-semibold text-[var(--fg)]">自定义域名</h2>
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-base font-semibold text-[var(--fg)]">自定义域名</h2>
+            {!canManage ? (
+              <span className="text-xs text-[var(--muted)]">
+                绑定、复查与解除自定义域名需要管理员或所有者权限。
+              </span>
+            ) : null}
+          </div>
           {domainsQuery.isError ? (
             <div className="dash-panel p-8">
               <EmptyState
@@ -457,7 +463,7 @@ export function DomainsPage() {
                                 await domainsQuery.refetch();
                                 setMsg({
                                   tone: "ok",
-                                  text: `已保存 ${d.hostname} 的兜底跳转设置（版本已更新）。`,
+                                  text: `已保存 ${d.hostname} 的跳转设置。`,
                                 });
                               } finally {
                                 setSavingEdit(false);
@@ -585,7 +591,7 @@ export function DomainsPage() {
         }}
         title="确认解除自定义域名？"
         targetName={detachTarget?.hostname}
-        description="解除绑定后，该域名下全部短链地址将置为墓碑状态并清理旧访客授权；重新绑定必须完成全新 TXT 所有权验证。"
+        description="解除绑定后，该域名下的公开链接将立即停止访问；重新绑定时需再次验证域名所有权。"
         impact="所有仍在使用该域名的公开链接将立即停止跳转。"
         reversible={false}
         tone="danger"
@@ -597,7 +603,7 @@ export function DomainsPage() {
           await runWithStepUp(async () => {
             await detachCustomDomain(wid, d.id, d.version);
             await Promise.all([domainsQuery.refetch(), billQuery.refetch()]);
-            setMsg({ tone: "warn", text: `已发起解除域名 ${d.hostname} 的异步作业，原地址将转为墓碑态。` });
+            setMsg({ tone: "warn", text: `已发起解除域名 ${d.hostname}，原链接将停止访问。` });
           });
         }}
       />

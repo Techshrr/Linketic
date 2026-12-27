@@ -28,6 +28,17 @@ func TestCatalogRenderAndGuards(t *testing.T) {
 	if !strings.Contains(rendered.Subject, "验证你的邮箱") || !strings.Contains(rendered.Text, "确认邮箱") {
 		t.Fatalf("中文模板内容缺失: subject=%q", rendered.Subject)
 	}
+	if strings.Contains(rendered.HTML, "{{") || strings.Contains(rendered.Text, "{{") {
+		t.Fatal("渲染结果不应残留未替换的占位符")
+	}
+	for _, forbidden := range []string{"linear-gradient", "box-shadow", "安全事务通知", "lk-badge", "lk-link-box", "<img", "pixel"} {
+		if strings.Contains(strings.ToLower(rendered.HTML), strings.ToLower(forbidden)) {
+			t.Fatalf("极简信纸邮件模板不应包含残留装饰或追踪元素: %s", forbidden)
+		}
+	}
+	if strings.Contains(rendered.Text, "========") || strings.Contains(rendered.Text, "--------") || strings.Contains(rendered.Text, "安全事务通知") {
+		t.Fatalf("纯文本邮件不应包含呆板 ASCII 框线或旧徽标: %s", rendered.Text)
+	}
 
 	// 缺变量拒绝
 	if _, err := cat.Render(Message{

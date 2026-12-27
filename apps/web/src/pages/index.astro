@@ -102,42 +102,42 @@ interface MarqueeItem {
 
 const MARQUEE_ITEMS: readonly MarqueeItem[] = [
   {
-    tag: "活动短链 · 演示示例",
-    title: "s.gojet.test/launch-q4",
+    tag: "活动短链",
+    title: "s.example.com/launch-q4",
     meta: "改目标不换二维码 · 安全审核通过",
     icon: "url",
     href: "/products/links",
   },
   {
-    tag: "安装包分发 · 演示示例",
+    tag: "安装包分发",
     title: "linketic-cli-v1.0.zip",
     meta: "私有分片直传 · 公开链接独立启停",
     icon: "file",
     href: "/products/files",
   },
   {
-    tag: "阅后即焚 · 演示示例",
+    tag: "阅后即焚",
     title: "维护窗口确认说明",
     meta: "首次点击确认后返回明文并抹除密文",
     icon: "text",
     href: "/products/text",
   },
   {
-    tag: "创作者主页 · 演示示例",
+    tag: "创作者主页",
     title: "林越 · 产品笔记",
     meta: "草稿与线上分离 · 双套可发布主题",
     icon: "bio",
     href: "/products/bio",
   },
   {
-    tag: "自有域名 · 演示示例",
-    title: "go.brand-demo.test",
+    tag: "自有域名",
+    title: "go.example.com",
     meta: "TXT 所有权校验 · CNAME 证书跟踪",
     icon: "domain",
     href: "/solutions/teams",
   },
   {
-    tag: "权限审计 · 演示示例",
+    tag: "权限审计",
     title: "4 角色协作空间",
     meta: "离职成员会话与凭证同步失效",
     icon: "security",
@@ -208,7 +208,7 @@ const ARCH_METRICS = [
     detail: "邮箱验证、交接票据、验证码与阅后即焚均采用一次性消费。",
   },
   {
-    label: "全链路操作审计",
+    label: "完整操作审计",
     detail: "新建、改目标、停用、成员变更与域名接入均留存审计记录。",
   },
   {
@@ -225,10 +225,9 @@ const ARCH_METRICS = [
   heroOverDark={true}
   jsonLd={HOME_JSON_LD}
 >
-  {/* Section 1：纯净光学双世界 Hero + 极简聚焦工作台 + 轻量化跑马灯 */}
+  {/* Section 1：首屏工作台与能力概览 */}
   <section class="hero-stage" aria-labelledby="hero-heading">
     <div class="hero-grid-bg" aria-hidden="true"></div>
-    <div class="hero-aurora" aria-hidden="true"></div>
 
     <div class="site-container hero-stage-inner">
       <div class="hero-header">
@@ -245,7 +244,7 @@ const ARCH_METRICS = [
       </div>
     </div>
 
-    <div class="showcase-marquee" aria-label="核心能力演示示例滚动展示">
+    <div class="showcase-marquee" aria-label="核心能力场景展示">
       <div class="showcase-marquee-track">
         {[...MARQUEE_ITEMS, ...MARQUEE_ITEMS].map((item, idx) => (
           <a
@@ -341,17 +340,17 @@ const ARCH_METRICS = [
     </div>
   </section>
 
-  {/* Section 3：1px 细线 Bento 场景矩阵（柔和光标追光） */}
+  {/* Section 3：6 大常用分发场景网格 */}
   <section class="scenarios-section" aria-labelledby="scenarios-heading">
     <div class="site-container">
       <div class="section-center-head" data-lk-reveal>
-        <h2 id="scenarios-heading" class="lk-h1">覆盖个人创作到企业协作的常用分发场景</h2>
+        <h2 id="scenarios-heading" class="lk-h1">覆盖个人与团队的常用分发场景</h2>
         <p class="lk-lead">每项能力都配有清晰的权限边界、独立安全默认与可查证的操作记录。</p>
       </div>
 
       <div class="matrix-grid" data-lk-reveal>
         {SCENARIO_CELLS.map((cell) => (
-          <a href={cell.href} class="matrix-cell" data-lk-spotlight>
+          <a href={cell.href} class="matrix-cell">
             <span class="matrix-cell-icon" aria-hidden="true">
               <Icon name={cell.icon} size="toolbar" />
             </span>
@@ -364,13 +363,12 @@ const ARCH_METRICS = [
     </div>
   </section>
 
-  {/* Section 4：结构化双栏「信任与团队治理」（零拼图补丁，左 2×2 光学玻璃架构卡） */}
+  {/* Section 4：结构化双栏「信任与团队治理」 */}
   <section class="trust-section" aria-labelledby="governance-heading">
     <div class="site-container trust-grid">
       <div class="arch-grid" data-lk-reveal>
         {ARCH_METRICS.map((item, idx) => (
-          <div class="arch-card" data-lk-spotlight data-lk-reveal data-lk-stagger={idx}>
-            <span class="arch-card-index lk-mono">0{idx + 1}</span>
+          <div class="arch-card" data-lk-reveal data-lk-stagger={idx}>
             <h3 class="lk-h3">{item.label}</h3>
             <p class="lk-caption">{item.detail}</p>
           </div>
@@ -420,10 +418,10 @@ const ARCH_METRICS = [
     </div>
   </section>
 
-  {/* Section 6：日间晴空通透缎面玻璃大卡（亮度 >0.65）/ 夜间深空曜石极光大卡 */}
+  {/* Section 6：收尾行动区块 */}
   <section class="closing-stage" aria-labelledby="closing-cta-heading">
     <div class="site-container">
-      <div class="closing-card" data-lk-spotlight data-lk-reveal>
+      <div class="closing-card" data-lk-reveal>
         <h2 id="closing-cta-heading" class="lk-h1">把散落各处的分享收归清晰一处</h2>
         <p class="lk-lead">从一条可随时暂停与核对的短链开始，按需扩展自有域名、文件托管与团队协作。</p>
         <div class="closing-cta-actions">

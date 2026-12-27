@@ -218,7 +218,7 @@ function StaffLoginPage() {
             <header className="space-y-1.5">
               <h1 className="lk-h1">员工身份登录</h1>
               <p className="lk-caption">
-                仅限授权员工接入独立管理面，普通客户账号将被拒绝。
+                仅限授权员工登录，普通客户账号无法访问。
               </p>
             </header>
 
@@ -426,7 +426,7 @@ const usersRoute = createRoute({
     <RequireStaffAuth>
       <StaffModulePage
         title="账号管理"
-        subtitle="客户邮箱与账号状态查看及受控处置"
+        subtitle="查看客户账号状态并处理异常账号"
         endpoint="/api/v1/staff/users"
         requiredRoles={["support", "security"]}
         actions={[
@@ -436,8 +436,8 @@ const usersRoute = createRoute({
           { value: "update", label: "修改显示名称", superAdminOnly: true },
           { value: "delete", label: "注销并删除账号", tone: "danger", superAdminOnly: true },
         ]}
-        notice="客服岗位默认仅只读；冻结与解冻账号须由安全岗位执行。"
-        superAdminNotice="超级管理员可查看完整邮箱，并可执行人工验证邮箱、修改显示名称与注销删除账号（均自动记入安全审计）。"
+        notice="客服岗位默认仅可查看；冻结与解冻账号由安全岗位执行。"
+        superAdminNotice="超级管理员可查看完整邮箱，并可执行人工验证、修改名称与注销删除账号。"
       />
     </RequireStaffAuth>
   ),
@@ -450,7 +450,7 @@ const workspacesRoute = createRoute({
     <RequireStaffAuth>
       <StaffModulePage
         title="工作空间管理"
-        subtitle="空间状态、套餐档位与配额摘要"
+        subtitle="查看工作空间状态与套餐配额"
         endpoint="/api/v1/staff/workspaces"
         requiredRoles={["support", "security"]}
         actions={[
@@ -460,7 +460,7 @@ const workspacesRoute = createRoute({
           { value: "update", label: "重命名工作空间", superAdminOnly: true },
           { value: "delete", label: "归档并停发空间", tone: "danger", superAdminOnly: true },
         ]}
-        superAdminNotice="超级管理员可直接调整空间套餐档位、重命名空间或归档停发全空间资源（立即刷新边缘缓存）。"
+        superAdminNotice="超级管理员可直接调整空间套餐、重命名空间或归档停发空间资源。"
       />
     </RequireStaffAuth>
   ),
@@ -473,7 +473,7 @@ const resourcesRoute = createRoute({
     <RequireStaffAuth>
       <StaffModulePage
         title="资源审核管理"
-        subtitle="全局内容资源审核与分发状态管控"
+        subtitle="审核分享资源并管理分发状态"
         endpoint="/api/v1/staff/resources"
         requiredRoles={["review", "security"]}
         actions={[
@@ -495,7 +495,7 @@ const appealsRoute = createRoute({
     <RequireStaffAuth>
       <StaffModulePage
         title="申诉复审"
-        subtitle="客户申诉裁决与复核状态管理"
+        subtitle="复核用户申诉并记录处理结果"
         endpoint="/api/v1/staff/appeals"
         actionSuffix="/decisions"
         supportsDetail={false}
@@ -505,8 +505,8 @@ const appealsRoute = createRoute({
           { value: "reject", label: "驳回申诉", tone: "danger" },
           { value: "request_info", label: "要求补充材料" },
         ]}
-        notice="服务端强制禁止原处置员工自审，须由另一位有权员工完成复核。"
-        superAdminNotice="超级管理员可直接完成申诉复审裁决，系统将自动写入复核审计记录。"
+        notice="禁止原处置员工自审，需由另一位有权员工完成复核。"
+        superAdminNotice="超级管理员可直接完成申诉复审，结果自动记入审计。"
       />
     </RequireStaffAuth>
   ),
@@ -519,7 +519,7 @@ const domainsRoute = createRoute({
     <RequireStaffAuth>
       <StaffModulePage
         title="域名与证书"
-        subtitle="平台共享域与客户自定义域状态、接入服务商及异常处置"
+        subtitle="管理共享域名与客户自定义域名"
         endpoint="/api/v1/staff/domains"
         requiredRoles={["ops", "security"]}
         actions={[
@@ -530,8 +530,8 @@ const domainsRoute = createRoute({
           { value: "force_activate", label: "免等待强制激活", superAdminOnly: true },
           { value: "delete", label: "彻底删除自定义域", tone: "danger", superAdminOnly: true },
         ]}
-        notice="重新核验将按当前接入服务商（Caddy 自动签发 / Cloudflare SaaS）重新派发验证任务；暂停或释放将立即刷新边缘缓存并记入审计。"
-        superAdminNotice="超级管理员可新增平台共享短链/文件/主页域名（自动同步至服务状态页），也可强制激活或删除自定义域名。"
+        notice="重新核验将按当前配置的服务商重新验证；暂停或释放域名会立即生效并记入审计。"
+        superAdminNotice="超级管理员可添加平台共享域名（同步至服务状态页），也可强制激活或删除自定义域名。"
       />
     </RequireStaffAuth>
   ),
@@ -544,12 +544,12 @@ const invoicesRoute = createRoute({
     <RequireStaffAuth>
       <StaffModulePage
         title="发票与退款"
-        subtitle="订单对账与受控原路退款"
+        subtitle="查看支付账单并处理退款"
         endpoint="/api/v1/staff/invoices"
         requiredRoles={["finance"]}
         actions={[]}
         extraRefundMode={true}
-        notice="仅财务岗位可执行退款；累计已退金额不得超过实付金额，不可手工篡改已支付账单记录。"
+        notice="仅财务岗位可执行退款；累计退款金额不得超过实付金额。"
       />
     </RequireStaffAuth>
   ),
@@ -562,14 +562,14 @@ const mailRoute = createRoute({
     <RequireStaffAuth>
       <StaffModulePage
         title="邮件投递与抑制"
-        subtitle="事务邮件发送、退信与投诉状态查看（不展示明文令牌）"
+        subtitle="查看邮件发送、退信与拦截记录"
         endpoint="/api/v1/staff/mail"
         requiredRoles={["support", "security"]}
         actions={[
           { value: "send_verification", label: "重建验证邮件流程" },
           { value: "send_reset", label: "重建密码重置流程" },
         ]}
-        notice="严格隐私保护：任何岗位均不可查看验证链接或密码重置令牌明文。"
+        notice="系统不会展示验证链接或密码重置令牌明文。"
       />
     </RequireStaffAuth>
   ),
@@ -582,7 +582,7 @@ const jobsRoute = createRoute({
     <RequireStaffAuth>
       <StaffModulePage
         title="异步任务队列"
-        subtitle="后台任务执行进度、幂等重试与取消"
+        subtitle="查看后台任务进度并重试或取消"
         endpoint="/api/v1/staff/jobs"
         requiredRoles={["ops"]}
         actions={[
@@ -601,15 +601,15 @@ const flagsRoute = createRoute({
     <RequireStaffAuth>
       <StaffModulePage
         title="功能开关"
-        subtitle="受控开关状态与并发版本保护"
+        subtitle="管理平台功能开关状态"
         endpoint="/api/v1/staff/flags"
         requiredRoles={["ops"]}
         actions={[
           { value: "enable", label: "启用开关" },
           { value: "disable", label: "关闭开关", tone: "danger" },
         ]}
-        notice="生产环境功能开关变更须另获授权；服务端采用乐观锁防止并发覆盖。"
-        superAdminNotice="超级管理员支持新建与删除功能开关，并可直接切换开关状态。"
+        notice="生产环境开关变更需先获得授权，多人同时修改时会自动校验版本。"
+        superAdminNotice="超级管理员可新建、删除或直接切换功能开关状态。"
       />
     </RequireStaffAuth>
   ),
@@ -622,11 +622,11 @@ const privacyRoute = createRoute({
     <RequireStaffAuth>
       <StaffModulePage
         title="隐私权利请求"
-        subtitle="数据导出进度查看、更正与账号注销审核办结"
+        subtitle="处理数据导出、更正与注销申请"
         endpoint="/api/v1/staff/privacy"
         requiredRoles={["security"]}
         actions={[{ value: "complete", label: "标记已办结" }]}
-        notice="个人数据导出仅展示任务进度与状态，禁止下载用户导出包，禁止对无文件导出任务手工标记完成。"
+        notice="个人数据导出仅查看任务进度，不提供导出包下载，也不支持手工标记完成。"
       />
     </RequireStaffAuth>
   ),
@@ -790,7 +790,7 @@ const auditRoute = createRoute({
     <RequireStaffAuth>
       <StaffModulePage
         title="平台安全审计"
-        subtitle="只读不可篡改操作流水"
+        subtitle="查看平台操作审计记录"
         endpoint="/api/v1/staff/audit"
         supportsDetail={false}
         requiredRoles={["security"]}

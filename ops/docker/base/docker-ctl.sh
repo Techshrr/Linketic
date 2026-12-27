@@ -357,7 +357,7 @@ cmd_restore() {
 
 cmd_upgrade() {
   local new_image="${1:-}"
-  [[ -n "${new_image}" ]] || die "请指定新版本镜像（例如：linketic/linketic:1.1.7）"
+  [[ -n "${new_image}" ]] || die "请指定新版本镜像（例如：linketic/linketic:1.1.8）"
   check_env
   local prev_image
   prev_image="$(read_env_val LINKETIC_IMAGE)"
@@ -375,7 +375,7 @@ cmd_upgrade() {
 
 cmd_rollback() {
   local old_image="${1:-}"
-  [[ -n "${old_image}" ]] || die "请指定要回滚的历史镜像标签（例如：linketic/linketic:1.1.6）"
+  [[ -n "${old_image}" ]] || die "请指定要回滚的历史镜像标签（例如：linketic/linketic:1.1.7）"
   check_env
   info "正在回滚至镜像：${old_image}（保留所有数据卷，不执行破坏性 DDL）..."
   sed -i -E "s|^LINKETIC_IMAGE=.*|LINKETIC_IMAGE=${old_image}|" "${ENV_FILE}"

@@ -1,11 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button, Field, Select, StatusBadge, TextArea, TextInput } from "@linketic/ui";
+import { getRuntimeConfig } from "../lib/runtimeConfig";
 
 export interface ProductSandboxProps {
   mode: "links" | "files" | "text" | "bio";
 }
 
 export function ProductSandbox({ mode }: ProductSandboxProps) {
+  const [shortHost, setShortHost] = useState("s.example.com");
   const [urlVal, setUrlVal] = useState("https://example.com/launch?utm=guide");
   const [slugVal, setSlugVal] = useState("docs-demo");
   const [fileSizeMb, setFileSizeMb] = useState("12");
@@ -13,6 +15,11 @@ export function ProductSandbox({ mode }: ProductSandboxProps) {
   const [textVal, setTextVal] = useState("# 会议纪要\n- 确认发布时间\n- 准备分享链接");
   const [bioTitle, setBioTitle] = useState("林越 · 产品笔记");
   const [bioLayout, setBioLayout] = useState<"list" | "grid_2col">("list");
+
+  useEffect(() => {
+    const host = getRuntimeConfig().shortHost;
+    if (host) setShortHost(host);
+  }, []);
 
   const reset = () => {
     setUrlVal("https://example.com/launch?utm=guide");
@@ -37,7 +44,7 @@ export function ProductSandbox({ mode }: ProductSandboxProps) {
   }
 
   return (
-    <div className="sandbox-box">
+    <div className="sandbox-card">
       <div className="sandbox-head">
         <StatusBadge tone="brand" icon="info" label="可重置本地沙箱" reason="不发送任何网络请求" />
         <Button variant="ghost" size="sm" onClick={reset}>
@@ -62,7 +69,7 @@ export function ProductSandbox({ mode }: ProductSandboxProps) {
           <div className="composer-preview" style={{ justifyContent: "center" }}>
             <span style={{ fontSize: 13, color: "var(--muted)" }}>示例短链预览</span>
             <code className="lk-mono" style={{ fontSize: 15, fontWeight: 600, wordBreak: "break-all" }}>
-              https://s.gojet.test/{cleanSlug}
+              https://{shortHost}/{cleanSlug}
             </code>
             <span style={{ fontSize: 12, color: "var(--muted)" }}>
               修改目标后旧跳转将停发并重新进入安全审核，二维码无需更换。

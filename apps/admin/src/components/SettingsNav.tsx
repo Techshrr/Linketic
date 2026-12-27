@@ -34,7 +34,7 @@ export interface SettingsNavGroup {
 export const SETTINGS_GROUPS: SettingsNavGroup[] = [
   {
     id: "site",
-    label: "站点与增长",
+    label: "站点与合规",
     items: [
       { label: "基础与品牌", to: "/settings/general", icon: "settings" },
       { label: "SEO 与推广", to: "/settings/seo", icon: "stats" },
@@ -43,7 +43,7 @@ export const SETTINGS_GROUPS: SettingsNavGroup[] = [
   },
   {
     id: "engine",
-    label: "核心分发引擎",
+    label: "分发与邮件",
     items: [
       { label: "存储与分发", to: "/settings/storage", icon: "file" },
       { label: "域名与证书", to: "/settings/domains", icon: "domain" },
@@ -53,7 +53,7 @@ export const SETTINGS_GROUPS: SettingsNavGroup[] = [
   },
   {
     id: "commerce",
-    label: "商业、风控与系统",
+    label: "商业与风控",
     items: [
       { label: "套餐与定价", to: "/settings/plans", icon: "billing" },
       { label: "支付渠道", to: "/settings/payments", icon: "key" },

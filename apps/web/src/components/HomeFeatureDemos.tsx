@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { QrCodeSvg } from "@linketic/ui";
+import { getRuntimeConfig } from "../lib/runtimeConfig";
 
-/* 1. 产品实景玻璃窗口：动态短链改目标不换码 */
+/* 1. 动态短链改目标不换码演示 */
 const LINK_TARGETS = [
   {
     id: "spring",
@@ -19,10 +20,16 @@ const LINK_TARGETS = [
 
 export function DynamicLinkDemo() {
   const [targetId, setTargetId] = useState<"spring" | "summer">("spring");
+  const [shortHost, setShortHost] = useState("s.example.com");
   const current = LINK_TARGETS.find((item) => item.id === targetId) ?? LINK_TARGETS[0];
 
+  useEffect(() => {
+    const host = getRuntimeConfig().shortHost;
+    if (host) setShortHost(host);
+  }, []);
+
   return (
-    <div className="micro-demo" data-lk-spotlight aria-label="动态短链改目标不换码演示">
+    <div className="micro-demo" aria-label="动态短链改目标不换码演示">
       <div className="micro-demo-chrome">
         <div className="micro-demo-dots" aria-hidden="true">
           <span />
@@ -49,7 +56,7 @@ export function DynamicLinkDemo() {
         <div className="micro-demo-rows">
           <div className="micro-demo-row">
             <span className="micro-demo-k">对外短链</span>
-            <span className="micro-demo-v lk-mono">s.gojet.test/launch</span>
+            <span className="micro-demo-v lk-mono">{shortHost}/launch</span>
           </div>
           <div className="micro-demo-row">
             <span className="micro-demo-k">当前目标</span>
@@ -87,12 +94,12 @@ export function DynamicLinkDemo() {
   );
 }
 
-/* 2. 产品实景玻璃窗口：文件对象与外链解耦 */
+/* 2. 文件对象与公开外链解耦演示 */
 export function FileDecoupleDemo() {
   const [shared, setShared] = useState(true);
 
   return (
-    <div className="micro-demo" data-lk-spotlight aria-label="文件对象与公开外链解耦演示">
+    <div className="micro-demo" aria-label="文件对象与公开外链解耦演示">
       <div className="micro-demo-chrome">
         <div className="micro-demo-dots" aria-hidden="true">
           <span />
@@ -141,14 +148,14 @@ export function FileDecoupleDemo() {
   );
 }
 
-/* 3. 产品实景玻璃窗口：阅后即焚与个人主页双主题 */
+/* 3. 阅后即焚与个人主页双主题演示 */
 export function BurnAndBioDemo() {
   const [mode, setMode] = useState<"burn" | "bio">("burn");
   const [consumed, setConsumed] = useState(false);
   const [bioTheme, setBioTheme] = useState<"light" | "dark">("light");
 
   return (
-    <div className="micro-demo" data-lk-spotlight aria-label="阅后即焚与个人主页双主题演示">
+    <div className="micro-demo" aria-label="阅后即焚与个人主页双主题演示">
       <div className="micro-demo-chrome">
         <div className="micro-demo-dots" aria-hidden="true">
           <span />

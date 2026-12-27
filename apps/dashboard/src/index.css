@@ -5,25 +5,13 @@
 @import "tailwindcss/utilities.css" layer(utilities);
 
 @layer components {
-  /* -------- V6 外壳：Porcelain Lumina 珠光浅蓝 / Obsidian Aurora 午夜极光 -------- */
+  /* -------- 客户控制台外壳：微冷中性浅灰 / 深邃中性深碳 -------- */
   .dash-app {
     display: grid;
     grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
     min-height: 100vh;
-    background:
-      radial-gradient(62% 42% at 14% 0%, rgba(37, 99, 235, 0.085) 0%, transparent 72%),
-      radial-gradient(48% 36% at 88% 4%, rgba(6, 182, 212, 0.08) 0%, transparent 70%),
-      radial-gradient(42% 34% at 62% 96%, rgba(99, 102, 241, 0.055) 0%, transparent 74%),
-      var(--bg);
+    background: var(--bg);
     color: var(--fg);
-  }
-
-  [data-theme="dark"] .dash-app {
-    background:
-      radial-gradient(58% 40% at 14% 0%, rgba(59, 130, 246, 0.13) 0%, transparent 72%),
-      radial-gradient(46% 36% at 88% 8%, rgba(34, 211, 238, 0.085) 0%, transparent 72%),
-      radial-gradient(44% 34% at 60% 98%, rgba(99, 102, 241, 0.09) 0%, transparent 74%),
-      var(--bg);
   }
 
   .dash-sidebar {
@@ -32,12 +20,9 @@
     height: 100vh;
     display: flex;
     flex-direction: column;
-    border-right: 1px solid var(--glass-border);
-    background: var(--glass-bg);
-    -webkit-backdrop-filter: blur(14px);
-    backdrop-filter: blur(14px);
-    box-shadow: var(--glass-highlight);
-    transition: width 200ms var(--ease-out), transform 240ms var(--ease-drawer);
+    border-right: 1px solid var(--line);
+    background: var(--surface);
+    transition: width 200ms var(--ease-out), transform 220ms var(--ease-drawer);
     z-index: 30;
   }
 
@@ -71,7 +56,7 @@
     display: flex;
     align-items: center;
     gap: var(--s3);
-    min-height: 38px;
+    min-height: 36px;
     padding: 0 var(--s3);
     border-radius: var(--radius-control);
     color: var(--muted);
@@ -89,16 +74,14 @@
   }
 
   .dash-nav-link[data-active="true"] {
-    background: color-mix(in srgb, var(--brand) 10%, transparent);
+    background: var(--brand-soft);
     color: var(--brand);
     font-weight: 600;
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 18%, transparent);
   }
 
   [data-theme="dark"] .dash-nav-link[data-active="true"] {
     background: color-mix(in srgb, var(--brand) 16%, transparent);
-    color: var(--accent-ink);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent);
+    color: #93c5fd;
   }
 
   .dash-nav-link[data-active="true"] svg {
@@ -106,7 +89,7 @@
   }
 
   [data-theme="dark"] .dash-nav-link[data-active="true"] svg {
-    color: var(--accent);
+    color: #93c5fd;
   }
 
   .dash-nav-link[aria-disabled="true"] {
@@ -136,12 +119,11 @@
     transition:
       border-color var(--fast) var(--ease-out),
       background-color var(--fast) var(--ease-out),
-      box-shadow var(--fast) var(--ease-out),
       transform var(--fast) var(--ease-out);
   }
 
   .dash-quick-link:active {
-    transform: scale(0.97);
+    transform: scale(0.98);
   }
 
   @media (hover: hover) and (pointer: fine) {
@@ -166,12 +148,6 @@
       border-color: var(--control);
       background: var(--surface-subtle);
       color: var(--fg);
-      box-shadow: var(--shadow-sm);
-    }
-
-    .dash-panel:hover {
-      border-color: color-mix(in srgb, var(--brand) 22%, var(--glass-border));
-      box-shadow: var(--shadow-md), var(--glass-highlight);
     }
   }
 
@@ -181,6 +157,7 @@
     min-width: 0;
   }
 
+  /* 仅吸顶顶栏保留轻量半透明模糊 */
   .dash-topbar {
     position: sticky;
     top: 0;
@@ -191,11 +168,10 @@
     justify-content: space-between;
     gap: var(--s3);
     padding: 0 var(--s6);
-    background: var(--glass-bg);
-    -webkit-backdrop-filter: blur(14px);
-    backdrop-filter: blur(14px);
-    border-bottom: 1px solid var(--glass-border);
-    box-shadow: var(--glass-highlight);
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--line);
   }
 
   .dash-content {
@@ -207,17 +183,15 @@
   }
 
   .dash-view-enter {
-    animation: dash-view-in 160ms var(--ease-out);
+    animation: dash-view-in 150ms var(--ease-out);
   }
 
+  /* 锐利清晰的单层纯白/深碳面板（细边 + 克制低偏移微影） */
   .dash-panel {
-    background: var(--surface-elevated);
-    border: 1px solid var(--glass-border);
+    background: var(--surface);
+    border: 1px solid var(--line);
     border-radius: var(--radius-panel);
-    box-shadow: var(--shadow-sm), var(--glass-highlight);
-    transition:
-      border-color 180ms var(--ease-out),
-      box-shadow 180ms var(--ease-out);
+    box-shadow: var(--shadow-sm);
   }
 
   .dash-kpi-card {
@@ -225,42 +199,31 @@
     flex-direction: column;
     gap: 8px;
     padding: 20px 22px;
-    background: var(--surface-elevated);
-    border: 1px solid var(--glass-border);
+    background: var(--surface);
+    border: 1px solid var(--line);
     border-radius: var(--radius-panel);
-    box-shadow: var(--shadow-sm), var(--glass-highlight);
-    transition:
-      border-color 180ms var(--ease-out),
-      box-shadow 180ms var(--ease-out),
-      transform 180ms var(--ease-out);
+    box-shadow: var(--shadow-sm);
+    transition: border-color var(--fast) var(--ease-out);
   }
 
   @media (hover: hover) and (pointer: fine) {
     .dash-kpi-card:hover {
-      border-color: color-mix(in srgb, var(--brand) 28%, var(--glass-border));
-      box-shadow: var(--shadow-card-hover), var(--glass-highlight);
-      transform: translate3d(0, -2px, 0);
+      border-color: color-mix(in srgb, var(--fg) 20%, var(--line));
     }
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .dash-kpi-card:hover {
-      transform: none;
-    }
-  }
   .dash-dropzone {
     border: 1px solid var(--line);
     border-radius: var(--radius-panel);
     background: var(--surface);
-    box-shadow: var(--shadow-sm);
     transition:
       border-color var(--fast) var(--ease-out),
       background-color var(--fast) var(--ease-out);
   }
 
   .dash-dropzone[data-dragging="true"] {
-    border-color: var(--accent);
-    background: var(--surface-subtle);
+    border-color: var(--brand);
+    background: var(--brand-soft);
   }
 
   .dash-burn-card {
@@ -271,7 +234,7 @@
   }
 
   .dash-burn-card[data-active="true"] {
-    border-color: color-mix(in srgb, var(--danger) 48%, var(--line));
+    border-color: color-mix(in srgb, var(--danger) 42%, var(--line));
     background: var(--danger-soft);
   }
 
@@ -283,26 +246,14 @@
     display: none;
   }
 
-  /* -------- 认证页：V6 极光双世界舞台 + 彩色漫反射磨砂玻璃卡片 -------- */
+  /* -------- 登录与认证页：干净中性画布 + 锐利单层卡片 -------- */
   .dash-auth-shell {
     min-height: 100vh;
     display: flex;
     flex-direction: column;
     overflow-x: clip;
-    background:
-      radial-gradient(66% 46% at 50% 0%, rgba(37, 99, 235, 0.12) 0%, transparent 72%),
-      radial-gradient(46% 36% at 86% 24%, rgba(6, 182, 212, 0.10) 0%, transparent 70%),
-      radial-gradient(44% 36% at 14% 82%, rgba(99, 102, 241, 0.085) 0%, transparent 72%),
-      var(--bg);
+    background: var(--bg);
     color: var(--fg);
-  }
-
-  [data-theme="dark"] .dash-auth-shell {
-    background:
-      radial-gradient(64% 46% at 50% 0%, rgba(59, 130, 246, 0.18) 0%, transparent 72%),
-      radial-gradient(48% 38% at 14% 20%, rgba(99, 102, 241, 0.14) 0%, transparent 72%),
-      radial-gradient(44% 36% at 88% 82%, rgba(34, 211, 238, 0.11) 0%, transparent 74%),
-      var(--bg);
   }
 
   .dash-auth-header {
@@ -314,29 +265,20 @@
     align-items: center;
     justify-content: space-between;
     padding: 0 var(--s6);
-    background: var(--glass-bg);
-    -webkit-backdrop-filter: blur(18px);
-    backdrop-filter: blur(18px);
-    border-bottom: 1px solid var(--glass-border);
-    box-shadow: var(--glass-highlight);
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--line);
   }
 
   .dash-auth-card {
     width: 100%;
-    max-width: 448px;
-    background: rgba(255, 255, 255, 0.88);
-    -webkit-backdrop-filter: blur(20px);
-    backdrop-filter: blur(20px);
-    border: 1px solid var(--glass-border);
+    max-width: 476px;
+    background: var(--surface);
+    border: 1px solid var(--line);
     border-radius: var(--radius-dialog);
-    box-shadow: var(--shadow-md), var(--glass-highlight);
+    box-shadow: var(--shadow-md);
     padding: var(--s8);
-  }
-
-  [data-theme="dark"] .dash-auth-card {
-    background: rgba(13, 19, 36, 0.82);
-    border-color: rgba(96, 165, 250, 0.20);
-    box-shadow: var(--shadow-md), inset 0 1px 0 rgba(255, 255, 255, 0.10);
   }
 
   /* -------- 抽屉与表格 -------- */
@@ -352,8 +294,6 @@
     position: absolute;
     inset: 0;
     background: var(--backdrop);
-    -webkit-backdrop-filter: blur(4px);
-    backdrop-filter: blur(4px);
     animation: dash-scrim-in 160ms var(--ease-out);
   }
 
@@ -404,8 +344,8 @@
 
   @keyframes dash-view-in {
     from {
-      opacity: 0.78;
-      transform: translate3d(0, 4px, 0);
+      opacity: 0.85;
+      transform: translate3d(0, 3px, 0);
     }
     to {
       opacity: 1;
@@ -444,7 +384,8 @@
     .dash-nav-link,
     .dash-ws-card,
     .dash-quick-link,
-    .dash-dropzone {
+    .dash-dropzone,
+    .dash-kpi-card {
       transition-property: color, background-color, border-color, opacity;
       transition-duration: 120ms;
     }

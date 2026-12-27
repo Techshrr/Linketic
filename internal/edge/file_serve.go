@@ -244,29 +244,29 @@ func setSafeFileHeaders(w http.ResponseWriter, mediaType, dispHeader string) {
 func (s *Service) serveFileResource(w http.ResponseWriter, r *http.Request, entry RouteEntry, slug string, isBot bool) {
 	// 严格门禁：必须 scan=clean 且未删除
 	if entry.FileDeleted {
-		s.renderStatusPage(w, r, http.StatusGone, "文件已失效", "该文件已被删除，不再提供下载。")
+		s.renderStatusPage(w, r, http.StatusGone, "文件已失效", "此文件已被删除，无法下载。")
 		return
 	}
 	switch entry.FileScan {
 	case "clean":
 	case "pending":
-		s.renderStatusPage(w, r, http.StatusLocked, "文件正在安全检查中", "该文件尚未通过安全扫描，暂时无法下载。")
+		s.renderStatusPage(w, r, http.StatusLocked, "文件正在安全检查中", "文件正在进行安全检查，请稍后再试。")
 		return
 	case "rejected":
-		s.renderStatusPage(w, r, http.StatusUnavailableForLegalReasons, "文件已被限制访问", "该文件因违反平台安全规范已被禁止分发。")
+		s.renderStatusPage(w, r, http.StatusUnavailableForLegalReasons, "文件已被限制访问", "此文件因安全原因已停止分享。")
 		return
 	case "error":
-		s.renderStatusPage(w, r, http.StatusServiceUnavailable, "文件安全检查暂未完成", "当前无法确认文件安全性，已暂时停止分发。")
+		s.renderStatusPage(w, r, http.StatusServiceUnavailable, "文件安全检查暂未完成", "文件安全检查暂未完成，请稍后再试。")
 		return
 	default:
-		s.renderStatusPage(w, r, http.StatusServiceUnavailable, "文件暂不可用", "该文件当前无法分发。")
+		s.renderStatusPage(w, r, http.StatusServiceUnavailable, "文件暂不可用", "此文件当前暂不可用。")
 		return
 	}
 
 	// 严格限次文件：先校验是否存在 5 分钟有效下载会话（AT-039）
 	if entry.MaxClicks != nil {
 		if r.Method == http.MethodHead || isBot {
-			s.renderStatusPage(w, r, http.StatusOK, "需要确认下载", "该文件设有访问次数上限，请在浏览器中打开并确认下载。")
+			s.renderStatusPage(w, r, http.StatusOK, "需要确认下载", "此文件设有下载次数上限，请在浏览器中打开并确认。")
 			return
 		}
 		hasSession, err := s.hasValidDownloadSession(r.Context(), r, entry.ResourceID, entry.PolicyVersion)
@@ -297,7 +297,7 @@ func (s *Service) serveFileResource(w http.ResponseWriter, r *http.Request, entr
 	}
 
 	if s.Storage == nil || !s.Storage.Configured() {
-		s.renderStatusPage(w, r, http.StatusServiceUnavailable, "文件存储暂不可用", "私有对象存储服务尚未就绪，请稍后重试。")
+		s.renderStatusPage(w, r, http.StatusServiceUnavailable, "文件存储暂不可用", "文件服务暂未就绪，请稍后再试。")
 		return
 	}
 
@@ -336,7 +336,7 @@ func (s *Service) serveFileResource(w http.ResponseWriter, r *http.Request, entr
 	rc, meta, err := s.Storage.GetObject(r.Context(), entry.FileBucket, entry.FileObjectKey, forwardRange)
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
-			s.renderStatusPage(w, r, http.StatusNotFound, "文件不存在", "底层文件对象已不存在。")
+			s.renderStatusPage(w, r, http.StatusNotFound, "文件不存在", "找不到对应的文件。")
 			return
 		}
 		if errors.Is(err, storage.ErrRangeNotSatisfiable) {
@@ -349,7 +349,7 @@ func (s *Service) serveFileResource(w http.ResponseWriter, r *http.Request, entr
 			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
 			return
 		}
-		s.renderStatusPage(w, r, http.StatusBadGateway, "文件读取失败", "从私有存储读取文件时出错，请稍后重试。")
+		s.renderStatusPage(w, r, http.StatusBadGateway, "文件读取失败", "读取文件失败，请稍后再试。")
 		return
 	}
 	defer func() { _ = rc.Close() }()
