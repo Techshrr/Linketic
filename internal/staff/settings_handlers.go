@@ -1103,11 +1103,20 @@ func (s *Service) HandlePublicLegalDoc(w http.ResponseWriter, r *http.Request) {
 		ORDER BY effective_at DESC, id DESC LIMIT 1
 	`, slug).Scan(&snapTitle, &snapVer, &snapMD, &snapDigest, &snapAt)
 	if err == nil {
+		displayVer := strings.TrimSpace(snapVer)
+		if displayVer == "" || displayVer == "0.0.0-placeholder" {
+			lv, _, _ := s.Settings.LoadLegal(r.Context())
+			if fv := strings.TrimSpace(lv.Version); fv != "" && fv != "0.0.0-placeholder" {
+				displayVer = fv
+			} else {
+				displayVer = "v1.0"
+			}
+		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"slug":       slug,
 			"published":  true,
 			"title":      nonEmptyStr(snapTitle, settings.DefaultLegalTitle(slug)),
-			"version":    snapVer,
+			"version":    displayVer,
 			"digest":     snapDigest,
 			"markdown":   snapMD,
 			"immutable":  true,

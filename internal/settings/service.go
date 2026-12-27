@@ -930,28 +930,61 @@ func (s *Service) SaveLegal(ctx context.Context, v LegalValue, actorID *uuid.UUI
 	return s.saveRow(ctx, KeyLegal, v, map[string]string{}, actorID)
 }
 
-// ApplyLegalVars 将 {{token}} 占位符替换为后台配置的法律主体参数。
+var legalTokenRe = regexp.MustCompile(`\{\{[a-zA-Z0-9_]+\}\}`)
+
+// ApplyLegalVars 将 {{token}} 占位符替换为后台配置的法律主体参数与温和中文默认说明（绝不裸露 {{...}}）。
 func (s *Service) ApplyLegalVars(md string, lv LegalValue) string {
 	appBase := strings.TrimRight(s.Config.AppOrigin, "/")
 	webBase := strings.TrimRight(s.Config.WebOrigin, "/")
+	addr := nonEmpty(lv.RegisteredAddr, "（运营主体地址待完善）")
+	support := nonEmpty(lv.SupportContact, "support@linketic.com")
+	privacyContact := nonEmpty(lv.PrivacyContact, support)
+	abuseContact := nonEmpty(lv.AbuseContact, "abuse@linketic.com")
+	billingContact := nonEmpty(lv.BillingContact, support)
+	jurisdiction := nonEmpty(lv.Jurisdiction, "适用法律法规及双方有效协议约定")
+	slaTarget := nonEmpty(lv.SlaTarget, "以双方正式签署的企业 SLA 附件为准（默认按尽力而为可用状态提供）")
 	rep := map[string]string{
-		"operator":           lv.Operator,
-		"registered_address": lv.RegisteredAddr,
-		"effective_date":     lv.EffectiveDate,
-		"version":            lv.Version,
-		"privacy_contact":    lv.PrivacyContact,
-		"abuse_contact":      lv.AbuseContact,
-		"billing_contact":    lv.BillingContact,
-		"support_contact":    lv.SupportContact,
-		"regional_notice":    lv.RegionalNotice,
-		"jurisdiction":       lv.Jurisdiction,
-		"refund_window":      lv.RefundWindow,
-		"retention_days":     lv.RetentionDays,
-		"sla_target":         lv.SlaTarget,
-		"abuse_url":          webBase + "/abuse",
-		"appeal_url":         appBase + "/appeals",
-		"privacy_url":        appBase + "/account",
-		"billing_url":        webBase + "/pricing",
+		"operator":            nonEmpty(lv.Operator, "Linketic 平台运营方"),
+		"address":             addr,
+		"registered_address":  addr,
+		"eligibility":         "年满 18 周岁或符合所在法域完全民事行为能力要求",
+		"effective_date":      nonEmpty(lv.EffectiveDate, time.Now().UTC().Format("2006-01-02")),
+		"version":             nonEmpty(lv.Version, "v1.0"),
+		"privacy_contact":     privacyContact,
+		"abuse_contact":       abuseContact,
+		"billing_contact":     billingContact,
+		"support_contact":     support,
+		"support":             support,
+		"regional_notice":     nonEmpty(lv.RegionalNotice, "面向简体中文（zh-CN）用户提供服务"),
+		"jurisdiction":        jurisdiction,
+		"jurisdiction_terms":  jurisdiction,
+		"refund_window":       nonEmpty(lv.RefundWindow, "7 天"),
+		"retention_days":      nonEmpty(lv.RetentionDays, "30 天"),
+		"sla_target":          slaTarget,
+		"service_targets":     slaTarget,
+		"abuse_url":           webBase + "/abuse",
+		"appeal_url":          appBase + "/appeals",
+		"privacy_url":         appBase + "/account",
+		"billing_url":         webBase + "/pricing",
+		"pricing_url":         webBase + "/pricing",
+		"limits_url":          webBase + "/pricing",
+		"preferences_url":     appBase + "/account",
+		"customer":            "对应企业或团队客户",
+		"contract_reference":  "以双方签署的主协议或在线订阅订单为准",
+		"purpose_basis_table": "本平台公开隐私说明及对应数据处理协议附件",
+		"vendor_register":     "平台当前启用的基础设施与安全分处理方清单（可联系隐私邮箱获取最新副本）",
+		"rights_process":      "控制台账户设置提交路径或邮件受理核验流程（通常于法定答复期内回复）",
+		"downgrade_terms":     "控制台账单页及订阅说明中的套餐降级与宽限规则",
+		"refund_rules":        "本政策及结账页公示的退款适用条件与折算说明",
+		"cookie_inventory":    "控制台与官网实际下发的必要会话、安全校验及可选偏好存储清单",
+		"audit_terms":         "双方主协议或 DPA 书面约定的合规审计与报告提供机制",
+		"children_terms":      "本服务不面向未满法定最小年龄的未成年人主动提供",
+		"credit_rules":        "双方书面签署的企业 SLA 附件所约定的服务抵扣规则",
+		"incident_terms":      "本平台安全事件响应与依法通知流程",
+		"measurement_rules":   "按平台监控探针与双方约定窗口统计",
+		"processing_schedule": "双方书面签署的数据处理明细附件（含数据类型、主体、地点与期限）",
+		"retention_table":     "平台《数据保存与删除》政策及控制台相关期限说明",
+		"service_scope":       "当前订阅套餐对应的核心链接与内容分发服务",
 	}
 	out := md
 	for k, v := range rep {
@@ -959,6 +992,7 @@ func (s *Service) ApplyLegalVars(md string, lv LegalValue) string {
 			out = strings.ReplaceAll(out, "{{"+k+"}}", v)
 		}
 	}
+	out = legalTokenRe.ReplaceAllString(out, "（相关细则待平台完善说明）")
 	return out
 }
 

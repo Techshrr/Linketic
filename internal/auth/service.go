@@ -257,6 +257,17 @@ func (s *Service) HandleBootstrap(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func resolveDisplayLegalVersion(ver, fallback string) string {
+	v := strings.TrimSpace(ver)
+	if v == "" || v == "0.0.0-placeholder" {
+		if fb := strings.TrimSpace(fallback); fb != "" && fb != "0.0.0-placeholder" {
+			return fb
+		}
+		return "v1.0"
+	}
+	return v
+}
+
 // HandleListPolicies 处理 GET /api/v1/legal。
 func (s *Service) HandleListPolicies(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.Pool.Query(r.Context(), `
@@ -269,6 +280,14 @@ func (s *Service) HandleListPolicies(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rows.Close()
+
+	fallbackVer := "v1.0"
+	if s.Settings != nil {
+		lv, _, _ := s.Settings.LoadLegal(r.Context())
+		if fv := strings.TrimSpace(lv.Version); fv != "" && fv != "0.0.0-placeholder" {
+			fallbackVer = fv
+		}
+	}
 
 	baseWeb := strings.TrimRight(s.Config.WebOrigin, "/")
 	items := make([]map[string]any, 0, 3)
@@ -283,7 +302,7 @@ func (s *Service) HandleListPolicies(w http.ResponseWriter, r *http.Request) {
 		items = append(items, map[string]any{
 			"id":           vid.String(),
 			"document":     doc,
-			"version":      ver,
+			"version":      resolveDisplayLegalVersion(ver, fallbackVer),
 			"digest":       digest,
 			"url":          baseWeb + "/legal/" + doc,
 			"effective_at": eff.UTC().Format(time.RFC3339),

@@ -206,11 +206,24 @@ func (w *FileWorker) HandleOutbox(ctx context.Context, rec outbox.Record) error 
 			return err
 		}
 
-		if _, err := pgtx.Exec(ctx, `
-			INSERT INTO scans (id, file_id, version, target_digest, provider, verdict)
-			VALUES ($1, $2, 1, $3, $4, $5)
-		`, id.NewV7(), fileID, targetDigest, scanRes.Provider, string(scanRes.Verdict)); err != nil {
-			return err
+		shouldInsertScan := true
+		if scannerDisabled {
+			var hasDisabledScan bool
+			_ = pgtx.QueryRow(ctx, `
+				SELECT EXISTS(
+					SELECT 1 FROM scans
+					WHERE file_id = $1 AND provider = $2 AND verdict = 'error'
+				)
+			`, fileID, scanRes.Provider).Scan(&hasDisabledScan)
+			shouldInsertScan = !hasDisabledScan
+		}
+		if shouldInsertScan {
+			if _, err := pgtx.Exec(ctx, `
+				INSERT INTO scans (id, file_id, version, target_digest, provider, verdict)
+				VALUES ($1, $2, 1, $3, $4, $5)
+			`, id.NewV7(), fileID, targetDigest, scanRes.Provider, string(scanRes.Verdict)); err != nil {
+				return err
+			}
 		}
 
 		var curScan string

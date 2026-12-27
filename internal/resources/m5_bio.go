@@ -842,6 +842,53 @@ func (s *Service) HandlePublishBio(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusAccepted, detail)
 }
 
+// formatPlanItem 将 plan_versions 记录格式化为对外 /api/v1/plans 响应项。
+// 完整保留 prices.CNY / prices.USD（含 month/year），并向后兼容旧版 price_minor/currency/period。
+func formatPlanItem(pid uuid.UUID, tier string, limitsRaw, pricesRaw []byte) map[string]any {
+	var limitsAny map[string]any
+	_ = json.Unmarshal(limitsRaw, &limitsAny)
+	limitsStr := map[string]string{}
+	for k, v := range limitsAny {
+		if v == nil {
+			limitsStr[k] = "unlimited"
+		} else {
+			limitsStr[k] = fmt.Sprint(v)
+		}
+	}
+	pricesMap := map[string]any{}
+	_ = json.Unmarshal(pricesRaw, &pricesMap)
+	if pricesMap == nil {
+		pricesMap = map[string]any{}
+	}
+	var prices struct {
+		USD *struct {
+			Month int64 `json:"month"`
+			Year  int64 `json:"year"`
+		} `json:"USD"`
+		CNY *struct {
+			Month int64 `json:"month"`
+			Year  int64 `json:"year"`
+		} `json:"CNY"`
+	}
+	_ = json.Unmarshal(pricesRaw, &prices)
+	item := map[string]any{
+		"id":     pid.String(),
+		"tier":   tier,
+		"limits": limitsStr,
+		"prices": pricesMap,
+	}
+	if prices.USD != nil {
+		item["price_minor"] = prices.USD.Month
+		item["currency"] = "USD"
+		item["period"] = "month"
+	} else if prices.CNY != nil {
+		item["price_minor"] = prices.CNY.Month
+		item["currency"] = "CNY"
+		item["period"] = "month"
+	}
+	return item
+}
+
 // HandleListPlans 处理公开接口 GET /api/v1/plans（返回草案套餐版本，对齐 PlanPage）。
 func (s *Service) HandleListPlans(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.Pool.Query(r.Context(), `
@@ -870,33 +917,7 @@ func (s *Service) HandleListPlans(w http.ResponseWriter, r *http.Request) {
 		if err := rows.Scan(&pid, &tier, &limitsRaw, &pricesRaw); err != nil {
 			continue
 		}
-		var limitsAny map[string]any
-		_ = json.Unmarshal(limitsRaw, &limitsAny)
-		limitsStr := map[string]string{}
-		for k, v := range limitsAny {
-			if v == nil {
-				limitsStr[k] = "unlimited"
-			} else {
-				limitsStr[k] = fmt.Sprint(v)
-			}
-		}
-		var prices struct {
-			USD *struct {
-				Month int64 `json:"month"`
-			} `json:"USD"`
-		}
-		_ = json.Unmarshal(pricesRaw, &prices)
-		item := map[string]any{
-			"id":     pid.String(),
-			"tier":   tier,
-			"limits": limitsStr,
-		}
-		if prices.USD != nil {
-			item["price_minor"] = prices.USD.Month
-			item["currency"] = "USD"
-			item["period"] = "month"
-		}
-		items = append(items, item)
+		items = append(items, formatPlanItem(pid, tier, limitsRaw, pricesRaw))
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"items":       items,

@@ -274,6 +274,53 @@ func CSRF(cfg CSRFConfig) func(http.Handler) http.Handler {
 	}
 }
 
+// MaintenanceMode 在维护模式开启时拦截客户面写操作（POST/PUT/PATCH/DELETE），返回 503 maintenance_mode。
+// 放行必要控制端点（健康探针、meta/status、登录/登出/CSRF/bootstrap/captcha/MFA、handoffs、签名回调、举报与只读统计查询）。
+func MaintenanceMode(provider func(r *http.Request) (bool, string)) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		if provider == nil {
+			return next
+		}
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !isWriteMethod(r.Method) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if isMaintenanceExemptPath(r.URL.Path) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			enabled, msg := provider(r)
+			if !enabled {
+				next.ServeHTTP(w, r)
+				return
+			}
+			detail := strings.TrimSpace(msg)
+			if detail == "" {
+				detail = "平台正在维护升级，暂时暂停写入操作，请稍后再试。"
+			}
+			httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "maintenance_mode", "系统维护中", detail, nil)
+		})
+	}
+}
+
+func isMaintenanceExemptPath(path string) bool {
+	switch path {
+	case "/livez", "/readyz", "/api/v1/meta", "/api/v1/status",
+		"/api/v1/auth/bootstrap", "/api/v1/auth/login", "/api/v1/auth/logout",
+		"/api/v1/auth/logout-all", "/api/v1/auth/csrf", "/api/v1/auth/captcha/challenge",
+		"/api/v1/auth/mfa/verify", "/api/v1/handoffs", "/api/v1/handoffs/redeem",
+		"/callbacks/stripe", "/callbacks/ses",
+		"/api/v1/reports", "/api/v1/reports/status":
+		return true
+	}
+	if strings.HasPrefix(path, "/api/v1/workspaces/") &&
+		(strings.HasSuffix(path, "/analytics/summary") || strings.HasSuffix(path, "/analytics/insights")) {
+		return true
+	}
+	return false
+}
+
 // RejectCustomerCookies 用于独立员工 API（18082）：严格拒绝携带客户会话或客户 CSRF Cookie 的请求。
 func RejectCustomerCookies(next http.Handler) http.Handler {
 	customerCookies := []string{

@@ -69,16 +69,17 @@ type InsightsSeriesPoint struct {
 
 // InsightsCountry 为国家级聚合（1 次访问即可点亮地球仪）。
 type InsightsCountry struct {
-	Code      string  `json:"code"`
-	NameZH    string  `json:"name_zh"`
-	Lat       float64 `json:"lat"`
-	Lng       float64 `json:"lng"`
-	Clicks    int64   `json:"clicks"`
-	Views     int64   `json:"views"`
-	Downloads int64   `json:"downloads"`
-	Total     int64   `json:"total"`
-	Bytes     int64   `json:"bytes"`
-	Share     float64 `json:"share"` // 0..100
+	Code          string  `json:"code"`
+	NameZH        string  `json:"name_zh"`
+	Lat           float64 `json:"lat"`
+	Lng           float64 `json:"lng"`
+	LocationKnown bool    `json:"location_known"`
+	Clicks        int64   `json:"clicks"`
+	Views         int64   `json:"views"`
+	Downloads     int64   `json:"downloads"`
+	Total         int64   `json:"total"`
+	Bytes         int64   `json:"bytes"`
+	Share         float64 `json:"share"` // 0..100
 }
 
 // InsightsProvince 为中国省份聚合。
@@ -135,6 +136,7 @@ type InsightsRecentEvent struct {
 // InsightsResponse 为 POST /api/v1/workspaces/{wid}/analytics/insights 的完整响应。
 type InsightsResponse struct {
 	AsOf         string                  `json:"as_of"`
+	TimeZone     string                  `json:"time_zone"`
 	EdgeNode     InsightsEdgeNode        `json:"edge_node"`
 	Totals       InsightsTotals          `json:"totals"`
 	Timeseries   []InsightsSeriesPoint   `json:"timeseries"`
@@ -219,9 +221,22 @@ func round1(v float64) float64 {
 	return math.Round(v*10) / 10
 }
 
-func outcomeLabelZH(code string) string {
+func normalizeOutcomeCode(code string) string {
 	switch strings.ToLower(strings.TrimSpace(code)) {
-	case "ok", "ok_redirect":
+	case "", "ok", "ok_redirect", "redirected", "allowed":
+		return "ok_redirect"
+	case "ok_view", "viewed":
+		return "ok_view"
+	case "ok_download", "downloaded":
+		return "ok_download"
+	default:
+		return strings.ToLower(strings.TrimSpace(code))
+	}
+}
+
+func outcomeLabelZH(code string) string {
+	switch normalizeOutcomeCode(code) {
+	case "ok_redirect":
 		return "正常跳转"
 	case "ok_view":
 		return "正常浏览"
@@ -244,11 +259,191 @@ func outcomeLabelZH(code string) string {
 	case "not_found":
 		return "不存在"
 	default:
-		if code == "" {
+		norm := strings.TrimSpace(code)
+		if norm == "" {
 			return "其他"
 		}
+		return norm
+	}
+}
+
+func normalizeDimensionKey(code string, fallback string) string {
+	norm := strings.ToLower(strings.TrimSpace(code))
+	if norm == "" || norm == "unknown" || norm == "other" {
+		return fallback
+	}
+	return norm
+}
+
+func deviceLabelZH(code string) string {
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case "desktop":
+		return "桌面端"
+	case "mobile":
+		return "移动端"
+	case "tablet":
+		return "平板"
+	case "bot":
+		return "机器人"
+	case "", "unknown", "other":
+		return "其他"
+	default:
 		return code
 	}
+}
+
+func osLabelZH(code string) string {
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case "windows":
+		return "Windows"
+	case "macos":
+		return "macOS"
+	case "linux":
+		return "Linux"
+	case "ios":
+		return "iOS"
+	case "android":
+		return "Android"
+	case "chromeos":
+		return "ChromeOS"
+	case "", "unknown", "other":
+		return "其他"
+	default:
+		return code
+	}
+}
+
+func browserLabelZH(code string) string {
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case "chrome":
+		return "Chrome"
+	case "edge":
+		return "Edge"
+	case "safari":
+		return "Safari"
+	case "firefox":
+		return "Firefox"
+	case "opera":
+		return "Opera"
+	case "wechat":
+		return "微信内置"
+	case "", "unknown", "other":
+		return "其他"
+	default:
+		return code
+	}
+}
+
+func mergeCountsByKey(raw map[string]int64, normFn func(string) string) map[string]int64 {
+	out := make(map[string]int64, len(raw))
+	for k, v := range raw {
+		if v <= 0 {
+			continue
+		}
+		nk := normFn(k)
+		out[nk] += v
+	}
+	return out
+}
+
+func parseCHBool(raw json.RawMessage) bool {
+	s := strings.TrimSpace(string(raw))
+	switch s {
+	case "1", "true", `"1"`, `"true"`, `"TRUE"`:
+		return true
+	default:
+		return false
+	}
+}
+
+func buildRecentEventsSQL(where string) string {
+	// 严禁让 SELECT 别名与原表列重名（如 occurred_at / resource_id / http_status / event_id），
+	// 否则 ClickHouse 在解析 WHERE/ORDER BY 时可能把原列替换为格式化后的 String 导致查询报错返回 0 行。
+	return fmt.Sprintf(`
+SELECT
+    toString(event_id) AS event_id_str,
+    formatDateTime(occurred_at, '%%Y-%%m-%%dT%%H:%%i:%%sZ', 'UTC') AS occurred_at_str,
+    toString(resource_id) AS resource_id_str,
+    kind,
+    event_type,
+    outcome,
+    toInt64(http_status) AS http_status_num,
+    country,
+    region,
+    city,
+    device,
+    browser,
+    toUInt8(is_bot) AS is_bot_num
+FROM analytics_events FINAL
+WHERE %s
+ORDER BY occurred_at DESC
+LIMIT 25
+FORMAT JSONEachRow`, where)
+}
+
+func decodeRecentEventLine(line string) (InsightsRecentEvent, bool) {
+	var r struct {
+		EventID    string          `json:"event_id_str"`
+		OccurredAt string          `json:"occurred_at_str"`
+		ResourceID string          `json:"resource_id_str"`
+		Kind       string          `json:"kind"`
+		EventType  string          `json:"event_type"`
+		Outcome    string          `json:"outcome"`
+		HTTPStatus json.Number     `json:"http_status_num"`
+		Country    string          `json:"country"`
+		Region     string          `json:"region"`
+		City       string          `json:"city"`
+		Device     string          `json:"device"`
+		Browser    string          `json:"browser"`
+		IsBot      json.RawMessage `json:"is_bot_num"`
+		// 兼容旧测试/查询列名
+		LegacyEventID    string          `json:"event_id"`
+		LegacyOccurredAt string          `json:"occurred_at"`
+		LegacyResourceID string          `json:"resource_id"`
+		LegacyHTTPStatus json.Number     `json:"http_status"`
+		LegacyIsBot      json.RawMessage `json:"is_bot"`
+	}
+	if err := json.Unmarshal([]byte(line), &r); err != nil {
+		return InsightsRecentEvent{}, false
+	}
+	eventID := r.EventID
+	if eventID == "" {
+		eventID = r.LegacyEventID
+	}
+	occAt := r.OccurredAt
+	if occAt == "" {
+		occAt = r.LegacyOccurredAt
+	}
+	resID := r.ResourceID
+	if resID == "" {
+		resID = r.LegacyResourceID
+	}
+	httpNum := r.HTTPStatus
+	if httpNum == "" {
+		httpNum = r.LegacyHTTPStatus
+	}
+	st, _ := parseCHInt64(httpNum)
+	isBotRaw := r.IsBot
+	if len(isBotRaw) == 0 {
+		isBotRaw = r.LegacyIsBot
+	}
+	cInfo := analytics.LookupCountry(r.Country)
+	return InsightsRecentEvent{
+		EventID:    eventID,
+		OccurredAt: occAt,
+		ResourceID: resID,
+		Kind:       r.Kind,
+		EventType:  r.EventType,
+		Outcome:    normalizeOutcomeCode(r.Outcome),
+		HTTPStatus: int(st),
+		Country:    cInfo.Code,
+		CountryZH:  cInfo.NameZH,
+		Region:     r.Region,
+		City:       r.City,
+		Device:     deviceLabelZH(r.Device),
+		Browser:    browserLabelZH(r.Browser),
+		IsBot:      parseCHBool(isBotRaw),
+	}, true
 }
 
 func buildWhereConditions(wid uuid.UUID, fromT, toT time.Time, resID, domID *uuid.UUID, includeBots bool) string {
@@ -556,15 +751,16 @@ FORMAT JSONEachRow`, where)
 				}
 				info := analytics.LookupCountry(r.Code)
 				countries = append(countries, InsightsCountry{
-					Code:      info.Code,
-					NameZH:    info.NameZH,
-					Lat:       info.Lat,
-					Lng:       info.Lng,
-					Clicks:    cVal,
-					Views:     vVal,
-					Downloads: dVal,
-					Total:     tot,
-					Bytes:     bVal,
+					Code:          info.Code,
+					NameZH:        info.NameZH,
+					Lat:           info.Lat,
+					Lng:           info.Lng,
+					LocationKnown: info.LocationKnown,
+					Clicks:        cVal,
+					Views:         vVal,
+					Downloads:     dVal,
+					Total:         tot,
+					Bytes:         bVal,
 				})
 				countryTotal += tot
 			}
@@ -673,10 +869,10 @@ FORMAT JSONEachRow`, expr, where, extraCond)
 		return m
 	}
 
-	outcomes := toDimensionItems(queryCountMap("if(outcome = '', 'ok', outcome)", ""), outcomeLabelZH, 20)
-	devices := toDimensionItems(queryCountMap("if(device = '', 'unknown', device)", "AND event_type != 'status'"), nil, 10)
-	oses := toDimensionItems(queryCountMap("if(os = '', 'other', os)", "AND event_type != 'status'"), nil, 10)
-	browsers := toDimensionItems(queryCountMap("if(browser = '', 'other', browser)", "AND event_type != 'status'"), nil, 10)
+	outcomes := toDimensionItems(mergeCountsByKey(queryCountMap("if(outcome = '', 'ok', outcome)", ""), normalizeOutcomeCode), outcomeLabelZH, 20)
+	devices := toDimensionItems(mergeCountsByKey(queryCountMap("if(device = '', 'unknown', device)", "AND event_type != 'status'"), func(k string) string { return normalizeDimensionKey(k, "other") }), deviceLabelZH, 10)
+	oses := toDimensionItems(mergeCountsByKey(queryCountMap("if(os = '', 'other', os)", "AND event_type != 'status'"), func(k string) string { return normalizeDimensionKey(k, "other") }), osLabelZH, 10)
+	browsers := toDimensionItems(mergeCountsByKey(queryCountMap("if(browser = '', 'other', browser)", "AND event_type != 'status'"), func(k string) string { return normalizeDimensionKey(k, "other") }), browserLabelZH, 10)
 	referers := toDimensionItems(queryCountMap("if(referer_host = '', '直接访问', referer_host)", "AND event_type != 'status'"), nil, 15)
 	utmSources := toDimensionItems(queryCountMap("if(utm_source = '', '无', utm_source)", "AND event_type != 'status'"), nil, 15)
 
@@ -727,69 +923,18 @@ FORMAT JSONEachRow`, where)
 		}
 	}
 
-	// 8. 最近 25 条脱敏动态流
+	// 8. 最近 25 条脱敏动态流（严格使用与主汇总一致的筛选条件 where，N06）
 	recentEvents := make([]InsightsRecentEvent, 0)
-	recentSQL := fmt.Sprintf(`
-SELECT
-    toString(event_id) AS event_id,
-    formatDateTime(occurred_at, '%%Y-%%m-%%dT%%H:%%i:%%sZ', 'UTC') AS occurred_at,
-    toString(resource_id) AS resource_id,
-    kind,
-    event_type,
-    outcome,
-    toInt64(http_status) AS http_status,
-    country,
-    region,
-    city,
-    device,
-    browser,
-    is_bot
-FROM analytics_events FINAL
-WHERE %s
-ORDER BY occurred_at DESC
-LIMIT 25
-FORMAT JSONEachRow`, whereWithBots)
+	recentSQL := buildRecentEventsSQL(where)
 	if rawEv, err := s.queryCHRaw(ctx, recentSQL); err == nil {
 		for _, line := range strings.Split(strings.TrimSpace(string(rawEv)), "\n") {
 			line = strings.TrimSpace(line)
 			if line == "" {
 				continue
 			}
-			var r struct {
-				EventID    string      `json:"event_id"`
-				OccurredAt string      `json:"occurred_at"`
-				ResourceID string      `json:"resource_id"`
-				Kind       string      `json:"kind"`
-				EventType  string      `json:"event_type"`
-				Outcome    string      `json:"outcome"`
-				HTTPStatus json.Number `json:"http_status"`
-				Country    string      `json:"country"`
-				Region     string      `json:"region"`
-				City       string      `json:"city"`
-				Device     string      `json:"device"`
-				Browser    string      `json:"browser"`
-				IsBot      uint8       `json:"is_bot"`
-			}
-			if json.Unmarshal([]byte(line), &r) == nil {
-				st, _ := parseCHInt64(r.HTTPStatus)
-				cInfo := analytics.LookupCountry(r.Country)
-				recentEvents = append(recentEvents, InsightsRecentEvent{
-					EventID:    r.EventID,
-					OccurredAt: r.OccurredAt,
-					ResourceID: r.ResourceID,
-					Kind:       r.Kind,
-					EventType:  r.EventType,
-					Outcome:    r.Outcome,
-					HTTPStatus: int(st),
-					Country:    cInfo.Code,
-					CountryZH:  cInfo.NameZH,
-					Region:     r.Region,
-					City:       r.City,
-					Device:     r.Device,
-					Browser:    r.Browser,
-					IsBot:      r.IsBot == 1,
-				})
-				topIDs = append(topIDs, r.ResourceID)
+			if ev, ok := decodeRecentEventLine(line); ok {
+				recentEvents = append(recentEvents, ev)
+				topIDs = append(topIDs, ev.ResourceID)
 			}
 		}
 	}
@@ -817,6 +962,7 @@ FORMAT JSONEachRow`, whereWithBots)
 
 	httpx.WriteJSON(w, http.StatusOK, InsightsResponse{
 		AsOf:         time.Now().UTC().Format(time.RFC3339),
+		TimeZone:     "UTC",
 		EdgeNode:     s.edgeNodeMeta(),
 		Totals:       totals,
 		Timeseries:   timeseries,
