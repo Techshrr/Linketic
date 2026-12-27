@@ -78,8 +78,10 @@ type AnalyticsHandlers interface {
 	HandleDownloadExport(w http.ResponseWriter, r *http.Request)
 }
 
-// BillingHandlers 定义工作空间计费视图、沙箱结账/取消/恢复/退款与 Stripe 签名回调。
+// BillingHandlers 定义工作空间计费视图、跨站套餐选择引用、沙箱结账/取消/恢复/退款与 Stripe 签名回调。
 type BillingHandlers interface {
+	HandleCreatePlanIntent(w http.ResponseWriter, r *http.Request)
+	HandleGetPlanIntent(w http.ResponseWriter, r *http.Request)
 	HandleGetBill(w http.ResponseWriter, r *http.Request)
 	HandleListInvoices(w http.ResponseWriter, r *http.Request)
 	HandleGetInvoiceReceipt(w http.ResponseWriter, r *http.Request)
@@ -435,6 +437,10 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 			api.Get("/legal", deps.Auth.HandleListPolicies)
 			if deps.Resources != nil {
 				api.Get("/plans", deps.Resources.HandleListPlans)
+			}
+			if deps.Billing != nil {
+				api.Post("/plan-intents", deps.Billing.HandleCreatePlanIntent)
+				api.Get("/plan-intents/{token}", deps.Billing.HandleGetPlanIntent)
 			}
 			api.Post("/auth/register", deps.Auth.HandleRegister)
 			api.Post("/auth/email/verify", deps.Auth.HandleVerifyEmail)
