@@ -204,8 +204,8 @@ const RELEASES = [
     </p>
 
     <div class="changelog-list">
-      {RELEASES.map((rel) => (
-        <section class="changelog-item">
+      {RELEASES.map((rel, idx) => (
+        <section class="changelog-item" data-lk-reveal={idx >= 2 ? "" : undefined}>
           <div class="changelog-head">
             <h2>{rel.title}</h2>
             <StatusBadge tone={rel.tone} icon={rel.icon} label={rel.version} />

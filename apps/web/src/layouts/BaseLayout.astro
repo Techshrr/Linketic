@@ -116,8 +116,8 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#f7f8fa" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#090b10" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#08090a" media="(prefers-color-scheme: dark)" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <title>{title}</title>
@@ -165,7 +165,7 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
       })();
     </script>
   </head>
-  <body class={heroOverDark ? "has-hero-stage" : undefined}>
+  <body class={heroOverDark ? "has-hero-stage lk-noise-overlay" : "lk-noise-overlay"}>
     <div id="lk-read-progress" class="lk-read-progress" aria-hidden="true"></div>
     <a class="lk-skip-link" href="#main-content">跳到主要内容</a>
     <div class="site-shell">
@@ -184,9 +184,10 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
       <footer class="site-footer">
         <div class="site-container site-footer-main">
           <div class="site-footer-brand-col">
-            <a href="/" class="lk-brand site-footer-brand">
+            <a href="/" class="lk-brand site-footer-brand" data-footer-brand-link>
               <svg
                 class="lk-brand-glyph"
+                data-footer-brand-glyph
                 viewBox="0 0 24 24"
                 width="20"
                 height="20"
@@ -202,7 +203,7 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
                 <path d="M11 7.2 12.6 5.6a3.9 3.9 0 0 1 5.5 5.5L16.5 12.7" />
                 <path d="M13 16.8 11.4 18.4a3.9 3.9 0 0 1-5.5-5.5l1.6-1.6" />
               </svg>
-              <span>Linketic</span>
+              <span data-footer-brand-name>Linketic</span>
             </a>
             <p class="site-footer-copy">一个链接，分享网址、文件、文本和主页。</p>
             <a href="/status" class="site-footer-status">
@@ -271,6 +272,18 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
         description?: string;
       }
 
+      interface PublicBrandAssets {
+        logo_light_url?: string;
+        logo_dark_url?: string;
+        favicon_url?: string;
+        og_image_url?: string;
+      }
+
+      interface PublicMetaConfig {
+        brand_name?: string;
+        brand_assets?: PublicBrandAssets;
+      }
+
       interface PublicSEOConfig {
         site_title?: string;
         title_template?: string;
@@ -284,8 +297,118 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
         google_site_verification?: string;
         bing_site_verification?: string;
         baidu_site_verification?: string;
+        brand_assets?: PublicBrandAssets;
         page_overrides?: SEOPageOverride[];
       }
+
+      function sanitizeAssetUrl(raw?: string | null): string | undefined {
+        if (typeof raw !== "string") return undefined;
+        const trimmed = raw.trim();
+        if (!trimmed) return undefined;
+        if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return trimmed;
+        try {
+          const parsed = new URL(trimmed);
+          if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+            return parsed.toString();
+          }
+        } catch {
+          return undefined;
+        }
+        return undefined;
+      }
+
+      function upsertFavicon(rawUrl?: string): void {
+        const safeUrl = sanitizeAssetUrl(rawUrl);
+        if (!safeUrl) return;
+        let link = document.head.querySelector<HTMLLinkElement>('link[rel="icon"]');
+        if (!link) {
+          link = document.createElement("link");
+          link.rel = "icon";
+          document.head.appendChild(link);
+        }
+        if (link.getAttribute("href") !== safeUrl) {
+          link.setAttribute("href", safeUrl);
+          link.removeAttribute("type");
+        }
+      }
+
+      let currentBrandName = "Linketic";
+      let currentBrandAssets: PublicBrandAssets = {};
+      let failedFooterLogoUrl: string | null = null;
+
+      function applyFooterBrand(): void {
+        const glyphSvg = document.querySelector<SVGElement>("[data-footer-brand-glyph]");
+        const nameEl = document.querySelector<HTMLElement>("[data-footer-brand-name]");
+        const linkEl = document.querySelector<HTMLAnchorElement>("[data-footer-brand-link]");
+        const copyrightEl = document.querySelector<HTMLElement>("[data-footer-copyright]");
+
+        const name = (currentBrandName || "").trim() || "Linketic";
+        if (nameEl) nameEl.textContent = name;
+        if (linkEl) linkEl.setAttribute("aria-label", `${name} 首页`);
+        if (copyrightEl) {
+          const runtimeLocal =
+            window.location.hostname === "localhost" ||
+            window.location.hostname === "127.0.0.1" ||
+            window.location.hostname === "::1" ||
+            window.location.hostname === "[::1]";
+          copyrightEl.textContent = runtimeLocal ? `© ${name} 开发预览环境` : `© ${name}`;
+        }
+
+        const theme =
+          document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+        const lightUrl = sanitizeAssetUrl(currentBrandAssets.logo_light_url);
+        const darkUrl = sanitizeAssetUrl(currentBrandAssets.logo_dark_url);
+        const targetUrl = theme === "dark" ? darkUrl || lightUrl : lightUrl;
+
+        if (linkEl && glyphSvg && nameEl) {
+          let logoImg = linkEl.querySelector<HTMLImageElement>("[data-footer-brand-logo]");
+          if (targetUrl && failedFooterLogoUrl !== targetUrl) {
+            if (!logoImg) {
+              logoImg = document.createElement("img");
+              logoImg.className = "lk-brand-logo-img";
+              logoImg.setAttribute("data-footer-brand-logo", "");
+              logoImg.decoding = "async";
+              linkEl.insertBefore(logoImg, glyphSvg);
+            }
+            if (logoImg.getAttribute("src") !== targetUrl) {
+              logoImg.src = targetUrl;
+            }
+            logoImg.alt = name;
+            logoImg.hidden = false;
+            glyphSvg.style.display = "none";
+            nameEl.style.display = "none";
+            logoImg.onerror = () => {
+              failedFooterLogoUrl = targetUrl;
+              logoImg?.remove();
+              glyphSvg.style.display = "";
+              nameEl.style.display = "";
+            };
+          } else {
+            logoImg?.remove();
+            glyphSvg.style.display = "";
+            nameEl.style.display = "";
+          }
+        }
+      }
+
+      function mergeBrandAssets(next?: PublicBrandAssets): void {
+        if (!next || typeof next !== "object") return;
+        const merged: PublicBrandAssets = { ...currentBrandAssets };
+        if (sanitizeAssetUrl(next.logo_light_url)) merged.logo_light_url = next.logo_light_url;
+        if (sanitizeAssetUrl(next.logo_dark_url)) merged.logo_dark_url = next.logo_dark_url;
+        if (sanitizeAssetUrl(next.favicon_url)) merged.favicon_url = next.favicon_url;
+        if (sanitizeAssetUrl(next.og_image_url)) merged.og_image_url = next.og_image_url;
+        currentBrandAssets = merged;
+        if (merged.favicon_url) upsertFavicon(merged.favicon_url);
+        applyFooterBrand();
+      }
+
+      const themeObserver = new MutationObserver(() => applyFooterBrand());
+      themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-theme"],
+      });
+      window.addEventListener("lk-theme-change", applyFooterBrand);
 
       function normalizeSeoPath(p: string): string {
         const clean = (p || "/").split("?")[0] || "/";
@@ -420,9 +543,34 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
               if (data.baidu_site_verification?.trim()) {
                 upsertMeta("name", "baidu-site-verification", data.baidu_site_verification);
               }
+              if (data.brand_assets) {
+                mergeBrandAssets(data.brand_assets);
+              }
             })
             .catch(() => {
               // 静默降级：保留静态默认 SEO 标签，零控制台报错
+            });
+
+          // 同步拉取同源 /api/v1/meta 获取最新品牌名与页脚/Favicon 资产
+          fetch("/api/v1/meta", {
+            method: "GET",
+            headers: { Accept: "application/json" },
+          })
+            .then((res) => (res.ok ? res.json() : null))
+            .then((meta: PublicMetaConfig | null) => {
+              if (!meta || typeof meta !== "object") return;
+              if (typeof meta.brand_name === "string" && meta.brand_name.trim()) {
+                currentBrandName = meta.brand_name.trim();
+                upsertMeta("property", "og:site_name", currentBrandName);
+              }
+              if (meta.brand_assets) {
+                mergeBrandAssets(meta.brand_assets);
+              } else {
+                applyFooterBrand();
+              }
+            })
+            .catch(() => {
+              // 静默降级：保留默认品牌标与名称，零控制台报错
             });
         } catch {
           // 静默降级

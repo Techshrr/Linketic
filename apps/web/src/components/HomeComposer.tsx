@@ -15,6 +15,7 @@ import {
 } from "@linketic/ui";
 
 import { getRuntimeConfig } from "../lib/runtimeConfig";
+import { getDashboardHref, useAuthSession } from "../lib/session";
 
 type ComposerTab = "url" | "file" | "text" | "bio";
 
@@ -256,8 +257,11 @@ export function HomeComposer({
     if (rc.webOrigin) setEffectiveWebOrigin(rc.webOrigin.replace(/\/+$/, ""));
   }, []);
 
-  const normalizedOrigin = effectiveAppOrigin.replace(/\/$/, "");
+  const { session } = useAuthSession(effectiveAppOrigin);
+  const normalizedOrigin = effectiveAppOrigin.replace(/\/+$/, "");
   const loginHref = `${normalizedOrigin}/login`;
+  const dashboardHref = getDashboardHref(normalizedOrigin, session.default_workspace_slug);
+  const isAuthenticated = session.authenticated;
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -753,8 +757,8 @@ export function HomeComposer({
               </div>
               <div className="composer-actions-row">
                 <p className="composer-privacy-note">对象与外链独立启停，撤回不丢原文件。</p>
-                <a href={loginHref} className="lk-btn lk-btn-primary lk-btn-sm">
-                  <span className="lk-btn-label">登录并继续</span>
+                <a href={isAuthenticated ? dashboardHref : loginHref} className="lk-btn lk-btn-primary lk-btn-sm">
+                  <span className="lk-btn-label">{isAuthenticated ? "前往控制台" : "登录并继续"}</span>
                 </a>
               </div>
             </div>
@@ -790,8 +794,8 @@ export function HomeComposer({
               </Field>
               <div className="composer-actions-row">
                 <p className="composer-privacy-note">支持单次确认消费，防止邮件网关预取误毁。</p>
-                <a href={loginHref} className="lk-btn lk-btn-primary lk-btn-sm">
-                  <span className="lk-btn-label">登录并继续</span>
+                <a href={isAuthenticated ? dashboardHref : loginHref} className="lk-btn lk-btn-primary lk-btn-sm">
+                  <span className="lk-btn-label">{isAuthenticated ? "前往控制台" : "登录并继续"}</span>
                 </a>
               </div>
             </div>
@@ -845,8 +849,8 @@ export function HomeComposer({
                     深色预览
                   </button>
                 </div>
-                <a href={loginHref} className="lk-btn lk-btn-primary lk-btn-sm">
-                  <span className="lk-btn-label">登录并继续</span>
+                <a href={isAuthenticated ? dashboardHref : loginHref} className="lk-btn lk-btn-primary lk-btn-sm">
+                  <span className="lk-btn-label">{isAuthenticated ? "前往控制台" : "登录并继续"}</span>
                 </a>
               </div>
             </div>
@@ -904,7 +908,7 @@ export function HomeComposer({
                       size={108}
                       quietZone={4}
                       fgColor="#0b1224"
-                      bgColor="#ffffff"
+                      bgColor="transparent"
                       className="live-qr-svg"
                       ariaLabel={`实时可扫描二维码，编码内容：${qrValue}`}
                     />
@@ -931,18 +935,31 @@ export function HomeComposer({
 
                 <div className="live-card-foot">
                   {preview ? (
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      fullWidth
-                      pending={handoffPending}
-                      loadingLabel="正在创建安全交接…"
-                      onClick={() => {
-                        void handleHandoff();
-                      }}
-                    >
-                      登录并继续
-                    </Button>
+                    isAuthenticated ? (
+                      <a href={dashboardHref} className="lk-btn lk-btn-primary lk-btn-sm lk-btn-full">
+                        <span className="lk-btn-label">前往控制台创建此短链</span>
+                      </a>
+                    ) : (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        fullWidth
+                        pending={handoffPending}
+                        loadingLabel="正在创建安全交接…"
+                        onClick={() => {
+                          void handleHandoff();
+                        }}
+                      >
+                        登录并继续
+                      </Button>
+                    )
+                  ) : isAuthenticated ? (
+                    <div className="live-foot-authed">
+                      <span className="live-foot-hint">您已登录，可直达控制台正式创建与管理。</span>
+                      <a href={dashboardHref} className="lk-btn lk-btn-secondary lk-btn-sm">
+                        <span className="lk-btn-label">进入控制台</span>
+                      </a>
+                    </div>
                   ) : (
                     <p className="live-foot-hint">
                       输入网址并点击「预览短链」即可锁定参数，或直接切换上方标签体验文件 / 密文 / 3D 主页。
