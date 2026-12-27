@@ -117,8 +117,8 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#f4f6fa" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#08090a" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#09090b" media="(prefers-color-scheme: dark)" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <title>{title}</title>
@@ -177,7 +177,7 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
             "lk_theme=" + theme + "; Path=/; Max-Age=31536000; SameSite=Lax" + domainPart;
           var metaLight = document.querySelector('meta[name="theme-color"]');
           if (metaLight && !metaLight.getAttribute("media")) {
-            metaLight.setAttribute("content", theme === "dark" ? "#08090a" : "#f4f6fa");
+            metaLight.setAttribute("content", theme === "dark" ? "#09090b" : "#fafafa");
           }
         } catch (e) {
           document.documentElement.setAttribute("data-theme", "light");
@@ -189,6 +189,7 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
     <div id="lk-read-progress" class="lk-read-progress" aria-hidden="true"></div>
     <a class="lk-skip-link" href="#main-content">跳到主要内容</a>
     <div class="site-shell">
+      <div class="site-arch-rails" aria-hidden="true"></div>
       <AmbientCanvas client:idle />
       <SiteHeader
         client:load

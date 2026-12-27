@@ -1,10 +1,11 @@
 /**
- * Linketic 轻量滚动交互与光学聚光灯脚本（v1.2.1）：
+ * Linketic 大厂级渐入渐出与交互动效编排脚本（v1.2.2）：
  * 1. 顶部 2px GPU scaleX 滚动阅读进度条（#lk-read-progress）
- * 2. 滚动进入视口渐现（[data-lk-reveal]）：
- *    - 首屏与接近视口元素立即显现，杜绝滚屏空白空盒
- *    - 配备宽松预触发 margin + scroll/resize 扫掠 + 兜底 reveal，确保任何滚速都不会停留在 opacity: 0
- * 3. 光学鼠标跟随聚光灯（[data-lk-spotlight]）：仅桌面精细指针 + 非减弱动效下生效
+ * 2. 全局滚动渐入（[data-lk-reveal] + 自动同组错峰 60ms cascade）：
+ *    - 视口内首屏元素立即显现，杜绝白屏空盒
+ *    - IntersectionObserver + scroll/resize 扫掠 + 安全兜底超时，确保任何滚速都顺滑落定
+ *    - 入场动画完成后 CSS 回到 transform: none，100% 保证 Windows HiDPI 文字锐利不模糊
+ * 3. 卡片鼠标微光追踪（[data-lk-spotlight]）：纯 --mx/--my 径向受光，零 hover transform
  */
 
 const REDUCED_QUERY = "(prefers-reduced-motion: reduce)";
@@ -41,8 +42,43 @@ function initReadProgress(): void {
   window.addEventListener("resize", schedule, { passive: true });
 }
 
+function assignAutoCascade(nodes: HTMLElement[]): void {
+  // 对同父容器下的连续 reveal 元素自动分配 60ms 错峰延迟（若已显式声明 data-lk-stagger 则优先保留）
+  const siblingsMap = new Map<Element, HTMLElement[]>();
+  for (const el of nodes) {
+    const parent = el.parentElement;
+    if (!parent) continue;
+    const list = siblingsMap.get(parent) ?? [];
+    list.push(el);
+    siblingsMap.set(parent, list);
+  }
+  for (const group of siblingsMap.values()) {
+    group.forEach((el, idx) => {
+      if (el.dataset.lkStagger !== undefined) {
+        const delay = Math.min(360, Math.max(0, Number(el.dataset.lkStagger) * 60));
+        el.style.setProperty("--lk-stagger-delay", `${delay}ms`);
+      } else if (group.length > 1) {
+        const delay = Math.min(300, idx * 60);
+        el.style.setProperty("--lk-stagger-delay", `${delay}ms`);
+      }
+    });
+  }
+}
+
 function initReveals(): void {
-  const nodes = Array.from(document.querySelectorAll<HTMLElement>("[data-lk-reveal]"));
+  // 自动为未显式标记的卡片组补充渐入能力，覆盖首页与各内页
+  const explicit = Array.from(document.querySelectorAll<HTMLElement>("[data-lk-reveal]"));
+  const autoTargets = Array.from(
+    document.querySelectorAll<HTMLElement>(
+      ".bento-card, .matrix-group-row, .policy-card, .step-card, .changelog-item, .pricing-matrix-section",
+    ),
+  ).filter((el) => !el.hasAttribute("data-lk-reveal") && !el.closest("[data-lk-reveal]"));
+
+  for (const el of autoTargets) {
+    el.setAttribute("data-lk-reveal", "");
+  }
+
+  const nodes = [...explicit, ...autoTargets];
   if (nodes.length === 0) return;
 
   if (prefersReducedMotion() || typeof IntersectionObserver === "undefined") {
@@ -52,21 +88,17 @@ function initReveals(): void {
     return;
   }
 
+  assignAutoCascade(nodes);
+
   const vh = window.innerHeight || document.documentElement.clientHeight || 900;
   const pending: HTMLElement[] = [];
 
   for (const el of nodes) {
     const rect = el.getBoundingClientRect();
-    // 扩大初始立即可见范围：视口内及下方 120px 内的区块不隐藏
-    if (rect.top <= vh + 120) {
+    if (rect.top <= vh + 48) {
       el.dataset.lkRevealState = "visible";
     } else {
       el.dataset.lkRevealState = "pending";
-      const stagger = el.dataset.lkStagger;
-      if (stagger) {
-        const delay = Math.min(260, Math.max(0, Number(stagger) * 55));
-        el.style.setProperty("--lk-stagger-delay", `${delay}ms`);
-      }
       pending.push(el);
     }
   }
@@ -84,12 +116,12 @@ function initReveals(): void {
   const observer = new IntersectionObserver(
     (entries) => {
       for (const entry of entries) {
-        if (entry.isIntersecting || entry.boundingClientRect.top <= (window.innerHeight || 900) + 120) {
+        if (entry.isIntersecting || entry.boundingClientRect.top <= (window.innerHeight || 900) + 60) {
           reveal(entry.target as HTMLElement);
         }
       }
     },
-    { threshold: 0, rootMargin: "0px 0px 120px 0px" },
+    { threshold: 0.04, rootMargin: "0px 0px 48px 0px" },
   );
 
   for (const el of pending) {
@@ -102,7 +134,7 @@ function initReveals(): void {
     const curVh = window.innerHeight || document.documentElement.clientHeight || 900;
     for (const el of Array.from(remaining)) {
       const rect = el.getBoundingClientRect();
-      if (rect.top <= curVh + 120 || rect.bottom <= 0) {
+      if (rect.top <= curVh + 64 || rect.bottom <= 0) {
         reveal(el);
       }
     }
@@ -118,6 +150,16 @@ function initReveals(): void {
 
   window.addEventListener("scroll", scheduleSweep, { passive: true });
   window.addEventListener("resize", scheduleSweep, { passive: true });
+
+  // 安全兜底：确保任何极端场景下都不永久隐藏元素
+  window.setTimeout(() => {
+    for (const el of Array.from(remaining)) {
+      const rect = el.getBoundingClientRect();
+      if (rect.top <= (window.innerHeight || 900) + 120) {
+        reveal(el);
+      }
+    }
+  }, 1600);
 }
 
 function initSpotlights(): void {
@@ -126,7 +168,7 @@ function initSpotlights(): void {
 
   const targets = Array.from(
     document.querySelectorAll<HTMLElement>(
-      ".bento-card, .matrix-cell, .arch-card, .plan-card, .step-card, .closing-card",
+      ".bento-card, .matrix-cell, .arch-card, .plan-card, .step-card, .closing-card, .policy-card, .changelog-item",
     ),
   );
   if (targets.length === 0) return;

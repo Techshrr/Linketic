@@ -35,12 +35,10 @@ export function DynamicLinkDemo() {
       <div className="demo-stage-grid" aria-hidden="true" />
       <div className="micro-demo" aria-label="动态短链改目标不换码演示">
         <div className="micro-demo-chrome">
-          <div className="micro-demo-dots" aria-hidden="true">
-            <span />
-            <span />
-            <span />
-          </div>
-          <span className="micro-demo-title lk-mono">短链规则 · 实时演示</span>
+          <span className="micro-demo-title lk-mono">
+            <span className="micro-demo-status-dot" aria-hidden="true" />
+            <span>短链规则 · 实时演示</span>
+          </span>
           <div className="micro-demo-seg" role="group" aria-label="选择演示目标地址">
             {LINK_TARGETS.map((item) => (
               <button
@@ -109,12 +107,10 @@ export function FileDecoupleDemo() {
       <div className="demo-stage-grid" aria-hidden="true" />
       <div className="micro-demo" aria-label="文件对象与公开外链解耦演示">
         <div className="micro-demo-chrome">
-          <div className="micro-demo-dots" aria-hidden="true">
-            <span />
-            <span />
-            <span />
-          </div>
-          <span className="micro-demo-title lk-mono">release-package-v1.zip</span>
+          <span className="micro-demo-title lk-mono">
+            <span className="micro-demo-status-dot" aria-hidden="true" />
+            <span>release-package-v1.zip</span>
+          </span>
           <button
             type="button"
             className="lk-btn lk-btn-secondary lk-btn-sm"
@@ -178,11 +174,6 @@ export function BurnAndBioDemo() {
       <div className="demo-stage-grid" aria-hidden="true" />
       <div className="micro-demo" aria-label="阅后即焚与个人主页双主题演示">
         <div className="micro-demo-chrome">
-          <div className="micro-demo-dots" aria-hidden="true">
-            <span />
-            <span />
-            <span />
-          </div>
           <div className="micro-demo-seg" role="group" aria-label="选择演示功能">
             <button
               type="button"

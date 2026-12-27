@@ -478,10 +478,12 @@ function SiteHeaderInner({
             {showMaintenance ? (
               <div className="site-banner site-banner-maintenance" role="alert">
                 <div className="site-banner-inner">
-                  <Icon name="warning" size={14} className="site-banner-icon" />
+                  <span className="site-banner-icon-wrap" aria-hidden="true">
+                    <Icon name="warning" size={16} className="site-banner-icon" />
+                  </span>
                   <span className="site-banner-badge">维护模式</span>
                   <span className="site-banner-text">{maintenanceText}</span>
-                  <a href="/status" className="site-banner-link">
+                  <a href="/status" className="site-banner-cta">
                     查看服务状态
                   </a>
                 </div>
@@ -491,16 +493,31 @@ function SiteHeaderInner({
             {showAnnouncement ? (
               <div className="site-banner site-banner-announcement" role="status">
                 <div className="site-banner-inner">
-                  <Icon name="notification" size={14} className="site-banner-icon" />
+                  <span className="site-banner-icon-wrap" aria-hidden="true">
+                    <svg
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.1"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="site-banner-icon"
+                    >
+                      <path d="m3 11 18-5v12L3 14v-3z" />
+                      <path d="M11.6 16.8a3 3 0 1 1-5.8-1.6" />
+                    </svg>
+                  </span>
                   <span className="site-banner-text">{announcementText}</span>
                   {announcementUrl ? (
                     <a
                       href={announcementUrl}
-                      className="site-banner-link"
+                      className="site-banner-cta"
                       target={announcementUrl.startsWith("http") ? "_blank" : undefined}
                       rel={announcementUrl.startsWith("http") ? "noopener noreferrer" : undefined}
                     >
-                      了解详情
+                      查看详情
                     </a>
                   ) : null}
                 </div>
@@ -510,7 +527,7 @@ function SiteHeaderInner({
                   aria-label="关闭公告横幅"
                   onClick={handleDismissAnnouncement}
                 >
-                  <X size={14} strokeWidth={2} aria-hidden="true" />
+                  <X size={16} strokeWidth={2.2} aria-hidden="true" />
                 </button>
               </div>
             ) : null}
