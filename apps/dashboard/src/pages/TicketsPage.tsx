@@ -4,17 +4,18 @@ import { Link } from "@tanstack/react-router";
 import {
   Alert,
   Button,
+  DetailPanelSkeleton,
   EmptyState,
   Field,
+  ListSkeleton,
   Select,
   Skeleton,
   StatusBadge,
-  TableSkeleton,
   TextArea,
   TextInput,
   useFeedback,
 } from "@linketic/ui";
-import { DashboardShell } from "../components/DashboardShell";
+import { DashboardShell, SupportSubtabs } from "../components/DashboardShell";
 import {
   createCustomerTicket,
   formatApiError,
@@ -96,25 +97,8 @@ function commentAuthorLabel(c: CustomerTicketComment): string {
 
 function TicketDetailSkeleton() {
   return (
-    <div className="dash-panel space-y-5 p-6" aria-busy="true" aria-label="正在加载工单详情">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] pb-4">
-        <div className="space-y-2">
-          <Skeleton width={160} height={14} />
-          <Skeleton width={280} height={22} />
-        </div>
-        <Skeleton width={88} height={24} radius={6} />
-      </div>
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Skeleton height={44} radius={10} />
-        <Skeleton height={44} radius={10} />
-        <Skeleton height={44} radius={10} />
-      </div>
-      <Skeleton lines={4} height={15} />
-      <div className="space-y-3 border-t border-[var(--line)] pt-4">
-        <Skeleton width={120} height={16} />
-        <Skeleton height={68} radius={10} />
-        <Skeleton height={68} radius={10} />
-      </div>
+    <div className="dash-panel p-6" aria-busy="true" aria-label="正在加载工单详情">
+      <DetailPanelSkeleton />
     </div>
   );
 }
@@ -294,11 +278,12 @@ export function TicketsPage() {
       title="工单支持"
       subtitle="提交技术、域名、账单或账号问题"
       actions={
-        <div className="flex w-full flex-wrap items-center justify-between gap-3">
-          <p className="text-xs text-[var(--muted)]">
-            处理进度同步邮件通知；如为资源误判复核，请前往「申诉记录」。
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-col gap-3">
+          <SupportSubtabs />
+          <div className="flex w-full flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-[var(--muted)]">
+              处理进度同步邮件通知；如为资源误判复核，可切换上方「申诉记录」。
+            </p>
             <Button
               variant={createOpen ? "secondary" : "primary"}
               size="sm"
@@ -306,9 +291,6 @@ export function TicketsPage() {
             >
               {createOpen ? "收起新建表单" : "新建工单"}
             </Button>
-            <Link to="/appeals" className="lk-btn lk-btn-ghost lk-btn-sm no-underline">
-              申诉记录
-            </Link>
           </div>
         </div>
       }
@@ -509,7 +491,7 @@ export function TicketsPage() {
               </div>
             ) : ticketsQuery.isLoading ? (
               <div className="p-4">
-                <TableSkeleton rows={5} cols={2} />
+                <ListSkeleton rows={5} showAvatar={false} />
               </div>
             ) : filteredItems.length === 0 ? (
               <div className="p-6">

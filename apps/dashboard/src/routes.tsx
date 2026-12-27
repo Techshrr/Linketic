@@ -18,6 +18,7 @@ import {
   EmptyState,
   Field,
   Icon,
+  ListSkeleton,
   PageSkeleton,
   PasswordInput,
   PasswordStrengthMeter,
@@ -411,8 +412,8 @@ function HomePage() {
             </div>
 
             {resourcesQuery.isLoading ? (
-              <div className="space-y-3 p-5">
-                <CardGridSkeleton count={2} />
+              <div className="p-5">
+                <ListSkeleton rows={4} showAvatar />
               </div>
             ) : resourcesQuery.isError ? (
               <div className="p-6">
@@ -514,7 +515,7 @@ function HomePage() {
               </div>
 
               {billQuery.isLoading ? (
-                <CardGridSkeleton count={2} />
+                <ListSkeleton rows={3} showAvatar={false} />
               ) : usageItems.length === 0 ? (
                 <p className="text-xs text-[var(--muted)]">暂无可展示的配额统计数据。</p>
               ) : (

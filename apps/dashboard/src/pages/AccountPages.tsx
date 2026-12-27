@@ -8,15 +8,17 @@ import {
   CopyField,
   EmptyState,
   Field,
+  FormSkeleton,
+  ListSkeleton,
   PasswordInput,
   PasswordStrengthMeter,
-  Skeleton,
   StatusBadge,
+  SubtabsSkeleton,
   TextInput,
   evaluatePasswordStrength,
   useFeedback,
 } from "@linketic/ui";
-import { DashboardShell } from "../components/DashboardShell";
+import { AccountSubtabs, DashboardShell } from "../components/DashboardShell";
 import { StepUpDialog } from "../components/StepUpDialog";
 import { ApiError, formatApiError } from "../lib/api";
 import {
@@ -96,9 +98,9 @@ function RequireAuthGuard({ children, title }: { children: React.ReactNode; titl
   if (loading) {
     return (
       <DashboardShell title={title}>
-        <div className="dash-panel space-y-3 p-6">
-          <Skeleton width="30%" height={20} />
-          <Skeleton lines={4} height={14} label="正在加载账号信息" />
+        <SubtabsSkeleton count={4} className="mb-5" />
+        <div className="dash-panel max-w-4xl p-6" role="status" aria-label="正在加载账号信息">
+          <FormSkeleton fields={3} />
         </div>
       </DashboardShell>
     );
@@ -155,6 +157,7 @@ export function ProfilePage() {
   return (
     <RequireAuthGuard title="个人资料">
       <DashboardShell title="个人资料" subtitle="管理显示名称与偏好时区">
+        <AccountSubtabs />
         <div className="dash-panel max-w-4xl space-y-5 p-6">
           {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
           <form className="space-y-4" onSubmit={onSubmit}>
@@ -312,6 +315,7 @@ export function SecurityPage() {
   return (
     <RequireAuthGuard title="安全与登录">
       <DashboardShell title="安全与登录" subtitle="登录设备、密码、第三方账号与两步验证">
+        <AccountSubtabs />
         <div className="space-y-6">
           {notice ? <Alert tone={notice.tone}>{notice.text}</Alert> : null}
 
@@ -356,7 +360,7 @@ export function SecurityPage() {
                 会话列表加载失败：{formatApiError(sessionsQuery.error)}
               </Alert>
             ) : sessionsQuery.isLoading ? (
-              <Skeleton lines={3} height={18} gap={12} label="正在加载会话列表" />
+              <ListSkeleton rows={3} showAvatar />
             ) : (sessionsQuery.data ?? []).length === 0 ? (
               <p className="text-sm text-[var(--muted)]">暂无会话记录。</p>
             ) : (
@@ -826,6 +830,7 @@ export function NotificationsPrefPage() {
   return (
     <RequireAuthGuard title="通知偏好">
       <DashboardShell title="通知偏好" subtitle="管理邮件与系统通知偏好">
+        <AccountSubtabs />
         <div className="dash-panel max-w-4xl space-y-5 p-6">
           {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
 
@@ -834,19 +839,8 @@ export function NotificationsPrefPage() {
               加载通知偏好失败：{formatApiError(prefsQuery.error)}
             </Alert>
           ) : prefsQuery.isLoading ? (
-            <div className="space-y-4" role="status" aria-label="正在加载通知偏好">
-              <div className="divide-y divide-[var(--line)]">
-                {[0, 1, 2, 3].map((i) => (
-                  <div key={i} className="flex items-center justify-between gap-4 py-3.5 first:pt-0">
-                    <div className="space-y-1.5 flex-1">
-                      <Skeleton width={i === 0 ? "46%" : "36%"} height={16} />
-                      {i === 0 ? <Skeleton width="30%" height={12} /> : null}
-                    </div>
-                    <Skeleton width={18} height={18} radius={4} />
-                  </div>
-                ))}
-              </div>
-              <Skeleton width={96} height={36} radius={8} />
+            <div role="status" aria-label="正在加载通知偏好">
+              <ListSkeleton rows={4} showAvatar={false} />
             </div>
           ) : (
             <>
@@ -998,6 +992,7 @@ export function PrivacyPage() {
   return (
     <RequireAuthGuard title="隐私与注销">
       <DashboardShell title="隐私与注销" subtitle="数据导出、更正与账号注销">
+        <AccountSubtabs />
         <div className="grid gap-5 lg:grid-cols-2">
           {notice ? (
             <div className="lg:col-span-2">
@@ -1070,7 +1065,7 @@ export function PrivacyPage() {
             <div className="border-t border-[var(--line)] pt-4">
               <h3 className="mb-2 text-sm font-medium text-[var(--fg)]">导出任务记录</h3>
               {exportsQuery.isLoading ? (
-                <Skeleton lines={2} height={18} gap={10} label="正在加载导出记录" />
+                <ListSkeleton rows={2} showAvatar={false} />
               ) : exportItems.length === 0 ? (
                 <p className="text-sm text-[var(--muted)]">暂无个人数据导出记录。</p>
               ) : (

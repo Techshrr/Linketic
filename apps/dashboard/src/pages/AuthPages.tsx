@@ -571,8 +571,8 @@ export function AuthLayout({
       </header>
 
       <main className="relative flex flex-1 items-center justify-center p-4 sm:p-6">
-        <div className="dash-auth-frame">
-          <div className="dash-auth-card space-y-4">
+        <div className="dash-auth-frame lk-fade-in">
+          <div className="dash-auth-card space-y-5">
             <header className="space-y-1.5">
               <h1 className="text-[22px] font-semibold tracking-tight text-[var(--fg)]">{title}</h1>
               <p className="text-[13.5px] leading-relaxed text-[var(--muted)]">{subtitle}</p>

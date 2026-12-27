@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   Alert,
+  AnnouncementBanner,
   BrandMark,
   Button,
   Icon,
@@ -18,23 +19,10 @@ import { useScope } from "../lib/scope";
 import { formatRoleLabel } from "../lib/resourceStatus";
 import { formatRegionZh, type PublicMeta } from "../lib/meta";
 
-function isSafeAnnouncementUrl(raw: string | undefined): string | null {
-  const s = (raw ?? "").trim();
-  if (!s) return null;
-  if (s.startsWith("/") && !s.startsWith("//")) return s;
-  try {
-    const parsed = new URL(s);
-    if (parsed.protocol === "https:" || parsed.protocol === "http:") return parsed.toString();
-  } catch {
-    return null;
-  }
-  return null;
-}
-
 /** 全站公告横幅与维护模式通知条（控制台与认证页共用） */
 export function SiteStatusBanners({ meta }: { meta?: PublicMeta | null }) {
   const announcementText = meta?.announcement_text?.trim() ?? "";
-  const announcementUrl = isSafeAnnouncementUrl(meta?.announcement_url);
+  const announcementUrl = meta?.announcement_url?.trim() || undefined;
   const maintenanceMessage = meta?.maintenance_message?.trim() ?? "";
   const dismissKey = `lk_dismiss_announcement_${announcementText.slice(0, 64)}`;
   const [dismissed, setDismissed] = useState(false);
@@ -55,51 +43,165 @@ export function SiteStatusBanners({ meta }: { meta?: PublicMeta | null }) {
   return (
     <div className="flex flex-col">
       {showMaintenance ? (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-center gap-2 border-b border-[var(--tone-amber-border)] bg-[var(--tone-amber-bg)] px-4 py-2 text-xs font-medium text-[var(--tone-amber-fg)]"
-        >
-          <Icon name="warning" size="inline" />
-          <span>{maintenanceMessage || "平台当前正在维护中，部分操作可能暂时受限，请稍候再试。"}</span>
-        </div>
+        <AnnouncementBanner
+          variant="maintenance"
+          text={maintenanceMessage || "平台当前正在维护中，部分操作可能暂时受限，请稍候再试。"}
+          dismissible={false}
+        />
       ) : null}
       {showAnnouncement ? (
-        <div
-          role="status"
-          className="flex items-center justify-between gap-3 border-b border-[var(--tone-blue-border)] bg-[var(--tone-blue-bg)] px-4 py-2 text-xs text-[var(--tone-blue-fg)]"
-        >
-          <div className="flex min-w-0 flex-1 flex-wrap items-center justify-center gap-2">
-            <Icon name="notification" size="inline" />
-            <span className="truncate font-medium">{announcementText}</span>
-            {announcementUrl ? (
-              <a
-                href={announcementUrl}
-                target={announcementUrl.startsWith("http") ? "_blank" : undefined}
-                rel={announcementUrl.startsWith("http") ? "noopener noreferrer" : undefined}
-                className="shrink-0 font-semibold underline underline-offset-2"
-              >
-                查看详情
-              </a>
-            ) : null}
-          </div>
-          <button
-            type="button"
-            aria-label="关闭公告"
-            onClick={() => {
-              setDismissed(true);
-              try {
-                window.sessionStorage.setItem(dismissKey, "1");
-              } catch {
-                // 忽略隐私模式存储异常
-              }
-            }}
-            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--tone-blue-fg)] transition-colors hover:bg-[color-mix(in_srgb,var(--tone-blue-fg)_12%,transparent)]"
-          >
-            <X size={14} strokeWidth={2} aria-hidden="true" />
-          </button>
-        </div>
+        <AnnouncementBanner
+          variant="announcement"
+          text={announcementText}
+          actionUrl={announcementUrl}
+          actionLabel="查看详情"
+          dismissible
+          onDismiss={() => {
+            setDismissed(true);
+            try {
+              window.sessionStorage.setItem(dismissKey, "1");
+            } catch {
+              // 忽略隐私模式存储异常
+            }
+          }}
+        />
       ) : null}
     </div>
+  );
+}
+
+/* -------- 统一页内二级导航标签栏（.lk-subtabs / .lk-subtab） -------- */
+
+export function ResourcesSubtabs({ slug }: { slug: string }) {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const isTrash = pathname.includes(`/w/${slug}/trash`);
+  return (
+    <nav className="lk-subtabs mb-5" aria-label="资源管理导航">
+      <Link
+        to="/w/$slug/resources"
+        params={{ slug }}
+        className="lk-subtab"
+        data-active={!isTrash ? "true" : undefined}
+        aria-current={!isTrash ? "page" : undefined}
+      >
+        全部资源
+      </Link>
+      <Link
+        to="/w/$slug/trash"
+        params={{ slug }}
+        className="lk-subtab"
+        data-active={isTrash ? "true" : undefined}
+        aria-current={isTrash ? "page" : undefined}
+      >
+        回收站
+      </Link>
+    </nav>
+  );
+}
+
+export function SettingsSubtabs({ slug }: { slug: string }) {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const isAudit = pathname.includes(`/w/${slug}/audit`);
+  return (
+    <nav className="lk-subtabs mb-5" aria-label="空间设置导航">
+      <Link
+        to="/w/$slug/settings"
+        params={{ slug }}
+        className="lk-subtab"
+        data-active={!isAudit ? "true" : undefined}
+        aria-current={!isAudit ? "page" : undefined}
+      >
+        常规设置
+      </Link>
+      <Link
+        to="/w/$slug/audit"
+        params={{ slug }}
+        className="lk-subtab"
+        data-active={isAudit ? "true" : undefined}
+        aria-current={isAudit ? "page" : undefined}
+      >
+        操作审计
+      </Link>
+    </nav>
+  );
+}
+
+export function SupportSubtabs({ unreadCount }: { unreadCount?: number }) {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const { user } = useAuth();
+  const noticesQuery = useQuery({
+    queryKey: ["shell-unread", user?.id ?? "anon", "notifications"],
+    queryFn: ({ signal }) => listNotifications(signal),
+    enabled: Boolean(user) && typeof unreadCount !== "number",
+    staleTime: 60_000,
+  });
+  const resolvedUnread =
+    typeof unreadCount === "number"
+      ? unreadCount
+      : (noticesQuery.data ?? []).filter((n) => !n.read_at).length;
+
+  const isTickets = pathname.startsWith("/tickets");
+  const isAppeals = pathname.startsWith("/appeals");
+  const isInbox = pathname.startsWith("/inbox");
+
+  return (
+    <nav className="lk-subtabs mb-5" aria-label="支持中心导航">
+      <Link
+        to="/tickets"
+        className="lk-subtab"
+        data-active={isTickets ? "true" : undefined}
+        aria-current={isTickets ? "page" : undefined}
+      >
+        工单支持
+      </Link>
+      <Link
+        to="/appeals"
+        className="lk-subtab"
+        data-active={isAppeals ? "true" : undefined}
+        aria-current={isAppeals ? "page" : undefined}
+      >
+        申诉记录
+      </Link>
+      <Link
+        to="/inbox"
+        className="lk-subtab"
+        data-active={isInbox ? "true" : undefined}
+        aria-current={isInbox ? "page" : undefined}
+      >
+        <span>站内消息</span>
+        {resolvedUnread > 0 ? (
+          <span className="lk-subtab-count">{resolvedUnread}</span>
+        ) : null}
+      </Link>
+    </nav>
+  );
+}
+
+export function AccountSubtabs() {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const tabs: Array<{ to: "/account/profile" | "/account/security" | "/account/notifications" | "/account/privacy"; label: string }> = [
+    { to: "/account/profile", label: "个人资料" },
+    { to: "/account/security", label: "安全与登录" },
+    { to: "/account/notifications", label: "通知偏好" },
+    { to: "/account/privacy", label: "隐私与注销" },
+  ];
+  return (
+    <nav className="lk-subtabs mb-5" aria-label="账号与安全导航">
+      {tabs.map((tab) => {
+        const isActive = pathname.startsWith(tab.to);
+        return (
+          <Link
+            key={tab.to}
+            to={tab.to}
+            className="lk-subtab"
+            data-active={isActive ? "true" : undefined}
+            aria-current={isActive ? "page" : undefined}
+          >
+            {tab.label}
+          </Link>
+        );
+      })}
+    </nav>
   );
 }
 
@@ -108,6 +210,8 @@ interface NavItem {
   icon: IconName;
   to?: string;
   params?: { slug: string };
+  matchPrefixes?: string[];
+  badge?: number;
   stageNote?: string;
 }
 
@@ -147,6 +251,7 @@ export function DashboardShell({
     mq.addEventListener?.("change", onResize);
     return () => mq.removeEventListener?.("change", onResize);
   }, []);
+
   const activeWs =
     workspaces.find((ws) => ws.slug === scope.workspaceSlug) ??
     workspaces[0] ??
@@ -168,39 +273,56 @@ export function DashboardShell({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [drawerOpen]);
 
-  const wsRoute = (to: string): Pick<NavItem, "to" | "params" | "stageNote"> =>
+  const wsRoute = (to: string, extraMatches?: string[]): Pick<NavItem, "to" | "params" | "matchPrefixes" | "stageNote"> =>
     activeSlug
-      ? { to, params: { slug: activeSlug } }
+      ? {
+          to,
+          params: { slug: activeSlug },
+          matchPrefixes: extraMatches?.map((p) => p.replace("$slug", activeSlug)),
+        }
       : { stageNote: "需可用空间" };
 
-  const workspaceItems: NavItem[] = [
+  // Linear / Dub 级舒展通透 14 项侧栏结构（3 个清晰分组）
+  const workbenchItems: NavItem[] = [
     { label: "控制台概览", icon: "sparkles", to: "/" },
     { label: "短链接", icon: "url", ...wsRoute("/w/$slug/links") },
     { label: "文件存储", icon: "file", ...wsRoute("/w/$slug/files") },
     { label: "文本分享", icon: "text", ...wsRoute("/w/$slug/text") },
     { label: "个人主页", icon: "bio", ...wsRoute("/w/$slug/bio") },
-    { label: "全部资源", icon: "layers", ...wsRoute("/w/$slug/resources") },
     { label: "数据分析", icon: "stats", ...wsRoute("/w/$slug/analytics") },
-    { label: "回收站", icon: "trash", ...wsRoute("/w/$slug/trash") },
   ];
 
-  const governanceItems: NavItem[] = [
+  const workspaceItems: NavItem[] = [
+    {
+      label: "全部资源",
+      icon: "layers",
+      ...wsRoute("/w/$slug/resources", ["/w/$slug/trash"]),
+    },
     { label: "域名管理", icon: "domain", ...wsRoute("/w/$slug/domains") },
     { label: "成员与权限", icon: "team", ...wsRoute("/w/$slug/members") },
     { label: "开发者 API", icon: "api", ...wsRoute("/w/$slug/developers") },
     { label: "套餐与账单", icon: "billing", ...wsRoute("/w/$slug/billing") },
-    { label: "操作审计", icon: "history", ...wsRoute("/w/$slug/audit") },
-    { label: "空间设置", icon: "settings", ...wsRoute("/w/$slug/settings") },
+    {
+      label: "空间设置",
+      icon: "settings",
+      ...wsRoute("/w/$slug/settings", ["/w/$slug/audit"]),
+    },
   ];
 
   const supportAndAccountItems: NavItem[] = [
-    { label: "站内消息", icon: "bell", to: "/inbox" },
-    { label: "申诉记录", icon: "report", to: "/appeals" },
-    { label: "工单支持", icon: "review", to: "/tickets" },
-    { label: "个人资料", icon: "user", to: "/account/profile" },
-    { label: "安全与登录", icon: "security", to: "/account/security" },
-    { label: "通知偏好", icon: "sliders", to: "/account/notifications" },
-    { label: "隐私与注销", icon: "lock", to: "/account/privacy" },
+    {
+      label: "支持中心",
+      icon: "review",
+      to: "/tickets",
+      matchPrefixes: ["/appeals", "/inbox"],
+      badge: unreadCount > 0 ? unreadCount : undefined,
+    },
+    {
+      label: "账号与安全",
+      icon: "user",
+      to: "/account/profile",
+      matchPrefixes: ["/account/"],
+    },
   ];
 
   const renderNavItem = (item: NavItem) => {
@@ -208,8 +330,13 @@ export function DashboardShell({
       const targetPath = item.params
         ? item.to.replace("$slug", item.params.slug)
         : item.to;
+      const matchedExtra = (item.matchPrefixes ?? []).some((prefix) =>
+        pathname.startsWith(prefix),
+      );
       const isActive =
-        item.to === "/" ? pathname === "/" : pathname.startsWith(targetPath);
+        item.to === "/"
+          ? pathname === "/"
+          : pathname.startsWith(targetPath) || matchedExtra;
 
       return (
         <Link
@@ -220,8 +347,15 @@ export function DashboardShell({
           data-active={isActive ? "true" : undefined}
           aria-current={isActive ? "page" : undefined}
         >
-          <Icon name={item.icon} size="navigation" />
-          <span className="dash-nav-label truncate">{item.label}</span>
+          <Icon name={item.icon} size={17} />
+          <span className="dash-nav-label flex flex-1 items-center justify-between gap-2 truncate">
+            <span className="truncate">{item.label}</span>
+            {item.badge && item.badge > 0 ? (
+              <span className="lk-tabular rounded-full bg-[var(--tone-blue-bg)] px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-[var(--tone-blue-fg)]">
+                {item.badge > 99 ? "99+" : item.badge}
+              </span>
+            ) : null}
+          </span>
         </Link>
       );
     }
@@ -237,7 +371,7 @@ export function DashboardShell({
             : `计划于 ${item.stageNote ?? "后续阶段"} 开放`
         }
       >
-        <Icon name={item.icon} size="navigation" />
+        <Icon name={item.icon} size={17} />
         <span className="dash-nav-label flex flex-1 items-center justify-between gap-2">
           <span>{item.label}</span>
           {hasWorkspace && item.stageNote ? (
@@ -304,7 +438,7 @@ export function DashboardShell({
             <div className="dash-ws-switcher-box">
               <label
                 htmlFor="workspace-switcher"
-                className="mb-1 flex items-center justify-between text-[11px] font-medium text-[var(--muted)]"
+                className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-[var(--muted)]"
               >
                 <span>当前空间</span>
                 <span>{regionLabel}</span>
@@ -350,16 +484,28 @@ export function DashboardShell({
         ) : null}
 
         <nav className="dash-nav">
-          <div className="dash-nav-group-label">分发工作台</div>
-          {workspaceItems.map(renderNavItem)}
+          <div className="dash-nav-group">
+            <div className="dash-nav-group-label">分发工作台</div>
+            <div className="dash-nav-list">
+              {workbenchItems.map(renderNavItem)}
+            </div>
+          </div>
 
           <div className="dash-nav-group-divider" aria-hidden="true" />
-          <div className="dash-nav-group-label">团队与治理</div>
-          {governanceItems.map(renderNavItem)}
+          <div className="dash-nav-group">
+            <div className="dash-nav-group-label">空间与协作</div>
+            <div className="dash-nav-list">
+              {workspaceItems.map(renderNavItem)}
+            </div>
+          </div>
 
           <div className="dash-nav-group-divider" aria-hidden="true" />
-          <div className="dash-nav-group-label">支持与账号</div>
-          {supportAndAccountItems.map(renderNavItem)}
+          <div className="dash-nav-group">
+            <div className="dash-nav-group-label">支持与账号</div>
+            <div className="dash-nav-list">
+              {supportAndAccountItems.map(renderNavItem)}
+            </div>
+          </div>
         </nav>
 
         <div className="dash-sidebar-footer">
@@ -479,7 +625,7 @@ export function DashboardShell({
             </div>
           </header>
 
-          <main id="dashboard-main" key={pathname} className="dash-content dash-view-enter">
+          <main id="dashboard-main" key={pathname} className="dash-content lk-fade-in">
             {user && !authLoading && !hasWorkspace ? (
               <div className="mb-5">
                 <Alert tone="warn" title="当前账号尚未分配可用工作空间">

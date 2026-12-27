@@ -7,13 +7,16 @@ import {
   ConfirmDialog,
   EmptyState,
   Field,
+  FormSkeleton,
+  ListSkeleton,
   Select,
   StatusBadge,
+  SubtabsSkeleton,
   TableSkeleton,
   TextInput,
   useFeedback,
 } from "@linketic/ui";
-import { DashboardShell } from "../components/DashboardShell";
+import { DashboardShell, SettingsSubtabs } from "../components/DashboardShell";
 import { StepUpDialog } from "../components/StepUpDialog";
 import { ApiError, formatApiError } from "../lib/api";
 import { getWorkspaceBill } from "../lib/apiM7";
@@ -87,10 +90,13 @@ export function MembersPage() {
   if (loading) {
     return (
       <DashboardShell title="成员与权限">
-        <TableSkeleton rows={4} cols={4} />
+        <div className="dash-panel p-5">
+          <ListSkeleton rows={4} showAvatar />
+        </div>
       </DashboardShell>
     );
   }
+
   if (!user || !currentWs || !wid) {
     return (
       <DashboardShell title="成员与权限">
@@ -398,6 +404,7 @@ export function AuditPage() {
 
   return (
     <DashboardShell title="操作审计" subtitle={`${currentWs.name} · 成员与资源操作记录`}>
+      <SettingsSubtabs slug={currentWs.slug} />
       <div className="dash-panel overflow-hidden">
         {auditQuery.isError ? (
           <div className="p-8">
@@ -481,7 +488,7 @@ export function AuditPage() {
 
 export function WorkspaceSettingsPage() {
   const { slug } = useParams({ from: "/w/$slug/settings" });
-  const { user, workspaces, refreshAuth } = useAuth();
+  const { user, workspaces, loading, refreshAuth } = useAuth();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const currentWs = useMemo(() => workspaces.find((w) => w.slug === slug) ?? null, [workspaces, slug]);
@@ -523,6 +530,17 @@ export function WorkspaceSettingsPage() {
     }
   };
 
+  if (loading) {
+    return (
+      <DashboardShell title="空间设置">
+        <SubtabsSkeleton count={2} className="mb-5" />
+        <div className="dash-panel max-w-4xl p-6">
+          <FormSkeleton fields={3} />
+        </div>
+      </DashboardShell>
+    );
+  }
+
   if (!user || !currentWs || !wid) {
     return (
       <DashboardShell title="空间设置">
@@ -535,6 +553,7 @@ export function WorkspaceSettingsPage() {
 
   return (
     <DashboardShell title="空间设置" subtitle={currentWs.name}>
+      <SettingsSubtabs slug={currentWs.slug} />
       <div className="max-w-4xl space-y-6">
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
 
