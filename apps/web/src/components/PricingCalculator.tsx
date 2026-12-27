@@ -39,7 +39,24 @@ export interface PlanDraft {
 type Cycle = "month" | "year";
 type Currency = "CNY" | "USD";
 
-const PLAN_INTENT_KEY = "linketic-plan-intent-v1";
+const PLAN_INTENT_TOKEN_KEY = "lk_plan_intent_token";
+const LEGACY_PLAN_INTENT_KEY = "linketic-plan-intent-v1";
+const PLAN_INTENT_TOKEN_RE = /^[A-Za-z0-9._-]{16,256}$/;
+
+interface SavedPlanIntentState {
+  token: string;
+  planName: string;
+  tier: string;
+  cycle: Cycle;
+  currency: Currency;
+  storageBlocked: boolean;
+}
+
+interface SavePlanIntentError {
+  plan: PlanDraft;
+  planName: string;
+  message: string;
+}
 
 interface TierMeta {
   name: string;
@@ -594,7 +611,9 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
   const [plans, setPlans] = useState<PlanDraft[]>(initialPlans);
   const [cycle, setCycle] = useState<Cycle>("year");
   const [currency, setCurrency] = useState<Currency>("CNY");
-  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [savingPlanId, setSavingPlanId] = useState<string | null>(null);
+  const [savedIntent, setSavedIntent] = useState<SavedPlanIntentState | null>(null);
+  const [saveError, setSaveError] = useState<SavePlanIntentError | null>(null);
   const [effectiveAppOrigin, setEffectiveAppOrigin] = useState(appOrigin);
 
   useEffect(() => {
@@ -603,6 +622,12 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
 
   const normalizedOrigin = effectiveAppOrigin.replace(/\/+$/, "");
   const loginHref = `${normalizedOrigin}/login`;
+  const savedLoginHref = savedIntent
+    ? `${normalizedOrigin}/login?plan_intent=${encodeURIComponent(savedIntent.token)}`
+    : loginHref;
+  const savedRegisterHref = savedIntent
+    ? `${normalizedOrigin}/register?plan_intent=${encodeURIComponent(savedIntent.token)}`
+    : `${normalizedOrigin}/register`;
 
   // 同源拉取 /api/v1/plans，并将返回项安全合并至初始套餐表（保持完整月/年付币种价格结构）
   useEffect(() => {
@@ -624,32 +649,83 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
     };
   }, [initialPlans]);
 
-  const handleSelectPlan = (plan: PlanDraft) => {
+  const handleSelectPlan = async (plan: PlanDraft) => {
     const meta = TIER_META[plan.tier] ?? { name: plan.tier, tagline: "", ctaLabel: "选择" };
     if (plan.tier === "enterprise") {
       window.location.assign("/contact");
       return;
     }
 
-    const pair = resolvePricePair(plan, currency);
-    const amountMinor = pair ? (cycle === "year" ? pair.year : pair.month) : 0;
-    const intent = {
-      plan_id: plan.id,
-      tier: plan.tier,
-      revision: plan.revision,
-      cycle,
-      currency,
-      estimated_minor: amountMinor,
-      saved_at: new Date().toISOString(),
-    };
+    setSavingPlanId(plan.id);
+    setSaveError(null);
+    setSavedIntent(null);
+
     try {
-      window.sessionStorage.setItem(PLAN_INTENT_KEY, JSON.stringify(intent));
+      const res = await fetch("/api/v1/plan-intents", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          plan_id: plan.id,
+          cycle,
+          currency,
+        }),
+      });
+
+      const payload = (await res.json().catch(() => null)) as
+        | { intent_token?: unknown; detail?: unknown; title?: unknown }
+        | null;
+
+      if (!res.ok) {
+        const reason =
+          typeof payload?.detail === "string" && payload.detail.trim()
+            ? payload.detail.trim()
+            : typeof payload?.title === "string" && payload.title.trim()
+              ? payload.title.trim()
+              : `服务返回异常状态（HTTP ${res.status}），请稍后重试。`;
+        setSaveError({ plan, planName: meta.name, message: reason });
+        return;
+      }
+
+      const token =
+        typeof payload?.intent_token === "string" ? payload.intent_token.trim() : "";
+      if (!PLAN_INTENT_TOKEN_RE.test(token)) {
+        setSaveError({
+          plan,
+          planName: meta.name,
+          message: "服务端未返回有效的方案引用令牌，请重试或登录后手动选择方案。",
+        });
+        return;
+      }
+
+      let storageBlocked = false;
+      try {
+        window.sessionStorage.setItem(PLAN_INTENT_TOKEN_KEY, token);
+        window.sessionStorage.removeItem(LEGACY_PLAN_INTENT_KEY);
+      } catch {
+        // 浏览器禁用本地存储时仍可完全依赖 URL 中的服务端安全引用链接
+        storageBlocked = true;
+      }
+
+      setSavedIntent({
+        token,
+        planName: meta.name,
+        tier: plan.tier,
+        cycle,
+        currency,
+        storageBlocked,
+      });
     } catch {
-      // 忽略存储受限
+      setSaveError({
+        plan,
+        planName: meta.name,
+        message: "网络异常，暂时无法连接服务保存本次套餐选择。请检查网络后重试。",
+      });
+    } finally {
+      setSavingPlanId(null);
     }
-    setSavedNotice(
-      `已保存「${meta.name}」套餐选择意图（${cycle === "year" ? "年付" : "月付"} · ${currency}）。登录后需由空间所有者确认空间与账单条款，不会自动扣款。`,
-    );
   };
 
   const publicPlans = plans.filter((p) => p.tier !== "enterprise");
@@ -711,16 +787,52 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
         </div>
       </div>
 
-      {savedNotice ? (
+      {savedIntent ? (
         <div className="pricing-saved-notice">
-          <Alert tone="ok" title="套餐意图已暂存（不会自动扣款）">
-            <p style={{ margin: "0 0 10px" }}>{savedNotice}</p>
+          <Alert tone="ok" title="已保存方案选择（不会自动扣款）">
+            <p style={{ margin: "0 0 10px" }}>
+              已选择「{savedIntent.planName}」（{savedIntent.cycle === "year" ? "年付" : "月付"} ·{" "}
+              {savedIntent.currency}）。
+              {savedIntent.storageBlocked
+                ? "当前浏览器已禁用本地存储，已通过安全引用链接为您传递本次选择。"
+                : "登录后需由空间所有者确认空间与最新核定价格及账单条款，不会自动扣款。"}
+            </p>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <a href={loginHref} className="lk-btn lk-btn-primary lk-btn-sm">
+              <a href={savedLoginHref} className="lk-btn lk-btn-primary lk-btn-sm">
                 <span className="lk-btn-label">前往登录并确认空间</span>
               </a>
-              <Button variant="ghost" size="sm" onClick={() => setSavedNotice(null)}>
+              <a href={savedRegisterHref} className="lk-btn lk-btn-secondary lk-btn-sm">
+                <span className="lk-btn-label">免费注册并继续</span>
+              </a>
+              <Button variant="ghost" size="sm" onClick={() => setSavedIntent(null)}>
                 知道了
+              </Button>
+            </div>
+          </Alert>
+        </div>
+      ) : null}
+
+      {saveError ? (
+        <div className="pricing-saved-notice">
+          <Alert tone="warn" title="未能保存套餐选择">
+            <p style={{ margin: "0 0 10px" }}>
+              未能为「{saveError.planName}」生成安全选择引用：{saveError.message}
+            </p>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <Button
+                variant="primary"
+                size="sm"
+                pending={savingPlanId === saveError.plan.id}
+                loadingLabel="正在重试…"
+                onClick={() => void handleSelectPlan(saveError.plan)}
+              >
+                重试保存
+              </Button>
+              <a href={loginHref} className="lk-btn lk-btn-secondary lk-btn-sm">
+                <span className="lk-btn-label">直接前往登录（登录后手动重选）</span>
+              </a>
+              <Button variant="ghost" size="sm" onClick={() => setSaveError(null)}>
+                关闭
               </Button>
             </div>
           </Alert>
@@ -813,7 +925,10 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
                     variant={meta.featured ? "primary" : "secondary"}
                     size="lg"
                     fullWidth
-                    onClick={() => handleSelectPlan(plan)}
+                    pending={savingPlanId === plan.id}
+                    disabled={savingPlanId !== null && savingPlanId !== plan.id}
+                    loadingLabel="正在保存选择…"
+                    onClick={() => void handleSelectPlan(plan)}
                   >
                     {meta.ctaLabel}
                   </Button>
