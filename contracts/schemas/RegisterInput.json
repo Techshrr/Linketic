@@ -25,6 +25,11 @@
     },
     "legal": {
       "$ref": "#/$defs/Legal"
+    },
+    "plan_intent": {
+      "type": "string",
+      "minLength": 16,
+      "maxLength": 256
     }
   },
   "additionalProperties": false,
