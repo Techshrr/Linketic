@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Button, Field, Select, StatusBadge, TextArea, TextInput } from "@linketic/ui";
+import { Button, Field, Select, TextArea, TextInput } from "@linketic/ui";
 import { getRuntimeConfig } from "../lib/runtimeConfig";
 
 export interface ProductSandboxProps {
@@ -46,7 +46,10 @@ export function ProductSandbox({ mode }: ProductSandboxProps) {
   return (
     <div className="sandbox-card">
       <div className="sandbox-head">
-        <StatusBadge tone="brand" icon="info" label="交互体验预览" reason="仅在浏览器本地演练，不发送网络请求" />
+        <div className="sandbox-head-info">
+          <span className="site-tag site-tag-brand">交互体验预览</span>
+          <span className="sandbox-output-hint">仅在浏览器本地演练，不发送网络请求</span>
+        </div>
         <Button variant="ghost" size="sm" onClick={reset}>
           重置示例
         </Button>
@@ -99,10 +102,18 @@ export function ProductSandbox({ mode }: ProductSandboxProps) {
               <>
                 <span className="sandbox-output-label">各版本单文件上传上限对照</span>
                 <div className="sandbox-badge-row">
-                  <StatusBadge tone={parsedSize <= 25 ? "ok" : "warn"} label={`免费版 25MB：${parsedSize <= 25 ? "支持" : "超限"}`} />
-                  <StatusBadge tone={parsedSize <= 200 ? "ok" : "warn"} label={`轻量版 200MB：${parsedSize <= 200 ? "支持" : "超限"}`} />
-                  <StatusBadge tone={parsedSize <= 2000 ? "ok" : "warn"} label={`专业版 2GB：${parsedSize <= 2000 ? "支持" : "超限"}`} />
-                  <StatusBadge tone={parsedSize <= 5000 ? "ok" : "warn"} label={`商业版 5GB：${parsedSize <= 5000 ? "支持" : "超限"}`} />
+                  <span className={`site-tag ${parsedSize <= 25 ? "site-tag-ok" : "site-tag-warn"}`}>
+                    {`免费版 25MB：${parsedSize <= 25 ? "支持" : "超限"}`}
+                  </span>
+                  <span className={`site-tag ${parsedSize <= 200 ? "site-tag-ok" : "site-tag-warn"}`}>
+                    {`轻量版 200MB：${parsedSize <= 200 ? "支持" : "超限"}`}
+                  </span>
+                  <span className={`site-tag ${parsedSize <= 2000 ? "site-tag-ok" : "site-tag-warn"}`}>
+                    {`专业版 2GB：${parsedSize <= 2000 ? "支持" : "超限"}`}
+                  </span>
+                  <span className={`site-tag ${parsedSize <= 5000 ? "site-tag-ok" : "site-tag-warn"}`}>
+                    {`商业版 5GB：${parsedSize <= 5000 ? "支持" : "超限"}`}
+                  </span>
                 </div>
               </>
             ) : (

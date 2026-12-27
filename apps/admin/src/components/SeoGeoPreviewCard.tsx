@@ -98,6 +98,7 @@ export function SeoGeoPreviewCard() {
             <StatusBadge
               tone={scoreTone}
               label={`${score} / 100`}
+              dot={false}
             />
           ) : null}
         </div>
@@ -204,7 +205,7 @@ export function SeoGeoPreviewCard() {
                       <h3 className="font-mono text-sm font-semibold text-[var(--fg)]">
                         {activeDocMeta.filename}
                       </h3>
-                      <StatusBadge tone="neutral" label="实时输出" />
+                      <StatusBadge tone="neutral" label="实时输出" dot={false} />
                     </div>
                     <p className="mt-0.5 text-xs text-[var(--muted)]">{activeDocMeta.desc}</p>
                   </div>

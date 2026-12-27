@@ -34,7 +34,7 @@ export function RuntimeMetaBanner({ meta }: { meta?: SettingsRuntimeMeta }) {
     return (
       <Alert tone="warn">
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <StatusBadge tone="warn" label="受环境总开关限制" />
+          <StatusBadge tone="warn" label="受环境总开关限制" dot={false} />
           <span>{meta.effective_summary}</span>
         </div>
       </Alert>

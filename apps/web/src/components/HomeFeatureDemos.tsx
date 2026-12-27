@@ -70,10 +70,7 @@ export function DynamicLinkDemo() {
             </div>
             <div className="micro-demo-row">
               <span className="micro-demo-k">分发状态</span>
-              <span className="lk-status-dot-badge">
-                <span className="lk-status-dot lk-status-dot-ok" aria-hidden="true" />
-                <span>已发布 · 可访问</span>
-              </span>
+              <span className="site-tag site-tag-ok">已发布 · 可访问</span>
             </div>
             <div className="micro-status-strip">
               <span className="micro-status-pill lk-mono">{current.routeCode} 动态</span>
@@ -151,12 +148,11 @@ export function FileDecoupleDemo() {
           <div className="micro-file-link-card">
             <div className="micro-file-link-copy">
               <span className="micro-file-link-label">公开分享外链</span>
-              <span key={shared ? "on" : "off"} className="lk-status-dot-badge micro-demo-fade">
-                <span
-                  className={`lk-status-dot ${shared ? "lk-status-dot-ok" : "lk-status-dot-warn"}`}
-                  aria-hidden="true"
-                />
-                <span>{shared ? "允许访客下载" : "已暂停（外链失效）"}</span>
+              <span
+                key={shared ? "on" : "off"}
+                className={`site-tag micro-demo-fade ${shared ? "site-tag-ok" : "site-tag-warn"}`}
+              >
+                {shared ? "允许访客下载" : "已暂停（外链失效）"}
               </span>
             </div>
             <p key={shared ? "on-note" : "off-note"} className="micro-demo-note micro-demo-fade">
@@ -226,12 +222,8 @@ export function BurnAndBioDemo() {
               </button>
             </div>
           ) : (
-            <span className="lk-status-dot-badge">
-              <span
-                className={`lk-status-dot ${consumed ? "lk-status-dot-danger" : "lk-status-dot-warn"}`}
-                aria-hidden="true"
-              />
-              <span>{consumed ? "已销毁" : "待确认"}</span>
+            <span className={`site-tag ${consumed ? "site-tag-danger" : "site-tag-warn"}`}>
+              {consumed ? "已销毁" : "待确认"}
             </span>
           )}
         </div>

@@ -218,7 +218,7 @@ export function ReportsQueuePage() {
                           {row.subject_id ?? "—"}
                         </td>
                         <td className="whitespace-nowrap px-3.5 py-3">
-                          <StatusBadge tone={meta.tone} icon="info" label={meta.label} />
+                          <StatusBadge tone={meta.tone} label={meta.label} />
                         </td>
                         <td className="lk-tabular whitespace-nowrap px-3.5 py-3 text-xs text-[var(--muted)]">
                           {formatTime(row.created_at)}
@@ -399,7 +399,7 @@ export function ReportDetailPage() {
                     </h2>
                     <p className="lk-mono mt-0.5 text-xs text-[var(--muted)]">{row.id}</p>
                   </div>
-                  {meta ? <StatusBadge tone={meta.tone} icon="info" label={meta.label} /> : null}
+                  {meta ? <StatusBadge tone={meta.tone} label={meta.label} /> : null}
                 </div>
 
                 <MetaNote badge="隐私隔离">

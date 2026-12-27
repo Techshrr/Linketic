@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Alert, Button, StatusBadge } from "@linketic/ui";
+import { Alert, Button } from "@linketic/ui";
 import { resolveSafeAppOrigin } from "../lib/meta";
 
 export interface PlanLimits {
@@ -387,7 +387,7 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
                 <div>
                   <div className="plan-head">
                     <h2 className="plan-name">{meta.name}</h2>
-                    {meta.featured ? <StatusBadge tone="brand" icon="info" label="推荐" /> : null}
+                    {meta.featured ? <span className="site-tag site-tag-brand">推荐</span> : null}
                   </div>
                   <p className="plan-tagline">{meta.tagline}</p>
                 </div>
@@ -474,7 +474,7 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
                 <h2 className="plan-name" style={{ fontSize: 22 }}>
                   企业定制版
                 </h2>
-                <StatusBadge tone="neutral" icon="info" label="协议交付" />
+                <span className="site-tag site-tag-neutral">协议交付</span>
               </div>
               <p className="plan-enterprise-desc">
                 面向大型组织提供定制创建配额、专属私有域策略、独立对象存储隔离、审计保留与书面协议交付。

@@ -1,6 +1,5 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
-import { StatusBadge } from "@linketic/ui";
 
 const RELEASES = [
   {
@@ -120,7 +119,7 @@ const RELEASES = [
         <section class="changelog-item" data-lk-reveal={idx >= 2 ? "" : undefined}>
           <div class="changelog-head">
             <h2>{rel.title}</h2>
-            <StatusBadge tone={rel.tone} icon={rel.icon} label={rel.version} />
+            <span class="site-tag site-tag-neutral lk-mono">{rel.version}</span>
           </div>
           <ul>
             {rel.items.map((item) => (

@@ -33,7 +33,7 @@ const HOME_JSON_LD = [
       "@type": "Offer",
       price: "0",
       priceCurrency: "USD",
-      description: "Free 免费基础版（公开预览沙箱草案，正式开售以最终公告为准）",
+      description: "免费基础版（公开预览版，正式开售以最终公告为准）",
     },
     publisher: { "@id": `${siteOrigin}/#organization` },
   },
@@ -393,10 +393,7 @@ const ROLE_SCOPES = [
           <div class="bento-visual bento-visual-links" aria-hidden="true">
             <div class="bento-link-bar">
               <span class="lk-mono bento-link-slug">s.example.com/launch-q4</span>
-              <span class="bento-pill-ok">
-                <span class="lk-status-dot lk-status-dot-ok" />
-                <span>已审核</span>
-              </span>
+              <span class="site-tag site-tag-ok">已审核</span>
             </div>
             <div class="bento-link-routes">
               <span class="bento-route-chip is-active">渠道 A · 海报主链</span>
@@ -419,10 +416,7 @@ const ROLE_SCOPES = [
           <div class="bento-visual bento-visual-file" aria-hidden="true">
             <div class="bento-scan-row">
               <span class="lk-mono bento-scan-file">linketic-cli-v1.0.zip</span>
-              <span class="bento-pill-ok">
-                <span class="lk-status-dot lk-status-dot-ok" />
-                <span>扫描通过</span>
-              </span>
+              <span class="site-tag site-tag-ok">扫描通过</span>
             </div>
             <div class="bento-scan-track">
               <span class="bento-scan-fill" />
@@ -506,7 +500,7 @@ const ROLE_SCOPES = [
                 <span class="bento-dns-type lk-mono">{item.record}</span>
                 <span class="bento-dns-val lk-mono">{item.value}</span>
                 <span class="bento-dns-ok">
-                  <span class="lk-status-dot lk-status-dot-ok" />
+                  <Icon name="copied" size={13} />
                   <span>{item.status}</span>
                 </span>
               </div>
@@ -534,7 +528,7 @@ const ROLE_SCOPES = [
               ))}
             </div>
             <div class="bento-audit-foot">
-              <span class="lk-status-dot lk-status-dot-ok" />
+              <Icon name="security" size={13} />
               <span>成员移除后旧会话与凭证同步失效 · 关键操作全留痕</span>
             </div>
           </div>

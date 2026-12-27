@@ -538,7 +538,7 @@ export function SeoSettingsPage() {
                     <p className="text-xs text-[var(--muted)]">用于自动生成 llms.txt、llms-full.txt 与 JSON-LD（SoftwareApplication / FAQPage）。</p>
                   </div>
                 </div>
-                <StatusBadge tone="brand" label="AI 搜索友好" />
+                <StatusBadge tone="brand" label="AI 搜索友好" dot={false} />
               </div>
 
               <Field label="品牌实体一句话定义" help="简洁说明平台是谁、提供什么核心价值（例如：面向创作者与企业的多租户链接与内容分发平台）。">
@@ -590,7 +590,7 @@ export function SeoSettingsPage() {
                     {geoCapabilities.map((item) => (
                       <span
                         key={item}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface-subtle)] px-3 py-1 text-xs font-medium text-[var(--fg)]"
+                        className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--line)] bg-[var(--surface-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--fg)]"
                       >
                         <span>{item}</span>
                         {canEdit ? (
@@ -892,7 +892,7 @@ export function SeoSettingsPage() {
             <section className="adm-panel space-y-3 p-6">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-[var(--fg)]">社交分享 OG 卡片预览</h2>
-                <StatusBadge tone="neutral" label={twitterCard === "summary" ? "紧凑卡" : "大图卡"} />
+                <StatusBadge tone="neutral" label={twitterCard === "summary" ? "紧凑卡" : "大图卡"} dot={false} />
               </div>
               <div className="adm-og-card">
                 {twitterCard === "summary_large_image" ? (
@@ -953,6 +953,7 @@ export function SeoSettingsPage() {
                     <StatusBadge
                       tone={aiCrawlerPolicy === "disallow_all" ? "neutral" : aiCrawlerPolicy === "search_only" ? "brand" : "ok"}
                       label={policyLabel}
+                      dot={false}
                     />
                   </dd>
                 </div>
@@ -1126,7 +1127,7 @@ export function StorageSettingsPage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-sm font-semibold text-[var(--fg)]">对象存储凭证（S3 / R2 / MinIO）</h2>
-                  <StatusBadge tone="neutral" label="重启 core-api / worker / edge-router 后生效" />
+                  <StatusBadge tone="neutral" label="重启 core-api / worker / edge-router 后生效" dot={false} />
                 </div>
                 <StatusBadge tone={data.has_s3_secret_access_key ? "ok" : "neutral"} label={data.has_s3_secret_access_key ? "已配密钥" : "使用环境变量"} />
               </div>
@@ -1183,7 +1184,7 @@ export function StorageSettingsPage() {
             <div className="space-y-4 p-6">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-semibold text-[var(--fg)]">文件上传与签名安全边界</h2>
-                <StatusBadge tone="warn" label="当前仅入库（未接入运行时拦截）" />
+                <StatusBadge tone="warn" label="当前仅入库（未接入运行时拦截）" dot={false} />
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="签名下载 URL 有效期（秒）" help="范围 60–86400 秒，推荐 300 秒（当前仅入库保留，尚未接入热路径）。">
@@ -1203,7 +1204,7 @@ export function StorageSettingsPage() {
             <div className="space-y-4 p-6">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-semibold text-[var(--fg)]">短链分发默认策略</h2>
-                <StatusBadge tone="warn" label="仅存档 / 未接入运行期" />
+                <StatusBadge tone="warn" label="仅存档 / 未接入运行期" dot={false} />
               </div>
               <p className="text-xs text-[var(--muted)]">
                 以下默认参数及开关当前仅存档保留，不会在请求热路径动态覆盖服务端行为；智能路由与 Webhook 开关实际以环境变量 <code>ENABLE_SMART_ROUTING</code> / <code>ENABLE_WEBHOOKS</code>（需重启）为准。
@@ -1437,7 +1438,7 @@ export function DomainsSettingsPage() {
                 <legend className="mb-2 block w-full text-sm font-semibold text-[var(--fg)]">
                   <span className="inline-flex flex-wrap items-center gap-2">
                     <span>自定义域证书签发模式</span>
-                    <StatusBadge tone="ok" label="Worker 逐任务热读取" />
+                    <StatusBadge tone="ok" label="Worker 逐任务热读取" dot={false} />
                   </span>
                 </legend>
                 <p className="mb-3 text-xs text-[var(--muted)]">
@@ -1475,7 +1476,7 @@ export function DomainsSettingsPage() {
             <div className="space-y-4 p-6">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-semibold text-[var(--fg)]">共享分发主机与接入目标</h2>
-                <StatusBadge tone="warn" label="仅环境变量生效（需重启）" />
+                <StatusBadge tone="warn" label="仅环境变量生效（需重启）" dot={false} />
               </div>
               <p className="text-xs text-[var(--muted)]">
                 以下字段为只读展示，实际仅读取启动环境变量（<code>SHORT_HOST</code>、<code>FILE_HOST</code>、<code>SAAS_TARGET</code>），修改后须重启 <code>core-api</code> / <code>worker</code> / <code>edge-router</code> 生效。
@@ -1531,7 +1532,7 @@ export function DomainsSettingsPage() {
             <div className="space-y-4 p-6">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-semibold text-[var(--fg)]">安全边界与保留根域</h2>
-                <StatusBadge tone="warn" label="CIDR 仅环境变量生效（需重启）" />
+                <StatusBadge tone="warn" label="CIDR 仅环境变量生效（需重启）" dot={false} />
               </div>
               <Field label="Caddy Ask 允许来源 CIDR" help="仅环境变量 CADDY_ASK_ALLOWED_CIDRS 生效（需重启 core-api）。逗号分隔的网段白名单（如 127.0.0.1/32,10.0.0.0/8）。">
                 {(props) => <TextInput {...props} readOnly aria-readonly="true" value={caddyCidrs} placeholder="127.0.0.1/32" />}
@@ -1744,7 +1745,7 @@ export function SecuritySettingsPage() {
             <div className="space-y-4 p-6">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-semibold text-[var(--fg)]">恶意网址威胁检测（Web Risk）</h2>
-                <StatusBadge tone="ok" label="Worker 逐任务热读取" />
+                <StatusBadge tone="ok" label="Worker 逐任务热读取" dot={false} />
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="威胁检测模式">
@@ -1786,7 +1787,7 @@ export function SecuritySettingsPage() {
             <div className="space-y-4 p-6">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-semibold text-[var(--fg)]">文件病毒扫描引擎</h2>
-                <StatusBadge tone="ok" label="Worker 逐任务热读取" />
+                <StatusBadge tone="ok" label="Worker 逐任务热读取" dot={false} />
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="扫描引擎模式">
@@ -1839,7 +1840,7 @@ export function SecuritySettingsPage() {
             <div className="space-y-3 p-6">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-semibold text-[var(--fg)]">自动风控复审触发</h2>
-                <StatusBadge tone="warn" label="当前仅入库（未接入热路径）" />
+                <StatusBadge tone="warn" label="当前仅入库（未接入热路径）" dot={false} />
               </div>
               <div className="divide-y divide-[var(--line)]">
                 <label className="adm-toggle-row cursor-pointer">
@@ -1862,7 +1863,7 @@ export function SecuritySettingsPage() {
             <div className="space-y-4 p-6">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-semibold text-[var(--fg)]">拦截清单与网络边界</h2>
-                <StatusBadge tone="warn" label="CIDR 仅环境变量生效（需重启）" />
+                <StatusBadge tone="warn" label="CIDR 仅环境变量生效（需重启）" dot={false} />
               </div>
               <p className="text-xs text-[var(--muted)]">
                 <code>TRUSTED_PROXY_CIDRS</code> 仅环境变量生效（需重启 <code>core-api</code> / <code>edge-router</code>）；下方黑名单与保留别名列表当前仅入库保留，尚未接入请求热路径拦截。

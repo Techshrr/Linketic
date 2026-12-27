@@ -175,6 +175,10 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
               : "";
           document.cookie =
             "lk_theme=" + theme + "; Path=/; Max-Age=31536000; SameSite=Lax" + domainPart;
+          var metaLight = document.querySelector('meta[name="theme-color"]');
+          if (metaLight && !metaLight.getAttribute("media")) {
+            metaLight.setAttribute("content", theme === "dark" ? "#08090a" : "#f4f6fa");
+          }
         } catch (e) {
           document.documentElement.setAttribute("data-theme", "light");
         }
@@ -223,7 +227,7 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
             </a>
             <p class="site-footer-copy">一个链接，分享网址、文件、文本和主页。</p>
             <a href="/status" class="site-footer-status">
-              <span class="lk-status-dot lk-status-dot-ok" aria-hidden="true"></span>
+              <span class="site-footer-status-dot" aria-hidden="true"></span>
               <span>查看服务状态</span>
             </a>
             <p class="site-footer-note" data-footer-env-note>
