@@ -539,23 +539,25 @@ export function UpgradeSettingsPage() {
             {/* 左栏：在线检查更新 & 手动上传离线包 */}
             <section className="adm-panel overflow-hidden">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-6 py-4">
-                <div className="flex items-center gap-2">
-                  <Button
+                <div className="lk-segmented lk-segmented-sm" role="tablist" aria-label="升级方式">
+                  <button
                     type="button"
-                    size="sm"
-                    variant={tab === "online" ? "primary" : "secondary"}
+                    role="tab"
+                    aria-selected={tab === "online"}
+                    className="lk-segmented-item"
                     onClick={() => setTab("online")}
                   >
                     在线检查更新
-                  </Button>
-                  <Button
+                  </button>
+                  <button
                     type="button"
-                    size="sm"
-                    variant={tab === "upload" ? "primary" : "secondary"}
+                    role="tab"
+                    aria-selected={tab === "upload"}
+                    className="lk-segmented-item"
                     onClick={() => setTab("upload")}
                   >
                     手动上传升级包
-                  </Button>
+                  </button>
                 </div>
                 {!data.helper_configured ? (
                   <StatusBadge tone="warn" label="演练模式可用" />
