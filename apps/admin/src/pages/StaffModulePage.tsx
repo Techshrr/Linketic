@@ -1134,7 +1134,7 @@ export function StaffModulePage({
                               </div>
                             </td>
                             <td className="whitespace-nowrap px-3 py-3 align-top">
-                              <StatusBadge tone={sm.tone} icon="info" label={sm.label} />
+                              <StatusBadge tone={sm.tone} label={sm.label} dot={!isAuditModule} />
                             </td>
                             <td className="min-w-[160px] max-w-[300px] px-3 py-3 align-top text-xs leading-relaxed text-[var(--muted)]">
                               <div className="line-clamp-2 break-words" title={summaryText}>

@@ -454,6 +454,7 @@ export function BrandAssetSlotUploader({
             <StatusBadge
               tone={meta?.exists ? "ok" : "neutral"}
               label={meta?.exists ? "已自定义" : "默认"}
+              dot={false}
             />
           </div>
           <p className="text-xs leading-relaxed text-[var(--muted)]">{spec.subtitle}</p>
@@ -559,6 +560,7 @@ export function BrandAssetsCenter({ canEdit }: { canEdit: boolean }) {
         <StatusBadge
           tone={canEdit ? "brand" : "neutral"}
           label={canEdit ? "支持拖拽上传" : "只读预览"}
+          dot={false}
         />
       </div>
 
