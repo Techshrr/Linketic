@@ -1,4 +1,4 @@
-/* Linketic v1.1.8 基础样式、浏览器默认表层工艺、平滑明暗主题切换与无障碍重置 */
+/* Linketic v1.1.9 基础样式、浏览器默认表层工艺、View Transitions 丝滑日夜切换与无障碍重置 */
 *,
 *::before,
 *::after {
@@ -153,12 +153,12 @@ pre,
   z-index: 1000;
   padding: var(--s2) var(--s4);
   border-radius: var(--radius-control);
-  background: var(--brand);
+  background-image: var(--btn-primary-bg);
   color: var(--on-brand);
   font-size: 14px;
   font-weight: 600;
   text-decoration: none;
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--btn-primary-highlight), var(--shadow-md);
   opacity: 0;
   pointer-events: none;
   clip-path: inset(50%);
@@ -175,7 +175,50 @@ pre,
   transform: translateY(0);
 }
 
-/* 平滑日夜交叉溶解切换（零生硬闪烁、零几何裁切） */
+/* 极细防塑料噪点纹理层：低透明度纯 CSS 双层微点阵，不干扰阅读，仅增加材质微质感 */
+.lk-noise-overlay {
+  position: relative;
+}
+
+.lk-noise-overlay::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.024;
+  background-image: radial-gradient(rgba(15, 23, 42, 0.72) 0.55px, transparent 0.55px),
+    radial-gradient(rgba(15, 23, 42, 0.42) 0.55px, transparent 0.55px);
+  background-size: 6px 6px;
+  background-position: 0 0, 3px 3px;
+}
+
+[data-theme="dark"] .lk-noise-overlay::after {
+  opacity: 0.032;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.75) 0.55px, transparent 0.55px),
+    radial-gradient(rgba(255, 255, 255, 0.4) 0.55px, transparent 0.55px);
+}
+
+/* 作为局部容器叠加使用时的绝对定位变体 */
+.lk-noise-overlay-local {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  opacity: 0.024;
+  background-image: radial-gradient(rgba(15, 23, 42, 0.72) 0.55px, transparent 0.55px),
+    radial-gradient(rgba(15, 23, 42, 0.42) 0.55px, transparent 0.55px);
+  background-size: 6px 6px;
+  background-position: 0 0, 3px 3px;
+}
+
+[data-theme="dark"] .lk-noise-overlay-local {
+  opacity: 0.032;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.75) 0.55px, transparent 0.55px),
+    radial-gradient(rgba(255, 255, 255, 0.4) 0.55px, transparent 0.55px);
+}
+
+/* View Transitions API 丝滑日夜间切换（260ms 柔和交叉淡入淡出与轻柔扩散，零刺眼闪烁） */
 @keyframes lk-theme-fade-out {
   from {
     opacity: 1;
@@ -194,20 +237,27 @@ pre,
   }
 }
 
+::view-transition-group(root) {
+  animation-duration: 260ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 ::view-transition-old(root),
 ::view-transition-new(root) {
   mix-blend-mode: normal;
   animation-duration: 260ms;
-  animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
   animation-fill-mode: both;
 }
 
 ::view-transition-old(root) {
   animation-name: lk-theme-fade-out;
+  z-index: 1;
 }
 
 ::view-transition-new(root) {
   animation-name: lk-theme-fade-in;
+  z-index: 2;
 }
 
 /* 降级方案：不支持 View Transitions 的浏览器仅对显式色彩属性做柔和过渡 */
@@ -223,6 +273,11 @@ pre,
 [data-theme-switching="true"] .lk-select,
 [data-theme-switching="true"] .lk-textarea,
 [data-theme-switching="true"] .lk-select-trigger,
+[data-theme-switching="true"] .lk-segmented,
+[data-theme-switching="true"] .lk-segmented-item,
+[data-theme-switching="true"] .lk-card-interactive,
+[data-theme-switching="true"] .lk-kpi-strip,
+[data-theme-switching="true"] .lk-kpi-cell,
 [data-theme-switching="true"] .lk-alert,
 [data-theme-switching="true"] .lk-toast,
 [data-theme-switching="true"] .lk-dialog,
@@ -234,7 +289,7 @@ pre,
     box-shadow 220ms var(--ease-out);
 }
 
-/* 减弱动效：保留短时色值与透明度反馈，停用位移、缩放、旋转与溶解 */
+/* 减弱动效：保留短时色值与透明度反馈，停用位移、缩放、旋转与视图过渡 */
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -258,6 +313,8 @@ pre,
   .lk-btn:hover:not(:disabled):not([aria-disabled="true"]),
   .lk-btn:active:not(:disabled):not([aria-disabled="true"]),
   .lk-btn-arrow,
+  .lk-card-interactive:hover,
+  .lk-card-interactive:active,
   .lk-icon-btn:active:not(:disabled),
   .lk-theme-icon,
   .lk-copy-btn[data-copied="true"] .lk-icon,
@@ -281,6 +338,7 @@ pre,
   .lk-copy-feedback,
   .lk-copy-input,
   .lk-btn,
+  .lk-card-interactive,
   .lk-icon-btn,
   .lk-theme-icon,
   .lk-segmented-item {
