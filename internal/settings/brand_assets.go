@@ -78,8 +78,13 @@ var (
 	svgDangerousTagRe    = regexp.MustCompile(`(?is)<\s*(script|foreignobject|iframe|object|embed|applet|meta|link|base)\b`)
 	svgEventAttrRe       = regexp.MustCompile(`(?is)\bon[a-z0-9_-]+\s*=`)
 	svgDangerousSchemeRe = regexp.MustCompile(`(?is)(javascript|vbscript|data\s*:\s*text/html)\s*:`)
+	svgDataSVGRe         = regexp.MustCompile(`(?is)data\s*:\s*image/svg\+xml`)
 	svgExternalRefRe     = regexp.MustCompile(`(?is)(?:xlink:)?href\s*=\s*["']?\s*(https?:|//)`)
 	svgExternalURLFuncRe = regexp.MustCompile(`(?is)url\s*\(\s*["']?\s*(https?:|//)`)
+	svgStyleTagRe        = regexp.MustCompile(`(?is)<\s*style\b[^>]*>(.*?)(?:</\s*style\s*>|$)`)
+	svgStyleImportRe     = regexp.MustCompile(`(?is)@import\b`)
+	svgStyleURLFuncRe    = regexp.MustCompile(`(?is)\burl\s*\(\s*["']?([^"')\s]*)`)
+	svgAnimateHrefRe     = regexp.MustCompile(`(?is)<\s*(?:animate|set)\b[^>]*\battributename\s*=\s*["']?\s*(?:xlink:)?href(?:["'\s/>]|$)`)
 	svgUseHrefRe         = regexp.MustCompile(`(?is)<\s*use\b[^>]+(?:xlink:)?href\s*=\s*["']?([^"'\s>]+)`)
 )
 
@@ -105,8 +110,28 @@ func SanitizeAndValidateSVG(raw []byte) ([]byte, error) {
 	if svgDangerousSchemeRe.MatchString(lower) {
 		return nil, errors.New("SVG 含被禁止的脚本伪协议")
 	}
+	if svgDataSVGRe.MatchString(lower) {
+		return nil, errors.New("SVG 不允许嵌套 data:image/svg+xml 资源")
+	}
+	if svgAnimateHrefRe.MatchString(lower) {
+		return nil, errors.New("SVG 不允许通过 <animate>/<set> 修改 href 属性")
+	}
 	if svgExternalRefRe.MatchString(lower) || svgExternalURLFuncRe.MatchString(lower) {
 		return nil, errors.New("SVG 不允许引用外部资源链接")
+	}
+	for _, sm := range svgStyleTagRe.FindAllStringSubmatch(lower, -1) {
+		if len(sm) < 2 {
+			continue
+		}
+		css := sm[1]
+		if svgStyleImportRe.MatchString(css) {
+			return nil, errors.New("SVG <style> 不允许包含 @import 指令")
+		}
+		for _, um := range svgStyleURLFuncRe.FindAllStringSubmatch(css, -1) {
+			if len(um) >= 2 && !strings.HasPrefix(strings.TrimSpace(um[1]), "#") {
+				return nil, errors.New("SVG <style> 的 url() 仅允许同文档锚点 #id")
+			}
+		}
 	}
 	for _, m := range svgUseHrefRe.FindAllStringSubmatch(lower, -1) {
 		if len(m) >= 2 && !strings.HasPrefix(strings.TrimSpace(m[1]), "#") {
