@@ -192,13 +192,122 @@ export interface CaptchaSkeletonProps {
   className?: string;
 }
 
-/** 严格等高人机验证骨架（40px 输入框 + 128×40 图形槽 + 刷新按钮，零高度跳动） */
+/** 严格等高人机验证骨架（44px 输入框 + 128×40 图形槽 + 刷新按钮，零高度跳动） */
 export function CaptchaSkeleton({ className }: CaptchaSkeletonProps) {
   return (
     <div className={cn("lk-captcha-row lk-captcha-skeleton", className)} aria-hidden="true">
       <Skeleton className="lk-captcha-skeleton-input" height={40} radius={8} />
       <Skeleton className="lk-captcha-skeleton-img" width={128} height={40} radius={8} />
       <Skeleton className="lk-captcha-skeleton-btn" width={64} height={32} radius={6} />
+    </div>
+  );
+}
+
+export interface SubtabsSkeletonProps {
+  count?: number;
+  className?: string;
+}
+
+/** 页内二级标签栏骨架 */
+export function SubtabsSkeleton({ count = 4, className }: SubtabsSkeletonProps) {
+  const safeCount = Math.max(2, Math.floor(count));
+  return (
+    <div className={cn("lk-subtabs-skeleton", className)} aria-hidden="true">
+      {Array.from({ length: safeCount }, (_, index) => (
+        <Skeleton
+          key={index}
+          width={index === 0 ? 72 : index % 2 === 0 ? 84 : 68}
+          height={20}
+          radius={6}
+        />
+      ))}
+    </div>
+  );
+}
+
+export interface ListSkeletonProps {
+  rows?: number;
+  showAvatar?: boolean;
+  className?: string;
+}
+
+/** 条目列表骨架（贴合通知、审计、成员与工单列表结构） */
+export function ListSkeleton({ rows = 4, showAvatar = true, className }: ListSkeletonProps) {
+  const safeRows = Math.max(1, Math.floor(rows));
+  return (
+    <div className={cn("lk-list-skeleton", className)} aria-hidden="true">
+      {Array.from({ length: safeRows }, (_, index) => (
+        <div key={index} className="lk-list-skeleton-row">
+          {showAvatar ? <Skeleton width={32} height={32} circle /> : null}
+          <div className="lk-list-skeleton-body">
+            <Skeleton width={index % 2 === 0 ? "46%" : "58%"} height={14} radius={6} />
+            <Skeleton width={index % 2 === 0 ? "78%" : "68%"} height={12} radius={6} />
+          </div>
+          <Skeleton width={68} height={26} radius={6} className="lk-list-skeleton-action" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export interface FormSkeletonProps {
+  fields?: number;
+  className?: string;
+}
+
+/** 设置表单骨架（贴合标签 + 44px 输入框 + 底部保存区） */
+export function FormSkeleton({ fields = 4, className }: FormSkeletonProps) {
+  const safeFields = Math.max(1, Math.floor(fields));
+  return (
+    <div className={cn("lk-form-skeleton", className)} aria-hidden="true">
+      {Array.from({ length: safeFields }, (_, index) => (
+        <div key={index} className="lk-form-skeleton-field">
+          <Skeleton width={index % 2 === 0 ? 96 : 124} height={13} radius={6} />
+          <Skeleton width="100%" height={44} radius={8} />
+        </div>
+      ))}
+      <div className="lk-form-skeleton-footer">
+        <Skeleton width={104} height={40} radius={8} />
+      </div>
+    </div>
+  );
+}
+
+export interface DetailPanelSkeletonProps {
+  className?: string;
+}
+
+/** 详情面板骨架（标题区 + KPI 条 + 表单/正文双段） */
+export function DetailPanelSkeleton({ className }: DetailPanelSkeletonProps) {
+  return (
+    <div className={cn("lk-detail-skeleton", className)} aria-hidden="true">
+      <div className="lk-detail-skeleton-head">
+        <div className="lk-skeleton-stack" style={{ gap: 8, maxWidth: 360 }}>
+          <Skeleton width="56%" height={24} radius={6} />
+          <Skeleton width="86%" height={13} radius={6} />
+        </div>
+        <div className="lk-detail-skeleton-actions">
+          <Skeleton width={84} height={36} radius={8} />
+          <Skeleton width={96} height={36} radius={8} />
+        </div>
+      </div>
+      <div className="lk-detail-skeleton-metrics">
+        <div className="lk-detail-skeleton-metric">
+          <Skeleton width="42%" height={12} radius={6} />
+          <Skeleton width="58%" height={26} radius={6} />
+        </div>
+        <div className="lk-detail-skeleton-metric">
+          <Skeleton width="48%" height={12} radius={6} />
+          <Skeleton width="52%" height={26} radius={6} />
+        </div>
+        <div className="lk-detail-skeleton-metric">
+          <Skeleton width="44%" height={12} radius={6} />
+          <Skeleton width="62%" height={26} radius={6} />
+        </div>
+      </div>
+      <div className="lk-detail-skeleton-panel">
+        <Skeleton width="100%" height={14} lines={3} gap={12} radius={6} />
+      </div>
     </div>
   );
 }

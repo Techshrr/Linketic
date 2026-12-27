@@ -1,12 +1,12 @@
-{{brand}}
+{{brand}} · 系统通知
 
 {{subject}}
 
 {{body}}
 
-{{cta}}：{{action_url}}
+{{cta}}：
+{{action_url}}
 
---
 {{footer}}
 {{support_label}}：{{support_url}}
-请核对浏览器地址栏域名，我们不会索要密码。
+请核对浏览器地址栏域名，我们不会在邮件中索要您的密码。
