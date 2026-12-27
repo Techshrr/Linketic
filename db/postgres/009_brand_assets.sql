@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS brand_assets (
     bytes      BYTEA NOT NULL,
     byte_size  INTEGER NOT NULL CHECK (byte_size > 0 AND byte_size <= 2097152),
     sha256     TEXT NOT NULL,
-    updated_by UUID NULL REFERENCES staff_users(id) ON DELETE SET NULL,
+    updated_by UUID NULL REFERENCES staff(id) ON DELETE SET NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
