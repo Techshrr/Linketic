@@ -1,9 +1,9 @@
 import { useEffect, useRef } from "react";
 
-const LIGHT_BG: [number, number, number] = [248, 250, 252]; // #f8fafc
+const LIGHT_BG: [number, number, number] = [244, 246, 250]; // #f4f6fa
 const DARK_BG: [number, number, number] = [8, 9, 10]; // #08090a
-const LIGHT_TINT_A: [number, number, number] = [37, 99, 235]; // #2563eb
-const LIGHT_TINT_B: [number, number, number] = [79, 70, 229]; // #4f46e5
+const LIGHT_TINT_A: [number, number, number] = [79, 70, 229]; // #4f46e5
+const LIGHT_TINT_B: [number, number, number] = [14, 165, 233]; // #0ea5e9
 const DARK_TINT_A: [number, number, number] = [59, 130, 246]; // #3b82f6
 const DARK_TINT_B: [number, number, number] = [129, 140, 248]; // #818cf8
 const THEME_TRANSITION_MS = 280;

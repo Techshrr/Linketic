@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  ArrowRight,
   BrandAssetsProvider,
   BrandMark,
   ChevronDown,
@@ -309,7 +308,6 @@ function SiteHeaderInner({
                   </a>
                   <a href={dashboardHref} className="lk-btn lk-btn-primary lk-btn-sm">
                     <span className="lk-btn-label">进入控制台</span>
-                    <ArrowRight size={14} strokeWidth={1.9} className="lk-btn-arrow" aria-hidden="true" />
                   </a>
                 </>
               ) : (
@@ -400,7 +398,6 @@ function SiteHeaderInner({
                   className="lk-btn lk-btn-primary lk-btn-full"
                 >
                   <span className="lk-btn-label">进入控制台</span>
-                  <ArrowRight size={15} strokeWidth={1.9} className="lk-btn-arrow" aria-hidden="true" />
                 </a>
               </>
             ) : (
