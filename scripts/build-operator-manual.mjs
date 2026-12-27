@@ -134,7 +134,7 @@ function renderOperatorMarkdown(file, rawMd, m) {
     out = out.replace(/(\*\*`v10` → `)v\d+(`\*\*)/g, `$1${schemaTag}$2`);
     out = out.replace(/(升至 \*\*`)v\d+(`\*\*（含 `010`)/g, `$1${schemaTag}$2`);
     out = out.replace(/(目标为 \*\*`v\d+`（`001`–`)\d{3}(`）)/g, `$1${schemaPad}$2`);
-    out = out.replace(/(\*\*`v)\d+(`（`001`–`)\d{3}(`）\*\*)/g, `$1${m.schemaVersion}$2${schemaPad}$3`);
+    out = out.replace(/((?:目标版本|目标|当前目标版本)为 \*\*`v)\d+(`（`001`–`)\d{3}(`）\*\*)/g, `$1${m.schemaVersion}$2${schemaPad}$3`);
     out = out.replace(/(当前目标版本为 \*\*PG Schema `)v\d+(`（`001`–`)\d{3}(`）\*\*)/g, `$1${schemaTag}$2${schemaPad}$3`);
     out = out.replace(/(PG Schema 从 `v9` 升至 `)v\d+(`)/g, `$1${schemaTag}$2`);
     out = out.replace(/(含 `009`–`)\d{3}(` 迁移)/g, `$1${schemaPad}$2`);
@@ -170,7 +170,9 @@ function renderOperatorMarkdown(file, rawMd, m) {
   out = out.replace(/"version":"\d+\.\d+\.\d+"/g, `"version":"${ver}"`);
   out = out.replace(/(Schema 版本 `)v\d+(`)/g, `$1${schemaTag}$2`);
   out = out.replace(/(目标 Schema `)v\d+(`)/g, `$1${schemaTag}$2`);
-  out = out.replace(/`001`–`\d{3}`/g, `\`001\`–\`${schemaPad}\``);
+  if (file !== "12-upgrade-and-rollback.md") {
+    out = out.replace(/`001`–`\d{3}`/g, `\`001\`–\`${schemaPad}\``);
+  }
   out = out.replace(/(应为 `)v\d+ \/ v\d+( · 已同步`)/g, `$1${schemaTag} / ${schemaTag}$2`);
   out = out.replace(/("deploy_mode":"native"`、Schema `)v\d+(`)/g, `$1${schemaTag}$2`);
 
