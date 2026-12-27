@@ -181,6 +181,11 @@ type BucketScopedExportStore interface {
 	DeleteInBucket(ctx context.Context, bucket, key string) error
 }
 
+// BackendScopedExportStore 为可选扩展接口：支持按 (backend, bucket, key) 删除对象（多后端过渡与测试验证）。
+type BackendScopedExportStore interface {
+	DeleteInBackend(ctx context.Context, backend, bucket, key string) error
+}
+
 // LocalExportStore 提供受控本地私有目录加密文件存储（必须显式配置 PRIVACY_EXPORT_STORE_DIR）。
 type LocalExportStore struct {
 	RootDir string
