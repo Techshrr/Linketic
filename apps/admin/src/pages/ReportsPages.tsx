@@ -15,6 +15,7 @@ import {
   useFeedback,
 } from "@linketic/ui";
 import { AdminShell } from "../components/AdminShell";
+import { MetaNote } from "../components/MetaNote";
 import { useStaffAuth } from "../lib/staffAuth";
 import { StaffApiError, staffFetch } from "../lib/staffClient";
 
@@ -116,7 +117,7 @@ export function ReportsQueuePage() {
   return (
     <AdminShell
       title="举报队列"
-      subtitle="高危目标 1 小时内分派，一般目标 1 工作日内分派（内部排班目标）"
+      subtitle="处理用户提交的违规举报"
     >
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -309,7 +310,7 @@ export function ReportDetailPage() {
   const handleDecision = async (event: FormEvent) => {
     event.preventDefault();
     if (!reason.trim()) {
-      setFeedback({ tone: "warn", text: "必须填写处置事由（将写入不可篡改审计日志）。" });
+      setFeedback({ tone: "warn", text: "请填写处置事由。" });
       return;
     }
     setSubmitting(true);
@@ -329,12 +330,12 @@ export function ReportDetailPage() {
       await detailQuery.refetch();
       setFeedback({
         tone: "ok",
-        text: "处置决策已提交并写入审计记录。若涉及误封恢复，系统已保留资源原有的暂停/过期/密码态。",
+        text: "处置决策已提交并记录审计。若涉及误封恢复，资源原有的暂停、过期与访问密码会保持不变。",
       });
     } catch (err) {
       setFeedback({
         tone: "danger",
-        text: err instanceof Error ? err.message : "提交处置失败。",
+        text: err instanceof Error ? err.message : "提交处置失败，请稍后重试。",
       });
     } finally {
       setSubmitting(false);
@@ -344,7 +345,7 @@ export function ReportDetailPage() {
   return (
     <AdminShell
       title="举报详情与处置"
-      subtitle={`工单 ID：${id} · 审核者禁止直接跟随不可信外链`}
+      subtitle={`工单 ${id}`}
     >
       <div className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -401,9 +402,9 @@ export function ReportDetailPage() {
                   {meta ? <StatusBadge tone={meta.tone} icon="info" label={meta.label} /> : null}
                 </div>
 
-                <Alert tone="info" title="隐私与安全隔离">
-                  举报人联系信息已与被举报方严格隔离；审核时请优先查阅安全快照与扫描摘要，勿直接访问不可信外链。
-                </Alert>
+                <MetaNote badge="隐私隔离">
+                  举报人联系信息已与被举报方隔离；审核时请查阅快照与扫描摘要，勿直接访问不可信外链。
+                </MetaNote>
 
                 <dl className="grid gap-x-6 gap-y-3 border-t border-[var(--line)] pt-4 text-sm sm:grid-cols-2">
                   <div className="border-b border-[var(--line)] pb-2.5">
@@ -437,12 +438,12 @@ export function ReportDetailPage() {
             <section className="adm-panel space-y-4 p-6">
               <div>
                 <h2 className="text-base font-semibold text-[var(--fg)]">
-                  {isSuperAdmin ? "超级管理员直通处置" : "处置与双人复核"}
+                  {isSuperAdmin ? "管理员处置" : "处置与双人复核"}
                 </h2>
                 <p className="mt-0.5 text-xs text-[var(--muted)]">
                   {isSuperAdmin
-                    ? "超级管理员可直接裁决与恢复，变更自动写入安全审计；恢复仅移除平台封禁限制，保留资源原有的暂停、过期与访问密码。"
-                    : "高影响处置须由另一位有权员工填写原决策编号复核通过；恢复仅移除本次平台封禁限制，保留资源原有的暂停、过期与访问密码。"}
+                    ? "管理员可直接裁决与恢复，变更将记入安全审计；恢复仅解除平台限制，保留原有的暂停、过期与访问密码。"
+                    : "高影响处置需由另一位有权员工填写原决策编号复核通过；恢复仅解除本次平台限制，保留原有的暂停、过期与访问密码。"}
                 </p>
               </div>
 

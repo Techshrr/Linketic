@@ -324,16 +324,16 @@ export function OverviewPage() {
   return (
     <AdminShell
       title="运营工作台"
-      subtitle="实时平台态势与运营治理总览"
+      subtitle="平台运行概览"
     >
       <div className="space-y-6">
-        {/* 顶部欢迎区 + 规整的系统运行状态摘要网格 */}
+        {/* 顶部欢迎区 + 系统运行状态摘要网格 */}
         <section className="space-y-4">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div className="min-w-0 space-y-1">
               <h2 className="lk-h2 truncate">欢迎回来，{displayName}</h2>
               <p className="lk-caption">
-                查看核心运行指标、待办工单与安全审计动态，点击任意卡片进入对应模块处理。
+                查看核心指标、待办工单与审计记录。
               </p>
             </div>
             {summary?.maintenance_mode ? (
@@ -480,10 +480,10 @@ export function OverviewPage() {
           </div>
         </section>
 
-        {/* 底部 4×3 系统设置快捷入口（12 格满行，等高对齐） */}
+        {/* 底部 4×3 系统设置快捷入口 */}
         <section className="space-y-3" aria-label="系统设置快捷入口">
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-[var(--fg)]">系统设置与核心治理</h3>
+            <h3 className="text-sm font-semibold text-[var(--fg)]">常用系统设置</h3>
           </div>
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
             {QUICK_SETTINGS.map((item) => (

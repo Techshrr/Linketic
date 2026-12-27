@@ -13,6 +13,7 @@ import {
   TextInput,
   useFeedback,
 } from "@linketic/ui";
+import { MetaNote } from "../components/MetaNote";
 import { SettingsLayout } from "../components/SettingsNav";
 import { getRuntimeConfig } from "../lib/runtimeConfig";
 import { useStaffAuth } from "../lib/staffAuth";
@@ -27,16 +28,23 @@ export interface SettingsRuntimeMeta {
 export function RuntimeMetaBanner({ meta }: { meta?: SettingsRuntimeMeta }) {
   if (!meta) return null;
   const isRestart = meta.apply_mode === "restart_required";
+  if (meta.env_locked) {
+    return (
+      <Alert tone="warn">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <StatusBadge tone="warn" label="受环境总开关限制" />
+          <span>{meta.effective_summary}</span>
+        </div>
+      </Alert>
+    );
+  }
   return (
-    <Alert tone={meta.env_locked ? "warn" : "info"}>
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <StatusBadge
-          tone={meta.env_locked ? "warn" : isRestart ? "neutral" : "ok"}
-          label={meta.env_locked ? "受环境总开关限制" : isRestart ? "需重启生效" : "即时生效"}
-        />
-        <span>{meta.effective_summary}</span>
-      </div>
-    </Alert>
+    <MetaNote
+      badge={isRestart ? "需重启生效" : "即时生效"}
+      badgeTone={isRestart ? "neutral" : "ok"}
+    >
+      {meta.effective_summary}
+    </MetaNote>
   );
 }
 
@@ -204,9 +212,9 @@ export function GeneralSettingsPage() {
       setClearGoogleSecret(false);
       setClearGithubSecret(false);
       await query.refetch();
-      setFeedback({ tone: "ok", text: "站点与认证设置已保存，前台公共配置将立即同步生效。" });
+      setFeedback({ tone: "ok", text: "基础与品牌设置已保存，前台配置已同步更新。" });
     } catch (err) {
-      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存失败。" });
+      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存失败，请稍后重试。" });
     } finally {
       setSaving(false);
     }
@@ -222,11 +230,11 @@ export function GeneralSettingsPage() {
   return (
     <SettingsLayout
       title="基础与品牌"
-      subtitle="品牌名称、备案信息、公告与维护开关、账号安全策略与 OAuth 登录"
+      subtitle="配置站点品牌、公告、维护模式与第三方登录"
     >
       <div className="space-y-5">
         {!canEdit ? (
-          <Alert tone="info">当前角色仅具备只读查看权限；修改系统设置须使用超级管理员账号。</Alert>
+          <MetaNote badge="只读模式">当前角色仅可查看，修改系统设置需超级管理员权限。</MetaNote>
         ) : null}
         <RuntimeMetaBanner meta={data?.runtime_meta} />
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
@@ -304,19 +312,21 @@ export function GeneralSettingsPage() {
                   </Field>
                 </div>
 
-                <label className="adm-toggle-row cursor-pointer">
-                  <div>
-                    <div className="text-sm font-medium text-[var(--fg)]">开放新用户自助注册</div>
-                    <div className="text-xs text-[var(--muted)]">关闭后，前台注册接口将立即返回禁止注册提示。</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    disabled={!canEdit}
-                    checked={allowReg}
-                    onChange={(e) => setAllowReg(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 accent-[var(--brand)]"
-                  />
-                </label>
+                <div className="border-t border-[var(--line)] pt-2">
+                  <label className="adm-toggle-row cursor-pointer">
+                    <div>
+                      <div className="text-sm font-medium text-[var(--fg)]">开放新用户自助注册</div>
+                      <div className="text-xs text-[var(--muted)]">关闭后，前台将暂停接收新用户注册。</div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      disabled={!canEdit}
+                      checked={allowReg}
+                      onChange={(e) => setAllowReg(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 accent-[var(--brand)]"
+                    />
+                  </label>
+                </div>
               </div>
 
               <div className="space-y-4 p-6">
@@ -355,19 +365,21 @@ export function GeneralSettingsPage() {
                   </div>
                 ) : null}
 
-                <label className="adm-toggle-row cursor-pointer">
-                  <div>
-                    <div className="text-sm font-medium text-[var(--fg)]">开启站点维护模式</div>
-                    <div className="text-xs text-[var(--muted)]">开启后全站将展示维护状态与下方维护提示，请谨慎操作。</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    disabled={!canEdit}
-                    checked={maintenanceMode}
-                    onChange={(e) => setMaintenanceMode(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--danger)]"
-                  />
-                </label>
+                <div className="border-t border-[var(--line)] pt-3">
+                  <label className="adm-toggle-row cursor-pointer">
+                    <div>
+                      <div className="text-sm font-medium text-[var(--fg)]">开启站点维护模式</div>
+                      <div className="text-xs text-[var(--muted)]">开启后全站将展示维护状态与下方维护提示，请谨慎操作。</div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      disabled={!canEdit}
+                      checked={maintenanceMode}
+                      onChange={(e) => setMaintenanceMode(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--danger)]"
+                    />
+                  </label>
+                </div>
                 {maintenanceMode ? (
                   <Field label="维护提示说明">
                     {(props) => (
@@ -382,7 +394,7 @@ export function GeneralSettingsPage() {
                   <h2 className="text-sm font-semibold text-[var(--fg)]">Google OAuth 登录</h2>
                   <StatusBadge tone={googleEnabled ? "ok" : "neutral"} label={googleEnabled ? "已启用" : "未启用"} />
                 </div>
-                <div className="grid gap-3">
+                <div className="divide-y divide-[var(--line)]">
                   <label className="adm-toggle-row cursor-pointer">
                     <div>
                       <div className="text-sm font-medium text-[var(--fg)]">启用 Google 登录按钮</div>
@@ -421,14 +433,14 @@ export function GeneralSettingsPage() {
                   </Field>
                 </div>
                 {effectiveAppOrigin ? (
-                  <div className="space-y-1.5 rounded-[10px] border border-[var(--line)] bg-[var(--surface-subtle)] p-3.5">
+                  <div className="space-y-1.5 border-t border-[var(--line)] pt-3.5">
                     <CopyField
                       label="已获授权的 JavaScript 来源（Authorized JavaScript Origins）"
                       value={effectiveAppOrigin}
                       className="w-full"
                     />
                     <p className="text-xs text-[var(--muted)]">
-                      请在 Google Cloud Console → OAuth 2.0 客户端 ID 中填入以上完整来源地址（含协议、不含末尾斜杠），避免前台登录提示来源不匹配。
+                      请在 Google Cloud Console 的「OAuth 2.0 客户端 ID」中填入以上完整来源地址（含协议、不含末尾斜杠），避免登录时报来源不匹配。
                     </p>
                   </div>
                 ) : null}
@@ -480,7 +492,7 @@ export function GeneralSettingsPage() {
                   )}
                 </Field>
                 {recommendedGithubCallback ? (
-                  <div className="space-y-1.5 rounded-[10px] border border-[var(--line)] bg-[var(--surface-subtle)] p-3.5">
+                  <div className="space-y-1.5 border-t border-[var(--line)] pt-3.5">
                     <CopyField
                       label="推荐 GitHub OAuth 回调地址"
                       value={recommendedGithubCallback}
@@ -513,7 +525,7 @@ export function GeneralSettingsPage() {
 
             <aside className="space-y-5">
               <section className="adm-panel space-y-3 p-6">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">运行域名拓扑（只读）</h2>
+                <h2 className="text-sm font-semibold text-[var(--fg)]">运行域名（只读）</h2>
                 <dl className="divide-y divide-[var(--line)] text-xs">
                   {[
                     ["官网访问地址", data.runtime_origins.web_origin],
@@ -531,45 +543,45 @@ export function GeneralSettingsPage() {
               </section>
 
               <section className="adm-panel space-y-3 p-6">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">前台登录形态预览</h2>
-                <div className="space-y-2 rounded-[10px] border border-[var(--line)] bg-[var(--surface-subtle)] p-4 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[var(--muted)]">品牌展示</span>
-                    <span className="font-semibold text-[var(--fg)]">{brandName || "Linketic"}</span>
+                <h2 className="text-sm font-semibold text-[var(--fg)]">前台配置摘要</h2>
+                <dl className="divide-y divide-[var(--line)] text-xs">
+                  <div className="flex items-center justify-between py-2">
+                    <dt className="text-[var(--muted)]">品牌展示</dt>
+                    <dd className="font-semibold text-[var(--fg)]">{brandName || "Linketic"}</dd>
                   </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[var(--muted)]">新用户注册</span>
-                    <StatusBadge tone={allowReg ? "ok" : "warn"} label={allowReg ? "开放中" : "已关闭"} />
+                  <div className="flex items-center justify-between py-2">
+                    <dt className="text-[var(--muted)]">新用户注册</dt>
+                    <dd><StatusBadge tone={allowReg ? "ok" : "warn"} label={allowReg ? "开放中" : "已关闭"} /></dd>
                   </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[var(--muted)]">邮箱密码登录</span>
-                    <StatusBadge tone="ok" label="始终启用" />
+                  <div className="flex items-center justify-between py-2">
+                    <dt className="text-[var(--muted)]">邮箱密码登录</dt>
+                    <dd><StatusBadge tone="ok" label="始终启用" /></dd>
                   </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[var(--muted)]">运行状态</span>
-                    <StatusBadge tone={maintenanceMode ? "danger" : "ok"} label={maintenanceMode ? "维护中" : "正常运行"} />
+                  <div className="flex items-center justify-between py-2">
+                    <dt className="text-[var(--muted)]">运行状态</dt>
+                    <dd><StatusBadge tone={maintenanceMode ? "danger" : "ok"} label={maintenanceMode ? "维护中" : "正常运行"} /></dd>
                   </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[var(--muted)]">公告横幅</span>
-                    <StatusBadge tone={announcementEnabled ? "brand" : "neutral"} label={announcementEnabled ? "展示中" : "已关闭"} />
+                  <div className="flex items-center justify-between py-2">
+                    <dt className="text-[var(--muted)]">公告横幅</dt>
+                    <dd><StatusBadge tone={announcementEnabled ? "brand" : "neutral"} label={announcementEnabled ? "展示中" : "已关闭"} /></dd>
                   </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[var(--muted)]">密码最小长度</span>
-                    <span className="lk-tabular font-medium text-[var(--fg)]">{minPasswordLength || "8"} 位</span>
+                  <div className="flex items-center justify-between py-2">
+                    <dt className="text-[var(--muted)]">密码最小长度</dt>
+                    <dd className="lk-tabular font-medium text-[var(--fg)]">{minPasswordLength || "8"} 位</dd>
                   </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[var(--muted)]">注销冷静期</span>
-                    <span className="lk-tabular font-medium text-[var(--fg)]">{closureCoolingDays || "30"} 天</span>
+                  <div className="flex items-center justify-between py-2">
+                    <dt className="text-[var(--muted)]">注销冷静期</dt>
+                    <dd className="lk-tabular font-medium text-[var(--fg)]">{closureCoolingDays || "30"} 天</dd>
                   </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[var(--muted)]">第三方 OAuth</span>
-                    <span className="text-[var(--fg)]">
-                      {[googleEnabled ? "Google" : "", githubEnabled ? "GitHub" : ""].filter(Boolean).join(" / ") || "隐藏分区"}
-                    </span>
+                  <div className="flex items-center justify-between py-2">
+                    <dt className="text-[var(--muted)]">第三方 OAuth</dt>
+                    <dd className="text-[var(--fg)]">
+                      {[googleEnabled ? "Google" : "", githubEnabled ? "GitHub" : ""].filter(Boolean).join(" / ") || "未启用"}
+                    </dd>
                   </div>
-                </div>
+                </dl>
                 <p className="text-xs leading-relaxed text-[var(--muted)]">
-                  所有敏感密钥采用 AES-256-GCM 加密存库，绝不回传明文且不写入审计日志。
+                  敏感密钥均采用加密存储，保存后不会回传明文，也不会写入审计日志。
                 </p>
               </section>
             </aside>
@@ -699,9 +711,9 @@ export function MailSettingsPage() {
       setClearSesKeyId(false);
       setClearSesSecret(false);
       await query.refetch();
-      setFeedback({ tone: "ok", text: "邮件通道设置已保存，Worker 发信将自动应用最新配置。" });
+      setFeedback({ tone: "ok", text: "邮件服务配置已保存，新邮件将使用最新通道发送。" });
     } catch (err) {
-      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存失败。" });
+      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存失败，请稍后重试。" });
     } finally {
       setSaving(false);
     }
@@ -735,9 +747,9 @@ export function MailSettingsPage() {
   const data = query.data;
 
   return (
-    <SettingsLayout title="邮件服务" subtitle="事务邮件投递通道与实时连通性测试">
+    <SettingsLayout title="邮件服务" subtitle="配置发信通道并测试连通性">
       <div className="space-y-5">
-        {!canEdit ? <Alert tone="info">当前角色仅具备只读查看权限；修改通道与发送测试邮件须超级管理员权限。</Alert> : null}
+        {!canEdit ? <MetaNote badge="只读模式">当前角色仅可查看，修改发信配置与测试发信需超级管理员权限。</MetaNote> : null}
         <RuntimeMetaBanner meta={(data as { runtime_meta?: SettingsRuntimeMeta } | undefined)?.runtime_meta} />
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
@@ -1057,9 +1069,9 @@ export function PaymentsSettingsPage() {
       setAlipayKey("");
       setWechatKey("");
       await query.refetch();
-      setFeedback({ tone: "ok", text: "支付渠道配置已保存并加密落库。" });
+      setFeedback({ tone: "ok", text: "支付渠道设置已保存。" });
     } catch (err) {
-      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存失败。" });
+      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存失败，请稍后重试。" });
     } finally {
       setSaving(false);
     }
@@ -1068,9 +1080,9 @@ export function PaymentsSettingsPage() {
   const data = query.data;
 
   return (
-    <SettingsLayout title="支付渠道" subtitle="计费模式、Stripe、支付宝与微信支付加密配置">
+    <SettingsLayout title="支付渠道" subtitle="配置计费模式与支付渠道参数">
       <div className="space-y-5">
-        {!canEdit ? <Alert tone="info">当前角色仅具备只读查看权限；修改支付渠道须超级管理员权限。</Alert> : null}
+        {!canEdit ? <MetaNote badge="只读模式">当前角色仅可查看，修改支付配置需超级管理员权限。</MetaNote> : null}
         <RuntimeMetaBanner meta={(data as { runtime_meta?: SettingsRuntimeMeta } | undefined)?.runtime_meta} />
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 

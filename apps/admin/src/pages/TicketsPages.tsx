@@ -16,6 +16,7 @@ import {
   useFeedback,
 } from "@linketic/ui";
 import { AdminShell } from "../components/AdminShell";
+import { MetaNote } from "../components/MetaNote";
 import { formatObjectKind, formatStaffRole } from "../lib/auditLabels";
 import { useStaffAuth } from "../lib/staffAuth";
 import { StaffApiError, staffFetch } from "../lib/staffClient";
@@ -252,18 +253,14 @@ export function TicketsQueuePage() {
   return (
     <AdminShell
       title="工单流转"
-      subtitle={
-        isSuperAdmin
-          ? "客户支持与内部审批统一工作台 · 超级管理员支持直通审批、编辑与删除"
-          : "客户支持与内部协同工单 · 内部审批单禁止自提自批"
-      }
+      subtitle="处理客户支持与内部审批工单"
     >
       <div className="space-y-5">
-        <Alert tone="info">
+        <MetaNote>
           {isSuperAdmin
-            ? "超级管理员拥有全量工单的审批、编辑与删除权限，所有变更将自动记录至安全审计流水。"
-            : "内部审批工单须由非提交人且非创建人的其他有权员工或超级管理员完成审批；公开回复与结单将自动邮件通知客户。"}
-        </Alert>
+            ? "超级管理员可审批、编辑与删除工单，所有变更均记入安全审计。"
+            : "内部审批单需由其他有权员工或管理员审批；公开回复与结单将自动邮件通知客户。"}
+        </MetaNote>
 
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
@@ -684,15 +681,15 @@ export function TicketDetailPage() {
         tone: "ok",
         text:
           replyTab === "internal"
-            ? "内部备注已保存（仅员工可见）。"
+            ? "内部备注已保存。"
             : ticket?.user_id
-              ? "公开回复已发送，并已自动入队邮件通知客户。"
+              ? "公开回复已发送，并已通知客户。"
               : "公开回复已保存。",
       });
     } catch (err) {
       setFeedback({
         tone: "danger",
-        text: err instanceof Error ? err.message : "提交回复失败。",
+        text: err instanceof Error ? err.message : "提交回复失败，请稍后重试。",
       });
     } finally {
       setReplyBusy(false);
@@ -712,11 +709,11 @@ export function TicketDetailPage() {
       });
       setAssignNote("");
       await detailQuery.refetch();
-      setFeedback({ tone: "ok", text: "工单指派已更新并记录时间线。" });
+      setFeedback({ tone: "ok", text: "工单指派已更新。" });
     } catch (err) {
       setFeedback({
         tone: "danger",
-        text: err instanceof Error ? err.message : "指派工单失败。",
+        text: err instanceof Error ? err.message : "指派工单失败，请稍后重试。",
       });
     } finally {
       setActionBusy(false);
@@ -742,13 +739,13 @@ export function TicketDetailPage() {
         tone: "ok",
         text:
           (action === "resolve" || action === "close") && ticket?.user_id
-            ? "工单状态已更新，并已入队结单通知邮件。"
-            : "工单状态流转已生效并记入审计。",
+            ? "工单状态已更新，并已发送结单通知。"
+            : "工单状态已更新。",
       });
     } catch (err) {
       setFeedback({
         tone: "danger",
-        text: err instanceof Error ? err.message : "工单流转失败。",
+        text: err instanceof Error ? err.message : "更新工单状态失败，请稍后重试。",
       });
     } finally {
       setActionBusy(false);
@@ -799,12 +796,13 @@ export function TicketDetailPage() {
       await staffFetch(`/api/v1/staff/tickets/${encodeURIComponent(id)}`, {
         method: "DELETE",
       });
+      setFeedback({ tone: "ok", text: "工单已删除。" });
       await navigate({ to: "/tickets" });
     } catch (err) {
       setDeleteOpen(false);
       setFeedback({
         tone: "danger",
-        text: err instanceof Error ? err.message : "删除工单失败。",
+        text: err instanceof Error ? err.message : "删除工单失败，请稍后重试。",
       });
     } finally {
       setDeleteBusy(false);
@@ -1052,9 +1050,12 @@ export function TicketDetailPage() {
                 </dl>
 
                 {ticket.decision_note ? (
-                  <Alert tone="info" title="最新处理/审批说明">
-                    {ticket.decision_note}
-                  </Alert>
+                  <div className="border-t border-[var(--line)] pt-3 text-xs">
+                    <div className="font-medium text-[var(--muted)]">最新处理 / 审批说明</div>
+                    <p className="mt-1 whitespace-pre-wrap leading-relaxed text-[var(--fg)]">
+                      {ticket.decision_note}
+                    </p>
+                  </div>
                 ) : null}
               </section>
 
@@ -1226,9 +1227,9 @@ export function TicketDetailPage() {
                     本工单由您创建或提交审批，普通员工禁止自提自批，请转交其他有权员工或超级管理员审批。
                   </Alert>
                 ) : isSelfSubmitted && isSuperAdmin ? (
-                  <Alert tone="info">
-                    超级管理员可直接完成本工单审批，系统将自动记入审计流水。
-                  </Alert>
+                  <MetaNote>
+                    超级管理员可直接完成本工单审批，并自动记入审计记录。
+                  </MetaNote>
                 ) : null}
 
                 <Field label="流转/审批说明（可选）">

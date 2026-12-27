@@ -14,6 +14,7 @@ import {
   TextInput,
   useFeedback,
 } from "@linketic/ui";
+import { MetaNote } from "../components/MetaNote";
 import { SettingsLayout } from "../components/SettingsNav";
 import { getRuntimeConfig } from "../lib/runtimeConfig";
 import { useStaffAuth } from "../lib/staffAuth";
@@ -305,9 +306,9 @@ export function UpgradeSettingsPage() {
       setFeedToken("");
       setClearFeedToken(false);
       await overviewQuery.refetch();
-      setFeedback({ tone: "ok", text: "在线升级源配置已保存，访问令牌已加密存储。" });
+      setFeedback({ tone: "ok", text: "升级源配置已保存。" });
     } catch (err) {
-      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存升级配置失败。" });
+      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存升级配置失败，请稍后重试。" });
     } finally {
       setSavingConfig(false);
     }
@@ -349,10 +350,10 @@ export function UpgradeSettingsPage() {
       setPreflightResult(res);
       setFeedback({
         tone: res.ok ? "ok" : "warn",
-        text: res.ok ? "6 项升级前体检全部通过。" : "部分体检项存在阻断风险，请先排查红灯项后再执行真实升级。",
+        text: res.ok ? "升级前体检全部通过。" : "部分体检项未通过，请先排查异常项后再执行升级。",
       });
     } catch (err) {
-      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "执行升级前体检失败。" });
+      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "执行体检失败，请稍后重试。" });
     } finally {
       setPreflighting(false);
     }
@@ -377,7 +378,7 @@ export function UpgradeSettingsPage() {
         body: fd,
       });
       setUploadedPkg(res);
-      setFeedback({ tone: "ok", text: `升级包 ${res.version} 已通过结构安全与 SHA-256 校验，可随时演练或执行升级。` });
+      setFeedback({ tone: "ok", text: `升级包 ${res.version} 校验通过，可进行演练或升级。` });
     } catch (err) {
       setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "上传校验升级包失败。" });
     } finally {
@@ -406,8 +407,8 @@ export function UpgradeSettingsPage() {
       setFeedback({
         tone: "info",
         text: res.dry_run
-          ? "已启动演练模式（Dry-run），不会替换真实二进制；右侧正在实时刷新步骤日志。"
-          : "已启动平滑升级任务，右侧正在实时跟踪进度与健康校验结果。",
+          ? "已启动升级演练，不会替换运行程序，可在右侧查看进度。"
+          : "已启动升级任务，可在右侧查看实时进度。",
       });
       await overviewQuery.refetch();
     } catch (err) {
@@ -428,7 +429,7 @@ export function UpgradeSettingsPage() {
       });
       setTrackedRunId(res.run_id);
       setRollbackTarget(null);
-      setFeedback({ tone: "warn", text: `已发起一键回滚任务（目标版本 ${rollbackTarget.from_version}），请观察右侧日志。` });
+      setFeedback({ tone: "warn", text: `已发起回滚至 ${rollbackTarget.from_version}，请在右侧查看进度。` });
       await overviewQuery.refetch();
     } catch (err) {
       setRollbackTarget(null);
@@ -448,15 +449,15 @@ export function UpgradeSettingsPage() {
   return (
     <SettingsLayout
       title="系统升级"
-      subtitle="在线检查更新、升级前体检、离线包校验、演练与一键自动回滚"
+      subtitle="检查版本更新、运行体检与管理回滚"
     >
       {isDockerMode ? (
         <Alert tone="warn" title="当前为容器部署模式（Docker）">
-          检测到当前实例运行在容器环境中，已禁用宿主机升级助手执行与原地回滚。请使用宝塔面板、1Panel 或 Docker Compose 拉取对应版本镜像并按站长手册完成平滑升级或回滚；本页仍支持查看运行版本、数据库 Schema 状态、检查更新与升级前体检。
+          容器环境已禁用宿主机升级执行与原地回滚。请使用宝塔面板、1Panel 或 Docker Compose 拉取新版镜像完成升级；本页仍可查看版本、检查更新与运行体检。
         </Alert>
       ) : null}
       {!canEdit ? (
-        <Alert tone="info">当前角色仅具备只读查看权限；检查更新、体检、上传升级包、执行升级与回滚须使用超级管理员账号。</Alert>
+        <MetaNote badge="只读模式">当前角色仅可查看，检查更新、体检、上传升级包与执行升级需超级管理员权限。</MetaNote>
       ) : null}
       {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
@@ -634,7 +635,7 @@ export function UpgradeSettingsPage() {
                       </label>
                     ) : null}
 
-                    <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="divide-y divide-[var(--line)] border-t border-[var(--line)] pt-2">
                       <label className="adm-toggle-row cursor-pointer">
                         <div>
                           <div className="text-sm font-medium text-[var(--fg)]">自动检查新版本</div>
@@ -694,7 +695,7 @@ export function UpgradeSettingsPage() {
                     </div>
 
                     {checkResult?.latest ? (
-                      <div className="space-y-3 rounded-[10px] border border-[var(--line)] bg-[var(--surface-subtle)] p-4">
+                      <div className="space-y-3 border-t border-[var(--line)] pt-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="lk-mono text-sm font-semibold text-[var(--fg)]">
                             目标版本：{checkResult.latest.version}
@@ -709,7 +710,7 @@ export function UpgradeSettingsPage() {
                           {checkResult.latest.sha256 ? ` · SHA-256 ${checkResult.latest.sha256.slice(0, 16)}…` : ""}
                         </div>
                         {checkResult.latest.changelog_md ? (
-                          <pre className="max-h-40 overflow-y-auto rounded-[8px] border border-[var(--line)] bg-[var(--surface)] p-3 font-sans text-xs whitespace-pre-wrap text-[var(--fg)]">
+                          <pre className="max-h-40 overflow-y-auto rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] p-3 font-sans text-xs whitespace-pre-wrap text-[var(--fg)]">
                             {checkResult.latest.changelog_md}
                           </pre>
                         ) : null}
@@ -925,11 +926,11 @@ export function UpgradeSettingsPage() {
                   ) : null}
                 </div>
                 {preflightResult ? (
-                  <div className="space-y-2.5">
+                  <div className="divide-y divide-[var(--line)] border-t border-[var(--line)]">
                     {preflightResult.checks.map((ck) => (
                       <div
                         key={ck.key}
-                        className="flex items-start justify-between gap-3 rounded-[9px] border border-[var(--line)] bg-[var(--surface-subtle)] p-3 text-xs"
+                        className="flex items-start justify-between gap-3 py-2.5 text-xs"
                       >
                         <div className="min-w-0 space-y-0.5">
                           <div className="font-medium text-[var(--fg)]">{ck.label}</div>
@@ -963,7 +964,7 @@ export function UpgradeSettingsPage() {
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)]">
                       <span className="lk-mono">
-                        {activeRunView.from_version} → {activeRunView.to_version}（{SOURCE_ZH[activeRunView.source]}）
+                        {activeRunView.from_version} 至 {activeRunView.to_version}（{SOURCE_ZH[activeRunView.source]}）
                       </span>
                       <span className="lk-tabular">{formatTime(activeRunView.started_at)}</span>
                     </div>
@@ -1007,7 +1008,7 @@ export function UpgradeSettingsPage() {
                           >
                             <div className="flex items-center gap-2">
                               <span className="lk-mono truncate font-medium text-[var(--fg)]">
-                                {run.from_version} → {run.to_version}
+                                {run.from_version} 至 {run.to_version}
                               </span>
                               <StatusBadge tone={meta.tone} label={meta.label} />
                             </div>
@@ -1049,7 +1050,7 @@ export function UpgradeSettingsPage() {
           if (!open) setRollbackTarget(null);
         }}
         title="确认回滚系统版本"
-        targetName={rollbackTarget ? `${rollbackTarget.to_version} → ${rollbackTarget.from_version}` : undefined}
+        targetName={rollbackTarget ? `${rollbackTarget.to_version} 回退至 ${rollbackTarget.from_version}` : undefined}
         description="回滚将调用外部升级助手恢复数据库与旧二进制快照，并重启核心服务。期间请勿刷新或发起其他升级。"
         reversible={true}
         confirmLabel="确认发起回滚"

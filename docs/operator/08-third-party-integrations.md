@@ -1,6 +1,6 @@
 # 08 · 真实第三方服务接入
 
-> **适用版本**：Linketic v1.1.7  
+> **适用版本**：Linketic v1.1.8  
 > **前提条件**：已完成基础部署并可登录运营后台（`super_admin`）  
 > **操作账号**：各第三方云平台管理员 + Linketic `super_admin` + 服务器 SSH  
 > **目标机器**：第三方控制台 → Linketic 后台 / `.env`  
@@ -114,7 +114,7 @@
 - **配置方法**：与第 6 节基本一致，但若使用 **Docker 内置 MinIO**（或内网自建 MinIO）需注意区分两个端点：
   - `S3_ENDPOINT`：服务端内网访问地址（例如 `http://minio:9000`），供 `core-api`、`worker`、`edge-router` 在容器内网读写。
   - `S3_PUBLIC_ENDPOINT`（及 `S3_PUBLIC_HOST`）：浏览器 HTTPS 直传公网地址（例如 `https://s3.example.com` / `s3.example.com`），供预签名分片上传 URL 使用，**避免 HTTPS 页面直传 `http://minio:9000` 触发 Mixed Content**。
-  - **反向代理与 SigV4 铁律**：在宝塔 Nginx、1Panel OpenResty 或 Caddy 反代 `s3.<主域>` 时，**必须保留原始 `Host` 头（`proxy_set_header Host $host;` / `header_up Host {host}`）**，严禁改写为 `minio:9000` 或 `127.0.0.1`，否则 MinIO 验签必报 `SignatureDoesNotMatch`。Linketic v1.1.7 内网网关已自动按 `APP_ORIGIN` 精确处理 `OPTIONS` 预检与 `Access-Control-Expose-Headers: ETag`；私有桶严禁改为匿名公开读。
+  - **反向代理与 SigV4 铁律**：在宝塔 Nginx、1Panel OpenResty 或 Caddy 反代 `s3.<主域>` 时，**必须保留原始 `Host` 头（`proxy_set_header Host $host;` / `header_up Host {host}`）**，严禁改写为 `minio:9000` 或 `127.0.0.1`，否则 MinIO 验签必报 `SignatureDoesNotMatch`。Linketic v1.1.8 内网网关已自动按 `APP_ORIGIN` 精确处理 `OPTIONS` 预检与 `Access-Control-Expose-Headers: ETag`；私有桶严禁改为匿名公开读。
 - **注意**：修改连接参数（含 `S3_PUBLIC_ENDPOINT`）后需重启 `core-api`、`worker`、`edge-router` 与 `gateway` 生效。
 
 ## 8. Cloudflare 自定义域名（Cloudflare for SaaS）

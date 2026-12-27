@@ -15,6 +15,7 @@ import {
   TextInput,
   useFeedback,
 } from "@linketic/ui";
+import { MetaNote } from "../components/MetaNote";
 import { SettingsLayout } from "../components/SettingsNav";
 import { formatStaffRole } from "../lib/auditLabels";
 import { getRuntimeConfig } from "../lib/runtimeConfig";
@@ -251,9 +252,9 @@ export function SeoSettingsPage() {
         }),
       });
       await query.refetch();
-      setFeedback({ tone: "ok", text: "SEO 与推广设置已保存，官网搜索元信息与分享卡片将立即同步生效。" });
+      setFeedback({ tone: "ok", text: "SEO 与推广设置已保存，官网元信息已同步更新。" });
     } catch (err) {
-      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存 SEO 设置失败。" });
+      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存 SEO 设置失败，请稍后重试。" });
     } finally {
       setSaving(false);
     }
@@ -267,10 +268,10 @@ export function SeoSettingsPage() {
   return (
     <SettingsLayout
       title="SEO 与推广"
-      subtitle="全站搜索元数据、GEO / llms.txt 摘要、站长验证与单页覆盖规则"
+      subtitle="配置搜索元信息、分享卡片与站点验证"
     >
       {!canEdit ? (
-        <Alert tone="info">当前角色仅具备只读查看权限；修改 SEO 与推广规则须使用超级管理员账号。</Alert>
+        <MetaNote badge="只读模式">当前角色仅可查看，修改 SEO 设置需超级管理员权限。</MetaNote>
       ) : null}
       <RuntimeMetaBanner meta={(query.data as { runtime_meta?: SettingsRuntimeMeta } | undefined)?.runtime_meta} />
       {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
@@ -367,8 +368,8 @@ export function SeoSettingsPage() {
             </div>
 
             <div className="space-y-4 p-6">
-              <h2 className="text-sm font-semibold text-[var(--fg)]">收录策略与 GEO（生成式引擎优化）</h2>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <h2 className="text-sm font-semibold text-[var(--fg)]">收录策略与大模型摘要</h2>
+              <div className="divide-y divide-[var(--line)]">
                 <label className="adm-toggle-row cursor-pointer">
                   <div>
                     <div className="text-sm font-medium text-[var(--fg)]">允许搜索引擎收录</div>
@@ -378,7 +379,7 @@ export function SeoSettingsPage() {
                 </label>
                 <label className="adm-toggle-row cursor-pointer">
                   <div>
-                    <div className="text-sm font-medium text-[var(--fg)]">允许 AI 爬虫抓取（GEO）</div>
+                    <div className="text-sm font-medium text-[var(--fg)]">允许 AI 爬虫抓取</div>
                     <div className="text-xs text-[var(--muted)]">控制 GPTBot、ClaudeBot 等大模型索引与引用权限。</div>
                   </div>
                   <input type="checkbox" disabled={!canEdit} checked={allowAiCrawlers} onChange={(e) => setAllowAiCrawlers(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]" />
@@ -441,13 +442,13 @@ export function SeoSettingsPage() {
               ) : null}
 
               {overrides.length === 0 ? (
-                <p className="rounded-[10px] border border-[var(--line)] bg-[var(--surface-subtle)] px-4 py-5 text-center text-xs text-[var(--muted)]">
-                  暂未配置单页覆盖，全部页面将使用上方全站默认元数据。
+                <p className="py-3 text-xs text-[var(--muted)]">
+                  暂未配置单页覆盖，全部页面将使用上方全站默认元信息。
                 </p>
               ) : (
-                <div className="space-y-3">
+                <div className="divide-y divide-[var(--line)] border-t border-[var(--line)]">
                   {overrides.map((row, idx) => (
-                    <div key={`${idx}-${row.path}`} className="space-y-3 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] p-4">
+                    <div key={`${idx}-${row.path}`} className="space-y-3 py-4 first:pt-4 last:pb-0">
                       <div className="flex items-center justify-between gap-3">
                         <span className="lk-tabular text-xs font-semibold text-[var(--fg)]">
                           规则 #{idx + 1}
@@ -730,10 +731,10 @@ export function StorageSettingsPage() {
       await query.refetch();
       setFeedback({
         tone: "ok",
-        text: "存储与分发配置已加密入库。S3 连接参数须重启 core-api / worker / edge-router 后生效；其余未接线分发开关仅存档保留。",
+        text: "存储与分发设置已保存。对象存储连接参数需重启服务后生效。",
       });
     } catch (err) {
-      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存存储设置失败。" });
+      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存存储设置失败，请稍后重试。" });
     } finally {
       setSaving(false);
     }
@@ -745,9 +746,9 @@ export function StorageSettingsPage() {
   return (
     <SettingsLayout
       title="存储与分发"
-      subtitle="对象存储（S3 / R2 / MinIO）、上传边界与短链分发默认策略"
+      subtitle="配置对象存储连接与默认分发参数"
     >
-      {!canEdit ? <Alert tone="info">当前角色仅具备只读查看权限；修改存储与分发策略须超级管理员权限。</Alert> : null}
+      {!canEdit ? <MetaNote badge="只读模式">当前角色仅可查看，修改存储与分发设置需超级管理员权限。</MetaNote> : null}
       <RuntimeMetaBanner meta={(query.data as { runtime_meta?: SettingsRuntimeMeta } | undefined)?.runtime_meta} />
       {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
@@ -866,7 +867,7 @@ export function StorageSettingsPage() {
                   {(props) => <TextInput {...props} type="number" min="6" max="12" disabled={!canEdit} value={slugLength} onChange={(e) => setSlugLength(e.target.value)} />}
                 </Field>
               </div>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="divide-y divide-[var(--line)] border-t border-[var(--line)] pt-2">
                 <label className="adm-toggle-row cursor-pointer">
                   <div>
                     <div className="text-sm font-medium text-[var(--fg)]">允许自定义短链别名</div>
@@ -1040,10 +1041,10 @@ export function DomainsSettingsPage() {
       await query.refetch();
       setFeedback({
         tone: "ok",
-        text: "域名与证书模式已保存，后续域名核验与解绑任务将按新策略热读取执行；标有「仅环境变量生效（需重启）」的主机与 CIDR 须通过环境变量变更并重启服务。",
+        text: "域名与证书设置已保存，后续域名核验将按新方式执行。",
       });
     } catch (err) {
-      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存域名设置失败。" });
+      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存域名设置失败，请稍后重试。" });
     } finally {
       setSaving(false);
     }
@@ -1055,9 +1056,9 @@ export function DomainsSettingsPage() {
   return (
     <SettingsLayout
       title="域名与证书"
-      subtitle="自定义域 TLS 签发架构、共享分发域名与平台保留根域清单"
+      subtitle="配置证书签发方式与共享域名参数"
     >
-      {!canEdit ? <Alert tone="info">当前角色仅具备只读查看权限；修改域名与 TLS 策略须超级管理员权限。</Alert> : null}
+      {!canEdit ? <MetaNote badge="只读模式">当前角色仅可查看，修改域名与证书设置需超级管理员权限。</MetaNote> : null}
       <RuntimeMetaBanner meta={(query.data as { runtime_meta?: SettingsRuntimeMeta } | undefined)?.runtime_meta} />
       {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
@@ -1200,7 +1201,7 @@ export function DomainsSettingsPage() {
 
           <aside className="space-y-5 adm-detail-sticky">
             <section className="adm-panel space-y-3 p-6">
-              <h2 className="text-sm font-semibold text-[var(--fg)]">TLS 架构与核验说明</h2>
+              <h2 className="text-sm font-semibold text-[var(--fg)]">证书与域名摘要</h2>
               <dl className="divide-y divide-[var(--line)] text-xs">
                 <div className="flex items-center justify-between py-2">
                   <dt className="text-[var(--muted)]">当前模式</dt>
@@ -1346,10 +1347,10 @@ export function SecuritySettingsPage() {
       await query.refetch();
       setFeedback({
         tone: "ok",
-        text: "安全与风控设置已加密落库。扫描引擎模式与密钥将在 Worker 新任务中热读取生效；TRUSTED_PROXY_CIDRS 仅环境变量生效（需重启）。",
+        text: "安全与风控设置已保存，扫描引擎配置将在新任务中生效。",
       });
     } catch (err) {
-      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存安全风控设置失败。" });
+      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存安全风控设置失败，请稍后重试。" });
     } finally {
       setSaving(false);
     }
@@ -1364,9 +1365,9 @@ export function SecuritySettingsPage() {
   return (
     <SettingsLayout
       title="安全与风控"
-      subtitle="恶意网址扫描、文件查毒、自动复审开关与黑名单拦截策略"
+      subtitle="配置恶意链接检测、文件查毒与拦截清单"
     >
-      {!canEdit ? <Alert tone="info">当前角色仅具备只读查看权限；修改安全与风控策略须超级管理员权限。</Alert> : null}
+      {!canEdit ? <MetaNote badge="只读模式">当前角色仅可查看，修改安全与风控设置需超级管理员权限。</MetaNote> : null}
       <RuntimeMetaBanner meta={(query.data as { runtime_meta?: SettingsRuntimeMeta } | undefined)?.runtime_meta} />
       {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
@@ -1481,12 +1482,12 @@ export function SecuritySettingsPage() {
               ) : null}
             </div>
 
-            <div className="space-y-4 p-6">
+            <div className="space-y-3 p-6">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-semibold text-[var(--fg)]">自动风控复审触发</h2>
                 <StatusBadge tone="warn" label="当前仅入库（未接入热路径）" />
               </div>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="divide-y divide-[var(--line)]">
                 <label className="adm-toggle-row cursor-pointer">
                   <div>
                     <div className="text-sm font-medium text-[var(--fg)]">新建资源自动送检</div>
@@ -1573,7 +1574,7 @@ export function SecuritySettingsPage() {
                 </div>
               </dl>
               <Link to="/reports" className="inline-flex text-xs font-medium text-[var(--brand)] no-underline hover:underline">
-                前往举报与审核队列 →
+                前往举报与审核队列
               </Link>
             </section>
           </aside>
@@ -1682,9 +1683,9 @@ export function OperationsSettingsPage() {
         }),
       });
       await query.refetch();
-      setFeedback({ tone: "ok", text: "工单与数据留存策略已保存并实时生效。" });
+      setFeedback({ tone: "ok", text: "工单与数据留存设置已保存并立即生效。" });
     } catch (err) {
-      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存失败。" });
+      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存失败，请稍后重试。" });
     } finally {
       setSaving(false);
     }
@@ -1696,9 +1697,9 @@ export function OperationsSettingsPage() {
   return (
     <SettingsLayout
       title="工单与数据"
-      subtitle="客户工单入口、限流通知策略与核心数据生命周期留存"
+      subtitle="配置工单受理规则与数据留存周期"
     >
-      {!canEdit ? <Alert tone="info">当前角色仅具备只读查看权限；修改工单与数据留存策略须超级管理员权限。</Alert> : null}
+      {!canEdit ? <MetaNote badge="只读模式">当前角色仅可查看，修改工单与数据留存设置需超级管理员权限。</MetaNote> : null}
       <RuntimeMetaBanner meta={(query.data as { runtime_meta?: SettingsRuntimeMeta } | undefined)?.runtime_meta} />
       {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
@@ -1772,9 +1773,9 @@ export function OperationsSettingsPage() {
               )}
             </div>
 
-            <div className="space-y-3 p-6">
+            <div className="space-y-2 p-6">
               <h2 className="text-sm font-semibold text-[var(--fg)]">工单邮件通知开关</h2>
-              <div className="grid gap-3 sm:grid-cols-3">
+              <div className="divide-y divide-[var(--line)]">
                 <label className="adm-toggle-row cursor-pointer">
                   <div>
                     <div className="text-sm font-medium text-[var(--fg)]">新建工单通知</div>
@@ -1858,7 +1859,7 @@ export function OperationsSettingsPage() {
                 </div>
               </dl>
               <Link to="/tickets" className="inline-flex text-xs font-medium text-[var(--brand)] no-underline hover:underline">
-                前往工单流转队列 →
+                前往工单流转队列
               </Link>
             </section>
           </aside>
