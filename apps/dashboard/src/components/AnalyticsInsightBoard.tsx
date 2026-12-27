@@ -296,8 +296,9 @@ export function AnalyticsInsightBoard({
   const [selectedResourceId, setSelectedResourceId] = useState<string>("");
   const [includeBots, setIncludeBots] = useState(false);
   const [selectedCountryCode, setSelectedCountryCode] = useState<string | null>(null);
-  // N04：点击刷新时递增 refreshNonce，以最新 Date.now() 重算 [from, to] 窗口并重新拉取
-  const [refreshNonce, setRefreshNonce] = useState(0);
+  // N04：维护最新查询终点时间戳，点击刷新或切换条件时严格推进 to，避免整日午夜截断导致请求窗口停滞
+  const [refreshAtMs, setRefreshAtMs] = useState(() => Date.now());
+  const bumpRefresh = () => setRefreshAtMs((prev) => Math.max(Date.now(), prev + 1));
   const [visibleSeries, setVisibleSeries] = useState({
     clicks: true,
     views: true,
@@ -330,18 +331,15 @@ export function AnalyticsInsightBoard({
   });
 
   const queryBody = useMemo<AnalyticsInsightsInput>(() => {
-    // 显式读取 refreshNonce，点击刷新时推进时间窗终点（不会导致渲染死循环）
-    void refreshNonce;
-    const now = new Date();
+    const now = new Date(refreshAtMs);
     let from: Date;
-    let to: Date;
+    const to = now;
     if (range === "24h") {
-      to = now;
       from = new Date(now.getTime() - 24 * 3600 * 1000);
     } else {
       const days = range === "30d" ? 30 : 7;
-      to = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
-      from = new Date(to.getTime() - days * 86400 * 1000);
+      // N05：起始边界保持 UTC 自然日零点对齐，终点使用实时 UTC 时间戳以保证刷新时窗口严格前进
+      from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - (days - 1)));
     }
     return {
       from: from.toISOString(),
@@ -351,10 +349,10 @@ export function AnalyticsInsightBoard({
       include_bots: includeBots,
       time_zone: "UTC",
     };
-  }, [range, interval, effectiveResourceId, includeBots, refreshNonce]);
+  }, [range, interval, effectiveResourceId, includeBots, refreshAtMs]);
 
   const insightsQuery = useQuery({
-    queryKey: [...basePrefix, "analytics-insights", queryBody, refreshNonce],
+    queryKey: [...basePrefix, "analytics-insights", queryBody],
     queryFn: ({ signal }) => queryAnalyticsInsights(workspaceId, queryBody, signal),
     enabled: scopeReady,
     retry: false,
@@ -364,6 +362,7 @@ export function AnalyticsInsightBoard({
     setRange(next);
     if (next === "24h") setIntervalMode("hour");
     else if (interval === "hour") setIntervalMode("day");
+    bumpRefresh();
   };
 
   const handleExport = async () => {
@@ -511,7 +510,7 @@ export function AnalyticsInsightBoard({
             variant="secondary"
             size="sm"
             pending={insightsQuery.isFetching && !insightsQuery.isLoading}
-            onClick={() => setRefreshNonce((n) => n + 1)}
+            onClick={bumpRefresh}
           >
             刷新
           </Button>
@@ -656,9 +655,11 @@ export function AnalyticsInsightBoard({
                     拖拽旋转查看各地区访问热点，点击排行可快速定位
                   </p>
                 </div>
-                <span className="lk-tabular shrink-0 rounded-full border border-[var(--line)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] text-[var(--muted)]">
-                  {data.countries.filter((c) => c.location_known !== false && (c.code || "").toUpperCase() !== "UNKNOWN").length} 个地区
-                </span>
+                <StatusBadge
+                  tone="neutral"
+                  dot={false}
+                  label={`${data.countries.filter((c) => c.location_known !== false && (c.code || "").toUpperCase() !== "UNKNOWN").length} 个地区`}
+                />
               </div>
               <GlobeTrafficMap
                 countries={data.countries}
@@ -719,7 +720,7 @@ export function AnalyticsInsightBoard({
                     return (
                       <div
                         key={o.key}
-                        className="flex items-center justify-between gap-2 rounded-[9px] border border-[var(--line)] bg-[var(--surface-subtle)]/50 px-3 py-2 text-xs"
+                        className="flex items-center justify-between gap-2 rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)]/55 px-3 py-2 text-xs"
                       >
                         <div className="flex min-w-0 items-center gap-2">
                           <span
@@ -764,7 +765,7 @@ export function AnalyticsInsightBoard({
                       onClick={() =>
                         setVisibleSeries((prev) => ({ ...prev, [key]: !prev[key] }))
                       }
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-[opacity,border-color,background-color] duration-150 ${
+                      className={`inline-flex items-center gap-1.5 rounded-[6px] border px-2.5 py-1 text-[11.5px] font-medium transition-[opacity,border-color,background-color] duration-150 ${
                         active
                           ? "border-[var(--line-strong)] bg-[var(--surface)] text-[var(--fg)]"
                           : "border-transparent bg-[var(--surface-subtle)] text-[var(--muted)] opacity-55"
@@ -989,7 +990,7 @@ export function AnalyticsInsightBoard({
                           <td className="whitespace-nowrap text-xs text-[var(--fg)]">
                             {formatEventTypeZh(ev.event_type)}
                             {ev.is_bot ? (
-                              <span className="ml-1.5 rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10.5px] text-[var(--muted)]">
+                              <span className="ml-1.5 rounded-[6px] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10.5px] text-[var(--muted)]">
                                 机器人
                               </span>
                             ) : null}

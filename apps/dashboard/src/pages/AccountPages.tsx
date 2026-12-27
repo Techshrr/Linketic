@@ -368,7 +368,7 @@ export function SecurityPage() {
                         <span className="truncate font-medium text-[var(--fg)]" title={s.device || "浏览器设备"}>
                           {formatUserAgentLabel(s.device)}
                         </span>
-                        {s.current ? <StatusBadge tone="ok" icon="ok" label="当前设备" /> : null}
+                        {s.current ? <StatusBadge tone="ok" dot={false} label="当前设备" /> : null}
                       </div>
                       <p className="lk-tabular text-xs text-[var(--muted)]">
                         最近活跃：{formatDateTime(s.seen_at)} · 过期时间：{formatDateTime(s.expires_at)}
