@@ -342,20 +342,20 @@
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.18);
 }
 
-/* Secondary（干净实底 + 1px 架构细边 + 顶部内高光，悬停温和提亮，兼容 outline-glow 旧类名） */
+/* Secondary（Clerk 微凸键帽质感 + 干净实底 + 1px 细边，悬停温和提亮，兼容 outline-glow 旧类名） */
 .lk-btn-secondary,
 .lk-btn-outline-glow {
   background-color: var(--surface);
   color: var(--fg);
   border-color: var(--line-strong);
-  box-shadow: var(--inner-highlight), var(--shadow-xs);
+  box-shadow: var(--shadow-keycap);
 }
 
 [data-theme="dark"] .lk-btn-secondary,
 [data-theme="dark"] .lk-btn-outline-glow {
   background-color: var(--surface-elevated);
   border-color: rgba(255, 255, 255, 0.11);
-  box-shadow: var(--inner-highlight), 0 1px 2px rgba(0, 0, 0, 0.28);
+  box-shadow: var(--shadow-keycap);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -364,13 +364,13 @@
     background-color: var(--btn-secondary-hover-bg);
     border-color: var(--line-strong);
     color: var(--fg);
-    box-shadow: var(--inner-highlight), var(--shadow-sm);
+    box-shadow: var(--shadow-keycap-hover);
   }
   [data-theme="dark"] .lk-btn-secondary:hover:not(:disabled):not([aria-disabled="true"]),
   [data-theme="dark"] .lk-btn-outline-glow:hover:not(:disabled):not([aria-disabled="true"]) {
     background-color: var(--surface-hover);
     border-color: rgba(255, 255, 255, 0.2);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 2px 6px rgba(0, 0, 0, 0.34);
+    box-shadow: var(--shadow-keycap-hover);
   }
 }
 
@@ -845,35 +845,202 @@
   }
 }
 
-/* -------- Interactive Card（v1.2.0：零位移；悬停仅提亮描边、背景与多层投影，文字像素纹丝不动） -------- */
+/* -------- Interactive Card（零位移；Clerk 级多层环境光微影描边，文字像素纹丝不动） -------- */
 .lk-card-interactive {
   position: relative;
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: var(--radius-panel);
   background: var(--surface);
-  box-shadow: var(--inner-highlight), var(--shadow-sm);
-  transition: border-color 180ms var(--ease-out),
-    background-color 180ms var(--ease-out),
+  box-shadow: var(--shadow-clerk-card);
+  transition: background-color 180ms var(--ease-out),
     box-shadow 180ms var(--ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .lk-card-interactive:hover {
     background-color: var(--card-hover-bg);
-    border-color: var(--card-hover-border);
-    box-shadow: var(--inner-highlight), var(--shadow-card-hover);
+    box-shadow: var(--shadow-clerk-card), var(--shadow-card-hover);
   }
 }
 
 .lk-card-interactive:active {
   background-color: var(--surface-subtle);
-  border-color: var(--line-strong);
-  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 0 0 1px var(--line-strong), inset 0 1px 2px rgba(9, 9, 11, 0.08);
 }
 
 [data-theme="dark"] .lk-card-interactive:active {
   background-color: var(--surface);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 0 0 1px var(--line-strong), inset 0 1px 2px rgba(0, 0, 0, 0.42);
+}
+
+/* -------- 大厂光学材质与交互原语（Clerk / Resend / Raycast / Dub） -------- */
+/* Clerk 多层环境光微阴影描边卡（适用于认证卡、核心表单容器与设置面板） */
+.lk-card-clerk {
+  position: relative;
+  border: 0;
+  border-radius: var(--radius-dialog);
+  background: var(--surface);
+  box-shadow: var(--shadow-clerk-card);
+}
+
+/* Clerk 微凸键帽按钮（社交登录与轻辅助操作，矢量图标零白底贴片） */
+.lk-btn-keycap {
+  background-color: var(--surface);
+  color: var(--fg);
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-keycap);
+}
+
+[data-theme="dark"] .lk-btn-keycap {
+  background-color: var(--surface-elevated);
+  border-color: rgba(255, 255, 255, 0.11);
+  box-shadow: var(--shadow-keycap);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lk-btn-keycap:hover:not(:disabled):not([aria-disabled="true"]) {
+    background-color: var(--btn-secondary-hover-bg);
+    border-color: var(--line-strong);
+    color: var(--fg);
+    box-shadow: var(--shadow-keycap-hover);
+  }
+  [data-theme="dark"] .lk-btn-keycap:hover:not(:disabled):not([aria-disabled="true"]) {
+    background-color: var(--surface-hover);
+    border-color: rgba(255, 255, 255, 0.2);
+    box-shadow: var(--shadow-keycap-hover);
+  }
+}
+
+.lk-btn-keycap:active:not(:disabled):not([aria-disabled="true"]) {
+  background-color: var(--surface-subtle);
+  box-shadow: inset 0 1px 2px rgba(9, 9, 11, 0.1);
+}
+
+[data-theme="dark"] .lk-btn-keycap:active:not(:disabled):not([aria-disabled="true"]) {
+  background-color: var(--surface);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.42);
+}
+
+/* Raycast / Linear 鼠标随动光学聚光灯（纯 --mx / --my 驱动，零 transform，文字 100% 锐利） */
+.lk-card-spotlight {
+  position: relative;
+  overflow: hidden;
+}
+
+.lk-card-spotlight::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    360px circle at var(--mx, 50%) var(--my, 50%),
+    var(--spotlight-glow),
+    transparent 65%
+  );
+  transition: opacity 240ms var(--ease-out);
+  z-index: 0;
+}
+
+.lk-card-spotlight > * {
+  position: relative;
+  z-index: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lk-card-spotlight:hover::before {
+    opacity: 1;
+  }
+}
+
+/* Resend「无底边消融」Bento 卡片（顶部 1px 玻璃受光高光线 + 暗色底部平滑消融） */
+.lk-bento-card {
+  position: relative;
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--inner-highlight), var(--shadow-xs);
+  overflow: hidden;
+}
+
+.lk-bento-card::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 12%;
+  right: 12%;
+  height: 1px;
+  pointer-events: none;
+  background: var(--card-edge-highlight);
+}
+
+[data-theme="dark"] .lk-bento-card {
+  background: linear-gradient(180deg, #131316 0%, #0e0e11 100%);
+  border-color: rgba(255, 255, 255, 0.08);
+  border-bottom-color: rgba(255, 255, 255, 0.03);
+  box-shadow: none;
+}
+
+/* Dub 三栏联动特性指示器（独立 2px 导轨指示条，零布局挤压） */
+.lk-feature-rail-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px 14px 20px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 180ms var(--ease-out),
+    color 180ms var(--ease-out);
+}
+
+.lk-feature-rail-item::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  border-radius: 999px;
+  background: var(--line);
+  transition: background-color 180ms var(--ease-out),
+    opacity 180ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lk-feature-rail-item:hover:not([data-active="true"]):not([aria-selected="true"]) {
+    color: var(--fg);
+    background: color-mix(in srgb, var(--fg) 3%, transparent);
+  }
+  .lk-feature-rail-item:hover:not([data-active="true"]):not([aria-selected="true"])::before {
+    background: var(--line-strong);
+  }
+}
+
+.lk-feature-rail-item[data-active="true"],
+.lk-feature-rail-item[aria-selected="true"] {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--brand) 5%, transparent);
+}
+
+.lk-feature-rail-item[data-active="true"]::before,
+.lk-feature-rail-item[aria-selected="true"]::before {
+  background: var(--brand);
+}
+
+[data-theme="dark"] .lk-feature-rail-item[data-active="true"],
+[data-theme="dark"] .lk-feature-rail-item[aria-selected="true"] {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+[data-theme="dark"] .lk-feature-rail-item[data-active="true"]::before,
+[data-theme="dark"] .lk-feature-rail-item[aria-selected="true"]::before {
+  background: #60a5fa;
 }
 
 /* -------- KPI Strip（连体 KPI 指标条：14px 面板圆角 + hairline 内部细分割 + 响应式折行） -------- */
@@ -3684,6 +3851,10 @@ button.lk-user-chip {
 
 .lk-fade-in-fast {
   animation: lk-fade-in-up 160ms var(--ease-out);
+}
+
+.lk-panel-crossfade {
+  animation: lk-fade-in-up 220ms var(--ease-out);
 }
 
 .lk-announcement-banner {

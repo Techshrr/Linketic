@@ -171,6 +171,29 @@
   --shadow-brand: 0 1px 2px rgba(37, 99, 235, 0.18);
   --backdrop: rgba(9, 9, 11, 0.44);
 
+  /* Clerk 多层环境光微阴影描边 + 微凸键帽质感 + 顶部受光棱线 */
+  --shadow-clerk-card: 0 0 0 1px rgba(9, 9, 11, 0.06),
+    0 1px 2px rgba(9, 9, 11, 0.04),
+    0 6px 18px -6px rgba(9, 9, 11, 0.08),
+    0 16px 36px -16px rgba(9, 9, 11, 0.06);
+  --shadow-keycap: 0 1px 1px rgba(9, 9, 11, 0.04),
+    0 2px 3px -1px rgba(9, 9, 11, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 0 -1px 0 rgba(9, 9, 11, 0.05);
+  --shadow-keycap-hover: 0 1px 2px rgba(9, 9, 11, 0.06),
+    0 4px 8px -2px rgba(9, 9, 11, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    inset 0 -1px 0 rgba(9, 9, 11, 0.07);
+  --card-edge-highlight: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.95) 50%,
+    transparent 100%
+  );
+  --spotlight-glow: rgba(9, 9, 11, 0.045);
+  --mx: 50%;
+  --my: 50%;
+
   /* 自定义下拉箭头 */
   --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2352525b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 
@@ -358,6 +381,24 @@
   --shadow-brand: 0 1px 2px rgba(0, 0, 0, 0.48),
     inset 0 1px 0 rgba(255, 255, 255, 0.16);
   --backdrop: rgba(0, 0, 0, 0.74);
+
+  /* 暗色 Clerk 级多层描边微影 + 微凸键帽质感 + Resend 顶部 1px 受光棱线 */
+  --shadow-clerk-card: 0 0 0 1px rgba(255, 255, 255, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 14px 36px -16px rgba(0, 0, 0, 0.72);
+  --shadow-keycap: 0 1px 2px rgba(0, 0, 0, 0.44),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.34);
+  --shadow-keycap-hover: 0 2px 6px rgba(0, 0, 0, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.38);
+  --card-edge-highlight: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.14) 50%,
+    transparent 100%
+  );
+  --spotlight-glow: rgba(255, 255, 255, 0.065);
 
   --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23a1a1aa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 
