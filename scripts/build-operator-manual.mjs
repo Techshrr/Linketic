@@ -7,6 +7,7 @@
  * 参数：
  *   --version <ver>   覆盖版本号（默认读根目录 VERSION）
  *   --schema <n>      覆盖 PostgreSQL Schema 最高编号（默认读 db/postgres/*.sql）
+ *   --docs-dir <dir>  覆盖站长文档目录（默认 docs/operator，便于在隔离临时目录验证 --sync-docs）
  *   --out-dir <dir>   覆盖输出目录（默认 dist/manual）
  *   --sync-docs       同步将 docs/operator/*.md 中的当前版本与 Schema 渲染回磁盘（纯 LF）
  *
@@ -23,10 +24,16 @@ import { buildReleaseManifest } from "./release-manifest.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const OPERATOR_DIR = path.join(ROOT, "docs", "operator");
+const DEFAULT_OPERATOR_DIR = path.join(ROOT, "docs", "operator");
 
 function parseArgs(argv) {
-  const opts = { version: undefined, schema: undefined, outDir: path.join(ROOT, "dist", "manual"), syncDocs: false };
+  const opts = {
+    version: undefined,
+    schema: undefined,
+    docsDir: DEFAULT_OPERATOR_DIR,
+    outDir: path.join(ROOT, "dist", "manual"),
+    syncDocs: false,
+  };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--sync-docs") {
@@ -37,6 +44,9 @@ function parseArgs(argv) {
     } else if (arg === "--schema") {
       if (i + 1 >= argv.length) throw new Error("--schema 缺少参数值");
       opts.schema = argv[++i];
+    } else if (arg === "--docs-dir") {
+      if (i + 1 >= argv.length) throw new Error("--docs-dir 缺少参数值");
+      opts.docsDir = path.resolve(argv[++i]);
     } else if (arg === "--out-dir") {
       if (i + 1 >= argv.length) throw new Error("--out-dir 缺少参数值");
       opts.outDir = path.resolve(argv[++i]);
@@ -48,6 +58,7 @@ function parseArgs(argv) {
 }
 
 const CLI_OPTS = parseArgs(process.argv.slice(2));
+const OPERATOR_DIR = CLI_OPTS.docsDir;
 const MANIFEST = buildReleaseManifest({
   rootDir: ROOT,
   version: CLI_OPTS.version,
@@ -101,11 +112,12 @@ function renderOperatorMarkdown(file, rawMd, m) {
 
   // 4. 当前版本 Docker 镜像标签（非历史回滚上下文）
   out = out.replace(/LINKETIC_IMAGE=linketic\/linketic:\d+\.\d+\.\d+/g, `LINKETIC_IMAGE=${img}`);
-  out = out.replace(/(`LINKETIC_IMAGE`\s*改为\s*`)linketic\/linketic:\d+\.\d+\.\d+(`)/g, `$1${img}$2`);
+  out = out.replace(/(`LINKETIC_IMAGE`\s*(?:改为|更新为|设为|设置为)\s*`)linketic\/linketic:\d+\.\d+\.\d+(`)/g, `$1${img}$2`);
   out = out.replace(/docker-ctl\.sh upgrade linketic\/linketic:\d+\.\d+\.\d+/g, `docker-ctl.sh upgrade ${img}`);
   out = out.replace(/((?:看到|显示|可见)固定(?:版本)?标签 `)linketic\/linketic:\d+\.\d+\.\d+(`)/g, `$1${img}$2`);
   out = out.replace(/(仅包含应用镜像\*\* `)linketic\/linketic:\d+\.\d+\.\d+(`)/g, `$1${img}$2`);
   out = out.replace(/(`docker load` 导入 `)linketic\/linketic:\d+\.\d+\.\d+(`)/g, `$1${img}$2`);
+  out = out.replace(/((?:目标镜像|当前目标镜像|目标版本镜像|固定镜像标签)\s*`)linketic\/linketic:\d+\.\d+\.\d+(`)/g, `$1${img}$2`);
 
   // 5. 文档标题、适用版本与目标版本表述
   out = out.replace(/^# Linketic v\d+\.\d+\.\d+/m, `# Linketic v${ver}`);
@@ -119,6 +131,7 @@ function renderOperatorMarkdown(file, rawMd, m) {
     out = out.replace(/(幂等升至 \*\*`)v\d+(`\*\*)/g, `$1${schemaTag}$2`);
     out = out.replace(/(\*\*`v8` → `)v\d+(`\*\*)/g, `$1${schemaTag}$2`);
     out = out.replace(/(\*\*`v9` → `)v\d+(`\*\*)/g, `$1${schemaTag}$2`);
+    out = out.replace(/(\*\*`v10` → `)v\d+(`\*\*)/g, `$1${schemaTag}$2`);
     out = out.replace(/(升至 \*\*`)v\d+(`\*\*（含 `010`)/g, `$1${schemaTag}$2`);
     out = out.replace(/(目标为 \*\*`v\d+`（`001`–`)\d{3}(`）)/g, `$1${schemaPad}$2`);
     out = out.replace(/(\*\*`v)\d+(`（`001`–`)\d{3}(`）\*\*)/g, `$1${m.schemaVersion}$2${schemaPad}$3`);
@@ -132,6 +145,10 @@ function renderOperatorMarkdown(file, rawMd, m) {
       m.schemaVersion > 10 ? `自动幂等执行 \`010\`–\`${schemaPad}\` 迁移` : "自动幂等执行 `010` 迁移",
     );
     out = out.replace(/(保留数据无痛升级到 `)v\d+\.\d+\.\d+(`)/g, `$1v${ver}$2`);
+    out = out.replace(/(安全升级(?:到|至)(?:目标修复版)?\s*`)Linketic v\d+\.\d+\.\d+(`)/g, `$1Linketic v${ver}$2`);
+    out = out.replace(/(安全升级(?:到|至)(?:目标修复版)?\s*`)v\d+\.\d+\.\d+(`)/g, `$1v${ver}$2`);
+    out = out.replace(/(目标修复版\s*`)Linketic v\d+\.\d+\.\d+(`)/g, `$1Linketic v${ver}$2`);
+    out = out.replace(/(目标修复版\s*`)v\d+\.\d+\.\d+(`)/g, `$1v${ver}$2`);
     out = out.replace(/(升级要点\*\*：升级到 `)v\d+\.\d+\.\d+(` 时)/g, `$1v${ver}$2`);
     out = out.replace(/(确认返回 `)\d+\.\d+\.\d+(`)/g, `$1${ver}$2`);
     out = out.replace(/(Schema `)v\d+ \/ v\d+(`)/g, `$1${schemaTag} / ${schemaTag}$2`);
@@ -152,6 +169,7 @@ function renderOperatorMarkdown(file, rawMd, m) {
   // 6. /api/v1/meta 预期输出与当前 Schema 版本
   out = out.replace(/"version":"\d+\.\d+\.\d+"/g, `"version":"${ver}"`);
   out = out.replace(/(Schema 版本 `)v\d+(`)/g, `$1${schemaTag}$2`);
+  out = out.replace(/(目标 Schema `)v\d+(`)/g, `$1${schemaTag}$2`);
   out = out.replace(/`001`–`\d{3}`/g, `\`001\`–\`${schemaPad}\``);
   out = out.replace(/(应为 `)v\d+ \/ v\d+( · 已同步`)/g, `$1${schemaTag} / ${schemaTag}$2`);
   out = out.replace(/("deploy_mode":"native"`、Schema `)v\d+(`)/g, `$1${schemaTag}$2`);
@@ -197,7 +215,10 @@ function inlineImageToDataUri(src, fromDir) {
   if (/^https?:\/\//i.test(src)) {
     throw new Error(`禁止在离线手册中引用外部图片 URL: ${src}`);
   }
-  const abs = path.resolve(fromDir, src);
+  let abs = path.resolve(fromDir, src);
+  if (!fs.existsSync(abs) && fromDir !== DEFAULT_OPERATOR_DIR) {
+    abs = path.resolve(DEFAULT_OPERATOR_DIR, src);
+  }
   if (!fs.existsSync(abs)) {
     throw new Error(`引用的本地截图不存在: ${abs}`);
   }

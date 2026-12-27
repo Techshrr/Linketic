@@ -381,11 +381,11 @@ test("当前 VERSION 离线手册 HTML 不含旧版目标命令且三条安装�
   });
 });
 
-test("不改 markdown 源文件时，--version 9.9.9 --schema 12 生成的离线 HTML 无 1.2.0/1.2.2 残留", () => {
+test("不改 markdown 源文件时，--version 9.9.9 --schema 12 生成的离线 HTML 无 1.2.0/1.2.2/1.2.3 残留", () => {
   assertManualForVersion({
     version: "9.9.9",
     schemaVersion: 12,
-    disallowedVersions: ["1.2.0", "1.2.2"],
+    disallowedVersions: ["1.2.0", "1.2.2", "1.2.3"],
     label: "next-9.9.9",
   });
 });

@@ -19,9 +19,9 @@
 
 | 操作 | 原生 systemd | Docker Compose |
 | --- | --- | --- |
-| **启动服务** | `sudo /opt/linketic/ops/linketicctl start all` | `bash ./docker-ctl.sh up`（自带 HTTPS 加 `USE_GATEWAY=1`） |
+| **启动服务** | `sudo /opt/linketic/ops/linketicctl start all` | `bash ./docker-ctl.sh up`（自带 HTTPS 首次用 `USE_GATEWAY=1` 或 `init-env --gateway tls`，自动持久化 `GATEWAY_MODE=tls` 到 `.env`） |
 | **重启单个服务** | `sudo /opt/linketic/ops/linketicctl restart edge-router` | `bash ./docker-ctl.sh restart edge-router` |
-| **重载配置（含业务服务）** | `sudo /opt/linketic/ops/linketicctl reload` | `bash ./docker-ctl.sh apply-domain`（重跑 `init` 刷新静态站并重建 `core-api`/`edge-router`/`worker`/`analytics-worker`/`gateway`） |
+| **重载配置（含业务服务）** | `sudo /opt/linketic/ops/linketicctl reload` | `bash ./docker-ctl.sh apply-domain`（自动沿用 `.env` 中的 `GATEWAY_MODE=tls` 保留 `80/443` 与证书卷；模式冲突时报错，确需切换加 `ALLOW_GATEWAY_MODE_SWITCH=YES`） |
 | **刷新静态站域名** | `sudo /opt/linketic/ops/linketicctl apply-domain --env-file /opt/linketic/.env` | `bash ./docker-ctl.sh apply-domain` |
 | **校验 Caddy 语法** | `caddy validate --config /etc/caddy/Caddyfile` | `docker exec <gateway> caddy validate --config /etc/caddy/Caddyfile` |
 
@@ -31,11 +31,11 @@
 | --- | --- | --- |
 | **创建首位超管** | `sudo /opt/linketic/ops/linketicctl admin init` | `bash ./docker-ctl.sh admin-init` |
 | **忘记超管密码恢复** | `sudo /opt/linketic/ops/linketicctl admin recover` | `bash ./docker-ctl.sh admin-recover` |
-| **创建完整备份** | `sudo /opt/linketic/ops/linketicctl backup` | `bash ./docker-ctl.sh backup`（自动识别内置或外接 PostgreSQL） |
-| **核验备份完整性** | `sudo /opt/linketic/ops/linketicctl verify-backup <DIR>` | `bash ./docker-ctl.sh verify-backup <文件>` |
-| **恢复至新空库** | `sudo /opt/linketic/ops/linketicctl restore <DIR> --confirm` | `bash ./docker-ctl.sh restore <文件>` |
-| **保留数据升级** | `sudo /opt/linketic/ops/linketicctl upgrade --package <包> --sha256 <HASH>` | `bash ./docker-ctl.sh upgrade linketic/linketic:<版本>`（外接库可加 `--external-backup <已核验文件>`） |
-| **回滚至旧快照** | `sudo /opt/linketic/ops/linketicctl rollback <DIR>` | `bash ./docker-ctl.sh rollback linketic/linketic:1.1.9`（历史回滚示例，非当前安装目标） |
+| **创建完整备份** | `sudo /opt/linketic/ops/linketicctl backup`（输出目录 `<BACKUP_DIR>` 含 `db.dump` + `backup-manifest.json`） | `bash ./docker-ctl.sh backup`（自动识别内置或外接库，原子输出 `./backups/linketic-pg-<时间戳>.dump` + `.meta.json`） |
+| **核验备份完整性** | `sudo /opt/linketic/ops/linketicctl verify-backup <BACKUP_DIR>` | `bash ./docker-ctl.sh verify-backup ./backups/linketic-pg-<时间戳>.dump`（校验 `.meta.json` 与 SHA-256，摘要不符在写入前中止；无清单加 `--sha256 <64位哈希>`；**不可传目录**） |
+| **恢复至新空库** | `sudo /opt/linketic/ops/linketicctl restore <BACKUP_DIR> --confirm` | 内置库：`CONFIRM_RESTORE=YES bash ./docker-ctl.sh restore ./backups/linketic-pg-<时间戳>.dump`（**必传 `.dump` 文件**）；外接库拒绝自动覆盖，按第 11 章人工受控步骤 |
+| **保留数据升级** | `sudo /opt/linketic/ops/linketicctl upgrade --package <包> --sha256 <HASH>` | `bash ./docker-ctl.sh upgrade linketic/linketic:<版本>`（自动保留 `GATEWAY_MODE=tls`；外接库可加 `--external-backup <已核验.dump> --sha256 <64位哈希>`） |
+| **回滚至旧快照** | `sudo /opt/linketic/ops/linketicctl rollback <BACKUP_DIR>` | `bash ./docker-ctl.sh rollback linketic/linketic:1.1.9`（历史回滚示例，非当前安装目标；含前置 Schema 兼容检查与 TLS 严格兼容校验，**绝不加 `-v` 删卷**） |
 | **上线三栏门禁** | `sudo /opt/linketic/ops/linketicctl release-gate --mode all` | `bash ./docker-ctl.sh release-gate` |
 
 ## 4. 服务器资源与队列快速检查

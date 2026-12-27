@@ -17,6 +17,13 @@
 
 每次候选版本填写提交和镜像摘要、变更范围、地区、迁移、禁用能力、已通过证据、未测事项、剩余风险、影响用户、恢复步骤和负责人。必须注明 staging 实测结果、真实沙箱与模拟差异、灰度时间、停止信号和下一次检查。上线由用户单独批准，本包不授予上线或修改真实账户权限。
 
+## Linketic 长期分支规则（每批必做）
+
+1. **唯一长期分支是 `main`**。开发分支仅在当前批次临时使用。所有发布、打 Tag 和部署均以已合并且通过验证的 `main` 提交为准。
+2. **每批合并后全量清理非 `main` 分支**：切回并同步 `main`，枚举本项目全部本地分支和 GitHub 远端分支。清理所有非 `main` 分支，不限创建者、名称、用途、年份或是否属于本批 PR。不得保留开发、修复、发布、备份或归档分支。保留历史 Tag、Release 与提交历史。
+3. **删除前核对与安全保护**：删除前核对分支最新提交及工作区，确认工作已合入或有等效合并证据。若发现未合并的独有改动、未提交文件或仍在使用的工作树，先保护工作并解决冲突，不得以强删丢失成果。清理受阻时明确列出剩余分支及原因，标记本批尚未收尾，不得默认豁免。
+4. **清理后命令核验与硬收尾标准**：清理后运行 `git fetch origin --prune`，使用 `git branch --show-current`、`git for-each-ref --format='%(refname:short)' refs/heads/` 和 `git ls-remote --heads origin` 核验。当前分支、本地分支列表、远端分支列表必须分别为 `main`、仅 `main`、仅 `refs/heads/main`。确认本地与远端 `main` 完整 SHA 一致，将结果写进交付报告。任何额外分支都算未完成。
+
 ## 参考依据
 
 - [Google 凭证验证](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token)、[FedCM](https://developers.google.com/identity/gsi/web/guides/fedcm-migration)、[退出](https://developers.google.com/identity/gsi/web/guides/automatic-sign-in-sign-out)、[Google 按钮](https://developers.google.com/identity/branding-guidelines)

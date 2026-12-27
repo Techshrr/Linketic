@@ -70,11 +70,14 @@ docker images | grep linketic
 
 ```bash
 cd /opt/linketic-docker/linux
+# 方式 1：默认内网网关（GATEWAY_MODE=internal，适合宿主机已有反代占用 80/443）
 bash ./docker-ctl.sh init-env --domain example.com
+# 方式 2：若 80/443 空闲并启用自带 Caddy HTTPS 网关，可直接持久化 GATEWAY_MODE=tls
+# bash ./docker-ctl.sh init-env --domain example.com --gateway tls
 bash ./docker-ctl.sh check
 ```
 
-   预期输出：自动生成 `0600` 权限的 `/opt/linketic-docker/linux/.env`（写入域名、7 组强随机密钥、`S3_PUBLIC_HOST=s3.<主域>`、`S3_PUBLIC_ENDPOINT=https://s3.<主域>` 并同步全部数据库/Redis/ClickHouse/MinIO 连接串），且 `check` 打印「编排文件与环境变量静默校验通过（未回显任何密钥）」。
+   预期输出：自动生成 `0600` 权限的 `/opt/linketic-docker/linux/.env`（写入域名、7 组强随机密钥、`GATEWAY_MODE`、`S3_PUBLIC_HOST=s3.<主域>`、`S3_PUBLIC_ENDPOINT=https://s3.<主域>` 并同步全部数据库/Redis/ClickHouse/MinIO 连接串），且 `check` 打印「编排文件与环境变量静默校验通过（未回显任何密钥）」。
    - 把 `example.com` 换为你的主域名；国内单区加 `--region cn`。**完成后立刻离线备份 `.env`！**
    - 第 7、8 节的邮件 / Google / GitHub / WebRisk / ClamAV / Cloudflare / Stripe **首次安装可全部留空**，启动后登录运营后台按需配置。
    - 如需**外置** PostgreSQL/Redis/ClickHouse/S3，再手动调整 `.env` 对应 DSN/Endpoint 与 `COMPOSE_PROFILES`。
@@ -84,7 +87,7 @@ bash ./docker-ctl.sh check
 
 ## 5. 启动服务（可选自带 Caddy HTTPS 网关）
 
-### 选项 A：干净服务器且 `80/443` 空闲（推荐，自动申请 HTTPS 证书）
+### 选项 A：干净服务器且 `80/443` 空闲（推荐，自动申请 HTTPS 证书并持久化 `GATEWAY_MODE=tls`）
 
 ```bash
 cd /opt/linketic-docker/linux
@@ -92,9 +95,10 @@ ss -tulpn | grep -E ':(80|443)\s' || echo "80/443 空闲，可启动自带 Caddy
 USE_GATEWAY=1 bash ./docker-ctl.sh up
 ```
 
-   （确保 `www`/`app`/`admin`/`s`/`f` 及内置 MinIO 直传域 `s3.example.com` 的 DNS A 记录均指向本服务器 IP，自带 Caddy 网关会自动申请 HTTPS 证书并处理 SigV4 `Host` 透传与浏览器直传 CORS。）
+   - 确保 `www`/`app`/`admin`/`s`/`f` 及内置 MinIO 直传域 `s3.example.com` 的 DNS A 记录均指向本服务器 IP，自带 Caddy 网关会自动申请 HTTPS 证书并处理 SigV4 `Host` 透传与浏览器直传 CORS。
+   - **网关模式自动持久化（A2）**：使用 `USE_GATEWAY=1 bash ./docker-ctl.sh up`（或初始化时传 `init-env --domain example.com --gateway tls`）后，脚本会自动把 `GATEWAY_MODE=tls` 持久化写入 `.env`（保持 `0600` 权限）。后续在新 SSH 终端直接运行 `apply-domain`、`upgrade`、`rollback`、`status`、`restart` 时，**无需再手加 `USE_GATEWAY=1`**，脚本会自动保留 `80/443` 端口绑定与 Caddy 证书卷；若运行态与 `.env`/参数不一致将自动拒绝切换，确需刻意切换模式须显式传入 `ALLOW_GATEWAY_MODE_SWITCH=YES`。
 
-### 选项 B：服务器已有 Nginx / Caddy 等网关占用 `80/443`
+### 选项 B：服务器已有 Nginx / Caddy 等网关占用 `80/443`（`GATEWAY_MODE=internal`）
 
 ```bash
 cd /opt/linketic-docker/linux
@@ -141,12 +145,12 @@ bash ./docker-ctl.sh admin-init
 | --- | --- |
 | 静默校验 / 查看状态 / 版本 | `bash ./docker-ctl.sh check` / `status` / `version` |
 | 查看脱敏日志（默认最近 100 行） | `bash ./docker-ctl.sh logs core-api`（可换 `edge-router`/`worker`/`analytics-worker`） |
-| 刷新静态站域名并重建业务服务 | `bash ./docker-ctl.sh apply-domain`（重跑 `init` 刷新三端静态站并重建 `core-api`/`edge-router`/`worker`/`analytics-worker`/`gateway`） |
-| 备份 PostgreSQL 与配置元信息 | `bash ./docker-ctl.sh backup`（自动识别内置或外接 PostgreSQL） |
-| 核验备份归档完整性 | `bash ./docker-ctl.sh verify-backup <备份文件>` |
-| 恢复备份到当前空库 | `bash ./docker-ctl.sh restore <备份文件>` |
-| 保留数据升级（如 `v1.1.6` / `v1.1.7` → `v1.2.3`） | 先 `backup` → 解压新 bundle（勿覆盖 `.env`）并 `docker load` → 补齐 `S3_PUBLIC_HOST`/`S3_PUBLIC_ENDPOINT` → `bash ./docker-ctl.sh upgrade linketic/linketic:1.2.3`（自带网关加 `USE_GATEWAY=1`） |
-| 回滚到上一稳定镜像 | `bash ./docker-ctl.sh rollback linketic/linketic:1.1.9`（历史回滚示例，非当前安装目标；**严禁加 `-v` 删卷！**） |
+| 刷新静态站域名并重建业务服务 | `bash ./docker-ctl.sh apply-domain`（自动沿用 `.env` 的 `GATEWAY_MODE=tls`，保留 `80/443` 与证书卷；重跑 `init` 并重建业务服务） |
+| 备份 PostgreSQL 与配套清单 | `bash ./docker-ctl.sh backup`（自动识别内置或外接 PostgreSQL，原子输出 `./backups/linketic-pg-<UTC时间戳>.dump` 与 `.meta.json`） |
+| 核验 `.dump` 归档与 `.meta.json` | `bash ./docker-ctl.sh verify-backup ./backups/linketic-pg-<时间戳>.dump`（校验 `.meta.json` 与 SHA-256，摘要不符在写入前中止；无清单旧档传 `--sha256 <64位哈希>`；**不可传目录**） |
+| 恢复备份到空白内置库 | `CONFIRM_RESTORE=YES bash ./docker-ctl.sh restore ./backups/linketic-pg-<时间戳>.dump`（**必须传 `.dump` 文件，不可传目录**；外接库默认拒绝自动覆盖，人工步骤见 [11 · 备份、恢复和迁机](11-backup-restore-migration.md)） |
+| 保留数据升级（如 `v1.1.6` / `v1.1.7` → `v1.2.3`） | 先 `backup` + `verify-backup` → 解压新 bundle（勿覆盖 `.env`）并 `docker load` → 补齐 `S3_PUBLIC_HOST`/`S3_PUBLIC_ENDPOINT` → `bash ./docker-ctl.sh upgrade linketic/linketic:1.2.3`（已持久化 `GATEWAY_MODE=tls` 时自动保留 `80/443` 与证书卷；模式冲突时拦截，刻意切换需 `ALLOW_GATEWAY_MODE_SWITCH=YES`） |
+| 回滚到上一稳定镜像 | `bash ./docker-ctl.sh rollback linketic/linketic:1.1.9`（历史回滚示例，非当前安装目标；自动做 Schema 兼容检查与 TLS 严格兼容探针，自动保留 `GATEWAY_MODE=tls`，**严禁加 `-v` 删卷！**） |
 | 发布门禁校验 | `bash ./docker-ctl.sh release-gate` |
 
 > **安全警示**：**绝不**执行 `docker compose down -v` 或 `docker system prune -a --volumes`——那会永久删除数据库和用户上传的文件！

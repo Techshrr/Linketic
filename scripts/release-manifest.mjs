@@ -14,6 +14,8 @@ export const REPO_ROOT = path.resolve(__dirname, "..");
 export const DEFAULT_RELEASE_REPO = "Techshrr/Linketic";
 // 仅用于文档中的回滚命令示范，绝非当前安装/导入/升级目标
 export const DEFAULT_PREV_STABLE_EXAMPLE = "1.1.9";
+// 文档中明确标注的历史起点与回滚参考版本（自动同步当前目标版本时必须保留）
+export const HISTORICAL_ORIGINS = ["1.1.3", "1.1.8", "1.1.9", "1.2.0", "1.2.2", "1.2.3"];
 
 export function validateVersion(version) {
   const value = String(version ?? "").trim();
@@ -71,9 +73,10 @@ export function buildReleaseManifest(options = {}) {
   const schemaVersion = options.schemaVersion != null
     ? validateSchemaVersion(options.schemaVersion)
     : readRepoSchemaVersion(rootDir);
+  const defaultPrev = version === DEFAULT_PREV_STABLE_EXAMPLE ? "1.1.8" : DEFAULT_PREV_STABLE_EXAMPLE;
   const prevStableExample = options.prevStableExample != null
     ? validateVersion(options.prevStableExample)
-    : DEFAULT_PREV_STABLE_EXAMPLE;
+    : defaultPrev;
 
   const schemaPad = formatSchemaPad(schemaVersion);
   const schemaTag = `v${schemaVersion}`;
@@ -87,6 +90,7 @@ export function buildReleaseManifest(options = {}) {
 
   return {
     version,
+    tag: `v${version}`,
     stage: `V${version}`,
     schemaVersion,
     schemaPad,
@@ -104,6 +108,7 @@ export function buildReleaseManifest(options = {}) {
     prevStableExample,
     prevStableImageExample: `linketic/linketic:${prevStableExample}`,
     prevStableNote: "历史回滚示例，非当前安装目标",
+    historicalOrigins: [...HISTORICAL_ORIGINS],
     coreAssets: [
       nativeTarball,
       dockerBundleTarball,

@@ -111,8 +111,12 @@
 - **修复步骤**：清理已下载并完成安装后的旧压缩包缓存及超出保留期的过期本地备份（确认异机已存），检查 Docker 日志轮转配置。**严禁删除正在使用的数据库或对象存储卷！**
 - **修复后验证**：`df -h` 确认恢复安全余量并重启受影响服务。
 
-### 18. 升级/启动失败：`.env` 未加载或端口被占用
-- **检查位置**：`ss -tulpn`、`config-check` 与编排目录文件列表。
-- **正常输出**：所有端口无冲突，必需变量（尤其三大密钥）均已正确加载。
-- **修复步骤**：确认 `.env` 与 `docker-compose*.yml` 处于同一目录且权限可读（原生为 `/opt/linketic/.env`）；如宿主机端口冲突，在 `.env` 修改对应发布端口而不要强杀其他网站服务；原生升级若提示缺少 `pg_dump`，先安装 `postgresql-client` 后安全重试。
-- **修复后验证**：`doctor` 体检全部通过且 `/api/v1/meta` 返回预期版本。
+### 18. 升级/回退/恢复/启动失败：`.env`、网关模式冲突、备份校验或端口被占用
+- **检查位置**：`ss -tulpn`、`config-check` / `docker-ctl.sh check`、备份目录 `.meta.json` 及编排目录文件列表。
+- **正常输出**：所有端口无冲突，必需变量（尤其三大密钥与 `GATEWAY_MODE`）均已正确加载，备份归档摘要一致。
+- **修复步骤**：
+  - **`.env` 与端口冲突**：确认 `.env` 与 `docker-compose*.yml` 处于同一目录且权限可读（原生为 `/opt/linketic/.env`）；如宿主机端口冲突，在 `.env` 修改对应发布端口而不要强杀其他网站服务；原生升级若提示缺少 `pg_dump`，先安装 `postgresql-client` 后安全重试。
+  - **备份校验或恢复被拒绝（A1 / B3）**：确认 Docker 路线传给 `docker-ctl.sh verify-backup` / `restore` 的是 `./backups/linketic-pg-<时间戳>.dump` **普通文件而非目录**；若报 `.meta.json` 摘要不匹配，说明归档被替换或损坏，脚本已在写入前中止，须重新核对或换用有效备份；若为无 `.meta.json` 的旧档或第三方归档，需显式传入 `--sha256 <64位哈希>`；外接库恢复被拒绝属安全保护，按 [11 · 备份、恢复和迁机](11-backup-restore-migration.md) 路线 C 人工执行。
+  - **网关模式不一致被拦截（A2）**：运行中 `gateway` 容器为 `tls`（占 `80/443`）而 `.env` 中 `GATEWAY_MODE=internal` 或误传 `USE_GATEWAY=0` 时，脚本会拒绝继续以防意外断网。核对 `.env` 中的 `GATEWAY_MODE=tls` 保持与运行态一致即可自动延续 `80/443` 与证书卷；仅当确需刻意切换模式时，显式传入 `ALLOW_GATEWAY_MODE_SWITCH=YES` 并同步更新 `.env`。
+  - **回退 Schema 或 TLS 探针拦截（A3）**：若回退前提示 Schema 超出向后兼容窗口（如不可逆高版本 Schema），切勿强退，先停写并按第 11 章用升级前备份人工恢复数据库；使用本地自签 CA 演练 TLS 回退时通过 `GATEWAY_PROBE_CACERT` 指定 CA 证书，绝不使用 `curl -k`。
+- **修复后验证**：`doctor` / `docker-ctl.sh check` 体检全部通过且 `/api/v1/meta` 返回预期版本。
