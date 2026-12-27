@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-# Linketic v1.1.8 多阶段生产镜像（linux/amd64）
+# Linketic v1.1.9 多阶段生产镜像（linux/amd64）
 # 强制要求传入非空 VERSION、GIT_COMMIT、BUILD_TIME；禁止以 latest 单独交付。
 
 ARG GO_IMAGE=golang:1.24-alpine
@@ -86,6 +86,7 @@ ENV LINKETIC_DEPLOY_MODE=docker \
     LINKETIC_VERSION="${VERSION}" \
     LINKETIC_GIT_COMMIT="${GIT_COMMIT}" \
     LINKETIC_BUILD_TIME="${BUILD_TIME}" \
+    WEB_DIST_DIR=/app/static-src/web \
     PATH="/app/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
     TZ=UTC \
     XDG_DATA_HOME=/data \

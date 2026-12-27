@@ -21,7 +21,7 @@ const OUT_DIR = path.join(ROOT, "dist", "manual");
 const VERSION_FILE = path.join(ROOT, "VERSION");
 const VERSION = fs.existsSync(VERSION_FILE)
   ? fs.readFileSync(VERSION_FILE, "utf8").trim()
-  : "1.1.8";
+  : "1.1.9";
 
 if (!/^\d+\.\d+\.\d+/.test(VERSION)) {
   console.error(`[build-operator-manual] 无效的 VERSION 值: "${VERSION}"`);

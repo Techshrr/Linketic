@@ -450,10 +450,16 @@ func stripDuplicateSEOHeadTags(head string, removeMetaNames, removeMetaProps, re
 	return out
 }
 
-// ResolveWebDistDir 返回官网静态产物目录（默认 /app/static/web）。
+// ResolveWebDistDir 返回官网静态产物目录（默认 /app/static/web，兼容 Docker 镜像 /app/static-src/web）。
 func ResolveWebDistDir() string {
 	if d := strings.TrimSpace(os.Getenv("WEB_DIST_DIR")); d != "" {
 		return d
+	}
+	if _, err := os.Stat("/app/static/web"); err == nil {
+		return "/app/static/web"
+	}
+	if _, err := os.Stat("/app/static-src/web"); err == nil {
+		return "/app/static-src/web"
 	}
 	return "/app/static/web"
 }
