@@ -1,6 +1,7 @@
 package edge
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -310,5 +311,36 @@ func TestEdgePagesMinimalStylingAndNoExternalAssets(t *testing.T) {
 				t.Fatalf("边缘页 %s 不应包含 %q", p.name, tok)
 			}
 		}
+	}
+}
+
+func TestFooterBrandHTMLNoDuplicateNameWithLogo(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "https://s.gojet.test/demo", nil)
+
+	// 有合法 Logo 时仅渲染 img（alt 为品牌名），不得并列重复纯文本品牌名
+	svcWithLogo := NewService(nil, nil, config.Config{BrandName: "Linketic"}, nil)
+	svcWithLogo.BrandLogoProvider = func(context.Context) string {
+		return "https://www.linketic.example/brand-assets/logo_light?v=12345678"
+	}
+	gotLogo := svcWithLogo.footerBrandHTML(req)
+	if !strings.Contains(gotLogo, `<img class="brand-logo-img"`) || !strings.Contains(gotLogo, `alt="Linketic"`) {
+		t.Fatalf("有合法 Logo 时应渲染 brand-logo-img 并带 alt: %s", gotLogo)
+	}
+	if strings.Contains(gotLogo, `<span>Linketic</span>`) {
+		t.Fatalf("有合法 Logo 时不应重复输出纯文本品牌名: %s", gotLogo)
+	}
+
+	// 无 Logo 时渲染纯文本品牌名
+	svcNoLogo := NewService(nil, nil, config.Config{BrandName: "Linketic"}, nil)
+	gotText := svcNoLogo.footerBrandHTML(req)
+	if gotText != `<span>Linketic</span>` {
+		t.Fatalf("无 Logo 时应渲染纯文本品牌名，实际=%s", gotText)
+	}
+
+	// 非法协议 Logo 时回退到纯文本品牌名
+	svcBadLogo := NewService(nil, nil, config.Config{BrandName: "Linketic"}, nil)
+	svcBadLogo.BrandLogoProvider = func(context.Context) string { return "javascript:alert(1)" }
+	if got := svcBadLogo.footerBrandHTML(req); got != `<span>Linketic</span>` {
+		t.Fatalf("非法协议 Logo 应回退纯文本品牌名，实际=%s", got)
 	}
 }

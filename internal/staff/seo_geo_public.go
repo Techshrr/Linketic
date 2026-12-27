@@ -18,7 +18,7 @@ import (
 	"github.com/linketic/linketic/internal/settings"
 )
 
-// publicMarketingPages 为官网对外公开且允许搜索引擎收录的核心页面清单。
+// publicMarketingPages 为官网对外公开且允许搜索引擎收录的核心页面清单（与 apps/web/src/pages/sitemap.xml.ts 保持一致）。
 var publicMarketingPages = []struct {
 	Path     string
 	Title    string
@@ -26,14 +26,22 @@ var publicMarketingPages = []struct {
 	Priority string
 	Freq     string
 }{
-	{Path: "/", Title: "首页", Summary: "一个链接，分享网址、文件、文本和主页。", Priority: "1.0", Freq: "daily"},
-	{Path: "/features", Title: "功能特性", Summary: "短网址、文件分发、阅后即焚文本、个人主页与自定义域名能力总览。", Priority: "0.9", Freq: "weekly"},
+	{Path: "/", Title: "首页", Summary: "一个链接，分享网址、文件、文本和主页。", Priority: "1.0", Freq: "weekly"},
+	{Path: "/products/links", Title: "短网址与二维码", Summary: "短网址、动态二维码、公开范围与别名管理。", Priority: "0.9", Freq: "weekly"},
+	{Path: "/products/files", Title: "受控文件分发", Summary: "分片上传、安全扫描、断点续传与外链解耦机制。", Priority: "0.9", Freq: "weekly"},
+	{Path: "/products/text", Title: "文本与阅后即焚", Summary: "加密文本分享、Markdown 安全渲染与防预取阅后即焚。", Priority: "0.9", Freq: "weekly"},
+	{Path: "/products/bio", Title: "创作者主页 Bio", Summary: "草稿与发布分离、双套主题、键盘排序与自有域名根路径绑定。", Priority: "0.9", Freq: "weekly"},
+	{Path: "/solutions/teams", Title: "团队协作方案", Summary: "多租户空间、品牌域名、4 角色权限、审计日志与离职交接。", Priority: "0.8", Freq: "weekly"},
+	{Path: "/solutions/developers", Title: "开发者方案", Summary: "受控文件交付、一次性敏感文本与带幂等及强 ETag 的 REST API。", Priority: "0.8", Freq: "weekly"},
+	{Path: "/solutions/creators", Title: "创作者方案", Summary: "移动端与键盘编排 Bio 聚合主页，分离草稿与线上版本。", Priority: "0.8", Freq: "weekly"},
 	{Path: "/pricing", Title: "套餐与定价", Summary: "透明的多租户套餐配额、保留天数与企业定制说明。", Priority: "0.9", Freq: "weekly"},
-	{Path: "/security", Title: "安全与隐私", Summary: "租户隔离、加密存储、审计日志与安全扫描保障。", Priority: "0.8", Freq: "monthly"},
-	{Path: "/status", Title: "服务状态", Summary: "公开核心服务运行健康状态。", Priority: "0.6", Freq: "hourly"},
-	{Path: "/help", Title: "帮助中心", Summary: "常见问题解答与快速上手指南。", Priority: "0.7", Freq: "weekly"},
+	{Path: "/developers", Title: "开发者中心", Summary: "API 接入示例、请求签名与集成快速上手。", Priority: "0.8", Freq: "weekly"},
+	{Path: "/docs", Title: "API 文档与规范", Summary: "REST API 鉴权、CSRF、幂等键、ETag 乐观锁、游标分页与错误码。", Priority: "0.8", Freq: "weekly"},
+	{Path: "/help", Title: "帮助中心", Summary: "常见问题解答与快速上手指南。", Priority: "0.8", Freq: "weekly"},
+	{Path: "/changelog", Title: "更新日志", Summary: "平台版本演进与能力发布记录。", Priority: "0.7", Freq: "weekly"},
+	{Path: "/status", Title: "服务状态", Summary: "公开核心服务运行健康状态。", Priority: "0.6", Freq: "daily"},
+	{Path: "/abuse", Title: "举报违规链接", Summary: "免登录提交滥用或违规内容举报。", Priority: "0.6", Freq: "monthly"},
 	{Path: "/contact", Title: "联系我们", Summary: "技术支持、商业合作与投诉举报渠道。", Priority: "0.6", Freq: "monthly"},
-	{Path: "/abuse", Title: "举报违规链接", Summary: "免登录提交滥用或违规内容举报。", Priority: "0.5", Freq: "monthly"},
 }
 
 type publishedLegalMeta struct {
@@ -379,12 +387,68 @@ func (s *Service) HandleSEOPreview(w http.ResponseWriter, r *http.Request) {
 }
 
 var (
-	htmlTitleTagRe   = regexp.MustCompile(`(?is)<title>.*?</title>`)
-	htmlHeadCloseRe  = regexp.MustCompile(`(?is)</head>`)
-	seoInjectedStart = "<!-- linketic-seo-start -->"
-	seoInjectedEnd   = "<!-- linketic-seo-end -->"
-	seoBlockRe       = regexp.MustCompile(`(?is)<!-- linketic-seo-start -->.*?<!-- linketic-seo-end -->`)
+	htmlHeadSectionRe = regexp.MustCompile(`(?is)<head\b[^>]*>.*?</head>`)
+	htmlTitleTagRe    = regexp.MustCompile(`(?is)<title>.*?</title>`)
+	htmlHeadCloseRe   = regexp.MustCompile(`(?is)</head>`)
+	htmlMetaTagRe     = regexp.MustCompile(`(?is)<meta\b[^>]*>[ \t]*\r?\n?`)
+	htmlLinkTagRe     = regexp.MustCompile(`(?is)<link\b[^>]*>[ \t]*\r?\n?`)
+	htmlScriptTagRe   = regexp.MustCompile(`(?is)<script\b[^>]*>.*?</script>[ \t]*\r?\n?`)
+	htmlAttrNameRe    = regexp.MustCompile(`(?i)\sname\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+))`)
+	htmlAttrPropRe    = regexp.MustCompile(`(?i)\sproperty\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+))`)
+	htmlAttrRelRe     = regexp.MustCompile(`(?i)\srel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+))`)
+	htmlAttrTypeRe    = regexp.MustCompile(`(?i)\stype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+))`)
+	seoInjectedStart  = "<!-- linketic-seo-start -->"
+	seoInjectedEnd    = "<!-- linketic-seo-end -->"
+	seoBlockRe        = regexp.MustCompile(`(?is)<!-- linketic-seo-start -->.*?<!-- linketic-seo-end -->`)
 )
+
+func extractHTMLAttrValue(re *regexp.Regexp, openTag string) string {
+	m := re.FindStringSubmatch(openTag)
+	if len(m) == 0 {
+		return ""
+	}
+	for i := 1; i < len(m); i++ {
+		if m[i] != "" {
+			return strings.ToLower(strings.TrimSpace(m[i]))
+		}
+	}
+	return ""
+}
+
+func scriptOpenTag(scriptElem string) string {
+	if idx := strings.IndexByte(scriptElem, '>'); idx >= 0 {
+		return scriptElem[:idx+1]
+	}
+	return scriptElem
+}
+
+func stripDuplicateSEOHeadTags(head string, removeMetaNames, removeMetaProps, removeLinkRels map[string]bool, removeLDJSON bool) string {
+	out := htmlMetaTagRe.ReplaceAllStringFunc(head, func(tag string) string {
+		if name := extractHTMLAttrValue(htmlAttrNameRe, tag); name != "" && removeMetaNames[name] {
+			return ""
+		}
+		if prop := extractHTMLAttrValue(htmlAttrPropRe, tag); prop != "" && removeMetaProps[prop] {
+			return ""
+		}
+		return tag
+	})
+	out = htmlLinkTagRe.ReplaceAllStringFunc(out, func(tag string) string {
+		if rel := extractHTMLAttrValue(htmlAttrRelRe, tag); rel != "" && removeLinkRels[rel] {
+			return ""
+		}
+		return tag
+	})
+	if removeLDJSON {
+		out = htmlScriptTagRe.ReplaceAllStringFunc(out, func(elem string) string {
+			typ := extractHTMLAttrValue(htmlAttrTypeRe, scriptOpenTag(elem))
+			if typ == "application/ld+json" {
+				return ""
+			}
+			return elem
+		})
+	}
+	return out
+}
 
 // ResolveWebDistDir 返回官网静态产物目录（默认 /app/static/web）。
 func ResolveWebDistDir() string {
@@ -489,11 +553,28 @@ func InjectSEOIntoHTML(htmlContent, pagePath, brandName string, v settings.SEOVa
 	}
 
 	var head strings.Builder
+	removeMetaNames := map[string]bool{
+		"robots":       true,
+		"twitter:card": true,
+		"twitter:title": true,
+	}
+	removeMetaProps := map[string]bool{
+		"og:type":  true,
+		"og:title": true,
+		"og:url":   true,
+	}
+	removeLinkRels := map[string]bool{
+		"canonical": true,
+	}
+	removeLDJSON := false
+
 	head.WriteString(seoInjectedStart + "\n")
 	if description != "" {
+		removeMetaNames["description"] = true
 		head.WriteString(fmt.Sprintf(`<meta name="description" content="%s">`+"\n", htmltpl.EscapeString(description)))
 	}
 	if keywords != "" {
+		removeMetaNames["keywords"] = true
 		head.WriteString(fmt.Sprintf(`<meta name="keywords" content="%s">`+"\n", htmltpl.EscapeString(keywords)))
 	}
 	if !v.AllowIndexing {
@@ -503,32 +584,40 @@ func InjectSEOIntoHTML(htmlContent, pagePath, brandName string, v settings.SEOVa
 	}
 	head.WriteString(fmt.Sprintf(`<link rel="canonical" href="%s">`+"\n", htmltpl.EscapeString(canonicalURL)))
 	if ba.FaviconURL != "" {
+		removeLinkRels["icon"] = true
 		head.WriteString(fmt.Sprintf(`<link rel="icon" href="%s">`+"\n", htmltpl.EscapeString(ba.FaviconURL)))
 	}
 	if strings.TrimSpace(v.GoogleSiteVerification) != "" {
+		removeMetaNames["google-site-verification"] = true
 		head.WriteString(fmt.Sprintf(`<meta name="google-site-verification" content="%s">`+"\n", htmltpl.EscapeString(v.GoogleSiteVerification)))
 	}
 	if strings.TrimSpace(v.BingSiteVerification) != "" {
+		removeMetaNames["msvalidate.01"] = true
 		head.WriteString(fmt.Sprintf(`<meta name="msvalidate.01" content="%s">`+"\n", htmltpl.EscapeString(v.BingSiteVerification)))
 	}
 	if strings.TrimSpace(v.BaiduSiteVerification) != "" {
+		removeMetaNames["baidu-site-verification"] = true
 		head.WriteString(fmt.Sprintf(`<meta name="baidu-site-verification" content="%s">`+"\n", htmltpl.EscapeString(v.BaiduSiteVerification)))
 	}
-	head.WriteString(fmt.Sprintf(`<meta property="og:type" content="website">` + "\n"))
+	head.WriteString(`<meta property="og:type" content="website">` + "\n")
 	head.WriteString(fmt.Sprintf(`<meta property="og:title" content="%s">`+"\n", htmltpl.EscapeString(ogTitle)))
 	if ogDesc != "" {
+		removeMetaProps["og:description"] = true
 		head.WriteString(fmt.Sprintf(`<meta property="og:description" content="%s">`+"\n", htmltpl.EscapeString(ogDesc)))
 	}
 	head.WriteString(fmt.Sprintf(`<meta property="og:url" content="%s">`+"\n", htmltpl.EscapeString(canonicalURL)))
 	if ogImage != "" {
+		removeMetaProps["og:image"] = true
 		head.WriteString(fmt.Sprintf(`<meta property="og:image" content="%s">`+"\n", htmltpl.EscapeString(ogImage)))
 	}
 	head.WriteString(fmt.Sprintf(`<meta name="twitter:card" content="%s">`+"\n", htmltpl.EscapeString(twitterCard)))
 	head.WriteString(fmt.Sprintf(`<meta name="twitter:title" content="%s">`+"\n", htmltpl.EscapeString(ogTitle)))
 	if ogDesc != "" {
+		removeMetaNames["twitter:description"] = true
 		head.WriteString(fmt.Sprintf(`<meta name="twitter:description" content="%s">`+"\n", htmltpl.EscapeString(ogDesc)))
 	}
 	if ogImage != "" {
+		removeMetaNames["twitter:image"] = true
 		head.WriteString(fmt.Sprintf(`<meta name="twitter:image" content="%s">`+"\n", htmltpl.EscapeString(ogImage)))
 	}
 
@@ -585,20 +674,37 @@ func InjectSEOIntoHTML(htmlContent, pagePath, brandName string, v settings.SEOVa
 	}
 	if ldJSON, err := json.Marshal(ldPayload); err == nil {
 		// 防止 </script> 闭合注入
+		removeLDJSON = true
 		safeLD := strings.ReplaceAll(string(ldJSON), "</", `<\/`)
 		head.WriteString(`<script type="application/ld+json">` + safeLD + `</script>` + "\n")
 	}
 	head.WriteString(seoInjectedEnd + "\n")
 
-	out := seoBlockRe.ReplaceAllString(htmlContent, "")
+	out := seoBlockRe.ReplaceAllStringFunc(htmlContent, func(string) string { return "" })
 	titleTag := `<title>` + htmltpl.EscapeString(title) + `</title>`
-	if htmlTitleTagRe.MatchString(out) {
-		out = htmlTitleTagRe.ReplaceAllString(out, titleTag)
-	} else {
-		out = htmlHeadCloseRe.ReplaceAllString(out, titleTag+"\n</head>")
+	injectedHead := head.String()
+
+	applyToHead := func(headSeg string) string {
+		cleaned := stripDuplicateSEOHeadTags(headSeg, removeMetaNames, removeMetaProps, removeLinkRels, removeLDJSON)
+		if htmlTitleTagRe.MatchString(cleaned) {
+			cleaned = htmlTitleTagRe.ReplaceAllStringFunc(cleaned, func(string) string { return titleTag })
+		} else {
+			cleaned = htmlHeadCloseRe.ReplaceAllStringFunc(cleaned, func(closeTag string) string { return titleTag + "\n" + closeTag })
+		}
+		return htmlHeadCloseRe.ReplaceAllStringFunc(cleaned, func(closeTag string) string { return injectedHead + closeTag })
 	}
-	if htmlHeadCloseRe.MatchString(out) {
-		out = htmlHeadCloseRe.ReplaceAllString(out, head.String()+"</head>")
+
+	if htmlHeadSectionRe.MatchString(out) {
+		out = htmlHeadSectionRe.ReplaceAllStringFunc(out, applyToHead)
+	} else {
+		if htmlTitleTagRe.MatchString(out) {
+			out = htmlTitleTagRe.ReplaceAllStringFunc(out, func(string) string { return titleTag })
+		} else {
+			out = htmlHeadCloseRe.ReplaceAllStringFunc(out, func(closeTag string) string { return titleTag + "\n" + closeTag })
+		}
+		if htmlHeadCloseRe.MatchString(out) {
+			out = htmlHeadCloseRe.ReplaceAllStringFunc(out, func(closeTag string) string { return injectedHead + closeTag })
+		}
 	}
 	return out
 }

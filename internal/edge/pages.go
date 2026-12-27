@@ -305,7 +305,7 @@ func (s *Service) footerBrandHTML(r *http.Request) string {
 	}
 	if s.BrandLogoProvider != nil {
 		if logo := strings.TrimSpace(s.BrandLogoProvider(r.Context())); logo != "" && (strings.HasPrefix(logo, "https://") || strings.HasPrefix(logo, "http://")) {
-			return fmt.Sprintf(`<span class="brand-logo-wrap"><img class="brand-logo-img" src="%s" alt="%s" referrerpolicy="no-referrer"><span>%s</span></span>`, htmltpl.EscapeString(logo), htmltpl.EscapeString(brand), htmltpl.EscapeString(brand))
+			return fmt.Sprintf(`<span class="brand-logo-wrap"><img class="brand-logo-img" src="%s" alt="%s" referrerpolicy="no-referrer"></span>`, htmltpl.EscapeString(logo), htmltpl.EscapeString(brand))
 		}
 	}
 	return `<span>` + htmltpl.EscapeString(brand) + `</span>`

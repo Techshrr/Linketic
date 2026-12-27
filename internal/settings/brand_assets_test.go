@@ -53,11 +53,24 @@ func TestValidateBrandAssetBytesAndSVGSecurity(t *testing.T) {
 		`<svg><use href="https://evil.example/sprite.svg#a"/></svg>`,
 		`<svg style="fill:url(https://evil.example/p.svg)"></svg>`,
 		`<!DOCTYPE svg><svg></svg>`,
+		`<svg><style>@import url("https://evil.example/a.css");</style></svg>`,
+		`<svg><style>@import "evil.css";</style></svg>`,
+		`<svg><style>.a{background:url(/evil.png);}</style></svg>`,
+		`<svg><style>.a{fill:url(data:image/png;base64,AAAA);}</style></svg>`,
+		`<svg><a><animate attributeName="href" values="javascript:alert(1)"/></a></svg>`,
+		`<svg><a><set attributeName="xlink:href" to="https://evil.example"/></a></svg>`,
+		`<svg><image href="data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="/></svg>`,
+		`<svg><image xlink:href="data:image/svg+xml,%3Csvg%3E%3C/svg%3E"/></svg>`,
 	}
 	for _, s := range badSVGs {
 		if _, _, err := ValidateBrandAssetBytes(SlotLogoLight, []byte(s)); err == nil {
 			t.Fatalf("危险 SVG 未被拦截: %s", s)
 		}
+	}
+	// 合法同文档锚点引用仍应放行
+	safeStyleSVG := []byte(`<svg xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g"></linearGradient></defs><style>.a{fill:url(#g)}</style><rect class="a" width="10" height="10"/><animate attributeName="opacity" from="0" to="1" dur="1s"/></svg>`)
+	if _, _, err := ValidateBrandAssetBytes(SlotLogoLight, safeStyleSVG); err != nil {
+		t.Fatalf("合法同文档 #id style 与非 href animate 不应被误拦: %v", err)
 	}
 }
 
