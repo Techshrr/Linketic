@@ -1,11 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import {
   BrandAssetsProvider,
   BrandMark,
   ChevronDown,
   Icon,
   Menu,
-  ThemeToggle,
+  Moon,
+  Sun,
   X,
   type IconName,
 } from "@linketic/ui";
@@ -80,6 +82,194 @@ const SIMPLE_NAV_ITEMS = [
 ] as const;
 
 const ANNOUNCEMENT_DISMISS_PREFIX = "lk-announcement-dismissed:";
+const THEME_STORAGE_KEY = "linketic-theme";
+const THEME_COOKIE_NAME = "lk_theme";
+const THEME_COOKIE_MAX_AGE = 31536000;
+const THEME_SWITCH_ATTR = "data-theme-switching";
+const THEME_SWITCH_DURATION_MS = 260;
+
+type ThemeMode = "light" | "dark";
+type DocumentWithViewTransition = Document & {
+  startViewTransition?: (updateCallback: () => void) => { finished: Promise<void> };
+};
+
+let themeSwitchTimer: number | null = null;
+
+function readSiteCookieTheme(): ThemeMode | null {
+  if (typeof document === "undefined") return null;
+  const match = document.cookie.match(new RegExp(`(?:^|;\\s*)${THEME_COOKIE_NAME}=(light|dark)(?:;|$)`));
+  return match?.[1] === "dark" || match?.[1] === "light" ? match[1] : null;
+}
+
+function writeSiteThemeCookie(theme: ThemeMode): void {
+  if (typeof document === "undefined" || typeof window === "undefined") return;
+  const host = window.location.hostname.toLowerCase();
+  const isLinketicDomain = host === "linketic.com" || host.endsWith(".linketic.com");
+  const domainPart = isLinketicDomain ? "; Domain=.linketic.com" : "";
+  document.cookie = `${THEME_COOKIE_NAME}=${theme}; Path=/; Max-Age=${THEME_COOKIE_MAX_AGE}; SameSite=Lax${domainPart}`;
+}
+
+/**
+ * 官网主题读取（严格与 BaseLayout 内联脚本优先级一致）：
+ * localStorage > Cookie > DOM data-theme > 系统偏好，杜绝陈旧 Cookie 导致刷新回弹或图标错位。
+ */
+function readSiteTheme(): ThemeMode {
+  if (typeof window !== "undefined") {
+    try {
+      const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+      if (saved === "dark" || saved === "light") return saved;
+    } catch {
+      // 忽略禁用存储的浏览器环境
+    }
+  }
+  const fromCookie = readSiteCookieTheme();
+  if (fromCookie) return fromCookie;
+  if (typeof document !== "undefined") {
+    const attr = document.documentElement.getAttribute("data-theme");
+    if (attr === "dark" || attr === "light") return attr;
+  }
+  if (typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches) {
+    return "dark";
+  }
+  return "light";
+}
+
+function persistSiteTheme(next: ThemeMode): void {
+  if (typeof document !== "undefined") {
+    document.documentElement.setAttribute("data-theme", next);
+  }
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch {
+      // 忽略禁用存储的浏览器环境
+    }
+  }
+  writeSiteThemeCookie(next);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("lk-theme-change", { detail: { theme: next } }));
+  }
+}
+
+function SiteThemeToggle({ className }: { className?: string }) {
+  const [theme, setTheme] = useState<ThemeMode>("light");
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    const synced = readSiteTheme();
+    setTheme(synced);
+    document.documentElement.setAttribute("data-theme", synced);
+    writeSiteThemeCookie(synced);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, synced);
+    } catch {
+      // 忽略存储限制
+    }
+    setMounted(true);
+
+    const onThemeChange = (event: Event) => {
+      const next = (event as CustomEvent<{ theme?: unknown }>).detail?.theme;
+      if (next === "dark" || next === "light") setTheme(next);
+    };
+
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== THEME_STORAGE_KEY) return;
+      if (event.newValue === "dark" || event.newValue === "light") {
+        document.documentElement.setAttribute("data-theme", event.newValue);
+        writeSiteThemeCookie(event.newValue);
+        setTheme(event.newValue);
+      }
+    };
+
+    const observer = new MutationObserver(() => {
+      const attr = document.documentElement.getAttribute("data-theme");
+      if (attr === "dark" || attr === "light") {
+        setTheme((prev) => (prev === attr ? prev : attr));
+      }
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
+
+    window.addEventListener("lk-theme-change", onThemeChange);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("lk-theme-change", onThemeChange);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
+  const toggle = () => {
+    const current = readSiteTheme();
+    const next: ThemeMode = current === "dark" ? "light" : "dark";
+    const reducedMotion = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    const doc = document as DocumentWithViewTransition;
+
+    if (reducedMotion) {
+      persistSiteTheme(next);
+      setTheme(next);
+      return;
+    }
+
+    if (typeof doc.startViewTransition === "function") {
+      try {
+        doc.documentElement.removeAttribute(THEME_SWITCH_ATTR);
+        const transition = doc.startViewTransition(() => {
+          flushSync(() => {
+            persistSiteTheme(next);
+            setTheme(next);
+          });
+        });
+        void transition.finished.catch(() => {
+          // 忽略快速连续切换导致的中断异常
+        });
+        return;
+      } catch {
+        // 回退至属性平滑过渡
+      }
+    }
+
+    if (themeSwitchTimer !== null) window.clearTimeout(themeSwitchTimer);
+    doc.documentElement.setAttribute(THEME_SWITCH_ATTR, "true");
+    themeSwitchTimer = window.setTimeout(() => {
+      doc.documentElement.removeAttribute(THEME_SWITCH_ATTR);
+      themeSwitchTimer = null;
+    }, THEME_SWITCH_DURATION_MS);
+    persistSiteTheme(next);
+    setTheme(next);
+  };
+
+  const isDark = mounted && theme === "dark";
+  const label = isDark ? "切换为亮色主题" : "切换为暗色主题";
+
+  return (
+    <button
+      type="button"
+      className={className ? `lk-icon-btn lk-theme-toggle ${className}` : "lk-icon-btn lk-theme-toggle"}
+      onClick={toggle}
+      aria-label={label}
+      title={label}
+      aria-pressed={mounted ? isDark : undefined}
+    >
+      <span className="lk-theme-icon-stack" aria-hidden="true">
+        <Sun
+          size={18}
+          strokeWidth={1.8}
+          className="lk-theme-icon lk-theme-icon-sun"
+          data-active={isDark ? "true" : "false"}
+        />
+        <Moon
+          size={18}
+          strokeWidth={1.8}
+          className="lk-theme-icon lk-theme-icon-moon"
+          data-active={isDark ? "false" : "true"}
+        />
+      </span>
+    </button>
+  );
+}
 
 function hashNoticeKey(text: string): string {
   let h = 2166136261;
@@ -288,7 +478,7 @@ function SiteHeaderInner({
             {showMaintenance ? (
               <div className="site-banner site-banner-maintenance" role="alert">
                 <div className="site-banner-inner">
-                  <span className="site-banner-dot is-warn" aria-hidden="true" />
+                  <Icon name="warning" size={14} className="site-banner-icon" />
                   <span className="site-banner-badge">维护模式</span>
                   <span className="site-banner-text">{maintenanceText}</span>
                   <a href="/status" className="site-banner-link">
@@ -301,7 +491,7 @@ function SiteHeaderInner({
             {showAnnouncement ? (
               <div className="site-banner site-banner-announcement" role="status">
                 <div className="site-banner-inner">
-                  <span className="site-banner-dot is-brand" aria-hidden="true" />
+                  <Icon name="notification" size={14} className="site-banner-icon" />
                   <span className="site-banner-text">{announcementText}</span>
                   {announcementUrl ? (
                     <a
@@ -442,7 +632,7 @@ function SiteHeaderInner({
             </div>
 
             <div className="site-header-right">
-              <ThemeToggle className="site-header-theme" />
+              <SiteThemeToggle className="site-header-theme" />
               <div className="site-header-auth">
                 {session.authenticated && userMeta ? (
                   <>
