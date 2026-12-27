@@ -26,6 +26,8 @@ func run(args []string) int {
 		err = cmdVersion(rest)
 	case "db-init":
 		err = cmdDBInit(rest)
+	case "ch-migrate":
+		err = cmdClickHouseMigrate(rest)
 	case "admin":
 		err = cmdAdmin(rest)
 	case "render-site":
@@ -63,6 +65,7 @@ func printUsage(w *os.File) {
 子命令:
   version        输出版本、提交哈希、构建时间、期望 Schema 与部署模式
   db-init        从空白库幂等初始化 PostgreSQL (001..008+) 与 ClickHouse 分析表及基础元数据
+  ch-migrate     幂等执行 ClickHouse 增量 SQL 并校验 analytics_events 必需列与类型
   admin init     本机受权一次性创建首位 super_admin（拒绝二次初始化，不打印明文口令）
   admin recover  本机受权恢复 super_admin 密码并记录审计日志（默认撤销旧会话）
   render-site    根据 .env 域名无编译刷新三端静态资源 runtime-config.js 与 SEO/静态链接

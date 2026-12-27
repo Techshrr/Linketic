@@ -1,4 +1,4 @@
-import { Check } from "lucide-react";
+import { Check, Circle } from "lucide-react";
 import { cn } from "../utils/cn";
 
 export interface PasswordRuleCheck {
@@ -146,7 +146,7 @@ export function evaluatePasswordStrength(
   let label = "弱";
   let tone: "neutral" | "danger" | "warn" | "ok" = "danger";
 
-  if (valid && chars.length >= Math.max(12, min + 2)) {
+  if (valid && chars.length >= Math.max(10, min + 2)) {
     score = 4;
     label = "强";
     tone = "ok";
@@ -230,7 +230,11 @@ export function PasswordStrengthMeter({
             className="lk-pw-check"
             data-passed={item.passed ? "true" : "false"}
           >
-            <Check size={12} strokeWidth={2.4} className="lk-pw-check-icon" aria-hidden="true" />
+            {item.passed ? (
+              <Check size={12} strokeWidth={2.4} className="lk-pw-check-icon" aria-hidden="true" />
+            ) : (
+              <Circle size={11} strokeWidth={1.8} className="lk-pw-check-icon" aria-hidden="true" />
+            )}
             <span>{item.label}</span>
           </span>
         ))}

@@ -189,7 +189,6 @@ function formatMoney(minor: number): string {
 
 export function OverviewPage() {
   const { staff, role } = useStaffAuth();
-  const isSuperAdmin = role === "super_admin";
   const displayName = staff
     ? staff.label || staff.display_name || staff.email || "授权员工"
     : "授权员工";
@@ -219,7 +218,7 @@ export function OverviewPage() {
         {
           label: "工作空间",
           value: kpis.workspaces_total.toLocaleString("zh-CN"),
-          sub: `已开开关 ${kpis.flags_enabled}`,
+          sub: `启用功能开关 ${kpis.flags_enabled} 项`,
           to: "/workspaces",
           icon: "bio",
           tone: "purple",
@@ -247,11 +246,14 @@ export function OverviewPage() {
     ? [
         {
           label: "待办工单",
-          value: kpis.tickets_open.toLocaleString("zh-CN"),
-          sub: `待审批 ${kpis.tickets_pending_approval.toLocaleString("zh-CN")}`,
+          value: (kpis.tickets_open + kpis.tickets_pending_approval).toLocaleString("zh-CN"),
+          sub: `待处理 ${kpis.tickets_open.toLocaleString("zh-CN")} · 待审批 ${kpis.tickets_pending_approval.toLocaleString("zh-CN")}`,
           to: "/tickets",
           icon: "report",
-          tone: kpis.tickets_open > 0 ? "amber" : "green",
+          tone:
+            kpis.tickets_open + kpis.tickets_pending_approval > 0
+              ? "amber"
+              : "green",
         },
         {
           label: "待核风控",
@@ -280,10 +282,10 @@ export function OverviewPage() {
       ]
     : [];
 
-  const statusChips: Array<{
+  const statusItems: Array<{
     label: string;
     value: string;
-    dotColor: string;
+    dotTone: "ok" | "warn" | "danger" | "brand" | "purple";
     to:
       | "/settings/general"
       | "/settings/seo"
@@ -299,52 +301,52 @@ export function OverviewPage() {
         {
           label: "注册",
           value: summary.allow_registration ? "开放" : "暂停",
-          dotColor: summary.allow_registration ? "var(--ok)" : "var(--warn)",
+          dotTone: summary.allow_registration ? "ok" : "warn",
           to: "/settings/general",
         },
         {
           label: "收录",
           value: summary.allow_indexing === false ? "禁止" : "允许",
-          dotColor: summary.allow_indexing === false ? "var(--warn)" : "var(--ok)",
+          dotTone: summary.allow_indexing === false ? "warn" : "ok",
           to: "/settings/seo",
         },
         {
           label: "域名",
           value: formatModeLabel(DOMAIN_MODE_ZH, summary.domain_mode),
-          dotColor: summary.domain_mode === "fixture" ? "var(--warn)" : "var(--accent)",
+          dotTone: summary.domain_mode === "fixture" ? "warn" : "brand",
           to: "/settings/domains",
         },
         {
           label: "扫描",
           value: formatModeLabel(THREAT_MODE_ZH, summary.threat_mode),
-          dotColor:
+          dotTone:
             summary.threat_mode === "disabled" || summary.threat_mode === "off" || summary.threat_mode === "none"
-              ? "var(--warn)"
-              : "var(--ok)",
+              ? "warn"
+              : "ok",
           to: "/settings/security",
         },
         {
           label: "校验",
           value: formatModeLabel(CAPTCHA_ZH, summary.captcha_provider),
-          dotColor: summary.captcha_provider === "none" ? "var(--warn)" : "var(--ok)",
+          dotTone: summary.captcha_provider === "none" ? "warn" : "ok",
           to: "/settings/captcha",
         },
         {
           label: "邮件",
           value: formatModeLabel(MAIL_MODE_ZH, summary.mail_mode),
-          dotColor: summary.mail_mode === "disabled" ? "var(--warn)" : "var(--accent)",
+          dotTone: summary.mail_mode === "disabled" ? "warn" : "brand",
           to: "/settings/mail",
         },
         {
           label: "计费",
           value: formatModeLabel(BILLING_MODE_ZH, summary.billing_mode),
-          dotColor: summary.billing_mode === "disabled" ? "var(--muted)" : "var(--brand)",
+          dotTone: summary.billing_mode === "disabled" ? "purple" : "brand",
           to: "/settings/payments",
         },
         {
           label: "法律",
           value: `${summary.legal_published_count}/9`,
-          dotColor: summary.legal_published_count >= 9 ? "var(--ok)" : "var(--warn)",
+          dotTone: summary.legal_published_count >= 9 ? "ok" : "warn",
           to: "/settings/legal",
         },
       ]
@@ -382,9 +384,6 @@ export function OverviewPage() {
             <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-2.5">
                 <h2 className="lk-h2 truncate">欢迎回来，{displayName}</h2>
-                {isSuperAdmin ? (
-                  <StatusBadge tone="brand" label="超级管理员" />
-                ) : null}
                 {summary?.maintenance_mode ? (
                   <Link to="/settings/general" className="no-underline">
                     <StatusBadge tone="danger" label="站点维护模式已开启" />
@@ -414,22 +413,28 @@ export function OverviewPage() {
           </div>
 
           {overviewQuery.isLoading ? (
-            <div className="adm-status-strip" aria-hidden="true">
+            <div className="lk-runtime-bar" aria-hidden="true">
               {[0, 1, 2, 3, 4, 5, 6, 7].map((idx) => (
-                <Skeleton key={idx} width={86} height={28} radius={999} />
+                <div key={idx} className="lk-runtime-item">
+                  <Skeleton width={72} height={14} radius={5} />
+                </div>
               ))}
             </div>
-          ) : statusChips.length > 0 ? (
-            <div className="adm-status-strip" aria-label="系统运行状态摘要">
-              {statusChips.map((chip) => (
-                <Link key={chip.label} to={chip.to} className="adm-status-chip">
+          ) : statusItems.length > 0 ? (
+            <div className="lk-runtime-bar" aria-label="系统运行状态摘要">
+              {statusItems.map((item) => (
+                <Link
+                  key={item.label}
+                  to={item.to}
+                  className="lk-runtime-item adm-row-hover no-underline"
+                >
                   <span
-                    className="adm-status-chip-dot"
-                    style={{ background: chip.dotColor }}
+                    className="lk-runtime-dot"
+                    data-tone={item.dotTone}
                     aria-hidden="true"
                   />
-                  <span className="text-[var(--muted)]">{chip.label}</span>
-                  <span className="lk-tabular font-semibold text-[var(--fg)]">{chip.value}</span>
+                  <span className="lk-runtime-label">{item.label}</span>
+                  <span className="lk-runtime-value">{item.value}</span>
                 </Link>
               ))}
             </div>
@@ -496,9 +501,9 @@ export function OverviewPage() {
                         <div className="truncate font-medium text-[var(--fg)]">{t.title}</div>
                         <div className="lk-mono text-xs text-[var(--muted)]">{t.ticket_no}</div>
                       </div>
-                      <div className="flex shrink-0 items-center gap-3">
+                      <div className="adm-ticket-meta flex shrink-0 items-center gap-4">
                         <StatusBadge tone={st.tone} label={st.label} />
-                        <span className="lk-tabular hidden text-xs text-[var(--muted)] sm:inline">
+                        <span className="lk-tabular hidden min-w-[84px] text-right text-xs text-[var(--muted)] sm:inline">
                           {formatTime(t.updated_at)}
                         </span>
                       </div>

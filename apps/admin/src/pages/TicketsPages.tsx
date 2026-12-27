@@ -584,7 +584,7 @@ export function TicketsQueuePage() {
                           {CATEGORY_ZH[row.category] ?? row.category}
                         </td>
                         <td className="whitespace-nowrap px-3 py-3">
-                          <StatusBadge tone={pm.tone} label={pm.label} />
+                          <StatusBadge tone={pm.tone} label={pm.label} dot={false} />
                         </td>
                         <td className="whitespace-nowrap px-3 py-3">
                           <StatusBadge tone={sm.tone} label={sm.label} />
@@ -976,7 +976,7 @@ export function TicketDetailPage() {
                     </p>
                   </div>
                   <div className="flex shrink-0 flex-wrap items-center gap-2">
-                    {pm ? <StatusBadge tone={pm.tone} label={pm.label} /> : null}
+                    {pm ? <StatusBadge tone={pm.tone} label={pm.label} dot={false} /> : null}
                     {sm ? <StatusBadge tone={sm.tone} label={sm.label} /> : null}
                   </div>
                 </div>
@@ -1083,7 +1083,7 @@ export function TicketDetailPage() {
                           key={c.id}
                           className={`rounded-[var(--radius-control)] border p-3.5 text-sm ${
                             isInternal
-                              ? "border-[color-mix(in_srgb,var(--warn)_28%,var(--line))] bg-[var(--warn-soft)]"
+                              ? "border-[var(--tone-amber-border)] bg-[var(--tone-amber-bg)]"
                               : "border-[var(--line)] bg-[var(--surface-subtle)]"
                           }`}
                         >
@@ -1092,6 +1092,7 @@ export function TicketDetailPage() {
                               <span className="font-semibold text-[var(--fg)]">{c.author_label}</span>
                               <StatusBadge
                                 tone={tagTone}
+                                dot={false}
                                 label={
                                   c.event_type === "comment" && c.author_kind === "user"
                                     ? "客户回复"
@@ -1134,7 +1135,7 @@ export function TicketDetailPage() {
                       onClick={() => setReplyTab("internal")}
                       className={`rounded-[8px] border px-3 py-1.5 text-xs font-medium transition-colors ${
                         replyTab === "internal"
-                          ? "border-[var(--warn)] bg-[var(--warn-soft)] text-[var(--warn)]"
+                          ? "border-[var(--tone-amber-border)] bg-[var(--tone-amber-bg)] text-[var(--tone-amber-fg)]"
                           : "border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--fg)]"
                       }`}
                     >
@@ -1266,7 +1267,7 @@ export function TicketDetailPage() {
                   <div className="grid grid-cols-2 gap-2">
                     <Button
                       size="sm"
-                      variant="primary"
+                      variant={ticket.status === "pending_approval" ? "primary" : "secondary"}
                       disabled={actionBusy || (isSelfSubmitted && !isSuperAdmin)}
                       onClick={() => void handleTransition("approve")}
                     >

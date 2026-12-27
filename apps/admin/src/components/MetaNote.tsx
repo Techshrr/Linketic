@@ -4,10 +4,12 @@ import { StatusBadge } from "@linketic/ui";
 export function MetaNote({
   badge,
   badgeTone = "neutral",
+  badgeDot = false,
   children,
 }: {
   badge?: string;
   badgeTone?: "neutral" | "brand" | "ok" | "warn" | "danger";
+  badgeDot?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -28,7 +30,7 @@ export function MetaNote({
         <path d="M12 16v-4" />
         <path d="M12 8h.01" />
       </svg>
-      {badge ? <StatusBadge tone={badgeTone} label={badge} /> : null}
+      {badge ? <StatusBadge tone={badgeTone} label={badge} dot={badgeDot} /> : null}
       <span className="min-w-0 flex-1">{children}</span>
     </div>
   );

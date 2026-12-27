@@ -1,0 +1,113 @@
+/**
+ * 共享公共元信息读取器（同源 /api/v1/meta，模块级缓存 + 请求去重）：
+ * 供 BaseLayout 与 SiteHeader 共用，避免重复请求并统一公告横幅、维护模式与品牌资产读取。
+ */
+export interface PublicBrandAssets {
+  logo_light_url?: string;
+  logo_dark_url?: string;
+  favicon_url?: string;
+  og_image_url?: string;
+}
+
+export interface PublicMetaConfig {
+  brand_name?: string;
+  brand_assets?: PublicBrandAssets;
+  announcement_enabled?: boolean;
+  announcement_text?: string;
+  announcement_url?: string;
+  maintenance_mode?: boolean;
+  maintenance_message?: string;
+  version?: string;
+  stage?: string;
+}
+
+let cachedMeta: PublicMetaConfig | null | undefined;
+let inflightMeta: Promise<PublicMetaConfig | null> | null = null;
+
+export function sanitizePublicUrl(raw?: string | null): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString();
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+export function isLocalHostname(host?: string | null): boolean {
+  if (!host) return false;
+  const h = host.trim().toLowerCase();
+  return h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "[::1]";
+}
+
+export function isLocalOriginUrl(origin?: string | null): boolean {
+  if (!origin) return false;
+  try {
+    return isLocalHostname(new URL(origin).hostname);
+  } catch {
+    return /(^|\/\/)(127\.0\.0\.1|localhost|\[?::1\]?)(:|\/|$)/i.test(origin);
+  }
+}
+
+/**
+ * 解析当前运行时安全的控制台源地址（appOrigin）：
+ * - 在非本地生产域名上，绝不回退或返回 127.0.0.1:5173 / localhost:5173。
+ * - 若 runtime-config 提供非本地 appOrigin，优先使用。
+ * - 否则按当前站点域名推导同根域 app.*（如 www.example.com -> https://app.example.com）。
+ */
+export function resolveSafeAppOrigin(fallbackOrigin?: string): string {
+  const cleanFallback = (fallbackOrigin || "").trim().replace(/\/+$/, "");
+  if (typeof window === "undefined") return cleanFallback;
+
+  const rc = window.__LINKETIC_CONFIG__;
+  const rcApp = typeof rc?.appOrigin === "string" ? rc.appOrigin.trim().replace(/\/+$/, "") : "";
+  const currentHost = window.location.hostname;
+  const onLocalHost = isLocalHostname(currentHost);
+
+  if (onLocalHost) {
+    return rcApp || cleanFallback || "http://127.0.0.1:5173";
+  }
+
+  // 非本地生产/预发域名：严禁使用任何本地回环地址
+  if (rcApp && !isLocalOriginUrl(rcApp)) return rcApp;
+  if (cleanFallback && !isLocalOriginUrl(cleanFallback)) return cleanFallback;
+
+  const strippedHost = currentHost.replace(/^www\./i, "");
+  return `${window.location.protocol}//app.${strippedHost}`;
+}
+
+export function fetchPublicMeta(): Promise<PublicMetaConfig | null> {
+  if (typeof window === "undefined") return Promise.resolve(null);
+  if (cachedMeta !== undefined) return Promise.resolve(cachedMeta);
+  if (inflightMeta) return inflightMeta;
+
+  inflightMeta = fetch("/api/v1/meta", {
+    method: "GET",
+    headers: { Accept: "application/json" },
+    cache: "no-store",
+  })
+    .then(async (res) => {
+      if (!res.ok) return null;
+      const contentType = res.headers.get("content-type") || "";
+      if (!contentType.includes("json")) return null;
+      const data = (await res.json()) as unknown;
+      if (!data || typeof data !== "object") return null;
+      return data as PublicMetaConfig;
+    })
+    .catch(() => null)
+    .then((result) => {
+      cachedMeta = result;
+      return result;
+    })
+    .finally(() => {
+      inflightMeta = null;
+    });
+
+  return inflightMeta;
+}

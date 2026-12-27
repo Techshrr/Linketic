@@ -41,18 +41,32 @@ var defaultLegacyPairs = func(st renderedState) [][2]string {
 		{"https://app.linketic.com", st.AppOrigin},
 		{"https://admin.linketic.com", st.StaffOrigin},
 		{"https://s.linketic.com", st.EdgeOrigin},
+		{"https://f.linketic.com", schemeOf(st.EdgeOrigin) + "://" + st.FileHost},
+		{"http://f.linketic.com", schemeOf(st.EdgeOrigin) + "://" + st.FileHost},
 		{"https://www.linketic.test", st.WebOrigin},
 		{"https://app.linketic.test", st.AppOrigin},
 		{"https://admin.linketic.test", st.StaffOrigin},
 		{"http://www.linketic.test", st.WebOrigin},
 		{"http://app.linketic.test", st.AppOrigin},
 		{"http://admin.linketic.test", st.StaffOrigin},
+		{"https://127.0.0.1:4321", st.WebOrigin},
+		{"https://127.0.0.1:5173", st.AppOrigin},
+		{"https://127.0.0.1:5174", st.StaffOrigin},
+		{"https://127.0.0.1:18080", st.APIOrigin},
+		{"https://127.0.0.1:18081", st.EdgeOrigin},
+		{"https://127.0.0.1:18082", st.StaffOrigin},
 		{"http://127.0.0.1:4321", st.WebOrigin},
 		{"http://127.0.0.1:5173", st.AppOrigin},
 		{"http://127.0.0.1:5174", st.StaffOrigin},
 		{"http://127.0.0.1:18080", st.APIOrigin},
 		{"http://127.0.0.1:18081", st.EdgeOrigin},
 		{"http://127.0.0.1:18082", st.StaffOrigin},
+		{"https://localhost:4321", st.WebOrigin},
+		{"https://localhost:5173", st.AppOrigin},
+		{"https://localhost:5174", st.StaffOrigin},
+		{"https://localhost:18080", st.APIOrigin},
+		{"https://localhost:18081", st.EdgeOrigin},
+		{"https://localhost:18082", st.StaffOrigin},
 		{"http://localhost:4321", st.WebOrigin},
 		{"http://localhost:5173", st.AppOrigin},
 		{"http://localhost:5174", st.StaffOrigin},
@@ -96,6 +110,7 @@ var (
 	}
 	// 仅封禁本地回环与 .test 占位域名；绝不硬编码封禁正式域名 *.linketic.com。
 	reResidualForbidden = regexp.MustCompile(`(?i)(https?://(?:localhost|127\.0\.0\.1)(?::\d+)?|\b(?:www|app|admin)\.linketic\.test\b|\bs\.gojet\.test\b|\bf\.content\.test\b|\bcname\.edge\.test\b|https?://[a-z0-9.-]+\.test\b)`)
+	reRelativeAppHref   = regexp.MustCompile(`href="/(register|login|forgot-password|reset-password|verify-email|tickets)([/?#"'])`)
 )
 
 // resolveStaticScanRoots 在传入安装根目录（如 /opt/linketic）时仅返回存在的 web/dashboard/admin 静态子目录，
@@ -254,6 +269,9 @@ func cmdRenderSite(args []string) error {
 				orig := string(raw)
 				updated := applyReplacements(orig, filteredPairs)
 				if ext == ".html" || ext == ".htm" {
+					if st.AppOrigin != "" {
+						updated = reRelativeAppHref.ReplaceAllString(updated, `href="`+st.AppOrigin+`/$1$2`)
+					}
 					updated = ensureRuntimeConfigScript(updated)
 					updated = updateHTMLMetaData(updated, st)
 				}
@@ -384,6 +402,13 @@ func cmdRenderSite(args []string) error {
 
 func normalizeOrigin(raw string) string {
 	return strings.TrimRight(strings.TrimSpace(raw), "/")
+}
+
+func schemeOf(origin string) string {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(origin)), "http://") {
+		return "http"
+	}
+	return "https"
 }
 
 func hostOnly(origin string) string {

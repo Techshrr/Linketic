@@ -560,7 +560,7 @@ export function UpgradeSettingsPage() {
                   </button>
                 </div>
                 {!data.helper_configured ? (
-                  <StatusBadge tone="warn" label="演练模式可用" />
+                  <StatusBadge tone="warn" label="演练模式可用" dot={false} />
                 ) : null}
               </div>
 
@@ -705,6 +705,7 @@ export function UpgradeSettingsPage() {
                           <StatusBadge
                             tone={checkResult.has_update ? "brand" : "ok"}
                             label={checkResult.has_update ? "发现新版本" : "已是最新"}
+                            dot={false}
                           />
                         </div>
                         <div className="lk-mono text-xs text-[var(--muted)]">

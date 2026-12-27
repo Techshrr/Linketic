@@ -45,6 +45,14 @@ type PublicStatusResponse struct {
 	CustomDomainsActive int64                `json:"custom_domains_active"`
 }
 
+func probeLatencyMs(d time.Duration) int64 {
+	ms := d.Milliseconds()
+	if ms < 1 {
+		return 1
+	}
+	return ms
+}
+
 // HandlePublicStatus 处理免认证公开只读接口 GET /api/v1/status。
 // 实时探测数据库、Redis、对象存储配置与异步队列健康度，并返回全部非 released 平台共享域名状态。
 func (s *Service) HandlePublicStatus(w http.ResponseWriter, r *http.Request) {
@@ -67,13 +75,13 @@ func (s *Service) HandlePublicStatus(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		var one int
 		if err := s.Pool.QueryRow(ctx, `SELECT 1`).Scan(&one); err == nil {
-			lat := time.Since(start).Milliseconds()
+			lat := probeLatencyMs(time.Since(start))
 			pgOK = true
 			pgComp.Status = "operational"
 			pgComp.LatencyMs = &lat
 			pgComp.Detail = "数据库连接正常"
 		} else {
-			lat := time.Since(start).Milliseconds()
+			lat := probeLatencyMs(time.Since(start))
 			pgComp.Status = "degraded"
 			pgComp.LatencyMs = &lat
 			pgComp.Detail = "数据库连接异常"
@@ -90,7 +98,7 @@ func (s *Service) HandlePublicStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 2. 控制面 API 组件
-	zeroLat := int64(0)
+	apiLat := int64(1)
 	apiStatus := "operational"
 	apiDetail := "核心接口服务正常响应"
 	if maintenanceMode {
@@ -101,7 +109,7 @@ func (s *Service) HandlePublicStatus(w http.ResponseWriter, r *http.Request) {
 		Key:       "core_api",
 		Name:      "控制面 API",
 		Status:    apiStatus,
-		LatencyMs: &zeroLat,
+		LatencyMs: &apiLat,
 		Detail:    apiDetail,
 	}
 
@@ -115,12 +123,12 @@ func (s *Service) HandlePublicStatus(w http.ResponseWriter, r *http.Request) {
 	if s.Redis != nil {
 		start := time.Now()
 		if err := s.Redis.Ping(ctx).Err(); err == nil {
-			lat := time.Since(start).Milliseconds()
+			lat := probeLatencyMs(time.Since(start))
 			redisComp.Status = "operational"
 			redisComp.LatencyMs = &lat
 			redisComp.Detail = "缓存与边缘同步通道正常"
 		} else {
-			lat := time.Since(start).Milliseconds()
+			lat := probeLatencyMs(time.Since(start))
 			redisComp.Status = "degraded"
 			redisComp.LatencyMs = &lat
 			redisComp.Detail = "缓存服务暂不可达"

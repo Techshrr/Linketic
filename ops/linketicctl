@@ -368,9 +368,88 @@ cmd_config_check() {
   return "$fail"
 }
 
+is_valid_uuid() {
+  local val="${1:-}"
+  [[ "$val" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]
+}
+
+gen_uuidv4() {
+  if [[ -r /proc/sys/kernel/random/uuid ]]; then
+    tr -d '[:space:]' < /proc/sys/kernel/random/uuid | tr '[:upper:]' '[:lower:]'
+    return 0
+  fi
+  if command -v uuidgen >/dev/null 2>&1; then
+    uuidgen | tr '[:upper:]' '[:lower:]'
+    return 0
+  fi
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import uuid; print(uuid.uuid4())'
+    return 0
+  fi
+  if command -v openssl >/dev/null 2>&1; then
+    local hex
+    hex="$(openssl rand -hex 16)"
+    local p1="${hex:0:8}"
+    local p2="${hex:8:4}"
+    local p3="4${hex:13:3}"
+    local var_nibble="${hex:16:1}"
+    local var_char
+    case "${var_nibble,,}" in
+      0|4|8|c) var_char="8" ;;
+      1|5|9|d) var_char="9" ;;
+      2|6|a|e) var_char="a" ;;
+      *) var_char="b" ;;
+    esac
+    local p4="${var_char}${hex:17:3}"
+    local p5="${hex:20:12}"
+    printf '%s-%s-%s-%s-%s\n' "$p1" "$p2" "$p3" "$p4" "$p5" | tr '[:upper:]' '[:lower:]'
+    return 0
+  fi
+  return 1
+}
+
+ensure_upgrade_run_record() {
+  local run_id="$1" source_type="$2" pkg_path="$3" sha="$4"
+  if ! is_valid_uuid "$run_id"; then
+    echo "错误：非法的任务 UUID: ${run_id}" >&2
+    return 2
+  fi
+  (
+    load_env
+    local dsn="${POSTGRES_MIGRATE_DSN:-${POSTGRES_DSN:-}}"
+    if [[ -z "$dsn" ]] || ! command -v psql >/dev/null 2>&1; then
+      exit 0
+    fi
+    if ! setup_pg_env_from_dsn "$dsn"; then
+      exit 0
+    fi
+    local from_ver="unknown" to_ver="unknown" from_schema=0 to_schema=0
+    if [[ -f "${INSTALL_ROOT}/manifest.json" ]]; then
+      from_ver="$(grep -oE '"version"[[:space:]]*:[[:space:]]*"[^"]+"' "${INSTALL_ROOT}/manifest.json" | head -n1 | cut -d'"' -f4 || echo "unknown")"
+      from_schema="$(grep -oE '"target_schema_version"[[:space:]]*:[[:space:]]*[0-9]+' "${INSTALL_ROOT}/manifest.json" | head -n1 | grep -oE '[0-9]+' || echo "0")"
+    fi
+    if [[ "$source_type" == "upload" && -n "$pkg_path" && -f "$pkg_path" ]] && command -v tar >/dev/null 2>&1; then
+      local mf
+      mf="$(tar -xOzf "$pkg_path" ./manifest.json 2>/dev/null || tar -xOzf "$pkg_path" manifest.json 2>/dev/null || true)"
+      if [[ -n "$mf" ]]; then
+        to_ver="$(printf '%s' "$mf" | grep -oE '"version"[[:space:]]*:[[:space:]]*"[^"]+"' | head -n1 | cut -d'"' -f4 || echo "unknown")"
+        to_schema="$(printf '%s' "$mf" | grep -oE '"target_schema_version"[[:space:]]*:[[:space:]]*[0-9]+' | head -n1 | grep -oE '[0-9]+' || echo "0")"
+      fi
+    elif [[ "$source_type" == "rollback" && -n "$pkg_path" && -f "$pkg_path/backup-manifest.json" ]]; then
+      to_ver="$(grep -oE '"prev_version"[[:space:]]*:[[:space:]]*"[^"]+"' "$pkg_path/backup-manifest.json" | head -n1 | cut -d'"' -f4 || echo "unknown")"
+    fi
+    [[ "$from_schema" =~ ^[0-9]+$ ]] || from_schema=0
+    [[ "$to_schema" =~ ^[0-9]+$ ]] || to_schema=0
+    local esc_from="${from_ver//\'/\'\'}"
+    local esc_to="${to_ver//\'/\'\'}"
+    local esc_sha="${sha//\'/\'\'}"
+    psql -w -v ON_ERROR_STOP=1 -c \
+      "INSERT INTO upgrade_runs (id, from_version, to_version, from_schema, to_schema, source, package_sha256, state) VALUES ('${run_id}', '${esc_from}', '${esc_to}', ${from_schema}, ${to_schema}, '${source_type}', '${esc_sha}', 'pending') ON CONFLICT (id) DO NOTHING;" >/dev/null
+  )
+}
+
 cmd_upgrade() {
   local pkg="" sha="" run_id=""
-  run_id="cli-$(date -u +%Y%m%d%H%M%S)"
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --package) pkg="$2"; shift 2 ;;
@@ -380,6 +459,17 @@ cmd_upgrade() {
     esac
   done
   [[ -z "$pkg" ]] && { echo "缺少 --package <tar.gz>" >&2; return 2; }
+  if [[ -z "$run_id" ]]; then
+    if ! run_id="$(gen_uuidv4)"; then
+      echo "错误：无法生成合法 UUIDv4 任务 ID（请确认系统提供 /proc/sys/kernel/random/uuid、uuidgen、python3 或 openssl）" >&2
+      return 1
+    fi
+  fi
+  if ! is_valid_uuid "$run_id"; then
+    echo "错误：--run-id 必须为合法 UUID 格式，当前值=${run_id}" >&2
+    return 2
+  fi
+  ensure_upgrade_run_record "$run_id" "upload" "$pkg" "$sha"
   local args=(--run-id "$run_id" --source upload --package "$pkg")
   [[ -n "$sha" ]] && args+=(--sha256 "$sha")
   bash "$UPGRADE_SCRIPT" "${args[@]}"
@@ -389,13 +479,24 @@ cmd_rollback() {
   local bak="${1:-}"
   shift || true
   [[ -z "$bak" ]] && { echo "用法: linketicctl rollback <备份目录> [--run-id ID]" >&2; return 2; }
-  local run_id="rb-$(date -u +%Y%m%d%H%M%S)"
+  local run_id=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --run-id) run_id="$2"; shift 2 ;;
       *) echo "未知 rollback 参数: $1" >&2; exit 2 ;;
     esac
   done
+  if [[ -z "$run_id" ]]; then
+    if ! run_id="$(gen_uuidv4)"; then
+      echo "错误：无法生成合法 UUIDv4 任务 ID" >&2
+      return 1
+    fi
+  fi
+  if ! is_valid_uuid "$run_id"; then
+    echo "错误：--run-id 必须为合法 UUID 格式，当前值=${run_id}" >&2
+    return 2
+  fi
+  ensure_upgrade_run_record "$run_id" "rollback" "$bak" ""
   bash "$UPGRADE_SCRIPT" --run-id "$run_id" --source rollback --backup-path "$bak"
 }
 

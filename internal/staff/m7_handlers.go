@@ -2357,6 +2357,7 @@ func (s *Service) HandleActPrivacy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	errFinalized := errors.New("privacy_request_finalized")
+	errExportRejectUnsupported := errors.New("export_reject_unsupported")
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		var lockedKind, lockedState string
 		var reqUserID uuid.UUID
@@ -2367,6 +2368,9 @@ func (s *Service) HandleActPrivacy(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if input.Action == "reject" {
+			if lockedKind == "export" {
+				return errExportRejectUnsupported
+			}
 			if lockedState != "pending" && lockedState != "on_hold" {
 				return errFinalized
 			}
@@ -2400,6 +2404,10 @@ func (s *Service) HandleActPrivacy(w http.ResponseWriter, r *http.Request) {
 	if txErr != nil {
 		if errors.Is(txErr, pgx.ErrNoRows) {
 			httpapi.WriteNotFound(w, r)
+			return
+		}
+		if errors.Is(txErr, errExportRejectUnsupported) {
+			httpapi.WriteConflict(w, r, "export_reject_unsupported", "导出申请不支持人工驳回", "个人数据导出申请为只读自动化任务，不支持手工驳回；如需停止请在后台关闭导出开关或等待任务自然完成/过期。")
 			return
 		}
 		if errors.Is(txErr, errFinalized) {

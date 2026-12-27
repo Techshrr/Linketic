@@ -166,14 +166,22 @@ export function MailTemplatesPage() {
   };
 
   const iframeHtml = useMemo(() => {
-    if (!previewData?.html) return "";
-    if (previewTheme === "dark") {
-      return previewData.html.replace(
-        "<head>",
-        '<head><style>:root{color-scheme:dark}body{background:#08090a!important;color:#f3f5f8!important}</style>',
-      );
+    const raw = previewData?.html?.trim() ?? "";
+    const isDark = previewTheme === "dark";
+    const bg = isDark ? "#0f172a" : "#ffffff";
+    const fg = isDark ? "#f1f5f9" : "#0f172a";
+    const scheme = isDark ? "dark" : "light";
+    const baseStyle = `<style>:root{color-scheme:${scheme}}html,body{margin:0;padding:12px;background:${bg}!important;color:${fg}!important;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.6}a{color:${isDark ? "#60a5fa" : "#2563eb"}}</style>`;
+    if (!raw) {
+      return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">${baseStyle}</head><body><p style="font-size:13px;opacity:.65;text-align:center;padding:48px 16px;">正在生成邮件预览…</p></body></html>`;
     }
-    return previewData.html;
+    if (/<html[\s>]/i.test(raw)) {
+      if (/<head[\s>]/i.test(raw)) {
+        return raw.replace(/<head([^>]*)>/i, `<head$1>${baseStyle}`);
+      }
+      return raw.replace(/<html([^>]*)>/i, `<html$1><head>${baseStyle}</head>`);
+    }
+    return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">${baseStyle}</head><body>${raw}</body></html>`;
   }, [previewData?.html, previewTheme]);
 
   return (
@@ -231,7 +239,7 @@ export function MailTemplatesPage() {
                         <span className="truncate text-xs font-semibold text-[var(--fg)]">
                           {formatMailTemplate(item.key)}
                         </span>
-                        {item.customized ? <StatusBadge tone="brand" label="已自定义" /> : null}
+                        {item.customized ? <StatusBadge tone="brand" label="已自定义" dot={false} /> : null}
                       </div>
                       <div className="mt-0.5 truncate text-xs text-[var(--muted)]">{item.subject}</div>
                       <div className="lk-mono mt-0.5 truncate text-[11px] text-[var(--muted)] opacity-75">
@@ -256,7 +264,7 @@ export function MailTemplatesPage() {
                         分类：{formatMailCategory(activeItem.category)} · 模板编码：<span className="lk-mono">{activeItem.key}</span>
                       </p>
                     </div>
-                    <StatusBadge tone={activeItem.customized ? "brand" : "neutral"} label={activeItem.customized ? "已自定义" : "系统默认"} />
+                    <StatusBadge tone={activeItem.customized ? "brand" : "neutral"} label={activeItem.customized ? "已自定义" : "系统默认"} dot={false} />
                   </div>
 
                   <div className="space-y-1.5">
@@ -274,7 +282,7 @@ export function MailTemplatesPage() {
                     </div>
                   </div>
 
-                  <Field label="邮件主题（必须包含全部必填变量且无换行）" required>
+                  <Field label="邮件主题（须保留模板必填变量，不可换行）" required>
                     {(props) => <TextInput {...props} disabled={!canEdit} value={subject} onChange={(e) => setSubject(e.target.value)} />}
                   </Field>
 
@@ -359,7 +367,7 @@ export function MailTemplatesPage() {
                   title="邮件 HTML 预览"
                   sandbox=""
                   srcDoc={iframeHtml}
-                  className="min-h-[560px] w-full flex-1 border-0 bg-[var(--bg)]"
+                  className={`min-h-[560px] w-full flex-1 border-0 ${previewTheme === "dark" ? "bg-[#0f172a]" : "bg-white"}`}
                 />
               ) : (
                 <pre className="min-h-[560px] flex-1 overflow-auto whitespace-pre-wrap p-4 font-mono text-xs leading-relaxed text-[var(--fg)]">
@@ -410,17 +418,62 @@ const PLAN_LABELS: Record<string, string> = {
   enterprise: "企业定制版",
 };
 
-const LIMIT_FIELDS: Array<{ key: string; label: string; unit: string }> = [
-  { key: "creations", label: "月创建配额", unit: "个/月" },
-  { key: "bytes_stored", label: "存储容量上限", unit: "字节" },
-  { key: "bytes_file", label: "单文件上限", unit: "字节" },
-  { key: "bytes_egress", label: "月出站流量上限", unit: "字节" },
-  { key: "domains", label: "自定义域名数", unit: "个" },
-  { key: "bio", label: "个人主页数", unit: "个" },
-  { key: "days", label: "统计保留天数", unit: "天" },
-  { key: "seats", label: "团队席位数", unit: "人" },
-  { key: "rpm", label: "API 速率上限", unit: "次/分钟" },
+type ByteUnit = "MB" | "GB" | "TB";
+
+const BYTE_MULTIPLIER: Record<ByteUnit, number> = {
+  MB: 1_000_000,
+  GB: 1_000_000_000,
+  TB: 1_000_000_000_000,
+};
+
+function bytesToReadable(bytes: number): { value: string; unit: ByteUnit } {
+  if (!Number.isFinite(bytes) || bytes <= 0) return { value: "0", unit: "GB" };
+  if (bytes >= BYTE_MULTIPLIER.TB && bytes % BYTE_MULTIPLIER.TB === 0) {
+    return { value: String(bytes / BYTE_MULTIPLIER.TB), unit: "TB" };
+  }
+  if (bytes >= BYTE_MULTIPLIER.GB && (bytes % BYTE_MULTIPLIER.GB === 0 || bytes >= 10 * BYTE_MULTIPLIER.GB)) {
+    const num = bytes / BYTE_MULTIPLIER.GB;
+    return { value: Number.isInteger(num) ? String(num) : num.toFixed(2).replace(/\.?0+$/, ""), unit: "GB" };
+  }
+  if (bytes >= BYTE_MULTIPLIER.MB) {
+    const num = bytes / BYTE_MULTIPLIER.MB;
+    return { value: Number.isInteger(num) ? String(num) : num.toFixed(2).replace(/\.?0+$/, ""), unit: "MB" };
+  }
+  const num = bytes / BYTE_MULTIPLIER.MB;
+  return { value: num.toFixed(3).replace(/\.?0+$/, ""), unit: "MB" };
+}
+
+function readableToBytes(rawValue: string, unit: ByteUnit): number {
+  const num = Number(rawValue);
+  if (!Number.isFinite(num) || num < 0) return 0;
+  return Math.round(num * BYTE_MULTIPLIER[unit]);
+}
+
+const LIMIT_FIELDS: Array<{ key: string; label: string; unit: string; isBytes?: boolean }> = [
+  { key: "creations", label: "月创建配额（条）", unit: "条 / 月" },
+  { key: "bytes_stored", label: "存储容量上限", unit: "GB", isBytes: true },
+  { key: "bytes_file", label: "单文件上限", unit: "MB", isBytes: true },
+  { key: "bytes_egress", label: "月出站流量", unit: "GB", isBytes: true },
+  { key: "domains", label: "自定义域名（个）", unit: "个" },
+  { key: "bio", label: "个人主页（个）", unit: "个" },
+  { key: "days", label: "统计保留（天）", unit: "天" },
+  { key: "seats", label: "团队席位（人）", unit: "人" },
+  { key: "rpm", label: "API 速率（次/分）", unit: "次 / 分钟" },
 ];
+
+function getPlanRevision(p: PlanItem): number {
+  const raw =
+    (p as PlanItem & { version?: number }).revision ??
+    (p as PlanItem & { version?: number }).version;
+  return typeof raw === "number" && Number.isFinite(raw) ? raw : 1;
+}
+
+function getPlanWorkspaceCount(p: PlanItem): number {
+  const raw =
+    (p as PlanItem & { active_workspaces?: number }).workspace_count ??
+    (p as PlanItem & { active_workspaces?: number }).active_workspaces;
+  return typeof raw === "number" && Number.isFinite(raw) ? raw : 0;
+}
 
 const BOOL_CAPS: Array<{ key: string; label: string; desc: string }> = [
   { key: "smart", label: "智能路由规则", desc: "支持地区/设备/语言条件分流" },
@@ -445,6 +498,12 @@ export function PlansSettingsPage() {
 
   const [selectedId, setSelectedId] = useState("");
   const [limitsDraft, setLimitsDraft] = useState<Record<string, number | boolean | null>>({});
+  const [byteUnits, setByteUnits] = useState<Record<string, ByteUnit>>({
+    bytes_stored: "GB",
+    bytes_file: "MB",
+    bytes_egress: "GB",
+  });
+  const [byteValues, setByteValues] = useState<Record<string, string>>({});
   const [cnyMonth, setCnyMonth] = useState("0");
   const [cnyYear, setCnyYear] = useState("0");
   const [usdMonth, setUsdMonth] = useState("0");
@@ -465,6 +524,21 @@ export function PlansSettingsPage() {
     if (!activePlan) return;
     if (selectedId !== activePlan.id) setSelectedId(activePlan.id);
     setLimitsDraft({ ...activePlan.limits });
+    const nextUnits: Record<string, ByteUnit> = {};
+    const nextValues: Record<string, string> = {};
+    for (const k of ["bytes_stored", "bytes_file", "bytes_egress"] as const) {
+      const raw = activePlan.limits[k];
+      if (typeof raw === "number" && Number.isFinite(raw)) {
+        const parsed = bytesToReadable(raw);
+        nextUnits[k] = parsed.unit;
+        nextValues[k] = parsed.value;
+      } else {
+        nextUnits[k] = k === "bytes_file" ? "MB" : "GB";
+        nextValues[k] = "";
+      }
+    }
+    setByteUnits(nextUnits);
+    setByteValues(nextValues);
     setCnyMonth(minorToYuan(activePlan.prices?.CNY?.month));
     setCnyYear(minorToYuan(activePlan.prices?.CNY?.year));
     setUsdMonth(minorToYuan(activePlan.prices?.USD?.month));
@@ -534,8 +608,8 @@ export function PlansSettingsPage() {
                   className="adm-plan-tab"
                 >
                   <span className="text-sm font-semibold text-[var(--fg)]">{PLAN_LABELS[p.tier] ?? p.tier}</span>
-                  <span className="lk-tabular text-xs text-[var(--muted)]">修订版本 v{p.revision}</span>
-                  <span className="lk-tabular text-xs text-[var(--muted)]">当前空间：{p.workspace_count}</span>
+                  <span className="lk-tabular text-xs text-[var(--muted)]">修订版本 v{getPlanRevision(p)}</span>
+                  <span className="lk-tabular text-xs text-[var(--muted)]">当前空间：{getPlanWorkspaceCount(p)}</span>
                 </button>
               ))}
             </div>
@@ -548,11 +622,89 @@ export function PlansSettingsPage() {
                     {LIMIT_FIELDS.map((lf) => {
                       const val = limitsDraft[lf.key];
                       const isUnlimited = val === null || val === undefined;
+                      if (lf.isBytes) {
+                        const unit = byteUnits[lf.key] ?? (lf.key === "bytes_file" ? "MB" : "GB");
+                        const displayVal = isUnlimited ? "" : (byteValues[lf.key] ?? "");
+                        const numericBytes = typeof val === "number" && Number.isFinite(val) ? val : 0;
+                        return (
+                          <div key={lf.key} className="space-y-1.5">
+                            <div className="flex min-h-[20px] items-center justify-between gap-2">
+                              <span className="truncate whitespace-nowrap text-xs font-medium text-[var(--fg)]">{lf.label}</span>
+                              <label className="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap text-xs text-[var(--muted)]">
+                                <input
+                                  type="checkbox"
+                                  disabled={!canEdit}
+                                  checked={isUnlimited}
+                                  onChange={(e) => {
+                                    if (e.target.checked) {
+                                      setLimitsDraft((prev) => ({ ...prev, [lf.key]: null }));
+                                      setByteValues((prev) => ({ ...prev, [lf.key]: "" }));
+                                    } else {
+                                      const defaultVal = lf.key === "bytes_file" ? "25" : "10";
+                                      const defaultUnit: ByteUnit = lf.key === "bytes_file" ? "MB" : "GB";
+                                      setByteUnits((prev) => ({ ...prev, [lf.key]: defaultUnit }));
+                                      setByteValues((prev) => ({ ...prev, [lf.key]: defaultVal }));
+                                      setLimitsDraft((prev) => ({
+                                        ...prev,
+                                        [lf.key]: readableToBytes(defaultVal, defaultUnit),
+                                      }));
+                                    }
+                                  }}
+                                  className="h-3.5 w-3.5 accent-[var(--brand)]"
+                                />
+                                <span>不限</span>
+                              </label>
+                            </div>
+                            <div
+                              className="lk-input-group"
+                              data-disabled={!canEdit || isUnlimited ? "true" : undefined}
+                              title={!isUnlimited ? `精确值：${numericBytes.toLocaleString()} 字节（十进制）` : "无固定上限"}
+                            >
+                              <input
+                                type="number"
+                                step="any"
+                                min="0"
+                                aria-label={lf.label}
+                                disabled={!canEdit || isUnlimited}
+                                value={displayVal}
+                                placeholder={isUnlimited ? "无固定上限" : "输入数值"}
+                                onChange={(e) => {
+                                  const nextStr = e.target.value;
+                                  setByteValues((prev) => ({ ...prev, [lf.key]: nextStr }));
+                                  setLimitsDraft((prev) => ({
+                                    ...prev,
+                                    [lf.key]: readableToBytes(nextStr, unit),
+                                  }));
+                                }}
+                                className="lk-input-group-field lk-tabular"
+                              />
+                              <select
+                                aria-label={`${lf.label}单位`}
+                                disabled={!canEdit || isUnlimited}
+                                value={unit}
+                                onChange={(e) => {
+                                  const nextUnit = e.target.value as ByteUnit;
+                                  setByteUnits((prev) => ({ ...prev, [lf.key]: nextUnit }));
+                                  setLimitsDraft((prev) => ({
+                                    ...prev,
+                                    [lf.key]: readableToBytes(byteValues[lf.key] ?? "0", nextUnit),
+                                  }));
+                                }}
+                                className="lk-input-group-select"
+                              >
+                                <option value="MB">MB</option>
+                                <option value="GB">GB</option>
+                                <option value="TB">TB</option>
+                              </select>
+                            </div>
+                          </div>
+                        );
+                      }
                       return (
                         <div key={lf.key} className="space-y-1.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-medium text-[var(--fg)]">{lf.label}</span>
-                            <label className="flex cursor-pointer items-center gap-1 text-xs text-[var(--muted)]">
+                          <div className="flex min-h-[20px] items-center justify-between gap-2">
+                            <span className="truncate whitespace-nowrap text-xs font-medium text-[var(--fg)]">{lf.label}</span>
+                            <label className="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap text-xs text-[var(--muted)]">
                               <input
                                 type="checkbox"
                                 disabled={!canEdit}
@@ -646,7 +798,7 @@ export function PlansSettingsPage() {
                 <section className="adm-panel space-y-3 p-6">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-sm font-semibold text-[var(--fg)]">前台定价预览</h2>
-                    <StatusBadge tone="brand" label={`${activePlan.workspace_count} 个空间`} />
+                    <StatusBadge tone="brand" label={`${getPlanWorkspaceCount(activePlan)} 个空间`} dot={false} />
                   </div>
                   <div className="space-y-1.5 border-t border-[var(--line)] pt-3">
                     <div className="text-sm font-semibold text-[var(--fg)]">{PLAN_LABELS[activePlan.tier] ?? activePlan.tier}</div>
@@ -735,7 +887,10 @@ function renderSafeMarkdownPreview(md: string): string {
       continue;
     }
     if (inTable) { out.push("</tbody></table>"); inTable = false; }
-    if (line.startsWith("## ")) {
+    if (line.startsWith("# ")) {
+      if (inList) { out.push("</ul>"); inList = false; }
+      out.push(`<h1>${inline(line.slice(2))}</h1>`);
+    } else if (line.startsWith("## ")) {
       if (inList) { out.push("</ul>"); inList = false; }
       out.push(`<h2>${inline(line.slice(3))}</h2>`);
     } else if (line.startsWith("### ")) {
@@ -962,12 +1117,13 @@ export function LegalSettingsPage() {
                 <button
                   key={d.slug}
                   type="button"
+                  data-active={selectedSlug === d.slug ? "true" : undefined}
                   onClick={() => setSelectedSlug(d.slug)}
-                  className={`adm-status-chip cursor-pointer ${selectedSlug === d.slug ? "border-[var(--brand)] text-[var(--brand)]" : ""}`}
+                  className="adm-doc-tab"
                 >
                   <span
-                    className="adm-status-chip-dot"
-                    style={{ background: d.published ? "var(--ok)" : "var(--muted)" }}
+                    className="adm-doc-tab-dot"
+                    style={{ background: d.published ? "var(--tone-green-dot)" : "var(--control)" }}
                     aria-hidden="true"
                   />
                   <span>{d.title}</span>

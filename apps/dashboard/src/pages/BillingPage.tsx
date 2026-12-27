@@ -337,15 +337,17 @@ export function BillingPage() {
               <div className="grid gap-5 border-t border-[var(--line)] pt-5 md:grid-cols-2">
                 {(bill?.usage ?? []).map((u) => {
                   const isByteMetric = u.metric === "bytes_stored" || u.metric === "bytes_egress";
+                  const atLimit = typeof u.limit === "number" && u.limit > 0 && u.used + u.reserved >= u.limit;
                   return (
-                    <QuotaBar
-                      key={u.metric}
-                      label={formatMetricLabel(u.metric)}
-                      used={u.used}
-                      reserved={u.reserved}
-                      limit={u.limit}
-                      formatValue={isByteMetric ? formatDecimalBytes : undefined}
-                    />
+                    <div key={u.metric} className="space-y-1">
+                      <QuotaBar
+                        label={atLimit ? `${formatMetricLabel(u.metric)}（已达上限）` : formatMetricLabel(u.metric)}
+                        used={u.used}
+                        reserved={u.reserved}
+                        limit={u.limit}
+                        formatValue={isByteMetric ? formatDecimalBytes : undefined}
+                      />
+                    </div>
                   );
                 })}
               </div>
@@ -359,6 +361,7 @@ export function BillingPage() {
                 </h2>
                 <StatusBadge
                   tone={isCheckoutDisabled ? "neutral" : isLiveBilling ? "ok" : "warn"}
+                  dot={false}
                   label={isCheckoutDisabled ? "暂未开放结账" : isLiveBilling ? "正式结账" : "沙箱测试"}
                 />
               </div>
@@ -550,51 +553,53 @@ export function BillingPage() {
                 )}
               </section>
 
-              <section className="dash-panel space-y-4 p-6">
-                <h2 className="text-base font-semibold text-[var(--fg)]">申请退款</h2>
-                <p className="text-xs text-[var(--muted)]">
-                  退款申请提交后将由财务岗位复核并按原路处理（累计已退不得超过实付金额）。
-                </p>
-                <Field label="待退款发票编号">
-                  {(props) => (
-                    <TextInput
-                      {...props}
-                      placeholder="请输入发票编号"
-                      value={refundInvoiceId}
-                      onChange={(e) => setRefundInvoiceId(e.target.value)}
-                    />
-                  )}
-                </Field>
-                <Field label="退款原因">
-                  {(props) => (
-                    <TextArea
-                      {...props}
-                      rows={3}
-                      placeholder="请说明退款事由…"
-                      value={refundReason}
-                      onChange={(e) => setRefundReason(e.target.value)}
-                    />
-                  )}
-                </Field>
-                <Button
-                  variant="secondary"
-                  disabled={busy || !refundInvoiceId.trim() || !refundReason.trim()}
-                  onClick={() =>
-                    void runWithStepUp(async () => {
-                      await requestRefund(
-                        wid,
-                        refundInvoiceId.trim(),
-                        refundReason.trim(),
-                      );
-                      setRefundInvoiceId("");
-                      setRefundReason("");
-                      setMsg({ tone: "ok", text: "已提交退款申请，请等待财务复核。" });
-                    })
-                  }
-                >
-                  提交退款申请
-                </Button>
-              </section>
+              {(bill?.tier && bill.tier !== "free") || invoices.length > 0 ? (
+                <section className="dash-panel space-y-4 p-6">
+                  <h2 className="text-base font-semibold text-[var(--fg)]">申请退款</h2>
+                  <p className="text-xs text-[var(--muted)]">
+                    退款申请提交后将由财务岗位复核并按原路处理（累计已退不得超过实付金额）。
+                  </p>
+                  <Field label="待退款发票编号">
+                    {(props) => (
+                      <TextInput
+                        {...props}
+                        placeholder="请输入发票编号"
+                        value={refundInvoiceId}
+                        onChange={(e) => setRefundInvoiceId(e.target.value)}
+                      />
+                    )}
+                  </Field>
+                  <Field label="退款原因">
+                    {(props) => (
+                      <TextArea
+                        {...props}
+                        rows={3}
+                        placeholder="请说明退款事由…"
+                        value={refundReason}
+                        onChange={(e) => setRefundReason(e.target.value)}
+                      />
+                    )}
+                  </Field>
+                  <Button
+                    variant="secondary"
+                    disabled={busy || !refundInvoiceId.trim() || !refundReason.trim()}
+                    onClick={() =>
+                      void runWithStepUp(async () => {
+                        await requestRefund(
+                          wid,
+                          refundInvoiceId.trim(),
+                          refundReason.trim(),
+                        );
+                        setRefundInvoiceId("");
+                        setRefundReason("");
+                        setMsg({ tone: "ok", text: "已提交退款申请，请等待财务复核。" });
+                      })
+                    }
+                  >
+                    提交退款申请
+                  </Button>
+                </section>
+              ) : null}
             </div>
           </>
         )}

@@ -97,7 +97,8 @@ function defaultMessageForStatus(status: number): string {
 
 export function formatApiError(err: unknown): string {
   if (err instanceof ApiError) {
-    return err.requestId ? `${err.message}（请求编号：${err.requestId}）` : err.message;
+    // 不在面向用户的提示中暴露 36 位原始 UUID 请求编号，避免界面噪点与信息冗余
+    return err.message;
   }
   if (err instanceof Error && err.message) {
     return err.message;

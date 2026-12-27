@@ -417,9 +417,6 @@ func DownloadExport(ctx context.Context, pool *pgxpool.Pool, store ExportStore, 
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	if store == nil || !store.Configured() || cip == nil {
-		return DownloadExportResult{}, ErrExportUnavailable
-	}
 	if strings.TrimSpace(reqIDStr) == "" {
 		reqIDStr = "privacy_export_dl:" + exportID.String()
 	}
@@ -450,14 +447,21 @@ func DownloadExport(ctx context.Context, pool *pgxpool.Pool, store ExportStore, 
 	if ownerID != userID {
 		return DownloadExportResult{}, ErrExportNotFound
 	}
+	// O04：先严格校验过期与终态，即使对象存储暂不可用或尚未物理删除也立即拒绝下载（410）。
 	if delAt != nil || state == "expired" || state == "deleted" || state == "cancelled" {
+		return DownloadExportResult{}, ErrExportExpired
+	}
+	if expAt != nil && !expAt.After(now) {
 		return DownloadExportResult{}, ErrExportExpired
 	}
 	if state != "ready" {
 		return DownloadExportResult{}, ErrExportNotReady
 	}
-	if expAt == nil || !expAt.After(now) {
+	if expAt == nil {
 		return DownloadExportResult{}, ErrExportExpired
+	}
+	if store == nil || !store.Configured() || cip == nil {
+		return DownloadExportResult{}, ErrExportUnavailable
 	}
 
 	encrypted, err := store.Get(ctx, objKey)
@@ -578,7 +582,7 @@ func (w *ExportWorker) ProcessOne(ctx context.Context, exportID uuid.UUID) (bool
 	var objKey string
 	var attempts, maxAttempts int
 
-	// 1. 抢占租约
+	// 1. 抢占租约（O05：拒绝领取对应 privacy_requests 已被驳回或取消的任务）
 	err := tx.WithTx(ctx, w.Pool, func(pgtx pgx.Tx) error {
 		err := pgtx.QueryRow(ctx, `
 			UPDATE privacy_exports
@@ -591,10 +595,37 @@ func (w *ExportWorker) ProcessOne(ctx context.Context, exportID uuid.UUID) (bool
 			      (state = 'queued' AND (next_retry_at IS NULL OR next_retry_at <= $3))
 			      OR (state = 'running' AND lease_until IS NOT NULL AND lease_until <= $3)
 			  )
+			  AND NOT EXISTS (
+			      SELECT 1 FROM privacy_requests pr
+			      WHERE pr.id = privacy_exports.privacy_request_id
+			        AND pr.state IN ('rejected', 'cancelled')
+			  )
 			RETURNING user_id, privacy_request_id, job_id, object_key, attempts, max_attempts
 		`, exportID, leaseUntil, now).Scan(&userID, &prID, &jobID, &objKey, &attempts, &maxAttempts)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
+				// 历史已驳回但仍残留 queued/running 的导出任务在此收口为 failed，绝不再发邮件
+				var prState string
+				var curExpState string
+				if qErr := pgtx.QueryRow(ctx, `
+					SELECT e.state, COALESCE(pr.state, '')
+					FROM privacy_exports e
+					LEFT JOIN privacy_requests pr ON pr.id = e.privacy_request_id
+					WHERE e.id = $1
+					FOR UPDATE OF e
+				`, exportID).Scan(&curExpState, &prState); qErr == nil && (prState == "rejected" || prState == "cancelled") && (curExpState == "queued" || curExpState == "running") {
+					targetState := "failed"
+					errCode := "rejected"
+					if prState == "cancelled" {
+						targetState = "cancelled"
+						errCode = "cancelled"
+					}
+					_, _ = pgtx.Exec(ctx, `
+						UPDATE privacy_exports
+						SET state = $2, lease_until = NULL, next_retry_at = NULL, error_code = $3, updated_at = $4
+						WHERE id = $1
+					`, exportID, targetState, errCode, now)
+				}
 				return nil
 			}
 			return err
@@ -617,6 +648,27 @@ func (w *ExportWorker) ProcessOne(ctx context.Context, exportID uuid.UUID) (bool
 			detail = detail[:240]
 		}
 		_ = tx.WithTx(ctx, w.Pool, func(pgtx pgx.Tx) error {
+			// O05：绝不覆盖已经被驳回/取消/删除的终态
+			var curState string
+			if err := pgtx.QueryRow(ctx, `SELECT state FROM privacy_exports WHERE id = $1 FOR UPDATE`, exportID).Scan(&curState); err != nil {
+				return err
+			}
+			if curState == "cancelled" || curState == "deleted" || curState == "expired" || curState == "ready" {
+				return nil
+			}
+			var prState string
+			if prID != nil {
+				_ = pgtx.QueryRow(ctx, `SELECT state FROM privacy_requests WHERE id = $1 FOR UPDATE`, *prID).Scan(&prState)
+			}
+			if prState == "rejected" || prState == "cancelled" {
+				_, _ = pgtx.Exec(ctx, `
+					UPDATE privacy_exports
+					SET state = CASE WHEN $2 = 'cancelled' THEN 'cancelled' ELSE 'failed' END,
+					    lease_until = NULL, next_retry_at = NULL, error_code = $2, updated_at = $3
+					WHERE id = $1
+				`, exportID, prState, now)
+				return nil
+			}
 			if permanent || attempts >= maxAttempts {
 				_, _ = pgtx.Exec(ctx, `
 					UPDATE privacy_exports
@@ -628,7 +680,7 @@ func (w *ExportWorker) ProcessOne(ctx context.Context, exportID uuid.UUID) (bool
 					_, _ = pgtx.Exec(ctx, `UPDATE jobs SET state = 'failed', error_code = $2, updated_at = $3 WHERE id = $1`, *jobID, code, now)
 				}
 				if prID != nil {
-					_, _ = pgtx.Exec(ctx, `UPDATE privacy_requests SET state = 'on_hold' WHERE id = $1`, *prID)
+					_, _ = pgtx.Exec(ctx, `UPDATE privacy_requests SET state = 'on_hold' WHERE id = $1 AND state NOT IN ('rejected', 'cancelled', 'completed')`, *prID)
 				}
 				_, _ = audit.Record(ctx, pgtx, audit.Entry{
 					ActorKind:  "system",
@@ -697,11 +749,13 @@ func (w *ExportWorker) ProcessOne(ctx context.Context, exportID uuid.UUID) (bool
 	}
 
 	// 4. 事务提交 ready 状态 + 单次通知邮件（仅站内入口与有效期，无附件/直链）
+	// O05：提交前严格锁检 privacy_exports 与 privacy_requests 终态；若已驳回/取消则中止并清理刚上传对象，绝不发就绪邮件。
 	appOrigin := strings.TrimRight(strings.TrimSpace(w.AppOrigin), "/")
 	if appOrigin == "" {
 		appOrigin = "http://127.0.0.1:5173"
 	}
 	portalURL := appOrigin + "/account/privacy"
+	abortedFinal := false
 	err = tx.WithTx(ctx, w.Pool, func(pgtx pgx.Tx) error {
 		var curState string
 		var notifiedAt *time.Time
@@ -710,8 +764,27 @@ func (w *ExportWorker) ProcessOne(ctx context.Context, exportID uuid.UUID) (bool
 		`, exportID).Scan(&curState, &notifiedAt); err != nil {
 			return err
 		}
-		if curState == "cancelled" || curState == "deleted" {
+		if curState == "cancelled" || curState == "deleted" || curState == "expired" || curState == "failed" {
+			abortedFinal = true
 			return nil
+		}
+		if prID != nil {
+			var prState string
+			if err := pgtx.QueryRow(ctx, `SELECT state FROM privacy_requests WHERE id = $1 FOR UPDATE`, *prID).Scan(&prState); err == nil {
+				if prState == "rejected" || prState == "cancelled" {
+					abortedFinal = true
+					nextExpState := "failed"
+					if prState == "cancelled" {
+						nextExpState = "cancelled"
+					}
+					_, _ = pgtx.Exec(ctx, `
+						UPDATE privacy_exports
+						SET state = $2, lease_until = NULL, next_retry_at = NULL, error_code = $3, updated_at = $4
+						WHERE id = $1
+					`, exportID, nextExpState, prState, now)
+					return nil
+				}
+			}
 		}
 		_, err := pgtx.Exec(ctx, `
 			UPDATE privacy_exports
@@ -741,7 +814,7 @@ func (w *ExportWorker) ProcessOne(ctx context.Context, exportID uuid.UUID) (bool
 			_, _ = pgtx.Exec(ctx, `UPDATE jobs SET state = 'succeeded', progress = 100, expires_at = $2, error_code = NULL, updated_at = $3 WHERE id = $1`, *jobID, expiresAt, now)
 		}
 		if prID != nil {
-			_, _ = pgtx.Exec(ctx, `UPDATE privacy_requests SET state = 'completed', finished_at = $2 WHERE id = $1`, *prID, now)
+			_, _ = pgtx.Exec(ctx, `UPDATE privacy_requests SET state = 'completed', finished_at = $2 WHERE id = $1 AND state NOT IN ('rejected', 'cancelled')`, *prID, now)
 		}
 		_, _ = audit.Record(ctx, pgtx, audit.Entry{
 			ActorKind:  "system",
@@ -774,23 +847,30 @@ func (w *ExportWorker) ProcessOne(ctx context.Context, exportID uuid.UUID) (bool
 	if err != nil {
 		return true, failTask("export_commit_failed", err.Error(), false)
 	}
+	if abortedFinal && objKey != "" && w.Store != nil && w.Store.Configured() {
+		if delErr := w.Store.Delete(ctx, objKey); delErr != nil && !errors.Is(delErr, ErrExportStoreNotFound) && w.Logger != nil {
+			w.Logger.Warn("清理已中止导出任务的残留对象失败", slog.String("export_id", exportID.String()), slog.String("error", delErr.Error()))
+		}
+	}
 	return true, nil
 }
 
 // CleanupExpiredExports 清理已过期或所属账号已注销的导出密文对象并更新状态与审计。
+// O04：若存在 object_key 但存储未配置或删除未确认（含换桶不支持跨桶删除），先置 state='expired' 立即禁用下载，
+// 绝不提前填 deleted_at 或记物理删除完成审计，待存储恢复且真实删除成功后才完成闭环。
 func (w *ExportWorker) CleanupExpiredExports(ctx context.Context, limit int) (int, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	now := w.nowUTC()
 	rows, err := w.Pool.Query(ctx, `
-		SELECT e.id, e.user_id, e.object_key, u.state
+		SELECT e.id, e.user_id, COALESCE(e.storage_bucket, ''), e.object_key, e.state, u.state
 		FROM privacy_exports e
 		JOIN users u ON u.id = e.user_id
 		WHERE e.deleted_at IS NULL
 		  AND (
-		      (e.state = 'ready' AND e.expires_at IS NOT NULL AND e.expires_at <= $1)
-		      OR (u.state = 'closed' AND e.state IN ('queued', 'running', 'ready', 'failed'))
+		      (e.state IN ('ready', 'expired') AND e.expires_at IS NOT NULL AND e.expires_at <= $1)
+		      OR (u.state = 'closed' AND e.state IN ('queued', 'running', 'ready', 'expired', 'failed'))
 		  )
 		ORDER BY e.created_at ASC
 		LIMIT $2
@@ -799,15 +879,17 @@ func (w *ExportWorker) CleanupExpiredExports(ctx context.Context, limit int) (in
 		return 0, err
 	}
 	type target struct {
-		id        uuid.UUID
-		userID    uuid.UUID
-		objKey    string
-		userState string
+		id            uuid.UUID
+		userID        uuid.UUID
+		storageBucket string
+		objKey        string
+		curState      string
+		userState     string
 	}
 	var items []target
 	for rows.Next() {
 		var it target
-		if rows.Scan(&it.id, &it.userID, &it.objKey, &it.userState) == nil {
+		if rows.Scan(&it.id, &it.userID, &it.storageBucket, &it.objKey, &it.curState, &it.userState) == nil {
 			items = append(items, it)
 		}
 	}
@@ -816,12 +898,50 @@ func (w *ExportWorker) CleanupExpiredExports(ctx context.Context, limit int) (in
 		return 0, err
 	}
 
+	markExpiredOnly := func(it target) {
+		if it.curState == "expired" {
+			return
+		}
+		_, _ = w.Pool.Exec(ctx, `
+			UPDATE privacy_exports
+			SET state = 'expired', lease_until = NULL, updated_at = $2
+			WHERE id = $1 AND deleted_at IS NULL AND state IN ('ready', 'queued', 'running', 'failed')
+		`, it.id, now)
+	}
+
 	cleaned := 0
 	for _, it := range items {
-		if it.objKey != "" && w.Store != nil && w.Store.Configured() {
-			if err := w.Store.Delete(ctx, it.objKey); err != nil && !errors.Is(err, ErrExportStoreNotFound) {
+		if it.objKey != "" {
+			if w.Store == nil || !w.Store.Configured() {
+				markExpiredOnly(it)
 				if w.Logger != nil {
-					w.Logger.Warn("删除过期导出文件失败，稍后重试", slog.String("export_id", it.id.String()), slog.String("error", err.Error()))
+					w.Logger.Warn("导出存储未配置，已禁用下载但保留 deleted_at 待存储恢复后重试物理删除",
+						slog.String("export_id", it.id.String()),
+						slog.String("bucket", it.storageBucket),
+					)
+				}
+				continue
+			}
+			var delErr error
+			if bs, ok := w.Store.(BucketScopedExportStore); ok && strings.TrimSpace(it.storageBucket) != "" {
+				delErr = bs.DeleteInBucket(ctx, it.storageBucket, it.objKey)
+			} else if strings.TrimSpace(it.storageBucket) != "" && strings.TrimSpace(w.Store.Bucket()) != "" && strings.TrimSpace(it.storageBucket) != strings.TrimSpace(w.Store.Bucket()) {
+				markExpiredOnly(it)
+				if w.Logger != nil {
+					w.Logger.Warn("导出对象所属存储桶与当前配置桶不一致且存储不支持按桶删除，保留 deleted_at 待人工或原桶恢复后清理",
+						slog.String("export_id", it.id.String()),
+						slog.String("recorded_bucket", it.storageBucket),
+						slog.String("current_bucket", w.Store.Bucket()),
+					)
+				}
+				continue
+			} else {
+				delErr = w.Store.Delete(ctx, it.objKey)
+			}
+			if delErr != nil && !errors.Is(delErr, ErrExportStoreNotFound) {
+				markExpiredOnly(it)
+				if w.Logger != nil {
+					w.Logger.Warn("删除过期导出文件失败，已禁用下载并保留 deleted_at 待稍后重试", slog.String("export_id", it.id.String()), slog.String("error", delErr.Error()))
 				}
 				continue
 			}
@@ -850,6 +970,7 @@ func (w *ExportWorker) CleanupExpiredExports(ctx context.Context, limit int) (in
 				Facts: map[string]any{
 					"user_id": it.userID.String(),
 					"reason":  nextState,
+					"bucket":  it.storageBucket,
 				},
 			})
 			return nil

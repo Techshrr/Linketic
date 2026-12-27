@@ -6,7 +6,8 @@ import { PricingCalculator, type PlanDraft } from "../components/PricingCalculat
 
 const plansPath = path.resolve(process.cwd(), "../../product/plans.json");
 const initialPlans = JSON.parse(fs.readFileSync(plansPath, "utf8")) as PlanDraft[];
-const appOrigin = import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173";
+const explicitAppOrigin = (import.meta.env.PUBLIC_APP_ORIGIN || "").trim();
+const appOrigin = explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:5173" : "");
 
 const PRICING_FAQ_LD = {
   "@context": "https://schema.org",
@@ -33,7 +34,7 @@ const PRICING_FAQ_LD = {
       name: "年付如何结算？",
       acceptedAnswer: {
         "@type": "Answer",
-        text: "所有年付方案均明确展示实际年结算总额、币种、税费口径与续费方式；当前为公开预览沙箱草案，尚未授权正式收费。",
+        text: "所有年付方案均明确展示实际年结算总额、币种、税费口径与续费方式；当前为公开预览版参考定价，尚未授权正式收费。",
       },
     },
   ],
@@ -42,7 +43,7 @@ const PRICING_FAQ_LD = {
 
 <BaseLayout
   title="定价与配额 · Linketic"
-  description="查看 Linketic Free、Lite、Pro、Business 与 Enterprise 沙箱草案定价、月年付总额、配额对比、降级与退款规则。"
+  description="查看 Linketic Free、Lite、Pro、Business 与 Enterprise 参考定价、月年付总额、配额对比、降级与退款规则。"
   keywords="Linketic 定价,套餐配额,短链收费,文件流量配额,自有域名套餐"
   breadcrumbs={[
     { name: "首页", path: "/" },
@@ -59,9 +60,13 @@ const PRICING_FAQ_LD = {
     </div>
 
     <div class="pricing-notice-bar" role="note">
-      <span class="lk-status-dot" aria-hidden="true"></span>
+      <svg class="pricing-notice-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <circle cx="12" cy="12" r="10" />
+        <path d="M12 16v-4" />
+        <path d="M12 8h.01" />
+      </svg>
       <span>
-        当前为沙箱草案定价，正式开售以最终公告为准；价格与配额同步自 <code>product/plans.json</code>，尚未授权正式收费。
+        当前为公开预览版参考定价，正式开售以最终公告为准；页面暂不发起真实扣款。
       </span>
     </div>
 
@@ -83,10 +88,10 @@ const PRICING_FAQ_LD = {
         <ul class="help-list" style="font-size:14px;">
           <li>所有年付方案均展示实际年结算总额、币种、税费口径与续费方式。</li>
           <li>空间所有者可在控制台账单页查看发票、申请退款或联系财务审核；批准后通常原渠道退回。</li>
-          <li>在沙箱阶段点击套餐仅保存选择意图至当前浏览器会话，不会发起任何真实扣款。</li>
+          <li>当前预览阶段选择套餐仅暂存至当前浏览器会话，不会发起任何真实扣款。</li>
         </ul>
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
-          <a href="/legal/billing" class="lk-btn lk-btn-secondary lk-btn-sm">查看订阅与退款草案</a>
+          <a href="/legal/billing" class="lk-btn lk-btn-secondary lk-btn-sm">查看订阅与退款说明</a>
           <a href="/contact" class="lk-btn lk-btn-ghost lk-btn-sm">联系咨询</a>
         </div>
       </div>

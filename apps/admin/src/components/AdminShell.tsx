@@ -187,11 +187,16 @@ export function AdminShell({
     ? (staff.label || staff.display_name || staff.email || "授权员工").trim()
     : "";
   const rawRole = staff ? (role ?? staff.facts?.role ?? "") : "";
-  const roleBadgeText = rawRole ? formatStaffRole(rawRole) : "授权员工";
+  const roleBadgeText = isSuperAdmin
+    ? "超级管理员"
+    : rawRole
+      ? formatStaffRole(rawRole)
+      : "授权员工";
   const showSeparateName =
     Boolean(staffLabel) &&
     staffLabel !== roleBadgeText &&
     staffLabel.toLowerCase() !== rawRole.toLowerCase();
+  const avatarInitial = (staffLabel || roleBadgeText).slice(0, 1).toUpperCase();
 
   return (
     <div className="adm-app">
@@ -261,16 +266,13 @@ export function AdminShell({
           ))}
         </nav>
 
-        <div className="adm-sidebar-footer">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-medium text-[var(--fg)]">平台运营后台</span>
-            {isSuperAdmin ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--tone-blue-bg)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--tone-blue-fg)]">
-                Root
-              </span>
-            ) : null}
-          </div>
-          <p className="mt-0.5">所有管理操作均记录至安全审计。</p>
+        <div className="adm-sidebar-footer" title="所有管理操作均记录至安全审计。">
+          <span className="truncate font-medium">运营后台</span>
+          {isSuperAdmin ? (
+            <span className="inline-flex shrink-0 items-center rounded-[6px] border border-[var(--tone-blue-border)] bg-[var(--tone-blue-bg)] px-1.5 py-0.5 font-mono text-[10.5px] font-semibold leading-none text-[var(--tone-blue-fg)]">
+              Root
+            </span>
+          ) : null}
         </div>
       </aside>
 
@@ -301,8 +303,7 @@ export function AdminShell({
               {staff ? (
                 <>
                   <span
-                    className="adm-role-chip hidden md:inline-flex"
-                    data-super={isSuperAdmin ? "true" : undefined}
+                    className="lk-user-chip hidden md:inline-flex"
                     title={
                       isSuperAdmin
                         ? `${staffLabel} · ${roleBadgeText}（最高权限）`
@@ -311,16 +312,15 @@ export function AdminShell({
                           : roleBadgeText
                     }
                   >
-                    {isSuperAdmin ? (
-                      <span className="adm-root-dot" aria-hidden="true" />
-                    ) : null}
+                    <span className="lk-user-avatar" aria-hidden="true">
+                      {avatarInitial}
+                    </span>
+                    <span className="lk-user-chip-name">
+                      {showSeparateName ? staffLabel : roleBadgeText}
+                    </span>
                     {showSeparateName ? (
-                      <>
-                        <span className="max-w-[120px] truncate">{staffLabel}</span>
-                        <span aria-hidden="true">·</span>
-                      </>
+                      <span className="lk-user-chip-role">{roleBadgeText}</span>
                     ) : null}
-                    <span>{isSuperAdmin ? "超级管理员" : roleBadgeText}</span>
                   </span>
                   <Link
                     to="/settings/general"

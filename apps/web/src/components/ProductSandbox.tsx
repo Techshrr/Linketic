@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Button, Field, Select, StatusBadge, TextArea, TextInput } from "@linketic/ui";
+import { Button, Field, Select, TextArea, TextInput } from "@linketic/ui";
 import { getRuntimeConfig } from "../lib/runtimeConfig";
 
 export interface ProductSandboxProps {
@@ -46,15 +46,18 @@ export function ProductSandbox({ mode }: ProductSandboxProps) {
   return (
     <div className="sandbox-card">
       <div className="sandbox-head">
-        <StatusBadge tone="brand" icon="info" label="可重置本地沙箱" reason="不发送任何网络请求" />
+        <div className="sandbox-head-info">
+          <span className="site-tag site-tag-brand">交互体验预览</span>
+          <span className="sandbox-output-hint">仅在浏览器本地演练，不发送网络请求</span>
+        </div>
         <Button variant="ghost" size="sm" onClick={reset}>
           重置示例
         </Button>
       </div>
 
       {mode === "links" ? (
-        <div className="two-col-grid">
-          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div className="sandbox-split">
+          <div className="sandbox-form-col">
             <Field label="目标网址">
               {(props) => (
                 <TextInput {...props} value={urlVal} onChange={(e) => setUrlVal(e.target.value)} />
@@ -66,12 +69,12 @@ export function ProductSandbox({ mode }: ProductSandboxProps) {
               )}
             </Field>
           </div>
-          <div className="composer-preview" style={{ justifyContent: "center" }}>
-            <span style={{ fontSize: 13, color: "var(--muted)" }}>示例短链预览</span>
-            <code className="lk-mono" style={{ fontSize: 15, fontWeight: 600, wordBreak: "break-all" }}>
+          <div className="sandbox-output-col">
+            <span className="sandbox-output-label">示例短链预览</span>
+            <code className="lk-mono sandbox-output-code">
               https://{shortHost}/{cleanSlug}
             </code>
-            <span style={{ fontSize: 12, color: "var(--muted)" }}>
+            <span className="sandbox-output-hint">
               修改目标后旧跳转将停发并重新进入安全审核，二维码无需更换。
             </span>
           </div>
@@ -79,40 +82,50 @@ export function ProductSandbox({ mode }: ProductSandboxProps) {
       ) : null}
 
       {mode === "files" ? (
-        <div className="two-col-grid">
-          <Field label="模拟文件大小（MB）" help="十进制换算，用于演示不同套餐单文件上限。">
-            {(props) => (
-              <TextInput
-                {...props}
-                type="number"
-                min="1"
-                max="5000"
-                value={fileSizeMb}
-                onChange={(e) => setFileSizeMb(e.target.value)}
-              />
-            )}
-          </Field>
-          <div className="composer-preview">
+        <div className="sandbox-split">
+          <div className="sandbox-form-col">
+            <Field label="模拟文件大小（MB）" help="十进制换算，实时对照各版本单文件上传上限。">
+              {(props) => (
+                <TextInput
+                  {...props}
+                  type="number"
+                  min="1"
+                  max="5000"
+                  value={fileSizeMb}
+                  onChange={(e) => setFileSizeMb(e.target.value)}
+                />
+              )}
+            </Field>
+          </div>
+          <div className="sandbox-output-col">
             {sizeValid ? (
               <>
-                <span style={{ fontSize: 13, color: "var(--muted)" }}>按套餐单文件上限估算：</span>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                  <StatusBadge tone={parsedSize <= 25 ? "ok" : "warn"} label={`Free (25MB)：${parsedSize <= 25 ? "允许" : "超限"}`} />
-                  <StatusBadge tone={parsedSize <= 200 ? "ok" : "warn"} label={`Lite (200MB)：${parsedSize <= 200 ? "允许" : "超限"}`} />
-                  <StatusBadge tone={parsedSize <= 2000 ? "ok" : "warn"} label={`Pro (2GB)：${parsedSize <= 2000 ? "允许" : "超限"}`} />
-                  <StatusBadge tone={parsedSize <= 5000 ? "ok" : "warn"} label={`Business (5GB)：${parsedSize <= 5000 ? "允许" : "超限"}`} />
+                <span className="sandbox-output-label">各版本单文件上传上限对照</span>
+                <div className="sandbox-badge-row">
+                  <span className={`site-tag ${parsedSize <= 25 ? "site-tag-ok" : "site-tag-warn"}`}>
+                    {`免费版 25MB：${parsedSize <= 25 ? "支持" : "超限"}`}
+                  </span>
+                  <span className={`site-tag ${parsedSize <= 200 ? "site-tag-ok" : "site-tag-warn"}`}>
+                    {`轻量版 200MB：${parsedSize <= 200 ? "支持" : "超限"}`}
+                  </span>
+                  <span className={`site-tag ${parsedSize <= 2000 ? "site-tag-ok" : "site-tag-warn"}`}>
+                    {`专业版 2GB：${parsedSize <= 2000 ? "支持" : "超限"}`}
+                  </span>
+                  <span className={`site-tag ${parsedSize <= 5000 ? "site-tag-ok" : "site-tag-warn"}`}>
+                    {`商业版 5GB：${parsedSize <= 5000 ? "支持" : "超限"}`}
+                  </span>
                 </div>
               </>
             ) : (
-              <span style={{ fontSize: 13, color: "var(--danger)" }}>请输入 1 至 5000 之间的有效数值。</span>
+              <span className="sandbox-error-text">请输入 1 至 5000 之间的有效数值。</span>
             )}
           </div>
         </div>
       ) : null}
 
       {mode === "text" ? (
-        <div className="two-col-grid">
-          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div className="sandbox-split">
+          <div className="sandbox-form-col">
             <Field label="文本格式">
               {(props) => (
                 <Select
@@ -136,18 +149,18 @@ export function ProductSandbox({ mode }: ProductSandboxProps) {
               )}
             </Field>
           </div>
-          <div className="composer-preview">
-            <span style={{ fontSize: 13, color: "var(--muted)" }}>安全策略预览</span>
-            <p style={{ margin: 0, fontSize: 13, lineHeight: 1.6, color: "var(--fg)" }}>
-              格式：<strong>{textFormat}</strong>。服务端加密保存正文，访客端拒绝执行脚本、事件属性与未授权远程图片。若开启「阅后即焚」，仅首次确认消费返回明文。
+          <div className="sandbox-output-col">
+            <span className="sandbox-output-label">安全策略预览</span>
+            <p className="sandbox-output-desc">
+              当前格式：<strong>{textFormat}</strong>。服务端加密保存正文，访客端拒绝执行脚本、事件属性与未授权远程图片。若开启「阅后即焚」，仅首次确认消费返回明文。
             </p>
           </div>
         </div>
       ) : null}
 
       {mode === "bio" ? (
-        <div className="two-col-grid">
-          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div className="sandbox-split">
+          <div className="sandbox-form-col">
             <Field label="示例主页标题">
               {(props) => (
                 <TextInput {...props} value={bioTitle} onChange={(e) => setBioTitle(e.target.value)} />
@@ -160,27 +173,25 @@ export function ProductSandbox({ mode }: ProductSandboxProps) {
                   value={bioLayout}
                   onChange={(e) => setBioLayout(e.target.value as "list" | "grid_2col")}
                 >
-                  <option value="list">单列列表（list）</option>
-                  <option value="grid_2col">双列网格（grid_2col，手机自动退一列）</option>
+                  <option value="list">单列列表</option>
+                  <option value="grid_2col">双列网格（移动端自动单列）</option>
                 </Select>
               )}
             </Field>
           </div>
-          <div className="bio-phone-card" style={{ padding: 16 }}>
-            <div className="bio-avatar">{(bioTitle.trim().charAt(0) || "L").toUpperCase()}</div>
-            <p className="bio-name">{bioTitle.trim() || "未命名主页"}</p>
-            <div
-              style={{
-                width: "100%",
-                display: "grid",
-                gridTemplateColumns: bioLayout === "grid_2col" ? "repeat(2, minmax(0, 1fr))" : "1fr",
-                gap: 8,
-              }}
-            >
-              <div className="bio-link-pill">官网</div>
-              <div className="bio-link-pill">文档</div>
+          <div className="sandbox-output-col sandbox-bio-wrap">
+            <div className="bio-phone-card">
+              <div className="bio-avatar">{(bioTitle.trim().charAt(0) || "L").toUpperCase()}</div>
+              <p className="bio-name">{bioTitle.trim() || "未命名主页"}</p>
+              <div
+                className="bio-link-grid"
+                data-layout={bioLayout}
+              >
+                <div className="bio-link-pill">官网</div>
+                <div className="bio-link-pill">文档</div>
+              </div>
+              <span className="bio-brand-caption">由 Linketic 强力驱动（付费版本可隐藏）</span>
             </div>
-            <span style={{ fontSize: 12, color: "var(--muted)" }}>由 Linketic 强力驱动（付费套餐可隐藏）</span>
           </div>
         </div>
       ) : null}

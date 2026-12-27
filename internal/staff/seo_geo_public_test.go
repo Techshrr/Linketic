@@ -2,6 +2,8 @@ package staff
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -209,5 +211,82 @@ func TestResolveSafeWebHTMLPathPreventsTraversal(t *testing.T) {
 		if _, ok := resolveSafeWebHTMLPath(dir, bad); ok {
 			t.Fatalf("非法路径未被拦截: %q", bad)
 		}
+	}
+}
+
+func TestInnerPagePreservesStaticTitleAndDescAndLLMSContentType(t *testing.T) {
+	cfg := config.Config{
+		BrandName: "Linketic",
+		WebOrigin: "https://www.linketic.example",
+	}
+	svc := &Service{
+		Config:   cfg,
+		Settings: settings.NewService(nil, nil, cfg),
+	}
+	innerHTML := `<!doctype html><html lang="zh-CN"><head>
+<title>套餐与定价 · Linketic</title>
+<meta name="description" content="透明的多租户套餐配额与企业定制说明。" />
+</head><body><h1>Pricing</h1></body></html>`
+	seoVal := settings.SEOValue{
+		SiteTitle:       "首页全局标题 · Linketic",
+		MetaDescription: "首页全局描述文本，不应覆盖未配置单页覆盖的内页。",
+		CanonicalOrigin: "https://www.linketic.example",
+		AllowIndexing:   true,
+	}
+	ba := settings.BrandAssetsPublic{}
+
+	// 无单页 override 时，内页 /pricing 保留原 <title> 和 <meta name="description">
+	gotPricing := InjectSEOIntoHTML(innerHTML, "/pricing", "Linketic", seoVal, ba, "https://www.linketic.example")
+	if !strings.Contains(gotPricing, "<title>套餐与定价 · Linketic</title>") {
+		t.Fatalf("内页 /pricing 标题不应被首页标题覆盖:\n%s", gotPricing)
+	}
+	if !strings.Contains(gotPricing, `content="透明的多租户套餐配额与企业定制说明。"`) {
+		t.Fatalf("内页 /pricing 描述不应被首页描述覆盖:\n%s", gotPricing)
+	}
+	if strings.Contains(gotPricing, "首页全局标题") || strings.Contains(gotPricing, "首页全局描述文本") {
+		t.Fatalf("内页 /pricing 不应泄漏首页标题或描述:\n%s", gotPricing)
+	}
+
+	// 有单页 override 时，精确生效
+	seoWithOverride := seoVal
+	seoWithOverride.PageOverrides = []settings.SEOPageOverride{
+		{Path: "/pricing", Title: "自定义定价标题", Description: "自定义定价描述"},
+	}
+	gotOverride := InjectSEOIntoHTML(innerHTML, "/pricing", "Linketic", seoWithOverride, ba, "https://www.linketic.example")
+	if !strings.Contains(gotOverride, "<title>自定义定价标题</title>") || !strings.Contains(gotOverride, `content="自定义定价描述"`) {
+		t.Fatalf("单页 override 未生效:\n%s", gotOverride)
+	}
+
+	// 首页仍应用全局 SiteTitle / MetaDescription
+	gotHome := InjectSEOIntoHTML(innerHTML, "/", "Linketic", seoVal, ba, "https://www.linketic.example")
+	if !strings.Contains(gotHome, "<title>首页全局标题 · Linketic</title>") {
+		t.Fatalf("首页应使用全局站点标题:\n%s", gotHome)
+	}
+
+	// /llms.txt 与 /llms-full.txt 返回 Content-Type: text/plain; charset=utf-8
+	for _, tc := range []struct {
+		path    string
+		handler http.HandlerFunc
+		wantCT  string
+	}{
+		{"/llms.txt", svc.HandleLLMSTXT, "text/plain; charset=utf-8"},
+		{"/llms-full.txt", svc.HandleLLMSFullTXT, "text/plain; charset=utf-8"},
+		{"/robots.txt", svc.HandleRobotsTXT, "text/plain; charset=utf-8"},
+		{"/sitemap.xml", svc.HandleSitemapXML, "application/xml; charset=utf-8"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		rec := httptest.NewRecorder()
+		tc.handler(rec, req)
+		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != tc.wantCT {
+			t.Fatalf("%s 响应异常: code=%d ct=%q want=%q", tc.path, rec.Code, rec.Header().Get("Content-Type"), tc.wantCT)
+		}
+	}
+
+	// /api/v1/status 延迟 < 1ms 返回 1
+	if got := probeLatencyMs(120 * 1000); got != 1 {
+		t.Fatalf("sub-ms 延迟应返回 1，实际=%d", got)
+	}
+	if got := probeLatencyMs(15 * 1000 * 1000); got != 15 {
+		t.Fatalf("15ms 延迟应返回 15，实际=%d", got)
 	}
 }

@@ -19,7 +19,9 @@ const siteOrigin = (
   Astro.site?.toString() ||
   "https://www.linketic.com"
 ).replace(/\/$/, "");
-const isLocalBuild = siteOrigin.includes("127.0.0.1") || siteOrigin.includes("localhost");
+const isLocalBuild =
+  import.meta.env.DEV ||
+  /(^|\/\/)(127\.0\.0\.1|localhost|\[?::1\]?)(:|\/|$)/i.test(siteOrigin);
 const hasUnresolvedPlaceholders = /\{\{[a-z0-9_]+\}\}/i.test(rawMd);
 const showPendingPublication = !isLocalBuild && hasUnresolvedPlaceholders;
 const PENDING_PUBLICATION_TEXT =
@@ -33,11 +35,17 @@ function escapeHtml(str: string): string {
     .replaceAll('"', "&quot;");
 }
 
-/** 先 HTML 转义，再安全渲染行内代码、加粗与占位符高亮胶囊（零 XSS） */
-function renderInline(text: string): string {
+/** 先 HTML 转义，再安全渲染行内代码、加粗与占位符兜底（零 XSS） */
+function renderInline(text: string, maskPlaceholders = false): string {
   const escaped = escapeHtml(text);
   const withCode = escaped.replace(/`([^`]+)`/g, "<code>$1</code>");
   const withBold = withCode.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  if (maskPlaceholders) {
+    return withBold.replace(
+      /\{\{[a-z0-9_]+\}\}/gi,
+      '<span class="legal-placeholder-neutral">待公示</span>',
+    );
+  }
   return withBold.replace(
     /\{\{([a-z0-9_]+)\}\}/gi,
     '<span class="legal-placeholder">{{$1}}</span>',
@@ -97,6 +105,17 @@ for (let i = bodyStart; i < rawLines.length; i += 1) {
   const line = (rawLines[i] ?? "").trim();
   if (!line) continue;
 
+  // 正文中若再出现一级标题 #，正确渲染为章节标题（避免泄露裸 #）
+  if (line.startsWith("# ")) {
+    sectionIndex += 1;
+    subIndex = 0;
+    const text = line.slice(2).trim();
+    const id = `sec-${sectionIndex}`;
+    blocks.push({ type: "h2", id, text });
+    toc.push({ id, text });
+    continue;
+  }
+
   if (line.startsWith("## ")) {
     sectionIndex += 1;
     subIndex = 0;
@@ -114,7 +133,6 @@ for (let i = bodyStart; i < rawLines.length; i += 1) {
     continue;
   }
 
-  // Markdown 表格
   if (line.startsWith("|") && i + 1 < rawLines.length) {
     const nextLine = (rawLines[i + 1] ?? "").trim();
     if (/^\|[\s:|-]+\|$/.test(nextLine)) {
@@ -135,7 +153,6 @@ for (let i = bodyStart; i < rawLines.length; i += 1) {
     }
   }
 
-  // 无序列表
   if (/^[-*]\s+/.test(line)) {
     const items: string[] = [line.replace(/^[-*]\s+/, "")];
     while (i + 1 < rawLines.length) {
@@ -151,7 +168,6 @@ for (let i = bodyStart; i < rawLines.length; i += 1) {
     continue;
   }
 
-  // 有序列表
   if (/^\d+\.\s+/.test(line)) {
     const items: string[] = [line.replace(/^\d+\.\s+/, "")];
     while (i + 1 < rawLines.length) {
@@ -172,26 +188,24 @@ for (let i = bodyStart; i < rawLines.length; i += 1) {
 
 const pageUrl = `${siteOrigin}/legal/${currentDoc.slug}`;
 const displayHeading = showPendingPublication ? currentDoc.label : heading;
-const pageTitle = showPendingPublication
-  ? `${currentDoc.label} · 法律中心 · Linketic`
-  : `${heading}（审阅草案） · 法律中心 · Linketic`;
-const pageDescription = showPendingPublication
-  ? `Linketic ${currentDoc.label}正由法务团队审签发布中，正式版本生效后将在此处公示。`
-  : `Linketic ${heading} 简体中文审阅草案，参照 GDPR、CCPA/CPRA、PIPL、DMCA 与 DSA 核心原则编制，未获审签前不作为正式生效文本。`;
+const pageTitle = isLocalBuild
+  ? `${heading}（审阅草案） · 法律中心 · Linketic`
+  : `${currentDoc.label} · 法律中心 · Linketic`;
+const pageDescription = isLocalBuild
+  ? `Linketic ${heading} 简体中文审阅草案，未获审签前不作为正式生效文本。`
+  : `Linketic ${currentDoc.label}，集中公示服务条款、隐私、使用准则与数据保护说明。`;
 const legalJsonLd = {
   "@context": "https://schema.org",
   "@type": "WebPage",
-  name: showPendingPublication ? currentDoc.label : `${heading}（审阅草案）`,
+  name: isLocalBuild ? `${heading}（审阅草案）` : currentDoc.label,
   url: pageUrl,
   inLanguage: "zh-CN",
-  description: showPendingPublication
-    ? `Linketic ${currentDoc.label}正由法务团队审签发布中，正式版本生效后将在此处公示。`
-    : `Linketic ${heading} 简体中文审阅草案，含待确认法务占位字段。`,
+  description: pageDescription,
   isPartOf: { "@id": `${siteOrigin}/#website` },
 };
 ---
 
-{/* 保持 noIndex={true} 以兼容未发布前防收录保护及 tests/e2e/m8.final.spec.ts 断言 */}
+{/* 保持 noIndex={true} 以兼容未发布前防收录保护 */}
 <BaseLayout
   title={pageTitle}
   description={pageDescription}
@@ -208,29 +222,25 @@ const legalJsonLd = {
     <div class="page-hero">
       <h1>法律中心</h1>
       <p class="doc-lead" style="margin-bottom:0;">
-        {showPendingPublication
-          ? "集中存放服务条款、隐私、可接受使用、退款、数据保存与企业附件。"
-          : "集中存放服务条款、隐私、可接受使用、退款、数据保存与企业附件草案。"}
+        集中存放服务条款、隐私政策、可接受使用准则、订阅退款、数据保存与企业附件。
       </p>
     </div>
 
-    <div style="margin-bottom:24px;" data-legal-alert-wrap>
+    <div style="margin-bottom:24px;" data-legal-alert-wrap data-is-local={isLocalBuild ? "true" : "false"}>
       {showPendingPublication ? (
         <Alert tone="info" title="文件审签发布准备中">
           {PENDING_PUBLICATION_TEXT}
         </Alert>
-      ) : (
-        <Alert tone="warn" title="开发环境审阅草案，含待确认法务占位字段，未获审签不得公开发布">
-          以下正文直接读取自 <code>product/legal/{currentDoc.slug}.md</code>。高亮标记的 <code>{"{{变量}}"}</code> 需按运营主体、适用地区与实际供应商逐项审签替换；DPA 与 SLA 仅在双方正式签署后生效。
+      ) : isLocalBuild ? (
+        <Alert tone="warn" title="本地预览审阅稿，含待确认法务占位字段">
+          高亮标记的字段需按运营主体、适用地区与实际供应商逐项审签替换；DPA 与 SLA 仅在双方正式签署后生效。
         </Alert>
-      )}
+      ) : null}
     </div>
 
     <div class="doc-layout">
       <aside class="doc-sidebar" aria-label="法律文档目录">
-        <p class="doc-sidebar-title">
-          {showPendingPublication ? "全部文档（9 份）" : "全部草案（9 份）"}
-        </p>
+        <p class="doc-sidebar-title">全部文档（9 份）</p>
         {LEGAL_DOCS.map((item) => (
           <a
             href={`/legal/${item.slug}`}
@@ -244,6 +254,7 @@ const legalJsonLd = {
       <article
         class="doc-card doc-article"
         data-legal-slug={currentDoc.slug}
+        data-legal-label={currentDoc.label}
       >
         <div class="legal-head">
           <h2 class="legal-title" data-legal-title>{displayHeading}</h2>
@@ -259,7 +270,7 @@ const legalJsonLd = {
         {showPendingPublication ? (
           <p class="legal-meta" data-legal-meta>正式版本审签发布准备中</p>
         ) : metaLine ? (
-          <p class="legal-meta" data-legal-meta set:html={renderInline(metaLine)} />
+          <p class="legal-meta" data-legal-meta set:html={renderInline(metaLine, !isLocalBuild)} />
         ) : (
           <p class="legal-meta" data-legal-meta hidden></p>
         )}
@@ -293,7 +304,7 @@ const legalJsonLd = {
                 return (
                   <ul>
                     {block.items.map((item) => (
-                      <li set:html={renderInline(item)} />
+                      <li set:html={renderInline(item, !isLocalBuild)} />
                     ))}
                   </ul>
                 );
@@ -302,7 +313,7 @@ const legalJsonLd = {
                 return (
                   <ol>
                     {block.items.map((item) => (
-                      <li set:html={renderInline(item)} />
+                      <li set:html={renderInline(item, !isLocalBuild)} />
                     ))}
                   </ol>
                 );
@@ -314,7 +325,7 @@ const legalJsonLd = {
                       <thead>
                         <tr>
                           {block.headers.map((th) => (
-                            <th scope="col" set:html={renderInline(th)} />
+                            <th scope="col" set:html={renderInline(th, !isLocalBuild)} />
                           ))}
                         </tr>
                       </thead>
@@ -322,7 +333,7 @@ const legalJsonLd = {
                         {block.rows.map((row) => (
                           <tr>
                             {row.map((td) => (
-                              <td set:html={renderInline(td)} />
+                              <td set:html={renderInline(td, !isLocalBuild)} />
                             ))}
                           </tr>
                         ))}
@@ -331,31 +342,23 @@ const legalJsonLd = {
                   </div>
                 );
               }
-              return <p set:html={renderInline(block.text)} />;
+              return <p set:html={renderInline(block.text, !isLocalBuild)} />;
             })
           )}
         </div>
 
         <div class="legal-footer no-print" data-legal-footer>
-          {showPendingPublication ? (
-            <>
-              <span data-legal-status>状态：审签准备中</span>
-              <span>·</span>
-              <a href="/abuse">举报入口</a>
-              <span>·</span>
-              <a href="/contact">联系方式</a>
-            </>
-          ) : (
-            <>
-              <span>版本来源：<code>product/legal/{currentDoc.slug}.md</code></span>
-              <span>·</span>
-              <span data-legal-status>状态：审阅草案（禁止收录）</span>
-              <span>·</span>
-              <a href="/abuse">举报入口</a>
-              <span>·</span>
-              <a href="/contact">联系方式</a>
-            </>
-          )}
+          <span data-legal-status>
+            {showPendingPublication
+              ? "状态：审签准备中"
+              : isLocalBuild
+                ? "状态：本地审阅预览"
+                : "状态：正式公示"}
+          </span>
+          <span>·</span>
+          <a href="/abuse">举报入口</a>
+          <span>·</span>
+          <a href="/contact">联系方式</a>
         </div>
       </article>
     </div>
@@ -376,23 +379,25 @@ const legalJsonLd = {
     }
 
     const PLACEHOLDER_RE = new RegExp("\\x7b\\x7b([a-z0-9_]+)\\x7d\\x7d", "gi");
-    const OPEN_BRACES = [123, 123].map((c) => String.fromCharCode(c)).join("");
-    const CLOSE_BRACES = [125, 125].map((c) => String.fromCharCode(c)).join("");
 
-    function inlineMd(text: string): string {
-      return esc(text)
+    function inlineMd(text: string, maskPlaceholders: boolean): string {
+      const base = esc(text)
         .replace(/`([^`]+)`/g, "<code>$1</code>")
-        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-        .replace(
-          PLACEHOLDER_RE,
-          `<span class="legal-placeholder">${OPEN_BRACES}$1${CLOSE_BRACES}</span>`,
-        );
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      if (maskPlaceholders) {
+        return base.replace(PLACEHOLDER_RE, '<span class="legal-placeholder-neutral">待公示</span>');
+      }
+      return base.replace(PLACEHOLDER_RE, '<span class="legal-placeholder">{{$1}}</span>');
     }
 
-    function renderPublishedMarkdown(md: string): { html: string; tocHtml: string } {
+    function renderPublishedMarkdown(
+      md: string,
+      maskPlaceholders: boolean,
+    ): { heading?: string; html: string; tocHtml: string } {
       const lines = md.replace(/\r\n/g, "\n").split("\n");
       const out: string[] = [];
       const tocItems: string[] = [];
+      let extractedHeading: string | undefined;
       let sec = 0;
       let sub = 0;
 
@@ -401,20 +406,34 @@ const legalJsonLd = {
 
       for (let i = 0; i < lines.length; i += 1) {
         const line = (lines[i] ?? "").trim();
-        if (!line || line.startsWith("# ")) continue;
+        if (!line) continue;
+        // 正确解析一级标题 #：首个作为页面标题提取，后续渲染为清晰章节标题
+        if (line.startsWith("# ")) {
+          const text = line.slice(2).trim();
+          if (!extractedHeading && out.length === 0) {
+            extractedHeading = text;
+            continue;
+          }
+          sec += 1;
+          sub = 0;
+          const id = `sec-live-${sec}`;
+          out.push(`<h2 id="${id}" class="legal-h2">${inlineMd(text, maskPlaceholders)}</h2>`);
+          tocItems.push(`<a href="#${id}">${esc(text)}</a>`);
+          continue;
+        }
         if (line.startsWith("## ")) {
           sec += 1;
           sub = 0;
           const text = line.slice(3).trim();
           const id = `sec-live-${sec}`;
-          out.push(`<h2 id="${id}" class="legal-h2">${esc(text)}</h2>`);
+          out.push(`<h2 id="${id}" class="legal-h2">${inlineMd(text, maskPlaceholders)}</h2>`);
           tocItems.push(`<a href="#${id}">${esc(text)}</a>`);
           continue;
         }
         if (line.startsWith("### ")) {
           sub += 1;
           const text = line.slice(4).trim();
-          out.push(`<h3 id="sec-live-${sec}-${sub}" class="legal-h3">${esc(text)}</h3>`);
+          out.push(`<h3 id="sec-live-${sec}-${sub}" class="legal-h3">${inlineMd(text, maskPlaceholders)}</h3>`);
           continue;
         }
         if (line.startsWith("|") && i + 1 < lines.length && /^\|[\s:|-]+\|$/.test((lines[i + 1] ?? "").trim())) {
@@ -432,9 +451,9 @@ const legalJsonLd = {
           }
           out.push(
             `<div class="table-scroll"><table class="data-grid"><thead><tr>${headers
-              .map((h) => `<th scope="col">${inlineMd(h)}</th>`)
+              .map((h) => `<th scope="col">${inlineMd(h, maskPlaceholders)}</th>`)
               .join("")}</tr></thead><tbody>${rows
-              .map((r) => `<tr>${r.map((td) => `<td>${inlineMd(td)}</td>`).join("")}</tr>`)
+              .map((r) => `<tr>${r.map((td) => `<td>${inlineMd(td, maskPlaceholders)}</td>`).join("")}</tr>`)
               .join("")}</tbody></table></div>`,
           );
           continue;
@@ -445,7 +464,7 @@ const legalJsonLd = {
             i += 1;
             items.push((lines[i] ?? "").trim().replace(/^[-*]\s+/, ""));
           }
-          out.push(`<ul>${items.map((it) => `<li>${inlineMd(it)}</li>`).join("")}</ul>`);
+          out.push(`<ul>${items.map((it) => `<li>${inlineMd(it, maskPlaceholders)}</li>`).join("")}</ul>`);
           continue;
         }
         if (/^\d+\.\s+/.test(line)) {
@@ -454,31 +473,47 @@ const legalJsonLd = {
             i += 1;
             items.push((lines[i] ?? "").trim().replace(/^\d+\.\s+/, ""));
           }
-          out.push(`<ol>${items.map((it) => `<li>${inlineMd(it)}</li>`).join("")}</ol>`);
+          out.push(`<ol>${items.map((it) => `<li>${inlineMd(it, maskPlaceholders)}</li>`).join("")}</ol>`);
           continue;
         }
-        out.push(`<p>${inlineMd(line)}</p>`);
+        out.push(`<p>${inlineMd(line, maskPlaceholders)}</p>`);
       }
 
-      return { html: out.join(""), tocHtml: tocItems.join("") };
+      return { heading: extractedHeading, html: out.join(""), tocHtml: tocItems.join("") };
     }
 
-    // 静默通过同源 /api/v1/legal/public/{slug} 拉取后台已发布的正式法律文本；正式非本地域名下若未发布且含占位符审阅稿，隐藏占位符正文避免对外展示未签发模板
     const article = document.querySelector<HTMLElement>("[data-legal-slug]");
     const slug = article?.dataset.legalSlug;
     const isLocalHost =
-      window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost";
+      window.location.hostname === "127.0.0.1" ||
+      window.location.hostname === "localhost" ||
+      window.location.hostname === "::1" ||
+      window.location.hostname === "[::1]";
+
     const hideDraftIfUnpublished = () => {
       if (isLocalHost || !article) return;
+      const alertWrap = document.querySelector<HTMLElement>("[data-legal-alert-wrap]");
+      if (alertWrap) alertWrap.style.display = "none";
       const bodyEl = article.querySelector<HTMLElement>("[data-legal-body]");
       if (bodyEl && bodyEl.querySelector(".legal-placeholder")) {
         bodyEl.innerHTML =
-          '<p>本法律文件当前正由法务审签发布中，正式版本生效后将在此处公示。如需咨询请联系平台支持团队。</p>';
+          "<p>本法律文件当前正由法务团队审签发布中，正式版本生效后将在此处公示。如需咨询请联系平台支持团队。</p>";
+        const tocWrap = article.querySelector<HTMLElement>("[data-legal-toc]");
+        if (tocWrap) tocWrap.style.display = "none";
         const statusEl = article.querySelector<HTMLElement>("[data-legal-status]");
         if (statusEl) statusEl.textContent = "状态：审签准备中";
       }
     };
+
     if (article && slug) {
+      // 非本地访问时先兜底隐藏任何可能由构建期带入的开发审阅提示
+      if (!isLocalHost) {
+        const alertWrap = document.querySelector<HTMLElement>("[data-legal-alert-wrap]");
+        if (alertWrap && alertWrap.dataset.isLocal === "true") {
+          alertWrap.style.display = "none";
+        }
+      }
+
       const endpoint = `/api/v1/legal/public/${encodeURIComponent(slug)}`;
       fetch(endpoint, { method: "GET", headers: { Accept: "application/json" } })
         .then((res) => (res.ok ? res.json() : null))
@@ -493,8 +528,14 @@ const legalJsonLd = {
             hideDraftIfUnpublished();
             return;
           }
+          const { heading: mdHeading, html, tocHtml } = renderPublishedMarkdown(
+            data.markdown,
+            !isLocalHost,
+          );
           const titleEl = article.querySelector<HTMLElement>("[data-legal-title]");
-          if (titleEl && data.title) titleEl.textContent = data.title;
+          if (titleEl && (data.title || mdHeading)) {
+            titleEl.textContent = data.title || mdHeading || article.dataset.legalLabel || "";
+          }
           const metaEl = article.querySelector<HTMLElement>("[data-legal-meta]");
           if (metaEl) {
             const parts = ["正式已发布版本"];
@@ -503,7 +544,6 @@ const legalJsonLd = {
             metaEl.textContent = parts.join(" · ");
             metaEl.hidden = false;
           }
-          const { html, tocHtml } = renderPublishedMarkdown(data.markdown);
           const bodyEl = article.querySelector<HTMLElement>("[data-legal-body]");
           if (bodyEl && html) bodyEl.innerHTML = html;
           const tocLinks = article.querySelector<HTMLElement>("[data-legal-toc-links]");
@@ -520,7 +560,7 @@ const legalJsonLd = {
           if (statusEl) statusEl.textContent = `状态：已发布${data.version ? `（${data.version}）` : ""}`;
         })
         .catch(() => {
-          // 静态站无后端或网络不可达时静默保留审阅草案
+          hideDraftIfUnpublished();
         });
     }
   </script>

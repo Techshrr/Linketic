@@ -293,19 +293,20 @@ type RouterDeps struct {
 	IdempotencyStore IdempotencyStore
 	ServiceName      string
 
-	Auth          AuthHandlers
-	Workspaces    WorkspaceHandlers
-	Domains       DomainHandlers
-	Files         FileHandlers
-	Resources     ResourceHandlers
-	Analytics     AnalyticsHandlers
-	Billing       BillingHandlers
-	SESCallback   http.Handler
-	Reports       ReportHandlers
-	Staff         StaffHandlers
-	EdgeSlug      http.HandlerFunc
-	MetaProvider  func(r *http.Request) map[string]any
-	StatusHandler http.HandlerFunc
+	Auth                AuthHandlers
+	Workspaces          WorkspaceHandlers
+	Domains             DomainHandlers
+	Files               FileHandlers
+	Resources           ResourceHandlers
+	Analytics           AnalyticsHandlers
+	Billing             BillingHandlers
+	SESCallback         http.Handler
+	Reports             ReportHandlers
+	Staff               StaffHandlers
+	EdgeSlug            http.HandlerFunc
+	MetaProvider        func(r *http.Request) map[string]any
+	MaintenanceProvider func(r *http.Request) (bool, string)
+	StatusHandler       http.HandlerFunc
 }
 
 // NewCustomerRouter 构建客户 API 路由树（127.0.0.1:18080）。
@@ -338,6 +339,7 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 		SkipPaths: []string{"/livez", "/readyz", "/callbacks/stripe", "/callbacks/ses"},
 		Logger:    deps.Logger,
 	}))
+	r.Use(MaintenanceMode(deps.MaintenanceProvider))
 
 	r.Get("/livez", LivezHandler(svc, deps.Config.AppEnv, deps.Config.Region))
 	r.Get("/readyz", ReadyzHandler(svc, deps.Config.AppEnv, deps.Config.Region, deps.Checks))

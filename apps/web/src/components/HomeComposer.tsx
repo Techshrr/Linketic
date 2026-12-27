@@ -8,13 +8,13 @@ import {
   Icon,
   QrCodeSvg,
   Select,
-  StatusBadge,
   TextArea,
   TextInput,
   type IconName,
 } from "@linketic/ui";
 
 import { getRuntimeConfig } from "../lib/runtimeConfig";
+import { resolveSafeAppOrigin } from "../lib/meta";
 import { getDashboardHref, useAuthSession } from "../lib/session";
 
 type ComposerTab = "url" | "file" | "text" | "bio";
@@ -252,10 +252,10 @@ export function HomeComposer({
 
   useEffect(() => {
     const rc = getRuntimeConfig();
-    if (rc.appOrigin) setEffectiveAppOrigin(rc.appOrigin);
+    setEffectiveAppOrigin(resolveSafeAppOrigin(appOrigin));
     if (rc.shortHost) setEffectivePreviewDomain(rc.shortHost);
     if (rc.webOrigin) setEffectiveWebOrigin(rc.webOrigin.replace(/\/+$/, ""));
-  }, []);
+  }, [appOrigin]);
 
   const { session } = useAuthSession(effectiveAppOrigin);
   const normalizedOrigin = effectiveAppOrigin.replace(/\/+$/, "");
@@ -423,7 +423,7 @@ export function HomeComposer({
       if (!bootRes.ok) {
         const msg = await parseProblemMessage(
           bootRes,
-          "暂时无法连接认证服务，请确认本地 core-api（18080）已启动，或复制目标网址后手动登录。",
+          "暂时无法连接登录服务，请稍后重试，或复制目标网址后手动前往登录。",
         );
         setHandoffError(msg);
         return;
@@ -431,7 +431,7 @@ export function HomeComposer({
 
       const bootData = (await bootRes.json()) as { csrf?: string };
       if (!bootData.csrf) {
-        setHandoffError("未获取到安全验证令牌（CSRF），已保留您的草稿，请稍后重试。");
+        setHandoffError("未获取到安全验证信息，已保留您的草稿，请稍后重试。");
         return;
       }
 
@@ -682,7 +682,6 @@ export function HomeComposer({
                 {restoredNotice ? (
                   <div className="composer-meta-bar">
                     <span className="composer-draft-pill">
-                      <span className="lk-status-dot lk-status-dot-ok" aria-hidden="true" />
                       <span>已恢复上次草稿</span>
                       <button type="button" className="composer-inline-link" onClick={handleResetDraft}>
                         清空
@@ -874,23 +873,19 @@ export function HomeComposer({
                       ? "预览 · 阅后即焚"
                       : "预览 · 个人主页"}
               </span>
-              <span className="live-pane-bar-dot" />
             </div>
             {activeTab === "url" ? (
               <div className="live-card live-card-url" key="pane-url" aria-live="polite">
                 <div className="live-card-head">
                   {preview ? (
-                    <StatusBadge
-                      tone="warn"
-                      icon="pending"
-                      label="本地预览 · 尚未公开"
-                      reason="登录后提交安全审核"
-                    />
-                  ) : (
-                    <span className="live-pulse-badge">
-                      <span className="lk-status-dot lk-status-dot-ok" aria-hidden="true" />
-                      <span>本地实时预览</span>
+                    <span
+                      className="site-tag site-tag-warn"
+                      title="登录后提交安全审核"
+                    >
+                      本地预览 · 尚未公开
                     </span>
+                  ) : (
+                    <span className="site-tag site-tag-neutral">本地实时预览</span>
                   )}
                   <span className="live-route-tag lk-mono">302 动态</span>
                 </div>
@@ -990,12 +985,8 @@ export function HomeComposer({
             {activeTab === "file" ? (
               <div className="live-card live-card-file" key="pane-file">
                 <div className="live-card-head">
-                  <span className="live-pulse-badge">
-                    <span
-                      className={`lk-status-dot ${fileShareEnabled ? "lk-status-dot-ok" : "lk-status-dot-warn"}`}
-                      aria-hidden="true"
-                    />
-                    <span>{fileShareEnabled ? "外链已开启 · 允许下载" : "外链已撤回 · 原文件保留"}</span>
+                  <span className={`site-tag ${fileShareEnabled ? "site-tag-ok" : "site-tag-warn"}`}>
+                    {fileShareEnabled ? "外链已开启 · 允许下载" : "外链已撤回 · 原文件保留"}
                   </span>
                   <span className="live-route-tag lk-mono">对象解耦</span>
                 </div>
@@ -1044,24 +1035,20 @@ export function HomeComposer({
             {activeTab === "text" ? (
               <div className="live-card live-card-text" key="pane-text">
                 <div className="live-card-head">
-                  <span className="live-pulse-badge">
-                    <span
-                      className={`lk-status-dot ${
-                        burnState === "destroyed"
-                          ? "lk-status-dot-danger"
-                          : burnState === "revealed"
-                            ? "lk-status-dot-ok"
-                            : "lk-status-dot-warn"
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <span>
-                      {burnState === "sealed"
-                        ? "已加密封存 · 待确认"
+                  <span
+                    className={`site-tag ${
+                      burnState === "destroyed"
+                        ? "site-tag-danger"
                         : burnState === "revealed"
-                          ? "已解密展示 · 仅此一次"
-                          : "已消融销毁 · 不可恢复"}
-                    </span>
+                          ? "site-tag-ok"
+                          : "site-tag-warn"
+                    }`}
+                  >
+                    {burnState === "sealed"
+                      ? "已加密封存 · 待确认"
+                      : burnState === "revealed"
+                        ? "已解密展示 · 仅此一次"
+                        : "已消融销毁 · 不可恢复"}
                   </span>
                   <span className="live-route-tag lk-mono">单次核销</span>
                 </div>
@@ -1098,10 +1085,7 @@ export function HomeComposer({
             {activeTab === "bio" ? (
               <div className="live-card live-card-bio" key="pane-bio">
                 <div className="live-card-head">
-                  <span className="live-pulse-badge">
-                    <span className="lk-status-dot lk-status-dot-ok" aria-hidden="true" />
-                    <span>3D 手机预览 · 移动光标倾斜</span>
-                  </span>
+                  <span className="site-tag site-tag-neutral">3D 手机预览 · 移动光标倾斜</span>
                   <span className="live-route-tag lk-mono">{bioPreviewTheme === "dark" ? "暗色主题" : "亮色主题"}</span>
                 </div>
 
@@ -1125,11 +1109,11 @@ export function HomeComposer({
                     </div>
                     <p className="live-phone-name">{bioName.trim() || "未命名主页"}</p>
                     <p className="live-phone-desc">{bioDesc.trim() || "在此实时展示主页简介。"}</p>
-                    <div className="live-phone-links">
-                      <span>精选作品目录</span>
-                      <span>开发者文档入口</span>
-                      <span>商务与合作联系</span>
-                    </div>
+                  <div className="live-phone-links">
+                    <span>精选作品目录</span>
+                    <span>开发者文档</span>
+                    <span>商务与合作联系</span>
+                  </div>
                   </div>
                 </div>
               </div>

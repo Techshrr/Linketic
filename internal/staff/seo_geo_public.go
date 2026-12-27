@@ -394,6 +394,7 @@ var (
 	htmlLinkTagRe     = regexp.MustCompile(`(?is)<link\b[^>]*>[ \t]*\r?\n?`)
 	htmlScriptTagRe   = regexp.MustCompile(`(?is)<script\b[^>]*>.*?</script>[ \t]*\r?\n?`)
 	htmlAttrNameRe    = regexp.MustCompile(`(?i)\sname\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+))`)
+	htmlAttrContentRe = regexp.MustCompile(`(?i)\scontent\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+))`)
 	htmlAttrPropRe    = regexp.MustCompile(`(?i)\sproperty\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+))`)
 	htmlAttrRelRe     = regexp.MustCompile(`(?i)\srel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+))`)
 	htmlAttrTypeRe    = regexp.MustCompile(`(?i)\stype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+))`)
@@ -515,7 +516,43 @@ func resolveSafeWebHTMLPath(distDir, reqPath string) (string, bool) {
 	return "", false
 }
 
+func extractRawHTMLAttrValue(re *regexp.Regexp, openTag string) string {
+	m := re.FindStringSubmatch(openTag)
+	if len(m) == 0 {
+		return ""
+	}
+	for i := 1; i < len(m); i++ {
+		if m[i] != "" {
+			return strings.TrimSpace(htmltpl.UnescapeString(m[i]))
+		}
+	}
+	return ""
+}
+
+func extractExistingTitleAndDesc(htmlContent string) (title, desc string) {
+	if m := htmlTitleTagRe.FindString(htmlContent); m != "" {
+		inner := strings.TrimPrefix(m, "<title>")
+		inner = strings.TrimSuffix(inner, "</title>")
+		if idx := strings.IndexByte(m, '>'); idx >= 0 {
+			if end := strings.LastIndex(strings.ToLower(m), "</title>"); end > idx {
+				inner = m[idx+1 : end]
+			}
+		}
+		title = strings.TrimSpace(htmltpl.UnescapeString(inner))
+	}
+	for _, tag := range htmlMetaTagRe.FindAllString(htmlContent, -1) {
+		if strings.EqualFold(extractHTMLAttrValue(htmlAttrNameRe, tag), "description") {
+			desc = extractRawHTMLAttrValue(htmlAttrContentRe, tag)
+			if desc != "" {
+				break
+			}
+		}
+	}
+	return title, desc
+}
+
 // InjectSEOIntoHTML 动态向官网静态 HTML <head> 注入最新 Meta、站长验证、OG/Twitter、Favicon 及 JSON-LD。
+// 对于非首页（normPath != "/"）且未配置单页 page_overrides 的内页，严格保留静态 HTML 原有的 <title> 和 <meta name="description">，避免全站内页被盖成首页标题。
 func InjectSEOIntoHTML(htmlContent, pagePath, brandName string, v settings.SEOValue, ba settings.BrandAssetsPublic, origin string) string {
 	normPath := pagePath
 	if normPath == "" {
@@ -525,6 +562,12 @@ func InjectSEOIntoHTML(htmlContent, pagePath, brandName string, v settings.SEOVa
 		normPath = strings.TrimRight(normPath, "/")
 	}
 
+	origTitle, origDesc := extractExistingTitleAndDesc(htmlContent)
+	isHome := normPath == "/"
+	hasOverrideTitle := false
+	hasOverrideDesc := false
+	hasOverrideKeywords := false
+
 	title := nonEmptyStr(v.SiteTitle, brandName)
 	keywords := v.MetaKeywords
 	description := v.MetaDescription
@@ -532,18 +575,37 @@ func InjectSEOIntoHTML(htmlContent, pagePath, brandName string, v settings.SEOVa
 		if ov.Path == normPath {
 			if strings.TrimSpace(ov.Title) != "" {
 				title = strings.TrimSpace(ov.Title)
+				hasOverrideTitle = true
 			}
 			if strings.TrimSpace(ov.Keywords) != "" {
 				keywords = strings.TrimSpace(ov.Keywords)
+				hasOverrideKeywords = true
 			}
 			if strings.TrimSpace(ov.Description) != "" {
 				description = strings.TrimSpace(ov.Description)
+				hasOverrideDesc = true
 			}
 			break
 		}
 	}
-	ogTitle := nonEmptyStr(v.OGTitle, title)
-	ogDesc := nonEmptyStr(v.OGDescription, description)
+	// 非首页且无单页覆盖时，保留静态内页自身的 <title> 与 <meta name="description">
+	if !isHome && !hasOverrideTitle && origTitle != "" {
+		title = origTitle
+	}
+	if !isHome && !hasOverrideDesc && origDesc != "" {
+		description = origDesc
+	}
+	if !isHome && !hasOverrideKeywords {
+		keywords = ""
+	}
+	ogTitle := title
+	if isHome || hasOverrideTitle {
+		ogTitle = nonEmptyStr(v.OGTitle, title)
+	}
+	ogDesc := description
+	if isHome || hasOverrideDesc {
+		ogDesc = nonEmptyStr(v.OGDescription, description)
+	}
 	ogImage := strings.TrimSpace(v.OGImageURL)
 	isDefaultOG := ogImage == "" || ogImage == "/og-card.png" || ogImage == origin+"/og-card.png"
 	if isDefaultOG && ba.OGImageURL != "" {

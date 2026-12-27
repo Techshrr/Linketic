@@ -291,7 +291,7 @@ export function DomainsPage() {
                 </span>
               </span>
               {quotaBlockedFree ? (
-                <StatusBadge tone="warn" icon="info" label="当前套餐不含自定义域名" />
+                <StatusBadge tone="warn" dot={false} label="当前套餐不含自定义域名" />
               ) : quotaExhausted ? (
                 <StatusBadge tone="warn" icon="warn" label="配额已用满" />
               ) : null}

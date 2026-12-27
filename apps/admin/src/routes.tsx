@@ -594,7 +594,7 @@ const jobsRoute = createRoute({
         endpoint="/api/v1/staff/jobs"
         requiredRoles={["ops"]}
         actions={[
-          { value: "retry", label: "幂等重试任务" },
+          { value: "retry", label: "重试任务" },
           { value: "cancel", label: "取消任务", tone: "danger" },
         ]}
       />

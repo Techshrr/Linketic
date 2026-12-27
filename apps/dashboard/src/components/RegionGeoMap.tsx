@@ -319,7 +319,7 @@ export function RegionGeoMap({
       {/* 头部标题与全球 / 中国切换 */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="text-sm font-semibold text-[var(--fg)]">区域分布</h3>
+          <h3 className="text-sm font-semibold text-[var(--fg)]">地图视图</h3>
           <p className="text-xs text-[var(--muted)]">
             支持全球与国内省份切换，点击地区查看明细
           </p>
@@ -429,10 +429,17 @@ export function RegionGeoMap({
                     })}
                   </g>
 
-                  {/* 有访问国家的经纬度微光圆点（确保新加坡/香港等小面积地区清晰可见且可交互） */}
+                  {/* 有访问国家的经纬度微光圆点（N07：跳过未知地区与 (0,0) 占位点） */}
                   <g>
                     {sortedCountries.map((c) => {
-                      if (!Number.isFinite(c.lat) || !Number.isFinite(c.lng)) return null;
+                      if (
+                        c.location_known === false ||
+                        !Number.isFinite(c.lat) ||
+                        !Number.isFinite(c.lng) ||
+                        (Math.abs(c.lat) < 0.001 && Math.abs(c.lng) < 0.001)
+                      ) {
+                        return null;
+                      }
                       const pt = worldProjection([c.lng, c.lat]);
                       if (!pt) return null;
                       const ratio = c.total / maxCountryTotal;
@@ -572,7 +579,7 @@ export function RegionGeoMap({
                     <span className="truncate text-[13px] font-semibold text-[var(--fg)]">
                       {detailSnapshot.name}
                     </span>
-                    <span className="lk-tabular rounded bg-[var(--tone-blue-bg)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--tone-blue-fg)]">
+                    <span className="lk-tabular rounded-[6px] bg-[var(--tone-blue-bg)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--tone-blue-fg)]">
                       {formatSharePct(detailSnapshot.share)}
                     </span>
                     {detailSnapshot.sourceLabel ? (
@@ -624,8 +631,8 @@ export function RegionGeoMap({
           </div>
         </div>
 
-        {/* 右侧 Top 区域进度排行 */}
-        <div className="flex flex-col justify-between gap-2 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-3.5">
+        {/* 右侧 Top 区域进度排行（无多余套娃边框） */}
+        <div className="flex flex-col justify-between gap-2 border-t border-[var(--line)] pt-3 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
           <div className="space-y-2.5">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-[var(--fg)]">

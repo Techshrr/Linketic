@@ -194,6 +194,12 @@ fi
 if [[ -n "${pgpassCheckLog ? toPosix(pgpassCheckLog) : ""}" && -n "\${PGPASSFILE:-}" && -f "\${PGPASSFILE:-}" ]]; then
   printf 'PGPASSFILE=%s EXISTS=1\\n' "$PGPASSFILE" >> "${pgpassCheckLog ? toPosix(pgpassCheckLog) : "/dev/null"}"
 fi
+if [[ "$*" == *"RETURNING id"* ]]; then
+  rid="$(printf '%s' "$*" | sed -nE "s/.*WHERE id='([0-9a-fA-F-]+)'.*/\\1/p")"
+  if [[ -n "$rid" ]]; then
+    printf '%s\\n' "$rid"
+  fi
+fi
 exit 0
 `,
   );
@@ -319,7 +325,7 @@ if (bashBin) {
         LINKETIC_CURRENT_VERSION: "1.1.3",
         LINKETIC_RUN_STATE_DIR: toPosix(s.stateDir),
       });
-      const res = runInSandbox(bashBin, ["--run-id", "drill-1", "--source", "upload", "--package", toPosix(pkgPath)], env);
+      const res = runInSandbox(bashBin, ["--run-id", "00000000-0000-4000-8000-000000000001", "--source", "upload", "--package", toPosix(pkgPath)], env);
       const oldStillIntact = fs.readFileSync(path.join(s.installRoot, "bin", "core-api"), "utf8") === "old-bin";
       const pass =
         res.status !== 0 &&
@@ -345,7 +351,7 @@ if (bashBin) {
         LINKETIC_HEALTH_TIMEOUT_SEC: "2",
         LINKETIC_RUN_STATE_DIR: toPosix(s.stateDir),
       });
-      const res = runInSandbox(bashBin, ["--run-id", "drill-2", "--source", "rollback", "--backup-path", toPosix(bakDir)], env);
+      const res = runInSandbox(bashBin, ["--run-id", "00000000-0000-4000-8000-000000000002", "--source", "rollback", "--backup-path", toPosix(bakDir)], env);
       const svcCalls = readCallLines(s.svcLog);
       const sqlLines = readCallLines(s.sqlLog);
       const lastSql = sqlLines[sqlLines.length - 1] || "";
@@ -375,7 +381,7 @@ if (bashBin) {
         LINKETIC_HEALTH_TIMEOUT_SEC: "2",
         LINKETIC_RUN_STATE_DIR: toPosix(s.stateDir),
       });
-      const res = runInSandbox(bashBin, ["--run-id", "drill-3", "--source", "rollback", "--backup-path", toPosix(bakDir)], env);
+      const res = runInSandbox(bashBin, ["--run-id", "00000000-0000-4000-8000-000000000003", "--source", "rollback", "--backup-path", toPosix(bakDir)], env);
       const svcCalls = readCallLines(s.svcLog);
       const sqlLines = readCallLines(s.sqlLog);
       const lastSql = sqlLines[sqlLines.length - 1] || "";
@@ -419,7 +425,7 @@ exit 0
         LINKETIC_HEALTH_TIMEOUT_SEC: "2",
         LINKETIC_RUN_STATE_DIR: toPosix(s.stateDir),
       });
-      const res = runInSandbox(bashBin, ["--run-id", "drill-4", "--source", "rollback", "--backup-path", toPosix(bakDir)], env);
+      const res = runInSandbox(bashBin, ["--run-id", "00000000-0000-4000-8000-000000000004", "--source", "rollback", "--backup-path", toPosix(bakDir)], env);
       const sqlLines = readCallLines(s.sqlLog);
       const lastSql = sqlLines[sqlLines.length - 1] || "";
       const pass =
@@ -463,7 +469,7 @@ exit 0
         LINKETIC_HEALTH_TIMEOUT_SEC: "5",
         LINKETIC_RUN_STATE_DIR: toPosix(s.stateDir),
       });
-      const res = runInSandbox(bashBin, ["--run-id", "drill-5", "--source", "rollback", "--backup-path", toPosix(bakDir)], env);
+      const res = runInSandbox(bashBin, ["--run-id", "00000000-0000-4000-8000-000000000005", "--source", "rollback", "--backup-path", toPosix(bakDir)], env);
       const sqlLines = readCallLines(s.sqlLog);
       const lastSql = sqlLines[sqlLines.length - 1] || "";
       const pass =
@@ -496,10 +502,10 @@ exit 0
         LINKETIC_CURRENT_VERSION: "1.1.3",
         LINKETIC_RUN_STATE_DIR: toPosix(s.stateDir),
       });
-      const res = runInSandbox(bashBin, ["--run-id", "drill-6", "--source", "upload", "--package", toPosix(pkgPath)], env);
+      const res = runInSandbox(bashBin, ["--run-id", "00000000-0000-4000-8000-000000000006", "--source", "upload", "--package", toPosix(pkgPath)], env);
       const sqlLines = readCallLines(s.sqlLog);
       const lastSql = sqlLines[sqlLines.length - 1] || "";
-      const stateFile = path.join(s.stateDir, "drill-6.status");
+      const stateFile = path.join(s.stateDir, "00000000-0000-4000-8000-000000000006.status");
       const stateContent = fs.existsSync(stateFile) ? fs.readFileSync(stateFile, "utf8") : "";
       const pass =
         res.status === 1 &&
@@ -525,7 +531,7 @@ exit 0
       const env = makeBaseEnv(s.mockBin, sandboxBin, s.installRoot, s.backupRoot, s.envFile, {
         LINKETIC_RUN_STATE_DIR: toPosix(s.stateDir),
       });
-      const res = runInSandbox(bashBin, ["--run-id", "drill-7", "--source", "upload", "--package", toPosix(missingPkg)], env);
+      const res = runInSandbox(bashBin, ["--run-id", "00000000-0000-4000-8000-000000000007", "--source", "upload", "--package", toPosix(missingPkg)], env);
       const sqlLines = readCallLines(s.sqlLog);
       const lastSql = sqlLines[sqlLines.length - 1] || "";
       const pass =
@@ -552,7 +558,7 @@ exit 0
       const env = makeBaseEnv(s.mockBin, sandboxBin, s.installRoot, s.backupRoot, s.envFile, {
         LINKETIC_RUN_STATE_DIR: toPosix(s.stateDir),
       });
-      const res = runInSandbox(bashBin, ["--run-id", "drill-8", "--source", "upload", "--package", toPosix(pkgPath), "--sha256", "0".repeat(64)], env);
+      const res = runInSandbox(bashBin, ["--run-id", "00000000-0000-4000-8000-000000000008", "--source", "upload", "--package", toPosix(pkgPath), "--sha256", "0".repeat(64)], env);
       const sqlLines = readCallLines(s.sqlLog);
       const lastSql = sqlLines[sqlLines.length - 1] || "";
       const pass =
@@ -619,10 +625,10 @@ exit 0
         LINKETIC_HEALTH_TIMEOUT_SEC: "5",
         LINKETIC_RUN_STATE_DIR: toPosix(s.stateDir),
       });
-      const res = runInSandbox(bashBin, ["--run-id", "drill-9", "--source", "upload", "--package", toPosix(pkgPath)], env);
+      const res = runInSandbox(bashBin, ["--run-id", "00000000-0000-4000-8000-000000000009", "--source", "upload", "--package", toPosix(pkgPath)], env);
       const argvText = fs.existsSync(s.argvLog) ? fs.readFileSync(s.argvLog, "utf8") : "";
       const pgpassLines = readCallLines(s.pgpassLog);
-      const stateFile = path.join(s.stateDir, "drill-9.status");
+      const stateFile = path.join(s.stateDir, "00000000-0000-4000-8000-000000000009.status");
       const stateContent = fs.existsSync(stateFile) ? fs.readFileSync(stateFile, "utf8") : "";
       // 验证临时 PGPASSFILE 已在退出时被彻底删除
       let pgpassPath = "";

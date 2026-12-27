@@ -91,6 +91,7 @@ export function InboxPage() {
           <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
             <StatusBadge
               tone={unreadCount > 0 ? "brand" : "neutral"}
+              dot={false}
               label={unreadCount > 0 ? `${unreadCount} 条未读` : "全部已读"}
             />
           </div>
@@ -138,6 +139,7 @@ export function InboxPage() {
                       <span className="font-semibold text-[var(--fg)]">{n.title}</span>
                       <StatusBadge
                         tone={n.read_at ? "neutral" : "brand"}
+                        dot={!n.read_at}
                         icon={n.read_at ? "ok" : "info"}
                         label={n.read_at ? "已读" : "未读"}
                       />

@@ -645,7 +645,7 @@ export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageP
                   (tagsQuery.data ?? []).map((t) => (
                     <span
                       key={t.id}
-                      className="inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--surface-subtle)] px-2.5 py-0.5 text-xs"
+                      className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--line)] bg-[var(--surface-subtle)] px-2.5 py-0.5 text-xs"
                     >
                       <span>{t.name}</span>
                       {canWrite ? (
@@ -688,7 +688,7 @@ export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageP
                   (foldersQuery.data ?? []).map((f) => (
                     <span
                       key={f.id}
-                      className="inline-flex items-center gap-1 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] px-2.5 py-0.5 text-xs"
+                      className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--line)] bg-[var(--surface-subtle)] px-2.5 py-0.5 text-xs"
                     >
                       {editingFolderId === f.id ? (
                         <form

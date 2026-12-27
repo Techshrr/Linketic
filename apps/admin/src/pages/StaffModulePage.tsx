@@ -88,6 +88,7 @@ const STATE_LABEL_MAP: Record<string, { label: string; tone: "ok" | "warn" | "da
   restricted: { label: "已限制", tone: "danger" },
   upheld: { label: "维持限制", tone: "danger" },
   failed: { label: "失败", tone: "danger" },
+  error: { label: "异常", tone: "danger" },
   blocked: { label: "已拦截", tone: "danger" },
   rejected: { label: "已拒绝", tone: "danger" },
   suppressed: { label: "已抑制", tone: "danger" },
@@ -277,7 +278,10 @@ function formatRowLabel(row: StaffRow, moduleKind: ModuleKind): string {
 }
 
 function formatFactLabel(key: string): string {
-  return FACT_LABEL_MAP[key] ?? key;
+  const FACT_KEY_EXTRA: Record<string, string> = {
+    target_changed: "目标地址是否变更",
+  };
+  return FACT_LABEL_MAP[key] ?? FACT_KEY_EXTRA[key] ?? key;
 }
 
 function formatFactValue(key: string, val: string, allFacts?: Record<string, string>): string {
@@ -1130,7 +1134,7 @@ export function StaffModulePage({
                               </div>
                             </td>
                             <td className="whitespace-nowrap px-3 py-3 align-top">
-                              <StatusBadge tone={sm.tone} icon="info" label={sm.label} />
+                              <StatusBadge tone={sm.tone} label={sm.label} dot={!isAuditModule} />
                             </td>
                             <td className="min-w-[160px] max-w-[300px] px-3 py-3 align-top text-xs leading-relaxed text-[var(--muted)]">
                               <div className="line-clamp-2 break-words" title={summaryText}>
@@ -1192,7 +1196,7 @@ export function StaffModulePage({
 
               {!selected ? (
                 <p className="py-4 text-xs leading-relaxed text-[var(--muted)]">
-                  点击左侧任意记录行可查看白名单脱敏摘要并执行受控操作。所有操作均写入不可篡改审计流水。
+                  点击左侧任意记录行可查看脱敏详情并执行受控操作，所有操作均记录至安全审计。
                 </p>
               ) : (
                 <div className="space-y-4">

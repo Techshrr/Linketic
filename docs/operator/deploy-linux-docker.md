@@ -141,8 +141,8 @@ bash ./docker-ctl.sh admin-init
 | --- | --- |
 | 静默校验 / 查看状态 / 版本 | `bash ./docker-ctl.sh check` / `status` / `version` |
 | 查看脱敏日志（默认最近 100 行） | `bash ./docker-ctl.sh logs core-api`（可换 `edge-router`/`worker`/`analytics-worker`） |
-| 刷新静态站域名并平滑重启网关 | `bash ./docker-ctl.sh apply-domain` |
-| 备份 PostgreSQL 与配置元信息 | `bash ./docker-ctl.sh backup` |
+| 刷新静态站域名并重建业务服务 | `bash ./docker-ctl.sh apply-domain`（重跑 `init` 刷新三端静态站并重建 `core-api`/`edge-router`/`worker`/`analytics-worker`/`gateway`） |
+| 备份 PostgreSQL 与配置元信息 | `bash ./docker-ctl.sh backup`（自动识别内置或外接 PostgreSQL） |
 | 核验备份归档完整性 | `bash ./docker-ctl.sh verify-backup <备份文件>` |
 | 恢复备份到当前空库 | `bash ./docker-ctl.sh restore <备份文件>` |
 | 保留数据升级（如 `v1.1.6` / `v1.1.7` → `v1.2.0`） | 先 `backup` → 解压新 bundle（勿覆盖 `.env`）并 `docker load` → 补齐 `S3_PUBLIC_HOST`/`S3_PUBLIC_ENDPOINT` → `bash ./docker-ctl.sh upgrade linketic/linketic:1.2.0`（自带网关加 `USE_GATEWAY=1`） |

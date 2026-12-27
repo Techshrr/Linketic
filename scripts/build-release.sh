@@ -11,6 +11,7 @@ VERSION=""
 CHANNEL="stable"
 CHANGELOG="版本升级与独立安装发布包"
 INCLUDE_STATIC=0
+INCLUDE_MANUAL=0
 SCHEMA_COMPAT="backward_compatible"
 
 while [[ $# -gt 0 ]]; do
@@ -19,6 +20,7 @@ while [[ $# -gt 0 ]]; do
     --channel) CHANNEL="$2"; shift 2 ;;
     --changelog) CHANGELOG="$2"; shift 2 ;;
     --include-static) INCLUDE_STATIC=1; shift ;;
+    --include-manual) INCLUDE_MANUAL=1; shift ;;
     --schema-compatibility) SCHEMA_COMPAT="$2"; shift 2 ;;
     *) echo "未知参数: $1" >&2; exit 2 ;;
   esac
@@ -150,6 +152,17 @@ ARCHIVE="$OUT_DIR/linketic-v${VERSION}-linux-amd64.tar.gz"
 tar -czf "$ARCHIVE" -C "$STAGE" .
 HASH="$(sha256sum "$ARCHIVE" | awk '{print $1}')"
 printf '%s  %s\n' "$HASH" "$(basename "$ARCHIVE")" > "$OUT_DIR/SHA256SUMS"
+if [[ "$INCLUDE_MANUAL" -eq 1 ]]; then
+  MANUAL_NAME="Linketic-v${VERSION}-operator-manual-zh.html"
+  MANUAL_SRC="$ROOT/dist/manual/${MANUAL_NAME}"
+  if [[ ! -f "$MANUAL_SRC" ]]; then
+    echo "错误：缺少离线手册产物 ${MANUAL_SRC}，请先运行 node scripts/build-operator-manual.mjs" >&2
+    exit 1
+  fi
+  cp "$MANUAL_SRC" "$OUT_DIR/${MANUAL_NAME}"
+  MANUAL_HASH="$(sha256sum "$OUT_DIR/${MANUAL_NAME}" | awk '{print $1}')"
+  printf '%s  %s\n' "$MANUAL_HASH" "$MANUAL_NAME" >> "$OUT_DIR/SHA256SUMS"
+fi
 echo "构建完成: $ARCHIVE"
 echo "版本: ${VERSION} (commit=${COMMIT}, schema=v${MAX_SCHEMA})"
 echo "SHA256: $HASH"
