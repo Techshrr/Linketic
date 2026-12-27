@@ -1,7 +1,8 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
 
-const appOrigin = (import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173").replace(/\/$/, "");
+const explicitAppOrigin = (import.meta.env.PUBLIC_APP_ORIGIN || "").trim();
+const appOrigin = (explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:5173" : "")).replace(/\/$/, "");
 const ticketsHref = `${appOrigin}/tickets`;
 const explicitSiteOrigin = (import.meta.env.PUBLIC_SITE_ORIGIN || "").trim();
 const isLocalPreview =
@@ -37,7 +38,7 @@ const isLocalPreview =
         提交工单时将自动记录当前客户端 IP 以便安全排查，并通过事务邮件实时同步工单受理、回复与结单进度。请勿在工单正文中粘贴登录口令、私钥或完整银行卡号。
       </p>
       <div class="ticket-guide-actions">
-        <a href={ticketsHref} class="lk-btn lk-btn-primary">
+        <a href={ticketsHref} data-app-path="/tickets" class="lk-btn lk-btn-primary">
           <span class="lk-btn-label">前往控制台提交工单</span>
         </a>
         <a href="/help" class="lk-btn lk-btn-secondary">查阅帮助中心</a>

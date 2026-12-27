@@ -2,11 +2,89 @@ import { useEffect, useRef } from "react";
 
 const LIGHT_BG: [number, number, number] = [244, 246, 250]; // #f4f6fa
 const DARK_BG: [number, number, number] = [8, 9, 10]; // #08090a
-const LIGHT_TINT_A: [number, number, number] = [79, 70, 229]; // #4f46e5
-const LIGHT_TINT_B: [number, number, number] = [14, 165, 233]; // #0ea5e9
-const DARK_TINT_A: [number, number, number] = [59, 130, 246]; // #3b82f6
-const DARK_TINT_B: [number, number, number] = [129, 140, 248]; // #818cf8
-const THEME_TRANSITION_MS = 280;
+
+interface AuroraOrb {
+  bx: number;
+  by: number;
+  ax: number;
+  ay: number;
+  fx: number;
+  fy: number;
+  phase: number;
+  radius: number;
+  parallax: number;
+  lightColor: [number, number, number];
+  darkColor: [number, number, number];
+  lightAlpha: number;
+  darkAlpha: number;
+}
+
+/** 四层丝绸极光光团：品牌蓝 / 靛青 / 天青 / 浅紫微光 */
+const AURORA_ORBS: readonly AuroraOrb[] = [
+  {
+    bx: 0.24,
+    by: 0.14,
+    ax: 0.11,
+    ay: 0.08,
+    fx: 0.22,
+    fy: 0.17,
+    phase: 0.0,
+    radius: 0.56,
+    parallax: 0.045,
+    lightColor: [59, 130, 246], // 品牌蓝
+    darkColor: [59, 130, 246],
+    lightAlpha: 0.16,
+    darkAlpha: 0.24,
+  },
+  {
+    bx: 0.72,
+    by: 0.16,
+    ax: 0.12,
+    ay: 0.09,
+    fx: 0.19,
+    fy: 0.23,
+    phase: 2.1,
+    radius: 0.52,
+    parallax: -0.055,
+    lightColor: [99, 102, 241], // 靛青
+    darkColor: [99, 102, 241],
+    lightAlpha: 0.13,
+    darkAlpha: 0.22,
+  },
+  {
+    bx: 0.52,
+    by: 0.34,
+    ax: 0.15,
+    ay: 0.1,
+    fx: 0.15,
+    fy: 0.21,
+    phase: 4.2,
+    radius: 0.48,
+    parallax: 0.032,
+    lightColor: [14, 165, 233], // 天青
+    darkColor: [14, 165, 233],
+    lightAlpha: 0.11,
+    darkAlpha: 0.18,
+  },
+  {
+    bx: 0.84,
+    by: 0.72,
+    ax: 0.1,
+    ay: 0.11,
+    fx: 0.16,
+    fy: 0.14,
+    phase: 1.3,
+    radius: 0.44,
+    parallax: -0.028,
+    lightColor: [129, 140, 248], // 柔和暮蓝
+    darkColor: [129, 140, 248],
+    lightAlpha: 0.075,
+    darkAlpha: 0.13,
+  },
+];
+
+const THEME_TRANSITION_MS = 320;
+const RENDER_SCALE = 0.5; // 超柔和光场采用半分辨率渲染，丝滑且极低 GPU/CPU 消耗
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
@@ -18,11 +96,11 @@ function readTheme(): "light" | "dark" {
 }
 
 /**
- * 克制丝绸光场画布（Linketic v1.1.9 2.0）：
- * - 浅色：温润微冷画布 (#f8fafc) + 顶部柔和有边界的丝绸光场
- * - 深色：曜石黑 (#08090a) + 顶部羽化柔光束，零赛博彩虹霓虹
- * - 静止零 rAF 耗电，仅明暗切换时做 280ms 指数缓出插值
- * - 尊重 prefers-reduced-motion: reduce
+ * 实时流动呼吸极光光场（Linketic v1.2.1）：
+ * - 多层品牌蓝 / 靛青 / 天青丝绸极光柔和缓慢漂移 + 细腻光脉动
+ * - 桌面精细指针柔和视差跟随（低耗阻尼插值）
+ * - 浅色清透高级、深色曜石通透不刺眼，绝无刺眼霓虹色
+ * - 页面隐藏或 prefers-reduced-motion 自动暂停（零后台耗电）
  */
 export function AmbientCanvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -30,22 +108,20 @@ export function AmbientCanvas() {
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) return;
 
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const finePointer = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
 
-    let width = window.innerWidth;
-    let height = window.innerHeight;
-    let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    let width = Math.max(1, Math.floor(window.innerWidth * RENDER_SCALE));
+    let height = Math.max(1, Math.floor(window.innerHeight * RENDER_SCALE));
 
     const resize = () => {
-      width = window.innerWidth;
-      height = window.innerHeight;
-      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      canvas.width = Math.max(1, Math.floor(width * dpr));
-      canvas.height = Math.max(1, Math.floor(height * dpr));
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      width = Math.max(1, Math.floor(window.innerWidth * RENDER_SCALE));
+      height = Math.max(1, Math.floor(window.innerHeight * RENDER_SCALE));
+      canvas.width = width;
+      canvas.height = height;
     };
     resize();
 
@@ -53,8 +129,15 @@ export function AmbientCanvas() {
     let targetDarkMix = darkMix;
     let transitionStartMix = darkMix;
     let transitionStartTime = 0;
+
+    let pointerX = 0;
+    let pointerY = 0;
+    let smoothPX = 0;
+    let smoothPY = 0;
+
     let rafId = 0;
     let stopped = false;
+    const startTime = performance.now();
 
     const drawFrame = (now: number) => {
       if (darkMix !== targetDarkMix) {
@@ -65,62 +148,74 @@ export function AmbientCanvas() {
         if (progress >= 1) darkMix = targetDarkMix;
       }
 
+      smoothPX = lerp(smoothPX, pointerX, 0.045);
+      smoothPY = lerp(smoothPY, pointerY, 0.045);
+
       const bgR = Math.round(lerp(LIGHT_BG[0], DARK_BG[0], darkMix));
       const bgG = Math.round(lerp(LIGHT_BG[1], DARK_BG[1], darkMix));
       const bgB = Math.round(lerp(LIGHT_BG[2], DARK_BG[2], darkMix));
+      ctx.globalCompositeOperation = "source-over";
       ctx.fillStyle = `rgb(${bgR}, ${bgG}, ${bgB})`;
       ctx.fillRect(0, 0, width, height);
 
-      // 主光场：顶部居中柔和羽化光束
-      const aR = Math.round(lerp(LIGHT_TINT_A[0], DARK_TINT_A[0], darkMix));
-      const aG = Math.round(lerp(LIGHT_TINT_A[1], DARK_TINT_A[1], darkMix));
-      const aB = Math.round(lerp(LIGHT_TINT_A[2], DARK_TINT_A[2], darkMix));
-      const alphaA = lerp(0.068, 0.115, darkMix);
-      const radiusA = Math.max(420, Math.min(width * 0.78, 980));
-      const gradA = ctx.createRadialGradient(
-        width * 0.5,
-        -radiusA * 0.18,
-        0,
-        width * 0.5,
-        0,
-        radiusA,
-      );
-      gradA.addColorStop(0, `rgba(${aR}, ${aG}, ${aB}, ${alphaA.toFixed(3)})`);
-      gradA.addColorStop(0.55, `rgba(${aR}, ${aG}, ${aB}, ${(alphaA * 0.34).toFixed(3)})`);
-      gradA.addColorStop(1, `rgba(${aR}, ${aG}, ${aB}, 0)`);
-      ctx.fillStyle = gradA;
-      ctx.fillRect(0, 0, width, Math.min(height, radiusA));
+      const t = reducedMotion ? 0 : (now - startTime) * 0.00055;
+      const baseDim = Math.max(width, height);
 
-      // 次光场：右上极淡微冷靛蓝平衡，增添纸张/光学层次而不刺眼
-      const bR = Math.round(lerp(LIGHT_TINT_B[0], DARK_TINT_B[0], darkMix));
-      const bG = Math.round(lerp(LIGHT_TINT_B[1], DARK_TINT_B[1], darkMix));
-      const bB = Math.round(lerp(LIGHT_TINT_B[2], DARK_TINT_B[2], darkMix));
-      const alphaB = lerp(0.036, 0.055, darkMix);
-      const radiusB = Math.max(320, Math.min(width * 0.52, 640));
-      const gradB = ctx.createRadialGradient(
-        width * 0.82,
-        -radiusB * 0.08,
-        0,
-        width * 0.82,
-        radiusB * 0.05,
-        radiusB,
-      );
-      gradB.addColorStop(0, `rgba(${bR}, ${bG}, ${bB}, ${alphaB.toFixed(3)})`);
-      gradB.addColorStop(1, `rgba(${bR}, ${bG}, ${bB}, 0)`);
-      ctx.fillStyle = gradB;
-      ctx.fillRect(0, 0, width, Math.min(height, radiusB));
+      // 多层极光丝绸光团柔和呼吸与飘动
+      for (const orb of AURORA_ORBS) {
+        const ox =
+          (orb.bx +
+            Math.sin(t * orb.fx * 2.2 + orb.phase) * orb.ax +
+            Math.cos(t * orb.fy * 1.15 + orb.phase * 0.7) * (orb.ax * 0.35) +
+            smoothPX * orb.parallax) *
+          width;
+        const oy =
+          (orb.by +
+            Math.cos(t * orb.fy * 2.1 + orb.phase * 1.1) * orb.ay +
+            Math.sin(t * orb.fx * 1.3 + orb.phase * 0.5) * (orb.ay * 0.3) +
+            smoothPY * orb.parallax) *
+          height;
+
+        const pulse = 1 + Math.sin(t * 1.8 + orb.phase * 1.4) * 0.14;
+        const r = baseDim * orb.radius * pulse;
+        const cR = Math.round(lerp(orb.lightColor[0], orb.darkColor[0], darkMix));
+        const cG = Math.round(lerp(orb.lightColor[1], orb.darkColor[1], darkMix));
+        const cB = Math.round(lerp(orb.lightColor[2], orb.darkColor[2], darkMix));
+        const alpha = lerp(orb.lightAlpha, orb.darkAlpha, darkMix) * (0.9 + Math.sin(t * 1.5 + orb.phase) * 0.1);
+
+        const grad = ctx.createRadialGradient(ox, oy, 0, ox, oy, r);
+        grad.addColorStop(0, `rgba(${cR}, ${cG}, ${cB}, ${alpha.toFixed(4)})`);
+        grad.addColorStop(0.45, `rgba(${cR}, ${cG}, ${cB}, ${(alpha * 0.42).toFixed(4)})`);
+        grad.addColorStop(1, `rgba(${cR}, ${cG}, ${cB}, 0)`);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, width, height);
+      }
+
+      // 顶部丝绸流动高光带（轻盈斜向呼吸扫掠）
+      if (!reducedMotion) {
+        const bandX = width * (0.5 + Math.sin(t * 0.85) * 0.28);
+        const bandR = baseDim * 0.42;
+        const bandAlpha = lerp(0.06, 0.11, darkMix);
+        const bandGrad = ctx.createRadialGradient(bandX, -bandR * 0.15, 0, bandX, height * 0.08, bandR);
+        bandGrad.addColorStop(0, `rgba(147, 197, 253, ${bandAlpha.toFixed(4)})`);
+        bandGrad.addColorStop(0.6, `rgba(165, 180, 252, ${(bandAlpha * 0.35).toFixed(4)})`);
+        bandGrad.addColorStop(1, "rgba(147, 197, 253, 0)");
+        ctx.fillStyle = bandGrad;
+        ctx.fillRect(0, 0, width, height * 0.65);
+      }
     };
 
-    const startTransition = () => {
+    const scheduleFrame = () => {
       if (stopped || rafId !== 0 || document.hidden) return;
-      const tick = (now: number) => {
-        rafId = 0;
-        drawFrame(now);
-        if (!stopped && !document.hidden && darkMix !== targetDarkMix) {
-          rafId = window.requestAnimationFrame(tick);
-        }
-      };
       rafId = window.requestAnimationFrame(tick);
+    };
+
+    const tick = (now: number) => {
+      rafId = 0;
+      drawFrame(now);
+      if (!stopped && !document.hidden && (!reducedMotion || darkMix !== targetDarkMix)) {
+        scheduleFrame();
+      }
     };
 
     const syncThemeTarget = (nextTheme?: string) => {
@@ -135,7 +230,7 @@ export function AmbientCanvas() {
         darkMix = targetDarkMix;
         drawFrame(performance.now());
       } else {
-        startTransition();
+        scheduleFrame();
       }
     };
 
@@ -144,21 +239,47 @@ export function AmbientCanvas() {
       syncThemeTarget(detail?.theme);
     };
 
-    const observer = new MutationObserver(() => syncThemeTarget());
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-theme"],
-    });
+    const onPointerMove = (event: PointerEvent) => {
+      if (!finePointer || event.pointerType === "touch") return;
+      const vw = Math.max(1, window.innerWidth);
+      const vh = Math.max(1, window.innerHeight);
+      pointerX = (event.clientX / vw) * 2 - 1;
+      pointerY = (event.clientY / vh) * 2 - 1;
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (rafId !== 0) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else if (!reducedMotion || darkMix !== targetDarkMix) {
+        scheduleFrame();
+      }
+    };
 
     const onResize = () => {
       resize();
       drawFrame(performance.now());
     };
 
+    const observer = new MutationObserver(() => syncThemeTarget());
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
+
     window.addEventListener("lk-theme-change", onThemeEvent);
     window.addEventListener("resize", onResize, { passive: true });
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    if (finePointer && !reducedMotion) {
+      window.addEventListener("pointermove", onPointerMove, { passive: true });
+    }
 
     drawFrame(performance.now());
+    if (!reducedMotion && !document.hidden) {
+      scheduleFrame();
+    }
 
     return () => {
       stopped = true;
@@ -166,6 +287,8 @@ export function AmbientCanvas() {
       observer.disconnect();
       window.removeEventListener("lk-theme-change", onThemeEvent);
       window.removeEventListener("resize", onResize);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pointermove", onPointerMove);
     };
   }, []);
 

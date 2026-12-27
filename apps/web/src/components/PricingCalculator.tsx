@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Alert, Button, StatusBadge } from "@linketic/ui";
+import { resolveSafeAppOrigin } from "../lib/meta";
 
 export interface PlanLimits {
   creations: number | null;
@@ -26,9 +27,12 @@ export interface PlanDraft {
   tier: "free" | "lite" | "pro" | "business" | "enterprise" | string;
   revision: number;
   limits: PlanLimits;
-  prices: {
+  prices?: {
     USD?: PlanPricePair;
     CNY?: PlanPricePair;
+    usd?: PlanPricePair;
+    cny?: PlanPricePair;
+    [key: string]: PlanPricePair | undefined;
   };
 }
 
@@ -44,6 +48,158 @@ const TIER_META: Record<string, { name: string; tagline: string; featured?: bool
   business: { name: "商业版", tagline: "适合大规模分发、大容量存储与导出分析。" },
   enterprise: { name: "企业版", tagline: "适合企业定制配额、专属协议与签约交付。", enterprise: true },
 };
+
+function parseNullableNumber(raw: unknown, fallback: number | null): number | null {
+  if (raw === null || raw === "unlimited") return null;
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (typeof raw === "string") {
+    const t = raw.trim().toLowerCase();
+    if (!t || t === "unlimited" || t === "null") return null;
+    const n = Number(t);
+    if (Number.isFinite(n)) return n;
+  }
+  return fallback;
+}
+
+function parseBool(raw: unknown, fallback: boolean): boolean {
+  if (typeof raw === "boolean") return raw;
+  if (typeof raw === "string") {
+    const t = raw.trim().toLowerCase();
+    if (t === "true" || t === "1") return true;
+    if (t === "false" || t === "0") return false;
+  }
+  return fallback;
+}
+
+function normalizePricePair(raw: unknown): PlanPricePair | null {
+  if (!raw || typeof raw !== "object") return null;
+  const rec = raw as Record<string, unknown>;
+  const m = Number(rec.month);
+  const y = Number(rec.year);
+  if (!Number.isFinite(m) && !Number.isFinite(y)) return null;
+  const month = Number.isFinite(m) ? Math.max(0, Math.round(m)) : 0;
+  const year = Number.isFinite(y) ? Math.max(0, Math.round(y)) : month * 12;
+  return { month, year };
+}
+
+/** 大小写不敏感地安全读取币种价格对，避免接口字段差异或空对象崩溃 */
+function resolvePricePair(plan: PlanDraft, currency: Currency): PlanPricePair | null {
+  const prices = plan?.prices;
+  if (!prices || typeof prices !== "object") return null;
+  const upper = currency.toUpperCase();
+  const lower = currency.toLowerCase();
+  const direct = prices[upper] ?? prices[lower];
+  if (direct) return normalizePricePair(direct);
+  for (const [k, v] of Object.entries(prices)) {
+    if (k.toUpperCase() === upper) {
+      return normalizePricePair(v);
+    }
+  }
+  return null;
+}
+
+/**
+ * 将服务端 /api/v1/plans 返回项安全合并进基准套餐配置：
+ * - 兼容服务端将 limits 返回为字符串（"unlimited" / "true" / 数字串）
+ * - 兼容服务端仅返回 price_minor + currency + period 而不含 prices 映射的情况
+ * - 绝不覆盖丢失 CNY/USD 月年付价格结构
+ */
+function mergeApiPlans(basePlans: PlanDraft[], apiItems: unknown[]): PlanDraft[] {
+  const baseByTier = new Map<string, PlanDraft>();
+  for (const p of basePlans) {
+    baseByTier.set(String(p.tier).toLowerCase(), p);
+  }
+
+  const merged: PlanDraft[] = [];
+  for (const rawItem of apiItems) {
+    if (!rawItem || typeof rawItem !== "object") continue;
+    const item = rawItem as Record<string, unknown>;
+    const tierKey = typeof item.tier === "string" ? item.tier.trim().toLowerCase() : "";
+    if (!tierKey) continue;
+    const base = baseByTier.get(tierKey);
+
+    const rawLimits =
+      item.limits && typeof item.limits === "object"
+        ? (item.limits as Record<string, unknown>)
+        : {};
+    const baseLimits: PlanLimits = base?.limits ?? {
+      creations: null,
+      bytes_stored: null,
+      bytes_file: null,
+      bytes_egress: null,
+      domains: null,
+      bio: null,
+      days: null,
+      seats: null,
+      rpm: null,
+      smart: false,
+      hide_brand: false,
+      csv: false,
+    };
+
+    const nextLimits: PlanLimits = {
+      creations: parseNullableNumber(rawLimits.creations, baseLimits.creations),
+      bytes_stored: parseNullableNumber(rawLimits.bytes_stored, baseLimits.bytes_stored),
+      bytes_file: parseNullableNumber(rawLimits.bytes_file, baseLimits.bytes_file),
+      bytes_egress: parseNullableNumber(rawLimits.bytes_egress, baseLimits.bytes_egress),
+      domains: parseNullableNumber(rawLimits.domains, baseLimits.domains),
+      bio: parseNullableNumber(rawLimits.bio, baseLimits.bio),
+      days: parseNullableNumber(rawLimits.days, baseLimits.days),
+      seats: parseNullableNumber(rawLimits.seats, baseLimits.seats),
+      rpm: parseNullableNumber(rawLimits.rpm, baseLimits.rpm),
+      smart: parseBool(rawLimits.smart, baseLimits.smart),
+      hide_brand: parseBool(rawLimits.hide_brand, baseLimits.hide_brand),
+      csv: parseBool(rawLimits.csv, baseLimits.csv),
+    };
+
+    const nextPrices: Record<string, PlanPricePair | undefined> = {
+      ...(base?.prices ?? {}),
+    };
+
+    if (item.prices && typeof item.prices === "object") {
+      for (const [k, v] of Object.entries(item.prices as Record<string, unknown>)) {
+        const pair = normalizePricePair(v);
+        if (pair) {
+          nextPrices[k.toUpperCase()] = pair;
+        }
+      }
+    }
+
+    // 兼容单币种字段（price_minor / currency / period）
+    if (typeof item.price_minor === "number" && Number.isFinite(item.price_minor)) {
+      const cur =
+        typeof item.currency === "string" && item.currency.trim()
+          ? item.currency.trim().toUpperCase()
+          : "USD";
+      const existing = nextPrices[cur];
+      const minor = Math.max(0, Math.round(item.price_minor));
+      if (item.period === "year") {
+        nextPrices[cur] = {
+          month: existing?.month ?? Math.round(minor / 12),
+          year: minor,
+        };
+      } else {
+        nextPrices[cur] = {
+          month: minor,
+          year: existing?.year ?? Math.round(minor * 12 * 0.8),
+        };
+      }
+    }
+
+    merged.push({
+      id: typeof item.id === "string" && item.id.trim() ? item.id.trim() : base?.id ?? tierKey,
+      tier: tierKey,
+      revision:
+        typeof item.revision === "number" && Number.isFinite(item.revision)
+          ? item.revision
+          : base?.revision ?? 1,
+      limits: nextLimits,
+      prices: nextPrices,
+    });
+  }
+
+  return merged.length > 0 ? merged : basePlans;
+}
 
 function formatDecimalBytes(bytes: number | null): string {
   if (bytes === null) return "按协议定制";
@@ -64,7 +220,8 @@ function formatLimitCount(val: number | null, suffix = ""): string {
 }
 
 function formatMoney(minor: number, currency: Currency): string {
-  const major = minor / 100;
+  const safeMinor = Number.isFinite(minor) ? minor : 0;
+  const major = safeMinor / 100;
   const formatted = Number.isInteger(major) ? String(major) : major.toFixed(2);
   return currency === "CNY" ? `¥${formatted}` : `$${formatted}`;
 }
@@ -76,42 +233,37 @@ export interface PricingCalculatorProps {
 
 export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculatorProps) {
   const [plans, setPlans] = useState<PlanDraft[]>(initialPlans);
-  const [dataSource, setDataSource] = useState<"local" | "api" | "fallback">("local");
   const [cycle, setCycle] = useState<Cycle>("year");
   const [currency, setCurrency] = useState<Currency>("CNY");
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [effectiveAppOrigin, setEffectiveAppOrigin] = useState(appOrigin);
 
   useEffect(() => {
-    const rc = (window as Window & { __LINKETIC_CONFIG__?: { appOrigin?: string } }).__LINKETIC_CONFIG__;
-    if (rc && typeof rc.appOrigin === "string" && rc.appOrigin.trim()) {
-      setEffectiveAppOrigin(rc.appOrigin.trim());
-    }
-  }, []);
+    setEffectiveAppOrigin(resolveSafeAppOrigin(appOrigin));
+  }, [appOrigin]);
 
-  const normalizedOrigin = effectiveAppOrigin.replace(/\/$/, "");
+  const normalizedOrigin = effectiveAppOrigin.replace(/\/+$/, "");
   const loginHref = `${normalizedOrigin}/login`;
 
-  // 默认走同源 /api/v1/plans，避免跨域请求控制面域名触发 CORS；离线或纯静态预览时平滑回退本地草案
+  // 同源拉取 /api/v1/plans，并将返回项安全合并至初始套餐表（保持完整月/年付币种价格结构）
   useEffect(() => {
     let cancelled = false;
     fetch("/api/v1/plans", { headers: { Accept: "application/json" } })
       .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return (await res.json()) as { items?: PlanDraft[] };
+        if (!res.ok) return null;
+        return (await res.json()) as { items?: unknown[] };
       })
       .then((data) => {
         if (cancelled || !data?.items || !Array.isArray(data.items) || data.items.length === 0) return;
-        setPlans(data.items);
-        setDataSource("api");
+        setPlans(mergeApiPlans(initialPlans, data.items));
       })
       .catch(() => {
-        if (!cancelled) setDataSource("fallback");
+        // 静默保留默认套餐配置，绝不打断页面交互或输出开发腔提示
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [initialPlans]);
 
   const handleSelectPlan = (plan: PlanDraft) => {
     const meta = TIER_META[plan.tier] ?? { name: plan.tier };
@@ -120,7 +272,7 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
       return;
     }
 
-    const pair = plan.prices[currency];
+    const pair = resolvePricePair(plan, currency);
     const amountMinor = pair ? (cycle === "year" ? pair.year : pair.month) : 0;
     const intent = {
       plan_id: plan.id,
@@ -169,42 +321,29 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
           </button>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-          <StatusBadge
-            tone={dataSource === "fallback" ? "warn" : "neutral"}
-            icon={dataSource === "fallback" ? "warn" : "info"}
-            label={
-              dataSource === "api"
-                ? "已读取服务端草案"
-                : dataSource === "fallback"
-                  ? "服务端不可达 · 使用本地草案"
-                  : "本地草案配置"
-            }
-          />
-          <div
-            className="segmented-sliding"
-            role="group"
-            aria-label="选择展示币种"
-            style={{ ["--seg-idx" as string]: currency === "CNY" ? 0 : 1 }}
+        <div
+          className="segmented-sliding"
+          role="group"
+          aria-label="选择展示币种"
+          style={{ ["--seg-idx" as string]: currency === "CNY" ? 0 : 1 }}
+        >
+          <span className="segmented-sliding-thumb" aria-hidden="true" />
+          <button
+            type="button"
+            className="segmented-sliding-btn"
+            aria-pressed={currency === "CNY"}
+            onClick={() => setCurrency("CNY")}
           >
-            <span className="segmented-sliding-thumb" aria-hidden="true" />
-            <button
-              type="button"
-              className="segmented-sliding-btn"
-              aria-pressed={currency === "CNY"}
-              onClick={() => setCurrency("CNY")}
-            >
-              人民币 CNY
-            </button>
-            <button
-              type="button"
-              className="segmented-sliding-btn"
-              aria-pressed={currency === "USD"}
-              onClick={() => setCurrency("USD")}
-            >
-              美元 USD
-            </button>
-          </div>
+            人民币 CNY
+          </button>
+          <button
+            type="button"
+            className="segmented-sliding-btn"
+            aria-pressed={currency === "USD"}
+            onClick={() => setCurrency("USD")}
+          >
+            美元 USD
+          </button>
         </div>
       </div>
 
@@ -214,7 +353,7 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
             <p style={{ margin: "0 0 10px" }}>{savedNotice}</p>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <a href={loginHref} className="lk-btn lk-btn-primary lk-btn-sm">
-                前往登录并确认空间
+                <span className="lk-btn-label">前往登录并确认空间</span>
               </a>
               <Button variant="ghost" size="sm" onClick={() => setSavedNotice(null)}>
                 知道了
@@ -232,7 +371,7 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
               name: plan.tier,
               tagline: "按空间配额计费。",
             };
-            const pair = plan.prices[currency];
+            const pair = resolvePricePair(plan, currency);
             const displayMinor = pair
               ? cycle === "year"
                 ? Math.round(pair.year / 12)
@@ -255,18 +394,18 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
 
                 <div className="plan-price-wrap" key={`${cycle}-${currency}`}>
                   <div className="plan-price lk-tabular">
-                    {formatMoney(displayMinor, currency)}
-                    <span className="plan-price-unit">/ 月</span>
+                    {pair ? formatMoney(displayMinor, currency) : "暂未定价"}
+                    {pair ? <span className="plan-price-unit">/ 月</span> : null}
                   </div>
                   <p className="plan-price-sub lk-tabular">
                     {pair
                       ? cycle === "year"
                         ? pair.year > 0
                           ? `年付总额：${formatMoney(yearTotalMinor, currency)}/年`
-                          : "永久免费沙箱配额"
+                          : "免费基础配额，无需绑定付款方式"
                         : pair.month > 0
                           ? `按月结算：${formatMoney(pair.month, currency)}/月`
-                          : "无需绑定付款方式"
+                          : "免费基础配额，无需绑定付款方式"
                       : "按协议定制"}
                   </p>
                 </div>

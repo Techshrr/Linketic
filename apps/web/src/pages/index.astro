@@ -9,7 +9,8 @@ import {
 } from "../components/HomeFeatureDemos";
 import { Icon, type IconName } from "@linketic/ui";
 
-const appOrigin = import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173";
+const explicitAppOrigin = (import.meta.env.PUBLIC_APP_ORIGIN || "").trim();
+const appOrigin = explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:5173" : "");
 const registerHref = `${appOrigin.replace(/\/$/, "")}/register`;
 const siteOrigin = (
   import.meta.env.PUBLIC_SITE_ORIGIN ||
@@ -580,7 +581,7 @@ const ROLE_SCOPES = [
           </div>
         </div>
         <div class="trust-cta-row">
-          <a href={registerHref} class="lk-btn lk-btn-primary">
+          <a href={registerHref} data-app-path="/register" class="lk-btn lk-btn-primary">
             <span class="lk-btn-label">创建免费工作空间</span>
           </a>
           <a href="/solutions/teams" class="lk-btn trust-btn-dark">
@@ -613,7 +614,7 @@ const ROLE_SCOPES = [
           <h2 id="closing-cta-heading" class="lk-h1">把散落各处的分享收归清晰一处</h2>
           <p class="lk-lead">从一条可随时暂停与核对的短链开始，按需扩展自有域名、文件托管与团队协作。</p>
           <div class="closing-cta-actions">
-            <a href={registerHref} class="lk-btn lk-btn-primary lk-btn-lg">
+            <a href={registerHref} data-app-path="/register" class="lk-btn lk-btn-primary lk-btn-lg">
               <span class="lk-btn-label">立即开始使用</span>
             </a>
             <a href="/pricing" class="lk-btn closing-btn-outline lk-btn-lg">
