@@ -9,7 +9,17 @@ export function isValidPlanIntentToken(raw: unknown): raw is string {
   return PLAN_INTENT_RE.test(trimmed);
 }
 
-function safeGetItem(storage: Storage | undefined, key: string): string | null {
+function getSafeStorage(kind: "session" | "local"): Storage | undefined {
+  if (typeof window === "undefined") return undefined;
+  try {
+    return kind === "session" ? window.sessionStorage : window.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+function safeGetItem(kind: "session" | "local", key: string): string | null {
+  const storage = getSafeStorage(kind);
   if (!storage) return null;
   try {
     return storage.getItem(key);
@@ -18,7 +28,8 @@ function safeGetItem(storage: Storage | undefined, key: string): string | null {
   }
 }
 
-function safeSetItem(storage: Storage | undefined, key: string, value: string): boolean {
+function safeSetItem(kind: "session" | "local", key: string, value: string): boolean {
+  const storage = getSafeStorage(kind);
   if (!storage) return false;
   try {
     storage.setItem(key, value);
@@ -28,7 +39,8 @@ function safeSetItem(storage: Storage | undefined, key: string, value: string): 
   }
 }
 
-function safeRemoveItem(storage: Storage | undefined, key: string): void {
+function safeRemoveItem(kind: "session" | "local", key: string): void {
+  const storage = getSafeStorage(kind);
   if (!storage) return;
   try {
     storage.removeItem(key);
@@ -41,7 +53,7 @@ function safeRemoveItem(storage: Storage | undefined, key: string): void {
 export function savePlanIntentToken(token: string): boolean {
   if (!isValidPlanIntentToken(token)) return false;
   if (typeof window === "undefined") return false;
-  return safeSetItem(window.sessionStorage, PLAN_INTENT_STORAGE_KEY, token.trim());
+  return safeSetItem("session", PLAN_INTENT_STORAGE_KEY, token.trim());
 }
 
 /**
@@ -65,12 +77,12 @@ export function readPlanIntentToken(searchParam?: string | null): string | null 
     // 忽略异常查询串
   }
 
-  const fromSession = safeGetItem(window.sessionStorage, PLAN_INTENT_STORAGE_KEY);
+  const fromSession = safeGetItem("session", PLAN_INTENT_STORAGE_KEY);
   if (isValidPlanIntentToken(fromSession)) {
     return fromSession.trim();
   }
 
-  const fromLocal = safeGetItem(window.localStorage, PLAN_INTENT_STORAGE_KEY);
+  const fromLocal = safeGetItem("local", PLAN_INTENT_STORAGE_KEY);
   if (isValidPlanIntentToken(fromLocal)) {
     return fromLocal.trim();
   }
@@ -81,10 +93,10 @@ export function readPlanIntentToken(searchParam?: string | null): string | null 
 /** 清理本地缓存中的 plan_intent 引用（含旧版键名）。 */
 export function clearPlanIntentToken(): void {
   if (typeof window === "undefined") return;
-  safeRemoveItem(window.sessionStorage, PLAN_INTENT_STORAGE_KEY);
-  safeRemoveItem(window.localStorage, PLAN_INTENT_STORAGE_KEY);
-  safeRemoveItem(window.sessionStorage, LEGACY_PLAN_INTENT_KEY);
-  safeRemoveItem(window.localStorage, LEGACY_PLAN_INTENT_KEY);
+  safeRemoveItem("session", PLAN_INTENT_STORAGE_KEY);
+  safeRemoveItem("local", PLAN_INTENT_STORAGE_KEY);
+  safeRemoveItem("session", LEGACY_PLAN_INTENT_KEY);
+  safeRemoveItem("local", LEGACY_PLAN_INTENT_KEY);
 }
 
 /** 从工作空间列表中优先选择 owner 空间，用于套餐确认与账单跳转。 */
