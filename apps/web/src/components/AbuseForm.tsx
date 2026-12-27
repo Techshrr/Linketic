@@ -64,13 +64,13 @@ async function fetchBootstrapCsrf(): Promise<{ csrf?: string; error?: string }> 
     return {
       error: await parseProblem(
         res,
-        "暂时无法连接举报服务，请确认本地后端已启动后重试。",
+        "暂时无法连接举报服务，请稍后重试。",
       ),
     };
   }
   const data = (await res.json()) as { csrf?: string };
   if (!data.csrf) {
-    return { error: "未获取到安全验证令牌（CSRF），请刷新页面后重试。" };
+    return { error: "未获取到安全验证信息，请刷新页面后重试。" };
   }
   return { csrf: data.csrf };
 }

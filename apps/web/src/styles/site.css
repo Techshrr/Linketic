@@ -140,14 +140,93 @@ body:not(.has-hero-stage) .site-main {
   }
 }
 
-/* -------- 中性细边 + 6px 语义圆点状态标签 -------- */
+/* -------- 暗色/浅色主题切换图标纯 CSS 强制同步（零首屏闪烁、零水合错位） -------- */
+html[data-theme="dark"] .lk-theme-toggle .lk-theme-icon-sun {
+  opacity: 1 !important;
+  transform: scale(1) rotate(0deg) !important;
+}
+
+html[data-theme="dark"] .lk-theme-toggle .lk-theme-icon-moon {
+  opacity: 0 !important;
+  transform: scale(0.84) rotate(-45deg) !important;
+}
+
+html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-sun {
+  opacity: 0 !important;
+  transform: scale(0.84) rotate(45deg) !important;
+}
+
+html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
+  opacity: 1 !important;
+  transform: scale(1) rotate(0deg) !important;
+}
+
+/* -------- 干净 6px 微圆角文字标签（克制大厂风，零多余圆点气泡） -------- */
+.site-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 22px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.site-tag-neutral {
+  background: var(--surface-subtle);
+  border-color: var(--line);
+  color: var(--muted);
+}
+
+.site-tag-brand {
+  background: var(--tone-blue-bg);
+  border-color: var(--tone-blue-border);
+  color: var(--tone-blue-fg);
+  font-weight: 600;
+}
+
+.site-tag-ok {
+  background: var(--tone-green-bg);
+  border-color: var(--tone-green-border);
+  color: var(--tone-green-fg);
+  font-weight: 600;
+}
+
+.site-tag-warn {
+  background: var(--tone-amber-bg);
+  border-color: var(--tone-amber-border);
+  color: var(--tone-amber-fg);
+  font-weight: 600;
+}
+
+.site-tag-danger {
+  background: var(--tone-red-bg);
+  border-color: var(--tone-red-border);
+  color: var(--tone-red-fg);
+  font-weight: 600;
+}
+
+/* 官网范围内统一收敛语义徽标为克制 6px 微圆角 */
+.site-shell .lk-badge {
+  border-radius: 6px;
+  padding: 2px 8px;
+}
+
+/* -------- 中性细边 + 6px 语义圆点状态标签（仅用于真实状态展示） -------- */
 .lk-status-dot-badge {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 10px;
+  padding: 2px 9px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: 6px;
   background: var(--surface);
   color: var(--fg);
   font-size: 12px;
@@ -273,40 +352,51 @@ body:not(.has-hero-stage) .site-main {
   text-align: center;
 }
 
-.site-banner-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
+.site-banner-icon {
   flex: none;
-  display: inline-block;
+  opacity: 0.88;
+}
+
+.site-banner-maintenance .site-banner-icon {
+  color: #b45309;
+}
+
+[data-theme="dark"] .site-banner-maintenance .site-banner-icon {
+  color: #fbbf24;
+}
+
+.site-banner-announcement .site-banner-icon {
+  color: var(--brand);
 }
 
 @media (max-width: 639px) {
+  .site-banner {
+    padding: 8px 48px 8px 14px;
+  }
+
   .site-banner-inner {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     text-align: left;
     justify-content: flex-start;
-    padding-right: 26px;
+    gap: 6px 8px;
   }
 
   .site-banner-text {
     min-width: 0;
-    flex: 1 1 auto;
-    line-height: 1.4;
+    flex: 1 1 180px;
+    line-height: 1.45;
   }
-}
 
-.site-banner-dot.is-warn {
-  background: #d97706;
-}
-
-.site-banner-dot.is-brand {
-  background: var(--brand);
+  .site-banner-close {
+    width: 36px;
+    height: 36px;
+    right: 6px;
+  }
 }
 
 .site-banner-badge {
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: 6px;
   background: rgba(180, 83, 9, 0.14);
   font-size: 11.5px;
   font-weight: 600;
@@ -491,7 +581,7 @@ body:not(.has-hero-stage) .site-main {
   gap: var(--s2);
 }
 
-/* 跨子域已登录用户胶囊 */
+/* 跨子域已登录用户按钮 */
 .site-user-pill {
   display: inline-flex;
   align-items: center;
@@ -500,7 +590,7 @@ body:not(.has-hero-stage) .site-main {
   max-width: 176px;
   padding: 0 12px 0 5px;
   border: 1px solid var(--line-strong);
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--surface);
   color: var(--fg);
   font-size: 13px;
@@ -647,7 +737,8 @@ body:not(.has-hero-stage) .site-main {
   position: absolute;
   top: calc(100% + 10px);
   left: -8px;
-  width: min(560px, calc(100% + 460px));
+  width: 560px;
+  max-width: calc(100vw - 48px);
   padding: var(--s4);
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -1240,14 +1331,6 @@ body:not(.has-hero-stage) .site-main {
   margin-right: auto;
 }
 
-.live-pane-bar-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--ok);
-  opacity: 0.85;
-}
-
 .live-card {
   display: flex;
   flex-direction: column;
@@ -1262,20 +1345,6 @@ body:not(.has-hero-stage) .site-main {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-}
-
-.live-pulse-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--surface) 78%, transparent);
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--fg);
-  max-width: 100%;
-  min-width: 0;
 }
 
 .live-route-tag {
@@ -1637,7 +1706,7 @@ body:not(.has-hero-stage) .site-main {
 }
 
 .live-cipher-box.is-destroyed {
-  border-color: color-mix(in srgb, var(--danger) 38%, var(--line));
+  border: 1px solid color-mix(in srgb, var(--danger) 36%, var(--line));
   background: var(--danger-soft);
 }
 
@@ -1650,8 +1719,8 @@ body:not(.has-hero-stage) .site-main {
 .live-cipher-shield {
   position: absolute;
   padding: 6px 14px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
   background: var(--surface);
   font-size: 12px;
   font-weight: 600;
@@ -1919,13 +1988,13 @@ body:not(.has-hero-stage) .site-main {
 .composer-draft-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   padding: 3px 10px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--surface);
+  border: 1px solid var(--tone-green-border);
+  border-radius: 6px;
+  background: var(--tone-green-bg);
   font-size: 12px;
-  color: var(--muted);
+  color: var(--tone-green-fg);
 }
 
 .composer-advanced-toggle {
@@ -1969,7 +2038,7 @@ body:not(.has-hero-stage) .site-main {
     font-size: 12.5px;
     gap: 3px;
     min-width: 0;
-    min-height: 40px;
+    min-height: 44px;
   }
   .composer-tab .lk-icon {
     width: 14px;
@@ -1977,6 +2046,10 @@ body:not(.has-hero-stage) .site-main {
   }
   .live-preview-pane {
     padding: 14px;
+  }
+  .live-copy-btn {
+    min-height: 36px;
+    padding: 6px 12px;
   }
   .composer-input-row {
     flex-direction: column;
@@ -1987,7 +2060,7 @@ body:not(.has-hero-stage) .site-main {
     width: 100%;
   }
   .composer-advanced-toggle {
-    min-height: 40px;
+    min-height: 44px;
   }
   .composer-advanced-grid {
     grid-template-columns: 1fr;
@@ -2071,9 +2144,9 @@ body:not(.has-hero-stage) .site-main {
 .composer-scenario-pill {
   display: inline-flex;
   align-items: center;
-  min-height: 30px;
+  min-height: 32px;
   padding: 0 12px;
-  border-radius: 999px;
+  border-radius: 8px;
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--muted);
@@ -2622,7 +2695,7 @@ body:not(.has-hero-stage) .site-main {
 
 .micro-burn-step {
   padding: 3px 9px;
-  border-radius: 999px;
+  border-radius: 6px;
   border: 0;
   background: var(--surface-subtle);
   font-size: 11.5px;
@@ -2856,7 +2929,7 @@ body:not(.has-hero-stage) .site-main {
 }
 
 .micro-demo-text-slot.is-destroyed {
-  border-color: color-mix(in srgb, var(--danger) 36%, var(--line));
+  border: 1px solid color-mix(in srgb, var(--danger) 36%, var(--line));
   background: var(--danger-soft);
 }
 
@@ -3124,7 +3197,8 @@ body:not(.has-hero-stage) .site-main {
   align-items: center;
   gap: 5px;
   padding: 2px 8px;
-  border-radius: 999px;
+  border: 1px solid var(--tone-green-border);
+  border-radius: 6px;
   background: var(--tone-green-bg);
   color: var(--tone-green-fg);
   font-size: 11px;
@@ -4074,10 +4148,11 @@ body:not(.has-hero-stage) .site-main {
 .site-footer-status {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
+  min-height: 32px;
   padding: 4px 11px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--bg);
   color: var(--muted);
   font-size: 12px;
@@ -4086,10 +4161,28 @@ body:not(.has-hero-stage) .site-main {
   transition: color var(--fast) var(--ease-out), border-color var(--fast) var(--ease-out);
 }
 
+.site-footer-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex: none;
+  background: var(--control);
+  transition: background-color var(--fast) var(--ease-out);
+}
+
 @media (hover: hover) and (pointer: fine) {
   .site-footer-status:hover {
     color: var(--fg);
     border-color: var(--control);
+  }
+  .site-footer-status:hover .site-footer-status-dot {
+    background: var(--brand);
+  }
+}
+
+@media (max-width: 767px) {
+  .site-footer-status {
+    min-height: 38px;
   }
 }
 
@@ -4173,6 +4266,8 @@ body:not(.has-hero-stage) .site-main {
 }
 
 .site-footer-legal-links a {
+  display: inline-flex;
+  align-items: center;
   font-size: 12px;
   color: var(--muted);
   text-decoration: none;
@@ -4182,6 +4277,15 @@ body:not(.has-hero-stage) .site-main {
 @media (hover: hover) and (pointer: fine) {
   .site-footer-legal-links a:hover {
     color: var(--fg);
+  }
+}
+
+@media (max-width: 767px) {
+  .site-footer-legal-links {
+    gap: 2px var(--s4);
+  }
+  .site-footer-legal-links a {
+    min-height: var(--touch-target);
   }
 }
 
@@ -4261,20 +4365,25 @@ body:not(.has-hero-stage) .site-main {
   }
 }
 
-/* 中性元信息提示条 */
+/* 柔和语义微底提示条（均匀 1px 微边 + 左侧信息图标，无单侧粗彩条、无圆点） */
 .pricing-notice-bar {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
   margin-bottom: var(--s6);
-  padding: 10px 14px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
-  box-shadow: var(--inner-highlight), var(--shadow-xs);
+  padding: 11px 16px;
+  border: 1px solid var(--tone-blue-border);
+  border-radius: 8px;
+  background: var(--tone-blue-bg);
   font-size: 13px;
-  line-height: 1.55;
-  color: var(--muted);
+  line-height: 1.6;
+  color: var(--fg);
+}
+
+.pricing-notice-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--tone-blue-fg);
 }
 
 .pricing-controls {
@@ -4284,6 +4393,17 @@ body:not(.has-hero-stage) .site-main {
   justify-content: space-between;
   gap: var(--s4);
   margin-bottom: var(--s8);
+}
+
+@media (max-width: 559px) {
+  .pricing-controls {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--s3);
+  }
+  .pricing-controls .segmented-sliding {
+    width: 100%;
+  }
 }
 
 .segmented-sliding {
@@ -4863,6 +4983,13 @@ body:not(.has-hero-stage) .site-main {
   border-bottom: 1px solid var(--line);
 }
 
+.sandbox-head-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .sandbox-split {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -5437,7 +5564,7 @@ body:not(.has-hero-stage) .site-main {
   align-items: center;
   gap: 8px;
   padding: 6px 12px;
-  border-radius: 999px;
+  border-radius: 8px;
   border: 1px solid var(--line);
   background: var(--surface-subtle);
   font-size: 13px;

@@ -37,7 +37,11 @@ const conflictExample = fs.readFileSync(path.join(examplesDir, "conflict.json"),
     </div>
 
     <div class="pricing-notice-bar" role="note" style="margin-bottom:24px;">
-      <span class="lk-status-dot" aria-hidden="true"></span>
+      <svg class="pricing-notice-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <circle cx="12" cy="12" r="10" />
+        <path d="M12 16v-4" />
+        <path d="M12 8h.01" />
+      </svg>
       {isLocalPreview ? (
         <span>
           本地开发代理：同源 <code>/api/v1</code> 代理至 <code>http://127.0.0.1:18080</code>，并拒绝 <code>/api/v1/staff/*</code>；可在控制台签发、轮换与撤销 API 密钥。
