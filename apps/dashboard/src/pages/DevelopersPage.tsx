@@ -217,18 +217,18 @@ export function DevelopersPage() {
 
                 <fieldset className="m-0 space-y-2 border-0 p-0">
                   <legend className="mb-2 block text-xs font-medium text-[var(--fg)]">
-                    权限范围（按需勾选）
+                    授权权限范围（遵循最小权限原则，按需勾选）
                   </legend>
-                  <div className="divide-y divide-[var(--line)] rounded-[var(--radius-control)] border border-[var(--line)]">
+                  <div className="grid gap-2 sm:grid-cols-2">
                     {SCOPE_OPTIONS.map((opt) => {
                       const checked = selectedScopes.includes(opt.key);
                       return (
                         <label
                           key={opt.key}
-                          className={`flex cursor-pointer items-start gap-3 px-3.5 py-2.5 transition-colors duration-150 ${
+                          className={`flex cursor-pointer items-start gap-3 rounded-[10px] border px-3.5 py-3 transition-[background-color,border-color] duration-150 ${
                             checked
-                              ? "bg-[var(--brand-soft)]"
-                              : "bg-[var(--surface)] hover:bg-[var(--surface-subtle)]"
+                              ? "border-[var(--tone-blue-border)] bg-[var(--tone-blue-bg)]"
+                              : "border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--surface-subtle)]"
                           }`}
                         >
                           <input
@@ -238,11 +238,8 @@ export function DevelopersPage() {
                             onChange={() => toggleScope(opt.key)}
                           />
                           <span className="min-w-0 flex-1">
-                            <span className="flex flex-wrap items-center gap-2">
-                              <span className="text-sm font-medium text-[var(--fg)]">{opt.name}</span>
-                              <code className="lk-mono text-xs text-[var(--muted)]">{opt.key}</code>
-                            </span>
-                            <span className="mt-0.5 block text-xs text-[var(--muted)]">{opt.desc}</span>
+                            <span className="block text-sm font-medium text-[var(--fg)]">{opt.name}</span>
+                            <span className="mt-0.5 block text-xs leading-relaxed text-[var(--muted)]">{opt.desc}</span>
                           </span>
                         </label>
                       );
@@ -340,13 +337,13 @@ export function DevelopersPage() {
 
         <section className="dash-panel space-y-3 p-6">
           <h2 className="text-base font-semibold text-[var(--fg)]">调用示例</h2>
-          <pre className="lk-mono overflow-x-auto rounded-[var(--radius-control)] bg-[var(--surface-subtle)] p-4 text-xs leading-relaxed text-[var(--fg)]">
-{`curl -sS "https://<API_ORIGIN>/api/v1/workspaces/${wid}/resources?limit=20" \\
-  -H "Authorization: Bearer <YOUR_API_KEY>" \\
+          <pre className="lk-mono overflow-x-auto rounded-[10px] border border-[var(--line)] bg-[var(--surface-subtle)] p-4 text-xs leading-relaxed text-[var(--fg)]">
+{`curl -sS "https://<你的服务域名>/api/v1/workspaces/${wid}/resources?limit=20" \\
+  -H "Authorization: Bearer <你的 API 密钥>" \\
   -H "Accept: application/json"`}
           </pre>
-          <p className="text-xs text-[var(--muted)]">
-            请勿将真实密钥提交至代码仓库或前端构建产物；触发空间共享每分钟限流时将返回 <code>429 rate_limited</code> 与 <code>Retry-After</code> 响应头。
+          <p className="text-xs leading-relaxed text-[var(--muted)]">
+            请勿将真实密钥提交至代码仓库或前端构建产物。当调用频率超过当前套餐每分钟上限时，接口将返回 429 限流状态与建议重试间隔。
           </p>
         </section>
       </div>

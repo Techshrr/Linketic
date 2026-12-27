@@ -1,0 +1,898 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import {
+  Alert,
+  Button,
+  EmptyState,
+  Icon,
+  Select,
+  Skeleton,
+  StatusBadge,
+  type IconName,
+} from "@linketic/ui";
+import { ApiError, fetchWorkspaceResources, formatApiError } from "../lib/api";
+import { getWorkspaceJob } from "../lib/apiM3";
+import { formatBytes } from "../lib/apiM4";
+import {
+  exportAnalyticsCsv,
+  queryAnalyticsInsights,
+  type AnalyticsInsightsInput,
+  type InsightsShareBucket,
+  type StatsQueryInput,
+} from "../lib/apiM6";
+import { formatDateTime } from "../lib/resourceStatus";
+import { formatJobStateZh } from "../lib/meta";
+import { buildScopePrefix, useScope } from "../lib/scope";
+import { GlobeTrafficMap } from "./GlobeTrafficMap";
+import { RegionGeoMap } from "./RegionGeoMap";
+import { useGeoTheme } from "./geoBasemap";
+
+type RangePreset = "24h" | "7d" | "30d";
+type IntervalMode = "hour" | "day" | "month";
+
+const OUTCOME_STYLE: Record<string, { label: string; color: string; tone: "ok" | "warn" | "danger" | "neutral" | "brand" }> = {
+  ok: { label: "正常放行", color: "#16a34a", tone: "ok" },
+  redirect: { label: "正常跳转", color: "#16a34a", tone: "ok" },
+  served: { label: "正常放行", color: "#16a34a", tone: "ok" },
+  password_required: { label: "密码验证", color: "#2563eb", tone: "brand" },
+  confirm_required: { label: "待确认", color: "#0284c7", tone: "brand" },
+  pending: { label: "审核/待确认", color: "#d97706", tone: "warn" },
+  paused: { label: "已暂停", color: "#64748b", tone: "neutral" },
+  expired: { label: "已过期", color: "#ca8a04", tone: "warn" },
+  scheduled: { label: "暂未生效", color: "#7c3aed", tone: "brand" },
+  exhausted: { label: "已耗尽/销毁", color: "#ea580c", tone: "warn" },
+  burned: { label: "阅后即焚已销毁", color: "#ea580c", tone: "warn" },
+  blocked: { label: "风控拦截", color: "#dc2626", tone: "danger" },
+  denied: { label: "拒绝访问", color: "#dc2626", tone: "danger" },
+  rate_limited: { label: "限流拦截", color: "#b91c1c", tone: "danger" },
+  not_found: { label: "未命中", color: "#94a3b8", tone: "neutral" },
+  bot: { label: "机器人过滤", color: "#6366f1", tone: "neutral" },
+};
+
+function getOutcomeMeta(key: string, fallbackLabel?: string) {
+  const norm = (key || "").toLowerCase();
+  const matched = OUTCOME_STYLE[norm];
+  if (matched) return { ...matched, label: fallbackLabel || matched.label };
+  return { label: fallbackLabel || key || "其他", color: "#64748b", tone: "neutral" as const };
+}
+
+function formatEventTypeZh(type: string): string {
+  switch ((type || "").toLowerCase()) {
+    case "click":
+      return "短链点击";
+    case "view":
+      return "页面浏览";
+    case "download":
+      return "文件下载";
+    case "status":
+      return "状态拦截";
+    default:
+      return type || "访问";
+  }
+}
+
+function formatKindMeta(kind: string): { label: string; icon: IconName; chip: string } {
+  switch ((kind || "").toLowerCase()) {
+    case "file":
+      return { label: "文件", icon: "file", chip: "lk-icon-chip lk-icon-chip-sm lk-icon-chip-green" };
+    case "text":
+      return { label: "文本", icon: "text", chip: "lk-icon-chip lk-icon-chip-sm lk-icon-chip-amber" };
+    case "bio":
+      return { label: "主页", icon: "bio", chip: "lk-icon-chip lk-icon-chip-sm lk-icon-chip-purple" };
+    default:
+      return { label: "短链", icon: "url", chip: "lk-icon-chip lk-icon-chip-sm lk-icon-chip-blue" };
+  }
+}
+
+function BreakdownCard({
+  title,
+  items,
+  emptyText = "暂无数据",
+  barColor,
+}: {
+  title: string;
+  items: InsightsShareBucket[];
+  emptyText?: string;
+  barColor?: string;
+}) {
+  const maxVal = Math.max(1, ...items.map((i) => i.count));
+  return (
+    <div className="dash-panel flex flex-col overflow-hidden">
+      <div className="border-b border-[var(--line)] px-4 py-3">
+        <h3 className="text-[13px] font-semibold text-[var(--fg)]">{title}</h3>
+      </div>
+      {items.length === 0 ? (
+        <div className="flex flex-1 items-center justify-center p-6 text-xs text-[var(--muted)]">
+          {emptyText}
+        </div>
+      ) : (
+        <ul className="divide-y divide-[var(--line)]">
+          {items.slice(0, 6).map((item) => {
+            const pct = Math.max(3, Math.round((item.count / maxVal) * 100));
+            return (
+              <li key={item.key} className="space-y-1.5 px-4 py-2.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="truncate font-medium text-[var(--fg)]" title={item.label || item.key}>
+                    {item.label || item.key || "未知"}
+                  </span>
+                  <span className="lk-tabular shrink-0 text-[var(--muted)]">
+                    {item.count.toLocaleString()} · {(item.share * 100).toFixed(1)}%
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+                  <div
+                    className="h-full rounded-full transition-[width] duration-200"
+                    style={{
+                      width: `${pct}%`,
+                      backgroundColor: barColor ?? "var(--brand)",
+                      opacity: 0.78,
+                    }}
+                  />
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+export interface AnalyticsInsightBoardProps {
+  workspaceId: string;
+  workspaceSlug: string;
+  /** 传入后进入单资源洞察模式（隐藏资源选择器与热门资源榜） */
+  resourceId?: string;
+  /** 是否显示 CSV 导出按钮 */
+  canExport?: boolean;
+}
+
+/**
+ * 全景访问统计洞察画布（同时支持整空间模式与单资源模式）：
+ * - 筛选栏（近 24 小时 / 7 天 / 30 天、粒度、资源选择、包含机器人、刷新、CSV 导出）
+ * - 5 列连体 KPI 指标条（含正常放行率徽标）
+ * - 双舞台：左 3D 交互地球仪，右 全球/中国省级矢量热力分布图与排行联动
+ * - 访问状态与健康度分布条
+ * - Recharts 面积趋势图（点击/浏览/下载/受限）
+ * - 多维占比、热门资源榜、近期脱敏访问流水
+ */
+export function AnalyticsInsightBoard({
+  workspaceId,
+  workspaceSlug,
+  resourceId: fixedResourceId,
+  canExport = false,
+}: AnalyticsInsightBoardProps) {
+  const { scope } = useScope();
+  const theme = useGeoTheme();
+  const isDark = theme === "dark";
+  const basePrefix = buildScopePrefix({ ...scope, workspaceId });
+
+  const [range, setRange] = useState<RangePreset>("7d");
+  const [interval, setIntervalMode] = useState<IntervalMode>("day");
+  const [selectedResourceId, setSelectedResourceId] = useState<string>("");
+  const [includeBots, setIncludeBots] = useState(false);
+  const [selectedCountryCode, setSelectedCountryCode] = useState<string | null>(null);
+  const [visibleSeries, setVisibleSeries] = useState({
+    clicks: true,
+    views: true,
+    downloads: true,
+    blocked: true,
+  });
+
+  const [exporting, setExporting] = useState(false);
+  const [exportMsg, setExportMsg] = useState<{ tone: "ok" | "warn" | "danger"; text: string; downloadUrl?: string } | null>(null);
+  const pollTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pollTimerRef.current !== null) {
+        window.clearInterval(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const effectiveResourceId = fixedResourceId || selectedResourceId || undefined;
+
+  const resourcesListQuery = useQuery({
+    queryKey: [...basePrefix, "analytics-resource-options"],
+    queryFn: ({ signal }) => fetchWorkspaceResources(workspaceId, { limit: 50 }, signal),
+    enabled: Boolean(workspaceId && !fixedResourceId),
+    staleTime: 60_000,
+  });
+
+  const queryBody = useMemo<AnalyticsInsightsInput>(() => {
+    const now = new Date();
+    let from: Date;
+    let to: Date;
+    if (range === "24h") {
+      to = now;
+      from = new Date(now.getTime() - 24 * 3600 * 1000);
+    } else {
+      const days = range === "30d" ? 30 : 7;
+      to = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+      from = new Date(to.getTime() - days * 86400 * 1000);
+    }
+    return {
+      from: from.toISOString(),
+      to: to.toISOString(),
+      interval,
+      ...(effectiveResourceId ? { resource_id: effectiveResourceId } : {}),
+      include_bots: includeBots,
+      time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+    };
+  }, [range, interval, effectiveResourceId, includeBots]);
+
+  const insightsQuery = useQuery({
+    queryKey: [...basePrefix, "analytics-insights", queryBody],
+    queryFn: ({ signal }) => queryAnalyticsInsights(workspaceId, queryBody, signal),
+    enabled: Boolean(workspaceId),
+    retry: false,
+  });
+
+  const handleRangeChange = (next: RangePreset) => {
+    setRange(next);
+    if (next === "24h") setIntervalMode("hour");
+    else if (interval === "hour") setIntervalMode("day");
+  };
+
+  const handleExport = async () => {
+    setExporting(true);
+    setExportMsg(null);
+    try {
+      const exportBody: StatsQueryInput = {
+        from: queryBody.from,
+        to: queryBody.to,
+        group_by: "timeseries",
+        interval: queryBody.interval,
+        include_bots: queryBody.include_bots,
+        time_zone: queryBody.time_zone,
+        ...(queryBody.resource_id ? { resource_id: queryBody.resource_id } : {}),
+      };
+      const job = await exportAnalyticsCsv(workspaceId, exportBody);
+      setExportMsg({ tone: "ok", text: "导出任务已创建，正在生成统计 CSV 文件…" });
+      if (pollTimerRef.current !== null) window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = window.setInterval(() => {
+        void getWorkspaceJob(workspaceId, job.id)
+          .then((latest) => {
+            if (latest.state === "succeeded") {
+              if (pollTimerRef.current !== null) {
+                window.clearInterval(pollTimerRef.current);
+                pollTimerRef.current = null;
+              }
+              setExportMsg({
+                tone: "ok",
+                text: "统计 CSV 已生成，点击右侧按钮下载。",
+                downloadUrl:
+                  latest.result_url ||
+                  `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/jobs/${encodeURIComponent(job.id)}/download`,
+              });
+            } else if (latest.state === "failed" || latest.state === "cancelled") {
+              if (pollTimerRef.current !== null) {
+                window.clearInterval(pollTimerRef.current);
+                pollTimerRef.current = null;
+              }
+              setExportMsg({
+                tone: "danger",
+                text: `导出任务未完成（当前状态：${formatJobStateZh(latest.state)}），请稍后重试。`,
+              });
+            }
+          })
+          .catch(() => {
+            if (pollTimerRef.current !== null) {
+              window.clearInterval(pollTimerRef.current);
+              pollTimerRef.current = null;
+            }
+          });
+      }, 1000);
+    } catch (err) {
+      setExportMsg({ tone: "danger", text: formatApiError(err) });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const data = insightsQuery.data;
+  const isDelayed =
+    insightsQuery.isError &&
+    insightsQuery.error instanceof ApiError &&
+    (insightsQuery.error.status === 503 || insightsQuery.error.code === "analytics_delayed");
+
+  const totalOutcomes = Math.max(
+    1,
+    (data?.outcomes ?? []).reduce((sum, o) => sum + o.count, 0),
+  );
+
+  const successRatePct = data ? Math.max(0, Math.min(100, data.totals.success_rate)) : 100;
+  const successRateDisplay = successRatePct > 1 ? successRatePct : successRatePct * 100;
+
+  return (
+    <div className="space-y-5">
+      {/* 筛选控制条 */}
+      <div className="dash-panel flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="lk-segmented lk-segmented-sm" role="group" aria-label="时间范围选择">
+            {(
+              [
+                ["24h", "近 24 小时"],
+                ["7d", "近 7 天"],
+                ["30d", "近 30 天"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className="lk-segmented-item"
+                aria-pressed={range === key}
+                data-active={range === key ? "true" : undefined}
+                onClick={() => handleRangeChange(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="w-28">
+            <Select
+              aria-label="统计粒度"
+              value={interval}
+              onChange={(e) => setIntervalMode(e.target.value as IntervalMode)}
+            >
+              <option value="hour">按小时</option>
+              <option value="day">按天</option>
+              <option value="month">按月</option>
+            </Select>
+          </div>
+
+          {!fixedResourceId ? (
+            <div className="w-48">
+              <Select
+                aria-label="筛选资源"
+                value={selectedResourceId}
+                onChange={(e) => setSelectedResourceId(e.target.value)}
+              >
+                <option value="">全部空间资源</option>
+                {(resourcesListQuery.data?.items ?? []).map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.title || r.slug}（/{r.slug}）
+                  </option>
+                ))}
+              </Select>
+            </div>
+          ) : null}
+
+          <label className="flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-transparent px-2 text-xs text-[var(--fg)] transition-colors hover:bg-[var(--surface-subtle)]">
+            <input
+              type="checkbox"
+              className="h-3.5 w-3.5 accent-[var(--brand)]"
+              checked={includeBots}
+              onChange={(e) => setIncludeBots(e.target.checked)}
+            />
+            <span>包含机器人</span>
+          </label>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {data?.as_of ? (
+            <span className="lk-tabular hidden text-[11.5px] text-[var(--muted)] lg:inline">
+              更新于 {formatDateTime(data.as_of)}
+            </span>
+          ) : null}
+          <Button
+            variant="secondary"
+            size="sm"
+            pending={insightsQuery.isFetching && !insightsQuery.isLoading}
+            onClick={() => void insightsQuery.refetch()}
+          >
+            刷新
+          </Button>
+          {canExport ? (
+            <Button
+              variant="primary"
+              size="sm"
+              leadingIcon="download"
+              pending={exporting}
+              onClick={() => void handleExport()}
+            >
+              导出 CSV
+            </Button>
+          ) : null}
+        </div>
+      </div>
+
+      {exportMsg ? (
+        <Alert tone={exportMsg.tone}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>{exportMsg.text}</span>
+            {exportMsg.downloadUrl ? (
+              <a href={exportMsg.downloadUrl} className="lk-btn lk-btn-secondary lk-btn-sm no-underline">
+                下载 CSV
+              </a>
+            ) : null}
+          </div>
+        </Alert>
+      ) : null}
+
+      {isDelayed ? (
+        <Alert tone="warn" title="统计数据同步延迟">
+          分析服务当前暂时不可用或正在同步积压事件。访客短链跳转与访问控制不受影响，请稍后刷新重试。
+        </Alert>
+      ) : insightsQuery.isError ? (
+        <div className="dash-panel p-8">
+          <EmptyState
+            kind="error"
+            title="加载全景统计失败"
+            description={formatApiError(insightsQuery.error)}
+            action={
+              <Button variant="primary" size="sm" onClick={() => void insightsQuery.refetch()}>
+                重试
+              </Button>
+            }
+          />
+        </div>
+      ) : insightsQuery.isLoading || !data ? (
+        <div className="space-y-4">
+          <Skeleton width="100%" height={98} radius={14} label="正在加载核心指标" />
+          <div className="grid gap-4 xl:grid-cols-12">
+            <div className="xl:col-span-5"><Skeleton width="100%" height={360} radius={14} /></div>
+            <div className="xl:col-span-7"><Skeleton width="100%" height={360} radius={14} /></div>
+          </div>
+          <Skeleton width="100%" height={260} radius={14} />
+        </div>
+      ) : (
+        <>
+          {/* 5 项连体 KPI 指标条 */}
+          <section className="lk-kpi-strip" data-cols="5" aria-label="全景核心访问指标">
+            <div className="lk-kpi-cell">
+              <div className="lk-kpi-head">
+                <span className="text-xs font-medium text-[var(--muted)]">有效总访问量</span>
+                <span
+                  className={`lk-kpi-delta ${
+                    successRateDisplay >= 90 ? "lk-kpi-delta-up" : successRateDisplay >= 70 ? "lk-kpi-delta-flat" : "lk-kpi-delta-down"
+                  }`}
+                >
+                  放行 {successRateDisplay.toFixed(1)}%
+                </span>
+              </div>
+              <div className="lk-tabular text-[26px] font-semibold leading-tight tracking-tight text-[var(--fg)]">
+                {data.totals.total.toLocaleString()}
+              </div>
+              <div className="lk-tabular text-[11.5px] text-[var(--muted)]">
+                状态事件 {data.totals.status_events.toLocaleString()} · 机器人 {data.totals.bot_events.toLocaleString()}
+              </div>
+            </div>
+
+            <div className="lk-kpi-cell">
+              <div className="lk-kpi-head">
+                <span className="text-xs font-medium text-[var(--muted)]">短链点击</span>
+                <span className="lk-icon-chip lk-icon-chip-sm lk-icon-chip-blue" aria-hidden="true">
+                  <Icon name="url" size="inline" />
+                </span>
+              </div>
+              <div className="lk-tabular text-[26px] font-semibold leading-tight tracking-tight text-[var(--fg)]">
+                {data.totals.clicks.toLocaleString()}
+              </div>
+              <div className="text-[11.5px] text-[var(--muted)]">不含重复机器人抓取</div>
+            </div>
+
+            <div className="lk-kpi-cell">
+              <div className="lk-kpi-head">
+                <span className="text-xs font-medium text-[var(--muted)]">页面浏览</span>
+                <span className="lk-icon-chip lk-icon-chip-sm lk-icon-chip-purple" aria-hidden="true">
+                  <Icon name="bio" size="inline" />
+                </span>
+              </div>
+              <div className="lk-tabular text-[26px] font-semibold leading-tight tracking-tight text-[var(--fg)]">
+                {data.totals.views.toLocaleString()}
+              </div>
+              <div className="text-[11.5px] text-[var(--muted)]">含文本与个人主页浏览</div>
+            </div>
+
+            <div className="lk-kpi-cell">
+              <div className="lk-kpi-head">
+                <span className="text-xs font-medium text-[var(--muted)]">文件下载</span>
+                <span className="lk-icon-chip lk-icon-chip-sm lk-icon-chip-green" aria-hidden="true">
+                  <Icon name="download" size="inline" />
+                </span>
+              </div>
+              <div className="lk-tabular text-[26px] font-semibold leading-tight tracking-tight text-[var(--fg)]">
+                {data.totals.downloads.toLocaleString()}
+              </div>
+              <div className="text-[11.5px] text-[var(--muted)]">对象分发成功下载次数</div>
+            </div>
+
+            <div className="lk-kpi-cell">
+              <div className="lk-kpi-head">
+                <span className="text-xs font-medium text-[var(--muted)]">传输流量 / 访客</span>
+                <span className="lk-icon-chip lk-icon-chip-sm lk-icon-chip-amber" aria-hidden="true">
+                  <Icon name="stats" size="inline" />
+                </span>
+              </div>
+              <div className="lk-tabular text-[24px] font-semibold leading-tight tracking-tight text-[var(--fg)]">
+                {formatBytes(data.totals.bytes)}
+              </div>
+              <div className="lk-tabular text-[11.5px] text-[var(--muted)]">
+                日独立访客之和 ≈ {data.totals.daily_uv_sum.toLocaleString()}
+              </div>
+            </div>
+          </section>
+
+          {/* 双舞台：左 3D 地球仪，右 全球/中国热力图 + 排行 */}
+          <section className="grid gap-5 xl:grid-cols-12">
+            <div className="dash-stage-card flex flex-col gap-3 p-4 xl:col-span-5">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-[var(--fg)]">全球访问链路地球仪</h3>
+                  <p className="text-xs text-[var(--muted)]">
+                    拖拽旋转视角，光弧连接访客区域与「{data.edge_node.name_zh}」
+                  </p>
+                </div>
+                <span className="lk-tabular shrink-0 rounded-full border border-[var(--line)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] text-[var(--muted)]">
+                  {data.countries.length} 个地区
+                </span>
+              </div>
+              <GlobeTrafficMap
+                countries={data.countries}
+                edgeNode={data.edge_node}
+                selectedCode={selectedCountryCode}
+                onSelectCountry={setSelectedCountryCode}
+                className="flex-1"
+              />
+            </div>
+
+            <div className="dash-stage-card p-4 xl:col-span-7">
+              <RegionGeoMap
+                countries={data.countries}
+                provinces={data.cn_provinces}
+                edgeNode={data.edge_node}
+                selectedCode={selectedCountryCode}
+                onSelectCountry={setSelectedCountryCode}
+              />
+            </div>
+          </section>
+
+          {/* 访问状态与健康度分布 */}
+          <section className="dash-panel space-y-4 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-[var(--fg)]">访问状态与健康度分布</h3>
+                <p className="text-xs text-[var(--muted)]">
+                  汇总正常放行、密码验证、待确认、暂停/过期/未生效、阅后即焚耗尽、风控拦截及机器人过滤占比
+                </p>
+              </div>
+              <StatusBadge
+                tone={successRateDisplay >= 90 ? "ok" : successRateDisplay >= 70 ? "warn" : "danger"}
+                label={`正常放行率 ${successRateDisplay.toFixed(1)}%`}
+              />
+            </div>
+
+            {data.outcomes.length === 0 ? (
+              <p className="py-4 text-center text-xs text-[var(--muted)]">当前时间窗暂无状态分布记录。</p>
+            ) : (
+              <>
+                <div className="flex h-3 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+                  {data.outcomes.map((o) => {
+                    const meta = getOutcomeMeta(o.key, o.label);
+                    const widthPct = Math.max(0.8, (o.count / totalOutcomes) * 100);
+                    return (
+                      <div
+                        key={o.key}
+                        title={`${meta.label}：${o.count.toLocaleString()}（${(o.share * 100).toFixed(1)}%）`}
+                        style={{ width: `${widthPct}%`, backgroundColor: meta.color }}
+                        className="h-full border-r border-[var(--surface)] last:border-r-0 transition-[width] duration-200"
+                      />
+                    );
+                  })}
+                </div>
+
+                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                  {data.outcomes.map((o) => {
+                    const meta = getOutcomeMeta(o.key, o.label);
+                    return (
+                      <div
+                        key={o.key}
+                        className="flex items-center justify-between gap-2 rounded-[9px] border border-[var(--line)] bg-[var(--surface-subtle)]/50 px-3 py-2 text-xs"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: meta.color }}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate font-medium text-[var(--fg)]">{meta.label}</span>
+                        </div>
+                        <span className="lk-tabular shrink-0 text-[var(--muted)]">
+                          {o.count.toLocaleString()} ({(o.share * 100).toFixed(1)}%)
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </section>
+
+          {/* 时间趋势面积折线图 */}
+          <section className="dash-panel space-y-3 p-5" aria-label="访问趋势图">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-[var(--fg)]">访问量与拦截趋势</h3>
+                <p className="text-xs text-[var(--muted)]">点击右侧图例可独立显隐数据序列</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    ["clicks", "点击", "#2563eb"],
+                    ["views", "浏览", "#16a34a"],
+                    ["downloads", "下载", "#d97706"],
+                    ["blocked", "拦截/受限", "#dc2626"],
+                  ] as const
+                ).map(([key, label, color]) => {
+                  const active = visibleSeries[key];
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() =>
+                        setVisibleSeries((prev) => ({ ...prev, [key]: !prev[key] }))
+                      }
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-[opacity,border-color,background-color] duration-150 ${
+                        active
+                          ? "border-[var(--line-strong)] bg-[var(--surface)] text-[var(--fg)]"
+                          : "border-transparent bg-[var(--surface-subtle)] text-[var(--muted)] opacity-55"
+                      }`}
+                    >
+                      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {data.timeseries.length === 0 ? (
+              <div className="py-10">
+                <EmptyState
+                  kind="empty"
+                  title="当前时间窗暂无访问趋势数据"
+                  description="访客访问已通过审核的资源后，统计数据将在数秒内异步入库并实时呈现。"
+                />
+              </div>
+            ) : (
+              <div className="h-[272px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={data.timeseries} margin={{ top: 8, right: 12, left: -8, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="lkGradClicks" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#2563eb" stopOpacity={isDark ? 0.24 : 0.16} />
+                        <stop offset="95%" stopColor="#2563eb" stopOpacity={0} />
+                      </linearGradient>
+                      <linearGradient id="lkGradViews" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#16a34a" stopOpacity={isDark ? 0.2 : 0.14} />
+                        <stop offset="95%" stopColor="#16a34a" stopOpacity={0} />
+                      </linearGradient>
+                      <linearGradient id="lkGradDownloads" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#d97706" stopOpacity={isDark ? 0.2 : 0.14} />
+                        <stop offset="95%" stopColor="#d97706" stopOpacity={0} />
+                      </linearGradient>
+                      <linearGradient id="lkGradBlocked" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#dc2626" stopOpacity={isDark ? 0.22 : 0.12} />
+                        <stop offset="95%" stopColor="#dc2626" stopOpacity={0} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke={isDark ? "rgba(255,255,255,0.06)" : "rgba(15,23,42,0.06)"} vertical={false} />
+                    <XAxis
+                      dataKey="key"
+                      tick={{ fontSize: 11.5, fill: "var(--muted)" }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      tick={{ fontSize: 11.5, fill: "var(--muted)" }}
+                      axisLine={false}
+                      tickLine={false}
+                      allowDecimals={false}
+                    />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: isDark ? "#141821" : "#ffffff",
+                        borderColor: isDark ? "rgba(255,255,255,0.12)" : "rgba(15,23,42,0.1)",
+                        borderRadius: "10px",
+                        color: "var(--fg)",
+                        boxShadow: "var(--shadow-md)",
+                        fontSize: "12px",
+                      }}
+                    />
+                    {visibleSeries.clicks ? (
+                      <Area type="monotone" dataKey="clicks" name="点击" stroke="#2563eb" strokeWidth={2} fill="url(#lkGradClicks)" activeDot={{ r: 4 }} />
+                    ) : null}
+                    {visibleSeries.views ? (
+                      <Area type="monotone" dataKey="views" name="浏览" stroke="#16a34a" strokeWidth={1.85} fill="url(#lkGradViews)" />
+                    ) : null}
+                    {visibleSeries.downloads ? (
+                      <Area type="monotone" dataKey="downloads" name="下载" stroke="#d97706" strokeWidth={1.85} fill="url(#lkGradDownloads)" />
+                    ) : null}
+                    {visibleSeries.blocked ? (
+                      <Area type="monotone" dataKey="blocked_or_denied" name="拦截/受限" stroke="#dc2626" strokeWidth={1.65} strokeDasharray="4 3" fill="url(#lkGradBlocked)" />
+                    ) : null}
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </section>
+
+          {/* 多维占比矩阵：来源、UTM、设备、OS、浏览器 */}
+          <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+            <BreakdownCard title="来源域名" items={data.referers} barColor="#2563eb" />
+            <BreakdownCard title="UTM 来源" items={data.utm_sources} barColor="#4f46e5" />
+            <BreakdownCard title="设备类型" items={data.devices} barColor="#0284c7" />
+            <BreakdownCard title="操作系统" items={data.oses} barColor="#16a34a" />
+            <BreakdownCard title="浏览器" items={data.browsers} barColor="#d97706" />
+          </section>
+
+          {/* 热门资源榜（仅整空间模式显示） */}
+          {!fixedResourceId ? (
+            <section className="dash-panel overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-5 py-3.5">
+                <h3 className="text-sm font-semibold text-[var(--fg)]">热门分发资源</h3>
+                <Link
+                  to="/w/$slug/resources"
+                  params={{ slug: workspaceSlug }}
+                  className="text-xs font-medium text-[var(--brand)] no-underline hover:underline"
+                >
+                  管理全部资源 →
+                </Link>
+              </div>
+              {data.top_resources.length === 0 ? (
+                <p className="p-8 text-center text-xs text-[var(--muted)]">当前时间窗暂无热门资源记录。</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="dash-table">
+                    <thead>
+                      <tr>
+                        <th>资源名称</th>
+                        <th>点击</th>
+                        <th>浏览</th>
+                        <th>下载</th>
+                        <th>总访问</th>
+                        <th>流量</th>
+                        <th className="text-right">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.top_resources.map((r) => {
+                        const km = formatKindMeta(r.kind);
+                        return (
+                          <tr key={r.resource_id}>
+                            <td>
+                              <div className="flex items-center gap-2.5">
+                                <span className={km.chip} aria-hidden="true">
+                                  <Icon name={km.icon} size="inline" />
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="truncate font-medium text-[var(--fg)]">
+                                    {r.title || r.slug}
+                                  </div>
+                                  <div className="lk-mono text-xs text-[var(--muted)]">
+                                    /{r.slug} · {km.label}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="lk-tabular">{r.clicks.toLocaleString()}</td>
+                            <td className="lk-tabular">{r.views.toLocaleString()}</td>
+                            <td className="lk-tabular">{r.downloads.toLocaleString()}</td>
+                            <td className="lk-tabular font-semibold text-[var(--fg)]">{r.total.toLocaleString()}</td>
+                            <td className="lk-tabular text-xs text-[var(--muted)]">{formatBytes(r.bytes)}</td>
+                            <td className="text-right">
+                              <Link
+                                to="/w/$slug/resources/$id"
+                                params={{ slug: workspaceSlug, id: r.resource_id }}
+                                className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
+                              >
+                                查看详情
+                              </Link>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          ) : null}
+
+          {/* 近期脱敏访问流水 */}
+          <section className="dash-panel overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-5 py-3.5">
+              <div>
+                <h3 className="text-sm font-semibold text-[var(--fg)]">近期访问流水（已脱敏）</h3>
+                <p className="text-xs text-[var(--muted)]">不存储或回显访客完整 IP 地址，仅展示聚合地域与客户端环境</p>
+              </div>
+              <span className="lk-tabular text-xs text-[var(--muted)]">
+                最近 {data.recent_events.length} 条事件
+              </span>
+            </div>
+            {data.recent_events.length === 0 ? (
+              <p className="p-8 text-center text-xs text-[var(--muted)]">暂无近期访问流水。</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="dash-table">
+                  <thead>
+                    <tr>
+                      <th>时间</th>
+                      {!fixedResourceId ? <th>资源</th> : null}
+                      <th>类型</th>
+                      <th>状态结果</th>
+                      <th>地区 / 城市</th>
+                      <th>设备 / 浏览器</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.recent_events.map((ev) => {
+                      const om = getOutcomeMeta(ev.outcome);
+                      const place = [ev.country_zh || ev.country, ev.region, ev.city]
+                        .filter(Boolean)
+                        .join(" · ");
+                      return (
+                        <tr key={ev.event_id}>
+                          <td className="lk-tabular whitespace-nowrap text-xs text-[var(--muted)]">
+                            {formatDateTime(ev.occurred_at)}
+                          </td>
+                          {!fixedResourceId ? (
+                            <td className="max-w-[200px]">
+                              <Link
+                                to="/w/$slug/resources/$id"
+                                params={{ slug: workspaceSlug, id: ev.resource_id }}
+                                className="block truncate font-medium text-[var(--fg)] no-underline hover:text-[var(--brand)]"
+                              >
+                                {ev.title || ev.slug}
+                              </Link>
+                              <div className="lk-mono truncate text-[11px] text-[var(--muted)]">/{ev.slug}</div>
+                            </td>
+                          ) : null}
+                          <td className="whitespace-nowrap text-xs text-[var(--fg)]">
+                            {formatEventTypeZh(ev.event_type)}
+                            {ev.is_bot ? (
+                              <span className="ml-1.5 rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10.5px] text-[var(--muted)]">
+                                机器人
+                              </span>
+                            ) : null}
+                          </td>
+                          <td className="whitespace-nowrap">
+                            <StatusBadge
+                              tone={om.tone}
+                              label={om.label}
+                              reason={ev.http_status > 0 ? `HTTP ${ev.http_status}` : undefined}
+                            />
+                          </td>
+                          <td className="whitespace-nowrap text-xs text-[var(--muted)]">
+                            {place || "未知"}
+                          </td>
+                          <td className="whitespace-nowrap text-xs text-[var(--muted)]">
+                            {[ev.device, ev.browser].filter(Boolean).join(" / ") || "—"}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </>
+      )}
+    </div>
+  );
+}

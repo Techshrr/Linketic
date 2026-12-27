@@ -965,28 +965,26 @@ export function BioPage() {
                   <span className="text-xs font-medium text-[var(--muted)]">
                     实时预览 · {isDarkPreview ? "深色碳黑" : "简明白"}
                   </span>
-                  <div className="lk-segmented" role="group" aria-label="预览视口切换">
+                  <div className="lk-segmented lk-segmented-sm" role="group" aria-label="预览视口切换">
                     <button
                       type="button"
                       className="lk-segmented-item"
-                      data-standalone="true"
                       aria-pressed={previewDevice === "mobile"}
                       data-active={previewDevice === "mobile" ? "true" : undefined}
                       onClick={() => setPreviewDevice("mobile")}
                     >
                       <PhoneViewportIcon />
-                      <span>手机</span>
+                      <span>手机预览</span>
                     </button>
                     <button
                       type="button"
                       className="lk-segmented-item"
-                      data-standalone="true"
                       aria-pressed={previewDevice === "desktop"}
                       data-active={previewDevice === "desktop" ? "true" : undefined}
                       onClick={() => setPreviewDevice("desktop")}
                     >
                       <DesktopViewportIcon />
-                      <span>桌面</span>
+                      <span>桌面预览</span>
                     </button>
                   </div>
                 </div>

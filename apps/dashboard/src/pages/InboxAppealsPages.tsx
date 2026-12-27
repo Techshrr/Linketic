@@ -15,7 +15,7 @@ import {
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
 import { formatApiError } from "../lib/api";
-import { listAppeals, listNotifications, markNotificationRead, submitAppeal } from "../lib/apiM2";
+import { listAppeals, listNotifications, markAllNotificationsRead, markNotificationRead, submitAppeal } from "../lib/apiM2";
 import { useAuth } from "../lib/auth";
 import { formatDateTime } from "../lib/resourceStatus";
 import { formatAppealStateZh } from "../lib/meta";
@@ -36,6 +36,7 @@ const CATEGORY_ZH: Record<string, string> = {
 export function InboxPage() {
   const { user } = useAuth();
   const [msg, setMsg] = useState<string | null>(null);
+  const [markingAll, setMarkingAll] = useState(false);
 
   const noticesQuery = useQuery({
     queryKey: ["account", user?.id ?? "anon", "notifications"],
@@ -62,9 +63,50 @@ export function InboxPage() {
   }
 
   const items = noticesQuery.data ?? [];
+  const unreadCount = items.filter((n) => !n.read_at).length;
+
+  const handleMarkAllRead = async () => {
+    if (unreadCount === 0) return;
+    setMsg(null);
+    setMarkingAll(true);
+    try {
+      const res = await markAllNotificationsRead();
+      toast.ok(res.updated > 0 ? `已将 ${res.updated} 条消息标为已读` : "所有消息均为已读状态");
+      await noticesQuery.refetch();
+    } catch (err) {
+      const detail = formatApiError(err);
+      setMsg(detail);
+      toast.danger(detail);
+    } finally {
+      setMarkingAll(false);
+    }
+  };
 
   return (
-    <DashboardShell title="站内消息" subtitle="审核结果、成员变更与平台通知">
+    <DashboardShell
+      title="站内消息"
+      subtitle={unreadCount > 0 ? `审核结果、成员变更与平台通知 · ${unreadCount} 条未读` : "审核结果、成员变更与平台通知"}
+      actions={
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
+            <StatusBadge
+              tone={unreadCount > 0 ? "brand" : "neutral"}
+              label={unreadCount > 0 ? `${unreadCount} 条未读` : "全部已读"}
+            />
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={unreadCount === 0 || noticesQuery.isLoading}
+            pending={markingAll}
+            loadingLabel="处理中…"
+            onClick={() => void handleMarkAllRead()}
+          >
+            全部标为已读
+          </Button>
+        </div>
+      }
+    >
       <div className="space-y-4">
         {msg ? <Alert tone="danger">{msg}</Alert> : null}
         <div className="dash-panel overflow-hidden">

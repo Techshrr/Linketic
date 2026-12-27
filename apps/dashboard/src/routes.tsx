@@ -54,7 +54,7 @@ import {
 import { getWorkspaceBill } from "./lib/apiM7";
 import { useAuth } from "./lib/auth";
 import { useScope } from "./lib/scope";
-import { formatDateTime, formatRoleLabel, getResourceStatusMeta } from "./lib/resourceStatus";
+import { formatDateTime, getResourceStatusMeta } from "./lib/resourceStatus";
 import {
   formatDecimalBytes,
   formatRegionZh,
@@ -197,38 +197,40 @@ function HomePage() {
 
   const quickActions: Array<{
     title: string;
+    desc: string;
+    tone: "blue" | "green" | "purple" | "amber";
     icon: IconName;
     to: "/w/$slug/resources" | "/w/$slug/files" | "/w/$slug/text" | "/w/$slug/bio";
   }> = [
-    { title: "短网址", icon: "url", to: "/w/$slug/resources" },
-    { title: "文件存储", icon: "file", to: "/w/$slug/files" },
-    { title: "文本分享", icon: "text", to: "/w/$slug/text" },
-    { title: "个人主页", icon: "bio", to: "/w/$slug/bio" },
+    { title: "短网址", desc: "智能跳转与参数", tone: "blue", icon: "url", to: "/w/$slug/resources" },
+    { title: "文件存储", desc: "分片直传与扫描", tone: "green", icon: "file", to: "/w/$slug/files" },
+    { title: "文本分享", desc: "加密与阅后即焚", tone: "amber", icon: "text", to: "/w/$slug/text" },
+    { title: "个人主页", desc: "模块化导航聚合", tone: "purple", icon: "bio", to: "/w/$slug/bio" },
   ];
 
   const kpiLoading = loading || (Boolean(activeWid) && (resourcesQuery.isLoading || domainsQuery.isLoading || billQuery.isLoading));
 
-  const formatKindLabel = (kind: string): { label: string; icon: IconName } => {
+  const formatKindLabel = (kind: string): { label: string; icon: IconName; chipClass: string } => {
     switch (kind) {
       case "file":
-        return { label: "文件", icon: "file" };
+        return { label: "文件", icon: "file", chipClass: "lk-icon-chip lk-icon-chip-green" };
       case "text":
-        return { label: "文本", icon: "text" };
+        return { label: "文本", icon: "text", chipClass: "lk-icon-chip lk-icon-chip-amber" };
       case "bio":
-        return { label: "主页", icon: "bio" };
+        return { label: "主页", icon: "bio", chipClass: "lk-icon-chip lk-icon-chip-purple" };
       default:
-        return { label: "短链", icon: "url" };
+        return { label: "短链", icon: "url", chipClass: "lk-icon-chip lk-icon-chip-blue" };
     }
   };
 
   return (
-    <DashboardShell title="控制台概览">
+    <DashboardShell title="控制台概览" subtitle={activeWs ? `${activeWs.name} · ${formatTierNameZh(activeWs.tier)} · ${regionLabel}` : regionLabel}>
       <div className="space-y-6">
-        {/* 顶部欢迎头与主行动按钮 */}
-        <section className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--line)] pb-5">
-          <div className="space-y-1">
+        {/* 顶部简洁欢迎栏 + 主次分明快捷操作 */}
+        <section className="flex flex-wrap items-center justify-between gap-4">
+          <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2.5">
-              <h2 className="lk-h1">
+              <h2 className="truncate text-[22px] font-semibold tracking-tight text-[var(--fg)]">
                 {greetingName ? `欢迎回来，${greetingName}` : "控制台概览"}
               </h2>
               {user ? (
@@ -240,8 +242,8 @@ function HomePage() {
                 />
               ) : null}
             </div>
-            <p className="text-sm text-[var(--muted)]">
-              当前空间：{activeWs ? `${activeWs.name}（${formatTierNameZh(activeWs.tier)}）` : "尚未选择"} · 区域 {regionLabel}
+            <p className="text-xs text-[var(--muted)]">
+              当前空间共有 {workspaces.length} 个可用工作空间，点击右侧按钮可快速创建分发资产或进入全景统计。
             </p>
           </div>
 
@@ -249,47 +251,60 @@ function HomePage() {
             {activeWs ? (
               <>
                 <Link
-                  to="/w/$slug/resources"
+                  to="/w/$slug/analytics"
                   params={{ slug: activeWs.slug }}
-                  className="lk-btn lk-btn-primary whitespace-nowrap no-underline"
+                  className="lk-btn lk-btn-secondary lk-btn-sm whitespace-nowrap no-underline"
                 >
-                  新建短链
+                  <Icon name="stats" size="inline" />
+                  <span>全景统计</span>
                 </Link>
                 <Link
                   to="/w/$slug/files"
                   params={{ slug: activeWs.slug }}
-                  className="lk-btn lk-btn-secondary whitespace-nowrap no-underline"
+                  className="lk-btn lk-btn-secondary lk-btn-sm whitespace-nowrap no-underline"
                 >
-                  上传文件
+                  <Icon name="upload" size="inline" />
+                  <span>上传文件</span>
+                </Link>
+                <Link
+                  to="/w/$slug/resources"
+                  params={{ slug: activeWs.slug }}
+                  className="lk-btn lk-btn-primary lk-btn-sm whitespace-nowrap no-underline"
+                >
+                  <Icon name="create" size="inline" />
+                  <span>新建短链</span>
                 </Link>
               </>
-            ) : null}
-            <Link
-              to="/tickets"
-              className="lk-btn lk-btn-ghost whitespace-nowrap no-underline"
-            >
-              提交工单
-            </Link>
+            ) : (
+              <Link
+                to="/tickets"
+                className="lk-btn lk-btn-secondary lk-btn-sm whitespace-nowrap no-underline"
+              >
+                提交工单
+              </Link>
+            )}
           </div>
         </section>
 
-        {/* 4 列实时 KPI 指标卡 */}
+        {/* 一体化 4 列连体 KPI 指标条 */}
         {kpiLoading ? (
           <CardGridSkeleton count={4} />
         ) : (
-          <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <div className="dash-kpi-card">
-              <div className="flex items-center justify-between text-xs font-medium text-[var(--muted)]">
-                <span>近期资源资产</span>
-                <Icon name="url" size="inline" />
+          <section className="lk-kpi-strip" aria-label="关键运行指标">
+            <div className="lk-kpi-cell">
+              <div className="lk-kpi-head">
+                <span className="text-xs font-medium text-[var(--muted)]">近期资源资产</span>
+                <span className="lk-icon-chip lk-icon-chip-sm lk-icon-chip-blue" aria-hidden="true">
+                  <Icon name="url" size="inline" />
+                </span>
               </div>
-              <div className="lk-tabular text-3xl font-semibold tracking-tight text-[var(--fg)]">
+              <div className="lk-tabular text-[28px] font-semibold leading-tight tracking-tight text-[var(--fg)]">
                 {resourcesQuery.isError ? "—" : recentResources.length}
               </div>
               <div className="text-xs text-[var(--muted)]">
                 {activeWs ? (
-                  <Link to="/w/$slug/resources" params={{ slug: activeWs.slug }} className="text-[var(--accent-ink)] hover:underline">
-                    进入完整资源库
+                  <Link to="/w/$slug/resources" params={{ slug: activeWs.slug }} className="font-medium text-[var(--brand)] no-underline hover:underline">
+                    进入完整资源库 →
                   </Link>
                 ) : (
                   "按工作空间隔离管理"
@@ -297,21 +312,23 @@ function HomePage() {
               </div>
             </div>
 
-            <div className="dash-kpi-card">
-              <div className="flex items-center justify-between text-xs font-medium text-[var(--muted)]">
-                <span>自定义域名</span>
-                <Icon name="domain" size="inline" />
+            <div className="lk-kpi-cell">
+              <div className="lk-kpi-head">
+                <span className="text-xs font-medium text-[var(--muted)]">自定义域名</span>
+                <span className="lk-icon-chip lk-icon-chip-sm lk-icon-chip-green" aria-hidden="true">
+                  <Icon name="domain" size="inline" />
+                </span>
               </div>
-              <div className="lk-tabular text-3xl font-semibold tracking-tight text-[var(--fg)]">
-                {domainsQuery.isError ? "—" : activeCustomDomains}
-                <span className="ml-1.5 text-sm font-normal text-[var(--muted)]">
+              <div className="lk-tabular flex items-baseline gap-1.5 text-[28px] font-semibold leading-tight tracking-tight text-[var(--fg)]">
+                <span>{domainsQuery.isError ? "—" : activeCustomDomains}</span>
+                <span className="text-xs font-normal text-[var(--muted)]">
                   / {domainsQuery.isError ? "—" : customDomainTotal} 已生效
                 </span>
               </div>
               <div className="text-xs text-[var(--muted)]">
                 {activeWs ? (
-                  <Link to="/w/$slug/domains" params={{ slug: activeWs.slug }} className="text-[var(--accent-ink)] hover:underline">
-                    管理 DNS 与证书
+                  <Link to="/w/$slug/domains" params={{ slug: activeWs.slug }} className="font-medium text-[var(--brand)] no-underline hover:underline">
+                    配置 DNS 与证书 →
                   </Link>
                 ) : (
                   "支持 CNAME 与 A 记录展平"
@@ -319,184 +336,177 @@ function HomePage() {
               </div>
             </div>
 
-            <div className="dash-kpi-card">
-              <div className="flex items-center justify-between text-xs font-medium text-[var(--muted)]">
-                <span>当前套餐与空间</span>
-                <Icon name="billing" size="inline" />
+            <div className="lk-kpi-cell">
+              <div className="lk-kpi-head">
+                <span className="text-xs font-medium text-[var(--muted)]">当前套餐</span>
+                <span className="lk-icon-chip lk-icon-chip-sm lk-icon-chip-purple" aria-hidden="true">
+                  <Icon name="billing" size="inline" />
+                </span>
               </div>
-              <div className="text-2xl font-semibold tracking-tight text-[var(--fg)]">
+              <div className="text-[24px] font-semibold leading-tight tracking-tight text-[var(--fg)]">
                 {activeWs ? formatTierNameZh(activeWs.tier) : "免费版"}
               </div>
               <div className="text-xs text-[var(--muted)]">
-                共 {workspaces.length} 个空间 ·{" "}
                 {activeWs ? (
-                  <Link to="/w/$slug/billing" params={{ slug: activeWs.slug }} className="text-[var(--accent-ink)] hover:underline">
-                    配额与账单
+                  <Link to="/w/$slug/billing" params={{ slug: activeWs.slug }} className="font-medium text-[var(--brand)] no-underline hover:underline">
+                    管理配额与账单 →
                   </Link>
                 ) : (
-                  "查看配额"
+                  `共 ${workspaces.length} 个工作空间`
                 )}
               </div>
             </div>
 
-            <div className="dash-kpi-card">
-              <div className="flex items-center justify-between text-xs font-medium text-[var(--muted)]">
-                <span>工单与未读通知</span>
-                <Icon name="notification" size="inline" />
-              </div>
-              <div className="lk-tabular text-3xl font-semibold tracking-tight text-[var(--fg)]">
-                {ticketsQuery.isError ? "—" : openTickets}
-                <span className="ml-1.5 text-sm font-normal text-[var(--muted)]">
-                  待处理 · {noticesQuery.isError ? "—" : unreadNotices} 未读
+            <div className="lk-kpi-cell">
+              <div className="lk-kpi-head">
+                <span className="text-xs font-medium text-[var(--muted)]">待办与未读</span>
+                <span className="lk-icon-chip lk-icon-chip-sm lk-icon-chip-amber" aria-hidden="true">
+                  <Icon name="notification" size="inline" />
                 </span>
               </div>
-              <div className="flex items-center gap-3 text-xs text-[var(--muted)]">
-                <Link to="/tickets" className="text-[var(--accent-ink)] hover:underline">
-                  工单支持
-                </Link>
-                <Link to="/inbox" className="text-[var(--accent-ink)] hover:underline">
+              <div className="lk-tabular flex items-baseline gap-1.5 text-[28px] font-semibold leading-tight tracking-tight text-[var(--fg)]">
+                <span>{ticketsQuery.isError ? "—" : openTickets}</span>
+                <span className="text-xs font-normal text-[var(--muted)]">
+                  工单 · {noticesQuery.isError ? "—" : unreadNotices} 未读消息
+                </span>
+              </div>
+              <div className="flex items-center gap-3 text-xs">
+                <Link to="/inbox" className="font-medium text-[var(--brand)] no-underline hover:underline">
                   站内消息
+                </Link>
+                <Link to="/tickets" className="text-[var(--muted)] no-underline hover:text-[var(--fg)] hover:underline">
+                  工单支持
                 </Link>
               </div>
             </div>
           </section>
         )}
 
-        {/* 宽屏 7:5 双栏主体 */}
-        <section className="grid gap-6 xl:grid-cols-12">
-          {/* 左 7 列：最近资源 + 快捷入口 */}
-          <div className="space-y-6 xl:col-span-7">
-            <div className="dash-panel overflow-hidden">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-5 py-4">
-                <div>
-                  <h2 className="text-base font-semibold text-[var(--fg)]">最近资源资产</h2>
-                  <p className="text-xs text-[var(--muted)]">点击条目直达详情配置跳转、密码保护与访问统计</p>
-                </div>
-                {activeWs ? (
+        {/* 黄金比例双栏主区（左 8 列近期资源资产，右 4 列配额 + 快捷创建） */}
+        <section className="grid gap-5 lg:grid-cols-12">
+          <div className="dash-panel flex flex-col overflow-hidden lg:col-span-8">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-5 py-3.5">
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--fg)]">近期资源资产</h2>
+                <p className="text-xs text-[var(--muted)]">点击条目直达详情配置跳转策略、访问密码与单链统计</p>
+              </div>
+              {activeWs ? (
+                <div className="flex items-center gap-1">
                   <Link
-                    to="/w/$slug/resources"
+                    to="/w/$slug/analytics"
                     params={{ slug: activeWs.slug }}
                     className="lk-btn lk-btn-ghost lk-btn-sm no-underline"
                   >
+                    访问统计
+                  </Link>
+                  <Link
+                    to="/w/$slug/resources"
+                    params={{ slug: activeWs.slug }}
+                    className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
+                  >
                     查看全部
                   </Link>
-                ) : null}
-              </div>
-
-              {resourcesQuery.isLoading ? (
-                <div className="space-y-3 p-5">
-                  <CardGridSkeleton count={2} />
                 </div>
-              ) : resourcesQuery.isError ? (
-                <div className="p-6">
-                  <EmptyState
-                    kind="error"
-                    title="加载资源概览失败"
-                    description={formatApiError(resourcesQuery.error)}
-                    action={
-                      <Button variant="secondary" size="sm" onClick={() => void resourcesQuery.refetch()}>
-                        重试
-                      </Button>
-                    }
-                  />
-                </div>
-              ) : recentResources.length === 0 ? (
-                <div className="p-8">
-                  <EmptyState
-                    kind="empty"
-                    title="当前空间还没有分发资源"
-                    description="创建第一条短网址、上传文件或发布文本后，将在此实时显示。"
-                    action={
-                      activeWs ? (
-                        <Link
-                          to="/w/$slug/resources"
-                          params={{ slug: activeWs.slug }}
-                          className="lk-btn lk-btn-primary lk-btn-sm no-underline"
-                        >
-                          立即创建
-                        </Link>
-                      ) : undefined
-                    }
-                  />
-                </div>
-              ) : (
-                <ul className="divide-y divide-[var(--line)]">
-                  {recentResources.map((item) => {
-                    const kindMeta = formatKindLabel(item.resource_type);
-                    const statusMeta = getResourceStatusMeta(item);
-                    return (
-                      <li key={item.id} className="dash-ws-card flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
-                        <div className="flex min-w-0 flex-1 items-center gap-3">
-                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-[var(--line)] bg-[var(--surface-subtle)] text-[var(--brand)]">
-                            <Icon name={kindMeta.icon} size="inline" />
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              {activeWs ? (
-                                <Link
-                                  to="/w/$slug/resources/$id"
-                                  params={{ slug: activeWs.slug, id: item.id }}
-                                  className="truncate text-sm font-medium text-[var(--fg)] no-underline hover:text-[var(--accent-ink)]"
-                                >
-                                  {item.title || item.short_url || item.id}
-                                </Link>
-                              ) : (
-                                <span className="truncate text-sm font-medium text-[var(--fg)]">
-                                  {item.title || item.short_url || item.id}
-                                </span>
-                              )}
-                              <span className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-xs text-[var(--muted)]">
-                                {kindMeta.label}
-                              </span>
-                            </div>
-                            <div className="lk-mono mt-0.5 truncate text-xs text-[var(--muted)]">
-                              {item.short_url || "尚未分配公开短链"}
-                            </div>
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-3">
-                          <StatusBadge tone={statusMeta.tone} icon={statusMeta.icon} label={statusMeta.label} />
-                          <span className="lk-tabular hidden text-xs text-[var(--muted)] sm:inline">
-                            {formatDateTime(item.updated_at)}
-                          </span>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
+              ) : null}
             </div>
 
-            {activeWs ? (
-              <div className="dash-panel space-y-3 p-5">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">常用功能入口</h2>
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                  {quickActions.map((act) => (
-                    <Link
-                      key={act.to}
-                      to={act.to}
-                      params={{ slug: activeWs.slug }}
-                      className="dash-quick-link flex items-center justify-center gap-2 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface)] px-3 py-2.5 text-sm font-medium text-[var(--fg)] no-underline"
-                    >
-                      <Icon name={act.icon} size="inline" />
-                      <span>{act.title}</span>
-                    </Link>
-                  ))}
-                </div>
+            {resourcesQuery.isLoading ? (
+              <div className="space-y-3 p-5">
+                <CardGridSkeleton count={2} />
               </div>
-            ) : null}
+            ) : resourcesQuery.isError ? (
+              <div className="p-6">
+                <EmptyState
+                  kind="error"
+                  title="加载资源概览失败"
+                  description={formatApiError(resourcesQuery.error)}
+                  action={
+                    <Button variant="secondary" size="sm" onClick={() => void resourcesQuery.refetch()}>
+                      重试
+                    </Button>
+                  }
+                />
+              </div>
+            ) : recentResources.length === 0 ? (
+              <div className="flex flex-1 items-center justify-center p-8">
+                <EmptyState
+                  kind="empty"
+                  title="当前空间还没有分发资源"
+                  description="创建第一条短网址、上传文件或发布文本后，将在此实时显示。"
+                  action={
+                    activeWs ? (
+                      <Link
+                        to="/w/$slug/resources"
+                        params={{ slug: activeWs.slug }}
+                        className="lk-btn lk-btn-primary lk-btn-sm no-underline"
+                      >
+                        立即创建
+                      </Link>
+                    ) : undefined
+                  }
+                />
+              </div>
+            ) : (
+              <ul className="divide-y divide-[var(--line)]">
+                {recentResources.map((item) => {
+                  const kindMeta = formatKindLabel(item.resource_type);
+                  const statusMeta = getResourceStatusMeta(item);
+                  return (
+                    <li
+                      key={item.id}
+                      className="dash-ws-card flex flex-wrap items-center justify-between gap-3 px-5 py-3.5"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-3">
+                        <span className={kindMeta.chipClass} aria-hidden="true">
+                          <Icon name={kindMeta.icon} size="inline" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {activeWs ? (
+                              <Link
+                                to="/w/$slug/resources/$id"
+                                params={{ slug: activeWs.slug, id: item.id }}
+                                className="truncate text-sm font-medium text-[var(--fg)] no-underline hover:text-[var(--brand)]"
+                              >
+                                {item.title || item.short_url || item.id}
+                              </Link>
+                            ) : (
+                              <span className="truncate text-sm font-medium text-[var(--fg)]">
+                                {item.title || item.short_url || item.id}
+                              </span>
+                            )}
+                            <span className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--muted)]">
+                              {kindMeta.label}
+                            </span>
+                          </div>
+                          <div className="lk-mono mt-0.5 truncate text-xs text-[var(--muted)]">
+                            {item.short_url || "尚未分配公开短链"}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-3">
+                        <StatusBadge tone={statusMeta.tone} icon={statusMeta.icon} label={statusMeta.label} />
+                        <span className="lk-tabular hidden text-xs text-[var(--muted)] sm:inline">
+                          {formatDateTime(item.updated_at)}
+                        </span>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </div>
 
-          {/* 右 5 列：配额明细 + 工作空间清单 + 安全与工单卡 */}
-          <div className="space-y-6 xl:col-span-5">
+          <div className="flex flex-col gap-5 lg:col-span-4">
+            {/* 空间配额进度 */}
             <div className="dash-panel space-y-4 p-5">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-base font-semibold text-[var(--fg)]">空间配额消耗</h2>
+                <h2 className="text-sm font-semibold text-[var(--fg)]">空间配额消耗</h2>
                 {activeWs ? (
                   <Link
                     to="/w/$slug/billing"
                     params={{ slug: activeWs.slug }}
-                    className="text-xs font-medium text-[var(--accent-ink)] hover:underline"
+                    className="text-xs font-medium text-[var(--brand)] no-underline hover:underline"
                   >
                     升级套餐
                   </Link>
@@ -537,76 +547,38 @@ function HomePage() {
               )}
             </div>
 
-            <div className="dash-panel overflow-hidden">
-              <div className="flex items-center justify-between border-b border-[var(--line)] px-5 py-3.5">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">我的工作空间（{workspaces.length}）</h2>
-              </div>
-              {workspaces.length === 0 ? (
-                <p className="p-5 text-xs text-[var(--muted)]">暂无可用工作空间。</p>
-              ) : (
-                <div className="divide-y divide-[var(--line)]">
-                  {workspaces.map((ws) => (
-                    <div key={ws.id} className="dash-ws-card flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex items-center gap-2">
-                          <Link
-                            to="/w/$slug/resources"
-                            params={{ slug: ws.slug }}
-                            className="truncate text-sm font-semibold text-[var(--fg)] no-underline hover:text-[var(--accent-ink)]"
-                          >
-                            {ws.name}
-                          </Link>
-                          <StatusBadge tone="brand" icon="info" label={formatRoleLabel(ws.role)} />
-                        </div>
-                        <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
-                          <span>{ws.slug.startsWith("p-") ? "个人默认空间" : "团队协作空间"}</span>
-                          <span>·</span>
-                          <span>{formatTierNameZh(ws.tier)}</span>
-                        </div>
+            {/* 精炼 2×2 快捷创建网格 */}
+            {activeWs ? (
+              <div className="dash-panel space-y-3 p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-[var(--fg)]">快捷创建</h2>
+                  <Link
+                    to="/account/security"
+                    className="text-xs text-[var(--muted)] no-underline hover:text-[var(--fg)]"
+                  >
+                    {user?.mfa ? "两步验证已开启" : "账号安全设置"}
+                  </Link>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {quickActions.map((act) => (
+                    <Link
+                      key={act.to}
+                      to={act.to}
+                      params={{ slug: activeWs.slug }}
+                      className="dash-quick-link flex flex-col gap-2 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] p-3 no-underline"
+                    >
+                      <span className={`lk-icon-chip lk-icon-chip-sm lk-icon-chip-${act.tone}`} aria-hidden="true">
+                        <Icon name={act.icon} size="inline" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="truncate text-[13px] font-semibold text-[var(--fg)]">{act.title}</div>
+                        <div className="truncate text-[11.5px] text-[var(--muted)]">{act.desc}</div>
                       </div>
-                      <div className="flex items-center gap-1.5">
-                        <Link
-                          to="/w/$slug/resources"
-                          params={{ slug: ws.slug }}
-                          className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
-                        >
-                          进入
-                        </Link>
-                        <Link
-                          to="/w/$slug/domains"
-                          params={{ slug: ws.slug }}
-                          className="lk-btn lk-btn-ghost lk-btn-sm no-underline"
-                        >
-                          域名
-                        </Link>
-                      </div>
-                    </div>
+                    </Link>
                   ))}
                 </div>
-              )}
-            </div>
-
-            <div className="dash-panel space-y-3 p-5">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">安全与支持</h2>
-                <StatusBadge
-                  tone={user?.mfa ? "ok" : "warn"}
-                  icon={user?.mfa ? "ok" : "pending"}
-                  label={user?.mfa ? "两步验证已开启" : "建议开启两步验证"}
-                />
               </div>
-              <p className="text-xs leading-relaxed text-[var(--muted)]">
-                敏感文本支持阅后即焚与密码保护；如遇域名校验、账单或风控问题，可提交支持工单获取协助。
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <Link to="/account/security" className="lk-btn lk-btn-secondary lk-btn-sm no-underline">
-                  管理账号安全
-                </Link>
-                <Link to="/tickets" className="lk-btn lk-btn-ghost lk-btn-sm no-underline">
-                  工单支持中心
-                </Link>
-              </div>
-            </div>
+            ) : null}
           </div>
         </section>
       </div>

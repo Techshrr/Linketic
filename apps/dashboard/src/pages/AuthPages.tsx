@@ -65,33 +65,6 @@ function GitHubIcon() {
   );
 }
 
-function readIsDarkTheme(): boolean {
-  if (typeof document === "undefined") return false;
-  return document.documentElement.getAttribute("data-theme") === "dark";
-}
-
-function useIsDarkTheme(): boolean {
-  const [isDark, setIsDark] = useState<boolean>(readIsDarkTheme);
-
-  useEffect(() => {
-    if (typeof document === "undefined") return;
-    const sync = () => setIsDark(readIsDarkTheme());
-    sync();
-    const observer = new MutationObserver(sync);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-theme"],
-    });
-    window.addEventListener("lk-theme-change", sync);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("lk-theme-change", sync);
-    };
-  }, []);
-
-  return isDark;
-}
-
 export interface SocialAuthSectionProps {
   mode: "login" | "register";
   returnPath?: string;
@@ -103,8 +76,10 @@ export interface SocialAuthSectionProps {
 
 /**
  * 统一 Google / GitHub 社交登录与注册组件：
- * - 登录页与注册页完全复用同一视觉与逻辑；
- * - Google GIS 按钮按容器真实像素宽度渲染，与 GitHub 按钮严格等宽（240–400px）、等高（40px）、主题同步。
+ * - 彻底移除 Google GIS renderButton 跨域 iframe（杜绝深色模式下刺眼白底方块）；
+ * - Google 实时模式点击触发 OAuth2 initTokenClient 弹窗获取 access_token 提交服务端验签；
+ * - 保留 Google One Tap 自动浮窗与本地测试适配器；
+ * - 桌面并排等宽等高 42px，移动端自动堆叠，文案严格对称。
  */
 export function SocialAuthSection({
   mode,
@@ -115,7 +90,6 @@ export function SocialAuthSection({
   onNotice,
 }: SocialAuthSectionProps) {
   const { meta } = useAuth();
-  const isDark = useIsDarkTheme();
   const isLocalDev = isLocalHostname();
   const allowGoogle =
     typeof meta?.google_enabled === "boolean"
@@ -128,59 +102,26 @@ export function SocialAuthSection({
   const showSocialSection = allowGoogle || allowGithub;
   const isLiveGoogle = allowGoogle && meta?.auth_mode === "live" && Boolean(meta?.google_client_id);
 
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const googleBtnRef = useRef<HTMLDivElement | null>(null);
   const liveGoogleTxRef = useRef<{ transaction: string; nonce: string } | null>(null);
   const onResultRef = useRef(onResult);
   const onErrorRef = useRef(onError);
   onResultRef.current = onResult;
   onErrorRef.current = onError;
 
-  const [containerWidth, setContainerWidth] = useState<number>(412);
-  const [gisReady, setGisReady] = useState(false);
-  const [gisFailed, setGisFailed] = useState(false);
-  const [gisTxEpoch, setGisTxEpoch] = useState(0);
   const [socialBusy, setSocialBusy] = useState<"google" | "github" | null>(null);
   const [submittingGoogle, setSubmittingGoogle] = useState(false);
   const [googleTx, setGoogleTx] = useState<string | null>(null);
   const [googleFixtureToken, setGoogleFixtureToken] = useState("fixture-google:sub-demo:new-user@linketic.test");
   const [googleUnavailable, setGoogleUnavailable] = useState(false);
 
-  const bothEnabled = allowGoogle && allowGithub;
-  const isTwoCol = bothEnabled && containerWidth >= 390;
-  const itemWidth = isTwoCol
-    ? Math.min(400, Math.max(180, Math.floor((containerWidth - 12) / 2)))
-    : Math.min(400, Math.max(240, containerWidth));
-
-  // 实时监听外层容器宽度，桌面双开时单行两列等宽对齐，窄屏或单开自动回退单列
+  // 仅在启用 One Tap 且处于登录页时静默初始化浮窗（不挂载 renderButton iframe）
   useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const measure = () => {
-      const raw = Math.floor(el.clientWidth || 412);
-      setContainerWidth((prev) => (Math.abs(prev - raw) >= 2 ? raw : prev));
-    };
-    measure();
-    if (typeof ResizeObserver !== "undefined") {
-      const ro = new ResizeObserver(measure);
-      ro.observe(el);
-      return () => ro.disconnect();
-    }
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
-  }, [showSocialSection]);
-
-  // 1) 初始化 Google GIS 脚本与服务端事务（不因主题或尺寸改变重复建事务）
-  useEffect(() => {
-    if (!isLiveGoogle || !meta?.google_client_id || disabled) {
-      setGisReady(false);
+    if (!isLiveGoogle || !meta?.google_client_id || disabled || mode !== "login" || !meta.enable_google_onetap) {
       return;
     }
     let cancelled = false;
-    setGisFailed(false);
-    setGisReady(false);
 
-    const initGis = async () => {
+    const initOneTap = async () => {
       try {
         await loadGoogleGisScript();
         if (cancelled || !window.google?.accounts?.id) return;
@@ -196,21 +137,18 @@ export function SocialAuthSection({
             if (!resp.credential) return;
             const activeTx = liveGoogleTxRef.current;
             if (!activeTx?.transaction) {
-              setGisTxEpoch((e) => e + 1);
-              onErrorRef.current("Google 登录事务已失效，已为您重新准备，请再试一次。");
+              onErrorRef.current("Google 登录事务已失效，请点击 Google 登录按钮重试。");
               return;
             }
-            const entry = resp.select_by && resp.select_by.includes("btn") ? "button" : "onetap";
             void (async () => {
               onErrorRef.current(null);
               setSubmittingGoogle(true);
               try {
-                const result = await submitGoogleCredential(activeTx.transaction, resp.credential as string, entry);
+                const result = await submitGoogleCredential(activeTx.transaction, resp.credential as string, "onetap");
                 liveGoogleTxRef.current = null;
                 await onResultRef.current(result);
               } catch (err) {
                 liveGoogleTxRef.current = null;
-                setGisTxEpoch((e) => e + 1);
                 onErrorRef.current(formatApiError(err));
               } finally {
                 setSubmittingGoogle(false);
@@ -218,40 +156,21 @@ export function SocialAuthSection({
             })();
           },
         });
-        setGisReady(true);
-        if (mode === "login" && meta.enable_google_onetap) {
-          window.google.accounts.id.prompt();
-        }
+        window.google.accounts.id.prompt();
       } catch {
-        if (!cancelled) setGisFailed(true);
+        // One Tap 属于静默增强通道，加载失败不阻断主动点击按钮或邮箱密码登录
       }
     };
 
-    void initGis();
+    void initOneTap();
     return () => {
       cancelled = true;
     };
-  }, [isLiveGoogle, meta?.google_client_id, meta?.enable_google_onetap, disabled, mode, returnPath, gisTxEpoch]);
-
-  // 2) 按最新容器宽度与明暗主题渲染 Google 官方按钮
-  useEffect(() => {
-    if (!gisReady || !isLiveGoogle || gisFailed || !googleBtnRef.current || !window.google?.accounts?.id) {
-      return;
-    }
-    googleBtnRef.current.innerHTML = "";
-    window.google.accounts.id.renderButton(googleBtnRef.current, {
-      type: "standard",
-      theme: isDark ? "filled_black" : "outline",
-      size: "large",
-      shape: "rectangular",
-      logo_alignment: "center",
-      text: mode === "register" ? "signup_with" : "signin_with",
-      locale: "zh_CN",
-      width: itemWidth,
-    });
-  }, [gisReady, isLiveGoogle, gisFailed, itemWidth, isDark, mode]);
+  }, [isLiveGoogle, meta?.google_client_id, meta?.enable_google_onetap, disabled, mode, returnPath]);
 
   if (!showSocialSection) return null;
+
+  const actionVerb = mode === "register" ? "注册" : "登录";
 
   const handleStartGoogle = async () => {
     onError(null);
@@ -259,16 +178,58 @@ export function SocialAuthSection({
     setSocialBusy("google");
     try {
       const started = await startSocialAuth("google", "login", returnPath || "/");
+
+      // 实时模式：使用 GIS OAuth2 Token Client 弹出账户选择器，获取 access_token 交由后端验签
+      if (isLiveGoogle && meta?.google_client_id) {
+        await loadGoogleGisScript();
+        const oauth2 = window.google?.accounts?.oauth2;
+        if (!oauth2 || typeof oauth2.initTokenClient !== "function") {
+          throw new Error("未检测到 Google OAuth2 授权组件，请稍后重试或使用邮箱密码登录。");
+        }
+        const txId = started.transaction;
+        const tokenClient = oauth2.initTokenClient({
+          client_id: meta.google_client_id,
+          scope: "openid email profile",
+          callback: (resp) => {
+            if (resp.error || !resp.access_token) {
+              setSocialBusy(null);
+              if (resp.error && resp.error !== "access_denied") {
+                onErrorRef.current(resp.error_description || "Google 授权未完成，请重试。");
+              }
+              return;
+            }
+            void (async () => {
+              setSubmittingGoogle(true);
+              try {
+                const result = await submitGoogleCredential(txId, resp.access_token as string, "button");
+                await onResultRef.current(result);
+              } catch (err) {
+                onErrorRef.current(formatApiError(err));
+              } finally {
+                setSubmittingGoogle(false);
+                setSocialBusy(null);
+              }
+            })();
+          },
+          error_callback: () => {
+            setSocialBusy(null);
+          },
+        });
+        tokenClient.requestAccessToken({ prompt: "select_account" });
+        return;
+      }
+
+      // 本地测试适配器模式
       setGoogleTx(started.transaction);
       onNotice?.(
         isLocalDev
-          ? "已创建 Google 登录事务。当前环境未加载外部 GIS 脚本，可使用下方本地测试适配器演练完整状态机。"
+          ? "已创建 Google 登录事务。当前环境未启用外部 OAuth2 授权，可使用下方本地测试适配器演练完整状态机。"
           : "Google 登录组件尚未就绪，请稍后重试或使用邮箱密码登录。",
       );
+      setSocialBusy(null);
     } catch (err) {
       setGoogleUnavailable(true);
       onError(formatApiError(err));
-    } finally {
       setSocialBusy(null);
     }
   };
@@ -305,14 +266,10 @@ export function SocialAuthSection({
     }
   };
 
-  const actionVerb = mode === "register" ? "注册" : "登录";
-  const btnSpacingClass = isTwoCol ? "px-3 text-[13px]" : "px-4 text-sm";
-  const socialBtnBaseClass = isDark
-    ? `inline-flex h-[40px] min-h-[40px] w-full items-center justify-center gap-2 rounded-[4px] border border-[rgba(148,163,184,0.28)] bg-[#131314] ${btnSpacingClass} font-medium text-[#f3f7ff] transition-[background-color,border-color,transform] duration-150 hover:border-[rgba(148,163,184,0.48)] hover:bg-[#1e2024] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50`
-    : `inline-flex h-[40px] min-h-[40px] w-full items-center justify-center gap-2 rounded-[4px] border border-[#dadce0] bg-white ${btnSpacingClass} font-medium text-[#1f1f1f] transition-[background-color,border-color,transform] duration-150 hover:border-[#c6cbd0] hover:bg-[#f8f9fa] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50`;
+  const bothEnabled = allowGoogle && allowGithub;
 
   return (
-    <div ref={containerRef} className="w-full">
+    <div className="w-full">
       <div className="my-5 flex items-center gap-3 text-xs text-[var(--muted)]" role="separator">
         <span className="h-px flex-1 bg-[var(--line)]" aria-hidden="true" />
         <span className="shrink-0">或使用第三方账号</span>
@@ -321,42 +278,32 @@ export function SocialAuthSection({
 
       {googleUnavailable ? (
         <div className="mb-3">
-          <Alert tone="warn">Google 登录暂时不可用，请使用其他方式。</Alert>
+          <Alert tone="warn">Google {actionVerb}暂时不可用，请稍后重试或使用邮箱密码。</Alert>
         </div>
       ) : null}
 
       <div
         className={
-          isTwoCol
-            ? "grid w-full grid-cols-2 gap-3"
-            : "mx-auto grid w-full max-w-[400px] grid-cols-1 gap-3"
+          bothEnabled
+            ? "grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2"
+            : "grid w-full grid-cols-1 gap-2.5"
         }
       >
         {allowGoogle ? (
-          isLiveGoogle && !gisFailed ? (
-            <div
-              ref={googleBtnRef}
-              className="flex min-h-[40px] w-full min-w-0 items-center justify-center overflow-hidden rounded-[4px]"
-              aria-busy={!gisReady || submittingGoogle}
-            />
-          ) : (
-            <button
-              type="button"
-              disabled={disabled || socialBusy !== null || submittingGoogle}
-              onClick={() => void handleStartGoogle()}
-              className={socialBtnBaseClass}
-              aria-label={`使用 Google 账号${actionVerb}`}
-            >
-              <GoogleIcon />
-              <span className="whitespace-nowrap">
-                {socialBusy === "google"
-                  ? "连接中…"
-                  : isTwoCol
-                    ? `使用 Google ${actionVerb}`
-                    : `使用 Google 账号${actionVerb}`}
-              </span>
-            </button>
-          )
+          <button
+            type="button"
+            disabled={disabled || socialBusy !== null || submittingGoogle}
+            onClick={() => void handleStartGoogle()}
+            className="dash-social-btn"
+            aria-label={`使用 Google 账号${actionVerb}`}
+          >
+            <GoogleIcon />
+            <span>
+              {socialBusy === "google" || submittingGoogle
+                ? "授权中…"
+                : `Google ${actionVerb}`}
+            </span>
+          </button>
         ) : null}
 
         {allowGithub ? (
@@ -364,26 +311,18 @@ export function SocialAuthSection({
             type="button"
             disabled={disabled || socialBusy !== null || submittingGoogle}
             onClick={() => void handleStartGithub()}
-            className={socialBtnBaseClass}
+            className="dash-social-btn"
             aria-label={`使用 GitHub 账号${actionVerb}`}
           >
             <GitHubIcon />
-            <span className="whitespace-nowrap">
+            <span>
               {socialBusy === "github"
                 ? "跳转中…"
-                : isTwoCol
-                  ? `使用 GitHub ${actionVerb}`
-                  : `使用 GitHub 账号${actionVerb}`}
+                : `GitHub ${actionVerb}`}
             </span>
           </button>
         ) : null}
       </div>
-
-      {gisFailed ? (
-        <p className="mt-2.5 text-center text-xs text-[var(--warn)]">
-          Google 登录组件加载失败，不影响邮箱密码{actionVerb}。
-        </p>
-      ) : null}
 
       {googleTx && isLocalDev ? (
         <div className="mt-3 space-y-2 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] p-3">
