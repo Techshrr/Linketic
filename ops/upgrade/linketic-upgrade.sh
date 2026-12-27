@@ -18,6 +18,7 @@ BACKUP_ROOT="${LINKETIC_BACKUP_ROOT:-/opt/linketic/backups}"
 DB_ENV_FILE="${LINKETIC_ENV_FILE:-/opt/linketic/.env}"
 RUN_STATE_DIR="${LINKETIC_RUN_STATE_DIR:-}"
 BACKUP_COMPLETE=0
+SWAPPED=0
 TERMINAL_WRITTEN=0
 TEMP_PGPASS=""
 PG_CONN_READY=0
@@ -37,6 +38,10 @@ done
 
 if [[ -z "$RUN_ID" ]]; then
   echo "缺少 --run-id" >&2
+  exit 2
+fi
+if ! [[ "$RUN_ID" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+  echo "非法的 --run-id（必须为合法 UUID 格式）: $RUN_ID" >&2
   exit 2
 fi
 
@@ -222,12 +227,21 @@ log_step() {
   local payload; payload="$(printf '[{"step":"%s","status":"%s","detail":"%s","at":"%s"}]' "$step" "$status" "$safe_detail" "$now")"
   local payload_sql="${payload//\'/\'\'}"
   if [[ "$PG_CONN_READY" -eq 1 ]] && command -v psql >/dev/null 2>&1; then
+    local upd_hit=""
     if [[ "$finished" == "true" ]]; then
-      psql -w -v ON_ERROR_STOP=0 -c \
-        "UPDATE upgrade_runs SET state='${state}', step_logs=step_logs||'${payload_sql}'::jsonb, finished_at=now(), error_message=CASE WHEN '${status}'='error' THEN '${safe_sql_detail}' ELSE error_message END WHERE id='${RUN_ID}';" >/dev/null 2>&1 || true
+      upd_hit="$(psql -w -v ON_ERROR_STOP=1 -t -A -c \
+        "UPDATE upgrade_runs SET state='${state}', step_logs=step_logs||'${payload_sql}'::jsonb, finished_at=now(), error_message=CASE WHEN '${status}'='error' THEN '${safe_sql_detail}' ELSE error_message END WHERE id='${RUN_ID}' RETURNING id;" 2>/dev/null | tr -d '[:space:]' || true)"
     else
-      psql -w -v ON_ERROR_STOP=0 -c \
-        "UPDATE upgrade_runs SET state='${state}', step_logs=step_logs||'${payload_sql}'::jsonb WHERE id='${RUN_ID}';" >/dev/null 2>&1 || true
+      upd_hit="$(psql -w -v ON_ERROR_STOP=1 -t -A -c \
+        "UPDATE upgrade_runs SET state='${state}', step_logs=step_logs||'${payload_sql}'::jsonb WHERE id='${RUN_ID}' RETURNING id;" 2>/dev/null | tr -d '[:space:]' || true)"
+    fi
+    if [[ "${upd_hit,,}" != "${RUN_ID,,}" ]]; then
+      echo "[WARN] upgrade_runs 更新未命中任务记录（run_id=${RUN_ID}, state=${state}, step=${step}）" >&2
+      if [[ "$state" == "succeeded" ]]; then
+        TERMINAL_WRITTEN=0
+        echo "终态 succeeded 写入 upgrade_runs 失败，拒绝报告升级成功" >&2
+        return 1
+      fi
     fi
   fi
   if [[ "$finished" == "true" ]]; then
@@ -283,6 +297,60 @@ wait_healthy() {
   return 1
 }
 
+swap_dir_atomic() {
+  local src_dir="$1" dst_dir="$2"
+  local parent base next_dir prev_dir
+  parent="$(dirname "$dst_dir")"
+  base="$(basename "$dst_dir")"
+  next_dir="${parent}/.${base}.next-$$"
+  prev_dir="${parent}/.${base}.prev-$$"
+  rm -rf "$next_dir" "$prev_dir"
+  cp -a "$src_dir" "$next_dir" || { rm -rf "$next_dir" 2>/dev/null || true; return 1; }
+  if [[ -d "$dst_dir" ]]; then
+    if ! mv "$dst_dir" "$prev_dir"; then
+      rm -rf "$next_dir" 2>/dev/null || true
+      return 1
+    fi
+  fi
+  if mv "$next_dir" "$dst_dir"; then
+    rm -rf "$prev_dir"
+    return 0
+  fi
+  if [[ -d "$prev_dir" && ! -e "$dst_dir" ]]; then
+    mv "$prev_dir" "$dst_dir" || true
+  fi
+  rm -rf "$next_dir" 2>/dev/null || true
+  return 1
+}
+
+sync_ops_atomic() {
+  local src_ops="$1" dst_ops="$2"
+  mkdir -p "$dst_ops/upgrade" "$dst_ops/native" || return 1
+  for sf in install.sh linketicctl; do
+    if [[ -f "$src_ops/$sf" ]]; then
+      install -m 0755 "$src_ops/$sf" "$dst_ops/${sf}.new" && mv -f "$dst_ops/${sf}.new" "$dst_ops/$sf" || return 1
+    fi
+  done
+  if [[ -f "$src_ops/upgrade/linketic-upgrade.sh" ]]; then
+    install -m 0755 "$src_ops/upgrade/linketic-upgrade.sh" "$dst_ops/upgrade/linketic-upgrade.sh.new" \
+      && mv -f "$dst_ops/upgrade/linketic-upgrade.sh.new" "$dst_ops/upgrade/linketic-upgrade.sh" || return 1
+  fi
+  if [[ -f "$src_ops/env.example" ]]; then
+    install -m 0644 "$src_ops/env.example" "$dst_ops/env.example.new" \
+      && mv -f "$dst_ops/env.example.new" "$dst_ops/env.example" || return 1
+  fi
+  if [[ -d "$src_ops/native" ]]; then
+    for nf in "$src_ops/native"/*; do
+      [[ -f "$nf" ]] || continue
+      local local_nf
+      local_nf="$(basename "$nf")"
+      install -m 0644 "$nf" "$dst_ops/native/${local_nf}.new" \
+        && mv -f "$dst_ops/native/${local_nf}.new" "$dst_ops/native/${local_nf}" || return 1
+    done
+  fi
+  return 0
+}
+
 restore_backup() {
   local target_bak="$1"
   if [[ -z "$target_bak" || ! -d "$target_bak" ]]; then
@@ -292,21 +360,39 @@ restore_backup() {
   log_step "backing_up" "rollback" "warn" "开始从备份快照自动回滚: $target_bak"
   for bin in core-api worker edge-router analytics-worker linketic-cli; do
     if [[ -f "$target_bak/bin/$bin" ]]; then
-      if ! install -m 0755 "$target_bak/bin/$bin" "$INSTALL_ROOT/bin/$bin"; then
+      if ! (install -m 0755 "$target_bak/bin/$bin" "$INSTALL_ROOT/bin/${bin}.rb-new" && mv -f "$INSTALL_ROOT/bin/${bin}.rb-new" "$INSTALL_ROOT/bin/$bin"); then
         log_step "failed" "rollback" "error" "恢复二进制失败: $bin" true
         return 1
       fi
     fi
   done
   if [[ -d "$target_bak/product" ]]; then
-    if ! (rm -rf "$INSTALL_ROOT/product" && cp -a "$target_bak/product" "$INSTALL_ROOT/product"); then
+    if ! swap_dir_atomic "$target_bak/product" "$INSTALL_ROOT/product"; then
       log_step "failed" "rollback" "error" "恢复 product 资源失败" true
       return 1
     fi
   fi
   if [[ -d "$target_bak/static" ]]; then
-    if ! (rm -rf "$INSTALL_ROOT/static" && cp -a "$target_bak/static" "$INSTALL_ROOT/static"); then
+    if ! swap_dir_atomic "$target_bak/static" "$INSTALL_ROOT/static"; then
       log_step "failed" "rollback" "error" "恢复 static 资源失败" true
+      return 1
+    fi
+  fi
+  if [[ -d "$target_bak/db" ]]; then
+    if ! swap_dir_atomic "$target_bak/db" "$INSTALL_ROOT/db"; then
+      log_step "failed" "rollback" "error" "恢复 db 迁移目录失败" true
+      return 1
+    fi
+  fi
+  if [[ -d "$target_bak/ops" ]]; then
+    if ! sync_ops_atomic "$target_bak/ops" "$INSTALL_ROOT/ops"; then
+      log_step "failed" "rollback" "error" "恢复 ops 受管脚本失败" true
+      return 1
+    fi
+  fi
+  if [[ -f "$target_bak/manifest.json" ]]; then
+    if ! (install -m 0644 "$target_bak/manifest.json" "$INSTALL_ROOT/manifest.json.rb-new" && mv -f "$INSTALL_ROOT/manifest.json.rb-new" "$INSTALL_ROOT/manifest.json"); then
+      log_step "failed" "rollback" "error" "恢复 manifest.json 失败" true
       return 1
     fi
   fi
@@ -385,10 +471,12 @@ on_err() {
     exit_code=1
   fi
   log_step "failed" "error" "error" "升级步骤失败（exit=${exit_code}），检查是否允许自动回滚"
-  if [[ "$BACKUP_COMPLETE" -eq 1 && -d "$BACKUP_DIR" ]]; then
+  if [[ "$SWAPPED" -eq 1 && "$BACKUP_COMPLETE" -eq 1 && -d "$BACKUP_DIR" ]]; then
     if ! restore_backup "$BACKUP_DIR"; then
       exit "$exit_code"
     fi
+  elif [[ "$BACKUP_COMPLETE" -eq 1 ]]; then
+    log_step "failed" "error" "error" "切换前阶段失败，线上旧程序与静态站保持未改动（完整备份保留于 ${BACKUP_DIR}）" true
   else
     log_step "failed" "error" "error" "备份未完成，禁止从不完整目录回滚" true
   fi
@@ -432,6 +520,15 @@ cp -a "$INSTALL_ROOT/product" "$BACKUP_DIR/product"
 if [[ -d "$INSTALL_ROOT/static" ]]; then
   cp -a "$INSTALL_ROOT/static" "$BACKUP_DIR/static"
 fi
+if [[ -d "$INSTALL_ROOT/db" ]]; then
+  cp -a "$INSTALL_ROOT/db" "$BACKUP_DIR/db"
+fi
+if [[ -d "$INSTALL_ROOT/ops" ]]; then
+  cp -a "$INSTALL_ROOT/ops" "$BACKUP_DIR/ops"
+fi
+if [[ -f "$INSTALL_ROOT/manifest.json" ]]; then
+  cp -a "$INSTALL_ROOT/manifest.json" "$BACKUP_DIR/manifest.json"
+fi
 if [[ -f /etc/caddy/Caddyfile ]]; then
   cp -a /etc/caddy/Caddyfile "$BACKUP_DIR/Caddyfile"
 fi
@@ -440,7 +537,11 @@ printf '{"run_id":"%s","created_at":"%s","prev_version":"%s","db_dump_sha256":"%
   "$RUN_ID" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$PREV_VERSION" "$DB_DUMP_SHA" > "$BACKUP_DIR/backup-manifest.json"
 # 仅在数据库转储、清单验证、文件复制与 backup-manifest.json 全部完成后才允许标记备份完成并记录 backup_path
 BACKUP_COMPLETE=1
-psql -w -v ON_ERROR_STOP=1 -c "UPDATE upgrade_runs SET backup_path='${BACKUP_DIR}' WHERE id='${RUN_ID}';" >/dev/null
+BACKUP_DIR_SQL="${BACKUP_DIR//\'/\'\'}"
+BP_HIT="$(psql -w -v ON_ERROR_STOP=1 -t -A -c "UPDATE upgrade_runs SET backup_path='${BACKUP_DIR_SQL}' WHERE id='${RUN_ID}' RETURNING id;" | tr -d '[:space:]')"
+if [[ "${BP_HIT,,}" != "${RUN_ID,,}" ]]; then
+  fail_early "backup" "更新 upgrade_runs.backup_path 未命中任务记录（run_id=${RUN_ID}），请确认已通过 linketicctl upgrade 或后台预建任务"
+fi
 
 log_step "migrating" "extract" "ok" "解压升级包并执行事务化增量 SQL 迁移"
 EXTRACT="$WORKDIR/pkg"
@@ -455,7 +556,8 @@ if [[ -f "$EXTRACT/manifest.json" ]]; then
 fi
 
 if [[ -d "$EXTRACT/db/postgres" ]]; then
-  for f in $(ls "$EXTRACT/db/postgres"/*.sql | sort); do
+  for f in "$EXTRACT/db/postgres"/*.sql; do
+    [[ -f "$f" ]] || continue
     base="$(basename "$f")"
     ver="$(echo "$base" | grep -oE '^[0-9]+' | sed 's/^0*//')"
     [[ -z "$ver" ]] && continue
@@ -469,7 +571,42 @@ if [[ -d "$EXTRACT/db/postgres" ]]; then
   done
 fi
 
-log_step "swapping" "swap" "ok" "原子替换二进制与静态站点并重启 systemd 服务"
+# ClickHouse 幂等增量迁移与列类型严格校验（已启用统计时缺列或失败严禁报告升级成功）
+if [[ -n "${CLICKHOUSE_DSN:-}" || -n "${CLICKHOUSE_HTTP_URL:-}" ]]; then
+  log_step "migrating" "migrate_clickhouse" "ok" "执行 ClickHouse 幂等增量迁移并校验 analytics_events 必需列（http_status/outcome）"
+  if [[ ! -d "$EXTRACT/db/clickhouse" ]]; then
+    echo "已启用 ClickHouse 统计，但升级包缺少 db/clickhouse 目录，严禁跳过迁移" >&2
+    false
+  fi
+  if [[ ! -x "$EXTRACT/bin/linketic-cli" ]]; then
+    echo "已启用 ClickHouse 统计，但升级包缺少可执行 bin/linketic-cli，无法执行 ClickHouse 迁移与列校验" >&2
+    false
+  fi
+  "$EXTRACT/bin/linketic-cli" ch-migrate --env-file "$DB_ENV_FILE" --clickhouse-dir "$EXTRACT/db/clickhouse"
+else
+  log_step "migrating" "migrate_clickhouse" "ok" "未配置 CLICKHOUSE_DSN/CLICKHOUSE_HTTP_URL，跳过 ClickHouse 迁移"
+fi
+
+# 若升级包包含静态站点，先在暂存目录用目标 CLI 和既有 .env 预渲染并校验无本机占位泄露，通过后再切换
+STATIC_STAGE=""
+if [[ -d "$EXTRACT/static" ]]; then
+  log_step "swapping" "render_static_stage" "ok" "在暂存目录使用目标 CLI 预渲染三端静态站点并校验零本机占位"
+  STATIC_STAGE="$WORKDIR/static-stage"
+  mkdir -p "$STATIC_STAGE"
+  cp -a "$EXTRACT/static/." "$STATIC_STAGE/"
+  if [[ ! -x "$EXTRACT/bin/linketic-cli" ]]; then
+    echo "升级包缺少可执行 bin/linketic-cli，无法在暂存目录渲染静态站点" >&2
+    false
+  fi
+  rs_args=(render-site --env-file "$DB_ENV_FILE" --static-dir "$STATIC_STAGE")
+  if [[ "${LINKETIC_ALLOW_TEST_HOSTS:-0}" == "1" ]]; then
+    rs_args+=(--allow-test-hosts)
+  fi
+  "$EXTRACT/bin/linketic-cli" "${rs_args[@]}"
+fi
+
+log_step "swapping" "swap" "ok" "原子替换二进制、静态站点、受管脚本、迁移文件与 manifest.json 并重启 systemd 服务"
+SWAPPED=1
 for bin in core-api worker edge-router analytics-worker linketic-cli; do
   if [[ -f "$EXTRACT/bin/$bin" ]]; then
     install -m 0755 "$EXTRACT/bin/$bin" "$INSTALL_ROOT/bin/${bin}.new"
@@ -477,10 +614,25 @@ for bin in core-api worker edge-router analytics-worker linketic-cli; do
   fi
 done
 if [[ -d "$EXTRACT/product" ]]; then
-  cp -a "$EXTRACT/product/." "$INSTALL_ROOT/product/"
+  swap_dir_atomic "$EXTRACT/product" "$INSTALL_ROOT/product"
 fi
-if [[ -d "$EXTRACT/static" ]]; then
-  cp -a "$EXTRACT/static/." "$INSTALL_ROOT/static/"
+if [[ -n "$STATIC_STAGE" && -d "$STATIC_STAGE" ]]; then
+  swap_dir_atomic "$STATIC_STAGE" "$INSTALL_ROOT/static"
+fi
+if [[ -d "$EXTRACT/db" ]]; then
+  swap_dir_atomic "$EXTRACT/db" "$INSTALL_ROOT/db"
+fi
+if [[ -d "$EXTRACT/ops" ]]; then
+  sync_ops_atomic "$EXTRACT/ops" "$INSTALL_ROOT/ops"
+  if [[ -d /usr/local/bin && -w /usr/local/bin ]]; then
+    if [[ ! -e /usr/local/bin/linketicctl || -L /usr/local/bin/linketicctl ]]; then
+      ln -sfn "$INSTALL_ROOT/ops/linketicctl" /usr/local/bin/linketicctl
+    fi
+  fi
+fi
+if [[ -f "$EXTRACT/manifest.json" ]]; then
+  install -m 0644 "$EXTRACT/manifest.json" "$INSTALL_ROOT/manifest.json.new"
+  mv -f "$INSTALL_ROOT/manifest.json.new" "$INSTALL_ROOT/manifest.json"
 fi
 for svc in linketic-core-api linketic-edge-router linketic-worker linketic-analytics-worker; do
   systemctl restart "$svc"
@@ -488,4 +640,4 @@ done
 
 log_step "verifying" "healthcheck" "ok" "等待 18080–18084 livez/readyz、版本与业务冒烟就绪（最长 ${LINKETIC_HEALTH_TIMEOUT_SEC:-35} 秒）"
 wait_healthy "$TARGET_VERSION"
-log_step "succeeded" "done" "ok" "升级成功并通过全服务 readyz、版本校验与业务冒烟" true
+log_step "succeeded" "done" "ok" "升级成功并通过全服务 readyz、ClickHouse 校验、版本校验与业务冒烟" true

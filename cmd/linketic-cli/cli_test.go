@@ -2,11 +2,16 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/linketic/linketic/internal/platform/version"
@@ -440,5 +445,171 @@ func TestP2_8_AdminInitInteractiveAndCompatibility(t *testing.T) {
 	}
 	if _, _, _, err := resolveAdminInitCredentials("", "", false, ""); err == nil || !strings.Contains(err.Error(), "两次输入的密码不一致") {
 		t.Fatalf("两次密码不一致应报错，实际 err=%v", err)
+	}
+}
+
+func TestN01_RenderSiteBodyLinksAndIdempotentRerender(t *testing.T) {
+	dir := t.TempDir()
+	for _, sub := range []string{"web", "dashboard", "admin"} {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	homeHTML := `<!doctype html><html lang="zh-CN" data-api-origin="http://127.0.0.1:18080"><head>
+<link rel="canonical" href="https://www.linketic.com/" />
+</head><body>
+<header><a data-role="header-register" href="http://127.0.0.1:5173/register">免费注册</a><a href="http://127.0.0.1:5173/login">登录</a></header>
+<main>
+<a data-role="body-cta-1" href="http://127.0.0.1:5173/register">创建免费工作空间</a>
+<a data-role="body-cta-2" href="http://127.0.0.1:5173/register">立即开始使用</a>
+<a data-role="tickets" href="http://127.0.0.1:5173/tickets">工单支持</a>
+</main>
+<footer><a href="https://www.linketic.com/pricing">定价</a><a href="http://127.0.0.1:5173/register">注册</a><a href="https://127.0.0.1:5173/login">HTTPS登录</a></footer>
+</body></html>`
+	if err := os.WriteFile(filepath.Join(dir, "web/index.html"), []byte(homeHTML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "dashboard/index.html"), []byte(`<!doctype html><html><head></head><body><a href="http://127.0.0.1:4321">回官网</a></body></html>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "admin/index.html"), []byte(`<!doctype html><html><head></head><body><a href="http://127.0.0.1:5174">后台</a></body></html>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 域名组 A 首次渲染
+	argsA := []string{
+		"--static-dir", dir,
+		"--web-origin", "https://www.lab-a.example.org",
+		"--app-origin", "https://app.lab-a.example.org",
+		"--staff-origin", "https://admin.lab-a.example.org",
+		"--short-host", "s.lab-a.example.org",
+		"--file-host", "f.lab-a.example.org",
+	}
+	if err := cmdRenderSite(argsA); err != nil {
+		t.Fatalf("域名组 A 渲染失败: %v", err)
+	}
+	afterA1, _ := os.ReadFile(filepath.Join(dir, "web/index.html"))
+	txtA1 := string(afterA1)
+	if strings.Contains(txtA1, "127.0.0.1") || strings.Contains(txtA1, "localhost") {
+		t.Fatalf("域名组 A 仍残留本机占位: %s", txtA1)
+	}
+	if got := strings.Count(txtA1, "https://app.lab-a.example.org/register"); got != 4 {
+		t.Fatalf("预期 4 个注册链接（页眉/正文1/正文2/页脚）均指向 app.lab-a.example.org，实际=%d\n%s", got, txtA1)
+	}
+	if !strings.Contains(txtA1, "https://app.lab-a.example.org/tickets") || !strings.Contains(txtA1, "https://app.lab-a.example.org/login") {
+		t.Fatalf("工单或登录链接未正确替换: %s", txtA1)
+	}
+
+	// 同域名组 A 幂等重渲染
+	if err := cmdRenderSite(argsA); err != nil {
+		t.Fatalf("域名组 A 幂等重渲染失败: %v", err)
+	}
+	afterA2, _ := os.ReadFile(filepath.Join(dir, "web/index.html"))
+	if string(afterA2) != txtA1 {
+		t.Fatalf("同域名幂等重渲染前后内容不一致:\n---1---\n%s\n---2---\n%s", txtA1, string(afterA2))
+	}
+
+	// 切换至官方域名 *.linketic.com（不得误报 *.linketic.com，且不得残留 A 或 127.0.0.1）
+	argsOfficial := []string{
+		"--static-dir", dir,
+		"--web-origin", "https://www.linketic.com",
+		"--app-origin", "https://app.linketic.com",
+		"--staff-origin", "https://admin.linketic.com",
+		"--short-host", "s.linketic.com",
+		"--file-host", "f.linketic.com",
+	}
+	if err := cmdRenderSite(argsOfficial); err != nil {
+		t.Fatalf("切换至官方 *.linketic.com 失败: %v", err)
+	}
+	afterOfficial, _ := os.ReadFile(filepath.Join(dir, "web/index.html"))
+	txtOff := string(afterOfficial)
+	if strings.Contains(txtOff, "lab-a.example.org") || strings.Contains(txtOff, "127.0.0.1") {
+		t.Fatalf("切换至官方域名后残留旧域名或本机占位: %s", txtOff)
+	}
+	if got := strings.Count(txtOff, "https://app.linketic.com/register"); got != 4 {
+		t.Fatalf("切换至官方域名后注册链接数应为 4，实际=%d", got)
+	}
+}
+
+func TestN02_ClickHouseMigrateAndColumnVerification(t *testing.T) {
+	// 1. 未配置 CLICKHOUSE_DSN 时安全跳过
+	chDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(chDir, "001_analytics.sql"), []byte("CREATE TABLE IF NOT EXISTS analytics_events (event_id UUID) ENGINE=Memory;"), 0o644)
+	status, err := initClickHouse(context.Background(), map[string]string{}, chDir)
+	if err != nil || status != "not_configured_skipped" {
+		t.Fatalf("未配置 ClickHouse 时应返回 not_configured_skipped，实际 status=%q err=%v", status, err)
+	}
+
+	// 模拟 ClickHouse HTTP 协议服务
+	var mu sync.Mutex
+	tableExists := false
+	cols := map[string]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bodyBytes, _ := io.ReadAll(r.Body)
+		stmt := strings.TrimSpace(string(bodyBytes))
+		q := strings.TrimSpace(r.URL.Query().Get("query"))
+
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case strings.HasPrefix(q, "EXISTS TABLE analytics_events"):
+			if tableExists {
+				_, _ = w.Write([]byte("1\n"))
+			} else {
+				_, _ = w.Write([]byte("0\n"))
+			}
+		case strings.Contains(q, "FROM system.columns"):
+			var lines []string
+			for _, name := range []string{"http_status", "outcome"} {
+				if tp, ok := cols[name]; ok {
+					lines = append(lines, name+"\t"+tp)
+				}
+			}
+			_, _ = w.Write([]byte(strings.Join(lines, "\n")))
+		case strings.HasPrefix(stmt, "CREATE DATABASE"):
+			w.WriteHeader(http.StatusOK)
+		case strings.Contains(stmt, "CREATE TABLE IF NOT EXISTS analytics_events"):
+			tableExists = true
+			w.WriteHeader(http.StatusOK)
+		case strings.Contains(stmt, "ADD COLUMN IF NOT EXISTS http_status"):
+			if _, ok := cols["http_status"]; !ok {
+				cols["http_status"] = "UInt16"
+			}
+			w.WriteHeader(http.StatusOK)
+		case strings.Contains(stmt, "ADD COLUMN IF NOT EXISTS outcome"):
+			if _, ok := cols["outcome"]; !ok {
+				cols["outcome"] = "LowCardinality(String)"
+			}
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer srv.Close()
+
+	// 2. 仅有 001（缺少 http_status/outcome）时必须报错
+	cfg := map[string]string{"CLICKHOUSE_DSN": srv.URL + "/linketic_analytics"}
+	if _, err := initClickHouse(context.Background(), cfg, chDir); err == nil || !strings.Contains(err.Error(), "http_status") && !strings.Contains(err.Error(), "outcome") {
+		t.Fatalf("缺列时必须报错，实际 err=%v", err)
+	}
+
+	// 3. 加入 002 后应补齐两列并通过校验（且可幂等重跑）
+	_ = os.WriteFile(filepath.Join(chDir, "002_analytics_status_geo.sql"), []byte(
+		"ALTER TABLE analytics_events ADD COLUMN IF NOT EXISTS http_status UInt16 DEFAULT 200;\n"+
+			"ALTER TABLE analytics_events ADD COLUMN IF NOT EXISTS outcome LowCardinality(String) DEFAULT 'ok';\n",
+	), 0o644)
+	if st, err := initClickHouse(context.Background(), cfg, chDir); err != nil || !strings.Contains(st, "2 files") {
+		t.Fatalf("执行 001+002 应通过，实际 status=%q err=%v", st, err)
+	}
+	if st, err := initClickHouse(context.Background(), cfg, chDir); err != nil || !strings.Contains(st, "2 files") {
+		t.Fatalf("幂等重跑 001+002 应通过，实际 status=%q err=%v", st, err)
+	}
+
+	// 4. 若列类型错误（如 http_status 为 String）必须报错
+	mu.Lock()
+	cols["http_status"] = "String"
+	mu.Unlock()
+	if _, err := initClickHouse(context.Background(), cfg, chDir); err == nil || !strings.Contains(err.Error(), "类型不匹配") {
+		t.Fatalf("列类型不匹配时必须报错，实际 err=%v", err)
 	}
 }

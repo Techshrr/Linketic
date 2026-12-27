@@ -19,7 +19,7 @@
 | **宝塔面板** | [宝塔 + Docker 教程](docs/operator/deploy-baota-docker.md) | 保留现有 Nginx 与 SSL，仅绑 `127.0.0.1` | 宝塔 → Docker → 容器编排 | 编排与反代模板已校验（待真机宝塔面板复验） |
 | **1Panel 面板** | [1Panel + Docker 教程](docs/operator/deploy-1panel-docker.md) | 保留 OpenResty，仅网关接入 `1panel-network` | 1Panel → 容器 → 编排 | 编排与反代模板已校验（待真机 1Panel 面板复验） |
 | **无面板 Linux（Docker）** | [Linux + Docker Compose 教程](docs/operator/deploy-linux-docker.md) | 可选自带 Caddy HTTPS 网关或复用已有网关 | `bash ./docker-ctl.sh upgrade` | 见 `v1.1.4` Release 隔离实测证据 |
-| **无面板 Linux（原生）** | [Linux 原生 systemd 教程](docs/operator/deploy-linux-native.md) | 自动/保留 Caddy On-Demand TLS | `sudo linketicctl upgrade` | 支持新装与 `v1.1.3` 原生升级路径 |
+| **无面板 Linux（原生）** | [Linux 原生 systemd 教程](docs/operator/deploy-linux-native.md) | 自动/保留 Caddy On-Demand TLS | `sudo /opt/linketic/ops/linketicctl upgrade` | 支持新装与 `v1.1.3+` 原生升级路径 |
 
 ---
 
@@ -45,7 +45,7 @@
 - `linketic-v1.2.0-linux-amd64.tar.gz`（原生安装/升级包）
 - `linketic-v1.2.0-docker-bundle.tar.gz`（Docker 三路线编排与反代模板包，扁平解压直接得 `bt/`、`linux/`、`1panel/`，含 `s3.conf` 与动态 SEO/GEO `www.conf` 模板）
 - `linketic-v1.2.0-docker-images-amd64.tar.gz`（Docker 预编译应用镜像归档，内置零 CRLF 门禁）
-- `Linketic-v1.2.0-中文站长使用手册.html`（零外链、可搜索、一键复制、手机自适应单文件离线手册）
+- `Linketic-v1.2.0-operator-manual-zh.html`（稳定 ASCII 资产名，零外链、可搜索、一键复制、手机自适应单文件离线手册；下载全部资产后可直接执行 `sha256sum -c SHA256SUMS` 严格校验）
 - `SHA256SUMS`（官方 SHA-256 校验清单）
 
 ## 快速安装
@@ -53,7 +53,7 @@
 - **原生路线**：
   ```bash
   sudo bash ops/install.sh --check && sudo bash ops/install.sh --plan && sudo bash ops/install.sh --install
-  sudo linketicctl admin init
+  sudo /opt/linketic/ops/linketicctl admin init
   ```
 - **Docker 路线（无面板 Linux）**：
   ```bash

@@ -80,19 +80,25 @@ sudo bash ops/install.sh --install
 2. 输入 PostgreSQL（区分迁移角色与运行角色）、Redis、ClickHouse 与 S3/R2 私有桶连接信息（**敏感输入自动隐藏，不回显不记日志**）。
 3. 自动生成三大核心主密钥写入 `/opt/linketic/.env`（权限 `0600`；若已有 `.env` 会严格保护不覆盖）。
 4. 调用 `linketic-cli render-site` 无编译刷新三端静态文件 `runtime-config.js` 与 HTML 域名。
-5. 调用 `linketic-cli db-init` 幂等执行 `001`–`009` 与 ClickHouse `001_analytics.sql`（**绝不导入测试用户或演示订单**）。
-6. 安装 `linketic-core-api`、`linketic-edge-router`、`linketic-worker`、`linketic-analytics-worker` 四个 systemd 服务、`logrotate` 日志轮转规则与 Caddy 配置片段。
+5. 调用 `linketic-cli db-init` 幂等执行 `001`–`009` 与 ClickHouse `001_analytics.sql` + `002_analytics_status_geo.sql`（**绝不导入测试用户或演示订单**），并校验 `analytics_events` 含 `http_status` 与 `outcome` 列。
+6. 安装 `linketic-core-api`、`linketic-edge-router`、`linketic-worker`、`linketic-analytics-worker` 四个 systemd 服务、`logrotate` 日志轮转规则与 Caddy 配置片段（并为 `core-api` 显式配置 `WEB_DIST_DIR=/opt/linketic/static/web`）。
+7. 自动注册软链 `/usr/local/bin/linketicctl -> /opt/linketic/ops/linketicctl` 并检测主 `/etc/caddy/Caddyfile` 是否已 `import /etc/caddy/sites-enabled/*.caddy`。
 
 > **中断续装**：中途断线只需重新运行 `sudo bash ops/install.sh --install`，安装器会从已完成步骤继续，**不会覆盖已有密钥与数据**。
 
 ---
 
-## 5. 验证 Caddy 配置并生效（保护共存站点）
+## 5. 核对 Caddy import 并生效（保护共存站点）
+
+确认 `/etc/caddy/Caddyfile` 已包含 `import /etc/caddy/sites-enabled/*.caddy`（安装器会自动检测并提醒，**绝不覆盖主 Caddyfile**），然后校验并重载：
 
 ```bash
+grep -E 'sites-enabled' /etc/caddy/Caddyfile || echo "请先在 /etc/caddy/Caddyfile 末尾追加：import /etc/caddy/sites-enabled/*.caddy"
 caddy validate --config /etc/caddy/Caddyfile
 sudo systemctl reload caddy
 ```
+
+> **动态 SEO 与 OAuth 回调提示**：原生 Caddy 模板已对齐 Docker 网关——官网 HTML 经 `/_seo/web` 动态注入最新 Meta/JSON-LD（上游故障自动回退静态文件），`/robots.txt`、`/sitemap.xml`、`/llms.txt`、`/brand-assets/*` 代理至 `127.0.0.1:18080`；控制台 `/auth/github/callback` 等 SPA 页面直达前端并保留查询参数（不再误发 Go）。老机器升级若使用了自定义 Caddy 片段，请对照新包内 `ops/native/Caddyfile.linketic.template` 同步更新并重载。
 
    预期输出：`Valid configuration`，随后重载 Caddy 并在几秒内自动申请 HTTPS 证书。若校验失败，切勿重载，检查提示的冲突域名行。
 
@@ -100,10 +106,12 @@ sudo systemctl reload caddy
 
 ## 6. 创建首位超级管理员并验收
 
+> 说明：以下使用确切路径 `/opt/linketic/ops/linketicctl`（新版安装器已同时建立 `/usr/local/bin/linketicctl` 软链，新机也可直接运行 `sudo linketicctl`）。
+
 ```bash
-sudo linketicctl admin init
-sudo linketicctl status
-sudo linketicctl doctor
+sudo /opt/linketic/ops/linketicctl admin init
+sudo /opt/linketic/ops/linketicctl status
+sudo /opt/linketic/ops/linketicctl doctor
 curl -fsS http://127.0.0.1:18080/api/v1/meta
 ```
 
@@ -117,12 +125,12 @@ curl -fsS http://127.0.0.1:18080/api/v1/meta
 
 | 操作 | 命令 |
 | --- | --- |
-| 服务状态 / 体检 / 版本 | `sudo linketicctl status` / `doctor` / `version --json` |
-| 查看脱敏日志 | `sudo linketicctl logs core-api --lines 100` |
-| 校验配置 / 重载 | `sudo linketicctl config-check` / `reload` |
-| 切换域名并刷新静态站 | `sudo linketicctl apply-domain --env-file /opt/linketic/.env` |
-| 完整备份 / 校验 | `sudo linketicctl backup` / `verify-backup <备份目录>` |
-| 恢复备份到新空库 | `sudo linketicctl restore <备份目录> --confirm` |
-| 原子升级（先自动备份） | `sudo linketicctl upgrade --package <包> --sha256 <哈希>` |
-| 回滚到指定快照 | `sudo linketicctl rollback <备份目录>` |
-| 上线三栏门禁检查 | `sudo linketicctl release-gate --mode all` |
+| 服务状态 / 体检 / 版本 | `sudo /opt/linketic/ops/linketicctl status` / `doctor` / `version --json` |
+| 查看脱敏日志 | `sudo /opt/linketic/ops/linketicctl logs core-api --lines 100` |
+| 校验配置 / 重载 | `sudo /opt/linketic/ops/linketicctl config-check` / `reload` |
+| 切换域名并刷新静态站 | `sudo /opt/linketic/ops/linketicctl apply-domain --env-file /opt/linketic/.env` |
+| 完整备份 / 校验 | `sudo /opt/linketic/ops/linketicctl backup` / `verify-backup <备份目录>` |
+| 恢复备份到新空库 | `sudo /opt/linketic/ops/linketicctl restore <备份目录> --confirm` |
+| 原子升级（先自动备份） | `sudo /opt/linketic/ops/linketicctl upgrade --package <包> --sha256 <哈希>` |
+| 回滚到指定快照 | `sudo /opt/linketic/ops/linketicctl rollback <备份目录>` |
+| 上线三栏门禁检查 | `sudo /opt/linketic/ops/linketicctl release-gate --mode all` |

@@ -658,5 +658,89 @@ func initClickHouse(ctx context.Context, fileVals map[string]string, chDir strin
 	if err != nil || flagStr != "1" {
 		return "", fmt.Errorf("ClickHouse analytics_events 表校验失败 (result=%q, err=%v)", flagStr, err)
 	}
+	if err := verifyClickHouseAnalyticsColumns(execCH, rawURL, chDB); err != nil {
+		return "", err
+	}
 	return fmt.Sprintf("ok (%s, %d files)", chDB, len(sqlFiles)), nil
+}
+
+var requiredClickHouseColumns = map[string]string{
+	"http_status": "UInt16",
+	"outcome":     "LowCardinality(String)",
+}
+
+func verifyClickHouseAnalyticsColumns(execCH func(targetURL, body string) (string, error), rawURL, chDB string) error {
+	q := fmt.Sprintf(
+		"SELECT name, type FROM system.columns WHERE database = '%s' AND table = 'analytics_events' AND name IN ('http_status', 'outcome') FORMAT TabSeparated",
+		chDB,
+	)
+	colURL := fmt.Sprintf("%s/?database=%s&query=%s", rawURL, url.QueryEscape(chDB), url.QueryEscape(q))
+	rawCols, err := execCH(colURL, "")
+	if err != nil {
+		return fmt.Errorf("校验 ClickHouse analytics_events 列结构失败: %w", err)
+	}
+	found := make(map[string]string, 2)
+	for _, line := range strings.Split(strings.TrimSpace(rawCols), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		parts := strings.SplitN(line, "\t", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		found[strings.TrimSpace(parts[0])] = strings.TrimSpace(parts[1])
+	}
+	for col, wantType := range requiredClickHouseColumns {
+		gotType, ok := found[col]
+		if !ok {
+			return fmt.Errorf("ClickHouse analytics_events 缺少必需列 %s（期望类型 %s），请检查并执行 002_analytics_status_geo.sql", col, wantType)
+		}
+		if gotType != wantType {
+			return fmt.Errorf("ClickHouse analytics_events 列 %s 类型不匹配（实际 %q，期望 %q）", col, gotType, wantType)
+		}
+	}
+	return nil
+}
+
+func cmdClickHouseMigrate(args []string) error {
+	fs := flag.NewFlagSet("ch-migrate", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	envFile := fs.String("env-file", "", "环境配置文件路径（如 /opt/linketic/.env）")
+	chDir := fs.String("clickhouse-dir", "db/clickhouse", "ClickHouse 迁移 SQL 目录")
+	chDSN := fs.String("dsn", "", "ClickHouse DSN（优先于环境变量与 .env）")
+	asJSON := fs.Bool("json", false, "以 JSON 格式输出结果")
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return nil
+		}
+		return errUsage
+	}
+	fileVals, err := loadEnvFile(*envFile)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(*chDSN) != "" {
+		if fileVals == nil {
+			fileVals = make(map[string]string)
+		}
+		fileVals["CLICKHOUSE_DSN"] = strings.TrimSpace(*chDSN)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	status, err := initClickHouse(ctx, fileVals, *chDir)
+	if err != nil {
+		return err
+	}
+	res := map[string]any{
+		"ok":         true,
+		"clickhouse": status,
+	}
+	if *asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(res)
+	}
+	fmt.Printf("ClickHouse 迁移与列校验结果: %s\n", status)
+	return nil
 }

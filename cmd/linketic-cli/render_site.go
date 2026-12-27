@@ -41,18 +41,32 @@ var defaultLegacyPairs = func(st renderedState) [][2]string {
 		{"https://app.linketic.com", st.AppOrigin},
 		{"https://admin.linketic.com", st.StaffOrigin},
 		{"https://s.linketic.com", st.EdgeOrigin},
+		{"https://f.linketic.com", schemeOf(st.EdgeOrigin) + "://" + st.FileHost},
+		{"http://f.linketic.com", schemeOf(st.EdgeOrigin) + "://" + st.FileHost},
 		{"https://www.linketic.test", st.WebOrigin},
 		{"https://app.linketic.test", st.AppOrigin},
 		{"https://admin.linketic.test", st.StaffOrigin},
 		{"http://www.linketic.test", st.WebOrigin},
 		{"http://app.linketic.test", st.AppOrigin},
 		{"http://admin.linketic.test", st.StaffOrigin},
+		{"https://127.0.0.1:4321", st.WebOrigin},
+		{"https://127.0.0.1:5173", st.AppOrigin},
+		{"https://127.0.0.1:5174", st.StaffOrigin},
+		{"https://127.0.0.1:18080", st.APIOrigin},
+		{"https://127.0.0.1:18081", st.EdgeOrigin},
+		{"https://127.0.0.1:18082", st.StaffOrigin},
 		{"http://127.0.0.1:4321", st.WebOrigin},
 		{"http://127.0.0.1:5173", st.AppOrigin},
 		{"http://127.0.0.1:5174", st.StaffOrigin},
 		{"http://127.0.0.1:18080", st.APIOrigin},
 		{"http://127.0.0.1:18081", st.EdgeOrigin},
 		{"http://127.0.0.1:18082", st.StaffOrigin},
+		{"https://localhost:4321", st.WebOrigin},
+		{"https://localhost:5173", st.AppOrigin},
+		{"https://localhost:5174", st.StaffOrigin},
+		{"https://localhost:18080", st.APIOrigin},
+		{"https://localhost:18081", st.EdgeOrigin},
+		{"https://localhost:18082", st.StaffOrigin},
 		{"http://localhost:4321", st.WebOrigin},
 		{"http://localhost:5173", st.AppOrigin},
 		{"http://localhost:5174", st.StaffOrigin},
@@ -384,6 +398,13 @@ func cmdRenderSite(args []string) error {
 
 func normalizeOrigin(raw string) string {
 	return strings.TrimRight(strings.TrimSpace(raw), "/")
+}
+
+func schemeOf(origin string) string {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(origin)), "http://") {
+		return "http"
+	}
+	return "https"
 }
 
 func hostOnly(origin string) string {

@@ -3,11 +3,11 @@
  * Linketic 离线中文站长使用手册打包脚本（零外部依赖、零 CDN、零外部字体）
  * 读取 docs/operator/*.md 与脱敏截图，内联为单文件可双击离线阅读的 HTML。
  *
- * 输出：
- *   dist/manual/Linketic-v<VERSION>-中文站长使用手册.html
- *   dist/manual/Linketic-v<VERSION>-快速安装指南.html
- *   dist/manual/Linketic-v<VERSION>-日常运维速查表.html
- *   dist/manual/Linketic-v<VERSION>-生产环境配置填写表.html
+ * 输出（稳定 ASCII 文件名，防止 GitHub Release 剥离中文字符导致 SHA256SUMS 校验失败）：
+ *   dist/manual/Linketic-v<VERSION>-operator-manual-zh.html
+ *   dist/manual/Linketic-v<VERSION>-quickstart-zh.html
+ *   dist/manual/Linketic-v<VERSION>-cheatsheet-zh.html
+ *   dist/manual/Linketic-v<VERSION>-config-worksheet-zh.html
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -591,10 +591,10 @@ function auditHtml(name, html) {
 fs.mkdirSync(OUT_DIR, { recursive: true });
 
 const outputs = [
-  { file: `Linketic-v${VERSION}-中文站长使用手册.html`, content: buildFullManual() },
-  { file: `Linketic-v${VERSION}-快速安装指南.html`, content: buildStandalonePage("quickstart.md", "快速安装指南") },
-  { file: `Linketic-v${VERSION}-日常运维速查表.html`, content: buildStandalonePage("cheatsheet.md", "日常运维速查表") },
-  { file: `Linketic-v${VERSION}-生产环境配置填写表.html`, content: buildStandalonePage("config-worksheet.md", "生产环境配置填写表") },
+  { file: `Linketic-v${VERSION}-operator-manual-zh.html`, content: buildFullManual() },
+  { file: `Linketic-v${VERSION}-quickstart-zh.html`, content: buildStandalonePage("quickstart.md", "快速安装指南") },
+  { file: `Linketic-v${VERSION}-cheatsheet-zh.html`, content: buildStandalonePage("cheatsheet.md", "日常运维速查表") },
+  { file: `Linketic-v${VERSION}-config-worksheet-zh.html`, content: buildStandalonePage("config-worksheet.md", "生产环境配置填写表") },
 ];
 
 let allIssues = [];

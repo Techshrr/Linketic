@@ -8,15 +8,25 @@
 {{WEB_HOST}} {
 	encode gzip zstd
 
-	@blocked_staff path /api/v1/staff* /staff/auth* /_mailpit*
-	respond @blocked_staff 404
+	@blocked_staff path /api/v1/staff /api/v1/staff/* /staff/auth /staff/auth/* /_mailpit /_mailpit/* /_seo /_seo/*
+	handle @blocked_staff {
+		respond "Not Found" 404
+	}
 
-	handle /api/v1/* {
+	@api path /api/v1/* /callbacks/stripe /callbacks/ses /robots.txt /sitemap.xml /llms.txt /llms-full.txt /brand-assets/*
+	handle @api {
 		reverse_proxy 127.0.0.1:18080 {
 			header_up Host {host}
 			header_up X-Real-IP {remote_host}
 			header_up X-Forwarded-Proto {scheme}
 		}
+	}
+
+	@runtime_cfg path /runtime-config.js
+	handle @runtime_cfg {
+		header Cache-Control "no-store, no-cache, must-revalidate"
+		root * {{INSTALL_ROOT}}/static/web
+		file_server
 	}
 
 	# 显式允许跨子域预览官网 OG 分享图（供后台 /settings/seo 预览）
@@ -28,20 +38,39 @@
 		file_server
 	}
 
-	handle {
+	@static_assets path /_astro/* /assets/* *.js *.css *.png *.jpg *.jpeg *.webp *.avif *.gif *.svg *.ico *.woff *.woff2 *.ttf *.json *.txt *.xml
+	handle @static_assets {
 		root * {{INSTALL_ROOT}}/static/web
-		try_files {path} {path}/index.html {path}.html /404.html
 		file_server
+	}
+
+	# 官网 HTML 路由：代理至 core-api /_seo/web 动态注入最新 Meta / JSON-LD，上游失败时静态回退
+	handle {
+		rewrite * /_seo/web{path}
+		reverse_proxy 127.0.0.1:18080 {
+			header_up Host {host}
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+			@fallback status 404 502 503 504
+			handle_response @fallback {
+				root * {{INSTALL_ROOT}}/static/web
+				try_files {http.request.orig_uri.path} {http.request.orig_uri.path}/index.html {http.request.orig_uri.path}.html /404.html
+				file_server
+			}
+		}
 	}
 }
 
 {{APP_HOST}} {
 	encode gzip zstd
 
-	@blocked_staff path /api/v1/staff* /staff/auth* /_mailpit*
-	respond @blocked_staff 404
+	@blocked_staff path /api/v1/staff /api/v1/staff/* /staff/auth /staff/auth/* /_mailpit /_mailpit/*
+	handle @blocked_staff {
+		respond "Not Found" 404
+	}
 
-	handle /api/v1/* {
+	@api path /api/v1/* /callbacks/* /brand-assets/*
+	handle @api {
 		reverse_proxy 127.0.0.1:18080 {
 			header_up Host {host}
 			header_up X-Real-IP {remote_host}
@@ -49,22 +78,14 @@
 		}
 	}
 
-	handle /callbacks/* {
-		reverse_proxy 127.0.0.1:18080 {
-			header_up Host {host}
-			header_up X-Real-IP {remote_host}
-			header_up X-Forwarded-Proto {scheme}
-		}
+	@runtime_cfg path /runtime-config.js
+	handle @runtime_cfg {
+		header Cache-Control "no-store, no-cache, must-revalidate"
+		root * {{INSTALL_ROOT}}/static/dashboard
+		file_server
 	}
 
-	handle /auth/* {
-		reverse_proxy 127.0.0.1:18080 {
-			header_up Host {host}
-			header_up X-Real-IP {remote_host}
-			header_up X-Forwarded-Proto {scheme}
-		}
-	}
-
+	# /auth/github/callback 等 SPA 页面路由直达前端并保留查询参数，后端交换走 /api/v1/auth/github/exchange
 	handle {
 		root * {{INSTALL_ROOT}}/static/dashboard
 		try_files {path} /index.html
@@ -75,10 +96,13 @@
 {{STAFF_HOST}} {
 	encode gzip zstd
 
-	@blocked_mailpit path /_mailpit*
-	respond @blocked_mailpit 404
+	@blocked_mailpit path /_mailpit /_mailpit/*
+	handle @blocked_mailpit {
+		respond "Not Found" 404
+	}
 
-	handle /api/v1/staff/* {
+	@staff_api path /api/v1/staff /api/v1/staff/* /staff/auth /staff/auth/* /api/v1/brand-assets/* /brand-assets/*
+	handle @staff_api {
 		reverse_proxy 127.0.0.1:18082 {
 			header_up Host {host}
 			header_up X-Real-IP {remote_host}
@@ -86,12 +110,16 @@
 		}
 	}
 
-	handle /staff/auth/* {
-		reverse_proxy 127.0.0.1:18082 {
-			header_up Host {host}
-			header_up X-Real-IP {remote_host}
-			header_up X-Forwarded-Proto {scheme}
-		}
+	@blocked_customer_api path /api/* /callbacks/*
+	handle @blocked_customer_api {
+		respond "Not Found" 404
+	}
+
+	@runtime_cfg path /runtime-config.js
+	handle @runtime_cfg {
+		header Cache-Control "no-store, no-cache, must-revalidate"
+		root * {{INSTALL_ROOT}}/static/admin
+		file_server
 	}
 
 	handle {

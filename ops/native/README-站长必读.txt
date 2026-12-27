@@ -6,8 +6,8 @@ Linketic Linux 原生发行包 · 站长必读
   bin/                  5 个预编译 Linux amd64 二进制（零源码 / 零 Node 依赖）：
                         core-api, edge-router, worker, analytics-worker, linketic-cli
   static/               三端静态站点模板（web / dashboard / admin）
-  db/postgres/          PostgreSQL 增量迁移 SQL（001..008+）
-  db/clickhouse/        ClickHouse 分析表 SQL（001_analytics.sql）
+  db/postgres/          PostgreSQL 增量迁移 SQL（001..009+）
+  db/clickhouse/        ClickHouse 分析表 SQL（001_analytics.sql、002_analytics_status_geo.sql）
   product/              邮件模板、法律条款、套餐草案元数据
   ops/install.sh        首次安装入口（支持 --check / --plan / --install）
   ops/linketicctl       日常运维管理入口
@@ -26,6 +26,7 @@ Linketic Linux 原生发行包 · 站长必读
      sudo bash ops/install.sh --install
   4. 创建首位超级管理员（仅允许一次，密码不回显、不打印）：
      sudo /opt/linketic/ops/linketicctl admin init --email admin@你的域名
+     （install.sh 会自动注册软链 /usr/local/bin/linketicctl；旧机请使用完整路径）
 
 三、日常运维常用命令
   /opt/linketic/ops/linketicctl status              查看服务与健康状态

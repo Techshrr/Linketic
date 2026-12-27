@@ -107,14 +107,20 @@ render_static_site() {
     die "渲染静态站点需要配置 WEB_ORIGIN、APP_ORIGIN、STAFF_ORIGIN"
   fi
 
-  mkdir -p "${STATIC_OUT}/web" "${STATIC_OUT}/dashboard" "${STATIC_OUT}/admin"
+  mkdir -p "${STATIC_OUT}"
+  local stage_dir="${STATIC_OUT}/.staging-$$"
+  rm -rf "${stage_dir}"
+  mkdir -p "${stage_dir}/web" "${stage_dir}/dashboard" "${stage_dir}/admin"
+  cleanup_stage() {
+    rm -rf "${stage_dir}" 2>/dev/null || true
+  }
+  trap cleanup_stage RETURN
 
-  # 每次从镜像内只读模板复制到运行目录，再由 linketic-cli render-site 刷新域名与 runtime-config.js
-  # 绝不触碰数据库、密钥、账户或对象存储文件
-  rm -rf "${STATIC_OUT}/web/"* "${STATIC_OUT}/dashboard/"* "${STATIC_OUT}/admin/"*
-  cp -a "${STATIC_SRC}/web/." "${STATIC_OUT}/web/"
-  cp -a "${STATIC_SRC}/dashboard/." "${STATIC_OUT}/dashboard/"
-  cp -a "${STATIC_SRC}/admin/." "${STATIC_OUT}/admin/"
+  # 每次从镜像内只读模板复制到同卷暂存目录，完成渲染与无占位校验后再原子切换至运行目录
+  # 避免 core-api / gateway 在渲染途中读到半成品；渲染失败保留既有站点并立即非零退出
+  cp -a "${STATIC_SRC}/web/." "${stage_dir}/web/"
+  cp -a "${STATIC_SRC}/dashboard/." "${stage_dir}/dashboard/"
+  cp -a "${STATIC_SRC}/admin/." "${stage_dir}/admin/"
 
   local edge_scheme
   edge_scheme="$(extract_scheme "${app_origin}")"
@@ -127,21 +133,30 @@ render_static_site() {
     file_origin="${edge_scheme}://${file_host}"
   fi
 
-  log "正在刷新三端静态站点与 runtime-config.js（品牌=${brand_name}）..."
-  if /app/bin/linketic-cli render-site \
-    --static-dir "${STATIC_OUT}" \
-    --web-origin "${web_origin}" \
-    --app-origin "${app_origin}" \
-    --staff-origin "${staff_origin}" \
-    --short-host "${short_host}" \
-    --file-host "${file_host}" \
-    --brand-name "${brand_name}" \
-    >/tmp/linketic-render.log 2>&1; then
-    log "静态站点域名渲染完成"
+  local render_args=(
+    render-site
+    --static-dir "${stage_dir}"
+    --web-origin "${web_origin}"
+    --app-origin "${app_origin}"
+    --staff-origin "${staff_origin}"
+    --short-host "${short_host}"
+    --file-host "${file_host}"
+    --brand-name "${brand_name}"
+  )
+  if [[ "${LINKETIC_ALLOW_TEST_HOSTS:-0}" == "1" ]]; then
+    render_args+=(--allow-test-hosts)
+  fi
+
+  log "正在暂存目录刷新三端静态站点与 runtime-config.js（品牌=${brand_name}）..."
+  local render_log="/tmp/linketic-render-$$.log"
+  if /app/bin/linketic-cli "${render_args[@]}" >"${render_log}" 2>&1; then
+    rm -f "${render_log}"
+    log "静态站点暂存渲染与残留校验通过"
   else
-    # 兼容诊断：仅当 CLI 返回明确参数差异时打印安全日志（不含密钥）
-    cat /tmp/linketic-render.log >&2 || true
-    die "linketic-cli render-site 执行失败"
+    cat "${render_log}" >&2 || true
+    rm -f "${render_log}"
+    cleanup_stage
+    die "linketic-cli render-site 执行失败（已保留现有静态站点）"
   fi
 
   # 兜底确保三端均存在 runtime-config.js（仅公开域名配置，绝不含任何密钥）
@@ -170,10 +185,35 @@ render_static_site() {
       deployMode: $deployMode
     }')"
   for app in web dashboard admin; do
-    if [[ ! -f "${STATIC_OUT}/${app}/runtime-config.js" ]]; then
-      printf 'window.__LINKETIC_CONFIG__ = %s;\n' "${rc_json}" > "${STATIC_OUT}/${app}/runtime-config.js"
+    if [[ ! -f "${stage_dir}/${app}/runtime-config.js" ]]; then
+      printf 'window.__LINKETIC_CONFIG__ = %s;\n' "${rc_json}" > "${stage_dir}/${app}/runtime-config.js"
     fi
   done
+
+  # 同卷目录级原子切换：逐端切换，失败立即移回旧目录
+  for app in web dashboard admin; do
+    local target_dir="${STATIC_OUT}/${app}"
+    local prev_dir="${STATIC_OUT}/.${app}.prev-$$"
+    rm -rf "${prev_dir}"
+    if [[ -d "${target_dir}" ]]; then
+      mv "${target_dir}" "${prev_dir}"
+    fi
+    if mv "${stage_dir}/${app}" "${target_dir}"; then
+      rm -rf "${prev_dir}"
+    else
+      if [[ -d "${prev_dir}" && ! -e "${target_dir}" ]]; then
+        mv "${prev_dir}" "${target_dir}" || true
+      fi
+      die "原子切换静态目录失败：${target_dir}"
+    fi
+  done
+
+  if [[ -f "${stage_dir}/.linketic-rendered.json" ]]; then
+    mv -f "${stage_dir}/.linketic-rendered.json" "${STATIC_OUT}/.linketic-rendered.json"
+  fi
+  rm -rf "${stage_dir}"
+  trap - RETURN
+  log "静态站点已原子切换至 ${STATIC_OUT}"
 }
 
 render_caddyfile() {
@@ -380,9 +420,12 @@ run_init() {
   fi
   log "数据库初始化完成"
 
-  # 同时刷新共享静态目录（如已挂载）
-  if [[ -n "${WEB_ORIGIN:-}" && -n "${APP_ORIGIN:-}" && -n "${STAFF_ORIGIN:-}" && -w "${STATIC_OUT}" ]]; then
+  # 必须先完成共享静态目录原子渲染再允许 init 退出 0（避免 core-api 启动读到镜像构建占位模板）
+  mkdir -p "${STATIC_OUT}"
+  if [[ -w "${STATIC_OUT}" ]]; then
     render_static_site
+  else
+    die "静态目录 ${STATIC_OUT} 不可写，无法完成首次静态站点渲染"
   fi
 }
 

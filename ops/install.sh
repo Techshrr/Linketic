@@ -546,6 +546,15 @@ run_install() {
     [[ -f "${PKG_ROOT}/manifest.json" ]] && cp -a "${PKG_ROOT}/manifest.json" "${INSTALL_ROOT}/manifest.json"
     [[ -f "${PKG_ROOT}/README-站长必读.txt" ]] && cp -a "${PKG_ROOT}/README-站长必读.txt" "${INSTALL_ROOT}/README-站长必读.txt"
     chmod 0755 "${INSTALL_ROOT}/ops/install.sh" "${INSTALL_ROOT}/ops/linketicctl" "${INSTALL_ROOT}/ops/upgrade/linketic-upgrade.sh" 2>/dev/null || true
+    # 注册 /usr/local/bin/linketicctl 软链，确保 sudo linketicctl 直接可用
+    if [[ -d /usr/local/bin && -w /usr/local/bin ]]; then
+      if [[ ! -e /usr/local/bin/linketicctl || -L /usr/local/bin/linketicctl ]]; then
+        ln -sfn "${INSTALL_ROOT}/ops/linketicctl" /usr/local/bin/linketicctl
+        echo "  已注册命令软链: /usr/local/bin/linketicctl -> ${INSTALL_ROOT}/ops/linketicctl"
+      else
+        echo "  [提示] /usr/local/bin/linketicctl 已存在且非软链，未覆盖；请继续使用 ${INSTALL_ROOT}/ops/linketicctl"
+      fi
+    fi
     mark_step "files"
   else
     echo "[2/7] 跳过已完成步骤: files"
@@ -586,6 +595,17 @@ run_install() {
   if [[ -d /etc/caddy/sites-enabled ]]; then
     render_template "${INSTALL_ROOT}/ops/native/Caddyfile.linketic.template" "/etc/caddy/sites-enabled/linketic.caddy"
     echo "  已生成独立 Caddy 片段: /etc/caddy/sites-enabled/linketic.caddy（未覆盖已有主 Caddyfile）"
+    if [[ -f /etc/caddy/Caddyfile ]]; then
+      if grep -Eq '^[[:space:]]*import[[:space:]]+(/etc/caddy/)?sites-enabled/\*(\.caddy)?' /etc/caddy/Caddyfile; then
+        echo "  [通过] 已在 /etc/caddy/Caddyfile 检测到 sites-enabled import 规则"
+      else
+        echo "  [警示] 未在 /etc/caddy/Caddyfile 检测到 import /etc/caddy/sites-enabled/*.caddy！"
+        echo "         请人工在 /etc/caddy/Caddyfile 末尾追加：import /etc/caddy/sites-enabled/*.caddy"
+        echo "         然后执行 caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy"
+      fi
+    else
+      echo "  [提示] 未发现 /etc/caddy/Caddyfile，请确认 Caddy 主配置会 import /etc/caddy/sites-enabled/*.caddy"
+    fi
   fi
   if [[ -d /etc/logrotate.d ]]; then
     render_template "${INSTALL_ROOT}/ops/native/logrotate-linketic.template" "/etc/logrotate.d/linketic"
@@ -612,7 +632,9 @@ run_install() {
   echo "Linketic 安装完成！请立即执行以下收尾步骤："
   echo "  1. 创建首位超级管理员（仅一次，口令不回显）："
   echo "     sudo ${INSTALL_ROOT}/ops/linketicctl admin init --email admin@你的域名"
-  echo "  2. 如使用 Caddy，请确认 /etc/caddy/Caddyfile 已包含 import /etc/caddy/sites-enabled/*.caddy 并执行 caddy validate && systemctl reload caddy"
+  echo "     （已注册 /usr/local/bin/linketicctl 时亦可直接运行 sudo linketicctl admin init）"
+  echo "  2. 如使用 Caddy，请确认 /etc/caddy/Caddyfile 已包含 import /etc/caddy/sites-enabled/*.caddy 并执行："
+  echo "     caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy"
   echo "  3. 运行健康诊断："
   echo "     sudo ${INSTALL_ROOT}/ops/linketicctl doctor"
   echo "================================================================"

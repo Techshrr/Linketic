@@ -56,6 +56,281 @@ check_env() {
   fi
 }
 
+APP_SERVICES=(core-api edge-router worker analytics-worker gateway)
+TEMP_PGPASS=""
+
+cleanup_temp_pgpass() {
+  if [[ -n "${TEMP_PGPASS:-}" && -f "${TEMP_PGPASS}" ]]; then
+    rm -f "${TEMP_PGPASS}" 2>/dev/null || true
+  fi
+  TEMP_PGPASS=""
+  unset PGPASSFILE PGPASSWORD 2>/dev/null || true
+}
+trap cleanup_temp_pgpass EXIT
+
+urldecode_safe() {
+  local s="${1:-}"
+  s="${s//\\/\\\\}"
+  s="${s//+/ }"
+  s="${s//%/\\x}"
+  printf '%b' "$s"
+}
+
+escape_pgpass() {
+  local v="${1:-}"
+  v="${v//\\/\\\\}"
+  v="${v//:/\\:}"
+  printf '%s' "$v"
+}
+
+setup_pg_env_from_dsn() {
+  local raw_dsn="${1:-}"
+  [[ -z "$raw_dsn" ]] && return 1
+  local pg_host="" pg_port="5432" pg_user="" pg_pass="" pg_db="" pg_ssl=""
+  if [[ "$raw_dsn" =~ ^postgres(ql)?:// ]]; then
+    local rest="${raw_dsn#*://}" query=""
+    if [[ "$rest" == *\?* ]]; then query="${rest#*\?}"; rest="${rest%%\?*}"; fi
+    local authority="$rest"
+    if [[ "$rest" == */* ]]; then authority="${rest%%/*}"; pg_db="${rest#*/}"; fi
+    local hostport="$authority"
+    if [[ "$authority" == *@* ]]; then
+      local userinfo="${authority%@*}"
+      hostport="${authority##*@}"
+      if [[ "$userinfo" == *:* ]]; then
+        pg_user="$(urldecode_safe "${userinfo%%:*}")"
+        pg_pass="$(urldecode_safe "${userinfo#*:}")"
+      else
+        pg_user="$(urldecode_safe "$userinfo")"
+      fi
+    fi
+    if [[ "$hostport" == *:* ]]; then
+      pg_host="${hostport%%:*}"; pg_port="${hostport##*:}"
+    else
+      pg_host="$hostport"
+    fi
+    if [[ -n "$query" ]]; then
+      local old_ifs="$IFS"; IFS='&'
+      for pair in $query; do
+        [[ "$pair" == sslmode=* ]] && pg_ssl="${pair#sslmode=}"
+      done
+      IFS="$old_ifs"
+    fi
+  else
+    local tok k v
+    for tok in $raw_dsn; do
+      [[ "$tok" != *=* ]] && continue
+      k="${tok%%=*}"; v="${tok#*=}"
+      v="${v#\'}" ; v="${v%\'}"; v="${v#\"}" ; v="${v%\"}"
+      case "${k,,}" in
+        host) pg_host="$v" ;;
+        port) pg_port="$v" ;;
+        user) pg_user="$v" ;;
+        password) pg_pass="$v" ;;
+        dbname|database) pg_db="$v" ;;
+        sslmode) pg_ssl="$v" ;;
+      esac
+    done
+  fi
+  [[ -z "$pg_host" || -z "$pg_db" ]] && return 1
+  pg_port="${pg_port:-5432}"
+  pg_user="${pg_user:-postgres}"
+  cleanup_temp_pgpass
+  TEMP_PGPASS="$(mktemp -t lk-docker-pgpass-XXXXXX)"
+  chmod 0600 "${TEMP_PGPASS}"
+  printf '%s:%s:%s:%s:%s\n' \
+    "$(escape_pgpass "$pg_host")" \
+    "$(escape_pgpass "$pg_port")" \
+    "$(escape_pgpass "$pg_db")" \
+    "$(escape_pgpass "$pg_user")" \
+    "$(escape_pgpass "$pg_pass")" > "${TEMP_PGPASS}"
+  export PGHOST="$pg_host" PGPORT="$pg_port" PGUSER="$pg_user" PGDATABASE="$pg_db" PGPASSFILE="$TEMP_PGPASS"
+  [[ -n "$pg_ssl" ]] && export PGSSLMODE="$pg_ssl"
+  unset PGPASSWORD
+  return 0
+}
+
+extract_host() {
+  local raw="${1:-}"
+  raw="${raw#http://}"
+  raw="${raw#https://}"
+  raw="${raw%%/*}"
+  raw="${raw%%\?*}"
+  raw="${raw%%#*}"
+  raw="${raw%%:*}"
+  printf '%s' "${raw}"
+}
+
+extract_expected_version() {
+  local img="${1:-}"
+  if [[ -n "${EXPECTED_VERSION:-}" ]]; then
+    printf '%s' "${EXPECTED_VERSION}"
+    return 0
+  fi
+  # 移除 @digest（如有），提取最后一个 ':' 后的标签
+  local no_digest="${img%%@*}"
+  local tag=""
+  if [[ "${no_digest}" == *:* ]]; then
+    local after_colon="${no_digest##*:}"
+    # 排除端口情况（如 localhost:5000/repo 没有标签）
+    if [[ "${after_colon}" != */* ]]; then
+      tag="${after_colon}"
+    fi
+  fi
+  tag="${tag#v}"
+  if [[ "${tag}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]; then
+    printf '%s' "${tag}"
+    return 0
+  fi
+  printf ''
+}
+
+update_env_image() {
+  local new_image="$1"
+  if grep -qE '^LINKETIC_IMAGE=' "${ENV_FILE}"; then
+    sed -i -E "s|^LINKETIC_IMAGE=.*|LINKETIC_IMAGE=${new_image}|" "${ENV_FILE}"
+  else
+    printf '\nLINKETIC_IMAGE=%s\n' "${new_image}" >> "${ENV_FILE}"
+  fi
+}
+
+has_builtin_postgres_running() {
+  local profiles
+  profiles="$(read_env_val COMPOSE_PROFILES)"
+  if [[ -n "${profiles}" && "${profiles}" != *"builtin-postgres"* ]]; then
+    return 1
+  fi
+  if dc ps --status running --services 2>/dev/null | grep -qx 'postgres'; then
+    return 0
+  fi
+  return 1
+}
+
+verify_archive_file() {
+  local file="$1"
+  [[ -f "${file}" && -s "${file}" && -r "${file}" ]] || die "备份文件不存在、为空或不可读：${file}"
+  if has_builtin_postgres_running; then
+    dc exec -T postgres pg_restore --list < "${file}" >/dev/null
+    return 0
+  fi
+  if command -v pg_restore >/dev/null 2>&1; then
+    pg_restore --list "${file}" >/dev/null
+    return 0
+  fi
+  if command -v docker >/dev/null 2>&1; then
+    docker run --rm -i postgres:16-alpine pg_restore --list < "${file}" >/dev/null
+    return 0
+  fi
+  die "缺少可用的 pg_restore 或 Docker 工具，无法校验备份归档完整性：${file}"
+}
+
+wait_init_ok() {
+  local timeout_sec="${DOCKER_INIT_TIMEOUT_SEC:-180}"
+  dc wait init >/dev/null
+  local cid exit_code status
+  cid="$(dc ps -a -q init | head -n1 || true)"
+  if [[ -z "${cid}" ]]; then
+    die "未找到 init 容器，无法确认数据库初始化与静态站渲染是否成功"
+  fi
+  status="$(docker inspect --format '{{.State.Status}}|{{.State.ExitCode}}' "${cid}" 2>/dev/null || true)"
+  exit_code="${status##*|}"
+  if [[ "${status%%|*}" != "exited" || "${exit_code}" != "0" ]]; then
+    die "init 容器未成功退出（状态=${status:-unknown}，超时限制=${timeout_sec}s），已中止切换"
+  fi
+  info "init 容器已完成（ExitCode=0）"
+}
+
+wait_stack_ready() {
+  local expected_ver="${1:-}"
+  local timeout_sec="${DOCKER_HEALTH_TIMEOUT_SEC:-120}"
+  if ! [[ "${timeout_sec}" =~ ^[0-9]+$ ]] || [[ "${timeout_sec}" -le 0 ]]; then
+    timeout_sec=120
+  fi
+  local gw_port app_host
+  gw_port="$(read_env_val GATEWAY_HTTP_PORT 18088)"
+  app_host="$(extract_host "$(read_env_val APP_ORIGIN)")"
+  local escaped_ver=""
+  if [[ -n "${expected_ver}" ]]; then
+    escaped_ver="$(printf '%s' "${expected_ver}" | sed 's/[.[*^$+?()|{}]/\\&/g')"
+  fi
+
+  info "等待全部应用容器健康、网关就绪与目标版本校验（预期版本=${expected_ver:-不校验}，最长 ${timeout_sec}s）..."
+  local deadline=$((SECONDS + timeout_sec))
+  local last_reason="等待容器启动"
+  while (( SECONDS < deadline )); do
+    local all_ok=1
+    local svc cid st health
+    for svc in "${APP_SERVICES[@]}"; do
+      cid="$(dc ps -a -q "${svc}" 2>/dev/null | head -n1 || true)"
+      if [[ -z "${cid}" ]]; then
+        last_reason="缺少容器 ${svc}"
+        all_ok=0; break
+      fi
+      local insp
+      insp="$(docker inspect --format '{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "${cid}" 2>/dev/null || echo 'unknown|none')"
+      st="${insp%%|*}"
+      health="${insp##*|}"
+      if [[ "${st}" == "exited" || "${st}" == "dead" ]]; then
+        last_reason="容器 ${svc} 已退出（status=${st}）"
+        printf '[docker-ctl][ERROR] %s\n' "${last_reason}" >&2
+        return 1
+      fi
+      if [[ "${st}" != "running" ]]; then
+        last_reason="容器 ${svc} 状态=${st}"
+        all_ok=0; break
+      fi
+      if [[ "${health}" != "healthy" && "${health}" != "none" ]]; then
+        last_reason="容器 ${svc} 健康检查=${health}"
+        all_ok=0; break
+      fi
+    done
+
+    if (( all_ok == 1 )); then
+      local gw_ok=0
+      if command -v curl >/dev/null 2>&1; then
+        if curl -fsS --max-time 3 "http://127.0.0.1:${gw_port}/_gw/healthz" >/dev/null 2>&1; then
+          gw_ok=1
+        elif [[ "${USE_GATEWAY}" == "1" ]] && curl -sS --max-time 3 -o /dev/null "http://127.0.0.1:${gw_port}/" >/dev/null 2>&1; then
+          gw_ok=1
+        fi
+      fi
+      if (( gw_ok == 0 )); then
+        last_reason="网关尚未就绪（127.0.0.1:${gw_port}）"
+        all_ok=0
+      fi
+    fi
+
+    if (( all_ok == 1 )); then
+      local meta_body=""
+      if command -v curl >/dev/null 2>&1 && [[ -n "${app_host}" ]]; then
+        meta_body="$(curl -fsS --max-time 3 -H "Host: ${app_host}" "http://127.0.0.1:${gw_port}/api/v1/meta" 2>/dev/null || true)"
+      fi
+      if [[ -z "${meta_body}" ]]; then
+        meta_body="$(dc exec -T core-api curl -fsS --max-time 3 http://127.0.0.1:18080/api/v1/meta 2>/dev/null || true)"
+      fi
+      if [[ -z "${meta_body}" ]]; then
+        last_reason="无法读取 /api/v1/meta"
+        all_ok=0
+      elif [[ -n "${expected_ver}" ]]; then
+        if ! printf '%s' "${meta_body}" | grep -qE "\"version\"[[:space:]]*:[[:space:]]*\"${escaped_ver}\""; then
+          local actual_ver
+          actual_ver="$(printf '%s' "${meta_body}" | grep -oE '"version"[[:space:]]*:[[:space:]]*"[^"]+"' | head -n1 | cut -d'"' -f4 || echo 'unknown')"
+          last_reason="/api/v1/meta 返回版本不匹配（actual=${actual_ver}, expected=${expected_ver}）"
+          all_ok=0
+        fi
+      fi
+    fi
+
+    if (( all_ok == 1 )); then
+      info "全部服务健康、网关就绪且版本核验通过（version=${expected_ver:-ok}）"
+      return 0
+    fi
+    sleep 2
+  done
+
+  printf '[docker-ctl][ERROR] 等待服务就绪超时（%ss）：%s\n' "${timeout_sec}" "${last_reason}" >&2
+  return 1
+}
+
 cmd_help() {
   cat <<'EOF'
 Linketic Docker 运维工具 (docker-ctl.sh)
@@ -75,12 +350,13 @@ Linketic Docker 运维工具 (docker-ctl.sh)
   version               查看当前运行镜像的版本信息
   admin-init            交互式创建首位超级管理员账户（无默认密码，二次拒绝）
   admin-recover         受审计恢复超级管理员访问
-  apply-domain          重新渲染静态站点域名配置并平滑重启网关（不重置数据）
-  backup [输出目录]     备份 PostgreSQL（custom 格式）与配置元信息清单（不含明文日志）
+  apply-domain          重新渲染三端静态站点并重建全部消费域名的业务服务（不重置数据）
+  backup [输出目录]     备份 PostgreSQL（自动识别内置/外接库，校验非空与 SHA-256）
   verify-backup <文件>  校验 pg_dump 备份归档完整性
   restore <文件>        从备份归档恢复到当前库（需二次确认，严禁误覆盖生产）
-  upgrade <新镜像标签>  先备份，再切换 LINKETIC_IMAGE 并平滑重建应用（保留数据卷）
-  rollback <旧镜像标签> 回切至指定历史镜像标签并验证健康检查（不删卷）
+  upgrade <新镜像标签> [--external-backup <已核验备份文件>]
+                        先备份（或核验外部备份），再切换镜像、等待 init 与健康/版本校验
+  rollback <旧镜像标签> 回切至指定历史镜像标签并强制等待健康与目标版本校验（不删卷）
   release-gate          执行发布门禁校验（区分工程可安装/测试服可用/生产开放）
 
 环境变量：
@@ -88,6 +364,8 @@ Linketic Docker 运维工具 (docker-ctl.sh)
   COMPOSE_FILE=/path/to/yml     指定编排文件（默认同目录 docker-compose.yml）
   USE_GATEWAY=1                 叠加 docker-compose.gateway.yml（自带 Caddy 80/443 HTTPS）
   BACKUP_DIR=/path/to/backups   指定备份目录（默认 ./backups）
+  DOCKER_HEALTH_TIMEOUT_SEC=120 升级/回滚健康与版本校验超时时间（秒）
+  DOCKER_BACKUP_NETWORK=host    外接库使用临时容器执行 pg_dump 时的 Docker 网络
 EOF
 }
 
@@ -298,9 +576,14 @@ cmd_admin_recover() {
 cmd_apply_domain() {
   check_env
   dc config -q
-  info "正在按最新 .env 域名重新渲染静态站点并重建网关容器（不重置密钥、账户或数据）..."
-  dc up -d --force-recreate --no-deps gateway
-  info "网关已刷新"
+  info "正在按最新 .env 域名重新渲染三端静态站点（init）并重建全部消费域名的业务服务（不重置密钥、账户或数据）..."
+  dc up -d --force-recreate --no-deps init || die "启动 init 刷新静态站点失败"
+  wait_init_ok
+  dc up -d --force-recreate --no-deps core-api edge-router worker analytics-worker gateway || die "重建消费域名的业务服务失败"
+  local cur_ver
+  cur_ver="$(extract_expected_version "$(read_env_val LINKETIC_IMAGE)")"
+  wait_stack_ready "${cur_ver}" || die "apply-domain 后服务未就绪，请立即运行 ./docker-ctl.sh status 与 logs 排查"
+  info "三端静态站点与全部业务服务已按新域名重建并验证就绪"
 }
 
 cmd_backup() {
@@ -308,27 +591,66 @@ cmd_backup() {
   local out_dir="${1:-${BACKUP_DIR}}"
   mkdir -p "${out_dir}"
   chmod 700 "${out_dir}"
-  local ts db_user db_name out_file meta_file
+  local ts db_user db_name out_file meta_file backup_mode=""
   ts="$(date -u +%Y%m%dT%H%M%SZ)"
   db_user="$(read_env_val POSTGRES_USER linketic)"
   db_name="$(read_env_val POSTGRES_DB linketic_prod)"
   out_file="${out_dir}/linketic-pg-${ts}.dump"
   meta_file="${out_dir}/linketic-pg-${ts}.meta.json"
 
-  info "正在备份内置 PostgreSQL 数据库（${db_name}）到 ${out_file}..."
-  if dc exec -T postgres pg_dump -U "${db_user}" -d "${db_name}" -Fc > "${out_file}"; then
-    chmod 600 "${out_file}"
-    local sha
-    sha="$(sha256sum "${out_file}" | awk '{print $1}')"
-    printf '{"created_at":"%s","database":"%s","image":"%s","sha256":"%s","file":"%s"}\n' \
-      "${ts}" "${db_name}" "$(read_env_val LINKETIC_IMAGE)" "${sha}" "$(basename "${out_file}")" > "${meta_file}"
-    chmod 600 "${meta_file}"
-    info "备份完成：${out_file}（SHA256: ${sha}）"
-    info "提示：请同步将 .env（含 FIELD_ENCRYPTION_KEY）与对象存储数据异机安全备份！"
+  if has_builtin_postgres_running; then
+    backup_mode="builtin"
+    info "正在备份内置 PostgreSQL 数据库（${db_name}）到 ${out_file}..."
+    if ! dc exec -T postgres pg_dump -U "${db_user}" -d "${db_name}" -Fc > "${out_file}"; then
+      rm -f "${out_file}"
+      die "内置 PostgreSQL 备份失败"
+    fi
   else
-    rm -f "${out_file}"
-    die "备份失败（若使用外接数据库，请改用 pg_dump 配合 0600 ~/.pgpass 备份外接库）"
+    backup_mode="external"
+    local dsn
+    dsn="$(read_env_val POSTGRES_MIGRATE_DSN)"
+    [[ -n "${dsn}" ]] || dsn="$(read_env_val POSTGRES_DSN)"
+    if [[ -z "${dsn}" ]] || ! setup_pg_env_from_dsn "${dsn}"; then
+      die "未检测到运行中的内置 postgres 容器，且无法从 ${ENV_FILE} 解析外接 PostgreSQL 连接信息（请检查 POSTGRES_DSN 或升级时显式传入 --external-backup <已核验备份路径>）"
+    fi
+    db_name="${PGDATABASE}"
+    info "检测到外接 PostgreSQL（${PGHOST}:${PGPORT}/${db_name}），正在使用 0600 临时 PGPASSFILE 执行备份到 ${out_file}..."
+    if command -v pg_dump >/dev/null 2>&1; then
+      if ! pg_dump -w -Fc > "${out_file}"; then
+        cleanup_temp_pgpass
+        rm -f "${out_file}"
+        die "使用宿主机 pg_dump 备份外接 PostgreSQL 失败（可排查网络/权限，或升级时传入已核验的 --external-backup <文件>）"
+      fi
+    elif command -v docker >/dev/null 2>&1; then
+      if ! docker run --rm --network "${DOCKER_BACKUP_NETWORK:-host}" \
+        -v "${TEMP_PGPASS}:/tmp/pgpass:ro" \
+        -e "PGHOST=${PGHOST}" -e "PGPORT=${PGPORT}" -e "PGUSER=${PGUSER}" -e "PGDATABASE=${PGDATABASE}" \
+        -e "PGPASSFILE=/tmp/pgpass" ${PGSSLMODE:+-e "PGSSLMODE=${PGSSLMODE}"} \
+        postgres:16-alpine pg_dump -w -Fc > "${out_file}"; then
+        cleanup_temp_pgpass
+        rm -f "${out_file}"
+        die "使用临时 postgres:16-alpine 容器备份外接 PostgreSQL 失败（若需接入指定网络请设 DOCKER_BACKUP_NETWORK，或升级时传入 --external-backup <文件>）"
+      fi
+    else
+      cleanup_temp_pgpass
+      die "未找到宿主机 pg_dump 且无可用 docker，无法备份外接 PostgreSQL"
+    fi
+    cleanup_temp_pgpass
   fi
+
+  if [[ ! -s "${out_file}" ]]; then
+    rm -f "${out_file}"
+    die "备份文件为空：${out_file}"
+  fi
+  chmod 600 "${out_file}"
+  verify_archive_file "${out_file}"
+  local sha
+  sha="$(sha256sum "${out_file}" | awk '{print $1}')"
+  printf '{"created_at":"%s","mode":"%s","database":"%s","image":"%s","sha256":"%s","file":"%s"}\n' \
+    "${ts}" "${backup_mode}" "${db_name}" "$(read_env_val LINKETIC_IMAGE)" "${sha}" "$(basename "${out_file}")" > "${meta_file}"
+  chmod 600 "${meta_file}"
+  info "备份并归档校验完成（mode=${backup_mode}）：${out_file}（SHA256: ${sha}）"
+  info "提示：请同步将 .env（含 FIELD_ENCRYPTION_KEY）与对象存储数据异机安全备份！"
 }
 
 cmd_verify_backup() {
@@ -336,8 +658,10 @@ cmd_verify_backup() {
   [[ -n "${file}" && -f "${file}" ]] || die "请指定有效的备份文件路径"
   check_env
   info "正在校验备份归档目录：${file}"
-  dc exec -T postgres pg_restore --list < "${file}" >/dev/null
-  info "备份归档校验通过：${file}"
+  verify_archive_file "${file}"
+  local sha
+  sha="$(sha256sum "${file}" | awk '{print $1}')"
+  info "备份归档校验通过：${file}（SHA256: ${sha}）"
 }
 
 cmd_restore() {
@@ -356,32 +680,99 @@ cmd_restore() {
 }
 
 cmd_upgrade() {
-  local new_image="${1:-}"
-  [[ -n "${new_image}" ]] || die "请指定新版本镜像（例如：linketic/linketic:1.2.0）"
+  local new_image="" external_backup=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --external-backup) external_backup="${2:-}"; shift 2 ;;
+      --external-backup=*) external_backup="${1#*=}"; shift ;;
+      -*) die "未知 upgrade 参数：$1（用法：./docker-ctl.sh upgrade <新镜像标签> [--external-backup <已核验备份文件>]）" ;;
+      *)
+        if [[ -z "${new_image}" ]]; then
+          new_image="$1"; shift
+        else
+          die "多余的参数：$1"
+        fi
+        ;;
+    esac
+  done
+  [[ -n "${new_image}" ]] || die "请指定新版本镜像（例如：linketic/linketic:1.2.1）"
   check_env
-  local prev_image
+  local prev_image target_ver env_bak
   prev_image="$(read_env_val LINKETIC_IMAGE)"
-  info "升级前先执行数据库备份（当前镜像：${prev_image} -> 目标镜像：${new_image}）..."
-  cmd_backup
-  info "更新 .env 中的 LINKETIC_IMAGE=${new_image}"
-  sed -i -E "s|^LINKETIC_IMAGE=.*|LINKETIC_IMAGE=${new_image}|" "${ENV_FILE}"
-  dc config -q
+  target_ver="$(extract_expected_version "${new_image}")"
+
+  if [[ -n "${external_backup}" ]]; then
+    info "核验外部数据库备份归档：${external_backup}..."
+    verify_archive_file "${external_backup}"
+    local ext_sha
+    ext_sha="$(sha256sum "${external_backup}" | awk '{print $1}')"
+    info "外部备份核验通过（非空、可读且归档有效，SHA256: ${ext_sha}）"
+  else
+    info "升级前先执行数据库备份（当前镜像：${prev_image} -> 目标镜像：${new_image}）..."
+    cmd_backup
+  fi
+
+  env_bak="${ENV_FILE}.pre-upgrade.$$"
+  cp -p "${ENV_FILE}" "${env_bak}"
+  chmod 600 "${env_bak}"
+
+  info "更新 .env 中的 LINKETIC_IMAGE=${new_image}（已保留可恢复配置副本：${env_bak}）"
+  update_env_image "${new_image}"
+  if ! dc config -q; then
+    cp -p "${env_bak}" "${ENV_FILE}"
+    rm -f "${env_bak}"
+    die "新编排配置校验失败，已自动恢复原 .env"
+  fi
+
   info "执行幂等初始化并平滑重建应用容器（保留所有数据卷）..."
-  dc up -d init
-  dc wait init
-  dc up -d --no-deps core-api edge-router worker analytics-worker gateway
-  info "升级完成！如遇异常可执行：./docker-ctl.sh rollback ${prev_image}"
+  if ! dc up -d init; then
+    printf '[docker-ctl][ERROR] 启动 init 失败；原配置已保留于 %s（原镜像：%s），请排查后执行回滚。\n' "${env_bak}" "${prev_image}" >&2
+    exit 1
+  fi
+  if ! ( wait_init_ok ); then
+    printf '[docker-ctl][ERROR] init 未成功退出；原配置已保留于 %s（原镜像：%s），请勿视为升级成功。\n' "${env_bak}" "${prev_image}" >&2
+    exit 1
+  fi
+  if ! dc up -d --no-deps core-api edge-router worker analytics-worker gateway; then
+    printf '[docker-ctl][ERROR] 启动业务容器失败；原配置已保留于 %s（原镜像：%s），可执行 ./docker-ctl.sh rollback %s\n' "${env_bak}" "${prev_image}" "${prev_image}" >&2
+    exit 1
+  fi
+  if ! wait_stack_ready "${target_ver}"; then
+    printf '[docker-ctl][ERROR] 升级后健康检查或目标版本校验未通过；原配置已保留于 %s（原镜像：%s），可执行 ./docker-ctl.sh rollback %s\n' "${env_bak}" "${prev_image}" "${prev_image}" >&2
+    exit 1
+  fi
+  rm -f "${env_bak}"
+  info "升级成功并已通过全部健康与版本校验！如需回退可执行：./docker-ctl.sh rollback ${prev_image}"
 }
 
 cmd_rollback() {
   local old_image="${1:-}"
-  [[ -n "${old_image}" ]] || die "请指定要回滚的历史镜像标签（例如：linketic/linketic:1.1.7）"
+  [[ -n "${old_image}" ]] || die "请指定要回滚的历史镜像标签（例如：linketic/linketic:1.1.9）"
   check_env
-  info "正在回滚至镜像：${old_image}（保留所有数据卷，不执行破坏性 DDL）..."
-  sed -i -E "s|^LINKETIC_IMAGE=.*|LINKETIC_IMAGE=${old_image}|" "${ENV_FILE}"
-  dc config -q
-  dc up -d --no-deps core-api edge-router worker analytics-worker gateway
-  info "回滚完成！请立即运行 ./docker-ctl.sh status 与 ./docker-ctl.sh version 核验"
+  local prev_image target_ver env_bak
+  prev_image="$(read_env_val LINKETIC_IMAGE)"
+  target_ver="$(extract_expected_version "${old_image}")"
+  env_bak="${ENV_FILE}.pre-rollback.$$"
+  cp -p "${ENV_FILE}" "${env_bak}"
+  chmod 600 "${env_bak}"
+
+  info "正在回滚至镜像：${old_image}（保留所有数据卷，不执行破坏性 DDL；已保存可恢复副本 ${env_bak}）..."
+  update_env_image "${old_image}"
+  if ! dc config -q; then
+    cp -p "${env_bak}" "${ENV_FILE}"
+    rm -f "${env_bak}"
+    die "回滚编排配置校验失败，已自动恢复原 .env"
+  fi
+  if ! dc up -d --no-deps core-api edge-router worker analytics-worker gateway; then
+    printf '[docker-ctl][ERROR] 回滚启动容器失败；原配置已保留于 %s（回滚前镜像：%s）\n' "${env_bak}" "${prev_image}" >&2
+    exit 1
+  fi
+  if ! wait_stack_ready "${target_ver}"; then
+    printf '[docker-ctl][ERROR] 回滚后健康检查或目标版本校验未通过；原配置已保留于 %s（回滚前镜像：%s）\n' "${env_bak}" "${prev_image}" >&2
+    exit 1
+  fi
+  rm -f "${env_bak}"
+  info "回滚成功并已通过全部健康与目标版本校验（${old_image}）"
 }
 
 cmd_release_gate() {
