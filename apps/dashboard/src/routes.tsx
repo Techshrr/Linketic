@@ -87,7 +87,7 @@ import {
 } from "./pages/WorkspacePages";
 import { AppealsPage, InboxPage } from "./pages/InboxAppealsPages";
 import { TicketsPage } from "./pages/TicketsPage";
-import { WorkspaceResourcesPage } from "./pages/WorkspaceResourcesPage";
+import { WorkspaceLinksPage, WorkspaceResourcesPage } from "./pages/WorkspaceResourcesPage";
 import { ResourceDetailPage } from "./pages/ResourceDetailPage";
 import { TrashPage } from "./pages/TrashPage";
 import { DomainsPage } from "./pages/DomainsPage";
@@ -200,9 +200,9 @@ function HomePage() {
     desc: string;
     tone: "blue" | "green" | "purple" | "amber";
     icon: IconName;
-    to: "/w/$slug/resources" | "/w/$slug/files" | "/w/$slug/text" | "/w/$slug/bio";
+    to: "/w/$slug/links" | "/w/$slug/files" | "/w/$slug/text" | "/w/$slug/bio";
   }> = [
-    { title: "短网址", desc: "智能跳转与参数", tone: "blue", icon: "url", to: "/w/$slug/resources" },
+    { title: "短网址", desc: "智能跳转与参数", tone: "blue", icon: "url", to: "/w/$slug/links" },
     { title: "文件存储", desc: "分片直传与扫描", tone: "green", icon: "file", to: "/w/$slug/files" },
     { title: "文本分享", desc: "加密与阅后即焚", tone: "amber", icon: "text", to: "/w/$slug/text" },
     { title: "个人主页", desc: "模块化导航聚合", tone: "purple", icon: "bio", to: "/w/$slug/bio" },
@@ -243,7 +243,7 @@ function HomePage() {
               ) : null}
             </div>
             <p className="text-xs text-[var(--muted)]">
-              当前空间共有 {workspaces.length} 个可用工作空间，点击右侧按钮可快速创建分发资产或进入全景统计。
+              当前账号共有 {workspaces.length} 个可用工作空间，点击右侧按钮可快速创建分发资产或进入访问统计。
             </p>
           </div>
 
@@ -256,7 +256,7 @@ function HomePage() {
                   className="lk-btn lk-btn-secondary lk-btn-sm whitespace-nowrap no-underline"
                 >
                   <Icon name="stats" size="inline" />
-                  <span>全景统计</span>
+                  <span>访问统计</span>
                 </Link>
                 <Link
                   to="/w/$slug/files"
@@ -267,7 +267,7 @@ function HomePage() {
                   <span>上传文件</span>
                 </Link>
                 <Link
-                  to="/w/$slug/resources"
+                  to="/w/$slug/links"
                   params={{ slug: activeWs.slug }}
                   className="lk-btn lk-btn-primary lk-btn-sm whitespace-nowrap no-underline"
                 >
@@ -304,7 +304,7 @@ function HomePage() {
               <div className="text-xs text-[var(--muted)]">
                 {activeWs ? (
                   <Link to="/w/$slug/resources" params={{ slug: activeWs.slug }} className="font-medium text-[var(--brand)] no-underline hover:underline">
-                    进入完整资源库 →
+                    查看全部资源
                   </Link>
                 ) : (
                   "按工作空间隔离管理"
@@ -328,7 +328,7 @@ function HomePage() {
               <div className="text-xs text-[var(--muted)]">
                 {activeWs ? (
                   <Link to="/w/$slug/domains" params={{ slug: activeWs.slug }} className="font-medium text-[var(--brand)] no-underline hover:underline">
-                    配置 DNS 与证书 →
+                    配置 DNS 与证书
                   </Link>
                 ) : (
                   "支持 CNAME 与 A 记录展平"
@@ -349,7 +349,7 @@ function HomePage() {
               <div className="text-xs text-[var(--muted)]">
                 {activeWs ? (
                   <Link to="/w/$slug/billing" params={{ slug: activeWs.slug }} className="font-medium text-[var(--brand)] no-underline hover:underline">
-                    管理配额与账单 →
+                    管理配额与账单
                   </Link>
                 ) : (
                   `共 ${workspaces.length} 个工作空间`
@@ -1051,7 +1051,7 @@ function RegisterPage() {
               checked={marketingOptIn}
               onChange={(e) => setMarketingOptIn(e.target.checked)}
             />
-            <span>订阅产品更新通知（默认关闭，可随时退订）。</span>
+            <span>接收产品更新通知</span>
           </label>
 
           <Button
@@ -1316,6 +1316,7 @@ const inboxRoute = createRoute({ getParentRoute: () => rootRoute, path: "/inbox"
 const appealsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/appeals", component: withAuth(AppealsPage) });
 const ticketsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/tickets", component: withAuth(TicketsPage) });
 
+const workspaceLinksRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/links", validateSearch: optHandoffSearch, component: withAuth(WorkspaceLinksPage) });
 const workspaceResourcesRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/resources", validateSearch: optHandoffSearch, component: withAuth(WorkspaceResourcesPage) });
 const workspaceFilesRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/files", component: withAuth(FilesPage) });
 const workspaceTextRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/text", component: withAuth(TextPage) });
@@ -1346,6 +1347,7 @@ const routeTree = rootRoute.addChildren([
   inboxRoute,
   appealsRoute,
   ticketsRoute,
+  workspaceLinksRoute,
   workspaceResourcesRoute,
   workspaceFilesRoute,
   workspaceTextRoute,

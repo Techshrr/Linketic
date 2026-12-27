@@ -286,7 +286,7 @@ export function TicketsQueuePage() {
                     setStatusFilter(tab.key);
                     setPendingApprovalOnly(false);
                   }}
-                  className={`adm-panel flex flex-col items-start gap-1 px-3.5 py-2.5 text-left transition-colors active:scale-[0.98] ${
+                  className={`adm-panel flex flex-col items-start gap-1 px-3.5 py-2.5 text-left transition-colors ${
                     active
                       ? "border-[var(--brand)] bg-[var(--tone-blue-bg)]"
                       : "hover:border-[var(--line-strong)]"

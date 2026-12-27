@@ -1,8 +1,13 @@
 import { useEffect, useState } from "react";
+import { feature } from "topojson-client";
+import type { GeoGeometryObjects } from "d3-geo";
+import worldAtlasRaw from "world-atlas/countries-110m.json";
 
 /**
- * 轻量级简化地理陆地掩膜与坐标数据集（零外部 GeoJSON 大包，无政治边界描边争议）。
- * 用于在 Canvas 3D 地球仪与 SVG 热力分布图中生成清晰、克制的点阵大陆底图。
+ * 真实 Natural Earth 110m 地理数据封装与主题同步工具。
+ * - 使用 topojson-client 解析 world-atlas/countries-110m.json
+ * - 完整 ISO-2 ↔ ISO-3166-1 numeric (3位字符串) 映射表，支持 Choropleth 区块着色
+ * - 过滤南极洲（id "010"），优化全球视图可用空间与构图比例
  */
 
 export type GeoThemeMode = "light" | "dark";
@@ -35,159 +40,129 @@ export function useGeoTheme(): GeoThemeMode {
   return theme;
 }
 
-export interface GeoPoint {
-  lat: number;
-  lng: number;
+export interface CountryProperties {
+  name?: string;
 }
 
-type Ring = Array<[number, number]>; // [lng, lat]
-
-/** 简化大陆/主要岛屿多边形（仅用于渲染均匀低密度背景点阵，不绘制政治国界线） */
-const LAND_POLYGONS: Ring[] = [
-  // 北美洲
-  [
-    [-168, 66], [-162, 70], [-140, 70], [-125, 69], [-110, 68], [-94, 68],
-    [-82, 62], [-66, 60], [-56, 52], [-64, 45], [-70, 42], [-76, 35],
-    [-81, 25], [-84, 30], [-94, 29], [-97, 22], [-90, 21], [-83, 10],
-    [-78, 8], [-82, 8], [-87, 13], [-95, 16], [-105, 20], [-112, 28],
-    [-117, 32], [-123, 38], [-125, 49], [-132, 55], [-142, 60], [-152, 60],
-    [-162, 55], [-166, 60],
-  ],
-  // 格陵兰
-  [
-    [-54, 60], [-44, 60], [-22, 70], [-18, 81], [-40, 83], [-68, 78], [-58, 68],
-  ],
-  // 南美洲
-  [
-    [-78, 9], [-72, 11], [-61, 10], [-50, 1], [-35, -6], [-38, -14],
-    [-42, -23], [-52, -33], [-65, -42], [-68, -55], [-74, -52], [-72, -38],
-    [-71, -18], [-81, -5], [-79, 2],
-  ],
-  // 欧亚大陆主体
-  [
-    [-9, 37], [-9, 43], [-2, 43], [-4, 48], [2, 51], [8, 54], [10, 58],
-    [5, 62], [14, 68], [28, 71], [44, 68], [60, 70], [82, 72], [108, 74],
-    [138, 72], [168, 67], [178, 66], [162, 58], [156, 51], [142, 54],
-    [140, 46], [134, 42], [128, 35], [122, 40], [118, 38], [122, 31],
-    [120, 24], [114, 22], [108, 21], [109, 12], [104, 10], [101, 13],
-    [102, 2], [99, 8], [96, 16], [90, 22], [84, 19], [80, 13], [77, 8],
-    [72, 20], [66, 25], [56, 26], [59, 22], [52, 15], [44, 12], [39, 21],
-    [34, 31], [36, 36], [26, 37], [24, 41], [16, 40], [12, 44], [5, 43],
-    [0, 39], [-5, 36],
-  ],
-  // 英国与爱尔兰
-  [
-    [-6, 50], [2, 51], [1, 55], [-4, 58], [-6, 55],
-  ],
-  // 斯堪的纳维亚南部微补
-  [
-    [12, 56], [20, 60], [24, 65], [16, 63], [11, 59],
-  ],
-  // 非洲
-  [
-    [-17, 15], [-16, 26], [-8, 35], [4, 36], [12, 37], [14, 32],
-    [25, 32], [33, 31], [39, 21], [44, 11], [51, 11], [44, 2],
-    [40, -10], [35, -24], [28, -33], [18, -34], [14, -22], [12, -8],
-    [8, 4], [-2, 5], [-10, 5], [-16, 11],
-  ],
-  // 马达加斯加
-  [
-    [44, -25], [49, -13], [50, -18], [46, -25],
-  ],
-  // 阿拉伯微精修（已含于欧亚）+ 日本列岛
-  [
-    [130, 31], [134, 33], [140, 35], [142, 41], [145, 44], [140, 43],
-    [136, 37], [131, 34],
-  ],
-  // 台湾岛
-  [
-    [120.2, 22], [121.6, 22.3], [121.9, 25.1], [120.6, 24.8],
-  ],
-  // 海南岛
-  [
-    [108.7, 18.4], [110.9, 18.5], [110.8, 20.0], [109.1, 19.8],
-  ],
-  // 菲律宾群岛
-  [
-    [120, 14], [123, 18], [126, 10], [124, 6], [122, 12],
-  ],
-  // 印度尼西亚（苏门答腊、爪哇、加里曼丹）
-  [
-    [95, 5], [105, -6], [103, -6], [96, 2],
-  ],
-  [
-    [106, -6], [115, -8], [114, -9], [106, -7],
-  ],
-  [
-    [109, 1], [117, 6], [119, -2], [112, -3],
-  ],
-  // 澳大利亚
-  [
-    [114, -22], [122, -16], [136, -12], [142, -11], [146, -18],
-    [153, -27], [150, -37], [138, -36], [124, -34], [115, -34], [113, -26],
-  ],
-  // 新西兰
-  [
-    [167, -46], [174, -36], [178, -38], [171, -44],
-  ],
-];
-
-/** 射线法判断点是否在多边形内 */
-function pointInRing(lng: number, lat: number, ring: Ring): boolean {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [xi, yi] = ring[i]!;
-    const [xj, yj] = ring[j]!;
-    const intersect =
-      yi > lat !== yj > lat && lng < ((xj - xi) * (lat - yi)) / (yj - yi + 1e-9) + xi;
-    if (intersect) inside = !inside;
-  }
-  return inside;
+export interface CountryFeature {
+  type: "Feature";
+  id?: string | number;
+  properties: CountryProperties;
+  geometry: GeoGeometryObjects;
 }
 
-export function isLandCoordinate(lat: number, lng: number): boolean {
-  for (let i = 0; i < LAND_POLYGONS.length; i++) {
-    if (pointInRing(lng, lat, LAND_POLYGONS[i]!)) return true;
-  }
-  return false;
+export interface CountryFeatureCollection {
+  type: "FeatureCollection";
+  features: CountryFeature[];
 }
 
-let cachedGlobeDots: GeoPoint[] | null = null;
-/** 预计算 3D 地球仪陆地点阵（约 1200–1600 点，兼顾 60fps 与地理辨识度） */
-export function getGlobeLandDots(): GeoPoint[] {
-  if (cachedGlobeDots) return cachedGlobeDots;
-  const dots: GeoPoint[] = [];
-  const stepLat = 3.6;
-  for (let lat = -58; lat <= 78; lat += stepLat) {
-    const cosLat = Math.max(0.28, Math.cos((lat * Math.PI) / 180));
-    const stepLng = stepLat / cosLat;
-    for (let lng = -180; lng < 180; lng += stepLng) {
-      if (isLandCoordinate(lat, lng)) {
-        dots.push({ lat, lng });
-      }
-    }
-  }
-  cachedGlobeDots = dots;
-  return dots;
+/** ISO-3166-1 alpha-2 到 numeric (3位补零字符串) 完整映射表 */
+export const ISO2_TO_NUMERIC: Record<string, string> = {
+  AF: "004", AL: "008", AQ: "010", DZ: "012", AO: "024", AZ: "031", AR: "032",
+  AU: "036", AT: "040", BS: "044", BD: "050", AM: "051", BE: "056", BT: "064",
+  BO: "068", BA: "070", BW: "072", BR: "076", BZ: "084", SB: "090", BN: "096",
+  BG: "100", MM: "104", BI: "108", BY: "112", KH: "116", CM: "120", CA: "124",
+  CF: "140", LK: "144", TD: "148", CL: "152", CN: "156", TW: "158", CO: "170",
+  CG: "178", CD: "180", CR: "188", HR: "191", CU: "192", CY: "196", CZ: "203",
+  BJ: "204", DK: "208", DO: "214", EC: "218", SV: "222", GQ: "226", ET: "231",
+  ER: "232", EE: "233", FK: "238", FJ: "242", FI: "246", FR: "250", TF: "260",
+  DJ: "262", GA: "266", GE: "268", GM: "270", PS: "275", DE: "276", GH: "288",
+  GR: "300", GL: "304", GT: "320", GN: "324", GY: "328", HT: "332", HN: "340",
+  HU: "348", IS: "352", IN: "356", ID: "360", IR: "364", IQ: "368", IE: "372",
+  IL: "376", IT: "380", CI: "384", JM: "388", JP: "392", KZ: "398", JO: "400",
+  KE: "404", KP: "408", KR: "410", KW: "414", KG: "417", LA: "418", LB: "422",
+  LS: "426", LV: "428", LR: "430", LY: "434", LT: "440", LU: "442", MG: "450",
+  MW: "454", MY: "458", ML: "466", MR: "478", MX: "484", MN: "496", MD: "498",
+  ME: "499", MA: "504", MZ: "508", OM: "512", NA: "516", NP: "524", NL: "528",
+  NC: "540", VU: "548", NZ: "554", NI: "558", NE: "562", NG: "566", NO: "578",
+  PK: "586", PA: "591", PG: "598", PY: "600", PE: "604", PH: "608", PL: "616",
+  PT: "620", GW: "624", TL: "626", PR: "630", QA: "634", RO: "642", RU: "643",
+  RW: "646", SA: "682", SN: "686", RS: "688", SL: "694", SK: "703", VN: "704",
+  SI: "705", SO: "706", ZA: "710", ZW: "716", ES: "724", SS: "728", SD: "729",
+  EH: "732", SR: "740", SZ: "748", SE: "752", CH: "756", SY: "760", TJ: "762",
+  TH: "764", TG: "768", TT: "780", AE: "784", TN: "788", TR: "792", TM: "795",
+  UG: "800", UA: "804", MK: "807", EG: "818", GB: "826", TZ: "834", US: "840",
+  BF: "854", UY: "858", UZ: "860", VE: "862", YE: "887", ZM: "894",
+  // 常见 110m 精度下以点位辅助显示的高频地区编码
+  HK: "344", MO: "446", SG: "702",
+};
+
+/** ISO-3166-1 numeric 到 alpha-2 反向映射表 */
+export const NUMERIC_TO_ISO2: Record<string, string> = Object.fromEntries(
+  Object.entries(ISO2_TO_NUMERIC).map(([alpha2, numeric]) => [numeric, alpha2]),
+);
+
+/** 归一化国家 numeric id（确保 3 位补零字符串） */
+export function normalizeNumericId(raw: string | number | undefined): string {
+  if (raw === undefined || raw === null) return "";
+  return String(raw).padStart(3, "0");
 }
 
-let cachedFlatWorldDots: GeoPoint[] | null = null;
-/** 预计算全球平面 SVG 热力图底图点阵 */
-export function getFlatWorldLandDots(): GeoPoint[] {
-  if (cachedFlatWorldDots) return cachedFlatWorldDots;
-  const dots: GeoPoint[] = [];
-  for (let lat = -52; lat <= 74; lat += 4.2) {
-    for (let lng = -168; lng <= 176; lng += 4.4) {
-      if (isLandCoordinate(lat, lng)) {
-        dots.push({ lat, lng });
-      }
-    }
-  }
-  cachedFlatWorldDots = dots;
-  return dots;
+/** 根据 ISO-2 代码读取 numeric id */
+export function iso2ToNumeric(code: string | undefined): string {
+  if (!code) return "";
+  return ISO2_TO_NUMERIC[code.trim().toUpperCase()] ?? "";
 }
 
-/** 34 个中国省级行政区中心坐标（用于中国省级热力分布锚点） */
+/** 常见 ISO-2 国家/地区中文名兜底（接口未返回 name_zh 时使用） */
+export const ISO2_ZH_FALLBACK: Record<string, string> = {
+  CN: "中国",
+  HK: "中国香港",
+  MO: "中国澳门",
+  TW: "中国台湾",
+  US: "美国",
+  JP: "日本",
+  KR: "韩国",
+  SG: "新加坡",
+  GB: "英国",
+  DE: "德国",
+  FR: "法国",
+  CA: "加拿大",
+  AU: "澳大利亚",
+  NL: "荷兰",
+  IN: "印度",
+  BR: "巴西",
+  RU: "俄罗斯",
+  VN: "越南",
+  TH: "泰国",
+  MY: "马来西亚",
+  ID: "印度尼西亚",
+  PH: "菲律宾",
+};
+
+let cachedWorldCollection: CountryFeatureCollection | null = null;
+let cachedChinaCollection: CountryFeatureCollection | null = null;
+
+function parseWorldAtlas(): CountryFeatureCollection {
+  if (cachedWorldCollection) return cachedWorldCollection;
+  const topology = worldAtlasRaw as unknown as Parameters<typeof feature>[0] & {
+    objects: { countries: Parameters<typeof feature>[1] };
+  };
+  const all = feature(topology, topology.objects.countries) as unknown as CountryFeatureCollection;
+  // 过滤南极洲（id "010"），让全球主要居住大陆占据更均衡的画布面积
+  const features = all.features.filter((f) => normalizeNumericId(f.id) !== "010");
+  cachedWorldCollection = { type: "FeatureCollection", features };
+  return cachedWorldCollection;
+}
+
+/** 获取过滤南极洲后的真实 Natural Earth 110m 全球国家矢量集合 */
+export function getWorldCountriesCollection(): CountryFeatureCollection {
+  return parseWorldAtlas();
+}
+
+/** 获取中国矢量轮廓集合（含 id "156" 与 id "158" 完整地理轮廓） */
+export function getChinaOutlineCollection(): CountryFeatureCollection {
+  if (cachedChinaCollection) return cachedChinaCollection;
+  const world = parseWorldAtlas();
+  const features = world.features.filter((f) => {
+    const id = normalizeNumericId(f.id);
+    return id === "156" || id === "158";
+  });
+  cachedChinaCollection = { type: "FeatureCollection", features };
+  return cachedChinaCollection;
+}
+
+/** 34 个中国省级行政区中心坐标（用于中国省级视图圆点定位） */
 export interface ChinaProvinceRef {
   code: string;
   name_zh: string;
@@ -231,31 +206,3 @@ export const CHINA_PROVINCES: ChinaProvinceRef[] = [
   { code: "MO", name_zh: "澳门", lat: 22.1987, lng: 113.5439 },
   { code: "TW", name_zh: "台湾", lat: 25.033, lng: 121.5654 },
 ];
-
-/** 简化中国大陆与周边岛屿轮廓点阵掩膜（仅用于背景参考矩阵，不含政治国界描边） */
-const CHINA_SILHOUETTE_RING: Ring = [
-  [73.5, 39.5], [79, 44.5], [87.5, 49.0], [96, 42.8], [108, 42.5],
-  [118, 46.8], [122, 53.2], [134.5, 48.2], [130.5, 42.5], [123.5, 39.8],
-  [121.5, 37.4], [120, 34], [122.2, 31.2], [121.5, 28], [119.5, 25],
-  [116.5, 22.8], [113.5, 21.8], [108, 21.5], [102, 22.5], [98, 24.5],
-  [97, 28.5], [88, 28], [79, 31.5], [75, 36.5],
-];
-
-let cachedChinaDots: GeoPoint[] | null = null;
-export function getChinaBgDots(): GeoPoint[] {
-  if (cachedChinaDots) return cachedChinaDots;
-  const dots: GeoPoint[] = [];
-  for (let lat = 18; lat <= 53.5; lat += 1.65) {
-    for (let lng = 74; lng <= 135; lng += 1.95) {
-      if (
-        pointInRing(lng, lat, CHINA_SILHOUETTE_RING) ||
-        (lat >= 18.2 && lat <= 20.1 && lng >= 108.7 && lng <= 111.0) || // 海南
-        (lat >= 21.9 && lat <= 25.3 && lng >= 120.1 && lng <= 122.0)    // 台湾
-      ) {
-        dots.push({ lat, lng });
-      }
-    }
-  }
-  cachedChinaDots = dots;
-  return dots;
-}

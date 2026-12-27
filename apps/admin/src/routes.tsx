@@ -348,7 +348,7 @@ function StaffLoginPage() {
 
 function NotFoundPage() {
   return (
-    <AdminShell title="页面不存在" subtitle="HTTP 404">
+    <AdminShell title="页面不存在" subtitle="无法找到该页面">
       <div className="flex flex-col items-start gap-4 py-12">
         <p className="lk-mono text-xs text-[var(--muted)]">404</p>
         <h2 className="lk-h2">未找到请求的后台页面</h2>

@@ -71,8 +71,8 @@ func TestInsightsHelpersAndMockCH(t *testing.T) {
 
 	// 验证 edgeNodeMeta 与 HandleInsights 未认证被拦截（完整 DB membership 由集成测试验证）
 	en := svc.edgeNodeMeta()
-	if en.Code != "CN-SHA" {
-		t.Fatalf("cn 区域边缘节点标识异常: %+v", en)
+	if en.Code != "CN" || en.NameZH != "当前区域" || strings.Contains(en.NameZH, "上海") {
+		t.Fatalf("cn 区域服务节点标识异常: %+v", en)
 	}
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/workspaces/"+wid.String()+"/analytics/insights", strings.NewReader(`{"from":"2026-12-01T00:00:00Z","to":"2026-12-02T00:00:00Z"}`))
 	rctx := chi.NewRouteContext()
@@ -86,4 +86,36 @@ func TestInsightsHelpersAndMockCH(t *testing.T) {
 		t.Fatalf("queryCHRaw 返回异常: %q err=%v", string(raw), err)
 	}
 	_ = w
+}
+
+func TestEdgeNodeMetaNeutralAndEnvOverride(t *testing.T) {
+	t.Setenv("EDGE_NODE_LABEL", "")
+	t.Setenv("EDGE_NODE_LAT", "")
+	t.Setenv("EDGE_NODE_LNG", "")
+
+	global := (&Service{Config: config.Config{Region: "global"}}).edgeNodeMeta()
+	if global.Code != "GLOBAL" || global.NameZH != "当前服务节点" || global.Lat != 0 || global.Lng != 0 {
+		t.Fatalf("未配置时应返回中性值: %+v", global)
+	}
+	if strings.Contains(global.NameZH, "新加坡") || strings.Contains(global.NameZH, "上海") {
+		t.Fatalf("不得出现虚构机房名: %+v", global)
+	}
+	empty := (&Service{}).edgeNodeMeta()
+	if empty.Code != "LOCAL" {
+		t.Fatalf("区域为空应回落 LOCAL: %+v", empty)
+	}
+
+	t.Setenv("EDGE_NODE_LABEL", "自建接入点")
+	t.Setenv("EDGE_NODE_LAT", "22.5")
+	t.Setenv("EDGE_NODE_LNG", "114.1")
+	got := (&Service{Config: config.Config{Region: "cn"}}).edgeNodeMeta()
+	if got.Code != "CN" || got.NameZH != "自建接入点" || got.Lat != 22.5 || got.Lng != 114.1 {
+		t.Fatalf("环境变量覆盖异常: %+v", got)
+	}
+
+	t.Setenv("EDGE_NODE_LAT", "999")
+	bad := (&Service{Config: config.Config{Region: "global"}}).edgeNodeMeta()
+	if bad.Lat != 0 || bad.Lng != 0 {
+		t.Fatalf("越界坐标应被忽略: %+v", bad)
+	}
 }

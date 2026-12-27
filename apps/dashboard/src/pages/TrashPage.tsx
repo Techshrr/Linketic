@@ -60,7 +60,7 @@ export function TrashPage() {
           params={{ slug: currentWs.slug }}
           className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
         >
-          返回资源库
+          返回全部资源
         </Link>
       }
     >
@@ -125,7 +125,7 @@ export function TrashPage() {
         </div>
 
         <p className="text-xs leading-relaxed text-[var(--muted)]">
-          资源恢复后默认处于暂停状态，请在资源库核对后手动启用；受法务保全的对象暂不支持永久删除。
+          资源恢复后默认处于暂停状态，请在全部资源核对后手动启用；受法务保全的对象暂不支持永久删除。
         </p>
       </div>
 
@@ -136,7 +136,7 @@ export function TrashPage() {
         }}
         title="确认恢复资源至暂停态？"
         targetName={target ? `${target.title || target.slug} (/${target.slug})` : undefined}
-        description="恢复后该资源将回到资源库且处于暂停态，不会立即恢复对外跳转。"
+        description="恢复后该资源将回到全部资源且处于暂停态，不会立即恢复对外跳转。"
         impact="若关联域名已解绑或原别名已被占用，恢复可能失败。"
         reversible={true}
         confirmLabel="确认恢复"

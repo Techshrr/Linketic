@@ -545,6 +545,7 @@ export function HomeComposer({
 
   return (
     <div className="composer-stage composer-stage-duo">
+      <div className="composer-frame">
       <div className="composer-beam-wrap">
         <div className="composer-duo-grid">
           {/* 左栏：输入与配置工作台 */}
@@ -858,6 +859,23 @@ export function HomeComposer({
 
           {/* 右栏：活态实时交付预览舞台（进站 1 秒可见可玩） */}
           <aside className="live-preview-pane" aria-label="实时交付预览">
+            <div className="live-pane-bar" aria-hidden="true">
+              <div className="micro-demo-dots">
+                <span />
+                <span />
+                <span />
+              </div>
+              <span className="live-pane-bar-title lk-mono">
+                {activeTab === "url"
+                  ? "预览 · 动态短链"
+                  : activeTab === "file"
+                    ? "预览 · 受控文件"
+                    : activeTab === "text"
+                      ? "预览 · 阅后即焚"
+                      : "预览 · 个人主页"}
+              </span>
+              <span className="live-pane-bar-dot" />
+            </div>
             {activeTab === "url" ? (
               <div className="live-card live-card-url" key="pane-url" aria-live="polite">
                 <div className="live-card-head">
@@ -1118,6 +1136,7 @@ export function HomeComposer({
             ) : null}
           </aside>
         </div>
+      </div>
       </div>
 
       {/* 示例场景快捷填入（零网络请求，点击立即联动右栏） */}

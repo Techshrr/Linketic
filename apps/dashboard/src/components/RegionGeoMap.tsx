@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { geoMercator, geoNaturalEarth1, geoPath } from "d3-geo";
 import { formatBytes } from "../lib/apiM4";
 import {
   clampSharePct,
@@ -7,10 +8,22 @@ import {
   type InsightsEdgeNode,
   type InsightsProvince,
 } from "../lib/apiM6";
-import { CHINA_PROVINCES, getChinaBgDots, getFlatWorldLandDots, useGeoTheme } from "./geoBasemap";
+import {
+  CHINA_PROVINCES,
+  ISO2_ZH_FALLBACK,
+  NUMERIC_TO_ISO2,
+  getChinaOutlineCollection,
+  getWorldCountriesCollection,
+  iso2ToNumeric,
+  normalizeNumericId,
+  useGeoTheme,
+} from "./geoBasemap";
 
-/** 密集区域省份标签定向偏移，避免上海/浙江/江苏、北京/天津、香港/澳门/广东等相互粘连重叠 */
-const PROVINCE_LABEL_OFFSETS: Record<string, { dx: number; dy: number; anchor: "start" | "middle" | "end" }> = {
+/** 密集区域省份标签定向偏移，避免京津冀、长三角、珠三角等标签重叠 */
+const PROVINCE_LABEL_OFFSETS: Record<
+  string,
+  { dx: number; dy: number; anchor: "start" | "middle" | "end" }
+> = {
   BJ: { dx: -8, dy: -8, anchor: "end" },
   TJ: { dx: 10, dy: 4, anchor: "start" },
   HE: { dx: -10, dy: 6, anchor: "end" },
@@ -25,7 +38,7 @@ const PROVINCE_LABEL_OFFSETS: Record<string, { dx: number; dy: number; anchor: "
   HI: { dx: 0, dy: 14, anchor: "middle" },
 };
 
-interface TooltipItem {
+interface DetailSnapshot {
   code: string;
   name: string;
   total: number;
@@ -34,72 +47,112 @@ interface TooltipItem {
   views?: number;
   downloads?: number;
   bytes?: number;
-  x: number;
-  y: number;
+  sourceLabel?: string;
 }
 
-function heatColor(ratio: number, isDark: boolean): string {
+/** 区块与圆点热力色阶（明暗双主题高对比） */
+function choroplethFill(ratio: number, isDark: boolean): string {
   const t = Math.max(0, Math.min(1, ratio));
   if (isDark) {
     if (t >= 0.72) return "#38bdf8";
-    if (t >= 0.45) return "#3b82f6";
-    if (t >= 0.22) return "#2563eb";
-    return "#1d4ed8";
+    if (t >= 0.45) return "#2563eb";
+    if (t >= 0.22) return "#1d4ed8";
+    return "#1e40af";
   }
-  if (t >= 0.72) return "#0369a1";
-  if (t >= 0.45) return "#0284c7";
-  if (t >= 0.22) return "#2563eb";
-  return "#60a5fa";
+  if (t >= 0.72) return "#1d4ed8";
+  if (t >= 0.45) return "#2563eb";
+  if (t >= 0.22) return "#3b82f6";
+  return "#93c5fd";
 }
 
-function projectWorld(lat: number, lng: number): { x: number; y: number } {
-  const x = ((lng + 172) / 356) * 560;
-  const y = ((78 - lat) / 138) * 290;
-  return { x, y };
+function bubbleFill(ratio: number, isDark: boolean): string {
+  const t = Math.max(0, Math.min(1, ratio));
+  if (isDark) {
+    if (t >= 0.72) return "#7dd3fc";
+    if (t >= 0.45) return "#38bdf8";
+    if (t >= 0.22) return "#60a5fa";
+    return "#3b82f6";
+  }
+  if (t >= 0.72) return "#0c4a6e";
+  if (t >= 0.45) return "#0369a1";
+  if (t >= 0.22) return "#0284c7";
+  return "#2563eb";
 }
 
-function projectChina(lat: number, lng: number): { x: number; y: number } {
-  const x = 38 + ((lng - 73) / 63) * 484;
-  const y = 22 + ((54 - lat) / 37) * 246;
-  return { x, y };
-}
+const SVG_W = 560;
+const SVG_H = 290;
 
 export interface RegionGeoMapProps {
   countries: InsightsCountry[];
   provinces: InsightsProvince[];
-  edgeNode: InsightsEdgeNode;
+  /** 保留可选属性以兼容既有调用，不在图面渲染虚构节点 */
+  edgeNode?: InsightsEdgeNode;
   selectedCode?: string | null;
   onSelectCountry?: (code: string | null) => void;
 }
 
 /**
- * 交互式 SVG 矢量热力分布图（全球分布 / 中国省级分布一键切换）：
- * - 基于经纬度投影与简化陆地点阵背景（无错版手工政治边界描边）
- * - 明暗双主题高对比度蓝青热力色阶
- * - 悬停浮卡 + 点击节点与右侧 Top 区域进度排行条双向联动
+ * 真实 Natural Earth 110m 矢量世界地图 + 真实中国轮廓省级分布图：
+ * - 全球视图：geoNaturalEarth1 投影过滤南极洲，支持真实国家区块热力着色（Choropleth）+ 热点微光圆点
+ * - 中国省级视图：基于 world-atlas 中国矢量轮廓放大投影 + 34 个省级行政区准确经纬度圆点与防重叠标签
+ * - 彻底移除遮挡地图的悬浮 Tooltip 浮卡，改为地图下方固定高度的地区明细栏（0 遮挡）
  */
 export function RegionGeoMap({
   countries,
   provinces,
-  edgeNode,
   selectedCode,
   onSelectCountry,
 }: RegionGeoMapProps) {
   const [mode, setMode] = useState<"global" | "cn">("global");
   const theme = useGeoTheme();
-  const [hovered, setHovered] = useState<TooltipItem | null>(null);
+  const [hoveredCode, setHoveredCode] = useState<string | null>(null);
   const [selectedProv, setSelectedProv] = useState<string | null>(null);
 
   const isDark = theme === "dark";
-  const worldDots = useMemo(() => getFlatWorldLandDots(), []);
-  const chinaDots = useMemo(() => getChinaBgDots(), []);
 
+  // 解析并缓存 Natural Earth 110m 矢量投影
+  const worldCollection = useMemo(() => getWorldCountriesCollection(), []);
+  const chinaCollection = useMemo(() => getChinaOutlineCollection(), []);
+
+  const worldProjection = useMemo(
+    () => geoNaturalEarth1().fitExtent([[10, 10], [SVG_W - 10, SVG_H - 10]], worldCollection),
+    [worldCollection],
+  );
+  const worldPath = useMemo(() => geoPath(worldProjection), [worldProjection]);
+
+  const chinaProjection = useMemo(
+    () => geoMercator().fitExtent([[32, 16], [SVG_W - 32, SVG_H - 16]], chinaCollection),
+    [chinaCollection],
+  );
+  const chinaPath = useMemo(() => geoPath(chinaProjection), [chinaProjection]);
+
+  // 国家数据索引（支持 ISO-2 与 numeric id 双向查找）
   const sortedCountries = useMemo(
     () => [...countries].filter((c) => c.total > 0).sort((a, b) => b.total - a.total),
     [countries],
   );
+  const countryByCode = useMemo(() => {
+    const map = new Map<string, InsightsCountry>();
+    for (const c of sortedCountries) {
+      map.set(c.code.toUpperCase(), c);
+    }
+    return map;
+  }, [sortedCountries]);
+  const countryByNumeric = useMemo(() => {
+    const map = new Map<string, InsightsCountry>();
+    for (const c of sortedCountries) {
+      const nid = iso2ToNumeric(c.code);
+      if (nid) map.set(nid, c);
+    }
+    return map;
+  }, [sortedCountries]);
   const maxCountryTotal = Math.max(1, sortedCountries[0]?.total ?? 1);
 
+  // 中国省级数据索引
+  const sortedProvinces = useMemo(
+    () => [...provinces].filter((p) => p.total > 0).sort((a, b) => b.total - a.total),
+    [provinces],
+  );
   const provinceMap = useMemo(() => {
     const map = new Map<string, InsightsProvince>();
     for (const p of provinces) {
@@ -108,17 +161,15 @@ export function RegionGeoMap({
     }
     return map;
   }, [provinces]);
-
-  const sortedProvinces = useMemo(
-    () => [...provinces].filter((p) => p.total > 0).sort((a, b) => b.total - a.total),
-    [provinces],
-  );
   const maxProvinceTotal = Math.max(1, sortedProvinces[0]?.total ?? 1);
 
   // 按访问量降序预计算省级标签位置并做矩形碰撞躲避，确保邻近省份文字不重叠
   const visibleProvinceLabels = useMemo(() => {
     const placedBoxes: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
-    const labelMap = new Map<string, { x: number; y: number; anchor: "start" | "middle" | "end"; text: string }>();
+    const labelMap = new Map<
+      string,
+      { x: number; y: number; anchor: "start" | "middle" | "end"; text: string }
+    >();
 
     const activeProvList = sortedProvinces.slice(0, 8);
     const activeCodes = new Set(activeProvList.map((p) => p.code.toUpperCase()));
@@ -131,7 +182,9 @@ export function RegionGeoMap({
       const isSelected = selectedProv === data.code;
       const isTop = activeCodes.has(ref.code) || activeNames.has(ref.name_zh);
       if (!isSelected && !(isTop && ratio >= 0.12)) return null;
-      return { ref, data, ratio, isSelected };
+      const pt = chinaProjection([ref.lng, ref.lat]);
+      if (!pt) return null;
+      return { ref, data, ratio, isSelected, x: pt[0], y: pt[1] };
     })
       .filter((item): item is NonNullable<typeof item> => item !== null)
       .sort((a, b) => {
@@ -140,9 +193,8 @@ export function RegionGeoMap({
       });
 
     for (const item of candidates) {
-      const { ref, data, ratio, isSelected } = item;
-      const p = projectChina(ref.lat, ref.lng);
-      const r = (isSelected ? 8 : 5.5) + Math.sqrt(ratio) * 14;
+      const { ref, data, ratio, isSelected, x, y } = item;
+      const r = (isSelected ? 7.5 : 5) + Math.sqrt(ratio) * 11;
       const text = data.name_zh || ref.name_zh;
       const estW = Math.max(22, text.length * 10.5);
       const estH = 13;
@@ -157,14 +209,14 @@ export function RegionGeoMap({
       ];
 
       for (const dir of fallbackDirs) {
-        const lx = p.x + dir.dx;
-        const ly = p.y + dir.dy;
+        const lx = x + dir.dx;
+        const ly = y + dir.dy;
         let x1 = lx - estW / 2;
         if (dir.anchor === "start") x1 = lx;
         if (dir.anchor === "end") x1 = lx - estW;
         const box = { x1: x1 - 2, y1: ly - estH + 1, x2: x1 + estW + 2, y2: ly + 3 };
 
-        const clampedOk = box.x1 >= 6 && box.x2 <= 554 && box.y1 >= 6 && box.y2 <= 284;
+        const clampedOk = box.x1 >= 6 && box.x2 <= SVG_W - 6 && box.y1 >= 6 && box.y2 <= SVG_H - 6;
         const collides = placedBoxes.some(
           (b) => !(box.x2 < b.x1 || box.x1 > b.x2 || box.y2 < b.y1 || box.y1 > b.y2),
         );
@@ -177,9 +229,9 @@ export function RegionGeoMap({
     }
 
     return labelMap;
-  }, [sortedProvinces, provinceMap, maxProvinceTotal, selectedProv]);
+  }, [sortedProvinces, provinceMap, maxProvinceTotal, selectedProv, chinaProjection]);
 
-  const activeKey = mode === "global" ? selectedCode : selectedProv;
+  const activeKey = mode === "global" ? selectedCode ?? null : selectedProv;
   const setActiveKey = (code: string | null) => {
     if (mode === "global") {
       onSelectCountry?.(code === selectedCode ? null : code);
@@ -188,11 +240,66 @@ export function RegionGeoMap({
     }
   };
 
+  // 计算固定明细栏当前展示对象：悬停 > 选中 > Top 1 地区
+  const detailSnapshot = useMemo<DetailSnapshot | null>(() => {
+    if (mode === "global") {
+      const targetCode = hoveredCode ?? selectedCode ?? sortedCountries[0]?.code ?? null;
+      if (!targetCode) return null;
+      const upper = targetCode.toUpperCase();
+      const matched = countryByCode.get(upper);
+      if (matched) {
+        return {
+          code: matched.code,
+          name: matched.name_zh || ISO2_ZH_FALLBACK[upper] || matched.code,
+          total: matched.total,
+          share: matched.share,
+          clicks: matched.clicks,
+          views: matched.views,
+          downloads: matched.downloads,
+          bytes: matched.bytes,
+          sourceLabel: hoveredCode ? "当前悬停" : selectedCode ? "当前选中" : "访问最高",
+        };
+      }
+      return {
+        code: upper,
+        name: ISO2_ZH_FALLBACK[upper] || upper,
+        total: 0,
+        share: 0,
+        clicks: 0,
+        views: 0,
+        downloads: 0,
+        bytes: 0,
+        sourceLabel: "当前悬停",
+      };
+    }
+
+    const targetProv = hoveredCode ?? selectedProv ?? sortedProvinces[0]?.code ?? null;
+    if (!targetProv) return null;
+    const matched = provinceMap.get(targetProv.toUpperCase()) ?? provinceMap.get(targetProv);
+    if (!matched) return null;
+    return {
+      code: matched.code,
+      name: matched.name_zh || matched.code,
+      total: matched.total,
+      share: matched.share,
+      sourceLabel: hoveredCode ? "当前悬停" : selectedProv ? "当前选中" : "访问最高",
+    };
+  }, [
+    mode,
+    hoveredCode,
+    selectedCode,
+    selectedProv,
+    sortedCountries,
+    sortedProvinces,
+    countryByCode,
+    provinceMap,
+  ]);
+
   const rankingItems =
     mode === "global"
       ? sortedCountries.slice(0, 7).map((c) => ({
           code: c.code,
-          name: c.name_zh || c.code,
+          name: c.name_zh || ISO2_ZH_FALLBACK[c.code.toUpperCase()] || c.code,
           total: c.total,
           share: c.share,
         }))
@@ -203,285 +310,318 @@ export function RegionGeoMap({
           share: p.share,
         }));
 
-  const edgePt = projectWorld(edgeNode.lat, edgeNode.lng);
+  const neutralLandFill = isDark ? "#1c2638" : "#e3eaf4";
+  const neutralLandStroke = isDark ? "#2d3c56" : "#c5d2e3";
+  const oceanBg = isDark ? "rgba(11, 16, 26, 0.72)" : "#f3f6fb";
 
   return (
     <div className="flex h-full flex-col gap-3">
       {/* 头部标题与全球 / 中国切换 */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="text-sm font-semibold text-[var(--fg)]">地域热力分布</h3>
+          <h3 className="text-sm font-semibold text-[var(--fg)]">区域分布</h3>
           <p className="text-xs text-[var(--muted)]">
-            {mode === "global"
-              ? "按访问来源国家与地区聚合，点击气泡可联动高亮"
-              : "覆盖中国 34 个省级行政区经纬度坐标矩阵（低于阈值归入其他）"}
+            支持全球与国内省份切换，点击地区查看明细
           </p>
         </div>
 
-        <div className="lk-segmented lk-segmented-sm" role="group" aria-label="地域分布视图切换">
-          <button
-            type="button"
-            className="lk-segmented-item"
-            aria-pressed={mode === "global"}
-            data-active={mode === "global" ? "true" : undefined}
-            onClick={() => {
-              setHovered(null);
-              setMode("global");
-            }}
-          >
-            全球分布
-          </button>
-          <button
-            type="button"
-            className="lk-segmented-item"
-            aria-pressed={mode === "cn"}
-            data-active={mode === "cn" ? "true" : undefined}
-            onClick={() => {
-              setHovered(null);
-              setMode("cn");
-            }}
-          >
-            中国省级分布
-          </button>
-        </div>
-      </div>
-
-      {/* 地图画布 + 右侧 Top 排行 */}
-      <div className="grid flex-1 gap-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(180px,0.85fr)]">
-        <div className="relative overflow-hidden rounded-[12px] border border-[var(--line)] bg-[var(--surface-subtle)]/55">
-          <svg
-            viewBox="0 0 560 290"
-            className="block h-full w-full"
-            role="img"
-            aria-label={mode === "global" ? "全球访问热力分布图" : "中国省级访问热力分布图"}
-            onMouseLeave={() => setHovered(null)}
-          >
-            {/* 细腻经纬参考线 */}
-            <g stroke={isDark ? "rgba(148,163,184,0.08)" : "rgba(15,23,42,0.055)"} strokeWidth="0.8">
-              {[60, 120, 180, 240].map((y) => (
-                <line key={`h-${y}`} x1="0" y1={y} x2="560" y2={y} strokeDasharray="3 4" />
-              ))}
-              {[90, 180, 270, 360, 450].map((x) => (
-                <line key={`v-${x}`} x1={x} y1="0" x2={x} y2="290" strokeDasharray="3 4" />
-              ))}
-            </g>
-
-            {mode === "global" ? (
-              <>
-                {/* 全球陆地点阵底图 */}
-                <g fill={isDark ? "rgba(148, 178, 224, 0.24)" : "rgba(100, 116, 139, 0.26)"}>
-                  {worldDots.map((dot, idx) => {
-                    const p = projectWorld(dot.lat, dot.lng);
-                    return <circle key={idx} cx={p.x} cy={p.y} r="1.45" />;
-                  })}
-                </g>
-
-                {/* 边缘分发枢纽菱形锚点 */}
-                <g transform={`translate(${edgePt.x}, ${edgePt.y})`}>
-                  <rect
-                    x="-4.5"
-                    y="-4.5"
-                    width="9"
-                    height="9"
-                    transform="rotate(45)"
-                    fill={isDark ? "#4ade80" : "#15803d"}
-                    stroke={isDark ? "#0d1117" : "#ffffff"}
-                    strokeWidth="1.5"
-                  />
-                </g>
-
-                {/* 国家热力气泡 */}
-                {sortedCountries.map((c) => {
-                  if (!Number.isFinite(c.lat) || !Number.isFinite(c.lng)) return null;
-                  const p = projectWorld(c.lat, c.lng);
-                  const ratio = c.total / maxCountryTotal;
-                  const weight = Math.sqrt(ratio);
-                  const isActive = activeKey === c.code;
-                  const r = (isActive ? 7.5 : 5) + weight * 13;
-                  const color = heatColor(ratio, isDark);
-
-                  return (
-                    <g
-                      key={c.code}
-                      className="cursor-pointer"
-                      onMouseEnter={() =>
-                        setHovered({
-                          code: c.code,
-                          name: c.name_zh || c.code,
-                          total: c.total,
-                          share: c.share,
-                          clicks: c.clicks,
-                          views: c.views,
-                          downloads: c.downloads,
-                          bytes: c.bytes,
-                          x: (p.x / 560) * 100,
-                          y: (p.y / 290) * 100,
-                        })
-                      }
-                      onClick={() => setActiveKey(c.code)}
-                    >
-                      <circle
-                        cx={p.x}
-                        cy={p.y}
-                        r={r + (isActive ? 6 : 3)}
-                        fill={color}
-                        opacity={isActive ? 0.34 : 0.16}
-                      />
-                      <circle
-                        cx={p.x}
-                        cy={p.y}
-                        r={r}
-                        fill={color}
-                        fillOpacity={isActive ? 0.92 : 0.72}
-                        stroke={isActive ? (isDark ? "#e0f2fe" : "#0c4a6e") : isDark ? "#0b111c" : "#ffffff"}
-                        strokeWidth={isActive ? 2 : 1.2}
-                      />
-                    </g>
-                  );
-                })}
-              </>
-            ) : (
-              <>
-                {/* 中国地理坐标参考点阵 */}
-                <g fill={isDark ? "rgba(148, 178, 224, 0.22)" : "rgba(100, 116, 139, 0.24)"}>
-                  {chinaDots.map((dot, idx) => {
-                    const p = projectChina(dot.lat, dot.lng);
-                    return <circle key={idx} cx={p.x} cy={p.y} r="1.55" />;
-                  })}
-                </g>
-
-                {/* 34 个省级行政区锚点与访问热力 */}
-                {CHINA_PROVINCES.map((ref) => {
-                  const data = provinceMap.get(ref.code) ?? provinceMap.get(ref.name_zh);
-                  const p = projectChina(ref.lat, ref.lng);
-                  if (!data || data.total <= 0) {
-                    return (
-                      <circle
-                        key={ref.code}
-                        cx={p.x}
-                        cy={p.y}
-                        r="2.4"
-                        fill={isDark ? "rgba(148,163,184,0.3)" : "rgba(100,116,139,0.34)"}
-                      />
-                    );
-                  }
-                  const ratio = data.total / maxProvinceTotal;
-                  const weight = Math.sqrt(ratio);
-                  const isActive = activeKey === data.code;
-                  const r = (isActive ? 8 : 5.5) + weight * 14;
-                  const color = heatColor(ratio, isDark);
-
-                  return (
-                    <g
-                      key={ref.code}
-                      className="cursor-pointer"
-                      onMouseEnter={() =>
-                        setHovered({
-                          code: data.code,
-                          name: data.name_zh || ref.name_zh,
-                          total: data.total,
-                          share: data.share,
-                          x: (p.x / 560) * 100,
-                          y: (p.y / 290) * 100,
-                        })
-                      }
-                      onClick={() => setActiveKey(data.code)}
-                    >
-                      <circle
-                        cx={p.x}
-                        cy={p.y}
-                        r={r + (isActive ? 6 : 3.5)}
-                        fill={color}
-                        opacity={isActive ? 0.36 : 0.18}
-                      />
-                      <circle
-                        cx={p.x}
-                        cy={p.y}
-                        r={r}
-                        fill={color}
-                        fillOpacity={isActive ? 0.94 : 0.76}
-                        stroke={isActive ? (isDark ? "#e0f2fe" : "#0c4a6e") : isDark ? "#0b111c" : "#ffffff"}
-                        strokeWidth={isActive ? 2 : 1.2}
-                      />
-                    </g>
-                  );
-                })}
-
-                {/* 顶层独立渲染省份文字标签，配合偏移与碰撞躲避避免重叠粘连 */}
-                <g className="pointer-events-none">
-                  {Array.from(visibleProvinceLabels.entries()).map(([code, lbl]) => (
-                    <text
-                      key={code}
-                      x={lbl.x}
-                      y={lbl.y}
-                      textAnchor={lbl.anchor}
-                      fontSize="10.5"
-                      fontWeight="600"
-                      paintOrder="stroke"
-                      stroke={isDark ? "#0d1117" : "#f8fafc"}
-                      strokeWidth="3"
-                      strokeLinejoin="round"
-                      fill={isDark ? "#e2e8f0" : "#1e293b"}
-                    >
-                      {lbl.text}
-                    </text>
-                  ))}
-                </g>
-              </>
-            )}
-          </svg>
-
-          {/* 热力色阶图例 */}
-          <div className="pointer-events-none absolute bottom-2.5 left-3 flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[color-mix(in_srgb,var(--surface)_88%,transparent)] px-2.5 py-1 text-[10.5px] text-[var(--muted)] backdrop-blur-sm">
+        <div className="flex items-center gap-2.5">
+          {/* 紧凑色阶图例置于标题栏，0 遮挡地图画布 */}
+          <div className="hidden items-center gap-1.5 text-[10.5px] text-[var(--muted)] sm:flex">
             <span>低</span>
             <span
-              className="h-1.5 w-14 rounded-full"
+              className="h-1.5 w-12 rounded-full"
               style={{
                 background: isDark
-                  ? "linear-gradient(90deg, #1d4ed8, #3b82f6, #38bdf8)"
-                  : "linear-gradient(90deg, #93c5fd, #2563eb, #0369a1)",
+                  ? "linear-gradient(90deg, #1e40af, #2563eb, #38bdf8)"
+                  : "linear-gradient(90deg, #93c5fd, #2563eb, #1d4ed8)",
               }}
               aria-hidden="true"
             />
             <span>高</span>
           </div>
 
-          {hovered ? (
-            <div
-              className="dash-map-tooltip"
-              style={{
-                left: `clamp(8px, ${hovered.x + 2}%, calc(100% - 190px))`,
-                top: `clamp(8px, ${hovered.y - 12}%, calc(100% - 96px))`,
+          <div className="lk-segmented lk-segmented-sm" role="group" aria-label="区域分布视图切换">
+            <button
+              type="button"
+              className="lk-segmented-item"
+              aria-pressed={mode === "global"}
+              data-active={mode === "global" ? "true" : undefined}
+              onClick={() => {
+                setHoveredCode(null);
+                setMode("global");
               }}
             >
-              <div className="mb-1 flex items-center justify-between gap-2">
-                <span className="font-semibold text-[var(--fg)]">{hovered.name}</span>
-                <span className="lk-tabular rounded bg-[var(--tone-blue-bg)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--tone-blue-fg)]">
-                  {formatSharePct(hovered.share)}
-                </span>
-              </div>
-              <div className="lk-tabular space-y-0.5 text-[11.5px] text-[var(--muted)]">
-                <div className="flex justify-between">
-                  <span>访问总量</span>
-                  <span className="font-medium text-[var(--fg)]">{hovered.total.toLocaleString()}</span>
-                </div>
-                {typeof hovered.clicks === "number" ? (
-                  <div className="flex justify-between">
-                    <span>点击 / 浏览 / 下载</span>
-                    <span>
-                      {hovered.clicks} / {hovered.views ?? 0} / {hovered.downloads ?? 0}
+              全球分布
+            </button>
+            <button
+              type="button"
+              className="lk-segmented-item"
+              aria-pressed={mode === "cn"}
+              data-active={mode === "cn" ? "true" : undefined}
+              onClick={() => {
+                setHoveredCode(null);
+                setMode("cn");
+              }}
+            >
+              中国省级
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* 地图画布 + 固定明细栏（左） 与 Top 排行（右） */}
+      <div className="grid flex-1 gap-4 lg:grid-cols-[minmax(0,1.48fr)_minmax(188px,0.82fr)]">
+        <div className="flex flex-col gap-2.5">
+          <div
+            className="relative overflow-hidden rounded-[12px] border border-[var(--line)]"
+            style={{ background: oceanBg }}
+          >
+            <svg
+              viewBox={`0 0 ${SVG_W} ${SVG_H}`}
+              className="block h-[248px] w-full sm:h-[268px]"
+              role="img"
+              aria-label={mode === "global" ? "全球国家矢量分布图" : "中国省级矢量分布图"}
+              onMouseLeave={() => setHoveredCode(null)}
+            >
+              {mode === "global" ? (
+                <>
+                  {/* Natural Earth 110m 真实国家多边形区块热力着色（Choropleth） */}
+                  <g>
+                    {worldCollection.features.map((feat, idx) => {
+                      const nid = normalizeNumericId(feat.id);
+                      const data = nid ? countryByNumeric.get(nid) : undefined;
+                      const iso2 = data?.code.toUpperCase() || NUMERIC_TO_ISO2[nid] || "";
+                      const isActive = Boolean(activeKey && iso2 && activeKey.toUpperCase() === iso2);
+                      const isHovered = Boolean(hoveredCode && iso2 && hoveredCode.toUpperCase() === iso2);
+                      const ratio = data ? data.total / maxCountryTotal : 0;
+
+                      const fill = data
+                        ? choroplethFill(ratio, isDark)
+                        : neutralLandFill;
+                      const stroke = isActive || isHovered
+                        ? isDark
+                          ? "#e0f2fe"
+                          : "#0f172a"
+                        : data
+                          ? isDark
+                            ? "rgba(15, 23, 42, 0.5)"
+                            : "rgba(255, 255, 255, 0.72)"
+                          : neutralLandStroke;
+
+                      return (
+                        <path
+                          key={nid || idx}
+                          d={worldPath(feat) ?? ""}
+                          fill={fill}
+                          fillOpacity={data ? (isActive || isHovered ? 1 : 0.88) : 1}
+                          stroke={stroke}
+                          strokeWidth={isActive ? 1.4 : isHovered ? 1.1 : 0.55}
+                          className={iso2 ? "cursor-pointer transition-[fill-opacity,stroke] duration-150" : undefined}
+                          onMouseEnter={() => {
+                            if (iso2) setHoveredCode(iso2);
+                          }}
+                          onClick={() => {
+                            if (data) setActiveKey(data.code);
+                          }}
+                        />
+                      );
+                    })}
+                  </g>
+
+                  {/* 有访问国家的经纬度微光圆点（确保新加坡/香港等小面积地区清晰可见且可交互） */}
+                  <g>
+                    {sortedCountries.map((c) => {
+                      if (!Number.isFinite(c.lat) || !Number.isFinite(c.lng)) return null;
+                      const pt = worldProjection([c.lng, c.lat]);
+                      if (!pt) return null;
+                      const ratio = c.total / maxCountryTotal;
+                      const isActive = activeKey?.toUpperCase() === c.code.toUpperCase();
+                      const isHovered = hoveredCode?.toUpperCase() === c.code.toUpperCase();
+                      const r = (isActive || isHovered ? 4.4 : 2.8) + Math.sqrt(ratio) * 5.2;
+                      const color = bubbleFill(ratio, isDark);
+
+                      return (
+                        <g
+                          key={c.code}
+                          className="cursor-pointer"
+                          onMouseEnter={() => setHoveredCode(c.code)}
+                          onClick={() => setActiveKey(c.code)}
+                        >
+                          <circle
+                            cx={pt[0]}
+                            cy={pt[1]}
+                            r={r + (isActive ? 4.5 : 2.5)}
+                            fill={color}
+                            opacity={isActive ? 0.35 : 0.18}
+                          />
+                          <circle
+                            cx={pt[0]}
+                            cy={pt[1]}
+                            r={r}
+                            fill={isActive ? "#fbbf24" : color}
+                            stroke={isDark ? "#0b111c" : "#ffffff"}
+                            strokeWidth={isActive ? 1.6 : 1.1}
+                          />
+                        </g>
+                      );
+                    })}
+                  </g>
+                </>
+              ) : (
+                <>
+                  {/* 真实 Natural Earth 中国矢量轮廓底图 */}
+                  <g>
+                    {chinaCollection.features.map((feat, idx) => (
+                      <path
+                        key={normalizeNumericId(feat.id) || idx}
+                        d={chinaPath(feat) ?? ""}
+                        fill={isDark ? "#1b2638" : "#e1e9f4"}
+                        stroke={isDark ? "#3b5073" : "#9db1cc"}
+                        strokeWidth={1.15}
+                        strokeLinejoin="round"
+                      />
+                    ))}
+                  </g>
+
+                  {/* 34 个省级行政区准确经纬度圆点 */}
+                  <g>
+                    {CHINA_PROVINCES.map((ref) => {
+                      const data = provinceMap.get(ref.code) ?? provinceMap.get(ref.name_zh);
+                      const pt = chinaProjection([ref.lng, ref.lat]);
+                      if (!pt) return null;
+                      if (!data || data.total <= 0) {
+                        return (
+                          <circle
+                            key={ref.code}
+                            cx={pt[0]}
+                            cy={pt[1]}
+                            r={2.2}
+                            fill={isDark ? "rgba(148,163,184,0.42)" : "rgba(100,116,139,0.44)"}
+                          />
+                        );
+                      }
+                      const ratio = data.total / maxProvinceTotal;
+                      const isActive = activeKey === data.code;
+                      const isHovered = hoveredCode === data.code;
+                      const r = (isActive || isHovered ? 6.5 : 4.5) + Math.sqrt(ratio) * 10.5;
+                      const color = choroplethFill(ratio, isDark);
+
+                      return (
+                        <g
+                          key={ref.code}
+                          className="cursor-pointer"
+                          onMouseEnter={() => setHoveredCode(data.code)}
+                          onClick={() => setActiveKey(data.code)}
+                        >
+                          <circle
+                            cx={pt[0]}
+                            cy={pt[1]}
+                            r={r + (isActive ? 5 : 3)}
+                            fill={color}
+                            opacity={isActive ? 0.34 : 0.18}
+                          />
+                          <circle
+                            cx={pt[0]}
+                            cy={pt[1]}
+                            r={r}
+                            fill={isActive ? "#fbbf24" : color}
+                            fillOpacity={isActive || isHovered ? 0.96 : 0.84}
+                            stroke={isDark ? "#0d1117" : "#ffffff"}
+                            strokeWidth={isActive ? 1.8 : 1.2}
+                          />
+                        </g>
+                      );
+                    })}
+                  </g>
+
+                  {/* 防重叠省份标签 */}
+                  <g className="pointer-events-none">
+                    {Array.from(visibleProvinceLabels.entries()).map(([code, lbl]) => (
+                      <text
+                        key={code}
+                        x={lbl.x}
+                        y={lbl.y}
+                        textAnchor={lbl.anchor}
+                        fontSize="10.5"
+                        fontWeight="600"
+                        paintOrder="stroke"
+                        stroke={isDark ? "#0f172a" : "#f8fafc"}
+                        strokeWidth="3"
+                        strokeLinejoin="round"
+                        fill={isDark ? "#f1f5f9" : "#0f172a"}
+                      >
+                        {lbl.text}
+                      </text>
+                    ))}
+                  </g>
+                </>
+              )}
+            </svg>
+          </div>
+
+          {/* 固定高度地区明细栏（彻底替代悬浮 Tooltip，确保 0 遮挡地图与气泡） */}
+          <div
+            className="flex min-h-[68px] flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[var(--line)] bg-[var(--surface-subtle)]/55 px-3.5 py-2.5"
+            aria-live="polite"
+          >
+            {detailSnapshot ? (
+              <>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-[13px] font-semibold text-[var(--fg)]">
+                      {detailSnapshot.name}
                     </span>
+                    <span className="lk-tabular rounded bg-[var(--tone-blue-bg)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--tone-blue-fg)]">
+                      {formatSharePct(detailSnapshot.share)}
+                    </span>
+                    {detailSnapshot.sourceLabel ? (
+                      <span className="text-[11px] text-[var(--muted)]">
+                        {detailSnapshot.sourceLabel}
+                      </span>
+                    ) : null}
                   </div>
-                ) : null}
-                {typeof hovered.bytes === "number" ? (
-                  <div className="flex justify-between">
-                    <span>传输流量</span>
-                    <span>{formatBytes(hovered.bytes)}</span>
+                  <div className="mt-0.5 text-[11.5px] text-[var(--muted)]">
+                    {mode === "global"
+                      ? `地区代码 ${detailSnapshot.code}`
+                      : `省级行政区 · ${detailSnapshot.code}`}
                   </div>
-                ) : null}
+                </div>
+
+                <div className="lk-tabular flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                  <div>
+                    <div className="text-[10.5px] text-[var(--muted)]">访问总量</div>
+                    <div className="font-semibold text-[var(--fg)]">
+                      {detailSnapshot.total.toLocaleString()}
+                    </div>
+                  </div>
+                  {typeof detailSnapshot.clicks === "number" ? (
+                    <div>
+                      <div className="text-[10.5px] text-[var(--muted)]">点击 / 浏览 / 下载</div>
+                      <div className="font-medium text-[var(--fg)]">
+                        {detailSnapshot.clicks.toLocaleString()} / {(detailSnapshot.views ?? 0).toLocaleString()} /{" "}
+                        {(detailSnapshot.downloads ?? 0).toLocaleString()}
+                      </div>
+                    </div>
+                  ) : null}
+                  {typeof detailSnapshot.bytes === "number" ? (
+                    <div>
+                      <div className="text-[10.5px] text-[var(--muted)]">传输流量</div>
+                      <div className="font-medium text-[var(--fg)]">
+                        {formatBytes(detailSnapshot.bytes)}
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              </>
+            ) : (
+              <div className="text-xs text-[var(--muted)]">
+                {mode === "global"
+                  ? "当前时间窗暂无地区访问数据，悬停或点击国家可查看详情。"
+                  : "当前时间窗暂无中国省级访问数据。"}
               </div>
-            </div>
-          ) : null}
+            )}
+          </div>
         </div>
 
         {/* 右侧 Top 区域进度排行 */}
@@ -496,18 +636,20 @@ export function RegionGeoMap({
 
             {rankingItems.length === 0 ? (
               <p className="py-8 text-center text-xs text-[var(--muted)]">
-                {mode === "global" ? "当前时间窗暂无地域分布数据" : "暂无中国省级分布数据"}
+                {mode === "global" ? "暂无地区分布数据" : "暂无省级分布数据"}
               </p>
             ) : (
-              <ul className="space-y-2">
+              <ul className="space-y-1.5">
                 {rankingItems.map((item) => {
                   const clamped = clampSharePct(item.share);
                   const barPct = clamped > 0 ? Math.max(2, clamped) : 0;
-                  const isActive = activeKey === item.code;
+                  const isActive = activeKey?.toUpperCase() === item.code.toUpperCase();
                   return (
                     <li key={item.code}>
                       <button
                         type="button"
+                        onMouseEnter={() => setHoveredCode(item.code)}
+                        onMouseLeave={() => setHoveredCode(null)}
                         onClick={() => setActiveKey(item.code)}
                         className={`w-full rounded-lg border px-2.5 py-1.5 text-left transition-[background-color,border-color] duration-150 ${
                           isActive
@@ -527,7 +669,7 @@ export function RegionGeoMap({
                             style={{
                               width: `${barPct}%`,
                               background: isActive ? "var(--brand)" : isDark ? "#3b82f6" : "#2563eb",
-                              opacity: isActive ? 1 : 0.72,
+                              opacity: isActive ? 1 : 0.76,
                             }}
                           />
                         </div>
@@ -545,7 +687,7 @@ export function RegionGeoMap({
               onClick={() => setActiveKey(null)}
               className="mt-1 self-end text-[11.5px] font-medium text-[var(--brand)] hover:underline"
             >
-              取消高亮
+              清除选中
             </button>
           ) : null}
         </div>

@@ -305,7 +305,7 @@ export function AdminShell({
                     data-super={isSuperAdmin ? "true" : undefined}
                     title={
                       isSuperAdmin
-                        ? `${staffLabel} · ${roleBadgeText}（Root 最高直通权限）`
+                        ? `${staffLabel} · ${roleBadgeText}（最高权限）`
                         : showSeparateName
                           ? `${staffLabel} · ${roleBadgeText}`
                           : roleBadgeText
@@ -320,7 +320,7 @@ export function AdminShell({
                         <span aria-hidden="true">·</span>
                       </>
                     ) : null}
-                    <span>{isSuperAdmin ? "超级管理员 Root" : roleBadgeText}</span>
+                    <span>{isSuperAdmin ? "超级管理员" : roleBadgeText}</span>
                   </span>
                   <Link
                     to="/settings/general"

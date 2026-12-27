@@ -9,7 +9,9 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -149,11 +151,30 @@ type InsightsResponse struct {
 	RecentEvents []InsightsRecentEvent   `json:"recent_events"`
 }
 
+// edgeNodeMeta 返回当前服务节点信息。
+// 优先读取可选环境变量 EDGE_NODE_LABEL / EDGE_NODE_LAT / EDGE_NODE_LNG；
+// 未配置时仅按部署区域给出中性标注，不虚构任何具体城市或机房名称。
 func (s *Service) edgeNodeMeta() InsightsEdgeNode {
-	if strings.EqualFold(s.Config.Region, "cn") {
-		return InsightsEdgeNode{Code: "CN-SHA", NameZH: "华东 · 上海边缘节点", Lat: 31.2304, Lng: 121.4737}
+	region := strings.TrimSpace(s.Config.Region)
+	code := strings.ToUpper(region)
+	if code == "" {
+		code = "LOCAL"
 	}
-	return InsightsEdgeNode{Code: "GLOBAL-SGP", NameZH: "亚太 · 新加坡边缘节点", Lat: 1.3521, Lng: 103.8198}
+	node := InsightsEdgeNode{Code: code, NameZH: "当前服务节点"}
+	if strings.EqualFold(region, "cn") {
+		// 未配置坐标时使用中国大陆地理中心作为区域参考点，仅用于地图落点。
+		node.NameZH = "当前区域"
+		node.Lat, node.Lng = 35.8617, 104.1954
+	}
+	if label := strings.TrimSpace(os.Getenv("EDGE_NODE_LABEL")); label != "" {
+		node.NameZH = label
+	}
+	lat, latErr := strconv.ParseFloat(strings.TrimSpace(os.Getenv("EDGE_NODE_LAT")), 64)
+	lng, lngErr := strconv.ParseFloat(strings.TrimSpace(os.Getenv("EDGE_NODE_LNG")), 64)
+	if latErr == nil && lngErr == nil && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180 {
+		node.Lat, node.Lng = lat, lng
+	}
+	return node
 }
 
 func (s *Service) queryCHRaw(ctx context.Context, sqlQuery string) ([]byte, error) {

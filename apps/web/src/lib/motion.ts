@@ -123,7 +123,7 @@ function initSpotlights(): void {
 
   const targets = Array.from(
     document.querySelectorAll<HTMLElement>(
-      ".matrix-cell, .arch-card, .plan-card, .step-card",
+      ".bento-card, .matrix-cell, .arch-card, .plan-card, .step-card",
     ),
   );
   if (targets.length === 0) return;

@@ -488,7 +488,7 @@ export function AuthNextStepView({
               checked={marketing}
               onChange={(e) => setMarketing(e.target.checked)}
             />
-            <span>订阅产品更新通知（默认关闭）。</span>
+            <span>接收产品更新通知</span>
           </label>
           <Button type="submit" variant="primary" fullWidth pending={submitting} loadingLabel="创建中…">
             创建账号并继续
@@ -564,18 +564,20 @@ export function AuthLayout({
         </div>
       </header>
 
-      <main className="flex flex-1 items-center justify-center p-4 sm:p-8">
-        <div className="dash-auth-card space-y-5">
-          <header className="space-y-1">
-            <h1 className="text-2xl font-semibold tracking-tight text-[var(--fg)]">{title}</h1>
-            <p className="text-sm leading-relaxed text-[var(--muted)]">{subtitle}</p>
-          </header>
-          {children}
-          {footer ? (
-            <div className="border-t border-[var(--line)] pt-4 text-sm text-[var(--muted)]">
-              {footer}
-            </div>
-          ) : null}
+      <main className="relative flex flex-1 items-center justify-center p-4 sm:p-8">
+        <div className="dash-auth-frame">
+          <div className="dash-auth-card space-y-5">
+            <header className="space-y-1.5">
+              <h1 className="text-[22px] font-semibold tracking-tight text-[var(--fg)]">{title}</h1>
+              <p className="text-[13.5px] leading-relaxed text-[var(--muted)]">{subtitle}</p>
+            </header>
+            {children}
+            {footer ? (
+              <div className="border-t border-[var(--line)] pt-4 text-sm text-[var(--muted)]">
+                {footer}
+              </div>
+            ) : null}
+          </div>
         </div>
       </main>
     </div>

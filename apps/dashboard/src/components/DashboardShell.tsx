@@ -71,10 +71,11 @@ export function DashboardShell({
 
   const workspaceItems: NavItem[] = [
     { label: "控制台概览", icon: "layers", to: "/" },
-    { label: "资源库", icon: "url", ...wsRoute("/w/$slug/resources") },
+    { label: "短链接", icon: "url", ...wsRoute("/w/$slug/links") },
     { label: "文件存储", icon: "file", ...wsRoute("/w/$slug/files") },
     { label: "文本分享", icon: "text", ...wsRoute("/w/$slug/text") },
     { label: "个人主页", icon: "bio", ...wsRoute("/w/$slug/bio") },
+    { label: "全部资源", icon: "layers", ...wsRoute("/w/$slug/resources") },
     { label: "数据分析", icon: "stats", ...wsRoute("/w/$slug/analytics") },
     { label: "回收站", icon: "trash", ...wsRoute("/w/$slug/trash") },
   ];

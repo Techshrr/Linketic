@@ -357,7 +357,7 @@ cmd_restore() {
 
 cmd_upgrade() {
   local new_image="${1:-}"
-  [[ -n "${new_image}" ]] || die "请指定新版本镜像（例如：linketic/linketic:1.1.9）"
+  [[ -n "${new_image}" ]] || die "请指定新版本镜像（例如：linketic/linketic:1.2.0）"
   check_env
   local prev_image
   prev_image="$(read_env_val LINKETIC_IMAGE)"

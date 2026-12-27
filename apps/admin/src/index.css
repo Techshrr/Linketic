@@ -78,14 +78,8 @@
       background-color 140ms var(--ease-out),
       border-color 140ms var(--ease-out),
       color 140ms var(--ease-out),
-      box-shadow 140ms var(--ease-out),
-      transform 120ms var(--ease-out);
+      box-shadow 140ms var(--ease-out);
   }
-
-  .adm-nav-item:active {
-    transform: scale(0.97);
-  }
-
   .adm-nav-item[data-active="true"] {
     background: var(--surface);
     border-color: var(--line);
@@ -238,7 +232,7 @@
   }
 
   .adm-route-enter {
-    animation: adm-route-in 150ms var(--ease-out) both;
+    animation: adm-route-in 150ms var(--ease-out) backwards;
   }
 
   /* -------------------------------------------------------------------------
@@ -323,18 +317,12 @@
     box-shadow: var(--inner-highlight);
     transition:
       border-color 140ms var(--ease-out),
-      background-color 140ms var(--ease-out),
-      transform 120ms var(--ease-out);
+      background-color 140ms var(--ease-out);
   }
 
   [data-theme="dark"] .adm-status-chip {
     background: var(--surface-elevated);
   }
-
-  .adm-status-chip:active {
-    transform: scale(0.97);
-  }
-
   .adm-status-chip-dot {
     width: 6px;
     height: 6px;
@@ -368,14 +356,8 @@
     cursor: pointer;
     transition:
       background-color 140ms var(--ease-out),
-      border-color 140ms var(--ease-out),
-      transform 120ms var(--ease-out);
+      border-color 140ms var(--ease-out);
   }
-
-  .adm-var-chip:active {
-    transform: scale(0.97);
-  }
-
   @media (hover: hover) and (pointer: fine) {
     .adm-var-chip:hover {
       border-color: color-mix(in srgb, var(--brand) 38%, transparent);
@@ -413,14 +395,8 @@
     cursor: pointer;
     transition:
       border-color 140ms var(--ease-out),
-      background-color 140ms var(--ease-out),
-      transform 120ms var(--ease-out);
+      background-color 140ms var(--ease-out);
   }
-
-  .adm-plan-tab:active {
-    transform: scale(0.985);
-  }
-
   .adm-plan-tab[data-active="true"] {
     border-color: var(--brand);
     background: var(--tone-blue-bg);
@@ -462,14 +438,8 @@
     text-decoration: none;
     white-space: nowrap;
     transition:
-      color 140ms var(--ease-out),
-      transform 120ms var(--ease-out);
+      color 140ms var(--ease-out);
   }
-
-  .adm-underline-tab:active {
-    transform: scale(0.97);
-  }
-
   .adm-underline-tab::after {
     content: "";
     position: absolute;
@@ -626,7 +596,7 @@
     border: 1px solid var(--line-strong);
     background: var(--surface);
     box-shadow: var(--inner-highlight), var(--shadow-md);
-    animation: adm-modal-in 180ms var(--ease-out) both;
+    animation: adm-modal-in 180ms var(--ease-out) backwards;
   }
 
   [data-theme="dark"] .adm-modal-panel {
@@ -876,18 +846,12 @@
     cursor: pointer;
     transition:
       border-color 140ms var(--ease-out),
-      background-color 140ms var(--ease-out),
-      transform 120ms var(--ease-out);
+      background-color 140ms var(--ease-out);
   }
 
   [data-theme="dark"] .adm-provider-option {
     background: rgba(255, 255, 255, 0.02);
   }
-
-  .adm-provider-option:active {
-    transform: scale(0.99);
-  }
-
   .adm-provider-option[data-selected="true"] {
     border-color: var(--brand);
     background: var(--tone-blue-bg);
@@ -943,15 +907,6 @@
     .adm-route-enter,
     .adm-modal-panel {
       animation: adm-scrim-in 120ms ease-out both;
-    }
-
-    .adm-nav-item:active,
-    .adm-underline-tab:active,
-    .adm-status-chip:active,
-    .adm-provider-option:active,
-    .adm-plan-tab:active,
-    .adm-var-chip:active {
-      transform: none;
     }
 
     .adm-drawer-backdrop[data-open="true"],

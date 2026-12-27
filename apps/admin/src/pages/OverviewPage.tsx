@@ -383,7 +383,7 @@ export function OverviewPage() {
               <div className="flex flex-wrap items-center gap-2.5">
                 <h2 className="lk-h2 truncate">欢迎回来，{displayName}</h2>
                 {isSuperAdmin ? (
-                  <StatusBadge tone="brand" label="Root 最高直通权限" />
+                  <StatusBadge tone="brand" label="超级管理员" />
                 ) : null}
                 {summary?.maintenance_mode ? (
                   <Link to="/settings/general" className="no-underline">
@@ -392,7 +392,7 @@ export function OverviewPage() {
                 ) : null}
               </div>
               <p className="lk-caption">
-                核心业务指标、待办工单与实时安全审计动态。
+                平台规模、待办事项与最近的操作记录。
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-2">

@@ -1007,7 +1007,7 @@ export function LegalSettingsPage() {
                     <label className={`adm-toggle-row ${canEdit && docPublished ? "cursor-pointer" : "opacity-60"}`}>
                       <div>
                         <div className="text-sm font-medium text-[var(--fg)]">
-                          发布后向活跃已验证用户发送「服务政策更新」通知邮件（默认关闭）
+                          发布后向活跃已验证用户发送「服务政策更新」通知邮件（默认不发送）
                         </div>
                         <div className="text-xs text-[var(--muted)]">
                           仅在勾选「正式发布此文档」且显式开启本选项时触发通知广播，避免误发。

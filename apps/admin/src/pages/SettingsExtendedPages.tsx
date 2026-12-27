@@ -56,7 +56,7 @@ function parseListText(raw: string): string[] {
 }
 
 function formatListText(items: string[] | undefined): string {
-  return (items ?? []).join("\n");
+  return (Array.isArray(items) ? items : []).join("\n");
 }
 
 function resolveOgPreviewUrl(raw: string, siteOrigin: string): string | null {
@@ -236,10 +236,10 @@ export function SeoSettingsPage() {
     setLlmsSummary(d.llms_summary);
     setGeoEntitySummary(d.geo_entity_summary ?? "");
     setGeoTargetAudience(d.geo_target_audience ?? "");
-    setGeoCapabilities(d.geo_key_capabilities ?? []);
+    setGeoCapabilities(Array.isArray(d.geo_key_capabilities) ? d.geo_key_capabilities : []);
     setGeoSameAsText(formatListText(d.geo_same_as));
-    setGeoFaqs(d.geo_faqs ?? []);
-    setOverrides(d.page_overrides ?? []);
+    setGeoFaqs(Array.isArray(d.geo_faqs) ? d.geo_faqs : []);
+    setOverrides(Array.isArray(d.page_overrides) ? d.page_overrides : []);
     setPreviewImgFailed(false);
   }, [query.data]);
 
@@ -409,7 +409,7 @@ export function SeoSettingsPage() {
   return (
     <SettingsLayout
       title="SEO 与 GEO 中心"
-      subtitle="配置搜索元信息、分享封面、生成式引擎实体档案与实时体检"
+      subtitle="配置搜索元信息、分享封面、品牌实体资料与站点体检"
     >
       {!canEdit ? (
         <MetaNote badge="只读模式">当前角色仅可查看，修改 SEO 与 GEO 设置需超级管理员权限。</MetaNote>
