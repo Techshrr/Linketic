@@ -69,11 +69,11 @@ func (s *Service) serveTextResource(w http.ResponseWriter, r *http.Request, entr
 	// 阅后即焚：GET / HEAD / 机器人绝不返回正文，也不消耗内容
 	if entry.Burn {
 		if entry.Consumed || entry.ConsumedAt != nil || entry.UsedCount >= 1 {
-			s.renderStatusPage(w, r, http.StatusGone, "链接已阅后即焚", "该单次分享内容已被读取并永久销毁，无法再次访问。")
+			s.renderStatusPage(w, r, http.StatusGone, "链接已阅后即焚", "此内容已被读取并销毁，无法再次查看。")
 			return
 		}
 		if r.Method == http.MethodHead || isBot {
-			s.renderStatusPage(w, r, http.StatusOK, "单次分享待读取", "该内容为阅后即焚分享，请在浏览器中点击确认读取。")
+			s.renderStatusPage(w, r, http.StatusOK, "单次分享待读取", "此内容仅可查看一次，请在浏览器中打开并确认读取。")
 			return
 		}
 		ch, err := s.signChallenge(challengeClaims{
@@ -288,14 +288,14 @@ func (s *Service) HandleConsume(w http.ResponseWriter, r *http.Request) {
 
 		tp := parseTextPayload(payloadRaw)
 		if consumedAt != nil || usedCount >= 1 || tp.Consumed || strings.TrimSpace(tp.CipherB64) == "" {
-			outcomeStatus, outcomeTitle, outcomeDetail = http.StatusGone, "链接已阅后即焚", "该单次分享内容已被读取并永久销毁，无法再次访问。"
+			outcomeStatus, outcomeTitle, outcomeDetail = http.StatusGone, "链接已阅后即焚", "此内容已被读取并销毁，无法再次查看。"
 			return nil
 		}
 
 		// 先解密验证成功，再原子抹除密文并置 consumed_at（避免解密故障误烧正文）
 		plaintext, decErr := s.decryptTextContent(wsID.String(), resID.String(), tp.CipherB64)
 		if decErr != nil {
-			outcomeStatus, outcomeTitle, outcomeDetail = http.StatusInternalServerError, "暂时无法读取内容", "无法解密该分享内容，请稍后重试。"
+			outcomeStatus, outcomeTitle, outcomeDetail = http.StatusInternalServerError, "暂时无法读取内容", "读取内容失败，请稍后再试。"
 			return nil
 		}
 
@@ -319,7 +319,7 @@ func (s *Service) HandleConsume(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if tag.RowsAffected() != 1 {
-			outcomeStatus, outcomeTitle, outcomeDetail = http.StatusGone, "链接已阅后即焚", "该单次分享内容已被读取并永久销毁，无法再次访问。"
+			outcomeStatus, outcomeTitle, outcomeDetail = http.StatusGone, "链接已阅后即焚", "此内容已被读取并销毁，无法再次查看。"
 			return nil
 		}
 
@@ -397,13 +397,13 @@ func (s *Service) renderBurnConfirmPage(w http.ResponseWriter, r *http.Request, 
 <main>
 %s
 <h1>阅后即焚内容</h1>
-<p>该分享仅允许读取一次。打开后服务端将永久清除密文，任何后续刷新、转发或重复打开都将失效。</p>
+<p>此内容仅可查看一次，打开后将立即销毁，刷新或再次打开均无法恢复。</p>
 <form method="post" action="/_lk/consume">
 <input type="hidden" name="challenge" value="%s">
 <button type="submit" class="btn-burn">读取一次，打开后即失效</button>
 </form>
-<p class="hint">服务端仅保证一次领取；请自行确认浏览环境安全。</p>
-<footer><span>由 Linketic 提供单次销毁保护</span><a href="/_lk/report">举报异常链接</a></footer>
+<p class="hint">请确认当前浏览环境安全后再打开。</p>
+<footer><span>Linketic</span><a href="/_lk/report">举报此链接</a></footer>
 </main>
 </body>
 </html>`, commonPageCSS, flameHead, htmltpl.EscapeString(challenge))
@@ -413,56 +413,48 @@ func (s *Service) renderBurnConfirmPage(w http.ResponseWriter, r *http.Request, 
 const textReaderCSS = `
 :root{
   color-scheme:light dark;
-  --bg:#f2f5fc;
-  --bg-glow:radial-gradient(ellipse 68% 48% at 18% 0%,rgba(37,99,235,0.09),transparent 62%),radial-gradient(ellipse 56% 42% at 86% 6%,rgba(6,182,212,0.08),transparent 60%),radial-gradient(ellipse 52% 40% at 52% 100%,rgba(99,102,241,0.06),transparent 64%);
-  --card:rgba(255,255,255,0.88);
-  --code-bg:#eaf0fa;
-  --ink:#0b1224;
-  --muted:#4b5a78;
-  --line:rgba(37,99,235,0.12);
-  --accent:#06b6d4;
-  --accent-ink:#0e7490;
+  --bg:#f4f5f7;
+  --card:#ffffff;
+  --code-bg:#f6f7f9;
+  --ink:#111827;
+  --muted:#6b7280;
+  --line:#e5e7eb;
+  --link:#2563eb;
   --focus:#2563eb;
   --ok:#15803d;
   --warn:#b45309;
-  --warn-bg:#f8f5ef;
-  --warn-line:rgba(180,83,9,0.18);
-  --glass-blur:14px;
-  --shadow:0 16px 40px -8px rgba(15,23,42,0.10),0 4px 12px rgba(37,99,235,0.06),inset 0 1px 0 rgba(255,255,255,0.96);
-  --scroll-thumb:rgba(75,90,120,0.28);
+  --warn-bg:#fffbeb;
+  --warn-line:#fde68a;
+  --shadow:0 1px 3px rgba(17,24,39,0.06),0 1px 2px rgba(17,24,39,0.04);
+  --scroll-thumb:rgba(107,114,128,0.28);
   --ease-out:cubic-bezier(0.23,1,0.32,1);
 }
 @media(prefers-color-scheme:dark){
   :root{
-    --bg:#060913;
-    --bg-glow:radial-gradient(ellipse 68% 48% at 18% 0%,rgba(59,130,246,0.14),transparent 62%),radial-gradient(ellipse 56% 42% at 86% 8%,rgba(34,211,238,0.10),transparent 60%),radial-gradient(ellipse 54% 40% at 50% 100%,rgba(99,102,241,0.10),transparent 64%);
-    --card:rgba(13,19,36,0.82);
-    --code-bg:#10182d;
-    --ink:#f3f7ff;
-    --muted:#94a7c8;
-    --line:rgba(96,165,250,0.16);
-    --accent:#22d3ee;
-    --accent-ink:#67e8f9;
-    --focus:#38bdf8;
+    --bg:#0b0d12;
+    --card:#11151d;
+    --code-bg:#161b26;
+    --ink:#f3f4f6;
+    --muted:#9ca3af;
+    --line:#1f2430;
+    --link:#93c5fd;
+    --focus:#60a5fa;
     --ok:#4ade80;
     --warn:#fbbf24;
-    --warn-bg:#131724;
+    --warn-bg:rgba(251,191,36,0.08);
     --warn-line:rgba(251,191,36,0.22);
-    --glass-blur:16px;
-    --shadow:0 22px 54px -10px rgba(2,6,23,0.72),0 4px 14px rgba(2,6,23,0.44),inset 0 1px 0 rgba(255,255,255,0.10);
-    --scroll-thumb:rgba(148,167,200,0.32);
+    --shadow:0 1px 3px rgba(0,0,0,0.40);
+    --scroll-thumb:rgba(156,163,175,0.32);
   }
 }
 *{box-sizing:border-box}
-::selection{background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--ink)}
+::selection{background:color-mix(in srgb,var(--focus) 16%,transparent);color:var(--ink)}
 html{min-height:100%}
 body{
   margin:0;
   min-height:100vh;
   overflow-x:hidden;
   background-color:var(--bg);
-  background-image:var(--bg-glow);
-  background-attachment:fixed;
   color:var(--ink);
   font:14px/1.68 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","HarmonyOS Sans SC","Microsoft YaHei",sans-serif;
   padding:32px 16px 48px;
@@ -471,13 +463,11 @@ main{
   max-width:820px;
   margin:0 auto;
   background:var(--card);
-  -webkit-backdrop-filter:blur(var(--glass-blur));
-  backdrop-filter:blur(var(--glass-blur));
   border:1px solid var(--line);
-  border-radius:14px;
+  border-radius:10px;
   padding:24px 28px 20px;
   box-shadow:var(--shadow);
-  animation:lk-rise 220ms var(--ease-out) both;
+  animation:lk-rise 180ms var(--ease-out) both;
 }
 .head{
   display:flex;
@@ -538,7 +528,8 @@ h1{font-size:18px;font-weight:600;margin:0;letter-spacing:-0.015em;line-height:1
 pre{
   margin:0;
   background:var(--code-bg);
-  border-radius:10px;
+  border:1px solid var(--line);
+  border-radius:8px;
   padding:16px 18px;
   overflow-x:auto;
   font:13.5px/1.72 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono",monospace;
@@ -583,10 +574,10 @@ pre{
   border-radius:6px;
 }
 a{
-  color:var(--accent-ink);
+  color:var(--link);
   text-decoration:underline;
   text-underline-offset:3px;
-  transition:color 160ms var(--ease-out);
+  transition:color 150ms var(--ease-out);
 }
 @media(hover:hover) and (pointer:fine){a:hover{color:var(--ink)}}
 a:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
@@ -604,7 +595,7 @@ footer{
   margin-top:22px;
 }
 @keyframes lk-rise{
-  from{opacity:0.9;transform:translateY(8px)}
+  from{opacity:0.92;transform:translateY(6px)}
   to{opacity:1;transform:translateY(0)}
 }
 @media(max-width:520px){
@@ -649,11 +640,11 @@ func (s *Service) renderTextPage(w http.ResponseWriter, r *http.Request, format,
 		bodyHTML = fmt.Sprintf(`<pre>%s</pre>`, htmltpl.EscapeString(content))
 	}
 
-	statusPill := `<span class="meta-pill"><span class="dot dot-ok" aria-hidden="true"></span>安全只读</span>`
+	statusPill := `<span class="meta-pill"><span class="dot dot-ok" aria-hidden="true"></span>只读展示</span>`
 	burnBanner := ""
 	if burned {
 		statusPill = `<span class="meta-pill"><span class="dot dot-warn" aria-hidden="true"></span>已销毁 · 仅本次可见</span>`
-		burnBanner = `<div class="burn-warn" role="alert"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9.5v4.5"/><path d="M12 17h.01"/></svg><span>此内容为阅后即焚分享，服务端已永久销毁密文。关闭或刷新本页后将无法再次查看，请立即妥善保存所需信息。</span></div>`
+		burnBanner = `<div class="burn-warn" role="alert"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9.5v4.5"/><path d="M12 17h.01"/></svg><span>此内容已从服务器销毁，关闭或刷新页面后将无法再次查看，请及时保存所需信息。</span></div>`
 	}
 
 	docIcon := `<div class="doc-ico" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/></svg></div>`
@@ -675,7 +666,7 @@ func (s *Service) renderTextPage(w http.ResponseWriter, r *http.Request, format,
 </header>
 %s
 %s
-<footer><span>由 Linketic 提供安全文本展示（禁止检索与脚本执行）</span><a href="/_lk/report">举报异常链接</a></footer>
+<footer><span>Linketic · 只读分享</span><a href="/_lk/report">举报此链接</a></footer>
 </main>
 </body>
 </html>`, textReaderCSS, docIcon, htmltpl.EscapeString(badge), statusPill, burnBanner, bodyHTML)

@@ -266,3 +266,49 @@ func TestP0_3_VisitorFormReferrerPolicyAndOriginCSRF(t *testing.T) {
 		}
 	}
 }
+
+func TestEdgePagesMinimalStylingAndNoExternalAssets(t *testing.T) {
+	svc := NewService(nil, nil, config.Config{AppEnv: "test", Region: "global", ShortHost: "s.gojet.test"}, nil)
+	pages := []struct {
+		name string
+		html string
+	}{
+		{"status", func() string {
+			rec := httptest.NewRecorder()
+			svc.renderStatusPage(rec, httptest.NewRequest(http.MethodGet, "https://s.gojet.test/404", nil), http.StatusNotFound, "链接不存在", "未找到对应内容。")
+			return rec.Body.String()
+		}()},
+		{"password", func() string {
+			rec := httptest.NewRecorder()
+			svc.renderPasswordPage(rec, httptest.NewRequest(http.MethodGet, "https://s.gojet.test/p", nil), http.StatusForbidden, "ch-1", "")
+			return rec.Body.String()
+		}()},
+		{"claim", func() string {
+			rec := httptest.NewRecorder()
+			svc.renderConfirmClaimPage(rec, httptest.NewRequest(http.MethodGet, "https://s.gojet.test/c", nil), "ch-2", "ck-2")
+			return rec.Body.String()
+		}()},
+		{"burn_confirm", func() string {
+			rec := httptest.NewRecorder()
+			svc.renderBurnConfirmPage(rec, httptest.NewRequest(http.MethodGet, "https://s.gojet.test/b", nil), "ch-3")
+			return rec.Body.String()
+		}()},
+		{"text", func() string {
+			rec := httptest.NewRecorder()
+			svc.renderTextPage(rec, httptest.NewRequest(http.MethodGet, "https://s.gojet.test/t", nil), "plain", "", "hello", false)
+			return rec.Body.String()
+		}()},
+		{"bio_light", renderBioHTML(BioDoc{SchemaVersion: 1, Profile: BioProfile{DisplayName: "示例"}}, "minimal_light", "list", "#2563eb", "rounded", false, false, nil, time.Now().UTC())},
+		{"bio_dark", renderBioHTML(BioDoc{SchemaVersion: 1, Profile: BioProfile{DisplayName: "示例"}}, "carbon_dark", "list", "#3b82f6", "rounded", false, false, nil, time.Now().UTC())},
+	}
+
+	forbidden := []string{"radial-gradient", "linear-gradient", "backdrop-filter", "--bg-glow", "<script", "<link rel=\"stylesheet"}
+	for _, p := range pages {
+		lower := strings.ToLower(p.html)
+		for _, tok := range forbidden {
+			if strings.Contains(lower, tok) {
+				t.Fatalf("边缘页 %s 不应包含 %q", p.name, tok)
+			}
+		}
+	}
+}

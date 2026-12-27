@@ -10,74 +10,63 @@ import (
 const commonPageCSS = `
 :root{
   color-scheme:light dark;
-  --bg:#f2f5fc;
-  --bg-glow:radial-gradient(ellipse 68% 48% at 18% 0%,rgba(37,99,235,0.09),transparent 62%),radial-gradient(ellipse 56% 42% at 86% 6%,rgba(6,182,212,0.08),transparent 60%),radial-gradient(ellipse 52% 40% at 52% 100%,rgba(99,102,241,0.06),transparent 64%);
-  --card:rgba(255,255,255,0.88);
-  --surface-subtle:#eaf0fa;
-  --ink:#0b1224;
-  --muted:#4b5a78;
-  --line:rgba(37,99,235,0.12);
-  --input-bg:rgba(255,255,255,0.96);
-  --input-border:rgba(15,23,42,0.16);
-  --brand:#2563eb;
-  --brand-grad:linear-gradient(180deg,#3b82f6 0%,#2563eb 55%,#1d4ed8 100%);
-  --brand-hover:linear-gradient(180deg,#60a5fa 0%,#2563eb 60%,#1d4ed8 100%);
+  --bg:#f4f5f7;
+  --card:#ffffff;
+  --surface-subtle:#f3f4f6;
+  --ink:#111827;
+  --muted:#6b7280;
+  --line:#e5e7eb;
+  --input-bg:#ffffff;
+  --input-border:#d1d5db;
+  --brand:#111827;
+  --brand-hover:#1f2937;
   --on-brand:#ffffff;
-  --accent:#06b6d4;
-  --accent-ink:#0e7490;
+  --link:#2563eb;
   --focus:#2563eb;
   --ok:#15803d;
   --warn:#b45309;
-  --danger:#b91c1c;
-  --danger-hover:#991b1b;
+  --danger:#dc2626;
+  --danger-hover:#b91c1c;
   --on-danger:#ffffff;
-  --err-bg:rgba(185,28,28,0.05);
-  --err-line:rgba(185,28,28,0.22);
-  --glass-blur:14px;
-  --shadow-card:0 16px 40px -8px rgba(15,23,42,0.10),0 4px 12px rgba(37,99,235,0.06),inset 0 1px 0 rgba(255,255,255,0.96);
-  --shadow-btn:0 6px 20px -4px rgba(37,99,235,0.42),0 2px 6px rgba(15,23,42,0.08),inset 0 1px 0 rgba(255,255,255,0.22);
+  --err-bg:#fef2f2;
+  --err-line:#fecaca;
+  --shadow-card:0 1px 3px rgba(17,24,39,0.06),0 1px 2px rgba(17,24,39,0.04);
   --ease-out:cubic-bezier(0.23,1,0.32,1);
 }
 @media(prefers-color-scheme:dark){
   :root{
-    --bg:#060913;
-    --bg-glow:radial-gradient(ellipse 68% 48% at 18% 0%,rgba(59,130,246,0.14),transparent 62%),radial-gradient(ellipse 56% 42% at 86% 8%,rgba(34,211,238,0.10),transparent 60%),radial-gradient(ellipse 54% 40% at 50% 100%,rgba(99,102,241,0.10),transparent 64%);
-    --card:rgba(13,19,36,0.82);
-    --surface-subtle:rgba(16,24,45,0.88);
-    --ink:#f3f7ff;
-    --muted:#94a7c8;
-    --line:rgba(96,165,250,0.16);
-    --input-bg:rgba(6,9,19,0.78);
-    --input-border:rgba(96,165,250,0.22);
-    --brand:#3b82f6;
-    --brand-grad:linear-gradient(135deg,#3b82f6 0%,#2563eb 55%,#0891b2 100%);
-    --brand-hover:linear-gradient(135deg,#60a5fa 0%,#3b82f6 55%,#06b6d4 100%);
-    --on-brand:#ffffff;
-    --accent:#22d3ee;
-    --accent-ink:#67e8f9;
-    --focus:#38bdf8;
+    --bg:#0b0d12;
+    --card:#11151d;
+    --surface-subtle:#181d27;
+    --ink:#f3f4f6;
+    --muted:#9ca3af;
+    --line:#1f2430;
+    --input-bg:#0d1117;
+    --input-border:#2b3240;
+    --brand:#f3f4f6;
+    --brand-hover:#ffffff;
+    --on-brand:#111827;
+    --link:#93c5fd;
+    --focus:#60a5fa;
     --ok:#4ade80;
     --warn:#fbbf24;
     --danger:#f87171;
-    --danger-hover:#fca5a5;
-    --on-danger:#1a0606;
-    --err-bg:rgba(248,113,113,0.10);
-    --err-line:rgba(248,113,113,0.28);
-    --glass-blur:16px;
-    --shadow-card:0 22px 54px -10px rgba(2,6,23,0.72),0 4px 14px rgba(2,6,23,0.44),inset 0 1px 0 rgba(255,255,255,0.10);
-    --shadow-btn:0 8px 26px -4px rgba(59,130,246,0.48),inset 0 1px 0 rgba(147,197,253,0.26);
+    --burn-bg:#dc2626;
+    --danger-hover:#ef4444;
+    --on-danger:#ffffff;
+    --err-bg:rgba(239,68,68,0.10);
+    --err-line:rgba(248,113,113,0.24);
+    --shadow-card:0 1px 3px rgba(0,0,0,0.40);
   }
 }
 *{box-sizing:border-box}
-::selection{background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--ink)}
+::selection{background:color-mix(in srgb,var(--focus) 16%,transparent);color:var(--ink)}
 html{min-height:100%}
 body{
   margin:0;
   min-height:100vh;
   overflow-x:hidden;
   background-color:var(--bg);
-  background-image:var(--bg-glow);
-  background-attachment:fixed;
   color:var(--ink);
   font:14px/1.68 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","HarmonyOS Sans SC","Microsoft YaHei",sans-serif;
   display:flex;
@@ -89,14 +78,12 @@ main{
   max-width:440px;
   width:100%;
   background:var(--card);
-  -webkit-backdrop-filter:blur(var(--glass-blur));
-  backdrop-filter:blur(var(--glass-blur));
   border:1px solid var(--line);
-  border-radius:14px;
+  border-radius:10px;
   padding:32px 28px 24px;
   box-shadow:var(--shadow-card);
   word-break:break-word;
-  animation:lk-rise 220ms var(--ease-out) both;
+  animation:lk-rise 180ms var(--ease-out) both;
 }
 .head-row{
   display:flex;
@@ -106,9 +93,9 @@ main{
   margin-bottom:20px;
 }
 .icon-mark{
-  width:40px;
-  height:40px;
-  border-radius:10px;
+  width:38px;
+  height:38px;
+  border-radius:8px;
   display:flex;
   align-items:center;
   justify-content:center;
@@ -126,7 +113,7 @@ main{
   gap:6px;
   padding:4px 10px;
   border-radius:999px;
-  background:var(--input-bg);
+  background:var(--surface-subtle);
   border:1px solid var(--line);
   color:var(--muted);
   font:500 12px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
@@ -144,10 +131,10 @@ main{
 .dot-warn{background:var(--warn)}
 .dot-err{background:var(--danger)}
 h1{
-  font-size:21px;
+  font-size:20px;
   font-weight:600;
   margin:0 0 10px;
-  line-height:1.32;
+  line-height:1.35;
   letter-spacing:-0.015em;
   text-wrap:balance;
   color:var(--ink);
@@ -190,43 +177,41 @@ input[type="password"]{
   border-radius:8px;
   font-size:15px;
   margin-bottom:14px;
-  caret-color:var(--accent);
-  transition:border-color 160ms var(--ease-out),box-shadow 160ms var(--ease-out);
+  caret-color:var(--focus);
+  transition:border-color 150ms var(--ease-out),box-shadow 150ms var(--ease-out);
 }
 input[type="password"]::placeholder{color:var(--muted);opacity:0.8}
 input[type="password"]:focus-visible{
   outline:none;
   border-color:var(--focus);
-  box-shadow:0 0 0 3px color-mix(in srgb,var(--focus) 20%,transparent);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--focus) 18%,transparent);
 }
 button{
   width:100%;
-  min-height:44px;
+  min-height:42px;
   padding:10px 16px;
   display:inline-flex;
   align-items:center;
   justify-content:center;
   border:1px solid transparent;
-  border-radius:10px;
-  background:var(--brand-grad);
+  border-radius:8px;
+  background:var(--brand);
   color:var(--on-brand);
   font-size:14px;
-  font-weight:500;
+  font-weight:600;
   cursor:pointer;
   white-space:nowrap;
-  box-shadow:var(--shadow-btn);
-  transition:filter 180ms var(--ease-out),background-color 180ms var(--ease-out),transform 160ms var(--ease-out),box-shadow 180ms var(--ease-out);
+  transition:background-color 150ms var(--ease-out),transform 140ms var(--ease-out);
 }
 button.btn-burn{
-  background:var(--danger);
+  background:var(--burn-bg,var(--danger));
   color:var(--on-danger);
-  box-shadow:0 4px 14px -3px rgba(185,28,28,0.34),inset 0 1px 0 rgba(255,255,255,0.18);
 }
 @media(hover:hover) and (pointer:fine){
-  button:hover{background:var(--brand-hover);transform:translateY(-1px)}
+  button:hover{background:var(--brand-hover)}
   button.btn-burn:hover{background:var(--danger-hover)}
 }
-button:active{transform:scale(0.975)}
+button:active{transform:scale(0.985)}
 button:focus-visible,a:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .hint{
   font-size:13px;
@@ -240,7 +225,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--focus);outline-offs
   gap:6px;
   padding:4px 10px;
   border-radius:999px;
-  background:var(--input-bg);
+  background:var(--surface-subtle);
   border:1px solid var(--line);
   color:var(--muted);
   font-size:12px;
@@ -260,24 +245,24 @@ footer{
   gap:8px;
 }
 a{
-  color:var(--accent-ink);
+  color:var(--link);
   text-decoration:underline;
   text-underline-offset:3px;
-  transition:color 160ms var(--ease-out);
+  transition:color 150ms var(--ease-out);
 }
 @media(hover:hover) and (pointer:fine){a:hover{color:var(--ink)}}
 @keyframes lk-rise{
-  from{opacity:0.9;transform:translateY(8px)}
+  from{opacity:0.92;transform:translateY(6px)}
   to{opacity:1;transform:translateY(0)}
 }
 @media(max-width:420px){
   body{padding:20px 14px}
-  main{padding:26px 20px 20px;border-radius:12px}
+  main{padding:26px 20px 20px}
   h1{font-size:19px}
 }
 @media(prefers-reduced-motion:reduce){
   main{animation:none}
-  button:hover,button:active{transform:none}
+  button:active{transform:none}
   button,input[type="password"],a{transition-duration:100ms;transition-property:opacity,color,background-color,border-color}
 }
 `
@@ -348,7 +333,7 @@ func (s *Service) renderStatusPage(w http.ResponseWriter, r *http.Request, code 
 %s
 <h1>%s</h1>
 <p>%s</p>
-<footer><span>由 Linketic 提供访问状态提示</span><a href="/_lk/report">举报异常链接</a></footer>
+<footer><span>Linketic</span><a href="/_lk/report">举报此链接</a></footer>
 </main>
 </body>
 </html>`,
@@ -387,16 +372,16 @@ func (s *Service) renderPasswordPage(w http.ResponseWriter, r *http.Request, cod
 <main>
 %s
 <h1>请输入分享者设置的访问密码</h1>
-<p>该链接受访问密码保护，验证通过后方可继续访问。授权仅对当前链接短时有效。</p>
+<p>此链接已开启密码保护，验证通过后即可继续访问。</p>
 %s
 <form method="post" action="/_lk/unlock" autocomplete="off">
 <input type="hidden" name="challenge" value="%s">
 <label for="lk-password">访问密码</label>
 <input id="lk-password" name="password" type="password" minlength="1" maxlength="128" required autofocus placeholder="请输入访问密码">
-<button type="submit">验证并继续访问</button>
+<button type="submit">继续访问</button>
 </form>
-<p class="hint">输入密码不会消耗访问次数；若忘记密码，请联系分享者获取。</p>
-<footer><span>由 Linketic 提供访问保护</span><a href="/_lk/report">举报异常链接</a></footer>
+<p class="hint">输入密码不会消耗访问次数，如忘记密码请联系分享者。</p>
+<footer><span>Linketic</span><a href="/_lk/report">举报此链接</a></footer>
 </main>
 </body>
 </html>`,
@@ -430,13 +415,13 @@ func (s *Service) renderConfirmClaimPage(w http.ResponseWriter, r *http.Request,
 <main>
 %s
 <h1>确认继续访问</h1>
-<p>该链接设有访问次数上限。为避免浏览器预取或机器人提前消耗次数，请点击下方按钮确认访问。</p>
+<p>此链接设置了访问次数上限，请点击下方按钮继续，以避免自动预加载提前消耗次数。</p>
 <form method="post" action="/_lk/claim">
 <input type="hidden" name="challenge" value="%s">
 <input type="hidden" name="claim_key" value="%s">
-<button type="submit">确认访问目标链接</button>
+<button type="submit">继续访问</button>
 </form>
-<footer><span>由 Linketic 提供访问保护</span><a href="/_lk/report">举报异常链接</a></footer>
+<footer><span>Linketic</span><a href="/_lk/report">举报此链接</a></footer>
 </main>
 </body>
 </html>`,
@@ -469,7 +454,7 @@ func (s *Service) renderOGPreviewPage(w http.ResponseWriter, r *http.Request, og
 		strings.HasPrefix(strings.ToLower(strings.TrimSpace(og.ImageURL)), "http://") {
 		metaTags += fmt.Sprintf("\n<meta property=\"og:image\" content=\"%s\">", htmltpl.EscapeString(strings.TrimSpace(og.ImageURL)))
 	}
-	linkHead := `<div class="head-row"><div class="icon-mark" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l2.5-2.5a5 5 0 0 0-7.1-7.1L11.5 5.3"/><path d="M14 11a5 5 0 0 0-7.5-.5L4 13a5 5 0 0 0 7.1 7.1l1.4-1.4"/></svg></div><span class="og-meta"><span class="dot dot-ok" aria-hidden="true"></span>已通过安全审核</span></div>`
+	linkHead := `<div class="head-row"><div class="icon-mark" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l2.5-2.5a5 5 0 0 0-7.1-7.1L11.5 5.3"/><path d="M14 11a5 5 0 0 0-7.5-.5L4 13a5 5 0 0 0 7.1 7.1l1.4-1.4"/></svg></div><span class="og-meta"><span class="dot dot-ok" aria-hidden="true"></span>已通过安全检查</span></div>`
 	page := fmt.Sprintf(`<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -484,7 +469,7 @@ func (s *Service) renderOGPreviewPage(w http.ResponseWriter, r *http.Request, og
 %s
 <h1>%s</h1>
 <p>%s</p>
-<footer><span>由 Linketic 提供链接预览</span><a href="/_lk/report">举报异常链接</a></footer>
+<footer><span>Linketic</span><a href="/_lk/report">举报此链接</a></footer>
 </main>
 </body>
 </html>`,
@@ -500,5 +485,5 @@ func (s *Service) renderOGPreviewPage(w http.ResponseWriter, r *http.Request, og
 
 func (s *Service) renderServiceUnavailable(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Retry-After", "3")
-	s.renderStatusPage(w, r, http.StatusServiceUnavailable, "服务暂时不可用", "边缘策略同步已超时，为保障访问安全已暂停分发，请稍后重试。")
+	s.renderStatusPage(w, r, http.StatusServiceUnavailable, "服务暂时不可用", "服务正在同步状态，请稍后再试。")
 }

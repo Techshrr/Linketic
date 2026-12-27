@@ -431,41 +431,37 @@ func renderBioHTML(doc BioDoc, theme, layout, brandColor, btnStyle string, hideB
 		footerHTML = `<footer class="bio-footer"><a href="/_lk/report">举报异常主页</a></footer>`
 	}
 
-	// V6 双世界：minimal_light（Porcelain Lumina）/ carbon_dark（Obsidian Aurora）
+	// 明暗双主题：minimal_light / carbon_dark（干净中性画布 + 锐利单层卡片）
 	scheme := "light"
-	bg := "#f2f5fc"
-	bgGlow := "radial-gradient(ellipse 68% 48% at 18% 0%,rgba(37,99,235,0.09),transparent 62%),radial-gradient(ellipse 56% 42% at 86% 6%,rgba(6,182,212,0.08),transparent 60%),radial-gradient(ellipse 52% 40% at 52% 100%,rgba(99,102,241,0.06),transparent 64%)"
-	surface := "rgba(255,255,255,0.88)"
-	surfaceHover := "#ffffff"
-	ink := "#0b1224"
-	muted := "#4b5a78"
-	border := "rgba(37,99,235,0.12)"
-	borderHover := "rgba(37,99,235,0.32)"
-	accentInk := "#0e7490"
+	bg := "#f4f5f7"
+	surface := "#ffffff"
+	surfaceHover := "#f9fafb"
+	ink := "#111827"
+	muted := "#6b7280"
+	border := "#e5e7eb"
+	borderHover := "#d1d5db"
+	accentInk := "#2563eb"
 	focus := "#2563eb"
 	ok := "#15803d"
 	onBrand := "#ffffff"
-	glassBlur := "14px"
-	cardShadow := "0 6px 20px rgba(15,23,42,0.05),0 1px 3px rgba(37,99,235,0.04),inset 0 1px 0 rgba(255,255,255,0.96)"
-	cardShadowHover := "0 20px 44px -10px rgba(37,99,235,0.16),0 6px 16px rgba(15,23,42,0.06),inset 0 1px 0 rgba(255,255,255,0.98)"
+	cardShadow := "0 1px 2px rgba(17,24,39,0.05)"
+	cardShadowHover := "0 4px 12px rgba(17,24,39,0.08)"
 
 	if theme == "carbon_dark" {
 		scheme = "dark"
-		bg = "#060913"
-		bgGlow = "radial-gradient(ellipse 68% 48% at 18% 0%,rgba(59,130,246,0.14),transparent 62%),radial-gradient(ellipse 56% 42% at 86% 8%,rgba(34,211,238,0.10),transparent 60%),radial-gradient(ellipse 54% 40% at 50% 100%,rgba(99,102,241,0.10),transparent 64%)"
-		surface = "rgba(13,19,36,0.82)"
-		surfaceHover = "rgba(19,28,52,0.92)"
-		ink = "#f3f7ff"
-		muted = "#94a7c8"
-		border = "rgba(96,165,250,0.16)"
-		borderHover = "rgba(56,189,248,0.36)"
-		accentInk = "#67e8f9"
-		focus = "#38bdf8"
+		bg = "#0b0d12"
+		surface = "#11151d"
+		surfaceHover = "#181d27"
+		ink = "#f3f4f6"
+		muted = "#9ca3af"
+		border = "#1f2430"
+		borderHover = "#323a4b"
+		accentInk = "#93c5fd"
+		focus = "#60a5fa"
 		ok = "#4ade80"
 		onBrand = "#ffffff"
-		glassBlur = "16px"
-		cardShadow = "0 10px 28px rgba(2,6,23,0.50),0 2px 8px rgba(2,6,23,0.34),inset 0 1px 0 rgba(255,255,255,0.08)"
-		cardShadowHover = "0 24px 52px -10px rgba(2,6,23,0.76),0 0 0 1px rgba(56,189,248,0.28),inset 0 1px 0 rgba(255,255,255,0.12)"
+		cardShadow = "0 1px 2px rgba(0,0,0,0.35)"
+		cardShadowHover = "0 4px 14px rgba(0,0,0,0.48)"
 		if brandColor == "#60a5fa" || brandColor == "#1649c6" {
 			brandColor = "#3b82f6"
 		}
@@ -480,12 +476,12 @@ func renderBioHTML(doc BioDoc, theme, layout, brandColor, btnStyle string, hideB
 <meta name="viewport" content="width=device-width, initial-scale=1">
 %s<title>%s</title>
 <style>
-:root{color-scheme:%s;--bg:%s;--bg-glow:%s;--surface:%s;--surface-hover:%s;--ink:%s;--muted:%s;--border:%s;--border-hover:%s;--brand:%s;--accent-ink:%s;--focus:%s;--ok:%s;--on-brand:%s;--glass-blur:%s;--shadow-card:%s;--shadow-hover:%s;--ease-out:cubic-bezier(0.23,1,0.32,1)}
+:root{color-scheme:%s;--bg:%s;--surface:%s;--surface-hover:%s;--ink:%s;--muted:%s;--border:%s;--border-hover:%s;--brand:%s;--accent-ink:%s;--focus:%s;--ok:%s;--on-brand:%s;--shadow-card:%s;--shadow-hover:%s;--ease-out:cubic-bezier(0.23,1,0.32,1)}
 *{box-sizing:border-box}
 ::selection{background:color-mix(in srgb,var(--focus) 16%%,transparent);color:var(--ink)}
 html{min-height:100%%}
-body{margin:0;min-height:100vh;overflow-x:hidden;background-color:var(--bg);background-image:var(--bg-glow);background-attachment:fixed;color:var(--ink);font:14px/1.68 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","HarmonyOS Sans SC","Microsoft YaHei",sans-serif;padding:48px 16px 56px}
-.wrap{max-width:580px;margin:0 auto;animation:lk-rise 220ms var(--ease-out) both}
+body{margin:0;min-height:100vh;overflow-x:hidden;background-color:var(--bg);color:var(--ink);font:14px/1.68 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","HarmonyOS Sans SC","Microsoft YaHei",sans-serif;padding:48px 16px 56px}
+.wrap{max-width:580px;margin:0 auto;animation:lk-rise 180ms var(--ease-out) both}
 .profile{text-align:center;margin-bottom:32px;padding:0 8px}
 .avatar{width:88px;height:88px;border-radius:50%%;object-fit:cover;display:block;margin:0 auto 16px;border:1px solid var(--border);box-shadow:var(--shadow-card)}
 .avatar-fallback{display:flex;align-items:center;justify-content:center;font-size:32px;font-weight:600;background:var(--brand);color:var(--on-brand);border-color:transparent}
@@ -495,9 +491,9 @@ h1{font-size:24px;font-weight:650;margin:0 0 10px;line-height:1.28;letter-spacin
 .grid.layout-grid_2col,.grid.layout-bento{grid-template-columns:repeat(2,minmax(0,1fr))}
 .span-2{grid-column:1 / -1}
 @media(max-width:520px){.grid.layout-grid_2col,.grid.layout-bento{grid-template-columns:1fr}body{padding:32px 14px 44px}.avatar{width:80px;height:80px}h1{font-size:21px}}
-.card{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:50px;padding:13px 16px;background:var(--surface);-webkit-backdrop-filter:blur(var(--glass-blur));backdrop-filter:blur(var(--glass-blur));color:var(--ink);border:1px solid var(--border);text-decoration:none;font-weight:500;font-size:14px;line-height:1.5;box-shadow:var(--shadow-card);transition:border-color 180ms var(--ease-out),background-color 180ms var(--ease-out),box-shadow 180ms var(--ease-out),transform 160ms var(--ease-out);word-break:break-word}
-@media(hover:hover) and (pointer:fine){.card:hover{background:var(--surface-hover);border-color:var(--border-hover);box-shadow:var(--shadow-hover);transform:translateY(-1.5px)}}
-.card:active{transform:scale(0.975)}
+.card{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:50px;padding:13px 16px;background:var(--surface);color:var(--ink);border:1px solid var(--border);text-decoration:none;font-weight:500;font-size:14px;line-height:1.5;box-shadow:var(--shadow-card);transition:border-color 150ms var(--ease-out),background-color 150ms var(--ease-out),box-shadow 150ms var(--ease-out),transform 140ms var(--ease-out);word-break:break-word}
+@media(hover:hover) and (pointer:fine){.card:hover{background:var(--surface-hover);border-color:var(--border-hover);box-shadow:var(--shadow-hover);transform:translateY(-1px)}}
+.card:active{transform:scale(0.985)}
 .card:focus-visible,.social-chip:focus-visible,.bio-footer a:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .btn-pill{border-radius:999px;padding-left:20px;padding-right:18px}
 .btn-rounded{border-radius:10px}
@@ -507,16 +503,16 @@ h1{font-size:24px;font-weight:650;margin:0 0 10px;line-height:1.28;letter-spacin
 .card-main-row{display:inline-flex;align-items:center;gap:10px;min-width:0}
 .card-ico{color:var(--muted);flex-shrink:0}
 .link-label{min-width:0}
-.link-ext{color:var(--muted);flex-shrink:0;transition:color 160ms var(--ease-out)}
+.link-ext{color:var(--muted);flex-shrink:0;transition:color 150ms var(--ease-out)}
 @media(hover:hover) and (pointer:fine){.card:hover .link-ext{color:var(--ink)}}
 .blk-heading{font-size:13px;font-weight:600;margin:18px 2px 2px;color:var(--muted);line-height:1.4}
 .blk-divider{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:13px;line-height:1.5;margin:12px 0}
 .blk-divider::before,.blk-divider::after{content:"";flex:1;height:1px;background:var(--border)}
 .blk-hr{border:none;border-top:1px solid var(--border);margin:12px 0}
 .social-bar{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:8px 0}
-.social-chip{min-height:36px;display:inline-flex;align-items:center;padding:6px 14px;border-radius:999px;background:var(--surface);-webkit-backdrop-filter:blur(var(--glass-blur));backdrop-filter:blur(var(--glass-blur));border:1px solid var(--border);color:var(--ink);text-decoration:none;font-size:13px;font-weight:500;line-height:1.4;box-shadow:var(--shadow-card);transition:border-color 160ms var(--ease-out),background-color 160ms var(--ease-out),transform 160ms var(--ease-out)}
+.social-chip{min-height:36px;display:inline-flex;align-items:center;padding:6px 14px;border-radius:999px;background:var(--surface);border:1px solid var(--border);color:var(--ink);text-decoration:none;font-size:13px;font-weight:500;line-height:1.4;box-shadow:var(--shadow-card);transition:border-color 150ms var(--ease-out),background-color 150ms var(--ease-out),transform 140ms var(--ease-out)}
 @media(hover:hover) and (pointer:fine){.social-chip:hover{background:var(--surface-hover);border-color:var(--border-hover);transform:translateY(-1px)}}
-.social-chip:active{transform:scale(0.975)}
+.social-chip:active{transform:scale(0.985)}
 .pill-tag{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;line-height:1;padding:5px 9px;border-radius:999px;background:var(--surface);border:1px solid var(--border);color:var(--muted);flex-shrink:0;white-space:nowrap}
 .dot{width:6px;height:6px;border-radius:50%%;background:var(--muted);flex-shrink:0}
 .dot-ok{background:var(--ok)}
@@ -528,9 +524,9 @@ h1{font-size:24px;font-weight:650;margin:0 0 10px;line-height:1.28;letter-spacin
 .media-sub{font-size:13px;color:var(--muted);font-weight:400;line-height:1.55}
 .bio-footer{margin-top:40px;padding-top:18px;border-top:1px solid var(--border);text-align:center;font-size:13px;line-height:1.55;color:var(--muted);display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px}
 .bio-footer .sep{opacity:0.6}
-.bio-footer a{color:var(--accent-ink);text-decoration:underline;text-underline-offset:3px;transition:color 160ms var(--ease-out)}
+.bio-footer a{color:var(--accent-ink);text-decoration:underline;text-underline-offset:3px;transition:color 150ms var(--ease-out)}
 @media(hover:hover) and (pointer:fine){.bio-footer a:hover{color:var(--ink)}}
-@keyframes lk-rise{from{opacity:0.9;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+@keyframes lk-rise{from{opacity:0.92;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
 @media(prefers-reduced-motion:reduce){.wrap{animation:none}.card:hover,.card:active,.social-chip:hover,.social-chip:active{transform:none}.card,.social-chip,.link-ext,.bio-footer a{transition-duration:100ms;transition-property:opacity,color,background-color,border-color}}
 </style>
 </head>
@@ -549,7 +545,7 @@ h1{font-size:24px;font-weight:650;margin:0 0 10px;line-height:1.28;letter-spacin
 </html>`,
 		metaBuilder.String(),
 		htmltpl.EscapeString(titleText),
-		scheme, bg, bgGlow, surface, surfaceHover, ink, muted, border, borderHover, brandColor, accentInk, focus, ok, onBrand, glassBlur, cardShadow, cardShadowHover,
+		scheme, bg, surface, surfaceHover, ink, muted, border, borderHover, brandColor, accentInk, focus, ok, onBrand, cardShadow, cardShadowHover,
 		avatarHTML,
 		htmltpl.EscapeString(displayName),
 		bioTextHTML,
