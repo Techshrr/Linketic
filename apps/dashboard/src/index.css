@@ -179,6 +179,20 @@
       box-shadow 150ms var(--ease-out);
   }
 
+  .dash-nav-label {
+    display: flex;
+    flex: 1 1 0%;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .dash-nav-badge-dot {
+    display: none;
+  }
+
   .dash-nav-link svg {
     flex-shrink: 0;
   }
@@ -282,7 +296,7 @@
     border: 1px solid var(--line);
     border-radius: var(--shell-panel-radius);
     box-shadow: var(--inner-highlight), var(--shadow-xs);
-    overflow: clip;
+    overflow-x: clip;
   }
 
   [data-theme="dark"] .dash-panel-frame {
@@ -290,10 +304,22 @@
     box-shadow: var(--inner-highlight), 0 12px 32px -16px rgba(0, 0, 0, 0.72);
   }
 
+  .dash-status-banners {
+    border-top-left-radius: var(--shell-panel-radius);
+    border-top-right-radius: var(--shell-panel-radius);
+    overflow-x: clip;
+  }
+
+  .dash-status-banners > :first-child {
+    border-top-left-radius: var(--shell-panel-radius);
+    border-top-right-radius: var(--shell-panel-radius);
+  }
+
   .dash-topbar {
     position: sticky;
     top: 0;
     z-index: 20;
+    min-width: 0;
     height: 58px;
     display: flex;
     align-items: center;
@@ -304,6 +330,13 @@
     -webkit-backdrop-filter: blur(12px);
     backdrop-filter: blur(12px);
     border-bottom: 1px solid var(--line);
+    border-top-left-radius: var(--shell-panel-radius);
+    border-top-right-radius: var(--shell-panel-radius);
+  }
+
+  .dash-status-banners + .dash-topbar {
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
   }
 
   .dash-content {
@@ -700,6 +733,22 @@
       padding: 0;
     }
 
+    .dash-nav-badge-dot {
+      display: block;
+      position: absolute;
+      top: 6px;
+      right: 10px;
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--danger);
+      box-shadow: 0 0 0 2px var(--shell-bg);
+    }
+
+    .dash-topbar {
+      padding: 0 16px;
+    }
+
     .dash-content {
       padding: 20px 20px 44px;
     }
@@ -719,6 +768,13 @@
       border-radius: 0;
       border: 0;
       box-shadow: none;
+    }
+
+    .dash-status-banners,
+    .dash-status-banners > :first-child,
+    .dash-topbar {
+      border-top-left-radius: 0;
+      border-top-right-radius: 0;
     }
 
     .dash-mobile-trigger {
@@ -755,6 +811,10 @@
 
     .dash-nav-label {
       display: flex;
+    }
+
+    .dash-nav-badge-dot {
+      display: none;
     }
 
     .dash-nav {
