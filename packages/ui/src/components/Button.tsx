@@ -1,5 +1,5 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
-import { ArrowRight, Icon, type IconName } from "../icons";
+import { Icon, type IconName } from "../icons";
 import { cn } from "../utils/cn";
 
 /** 保留全部既有变体名向后兼容（aurora/bubble 映射为克制主按钮，outline-glow 映射为细边次按钮） */
@@ -23,9 +23,9 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   loadingLabel?: string;
   leadingIcon?: IconName;
   trailingIcon?: IconName;
-  /** 仅显式传入时渲染尾部克制小箭头（默认严格关闭） */
+  /** @deprecated v1.2.0 起不再渲染尾随箭头，仅保留类型兼容 */
   arrow?: boolean;
-  /** 兼容别名：仅显式传入时渲染尾部克制小箭头（默认严格关闭） */
+  /** @deprecated v1.2.0 起不再渲染尾随箭头，仅保留类型兼容 */
   trailingArrow?: boolean;
   fullWidth?: boolean;
   /** 可选胶囊圆角风格 */
@@ -40,8 +40,10 @@ export function Button({
   loadingLabel = "处理中…",
   leadingIcon,
   trailingIcon,
-  arrow = false,
-  trailingArrow = false,
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  arrow: _arrow = false,
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  trailingArrow: _trailingArrow = false,
   fullWidth = false,
   pill = false,
   disabled = false,
@@ -52,7 +54,6 @@ export function Button({
   ...rest
 }: ButtonProps) {
   const isDisabled = disabled || pending;
-  const showArrow = Boolean(arrow || trailingArrow);
 
   return (
     <button
@@ -87,14 +88,6 @@ export function Button({
           {leadingIcon ? <Icon name={leadingIcon} size="inline" /> : null}
           <span className="lk-btn-label">{children}</span>
           {trailingIcon ? <Icon name={trailingIcon} size="inline" /> : null}
-          {showArrow ? (
-            <ArrowRight
-              className="lk-btn-arrow"
-              size={14}
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
-          ) : null}
         </>
       )}
     </button>
