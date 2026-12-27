@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatBytes } from "../lib/apiM4";
-import type { InsightsCountry, InsightsEdgeNode } from "../lib/apiM6";
+import { formatSharePct, type InsightsCountry, type InsightsEdgeNode } from "../lib/apiM6";
 import { getGlobeLandDots, useGeoTheme } from "./geoBasemap";
 
 const DEG2RAD = Math.PI / 180;
@@ -168,26 +168,13 @@ export function GlobeTrafficMap({
     let width = 360;
     let height = 340;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
-
-    const resize = () => {
-      const rect = wrap.getBoundingClientRect();
-      width = Math.max(240, Math.floor(rect.width));
-      height = Math.max(280, Math.floor(rect.height));
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = width * dpr;
-      canvas.height = height * dpr;
-      canvas.style.width = `${width}px`;
-      canvas.style.height = `${height}px`;
-    };
-    resize();
-
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
-    ro?.observe(wrap);
-
+    let lastW = 0;
+    let lastH = 0;
+    let lastDpr = 0;
     let rafId = 0;
     let lastTs = performance.now();
 
-    const draw = (ts: number) => {
+    const draw = (ts: number, scheduleNext = true) => {
       const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
       lastTs = ts;
       const st = stateRef.current;
@@ -443,17 +430,40 @@ export function GlobeTrafficMap({
       }
 
       ctx.restore();
-      if (!st.reducedMotion || st.dragging || Math.abs(st.velY) > 0.0001 || Math.abs(st.velX) > 0.0001) {
-        rafId = window.requestAnimationFrame(draw);
+      if (scheduleNext && (!st.reducedMotion || st.dragging || Math.abs(st.velY) > 0.0001 || Math.abs(st.velX) > 0.0001)) {
+        rafId = window.requestAnimationFrame((nextTs) => draw(nextTs, true));
       }
     };
 
-    rafId = window.requestAnimationFrame(draw);
+    const resize = () => {
+      // 仅读取不含 border 的内容区尺寸，绝不写回 canvas.style.height，彻底避免 ResizeObserver 死循环膨胀
+      const nextW = Math.max(240, Math.floor(wrap.clientWidth));
+      const nextH = Math.max(280, Math.floor(wrap.clientHeight));
+      const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (nextW === lastW && nextH === lastH && nextDpr === lastDpr) {
+        return;
+      }
+      width = nextW;
+      height = nextH;
+      dpr = nextDpr;
+      lastW = nextW;
+      lastH = nextH;
+      lastDpr = nextDpr;
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      // 尺寸变更会清空 canvas 缓冲，立即同步重绘一帧防止闪黑
+      draw(performance.now(), false);
+    };
+
+    resize();
+    draw(performance.now(), true);
+
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
+    ro?.observe(wrap);
 
     const requestRedraw = () => {
       if (stateRef.current.reducedMotion) {
-        window.cancelAnimationFrame(rafId);
-        rafId = window.requestAnimationFrame(draw);
+        draw(performance.now(), false);
       }
     };
     const themeListener = () => requestRedraw();
@@ -485,8 +495,7 @@ export function GlobeTrafficMap({
   return (
     <div
       ref={wrapRef}
-      className={`dash-globe-well select-none ${className ?? ""}`}
-      style={{ minHeight: 332 }}
+      className={`dash-globe-well h-[340px] w-full overflow-hidden select-none ${className ?? ""}`}
       onPointerDown={(e) => {
         stateRef.current.dragging = true;
         stateRef.current.lastX = e.clientX;
@@ -548,7 +557,7 @@ export function GlobeTrafficMap({
     >
       <canvas
         ref={canvasRef}
-        className="block h-full w-full cursor-grab active:cursor-grabbing"
+        className="absolute inset-0 block h-full w-full cursor-grab active:cursor-grabbing"
         role="img"
         aria-label="全球访问链路 3D 交互地球仪，支持拖拽旋转与悬停查看国家流量"
       />
@@ -591,7 +600,7 @@ export function GlobeTrafficMap({
               {hovered.country.name_zh || hovered.country.code}
             </span>
             <span className="lk-tabular rounded bg-[var(--tone-blue-bg)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--tone-blue-fg)]">
-              {(hovered.country.share * 100).toFixed(1)}%
+              {formatSharePct(hovered.country.share)}
             </span>
           </div>
           <div className="lk-tabular space-y-0.5 text-[11.5px] text-[var(--muted)]">

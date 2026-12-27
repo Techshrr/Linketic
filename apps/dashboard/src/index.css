@@ -73,7 +73,7 @@
 
   /* -------- Inset Panel 嵌入式工作台框架（Linear / Dub 架构） -------- */
   .dash-app {
-    --dash-sidebar-w: 232px;
+    --dash-sidebar-w: 248px;
     display: grid;
     grid-template-columns: var(--dash-sidebar-w) minmax(0, 1fr);
     min-height: 100vh;
@@ -106,14 +106,14 @@
   }
 
   .dash-ws-switcher-wrap {
-    padding: 2px 12px 10px;
+    padding: 2px 10px 10px;
   }
 
   .dash-ws-switcher-box {
     border-radius: 10px;
     border: 1px solid var(--line);
     background: color-mix(in srgb, var(--surface) 76%, transparent);
-    padding: 8px 10px;
+    padding: 8px;
     box-shadow: var(--inner-highlight);
   }
 

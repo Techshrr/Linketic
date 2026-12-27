@@ -1,7 +1,29 @@
 import { useMemo, useState } from "react";
 import { formatBytes } from "../lib/apiM4";
-import type { InsightsCountry, InsightsEdgeNode, InsightsProvince } from "../lib/apiM6";
+import {
+  clampSharePct,
+  formatSharePct,
+  type InsightsCountry,
+  type InsightsEdgeNode,
+  type InsightsProvince,
+} from "../lib/apiM6";
 import { CHINA_PROVINCES, getChinaBgDots, getFlatWorldLandDots, useGeoTheme } from "./geoBasemap";
+
+/** 密集区域省份标签定向偏移，避免上海/浙江/江苏、北京/天津、香港/澳门/广东等相互粘连重叠 */
+const PROVINCE_LABEL_OFFSETS: Record<string, { dx: number; dy: number; anchor: "start" | "middle" | "end" }> = {
+  BJ: { dx: -8, dy: -8, anchor: "end" },
+  TJ: { dx: 10, dy: 4, anchor: "start" },
+  HE: { dx: -10, dy: 6, anchor: "end" },
+  SH: { dx: 12, dy: -6, anchor: "start" },
+  JS: { dx: -10, dy: -8, anchor: "end" },
+  ZJ: { dx: 12, dy: 12, anchor: "start" },
+  AH: { dx: -10, dy: 4, anchor: "end" },
+  GD: { dx: -10, dy: 12, anchor: "end" },
+  HK: { dx: 12, dy: 2, anchor: "start" },
+  MO: { dx: -8, dy: 14, anchor: "end" },
+  TW: { dx: 10, dy: 2, anchor: "start" },
+  HI: { dx: 0, dy: 14, anchor: "middle" },
+};
 
 interface TooltipItem {
   code: string;
@@ -93,6 +115,70 @@ export function RegionGeoMap({
   );
   const maxProvinceTotal = Math.max(1, sortedProvinces[0]?.total ?? 1);
 
+  // 按访问量降序预计算省级标签位置并做矩形碰撞躲避，确保邻近省份文字不重叠
+  const visibleProvinceLabels = useMemo(() => {
+    const placedBoxes: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+    const labelMap = new Map<string, { x: number; y: number; anchor: "start" | "middle" | "end"; text: string }>();
+
+    const activeProvList = sortedProvinces.slice(0, 8);
+    const activeCodes = new Set(activeProvList.map((p) => p.code.toUpperCase()));
+    const activeNames = new Set(activeProvList.map((p) => p.name_zh));
+
+    const candidates = CHINA_PROVINCES.map((ref) => {
+      const data = provinceMap.get(ref.code) ?? provinceMap.get(ref.name_zh);
+      if (!data || data.total <= 0) return null;
+      const ratio = data.total / maxProvinceTotal;
+      const isSelected = selectedProv === data.code;
+      const isTop = activeCodes.has(ref.code) || activeNames.has(ref.name_zh);
+      if (!isSelected && !(isTop && ratio >= 0.12)) return null;
+      return { ref, data, ratio, isSelected };
+    })
+      .filter((item): item is NonNullable<typeof item> => item !== null)
+      .sort((a, b) => {
+        if (a.isSelected !== b.isSelected) return a.isSelected ? -1 : 1;
+        return b.data.total - a.data.total;
+      });
+
+    for (const item of candidates) {
+      const { ref, data, ratio, isSelected } = item;
+      const p = projectChina(ref.lat, ref.lng);
+      const r = (isSelected ? 8 : 5.5) + Math.sqrt(ratio) * 14;
+      const text = data.name_zh || ref.name_zh;
+      const estW = Math.max(22, text.length * 10.5);
+      const estH = 13;
+
+      const preferred = PROVINCE_LABEL_OFFSETS[ref.code];
+      const fallbackDirs: Array<{ dx: number; dy: number; anchor: "start" | "middle" | "end" }> = [
+        ...(preferred ? [preferred] : []),
+        { dx: 0, dy: -(r + 5), anchor: "middle" },
+        { dx: r + 5, dy: 3, anchor: "start" },
+        { dx: -(r + 5), dy: 3, anchor: "end" },
+        { dx: 0, dy: r + 12, anchor: "middle" },
+      ];
+
+      for (const dir of fallbackDirs) {
+        const lx = p.x + dir.dx;
+        const ly = p.y + dir.dy;
+        let x1 = lx - estW / 2;
+        if (dir.anchor === "start") x1 = lx;
+        if (dir.anchor === "end") x1 = lx - estW;
+        const box = { x1: x1 - 2, y1: ly - estH + 1, x2: x1 + estW + 2, y2: ly + 3 };
+
+        const clampedOk = box.x1 >= 6 && box.x2 <= 554 && box.y1 >= 6 && box.y2 <= 284;
+        const collides = placedBoxes.some(
+          (b) => !(box.x2 < b.x1 || box.x1 > b.x2 || box.y2 < b.y1 || box.y1 > b.y2),
+        );
+        if ((clampedOk && !collides) || isSelected) {
+          placedBoxes.push(box);
+          labelMap.set(ref.code, { x: lx, y: ly, anchor: dir.anchor, text });
+          break;
+        }
+      }
+    }
+
+    return labelMap;
+  }, [sortedProvinces, provinceMap, maxProvinceTotal, selectedProv]);
+
   const activeKey = mode === "global" ? selectedCode : selectedProv;
   const setActiveKey = (code: string | null) => {
     if (mode === "global") {
@@ -117,7 +203,6 @@ export function RegionGeoMap({
           share: p.share,
         }));
 
-  const maxRankTotal = Math.max(1, rankingItems[0]?.total ?? 1);
   const edgePt = projectWorld(edgeNode.lat, edgeNode.lng);
 
   return (
@@ -318,21 +403,30 @@ export function RegionGeoMap({
                         stroke={isActive ? (isDark ? "#e0f2fe" : "#0c4a6e") : isDark ? "#0b111c" : "#ffffff"}
                         strokeWidth={isActive ? 2 : 1.2}
                       />
-                      {ratio >= 0.25 || isActive ? (
-                        <text
-                          x={p.x}
-                          y={p.y - r - 4}
-                          textAnchor="middle"
-                          fontSize="10"
-                          fontWeight="600"
-                          fill={isDark ? "#e2e8f0" : "#1e293b"}
-                        >
-                          {data.name_zh || ref.name_zh}
-                        </text>
-                      ) : null}
                     </g>
                   );
                 })}
+
+                {/* 顶层独立渲染省份文字标签，配合偏移与碰撞躲避避免重叠粘连 */}
+                <g className="pointer-events-none">
+                  {Array.from(visibleProvinceLabels.entries()).map(([code, lbl]) => (
+                    <text
+                      key={code}
+                      x={lbl.x}
+                      y={lbl.y}
+                      textAnchor={lbl.anchor}
+                      fontSize="10.5"
+                      fontWeight="600"
+                      paintOrder="stroke"
+                      stroke={isDark ? "#0d1117" : "#f8fafc"}
+                      strokeWidth="3"
+                      strokeLinejoin="round"
+                      fill={isDark ? "#e2e8f0" : "#1e293b"}
+                    >
+                      {lbl.text}
+                    </text>
+                  ))}
+                </g>
               </>
             )}
           </svg>
@@ -363,7 +457,7 @@ export function RegionGeoMap({
               <div className="mb-1 flex items-center justify-between gap-2">
                 <span className="font-semibold text-[var(--fg)]">{hovered.name}</span>
                 <span className="lk-tabular rounded bg-[var(--tone-blue-bg)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--tone-blue-fg)]">
-                  {(hovered.share * 100).toFixed(1)}%
+                  {formatSharePct(hovered.share)}
                 </span>
               </div>
               <div className="lk-tabular space-y-0.5 text-[11.5px] text-[var(--muted)]">
@@ -407,7 +501,8 @@ export function RegionGeoMap({
             ) : (
               <ul className="space-y-2">
                 {rankingItems.map((item) => {
-                  const barPct = Math.max(4, Math.round((item.total / maxRankTotal) * 100));
+                  const clamped = clampSharePct(item.share);
+                  const barPct = clamped > 0 ? Math.max(2, clamped) : 0;
                   const isActive = activeKey === item.code;
                   return (
                     <li key={item.code}>
@@ -423,7 +518,7 @@ export function RegionGeoMap({
                         <div className="mb-1 flex items-center justify-between gap-2 text-xs">
                           <span className="truncate font-medium text-[var(--fg)]">{item.name}</span>
                           <span className="lk-tabular shrink-0 text-[var(--muted)]">
-                            {item.total.toLocaleString()} · {(item.share * 100).toFixed(1)}%
+                            {item.total.toLocaleString()} · {formatSharePct(item.share)}
                           </span>
                         </div>
                         <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">

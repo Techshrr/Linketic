@@ -220,12 +220,16 @@ export function DevelopersPage() {
                     授权权限范围（遵循最小权限原则，按需勾选）
                   </legend>
                   <div className="grid gap-2 sm:grid-cols-2">
-                    {SCOPE_OPTIONS.map((opt) => {
+                    {SCOPE_OPTIONS.map((opt, idx) => {
                       const checked = selectedScopes.includes(opt.key);
+                      const isLoneLast =
+                        SCOPE_OPTIONS.length % 2 === 1 && idx === SCOPE_OPTIONS.length - 1;
                       return (
                         <label
                           key={opt.key}
                           className={`flex cursor-pointer items-start gap-3 rounded-[10px] border px-3.5 py-3 transition-[background-color,border-color] duration-150 ${
+                            isLoneLast ? "sm:col-span-2" : ""
+                          } ${
                             checked
                               ? "border-[var(--tone-blue-border)] bg-[var(--tone-blue-bg)]"
                               : "border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--surface-subtle)]"

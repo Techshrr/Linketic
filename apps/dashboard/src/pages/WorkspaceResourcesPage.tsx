@@ -318,7 +318,7 @@ export function WorkspaceResourcesPage() {
       key: "title",
       header: "标题 / 别名",
       render: (item) => (
-        <div className="max-w-[240px]">
+        <div className="max-w-[220px]">
           <Link
             to="/w/$slug/resources/$id"
             params={{ slug: currentWorkspace.slug, id: item.id }}
@@ -333,7 +333,7 @@ export function WorkspaceResourcesPage() {
     {
       key: "short_url",
       header: "短网址",
-      render: (item) => <div className="min-w-[200px] max-w-[300px]">{renderCopyAction(item)}</div>,
+      render: (item) => <div className="min-w-[300px] max-w-[380px]">{renderCopyAction(item)}</div>,
     },
     {
       key: "status",
