@@ -450,16 +450,30 @@ function readableToBytes(rawValue: string, unit: ByteUnit): number {
 }
 
 const LIMIT_FIELDS: Array<{ key: string; label: string; unit: string; isBytes?: boolean }> = [
-  { key: "creations", label: "月创建配额（条 / 月）", unit: "条 / 月" },
+  { key: "creations", label: "月创建配额（条）", unit: "条 / 月" },
   { key: "bytes_stored", label: "存储容量上限", unit: "GB", isBytes: true },
   { key: "bytes_file", label: "单文件上限", unit: "MB", isBytes: true },
-  { key: "bytes_egress", label: "月出站流量上限", unit: "GB", isBytes: true },
-  { key: "domains", label: "自定义域名数（个）", unit: "个" },
-  { key: "bio", label: "个人主页数（个）", unit: "个" },
-  { key: "days", label: "统计保留天数（天）", unit: "天" },
-  { key: "seats", label: "团队席位数（人）", unit: "人" },
-  { key: "rpm", label: "API 速率上限（次 / 分钟）", unit: "次 / 分钟" },
+  { key: "bytes_egress", label: "月出站流量", unit: "GB", isBytes: true },
+  { key: "domains", label: "自定义域名（个）", unit: "个" },
+  { key: "bio", label: "个人主页（个）", unit: "个" },
+  { key: "days", label: "统计保留（天）", unit: "天" },
+  { key: "seats", label: "团队席位（人）", unit: "人" },
+  { key: "rpm", label: "API 速率（次/分）", unit: "次 / 分钟" },
 ];
+
+function getPlanRevision(p: PlanItem): number {
+  const raw =
+    (p as PlanItem & { version?: number }).revision ??
+    (p as PlanItem & { version?: number }).version;
+  return typeof raw === "number" && Number.isFinite(raw) ? raw : 1;
+}
+
+function getPlanWorkspaceCount(p: PlanItem): number {
+  const raw =
+    (p as PlanItem & { active_workspaces?: number }).workspace_count ??
+    (p as PlanItem & { active_workspaces?: number }).active_workspaces;
+  return typeof raw === "number" && Number.isFinite(raw) ? raw : 0;
+}
 
 const BOOL_CAPS: Array<{ key: string; label: string; desc: string }> = [
   { key: "smart", label: "智能路由规则", desc: "支持地区/设备/语言条件分流" },
@@ -594,8 +608,8 @@ export function PlansSettingsPage() {
                   className="adm-plan-tab"
                 >
                   <span className="text-sm font-semibold text-[var(--fg)]">{PLAN_LABELS[p.tier] ?? p.tier}</span>
-                  <span className="lk-tabular text-xs text-[var(--muted)]">修订版本 v{p.revision}</span>
-                  <span className="lk-tabular text-xs text-[var(--muted)]">当前空间：{p.workspace_count}</span>
+                  <span className="lk-tabular text-xs text-[var(--muted)]">修订版本 v{getPlanRevision(p)}</span>
+                  <span className="lk-tabular text-xs text-[var(--muted)]">当前空间：{getPlanWorkspaceCount(p)}</span>
                 </button>
               ))}
             </div>
@@ -614,8 +628,8 @@ export function PlansSettingsPage() {
                         const numericBytes = typeof val === "number" && Number.isFinite(val) ? val : 0;
                         return (
                           <div key={lf.key} className="space-y-1.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-medium text-[var(--fg)]">{lf.label}</span>
+                            <div className="flex min-h-[20px] items-center justify-between gap-2">
+                              <span className="truncate whitespace-nowrap text-xs font-medium text-[var(--fg)]">{lf.label}</span>
                               <label className="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap text-xs text-[var(--muted)]">
                                 <input
                                   type="checkbox"
@@ -641,11 +655,16 @@ export function PlansSettingsPage() {
                                 <span>不限</span>
                               </label>
                             </div>
-                            <div className="flex items-center gap-2">
-                              <TextInput
+                            <div
+                              className="adm-unit-group"
+                              data-disabled={!canEdit || isUnlimited ? "true" : undefined}
+                              title={!isUnlimited ? `精确值：${numericBytes.toLocaleString()} 字节（十进制）` : "无固定上限"}
+                            >
+                              <input
                                 type="number"
                                 step="any"
                                 min="0"
+                                aria-label={lf.label}
                                 disabled={!canEdit || isUnlimited}
                                 value={displayVal}
                                 placeholder={isUnlimited ? "无固定上限" : "输入数值"}
@@ -657,40 +676,34 @@ export function PlansSettingsPage() {
                                     [lf.key]: readableToBytes(nextStr, unit),
                                   }));
                                 }}
-                                className="min-w-0 flex-1"
+                                className="adm-unit-input"
                               />
-                              <div className="w-[78px] shrink-0">
-                                <Select
-                                  aria-label={`${lf.label}单位`}
-                                  disabled={!canEdit || isUnlimited}
-                                  value={unit}
-                                  onChange={(e) => {
-                                    const nextUnit = e.target.value as ByteUnit;
-                                    setByteUnits((prev) => ({ ...prev, [lf.key]: nextUnit }));
-                                    setLimitsDraft((prev) => ({
-                                      ...prev,
-                                      [lf.key]: readableToBytes(byteValues[lf.key] ?? "0", nextUnit),
-                                    }));
-                                  }}
-                                >
-                                  <option value="MB">MB</option>
-                                  <option value="GB">GB</option>
-                                  <option value="TB">TB</option>
-                                </Select>
-                              </div>
+                              <select
+                                aria-label={`${lf.label}单位`}
+                                disabled={!canEdit || isUnlimited}
+                                value={unit}
+                                onChange={(e) => {
+                                  const nextUnit = e.target.value as ByteUnit;
+                                  setByteUnits((prev) => ({ ...prev, [lf.key]: nextUnit }));
+                                  setLimitsDraft((prev) => ({
+                                    ...prev,
+                                    [lf.key]: readableToBytes(byteValues[lf.key] ?? "0", nextUnit),
+                                  }));
+                                }}
+                                className="adm-unit-select"
+                              >
+                                <option value="MB">MB</option>
+                                <option value="GB">GB</option>
+                                <option value="TB">TB</option>
+                              </select>
                             </div>
-                            {!isUnlimited ? (
-                              <p className="lk-tabular whitespace-nowrap text-[11px] text-[var(--muted)]">
-                                {numericBytes.toLocaleString()} 字节
-                              </p>
-                            ) : null}
                           </div>
                         );
                       }
                       return (
                         <div key={lf.key} className="space-y-1.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-medium text-[var(--fg)]">{lf.label}</span>
+                          <div className="flex min-h-[20px] items-center justify-between gap-2">
+                            <span className="truncate whitespace-nowrap text-xs font-medium text-[var(--fg)]">{lf.label}</span>
                             <label className="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap text-xs text-[var(--muted)]">
                               <input
                                 type="checkbox"
@@ -785,7 +798,7 @@ export function PlansSettingsPage() {
                 <section className="adm-panel space-y-3 p-6">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-sm font-semibold text-[var(--fg)]">前台定价预览</h2>
-                    <StatusBadge tone="brand" label={`${activePlan.workspace_count} 个空间`} />
+                    <StatusBadge tone="brand" label={`${getPlanWorkspaceCount(activePlan)} 个空间`} />
                   </div>
                   <div className="space-y-1.5 border-t border-[var(--line)] pt-3">
                     <div className="text-sm font-semibold text-[var(--fg)]">{PLAN_LABELS[activePlan.tier] ?? activePlan.tier}</div>

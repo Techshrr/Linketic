@@ -496,9 +496,9 @@ export function OverviewPage() {
                         <div className="truncate font-medium text-[var(--fg)]">{t.title}</div>
                         <div className="lk-mono text-xs text-[var(--muted)]">{t.ticket_no}</div>
                       </div>
-                      <div className="flex shrink-0 items-center gap-3">
+                      <div className="adm-ticket-meta flex shrink-0 items-center gap-4">
                         <StatusBadge tone={st.tone} label={st.label} />
-                        <span className="lk-tabular hidden text-xs text-[var(--muted)] sm:inline">
+                        <span className="lk-tabular hidden min-w-[84px] text-right text-xs text-[var(--muted)] sm:inline">
                           {formatTime(t.updated_at)}
                         </span>
                       </div>

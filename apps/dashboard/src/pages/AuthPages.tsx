@@ -475,24 +475,26 @@ export function AuthNextStepView({
               )}
             </Field>
           ) : null}
-          <label className="flex cursor-pointer items-start gap-2.5 text-sm leading-snug text-[var(--fg)]">
-            <input
-              type="checkbox"
-              className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
-              checked={agreeTerms}
-              onChange={(e) => setAgreeTerms(e.target.checked)}
-            />
-            <span>我已阅读并同意服务条款与隐私告知。</span>
-          </label>
-          <label className="flex cursor-pointer items-start gap-2.5 text-xs leading-snug text-[var(--muted)]">
-            <input
-              type="checkbox"
-              className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
-              checked={marketing}
-              onChange={(e) => setMarketing(e.target.checked)}
-            />
-            <span>接收产品更新通知</span>
-          </label>
+          <div className="space-y-2.5">
+            <label className="flex cursor-pointer items-center gap-2.5 text-[13px] leading-5 text-[var(--fg)]">
+              <input
+                type="checkbox"
+                className="h-4 w-4 shrink-0 rounded-[4px] accent-[var(--brand)]"
+                checked={agreeTerms}
+                onChange={(e) => setAgreeTerms(e.target.checked)}
+              />
+              <span>我已阅读并同意服务条款与隐私告知。</span>
+            </label>
+            <label className="flex cursor-pointer items-center gap-2.5 text-[13px] leading-5 text-[var(--muted)]">
+              <input
+                type="checkbox"
+                className="h-4 w-4 shrink-0 rounded-[4px] accent-[var(--brand)]"
+                checked={marketing}
+                onChange={(e) => setMarketing(e.target.checked)}
+              />
+              <span>接收产品更新通知</span>
+            </label>
+          </div>
           <Button type="submit" variant="primary" fullWidth pending={submitting} loadingLabel="创建中…">
             创建账号并继续
           </Button>

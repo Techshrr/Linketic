@@ -998,65 +998,66 @@ function RegisterPage() {
             }}
           />
 
-          <div ref={termsWrapRef} className={fieldErrors.terms ? "lk-field-invalid space-y-1" : "space-y-1"}>
-            <label className="flex cursor-pointer items-start gap-2.5 text-sm leading-snug text-[var(--fg)]">
-              <input
-                ref={termsRef}
-                type="checkbox"
-                className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
-                checked={agreeTerms}
-                aria-invalid={fieldErrors.terms ? true : undefined}
-                onChange={(e) => {
-                  setAgreeTerms(e.target.checked);
-                  if (e.target.checked && fieldErrors.terms) {
-                    setFieldErrors((prev) => {
-                      const copy = { ...prev };
-                      delete copy.terms;
-                      return copy;
-                    });
-                  }
-                }}
-              />
-              <span>
-                我已阅读并同意
-                <a
-                  href={getWebLegalUrl("terms", meta)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title={termsDoc ? `当前生效版本：${termsDoc.version}` : undefined}
-                  className="mx-1 font-medium text-[var(--accent-ink)] underline underline-offset-2"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  服务条款
-                </a>
-                与
-                <a
-                  href={getWebLegalUrl("privacy", meta)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title={privacyDoc ? `当前生效版本：${privacyDoc.version}` : undefined}
-                  className="mx-1 font-medium text-[var(--accent-ink)] underline underline-offset-2"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  隐私告知
-                </a>
-                。
-              </span>
-            </label>
-            {fieldErrors.terms ? (
-              <p className="text-xs text-[var(--danger)]" role="alert">{fieldErrors.terms}</p>
-            ) : null}
-          </div>
+          <div className="space-y-2.5">
+            <div ref={termsWrapRef} className={fieldErrors.terms ? "lk-field-invalid space-y-1" : "space-y-1"}>
+              <label className="flex cursor-pointer items-center gap-2.5 text-[13px] leading-5 text-[var(--fg)]">
+                <input
+                  ref={termsRef}
+                  type="checkbox"
+                  className="h-4 w-4 shrink-0 rounded-[4px] accent-[var(--brand)]"
+                  checked={agreeTerms}
+                  aria-invalid={fieldErrors.terms ? true : undefined}
+                  onChange={(e) => {
+                    setAgreeTerms(e.target.checked);
+                    if (e.target.checked && fieldErrors.terms) {
+                      setFieldErrors((prev) => {
+                        const copy = { ...prev };
+                        delete copy.terms;
+                        return copy;
+                      });
+                    }
+                  }}
+                />
+                <span>
+                  我已阅读并同意
+                  <a
+                    href={getWebLegalUrl("terms", meta)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={termsDoc ? `当前生效版本：${termsDoc.version}` : undefined}
+                    className="mx-1 font-medium text-[var(--accent-ink)] underline underline-offset-2"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    服务条款
+                  </a>
+                  与
+                  <a
+                    href={getWebLegalUrl("privacy", meta)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={privacyDoc ? `当前生效版本：${privacyDoc.version}` : undefined}
+                    className="ml-1 font-medium text-[var(--accent-ink)] underline underline-offset-2"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    隐私告知
+                  </a>。
+                </span>
+              </label>
+              {fieldErrors.terms ? (
+                <p className="text-xs text-[var(--danger)]" role="alert">{fieldErrors.terms}</p>
+              ) : null}
+            </div>
 
-          <label className="flex cursor-pointer items-start gap-2.5 text-xs leading-snug text-[var(--muted)]">
-            <input
-              type="checkbox"
-              className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
-              checked={marketingOptIn}
-              onChange={(e) => setMarketingOptIn(e.target.checked)}
-            />
-            <span>接收产品更新通知</span>
-          </label>
+            <label className="flex cursor-pointer items-center gap-2.5 text-[13px] leading-5 text-[var(--muted)]">
+              <input
+                type="checkbox"
+                className="h-4 w-4 shrink-0 rounded-[4px] accent-[var(--brand)]"
+                checked={marketingOptIn}
+                onChange={(e) => setMarketingOptIn(e.target.checked)}
+              />
+              <span>接收产品更新通知</span>
+            </label>
+          </div>
 
           <Button
             type="submit"
@@ -1065,7 +1066,6 @@ function RegisterPage() {
             pending={submitting}
             loadingLabel="提交中…"
             data-incomplete={!isRegComplete ? "true" : undefined}
-            className={!isRegComplete ? "lk-btn-incomplete" : undefined}
           >
             创建账号并继续
           </Button>

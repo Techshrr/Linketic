@@ -424,21 +424,29 @@ export function GlobeTrafficMap({
       ctx.lineWidth = 1.15;
       ctx.stroke();
 
-      // 7. 带动态流光粒子的 3D 球面连接光弧
+      // 7. 带动态流光粒子的 3D 球面连接光弧（严格裁剪在球面内，地平线前平滑淡出）
+      const HORIZON = Math.PI * 0.485;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius - 0.5, 0, TWO_PI);
+      ctx.clip();
+
       for (const arc of cur.arcs) {
         const interp = geoInterpolate(arc.from, arc.to);
         const isArcActive = Boolean(
           selectedUpper && arc.destCode.toUpperCase() === selectedUpper,
         );
-        const steps = 40;
-        const pts: Array<[number, number] | null> = [];
+        const steps = 44;
+        const pts: Array<{ x: number; y: number; fade: number } | null> = [];
         const arcDist = geoDistance(arc.from, arc.to);
-        const lift = Math.min(0.28, 0.06 + arcDist * 0.11);
+        const lift = Math.min(0.10, 0.025 + arcDist * 0.04);
+        let validCount = 0;
 
         for (let i = 0; i <= steps; i++) {
           const t = i / steps;
           const lonLat = interp(t);
-          if (geoDistance(lonLat, centerGeo) > Math.PI * 0.52) {
+          const dist = geoDistance(lonLat, centerGeo);
+          if (dist >= HORIZON) {
             pts.push(null);
             continue;
           }
@@ -447,39 +455,47 @@ export function GlobeTrafficMap({
             pts.push(null);
             continue;
           }
-          // 在球面法线方向抬起形成立体 3D 弧度
+          const fade = Math.min(1, Math.max(0, (HORIZON - dist) / 0.22));
+          // 在球面法线方向微拱形成立体 3D 弧度，避免甩出球面外
           const elevation = Math.sin(t * Math.PI) * lift;
           const dx = projected[0] - cx;
           const dy = projected[1] - cy;
-          pts.push([cx + dx * (1 + elevation), cy + dy * (1 + elevation)]);
+          pts.push({ x: cx + dx * (1 + elevation), y: cy + dy * (1 + elevation), fade });
+          validCount++;
         }
 
-        // 画基础弧线轨迹
-        ctx.beginPath();
-        let started = false;
-        for (const p of pts) {
-          if (!p) {
-            started = false;
-            continue;
-          }
-          if (!started) {
-            ctx.moveTo(p[0], p[1]);
-            started = true;
-          } else {
-            ctx.lineTo(p[0], p[1]);
-          }
-        }
-        if (cur.isDark) {
-          ctx.strokeStyle = isArcActive
-            ? "rgba(251, 191, 36, 0.78)"
-            : `rgba(56, 189, 248, ${0.28 + arc.weight * 0.25})`;
-        } else {
-          ctx.strokeStyle = isArcActive
-            ? "rgba(30, 64, 175, 0.85)"
-            : `rgba(37, 99, 235, ${0.28 + arc.weight * 0.28})`;
-        }
+        // 跳过有效采样过少的边缘碎段
+        if (validCount < 4) continue;
+
+        // 逐段绘制基础弧线轨迹并按地平线距离平滑淡出
+        const baseAlpha = cur.isDark
+          ? isArcActive
+            ? 0.78
+            : 0.28 + arc.weight * 0.25
+          : isArcActive
+            ? 0.85
+            : 0.28 + arc.weight * 0.28;
         ctx.lineWidth = isArcActive ? 1.65 : 1.05;
-        ctx.stroke();
+        ctx.lineCap = "round";
+        for (let i = 1; i < pts.length; i++) {
+          const p0 = pts[i - 1];
+          const p1 = pts[i];
+          if (!p0 || !p1) continue;
+          const segFade = Math.min(p0.fade, p1.fade);
+          if (segFade <= 0.02) continue;
+          const a = baseAlpha * segFade;
+          ctx.beginPath();
+          ctx.moveTo(p0.x, p0.y);
+          ctx.lineTo(p1.x, p1.y);
+          ctx.strokeStyle = cur.isDark
+            ? isArcActive
+              ? `rgba(251, 191, 36, ${a})`
+              : `rgba(56, 189, 248, ${a})`
+            : isArcActive
+              ? `rgba(30, 64, 175, ${a})`
+              : `rgba(37, 99, 235, ${a})`;
+          ctx.stroke();
+        }
 
         // 动态流光粒子彗尾
         if (!st.reducedMotion) {
@@ -492,18 +508,19 @@ export function GlobeTrafficMap({
             if (t0 < 0 || t1 > 1 || t1 < 0) continue;
             const ll0 = interp(t0);
             const ll1 = interp(t1);
-            if (
-              geoDistance(ll0, centerGeo) > Math.PI * 0.52 ||
-              geoDistance(ll1, centerGeo) > Math.PI * 0.52
-            ) {
-              continue;
-            }
+            const d0 = geoDistance(ll0, centerGeo);
+            const d1 = geoDistance(ll1, centerGeo);
+            if (d0 >= HORIZON || d1 >= HORIZON) continue;
             const p0 = projection(ll0);
             const p1 = projection(ll1);
             if (!p0 || !p1) continue;
+            const f0 = Math.min(1, Math.max(0, (HORIZON - d0) / 0.22));
+            const f1 = Math.min(1, Math.max(0, (HORIZON - d1) / 0.22));
+            const segFade = Math.min(f0, f1);
+            if (segFade <= 0.04) continue;
             const e0 = Math.sin(t0 * Math.PI) * lift;
             const e1 = Math.sin(t1 * Math.PI) * lift;
-            const alpha = (s + 1) / segs;
+            const alpha = ((s + 1) / segs) * segFade;
             ctx.beginPath();
             ctx.moveTo(cx + (p0[0] - cx) * (1 + e0), cy + (p0[1] - cy) * (1 + e0));
             ctx.lineTo(cx + (p1[0] - cx) * (1 + e1), cy + (p1[1] - cy) * (1 + e1));
@@ -512,34 +529,44 @@ export function GlobeTrafficMap({
                 ? `rgba(253, 224, 71, ${alpha})`
                 : `rgba(125, 211, 252, ${alpha * 0.95})`
               : `rgba(29, 78, 216, ${alpha * 0.92})`;
-            ctx.lineWidth = (isArcActive ? 2.4 : 1.9) * (0.4 + 0.6 * alpha);
+            ctx.lineWidth = (isArcActive ? 2.4 : 1.9) * (0.4 + 0.6 * ((s + 1) / segs));
             ctx.lineCap = "round";
             ctx.stroke();
           }
 
           // 粒子亮核
           const headLL = interp(headT);
-          if (geoDistance(headLL, centerGeo) <= Math.PI * 0.5) {
-            const hp = projection(headLL);
-            if (hp) {
-              const he = Math.sin(headT * Math.PI) * lift;
-              const hx = cx + (hp[0] - cx) * (1 + he);
-              const hy = cy + (hp[1] - cy) * (1 + he);
-              ctx.beginPath();
-              ctx.arc(hx, hy, isArcActive ? 3.1 : 2.3, 0, TWO_PI);
-              ctx.fillStyle = cur.isDark ? (isArcActive ? "#fde047" : "#e0f2fe") : "#ffffff";
-              ctx.fill();
+          const hd = geoDistance(headLL, centerGeo);
+          if (hd < HORIZON) {
+            const hFade = Math.min(1, Math.max(0, (HORIZON - hd) / 0.22));
+            if (hFade >= 0.08) {
+              const hp = projection(headLL);
+              if (hp) {
+                const he = Math.sin(headT * Math.PI) * lift;
+                const hx = cx + (hp[0] - cx) * (1 + he);
+                const hy = cy + (hp[1] - cy) * (1 + he);
+                ctx.beginPath();
+                ctx.arc(hx, hy, isArcActive ? 3.1 : 2.3, 0, TWO_PI);
+                ctx.fillStyle = cur.isDark
+                  ? isArcActive
+                    ? `rgba(253, 224, 71, ${hFade})`
+                    : `rgba(224, 242, 254, ${hFade})`
+                  : `rgba(255, 255, 255, ${hFade})`;
+                ctx.fill();
+              }
             }
           }
         }
       }
+
+      ctx.restore();
 
       // 8. 呼吸脉冲发光热点标记
       const nextProjected: ProjectedMarker[] = [];
       for (let i = 0; i < cur.activeCountries.length; i++) {
         const c = cur.activeCountries[i]!;
         const lonLat: [number, number] = [c.lng, c.lat];
-        const visible = geoDistance(lonLat, centerGeo) <= Math.PI * 0.495;
+        const visible = geoDistance(lonLat, centerGeo) <= Math.PI * 0.485;
         const pt = visible ? projection(lonLat) : null;
         if (!visible || !pt) {
           nextProjected.push({ country: c, x: -999, y: -999, r: 0, visible: false });
@@ -550,10 +577,14 @@ export function GlobeTrafficMap({
         const r = (isSel ? 5.2 : 3.2) + ratio * 3.8;
         nextProjected.push({ country: c, x: pt[0], y: pt[1], r, visible: true });
 
-        // 呼吸波纹
+        // 呼吸波纹（裁剪在球面内避免毛边溢出）
         const pulse = st.reducedMotion ? 0.5 : (elapsedSec * 0.95 + i * 0.37) % 1;
         const pulseR = r + pulse * (isSel ? 15 : 10);
         const pulseAlpha = (1 - pulse) * (isSel ? 0.65 : 0.42);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, TWO_PI);
+        ctx.clip();
         ctx.beginPath();
         ctx.arc(pt[0], pt[1], pulseR, 0, TWO_PI);
         ctx.strokeStyle = cur.isDark
@@ -565,6 +596,7 @@ export function GlobeTrafficMap({
             : `rgba(37, 99, 235, ${pulseAlpha})`;
         ctx.lineWidth = isSel ? 1.8 : 1.2;
         ctx.stroke();
+        ctx.restore();
 
         // 柔和发光底圈
         ctx.beginPath();
