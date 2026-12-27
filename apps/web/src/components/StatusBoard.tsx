@@ -212,9 +212,36 @@ function resolveComponentLabel(item: StatusComponentItem): string {
 }
 
 export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
+  const [runtimeLocalPreview, setRuntimeLocalPreview] = useState<boolean>(isLocalPreview);
   const [data, setData] = useState<PublicStatusResponse | null>(null);
   const [phase, setPhase] = useState<"loading" | "ready" | "unavailable">("loading");
   const [refreshing, setRefreshing] = useState(false);
+
+  // 客户端优先按运行时 window.location.hostname 与 runtime-config 判断，避免构建期未传 PUBLIC_SITE_ORIGIN 误标本地预览
+  useEffect(() => {
+    const isLocalHost = (host: string): boolean => {
+      const h = host.trim().toLowerCase();
+      return h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "[::1]";
+    };
+
+    const currentHost = typeof window !== "undefined" ? window.location.hostname : "";
+    if (currentHost) {
+      setRuntimeLocalPreview(isLocalHost(currentHost));
+      return;
+    }
+
+    const rcWebOrigin = (
+      window as Window & { __LINKETIC_CONFIG__?: { webOrigin?: string } }
+    ).__LINKETIC_CONFIG__?.webOrigin;
+    if (typeof rcWebOrigin === "string" && rcWebOrigin.trim()) {
+      try {
+        setRuntimeLocalPreview(isLocalHost(new URL(rcWebOrigin.trim()).hostname));
+        return;
+      } catch {
+        // 忽略非法 URL，保留初始值
+      }
+    }
+  }, []);
 
   const loadStatus = useCallback(async (isManual = false) => {
     if (isManual) setRefreshing(true);
@@ -259,7 +286,7 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
           reason:
             phase === "loading"
               ? undefined
-              : isLocalPreview
+              : runtimeLocalPreview
                 ? "当前环境暂未连接控制面状态接口，不展示模拟可用率"
                 : "实时探测数据源暂时不可达，按透明原则仅显示未知，不展示虚假可用率或 SLA",
         };
@@ -330,7 +357,7 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
                     <StatusBadge
                       tone="ok"
                       icon="ok"
-                      label={isLocalPreview ? "本地可访问" : "正常运行"}
+                      label={runtimeLocalPreview ? "本地可访问" : "正常运行"}
                     />
                   </td>
                   <td className="num">—</td>

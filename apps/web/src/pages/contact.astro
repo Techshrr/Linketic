@@ -3,9 +3,10 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 
 const appOrigin = (import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173").replace(/\/$/, "");
 const ticketsHref = `${appOrigin}/tickets`;
-const siteOrigin = import.meta.env.PUBLIC_SITE_ORIGIN || Astro.site?.toString() || "";
+const explicitSiteOrigin = (import.meta.env.PUBLIC_SITE_ORIGIN || "").trim();
 const isLocalPreview =
-  !siteOrigin || siteOrigin.includes("127.0.0.1") || siteOrigin.includes("localhost");
+  import.meta.env.DEV ||
+  /(^|\/\/)(127\.0\.0\.1|localhost|\[?::1\]?)(:|\/|$)/i.test(explicitSiteOrigin);
 ---
 
 <BaseLayout
