@@ -13,6 +13,7 @@ import {
 import {
   Alert,
   Button,
+  CardGridSkeleton,
   EmptyState,
   Icon,
   Select,
@@ -577,13 +578,19 @@ export function AnalyticsInsightBoard({
           />
         </div>
       ) : insightsQuery.isLoading || !data ? (
-        <div className="space-y-4">
-          <Skeleton width="100%" height={98} radius={14} label="正在加载核心指标" />
-          <div className="grid gap-4 xl:grid-cols-12">
-            <div className="xl:col-span-5"><Skeleton width="100%" height={360} radius={14} /></div>
-            <div className="xl:col-span-7"><Skeleton width="100%" height={360} radius={14} /></div>
+        <div className="space-y-5" role="status" aria-label="正在加载访问统计">
+          <CardGridSkeleton count={4} />
+          <div className="grid gap-5 xl:grid-cols-12">
+            <div className="dash-panel p-4 xl:col-span-5">
+              <Skeleton width="100%" height={336} radius={12} />
+            </div>
+            <div className="dash-panel p-4 xl:col-span-7">
+              <Skeleton width="100%" height={336} radius={12} />
+            </div>
           </div>
-          <Skeleton width="100%" height={260} radius={14} />
+          <div className="dash-panel p-5">
+            <Skeleton width="100%" height={260} radius={10} />
+          </div>
         </div>
       ) : (
         <>
@@ -827,7 +834,7 @@ export function AnalyticsInsightBoard({
                         <stop offset="95%" stopColor="#dc2626" stopOpacity={0} />
                       </linearGradient>
                     </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke={isDark ? "rgba(255,255,255,0.06)" : "rgba(15,23,42,0.06)"} vertical={false} />
+                    <CartesianGrid strokeDasharray="3 3" stroke={isDark ? "rgba(255,255,255,0.06)" : "rgba(9,9,11,0.06)"} vertical={false} />
                     <XAxis
                       dataKey="key"
                       tickFormatter={(val) => formatChartAxisTick(String(val ?? ""), interval)}
@@ -848,8 +855,8 @@ export function AnalyticsInsightBoard({
                     <Tooltip
                       labelFormatter={(label) => formatChartTooltipLabel(String(label ?? ""), interval)}
                       contentStyle={{
-                        backgroundColor: isDark ? "#141821" : "#ffffff",
-                        borderColor: isDark ? "rgba(255,255,255,0.12)" : "rgba(15,23,42,0.1)",
+                        backgroundColor: "var(--surface-elevated)",
+                        borderColor: "var(--line-strong)",
                         borderRadius: "10px",
                         color: "var(--fg)",
                         boxShadow: "var(--shadow-md)",

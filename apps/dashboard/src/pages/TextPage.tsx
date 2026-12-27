@@ -9,9 +9,9 @@ import {
   CopyField,
   EmptyState,
   Field,
+  FormSkeleton,
   PasswordInput,
   Select,
-  Skeleton,
   StatusBadge,
   TextArea,
   TextInput,
@@ -146,9 +146,8 @@ export function TextPage() {
   if (loading) {
     return (
       <DashboardShell title="文本分享">
-        <div className="dash-panel space-y-3 p-6">
-          <Skeleton width="28%" height={20} />
-          <Skeleton lines={5} height={14} />
+        <div className="dash-panel p-6">
+          <FormSkeleton fields={4} />
         </div>
       </DashboardShell>
     );

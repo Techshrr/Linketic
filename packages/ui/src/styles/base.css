@@ -324,9 +324,18 @@ pre,
   .lk-select-chevron,
   .lk-password-toggle:active:not(:disabled),
   .lk-shake,
-  .lk-skip-link {
+  .lk-skip-link,
+  .lk-fade-in,
+  .lk-fade-in-fast,
+  .lk-panel-crossfade,
+  .lk-announcement-banner,
+  .lk-popover-fade,
+  .lk-drawer {
     transform: none !important;
     animation: none !important;
+  }
+  .lk-card-spotlight::before {
+    display: none !important;
   }
   .lk-dialog-backdrop {
     animation: none !important;

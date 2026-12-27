@@ -310,9 +310,9 @@ export function RegionGeoMap({
           share: p.share,
         }));
 
-  const neutralLandFill = isDark ? "#1c2638" : "#e3eaf4";
-  const neutralLandStroke = isDark ? "#2d3c56" : "#c5d2e3";
-  const oceanBg = isDark ? "rgba(11, 16, 26, 0.72)" : "#f3f6fb";
+  const neutralLandFill = isDark ? "#1b1b1f" : "#ececef";
+  const neutralLandStroke = isDark ? "#2c2c34" : "#d4d4d8";
+  const oceanBg = isDark ? "#0c0c0f" : "#f6f6f8";
 
   return (
     <div className="flex h-full flex-col gap-3">
@@ -401,12 +401,12 @@ export function RegionGeoMap({
                         : neutralLandFill;
                       const stroke = isActive || isHovered
                         ? isDark
-                          ? "#e0f2fe"
-                          : "#0f172a"
+                          ? "#fafafa"
+                          : "#09090b"
                         : data
                           ? isDark
-                            ? "rgba(15, 23, 42, 0.5)"
-                            : "rgba(255, 255, 255, 0.72)"
+                            ? "rgba(9, 9, 11, 0.65)"
+                            : "rgba(255, 255, 255, 0.8)"
                           : neutralLandStroke;
 
                       return (
@@ -445,7 +445,8 @@ export function RegionGeoMap({
                       const ratio = c.total / maxCountryTotal;
                       const isActive = activeKey?.toUpperCase() === c.code.toUpperCase();
                       const isHovered = hoveredCode?.toUpperCase() === c.code.toUpperCase();
-                      const r = (isActive || isHovered ? 4.4 : 2.8) + Math.sqrt(ratio) * 5.2;
+                      // 收敛为精致小圆点（3.5..6px + 细描边），避免盖住日本等狭长岛国国土
+                      const r = isActive || isHovered ? 4.4 + Math.sqrt(ratio) * 1.6 : 3.5 + Math.sqrt(ratio) * 1.5;
                       const color = bubbleFill(ratio, isDark);
 
                       return (
@@ -458,17 +459,17 @@ export function RegionGeoMap({
                           <circle
                             cx={pt[0]}
                             cy={pt[1]}
-                            r={r + (isActive ? 4.5 : 2.5)}
+                            r={r + (isActive ? 3.5 : 2)}
                             fill={color}
-                            opacity={isActive ? 0.35 : 0.18}
+                            opacity={isActive ? 0.32 : 0.16}
                           />
                           <circle
                             cx={pt[0]}
                             cy={pt[1]}
                             r={r}
                             fill={isActive ? "#fbbf24" : color}
-                            stroke={isDark ? "#0b111c" : "#ffffff"}
-                            strokeWidth={isActive ? 1.6 : 1.1}
+                            stroke={isDark ? "#0c0c0f" : "#ffffff"}
+                            strokeWidth={isActive ? 1.4 : 1.1}
                           />
                         </g>
                       );
@@ -483,8 +484,8 @@ export function RegionGeoMap({
                       <path
                         key={normalizeNumericId(feat.id) || idx}
                         d={chinaPath(feat) ?? ""}
-                        fill={isDark ? "#1b2638" : "#e1e9f4"}
-                        stroke={isDark ? "#3b5073" : "#9db1cc"}
+                        fill={isDark ? "#1b1b1f" : "#ececef"}
+                        stroke={isDark ? "#3f3f46" : "#b8b8c2"}
                         strokeWidth={1.15}
                         strokeLinejoin="round"
                       />
@@ -553,10 +554,10 @@ export function RegionGeoMap({
                         fontSize="10.5"
                         fontWeight="600"
                         paintOrder="stroke"
-                        stroke={isDark ? "#0f172a" : "#f8fafc"}
+                        stroke={isDark ? "#09090b" : "#f8f8fa"}
                         strokeWidth="3"
                         strokeLinejoin="round"
-                        fill={isDark ? "#f1f5f9" : "#0f172a"}
+                        fill={isDark ? "#fafafa" : "#09090b"}
                       >
                         {lbl.text}
                       </text>

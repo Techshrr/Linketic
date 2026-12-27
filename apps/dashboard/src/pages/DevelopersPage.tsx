@@ -8,8 +8,8 @@ import {
   CopyField,
   EmptyState,
   Field,
+  ListSkeleton,
   Select,
-  Skeleton,
   StatusBadge,
   TableSkeleton,
   TextInput,
@@ -93,9 +93,8 @@ export function DevelopersPage() {
   if (loading) {
     return (
       <DashboardShell title="开发者 API">
-        <div className="dash-panel space-y-3 p-6">
-          <Skeleton width="30%" height={20} />
-          <Skeleton lines={4} height={16} />
+        <div className="dash-panel p-6">
+          <ListSkeleton rows={4} showAvatar={false} />
         </div>
       </DashboardShell>
     );

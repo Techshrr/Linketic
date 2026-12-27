@@ -6,14 +6,14 @@ import {
   Button,
   EmptyState,
   Field,
+  ListSkeleton,
   StatusBadge,
-  TableSkeleton,
   TextArea,
   TextInput,
   toast,
   useFeedback,
 } from "@linketic/ui";
-import { DashboardShell } from "../components/DashboardShell";
+import { DashboardShell, SupportSubtabs } from "../components/DashboardShell";
 import { formatApiError } from "../lib/api";
 import { listAppeals, listNotifications, markAllNotificationsRead, markNotificationRead, submitAppeal } from "../lib/apiM2";
 import { useAuth } from "../lib/auth";
@@ -87,24 +87,27 @@ export function InboxPage() {
       title="站内消息"
       subtitle={unreadCount > 0 ? `审核结果、成员变更与平台通知 · ${unreadCount} 条未读` : "审核结果、成员变更与平台通知"}
       actions={
-        <div className="flex w-full flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
-            <StatusBadge
-              tone={unreadCount > 0 ? "brand" : "neutral"}
-              dot={false}
-              label={unreadCount > 0 ? `${unreadCount} 条未读` : "全部已读"}
-            />
+        <div className="flex w-full flex-col gap-3">
+          <SupportSubtabs unreadCount={unreadCount} />
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
+              <StatusBadge
+                tone={unreadCount > 0 ? "brand" : "neutral"}
+                dot={false}
+                label={unreadCount > 0 ? `${unreadCount} 条未读` : "全部已读"}
+              />
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={unreadCount === 0 || noticesQuery.isLoading}
+              pending={markingAll}
+              loadingLabel="处理中…"
+              onClick={() => void handleMarkAllRead()}
+            >
+              全部标为已读
+            </Button>
           </div>
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={unreadCount === 0 || noticesQuery.isLoading}
-            pending={markingAll}
-            loadingLabel="处理中…"
-            onClick={() => void handleMarkAllRead()}
-          >
-            全部标为已读
-          </Button>
         </div>
       }
     >
@@ -125,7 +128,7 @@ export function InboxPage() {
               />
             </div>
           ) : noticesQuery.isLoading ? (
-            <div className="p-4"><TableSkeleton rows={4} cols={3} /></div>
+            <div className="p-5"><ListSkeleton rows={4} showAvatar={false} /></div>
           ) : items.length === 0 ? (
             <div className="p-8">
               <EmptyState kind="empty" title="暂无站内消息" description="系统通知与处置结果将展示在此处。" />
@@ -233,6 +236,7 @@ export function AppealsPage() {
 
   return (
     <DashboardShell title="申诉记录" subtitle="对平台限制或误拦截提交复核申诉">
+      <SupportSubtabs />
       <div className="space-y-6">
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
 
@@ -284,7 +288,7 @@ export function AppealsPage() {
               />
             </div>
           ) : appealsQuery.isLoading ? (
-            <div className="p-4"><TableSkeleton rows={4} cols={3} /></div>
+            <div className="p-5"><ListSkeleton rows={4} showAvatar={false} /></div>
           ) : items.length === 0 ? (
             <div className="p-8">
               <EmptyState

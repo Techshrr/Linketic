@@ -1,9 +1,9 @@
 import { useEffect, useRef } from "react";
 
-const LIGHT_BG: [number, number, number] = [244, 246, 250]; // #f4f6fa
-const DARK_BG: [number, number, number] = [8, 9, 10]; // #08090a
+const LIGHT_BG: [number, number, number] = [250, 250, 250]; // #fafafa 纯净纸白画布
+const DARK_BG: [number, number, number] = [9, 9, 11]; // #09090b 纯粹石墨炭黑（零发蓝）
 
-interface AuroraOrb {
+interface SoftBeam {
   bx: number;
   by: number;
   ax: number;
@@ -19,72 +19,61 @@ interface AuroraOrb {
   darkAlpha: number;
 }
 
-/** 四层丝绸极光光团：品牌蓝 / 靛青 / 天青 / 浅紫微光 */
-const AURORA_ORBS: readonly AuroraOrb[] = [
+/**
+ * 克制中性架构舞台受光（对标 Linear / Vercel / Resend）：
+ * - 彻底摒弃赛博发蓝/紫霓虹漂浮雾球
+ * - 仅在顶部与右上留存极柔和的银白中性呼吸光，保持画布纯粹安静、高级耐看
+ */
+const SOFT_BEAMS: readonly SoftBeam[] = [
   {
-    bx: 0.24,
-    by: 0.14,
-    ax: 0.11,
-    ay: 0.08,
-    fx: 0.22,
-    fy: 0.17,
+    bx: 0.5,
+    by: 0.04,
+    ax: 0.08,
+    ay: 0.03,
+    fx: 0.14,
+    fy: 0.11,
     phase: 0.0,
-    radius: 0.56,
-    parallax: 0.045,
-    lightColor: [59, 130, 246], // 品牌蓝
-    darkColor: [59, 130, 246],
-    lightAlpha: 0.16,
-    darkAlpha: 0.24,
+    radius: 0.62,
+    parallax: 0.02,
+    lightColor: [255, 255, 255],
+    darkColor: [255, 255, 255],
+    lightAlpha: 0.65,
+    darkAlpha: 0.038,
   },
   {
-    bx: 0.72,
-    by: 0.16,
-    ax: 0.12,
-    ay: 0.09,
-    fx: 0.19,
-    fy: 0.23,
-    phase: 2.1,
-    radius: 0.52,
-    parallax: -0.055,
-    lightColor: [99, 102, 241], // 靛青
-    darkColor: [99, 102, 241],
-    lightAlpha: 0.13,
-    darkAlpha: 0.22,
-  },
-  {
-    bx: 0.52,
-    by: 0.34,
-    ax: 0.15,
-    ay: 0.1,
-    fx: 0.15,
-    fy: 0.21,
-    phase: 4.2,
-    radius: 0.48,
-    parallax: 0.032,
-    lightColor: [14, 165, 233], // 天青
-    darkColor: [14, 165, 233],
-    lightAlpha: 0.11,
-    darkAlpha: 0.18,
-  },
-  {
-    bx: 0.84,
-    by: 0.72,
-    ax: 0.1,
-    ay: 0.11,
-    fx: 0.16,
-    fy: 0.14,
-    phase: 1.3,
+    bx: 0.28,
+    by: 0.12,
+    ax: 0.07,
+    ay: 0.04,
+    fx: 0.11,
+    fy: 0.13,
+    phase: 1.9,
     radius: 0.44,
-    parallax: -0.028,
-    lightColor: [129, 140, 248], // 柔和暮蓝
-    darkColor: [129, 140, 248],
-    lightAlpha: 0.075,
-    darkAlpha: 0.13,
+    parallax: 0.015,
+    lightColor: [228, 228, 231],
+    darkColor: [212, 212, 216],
+    lightAlpha: 0.22,
+    darkAlpha: 0.026,
+  },
+  {
+    bx: 0.78,
+    by: 0.14,
+    ax: 0.06,
+    ay: 0.04,
+    fx: 0.13,
+    fy: 0.09,
+    phase: 3.7,
+    radius: 0.42,
+    parallax: -0.018,
+    lightColor: [219, 234, 254],
+    darkColor: [228, 228, 231],
+    lightAlpha: 0.16,
+    darkAlpha: 0.022,
   },
 ];
 
-const THEME_TRANSITION_MS = 320;
-const RENDER_SCALE = 0.5; // 超柔和光场采用半分辨率渲染，丝滑且极低 GPU/CPU 消耗
+const THEME_TRANSITION_MS = 280;
+const RENDER_SCALE = 0.5;
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
@@ -95,13 +84,6 @@ function readTheme(): "light" | "dark" {
   return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
 }
 
-/**
- * 实时流动呼吸极光光场（Linketic v1.2.1）：
- * - 多层品牌蓝 / 靛青 / 天青丝绸极光柔和缓慢漂移 + 细腻光脉动
- * - 桌面精细指针柔和视差跟随（低耗阻尼插值）
- * - 浅色清透高级、深色曜石通透不刺眼，绝无刺眼霓虹色
- * - 页面隐藏或 prefers-reduced-motion 自动暂停（零后台耗电）
- */
 export function AmbientCanvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -148,8 +130,8 @@ export function AmbientCanvas() {
         if (progress >= 1) darkMix = targetDarkMix;
       }
 
-      smoothPX = lerp(smoothPX, pointerX, 0.045);
-      smoothPY = lerp(smoothPY, pointerY, 0.045);
+      smoothPX = lerp(smoothPX, pointerX, 0.04);
+      smoothPY = lerp(smoothPY, pointerY, 0.04);
 
       const bgR = Math.round(lerp(LIGHT_BG[0], DARK_BG[0], darkMix));
       const bgG = Math.round(lerp(LIGHT_BG[1], DARK_BG[1], darkMix));
@@ -158,50 +140,29 @@ export function AmbientCanvas() {
       ctx.fillStyle = `rgb(${bgR}, ${bgG}, ${bgB})`;
       ctx.fillRect(0, 0, width, height);
 
-      const t = reducedMotion ? 0 : (now - startTime) * 0.00055;
+      const t = reducedMotion ? 0 : (now - startTime) * 0.00045;
       const baseDim = Math.max(width, height);
 
-      // 多层极光丝绸光团柔和呼吸与飘动
-      for (const orb of AURORA_ORBS) {
+      for (const beam of SOFT_BEAMS) {
         const ox =
-          (orb.bx +
-            Math.sin(t * orb.fx * 2.2 + orb.phase) * orb.ax +
-            Math.cos(t * orb.fy * 1.15 + orb.phase * 0.7) * (orb.ax * 0.35) +
-            smoothPX * orb.parallax) *
+          (beam.bx + Math.sin(t * beam.fx * 2.0 + beam.phase) * beam.ax + smoothPX * beam.parallax) *
           width;
         const oy =
-          (orb.by +
-            Math.cos(t * orb.fy * 2.1 + orb.phase * 1.1) * orb.ay +
-            Math.sin(t * orb.fx * 1.3 + orb.phase * 0.5) * (orb.ay * 0.3) +
-            smoothPY * orb.parallax) *
+          (beam.by + Math.cos(t * beam.fy * 2.0 + beam.phase) * beam.ay + smoothPY * beam.parallax) *
           height;
-
-        const pulse = 1 + Math.sin(t * 1.8 + orb.phase * 1.4) * 0.14;
-        const r = baseDim * orb.radius * pulse;
-        const cR = Math.round(lerp(orb.lightColor[0], orb.darkColor[0], darkMix));
-        const cG = Math.round(lerp(orb.lightColor[1], orb.darkColor[1], darkMix));
-        const cB = Math.round(lerp(orb.lightColor[2], orb.darkColor[2], darkMix));
-        const alpha = lerp(orb.lightAlpha, orb.darkAlpha, darkMix) * (0.9 + Math.sin(t * 1.5 + orb.phase) * 0.1);
+        const pulse = 1 + Math.sin(t * 1.4 + beam.phase) * 0.08;
+        const r = baseDim * beam.radius * pulse;
+        const cR = Math.round(lerp(beam.lightColor[0], beam.darkColor[0], darkMix));
+        const cG = Math.round(lerp(beam.lightColor[1], beam.darkColor[1], darkMix));
+        const cB = Math.round(lerp(beam.lightColor[2], beam.darkColor[2], darkMix));
+        const alpha = lerp(beam.lightAlpha, beam.darkAlpha, darkMix);
 
         const grad = ctx.createRadialGradient(ox, oy, 0, ox, oy, r);
         grad.addColorStop(0, `rgba(${cR}, ${cG}, ${cB}, ${alpha.toFixed(4)})`);
-        grad.addColorStop(0.45, `rgba(${cR}, ${cG}, ${cB}, ${(alpha * 0.42).toFixed(4)})`);
+        grad.addColorStop(0.55, `rgba(${cR}, ${cG}, ${cB}, ${(alpha * 0.35).toFixed(4)})`);
         grad.addColorStop(1, `rgba(${cR}, ${cG}, ${cB}, 0)`);
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, width, height);
-      }
-
-      // 顶部丝绸流动高光带（轻盈斜向呼吸扫掠）
-      if (!reducedMotion) {
-        const bandX = width * (0.5 + Math.sin(t * 0.85) * 0.28);
-        const bandR = baseDim * 0.42;
-        const bandAlpha = lerp(0.06, 0.11, darkMix);
-        const bandGrad = ctx.createRadialGradient(bandX, -bandR * 0.15, 0, bandX, height * 0.08, bandR);
-        bandGrad.addColorStop(0, `rgba(147, 197, 253, ${bandAlpha.toFixed(4)})`);
-        bandGrad.addColorStop(0.6, `rgba(165, 180, 252, ${(bandAlpha * 0.35).toFixed(4)})`);
-        bandGrad.addColorStop(1, "rgba(147, 197, 253, 0)");
-        ctx.fillStyle = bandGrad;
-        ctx.fillRect(0, 0, width, height * 0.65);
       }
     };
 

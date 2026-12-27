@@ -15,7 +15,7 @@ import {
   type DataTableColumn,
   useFeedback,
 } from "@linketic/ui";
-import { DashboardShell } from "../components/DashboardShell";
+import { DashboardShell, ResourcesSubtabs } from "../components/DashboardShell";
 import { CreateUrlDrawer } from "../components/CreateUrlDrawer";
 import { CsvImportModal } from "../components/CsvImportModal";
 import { QrCodeModal } from "../components/QrCodeModal";
@@ -462,6 +462,7 @@ export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageP
       subtitle={`${currentWorkspace.name}（${formatRoleLabel(currentWorkspace.role)}）`}
       actions={
         <div className="flex w-full flex-col gap-3">
+          {!isLinksMode ? <ResourcesSubtabs slug={currentWorkspace.slug} /> : null}
           {/* 第一行：筛选状态提示与主操作按钮组，避免 1440px 下孤零零折行 */}
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex min-w-0 items-center gap-2 text-xs text-[var(--muted)]">

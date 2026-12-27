@@ -10,7 +10,7 @@ import {
   type RefObject,
 } from "react";
 import { RotateCcw } from "lucide-react";
-import { CaptchaSkeleton } from "./Skeleton";
+import { Skeleton } from "./Skeleton";
 import { cn } from "../utils/cn";
 
 export type CaptchaProviderType =
@@ -225,7 +225,7 @@ function parseConfigResponse(raw: unknown, scene: CaptchaScene): ParsedConfig {
       : null;
 
   let enabled: boolean;
-  if (provider === "none") {
+  if (provider === "none" || data.enabled === false) {
     enabled = false;
   } else if (scenesObj && typeof scenesObj[scene] === "boolean") {
     enabled = Boolean(scenesObj[scene]);
@@ -351,9 +351,16 @@ export function CaptchaWidget({
     return () => observer.disconnect();
   }, []);
 
-  // 拉取配置
+  // 拉取配置（未确认启用前保持静默，不渲染标题或骨架屏；超时 10s 兜底防止死锁）
   useEffect(() => {
     let cancelled = false;
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timeoutId =
+      controller !== null
+        ? window.setTimeout(() => {
+            controller.abort();
+          }, 10000)
+        : undefined;
     setConfigError(null);
     onChangeRef.current(null, false);
 
@@ -363,6 +370,7 @@ export function CaptchaWidget({
         const res = await fetch(configEndpoint, {
           method: "GET",
           credentials: "same-origin",
+          signal: controller?.signal,
           headers: { Accept: "application/json", ...extraHeaders },
         });
         if (!res.ok) {
@@ -386,12 +394,16 @@ export function CaptchaWidget({
         setConfig(null);
         setConfigError("无法加载安全校验配置，请重试。");
         onChangeRef.current(null, false);
+      } finally {
+        if (timeoutId !== undefined) window.clearTimeout(timeoutId);
       }
     };
 
     void load();
     return () => {
       cancelled = true;
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+      controller?.abort();
     };
   }, [configEndpoint, scene, configReloadTick]);
 
@@ -673,10 +685,10 @@ export function CaptchaWidget({
     };
   }, [config, scene, theme, providerRetryTick]);
 
-  // 加载配置失败（锁定等高，避免卡片猛跳）
+  // 加载配置失败（明确给出重试入口，绝不死锁在 loading 态）
   if (configError) {
     return (
-      <div className={cn("lk-captcha lk-captcha-locked", className)} role="alert">
+      <div className={cn("lk-captcha", className)} role="alert">
         <span className="lk-field-label">安全校验</span>
         <div className="lk-captcha-error-row">
           <span className="lk-captcha-error">{configError}</span>
@@ -693,19 +705,9 @@ export function CaptchaWidget({
     );
   }
 
-  // 正在读取配置：严格渲染等高 CaptchaSkeleton，零高度跳动
+  // 尚未拿到配置：严禁在确认启用前渲染「安全校验」标题或骨架屏
   if (!config) {
-    return (
-      <div
-        className={cn("lk-captcha lk-captcha-locked", className)}
-        role="status"
-        aria-busy="true"
-        aria-label="正在加载安全验证"
-      >
-        <span className="lk-field-label">安全校验</span>
-        <CaptchaSkeleton />
-      </div>
-    );
+    return null;
   }
 
   // 未启用或 none：不渲染任何占位
@@ -886,15 +888,22 @@ export function CaptchaWidget({
           </button>
         </div>
       ) : (
-        <div
-          ref={containerRef}
-          className="lk-captcha-mount"
-          aria-busy={providerLoading ? true : undefined}
-        />
+        <div className="lk-captcha-mount-wrap">
+          {providerLoading ? (
+            <Skeleton
+              className="lk-captcha-mount-skeleton"
+              height={64}
+              radius={8}
+              label="正在加载安全校验组件"
+            />
+          ) : null}
+          <div
+            ref={containerRef}
+            className={cn("lk-captcha-mount", providerLoading && "lk-captcha-mount-pending")}
+            aria-busy={providerLoading ? true : undefined}
+          />
+        </div>
       )}
-      {providerLoading && config.recaptchaMode !== "v3" ? (
-        <span className="lk-captcha-hint">正在加载验证组件…</span>
-      ) : null}
       {providerError ? (
         <div className="lk-captcha-error-row" role="alert">
           <span className="lk-captcha-error">{providerError}</span>

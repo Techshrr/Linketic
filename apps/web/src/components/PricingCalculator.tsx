@@ -41,12 +41,42 @@ type Currency = "CNY" | "USD";
 
 const PLAN_INTENT_KEY = "linketic-plan-intent-v1";
 
-const TIER_META: Record<string, { name: string; tagline: string; featured?: boolean; enterprise?: boolean }> = {
-  free: { name: "免费版", tagline: "适合个人试用短链、轻量文本与单个主页。" },
-  lite: { name: "轻量版", tagline: "适合高频个人创作者与少量自有域名。" },
-  pro: { name: "专业版", tagline: "适合成长型团队协作、品牌域名与路由规则。", featured: true },
-  business: { name: "商业版", tagline: "适合大规模分发、大容量存储与导出分析。" },
-  enterprise: { name: "企业版", tagline: "适合企业定制配额、专属协议与签约交付。", enterprise: true },
+interface TierMeta {
+  name: string;
+  tagline: string;
+  ctaLabel: string;
+  featured?: boolean;
+  enterprise?: boolean;
+}
+
+const TIER_META: Record<string, TierMeta> = {
+  free: {
+    name: "免费版",
+    tagline: "适合个人快速体验短链、轻量文本与单个主页。",
+    ctaLabel: "免费开始使用",
+  },
+  lite: {
+    name: "轻量版",
+    tagline: "适合独立创作者、小微项目与少量自有域名。",
+    ctaLabel: "选择轻量版",
+  },
+  pro: {
+    name: "专业版",
+    tagline: "适合成长型团队协作、多品牌域名与高阶路由。",
+    ctaLabel: "立即选择专业版",
+    featured: true,
+  },
+  business: {
+    name: "商业版",
+    tagline: "适合大规模分发、TB 级存储流量与数据导出分析。",
+    ctaLabel: "选择商业版",
+  },
+  enterprise: {
+    name: "企业版",
+    tagline: "适合大型组织定制配额、独立隔离与签约交付。",
+    ctaLabel: "联系方案顾问",
+    enterprise: true,
+  },
 };
 
 function parseNullableNumber(raw: unknown, fallback: number | null): number | null {
@@ -165,7 +195,6 @@ function mergeApiPlans(basePlans: PlanDraft[], apiItems: unknown[]): PlanDraft[]
       }
     }
 
-    // 兼容单币种字段（price_minor / currency / period）
     if (typeof item.price_minor === "number" && Number.isFinite(item.price_minor)) {
       const cur =
         typeof item.currency === "string" && item.currency.trim()
@@ -201,6 +230,10 @@ function mergeApiPlans(basePlans: PlanDraft[], apiItems: unknown[]): PlanDraft[]
   return merged.length > 0 ? merged : basePlans;
 }
 
+function trimNum(n: number): string {
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+}
+
 function formatDecimalBytes(bytes: number | null): string {
   if (bytes === null) return "按协议定制";
   if (bytes >= 1_000_000_000_000) return `${trimNum(bytes / 1_000_000_000_000)} TB`;
@@ -210,21 +243,347 @@ function formatDecimalBytes(bytes: number | null): string {
   return `${bytes} B`;
 }
 
-function trimNum(n: number): string {
-  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+function formatLimitCount(val: number | null, suffix = ""): string {
+  if (val === null) return "按协议定制";
+  return `${new Intl.NumberFormat("zh-CN").format(val)}${suffix}`;
 }
 
-function formatLimitCount(val: number | null, suffix = ""): string {
-  if (val === null) return "无固定上限";
-  return `${new Intl.NumberFormat("zh-CN").format(val)}${suffix}`;
+function formatDaysLabel(days: number | null): string {
+  if (days === null) return "按协议定制";
+  if (days >= 1095) return "3 年（1,095 天）";
+  if (days >= 365) return "1 年（365 天）";
+  return `${days} 天`;
 }
 
 function formatMoney(minor: number, currency: Currency): string {
   const safeMinor = Number.isFinite(minor) ? minor : 0;
   const major = safeMinor / 100;
-  const formatted = Number.isInteger(major) ? String(major) : major.toFixed(2);
+  const formatted = Number.isInteger(major)
+    ? new Intl.NumberFormat("zh-CN").format(major)
+    : major.toFixed(2);
   return currency === "CNY" ? `¥${formatted}` : `$${formatted}`;
 }
+
+/* 语义精雕小图标（纯矢量、零外部依赖、高分屏锐利） */
+function CheckIcon({ featured = false }: { featured?: boolean }) {
+  return (
+    <span className={`pricing-check${featured ? " is-featured" : ""}`} aria-hidden="true">
+      <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M3 8.5 6.3 11.8 13 4.8" />
+      </svg>
+    </span>
+  );
+}
+
+function MatrixCheck({ label = "支持" }: { label?: string }) {
+  return (
+    <span className="matrix-bool matrix-bool-yes" role="img" aria-label={label} title={label}>
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M3 8.5 6.3 11.8 13 4.8" />
+      </svg>
+      <span className="lk-sr-only">{label}</span>
+    </span>
+  );
+}
+
+function MatrixMinus({ label = "不支持" }: { label?: string }) {
+  return (
+    <span className="matrix-bool matrix-bool-no" role="img" aria-label={label} title={label}>
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+        <path d="M3.5 8h9" />
+      </svg>
+      <span className="lk-sr-only">{label}</span>
+    </span>
+  );
+}
+
+function StarBadgeIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12 2.2 14.9 8.1 21.4 9 16.7 13.6 17.8 20.1 12 17 6.2 20.1 7.3 13.6 2.6 9 9.1 8.1 12 2.2Z" />
+    </svg>
+  );
+}
+
+function buildPlanHighlights(plan: PlanDraft): Array<{ text: string; highlight?: boolean }> {
+  const creations =
+    plan.limits.creations === null
+      ? "无固定月度创建上限"
+      : `每月 ${formatLimitCount(plan.limits.creations)} 次短链与文本`;
+  const storage =
+    plan.limits.bytes_stored === null
+      ? "定制存储与出口流量"
+      : `${formatDecimalBytes(plan.limits.bytes_stored)} 存储（单文件 ${formatDecimalBytes(plan.limits.bytes_file)}）`;
+  const egress =
+    plan.limits.bytes_egress === null
+      ? "专属出口带宽配额"
+      : `每月 ${formatDecimalBytes(plan.limits.bytes_egress)} 出口流量`;
+  const domains =
+    plan.limits.domains === null
+      ? "不限自有域名"
+      : plan.limits.domains === 0
+        ? "平台共享域名分发"
+        : `${plan.limits.domains} 个品牌自定义域名`;
+  const bio =
+    plan.tier === "business" && plan.limits.bio === null
+      ? "无固定上限个人主页*"
+      : `${formatLimitCount(plan.limits.bio)} 个可发布个人主页`;
+  const team = `${plan.limits.seats === null ? "定制" : `${plan.limits.seats} 人`}团队席位 · ${
+    plan.limits.rpm === null ? "定制" : `${plan.limits.rpm}/分`
+  } API`;
+  const stats = `${formatDaysLabel(plan.limits.days)}访问统计`;
+
+  const items: Array<{ text: string; highlight?: boolean }> = [
+    { text: creations, highlight: plan.tier === "pro" || plan.tier === "business" },
+    { text: storage },
+    { text: egress },
+    { text: domains, highlight: plan.tier === "pro" },
+    { text: bio },
+    { text: team, highlight: plan.tier === "pro" },
+    { text: stats },
+  ];
+
+  if (plan.limits.smart) {
+    items.push({ text: "高阶路由规则控制", highlight: plan.tier === "pro" });
+  }
+  if (plan.limits.csv) {
+    items.push({ text: "CSV 访问统计报表导出", highlight: true });
+  }
+  if (plan.limits.hide_brand) {
+    items.push({ text: "隐藏主页底部平台标识" });
+  }
+
+  return items;
+}
+
+interface MatrixGroup {
+  id: string;
+  title: string;
+  rows: Array<{
+    key: string;
+    label: string;
+    hint?: string;
+    render: (plan: PlanDraft) => React.ReactNode;
+  }>;
+}
+
+function getSupportLabel(tier: string): string {
+  switch (tier) {
+    case "free":
+      return "帮助中心与工单";
+    case "lite":
+      return "标准邮件工单";
+    case "pro":
+      return "优先工单响应";
+    case "business":
+      return "专属优先级通道";
+    case "enterprise":
+      return "SLA 书面交付";
+    default:
+      return "标准支持";
+  }
+}
+
+function getAuditLabel(tier: string): string {
+  switch (tier) {
+    case "free":
+      return "基础操作记录";
+    case "lite":
+      return "90 天操作审计";
+    case "pro":
+      return "1 年操作审计";
+    case "business":
+      return "3 年完整审计";
+    case "enterprise":
+      return "按合规协议保留";
+    default:
+      return "标准审计";
+  }
+}
+
+const MATRIX_GROUPS: readonly MatrixGroup[] = [
+  {
+    id: "capacity",
+    title: "核心分发与存储容量",
+    rows: [
+      {
+        key: "creations",
+        label: "每月短链与文本",
+        hint: "按 UTC 自然月重置，编辑不扣次",
+        render: (p) =>
+          p.limits.creations === null ? (
+            <span className="matrix-custom">按协议定制</span>
+          ) : (
+            <span className="lk-tabular">{formatLimitCount(p.limits.creations)} 次</span>
+          ),
+      },
+      {
+        key: "bytes_stored",
+        label: "文件存储总额",
+        hint: "含回收站，十进制 GB / TB 计算",
+        render: (p) =>
+          p.limits.bytes_stored === null ? (
+            <span className="matrix-custom">按协议定制</span>
+          ) : (
+            <span className="lk-tabular">{formatDecimalBytes(p.limits.bytes_stored)}</span>
+          ),
+      },
+      {
+        key: "bytes_file",
+        label: "单文件上传上限",
+        render: (p) =>
+          p.limits.bytes_file === null ? (
+            <span className="matrix-custom">按协议定制</span>
+          ) : (
+            <span className="lk-tabular">{formatDecimalBytes(p.limits.bytes_file)}</span>
+          ),
+      },
+      {
+        key: "bytes_egress",
+        label: "月度出口流量",
+        hint: "UTC 自然月重置，耗尽停发不自动扣款",
+        render: (p) =>
+          p.limits.bytes_egress === null ? (
+            <span className="matrix-custom">按协议定制</span>
+          ) : (
+            <span className="lk-tabular">{formatDecimalBytes(p.limits.bytes_egress)}</span>
+          ),
+      },
+    ],
+  },
+  {
+    id: "brand",
+    title: "品牌域名与路由控制",
+    rows: [
+      {
+        key: "domains",
+        label: "自定义域名数",
+        hint: "含 TXT 所有权校验与证书自动续签",
+        render: (p) =>
+          p.limits.domains === null ? (
+            <span className="matrix-custom">按协议定制</span>
+          ) : p.limits.domains === 0 ? (
+            <MatrixMinus label="不包含自定义域名" />
+          ) : (
+            <span className="lk-tabular">{p.limits.domains} 个</span>
+          ),
+      },
+      {
+        key: "bio",
+        label: "可发布主页数量",
+        render: (p) =>
+          p.tier === "business" && p.limits.bio === null ? (
+            <span className="matrix-custom">无固定上限*</span>
+          ) : p.limits.bio === null ? (
+            <span className="matrix-custom">按协议定制</span>
+          ) : (
+            <span className="lk-tabular">{p.limits.bio} 个</span>
+          ),
+      },
+      {
+        key: "smart",
+        label: "高阶路由能力",
+        hint: "支持更灵活的跳转规则与目标控制",
+        render: (p) => (p.limits.smart ? <MatrixCheck label="支持高阶路由" /> : <MatrixMinus label="不支持高阶路由" />),
+      },
+      {
+        key: "hide_brand",
+        label: "隐藏主页底部平台标识",
+        render: (p) =>
+          p.limits.hide_brand ? (
+            <MatrixCheck label="支持隐藏平台标识" />
+          ) : (
+            <span className="matrix-muted-label">保留标识</span>
+          ),
+      },
+    ],
+  },
+  {
+    id: "analytics",
+    title: "数据分析、协作与接口",
+    rows: [
+      {
+        key: "days",
+        label: "统计可查日数",
+        render: (p) =>
+          p.limits.days === null ? (
+            <span className="matrix-custom">按协议定制</span>
+          ) : (
+            <span className="lk-tabular">{formatDaysLabel(p.limits.days)}</span>
+          ),
+      },
+      {
+        key: "seats",
+        label: "团队成员席位",
+        hint: "支持所有者、管理员、成员与只读 4 角色",
+        render: (p) =>
+          p.limits.seats === null ? (
+            <span className="matrix-custom">专属配额</span>
+          ) : (
+            <span className="lk-tabular">{p.limits.seats} 人</span>
+          ),
+      },
+      {
+        key: "rpm",
+        label: "API 速率",
+        hint: "每空间每分钟所有密钥共享桶",
+        render: (p) =>
+          p.limits.rpm === null ? (
+            <span className="matrix-custom">专属配额</span>
+          ) : (
+            <span className="lk-tabular">{formatLimitCount(p.limits.rpm)} 次/分</span>
+          ),
+      },
+      {
+        key: "csv",
+        label: "CSV 统计导出",
+        render: (p) => (p.limits.csv ? <MatrixCheck label="支持 CSV 导出" /> : <MatrixMinus label="不支持 CSV 导出" />),
+      },
+    ],
+  },
+  {
+    id: "security",
+    title: "安全、运维与支持",
+    rows: [
+      {
+        key: "access_guard",
+        label: "访问密码与阅后即焚",
+        hint: "单次确认防预取消费与独立密码授权",
+        render: () => <MatrixCheck label="全档位支持" />,
+      },
+      {
+        key: "audit",
+        label: "操作审计日志",
+        hint: "记录创建、改目标、停用、域名与成员变更",
+        render: (p) => <span className="matrix-text-val">{getAuditLabel(p.tier)}</span>,
+      },
+      {
+        key: "support",
+        label: "技术支持响应",
+        render: (p) => <span className="matrix-text-val">{getSupportLabel(p.tier)}</span>,
+      },
+    ],
+  },
+];
+
+const ENTERPRISE_COMMITMENTS = [
+  {
+    title: "专属私有域策略",
+    desc: "支持定制多级品牌域名隔离与独立接入规则",
+  },
+  {
+    title: "独立对象存储隔离",
+    desc: "按组织要求隔离私有存储桶与加密传输策略",
+  },
+  {
+    title: "审计保留与合规",
+    desc: "支持定制审计日志保留周期与数据导出附件",
+  },
+  {
+    title: "SLA 书面交付",
+    desc: "签署书面服务等级与专属技术支持响应机制",
+  },
+] as const;
 
 export interface PricingCalculatorProps {
   initialPlans: PlanDraft[];
@@ -258,7 +617,7 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
         setPlans(mergeApiPlans(initialPlans, data.items));
       })
       .catch(() => {
-        // 静默保留默认套餐配置，绝不打断页面交互或输出开发腔提示
+        // 静默保留默认套餐配置，绝不打断页面交互
       });
     return () => {
       cancelled = true;
@@ -266,7 +625,7 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
   }, [initialPlans]);
 
   const handleSelectPlan = (plan: PlanDraft) => {
-    const meta = TIER_META[plan.tier] ?? { name: plan.tier };
+    const meta = TIER_META[plan.tier] ?? { name: plan.tier, tagline: "", ctaLabel: "选择" };
     if (plan.tier === "enterprise") {
       window.location.assign("/contact");
       return;
@@ -293,11 +652,15 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
     );
   };
 
+  const publicPlans = plans.filter((p) => p.tier !== "enterprise");
+  const entPlan = plans.find((p) => p.tier === "enterprise");
+
   return (
-    <div>
+    <div className="pricing-shell">
+      {/* 居中精致双控件条 */}
       <div className="pricing-controls">
         <div
-          className="segmented-sliding"
+          className="segmented-sliding pricing-cycle-seg"
           role="group"
           aria-label="选择计费周期"
           style={{ ["--seg-idx" as string]: cycle === "month" ? 0 : 1 }}
@@ -317,12 +680,13 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
             aria-pressed={cycle === "year"}
             onClick={() => setCycle("year")}
           >
-            年付（8 折）
+            <span>年付</span>
+            <span className="pricing-save-badge">立省 20%</span>
           </button>
         </div>
 
         <div
-          className="segmented-sliding"
+          className="segmented-sliding pricing-currency-seg"
           role="group"
           aria-label="选择展示币种"
           style={{ ["--seg-idx" as string]: currency === "CNY" ? 0 : 1 }}
@@ -348,7 +712,7 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
       </div>
 
       {savedNotice ? (
-        <div style={{ marginBottom: 20 }}>
+        <div className="pricing-saved-notice">
           <Alert tone="ok" title="套餐意图已暂存（不会自动扣款）">
             <p style={{ margin: "0 0 10px" }}>{savedNotice}</p>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -363,248 +727,279 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
         </div>
       ) : null}
 
+      {/* 4 档套餐卡片：专业版作为整页绝对视觉焦点 */}
       <div className="pricing-grid">
-        {plans
-          .filter((p) => p.tier !== "enterprise")
-          .map((plan) => {
-            const meta = TIER_META[plan.tier] ?? {
-              name: plan.tier,
-              tagline: "按空间配额计费。",
-            };
-            const pair = resolvePricePair(plan, currency);
-            const displayMinor = pair
-              ? cycle === "year"
-                ? Math.round(pair.year / 12)
-                : pair.month
+        {publicPlans.map((plan) => {
+          const meta = TIER_META[plan.tier] ?? {
+            name: plan.tier,
+            tagline: "按空间配额计费。",
+            ctaLabel: `选择${plan.tier}`,
+          };
+          const pair = resolvePricePair(plan, currency);
+          const isFree = plan.tier === "free" || !pair || (pair.month === 0 && pair.year === 0);
+          const monthlyEqMinor = pair
+            ? cycle === "year"
+              ? Math.round(pair.year / 12)
+              : pair.month
+            : 0;
+          const annualSavingsMinor =
+            pair && cycle === "year" && pair.month > 0
+              ? Math.max(0, pair.month * 12 - pair.year)
               : 0;
-            const yearTotalMinor = pair ? pair.year : 0;
+          const highlights = buildPlanHighlights(plan);
 
-            return (
-              <article
-                key={plan.id}
-                className={`plan-card${meta.featured ? " plan-card-featured" : ""}`}
-              >
-                <div>
+          return (
+            <article
+              key={plan.id}
+              className={`plan-card${meta.featured ? " plan-card-featured" : ""}`}
+            >
+              {meta.featured ? (
+                <div className="plan-featured-ribbon">
+                  <StarBadgeIcon />
+                  <span>最受欢迎 · 成长团队首选</span>
+                </div>
+              ) : null}
+
+              <div className="plan-card-body">
+                <header className="plan-card-top">
                   <div className="plan-head">
                     <h2 className="plan-name">{meta.name}</h2>
-                    {meta.featured ? <span className="site-tag site-tag-brand">推荐</span> : null}
+                    {plan.tier === "business" ? (
+                      <span className="plan-tier-pill">大规模分发</span>
+                    ) : null}
                   </div>
                   <p className="plan-tagline">{meta.tagline}</p>
-                </div>
+                </header>
 
                 <div className="plan-price-wrap" key={`${cycle}-${currency}`}>
-                  <div className="plan-price lk-tabular">
-                    {pair ? formatMoney(displayMinor, currency) : "暂未定价"}
+                  <div className="plan-price-row">
+                    <span className="plan-price lk-tabular">
+                      {pair ? formatMoney(monthlyEqMinor, currency) : "定制"}
+                    </span>
                     {pair ? <span className="plan-price-unit">/ 月</span> : null}
                   </div>
-                  <p className="plan-price-sub lk-tabular">
-                    {pair
-                      ? cycle === "year"
-                        ? pair.year > 0
-                          ? `年付总额：${formatMoney(yearTotalMinor, currency)}/年`
-                          : "免费基础配额，无需绑定付款方式"
-                        : pair.month > 0
-                          ? `按月结算：${formatMoney(pair.month, currency)}/月`
-                          : "免费基础配额，无需绑定付款方式"
-                      : "按协议定制"}
-                  </p>
+
+                  <div className="plan-price-meta">
+                    {isFree ? (
+                      <span className="plan-price-sub">免费基础配额，无需绑定付款方式</span>
+                    ) : cycle === "year" && pair ? (
+                      <>
+                        {pair.month > monthlyEqMinor ? (
+                          <span className="plan-price-strike lk-tabular">
+                            原价 {formatMoney(pair.month, currency)}
+                          </span>
+                        ) : null}
+                        <span className="plan-price-sub lk-tabular">
+                          年付 {formatMoney(pair.year, currency)}
+                        </span>
+                        {annualSavingsMinor > 0 ? (
+                          <span className="plan-annual-save lk-tabular">
+                            立省 {formatMoney(annualSavingsMinor, currency)}
+                          </span>
+                        ) : null}
+                      </>
+                    ) : pair ? (
+                      <span className="plan-price-sub lk-tabular">
+                        按月灵活结算 {formatMoney(pair.month, currency)}/月
+                      </span>
+                    ) : (
+                      <span className="plan-price-sub">按协议定义结算方式</span>
+                    )}
+                  </div>
                 </div>
 
-                <ul className="plan-features">
-                  <li>
-                    <span>月度创建</span>
-                    <strong className="lk-tabular">{formatLimitCount(plan.limits.creations)}</strong>
-                  </li>
-                  <li>
-                    <span>存储空间</span>
-                    <strong className="lk-tabular">{formatDecimalBytes(plan.limits.bytes_stored)}</strong>
-                  </li>
-                  <li>
-                    <span>单文件上限</span>
-                    <strong className="lk-tabular">{formatDecimalBytes(plan.limits.bytes_file)}</strong>
-                  </li>
-                  <li>
-                    <span>月出口流量</span>
-                    <strong className="lk-tabular">{formatDecimalBytes(plan.limits.bytes_egress)}</strong>
-                  </li>
-                  <li>
-                    <span>自有域名</span>
-                    <strong className="lk-tabular">{formatLimitCount(plan.limits.domains)}</strong>
-                  </li>
-                  <li>
-                    <span>个人主页</span>
-                    <strong className="lk-tabular">
-                      {plan.tier === "business" && plan.limits.bio === null
-                        ? "无固定上限*"
-                        : formatLimitCount(plan.limits.bio)}
-                    </strong>
-                  </li>
-                  <li>
-                    <span>席位 / API</span>
-                    <strong className="lk-tabular">
-                      {plan.limits.seats === null ? "定制" : `${plan.limits.seats} 人`} ·{" "}
-                      {plan.limits.rpm === null ? "定制" : `${plan.limits.rpm}/分`}
-                    </strong>
-                  </li>
-                  <li>
-                    <span>去主页水印</span>
-                    <strong>{plan.limits.hide_brand ? "支持" : "不支持"}</strong>
-                  </li>
-                </ul>
+                <div className="plan-cta-wrap">
+                  <Button
+                    variant={meta.featured ? "primary" : "secondary"}
+                    size="lg"
+                    fullWidth
+                    onClick={() => handleSelectPlan(plan)}
+                  >
+                    {meta.ctaLabel}
+                  </Button>
+                </div>
 
-                <Button
-                  variant={meta.featured ? "primary" : "secondary"}
-                  fullWidth
-                  onClick={() => handleSelectPlan(plan)}
-                >
-                  {plan.tier === "free" ? "免费开始" : `选择${meta.name}`}
-                </Button>
-              </article>
-            );
-          })}
+                <div className="plan-features-wrap">
+                  <p className="plan-features-label">
+                    {plan.tier === "free"
+                      ? "包含基础能力："
+                      : plan.tier === "lite"
+                        ? "相比免费版，额外包含："
+                        : plan.tier === "pro"
+                          ? "核心团队权益："
+                          : "企业级高容量权益："}
+                  </p>
+                  <ul className="plan-check-list">
+                    {highlights.map((item) => (
+                      <li key={item.text} className={item.highlight ? "is-highlight" : undefined}>
+                        <CheckIcon featured={Boolean(meta.featured && item.highlight)} />
+                        <span>{item.text}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            </article>
+          );
+        })}
       </div>
 
-      {(() => {
-        const entPlan = plans.find((p) => p.tier === "enterprise");
-        if (!entPlan) return null;
-        return (
-          <article className="plan-enterprise-banner">
-            <div className="plan-enterprise-copy">
-              <div className="plan-head" style={{ justifyContent: "flex-start" }}>
-                <h2 className="plan-name" style={{ fontSize: 22 }}>
-                  企业定制版
-                </h2>
-                <span className="site-tag site-tag-neutral">协议交付</span>
-              </div>
-              <p className="plan-enterprise-desc">
-                面向大型组织提供定制创建配额、专属私有域策略、独立对象存储隔离、审计保留与书面协议交付。
-              </p>
-              <div className="plan-enterprise-highlights">
-                <span>月度创建：无固定上限</span>
-                <span>存储与出口：按协议定制</span>
-                <span>席位与 API 速率：专属配额</span>
-                <span>隐藏主页品牌标识：默认支持</span>
-              </div>
-            </div>
-            <div className="plan-enterprise-cta">
-              <div className="plan-price" style={{ fontSize: 26 }}>
-                联系签约
-              </div>
-              <p className="plan-price-sub">按协议定义配额与交付范围</p>
-              <Button
-                variant="secondary"
-                size="lg"
-                onClick={() => handleSelectPlan(entPlan)}
-              >
-                联系我们
-              </Button>
-            </div>
-          </article>
-        );
-      })()}
+      <p className="pricing-cards-footnote">
+        * 所有套餐均按 UTC 自然月重置创建与出口流量配额，超额自动停发且不会未经授权自动扣款。
+      </p>
 
-      <section aria-labelledby="quota-matrix-heading" style={{ marginBottom: 40 }}>
-        <h2 id="quota-matrix-heading" style={{ margin: "0 0 12px", fontSize: 22 }}>
-          完整配额对比表
-        </h2>
-        <div className="table-scroll">
-          <table className="data-grid">
+      {/* 企业定制版：深炭曜石高质感横向旗舰锚点卡 */}
+      {entPlan ? (
+        <article className="plan-enterprise-banner">
+          <div className="plan-enterprise-glow" aria-hidden="true" />
+          <div className="plan-enterprise-copy">
+            <div className="plan-enterprise-head">
+              <span className="plan-enterprise-kicker">ENTERPRISE · 专属协议交付</span>
+              <h2 className="plan-enterprise-title">企业定制版</h2>
+              <p className="plan-enterprise-desc">
+                面向大型组织与高合规场景，提供按需定制的分发配额、独立资源隔离与书面服务等级承诺。
+              </p>
+            </div>
+            <div className="plan-enterprise-grid">
+              {ENTERPRISE_COMMITMENTS.map((item) => (
+                <div key={item.title} className="plan-enterprise-item">
+                  <span className="plan-enterprise-item-icon" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M3 8.5 6.3 11.8 13 4.8" />
+                    </svg>
+                  </span>
+                  <div>
+                    <strong>{item.title}</strong>
+                    <span>{item.desc}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="plan-enterprise-cta">
+            <div className="plan-enterprise-price">按需签约</div>
+            <p className="plan-enterprise-price-sub">由双方签署书面协议后生效</p>
+            <button
+              type="button"
+              className="plan-enterprise-btn"
+              onClick={() => handleSelectPlan(entPlan)}
+            >
+              联系方案顾问
+            </button>
+          </div>
+        </article>
+      ) : null}
+
+      {/* 完整配额对比表：4 大分组 + 吸顶联动表头 + 专业版整列贯穿微蓝高亮 */}
+      <section className="pricing-matrix-section" aria-labelledby="quota-matrix-heading">
+        <div className="pricing-matrix-head">
+          <div>
+            <h2 id="quota-matrix-heading" className="pricing-matrix-title">
+              完整配额与功能对比
+            </h2>
+            <p className="pricing-matrix-desc">
+              表头价格与当前所选计费周期（{cycle === "year" ? "年付折后月均" : "按月结算"}）及币种（{currency}）实时联动。
+            </p>
+          </div>
+          <div className="pricing-matrix-legend" aria-hidden="true">
+            <span className="matrix-legend-item">
+              <MatrixCheck label="支持" />
+              <span>支持</span>
+            </span>
+            <span className="matrix-legend-item">
+              <MatrixMinus label="不支持" />
+              <span>不支持</span>
+            </span>
+          </div>
+        </div>
+
+        <div className="pricing-matrix-wrap">
+          <table className="pricing-matrix">
             <thead>
               <tr>
-                <th scope="col">权益项</th>
-                {plans.map((p) => (
-                  <th key={p.id} scope="col" className="num">
-                    {TIER_META[p.tier]?.name ?? p.tier}
-                  </th>
-                ))}
+                <th scope="col" className="matrix-sticky-col matrix-corner-th">
+                  <span className="matrix-corner-label">功能与配额项</span>
+                </th>
+                {plans.map((p) => {
+                  const meta = TIER_META[p.tier] ?? { name: p.tier, tagline: "", ctaLabel: "" };
+                  const pair = resolvePricePair(p, currency);
+                  const isFeatured = p.tier === "pro";
+                  const isEnt = p.tier === "enterprise";
+                  const monthlyMinor = pair
+                    ? cycle === "year"
+                      ? Math.round(pair.year / 12)
+                      : pair.month
+                    : 0;
+                  return (
+                    <th
+                      key={p.id}
+                      scope="col"
+                      className={`matrix-plan-th${isFeatured ? " is-featured" : ""}`}
+                    >
+                      <div className="matrix-plan-th-inner">
+                        {isFeatured ? (
+                          <span className="matrix-featured-tag">推荐</span>
+                        ) : (
+                          <span className="matrix-featured-spacer" aria-hidden="true" />
+                        )}
+                        <span className="matrix-plan-name">{meta.name}</span>
+                        <span className="matrix-plan-price lk-tabular">
+                          {isEnt
+                            ? "按需签约"
+                            : pair
+                              ? `${formatMoney(monthlyMinor, currency)}/月`
+                              : "定制"}
+                        </span>
+                      </div>
+                    </th>
+                  );
+                })}
               </tr>
             </thead>
             <tbody>
-              <tr>
-                <th scope="row">每月短链与文本合计</th>
-                {plans.map((p) => (
-                  <td key={p.id} className="num">{formatLimitCount(p.limits.creations)}</td>
-                ))}
-              </tr>
-              <tr>
-                <th scope="row">文件存储总额（含回收站）</th>
-                {plans.map((p) => (
-                  <td key={p.id} className="num">{formatDecimalBytes(p.limits.bytes_stored)}</td>
-                ))}
-              </tr>
-              <tr>
-                <th scope="row">单文件上传上限</th>
-                {plans.map((p) => (
-                  <td key={p.id} className="num">{formatDecimalBytes(p.limits.bytes_file)}</td>
-                ))}
-              </tr>
-              <tr>
-                <th scope="row">月度出口流量（UTC 自然月重置）</th>
-                {plans.map((p) => (
-                  <td key={p.id} className="num">{formatDecimalBytes(p.limits.bytes_egress)}</td>
-                ))}
-              </tr>
-              <tr>
-                <th scope="row">自定义域名数</th>
-                {plans.map((p) => (
-                  <td key={p.id} className="num">{formatLimitCount(p.limits.domains)}</td>
-                ))}
-              </tr>
-              <tr>
-                <th scope="row">可发布主页数量</th>
-                {plans.map((p) => (
-                  <td key={p.id} className="num">
-                    {p.tier === "business" && p.limits.bio === null
-                      ? "无固定上限*"
-                      : formatLimitCount(p.limits.bio)}
-                  </td>
-                ))}
-              </tr>
-              <tr>
-                <th scope="row">统计可查日数</th>
-                {plans.map((p) => (
-                  <td key={p.id} className="num">
-                    {p.limits.days === null ? "按协议定制" : `${p.limits.days} 天`}
-                  </td>
-                ))}
-              </tr>
-              <tr>
-                <th scope="row">团队成员席位</th>
-                {plans.map((p) => (
-                  <td key={p.id} className="num">{formatLimitCount(p.limits.seats, " 人")}</td>
-                ))}
-              </tr>
-              <tr>
-                <th scope="row">API 速率（每空间每分钟）</th>
-                {plans.map((p) => (
-                  <td key={p.id} className="num">{formatLimitCount(p.limits.rpm, " 次")}</td>
-                ))}
-              </tr>
-              <tr>
-                <th scope="row">高阶路由能力</th>
-                {plans.map((p) => (
-                  <td key={p.id} className="num">{p.limits.smart ? "支持" : "不支持"}</td>
-                ))}
-              </tr>
-              <tr>
-                <th scope="row">隐藏主页底部平台标识</th>
-                {plans.map((p) => (
-                  <td key={p.id} className="num">{p.limits.hide_brand ? "支持" : "保留标识"}</td>
-                ))}
-              </tr>
-              <tr>
-                <th scope="row">CSV 统计导出</th>
-                {plans.map((p) => (
-                  <td key={p.id} className="num">{p.limits.csv ? "支持" : "不支持"}</td>
-                ))}
-              </tr>
+              {MATRIX_GROUPS.map((group) => (
+                <FragmentGroup key={group.id} group={group} plans={plans} />
+              ))}
             </tbody>
           </table>
         </div>
-        <p style={{ margin: "10px 0 0", fontSize: 13, color: "var(--muted)" }}>
-          * 存储空间与流量均按十进制 GB / TB 计算。商业版主页数无硬数量上限，但仍受合理使用与风控策略约束；企业版项需双方签署书面协议后确定。
+
+        <p className="pricing-matrix-footnote">
+          * 存储空间与出口流量均按十进制 GB / TB 计算。若某项显示为「无固定上限*」，表示无硬数量上限但仍受合理使用与风控策略约束；企业版配额与 SLA 需双方签署书面协议后确定。
         </p>
       </section>
     </div>
+  );
+}
+
+function FragmentGroup({ group, plans }: { group: MatrixGroup; plans: PlanDraft[] }) {
+  return (
+    <>
+      <tr className="matrix-group-row">
+        <th scope="colgroup" colSpan={plans.length + 1} className="matrix-group-th">
+          <span>{group.title}</span>
+        </th>
+      </tr>
+      {group.rows.map((row) => (
+        <tr key={row.key} className="matrix-data-row">
+          <th scope="row" className="matrix-sticky-col matrix-row-th">
+            <span className="matrix-row-label">{row.label}</span>
+            {row.hint ? <span className="matrix-row-hint">{row.hint}</span> : null}
+          </th>
+          {plans.map((p) => {
+            const isFeatured = p.tier === "pro";
+            return (
+              <td
+                key={p.id}
+                className={`matrix-val-td${isFeatured ? " is-featured" : ""}`}
+              >
+                {row.render(p)}
+              </td>
+            );
+          })}
+        </tr>
+      ))}
+    </>
   );
 }

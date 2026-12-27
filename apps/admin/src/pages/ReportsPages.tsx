@@ -4,10 +4,11 @@ import { Link, useParams } from "@tanstack/react-router";
 import {
   Alert,
   Button,
+  DetailPanelSkeleton,
   EmptyState,
   Field,
+  FormSkeleton,
   Select,
-  Skeleton,
   StatusBadge,
   TableSkeleton,
   TextArea,
@@ -185,7 +186,7 @@ export function ReportsQueuePage() {
           ) : (
             <>
               <div className="adm-table-wrap">
-              <table className="adm-table w-full border-collapse text-sm">
+              <table className="lk-table adm-table w-full border-collapse text-sm">
                 <thead>
                   <tr className="text-left text-xs text-[var(--muted)]">
                     <th className="whitespace-nowrap px-4 py-3 font-semibold">摘要 / 工单 ID</th>
@@ -370,22 +371,11 @@ export function ReportDetailPage() {
         ) : !row ? (
           <div className="grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]" role="status" aria-label="正在加载举报工单">
             <span className="sr-only">正在加载工单…</span>
-            <section className="adm-panel space-y-4 p-6">
-              <Skeleton width="66%" height={24} radius={8} />
-              <Skeleton width="34%" height={14} radius={6} />
-              <Skeleton width="100%" height={64} radius={10} />
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Skeleton width="100%" height={64} radius={10} />
-                <Skeleton width="100%" height={64} radius={10} />
-                <Skeleton width="100%" height={64} radius={10} />
-                <Skeleton width="100%" height={64} radius={10} />
-              </div>
+            <section className="adm-panel p-6">
+              <DetailPanelSkeleton />
             </section>
-            <section className="adm-panel space-y-4 p-6">
-              <Skeleton width="48%" height={20} radius={7} />
-              <Skeleton width="100%" height={40} radius={10} />
-              <Skeleton width="100%" height={96} radius={10} />
-              <Skeleton width="100%" height={42} radius={10} />
+            <section className="adm-panel p-6">
+              <FormSkeleton fields={4} />
             </section>
           </div>
         ) : (

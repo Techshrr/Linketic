@@ -859,20 +859,19 @@ export function HomeComposer({
           {/* 右栏：活态实时交付预览舞台（进站 1 秒可见可玩） */}
           <aside className="live-preview-pane" aria-label="实时交付预览">
             <div className="live-pane-bar" aria-hidden="true">
-              <div className="micro-demo-dots">
-                <span />
-                <span />
-                <span />
-              </div>
-              <span className="live-pane-bar-title lk-mono">
-                {activeTab === "url"
-                  ? "预览 · 动态短链"
-                  : activeTab === "file"
-                    ? "预览 · 受控文件"
-                    : activeTab === "text"
-                      ? "预览 · 阅后即焚"
-                      : "预览 · 个人主页"}
+              <span className="live-pane-bar-title">
+                <span className="live-pane-status-dot" />
+                <span className="lk-mono">
+                  {activeTab === "url"
+                    ? "实时预览 · 动态短链"
+                    : activeTab === "file"
+                      ? "实时预览 · 受控文件"
+                      : activeTab === "text"
+                        ? "实时预览 · 阅后即焚"
+                        : "实时预览 · 个人主页"}
+                </span>
               </span>
+              <span className="live-pane-mode-pill lk-mono">本地演练</span>
             </div>
             {activeTab === "url" ? (
               <div className="live-card live-card-url" key="pane-url" aria-live="polite">

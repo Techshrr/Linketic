@@ -56,8 +56,8 @@ const conflictExample = fs.readFileSync(path.join(examplesDir, "conflict.json"),
     <div class="two-col-grid" style="margin-bottom:24px;">
       <section class="dev-terminal">
         <div class="dev-terminal-bar">
-          <div class="micro-demo-dots" aria-hidden="true"><span /><span /><span /></div>
-          <span class="lk-mono">POST /resources · curl</span>
+          <span class="dev-terminal-method">POST</span>
+          <span class="lk-mono">/resources · curl</span>
         </div>
         <pre class="dev-terminal-code"><code>{`curl -X POST \\
   "https://<API_ORIGIN>/api/v1/workspaces/<WORKSPACE_ID>/resources" \\
@@ -69,7 +69,7 @@ const conflictExample = fs.readFileSync(path.join(examplesDir, "conflict.json"),
 
       <section class="dev-terminal">
         <div class="dev-terminal-bar">
-          <div class="micro-demo-dots" aria-hidden="true"><span /><span /><span /></div>
+          <span class="dev-terminal-lang">JSON</span>
           <span class="lk-mono">create-text.json</span>
         </div>
         <pre class="dev-terminal-code"><code>{createTextExample}</code></pre>
@@ -78,7 +78,7 @@ const conflictExample = fs.readFileSync(path.join(examplesDir, "conflict.json"),
 
     <section class="dev-terminal" style="margin-bottom:24px;" data-lk-reveal>
       <div class="dev-terminal-bar">
-        <div class="micro-demo-dots" aria-hidden="true"><span /><span /><span /></div>
+        <span class="dev-terminal-lang">409</span>
         <span class="lk-mono">application/problem+json · 错误响应示例</span>
       </div>
       <pre class="dev-terminal-code"><code>{conflictExample}</code></pre>
