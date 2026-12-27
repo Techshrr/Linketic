@@ -206,6 +206,7 @@ export function DashboardShell({
               </label>
               <Select
                 id="workspace-switcher"
+                className="h-8 pl-2.5 pr-7 text-[12.5px]"
                 value={activeSlug}
                 onChange={(e) => {
                   const nextSlug = e.target.value;
@@ -293,15 +294,27 @@ export function DashboardShell({
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-              {user ? (
-                <Link
-                  to="/account/profile"
-                  className="hidden no-underline md:inline-flex"
-                  title="管理个人资料与安全"
-                >
-                  <StatusBadge tone="ok" icon="ok" label={user.email} />
-                </Link>
-              ) : (
+              {user ? (() => {
+                const accountLabel =
+                  user.email?.trim() ||
+                  user.display_name?.trim() ||
+                  (user.state === "suspended" ? "账号已限制" : user.state === "closing" ? "注销冷静期" : "会话正常");
+                const accountTone =
+                  user.state === "suspended" ? "danger" : user.state === "closing" ? "warn" : "ok";
+                const accountTip = user.email?.trim()
+                  ? `当前账号：${user.email}（点击管理个人资料与安全）`
+                  : "账号会话正常（点击管理个人资料与安全）";
+                return (
+                  <Link
+                    to="/account/profile"
+                    className="hidden max-w-[220px] no-underline md:inline-flex"
+                    aria-label={accountTip}
+                    title={accountTip}
+                  >
+                    <StatusBadge tone={accountTone} icon={accountTone} label={accountLabel} />
+                  </Link>
+                );
+              })() : (
                 <div className="hidden sm:block">
                   <StatusBadge tone="neutral" icon="info" label="未登录" />
                 </div>

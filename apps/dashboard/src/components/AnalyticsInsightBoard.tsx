@@ -24,7 +24,9 @@ import { ApiError, fetchWorkspaceResources, formatApiError } from "../lib/api";
 import { getWorkspaceJob } from "../lib/apiM3";
 import { formatBytes } from "../lib/apiM4";
 import {
+  clampSharePct,
   exportAnalyticsCsv,
+  formatSharePct,
   queryAnalyticsInsights,
   type AnalyticsInsightsInput,
   type InsightsShareBucket,
@@ -94,6 +96,50 @@ function formatKindMeta(kind: string): { label: string; icon: IconName; chip: st
   }
 }
 
+function formatChartAxisTick(rawKey: string, interval: IntervalMode): string {
+  const s = (rawKey ?? "").trim();
+  if (!s) return "";
+  const mMonth = s.match(/^(\d{4})-(\d{2})$/);
+  if (mMonth) return `${mMonth[1]}/${mMonth[2]}`;
+  const dt = new Date(s);
+  if (!Number.isNaN(dt.getTime())) {
+    const mm = String(dt.getMonth() + 1).padStart(2, "0");
+    const dd = String(dt.getDate()).padStart(2, "0");
+    if (interval === "month") {
+      return `${dt.getFullYear()}/${mm}`;
+    }
+    if (interval === "hour") {
+      const hh = String(dt.getHours()).padStart(2, "0");
+      return `${mm}/${dd} ${hh}:00`;
+    }
+    return `${mm}/${dd}`;
+  }
+  const mDate = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (mDate) return `${mDate[2]}/${mDate[3]}`;
+  return s;
+}
+
+function formatChartTooltipLabel(rawKey: string, interval: IntervalMode): string {
+  const s = (rawKey ?? "").trim();
+  if (!s) return "";
+  const mMonth = s.match(/^(\d{4})-(\d{2})$/);
+  if (mMonth) return `${mMonth[1]} 年 ${mMonth[2]} 月`;
+  const dt = new Date(s);
+  if (!Number.isNaN(dt.getTime())) {
+    const yyyy = dt.getFullYear();
+    const mm = String(dt.getMonth() + 1).padStart(2, "0");
+    const dd = String(dt.getDate()).padStart(2, "0");
+    if (interval === "month") return `${yyyy} 年 ${mm} 月`;
+    if (interval === "hour") {
+      const hh = String(dt.getHours()).padStart(2, "0");
+      const min = String(dt.getMinutes()).padStart(2, "0");
+      return `${yyyy}年${mm}月${dd}日 ${hh}:${min}`;
+    }
+    return `${yyyy}年${mm}月${dd}日`;
+  }
+  return s;
+}
+
 function BreakdownCard({
   title,
   items,
@@ -105,7 +151,6 @@ function BreakdownCard({
   emptyText?: string;
   barColor?: string;
 }) {
-  const maxVal = Math.max(1, ...items.map((i) => i.count));
   return (
     <div className="dash-panel flex flex-col overflow-hidden">
       <div className="border-b border-[var(--line)] px-4 py-3">
@@ -118,7 +163,8 @@ function BreakdownCard({
       ) : (
         <ul className="divide-y divide-[var(--line)]">
           {items.slice(0, 6).map((item) => {
-            const pct = Math.max(3, Math.round((item.count / maxVal) * 100));
+            const clamped = clampSharePct(item.share);
+            const pct = clamped > 0 ? Math.max(2, clamped) : 0;
             return (
               <li key={item.key} className="space-y-1.5 px-4 py-2.5">
                 <div className="flex items-center justify-between gap-2 text-xs">
@@ -126,7 +172,7 @@ function BreakdownCard({
                     {item.label || item.key || "未知"}
                   </span>
                   <span className="lk-tabular shrink-0 text-[var(--muted)]">
-                    {item.count.toLocaleString()} · {(item.share * 100).toFixed(1)}%
+                    {item.count.toLocaleString()} · {formatSharePct(item.share)}
                   </span>
                 </div>
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
@@ -204,10 +250,12 @@ export function AnalyticsInsightBoard({
 
   const effectiveResourceId = fixedResourceId || selectedResourceId || undefined;
 
+  const scopeReady = Boolean(workspaceId && scope.workspaceId === workspaceId);
+
   const resourcesListQuery = useQuery({
     queryKey: [...basePrefix, "analytics-resource-options"],
     queryFn: ({ signal }) => fetchWorkspaceResources(workspaceId, { limit: 50 }, signal),
-    enabled: Boolean(workspaceId && !fixedResourceId),
+    enabled: Boolean(scopeReady && !fixedResourceId),
     staleTime: 60_000,
   });
 
@@ -236,7 +284,7 @@ export function AnalyticsInsightBoard({
   const insightsQuery = useQuery({
     queryKey: [...basePrefix, "analytics-insights", queryBody],
     queryFn: ({ signal }) => queryAnalyticsInsights(workspaceId, queryBody, signal),
-    enabled: Boolean(workspaceId),
+    enabled: scopeReady,
     retry: false,
   });
 
@@ -313,8 +361,7 @@ export function AnalyticsInsightBoard({
     (data?.outcomes ?? []).reduce((sum, o) => sum + o.count, 0),
   );
 
-  const successRatePct = data ? Math.max(0, Math.min(100, data.totals.success_rate)) : 100;
-  const successRateDisplay = successRatePct > 1 ? successRatePct : successRatePct * 100;
+  const successRateDisplay = data ? clampSharePct(data.totals.success_rate) : 100;
 
   return (
     <div className="space-y-5">
@@ -546,7 +593,6 @@ export function AnalyticsInsightBoard({
                 edgeNode={data.edge_node}
                 selectedCode={selectedCountryCode}
                 onSelectCountry={setSelectedCountryCode}
-                className="flex-1"
               />
             </div>
 
@@ -587,7 +633,7 @@ export function AnalyticsInsightBoard({
                     return (
                       <div
                         key={o.key}
-                        title={`${meta.label}：${o.count.toLocaleString()}（${(o.share * 100).toFixed(1)}%）`}
+                        title={`${meta.label}：${o.count.toLocaleString()}（${formatSharePct(o.share)}）`}
                         style={{ width: `${widthPct}%`, backgroundColor: meta.color }}
                         className="h-full border-r border-[var(--surface)] last:border-r-0 transition-[width] duration-200"
                       />
@@ -612,7 +658,7 @@ export function AnalyticsInsightBoard({
                           <span className="truncate font-medium text-[var(--fg)]">{meta.label}</span>
                         </div>
                         <span className="lk-tabular shrink-0 text-[var(--muted)]">
-                          {o.count.toLocaleString()} ({(o.share * 100).toFixed(1)}%)
+                          {o.count.toLocaleString()} ({formatSharePct(o.share)})
                         </span>
                       </div>
                     );
@@ -669,9 +715,9 @@ export function AnalyticsInsightBoard({
                 />
               </div>
             ) : (
-              <div className="h-[272px] w-full">
+              <div className="h-[296px] w-full">
                 <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={data.timeseries} margin={{ top: 8, right: 12, left: -8, bottom: 0 }}>
+                  <AreaChart data={data.timeseries} margin={{ top: 10, right: 16, left: -4, bottom: 20 }}>
                     <defs>
                       <linearGradient id="lkGradClicks" x1="0" y1="0" x2="0" y2="1">
                         <stop offset="5%" stopColor="#2563eb" stopOpacity={isDark ? 0.24 : 0.16} />
@@ -693,7 +739,11 @@ export function AnalyticsInsightBoard({
                     <CartesianGrid strokeDasharray="3 3" stroke={isDark ? "rgba(255,255,255,0.06)" : "rgba(15,23,42,0.06)"} vertical={false} />
                     <XAxis
                       dataKey="key"
+                      tickFormatter={(val) => formatChartAxisTick(String(val ?? ""), interval)}
                       tick={{ fontSize: 11.5, fill: "var(--muted)" }}
+                      tickMargin={10}
+                      height={34}
+                      minTickGap={24}
                       axisLine={false}
                       tickLine={false}
                     />
@@ -704,6 +754,7 @@ export function AnalyticsInsightBoard({
                       allowDecimals={false}
                     />
                     <Tooltip
+                      labelFormatter={(label) => formatChartTooltipLabel(String(label ?? ""), interval)}
                       contentStyle={{
                         backgroundColor: isDark ? "#141821" : "#ffffff",
                         borderColor: isDark ? "rgba(255,255,255,0.12)" : "rgba(15,23,42,0.1)",

@@ -69,6 +69,7 @@ export interface InsightsCountry {
   downloads: number;
   total: number;
   bytes: number;
+  /** 0–100 百分数（如 60.6 表示 60.6%） */
   share: number;
 }
 
@@ -78,6 +79,7 @@ export interface InsightsProvince {
   lat: number;
   lng: number;
   total: number;
+  /** 0–100 百分数（如 60.6 表示 60.6%） */
   share: number;
 }
 
@@ -94,7 +96,19 @@ export interface InsightsShareBucket {
   key: string;
   label: string;
   count: number;
+  /** 0–100 百分数（如 60.6 表示 60.6%） */
   share: number;
+}
+
+/** 后端返回的占比字段已是 0–100 百分数，钳制到安全范围避免越界 */
+export function clampSharePct(value: number | null | undefined): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(100, value));
+}
+
+/** 格式化 0–100 占比百分数（例如 60.6 -> "60.6%"） */
+export function formatSharePct(value: number | null | undefined, digits = 1): string {
+  return `${clampSharePct(value).toFixed(digits)}%`;
 }
 
 export interface InsightsTopResource {
@@ -198,15 +212,39 @@ export async function queryAnalyticsInsights(
       success_rate: asNum(totalsRaw.success_rate, 100),
     },
     timeseries: asArr<InsightsTimeseriesPoint>(raw.timeseries),
-    countries: asArr<InsightsCountry>(raw.countries),
-    cn_provinces: asArr<InsightsProvince>(raw.cn_provinces),
+    countries: asArr<InsightsCountry>(raw.countries).map((c) => ({
+      ...c,
+      share: clampSharePct(c.share),
+    })),
+    cn_provinces: asArr<InsightsProvince>(raw.cn_provinces).map((p) => ({
+      ...p,
+      share: clampSharePct(p.share),
+    })),
     cities: asArr<InsightsCityBucket>(raw.cities),
-    outcomes: asArr<InsightsShareBucket>(raw.outcomes),
-    devices: asArr<InsightsShareBucket>(raw.devices),
-    oses: asArr<InsightsShareBucket>(raw.oses),
-    browsers: asArr<InsightsShareBucket>(raw.browsers),
-    referers: asArr<InsightsShareBucket>(raw.referers),
-    utm_sources: asArr<InsightsShareBucket>(raw.utm_sources),
+    outcomes: asArr<InsightsShareBucket>(raw.outcomes).map((o) => ({
+      ...o,
+      share: clampSharePct(o.share),
+    })),
+    devices: asArr<InsightsShareBucket>(raw.devices).map((d) => ({
+      ...d,
+      share: clampSharePct(d.share),
+    })),
+    oses: asArr<InsightsShareBucket>(raw.oses).map((o) => ({
+      ...o,
+      share: clampSharePct(o.share),
+    })),
+    browsers: asArr<InsightsShareBucket>(raw.browsers).map((b) => ({
+      ...b,
+      share: clampSharePct(b.share),
+    })),
+    referers: asArr<InsightsShareBucket>(raw.referers).map((r) => ({
+      ...r,
+      share: clampSharePct(r.share),
+    })),
+    utm_sources: asArr<InsightsShareBucket>(raw.utm_sources).map((u) => ({
+      ...u,
+      share: clampSharePct(u.share),
+    })),
     top_resources: asArr<InsightsTopResource>(raw.top_resources),
     recent_events: asArr<InsightsRecentEvent>(raw.recent_events),
   };
