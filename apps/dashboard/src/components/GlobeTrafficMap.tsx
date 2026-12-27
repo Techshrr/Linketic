@@ -431,37 +431,69 @@ export function GlobeTrafficMap({
       ctx.arc(cx, cy, radius - 0.5, 0, TWO_PI);
       ctx.clip();
 
-      for (const arc of cur.arcs) {
+      for (let arcIdx = 0; arcIdx < cur.arcs.length; arcIdx++) {
+        const arc = cur.arcs[arcIdx]!;
         const interp = geoInterpolate(arc.from, arc.to);
         const isArcActive = Boolean(
           selectedUpper && arc.destCode.toUpperCase() === selectedUpper,
         );
-        const steps = 44;
+        const steps = 48;
         const pts: Array<{ x: number; y: number; fade: number } | null> = [];
         const arcDist = geoDistance(arc.from, arc.to);
-        const lift = Math.min(0.10, 0.025 + arcDist * 0.04);
-        let validCount = 0;
+        const lift = Math.min(0.11, 0.032 + arcDist * 0.045);
 
-        for (let i = 0; i <= steps; i++) {
-          const t = i / steps;
+        // 计算投影平面上的柔和法线偏移，避免跨欧亚航线显得生硬笔直像直线辐条
+        const pFrom = projection(arc.from);
+        const pTo = projection(arc.to);
+        let nx = 0;
+        let ny = -1;
+        let curveAmp = 0;
+        if (pFrom && pTo) {
+          const sx = pTo[0] - pFrom[0];
+          const sy = pTo[1] - pFrom[1];
+          const chordLen = Math.hypot(sx, sy);
+          if (chordLen > 6) {
+            nx = -sy / chordLen;
+            ny = sx / chordLen;
+            // 统一朝球心上方/外侧微拱，并随索引做轻微层次分离
+            const sign = ny <= 0 ? 1 : -1;
+            nx *= sign;
+            ny *= sign;
+            const spread = 0.14 + (arcIdx % 3) * 0.028;
+            curveAmp = Math.min(radius * 0.22, chordLen * spread);
+          }
+        }
+
+        const evalArcPoint = (t: number): { x: number; y: number; fade: number } | null => {
           const lonLat = interp(t);
           const dist = geoDistance(lonLat, centerGeo);
-          if (dist >= HORIZON) {
-            pts.push(null);
-            continue;
-          }
+          if (dist >= HORIZON) return null;
           const projected = projection(lonLat);
-          if (!projected) {
-            pts.push(null);
-            continue;
-          }
+          if (!projected) return null;
           const fade = Math.min(1, Math.max(0, (HORIZON - dist) / 0.22));
-          // 在球面法线方向微拱形成立体 3D 弧度，避免甩出球面外
-          const elevation = Math.sin(t * Math.PI) * lift;
+          const bell = Math.sin(t * Math.PI);
+          const elevation = bell * lift;
           const dx = projected[0] - cx;
           const dy = projected[1] - cy;
-          pts.push({ x: cx + dx * (1 + elevation), y: cy + dy * (1 + elevation), fade });
-          validCount++;
+          const bx = cx + dx * (1 + elevation) + nx * bell * curveAmp;
+          const by = cy + dy * (1 + elevation) + ny * bell * curveAmp;
+          // 确保偏移后的控制点始终收束在球面裁剪半径之内，杜绝外溢飘线
+          const rx = bx - cx;
+          const ry = by - cy;
+          const rDist = Math.hypot(rx, ry);
+          const maxR = radius - 3;
+          if (rDist > maxR && rDist > 0) {
+            const scale = maxR / rDist;
+            return { x: cx + rx * scale, y: cy + ry * scale, fade };
+          }
+          return { x: bx, y: by, fade };
+        };
+
+        let validCount = 0;
+        for (let i = 0; i <= steps; i++) {
+          const pt = evalArcPoint(i / steps);
+          pts.push(pt);
+          if (pt) validCount++;
         }
 
         // 跳过有效采样过少的边缘碎段
@@ -470,12 +502,12 @@ export function GlobeTrafficMap({
         // 逐段绘制基础弧线轨迹并按地平线距离平滑淡出
         const baseAlpha = cur.isDark
           ? isArcActive
-            ? 0.78
-            : 0.28 + arc.weight * 0.25
+            ? 0.82
+            : 0.3 + arc.weight * 0.26
           : isArcActive
-            ? 0.85
-            : 0.28 + arc.weight * 0.28;
-        ctx.lineWidth = isArcActive ? 1.65 : 1.05;
+            ? 0.86
+            : 0.3 + arc.weight * 0.28;
+        ctx.lineWidth = isArcActive ? 1.7 : 1.1;
         ctx.lineCap = "round";
         for (let i = 1; i < pts.length; i++) {
           const p0 = pts[i - 1];
@@ -497,7 +529,7 @@ export function GlobeTrafficMap({
           ctx.stroke();
         }
 
-        // 动态流光粒子彗尾
+        // 动态流光粒子彗尾（沿同一弯曲光弧轨迹行进）
         if (!st.reducedMotion) {
           const headT = (elapsedSec * arc.speed + arc.phaseOffset) % 1;
           const tailLen = 0.22;
@@ -506,24 +538,15 @@ export function GlobeTrafficMap({
             const t0 = headT - tailLen * (1 - s / segs);
             const t1 = headT - tailLen * (1 - (s + 1) / segs);
             if (t0 < 0 || t1 > 1 || t1 < 0) continue;
-            const ll0 = interp(t0);
-            const ll1 = interp(t1);
-            const d0 = geoDistance(ll0, centerGeo);
-            const d1 = geoDistance(ll1, centerGeo);
-            if (d0 >= HORIZON || d1 >= HORIZON) continue;
-            const p0 = projection(ll0);
-            const p1 = projection(ll1);
-            if (!p0 || !p1) continue;
-            const f0 = Math.min(1, Math.max(0, (HORIZON - d0) / 0.22));
-            const f1 = Math.min(1, Math.max(0, (HORIZON - d1) / 0.22));
-            const segFade = Math.min(f0, f1);
+            const ep0 = evalArcPoint(t0);
+            const ep1 = evalArcPoint(t1);
+            if (!ep0 || !ep1) continue;
+            const segFade = Math.min(ep0.fade, ep1.fade);
             if (segFade <= 0.04) continue;
-            const e0 = Math.sin(t0 * Math.PI) * lift;
-            const e1 = Math.sin(t1 * Math.PI) * lift;
             const alpha = ((s + 1) / segs) * segFade;
             ctx.beginPath();
-            ctx.moveTo(cx + (p0[0] - cx) * (1 + e0), cy + (p0[1] - cy) * (1 + e0));
-            ctx.lineTo(cx + (p1[0] - cx) * (1 + e1), cy + (p1[1] - cy) * (1 + e1));
+            ctx.moveTo(ep0.x, ep0.y);
+            ctx.lineTo(ep1.x, ep1.y);
             ctx.strokeStyle = cur.isDark
               ? isArcActive
                 ? `rgba(253, 224, 71, ${alpha})`
@@ -535,26 +558,16 @@ export function GlobeTrafficMap({
           }
 
           // 粒子亮核
-          const headLL = interp(headT);
-          const hd = geoDistance(headLL, centerGeo);
-          if (hd < HORIZON) {
-            const hFade = Math.min(1, Math.max(0, (HORIZON - hd) / 0.22));
-            if (hFade >= 0.08) {
-              const hp = projection(headLL);
-              if (hp) {
-                const he = Math.sin(headT * Math.PI) * lift;
-                const hx = cx + (hp[0] - cx) * (1 + he);
-                const hy = cy + (hp[1] - cy) * (1 + he);
-                ctx.beginPath();
-                ctx.arc(hx, hy, isArcActive ? 3.1 : 2.3, 0, TWO_PI);
-                ctx.fillStyle = cur.isDark
-                  ? isArcActive
-                    ? `rgba(253, 224, 71, ${hFade})`
-                    : `rgba(224, 242, 254, ${hFade})`
-                  : `rgba(255, 255, 255, ${hFade})`;
-                ctx.fill();
-              }
-            }
+          const hp = evalArcPoint(headT);
+          if (hp && hp.fade >= 0.08) {
+            ctx.beginPath();
+            ctx.arc(hp.x, hp.y, isArcActive ? 3.1 : 2.3, 0, TWO_PI);
+            ctx.fillStyle = cur.isDark
+              ? isArcActive
+                ? `rgba(253, 224, 71, ${hp.fade})`
+                : `rgba(224, 242, 254, ${hp.fade})`
+              : `rgba(255, 255, 255, ${hp.fade})`;
+            ctx.fill();
           }
         }
       }
@@ -786,14 +799,14 @@ export function GlobeTrafficMap({
             stateRef.current.targetLat = defaultRotation[1];
             onSelectCountry?.(null);
           }}
-          className="absolute right-3 top-3 rounded-lg border border-[var(--line)] bg-[color-mix(in_srgb,var(--surface)_92%,transparent)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--muted)] transition-colors duration-150 hover:border-[var(--line-strong)] hover:text-[var(--fg)]"
+          className="absolute right-3 top-3 rounded-[6px] border border-[var(--line)] bg-[color-mix(in_srgb,var(--surface)_92%,transparent)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--muted)] transition-colors duration-150 hover:border-[var(--line-strong)] hover:text-[var(--fg)]"
           title="重置地球仪视角"
         >
           重置视角
         </button>
       </div>
 
-      {/* 已知地区热点快捷切换胶囊（N07：绝不包含未知地区） */}
+      {/* 已知地区热点快捷切换芯片（N07：绝不包含未知地区，无多余圆点） */}
       <div className="flex min-h-[28px] flex-wrap items-center gap-1.5">
         {quickPills.length > 0 ? (
           <>
@@ -804,27 +817,15 @@ export function GlobeTrafficMap({
                 <button
                   key={c.code}
                   type="button"
+                  aria-pressed={isSelected}
                   onClick={() => onSelectCountry?.(isSelected ? null : c.code)}
-                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11.5px] font-medium transition-colors duration-150 ${
+                  className={`inline-flex h-6 items-center justify-center rounded-[6px] border px-2.5 text-[11.5px] font-medium leading-none transition-colors duration-150 ${
                     isSelected
-                      ? "border-[var(--tone-blue-border)] bg-[var(--tone-blue-bg)] text-[var(--tone-blue-fg)]"
+                      ? "border-[var(--tone-blue-border)] bg-[var(--tone-blue-bg)] font-semibold text-[var(--tone-blue-fg)]"
                       : "border-[var(--line)] bg-[var(--surface)] text-[var(--fg)] hover:border-[var(--line-strong)] hover:bg-[var(--surface-subtle)]"
                   }`}
                 >
-                  <span
-                    className="h-1.5 w-1.5 rounded-full"
-                    style={{
-                      backgroundColor: isSelected
-                        ? isDark
-                          ? "#fbbf24"
-                          : "#1e40af"
-                        : isDark
-                          ? "#38bdf8"
-                          : "#2563eb",
-                    }}
-                    aria-hidden="true"
-                  />
-                  <span>{c.name_zh || ISO2_ZH_FALLBACK[c.code.toUpperCase()] || c.code}</span>
+                  {c.name_zh || ISO2_ZH_FALLBACK[c.code.toUpperCase()] || c.code}
                 </button>
               );
             })}

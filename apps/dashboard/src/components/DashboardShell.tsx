@@ -93,7 +93,7 @@ export function SiteStatusBanners({ meta }: { meta?: PublicMeta | null }) {
                 // 忽略隐私模式存储异常
               }
             }}
-            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--tone-blue-fg)] transition-colors hover:bg-black/5"
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--tone-blue-fg)] transition-colors hover:bg-[color-mix(in_srgb,var(--tone-blue-fg)_12%,transparent)]"
           >
             <X size={14} strokeWidth={2} aria-hidden="true" />
           </button>
@@ -194,13 +194,13 @@ export function DashboardShell({
   ];
 
   const supportAndAccountItems: NavItem[] = [
-    { label: "站内消息", icon: "notification", to: "/inbox" },
+    { label: "站内消息", icon: "bell", to: "/inbox" },
     { label: "申诉记录", icon: "report", to: "/appeals" },
     { label: "工单支持", icon: "review", to: "/tickets" },
-    { label: "个人资料", icon: "key", to: "/account/profile" },
+    { label: "个人资料", icon: "user", to: "/account/profile" },
     { label: "安全与登录", icon: "security", to: "/account/security" },
-    { label: "通知偏好", icon: "pause", to: "/account/notifications" },
-    { label: "隐私与注销", icon: "warning", to: "/account/privacy" },
+    { label: "通知偏好", icon: "sliders", to: "/account/notifications" },
+    { label: "隐私与注销", icon: "lock", to: "/account/privacy" },
   ];
 
   const renderNavItem = (item: NavItem) => {
@@ -304,7 +304,7 @@ export function DashboardShell({
             <div className="dash-ws-switcher-box">
               <label
                 htmlFor="workspace-switcher"
-                className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-[var(--muted)]"
+                className="mb-1 flex items-center justify-between text-[11px] font-medium text-[var(--muted)]"
               >
                 <span>当前空间</span>
                 <span>{regionLabel}</span>
@@ -362,7 +362,7 @@ export function DashboardShell({
           {supportAndAccountItems.map(renderNavItem)}
         </nav>
 
-        <div className="p-3 pt-1">
+        <div className="dash-sidebar-footer">
           <div className="dash-sidebar-footer-text dash-sidebar-meta">
             <span
               className="truncate font-medium text-[var(--fg)]"
@@ -370,7 +370,7 @@ export function DashboardShell({
             >
               {activeWs ? activeWs.name : "暂无工作空间"}
             </span>
-            <span className="shrink-0 rounded-full border border-[var(--line)] bg-[var(--surface)] px-2 py-0.5 text-[11px] text-[var(--muted)]">
+            <span className="shrink-0 rounded-[6px] border border-[var(--line)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] font-medium leading-none text-[var(--muted)]">
               {activeWs ? formatRoleLabel(activeWs.role) : regionLabel}
             </span>
           </div>
@@ -407,6 +407,7 @@ export function DashboardShell({
                   user.email?.trim() ||
                   user.display_name?.trim() ||
                   (user.state === "suspended" ? "账号已限制" : user.state === "closing" ? "注销冷静期" : "我的账号");
+                const avatarChar = (user.display_name?.trim() || user.email?.trim() || "L").slice(0, 1).toUpperCase();
                 const isWarning = user.state === "suspended" || user.state === "closing";
                 const accountTip = user.email?.trim()
                   ? `当前账号：${user.email}（点击管理个人资料与安全）`
@@ -414,19 +415,28 @@ export function DashboardShell({
                 return (
                   <Link
                     to="/account/profile"
-                    className={`hidden max-w-[220px] items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium no-underline transition-colors md:inline-flex ${
+                    className={`lk-user-chip hidden max-w-[232px] md:inline-flex ${
                       isWarning
                         ? "border-[var(--tone-amber-border)] bg-[var(--tone-amber-bg)] text-[var(--tone-amber-fg)]"
-                        : "border-[var(--line)] bg-[var(--surface-subtle)] text-[var(--fg)] hover:border-[var(--line-strong)]"
+                        : ""
                     }`}
                     aria-label={accountTip}
                     title={accountTip}
                   >
-                    <span className="truncate">{accountLabel}</span>
+                    <span className="lk-user-avatar" aria-hidden="true">
+                      {avatarChar}
+                    </span>
+                    <span
+                      className={`lk-user-chip-name max-w-[180px] ${
+                        isWarning ? "text-[var(--tone-amber-fg)]" : ""
+                      }`}
+                    >
+                      {accountLabel}
+                    </span>
                   </Link>
                 );
               })() : (
-                <div className="hidden rounded-full border border-[var(--line)] bg-[var(--surface-subtle)] px-2.5 py-1 text-xs text-[var(--muted)] sm:block">
+                <div className="hidden h-9 items-center rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] px-3 text-xs font-medium text-[var(--muted)] sm:inline-flex">
                   未登录
                 </div>
               )}
@@ -437,7 +447,7 @@ export function DashboardShell({
                 aria-label={unreadCount > 0 ? `站内消息（${unreadCount} 条未读）` : "站内消息"}
                 title={unreadCount > 0 ? `站内消息（${unreadCount} 条未读）` : "站内消息"}
               >
-                <Icon name="notification" size="inline" />
+                <Icon name="bell" size="inline" />
                 {unreadCount > 0 ? (
                   <span
                     className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--danger)] ring-2 ring-[var(--shell-panel-bg)]"

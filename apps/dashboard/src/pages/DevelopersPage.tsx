@@ -309,7 +309,7 @@ export function DevelopersPage() {
                             <div className="flex flex-wrap gap-1.5">
                               {k.scopes.map((sc) => (
                                 <span key={sc} title={sc}>
-                                  <StatusBadge tone="neutral" icon="info" label={formatScopeName(sc)} />
+                                  <StatusBadge tone="neutral" dot={false} label={formatScopeName(sc)} />
                                 </span>
                               ))}
                             </div>

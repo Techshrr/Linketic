@@ -475,7 +475,7 @@ function HomePage() {
                                 {item.title || item.short_url || item.id}
                               </span>
                             )}
-                            <span className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--muted)]">
+                            <span className="rounded-[6px] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--muted)]">
                               {kindMeta.label}
                             </span>
                           </div>

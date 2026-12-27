@@ -194,7 +194,7 @@ export function MembersPage() {
                   <tr key={m.user_id}>
                     <td className="font-medium text-[var(--fg)]">{m.name || m.user_id}</td>
                     <td>
-                      <StatusBadge tone={m.role === "owner" ? "brand" : "neutral"} icon="info" label={formatRoleLabel(m.role)} />
+                      <StatusBadge tone={m.role === "owner" ? "brand" : "neutral"} dot={false} label={formatRoleLabel(m.role)} />
                     </td>
                     <td className="lk-tabular text-xs text-[var(--muted)]">{formatDateTime(m.joined_at)}</td>
                     <td className="whitespace-nowrap text-right">

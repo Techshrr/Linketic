@@ -361,6 +361,7 @@ export function BillingPage() {
                 </h2>
                 <StatusBadge
                   tone={isCheckoutDisabled ? "neutral" : isLiveBilling ? "ok" : "warn"}
+                  dot={false}
                   label={isCheckoutDisabled ? "暂未开放结账" : isLiveBilling ? "正式结账" : "沙箱测试"}
                 />
               </div>

@@ -579,7 +579,7 @@ export function RegionGeoMap({
                     <span className="truncate text-[13px] font-semibold text-[var(--fg)]">
                       {detailSnapshot.name}
                     </span>
-                    <span className="lk-tabular rounded bg-[var(--tone-blue-bg)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--tone-blue-fg)]">
+                    <span className="lk-tabular rounded-[6px] bg-[var(--tone-blue-bg)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--tone-blue-fg)]">
                       {formatSharePct(detailSnapshot.share)}
                     </span>
                     {detailSnapshot.sourceLabel ? (

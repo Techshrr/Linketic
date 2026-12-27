@@ -102,7 +102,7 @@ function TicketDetailSkeleton() {
           <Skeleton width={160} height={14} />
           <Skeleton width={280} height={22} />
         </div>
-        <Skeleton width={88} height={26} radius={999} />
+        <Skeleton width={88} height={24} radius={6} />
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
         <Skeleton height={44} radius={10} />
