@@ -1083,7 +1083,7 @@ export function StaffModulePage({
             ) : (
               <>
                 <div className="adm-table-wrap">
-                  <table className="adm-table w-full border-collapse text-sm">
+                  <table className="lk-table adm-table w-full border-collapse text-sm">
                     <thead>
                       <tr className="text-left text-xs text-[var(--muted)]">
                         <th className="whitespace-nowrap px-3.5 py-2.5 font-semibold">名称 / ID</th>
@@ -1110,6 +1110,7 @@ export function StaffModulePage({
                             key={row.id}
                             onClick={() => handleSelectRow(row)}
                             aria-selected={active}
+                            data-selected={active ? "true" : undefined}
                             className={`cursor-pointer ${active ? "adm-row-selected" : "adm-row-hover"}`}
                           >
                             <td className="min-w-[168px] max-w-[260px] px-3.5 py-3 align-top">

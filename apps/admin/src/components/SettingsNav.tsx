@@ -93,7 +93,7 @@ export function SettingsSubNav() {
   const group = findActiveSettingsGroup(pathname);
 
   return (
-    <nav className="adm-underline-nav" aria-label={`${group.label}设置页签`}>
+    <nav className="lk-subtabs adm-underline-nav" aria-label={`${group.label}设置页签`}>
       <div className="adm-underline-tabs">
         {group.items.map((item) => {
           const active = isSettingsItemActive(pathname, item);
@@ -101,7 +101,7 @@ export function SettingsSubNav() {
             <Link
               key={item.to}
               to={item.to}
-              className="adm-underline-tab"
+              className="lk-subtab"
               data-active={active ? "true" : undefined}
               aria-current={active ? "page" : undefined}
             >

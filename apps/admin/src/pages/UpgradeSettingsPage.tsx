@@ -3,13 +3,15 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Alert,
   Button,
+  CardGridSkeleton,
   ConfirmDialog,
+  DetailPanelSkeleton,
   EmptyState,
   Field,
+  FormSkeleton,
   Icon,
   PasswordInput,
   Select,
-  Skeleton,
   StatusBadge,
   TextInput,
   useFeedback,
@@ -470,11 +472,12 @@ export function UpgradeSettingsPage() {
           />
         </div>
       ) : overviewQuery.isLoading || !data ? (
-        <div className="space-y-4">
-          <section className="adm-panel p-6"><Skeleton lines={2} height={28} radius={8} /></section>
+        <div className="space-y-4" role="status" aria-label="正在加载系统升级信息">
+          <span className="sr-only">正在加载…</span>
+          <CardGridSkeleton count={5} />
           <div className="adm-split-7-5">
-            <section className="adm-panel p-6"><Skeleton lines={8} height={36} radius={8} /></section>
-            <section className="adm-panel p-6"><Skeleton lines={7} height={30} radius={8} /></section>
+            <section className="adm-panel p-6"><FormSkeleton fields={5} /></section>
+            <section className="adm-panel p-6"><DetailPanelSkeleton /></section>
           </div>
         </div>
       ) : (

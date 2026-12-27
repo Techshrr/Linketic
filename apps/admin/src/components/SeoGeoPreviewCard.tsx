@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Icon, Skeleton, StatusBadge, toast } from "@linketic/ui";
+import { Button, Icon, ListSkeleton, StatusBadge, toast } from "@linketic/ui";
 import { useStaffAuth } from "../lib/staffAuth";
 import { staffFetch } from "../lib/staffClient";
 
@@ -104,10 +104,7 @@ export function SeoGeoPreviewCard() {
         </div>
 
         {previewQuery.isLoading ? (
-          <div className="space-y-2.5">
-            <Skeleton width="100%" height={10} radius={999} />
-            <Skeleton lines={5} height={24} radius={6} />
-          </div>
+          <ListSkeleton rows={4} showAvatar={false} />
         ) : previewQuery.isError ? (
           <div className="space-y-2 rounded-lg border border-[var(--line)] bg-[var(--surface-subtle)] p-3 text-xs text-[var(--muted)]">
             <p>体检数据加载失败：{previewQuery.error instanceof Error ? previewQuery.error.message : "请重试。"}</p>

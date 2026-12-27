@@ -4,12 +4,13 @@ import { Link } from "@tanstack/react-router";
 import {
   Alert,
   Button,
+  DetailPanelSkeleton,
   EmptyState,
   Field,
+  FormSkeleton,
   Icon,
   PasswordInput,
   Select,
-  Skeleton,
   StatusBadge,
   TextArea,
   TextInput,
@@ -426,9 +427,10 @@ export function SeoSettingsPage() {
           />
         </div>
       ) : query.isLoading || !data ? (
-        <div className="adm-split-7-5">
-          <section className="adm-panel p-6"><Skeleton lines={8} height={36} radius={8} /></section>
-          <section className="adm-panel p-6"><Skeleton lines={6} height={36} radius={8} /></section>
+        <div className="adm-split-7-5" role="status" aria-label="正在加载设置">
+          <span className="sr-only">正在加载…</span>
+          <section className="adm-panel p-6"><FormSkeleton fields={6} /></section>
+          <section className="adm-panel p-6"><DetailPanelSkeleton /></section>
         </div>
       ) : (
         <form className="adm-split-7-5" onSubmit={handleSave} noValidate>
@@ -1116,9 +1118,10 @@ export function StorageSettingsPage() {
           />
         </div>
       ) : query.isLoading || !data ? (
-        <div className="adm-split-7-5">
-          <section className="adm-panel p-6"><Skeleton lines={8} height={36} radius={8} /></section>
-          <section className="adm-panel p-6"><Skeleton lines={5} height={28} radius={8} /></section>
+        <div className="adm-split-7-5" role="status" aria-label="正在加载设置">
+          <span className="sr-only">正在加载…</span>
+          <section className="adm-panel p-6"><FormSkeleton fields={6} /></section>
+          <section className="adm-panel p-6"><DetailPanelSkeleton /></section>
         </div>
       ) : (
         <form className="adm-split-7-5" onSubmit={handleSave} noValidate>
@@ -1426,9 +1429,10 @@ export function DomainsSettingsPage() {
           />
         </div>
       ) : query.isLoading || !data ? (
-        <div className="adm-split-7-5">
-          <section className="adm-panel p-6"><Skeleton lines={7} height={36} radius={8} /></section>
-          <section className="adm-panel p-6"><Skeleton lines={5} height={28} radius={8} /></section>
+        <div className="adm-split-7-5" role="status" aria-label="正在加载设置">
+          <span className="sr-only">正在加载…</span>
+          <section className="adm-panel p-6"><FormSkeleton fields={5} /></section>
+          <section className="adm-panel p-6"><DetailPanelSkeleton /></section>
         </div>
       ) : (
         <form className="adm-split-7-5" onSubmit={handleSave} noValidate>
@@ -1735,9 +1739,10 @@ export function SecuritySettingsPage() {
           />
         </div>
       ) : query.isLoading || !data ? (
-        <div className="adm-split-7-5">
-          <section className="adm-panel p-6"><Skeleton lines={8} height={36} radius={8} /></section>
-          <section className="adm-panel p-6"><Skeleton lines={5} height={28} radius={8} /></section>
+        <div className="adm-split-7-5" role="status" aria-label="正在加载设置">
+          <span className="sr-only">正在加载…</span>
+          <section className="adm-panel p-6"><FormSkeleton fields={6} /></section>
+          <section className="adm-panel p-6"><DetailPanelSkeleton /></section>
         </div>
       ) : (
         <form className="adm-split-7-5" onSubmit={handleSave} noValidate>
@@ -2067,9 +2072,10 @@ export function OperationsSettingsPage() {
           />
         </div>
       ) : query.isLoading || !data ? (
-        <div className="adm-split-7-5">
-          <section className="adm-panel p-6"><Skeleton lines={7} height={36} radius={8} /></section>
-          <section className="adm-panel p-6"><Skeleton lines={5} height={28} radius={8} /></section>
+        <div className="adm-split-7-5" role="status" aria-label="正在加载设置">
+          <span className="sr-only">正在加载…</span>
+          <section className="adm-panel p-6"><FormSkeleton fields={5} /></section>
+          <section className="adm-panel p-6"><DetailPanelSkeleton /></section>
         </div>
       ) : (
         <form className="adm-split-7-5" onSubmit={handleSave} noValidate>

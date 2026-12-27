@@ -5,8 +5,11 @@ import {
   Alert,
   Button,
   ConfirmDialog,
+  DetailPanelSkeleton,
   EmptyState,
   Field,
+  FormSkeleton,
+  ListSkeleton,
   Select,
   Skeleton,
   StatusBadge,
@@ -539,7 +542,7 @@ export function TicketsQueuePage() {
             </div>
           ) : (
             <div className="adm-table-wrap">
-              <table className="adm-table w-full border-collapse text-sm">
+              <table className="lk-table adm-table w-full border-collapse text-sm">
                 <thead>
                   <tr className="text-left text-xs text-[var(--muted)]">
                     <th className="whitespace-nowrap px-3.5 py-2.5 font-semibold">工单号 / 标题</th>
@@ -857,26 +860,15 @@ export function TicketDetailPage() {
           <div className="grid gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(300px,1fr)]" role="status" aria-label="正在加载工单详情">
             <span className="sr-only">正在加载…</span>
             <div className="space-y-5">
-              <section className="adm-panel space-y-4 p-6">
-                <Skeleton width="62%" height={24} radius={7} />
-                <Skeleton lines={3} height={14} radius={6} />
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <Skeleton width="100%" height={48} radius={8} />
-                  <Skeleton width="100%" height={48} radius={8} />
-                  <Skeleton width="100%" height={48} radius={8} />
-                  <Skeleton width="100%" height={48} radius={8} />
-                </div>
+              <section className="adm-panel p-6">
+                <DetailPanelSkeleton />
               </section>
-              <section className="adm-panel space-y-4 p-6">
-                <Skeleton width="28%" height={18} radius={6} />
-                <Skeleton lines={4} height={14} radius={6} />
+              <section className="adm-panel p-6">
+                <ListSkeleton rows={4} showAvatar={false} />
               </section>
             </div>
-            <section className="adm-panel space-y-4 p-5">
-              <Skeleton width="44%" height={20} radius={6} />
-              <Skeleton width="100%" height={40} radius={8} />
-              <Skeleton width="100%" height={40} radius={8} />
-              <Skeleton width="100%" height={76} radius={8} />
+            <section className="adm-panel p-5">
+              <FormSkeleton fields={4} />
             </section>
           </div>
         ) : (

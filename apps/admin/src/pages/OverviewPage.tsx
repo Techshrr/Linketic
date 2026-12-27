@@ -1,7 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
+  CardGridSkeleton,
   Icon,
+  ListSkeleton,
   Skeleton,
   StatusBadge,
   type IconName,
@@ -203,7 +205,8 @@ export function OverviewPage() {
   const kpis = overviewQuery.data?.kpis;
   const summary = overviewQuery.data?.settings_summary;
   const recentTickets = overviewQuery.data?.recent_tickets ?? [];
-  const recentAudit = overviewQuery.data?.recent_audit ?? [];
+  const recentAudit = (overviewQuery.data?.recent_audit ?? []).slice(0, 5);
+  const allAuditCount = overviewQuery.data?.recent_audit?.length ?? 0;
 
   const primaryKpis: KpiCellDef[] = kpis
     ? [
@@ -445,8 +448,8 @@ export function OverviewPage() {
         <section className="space-y-4" aria-label="核心运营指标">
           {overviewQuery.isLoading ? (
             <div className="space-y-4">
-              <Skeleton width="100%" height={116} radius={14} />
-              <Skeleton width="100%" height={116} radius={14} />
+              <CardGridSkeleton count={4} />
+              <CardGridSkeleton count={4} />
             </div>
           ) : (
             <>
@@ -456,9 +459,9 @@ export function OverviewPage() {
           )}
         </section>
 
-        {/* 左右均衡：待办工单 + 最新安全审计动态 */}
-        <section className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-          <div className="adm-panel flex flex-col overflow-hidden">
+        {/* 左右等高均衡：待办工单 + 最新安全审计动态 */}
+        <section className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-2">
+          <div className="adm-panel flex h-full flex-col overflow-hidden">
             <div className="flex items-center justify-between border-b border-[var(--line)] px-5 py-3.5">
               <div className="flex items-center gap-2.5">
                 <span className="lk-icon-chip lk-icon-chip-sm lk-icon-chip-amber" aria-hidden="true">
@@ -473,48 +476,57 @@ export function OverviewPage() {
                 查看全部
               </Link>
             </div>
-            {overviewQuery.isLoading ? (
-              <div className="space-y-3 p-5">
-                {[0, 1, 2, 3].map((i) => (
-                  <Skeleton key={i} width="100%" height={42} radius={8} />
-                ))}
-              </div>
-            ) : recentTickets.length === 0 ? (
-              <p className="px-5 py-12 text-center text-sm text-[var(--muted)]">
-                暂无待处理工单，系统运行平稳。
-              </p>
-            ) : (
-              <div className="divide-y divide-[var(--line)]">
-                {recentTickets.map((t) => {
-                  const st = TICKET_STATUS_META[t.status] ?? {
-                    label: t.status,
-                    tone: "neutral" as const,
-                  };
-                  return (
-                    <Link
-                      key={t.id}
-                      to="/tickets/$id"
-                      params={{ id: t.id }}
-                      className="adm-row-hover flex items-center justify-between gap-4 px-5 py-3.5 text-sm no-underline"
-                    >
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="truncate font-medium text-[var(--fg)]">{t.title}</div>
-                        <div className="lk-mono text-xs text-[var(--muted)]">{t.ticket_no}</div>
-                      </div>
-                      <div className="adm-ticket-meta flex shrink-0 items-center gap-4">
-                        <StatusBadge tone={st.tone} label={st.label} />
-                        <span className="lk-tabular hidden min-w-[84px] text-right text-xs text-[var(--muted)] sm:inline">
-                          {formatTime(t.updated_at)}
-                        </span>
-                      </div>
-                    </Link>
-                  );
-                })}
-              </div>
-            )}
+            <div className="flex flex-1 flex-col">
+              {overviewQuery.isLoading ? (
+                <div className="p-4">
+                  <ListSkeleton rows={4} showAvatar={false} />
+                </div>
+              ) : recentTickets.length === 0 ? (
+                <div className="flex flex-1 flex-col items-center justify-center gap-1.5 px-5 py-12 text-center">
+                  <p className="text-sm font-medium text-[var(--fg)]">暂无待处理工单</p>
+                  <p className="text-xs text-[var(--muted)]">当前没有待受理或待审批事项，系统运行平稳。</p>
+                </div>
+              ) : (
+                <div className="divide-y divide-[var(--line)]">
+                  {recentTickets.slice(0, 5).map((t) => {
+                    const st = TICKET_STATUS_META[t.status] ?? {
+                      label: t.status,
+                      tone: "neutral" as const,
+                    };
+                    return (
+                      <Link
+                        key={t.id}
+                        to="/tickets/$id"
+                        params={{ id: t.id }}
+                        className="adm-row-hover flex items-center justify-between gap-4 px-5 py-3.5 text-sm no-underline"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="truncate font-medium text-[var(--fg)]">{t.title}</div>
+                          <div className="lk-mono text-xs text-[var(--muted)]">{t.ticket_no}</div>
+                        </div>
+                        <div className="adm-ticket-meta flex shrink-0 items-center gap-4">
+                          <StatusBadge tone={st.tone} label={st.label} />
+                          <span className="lk-tabular hidden min-w-[84px] text-right text-xs text-[var(--muted)] sm:inline">
+                            {formatTime(t.updated_at)}
+                          </span>
+                        </div>
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+            <div className="mt-auto flex items-center justify-between border-t border-[var(--line)] bg-[color-mix(in_srgb,var(--surface-subtle)_55%,transparent)] px-5 py-2.5 text-xs text-[var(--muted)]">
+              <span className="lk-tabular">
+                当前待办 {(kpis ? kpis.tickets_open + kpis.tickets_pending_approval : 0).toLocaleString("zh-CN")} 项
+              </span>
+              <Link to="/tickets" className="font-medium text-[var(--fg)] no-underline hover:text-[var(--brand)]">
+                进入工单队列
+              </Link>
+            </div>
           </div>
 
-          <div className="adm-panel flex flex-col overflow-hidden">
+          <div className="adm-panel flex h-full flex-col overflow-hidden">
             <div className="flex items-center justify-between border-b border-[var(--line)] px-5 py-3.5">
               <div className="flex items-center gap-2.5">
                 <span className="lk-icon-chip lk-icon-chip-sm lk-icon-chip-blue" aria-hidden="true">
@@ -529,36 +541,49 @@ export function OverviewPage() {
                 查看流水
               </Link>
             </div>
-            {overviewQuery.isLoading ? (
-              <div className="space-y-3 p-5">
-                {[0, 1, 2, 3, 4].map((i) => (
-                  <Skeleton key={i} width="100%" height={36} radius={6} />
-                ))}
-              </div>
-            ) : recentAudit.length === 0 ? (
-              <p className="px-5 py-12 text-center text-sm text-[var(--muted)]">暂无审计记录。</p>
-            ) : (
-              <div className="divide-y divide-[var(--line)]">
-                {recentAudit.map((ev) => (
-                  <div
-                    key={ev.id}
-                    className="flex items-center justify-between gap-3 px-5 py-3 text-xs"
-                  >
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="truncate font-medium text-[var(--fg)]">
-                        {formatAuditEvent(ev.event)}
+            <div className="flex flex-1 flex-col">
+              {overviewQuery.isLoading ? (
+                <div className="p-4">
+                  <ListSkeleton rows={5} showAvatar={false} />
+                </div>
+              ) : recentAudit.length === 0 ? (
+                <div className="flex flex-1 flex-col items-center justify-center gap-1.5 px-5 py-12 text-center">
+                  <p className="text-sm font-medium text-[var(--fg)]">暂无审计记录</p>
+                  <p className="text-xs text-[var(--muted)]">管理与安全事件发生后将在此实时汇总。</p>
+                </div>
+              ) : (
+                <div className="divide-y divide-[var(--line)]">
+                  {recentAudit.map((ev) => (
+                    <div
+                      key={ev.id}
+                      className="flex items-center justify-between gap-3 px-5 py-3 text-xs"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="truncate font-medium text-[var(--fg)]">
+                          {formatAuditEvent(ev.event)}
+                        </div>
+                        <div className="text-[var(--muted)]">
+                          {formatActorKind(ev.actor_kind)} · {formatObjectKind(ev.object_kind)}
+                        </div>
                       </div>
-                      <div className="text-[var(--muted)]">
-                        {formatActorKind(ev.actor_kind)} · {formatObjectKind(ev.object_kind)}
-                      </div>
+                      <span className="lk-tabular shrink-0 text-[var(--muted)]">
+                        {formatTime(ev.created_at)}
+                      </span>
                     </div>
-                    <span className="lk-tabular shrink-0 text-[var(--muted)]">
-                      {formatTime(ev.created_at)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="mt-auto flex items-center justify-between border-t border-[var(--line)] bg-[color-mix(in_srgb,var(--surface-subtle)_55%,transparent)] px-5 py-2.5 text-xs text-[var(--muted)]">
+              <span className="lk-tabular">
+                {allAuditCount > 5
+                  ? `显示最近 5 条（共返回 ${allAuditCount} 条）`
+                  : `显示最近 ${recentAudit.length} 条记录`}
+              </span>
+              <Link to="/audit" className="font-medium text-[var(--fg)] no-underline hover:text-[var(--brand)]">
+                查看完整流水
+              </Link>
+            </div>
           </div>
         </section>
       </div>

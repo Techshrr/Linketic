@@ -355,7 +355,7 @@ export function AdminShell({
           </header>
 
           <main id="admin-main" className="adm-content">
-            <div key={pathname} className="adm-route-enter">
+            <div key={pathname} className="lk-fade-in">
               {children}
             </div>
           </main>
