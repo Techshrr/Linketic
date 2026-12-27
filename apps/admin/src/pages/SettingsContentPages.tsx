@@ -239,7 +239,7 @@ export function MailTemplatesPage() {
                         <span className="truncate text-xs font-semibold text-[var(--fg)]">
                           {formatMailTemplate(item.key)}
                         </span>
-                        {item.customized ? <StatusBadge tone="brand" label="已自定义" /> : null}
+                        {item.customized ? <StatusBadge tone="brand" label="已自定义" dot={false} /> : null}
                       </div>
                       <div className="mt-0.5 truncate text-xs text-[var(--muted)]">{item.subject}</div>
                       <div className="lk-mono mt-0.5 truncate text-[11px] text-[var(--muted)] opacity-75">
@@ -264,7 +264,7 @@ export function MailTemplatesPage() {
                         分类：{formatMailCategory(activeItem.category)} · 模板编码：<span className="lk-mono">{activeItem.key}</span>
                       </p>
                     </div>
-                    <StatusBadge tone={activeItem.customized ? "brand" : "neutral"} label={activeItem.customized ? "已自定义" : "系统默认"} />
+                    <StatusBadge tone={activeItem.customized ? "brand" : "neutral"} label={activeItem.customized ? "已自定义" : "系统默认"} dot={false} />
                   </div>
 
                   <div className="space-y-1.5">
@@ -656,7 +656,7 @@ export function PlansSettingsPage() {
                               </label>
                             </div>
                             <div
-                              className="adm-unit-group"
+                              className="lk-input-group"
                               data-disabled={!canEdit || isUnlimited ? "true" : undefined}
                               title={!isUnlimited ? `精确值：${numericBytes.toLocaleString()} 字节（十进制）` : "无固定上限"}
                             >
@@ -676,7 +676,7 @@ export function PlansSettingsPage() {
                                     [lf.key]: readableToBytes(nextStr, unit),
                                   }));
                                 }}
-                                className="adm-unit-input"
+                                className="lk-input-group-field lk-tabular"
                               />
                               <select
                                 aria-label={`${lf.label}单位`}
@@ -690,7 +690,7 @@ export function PlansSettingsPage() {
                                     [lf.key]: readableToBytes(byteValues[lf.key] ?? "0", nextUnit),
                                   }));
                                 }}
-                                className="adm-unit-select"
+                                className="lk-input-group-select"
                               >
                                 <option value="MB">MB</option>
                                 <option value="GB">GB</option>
@@ -798,7 +798,7 @@ export function PlansSettingsPage() {
                 <section className="adm-panel space-y-3 p-6">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-sm font-semibold text-[var(--fg)]">前台定价预览</h2>
-                    <StatusBadge tone="brand" label={`${getPlanWorkspaceCount(activePlan)} 个空间`} />
+                    <StatusBadge tone="brand" label={`${getPlanWorkspaceCount(activePlan)} 个空间`} dot={false} />
                   </div>
                   <div className="space-y-1.5 border-t border-[var(--line)] pt-3">
                     <div className="text-sm font-semibold text-[var(--fg)]">{PLAN_LABELS[activePlan.tier] ?? activePlan.tier}</div>
@@ -1117,12 +1117,13 @@ export function LegalSettingsPage() {
                 <button
                   key={d.slug}
                   type="button"
+                  data-active={selectedSlug === d.slug ? "true" : undefined}
                   onClick={() => setSelectedSlug(d.slug)}
-                  className={`adm-status-chip cursor-pointer ${selectedSlug === d.slug ? "border-[var(--brand)] text-[var(--brand)]" : ""}`}
+                  className="adm-doc-tab"
                 >
                   <span
-                    className="adm-status-chip-dot"
-                    style={{ background: d.published ? "var(--ok)" : "var(--muted)" }}
+                    className="adm-doc-tab-dot"
+                    style={{ background: d.published ? "var(--tone-green-dot)" : "var(--control)" }}
                     aria-hidden="true"
                   />
                   <span>{d.title}</span>
