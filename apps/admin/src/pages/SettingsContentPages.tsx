@@ -4,8 +4,11 @@ import {
   Alert,
   Button,
   ConfirmDialog,
+  DetailPanelSkeleton,
   EmptyState,
   Field,
+  FormSkeleton,
+  ListSkeleton,
   Select,
   Skeleton,
   StatusBadge,
@@ -32,6 +35,14 @@ interface MailTemplateItem {
   cta: string;
   customized: boolean;
   updated_at?: string;
+}
+
+function escapePreviewHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 export function MailTemplatesPage() {
@@ -168,21 +179,163 @@ export function MailTemplatesPage() {
   const iframeHtml = useMemo(() => {
     const raw = previewData?.html?.trim() ?? "";
     const isDark = previewTheme === "dark";
-    const bg = isDark ? "#0f172a" : "#ffffff";
-    const fg = isDark ? "#f1f5f9" : "#0f172a";
     const scheme = isDark ? "dark" : "light";
-    const baseStyle = `<style>:root{color-scheme:${scheme}}html,body{margin:0;padding:12px;background:${bg}!important;color:${fg}!important;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.6}a{color:${isDark ? "#60a5fa" : "#2563eb"}}</style>`;
-    if (!raw) {
-      return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">${baseStyle}</head><body><p style="font-size:13px;opacity:.65;text-align:center;padding:48px 16px;">正在生成邮件预览…</p></body></html>`;
-    }
-    if (/<html[\s>]/i.test(raw)) {
-      if (/<head[\s>]/i.test(raw)) {
-        return raw.replace(/<head([^>]*)>/i, `<head$1>${baseStyle}`);
+
+    // 与 product/mail/layout.html 100% 同步的亮/暗双主题强制样式（确保后台切换器不受系统偏好限制）
+    const themeOverrideCss = isDark
+      ? `<style>
+          :root { color-scheme: dark !important; }
+          html, body, .lk-body { background-color: #09090b !important; color: #fafafa !important; margin: 0 !important; padding: 0 !important; }
+          .lk-card { background-color: #111113 !important; border-color: #27272a !important; }
+          .lk-accent-bar { background-color: #3b82f6 !important; }
+          .lk-header-cell { border-bottom-color: #27272a !important; }
+          .lk-brand { color: #fafafa !important; }
+          .lk-brand-glyph { stroke: #60a5fa !important; }
+          .lk-kind-label { color: #a1a1aa !important; }
+          .lk-title { color: #fafafa !important; }
+          .lk-text { color: #d4d4d8 !important; }
+          .lk-btn { background-color: #3b82f6 !important; border-color: #60a5fa !important; }
+          .lk-btn-link { background-color: #3b82f6 !important; color: #ffffff !important; }
+          .lk-fallback-card { background-color: #18181b !important; border-color: #27272a !important; }
+          .lk-fallback-heading { color: #a1a1aa !important; }
+          .lk-fallback-link { color: #93c5fd !important; }
+          .lk-footer-wrap { background-color: #0d0d0f !important; border-top-color: #27272a !important; }
+          .lk-footer { color: #a1a1aa !important; }
+          .lk-footer-link { color: #e4e4e7 !important; }
+          .lk-footer-muted { color: #a1a1aa !important; }
+        </style>`
+      : `<style>
+          :root { color-scheme: light !important; }
+          html, body, .lk-body { background-color: #f4f6fa !important; color: #0b1220 !important; margin: 0 !important; padding: 0 !important; }
+          .lk-card { background-color: #ffffff !important; border-color: #e2e8f0 !important; }
+          .lk-accent-bar { background-color: #2563eb !important; }
+          .lk-header-cell { border-bottom-color: #eef2f6 !important; }
+          .lk-brand { color: #111827 !important; }
+          .lk-brand-glyph { stroke: #2563eb !important; }
+          .lk-kind-label { color: #52525b !important; }
+          .lk-title { color: #0b1220 !important; }
+          .lk-text { color: #334155 !important; }
+          .lk-btn { background-color: #2563eb !important; border-color: #2563eb !important; }
+          .lk-btn-link { background-color: #2563eb !important; color: #ffffff !important; }
+          .lk-fallback-card { background-color: #f8fafc !important; border-color: #e2e8f0 !important; }
+          .lk-fallback-heading { color: #52525b !important; }
+          .lk-fallback-link { color: #1d4ed8 !important; }
+          .lk-footer-wrap { background-color: #f8fafc !important; border-top-color: #eef2f6 !important; }
+          .lk-footer { color: #475569 !important; }
+          .lk-footer-link { color: #0b1220 !important; }
+          .lk-footer-muted { color: #52525b !important; }
+        </style>`;
+
+    // 如果后端已使用新版 product/mail/layout.html 渲染，直接注入主题强覆盖以保障实时双主题切换
+    if (raw && raw.includes("lk-card") && /<html[\s>]/i.test(raw)) {
+      if (/<\/head>/i.test(raw)) {
+        return raw.replace(/<\/head>/i, `${themeOverrideCss}</head>`);
       }
-      return raw.replace(/<html([^>]*)>/i, `<html$1><head>${baseStyle}</head>`);
+      if (/<head[\s>]/i.test(raw)) {
+        return raw.replace(/<head([^>]*)>/i, `<head$1>${themeOverrideCss}`);
+      }
+      return raw.replace(/<html([^>]*)>/i, `<html$1><head>${themeOverrideCss}</head>`);
     }
-    return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">${baseStyle}</head><body>${raw}</body></html>`;
-  }, [previewData?.html, previewTheme]);
+
+    // 回落/初载阶段：1:1 复刻 product/mail/layout.html 旗舰信纸壳
+    const safeSubject = escapePreviewHtml((previewData?.subject || subject || "邮件标题预览").trim());
+    const safeBody = escapePreviewHtml(body || "正在生成邮件预览…");
+    const safeCta = escapePreviewHtml((cta || "前往查看").trim());
+    const sampleUrl = "https://app.example.com/action/preview";
+
+    return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="${scheme}">
+  <style>
+    body, table, td, p, a, h1 { -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
+    table, td { mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
+  </style>
+  ${themeOverrideCss}
+</head>
+<body class="lk-body" style="margin:0;padding:0;background-color:${isDark ? "#09090b" : "#f4f6fa"};color:${isDark ? "#fafafa" : "#0b1220"};font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',Arial,sans-serif;font-size:15px;line-height:1.75;-webkit-font-smoothing:antialiased;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" class="lk-body" style="width:100%;">
+    <tr>
+      <td align="center" style="padding:28px 14px;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" class="lk-card" style="width:100%;max-width:560px;background-color:${isDark ? "#111113" : "#ffffff"};border:1px solid ${isDark ? "#27272a" : "#e2e8f0"};border-radius:12px;border-collapse:separate;overflow:hidden;text-align:left;">
+          <tr>
+            <td class="lk-accent-bar" height="3" style="height:3px;line-height:3px;font-size:0;background-color:${isDark ? "#3b82f6" : "#2563eb"};">&nbsp;</td>
+          </tr>
+          <tr>
+            <td style="padding:28px 30px 24px 30px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                <tr>
+                  <td class="lk-header-cell" style="padding:0 0 18px 0;border-bottom:1px solid ${isDark ? "#27272a" : "#eef2f6"};">
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                      <tr>
+                        <td align="left" valign="middle" style="padding:0;">
+                          <table role="presentation" cellspacing="0" cellpadding="0" border="0">
+                            <tr>
+                              <td valign="middle" style="padding:0 8px 0 0;line-height:0;">
+                                <svg class="lk-brand-glyph" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="${isDark ? "#60a5fa" : "#2563eb"}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                                  <path d="M9.5 14.5 14.5 9.5" />
+                                  <path d="M11 7.2 12.6 5.6a3.9 3.9 0 0 1 5.5 5.5L16.5 12.7" />
+                                  <path d="M13 16.8 11.4 18.4a3.9 3.9 0 0 1-5.5-5.5l1.6-1.6" />
+                                </svg>
+                              </td>
+                              <td valign="middle" style="padding:0;">
+                                <span class="lk-brand" style="display:inline-block;font-size:15px;font-weight:700;letter-spacing:-0.02em;line-height:1.4;">Linketic</span>
+                              </td>
+                            </tr>
+                          </table>
+                        </td>
+                        <td align="right" valign="middle" style="padding:0;">
+                          <span class="lk-kind-label" style="display:inline-block;font-size:12px;font-weight:500;line-height:1.2;letter-spacing:0.02em;white-space:nowrap;">系统通知</span>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
+
+              <h1 class="lk-title" style="margin:24px 0 12px 0;font-size:22px;font-weight:700;line-height:1.35;letter-spacing:-0.02em;">${safeSubject}</h1>
+
+              <p class="lk-text" style="margin:0 0 26px 0;font-size:15px;line-height:1.75;white-space:pre-line;">${safeBody}</p>
+
+              <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 24px 0;">
+                <tr>
+                  <td align="center" class="lk-btn" style="border-radius:8px;background-color:${isDark ? "#3b82f6" : "#2563eb"};">
+                    <a href="${sampleUrl}" target="_blank" rel="noopener noreferrer" class="lk-btn-link" style="display:inline-block;padding:12px 26px;font-size:14px;font-weight:600;line-height:1.25;letter-spacing:0.01em;background-color:${isDark ? "#3b82f6" : "#2563eb"};color:#ffffff;text-decoration:none;border-radius:8px;">${safeCta}</a>
+                  </td>
+                </tr>
+              </table>
+
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" class="lk-fallback-card" style="width:100%;border:1px solid ${isDark ? "#27272a" : "#e2e8f0"};border-radius:8px;">
+                <tr>
+                  <td style="padding:14px 16px;">
+                    <p class="lk-fallback-heading" style="margin:0 0 6px 0;font-size:12px;font-weight:500;line-height:1.5;">如果按钮无法打开，请复制以下链接到浏览器访问：</p>
+                    <p style="margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace;font-size:12px;line-height:1.6;overflow-wrap:anywhere;word-break:break-all;">
+                      <a href="${sampleUrl}" target="_blank" rel="noopener noreferrer" class="lk-fallback-link" style="text-decoration:underline;word-break:break-all;">${sampleUrl}</a>
+                    </p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td class="lk-footer-wrap" style="padding:18px 30px 22px 30px;border-top:1px solid ${isDark ? "#27272a" : "#eef2f6"};">
+              <p class="lk-footer" style="margin:0 0 6px 0;font-size:12px;line-height:1.65;">
+                此邮件由系统自动发送，如需帮助请前往&nbsp;<a href="${sampleUrl}" target="_blank" rel="noopener noreferrer" class="lk-footer-link" style="font-weight:500;text-decoration:underline;">帮助与支持</a>
+              </p>
+              <p class="lk-footer-muted" style="margin:0;font-size:12px;line-height:1.65;">
+                请核对浏览器地址栏域名，我们不会在邮件中索要您的密码。
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+  }, [previewData?.html, previewData?.subject, previewTheme, subject, body, cta]);
 
   return (
     <SettingsLayout title="邮件模板" subtitle={`编辑并预览 ${allItems.length || 40} 套中文事务邮件`}>
@@ -199,10 +352,11 @@ export function MailTemplatesPage() {
             />
           </div>
         ) : query.isLoading ? (
-          <div className="adm-tpl-grid">
-            <section className="adm-panel p-4"><Skeleton lines={10} height={30} radius={6} /></section>
-            <section className="adm-panel p-5"><Skeleton lines={7} height={38} radius={8} /></section>
-            <section className="adm-panel p-5"><Skeleton width="100%" height={420} radius={10} /></section>
+          <div className="adm-tpl-grid" role="status" aria-label="正在加载邮件模板">
+            <span className="sr-only">正在加载…</span>
+            <section className="adm-panel p-4"><ListSkeleton rows={7} showAvatar={false} /></section>
+            <section className="adm-panel p-5"><FormSkeleton fields={4} /></section>
+            <section className="adm-panel p-5"><DetailPanelSkeleton /></section>
           </div>
         ) : (
           <div className="adm-tpl-grid">
@@ -367,7 +521,7 @@ export function MailTemplatesPage() {
                   title="邮件 HTML 预览"
                   sandbox=""
                   srcDoc={iframeHtml}
-                  className={`min-h-[560px] w-full flex-1 border-0 ${previewTheme === "dark" ? "bg-[#0f172a]" : "bg-white"}`}
+                  className={`min-h-[560px] w-full flex-1 border-0 ${previewTheme === "dark" ? "bg-[#09090b]" : "bg-[#f4f6fa]"}`}
                 />
               ) : (
                 <pre className="min-h-[560px] flex-1 overflow-auto whitespace-pre-wrap p-4 font-mono text-xs leading-relaxed text-[var(--fg)]">
@@ -573,7 +727,14 @@ export function PlansSettingsPage() {
   };
 
   return (
-    <SettingsLayout title="套餐与定价" subtitle="管理 5 档套餐配额、功能开关与价格">
+    <SettingsLayout
+      title="套餐与定价"
+      subtitle={
+        items.length > 0
+          ? `管理 ${items.length} 档套餐配额、功能开关与价格`
+          : "管理套餐配额、功能开关与价格"
+      }
+    >
       <div className="space-y-5">
         {!canEdit ? <MetaNote badge="只读模式">当前角色仅可查看，调整套餐配额与价格需超级管理员权限。</MetaNote> : null}
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
@@ -587,13 +748,14 @@ export function PlansSettingsPage() {
             />
           </div>
         ) : query.isLoading || !activePlan ? (
-          <div className="space-y-4">
+          <div className="space-y-4" role="status" aria-label="正在加载套餐配置">
+            <span className="sr-only">正在加载…</span>
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
               {[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} width="100%" height={76} radius={12} />)}
             </div>
             <div className="adm-split-7-5">
-              <section className="adm-panel p-6"><Skeleton lines={8} height={36} radius={8} /></section>
-              <section className="adm-panel p-6"><Skeleton lines={6} height={36} radius={8} /></section>
+              <section className="adm-panel p-6"><FormSkeleton fields={6} /></section>
+              <section className="adm-panel p-6"><DetailPanelSkeleton /></section>
             </div>
           </div>
         ) : (
@@ -1081,7 +1243,10 @@ export function LegalSettingsPage() {
             />
           </div>
         ) : query.isLoading ? (
-          <section className="adm-panel p-6"><Skeleton lines={8} height={36} radius={8} /></section>
+          <section className="adm-panel p-6" role="status" aria-label="正在加载法律中心配置">
+            <span className="sr-only">正在加载…</span>
+            <FormSkeleton fields={6} />
+          </section>
         ) : tab === "vars" ? (
           <form className="adm-panel space-y-5 p-6" onSubmit={handleSaveVars} noValidate>
             <div>

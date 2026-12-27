@@ -2,13 +2,15 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
+  AnnouncementBanner,
   Button,
   CopyField,
+  DetailPanelSkeleton,
   EmptyState,
   Field,
+  FormSkeleton,
   PasswordInput,
   Select,
-  Skeleton,
   StatusBadge,
   TextInput,
   toast,
@@ -261,9 +263,10 @@ export function GeneralSettingsPage() {
             />
           </div>
         ) : query.isLoading || !data ? (
-          <div className="adm-split-7-5">
-            <section className="adm-panel space-y-4 p-6"><Skeleton lines={6} height={36} radius={8} /></section>
-            <section className="adm-panel space-y-4 p-6"><Skeleton lines={5} height={24} radius={8} /></section>
+          <div className="adm-split-7-5" role="status" aria-label="正在加载站点设置">
+            <span className="sr-only">正在加载…</span>
+            <section className="adm-panel p-6"><FormSkeleton fields={6} /></section>
+            <section className="adm-panel p-6"><DetailPanelSkeleton /></section>
           </div>
         ) : (
           <form className="adm-split-7-5" onSubmit={handleSave} noValidate>
@@ -399,6 +402,48 @@ export function GeneralSettingsPage() {
                       <TextInput {...props} disabled={!canEdit} value={maintenanceMessage} onChange={(e) => setMaintenanceMessage(e.target.value)} placeholder="平台正在升级维护，预计 15 分钟后恢复访问。" />
                     )}
                   </Field>
+                ) : null}
+
+                {/* 线上公告 / 维护横幅实时效果预览 */}
+                {maintenanceMode || announcementEnabled ? (
+                  <div className="space-y-2 border-t border-[var(--line)] pt-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)]">
+                      <span className="font-medium text-[var(--fg)]">线上横幅实时预览</span>
+                      <span>
+                        {maintenanceMode
+                          ? "维护模式优先级高于普通公告，且访客不可关闭"
+                          : "访客端以 44px 高对比横幅置顶展示"}
+                      </span>
+                    </div>
+                    <div className="overflow-hidden rounded-[10px] border border-[var(--line)] shadow-[var(--shadow-xs)]">
+                      {maintenanceMode ? (
+                        <AnnouncementBanner
+                          variant="maintenance"
+                          text={
+                            maintenanceMessage.trim() ||
+                            "平台正在升级维护，预计 15 分钟后恢复访问。"
+                          }
+                        />
+                      ) : (
+                        <AnnouncementBanner
+                          variant="announcement"
+                          text={
+                            announcementText.trim() ||
+                            "本周六 02:00–03:00 进行例行数据库维护，届时服务可能短暂抖动。"
+                          }
+                          actionUrl={announcementUrl.trim() || undefined}
+                          dismissible
+                          onDismiss={() => {
+                            toast.show({
+                              tone: "info",
+                              title: "预览态示意",
+                              message: "访客端点击此处可关闭普通公告；维护模式横幅强制不可关闭。",
+                            });
+                          }}
+                        />
+                      )}
+                    </div>
+                  </div>
                 ) : null}
               </div>
 
@@ -775,9 +820,10 @@ export function MailSettingsPage() {
             />
           </div>
         ) : query.isLoading || !data ? (
-          <div className="adm-split-7-5">
-            <section className="adm-panel space-y-4 p-6"><Skeleton lines={6} height={36} radius={8} /></section>
-            <section className="adm-panel space-y-4 p-6"><Skeleton lines={4} height={36} radius={8} /></section>
+          <div className="adm-split-7-5" role="status" aria-label="正在加载邮件服务设置">
+            <span className="sr-only">正在加载…</span>
+            <section className="adm-panel p-6"><FormSkeleton fields={5} /></section>
+            <section className="adm-panel p-6"><DetailPanelSkeleton /></section>
           </div>
         ) : (
           <div className="adm-split-7-5">
@@ -1108,9 +1154,10 @@ export function PaymentsSettingsPage() {
             />
           </div>
         ) : query.isLoading || !data ? (
-          <div className="adm-split-7-5">
-            <section className="adm-panel p-6"><Skeleton lines={8} height={36} radius={8} /></section>
-            <section className="adm-panel p-6"><Skeleton lines={4} height={28} radius={8} /></section>
+          <div className="adm-split-7-5" role="status" aria-label="正在加载支付设置">
+            <span className="sr-only">正在加载…</span>
+            <section className="adm-panel p-6"><FormSkeleton fields={6} /></section>
+            <section className="adm-panel p-6"><DetailPanelSkeleton /></section>
           </div>
         ) : (
           <form className="adm-split-7-5" onSubmit={handleSave} noValidate>

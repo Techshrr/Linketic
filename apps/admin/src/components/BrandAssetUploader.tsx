@@ -350,7 +350,7 @@ export function BrandAssetSlotUploader({
                 <path d="M13 16.8 11.4 18.4a3.9 3.9 0 0 1-5.5-5.5l1.6-1.6" />
               </svg>
             )}
-            <span className="text-[11px] font-medium text-[#526072]">浅白棋盘</span>
+            <span className="text-[11px] font-medium text-[#52525b]">浅白棋盘</span>
           </div>
           <div className="adm-checker-dark flex h-[78px] flex-col items-center justify-center gap-1.5 rounded-lg border border-[var(--line)] px-2">
             {resolvedUrl && !imgError ? (
@@ -377,7 +377,7 @@ export function BrandAssetSlotUploader({
                 <path d="M13 16.8 11.4 18.4a3.9 3.9 0 0 1-5.5-5.5l1.6-1.6" />
               </svg>
             )}
-            <span className="text-[11px] font-medium text-[#cbd5e1]">深暗棋盘</span>
+            <span className="text-[11px] font-medium text-[#d4d4d8]">深暗棋盘</span>
           </div>
         </div>
       );
@@ -397,7 +397,7 @@ export function BrandAssetSlotUploader({
       return (
         <span
           className="inline-flex items-center gap-2 text-sm font-semibold"
-          style={{ color: tone === "light" ? "#090d16" : "#f3f5f8" }}
+          style={{ color: tone === "light" ? "#09090b" : "#fafafa" }}
         >
           <svg
             viewBox="0 0 24 24"
@@ -426,14 +426,14 @@ export function BrandAssetSlotUploader({
           title="浅白棋盘预览"
         >
           <div className="flex h-10 items-center justify-center">{renderLogoContent("light")}</div>
-          <span className="text-[11px] font-medium text-[#526072]">浅白棋盘</span>
+          <span className="text-[11px] font-medium text-[#52525b]">浅白棋盘</span>
         </div>
         <div
           className="adm-checker-dark flex h-[78px] flex-col items-center justify-center gap-1 rounded-lg border border-[var(--line)] px-3"
           title="深暗棋盘预览"
         >
           <div className="flex h-10 items-center justify-center">{renderLogoContent("dark")}</div>
-          <span className="text-[11px] font-medium text-[#cbd5e1]">深暗棋盘</span>
+          <span className="text-[11px] font-medium text-[#d4d4d8]">深暗棋盘</span>
         </div>
       </div>
     );

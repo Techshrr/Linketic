@@ -213,7 +213,7 @@ function StaffLoginPage() {
       </header>
 
       <main className="flex flex-1 items-center justify-center p-4 sm:p-8">
-        <div className="w-full max-w-[432px]">
+        <div className="lk-fade-in w-full max-w-[432px]">
           <section className="adm-auth-card w-full space-y-6 p-6 sm:p-8">
             <header className="space-y-2">
               <div className="flex items-center gap-2.5">

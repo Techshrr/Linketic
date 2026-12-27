@@ -5,11 +5,11 @@ import {
   Button,
   CardGridSkeleton,
   CopyField,
+  DetailPanelSkeleton,
   EmptyState,
   Field,
   PasswordInput,
   Select,
-  Skeleton,
   StatusBadge,
   TextInput,
   useFeedback,
@@ -90,7 +90,7 @@ const PROVIDER_OPTIONS: Array<{
   {
     value: "none",
     title: "暂不启用",
-    desc: "关闭全部场景的安全校验（仅建议排查故障或内网隔离环境使用）。",
+    desc: "关闭后登录与注册页将完全隐藏校验区域（不展示加载占位），仅建议排查故障或内网隔离环境使用。",
   },
 ];
 
@@ -271,7 +271,13 @@ export function CaptchaSettingsPage() {
       setDrafts(hydrateDrafts(saved));
       setVersion(saved.version);
       setUpdatedAt(saved.updated_at);
-      setFeedback({ tone: "ok", text: `安全校验设置已保存（版本 v${saved.version}），立即生效。` });
+      setFeedback({
+        tone: saved.active_provider === "none" ? "warn" : "ok",
+        text:
+          saved.active_provider === "none"
+            ? `已保存（版本 v${saved.version}）：安全校验已关闭，登录与注册页将完全隐藏校验区域（不展示加载占位）。`
+            : `安全校验设置已保存（版本 v${saved.version}），立即生效。`,
+      });
     } catch (err) {
       if (err instanceof StaffApiError && err.status === 409) {
         setFeedback({ tone: "warn", text: "配置已被他人更新，请先点击「重新加载」获取最新内容后再保存。" });
@@ -329,6 +335,12 @@ export function CaptchaSettingsPage() {
 
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
+        {!settingsQuery.isLoading && !settingsQuery.isError && activeProvider === "none" ? (
+          <Alert tone="warn">
+            当前处于未启用状态：关闭后登录与注册页将完全隐藏校验区域（不展示加载占位），请仅在故障排查或内网隔离环境中使用。
+          </Alert>
+        ) : null}
+
         {settingsQuery.isError ? (
           <div className="adm-panel p-8">
             <EmptyState
@@ -341,12 +353,10 @@ export function CaptchaSettingsPage() {
           <div className="adm-split-7-5" role="status" aria-label="正在加载验证配置">
             <span className="sr-only">正在加载…</span>
             <section className="adm-panel space-y-5 p-6">
-              <Skeleton width="30%" height={18} radius={6} />
               <CardGridSkeleton count={6} />
             </section>
-            <section className="adm-panel space-y-4 p-6">
-              <Skeleton width="42%" height={18} radius={6} />
-              <Skeleton lines={4} height={14} radius={6} />
+            <section className="adm-panel p-6">
+              <DetailPanelSkeleton />
             </section>
           </div>
         ) : (
@@ -605,7 +615,9 @@ export function CaptchaSettingsPage() {
                   </div>
                 </dl>
                 <p className="text-xs leading-relaxed text-[var(--muted)]">
-                  内置图形验证码本地生成且一次有效，不依赖第三方网络服务。
+                  {activeProvider === "none"
+                    ? "关闭后登录与注册页将完全隐藏校验区域（不展示加载占位）。"
+                    : "内置图形验证码本地生成且一次有效，不依赖第三方网络服务。"}
                 </p>
               </section>
             </aside>
