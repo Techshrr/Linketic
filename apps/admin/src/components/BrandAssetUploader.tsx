@@ -441,7 +441,7 @@ export function BrandAssetSlotUploader({
 
   return (
     <div
-      className={compact ? "space-y-3" : "adm-asset-card space-y-3 p-4"}
+      className={compact ? "flex h-full flex-col gap-3" : "flex h-full flex-col gap-3 py-1"}
       data-dragging={dragging ? "true" : undefined}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -483,7 +483,7 @@ export function BrandAssetSlotUploader({
       />
 
       {canEdit ? (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
           <Button
             type="button"
             size="sm"
@@ -505,11 +505,11 @@ export function BrandAssetSlotUploader({
               恢复默认
             </Button>
           ) : (
-            <span className="text-[11.5px] text-[var(--muted)]">支持拖拽至此区域上传</span>
+            <span className="text-[11.5px] text-[var(--muted)]">支持拖拽上传</span>
           )}
         </div>
       ) : (
-        <p className="text-[11.5px] text-[var(--muted)]">
+        <p className="mt-auto pt-1 text-[11.5px] text-[var(--muted)]">
           仅超级管理员可上传替换或恢复默认品牌资产。
         </p>
       )}
@@ -573,19 +573,20 @@ export function BrandAssetsCenter({ canEdit }: { canEdit: boolean }) {
           品牌资产元信息加载失败：{query.error instanceof Error ? query.error.message : "请稍后刷新重试。"}
         </p>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-3">
-          {slots.map((slot) => {
+        <div className="grid items-stretch gap-6 lg:grid-cols-3 lg:divide-x lg:divide-[var(--line)]">
+          {slots.map((slot, idx) => {
             const spec = SLOT_SPECS[slot];
             const meta = itemBySlot.get(slot);
             const publicUrl = data?.brand_assets?.[spec.publicUrlKey];
             return (
-              <BrandAssetSlotUploader
-                key={slot}
-                slot={slot}
-                meta={meta}
-                previewUrl={publicUrl || meta?.url}
-                canEdit={canEdit}
-              />
+              <div key={slot} className={idx > 0 ? "flex flex-col lg:pl-6" : "flex flex-col"}>
+                <BrandAssetSlotUploader
+                  slot={slot}
+                  meta={meta}
+                  previewUrl={publicUrl || meta?.url}
+                  canEdit={canEdit}
+                />
+              </div>
             );
           })}
         </div>

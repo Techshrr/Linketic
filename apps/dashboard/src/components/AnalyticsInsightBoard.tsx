@@ -43,9 +43,12 @@ type RangePreset = "24h" | "7d" | "30d";
 type IntervalMode = "hour" | "day" | "month";
 
 const OUTCOME_STYLE: Record<string, { label: string; color: string; tone: "ok" | "warn" | "danger" | "neutral" | "brand" }> = {
-  ok: { label: "正常放行", color: "#16a34a", tone: "ok" },
+  ok: { label: "正常访问", color: "#16a34a", tone: "ok" },
+  ok_redirect: { label: "正常跳转", color: "#16a34a", tone: "ok" },
+  ok_view: { label: "正常浏览", color: "#0d9488", tone: "ok" },
+  ok_download: { label: "正常下载", color: "#0284c7", tone: "ok" },
   redirect: { label: "正常跳转", color: "#16a34a", tone: "ok" },
-  served: { label: "正常放行", color: "#16a34a", tone: "ok" },
+  served: { label: "正常响应", color: "#0d9488", tone: "ok" },
   password_required: { label: "密码验证", color: "#2563eb", tone: "brand" },
   confirm_required: { label: "待确认", color: "#0284c7", tone: "brand" },
   pending: { label: "审核/待确认", color: "#d97706", tone: "warn" },
@@ -61,10 +64,56 @@ const OUTCOME_STYLE: Record<string, { label: string; color: string; tone: "ok" |
   bot: { label: "机器人过滤", color: "#6366f1", tone: "neutral" },
 };
 
+const DEVICE_LABEL_MAP: Record<string, string> = {
+  desktop: "桌面端",
+  mobile: "移动端",
+  tablet: "平板设备",
+  bot: "爬虫 / 机器人",
+  unknown: "未知设备",
+};
+
+const OS_LABEL_MAP: Record<string, string> = {
+  windows: "Windows",
+  macos: "macOS",
+  "mac os": "macOS",
+  ios: "iOS",
+  android: "Android",
+  linux: "Linux",
+  chromeos: "ChromeOS",
+  harmonyos: "HarmonyOS",
+  unknown: "未知系统",
+};
+
+const BROWSER_LABEL_MAP: Record<string, string> = {
+  chrome: "Chrome",
+  edge: "Edge",
+  safari: "Safari",
+  firefox: "Firefox",
+  opera: "Opera",
+  brave: "Brave",
+  wechat: "微信内置浏览器",
+  micromessenger: "微信内置浏览器",
+  qq: "QQ 浏览器",
+  samsung: "Samsung Internet",
+  curl: "cURL / 命令行",
+  unknown: "未知浏览器",
+};
+
+function formatDimLabel(raw: string | undefined, kind: "device" | "os" | "browser" | "generic"): string {
+  const s = (raw ?? "").trim();
+  if (!s) return "未知";
+  const key = s.toLowerCase();
+  if (kind === "device") return DEVICE_LABEL_MAP[key] ?? s;
+  if (kind === "os") return OS_LABEL_MAP[key] ?? s;
+  if (kind === "browser") return BROWSER_LABEL_MAP[key] ?? s;
+  return s;
+}
+
 function getOutcomeMeta(key: string, fallbackLabel?: string) {
   const norm = (key || "").toLowerCase();
   const matched = OUTCOME_STYLE[norm];
-  if (matched) return { ...matched, label: fallbackLabel || matched.label };
+  // 优先使用前端区分清晰的中文语义标签，防止后端返回两个重复的「正常跳转」
+  if (matched) return { ...matched, label: matched.label || fallbackLabel || key };
   return { label: fallbackLabel || key || "其他", color: "#64748b", tone: "neutral" as const };
 }
 
@@ -96,6 +145,7 @@ function formatKindMeta(kind: string): { label: string; icon: IconName; chip: st
   }
 }
 
+/** N05：显式按 UTC 格式化横轴刻度，保证不同浏览器时区/夏令时/跨年完全一致 */
 function formatChartAxisTick(rawKey: string, interval: IntervalMode): string {
   const s = (rawKey ?? "").trim();
   if (!s) return "";
@@ -103,15 +153,21 @@ function formatChartAxisTick(rawKey: string, interval: IntervalMode): string {
   if (mMonth) return `${mMonth[1]}/${mMonth[2]}`;
   const dt = new Date(s);
   if (!Number.isNaN(dt.getTime())) {
-    const mm = String(dt.getMonth() + 1).padStart(2, "0");
-    const dd = String(dt.getDate()).padStart(2, "0");
-    if (interval === "month") {
-      return `${dt.getFullYear()}/${mm}`;
-    }
-    if (interval === "hour") {
-      const hh = String(dt.getHours()).padStart(2, "0");
-      return `${mm}/${dd} ${hh}:00`;
-    }
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "UTC",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      hour12: false,
+    }).formatToParts(dt);
+    const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+    const yyyy = get("year");
+    const mm = get("month");
+    const dd = get("day");
+    const hh = get("hour") === "24" ? "00" : get("hour");
+    if (interval === "month") return `${yyyy}/${mm}`;
+    if (interval === "hour") return `${mm}/${dd} ${hh}:00`;
     return `${mm}/${dd}`;
   }
   const mDate = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -119,23 +175,32 @@ function formatChartAxisTick(rawKey: string, interval: IntervalMode): string {
   return s;
 }
 
+/** N05：显式按 UTC 格式化 Tooltip 标题 */
 function formatChartTooltipLabel(rawKey: string, interval: IntervalMode): string {
   const s = (rawKey ?? "").trim();
   if (!s) return "";
   const mMonth = s.match(/^(\d{4})-(\d{2})$/);
-  if (mMonth) return `${mMonth[1]} 年 ${mMonth[2]} 月`;
+  if (mMonth) return `${mMonth[1]} 年 ${mMonth[2]} 月（UTC）`;
   const dt = new Date(s);
   if (!Number.isNaN(dt.getTime())) {
-    const yyyy = dt.getFullYear();
-    const mm = String(dt.getMonth() + 1).padStart(2, "0");
-    const dd = String(dt.getDate()).padStart(2, "0");
-    if (interval === "month") return `${yyyy} 年 ${mm} 月`;
-    if (interval === "hour") {
-      const hh = String(dt.getHours()).padStart(2, "0");
-      const min = String(dt.getMinutes()).padStart(2, "0");
-      return `${yyyy}年${mm}月${dd}日 ${hh}:${min}`;
-    }
-    return `${yyyy}年${mm}月${dd}日`;
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "UTC",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).formatToParts(dt);
+    const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+    const yyyy = get("year");
+    const mm = get("month");
+    const dd = get("day");
+    const hh = get("hour") === "24" ? "00" : get("hour");
+    const min = get("minute");
+    if (interval === "month") return `${yyyy} 年 ${mm} 月（UTC）`;
+    if (interval === "hour") return `${yyyy}年${mm}月${dd}日 ${hh}:${min}（UTC）`;
+    return `${yyyy}年${mm}月${dd}日（UTC）`;
   }
   return s;
 }
@@ -145,11 +210,13 @@ function BreakdownCard({
   items,
   emptyText = "暂无数据",
   barColor,
+  dimKind = "generic",
 }: {
   title: string;
   items: InsightsShareBucket[];
   emptyText?: string;
   barColor?: string;
+  dimKind?: "device" | "os" | "browser" | "generic";
 }) {
   return (
     <div className="dash-panel flex flex-col overflow-hidden">
@@ -165,11 +232,12 @@ function BreakdownCard({
           {items.slice(0, 6).map((item) => {
             const clamped = clampSharePct(item.share);
             const pct = clamped > 0 ? Math.max(2, clamped) : 0;
+            const displayLabel = formatDimLabel(item.label || item.key, dimKind);
             return (
               <li key={item.key} className="space-y-1.5 px-4 py-2.5">
                 <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="truncate font-medium text-[var(--fg)]" title={item.label || item.key}>
-                    {item.label || item.key || "未知"}
+                  <span className="truncate font-medium text-[var(--fg)]" title={displayLabel}>
+                    {displayLabel}
                   </span>
                   <span className="lk-tabular shrink-0 text-[var(--muted)]">
                     {item.count.toLocaleString()} · {formatSharePct(item.share)}
@@ -228,6 +296,8 @@ export function AnalyticsInsightBoard({
   const [selectedResourceId, setSelectedResourceId] = useState<string>("");
   const [includeBots, setIncludeBots] = useState(false);
   const [selectedCountryCode, setSelectedCountryCode] = useState<string | null>(null);
+  // N04：点击刷新时递增 refreshNonce，以最新 Date.now() 重算 [from, to] 窗口并重新拉取
+  const [refreshNonce, setRefreshNonce] = useState(0);
   const [visibleSeries, setVisibleSeries] = useState({
     clicks: true,
     views: true,
@@ -260,6 +330,8 @@ export function AnalyticsInsightBoard({
   });
 
   const queryBody = useMemo<AnalyticsInsightsInput>(() => {
+    // 显式读取 refreshNonce，点击刷新时推进时间窗终点（不会导致渲染死循环）
+    void refreshNonce;
     const now = new Date();
     let from: Date;
     let to: Date;
@@ -277,12 +349,12 @@ export function AnalyticsInsightBoard({
       interval,
       ...(effectiveResourceId ? { resource_id: effectiveResourceId } : {}),
       include_bots: includeBots,
-      time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+      time_zone: "UTC",
     };
-  }, [range, interval, effectiveResourceId, includeBots]);
+  }, [range, interval, effectiveResourceId, includeBots, refreshNonce]);
 
   const insightsQuery = useQuery({
-    queryKey: [...basePrefix, "analytics-insights", queryBody],
+    queryKey: [...basePrefix, "analytics-insights", queryBody, refreshNonce],
     queryFn: ({ signal }) => queryAnalyticsInsights(workspaceId, queryBody, signal),
     enabled: scopeReady,
     retry: false,
@@ -432,14 +504,14 @@ export function AnalyticsInsightBoard({
         <div className="flex items-center gap-2">
           {data?.as_of ? (
             <span className="lk-tabular hidden text-[11.5px] text-[var(--muted)] lg:inline">
-              更新于 {formatDateTime(data.as_of)}
+              更新于 {formatDateTime(data.as_of)} · UTC 口径
             </span>
           ) : null}
           <Button
             variant="secondary"
             size="sm"
             pending={insightsQuery.isFetching && !insightsQuery.isLoading}
-            onClick={() => void insightsQuery.refetch()}
+            onClick={() => setRefreshNonce((n) => n + 1)}
           >
             刷新
           </Button>
@@ -673,7 +745,7 @@ export function AnalyticsInsightBoard({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-semibold text-[var(--fg)]">访问趋势</h3>
-                <p className="text-xs text-[var(--muted)]">点击右侧图例可独立显隐数据序列</p>
+                <p className="text-xs text-[var(--muted)]">时间轴统一采用 UTC 标准时间口径；点击右侧图例可独立显隐数据序列</p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 {(
@@ -752,6 +824,7 @@ export function AnalyticsInsightBoard({
                       axisLine={false}
                       tickLine={false}
                       allowDecimals={false}
+                      domain={[0, (dataMax: number) => Math.max(2, Math.ceil(dataMax))]}
                     />
                     <Tooltip
                       labelFormatter={(label) => formatChartTooltipLabel(String(label ?? ""), interval)}
@@ -786,9 +859,9 @@ export function AnalyticsInsightBoard({
           <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
             <BreakdownCard title="来源域名" items={data.referers} barColor="#2563eb" />
             <BreakdownCard title="UTM 来源" items={data.utm_sources} barColor="#4f46e5" />
-            <BreakdownCard title="设备类型" items={data.devices} barColor="#0284c7" />
-            <BreakdownCard title="操作系统" items={data.oses} barColor="#16a34a" />
-            <BreakdownCard title="浏览器" items={data.browsers} barColor="#d97706" />
+            <BreakdownCard title="设备类型" items={data.devices} barColor="#0284c7" dimKind="device" />
+            <BreakdownCard title="操作系统" items={data.oses} barColor="#16a34a" dimKind="os" />
+            <BreakdownCard title="浏览器" items={data.browsers} barColor="#d97706" dimKind="browser" />
           </section>
 
           {/* 热门资源榜（仅整空间模式显示） */}
@@ -932,7 +1005,12 @@ export function AnalyticsInsightBoard({
                             {place || "未知"}
                           </td>
                           <td className="whitespace-nowrap text-xs text-[var(--muted)]">
-                            {[ev.device, ev.browser].filter(Boolean).join(" / ") || "—"}
+                            {[
+                              ev.device ? formatDimLabel(ev.device, "device") : "",
+                              ev.browser ? formatDimLabel(ev.browser, "browser") : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" / ") || "未知"}
                           </td>
                         </tr>
                       );

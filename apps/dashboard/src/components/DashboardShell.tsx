@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   Alert,
@@ -7,15 +8,100 @@ import {
   Icon,
   Menu,
   Select,
-  StatusBadge,
   ThemeToggle,
   X,
   type IconName,
 } from "@linketic/ui";
 import { useAuth } from "../lib/auth";
+import { listNotifications } from "../lib/apiM2";
 import { useScope } from "../lib/scope";
 import { formatRoleLabel } from "../lib/resourceStatus";
-import { formatRegionZh } from "../lib/meta";
+import { formatRegionZh, type PublicMeta } from "../lib/meta";
+
+function isSafeAnnouncementUrl(raw: string | undefined): string | null {
+  const s = (raw ?? "").trim();
+  if (!s) return null;
+  if (s.startsWith("/") && !s.startsWith("//")) return s;
+  try {
+    const parsed = new URL(s);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") return parsed.toString();
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/** 全站公告横幅与维护模式通知条（控制台与认证页共用） */
+export function SiteStatusBanners({ meta }: { meta?: PublicMeta | null }) {
+  const announcementText = meta?.announcement_text?.trim() ?? "";
+  const announcementUrl = isSafeAnnouncementUrl(meta?.announcement_url);
+  const maintenanceMessage = meta?.maintenance_message?.trim() ?? "";
+  const dismissKey = `lk_dismiss_announcement_${announcementText.slice(0, 64)}`;
+  const [dismissed, setDismissed] = useState(false);
+
+  useEffect(() => {
+    if (!announcementText) return;
+    try {
+      setDismissed(window.sessionStorage.getItem(dismissKey) === "1");
+    } catch {
+      setDismissed(false);
+    }
+  }, [announcementText, dismissKey]);
+
+  const showMaintenance = Boolean(meta?.maintenance_mode);
+  const showAnnouncement = Boolean(meta?.announcement_enabled && announcementText && !dismissed);
+  if (!showMaintenance && !showAnnouncement) return null;
+
+  return (
+    <div className="flex flex-col">
+      {showMaintenance ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-center gap-2 border-b border-[var(--tone-amber-border)] bg-[var(--tone-amber-bg)] px-4 py-2 text-xs font-medium text-[var(--tone-amber-fg)]"
+        >
+          <Icon name="warning" size="inline" />
+          <span>{maintenanceMessage || "平台当前正在维护中，部分操作可能暂时受限，请稍候再试。"}</span>
+        </div>
+      ) : null}
+      {showAnnouncement ? (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 border-b border-[var(--tone-blue-border)] bg-[var(--tone-blue-bg)] px-4 py-2 text-xs text-[var(--tone-blue-fg)]"
+        >
+          <div className="flex min-w-0 flex-1 flex-wrap items-center justify-center gap-2">
+            <Icon name="notification" size="inline" />
+            <span className="truncate font-medium">{announcementText}</span>
+            {announcementUrl ? (
+              <a
+                href={announcementUrl}
+                target={announcementUrl.startsWith("http") ? "_blank" : undefined}
+                rel={announcementUrl.startsWith("http") ? "noopener noreferrer" : undefined}
+                className="shrink-0 font-semibold underline underline-offset-2"
+              >
+                查看详情
+              </a>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            aria-label="关闭公告"
+            onClick={() => {
+              setDismissed(true);
+              try {
+                window.sessionStorage.setItem(dismissKey, "1");
+              } catch {
+                // 忽略隐私模式存储异常
+              }
+            }}
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--tone-blue-fg)] transition-colors hover:bg-black/5"
+          >
+            <X size={14} strokeWidth={2} aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 interface NavItem {
   label: string;
@@ -40,9 +126,27 @@ export function DashboardShell({
   const [loggingOut, setLoggingOut] = useState(false);
   const [refreshingWs, setRefreshingWs] = useState(false);
   const { scope } = useScope();
-  const { user, workspaces, loading: authLoading, refreshAuth, logout } = useAuth();
+  const { user, workspaces, meta, loading: authLoading, refreshAuth, logout } = useAuth();
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const noticesQuery = useQuery({
+    queryKey: ["shell-unread", user?.id ?? "anon", "notifications"],
+    queryFn: ({ signal }) => listNotifications(signal),
+    enabled: Boolean(user),
+    staleTime: 60_000,
+  });
+  const unreadCount = (noticesQuery.data ?? []).filter((n) => !n.read_at).length;
+
+  // 桌面与移动端断点切换时自动复位抽屉状态，杜绝 1440->390 残留半透明侧栏遮挡正文
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(min-width: 768px)");
+    const onResize = () => {
+      setDrawerOpen(false);
+    };
+    mq.addEventListener?.("change", onResize);
+    return () => mq.removeEventListener?.("change", onResize);
+  }, []);
   const activeWs =
     workspaces.find((ws) => ws.slug === scope.workspaceSlug) ??
     workspaces[0] ??
@@ -70,7 +174,7 @@ export function DashboardShell({
       : { stageNote: "需可用空间" };
 
   const workspaceItems: NavItem[] = [
-    { label: "控制台概览", icon: "layers", to: "/" },
+    { label: "控制台概览", icon: "sparkles", to: "/" },
     { label: "短链接", icon: "url", ...wsRoute("/w/$slug/links") },
     { label: "文件存储", icon: "file", ...wsRoute("/w/$slug/files") },
     { label: "文本分享", icon: "text", ...wsRoute("/w/$slug/text") },
@@ -92,10 +196,10 @@ export function DashboardShell({
   const supportAndAccountItems: NavItem[] = [
     { label: "站内消息", icon: "notification", to: "/inbox" },
     { label: "申诉记录", icon: "report", to: "/appeals" },
-    { label: "工单支持", icon: "warning", to: "/tickets" },
-    { label: "个人资料", icon: "team", to: "/account/profile" },
+    { label: "工单支持", icon: "review", to: "/tickets" },
+    { label: "个人资料", icon: "key", to: "/account/profile" },
     { label: "安全与登录", icon: "security", to: "/account/security" },
-    { label: "通知偏好", icon: "notification", to: "/account/notifications" },
+    { label: "通知偏好", icon: "pause", to: "/account/notifications" },
     { label: "隐私与注销", icon: "warning", to: "/account/privacy" },
   ];
 
@@ -249,9 +353,11 @@ export function DashboardShell({
           <div className="dash-nav-group-label">分发工作台</div>
           {workspaceItems.map(renderNavItem)}
 
+          <div className="dash-nav-group-divider" aria-hidden="true" />
           <div className="dash-nav-group-label">团队与治理</div>
           {governanceItems.map(renderNavItem)}
 
+          <div className="dash-nav-group-divider" aria-hidden="true" />
           <div className="dash-nav-group-label">支持与账号</div>
           {supportAndAccountItems.map(renderNavItem)}
         </nav>
@@ -273,6 +379,7 @@ export function DashboardShell({
 
       <div className="dash-main-col">
         <div className="dash-panel-frame">
+          <SiteStatusBanners meta={meta} />
           <header className="dash-topbar">
             <div className="flex min-w-0 items-center gap-3">
               <button
@@ -299,35 +406,44 @@ export function DashboardShell({
                 const accountLabel =
                   user.email?.trim() ||
                   user.display_name?.trim() ||
-                  (user.state === "suspended" ? "账号已限制" : user.state === "closing" ? "注销冷静期" : "会话正常");
-                const accountTone =
-                  user.state === "suspended" ? "danger" : user.state === "closing" ? "warn" : "ok";
+                  (user.state === "suspended" ? "账号已限制" : user.state === "closing" ? "注销冷静期" : "我的账号");
+                const isWarning = user.state === "suspended" || user.state === "closing";
                 const accountTip = user.email?.trim()
                   ? `当前账号：${user.email}（点击管理个人资料与安全）`
-                  : "账号会话正常（点击管理个人资料与安全）";
+                  : "管理个人资料与安全";
                 return (
                   <Link
                     to="/account/profile"
-                    className="hidden max-w-[220px] no-underline md:inline-flex"
+                    className={`hidden max-w-[220px] items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium no-underline transition-colors md:inline-flex ${
+                      isWarning
+                        ? "border-[var(--tone-amber-border)] bg-[var(--tone-amber-bg)] text-[var(--tone-amber-fg)]"
+                        : "border-[var(--line)] bg-[var(--surface-subtle)] text-[var(--fg)] hover:border-[var(--line-strong)]"
+                    }`}
                     aria-label={accountTip}
                     title={accountTip}
                   >
-                    <StatusBadge tone={accountTone} icon={accountTone} label={accountLabel} />
+                    <span className="truncate">{accountLabel}</span>
                   </Link>
                 );
               })() : (
-                <div className="hidden sm:block">
-                  <StatusBadge tone="neutral" icon="info" label="未登录" />
+                <div className="hidden rounded-full border border-[var(--line)] bg-[var(--surface-subtle)] px-2.5 py-1 text-xs text-[var(--muted)] sm:block">
+                  未登录
                 </div>
               )}
 
               <Link
                 to="/inbox"
-                className="lk-icon-btn hidden sm:inline-flex"
-                aria-label="站内消息"
-                title="站内消息"
+                className="lk-icon-btn relative inline-flex"
+                aria-label={unreadCount > 0 ? `站内消息（${unreadCount} 条未读）` : "站内消息"}
+                title={unreadCount > 0 ? `站内消息（${unreadCount} 条未读）` : "站内消息"}
               >
                 <Icon name="notification" size="inline" />
+                {unreadCount > 0 ? (
+                  <span
+                    className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--danger)] ring-2 ring-[var(--shell-panel-bg)]"
+                    aria-hidden="true"
+                  />
+                ) : null}
               </Link>
 
               <ThemeToggle />

@@ -219,7 +219,7 @@ export function OverviewPage() {
         {
           label: "工作空间",
           value: kpis.workspaces_total.toLocaleString("zh-CN"),
-          sub: `已开开关 ${kpis.flags_enabled}`,
+          sub: `启用功能开关 ${kpis.flags_enabled} 项`,
           to: "/workspaces",
           icon: "bio",
           tone: "purple",

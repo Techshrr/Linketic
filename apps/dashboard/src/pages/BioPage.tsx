@@ -185,10 +185,10 @@ function SortableBlockItem({
           </div>
         </button>
       </div>
-      <div className="mt-2 flex flex-wrap gap-1">
+      <div className="mt-2 flex flex-wrap items-center gap-1">
         <button
           type="button"
-          className="lk-btn lk-btn-ghost lk-btn-sm"
+          className="lk-btn lk-btn-ghost lk-btn-sm whitespace-nowrap shrink-0"
           disabled={index === 0}
           aria-label="上移"
           onClick={() => onMove(-1)}
@@ -197,7 +197,7 @@ function SortableBlockItem({
         </button>
         <button
           type="button"
-          className="lk-btn lk-btn-ghost lk-btn-sm"
+          className="lk-btn lk-btn-ghost lk-btn-sm whitespace-nowrap shrink-0"
           disabled={index === total - 1}
           aria-label="下移"
           onClick={() => onMove(1)}
@@ -206,21 +206,21 @@ function SortableBlockItem({
         </button>
         <button
           type="button"
-          className="lk-btn lk-btn-ghost lk-btn-sm"
+          className="lk-btn lk-btn-ghost lk-btn-sm whitespace-nowrap shrink-0"
           onClick={onToggleVisible}
         >
           {block.visible ? "隐藏" : "显示"}
         </button>
         <button
           type="button"
-          className="lk-btn lk-btn-ghost lk-btn-sm"
+          className="lk-btn lk-btn-ghost lk-btn-sm whitespace-nowrap shrink-0"
           onClick={onDuplicate}
         >
           复制
         </button>
         <button
           type="button"
-          className="lk-btn lk-btn-ghost lk-btn-sm text-[var(--danger)]"
+          className="lk-btn lk-btn-ghost lk-btn-sm whitespace-nowrap shrink-0 text-[var(--danger)]"
           onClick={onDelete}
         >
           删除
@@ -827,7 +827,13 @@ export function BioPage() {
           </div>
         ) : null}
 
-        {!doc ? (
+        {bioListQuery.isLoading || (bioItems.length > 0 && !doc) ? (
+          <div className="grid gap-4 xl:grid-cols-[264px_minmax(340px,1fr)_288px]" role="status" aria-label="正在加载个人主页工作台">
+            <div className="dash-panel space-y-3 p-4"><Skeleton lines={6} height={24} radius={8} /></div>
+            <div className="dash-panel space-y-4 p-6"><Skeleton width="38%" height={20} /><Skeleton lines={6} height={28} radius={8} /></div>
+            <div className="dash-panel space-y-3 p-4"><Skeleton lines={6} height={20} radius={8} /></div>
+          </div>
+        ) : !doc ? (
           <div className="dash-panel p-10">
             <EmptyState
               kind="empty"

@@ -71,6 +71,8 @@ export interface InsightsCountry {
   bytes: number;
   /** 0–100 百分数（如 60.6 表示 60.6%） */
   share: number;
+  /** 后端标记是否为已知真实地理位置（false 时不绘制坐标热点） */
+  location_known?: boolean;
 }
 
 export interface InsightsProvince {
@@ -81,6 +83,7 @@ export interface InsightsProvince {
   total: number;
   /** 0–100 百分数（如 60.6 表示 60.6%） */
   share: number;
+  location_known?: boolean;
 }
 
 export interface InsightsCityBucket {

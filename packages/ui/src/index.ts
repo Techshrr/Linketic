@@ -6,7 +6,6 @@ export {
   ICON_STROKE_WIDTH,
   Icon,
   IconButton,
-  ArrowRight,
   ChevronDown,
   ChevronUp,
   Layers,

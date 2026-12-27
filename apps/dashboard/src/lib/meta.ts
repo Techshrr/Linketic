@@ -28,6 +28,11 @@ export interface PublicMeta {
   staff_origin?: string;
   short_host?: string;
   file_host?: string;
+  announcement_enabled?: boolean;
+  announcement_text?: string;
+  announcement_url?: string;
+  maintenance_mode?: boolean;
+  maintenance_message?: string;
 }
 
 let metaPromise: Promise<PublicMeta> | null = null;
