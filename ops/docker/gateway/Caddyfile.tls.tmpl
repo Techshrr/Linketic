@@ -10,6 +10,17 @@
 	}
 }
 
+# 0. 本机网关存活探针（供容器 healthcheck 使用，不触发 ACME）
+http://127.0.0.1:__HTTP_PORT__ {
+	@gw_health path /_gw/healthz
+	handle @gw_health {
+		respond "ok" 200
+	}
+	handle {
+		respond "Not Found" 404
+	}
+}
+
 # 1. 官网
 __WEB_HOST__ {
 	@blocked path /api/v1/staff /api/v1/staff/* /staff/auth /staff/auth/* /_mailpit /_mailpit/* /_seo /_seo/*
@@ -67,6 +78,10 @@ __WEB_HOST__ {
 
 # 2. 用户控制台
 __APP_HOST__ {
+	handle /_gw/healthz {
+		respond "ok" 200
+	}
+
 	@blocked path /api/v1/staff /api/v1/staff/* /staff/auth /staff/auth/* /_mailpit /_mailpit/*
 	handle @blocked {
 		respond "Not Found" 404
