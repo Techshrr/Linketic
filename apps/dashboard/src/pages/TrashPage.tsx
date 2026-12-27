@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
 import { Alert, Button, ConfirmDialog, EmptyState, StatusBadge, TableSkeleton, useFeedback } from "@linketic/ui";
-import { DashboardShell } from "../components/DashboardShell";
+import { DashboardShell, ResourcesSubtabs } from "../components/DashboardShell";
 import { formatApiError, type ResourceItem } from "../lib/api";
 import { queryWorkspaceResources, restoreResource } from "../lib/apiM3";
 import { useAuth } from "../lib/auth";
@@ -54,16 +54,8 @@ export function TrashPage() {
     <DashboardShell
       title="回收站"
       subtitle={`${currentWs.name} · 已删除资源保留 30 天`}
-      actions={
-        <Link
-          to="/w/$slug/resources"
-          params={{ slug: currentWs.slug }}
-          className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
-        >
-          返回全部资源
-        </Link>
-      }
     >
+      <ResourcesSubtabs slug={currentWs.slug} />
       <div className="space-y-4">
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
 

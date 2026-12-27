@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { geoDistance, geoGraticule, geoInterpolate, geoOrthographic, geoPath } from "d3-geo";
+import { Icon } from "@linketic/ui";
 import { formatSharePct, type InsightsCountry, type InsightsEdgeNode } from "../lib/apiM6";
 import {
   ISO2_ZH_FALLBACK,
@@ -38,7 +39,17 @@ function shortestLonDelta(from: number, to: number): number {
 }
 
 function clampLat(lat: number): number {
-  return Math.max(-68, Math.min(68, lat));
+  return Math.max(-42, Math.min(42, lat));
+}
+
+function easeOutCubic(t: number): number {
+  return 1 - Math.pow(1 - Math.max(0, Math.min(1, t)), 3);
+}
+
+function isValidEdgeCoord(edgeNode?: InsightsEdgeNode): edgeNode is InsightsEdgeNode {
+  if (!edgeNode) return false;
+  if (!Number.isFinite(edgeNode.lat) || !Number.isFinite(edgeNode.lng)) return false;
+  return !(Math.abs(edgeNode.lat) < 0.001 && Math.abs(edgeNode.lng) < 0.001);
 }
 
 function readReducedMotion(): boolean {
@@ -52,10 +63,10 @@ function getCountryChoroplethColor(ratio: number, isDark: boolean, isSelected: b
     return isDark ? "#fbbf24" : "#1e40af";
   }
   if (isDark) {
-    if (t >= 0.72) return "#38bdf8";
-    if (t >= 0.42) return "#0284c7";
+    if (t >= 0.72) return "#3b82f6";
+    if (t >= 0.42) return "#2563eb";
     if (t >= 0.18) return "#1d4ed8";
-    return "#1e40af";
+    return "#1e3a8a";
   }
   if (t >= 0.72) return "#1d4ed8";
   if (t >= 0.42) return "#2563eb";
@@ -105,6 +116,17 @@ export function GlobeTrafficMap({
   const theme = useGeoTheme();
   const isDark = theme === "dark";
   const [hoveredTip, setHoveredTip] = useState<HoveredTip | null>(null);
+  const [resetting, setResetting] = useState(false);
+  const [justReset, setJustReset] = useState(false);
+  const resetFeedbackTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (resetFeedbackTimerRef.current !== null) {
+        window.clearTimeout(resetFeedbackTimerRef.current);
+      }
+    };
+  }, []);
 
   const world = useMemo(() => getWorldCountriesCollection(), []);
   const graticule = useMemo(() => geoGraticule().step([15, 15])(), []);
@@ -134,8 +156,29 @@ export function GlobeTrafficMap({
     [activeCountries],
   );
 
-  // 构建球面连接光弧（由最高访问国家向其他前 7 个热门地区辐射）
+  // 构建球面连接光弧（多地区由 Top1 向其他热门地区辐射；仅 1 地区且存在有效不同坐标边缘节点时连线至边缘节点）
   const arcs = useMemo(() => {
+    if (activeCountries.length === 1) {
+      const only = activeCountries[0]!;
+      if (isValidEdgeCoord(edgeNode)) {
+        const from: [number, number] = [edgeNode.lng, edgeNode.lat];
+        const to: [number, number] = [only.lng, only.lat];
+        if (geoDistance(from, to) > 0.08) {
+          return [
+            {
+              id: `edge-${only.code}`,
+              from,
+              to,
+              destCode: only.code,
+              phaseOffset: 0,
+              speed: 0.28,
+              weight: 0.78,
+            },
+          ];
+        }
+      }
+      return [];
+    }
     if (activeCountries.length < 2) return [];
     const hub = activeCountries[0]!;
     return activeCountries.slice(1, 8).map((dest, idx) => ({
@@ -147,19 +190,14 @@ export function GlobeTrafficMap({
       speed: 0.26 + (idx % 3) * 0.055,
       weight: Math.max(0.45, Math.sqrt(dest.total / maxTotal)),
     }));
-  }, [activeCountries, maxTotal]);
+  }, [activeCountries, edgeNode, maxTotal]);
 
   const defaultRotation = useMemo<[number, number]>(() => {
     const top = activeCountries[0];
     if (top) {
       return [normalizeLon(-top.lng), clampLat(-top.lat * 0.72)];
     }
-    if (
-      edgeNode &&
-      Number.isFinite(edgeNode.lat) &&
-      Number.isFinite(edgeNode.lng) &&
-      !(Math.abs(edgeNode.lat) < 0.001 && Math.abs(edgeNode.lng) < 0.001)
-    ) {
+    if (isValidEdgeCoord(edgeNode)) {
       return [normalizeLon(-edgeNode.lng), clampLat(-edgeNode.lat * 0.65)];
     }
     return [-108, -24];
@@ -170,6 +208,14 @@ export function GlobeTrafficMap({
     lat: defaultRotation[1],
     targetLon: null as number | null,
     targetLat: null as number | null,
+    resetAnim: null as {
+      startTs: number;
+      durationMs: number;
+      fromLon: number;
+      fromLat: number;
+      toLon: number;
+      toLat: number;
+    } | null,
     velLon: 0,
     velLat: 0,
     dragging: false,
@@ -276,9 +322,20 @@ export function GlobeTrafficMap({
       const cur = dataRef.current;
       const elapsedSec = ts / 1000;
 
-      // 物理阻尼与自动缓动旋转
+      // 物理阻尼、500ms 复位插值与轻柔自动旋转
       if (!st.dragging) {
-        if (st.targetLon !== null && st.targetLat !== null) {
+        if (st.resetAnim) {
+          const { startTs, durationMs, fromLon, fromLat, toLon, toLat } = st.resetAnim;
+          const rawT = st.reducedMotion ? 1 : Math.min(1, (ts - startTs) / durationMs);
+          const eased = easeOutCubic(rawT);
+          st.lon = normalizeLon(fromLon + shortestLonDelta(fromLon, toLon) * eased);
+          st.lat = clampLat(fromLat + (toLat - fromLat) * eased);
+          if (rawT >= 1) {
+            st.lon = toLon;
+            st.lat = toLat;
+            st.resetAnim = null;
+          }
+        } else if (st.targetLon !== null && st.targetLat !== null) {
           const dLon = shortestLonDelta(st.lon, st.targetLon);
           const dLat = st.targetLat - st.lat;
           if (Math.abs(dLon) < 0.15 && Math.abs(dLat) < 0.15) {
@@ -294,10 +351,10 @@ export function GlobeTrafficMap({
         } else if (Math.abs(st.velLon) > 0.015 || Math.abs(st.velLat) > 0.015) {
           st.lon = normalizeLon(st.lon + st.velLon);
           st.lat = clampLat(st.lat + st.velLat);
-          st.velLon *= 0.92;
-          st.velLat *= 0.92;
+          st.velLon *= 0.9;
+          st.velLat *= 0.88;
         } else if (!st.hovering && !st.reducedMotion) {
-          st.lon = normalizeLon(st.lon - dt * 5.8);
+          st.lon = normalizeLon(st.lon - dt * 5.2);
         }
       }
 
@@ -312,23 +369,23 @@ export function GlobeTrafficMap({
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
 
-      // 1. 外大气光晕
-      const haloGrad = ctx.createRadialGradient(cx, cy, radius * 0.92, cx, cy, radius * 1.24);
+      // 1. 克制外大气光晕（暗色融入纯炭灰背景，拒绝廉价赛博蓝雾）
+      const haloGrad = ctx.createRadialGradient(cx, cy, radius * 0.92, cx, cy, radius * 1.22);
       if (cur.isDark) {
-        haloGrad.addColorStop(0, "rgba(56, 189, 248, 0.24)");
-        haloGrad.addColorStop(0.5, "rgba(37, 99, 235, 0.10)");
-        haloGrad.addColorStop(1, "rgba(6, 10, 20, 0)");
+        haloGrad.addColorStop(0, "rgba(255, 255, 255, 0.075)");
+        haloGrad.addColorStop(0.45, "rgba(59, 130, 246, 0.05)");
+        haloGrad.addColorStop(1, "rgba(12, 12, 15, 0)");
       } else {
-        haloGrad.addColorStop(0, "rgba(59, 130, 246, 0.22)");
-        haloGrad.addColorStop(0.52, "rgba(147, 197, 253, 0.12)");
-        haloGrad.addColorStop(1, "rgba(239, 246, 255, 0)");
+        haloGrad.addColorStop(0, "rgba(9, 9, 11, 0.07)");
+        haloGrad.addColorStop(0.55, "rgba(37, 99, 235, 0.04)");
+        haloGrad.addColorStop(1, "rgba(248, 248, 250, 0)");
       }
       ctx.fillStyle = haloGrad;
       ctx.beginPath();
-      ctx.arc(cx, cy, radius * 1.24, 0, TWO_PI);
+      ctx.arc(cx, cy, radius * 1.22, 0, TWO_PI);
       ctx.fill();
 
-      // 2. 海洋球体立体径向光照
+      // 2. 海洋球体立体径向光照（暗色克制深炭海洋，浅色干净微灰纸白）
       const oceanGrad = ctx.createRadialGradient(
         cx - radius * 0.34,
         cy - radius * 0.32,
@@ -338,13 +395,13 @@ export function GlobeTrafficMap({
         radius,
       );
       if (cur.isDark) {
-        oceanGrad.addColorStop(0, "#172554");
-        oceanGrad.addColorStop(0.58, "#0f172a");
-        oceanGrad.addColorStop(1, "#060a14");
+        oceanGrad.addColorStop(0, "#1c1d23");
+        oceanGrad.addColorStop(0.58, "#121318");
+        oceanGrad.addColorStop(1, "#0c0c0f");
       } else {
-        oceanGrad.addColorStop(0, "#eff6ff");
-        oceanGrad.addColorStop(0.56, "#dbeafe");
-        oceanGrad.addColorStop(1, "#bfdbfe");
+        oceanGrad.addColorStop(0, "#ffffff");
+        oceanGrad.addColorStop(0.56, "#f4f4f6");
+        oceanGrad.addColorStop(1, "#e7e8ee");
       }
       ctx.beginPath();
       ctx.arc(cx, cy, radius, 0, TWO_PI);
@@ -360,8 +417,8 @@ export function GlobeTrafficMap({
       // 3. 纤细 15° 经纬网格
       ctx.beginPath();
       pathGen(cur.graticule);
-      ctx.strokeStyle = cur.isDark ? "rgba(56, 189, 248, 0.13)" : "rgba(59, 130, 246, 0.18)";
-      ctx.lineWidth = 0.65;
+      ctx.strokeStyle = cur.isDark ? "rgba(255, 255, 255, 0.06)" : "rgba(9, 9, 11, 0.065)";
+      ctx.lineWidth = 0.6;
       ctx.stroke();
 
       // 4. 真实七大洲矢量大陆多边形与热力填色
@@ -382,14 +439,14 @@ export function GlobeTrafficMap({
               ? "#fef3c7"
               : "#ffffff"
             : cur.isDark
-              ? "rgba(186, 230, 253, 0.55)"
+              ? "rgba(255, 255, 255, 0.28)"
               : "rgba(255, 255, 255, 0.85)";
-          ctx.lineWidth = isSel ? 1.25 : 0.7;
+          ctx.lineWidth = isSel ? 1.25 : 0.65;
           ctx.stroke();
         } else {
-          ctx.fillStyle = cur.isDark ? "#1e2e4d" : "#f8fafc";
+          ctx.fillStyle = cur.isDark ? "#23252c" : "#ffffff";
           ctx.fill();
-          ctx.strokeStyle = cur.isDark ? "rgba(100, 130, 175, 0.42)" : "rgba(148, 163, 184, 0.62)";
+          ctx.strokeStyle = cur.isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(9, 9, 11, 0.16)";
           ctx.lineWidth = 0.55;
           ctx.stroke();
         }
@@ -405,10 +462,10 @@ export function GlobeTrafficMap({
         radius * 0.85,
       );
       if (cur.isDark) {
-        sheen.addColorStop(0, "rgba(147, 197, 253, 0.14)");
-        sheen.addColorStop(1, "rgba(15, 23, 42, 0)");
+        sheen.addColorStop(0, "rgba(255, 255, 255, 0.075)");
+        sheen.addColorStop(1, "rgba(12, 12, 15, 0)");
       } else {
-        sheen.addColorStop(0, "rgba(255, 255, 255, 0.52)");
+        sheen.addColorStop(0, "rgba(255, 255, 255, 0.56)");
         sheen.addColorStop(1, "rgba(255, 255, 255, 0)");
       }
       ctx.fillStyle = sheen;
@@ -420,8 +477,8 @@ export function GlobeTrafficMap({
       // 6. 球面外缘描边
       ctx.beginPath();
       ctx.arc(cx, cy, radius, 0, TWO_PI);
-      ctx.strokeStyle = cur.isDark ? "rgba(96, 165, 250, 0.42)" : "rgba(37, 99, 235, 0.28)";
-      ctx.lineWidth = 1.15;
+      ctx.strokeStyle = cur.isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(9, 9, 11, 0.12)";
+      ctx.lineWidth = 1.05;
       ctx.stroke();
 
       // 7. 带动态流光粒子的 3D 球面连接光弧（严格裁剪在球面内，地平线前平滑淡出）
@@ -586,14 +643,15 @@ export function GlobeTrafficMap({
           continue;
         }
         const isSel = Boolean(selectedUpper && c.code.toUpperCase() === selectedUpper);
+        const isSingleRegion = cur.activeCountries.length === 1;
         const ratio = Math.sqrt(c.total / cur.maxTotal);
-        const r = (isSel ? 5.2 : 3.2) + ratio * 3.8;
+        const r = (isSel ? 5.0 : 3.2) + ratio * 3.4;
         nextProjected.push({ country: c, x: pt[0], y: pt[1], r, visible: true });
 
-        // 呼吸波纹（裁剪在球面内避免毛边溢出）
-        const pulse = st.reducedMotion ? 0.5 : (elapsedSec * 0.95 + i * 0.37) % 1;
-        const pulseR = r + pulse * (isSel ? 15 : 10);
-        const pulseAlpha = (1 - pulse) * (isSel ? 0.65 : 0.42);
+        // 呼吸波纹（单地区时额外呈现克制双环聚焦脉冲，避免孤零零一个点）
+        const pulse = st.reducedMotion ? 0.5 : (elapsedSec * 0.92 + i * 0.37) % 1;
+        const pulseR = r + pulse * (isSel || isSingleRegion ? 18 : 10);
+        const pulseAlpha = (1 - pulse) * (isSel || isSingleRegion ? 0.62 : 0.4);
         ctx.save();
         ctx.beginPath();
         ctx.arc(cx, cy, radius, 0, TWO_PI);
@@ -603,24 +661,37 @@ export function GlobeTrafficMap({
         ctx.strokeStyle = cur.isDark
           ? isSel
             ? `rgba(251, 191, 36, ${pulseAlpha})`
-            : `rgba(56, 189, 248, ${pulseAlpha})`
+            : `rgba(96, 165, 250, ${pulseAlpha})`
           : isSel
             ? `rgba(30, 64, 175, ${pulseAlpha})`
             : `rgba(37, 99, 235, ${pulseAlpha})`;
-        ctx.lineWidth = isSel ? 1.8 : 1.2;
+        ctx.lineWidth = isSel || isSingleRegion ? 1.5 : 1.15;
         ctx.stroke();
+
+        if (isSingleRegion) {
+          const pulse2 = st.reducedMotion ? 0.2 : (pulse + 0.5) % 1;
+          const pulseR2 = r + pulse2 * 22;
+          const pulseAlpha2 = (1 - pulse2) * 0.34;
+          ctx.beginPath();
+          ctx.arc(pt[0], pt[1], pulseR2, 0, TWO_PI);
+          ctx.strokeStyle = cur.isDark
+            ? `rgba(96, 165, 250, ${pulseAlpha2})`
+            : `rgba(37, 99, 235, ${pulseAlpha2})`;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
         ctx.restore();
 
         // 柔和发光底圈
         ctx.beginPath();
-        ctx.arc(pt[0], pt[1], r + 3.2, 0, TWO_PI);
+        ctx.arc(pt[0], pt[1], r + 3, 0, TWO_PI);
         ctx.fillStyle = cur.isDark
           ? isSel
-            ? "rgba(251, 191, 36, 0.28)"
-            : "rgba(56, 189, 248, 0.24)"
+            ? "rgba(251, 191, 36, 0.26)"
+            : "rgba(96, 165, 250, 0.22)"
           : isSel
-            ? "rgba(30, 64, 175, 0.25)"
-            : "rgba(37, 99, 235, 0.22)";
+            ? "rgba(30, 64, 175, 0.22)"
+            : "rgba(37, 99, 235, 0.18)";
         ctx.fill();
 
         // 实体热点核心
@@ -629,13 +700,13 @@ export function GlobeTrafficMap({
         ctx.fillStyle = cur.isDark
           ? isSel
             ? "#fbbf24"
-            : "#38bdf8"
+            : "#60a5fa"
           : isSel
             ? "#1e40af"
             : "#2563eb";
         ctx.fill();
-        ctx.strokeStyle = cur.isDark ? "#0f172a" : "#ffffff";
-        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = cur.isDark ? "#0c0c0f" : "#ffffff";
+        ctx.lineWidth = 1.4;
         ctx.stroke();
 
         // 仅给选中态或前 3 大热点绘制清晰标签（避免拥挤重叠）
@@ -647,9 +718,9 @@ export function GlobeTrafficMap({
           const lx = pt[0] + r + 6;
           const ly = pt[1];
           ctx.lineWidth = 3;
-          ctx.strokeStyle = cur.isDark ? "rgba(6, 10, 20, 0.85)" : "rgba(255, 255, 255, 0.9)";
+          ctx.strokeStyle = cur.isDark ? "rgba(9, 9, 11, 0.9)" : "rgba(255, 255, 255, 0.92)";
           ctx.strokeText(label, lx, ly);
-          ctx.fillStyle = cur.isDark ? (isSel ? "#fef3c7" : "#e2e8f0") : "#0f172a";
+          ctx.fillStyle = cur.isDark ? (isSel ? "#fef3c7" : "#fafafa") : "#09090b";
           ctx.fillText(label, lx, ly);
         }
       }
@@ -682,6 +753,38 @@ export function GlobeTrafficMap({
     return best;
   };
 
+  const handleResetView = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    const st = stateRef.current;
+    st.dragging = false;
+    st.hovering = false;
+    st.velLon = 0;
+    st.velLat = 0;
+    st.targetLon = null;
+    st.targetLat = null;
+    st.resetAnim = {
+      startTs: performance.now(),
+      durationMs: 500,
+      fromLon: st.lon,
+      fromLat: st.lat,
+      toLon: defaultRotation[0],
+      toLat: defaultRotation[1],
+    };
+    setHoveredTip(null);
+    onSelectCountry?.(null);
+    setResetting(true);
+    setJustReset(true);
+    if (resetFeedbackTimerRef.current !== null) {
+      window.clearTimeout(resetFeedbackTimerRef.current);
+    }
+    resetFeedbackTimerRef.current = window.setTimeout(() => {
+      setResetting(false);
+    }, 520);
+    window.setTimeout(() => {
+      setJustReset(false);
+    }, 900);
+  };
+
   const quickPills = activeCountries.slice(0, 4);
 
   return (
@@ -689,79 +792,80 @@ export function GlobeTrafficMap({
       <div
         ref={wrapRef}
         className="dash-globe-well relative flex h-[312px] w-full items-center justify-center overflow-hidden select-none"
-        onPointerDown={(e) => {
-          const st = stateRef.current;
-          st.dragging = true;
-          st.movedDuringDrag = false;
-          st.targetLon = null;
-          st.targetLat = null;
-          st.velLon = 0;
-          st.velLat = 0;
-          st.lastX = e.clientX;
-          st.lastY = e.clientY;
-          e.currentTarget.setPointerCapture(e.pointerId);
-        }}
-        onPointerMove={(e) => {
-          const st = stateRef.current;
-          const rect = e.currentTarget.getBoundingClientRect();
-          const lx = e.clientX - rect.left;
-          const ly = e.clientY - rect.top;
-          st.pointerX = lx;
-          st.pointerY = ly;
-
-          if (st.dragging) {
-            const dx = e.clientX - st.lastX;
-            const dy = e.clientY - st.lastY;
-            if (Math.hypot(dx, dy) > 2) st.movedDuringDrag = true;
-            st.lastX = e.clientX;
-            st.lastY = e.clientY;
-            const dLon = dx * 0.42;
-            const dLat = -dy * 0.36;
-            st.lon = normalizeLon(st.lon + dLon);
-            st.lat = clampLat(st.lat + dLat);
-            st.velLon = dLon * 0.85;
-            st.velLat = dLat * 0.85;
-            setHoveredTip(null);
-            return;
-          }
-
-          st.hovering = true;
-          const hit = hitTestMarker(lx, ly);
-          if (hit) {
-            setHoveredTip({ country: hit.country, x: hit.x, y: hit.y });
-          } else {
-            setHoveredTip(null);
-          }
-        }}
-        onPointerUp={(e) => {
-          const st = stateRef.current;
-          const wasClick = !st.movedDuringDrag;
-          st.dragging = false;
-          try {
-            e.currentTarget.releasePointerCapture(e.pointerId);
-          } catch {
-            // 忽略已释放指针
-          }
-          if (wasClick) {
-            const rect = e.currentTarget.getBoundingClientRect();
-            const hit = hitTestMarker(e.clientX - rect.left, e.clientY - rect.top);
-            if (hit) {
-              const code = hit.country.code;
-              onSelectCountry?.(selectedCode === code ? null : code);
-            }
-          }
-        }}
-        onPointerLeave={() => {
-          stateRef.current.dragging = false;
-          stateRef.current.hovering = false;
-          setHoveredTip(null);
-        }}
       >
         <canvas
           ref={canvasRef}
           className="block h-full w-full cursor-grab touch-none active:cursor-grabbing"
           role="img"
           aria-label="全球访客分布 3D 矢量交互地球仪，支持拖拽旋转查看各地区访问热点"
+          onPointerDown={(e) => {
+            const st = stateRef.current;
+            st.dragging = true;
+            st.movedDuringDrag = false;
+            st.resetAnim = null;
+            st.targetLon = null;
+            st.targetLat = null;
+            st.velLon = 0;
+            st.velLat = 0;
+            st.lastX = e.clientX;
+            st.lastY = e.clientY;
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }}
+          onPointerMove={(e) => {
+            const st = stateRef.current;
+            const rect = e.currentTarget.getBoundingClientRect();
+            const lx = e.clientX - rect.left;
+            const ly = e.clientY - rect.top;
+            st.pointerX = lx;
+            st.pointerY = ly;
+
+            if (st.dragging) {
+              const dx = e.clientX - st.lastX;
+              const dy = e.clientY - st.lastY;
+              if (Math.hypot(dx, dy) > 2) st.movedDuringDrag = true;
+              st.lastX = e.clientX;
+              st.lastY = e.clientY;
+              const dLon = dx * 0.42;
+              const dLat = -dy * 0.32;
+              st.lon = normalizeLon(st.lon + dLon);
+              st.lat = clampLat(st.lat + dLat);
+              st.velLon = dLon * 0.78;
+              st.velLat = dLat * 0.6;
+              setHoveredTip(null);
+              return;
+            }
+
+            st.hovering = true;
+            const hit = hitTestMarker(lx, ly);
+            if (hit) {
+              setHoveredTip({ country: hit.country, x: hit.x, y: hit.y });
+            } else {
+              setHoveredTip(null);
+            }
+          }}
+          onPointerUp={(e) => {
+            const st = stateRef.current;
+            const wasClick = !st.movedDuringDrag;
+            st.dragging = false;
+            try {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            } catch {
+              // 忽略已释放指针
+            }
+            if (wasClick) {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const hit = hitTestMarker(e.clientX - rect.left, e.clientY - rect.top);
+              if (hit) {
+                const code = hit.country.code;
+                onSelectCountry?.(selectedCode === code ? null : code);
+              }
+            }
+          }}
+          onPointerLeave={() => {
+            stateRef.current.dragging = false;
+            stateRef.current.hovering = false;
+            setHoveredTip(null);
+          }}
         />
 
         {/* 轻巧悬停浮标 */}
@@ -791,18 +895,21 @@ export function GlobeTrafficMap({
 
         <button
           type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            stateRef.current.velLon = 0;
-            stateRef.current.velLat = 0;
-            stateRef.current.targetLon = defaultRotation[0];
-            stateRef.current.targetLat = defaultRotation[1];
-            onSelectCountry?.(null);
-          }}
-          className="absolute right-3 top-3 rounded-[6px] border border-[var(--line)] bg-[color-mix(in_srgb,var(--surface)_92%,transparent)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--muted)] transition-colors duration-150 hover:border-[var(--line-strong)] hover:text-[var(--fg)]"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={handleResetView}
+          className={`absolute right-3 top-3 z-10 inline-flex items-center gap-1.5 rounded-[7px] border px-2.5 py-1 text-[11.5px] font-medium transition-colors duration-150 ${
+            justReset
+              ? "border-[var(--tone-blue-border)] bg-[var(--tone-blue-bg)] text-[var(--tone-blue-fg)]"
+              : "border-[var(--line)] bg-[color-mix(in_srgb,var(--surface)_92%,transparent)] text-[var(--muted)] hover:border-[var(--line-strong)] hover:text-[var(--fg)]"
+          }`}
           title="重置地球仪视角"
         >
-          重置视角
+          <Icon
+            name="restore"
+            size={13}
+            className={resetting ? "animate-spin" : undefined}
+          />
+          <span>{justReset ? "已复位" : "重置视角"}</span>
         </button>
       </div>
 

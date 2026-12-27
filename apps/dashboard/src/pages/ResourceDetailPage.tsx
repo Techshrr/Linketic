@@ -6,12 +6,13 @@ import {
   Button,
   ConfirmDialog,
   CopyField,
+  DetailPanelSkeleton,
   EmptyState,
   Field,
   Icon,
+  ListSkeleton,
   PasswordInput,
   Select,
-  Skeleton,
   StatusBadge,
   TextInput,
   useFeedback,
@@ -148,9 +149,8 @@ export function ResourceDetailPage() {
   if (authLoading || detailQuery.isLoading) {
     return (
       <DashboardShell title="资源详情" subtitle={currentWorkspace?.name ?? "工作空间"}>
-        <div className="dash-panel space-y-4 p-6">
-          <Skeleton width="36%" height={22} />
-          <Skeleton lines={4} height={16} label="正在加载资源详情" />
+        <div className="dash-panel p-6" aria-busy="true" aria-label="正在加载资源详情">
+          <DetailPanelSkeleton />
         </div>
       </DashboardShell>
     );
@@ -696,8 +696,8 @@ export function ResourceDetailPage() {
                 />
               </div>
             ) : versionsQuery.isLoading ? (
-              <div className="space-y-3 p-6">
-                <Skeleton lines={3} height={18} gap={12} label="正在加载历史版本" />
+              <div className="p-5" aria-busy="true" aria-label="正在加载历史版本">
+                <ListSkeleton rows={3} showAvatar={false} />
               </div>
             ) : (versionsQuery.data ?? []).length === 0 ? (
               <div className="p-8">
