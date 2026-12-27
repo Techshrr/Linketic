@@ -76,7 +76,6 @@ function renderOperatorMarkdown(file, rawMd, m) {
   let out = rawMd.replace(/\r\n/g, "\n");
   const ver = m.version;
   const img = m.dockerImage;
-  const prevImg = m.prevStableImageExample;
   const schemaTag = m.schemaTag;
   const schemaPad = m.schemaPad;
 
@@ -96,19 +95,7 @@ function renderOperatorMarkdown(file, rawMd, m) {
     m.releaseBaseExample,
   );
 
-  // 3. 历史回滚示例（明确标注为历史回滚示例，非当前安装目标）
-  out = out.replace(
-    /docker-ctl\.sh rollback linketic\/linketic:\d+\.\d+\.\d+(?!（历史回滚示例)/g,
-    `docker-ctl.sh rollback ${prevImg}`,
-  );
-  out = out.replace(
-    /改回上一稳定版本（如 `linketic\/linketic:\d+\.\d+\.\d+`[^）]*）/g,
-    `改回上一稳定版本（如 \`${prevImg}\`，${m.prevStableNote}）`,
-  );
-  out = out.replace(
-    /把镜像标签改回 `linketic\/linketic:\d+\.\d+\.\d+`（历史回滚示例，非当前安装目标）|把镜像标签改回 `linketic\/linketic:\d+\.\d+\.\d+`/g,
-    `把镜像标签改回 \`${prevImg}\`（${m.prevStableNote}）`,
-  );
+  // 3. 历史回滚命令与回退镜像标签按章节正文原样保留，绝不统一覆盖为固定旧版本号（R5）
 
   // 4. 当前版本 Docker 镜像标签（非历史回滚上下文）
   out = out.replace(/LINKETIC_IMAGE=linketic\/linketic:\d+\.\d+\.\d+/g, `LINKETIC_IMAGE=${img}`);
@@ -289,13 +276,33 @@ function renderMarkdown(md, fromDir, singlePageMode) {
   let i = 0;
 
   const isTableSep = (line) => /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line);
-  const splitRow = (line) =>
-    line
-      .trim()
-      .replace(/^\|/, "")
-      .replace(/\|$/, "")
-      .split("|")
-      .map((c) => c.trim());
+  const splitRow = (line) => {
+    const trimmed = line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "");
+    const cells = [];
+    let cur = "";
+    let inCode = false;
+    for (let idx = 0; idx < trimmed.length; idx++) {
+      const ch = trimmed[idx];
+      if (ch === "\\" && idx + 1 < trimmed.length && trimmed[idx + 1] === "|") {
+        cur += "|";
+        idx++;
+        continue;
+      }
+      if (ch === "`") {
+        inCode = !inCode;
+        cur += ch;
+        continue;
+      }
+      if (ch === "|" && !inCode) {
+        cells.push(cur.trim());
+        cur = "";
+        continue;
+      }
+      cur += ch;
+    }
+    cells.push(cur.trim());
+    return cells;
+  };
 
   while (i < lines.length) {
     const line = lines[i];

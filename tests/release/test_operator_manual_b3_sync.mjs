@@ -127,6 +127,38 @@ function assertChapter11ThreeRoutes(ch11Html, label) {
   assert.match(text, /ALLOW_PAID_CHECKOUT/, `[${label}] 第 11 章缺少隔离演练关闭 ALLOW_PAID_CHECKOUT 说明`);
   assert.match(text, /ALLOW_EXTERNAL_PUBLISH/, `[${label}] 第 11 章缺少隔离演练关闭 ALLOW_EXTERNAL_PUBLISH 说明`);
   assert.match(text, /恢复确认条件|确认条件/, `[${label}] 第 11 章缺少恢复确认条件说明`);
+
+  // R6: 严禁无 -f 的裸 docker compose --env-file .env exec -T postgres，必须首推 check-empty-db 并给出三路线显式 -f/-p 手工命令
+  assert.doesNotMatch(
+    allCode,
+    /docker\s+compose\s+--env-file\s+\.env\s+exec\s+-T\s+postgres/,
+    `[${label}] R6 违例：第 11 章仍含未指定 -f 的裸 docker compose --env-file .env exec -T postgres`,
+  );
+  assert.match(
+    allCode,
+    /bash\s+\.\/docker-ctl\.sh\s+check-empty-db/,
+    `[${label}] R6 违例：第 11 章缺少三路线通用的 bash ./docker-ctl.sh check-empty-db 命令`,
+  );
+  for (const yml of ["docker-compose.yml", "docker-compose.bt.yml", "docker-compose.1panel.yml"]) {
+    const escapedYml = yml.replaceAll(".", "\\.");
+    assert.match(
+      allCode,
+      new RegExp(
+        `docker\\s+compose\\s+-f\\s+${escapedYml}\\s+--env-file\\s+\\.env\\s+-p\\s+"\\$\\{COMPOSE_PROJECT_NAME:-linketic\\}"\\s+exec\\s+-T\\s+postgres`,
+      ),
+      `[${label}] R6 违例：第 11 章缺少显式指定 -f ${yml} --env-file .env -p "\${COMPOSE_PROJECT_NAME:-linketic}" 的手工空库核验命令`,
+    );
+  }
+  assert.match(
+    ch11Html,
+    /<blockquote class="callout-warn">[\s\S]*?-f[\s\S]*?(?:查询失败|非\s*<code>?0<\/code>?|返回值非\s*<code>?0<\/code>?)[\s\S]*?(?:停止恢复|立即停止)[\s\S]*?<\/blockquote>/,
+    `[${label}] R6 违例：第 11 章缺少标红告警块（禁止无 -f 默认查找且查询失败或返回值非 0 必须立即停止恢复）`,
+  );
+  assert.match(
+    text,
+    /--require-empty/,
+    `[${label}] R6 违例：第 11 章步骤 B3 缺少 restore 可选 --require-empty 说明`,
+  );
 }
 
 function collectFutureTargetViolations(sections, expectedVersion, disallowedVersions) {
@@ -383,5 +415,157 @@ test("固化「Linketic 长期分支规则（每批必做）」至 4 份核心�
   for (const f of fs.readdirSync(DOCS_DIR).filter((n) => n.endsWith(".md"))) {
     const raw = fs.readFileSync(path.join(DOCS_DIR, f), "utf8");
     assert.equal(raw.includes("\r\n"), false, `docs/operator/${f} 存在 CRLF`);
+  }
+});
+
+function extractSection53Html(ch12Html) {
+  const m = ch12Html.match(/<h3>5\.3[\s\S]*?(?=<h2>6\.|$)/);
+  assert.ok(m, "第 12 章未找到第 5.3 节标题");
+  return m[0];
+}
+
+test("R5: 移除统一回滚正则后，第 5.3 节与各路线在 1.2.4 / 1.2.5 / 1.2.6 / 9.9.9 下精确保留 v1.2.3/v1.2.2 标签且零 1.1.9 错指", () => {
+  const cases = [
+    { version: "1.2.4", schema: 10 },
+    { version: "1.2.5", schema: 11 },
+    { version: "1.2.6", schema: 12 },
+    { version: "9.9.9", schema: 12 },
+  ];
+
+  for (const tc of cases) {
+    const outDir = makeTempDir(`lk-r5-${tc.version}-`);
+    try {
+      runBuilder(["--version", tc.version, "--schema", String(tc.schema), "--out-dir", outDir]);
+      const manualFile = path.join(outDir, `Linketic-v${tc.version}-operator-manual-zh.html`);
+      const sections = extractSections(fs.readFileSync(manualFile, "utf8"));
+
+      const ch12Html = sections.get("sec-ch12");
+      const sec53Html = extractSection53Html(ch12Html);
+      const sec53Text = stripTags(sec53Html);
+      const sec53Code = extractCodeBlocks(sec53Html).join("\n");
+
+      // 第 5.3 节严禁把 v1.2.3 / v1.2.2 回退错指为 1.1.9
+      assert.doesNotMatch(
+        sec53Text,
+        /linketic\/linketic:1\.1\.9/,
+        `[${tc.version}] R5 违例：第 5.3 节仍出现错指 linketic/linketic:1.1.9`,
+      );
+      assert.doesNotMatch(
+        sec53Code,
+        /rollback\s+linketic\/linketic:1\.1\.9/,
+        `[${tc.version}] R5 违例：第 5.3 节代码块仍出现 rollback linketic/linketic:1.1.9`,
+      );
+
+      // 必须优先给出升级前精确镜像占位符，同时完整保留 v1.2.3 与 v1.2.2 的精确可复制回退命令
+      assert.match(
+        sec53Code,
+        /bash\s+\.\/docker-ctl\.sh\s+rollback\s+<升级前记录的历史镜像标签>/,
+        `[${tc.version}] R5 违例：第 5.3 节缺少通用回退占位命令 <升级前记录的历史镜像标签>`,
+      );
+      assert.match(
+        sec53Code,
+        /bash\s+\.\/docker-ctl\.sh\s+rollback\s+linketic\/linketic:1\.2\.3/,
+        `[${tc.version}] R5 违例：第 5.3 节丢失 v1.2.3 精确回退命令`,
+      );
+      assert.match(
+        sec53Code,
+        /bash\s+\.\/docker-ctl\.sh\s+rollback\s+linketic\/linketic:1\.2\.2/,
+        `[${tc.version}] R5 违例：第 5.3 节丢失 v1.2.2 精确回退命令`,
+      );
+
+      // 宝塔与 1Panel 回退说明也必须明确对应 1.2.3 / 1.2.2 标签
+      assert.match(
+        sec53Text,
+        /宝塔[\s\S]*?1Panel[\s\S]*?linketic\/linketic:1\.2\.3[\s\S]*?linketic\/linketic:1\.2\.2/,
+        `[${tc.version}] R5 违例：第 5.3 节宝塔/1Panel 回退说明未明确保留 1.2.3 与 1.2.2 标签`,
+      );
+
+      // 全审第 12 章、Linux/宝塔/1Panel 部署教程与速查表，严禁出现错指 1.1.9 的回滚镜像命令
+      for (const [secId, label] of [
+        ["sec-ch12", "12-upgrade-and-rollback"],
+        ["sec-deploy-ld", "deploy-linux-docker"],
+        ["sec-deploy-bt", "deploy-baota-docker"],
+        ["sec-deploy-1p", "deploy-1panel-docker"],
+        ["sec-cheatsheet", "cheatsheet"],
+      ]) {
+        const txt = stripTags(sections.get(secId));
+        assert.doesNotMatch(
+          txt,
+          /linketic\/linketic:1\.1\.9/,
+          `[${tc.version}] R5 违例：[${label}] 仍残留错指 linketic/linketic:1.1.9`,
+        );
+      }
+    } finally {
+      fs.rmSync(outDir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("R4 与 R1/R2/R3 运维说明完整同步至第 11/12 章、Linux Docker 教程、速查表与排障手册", () => {
+  const repoVersion = fs.readFileSync(path.join(ROOT, "VERSION"), "utf8").trim();
+  const outDir = makeTempDir("lk-r1234-sync-");
+  try {
+    runBuilder(["--out-dir", outDir]);
+    const manualFile = path.join(outDir, `Linketic-v${repoVersion}-operator-manual-zh.html`);
+    const sections = extractSections(fs.readFileSync(manualFile, "utf8"));
+
+    const ch11Text = stripTags(sections.get("sec-ch11"));
+    const ch12Text = stripTags(sections.get("sec-ch12"));
+    const ldText = stripTags(sections.get("sec-deploy-ld"));
+    const cheatText = stripTags(sections.get("sec-cheatsheet"));
+    const tsText = stripTags(sections.get("sec-troubleshooting"));
+
+    // R4: 第 12 章明确旧版 TLS 配置对齐步骤与窄范围自动对齐保护
+    assert.match(ch12Text, /docker\s+inspect|docker\s+ps/, "[R4] 第 12 章缺少先核实运行容器模式步骤");
+    assert.match(
+      ch12Text,
+      /cp\s+-p\s+\.env\s+\.env\.bak-gw\s*&&\s*chmod\s+600\s+\.env\.bak-gw/,
+      "[R4] 第 12 章缺少备份 .env 命令（cp -p .env .env.bak-gw && chmod 600 .env.bak-gw）",
+    );
+    assert.match(ch12Text, /仅当运行态为\s*tls[\s\S]*?USE_GATEWAY=1[\s\S]*?GATEWAY_MODE=internal/, "[R4] 第 12 章缺少窄范围自动对齐保护精确条件说明");
+
+    // R1: --external-backup / 备份来源强校验（mode/database/source_host/source_port + --allow-source + ALLOW_BACKUP_SOURCE_MISMATCH=YES）
+    for (const [name, txt] of [
+      ["11-backup-restore-migration", ch11Text],
+      ["12-upgrade-and-rollback", ch12Text],
+      ["deploy-linux-docker", ldText],
+      ["cheatsheet", cheatText],
+      ["troubleshooting", tsText],
+    ]) {
+      assert.match(txt, /source_host/, `[R1][${name}] 缺少 source_host 来源校验说明`);
+      assert.match(txt, /source_port/, `[R1][${name}] 缺少 source_port 来源校验说明`);
+      assert.match(txt, /--allow-source/, `[R1][${name}] 缺少 --allow-source <host:port> 说明`);
+      assert.match(txt, /ALLOW_BACKUP_SOURCE_MISMATCH=YES/, `[R1][${name}] 缺少 ALLOW_BACKUP_SOURCE_MISMATCH=YES 说明`);
+    }
+
+    // R2: rollback 有方向 Schema 兼容窗口（v10 → v9；低于目标镜像如 v9 → v10 / v0 → v10 拒绝并提示先走 upgrade）
+    for (const [name, txt] of [
+      ["12-upgrade-and-rollback", ch12Text],
+      ["deploy-linux-docker", ldText],
+      ["cheatsheet", cheatText],
+      ["troubleshooting", tsText],
+    ]) {
+      assert.match(txt, /v10\s*→\s*v9/, `[R2][${name}] 缺少已验证有方向兼容窗口 v10 → v9 说明`);
+      assert.match(txt, /低于目标镜像/, `[R2][${name}] 缺少数据库 Schema 低于目标镜像拒绝说明`);
+      assert.match(txt, /upgrade/, `[R2][${name}] 缺少拒绝后提示先走 upgrade 迁移说明`);
+    }
+
+    // R3: restart 绝不切换或持久化网关模式；受控切换必须用 ALLOW_GATEWAY_MODE_SWITCH=YES USE_GATEWAY=<0|1> bash ./docker-ctl.sh up 或 apply-domain
+    for (const [name, txt] of [
+      ["11-backup-restore-migration", ch11Text],
+      ["12-upgrade-and-rollback", ch12Text],
+      ["deploy-linux-docker", ldText],
+      ["cheatsheet", cheatText],
+      ["troubleshooting", tsText],
+    ]) {
+      assert.match(txt, /restart[\s\S]{0,40}绝不(?:切换|修改)[\s\S]{0,20}持久化网关模式|restart[\s\S]{0,30}绝不切换或持久化网关模式/, `[R3][${name}] 缺少 restart 绝不切换或持久化网关模式说明`);
+      assert.match(
+        txt,
+        /ALLOW_GATEWAY_MODE_SWITCH=YES\s+USE_GATEWAY=<0\|1>\s+bash\s+\.\/docker-ctl\.sh\s+up/,
+        `[R3][${name}] 缺少受控切换网关命令 ALLOW_GATEWAY_MODE_SWITCH=YES USE_GATEWAY=<0|1> bash ./docker-ctl.sh up`,
+      );
+    }
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
   }
 });

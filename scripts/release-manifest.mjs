@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(__dirname, "..");
 export const DEFAULT_RELEASE_REPO = "Techshrr/Linketic";
-// 仅用于文档中的回滚命令示范，绝非当前安装/导入/升级目标
+// 历史回滚版本语义说明（R5：不再用于构建脚本强行改写文档中的回退命令，仅保留兼容导出）
 export const DEFAULT_PREV_STABLE_EXAMPLE = "1.1.9";
 // 文档中明确标注的历史起点与回滚参考版本（自动同步当前目标版本时必须保留）
 export const HISTORICAL_ORIGINS = ["1.1.3", "1.1.8", "1.1.9", "1.2.0", "1.2.2", "1.2.3"];

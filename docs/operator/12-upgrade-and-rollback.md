@@ -113,9 +113,9 @@ sudo /opt/linketic/ops/linketicctl logs core-api
 
 > **升级要点**：升级到 `v1.2.4` 时**保留所有数据卷与原有 `.env` 密钥**。从历史起点 `v1.1.9` / `v1.2.0` / `v1.2.2` 升级时，`init` 会自动幂等执行 `010` 迁移（PG Schema 从 `v9` 升至 `v10`，如需自定义数据分析地图边缘节点名称，可在 `.env` 可选配置 `EDGE_NODE_LABEL` / `EDGE_NODE_LAT` / `EDGE_NODE_LNG`）。若从 `v1.1.6` 及更早版本升级，请同步新版编排、补齐 `S3_PUBLIC_HOST`/`S3_PUBLIC_ENDPOINT` 并为 `s3.<主域>` 配好 HTTPS 反代。
 
-1. **先备份并用 `verify-backup` 强校验（A1 门禁）**：
+1. **先备份并用 `verify-backup` 强校验（A1 / R1 门禁）**：
    - 进入原部署目录（如 `/opt/linketic-docker/linux`、`bt` 或 `1panel`）执行 `bash ./docker-ctl.sh backup`（自动识别内置或外接 PostgreSQL，原子发布 `.dump` 与 `.meta.json`），随后运行 `bash ./docker-ctl.sh verify-backup ./backups/linketic-pg-<UTC时间戳>.dump` 核验 `.meta.json` 与 SHA-256（摘要不符会在任何目标写入前立即中止）。
-   - 若外接库由云平台备份且无配套 `.meta.json`，升级时传 `--external-backup <已核验.dump> --sha256 <64位哈希>` 完成独立摘要核验。
+   - **升级外接备份来源强校验（R1）**：使用 `--external-backup <已核验.dump>` 时，脚本在改写 `.env` 与启动 `init` 前默认同时核对 `.meta.json` 中的 `mode`、`database`、`source_host`（大小写无关）与 `source_port`（若无法解析 `.env` 目标库则 fail-closed 直接中止，绝不跳过核对）；如因数据库代理别名或迁机导致主机/端口变化，须显式传入 `--allow-source <host:port>`（或环境变量 `ALLOW_BACKUP_SOURCE=<host:port>`）做精确来源映射，或人工复核后显式传入 `ALLOW_BACKUP_SOURCE_MISMATCH=YES`（仍强制核对 `mode`/`database`/`file`/`sha256`）。若外接库由云平台备份且无配套 `.meta.json`，升级时传 `--external-backup <已核验.dump> --sha256 <64位哈希>` 完成独立摘要核验。
    - 确认 `.env`（含 `FIELD_ENCRYPTION_KEY`）已离线加密保存。
 2. **上传并导入目标版本资产**（按固定版本标签，**不要用 `latest`**）：
    - 上传 `linketic-v1.2.4-docker-bundle.tar.gz`、`linketic-v1.2.4-docker-images-amd64.tar.gz` 与 `SHA256SUMS` 到 `/opt/linketic-docker/`（1Panel 为 `/opt/linketic-1panel/`），执行 `sha256sum -c --ignore-missing SHA256SUMS` 确认全部 `OK`。
@@ -137,15 +137,21 @@ sudo /opt/linketic/ops/linketicctl logs core-api
    - 在 DNS 为 `s3.<主域>` 添加指向本机的 A 记录；
    - **宝塔 / 1Panel**：按新版 `bt/nginx/s3.conf` 或 `1panel/openresty/s3.conf` 为 `s3.<主域>` 添加反代站点并申请 HTTPS 证书（确保保留 `Host $host` 与 `client_max_body_size 512m`）；
    - **无面板自带 Caddy 网关**：确认 DNS 生效即可由 Caddy 自动签发证书。
-5. **网关模式持久化与防误切保护（A2 必读）**：
-   - 首次以 `USE_GATEWAY=1 bash ./docker-ctl.sh up` 或 `bash ./docker-ctl.sh init-env --domain example.com --gateway tls` 启动后，脚本会自动把 `GATEWAY_MODE=tls` 持久化写入 `.env`（保持 `0600` 权限）；
-   - 后续在新 SSH 终端直接运行 `bash ./docker-ctl.sh apply-domain`、`upgrade`、`rollback` 时，**自动读取 `.env` 中的 `GATEWAY_MODE=tls` 并叠加 `docker-compose.gateway.yml`，保留 `80/443` 端口与 Caddy 证书卷**（若老版本升级前尚未写入 `GATEWAY_MODE=tls`，首次升级前可先执行一次带 `USE_GATEWAY=1` 或手工在 `.env` 确认 `GATEWAY_MODE=tls`）；
-   - **防误切拦截**：若运行态 `gateway` 容器模式与 `.env` 或显式 `USE_GATEWAY` 参数不一致，脚本直接报错中止，防止意外撤销 `80/443` 导致全站 HTTPS 断线；确需刻意切换模式时，必须显式传入 `ALLOW_GATEWAY_MODE_SWITCH=YES`。
+5. **网关模式持久化、旧版 TLS 配置对齐与防误切保护（A2 / R3 / R4 必读）**：
+   - 首次以 `USE_GATEWAY=1 bash ./docker-ctl.sh up` 或 `bash ./docker-ctl.sh init-env --domain example.com --gateway tls` 启动后，脚本会自动把 `GATEWAY_MODE=tls` 持久化写入 `.env`（保持 `0600` 权限）；后续在新 SSH 终端直接运行 `bash ./docker-ctl.sh apply-domain`、`upgrade`、`rollback` 时，**自动读取 `.env` 中的 `GATEWAY_MODE=tls` 并叠加 `docker-compose.gateway.yml`，保留 `80/443` 端口与 Caddy 证书卷**。
+   - **旧版 TLS 配置对齐标准步骤（R4）**：若你的旧版本当前已以自带 Caddy TLS 网关运行（占 `80/443`），但 `.env` 中尚未写入 `GATEWAY_MODE=tls`（仍为旧默认 `GATEWAY_MODE=internal`），请按以下五步先完成显式对齐再升级：
+     1. 核实当前运行容器模式：执行 `docker ps --filter name=gateway` 或 `docker inspect <gateway容器>` 确认当前运行态确实已发布 `80/443`（即 `tls` 模式）；
+     2. 备份 `.env`：`cp -p .env .env.bak-gw && chmod 600 .env.bak-gw`；
+     3. 仅将 `.env` 中的 `GATEWAY_MODE` 对齐为 `GATEWAY_MODE=tls`（绝不改动其他密钥）；
+     4. 运行 `bash ./docker-ctl.sh check`（只读校验，绝不自动改写 `.env`）确认零冲突；
+     5. 再执行 `bash ./docker-ctl.sh upgrade linketic/linketic:1.2.4`。
+   - **脚本窄范围自动对齐保护（R4）**：仅当运行态为 `tls` **且** 显式传入 `USE_GATEWAY=1` **且** `.env` 为旧默认 `GATEWAY_MODE=internal`（且同目录存在 `docker-compose.gateway.yml`）时，`up` / `apply-domain` / `upgrade` / `rollback` 才会在先创建 `0600` `.env` 备份后自动将 `GATEWAY_MODE` 对齐为 `tls`（若配置校验或重建失败会自动还原 `.env` 备份）；其他任何模式不一致（例如运行 `tls` 未传 `USE_GATEWAY=1` 或误传 `USE_GATEWAY=0`、运行 `internal` 却传 `USE_GATEWAY=1`）一律拦截拒绝！
+   - **`restart` 绝不切换网关模式与受控重建入口（R3）**：`bash ./docker-ctl.sh restart` **绝不切换或持久化网关模式**（即使传入 `ALLOW_GATEWAY_MODE_SWITCH=YES` 也会拒绝）；确需刻意切换 `internal` / `tls` 网关模式时，必须执行受控重建 `ALLOW_GATEWAY_MODE_SWITCH=YES USE_GATEWAY=<0|1> bash ./docker-ctl.sh up` 或 `apply-domain`（重建失败自动还原 `.env` 备份，杜绝配置与运行态分离）。
 6. **平滑重建应用容器**（保持项目名 `linketic` 与卷名不变，**切勿加 `-v` 删除卷**）：
    - **宝塔 / 1Panel**：将 `.env` 中 `LINKETIC_IMAGE` 改为 `linketic/linketic:1.2.4`，在原编排项目同步新版 Compose 内容后点击「重新部署 / 更新」。
    - **Linux CLI**：运行 `bash ./docker-ctl.sh upgrade linketic/linketic:1.2.4`（脚本内部先备份并强校验，再更新 `LINKETIC_IMAGE`、等待 `init` 与健康/版本校验）。
 7. **升级后核验**：运行 `bash ./docker-ctl.sh status && bash ./docker-ctl.sh version` 确认返回 `1.2.4`；打开控制台测试上传小文件，确认预签名直传 `https://s3.<主域>` 返回 200 且浏览器零 Mixed Content / 零 `SignatureDoesNotMatch`。
-8. **失败回滚**：`bash ./docker-ctl.sh rollback linketic/linketic:1.1.9`（历史回滚示例，非当前安装目标；切回旧镜像标签重建，**绝不清卷**）；若涉及不兼容 Schema 变更，必须先停写再按第 11 章人工恢复数据库。
+8. **失败回滚**：优先切回升级前记录的精确历史镜像标签 `bash ./docker-ctl.sh rollback <升级前记录的历史镜像标签>`（例如升级前为 `v1.2.3` 则改回 `linketic/linketic:1.2.3`，升级前为 `v1.2.2` 则改回 `linketic/linketic:1.2.2`，均为历史回滚示例，**绝不清卷**）；`rollback` 仅允许同 Schema 或已验证有方向兼容窗口（`v10 → v9`），若数据库 Schema 低于目标镜像（如 `v9 → v10`、`v0 → v10`）会在切换前拒绝并提示先走 `upgrade` 迁移流程；若涉及超出兼容窗口的高版本 Schema 变更，必须先停写再按第 11 章人工恢复数据库。
 
 ---
 
@@ -200,16 +206,23 @@ sha256sum -c --ignore-missing SHA256SUMS
 tar -xzf linketic-v1.2.4-docker-bundle.tar.gz --no-same-owner -C /opt/linketic-docker
 docker load -i /opt/linketic-docker/linketic-v1.2.4-docker-images-amd64.tar.gz
 
-# 3. 执行升级：若 .env 已持久化 GATEWAY_MODE=tls，新终端直接运行即自动保留 80/443 与 Caddy 证书卷
+# 3. 若当前以旧版自带 Caddy TLS 运行但 .env 仍为旧默认 GATEWAY_MODE=internal，先显式对齐再校验：
 cd /opt/linketic-docker/linux
+docker ps --filter name=gateway   # 或 docker inspect 核实已发布 80/443（运行态为 tls）
+cp -p .env .env.bak-gw && chmod 600 .env.bak-gw
+# 仅在确认运行态为 tls 后，将 .env 中的 GATEWAY_MODE 对齐为 GATEWAY_MODE=tls（若已为 tls 则跳过修改）
+
+# 4. 校验无冲突后执行升级（若 .env 已持久化 GATEWAY_MODE=tls，新终端直接运行即自动保留 80/443 与 Caddy 证书卷）
 bash ./docker-ctl.sh check
 bash ./docker-ctl.sh upgrade linketic/linketic:1.2.4
 
-# 4. 升级后核验
+# 5. 升级后核验
 bash ./docker-ctl.sh status && bash ./docker-ctl.sh version
 ```
 
-> **外接 PostgreSQL 提示**：如使用云数据库快照替代内置导出，可传入 `--external-backup ./backups/<已核验归档>.dump --sha256 <64位哈希>`，摘要校验不符将在修改任何配置前中止。
+> **旧版 TLS 自动对齐保护（R4）**：仅当运行态为 `tls` **且** 显式传入 `USE_GATEWAY=1` **且** `.env` 为旧默认 `GATEWAY_MODE=internal` 时，`up` / `apply-domain` / `upgrade` / `rollback` 才会在备份 `.env` 后自动对齐 `GATEWAY_MODE=tls`（失败自动还原）；其他模式不一致一律拦截，且 `restart` 绝不切换或持久化网关模式。
+>
+> **外接 PostgreSQL 提示（R1）**：如使用云数据库归档替代内置导出，可传入 `--external-backup ./backups/<已核验归档>.dump`（无 `.meta.json` 补 `--sha256 <64位哈希>`）；脚本默认同时核对 `.meta.json` 中的 `mode` / `database` / `source_host` / `source_port` 与 `sha256`（代理别名或迁机须显式传 `--allow-source <host:port>` 或 `ALLOW_BACKUP_SOURCE_MISMATCH=YES`），核验失败将在修改任何配置前中止。
 
 #### 路线 3：Docker 宝塔面板 / 1Panel 面板
 
@@ -218,13 +231,15 @@ bash ./docker-ctl.sh status && bash ./docker-ctl.sh version
 3. 将 `.env` 中的 `LINKETIC_IMAGE` 更新为 `linketic/linketic:1.2.4` 并运行 `bash ./docker-ctl.sh check`。
 4. 在宝塔「Docker → 容器编排」或 1Panel「容器 → 编排」进入原 `linketic` 项目（**项目名保持 `linketic` 不变，绝不勾选删除数据卷**），同步新版 Compose 后点击「重新部署 / 更新」，完成后校验 `/api/v1/meta` 返回 `"version":"1.2.4"`。
 
-### 5.3 安全回退到 `v1.2.3` 或 `v1.2.2`（含 A3 TLS 严格兼容校验与 Schema 边界）
+### 5.3 安全回退到 `v1.2.3` 或 `v1.2.2`（含 R2 有方向 Schema 边界、A3 TLS 严格兼容校验与精确回退命令）
 
-1. **Schema 兼容性边界（切换前自动检查）**：
-   - **完全兼容窗口（可直接回退镜像/程序）**：
+1. **有方向 Schema 兼容性边界（R2，切换前自动检查）**：
+   - **允许直接回退（同 Schema 或已验证有方向兼容窗口）**：
      * 同 Schema 修复版互退（例如未来 `v10` 修复版回退到 **`v1.2.3`** 的 Schema `v10`）；
-     * **`v10` → `v1.2.2`（Schema `v9`）**：属于已验证的安全向后兼容窗口（`010_export_cleanup_and_plan_intents.sql` 仅新增可空列与新表 `plan_intents`，不破坏 `v1.2.2` 查询）。
-   - **超出兼容窗口（禁止盲目强退，必须先人工恢复数据库）**：
+     * **`v10 → v9`**（即从 `v10` 回退到 **`v1.2.2`** 的 Schema `v9`）：属于已验证的安全有方向向后兼容窗口（`010_export_cleanup_and_plan_intents.sql` 仅新增可空/默认值列与独立表 `plan_intents`，不破坏 `v1.2.2` 查询）。
+   - **数据库 Schema 低于目标镜像（如 `v9 → v10`、`v0 → v10`）— 切换前直接拒绝**：
+     * `docker-ctl.sh rollback` 不会运行 `init` 执行增量迁移；若当前数据库 Schema 低于目标镜像要求，脚本会在改写 `.env` 与重建任何容器前直接中止，并提示先走 `bash ./docker-ctl.sh upgrade <目标镜像>` 迁移流程。
+   - **数据库 Schema 高于兼容窗口（如 `v11 → v10`、`v12 → v9`）— 禁止盲目强退，必须先人工恢复数据库**：
      * 若未来版本引入破坏性 DDL 或超出兼容窗口的高版本 Schema，`docker-ctl.sh rollback` 在切换前会自动比对当前 `goose_db_version` 与目标镜像期望 Schema 并直接拒绝中止；原生升级包若标注 `schema_compatibility: "manual_db_restore_required"` 亦会拒绝自动回灌 DB。
      * 遇到此类阻断时，**必须先暂停写入**，再按 [11 · 备份、恢复和迁机](11-backup-restore-migration.md) 对应路线从升级前已校验备份人工恢复数据库，再切回旧版程序。
 2. **A3 · TLS 模式下的严格版本兼容探针**：
@@ -234,16 +249,22 @@ bash ./docker-ctl.sh status && bash ./docker-ctl.sh version
      2. 严格 TLS 访问 `https://<APP_HOST>/runtime-config.js` → 必返 `200` 且包含 `window.__LINKETIC_CONFIG__` 与预期 `appOrigin`；
      3. 严格 TLS 访问 `https://<SHORT_HOST>/_probe_not_found_linketic` → 非 5xx（确认边缘路由经 Caddy 正常）；
      4. 核对 `core-api` / `edge-router` / `worker` / `analytics-worker` 全部处于 `running` / `healthy`。
-3. **网关模式保留与绝不删卷**：
-   - TLS 站长在新终端直接执行回退命令时，脚本自动读取 `.env` 中的 `GATEWAY_MODE=tls`，保留 `80/443` 端口绑定与 Caddy 证书卷；若运行态与 `.env`/参数冲突会被拦截，确需刻意切换须显式传入 `ALLOW_GATEWAY_MODE_SWITCH=YES`。
+3. **网关模式保留、受控切换与绝不删卷**：
+   - TLS 站长在新终端直接执行回退命令时，脚本自动读取 `.env` 中的 `GATEWAY_MODE=tls`，保留 `80/443` 端口绑定与 Caddy 证书卷；若运行态与 `.env`/参数冲突会被拦截，`restart` 绝不切换或持久化网关模式，确需刻意切换必须执行 `ALLOW_GATEWAY_MODE_SWITCH=YES USE_GATEWAY=<0|1> bash ./docker-ctl.sh up` 或 `apply-domain` 受控重建（失败自动还原 `.env` 备份）。
    - **全过程绝不加 `-v` 删卷！**
-4. **回退执行命令**：
-   - **Docker 无面板 Linux CLI**：确认本机已存在目标历史镜像（`docker images | grep linketic`），然后执行回退命令——例如回退至上一稳定版本（如 `linketic/linketic:1.2.2`，历史回滚示例，非当前安装目标；若从后续修复版回退至 `v1.2.3`，将镜像标签替换为本机留存的历史 `v1.2.3` 镜像标签）：
+4. **回退执行命令（优先使用升级前记录的精确镜像标签；示范命令与目标版本 100% 一致）**：
+   - **Docker 无面板 Linux CLI**：先确认本机已留存升级前的精确镜像（`docker images | grep linketic`），优先使用升级前记录的精确历史镜像标签；当明确示范回退到 **`v1.2.3`**（`linketic/linketic:1.2.3`，历史回滚示例）或 **`v1.2.2`**（`linketic/linketic:1.2.2`，历史回滚示例）时，分别执行对应精确命令：
      ```bash
-     # 历史回滚示例（将下方镜像标签替换为本机留存的上一稳定版本标签，绝不加 -v 删卷）
-     bash ./docker-ctl.sh rollback linketic/linketic:1.1.9
+     # 优先使用升级前记录的精确历史镜像标签（绝不加 -v 删卷）
+     bash ./docker-ctl.sh rollback <升级前记录的历史镜像标签>
+
+     # 历史回滚示例（按目标版本精确复制对应命令，绝不加 -v 删卷）：
+     # - 回退至 Schema v10 对应历史版本：
+     bash ./docker-ctl.sh rollback linketic/linketic:1.2.3
+     # - 回退至已验证向后兼容窗口（v10 → v9）的 Schema v9 对应历史版本：
+     bash ./docker-ctl.sh rollback linketic/linketic:1.2.2
      ```
-   - **Docker 宝塔 / 1Panel**：将 `.env` 中 `LINKETIC_IMAGE` 改回上一稳定版本（如 `linketic/linketic:1.1.9`，历史回滚示例，非当前安装目标），或改为升级前留存的历史 `v1.2.3` / `v1.2.2` 镜像标签，在原 `linketic` 编排项目重新部署（**绝不清卷**）。
+   - **Docker 宝塔 / 1Panel**：将 `.env` 中 `LINKETIC_IMAGE` 改回升级前记录的历史镜像标签（`<升级前记录的历史镜像标签>`）——当明确示范回退到 **`v1.2.3`** 时改回 `linketic/linketic:1.2.3`（历史回滚示例，非当前安装目标），当明确示范回退到 **`v1.2.2`** 时改回 `linketic/linketic:1.2.2`（历史回滚示例，非当前安装目标），然后在原 `linketic` 编排项目重新部署（**绝不清卷**）。
    - **Linux 原生**：按第 6 节执行 `sudo /opt/linketic/ops/linketicctl rollback <升级前BACKUP_DIR>`。
 
 ---

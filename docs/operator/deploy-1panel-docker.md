@@ -136,4 +136,4 @@ docker compose -p linketic exec -it core-api linketic-cli admin init
    - 更新 `.env` 的 `LINKETIC_IMAGE=linketic/linketic:1.2.4` 并补齐 `S3_PUBLIC_HOST=s3.<主域>` 与 `S3_PUBLIC_ENDPOINT=https://s3.<主域>`（执行 `bash ./docker-ctl.sh check` 核验）；
    - 按第 7 节为 `s3.<主域>` 创建 OpenResty HTTPS 反代站点（粘贴 `openresty/s3.conf`）；
    - 在 1Panel **容器 → 编排 → `linketic` → 编辑**，同步新版编排内容并点击「确认 / 重建」（**保持项目名 `linketic` 不变，严禁勾选删除数据卷**）。
-3. **回滚**：在 1Panel 编辑编排或 `.env` 把镜像标签改回 `linketic/linketic:1.1.9`（历史回滚示例，非当前安装目标） 重新部署即可（**绝不清卷**）。若涉及不兼容 Schema 变更，先停写再按 [11 · 备份、恢复和迁机](11-backup-restore-migration.md) 用备份 `.dump` 归档人工恢复。
+3. **回滚**：在 1Panel 编辑编排或 `.env` 把 `LINKETIC_IMAGE` 改回升级前记录的历史镜像标签（`<升级前记录的历史镜像标签>`；例如明确回退到 `v1.2.3` 时改回 `linketic/linketic:1.2.3`，明确回退到 `v1.2.2` 时改回 `linketic/linketic:1.2.2`，均为历史回滚示例，非当前安装目标）重新部署即可（**绝不清卷**）。仅允许同 Schema 或已验证有方向兼容窗口（`v10 → v9`）；若涉及超出兼容窗口的 Schema 变更，先停写再按 [11 · 备份、恢复和迁机](11-backup-restore-migration.md) 用备份 `.dump` 归档人工恢复。

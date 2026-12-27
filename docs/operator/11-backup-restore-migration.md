@@ -32,7 +32,7 @@
 | 路线 | 适用部署方式 | 备份产物形态 | 校验命令 | 恢复入口与恢复确认条件 |
 | --- | --- | --- | --- | --- |
 | **路线 A** | **Linux 原生部署**（`linketicctl`） | 备份目录 `<BACKUP_DIR>`（内含 `db.dump` + `backup-manifest.json` + `bin/` + `static/` + `env.backup`） | `sudo linketicctl verify-backup <BACKUP_DIR>` | 空白目标库执行 `sudo linketicctl restore <BACKUP_DIR> --confirm`（必过 `verify-backup` + 显式 `--confirm`） |
-| **路线 B** | **Docker 内置 PostgreSQL**（`docker-ctl.sh`） | 普通归档文件 `./backups/linketic-pg-<UTC时间戳>.dump` + 配套 `.meta.json`（无 `backup-manifest.json`） | `bash ./docker-ctl.sh verify-backup ./backups/linketic-pg-<UTC时间戳>.dump`（无清单旧档加 `--sha256 <64位哈希>`） | 空白内置库执行 `CONFIRM_RESTORE=YES bash ./docker-ctl.sh restore ./backups/linketic-pg-<UTC时间戳>.dump`（**必须传 `.dump` 文件，不可传目录**；必过 `.meta.json`/SHA-256 强校验 + 目标模式/库名一致 + `CONFIRM_RESTORE=YES`） |
+| **路线 B** | **Docker 内置 PostgreSQL**（`docker-ctl.sh`） | 普通归档文件 `./backups/linketic-pg-<UTC时间戳>.dump` + 配套 `.meta.json`（无 `backup-manifest.json`） | `bash ./docker-ctl.sh verify-backup ./backups/linketic-pg-<UTC时间戳>.dump`（无清单旧档加 `--sha256 <64位哈希>`） | 先执行 `bash ./docker-ctl.sh check-empty-db` 核验空库，再执行 `CONFIRM_RESTORE=YES bash ./docker-ctl.sh restore ./backups/linketic-pg-<UTC时间戳>.dump --require-empty`（**必须传 `.dump` 文件，不可传目录**；默认核对 `.meta.json`/SHA-256 与 `mode`/`database`/`source_host`/`source_port`，迁机或代理别名可显式传 `--allow-source <host:port>` 或 `ALLOW_BACKUP_SOURCE_MISMATCH=YES`） |
 | **路线 C** | **Docker 外接 PostgreSQL**（人工受控流程） | 普通归档文件 `./backups/linketic-pg-<UTC时间戳>.dump` + 配套 `.meta.json`（`"mode":"external"`） | `bash ./docker-ctl.sh verify-backup ./backups/linketic-pg-<UTC时间戳>.dump`（无清单加 `--sha256 <64位哈希>`） | `docker-ctl.sh restore` **强制拒绝自动覆盖外接库**；必须按本节人工受控流程（空库核验 SQL + `0600 PGPASSFILE` + `sha256sum` + `pg_restore` + 立即 `rm -f`） |
 
 ---
@@ -94,10 +94,10 @@ bash ./docker-ctl.sh backup
   - 备份完成后脚本会自动校验文件非空与 `pg_restore --list`，并打印 64 位 SHA-256。
 - **同步另存**：务必同步将部署目录的 `.env`（含 `FIELD_ENCRYPTION_KEY`）与对象存储数据（内置 MinIO 数据卷 `<project>_miniodata` 或外置 S3/R2 私有桶）加密离线保存！
 
-### 步骤 B2：强校验 `.dump` 归档与 `.meta.json`（A1 校验门禁）
+### 步骤 B2：强校验 `.dump` 归档与 `.meta.json`（A1 / R1 来源与摘要门禁）
 
 ```bash
-# 场景 1：带配套 .meta.json 的标准归档（校验 .meta.json 字段、文件名、实测 SHA-256、pg_restore --list 与目标库名；跨库离线核验可加 --standalone）
+# 场景 1：带配套 .meta.json 的标准归档（默认同时核对 mode/database/source_host/source_port、文件名、实测 SHA-256 与 pg_restore --list；跨库离线核验可加 --standalone）
 bash ./docker-ctl.sh verify-backup ./backups/linketic-pg-<UTC时间戳>.dump
 
 # 场景 2：无配套 .meta.json 的旧档或第三方归档（必须显式传入 64 位 SHA-256 哈希独立核验）
@@ -106,28 +106,70 @@ bash ./docker-ctl.sh verify-backup ./backups/linketic-pg-<UTC时间戳>.dump --s
 
 - **安全拦截机制**：
   - 只要 `.dump` 实测 SHA-256 与 `.meta.json` 或 `--sha256` 不一致，脚本立即打印清单摘要前缀与文件实际摘要前缀并中止，**绝不进入任何目标写入**；
+  - `restore` 与 `upgrade --external-backup`（以及 `builtin` / `external` 两种模式下的来源核验）默认同时严格核对 `.meta.json` 中的 `mode`、`database`、`source_host`（大小写无关）与 `source_port`，同名异主机或同主机异端口会在修改配置/写入前直接中止；如因数据库代理别名或迁机导致主机/端口变化，须显式传入 `--allow-source <host:port>`（或环境变量 `ALLOW_BACKUP_SOURCE=<host:port>`）做精确来源映射，或在人工复核后显式传入 `ALLOW_BACKUP_SOURCE_MISMATCH=YES`（仍强制核对 `mode`、`database`、`file` 与 `sha256`）；
   - 若归档既无配套 `.meta.json` 又未传 `--sha256`：`verify-backup` 仅打印「仅完成归档可读性检查，未核对来源清单」警告，而后续 `restore` 与 `upgrade --external-backup` 默认直接拒绝！
 
 ### 步骤 B3：核验内置目标库为空并执行受控恢复
 
 1. 源站暂停写入并排空队列（正式迁机时停止源站 `worker` 与写流量，确认 `outbox` 与 Redis Streams 排空）。
 2. 在目标机恢复 `.env`（`chmod 600 .env`）；若做隔离演练，先将 `ALLOW_REAL_EMAIL=false`、`ALLOW_PAID_CHECKOUT=false`、`ALLOW_EXTERNAL_PUBLISH=false` 锁死。
-3. 核验目标内置库为空（若为新初始化环境，确认 `public` schema 下无残留业务表）：
+3. **核验内置目标库为空**（首推三路线通用的 `check-empty-db` 子命令；如需手工执行，必须按所在路线显式指定对应 Compose 文件与项目名）：
 
 ```bash
-# 检查当前内置 PostgreSQL 目标库是否为空（空库应返回 0）
+# 首推（无面板 Linux / 宝塔 / 1Panel 三路线通用）：
+# 自动使用当前路线对应的 docker-compose*.yml、--env-file .env 与 COMPOSE_PROJECT_NAME；
+# 只要查询失败、输出非整数或 public 表数 > 0，直接以 exit 1 停止恢复
+bash ./docker-ctl.sh check-empty-db
+```
+
+若需独立手工核验，请**严格按你的部署路线**复制对应命令（空库应精确返回 `0`）：
+
+- **无面板 Linux（`/opt/linketic-docker/linux`）**：
+
+```bash
+COMPOSE_PROJECT_NAME="$(grep -E '^COMPOSE_PROJECT_NAME=' .env | tail -n1 | cut -d= -f2-)"
 DB_USER="$(grep -E '^POSTGRES_USER=' .env | tail -n1 | cut -d= -f2-)"
 DB_NAME="$(grep -E '^POSTGRES_DB=' .env | tail -n1 | cut -d= -f2-)"
-docker compose --env-file .env exec -T postgres \
+docker compose -f docker-compose.yml --env-file .env -p "${COMPOSE_PROJECT_NAME:-linketic}" exec -T postgres \
   psql -U "${DB_USER:-linketic}" -d "${DB_NAME:-linketic_prod}" -Atc \
   "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';"
 ```
 
-4. 满足**恢复确认条件**（归档通过 `.meta.json`/SHA-256 强校验、`meta.mode=builtin` 与目标库名/主机/端口匹配、目标库已确认并显式传入 `CONFIRM_RESTORE=YES`）后执行恢复：
+- **宝塔面板（`/opt/linketic-docker/bt`）**：
 
 ```bash
-# 标准恢复（自动核验配套 .meta.json 与 SHA-256，不通过则在写入前立即中止）
+COMPOSE_PROJECT_NAME="$(grep -E '^COMPOSE_PROJECT_NAME=' .env | tail -n1 | cut -d= -f2-)"
+DB_USER="$(grep -E '^POSTGRES_USER=' .env | tail -n1 | cut -d= -f2-)"
+DB_NAME="$(grep -E '^POSTGRES_DB=' .env | tail -n1 | cut -d= -f2-)"
+docker compose -f docker-compose.bt.yml --env-file .env -p "${COMPOSE_PROJECT_NAME:-linketic}" exec -T postgres \
+  psql -U "${DB_USER:-linketic}" -d "${DB_NAME:-linketic_prod}" -Atc \
+  "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';"
+```
+
+- **1Panel 面板（`/opt/linketic-1panel/1panel`）**：
+
+```bash
+COMPOSE_PROJECT_NAME="$(grep -E '^COMPOSE_PROJECT_NAME=' .env | tail -n1 | cut -d= -f2-)"
+DB_USER="$(grep -E '^POSTGRES_USER=' .env | tail -n1 | cut -d= -f2-)"
+DB_NAME="$(grep -E '^POSTGRES_DB=' .env | tail -n1 | cut -d= -f2-)"
+docker compose -f docker-compose.1panel.yml --env-file .env -p "${COMPOSE_PROJECT_NAME:-linketic}" exec -T postgres \
+  psql -U "${DB_USER:-linketic}" -d "${DB_NAME:-linketic_prod}" -Atc \
+  "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';"
+```
+
+> **高危红线警示**：手工核验内置 PostgreSQL 时**绝不依赖无 `-f` 的默认 Compose 查找**，必须显式传入 `-f <对应yml>`、`--env-file .env` 与 `-p "${COMPOSE_PROJECT_NAME:-linketic}"`；**查询失败（命令报错、连接失败或空输出）或返回值非 `0` 时必须立即停止恢复**，严禁盲目覆盖！
+
+4. 满足**恢复确认条件**（归档通过 `.meta.json`/SHA-256 强校验、`mode`/`database`/`source_host`/`source_port` 匹配或已显式声明 `--allow-source <host:port>` / `ALLOW_BACKUP_SOURCE_MISMATCH=YES`、目标库已确认并显式传入 `CONFIRM_RESTORE=YES`）后执行恢复（恢复到新空库建议追加可选参数 `--require-empty`，由脚本在写入前强制二次确认目标库表数为 `0`）：
+
+```bash
+# 推荐（新空库恢复，追加 --require-empty 由脚本在恢复前强制二次核验为空库）
+CONFIRM_RESTORE=YES bash ./docker-ctl.sh restore ./backups/linketic-pg-<UTC时间戳>.dump --require-empty
+
+# 标准覆盖恢复（自动核验配套 .meta.json、来源与 SHA-256，不通过则在写入前立即中止）
 CONFIRM_RESTORE=YES bash ./docker-ctl.sh restore ./backups/linketic-pg-<UTC时间戳>.dump
+
+# 若为异机迁机或代理别名导致 source_host/source_port 变化，可显式指定预期来源（或传入 ALLOW_BACKUP_SOURCE_MISMATCH=YES）
+CONFIRM_RESTORE=YES bash ./docker-ctl.sh restore ./backups/linketic-pg-<UTC时间戳>.dump --require-empty --allow-source <原主机:原端口>
 
 # 若恢复无配套 .meta.json 的历史归档，显式补充 --sha256 完成独立摘要核验
 CONFIRM_RESTORE=YES bash ./docker-ctl.sh restore ./backups/linketic-pg-<UTC时间戳>.dump --sha256 <64位哈希>
@@ -137,6 +179,7 @@ bash ./docker-ctl.sh restart
 bash ./docker-ctl.sh status
 ```
 
+- **网关模式提醒（R3）**：`bash ./docker-ctl.sh restart` **绝不切换或持久化网关模式**；若恢复或迁机后需要切换 `internal` / `tls` 网关模式，必须执行受控重建：`ALLOW_GATEWAY_MODE_SWITCH=YES USE_GATEWAY=<0|1> bash ./docker-ctl.sh up` 或 `apply-domain`（重建失败自动还原 `.env` 备份）。
 - **对象存储同步**：若使用内置 MinIO，需将源机 `<project>_miniodata` 卷数据同步至目标机同名卷；若使用外置 S3/R2 私有桶，确认 `.env` 中桶名与密钥一致即可。
 
 ---
@@ -225,7 +268,7 @@ SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';
 | 路线 | 必须同时满足的恢复确认条件 |
 | --- | --- |
 | **路线 A（原生 `linketicctl`）** | `verify-backup <BACKUP_DIR>` 通过（`backup-manifest.json` + `db.dump` SHA-256 + `pg_restore --list`）+ 目标库已核验为空 + 显式传 `--confirm` |
-| **路线 B（Docker 内置 PG）** | 传入 `.dump` 普通文件（非目录）+ `.meta.json` 字段/文件名/SHA-256（或 `--sha256 <64位哈希>`）强校验通过 + `mode=builtin` 与库名匹配 + 目标库已核验为空 + 显式传 `CONFIRM_RESTORE=YES` |
+| **路线 B（Docker 内置 PG）** | 传入 `.dump` 普通文件（非目录）+ `.meta.json` 字段/文件名/SHA-256（或 `--sha256 <64位哈希>`）强校验通过 + `mode`/`database`/`source_host`/`source_port` 匹配（迁机或代理别名传 `--allow-source <host:port>` 或 `ALLOW_BACKUP_SOURCE_MISMATCH=YES`）+ `check-empty-db` 或显式 `-f`/`-p` 核验为空（可追加 `--require-empty`）+ 显式传 `CONFIRM_RESTORE=YES` |
 | **路线 C（Docker 外接 PG）** | 自动恢复默认拒绝；人工完成空库核验 SQL + `0600` 临时 `PGPASSFILE` + `sha256sum` 与 `pg_restore --list` 核验 + 受控 `pg_restore` + 立即 `rm -f` 临时密码文件 |
 
 ### 3. 完整迁机与隔离演练步骤核对
