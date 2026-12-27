@@ -777,11 +777,6 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
                       {pair ? formatMoney(monthlyEqMinor, currency) : "定制"}
                     </span>
                     {pair ? <span className="plan-price-unit">/ 月</span> : null}
-                    {!isFree && cycle === "year" && pair && pair.month > monthlyEqMinor ? (
-                      <span className="plan-price-strike lk-tabular">
-                        {formatMoney(pair.month, currency)}
-                      </span>
-                    ) : null}
                   </div>
 
                   <div className="plan-price-meta">
@@ -789,8 +784,13 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
                       <span className="plan-price-sub">免费基础配额，无需绑定付款方式</span>
                     ) : cycle === "year" && pair ? (
                       <>
+                        {pair.month > monthlyEqMinor ? (
+                          <span className="plan-price-strike lk-tabular">
+                            原价 {formatMoney(pair.month, currency)}
+                          </span>
+                        ) : null}
                         <span className="plan-price-sub lk-tabular">
-                          按年结算 {formatMoney(pair.year, currency)}/年
+                          年付 {formatMoney(pair.year, currency)}
                         </span>
                         {annualSavingsMinor > 0 ? (
                           <span className="plan-annual-save lk-tabular">
@@ -966,7 +966,7 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
         </div>
 
         <p className="pricing-matrix-footnote">
-          * 存储空间与出口流量均按十进制 GB / TB 计算。商业版个人主页无硬数量上限，但仍受合理使用与风控策略约束；企业版配额与 SLA 需双方签署书面协议后确定。
+          * 存储空间与出口流量均按十进制 GB / TB 计算。若某项显示为「无固定上限*」，表示无硬数量上限但仍受合理使用与风控策略约束；企业版配额与 SLA 需双方签署书面协议后确定。
         </p>
       </section>
     </div>
