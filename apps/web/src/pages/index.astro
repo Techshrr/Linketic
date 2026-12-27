@@ -151,6 +151,7 @@ interface ScenarioCell {
   href: string;
   cta: string;
   icon: IconName;
+  tone: "blue" | "green" | "amber" | "purple";
 }
 
 const SCENARIO_CELLS: readonly ScenarioCell[] = [
@@ -160,6 +161,7 @@ const SCENARIO_CELLS: readonly ScenarioCell[] = [
     href: "/products/links",
     cta: "了解短网址",
     icon: "url",
+    tone: "blue",
   },
   {
     title: "构建产物分发",
@@ -167,6 +169,7 @@ const SCENARIO_CELLS: readonly ScenarioCell[] = [
     href: "/products/files",
     cta: "了解文件分发",
     icon: "file",
+    tone: "green",
   },
   {
     title: "技术文档与密文",
@@ -174,6 +177,7 @@ const SCENARIO_CELLS: readonly ScenarioCell[] = [
     href: "/products/text",
     cta: "了解文本能力",
     icon: "text",
+    tone: "amber",
   },
   {
     title: "创作者导航主页",
@@ -181,6 +185,7 @@ const SCENARIO_CELLS: readonly ScenarioCell[] = [
     href: "/products/bio",
     cta: "了解个人主页",
     icon: "bio",
+    tone: "purple",
   },
   {
     title: "品牌私有域名",
@@ -188,6 +193,7 @@ const SCENARIO_CELLS: readonly ScenarioCell[] = [
     href: "/solutions/teams",
     cta: "了解域名治理",
     icon: "domain",
+    tone: "blue",
   },
   {
     title: "团队权限与审计",
@@ -195,6 +201,7 @@ const SCENARIO_CELLS: readonly ScenarioCell[] = [
     href: "/solutions/teams",
     cta: "了解团队方案",
     icon: "security",
+    tone: "green",
   },
 ];
 
@@ -227,12 +234,13 @@ const ARCH_METRICS = [
 >
   {/* Section 1：首屏工作台与能力概览 */}
   <section class="hero-stage" aria-labelledby="hero-heading">
+    <div class="hero-beam-bg" aria-hidden="true"></div>
     <div class="hero-grid-bg" aria-hidden="true"></div>
 
     <div class="site-container hero-stage-inner">
       <div class="hero-header">
         <h1 id="hero-heading" class="lk-display hero-title hero-seq-1">
-          一个链接，<br /><span class="hero-gradient-text">分享网址、文件、文本和主页。</span>
+          一个链接，<br /><span class="hero-tone-secondary">分享网址、文件、文本和主页。</span>
         </h1>
         <p class="lk-lead hero-subtitle hero-seq-2">
           统一管理短链、受控文件、轻量文本与个人主页；发布后可随时修改目标、核对用量或暂停访问。
@@ -351,8 +359,8 @@ const ARCH_METRICS = [
       <div class="matrix-grid" data-lk-reveal>
         {SCENARIO_CELLS.map((cell) => (
           <a href={cell.href} class="matrix-cell">
-            <span class="matrix-cell-icon" aria-hidden="true">
-              <Icon name={cell.icon} size="toolbar" />
+            <span class={`lk-icon-chip lk-icon-chip-${cell.tone} matrix-cell-icon`} aria-hidden="true">
+              <Icon name={cell.icon} size="inline" />
             </span>
             <h3 class="lk-h3">{cell.title}</h3>
             <p class="lk-body matrix-cell-desc">{cell.desc}</p>

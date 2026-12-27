@@ -1,10 +1,12 @@
 import { useEffect, useRef } from "react";
 
-const LIGHT_BG: [number, number, number] = [247, 248, 250]; // #f7f8fa
-const DARK_BG: [number, number, number] = [9, 11, 16]; // #090b10
-const LIGHT_TINT: [number, number, number] = [37, 99, 235];
-const DARK_TINT: [number, number, number] = [59, 130, 246];
-const THEME_TRANSITION_MS = 320;
+const LIGHT_BG: [number, number, number] = [248, 250, 252]; // #f8fafc
+const DARK_BG: [number, number, number] = [8, 9, 10]; // #08090a
+const LIGHT_TINT_A: [number, number, number] = [37, 99, 235]; // #2563eb
+const LIGHT_TINT_B: [number, number, number] = [79, 70, 229]; // #4f46e5
+const DARK_TINT_A: [number, number, number] = [59, 130, 246]; // #3b82f6
+const DARK_TINT_B: [number, number, number] = [129, 140, 248]; // #818cf8
+const THEME_TRANSITION_MS = 280;
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
@@ -16,10 +18,11 @@ function readTheme(): "light" | "dark" {
 }
 
 /**
- * 克制中性静态画布：
- * - 日间微冷浅灰 (#f7f8fa) 与夜间深邃中性碳黑 (#090b10)，顶部仅保留极柔和的单色微光层次
- * - 平时静止零 rAF 耗电，仅在明暗主题切换时做 320ms 平滑插值过渡
- * - prefers-reduced-motion: reduce 立即切换
+ * 克制丝绸光场画布（Linketic v1.1.9 2.0）：
+ * - 浅色：温润微冷画布 (#f8fafc) + 顶部柔和有边界的丝绸光场
+ * - 深色：曜石黑 (#08090a) + 顶部羽化柔光束，零赛博彩虹霓虹
+ * - 静止零 rAF 耗电，仅明暗切换时做 280ms 指数缓出插值
+ * - 尊重 prefers-reduced-motion: reduce
  */
 export function AmbientCanvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -68,17 +71,44 @@ export function AmbientCanvas() {
       ctx.fillStyle = `rgb(${bgR}, ${bgG}, ${bgB})`;
       ctx.fillRect(0, 0, width, height);
 
-      // 顶部极克制的单色品牌冷调光影，提供空间层次而非三色极光光斑
-      const tintR = Math.round(lerp(LIGHT_TINT[0], DARK_TINT[0], darkMix));
-      const tintG = Math.round(lerp(LIGHT_TINT[1], DARK_TINT[1], darkMix));
-      const tintB = Math.round(lerp(LIGHT_TINT[2], DARK_TINT[2], darkMix));
-      const alpha = lerp(0.035, 0.075, darkMix);
-      const radius = Math.max(360, Math.min(width * 0.72, 920));
-      const grad = ctx.createRadialGradient(width * 0.5, 0, 0, width * 0.5, 0, radius);
-      grad.addColorStop(0, `rgba(${tintR}, ${tintG}, ${tintB}, ${alpha.toFixed(3)})`);
-      grad.addColorStop(1, `rgba(${tintR}, ${tintG}, ${tintB}, 0)`);
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, width, Math.min(height, radius));
+      // 主光场：顶部居中柔和羽化光束
+      const aR = Math.round(lerp(LIGHT_TINT_A[0], DARK_TINT_A[0], darkMix));
+      const aG = Math.round(lerp(LIGHT_TINT_A[1], DARK_TINT_A[1], darkMix));
+      const aB = Math.round(lerp(LIGHT_TINT_A[2], DARK_TINT_A[2], darkMix));
+      const alphaA = lerp(0.068, 0.115, darkMix);
+      const radiusA = Math.max(420, Math.min(width * 0.78, 980));
+      const gradA = ctx.createRadialGradient(
+        width * 0.5,
+        -radiusA * 0.18,
+        0,
+        width * 0.5,
+        0,
+        radiusA,
+      );
+      gradA.addColorStop(0, `rgba(${aR}, ${aG}, ${aB}, ${alphaA.toFixed(3)})`);
+      gradA.addColorStop(0.55, `rgba(${aR}, ${aG}, ${aB}, ${(alphaA * 0.34).toFixed(3)})`);
+      gradA.addColorStop(1, `rgba(${aR}, ${aG}, ${aB}, 0)`);
+      ctx.fillStyle = gradA;
+      ctx.fillRect(0, 0, width, Math.min(height, radiusA));
+
+      // 次光场：右上极淡微冷靛蓝平衡，增添纸张/光学层次而不刺眼
+      const bR = Math.round(lerp(LIGHT_TINT_B[0], DARK_TINT_B[0], darkMix));
+      const bG = Math.round(lerp(LIGHT_TINT_B[1], DARK_TINT_B[1], darkMix));
+      const bB = Math.round(lerp(LIGHT_TINT_B[2], DARK_TINT_B[2], darkMix));
+      const alphaB = lerp(0.036, 0.055, darkMix);
+      const radiusB = Math.max(320, Math.min(width * 0.52, 640));
+      const gradB = ctx.createRadialGradient(
+        width * 0.82,
+        -radiusB * 0.08,
+        0,
+        width * 0.82,
+        radiusB * 0.05,
+        radiusB,
+      );
+      gradB.addColorStop(0, `rgba(${bR}, ${bG}, ${bB}, ${alphaB.toFixed(3)})`);
+      gradB.addColorStop(1, `rgba(${bR}, ${bG}, ${bB}, 0)`);
+      ctx.fillStyle = gradB;
+      ctx.fillRect(0, 0, width, Math.min(height, radiusB));
     };
 
     const startTransition = () => {

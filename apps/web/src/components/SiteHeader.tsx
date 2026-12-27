@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  ArrowRight,
+  BrandAssetsProvider,
   BrandMark,
   ChevronDown,
   Icon,
@@ -10,6 +12,11 @@ import {
 } from "@linketic/ui";
 
 import { getRuntimeConfig } from "../lib/runtimeConfig";
+import {
+  getDashboardHref,
+  getUserDisplayMeta,
+  useAuthSession,
+} from "../lib/session";
 
 export interface SiteHeaderProps {
   currentPath: string;
@@ -22,6 +29,7 @@ interface ProductNavCard {
   label: string;
   desc: string;
   icon: IconName;
+  tone: "blue" | "green" | "amber" | "purple";
 }
 
 const PRODUCT_CARDS: readonly ProductNavCard[] = [
@@ -30,24 +38,28 @@ const PRODUCT_CARDS: readonly ProductNavCard[] = [
     label: "短网址与二维码",
     desc: "动态路由、密码与有效期控制，改目标不换码。",
     icon: "url",
+    tone: "blue",
   },
   {
     href: "/products/files",
     label: "受控文件分发",
     desc: "私有存储分片直传、安全扫描与外链分离治理。",
     icon: "file",
+    tone: "green",
   },
   {
     href: "/products/text",
     label: "文本与阅后即焚",
     desc: "加密保存代码与说明，支持单次确认消费销毁。",
     icon: "text",
+    tone: "amber",
   },
   {
     href: "/products/bio",
     label: "创作者个人主页",
     desc: "草稿与线上隔离，双套可发布主题与私有域名。",
     icon: "bio",
+    tone: "purple",
   },
 ];
 
@@ -63,7 +75,7 @@ const SIMPLE_NAV_ITEMS = [
   { href: "/help", label: "帮助", prefixes: ["/help"] },
 ] as const;
 
-export function SiteHeader({
+function SiteHeaderInner({
   currentPath,
   appOrigin,
   heroOverDark = false,
@@ -81,12 +93,14 @@ export function SiteHeader({
     if (rcOrigin) setEffectiveAppOrigin(rcOrigin);
   }, []);
 
+  const { session } = useAuthSession(effectiveAppOrigin);
+
   useEffect(() => {
     const update = () => {
       const y = window.scrollY || document.documentElement.scrollTop || 0;
       setScrolled((prev) => {
-        if (y > 36) return true;
-        if (y < 10) return false;
+        if (y > 24) return true;
+        if (y < 8) return false;
         return prev;
       });
     };
@@ -149,9 +163,11 @@ export function SiteHeader({
     }, 140);
   };
 
-  const normalizedOrigin = effectiveAppOrigin.replace(/\/$/, "");
+  const normalizedOrigin = effectiveAppOrigin.replace(/\/+$/, "");
   const loginHref = `${normalizedOrigin}/login`;
   const registerHref = `${normalizedOrigin}/register`;
+  const dashboardHref = getDashboardHref(normalizedOrigin, session.default_workspace_slug);
+  const userMeta = session.authenticated ? getUserDisplayMeta(session.user) : null;
   const isProductActive =
     currentPath.startsWith("/products") || currentPath.startsWith("/solutions");
 
@@ -227,7 +243,10 @@ export function SiteHeader({
                         aria-current={currentPath === card.href ? "page" : undefined}
                         onClick={() => setMegaOpen(false)}
                       >
-                        <span className="site-mega-icon" aria-hidden="true">
+                        <span
+                          className={`lk-icon-chip lk-icon-chip-${card.tone} site-mega-icon`}
+                          aria-hidden="true"
+                        >
                           <Icon name={card.icon} size="inline" />
                         </span>
                         <span className="site-mega-copy">
@@ -276,12 +295,33 @@ export function SiteHeader({
           <div className="site-header-right">
             <ThemeToggle className="site-header-theme" />
             <div className="site-header-auth">
-              <a href={loginHref} className="lk-btn lk-btn-ghost lk-btn-sm">
-                <span className="lk-btn-label">登录</span>
-              </a>
-              <a href={registerHref} className="lk-btn lk-btn-primary lk-btn-sm">
-                <span className="lk-btn-label">开始使用</span>
-              </a>
+              {session.authenticated && userMeta ? (
+                <>
+                  <a
+                    href={dashboardHref}
+                    className="site-user-pill"
+                    title={session.user?.primary_email || userMeta.label}
+                  >
+                    <span className="site-user-avatar" aria-hidden="true">
+                      {userMeta.initial}
+                    </span>
+                    <span className="site-user-name">{userMeta.label}</span>
+                  </a>
+                  <a href={dashboardHref} className="lk-btn lk-btn-primary lk-btn-sm">
+                    <span className="lk-btn-label">进入控制台</span>
+                    <ArrowRight size={14} strokeWidth={1.9} className="lk-btn-arrow" aria-hidden="true" />
+                  </a>
+                </>
+              ) : (
+                <>
+                  <a href={loginHref} className="lk-btn lk-btn-ghost lk-btn-sm">
+                    <span className="lk-btn-label">登录</span>
+                  </a>
+                  <a href={registerHref} className="lk-btn lk-btn-primary lk-btn-sm">
+                    <span className="lk-btn-label">免费注册</span>
+                  </a>
+                </>
+              )}
             </div>
             <button
               type="button"
@@ -341,23 +381,57 @@ export function SiteHeader({
             })}
           </nav>
           <div className="site-mobile-actions">
-            <a
-              href={loginHref}
-              tabIndex={menuOpen ? 0 : -1}
-              className="lk-btn lk-btn-secondary lk-btn-full"
-            >
-              <span className="lk-btn-label">登录</span>
-            </a>
-            <a
-              href={registerHref}
-              tabIndex={menuOpen ? 0 : -1}
-              className="lk-btn lk-btn-primary lk-btn-full"
-            >
-              <span className="lk-btn-label">开始使用</span>
-            </a>
+            {session.authenticated && userMeta ? (
+              <>
+                <div className="site-mobile-user">
+                  <span className="site-user-avatar" aria-hidden="true">
+                    {userMeta.initial}
+                  </span>
+                  <div className="site-mobile-user-copy">
+                    <span className="site-mobile-user-name">{userMeta.label}</span>
+                    {session.user?.primary_email ? (
+                      <span className="site-mobile-user-email">{session.user.primary_email}</span>
+                    ) : null}
+                  </div>
+                </div>
+                <a
+                  href={dashboardHref}
+                  tabIndex={menuOpen ? 0 : -1}
+                  className="lk-btn lk-btn-primary lk-btn-full"
+                >
+                  <span className="lk-btn-label">进入控制台</span>
+                  <ArrowRight size={15} strokeWidth={1.9} className="lk-btn-arrow" aria-hidden="true" />
+                </a>
+              </>
+            ) : (
+              <>
+                <a
+                  href={loginHref}
+                  tabIndex={menuOpen ? 0 : -1}
+                  className="lk-btn lk-btn-secondary lk-btn-full"
+                >
+                  <span className="lk-btn-label">登录</span>
+                </a>
+                <a
+                  href={registerHref}
+                  tabIndex={menuOpen ? 0 : -1}
+                  className="lk-btn lk-btn-primary lk-btn-full"
+                >
+                  <span className="lk-btn-label">免费注册</span>
+                </a>
+              </>
+            )}
           </div>
         </div>
       </div>
     </header>
+  );
+}
+
+export function SiteHeader(props: SiteHeaderProps) {
+  return (
+    <BrandAssetsProvider>
+      <SiteHeaderInner {...props} />
+    </BrandAssetsProvider>
   );
 }
