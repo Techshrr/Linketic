@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   Alert,
@@ -13,9 +13,15 @@ import {
   StatusBadge,
   TextArea,
   TextInput,
+  toast,
   useFeedback,
 } from "@linketic/ui";
+import {
+  BrandAssetSlotUploader,
+  useStaffBrandAssets,
+} from "../components/BrandAssetUploader";
 import { MetaNote } from "../components/MetaNote";
+import { SeoGeoPreviewCard } from "../components/SeoGeoPreviewCard";
 import { SettingsLayout } from "../components/SettingsNav";
 import { formatStaffRole } from "../lib/auditLabels";
 import { getRuntimeConfig } from "../lib/runtimeConfig";
@@ -70,13 +76,20 @@ function resolveOgPreviewUrl(raw: string, siteOrigin: string): string | null {
 }
 
 /* ============================================================================
- * 1. SEO 与推广设置（/settings/seo · 实时 SERP 与 OG 卡片预览）
+ * 1. SEO 与 GEO 中心（/settings/seo · 实时 SERP / OG 预览 + GEO 实体 + 就绪体检）
  * ============================================================================ */
+type AICrawlerPolicy = "allow_all" | "search_only" | "disallow_all";
+
 interface SEOPageOverride {
   path: string;
   title: string;
   keywords: string;
   description: string;
+}
+
+interface GeoFaqItem {
+  question: string;
+  answer: string;
 }
 
 interface SEOSettingsData {
@@ -91,14 +104,42 @@ interface SEOSettingsData {
   canonical_origin: string;
   allow_indexing: boolean;
   allow_ai_crawlers: boolean;
+  ai_crawler_policy?: AICrawlerPolicy;
   google_site_verification: string;
   bing_site_verification: string;
   baidu_site_verification: string;
   llms_summary: string;
+  geo_entity_summary?: string;
+  geo_target_audience?: string;
+  geo_key_capabilities?: string[];
+  geo_same_as?: string[];
+  geo_faqs?: GeoFaqItem[];
   page_overrides: SEOPageOverride[];
   version: number;
   updated_at?: string;
 }
+
+const AI_POLICY_OPTIONS: Array<{
+  value: AICrawlerPolicy;
+  title: string;
+  desc: string;
+}> = [
+  {
+    value: "allow_all",
+    title: "允许全部 AI 爬虫",
+    desc: "同时放行搜索引用型与模型训练型爬虫（OAI-SearchBot、PerplexityBot、GPTBot、ClaudeBot 等）。",
+  },
+  {
+    value: "search_only",
+    title: "仅允许搜索引用型放行",
+    desc: "推荐策略：放行实时检索引用（OAI-SearchBot、PerplexityBot、Claude-SearchBot），禁止模型训练抓取。",
+  },
+  {
+    value: "disallow_all",
+    title: "全部禁止",
+    desc: "在 robots.txt 中禁止所有已知 AI 爬虫访问，保护内容不被检索或训练。",
+  },
+];
 
 const PRESET_SEO_PATHS: Array<{ path: string; label: string }> = [
   { path: "/", label: "首页 /" },
@@ -110,6 +151,7 @@ const PRESET_SEO_PATHS: Array<{ path: string; label: string }> = [
 
 export function SeoSettingsPage() {
   const { staff, role } = useStaffAuth();
+  const queryClient = useQueryClient();
   const canEdit = role === "super_admin";
 
   const [siteTitle, setSiteTitle] = useState("Linketic · 一个链接，分享网址、文件、文本和主页。");
@@ -122,11 +164,20 @@ export function SeoSettingsPage() {
   const [twitterCard, setTwitterCard] = useState<"summary_large_image" | "summary">("summary_large_image");
   const [canonicalOrigin, setCanonicalOrigin] = useState("");
   const [allowIndexing, setAllowIndexing] = useState(true);
-  const [allowAiCrawlers, setAllowAiCrawlers] = useState(true);
+  const [aiCrawlerPolicy, setAiCrawlerPolicy] = useState<AICrawlerPolicy>("allow_all");
   const [googleVerify, setGoogleVerify] = useState("");
   const [bingVerify, setBingVerify] = useState("");
   const [baiduVerify, setBaiduVerify] = useState("");
   const [llmsSummary, setLlmsSummary] = useState("");
+
+  // GEO 实体档案字段
+  const [geoEntitySummary, setGeoEntitySummary] = useState("");
+  const [geoTargetAudience, setGeoTargetAudience] = useState("");
+  const [geoCapabilities, setGeoCapabilities] = useState<string[]>([]);
+  const [capabilityDraft, setCapabilityDraft] = useState("");
+  const [geoSameAsText, setGeoSameAsText] = useState("");
+  const [geoFaqs, setGeoFaqs] = useState<GeoFaqItem[]>([]);
+
   const [overrides, setOverrides] = useState<SEOPageOverride[]>([]);
   const [serpEngine, setSerpEngine] = useState<"google" | "baidu">("google");
   const [previewImgFailed, setPreviewImgFailed] = useState(false);
@@ -140,6 +191,13 @@ export function SeoSettingsPage() {
     queryFn: () => staffFetch<SEOSettingsData>("/api/v1/staff/settings/seo"),
     enabled: Boolean(staff),
   });
+
+  const brandAssetsQuery = useStaffBrandAssets();
+  const ogAssetMeta = useMemo(
+    () => (brandAssetsQuery.data?.items ?? []).find((it) => it.slot === "og_image"),
+    [brandAssetsQuery.data?.items],
+  );
+  const uploadedOgPublicUrl = brandAssetsQuery.data?.brand_assets?.og_image_url;
 
   const generalOriginQuery = useQuery({
     queryKey: ["staff", role ?? "anon", "settings-general-origins"],
@@ -163,11 +221,24 @@ export function SeoSettingsPage() {
     setTwitterCard(d.twitter_card === "summary" ? "summary" : "summary_large_image");
     setCanonicalOrigin(d.canonical_origin);
     setAllowIndexing(Boolean(d.allow_indexing));
-    setAllowAiCrawlers(Boolean(d.allow_ai_crawlers));
+    const policy =
+      d.ai_crawler_policy === "search_only" ||
+      d.ai_crawler_policy === "disallow_all" ||
+      d.ai_crawler_policy === "allow_all"
+        ? d.ai_crawler_policy
+        : d.allow_ai_crawlers
+          ? "allow_all"
+          : "disallow_all";
+    setAiCrawlerPolicy(policy);
     setGoogleVerify(d.google_site_verification);
     setBingVerify(d.bing_site_verification);
     setBaiduVerify(d.baidu_site_verification);
     setLlmsSummary(d.llms_summary);
+    setGeoEntitySummary(d.geo_entity_summary ?? "");
+    setGeoTargetAudience(d.geo_target_audience ?? "");
+    setGeoCapabilities(d.geo_key_capabilities ?? []);
+    setGeoSameAsText(formatListText(d.geo_same_as));
+    setGeoFaqs(d.geo_faqs ?? []);
     setOverrides(d.page_overrides ?? []);
     setPreviewImgFailed(false);
   }, [query.data]);
@@ -183,10 +254,18 @@ export function SeoSettingsPage() {
       ""
     );
   }, [canonicalOrigin, generalOriginQuery.data]);
-  const safeOgImg = useMemo(
-    () => resolveOgPreviewUrl(ogImageUrl, webSiteOrigin),
-    [ogImageUrl, webSiteOrigin],
-  );
+
+  const safeOgImg = useMemo(() => {
+    const trimmed = ogImageUrl.trim();
+    const isDefault =
+      !trimmed ||
+      trimmed === "/og-card.png" ||
+      (webSiteOrigin && trimmed === `${webSiteOrigin.replace(/\/+$/, "")}/og-card.png`);
+    if (isDefault && uploadedOgPublicUrl) {
+      return uploadedOgPublicUrl;
+    }
+    return resolveOgPreviewUrl(trimmed, webSiteOrigin);
+  }, [ogImageUrl, webSiteOrigin, uploadedOgPublicUrl]);
 
   useEffect(() => {
     setPreviewImgFailed(false);
@@ -201,6 +280,36 @@ export function SeoSettingsPage() {
       return raw.replace(/^https?:\/\//, "").split("/")[0] || "www.linketic.com";
     }
   }, [webSiteOrigin]);
+
+  const handleAddCapability = () => {
+    const item = capabilityDraft.trim();
+    if (!item) return;
+    setGeoCapabilities((prev) => (prev.includes(item) ? prev : [...prev, item]));
+    setCapabilityDraft("");
+  };
+
+  const handleCapabilityKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      handleAddCapability();
+    }
+  };
+
+  const handleRemoveCapability = (target: string) => {
+    setGeoCapabilities((prev) => prev.filter((item) => item !== target));
+  };
+
+  const handleAddFaq = () => {
+    setGeoFaqs((prev) => [...prev, { question: "", answer: "" }]);
+  };
+
+  const updateFaq = (idx: number, patch: Partial<GeoFaqItem>) => {
+    setGeoFaqs((prev) => prev.map((row, i) => (i === idx ? { ...row, ...patch } : row)));
+  };
+
+  const removeFaq = (idx: number) => {
+    setGeoFaqs((prev) => prev.filter((_, i) => i !== idx));
+  };
 
   const handleAddOverride = (presetPath = "") => {
     setOverrides((prev) => {
@@ -223,6 +332,13 @@ export function SeoSettingsPage() {
     setSaving(true);
     setFeedback(null);
     try {
+      const sameAsList = parseListText(geoSameAsText);
+      const pendingCap = capabilityDraft.trim();
+      const mergedCaps =
+        pendingCap && !geoCapabilities.includes(pendingCap)
+          ? [...geoCapabilities, pendingCap]
+          : geoCapabilities;
+
       await staffFetch<SEOSettingsData>("/api/v1/staff/settings/seo", {
         method: "PUT",
         body: JSON.stringify({
@@ -236,11 +352,22 @@ export function SeoSettingsPage() {
           twitter_card: twitterCard,
           canonical_origin: canonicalOrigin.trim(),
           allow_indexing: allowIndexing,
-          allow_ai_crawlers: allowAiCrawlers,
+          allow_ai_crawlers: aiCrawlerPolicy !== "disallow_all",
+          ai_crawler_policy: aiCrawlerPolicy,
           google_site_verification: googleVerify.trim(),
           bing_site_verification: bingVerify.trim(),
           baidu_site_verification: baiduVerify.trim(),
           llms_summary: llmsSummary.trim(),
+          geo_entity_summary: geoEntitySummary.trim(),
+          geo_target_audience: geoTargetAudience.trim(),
+          geo_key_capabilities: mergedCaps,
+          geo_same_as: sameAsList,
+          geo_faqs: geoFaqs
+            .map((faq) => ({
+              question: faq.question.trim(),
+              answer: faq.answer.trim(),
+            }))
+            .filter((faq) => faq.question !== "" && faq.answer !== ""),
           page_overrides: overrides
             .filter((row) => row.path.trim() !== "")
             .map((row) => ({
@@ -251,8 +378,16 @@ export function SeoSettingsPage() {
             })),
         }),
       });
+      if (pendingCap) setCapabilityDraft("");
       await query.refetch();
-      setFeedback({ tone: "ok", text: "SEO 与推广设置已保存，官网元信息已同步更新。" });
+      void queryClient.invalidateQueries({ queryKey: ["staff", role ?? "anon", "seo-preview"] });
+      void queryClient.invalidateQueries({ queryKey: ["staff", role ?? "anon", "overview"] });
+      toast.show({
+        tone: "ok",
+        title: "SEO 与 GEO 设置已保存",
+        message: "元信息、llms.txt 与体检得分已实时刷新。",
+      });
+      setFeedback({ tone: "ok", text: "SEO 与 GEO 设置已保存，官网直出元信息与生成文件已同步更新。" });
     } catch (err) {
       setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存 SEO 设置失败，请稍后重试。" });
     } finally {
@@ -264,14 +399,20 @@ export function SeoSettingsPage() {
   const effectiveOgTitle = ogTitle.trim() || siteTitle.trim() || "Linketic";
   const effectiveOgDesc = ogDescription.trim() || metaDescription.trim() || "多租户链接与内容分发平台";
   const verifiedCount = [googleVerify, bingVerify, baiduVerify].filter((v) => v.trim() !== "").length;
+  const policyLabel =
+    aiCrawlerPolicy === "allow_all"
+      ? "允许全部"
+      : aiCrawlerPolicy === "search_only"
+        ? "仅搜索引用"
+        : "全部禁止";
 
   return (
     <SettingsLayout
-      title="SEO 与推广"
-      subtitle="配置搜索元信息、分享卡片与站点验证"
+      title="SEO 与 GEO 中心"
+      subtitle="配置搜索元信息、分享封面、生成式引擎实体档案与实时体检"
     >
       {!canEdit ? (
-        <MetaNote badge="只读模式">当前角色仅可查看，修改 SEO 设置需超级管理员权限。</MetaNote>
+        <MetaNote badge="只读模式">当前角色仅可查看，修改 SEO 与 GEO 设置需超级管理员权限。</MetaNote>
       ) : null}
       <RuntimeMetaBanner meta={(query.data as { runtime_meta?: SettingsRuntimeMeta } | undefined)?.runtime_meta} />
       {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
@@ -330,7 +471,21 @@ export function SeoSettingsPage() {
             </div>
 
             <div className="space-y-4 p-6">
-              <h2 className="text-sm font-semibold text-[var(--fg)]">社交分享卡片（Open Graph / Twitter）</h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-[var(--fg)]">社交分享卡片（Open Graph / Twitter）</h2>
+                <StatusBadge tone={ogAssetMeta?.exists ? "ok" : "neutral"} label={ogAssetMeta?.exists ? "已上传封面图" : "未上传封面"} />
+              </div>
+
+              <div className="rounded-xl border border-[var(--line)] bg-[var(--surface-subtle)] p-4">
+                <BrandAssetSlotUploader
+                  slot="og_image"
+                  meta={ogAssetMeta}
+                  previewUrl={uploadedOgPublicUrl || ogAssetMeta?.url}
+                  canEdit={canEdit}
+                  compact
+                />
+              </div>
+
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="分享标题（OG Title）" optional help="留空时回落全站主标题。">
                   {(props) => (
@@ -351,7 +506,11 @@ export function SeoSettingsPage() {
                   <TextArea {...props} rows={2} disabled={!canEdit} value={ogDescription} onChange={(e) => setOgDescription(e.target.value)} />
                 )}
               </Field>
-              <Field label="分享封面图 URL（1200×630 推荐）" help="支持 https:// 完整地址，或填 /og-card.png 自动拼接官网规范主域进行预览。">
+              <Field
+                label="兼容外链封面图 URL（可选）"
+                optional
+                help="留空或保持默认 /og-card.png 时，系统优先使用上方上传的 OG 封面图资产；填写 https:// 外链则覆盖。"
+              >
                 {(props) => (
                   <TextInput
                     {...props}
@@ -367,25 +526,210 @@ export function SeoSettingsPage() {
               </Field>
             </div>
 
-            <div className="space-y-4 p-6">
-              <h2 className="text-sm font-semibold text-[var(--fg)]">收录策略与大模型摘要</h2>
-              <div className="divide-y divide-[var(--line)]">
-                <label className="adm-toggle-row cursor-pointer">
+            {/* GEO 生成式引擎优化实体档案 */}
+            <div className="space-y-5 p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <span className="lk-icon-chip lk-icon-chip-sm lk-icon-chip-purple" aria-hidden="true">
+                    <Icon name="bio" size="inline" />
+                  </span>
                   <div>
-                    <div className="text-sm font-medium text-[var(--fg)]">允许搜索引擎收录</div>
-                    <div className="text-xs text-[var(--muted)]">关闭后 robots 输出禁止索引指令，保护预发站点。</div>
+                    <h2 className="text-sm font-semibold text-[var(--fg)]">GEO（生成式引擎优化）实体档案</h2>
+                    <p className="text-xs text-[var(--muted)]">用于自动生成 llms.txt、llms-full.txt 与 JSON-LD（SoftwareApplication / FAQPage）。</p>
                   </div>
-                  <input type="checkbox" disabled={!canEdit} checked={allowIndexing} onChange={(e) => setAllowIndexing(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]" />
-                </label>
-                <label className="adm-toggle-row cursor-pointer">
-                  <div>
-                    <div className="text-sm font-medium text-[var(--fg)]">允许 AI 爬虫抓取</div>
-                    <div className="text-xs text-[var(--muted)]">控制 GPTBot、ClaudeBot 等大模型索引与引用权限。</div>
-                  </div>
-                  <input type="checkbox" disabled={!canEdit} checked={allowAiCrawlers} onChange={(e) => setAllowAiCrawlers(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]" />
-                </label>
+                </div>
+                <StatusBadge tone="brand" label="AI 搜索友好" />
               </div>
-              <Field label="llms.txt 核心摘要" help="用于向大模型清晰介绍平台定位、简体中文特性与主要产品边界。">
+
+              <Field label="品牌实体一句话定义" help="简洁说明平台是谁、提供什么核心价值（例如：面向创作者与企业的多租户链接与内容分发平台）。">
+                {(props) => (
+                  <TextArea
+                    {...props}
+                    rows={2}
+                    disabled={!canEdit}
+                    value={geoEntitySummary}
+                    onChange={(e) => setGeoEntitySummary(e.target.value)}
+                    placeholder="Linketic 是一款面向中文团队的多租户链接与内容分发平台，统一管理短网址、文件分享、加密文本与个人主页。"
+                  />
+                )}
+              </Field>
+
+              <Field label="目标受众与核心场景" optional help="帮助 AI 引擎判断何时向用户推荐本产品。">
+                {(props) => (
+                  <TextInput
+                    {...props}
+                    disabled={!canEdit}
+                    value={geoTargetAudience}
+                    onChange={(e) => setGeoTargetAudience(e.target.value)}
+                    placeholder="独立开发者、设计工作室、市场运营团队、企业内部 IT 分发"
+                  />
+                )}
+              </Field>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[13px] font-medium text-[var(--fg)]">核心能力要点</label>
+                  <span className="lk-tabular text-xs text-[var(--muted)]">{geoCapabilities.length} 项（建议 ≥2 项）</span>
+                </div>
+                {canEdit ? (
+                  <div className="flex gap-2">
+                    <TextInput
+                      value={capabilityDraft}
+                      onChange={(e) => setCapabilityDraft(e.target.value)}
+                      onKeyDown={handleCapabilityKeyDown}
+                      placeholder="输入一项核心能力，回车或点击添加…"
+                      aria-label="新增核心能力要点"
+                    />
+                    <Button type="button" variant="secondary" onClick={handleAddCapability}>
+                      添加
+                    </Button>
+                  </div>
+                ) : null}
+                {geoCapabilities.length > 0 ? (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {geoCapabilities.map((item) => (
+                      <span
+                        key={item}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface-subtle)] px-3 py-1 text-xs font-medium text-[var(--fg)]"
+                      >
+                        <span>{item}</span>
+                        {canEdit ? (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveCapability(item)}
+                            className="text-[var(--muted)] hover:text-[var(--danger)]"
+                            aria-label={`移除能力 ${item}`}
+                          >
+                            ×
+                          </button>
+                        ) : null}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-[var(--muted)]">暂未添加核心能力标签，添加后将输出至 featureList 与 llms.txt。</p>
+                )}
+              </div>
+
+              <Field
+                label="官方权威主页链接（sameAs）"
+                optional
+                help="每行一条 HTTPS 链接（如 GitHub、X、微信公众号主页、百科等），用于实体消歧。"
+              >
+                {(props) => (
+                  <TextArea
+                    {...props}
+                    rows={3}
+                    disabled={!canEdit}
+                    value={geoSameAsText}
+                    onChange={(e) => setGeoSameAsText(e.target.value)}
+                    placeholder={"https://github.com/your-org\nhttps://x.com/your-handle"}
+                  />
+                )}
+              </Field>
+
+              <div className="space-y-3 border-t border-[var(--line)] pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-[var(--fg)]">自定义 GEO FAQ 问答对</h3>
+                    <p className="text-xs text-[var(--muted)]">输出为结构化 FAQPage JSON-LD 与 llms-full.txt 常见问题章节。</p>
+                  </div>
+                  {canEdit ? (
+                    <Button type="button" size="sm" variant="secondary" onClick={handleAddFaq}>
+                      + 新增问答
+                    </Button>
+                  ) : null}
+                </div>
+
+                {geoFaqs.length === 0 ? (
+                  <p className="rounded-lg border border-dashed border-[var(--line-strong)] px-4 py-3 text-xs text-[var(--muted)]">
+                    暂未配置 GEO FAQ，建议添加 2–5 条关于产品定位、价格、安全隔离的高频问答。
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[var(--line)] border-t border-[var(--line)]">
+                    {geoFaqs.map((faq, idx) => (
+                      <div key={idx} className="space-y-2.5 py-4 first:pt-3 last:pb-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="lk-tabular text-xs font-semibold text-[var(--fg)]">
+                            问答 #{idx + 1}
+                          </span>
+                          {canEdit ? (
+                            <Button type="button" size="sm" variant="ghost" onClick={() => removeFaq(idx)}>
+                              删除
+                            </Button>
+                          ) : null}
+                        </div>
+                        <Field label="问题（Question）" required>
+                          {(props) => (
+                            <TextInput
+                              {...props}
+                              disabled={!canEdit}
+                              value={faq.question}
+                              onChange={(e) => updateFaq(idx, { question: e.target.value })}
+                              placeholder="例如：Linketic 支持自定义短链域名吗？"
+                            />
+                          )}
+                        </Field>
+                        <Field label="回答（Answer）" required>
+                          {(props) => (
+                            <TextArea
+                              {...props}
+                              rows={2}
+                              disabled={!canEdit}
+                              value={faq.answer}
+                              onChange={(e) => updateFaq(idx, { answer: e.target.value })}
+                              placeholder="支持绑定多个自定义域名，并自动签发与续期 TLS 证书。"
+                            />
+                          )}
+                        </Field>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-4 p-6">
+              <h2 className="text-sm font-semibold text-[var(--fg)]">收录策略与 AI 爬虫访问控制</h2>
+              <label className="adm-toggle-row cursor-pointer">
+                <div>
+                  <div className="text-sm font-medium text-[var(--fg)]">允许搜索引擎收录</div>
+                  <div className="text-xs text-[var(--muted)]">关闭后 robots.txt 输出全局 Disallow，保护预发或私有站点。</div>
+                </div>
+                <input type="checkbox" disabled={!canEdit} checked={allowIndexing} onChange={(e) => setAllowIndexing(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]" />
+              </label>
+
+              <div className="space-y-2 border-t border-[var(--line)] pt-3">
+                <div className="text-[13px] font-medium text-[var(--fg)]">细分 AI 爬虫策略</div>
+                <div className="grid gap-2.5" role="radiogroup" aria-label="细分 AI 爬虫策略">
+                  {AI_POLICY_OPTIONS.map((opt) => {
+                    const selected = aiCrawlerPolicy === opt.value;
+                    return (
+                      <label
+                        key={opt.value}
+                        className="adm-provider-option"
+                        data-selected={selected ? "true" : undefined}
+                      >
+                        <input
+                          type="radio"
+                          name="ai_crawler_policy"
+                          value={opt.value}
+                          disabled={!canEdit}
+                          checked={selected}
+                          onChange={() => setAiCrawlerPolicy(opt.value)}
+                          className="mt-1 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                        />
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="text-sm font-medium text-[var(--fg)]">{opt.title}</div>
+                          <p className="text-xs leading-relaxed text-[var(--muted)]">{opt.desc}</p>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <Field label="llms.txt 核心摘要" help="用于向大模型简洁介绍平台定位、简体中文特性与主要产品边界。">
                 {(props) => (
                   <TextArea {...props} rows={3} disabled={!canEdit} value={llmsSummary} onChange={(e) => setLlmsSummary(e.target.value)} />
                 )}
@@ -493,34 +837,38 @@ export function SeoSettingsPage() {
               </span>
               {canEdit ? (
                 <Button type="submit" variant="primary" pending={saving} loadingLabel="保存中…">
-                  保存 SEO 与推广设置
+                  保存 SEO 与 GEO 设置
                 </Button>
               ) : null}
             </div>
           </section>
 
-          {/* 右栏：SERP 实时预览 + OG 社交分享预览 + 索引摘要 */}
+          {/* 右栏：SEO & GEO 实时体检卡 + SERP 实时预览 + OG 社交分享预览 + 状态摘要 */}
           <aside className="space-y-5 adm-detail-sticky">
+            <SeoGeoPreviewCard />
+
             <section className="adm-panel space-y-4 p-6">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-[var(--fg)]">搜索结果实时预览</h2>
-                <div className="flex items-center gap-1">
-                  <Button
+                <div className="lk-segmented lk-segmented-sm" role="tablist" aria-label="切换搜索引擎">
+                  <button
                     type="button"
-                    size="sm"
-                    variant={serpEngine === "google" ? "primary" : "secondary"}
+                    role="tab"
+                    aria-selected={serpEngine === "google"}
+                    className="lk-segmented-item"
                     onClick={() => setSerpEngine("google")}
                   >
                     Google
-                  </Button>
-                  <Button
+                  </button>
+                  <button
                     type="button"
-                    size="sm"
-                    variant={serpEngine === "baidu" ? "primary" : "secondary"}
+                    role="tab"
+                    aria-selected={serpEngine === "baidu"}
+                    className="lk-segmented-item"
                     onClick={() => setSerpEngine("baidu")}
                   >
                     百度
-                  </Button>
+                  </button>
                 </div>
               </div>
               <div className="adm-serp-card" data-engine={serpEngine}>
@@ -565,9 +913,6 @@ export function SeoSettingsPage() {
                           <>
                             <span className="font-medium text-[var(--fg)]">无法加载封面图预览</span>
                             <span className="lk-mono max-w-full break-all text-[11px]">{safeOgImg}</span>
-                            <span className="max-w-xs leading-relaxed">
-                              请确认官网已部署该图片、HTTPS 证书有效，且网关未输出阻止跨子域展示的响应头。
-                            </span>
                             <Button
                               type="button"
                               size="sm"
@@ -581,7 +926,7 @@ export function SeoSettingsPage() {
                             </Button>
                           </>
                         ) : (
-                          <span>建议配置 1200×630 分享封面图（如 /og-card.png）</span>
+                          <span>请在左侧上传 1200×630 分享封面图或填写外链</span>
                         )}
                       </div>
                     )}
@@ -596,15 +941,24 @@ export function SeoSettingsPage() {
             </section>
 
             <section className="adm-panel space-y-3 p-6">
-              <h2 className="text-sm font-semibold text-[var(--fg)]">收录与 GEO 状态摘要</h2>
+              <h2 className="text-sm font-semibold text-[var(--fg)]">策略与配置摘要</h2>
               <dl className="divide-y divide-[var(--line)] text-xs">
                 <div className="flex items-center justify-between py-2">
                   <dt className="text-[var(--muted)]">搜索引擎收录</dt>
                   <dd><StatusBadge tone={allowIndexing ? "ok" : "warn"} label={allowIndexing ? "允许索引" : "禁止索引"} /></dd>
                 </div>
                 <div className="flex items-center justify-between py-2">
-                  <dt className="text-[var(--muted)]">AI 爬虫抓取</dt>
-                  <dd><StatusBadge tone={allowAiCrawlers ? "ok" : "neutral"} label={allowAiCrawlers ? "已开放" : "已拦截"} /></dd>
+                  <dt className="text-[var(--muted)]">AI 爬虫策略</dt>
+                  <dd>
+                    <StatusBadge
+                      tone={aiCrawlerPolicy === "disallow_all" ? "neutral" : aiCrawlerPolicy === "search_only" ? "brand" : "ok"}
+                      label={policyLabel}
+                    />
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between py-2">
+                  <dt className="text-[var(--muted)]">GEO 能力 / FAQ</dt>
+                  <dd className="lk-tabular font-medium text-[var(--fg)]">{geoCapabilities.length} 项 / {geoFaqs.length} 条</dd>
                 </div>
                 <div className="flex items-center justify-between py-2">
                   <dt className="text-[var(--muted)]">站长验证已配置</dt>

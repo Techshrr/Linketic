@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
-  CardGridSkeleton,
   Icon,
   Skeleton,
   StatusBadge,
@@ -64,7 +63,7 @@ interface OverviewResponse {
 }
 
 const CAPTCHA_ZH: Record<string, string> = {
-  builtin: "内置图形验证码",
+  builtin: "内置验证码",
   turnstile: "Turnstile",
   recaptcha: "reCAPTCHA",
   hcaptcha: "hCaptcha",
@@ -75,7 +74,7 @@ const CAPTCHA_ZH: Record<string, string> = {
 const MAIL_MODE_ZH: Record<string, string> = {
   smtp: "SMTP",
   ses: "AWS SES",
-  mailpit: "本地 Mailpit",
+  mailpit: "Mailpit",
   disabled: "已停用",
 };
 
@@ -98,7 +97,10 @@ const THREAT_MODE_ZH: Record<string, string> = {
   disabled: "已停用",
 };
 
-const TICKET_STATUS_META: Record<string, { label: string; tone: "neutral" | "brand" | "ok" | "warn" | "danger" }> = {
+const TICKET_STATUS_META: Record<
+  string,
+  { label: string; tone: "neutral" | "brand" | "ok" | "warn" | "danger" }
+> = {
   open: { label: "待受理", tone: "warn" },
   in_progress: { label: "处理中", tone: "brand" },
   pending_approval: { label: "待审批", tone: "warn" },
@@ -107,6 +109,25 @@ const TICKET_STATUS_META: Record<string, { label: string; tone: "neutral" | "bra
   resolved: { label: "已解决", tone: "ok" },
   closed: { label: "已关闭", tone: "neutral" },
 };
+
+type ChipTone = "blue" | "green" | "amber" | "red" | "purple";
+
+interface KpiCellDef {
+  label: string;
+  value: string;
+  sub: string;
+  to:
+    | "/users"
+    | "/workspaces"
+    | "/resources"
+    | "/domains"
+    | "/tickets"
+    | "/reports"
+    | "/invoices"
+    | "/mail";
+  icon: IconName;
+  tone: ChipTone;
+}
 
 function formatTime(iso: string | undefined): string {
   if (!iso) return "—";
@@ -122,43 +143,15 @@ function formatTime(iso: string | undefined): string {
 }
 
 function formatMoney(minor: number): string {
-  return `¥${(minor / 100).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return `¥${(minor / 100).toLocaleString("zh-CN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
 }
-
-const QUICK_SETTINGS: Array<{
-  title: string;
-  desc: string;
-  to:
-    | "/settings/general"
-    | "/settings/seo"
-    | "/settings/legal"
-    | "/settings/storage"
-    | "/settings/domains"
-    | "/settings/mail"
-    | "/settings/mail-templates"
-    | "/settings/plans"
-    | "/settings/payments"
-    | "/settings/security"
-    | "/settings/captcha"
-    | "/settings/operations";
-  icon: IconName;
-}> = [
-  { title: "基础与品牌", desc: "品牌、备案、公告维护与 OAuth 登录", to: "/settings/general", icon: "settings" },
-  { title: "SEO 与推广", desc: "SERP 预览、GEO 摘要与站长验证", to: "/settings/seo", icon: "stats" },
-  { title: "法律与合规", desc: "主体参数与 9 份法律文档发布", to: "/settings/legal", icon: "file" },
-  { title: "存储与分发", desc: "对象存储、上传边界与短链策略", to: "/settings/storage", icon: "file" },
-  { title: "域名与证书", desc: "Caddy / Cloudflare TLS 与保留根域", to: "/settings/domains", icon: "domain" },
-  { title: "邮件服务", desc: "SMTP / SES / Mailpit 与测试发信", to: "/settings/mail", icon: "notification" },
-  { title: "邮件模板", desc: "40 套中文事务邮件编辑与预览", to: "/settings/mail-templates", icon: "text" },
-  { title: "套餐与定价", desc: "5 档配额、开关与多币种价格", to: "/settings/plans", icon: "billing" },
-  { title: "支付渠道", desc: "Stripe / 支付宝 / 微信支付配置", to: "/settings/payments", icon: "key" },
-  { title: "安全与风控", desc: "威胁扫描、查毒与黑名单策略", to: "/settings/security", icon: "warning" },
-  { title: "安全校验", desc: "全局安全校验引擎与场景策略", to: "/settings/captcha", icon: "security" },
-  { title: "工单与数据", desc: "工单入口、限流通知与数据留存", to: "/settings/operations", icon: "report" },
-];
 
 export function OverviewPage() {
   const { staff, role } = useStaffAuth();
+  const isSuperAdmin = role === "super_admin";
   const displayName = staff
     ? staff.label || staff.display_name || staff.email || "授权员工"
     : "授权员工";
@@ -175,13 +168,7 @@ export function OverviewPage() {
   const recentTickets = overviewQuery.data?.recent_tickets ?? [];
   const recentAudit = overviewQuery.data?.recent_audit ?? [];
 
-  const kpiCards: Array<{
-    label: string;
-    value: string;
-    sub: string;
-    to: "/users" | "/workspaces" | "/resources" | "/domains" | "/tickets" | "/reports" | "/invoices" | "/mail";
-    icon: IconName;
-  }> = kpis
+  const primaryKpis: KpiCellDef[] = kpis
     ? [
         {
           label: "注册用户",
@@ -189,13 +176,15 @@ export function OverviewPage() {
           sub: `活跃 ${kpis.users_active.toLocaleString("zh-CN")}`,
           to: "/users",
           icon: "team",
+          tone: "blue",
         },
         {
           label: "工作空间",
           value: kpis.workspaces_total.toLocaleString("zh-CN"),
-          sub: `启用功能开关 ${kpis.flags_enabled}`,
+          sub: `已开开关 ${kpis.flags_enabled}`,
           to: "/workspaces",
           icon: "bio",
+          tone: "purple",
         },
         {
           label: "有效资源",
@@ -203,6 +192,7 @@ export function OverviewPage() {
           sub: `正常分发 ${kpis.resources_active.toLocaleString("zh-CN")}`,
           to: "/resources",
           icon: "url",
+          tone: "green",
         },
         {
           label: "自定义域名",
@@ -210,13 +200,20 @@ export function OverviewPage() {
           sub: `已激活 ${kpis.domains_active.toLocaleString("zh-CN")}`,
           to: "/domains",
           icon: "domain",
+          tone: "blue",
         },
+      ]
+    : [];
+
+  const opsKpis: KpiCellDef[] = kpis
+    ? [
         {
           label: "待办工单",
           value: kpis.tickets_open.toLocaleString("zh-CN"),
           sub: `待审批 ${kpis.tickets_pending_approval.toLocaleString("zh-CN")}`,
           to: "/tickets",
           icon: "report",
+          tone: kpis.tickets_open > 0 ? "amber" : "green",
         },
         {
           label: "待核风控",
@@ -224,6 +221,7 @@ export function OverviewPage() {
           sub: `待审申诉 ${kpis.appeals_pending.toLocaleString("zh-CN")}`,
           to: "/reports",
           icon: "review",
+          tone: kpis.reports_pending > 0 ? "red" : "green",
         },
         {
           label: "已付账单",
@@ -231,6 +229,7 @@ export function OverviewPage() {
           sub: `累计 ${formatMoney(kpis.invoices_paid_minor)}`,
           to: "/invoices",
           icon: "billing",
+          tone: "purple",
         },
         {
           label: "24h 邮件",
@@ -238,11 +237,12 @@ export function OverviewPage() {
           sub: `失败 ${kpis.mail_failed_24h.toLocaleString("zh-CN")}`,
           to: "/mail",
           icon: "notification",
+          tone: kpis.mail_failed_24h > 0 ? "amber" : "blue",
         },
       ]
     : [];
 
-  const statusTiles: Array<{
+  const statusChips: Array<{
     label: string;
     value: string;
     dotColor: string;
@@ -259,147 +259,172 @@ export function OverviewPage() {
   }> = summary
     ? [
         {
-          label: "站点品牌",
-          value: summary.brand_name || "Linketic",
-          dotColor: "var(--brand)",
-          to: "/settings/general",
-        },
-        {
-          label: "自助注册",
-          value: summary.allow_registration ? "已开放" : "已暂停",
+          label: "注册",
+          value: summary.allow_registration ? "开放" : "暂停",
           dotColor: summary.allow_registration ? "var(--ok)" : "var(--warn)",
           to: "/settings/general",
         },
         {
-          label: "搜索引擎",
-          value: summary.allow_indexing === false ? "禁止收录" : "允许收录",
+          label: "收录",
+          value: summary.allow_indexing === false ? "禁止" : "允许",
           dotColor: summary.allow_indexing === false ? "var(--warn)" : "var(--ok)",
           to: "/settings/seo",
         },
         {
-          label: "域名签发",
+          label: "域名",
           value: DOMAIN_MODE_ZH[summary.domain_mode ?? ""] ?? (summary.domain_mode || "—"),
           dotColor: summary.domain_mode === "fixture" ? "var(--warn)" : "var(--accent)",
           to: "/settings/domains",
         },
         {
-          label: "风控扫描",
+          label: "扫描",
           value: THREAT_MODE_ZH[summary.threat_mode ?? ""] ?? (summary.threat_mode || "—"),
           dotColor: summary.threat_mode === "disabled" ? "var(--warn)" : "var(--ok)",
           to: "/settings/security",
         },
         {
-          label: "安全校验",
+          label: "校验",
           value: CAPTCHA_ZH[summary.captcha_provider] ?? summary.captcha_provider,
           dotColor: summary.captcha_provider === "none" ? "var(--warn)" : "var(--ok)",
           to: "/settings/captcha",
         },
         {
-          label: "邮件服务",
+          label: "邮件",
           value: MAIL_MODE_ZH[summary.mail_mode] ?? summary.mail_mode,
           dotColor: summary.mail_mode === "disabled" ? "var(--warn)" : "var(--accent)",
           to: "/settings/mail",
         },
         {
-          label: "支付计费",
+          label: "计费",
           value: BILLING_MODE_ZH[summary.billing_mode] ?? summary.billing_mode,
           dotColor: summary.billing_mode === "disabled" ? "var(--muted)" : "var(--brand)",
           to: "/settings/payments",
         },
         {
-          label: "客户工单",
-          value: summary.tickets_enabled === false ? "暂停受理" : "开放受理",
-          dotColor: summary.tickets_enabled === false ? "var(--warn)" : "var(--ok)",
-          to: "/settings/operations",
-        },
-        {
-          label: "法律文档",
-          value: `已发布 ${summary.legal_published_count}/9`,
+          label: "法律",
+          value: `${summary.legal_published_count}/9`,
           dotColor: summary.legal_published_count >= 9 ? "var(--ok)" : "var(--warn)",
           to: "/settings/legal",
         },
       ]
     : [];
 
+  const renderKpiRow = (cells: KpiCellDef[], label: string) => (
+    <div className="lk-kpi-strip" aria-label={label}>
+      {cells.map((cell) => (
+        <Link
+          key={cell.label}
+          to={cell.to}
+          className="lk-kpi-cell no-underline"
+        >
+          <div className="lk-kpi-head">
+            <span className="text-xs font-medium text-[var(--muted)]">{cell.label}</span>
+            <span className={`lk-icon-chip lk-icon-chip-sm lk-icon-chip-${cell.tone}`}>
+              <Icon name={cell.icon} size="inline" />
+            </span>
+          </div>
+          <div className="lk-tabular text-[26px] font-semibold leading-tight tracking-tight text-[var(--fg)]">
+            {cell.value}
+          </div>
+          <div className="lk-tabular text-xs text-[var(--muted)]">{cell.sub}</div>
+        </Link>
+      ))}
+    </div>
+  );
+
   return (
-    <AdminShell
-      title="运营工作台"
-      subtitle="平台运行概览"
-    >
+    <AdminShell title="运营工作台" subtitle="平台运行概览">
       <div className="space-y-6">
-        {/* 顶部欢迎区 + 系统运行状态摘要网格 */}
-        <section className="space-y-4">
-          <div className="flex flex-wrap items-end justify-between gap-3">
+        {/* 欢迎区 + 超管 Root 标识 + 精简状态摘要 */}
+        <section className="space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 space-y-1">
-              <h2 className="lk-h2 truncate">欢迎回来，{displayName}</h2>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 className="lk-h2 truncate">欢迎回来，{displayName}</h2>
+                {isSuperAdmin ? (
+                  <StatusBadge tone="brand" label="Root 最高直通权限" />
+                ) : null}
+                {summary?.maintenance_mode ? (
+                  <Link to="/settings/general" className="no-underline">
+                    <StatusBadge tone="danger" label="站点维护模式已开启" />
+                  </Link>
+                ) : null}
+              </div>
               <p className="lk-caption">
-                查看核心指标、待办工单与审计记录。
+                核心业务指标、待办工单与实时安全审计动态。
               </p>
             </div>
-            {summary?.maintenance_mode ? (
-              <Link to="/settings/general" className="no-underline">
-                <StatusBadge tone="danger" label="站点维护模式已开启" />
+            <div className="flex shrink-0 items-center gap-2">
+              <Link
+                to="/settings/general"
+                className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
+              >
+                <Icon name="settings" size="inline" />
+                <span>品牌设置</span>
               </Link>
-            ) : null}
+              <Link
+                to="/settings/seo"
+                className="lk-btn lk-btn-primary lk-btn-sm no-underline"
+              >
+                <Icon name="stats" size="inline" />
+                <span>SEO 与 GEO</span>
+              </Link>
+            </div>
           </div>
 
           {overviewQuery.isLoading ? (
             <div className="adm-status-strip" aria-hidden="true">
-              {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((idx) => (
-                <Skeleton key={idx} width="100%" height={48} radius={9} />
+              {[0, 1, 2, 3, 4, 5, 6, 7].map((idx) => (
+                <Skeleton key={idx} width={86} height={28} radius={999} />
               ))}
             </div>
-          ) : statusTiles.length > 0 ? (
+          ) : statusChips.length > 0 ? (
             <div className="adm-status-strip" aria-label="系统运行状态摘要">
-              {statusTiles.map((tile) => (
-                <Link key={tile.label} to={tile.to} className="adm-status-tile">
-                  <span className="text-[11px] text-[var(--muted)]">{tile.label}</span>
-                  <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-[var(--fg)]">
-                    <span
-                      className="adm-status-chip-dot"
-                      style={{ background: tile.dotColor }}
-                      aria-hidden="true"
-                    />
-                    <span className="lk-tabular truncate">{tile.value}</span>
-                  </span>
+              {statusChips.map((chip) => (
+                <Link key={chip.label} to={chip.to} className="adm-status-chip">
+                  <span
+                    className="adm-status-chip-dot"
+                    style={{ background: chip.dotColor }}
+                    aria-hidden="true"
+                  />
+                  <span className="text-[var(--muted)]">{chip.label}</span>
+                  <span className="lk-tabular font-semibold text-[var(--fg)]">{chip.value}</span>
                 </Link>
               ))}
             </div>
           ) : null}
         </section>
 
-        {/* 4×2 宽屏 KPI 指标网格 */}
-        <section aria-label="核心运营指标">
+        {/* 连体 KPI 指标条（2 组 × 4 列） */}
+        <section className="space-y-4" aria-label="核心运营指标">
           {overviewQuery.isLoading ? (
             <div className="space-y-4">
-              <CardGridSkeleton count={4} />
-              <CardGridSkeleton count={4} />
+              <Skeleton width="100%" height={116} radius={14} />
+              <Skeleton width="100%" height={116} radius={14} />
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              {kpiCards.map((card) => (
-                <Link key={card.label} to={card.to} className="adm-kpi-card">
-                  <div className="flex items-center justify-between gap-2 text-xs text-[var(--muted)]">
-                    <span className="font-medium">{card.label}</span>
-                    <Icon name={card.icon} size="inline" />
-                  </div>
-                  <div className="lk-tabular text-2xl font-semibold tracking-tight text-[var(--fg)]">
-                    {card.value}
-                  </div>
-                  <div className="lk-tabular text-xs text-[var(--muted)]">{card.sub}</div>
-                </Link>
-              ))}
-            </div>
+            <>
+              {renderKpiRow(primaryKpis, "规模与资产指标")}
+              {renderKpiRow(opsKpis, "工单、风控与交易指标")}
+            </>
           )}
         </section>
 
-        {/* 7:5 双栏：最新工单 + 最新安全审计 */}
-        <section className="adm-split-7-5">
-          <div className="adm-panel overflow-hidden">
+        {/* 左右均衡：待办工单 + 最新安全审计动态 */}
+        <section className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          <div className="adm-panel flex flex-col overflow-hidden">
             <div className="flex items-center justify-between border-b border-[var(--line)] px-5 py-3.5">
-              <h3 className="text-sm font-semibold text-[var(--fg)]">最新工单与待办队列</h3>
-              <Link to="/tickets" className="text-xs font-medium text-[var(--brand)] no-underline hover:underline">
-                查看全部工单
+              <div className="flex items-center gap-2.5">
+                <span className="lk-icon-chip lk-icon-chip-sm lk-icon-chip-amber" aria-hidden="true">
+                  <Icon name="report" size="inline" />
+                </span>
+                <h3 className="text-sm font-semibold text-[var(--fg)]">待办工单</h3>
+              </div>
+              <Link
+                to="/tickets"
+                className="text-xs font-medium text-[var(--brand)] no-underline hover:underline"
+              >
+                查看全部
               </Link>
             </div>
             {overviewQuery.isLoading ? (
@@ -409,13 +434,16 @@ export function OverviewPage() {
                 ))}
               </div>
             ) : recentTickets.length === 0 ? (
-              <p className="px-5 py-10 text-center text-sm text-[var(--muted)]">
+              <p className="px-5 py-12 text-center text-sm text-[var(--muted)]">
                 暂无待处理工单，系统运行平稳。
               </p>
             ) : (
               <div className="divide-y divide-[var(--line)]">
                 {recentTickets.map((t) => {
-                  const st = TICKET_STATUS_META[t.status] ?? { label: t.status, tone: "neutral" as const };
+                  const st = TICKET_STATUS_META[t.status] ?? {
+                    label: t.status,
+                    tone: "neutral" as const,
+                  };
                   return (
                     <Link
                       key={t.id}
@@ -440,27 +468,35 @@ export function OverviewPage() {
             )}
           </div>
 
-          <div className="adm-panel overflow-hidden">
+          <div className="adm-panel flex flex-col overflow-hidden">
             <div className="flex items-center justify-between border-b border-[var(--line)] px-5 py-3.5">
-              <h3 className="text-sm font-semibold text-[var(--fg)]">最新安全审计动态</h3>
-              <Link to="/audit" className="text-xs font-medium text-[var(--brand)] no-underline hover:underline">
-                查看全部流水
+              <div className="flex items-center gap-2.5">
+                <span className="lk-icon-chip lk-icon-chip-sm lk-icon-chip-blue" aria-hidden="true">
+                  <Icon name="file" size="inline" />
+                </span>
+                <h3 className="text-sm font-semibold text-[var(--fg)]">最新安全审计动态</h3>
+              </div>
+              <Link
+                to="/audit"
+                className="text-xs font-medium text-[var(--brand)] no-underline hover:underline"
+              >
+                查看流水
               </Link>
             </div>
             {overviewQuery.isLoading ? (
               <div className="space-y-3 p-5">
                 {[0, 1, 2, 3, 4].map((i) => (
-                  <Skeleton key={i} width="100%" height={34} radius={6} />
+                  <Skeleton key={i} width="100%" height={36} radius={6} />
                 ))}
               </div>
             ) : recentAudit.length === 0 ? (
-              <p className="px-5 py-10 text-center text-sm text-[var(--muted)]">暂无审计记录。</p>
+              <p className="px-5 py-12 text-center text-sm text-[var(--muted)]">暂无审计记录。</p>
             ) : (
               <div className="divide-y divide-[var(--line)]">
                 {recentAudit.map((ev) => (
                   <div
                     key={ev.id}
-                    className="flex items-center justify-between gap-3 px-5 py-2.5 text-xs"
+                    className="flex items-center justify-between gap-3 px-5 py-3 text-xs"
                   >
                     <div className="min-w-0 space-y-0.5">
                       <div className="truncate font-medium text-[var(--fg)]">
@@ -477,24 +513,6 @@ export function OverviewPage() {
                 ))}
               </div>
             )}
-          </div>
-        </section>
-
-        {/* 底部 4×3 系统设置快捷入口 */}
-        <section className="space-y-3" aria-label="系统设置快捷入口">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-[var(--fg)]">常用系统设置</h3>
-          </div>
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-            {QUICK_SETTINGS.map((item) => (
-              <Link key={item.to} to={item.to} className="adm-setting-shortcut">
-                <div className="flex items-center gap-2.5 text-[var(--fg)]">
-                  <Icon name={item.icon} size="inline" />
-                  <span className="text-sm font-semibold">{item.title}</span>
-                </div>
-                <p className="text-xs leading-relaxed text-[var(--muted)]">{item.desc}</p>
-              </Link>
-            ))}
           </div>
         </section>
       </div>

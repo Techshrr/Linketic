@@ -170,7 +170,7 @@ export function MailTemplatesPage() {
     if (previewTheme === "dark") {
       return previewData.html.replace(
         "<head>",
-        '<head><style>:root{color-scheme:dark}body{background:#0b1020!important;color:#f1f5f9!important}</style>',
+        '<head><style>:root{color-scheme:dark}body{background:#08090a!important;color:#f3f5f8!important}</style>',
       );
     }
     return previewData.html;
@@ -305,22 +305,46 @@ export function MailTemplatesPage() {
             {/* 右栏：安全沙箱实时预览 */}
             <section className="adm-panel flex flex-col overflow-hidden">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-4 py-3">
-                <div className="flex items-center gap-1.5">
-                  <Button size="sm" variant={previewMode === "html" ? "primary" : "secondary"} onClick={() => setPreviewMode("html")}>
+                <div className="lk-segmented lk-segmented-sm" role="tablist" aria-label="邮件预览模式">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={previewMode === "html"}
+                    className="lk-segmented-item"
+                    onClick={() => setPreviewMode("html")}
+                  >
                     HTML 预览
-                  </Button>
-                  <Button size="sm" variant={previewMode === "text" ? "primary" : "secondary"} onClick={() => setPreviewMode("text")}>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={previewMode === "text"}
+                    className="lk-segmented-item"
+                    onClick={() => setPreviewMode("text")}
+                  >
                     纯文本
-                  </Button>
+                  </button>
                 </div>
                 {previewMode === "html" ? (
-                  <div className="flex items-center gap-1.5">
-                    <Button size="sm" variant={previewTheme === "light" ? "primary" : "ghost"} onClick={() => setPreviewTheme("light")}>
+                  <div className="lk-segmented lk-segmented-sm" role="tablist" aria-label="预览明暗主题">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={previewTheme === "light"}
+                      className="lk-segmented-item"
+                      onClick={() => setPreviewTheme("light")}
+                    >
                       亮色
-                    </Button>
-                    <Button size="sm" variant={previewTheme === "dark" ? "primary" : "ghost"} onClick={() => setPreviewTheme("dark")}>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={previewTheme === "dark"}
+                      className="lk-segmented-item"
+                      onClick={() => setPreviewTheme("dark")}
+                    >
                       暗色
-                    </Button>
+                    </button>
                   </div>
                 ) : null}
               </div>
@@ -872,13 +896,25 @@ export function LegalSettingsPage() {
         {!canEdit ? <MetaNote badge="只读模式">当前角色仅可查看，修改主体信息与发布文档需超级管理员权限。</MetaNote> : null}
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant={tab === "vars" ? "primary" : "secondary"} onClick={() => setTab("vars")}>
+        <div className="lk-segmented" role="tablist" aria-label="法律中心视图">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "vars"}
+            className="lk-segmented-item"
+            onClick={() => setTab("vars")}
+          >
             主体参数配置
-          </Button>
-          <Button size="sm" variant={tab === "docs" ? "primary" : "secondary"} onClick={() => setTab("docs")}>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "docs"}
+            className="lk-segmented-item"
+            onClick={() => setTab("docs")}
+          >
             9 份法律文档编辑
-          </Button>
+          </button>
         </div>
 
         {query.isError ? (
