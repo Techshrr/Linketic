@@ -13,6 +13,7 @@ import {
   TableSkeleton,
   TextArea,
   TextInput,
+  useFeedback,
 } from "@linketic/ui";
 import { AdminShell } from "../components/AdminShell";
 import { formatObjectKind, formatStaffRole } from "../lib/auditLabels";
@@ -147,7 +148,7 @@ export function TicketsQueuePage() {
   const [newRelatedId, setNewRelatedId] = useState("");
   const [newSubmitApproval, setNewSubmitApproval] = useState(true);
   const [creating, setCreating] = useState(false);
-  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
 
   const listQuery = useQuery({
     queryKey: [
@@ -636,7 +637,7 @@ export function TicketDetailPage() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
 
-  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
 
   const detailQuery = useQuery({
     queryKey: ["staff", role ?? "anon", "ticket", id],

@@ -14,6 +14,7 @@ import {
   TextArea,
   TextInput,
   evaluatePasswordStrength,
+  useFeedback,
 } from "@linketic/ui";
 import { AdminShell } from "../components/AdminShell";
 import { useStaffAuth, type StaffRole } from "../lib/staffAuth";
@@ -78,10 +79,10 @@ export function StaffManagementPage() {
   const [acting, setActing] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
-  const [feedback, setFeedback] = useState<{
+  const [feedback, setFeedback] = useFeedback<{
     tone: "ok" | "warn" | "danger";
     text: string;
-  } | null>(null);
+  }>();
 
   const listQuery = useQuery({
     queryKey: ["staff", role ?? "anon", "staff-list"],

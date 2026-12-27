@@ -10,6 +10,8 @@ import {
   TableSkeleton,
   TextArea,
   TextInput,
+  toast,
+  useFeedback,
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
 import { formatApiError } from "../lib/api";
@@ -107,8 +109,15 @@ export function InboxPage() {
                       size="sm"
                       onClick={() =>
                         void markNotificationRead(n.id)
-                          .then(() => noticesQuery.refetch())
-                          .catch((err) => setMsg(formatApiError(err)))
+                          .then(() => {
+                            toast.ok("已标为已读");
+                            return noticesQuery.refetch();
+                          })
+                          .catch((err) => {
+                            const detail = formatApiError(err);
+                            setMsg(detail);
+                            toast.danger(detail);
+                          })
                       }
                     >
                       标为已读
@@ -129,7 +138,7 @@ export function AppealsPage() {
   const [actionId, setActionId] = useState("");
   const [detail, setDetail] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [msg, setMsg] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
+  const [msg, setMsg] = useFeedback<{ tone: "ok" | "danger"; text: string }>();
 
   const appealsQuery = useQuery({
     queryKey: ["account", user?.id ?? "anon", "appeals"],

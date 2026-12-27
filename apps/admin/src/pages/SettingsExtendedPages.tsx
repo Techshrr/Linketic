@@ -13,6 +13,7 @@ import {
   StatusBadge,
   TextArea,
   TextInput,
+  useFeedback,
 } from "@linketic/ui";
 import { SettingsLayout } from "../components/SettingsNav";
 import { formatStaffRole } from "../lib/auditLabels";
@@ -131,7 +132,7 @@ export function SeoSettingsPage() {
   const [previewImgRetry, setPreviewImgRetry] = useState(0);
 
   const [saving, setSaving] = useState(false);
-  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
 
   const query = useQuery({
     queryKey: ["staff", role ?? "anon", "settings-seo"],
@@ -666,7 +667,7 @@ export function StorageSettingsPage() {
   const [enableWebhooks, setEnableWebhooks] = useState(false);
 
   const [saving, setSaving] = useState(false);
-  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
 
   const query = useQuery({
     queryKey: ["staff", role ?? "anon", "settings-storage"],
@@ -988,7 +989,7 @@ export function DomainsSettingsPage() {
   const [reservedRootsText, setReservedRootsText] = useState("");
 
   const [saving, setSaving] = useState(false);
-  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
 
   const query = useQuery({
     queryKey: ["staff", role ?? "anon", "settings-domains"],
@@ -1280,7 +1281,7 @@ export function SecuritySettingsPage() {
   const [blockedIpsText, setBlockedIpsText] = useState("");
 
   const [saving, setSaving] = useState(false);
-  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
 
   const query = useQuery({
     queryKey: ["staff", role ?? "anon", "settings-security"],
@@ -1627,7 +1628,7 @@ export function OperationsSettingsPage() {
   const [auditDays, setAuditDays] = useState("1095");
 
   const [saving, setSaving] = useState(false);
-  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
 
   const query = useQuery({
     queryKey: ["staff", role ?? "anon", "settings-operations"],

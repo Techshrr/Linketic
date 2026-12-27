@@ -12,6 +12,7 @@ import {
   TableSkeleton,
   TextArea,
   TextInput,
+  useFeedback,
 } from "@linketic/ui";
 import { AdminShell } from "../components/AdminShell";
 import { useStaffAuth } from "../lib/staffAuth";
@@ -284,7 +285,7 @@ export function ReportDetailPage() {
   const [reviewOf, setReviewOf] = useState("");
   const [note, setNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
 
   const detailQuery = useQuery({
     queryKey: ["staff", role ?? "anon", "report", id],

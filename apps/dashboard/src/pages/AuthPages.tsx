@@ -136,7 +136,7 @@ export function SocialAuthSection({
   onResultRef.current = onResult;
   onErrorRef.current = onError;
 
-  const [btnWidth, setBtnWidth] = useState<number>(360);
+  const [containerWidth, setContainerWidth] = useState<number>(412);
   const [gisReady, setGisReady] = useState(false);
   const [gisFailed, setGisFailed] = useState(false);
   const [gisTxEpoch, setGisTxEpoch] = useState(0);
@@ -146,14 +146,19 @@ export function SocialAuthSection({
   const [googleFixtureToken, setGoogleFixtureToken] = useState("fixture-google:sub-demo:new-user@linketic.test");
   const [googleUnavailable, setGoogleUnavailable] = useState(false);
 
-  // 实时监听外层容器宽度，保证 Google GIS iframe 与 GitHub 按钮 1px 不差等宽
+  const bothEnabled = allowGoogle && allowGithub;
+  const isTwoCol = bothEnabled && containerWidth >= 390;
+  const itemWidth = isTwoCol
+    ? Math.min(400, Math.max(180, Math.floor((containerWidth - 12) / 2)))
+    : Math.min(400, Math.max(240, containerWidth));
+
+  // 实时监听外层容器宽度，桌面双开时单行两列等宽对齐，窄屏或单开自动回退单列
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const measure = () => {
-      const raw = Math.floor(el.clientWidth || 360);
-      const clamped = Math.min(400, Math.max(240, raw));
-      setBtnWidth((prev) => (Math.abs(prev - clamped) >= 2 ? clamped : prev));
+      const raw = Math.floor(el.clientWidth || 412);
+      setContainerWidth((prev) => (Math.abs(prev - raw) >= 2 ? raw : prev));
     };
     measure();
     if (typeof ResizeObserver !== "undefined") {
@@ -239,11 +244,12 @@ export function SocialAuthSection({
       theme: isDark ? "filled_black" : "outline",
       size: "large",
       shape: "rectangular",
+      logo_alignment: "center",
       text: mode === "register" ? "signup_with" : "signin_with",
       locale: "zh_CN",
-      width: btnWidth,
+      width: itemWidth,
     });
-  }, [gisReady, isLiveGoogle, gisFailed, btnWidth, isDark, mode]);
+  }, [gisReady, isLiveGoogle, gisFailed, itemWidth, isDark, mode]);
 
   if (!showSocialSection) return null;
 
@@ -300,9 +306,10 @@ export function SocialAuthSection({
   };
 
   const actionVerb = mode === "register" ? "注册" : "登录";
+  const btnSpacingClass = isTwoCol ? "px-3 text-[13px]" : "px-4 text-sm";
   const socialBtnBaseClass = isDark
-    ? "inline-flex h-[40px] min-h-[40px] w-full items-center justify-center gap-2.5 rounded-[4px] border border-[rgba(148,163,184,0.28)] bg-[#131314] px-4 text-sm font-medium text-[#f3f7ff] transition-[background-color,border-color,transform] duration-150 hover:border-[rgba(148,163,184,0.48)] hover:bg-[#1e2024] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
-    : "inline-flex h-[40px] min-h-[40px] w-full items-center justify-center gap-2.5 rounded-[4px] border border-[#dadce0] bg-white px-4 text-sm font-medium text-[#1f1f1f] transition-[background-color,border-color,transform] duration-150 hover:border-[#c6cbd0] hover:bg-[#f8f9fa] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50";
+    ? `inline-flex h-[40px] min-h-[40px] w-full items-center justify-center gap-2 rounded-[4px] border border-[rgba(148,163,184,0.28)] bg-[#131314] ${btnSpacingClass} font-medium text-[#f3f7ff] transition-[background-color,border-color,transform] duration-150 hover:border-[rgba(148,163,184,0.48)] hover:bg-[#1e2024] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50`
+    : `inline-flex h-[40px] min-h-[40px] w-full items-center justify-center gap-2 rounded-[4px] border border-[#dadce0] bg-white ${btnSpacingClass} font-medium text-[#1f1f1f] transition-[background-color,border-color,transform] duration-150 hover:border-[#c6cbd0] hover:bg-[#f8f9fa] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50`;
 
   return (
     <div ref={containerRef} className="w-full">
@@ -319,14 +326,17 @@ export function SocialAuthSection({
       ) : null}
 
       <div
-        className="mx-auto flex flex-col gap-3"
-        style={{ width: `${btnWidth}px`, maxWidth: "100%" }}
+        className={
+          isTwoCol
+            ? "grid w-full grid-cols-2 gap-3"
+            : "mx-auto grid w-full max-w-[400px] grid-cols-1 gap-3"
+        }
       >
         {allowGoogle ? (
           isLiveGoogle && !gisFailed ? (
             <div
               ref={googleBtnRef}
-              className="flex min-h-[40px] w-full items-center justify-center overflow-hidden rounded-[4px]"
+              className="flex min-h-[40px] w-full min-w-0 items-center justify-center overflow-hidden rounded-[4px]"
               aria-busy={!gisReady || submittingGoogle}
             />
           ) : (
@@ -335,10 +345,15 @@ export function SocialAuthSection({
               disabled={disabled || socialBusy !== null || submittingGoogle}
               onClick={() => void handleStartGoogle()}
               className={socialBtnBaseClass}
+              aria-label={`使用 Google 账号${actionVerb}`}
             >
               <GoogleIcon />
               <span className="whitespace-nowrap">
-                {socialBusy === "google" ? "正在连接 Google…" : `使用 Google 账号${actionVerb}`}
+                {socialBusy === "google"
+                  ? "连接中…"
+                  : isTwoCol
+                    ? `使用 Google ${actionVerb}`
+                    : `使用 Google 账号${actionVerb}`}
               </span>
             </button>
           )
@@ -350,10 +365,15 @@ export function SocialAuthSection({
             disabled={disabled || socialBusy !== null || submittingGoogle}
             onClick={() => void handleStartGithub()}
             className={socialBtnBaseClass}
+            aria-label={`使用 GitHub 账号${actionVerb}`}
           >
             <GitHubIcon />
             <span className="whitespace-nowrap">
-              {socialBusy === "github" ? "正在跳转 GitHub…" : `使用 GitHub 账号${actionVerb}`}
+              {socialBusy === "github"
+                ? "跳转中…"
+                : isTwoCol
+                  ? `使用 GitHub ${actionVerb}`
+                  : `使用 GitHub 账号${actionVerb}`}
             </span>
           </button>
         ) : null}

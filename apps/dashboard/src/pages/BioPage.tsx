@@ -30,6 +30,8 @@ import {
   StatusBadge,
   TextArea,
   TextInput,
+  toast,
+  useFeedback,
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
 import {
@@ -269,7 +271,7 @@ export function BioPage() {
   const [draftVersion, setDraftVersion] = useState<number>(1);
   const [dirty, setDirty] = useState(false);
   const [savingState, setSavingState] = useState<"idle" | "saving" | "saved" | "error" | "conflict">("idle");
-  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
   const [mobilePane, setMobilePane] = useState<"edit" | "preview">("edit");
   const [previewDevice, setPreviewDevice] = useState<"mobile" | "desktop">("mobile");
@@ -411,7 +413,7 @@ export function BioPage() {
 
   // 串行草稿保存队列：始终清除待触发防抖、等待在途保存完成后取最新 draftEtagRef 提交，根除 412 冲突
   const persistDraft = useCallback(
-    async (nextDoc: BioDoc): Promise<BioDraftWithETag | null> => {
+    async (nextDoc: BioDoc, options?: { manual?: boolean }): Promise<BioDraftWithETag | null> => {
       if (!wid || !activeBioId) return null;
       const targetBioId = activeBioId;
       clearAutosaveTimer();
@@ -437,6 +439,9 @@ export function BioPage() {
           if (latestDocRef.current === docToSave) {
             setDirty(false);
             setSavingState("saved");
+          }
+          if (options?.manual) {
+            toast.ok(`草稿已保存（v${res.data.version}）`);
           }
           return res;
         } catch (err) {
@@ -704,7 +709,7 @@ export function BioPage() {
                 size="sm"
                 variant="secondary"
                 disabled={!canWrite || savingState === "saving"}
-                onClick={() => void persistDraft(latestDocRef.current ?? doc)}
+                onClick={() => void persistDraft(latestDocRef.current ?? doc, { manual: true })}
               >
                 保存草稿
               </Button>

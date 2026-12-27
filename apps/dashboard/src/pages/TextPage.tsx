@@ -15,6 +15,7 @@ import {
   StatusBadge,
   TextArea,
   TextInput,
+  toast,
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
 import { QrCodeModal } from "../components/QrCodeModal";
@@ -204,8 +205,11 @@ export function TextPage() {
       );
       setCreated(res.data);
       idemKeyRef.current = createIdempotencyKey();
+      toast.ok(`文本分享已创建：${res.data.title || res.data.slug}`);
     } catch (err) {
-      setError(formatApiError(err));
+      const detail = formatApiError(err);
+      setError(detail);
+      toast.danger(detail);
     } finally {
       setSubmitting(false);
     }

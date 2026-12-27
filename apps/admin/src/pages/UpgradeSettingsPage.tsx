@@ -12,6 +12,7 @@ import {
   Skeleton,
   StatusBadge,
   TextInput,
+  useFeedback,
 } from "@linketic/ui";
 import { SettingsLayout } from "../components/SettingsNav";
 import { getRuntimeConfig } from "../lib/runtimeConfig";
@@ -240,7 +241,7 @@ export function UpgradeSettingsPage() {
   const [rollbackTarget, setRollbackTarget] = useState<UpgradeBackup | null>(null);
   const [rollingBack, setRollingBack] = useState(false);
 
-  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger" | "info"; text: string } | null>(null);
+  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger" | "info"; text: string }>();
 
   const overviewQuery = useQuery({
     queryKey: ["staff", role ?? "anon", "system-upgrade"],

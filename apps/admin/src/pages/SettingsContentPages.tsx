@@ -11,6 +11,7 @@ import {
   StatusBadge,
   TextArea,
   TextInput,
+  useFeedback,
 } from "@linketic/ui";
 import { SettingsLayout } from "../components/SettingsNav";
 import { formatMailCategory, formatMailTemplate } from "../lib/auditLabels";
@@ -48,7 +49,7 @@ export function MailTemplatesPage() {
   const [previewBusy, setPreviewBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
-  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
 
   const query = useQuery({
     queryKey: ["staff", role ?? "anon", "settings-mail-templates"],
@@ -424,7 +425,7 @@ export function PlansSettingsPage() {
   const [usdMonth, setUsdMonth] = useState("0");
   const [usdYear, setUsdYear] = useState("0");
   const [saving, setSaving] = useState(false);
-  const [feedback, setFeedback] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
+  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "danger"; text: string }>();
 
   const query = useQuery({
     queryKey: ["staff", role ?? "anon", "settings-plans"],
@@ -771,7 +772,7 @@ export function LegalSettingsPage() {
   const [docNotifyUsers, setDocNotifyUsers] = useState(false);
   const [docMarkdown, setDocMarkdown] = useState("");
   const [saving, setSaving] = useState(false);
-  const [feedback, setFeedback] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
+  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "danger"; text: string }>();
 
   const query = useQuery({
     queryKey: ["staff", role ?? "anon", "settings-legal"],

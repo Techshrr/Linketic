@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
-import { Alert, Button, ConfirmDialog, EmptyState, StatusBadge, TableSkeleton } from "@linketic/ui";
+import { Alert, Button, ConfirmDialog, EmptyState, StatusBadge, TableSkeleton, useFeedback } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
 import { formatApiError, type ResourceItem } from "../lib/api";
 import { queryWorkspaceResources, restoreResource } from "../lib/apiM3";
@@ -16,7 +16,7 @@ export function TrashPage() {
   const currentWs = useMemo(() => workspaces.find((w) => w.slug === slug) ?? null, [workspaces, slug]);
   const wid = currentWs?.id;
 
-  const [msg, setMsg] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [msg, setMsg] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
   const [target, setTarget] = useState<ResourceItem | null>(null);
   const [pending, setPending] = useState(false);
 

@@ -11,6 +11,7 @@ import {
   Skeleton,
   StatusBadge,
   TextInput,
+  useFeedback,
 } from "@linketic/ui";
 import { SettingsLayout } from "../components/SettingsNav";
 import { getRuntimeConfig } from "../lib/runtimeConfig";
@@ -122,7 +123,7 @@ export function GeneralSettingsPage() {
   const [clearGithubSecret, setClearGithubSecret] = useState(false);
   const [githubRedirectUrl, setGithubRedirectUrl] = useState("");
   const [saving, setSaving] = useState(false);
-  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
 
   const query = useQuery({
     queryKey: ["staff", role ?? "anon", "settings-general"],
@@ -627,9 +628,9 @@ export function MailSettingsPage() {
 
   const [testTo, setTestTo] = useState("");
   const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
+  const [testResult, setTestResult] = useFeedback<{ tone: "ok" | "danger"; text: string }>();
   const [saving, setSaving] = useState(false);
-  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
 
   const query = useQuery({
     queryKey: ["staff", role ?? "anon", "settings-mail"],
@@ -990,7 +991,7 @@ export function PaymentsSettingsPage() {
   const [wechatKey, setWechatKey] = useState("");
   const [clearWechatKey, setClearWechatKey] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
 
   const query = useQuery({
     queryKey: ["staff", role ?? "anon", "settings-payments"],

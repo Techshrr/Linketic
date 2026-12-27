@@ -14,6 +14,7 @@ import {
   TextInput,
   type DomainDnsRecord,
   type DomainWizardStatus,
+  useFeedback,
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
 import { StepUpDialog } from "../components/StepUpDialog";
@@ -102,7 +103,7 @@ export function DomainsPage() {
   const [purpose, setPurpose] = useState<"short" | "file" | "bio">("short");
   const [submitting, setSubmitting] = useState(false);
   const [checkingId, setCheckingId] = useState<string | null>(null);
-  const [msg, setMsg] = useState<{ tone: "ok" | "warn" | "danger" | "info"; text: string } | null>(null);
+  const [msg, setMsg] = useFeedback<{ tone: "ok" | "warn" | "danger" | "info"; text: string }>();
   const [detachTarget, setDetachTarget] = useState<DomainItem | null>(null);
   const [editingDomainId, setEditingDomainId] = useState<string | null>(null);
   const [editingDefaultUrl, setEditingDefaultUrl] = useState("");

@@ -13,6 +13,7 @@ import {
   TableSkeleton,
   TextInput,
   type DataTableColumn,
+  useFeedback,
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
 import { CreateUrlDrawer } from "../components/CreateUrlDrawer";
@@ -63,7 +64,7 @@ export function WorkspaceResourcesPage() {
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [batchPending, setBatchPending] = useState(false);
-  const [batchNotice, setBatchNotice] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [batchNotice, setBatchNotice] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [handoffTargetUrl, setHandoffTargetUrl] = useState("");

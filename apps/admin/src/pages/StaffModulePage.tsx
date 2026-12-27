@@ -12,6 +12,7 @@ import {
   TableSkeleton,
   TextArea,
   TextInput,
+  useFeedback,
 } from "@linketic/ui";
 import { AdminShell } from "../components/AdminShell";
 import {
@@ -505,7 +506,7 @@ export function StaffModulePage({
   const [newDomainNotFoundUrl, setNewDomainNotFoundUrl] = useState("");
   const [newDomainReason, setNewDomainReason] = useState("");
   const [creatingDomain, setCreatingDomain] = useState(false);
-  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
 
   useEffect(() => {
     const first = visibleActions[0];

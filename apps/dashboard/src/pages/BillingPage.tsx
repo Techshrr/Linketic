@@ -13,6 +13,7 @@ import {
   StatusBadge,
   TextArea,
   TextInput,
+  useFeedback,
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
 import { StepUpDialog } from "../components/StepUpDialog";
@@ -128,7 +129,7 @@ export function BillingPage() {
   const [refundInvoiceId, setRefundInvoiceId] = useState("");
   const [refundReason, setRefundReason] = useState("");
   const [cancelOpen, setCancelOpen] = useState(false);
-  const [msg, setMsg] = useState<{ tone: "ok" | "warn" | "danger" | "info"; text: string } | null>(null);
+  const [msg, setMsg] = useFeedback<{ tone: "ok" | "warn" | "danger" | "info"; text: string }>();
   const [busy, setBusy] = useState(false);
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<(() => Promise<void>) | null>(null);

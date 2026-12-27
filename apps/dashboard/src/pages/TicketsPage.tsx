@@ -12,6 +12,7 @@ import {
   TableSkeleton,
   TextArea,
   TextInput,
+  useFeedback,
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
 import {
@@ -137,7 +138,7 @@ export function TicketsPage() {
 
   const [replyBody, setReplyBody] = useState("");
   const [replying, setReplying] = useState(false);
-  const [msg, setMsg] = useState<{ tone: "ok" | "warn" | "danger" | "info"; text: string } | null>(null);
+  const [msg, setMsg] = useFeedback<{ tone: "ok" | "warn" | "danger" | "info"; text: string }>();
 
   const listKey = ["account", user?.id ?? "anon", "tickets", statusFilter, categoryFilter] as const;
 

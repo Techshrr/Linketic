@@ -12,6 +12,7 @@ import {
   Skeleton,
   StatusBadge,
   TextInput,
+  useFeedback,
 } from "@linketic/ui";
 import { SettingsLayout } from "../components/SettingsNav";
 import { extractHostname } from "../lib/auditLabels";
@@ -148,7 +149,7 @@ export function CaptchaSettingsPage() {
   const [updatedAt, setUpdatedAt] = useState("");
   const [saving, setSaving] = useState(false);
   const [copiedAllHosts, setCopiedAllHosts] = useState(false);
-  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
 
   const settingsQuery = useQuery({
     queryKey: ["staff", role ?? "anon", "captcha-settings"],

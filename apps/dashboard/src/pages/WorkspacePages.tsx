@@ -11,6 +11,7 @@ import {
   StatusBadge,
   TableSkeleton,
   TextInput,
+  useFeedback,
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
 import { StepUpDialog } from "../components/StepUpDialog";
@@ -48,7 +49,7 @@ export function MembersPage() {
 
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<"admin" | "member" | "viewer">("member");
-  const [msg, setMsg] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
+  const [msg, setMsg] = useFeedback<{ tone: "ok" | "danger"; text: string }>();
   const [removeTarget, setRemoveTarget] = useState<MemberItem | null>(null);
 
   useEffect(() => {
@@ -461,7 +462,7 @@ export function WorkspaceSettingsPage() {
   const currentWs = useMemo(() => workspaces.find((w) => w.slug === slug) ?? null, [workspaces, slug]);
   const wid = currentWs?.id;
 
-  const [msg, setMsg] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [msg, setMsg] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
   const [wsNameEdit, setWsNameEdit] = useState(currentWs?.name ?? "");
   const [newTeamName, setNewTeamName] = useState("");
   const [newTeamSlug, setNewTeamSlug] = useState("");

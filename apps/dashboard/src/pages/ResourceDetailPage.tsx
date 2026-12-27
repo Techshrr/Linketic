@@ -14,6 +14,7 @@ import {
   Skeleton,
   StatusBadge,
   TextInput,
+  useFeedback,
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
 import { QrCodeModal } from "../components/QrCodeModal";
@@ -122,7 +123,7 @@ export function ResourceDetailPage() {
   const [keepOld, setKeepOld] = useState(true);
 
   const [actionPending, setActionPending] = useState(false);
-  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
   const [conflict, setConflict] = useState<{ message: string; localTarget: string } | null>(null);
   const [confirmAction, setConfirmAction] = useState<"pause" | "resume" | "delete" | null>(null);
   const [qrOpen, setQrOpen] = useState(false);

@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
+import { Toaster } from "@linketic/ui";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { StaffAuthProvider } from "./lib/staffAuth";
 import { router } from "./routes";
@@ -30,6 +31,7 @@ createRoot(rootEl).render(
       <QueryClientProvider client={queryClient}>
         <StaffAuthProvider>
           <RouterProvider router={router} />
+          <Toaster />
         </StaffAuthProvider>
       </QueryClientProvider>
     </ErrorBoundary>

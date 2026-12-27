@@ -10,6 +10,7 @@ import {
   Select,
   StatusBadge,
   TableSkeleton,
+  useFeedback,
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
 import { QrCodeModal } from "../components/QrCodeModal";
@@ -80,7 +81,7 @@ export function FilesPage() {
   const basePrefix = buildScopePrefix({ ...scope, workspaceId: wid ?? null });
 
   const [queue, setQueue] = useState<QueueItem[]>([]);
-  const [msg, setMsg] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [msg, setMsg] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
   const [selectedDomainId, setSelectedDomainId] = useState("");
   const [sharedResource, setSharedResource] = useState<ResourceDetail | null>(null);
   const [qrTarget, setQrTarget] = useState<ResourceDetail | null>(null);

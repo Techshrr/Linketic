@@ -14,6 +14,7 @@ import {
   StatusBadge,
   TextInput,
   evaluatePasswordStrength,
+  useFeedback,
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
 import { StepUpDialog } from "../components/StepUpDialog";
@@ -84,7 +85,7 @@ export function ProfilePage() {
   const [displayName, setDisplayName] = useState(user?.display_name ?? "");
   const [timeZone, setTimeZone] = useState(user?.time_zone ?? "UTC");
   const [pending, setPending] = useState(false);
-  const [msg, setMsg] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
+  const [msg, setMsg] = useFeedback<{ tone: "ok" | "danger"; text: string }>();
 
   useEffect(() => {
     if (!user) return;
@@ -150,7 +151,7 @@ export function SecurityPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const [notice, setNotice] = useState<{ tone: "ok" | "warn" | "danger" | "info"; text: string } | null>(null);
+  const [notice, setNotice] = useFeedback<{ tone: "ok" | "warn" | "danger" | "info"; text: string }>();
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<(() => Promise<void>) | null>(null);
 
@@ -735,7 +736,7 @@ export function NotificationsPrefPage() {
   const { user } = useAuth();
   const [selected, setSelected] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
-  const [msg, setMsg] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
+  const [msg, setMsg] = useFeedback<{ tone: "ok" | "danger"; text: string }>();
 
   const prefsQuery = useQuery({
     queryKey: ["account", user?.id ?? "anon", "preferences"],
@@ -842,7 +843,7 @@ function getPrivacyExportStateMeta(state: PrivacyExportItem["state"]): {
 
 export function PrivacyPage() {
   const { user } = useAuth();
-  const [notice, setNotice] = useState<{ tone: "ok" | "warn" | "danger" | "info"; text: string } | null>(null);
+  const [notice, setNotice] = useFeedback<{ tone: "ok" | "warn" | "danger" | "info"; text: string }>();
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<(() => Promise<void>) | null>(null);
   const [closeOpen, setCloseOpen] = useState(false);
