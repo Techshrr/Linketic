@@ -250,8 +250,11 @@ ${extraLogic}
 if [[ "$1" == "compose" ]]; then
   shift
   while [[ "$1" == "-f" || "$1" == "--env-file" ]]; do shift 2; done
-  if [[ "$1" == "ps" && "$2" == "--status" && "$3" == "running" ]]; then
+  if [[ "$1" == "ps" && "$2" == "--status" && "$3" == "running" && "$4" == "--services" ]]; then
     echo "postgres"
+    exit 0
+  fi
+  if [[ "$1" == "ps" && "$*" == *"gateway"* ]]; then
     exit 0
   fi
   if [[ "$1" == "exec" ]]; then
@@ -450,6 +453,29 @@ test("A1.1. 存在 verify_backup_artifact 并拒绝目录路径、空文件、�
     { ENV_FILE: toPosixPath(envFile) },
   );
   assert.notEqual(rBad.status, 0, "损坏归档必须失败");
+
+  // 坏 .meta.json 字段拦截（mode 非法 / source_port 非数字 / file 名不符）
+  const goodFixtureDir = path.join(caseDir, "good-fixture");
+  fs.mkdirSync(goodFixtureDir, { recursive: true });
+  const fxDump = path.join(goodFixtureDir, "fx.dump");
+  const dumpBin = execFileSync("docker", ["exec", pgSrcName, "pg_dump", "-U", "lk_u", "-d", "lk_db_app", "-Fc"]);
+  fs.writeFileSync(fxDump, dumpBin);
+  const fxSha = sha256File(fxDump);
+  const fxMeta = path.join(goodFixtureDir, "fx.meta.json");
+
+  const badMetas = [
+    { label: "mode非法", obj: { mode: "weird", source_host: "postgres", source_port: "5432", database: "lk_db_app", created_at: "20261227T200000Z", sha256: fxSha, file: "fx.dump" } },
+    { label: "source_port非数字", obj: { mode: "builtin", source_host: "postgres", source_port: "abc", database: "lk_db_app", created_at: "20261227T200000Z", sha256: fxSha, file: "fx.dump" } },
+    { label: "file字段不符", obj: { mode: "builtin", source_host: "postgres", source_port: "5432", database: "lk_db_app", created_at: "20261227T200000Z", sha256: fxSha, file: "other.dump" } },
+  ];
+  for (const bm of badMetas) {
+    writeLF(fxMeta, JSON.stringify(bm.obj) + "\n");
+    const rBm = runBash(
+      `${pathPrefix}"${toPosixPath(CTL_PATH)}" verify-backup "${toPosixPath(fxDump)}"`,
+      { ENV_FILE: toPosixPath(envFile) },
+    );
+    assert.notEqual(rBm.status, 0, `坏清单（${bm.label}）必须被拒绝`);
+  }
 });
 
 test("A1.2. 真实 PG 实测：有效归档还原 FIRST、调包 SECOND 全面拦截零写入、缺清单三分支、错库名、--standalone 与外部库保护（3 路线）", () => {
@@ -657,13 +683,20 @@ test("A1.2. 真实 PG 实测：有效归档还原 FIRST、调包 SECOND 全面�
   assert.equal(rOrphanWarn.status, 0, `无清单 verify-backup 应警告放行: ${rOrphanWarn.combined}`);
   assert.match(rOrphanWarn.combined, /仅完成归档可读性检查.*--sha256/);
 
-  // 4b) verify-backup 无清单 + 正确 --sha256 → 通过并明确打印独立 SHA-256 校验通过
+  // 4b) verify-backup 无清单 + 正确 --sha256 及 EXPECTED_SHA256 环境变量 → 通过并明确打印独立 SHA-256 校验通过
   const rOrphanShaOk = runBash(
     `export PATH="${toPosixPath(tgtBin)}:$PATH"; "${toPosixPath(CTL_PATH)}" verify-backup "${toPosixPath(orphanDump)}" --sha256 "${firstSha.toUpperCase()}"`,
     { ENV_FILE: toPosixPath(envTgt) },
   );
   assert.equal(rOrphanShaOk.status, 0, `无清单 + 正确 --sha256 应通过: ${rOrphanShaOk.combined}`);
   assert.match(rOrphanShaOk.combined, /归档可读且独立 SHA-256 校验通过/);
+
+  const rOrphanEnvShaOk = runBash(
+    `export PATH="${toPosixPath(tgtBin)}:$PATH"; "${toPosixPath(CTL_PATH)}" verify-backup "${toPosixPath(orphanDump)}"`,
+    { ENV_FILE: toPosixPath(envTgt), EXPECTED_SHA256: firstSha },
+  );
+  assert.equal(rOrphanEnvShaOk.status, 0, `无清单 + EXPECTED_SHA256 环境变量应通过: ${rOrphanEnvShaOk.combined}`);
+  assert.match(rOrphanEnvShaOk.combined, /归档可读且独立 SHA-256 校验通过/);
 
   // 4c) verify-backup 无清单 + 错误 --sha256 → 拒绝
   const rOrphanShaBad = runBash(
@@ -790,7 +823,7 @@ test("A2.1. init-env 支持 --gateway <internal|tls> 且 bt/1panel 严禁 tls", 
   }
 });
 
-test("A2.2. detect_running_gateway_mode、up 写回 GATEWAY_MODE=tls、无 USE_GATEWAY 继承与冲突保护", () => {
+test("A2.2. detect_running_gateway_mode、up 写回 GATEWAY_MODE=tls、无 USE_GATEWAY 继承与冲突保护", async () => {
   const raw = fs.readFileSync(CTL_PATH, "utf8");
   assert.match(raw, /detect_running_gateway_mode\s*\(\)/, "必须实现 detect_running_gateway_mode");
   assert.match(raw, /resolve_gateway_mode\s*\(\)/, "必须实现 resolve_gateway_mode");
@@ -907,7 +940,7 @@ exit 0
   assert.match(fs.readFileSync(logUp, "utf8"), /docker-compose\.gateway\.yml/, "up 应叠加 docker-compose.gateway.yml");
   assert.match(fs.readFileSync(envFile, "utf8"), /^GATEWAY_MODE=tls$/m, "up 必须将 GATEWAY_MODE=tls 写回 .env");
 
-  // 2) 全新无 USE_GATEWAY 环境，.env=tls + 运行中 tls → check/status/restart 全部自动叠加 docker-compose.gateway.yml
+  // 2) 全新无 USE_GATEWAY 环境，.env=tls + 运行中 tls → check/status/restart/apply-domain/upgrade/rollback 全部自动叠加 docker-compose.gateway.yml
   const logInherit = path.join(caseDir, "inherit.log");
   const mockTls = makeA2DockerMock("tls", logInherit);
   for (const act of ["check", "status", "restart"]) {
@@ -926,6 +959,135 @@ exit 0
   assert.ok(inheritLines.length >= 3, "应记录 check/status/restart 的 compose 调用");
   for (const l of inheritLines) {
     assert.match(l, /docker-compose\.gateway\.yml/, `新终端无 USE_GATEWAY 必须自动叠加 gateway.yml: ${l}`);
+  }
+
+  // 2b) 全新无 USE_GATEWAY 环境下 apply-domain / upgrade / rollback 同样自动叠加 docker-compose.gateway.yml
+  const tlsOpsHost = "app.a2.test";
+  const tlsOpsCerts = generateMultiSanCert(caseDir, [tlsOpsHost, "s.a2.test"]);
+  const tlsOpsServer = https.createServer(
+    { key: fs.readFileSync(tlsOpsCerts.srvKey), cert: fs.readFileSync(tlsOpsCerts.srvCrt) },
+    (req, res) => {
+      if (req.url === "/_gw/healthz") {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end("ok");
+        return;
+      }
+      if (req.url === "/api/v1/meta") {
+        const curImg = fs.readFileSync(envFile, "utf8").match(/^LINKETIC_IMAGE=(.+)$/m)?.[1] || IMG_123;
+        const curVer = curImg.split(":").pop();
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ version: curVer, deploy_mode: "docker" }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    },
+  );
+  const tlsOpsPort = await listenServer(tlsOpsServer);
+  try {
+    // 准备一个合法备份文件供 upgrade --external-backup 使用
+    const a2Dump = path.join(caseDir, "a2-ext.dump");
+    const a2Meta = path.join(caseDir, "a2-ext.meta.json");
+    fs.writeFileSync(a2Dump, execFileSync("docker", ["exec", pgSrcName, "pg_dump", "-U", "lk_u", "-d", "lk_db_app", "-Fc"]));
+    writeLF(
+      a2Meta,
+      JSON.stringify({
+        mode: "builtin",
+        source_host: "postgres",
+        source_port: "5432",
+        database: "lk_db",
+        created_at: "20261227T200000Z",
+        sha256: sha256File(a2Dump),
+        file: "a2-ext.dump",
+      }) + "\n",
+    );
+
+    const logLifecycle = path.join(caseDir, "lifecycle-tls.log");
+    const binLifecycle = fs.mkdtempSync(path.join(caseDir, "mock-lc-"));
+    makeExecScript(
+      path.join(binLifecycle, "docker"),
+      `#!/usr/bin/env bash
+if [[ "$1" == "compose" ]]; then
+  echo "COMPOSE:$*" >> "${toPosixPath(logLifecycle)}"
+  shift
+  while [[ "$1" == "-f" || "$1" == "--env-file" ]]; do shift 2; done
+  if [[ "$1" == "ps" ]]; then
+    if [[ "$*" == *"--services"* ]]; then echo "postgres"; exit 0; fi
+    if [[ "$*" == *"gateway"* ]]; then echo "cid-gw-1"; exit 0; fi
+    if [[ "$*" == *"init"* ]]; then echo "cid-init-1"; exit 0; fi
+    echo "cid-svc-1"; exit 0
+  fi
+  if [[ "$1" == "port" && "$2" == "gateway" && "$3" == "8443" ]]; then echo "0.0.0.0:${tlsOpsPort}"; exit 0; fi
+  if [[ "$1" == "port" && "$2" == "gateway" && "$3" == "8080" ]]; then echo "0.0.0.0:80"; exit 0; fi
+  if [[ "$1" == "exec" && "$*" == *"pg_restore"* ]]; then
+    exec "${realDockerPosix}" exec -i "${pgSrcName}" pg_restore --list
+  fi
+  if [[ "$1" == "exec" && "$*" == *"goose_db_version"* ]]; then
+    echo "10"
+    exit 0
+  fi
+  if [[ "$1" == "wait" && "$2" == "init" ]]; then exit 0; fi
+  if [[ "$1" == "config" ]]; then exit 0; fi
+  exit 0
+fi
+if [[ "$1" == "image" && "$2" == "inspect" ]]; then exit 0; fi
+if [[ "$1" == "run" && "$*" == *"cli version"* ]]; then
+  printf 'Linketic 1.2.3 (V1.2.3)\\n期望 Schema: v10\\n'
+  exit 0
+fi
+if [[ "$1" == "inspect" ]]; then
+  if [[ "$*" == *"cid-gw-1"* && ( "$*" == *"NetworkSettings.Ports"* || "$*" == *"config_files"* ) ]]; then
+    printf 'running|GATEWAY_MODE=tls|/opt/linux/docker-compose.yml,/opt/linux/docker-compose.gateway.yml|8080/tcp->0.0.0.0:80;8443/tcp->0.0.0.0:443;\\n'
+    exit 0
+  fi
+  if [[ "$*" == *"cid-init-1"* ]]; then echo "exited|0"; exit 0; fi
+  echo "running|healthy"
+  exit 0
+fi
+exit 0
+`,
+    );
+    const lcEnv = {
+      GATEWAY_PROBE_CACERT: toPosixPath(tlsOpsCerts.caCrt),
+      GATEWAY_HTTPS_PORT: String(tlsOpsPort),
+      GATEWAY_PROBE_CONNECT_IP: "127.0.0.1",
+      DOCKER_HEALTH_TIMEOUT_SEC: "5",
+    };
+
+    const rApply = await runBashAsync(
+      `export PATH="${toPosixPath(binLifecycle)}:$PATH"; "${toPosixPath(linuxCtl)}" apply-domain`,
+      lcEnv,
+      20000,
+      ["USE_GATEWAY"],
+    );
+    assert.equal(rApply.status, 0, `新终端无 USE_GATEWAY 执行 apply-domain 应成功: ${rApply.combined}`);
+
+    const rUpg = await runBashAsync(
+      `export PATH="${toPosixPath(binLifecycle)}:$PATH"; "${toPosixPath(linuxCtl)}" upgrade linketic/linketic:1.2.4 --external-backup "${toPosixPath(a2Dump)}"`,
+      lcEnv,
+      20000,
+      ["USE_GATEWAY"],
+    );
+    assert.equal(rUpg.status, 0, `新终端无 USE_GATEWAY 执行 upgrade 应成功: ${rUpg.combined}`);
+
+    const rRb = await runBashAsync(
+      `export PATH="${toPosixPath(binLifecycle)}:$PATH"; "${toPosixPath(linuxCtl)}" rollback "${IMG_123}"`,
+      lcEnv,
+      20000,
+      ["USE_GATEWAY"],
+    );
+    assert.equal(rRb.status, 0, `新终端无 USE_GATEWAY 执行 rollback 应成功: ${rRb.combined}`);
+
+    const upOps = fs
+      .readFileSync(logLifecycle, "utf8")
+      .split("\n")
+      .filter((l) => l.includes(" up -d "));
+    assert.ok(upOps.length >= 4, `应记录 apply-domain/upgrade/rollback 全部 up -d 调用，实际: ${upOps.length}`);
+    for (const l of upOps) {
+      assert.match(l, /docker-compose\.gateway\.yml/, `apply-domain/upgrade/rollback 必须自动叠加 gateway.yml: ${l}`);
+    }
+  } finally {
+    await closeServer(tlsOpsServer);
   }
 
   // 3) 用真实 docker compose config 核验：tls 叠加保留 80/443 与 caddydata/caddyconfig 卷；普通模式仅 127.0.0.1:18088
@@ -1262,8 +1424,10 @@ exit 0
   assert.notEqual(rUnhealthy.status, 0, "业务容器 unhealthy 时必须失败");
 });
 
-test("A3.4. 真实容器实测：docker-compose.gateway.yml healthcheck 在真实旧版 (308) 与 v1.2.3 (200 ok) 下均 healthy", () => {
+test("A3.4. 真实容器实测：docker-compose.gateway.yml healthcheck 在真实旧版 v1.2.1/v1.2.2 (308) 与 v1.2.3 (200 ok) 下均 healthy", () => {
+  const IMG_122 = "linketic/linketic:1.2.2";
   assert.ok(hasDockerImage(IMG_121), `缺少真实镜像 ${IMG_121}`);
+  assert.ok(hasDockerImage(IMG_122), `缺少真实镜像 ${IMG_122}`);
   assert.ok(hasDockerImage(IMG_123), `缺少真实镜像 ${IMG_123}`);
 
   const gwYml = fs.readFileSync(GW_COMPOSE_PATH, "utf8");
@@ -1274,13 +1438,22 @@ test("A3.4. 真实容器实测：docker-compose.gateway.yml healthcheck 在真�
     .map((s) => s.trim().replace(/^"|"$/g, ""))
     .join(" ");
 
-  const startGatewayTestContainer = (img, tag) => {
+  const v122TagTmpl = execFileSync("git", ["-C", ROOT, "show", "v1.2.2:ops/docker/gateway/Caddyfile.tls.tmpl"], {
+    encoding: "utf8",
+  }).replace(/\r\n/g, "\n");
+  const v122TagTmplPath = path.join(tmpRoot, "Caddyfile.tls.v122tag.tmpl");
+  writeLF(v122TagTmplPath, v122TagTmpl);
+
+  const startGatewayTestContainer = (img, tag, customTmplHostPath = "") => {
     const cname = `lk-a3-hc-${tag}-${randId}`;
     hcContainers.push(cname);
+    const tmplInContainer = customTmplHostPath ? "/tmp/custom.Caddyfile.tls.tmpl" : "/app/gateway/Caddyfile.tls.tmpl";
+    const mountArgs = customTmplHostPath ? ["-v", `${path.resolve(customTmplHostPath)}:${tmplInContainer}:ro`] : [];
     execFileSync(
       "docker",
       [
         "run", "-d", "--name", cname,
+        ...mountArgs,
         "--entrypoint", "/bin/sh",
         `--health-cmd=${hcCmd}`,
         "--health-interval=2s",
@@ -1292,7 +1465,7 @@ test("A3.4. 真实容器实测：docker-compose.gateway.yml healthcheck 在真�
         [
           "mkdir -p /tmp/s/web /tmp/s/dashboard /tmp/s/admin /tmp/c",
           "echo ok > /tmp/s/dashboard/index.html",
-          'sed -e "s|__WEB_HOST__|www.example.com|g" -e "s|__APP_HOST__|app.example.com|g" -e "s|__ADMIN_HOST__|admin.example.com|g" -e "s|__SHORT_HOST__|s.example.com|g" -e "s|__FILE_HOST__|f.example.com|g" -e "s|__CORE_UPSTREAM__|127.0.0.1:18080|g" -e "s|__STAFF_UPSTREAM__|127.0.0.1:18082|g" -e "s|__EDGE_UPSTREAM__|127.0.0.1:18081|g" -e "s|__HTTP_PORT__|8080|g" -e "s|__HTTPS_PORT__|8443|g" -e "s|__STATIC_DIR__|/tmp/s|g" -e "s|__ACME_EMAIL__|ops@example.com|g" /app/gateway/Caddyfile.tls.tmpl > /tmp/c/Caddyfile',
+          `sed -e "s|__WEB_HOST__|www.example.com|g" -e "s|__APP_HOST__|app.example.com|g" -e "s|__ADMIN_HOST__|admin.example.com|g" -e "s|__SHORT_HOST__|s.example.com|g" -e "s|__FILE_HOST__|f.example.com|g" -e "s|__CORE_UPSTREAM__|127.0.0.1:18080|g" -e "s|__STAFF_UPSTREAM__|127.0.0.1:18082|g" -e "s|__EDGE_UPSTREAM__|127.0.0.1:18081|g" -e "s|__HTTP_PORT__|8080|g" -e "s|__HTTPS_PORT__|8443|g" -e "s|__STATIC_DIR__|/tmp/s|g" -e "s|__ACME_EMAIL__|ops@example.com|g" ${tmplInContainer} > /tmp/c/Caddyfile`,
           "exec /usr/local/bin/caddy run --config /tmp/c/Caddyfile --adapter caddyfile",
         ].join(" && "),
       ],
@@ -1316,9 +1489,19 @@ test("A3.4. 真实容器实测：docker-compose.gateway.yml healthcheck 在真�
     return { status, rawCode };
   };
 
+  // 1) 真实 linketic/linketic:1.2.1 镜像（原生返回 308）
   const r121 = startGatewayTestContainer(IMG_121, "121");
-  assert.equal(r121.rawCode, "308", "旧版 Caddyfile.tls.tmpl 应返回 308");
+  assert.equal(r121.rawCode, "308", "旧版 v1.2.1 Caddyfile.tls.tmpl 应返回 308");
   assert.equal(r121.status, "healthy", "旧版返回 308 时 gateway healthcheck 仍应进入 healthy");
+
+  // 2) 真实 linketic/linketic:1.2.2 容器（使用正式 Git tag v1.2.2 的 Caddyfile.tls.tmpl 返回 308）
+  const r122Tag = startGatewayTestContainer(IMG_122, "122tag", v122TagTmplPath);
+  assert.equal(r122Tag.rawCode, "308", "正式 tag v1.2.2 Caddyfile.tls.tmpl 在真实 1.2.2 容器下应返回 308");
+  assert.equal(r122Tag.status, "healthy", "真实 1.2.2 容器返回 308 时 gateway healthcheck 应进入 healthy");
+
+  // 3) 真实 linketic/linketic:1.2.2 容器默认配置 + linketic/linketic:1.2.3 容器（返回 200 ok）
+  const r122 = startGatewayTestContainer(IMG_122, "122");
+  assert.equal(r122.status, "healthy", "真实 linketic/linketic:1.2.2 容器 gateway healthcheck 应进入 healthy");
 
   const r123 = startGatewayTestContainer(IMG_123, "123");
   assert.equal(r123.rawCode, "200", "v1.2.3 Caddyfile.tls.tmpl 应返回 200");
