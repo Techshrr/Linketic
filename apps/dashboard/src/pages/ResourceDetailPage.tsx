@@ -195,7 +195,7 @@ export function ResourceDetailPage() {
                 params={{ slug: currentWorkspace.slug }}
                 className="lk-btn lk-btn-primary no-underline"
               >
-                返回资源库
+                返回全部资源
               </Link>
             }
           />
@@ -331,7 +331,7 @@ export function ResourceDetailPage() {
             params={{ slug: currentWorkspace.slug }}
             className="lk-btn lk-btn-ghost lk-btn-sm no-underline"
           >
-            返回资源库
+            返回全部资源
           </Link>
 
           <div className="flex flex-wrap items-center gap-2">

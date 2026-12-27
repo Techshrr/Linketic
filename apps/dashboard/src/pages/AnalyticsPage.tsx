@@ -47,8 +47,8 @@ export function AnalyticsPage() {
 
   return (
     <DashboardShell
-      title="全景数据分析"
-      subtitle={`${currentWs.name} · 全球访问链路、地域热力分布与健康状态洞察`}
+      title="数据分析"
+      subtitle={`${currentWs.name} · 访问来源、区域分布与状态统计`}
     >
       <AnalyticsInsightBoard
         workspaceId={wid}

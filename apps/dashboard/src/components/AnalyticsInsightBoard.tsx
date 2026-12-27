@@ -204,11 +204,11 @@ export interface AnalyticsInsightBoardProps {
 }
 
 /**
- * 全景访问统计洞察画布（同时支持整空间模式与单资源模式）：
+ * 访问统计洞察画布（同时支持整空间模式与单资源模式）：
  * - 筛选栏（近 24 小时 / 7 天 / 30 天、粒度、资源选择、包含机器人、刷新、CSV 导出）
  * - 5 列连体 KPI 指标条（含正常放行率徽标）
- * - 双舞台：左 3D 交互地球仪，右 全球/中国省级矢量热力分布图与排行联动
- * - 访问状态与健康度分布条
+ * - 双舞台：左 3D 交互地球仪，右 全球/中国省级矢量分布图与固定明细栏
+ * - 访问状态分布条
  * - Recharts 面积趋势图（点击/浏览/下载/受限）
  * - 多维占比、热门资源榜、近期脱敏访问流水
  */
@@ -478,7 +478,7 @@ export function AnalyticsInsightBoard({
         <div className="dash-panel p-8">
           <EmptyState
             kind="error"
-            title="加载全景统计失败"
+            title="加载访问统计失败"
             description={formatApiError(insightsQuery.error)}
             action={
               <Button variant="primary" size="sm" onClick={() => void insightsQuery.refetch()}>
@@ -499,7 +499,7 @@ export function AnalyticsInsightBoard({
       ) : (
         <>
           {/* 5 项连体 KPI 指标条 */}
-          <section className="lk-kpi-strip" data-cols="5" aria-label="全景核心访问指标">
+          <section className="lk-kpi-strip" data-cols="5" aria-label="核心访问指标">
             <div className="lk-kpi-cell">
               <div className="lk-kpi-head">
                 <span className="text-xs font-medium text-[var(--muted)]">有效总访问量</span>
@@ -579,9 +579,9 @@ export function AnalyticsInsightBoard({
             <div className="dash-stage-card flex flex-col gap-3 p-4 xl:col-span-5">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-semibold text-[var(--fg)]">全球访问链路地球仪</h3>
+                  <h3 className="text-sm font-semibold text-[var(--fg)]">全球访客分布</h3>
                   <p className="text-xs text-[var(--muted)]">
-                    拖拽旋转视角，光弧连接访客区域与「{data.edge_node.name_zh}」
+                    拖拽旋转查看各地区访问热点，点击排行可快速定位
                   </p>
                 </div>
                 <span className="lk-tabular shrink-0 rounded-full border border-[var(--line)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] text-[var(--muted)]">
@@ -607,13 +607,13 @@ export function AnalyticsInsightBoard({
             </div>
           </section>
 
-          {/* 访问状态与健康度分布 */}
+          {/* 访问状态分布 */}
           <section className="dash-panel space-y-4 p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-semibold text-[var(--fg)]">访问状态与健康度分布</h3>
+                <h3 className="text-sm font-semibold text-[var(--fg)]">访问状态</h3>
                 <p className="text-xs text-[var(--muted)]">
-                  汇总正常放行、密码验证、待确认、暂停/过期/未生效、阅后即焚耗尽、风控拦截及机器人过滤占比
+                  汇总正常访问、密码验证、暂停失效与拦截占比
                 </p>
               </div>
               <StatusBadge
@@ -672,7 +672,7 @@ export function AnalyticsInsightBoard({
           <section className="dash-panel space-y-3 p-5" aria-label="访问趋势图">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="text-sm font-semibold text-[var(--fg)]">访问量与拦截趋势</h3>
+                <h3 className="text-sm font-semibold text-[var(--fg)]">访问趋势</h3>
                 <p className="text-xs text-[var(--muted)]">点击右侧图例可独立显隐数据序列</p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -801,7 +801,7 @@ export function AnalyticsInsightBoard({
                   params={{ slug: workspaceSlug }}
                   className="text-xs font-medium text-[var(--brand)] no-underline hover:underline"
                 >
-                  管理全部资源 →
+                  管理全部资源
                 </Link>
               </div>
               {data.top_resources.length === 0 ? (

@@ -45,9 +45,20 @@ import { buildScopePrefix, useScope } from "../lib/scope";
 import { formatDateTime, formatRoleLabel, getResourceStatusMeta } from "../lib/resourceStatus";
 import { formatJobStateZh, getEdgeTestUrl } from "../lib/meta";
 
-export function WorkspaceResourcesPage() {
-  const { slug } = useParams({ from: "/w/$slug/resources" });
-  const searchParams = useSearch({ from: "/w/$slug/resources" }) as { handoff?: string };
+export interface WorkspaceResourcesPageProps {
+  mode?: "all" | "links";
+}
+
+export function WorkspaceLinksPage() {
+  return <WorkspaceResourcesPage mode="links" />;
+}
+
+export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageProps = {}) {
+  const isLinksMode = mode === "links";
+  const pageTitle = isLinksMode ? "短链接" : "全部资源";
+  const pageLabel = isLinksMode ? "短链接" : "全部资源";
+  const { slug = "" } = useParams({ strict: false }) as { slug?: string };
+  const searchParams = useSearch({ strict: false }) as { handoff?: string };
   const navigate = useNavigate();
   const { user, workspaces, loading: authLoading, meta: publicMeta } = useAuth();
   const { scope, setWorkspaceScope } = useScope();
@@ -55,7 +66,12 @@ export function WorkspaceResourcesPage() {
   const [rawKeyword, setRawKeyword] = useState("");
   const [debouncedKeyword, setDebouncedKeyword] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
-  const [kindFilter, setKindFilter] = useState<"" | "url" | "file" | "text" | "bio">("");
+  const [kindFilter, setKindFilter] = useState<"" | "url" | "file" | "text" | "bio">(
+    isLinksMode ? "url" : "",
+  );
+  const effectiveKindFilter: "" | "url" | "file" | "text" | "bio" = isLinksMode
+    ? "url"
+    : kindFilter;
   const [domainFilter, setDomainFilter] = useState("");
   const [tagFilter, setTagFilter] = useState("");
   const [folderFilter, setFolderFilter] = useState("");
@@ -131,7 +147,7 @@ export function WorkspaceResourcesPage() {
       "resources",
       {
         q: debouncedKeyword,
-        kind: kindFilter,
+        kind: effectiveKindFilter,
         status: statusFilter,
         domain_id: domainFilter,
         tag: tagFilter,
@@ -144,7 +160,7 @@ export function WorkspaceResourcesPage() {
         wid as string,
         {
           q: debouncedKeyword || undefined,
-          resource_type: kindFilter || undefined,
+          resource_type: effectiveKindFilter || undefined,
           status: statusFilter || undefined,
           domain_id: domainFilter || undefined,
           tag_id: tagFilter || undefined,
@@ -203,7 +219,7 @@ export function WorkspaceResourcesPage() {
 
   if (authLoading) {
     return (
-      <DashboardShell title="资源库" subtitle={`工作空间：${slug}`}>
+      <DashboardShell title={pageTitle} subtitle={`工作空间：${slug}`}>
         <TableSkeleton rows={6} cols={5} />
       </DashboardShell>
     );
@@ -211,11 +227,11 @@ export function WorkspaceResourcesPage() {
 
   if (!user) {
     return (
-      <DashboardShell title="资源库" subtitle={`工作空间：${slug}`}>
+      <DashboardShell title={pageTitle} subtitle={`工作空间：${slug}`}>
         <div className="dash-panel p-8 sm:p-12">
           <EmptyState
             kind="forbidden"
-            title="请先登录以访问资源库"
+            title={`请先登录以访问${pageLabel}`}
             description="所有工作空间与资源列表均需经服务端会话校验后加载。"
             action={
               <Button variant="primary" onClick={() => void navigate({ to: "/login" })}>
@@ -230,7 +246,7 @@ export function WorkspaceResourcesPage() {
 
   if (!currentWorkspace || !wid) {
     return (
-      <DashboardShell title="资源库" subtitle={`工作空间：${slug}`}>
+      <DashboardShell title={pageTitle} subtitle={`工作空间：${slug}`}>
         <div className="dash-panel p-8 sm:p-12">
           <EmptyState
             kind="forbidden"
@@ -239,7 +255,7 @@ export function WorkspaceResourcesPage() {
             action={
               workspaces[0] ? (
                 <Link
-                  to="/w/$slug/resources"
+                  to={isLinksMode ? "/w/$slug/links" : "/w/$slug/resources"}
                   params={{ slug: workspaces[0].slug }}
                   className="lk-btn lk-btn-primary no-underline"
                 >
@@ -259,7 +275,14 @@ export function WorkspaceResourcesPage() {
 
   const items = resourcesQuery.data?.items ?? [];
   const nextCursor = resourcesQuery.data?.next_cursor ?? null;
-  const hasFilters = Boolean(debouncedKeyword || kindFilter || statusFilter || domainFilter || tagFilter || folderFilter);
+  const hasFilters = Boolean(
+    debouncedKeyword ||
+      (!isLinksMode && kindFilter) ||
+      statusFilter ||
+      domainFilter ||
+      tagFilter ||
+      folderFilter,
+  );
   const canWrite = currentWorkspace.role !== "viewer";
 
   const runBatch = async (action: "pause" | "resume" | "delete", ids: string[], clear: () => void) => {
@@ -435,7 +458,7 @@ export function WorkspaceResourcesPage() {
 
   return (
     <DashboardShell
-      title="资源库"
+      title={pageTitle}
       subtitle={`${currentWorkspace.name}（${formatRoleLabel(currentWorkspace.role)}）`}
       actions={
         <div className="flex w-full flex-col gap-3">
@@ -443,30 +466,32 @@ export function WorkspaceResourcesPage() {
             <div className="w-full sm:w-64">
               <TextInput
                 type="search"
-                aria-label="搜索资源"
-                placeholder="搜索标题、短网址或别名…"
+                aria-label={isLinksMode ? "搜索短链接" : "搜索资源"}
+                placeholder={isLinksMode ? "搜索短链标题、网址或别名…" : "搜索标题、短网址或别名…"}
                 value={rawKeyword}
                 onChange={(e) => setRawKeyword(e.target.value)}
               />
             </div>
 
-            <div className="w-[calc(50%-4px)] sm:w-28">
-              <Select
-                aria-label="按类型筛选"
-                value={kindFilter}
-                onChange={(e) => {
-                  setKindFilter(e.target.value as "" | "url" | "file" | "text" | "bio");
-                  setCursorStack([]);
-                  setCurrentCursor(undefined);
-                }}
-              >
-                <option value="">全部类型</option>
-                <option value="url">短网址</option>
-                <option value="file">文件</option>
-                <option value="text">文本</option>
-                <option value="bio">个人主页</option>
-              </Select>
-            </div>
+            {!isLinksMode ? (
+              <div className="w-[calc(50%-4px)] sm:w-28">
+                <Select
+                  aria-label="按类型筛选"
+                  value={kindFilter}
+                  onChange={(e) => {
+                    setKindFilter(e.target.value as "" | "url" | "file" | "text" | "bio");
+                    setCursorStack([]);
+                    setCurrentCursor(undefined);
+                  }}
+                >
+                  <option value="">全部类型</option>
+                  <option value="url">短网址</option>
+                  <option value="file">文件</option>
+                  <option value="text">文本</option>
+                  <option value="bio">个人主页</option>
+                </Select>
+              </div>
+            ) : null}
 
             <div className="w-[calc(50%-4px)] sm:w-32">
               <Select
@@ -564,7 +589,7 @@ export function WorkspaceResourcesPage() {
                   setDrawerOpen(true);
                 }}
               >
-                新建短网址
+                {isLinksMode ? "新建短链接" : "新建短网址"}
               </Button>
             </div>
           </div>
@@ -723,7 +748,7 @@ export function WorkspaceResourcesPage() {
         {/* 桌面表格（使用 @linketic/ui DataTable，批量勾选严格限定当前页） */}
         <div className="hidden md:block">
           <DataTable
-            caption="工作空间资源列表"
+            caption={isLinksMode ? "工作空间短链接列表" : "工作空间资源列表"}
             rows={items}
             columns={columns}
             loading={resourcesQuery.isLoading}
@@ -745,7 +770,7 @@ export function WorkspaceResourcesPage() {
                   onClick={() => {
                     setRawKeyword("");
                     setDebouncedKeyword("");
-                    setKindFilter("");
+                    if (!isLinksMode) setKindFilter("");
                     setStatusFilter("");
                     setDomainFilter("");
                     setTagFilter("");
@@ -831,7 +856,18 @@ export function WorkspaceResourcesPage() {
             </div>
           ) : items.length === 0 ? (
             <div className="p-6">
-              <EmptyState kind={hasFilters ? "no-match" : "empty"} description={hasFilters ? "未找到符合当前筛选条件的资源。" : "点击右上角「新建短网址」创建第一条链接。"} />
+              <EmptyState
+                kind={hasFilters ? "no-match" : "empty"}
+                description={
+                  hasFilters
+                    ? isLinksMode
+                      ? "未找到符合当前筛选条件的短链接。"
+                      : "未找到符合当前筛选条件的资源。"
+                    : isLinksMode
+                      ? "点击右上角「新建短链接」创建第一条短链。"
+                      : "点击右上角「新建短网址」创建第一条链接。"
+                }
+              />
             </div>
           ) : (
             <>

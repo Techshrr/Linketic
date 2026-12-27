@@ -19,7 +19,7 @@
     color: var(--muted);
   }
 
-  /* -------- 5 列连体 KPI 指标条（全景统计画布专用） -------- */
+  /* -------- 5 列连体 KPI 指标条（访问统计画布专用） -------- */
   .lk-kpi-strip[data-cols="5"] {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
@@ -160,12 +160,7 @@
       background-color 150ms var(--ease-out),
       border-color 150ms var(--ease-out),
       color 150ms var(--ease-out),
-      box-shadow 150ms var(--ease-out),
-      transform 140ms var(--ease-out);
-  }
-
-  .dash-nav-link:active {
-    transform: scale(0.97);
+      box-shadow 150ms var(--ease-out);
   }
 
   .dash-nav-link[data-active="true"] {
@@ -208,10 +203,6 @@
     cursor: default;
   }
 
-  .dash-nav-link[aria-disabled="true"]:active {
-    transform: none;
-  }
-
   .dash-sidebar-meta {
     display: flex;
     align-items: center;
@@ -236,12 +227,7 @@
     transition:
       border-color 150ms var(--ease-out),
       background-color 150ms var(--ease-out),
-      box-shadow 150ms var(--ease-out),
-      transform 140ms var(--ease-out);
-  }
-
-  .dash-quick-link:active {
-    transform: scale(0.97);
+      box-shadow 150ms var(--ease-out);
   }
 
   @media (hover: hover) and (pointer: fine) {
@@ -402,33 +388,35 @@
     display: none;
   }
 
-  /* -------- 登录与认证页：光学背景场 + 精炼玻璃卡片 -------- */
+  /* -------- 登录与认证页：微光 + 建筑细网格舞台 + Framed 外画框 -------- */
   .dash-auth-shell {
     position: relative;
     min-height: 100vh;
     display: flex;
     flex-direction: column;
     overflow-x: clip;
-    background-color: #f4f6f9;
+    background-color: #edf2f8;
     background-image:
-      radial-gradient(ellipse 72% 48% at 50% -12%, rgba(37, 99, 235, 0.085), transparent 70%),
-      radial-gradient(ellipse 46% 36% at 88% 12%, rgba(79, 70, 229, 0.05), transparent 72%),
-      linear-gradient(to right, rgba(15, 23, 42, 0.032) 1px, transparent 1px),
-      linear-gradient(to bottom, rgba(15, 23, 42, 0.032) 1px, transparent 1px);
-    background-size: 100% 100%, 100% 100%, 40px 40px, 40px 40px;
-    background-position: 0 0, 0 0, center top, center top;
+      radial-gradient(ellipse 74% 52% at 50% -10%, rgba(37, 99, 235, 0.12), transparent 70%),
+      radial-gradient(ellipse 52% 40% at 88% 14%, rgba(79, 70, 229, 0.08), transparent 72%),
+      radial-gradient(ellipse 46% 36% at 12% 84%, rgba(14, 165, 233, 0.075), transparent 72%),
+      linear-gradient(to right, rgba(15, 23, 42, 0.042) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(15, 23, 42, 0.042) 1px, transparent 1px);
+    background-size: 100% 100%, 100% 100%, 100% 100%, 40px 40px, 40px 40px;
+    background-position: 0 0, 0 0, 0 0, center top, center top;
     color: var(--fg);
   }
 
   [data-theme="dark"] .dash-auth-shell {
     background-color: #08090a;
     background-image:
-      radial-gradient(ellipse 68% 42% at 50% -10%, rgba(59, 130, 246, 0.16), transparent 68%),
-      radial-gradient(ellipse 40% 28% at 75% 4%, rgba(99, 102, 241, 0.08), transparent 70%),
-      linear-gradient(to right, rgba(255, 255, 255, 0.032) 1px, transparent 1px),
-      linear-gradient(to bottom, rgba(255, 255, 255, 0.032) 1px, transparent 1px);
-    background-size: 100% 100%, 100% 100%, 40px 40px, 40px 40px;
-    background-position: 0 0, 0 0, center top, center top;
+      radial-gradient(ellipse 68% 44% at 50% -10%, rgba(59, 130, 246, 0.18), transparent 68%),
+      radial-gradient(ellipse 42% 30% at 78% 6%, rgba(99, 102, 241, 0.09), transparent 70%),
+      radial-gradient(ellipse 38% 30% at 14% 88%, rgba(14, 165, 233, 0.06), transparent 72%),
+      linear-gradient(to right, rgba(255, 255, 255, 0.036) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, 0.036) 1px, transparent 1px);
+    background-size: 100% 100%, 100% 100%, 100% 100%, 40px 40px, 40px 40px;
+    background-position: 0 0, 0 0, 0 0, center top, center top;
   }
 
   .dash-auth-header {
@@ -440,10 +428,10 @@
     align-items: center;
     justify-content: space-between;
     padding: 0 24px;
-    background: color-mix(in srgb, #f4f6f9 78%, transparent);
+    background: color-mix(in srgb, #edf2f8 78%, transparent);
     -webkit-backdrop-filter: blur(12px);
     backdrop-filter: blur(12px);
-    border-bottom: 1px solid var(--line);
+    border-bottom: 1px solid rgba(15, 23, 42, 0.08);
   }
 
   [data-theme="dark"] .dash-auth-header {
@@ -451,32 +439,53 @@
     border-bottom-color: rgba(255, 255, 255, 0.07);
   }
 
+  /* Dub / Clerk 风格 Framed 外画框包裹纯白内卡 */
+  .dash-auth-frame {
+    position: relative;
+    width: 100%;
+    max-width: 472px;
+    padding: 6px;
+    border-radius: 20px;
+    border: 1px solid rgba(15, 23, 42, 0.09);
+    background: rgba(255, 255, 255, 0.56);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.88),
+      0 24px 60px -24px rgba(15, 23, 42, 0.18),
+      0 6px 16px -6px rgba(15, 23, 42, 0.07);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+  }
+
+  [data-theme="dark"] .dash-auth-frame {
+    border-color: rgba(255, 255, 255, 0.09);
+    background: rgba(255, 255, 255, 0.035);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.08),
+      0 28px 68px -20px rgba(0, 0, 0, 0.8),
+      0 6px 18px -6px rgba(0, 0, 0, 0.45);
+  }
+
   .dash-auth-card {
     position: relative;
     width: 100%;
-    max-width: 460px;
-    background: rgba(255, 255, 255, 0.94);
-    border: 1px solid rgba(15, 23, 42, 0.09);
-    border-radius: 16px;
+    background: #ffffff;
+    border: 1px solid rgba(15, 23, 42, 0.085);
+    border-radius: 14px;
     box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.95),
-      0 20px 50px -20px rgba(15, 23, 42, 0.14),
-      0 4px 12px -4px rgba(15, 23, 42, 0.05);
-    padding: 32px;
-    -webkit-backdrop-filter: blur(14px);
-    backdrop-filter: blur(14px);
+      inset 0 1px 0 rgba(255, 255, 255, 0.96),
+      0 2px 6px rgba(15, 23, 42, 0.04);
+    padding: 30px 30px 28px;
   }
 
   [data-theme="dark"] .dash-auth-card {
-    background: rgba(16, 19, 25, 0.92);
-    border-color: rgba(255, 255, 255, 0.095);
+    background: #101319;
+    border-color: rgba(255, 255, 255, 0.085);
     box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.08),
-      0 24px 60px -16px rgba(0, 0, 0, 0.75),
-      0 4px 14px -4px rgba(0, 0, 0, 0.4);
+      inset 0 1px 0 rgba(255, 255, 255, 0.065),
+      0 2px 8px rgba(0, 0, 0, 0.35);
   }
 
-  /* 统一高质感社交按钮（告别 Google renderButton 白底 iframe） */
+  /* 统一高质感社交按钮（同行等宽、深色图标清晰无白底、零缩放模糊） */
   .dash-social-btn {
     display: inline-flex;
     height: 42px;
@@ -500,8 +509,7 @@
     transition:
       background-color 150ms var(--ease-out),
       border-color 150ms var(--ease-out),
-      box-shadow 150ms var(--ease-out),
-      transform 140ms var(--ease-out);
+      box-shadow 150ms var(--ease-out);
   }
 
   [data-theme="dark"] .dash-social-btn {
@@ -525,7 +533,11 @@
   }
 
   .dash-social-btn:active:not(:disabled) {
-    transform: scale(0.97);
+    background: #f1f5f9;
+  }
+
+  [data-theme="dark"] .dash-social-btn:active:not(:disabled) {
+    background: #1f2634;
   }
 
   .dash-social-btn:disabled {
@@ -533,7 +545,7 @@
     cursor: not-allowed;
   }
 
-  /* -------- 全景统计中心：地球仪与地图舞台 -------- */
+  /* -------- 访问统计中心：地球仪与地图舞台 -------- */
   .dash-stage-card {
     position: relative;
     overflow: hidden;
@@ -551,14 +563,16 @@
   .dash-globe-well {
     position: relative;
     border-radius: 12px;
-    background: radial-gradient(ellipse 75% 75% at 50% 48%, rgba(37, 99, 235, 0.065), rgba(241, 245, 249, 0.55) 68%, transparent);
-    border: 1px solid var(--line);
+    background:
+      radial-gradient(ellipse 74% 72% at 50% 50%, rgba(37, 99, 235, 0.12), rgba(235, 241, 250, 0.85) 68%, #e4ebf6 100%);
+    border: 1px solid rgba(15, 23, 42, 0.085);
     overflow: hidden;
   }
 
   [data-theme="dark"] .dash-globe-well {
-    background: radial-gradient(ellipse 75% 75% at 50% 48%, rgba(59, 130, 246, 0.11), rgba(8, 11, 17, 0.72) 70%);
-    border-color: rgba(255, 255, 255, 0.065);
+    background:
+      radial-gradient(ellipse 72% 72% at 50% 50%, rgba(59, 130, 246, 0.16), rgba(9, 13, 22, 0.92) 70%, #070a11 100%);
+    border-color: rgba(255, 255, 255, 0.075);
   }
 
   .dash-map-tooltip {
@@ -696,12 +710,6 @@
     .dash-social-btn {
       transition-property: color, background-color, border-color, opacity;
       transition-duration: 120ms;
-    }
-
-    .dash-nav-link:active,
-    .dash-quick-link:active,
-    .dash-social-btn:active {
-      transform: none;
     }
   }
 
