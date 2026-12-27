@@ -41,7 +41,7 @@ export function SiteStatusBanners({ meta }: { meta?: PublicMeta | null }) {
   if (!showMaintenance && !showAnnouncement) return null;
 
   return (
-    <div className="flex flex-col">
+    <div className="dash-status-banners flex flex-col">
       {showMaintenance ? (
         <AnnouncementBanner
           variant="maintenance"
@@ -273,6 +273,22 @@ export function DashboardShell({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [drawerOpen]);
 
+  // 切回标签页时兜底清理可能残留的 body 滚动锁（无活动对话框却仍为 hidden）
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "visible") return;
+      const hasDialog = Boolean(
+        document.querySelector('[role="dialog"], [role="alertdialog"]'),
+      );
+      if (!hasDialog && document.body.style.overflow === "hidden") {
+        document.body.style.overflow = "";
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, []);
+
   const wsRoute = (to: string, extraMatches?: string[]): Pick<NavItem, "to" | "params" | "matchPrefixes" | "stageNote"> =>
     activeSlug
       ? {
@@ -346,12 +362,21 @@ export function DashboardShell({
           className="dash-nav-link"
           data-active={isActive ? "true" : undefined}
           aria-current={isActive ? "page" : undefined}
+          title={item.label}
+          aria-label={
+            item.badge && item.badge > 0
+              ? `${item.label}（${item.badge} 条未读）`
+              : item.label
+          }
         >
           <Icon name={item.icon} size={17} />
-          <span className="dash-nav-label flex flex-1 items-center justify-between gap-2 truncate">
+          {item.badge && item.badge > 0 ? (
+            <span className="dash-nav-badge-dot" aria-hidden="true" />
+          ) : null}
+          <span className="dash-nav-label">
             <span className="truncate">{item.label}</span>
             {item.badge && item.badge > 0 ? (
-              <span className="lk-tabular rounded-full bg-[var(--tone-blue-bg)] px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-[var(--tone-blue-fg)]">
+              <span className="lk-tabular shrink-0 rounded-full bg-[var(--tone-blue-bg)] px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-[var(--tone-blue-fg)]">
                 {item.badge > 99 ? "99+" : item.badge}
               </span>
             ) : null}
@@ -365,17 +390,18 @@ export function DashboardShell({
         key={item.label}
         className="dash-nav-link"
         aria-disabled="true"
+        aria-label={item.label}
         title={
           !hasWorkspace
-            ? "当前账号暂无可用工作空间，请先刷新同步空间"
-            : `计划于 ${item.stageNote ?? "后续阶段"} 开放`
+            ? `${item.label}（当前账号暂无可用工作空间，请先刷新同步空间）`
+            : `${item.label}（计划于 ${item.stageNote ?? "后续阶段"} 开放）`
         }
       >
         <Icon name={item.icon} size={17} />
-        <span className="dash-nav-label flex flex-1 items-center justify-between gap-2">
-          <span>{item.label}</span>
+        <span className="dash-nav-label">
+          <span className="truncate">{item.label}</span>
           {hasWorkspace && item.stageNote ? (
-            <span className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--muted)]">
+            <span className="shrink-0 rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--muted)]">
               {item.stageNote}
             </span>
           ) : null}
@@ -449,12 +475,25 @@ export function DashboardShell({
                 value={activeSlug}
                 onChange={(e) => {
                   const nextSlug = e.target.value;
-                  if (nextSlug) {
-                    void navigate({
-                      to: "/w/$slug/resources",
-                      params: { slug: nextSlug },
+                  if (!nextSlug) return;
+                  if (/^\/w\/[^/]+\/billing\/?$/.test(pathname)) {
+                    const params = new URLSearchParams(window.location.search);
+                    const nextSearch: Record<string, string> = {};
+                    params.forEach((value, key) => {
+                      const trimmed = value.trim();
+                      if (trimmed) nextSearch[key] = trimmed;
                     });
+                    void navigate({
+                      to: "/w/$slug/billing",
+                      params: { slug: nextSlug },
+                      search: nextSearch as never,
+                    });
+                    return;
                   }
+                  void navigate({
+                    to: "/w/$slug/resources",
+                    params: { slug: nextSlug },
+                  });
                 }}
               >
                 {workspaces.map((ws) => (
@@ -527,7 +566,7 @@ export function DashboardShell({
         <div className="dash-panel-frame">
           <SiteStatusBanners meta={meta} />
           <header className="dash-topbar">
-            <div className="flex min-w-0 items-center gap-3">
+            <div className="flex flex-1 min-w-0 items-center gap-3">
               <button
                 type="button"
                 className="lk-icon-btn dash-mobile-trigger"
@@ -537,7 +576,7 @@ export function DashboardShell({
               >
                 <Menu size={20} strokeWidth={1.8} aria-hidden="true" />
               </button>
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <h1 className="truncate text-[15px] font-semibold tracking-tight text-[var(--fg)]">
                   {title}
                 </h1>
@@ -561,7 +600,7 @@ export function DashboardShell({
                 return (
                   <Link
                     to="/account/profile"
-                    className={`lk-user-chip hidden max-w-[232px] md:inline-flex ${
+                    className={`lk-user-chip hidden max-w-[148px] md:inline-flex lg:max-w-[220px] ${
                       isWarning
                         ? "border-[var(--tone-amber-border)] bg-[var(--tone-amber-bg)] text-[var(--tone-amber-fg)]"
                         : ""
@@ -573,7 +612,7 @@ export function DashboardShell({
                       {avatarChar}
                     </span>
                     <span
-                      className={`lk-user-chip-name max-w-[180px] ${
+                      className={`lk-user-chip-name min-w-0 max-w-[96px] lg:max-w-[168px] ${
                         isWarning ? "text-[var(--tone-amber-fg)]" : ""
                       }`}
                     >
@@ -608,6 +647,7 @@ export function DashboardShell({
                 <Button
                   variant="ghost"
                   size="sm"
+                  className="shrink-0 whitespace-nowrap"
                   pending={loggingOut}
                   loadingLabel="退出中…"
                   onClick={() => void handleLogout()}
@@ -617,7 +657,7 @@ export function DashboardShell({
               ) : (
                 <Link
                   to="/login"
-                  className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
+                  className="lk-btn lk-btn-secondary lk-btn-sm shrink-0 whitespace-nowrap no-underline"
                 >
                   登录
                 </Link>

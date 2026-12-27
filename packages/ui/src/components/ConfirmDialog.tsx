@@ -29,6 +29,8 @@ export interface ConfirmDialogProps {
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+let scrollLockCount = 0;
+
 export function ConfirmDialog({
   open,
   onOpenChange,
@@ -52,6 +54,19 @@ export function ConfirmDialog({
   const cancelBtnRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
+  // 独立引用计数锁定 body 滚动，避免多弹窗嵌套或路由切换导致 body 永久锁死
+  useEffect(() => {
+    if (!open || typeof document === "undefined") return;
+    scrollLockCount += 1;
+    document.body.style.overflow = "hidden";
+    return () => {
+      scrollLockCount = Math.max(0, scrollLockCount - 1);
+      if (scrollLockCount === 0) {
+        document.body.style.overflow = "";
+      }
+    };
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
 
@@ -62,9 +77,6 @@ export function ConfirmDialog({
     const raf = requestAnimationFrame(() => {
       cancelBtnRef.current?.focus();
     });
-
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -98,7 +110,6 @@ export function ConfirmDialog({
     return () => {
       cancelAnimationFrame(raf);
       document.removeEventListener("keydown", handleKeyDown);
-      document.body.style.overflow = prevOverflow;
       previousFocusRef.current?.focus?.();
     };
   }, [open, onOpenChange, pending]);
