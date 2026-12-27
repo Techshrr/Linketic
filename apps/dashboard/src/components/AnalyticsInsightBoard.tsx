@@ -145,6 +145,24 @@ function formatKindMeta(kind: string): { label: string; icon: IconName; chip: st
   }
 }
 
+/** N05：显式按 UTC 格式化状态条时间戳，与界面「UTC 口径」标注严格一致 */
+function formatUtcDateTime(raw: string): string {
+  const dt = new Date(raw);
+  if (Number.isNaN(dt.getTime())) return raw;
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "UTC",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(dt);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  const hh = get("hour") === "24" ? "00" : get("hour");
+  return `${get("year")}/${get("month")}/${get("day")} ${hh}:${get("minute")}`;
+}
+
 /** N05：显式按 UTC 格式化横轴刻度，保证不同浏览器时区/夏令时/跨年完全一致 */
 function formatChartAxisTick(rawKey: string, interval: IntervalMode): string {
   const s = (rawKey ?? "").trim();
@@ -503,7 +521,7 @@ export function AnalyticsInsightBoard({
         <div className="flex items-center gap-2">
           {data?.as_of ? (
             <span className="lk-tabular hidden text-[11.5px] text-[var(--muted)] lg:inline">
-              更新于 {formatDateTime(data.as_of)} · UTC 口径
+              更新于 {formatUtcDateTime(data.as_of)} · UTC 口径
             </span>
           ) : null}
           <Button
