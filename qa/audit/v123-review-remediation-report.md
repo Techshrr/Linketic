@@ -93,5 +93,34 @@
   1. 备份并校验：`sudo /opt/linketic/ops/linketicctl backup` → `sudo /opt/linketic/ops/linketicctl verify-backup <BACKUP_DIR>`。
   2. 下载并校验 `linketic-v1.2.4-linux-amd64.tar.gz` 后执行 `sudo /opt/linketic/ops/linketicctl upgrade --package /opt/linketic-pkg/linketic-v1.2.4-linux-amd64.tar.gz --sha256 <64位哈希>`。
 - **安全回退（`v1.2.4 → v1.2.3` 或 `v1.2.2`）**：
-  - Docker：`bash ./docker-ctl.sh rollback linketic/linketic:1.2.3`（或 `1.2.2`；脚本会先核验 Schema 兼容窗口并按目标版本执行严格 TLS 探针，**绝不清卷**）。
+  - Docker：`bash ./docker-ctl.sh rollback linketic/linketic:1.2.3`（或 `1.2.2`；脚本会先核验有方向 Schema 兼容窗口并按目标版本执行严格 TLS 探针，**绝不清卷**）。
   - 原生：`sudo /opt/linketic/ops/linketicctl rollback <BACKUP_DIR>`（如遇不兼容 Schema 标注，须停写并按第 11 章人工核对恢复数据库）。
+
+---
+
+## 七、PR #17（`5b39bcb`）审阅补修 R1–R6 闭环记录（2026-12-28）
+
+基于 `5b39bcbd5a9a30c77db0dda6e9837d9324a29e52` 沿用 PR #17 原分支 `fix/v1.2.3-review-remediation` 严格限定修复 **R1–R6**（保留全部既有页面、骨架屏、业务逻辑、测试及历史迁移 `001`–`010`），经独立验证者 `qa-pr17-r1-r6` 使用新打包成品（`commit=80d9395`）完成 **8/8 PASS（结论 GO）**。
+
+| 编号 | 级别 | 修复前失败证据（TDD 红态） | 修复摘要与文件 | 修复后实测与独立 QA 证据 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| **R1** | P1 | `test_docker_ctl_pr17_r1_r6.mjs` 首跑：坏 DSN 未 fail-closed 跳过来源核对并改写 `.env` 为 `1.2.4`；外接同名异主机归档默认放行（exit 0） | `ops/docker/base/docker-ctl.sh`：`verify_backup_artifact` 在 `upgrade` 下目标解析严格 fail-closed；`builtin` 与 `external` 均默认强核对 `mode`/`database`/`source_host`/`source_port`；新增 `--allow-source <host:port>` / `ALLOW_BACKUP_SOURCE`（支持 IPv6）与 `ALLOW_BACKUP_SOURCE_MISMATCH=YES` | 干净解包 `linux`/`bt`/`1panel` 三套 + 真实隔离 PG 实测：异主机/异端口/缺 DSN/坏 DSN/错 `--allow-source` 均中止（`.env` 原样、零 `init`）；同源与精确 `--allow-source` 真实升级至 `1.2.4` 通过；`verify-backup --standalone` 可用 | **PASS** |
+| **R2** | P1 | 基线 `DB v0 → 1.2.3 (v10)` 命中旧 `cur_schema <= img_schema` 放行并改写 `.env` | `ops/docker/base/docker-ctl.sh`：`check_rollback_compatibility` 改为严格有方向判断（仅 `cur==img` 与 `10→9` 放行；`cur<img` 提示走 `upgrade` 迁移；`cur>img` 窗口外提示人工恢复） | 真实 PG + 真实镜像实测 `0→10`、`9→10`、`11→10` 均切换前中止（`.env` 原样、零容器重建）；`10→10`（`1.2.2`）与 `10→9`（`1.2.1`）放行 | **PASS** |
+| **R3** | P2 | 基线 `ALLOW_GATEWAY_MODE_SWITCH=YES USE_GATEWAY=0 restart` 放行（exit 0）并持久化改写 `.env` | `ops/docker/base/docker-ctl.sh`：`restart` 永久禁改 `.env`（冲突必拒并提示 `up`/`apply-domain`）；`up`/`apply-domain` 切换持久化前建 `0600` `.env` 备份，失败自动还原 | 双向 `restart` 冲突（含 `ALLOW_GATEWAY_MODE_SWITCH=YES`）均 exit 1 且 `.env` 原样；`restart worker` 正常；真实端口占用触发 `up` 切换失败后 `.env` 逐字节自动还原为 `GATEWAY_MODE=tls` | **PASS** |
+| **R4** | P2 | 基线运行 `tls` + `USE_GATEWAY=1` + 旧默认 `.env=internal` 时 `check` 硬报错（exit 1）；第 12 章缺先核实运行模式步骤 | `ops/docker/base/docker-ctl.sh` + `docs/operator/12-upgrade-and-rollback.md`：保留全部真实冲突拦截；窄范围仅对「运行 `tls` + 显式 `USE_GATEWAY=1` + `.env=internal` + 存在 overlay」允许对齐（`up`/`upgrade`/`apply-domain`/`rollback` 备份写入，`check` 只读警告，`restart` 拒改） | 实测 `check` 只读警告、`restart` 拒绝、`up`/`upgrade` 对齐写回 `GATEWAY_MODE=tls` 并过严格 TLS 探针；初次启动持久化通过；未传/传 `0` 真实冲突仍拦截 | **PASS** |
+| **R5** | P2 | 基线 `test_operator_manual_b3_sync.mjs`：`1.2.4` 第 5.3 节仍出现错指 `linketic/linketic:1.1.9` | `scripts/build-operator-manual.mjs` 移除统一覆盖回滚命令的 3 段破坏性正则；`scripts/release-manifest.mjs` 保留导出语义说明；同步全部 `docs/operator/*.md` 保留精确 `1.2.3`/`1.2.2` 标签 | 新生成 `Linketic-v1.2.4-operator-manual-zh.html` 全文 9 处 `rollback` 与 3 处 `LINKETIC_IMAGE` 回退均与正文一致、零错指 `1.1.9`；抽测 `1.2.5`/`1.2.6`/`9.9.9` 均保留 `1.2.3`/`1.2.2` 且零污染历史起点 Schema | **PASS** |
+| **R6** | P2 | 基线 `check-empty-db` 与 `--require-empty` 不存在；第 11 章含未指定 `-f` 的裸 `docker compose --env-file .env exec -T postgres` | `ops/docker/base/docker-ctl.sh` 新增 `check-empty-db` 与 `restore --require-empty`；`docs/operator/11-backup-restore-migration.md` 首推 `check-empty-db` 并分别列出 Linux/宝塔/1Panel 显式 `-f` + `-p` 命令 | 手册第 11 章裸命令计数 `0`；干净解包 `linux`/`bt`/`1panel` 逐套实跑空库 exit 0、非空库 exit 1、`restore --require-empty` 非空拒覆盖/清空还原成功、认证失败与停机均 fail-closed | **PASS** |
+
+### 补修后全量回归与新发行候选包（`commit=80d9395`）
+
+- `node --test tests/release/test_docker_ctl_pr17_r1_r6.mjs tests/release/test_docker_ctl_02_03_04.mjs tests/release/test_docker_ctl_a1_a2_a3_b1.mjs`：**19 pass / 0 fail / 0 skipped**（内部 `02_03_04` 16/16 + `a1_a2_a3_b1` 10/10 + `pr17_r1_r6` 8/8）
+- `node --test tests/release/test_operator_manual_01.mjs tests/release/test_operator_manual_b3_sync.mjs`：**10 pass / 0 fail / 0 skipped**
+- `node --experimental-strip-types --test apps/dashboard/src/lib/planIntent.test.ts`：**7 pass / 0 fail / 0 skipped**
+- `node tests/e2e/v123-fe-remediation.mjs`：**14 pass / 0 fail / 0 skipped**（A4 4/4、B2 6/6、骨架屏 4/4）
+- `node tests/contract/route_parity_check.mjs` & `node tests/security/m0_static_audit.mjs`：**PASS（0 阻断）**
+- **完整隔离升级/回退/恢复闭环（`qa-pr17-r1-r6`）**：随机隔离网络 + 临时 PG + tag `v1.2.2` 无 `/_gw/healthz` 模板 + 本地自签 CA（禁 `-k`），完成 `1.2.2 → 1.2.4`（`mode=tls`、`200 ok`、`/runtime-config.js`、短链 `302`）→ `1.2.4 → 1.2.2`（`mode=tls-legacy`、卷保留、短链 `302`）→ `backup → verify-backup → check-empty-db → restore --require-empty`（数据标记与短链 `302` 全恢复），清理后零残留容器/网络/卷。
+- **新候选产物哈希（`commit=80d9395`）**：
+  - `dist/releases/linketic-v1.2.4-linux-amd64.tar.gz`：`c4a5335c35e5f317861ac5d5cf8960dc3f16ac3b2562e7bfd03a7183aa95b03f`
+  - `dist/releases/Linketic-v1.2.4-operator-manual-zh.html`：`588fab81ac179f5d5a8c8f81c6948a5277f50849fa78be93184cbf7e5f161c7b`
+  - `dist/docker/SHA256SUMS`（3/3 OK）与 `dist/releases/SHA256SUMS`（2/2 OK）均已复验一致。
+- **仍未覆盖范围**：公网 `80/443` 真实 ACME、真机宝塔/1Panel UI、远程 `systemd` + `linketicctl upgrade` 实机替换、真实 SMTP/SES 发信、真实 OAuth 与 Stripe 实卡扣款。
