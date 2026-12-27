@@ -58,26 +58,31 @@
   --danger: #dc2626;
   --on-danger: #ffffff;
 
-  /* 5 套精准语义色微底令牌（适合 18px 图标微底与高对比文字色，WCAG AA ≥ 4.5:1） */
-  --tone-blue-bg: #eff6ff;
-  --tone-blue-border: rgba(37, 99, 235, 0.18);
+  /* 5 套精准语义色微底令牌（Linear/Stripe 级干净通透微底、高对比文字与清晰点色，WCAG AA ≥ 4.5:1） */
+  --tone-blue-bg: #eef5ff;
+  --tone-blue-border: rgba(37, 99, 235, 0.20);
   --tone-blue-fg: #1d4ed8;
+  --tone-blue-dot: #2563eb;
 
-  --tone-green-bg: #f0fdf4;
-  --tone-green-border: rgba(21, 128, 61, 0.18);
-  --tone-green-fg: #15803d;
+  --tone-green-bg: #eefaf2;
+  --tone-green-border: rgba(22, 163, 74, 0.20);
+  --tone-green-fg: #166534;
+  --tone-green-dot: #16a34a;
 
-  --tone-amber-bg: #fffbeb;
-  --tone-amber-border: rgba(180, 83, 9, 0.20);
-  --tone-amber-fg: #92400e;
+  --tone-amber-bg: #fdf6ee;
+  --tone-amber-border: rgba(217, 119, 6, 0.24);
+  --tone-amber-fg: #9a3412;
+  --tone-amber-dot: #d97706;
 
   --tone-red-bg: #fef2f2;
-  --tone-red-border: rgba(220, 38, 38, 0.18);
+  --tone-red-border: rgba(220, 38, 38, 0.20);
   --tone-red-fg: #b91c1c;
+  --tone-red-dot: #dc2626;
 
-  --tone-purple-bg: #f5f3ff;
-  --tone-purple-border: rgba(109, 40, 217, 0.18);
-  --tone-purple-fg: #6d28d9;
+  --tone-purple-bg: #f4f2ff;
+  --tone-purple-border: rgba(124, 58, 237, 0.20);
+  --tone-purple-fg: #5b21b6;
+  --tone-purple-dot: #7c3aed;
 
   /* 可控丝绸光感舞台变量（克制低饱和氛围光，无赛博霓虹） */
   --stage-glow-primary: radial-gradient(
@@ -242,26 +247,31 @@
   --danger: #f87171;
   --on-danger: #ffffff;
 
-  /* 深色 5 套精准语义色微底令牌（均 ≥ 4.5:1） */
-  --tone-blue-bg: rgba(59, 130, 246, 0.14);
-  --tone-blue-border: rgba(96, 165, 250, 0.24);
+  /* 深色 5 套精准语义色微底令牌（干净低饱和微底、清晰边线与高饱和语义点色，均 ≥ 4.5:1） */
+  --tone-blue-bg: rgba(59, 130, 246, 0.12);
+  --tone-blue-border: rgba(96, 165, 250, 0.26);
   --tone-blue-fg: #93c5fd;
+  --tone-blue-dot: #60a5fa;
 
-  --tone-green-bg: rgba(34, 197, 94, 0.13);
-  --tone-green-border: rgba(74, 222, 128, 0.22);
+  --tone-green-bg: rgba(34, 197, 94, 0.11);
+  --tone-green-border: rgba(74, 222, 128, 0.24);
   --tone-green-fg: #86efac;
+  --tone-green-dot: #4ade80;
 
-  --tone-amber-bg: rgba(245, 158, 11, 0.13);
-  --tone-amber-border: rgba(251, 191, 36, 0.22);
-  --tone-amber-fg: #fcd34d;
+  --tone-amber-bg: rgba(245, 158, 11, 0.11);
+  --tone-amber-border: rgba(251, 191, 36, 0.24);
+  --tone-amber-fg: #fdba74;
+  --tone-amber-dot: #fbbf24;
 
-  --tone-red-bg: rgba(239, 68, 68, 0.13);
-  --tone-red-border: rgba(248, 113, 113, 0.24);
+  --tone-red-bg: rgba(239, 68, 68, 0.12);
+  --tone-red-border: rgba(248, 113, 113, 0.26);
   --tone-red-fg: #fca5a5;
+  --tone-red-dot: #f87171;
 
-  --tone-purple-bg: rgba(139, 92, 246, 0.14);
-  --tone-purple-border: rgba(167, 139, 250, 0.24);
+  --tone-purple-bg: rgba(139, 92, 246, 0.13);
+  --tone-purple-border: rgba(167, 139, 250, 0.26);
   --tone-purple-fg: #c4b5fd;
+  --tone-purple-dot: #a78bfa;
 
   /* 深色可控丝绸光感舞台变量 */
   --stage-glow-primary: radial-gradient(

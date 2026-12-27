@@ -99,12 +99,20 @@ export function ThemeToggle({ className }: ThemeToggleProps) {
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    const synced = readSyncedTheme();
+    const domAttr =
+      typeof document !== "undefined"
+        ? document.documentElement.getAttribute("data-theme")
+        : null;
+    const synced: ThemeMode =
+      domAttr === "dark" || domAttr === "light" ? domAttr : readSyncedTheme();
+
     setTheme(synced);
-    if (typeof document !== "undefined") {
+    if (typeof document !== "undefined" && domAttr !== synced) {
       document.documentElement.setAttribute("data-theme", synced);
     }
-    syncThemeCookie(synced);
+    if (domAttr !== "dark" && domAttr !== "light") {
+      syncThemeCookie(synced);
+    }
     setMounted(true);
 
     if (typeof window === "undefined") return;
@@ -127,16 +135,38 @@ export function ThemeToggle({ className }: ThemeToggleProps) {
       }
     };
 
+    // 监听根节点 data-theme 属性变更，确保脚本或外部切换后图标与无障碍标签实时同步
+    let observer: MutationObserver | null = null;
+    if (typeof document !== "undefined" && typeof MutationObserver !== "undefined") {
+      observer = new MutationObserver(() => {
+        const attr = document.documentElement.getAttribute("data-theme");
+        if (attr === "dark" || attr === "light") {
+          setTheme((prev) => (prev === attr ? prev : attr));
+        }
+      });
+      observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-theme"],
+      });
+    }
+
     window.addEventListener("lk-theme-change", handleThemeChange);
     window.addEventListener("storage", handleStorage);
     return () => {
+      observer?.disconnect();
       window.removeEventListener("lk-theme-change", handleThemeChange);
       window.removeEventListener("storage", handleStorage);
     };
   }, []);
 
   const toggle = () => {
-    const next: ThemeMode = theme === "dark" ? "light" : "dark";
+    const domAttr =
+      typeof document !== "undefined"
+        ? document.documentElement.getAttribute("data-theme")
+        : null;
+    const current: ThemeMode =
+      domAttr === "dark" || domAttr === "light" ? domAttr : theme;
+    const next: ThemeMode = current === "dark" ? "light" : "dark";
     const reducedMotion =
       typeof window !== "undefined" &&
       Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
