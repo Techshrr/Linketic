@@ -69,6 +69,7 @@ func (s *Service) serveTextResource(w http.ResponseWriter, r *http.Request, entr
 	// 阅后即焚：GET / HEAD / 机器人绝不返回正文，也不消耗内容
 	if entry.Burn {
 		if entry.Consumed || entry.ConsumedAt != nil || entry.UsedCount >= 1 {
+			s.emitStatusEvent(r, entry, http.StatusGone, "exhausted", isBot)
 			s.renderStatusPage(w, r, http.StatusGone, "链接已阅后即焚", "此内容已被读取并销毁，无法再次查看。")
 			return
 		}
@@ -87,6 +88,7 @@ func (s *Service) serveTextResource(w http.ResponseWriter, r *http.Request, entr
 			s.renderServiceUnavailable(w, r)
 			return
 		}
+		s.emitStatusEvent(r, entry, http.StatusOK, "confirm_required", isBot)
 		s.renderBurnConfirmPage(w, r, ch)
 		return
 	}
@@ -403,10 +405,10 @@ func (s *Service) renderBurnConfirmPage(w http.ResponseWriter, r *http.Request, 
 <button type="submit" class="btn-burn">读取一次，打开后即失效</button>
 </form>
 <p class="hint">请确认当前浏览环境安全后再打开。</p>
-<footer><span>Linketic</span><a href="/_lk/report">举报此链接</a></footer>
+<footer>%s<a href="/_lk/report">举报此链接</a></footer>
 </main>
 </body>
-</html>`, commonPageCSS, flameHead, htmltpl.EscapeString(challenge))
+</html>`, commonPageCSS, flameHead, htmltpl.EscapeString(challenge), s.footerBrandHTML(r))
 	_, _ = w.Write([]byte(page))
 }
 
@@ -431,19 +433,19 @@ const textReaderCSS = `
 }
 @media(prefers-color-scheme:dark){
   :root{
-    --bg:#0b0d12;
-    --card:#11151d;
-    --code-bg:#161b26;
+    --bg:#08090A;
+    --card:#111318;
+    --code-bg:#161922;
     --ink:#f3f4f6;
     --muted:#9ca3af;
-    --line:#1f2430;
+    --line:rgba(255,255,255,0.08);
     --link:#93c5fd;
     --focus:#60a5fa;
     --ok:#4ade80;
     --warn:#fbbf24;
     --warn-bg:rgba(251,191,36,0.08);
     --warn-line:rgba(251,191,36,0.22);
-    --shadow:0 1px 3px rgba(0,0,0,0.40);
+    --shadow:inset 0 1px 0 rgba(255,255,255,0.06),0 18px 40px rgba(0,0,0,0.45);
     --scroll-thumb:rgba(156,163,175,0.32);
   }
 }

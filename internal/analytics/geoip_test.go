@@ -1,0 +1,44 @@
+package analytics
+
+import (
+	"net/http/httptest"
+	"testing"
+)
+
+func TestResolveGeoFromRequestPriorityAndFallback(t *testing.T) {
+	// 1. CF 头优先且中国省份归一化为中文
+	r1 := httptest.NewRequest("GET", "http://go.test/abc", nil)
+	r1.Header.Set("CF-IPCountry", "CN")
+	r1.Header.Set("CF-Region", "Guangdong")
+	r1.Header.Set("CF-IPCity", "Shenzhen")
+	g1 := ResolveGeoFromRequest(r1, "8.8.8.8")
+	if g1.Country != "CN" || g1.Region != "广东" || g1.City != "Shenzhen" {
+		t.Fatalf("CF 头解析异常: %+v", g1)
+	}
+
+	// 2. X-Vercel-IP-* 与 X-Geo-* 兼容
+	r2 := httptest.NewRequest("GET", "http://go.test/abc", nil)
+	r2.Header.Set("X-Vercel-IP-Country", "JP")
+	r2.Header.Set("X-Vercel-IP-City", "Tokyo")
+	g2 := ResolveGeoFromRequest(r2, "127.0.0.1")
+	if g2.Country != "JP" || g2.City != "Tokyo" {
+		t.Fatalf("Vercel Geo 头解析异常: %+v", g2)
+	}
+
+	// 3. 无头内网标 LOCAL
+	r3 := httptest.NewRequest("GET", "http://go.test/abc", nil)
+	g3 := ResolveGeoFromRequest(r3, "127.0.0.1")
+	if g3.Country != "LOCAL" {
+		t.Fatalf("内网 IP 应标 LOCAL, 实际=%+v", g3)
+	}
+
+	// 4. 无头公网 IPv4 走内置 CIDR 兜底，零外网调用
+	g4 := ResolveGeoFromRequest(r3, "114.80.10.20")
+	if g4.Country != "CN" || g4.Region != "上海" {
+		t.Fatalf("上海电信 CIDR 兜底异常: %+v", g4)
+	}
+	g5 := ResolveGeoFromRequest(r3, "8.8.8.8")
+	if g5.Country != "US" {
+		t.Fatalf("美国 DNS CIDR 兜底异常: %+v", g5)
+	}
+}

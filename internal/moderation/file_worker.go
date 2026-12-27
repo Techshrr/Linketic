@@ -153,8 +153,9 @@ func (w *FileWorker) HandleOutbox(ctx context.Context, rec outbox.Record) error 
 
 	var scanRes filescan.ScanResult
 	var scanErr error
-	if activeScanner == nil || activeMode == "disabled" {
-		scanRes = filescan.ScanResult{Verdict: filescan.VerdictError, Provider: activeMode, Reason: "后台已停用文件安全扫描，保持待处理状态"}
+	scannerDisabled := activeScanner == nil || activeMode == "disabled"
+	if scannerDisabled {
+		scanRes = filescan.ScanResult{Verdict: filescan.VerdictError, Provider: activeMode, Reason: "后台已停用或未配置文件安全扫描，保持待处理状态"}
 	} else if storageReadFailed {
 		scanRes = filescan.ScanResult{Verdict: filescan.VerdictError, Provider: activeMode, Reason: "无法完整读取待扫描对象，保持待处理状态等待重试"}
 	} else {
@@ -312,35 +313,91 @@ func (w *FileWorker) HandleOutbox(ctx context.Context, rec outbox.Record) error 
 			noticeKey = "file_scan_error"
 		}
 
-		paramsBytes, _ := json.Marshal(map[string]string{
-			"file_id":  fileID.String(),
-			"filename": dbFilename,
-			"reason":   scanRes.Reason,
-		})
-		_, _ = pgtx.Exec(ctx, `
-			INSERT INTO notifications (id, user_id, template_key, params)
-			VALUES ($1, $2, $3, $4)
-		`, id.NewV7(), createdBy, noticeKey, paramsBytes)
+		shouldNotify := true
+		shouldAudit := true
+		if scanRes.Verdict == filescan.VerdictError {
+			if scannerDisabled {
+				// filescan 停用/未配置：同 file_id 最多写一次通知与审计，防止刷屏
+				var hasNotice bool
+				_ = pgtx.QueryRow(ctx, `
+					SELECT EXISTS(
+						SELECT 1 FROM notifications
+						WHERE user_id = $1 AND template_key = 'file_scan_error'
+						  AND params->>'file_id' = $2
+					)
+				`, createdBy, fileID.String()).Scan(&hasNotice)
+				shouldNotify = !hasNotice
+				var hasAudit bool
+				_ = pgtx.QueryRow(ctx, `
+					SELECT EXISTS(
+						SELECT 1 FROM audit_log
+						WHERE workspace_id = $1 AND event = 'file.scanned'
+						  AND object_kind = 'file' AND object_id = $2
+					)
+				`, wsID, fileID).Scan(&hasAudit)
+				shouldAudit = !hasAudit
+			} else {
+				// 瞬时故障：10 分钟内对同 file_id 去重通知与审计，避免每分钟刷屏
+				var hasRecentNotice bool
+				_ = pgtx.QueryRow(ctx, `
+					SELECT EXISTS(
+						SELECT 1 FROM notifications
+						WHERE user_id = $1 AND template_key = 'file_scan_error'
+						  AND params->>'file_id' = $2
+						  AND created_at >= now() - interval '10 minutes'
+					)
+				`, createdBy, fileID.String()).Scan(&hasRecentNotice)
+				shouldNotify = !hasRecentNotice
+				var hasRecentAudit bool
+				_ = pgtx.QueryRow(ctx, `
+					SELECT EXISTS(
+						SELECT 1 FROM audit_log
+						WHERE workspace_id = $1 AND event = 'file.scanned'
+						  AND object_kind = 'file' AND object_id = $2
+						  AND created_at >= now() - interval '10 minutes'
+					)
+				`, wsID, fileID).Scan(&hasRecentAudit)
+				shouldAudit = !hasRecentAudit
+			}
+		}
 
-		_, _ = audit.Record(ctx, pgtx, audit.Entry{
-			WorkspaceID: &wsID,
-			ActorKind:   "system",
-			Event:       "file.scanned",
-			ObjectKind:  "file",
-			ObjectID:    &fileID,
-			RequestID:   rec.BusinessKey,
-			Facts: map[string]any{
-				"verdict":       newScan,
-				"provider":      scanRes.Provider,
-				"bytes":         dbSize,
-				"bytes_scanned": scanRes.BytesScanned,
-				"full_scan":     scanRes.FullScan,
-			},
-		})
+		if shouldNotify {
+			paramsBytes, _ := json.Marshal(map[string]string{
+				"file_id":  fileID.String(),
+				"filename": dbFilename,
+				"reason":   scanRes.Reason,
+			})
+			_, _ = pgtx.Exec(ctx, `
+				INSERT INTO notifications (id, user_id, template_key, params)
+				VALUES ($1, $2, $3, $4)
+			`, id.NewV7(), createdBy, noticeKey, paramsBytes)
+		}
+
+		if shouldAudit {
+			_, _ = audit.Record(ctx, pgtx, audit.Entry{
+				WorkspaceID: &wsID,
+				ActorKind:   "system",
+				Event:       "file.scanned",
+				ObjectKind:  "file",
+				ObjectID:    &fileID,
+				RequestID:   rec.BusinessKey,
+				Facts: map[string]any{
+					"verdict":       newScan,
+					"provider":      scanRes.Provider,
+					"bytes":         dbSize,
+					"bytes_scanned": scanRes.BytesScanned,
+					"full_scan":     scanRes.FullScan,
+				},
+			})
+		}
 		return nil
 	})
 	if txErr != nil {
 		return txErr
+	}
+	if scannerDisabled {
+		// 停用或未配置文件扫描时保持 pending，写完一次提示后直接完结 outbox 任务避免无限重试刷屏
+		return nil
 	}
 	if scanRes.Verdict == filescan.VerdictError {
 		return fmt.Errorf("file_scan_retryable: %s", scanRes.Reason)

@@ -29,6 +29,72 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /auth/session:
+    get:
+      operationId: getSession
+      tags:
+      - auth
+      summary: 跨子域探测当前登录态
+      security: []
+      x-permission: public
+      x-phase: V1
+      responses:
+        '200':
+          description: 返回当前会话状态（未登录返回 authenticated=false）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  authenticated:
+                    type: boolean
+                  user:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                      display_name:
+                        type: string
+                      primary_email:
+                        type: string
+                      state:
+                        type: string
+                  default_workspace_slug:
+                    type: string
+                required:
+                - authenticated
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /brand-assets/{slot}:
+    get:
+      operationId: getPublicBrandAsset
+      tags:
+      - seo
+      summary: 公开读取品牌资产二进制
+      security: []
+      x-permission: public
+      x-phase: V1
+      parameters:
+      - name: slot
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - logo_light
+          - logo_dark
+          - favicon
+          - og_image
+      responses:
+        '200':
+          description: 返回对应槽位图片字节
+        '404':
+          description: 该槽位未上传资产
   /auth/captcha/config:
     get:
       operationId: captchaConfig
@@ -1212,6 +1278,52 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/NoticePage'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /me/notifications/read-all:
+    post:
+      operationId: readAllNotices
+      tags:
+      - me
+      summary: 将当前用户全部站内信标为已读
+      security:
+      - SessionCookie: []
+      x-permission: session
+      x-phase: V1
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+      - name: X-CSRF-Token
+        in: header
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  updated:
+                    type: integer
+                required:
+                - ok
+                - updated
         default:
           description: 请求失败
           content:
@@ -4631,6 +4743,81 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /workspaces/{wid}/analytics/insights:
+    post:
+      operationId: analyticsInsights
+      tags:
+      - analytics
+      summary: 全景访问统计洞察（含状态事件、GeoIP 与动态流）
+      security:
+      - SessionCookie: []
+      - ApiKey: []
+      x-permission: scope:analytics.read
+      x-phase: V1
+      parameters:
+      - name: wid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+      - name: X-CSRF-Token
+        in: header
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                from:
+                  type: string
+                  format: date-time
+                to:
+                  type: string
+                  format: date-time
+                interval:
+                  type: string
+                  enum: [hour, day, month]
+                resource_id:
+                  type: string
+                  format: uuid
+                domain_id:
+                  type: string
+                  format: uuid
+                include_bots:
+                  type: boolean
+                time_zone:
+                  type: string
+              required:
+              - from
+              - to
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /workspaces/{wid}/analytics/summary:
     post:
       operationId: summary
@@ -7990,6 +8177,103 @@ paths:
       responses:
         '200':
           description: 已保存
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/settings/seo/preview:
+    get:
+      operationId: staffPreviewSEOSettings
+      tags:
+      - staff
+      summary: 预览实时 robots.txt / sitemap.xml / llms.txt 与 SEO/GEO 体检得分
+      security:
+      - StaffCookie: []
+      x-permission: staff:ops
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/settings/brand-assets:
+    get:
+      operationId: staffListBrandAssets
+      tags:
+      - staff
+      summary: 读取全部品牌资产槽位元信息
+      security:
+      - StaffCookie: []
+      x-permission: staff:ops
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/settings/brand-assets/{slot}:
+    post:
+      operationId: staffUploadBrandAsset
+      tags:
+      - staff
+      summary: 上传或替换指定槽位品牌资产
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      parameters:
+      - name: slot
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: [logo_light, logo_dark, favicon, og_image]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+              required:
+              - file
+      responses:
+        '200':
+          description: 上传成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+    delete:
+      operationId: staffDeleteBrandAsset
+      tags:
+      - staff
+      summary: 删除指定槽位品牌资产
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      parameters:
+      - name: slot
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: [logo_light, logo_dark, favicon, og_image]
+      responses:
+        '200':
+          description: 删除成功
           content:
             application/json:
               schema:

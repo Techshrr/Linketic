@@ -21,11 +21,13 @@ import (
 )
 
 const (
-	defaultGoogleJWKSURL    = "https://www.googleapis.com/oauth2/v3/certs"
-	defaultGitHubTokenURL   = "https://github.com/login/oauth/access_token"
-	defaultGitHubAPIBaseURL = "https://api.github.com"
-	defaultJWKSCacheTTL     = 1 * time.Hour
-	clockSkewTolerance      = 30 * time.Second
+	defaultGoogleJWKSURL      = "https://www.googleapis.com/oauth2/v3/certs"
+	defaultGoogleTokenInfoURL = "https://oauth2.googleapis.com/tokeninfo"
+	defaultGoogleUserInfoURL  = "https://www.googleapis.com/oauth2/v3/userinfo"
+	defaultGitHubTokenURL     = "https://github.com/login/oauth/access_token"
+	defaultGitHubAPIBaseURL   = "https://api.github.com"
+	defaultJWKSCacheTTL       = 1 * time.Hour
+	clockSkewTolerance        = 30 * time.Second
 )
 
 var maxAgeRe = regexp.MustCompile(`max-age=(\d+)`)
@@ -34,6 +36,8 @@ var maxAgeRe = regexp.MustCompile(`max-age=(\d+)`)
 type LiveConfig struct {
 	GoogleClientID     string
 	GoogleJWKSURL      string // 默认 https://www.googleapis.com/oauth2/v3/certs
+	GoogleTokenInfoURL string // 默认 https://oauth2.googleapis.com/tokeninfo
+	GoogleUserInfoURL  string // 默认 https://www.googleapis.com/oauth2/v3/userinfo
 	GitHubClientID     string
 	GitHubClientSecret string
 	GitHubRedirectURL  string
@@ -71,6 +75,14 @@ func NewLiveProvider(cfg LiveConfig) (*LiveProvider, error) {
 	cfg.GoogleJWKSURL = strings.TrimSpace(cfg.GoogleJWKSURL)
 	if cfg.GoogleJWKSURL == "" {
 		cfg.GoogleJWKSURL = defaultGoogleJWKSURL
+	}
+	cfg.GoogleTokenInfoURL = strings.TrimRight(strings.TrimSpace(cfg.GoogleTokenInfoURL), "/")
+	if cfg.GoogleTokenInfoURL == "" {
+		cfg.GoogleTokenInfoURL = defaultGoogleTokenInfoURL
+	}
+	cfg.GoogleUserInfoURL = strings.TrimRight(strings.TrimSpace(cfg.GoogleUserInfoURL), "/")
+	if cfg.GoogleUserInfoURL == "" {
+		cfg.GoogleUserInfoURL = defaultGoogleUserInfoURL
 	}
 	cfg.GitHubClientID = strings.TrimSpace(cfg.GitHubClientID)
 	cfg.GitHubClientSecret = strings.TrimSpace(cfg.GitHubClientSecret)
@@ -152,12 +164,22 @@ func (p *LiveProvider) BuildAuthURL(provider, state, nonce, codeChallenge string
 	}
 }
 
-// VerifyGoogle 验证 Google ID Token（RS256 + JWKS + iss/aud/exp/nbf/nonce）。
+// VerifyGoogle 验证 Google 凭据（双通道）：
+// 1. 三段式 ID Token (JWT)：RS256 + JWKS + iss/aud/exp/nbf/nonce；
+// 2. Access Token（ya29. 或 access_token: 前缀）：tokeninfo 校验 aud/azp 与过期时间 + userinfo 读取身份。
 func (p *LiveProvider) VerifyGoogle(ctx context.Context, credential, expectedNonce string) (VerifiedIdentity, error) {
 	if p.cfg.GoogleClientID == "" {
 		return VerifiedIdentity{}, errors.New("未配置 Google Client ID")
 	}
-	parts := strings.Split(strings.TrimSpace(credential), ".")
+	raw := strings.TrimSpace(credential)
+	if strings.HasPrefix(raw, "access_token:") {
+		token := strings.TrimSpace(strings.TrimPrefix(raw, "access_token:"))
+		return p.verifyGoogleAccessToken(ctx, token)
+	}
+	if strings.HasPrefix(raw, "ya29.") {
+		return p.verifyGoogleAccessToken(ctx, raw)
+	}
+	parts := strings.Split(raw, ".")
 	if len(parts) != 3 {
 		return VerifiedIdentity{}, errors.New("Google ID Token 格式无效")
 	}
@@ -250,6 +272,110 @@ func (p *LiveProvider) VerifyGoogle(ctx context.Context, credential, expectedNon
 		displayName = sub
 	}
 
+	return VerifiedIdentity{
+		Provider:           "google",
+		Subject:            sub,
+		Email:              email,
+		EmailVerified:      verified,
+		AuthoritativeEmail: authoritative,
+		DisplayName:        displayName,
+	}, nil
+}
+
+// verifyGoogleAccessToken 通过 Google tokeninfo + userinfo 双重校验 access_token 并严格核对 aud/azp 与过期。
+func (p *LiveProvider) verifyGoogleAccessToken(ctx context.Context, accessToken string) (VerifiedIdentity, error) {
+	if accessToken == "" {
+		return VerifiedIdentity{}, errors.New("Google access_token 不能为空")
+	}
+	tiURL := p.cfg.GoogleTokenInfoURL + "?access_token=" + url.QueryEscape(accessToken)
+	tiReq, err := http.NewRequestWithContext(ctx, http.MethodGet, tiURL, nil)
+	if err != nil {
+		return VerifiedIdentity{}, err
+	}
+	tiResp, err := p.httpClient.Do(tiReq)
+	if err != nil {
+		return VerifiedIdentity{}, fmt.Errorf("校验 Google access_token 失败: %w", err)
+	}
+	defer func() { _ = tiResp.Body.Close() }()
+	if tiResp.StatusCode != http.StatusOK {
+		return VerifiedIdentity{}, errors.New("Google access_token 无效或已过期")
+	}
+	var ti struct {
+		Aud           string `json:"aud"`
+		Azp           string `json:"azp"`
+		Exp           string `json:"exp"`
+		ExpiresIn     string `json:"expires_in"`
+		Sub           string `json:"sub"`
+		Email         string `json:"email"`
+		EmailVerified string `json:"email_verified"`
+	}
+	if err := json.NewDecoder(io.LimitReader(tiResp.Body, 64*1024)).Decode(&ti); err != nil {
+		return VerifiedIdentity{}, errors.New("解析 Google tokeninfo 响应失败")
+	}
+	audMatched := strings.TrimSpace(ti.Aud) == p.cfg.GoogleClientID || strings.TrimSpace(ti.Azp) == p.cfg.GoogleClientID
+	if !audMatched {
+		return VerifiedIdentity{}, errors.New("Google access_token aud/azp 不匹配")
+	}
+	now := time.Now().UTC()
+	if expUnix, eErr := strconv.ParseInt(strings.TrimSpace(ti.Exp), 10, 64); eErr == nil && expUnix > 0 {
+		if now.After(time.Unix(expUnix, 0).Add(clockSkewTolerance)) {
+			return VerifiedIdentity{}, errors.New("Google access_token 已过期")
+		}
+	} else if expIn, eErr := strconv.ParseInt(strings.TrimSpace(ti.ExpiresIn), 10, 64); eErr == nil && expIn <= 0 {
+		return VerifiedIdentity{}, errors.New("Google access_token 已过期")
+	}
+
+	uiReq, err := http.NewRequestWithContext(ctx, http.MethodGet, p.cfg.GoogleUserInfoURL, nil)
+	if err != nil {
+		return VerifiedIdentity{}, err
+	}
+	uiReq.Header.Set("Authorization", "Bearer "+accessToken)
+	uiResp, err := p.httpClient.Do(uiReq)
+	if err != nil {
+		return VerifiedIdentity{}, fmt.Errorf("读取 Google 用户信息失败: %w", err)
+	}
+	defer func() { _ = uiResp.Body.Close() }()
+	if uiResp.StatusCode != http.StatusOK {
+		return VerifiedIdentity{}, fmt.Errorf("Google userinfo 返回 HTTP %d", uiResp.StatusCode)
+	}
+	var ui struct {
+		Sub           string `json:"sub"`
+		Email         string `json:"email"`
+		EmailVerified bool   `json:"email_verified"`
+		Name          string `json:"name"`
+	}
+	if err := json.NewDecoder(io.LimitReader(uiResp.Body, 64*1024)).Decode(&ui); err != nil {
+		return VerifiedIdentity{}, errors.New("解析 Google userinfo 响应失败")
+	}
+	sub := strings.TrimSpace(ui.Sub)
+	if sub == "" {
+		sub = strings.TrimSpace(ti.Sub)
+	}
+	if sub == "" {
+		return VerifiedIdentity{}, errors.New("Google userinfo 缺少 sub")
+	}
+	email := strings.ToLower(strings.TrimSpace(ui.Email))
+	if email == "" {
+		email = strings.ToLower(strings.TrimSpace(ti.Email))
+	}
+	emailVerified := ui.EmailVerified || strings.EqualFold(strings.TrimSpace(ti.EmailVerified), "true")
+	verified := emailVerified && email != ""
+	authoritative := false
+	if verified {
+		if idx := strings.LastIndex(email, "@"); idx > 0 {
+			domain := email[idx+1:]
+			if domain == "gmail.com" || domain == "googlemail.com" {
+				authoritative = true
+			}
+		}
+	}
+	displayName := strings.TrimSpace(ui.Name)
+	if displayName == "" && email != "" {
+		displayName = strings.Split(email, "@")[0]
+	}
+	if displayName == "" {
+		displayName = sub
+	}
 	return VerifiedIdentity{
 		Provider:           "google",
 		Subject:            sub,

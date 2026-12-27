@@ -126,6 +126,7 @@ type Service struct {
 	Storage           *storage.Client
 	Analytics         *analytics.Producer
 	AnalyticsDailyKey []byte
+	BrandLogoProvider func(ctx context.Context) string
 	Config            config.Config
 	Logger            *slog.Logger
 	ConsumerKey       string
@@ -583,6 +584,7 @@ func (s *Service) ServeSlug(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !ok {
+			s.emitStatusEvent(r, entry, http.StatusUnauthorized, "password_required", isBot)
 			ch, err := s.signChallenge(challengeClaims{
 				DomainID:      dom.ID,
 				ResourceID:    entry.ResourceID,
@@ -612,6 +614,7 @@ func (s *Service) ServeSlug(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusFound)
 			return
 		}
+		s.emitStatusEvent(r, entry, http.StatusGone, "expired", isBot)
 		s.renderEffectiveDenied(w, r, effective)
 		return
 	}
@@ -625,12 +628,14 @@ func (s *Service) ServeSlug(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if effective == "exhausted" && entry.Kind == "text" && entry.Burn {
+		s.emitStatusEvent(r, entry, http.StatusGone, "exhausted", isBot)
 		s.renderStatusPage(w, r, http.StatusGone, "链接已阅后即焚", "该单次分享内容已被读取并永久销毁，无法再次访问。")
 		return
 	}
 
 	if effective != "active" {
 		// AT-029：未审、暂停、封禁、删除、未开始、达上限等一律通用中文页，绝不泄露 Location/私密标题/封面
+		s.emitEffectiveDeniedStatus(r, entry, effective, isBot)
 		s.renderEffectiveDenied(w, r, effective)
 		return
 	}
@@ -665,6 +670,7 @@ func (s *Service) ServeSlug(w http.ResponseWriter, r *http.Request) {
 			s.renderServiceUnavailable(w, r)
 			return
 		}
+		s.emitStatusEvent(r, entry, http.StatusOK, "confirm_required", isBot)
 		s.renderConfirmClaimPage(w, r, ch, id.NewV7().String())
 		return
 	}
@@ -681,7 +687,7 @@ func (s *Service) ServeSlug(w http.ResponseWriter, r *http.Request) {
 		redirectCode = http.StatusFound
 	}
 	if r.Method == http.MethodGet {
-		s.emitAnalyticsEvent(r, entry, "click", isBot, 0, "")
+		s.emitAnalyticsEventWithOutcome(r, entry, "click", uint16(redirectCode), "ok_redirect", isBot, 0, "")
 	}
 	setSafeVisitorHeaders(w)
 	w.Header().Set("Location", entry.TargetURL)

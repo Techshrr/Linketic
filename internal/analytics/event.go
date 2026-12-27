@@ -28,7 +28,9 @@ type Event struct {
 	ResourceID    string `json:"resource_id"`
 	DomainID      string `json:"domain_id"`
 	Kind          string `json:"kind"`       // url | file | text | bio
-	EventType     string `json:"event_type"` // click | download | download_bytes | view | bio_click
+	EventType     string `json:"event_type"` // click | download | download_bytes | view | bio_click | status
+	Outcome       string `json:"outcome"`    // ok_redirect | ok_view | ok_download | password_required | confirm_required | paused | expired | scheduled | exhausted | blocked
+	HTTPStatus    uint16 `json:"http_status"`
 	VisitorDayHex string `json:"visitor_day_hex"`
 	Country       string `json:"country"`
 	Region        string `json:"region"`
@@ -104,17 +106,15 @@ type RequestMeta struct {
 	IsBot       bool
 }
 
-// ExtractRequestMeta 提取粗粒度设备/OS/浏览器、来源主机与白名单 UTM。
+// ExtractRequestMeta 提取粗粒度设备/OS/浏览器、来源主机、脱敏地域与白名单 UTM。
 func ExtractRequestMeta(r *http.Request, isBot bool) RequestMeta {
 	ua := r.UserAgent()
 	device, osName, browser := ClassifyUserAgent(ua, isBot)
 	q := r.URL.Query()
-	country := sanitizeShortToken(r.Header.Get("CF-IPCountry"), 8)
-	if country == "" {
-		country = "unknown"
-	}
+	clientIP := extractClientIP(r)
+	geo := ResolveGeoFromRequest(r, clientIP)
 	return RequestMeta{
-		ClientIP:    extractClientIP(r),
+		ClientIP:    clientIP,
 		Device:      device,
 		OS:          osName,
 		Browser:     browser,
@@ -124,9 +124,9 @@ func ExtractRequestMeta(r *http.Request, isBot bool) RequestMeta {
 		UTMCampaign: sanitizeShortToken(q.Get("utm_campaign"), 64),
 		UTMContent:  sanitizeShortToken(q.Get("utm_content"), 64),
 		UTMTerm:     sanitizeShortToken(q.Get("utm_term"), 64),
-		Country:     strings.ToUpper(country),
-		Region:      "unknown",
-		City:        "unknown",
+		Country:     geo.Country,
+		Region:      geo.Region,
+		City:        geo.City,
 		IsBot:       isBot,
 	}
 }
