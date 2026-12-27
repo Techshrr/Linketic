@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { isLocalHostname, isLocalOriginUrl } from "./meta";
 
 export interface AuthSessionUser {
   id?: string;
@@ -90,11 +91,16 @@ export function getUserDisplayMeta(user?: AuthSessionUser): {
 /**
  * 跨子域静默探测当前登录态：
  * - 带模块级缓存与 in-flight 请求去重（SiteHeader 与 HomeComposer 共享同一请求）
+ * - 安全红线：在非本地生产域名上，绝不向 127.0.0.1 / localhost 发起探测请求
  * - 失败/跨域阻断/超时均静默降级为 { authenticated: false }，绝不产生控制台报错
  */
 export function fetchAuthSession(appOrigin: string): Promise<AuthSessionState> {
   const base = normalizeOrigin(appOrigin);
   if (typeof window === "undefined" || !base) {
+    return Promise.resolve(DEFAULT_SESSION);
+  }
+
+  if (!isLocalHostname(window.location.hostname) && isLocalOriginUrl(base)) {
     return Promise.resolve(DEFAULT_SESSION);
   }
 
@@ -153,6 +159,11 @@ export function useAuthSession(appOrigin: string): UseAuthSessionResult {
 
   useEffect(() => {
     if (!base) return;
+    if (!isLocalHostname(window.location.hostname) && isLocalOriginUrl(base)) {
+      setSession(DEFAULT_SESSION);
+      setLoaded(true);
+      return;
+    }
     let cancelled = false;
     const cached = sessionCache.get(cacheKey);
     if (cached) {

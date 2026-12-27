@@ -6,7 +6,8 @@ import { PricingCalculator, type PlanDraft } from "../components/PricingCalculat
 
 const plansPath = path.resolve(process.cwd(), "../../product/plans.json");
 const initialPlans = JSON.parse(fs.readFileSync(plansPath, "utf8")) as PlanDraft[];
-const appOrigin = import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173";
+const explicitAppOrigin = (import.meta.env.PUBLIC_APP_ORIGIN || "").trim();
+const appOrigin = explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:5173" : "");
 
 const PRICING_FAQ_LD = {
   "@context": "https://schema.org",
@@ -61,7 +62,7 @@ const PRICING_FAQ_LD = {
     <div class="pricing-notice-bar" role="note">
       <span class="lk-status-dot" aria-hidden="true"></span>
       <span>
-        当前为沙箱草案定价，正式开售以最终公告为准；价格与配额同步自 <code>product/plans.json</code>，尚未授权正式收费。
+        当前为公开预览版参考定价，正式开售以最终公告为准；页面暂不发起真实扣款。
       </span>
     </div>
 

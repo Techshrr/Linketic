@@ -1,8 +1,10 @@
 /**
- * Linketic 轻量滚动交互与微光脚本（v1.1.9）：
+ * Linketic 轻量滚动交互与光学聚光灯脚本（v1.2.1）：
  * 1. 顶部 2px GPU scaleX 滚动阅读进度条（#lk-read-progress）
- * 2. 滚动进入视口渐现（[data-lk-reveal]）：首屏元素直接可见，视口下方自然交错显现
- * 3. 克制鼠标局部微光（[data-lk-spotlight]）：仅桌面精细指针 + 非减弱动效下生效
+ * 2. 滚动进入视口渐现（[data-lk-reveal]）：
+ *    - 首屏与接近视口元素立即显现，杜绝滚屏空白空盒
+ *    - 配备宽松预触发 margin + scroll/resize 扫掠 + 兜底 reveal，确保任何滚速都不会停留在 opacity: 0
+ * 3. 光学鼠标跟随聚光灯（[data-lk-spotlight]）：仅桌面精细指针 + 非减弱动效下生效
  */
 
 const REDUCED_QUERY = "(prefers-reduced-motion: reduce)";
@@ -55,13 +57,14 @@ function initReveals(): void {
 
   for (const el of nodes) {
     const rect = el.getBoundingClientRect();
-    if (rect.top <= vh - 12) {
+    // 扩大初始立即可见范围：视口内及下方 120px 内的区块不隐藏
+    if (rect.top <= vh + 120) {
       el.dataset.lkRevealState = "visible";
     } else {
       el.dataset.lkRevealState = "pending";
       const stagger = el.dataset.lkStagger;
       if (stagger) {
-        const delay = Math.min(240, Math.max(0, Number(stagger) * 45));
+        const delay = Math.min(260, Math.max(0, Number(stagger) * 55));
         el.style.setProperty("--lk-stagger-delay", `${delay}ms`);
       }
       pending.push(el);
@@ -81,12 +84,12 @@ function initReveals(): void {
   const observer = new IntersectionObserver(
     (entries) => {
       for (const entry of entries) {
-        if (entry.isIntersecting || entry.boundingClientRect.top <= (window.innerHeight || 900)) {
+        if (entry.isIntersecting || entry.boundingClientRect.top <= (window.innerHeight || 900) + 120) {
           reveal(entry.target as HTMLElement);
         }
       }
     },
-    { threshold: 0.06, rootMargin: "0px 0px -24px 0px" },
+    { threshold: 0, rootMargin: "0px 0px 120px 0px" },
   );
 
   for (const el of pending) {
@@ -99,7 +102,7 @@ function initReveals(): void {
     const curVh = window.innerHeight || document.documentElement.clientHeight || 900;
     for (const el of Array.from(remaining)) {
       const rect = el.getBoundingClientRect();
-      if (rect.top <= curVh - 16 || rect.bottom <= 0) {
+      if (rect.top <= curVh + 120 || rect.bottom <= 0) {
         reveal(el);
       }
     }
@@ -123,7 +126,7 @@ function initSpotlights(): void {
 
   const targets = Array.from(
     document.querySelectorAll<HTMLElement>(
-      ".bento-card, .matrix-cell, .arch-card, .plan-card, .step-card",
+      ".bento-card, .matrix-cell, .arch-card, .plan-card, .step-card, .closing-card",
     ),
   );
   if (targets.length === 0) return;

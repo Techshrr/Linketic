@@ -15,6 +15,7 @@ import {
 } from "@linketic/ui";
 
 import { getRuntimeConfig } from "../lib/runtimeConfig";
+import { resolveSafeAppOrigin } from "../lib/meta";
 import { getDashboardHref, useAuthSession } from "../lib/session";
 
 type ComposerTab = "url" | "file" | "text" | "bio";
@@ -252,10 +253,10 @@ export function HomeComposer({
 
   useEffect(() => {
     const rc = getRuntimeConfig();
-    if (rc.appOrigin) setEffectiveAppOrigin(rc.appOrigin);
+    setEffectiveAppOrigin(resolveSafeAppOrigin(appOrigin));
     if (rc.shortHost) setEffectivePreviewDomain(rc.shortHost);
     if (rc.webOrigin) setEffectiveWebOrigin(rc.webOrigin.replace(/\/+$/, ""));
-  }, []);
+  }, [appOrigin]);
 
   const { session } = useAuthSession(effectiveAppOrigin);
   const normalizedOrigin = effectiveAppOrigin.replace(/\/+$/, "");
@@ -1125,11 +1126,11 @@ export function HomeComposer({
                     </div>
                     <p className="live-phone-name">{bioName.trim() || "未命名主页"}</p>
                     <p className="live-phone-desc">{bioDesc.trim() || "在此实时展示主页简介。"}</p>
-                    <div className="live-phone-links">
-                      <span>精选作品目录</span>
-                      <span>开发者文档入口</span>
-                      <span>商务与合作联系</span>
-                    </div>
+                  <div className="live-phone-links">
+                    <span>精选作品目录</span>
+                    <span>开发者文档</span>
+                    <span>商务与合作联系</span>
+                  </div>
                   </div>
                 </div>
               </div>
