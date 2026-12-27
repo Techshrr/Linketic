@@ -1,31 +1,162 @@
 #!/usr/bin/env node
 /**
  * Linketic 离线中文站长使用手册打包脚本（零外部依赖、零 CDN、零外部字体）
- * 读取 docs/operator/*.md 与脱敏截图，内联为单文件可双击离线阅读的 HTML。
+ * 读取 docs/operator/*.md 与脱敏截图，从 scripts/release-manifest.mjs 统一渲染当前版本
+ * 与 Schema 编号，内联为单文件可双击离线阅读的 HTML。
+ *
+ * 参数：
+ *   --version <ver>   覆盖版本号（默认读根目录 VERSION）
+ *   --schema <n>      覆盖 PostgreSQL Schema 最高编号（默认读 db/postgres/*.sql）
+ *   --out-dir <dir>   覆盖输出目录（默认 dist/manual）
+ *   --sync-docs       同步将 docs/operator/*.md 中的当前版本与 Schema 渲染回磁盘（纯 LF）
  *
  * 输出（稳定 ASCII 文件名，防止 GitHub Release 剥离中文字符导致 SHA256SUMS 校验失败）：
- *   dist/manual/Linketic-v<VERSION>-operator-manual-zh.html
- *   dist/manual/Linketic-v<VERSION>-quickstart-zh.html
- *   dist/manual/Linketic-v<VERSION>-cheatsheet-zh.html
- *   dist/manual/Linketic-v<VERSION>-config-worksheet-zh.html
+ *   <out-dir>/Linketic-v<VERSION>-operator-manual-zh.html
+ *   <out-dir>/Linketic-v<VERSION>-quickstart-zh.html
+ *   <out-dir>/Linketic-v<VERSION>-cheatsheet-zh.html
+ *   <out-dir>/Linketic-v<VERSION>-config-worksheet-zh.html
  */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildReleaseManifest } from "./release-manifest.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 const OPERATOR_DIR = path.join(ROOT, "docs", "operator");
-const OUT_DIR = path.join(ROOT, "dist", "manual");
 
-const VERSION_FILE = path.join(ROOT, "VERSION");
-const VERSION = fs.existsSync(VERSION_FILE)
-  ? fs.readFileSync(VERSION_FILE, "utf8").trim()
-  : "1.2.0";
+function parseArgs(argv) {
+  const opts = { version: undefined, schema: undefined, outDir: path.join(ROOT, "dist", "manual"), syncDocs: false };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--sync-docs") {
+      opts.syncDocs = true;
+    } else if (arg === "--version") {
+      if (i + 1 >= argv.length) throw new Error("--version 缺少参数值");
+      opts.version = argv[++i];
+    } else if (arg === "--schema") {
+      if (i + 1 >= argv.length) throw new Error("--schema 缺少参数值");
+      opts.schema = argv[++i];
+    } else if (arg === "--out-dir") {
+      if (i + 1 >= argv.length) throw new Error("--out-dir 缺少参数值");
+      opts.outDir = path.resolve(argv[++i]);
+    } else {
+      throw new Error(`未知参数: ${arg}`);
+    }
+  }
+  return opts;
+}
 
-if (!/^\d+\.\d+\.\d+/.test(VERSION)) {
-  console.error(`[build-operator-manual] 无效的 VERSION 值: "${VERSION}"`);
-  process.exit(1);
+const CLI_OPTS = parseArgs(process.argv.slice(2));
+const MANIFEST = buildReleaseManifest({
+  rootDir: ROOT,
+  version: CLI_OPTS.version,
+  schemaVersion: CLI_OPTS.schema,
+});
+const VERSION = MANIFEST.version;
+const OUT_DIR = CLI_OPTS.outDir;
+
+/**
+ * 将站长文档 Markdown 中的“当前版本资产、镜像标签、Release URL、升级目标、/api/v1/meta 与 Schema”
+ * 统一渲染为 manifest 对应值。
+ * 明确保留历史起点（如 v1.1.3 / v1.1.8 / v1.1.9 / v1.2.0 旧版起点行）与历史回滚示例。
+ */
+function renderOperatorMarkdown(file, rawMd, m) {
+  let out = rawMd.replace(/\r\n/g, "\n");
+  const ver = m.version;
+  const img = m.dockerImage;
+  const prevImg = m.prevStableImageExample;
+  const schemaTag = m.schemaTag;
+  const schemaPad = m.schemaPad;
+
+  // 1. 发布资产文件名（稳定 ASCII 命名）
+  out = out.replace(/linketic-v\d+\.\d+\.\d+-linux-amd64\.tar\.gz/g, m.nativeTarball);
+  out = out.replace(/linketic-v\d+\.\d+\.\d+-docker-bundle\.tar\.gz/g, m.dockerBundleTarball);
+  out = out.replace(/linketic-v\d+\.\d+\.\d+-docker-images-amd64\.tar\.gz/g, m.dockerImagesTarball);
+  out = out.replace(/Linketic-v\d+\.\d+\.\d+-operator-manual-zh\.html/g, m.manualHtml);
+  out = out.replace(/Linketic-v\d+\.\d+\.\d+-quickstart-zh\.html/g, m.quickstartHtml);
+  out = out.replace(/Linketic-v\d+\.\d+\.\d+-cheatsheet-zh\.html/g, m.cheatsheetHtml);
+  out = out.replace(/Linketic-v\d+\.\d+\.\d+-config-worksheet-zh\.html/g, m.worksheetHtml);
+  out = out.replace(/linketic-v\d+\.\d+\.\d+-\*\.tar\.gz/g, `linketic-v${ver}-*.tar.gz`);
+
+  // 2. 官方 Release 下载前缀示例
+  out = out.replace(
+    /https:\/\/github\.com\/(?:<org>\/<repo>|Techshrr\/Linketic)\/releases\/download\/v\d+\.\d+\.\d+/g,
+    m.releaseBaseExample,
+  );
+
+  // 3. 历史回滚示例（明确标注为历史回滚示例，非当前安装目标）
+  out = out.replace(
+    /docker-ctl\.sh rollback linketic\/linketic:\d+\.\d+\.\d+(?!（历史回滚示例)/g,
+    `docker-ctl.sh rollback ${prevImg}`,
+  );
+  out = out.replace(
+    /改回上一稳定版本（如 `linketic\/linketic:\d+\.\d+\.\d+`[^）]*）/g,
+    `改回上一稳定版本（如 \`${prevImg}\`，${m.prevStableNote}）`,
+  );
+  out = out.replace(
+    /把镜像标签改回 `linketic\/linketic:\d+\.\d+\.\d+`（历史回滚示例，非当前安装目标）|把镜像标签改回 `linketic\/linketic:\d+\.\d+\.\d+`/g,
+    `把镜像标签改回 \`${prevImg}\`（${m.prevStableNote}）`,
+  );
+
+  // 4. 当前版本 Docker 镜像标签（非历史回滚上下文）
+  out = out.replace(/LINKETIC_IMAGE=linketic\/linketic:\d+\.\d+\.\d+/g, `LINKETIC_IMAGE=${img}`);
+  out = out.replace(/(`LINKETIC_IMAGE`\s*改为\s*`)linketic\/linketic:\d+\.\d+\.\d+(`)/g, `$1${img}$2`);
+  out = out.replace(/docker-ctl\.sh upgrade linketic\/linketic:\d+\.\d+\.\d+/g, `docker-ctl.sh upgrade ${img}`);
+  out = out.replace(/((?:看到|显示|可见)固定(?:版本)?标签 `)linketic\/linketic:\d+\.\d+\.\d+(`)/g, `$1${img}$2`);
+  out = out.replace(/(仅包含应用镜像\*\* `)linketic\/linketic:\d+\.\d+\.\d+(`)/g, `$1${img}$2`);
+  out = out.replace(/(`docker load` 导入 `)linketic\/linketic:\d+\.\d+\.\d+(`)/g, `$1${img}$2`);
+
+  // 5. 文档标题、适用版本与目标版本表述
+  out = out.replace(/^# Linketic v\d+\.\d+\.\d+/m, `# Linketic v${ver}`);
+  out = out.replace(/^(# 独立教程：[^\n]*?Linketic v)\d+\.\d+\.\d+/m, `$1${ver}`);
+  if (file === "12-upgrade-and-rollback.md") {
+    out = out.replace(/^(> \*\*适用版本\*\*：[^\n]*)$/m, (line) =>
+      line.replace(/→ v\d+\.\d+\.\d+/g, `→ v${ver}`),
+    );
+    // 升级矩阵中的目标版本列与目标 Schema
+    out = out.replace(/\|\s*(?:目标修复版|`?Linketic v\d+\.\d+\.\d+`?)\s*\|/g, `| \`Linketic v${ver}\` |`);
+    out = out.replace(/(幂等升至 \*\*`)v\d+(`\*\*)/g, `$1${schemaTag}$2`);
+    out = out.replace(/(\*\*`v8` → `)v\d+(`\*\*)/g, `$1${schemaTag}$2`);
+    out = out.replace(/(\*\*`v9` → `)v\d+(`\*\*)/g, `$1${schemaTag}$2`);
+    out = out.replace(/(升至 \*\*`)v\d+(`\*\*（含 `010`)/g, `$1${schemaTag}$2`);
+    out = out.replace(/(目标为 \*\*`v\d+`（`001`–`)\d{3}(`）)/g, `$1${schemaPad}$2`);
+    out = out.replace(/(\*\*`v)\d+(`（`001`–`)\d{3}(`）\*\*)/g, `$1${m.schemaVersion}$2${schemaPad}$3`);
+    out = out.replace(/(当前目标版本为 \*\*PG Schema `)v\d+(`（`001`–`)\d{3}(`）\*\*)/g, `$1${schemaTag}$2${schemaPad}$3`);
+    out = out.replace(/(PG Schema 从 `v9` 升至 `)v\d+(`)/g, `$1${schemaTag}$2`);
+    out = out.replace(/(含 `009`–`)\d{3}(` 迁移)/g, `$1${schemaPad}$2`);
+    out = out.replace(/含 `010`(?:–`\d{3}`)? 迁移/g, () =>
+      m.schemaVersion > 10 ? `含 \`010\`–\`${schemaPad}\` 迁移` : "含 `010` 迁移",
+    );
+    out = out.replace(/自动幂等执行 `010`(?:–`\d{3}`)? 迁移/g, () =>
+      m.schemaVersion > 10 ? `自动幂等执行 \`010\`–\`${schemaPad}\` 迁移` : "自动幂等执行 `010` 迁移",
+    );
+    out = out.replace(/(保留数据无痛升级到 `)v\d+\.\d+\.\d+(`)/g, `$1v${ver}$2`);
+    out = out.replace(/(升级要点\*\*：升级到 `)v\d+\.\d+\.\d+(` 时)/g, `$1v${ver}$2`);
+    out = out.replace(/(确认返回 `)\d+\.\d+\.\d+(`)/g, `$1${ver}$2`);
+    out = out.replace(/(Schema `)v\d+ \/ v\d+(`)/g, `$1${schemaTag} / ${schemaTag}$2`);
+  } else {
+    out = out.replace(/^(> \*\*适用版本\*\*：Linketic v)\d+\.\d+\.\d+/m, `$1${ver}`);
+    out = out.replace(/(→ `)v\d+\.\d+\.\d+(`)/g, `$1v${ver}$2`);
+    out = out.replace(/(保留数据无痛升级到 `)v\d+\.\d+\.\d+(`)/g, `$1v${ver}$2`);
+    out = out.replace(/(无痛升级到 `)v\d+\.\d+\.\d+(`)/g, `$1v${ver}$2`);
+    out = out.replace(/(上传并校验 `)v\d+\.\d+\.\d+(` 的)/g, `$1v${ver}$2`);
+    out = out.replace(/(下载固定版本 `)v\d+\.\d+\.\d+(` 的)/g, `$1v${ver}$2`);
+    out = out.replace(/(官方 Release 页面（`)v\d+\.\d+\.\d+(`）)/g, `$1v${ver}$2`);
+    out = out.replace(/(核对到固定版本号 `)v\d+\.\d+\.\d+(`)/g, `$1v${ver}$2`);
+    out = out.replace(/(`)v\d+\.\d+\.\d+(` 会以“未配置安全关闭”状态正常启动全部服务)/g, `$1v${ver}$2`);
+    out = out.replace(/(`version` 为 `)\d+\.\d+\.\d+(`)/g, `$1${ver}$2`);
+    out = out.replace(/(`version` 返回 `)\d+\.\d+\.\d+(`)/g, `$1${ver}$2`);
+  }
+
+  // 6. /api/v1/meta 预期输出与当前 Schema 版本
+  out = out.replace(/"version":"\d+\.\d+\.\d+"/g, `"version":"${ver}"`);
+  out = out.replace(/(Schema 版本 `)v\d+(`)/g, `$1${schemaTag}$2`);
+  out = out.replace(/`001`–`\d{3}`/g, `\`001\`–\`${schemaPad}\``);
+  out = out.replace(/(应为 `)v\d+ \/ v\d+( · 已同步`)/g, `$1${schemaTag} / ${schemaTag}$2`);
+  out = out.replace(/("deploy_mode":"native"`、Schema `)v\d+(`)/g, `$1${schemaTag}$2`);
+
+  return out;
 }
 
 const SECTIONS = [
@@ -152,14 +283,16 @@ function renderMarkdown(md, fromDir, singlePageMode) {
       continue;
     }
 
-    // 围栏代码块
-    const fence = line.match(/^```([a-zA-Z0-9_-]*)\s*$/);
+    // 围栏代码块（支持列表内缩进的围栏代码块）
+    const fence = line.match(/^([ \t]*)```([a-zA-Z0-9_-]*)\s*$/);
     if (fence) {
-      const lang = fence[1] || "text";
+      const indent = fence[1];
+      const lang = fence[2] || "text";
       const buf = [];
       i++;
-      while (i < lines.length && !/^```\s*$/.test(lines[i])) {
-        buf.push(lines[i]);
+      while (i < lines.length && !/^[ \t]*```\s*$/.test(lines[i])) {
+        const inner = indent && lines[i].startsWith(indent) ? lines[i].slice(indent.length) : lines[i];
+        buf.push(inner);
         i++;
       }
       i++; // 跳过结束 ```
@@ -258,7 +391,7 @@ function renderMarkdown(md, fromDir, singlePageMode) {
       i < lines.length &&
       lines[i].trim() !== "" &&
       !/^#{1,4}\s+/.test(lines[i]) &&
-      !/^```/.test(lines[i]) &&
+      !/^[ \t]*```/.test(lines[i]) &&
       !/^>/.test(lines[i]) &&
       !/^---+\s*$/.test(lines[i]) &&
       !/^\s*[-*]\s+/.test(lines[i]) &&
@@ -492,7 +625,7 @@ function buildFullManual() {
       `<a class="nav-link" href="#sec-${s.id}" data-nav="${s.id}" data-jump="${s.id}">${escapeHtml(s.title)}</a>`,
     );
     const mdPath = path.join(OPERATOR_DIR, s.file);
-    const md = fs.readFileSync(mdPath, "utf8");
+    const md = renderOperatorMarkdown(s.file, fs.readFileSync(mdPath, "utf8"), MANIFEST);
     const rendered = renderMarkdown(md, OPERATOR_DIR, false);
     bodyHtml.push(`<article class="section-card" id="sec-${s.id}">${rendered}</article>`);
   }
@@ -540,7 +673,7 @@ function buildFullManual() {
 }
 
 function buildStandalonePage(mdFile, docTitle) {
-  const md = fs.readFileSync(path.join(OPERATOR_DIR, mdFile), "utf8");
+  const md = renderOperatorMarkdown(mdFile, fs.readFileSync(path.join(OPERATOR_DIR, mdFile), "utf8"), MANIFEST);
   const rendered = renderMarkdown(md, OPERATOR_DIR, true);
   return `<!DOCTYPE html>
 <html lang="zh-CN" data-theme="light">
@@ -588,22 +721,37 @@ function auditHtml(name, html) {
   return issues;
 }
 
+if (CLI_OPTS.syncDocs) {
+  let synced = 0;
+  for (const s of SECTIONS) {
+    const mdPath = path.join(OPERATOR_DIR, s.file);
+    const raw = fs.readFileSync(mdPath, "utf8");
+    const next = renderOperatorMarkdown(s.file, raw, MANIFEST);
+    if (next !== raw) {
+      fs.writeFileSync(mdPath, next, "utf8");
+      synced++;
+    }
+  }
+  console.log(`[sync-docs] 已同步 ${synced}/${SECTIONS.length} 份 docs/operator/*.md 到 ${MANIFEST.stage}（Schema ${MANIFEST.schemaTag} / ${MANIFEST.schemaRange}，纯 LF）。`);
+}
+
 fs.mkdirSync(OUT_DIR, { recursive: true });
 
 const outputs = [
-  { file: `Linketic-v${VERSION}-operator-manual-zh.html`, content: buildFullManual() },
-  { file: `Linketic-v${VERSION}-quickstart-zh.html`, content: buildStandalonePage("quickstart.md", "快速安装指南") },
-  { file: `Linketic-v${VERSION}-cheatsheet-zh.html`, content: buildStandalonePage("cheatsheet.md", "日常运维速查表") },
-  { file: `Linketic-v${VERSION}-config-worksheet-zh.html`, content: buildStandalonePage("config-worksheet.md", "生产环境配置填写表") },
+  { file: MANIFEST.manualHtml, content: buildFullManual() },
+  { file: MANIFEST.quickstartHtml, content: buildStandalonePage("quickstart.md", "快速安装指南") },
+  { file: MANIFEST.cheatsheetHtml, content: buildStandalonePage("cheatsheet.md", "日常运维速查表") },
+  { file: MANIFEST.worksheetHtml, content: buildStandalonePage("config-worksheet.md", "生产环境配置填写表") },
 ];
 
 let allIssues = [];
 for (const out of outputs) {
+  const normalized = out.content.replace(/\r\n/g, "\n");
   const fullPath = path.join(OUT_DIR, out.file);
-  fs.writeFileSync(fullPath, out.content, "utf8");
-  const sizeKB = (Buffer.byteLength(out.content, "utf8") / 1024).toFixed(1);
+  fs.writeFileSync(fullPath, normalized, "utf8");
+  const sizeKB = (Buffer.byteLength(normalized, "utf8") / 1024).toFixed(1);
   console.log(`[ok] ${path.relative(ROOT, fullPath)} (${sizeKB} KB)`);
-  allIssues = allIssues.concat(auditHtml(out.file, out.content));
+  allIssues = allIssues.concat(auditHtml(out.file, normalized));
 }
 
 if (allIssues.length > 0) {
@@ -612,4 +760,4 @@ if (allIssues.length > 0) {
   process.exit(1);
 }
 
-console.log(`[audit PASS] 共生成 ${outputs.length} 个离线 HTML，零外链 / 零外部字体 / 零敏感凭证。`);
+console.log(`[audit PASS] 共生成 ${outputs.length} 个离线 HTML（${MANIFEST.stage} / Schema ${MANIFEST.schemaTag}），零外链 / 零外部字体 / 零敏感凭证 / 零 CRLF。`);
