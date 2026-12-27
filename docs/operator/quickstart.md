@@ -1,4 +1,4 @@
-# Linketic v1.2.2 · 快速安装指南
+# Linketic v1.2.3 · 快速安装指南
 
 > **目标**：1 分钟选对安装路线，用最短路径跑通你的第一套 Linketic 站点。详细图文与回滚步骤请查阅完整离线手册。
 
@@ -25,7 +25,7 @@
 
 Windows PowerShell：
 ```powershell
-Get-FileHash -Algorithm SHA256 .\linketic-v1.2.2-*.tar.gz
+Get-FileHash -Algorithm SHA256 .\linketic-v1.2.3-*.tar.gz
 Get-Content .\SHA256SUMS
 ```
 
@@ -46,6 +46,6 @@ bash ./docker-ctl.sh admin-init && bash ./docker-ctl.sh status
 打开浏览器核对：
 1. `https://www.example.com` 官网正常加载且无证书错误；
 2. `https://admin.example.com/login` 使用刚创建的账号成功登录；
-3. `/api/v1/meta` 返回 `"version":"1.2.2"` 与对应的 `deploy_mode`；
+3. `/api/v1/meta` 返回 `"version":"1.2.3"` 与对应的 `deploy_mode`；
 4. 立即将 `.env`（尤其是 `FIELD_ENCRYPTION_KEY`）**加密离线备份**；
 5. 默认保持 `ALLOW_REAL_EMAIL=false`、`ALLOW_PAID_CHECKOUT=false`、`ALLOW_EXTERNAL_PUBLISH=false`，完成验收后再按第 08 章按需开启。

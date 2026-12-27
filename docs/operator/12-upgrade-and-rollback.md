@@ -1,6 +1,6 @@
 # 12 · 升级与回滚
 
-> **适用版本**：Linketic v1.1.3（原生）→ v1.2.2，以及 Docker v1.1.4 / v1.1.6 / v1.1.7 / v1.1.8 / v1.1.9 → v1.2.2 保留数据升级  
+> **适用版本**：Linketic v1.1.3（原生）→ v1.2.3，以及 Docker v1.1.4 / v1.1.6 / v1.1.7 / v1.1.8 / v1.1.9 → v1.2.3 保留数据升级  
 > **前提条件**：已完成至少一次可校验的完整备份  
 > **操作账号**：SSH `root`/`sudo`（或面板管理员）  
 > **目标机器**：现有 Linketic 服务器  
@@ -18,11 +18,11 @@
 
 | 当前版本 | 目标版本 | PostgreSQL Schema 变化 | ClickHouse 状态 | 推荐升级方式 | 能否自动回滚 |
 | --- | --- | --- | --- | --- | --- |
-| 原生 `v1.1.3`–`v1.1.7`（历史起点） | `Linketic v1.2.2` | 幂等升至 **`v10`**（`001`–`010`） | 缺 `002`（升级器自动幂等补齐 `http_status`/`outcome` 并校验列类型） | 先更新过渡工具，再跑 `sudo /opt/linketic/ops/linketicctl upgrade` | 程序/站点/清单/`ops`/`db` 自动回滚；不兼容标记则人工恢复 DB |
-| 原生 `v1.1.8`（历史起点） | `Linketic v1.2.2` | **`v8` → `v10`**（含 `009`–`010` 迁移） | 仅 `001`（**缺 `002_analytics_status_geo.sql`**，升级器自动补齐并严格校验） | 先更新过渡工具，再跑 `sudo /opt/linketic/ops/linketicctl upgrade` | 同上 |
-| 原生 `v1.1.9` / `v1.2.0`（历史起点） | `Linketic v1.2.2` | **`v9` → `v10`**（含 `010` 迁移） | 已执行 `002`（升级器幂等复验列类型） | 先更新过渡工具，再跑 `sudo /opt/linketic/ops/linketicctl upgrade` | 同上 |
-| Docker `v1.1.8`（历史起点） | `Linketic v1.2.2` | **`v8` → `v10`**（含 `009`–`010` 迁移） | 缺 `002`（`init` 自动执行并校验列类型） | `docker-ctl.sh upgrade`（外接 PG 可加 `--external-backup`） | 切回旧镜像标签并校验健康与版本；**绝不清卷** |
-| Docker `v1.1.9` / `v1.2.0`（历史起点） | `Linketic v1.2.2` | **`v9` → `v10`**（含 `010` 迁移） | 已执行 `002`（`init` 幂等复验） | 宝塔 / 1Panel / `docker-ctl.sh upgrade` | 同上 |
+| 原生 `v1.1.3`–`v1.1.7`（历史起点） | `Linketic v1.2.3` | 幂等升至 **`v10`**（`001`–`010`） | 缺 `002`（升级器自动幂等补齐 `http_status`/`outcome` 并校验列类型） | 先更新过渡工具，再跑 `sudo /opt/linketic/ops/linketicctl upgrade` | 程序/站点/清单/`ops`/`db` 自动回滚；不兼容标记则人工恢复 DB |
+| 原生 `v1.1.8`（历史起点） | `Linketic v1.2.3` | **`v8` → `v10`**（含 `009`–`010` 迁移） | 仅 `001`（**缺 `002_analytics_status_geo.sql`**，升级器自动补齐并严格校验） | 先更新过渡工具，再跑 `sudo /opt/linketic/ops/linketicctl upgrade` | 同上 |
+| 原生 `v1.1.9` / `v1.2.0`（历史起点） | `Linketic v1.2.3` | **`v9` → `v10`**（含 `010` 迁移） | 已执行 `002`（升级器幂等复验列类型） | 先更新过渡工具，再跑 `sudo /opt/linketic/ops/linketicctl upgrade` | 同上 |
+| Docker `v1.1.8`（历史起点） | `Linketic v1.2.3` | **`v8` → `v10`**（含 `009`–`010` 迁移） | 缺 `002`（`init` 自动执行并校验列类型） | `docker-ctl.sh upgrade`（外接 PG 可加 `--external-backup`） | 切回旧镜像标签并校验健康与版本；**绝不清卷** |
+| Docker `v1.1.9` / `v1.2.0`（历史起点） | `Linketic v1.2.3` | **`v9` → `v10`**（含 `010` 迁移） | 已执行 `002`（`init` 幂等复验） | 宝塔 / 1Panel / `docker-ctl.sh upgrade` | 同上 |
 
 > **关键区分**：历史起点 `v1.1.8` 为 **PG Schema `v8` + ClickHouse 缺 `002`（`http_status`/`outcome` 两列）**；历史起点 `v1.1.9` 与 `v1.2.0` 为 **PG Schema `v9` + ClickHouse 已含 `002`**；当前目标版本为 **PG Schema `v10`（`001`–`010`）**。升级时不能只看目标版本号，务必确认 PostgreSQL `goose_db_version` 与 ClickHouse `analytics_events` 两列状态均达标。
 
@@ -106,14 +106,14 @@ sudo /opt/linketic/ops/linketicctl logs core-api
 
 ---
 
-## 4. Docker 安装：从 `v1.1.9`（及 `v1.1.6`–`v1.1.8`）保留数据无痛升级到 `v1.2.2`（及回滚）
+## 4. Docker 安装：从 `v1.1.9`（及 `v1.1.6`–`v1.1.8`）保留数据无痛升级到 `v1.2.3`（及回滚）
 
-> **升级要点**：升级到 `v1.2.2` 时**保留所有数据卷与原有 `.env` 密钥**。从历史起点 `v1.1.9` / `v1.2.0` 升级时，`init` 会自动幂等执行 `010` 迁移（PG Schema 从 `v9` 升至 `v10`，如需自定义数据分析地图边缘节点名称，可在 `.env` 可选配置 `EDGE_NODE_LABEL` / `EDGE_NODE_LAT` / `EDGE_NODE_LNG`）。若从 `v1.1.6` 及更早版本升级，请同步新版编排、补齐 `S3_PUBLIC_HOST`/`S3_PUBLIC_ENDPOINT` 并为 `s3.<主域>` 配好 HTTPS 反代。
+> **升级要点**：升级到 `v1.2.3` 时**保留所有数据卷与原有 `.env` 密钥**。从历史起点 `v1.1.9` / `v1.2.0` 升级时，`init` 会自动幂等执行 `010` 迁移（PG Schema 从 `v9` 升至 `v10`，如需自定义数据分析地图边缘节点名称，可在 `.env` 可选配置 `EDGE_NODE_LABEL` / `EDGE_NODE_LAT` / `EDGE_NODE_LNG`）。若从 `v1.1.6` 及更早版本升级，请同步新版编排、补齐 `S3_PUBLIC_HOST`/`S3_PUBLIC_ENDPOINT` 并为 `s3.<主域>` 配好 HTTPS 反代。
 
 1. **先备份**：进入原部署目录（如 `/opt/linketic-docker/linux`、`bt` 或 `1panel`）执行 `bash ./docker-ctl.sh backup`（自动识别内置或外接 PostgreSQL 并校验非空与 SHA-256），记下备份路径并确认 `.env` 已离线备份。若外接库由云平台备份，升级时可显式传入 `--external-backup <已核验归档路径>`。
 2. **上传并导入目标版本资产**（按固定版本标签，**不要用 `latest`**）：
    - 上传 `docker-bundle`、`docker-images-amd64` 与 `SHA256SUMS` 到 `/opt/linketic-docker/`（1Panel 为 `/opt/linketic-1panel/`），执行 `sha256sum -c SHA256SUMS`（仅下部分资产时加 `--ignore-missing`）确认全部 `OK`。
-   - 导入新镜像：`docker load -i linketic-v1.2.2-docker-images-amd64.tar.gz`。
+   - 导入新镜像：`docker load -i linketic-v1.2.3-docker-images-amd64.tar.gz`。
    - 解压新 bundle 同步新版 `docker-compose*.yml`、`docker-ctl.sh` 与 `s3.conf` 反代模板（解压包内只有 `.env.example`，**不会覆盖**你现有的 `.env`）。
 3. **保留密钥并自动补齐 `S3_PUBLIC_HOST` / `S3_PUBLIC_ENDPOINT`**（仅使用内置 MinIO 时执行；外置 R2/AWS S3 跳过）：
    ```bash
@@ -132,9 +132,9 @@ sudo /opt/linketic/ops/linketicctl logs core-api
    - **宝塔 / 1Panel**：按新版 `bt/nginx/s3.conf` 或 `1panel/openresty/s3.conf` 为 `s3.<主域>` 添加反代站点并申请 HTTPS 证书（确保保留 `Host $host` 与 `client_max_body_size 512m`）；
    - **无面板自带 Caddy 网关**：确认 DNS 生效即可由 Caddy 自动签发证书。
 5. **平滑重建应用容器**（保持项目名 `linketic` 与卷名不变，**切勿加 `-v` 删除卷**）：
-   - **宝塔 / 1Panel**：将 `.env` 中 `LINKETIC_IMAGE` 改为 `linketic/linketic:1.2.2`，在原编排项目同步新版 Compose 内容后点击「重新部署 / 更新」。
-   - **Linux CLI**：运行 `bash ./docker-ctl.sh upgrade linketic/linketic:1.2.2`（自带 Caddy 网关前加 `USE_GATEWAY=1`；脚本内部会先备份再切换 `LINKETIC_IMAGE` 平滑重建并等待健康检查）。
-6. **升级后核验**：运行 `bash ./docker-ctl.sh status && bash ./docker-ctl.sh version` 确认返回 `1.2.2`；打开控制台测试上传小文件，确认预签名直传 `https://s3.<主域>` 返回 200 且浏览器零 Mixed Content / 零 `SignatureDoesNotMatch`。
+   - **宝塔 / 1Panel**：将 `.env` 中 `LINKETIC_IMAGE` 改为 `linketic/linketic:1.2.3`，在原编排项目同步新版 Compose 内容后点击「重新部署 / 更新」。
+   - **Linux CLI**：运行 `bash ./docker-ctl.sh upgrade linketic/linketic:1.2.3`（自带 Caddy 网关前加 `USE_GATEWAY=1`；脚本内部会先备份再切换 `LINKETIC_IMAGE` 平滑重建并等待健康检查）。
+6. **升级后核验**：运行 `bash ./docker-ctl.sh status && bash ./docker-ctl.sh version` 确认返回 `1.2.3`；打开控制台测试上传小文件，确认预签名直传 `https://s3.<主域>` 返回 200 且浏览器零 Mixed Content / 零 `SignatureDoesNotMatch`。
 7. **失败回滚**：`bash ./docker-ctl.sh rollback linketic/linketic:1.1.9`（历史回滚示例，非当前安装目标；切回旧镜像标签重建，**绝不清卷**）；若涉及不兼容 Schema 变更，必须先停写再人工用备份 `db.dump` 恢复。
 
 ---
