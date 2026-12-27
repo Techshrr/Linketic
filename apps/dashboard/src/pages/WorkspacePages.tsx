@@ -37,6 +37,7 @@ import { useAuth } from "../lib/auth";
 import { buildScopePrefix, useScope } from "../lib/scope";
 import { formatDateTime, formatRoleLabel } from "../lib/resourceStatus";
 import { formatJobStateZh } from "../lib/meta";
+import { formatAuditActorLabel, formatAuditEventLabel } from "../lib/auditLabels";
 
 export function MembersPage() {
   const { slug } = useParams({ from: "/w/$slug/members" });
@@ -376,9 +377,13 @@ export function AuditPage() {
           <div className="p-8">
             <EmptyState kind="forbidden" title="无法读取审计日志" description={formatApiError(auditQuery.error)} />
           </div>
+        ) : auditQuery.isLoading ? (
+          <div className="p-4">
+            <TableSkeleton rows={6} cols={4} />
+          </div>
         ) : items.length === 0 ? (
           <div className="p-8">
-            <EmptyState kind="empty" title="暂无审计记录" />
+            <EmptyState kind="empty" title="暂无审计记录" description="工作空间内的成员变更、资源操作与安全设置调整将自动记录于此。" />
           </div>
         ) : (
           <>
@@ -386,19 +391,29 @@ export function AuditPage() {
               <table className="dash-table">
                 <thead>
                   <tr>
-                    <th>时间</th>
-                    <th>操作事件</th>
-                    <th>操作者</th>
+                    <th>操作时间</th>
+                    <th>操作事项</th>
+                    <th>操作主体</th>
                     <th>请求编号</th>
                   </tr>
                 </thead>
                 <tbody>
                   {items.map((a) => (
                     <tr key={a.id}>
-                      <td className="lk-tabular whitespace-nowrap text-xs text-[var(--muted)]">{formatDateTime(a.created_at)}</td>
-                      <td className="lk-mono text-xs font-medium text-[var(--fg)]">{a.event}</td>
-                      <td className="lk-mono text-xs text-[var(--muted)]">{a.actor}</td>
-                      <td className="lk-mono text-xs text-[var(--muted)]">{a.request_id}</td>
+                      <td className="lk-tabular whitespace-nowrap text-xs text-[var(--muted)]">
+                        {formatDateTime(a.created_at)}
+                      </td>
+                      <td>
+                        <div className="text-sm font-medium text-[var(--fg)]" title={a.event}>
+                          {formatAuditEventLabel(a.event)}
+                        </div>
+                      </td>
+                      <td className="whitespace-nowrap text-xs text-[var(--muted)]" title={a.actor}>
+                        {formatAuditActorLabel(a.actor)}
+                      </td>
+                      <td className="lk-mono whitespace-nowrap text-xs text-[var(--muted)]">
+                        {a.request_id || "—"}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -530,7 +545,7 @@ export function WorkspaceSettingsPage() {
                 <TextInput {...props} value={newTeamName} onChange={(e) => setNewTeamName(e.target.value)} placeholder="例如：市场增长团队" />
               )}
             </Field>
-            <Field label="路径标识（slug）">
+            <Field label="空间路径标识">
               {(props) => (
                 <TextInput {...props} value={newTeamSlug} onChange={(e) => setNewTeamSlug(e.target.value)} placeholder="例如：growth-team" />
               )}
@@ -597,7 +612,7 @@ export function WorkspaceSettingsPage() {
                       {...props}
                       value={transferUserId}
                       onChange={(e) => setTransferUserId(e.target.value)}
-                      placeholder="成员用户 UUID"
+                      placeholder="请输入接收方成员编号"
                     />
                   );
                 }}

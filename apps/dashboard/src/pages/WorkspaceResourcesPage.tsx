@@ -143,7 +143,7 @@ export function WorkspaceResourcesPage() {
         wid as string,
         {
           q: debouncedKeyword || undefined,
-          kind: kindFilter || undefined,
+          resource_type: kindFilter || undefined,
           status: statusFilter || undefined,
           domain_id: domainFilter || undefined,
           tag_id: tagFilter || undefined,
@@ -240,12 +240,12 @@ export function WorkspaceResourcesPage() {
                 <Link
                   to="/w/$slug/resources"
                   params={{ slug: workspaces[0].slug }}
-                  className="lk-btn lk-btn-primary lk-btn-md no-underline"
+                  className="lk-btn lk-btn-primary no-underline"
                 >
                   前往 {workspaces[0].name}
                 </Link>
               ) : (
-                <Link to="/" className="lk-btn lk-btn-secondary lk-btn-md no-underline">
+                <Link to="/" className="lk-btn lk-btn-secondary no-underline">
                   返回控制台概览
                 </Link>
               )
@@ -432,7 +432,7 @@ export function WorkspaceResourcesPage() {
   return (
     <DashboardShell
       title="资源库"
-      subtitle={`${currentWorkspace.name}（${formatRoleLabel(currentWorkspace.role)}）· ${currentWorkspace.slug}`}
+      subtitle={`${currentWorkspace.name}（${formatRoleLabel(currentWorkspace.role)}）`}
       actions={
         <div className="flex w-full flex-col gap-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -911,6 +911,7 @@ export function WorkspaceResourcesPage() {
         }}
         workspaceId={wid}
         workspaceSlug={currentWorkspace.slug}
+        workspaceName={currentWorkspace.name}
         initialTargetUrl={handoffTargetUrl}
         fromHandoff={Boolean(handoffTargetUrl)}
         onCreated={() => void resourcesQuery.refetch()}

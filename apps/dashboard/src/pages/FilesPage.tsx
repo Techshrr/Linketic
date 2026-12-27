@@ -52,6 +52,25 @@ const SCAN_META: Record<FileItem["scan"], { label: string; tone: "ok" | "warn" |
   error: { label: "扫描异常", tone: "warn" },
 };
 
+const QUEUE_STATE_META: Record<
+  QueueItem["state"],
+  { label: string; tone: "brand" | "ok" | "warn" | "danger" | "neutral"; icon: "ok" | "pending" | "danger" | "paused" | "info" }
+> = {
+  queued: { label: "等待上传", tone: "neutral", icon: "pending" },
+  uploading: { label: "上传中", tone: "brand", icon: "pending" },
+  paused: { label: "已暂停", tone: "warn", icon: "paused" },
+  completed: { label: "上传完成", tone: "ok", icon: "ok" },
+  failed: { label: "上传失败", tone: "danger", icon: "danger" },
+  cancelled: { label: "已取消", tone: "neutral", icon: "paused" },
+};
+
+function formatUploadErrorZh(err: unknown): string {
+  if (err instanceof TypeError || (err instanceof Error && /failed to fetch|networkerror|load failed/i.test(err.message))) {
+    return "无法连接对象存储直传服务，可能是网络中断、HTTPS 证书或跨域配置尚未就绪，请稍后重试。";
+  }
+  return formatApiError(err);
+}
+
 export function FilesPage() {
   const { slug } = useParams({ from: "/w/$slug/files" });
   const { user, workspaces, loading } = useAuth();
@@ -184,11 +203,11 @@ export function FilesPage() {
               body: chunk,
             });
             if (!putRes.ok) {
-              throw new Error(`分片 #${partNum} 上传失败（HTTP ${putRes.status}）`);
+              throw new Error(`分片 #${partNum} 上传失败（存储服务返回 ${putRes.status}），请稍后重试。`);
             }
             const rawEtag = putRes.headers.get("ETag");
             if (!rawEtag || !rawEtag.trim()) {
-              throw new Error(`分片 #${partNum} 上传响应缺少 ETag 校验头，请检查存储服务 CORS ExposeHeaders 配置。`);
+              throw new Error(`分片 #${partNum} 上传后未收到存储校验标识，请联系站点管理员检查对象存储直传响应头配置。`);
             }
             doneMap.set(partNum, rawEtag);
             uploaded = true;
@@ -198,7 +217,7 @@ export function FilesPage() {
           }
         }
         if (!uploaded) {
-          throw lastErr instanceof Error ? lastErr : new Error(`分片 #${partNum} 上传失败`);
+          throw lastErr instanceof Error ? lastErr : new Error(`分片 #${partNum} 上传失败，请点击重试。`);
         }
 
         bytesDone += chunk.size;
@@ -222,7 +241,11 @@ export function FilesPage() {
       setMsg({ tone: "ok", text: `文件「${item.file.name}」上传合并完成，正在等待安全扫描。通过前尚不可公开访问。` });
       void filesQuery.refetch();
     } catch (err) {
-      updateItem(item.localId, { state: "failed", error: formatApiError(err) });
+      if (cancelMapRef.current.get(item.localId)) {
+        updateItem(item.localId, { state: "cancelled", error: undefined });
+        return;
+      }
+      updateItem(item.localId, { state: "failed", error: formatUploadErrorZh(err) });
     }
   };
 
@@ -392,48 +415,93 @@ export function FilesPage() {
         {/* 上传队列（带 aria-live 读屏播报） */}
         {queue.length > 0 ? (
           <section className="dash-panel space-y-3 p-5" aria-live="polite">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-[var(--fg)]">分片上传队列（8 MiB / 片）</h2>
-              <Button size="sm" variant="ghost" onClick={() => setQueue((q) => q.filter((i) => i.state === "uploading"))}>
-                清理已完成
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={!queue.some((i) => i.state === "completed" || i.state === "cancelled")}
+                onClick={() =>
+                  setQueue((q) => q.filter((i) => i.state !== "completed" && i.state !== "cancelled"))
+                }
+              >
+                清理已完成/已取消
               </Button>
             </div>
             <ul className="divide-y divide-[var(--line)]">
-              {queue.map((item) => (
-                <li key={item.localId} className="space-y-2 py-3 text-sm">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="truncate font-medium text-[var(--fg)]">{item.file.name}</span>
-                    <div className="flex items-center gap-2">
-                      <span className="lk-tabular text-xs text-[var(--muted)]">
-                        {formatBytes(item.uploadedBytes)} / {formatBytes(item.file.size)}（{item.progress}%）
-                      </span>
-                      {item.state === "uploading" ? (
-                        <Button
-                          size="sm"
-                          variant="danger"
-                          onClick={() => {
-                            cancelMapRef.current.set(item.localId, true);
-                          }}
-                        >
-                          取消
-                        </Button>
-                      ) : item.state === "failed" ? (
-                        <Button size="sm" variant="secondary" onClick={() => void runMultipartUpload(item)}>
-                          重试
-                        </Button>
-                      ) : null}
+              {queue.map((item) => {
+                const qm = QUEUE_STATE_META[item.state];
+                return (
+                  <li key={item.localId} className="space-y-2 py-3 text-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="truncate font-medium text-[var(--fg)]">{item.file.name}</span>
+                        <StatusBadge tone={qm.tone} icon={qm.icon} label={qm.label} />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="lk-tabular text-xs text-[var(--muted)]">
+                          {formatBytes(item.uploadedBytes)} / {formatBytes(item.file.size)}（{item.progress}%）
+                        </span>
+                        {item.state === "uploading" ? (
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            onClick={() => {
+                              cancelMapRef.current.set(item.localId, true);
+                            }}
+                          >
+                            取消上传
+                          </Button>
+                        ) : item.state === "failed" || item.state === "cancelled" ? (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() =>
+                                void runMultipartUpload({
+                                  ...item,
+                                  uploadId: item.state === "cancelled" ? undefined : item.uploadId,
+                                  uploadedBytes: item.state === "cancelled" ? 0 : item.uploadedBytes,
+                                  progress: item.state === "cancelled" ? 0 : item.progress,
+                                })
+                              }
+                            >
+                              {item.state === "cancelled" ? "重新上传" : "重试"}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() =>
+                                setQueue((q) => q.filter((x) => x.localId !== item.localId))
+                              }
+                            >
+                              移除
+                            </Button>
+                          </>
+                        ) : null}
+                      </div>
                     </div>
-                  </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
-                    <div
-                      className="h-full w-full origin-left bg-[var(--brand)] transition-transform duration-150"
-                      style={{ transform: `scaleX(${Math.max(0, Math.min(1, item.progress / 100))})` }}
-                    />
-                  </div>
-                  {item.error ? <p className="text-xs text-[var(--danger)]">{item.error}</p> : null}
-                  {item.state === "cancelled" ? <p className="text-xs text-[var(--muted)]">已取消并释放预占额度。</p> : null}
-                </li>
-              ))}
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+                      <div
+                        className={`h-full w-full origin-left transition-transform duration-150 ${
+                          item.state === "failed"
+                            ? "bg-[var(--danger)]"
+                            : item.state === "completed"
+                              ? "bg-[var(--ok)]"
+                              : "bg-[var(--brand)]"
+                        }`}
+                        style={{ transform: `scaleX(${Math.max(0, Math.min(1, item.progress / 100))})` }}
+                      />
+                    </div>
+                    {item.error ? (
+                      <p className="text-xs leading-relaxed text-[var(--danger)]">{item.error}</p>
+                    ) : null}
+                    {item.state === "cancelled" ? (
+                      <p className="text-xs text-[var(--muted)]">已取消本次上传并释放预占存储额度，可点击「重新上传」再次发起。</p>
+                    ) : null}
+                  </li>
+                );
+              })}
             </ul>
           </section>
         ) : null}

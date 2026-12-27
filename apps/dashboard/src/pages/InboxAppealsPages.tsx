@@ -49,7 +49,7 @@ export function InboxPage() {
             kind="forbidden"
             title="请先登录查看消息中心"
             action={
-              <Link to="/login" className="lk-btn lk-btn-primary lk-btn-md no-underline">
+              <Link to="/login" className="lk-btn lk-btn-primary no-underline">
                 前往登录
               </Link>
             }
@@ -145,7 +145,7 @@ export function AppealsPage() {
             kind="forbidden"
             title="请先登录查看申诉记录"
             action={
-              <Link to="/login" className="lk-btn lk-btn-primary lk-btn-md no-underline">
+              <Link to="/login" className="lk-btn lk-btn-primary no-underline">
                 前往登录
               </Link>
             }
@@ -183,14 +183,14 @@ export function AppealsPage() {
       <div className="space-y-6">
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
 
-        <section className="dash-panel max-w-4xl space-y-4 p-6">
+        <section className="dash-panel space-y-4 p-6">
           <h2 className="text-base font-semibold text-[var(--fg)]">提交申诉</h2>
-          <form className="space-y-4" onSubmit={handleSubmit} noValidate>
-            <Field label="处置记录 ID" required help="可在站内处置通知或资源限制详情中找到">
+          <form className="max-w-3xl space-y-4" onSubmit={handleSubmit} noValidate>
+            <Field label="处置记录编号" required help="可在站内处置通知或资源限制详情中找到">
               {(props) => (
                 <TextInput
                   {...props}
-                  placeholder="UUID 格式处置记录 ID"
+                  placeholder="请粘贴通知中的处置记录编号"
                   value={actionId}
                   onChange={(e) => setActionId(e.target.value)}
                 />

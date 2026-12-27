@@ -14,6 +14,19 @@ import {
   TextInput,
 } from "@linketic/ui";
 import { AdminShell } from "../components/AdminShell";
+import {
+  formatActorKind,
+  formatAuditEvent,
+  formatDomainPurpose,
+  formatDomainScope,
+  formatJobKind,
+  formatMailTemplate,
+  formatObjectKind,
+  formatPlanTier,
+  formatRegion,
+  formatResourceKind,
+  formatStaffRole,
+} from "../lib/auditLabels";
 import { useStaffAuth } from "../lib/staffAuth";
 import { StaffApiError, staffFetch } from "../lib/staffClient";
 
@@ -24,6 +37,7 @@ export interface StaffRow {
   updated_at: string;
   facts: Record<string, string>;
   key?: string;
+  rawEvent?: string;
 }
 
 export interface StaffActionOption {
@@ -45,7 +59,10 @@ const STATE_LABEL_MAP: Record<string, { label: string; tone: "ok" | "warn" | "da
   sent: { label: "已发送", tone: "ok" },
   delivered: { label: "已送达", tone: "ok" },
   verified: { label: "已验证", tone: "ok" },
+  draft: { label: "草稿", tone: "neutral" },
   pending: { label: "待处理", tone: "warn" },
+  pending_review: { label: "待审核", tone: "warn" },
+  flagged: { label: "待复核", tone: "warn" },
   deleted: { label: "已清理", tone: "neutral" },
   queued: { label: "排队中", tone: "warn" },
   running: { label: "执行中", tone: "brand" },
@@ -81,19 +98,27 @@ const STATE_LABEL_MAP: Record<string, { label: string; tone: "ok" | "warn" | "da
   released: { label: "已释放", tone: "neutral" },
   recorded: { label: "已记录", tone: "brand" },
   staff: { label: "员工操作", tone: "brand" },
-  user: { label: "用户操作", tone: "neutral" },
+  user: { label: "客户操作", tone: "neutral" },
   system: { label: "系统操作", tone: "neutral" },
+  api_key: { label: "API 密钥", tone: "brand" },
+  anonymous: { label: "匿名访客", tone: "neutral" },
 };
 
 const FACT_LABEL_MAP: Record<string, string> = {
   email: "完整邮箱",
   email_masked: "掩码邮箱",
+  display_name: "显示名称",
+  name: "名称",
   auth_epoch: "会话版本",
   mfa: "两步验证",
   role: "角色",
-  tier: "套餐",
+  new_role: "目标角色",
+  tier: "套餐档位",
+  plan_tier: "套餐档位",
   kind: "类型",
+  resource_type: "资源类型",
   region: "区域",
+  scope: "域名类型",
   provider: "接入服务商",
   owner_id: "所有者 ID",
   owner_state: "业务状态",
@@ -103,13 +128,21 @@ const FACT_LABEL_MAP: Record<string, string> = {
   time_zone: "时区",
   hostname: "域名",
   purpose: "用途",
+  default_url: "默认跳转地址",
+  not_found_url: "404 跳转地址",
+  verified_at: "验证时间",
   review: "审核状态",
   status: "状态",
-  amount_minor: "应付金额（分/美分）",
-  refunded_minor: "累计已退（分/美分）",
+  state: "状态",
+  action: "操作动作",
+  reason: "操作事由",
+  amount_minor: "应付金额",
+  refunded_minor: "累计已退",
   currency: "币种",
   recipient_masked: "收件人（掩码）",
-  template: "模板",
+  template: "邮件模板",
+  template_key: "邮件模板",
+  token_redacted: "敏感令牌保护",
   attempts: "重试次数",
   error_code: "错误码",
   progress: "进度",
@@ -118,7 +151,8 @@ const FACT_LABEL_MAP: Record<string, string> = {
   category: "分类",
   subject_id: "关联对象",
   actor: "操作者",
-  actor_kind: "来源",
+  actor_id: "操作者 ID",
+  actor_kind: "操作来源",
   object_kind: "对象类型",
   object_id: "对象 ID",
   request_id: "请求编号",
@@ -126,6 +160,7 @@ const FACT_LABEL_MAP: Record<string, string> = {
   created_at: "创建时间",
   expires_at: "过期时间",
   finished_at: "完成时间",
+  export_state: "导出状态",
   size_bytes: "导出包大小",
   sha256: "SHA-256 摘要",
   job_id: "关联任务 ID",
@@ -133,13 +168,11 @@ const FACT_LABEL_MAP: Record<string, string> = {
   error_message: "失败原因",
   storage_backend: "存储状态",
   progress_pct: "导出进度",
-};
-
-const PURPOSE_LABEL_MAP: Record<string, string> = {
-  short_link: "短链域名",
-  file_download: "文件下载域",
-  bio_page: "个人主页域",
-  custom: "自定义域名",
+  ticket_no: "工单编号",
+  priority: "优先级",
+  created_ip: "来源 IP",
+  internal: "内部备注",
+  super_admin_override: "超管直通",
 };
 
 const PROVIDER_LABEL_MAP: Record<string, string> = {
@@ -148,18 +181,96 @@ const PROVIDER_LABEL_MAP: Record<string, string> = {
   cloudflare: "Cloudflare SaaS",
 };
 
-function getStateMeta(raw: string | undefined) {
+const CATEGORY_LABEL_MAP: Record<string, string> = {
+  phishing: "钓鱼欺诈",
+  malware: "恶意软件",
+  copyright: "侵权内容",
+  spam: "垃圾信息",
+  privacy: "侵犯隐私",
+  other: "其他违规",
+  support: "技术支持",
+  approval: "内部审批",
+  abuse: "风控与举报",
+  billing: "账单与退款",
+  domain: "域名与证书",
+  ops: "运维协同",
+};
+
+const PRIORITY_LABEL_MAP: Record<string, string> = {
+  low: "低",
+  normal: "普通",
+  high: "高",
+  urgent: "紧急",
+};
+
+type ModuleKind =
+  | "users"
+  | "workspaces"
+  | "resources"
+  | "domains"
+  | "invoices"
+  | "mail"
+  | "jobs"
+  | "flags"
+  | "privacy"
+  | "audit"
+  | "appeals"
+  | "other";
+
+function resolveModuleKind(endpoint: string): ModuleKind {
+  if (endpoint.endsWith("/users")) return "users";
+  if (endpoint.endsWith("/workspaces")) return "workspaces";
+  if (endpoint.endsWith("/resources")) return "resources";
+  if (endpoint.endsWith("/domains")) return "domains";
+  if (endpoint.endsWith("/invoices")) return "invoices";
+  if (endpoint.endsWith("/mail")) return "mail";
+  if (endpoint.endsWith("/jobs")) return "jobs";
+  if (endpoint.endsWith("/flags")) return "flags";
+  if (endpoint.endsWith("/privacy")) return "privacy";
+  if (endpoint.endsWith("/audit")) return "audit";
+  if (endpoint.endsWith("/appeals")) return "appeals";
+  return "other";
+}
+
+function getStateMeta(raw: string | undefined, moduleKind: ModuleKind = "other") {
   if (!raw) return { label: "已记录", tone: "neutral" as const };
   const key = raw.toLowerCase();
+  if (key === "pending" && (moduleKind === "users" || moduleKind === "domains")) {
+    return { label: "待验证", tone: "warn" as const };
+  }
   return STATE_LABEL_MAP[key] ?? { label: raw, tone: "neutral" as const };
 }
 
-function formatRowLabel(row: StaffRow, isPrivacyModule: boolean): string {
-  if (!isPrivacyModule) return row.label;
-  const low = row.label.toLowerCase();
-  if (low === "export") return "个人数据导出";
-  if (low === "close") return "账号注销";
-  if (low === "correct") return "数据更正";
+function formatBytesReadable(raw: string): string {
+  const bytes = Number(raw);
+  if (!Number.isFinite(bytes) || bytes < 0) return raw;
+  if (bytes === 0) return "0 B";
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${bytes} B`;
+}
+
+function formatRowLabel(row: StaffRow, moduleKind: ModuleKind): string {
+  if (moduleKind === "audit") {
+    return formatAuditEvent(row.rawEvent ?? row.label);
+  }
+  if (moduleKind === "privacy") {
+    return formatResourceKind(row.label);
+  }
+  if (moduleKind === "jobs") {
+    return formatJobKind(row.label);
+  }
+  if (moduleKind === "mail") {
+    return formatMailTemplate(row.label);
+  }
+  if (moduleKind === "resources") {
+    const trimmed = row.label.trim();
+    if (trimmed === "url 资源") return "短链接资源";
+    if (trimmed === "file 资源") return "文件分享资源";
+    if (trimmed === "text 资源") return "文本分享资源";
+    if (trimmed === "bio 资源") return "个人主页资源";
+  }
   return row.label;
 }
 
@@ -167,20 +278,71 @@ function formatFactLabel(key: string): string {
   return FACT_LABEL_MAP[key] ?? key;
 }
 
-function formatFactValue(key: string, val: string): string {
+function formatFactValue(key: string, val: string, allFacts?: Record<string, string>): string {
   if (!val) return "—";
-  if (key === "mfa") return val === "true" ? "已启用" : val === "false" ? "未启用" : val;
-  if (key === "actor_kind") return getStateMeta(val).label;
-  if (key === "review" || key === "status" || key === "owner_state") return getStateMeta(val).label;
-  if (key === "kind") {
-    const low = val.toLowerCase();
-    if (low === "export") return "个人数据导出";
-    if (low === "close") return "账号注销";
-    if (low === "correct") return "数据更正";
+  const low = val.trim().toLowerCase();
+  if (key === "mfa") return low === "true" ? "已启用" : low === "false" ? "未启用" : val;
+  if (key === "token_redacted") return low === "true" ? "已脱敏隐藏" : val;
+  if (key === "super_admin_override" || key === "internal") {
+    return low === "true" ? "是" : low === "false" ? "否" : val;
   }
-  if (key === "purpose") return PURPOSE_LABEL_MAP[val.toLowerCase()] ?? val;
-  if (key === "provider") return PROVIDER_LABEL_MAP[val.toLowerCase()] ?? val;
+  if (key === "actor_kind") return formatActorKind(val);
+  if (key === "object_kind") return formatObjectKind(val);
+  if (key === "role" || key === "new_role") return formatStaffRole(val);
+  if (key === "tier" || key === "plan_tier") return formatPlanTier(val);
+  if (key === "region") return formatRegion(val);
+  if (key === "scope") return formatDomainScope(val, allFacts?.provider);
+  if (key === "purpose") return formatDomainPurpose(val);
+  if (key === "provider") return PROVIDER_LABEL_MAP[low] ?? val;
+  if (key === "kind" || key === "resource_type") return formatResourceKind(val);
+  if (key === "template_key" || key === "template") return formatMailTemplate(val);
+  if (key === "category") return CATEGORY_LABEL_MAP[low] ?? val;
+  if (key === "priority") return PRIORITY_LABEL_MAP[low] ?? val;
+  if (key === "review" || key === "status" || key === "owner_state" || key === "state" || key === "export_state") {
+    return getStateMeta(val).label;
+  }
+  if (key === "size_bytes") return formatBytesReadable(val);
+  if (key === "progress" || key === "progress_pct") {
+    return /^\d+$/.test(val.trim()) ? `${val.trim()}%` : val;
+  }
+  if (key === "amount_minor" || key === "refunded_minor") {
+    const n = Number(val);
+    if (Number.isFinite(n)) {
+      return formatMinorMoney(n, allFacts?.currency ?? "CNY");
+    }
+  }
+  if (
+    key === "requested_at" ||
+    key === "expires_at" ||
+    key === "finished_at" ||
+    key === "verified_at"
+  ) {
+    return formatTime(val);
+  }
   return val;
+}
+
+function getDisplayFactsEntries(row: StaffRow, moduleKind: ModuleKind): Array<[string, string]> {
+  const rawFacts = row.facts ?? {};
+  const entries: Array<[string, string]> = [];
+  if (moduleKind === "domains") {
+    const scopeVal = rawFacts.scope || (rawFacts.provider === "platform" ? "platform" : rawFacts.provider ? "custom" : "");
+    if (scopeVal) entries.push(["scope", scopeVal]);
+    if (rawFacts.purpose) entries.push(["purpose", rawFacts.purpose]);
+    if (rawFacts.region) entries.push(["region", rawFacts.region]);
+    if (rawFacts.provider) entries.push(["provider", rawFacts.provider]);
+    for (const [k, v] of Object.entries(rawFacts)) {
+      if (k === "scope" || k === "purpose" || k === "region" || k === "provider") continue;
+      if (v) entries.push([k, v]);
+    }
+    return entries;
+  }
+  for (const [k, v] of Object.entries(rawFacts)) {
+    if (v !== undefined && v !== "") {
+      entries.push([k, v]);
+    }
+  }
+  return entries;
 }
 
 function formatMinorMoney(minor: number, currency: string): string {
@@ -230,14 +392,23 @@ function normalizeRow(raw: Record<string, unknown>): StaffRow {
   const actorKind = typeof raw.actor_kind === "string" ? raw.actor_kind : typeof raw.actor === "string" ? raw.actor : "recorded";
   const createdAt = typeof raw.created_at === "string" ? raw.created_at : typeof raw.updated_at === "string" ? raw.updated_at : "";
   const facts: Record<string, string> = {};
-  if (typeof raw.actor === "string" && raw.actor) facts.actor = raw.actor;
   if (typeof raw.actor_kind === "string" && raw.actor_kind) facts.actor_kind = raw.actor_kind;
   if (typeof raw.object_kind === "string" && raw.object_kind) facts.object_kind = raw.object_kind;
   if (typeof raw.object_id === "string" && raw.object_id) facts.object_id = raw.object_id;
+  if (typeof raw.actor === "string" && raw.actor) facts.actor = raw.actor;
+  if (typeof raw.actor_id === "string" && raw.actor_id) facts.actor_id = raw.actor_id;
   if (typeof raw.request_id === "string" && raw.request_id) facts.request_id = raw.request_id;
+  if (raw.facts && typeof raw.facts === "object") {
+    for (const [fk, fv] of Object.entries(raw.facts as Record<string, unknown>)) {
+      if (fv !== null && fv !== undefined && String(fv).trim() !== "" && !(fk in facts)) {
+        facts[fk] = String(fv);
+      }
+    }
+  }
   return {
     id: String(raw.id ?? ""),
     label: event,
+    rawEvent: event,
     state: actorKind || "recorded",
     updated_at: createdAt,
     facts,
@@ -266,7 +437,7 @@ export function StaffModulePage({
   title,
   subtitle,
   endpoint,
-  requiredRoles,
+  requiredRoles: _requiredRoles,
   actions,
   notice,
   superAdminNotice,
@@ -287,10 +458,13 @@ export function StaffModulePage({
 }) {
   const { staff, role } = useStaffAuth();
   const isSuperAdmin = role === "super_admin";
-  const isFlagsModule = endpoint.endsWith("/flags");
-  const isUsersModule = endpoint.endsWith("/users");
-  const isWorkspacesModule = endpoint.endsWith("/workspaces");
-  const isPrivacyModule = endpoint.endsWith("/privacy");
+  const moduleKind = resolveModuleKind(endpoint);
+  const isFlagsModule = moduleKind === "flags";
+  const isUsersModule = moduleKind === "users";
+  const isWorkspacesModule = moduleKind === "workspaces";
+  const isDomainsModule = moduleKind === "domains";
+  const isPrivacyModule = moduleKind === "privacy";
+  const isAuditModule = moduleKind === "audit";
 
   const visibleActions = useMemo(
     () => actions.filter((opt) => isSuperAdmin || !opt.superAdminOnly),
@@ -321,6 +495,16 @@ export function StaffModulePage({
   const [newFlagEnabled, setNewFlagEnabled] = useState(false);
   const [newFlagReason, setNewFlagReason] = useState("");
   const [creatingFlag, setCreatingFlag] = useState(false);
+  // 超级管理员：新增平台共享域名表单状态
+  const [showCreateDomain, setShowCreateDomain] = useState(false);
+  const [newDomainHost, setNewDomainHost] = useState("");
+  const [newDomainPurpose, setNewDomainPurpose] = useState<"short" | "file" | "bio">("short");
+  const [newDomainRegion, setNewDomainRegion] = useState<"global" | "cn">("global");
+  const [newDomainState, setNewDomainState] = useState<"active" | "pending">("active");
+  const [newDomainDefaultUrl, setNewDomainDefaultUrl] = useState("");
+  const [newDomainNotFoundUrl, setNewDomainNotFoundUrl] = useState("");
+  const [newDomainReason, setNewDomainReason] = useState("");
+  const [creatingDomain, setCreatingDomain] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
 
   useEffect(() => {
@@ -354,10 +538,20 @@ export function StaffModulePage({
     return allItems.filter((row) => {
       if (stateFilter && row.state.toLowerCase() !== stateFilter.toLowerCase()) return false;
       if (!q) return true;
-      if (row.id.toLowerCase().includes(q) || row.label.toLowerCase().includes(q)) return true;
-      return Object.values(row.facts ?? {}).some((v) => String(v).toLowerCase().includes(q));
+      const displayLabel = formatRowLabel(row, moduleKind).toLowerCase();
+      if (
+        row.id.toLowerCase().includes(q) ||
+        row.label.toLowerCase().includes(q) ||
+        displayLabel.includes(q)
+      ) {
+        return true;
+      }
+      return getDisplayFactsEntries(row, moduleKind).some(([k, v]) => {
+        const formatted = formatFactValue(k, v, row.facts).toLowerCase();
+        return String(v).toLowerCase().includes(q) || formatted.includes(q);
+      });
     });
-  }, [allItems, keyword, stateFilter]);
+  }, [allItems, keyword, stateFilter, moduleKind]);
 
   const availableStates = useMemo(() => {
     const set = new Set<string>();
@@ -375,7 +569,7 @@ export function StaffModulePage({
             kind="forbidden"
             title="请先完成员工身份认证"
             action={
-              <Link to="/login" className="lk-btn lk-btn-primary lk-btn-md no-underline">
+              <Link to="/login" className="lk-btn lk-btn-primary no-underline">
                 前往员工登录
               </Link>
             }
@@ -576,15 +770,59 @@ export function StaffModulePage({
     }
   };
 
+  const handleCreateDomain = async (e: FormEvent) => {
+    e.preventDefault();
+    const host = newDomainHost.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "");
+    if (!host || !host.includes(".") || /\s/.test(host)) {
+      setFeedback({ tone: "warn", text: "请输入合法的完整域名（例如 go.linketic.com），不含协议与路径。" });
+      return;
+    }
+    setCreatingDomain(true);
+    setFeedback(null);
+    try {
+      const payload: Record<string, unknown> = {
+        hostname: host,
+        purpose: newDomainPurpose,
+        region: newDomainRegion,
+        state: newDomainState,
+      };
+      if (newDomainDefaultUrl.trim()) payload.default_url = newDomainDefaultUrl.trim();
+      if (newDomainNotFoundUrl.trim()) payload.not_found_url = newDomainNotFoundUrl.trim();
+      if (newDomainReason.trim()) payload.reason = newDomainReason.trim();
+
+      const created = await staffFetch<Record<string, unknown>>("/api/v1/staff/domains", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      setNewDomainHost("");
+      setNewDomainDefaultUrl("");
+      setNewDomainNotFoundUrl("");
+      setNewDomainReason("");
+      setShowCreateDomain(false);
+      await listQuery.refetch();
+      if (created && typeof created.id === "string" && created.id) {
+        setSelected(normalizeRow(created));
+      }
+      setFeedback({
+        tone: "ok",
+        text: `平台共享域名「${host}」已写入并同步至服务状态页 /status；请确保 DNS 解析、反向代理与 SSL 证书已绑定该域名。`,
+      });
+    } catch (err) {
+      setFeedback({
+        tone: "danger",
+        text: err instanceof Error ? err.message : "添加平台共享域名失败。",
+      });
+    } finally {
+      setCreatingDomain(false);
+    }
+  };
+
   const activeNotice = isSuperAdmin && superAdminNotice ? superAdminNotice : notice;
   const activeActionOption = visibleActions.find((opt) => opt.value === action);
   const showDetailColumn = !listQuery.isError && filteredItems.length > 0;
 
   return (
-    <AdminShell
-      title={title}
-      subtitle={`${subtitle} · 允许角色：${requiredRoles.join(" / ")} · 当前：${role ?? "—"}`}
-    >
+    <AdminShell title={title} subtitle={subtitle}>
       <div className="space-y-5">
         {activeNotice ? <Alert tone="info">{activeNotice}</Alert> : null}
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
@@ -614,7 +852,7 @@ export function StaffModulePage({
                   <option value="">全部状态</option>
                   {availableStates.map((st) => (
                     <option key={st} value={st}>
-                      {getStateMeta(st).label}
+                      {getStateMeta(st, moduleKind).label}
                     </option>
                   ))}
                 </Select>
@@ -625,6 +863,18 @@ export function StaffModulePage({
             <Button size="sm" variant="secondary" onClick={() => void listQuery.refetch()}>
               刷新
             </Button>
+            {isDomainsModule && isSuperAdmin ? (
+              <Button
+                size="sm"
+                variant={showCreateDomain ? "secondary" : "primary"}
+                onClick={() => {
+                  setShowCreateDomain((v) => !v);
+                  setFeedback(null);
+                }}
+              >
+                {showCreateDomain ? "收起表单" : "添加平台共享域名"}
+              </Button>
+            ) : null}
             {isFlagsModule && isSuperAdmin ? (
               <Button
                 size="sm"
@@ -639,6 +889,112 @@ export function StaffModulePage({
             ) : null}
           </div>
         </div>
+
+        {isDomainsModule && isSuperAdmin && showCreateDomain ? (
+          <section className="adm-panel p-5 sm:p-6" aria-label="添加平台共享域名">
+            <h2 className="text-sm font-semibold text-[var(--fg)]">添加平台共享域名</h2>
+            <p className="mt-1 text-xs text-[var(--muted)]">
+              创建后全体工作空间即可按用途选择该共享域名分发链接或文件，并自动同步至官网服务状态页（/status）与边缘网关缓存。
+            </p>
+            <form className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3" onSubmit={handleCreateDomain} noValidate>
+              <Field label="共享域名（FQDN）" required help="小写完整域名，禁止 IP、localhost 或通配符">
+                {(props) => (
+                  <TextInput
+                    {...props}
+                    placeholder="例如：go2.linketic.com"
+                    value={newDomainHost}
+                    onChange={(e) => setNewDomainHost(e.target.value)}
+                  />
+                )}
+              </Field>
+              <Field label="分发用途" required>
+                {(props) => (
+                  <Select
+                    {...props}
+                    value={newDomainPurpose}
+                    onChange={(e) => setNewDomainPurpose(e.target.value as "short" | "file" | "bio")}
+                  >
+                    <option value="short">短链域</option>
+                    <option value="file">文件域</option>
+                    <option value="bio">个人主页域</option>
+                  </Select>
+                )}
+              </Field>
+              <Field label="部署区域" required>
+                {(props) => (
+                  <Select
+                    {...props}
+                    value={newDomainRegion}
+                    onChange={(e) => setNewDomainRegion(e.target.value as "global" | "cn")}
+                  >
+                    <option value="global">全球区域</option>
+                    <option value="cn">中国内地</option>
+                  </Select>
+                )}
+              </Field>
+              <Field label="初始状态">
+                {(props) => (
+                  <Select
+                    {...props}
+                    value={newDomainState}
+                    onChange={(e) => setNewDomainState(e.target.value as "active" | "pending")}
+                  >
+                    <option value="active">立即启用分发</option>
+                    <option value="pending">待验证</option>
+                  </Select>
+                )}
+              </Field>
+              <Field label="根路径默认跳转地址" optional help="访问域名根路径 / 时跳转的目标网址">
+                {(props) => (
+                  <TextInput
+                    {...props}
+                    type="url"
+                    placeholder="https://www.linketic.com"
+                    value={newDomainDefaultUrl}
+                    onChange={(e) => setNewDomainDefaultUrl(e.target.value)}
+                  />
+                )}
+              </Field>
+              <Field label="404 未命中跳转地址" optional help="访问不存在短码时跳转的目标网址">
+                {(props) => (
+                  <TextInput
+                    {...props}
+                    type="url"
+                    placeholder="https://www.linketic.com/404"
+                    value={newDomainNotFoundUrl}
+                    onChange={(e) => setNewDomainNotFoundUrl(e.target.value)}
+                  />
+                )}
+              </Field>
+              <div className="sm:col-span-2 lg:col-span-3">
+                <Field label="变更事由（记入审计）" optional>
+                  {(props) => (
+                    <TextInput
+                      {...props}
+                      placeholder="例如：新增亚太区公共短链域名"
+                      value={newDomainReason}
+                      onChange={(e) => setNewDomainReason(e.target.value)}
+                    />
+                  )}
+                </Field>
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2 sm:col-span-2 lg:col-span-3">
+                <Button size="sm" variant="secondary" onClick={() => setShowCreateDomain(false)}>
+                  取消
+                </Button>
+                <Button
+                  size="sm"
+                  type="submit"
+                  variant="primary"
+                  pending={creatingDomain}
+                  loadingLabel="添加中…"
+                >
+                  确认添加平台共享域名
+                </Button>
+              </div>
+            </form>
+          </section>
+        ) : null}
 
         {isFlagsModule && isSuperAdmin && showCreateFlag ? (
           <section className="adm-panel p-5" aria-label="新建功能开关">
@@ -687,7 +1043,7 @@ export function StaffModulePage({
           </section>
         ) : null}
 
-        <div className={showDetailColumn ? "grid gap-5 lg:grid-cols-[minmax(0,1.65fr)_minmax(300px,1fr)] xl:grid-cols-[minmax(0,1.76fr)_minmax(320px,1fr)]" : ""}>
+        <div className={showDetailColumn ? "grid gap-5 xl:grid-cols-[minmax(0,1.7fr)_minmax(320px,1fr)]" : ""}>
           <section className="adm-panel overflow-hidden">
             <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3">
               <h2 className="text-sm font-semibold text-[var(--fg)]">
@@ -733,12 +1089,16 @@ export function StaffModulePage({
                     <tbody className="divide-y divide-[var(--line)]">
                       {filteredItems.map((row) => {
                         const active = selected?.id === row.id;
-                        const sm = getStateMeta(row.state);
-                        const summaryText = Object.entries(row.facts ?? {})
-                          .filter(([k]) => k !== "created_at")
-                          .slice(0, 2)
-                          .map(([k, v]) => `${formatFactLabel(k)}：${formatFactValue(k, v)}`)
+                        const sm = getStateMeta(row.state, moduleKind);
+                        const displayEntries = getDisplayFactsEntries(row, moduleKind).filter(
+                          ([k]) => k !== "created_at" && k !== "actor_kind",
+                        );
+                        const summaryLimit = isDomainsModule ? 3 : 2;
+                        const summaryText = displayEntries
+                          .slice(0, summaryLimit)
+                          .map(([k, v]) => `${formatFactLabel(k)}：${formatFactValue(k, v, row.facts)}`)
                           .join(" · ");
+                        const displayLabel = formatRowLabel(row, moduleKind);
                         return (
                           <tr
                             key={row.id}
@@ -746,10 +1106,12 @@ export function StaffModulePage({
                             aria-selected={active}
                             className={`cursor-pointer ${active ? "adm-row-selected" : "adm-row-hover"}`}
                           >
-                            <td className="max-w-[180px] px-3.5 py-3">
-                              <div className="truncate font-medium text-[var(--fg)]">{formatRowLabel(row, isPrivacyModule)}</div>
-                              <div className="mt-0.5 flex items-center gap-1.5">
-                                <span className="lk-mono max-w-[106px] truncate text-xs text-[var(--muted)]" title={row.id}>
+                            <td className="min-w-[168px] max-w-[260px] px-3.5 py-3 align-top">
+                              <div className="line-clamp-2 break-words font-medium text-[var(--fg)]" title={displayLabel}>
+                                {displayLabel}
+                              </div>
+                              <div className="mt-1 flex items-center gap-1.5">
+                                <span className="lk-mono max-w-[120px] truncate text-xs text-[var(--muted)]" title={row.id}>
                                   {row.id}
                                 </span>
                                 <button
@@ -765,13 +1127,15 @@ export function StaffModulePage({
                                 </button>
                               </div>
                             </td>
-                            <td className="whitespace-nowrap px-3 py-3">
+                            <td className="whitespace-nowrap px-3 py-3 align-top">
                               <StatusBadge tone={sm.tone} icon="info" label={sm.label} />
                             </td>
-                            <td className="max-w-[168px] truncate px-3 py-3 text-xs text-[var(--muted)]" title={summaryText}>
-                              {summaryText || "—"}
+                            <td className="min-w-[160px] max-w-[300px] px-3 py-3 align-top text-xs leading-relaxed text-[var(--muted)]">
+                              <div className="line-clamp-2 break-words" title={summaryText}>
+                                {summaryText || "—"}
+                              </div>
                             </td>
-                            <td className="lk-tabular whitespace-nowrap px-3.5 py-3 text-xs text-[var(--muted)]">
+                            <td className="lk-tabular whitespace-nowrap px-3.5 py-3 align-top text-xs text-[var(--muted)]">
                               {formatTime(row.updated_at)}
                             </td>
                           </tr>
@@ -817,7 +1181,7 @@ export function StaffModulePage({
             <section className="adm-panel adm-detail-sticky self-start space-y-4 p-5">
               <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] pb-3">
                 <h2 className="truncate text-sm font-semibold text-[var(--fg)]">
-                  {selected ? `详情与操作：${formatRowLabel(selected, isPrivacyModule)}` : "详情与受控处置"}
+                  {selected ? `详情与操作：${formatRowLabel(selected, moduleKind)}` : "详情与受控处置"}
                 </h2>
                 {detailLoading ? (
                   <span className="shrink-0 whitespace-nowrap text-xs text-[var(--muted)]">同步详情…</span>
@@ -831,15 +1195,32 @@ export function StaffModulePage({
               ) : (
                 <div className="space-y-4">
                   <dl className="divide-y divide-[var(--line)] text-xs">
-                    {Object.entries(selected.facts ?? {}).map(([k, v]) => (
+                    <div className="flex justify-between gap-3 py-2">
+                      <dt className="shrink-0 text-[var(--muted)]">当前状态</dt>
+                      <dd className="text-right font-medium text-[var(--fg)]">
+                        {getStateMeta(selected.state, moduleKind).label}
+                      </dd>
+                    </div>
+                    {getDisplayFactsEntries(selected, moduleKind).map(([k, v]) => (
                       <div key={k} className="flex justify-between gap-3 py-2">
                         <dt className="shrink-0 text-[var(--muted)]">{formatFactLabel(k)}</dt>
-                        <dd className="lk-mono break-all text-right font-medium text-[var(--fg)]">
-                          {formatFactValue(k, v)}
+                        <dd className="break-all text-right font-medium text-[var(--fg)]">
+                          {formatFactValue(k, v, selected.facts)}
                         </dd>
                       </div>
                     ))}
                   </dl>
+
+                  {isAuditModule && selected.rawEvent ? (
+                    <details className="rounded-[9px] border border-[var(--line)] bg-[var(--surface-subtle)] px-3 py-2 text-xs text-[var(--muted)]">
+                      <summary className="cursor-pointer select-none font-medium text-[var(--fg)]">
+                        查看原始事件编码（排查参考）
+                      </summary>
+                      <div className="lk-mono mt-2 break-all text-[11px] text-[var(--muted)]">
+                        {selected.rawEvent}
+                      </div>
+                    </details>
+                  ) : null}
 
                   {isPrivacyModule && (selected.facts?.kind ?? selected.label ?? "").toLowerCase() === "export" ? (
                     <div className="border-t border-[var(--line)] pt-4">
@@ -918,11 +1299,11 @@ export function StaffModulePage({
                         <Field label="目标套餐档位" required>
                           {(props) => (
                             <Select {...props} value={planTier} onChange={(e) => setPlanTier(e.target.value)}>
-                              <option value="free">免费版（free）</option>
-                              <option value="lite">轻量版（lite）</option>
-                              <option value="pro">专业版（pro）</option>
-                              <option value="business">商业版（business）</option>
-                              <option value="enterprise">企业定制版（enterprise）</option>
+                              <option value="free">免费版</option>
+                              <option value="lite">轻量版</option>
+                              <option value="pro">专业版</option>
+                              <option value="business">商业版</option>
+                              <option value="enterprise">企业定制版</option>
                             </Select>
                           )}
                         </Field>
@@ -979,7 +1360,19 @@ export function StaffModulePage({
                             : "提交受控操作"}
                       </Button>
 
-                      {isFlagsModule && isSuperAdmin ? (
+                      {isDomainsModule && isSuperAdmin ? (
+              <Button
+                size="sm"
+                variant={showCreateDomain ? "secondary" : "primary"}
+                onClick={() => {
+                  setShowCreateDomain((v) => !v);
+                  setFeedback(null);
+                }}
+              >
+                {showCreateDomain ? "收起表单" : "添加平台共享域名"}
+              </Button>
+            ) : null}
+            {isFlagsModule && isSuperAdmin ? (
                         <Button
                           type="button"
                           variant="danger"

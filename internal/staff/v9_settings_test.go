@@ -357,9 +357,23 @@ func TestV9OverviewAndSystemSettings(t *testing.T) {
 	if recStDeny.Code != http.StatusForbidden {
 		t.Fatalf("非超管写 storage 应返 403，实际 %d", recStDeny.Code)
 	}
+	recStBadURL := httptest.NewRecorder()
+	svc.HandleUpdateStorageSettings(recStBadURL, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/storage", map[string]any{
+		"s3_endpoint":            "http://minio:9000",
+		"s3_public_endpoint":     "ftp://bad.example.com",
+		"s3_bucket":              "bucket-v9",
+		"signed_url_ttl_seconds": 300,
+		"max_upload_mb":          500,
+		"default_redirect_code":  "302",
+		"default_slug_length":    6,
+	}, pSuper, nil))
+	if recStBadURL.Code != http.StatusBadRequest {
+		t.Fatalf("非法 s3_public_endpoint 应返 400，实际 %d %s", recStBadURL.Code, recStBadURL.Body.String())
+	}
 	recStOK := httptest.NewRecorder()
 	svc.HandleUpdateStorageSettings(recStOK, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/storage", map[string]any{
-		"s3_endpoint":            "https://s3.example.com",
+		"s3_endpoint":            "http://minio:9000",
+		"s3_public_endpoint":     "https://s3.example.com/",
 		"s3_bucket":              "bucket-v9",
 		"s3_region":              "us-east-1",
 		"s3_secret_access_key":   "s3-super-secret",
@@ -371,8 +385,12 @@ func TestV9OverviewAndSystemSettings(t *testing.T) {
 		"allow_custom_slug":      true,
 		"enable_burn_after_read": true,
 	}, pSuper, nil))
-	if recStOK.Code != http.StatusOK || strings.Contains(recStOK.Body.String(), "s3-super-secret") || !strings.Contains(recStOK.Body.String(), `"has_s3_secret_access_key":true`) {
+	if recStOK.Code != http.StatusOK || strings.Contains(recStOK.Body.String(), "s3-super-secret") || !strings.Contains(recStOK.Body.String(), `"has_s3_secret_access_key":true`) || !strings.Contains(recStOK.Body.String(), `"s3_public_endpoint":"https://s3.example.com"`) {
 		t.Fatalf("storage 保存或脱敏异常: %d %s", recStOK.Code, recStOK.Body.String())
+	}
+	effS3, err := svc.Settings.EffectiveStorageConfig(ctx)
+	if err != nil || effS3.Endpoint != "http://minio:9000" || effS3.PublicEndpoint != "https://s3.example.com" {
+		t.Fatalf("EffectiveStorageConfig 应同时返回内网 Endpoint 与公网 PublicEndpoint: %+v err=%v", effS3, err)
 	}
 
 	recDomOK := httptest.NewRecorder()

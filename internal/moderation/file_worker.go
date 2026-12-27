@@ -370,7 +370,7 @@ func (w *FileWorker) CleanupExpiredUploads(ctx context.Context, limit int) (int,
 		SELECT id, workspace_id, object_key, provider_upload, declared_bytes
 		FROM uploads
 		WHERE expires_at < now()
-		  AND state IN ('initiated', 'uploading')
+		  AND state IN ('initiating', 'initiated', 'uploading')
 		ORDER BY expires_at ASC
 		LIMIT $1
 	`, limit)
@@ -426,7 +426,7 @@ func (w *FileWorker) CleanupExpiredUploads(ctx context.Context, limit int) (int,
 			}
 			tag, err := pgtx.Exec(ctx, `
 				UPDATE uploads SET state = 'expired'
-				WHERE id = $1 AND workspace_id = $2 AND state IN ('initiated', 'uploading')
+				WHERE id = $1 AND workspace_id = $2 AND state IN ('initiating', 'initiated', 'uploading')
 			`, up.id, up.wsID)
 			if err != nil {
 				return err

@@ -14,6 +14,7 @@ import (
 	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/platform/crypto"
 	"github.com/linketic/linketic/internal/platform/httpx"
+	"github.com/linketic/linketic/internal/platform/tx"
 )
 
 // WorkspaceDTO 对应 contracts/openapi.yaml Workspace。
@@ -101,6 +102,31 @@ func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteInternal(w, r)
 		return
 	}
+
+	// 历史兜底：已激活（active）用户若尚未拥有任何个人空间记录（如旧版本超管手动验证遗留），安全幂等补建默认个人空间
+	if len(items) == 0 && principal.State == "active" {
+		var hasPersonal bool
+		if qErr := s.Pool.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM workspaces WHERE personal_for = $1)`, principal.UserID).Scan(&hasPersonal); qErr == nil && !hasPersonal {
+			var wsID uuid.UUID
+			var wsSlug string
+			if ensErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+				var err error
+				wsID, wsSlug, _, err = EnsurePersonalWorkspaceTx(r.Context(), pgtx, principal.UserID, s.Region, principal.Email)
+				return err
+			}); ensErr == nil && wsID != uuid.Nil {
+				items = append(items, WorkspaceDTO{
+					ID:     wsID.String(),
+					Name:   "个人空间",
+					Slug:   wsSlug,
+					Role:   "owner",
+					Region: s.Region,
+					Tier:   "free",
+					State:  "active",
+				})
+			}
+		}
+	}
+
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"items":       items,
 		"next_cursor": nil,

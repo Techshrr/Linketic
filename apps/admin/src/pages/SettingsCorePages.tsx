@@ -13,6 +13,7 @@ import {
   TextInput,
 } from "@linketic/ui";
 import { SettingsLayout } from "../components/SettingsNav";
+import { getRuntimeConfig } from "../lib/runtimeConfig";
 import { useStaffAuth } from "../lib/staffAuth";
 import { StaffApiError, staffFetch } from "../lib/staffClient";
 
@@ -202,7 +203,7 @@ export function GeneralSettingsPage() {
       setClearGoogleSecret(false);
       setClearGithubSecret(false);
       await query.refetch();
-      setFeedback({ tone: "ok", text: "站点与认证设置已保存，前台 `/api/v1/meta` 将立即同步生效。" });
+      setFeedback({ tone: "ok", text: "站点与认证设置已保存，前台公共配置将立即同步生效。" });
     } catch (err) {
       setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存失败。" });
     } finally {
@@ -211,6 +212,11 @@ export function GeneralSettingsPage() {
   };
 
   const data = query.data;
+  const effectiveAppOrigin =
+    data?.runtime_origins?.app_origin?.trim() || getRuntimeConfig().appOrigin || "";
+  const recommendedGithubCallback = effectiveAppOrigin
+    ? `${effectiveAppOrigin.replace(/\/+$/, "")}/auth/callback/github`
+    : "";
 
   return (
     <SettingsLayout
@@ -251,8 +257,8 @@ export function GeneralSettingsPage() {
                   <Field label="认证模式">
                     {(props) => (
                       <Select {...props} disabled={!canEdit} value={authMode} onChange={(e) => setAuthMode(e.target.value)}>
-                        <option value="live">正式模式（live）</option>
-                        <option value="local_fixture">本地测试模式（local_fixture）</option>
+                        <option value="live">正式生产模式</option>
+                        <option value="local_fixture">本地测试模式</option>
                       </Select>
                     )}
                   </Field>
@@ -351,7 +357,7 @@ export function GeneralSettingsPage() {
                 <label className="adm-toggle-row cursor-pointer">
                   <div>
                     <div className="text-sm font-medium text-[var(--fg)]">开启站点维护模式</div>
-                    <div className="text-xs text-[var(--muted)]">开启后前台 `/api/v1/meta` 将下发维护标识与下方提示文案，请谨慎操作。</div>
+                    <div className="text-xs text-[var(--muted)]">开启后全站将展示维护状态与下方维护提示，请谨慎操作。</div>
                   </div>
                   <input
                     type="checkbox"
@@ -413,6 +419,18 @@ export function GeneralSettingsPage() {
                     )}
                   </Field>
                 </div>
+                {effectiveAppOrigin ? (
+                  <div className="space-y-1.5 rounded-[10px] border border-[var(--line)] bg-[var(--surface-subtle)] p-3.5">
+                    <CopyField
+                      label="已获授权的 JavaScript 来源（Authorized JavaScript Origins）"
+                      value={effectiveAppOrigin}
+                      className="w-full"
+                    />
+                    <p className="text-xs text-[var(--muted)]">
+                      请在 Google Cloud Console → OAuth 2.0 客户端 ID 中填入以上完整来源地址（含协议、不含末尾斜杠），避免前台登录提示来源不匹配。
+                    </p>
+                  </div>
+                ) : null}
                 {canEdit && data.has_google_client_secret ? (
                   <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
                     <input type="checkbox" checked={clearGoogleSecret} onChange={(e) => { setClearGoogleSecret(e.target.checked); if (e.target.checked) setGoogleSecret(""); }} className="h-3.5 w-3.5 accent-[var(--danger)]" />
@@ -455,11 +473,23 @@ export function GeneralSettingsPage() {
                     )}
                   </Field>
                 </div>
-                <Field label="GitHub 回调地址（Redirect URL）">
+                <Field label="GitHub 回调地址（Authorization callback URL）">
                   {(props) => (
-                    <TextInput {...props} disabled={!canEdit} value={githubRedirectUrl} onChange={(e) => setGithubRedirectUrl(e.target.value)} placeholder={`${data.runtime_origins.app_origin}/auth/callback/github`} />
+                    <TextInput {...props} disabled={!canEdit} value={githubRedirectUrl} onChange={(e) => setGithubRedirectUrl(e.target.value)} placeholder={recommendedGithubCallback || "https://app.example.com/auth/callback/github"} />
                   )}
                 </Field>
+                {recommendedGithubCallback ? (
+                  <div className="space-y-1.5 rounded-[10px] border border-[var(--line)] bg-[var(--surface-subtle)] p-3.5">
+                    <CopyField
+                      label="推荐 GitHub OAuth 回调地址"
+                      value={recommendedGithubCallback}
+                      className="w-full"
+                    />
+                    <p className="text-xs text-[var(--muted)]">
+                      请确保 GitHub OAuth App 后台登记的回调地址与上方配置完全一致。
+                    </p>
+                  </div>
+                ) : null}
                 {canEdit && data.has_github_client_secret ? (
                   <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
                     <input type="checkbox" checked={clearGithubSecret} onChange={(e) => { setClearGithubSecret(e.target.checked); if (e.target.checked) setGithubSecret(""); }} className="h-3.5 w-3.5 accent-[var(--danger)]" />
@@ -485,9 +515,9 @@ export function GeneralSettingsPage() {
                 <h2 className="text-sm font-semibold text-[var(--fg)]">运行域名拓扑（只读）</h2>
                 <dl className="divide-y divide-[var(--line)] text-xs">
                   {[
-                    ["官网 Origin", data.runtime_origins.web_origin],
-                    ["控制台 Origin", data.runtime_origins.app_origin],
-                    ["运营后台 Origin", data.runtime_origins.staff_origin],
+                    ["官网访问地址", data.runtime_origins.web_origin],
+                    ["控制台访问地址", data.runtime_origins.app_origin],
+                    ["运营后台地址", data.runtime_origins.staff_origin],
                     ["公共短链主机", data.runtime_origins.short_host],
                     ["公共文件主机", data.runtime_origins.file_host],
                   ].map(([lbl, val]) => (
@@ -726,36 +756,40 @@ export function MailSettingsPage() {
         ) : (
           <div className="adm-split-7-5">
             <form className="adm-panel divide-y divide-[var(--line)]" onSubmit={handleSave} noValidate>
-              <fieldset className="space-y-3 p-6">
-                <legend className="text-sm font-semibold text-[var(--fg)]">投递通道模式</legend>
-                <div className="grid gap-2.5 sm:grid-cols-2">
-                  {[
-                    { value: "smtp", title: "SMTP 服务", desc: "对接企业邮箱、Postmark、Resend 或自建 SMTP。" },
-                    { value: "ses", title: "Amazon SES", desc: "通过 AWS SigV4 调用 SES API 高并发投递。" },
-                    { value: "mailpit", title: "本地 Mailpit", desc: "仅供本地开发隔离测试（生产环境禁选）。" },
-                    { value: "disabled", title: "暂不发送", desc: "停用事务邮件真实投递（保留队列审计）。" },
-                  ].map((opt) => (
-                    <label
-                      key={opt.value}
-                      className="adm-provider-option"
-                      data-selected={mode === opt.value ? "true" : undefined}
-                    >
-                      <input
-                        type="radio"
-                        name="mail_mode"
-                        disabled={!canEdit}
-                        checked={mode === opt.value}
-                        onChange={() => setMode(opt.value as typeof mode)}
-                        className="mt-1 h-4 w-4 accent-[var(--brand)]"
-                      />
-                      <span className="min-w-0 space-y-0.5">
-                        <span className="block text-sm font-medium text-[var(--fg)]">{opt.title}</span>
-                        <span className="block text-xs text-[var(--muted)]">{opt.desc}</span>
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
+              <div className="p-6">
+                <fieldset className="m-0 border-0 p-0">
+                  <legend className="mb-3 block w-full text-sm font-semibold text-[var(--fg)]">
+                    投递通道模式
+                  </legend>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    {[
+                      { value: "smtp", title: "SMTP 服务", desc: "对接企业邮箱、Postmark、Resend 或自建 SMTP。" },
+                      { value: "ses", title: "Amazon SES", desc: "通过 AWS SigV4 调用 SES API 高并发投递。" },
+                      { value: "mailpit", title: "本地 Mailpit", desc: "仅供本地开发隔离测试（生产环境禁选）。" },
+                      { value: "disabled", title: "暂不发送", desc: "停用事务邮件真实投递（保留队列审计）。" },
+                    ].map((opt) => (
+                      <label
+                        key={opt.value}
+                        className="adm-provider-option"
+                        data-selected={mode === opt.value ? "true" : undefined}
+                      >
+                        <input
+                          type="radio"
+                          name="mail_mode"
+                          disabled={!canEdit}
+                          checked={mode === opt.value}
+                          onChange={() => setMode(opt.value as typeof mode)}
+                          className="mt-1 h-4 w-4 accent-[var(--brand)]"
+                        />
+                        <span className="min-w-0 space-y-0.5">
+                          <span className="block text-sm font-medium text-[var(--fg)]">{opt.title}</span>
+                          <span className="block text-xs text-[var(--muted)]">{opt.desc}</span>
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              </div>
 
               <div className="space-y-4 p-6">
                 <Field label="默认发件人（Mail From）" help="例如 Linketic <no-reply@linketic.com>">
@@ -883,7 +917,15 @@ export function MailSettingsPage() {
                 <dl className="divide-y divide-[var(--line)] text-xs">
                   <div className="flex justify-between py-2">
                     <dt className="text-[var(--muted)]">当前模式</dt>
-                    <dd className="lk-mono font-medium text-[var(--fg)]">{data.mail_mode}</dd>
+                    <dd className="font-medium text-[var(--fg)]">
+                      {data.mail_mode === "smtp"
+                        ? "SMTP 服务"
+                        : data.mail_mode === "ses"
+                          ? "Amazon SES"
+                          : data.mail_mode === "mailpit"
+                            ? "本地 Mailpit"
+                            : "暂不发送"}
+                    </dd>
                   </div>
                   <div className="flex justify-between py-2">
                     <dt className="text-[var(--muted)]">SMTP 凭证</dt>
@@ -1053,9 +1095,10 @@ export function PaymentsSettingsPage() {
                   <Field label="计费模式">
                     {(props) => (
                       <Select {...props} disabled={!canEdit} value={billingMode} onChange={(e) => setBillingMode(e.target.value as typeof billingMode)}>
-                        <option value="stripe">Stripe 正式/测试（stripe）</option>
-                        <option value="sandbox">沙箱模拟（sandbox）</option>
-                        <option value="disabled">暂未开售 / 停用（disabled）</option>
+                        <option value="stripe">Stripe 正式 / 测试</option>
+                        <option value="sandbox">沙箱模拟</option>
+                        {billingMode === "fixture" ? <option value="fixture">本地开发模拟</option> : null}
+                        <option value="disabled">暂未开售 / 停用</option>
                       </Select>
                     )}
                   </Field>

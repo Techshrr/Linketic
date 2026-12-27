@@ -179,8 +179,11 @@ func checkSameHostOrigin(r *http.Request) bool {
 	if origin == "" {
 		return true
 	}
+	if strings.EqualFold(origin, "null") {
+		return false
+	}
 	u, err := url.Parse(origin)
-	if err != nil {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.TrimSpace(r.Host) == "" {
 		return false
 	}
 	return strings.EqualFold(u.Host, r.Host) || strings.EqualFold(u.Hostname(), stripPort(r.Host))

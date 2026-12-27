@@ -90,7 +90,7 @@ export function ReportsQueuePage() {
             kind="forbidden"
             title="请先完成员工身份认证"
             action={
-              <Link to="/login" className="lk-btn lk-btn-primary lk-btn-md no-underline">
+              <Link to="/login" className="lk-btn lk-btn-primary no-underline">
                 前往员工登录
               </Link>
             }
@@ -114,8 +114,8 @@ export function ReportsQueuePage() {
 
   return (
     <AdminShell
-      title="资源与举报"
-      subtitle={`当前员工角色：${role ?? "—"} · 高危目标 1 小时内分派，一般目标 1 工作日内分派（内部排班目标）`}
+      title="举报队列"
+      subtitle="高危目标 1 小时内分派，一般目标 1 工作日内分派（内部排班目标）"
     >
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -436,16 +436,12 @@ export function ReportDetailPage() {
             <section className="adm-panel space-y-4 p-6">
               <div>
                 <h2 className="text-base font-semibold text-[var(--fg)]">
-                  {isSuperAdmin ? "超管直通处置" : "处置与双人复核"}
+                  {isSuperAdmin ? "超级管理员直通处置" : "处置与双人复核"}
                 </h2>
                 <p className="mt-0.5 text-xs text-[var(--muted)]">
                   {isSuperAdmin
-                    ? "超级管理员可直接裁决与恢复（自动记入 super_admin_override 审计标记）；恢复仅移除平台封禁限制，保留原暂停、过期与访问密码。"
-                    : (
-                      <>
-                        高影响处置须由另一位有权员工填写原决策 ID（<code>review_of</code>）复核通过；恢复仅移除本次平台封禁限制，保留原暂停、过期与访问密码。
-                      </>
-                    )}
+                    ? "超级管理员可直接裁决与恢复，变更自动写入安全审计；恢复仅移除平台封禁限制，保留资源原有的暂停、过期与访问密码。"
+                    : "高影响处置须由另一位有权员工填写原决策编号复核通过；恢复仅移除本次平台封禁限制，保留资源原有的暂停、过期与访问密码。"}
                 </p>
               </div>
 
@@ -468,15 +464,15 @@ export function ReportDetailPage() {
                         )
                       }
                     >
-                      <option value="assign">分派核查（assign）</option>
-                      <option value="request_info">要求补充证据（request_info）</option>
-                      <option value="suspend">局部限制/暂停（suspend）</option>
-                      <option value="reject">驳回举报（reject）</option>
+                      <option value="assign">分派核查</option>
+                      <option value="request_info">要求补充证据</option>
+                      <option value="suspend">局部限制 / 暂停分发</option>
+                      <option value="reject">驳回举报</option>
                       <option value="approve">
-                        {isSuperAdmin ? "审核通过（approve）" : "复核通过（approve · 需 review_of）"}
+                        {isSuperAdmin ? "审核通过" : "复核通过（需填原决策编号）"}
                       </option>
-                      <option value="restore">恢复限制（restore · 保留原暂停/密码）</option>
-                      <option value="resolve">结案办结（resolve）</option>
+                      <option value="restore">解除限制（保留原暂停 / 密码态）</option>
+                      <option value="resolve">结案办结</option>
                     </Select>
                   )}
                 </Field>
@@ -495,13 +491,13 @@ export function ReportDetailPage() {
 
                 {!isSuperAdmin ? (
                   <Field
-                    label="原决策 ID（双人复核时填写）"
-                    help="服务端强制校验复核人与原处置人不能为同一员工（reviewed_by ≠ agent_id）"
+                    label="原决策编号（双人复核时填写）"
+                    help="服务端强制校验复核人与原处置人不能为同一员工"
                   >
                     {(props) => (
                       <TextInput
                         {...props}
-                        placeholder="UUID 格式原 moderation_actions ID"
+                        placeholder="请输入原处置记录编号（UUID）"
                         value={reviewOf}
                         onChange={(e) => setReviewOf(e.target.value)}
                       />

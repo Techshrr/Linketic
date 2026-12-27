@@ -36,6 +36,33 @@ import { buildScopePrefix, useScope } from "../lib/scope";
 import { formatDateTime, getResourceStatusMeta } from "../lib/resourceStatus";
 import { formatReviewZh, getEdgeTestUrl } from "../lib/meta";
 
+function formatPreviewOutcomeZh(outcome: string): string {
+  switch ((outcome || "").toLowerCase()) {
+    case "redirect":
+      return "正常跳转";
+    case "paused":
+      return "已暂停访问";
+    case "expired":
+      return "已过有效期";
+    case "scheduled":
+      return "尚未到达生效时间";
+    case "password_required":
+      return "需输入访问密码";
+    case "blocked":
+      return "安全策略拦截";
+    case "not_found":
+      return "地址未命中";
+    case "limit_reached":
+    case "click_limit_reached":
+      return "已达最大访问次数";
+    case "render":
+    case "serve":
+      return "正常展示内容";
+    default:
+      return outcome;
+  }
+}
+
 export function ResourceDetailPage() {
   const { slug, id } = useParams({ from: "/w/$slug/resources/$id" });
   const navigate = useNavigate();
@@ -118,7 +145,7 @@ export function ResourceDetailPage() {
 
   if (authLoading || detailQuery.isLoading) {
     return (
-      <DashboardShell title="资源详情" subtitle={`工作空间：${slug}`}>
+      <DashboardShell title="资源详情" subtitle={currentWorkspace?.name ?? "工作空间"}>
         <div className="dash-panel space-y-4 p-6">
           <Skeleton width="36%" height={22} />
           <Skeleton lines={4} height={16} label="正在加载资源详情" />
@@ -129,14 +156,14 @@ export function ResourceDetailPage() {
 
   if (!user || !currentWorkspace || !wid) {
     return (
-      <DashboardShell title="资源详情" subtitle={`工作空间：${slug}`}>
+      <DashboardShell title="资源详情">
         <div className="dash-panel p-8 sm:p-12">
           <EmptyState
             kind="forbidden"
             title="无权访问该资源"
             description="请先登录并确认您是该工作空间的成员。"
             action={
-              <Link to="/login" className="lk-btn lk-btn-primary lk-btn-md no-underline">
+              <Link to="/login" className="lk-btn lk-btn-primary no-underline">
                 前往登录
               </Link>
             }
@@ -150,7 +177,7 @@ export function ResourceDetailPage() {
     const isNotFound =
       detailQuery.error instanceof ApiError && detailQuery.error.status === 404;
     return (
-      <DashboardShell title="资源详情" subtitle={`工作空间：${slug}`}>
+      <DashboardShell title="资源详情" subtitle={currentWorkspace.name}>
         <div className="dash-panel p-8 sm:p-12">
           <EmptyState
             kind={isNotFound ? "forbidden" : "error"}
@@ -164,7 +191,7 @@ export function ResourceDetailPage() {
               <Link
                 to="/w/$slug/resources"
                 params={{ slug: currentWorkspace.slug }}
-                className="lk-btn lk-btn-primary lk-btn-md no-underline"
+                className="lk-btn lk-btn-primary no-underline"
               >
                 返回资源库
               </Link>
@@ -177,6 +204,11 @@ export function ResourceDetailPage() {
 
   const meta = getResourceStatusMeta(resource);
   const canEdit = currentWorkspace.role !== "viewer";
+  const canEnableDraftOrPaused =
+    canEdit &&
+    ((resource.status === "draft" && resource.review === "approved") ||
+      resource.status === "paused");
+  const isActivatingDraft = resource.status === "draft" && resource.review === "approved";
   const shortDomains = (domainsQuery.data ?? []).filter(
     (d) => d.purpose === "short" && d.state === "active",
   );
@@ -289,7 +321,7 @@ export function ResourceDetailPage() {
   return (
     <DashboardShell
       title={resource.title || resource.slug}
-      subtitle={`ID：${resource.id} · v${resource.version}（ETag ${etag}）`}
+      subtitle={`${currentWorkspace.name} · 版本 v${resource.version} · /${resource.slug}`}
       actions={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <Link
@@ -320,11 +352,11 @@ export function ResourceDetailPage() {
 
             {canEdit && resource.status === "active" ? (
               <Button variant="danger" size="sm" leadingIcon="pause" onClick={() => setConfirmAction("pause")}>
-                暂停分发
+                暂停访问
               </Button>
             ) : null}
 
-            {canEdit && resource.status === "paused" ? (
+            {canEnableDraftOrPaused ? (
               <Button
                 variant="primary"
                 size="sm"
@@ -332,7 +364,7 @@ export function ResourceDetailPage() {
                 disabled={resource.review === "blocked"}
                 onClick={() => setConfirmAction("resume")}
               >
-                恢复分发
+                {isActivatingDraft ? "启用上线" : "恢复访问"}
               </Button>
             ) : null}
 
@@ -347,7 +379,7 @@ export function ResourceDetailPage() {
     >
       <div className="space-y-5">
         {conflict ? (
-          <Alert tone="warn" title="检测到版本冲突（412 / 428）">
+          <Alert tone="warn" title="检测到数据版本冲突">
             <div className="space-y-2">
               <p>{conflict.message}</p>
               <div className="rounded bg-[var(--surface)] p-2.5 text-xs">
@@ -410,6 +442,9 @@ export function ResourceDetailPage() {
                 <div className="space-y-3">
                   <CopyField label="公开短网址" value={resource.short_url} helperText="状态已通过安全审核且处于启用中" />
                   <div className="flex flex-wrap gap-2">
+                    <Button variant="secondary" size="sm" leadingIcon="qr" onClick={() => setQrOpen(true)}>
+                      生成二维码
+                    </Button>
                     <a
                       href={resource.short_url}
                       target="_blank"
@@ -441,7 +476,7 @@ export function ResourceDetailPage() {
                           .then((pv) => {
                             const statusText = pv.url
                               ? `命中目标：${pv.url}${pv.rule ? `（规则：${pv.rule}）` : ""}`
-                              : `当前路由结果：${pv.outcome}${pv.rule ? `（规则：${pv.rule}）` : ""}`;
+                              : `当前路由结果：${formatPreviewOutcomeZh(pv.outcome)}${pv.rule ? `（规则：${pv.rule}）` : ""}`;
                             setPreviewInfo(statusText);
                           })
                           .catch((err) => setFeedback({ tone: "danger", text: formatApiError(err) }));
@@ -457,8 +492,24 @@ export function ResourceDetailPage() {
                   ) : null}
                 </div>
               ) : (
-                <Alert tone={resource.review === "blocked" ? "danger" : "warn"} title={meta.label}>
-                  {meta.reason ?? "当前不可对外分发，已禁用复制公开短链。"}
+                <Alert tone={resource.review === "blocked" ? "danger" : isActivatingDraft ? "info" : "warn"} title={isActivatingDraft ? "已通过安全审核，待启用上线" : meta.label}>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <span>
+                      {isActivatingDraft
+                        ? "该资源已通过审核，当前仍处于草稿状态；点击右侧按钮即可立即启用对外访问。"
+                        : meta.reason ?? "当前不可对外分发，已禁用复制公开短链。"}
+                    </span>
+                    {canEnableDraftOrPaused && resource.review !== "blocked" ? (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        leadingIcon="resume"
+                        onClick={() => setConfirmAction("resume")}
+                      >
+                        {isActivatingDraft ? "立即启用上线" : "立即恢复访问"}
+                      </Button>
+                    ) : null}
+                  </div>
                 </Alert>
               )}
 
@@ -542,9 +593,9 @@ export function ResourceDetailPage() {
         ) : null}
 
         {tab === "access" ? (
-          <section className="dash-panel max-w-4xl space-y-4 p-6">
+          <section className="dash-panel space-y-4 p-6">
             <h2 className="text-base font-semibold text-[var(--fg)]">访问策略与路由设置</h2>
-            <form className="space-y-4" onSubmit={handleSaveAccess}>
+            <form className="max-w-4xl space-y-4" onSubmit={handleSaveAccess}>
               <Field
                 label={resource.has_password ? "重设访问密码（留空保持不变）" : "设置访问密码（可选）"}
                 help="修改或清除密码后，所有旧访客解锁授权将立即失效"
@@ -607,13 +658,13 @@ export function ResourceDetailPage() {
               </Field>
 
               <div className="grid gap-3 sm:grid-cols-3">
-                <Field label="UTM Source">
+                <Field label="UTM 来源（Source）">
                   {(props) => <TextInput {...props} value={utmSource} disabled={!canEdit} onChange={(e) => setUtmSource(e.target.value)} />}
                 </Field>
-                <Field label="UTM Medium">
+                <Field label="UTM 媒介（Medium）">
                   {(props) => <TextInput {...props} value={utmMedium} disabled={!canEdit} onChange={(e) => setUtmMedium(e.target.value)} />}
                 </Field>
-                <Field label="UTM Campaign">
+                <Field label="UTM 活动（Campaign）">
                   {(props) => <TextInput {...props} value={utmCampaign} disabled={!canEdit} onChange={(e) => setUtmCampaign(e.target.value)} />}
                 </Field>
               </div>
@@ -709,9 +760,11 @@ export function ResourceDetailPage() {
         }}
         title={
           confirmAction === "pause"
-            ? "确认暂停分发？"
+            ? "确认暂停对外访问？"
             : confirmAction === "resume"
-              ? "确认恢复分发？"
+              ? isActivatingDraft
+                ? "确认启用并上线资源？"
+                : "确认恢复对外访问？"
               : "确认移入回收站？"
         }
         targetName={`${resource.title || resource.slug} (/${resource.slug})`}
@@ -719,7 +772,7 @@ export function ResourceDetailPage() {
           confirmAction === "pause"
             ? "暂停后，边缘网关将立即停止跳转并向访客展示暂停提示页。"
             : confirmAction === "resume"
-              ? "恢复后，若该链接已通过安全审核且仍在有效期内，将重新允许访客访问跳转。"
+              ? "启用后，若该资源已通过安全审核且仍在有效期内，将立即允许访客公开访问。"
               : "移入回收站后将保留 30 天并立即停止对外分发；可随时从回收站恢复至暂停态。"
         }
         reversible={true}
@@ -728,7 +781,9 @@ export function ResourceDetailPage() {
           confirmAction === "pause"
             ? "确认暂停"
             : confirmAction === "resume"
-              ? "确认恢复"
+              ? isActivatingDraft
+                ? "确认启用"
+                : "确认恢复"
               : "确认移入回收站"
         }
         pending={actionPending}
@@ -736,9 +791,12 @@ export function ResourceDetailPage() {
           const act = confirmAction;
           setConfirmAction(null);
           if (act === "pause") {
-            await applyPatch({ status: "paused" }, "已暂停分发，边缘网关缓存已通知失效。");
+            await applyPatch({ status: "paused" }, "已暂停访问，边缘网关缓存已同步失效。");
           } else if (act === "resume") {
-            await applyPatch({ status: "active" }, "已恢复分发状态。");
+            await applyPatch(
+              { status: "active" },
+              isActivatingDraft ? "资源已启用上线，现可对外分享访问。" : "已恢复对外访问状态。",
+            );
           } else if (act === "delete") {
             setActionPending(true);
             try {

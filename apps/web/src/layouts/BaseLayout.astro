@@ -35,14 +35,15 @@ const {
 } = Astro.props;
 
 const appOrigin = import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173";
-const apiOrigin = (import.meta.env.PUBLIC_API_ORIGIN || "").replace(/\/$/, "");
+const explicitSiteOrigin = (import.meta.env.PUBLIC_SITE_ORIGIN || "").trim();
 const siteOrigin = (
-  import.meta.env.PUBLIC_SITE_ORIGIN ||
+  explicitSiteOrigin ||
   Astro.site?.toString() ||
   "https://www.linketic.com"
 ).replace(/\/$/, "");
 const isLocalPreview =
-  !siteOrigin || siteOrigin.includes("127.0.0.1") || siteOrigin.includes("localhost");
+  import.meta.env.DEV ||
+  /(^|\/\/)(127\.0\.0\.1|localhost|\[?::1\]?)(:|\/|$)/i.test(explicitSiteOrigin);
 
 const rawPath = Astro.url.pathname;
 const normalizedPath =
@@ -109,7 +110,6 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
 <!doctype html>
 <html
   lang="zh-CN"
-  data-api-origin={apiOrigin}
   data-page-path={normalizedPath}
   data-static-noindex={noIndex ? "true" : "false"}
 >
@@ -210,7 +210,7 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
               <span class="lk-status-dot lk-status-dot-ok" aria-hidden="true"></span>
               <span>查看服务状态</span>
             </a>
-            <p class="site-footer-note">
+            <p class="site-footer-note" data-footer-env-note>
               {isLocalPreview
                 ? "简体中文 · 本地开发预览版（未正式开售）"
                 : "简体中文 · 公开预览版（未正式开售）"}
@@ -244,7 +244,7 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
         </div>
 
         <div class="site-container site-footer-bottom">
-          <p class="site-footer-legal-note">
+          <p class="site-footer-legal-note" data-footer-copyright>
             {isLocalPreview ? "© Linketic 开发预览环境" : "© Linketic"}
           </p>
           <div class="site-footer-legal-links" aria-label="法律快捷链接">
@@ -305,15 +305,49 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
         el.setAttribute("content", trimmed);
       }
 
+      (function syncFooterRuntimeEnv() {
+        try {
+          const isLocalHost = (host: string): boolean => {
+            const h = host.trim().toLowerCase();
+            return h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "[::1]";
+          };
+          const host = window.location.hostname || "";
+          let runtimeLocal = false;
+          if (host) {
+            runtimeLocal = isLocalHost(host);
+          } else {
+            const rc = (window as Window & { __LINKETIC_CONFIG__?: { webOrigin?: string } }).__LINKETIC_CONFIG__;
+            if (rc?.webOrigin) {
+              try {
+                runtimeLocal = isLocalHost(new URL(rc.webOrigin).hostname);
+              } catch {
+                runtimeLocal = false;
+              }
+            }
+          }
+          const envNote = document.querySelector<HTMLElement>("[data-footer-env-note]");
+          if (envNote) {
+            envNote.textContent = runtimeLocal
+              ? "简体中文 · 本地开发预览版（未正式开售）"
+              : "简体中文 · 公开预览版（未正式开售）";
+          }
+          const copyrightEl = document.querySelector<HTMLElement>("[data-footer-copyright]");
+          if (copyrightEl) {
+            copyrightEl.textContent = runtimeLocal ? "© Linketic 开发预览环境" : "© Linketic";
+          }
+        } catch {
+          // 静默降级
+        }
+      })();
+
       (function syncPublicSeo() {
         try {
           const root = document.documentElement;
-          const rc = (window as Window & { __LINKETIC_CONFIG__?: { apiOrigin?: string } }).__LINKETIC_CONFIG__;
-          const apiBase = ((rc && typeof rc.apiOrigin === "string" ? rc.apiOrigin : "") || root.dataset.apiOrigin || "").replace(/\/$/, "");
           const currentPath = normalizeSeoPath(root.dataset.pagePath || window.location.pathname);
           const staticNoIndex = root.dataset.staticNoindex === "true";
 
-          fetch(`${apiBase}/api/v1/seo`, {
+          // 统一使用同源 /api/v1/seo，避免官网跨域请求控制面域名被 CORS 拦截
+          fetch("/api/v1/seo", {
             method: "GET",
             headers: { Accept: "application/json" },
           })

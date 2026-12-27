@@ -20,6 +20,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/config"
 	"github.com/linketic/linketic/internal/platform/crypto"
 	"github.com/linketic/linketic/internal/platform/db"
+	"github.com/linketic/linketic/internal/platform/httpx"
 	"github.com/linketic/linketic/internal/platform/logx"
 	"github.com/linketic/linketic/internal/platform/redis"
 	"github.com/linketic/linketic/internal/settings"
@@ -31,6 +32,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "edge-router 启动被拒绝: %v\n", err)
 		os.Exit(1)
 	}
+	httpx.SetErrorBaseURL(httpx.ResolveErrorBaseURL(cfg.ErrorBaseURL, cfg.WebOrigin))
 	logger := logx.New("edge-router", cfg.AppEnv, slog.LevelInfo)
 
 	if cfg.PostgresDSN == "" {

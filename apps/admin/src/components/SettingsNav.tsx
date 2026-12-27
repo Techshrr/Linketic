@@ -80,28 +80,25 @@ export function SettingsSubNav() {
 
   return (
     <nav className="adm-settings-nav" aria-label="系统设置中心导航">
-      <div className="adm-settings-nav-scroll">
-        {SETTINGS_GROUPS.map((group, groupIndex) => (
+      <div className="adm-settings-nav-groups">
+        {SETTINGS_GROUPS.map((group) => (
           <div key={group.id} className="adm-settings-nav-group">
-            {groupIndex > 0 ? <span className="adm-settings-nav-sep" aria-hidden="true" /> : null}
             <span className="adm-settings-nav-label">{group.label}</span>
-            <div className="flex items-center gap-1">
-              {group.items.map((item) => {
-                const active = isSettingsItemActive(pathname, item);
-                return (
-                  <Link
-                    key={item.to}
-                    to={item.to}
-                    className="adm-settings-tab"
-                    data-active={active ? "true" : undefined}
-                    aria-current={active ? "page" : undefined}
-                  >
-                    <Icon name={item.icon} size="inline" />
-                    <span>{item.label}</span>
-                  </Link>
-                );
-              })}
-            </div>
+            {group.items.map((item) => {
+              const active = isSettingsItemActive(pathname, item);
+              return (
+                <Link
+                  key={item.to}
+                  to={item.to}
+                  className="adm-settings-tab"
+                  data-active={active ? "true" : undefined}
+                  aria-current={active ? "page" : undefined}
+                >
+                  <Icon name={item.icon} size="inline" />
+                  <span>{item.label}</span>
+                </Link>
+              );
+            })}
           </div>
         ))}
       </div>

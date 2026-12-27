@@ -236,7 +236,7 @@ export function StaffManagementPage() {
   return (
     <AdminShell
       title="员工管理"
-      subtitle={`账号启停、角色授权与密码重置 · 允许角色：security / super_admin · 当前：${role ?? "—"}`}
+      subtitle="员工账号启停、角色授权与密码重置"
     >
       <div className="space-y-5">
         <Alert tone="info">
@@ -312,7 +312,7 @@ export function StaffManagementPage() {
                   >
                     {ROLE_OPTIONS.map((r) => (
                       <option key={r} value={r}>
-                        {ROLE_LABELS[r]}（{r}）
+                        {ROLE_LABELS[r]}
                       </option>
                     ))}
                   </Select>
@@ -357,7 +357,7 @@ export function StaffManagementPage() {
         <div
           className={
             !listQuery.isError && filteredItems.length > 0
-              ? "grid gap-5 lg:grid-cols-[minmax(0,1.65fr)_minmax(300px,1fr)] xl:grid-cols-[minmax(0,1.76fr)_minmax(320px,1fr)]"
+              ? "grid gap-5 xl:grid-cols-[minmax(0,1.7fr)_minmax(320px,1fr)]"
               : ""
           }
         >
@@ -492,8 +492,7 @@ export function StaffManagementPage() {
                     <div className="flex justify-between gap-3 py-2">
                       <dt className="text-[var(--muted)]">当前角色</dt>
                       <dd className="font-medium text-[var(--fg)]">
-                        {ROLE_LABELS[selected.facts?.role ?? ""] ?? selected.facts?.role ?? "—"}（
-                        <span className="lk-mono">{selected.facts?.role ?? "—"}</span>）
+                        {ROLE_LABELS[selected.facts?.role ?? ""] ?? selected.facts?.role ?? "—"}
                       </dd>
                     </div>
                     <div className="flex justify-between gap-3 py-2">
@@ -523,13 +522,13 @@ export function StaffManagementPage() {
                             value={action}
                             onChange={(e) => setAction(e.target.value as StaffActionType)}
                           >
-                            <option value="disable">禁用账号（disable）</option>
-                            <option value="enable">启用账号（enable）</option>
+                            <option value="disable">禁用账号</option>
+                            <option value="enable">启用账号</option>
                             {isSuperAdmin ? (
                               <>
-                                <option value="set_role">调整角色（set_role）</option>
-                                <option value="reset_password">重置密码（reset_password）</option>
-                                <option value="delete">删除员工账号（delete）</option>
+                                <option value="set_role">调整角色</option>
+                                <option value="reset_password">重置密码</option>
+                                <option value="delete">删除员工账号</option>
                               </>
                             ) : null}
                           </Select>
@@ -546,7 +545,7 @@ export function StaffManagementPage() {
                             >
                               {ROLE_OPTIONS.map((r) => (
                                 <option key={r} value={r}>
-                                  {ROLE_LABELS[r]}（{r}）
+                                  {ROLE_LABELS[r]}
                                 </option>
                               ))}
                             </Select>

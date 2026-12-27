@@ -109,6 +109,8 @@ func TestV8TicketsAndSuperAdminRoot(t *testing.T) {
 		_, _ = pool.Exec(bg, `DELETE FROM moderation_actions WHERE agent_id IN ($1, $2) OR reviewed_by IN ($1, $2)`, revID, superID)
 		_, _ = pool.Exec(bg, `DELETE FROM reports WHERE id IN (SELECT id FROM reports WHERE created_at > now() - interval '2 minutes' AND category = 'spam') AND resource_id IS NULL`)
 		_, _ = pool.Exec(bg, `DELETE FROM audit_log WHERE actor_id IN ($1, $2, $3, $4)`, u1, u2, revID, superID)
+		_, _ = pool.Exec(bg, `DELETE FROM members WHERE user_id IN ($1, $2)`, u1, u2)
+		_, _ = pool.Exec(bg, `DELETE FROM workspaces WHERE personal_for IN ($1, $2)`, u1, u2)
 		_, _ = pool.Exec(bg, `DELETE FROM user_emails WHERE user_id IN ($1, $2)`, u1, u2)
 		_, _ = pool.Exec(bg, `DELETE FROM users WHERE id IN ($1, $2)`, u1, u2)
 		_, _ = pool.Exec(bg, `DELETE FROM staff WHERE id IN ($1, $2)`, revID, superID)
@@ -249,11 +251,15 @@ func TestV8TicketsAndSuperAdminRoot(t *testing.T) {
 		t.Fatalf("超管删除开关失败: %d %s", recFlagDel.Code, recFlagDel.Body.String())
 	}
 
-	// 6. 超管手动验证用户邮箱 & 返回完整邮箱 & 改名
+	// 6. 超管手动验证用户邮箱（自动幂等创建默认个人工作空间） & 返回完整邮箱 & 改名
 	recVerify := httptest.NewRecorder()
 	svc.HandleActUser(recVerify, reqWithStaff(http.MethodPost, "/api/v1/staff/users/"+u1.String()+"/actions", map[string]any{"action": "verify_email", "reason": "人工核验"}, pSuper, map[string]string{"id": u1.String()}))
 	if recVerify.Code != http.StatusOK || !strings.Contains(recVerify.Body.String(), `"state":"active"`) {
 		t.Fatalf("超管手动验证邮箱失败: %d %s", recVerify.Code, recVerify.Body.String())
+	}
+	var autoPersonalWS uuid.UUID
+	if err := pool.QueryRow(ctx, `SELECT id FROM workspaces WHERE personal_for = $1`, u1).Scan(&autoPersonalWS); err != nil {
+		t.Fatalf("超管 verify_email 应同事务自动创建默认个人工作空间，实际 err=%v", err)
 	}
 	recGetUser := httptest.NewRecorder()
 	svc.HandleGetUser(recGetUser, reqWithStaff(http.MethodGet, "/api/v1/staff/users/"+u1.String(), nil, pSuper, map[string]string{"id": u1.String()}))
@@ -345,11 +351,8 @@ func TestV8TicketsAndSuperAdminRoot(t *testing.T) {
 	}
 
 	// 10. V8-P1-01：删除工作空间与用户时吊销 api_keys 与待接受 invitations，并下线资源
-	var planID uuid.UUID
-	if err := pool.QueryRow(ctx, `SELECT id FROM plan_versions ORDER BY revision ASC LIMIT 1`).Scan(&planID); err != nil {
-		t.Fatal(err)
-	}
-	wsID := id.NewV7()
+	// 复用第 6 步超管 verify_email 自动创建的默认个人空间
+	wsID := autoPersonalWS
 	keyID := id.NewV7()
 	invID := id.NewV7()
 	resID := id.NewV7()
@@ -362,12 +365,6 @@ func TestV8TicketsAndSuperAdminRoot(t *testing.T) {
 		_, _ = pool.Exec(bg, `DELETE FROM members WHERE workspace_id = $1`, wsID)
 		_, _ = pool.Exec(bg, `DELETE FROM workspaces WHERE id = $1`, wsID)
 	})
-	if _, err := pool.Exec(ctx, `INSERT INTO workspaces (id, name, slug, personal_for, plan_id, region, state) VALUES ($1, 'V8DelWS', $2, $3, $4, 'global', 'active')`, wsID, "v8-del-"+sfx, u1, planID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, `INSERT INTO members (workspace_id, user_id, role) VALUES ($1, $2, 'owner')`, wsID, u1); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := pool.Exec(ctx, `INSERT INTO api_keys (id, workspace_id, created_by, label, prefix, digest, scopes, expires_at) VALUES ($1, $2, $3, 'k1', 'lk_v8', $4, ARRAY['resources.read'], now() + interval '30 days')`, keyID, wsID, u1, []byte("v8-key-digest-"+sfx)); err != nil {
 		t.Fatal(err)
 	}

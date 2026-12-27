@@ -74,3 +74,14 @@ func TestClientSignsAndReadsRangeAndAborts(t *testing.T) {
 		t.Fatalf("期望 auth/range/abort/delete 全命中，实际 %v/%v/%v/%v", sawAuth, sawRange, sawAbort, sawDelete)
 	}
 }
+
+func TestConfigEffectivePresignEndpoint(t *testing.T) {
+	c1 := Config{Endpoint: "http://minio:9000/", PublicEndpoint: "https://s3.linketic.com/"}
+	if got := c1.EffectivePresignEndpoint(); got != "https://s3.linketic.com" {
+		t.Fatalf("配置 PublicEndpoint 时应优先返回，实际=%q", got)
+	}
+	c2 := Config{Endpoint: "http://minio:9000/"}
+	if got := c2.EffectivePresignEndpoint(); got != "http://minio:9000" {
+		t.Fatalf("未配置 PublicEndpoint 时应回退 Endpoint，实际=%q", got)
+	}
+}

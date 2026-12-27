@@ -22,6 +22,18 @@ func SetErrorBaseURL(baseURL string) {
 	}
 }
 
+// ResolveErrorBaseURL 根据显式 ERROR_BASE_URL 与 WEB_ORIGIN 推导 Problem Details type 基址。
+// 若 ERROR_BASE_URL 为空且 WEB_ORIGIN 非空，自动派生 strings.TrimRight(webOrigin, "/") + "/help#errors"。
+func ResolveErrorBaseURL(configured, webOrigin string) string {
+	if v := strings.TrimRight(strings.TrimSpace(configured), "/"); v != "" {
+		return v
+	}
+	if wo := strings.TrimRight(strings.TrimSpace(webOrigin), "/"); wo != "" {
+		return wo + "/help#errors"
+	}
+	return ""
+}
+
 func errorBaseURL() string {
 	if v, ok := configuredErrorBaseURL.Load().(string); ok && v != "" {
 		return v

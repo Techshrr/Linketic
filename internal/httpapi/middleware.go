@@ -106,6 +106,66 @@ func OriginCheck(allowedOrigins []string) func(http.Handler) http.Handler {
 	}
 }
 
+// PublicReadCORS 为公开只读端点提供精确白名单 CORS 双保险：
+// 仅当路径属于公开只读白名单且 Origin 精确匹配 WEB_ORIGIN / APP_ORIGIN / STAFF_ORIGIN 时，
+// 输出 Access-Control-Allow-Origin: <matched> 与 Vary: Origin（严禁 * 通配，严禁 Access-Control-Allow-Credentials）。
+func PublicReadCORS(allowedOrigins []string) func(http.Handler) http.Handler {
+	allowed := make(map[string]string, len(allowedOrigins))
+	for _, o := range allowedOrigins {
+		raw := strings.TrimRight(strings.TrimSpace(o), "/")
+		norm := normalizeOrigin(raw)
+		if norm != "" && norm != "null" && raw != "*" {
+			allowed[norm] = raw
+		}
+	}
+
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !isPublicReadCORSPath(r.URL.Path) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
+				next.ServeHTTP(w, r)
+				return
+			}
+			appendVaryHeader(w, "Origin")
+			origin := strings.TrimSpace(r.Header.Get("Origin"))
+			if origin != "" && !strings.ContainsAny(origin, "\r\n") {
+				if matched, ok := allowed[normalizeOrigin(origin)]; ok {
+					w.Header().Set("Access-Control-Allow-Origin", matched)
+					if r.Method == http.MethodOptions {
+						w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+						w.Header().Set("Access-Control-Max-Age", "600")
+						w.WriteHeader(http.StatusNoContent)
+						return
+					}
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func isPublicReadCORSPath(path string) bool {
+	switch path {
+	case "/api/v1/seo", "/api/v1/plans", "/api/v1/meta", "/api/v1/status":
+		return true
+	}
+	return strings.HasPrefix(path, "/api/v1/legal/public/")
+}
+
+func appendVaryHeader(w http.ResponseWriter, val string) {
+	for _, existing := range w.Header().Values("Vary") {
+		for _, part := range strings.Split(existing, ",") {
+			if strings.EqualFold(strings.TrimSpace(part), val) {
+				return
+			}
+		}
+	}
+	w.Header().Add("Vary", val)
+}
+
 // CSRFConfig 配置浏览器写操作 CSRF 校验参数。
 type CSRFConfig struct {
 	CookieNames        []string

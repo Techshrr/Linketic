@@ -32,6 +32,7 @@ export interface CreateUrlDrawerProps {
   onClose: () => void;
   workspaceId: string;
   workspaceSlug: string;
+  workspaceName?: string;
   initialTargetUrl?: string;
   fromHandoff?: boolean;
   onCreated?: (resource: ResourceDetail) => void;
@@ -42,6 +43,7 @@ export function CreateUrlDrawer({
   onClose,
   workspaceId,
   workspaceSlug,
+  workspaceName,
   initialTargetUrl = "",
   fromHandoff = false,
   onCreated,
@@ -214,7 +216,7 @@ export function CreateUrlDrawer({
               {created ? "短网址已创建" : "新建短网址"}
             </h2>
             <p className="truncate text-xs text-[var(--muted)]">
-              目标空间：<span className="lk-mono font-medium">{workspaceSlug}</span> · 提交后需经安全审核才可公开访问
+              目标空间：<span className="font-medium text-[var(--fg)]">{workspaceName || workspaceSlug}</span> · 提交后需经安全审核才可公开访问
             </p>
           </div>
           <button
@@ -258,7 +260,7 @@ export function CreateUrlDrawer({
                       href={created.short_url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="lk-btn lk-btn-secondary lk-btn-md no-underline"
+                      className="lk-btn lk-btn-secondary no-underline"
                     >
                       <Icon name="external" size="inline" />
                       <span>打开测试</span>
@@ -270,7 +272,7 @@ export function CreateUrlDrawer({
                           href={edgeUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="lk-btn lk-btn-ghost lk-btn-md no-underline"
+                          className="lk-btn lk-btn-ghost no-underline"
                           title="边缘网关跳转测试地址"
                         >
                           <span>网关跳转测试</span>
@@ -307,7 +309,7 @@ export function CreateUrlDrawer({
                   to="/w/$slug/resources/$id"
                   params={{ slug: workspaceSlug, id: created.id }}
                   onClick={onClose}
-                  className="lk-btn lk-btn-primary lk-btn-md no-underline"
+                  className="lk-btn lk-btn-primary no-underline"
                 >
                   查看详情与控制
                 </Link>

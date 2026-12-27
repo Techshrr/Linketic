@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -32,6 +33,7 @@ func cleanStringSlice(in []string) []string {
 
 type StorageValue struct {
 	S3Endpoint          string   `json:"s3_endpoint"`
+	S3PublicEndpoint    string   `json:"s3_public_endpoint"`
 	S3Bucket            string   `json:"s3_bucket"`
 	S3Region            string   `json:"s3_region"`
 	S3AccessKeyID       string   `json:"s3_access_key_id"`
@@ -53,6 +55,7 @@ type StorageSecrets struct {
 func (s *Service) defaultStorage() (StorageValue, StorageSecrets) {
 	return StorageValue{
 		S3Endpoint:          s.Config.S3Endpoint,
+		S3PublicEndpoint:    s.Config.S3PublicEndpoint,
 		S3Bucket:            s.Config.S3Bucket,
 		S3Region:            nonEmpty(s.Config.S3Region, "us-east-1"),
 		SignedURLTTLSeconds: 300,
@@ -129,12 +132,37 @@ func (s *Service) SaveStorage(ctx context.Context, v StorageValue, secretKey *st
 	} else if secretKey != nil && strings.TrimSpace(*secretKey) != "" {
 		curSec.S3SecretAccessKey = strings.TrimSpace(*secretKey)
 	}
-	v.S3Endpoint = strings.TrimSpace(v.S3Endpoint)
+	v.S3Endpoint = strings.TrimRight(strings.TrimSpace(v.S3Endpoint), "/")
+	if v.S3Endpoint != "" {
+		if err := validateHTTPOriginOrEndpoint(v.S3Endpoint, "S3 端点（s3_endpoint）"); err != nil {
+			return 0, time.Time{}, err
+		}
+	}
+	v.S3PublicEndpoint = strings.TrimRight(strings.TrimSpace(v.S3PublicEndpoint), "/")
+	if v.S3PublicEndpoint != "" {
+		if err := validateHTTPOriginOrEndpoint(v.S3PublicEndpoint, "S3 公网预签名端点（s3_public_endpoint）"); err != nil {
+			return 0, time.Time{}, err
+		}
+	}
 	v.S3Bucket = strings.TrimSpace(v.S3Bucket)
 	v.S3Region = strings.TrimSpace(v.S3Region)
 	v.S3AccessKeyID = strings.TrimSpace(v.S3AccessKeyID)
 	v.BlockedExtensions = cleanStringSlice(v.BlockedExtensions)
 	return s.saveRow(ctx, KeyStorage, v, curSec, actorID)
+}
+
+func validateHTTPOriginOrEndpoint(raw, fieldLabel string) error {
+	if strings.ContainsAny(raw, " \t\r\n") {
+		return fmt.Errorf("%s 不允许包含空白字符或换行", fieldLabel)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+		return fmt.Errorf("%s 须为合法的 http:// 或 https:// 地址", fieldLabel)
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("%s 不允许包含查询参数或锚点", fieldLabel)
+	}
+	return nil
 }
 
 // --- 7. Domains & TLS Settings ---

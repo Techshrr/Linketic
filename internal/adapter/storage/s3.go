@@ -24,26 +24,51 @@ var ErrRangeNotSatisfiable = errors.New("请求范围不可满足")
 
 // Config 描述 S3/MinIO 私有对象存储连接参数。
 type Config struct {
-	Endpoint  string
-	Region    string
-	Bucket    string
-	AccessKey string
-	SecretKey string
+	Endpoint       string
+	PublicEndpoint string
+	Region         string
+	Bucket         string
+	AccessKey      string
+	SecretKey      string
+}
+
+// EffectivePresignEndpoint 返回浏览器预签名上传优先使用的公网端点，未配置时回退至内网 Endpoint。
+func (c Config) EffectivePresignEndpoint() string {
+	if ep := strings.TrimRight(strings.TrimSpace(c.PublicEndpoint), "/"); ep != "" {
+		return ep
+	}
+	return strings.TrimRight(strings.TrimSpace(c.Endpoint), "/")
 }
 
 // ConfigFromEnv 从环境变量读取私有对象存储配置。
 func ConfigFromEnv(defaultEndpoint, defaultBucket, defaultRegion string) Config {
 	ep := firstNonEmpty(os.Getenv("S3_ENDPOINT"), defaultEndpoint)
+	pubEP := strings.TrimRight(strings.TrimSpace(os.Getenv("S3_PUBLIC_ENDPOINT")), "/")
+	if pubEP == "" {
+		if pubHost := strings.TrimRight(strings.TrimSpace(os.Getenv("S3_PUBLIC_HOST")), "/"); pubHost != "" {
+			lh := strings.ToLower(pubHost)
+			if strings.HasPrefix(lh, "https://") || strings.HasPrefix(lh, "http://") {
+				pubEP = pubHost
+			} else {
+				scheme := "https"
+				if strings.HasPrefix(strings.ToLower(strings.TrimSpace(os.Getenv("APP_ORIGIN"))), "http://") {
+					scheme = "http"
+				}
+				pubEP = scheme + "://" + pubHost
+			}
+		}
+	}
 	bucket := firstNonEmpty(os.Getenv("S3_PRIVATE_BUCKET"), defaultBucket)
 	region := firstNonEmpty(os.Getenv("S3_REGION"), defaultRegion, "us-east-1")
 	ak := firstNonEmpty(os.Getenv("S3_ACCESS_KEY_ID"), os.Getenv("S3_ACCESS_KEY"), os.Getenv("MINIO_ROOT_USER"))
 	sk := firstNonEmpty(os.Getenv("S3_SECRET_ACCESS_KEY"), os.Getenv("S3_SECRET_KEY"), os.Getenv("MINIO_ROOT_PASSWORD"))
 	return Config{
-		Endpoint:  strings.TrimRight(strings.TrimSpace(ep), "/"),
-		Region:    strings.TrimSpace(region),
-		Bucket:    strings.TrimSpace(bucket),
-		AccessKey: strings.TrimSpace(ak),
-		SecretKey: strings.TrimSpace(sk),
+		Endpoint:       strings.TrimRight(strings.TrimSpace(ep), "/"),
+		PublicEndpoint: pubEP,
+		Region:         strings.TrimSpace(region),
+		Bucket:         strings.TrimSpace(bucket),
+		AccessKey:      strings.TrimSpace(ak),
+		SecretKey:      strings.TrimSpace(sk),
 	}
 }
 

@@ -1,5 +1,6 @@
 # 1Panel OpenResty 反向代理配置模板：用户控制台（__APP_HOST__）
 # 使用 1panel-network 内网网关别名 linketic-gateway:8080；支持 SPA 刷新与回调；严禁员工路径与 /_mailpit/；零 basic_auth。
+# 文件上传说明：内置 MinIO 浏览器直传需另行按 s3.conf 为 __S3_HOST__ 创建反代站点并开启 HTTPS（建议 client_max_body_size 512m 且关闭请求缓冲）。
 
 location ~ ^/(api/v1/staff|staff/auth|_mailpit)(/|$) {
     return 404;

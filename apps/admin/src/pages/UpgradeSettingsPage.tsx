@@ -157,6 +157,30 @@ const SOURCE_ZH: Record<UpgradeRun["source"], string> = {
   rollback: "回滚",
 };
 
+const UPGRADE_STEP_ZH: Record<string, string> = {
+  preflight: "升级前体检",
+  download: "下载与哈希校验",
+  verify_package: "校验升级包完整性",
+  backup: "备份数据库与运行文件",
+  backing_up: "备份数据库与运行文件",
+  migrate: "执行数据库迁移",
+  migrating: "执行数据库迁移",
+  swap: "原子替换并重启服务",
+  swapping: "原子替换并重启服务",
+  verify: "服务健康检查",
+  verifying: "服务健康检查",
+  dry_run: "安全演练完成",
+  rollback: "执行版本回滚",
+  complete: "升级完成",
+  completed: "升级完成",
+  failed: "执行中断",
+};
+
+function formatUpgradeStep(step: string): string {
+  const key = step.trim().toLowerCase();
+  return UPGRADE_STEP_ZH[key] ?? step;
+}
+
 function formatTime(iso: string | undefined): string {
   if (!iso) return "—";
   const d = new Date(iso);
@@ -465,7 +489,7 @@ export function UpgradeSettingsPage() {
             <div className="space-y-1">
               <div className="text-xs text-[var(--muted)]">运行平台</div>
               <div className="lk-mono text-sm font-semibold text-[var(--fg)]">{data.os} / {data.arch}</div>
-              <div className="text-xs text-[var(--muted)]">通道：{data.upgrade_config.channel === "beta" ? "测试版（beta）" : "稳定版（stable）"}</div>
+              <div className="text-xs text-[var(--muted)]">通道：{data.upgrade_config.channel === "beta" ? "测试版" : "稳定版"}</div>
             </div>
             <div className="space-y-1">
               <div className="text-xs text-[var(--muted)]">数据库 Schema</div>
@@ -549,8 +573,8 @@ export function UpgradeSettingsPage() {
                             value={channel}
                             onChange={(e) => setChannel(e.target.value === "beta" ? "beta" : "stable")}
                           >
-                            <option value="stable">稳定版（stable · 推荐生产）</option>
-                            <option value="beta">测试版（beta · 尝鲜验证）</option>
+                            <option value="stable">稳定版（推荐生产使用）</option>
+                            <option value="beta">测试版（尝鲜验证）</option>
                           </Select>
                         )}
                       </Field>
@@ -946,7 +970,7 @@ export function UpgradeSettingsPage() {
                       {(activeRunView.step_logs ?? []).map((log, i) => (
                         <li key={`${log.step}-${i}`} className="flex items-start justify-between gap-3">
                           <div className="min-w-0 space-y-0.5">
-                            <span className="lk-mono font-medium text-[var(--fg)]">{log.step}</span>
+                            <span className="font-medium text-[var(--fg)]">{formatUpgradeStep(log.step)}</span>
                             <p className="leading-relaxed text-[var(--muted)]">{log.detail}</p>
                           </div>
                           <span className="lk-tabular shrink-0 text-[var(--muted)]">

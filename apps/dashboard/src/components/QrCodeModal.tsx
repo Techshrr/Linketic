@@ -109,11 +109,11 @@ export function QrCodeModal({ open, onClose, shortUrl, slug }: QrCodeModalProps)
         fellBack
           ? {
               tone: "warn",
-              text: `当前配色识别失败，已自动回退黑白高对比配色并通过 jsQR 核验（${size}×${size} PNG）。`,
+              text: `当前配色识别度不足，已自动回退黑白高对比配色并通过扫码核验（${size}×${size} PNG）。`,
             }
           : {
               tone: "ok",
-              text: `已通过 jsQR 解码核验与目标短链完全一致，开始下载 ${size}×${size} PNG。`,
+              text: `已通过本地扫码核验与目标短链完全一致，开始下载 ${size}×${size} PNG。`,
             },
       );
     } catch (err) {
@@ -160,7 +160,7 @@ export function QrCodeModal({ open, onClose, shortUrl, slug }: QrCodeModalProps)
       setStatus(
         fellBack
           ? { tone: "warn", text: "当前配色不可读，已自动回退黑白并导出 SVG。" }
-          : { tone: "ok", text: "已通过 jsQR 解码核验，开始下载矢量 SVG。" },
+          : { tone: "ok", text: "已通过本地扫码核验，开始下载矢量 SVG。" },
       );
     } finally {
       setBusy(false);
@@ -182,7 +182,7 @@ export function QrCodeModal({ open, onClose, shortUrl, slug }: QrCodeModalProps)
               本地二维码导出
             </h2>
             <p className="mt-1 text-xs text-[var(--muted)]">
-              安静区 4 模块 · 容错 M 级 · 下载前通过 jsQR 自动解码核验
+              安静区 4 模块 · 容错 M 级 · 下载前自动执行本地扫码核验
             </p>
           </div>
           <button

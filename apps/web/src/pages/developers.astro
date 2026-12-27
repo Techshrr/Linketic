@@ -4,9 +4,10 @@ import path from "node:path";
 import BaseLayout from "../layouts/BaseLayout.astro";
 import { Alert } from "@linketic/ui";
 
-const appOrigin = import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173";
+const explicitAppOrigin = (import.meta.env.PUBLIC_APP_ORIGIN || "").trim();
 const isLocalPreview =
-  !appOrigin || appOrigin.includes("127.0.0.1") || appOrigin.includes("localhost");
+  import.meta.env.DEV ||
+  /(^|\/\/)(127\.0\.0\.1|localhost|\[?::1\]?)(:|\/|$)/i.test(explicitAppOrigin);
 
 const examplesDir = path.resolve(process.cwd(), "../../contracts/examples");
 const createUrlExample = fs.readFileSync(path.join(examplesDir, "create-url.json"), "utf8").trim();

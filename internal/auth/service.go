@@ -31,6 +31,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/tx"
 	"github.com/linketic/linketic/internal/resources"
 	"github.com/linketic/linketic/internal/settings"
+	"github.com/linketic/linketic/internal/workspaces"
 )
 
 const (
@@ -901,7 +902,7 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	_, emailKey, ok := normalizeEmail(input.Email)
 	if !ok || input.Password == "" {
-		httpapi.WriteUnauthorized(w, r, "邮箱或密码不正确。")
+		httpapi.WriteInvalidCredentials(w, r, "邮箱或密码不正确。")
 		return
 	}
 	if !s.checkRateLimit(w, r, "login_email", emailKey, 15, 5*time.Minute) {
@@ -926,12 +927,12 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		WHERE ue.email_key = $1 AND ue.verified_at IS NOT NULL AND ue.retired_at IS NULL AND ue.is_primary = true
 	`, emailKey).Scan(&userID, &displayName, &emailAddr, &timeZone, &userState, &userEpoch, &pwHash)
 	if err != nil {
-		httpapi.WriteUnauthorized(w, r, "邮箱或密码不正确。")
+		httpapi.WriteInvalidCredentials(w, r, "邮箱或密码不正确。")
 		return
 	}
 	match, err := password.Verify(input.Password, pwHash)
 	if err != nil || !match {
-		httpapi.WriteUnauthorized(w, r, "邮箱或密码不正确。")
+		httpapi.WriteInvalidCredentials(w, r, "邮箱或密码不正确。")
 		return
 	}
 	// 先查 MFA，再判断 closing（ENG-P0-02：已启用 MFA 的 closing 账号必须先通过 MFA，严禁直接签发 closure_challenge）
@@ -971,6 +972,11 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	err = tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
+		if userState == "active" {
+			if _, _, _, err := workspaces.EnsurePersonalWorkspaceTx(r.Context(), pgtx, userID, s.Config.Region, emailAddr); err != nil {
+				return err
+			}
+		}
 		var hadHistory, seenDevice bool
 		_ = pgtx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM sessions WHERE user_id = $1)`, userID).Scan(&hadHistory)
 		if hadHistory {

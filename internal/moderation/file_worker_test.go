@@ -337,3 +337,85 @@ func TestHTTPFileScannerFullStreamRetryLifecycle(t *testing.T) {
 		t.Fatalf("恢复全量扫描后期望 clean，实际 %q", st)
 	}
 }
+
+func TestP0_2_CleanupExpiredUploadsHandlesInitiatingAndUploading(t *testing.T) {
+	dsn := strings.TrimSpace(os.Getenv("POSTGRES_DSN"))
+	if dsn == "" {
+		t.Skip("跳过过期上传清理集成测试：未设置 POSTGRES_DSN")
+	}
+	if !strings.Contains(dsn, "linketic_test") {
+		t.Fatalf("安全拦截：仅允许 linketic_test 库，当前 DSN=%q", dsn)
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+
+	uID, wsID, upInit, upUploading := id.NewV7(), id.NewV7(), id.NewV7(), id.NewV7()
+	freePlanID := uuid.MustParse("00000000-0000-4000-8000-000000000051")
+	sfx := strings.ReplaceAll(wsID.String(), "-", "")[20:]
+
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = pool.Exec(bg, `DELETE FROM audit_log WHERE workspace_id = $1`, wsID)
+		_, _ = pool.Exec(bg, `DELETE FROM usage_ledger WHERE workspace_id = $1`, wsID)
+		_, _ = pool.Exec(bg, `DELETE FROM usage_buckets WHERE workspace_id = $1`, wsID)
+		_, _ = pool.Exec(bg, `DELETE FROM uploads WHERE id IN ($1, $2)`, upInit, upUploading)
+		_, _ = pool.Exec(bg, `DELETE FROM members WHERE workspace_id = $1`, wsID)
+		_, _ = pool.Exec(bg, `DELETE FROM workspaces WHERE id = $1`, wsID)
+		_, _ = pool.Exec(bg, `DELETE FROM users WHERE id = $1`, uID)
+	})
+
+	if _, err := pool.Exec(ctx, `INSERT INTO users (id, display_name, state) VALUES ($1, '过期清理测试', 'active')`, uID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO workspaces (id, name, slug, plan_id, region) VALUES ($1, '清理空间', $2, $3, 'global')`, wsID, "ws-exp-"+sfx, freePlanID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO members (workspace_id, user_id, role) VALUES ($1, $2, 'owner')`, wsID, uID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO usage_buckets (workspace_id, metric, period_key, used, reserved) VALUES ($1, 'bytes_stored', 'lifetime', 0, 3072)`, wsID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO usage_ledger (id, workspace_id, metric, period_key, event_key, delta, reserved_delta) VALUES ($1, $2, 'bytes_stored', 'lifetime', $3, 0, 1024)`, id.NewV7(), wsID, "reserve_file:"+upInit.String()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO usage_ledger (id, workspace_id, metric, period_key, event_key, delta, reserved_delta) VALUES ($1, $2, 'bytes_stored', 'lifetime', $3, 0, 2048)`, id.NewV7(), wsID, "reserve_file:"+upUploading.String()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO uploads (id, workspace_id, created_by, filename, object_key, declared_bytes, content_type, state, expires_at)
+		VALUES ($1, $2, $3, 'init.bin', $4, 1024, 'application/octet-stream', 'initiating', now() - interval '10 minutes')
+	`, upInit, wsID, uID, "exp-init/"+sfx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO uploads (id, workspace_id, created_by, filename, object_key, declared_bytes, content_type, state, expires_at)
+		VALUES ($1, $2, $3, 'up.bin', $4, 2048, 'application/octet-stream', 'uploading', now() - interval '10 minutes')
+	`, upUploading, wsID, uID, "exp-up/"+sfx); err != nil {
+		t.Fatal(err)
+	}
+
+	fw := &FileWorker{Pool: pool}
+	cleaned, err := fw.CleanupExpiredUploads(ctx, 50)
+	if err != nil {
+		t.Fatalf("CleanupExpiredUploads 失败: %v", err)
+	}
+	if cleaned < 2 {
+		t.Fatalf("期望至少清理 2 条过期上传（含 initiating 与 uploading），实际=%d", cleaned)
+	}
+	var stInit, stUp string
+	_ = pool.QueryRow(ctx, `SELECT state FROM uploads WHERE id = $1`, upInit).Scan(&stInit)
+	_ = pool.QueryRow(ctx, `SELECT state FROM uploads WHERE id = $1`, upUploading).Scan(&stUp)
+	if stInit != "expired" || stUp != "expired" {
+		t.Fatalf("initiating 与 uploading 过期记录都应转为 expired，实际 %q / %q", stInit, stUp)
+	}
+	var reserved int64
+	_ = pool.QueryRow(ctx, `SELECT reserved FROM usage_buckets WHERE workspace_id = $1 AND metric = 'bytes_stored' AND period_key = 'lifetime'`, wsID).Scan(&reserved)
+	if reserved != 0 {
+		t.Fatalf("清理过期上传后 bytes_stored.reserved 必须释放回 0，实际=%d", reserved)
+	}
+}

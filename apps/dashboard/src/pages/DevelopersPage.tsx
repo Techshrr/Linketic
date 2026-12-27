@@ -28,14 +28,22 @@ import { buildScopePrefix, useScope } from "../lib/scope";
 import { formatDateTime } from "../lib/resourceStatus";
 
 const SCOPE_OPTIONS = [
-  { key: "resources.read", label: "读取短链、文件与文本资源" },
-  { key: "resources.write", label: "创建、编辑与暂停资源" },
-  { key: "files.read", label: "查询文件与扫描状态" },
-  { key: "files.write", label: "初始化与完成文件上传" },
-  { key: "domains.read", label: "查询域名与验证状态" },
-  { key: "analytics.read", label: "读取统计摘要数据" },
-  { key: "jobs.read", label: "查询异步任务进度" },
+  { key: "resources.read", name: "读取资源", desc: "查看短链、文件与文本资源列表及详情" },
+  { key: "resources.write", name: "管理资源", desc: "创建、编辑、暂停或删除分发资源" },
+  { key: "files.read", name: "读取文件", desc: "查询已上传文件对象及安全扫描状态" },
+  { key: "files.write", name: "上传文件", desc: "初始化并完成分片文件上传任务" },
+  { key: "domains.read", name: "查看域名", desc: "查看已绑定域名与证书验证状态" },
+  { key: "analytics.read", name: "查看统计", desc: "读取工作空间访问统计摘要数据" },
+  { key: "jobs.read", name: "查询异步任务", desc: "查询批量操作与报表导出任务进度" },
 ];
+
+const SCOPE_NAME_MAP: Record<string, string> = Object.fromEntries(
+  SCOPE_OPTIONS.map((opt) => [opt.key, opt.name]),
+);
+
+function formatScopeName(key: string): string {
+  return SCOPE_NAME_MAP[key] ?? key;
+}
 
 export function DevelopersPage() {
   const { slug } = useParams({ from: "/w/$slug/developers" });
@@ -139,7 +147,7 @@ export function DevelopersPage() {
   return (
     <DashboardShell
       title="开发者 API 与密钥"
-      subtitle={`${currentWs.name} · 密钥仅用于显式 scope 接口，禁止混用浏览器会话或管理后台`}
+      subtitle={`${currentWs.name} · 管理开放接口访问密钥，按最小权限原则授权自动化调用`}
     >
       <div className="space-y-6">
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
@@ -172,7 +180,7 @@ export function DevelopersPage() {
           </Alert>
         ) : (
           <>
-            <section className="dash-panel max-w-4xl space-y-4 p-6">
+            <section className="dash-panel space-y-4 p-6">
               <h2 className="text-base font-semibold text-[var(--fg)]">生成新 API 密钥</h2>
               <form className="space-y-4" onSubmit={handleIssue}>
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -202,28 +210,40 @@ export function DevelopersPage() {
                   </Field>
                 </div>
 
-                <fieldset className="space-y-2">
-                  <legend className="text-xs font-medium text-[var(--fg)]">
-                    最小权限范围（默认仅勾选只读）
+                <fieldset className="m-0 space-y-2.5 border-0 p-0">
+                  <legend className="mb-2 block text-xs font-medium text-[var(--fg)]">
+                    最小权限范围（默认仅勾选读取权限）
                   </legend>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {SCOPE_OPTIONS.map((opt) => (
-                      <label
-                        key={opt.key}
-                        className="flex cursor-pointer items-start gap-2 rounded-[var(--radius-control)] border border-[var(--line)] p-2.5 text-xs"
-                      >
-                        <input
-                          type="checkbox"
-                          className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
-                          checked={selectedScopes.includes(opt.key)}
-                          onChange={() => toggleScope(opt.key)}
-                        />
-                        <span className="min-w-0 leading-snug">
-                          <code className="block font-semibold text-[var(--fg)]">{opt.key}</code>
-                          <span className="text-[var(--muted)]">{opt.label}</span>
-                        </span>
-                      </label>
-                    ))}
+                  <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                    {SCOPE_OPTIONS.map((opt) => {
+                      const checked = selectedScopes.includes(opt.key);
+                      return (
+                        <label
+                          key={opt.key}
+                          className={`flex cursor-pointer items-start gap-2.5 rounded-[var(--radius-control)] border p-3 transition-[border-color,background-color] duration-150 ${
+                            checked
+                              ? "border-[color-mix(in_srgb,var(--brand)_42%,var(--line))] bg-[var(--brand-soft)]"
+                              : "border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--surface-subtle)]"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                            checked={checked}
+                            onChange={() => toggleScope(opt.key)}
+                          />
+                          <span className="min-w-0 flex-1 space-y-1">
+                            <span className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-sm font-medium text-[var(--fg)]">{opt.name}</span>
+                              <code className="lk-mono rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] font-normal text-[var(--muted)]">
+                                {opt.key}
+                              </code>
+                            </span>
+                            <span className="block text-xs leading-snug text-[var(--muted)]">{opt.desc}</span>
+                          </span>
+                        </label>
+                      );
+                    })}
                   </div>
                 </fieldset>
 
@@ -282,9 +302,11 @@ export function DevelopersPage() {
                             <div className="lk-mono text-xs text-[var(--muted)]">{k.prefix}…</div>
                           </td>
                           <td>
-                            <div className="flex flex-wrap gap-1">
+                            <div className="flex flex-wrap gap-1.5">
                               {k.scopes.map((sc) => (
-                                <StatusBadge key={sc} tone="neutral" icon="info" label={sc} />
+                                <span key={sc} title={sc}>
+                                  <StatusBadge tone="neutral" icon="info" label={formatScopeName(sc)} />
+                                </span>
                               ))}
                             </div>
                           </td>

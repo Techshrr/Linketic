@@ -1,4 +1,4 @@
-# Linketic v1.1.6 · 常见问题与故障排查手册（18 项高频故障）
+# Linketic v1.1.7 · 常见问题与故障排查手册（18 项高频故障）
 
 > 每一项均给出：**检查位置 → 正常输出 → 修复步骤 → 修复后验证**。排查时切勿把含密码的 `.env`、完整 `POSTGRES_DSN` 或用户令牌粘贴到聊天或工单中。
 
@@ -52,17 +52,22 @@
 - **修复步骤**：核对 `.env` 中 `ALLOW_REAL_EMAIL=true`（改后须重启）；检查邮箱垃圾箱及域名 SPF/DKIM/DMARC；核对出站 `587/465` 端口未被云厂商封禁；检查地址是否在退信抑制列表中。
 - **修复后验证**：在后台点「发送测试邮件」确认收到中文测试信。
 
-### 9. Google One Tap 快捷弹窗不出现
-- **检查位置**：浏览器是否无痕/屏蔽第三方 Cookie、后台「基础与品牌」是否勾选开启。
-- **正常输出**：支持浏览器首次未登录访问登录页右上显示快捷卡片（主动退出后不自动弹出属于正常保护）。
-- **修复步骤**：核对 Google 控制台「已获授权 JavaScript 来源」精确包含 `https://app.example.com`。
-- **修复后验证**：若浏览器策略仍抑制弹窗，属正常现象——直接引导用户使用普通 Google 登录按钮或邮箱密码登录。
+### 9. Google 登录/One Tap 失败或 Turnstile 验证不通过
+- **检查位置**：浏览器 Console 报错、Google Cloud OAuth 凭据页与 Cloudflare Turnstile「主机名管理」。
+- **正常输出**：Google 登录按钮与 Turnstile 正常加载并完成校验（One Tap 在无痕/主动退出后不自动弹出属于正常保护）。
+- **修复步骤**：
+  - **Google OAuth**：在 Google 控制台「已获授权的 JavaScript 来源（Authorized JavaScript origins）」精确填入 **`https://app.<主域>`**（无末尾斜杠）；
+  - **Cloudflare Turnstile**：在「主机名管理」中必须同时放行 **`app.<主域>`、`admin.<主域>`、`www.<主域>`** 三个子域名（仅填根域名不会自动放行独立子域）。
+- **修复后验证**：刷新对应页面重试，若第三方人机验证异常可在后台 `/settings/captcha` 一键切回「内置图形验证码」。
 
-### 10. 文件上传失败或无响应
-- **检查位置**：浏览器 Console / Network 及对象存储桶 CORS 配置。
-- **正常输出**：PUT 上传响应头包含 `ETag` 且返回 200。
-- **修复步骤**：确认反代 `client_max_body_size` 足够（如 `500m`）；确认 S3/R2 桶 CORS 已配置 `ExposeHeaders: ["ETag"]`；核对 `S3_*` 连接参数修改后是否已重启服务。
-- **修复后验证**：重新上传小测试文件确认成功落库并进入扫描。
+### 10. 文件上传失败、Mixed Content 或 `SignatureDoesNotMatch`
+- **检查位置**：浏览器 Console / Network、`bash ./docker-ctl.sh check` 输出及反向代理配置。
+- **正常输出**：预签名分片 `OPTIONS` 返回 `204` 且 `PUT` 到 `https://s3.<主域>` 返回 `200`，响应头包含 `Access-Control-Allow-Origin: https://app.<主域>`、`Access-Control-Expose-Headers: ETag` 与 `ETag`。
+- **修复步骤**：
+  - **Mixed Content / 指向 `http://minio:9000`**：在 `.env`（或后台 `/settings/storage`）补齐 `S3_PUBLIC_HOST=s3.<主域>` 与 `S3_PUBLIC_ENDPOINT=https://s3.<主域>` 并重启 `core-api`/`worker`/`edge-router`/`gateway`；
+  - **`SignatureDoesNotMatch`**：检查宝塔 Nginx / 1Panel OpenResty 的 `s3.<主域>` 站点是否严格保留 **`proxy_set_header Host $host;`**（严禁改写为 `127.0.0.1` 或 `minio:9000`）；
+  - **大文件上传失败 / 无 ETag**：确认 `s3.<主域>` 反代已设 `client_max_body_size 512m;` 与 `proxy_request_buffering off;`，且未叠加重复 CORS 头；若用外置 R2/S3，确认桶 CORS 已配置 `ExposeHeaders: ["ETag"]`。
+- **修复后验证**：重新上传测试文件确认直传 `https://s3.<主域>` 返回 `200` 并成功进入扫描。
 
 ### 11. 文件扫描队列积压或长期 `pending`
 - **检查位置**：后台「安全与风控」与「异步任务」（`/jobs`）及 ClamAV/HTTP 扫描服务状态。

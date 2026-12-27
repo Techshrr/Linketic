@@ -204,6 +204,7 @@ type StaffHandlers interface {
 	HandleGetResource(w http.ResponseWriter, r *http.Request)
 	HandleActResource(w http.ResponseWriter, r *http.Request)
 	HandleListDomains(w http.ResponseWriter, r *http.Request)
+	HandleCreateDomain(w http.ResponseWriter, r *http.Request)
 	HandleGetDomain(w http.ResponseWriter, r *http.Request)
 	HandleActDomain(w http.ResponseWriter, r *http.Request)
 	HandleListInvoices(w http.ResponseWriter, r *http.Request)
@@ -278,18 +279,19 @@ type RouterDeps struct {
 	IdempotencyStore IdempotencyStore
 	ServiceName      string
 
-	Auth         AuthHandlers
-	Workspaces   WorkspaceHandlers
-	Domains      DomainHandlers
-	Files        FileHandlers
-	Resources    ResourceHandlers
-	Analytics    AnalyticsHandlers
-	Billing      BillingHandlers
-	SESCallback  http.Handler
-	Reports      ReportHandlers
-	Staff        StaffHandlers
-	EdgeSlug     http.HandlerFunc
-	MetaProvider func(r *http.Request) map[string]any
+	Auth          AuthHandlers
+	Workspaces    WorkspaceHandlers
+	Domains       DomainHandlers
+	Files         FileHandlers
+	Resources     ResourceHandlers
+	Analytics     AnalyticsHandlers
+	Billing       BillingHandlers
+	SESCallback   http.Handler
+	Reports       ReportHandlers
+	Staff         StaffHandlers
+	EdgeSlug      http.HandlerFunc
+	MetaProvider  func(r *http.Request) map[string]any
+	StatusHandler http.HandlerFunc
 }
 
 // NewCustomerRouter 构建客户 API 路由树（127.0.0.1:18080）。
@@ -304,6 +306,7 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 	r.Use(RequestID)
 	r.Use(SecurityHeaders)
 	r.Use(Recoverer(deps.Logger))
+	r.Use(PublicReadCORS([]string{deps.Config.WebOrigin, deps.Config.AppOrigin, deps.Config.StaffOrigin}))
 	r.Use(OriginCheck([]string{deps.Config.WebOrigin, deps.Config.AppOrigin}))
 	r.Use(CSRF(CSRFConfig{
 		CookieNames:        []string{CustomerCSRFCookieName, CustomerCSRFDevCookieName},
@@ -368,6 +371,11 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 		meta["service"] = svc
 		httpx.WriteJSON(w, http.StatusOK, meta)
 	})
+
+	if deps.StatusHandler != nil {
+		r.Get("/api/v1/status", deps.StatusHandler)
+		r.Head("/api/v1/status", deps.StatusHandler)
+	}
 
 	// 独立无会话回调端点（严格校验 HMAC 签名，已跳过 Origin/CSRF）
 	if deps.Billing != nil {
@@ -610,6 +618,7 @@ func NewStaffRouter(deps RouterDeps) http.Handler {
 			sr.Get("/resources/{id}", deps.Staff.HandleGetResource)
 			sr.Post("/resources/{id}/actions", deps.Staff.HandleActResource)
 			sr.Get("/domains", deps.Staff.HandleListDomains)
+			sr.Post("/domains", deps.Staff.HandleCreateDomain)
 			sr.Get("/domains/{id}", deps.Staff.HandleGetDomain)
 			sr.Post("/domains/{id}/actions", deps.Staff.HandleActDomain)
 			sr.Get("/invoices", deps.Staff.HandleListInvoices)

@@ -172,3 +172,97 @@ func TestPasswordPageContainsPromptNoPrivateMeta(t *testing.T) {
 		t.Fatal("输密页绝不能包含 OG 元数据或外部/内联脚本")
 	}
 }
+
+func TestP0_3_VisitorFormReferrerPolicyAndOriginCSRF(t *testing.T) {
+	svc := NewService(nil, nil, config.Config{
+		AppEnv:        "test",
+		Region:        "global",
+		ShortHost:     "s.gojet.test",
+		WebOrigin:     "https://www.linketic.com",
+		SessionSecret: "p03-test-secret",
+	}, nil)
+	svc.PolicyLease = 5 * time.Second
+	svc.lastSyncAt = time.Now().UTC()
+
+	// 1. 带同源表单提交的访客交互页必须下发 Referrer-Policy: same-origin（即使外层挂 SecurityHeaders 中间件）
+	formRenderers := []struct {
+		name string
+		fn   func(w http.ResponseWriter, r *http.Request)
+	}{
+		{"burn_confirm", func(w http.ResponseWriter, r *http.Request) { svc.renderBurnConfirmPage(w, r, "ch-1") }},
+		{"password_unlock", func(w http.ResponseWriter, r *http.Request) {
+			svc.renderPasswordPage(w, r, http.StatusForbidden, "ch-2", "")
+		}},
+		{"claim_confirm", func(w http.ResponseWriter, r *http.Request) { svc.renderConfirmClaimPage(w, r, "ch-3", "ck-1") }},
+	}
+	for _, tc := range formRenderers {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "https://s.gojet.test/demo", nil)
+		// 模拟先经 httpapi.SecurityHeaders 设置 no-referrer 再渲染表单页
+		rec.Header().Set("Referrer-Policy", "no-referrer")
+		tc.fn(rec, req)
+		if got := rec.Header().Get("Referrer-Policy"); got != "same-origin" {
+			t.Fatalf("%s 页面 Referrer-Policy 期望 same-origin，实际=%q", tc.name, got)
+		}
+	}
+
+	// 2. 纯状态页与外链跳转（/_lk/report 302）仍严格保持 Referrer-Policy: no-referrer
+	recStatus := httptest.NewRecorder()
+	svc.renderStatusPage(recStatus, httptest.NewRequest(http.MethodGet, "https://s.gojet.test/404", nil), http.StatusNotFound, "链接不存在", "未找到")
+	if got := recStatus.Header().Get("Referrer-Policy"); got != "no-referrer" {
+		t.Fatalf("状态页 Referrer-Policy 应保留 no-referrer，实际=%q", got)
+	}
+	router := NewRouter(svc, nil)
+	recReport := httptest.NewRecorder()
+	router.ServeHTTP(recReport, httptest.NewRequest(http.MethodGet, "https://s.gojet.test/_lk/report", nil))
+	if recReport.Code != http.StatusFound || recReport.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Fatalf("/_lk/report 302 跳转必须保持 no-referrer，实际 code=%d rp=%q", recReport.Code, recReport.Header().Get("Referrer-Policy"))
+	}
+
+	// 3. checkSameHostOrigin 与 /_lk/consume、/_lk/unlock、/_lk/claim CSRF 校验：
+	//    同源 Origin 放行；Origin: null 与跨站 Origin 严格 403！
+	sameReq := httptest.NewRequest(http.MethodPost, "https://s.gojet.test/_lk/consume", nil)
+	sameReq.Header.Set("Origin", "https://s.gojet.test")
+	if !checkSameHostOrigin(sameReq) {
+		t.Fatal("同源 https://s.gojet.test 必须放行")
+	}
+	for _, badOrigin := range []string{"null", "NULL", "https://evil.example", "http://evil.example"} {
+		badReq := httptest.NewRequest(http.MethodPost, "https://s.gojet.test/_lk/consume", nil)
+		badReq.Header.Set("Origin", badOrigin)
+		if checkSameHostOrigin(badReq) {
+			t.Fatalf("非法 Origin=%q 必须被拒绝", badOrigin)
+		}
+	}
+
+	for _, endpoint := range []string{"/_lk/consume", "/_lk/unlock", "/_lk/claim"} {
+		// Origin: null -> 严格 403「请求来源无效」
+		reqNull := httptest.NewRequest(http.MethodPost, "https://s.gojet.test"+endpoint, strings.NewReader("challenge=bad"))
+		reqNull.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		reqNull.Header.Set("Origin", "null")
+		recNull := httptest.NewRecorder()
+		router.ServeHTTP(recNull, reqNull)
+		if recNull.Code != http.StatusForbidden || !strings.Contains(recNull.Body.String(), "请求来源无效") {
+			t.Fatalf("%s Origin: null 期望 403 请求来源无效，实际 code=%d", endpoint, recNull.Code)
+		}
+
+		// 跨站 Origin -> 严格 403「请求来源无效」
+		reqEvil := httptest.NewRequest(http.MethodPost, "https://s.gojet.test"+endpoint, strings.NewReader("challenge=bad"))
+		reqEvil.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		reqEvil.Header.Set("Origin", "https://evil.example")
+		recEvil := httptest.NewRecorder()
+		router.ServeHTTP(recEvil, reqEvil)
+		if recEvil.Code != http.StatusForbidden || !strings.Contains(recEvil.Body.String(), "请求来源无效") {
+			t.Fatalf("%s 跨站 Origin 期望 403 请求来源无效，实际 code=%d", endpoint, recEvil.Code)
+		}
+
+		// 同源 Origin -> 通过来源校验，不再返回「请求来源无效」（会继续往下校验 challenge）
+		reqSame := httptest.NewRequest(http.MethodPost, "https://s.gojet.test"+endpoint, strings.NewReader("challenge=bad"))
+		reqSame.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		reqSame.Header.Set("Origin", "https://s.gojet.test")
+		recSame := httptest.NewRecorder()
+		router.ServeHTTP(recSame, reqSame)
+		if strings.Contains(recSame.Body.String(), "请求来源无效") {
+			t.Fatalf("%s 同源 Origin 不应报请求来源无效: %s", endpoint, recSame.Body.String())
+		}
+	}
+}

@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/linketic/linketic/internal/adapter/storage"
 	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/platform/audit"
 	"github.com/linketic/linketic/internal/platform/config"
@@ -50,15 +51,67 @@ type Service struct {
 	AppRegion string
 }
 
+// NewServiceFromStorageConfig 根据合并后的存储配置构造文件服务：
+// 服务端内网操作（Create/Complete/Abort/Head/Get）继续走内网 s3Cfg.Endpoint，
+// 浏览器直传预签名客户端 Presigner 优先使用公网 s3Cfg.PublicEndpoint（未配置时兼容回退 s3Cfg.Endpoint），始终启用 path-style。
+func NewServiceFromStorageConfig(ctx context.Context, pool *pgxpool.Pool, appRegion string, s3Cfg storage.Config) (*Service, error) {
+	endpoint := strings.TrimRight(strings.TrimSpace(s3Cfg.Endpoint), "/")
+	bucket := strings.TrimSpace(s3Cfg.Bucket)
+	if endpoint == "" || bucket == "" {
+		return &Service{Pool: pool, AppRegion: appRegion}, nil
+	}
+	if strings.TrimSpace(s3Cfg.AccessKey) == "" || strings.TrimSpace(s3Cfg.SecretKey) == "" {
+		return nil, errors.New("s3_credentials_missing")
+	}
+	region := strings.TrimSpace(s3Cfg.Region)
+	if region == "" {
+		region = "us-east-1"
+	}
+
+	awsCfg, err := awsconfig.LoadDefaultConfig(ctx,
+		awsconfig.WithRegion(region),
+		awsconfig.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(s3Cfg.AccessKey, s3Cfg.SecretKey, "")),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("初始化 S3 配置失败: %w", err)
+	}
+	internalClient := s3.NewFromConfig(awsCfg, func(o *s3.Options) {
+		o.BaseEndpoint = aws.String(endpoint)
+		o.UsePathStyle = true
+	})
+
+	presignEndpoint := s3Cfg.EffectivePresignEndpoint()
+	presignSourceClient := internalClient
+	if presignEndpoint != "" && presignEndpoint != endpoint {
+		presignSourceClient = s3.NewFromConfig(awsCfg, func(o *s3.Options) {
+			o.BaseEndpoint = aws.String(presignEndpoint)
+			o.UsePathStyle = true
+		})
+	}
+	return &Service{
+		Pool:      pool,
+		S3:        internalClient,
+		Presigner: s3.NewPresignClient(presignSourceClient),
+		Bucket:    bucket,
+		AppRegion: appRegion,
+	}, nil
+}
+
 // NewService 从环境配置初始化 S3/MinIO 客户端（无配置时返回 nil S3 优雅禁用上传）。
 func NewService(ctx context.Context, pool *pgxpool.Pool, cfg config.Config) (*Service, error) {
 	if strings.TrimSpace(cfg.S3Endpoint) == "" || strings.TrimSpace(cfg.S3Bucket) == "" {
-		return &Service{Pool: pool}, nil
+		return &Service{Pool: pool, AppRegion: cfg.Region}, nil
 	}
-	accessKey := strings.TrimSpace(os.Getenv("S3_ACCESS_KEY"))
-	secretKey := strings.TrimSpace(os.Getenv("S3_SECRET_KEY"))
+	accessKey := strings.TrimSpace(os.Getenv("S3_ACCESS_KEY_ID"))
+	if accessKey == "" {
+		accessKey = strings.TrimSpace(os.Getenv("S3_ACCESS_KEY"))
+	}
 	if accessKey == "" {
 		accessKey = strings.TrimSpace(os.Getenv("MINIO_ROOT_USER"))
+	}
+	secretKey := strings.TrimSpace(os.Getenv("S3_SECRET_ACCESS_KEY"))
+	if secretKey == "" {
+		secretKey = strings.TrimSpace(os.Getenv("S3_SECRET_KEY"))
 	}
 	if secretKey == "" {
 		secretKey = strings.TrimSpace(os.Getenv("MINIO_ROOT_PASSWORD"))
@@ -66,29 +119,14 @@ func NewService(ctx context.Context, pool *pgxpool.Pool, cfg config.Config) (*Se
 	if accessKey == "" || secretKey == "" {
 		return nil, errors.New("缺少 S3_ACCESS_KEY / S3_SECRET_KEY（或 MINIO_ROOT_USER / MINIO_ROOT_PASSWORD）")
 	}
-	region := cfg.S3Region
-	if region == "" {
-		region = "us-east-1"
-	}
-
-	awsCfg, err := awsconfig.LoadDefaultConfig(ctx,
-		awsconfig.WithRegion(region),
-		awsconfig.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(accessKey, secretKey, "")),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("初始化 S3 配置失败: %w", err)
-	}
-	client := s3.NewFromConfig(awsCfg, func(o *s3.Options) {
-		o.BaseEndpoint = aws.String(cfg.S3Endpoint)
-		o.UsePathStyle = true
+	return NewServiceFromStorageConfig(ctx, pool, cfg.Region, storage.Config{
+		Endpoint:       cfg.S3Endpoint,
+		PublicEndpoint: cfg.S3PublicEndpoint,
+		Region:         cfg.S3Region,
+		Bucket:         cfg.S3Bucket,
+		AccessKey:      accessKey,
+		SecretKey:      secretKey,
 	})
-	return &Service{
-		Pool:      pool,
-		S3:        client,
-		Presigner: s3.NewPresignClient(client),
-		Bucket:    cfg.S3Bucket,
-		AppRegion: cfg.Region,
-	}, nil
 }
 
 // FetchObjectBytes 流式读取私有对象字节（供 CSV 导入使用，强制 5 MiB 上限）。
@@ -285,22 +323,50 @@ func (s *Service) HandleCreateUpload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) releaseUploadReservation(ctx context.Context, wid, uploadID uuid.UUID, declaredBytes int64, nextState string) {
-	_ = tx.WithTx(ctx, s.Pool, func(pgtx pgx.Tx) error {
-		tag, err := pgtx.Exec(ctx, `
-			INSERT INTO usage_ledger (id, workspace_id, metric, period_key, event_key, delta, reserved_delta)
-			VALUES ($1, $2, 'bytes_stored', $3, $4, 0, $5)
-			ON CONFLICT (workspace_id, metric, event_key) DO NOTHING
-		`, id.NewV7(), wid, storagePeriodKey, "release_file:"+uploadID.String(), -declaredBytes)
-		if err != nil {
+	_ = tx.WithRetry(ctx, s.Pool, 3, func(pgtx pgx.Tx) error {
+		// 严格遵循固定锁序：workspace -> usage_bucket，防止与并发上传或过期清理竞态
+		if err := tx.Acquire(ctx, pgtx, tx.LockSet{
+			Workspaces:   []uuid.UUID{wid},
+			UsageBuckets: []tx.UsageBucketKey{{WorkspaceID: wid, Metric: "bytes_stored", PeriodKey: storagePeriodKey}},
+		}); err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 1 {
-			_, _ = pgtx.Exec(ctx, `
-				UPDATE usage_buckets SET reserved = GREATEST(0, reserved - $3)
-				WHERE workspace_id = $1 AND metric = 'bytes_stored' AND period_key = $2
-			`, wid, storagePeriodKey, declaredBytes)
+		var alreadyFinalized bool
+		if err := pgtx.QueryRow(ctx, `
+			SELECT EXISTS(
+				SELECT 1 FROM usage_ledger
+				WHERE workspace_id = $1 AND metric = 'bytes_stored'
+				  AND event_key = ANY($2)
+			)
+		`, wid, []string{
+			"release_file:" + uploadID.String(),
+			"settle_file:" + uploadID.String(),
+			"release:upload:" + uploadID.String(),
+			"settle:upload:" + uploadID.String(),
+		}).Scan(&alreadyFinalized); err != nil {
+			return err
 		}
-		_, _ = pgtx.Exec(ctx, `UPDATE uploads SET state = $2 WHERE id = $1`, uploadID, nextState)
+		if !alreadyFinalized {
+			tag, err := pgtx.Exec(ctx, `
+				INSERT INTO usage_ledger (id, workspace_id, metric, period_key, event_key, delta, reserved_delta)
+				VALUES ($1, $2, 'bytes_stored', $3, $4, 0, $5)
+				ON CONFLICT (workspace_id, metric, event_key) DO NOTHING
+			`, id.NewV7(), wid, storagePeriodKey, "release_file:"+uploadID.String(), -declaredBytes)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 1 {
+				if _, err := pgtx.Exec(ctx, `
+					UPDATE usage_buckets SET reserved = GREATEST(0, reserved - $3)
+					WHERE workspace_id = $1 AND metric = 'bytes_stored' AND period_key = $2
+				`, wid, storagePeriodKey, declaredBytes); err != nil {
+					return err
+				}
+			}
+		}
+		if nextState != "" {
+			_, _ = pgtx.Exec(ctx, `UPDATE uploads SET state = $2 WHERE id = $1 AND state <> 'completed'`, uploadID, nextState)
+		}
 		return nil
 	})
 }
@@ -499,12 +565,13 @@ func (s *Service) HandleAbortUpload(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	// 已完成不允许取消，已取消幂等返回 ok
+	// 已完成不允许取消，已取消/已过期/已失败幂等确保预占已释放并返回 ok
 	if state == "completed" {
 		httpapi.WriteConflict(w, r, "upload_completed", "上传已完成", "已完成的文件请前往文件管理删除。")
 		return
 	}
-	if state == "aborted" {
+	if state == "aborted" || state == "expired" || state == "failed" {
+		s.releaseUploadReservation(r.Context(), wid, uid, declared, "")
 		httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		return
 	}
@@ -631,8 +698,14 @@ func (s *Service) HandleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 	hasher := sha256.New()
 	written, copyErr := io.Copy(hasher, getOut.Body)
 	_ = getOut.Body.Close()
-	if copyErr != nil || written != declared {
+	if copyErr != nil {
 		httpapi.WriteInternal(w, r)
+		return
+	}
+	if written != declared {
+		_, _ = s.S3.DeleteObject(r.Context(), &s3.DeleteObjectInput{Bucket: aws.String(s.Bucket), Key: aws.String(objectKey)})
+		s.releaseUploadReservation(r.Context(), wid, uid, declared, "failed")
+		httpapi.WriteConflict(w, r, "size_mismatch", "文件实际大小与声明不符", "上传文件已被拒绝并清理，请重试。")
 		return
 	}
 	actualSHA := hex.EncodeToString(hasher.Sum(nil))

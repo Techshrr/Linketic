@@ -314,3 +314,86 @@ func TestIdempotencyPrincipalIsolationAndReports(t *testing.T) {
 		t.Fatal("POST /api/v1/reports 必须被视为敏感幂等操作")
 	}
 }
+
+func TestP1_1_PublicReadCORSWhitelistAndIsolation(t *testing.T) {
+	cfg := config.Config{
+		AppEnv:      "test",
+		Region:      "global",
+		WebOrigin:   "https://www.linketic.com",
+		AppOrigin:   "https://app.linketic.com",
+		StaffOrigin: "https://admin.linketic.com",
+		AuthMode:    "local_fixture",
+	}
+	router := NewCustomerRouter(RouterDeps{
+		Config:           cfg,
+		IdempotencyStore: NewMemoryIdempotencyStore(),
+		StatusHandler: func(w http.ResponseWriter, _ *http.Request) {
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{"overall": "operational"})
+		},
+	})
+
+	// 直接测试中间件对所有公开只读端点（/api/v1/seo, /api/v1/plans, /api/v1/legal/public/*, /api/v1/meta, /api/v1/status）
+	mw := PublicReadCORS([]string{cfg.WebOrigin, cfg.AppOrigin, cfg.StaffOrigin})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	publicPaths := []string{
+		"/api/v1/seo",
+		"/api/v1/plans",
+		"/api/v1/legal/public/terms",
+		"/api/v1/meta",
+		"/api/v1/status",
+	}
+	allowedOrigins := []string{cfg.WebOrigin, cfg.AppOrigin, cfg.StaffOrigin}
+	for _, p := range publicPaths {
+		for _, orig := range allowedOrigins {
+			req := httptest.NewRequest(http.MethodGet, p, nil)
+			req.Header.Set("Origin", orig)
+			rec := httptest.NewRecorder()
+			mw.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s 期望 200，实际 %d", p, rec.Code)
+			}
+			if got := rec.Header().Get("Access-Control-Allow-Origin"); got != orig {
+				t.Fatalf("%s 匹配白名单 %s 期望 ACAO=%s，实际=%q", p, orig, orig, got)
+			}
+			if !strings.Contains(rec.Header().Get("Vary"), "Origin") {
+				t.Fatalf("%s 缺少 Vary: Origin", p)
+			}
+			if rec.Header().Get("Access-Control-Allow-Credentials") != "" {
+				t.Fatalf("%s 严禁输出 Access-Control-Allow-Credentials", p)
+			}
+		}
+
+		// 未登记来源与 Origin: null 绝不返回 ACAO
+		for _, badOrig := range []string{"https://evil.example", "null"} {
+			req := httptest.NewRequest(http.MethodGet, p, nil)
+			req.Header.Set("Origin", badOrig)
+			rec := httptest.NewRecorder()
+			mw.ServeHTTP(rec, req)
+			if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+				t.Fatalf("%s 非法 Origin=%q 绝不能返回 ACAO，实际=%q", p, badOrig, got)
+			}
+		}
+	}
+
+	// 非公开接口即使携带 WEB_ORIGIN 也绝不返回 ACAO
+	reqPriv := httptest.NewRequest(http.MethodGet, "/api/v1/workspaces", nil)
+	reqPriv.Header.Set("Origin", cfg.WebOrigin)
+	recPriv := httptest.NewRecorder()
+	mw.ServeHTTP(recPriv, reqPriv)
+	if got := recPriv.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("私有接口绝不能返回 ACAO，实际=%q", got)
+	}
+
+	// 验证真实 CustomerRouter 上 /api/v1/meta 与 /api/v1/status 跨子域 CORS 生效
+	for _, path := range []string{"/api/v1/meta", "/api/v1/status"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Origin", cfg.WebOrigin)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || rec.Header().Get("Access-Control-Allow-Origin") != cfg.WebOrigin || !strings.Contains(rec.Header().Get("Vary"), "Origin") {
+			t.Fatalf("CustomerRouter %s CORS 头异常: code=%d acao=%q vary=%q", path, rec.Code, rec.Header().Get("Access-Control-Allow-Origin"), rec.Header().Get("Vary"))
+		}
+	}
+}

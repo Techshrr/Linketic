@@ -49,6 +49,7 @@ import {
   saveBioDraft,
   type BioBlock,
   type BioDoc,
+  type BioDraftWithETag,
 } from "../lib/apiM5";
 import { useAuth } from "../lib/auth";
 import { buildScopePrefix, useScope } from "../lib/scope";
@@ -227,6 +228,25 @@ function SortableBlockItem({
   );
 }
 
+function PhoneViewportIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0">
+      <rect x="6" y="2" width="12" height="20" rx="2.5" />
+      <path d="M12 18h.01" />
+    </svg>
+  );
+}
+
+function DesktopViewportIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0">
+      <rect x="2" y="3" width="20" height="14" rx="2" />
+      <path d="M8 21h8" />
+      <path d="M12 17v4" />
+    </svg>
+  );
+}
+
 export function BioPage() {
   const { slug } = useParams({ from: "/w/$slug/bio" });
   const { user, workspaces, loading } = useAuth();
@@ -247,7 +267,6 @@ export function BioPage() {
 
   const [doc, setDoc] = useState<BioDoc | null>(null);
   const [draftVersion, setDraftVersion] = useState<number>(1);
-  const [draftEtag, setDraftEtag] = useState<string>('"1"');
   const [dirty, setDirty] = useState(false);
   const [savingState, setSavingState] = useState<"idle" | "saving" | "saved" | "error" | "conflict">("idle");
   const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
@@ -259,6 +278,26 @@ export function BioPage() {
   const [past, setPast] = useState<BioDoc[]>([]);
   const [future, setFuture] = useState<BioDoc[]>([]);
   const autosaveTimerRef = useRef<number | null>(null);
+  const draftEtagRef = useRef<string>('"1"');
+  const draftVersionRef = useRef<number>(1);
+  const savePromiseRef = useRef<Promise<BioDraftWithETag | null> | null>(null);
+  const latestDocRef = useRef<BioDoc | null>(null);
+  const activeBioIdRef = useRef<string | null>(null);
+
+  const clearAutosaveTimer = useCallback(() => {
+    if (autosaveTimerRef.current !== null) {
+      window.clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    activeBioIdRef.current = activeBioId;
+  }, [activeBioId]);
+
+  useEffect(() => {
+    latestDocRef.current = doc;
+  }, [doc]);
 
   useEffect(() => {
     setWorkspaceScope({ workspaceId: wid ?? null, workspaceSlug: slug });
@@ -272,18 +311,27 @@ export function BioPage() {
 
   const bioListQuery = useQuery({
     queryKey: [...basePrefix, "resources", "bio-list"],
-    queryFn: ({ signal }) => queryWorkspaceResources(wid as string, { kind: "bio", limit: 50 }, signal),
+    queryFn: ({ signal }) =>
+      queryWorkspaceResources(wid as string, { resource_type: "bio", limit: 50 }, signal),
     enabled: Boolean(user && wid),
   });
 
   const fileResourcesQuery = useQuery({
     queryKey: [...basePrefix, "resources", "file-list-for-bio"],
-    queryFn: ({ signal }) => queryWorkspaceResources(wid as string, { kind: "file", limit: 50 }, signal),
+    queryFn: ({ signal }) =>
+      queryWorkspaceResources(wid as string, { resource_type: "file", limit: 50 }, signal),
     enabled: Boolean(user && wid),
   });
 
-  const bioItems = bioListQuery.data?.items ?? [];
-  const fileResourceItems = fileResourcesQuery.data?.items ?? [];
+  // 前端双重防御过滤，彻底杜绝非 bio / 非 file 资源混入
+  const bioItems = useMemo(
+    () => (bioListQuery.data?.items ?? []).filter((it) => it.resource_type === "bio"),
+    [bioListQuery.data?.items],
+  );
+  const fileResourceItems = useMemo(
+    () => (fileResourcesQuery.data?.items ?? []).filter((it) => it.resource_type === "file"),
+    [fileResourcesQuery.data?.items],
+  );
   const bioDomains = (domainsQuery.data ?? []).filter(
     (d) => (d.purpose === "bio" || d.purpose === "short") && d.state === "active",
   );
@@ -296,10 +344,19 @@ export function BioPage() {
   }, [createDomainId, bioDomains]);
 
   useEffect(() => {
-    if (!activeBioId && bioItems[0]) {
-      setActiveBioId(bioItems[0].id);
+    if (bioItems.length === 0) {
+      if (activeBioId !== null) {
+        clearAutosaveTimer();
+        setActiveBioId(null);
+        setDoc(null);
+      }
+      return;
     }
-  }, [activeBioId, bioItems]);
+    if (!activeBioId || !bioItems.some((item) => item.id === activeBioId)) {
+      clearAutosaveTimer();
+      setActiveBioId(bioItems[0]!.id);
+    }
+  }, [activeBioId, bioItems, clearAutosaveTimer]);
 
   const activeResourceQuery = useQuery({
     queryKey: [...basePrefix, "resource", activeBioId ?? ""],
@@ -312,12 +369,15 @@ export function BioPage() {
   useEffect(() => {
     if (!user || !wid || !activeBioId) return;
     let cancelled = false;
+    clearAutosaveTimer();
     void getBioDraft(wid, activeBioId)
       .then((res) => {
         if (cancelled) return;
+        draftVersionRef.current = res.data.version;
+        draftEtagRef.current = res.etag;
+        latestDocRef.current = res.data.draft;
         setDoc(res.data.draft);
         setDraftVersion(res.data.version);
-        setDraftEtag(res.etag);
         setDirty(false);
         setSavingState("saved");
         setPast([]);
@@ -330,17 +390,14 @@ export function BioPage() {
     return () => {
       cancelled = true;
     };
-  }, [user, wid, activeBioId]);
+  }, [user, wid, activeBioId, clearAutosaveTimer]);
 
   // 未保存离开拦截（beforeunload）与卸载时清理自动保存定时器
   useEffect(() => {
     return () => {
-      if (autosaveTimerRef.current !== null) {
-        window.clearTimeout(autosaveTimerRef.current);
-        autosaveTimerRef.current = null;
-      }
+      clearAutosaveTimer();
     };
-  }, []);
+  }, [clearAutosaveTimer]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -352,30 +409,76 @@ export function BioPage() {
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [dirty]);
 
+  // 串行草稿保存队列：始终清除待触发防抖、等待在途保存完成后取最新 draftEtagRef 提交，根除 412 冲突
   const persistDraft = useCallback(
-    async (nextDoc: BioDoc) => {
-      if (!wid || !activeBioId) return;
-      setSavingState("saving");
+    async (nextDoc: BioDoc): Promise<BioDraftWithETag | null> => {
+      if (!wid || !activeBioId) return null;
+      const targetBioId = activeBioId;
+      clearAutosaveTimer();
+
+      const run = async (): Promise<BioDraftWithETag | null> => {
+        const previous = savePromiseRef.current;
+        if (previous) {
+          await previous.catch(() => null);
+        }
+        if (activeBioIdRef.current !== targetBioId) {
+          return null;
+        }
+        const docToSave = latestDocRef.current ?? nextDoc;
+        setSavingState("saving");
+        try {
+          const res = await saveBioDraft(wid, targetBioId, draftEtagRef.current, docToSave);
+          if (activeBioIdRef.current !== targetBioId) {
+            return res;
+          }
+          draftVersionRef.current = res.data.version;
+          draftEtagRef.current = res.etag;
+          setDraftVersion(res.data.version);
+          if (latestDocRef.current === docToSave) {
+            setDirty(false);
+            setSavingState("saved");
+          }
+          return res;
+        } catch (err) {
+          if (activeBioIdRef.current !== targetBioId) {
+            return null;
+          }
+          if (err instanceof ApiError && err.status === 412) {
+            setSavingState("conflict");
+            setFeedback({
+              tone: "warn",
+              text: "检测到草稿版本已被其他窗口更新。当前本地编辑已保留，请刷新页面核对最新草稿后重试。",
+            });
+          } else {
+            setSavingState("error");
+            setFeedback({ tone: "danger", text: formatApiError(err) });
+          }
+          return null;
+        }
+      };
+
+      const task = run();
+      savePromiseRef.current = task;
       try {
-        const res = await saveBioDraft(wid, activeBioId, draftEtag, nextDoc);
-        setDraftVersion(res.data.version);
-        setDraftEtag(res.etag);
-        setDirty(false);
-        setSavingState("saved");
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 412) {
-          setSavingState("conflict");
-          setFeedback({
-            tone: "warn",
-            text: "检测到草稿版本冲突（412）：其他标签页已更新草稿。当前本地副本已保留，请刷新比对后重试。",
-          });
-        } else {
-          setSavingState("error");
-          setFeedback({ tone: "danger", text: formatApiError(err) });
+        return await task;
+      } finally {
+        if (savePromiseRef.current === task) {
+          savePromiseRef.current = null;
         }
       }
     },
-    [wid, activeBioId, draftEtag],
+    [wid, activeBioId, clearAutosaveTimer],
+  );
+
+  const scheduleAutosave = useCallback(
+    (nextDoc: BioDoc) => {
+      clearAutosaveTimer();
+      autosaveTimerRef.current = window.setTimeout(() => {
+        autosaveTimerRef.current = null;
+        void persistDraft(nextDoc);
+      }, 800);
+    },
+    [clearAutosaveTimer, persistDraft],
   );
 
   const commitDoc = useCallback(
@@ -383,18 +486,16 @@ export function BioPage() {
       setDoc((prev) => {
         if (!prev) return prev;
         const next = updater(prev);
+        latestDocRef.current = next;
         setPast((p) => [...p.slice(-29), prev]);
         setFuture([]);
         setDirty(true);
         setSavingState("idle");
-        if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
-        autosaveTimerRef.current = window.setTimeout(() => {
-          void persistDraft(next);
-        }, 800);
+        scheduleAutosave(next);
         return next;
       });
     },
-    [persistDraft],
+    [scheduleAutosave],
   );
 
   const sensors = useSensors(
@@ -405,7 +506,7 @@ export function BioPage() {
   if (loading) {
     return (
       <DashboardShell title="个人主页">
-        <div className="grid gap-4 lg:grid-cols-[290px_minmax(0,1fr)_310px]">
+        <div className="grid gap-4 xl:grid-cols-[264px_minmax(340px,1fr)_288px]">
           <div className="dash-panel space-y-3 p-4"><Skeleton lines={6} height={16} /></div>
           <div className="dash-panel space-y-3 p-6"><Skeleton width="40%" height={20} /><Skeleton lines={5} height={18} /></div>
           <div className="dash-panel space-y-3 p-4"><Skeleton lines={6} height={16} /></div>
@@ -464,22 +565,27 @@ export function BioPage() {
     if (!activeBioId || !doc) return;
     setPublishing(true);
     setFeedback(null);
+    clearAutosaveTimer();
     try {
-      let targetVersion = draftVersion;
-      if (dirty) {
-        const saved = await saveBioDraft(wid, activeBioId, draftEtag, doc);
-        setDraftVersion(saved.data.version);
-        setDraftEtag(saved.etag);
-        targetVersion = saved.data.version;
-        setDirty(false);
-        setSavingState("saved");
+      // 1) 先等待任何在途自动保存完成，避免陈旧 ETag 引发 412
+      if (savePromiseRef.current) {
+        await savePromiseRef.current.catch(() => null);
       }
-      await publishBioDraft(wid, activeBioId, targetVersion, draftEtag);
+      // 2) 若仍有未保存改动，串行保存一次拿到最新 version 与 ETag
+      if (dirty) {
+        const saved = await persistDraft(latestDocRef.current ?? doc);
+        if (!saved) {
+          return;
+        }
+      }
+      const targetVersion = draftVersionRef.current;
+      const latestEtag = draftEtagRef.current;
+      await publishBioDraft(wid, activeBioId, targetVersion, latestEtag);
       void activeResourceQuery.refetch();
       void queryClient.invalidateQueries({ queryKey: [...basePrefix, "resources"] });
       setFeedback({
         tone: "ok",
-        text: `已提交草稿 v${targetVersion} 候选审核。审核通过前，线上已审旧版本将继续保留服务。`,
+        text: `已提交草稿 v${targetVersion} 送审上线。审核通过前，线上已发布版本将继续保留服务。`,
       });
     } catch (err) {
       setFeedback({ tone: "danger", text: formatApiError(err) });
@@ -504,8 +610,8 @@ export function BioPage() {
 
   return (
     <DashboardShell
-      title="个人主页（Bio）"
-      subtitle={`${currentWs.name} · 草稿自动保存与候选审核发布分离（支持拖动与键盘排序）`}
+      title="个人主页"
+      subtitle={`${currentWs.name} · 草稿自动保存与审核发布分离，支持拖动与键盘排序`}
       actions={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -514,7 +620,10 @@ export function BioPage() {
                 <Select
                   aria-label="选择要编辑的主页"
                   value={activeBioId ?? ""}
-                  onChange={(e) => setActiveBioId(e.target.value)}
+                  onChange={(e) => {
+                    clearAutosaveTimer();
+                    setActiveBioId(e.target.value);
+                  }}
                 >
                   {bioItems.map((it: ResourceItem) => (
                     <option key={it.id} value={it.id}>
@@ -543,15 +652,13 @@ export function BioPage() {
                   onClick={() => {
                     const prev = past[past.length - 1];
                     if (!prev) return;
+                    latestDocRef.current = prev;
                     setPast((p) => p.slice(0, -1));
                     setFuture((f) => [doc, ...f]);
                     setDoc(prev);
                     setDirty(true);
                     setSavingState("idle");
-                    if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
-                    autosaveTimerRef.current = window.setTimeout(() => {
-                      void persistDraft(prev);
-                    }, 800);
+                    scheduleAutosave(prev);
                   }}
                 >
                   撤销
@@ -563,15 +670,13 @@ export function BioPage() {
                   onClick={() => {
                     const next = future[0];
                     if (!next) return;
+                    latestDocRef.current = next;
                     setFuture((f) => f.slice(1));
                     setPast((p) => [...p, doc]);
                     setDoc(next);
                     setDirty(true);
                     setSavingState("idle");
-                    if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
-                    autosaveTimerRef.current = window.setTimeout(() => {
-                      void persistDraft(next);
-                    }, 800);
+                    scheduleAutosave(next);
                   }}
                 >
                   重做
@@ -588,7 +693,7 @@ export function BioPage() {
                   : savingState === "saved"
                     ? `已保存草稿 v${draftVersion}`
                     : savingState === "conflict"
-                      ? "版本冲突（412）"
+                      ? "草稿版本冲突"
                       : savingState === "error"
                         ? "保存失败"
                         : dirty
@@ -598,8 +703,8 @@ export function BioPage() {
               <Button
                 size="sm"
                 variant="secondary"
-                disabled={!canWrite}
-                onClick={() => void persistDraft(doc)}
+                disabled={!canWrite || savingState === "saving"}
+                onClick={() => void persistDraft(latestDocRef.current ?? doc)}
               >
                 保存草稿
               </Button>
@@ -622,7 +727,7 @@ export function BioPage() {
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
         {createOpen ? (
-          <form className="dash-panel max-w-2xl space-y-4 p-6" onSubmit={handleCreateBio}>
+          <form className="dash-panel space-y-4 p-6" onSubmit={handleCreateBio}>
             <h2 className="text-base font-semibold text-[var(--fg)]">新建个人主页草稿</h2>
             {createError ? <Alert tone="danger">{createError}</Alert> : null}
             <div className="grid gap-3 sm:grid-cols-2">
@@ -649,7 +754,7 @@ export function BioPage() {
                     {bioDomains.map((d) => (
                       <option key={d.id} value={d.id}>
                         {d.hostname}
-                        {d.purpose === "bio" && !d.shared ? "（私有 Bio 域）" : ""}
+                        {d.purpose === "bio" && !d.shared ? "（私有主页域）" : ""}
                       </option>
                     ))}
                   </Select>
@@ -668,12 +773,12 @@ export function BioPage() {
                     if (e.target.checked) setCreateSlug("");
                   }}
                 />
-                <span>绑定为该私有域名根路径 <code>/</code>（与别名互斥，与 default_url 互斥）</span>
+                <span>绑定为该私有域名根路径 <code>/</code>（与路径别名及默认根路径跳转互斥）</span>
               </label>
             ) : null}
 
             {!createRoot ? (
-              <Field label="路径别名（slug）" required>
+              <Field label="路径别名" required>
                 {(props) => (
                   <TextInput
                     {...props}
@@ -727,29 +832,42 @@ export function BioPage() {
           </div>
         ) : (
           <>
-            {/* 移动端编辑 / 预览切换栏 */}
-            <div className="flex gap-2 lg:hidden" role="tablist">
-              <Button
-                size="sm"
-                variant={mobilePane === "edit" ? "primary" : "secondary"}
-                onClick={() => setMobilePane("edit")}
-              >
-                编辑组件与属性
-              </Button>
-              <Button
-                size="sm"
-                variant={mobilePane === "preview" ? "primary" : "secondary"}
-                onClick={() => setMobilePane("preview")}
-              >
-                手机实时预览
-              </Button>
+            {/* 小于 1280px 视口下的平滑视图切换栏，避免中栏被三栏挤压 */}
+            <div className="flex flex-wrap items-center justify-between gap-3 xl:hidden">
+              <div className="lk-segmented" role="tablist" aria-label="个人主页工作台视图切换">
+                <button
+                  type="button"
+                  role="tab"
+                  className="lk-segmented-item"
+                  data-standalone="true"
+                  aria-selected={mobilePane === "edit"}
+                  data-active={mobilePane === "edit" ? "true" : undefined}
+                  onClick={() => setMobilePane("edit")}
+                >
+                  编辑工作台
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  className="lk-segmented-item"
+                  data-standalone="true"
+                  aria-selected={mobilePane === "preview"}
+                  data-active={mobilePane === "preview" ? "true" : undefined}
+                  onClick={() => setMobilePane("preview")}
+                >
+                  实时预览
+                </button>
+              </div>
+              <span className="text-xs text-[var(--muted)]">
+                宽屏（1280px 以上）将自动三栏并排展示
+              </span>
             </div>
 
-            {/* 桌面三栏工作台 */}
-            <div className="grid gap-4 lg:grid-cols-[290px_minmax(0,1fr)_310px]">
+            {/* 桌面三栏（xl+）/ 窄屏双栏或预览视图 */}
+            <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] xl:grid-cols-[264px_minmax(340px,1fr)_288px] 2xl:grid-cols-[288px_minmax(380px,1fr)_312px]">
               {/* 左栏：组件列表与添加 */}
               <section
-                className={`dash-panel space-y-3 p-4 ${mobilePane === "preview" ? "hidden lg:block" : ""}`}
+                className={`dash-panel min-w-0 space-y-3 p-4 ${mobilePane === "preview" ? "hidden xl:block" : ""}`}
               >
                 <h2 className="text-sm font-semibold text-[var(--fg)]">
                   页面组件（{doc.blocks.length} / 60）
@@ -834,28 +952,36 @@ export function BioPage() {
 
               {/* 中栏：拟态手机 / 桌面实时预览 */}
               <section
-                className={`dash-panel flex flex-col items-center gap-4 p-5 ${mobilePane === "edit" ? "hidden lg:flex" : "flex"}`}
+                className={`dash-panel min-w-0 flex-col items-center gap-4 p-5 ${
+                  mobilePane === "edit" ? "hidden xl:flex" : "flex md:col-span-2 xl:col-span-1"
+                }`}
               >
-                <div className="flex w-full items-center justify-between gap-2">
+                <div className="flex w-full flex-wrap items-center justify-between gap-3">
                   <span className="text-xs font-medium text-[var(--muted)]">
-                    实时预览 · {isDarkPreview ? "曜石深海" : "晨雾极简"}
+                    实时预览 · {isDarkPreview ? "深色碳黑" : "简明白"}
                   </span>
                   <div className="lk-segmented" role="group" aria-label="预览视口切换">
                     <button
                       type="button"
-                      className="lk-segmented-btn"
+                      className="lk-segmented-item"
+                      data-standalone="true"
+                      aria-pressed={previewDevice === "mobile"}
                       data-active={previewDevice === "mobile" ? "true" : undefined}
                       onClick={() => setPreviewDevice("mobile")}
                     >
-                      手机
+                      <PhoneViewportIcon />
+                      <span>手机</span>
                     </button>
                     <button
                       type="button"
-                      className="lk-segmented-btn"
+                      className="lk-segmented-item"
+                      data-standalone="true"
+                      aria-pressed={previewDevice === "desktop"}
                       data-active={previewDevice === "desktop" ? "true" : undefined}
                       onClick={() => setPreviewDevice("desktop")}
                     >
-                      桌面
+                      <DesktopViewportIcon />
+                      <span>桌面</span>
                     </button>
                   </div>
                 </div>
@@ -962,7 +1088,7 @@ export function BioPage() {
 
               {/* 右栏：资料、主题与选中块属性 */}
               <section
-                className={`dash-panel space-y-5 p-4 ${mobilePane === "preview" ? "hidden lg:block" : ""}`}
+                className={`dash-panel min-w-0 space-y-5 p-4 ${mobilePane === "preview" ? "hidden xl:block" : ""}`}
               >
                 <div className="space-y-3">
                   <h2 className="text-sm font-semibold text-[var(--fg)]">主页资料与主题</h2>
@@ -1015,7 +1141,7 @@ export function BioPage() {
                         {BIO_THEMES.map((t) => (
                           <option key={t.id} value={t.id} disabled={!t.available}>
                             {t.label}
-                            {t.available ? "" : "（V1.1 即将开放）"}
+                            {t.available ? "" : "（敬请期待）"}
                           </option>
                         ))}
                       </Select>
@@ -1070,7 +1196,7 @@ export function BioPage() {
                         }))
                       }
                     />
-                    <span>隐藏底部「由 Linketic 强力驱动」（需 Pro 及以上套餐权益，服务端强校验）</span>
+                    <span>隐藏底部平台标识（需专业版及以上套餐）</span>
                   </label>
                 </div>
 

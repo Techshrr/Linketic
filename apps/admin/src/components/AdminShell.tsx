@@ -10,6 +10,7 @@ import {
   X,
   type IconName,
 } from "@linketic/ui";
+import { formatStaffRole } from "../lib/auditLabels";
 import { useStaffAuth } from "../lib/staffAuth";
 import { staffFetch } from "../lib/staffClient";
 
@@ -135,15 +136,6 @@ const STAFF_MENU_GROUPS: StaffMenuGroup[] = [
   },
 ];
 
-const ROLE_LABEL_ZH: Record<string, string> = {
-  super_admin: "超级管理员 · Root 直通",
-  security: "安全岗",
-  review: "审核岗",
-  support: "客服岗",
-  finance: "财务岗",
-  ops: "运维岗",
-};
-
 interface OverviewBadgeResponse {
   kpis?: {
     tickets_open?: number;
@@ -151,23 +143,6 @@ interface OverviewBadgeResponse {
     reports_pending?: number;
     appeals_pending?: number;
   };
-}
-
-export function IsolationBanner() {
-  const { role } = useStaffAuth();
-  const isSuperAdmin = role === "super_admin";
-
-  return (
-    <div className="adm-banner" role="banner" aria-label="系统隔离提示">
-      <div className="flex min-w-0 items-center gap-2">
-        <span className="adm-banner-dot" aria-hidden="true" />
-        <span className="truncate">平台运营后台 · 仅限授权员工</span>
-      </div>
-      <span className="adm-banner-meta hidden sm:inline">
-        {isSuperAdmin ? "超级管理员 · 最高权限直通" : "独立会话 · 双人复核"}
-      </span>
-    </div>
-  );
 }
 
 export function AdminShell({
@@ -214,10 +189,14 @@ export function AdminShell({
   }, [drawerOpen]);
 
   const staffLabel = staff
-    ? staff.label || staff.display_name || staff.email || "授权员工"
+    ? (staff.label || staff.display_name || staff.email || "授权员工").trim()
     : "";
   const rawRole = staff ? (role ?? staff.facts?.role ?? "") : "";
-  const roleBadgeText = rawRole ? (ROLE_LABEL_ZH[rawRole] ?? rawRole) : "授权员工";
+  const roleBadgeText = rawRole ? formatStaffRole(rawRole) : "授权员工";
+  const showSeparateName =
+    Boolean(staffLabel) &&
+    staffLabel !== roleBadgeText &&
+    staffLabel.toLowerCase() !== rawRole.toLowerCase();
 
   return (
     <div className="adm-app">
@@ -288,20 +267,12 @@ export function AdminShell({
         </nav>
 
         <div className="adm-sidebar-footer">
-          <p className="font-medium text-[var(--fg)]">
-            {isSuperAdmin ? "Root 全权治理 · 全链路审计" : "默认只读 · 双人复核"}
-          </p>
-          <p className="mt-1">
-            {isSuperAdmin
-              ? "超级管理员可直接配置、裁决与改删，变更实时生效并审计留痕。"
-              : "所有检索与处置均写入审计流水，权限由服务端裁决。"}
-          </p>
+          <p className="font-medium text-[var(--fg)]">独立安全管理面</p>
+          <p className="mt-0.5">全部查看与变更操作均自动写入安全审计流水。</p>
         </div>
       </aside>
 
       <div className="adm-main-col">
-        <IsolationBanner />
-
         <header className="adm-topbar">
           <div className="flex min-w-0 items-center gap-3">
             <button
@@ -329,10 +300,14 @@ export function AdminShell({
                 <span
                   className="adm-role-chip hidden md:inline-flex"
                   data-super={isSuperAdmin ? "true" : undefined}
-                  title={staffLabel}
+                  title={showSeparateName ? `${staffLabel} · ${roleBadgeText}` : roleBadgeText}
                 >
-                  <span className="max-w-[110px] truncate">{staffLabel}</span>
-                  <span aria-hidden="true">·</span>
+                  {showSeparateName ? (
+                    <>
+                      <span className="max-w-[120px] truncate">{staffLabel}</span>
+                      <span aria-hidden="true">·</span>
+                    </>
+                  ) : null}
                   <span>{roleBadgeText}</span>
                 </span>
                 <Link

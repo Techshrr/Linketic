@@ -4,6 +4,18 @@ import { StatusBadge } from "@linketic/ui";
 
 const RELEASES = [
   {
+    version: "v1.1.7",
+    tone: "ok" as const,
+    icon: "ok" as const,
+    title: "实时服务状态页、平台共享域管理、官网同源请求与全站控制台体验深度整改",
+    items: [
+      "官网公开接口（SEO 配置、套餐草案、正式法律文本）统一改为同源 /api/v1/... 请求，消除跨子域 CORS 拦截；/status 状态页实时接入 GET /api/v1/status，动态展示核心服务组件延迟与平台分发域名状态。",
+      "打通对象存储公网直传端点（S3_PUBLIC_ENDPOINT）与网关 SigV4 Host 透传及浏览器直传 CORS，修复文件分片上传失败与错误提示体验。",
+      "重构个人主页（Bio）三栏编辑器响应式布局与草稿串行队列，根除 1030px 宽屏挤压、预览切换控件样式异常及保存/发布 412 版本冲突；资源详情页补齐审核通过资源的单条启用/暂停操作。",
+      "统一登录与注册页 Google / GitHub 社交登录组件，实现等宽等高、明暗双主题自适应与舒适分隔留白；全面清理控制台侧栏与业务页面的裸露英文系统标识，完成操作审计流水全量中文映射与同页卡片宽度对齐。",
+    ],
+  },
+  {
     version: "v1.1.6",
     tone: "ok" as const,
     icon: "ok" as const,

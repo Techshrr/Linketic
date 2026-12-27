@@ -1,16 +1,17 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
-import { StatusBadge } from "@linketic/ui";
+import { StatusBoard } from "../components/StatusBoard";
 
-const siteOrigin = import.meta.env.PUBLIC_SITE_ORIGIN || Astro.site?.toString() || "";
+const explicitSiteOrigin = (import.meta.env.PUBLIC_SITE_ORIGIN || "").trim();
 const isLocalPreview =
-  !siteOrigin || siteOrigin.includes("127.0.0.1") || siteOrigin.includes("localhost");
+  import.meta.env.DEV ||
+  /(^|\/\/)(127\.0\.0\.1|localhost|\[?::1\]?)(:|\/|$)/i.test(explicitSiteOrigin);
 ---
 
 <BaseLayout
   title="服务状态 · Linketic"
-  description="查看 Linketic 服务状态来源说明；监控不可用时仅显示未知，不虚构可用率或 SLA。"
-  keywords="Linketic 服务状态,系统健康检查,透明状态页"
+  description="实时查看 Linketic 核心服务组件与平台分发域名运行状态；探测不可用时如实显示状态未知，不虚构可用率或 SLA。"
+  keywords="Linketic 服务状态,系统健康检查,平台分发域名,透明状态页"
   breadcrumbs={[
     { name: "首页", path: "/" },
     { name: "服务状态", path: "/status" },
@@ -18,57 +19,7 @@ const isLocalPreview =
 >
   <div class="site-container doc-page">
     <h1>服务状态</h1>
-    <p class="doc-lead">展示平台核心组件运行状态、来源与更新时间。</p>
-    <div class="doc-card">
-      <div>
-        <StatusBadge
-          tone="neutral"
-          icon="pending"
-          label="状态未知"
-          reason={
-            isLocalPreview
-              ? "当前为本地开发环境，尚未接入生产监控数据源"
-              : "尚未接入外部监控探测数据源，不展示模拟可用率"
-          }
-        />
-      </div>
-      <div class="table-scroll">
-        <table class="data-grid">
-          <thead>
-            <tr>
-              <th scope="col">组件</th>
-              <th scope="col">状态</th>
-              <th scope="col">说明</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>官网静态站</td>
-              <td>
-                <StatusBadge
-                  tone="brand"
-                  icon="info"
-                  label={isLocalPreview ? "本地测试" : "可访问"}
-                />
-              </td>
-              <td>健康检查端点：<a href="/health">/health</a></td>
-            </tr>
-            <tr>
-              <td>控制面 API / 访客网关</td>
-              <td><StatusBadge tone="neutral" icon="pending" label="未知" /></td>
-              <td>监控数据源未接入，不展示模拟可用率</td>
-            </tr>
-            <tr>
-              <td>文件存储 / 异步队列</td>
-              <td><StatusBadge tone="neutral" icon="pending" label="未知" /></td>
-              <td>监控数据源未接入，不展示虚假 SLA</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <p style="margin:0;font-size:13px;color:var(--muted);">
-        依据透明原则，在监控源不可用或尚未部署生产探测时仅显示「未知」。若遇到异常链接或疑似滥用，请前往 <a href="/abuse">举报入口</a>。
-      </p>
-    </div>
+    <p class="doc-lead">实时展示平台核心组件、分发域名状态与最近探测时间。</p>
+    <StatusBoard client:load isLocalPreview={isLocalPreview} />
   </div>
 </BaseLayout>

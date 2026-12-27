@@ -28,6 +28,8 @@ export async function queryWorkspaceResources(
   wid: string,
   params: {
     q?: string;
+    resource_type?: "url" | "file" | "text" | "bio";
+    /** 向后兼容旧调用方，最终按契约规范以 resource_type 发送 */
     kind?: "url" | "file" | "text" | "bio";
     domain_id?: string;
     tag_id?: string;
@@ -42,7 +44,8 @@ export async function queryWorkspaceResources(
 ): Promise<ResourcePage> {
   const qs = new URLSearchParams();
   if (params.q) qs.set("q", params.q);
-  if (params.kind) qs.set("kind", params.kind);
+  const resourceType = params.resource_type ?? params.kind;
+  if (resourceType) qs.set("resource_type", resourceType);
   if (params.domain_id) qs.set("domain_id", params.domain_id);
   if (params.tag_id) qs.set("tag_id", params.tag_id);
   else if (params.tag) qs.set("tag", params.tag);

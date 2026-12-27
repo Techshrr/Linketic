@@ -319,6 +319,14 @@ func setSafeVisitorHeaders(w http.ResponseWriter) {
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 }
 
+// setSafeVisitorFormHeaders 用于含同源 <form method="post"> 提交的访客交互页（密码解锁、限次确认、阅后即焚确认）：
+// 采用 Referrer-Policy: same-origin 避免 Chromium 同源表单提交发送 Origin: null，
+// 同时对外链跳转与状态页仍坚持 no-referrer，严禁放行 Origin: null 或跨站 Origin。
+func setSafeVisitorFormHeaders(w http.ResponseWriter) {
+	setSafeVisitorHeaders(w)
+	w.Header().Set("Referrer-Policy", "same-origin")
+}
+
 func (s *Service) renderStatusPage(w http.ResponseWriter, r *http.Request, code int, title, detail string) {
 	setSafeVisitorHeaders(w)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -355,7 +363,7 @@ func (s *Service) renderStatusPage(w http.ResponseWriter, r *http.Request, code 
 
 // renderPasswordPage 渲染纯简体中文输密页：绝不包含私密标题、OG 元数据、封面或任何平台 Cookie/脚本。
 func (s *Service) renderPasswordPage(w http.ResponseWriter, r *http.Request, code int, challenge, errMsg string) {
-	setSafeVisitorHeaders(w)
+	setSafeVisitorFormHeaders(w)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(code)
 	if r.Method == http.MethodHead {
@@ -402,7 +410,7 @@ func (s *Service) renderPasswordPage(w http.ResponseWriter, r *http.Request, cod
 
 // renderConfirmClaimPage 渲染限次访问确认页，防止链接预取或机器人误扣 max_clicks。
 func (s *Service) renderConfirmClaimPage(w http.ResponseWriter, r *http.Request, challenge, claimKey string) {
-	setSafeVisitorHeaders(w)
+	setSafeVisitorFormHeaders(w)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodHead {

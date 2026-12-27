@@ -33,6 +33,15 @@ __WEB_HOST__ {
 		file_server
 	}
 
+	# 显式允许跨子域预览官网 OG 分享图（防止后台 /settings/seo 预览被 Cross-Origin-Resource-Policy: same-origin 拦截）
+	@og_card path /og-card.png
+	handle @og_card {
+		header Cross-Origin-Resource-Policy "cross-origin"
+		header Cache-Control "public, max-age=3600"
+		root * __STATIC_DIR__/web
+		file_server
+	}
+
 	handle {
 		root * __STATIC_DIR__/web
 		file_server

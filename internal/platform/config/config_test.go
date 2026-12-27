@@ -85,3 +85,18 @@ func TestProductionGateAcceptsValidConfig(t *testing.T) {
 		t.Fatalf("合法 production 配置应通过校验，实际=%v", err)
 	}
 }
+
+func TestResolveS3PublicEndpoint(t *testing.T) {
+	if got := ResolveS3PublicEndpoint("https://s3.linketic.com/", "ignored.example.com", "https://app.linketic.com"); got != "https://s3.linketic.com" {
+		t.Fatalf("显式 S3_PUBLIC_ENDPOINT 应优先并去尾斜杠，实际=%q", got)
+	}
+	if got := ResolveS3PublicEndpoint("", "s3.linketic.com", "https://app.linketic.com"); got != "https://s3.linketic.com" {
+		t.Fatalf("缺 S3_PUBLIC_ENDPOINT 时应按 HTTPS APP_ORIGIN 派生，实际=%q", got)
+	}
+	if got := ResolveS3PublicEndpoint("", "s3.local.example:9000", "http://127.0.0.1:5173"); got != "http://s3.local.example:9000" {
+		t.Fatalf("HTTP APP_ORIGIN 应派生 http://，实际=%q", got)
+	}
+	if got := ResolveS3PublicEndpoint("", "", "https://app.linketic.com"); got != "" {
+		t.Fatalf("两者皆空时应返回空字符串，实际=%q", got)
+	}
+}

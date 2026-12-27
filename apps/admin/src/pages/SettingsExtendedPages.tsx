@@ -15,6 +15,8 @@ import {
   TextInput,
 } from "@linketic/ui";
 import { SettingsLayout } from "../components/SettingsNav";
+import { formatStaffRole } from "../lib/auditLabels";
+import { getRuntimeConfig } from "../lib/runtimeConfig";
 import { RuntimeMetaBanner, type SettingsRuntimeMeta } from "./SettingsCorePages";
 import { useStaffAuth } from "../lib/staffAuth";
 import { StaffApiError, staffFetch } from "../lib/staffClient";
@@ -49,10 +51,17 @@ function formatListText(items: string[] | undefined): string {
   return (items ?? []).join("\n");
 }
 
-function sanitizeImagePreviewUrl(raw: string): string | null {
+function resolveOgPreviewUrl(raw: string, siteOrigin: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  if (trimmed.startsWith("https://") || trimmed.startsWith("http://") || trimmed.startsWith("/")) {
+  if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
+    return trimmed;
+  }
+  if (trimmed.startsWith("/")) {
+    const base = siteOrigin.trim().replace(/\/+$/, "");
+    if (base && (base.startsWith("https://") || base.startsWith("http://"))) {
+      return `${base}${trimmed}`;
+    }
     return trimmed;
   }
   return null;
@@ -119,6 +128,7 @@ export function SeoSettingsPage() {
   const [overrides, setOverrides] = useState<SEOPageOverride[]>([]);
   const [serpEngine, setSerpEngine] = useState<"google" | "baidu">("google");
   const [previewImgFailed, setPreviewImgFailed] = useState(false);
+  const [previewImgRetry, setPreviewImgRetry] = useState(0);
 
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
@@ -127,6 +137,15 @@ export function SeoSettingsPage() {
     queryKey: ["staff", role ?? "anon", "settings-seo"],
     queryFn: () => staffFetch<SEOSettingsData>("/api/v1/staff/settings/seo"),
     enabled: Boolean(staff),
+  });
+
+  const generalOriginQuery = useQuery({
+    queryKey: ["staff", role ?? "anon", "settings-general-origins"],
+    queryFn: () =>
+      staffFetch<{ runtime_origins?: { web_origin?: string } }>("/api/v1/staff/settings/general"),
+    enabled: Boolean(staff) && (role === "super_admin" || role === "security"),
+    staleTime: 60_000,
+    retry: false,
   });
 
   useEffect(() => {
@@ -153,17 +172,33 @@ export function SeoSettingsPage() {
 
   const descLen = metaDescription.trim().length;
   const titleLen = siteTitle.trim().length;
-  const safeOgImg = useMemo(() => sanitizeImagePreviewUrl(ogImageUrl), [ogImageUrl]);
+  const webSiteOrigin = useMemo(() => {
+    const rt = getRuntimeConfig();
+    return (
+      canonicalOrigin.trim() ||
+      generalOriginQuery.data?.runtime_origins?.web_origin?.trim() ||
+      rt.webOrigin ||
+      ""
+    );
+  }, [canonicalOrigin, generalOriginQuery.data]);
+  const safeOgImg = useMemo(
+    () => resolveOgPreviewUrl(ogImageUrl, webSiteOrigin),
+    [ogImageUrl, webSiteOrigin],
+  );
+
+  useEffect(() => {
+    setPreviewImgFailed(false);
+  }, [safeOgImg]);
 
   const previewHost = useMemo(() => {
-    const raw = canonicalOrigin.trim();
+    const raw = webSiteOrigin;
     if (!raw) return "www.linketic.com";
     try {
       return new URL(raw).host || raw;
     } catch {
       return raw.replace(/^https?:\/\//, "").split("/")[0] || "www.linketic.com";
     }
-  }, [canonicalOrigin]);
+  }, [webSiteOrigin]);
 
   const handleAddOverride = (presetPath = "") => {
     setOverrides((prev) => {
@@ -215,7 +250,7 @@ export function SeoSettingsPage() {
         }),
       });
       await query.refetch();
-      setFeedback({ tone: "ok", text: "SEO 与推广设置已保存，官网 `/api/v1/seo` 与搜索元信息将立即同步。" });
+      setFeedback({ tone: "ok", text: "SEO 与推广设置已保存，官网搜索元信息与分享卡片将立即同步生效。" });
     } catch (err) {
       setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存 SEO 设置失败。" });
     } finally {
@@ -303,8 +338,8 @@ export function SeoSettingsPage() {
                 <Field label="Twitter 卡片形态">
                   {(props) => (
                     <Select {...props} disabled={!canEdit} value={twitterCard} onChange={(e) => setTwitterCard(e.target.value === "summary" ? "summary" : "summary_large_image")}>
-                      <option value="summary_large_image">大图横幅卡片（summary_large_image）</option>
-                      <option value="summary">紧凑缩略卡片（summary）</option>
+                      <option value="summary_large_image">大图横幅卡片</option>
+                      <option value="summary">紧凑缩略卡片</option>
                     </Select>
                   )}
                 </Field>
@@ -314,7 +349,7 @@ export function SeoSettingsPage() {
                   <TextArea {...props} rows={2} disabled={!canEdit} value={ogDescription} onChange={(e) => setOgDescription(e.target.value)} />
                 )}
               </Field>
-              <Field label="分享封面图 URL（1200×630 推荐）" help="支持 https://、http:// 或以 / 开头的站内路径。">
+              <Field label="分享封面图 URL（1200×630 推荐）" help="支持 https:// 完整地址，或填 /og-card.png 自动拼接官网规范主域进行预览。">
                 {(props) => (
                   <TextInput
                     {...props}
@@ -514,15 +549,38 @@ export function SeoSettingsPage() {
                   <div className="adm-og-media">
                     {safeOgImg && !previewImgFailed ? (
                       <img
+                        key={`${safeOgImg}-${previewImgRetry}`}
                         src={safeOgImg}
                         alt="OG 封面预览"
+                        referrerPolicy="no-referrer"
                         className="h-full w-full object-cover"
                         onError={() => setPreviewImgFailed(true)}
                       />
                     ) : (
-                      <div className="flex flex-col items-center gap-1.5 px-4 text-center text-xs text-[var(--muted)]">
+                      <div className="flex flex-col items-center gap-2 px-4 py-3 text-center text-xs text-[var(--muted)]">
                         <Icon name="stats" size="toolbar" />
-                        <span>{safeOgImg ? "无法加载封面图，请检查地址可访问性" : "建议配置 1200×630 分享封面图"}</span>
+                        {safeOgImg ? (
+                          <>
+                            <span className="font-medium text-[var(--fg)]">无法加载封面图预览</span>
+                            <span className="lk-mono max-w-full break-all text-[11px]">{safeOgImg}</span>
+                            <span className="max-w-xs leading-relaxed">
+                              请确认官网已部署该图片、HTTPS 证书有效，且网关未输出阻止跨子域展示的响应头。
+                            </span>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                setPreviewImgFailed(false);
+                                setPreviewImgRetry((n) => n + 1);
+                              }}
+                            >
+                              重试加载
+                            </Button>
+                          </>
+                        ) : (
+                          <span>建议配置 1200×630 分享封面图（如 /og-card.png）</span>
+                        )}
                       </div>
                     )}
                   </div>
@@ -568,6 +626,7 @@ export function SeoSettingsPage() {
  * ============================================================================ */
 interface StorageSettingsData {
   s3_endpoint: string;
+  s3_public_endpoint?: string;
   s3_bucket: string;
   s3_region: string;
   s3_access_key_id: string;
@@ -590,6 +649,7 @@ export function StorageSettingsPage() {
   const canEdit = role === "super_admin";
 
   const [s3Endpoint, setS3Endpoint] = useState("");
+  const [s3PublicEndpoint, setS3PublicEndpoint] = useState("");
   const [s3Bucket, setS3Bucket] = useState("");
   const [s3Region, setS3Region] = useState("us-east-1");
   const [s3AccessKeyId, setS3AccessKeyId] = useState("");
@@ -618,6 +678,7 @@ export function StorageSettingsPage() {
     const d = query.data;
     if (!d) return;
     setS3Endpoint(d.s3_endpoint);
+    setS3PublicEndpoint(d.s3_public_endpoint ?? "");
     setS3Bucket(d.s3_bucket);
     setS3Region(d.s3_region || "us-east-1");
     setS3AccessKeyId(d.s3_access_key_id);
@@ -642,6 +703,7 @@ export function StorageSettingsPage() {
     try {
       const payload: Record<string, unknown> = {
         s3_endpoint: s3Endpoint.trim(),
+        s3_public_endpoint: s3PublicEndpoint.trim(),
         s3_bucket: s3Bucket.trim(),
         s3_region: s3Region.trim(),
         s3_access_key_id: s3AccessKeyId.trim(),
@@ -716,8 +778,18 @@ export function StorageSettingsPage() {
                 启动时按数据库优先、环境变量兜底读取；变更后必须重启 <code>core-api</code>、<code>worker</code> 与 <code>edge-router</code> 才会重建对象存储客户端。
               </p>
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="S3 Endpoint" help="例如 https://xxx.r2.cloudflarestorage.com">
-                  {(props) => <TextInput {...props} disabled={!canEdit} value={s3Endpoint} onChange={(e) => setS3Endpoint(e.target.value)} placeholder="http://127.0.0.1:19000" />}
+                <Field
+                  label="服务端内网端点"
+                  help="对应环境变量 S3_ENDPOINT，供 core-api / worker 内部读写使用（如内置 MinIO 填 http://minio:9000 或云端 S3/R2 端点）。"
+                >
+                  {(props) => <TextInput {...props} disabled={!canEdit} value={s3Endpoint} onChange={(e) => setS3Endpoint(e.target.value)} placeholder="http://minio:9000" />}
+                </Field>
+                <Field
+                  label="浏览器直传公网端点"
+                  optional
+                  help="对应环境变量 S3_PUBLIC_ENDPOINT，用于签发浏览器 HTTPS 直传预签名 URL（如 https://s3.example.com）；使用内网 MinIO 时必填以防 Mixed Content 拦截，留空则回退服务端端点。"
+                >
+                  {(props) => <TextInput {...props} disabled={!canEdit} value={s3PublicEndpoint} onChange={(e) => setS3PublicEndpoint(e.target.value)} placeholder="https://s3.example.com" />}
                 </Field>
                 <Field label="存储桶（Bucket）">
                   {(props) => <TextInput {...props} disabled={!canEdit} value={s3Bucket} onChange={(e) => setS3Bucket(e.target.value)} placeholder="linketic-files" />}
@@ -841,6 +913,12 @@ export function StorageSettingsPage() {
             <section className="adm-panel space-y-3 p-6">
               <h2 className="text-sm font-semibold text-[var(--fg)]">当前分发策略摘要</h2>
               <dl className="divide-y divide-[var(--line)] text-xs">
+                <div className="flex justify-between gap-3 py-2">
+                  <dt className="shrink-0 text-[var(--muted)]">公网直传端点</dt>
+                  <dd className="lk-mono break-all text-right font-medium text-[var(--fg)]">
+                    {s3PublicEndpoint.trim() || "回退服务端端点"}
+                  </dd>
+                </div>
                 <div className="flex justify-between gap-3 py-2">
                   <dt className="text-[var(--muted)]">存储桶</dt>
                   <dd className="lk-mono font-medium text-[var(--fg)]">{s3Bucket || "—"}</dd>
@@ -998,41 +1076,45 @@ export function DomainsSettingsPage() {
       ) : (
         <form className="adm-split-7-5" onSubmit={handleSave} noValidate>
           <section className="adm-panel divide-y divide-[var(--line)]">
-            <fieldset className="space-y-3 p-6">
-              <legend className="flex flex-wrap items-center gap-2 text-sm font-semibold text-[var(--fg)]">
-                <span>自定义域证书签发模式</span>
-                <StatusBadge tone="ok" label="Worker 逐任务热读取" />
-              </legend>
-              <p className="text-xs text-[var(--muted)]">
-                受环境总开关 <code>ALLOW_EXTERNAL_PUBLISH</code> 锁控；关闭时 <code>cloudflare</code> 模式的核验与解绑均禁止向外部发起写请求。
-              </p>
-              <div className="grid gap-2.5 sm:grid-cols-3">
-                {[
-                  { value: "caddy", title: "Caddy 自动签发", desc: "通过 On-Demand TLS Ask 接口按需签发 Let's Encrypt 证书。" },
-                  { value: "cloudflare", title: "Cloudflare SaaS", desc: "通过 Custom Hostnames API 接入全球边缘与自动证书。" },
-                  { value: "fixture", title: "本地模拟（fixture）", desc: "仅供本地开发测试（生产环境强制禁选）。" },
-                ].map((opt) => (
-                  <label
-                    key={opt.value}
-                    className="adm-provider-option"
-                    data-selected={domainMode === opt.value ? "true" : undefined}
-                  >
-                    <input
-                      type="radio"
-                      name="domain_mode"
-                      disabled={!canEdit}
-                      checked={domainMode === opt.value}
-                      onChange={() => setDomainMode(opt.value as typeof domainMode)}
-                      className="mt-1 h-4 w-4 shrink-0 accent-[var(--brand)]"
-                    />
-                    <span className="min-w-0 space-y-0.5">
-                      <span className="block text-sm font-medium text-[var(--fg)]">{opt.title}</span>
-                      <span className="block text-xs text-[var(--muted)]">{opt.desc}</span>
-                    </span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
+            <div className="p-6">
+              <fieldset className="m-0 border-0 p-0">
+                <legend className="mb-2 block w-full text-sm font-semibold text-[var(--fg)]">
+                  <span className="inline-flex flex-wrap items-center gap-2">
+                    <span>自定义域证书签发模式</span>
+                    <StatusBadge tone="ok" label="Worker 逐任务热读取" />
+                  </span>
+                </legend>
+                <p className="mb-3 text-xs text-[var(--muted)]">
+                  受环境总开关 <code>ALLOW_EXTERNAL_PUBLISH</code> 锁控；关闭时 Cloudflare 模式的核验与解绑均禁止向外部发起写请求。
+                </p>
+                <div className="grid gap-2.5 sm:grid-cols-3">
+                  {[
+                    { value: "caddy", title: "Caddy 自动签发", desc: "通过 On-Demand TLS Ask 接口按需签发 Let's Encrypt 证书。" },
+                    { value: "cloudflare", title: "Cloudflare SaaS", desc: "通过 Custom Hostnames API 接入全球边缘与自动证书。" },
+                    { value: "fixture", title: "本地开发模拟", desc: "仅供本地开发测试（生产环境强制禁选）。" },
+                  ].map((opt) => (
+                    <label
+                      key={opt.value}
+                      className="adm-provider-option"
+                      data-selected={domainMode === opt.value ? "true" : undefined}
+                    >
+                      <input
+                        type="radio"
+                        name="domain_mode"
+                        disabled={!canEdit}
+                        checked={domainMode === opt.value}
+                        onChange={() => setDomainMode(opt.value as typeof domainMode)}
+                        className="mt-1 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                      />
+                      <span className="min-w-0 space-y-0.5">
+                        <span className="block text-sm font-medium text-[var(--fg)]">{opt.title}</span>
+                        <span className="block text-xs text-[var(--muted)]">{opt.desc}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            </div>
 
             <div className="space-y-4 p-6">
               <div className="flex flex-wrap items-center gap-2">
@@ -1137,11 +1219,13 @@ export function DomainsSettingsPage() {
                 </div>
               </dl>
               <p className="text-xs leading-relaxed text-[var(--muted)]">
-                平台禁止租户抢注系统主域与保留根域；所有 TLS 签发前均由后端内部校验域名归属与有效状态。
+                平台禁止租户抢注系统主域与保留根域；所有 TLS 签发前均由后端内部校验域名归属与有效状态。如需新增更多供全体客户使用的平台共享短链、文件或个人主页域名，可前往域名管理页直接添加并自动同步至服务状态页。
               </p>
-              <Link to="/domains" className="inline-flex text-xs font-medium text-[var(--brand)] no-underline hover:underline">
-                前往域名与证书管理队列 →
-              </Link>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Link to="/domains" className="lk-btn lk-btn-secondary lk-btn-sm no-underline">
+                  管理 / 添加平台共享域名
+                </Link>
+              </div>
             </section>
           </aside>
         </form>
@@ -1310,9 +1394,9 @@ export function SecuritySettingsPage() {
                 <Field label="威胁检测模式">
                   {(props) => (
                     <Select {...props} disabled={!canEdit} value={threatMode} onChange={(e) => setThreatMode(e.target.value as typeof threatMode)}>
-                      <option value="webrisk">Google Web Risk / 兼容 API</option>
-                      <option value="fixture">本地模拟（fixture）</option>
-                      <option value="disabled">暂不启用（disabled）</option>
+                      <option value="webrisk">Google Web Risk / 兼容接口</option>
+                      <option value="fixture">本地开发模拟</option>
+                      <option value="disabled">暂不启用</option>
                     </Select>
                   )}
                 </Field>
@@ -1354,14 +1438,14 @@ export function SecuritySettingsPage() {
                     <Select {...props} disabled={!canEdit} value={filescanMode} onChange={(e) => setFilescanMode(e.target.value as typeof filescanMode)}>
                       <option value="clamav">ClamAV TCP 守护进程</option>
                       <option value="http">HTTP 扫描网关</option>
-                      <option value="fixture">本地模拟（fixture）</option>
-                      <option value="disabled">暂不启用（disabled）</option>
+                      <option value="fixture">本地开发模拟</option>
+                      <option value="disabled">暂不启用</option>
                     </Select>
                   )}
                 </Field>
                 {filescanMode === "clamav" ? (
                   <Field label="ClamAV 地址">
-                    {(props) => <TextInput {...props} disabled={!canEdit} value={clamavAddr} onChange={(e) => setClamavAddr(e.target.value)} placeholder="127.0.0.1:3310" />}
+                    {(props) => <TextInput {...props} disabled={!canEdit} value={clamavAddr} onChange={(e) => setClamavAddr(e.target.value)} placeholder="clamav:3310" />}
                   </Field>
                 ) : filescanMode === "http" ? (
                   <Field label="扫描服务 HTTP URL">
@@ -1653,10 +1737,10 @@ export function OperationsSettingsPage() {
                 <Field label="默认优先级">
                   {(props) => (
                     <Select {...props} disabled={!canEdit} value={defaultPriority} onChange={(e) => setDefaultPriority(e.target.value as typeof defaultPriority)}>
-                      <option value="low">低（low）</option>
-                      <option value="normal">普通（normal）</option>
-                      <option value="high">高（high）</option>
-                      <option value="urgent">紧急（urgent）</option>
+                      <option value="low">低</option>
+                      <option value="normal">普通</option>
+                      <option value="high">高</option>
+                      <option value="urgent">紧急</option>
                     </Select>
                   )}
                 </Field>
@@ -1672,7 +1756,7 @@ export function OperationsSettingsPage() {
                       <option value="">不自动分派（进入待认领队列）</option>
                       {staffOptions.map((item) => (
                         <option key={item.id} value={item.id}>
-                          {(item.label || item.display_name || item.email || item.id)} · {item.role || "staff"}
+                          {(item.label || item.display_name || item.email || item.id)} · {formatStaffRole(item.role)}
                         </option>
                       ))}
                     </Select>
