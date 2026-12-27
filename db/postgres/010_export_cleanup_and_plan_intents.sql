@@ -15,7 +15,7 @@ CREATE INDEX IF NOT EXISTS privacy_exports_cleanup_due_idx
 CREATE TABLE IF NOT EXISTS plan_intents (
     id uuid PRIMARY KEY,
     token_digest bytea NOT NULL UNIQUE,
-    plan_id uuid NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+    plan_id uuid NOT NULL REFERENCES plan_versions(id) ON DELETE CASCADE,
     tier text NOT NULL CHECK (tier IN ('free', 'lite', 'pro', 'business', 'enterprise')),
     cycle text NOT NULL CHECK (cycle IN ('month', 'year')),
     currency text NOT NULL CHECK (currency IN ('CNY', 'USD')),
