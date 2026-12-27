@@ -21,7 +21,7 @@ services:
       - caddydata:/data
       - caddyconfig:/config
     healthcheck:
-      test: ["CMD", "curl", "-sS", "-o", "/dev/null", "http://127.0.0.1:8080/"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/_gw/healthz"]
       interval: 10s
       timeout: 5s
       retries: 12

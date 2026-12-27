@@ -42,6 +42,8 @@ personalJob,GET,/me/jobs/{id},个人任务,session,V1,-,Job
 consent,POST,/me/consents,更新可选偏好,session,V1,Preference,Ok
 listPolicies,GET,/legal,生效中的政策,public,V1,-,PolicyPage
 listPlans,GET,/plans,查询可用套餐,public,V1,-,PlanPage
+createPlanIntent,POST,/plan-intents,创建跨站套餐选择引用,public,V1,CreatePlanIntentInput,PlanIntentResponse
+getPlanIntent,GET,/plan-intents/{token},读取跨站套餐选择引用,public,V1,-,PlanIntentDetail
 createHandoff,POST,/handoffs,官网草稿交接,public,V1,CreateHandoffInput,Handoff
 redeemHandoff,POST,/handoffs/redeem,兑换草稿,session,V1,RedeemHandoffInput,HandoffData
 createReport,POST,/reports,提交举报,public,V1,CreateReportInput,Receipt

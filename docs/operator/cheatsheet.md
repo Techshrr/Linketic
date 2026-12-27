@@ -1,4 +1,4 @@
-# Linketic v1.2.0 · 日常运维速查表（可打印单页）
+# Linketic v1.2.3 · 日常运维速查表（可打印单页）
 
 > 建议打印或收藏本页。所有命令均来自真实工具链，**不含任何明文密钥或危险清卷命令**。
 
@@ -35,7 +35,7 @@
 | **核验备份完整性** | `sudo /opt/linketic/ops/linketicctl verify-backup <DIR>` | `bash ./docker-ctl.sh verify-backup <文件>` |
 | **恢复至新空库** | `sudo /opt/linketic/ops/linketicctl restore <DIR> --confirm` | `bash ./docker-ctl.sh restore <文件>` |
 | **保留数据升级** | `sudo /opt/linketic/ops/linketicctl upgrade --package <包> --sha256 <HASH>` | `bash ./docker-ctl.sh upgrade linketic/linketic:<版本>`（外接库可加 `--external-backup <已核验文件>`） |
-| **回滚至旧快照** | `sudo /opt/linketic/ops/linketicctl rollback <DIR>` | `bash ./docker-ctl.sh rollback linketic/linketic:1.1.9` |
+| **回滚至旧快照** | `sudo /opt/linketic/ops/linketicctl rollback <DIR>` | `bash ./docker-ctl.sh rollback linketic/linketic:1.1.9`（历史回滚示例，非当前安装目标） |
 | **上线三栏门禁** | `sudo /opt/linketic/ops/linketicctl release-gate --mode all` | `bash ./docker-ctl.sh release-gate` |
 
 ## 4. 服务器资源与队列快速检查

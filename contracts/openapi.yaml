@@ -1853,6 +1853,70 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /plan-intents:
+    post:
+      operationId: createPlanIntent
+      tags:
+      - plans
+      summary: 创建跨站套餐选择引用
+      security: []
+      x-permission: public
+      x-phase: V1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePlanIntentInput'
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanIntentResponse'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /plan-intents/{token}:
+    get:
+      operationId: getPlanIntent
+      tags:
+      - plans
+      summary: 读取跨站套餐选择引用
+      security: []
+      x-permission: public
+      x-phase: V1
+      parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 16
+          maxLength: 256
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanIntentDetail'
+        '410':
+          description: 引用已过期或无效
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /handoffs:
     post:
       operationId: createHandoff
@@ -11267,6 +11331,10 @@ components:
           $ref: '#/components/schemas/CaptchaSubmission'
         legal:
           $ref: '#/components/schemas/Legal'
+        plan_intent:
+          type: string
+          minLength: 16
+          maxLength: 256
       additionalProperties: false
       required:
       - email
@@ -11696,6 +11764,100 @@ components:
       required:
       - items
       - next_cursor
+    CreatePlanIntentInput:
+      type: object
+      properties:
+        plan_id:
+          type: string
+          format: uuid
+        cycle:
+          type: string
+          enum:
+          - month
+          - year
+        currency:
+          type: string
+          enum:
+          - CNY
+          - USD
+      additionalProperties: false
+      required:
+      - plan_id
+      - cycle
+      - currency
+    PlanIntentResponse:
+      type: object
+      properties:
+        intent_token:
+          type: string
+          minLength: 16
+          maxLength: 256
+        plan_id:
+          type: string
+          format: uuid
+        tier:
+          type: string
+          enum:
+          - free
+          - lite
+          - pro
+          - business
+          - enterprise
+        cycle:
+          type: string
+          enum:
+          - month
+          - year
+        currency:
+          type: string
+          enum:
+          - CNY
+          - USD
+        expires_at:
+          type: string
+          format: date-time
+      additionalProperties: false
+      required:
+      - intent_token
+      - plan_id
+      - tier
+      - cycle
+      - currency
+      - expires_at
+    PlanIntentDetail:
+      type: object
+      properties:
+        plan_id:
+          type: string
+          format: uuid
+        tier:
+          type: string
+          enum:
+          - free
+          - lite
+          - pro
+          - business
+          - enterprise
+        cycle:
+          type: string
+          enum:
+          - month
+          - year
+        currency:
+          type: string
+          enum:
+          - CNY
+          - USD
+        expires_at:
+          type: string
+          format: date-time
+      additionalProperties: false
+      required:
+      - plan_id
+      - tier
+      - cycle
+      - currency
+      - expires_at
     CreateHandoffInput:
       type: object
       properties:

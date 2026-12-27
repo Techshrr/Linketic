@@ -113,6 +113,7 @@ export function GlobeTrafficMap({
 }: GlobeTrafficMapProps) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const activePointerIdRef = useRef<number | null>(null);
   const theme = useGeoTheme();
   const isDark = theme === "dark";
   const [hoveredTip, setHoveredTip] = useState<HoveredTip | null>(null);
@@ -261,6 +262,39 @@ export function GlobeTrafficMap({
     };
     mq.addEventListener?.("change", onChange);
     return () => mq.removeEventListener?.("change", onChange);
+  }, []);
+
+  // 窗口失焦或标签页隐藏时兜底终止拖拽并安全释放指针捕获，避免切回后滚轮/交互卡死
+  useEffect(() => {
+    const releaseDrag = () => {
+      const st = stateRef.current;
+      st.dragging = false;
+      st.hovering = false;
+      const pid = activePointerIdRef.current;
+      activePointerIdRef.current = null;
+      const canvas = canvasRef.current;
+      if (pid !== null && canvas) {
+        try {
+          if (typeof canvas.hasPointerCapture !== "function" || canvas.hasPointerCapture(pid)) {
+            canvas.releasePointerCapture(pid);
+          }
+        } catch {
+          // 忽略已失效或已释放的指针
+        }
+      }
+      setHoveredTip(null);
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden || document.visibilityState !== "visible") {
+        releaseDrag();
+      }
+    };
+    window.addEventListener("blur", releaseDrag);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("blur", releaseDrag);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, []);
 
   // 选中某个国家时平滑缓动聚焦到其经纬度
@@ -809,7 +843,12 @@ export function GlobeTrafficMap({
             st.velLat = 0;
             st.lastX = e.clientX;
             st.lastY = e.clientY;
-            e.currentTarget.setPointerCapture(e.pointerId);
+            activePointerIdRef.current = e.pointerId;
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // 忽略不支持指针捕获的环境
+            }
           }}
           onPointerMove={(e) => {
             const st = stateRef.current;
@@ -847,8 +886,14 @@ export function GlobeTrafficMap({
             const st = stateRef.current;
             const wasClick = !st.movedDuringDrag;
             st.dragging = false;
+            activePointerIdRef.current = null;
             try {
-              e.currentTarget.releasePointerCapture(e.pointerId);
+              if (
+                typeof e.currentTarget.hasPointerCapture !== "function" ||
+                e.currentTarget.hasPointerCapture(e.pointerId)
+              ) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
             } catch {
               // 忽略已释放指针
             }
@@ -861,9 +906,27 @@ export function GlobeTrafficMap({
               }
             }
           }}
+          onPointerCancel={(e) => {
+            const st = stateRef.current;
+            st.dragging = false;
+            st.hovering = false;
+            activePointerIdRef.current = null;
+            try {
+              if (
+                typeof e.currentTarget.hasPointerCapture !== "function" ||
+                e.currentTarget.hasPointerCapture(e.pointerId)
+              ) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+            } catch {
+              // 忽略已释放指针
+            }
+            setHoveredTip(null);
+          }}
           onPointerLeave={() => {
             stateRef.current.dragging = false;
             stateRef.current.hovering = false;
+            activePointerIdRef.current = null;
             setHoveredTip(null);
           }}
         />

@@ -7,6 +7,7 @@ import {
 import type { components } from "@linketic/api-client";
 
 export type PlanItem = components["schemas"]["Plan"];
+export type PlanIntentDetail = components["schemas"]["PlanIntentDetail"];
 export type BillData = components["schemas"]["Bill"];
 export type InvoiceItem = components["schemas"]["Invoice"];
 export type CheckoutInput = components["schemas"]["CheckoutInput"];
@@ -22,6 +23,15 @@ export async function listPlans(signal?: AbortSignal): Promise<PlanItem[]> {
   const { data, error, response } = await apiClient.GET("/plans", { signal });
   if (error || !data) throw toApiErr(response, error);
   return data.items;
+}
+
+export async function getPlanIntent(token: string, signal?: AbortSignal): Promise<PlanIntentDetail> {
+  const { data, error, response } = await apiClient.GET("/plan-intents/{token}", {
+    params: { path: { token } },
+    signal,
+  });
+  if (error || !data) throw toApiErr(response, error);
+  return data;
 }
 
 export async function getWorkspaceBill(wid: string, signal?: AbortSignal): Promise<BillData> {

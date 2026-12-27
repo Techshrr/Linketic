@@ -161,6 +161,7 @@ export async function registerAccount(input: {
   terms_id: string;
   privacy_id: string;
   marketing: boolean;
+  plan_intent?: string;
   idempotencyKey?: string;
 }): Promise<LoginResult> {
   const csrf = await ensureCsrf();
@@ -176,6 +177,7 @@ export async function registerAccount(input: {
       password: input.password,
       ...(input.confirm_password !== undefined ? { confirm_password: input.confirm_password } : {}),
       ...(input.captcha ? { captcha: input.captcha } : {}),
+      ...(input.plan_intent ? { plan_intent: input.plan_intent } : {}),
       legal: {
         terms_id: input.terms_id,
         privacy_id: input.privacy_id,

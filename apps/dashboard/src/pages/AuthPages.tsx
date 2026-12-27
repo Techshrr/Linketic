@@ -34,6 +34,11 @@ import {
 import { safeNextPath } from "../lib/redirect";
 import { getWebOrigin, isLocalHostname } from "../lib/meta";
 import {
+  pickPreferredBillingWorkspace,
+  readPlanIntentToken,
+  savePlanIntentToken,
+} from "../lib/planIntent";
+import {
   cancelAccountClosure,
   exchangeGithubCode,
   finishSocialSignup,
@@ -536,12 +541,14 @@ export function AuthLayout({
   children,
   footer,
   navAction = "login",
+  registerSearch,
 }: {
   title: string;
   subtitle: string;
   children: ReactNode;
   footer?: ReactNode;
   navAction?: "login" | "register" | "none";
+  registerSearch?: Record<string, string>;
 }) {
   const { meta } = useAuth();
   const webOrigin = getWebOrigin(meta);
@@ -559,7 +566,11 @@ export function AuthLayout({
           ) : null}
           <ThemeToggle />
           {navAction === "register" ? (
-            <Link to="/register" className="lk-btn lk-btn-secondary lk-btn-sm whitespace-nowrap no-underline">
+            <Link
+              to="/register"
+              search={registerSearch as never}
+              className="lk-btn lk-btn-secondary lk-btn-sm whitespace-nowrap no-underline"
+            >
               免费注册
             </Link>
           ) : navAction === "login" ? (
@@ -591,9 +602,13 @@ export function AuthLayout({
 }
 
 export function LoginPage() {
-  const search = useSearch({ from: "/login" }) as { handoff?: string; next?: string };
+  const search = useSearch({ from: "/login" }) as {
+    handoff?: string;
+    next?: string;
+    plan_intent?: string;
+  };
   const navigate = useNavigate();
-  const { user, loading, refreshAuth } = useAuth();
+  const { user, workspaces, loading, refreshAuth } = useAuth();
 
   const emailInputRef = useRef<HTMLDivElement | null>(null);
   const passwordInputRef = useRef<HTMLDivElement | null>(null);
@@ -611,20 +626,33 @@ export function LoginPage() {
   const [captchaShakeKey, setCaptchaShakeKey] = useState(0);
 
   const safeNext = safeNextPath(search.next);
+  const planIntent = readPlanIntentToken(search.plan_intent);
 
   // 处理 LoginResult.next 多分支状态机
   const [nextState, setNextState] = useState<LoginResult["next"] | null>(null);
   const [challenge, setChallenge] = useState("");
 
-  // 已登录用户访问 /login 自动回跳安全目标或控制台首页
+  // 已登录用户访问 /login 自动回跳安全目标、待确认账单页或控制台首页
   useEffect(() => {
     if (loading || !user || nextState) return;
     if (safeNext) {
       window.location.replace(safeNext);
       return;
     }
+    if (planIntent) {
+      const billingWs = pickPreferredBillingWorkspace(workspaces);
+      if (billingWs) {
+        void navigate({
+          to: "/w/$slug/billing",
+          params: { slug: billingWs.slug },
+          search: { plan_intent: planIntent } as never,
+          replace: true,
+        });
+        return;
+      }
+    }
     void navigate({ to: "/", replace: true });
-  }, [loading, user, safeNext, navigate, nextState]);
+  }, [loading, user, workspaces, safeNext, planIntent, navigate, nextState]);
 
   useEffect(() => {
     if (search.handoff?.trim()) {
@@ -632,11 +660,28 @@ export function LoginPage() {
     }
   }, [search.handoff]);
 
+  useEffect(() => {
+    if (search.plan_intent?.trim()) {
+      savePlanIntentToken(search.plan_intent.trim());
+    }
+  }, [search.plan_intent]);
+
   const completeAndRedirect = async () => {
     const authState = await refreshAuth();
     if (safeNext) {
       window.location.replace(safeNext);
       return;
+    }
+    if (planIntent) {
+      const billingWs = pickPreferredBillingWorkspace(authState.workspaces);
+      if (billingWs) {
+        await navigate({
+          to: "/w/$slug/billing",
+          params: { slug: billingWs.slug },
+          search: { plan_intent: planIntent } as never,
+        });
+        return;
+      }
     }
     const firstSlug = authState.workspaces[0]?.slug;
     const ticket = search.handoff?.trim() || readPendingHandoffTicket();
@@ -804,18 +849,29 @@ export function LoginPage() {
       title="登录 Linketic"
       subtitle="使用邮箱密码或第三方账号登录控制台。"
       navAction="register"
+      registerSearch={planIntent ? { plan_intent: planIntent } : undefined}
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Link to="/forgot-password" className="text-[var(--muted)] hover:text-[var(--fg)]">
             忘记密码？
           </Link>
-          <Link to="/register" className="font-medium text-[var(--brand)]">
+          <Link
+            to="/register"
+            search={planIntent ? ({ plan_intent: planIntent } as never) : undefined}
+            className="font-medium text-[var(--brand)]"
+          >
             注册新账号
           </Link>
         </div>
       }
     >
       <div className="space-y-4">
+        {planIntent ? (
+          <Alert tone="info" title="已保留套餐选择（不会自动扣款）">
+            登录后将自动前往工作空间账单页确认目标空间与最新核定价格，确认条款后才会发起支付。
+          </Alert>
+        ) : null}
+
         {hasPendingHandoff ? (
           <Alert tone="info" title="已保留官网草稿">
             登录后将自动打开新建抽屉并预填草稿，确认后再创建。
@@ -907,7 +963,10 @@ export function LoginPage() {
 
         <SocialAuthSection
           mode="login"
-          returnPath={safeNext ?? "/"}
+          returnPath={
+            safeNext ??
+            (planIntent ? `/login?plan_intent=${encodeURIComponent(planIntent)}` : "/")
+          }
           disabled={submitting}
           onResult={handleLoginResult}
           onError={setError}
@@ -1212,9 +1271,30 @@ export function GithubCallbackPage() {
           setStatus("授权成功，正在进入工作空间…");
           const authState = await refreshAuth();
           const safeReturn = safeNextPath((result as { return_path?: string }).return_path);
-          if (safeReturn && safeReturn !== "/") {
+          let returnPlanIntent: string | null = null;
+          if (safeReturn) {
+            try {
+              const parsed = new URL(safeReturn, window.location.origin);
+              returnPlanIntent = readPlanIntentToken(parsed.searchParams.get("plan_intent"));
+            } catch {
+              returnPlanIntent = null;
+            }
+          }
+          if (safeReturn && safeReturn !== "/" && !safeReturn.startsWith("/login?")) {
             window.location.replace(safeReturn);
             return;
+          }
+          const activeIntent = returnPlanIntent ?? readPlanIntentToken();
+          if (activeIntent) {
+            const billingWs = pickPreferredBillingWorkspace(authState.workspaces);
+            if (billingWs) {
+              await navigate({
+                to: "/w/$slug/billing",
+                params: { slug: billingWs.slug },
+                search: { plan_intent: activeIntent } as never,
+              });
+              return;
+            }
           }
           const slug = authState.workspaces[0]?.slug;
           await navigate(
@@ -1260,6 +1340,18 @@ export function GithubCallbackPage() {
       });
       if (res.next === "complete") {
         const authState = await refreshAuth();
+        const activeIntent = readPlanIntentToken();
+        if (activeIntent) {
+          const billingWs = pickPreferredBillingWorkspace(authState.workspaces);
+          if (billingWs) {
+            await navigate({
+              to: "/w/$slug/billing",
+              params: { slug: billingWs.slug },
+              search: { plan_intent: activeIntent } as never,
+            });
+            return;
+          }
+        }
         const slug = authState.workspaces[0]?.slug;
         await navigate(slug ? { to: "/w/$slug/resources", params: { slug } } : { to: "/" });
         return;
