@@ -95,7 +95,7 @@ export function MembersPage() {
       await createInvitation(wid, inviteEmail.trim(), inviteRole);
       setInviteEmail("");
       await invitesQuery.refetch();
-      setMsg({ tone: "ok", text: "已创建 7 天有效的成员邀请并发送通知邮件。" });
+      setMsg({ tone: "ok", text: "已发送成员邀请（7 天有效）。" });
     } catch (err) {
       setMsg({ tone: "danger", text: formatApiError(err) });
     }
@@ -251,7 +251,7 @@ export function MembersPage() {
                         onClick={() =>
                           void revokeInvitation(wid, inv.id)
                             .then(() => invitesQuery.refetch())
-                            .then(() => setMsg({ tone: "ok", text: "已撤销该邀请并释放席位。" }))
+                            .then(() => setMsg({ tone: "ok", text: "已撤销该邀请。" }))
                             .catch((err) => setMsg({ tone: "danger", text: formatApiError(err) }))
                         }
                       >
@@ -329,9 +329,9 @@ export function AcceptInvitePage() {
     <DashboardShell title="接受团队邀请" subtitle="请确认受邀邮箱与当前登录账号一致">
       <div className="dash-panel max-w-lg space-y-4 p-6">
         {error ? <Alert tone="danger">{error}</Alert> : null}
-        <Alert tone="info">
-          为防止链接预取器误消费邀请，本页加载时不会自动加入，请主动点击按钮接受。
-        </Alert>
+        <p className="text-sm leading-relaxed text-[var(--muted)]">
+          请确认当前登录邮箱与受邀邮箱一致，点击下方按钮即可加入该团队空间。
+        </p>
         <Button variant="primary" disabled={!token} pending={pending} loadingLabel="加入中…" onClick={() => void handleAccept()}>
           确认加入团队空间
         </Button>
@@ -372,7 +372,7 @@ export function AuditPage() {
   const items = auditQuery.data?.items ?? [];
 
   return (
-    <DashboardShell title="操作审计" subtitle={`${currentWs.name} · 仅管理员与所有者可查阅只读审计流水`}>
+    <DashboardShell title="操作审计" subtitle={`${currentWs.name} · 成员与资源操作记录`}>
       <div className="dash-panel overflow-hidden">
         {auditQuery.isError ? (
           <div className="p-8">
@@ -509,7 +509,7 @@ export function WorkspaceSettingsPage() {
   }
 
   return (
-    <DashboardShell title="空间设置" subtitle={`${currentWs.name}（${formatRoleLabel(currentWs.role)}）`}>
+    <DashboardShell title="空间设置" subtitle={currentWs.name}>
       <div className="max-w-4xl space-y-6">
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
 
@@ -529,7 +529,7 @@ export function WorkspaceSettingsPage() {
                 void runWithStepUp(async () => {
                   await editWorkspace(wid, { name: wsNameEdit.trim() });
                   await refreshAuth();
-                  setMsg({ tone: "ok", text: "空间名称已更新。" });
+                  setMsg({ tone: "ok", text: "空间名称已保存。" });
                 })
               }
             >
@@ -579,7 +579,7 @@ export function WorkspaceSettingsPage() {
                   void runWithStepUp(async () => {
                     const job = await convertWorkspaceToTeam(wid, currentWs.slug);
                     await refreshAuth();
-                    setMsg({ tone: "ok", text: `已提交转换任务（ID：${job.id}，状态：${formatJobStateZh(job.state)}）。` });
+                    setMsg({ tone: "ok", text: `已提交转换申请（${formatJobStateZh(job.state)}）。` });
                   })
                 }
               >
@@ -625,7 +625,7 @@ export function WorkspaceSettingsPage() {
                   void runWithStepUp(async () => {
                     await transferOwnership(wid, transferUserId.trim());
                     setTransferUserId("");
-                    setMsg({ tone: "ok", text: "已发起所有权移交确认邮件。" });
+                    setMsg({ tone: "ok", text: "已发送所有权移交确认邮件。" });
                   })
                 }
               >
@@ -654,7 +654,7 @@ export function WorkspaceSettingsPage() {
                   await acceptOwnershipTransfer(wid, transferToken.trim());
                   setTransferToken("");
                   await refreshAuth();
-                  setMsg({ tone: "ok", text: "已成功接受空间所有权移交。" });
+                  setMsg({ tone: "ok", text: "已接受空间所有权。" });
                 })
               }
             >
@@ -699,10 +699,10 @@ export function WorkspaceSettingsPage() {
         onConfirm={async () => {
           setCloseOpen(false);
           await runWithStepUp(async () => {
-            const job = await closeWorkspace(wid, currentWs.slug);
+            await closeWorkspace(wid, currentWs.slug);
             queryClient.clear();
             await refreshAuth();
-            setMsg({ tone: "warn", text: `已提交关闭任务（ID：${job.id}）。` });
+            setMsg({ tone: "warn", text: "已提交关闭空间申请。" });
           });
         }}
       />

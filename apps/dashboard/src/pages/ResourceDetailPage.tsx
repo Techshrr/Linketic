@@ -257,8 +257,8 @@ export function ResourceDetailPage() {
     await applyPatch(
       patch,
       patch.target_url
-        ? "已更新目标网址：链接已临时停发并重新进入安全审核。"
-        : "已保存标题备注。",
+        ? "目标网址已更新，正在重新审核。"
+        : "标题已保存。",
     );
   };
 
@@ -286,7 +286,7 @@ export function ResourceDetailPage() {
           }
         : {}),
     };
-    await applyPatch(patch, "已更新访问策略与路由设置（修改密码后旧访客授权已立即失效）。");
+    await applyPatch(patch, "访问与路由设置已保存。");
   };
 
   const handleChangeAddress = async (event: FormEvent) => {
@@ -305,8 +305,8 @@ export function ResourceDetailPage() {
       setFeedback({
         tone: "ok",
         text: keepOld
-          ? "已更换短地址，原地址已保留为别名跳转。"
-          : "已更换短地址，原地址已置为墓碑态（不可被重新抢占）。",
+          ? "短地址已更新，原地址保留为别名跳转。"
+          : "短地址已更新，原地址已停用。",
       });
     } catch (err) {
       if (err instanceof ApiError && (err.status === 412 || err.status === 428)) {
@@ -322,7 +322,7 @@ export function ResourceDetailPage() {
   return (
     <DashboardShell
       title={resource.title || resource.slug}
-      subtitle={`${currentWorkspace.name} · 版本 v${resource.version} · /${resource.slug}`}
+      subtitle={`${currentWorkspace.name} · /${resource.slug}`}
       actions={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <Link
@@ -330,7 +330,7 @@ export function ResourceDetailPage() {
             params={{ slug: currentWorkspace.slug }}
             className="lk-btn lk-btn-ghost lk-btn-sm no-underline"
           >
-            ← 返回资源库
+            返回资源库
           </Link>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -679,8 +679,9 @@ export function ResourceDetailPage() {
 
         {tab === "versions" ? (
           <section className="dash-panel overflow-hidden">
-            <div className="border-b border-[var(--line)] px-5 py-3.5">
-              <h2 className="text-base font-semibold text-[var(--fg)]">历史版本（快照不保存明文密码）</h2>
+            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--line)] px-5 py-3.5">
+              <h2 className="text-base font-semibold text-[var(--fg)]">历史版本</h2>
+              <span className="text-xs text-[var(--muted)]">历史快照不保存明文访问密码</span>
             </div>
             {versionsQuery.isError ? (
               <div className="p-8">
@@ -732,7 +733,7 @@ export function ResourceDetailPage() {
                                   .then((updated) => {
                                     queryClient.setQueryData([...basePrefix, "resource", id], updated);
                                     void versionsQuery.refetch();
-                                    setFeedback({ tone: "ok", text: `已回退至 v${v.version} 并生成新版本重新送审。` });
+                                    setFeedback({ tone: "ok", text: `已回退至 v${v.version} 并重新送审。` });
                                   })
                                   .catch((err) => setFeedback({ tone: "danger", text: formatApiError(err) }))
                                   .finally(() => setActionPending(false));
@@ -792,11 +793,11 @@ export function ResourceDetailPage() {
           const act = confirmAction;
           setConfirmAction(null);
           if (act === "pause") {
-            await applyPatch({ status: "paused" }, "已暂停访问，边缘网关缓存已同步失效。");
+            await applyPatch({ status: "paused" }, "已暂停对外访问。");
           } else if (act === "resume") {
             await applyPatch(
               { status: "active" },
-              isActivatingDraft ? "资源已启用上线，现可对外分享访问。" : "已恢复对外访问状态。",
+              isActivatingDraft ? "资源已启用上线。" : "已恢复对外访问。",
             );
           } else if (act === "delete") {
             setActionPending(true);

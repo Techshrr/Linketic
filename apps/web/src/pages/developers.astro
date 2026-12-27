@@ -2,7 +2,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import BaseLayout from "../layouts/BaseLayout.astro";
-import { Alert } from "@linketic/ui";
 
 const explicitAppOrigin = (import.meta.env.PUBLIC_APP_ORIGIN || "").trim();
 const isLocalPreview =
@@ -37,15 +36,16 @@ const conflictExample = fs.readFileSync(path.join(examplesDir, "conflict.json"),
       </p>
     </div>
 
-    <div style="margin-bottom:24px;">
+    <div class="pricing-notice-bar" role="note" style="margin-bottom:24px;">
+      <span class="lk-status-dot" aria-hidden="true"></span>
       {isLocalPreview ? (
-        <Alert tone="info" title="本地开发环境代理说明">
-          官网与控制台同源 <code>/api/v1</code> 代理至本地 <code>http://127.0.0.1:18080</code>，并显式拒绝 <code>/api/v1/staff/*</code>（返回 404）。控制台内已支持签发、轮换与撤销 API 密钥。
-        </Alert>
+        <span>
+          本地开发代理：同源 <code>/api/v1</code> 代理至 <code>http://127.0.0.1:18080</code>，并拒绝 <code>/api/v1/staff/*</code>；可在控制台签发、轮换与撤销 API 密钥。
+        </span>
       ) : (
-        <Alert tone="info" title="正式 API 接入与安全隔离说明">
-          管理接口统一通过同源 <code>/api/v1</code> 网关提供，与访客跳转域名物理隔离，并拒绝外部调用任何运营管理接口（<code>/api/v1/staff/*</code> 返回 404）。请在控制台签发、轮换与撤销工作空间 API 密钥。
-        </Alert>
+        <span>
+          接口安全隔离：管理接口统一通过同源 <code>/api/v1</code> 提供，与访客跳转域隔离，并拒绝外部调用运营接口（<code>/api/v1/staff/*</code>）。
+        </span>
       )}
     </div>
 

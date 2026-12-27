@@ -270,7 +270,7 @@ export function WorkspaceResourcesPage() {
       const label = action === "pause" ? "暂停" : action === "resume" ? "恢复" : "移入回收站";
       setBatchNotice({
         tone: "ok",
-        text: `已提交批量${label}任务（共 ${ids.length} 项，任务编号 ${job.id}，状态：${formatJobStateZh(job.state)}）。`,
+        text: `已提交批量${label}（共 ${ids.length} 项）。`,
       });
       clear();
       // 短暂轮询作业完成态并刷新列表
@@ -280,7 +280,10 @@ export function WorkspaceResourcesPage() {
             if (latest.state === "succeeded" || latest.state === "failed") {
               setBatchNotice({
                 tone: latest.state === "succeeded" ? "ok" : "warn",
-                text: `批量${label}任务已完成（状态：${formatJobStateZh(latest.state)}，进度 ${latest.progress}%）。`,
+                text:
+                  latest.state === "succeeded"
+                    ? `批量${label}已完成。`
+                    : `批量${label}未全部完成（${formatJobStateZh(latest.state)}）。`,
               });
             }
           })

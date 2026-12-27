@@ -222,10 +222,7 @@ function HomePage() {
   };
 
   return (
-    <DashboardShell
-      title="控制台概览"
-      subtitle="统一管理短网址、文件分发、文本分享、自定义域名与支持工单"
-    >
+    <DashboardShell title="控制台概览">
       <div className="space-y-6">
         {/* 顶部欢迎头与主行动按钮 */}
         <section className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--line)] pb-5">
@@ -430,7 +427,7 @@ function HomePage() {
                     return (
                       <li key={item.id} className="dash-ws-card flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
                         <div className="flex min-w-0 flex-1 items-center gap-3">
-                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-[var(--glass-border)] bg-[var(--surface-subtle)] text-[var(--brand)]">
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-[var(--line)] bg-[var(--surface-subtle)] text-[var(--brand)]">
                             <Icon name={kindMeta.icon} size="inline" />
                           </span>
                           <div className="min-w-0 flex-1">
@@ -880,7 +877,7 @@ function RegisterPage() {
   return (
     <AuthLayout
       title="创建账号"
-      subtitle="完成邮箱验证后即可公开分发链接、文件与主页。"
+      subtitle="完成邮箱验证后即可开始使用。"
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span>已有账号？</span>
@@ -893,7 +890,7 @@ function RegisterPage() {
       {submitted ? (
         <div className="space-y-4">
           <Alert tone="ok" title="请查收验证邮件">
-            我们已向您的邮箱发送验证邮件，请在收件箱中点击确认。如果该邮箱已注册，也会收到中性引导说明。
+            我们已向您的邮箱发送验证邮件，请打开收件箱点击确认链接。
           </Alert>
           <p className="lk-caption">
             {isLocalHostname() ? (
@@ -1194,7 +1191,7 @@ function VerifyEmailPage() {
   return (
     <AuthLayout
       title="验证电子邮箱"
-      subtitle="为避免邮件安全扫描或预取器误消费令牌，本页加载时不会自动验证，请主动点击按钮完成验证。"
+      subtitle="点击下方按钮完成验证，避免邮件客户端自动预检导致链接失效。"
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Link to="/login" className="font-medium text-[var(--accent-ink)]">
@@ -1209,7 +1206,7 @@ function VerifyEmailPage() {
       <div className="space-y-5">
         {verified ? (
           <Alert tone="ok" title="邮箱验证成功">
-            您的账号已激活，个人工作空间已就绪。若未自动跳转，请点击下方返回登录或控制台首页。
+            账号已激活，正在进入控制台。
           </Alert>
         ) : (
           <div className="space-y-3">
@@ -1219,11 +1216,11 @@ function VerifyEmailPage() {
               </Alert>
             ) : null}
 
-            <Alert tone="info" title={token ? "已检测到验证令牌" : "未检测到验证令牌"}>
+            <p className="text-sm leading-relaxed text-[var(--muted)]">
               {token
-                ? "请点击下方「确认验证邮箱」按钮激活您的账号并创建唯一个人空间。"
-                : "请打开收件箱中的验证邮件并点击确认链接，或在下方重新申请发送验证邮件。"}
-            </Alert>
+                ? "验证链接已就绪，点击下方按钮激活账号并进入控制台。"
+                : "请通过验证邮件中的链接打开本页，或在下方重新发送验证邮件。"}
+            </p>
 
             <Button
               variant="primary"
@@ -1272,7 +1269,7 @@ function VerifyEmailPage() {
 
 function NotFoundPage() {
   return (
-    <DashboardShell title="页面不存在" subtitle="HTTP 404">
+    <DashboardShell title="页面不存在">
       <div className="dash-panel p-8 sm:p-12">
         <EmptyState
           kind="no-match"

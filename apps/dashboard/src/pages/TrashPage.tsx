@@ -53,23 +53,19 @@ export function TrashPage() {
   return (
     <DashboardShell
       title="回收站"
-      subtitle={`${currentWs.name} · 移入回收站的资源保留 30 天，恢复后默认处于暂停态`}
+      subtitle={`${currentWs.name} · 已删除资源保留 30 天`}
       actions={
         <Link
           to="/w/$slug/resources"
           params={{ slug: currentWs.slug }}
           className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
         >
-          ← 返回资源库
+          返回资源库
         </Link>
       }
     >
       <div className="space-y-4">
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
-
-        <Alert tone="info" title="恢复说明">
-          从回收站恢复的资源会回到<strong>暂停态</strong>（不会自动恢复公开跳转），以便您确认内容与域名仍有效。若原域名已解除或别名冲突，服务端将拒绝恢复并提示原因。受法务保全的对象不提供永久删除操作。
-        </Alert>
 
         <div className="dash-panel overflow-hidden">
           {trashQuery.isError ? (
@@ -127,6 +123,10 @@ export function TrashPage() {
             </div>
           )}
         </div>
+
+        <p className="text-xs leading-relaxed text-[var(--muted)]">
+          资源恢复后默认处于暂停状态，请在资源库核对后手动启用；受法务保全的对象暂不支持永久删除。
+        </p>
       </div>
 
       <ConfirmDialog
@@ -150,7 +150,7 @@ export function TrashPage() {
           try {
             await restoreResource(wid, item.id, item.version);
             await trashQuery.refetch();
-            setMsg({ tone: "ok", text: `已将「${item.title || item.slug}」恢复至暂停态，可在资源库中核查后启用。` });
+            setMsg({ tone: "ok", text: `已将「${item.title || item.slug}」恢复至暂停状态。` });
           } catch (err) {
             setMsg({ tone: "danger", text: formatApiError(err) });
           } finally {

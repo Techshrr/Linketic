@@ -22,23 +22,20 @@ const appOrigin = import.meta.env.PUBLIC_APP_ORIGIN || "http://127.0.0.1:5173";
     <div class="page-hero">
       <h1>开发者与工程交付</h1>
       <p class="doc-lead" style="margin-bottom:0;">
-        任务目标：安全交付构建附件与一次性排查日志，并通过带幂等与版本控制的 REST 接口管理资源状态。
+        安全交付构建产物与一次性排查日志，并通过支持幂等键与版本控制的 REST 接口管理资源状态。
       </p>
     </div>
 
     <div class="steps-grid" style="margin-bottom:32px;">
       <article class="step-card">
-        <span class="step-num">1</span>
         <h3>上传私有文件或加密文本</h3>
         <p>大文件经分片直传私有对象存储并校验 SHA-256 与安全扫描；敏感片段启用「阅后即焚」单次确认消费。</p>
       </article>
       <article class="step-card">
-        <span class="step-num">2</span>
         <h3>复制多格式分发地址</h3>
         <p>一键复制直链、Markdown、HTML 与 BBCode；下载支持 HEAD（不扣次）与单段 Range 断点续传。</p>
       </article>
       <article class="step-card">
-        <span class="step-num">3</span>
         <h3>使用强 ETag 与幂等键更新</h3>
         <p>遵循 <code>contracts/openapi.yaml</code>，所有写操作携带 <code>Idempotency-Key</code> 与 <code>If-Match</code> 防止并发覆盖。</p>
       </article>

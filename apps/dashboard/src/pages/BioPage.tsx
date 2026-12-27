@@ -452,7 +452,7 @@ export function BioPage() {
             setSavingState("conflict");
             setFeedback({
               tone: "warn",
-              text: "检测到草稿版本已被其他窗口更新。当前本地编辑已保留，请刷新页面核对最新草稿后重试。",
+              text: "草稿已在其他窗口更新，请刷新核对后重试。",
             });
           } else {
             setSavingState("error");
@@ -560,7 +560,7 @@ export function BioPage() {
       setCreateName("");
       await bioListQuery.refetch();
       setActiveBioId(created.data.id);
-      setFeedback({ tone: "ok", text: "已创建主页草稿，编辑完成后点击「发布草稿」送审上线。" });
+      setFeedback({ tone: "ok", text: "主页草稿已创建。" });
     } catch (err) {
       setCreateError(formatApiError(err));
     }
@@ -590,7 +590,7 @@ export function BioPage() {
       void queryClient.invalidateQueries({ queryKey: [...basePrefix, "resources"] });
       setFeedback({
         tone: "ok",
-        text: `已提交草稿 v${targetVersion} 送审上线。审核通过前，线上已发布版本将继续保留服务。`,
+        text: `草稿 v${targetVersion} 已提交审核，通过前线上版本不受影响。`,
       });
     } catch (err) {
       setFeedback({ tone: "danger", text: formatApiError(err) });
@@ -616,7 +616,7 @@ export function BioPage() {
   return (
     <DashboardShell
       title="个人主页"
-      subtitle={`${currentWs.name} · 草稿自动保存与审核发布分离，支持拖动与键盘排序`}
+      subtitle={`${currentWs.name} · 草稿与线上发布分离`}
       actions={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -1168,7 +1168,7 @@ export function BioPage() {
                         >
                           <option value="list">单列列表</option>
                           <option value="grid_2col">双列网格</option>
-                          <option value="bento">跨列 Bento</option>
+                          <option value="bento">错落网格</option>
                         </Select>
                       )}
                     </Field>
@@ -1289,9 +1289,9 @@ export function BioPage() {
                         )}
                       </Field>
                     ) : selectedBlock.type === "social_bar" ? (
-                      <div className="space-y-3">
+                      <div className="divide-y divide-[var(--line)]">
                         {selectedBlock.data.links.map((item, idx) => (
-                          <div key={idx} className="space-y-2 rounded-[var(--radius-control)] border border-[var(--line)] p-2.5">
+                          <div key={idx} className="space-y-2 py-3 first:pt-0">
                             <div className="flex items-center justify-between">
                               <span className="text-xs font-medium text-[var(--muted)]">社交项 #{idx + 1}</span>
                               <button

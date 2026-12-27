@@ -272,7 +272,7 @@ export function SecurityPage() {
 
   return (
     <RequireAuthGuard title="安全与登录">
-      <DashboardShell title="安全与登录" subtitle="设备会话、登录凭据、社交绑定与 TOTP 动态口令">
+      <DashboardShell title="安全与登录" subtitle="登录设备、密码、第三方账号与两步验证">
         <div className="space-y-6">
           {notice ? <Alert tone={notice.tone}>{notice.text}</Alert> : null}
 
@@ -341,7 +341,7 @@ export function SecurityPage() {
                           void runWithStepUp(async () => {
                             await revokeSession(s.id);
                             await sessionsQuery.refetch();
-                            setNotice({ tone: "ok", text: "已撤销指定设备会话。" });
+                            setNotice({ tone: "ok", text: "已退出该设备。" });
                           })
                         }
                       >
@@ -354,12 +354,12 @@ export function SecurityPage() {
             )}
           </section>
 
-          {/* 两步验证 TOTP */}
+          {/* 两步验证 */}
           <section className="dash-panel space-y-4 p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-base font-semibold text-[var(--fg)]">两步验证（TOTP 动态口令）</h2>
-                <p className="text-xs text-[var(--muted)]">MFA 不能替代主登录凭据，建议同时保管单次恢复码</p>
+                <h2 className="text-base font-semibold text-[var(--fg)]">两步验证</h2>
+                <p className="text-xs text-[var(--muted)]">使用验证器应用生成动态验证码，建议妥善保管单次恢复码</p>
               </div>
               <StatusBadge
                 tone={user?.mfa ? "ok" : "neutral"}
@@ -377,7 +377,7 @@ export function SecurityPage() {
                     void runWithStepUp(async () => {
                       const codes = await rotateRecoveryCodes();
                       setRecoveryCodes(codes);
-                      setNotice({ tone: "ok", text: "已轮换生成 10 个新恢复码，旧恢复码已立即失效。" });
+                      setNotice({ tone: "ok", text: "新恢复码已生成，旧恢复码已失效。" });
                     })
                   }
                 >
@@ -390,7 +390,7 @@ export function SecurityPage() {
                     void runWithStepUp(async () => {
                       await disableMfa();
                       await refreshAuth();
-                      setNotice({ tone: "ok", text: "已关闭两步验证。" });
+                      setNotice({ tone: "ok", text: "两步验证已关闭。" });
                     })
                   }
                 >
@@ -422,7 +422,7 @@ export function SecurityPage() {
                         setMfaStart(null);
                         setMfaCode("");
                         await refreshAuth();
-                        setNotice({ tone: "ok", text: "已成功开通两步验证，请立即保存下方 10 个恢复码。" });
+                        setNotice({ tone: "ok", text: "两步验证已开启，请保存恢复码。" });
                       })
                     }
                   >
@@ -513,7 +513,7 @@ export function SecurityPage() {
                   void runWithStepUp(async () => {
                     await changeEmail(newEmail.trim());
                     setNewEmail("");
-                    setNotice({ tone: "ok", text: "已发送验证邮件至新地址，请验证后完成换绑。" });
+                    setNotice({ tone: "ok", text: "验证邮件已发送至新邮箱。" });
                   })
                 }
               >
@@ -526,11 +526,11 @@ export function SecurityPage() {
           <section className="dash-panel space-y-3 p-6">
             <h2 className="text-base font-semibold text-[var(--fg)]">已绑定登录方式</h2>
             <p className="text-xs text-[var(--muted)]">
-              当前凭据：
+              当前方式：
               <span className="font-medium text-[var(--fg)]">
                 {(user?.methods ?? []).map(formatAuthMethodZh).join("、") || "邮箱密码"}
               </span>
-              。解绑后必须至少保留一种可用主凭据（MFA 不计入主凭据）。
+              ，至少需保留一种主登录方式。
             </p>
             <div className="flex flex-wrap gap-2">
               {(["google", "github"] as const).map((provider) => {
@@ -545,7 +545,7 @@ export function SecurityPage() {
                       void runWithStepUp(async () => {
                         await unlinkIdentity(provider);
                         await refreshAuth();
-                        setNotice({ tone: "ok", text: `已解绑 ${label} 登录方式。` });
+                        setNotice({ tone: "ok", text: `已解绑 ${label}。` });
                       })
                     }
                   >
@@ -768,8 +768,8 @@ export function NotificationsPrefPage() {
 
   return (
     <RequireAuthGuard title="通知偏好">
-      <DashboardShell title="通知偏好" subtitle="必要的安全告警、验证与履约邮件不可关闭">
-        <div className="dash-panel max-w-4xl space-y-4 p-6">
+      <DashboardShell title="通知偏好" subtitle="管理邮件与系统通知偏好">
+        <div className="dash-panel max-w-4xl space-y-5 p-6">
           {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
 
           {prefsQuery.isError ? (
@@ -782,19 +782,19 @@ export function NotificationsPrefPage() {
             <Skeleton lines={3} height={22} gap={12} label="正在加载通知偏好" />
           ) : null}
 
-          <div className="rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] p-4 text-sm">
-            <label className="flex items-center justify-between gap-3">
-              <span className="font-medium text-[var(--fg)]">账号安全、密码重置与账单履约邮件</span>
-              <input type="checkbox" checked disabled className="h-4 w-4 shrink-0 accent-[var(--brand)]" />
-            </label>
-            <p className="mt-1 text-xs text-[var(--muted)]">属于必要事务通知，始终开启。</p>
-          </div>
+          <div className="divide-y divide-[var(--line)]">
+            <div className="flex items-start justify-between gap-4 py-3.5 first:pt-0 text-sm">
+              <div>
+                <div className="font-medium text-[var(--fg)]">账号安全、密码重置与账单通知</div>
+                <p className="mt-0.5 text-xs text-[var(--muted)]">必要事务邮件，默认开启且不可关闭。</p>
+              </div>
+              <input type="checkbox" checked disabled className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]" />
+            </div>
 
-          <div className="space-y-3">
             {OPTIONAL_NOTIFY_CATEGORIES.map((item) => (
               <label
                 key={item.key}
-                className="flex cursor-pointer items-center justify-between gap-3 rounded-[var(--radius-control)] border border-[var(--line)] p-4 text-sm"
+                className="flex cursor-pointer items-center justify-between gap-4 py-3.5 text-sm"
               >
                 <span className="text-[var(--fg)]">{item.label}</span>
                 <input
@@ -891,7 +891,7 @@ export function PrivacyPage() {
         await exportsQuery.refetch();
         setNotice({
           tone: "ok",
-          text: `已提交个人数据导出申请（任务 ID：${job.id}，状态：${formatJobStateZh(job.state)}）。生成完成后将发送站内通知与邮件提醒（不含附件或直链）。`,
+          text: `已提交数据导出申请（${formatJobStateZh(job.state)}），完成后将发送站内通知与邮件提醒。`,
         });
       } finally {
         setRequestingExport(false);
@@ -918,7 +918,7 @@ export function PrivacyPage() {
       try {
         await retryPrivacyExport(item.id);
         await exportsQuery.refetch();
-        setNotice({ tone: "ok", text: "已重新加入个人数据导出队列，请稍候刷新查看进度。" });
+        setNotice({ tone: "ok", text: "已重新加入导出队列，请稍候查看进度。" });
       } finally {
         setBusyExportId(null);
       }
@@ -927,7 +927,7 @@ export function PrivacyPage() {
 
   return (
     <RequireAuthGuard title="隐私与注销">
-      <DashboardShell title="隐私与注销" subtitle="个人数据导出与账号关闭冷静期管理">
+      <DashboardShell title="隐私与注销" subtitle="数据导出、更正与账号注销">
         <div className="grid gap-5 lg:grid-cols-2">
           {notice ? (
             <div className="lg:col-span-2">
@@ -940,7 +940,7 @@ export function PrivacyPage() {
               <div className="min-w-0 flex-1 space-y-1">
                 <h2 className="text-base font-semibold text-[var(--fg)]">导出个人数据</h2>
                 <p className="text-sm leading-relaxed text-[var(--muted)]">
-                  申请异步打包本人资料、邮箱验证状态、安全活动摘要、授权与同意记录、可见个人空间资源元数据、本人提交的工单及账单摘要（UTF-8 JSON ZIP，含中文说明与数据字典；不含他人资料、团队私有数据、原始上传文件、密钥或令牌）。
+                  异步打包个人资料、验证状态、安全活动、资源元数据及工单账单摘要为 UTF-8 JSON 压缩包，不包含团队私有数据、原始文件或敏感密钥。
                 </p>
               </div>
               <Button
@@ -1089,7 +1089,7 @@ export function PrivacyPage() {
                   const job = await requestPrivacyAction("correct", correctDetail.trim());
                   setLastJobId(job.id);
                   setCorrectDetail("");
-                  setNotice({ tone: "ok", text: `已提交数据更正申请（任务 ID：${job.id}，状态：${formatJobStateZh(job.state)}）。` });
+                  setNotice({ tone: "ok", text: "已提交数据更正申请。" });
                 })
               }
             >
@@ -1122,7 +1122,7 @@ export function PrivacyPage() {
             await runWithStepUp(async () => {
               const job = await requestPrivacyAction("close", "用户申请注销个人账号");
               setLastJobId(job.id);
-              setNotice({ tone: "warn", text: `已提交注销申请（任务 ID：${job.id}）。冷静期内重新登录可撤销。` });
+              setNotice({ tone: "warn", text: "已提交注销申请，冷静期内重新登录可撤销。" });
             });
           }}
         />

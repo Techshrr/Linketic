@@ -136,7 +136,7 @@ export function AnalyticsPage() {
       const job = await exportAnalyticsCsv(wid, queryBody);
       setExportMsg({
         tone: "ok",
-        text: `已创建导出任务（${job.id}），正在生成防公式注入的安全 CSV…`,
+        text: "导出任务已创建，正在生成 CSV 文件…",
       });
       if (pollTimerRef.current !== null) {
         window.clearInterval(pollTimerRef.current);
@@ -151,7 +151,7 @@ export function AnalyticsPage() {
               }
               setExportMsg({
                 tone: "ok",
-                text: "统计 CSV 已生成完成，下载时服务端将再次校验您的管理员权限。",
+                text: "统计 CSV 已生成，点击右侧按钮下载。",
                 downloadUrl: latest.result_url || `/api/v1/workspaces/${encodeURIComponent(wid)}/jobs/${encodeURIComponent(job.id)}/download`,
               });
             } else if (latest.state === "failed" || latest.state === "cancelled") {
@@ -182,7 +182,7 @@ export function AnalyticsPage() {
   return (
     <DashboardShell
       title="数据分析"
-      subtitle={`${currentWs.name} · 异步事件统计（统计停机不影响访客跳转）`}
+      subtitle={currentWs.name}
       actions={
         <div className="flex w-full flex-wrap items-end justify-between gap-3">
           <div className="flex flex-wrap items-end gap-2">
@@ -240,14 +240,16 @@ export function AnalyticsPage() {
       }
     >
       <div className="space-y-5">
-        <Alert tone="info" title="统计口径说明">
-          统计窗口按 <strong>UTC</strong> 计算；跨日独立访客为<strong>每日独立访客之和（估算）</strong>；地域维度低于 10 次的事件合并为「其他」；不记录完整 IP、完整 URL 或原始 User-Agent。
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)]">
+          <span>
+            统计窗口按 UTC 计算，独立访客为日访客之和（估算），低于 10 次的地域归入「其他」，不记录完整 IP。
+          </span>
           {statsQuery.data?.as_of ? (
-            <span className="ml-2">
-              数据更新时间：<span className="lk-tabular">{formatDateTime(statsQuery.data.as_of)}</span>
+            <span className="lk-tabular shrink-0">
+              更新于 {formatDateTime(statsQuery.data.as_of)}
             </span>
           ) : null}
-        </Alert>
+        </div>
 
         {exportMsg ? (
           <Alert tone={exportMsg.tone}>
@@ -339,8 +341,8 @@ export function AnalyticsPage() {
                         <YAxis tick={{ fontSize: 12, fill: "var(--muted)" }} />
                         <Tooltip
                           contentStyle={{
-                            backgroundColor: "var(--surface-elevated)",
-                            borderColor: "var(--glass-border)",
+                            backgroundColor: "var(--surface)",
+                            borderColor: "var(--line)",
                             borderRadius: "10px",
                             color: "var(--fg)",
                             boxShadow: "var(--shadow-md)",
@@ -357,8 +359,8 @@ export function AnalyticsPage() {
                         <YAxis tick={{ fontSize: 12, fill: "var(--muted)" }} />
                         <Tooltip
                           contentStyle={{
-                            backgroundColor: "var(--surface-elevated)",
-                            borderColor: "var(--glass-border)",
+                            backgroundColor: "var(--surface)",
+                            borderColor: "var(--line)",
                             borderRadius: "10px",
                             color: "var(--fg)",
                             boxShadow: "var(--shadow-md)",
@@ -373,10 +375,10 @@ export function AnalyticsPage() {
               )}
             </section>
 
-            {/* 无障碍完整数据表 */}
+            {/* 明细数据表 */}
             <section className="dash-panel overflow-hidden">
               <div className="border-b border-[var(--line)] px-5 py-3.5">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">对应明细数据表（读屏友好）</h2>
+                <h2 className="text-sm font-semibold text-[var(--fg)]">明细数据</h2>
               </div>
               <div className="overflow-x-auto">
                 <table className="dash-table">

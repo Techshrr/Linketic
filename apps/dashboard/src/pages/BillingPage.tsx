@@ -140,9 +140,9 @@ export function BillingPage() {
 
   useEffect(() => {
     if (checkoutParam === "success") {
-      setMsg({ tone: "ok", text: "支付请求已提交，系统正在等待支付渠道回调确认权益（通常数秒内生效）。" });
+      setMsg({ tone: "ok", text: "支付已提交，权益将在几秒内生效。" });
     } else if (checkoutParam === "cancelled") {
-      setMsg({ tone: "info", text: "已取消本次结账操作，未产生任何扣款。" });
+      setMsg({ tone: "info", text: "已取消结账，未产生扣款。" });
     }
   }, [checkoutParam]);
 
@@ -244,8 +244,8 @@ export function BillingPage() {
       setMsg({
         tone: "ok",
         text: isLiveBilling
-          ? "已创建收银台会话，请点击下方按钮前往付款。"
-          : "已创建测试结账会话（不会产生真实扣款）。",
+          ? "收银台链接已生成，请点击下方按钮付款。"
+          : "测试结账链接已生成（不会真实扣款）。",
       });
     });
   };
@@ -254,10 +254,10 @@ export function BillingPage() {
   const invoices = invoicesQuery.data ?? [];
 
   const billingSubtitle = isCheckoutDisabled
-    ? `${currentWs.name} · 当前暂未开放付费结账，仅展示配额与套餐参考`
+    ? `${currentWs.name} · 暂未开放付费结账`
     : isLiveBilling
-      ? `${currentWs.name} · 正式计费与账单管理`
-      : `${currentWs.name} · 当前为沙箱计费测试，不产生真实扣款`;
+      ? currentWs.name
+      : `${currentWs.name} · 沙箱测试模式`;
 
   return (
     <DashboardShell
@@ -266,9 +266,9 @@ export function BillingPage() {
     >
       <div className="space-y-6">
         {!isLiveBilling && !isCheckoutDisabled ? (
-          <Alert tone="warn" title="沙箱计费提示">
+          <p className="text-xs text-[var(--muted)]">
             当前为本地沙箱计费模式，不会产生真实信用卡、支付宝或微信支付扣款。
-          </Alert>
+          </p>
         ) : null}
 
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
@@ -363,9 +363,9 @@ export function BillingPage() {
                 />
               </div>
               {isCheckoutDisabled ? (
-                <Alert tone="info">
-                  当前环境尚未开放付费结账，以下套餐与配额仅作参考；不会发起任何扣款请求。
-                </Alert>
+                <p className="text-xs text-[var(--muted)]">
+                  当前环境暂未开放付费结账，以下套餐与配额仅作参考，不会发起任何扣款。
+                </p>
               ) : null}
               <form className="space-y-4" onSubmit={handleCheckout}>
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -430,9 +430,9 @@ export function BillingPage() {
                 </div>
 
                 {isWalletMethod ? (
-                  <Alert tone="info">
-                    微信/支付宝仅支持单次预付，不支持自动续费（服务端同步强校验）。
-                  </Alert>
+                  <p className="text-xs text-[var(--muted)]">
+                    微信支付与支付宝仅支持单次预付，不支持自动续费。
+                  </p>
                 ) : null}
 
                 <Button
@@ -581,14 +581,14 @@ export function BillingPage() {
                   disabled={busy || !refundInvoiceId.trim() || !refundReason.trim()}
                   onClick={() =>
                     void runWithStepUp(async () => {
-                      const jobId = await requestRefund(
+                      await requestRefund(
                         wid,
                         refundInvoiceId.trim(),
                         refundReason.trim(),
                       );
                       setRefundInvoiceId("");
                       setRefundReason("");
-                      setMsg({ tone: "ok", text: `已提交退款申请（工单/任务 ID：${jobId}）。` });
+                      setMsg({ tone: "ok", text: "已提交退款申请，请等待财务复核。" });
                     })
                   }
                 >
@@ -613,7 +613,7 @@ export function BillingPage() {
           await runWithStepUp(async () => {
             await cancelSubscription(wid);
             await billQuery.refetch();
-            setMsg({ tone: "warn", text: "已设为当前周期结束后停止续费，可随时恢复。" });
+            setMsg({ tone: "warn", text: "已设为到期后停止续费，可随时恢复。" });
           });
         }}
       />

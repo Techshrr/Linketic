@@ -138,7 +138,7 @@ export function DevelopersPage() {
       setLabel("");
       setSelectedScopes(["resources.read"]);
       await keysQuery.refetch();
-      setMsg({ tone: "ok", text: "API 密钥已生成，请立即复制保存（关闭后将不再显示明文）。" });
+      setMsg({ tone: "ok", text: "API 密钥已生成，请立即复制保存。" });
     });
     setSubmitting(false);
   };
@@ -148,7 +148,7 @@ export function DevelopersPage() {
   return (
     <DashboardShell
       title="开发者 API 与密钥"
-      subtitle={`${currentWs.name} · 管理开放接口访问密钥，按最小权限原则授权自动化调用`}
+      subtitle={`${currentWs.name} · 管理开放接口访问密钥`}
     >
       <div className="space-y-6">
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
@@ -176,9 +176,13 @@ export function DevelopersPage() {
         ) : null}
 
         {!isOwner ? (
-          <Alert tone="info" title="仅空间所有者可管理 API 密钥">
-            当前角色不具备查看、签发或撤销 API 密钥的权限。如需调用开放 API，请联系空间所有者。
-          </Alert>
+          <div className="dash-panel p-8">
+            <EmptyState
+              kind="forbidden"
+              title="仅空间所有者可管理 API 密钥"
+              description="当前角色不具备查看、签发或撤销 API 密钥的权限。如需调用开放 API，请联系空间所有者。"
+            />
+          </div>
         ) : (
           <>
             <section className="dash-panel space-y-4 p-6">
@@ -211,20 +215,20 @@ export function DevelopersPage() {
                   </Field>
                 </div>
 
-                <fieldset className="m-0 space-y-2.5 border-0 p-0">
+                <fieldset className="m-0 space-y-2 border-0 p-0">
                   <legend className="mb-2 block text-xs font-medium text-[var(--fg)]">
-                    最小权限范围（默认仅勾选读取权限）
+                    权限范围（按需勾选）
                   </legend>
-                  <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="divide-y divide-[var(--line)] rounded-[var(--radius-control)] border border-[var(--line)]">
                     {SCOPE_OPTIONS.map((opt) => {
                       const checked = selectedScopes.includes(opt.key);
                       return (
                         <label
                           key={opt.key}
-                          className={`flex cursor-pointer items-start gap-2.5 rounded-[var(--radius-control)] border p-3 transition-[border-color,background-color] duration-150 ${
+                          className={`flex cursor-pointer items-start gap-3 px-3.5 py-2.5 transition-colors duration-150 ${
                             checked
-                              ? "border-[color-mix(in_srgb,var(--brand)_42%,var(--line))] bg-[var(--brand-soft)]"
-                              : "border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--surface-subtle)]"
+                              ? "bg-[var(--brand-soft)]"
+                              : "bg-[var(--surface)] hover:bg-[var(--surface-subtle)]"
                           }`}
                         >
                           <input
@@ -233,14 +237,12 @@ export function DevelopersPage() {
                             checked={checked}
                             onChange={() => toggleScope(opt.key)}
                           />
-                          <span className="min-w-0 flex-1 space-y-1">
-                            <span className="flex flex-wrap items-center gap-1.5">
+                          <span className="min-w-0 flex-1">
+                            <span className="flex flex-wrap items-center gap-2">
                               <span className="text-sm font-medium text-[var(--fg)]">{opt.name}</span>
-                              <code className="lk-mono rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] font-normal text-[var(--muted)]">
-                                {opt.key}
-                              </code>
+                              <code className="lk-mono text-xs text-[var(--muted)]">{opt.key}</code>
                             </span>
-                            <span className="block text-xs leading-snug text-[var(--muted)]">{opt.desc}</span>
+                            <span className="mt-0.5 block text-xs text-[var(--muted)]">{opt.desc}</span>
                           </span>
                         </label>
                       );
@@ -337,7 +339,7 @@ export function DevelopersPage() {
         )}
 
         <section className="dash-panel space-y-3 p-6">
-          <h2 className="text-base font-semibold text-[var(--fg)]">快速调用示例（占位凭证）</h2>
+          <h2 className="text-base font-semibold text-[var(--fg)]">调用示例</h2>
           <pre className="lk-mono overflow-x-auto rounded-[var(--radius-control)] bg-[var(--surface-subtle)] p-4 text-xs leading-relaxed text-[var(--fg)]">
 {`curl -sS "https://<API_ORIGIN>/api/v1/workspaces/${wid}/resources?limit=20" \\
   -H "Authorization: Bearer <YOUR_API_KEY>" \\
@@ -367,7 +369,7 @@ export function DevelopersPage() {
           await runWithStepUp(async () => {
             await revokeApiKey(wid, target.id);
             await keysQuery.refetch();
-            setMsg({ tone: "ok", text: `已立即撤销密钥「${target.label}」。` });
+            setMsg({ tone: "ok", text: `已撤销密钥「${target.label}」。` });
           });
         }}
       />

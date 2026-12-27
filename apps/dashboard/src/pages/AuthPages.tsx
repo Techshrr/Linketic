@@ -458,7 +458,7 @@ export function AuthNextStepView({
 
   if (nextState === "mfa") {
     return (
-      <AuthLayout title="两步验证" subtitle="请输入验证器应用中的 6 位动态口令，或一个未使用的单次恢复码。">
+      <AuthLayout title="两步验证" subtitle="输入验证器中的 6 位验证码，或使用单次恢复码。">
         <form
           className="space-y-4"
           onSubmit={(e) => {
@@ -493,7 +493,7 @@ export function AuthNextStepView({
     return (
       <AuthLayout
         title={nextState === "supply_email" ? "补充并验证邮箱" : "确认服务条款"}
-        subtitle="首次使用第三方身份登录，需要确认平台条款并创建账号与唯一个人空间。"
+        subtitle="首次使用第三方账号登录，请确认服务条款以完成创建。"
       >
         <form
           className="space-y-4"
@@ -563,7 +563,7 @@ export function AuthNextStepView({
   }
 
   return (
-    <AuthLayout title="账号处于注销冷静期" subtitle="您可以撤销本次注销申请并恢复正常登录，或放弃登录保持注销流程。">
+    <AuthLayout title="账号处于注销冷静期" subtitle="账号正在注销冷静期内，您可以撤销申请以恢复正常登录。">
       <div className="space-y-4">
         {error ? <Alert tone="danger">{error}</Alert> : null}
         <Alert tone="warn" title="撤销注销后账号将立即恢复正常">
@@ -626,10 +626,10 @@ export function AuthLayout({
       </header>
 
       <main className="flex flex-1 items-center justify-center p-4 sm:p-8">
-        <div className="dash-auth-card space-y-6">
-          <header className="space-y-1.5">
+        <div className="dash-auth-card space-y-5">
+          <header className="space-y-1">
             <h1 className="text-2xl font-semibold tracking-tight text-[var(--fg)]">{title}</h1>
-            <p className="text-sm text-[var(--muted)]">{subtitle}</p>
+            <p className="text-sm leading-relaxed text-[var(--muted)]">{subtitle}</p>
           </header>
           {children}
           {footer ? (
@@ -851,7 +851,7 @@ export function LoginPage() {
   return (
     <AuthLayout
       title="登录 Linketic"
-      subtitle="使用邮箱密码或已绑定身份登录控制台。退出后不会自动弹回第三方登录。"
+      subtitle="使用邮箱密码或第三方账号登录控制台。"
       navAction="register"
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -866,8 +866,8 @@ export function LoginPage() {
     >
       <div className="space-y-4">
         {hasPendingHandoff ? (
-          <Alert tone="info" title="已接收来自官网的待确认草稿">
-            登录后将自动打开新建抽屉并预填草稿，确认后才会提交安全审核。
+          <Alert tone="info" title="已保留官网草稿">
+            登录后将自动打开新建抽屉并预填草稿，确认后再创建。
           </Alert>
         ) : null}
 
@@ -906,7 +906,7 @@ export function LoginPage() {
           </div>
 
           <div ref={passwordInputRef} className={fieldErrors.password ? "lk-field-invalid" : undefined}>
-            <Field label="登录密码" required autocomplete="current-password" help="支持粘贴与密码管理器自动填充" error={fieldErrors.password}>
+            <Field label="登录密码" required autocomplete="current-password" error={fieldErrors.password}>
               {(props) => (
                 <PasswordInput
                   {...props}
@@ -1018,7 +1018,7 @@ export function ForgotPasswordPage() {
   return (
     <AuthLayout
       title="找回密码"
-      subtitle="输入注册时使用的电子邮箱。出于安全考虑，系统对所有请求返回一致的中性说明。"
+      subtitle="输入注册邮箱，我们将向符合条件的账号发送重置链接。"
       footer={
         <Link to="/login" className="font-medium text-[var(--brand)]">
           返回登录
@@ -1150,7 +1150,7 @@ export function ResetPasswordPage() {
   return (
     <AuthLayout
       title="重置登录密码"
-      subtitle="本页加载时不会消费重置令牌。重置成功后所有旧设备会话将立即失效，MFA 设置保持不变。"
+      subtitle="设置新密码后，其他设备的登录状态将自动退出。"
       footer={
         <Link to="/login" className="font-medium text-[var(--brand)]">
           前往登录
@@ -1160,7 +1160,7 @@ export function ResetPasswordPage() {
       {done ? (
         <div className="space-y-4">
           <Alert tone="ok" title="密码已重置">
-            旧设备会话与旧重置令牌均已撤销，请使用新密码重新登录（如已开通 MFA，登录时仍需动态口令）。
+            密码已更新，其他设备会话已退出，请使用新密码重新登录。
           </Alert>
           <Link to="/login" className="lk-btn lk-btn-primary w-full no-underline">
             立即重新登录
@@ -1321,7 +1321,7 @@ export function GithubCallbackPage() {
     return (
       <AuthLayout
         title={nextStep === "supply_email" ? "补充邮箱完成授权" : "确认服务条款"}
-        subtitle="GitHub 回调已验证。完成以下确认后即可创建账号与个人空间。"
+        subtitle="确认服务条款后即可完成账号创建。"
       >
         <form className="space-y-4" onSubmit={handleFinishInline}>
           {error ? <Alert tone="danger">{error}</Alert> : null}
@@ -1359,7 +1359,7 @@ export function GithubCallbackPage() {
   }
 
   return (
-    <AuthLayout title="GitHub 登录回调" subtitle="受控回调页：已清除地址栏参数，禁止加载第三方资源。">
+    <AuthLayout title="GitHub 登录" subtitle="正在完成账号验证，请稍候。">
       <div className="space-y-4">
         {nextStep === "link_required" ? (
           <Alert tone="warn" title="需要手动绑定">

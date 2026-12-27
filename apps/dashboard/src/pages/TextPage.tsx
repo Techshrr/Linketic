@@ -205,7 +205,7 @@ export function TextPage() {
       );
       setCreated(res.data);
       idemKeyRef.current = createIdempotencyKey();
-      toast.ok(`文本分享已创建：${res.data.title || res.data.slug}`);
+      toast.ok("文本分享已创建");
     } catch (err) {
       const detail = formatApiError(err);
       setError(detail);
@@ -218,13 +218,9 @@ export function TextPage() {
   return (
     <DashboardShell
       title="文本与阅后即焚"
-      subtitle={`${currentWs.name} · 支持纯文本、Markdown、代码与 JSON（服务端 AES-256-GCM 加密存储）`}
+      subtitle={`${currentWs.name} · 加密文本与阅后即焚`}
     >
       <div className="space-y-6">
-        <Alert tone="warn" title="安全提示">
-          请勿在此处明文分享生产密码、API 私钥或长期访问令牌；服务端不保证防截屏。
-        </Alert>
-
         {created && statusMeta ? (
           <section className="dash-panel space-y-4 p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -391,11 +387,11 @@ export function TextPage() {
             ) : null}
 
             {jsonCheck && !jsonCheck.ok ? (
-              <Alert tone="warn" title="JSON 校验未通过（原稿已保留，不会自动覆盖）">
+              <Alert tone="warn" title="JSON 格式有误（原稿已保留）">
                 {jsonCheck.message}
               </Alert>
             ) : jsonCheck?.ok ? (
-              <Alert tone="ok">JSON 语法校验通过。</Alert>
+              <p className="text-xs text-[var(--ok)]">JSON 语法校验通过。</p>
             ) : null}
 
             <div data-active={burn ? "true" : "false"} className="dash-burn-card space-y-2.5 p-4">
@@ -449,26 +445,19 @@ export function TextPage() {
               fullWidth
               disabled={!canWrite || overLimit}
               pending={submitting}
-              loadingLabel="正在加密创建…"
+              loadingLabel="创建中…"
             >
               {burn ? "创建阅后即焚分享" : "创建文本分享"}
             </Button>
+            <p className="text-xs leading-relaxed text-[var(--muted)]">
+              请勿直接分享生产密码、API 私钥或长期访问令牌；平台无法阻止接收方本地复制或截屏。
+            </p>
           </form>
 
           {/* 右侧安全预览区 */}
           <section className="dash-panel flex flex-col overflow-hidden">
             <header className="flex items-center justify-between border-b border-[var(--line)] px-5 py-3.5">
-              <h2 className="text-sm font-semibold text-[var(--fg)]">
-                本地安全预览（
-                {format === "markdown"
-                  ? "Markdown 安全渲染"
-                  : format === "code"
-                    ? "代码片段"
-                    : format === "json"
-                      ? "JSON 格式"
-                      : "纯文本"}
-                ）
-              </h2>
+              <h2 className="text-sm font-semibold text-[var(--fg)]">实时预览</h2>
               <span className="lk-tabular text-xs text-[var(--muted)]">
                 {formatBytes(byteCount)}
               </span>

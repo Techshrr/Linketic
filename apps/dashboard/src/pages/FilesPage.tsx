@@ -239,7 +239,7 @@ export function FilesPage() {
         uploadedBytes: item.file.size,
         fileId: completed.file_id,
       });
-      setMsg({ tone: "ok", text: `文件「${item.file.name}」上传合并完成，正在等待安全扫描。通过前尚不可公开访问。` });
+      setMsg({ tone: "ok", text: `文件「${item.file.name}」已上传，正在安全扫描。` });
       void filesQuery.refetch();
     } catch (err) {
       if (cancelMapRef.current.get(item.localId)) {
@@ -285,8 +285,8 @@ export function FilesPage() {
         tone: created.data.review === "approved" ? "ok" : "warn",
         text:
           created.data.review === "approved"
-            ? "已创建公开文件分享链接，可复制下方多种格式。"
-            : "已创建文件分享资源，安全审核通过前尚不可公开访问。",
+            ? "文件分享链接已生成。"
+            : "分享已创建，通过安全审核后可公开访问。",
       });
     } catch (err) {
       setMsg({ tone: "danger", text: formatApiError(err) });
@@ -297,8 +297,8 @@ export function FilesPage() {
 
   return (
     <DashboardShell
-      title="文件存储与图床"
-      subtitle={`${currentWs.name} · 私有桶分片上传，物理扫描状态与公开分享状态严格分离`}
+      title="文件存储"
+      subtitle={`${currentWs.name} · 文件上传与分享管理`}
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-2">
@@ -510,7 +510,7 @@ export function FilesPage() {
         {/* 文件对象列表 */}
         <section className="dash-panel overflow-hidden">
           <div className="border-b border-[var(--line)] px-5 py-3.5">
-            <h2 className="text-base font-semibold text-[var(--fg)]">私有文件对象列表</h2>
+            <h2 className="text-base font-semibold text-[var(--fg)]">已上传文件</h2>
           </div>
           {filesQuery.isError ? (
             <div className="p-8">
@@ -531,7 +531,7 @@ export function FilesPage() {
             </div>
           ) : files.length === 0 ? (
             <div className="p-8">
-              <EmptyState kind="empty" title="还没有上传文件" description="上传后文件将先存私有桶并执行安全扫描，仅扫描通过后可创建公开直链。" />
+              <EmptyState kind="empty" title="还没有上传文件" description="上传的文件会先完成安全扫描，通过后即可生成公开分享链接。" />
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -540,7 +540,7 @@ export function FilesPage() {
                   <tr>
                     <th>文件名 / 类型</th>
                     <th>大小</th>
-                    <th>物理扫描状态</th>
+                    <th>安全扫描</th>
                     <th>上传时间</th>
                     <th className="text-right">操作</th>
                   </tr>
