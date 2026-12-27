@@ -11,6 +11,7 @@ Group={{RUN_GROUP}}
 WorkingDirectory={{INSTALL_ROOT}}
 EnvironmentFile={{ENV_FILE}}
 Environment=LINKETIC_DEPLOY_MODE=native
+Environment=WEB_DIST_DIR={{INSTALL_ROOT}}/static/web
 ExecStart={{INSTALL_ROOT}}/bin/core-api
 Restart=always
 RestartSec=3s

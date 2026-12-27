@@ -20,7 +20,7 @@
 | `linketic-v1.2.0-docker-bundle.tar.gz` | **Docker 编排配置包**（含 `linux/`、`bt/`、`1panel/` 三套独立编排、含 `s3.conf` 的反代模板与 `docker-ctl.sh`） | 宝塔 / 1Panel / 无面板 Docker |
 | `linketic-v1.2.0-docker-images-amd64.tar.gz` | **Docker 预编译应用镜像归档**（`linux/amd64`，无需现场编译） | 无镜像仓库或内网环境导入 |
 | `SHA256SUMS` / `SHA256SUMS.txt` | 官方校验摘要清单，用于确认文件完整未被篡改 | **所有路线必下** |
-| `Linketic-v1.2.0-中文站长使用手册.html` | 单文件离线手册（双击浏览器直接打开） | 离线查阅 |
+| `Linketic-v1.2.0-operator-manual-zh.html` | 单文件离线手册（稳定 ASCII 资产名，双击浏览器直接打开） | 离线查阅 |
 | ~~`Source code (zip / tar.gz)`~~ | GitHub 自动生成的源码快照 | **站长安装请忽略** |
 
 > **提示**：任何“最新版本”入口都必须核对到固定版本号 `v1.2.0` 和对应的 `SHA256SUMS` 校验值。
@@ -67,7 +67,10 @@ sudo mkdir -p /opt/linketic-pkg && sudo chmod 750 /opt/linketic-pkg
 4. **独立可复制命令**：
 
 ```bash
-cd /opt/linketic-pkg && sha256sum -c --ignore-missing SHA256SUMS
+# 下载全部资产到同一目录时推荐不加 --ignore-missing 严格校验：
+cd /opt/linketic-pkg && sha256sum -c SHA256SUMS
+# 若仅下载了单个压缩包，请加 --ignore-missing：
+# cd /opt/linketic-pkg && sha256sum -c --ignore-missing SHA256SUMS
 ```
 
    预期输出：`<文件名>: OK`。预计耗时：2–5 秒。

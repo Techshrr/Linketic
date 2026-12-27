@@ -7,6 +7,7 @@ param(
   [string]$Channel = "stable",
   [string]$Changelog = "版本升级与独立安装发布包",
   [switch]$IncludeStatic,
+  [switch]$IncludeManual,
   [ValidateSet("backward_compatible", "manual_db_restore_required")]
   [string]$SchemaCompatibility = "backward_compatible"
 )
@@ -198,7 +199,19 @@ with tarfile.open(archive, "w:gz") as tf:
 $PackPy | & $PyBin - $Stage $Archive
 if ($LASTEXITCODE -ne 0) { throw "打包 tar.gz 失败（Python tarfile）" }
 $Hash = (Get-FileHash -Algorithm SHA256 $Archive).Hash.ToLower()
-[System.IO.File]::WriteAllText((Join-Path $OutDir "SHA256SUMS"), "$Hash  $(Split-Path -Leaf $Archive)`n", [System.Text.UTF8Encoding]::new($false))
+$ShaLines = @("$Hash  $(Split-Path -Leaf $Archive)")
+if ($IncludeManual) {
+  $ManualName = "Linketic-v$Version-operator-manual-zh.html"
+  $ManualSrc = Join-Path $Root "dist\manual\$ManualName"
+  if (-not (Test-Path $ManualSrc)) {
+    throw "缺少离线手册产物 $ManualSrc，请先运行 node scripts/build-operator-manual.mjs"
+  }
+  $ManualDst = Join-Path $OutDir $ManualName
+  Copy-Item $ManualSrc $ManualDst -Force
+  $ManualHash = (Get-FileHash -Algorithm SHA256 $ManualDst).Hash.ToLower()
+  $ShaLines += "$ManualHash  $ManualName"
+}
+[System.IO.File]::WriteAllText((Join-Path $OutDir "SHA256SUMS"), ($ShaLines -join "`n") + "`n", [System.Text.UTF8Encoding]::new($false))
 Write-Host "构建完成: $Archive"
 Write-Host "版本: $Version (commit=$Commit, schema=v$MaxSchema)"
 Write-Host "SHA256: $Hash"
