@@ -21,6 +21,31 @@ export interface GoogleGisInitConfig {
   cancel_on_tap_outside?: boolean;
 }
 
+export interface GoogleTokenResponse {
+  access_token?: string;
+  token_type?: string;
+  expires_in?: number;
+  scope?: string;
+  error?: string;
+  error_description?: string;
+}
+
+export interface GoogleTokenClient {
+  requestAccessToken: (overrideConfig?: { prompt?: string }) => void;
+}
+
+export interface GoogleTokenClientConfig {
+  client_id: string;
+  scope: string;
+  callback: (resp: GoogleTokenResponse) => void;
+  error_callback?: (err: { type?: string; message?: string }) => void;
+}
+
+export interface GoogleGisOAuth2Api {
+  initTokenClient: (cfg: GoogleTokenClientConfig) => GoogleTokenClient;
+  revoke?: (accessToken: string, done?: () => void) => void;
+}
+
 export interface GoogleGisIdApi {
   initialize: (cfg: GoogleGisInitConfig) => void;
   renderButton: (el: HTMLElement, opts: Record<string, unknown>) => void;
@@ -31,6 +56,7 @@ export interface GoogleGisIdApi {
 export interface GoogleGisNamespace {
   accounts?: {
     id?: GoogleGisIdApi;
+    oauth2?: GoogleGisOAuth2Api;
   };
 }
 
@@ -52,6 +78,18 @@ export function isGoogleGisReady(): boolean {
   return typeof window !== "undefined" && Boolean(window.google?.accounts?.id);
 }
 
+/** 判断 Google Identity Services OAuth2 Token Client 是否已经可用 */
+export function isGoogleOAuth2Ready(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.google?.accounts?.oauth2?.initTokenClient === "function"
+  );
+}
+
+function isAnyGoogleApiReady(): boolean {
+  return isGoogleGisReady() || isGoogleOAuth2Ready();
+}
+
 /** 仅在明确失败时清理 DOM 中的 GIS 脚本节点，确保下一次重试为全新请求 */
 function removeFailedScript(script: HTMLScriptElement | null): void {
   if (!script) return;
@@ -69,7 +107,7 @@ function removeFailedScript(script: HTMLScriptElement | null): void {
  * - 之前失败：移除失败的 <script> 后重新加载。
  */
 export function loadGoogleGisScript(options: LoadGoogleGisOptions = {}): Promise<void> {
-  if (isGoogleGisReady()) {
+  if (isAnyGoogleApiReady()) {
     return Promise.resolve();
   }
   if (typeof document === "undefined") {
@@ -120,7 +158,7 @@ export function loadGoogleGisScript(options: LoadGoogleGisOptions = {}): Promise
 
     const handleLoad = () => {
       if (settled || !script) return;
-      if (!isGoogleGisReady()) {
+      if (!isAnyGoogleApiReady()) {
         fail(script, new Error("Google 登录脚本已加载，但未检测到有效接口"));
         return;
       }

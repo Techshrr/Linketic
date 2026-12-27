@@ -17,6 +17,7 @@ import {
   useFeedback,
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
+import { AnalyticsInsightBoard } from "../components/AnalyticsInsightBoard";
 import { QrCodeModal } from "../components/QrCodeModal";
 import {
   ApiError,
@@ -104,7 +105,7 @@ export function ResourceDetailPage() {
   const resource = detailQuery.data?.data;
   const etag = detailQuery.data?.etag ?? "";
 
-  const [tab, setTab] = useState<"overview" | "access" | "versions">("overview");
+  const [tab, setTab] = useState<"overview" | "access" | "versions" | "analytics">("overview");
   const [targetUrlInput, setTargetUrlInput] = useState("");
   const [titleInput, setTitleInput] = useState("");
   const [passwordInput, setPasswordInput] = useState("");
@@ -406,12 +407,13 @@ export function ResourceDetailPage() {
         ) : null}
 
         {/* 子标签切换 */}
-        <div className="flex flex-wrap gap-1 border-b border-[var(--line)] pb-2" role="tablist">
+        <div className="lk-segmented" role="tablist" aria-label="资源详情视图">
           {(
             [
               ["overview", "概览与地址"],
               ["access", "访问策略与路由"],
               ["versions", "历史版本"],
+              ["analytics", "访问统计"],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -419,12 +421,9 @@ export function ResourceDetailPage() {
               type="button"
               role="tab"
               aria-selected={tab === key}
+              data-active={tab === key ? "true" : undefined}
               onClick={() => setTab(key)}
-              className={
-                tab === key
-                  ? "lk-btn lk-btn-secondary lk-btn-sm border-[var(--brand)] text-[var(--brand)]"
-                  : "lk-btn lk-btn-ghost lk-btn-sm"
-              }
+              className="lk-segmented-item"
             >
               {label}
             </button>
@@ -752,6 +751,15 @@ export function ResourceDetailPage() {
               </div>
             )}
           </section>
+        ) : null}
+
+        {tab === "analytics" ? (
+          <AnalyticsInsightBoard
+            workspaceId={wid}
+            workspaceSlug={currentWorkspace.slug}
+            resourceId={resource.id}
+            canExport={false}
+          />
         ) : null}
       </div>
 

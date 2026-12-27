@@ -1,3 +1,4 @@
+import type { BrandAssets } from "@linketic/ui";
 import { getRuntimeConfig } from "./runtimeConfig";
 
 /**
@@ -10,6 +11,7 @@ export interface PublicMeta {
   stage?: string;
   deploy_mode?: "docker" | "native" | string;
   brand_name?: string;
+  brand_assets?: BrandAssets;
   allow_registration?: boolean;
   min_password_length?: number;
   auth_mode?: "live" | "local_fixture" | string;

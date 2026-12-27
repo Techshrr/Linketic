@@ -20,6 +20,198 @@ function toApiErr(response: Response, errorBody: unknown): ApiError {
   return new ApiError(response.status);
 }
 
+export interface AnalyticsInsightsInput {
+  from: string;
+  to: string;
+  interval?: "hour" | "day" | "month";
+  resource_id?: string;
+  domain_id?: string;
+  include_bots?: boolean;
+  time_zone?: string;
+}
+
+export interface InsightsEdgeNode {
+  code: string;
+  name_zh: string;
+  lat: number;
+  lng: number;
+}
+
+export interface InsightsTotals {
+  clicks: number;
+  views: number;
+  downloads: number;
+  total: number;
+  daily_uv_sum: number;
+  bytes: number;
+  status_events: number;
+  bot_events: number;
+  success_rate: number;
+}
+
+export interface InsightsTimeseriesPoint {
+  key: string;
+  clicks: number;
+  views: number;
+  downloads: number;
+  daily_uv_sum: number;
+  bytes: number;
+  blocked_or_denied: number;
+}
+
+export interface InsightsCountry {
+  code: string;
+  name_zh: string;
+  lat: number;
+  lng: number;
+  clicks: number;
+  views: number;
+  downloads: number;
+  total: number;
+  bytes: number;
+  share: number;
+}
+
+export interface InsightsProvince {
+  code: string;
+  name_zh: string;
+  lat: number;
+  lng: number;
+  total: number;
+  share: number;
+}
+
+export interface InsightsCityBucket {
+  key: string;
+  clicks?: number;
+  views?: number;
+  downloads?: number;
+  daily_uv_sum?: number;
+  bytes?: number;
+}
+
+export interface InsightsShareBucket {
+  key: string;
+  label: string;
+  count: number;
+  share: number;
+}
+
+export interface InsightsTopResource {
+  resource_id: string;
+  title: string;
+  slug: string;
+  kind: string;
+  clicks: number;
+  views: number;
+  downloads: number;
+  total: number;
+  bytes: number;
+}
+
+export interface InsightsRecentEvent {
+  event_id: string;
+  occurred_at: string;
+  resource_id: string;
+  title: string;
+  slug: string;
+  kind: string;
+  event_type: string;
+  outcome: string;
+  http_status: number;
+  country: string;
+  country_zh: string;
+  region: string;
+  city: string;
+  device: string;
+  browser: string;
+  is_bot: boolean;
+}
+
+export interface AnalyticsInsightsResult {
+  as_of: string;
+  edge_node: InsightsEdgeNode;
+  totals: InsightsTotals;
+  timeseries: InsightsTimeseriesPoint[];
+  countries: InsightsCountry[];
+  cn_provinces: InsightsProvince[];
+  cities: InsightsCityBucket[];
+  outcomes: InsightsShareBucket[];
+  devices: InsightsShareBucket[];
+  oses: InsightsShareBucket[];
+  browsers: InsightsShareBucket[];
+  referers: InsightsShareBucket[];
+  utm_sources: InsightsShareBucket[];
+  top_resources: InsightsTopResource[];
+  recent_events: InsightsRecentEvent[];
+}
+
+function asNum(v: unknown, fallback = 0): number {
+  return typeof v === "number" && Number.isFinite(v) ? v : fallback;
+}
+
+function asStr(v: unknown, fallback = ""): string {
+  return typeof v === "string" ? v : fallback;
+}
+
+function asArr<T>(v: unknown): T[] {
+  return Array.isArray(v) ? (v as T[]) : [];
+}
+
+export async function queryAnalyticsInsights(
+  wid: string,
+  input: AnalyticsInsightsInput,
+  signal?: AbortSignal,
+): Promise<AnalyticsInsightsResult> {
+  const csrf = await ensureCsrf();
+  const { data, error, response } = await apiClient.POST("/workspaces/{wid}/analytics/insights", {
+    params: {
+      path: { wid },
+      header: { "Idempotency-Key": createIdempotencyKey(), "X-CSRF-Token": csrf },
+    },
+    body: input,
+    signal,
+  });
+  if (error || !data) throw toApiErr(response, error);
+
+  const raw = data as Record<string, unknown>;
+  const edgeRaw = (raw.edge_node ?? {}) as Record<string, unknown>;
+  const totalsRaw = (raw.totals ?? {}) as Record<string, unknown>;
+
+  return {
+    as_of: asStr(raw.as_of),
+    edge_node: {
+      code: asStr(edgeRaw.code, "HKG"),
+      name_zh: asStr(edgeRaw.name_zh, "边缘分发节点"),
+      lat: asNum(edgeRaw.lat, 22.3193),
+      lng: asNum(edgeRaw.lng, 114.1694),
+    },
+    totals: {
+      clicks: asNum(totalsRaw.clicks),
+      views: asNum(totalsRaw.views),
+      downloads: asNum(totalsRaw.downloads),
+      total: asNum(totalsRaw.total),
+      daily_uv_sum: asNum(totalsRaw.daily_uv_sum),
+      bytes: asNum(totalsRaw.bytes),
+      status_events: asNum(totalsRaw.status_events),
+      bot_events: asNum(totalsRaw.bot_events),
+      success_rate: asNum(totalsRaw.success_rate, 100),
+    },
+    timeseries: asArr<InsightsTimeseriesPoint>(raw.timeseries),
+    countries: asArr<InsightsCountry>(raw.countries),
+    cn_provinces: asArr<InsightsProvince>(raw.cn_provinces),
+    cities: asArr<InsightsCityBucket>(raw.cities),
+    outcomes: asArr<InsightsShareBucket>(raw.outcomes),
+    devices: asArr<InsightsShareBucket>(raw.devices),
+    oses: asArr<InsightsShareBucket>(raw.oses),
+    browsers: asArr<InsightsShareBucket>(raw.browsers),
+    referers: asArr<InsightsShareBucket>(raw.referers),
+    utm_sources: asArr<InsightsShareBucket>(raw.utm_sources),
+    top_resources: asArr<InsightsTopResource>(raw.top_resources),
+    recent_events: asArr<InsightsRecentEvent>(raw.recent_events),
+  };
+}
+
 export async function queryAnalyticsSummary(
   wid: string,
   input: StatsQueryInput,

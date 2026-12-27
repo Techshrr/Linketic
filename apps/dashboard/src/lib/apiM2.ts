@@ -359,6 +359,21 @@ export async function markNotificationRead(id: string): Promise<void> {
   if (error) throw toApiErr(response, error);
 }
 
+export async function markAllNotificationsRead(): Promise<{ ok: boolean; updated: number }> {
+  const csrf = await ensureCsrf();
+  const { data, error, response } = await apiClient.POST("/me/notifications/read-all", {
+    params: {
+      header: { "Idempotency-Key": createIdempotencyKey(), "X-CSRF-Token": csrf },
+    },
+  });
+  if (error) throw toApiErr(response, error);
+  const raw = (data ?? {}) as { ok?: unknown; updated?: unknown };
+  return {
+    ok: raw.ok !== false,
+    updated: typeof raw.updated === "number" ? raw.updated : 0,
+  };
+}
+
 export async function getNotificationPreferences(signal?: AbortSignal): Promise<string[]> {
   const { data, error, response } = await apiClient.GET("/me/preferences", { signal });
   if (error || !data) throw toApiErr(response, error);
