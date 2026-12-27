@@ -992,7 +992,6 @@ func (s *Service) ApplyLegalVars(md string, lv LegalValue) string {
 			out = strings.ReplaceAll(out, "{{"+k+"}}", v)
 		}
 	}
-	out = legalTokenRe.ReplaceAllString(out, "（相关细则待平台完善说明）")
 	return out
 }
 

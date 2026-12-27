@@ -616,7 +616,7 @@ export function PlansSettingsPage() {
                           <div key={lf.key} className="space-y-1.5">
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-xs font-medium text-[var(--fg)]">{lf.label}</span>
-                              <label className="flex cursor-pointer items-center gap-1 text-xs text-[var(--muted)]">
+                              <label className="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap text-xs text-[var(--muted)]">
                                 <input
                                   type="checkbox"
                                   disabled={!canEdit}
@@ -680,8 +680,8 @@ export function PlansSettingsPage() {
                               </div>
                             </div>
                             {!isUnlimited ? (
-                              <p className="lk-tabular text-[11px] text-[var(--muted)]">
-                                精确值：{numericBytes.toLocaleString()} 字节（十进制）
+                              <p className="lk-tabular whitespace-nowrap text-[11px] text-[var(--muted)]">
+                                {numericBytes.toLocaleString()} 字节
                               </p>
                             ) : null}
                           </div>
@@ -691,7 +691,7 @@ export function PlansSettingsPage() {
                         <div key={lf.key} className="space-y-1.5">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-xs font-medium text-[var(--fg)]">{lf.label}</span>
-                            <label className="flex cursor-pointer items-center gap-1 text-xs text-[var(--muted)]">
+                            <label className="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap text-xs text-[var(--muted)]">
                               <input
                                 type="checkbox"
                                 disabled={!canEdit}

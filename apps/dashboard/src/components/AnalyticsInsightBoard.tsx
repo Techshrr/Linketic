@@ -657,7 +657,7 @@ export function AnalyticsInsightBoard({
                   </p>
                 </div>
                 <span className="lk-tabular shrink-0 rounded-full border border-[var(--line)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] text-[var(--muted)]">
-                  {data.countries.length} 个地区
+                  {data.countries.filter((c) => c.location_known !== false && (c.code || "").toUpperCase() !== "UNKNOWN").length} 个地区
                 </span>
               </div>
               <GlobeTrafficMap

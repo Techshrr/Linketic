@@ -110,6 +110,7 @@ var (
 	}
 	// 仅封禁本地回环与 .test 占位域名；绝不硬编码封禁正式域名 *.linketic.com。
 	reResidualForbidden = regexp.MustCompile(`(?i)(https?://(?:localhost|127\.0\.0\.1)(?::\d+)?|\b(?:www|app|admin)\.linketic\.test\b|\bs\.gojet\.test\b|\bf\.content\.test\b|\bcname\.edge\.test\b|https?://[a-z0-9.-]+\.test\b)`)
+	reRelativeAppHref   = regexp.MustCompile(`href="/(register|login|forgot-password|reset-password|verify-email|tickets)([/?#"'])`)
 )
 
 // resolveStaticScanRoots 在传入安装根目录（如 /opt/linketic）时仅返回存在的 web/dashboard/admin 静态子目录，
@@ -268,6 +269,9 @@ func cmdRenderSite(args []string) error {
 				orig := string(raw)
 				updated := applyReplacements(orig, filteredPairs)
 				if ext == ".html" || ext == ".htm" {
+					if st.AppOrigin != "" {
+						updated = reRelativeAppHref.ReplaceAllString(updated, `href="`+st.AppOrigin+`/$1$2`)
+					}
 					updated = ensureRuntimeConfigScript(updated)
 					updated = updateHTMLMetaData(updated, st)
 				}

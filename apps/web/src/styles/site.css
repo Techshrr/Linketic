@@ -278,6 +278,22 @@ body:not(.has-hero-stage) .site-main {
   height: 6px;
   border-radius: 999px;
   flex: none;
+  display: inline-block;
+}
+
+@media (max-width: 639px) {
+  .site-banner-inner {
+    flex-wrap: nowrap;
+    text-align: left;
+    justify-content: flex-start;
+    padding-right: 26px;
+  }
+
+  .site-banner-text {
+    min-width: 0;
+    flex: 1 1 auto;
+    line-height: 1.4;
+  }
 }
 
 .site-banner-dot.is-warn {
