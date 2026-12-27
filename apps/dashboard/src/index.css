@@ -564,8 +564,8 @@
     position: relative;
     border-radius: 12px;
     background:
-      radial-gradient(ellipse 74% 72% at 50% 50%, rgba(37, 99, 235, 0.12), rgba(235, 241, 250, 0.85) 68%, #e4ebf6 100%);
-    border: 1px solid rgba(15, 23, 42, 0.085);
+      radial-gradient(ellipse 68% 68% at 50% 50%, rgba(147, 197, 253, 0.26), rgba(239, 245, 255, 0.88) 62%, #f4f7fc 100%);
+    border: 1px solid rgba(15, 23, 42, 0.075);
     overflow: hidden;
   }
 

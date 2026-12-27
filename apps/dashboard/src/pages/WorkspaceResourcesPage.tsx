@@ -333,7 +333,7 @@ export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageP
         </span>
       );
     }
-    return <CopyField value={item.short_url} copyLabel="复制" copiedLabel="已复制" />;
+    return <CopyField value={item.short_url} copyLabel="复制" copiedLabel="已复制" className="w-full" />;
   };
 
   const columns: DataTableColumn<ResourceItem>[] = [
@@ -341,7 +341,7 @@ export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageP
       key: "title",
       header: "标题 / 别名",
       render: (item) => (
-        <div className="max-w-[220px]">
+        <div className="min-w-[160px] max-w-[220px]">
           <Link
             to="/w/$slug/resources/$id"
             params={{ slug: currentWorkspace.slug, id: item.id }}
@@ -356,7 +356,7 @@ export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageP
     {
       key: "short_url",
       header: "短网址",
-      render: (item) => <div className="min-w-[300px] max-w-[380px]">{renderCopyAction(item)}</div>,
+      render: (item) => <div className="min-w-[380px] max-w-[460px]">{renderCopyAction(item)}</div>,
     },
     {
       key: "status",
@@ -462,8 +462,66 @@ export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageP
       subtitle={`${currentWorkspace.name}（${formatRoleLabel(currentWorkspace.role)}）`}
       actions={
         <div className="flex w-full flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="w-full sm:w-64">
+          {/* 第一行：筛选状态提示与主操作按钮组，避免 1440px 下孤零零折行 */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex min-w-0 items-center gap-2 text-xs text-[var(--muted)]">
+              <span className="font-medium text-[var(--fg)]">筛选条件</span>
+              <span className="lk-tabular">本页 {items.length} 条</span>
+              {hasFilters ? (
+                <button
+                  type="button"
+                  className="text-xs font-medium text-[var(--brand)] hover:underline"
+                  onClick={() => {
+                    setRawKeyword("");
+                    setDebouncedKeyword("");
+                    if (!isLinksMode) setKindFilter("");
+                    setStatusFilter("");
+                    setDomainFilter("");
+                    setTagFilter("");
+                    setFolderFilter("");
+                  }}
+                >
+                  清空筛选
+                </button>
+              ) : null}
+            </div>
+
+            <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!canWrite}
+                onClick={() => setCsvOpen(true)}
+              >
+                CSV 导入
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setTaxonomyOpen((v) => !v)}
+              >
+                标签/文件夹
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                leadingIcon="create"
+                className="flex-1 sm:flex-none"
+                disabled={!canWrite}
+                onClick={() => {
+                  setHandoffTargetUrl("");
+                  setHandoffNotice(null);
+                  setDrawerOpen(true);
+                }}
+              >
+                {isLinksMode ? "新建短链接" : "新建短网址"}
+              </Button>
+            </div>
+          </div>
+
+          {/* 第二行：搜索与多维筛选控件统一齐排 */}
+          <div className="flex flex-wrap items-center gap-2 rounded-[12px] border border-[var(--line)] bg-[var(--surface)]/75 p-2.5">
+            <div className="w-full min-w-[200px] sm:flex-1 sm:max-w-xs">
               <TextInput
                 type="search"
                 aria-label={isLinksMode ? "搜索短链接" : "搜索资源"}
@@ -559,38 +617,6 @@ export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageP
                   <option key={f.id} value={f.id}>{f.name}</option>
                 ))}
               </Select>
-            </div>
-
-            <div className="ml-auto flex w-full items-center gap-2 sm:w-auto">
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={!canWrite}
-                onClick={() => setCsvOpen(true)}
-              >
-                CSV 导入
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setTaxonomyOpen((v) => !v)}
-              >
-                标签/文件夹
-              </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                leadingIcon="create"
-                className="flex-1 sm:flex-none"
-                disabled={!canWrite}
-                onClick={() => {
-                  setHandoffTargetUrl("");
-                  setHandoffNotice(null);
-                  setDrawerOpen(true);
-                }}
-              >
-                {isLinksMode ? "新建短链接" : "新建短网址"}
-              </Button>
             </div>
           </div>
         </div>

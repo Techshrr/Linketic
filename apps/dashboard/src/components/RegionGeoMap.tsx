@@ -599,8 +599,8 @@ export function RegionGeoMap({
                     <div>
                       <div className="text-[10.5px] text-[var(--muted)]">点击 / 浏览 / 下载</div>
                       <div className="font-medium text-[var(--fg)]">
-                        {detailSnapshot.clicks} / {detailSnapshot.views ?? 0} /{" "}
-                        {detailSnapshot.downloads ?? 0}
+                        {detailSnapshot.clicks.toLocaleString()} / {(detailSnapshot.views ?? 0).toLocaleString()} /{" "}
+                        {(detailSnapshot.downloads ?? 0).toLocaleString()}
                       </div>
                     </div>
                   ) : null}

@@ -42,29 +42,29 @@ function detectWebGLSupport(): boolean {
   }
 }
 
-/** 明暗双主题高对比球体调色板（浅色模式采用深海蓝质感球体，绝不发白） */
+/** 明暗双主题高对比球体调色板（浅色模式采用通透深海蓝宝石质感，深色模式维持锐利冷蓝对比） */
 function getCobeThemeConfig(isDark: boolean) {
   if (isDark) {
     return {
       dark: 1,
       diffuse: 1.25,
-      baseColor: [0.10, 0.15, 0.26] as [number, number, number],
-      mapBrightness: 6.5,
-      mapBaseBrightness: 0.04,
-      glowColor: [0.16, 0.30, 0.60] as [number, number, number],
+      baseColor: [0.11, 0.17, 0.30] as [number, number, number],
+      mapBrightness: 7.4,
+      mapBaseBrightness: 0.05,
+      glowColor: [0.18, 0.34, 0.66] as [number, number, number],
       markerColor: [0.35, 0.72, 1.0] as [number, number, number],
       selectedMarkerColor: [0.48, 0.90, 1.0] as [number, number, number],
     };
   }
   return {
-    dark: 0.9,
-    diffuse: 1.35,
-    baseColor: [0.09, 0.16, 0.30] as [number, number, number],
-    mapBrightness: 7.2,
-    mapBaseBrightness: 0.06,
-    glowColor: [0.76, 0.85, 0.98] as [number, number, number],
-    markerColor: [0.22, 0.62, 1.0] as [number, number, number],
-    selectedMarkerColor: [0.98, 0.75, 0.24] as [number, number, number],
+    dark: 0.65,
+    diffuse: 1.5,
+    baseColor: [0.16, 0.30, 0.56] as [number, number, number],
+    mapBrightness: 9,
+    mapBaseBrightness: 0.14,
+    glowColor: [0.80, 0.89, 1.0] as [number, number, number],
+    markerColor: [0.98, 0.62, 0.14] as [number, number, number],
+    selectedMarkerColor: [1.0, 0.84, 0.28] as [number, number, number],
   };
 }
 
@@ -377,7 +377,7 @@ export function GlobeTrafficMap({
         markerColor: palette.markerColor,
         glowColor: palette.glowColor,
         markerElevation: 0.025,
-        scale: 1.0,
+        scale: 0.9,
         markers,
       });
     } catch {
@@ -537,12 +537,14 @@ export function GlobeTrafficMap({
       >
         {webglAvailable ? (
           <>
-            <canvas
-              ref={canvasRef}
-              className="aspect-square h-full max-h-[304px] w-auto max-w-full cursor-grab touch-none active:cursor-grabbing"
-              role="img"
-              aria-label="全球访客分布 3D 交互地球仪，支持拖拽旋转查看各地区访问热点"
-            />
+            <div className="flex h-full w-full items-center justify-center overflow-hidden p-1">
+              <canvas
+                ref={canvasRef}
+                className="mx-auto block aspect-square h-full max-h-[300px] w-auto max-w-full cursor-grab touch-none active:cursor-grabbing"
+                role="img"
+                aria-label="全球访客分布 3D 交互地球仪，支持拖拽旋转查看各地区访问热点"
+              />
+            </div>
 
             <button
               type="button"
