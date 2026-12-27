@@ -383,7 +383,7 @@ export function TextPage() {
             </Field>
 
             {overLimit ? (
-              <Alert tone="danger">已超出字符数或 400 KiB UTF-8 字节上限，请精简后再提交。</Alert>
+              <Alert tone="danger">已超出字符数或 400 KB UTF-8 字节上限，请精简后再提交。</Alert>
             ) : null}
 
             {jsonCheck && !jsonCheck.ok ? (

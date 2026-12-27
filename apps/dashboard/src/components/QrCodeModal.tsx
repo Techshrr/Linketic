@@ -196,15 +196,15 @@ export function QrCodeModal({ open, onClose, shortUrl, slug }: QrCodeModalProps)
         </div>
 
         <div className="mt-4 space-y-4">
-          <div className="flex justify-center rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] p-4">
+          <div className="flex justify-center py-2">
             {svgMarkup ? (
               <img
                 src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMarkup)}`}
                 alt={`短链 ${shortUrl} 二维码预览`}
-                className="h-52 w-52 rounded bg-white p-1"
+                className="h-52 w-52 rounded-xl border border-[var(--line)] bg-white p-1.5 shadow-[var(--shadow-xs)]"
               />
             ) : (
-              <div className="flex h-52 w-52 items-center justify-center text-xs text-[var(--muted)]">
+              <div className="flex h-52 w-52 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface-subtle)] text-xs text-[var(--muted)]">
                 正在生成二维码…
               </div>
             )}

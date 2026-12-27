@@ -1,6 +1,5 @@
 import type { ComponentType, ButtonHTMLAttributes } from "react";
 import {
-  ArrowRight,
   Bell,
   ChartNoAxesCombined,
   Check,
@@ -88,7 +87,6 @@ export const ICON_MAP = {
   external: ExternalLink,
   settings: Settings,
   history: History,
-  arrowRight: ArrowRight,
   sparkles: Sparkles,
   layers: Layers,
   sun: Sun,
@@ -160,7 +158,6 @@ export function IconButton({
 }
 
 export {
-  ArrowRight,
   Link2,
   File,
   FileText,

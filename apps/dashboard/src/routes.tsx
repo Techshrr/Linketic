@@ -717,6 +717,10 @@ function RegisterPage() {
       nextErrs.email = "请输入电子邮箱。";
       triggerShake(emailRef.current);
       firstInvalid = firstInvalid ?? (emailRef.current?.querySelector("input") ?? null);
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmedEmail)) {
+      nextErrs.email = "请输入有效的电子邮箱格式，例如 name@example.com。";
+      triggerShake(emailRef.current);
+      firstInvalid = firstInvalid ?? (emailRef.current?.querySelector("input") ?? null);
     }
     if (!pwEval.valid) {
       nextErrs.password = pwEval.reason || `密码需至少 ${minPwLen} 位且同时包含大小写字母、数字与特殊符号。`;
@@ -887,10 +891,10 @@ function RegisterPage() {
           </Link>
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-3">
           {notice ? <Alert tone="info">{notice}</Alert> : null}
 
-          <form className="space-y-4" onSubmit={onSubmit} noValidate>
+          <form className="space-y-3" onSubmit={onSubmit} noValidate>
           {policyError ? (
             <Alert tone="warn" title="加载法律版本失败">
               {policyError}

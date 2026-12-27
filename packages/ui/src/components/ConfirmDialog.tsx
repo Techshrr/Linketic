@@ -15,6 +15,8 @@ export interface ConfirmDialogProps {
   impact?: ReactNode;
   /** 是否可撤销（会在说明区显式标注） */
   reversible?: boolean;
+  /** 可选自定义可撤销说明文案（避免注销等场景误用「回收站恢复」） */
+  reversibleNote?: string;
   tone?: "default" | "warn" | "danger";
   confirmLabel?: string;
   cancelLabel?: string;
@@ -35,6 +37,7 @@ export function ConfirmDialog({
   description,
   impact,
   reversible,
+  reversibleNote,
   tone = "default",
   confirmLabel = "确认操作",
   cancelLabel = "取消",
@@ -154,7 +157,7 @@ export function ConfirmDialog({
             {reversible !== undefined ? (
               <div style={{ marginTop: impact ? 6 : 0, color: "var(--muted)" }}>
                 {reversible
-                  ? "此操作可撤销，后续可在回收站或历史记录中恢复。"
+                  ? reversibleNote ?? "此操作可撤销，后续可在回收站或历史记录中恢复。"
                   : "此操作不可撤销，请确认目标与影响范围后再继续。"}
               </div>
             ) : null}

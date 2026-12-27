@@ -45,6 +45,9 @@ import {
 } from "../lib/apiM2";
 import { useAuth } from "../lib/auth";
 import { loadGoogleGisScript } from "../lib/googleGis";
+import { SiteStatusBanners } from "../components/DashboardShell";
+
+const EMAIL_FORMAT_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 function GoogleIcon() {
   return (
@@ -543,11 +546,12 @@ export function AuthLayout({
 
   return (
     <div className="dash-auth-shell">
+      <SiteStatusBanners meta={meta} />
       <header className="dash-auth-header">
-        <BrandMark href={webOrigin || "/login"} suffix="控制台" />
-        <div className="flex items-center gap-2">
+        <BrandMark href={webOrigin || "/login"} suffix="控制台" size="sm" />
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           {webOrigin ? (
-            <a href={webOrigin} className="lk-btn lk-btn-ghost lk-btn-sm whitespace-nowrap no-underline">
+            <a href={webOrigin} className="lk-btn lk-btn-ghost lk-btn-sm hidden whitespace-nowrap no-underline sm:inline-flex">
               返回官网
             </a>
           ) : null}
@@ -564,9 +568,9 @@ export function AuthLayout({
         </div>
       </header>
 
-      <main className="relative flex flex-1 items-center justify-center p-4 sm:p-8">
+      <main className="relative flex flex-1 items-center justify-center p-4 sm:p-6">
         <div className="dash-auth-frame">
-          <div className="dash-auth-card space-y-5">
+          <div className="dash-auth-card space-y-4">
             <header className="space-y-1.5">
               <h1 className="text-[22px] font-semibold tracking-tight text-[var(--fg)]">{title}</h1>
               <p className="text-[13.5px] leading-relaxed text-[var(--muted)]">{subtitle}</p>
@@ -673,6 +677,10 @@ export function LoginPage() {
 
     if (!email.trim()) {
       nextFieldErrors.email = "请输入电子邮箱。";
+      triggerShake(emailInputRef.current);
+      firstInvalidEl = firstInvalidEl ?? (emailInputRef.current?.querySelector("input") ?? null);
+    } else if (!EMAIL_FORMAT_RE.test(email.trim())) {
+      nextFieldErrors.email = "请输入有效的电子邮箱格式，例如 name@example.com。";
       triggerShake(emailInputRef.current);
       firstInvalidEl = firstInvalidEl ?? (emailInputRef.current?.querySelector("input") ?? null);
     }
@@ -932,6 +940,10 @@ export function ForgotPasswordPage() {
       nextErrs.email = "请输入电子邮箱。";
       triggerShake(emailRef.current);
       firstInvalid = firstInvalid ?? (emailRef.current?.querySelector("input") ?? null);
+    } else if (!EMAIL_FORMAT_RE.test(email.trim())) {
+      nextErrs.email = "请输入有效的电子邮箱格式，例如 name@example.com。";
+      triggerShake(emailRef.current);
+      firstInvalid = firstInvalid ?? (emailRef.current?.querySelector("input") ?? null);
     }
     if (!captchaReady) {
       nextErrs.captcha = "请输入 4 位验证码。";
@@ -959,7 +971,7 @@ export function ForgotPasswordPage() {
   return (
     <AuthLayout
       title="找回密码"
-      subtitle="输入注册邮箱，我们将向符合条件的账号发送重置链接。"
+      subtitle="输入注册邮箱，我们将向符合条件的账号发送重置说明。"
       footer={
         <Link to="/login" className="font-medium text-[var(--brand)]">
           返回登录

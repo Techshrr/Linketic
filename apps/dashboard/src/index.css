@@ -124,8 +124,9 @@
 
   .dash-nav {
     flex: 1;
+    min-height: 0;
     overflow-y: auto;
-    padding: 4px 10px 12px;
+    padding: 4px 10px 10px;
     display: flex;
     flex-direction: column;
     gap: 1px;
@@ -136,24 +137,31 @@
     font-weight: 600;
     letter-spacing: 0.02em;
     color: color-mix(in srgb, var(--muted) 86%, transparent);
-    padding: 12px 10px 4px;
+    padding: 8px 10px 3px;
+  }
+
+  .dash-nav-group-divider {
+    display: none;
+    height: 1px;
+    margin: 6px 8px;
+    background: var(--line);
   }
 
   .dash-nav-group-label:first-child {
-    padding-top: 4px;
+    padding-top: 2px;
   }
 
   .dash-nav-link {
     position: relative;
     display: flex;
     align-items: center;
-    gap: 10px;
-    min-height: 34px;
+    gap: 9px;
+    min-height: 31px;
     padding: 0 10px;
     border-radius: 8px;
     border: 1px solid transparent;
     color: var(--muted);
-    font-size: 13.5px;
+    font-size: 13px;
     font-weight: 500;
     text-decoration: none;
     transition:
@@ -439,50 +447,33 @@
     border-bottom-color: rgba(255, 255, 255, 0.07);
   }
 
-  /* Dub / Clerk 风格 Framed 外画框包裹纯白内卡 */
+  /* 精致单层立体认证卡（拆除多余外套娃边框） */
   .dash-auth-frame {
     position: relative;
     width: 100%;
-    max-width: 472px;
-    padding: 6px;
-    border-radius: 20px;
-    border: 1px solid rgba(15, 23, 42, 0.09);
-    background: rgba(255, 255, 255, 0.56);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.88),
-      0 24px 60px -24px rgba(15, 23, 42, 0.18),
-      0 6px 16px -6px rgba(15, 23, 42, 0.07);
-    -webkit-backdrop-filter: blur(10px);
-    backdrop-filter: blur(10px);
-  }
-
-  [data-theme="dark"] .dash-auth-frame {
-    border-color: rgba(255, 255, 255, 0.09);
-    background: rgba(255, 255, 255, 0.035);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.08),
-      0 28px 68px -20px rgba(0, 0, 0, 0.8),
-      0 6px 18px -6px rgba(0, 0, 0, 0.45);
+    max-width: 448px;
   }
 
   .dash-auth-card {
     position: relative;
     width: 100%;
     background: #ffffff;
-    border: 1px solid rgba(15, 23, 42, 0.085);
-    border-radius: 14px;
+    border: 1px solid rgba(15, 23, 42, 0.09);
+    border-radius: 16px;
     box-shadow:
       inset 0 1px 0 rgba(255, 255, 255, 0.96),
-      0 2px 6px rgba(15, 23, 42, 0.04);
-    padding: 30px 30px 28px;
+      0 20px 50px -22px rgba(15, 23, 42, 0.16),
+      0 4px 14px -4px rgba(15, 23, 42, 0.06);
+    padding: 24px 26px 22px;
   }
 
   [data-theme="dark"] .dash-auth-card {
     background: #101319;
-    border-color: rgba(255, 255, 255, 0.085);
+    border-color: rgba(255, 255, 255, 0.09);
     box-shadow:
       inset 0 1px 0 rgba(255, 255, 255, 0.065),
-      0 2px 8px rgba(0, 0, 0, 0.35);
+      0 24px 60px -20px rgba(0, 0, 0, 0.72),
+      0 4px 14px -4px rgba(0, 0, 0, 0.4);
   }
 
   /* 统一高质感社交按钮（同行等宽、深色图标清晰无白底、零缩放模糊） */
@@ -726,6 +717,10 @@
       display: none;
     }
 
+    .dash-nav-group-divider {
+      display: block;
+    }
+
     .dash-nav-link {
       justify-content: center;
       padding: 0;
@@ -778,6 +773,20 @@
     .dash-sidebar-footer-text,
     .dash-ws-switcher-wrap {
       display: initial;
+    }
+
+    .dash-nav-group-divider {
+      display: none;
+    }
+
+    .dash-sidebar[data-open="false"] {
+      pointer-events: none;
+      visibility: hidden;
+    }
+
+    .dash-sidebar[data-open="true"] {
+      pointer-events: auto;
+      visibility: visible;
     }
 
     .dash-nav-link {

@@ -92,9 +92,13 @@
 }
 
 .lk-icon-btn:active:not(:disabled) {
-  background: var(--surface-subtle);
-  border-color: var(--line-strong);
-  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.12);
+  background: color-mix(in srgb, var(--surface-subtle) 65%, transparent);
+  border-color: var(--line);
+}
+
+.lk-icon-btn:focus:not(:focus-visible) {
+  background: transparent;
+  outline: none;
 }
 
 .lk-icon-btn:disabled {
@@ -204,14 +208,14 @@
   display: inline-block;
 }
 
-/* 未填满必填项时的克制主按钮外观（仍保持可点击，触发缺失项抖动提醒） */
+/* 必填未完但仍可点击提交触发校验提示，保持清晰主色外观（避免伪禁用误导） */
 .lk-btn-incomplete {
-  opacity: 0.76;
+  opacity: 1;
   cursor: pointer;
 }
 
 .lk-btn-incomplete:hover:not(:disabled):not([aria-disabled="true"]) {
-  opacity: 0.9;
+  opacity: 1;
 }
 
 /* 校验失败轻柔阻尼横向抖动 */
@@ -1146,8 +1150,13 @@
 }
 
 .lk-password-toggle:active:not(:disabled) {
-  background: var(--surface-hover);
+  background: transparent;
   color: var(--fg);
+}
+
+.lk-password-toggle:focus:not(:focus-visible) {
+  background: transparent;
+  outline: none;
 }
 
 .lk-password-toggle:disabled {
@@ -1235,7 +1244,7 @@
 }
 
 .lk-pw-check-icon {
-  opacity: 0.35;
+  opacity: 0.52;
   transition: opacity 160ms var(--ease-out), color 160ms var(--ease-out);
 }
 

@@ -1266,7 +1266,7 @@ export function TicketDetailPage() {
                   <div className="grid grid-cols-2 gap-2">
                     <Button
                       size="sm"
-                      variant="primary"
+                      variant={ticket.status === "pending_approval" ? "primary" : "secondary"}
                       disabled={actionBusy || (isSelfSubmitted && !isSuperAdmin)}
                       onClick={() => void handleTransition("approve")}
                     >

@@ -3,7 +3,14 @@ import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Field, Select, X } from "@linketic/ui";
 import { formatApiError } from "../lib/api";
 import { getWorkspaceJob } from "../lib/apiM3";
-import { importCsvResources, listFiles, type JobData } from "../lib/apiM4";
+import {
+  completeUpload,
+  createUpload,
+  importCsvResources,
+  listFiles,
+  signUploadPart,
+  type JobData,
+} from "../lib/apiM4";
 import { formatJobStateZh } from "../lib/meta";
 
 export interface CsvImportModalProps {
@@ -15,15 +22,19 @@ export interface CsvImportModalProps {
 
 /**
  * CSV 批量导入弹窗（严格对齐 OpenAPI ImportCsvInput { file_id, dry_run }）。
- * 先调用 dry_run=true 预检，再确认正式异步导入并轮询 Job 进度（关闭/卸载自动清理定时器）。
+ * 支持直接从本地选择 CSV 上传并等待扫描，或选择已有通过扫描的 CSV 文件；
+ * 先执行 dry_run=true 预检，再确认正式异步导入并轮询任务进度。
  */
 export function CsvImportModal({ open, onClose, workspaceId, onImported }: CsvImportModalProps) {
   const [selectedFileId, setSelectedFileId] = useState("");
   const [busy, setBusy] = useState(false);
+  const [uploadingLocal, setUploadingLocal] = useState(false);
+  const [localUploadNote, setLocalUploadNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [job, setJob] = useState<JobData | null>(null);
   const [dryRunDone, setDryRunDone] = useState(false);
   const pollTimerRef = useRef<number | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const stopPolling = () => {
     if (pollTimerRef.current !== null) {
@@ -43,6 +54,10 @@ export function CsvImportModal({ open, onClose, workspaceId, onImported }: CsvIm
     queryKey: ["csv-import-files", workspaceId],
     queryFn: () => listFiles(workspaceId),
     enabled: open && Boolean(workspaceId),
+    refetchInterval: (q) =>
+      (q.state.data ?? []).some((f) => f.scan === "pending" && f.filename.toLowerCase().endsWith(".csv"))
+        ? 2000
+        : false,
   });
 
   if (!open) return null;
@@ -50,6 +65,51 @@ export function CsvImportModal({ open, onClose, workspaceId, onImported }: CsvIm
   const csvFiles = (filesQuery.data ?? []).filter(
     (f) => f.scan === "clean" && (f.filename.toLowerCase().endsWith(".csv") || f.media_type.includes("csv")),
   );
+  const pendingCsvCount = (filesQuery.data ?? []).filter(
+    (f) => f.scan === "pending" && (f.filename.toLowerCase().endsWith(".csv") || f.media_type.includes("csv")),
+  ).length;
+
+  const handleUploadLocalCsv = async (file: File) => {
+    if (!file.name.toLowerCase().endsWith(".csv") && !file.type.includes("csv")) {
+      setError("请选择 UTF-8 编码的 .csv 文件。");
+      return;
+    }
+    if (file.size === 0 || file.size > 5 * 1000 * 1000) {
+      setError("CSV 文件大小需在 1 B 到 5 MB 之间。");
+      return;
+    }
+    setUploadingLocal(true);
+    setError(null);
+    setLocalUploadNote(null);
+    setDryRunDone(false);
+    setJob(null);
+    stopPolling();
+    try {
+      const upload = await createUpload(workspaceId, {
+        filename: file.name,
+        size_bytes: file.size,
+        mime_type: "text/csv",
+      });
+      const signed = await signUploadPart(workspaceId, upload.id, 1);
+      const putRes = await fetch(signed.url, {
+        method: "PUT",
+        headers: signed.headers,
+        body: file,
+      });
+      if (!putRes.ok) {
+        throw new Error(`上传 CSV 分片失败（HTTP ${putRes.status}）。`);
+      }
+      const etag = putRes.headers.get("ETag")?.replace(/"/g, "") || `part-1-${file.size}`;
+      await completeUpload(workspaceId, upload.id, [{ part_number: 1, etag }]);
+      setLocalUploadNote(`「${file.name}」已上传成功，正在执行安全扫描，通过后自动出现在下方列表中。`);
+      await filesQuery.refetch();
+    } catch (err) {
+      setError(formatApiError(err));
+    } finally {
+      setUploadingLocal(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
 
   const pollJob = (jobId: string) => {
     stopPolling();
@@ -68,7 +128,7 @@ export function CsvImportModal({ open, onClose, workspaceId, onImported }: CsvIm
 
   const runImport = async (dryRun: boolean) => {
     if (!selectedFileId) {
-      setError("请先在「文件存储」上传并通过扫描的 UTF-8 CSV 文件（≤1000 条 / 5 MB）。");
+      setError("请先选择已通过扫描的 CSV 文件（≤1000 条 / 5 MB）。");
       return;
     }
     setBusy(true);
@@ -96,7 +156,7 @@ export function CsvImportModal({ open, onClose, workspaceId, onImported }: CsvIm
       >
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h2 id="csv-import-title" className="lk-dialog-title">CSV 批量导入短链</h2>
+            <h2 id="csv-import-title" className="lk-dialog-title">CSV 批量导入短链接</h2>
             <p className="mt-1 text-xs text-[var(--muted)]">
               支持 UTF-8（含 BOM），单批 ≤1000 条 / 5 MB；先预检再正式导入。
             </p>
@@ -108,6 +168,32 @@ export function CsvImportModal({ open, onClose, workspaceId, onImported }: CsvIm
 
         <div className="mt-4 space-y-4">
           {error ? <Alert tone="danger">{error}</Alert> : null}
+          {localUploadNote ? <Alert tone="ok">{localUploadNote}</Alert> : null}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-[var(--line-strong)] bg-[var(--surface-subtle)]/50 px-3.5 py-2.5 text-xs">
+            <span className="text-[var(--muted)]">支持直接从本机上传 CSV 文件（自动安全扫描）</span>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".csv,text/csv"
+              className="sr-only"
+              disabled={uploadingLocal}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void handleUploadLocalCsv(file);
+              }}
+            />
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              pending={uploadingLocal}
+              loadingLabel="上传中…"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              上传本地 CSV
+            </Button>
+          </div>
 
           <Field label="选择已通过扫描的 CSV 文件">
             {(props) => (
@@ -131,13 +217,15 @@ export function CsvImportModal({ open, onClose, workspaceId, onImported }: CsvIm
 
           {csvFiles.length === 0 ? (
             <Alert tone="info">
-              当前空间暂无扫描通过的 CSV 文件，请先前往「文件存储」上传 CSV 文件并等待扫描通过。
+              {pendingCsvCount > 0
+                ? `检测到 ${pendingCsvCount} 个 CSV 文件正在安全扫描中，通过后将自动刷新可选。`
+                : "当前暂无通过扫描的 CSV 文件，可直接点击上方「上传本地 CSV」。"}
             </Alert>
           ) : null}
 
           {job ? (
             <Alert tone={job.state === "failed" ? "danger" : job.state === "succeeded" ? "ok" : "info"}>
-              任务 ID：<code className="text-xs">{job.id}</code> · 状态：<strong>{formatJobStateZh(job.state)}</strong> · 进度：{job.progress}%
+              任务状态：<strong>{formatJobStateZh(job.state)}</strong> · 进度：{job.progress}%
               {job.error_code ? `（错误：${job.error_code}）` : ""}
             </Alert>
           ) : null}

@@ -7,6 +7,7 @@ import {
   ConfirmDialog,
   CopyField,
   EmptyState,
+  QuotaBar,
   Select,
   StatusBadge,
   TableSkeleton,
@@ -15,6 +16,8 @@ import {
 import { DashboardShell } from "../components/DashboardShell";
 import { QrCodeModal } from "../components/QrCodeModal";
 import { fetchWorkspaceDomains, formatApiError, type ResourceDetail } from "../lib/api";
+import { getWorkspaceBill } from "../lib/apiM7";
+import { formatDecimalBytes } from "../lib/meta";
 import {
   abortUpload,
   completeUpload,
@@ -99,6 +102,15 @@ export function FilesPage() {
     enabled: Boolean(user && wid),
     refetchInterval: (q) => ((q.state.data ?? []).some((f) => f.scan === "pending") ? 2000 : false),
   });
+
+  const storageQuotaQuery = useQuery({
+    queryKey: [...basePrefix, "billing"],
+    queryFn: ({ signal }) => getWorkspaceBill(wid as string, signal),
+    enabled: Boolean(user && wid),
+    staleTime: 60_000,
+  });
+
+  const storageUsage = storageQuotaQuery.data?.usage?.find((u) => u.metric === "bytes_stored");
 
   const domainsQuery = useQuery({
     queryKey: [...basePrefix, "domains"],
@@ -317,26 +329,23 @@ export function FilesPage() {
               </Select>
             </div>
           </div>
-          <label
-            className={`lk-btn lk-btn-secondary lk-btn-sm ${!canWrite ? "pointer-events-none opacity-60" : "cursor-pointer"}`}
-          >
-            <span className="lk-btn-label">选择文件上传</span>
-            <input
-              type="file"
-              multiple
-              className="sr-only"
-              disabled={!canWrite}
-              onChange={(e) => {
-                handleSelectFiles(e.target.files);
-                e.target.value = "";
-              }}
-            />
-          </label>
         </div>
       }
     >
       <div className="space-y-6">
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
+
+        {storageUsage ? (
+          <div className="dash-panel p-4">
+            <QuotaBar
+              label="空间文件存储配额"
+              used={storageUsage.used}
+              reserved={storageUsage.reserved}
+              limit={storageUsage.limit}
+              formatValue={formatDecimalBytes}
+            />
+          </div>
+        ) : null}
 
         {canWrite ? (
           <div
@@ -365,7 +374,7 @@ export function FilesPage() {
                 {dragging ? "松开即可加入分片上传队列" : "拖拽文件到此区域，或点击选择文件上传"}
               </p>
               <p className="text-xs text-[var(--muted)]">
-                支持 8 MiB 分片断点续传；上传后将自动执行安全扫描，仅通过扫描的文件可生成公开直链。
+                支持 8 MB 分片断点续传；上传后将自动执行安全扫描，仅通过扫描的文件可生成公开直链。
               </p>
             </div>
             <label className="lk-btn lk-btn-primary lk-btn-sm cursor-pointer">
@@ -417,7 +426,7 @@ export function FilesPage() {
         {queue.length > 0 ? (
           <section className="dash-panel space-y-3 p-5" aria-live="polite">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-[var(--fg)]">分片上传队列（8 MiB / 片）</h2>
+              <h2 className="text-sm font-semibold text-[var(--fg)]">分片上传队列（8 MB / 片）</h2>
               <Button
                 size="sm"
                 variant="ghost"

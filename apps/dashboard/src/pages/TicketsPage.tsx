@@ -134,6 +134,7 @@ export function TicketsPage() {
   const [workspaceId, setWorkspaceId] = useState("");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [formErrors, setFormErrors] = useState<{ title?: string; description?: string }>({});
   const [submitting, setSubmitting] = useState(false);
 
   const [replyBody, setReplyBody] = useState("");
@@ -206,14 +207,18 @@ export function TicketsPage() {
     setMsg(null);
     const trimmedTitle = title.trim();
     const trimmedDesc = description.trim();
+    const nextErrs: { title?: string; description?: string } = {};
     if (trimmedTitle.length < 2 || trimmedTitle.length > 120) {
-      setMsg({ tone: "warn", text: "工单标题长度需在 2–120 个字符之间。" });
-      return;
+      nextErrs.title = "工单标题长度需在 2–120 个字符之间。";
     }
     if (trimmedDesc.length < 5 || trimmedDesc.length > 4000) {
-      setMsg({ tone: "warn", text: "问题描述长度需在 5–4000 个字符之间。" });
+      nextErrs.description = "问题描述长度需在 5–4000 个字符之间。";
+    }
+    if (Object.keys(nextErrs).length > 0) {
+      setFormErrors(nextErrs);
       return;
     }
+    setFormErrors({});
 
     setSubmitting(true);
     try {
@@ -378,6 +383,7 @@ export function TicketsPage() {
               <Field
                 label="工单标题"
                 required
+                error={formErrors.title}
                 help={`简明概括问题，2–120 字（当前 ${[...title.trim()].length}/120）`}
               >
                 {(props) => (
@@ -386,7 +392,10 @@ export function TicketsPage() {
                     maxLength={120}
                     placeholder="例如：自定义域名 go.example.com DNS 校验未通过"
                     value={title}
-                    onChange={(e) => setTitle(e.target.value)}
+                    onChange={(e) => {
+                      setTitle(e.target.value);
+                      if (formErrors.title) setFormErrors((p) => ({ ...p, title: undefined }));
+                    }}
                   />
                 )}
               </Field>
@@ -394,6 +403,7 @@ export function TicketsPage() {
               <Field
                 label="问题描述"
                 required
+                error={formErrors.description}
                 help={`请描述复现步骤、相关资源/域名及报错信息，5–4000 字（当前 ${[...description.trim()].length}/4000）`}
               >
                 {(props) => (
@@ -403,34 +413,33 @@ export function TicketsPage() {
                     maxLength={4000}
                     placeholder="请详细说明遇到的问题、发生时间、期望结果以及相关请求编号（如有）…"
                     value={description}
-                    onChange={(e) => setDescription(e.target.value)}
+                    onChange={(e) => {
+                      setDescription(e.target.value);
+                      if (formErrors.description) setFormErrors((p) => ({ ...p, description: undefined }));
+                    }}
                   />
                 )}
               </Field>
 
-              {/* 提交按钮 + 表单下方真实提交 IP 展示（骨架屏防高度跳动） */}
+              {/* 提交按钮 + 弱化的提交环境提示 */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] pt-4">
                 <Button type="submit" variant="primary" pending={submitting} loadingLabel="提交中…">
                   提交工单
                 </Button>
-                <div
-                  className="flex min-h-[28px] max-w-full flex-wrap items-center gap-2 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] px-3 py-1.5 text-xs text-[var(--muted)]"
+                <p
+                  className="text-xs text-[var(--muted)]"
                   data-testid="ticket-client-ip"
                 >
                   {ticketsQuery.isLoading ? (
-                    <Skeleton width={260} height={14} label="正在获取当前提交 IP" />
+                    <Skeleton width={160} height={13} label="正在获取提交环境" />
                   ) : (
-                    <span className="leading-relaxed">
-                      提交环境 · 当前 IP：
-                      {clientIp ? (
-                        <code className="lk-mono mx-1 font-medium text-[var(--fg)]">{clientIp}</code>
-                      ) : (
-                        <span className="mx-1 font-medium text-[var(--fg)]">将由服务端在提交时自动记录</span>
-                      )}
-                      （创建工单时将由服务端自动记录，用于异常排查与安全核验，并同步附于工单确认邮件中）
-                    </span>
+                    <>
+                      提交时将记录来源 IP
+                      {clientIp ? <code className="lk-mono ml-1 text-[11px]">{clientIp}</code> : null}
+                      ，仅用于安全排查。
+                    </>
                   )}
-                </div>
+                </p>
               </div>
             </form>
           </section>

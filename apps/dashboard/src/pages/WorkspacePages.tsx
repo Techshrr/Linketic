@@ -16,6 +16,7 @@ import {
 import { DashboardShell } from "../components/DashboardShell";
 import { StepUpDialog } from "../components/StepUpDialog";
 import { ApiError, formatApiError } from "../lib/api";
+import { getWorkspaceBill } from "../lib/apiM7";
 import {
   acceptOwnershipTransfer,
   acceptWorkspaceInvitation,
@@ -68,6 +69,21 @@ export function MembersPage() {
     enabled: Boolean(user && wid),
   });
 
+  const billQuery = useQuery({
+    queryKey: [...buildScopePrefix({ ...scope, workspaceId: wid ?? null }), "billing"],
+    queryFn: ({ signal }) => getWorkspaceBill(wid as string, signal),
+    enabled: Boolean(user && wid),
+    staleTime: 60_000,
+  });
+
+  const seatUsage = billQuery.data?.usage?.find((u) => u.metric === "seats" || u.metric === "members");
+  const isSeatsFull = Boolean(
+    seatUsage &&
+      typeof seatUsage.limit === "number" &&
+      seatUsage.limit > 0 &&
+      seatUsage.used + seatUsage.reserved >= seatUsage.limit,
+  );
+
   if (loading) {
     return (
       <DashboardShell title="成员与权限">
@@ -108,7 +124,12 @@ export function MembersPage() {
 
         {canManage ? (
           <section className="dash-panel space-y-4 p-6">
-            <h2 className="text-base font-semibold text-[var(--fg)]">邀请新成员</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-[var(--fg)]">邀请新成员</h2>
+              {isSeatsFull ? (
+                <StatusBadge tone="warn" label="席位已满" reason={`当前套餐已达 ${seatUsage?.limit ?? 1} 人上限`} />
+              ) : null}
+            </div>
             <form className="flex flex-wrap items-end gap-3" onSubmit={handleInvite}>
               <div className="min-w-[220px] flex-1">
                 <Field label="成员邮箱" required>
@@ -116,7 +137,8 @@ export function MembersPage() {
                     <TextInput
                       {...props}
                       type="email"
-                      placeholder="colleague@example.com"
+                      disabled={isSeatsFull}
+                      placeholder={isSeatsFull ? "请先升级套餐以增加席位" : "colleague@example.com"}
                       value={inviteEmail}
                       onChange={(e) => setInviteEmail(e.target.value)}
                     />
@@ -128,6 +150,7 @@ export function MembersPage() {
                   {(props) => (
                     <Select
                       {...props}
+                      disabled={isSeatsFull}
                       value={inviteRole}
                       onChange={(e) => setInviteRole(e.target.value as "admin" | "member" | "viewer")}
                     >
@@ -138,7 +161,9 @@ export function MembersPage() {
                   )}
                 </Field>
               </div>
-              <Button type="submit" variant="primary">发送邀请</Button>
+              <Button type="submit" variant="primary" disabled={isSeatsFull}>
+                {isSeatsFull ? "席位已满" : "发送邀请"}
+              </Button>
             </form>
           </section>
         ) : null}
@@ -587,6 +612,7 @@ export function WorkspaceSettingsPage() {
               </Button>
             </section>
 
+            {(membersQuery.data ?? []).filter((m) => m.role !== "owner").length > 0 ? (
             <section className="dash-panel space-y-3 p-6">
               <h2 className="text-base font-semibold text-[var(--fg)]">双步移交所有权</h2>
               <p className="text-xs text-[var(--muted)]">
@@ -595,7 +621,7 @@ export function WorkspaceSettingsPage() {
               <Field label="接收方成员">
                 {(props) => {
                   const candidates = (membersQuery.data ?? []).filter((m) => m.role !== "owner");
-                  return candidates.length > 0 ? (
+                  return (
                     <Select
                       {...props}
                       value={transferUserId}
@@ -608,13 +634,6 @@ export function WorkspaceSettingsPage() {
                         </option>
                       ))}
                     </Select>
-                  ) : (
-                    <TextInput
-                      {...props}
-                      value={transferUserId}
-                      onChange={(e) => setTransferUserId(e.target.value)}
-                      placeholder="请输入接收方成员编号"
-                    />
                   );
                 }}
               </Field>
@@ -632,6 +651,7 @@ export function WorkspaceSettingsPage() {
                 发起移交
               </Button>
             </section>
+            ) : null}
           </>
         ) : null}
 
@@ -663,7 +683,7 @@ export function WorkspaceSettingsPage() {
           </div>
         </section>
 
-        {currentWs.role === "owner" ? (
+        {currentWs.role === "owner" && (currentWs.tier !== "free" || (membersQuery.data ?? []).length > 1) ? (
           <section className="dash-panel space-y-3 border-[var(--danger)] p-6">
             <h2 className="text-base font-semibold text-[var(--danger)]">危险操作：关闭团队空间</h2>
             <p className="text-xs text-[var(--muted)]">
