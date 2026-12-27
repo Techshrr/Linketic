@@ -293,16 +293,16 @@ type RouterDeps struct {
 	IdempotencyStore IdempotencyStore
 	ServiceName      string
 
-	Auth          AuthHandlers
-	Workspaces    WorkspaceHandlers
-	Domains       DomainHandlers
-	Files         FileHandlers
-	Resources     ResourceHandlers
-	Analytics     AnalyticsHandlers
-	Billing       BillingHandlers
-	SESCallback   http.Handler
-	Reports       ReportHandlers
-	Staff         StaffHandlers
+	Auth                AuthHandlers
+	Workspaces          WorkspaceHandlers
+	Domains             DomainHandlers
+	Files               FileHandlers
+	Resources           ResourceHandlers
+	Analytics           AnalyticsHandlers
+	Billing             BillingHandlers
+	SESCallback         http.Handler
+	Reports             ReportHandlers
+	Staff               StaffHandlers
 	EdgeSlug            http.HandlerFunc
 	MetaProvider        func(r *http.Request) map[string]any
 	MaintenanceProvider func(r *http.Request) (bool, string)
