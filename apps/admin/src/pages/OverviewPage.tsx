@@ -68,6 +68,11 @@ const CAPTCHA_ZH: Record<string, string> = {
   recaptcha: "reCAPTCHA",
   hcaptcha: "hCaptcha",
   geetest: "极验 v4",
+  live: "在线校验",
+  fixture: "模拟",
+  mock: "模拟",
+  fake: "模拟",
+  disabled: "已停用",
   none: "未启用",
 };
 
@@ -75,27 +80,60 @@ const MAIL_MODE_ZH: Record<string, string> = {
   smtp: "SMTP",
   ses: "AWS SES",
   mailpit: "Mailpit",
+  live: "在线发送",
+  fixture: "模拟",
+  mock: "模拟",
+  fake: "模拟",
   disabled: "已停用",
+  off: "已停用",
 };
 
 const BILLING_MODE_ZH: Record<string, string> = {
   stripe: "Stripe",
   sandbox: "沙箱",
+  live: "正式计费",
   fixture: "本地模拟",
+  mock: "本地模拟",
+  fake: "本地模拟",
   disabled: "已停用",
+  off: "已停用",
 };
 
 const DOMAIN_MODE_ZH: Record<string, string> = {
   caddy: "Caddy",
   cloudflare: "Cloudflare",
+  live: "在线解析",
   fixture: "模拟",
+  mock: "模拟",
+  fake: "模拟",
+  disabled: "已停用",
+  off: "已停用",
 };
 
 const THREAT_MODE_ZH: Record<string, string> = {
   webrisk: "Web Risk",
+  safe_browsing: "安全浏览",
+  safebrowsing: "安全浏览",
+  live: "实时检测",
+  online: "在线扫描",
   fixture: "模拟",
+  mock: "模拟",
+  fake: "模拟",
   disabled: "已停用",
+  off: "已停用",
+  none: "未启用",
 };
+
+function formatModeLabel(
+  map: Record<string, string>,
+  raw: string | undefined,
+  fallback = "已配置",
+): string {
+  if (!raw) return "—";
+  const key = raw.trim().toLowerCase();
+  if (!key) return "—";
+  return map[key] ?? fallback;
+}
 
 const TICKET_STATUS_META: Record<
   string,
@@ -272,31 +310,34 @@ export function OverviewPage() {
         },
         {
           label: "域名",
-          value: DOMAIN_MODE_ZH[summary.domain_mode ?? ""] ?? (summary.domain_mode || "—"),
+          value: formatModeLabel(DOMAIN_MODE_ZH, summary.domain_mode),
           dotColor: summary.domain_mode === "fixture" ? "var(--warn)" : "var(--accent)",
           to: "/settings/domains",
         },
         {
           label: "扫描",
-          value: THREAT_MODE_ZH[summary.threat_mode ?? ""] ?? (summary.threat_mode || "—"),
-          dotColor: summary.threat_mode === "disabled" ? "var(--warn)" : "var(--ok)",
+          value: formatModeLabel(THREAT_MODE_ZH, summary.threat_mode),
+          dotColor:
+            summary.threat_mode === "disabled" || summary.threat_mode === "off" || summary.threat_mode === "none"
+              ? "var(--warn)"
+              : "var(--ok)",
           to: "/settings/security",
         },
         {
           label: "校验",
-          value: CAPTCHA_ZH[summary.captcha_provider] ?? summary.captcha_provider,
+          value: formatModeLabel(CAPTCHA_ZH, summary.captcha_provider),
           dotColor: summary.captcha_provider === "none" ? "var(--warn)" : "var(--ok)",
           to: "/settings/captcha",
         },
         {
           label: "邮件",
-          value: MAIL_MODE_ZH[summary.mail_mode] ?? summary.mail_mode,
+          value: formatModeLabel(MAIL_MODE_ZH, summary.mail_mode),
           dotColor: summary.mail_mode === "disabled" ? "var(--warn)" : "var(--accent)",
           to: "/settings/mail",
         },
         {
           label: "计费",
-          value: BILLING_MODE_ZH[summary.billing_mode] ?? summary.billing_mode,
+          value: formatModeLabel(BILLING_MODE_ZH, summary.billing_mode),
           dotColor: summary.billing_mode === "disabled" ? "var(--muted)" : "var(--brand)",
           to: "/settings/payments",
         },

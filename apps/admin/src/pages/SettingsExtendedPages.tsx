@@ -438,15 +438,20 @@ export function SeoSettingsPage() {
                 <h2 className="text-sm font-semibold text-[var(--fg)]">基础搜索元数据</h2>
                 <span className="lk-tabular text-xs text-[var(--muted)]">标题 {titleLen} / 120 字</span>
               </div>
+              <Field label="全站主标题（Title）" required help="建议中文 18–32 字，突出品牌与核心价值。">
+                {(props) => (
+                  <TextInput {...props} disabled={!canEdit} value={siteTitle} onChange={(e) => setSiteTitle(e.target.value)} placeholder="Linketic · 一个链接，分享全部内容" />
+                )}
+              </Field>
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="全站主标题（Title）" required help="建议中文 18–32 字，突出品牌与核心价值。">
-                  {(props) => (
-                    <TextInput {...props} disabled={!canEdit} value={siteTitle} onChange={(e) => setSiteTitle(e.target.value)} placeholder="Linketic · 一个链接，分享全部内容" />
-                  )}
-                </Field>
                 <Field label="子页标题模板" help="使用 {title} 代表当前子页标题。">
                   {(props) => (
                     <TextInput {...props} disabled={!canEdit} value={titleTemplate} onChange={(e) => setTitleTemplate(e.target.value)} placeholder="{title} · Linketic" />
+                  )}
+                </Field>
+                <Field label="规范主域（Canonical Origin）" help="例如 https://www.linketic.com，不含末尾斜杠。">
+                  {(props) => (
+                    <TextInput {...props} disabled={!canEdit} value={canonicalOrigin} onChange={(e) => setCanonicalOrigin(e.target.value)} placeholder="https://www.linketic.com" />
                   )}
                 </Field>
               </div>
@@ -461,11 +466,6 @@ export function SeoSettingsPage() {
               >
                 {(props) => (
                   <TextArea {...props} rows={3} disabled={!canEdit} value={metaDescription} onChange={(e) => setMetaDescription(e.target.value)} />
-                )}
-              </Field>
-              <Field label="规范主域（Canonical Origin）" help="例如 https://www.linketic.com，不含末尾斜杠。">
-                {(props) => (
-                  <TextInput {...props} disabled={!canEdit} value={canonicalOrigin} onChange={(e) => setCanonicalOrigin(e.target.value)} placeholder="https://www.linketic.com" />
                 )}
               </Field>
             </div>
