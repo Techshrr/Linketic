@@ -1,64 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { formatBytes } from "../lib/apiM4";
-import { formatSharePct, type InsightsCountry, type InsightsEdgeNode } from "../lib/apiM6";
-import { getGlobeLandDots, useGeoTheme } from "./geoBasemap";
+import createGlobe, { type Globe, type Marker } from "cobe";
+import { geoGraticule10, geoOrthographic, geoPath } from "d3-geo";
+import type { InsightsCountry, InsightsEdgeNode } from "../lib/apiM6";
+import { getWorldCountriesCollection, iso2ToNumeric, normalizeNumericId, useGeoTheme } from "./geoBasemap";
 
 const DEG2RAD = Math.PI / 180;
+const TWO_PI = Math.PI * 2;
 
-interface Vec3 {
-  x: number;
-  y: number;
-  z: number;
+/** 将地理经纬度转换为 cobe 球体朝向角 (phi, theta) */
+function locationToAngles(lat: number, lng: number): [number, number] {
+  return [
+    Math.PI - (lng * DEG2RAD - Math.PI / 2),
+    Math.max(-0.85, Math.min(0.85, lat * DEG2RAD)),
+  ];
 }
 
-function latLngToVec3(lat: number, lng: number): Vec3 {
-  const phi = lat * DEG2RAD;
-  const lam = lng * DEG2RAD;
-  const cosPhi = Math.cos(phi);
-  return {
-    x: cosPhi * Math.sin(lam),
-    y: Math.sin(phi),
-    z: cosPhi * Math.cos(lam),
-  };
-}
-
-/** 将单位球面向量按观察角（rotY 经度旋转、rotX 纬度俯仰）旋转到相机坐标 */
-function rotateVec(v: Vec3, rotY: number, rotX: number): Vec3 {
-  const cosY = Math.cos(rotY);
-  const sinY = Math.sin(rotY);
-  const x1 = v.x * cosY + v.z * sinY;
-  const z1 = -v.x * sinY + v.z * cosY;
-
-  const cosX = Math.cos(rotX);
-  const sinX = Math.sin(rotX);
-  const y2 = v.y * cosX - z1 * sinX;
-  const z2 = v.y * sinX + z1 * cosX;
-
-  return { x: x1, y: y2, z: z2 };
-}
-
-/** 在两个单位向量之间进行球面线性插值并抬升弧顶高度 */
-function slerpElevated(a: Vec3, b: Vec3, t: number, altitude: number): Vec3 {
-  const dot = Math.max(-1, Math.min(1, a.x * b.x + a.y * b.y + a.z * b.z));
-  const theta = Math.acos(dot);
-  let x: number;
-  let y: number;
-  let z: number;
-  if (theta < 0.001) {
-    x = a.x + (b.x - a.x) * t;
-    y = a.y + (b.y - a.y) * t;
-    z = a.z + (b.z - a.z) * t;
-  } else {
-    const sinT = Math.sin(theta);
-    const w0 = Math.sin((1 - t) * theta) / sinT;
-    const w1 = Math.sin(t * theta) / sinT;
-    x = a.x * w0 + b.x * w1;
-    y = a.y * w0 + b.y * w1;
-    z = a.z * w0 + b.z * w1;
-  }
-  const len = Math.hypot(x, y, z) || 1;
-  const lift = 1 + altitude * Math.sin(Math.PI * t);
-  return { x: (x / len) * lift, y: (y / len) * lift, z: (z / len) * lift };
+/** 计算角度差的最短弧度路径（避免跨过 2π 时整圈倒转） */
+function shortestAngleDelta(from: number, to: number): number {
+  let diff = (to - from) % TWO_PI;
+  if (diff > Math.PI) diff -= TWO_PI;
+  if (diff < -Math.PI) diff += TWO_PI;
+  return diff;
 }
 
 function readReducedMotion(): boolean {
@@ -66,20 +28,226 @@ function readReducedMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+function detectWebGLSupport(): boolean {
+  if (typeof document === "undefined") return false;
+  try {
+    const testCanvas = document.createElement("canvas");
+    return Boolean(
+      testCanvas.getContext("webgl2", { failIfMajorPerformanceCaveat: false }) ||
+        testCanvas.getContext("webgl", { failIfMajorPerformanceCaveat: false }) ||
+        testCanvas.getContext("experimental-webgl"),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** 明暗双主题高对比球体调色板（浅色模式采用深海蓝质感球体，绝不发白） */
+function getCobeThemeConfig(isDark: boolean) {
+  if (isDark) {
+    return {
+      dark: 1,
+      diffuse: 1.25,
+      baseColor: [0.10, 0.15, 0.26] as [number, number, number],
+      mapBrightness: 6.5,
+      mapBaseBrightness: 0.04,
+      glowColor: [0.16, 0.30, 0.60] as [number, number, number],
+      markerColor: [0.35, 0.72, 1.0] as [number, number, number],
+      selectedMarkerColor: [0.48, 0.90, 1.0] as [number, number, number],
+    };
+  }
+  return {
+    dark: 0.9,
+    diffuse: 1.35,
+    baseColor: [0.09, 0.16, 0.30] as [number, number, number],
+    mapBrightness: 7.2,
+    mapBaseBrightness: 0.06,
+    glowColor: [0.76, 0.85, 0.98] as [number, number, number],
+    markerColor: [0.22, 0.62, 1.0] as [number, number, number],
+    selectedMarkerColor: [0.98, 0.75, 0.24] as [number, number, number],
+  };
+}
+
 export interface GlobeTrafficMapProps {
   countries: InsightsCountry[];
-  edgeNode: InsightsEdgeNode;
+  /** 保留可选属性以兼容既有调用，UI 不展示任何虚构节点名称或徽章 */
+  edgeNode?: InsightsEdgeNode;
   selectedCode?: string | null;
   onSelectCountry?: (code: string | null) => void;
   className?: string;
 }
 
 /**
- * 纯 Canvas 60fps 轻量化 3D 交互地球仪（零重型三维库依赖）。
- * - 正交球面投影 + 预计算陆地点阵
- * - 拖拽惯性旋转 + 自动缓速自转（悬停/拖拽/reduced-motion 自动暂停）
- * - 访客国家 → edge_node 发光大圆链路弧线与脉冲落点
- * - 悬停 tooltip + 点击国家与平面区域热力图联动
+ * 无 WebGL 环境降级视图：使用真实 d3-geo geoOrthographic + Natural Earth 110m 矢量球体。
+ */
+function VectorOrthographicFallback({
+  countries,
+  defaultCenter,
+  selectedCode,
+  onSelectCountry,
+}: {
+  countries: InsightsCountry[];
+  defaultCenter: { lat: number; lng: number };
+  selectedCode?: string | null;
+  onSelectCountry?: (code: string | null) => void;
+}) {
+  const theme = useGeoTheme();
+  const isDark = theme === "dark";
+  const world = useMemo(() => getWorldCountriesCollection(), []);
+  const graticule = useMemo(() => geoGraticule10(), []);
+  const [rotation, setRotation] = useState<[number, number, number]>([
+    -defaultCenter.lng,
+    -Math.max(-50, Math.min(50, defaultCenter.lat * 0.55)),
+    0,
+  ]);
+  const dragRef = useRef<{ active: boolean; x: number; y: number }>({ active: false, x: 0, y: 0 });
+
+  useEffect(() => {
+    if (!selectedCode) return;
+    const hit = countries.find((c) => c.code === selectedCode);
+    if (hit && Number.isFinite(hit.lat) && Number.isFinite(hit.lng)) {
+      setRotation([-hit.lng, -Math.max(-60, Math.min(60, hit.lat * 0.85)), 0]);
+    }
+  }, [selectedCode, countries]);
+
+  const projection = useMemo(
+    () => geoOrthographic().scale(138).translate([170, 154]).clipAngle(90).rotate(rotation),
+    [rotation],
+  );
+  const pathGen = useMemo(() => geoPath(projection), [projection]);
+
+  const activeNumeric = selectedCode ? iso2ToNumeric(selectedCode) : "";
+  const numericCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const c of countries) {
+      const nid = iso2ToNumeric(c.code);
+      if (nid) map.set(nid, (map.get(nid) ?? 0) + c.total);
+    }
+    return map;
+  }, [countries]);
+  const maxTotal = Math.max(1, ...countries.map((c) => c.total));
+
+  return (
+    <div
+      className="relative flex h-full w-full items-center justify-center select-none"
+      onPointerDown={(e) => {
+        dragRef.current = { active: true, x: e.clientX, y: e.clientY };
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={(e) => {
+        if (!dragRef.current.active) return;
+        const dx = e.clientX - dragRef.current.x;
+        const dy = e.clientY - dragRef.current.y;
+        dragRef.current.x = e.clientX;
+        dragRef.current.y = e.clientY;
+        setRotation(([lon, lat, roll]) => [
+          lon + dx * 0.45,
+          Math.max(-65, Math.min(65, lat - dy * 0.35)),
+          roll,
+        ]);
+      }}
+      onPointerUp={(e) => {
+        dragRef.current.active = false;
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {
+          // 忽略已释放指针
+        }
+      }}
+      onPointerLeave={() => {
+        dragRef.current.active = false;
+      }}
+    >
+      <svg
+        viewBox="0 0 340 308"
+        className="h-full max-h-[308px] w-full max-w-[340px] cursor-grab active:cursor-grabbing"
+        role="img"
+        aria-label="全球访客分布矢量地球仪（支持拖拽旋转）"
+      >
+        <defs>
+          <radialGradient id="lk-ortho-ocean" cx="35%" cy="32%" r="72%">
+            <stop offset="0%" stopColor={isDark ? "#20304f" : "#1d355d"} />
+            <stop offset="68%" stopColor={isDark ? "#131e33" : "#122340"} />
+            <stop offset="100%" stopColor="#0a1426" />
+          </radialGradient>
+        </defs>
+        <circle cx={170} cy={154} r={138} fill="url(#lk-ortho-ocean)" stroke={isDark ? "rgba(96,165,250,0.32)" : "rgba(37,99,235,0.28)"} strokeWidth="1.2" />
+        <path d={pathGen(graticule) ?? ""} fill="none" stroke="rgba(148,197,253,0.12)" strokeWidth="0.6" />
+        <g>
+          {world.features.map((feat, idx) => {
+            const nid = normalizeNumericId(feat.id);
+            const total = numericCounts.get(nid) ?? 0;
+            const isSel = Boolean(activeNumeric && nid === activeNumeric);
+            const ratio = total > 0 ? Math.sqrt(total / maxTotal) : 0;
+            const fill = isSel
+              ? "#fbbf24"
+              : total > 0
+                ? `rgba(56, 189, 248, ${0.42 + ratio * 0.48})`
+                : isDark
+                  ? "#334b6e"
+                  : "#3b5680";
+            return (
+              <path
+                key={nid || idx}
+                d={pathGen(feat) ?? ""}
+                fill={fill}
+                stroke={isSel ? "#ffffff" : "rgba(15, 23, 42, 0.35)"}
+                strokeWidth={isSel ? 1.1 : 0.45}
+                className={total > 0 ? "cursor-pointer" : undefined}
+                onClick={() => {
+                  if (total <= 0) return;
+                  const matched = countries.find((c) => iso2ToNumeric(c.code) === nid);
+                  if (matched && onSelectCountry) {
+                    onSelectCountry(selectedCode === matched.code ? null : matched.code);
+                  }
+                }}
+              />
+            );
+          })}
+        </g>
+        {countries.slice(0, 12).map((c) => {
+          if (c.total <= 0 || !Number.isFinite(c.lat) || !Number.isFinite(c.lng)) return null;
+          const pt = projection([c.lng, c.lat]);
+          if (!pt) return null;
+          const isSel = selectedCode === c.code;
+          const r = (isSel ? 5.2 : 3.2) + Math.sqrt(c.total / maxTotal) * 3.5;
+          return (
+            <circle
+              key={c.code}
+              cx={pt[0]}
+              cy={pt[1]}
+              r={r}
+              fill={isSel ? "#fbbf24" : "#38bdf8"}
+              stroke="#ffffff"
+              strokeWidth={1.1}
+              className="cursor-pointer"
+              onClick={() => onSelectCountry?.(selectedCode === c.code ? null : c.code)}
+            />
+          );
+        })}
+      </svg>
+
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          setRotation([-defaultCenter.lng, -Math.max(-50, Math.min(50, defaultCenter.lat * 0.55)), 0]);
+          onSelectCountry?.(null);
+        }}
+        className="absolute right-3 top-3 rounded-lg border border-[var(--line)] bg-[color-mix(in_srgb,var(--surface)_92%,transparent)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--muted)] transition-colors duration-150 hover:border-[var(--line-strong)] hover:text-[var(--fg)]"
+      >
+        重置视角
+      </button>
+    </div>
+  );
+}
+
+/**
+ * 真实 cobe WebGL 3D 交互地球仪：
+ * - 真实世界七大洲高密度陆地点阵（mapSamples: 20000）
+ * - 浅色模式采用深海蓝质感球体 + 高对比冷白陆地，杜绝苍白白气球
+ * - 支持鼠标/触控惯性拖拽旋转、prefers-reduced-motion 自动停止自转、selectedCode 平滑聚焦
+ * - 浏览器不支持 WebGL 时自动降级为 d3-geo geoOrthographic + world-atlas 真实矢量球体
  */
 export function GlobeTrafficMap({
   countries,
@@ -90,63 +258,68 @@ export function GlobeTrafficMap({
 }: GlobeTrafficMapProps) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const globeRef = useRef<Globe | null>(null);
   const theme = useGeoTheme();
-  const [hovered, setHovered] = useState<{
-    country: InsightsCountry;
-    x: number;
-    y: number;
-  } | null>(null);
+  const isDark = theme === "dark";
+  const [webglFailed, setWebglFailed] = useState(false);
 
-  const landDots = useMemo(() => getGlobeLandDots(), []);
-  const landVecs = useMemo(
-    () => landDots.map((pt) => latLngToVec3(pt.lat, pt.lng)),
-    [landDots],
-  );
-  const edgeVec = useMemo(
-    () => latLngToVec3(edgeNode.lat, edgeNode.lng),
-    [edgeNode.lat, edgeNode.lng],
-  );
-  const countryPoints = useMemo(
+  const webglAvailable = useMemo(() => detectWebGLSupport() && !webglFailed, [webglFailed]);
+
+  // 热点国家列表（按访问量降序，最多取前 18 个上球标注）
+  const activeCountries = useMemo(
     () =>
-      countries
+      [...countries]
         .filter((c) => c.total > 0 && Number.isFinite(c.lat) && Number.isFinite(c.lng))
-        .slice(0, 18)
-        .map((c) => ({
-          data: c,
-          vec: latLngToVec3(c.lat, c.lng),
-        })),
+        .sort((a, b) => b.total - a.total)
+        .slice(0, 18),
     [countries],
   );
 
-  // 初始朝向聚焦边缘节点附近（亚太/东亚或配置节点）
-  const initRotY = -edgeNode.lng * DEG2RAD + 0.25;
-  const initRotX = Math.max(-0.55, Math.min(0.65, edgeNode.lat * DEG2RAD * 0.65));
+  // 初始朝向：优先聚焦访问量最高的国家，其次采用传入的地理中心或东亚默认视角
+  const defaultCenter = useMemo(() => {
+    const top = activeCountries[0];
+    if (top) return { lat: top.lat, lng: top.lng };
+    if (edgeNode && Number.isFinite(edgeNode.lat) && Number.isFinite(edgeNode.lng)) {
+      return { lat: edgeNode.lat, lng: edgeNode.lng };
+    }
+    return { lat: 30, lng: 112 };
+  }, [activeCountries, edgeNode]);
+
+  const defaultAngles = useMemo(
+    () => locationToAngles(defaultCenter.lat, defaultCenter.lng),
+    [defaultCenter.lat, defaultCenter.lng],
+  );
+
+  const markers = useMemo<Marker[]>(() => {
+    const maxTotal = Math.max(1, ...activeCountries.map((c) => c.total));
+    const palette = getCobeThemeConfig(isDark);
+    return activeCountries.map((c) => {
+      const isSelected = Boolean(selectedCode && c.code === selectedCode);
+      const ratio = Math.sqrt(c.total / maxTotal);
+      return {
+        id: c.code,
+        location: [c.lat, c.lng],
+        size: isSelected ? 0.088 : 0.036 + ratio * 0.044,
+        color: isSelected ? palette.selectedMarkerColor : palette.markerColor,
+      };
+    });
+  }, [activeCountries, isDark, selectedCode]);
 
   const stateRef = useRef({
-    rotY: initRotY,
-    rotX: initRotX,
-    velY: 0,
-    velX: 0,
+    phi: defaultAngles[0],
+    theta: defaultAngles[1],
+    targetPhi: null as number | null,
+    targetTheta: null as number | null,
+    velPhi: 0,
+    velTheta: 0,
     dragging: false,
     hovering: false,
     lastX: 0,
     lastY: 0,
-    dragMoved: 0,
-    time: 0,
     reducedMotion: false,
   });
 
-  // 屏幕坐标缓存用于 pointer hover & click 命中检测
-  const projectedRef = useRef<Array<{ country: InsightsCountry; sx: number; sy: number; r: number }>>([]);
-  const dataRef = useRef({
-    landVecs,
-    edgeVec,
-    countryPoints,
-    theme,
-    selectedCode,
-  });
-  dataRef.current = { landVecs, edgeVec, countryPoints, theme, selectedCode };
-
+  // 监听 prefers-reduced-motion
   useEffect(() => {
     stateRef.current.reducedMotion = readReducedMotion();
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
@@ -158,469 +331,285 @@ export function GlobeTrafficMap({
     return () => mq.removeEventListener?.("change", onChange);
   }, []);
 
+  // 选中某个国家时，平滑旋转聚焦至其经纬度
   useEffect(() => {
+    if (!selectedCode) return;
+    const target = activeCountries.find((c) => c.code === selectedCode);
+    if (!target) return;
+    const [phi, theta] = locationToAngles(target.lat, target.lng);
+    stateRef.current.velPhi = 0;
+    stateRef.current.velTheta = 0;
+    stateRef.current.targetPhi = phi;
+    stateRef.current.targetTheta = theta;
+  }, [selectedCode, activeCountries]);
+
+  // 创建 cobe WebGL 实例与 60fps 惯性动画循环
+  useEffect(() => {
+    if (!webglAvailable) return;
     const wrap = wrapRef.current;
     const canvas = canvasRef.current;
     if (!wrap || !canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
 
-    let width = 360;
-    let height = 340;
-    let dpr = Math.min(window.devicePixelRatio || 1, 2);
-    let lastW = 0;
-    let lastH = 0;
-    let lastDpr = 0;
+    const readSize = () => {
+      const w = Math.max(220, Math.floor(wrap.clientWidth));
+      const h = Math.max(220, Math.floor(wrap.clientHeight));
+      return Math.min(w, h);
+    };
+
+    let currentSize = readSize();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const palette = getCobeThemeConfig(isDark);
+
+    let globe: Globe;
+    try {
+      globe = createGlobe(canvas, {
+        devicePixelRatio: dpr,
+        width: currentSize * dpr,
+        height: currentSize * dpr,
+        phi: stateRef.current.phi,
+        theta: stateRef.current.theta,
+        dark: palette.dark,
+        diffuse: palette.diffuse,
+        mapSamples: 20000,
+        mapBrightness: palette.mapBrightness,
+        mapBaseBrightness: palette.mapBaseBrightness,
+        baseColor: palette.baseColor,
+        markerColor: palette.markerColor,
+        glowColor: palette.glowColor,
+        markerElevation: 0.025,
+        scale: 1.0,
+        markers,
+      });
+    } catch {
+      setWebglFailed(true);
+      return;
+    }
+
+    globeRef.current = globe;
+
     let rafId = 0;
     let lastTs = performance.now();
 
-    const draw = (ts: number, scheduleNext = true) => {
+    const frame = (ts: number) => {
       const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
       lastTs = ts;
       const st = stateRef.current;
-      const { landVecs: lvs, edgeVec: ev, countryPoints: cps, theme: curTheme, selectedCode: sel } = dataRef.current;
 
       if (!st.dragging) {
-        if (Math.abs(st.velY) > 0.0001 || Math.abs(st.velX) > 0.0001) {
-          st.rotY += st.velY;
-          st.rotX = Math.max(-0.95, Math.min(0.95, st.rotX + st.velX));
-          st.velY *= 0.92;
-          st.velX *= 0.92;
+        if (st.targetPhi !== null && st.targetTheta !== null) {
+          const dPhi = shortestAngleDelta(st.phi, st.targetPhi);
+          const dTheta = st.targetTheta - st.theta;
+          if (Math.abs(dPhi) < 0.004 && Math.abs(dTheta) < 0.004) {
+            st.phi = st.targetPhi;
+            st.theta = st.targetTheta;
+            st.targetPhi = null;
+            st.targetTheta = null;
+          } else {
+            const ease = st.reducedMotion ? 1 : 0.12;
+            st.phi += dPhi * ease;
+            st.theta += dTheta * ease;
+          }
+        } else if (Math.abs(st.velPhi) > 0.0001 || Math.abs(st.velTheta) > 0.0001) {
+          st.phi += st.velPhi;
+          st.theta = Math.max(-0.85, Math.min(0.85, st.theta + st.velTheta));
+          st.velPhi *= 0.92;
+          st.velTheta *= 0.92;
         } else if (!st.hovering && !st.reducedMotion) {
-          st.rotY += dt * 0.14;
-        }
-      }
-      if (!st.reducedMotion) {
-        st.time += dt;
-      }
-
-      const isDark = curTheme === "dark";
-      const cx = width / 2;
-      const cy = height / 2 + 2;
-      const radius = Math.min(width, height) * 0.42;
-
-      ctx.save();
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, width, height);
-
-      // 1) 克制的大气微光晕（低饱和，零霓虹刺眼感）
-      const atmo = ctx.createRadialGradient(cx, cy, radius * 0.88, cx, cy, radius * 1.16);
-      if (isDark) {
-        atmo.addColorStop(0, "rgba(59, 130, 246, 0.14)");
-        atmo.addColorStop(0.55, "rgba(37, 99, 235, 0.045)");
-        atmo.addColorStop(1, "rgba(0, 0, 0, 0)");
-      } else {
-        atmo.addColorStop(0, "rgba(37, 99, 235, 0.09)");
-        atmo.addColorStop(0.6, "rgba(59, 130, 246, 0.025)");
-        atmo.addColorStop(1, "rgba(255, 255, 255, 0)");
-      }
-      ctx.fillStyle = atmo;
-      ctx.beginPath();
-      ctx.arc(cx, cy, radius * 1.16, 0, Math.PI * 2);
-      ctx.fill();
-
-      // 2) 球体海洋基底
-      const sphereGrad = ctx.createRadialGradient(
-        cx - radius * 0.3,
-        cy - radius * 0.32,
-        radius * 0.08,
-        cx,
-        cy,
-        radius,
-      );
-      if (isDark) {
-        sphereGrad.addColorStop(0, "#172338");
-        sphereGrad.addColorStop(0.55, "#0d1422");
-        sphereGrad.addColorStop(1, "#070b12");
-      } else {
-        sphereGrad.addColorStop(0, "#f8fbff");
-        sphereGrad.addColorStop(0.58, "#e9f0fa");
-        sphereGrad.addColorStop(1, "#d8e3f2");
-      }
-      ctx.fillStyle = sphereGrad;
-      ctx.beginPath();
-      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-      ctx.fill();
-
-      // 球面裁剪域（经纬线与陆地点阵不溢出边界）
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-      ctx.clip();
-
-      // 3) 精致经纬网
-      ctx.lineWidth = 0.7;
-      ctx.strokeStyle = isDark ? "rgba(148, 163, 184, 0.08)" : "rgba(15, 23, 42, 0.055)";
-      for (let lat = -60; lat <= 60; lat += 30) {
-        ctx.beginPath();
-        let started = false;
-        for (let lng = -180; lng <= 180; lng += 8) {
-          const p = rotateVec(latLngToVec3(lat, lng), st.rotY, st.rotX);
-          if (p.z > 0) {
-            const sx = cx + p.x * radius;
-            const sy = cy - p.y * radius;
-            if (!started) {
-              ctx.moveTo(sx, sy);
-              started = true;
-            } else {
-              ctx.lineTo(sx, sy);
-            }
-          } else {
-            started = false;
-          }
-        }
-        ctx.stroke();
-      }
-      for (let lng = -150; lng <= 180; lng += 30) {
-        ctx.beginPath();
-        let started = false;
-        for (let lat = -85; lat <= 85; lat += 6) {
-          const p = rotateVec(latLngToVec3(lat, lng), st.rotY, st.rotX);
-          if (p.z > 0) {
-            const sx = cx + p.x * radius;
-            const sy = cy - p.y * radius;
-            if (!started) {
-              ctx.moveTo(sx, sy);
-              started = true;
-            } else {
-              ctx.lineTo(sx, sy);
-            }
-          } else {
-            started = false;
-          }
-        }
-        ctx.stroke();
-      }
-
-      // 4) 陆地点阵
-      for (let i = 0; i < lvs.length; i++) {
-        const p = rotateVec(lvs[i]!, st.rotY, st.rotX);
-        if (p.z <= -0.02) continue;
-        const alpha = Math.max(0.14, Math.min(1, (p.z + 0.05) * 1.15));
-        const dotR = radius < 130 ? 1.15 : 1.4;
-        ctx.fillStyle = isDark
-          ? `rgba(148, 178, 224, ${0.22 + alpha * 0.42})`
-          : `rgba(51, 88, 148, ${0.18 + alpha * 0.34})`;
-        ctx.beginPath();
-        ctx.arc(cx + p.x * radius, cy - p.y * radius, dotR, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      ctx.restore();
-
-      // 5) 球面细边缘高光描边
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = isDark ? "rgba(147, 197, 253, 0.2)" : "rgba(37, 99, 235, 0.16)";
-      ctx.beginPath();
-      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-      ctx.stroke();
-
-      // 6) 大圆链路弧线：访客国家 → edge_node
-      const maxTotal = Math.max(1, ...cps.map((c) => c.data.total));
-      const arcSteps = 28;
-      for (let i = 0; i < cps.length; i++) {
-        const cp = cps[i]!;
-        const intensity = Math.max(0.28, Math.sqrt(cp.data.total / maxTotal));
-        const isSelected = sel && cp.data.code === sel;
-        const dotProd = cp.vec.x * ev.x + cp.vec.y * ev.y + cp.vec.z * ev.z;
-        const dist = Math.acos(Math.max(-1, Math.min(1, dotProd)));
-        if (dist < 0.08) continue;
-        const altitude = Math.min(0.36, 0.08 + dist * 0.13);
-
-        ctx.beginPath();
-        let prevVisible = false;
-        for (let s = 0; s <= arcSteps; s++) {
-          const t = s / arcSteps;
-          const pt = rotateVec(slerpElevated(cp.vec, ev, t, altitude), st.rotY, st.rotX);
-          if (pt.z > -0.15) {
-            const sx = cx + pt.x * radius;
-            const sy = cy - pt.y * radius;
-            if (!prevVisible) {
-              ctx.moveTo(sx, sy);
-              prevVisible = true;
-            } else {
-              ctx.lineTo(sx, sy);
-            }
-          } else {
-            prevVisible = false;
-          }
-        }
-        ctx.lineWidth = isSelected ? 2.1 : 1.0 + intensity * 0.9;
-        ctx.strokeStyle = isDark
-          ? `rgba(${isSelected ? "125, 211, 252" : "96, 165, 250"}, ${isSelected ? 0.9 : 0.25 + intensity * 0.42})`
-          : `rgba(${isSelected ? "29, 78, 216" : "37, 99, 235"}, ${isSelected ? 0.88 : 0.24 + intensity * 0.42})`;
-        ctx.stroke();
-
-        // 流动光点脉冲（reduced-motion 下静默显示于弧线中点附近）
-        if (!st.reducedMotion) {
-          const phase = (st.time * 0.42 + i * 0.19) % 1;
-          const pulsePt = rotateVec(slerpElevated(cp.vec, ev, phase, altitude), st.rotY, st.rotX);
-          if (pulsePt.z > 0) {
-            const px = cx + pulsePt.x * radius;
-            const py = cy - pulsePt.y * radius;
-            ctx.fillStyle = isDark ? "rgba(186, 230, 253, 0.95)" : "rgba(29, 78, 216, 0.9)";
-            ctx.beginPath();
-            ctx.arc(px, py, isSelected ? 2.8 : 2.1, 0, Math.PI * 2);
-            ctx.fill();
-          }
+          st.phi += dt * 0.22;
         }
       }
 
-      // 7) 访客国家节点 & 命中区域缓存
-      const nextProjected: Array<{ country: InsightsCountry; sx: number; sy: number; r: number }> = [];
-      for (let i = 0; i < cps.length; i++) {
-        const cp = cps[i]!;
-        const p = rotateVec(cp.vec, st.rotY, st.rotX);
-        if (p.z <= 0) continue;
-        const sx = cx + p.x * radius;
-        const sy = cy - p.y * radius;
-        const weight = Math.sqrt(cp.data.total / maxTotal);
-        const isSelected = sel && cp.data.code === sel;
-        const dotR = (isSelected ? 5.2 : 3.2) + weight * 3.4;
+      globe.update({
+        phi: st.phi,
+        theta: st.theta,
+      });
 
-        // 外圈微涟漪
-        const pulse = st.reducedMotion ? 0.5 : (Math.sin(st.time * 2.4 + i) + 1) / 2;
-        ctx.fillStyle = isDark
-          ? `rgba(96, 165, 250, ${isSelected ? 0.34 : 0.14 + pulse * 0.12})`
-          : `rgba(37, 99, 235, ${isSelected ? 0.28 : 0.12 + pulse * 0.1})`;
-        ctx.beginPath();
-        ctx.arc(sx, sy, dotR + (isSelected ? 5.5 : 3 + pulse * 2.5), 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = isSelected
-          ? isDark
-            ? "#38bdf8"
-            : "#1d4ed8"
-          : isDark
-            ? "#93c5fd"
-            : "#2563eb";
-        ctx.beginPath();
-        ctx.arc(sx, sy, dotR, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.strokeStyle = isDark ? "#0b111c" : "#ffffff";
-        ctx.lineWidth = 1.25;
-        ctx.stroke();
-
-        nextProjected.push({ country: cp.data, sx, sy, r: Math.max(10, dotR + 6) });
-      }
-      projectedRef.current = nextProjected;
-
-      // 8) edge_node 边缘分发枢纽标记
-      const ep = rotateVec(ev, st.rotY, st.rotX);
-      if (ep.z > 0) {
-        const ex = cx + ep.x * radius;
-        const ey = cy - ep.y * radius;
-        const ringPulse = st.reducedMotion ? 0.45 : (st.time * 0.8) % 1;
-        ctx.strokeStyle = isDark
-          ? `rgba(74, 222, 128, ${(1 - ringPulse) * 0.7})`
-          : `rgba(21, 128, 61, ${(1 - ringPulse) * 0.55})`;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(ex, ey, 5 + ringPulse * 11, 0, Math.PI * 2);
-        ctx.stroke();
-
-        ctx.fillStyle = isDark ? "#4ade80" : "#15803d";
-        ctx.beginPath();
-        ctx.arc(ex, ey, 4.6, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = isDark ? "#070b12" : "#ffffff";
-        ctx.lineWidth = 1.6;
-        ctx.stroke();
-      }
-
-      ctx.restore();
-      if (scheduleNext && (!st.reducedMotion || st.dragging || Math.abs(st.velY) > 0.0001 || Math.abs(st.velX) > 0.0001)) {
-        rafId = window.requestAnimationFrame((nextTs) => draw(nextTs, true));
-      }
+      rafId = window.requestAnimationFrame(frame);
     };
 
-    const resize = () => {
-      // 仅读取不含 border 的内容区尺寸，绝不写回 canvas.style.height，彻底避免 ResizeObserver 死循环膨胀
-      const nextW = Math.max(240, Math.floor(wrap.clientWidth));
-      const nextH = Math.max(280, Math.floor(wrap.clientHeight));
+    rafId = window.requestAnimationFrame(frame);
+
+    const onResize = () => {
+      const nextSize = readSize();
+      if (nextSize === currentSize) return;
+      currentSize = nextSize;
       const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
-      if (nextW === lastW && nextH === lastH && nextDpr === lastDpr) {
-        return;
-      }
-      width = nextW;
-      height = nextH;
-      dpr = nextDpr;
-      lastW = nextW;
-      lastH = nextH;
-      lastDpr = nextDpr;
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(height * dpr);
-      // 尺寸变更会清空 canvas 缓冲，立即同步重绘一帧防止闪黑
-      draw(performance.now(), false);
+      globe.update({
+        width: nextSize * nextDpr,
+        height: nextSize * nextDpr,
+        devicePixelRatio: nextDpr,
+      });
     };
 
-    resize();
-    draw(performance.now(), true);
-
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(onResize) : null;
     ro?.observe(wrap);
-
-    const requestRedraw = () => {
-      if (stateRef.current.reducedMotion) {
-        draw(performance.now(), false);
-      }
-    };
-    const themeListener = () => requestRedraw();
-    window.addEventListener("lk-theme-change", themeListener);
 
     return () => {
       window.cancelAnimationFrame(rafId);
-      window.removeEventListener("lk-theme-change", themeListener);
       ro?.disconnect();
+      globeRef.current = null;
+      globe.destroy();
     };
-  }, [initRotY, initRotX]);
+    // 仅在 WebGL 可用性变更时重建上下文；主题与标记通过下方 update() 平滑更新
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [webglAvailable]);
 
-  const hitTest = (clientX: number, clientY: number) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return null;
-    const rect = canvas.getBoundingClientRect();
-    const mx = clientX - rect.left;
-    const my = clientY - rect.top;
-    let best: { country: InsightsCountry; x: number; y: number; dist: number } | null = null;
-    for (const pt of projectedRef.current) {
-      const dist = Math.hypot(mx - pt.sx, my - pt.sy);
-      if (dist <= pt.r && (!best || dist < best.dist)) {
-        best = { country: pt.country, x: mx, y: my, dist };
-      }
-    }
-    return best;
-  };
+  // 主题与热点标记实时更新，无需销毁重建 WebGL 上下文
+  useEffect(() => {
+    const globe = globeRef.current;
+    if (!globe) return;
+    const palette = getCobeThemeConfig(isDark);
+    globe.update({
+      dark: palette.dark,
+      diffuse: palette.diffuse,
+      baseColor: palette.baseColor,
+      mapBrightness: palette.mapBrightness,
+      mapBaseBrightness: palette.mapBaseBrightness,
+      glowColor: palette.glowColor,
+      markerColor: palette.markerColor,
+      markers,
+    });
+  }, [isDark, markers]);
+
+  const quickPills = activeCountries.slice(0, 4);
 
   return (
-    <div
-      ref={wrapRef}
-      className={`dash-globe-well h-[340px] w-full overflow-hidden select-none ${className ?? ""}`}
-      onPointerDown={(e) => {
-        stateRef.current.dragging = true;
-        stateRef.current.lastX = e.clientX;
-        stateRef.current.lastY = e.clientY;
-        stateRef.current.velX = 0;
-        stateRef.current.velY = 0;
-        stateRef.current.dragMoved = 0;
-        e.currentTarget.setPointerCapture(e.pointerId);
-      }}
-      onPointerMove={(e) => {
-        const st = stateRef.current;
-        if (st.dragging) {
-          const dx = e.clientX - st.lastX;
-          const dy = e.clientY - st.lastY;
-          st.lastX = e.clientX;
-          st.lastY = e.clientY;
-          st.dragMoved += Math.abs(dx) + Math.abs(dy);
-          const dRotY = dx * 0.0075;
-          const dRotX = dy * 0.0065;
-          st.rotY += dRotY;
-          st.rotX = Math.max(-0.95, Math.min(0.95, st.rotX + dRotX));
-          st.velY = dRotY;
-          st.velX = dRotX;
-          setHovered(null);
-          return;
+    <div className={`flex flex-col gap-2.5 ${className ?? ""}`}>
+      <div
+        ref={wrapRef}
+        className="dash-globe-well flex h-[312px] w-full items-center justify-center overflow-hidden select-none"
+        onPointerDown={
+          webglAvailable
+            ? (e) => {
+                const st = stateRef.current;
+                st.dragging = true;
+                st.targetPhi = null;
+                st.targetTheta = null;
+                st.velPhi = 0;
+                st.velTheta = 0;
+                st.lastX = e.clientX;
+                st.lastY = e.clientY;
+                e.currentTarget.setPointerCapture(e.pointerId);
+              }
+            : undefined
         }
-        const hit = hitTest(e.clientX, e.clientY);
-        if (hit) {
-          st.hovering = true;
-          setHovered({ country: hit.country, x: hit.x, y: hit.y });
-        } else {
-          st.hovering = false;
-          setHovered(null);
+        onPointerMove={
+          webglAvailable
+            ? (e) => {
+                const st = stateRef.current;
+                if (!st.dragging) {
+                  st.hovering = true;
+                  return;
+                }
+                const dx = e.clientX - st.lastX;
+                const dy = e.clientY - st.lastY;
+                st.lastX = e.clientX;
+                st.lastY = e.clientY;
+                const dPhi = dx * 0.008;
+                const dTheta = -dy * 0.0065;
+                st.phi += dPhi;
+                st.theta = Math.max(-0.85, Math.min(0.85, st.theta + dTheta));
+                st.velPhi = dPhi;
+                st.velTheta = dTheta;
+              }
+            : undefined
         }
-      }}
-      onPointerUp={(e) => {
-        const st = stateRef.current;
-        const wasClick = st.dragMoved < 6;
-        st.dragging = false;
-        try {
-          e.currentTarget.releasePointerCapture(e.pointerId);
-        } catch {
-          // 忽略已释放指针
+        onPointerUp={
+          webglAvailable
+            ? (e) => {
+                stateRef.current.dragging = false;
+                try {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                } catch {
+                  // 忽略已释放指针
+                }
+              }
+            : undefined
         }
-        if (wasClick && onSelectCountry) {
-          const hit = hitTest(e.clientX, e.clientY);
-          if (hit) {
-            onSelectCountry(selectedCode === hit.country.code ? null : hit.country.code);
-          } else {
-            onSelectCountry(null);
-          }
+        onPointerLeave={
+          webglAvailable
+            ? () => {
+                stateRef.current.dragging = false;
+                stateRef.current.hovering = false;
+              }
+            : undefined
         }
-      }}
-      onPointerLeave={() => {
-        stateRef.current.hovering = false;
-        stateRef.current.dragging = false;
-        setHovered(null);
-      }}
-    >
-      <canvas
-        ref={canvasRef}
-        className="absolute inset-0 block h-full w-full cursor-grab active:cursor-grabbing"
-        role="img"
-        aria-label="全球访问链路 3D 交互地球仪，支持拖拽旋转与悬停查看国家流量"
-      />
+      >
+        {webglAvailable ? (
+          <>
+            <canvas
+              ref={canvasRef}
+              className="aspect-square h-full max-h-[304px] w-auto max-w-full cursor-grab touch-none active:cursor-grabbing"
+              role="img"
+              aria-label="全球访客分布 3D 交互地球仪，支持拖拽旋转查看各地区访问热点"
+            />
 
-      {/* 左下角边缘分发节点图例 */}
-      <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-2 rounded-full border border-[var(--line)] bg-[color-mix(in_srgb,var(--surface)_88%,transparent)] px-2.5 py-1 text-[11.5px] text-[var(--muted)] backdrop-blur-sm">
-        <span className="inline-block h-2 w-2 rounded-full bg-[var(--ok)]" aria-hidden="true" />
-        <span className="font-medium text-[var(--fg)]">{edgeNode.name_zh}</span>
-        <span className="lk-mono text-[10.5px] opacity-75">{edgeNode.code}</span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                stateRef.current.velPhi = 0;
+                stateRef.current.velTheta = 0;
+                stateRef.current.targetPhi = defaultAngles[0];
+                stateRef.current.targetTheta = defaultAngles[1];
+                onSelectCountry?.(null);
+              }}
+              className="absolute right-3 top-3 rounded-lg border border-[var(--line)] bg-[color-mix(in_srgb,var(--surface)_92%,transparent)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--muted)] transition-colors duration-150 hover:border-[var(--line-strong)] hover:text-[var(--fg)]"
+              title="重置地球仪视角"
+            >
+              重置视角
+            </button>
+          </>
+        ) : (
+          <VectorOrthographicFallback
+            countries={activeCountries}
+            defaultCenter={defaultCenter}
+            selectedCode={selectedCode}
+            onSelectCountry={onSelectCountry}
+          />
+        )}
       </div>
 
-      {/* 右上角视角重置按钮 */}
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          stateRef.current.rotY = initRotY;
-          stateRef.current.rotX = initRotX;
-          stateRef.current.velX = 0;
-          stateRef.current.velY = 0;
-          onSelectCountry?.(null);
-        }}
-        className="absolute right-3 top-3 rounded-lg border border-[var(--line)] bg-[color-mix(in_srgb,var(--surface)_88%,transparent)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--muted)] backdrop-blur-sm transition-[color,border-color,background-color,transform] duration-150 hover:border-[var(--line-strong)] hover:text-[var(--fg)] active:scale-[0.97]"
-        title="重置地球仪视角"
-      >
-        重置视角
-      </button>
-
-      {/* 悬停浮卡 */}
-      {hovered ? (
-        <div
-          className="dash-map-tooltip"
-          style={{
-            left: Math.min(Math.max(12, hovered.x + 14), 220),
-            top: Math.max(12, hovered.y - 16),
-          }}
-        >
-          <div className="mb-1 flex items-center justify-between gap-2">
-            <span className="font-semibold text-[var(--fg)]">
-              {hovered.country.name_zh || hovered.country.code}
-            </span>
-            <span className="lk-tabular rounded bg-[var(--tone-blue-bg)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--tone-blue-fg)]">
-              {formatSharePct(hovered.country.share)}
-            </span>
-          </div>
-          <div className="lk-tabular space-y-0.5 text-[11.5px] text-[var(--muted)]">
-            <div className="flex justify-between">
-              <span>总访问</span>
-              <span className="font-medium text-[var(--fg)]">{hovered.country.total.toLocaleString()}</span>
-            </div>
-            <div className="flex justify-between">
-              <span>点击 / 浏览 / 下载</span>
-              <span>
-                {hovered.country.clicks} / {hovered.country.views} / {hovered.country.downloads}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span>传输流量</span>
-              <span>{formatBytes(hovered.country.bytes)}</span>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      {/* 热点国家快捷切换胶囊（不遮挡地球仪主体） */}
+      <div className="flex min-h-[28px] flex-wrap items-center gap-1.5">
+        {quickPills.length > 0 ? (
+          <>
+            <span className="mr-0.5 text-[11.5px] text-[var(--muted)]">热点定位：</span>
+            {quickPills.map((c) => {
+              const isSelected = selectedCode === c.code;
+              return (
+                <button
+                  key={c.code}
+                  type="button"
+                  onClick={() => onSelectCountry?.(isSelected ? null : c.code)}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11.5px] font-medium transition-colors duration-150 ${
+                    isSelected
+                      ? "border-[var(--tone-blue-border)] bg-[var(--tone-blue-bg)] text-[var(--tone-blue-fg)]"
+                      : "border-[var(--line)] bg-[var(--surface)] text-[var(--fg)] hover:border-[var(--line-strong)] hover:bg-[var(--surface-subtle)]"
+                  }`}
+                >
+                  <span
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{
+                      backgroundColor: isSelected
+                        ? isDark
+                          ? "#38bdf8"
+                          : "#1d4ed8"
+                        : "#3b82f6",
+                    }}
+                    aria-hidden="true"
+                  />
+                  <span>{c.name_zh || c.code}</span>
+                </button>
+              );
+            })}
+          </>
+        ) : (
+          <span className="text-[11.5px] text-[var(--muted)]">
+            当前时间窗暂无地区热点，产生访问后可在此快速定位。
+          </span>
+        )}
+      </div>
     </div>
   );
 }
