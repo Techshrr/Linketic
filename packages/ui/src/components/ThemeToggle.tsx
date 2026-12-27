@@ -106,6 +106,33 @@ export function ThemeToggle({ className }: ThemeToggleProps) {
     }
     syncThemeCookie(synced);
     setMounted(true);
+
+    if (typeof window === "undefined") return;
+
+    const handleThemeChange = (event: Event) => {
+      const next = (event as CustomEvent<{ theme?: unknown }>).detail?.theme;
+      if (next === "dark" || next === "light") {
+        setTheme(next);
+      }
+    };
+
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== STORAGE_KEY) return;
+      if (event.newValue === "dark" || event.newValue === "light") {
+        if (typeof document !== "undefined") {
+          document.documentElement.setAttribute("data-theme", event.newValue);
+        }
+        syncThemeCookie(event.newValue);
+        setTheme(event.newValue);
+      }
+    };
+
+    window.addEventListener("lk-theme-change", handleThemeChange);
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      window.removeEventListener("lk-theme-change", handleThemeChange);
+      window.removeEventListener("storage", handleStorage);
+    };
   }, []);
 
   const toggle = () => {
@@ -123,15 +150,20 @@ export function ThemeToggle({ className }: ThemeToggleProps) {
 
     if (doc && typeof doc.startViewTransition === "function") {
       try {
-        doc.startViewTransition(() => {
+        const root = doc.documentElement;
+        root.removeAttribute(SWITCH_ATTR);
+        const transition = doc.startViewTransition(() => {
           flushSync(() => {
             persistTheme(next);
             setTheme(next);
           });
         });
+        void transition.finished.catch(() => {
+          // 忽略快速连续切换导致的中断异常
+        });
         return;
       } catch {
-        // 回退至精准属性过渡
+        // 回退至显式属性平滑过渡
       }
     }
 

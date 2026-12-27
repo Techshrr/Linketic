@@ -80,6 +80,15 @@ export {
   type ToastTone,
 } from "./components/Toast";
 
+export {
+  BrandAssetsProvider,
+  useBrandAssets,
+  type BrandAssets,
+  type BrandAssetsContextValue,
+  type BrandAssetsProviderProps,
+  type BrandMeta,
+} from "./components/BrandAssetsContext";
+
 export { BrandMark, type BrandMarkProps } from "./components/BrandMark";
 
 export {
