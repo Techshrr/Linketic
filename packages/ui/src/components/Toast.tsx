@@ -30,7 +30,7 @@ export interface ToastShowInput {
 
 const MAX_VISIBLE_TOASTS = 4;
 const DEDUPE_WINDOW_MS = 600;
-const EXIT_ANIMATION_MS = 180;
+const EXIT_ANIMATION_MS = 160;
 
 type Listener = (items: ToastItem[]) => void;
 
@@ -154,14 +154,14 @@ export const toast = {
 function renderToastIcon(tone: ToastTone) {
   switch (tone) {
     case "ok":
-      return <CheckCircle2 size={18} strokeWidth={1.9} className="lk-toast-icon" aria-hidden="true" />;
+      return <CheckCircle2 size={16} strokeWidth={2} className="lk-toast-icon" aria-hidden="true" />;
     case "warn":
-      return <TriangleAlert size={18} strokeWidth={1.9} className="lk-toast-icon" aria-hidden="true" />;
+      return <TriangleAlert size={16} strokeWidth={2} className="lk-toast-icon" aria-hidden="true" />;
     case "danger":
-      return <ShieldAlert size={18} strokeWidth={1.9} className="lk-toast-icon" aria-hidden="true" />;
+      return <ShieldAlert size={16} strokeWidth={2} className="lk-toast-icon" aria-hidden="true" />;
     case "info":
     default:
-      return <Info size={18} strokeWidth={1.9} className="lk-toast-icon" aria-hidden="true" />;
+      return <Info size={16} strokeWidth={2} className="lk-toast-icon" aria-hidden="true" />;
   }
 }
 

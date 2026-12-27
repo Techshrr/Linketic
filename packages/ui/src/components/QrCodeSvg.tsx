@@ -11,7 +11,7 @@ export interface QrCodeSvgProps {
   size?: number;
   /** ISO/IEC 18004 静区模块数（默认 4） */
   quietZone?: number;
-  /** 深色模块前景（默认 #0b1224） */
+  /** 深色模块前景（默认 #0f172a） */
   fgColor?: string;
   /** 背景色（默认 #ffffff，保证手机微信与相机高识别率） */
   bgColor?: string;
@@ -24,7 +24,7 @@ export function QrCodeSvg({
   value,
   size = 120,
   quietZone = 4,
-  fgColor = "#0b1224",
+  fgColor = "#0f172a",
   bgColor = "#ffffff",
   className,
   ariaLabel,

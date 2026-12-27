@@ -23,8 +23,10 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   loadingLabel?: string;
   leadingIcon?: IconName;
   trailingIcon?: IconName;
-  /** 仅显式传入时渲染尾部克制小箭头 */
+  /** 仅显式传入时渲染尾部克制小箭头（默认严格关闭） */
   arrow?: boolean;
+  /** 兼容别名：仅显式传入时渲染尾部克制小箭头（默认严格关闭） */
+  trailingArrow?: boolean;
   fullWidth?: boolean;
   /** 可选胶囊圆角风格 */
   pill?: boolean;
@@ -39,6 +41,7 @@ export function Button({
   leadingIcon,
   trailingIcon,
   arrow = false,
+  trailingArrow = false,
   fullWidth = false,
   pill = false,
   disabled = false,
@@ -49,6 +52,7 @@ export function Button({
   ...rest
 }: ButtonProps) {
   const isDisabled = disabled || pending;
+  const showArrow = Boolean(arrow || trailingArrow);
 
   return (
     <button
@@ -83,10 +87,10 @@ export function Button({
           {leadingIcon ? <Icon name={leadingIcon} size="inline" /> : null}
           <span className="lk-btn-label">{children}</span>
           {trailingIcon ? <Icon name={trailingIcon} size="inline" /> : null}
-          {arrow ? (
+          {showArrow ? (
             <ArrowRight
               className="lk-btn-arrow"
-              size={15}
+              size={14}
               strokeWidth={1.8}
               aria-hidden="true"
             />
