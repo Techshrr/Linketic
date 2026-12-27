@@ -749,6 +749,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/plan-intents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 创建跨站套餐选择引用 */
+        post: operations["createPlanIntent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plan-intents/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取跨站套餐选择引用 */
+        get: operations["getPlanIntent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/handoffs": {
         parameters: {
             query?: never;
@@ -3944,6 +3978,7 @@ export interface components {
             confirm_password?: string;
             captcha?: components["schemas"]["CaptchaSubmission"];
             legal: components["schemas"]["Legal"];
+            plan_intent?: string;
         };
         LoginInput: {
             /** Format: email */
@@ -4075,6 +4110,39 @@ export interface components {
         PlanPage: {
             items: components["schemas"]["Plan"][];
             next_cursor: string | null;
+        };
+        CreatePlanIntentInput: {
+            /** Format: uuid */
+            plan_id: string;
+            /** @enum {string} */
+            cycle: "month" | "year";
+            /** @enum {string} */
+            currency: "CNY" | "USD";
+        };
+        PlanIntentResponse: {
+            intent_token: string;
+            /** Format: uuid */
+            plan_id: string;
+            /** @enum {string} */
+            tier: "free" | "lite" | "pro" | "business" | "enterprise";
+            /** @enum {string} */
+            cycle: "month" | "year";
+            /** @enum {string} */
+            currency: "CNY" | "USD";
+            /** Format: date-time */
+            expires_at: string;
+        };
+        PlanIntentDetail: {
+            /** Format: uuid */
+            plan_id: string;
+            /** @enum {string} */
+            tier: "free" | "lite" | "pro" | "business" | "enterprise";
+            /** @enum {string} */
+            cycle: "month" | "year";
+            /** @enum {string} */
+            currency: "CNY" | "USD";
+            /** Format: date-time */
+            expires_at: string;
         };
         CreateHandoffInput: {
             /** Format: uri */
@@ -6162,6 +6230,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PlanPage"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createPlanIntent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePlanIntentInput"];
+            };
+        };
+        responses: {
+            /** @description 已创建 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanIntentResponse"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getPlanIntent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanIntentDetail"];
+                };
+            };
+            /** @description 引用已过期或无效 */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description 请求失败 */
