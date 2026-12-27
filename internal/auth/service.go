@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -324,12 +325,38 @@ type RegisterInput struct {
 	Password        string              `json:"password"`
 	ConfirmPassword *string             `json:"confirm_password,omitempty"`
 	Captcha         *captcha.Submission `json:"captcha,omitempty"`
+	PlanIntent      string              `json:"plan_intent,omitempty"`
 	Legal           struct {
 		TermsID     string `json:"terms_id"`
 		PrivacyID   string `json:"privacy_id"`
 		AcceptTerms bool   `json:"accept_terms"`
 		Marketing   bool   `json:"marketing"`
 	} `json:"legal"`
+}
+
+func isValidPlanIntentToken(raw string) bool {
+	if len(raw) < 16 || len(raw) > 256 {
+		return false
+	}
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		ok := (c >= 'A' && c <= 'Z') ||
+			(c >= 'a' && c <= 'z') ||
+			(c >= '0' && c <= '9') ||
+			c == '.' || c == '_' || c == '-'
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func buildVerifyEmailURL(appOrigin, rawToken, planIntent string) string {
+	u := strings.TrimRight(appOrigin, "/") + "/verify-email?token=" + rawToken
+	if trimmed := strings.TrimSpace(planIntent); isValidPlanIntentToken(trimmed) {
+		u += "&plan_intent=" + url.QueryEscape(trimmed)
+	}
+	return u
 }
 
 func normalizeEmail(raw string) (display, key string, ok bool) {
@@ -461,7 +488,7 @@ func (s *Service) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteInternal(w, r)
 		return
 	}
-	verifyURL := strings.TrimRight(s.Config.AppOrigin, "/") + "/verify-email?token=" + rawToken
+	verifyURL := buildVerifyEmailURL(s.Config.AppOrigin, rawToken, input.PlanIntent)
 	reqID := logx.RequestIDFromContext(r.Context())
 	if reqID == "" {
 		reqID = id.NewV7().String()

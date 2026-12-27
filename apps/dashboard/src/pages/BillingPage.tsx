@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import {
@@ -24,17 +24,64 @@ import {
   formatMetricLabel,
   formatMoney,
   getInvoiceReceipt,
+  getPlanIntent,
   getWorkspaceBill,
   listPlans,
   listWorkspaceInvoices,
   openBillingPortal,
   requestRefund,
   resumeSubscription,
+  type PlanItem,
 } from "../lib/apiM7";
 import { useAuth } from "../lib/auth";
 import { buildScopePrefix, useScope } from "../lib/scope";
 import { formatDateTime } from "../lib/resourceStatus";
-import { formatDecimalBytes } from "../lib/meta";
+import { formatDecimalBytes, getWebOrigin } from "../lib/meta";
+import {
+  clearPlanIntentToken,
+  isValidPlanIntentToken,
+  readPlanIntentToken,
+  savePlanIntentToken,
+} from "../lib/planIntent";
+
+function resolvePlanQuoteMinor(
+  plan: PlanItem | null | undefined,
+  currency: "CNY" | "USD",
+  period: "month" | "year",
+): number | null {
+  if (!plan) return null;
+  const rawPrices = (plan as { prices?: Record<string, Record<string, unknown>> }).prices;
+  if (rawPrices && typeof rawPrices === "object") {
+    const pair = rawPrices[currency] ?? rawPrices[currency.toLowerCase()];
+    if (pair && typeof pair === "object") {
+      const val = Number(pair[period]);
+      if (Number.isFinite(val)) return Math.max(0, Math.round(val));
+    }
+  }
+  const rawAny = plan as { price_minor?: unknown; currency?: unknown; period?: unknown };
+  if (
+    typeof rawAny.price_minor === "number" &&
+    Number.isFinite(rawAny.price_minor) &&
+    typeof rawAny.currency === "string" &&
+    rawAny.currency.toUpperCase() === currency &&
+    rawAny.period === period
+  ) {
+    return Math.max(0, Math.round(rawAny.price_minor));
+  }
+  return null;
+}
+
+function removeQueryParam(paramName: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has(paramName)) return;
+    url.searchParams.delete(paramName);
+    window.history.replaceState({}, document.title, `${url.pathname}${url.search}${url.hash}`);
+  } catch {
+    // 忽略异常 URL
+  }
+}
 
 function formatTierLabel(tier: string): string {
   switch (tier.toLowerCase()) {
@@ -133,6 +180,31 @@ export function BillingPage() {
   const [busy, setBusy] = useState(false);
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<(() => Promise<void>) | null>(null);
+  const [activeIntentToken, setActiveIntentToken] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    const raw = new URLSearchParams(window.location.search).get("plan_intent");
+    return readPlanIntentToken(raw);
+  });
+  const [intentExpiredNotice, setIntentExpiredNotice] = useState<string | null>(null);
+  const appliedIntentRef = useRef<string | null>(null);
+
+  const webOrigin = getWebOrigin(meta);
+  const pricingHref = webOrigin ? `${webOrigin.replace(/\/+$/, "")}/pricing` : "/pricing";
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const raw = new URLSearchParams(window.location.search).get("plan_intent");
+    if (raw && isValidPlanIntentToken(raw)) {
+      savePlanIntentToken(raw.trim());
+      setActiveIntentToken(raw.trim());
+      setIntentExpiredNotice(null);
+      return;
+    }
+    const stored = readPlanIntentToken();
+    if (stored) {
+      setActiveIntentToken(stored);
+    }
+  }, [slug]);
 
   useEffect(() => {
     setWorkspaceScope({ workspaceId: wid ?? null, workspaceSlug: slug });
@@ -140,6 +212,9 @@ export function BillingPage() {
 
   useEffect(() => {
     if (checkoutParam === "success") {
+      clearPlanIntentToken();
+      removeQueryParam("plan_intent");
+      setActiveIntentToken(null);
       setMsg({ tone: "ok", text: "支付已提交，权益将在几秒内生效。" });
     } else if (checkoutParam === "cancelled") {
       setMsg({ tone: "info", text: "已取消结账，未产生扣款。" });
@@ -160,6 +235,19 @@ export function BillingPage() {
     staleTime: 60_000,
   });
 
+  const planIntentQuery = useQuery({
+    queryKey: ["public", "plan-intent", activeIntentToken],
+    queryFn: ({ signal }) => getPlanIntent(activeIntentToken as string, signal),
+    enabled: Boolean(activeIntentToken),
+    retry: (failureCount, err) => {
+      if (err instanceof ApiError && (err.status === 404 || err.status === 410)) {
+        return false;
+      }
+      return failureCount < 1;
+    },
+    staleTime: 30_000,
+  });
+
   const policiesQuery = useQuery({
     queryKey: ["public", "legal"],
     queryFn: () => fetchLegalPolicies(),
@@ -178,13 +266,70 @@ export function BillingPage() {
     enabled: Boolean(user && wid && isOwner),
   });
 
-  const upgradePlans = (plansQuery.data ?? []).filter((p) => p.tier !== "free" && p.tier !== "enterprise");
+  const allPlans = plansQuery.data ?? [];
+  const upgradePlans = allPlans.filter((p) => p.tier !== "free" && p.tier !== "enterprise");
+
+  // 处理已过期或无效的 plan_intent：清理坏缓存并展示真实提示
   useEffect(() => {
-    if (!planId && upgradePlans.length > 0) {
+    if (!activeIntentToken || !planIntentQuery.isError) return;
+    const err = planIntentQuery.error;
+    if (
+      err instanceof ApiError &&
+      (err.status === 410 || err.status === 404 || err.code === "plan_intent_expired")
+    ) {
+      clearPlanIntentToken();
+      removeQueryParam("plan_intent");
+      setActiveIntentToken(null);
+      setIntentExpiredNotice(
+        "此前保存的套餐选择引用已过期或无效（有效期 30 分钟）。请返回官网重新选择，或直接在下方手动选择方案。",
+      );
+    }
+  }, [activeIntentToken, planIntentQuery.isError, planIntentQuery.error]);
+
+  const intentData = planIntentQuery.data ?? null;
+  const matchedIntentPlan = useMemo(() => {
+    if (!intentData) return null;
+    return (
+      allPlans.find((p) => p.id === intentData.plan_id) ??
+      allPlans.find((p) => p.tier.toLowerCase() === intentData.tier.toLowerCase()) ??
+      null
+    );
+  }, [allPlans, intentData]);
+
+  // 结合最新 /api/v1/plans 预填目标套餐、周期与币种（仅预填一次，不自动下单）
+  useEffect(() => {
+    if (!activeIntentToken || !intentData || allPlans.length === 0) return;
+    const key = `${activeIntentToken}:${wid ?? "none"}`;
+    if (appliedIntentRef.current === key) return;
+    appliedIntentRef.current = key;
+    if (intentData.tier !== "free" && intentData.tier !== "enterprise" && matchedIntentPlan) {
+      setPlanId(matchedIntentPlan.id);
+      setPeriod(intentData.cycle === "year" ? "year" : "month");
+      setCurrency(intentData.currency === "USD" ? "USD" : "CNY");
+    }
+  }, [activeIntentToken, intentData, allPlans.length, matchedIntentPlan, wid]);
+
+  const handleClearIntent = () => {
+    clearPlanIntentToken();
+    removeQueryParam("plan_intent");
+    setActiveIntentToken(null);
+    setIntentExpiredNotice(null);
+    appliedIntentRef.current = null;
+  };
+
+  useEffect(() => {
+    if (!planId && upgradePlans.length > 0 && !activeIntentToken) {
       const pro = upgradePlans.find((p) => p.tier === "pro") ?? upgradePlans[0];
       if (pro) setPlanId(pro.id);
     }
-  }, [planId, upgradePlans]);
+  }, [planId, upgradePlans, activeIntentToken]);
+
+  useEffect(() => {
+    if (!planId && upgradePlans.length > 0 && activeIntentToken && planIntentQuery.isError) {
+      const pro = upgradePlans.find((p) => p.tier === "pro") ?? upgradePlans[0];
+      if (pro) setPlanId(pro.id);
+    }
+  }, [planId, upgradePlans, activeIntentToken, planIntentQuery.isError]);
 
   const runWithStepUp = async (fn: () => Promise<void>) => {
     setMsg(null);
@@ -252,12 +397,128 @@ export function BillingPage() {
 
   const bill = billQuery.data;
   const invoices = invoicesQuery.data ?? [];
+  const currentTier = (bill?.tier ?? currentWs.tier).toLowerCase();
+  const intentCycle: "month" | "year" = intentData?.cycle === "year" ? "year" : "month";
+  const intentCurrency: "CNY" | "USD" = intentData?.currency === "USD" ? "USD" : "CNY";
+  const intentQuoteMinor = resolvePlanQuoteMinor(matchedIntentPlan, intentCurrency, intentCycle);
+  const intentPeriodLabel = intentCycle === "year" ? "年付" : "月付";
 
   const billingSubtitle = isCheckoutDisabled
     ? `${currentWs.name} · 暂未开放付费结账`
     : isLiveBilling
       ? currentWs.name
       : `${currentWs.name} · 沙箱测试模式`;
+
+  const planIntentBanner = (() => {
+    if (intentExpiredNotice) {
+      return (
+        <Alert tone="warn" title="套餐选择已失效">
+          <div className="space-y-2.5">
+            <p className="text-xs leading-relaxed">{intentExpiredNotice}</p>
+            <div className="flex flex-wrap gap-2">
+              <a href={pricingHref} className="lk-btn lk-btn-primary lk-btn-sm no-underline">
+                重新选择方案
+              </a>
+              <Button variant="ghost" size="sm" onClick={() => setIntentExpiredNotice(null)}>
+                知道了
+              </Button>
+            </div>
+          </div>
+        </Alert>
+      );
+    }
+
+    if (!activeIntentToken) return null;
+
+    if (planIntentQuery.isLoading) {
+      return (
+        <Alert tone="info" title="正在读取官网套餐选择">
+          正在核对最新价目表，请稍候（不会自动扣款）…
+        </Alert>
+      );
+    }
+
+    if (planIntentQuery.isError) {
+      return (
+        <Alert tone="warn" title="未能读取官网套餐选择">
+          <div className="space-y-2.5">
+            <p className="text-xs leading-relaxed">
+              {formatApiError(planIntentQuery.error)} 您可以重试读取、返回官网重选，或直接在下方手动选择方案。
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="primary" size="sm" onClick={() => void planIntentQuery.refetch()}>
+                重试读取
+              </Button>
+              <a href={pricingHref} className="lk-btn lk-btn-secondary lk-btn-sm no-underline">
+                重新选择方案
+              </a>
+              <Button variant="ghost" size="sm" onClick={handleClearIntent}>
+                清除预设
+              </Button>
+            </div>
+          </div>
+        </Alert>
+      );
+    }
+
+    if (!intentData) return null;
+
+    if (intentData.tier === "free") {
+      return (
+        <Alert tone="info" title="已同步官网选择：免费版">
+          <div className="space-y-2.5">
+            <p className="text-xs leading-relaxed">
+              当前工作空间「{currentWs.name}」
+              {currentTier === "free"
+                ? "已是免费版，无需下单或付款。"
+                : `当前处于「${formatTierLabel(currentTier)}」。如需在周期结束后回到免费版，请使用下方「期末取消续费」。`}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="ghost" size="sm" onClick={handleClearIntent}>
+                清除预设
+              </Button>
+              <a href={pricingHref} className="lk-btn lk-btn-secondary lk-btn-sm no-underline">
+                返回官网重选
+              </a>
+            </div>
+          </div>
+        </Alert>
+      );
+    }
+
+    return (
+      <Alert tone={isOwner ? "info" : "warn"} title="待确认的套餐选择（不会自动扣款）">
+        <div className="space-y-2.5">
+          <p className="text-xs leading-relaxed">
+            目标方案：<strong>{formatTierLabel(intentData.tier)}</strong> · 周期：
+            <strong>{intentPeriodLabel}</strong> · 币种：<strong>{intentCurrency}</strong> ·
+            最新核定价格：
+            <strong className="lk-tabular">
+              {intentQuoteMinor !== null
+                ? `${formatMoney(intentQuoteMinor, intentCurrency)} / ${intentCycle === "year" ? "年" : "月"}`
+                : plansQuery.isLoading
+                  ? "正在获取最新报价…"
+                  : "请以下方账单选项为准"}
+            </strong>{" "}
+            · 当前空间：<strong>{currentWs.name}</strong>
+          </p>
+          <p className="text-xs leading-relaxed">
+            {isOwner
+              ? "不会自动扣款，确认条款并手动点击生成结账链接后才会发起支付。"
+              : "仅空间所有者可管理账单与下单；已为您保留此套餐选择，请切换回您拥有的工作空间后继续确认。"}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="ghost" size="sm" onClick={handleClearIntent}>
+              清除预设
+            </Button>
+            <a href={pricingHref} className="lk-btn lk-btn-secondary lk-btn-sm no-underline">
+              返回官网重选
+            </a>
+          </div>
+        </div>
+      </Alert>
+    );
+  })();
 
   return (
     <DashboardShell
@@ -270,6 +531,8 @@ export function BillingPage() {
             当前为本地沙箱计费模式，不会产生真实信用卡、支付宝或微信支付扣款。
           </p>
         ) : null}
+
+        {planIntentBanner}
 
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
 
