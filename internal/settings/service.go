@@ -44,7 +44,13 @@ type SEOPageOverride struct {
 	Description string `json:"description"`
 }
 
-// SEOValue 表示全站 SEO 与推广设置。
+// SEOFAQItem 表示用于 GEO / FAQPage JSON-LD / llms.txt 的问答条目。
+type SEOFAQItem struct {
+	Question string `json:"question"`
+	Answer   string `json:"answer"`
+}
+
+// SEOValue 表示全站 SEO 与推广设置（含 GEO 与 AI 爬虫策略）。
 type SEOValue struct {
 	SiteTitle              string            `json:"site_title"`
 	TitleTemplate          string            `json:"title_template"`
@@ -57,10 +63,16 @@ type SEOValue struct {
 	CanonicalOrigin        string            `json:"canonical_origin"`
 	AllowIndexing          bool              `json:"allow_indexing"`
 	AllowAICrawlers        bool              `json:"allow_ai_crawlers"`
+	AICrawlerPolicy        string            `json:"ai_crawler_policy"` // allow_all | search_only | disallow_all
 	GoogleSiteVerification string            `json:"google_site_verification"`
 	BingSiteVerification   string            `json:"bing_site_verification"`
 	BaiduSiteVerification  string            `json:"baidu_site_verification"`
 	LLMSSummary            string            `json:"llms_summary"`
+	GeoEntitySummary       string            `json:"geo_entity_summary"`
+	GeoTargetAudience      string            `json:"geo_target_audience"`
+	GeoKeyCapabilities     []string          `json:"geo_key_capabilities"`
+	GeoSameAs              []string          `json:"geo_same_as"`
+	GeoFaqs                []SEOFAQItem      `json:"geo_faqs"`
 	PageOverrides          []SEOPageOverride `json:"page_overrides"`
 }
 
@@ -467,6 +479,7 @@ func (s *Service) RuntimeMeta(ctx context.Context) map[string]any {
 	if googleEnabled && hasGoogleCred {
 		meta["google_client_id"] = g.GoogleClientID
 	}
+	meta["brand_assets"] = s.BuildBrandAssetsPublic(ctx)
 	return meta
 }
 
@@ -584,6 +597,9 @@ func (s *Service) BuildCatalog(ctx context.Context) (*mail.Catalog, error) {
 	cat, err := mail.LoadCatalog(s.MailDir, g.BrandName, supportURL, allowedHosts)
 	if err != nil {
 		return nil, err
+	}
+	if ba := s.BuildBrandAssetsPublic(ctx); ba.LogoLightURL != "" {
+		cat.BrandLogoURL = ba.LogoLightURL
 	}
 	if s.Pool != nil {
 		rows, err := s.Pool.Query(ctx, `SELECT template_key, subject, body, cta FROM mail_template_overrides`)
@@ -1049,23 +1065,69 @@ func (s *Service) defaultSEO() SEOValue {
 		CanonicalOrigin: origin,
 		AllowIndexing:   true,
 		AllowAICrawlers: true,
+		AICrawlerPolicy: "allow_all",
 		LLMSSummary:     brand + " 是一款仅提供简体中文（zh-CN）的多租户链接与内容分发平台，覆盖短网址、文件分享、加密阅后即焚文本、个人主页与自定义域名管理。",
-		PageOverrides:   []SEOPageOverride{},
+		GeoEntitySummary: brand + " 是面向创作者与团队的多租户链接与内容分发基础设施，将短链跳转、文件托管分发、加密阅后即焚文本、个人主页与自定义域名统一收口至一套安全可控的工作空间。",
+		GeoTargetAudience: "独立创作者、市场增长团队、研发团队及注重链接安全性与数据合规的中文互联网企业。",
+		GeoKeyCapabilities: []string{
+			"多域名短网址管理与访问次数/密码/时间窗控制",
+			"分片文件上传、安全扫描与限次断点续传下载",
+			"端到端应用层加密的阅后即焚文本分享",
+			"可视化个人主页（Link-in-Bio）构建与安全预览",
+			"多租户工作空间、角色权限、审计日志与统计洞察",
+		},
+		GeoSameAs:     []string{},
+		GeoFaqs:       []SEOFAQItem{},
+		PageOverrides: []SEOPageOverride{},
 	}
 }
 
-// GetSEO 读取生效 SEO 与推广设置（DB 未配置时回落默认权威值）。
+// NormalizeAICrawlerPolicy 统一 ai_crawler_policy 与旧版 allow_ai_crawlers 字段。
+func NormalizeAICrawlerPolicy(policy string, allowLegacy bool) (string, bool) {
+	p := strings.ToLower(strings.TrimSpace(policy))
+	switch p {
+	case "allow_all":
+		return "allow_all", true
+	case "search_only":
+		return "search_only", true
+	case "disallow_all":
+		return "disallow_all", false
+	default:
+		if allowLegacy {
+			return "allow_all", true
+		}
+		return "disallow_all", false
+	}
+}
+
+// GetSEO 读取生效 SEO 与推广设置（DB 未配置时回落默认权威值，向后兼容旧 JSON）。
 func (s *Service) GetSEO(ctx context.Context) (SEOValue, int, *time.Time) {
 	v := s.defaultSEO()
 	valBytes, _, ver, ts, exists, err := s.loadRow(ctx, KeySEO)
 	if err == nil && exists {
+		// 先重置切片/政策避免旧 JSON 缺字段时无法区分 allow_ai_crawlers=false
+		var rawMap map[string]json.RawMessage
+		_ = json.Unmarshal(valBytes, &rawMap)
 		_ = json.Unmarshal(valBytes, &v)
+		if _, hasPolicy := rawMap["ai_crawler_policy"]; !hasPolicy {
+			v.AICrawlerPolicy = ""
+		}
 	}
+	v.AICrawlerPolicy, v.AllowAICrawlers = NormalizeAICrawlerPolicy(v.AICrawlerPolicy, v.AllowAICrawlers)
 	if v.TwitterCard != "summary_large_image" && v.TwitterCard != "summary" {
 		v.TwitterCard = "summary_large_image"
 	}
 	if v.PageOverrides == nil {
 		v.PageOverrides = []SEOPageOverride{}
+	}
+	if v.GeoKeyCapabilities == nil {
+		v.GeoKeyCapabilities = []string{}
+	}
+	if v.GeoSameAs == nil {
+		v.GeoSameAs = []string{}
+	}
+	if v.GeoFaqs == nil {
+		v.GeoFaqs = []SEOFAQItem{}
 	}
 	if strings.TrimSpace(v.TitleTemplate) == "" {
 		v.TitleTemplate = "{title} · Linketic"
@@ -1122,6 +1184,48 @@ func (s *Service) SaveSEO(ctx context.Context, staffID *uuid.UUID, v SEOValue) (
 	v.BingSiteVerification = strings.TrimSpace(v.BingSiteVerification)
 	v.BaiduSiteVerification = strings.TrimSpace(v.BaiduSiteVerification)
 	v.LLMSSummary = strings.TrimSpace(v.LLMSSummary)
+	v.GeoEntitySummary = strings.TrimSpace(v.GeoEntitySummary)
+	v.GeoTargetAudience = strings.TrimSpace(v.GeoTargetAudience)
+	if p := strings.ToLower(strings.TrimSpace(v.AICrawlerPolicy)); p != "" && p != "allow_all" && p != "search_only" && p != "disallow_all" {
+		return 0, time.Time{}, errors.New("ai_crawler_policy 仅支持 allow_all、search_only 或 disallow_all")
+	}
+	v.AICrawlerPolicy, v.AllowAICrawlers = NormalizeAICrawlerPolicy(v.AICrawlerPolicy, v.AllowAICrawlers)
+
+	caps := make([]string, 0, len(v.GeoKeyCapabilities))
+	for _, c := range v.GeoKeyCapabilities {
+		if t := strings.TrimSpace(c); t != "" {
+			caps = append(caps, t)
+		}
+	}
+	v.GeoKeyCapabilities = caps
+
+	sameAs := make([]string, 0, len(v.GeoSameAs))
+	for _, rawURL := range v.GeoSameAs {
+		t := strings.TrimSpace(rawURL)
+		if t == "" {
+			continue
+		}
+		u, err := url.Parse(t)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			return 0, time.Time{}, fmt.Errorf("geo_same_as 链接 %q 无效，仅允许 http(s):// 地址", t)
+		}
+		sameAs = append(sameAs, t)
+	}
+	v.GeoSameAs = sameAs
+
+	faqs := make([]SEOFAQItem, 0, len(v.GeoFaqs))
+	for _, item := range v.GeoFaqs {
+		q := strings.TrimSpace(item.Question)
+		a := strings.TrimSpace(item.Answer)
+		if q == "" && a == "" {
+			continue
+		}
+		if q == "" || a == "" {
+			return 0, time.Time{}, errors.New("GEO 常见问题每条记录均需同时填写问题与回答")
+		}
+		faqs = append(faqs, SEOFAQItem{Question: q, Answer: a})
+	}
+	v.GeoFaqs = faqs
 
 	seen := make(map[string]bool, len(v.PageOverrides))
 	cleaned := make([]SEOPageOverride, 0, len(v.PageOverrides))

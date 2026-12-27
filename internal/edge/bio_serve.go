@@ -449,19 +449,19 @@ func renderBioHTML(doc BioDoc, theme, layout, brandColor, btnStyle string, hideB
 
 	if theme == "carbon_dark" {
 		scheme = "dark"
-		bg = "#0b0d12"
-		surface = "#11151d"
-		surfaceHover = "#181d27"
+		bg = "#08090A"
+		surface = "#111318"
+		surfaceHover = "#171A21"
 		ink = "#f3f4f6"
 		muted = "#9ca3af"
-		border = "#1f2430"
-		borderHover = "#323a4b"
+		border = "rgba(255,255,255,0.08)"
+		borderHover = "rgba(255,255,255,0.16)"
 		accentInk = "#93c5fd"
 		focus = "#60a5fa"
 		ok = "#4ade80"
 		onBrand = "#ffffff"
-		cardShadow = "0 1px 2px rgba(0,0,0,0.35)"
-		cardShadowHover = "0 4px 14px rgba(0,0,0,0.48)"
+		cardShadow = "inset 0 1px 0 rgba(255,255,255,0.06),0 8px 24px rgba(0,0,0,0.36)"
+		cardShadowHover = "inset 0 1px 0 rgba(255,255,255,0.1),0 12px 28px rgba(0,0,0,0.5)"
 		if brandColor == "#60a5fa" || brandColor == "#1649c6" {
 			brandColor = "#3b82f6"
 		}

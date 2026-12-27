@@ -15,6 +15,25 @@ import (
 const defaultAnalyticsRetentionDays = 30
 
 func (s *Service) emitAnalyticsEvent(r *http.Request, entry RouteEntry, eventType string, isBot bool, servedBytes uint64, variant string) {
+	outcome := "ok"
+	switch eventType {
+	case "click", "bio_click":
+		outcome = "ok_redirect"
+	case "view":
+		outcome = "ok_view"
+	case "download":
+		outcome = "ok_download"
+	case "download_bytes":
+		outcome = "ok_download_bytes"
+	}
+	s.emitAnalyticsEventWithOutcome(r, entry, eventType, http.StatusOK, outcome, isBot, servedBytes, variant)
+}
+
+func (s *Service) emitStatusEvent(r *http.Request, entry RouteEntry, httpStatus uint16, outcome string, isBot bool) {
+	s.emitAnalyticsEventWithOutcome(r, entry, "status", httpStatus, outcome, isBot, 0, "")
+}
+
+func (s *Service) emitAnalyticsEventWithOutcome(r *http.Request, entry RouteEntry, eventType string, httpStatus uint16, outcome string, isBot bool, servedBytes uint64, variant string) {
 	if s.Analytics == nil || entry.WorkspaceID == "" || entry.ResourceID == "" {
 		return
 	}
@@ -39,6 +58,12 @@ func (s *Service) emitAnalyticsEvent(r *http.Request, entry RouteEntry, eventTyp
 	if kind == "" {
 		kind = "url"
 	}
+	if httpStatus == 0 {
+		httpStatus = http.StatusOK
+	}
+	if strings.TrimSpace(outcome) == "" {
+		outcome = "ok"
+	}
 
 	var botFlag uint8
 	if isBot {
@@ -53,6 +78,8 @@ func (s *Service) emitAnalyticsEvent(r *http.Request, entry RouteEntry, eventTyp
 		DomainID:      domID,
 		Kind:          kind,
 		EventType:     eventType,
+		HTTPStatus:    httpStatus,
+		Outcome:       outcome,
 		VisitorDayHex: visitorHex,
 		Country:       meta.Country,
 		Region:        meta.Region,

@@ -253,6 +253,7 @@ func (s *Service) serveFileResource(w http.ResponseWriter, r *http.Request, entr
 		s.renderStatusPage(w, r, http.StatusLocked, "文件正在安全检查中", "文件正在进行安全检查，请稍后再试。")
 		return
 	case "rejected":
+		s.emitStatusEvent(r, entry, http.StatusUnavailableForLegalReasons, "blocked", isBot)
 		s.renderStatusPage(w, r, http.StatusUnavailableForLegalReasons, "文件已被限制访问", "此文件因安全原因已停止分享。")
 		return
 	case "error":
@@ -277,6 +278,7 @@ func (s *Service) serveFileResource(w http.ResponseWriter, r *http.Request, entr
 		if !hasSession {
 			// 若已达上限，直接 410；否则展示确认页防预取
 			if entry.UsedCount >= *entry.MaxClicks {
+				s.emitStatusEvent(r, entry, http.StatusGone, "exhausted", isBot)
 				s.renderEffectiveDenied(w, r, "exhausted")
 				return
 			}
@@ -291,6 +293,7 @@ func (s *Service) serveFileResource(w http.ResponseWriter, r *http.Request, entr
 				s.renderServiceUnavailable(w, r)
 				return
 			}
+			s.emitStatusEvent(r, entry, http.StatusOK, "confirm_required", isBot)
 			s.renderConfirmClaimPage(w, r, ch, uuid.NewString())
 			return
 		}
@@ -396,5 +399,13 @@ func (s *Service) serveFileResource(w http.ResponseWriter, r *http.Request, entr
 	} else if isRange && !strings.HasPrefix(forwardRange, "bytes=0-") {
 		evType = "download_bytes"
 	}
-	s.emitAnalyticsEvent(r, entry, evType, isBot, servedBytes, "")
+	respStatus := uint16(http.StatusOK)
+	if isRange && meta.StatusCode == http.StatusPartialContent {
+		respStatus = http.StatusPartialContent
+	}
+	outcome := "ok_download"
+	if evType == "download_bytes" {
+		outcome = "ok_download_bytes"
+	}
+	s.emitAnalyticsEventWithOutcome(r, entry, evType, respStatus, outcome, isBot, servedBytes, "")
 }

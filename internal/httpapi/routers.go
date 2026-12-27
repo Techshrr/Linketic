@@ -36,6 +36,7 @@ type AuthHandlers interface {
 	HandleFinishSignup(w http.ResponseWriter, r *http.Request)
 
 	HandleGetMe(w http.ResponseWriter, r *http.Request)
+	HandleGetSession(w http.ResponseWriter, r *http.Request)
 	HandleEditMe(w http.ResponseWriter, r *http.Request)
 	HandleChangeEmail(w http.ResponseWriter, r *http.Request)
 	HandleChangePassword(w http.ResponseWriter, r *http.Request)
@@ -49,6 +50,7 @@ type AuthHandlers interface {
 
 	HandleListNotifications(w http.ResponseWriter, r *http.Request)
 	HandleReadNotification(w http.ResponseWriter, r *http.Request)
+	HandleReadAllNotifications(w http.ResponseWriter, r *http.Request)
 	HandleGetPreferences(w http.ResponseWriter, r *http.Request)
 	HandleUpdatePreferences(w http.ResponseWriter, r *http.Request)
 	HandleConsent(w http.ResponseWriter, r *http.Request)
@@ -68,9 +70,10 @@ type AuthHandlers interface {
 	HandleRedeemHandoff(w http.ResponseWriter, r *http.Request)
 }
 
-// AnalyticsHandlers 定义统计查询、异步导出与实时鉴权下载接口。
+// AnalyticsHandlers 定义统计查询、全景洞察、异步导出与实时鉴权下载接口。
 type AnalyticsHandlers interface {
 	HandleSummary(w http.ResponseWriter, r *http.Request)
+	HandleInsights(w http.ResponseWriter, r *http.Request)
 	HandleExport(w http.ResponseWriter, r *http.Request)
 	HandleDownloadExport(w http.ResponseWriter, r *http.Request)
 }
@@ -167,6 +170,12 @@ type ReportHandlers interface {
 	HandleReportStatus(w http.ResponseWriter, r *http.Request)
 	HandlePublicLegalDoc(w http.ResponseWriter, r *http.Request)
 	HandlePublicSEO(w http.ResponseWriter, r *http.Request)
+	HandlePublicBrandAsset(w http.ResponseWriter, r *http.Request)
+	HandleRobotsTXT(w http.ResponseWriter, r *http.Request)
+	HandleSitemapXML(w http.ResponseWriter, r *http.Request)
+	HandleLLMSTXT(w http.ResponseWriter, r *http.Request)
+	HandleLLMSFullTXT(w http.ResponseWriter, r *http.Request)
+	HandleSEOWebHTML(w http.ResponseWriter, r *http.Request)
 	HandleListCustomerTickets(w http.ResponseWriter, r *http.Request)
 	HandleCreateCustomerTicket(w http.ResponseWriter, r *http.Request)
 	HandleGetCustomerTicket(w http.ResponseWriter, r *http.Request)
@@ -253,6 +262,11 @@ type StaffHandlers interface {
 	HandleUpdateLegalDoc(w http.ResponseWriter, r *http.Request)
 	HandleGetSEOSettings(w http.ResponseWriter, r *http.Request)
 	HandleUpdateSEOSettings(w http.ResponseWriter, r *http.Request)
+	HandleSEOPreview(w http.ResponseWriter, r *http.Request)
+	HandleListBrandAssets(w http.ResponseWriter, r *http.Request)
+	HandleUploadBrandAsset(w http.ResponseWriter, r *http.Request)
+	HandleDeleteBrandAsset(w http.ResponseWriter, r *http.Request)
+	HandlePublicBrandAsset(w http.ResponseWriter, r *http.Request)
 	HandleGetStorageSettings(w http.ResponseWriter, r *http.Request)
 	HandleUpdateStorageSettings(w http.ResponseWriter, r *http.Request)
 	HandleGetDomainsSettings(w http.ResponseWriter, r *http.Request)
@@ -307,6 +321,7 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 	r.Use(SecurityHeaders)
 	r.Use(Recoverer(deps.Logger))
 	r.Use(PublicReadCORS([]string{deps.Config.WebOrigin, deps.Config.AppOrigin, deps.Config.StaffOrigin}))
+	r.Use(SessionSyncCORS([]string{deps.Config.WebOrigin, deps.Config.AppOrigin}))
 	r.Use(OriginCheck([]string{deps.Config.WebOrigin, deps.Config.AppOrigin}))
 	r.Use(CSRF(CSRFConfig{
 		CookieNames:        []string{CustomerCSRFCookieName, CustomerCSRFDevCookieName},
@@ -326,6 +341,13 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 
 	r.Get("/livez", LivezHandler(svc, deps.Config.AppEnv, deps.Config.Region))
 	r.Get("/readyz", ReadyzHandler(svc, deps.Config.AppEnv, deps.Config.Region, deps.Checks))
+
+	if deps.Staff != nil {
+		r.Get("/api/v1/brand-assets/{slot}", deps.Staff.HandlePublicBrandAsset)
+		r.Head("/api/v1/brand-assets/{slot}", deps.Staff.HandlePublicBrandAsset)
+		r.Get("/brand-assets/{slot}", deps.Staff.HandlePublicBrandAsset)
+		r.Head("/brand-assets/{slot}", deps.Staff.HandlePublicBrandAsset)
+	}
 
 	// 显式拦截任何员工前缀，防止后续误挂载。
 	denyStaff := func(w http.ResponseWriter, req *http.Request) {
@@ -377,6 +399,23 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 		r.Head("/api/v1/status", deps.StatusHandler)
 	}
 
+	if deps.Reports != nil {
+		r.Get("/brand-assets/{slot}", deps.Reports.HandlePublicBrandAsset)
+		r.Head("/brand-assets/{slot}", deps.Reports.HandlePublicBrandAsset)
+		r.Get("/robots.txt", deps.Reports.HandleRobotsTXT)
+		r.Head("/robots.txt", deps.Reports.HandleRobotsTXT)
+		r.Get("/sitemap.xml", deps.Reports.HandleSitemapXML)
+		r.Head("/sitemap.xml", deps.Reports.HandleSitemapXML)
+		r.Get("/llms.txt", deps.Reports.HandleLLMSTXT)
+		r.Head("/llms.txt", deps.Reports.HandleLLMSTXT)
+		r.Get("/llms-full.txt", deps.Reports.HandleLLMSFullTXT)
+		r.Head("/llms-full.txt", deps.Reports.HandleLLMSFullTXT)
+		r.Get("/_seo/web", deps.Reports.HandleSEOWebHTML)
+		r.Head("/_seo/web", deps.Reports.HandleSEOWebHTML)
+		r.Get("/_seo/web/*", deps.Reports.HandleSEOWebHTML)
+		r.Head("/_seo/web/*", deps.Reports.HandleSEOWebHTML)
+	}
+
 	// 独立无会话回调端点（严格校验 HMAC 签名，已跳过 Origin/CSRF）
 	if deps.Billing != nil {
 		r.Post("/callbacks/stripe", deps.Billing.HandleStripeCallback)
@@ -388,6 +427,7 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 	if deps.Auth != nil {
 		r.Route("/api/v1", func(api chi.Router) {
 			api.Get("/auth/bootstrap", deps.Auth.HandleBootstrap)
+			api.Get("/auth/session", deps.Auth.HandleGetSession)
 			api.Get("/auth/captcha/config", deps.Auth.HandleCaptchaConfig)
 			api.Post("/auth/captcha/challenge", deps.Auth.HandleCaptchaChallenge)
 			api.Get("/legal", deps.Auth.HandleListPolicies)
@@ -411,6 +451,8 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 
 			if deps.Reports != nil {
 				api.Get("/seo", deps.Reports.HandlePublicSEO)
+				api.Get("/brand-assets/{slot}", deps.Reports.HandlePublicBrandAsset)
+				api.Head("/brand-assets/{slot}", deps.Reports.HandlePublicBrandAsset)
 				api.Get("/legal/public/{slug}", deps.Reports.HandlePublicLegalDoc)
 				api.Post("/reports", deps.Reports.HandleCreateReport)
 				api.Post("/reports/status", deps.Reports.HandleReportStatus)
@@ -435,6 +477,7 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 				authed.Post("/me/mfa/recovery", deps.Auth.HandleRotateRecoveryCodes)
 
 				authed.Get("/me/notifications", deps.Auth.HandleListNotifications)
+				authed.Post("/me/notifications/read-all", deps.Auth.HandleReadAllNotifications)
 				authed.Post("/me/notifications/{id}/read", deps.Auth.HandleReadNotification)
 				authed.Get("/me/preferences", deps.Auth.HandleGetPreferences)
 				authed.Put("/me/preferences", deps.Auth.HandleUpdatePreferences)
@@ -553,6 +596,7 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 			}
 			if deps.Analytics != nil {
 				api.With(deps.Auth.RequireScope("analytics.read")).Post("/workspaces/{wid}/analytics/summary", deps.Analytics.HandleSummary)
+				api.With(deps.Auth.RequireScope("analytics.read")).Post("/workspaces/{wid}/analytics/insights", deps.Analytics.HandleInsights)
 			}
 		})
 	}
@@ -574,6 +618,7 @@ func NewStaffRouter(deps RouterDeps) http.Handler {
 	r.Use(RequestID)
 	r.Use(SecurityHeaders)
 	r.Use(Recoverer(deps.Logger))
+	r.Use(PublicReadCORS([]string{deps.Config.WebOrigin, deps.Config.AppOrigin, deps.Config.StaffOrigin}))
 	r.Use(RejectCustomerCookies)
 	r.Use(OriginCheck([]string{deps.Config.StaffOrigin}))
 	r.Use(CSRF(CSRFConfig{
@@ -594,6 +639,13 @@ func NewStaffRouter(deps RouterDeps) http.Handler {
 
 	r.Get("/livez", LivezHandler(svc, deps.Config.AppEnv, deps.Config.Region))
 	r.Get("/readyz", ReadyzHandler(svc, deps.Config.AppEnv, deps.Config.Region, deps.Checks))
+
+	if deps.Staff != nil {
+		r.Get("/api/v1/brand-assets/{slot}", deps.Staff.HandlePublicBrandAsset)
+		r.Head("/api/v1/brand-assets/{slot}", deps.Staff.HandlePublicBrandAsset)
+		r.Get("/brand-assets/{slot}", deps.Staff.HandlePublicBrandAsset)
+		r.Head("/brand-assets/{slot}", deps.Staff.HandlePublicBrandAsset)
+	}
 
 	if deps.Staff != nil {
 		r.Route("/api/v1/staff", func(sr chi.Router) {
@@ -670,6 +722,10 @@ func NewStaffRouter(deps RouterDeps) http.Handler {
 			sr.Put("/settings/legal/docs/{slug}", deps.Staff.HandleUpdateLegalDoc)
 			sr.Get("/settings/seo", deps.Staff.HandleGetSEOSettings)
 			sr.Put("/settings/seo", deps.Staff.HandleUpdateSEOSettings)
+			sr.Get("/settings/seo/preview", deps.Staff.HandleSEOPreview)
+			sr.Get("/settings/brand-assets", deps.Staff.HandleListBrandAssets)
+			sr.Post("/settings/brand-assets/{slot}", deps.Staff.HandleUploadBrandAsset)
+			sr.Delete("/settings/brand-assets/{slot}", deps.Staff.HandleDeleteBrandAsset)
 			sr.Get("/settings/storage", deps.Staff.HandleGetStorageSettings)
 			sr.Put("/settings/storage", deps.Staff.HandleUpdateStorageSettings)
 			sr.Get("/settings/domains", deps.Staff.HandleGetDomainsSettings)

@@ -721,6 +721,29 @@ func (s *Service) resetUnlockRateLimit(ctx context.Context, resID, remoteAddr st
 	_ = s.Redis.Del(ctx, s.unlockRateLimitKey(resID, remoteAddr)).Err()
 }
 
+func (s *Service) emitEffectiveDeniedStatus(r *http.Request, entry RouteEntry, effective string, isBot bool) {
+	switch effective {
+	case "paused":
+		s.emitStatusEvent(r, entry, http.StatusGone, "paused", isBot)
+	case "blocked":
+		s.emitStatusEvent(r, entry, http.StatusUnavailableForLegalReasons, "blocked", isBot)
+	case "scheduled":
+		s.emitStatusEvent(r, entry, http.StatusNotFound, "scheduled", isBot)
+	case "expired":
+		s.emitStatusEvent(r, entry, http.StatusGone, "expired", isBot)
+	case "exhausted":
+		s.emitStatusEvent(r, entry, http.StatusGone, "exhausted", isBot)
+	case "deleted":
+		s.emitStatusEvent(r, entry, http.StatusGone, "deleted", isBot)
+	case "pending_review":
+		s.emitStatusEvent(r, entry, http.StatusLocked, "pending_review", isBot)
+	case "review_error":
+		s.emitStatusEvent(r, entry, http.StatusServiceUnavailable, "review_error", isBot)
+	default:
+		s.emitStatusEvent(r, entry, http.StatusNotFound, "not_found", isBot)
+	}
+}
+
 func (s *Service) renderEffectiveDenied(w http.ResponseWriter, r *http.Request, effective string) {
 	switch effective {
 	case "pending_review":

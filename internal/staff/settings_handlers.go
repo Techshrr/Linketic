@@ -1141,6 +1141,7 @@ func (s *Service) HandleGetSEOSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v, ver, ts := s.Settings.GetSEO(r.Context())
+	ba := s.Settings.BuildBrandAssetsPublic(r.Context())
 	resp := map[string]any{
 		"site_title":               v.SiteTitle,
 		"title_template":           v.TitleTemplate,
@@ -1149,15 +1150,23 @@ func (s *Service) HandleGetSEOSettings(w http.ResponseWriter, r *http.Request) {
 		"og_title":                 v.OGTitle,
 		"og_description":           v.OGDescription,
 		"og_image_url":             v.OGImageURL,
+		"effective_og_image_url":   s.Settings.ResolveEffectiveOGImage(r.Context(), v.OGImageURL, ba),
 		"twitter_card":             v.TwitterCard,
 		"canonical_origin":         v.CanonicalOrigin,
 		"allow_indexing":           v.AllowIndexing,
 		"allow_ai_crawlers":        v.AllowAICrawlers,
+		"ai_crawler_policy":        v.AICrawlerPolicy,
 		"google_site_verification": v.GoogleSiteVerification,
 		"bing_site_verification":   v.BingSiteVerification,
 		"baidu_site_verification":  v.BaiduSiteVerification,
 		"llms_summary":             v.LLMSSummary,
+		"geo_entity_summary":       v.GeoEntitySummary,
+		"geo_target_audience":      v.GeoTargetAudience,
+		"geo_key_capabilities":     v.GeoKeyCapabilities,
+		"geo_same_as":              v.GeoSameAs,
+		"geo_faqs":                 v.GeoFaqs,
 		"page_overrides":           v.PageOverrides,
+		"brand_assets":             ba,
 		"version":                  ver,
 	}
 	if ts != nil {
@@ -1186,24 +1195,35 @@ func (s *Service) HandleUpdateSEOSettings(w http.ResponseWriter, r *http.Request
 			"site_title":           input.SiteTitle,
 			"allow_indexing":       input.AllowIndexing,
 			"allow_ai_crawlers":    input.AllowAICrawlers,
+			"ai_crawler_policy":    input.AICrawlerPolicy,
 			"overrides_count":      len(input.PageOverrides),
+			"geo_faqs_count":       len(input.GeoFaqs),
 			"version":              ver,
 			"super_admin_override": true,
 		})
 	s.HandleGetSEOSettings(w, r)
 }
 
-// HandlePublicSEO 处理 GET /api/v1/seo（公开只读，供官网动态同步 SEO 元数据与站长验证标签）。
+// HandlePublicSEO 处理 GET /api/v1/seo（公开只读，供官网动态同步 SEO 元数据、品牌资产与站长验证标签）。
 func (s *Service) HandlePublicSEO(w http.ResponseWriter, r *http.Request) {
 	if s.Settings == nil {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"allow_indexing":    true,
-			"allow_ai_crawlers": true,
-			"page_overrides":    []any{},
+			"allow_indexing":       true,
+			"allow_ai_crawlers":    true,
+			"ai_crawler_policy":    "allow_all",
+			"geo_key_capabilities": []string{},
+			"geo_same_as":          []string{},
+			"geo_faqs":             []any{},
+			"page_overrides":       []any{},
+			"brand_assets": settings.BrandAssetsPublic{
+				Versions: map[string]string{},
+			},
 		})
 		return
 	}
 	v, ver, ts := s.Settings.GetSEO(r.Context())
+	ba := s.Settings.BuildBrandAssetsPublic(r.Context())
+	effOG := s.Settings.ResolveEffectiveOGImage(r.Context(), v.OGImageURL, ba)
 	resp := map[string]any{
 		"site_title":               v.SiteTitle,
 		"title_template":           v.TitleTemplate,
@@ -1211,16 +1231,23 @@ func (s *Service) HandlePublicSEO(w http.ResponseWriter, r *http.Request) {
 		"meta_description":         v.MetaDescription,
 		"og_title":                 v.OGTitle,
 		"og_description":           v.OGDescription,
-		"og_image_url":             v.OGImageURL,
+		"og_image_url":             effOG,
 		"twitter_card":             v.TwitterCard,
 		"canonical_origin":         v.CanonicalOrigin,
 		"allow_indexing":           v.AllowIndexing,
 		"allow_ai_crawlers":        v.AllowAICrawlers,
+		"ai_crawler_policy":        v.AICrawlerPolicy,
 		"google_site_verification": v.GoogleSiteVerification,
 		"bing_site_verification":   v.BingSiteVerification,
 		"baidu_site_verification":  v.BaiduSiteVerification,
 		"llms_summary":             v.LLMSSummary,
+		"geo_entity_summary":       v.GeoEntitySummary,
+		"geo_target_audience":      v.GeoTargetAudience,
+		"geo_key_capabilities":     v.GeoKeyCapabilities,
+		"geo_same_as":              v.GeoSameAs,
+		"geo_faqs":                 v.GeoFaqs,
 		"page_overrides":           v.PageOverrides,
+		"brand_assets":             ba,
 		"version":                  ver,
 	}
 	if ts != nil {

@@ -147,12 +147,56 @@ func PublicReadCORS(allowedOrigins []string) func(http.Handler) http.Handler {
 	}
 }
 
+// SessionSyncCORS 仅对 GET/OPTIONS /api/v1/auth/session 启用精确白名单 Credentials CORS，
+// 允许官网（WEB_ORIGIN）与控制台（APP_ORIGIN）跨子域探测登录态；绝不回写 *，绝不改动 Cookie。
+func SessionSyncCORS(allowedOrigins []string) func(http.Handler) http.Handler {
+	allowed := make(map[string]string, len(allowedOrigins))
+	for _, o := range allowedOrigins {
+		raw := strings.TrimRight(strings.TrimSpace(o), "/")
+		norm := normalizeOrigin(raw)
+		if norm != "" && norm != "null" && raw != "*" {
+			allowed[norm] = raw
+		}
+	}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/v1/auth/session" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
+				next.ServeHTTP(w, r)
+				return
+			}
+			appendVaryHeader(w, "Origin")
+			origin := strings.TrimSpace(r.Header.Get("Origin"))
+			if origin != "" && !strings.ContainsAny(origin, "\r\n") {
+				if matched, ok := allowed[normalizeOrigin(origin)]; ok {
+					w.Header().Set("Access-Control-Allow-Origin", matched)
+					w.Header().Set("Access-Control-Allow-Credentials", "true")
+					if r.Method == http.MethodOptions {
+						w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+						w.Header().Set("Access-Control-Allow-Headers", "Accept, Content-Type")
+						w.Header().Set("Access-Control-Max-Age", "300")
+						w.WriteHeader(http.StatusNoContent)
+						return
+					}
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
 func isPublicReadCORSPath(path string) bool {
 	switch path {
-	case "/api/v1/seo", "/api/v1/plans", "/api/v1/meta", "/api/v1/status":
+	case "/api/v1/seo", "/api/v1/plans", "/api/v1/meta", "/api/v1/status",
+		"/robots.txt", "/sitemap.xml", "/llms.txt", "/llms-full.txt":
 		return true
 	}
-	return strings.HasPrefix(path, "/api/v1/legal/public/")
+	return strings.HasPrefix(path, "/api/v1/legal/public/") ||
+		strings.HasPrefix(path, "/api/v1/brand-assets/") ||
+		strings.HasPrefix(path, "/brand-assets/")
 }
 
 func appendVaryHeader(w http.ResponseWriter, val string) {
