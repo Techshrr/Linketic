@@ -69,13 +69,47 @@ type DownloadExportResult struct {
 
 // ExportWorker 异步消费个人数据导出任务并定时清理过期/已注销用户导出文件。
 type ExportWorker struct {
-	Pool      *pgxpool.Pool
-	Store     ExportStore
-	Cipher    *crypto.Cipher
-	Policy    ExportPolicy
-	AppOrigin string
-	Logger    *slog.Logger
-	Now       func() time.Time
+	Pool                 *pgxpool.Pool
+	Store                ExportStore
+	Cipher               *crypto.Cipher
+	Policy               ExportPolicy
+	AppOrigin            string
+	Logger               *slog.Logger
+	Now                  func() time.Time
+	CleanupRetryBackoff  func(attempt int) time.Duration
+	CleanupLeaseDuration time.Duration
+}
+
+// defaultCleanupRetryBackoff 返回清理失败后的默认退避序列：1m, 5m, 15m, 30m, 60m。
+func defaultCleanupRetryBackoff(attempt int) time.Duration {
+	switch {
+	case attempt <= 1:
+		return 1 * time.Minute
+	case attempt == 2:
+		return 5 * time.Minute
+	case attempt == 3:
+		return 15 * time.Minute
+	case attempt == 4:
+		return 30 * time.Minute
+	default:
+		return 60 * time.Minute
+	}
+}
+
+func (w *ExportWorker) cleanupBackoff(attempt int) time.Duration {
+	if w != nil && w.CleanupRetryBackoff != nil {
+		if d := w.CleanupRetryBackoff(attempt); d >= 0 {
+			return d
+		}
+	}
+	return defaultCleanupRetryBackoff(attempt)
+}
+
+func (w *ExportWorker) effectiveCleanupLease() time.Duration {
+	if w != nil && w.CleanupLeaseDuration > 0 {
+		return w.CleanupLeaseDuration
+	}
+	return 2 * time.Minute
 }
 
 func (w *ExportWorker) nowUTC() time.Time {
@@ -430,14 +464,14 @@ func DownloadExport(ctx context.Context, pool *pgxpool.Pool, store ExportStore, 
 	}
 
 	var ownerID uuid.UUID
-	var state, objKey, expectedSHA, filename, contentType, aad string
+	var state, storageBackend, storageBucket, objKey, expectedSHA, filename, contentType, aad string
 	var sizeBytes int64
 	var expAt, delAt *time.Time
 	err := pool.QueryRow(ctx, `
-		SELECT user_id, state, object_key, sha256, size_bytes, filename, content_type, encryption_aad, expires_at, deleted_at
+		SELECT user_id, state, storage_backend, COALESCE(storage_bucket, ''), object_key, sha256, size_bytes, filename, content_type, encryption_aad, expires_at, deleted_at
 		FROM privacy_exports
 		WHERE id = $1
-	`, exportID).Scan(&ownerID, &state, &objKey, &expectedSHA, &sizeBytes, &filename, &contentType, &aad, &expAt, &delAt)
+	`, exportID).Scan(&ownerID, &state, &storageBackend, &storageBucket, &objKey, &expectedSHA, &sizeBytes, &filename, &contentType, &aad, &expAt, &delAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return DownloadExportResult{}, ErrExportNotFound
@@ -462,6 +496,19 @@ func DownloadExport(ctx context.Context, pool *pgxpool.Pool, store ExportStore, 
 	}
 	if store == nil || !store.Configured() || cip == nil {
 		return DownloadExportResult{}, ErrExportUnavailable
+	}
+	// 06：严格校验记录的 storage_backend 与 storage_bucket 归属，绝不跨后端/跨桶读错文件。
+	recBackend := strings.ToLower(strings.TrimSpace(storageBackend))
+	curBackend := strings.ToLower(strings.TrimSpace(store.Backend()))
+	if recBackend == "" || curBackend == "" || recBackend != curBackend {
+		return DownloadExportResult{}, ErrExportUnavailable
+	}
+	if recBackend == "s3" {
+		recBucket := strings.TrimSpace(storageBucket)
+		curBucket := strings.TrimSpace(store.Bucket())
+		if recBucket != "" && (curBucket == "" || curBucket != recBucket) {
+			return DownloadExportResult{}, ErrExportUnavailable
+		}
 	}
 
 	encrypted, err := store.Get(ctx, objKey)
@@ -856,92 +903,166 @@ func (w *ExportWorker) ProcessOne(ctx context.Context, exportID uuid.UUID) (bool
 }
 
 // CleanupExpiredExports 清理已过期或所属账号已注销的导出密文对象并更新状态与审计。
-// O04：若存在 object_key 但存储未配置或删除未确认（含换桶不支持跨桶删除），先置 state='expired' 立即禁用下载，
-// 绝不提前填 deleted_at 或记物理删除完成审计，待存储恢复且真实删除成功后才完成闭环。
+// 06/O04：严格校验 storage_backend 与 storage_bucket 归属，绝不跨后端/跨桶误删或提前填 deleted_at；
+// 07：事务内 FOR UPDATE OF e SKIP LOCKED 认领并设置租约，失败记录退避时间与错误原因，避免早年故障记录阻塞后续清理。
 func (w *ExportWorker) CleanupExpiredExports(ctx context.Context, limit int) (int, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	now := w.nowUTC()
-	rows, err := w.Pool.Query(ctx, `
-		SELECT e.id, e.user_id, COALESCE(e.storage_bucket, ''), e.object_key, e.state, u.state
-		FROM privacy_exports e
-		JOIN users u ON u.id = e.user_id
-		WHERE e.deleted_at IS NULL
-		  AND (
-		      (e.state IN ('ready', 'expired') AND e.expires_at IS NOT NULL AND e.expires_at <= $1)
-		      OR (u.state = 'closed' AND e.state IN ('queued', 'running', 'ready', 'expired', 'failed'))
-		  )
-		ORDER BY e.created_at ASC
-		LIMIT $2
-	`, now, limit)
-	if err != nil {
-		return 0, err
-	}
+	leaseUntil := now.Add(w.effectiveCleanupLease())
+
 	type target struct {
-		id            uuid.UUID
-		userID        uuid.UUID
-		storageBucket string
-		objKey        string
-		curState      string
-		userState     string
+		id              uuid.UUID
+		userID          uuid.UUID
+		storageBackend  string
+		storageBucket   string
+		objKey          string
+		curState        string
+		userState       string
+		cleanupAttempts int
 	}
 	var items []target
-	for rows.Next() {
-		var it target
-		if rows.Scan(&it.id, &it.userID, &it.storageBucket, &it.objKey, &it.curState, &it.userState) == nil {
-			items = append(items, it)
+
+	// 1. 事务内按退避到期时间排序，FOR UPDATE OF e SKIP LOCKED 认领并写入清理租约。
+	if err := tx.WithTx(ctx, w.Pool, func(pgtx pgx.Tx) error {
+		rows, err := pgtx.Query(ctx, `
+			SELECT e.id, e.user_id, e.storage_backend, COALESCE(e.storage_bucket, ''), e.object_key, e.state, u.state, e.cleanup_attempts
+			FROM privacy_exports e
+			JOIN users u ON u.id = e.user_id
+			WHERE e.deleted_at IS NULL
+			  AND (
+			      (e.state IN ('ready', 'expired') AND e.expires_at IS NOT NULL AND e.expires_at <= $1)
+			      OR (u.state = 'closed' AND e.state IN ('queued', 'running', 'ready', 'expired', 'failed'))
+			  )
+			  AND (e.cleanup_next_retry_at IS NULL OR e.cleanup_next_retry_at <= $1)
+			  AND (e.cleanup_lease_until IS NULL OR e.cleanup_lease_until <= $1)
+			ORDER BY COALESCE(e.cleanup_next_retry_at, e.created_at) ASC, e.created_at ASC, e.id ASC
+			LIMIT $2
+			FOR UPDATE OF e SKIP LOCKED
+		`, now, limit)
+		if err != nil {
+			return err
 		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+		var claimedIDs []uuid.UUID
+		for rows.Next() {
+			var it target
+			if err := rows.Scan(&it.id, &it.userID, &it.storageBackend, &it.storageBucket, &it.objKey, &it.curState, &it.userState, &it.cleanupAttempts); err != nil {
+				rows.Close()
+				return err
+			}
+			items = append(items, it)
+			claimedIDs = append(claimedIDs, it.id)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(claimedIDs) == 0 {
+			return nil
+		}
+		_, err = pgtx.Exec(ctx, `
+			UPDATE privacy_exports
+			SET cleanup_lease_until = $2
+			WHERE id = ANY($1)
+		`, claimedIDs, leaseUntil)
+		return err
+	}); err != nil {
 		return 0, err
 	}
 
-	markExpiredOnly := func(it target) {
-		if it.curState == "expired" {
-			return
+	if len(items) == 0 {
+		return 0, nil
+	}
+
+	recordFailure := func(it target, errMsg string) {
+		nextAttempt := it.cleanupAttempts + 1
+		nextRetryAt := now.Add(w.cleanupBackoff(nextAttempt))
+		if len(errMsg) > 240 {
+			errMsg = errMsg[:240]
 		}
 		_, _ = w.Pool.Exec(ctx, `
 			UPDATE privacy_exports
-			SET state = 'expired', lease_until = NULL, updated_at = $2
-			WHERE id = $1 AND deleted_at IS NULL AND state IN ('ready', 'queued', 'running', 'failed')
-		`, it.id, now)
+			SET state = CASE WHEN state IN ('ready', 'queued', 'running', 'failed') THEN 'expired' ELSE state END,
+			    lease_until = NULL,
+			    cleanup_attempts = cleanup_attempts + 1,
+			    cleanup_next_retry_at = $2,
+			    cleanup_lease_until = NULL,
+			    cleanup_last_error = $3,
+			    updated_at = $4
+			WHERE id = $1 AND deleted_at IS NULL
+		`, it.id, nextRetryAt, errMsg, now)
 	}
 
 	cleaned := 0
 	for _, it := range items {
+		recBackend := strings.ToLower(strings.TrimSpace(it.storageBackend))
+		recBucket := strings.TrimSpace(it.storageBucket)
 		if it.objKey != "" {
 			if w.Store == nil || !w.Store.Configured() {
-				markExpiredOnly(it)
+				recordFailure(it, "storage_unconfigured")
 				if w.Logger != nil {
 					w.Logger.Warn("导出存储未配置，已禁用下载但保留 deleted_at 待存储恢复后重试物理删除",
 						slog.String("export_id", it.id.String()),
-						slog.String("bucket", it.storageBucket),
+						slog.String("backend", recBackend),
+						slog.String("bucket", recBucket),
+					)
+				}
+				continue
+			}
+			curBackend := strings.ToLower(strings.TrimSpace(w.Store.Backend()))
+			curBucket := strings.TrimSpace(w.Store.Bucket())
+			if recBackend == "" {
+				recordFailure(it, "storage_backend_mismatch")
+				if w.Logger != nil {
+					w.Logger.Warn("导出对象缺少存储后端记录，严禁调用当前 Store 删除并保留 deleted_at",
+						slog.String("export_id", it.id.String()),
+						slog.String("current_backend", curBackend),
 					)
 				}
 				continue
 			}
 			var delErr error
-			if bs, ok := w.Store.(BucketScopedExportStore); ok && strings.TrimSpace(it.storageBucket) != "" {
-				delErr = bs.DeleteInBucket(ctx, it.storageBucket, it.objKey)
-			} else if strings.TrimSpace(it.storageBucket) != "" && strings.TrimSpace(w.Store.Bucket()) != "" && strings.TrimSpace(it.storageBucket) != strings.TrimSpace(w.Store.Bucket()) {
-				markExpiredOnly(it)
+			if bks, ok := w.Store.(BackendScopedExportStore); ok {
+				delErr = bks.DeleteInBackend(ctx, recBackend, recBucket, it.objKey)
+			} else if curBackend == "" || recBackend != curBackend {
+				recordFailure(it, "storage_backend_mismatch")
 				if w.Logger != nil {
-					w.Logger.Warn("导出对象所属存储桶与当前配置桶不一致且存储不支持按桶删除，保留 deleted_at 待人工或原桶恢复后清理",
+					w.Logger.Warn("导出对象所属存储后端与当前配置不一致，严禁调用当前 Store 删除并保留 deleted_at",
 						slog.String("export_id", it.id.String()),
-						slog.String("recorded_bucket", it.storageBucket),
-						slog.String("current_bucket", w.Store.Bucket()),
+						slog.String("recorded_backend", recBackend),
+						slog.String("current_backend", curBackend),
 					)
 				}
 				continue
+			} else if recBackend == "s3" && recBucket != "" {
+				if bs, ok := w.Store.(BucketScopedExportStore); ok {
+					delErr = bs.DeleteInBucket(ctx, recBucket, it.objKey)
+				} else if curBucket == "" || curBucket != recBucket {
+					recordFailure(it, "storage_bucket_mismatch")
+					if w.Logger != nil {
+						w.Logger.Warn("导出对象所属存储桶与当前配置桶不一致且存储不支持按桶删除，保留 deleted_at 待人工或原桶恢复后清理",
+							slog.String("export_id", it.id.String()),
+							slog.String("recorded_bucket", recBucket),
+							slog.String("current_bucket", curBucket),
+						)
+					}
+					continue
+				} else {
+					delErr = w.Store.Delete(ctx, it.objKey)
+				}
 			} else {
 				delErr = w.Store.Delete(ctx, it.objKey)
 			}
 			if delErr != nil && !errors.Is(delErr, ErrExportStoreNotFound) {
-				markExpiredOnly(it)
+				recordFailure(it, delErr.Error())
 				if w.Logger != nil {
-					w.Logger.Warn("删除过期导出文件失败，已禁用下载并保留 deleted_at 待稍后重试", slog.String("export_id", it.id.String()), slog.String("error", delErr.Error()))
+					w.Logger.Warn("删除过期导出文件失败，已禁用下载并保留 deleted_at 待退避后重试",
+						slog.String("export_id", it.id.String()),
+						slog.String("backend", recBackend),
+						slog.String("bucket", recBucket),
+						slog.String("error", delErr.Error()),
+					)
 				}
 				continue
 			}
@@ -955,10 +1076,16 @@ func (w *ExportWorker) CleanupExpiredExports(ctx context.Context, limit int) (in
 		if err := tx.WithTx(ctx, w.Pool, func(pgtx pgx.Tx) error {
 			tag, err := pgtx.Exec(ctx, `
 				UPDATE privacy_exports
-				SET state = $2, lease_until = NULL, deleted_at = $3, updated_at = $3
+				SET state = $2,
+				    lease_until = NULL,
+				    cleanup_lease_until = NULL,
+				    cleanup_next_retry_at = NULL,
+				    cleanup_last_error = '',
+				    deleted_at = $3,
+				    updated_at = $3
 				WHERE id = $1 AND deleted_at IS NULL
 			`, it.id, nextState, now)
-			if err != nil || tag.RowsAffected() == 0 {
+			if err != nil || tag.RowsAffected() != 1 {
 				return err
 			}
 			_, _ = audit.Record(ctx, pgtx, audit.Entry{
@@ -970,7 +1097,8 @@ func (w *ExportWorker) CleanupExpiredExports(ctx context.Context, limit int) (in
 				Facts: map[string]any{
 					"user_id": it.userID.String(),
 					"reason":  nextState,
-					"bucket":  it.storageBucket,
+					"backend": recBackend,
+					"bucket":  recBucket,
 				},
 			})
 			return nil
