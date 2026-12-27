@@ -560,8 +560,8 @@ func InjectSEOIntoHTML(htmlContent, pagePath, brandName string, v settings.SEOVa
 
 	var head strings.Builder
 	removeMetaNames := map[string]bool{
-		"robots":       true,
-		"twitter:card": true,
+		"robots":        true,
+		"twitter:card":  true,
 		"twitter:title": true,
 	}
 	removeMetaProps := map[string]bool{

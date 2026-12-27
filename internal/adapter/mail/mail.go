@@ -165,19 +165,9 @@ func (c *Catalog) Render(msg Message) (Rendered, error) {
 		preheader = string([]rune(preheader)[:90]) + "…"
 	}
 
-	brandHeaderHTML := fmt.Sprintf(`<span class="lk-brand" style="display:inline-block;font-size:15px;font-weight:700;letter-spacing:-0.02em;line-height:1.4;color:#111827;">%s</span>`, htmltpl.EscapeString(c.Brand))
-	if logoURL := strings.TrimSpace(c.BrandLogoURL); logoURL != "" && (strings.HasPrefix(logoURL, "https://") || strings.HasPrefix(logoURL, "http://")) {
-		brandHeaderHTML = fmt.Sprintf(
-			`<img src="%s" alt="%s" height="24" style="display:inline-block;vertical-align:middle;height:24px;width:auto;max-width:140px;margin-right:8px;border:0;outline:none;text-decoration:none;"><span class="lk-brand" style="display:inline-block;vertical-align:middle;font-size:15px;font-weight:700;letter-spacing:-0.02em;line-height:1.4;color:#111827;">%s</span>`,
-			htmltpl.EscapeString(logoURL),
-			htmltpl.EscapeString(c.Brand),
-			htmltpl.EscapeString(c.Brand),
-		)
-	}
-
+	escapedBrand := htmltpl.EscapeString(c.Brand)
 	htmlOut := replaceLayout(c.LayoutHTML, map[string]string{
-		"brand":         htmltpl.EscapeString(c.Brand),
-		"brand_header":  brandHeaderHTML,
+		"brand":         escapedBrand,
 		"subject":       htmltpl.EscapeString(subject),
 		"preheader":     htmltpl.EscapeString(preheader),
 		"body":          htmltpl.EscapeString(bodyText),
@@ -187,6 +177,15 @@ func (c *Catalog) Render(msg Message) (Rendered, error) {
 		"support_label": htmltpl.EscapeString(c.SupportLabel),
 		"support_url":   htmltpl.EscapeString(c.SupportURL),
 	})
+	if logoURL := strings.TrimSpace(c.BrandLogoURL); logoURL != "" && (strings.HasPrefix(logoURL, "https://") || strings.HasPrefix(logoURL, "http://")) {
+		brandSpan := fmt.Sprintf(`<span class="lk-brand" style="display:inline-block;font-size:15px;font-weight:700;letter-spacing:-0.02em;line-height:1.4;color:#111827;">%s</span>`, escapedBrand)
+		logoImg := fmt.Sprintf(
+			`<img src="%s" alt="%s" height="24" style="display:block;max-height:26px;max-width:160px;width:auto;height:auto;border:0;outline:none;text-decoration:none;" />`,
+			htmltpl.EscapeString(logoURL),
+			escapedBrand,
+		)
+		htmlOut = strings.Replace(htmlOut, brandSpan, logoImg, 1)
+	}
 	textOut := replaceLayout(c.LayoutText, map[string]string{
 		"brand":         c.Brand,
 		"subject":       subject,
