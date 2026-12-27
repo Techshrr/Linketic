@@ -42,3 +42,26 @@ func TestResolveGeoFromRequestPriorityAndFallback(t *testing.T) {
 		t.Fatalf("美国 DNS CIDR 兜底异常: %+v", g5)
 	}
 }
+
+func TestLookupCountryLocationKnown(t *testing.T) {
+	// N07：UNKNOWN、空代码与未收录代码必须标记 location_known=false，已知国家标记 true
+	cases := []struct {
+		code      string
+		wantCode  string
+		wantKnown bool
+	}{
+		{"", "UNKNOWN", false},
+		{"UNKNOWN", "UNKNOWN", false},
+		{"unknown", "UNKNOWN", false},
+		{"ZZ", "ZZ", false},
+		{"CN", "CN", true},
+		{"sg", "SG", true},
+		{"LOCAL", "LOCAL", true},
+	}
+	for _, tc := range cases {
+		got := LookupCountry(tc.code)
+		if got.Code != tc.wantCode || got.LocationKnown != tc.wantKnown {
+			t.Fatalf("LookupCountry(%q)=%+v, want code=%q location_known=%v", tc.code, got, tc.wantCode, tc.wantKnown)
+		}
+	}
+}

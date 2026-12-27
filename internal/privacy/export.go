@@ -176,6 +176,11 @@ type ExportStore interface {
 	Delete(ctx context.Context, key string) error
 }
 
+// BucketScopedExportStore 为可选扩展接口：支持按导出记录原始 bucket 删除对象（换桶场景防误删/漏删）。
+type BucketScopedExportStore interface {
+	DeleteInBucket(ctx context.Context, bucket, key string) error
+}
+
 // LocalExportStore 提供受控本地私有目录加密文件存储（必须显式配置 PRIVACY_EXPORT_STORE_DIR）。
 type LocalExportStore struct {
 	RootDir string
@@ -345,12 +350,20 @@ func (s *S3ExportStore) Get(ctx context.Context, key string) ([]byte, error) {
 }
 
 func (s *S3ExportStore) Delete(ctx context.Context, key string) error {
+	return s.DeleteInBucket(ctx, s.bucket, key)
+}
+
+func (s *S3ExportStore) DeleteInBucket(ctx context.Context, bucket, key string) error {
 	if !s.Configured() {
 		return ErrExportUnavailable
 	}
+	targetBucket := strings.TrimSpace(bucket)
+	if targetBucket == "" {
+		targetBucket = s.bucket
+	}
 	cleanKey := strings.TrimLeft(strings.TrimSpace(key), "/")
 	_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{
-		Bucket: aws.String(s.bucket),
+		Bucket: aws.String(targetBucket),
 		Key:    aws.String(cleanKey),
 	})
 	if err != nil {

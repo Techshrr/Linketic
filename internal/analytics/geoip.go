@@ -16,10 +16,11 @@ type GeoResult struct {
 
 // CountryInfo 描述国家/地区的中文名与参考中心点经纬度（供前端地球仪打点）。
 type CountryInfo struct {
-	Code   string  `json:"code"`
-	NameZH string  `json:"name_zh"`
-	Lat    float64 `json:"lat"`
-	Lng    float64 `json:"lng"`
+	Code          string  `json:"code"`
+	NameZH        string  `json:"name_zh"`
+	Lat           float64 `json:"lat"`
+	Lng           float64 `json:"lng"`
+	LocationKnown bool    `json:"location_known"`
 }
 
 // ProvinceInfo 描述中国省级行政区的标准中文名与参考经纬度。
@@ -87,12 +88,13 @@ var CNProvinceDirectory = map[string]ProvinceInfo{
 func LookupCountry(code string) CountryInfo {
 	c := strings.ToUpper(strings.TrimSpace(code))
 	if info, ok := CountryDirectory[c]; ok {
+		info.LocationKnown = true
 		return info
 	}
 	if c == "" || c == "UNKNOWN" {
-		return CountryInfo{Code: "UNKNOWN", NameZH: "未知地区", Lat: 0, Lng: 0}
+		return CountryInfo{Code: "UNKNOWN", NameZH: "未知地区", Lat: 0, Lng: 0, LocationKnown: false}
 	}
-	return CountryInfo{Code: c, NameZH: c, Lat: 0, Lng: 0}
+	return CountryInfo{Code: c, NameZH: c, Lat: 0, Lng: 0, LocationKnown: false}
 }
 
 // NormalizeCNProvince 将英文/拼音/简称省份名归一化为中文名（仅常见主要省）。

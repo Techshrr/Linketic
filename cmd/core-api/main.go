@@ -206,8 +206,12 @@ func main() {
 			Billing:          billingSvc,
 			SESCallback:      sesCallback,
 			Reports:          staffSvc,
-			MetaProvider:     func(r *http.Request) map[string]any { return settingsSvc.RuntimeMeta(r.Context()) },
-			StatusHandler:    staffSvc.HandlePublicStatus,
+			MetaProvider: func(r *http.Request) map[string]any { return settingsSvc.RuntimeMeta(r.Context()) },
+			MaintenanceProvider: func(r *http.Request) (bool, string) {
+				g, _, _, _ := settingsSvc.LoadGeneral(r.Context())
+				return g.MaintenanceMode, g.MaintenanceMessage
+			},
+			StatusHandler: staffSvc.HandlePublicStatus,
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,

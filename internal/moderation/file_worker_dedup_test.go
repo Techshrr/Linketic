@@ -84,10 +84,11 @@ func TestFileWorkerDisabledScannerDedupAndCompletes(t *testing.T) {
 	if st != "pending" {
 		t.Fatalf("停用时必须保持 pending, 实际=%q", st)
 	}
-	var noticeCnt, auditCnt int
+	var noticeCnt, auditCnt, scanCnt int
 	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM notifications WHERE user_id=$1 AND template_key='file_scan_error'`, uID).Scan(&noticeCnt)
 	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM audit_log WHERE workspace_id=$1 AND event='file.scanned' AND object_id=$2`, wsID, fID).Scan(&auditCnt)
-	if noticeCnt != 1 || auditCnt != 1 {
-		t.Fatalf("期望仅 1 条通知与 1 条审计, 实际 notice=%d audit=%d", noticeCnt, auditCnt)
+	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM scans WHERE file_id=$1 AND provider='disabled' AND verdict='error'`, fID).Scan(&scanCnt)
+	if noticeCnt != 1 || auditCnt != 1 || scanCnt != 1 {
+		t.Fatalf("期望仅 1 条通知、1 条审计与 1 条 scans 记录, 实际 notice=%d audit=%d scans=%d", noticeCnt, auditCnt, scanCnt)
 	}
 }
