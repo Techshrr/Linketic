@@ -22,6 +22,8 @@ fi
 USE_GATEWAY="${USE_GATEWAY:-0}"
 EFFECTIVE_GATEWAY_MODE="internal"
 GATEWAY_MODE_NEEDS_PERSIST=0
+GATEWAY_MODE_IS_SWITCH=0
+GATEWAY_MODE_LEGACY_ALIGN=0
 
 read_env_val() {
   local key="$1"
@@ -70,7 +72,15 @@ fi
 rebuild_dc_args
 
 dc() {
-  ENV_FILE="${ENV_FILE}" docker compose "${dc_args[@]}" "$@"
+  local _proj
+  _proj="$(read_env_val COMPOSE_PROJECT_NAME)"
+  _proj="${_proj#"${_proj%%[![:space:]]*}"}"
+  _proj="${_proj%"${_proj##*[![:space:]]}"}"
+  if [[ -n "${_proj}" ]]; then
+    COMPOSE_PROJECT_NAME="${_proj}" ENV_FILE="${ENV_FILE}" docker compose "${dc_args[@]}" "$@"
+  else
+    ENV_FILE="${ENV_FILE}" docker compose "${dc_args[@]}" "$@"
+  fi
 }
 
 die() {
@@ -213,6 +223,65 @@ update_env_image() {
   update_env_key "LINKETIC_IMAGE" "${new_image}"
 }
 
+create_env_backup() {
+  local tag="${1:-op}"
+  local bak="${ENV_FILE}.pre-${tag}.$$"
+  ( umask 077; cp -p "${ENV_FILE}" "${bak}" )
+  chmod 600 "${bak}"
+  printf '%s' "${bak}"
+}
+
+restore_env_backup() {
+  local bak="${1:-}"
+  if [[ -n "${bak}" && -f "${bak}" ]]; then
+    cp -p "${bak}" "${ENV_FILE}"
+    chmod 600 "${ENV_FILE}"
+    rm -f "${bak}"
+  fi
+}
+
+normalize_pg_host() {
+  local h="${1:-}"
+  if [[ "${h}" == \[*\] ]]; then
+    h="${h#\[}"
+    h="${h%\]}"
+  fi
+  printf '%s' "${h,,}"
+}
+
+parse_allow_backup_source() {
+  local raw="${1:-}"
+  ALLOWED_SOURCE_HOST=""
+  ALLOWED_SOURCE_PORT=""
+  [[ -n "${raw}" ]] || return 1
+
+  local h="" p=""
+  local re_v6='^\[([^][[:space:]]+)\]:([0-9]+)$'
+  local re_host='^([^][[:space:]:/@]+):([0-9]+)$'
+  local re_v6_chars='^[0-9A-Fa-f:.]+$'
+  local re_host_chars='^[A-Za-z0-9][A-Za-z0-9._-]*$'
+  local re_port='^[1-9][0-9]*$'
+
+  if [[ "${raw}" =~ ${re_v6} ]]; then
+    h="${BASH_REMATCH[1]}"
+    p="${BASH_REMATCH[2]}"
+    [[ "${h}" == *:* && "${h}" =~ ${re_v6_chars} ]] || return 1
+  elif [[ "${raw}" =~ ${re_host} ]]; then
+    h="${BASH_REMATCH[1]}"
+    p="${BASH_REMATCH[2]}"
+    [[ "${h}" =~ ${re_host_chars} && "${h}" != *".."* ]] || return 1
+  else
+    return 1
+  fi
+
+  if ! [[ "${p}" =~ ${re_port} ]] || (( ${#p} > 5 )) || (( 10#${p} < 1 || 10#${p} > 65535 )); then
+    return 1
+  fi
+  ALLOWED_SOURCE_HOST="${h,,}"
+  ALLOWED_SOURCE_PORT="${p}"
+  return 0
+}
+
 parse_pg_dsn_parts() {
   local raw_dsn="${1:-}"
   PARSED_PG_HOST=""
@@ -251,6 +320,8 @@ parse_pg_dsn_parts() {
       local after_bracket="${bracket_host#*\]}"
       if [[ "$after_bracket" == :* ]]; then
         pg_port="${after_bracket#:}"
+      elif [[ -n "$after_bracket" ]]; then
+        return 1
       fi
     elif [[ "$hostport" == *:* ]]; then
       pg_host="${hostport%%:*}"
@@ -326,7 +397,7 @@ parse_pg_dsn_parts() {
   pg_port="${pg_port:-5432}"
   pg_host="${pg_host,,}"
   [[ -n "$pg_host" && -n "$pg_db" ]] || return 1
-  [[ "$pg_port" =~ ^[0-9]+$ ]] || return 1
+  [[ "$pg_port" =~ ^[0-9]+$ ]] && (( 10#${pg_port} >= 1 && 10#${pg_port} <= 65535 )) || return 1
 
   PARSED_PG_HOST="$pg_host"
   PARSED_PG_PORT="$pg_port"
@@ -381,18 +452,28 @@ try_resolve_env_db_target() {
   ENV_DB_HOST=""
   ENV_DB_PORT=""
   ENV_DB_NAME=""
+  ENV_DB_ERR=""
 
-  [[ -f "${ENV_FILE}" ]] || return 1
+  if [[ ! -f "${ENV_FILE}" ]]; then
+    ENV_DB_ERR="未找到配置文件 ${ENV_FILE}"
+    return 1
+  fi
   local app_dsn mig_dsn configured_db
   app_dsn="$(read_env_val POSTGRES_DSN)"
   mig_dsn="$(read_env_val POSTGRES_MIGRATE_DSN)"
-  configured_db="$(read_env_val POSTGRES_DB)"
+  configured_db="$(read_env_val POSTGRES_DB linketic_prod)"
+
+  if [[ -z "${app_dsn}" && -z "${mig_dsn}" ]]; then
+    ENV_DB_ERR="${ENV_FILE} 未配置 POSTGRES_DSN 或 POSTGRES_MIGRATE_DSN，无法确定目标数据库"
+    return 1
+  fi
 
   local h1="" p1="" d1="" h2="" p2="" d2=""
   if [[ -n "${app_dsn}" ]]; then
     if parse_pg_dsn_parts "${app_dsn}"; then
       h1="$PARSED_PG_HOST"; p1="$PARSED_PG_PORT"; d1="$PARSED_PG_DB"
     else
+      ENV_DB_ERR="无法解析 ${ENV_FILE} 中的 POSTGRES_DSN（已脱敏，未回显连接串）"
       return 1
     fi
   fi
@@ -400,26 +481,28 @@ try_resolve_env_db_target() {
     if parse_pg_dsn_parts "${mig_dsn}"; then
       h2="$PARSED_PG_HOST"; p2="$PARSED_PG_PORT"; d2="$PARSED_PG_DB"
     else
+      ENV_DB_ERR="无法解析 ${ENV_FILE} 中的 POSTGRES_MIGRATE_DSN（已脱敏，未回显连接串）"
       return 1
     fi
   fi
   if [[ -n "${app_dsn}" && -n "${mig_dsn}" ]]; then
     if [[ "${h1}" != "${h2}" || "${p1}" != "${p2}" || "${d1}" != "${d2}" ]]; then
-      die "POSTGRES_DSN 与 POSTGRES_MIGRATE_DSN 目标不一致（脱敏摘要：POSTGRES_DSN=${h1}:${p1}/${d1}，POSTGRES_MIGRATE_DSN=${h2}:${p2}/${d2}），请核对后重试"
+      ENV_DB_ERR="POSTGRES_DSN 与 POSTGRES_MIGRATE_DSN 目标不一致（脱敏摘要：POSTGRES_DSN=${h1}:${p1}/${d1}，POSTGRES_MIGRATE_DSN=${h2}:${p2}/${d2}），请核对后重试"
+      die "${ENV_DB_ERR}"
     fi
   fi
 
   if [[ -n "${mig_dsn}" ]]; then
     ENV_DB_HOST="${h2}"; ENV_DB_PORT="${p2}"; ENV_DB_NAME="${d2}"
-  elif [[ -n "${app_dsn}" ]]; then
-    ENV_DB_HOST="${h1}"; ENV_DB_PORT="${p1}"; ENV_DB_NAME="${d1}"
-  elif [[ -n "${configured_db}" ]]; then
-    ENV_DB_HOST="postgres"; ENV_DB_PORT="5432"; ENV_DB_NAME="${configured_db}"
   else
-    return 1
+    ENV_DB_HOST="${h1}"; ENV_DB_PORT="${p1}"; ENV_DB_NAME="${d1}"
   fi
 
   if [[ ( "${ENV_DB_HOST}" == "postgres" || "${ENV_DB_HOST}" == "db" ) && "${ENV_DB_PORT}" == "5432" ]]; then
+    if [[ "${ENV_DB_NAME}" != "${configured_db}" ]]; then
+      ENV_DB_ERR="生效 DSN 指向内置主机 ${ENV_DB_HOST}:5432，但库名（${ENV_DB_NAME}）与 POSTGRES_DB（${configured_db}）不一致"
+      return 1
+    fi
     ENV_DB_MODE="builtin"
   else
     ENV_DB_MODE="external"
@@ -588,10 +671,22 @@ _inspect_running_gateway() {
     base_args+=(--env-file "${ENV_FILE}")
   fi
 
+  local _proj
+  _proj="$(read_env_val COMPOSE_PROJECT_NAME)"
+  _proj="${_proj#"${_proj%%[![:space:]]*}"}"
+  _proj="${_proj%"${_proj##*[![:space:]]}"}"
+
   local cid=""
-  cid="$(ENV_FILE="${ENV_FILE}" docker compose "${base_args[@]}" ps --status running -q gateway 2>/dev/null | head -n1 || true)"
-  if [[ -z "${cid}" ]]; then
-    cid="$(ENV_FILE="${ENV_FILE}" docker compose "${base_args[@]}" ps -q gateway 2>/dev/null | head -n1 || true)"
+  if [[ -n "${_proj}" ]]; then
+    cid="$(COMPOSE_PROJECT_NAME="${_proj}" ENV_FILE="${ENV_FILE}" docker compose "${base_args[@]}" ps --status running -q gateway 2>/dev/null | head -n1 || true)"
+    if [[ -z "${cid}" ]]; then
+      cid="$(COMPOSE_PROJECT_NAME="${_proj}" ENV_FILE="${ENV_FILE}" docker compose "${base_args[@]}" ps -q gateway 2>/dev/null | head -n1 || true)"
+    fi
+  else
+    cid="$(ENV_FILE="${ENV_FILE}" docker compose "${base_args[@]}" ps --status running -q gateway 2>/dev/null | head -n1 || true)"
+    if [[ -z "${cid}" ]]; then
+      cid="$(ENV_FILE="${ENV_FILE}" docker compose "${base_args[@]}" ps -q gateway 2>/dev/null | head -n1 || true)"
+    fi
   fi
   [[ -n "${cid}" ]] || return 0
 
@@ -632,6 +727,8 @@ detect_running_gateway_mode() {
 resolve_gateway_mode() {
   local action="${1:-up}"
   GATEWAY_MODE_NEEDS_PERSIST=0
+  GATEWAY_MODE_IS_SWITCH=0
+  GATEWAY_MODE_LEGACY_ALIGN=0
 
   local has_gw_overlay=0
   if [[ -f "${SCRIPT_DIR}/docker-compose.gateway.yml" ]]; then
@@ -649,12 +746,14 @@ resolve_gateway_mode() {
   fi
 
   local cli_mode=""
+  local cli_mode_display="未设置"
   if [[ "${USE_GATEWAY_EXPLICIT}" == "1" ]]; then
     case "${USE_GATEWAY_RAW}" in
       1) cli_mode="tls" ;;
       0) cli_mode="internal" ;;
       *) die "无效的环境变量 USE_GATEWAY=${USE_GATEWAY_RAW}（仅允许 0 或 1）" ;;
     esac
+    cli_mode_display="${USE_GATEWAY_RAW} (${cli_mode})"
   fi
 
   if [[ ( "${cli_mode}" == "tls" || "${env_mode}" == "tls" ) && "${has_gw_overlay}" == "0" ]]; then
@@ -668,10 +767,14 @@ resolve_gateway_mode() {
   local desired_mode=""
   local conflict=0
   local conflict_reason=""
+  local legacy_tls_align=0
 
   if [[ -n "${cli_mode}" ]]; then
     desired_mode="${cli_mode}"
-    if [[ "${running_mode}" != "none" && "${running_mode}" != "${desired_mode}" ]]; then
+    if [[ "${running_mode}" == "tls" && "${cli_mode}" == "tls" && "${env_mode}" == "internal" && "${has_gw_overlay}" == "1" ]]; then
+      # 窄范围旧版 TLS 配置对齐（非切换冲突）：运行态为 tls 且显式 USE_GATEWAY=1 且 .env 仍为旧默认 internal
+      legacy_tls_align=1
+    elif [[ "${running_mode}" != "none" && "${running_mode}" != "${desired_mode}" ]]; then
       conflict=1
       conflict_reason="运行中 gateway 容器模式为 ${running_mode}，与显式传入 USE_GATEWAY=${USE_GATEWAY_RAW}（${desired_mode}）不一致"
     elif [[ "${running_mode}" == "none" ]]; then
@@ -694,12 +797,56 @@ resolve_gateway_mode() {
     fi
   fi
 
+  if (( legacy_tls_align == 1 )); then
+    case "${action}" in
+      up|apply-domain|upgrade|rollback)
+        GATEWAY_MODE_NEEDS_PERSIST=1
+        GATEWAY_MODE_LEGACY_ALIGN=1
+        info "检测到旧版 TLS 配置对齐（非切换冲突）：运行中 gateway 为 tls 且显式传入 USE_GATEWAY=1，但 ${ENV_FILE} 仍为旧默认 GATEWAY_MODE=internal；将在创建 0600 备份后自动写入 GATEWAY_MODE=tls（若后续配置校验或重建失败将自动还原 ${ENV_FILE}）。"
+        ;;
+      check|status)
+        warn "检测到旧版 TLS 配置尚未对齐：运行中 gateway 为 tls 且显式传入 USE_GATEWAY=1，但 ${ENV_FILE} 仍为旧默认 GATEWAY_MODE=internal。${action} 仅只读检查，绝不修改 ${ENV_FILE}；请执行 USE_GATEWAY=1 bash ./docker-ctl.sh up（或 upgrade）自动对齐，或先手动将 ${ENV_FILE} 改为 GATEWAY_MODE=tls。"
+        ;;
+      restart)
+        cat >&2 <<EOF
+[docker-ctl][ERROR] 拒绝执行 restart：检测到旧版 TLS 配置尚未对齐，restart 绝不修改 ${ENV_FILE}，也不会应用新的端口/挂载/环境变量配置！
+  - 运行中 gateway：mode=tls（${running_detail:-none}）
+  - ${ENV_FILE} 配置：GATEWAY_MODE=${env_mode}
+  - 环境变量 USE_GATEWAY：${cli_mode_display}
+处理方式（二选一）：
+  1. 先将 ${ENV_FILE} 的 GATEWAY_MODE 对齐为 tls，再执行 ./docker-ctl.sh restart。
+  2. 执行自动对齐与受控启动/升级：
+     USE_GATEWAY=1 bash ./docker-ctl.sh up
+     或 USE_GATEWAY=1 bash ./docker-ctl.sh upgrade <新镜像标签>
+EOF
+        exit 1
+        ;;
+    esac
+  fi
+
   if (( conflict == 1 )); then
     if [[ "${action}" == "status" ]]; then
       warn "检测到网关模式不一致（${conflict_reason}；运行态详情：${running_detail:-none}）。status 仅只读展示，请尽快核对 ${ENV_FILE} 中的 GATEWAY_MODE。"
       if [[ "${running_mode}" == "tls" && "${has_gw_overlay}" == "1" ]]; then
         desired_mode="tls"
       fi
+    elif [[ "${action}" == "restart" ]]; then
+      local target_use_gw="0"
+      [[ "${desired_mode}" == "tls" ]] && target_use_gw="1"
+      cat >&2 <<EOF
+[docker-ctl][ERROR] 拒绝执行 restart：检测到网关模式/端口冲突，即使传入 ALLOW_GATEWAY_MODE_SWITCH=YES 也严禁通过 restart 切换网关模式或修改 ${ENV_FILE}！
+  - 冲突原因：${conflict_reason}
+  - 运行中 gateway：mode=${running_mode}（${running_detail:-none}）
+  - ${ENV_FILE} 配置：GATEWAY_MODE=${env_mode}
+  - 环境变量 USE_GATEWAY：${cli_mode_display}
+说明：docker compose restart 不会应用新的 80/443 或 18088 端口映射、证书卷挂载或环境变量变更，严禁静默改写 ${ENV_FILE} 导致配置与运行态分离。
+处理方式（二选一）：
+  1. 保持当前运行模式（推荐）：将 ${ENV_FILE} 的 GATEWAY_MODE 对齐为 ${running_mode}（且不传入冲突的 USE_GATEWAY），再执行 restart。
+  2. 确需切换网关模式并重建容器，请使用受控重建入口：
+     ALLOW_GATEWAY_MODE_SWITCH=YES USE_GATEWAY=${target_use_gw} bash ./docker-ctl.sh up
+     或 ALLOW_GATEWAY_MODE_SWITCH=YES USE_GATEWAY=${target_use_gw} bash ./docker-ctl.sh apply-domain
+EOF
+      exit 1
     elif [[ "${ALLOW_GATEWAY_MODE_SWITCH:-}" == "YES" ]]; then
       if [[ "${desired_mode}" == "tls" && "${has_gw_overlay}" == "0" ]]; then
         die "当前目录缺少 docker-compose.gateway.yml，拒绝切换到 tls 模式"
@@ -707,6 +854,7 @@ resolve_gateway_mode() {
       warn "已通过 ALLOW_GATEWAY_MODE_SWITCH=YES 授权切换网关模式：运行中=${running_mode}，.env=${env_mode} -> 目标=${desired_mode}（运行态详情：${running_detail:-none}）"
       if [[ "${action}" != "check" ]]; then
         GATEWAY_MODE_NEEDS_PERSIST=1
+        GATEWAY_MODE_IS_SWITCH=1
       fi
     else
       cat >&2 <<EOF
@@ -714,10 +862,10 @@ resolve_gateway_mode() {
   - 冲突原因：${conflict_reason}
   - 运行中 gateway：mode=${running_mode}（${running_detail:-none}）
   - ${ENV_FILE} 配置：GATEWAY_MODE=${env_mode}
-  - 环境变量 USE_GATEWAY：${cli_mode:+${USE_GATEWAY_RAW} (${cli_mode})}${cli_mode:-未设置}
+  - 环境变量 USE_GATEWAY：${cli_mode_display}
 处理方式（二选一）：
   1. 保持当前运行模式（推荐）：将 ${ENV_FILE} 的 GATEWAY_MODE 对齐为 ${running_mode}（且不传入冲突的 USE_GATEWAY），再重试。
-  2. 确需切换网关模式：显式传入 ALLOW_GATEWAY_MODE_SWITCH=YES 重新执行（将同步更新 ${ENV_FILE} 的 GATEWAY_MODE=${desired_mode} 并保持 0600 权限）。
+  2. 确需切换网关模式：显式传入 ALLOW_GATEWAY_MODE_SWITCH=YES 重新执行（将先创建 0600 备份再同步更新 ${ENV_FILE} 的 GATEWAY_MODE=${desired_mode}，失败自动还原）。
 EOF
       exit 1
     fi
@@ -730,18 +878,6 @@ EOF
     USE_GATEWAY="0"
   fi
   rebuild_dc_args
-
-  # 对非 upgrade/rollback 的执行类动作（up/apply-domain/restart）直接持久化 .env；
-  # upgrade/rollback 将在创建 env_bak 后写入以支持失败自动还原。
-  if (( GATEWAY_MODE_NEEDS_PERSIST == 1 )); then
-    case "${action}" in
-      up|apply-domain|restart)
-        update_env_key "GATEWAY_MODE" "${EFFECTIVE_GATEWAY_MODE}"
-        info "已将 GATEWAY_MODE=${EFFECTIVE_GATEWAY_MODE} 持久化写入 ${ENV_FILE}（权限 0600）"
-        GATEWAY_MODE_NEEDS_PERSIST=0
-        ;;
-    esac
-  fi
   return 0
 }
 
@@ -821,11 +957,12 @@ extract_meta_json_field() {
 }
 
 # 统一备份归档与 .meta.json 强校验（供 verify-backup / restore / upgrade --external-backup 统一调用）
-# 用法：verify_backup_artifact <file> <purpose:verify|restore|upgrade> [expected_sha256]
+# 用法：verify_backup_artifact <file> <purpose:verify|restore|upgrade> [expected_sha256] [allow_source]
 verify_backup_artifact() {
   local file="${1:-}"
   local purpose="${2:-verify}"
   local expected_sha="${3:-${EXPECTED_SHA256:-}}"
+  local allow_source="${4:-${ALLOW_BACKUP_SOURCE:-}}"
   local standalone="${VERIFY_STANDALONE:-0}"
 
   VERIFIED_ARTIFACT_SHA256=""
@@ -863,6 +1000,15 @@ verify_backup_artifact() {
     fi
   fi
 
+  local allow_src_host="" allow_src_port=""
+  if [[ -n "${allow_source}" ]]; then
+    if ! parse_allow_backup_source "${allow_source}"; then
+      die "无效的备份来源参数（--allow-source / ALLOW_BACKUP_SOURCE=${allow_source}）：必须为合法的 <host:port> 或 IPv6 <[host]:port>（端口 1-65535）"
+    fi
+    allow_src_host="${ALLOWED_SOURCE_HOST}"
+    allow_src_port="${ALLOWED_SOURCE_PORT}"
+  fi
+
   local actual_sha
   actual_sha="$(calc_sha256 "${file}")"
   if ! is_valid_sha256_hex "${actual_sha}"; then
@@ -879,7 +1025,7 @@ verify_backup_artifact() {
     fi
   fi
 
-  # 解析目标库上下文（restore 必用 DB_TARGET_*；upgrade 可解析时核对；verify 非 standalone 时核对目标库名）
+  # 解析目标库上下文（restore 必用 DB_TARGET_*；upgrade 必须 fail-closed 解析；verify 非 standalone 时核对目标库名）
   local target_resolved=0 target_mode="" target_host="" target_port="" target_db=""
   if [[ "${purpose}" == "restore" ]]; then
     if [[ -z "${DB_TARGET_MODE:-}" || -z "${DB_TARGET_DB:-}" ]]; then
@@ -891,13 +1037,14 @@ verify_backup_artifact() {
     target_port="${DB_TARGET_PORT}"
     target_db="${DB_TARGET_DB}"
   elif [[ "${purpose}" == "upgrade" ]]; then
-    if try_resolve_env_db_target; then
-      target_resolved=1
-      target_mode="${ENV_DB_MODE}"
-      target_host="${ENV_DB_HOST}"
-      target_port="${ENV_DB_PORT}"
-      target_db="${ENV_DB_NAME}"
+    if ! try_resolve_env_db_target; then
+      die "拒绝 upgrade：无法解析 ${ENV_FILE} 中的目标数据库（${ENV_DB_ERR:-配置缺失或 DSN 无效}）；已在改写 .env 与启动 init 前中止，请核对 POSTGRES_DSN / POSTGRES_MIGRATE_DSN / POSTGRES_DB 后重试"
     fi
+    target_resolved=1
+    target_mode="${ENV_DB_MODE}"
+    target_host="${ENV_DB_HOST}"
+    target_port="${ENV_DB_PORT}"
+    target_db="${ENV_DB_NAME}"
   elif [[ "${purpose}" == "verify" && "${standalone}" != "1" ]]; then
     if try_resolve_env_db_target; then
       target_resolved=1
@@ -956,14 +1103,40 @@ verify_backup_artifact() {
     if (( target_resolved == 1 )); then
       if [[ "${purpose}" == "restore" || "${purpose}" == "upgrade" ]]; then
         if [[ "${meta_mode}" != "${target_mode}" ]]; then
-          die "拒绝 ${purpose}：备份清单 ${meta_file} 的 mode=${meta_mode}，与当前目标模式 ${target_mode} 不一致，未对目标库执行任何写入"
+          die "拒绝 ${purpose}：备份清单 ${meta_file} 的 mode=${meta_mode}，与当前目标模式 ${target_mode} 不一致，已在改写 .env 与写入目标库前中止"
         fi
         if [[ "${meta_db}" != "${target_db}" ]]; then
-          die "拒绝 ${purpose}：备份清单 ${meta_file} 的 database=${meta_db}，与当前目标库 ${target_db} 不一致，未对目标库执行任何写入"
+          die "拒绝 ${purpose}：备份清单 ${meta_file} 的 database=${meta_db}，与当前目标库 ${target_db} 不一致，已在改写 .env 与写入目标库前中止"
         fi
-        if [[ "${target_mode}" == "builtin" ]]; then
-          if [[ "${meta_host,,}" != "${target_host,,}" || "${meta_port}" != "${target_port}" ]]; then
-            die "拒绝 ${purpose}：备份清单 ${meta_file} 的 builtin 来源（${meta_host}:${meta_port}）与当前目标（${target_host}:${target_port}）不一致，未对目标库执行任何写入"
+
+        local meta_host_norm target_host_norm suggest_source
+        meta_host_norm="$(normalize_pg_host "${meta_host}")"
+        target_host_norm="$(normalize_pg_host "${target_host}")"
+        if [[ "${meta_host_norm}" == *:* ]]; then
+          suggest_source="[${meta_host_norm}]:${meta_port}"
+        else
+          suggest_source="${meta_host_norm}:${meta_port}"
+        fi
+
+        if [[ -n "${allow_src_host}" ]]; then
+          if [[ "${meta_host_norm}" != "${allow_src_host}" || "${meta_port}" != "${allow_src_port}" ]]; then
+            die "拒绝 ${purpose}：备份清单 ${meta_file} 的来源（${meta_host}:${meta_port}）与 --allow-source / ALLOW_BACKUP_SOURCE 声明来源（${allow_source}）不一致，已在改写 .env 与启动 init / 写入目标库前中止"
+          fi
+          if [[ "${meta_host_norm}" != "${target_host_norm}" || "${meta_port}" != "${target_port}" ]]; then
+            warn "已按 --allow-source / ALLOW_BACKUP_SOURCE=${allow_source} 接受代理别名/迁机来源映射（清单来源=${meta_host}:${meta_port} -> 当前目标=${target_host}:${target_port}；仍已强制核验 mode=${meta_mode}、database=${meta_db}、file 与 sha256）"
+          fi
+        elif [[ "${meta_host_norm}" != "${target_host_norm}" || "${meta_port}" != "${target_port}" ]]; then
+          if [[ "${ALLOW_BACKUP_SOURCE_MISMATCH:-}" == "YES" ]]; then
+            warn "【高风险人工覆盖】已通过 ALLOW_BACKUP_SOURCE_MISMATCH=YES 放行备份来源主机/端口差异（清单来源=${meta_host}:${meta_port}，当前目标=${target_host}:${target_port}；仍已强制核验 mode=${meta_mode}、database=${meta_db}、file 与 sha256）"
+          else
+            cat >&2 <<EOF
+[docker-ctl][ERROR] 拒绝 ${purpose}：备份清单 ${meta_file} 的来源（${meta_host}:${meta_port}）与当前 ${target_mode} 目标（${target_host}:${target_port}/${target_db}）不一致！
+  - 同名异主机或同主机异端口归档不可默认用于 ${purpose}，已在改写 .env、启动 init 与写入目标库前中止。
+  - 若属于代理别名或迁机场景，请按以下任一人工核验路径显式声明：
+    1. 精确声明归档来源（推荐）：传入 --allow-source ${suggest_source}（或设置 ALLOW_BACKUP_SOURCE=${suggest_source}，兼容 IPv6 [<host>]:<port>）。
+    2. 已人工确认来源差异并核验无误：显式设置 ALLOW_BACKUP_SOURCE_MISMATCH=YES 重试（仍强制核验 mode/database/file/sha256）。
+EOF
+            exit 1
           fi
         fi
       elif [[ "${purpose}" == "verify" ]]; then
@@ -975,7 +1148,7 @@ verify_backup_artifact() {
 
     VERIFIED_ARTIFACT_META_FILE="${meta_file}"
     VERIFIED_ARTIFACT_MODE="${meta_mode}"
-    info "归档与配套清单强校验通过（purpose=${purpose}，mode=${meta_mode}，db=${meta_db}，SHA256=${actual_sha}）：${file}"
+    info "归档与配套清单强校验通过（purpose=${purpose}，mode=${meta_mode}，source=${meta_host}:${meta_port}，db=${meta_db}，SHA256=${actual_sha}）：${file}"
     return 0
   fi
 
@@ -1156,7 +1329,7 @@ check_rollback_compatibility() {
     die "无法读取当前数据库实际 goose_db_version（target=${DB_TARGET_HOST}:${DB_TARGET_PORT}/${DB_TARGET_DB}，exit=${q_rc}），回滚前兼容性检查未通过，已中止切换"
   fi
 
-  if (( 10#${cur_schema} <= 10#${img_schema} )); then
+  if (( 10#${cur_schema} == 10#${img_schema} )); then
     info "回滚兼容性检查通过：目标镜像=${old_image}（version=${img_ver}，期望 Schema=v${img_schema}），当前数据库 goose_db_version=v${cur_schema}"
     return 0
   fi
@@ -1165,6 +1338,16 @@ check_rollback_compatibility() {
   if (( 10#${cur_schema} == 10 && 10#${img_schema} == 9 )); then
     info "回滚兼容性检查通过（命中已验证向后兼容窗口 v10 -> v9）：目标镜像=${old_image}（version=${img_ver}，期望 Schema=v9），当前 DB=v10（010 仅新增可空/默认值列与独立表 plan_intents），允许无损回退且不执行破坏性 DDL"
     return 0
+  fi
+
+  if (( 10#${cur_schema} < 10#${img_schema} )); then
+    cat >&2 <<EOF
+[docker-ctl][ERROR] 拒绝回滚：当前数据库 Schema（goose_db_version=v${cur_schema}）低于目标镜像 ${old_image}（version=${img_ver}，期望 Schema=v${img_schema}）！
+  - rollback 不会运行 init 执行增量数据库迁移，直接切换至要求更高 Schema 的镜像会导致缺表/缺列或服务启动失败。
+  - 已在改写 ${ENV_FILE} 与重建任何容器前中止操作；请先执行迁移/升级流程：
+    ./docker-ctl.sh upgrade ${old_image}
+EOF
+    exit 1
   fi
 
   cat >&2 <<EOF
@@ -1488,22 +1671,25 @@ Linketic Docker 运维工具 (docker-ctl.sh)
   admin-recover         受审计恢复超级管理员访问
   apply-domain          重新渲染三端静态站点并重建全部消费域名的业务服务（不重置数据，自动保持网关模式）
   backup [输出目录]     备份 PostgreSQL（自动识别内置/外接库，原子临时文件无覆盖发布并校验 SHA-256）
+  check-empty-db        核验内置 PostgreSQL 目标库的 public 表数严格为 0（外接库拒绝并打印手工 SQL 指引）
   verify-backup <文件> [--sha256 <64位hex>] [--standalone]
                         强校验 .dump 备份归档、配套 .meta.json、SHA-256 与目标库名（不可传目录）
-  restore <文件> [--sha256 <64位hex>]
-                        先强校验归档再恢复到内置库（需 CONFIRM_RESTORE=YES；外接库强制拒绝并输出 0600 PGPASSFILE 步骤）
-  upgrade <新镜像标签> [--external-backup <已核验备份文件>] [--sha256 <64位hex>]
-                        先备份（或强校验外部备份），再切换镜像、等待 init 与健康/版本校验
-  rollback <旧镜像标签> 先做镜像与 DB Schema 兼容性前置检查，再回切并等待严格健康与版本校验（不删卷）
+  restore <文件> [--sha256 <64位hex>] [--allow-source <host:port>] [--require-empty]
+                        先强校验归档与来源再恢复到内置库（需 CONFIRM_RESTORE=YES；--require-empty 要求目标库表数为 0；外接库强制拒绝并输出 0600 PGPASSFILE 步骤）
+  upgrade <新镜像标签> [--external-backup <已核验备份文件>] [--sha256 <64位hex>] [--allow-source <host:port>]
+                        先备份（或强校验外部备份与来源），再切换镜像、等待 init 与健康/版本校验
+  rollback <旧镜像标签> 先做镜像与 DB Schema 有方向兼容性前置检查（仅同版或 v10->v9），再回切并等待严格健康与版本校验（不删卷）
   release-gate          执行发布门禁校验（区分工程可安装/测试服可用/生产开放）
 
 环境变量：
   ENV_FILE=/path/to/.env           指定配置文件（默认同目录 .env）
   COMPOSE_FILE=/path/to/yml        指定编排文件（默认同目录 docker-compose.yml）
-  USE_GATEWAY=1                    显式指定自带 Caddy 80/443 HTTPS（仅无面板 Linux；首次 up 自动写回 GATEWAY_MODE=tls）
-  ALLOW_GATEWAY_MODE_SWITCH=YES    显式授权切换运行中网关模式并同步更新 .env 的 GATEWAY_MODE
+  USE_GATEWAY=1                    显式指定自带 Caddy 80/443 HTTPS（仅无面板 Linux；首次 up 或旧版 TLS 对齐自动备份并写回 GATEWAY_MODE=tls）
+  ALLOW_GATEWAY_MODE_SWITCH=YES    显式授权通过 up/apply-domain 切换网关模式并同步更新 .env（restart 严禁切换）
   GATEWAY_PROBE_CACERT=/path/ca.crt 指定 TLS 探针信任的自签 CA 证书（严格校验证书，绝不使用 -k）
   EXPECTED_SHA256=<64位hex>        供无配套 .meta.json 归档进行独立 SHA-256 核验
+  ALLOW_BACKUP_SOURCE=<host:port>  代理别名/迁机场景精确声明归档来源（兼容 IPv6 <[host]:port>，仍强检 mode/database/file/sha256）
+  ALLOW_BACKUP_SOURCE_MISMATCH=YES 人工核验后放行备份来源主机/端口差异（打印警告，仍强检 mode/database/file/sha256）
   ALLOW_UNVERIFIED_ARCHIVE=YES     已人工核验无清单归档后显式放行 restore/upgrade（默认拒绝）
   BACKUP_DIR=/path/to/backups      指定备份目录（默认 ./backups）
   DOCKER_HEALTH_TIMEOUT_SEC=120    升级/回滚健康与版本校验超时时间（秒）
@@ -1680,9 +1866,45 @@ EOF
 cmd_up() {
   check_env
   resolve_gateway_mode "up"
-  dc config -q
+  local env_bak=""
+  if (( GATEWAY_MODE_NEEDS_PERSIST == 1 )); then
+    env_bak="$(create_env_backup "up")"
+    update_env_key "GATEWAY_MODE" "${EFFECTIVE_GATEWAY_MODE}"
+    info "已保存 0600 备份 ${env_bak} 并将 GATEWAY_MODE=${EFFECTIVE_GATEWAY_MODE} 写入 ${ENV_FILE}（权限 0600）"
+    GATEWAY_MODE_NEEDS_PERSIST=0
+  fi
+
+  if ! dc config -q; then
+    if [[ -n "${env_bak}" ]]; then
+      restore_env_backup "${env_bak}"
+      die "编排配置校验失败（dc config -q），已自动还原 ${ENV_FILE}（GATEWAY_MODE 未变更）"
+    fi
+    die "编排配置校验失败（dc config -q）"
+  fi
+
   info "正在启动 Linketic 服务（网关模式=${EFFECTIVE_GATEWAY_MODE}）..."
-  dc up -d --remove-orphans
+  if ! dc up -d --remove-orphans; then
+    if [[ -n "${env_bak}" ]]; then
+      restore_env_backup "${env_bak}"
+      die "启动服务失败（dc up -d），已自动还原 ${ENV_FILE}（避免配置与运行态分离）"
+    fi
+    die "启动服务失败（dc up -d）"
+  fi
+
+  if (( GATEWAY_MODE_IS_SWITCH == 1 )); then
+    info "检测到网关模式切换（目标=${EFFECTIVE_GATEWAY_MODE}），正在强制重建 gateway 容器以应用端口与挂载变更..."
+    if ! dc up -d --force-recreate --no-deps gateway; then
+      if [[ -n "${env_bak}" ]]; then
+        restore_env_backup "${env_bak}"
+        die "网关模式切换后重建 gateway 失败，已自动还原 ${ENV_FILE}（避免配置与运行态分离）"
+      fi
+      die "网关模式切换后重建 gateway 失败"
+    fi
+  fi
+
+  if [[ -n "${env_bak}" ]]; then
+    rm -f "${env_bak}"
+  fi
   info "已触发启动；请运行 ./docker-ctl.sh status 查看健康状态"
 }
 
@@ -1733,14 +1955,56 @@ cmd_admin_recover() {
 cmd_apply_domain() {
   check_env
   resolve_gateway_mode "apply-domain"
-  dc config -q
+  local env_bak=""
+  if (( GATEWAY_MODE_NEEDS_PERSIST == 1 )); then
+    env_bak="$(create_env_backup "apply-domain")"
+    update_env_key "GATEWAY_MODE" "${EFFECTIVE_GATEWAY_MODE}"
+    info "已保存 0600 备份 ${env_bak} 并将 GATEWAY_MODE=${EFFECTIVE_GATEWAY_MODE} 写入 ${ENV_FILE}（权限 0600）"
+    GATEWAY_MODE_NEEDS_PERSIST=0
+  fi
+
+  if ! dc config -q; then
+    if [[ -n "${env_bak}" ]]; then
+      restore_env_backup "${env_bak}"
+      die "apply-domain 编排配置校验失败（dc config -q），已自动还原 ${ENV_FILE}"
+    fi
+    die "apply-domain 编排配置校验失败（dc config -q）"
+  fi
+
   info "正在按最新 .env 域名重新渲染三端静态站点（init）并重建全部消费域名的业务服务（网关模式=${EFFECTIVE_GATEWAY_MODE}，不重置密钥、账户或数据）..."
-  dc up -d --force-recreate --no-deps init || die "启动 init 刷新静态站点失败"
-  wait_init_ok
-  dc up -d --force-recreate --no-deps core-api edge-router worker analytics-worker gateway || die "重建消费域名的业务服务失败"
+  if ! dc up -d --force-recreate --no-deps init; then
+    if [[ -n "${env_bak}" ]]; then
+      restore_env_backup "${env_bak}"
+      die "启动 init 刷新静态站点失败，已自动还原 ${ENV_FILE}"
+    fi
+    die "启动 init 刷新静态站点失败"
+  fi
+  if ! ( wait_init_ok ); then
+    if [[ -n "${env_bak}" ]]; then
+      restore_env_backup "${env_bak}"
+      die "apply-domain 等待 init 完成失败，已自动还原 ${ENV_FILE}"
+    fi
+    die "apply-domain 等待 init 完成失败"
+  fi
+  if ! dc up -d --force-recreate --no-deps core-api edge-router worker analytics-worker gateway; then
+    if [[ -n "${env_bak}" ]]; then
+      restore_env_backup "${env_bak}"
+      die "重建消费域名的业务服务失败，已自动还原 ${ENV_FILE}（避免配置与运行态分离）"
+    fi
+    die "重建消费域名的业务服务失败"
+  fi
   local cur_ver
   cur_ver="$(extract_expected_version "$(read_env_val LINKETIC_IMAGE)")"
-  wait_stack_ready "${cur_ver}" || die "apply-domain 后服务未就绪，请立即运行 ./docker-ctl.sh status 与 logs 排查"
+  if ! wait_stack_ready "${cur_ver}"; then
+    if [[ -n "${env_bak}" ]]; then
+      restore_env_backup "${env_bak}"
+      die "apply-domain 后服务未就绪，已自动还原 ${ENV_FILE}；请立即运行 ./docker-ctl.sh status 与 logs 排查"
+    fi
+    die "apply-domain 后服务未就绪，请立即运行 ./docker-ctl.sh status 与 logs 排查"
+  fi
+  if [[ -n "${env_bak}" ]]; then
+    rm -f "${env_bak}"
+  fi
   info "三端静态站点与全部业务服务已按新域名重建并验证就绪"
 }
 
@@ -1887,13 +2151,69 @@ cmd_verify_backup() {
   VERIFY_STANDALONE="${standalone}" verify_backup_artifact "${file}" "verify" "${expected_sha}"
 }
 
+verify_builtin_db_empty() {
+  local db_user proj_name proj_display count_sql raw_out cleaned q_rc=0
+  db_user="${DB_TARGET_USER:-$(read_env_val POSTGRES_USER linketic)}"
+  proj_name="$(read_env_val COMPOSE_PROJECT_NAME)"
+  proj_name="${proj_name#"${proj_name%%[![:space:]]*}"}"
+  proj_name="${proj_name%"${proj_name##*[![:space:]]}"}"
+  proj_display="${proj_name:-${COMPOSE_PROJECT_NAME:-$(basename "$(dirname "${COMPOSE_FILE}")")}}"
+  count_sql="SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';"
+
+  raw_out="$(dc exec -T postgres psql -U "${db_user}" -d "${DB_TARGET_DB}" -v ON_ERROR_STOP=1 -t -A -c "${count_sql}" 2>/dev/null)" || q_rc=$?
+  cleaned="$(printf '%s' "${raw_out}" | tr -d '\r')"
+  if (( q_rc != 0 )) || [[ "${cleaned}" == *$'\n'* ]] || ! [[ "${cleaned}" =~ ^[[:space:]]*([0-9]+)[[:space:]]*$ ]]; then
+    die "内置空库核验失败：无法读取有效 public 表数（project=${proj_display}，compose=${COMPOSE_FILE}，database=${DB_TARGET_DB}，exit=${q_rc}，output=${cleaned:-empty}）；已停止恢复，请先排查内置 postgres 容器与连接状态"
+  fi
+  local table_count="${BASH_REMATCH[1]}"
+  if (( 10#${table_count} > 0 )); then
+    die "内置空库核验未通过：目标内置库 ${DB_TARGET_DB} 的 public schema 非空，当前共有 ${table_count} 张表（project=${proj_display}，compose=${COMPOSE_FILE}）；已停止恢复以防覆盖既有数据"
+  fi
+  info "内置空库核验通过：public 表数为 0（project=${proj_display}，compose=${COMPOSE_FILE}，database=${DB_TARGET_DB}）"
+  return 0
+}
+
+cmd_check_empty_db() {
+  if [[ $# -gt 0 ]]; then
+    die "未知 check-empty-db 参数：$1（用法：./docker-ctl.sh check-empty-db）"
+  fi
+  check_env
+  resolve_effective_db_target
+  if [[ "${DB_TARGET_MODE}" == "external" ]]; then
+    cat >&2 <<EOF
+[docker-ctl][ERROR] 当前配置指向外接数据库（external：${DB_TARGET_HOST}:${DB_TARGET_PORT}/${DB_TARGET_DB}），check-empty-db 仅直接核验内置 PostgreSQL 容器！
+请人工按以下步骤核验外接目标库为空白库（表数必须严格为 0；若查询失败或非 0 请立即停止恢复）：
+  1. 创建 0600 临时 PGPASSFILE（请自行替换 <DB_USER> 与 <DB_PASSWORD>，严禁写入命令历史或日志）：
+     umask 077 && cat > /tmp/lk-empty-check.pgpass <<'PASS'
+     ${DB_TARGET_HOST}:${DB_TARGET_PORT}:${DB_TARGET_DB}:<DB_USER>:<DB_PASSWORD>
+     PASS
+     chmod 600 /tmp/lk-empty-check.pgpass
+  2. 执行空库核验 SQL（输出必须为纯整数 0）：
+     PGPASSFILE=/tmp/lk-empty-check.pgpass psql -h ${DB_TARGET_HOST} -p ${DB_TARGET_PORT} -U <DB_USER> -d ${DB_TARGET_DB} -v ON_ERROR_STOP=1 -t -A -c "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';"
+  3. 核验完毕后立即删除临时密码文件：rm -f /tmp/lk-empty-check.pgpass
+EOF
+    exit 1
+  fi
+  verify_builtin_db_empty
+}
+
 cmd_restore() {
-  local file="" expected_sha=""
+  local file="" expected_sha="" allow_source="" require_empty=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --sha256) expected_sha="${2:-}"; shift 2 ;;
+      --sha256)
+        [[ $# -ge 2 ]] || die "--sha256 需要指定 64 位十六进制摘要"
+        expected_sha="${2:-}"; shift 2 ;;
       --sha256=*) expected_sha="${1#*=}"; shift ;;
-      -*) die "未知 restore 参数：$1（用法：./docker-ctl.sh restore <文件> [--sha256 <64位hex>]）" ;;
+      --allow-source)
+        [[ $# -ge 2 && -n "${2:-}" ]] || die "--allow-source 需要指定合法的 <host:port> 或 IPv6 <[host]:port>"
+        allow_source="${2:-}"; shift 2 ;;
+      --allow-source=*)
+        allow_source="${1#*=}"
+        [[ -n "${allow_source}" ]] || die "--allow-source 需要指定合法的 <host:port> 或 IPv6 <[host]:port>"
+        shift ;;
+      --require-empty) require_empty=1; shift ;;
+      -*) die "未知 restore 参数：$1（用法：./docker-ctl.sh restore <文件> [--sha256 <64位hex>] [--allow-source <host:port>] [--require-empty]）" ;;
       *)
         if [[ -z "${file}" ]]; then
           file="$1"; shift
@@ -1911,7 +2231,7 @@ cmd_restore() {
   resolve_effective_db_target
 
   # 任何目标库写入（含外接库手工指引）前先执行统一强校验
-  verify_backup_artifact "${file}" "restore" "${expected_sha}"
+  verify_backup_artifact "${file}" "restore" "${expected_sha}" "${allow_source}"
 
   if [[ "${DB_TARGET_MODE}" == "external" ]]; then
     cat >&2 <<EOF
@@ -1932,6 +2252,10 @@ EOF
     exit 1
   fi
 
+  if (( require_empty == 1 )); then
+    verify_builtin_db_empty
+  fi
+
   local db_user db_name
   db_user="${DB_TARGET_USER:-$(read_env_val POSTGRES_USER linketic)}"
   db_name="${DB_TARGET_DB}"
@@ -1944,14 +2268,25 @@ EOF
 }
 
 cmd_upgrade() {
-  local new_image="" external_backup="" expected_sha=""
+  local new_image="" external_backup="" expected_sha="" allow_source=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --external-backup) external_backup="${2:-}"; shift 2 ;;
+      --external-backup)
+        [[ $# -ge 2 ]] || die "--external-backup 需要指定已核验的 .dump 备份文件路径"
+        external_backup="${2:-}"; shift 2 ;;
       --external-backup=*) external_backup="${1#*=}"; shift ;;
-      --sha256) expected_sha="${2:-}"; shift 2 ;;
+      --sha256)
+        [[ $# -ge 2 ]] || die "--sha256 需要指定 64 位十六进制摘要"
+        expected_sha="${2:-}"; shift 2 ;;
       --sha256=*) expected_sha="${1#*=}"; shift ;;
-      -*) die "未知 upgrade 参数：$1（用法：./docker-ctl.sh upgrade <新镜像标签> [--external-backup <已核验备份文件>] [--sha256 <64位hex>]）" ;;
+      --allow-source)
+        [[ $# -ge 2 && -n "${2:-}" ]] || die "--allow-source 需要指定合法的 <host:port> 或 IPv6 <[host]:port>"
+        allow_source="${2:-}"; shift 2 ;;
+      --allow-source=*)
+        allow_source="${1#*=}"
+        [[ -n "${allow_source}" ]] || die "--allow-source 需要指定合法的 <host:port> 或 IPv6 <[host]:port>"
+        shift ;;
+      -*) die "未知 upgrade 参数：$1（用法：./docker-ctl.sh upgrade <新镜像标签> [--external-backup <已核验备份文件>] [--sha256 <64位hex>] [--allow-source <host:port>]）" ;;
       *)
         if [[ -z "${new_image}" ]]; then
           new_image="$1"; shift
@@ -1971,15 +2306,13 @@ cmd_upgrade() {
 
   if [[ -n "${external_backup}" ]]; then
     info "强校验外部数据库备份归档：${external_backup}..."
-    verify_backup_artifact "${external_backup}" "upgrade" "${expected_sha}"
+    verify_backup_artifact "${external_backup}" "upgrade" "${expected_sha}" "${allow_source}"
   else
     info "升级前先执行数据库备份（当前镜像：${prev_image} -> 目标镜像：${new_image}）..."
     cmd_backup
   fi
 
-  env_bak="${ENV_FILE}.pre-upgrade.$$"
-  cp -p "${ENV_FILE}" "${env_bak}"
-  chmod 600 "${env_bak}"
+  env_bak="$(create_env_backup "upgrade")"
 
   if (( GATEWAY_MODE_NEEDS_PERSIST == 1 )); then
     update_env_key "GATEWAY_MODE" "${EFFECTIVE_GATEWAY_MODE}"
@@ -1990,23 +2323,24 @@ cmd_upgrade() {
   info "更新 .env 中的 LINKETIC_IMAGE=${new_image}（已保留可恢复配置副本：${env_bak}，网关模式=${EFFECTIVE_GATEWAY_MODE}）"
   update_env_image "${new_image}"
   if ! dc config -q; then
-    cp -p "${env_bak}" "${ENV_FILE}"
-    chmod 600 "${ENV_FILE}"
-    rm -f "${env_bak}"
+    restore_env_backup "${env_bak}"
     die "新编排配置校验失败，已自动恢复原 .env"
   fi
 
   info "执行幂等初始化并平滑重建应用容器（保留所有数据卷）..."
   if ! dc up -d init; then
-    printf '[docker-ctl][ERROR] 启动 init 失败；原配置已保留于 %s（原镜像：%s），请排查后执行回滚。\n' "${env_bak}" "${prev_image}" >&2
+    restore_env_backup "${env_bak}"
+    printf '[docker-ctl][ERROR] 启动 init 失败；已自动还原原 %s（原镜像：%s），请排查后重试。\n' "${ENV_FILE}" "${prev_image}" >&2
     exit 1
   fi
   if ! ( wait_init_ok ); then
-    printf '[docker-ctl][ERROR] init 未成功退出；原配置已保留于 %s（原镜像：%s），请勿视为升级成功。\n' "${env_bak}" "${prev_image}" >&2
+    restore_env_backup "${env_bak}"
+    printf '[docker-ctl][ERROR] init 未成功退出；已自动还原原 %s（原镜像：%s），请勿视为升级成功。\n' "${ENV_FILE}" "${prev_image}" >&2
     exit 1
   fi
   if ! dc up -d --no-deps core-api edge-router worker analytics-worker gateway; then
-    printf '[docker-ctl][ERROR] 启动业务容器失败；原配置已保留于 %s（原镜像：%s），可执行 ./docker-ctl.sh rollback %s\n' "${env_bak}" "${prev_image}" "${prev_image}" >&2
+    restore_env_backup "${env_bak}"
+    printf '[docker-ctl][ERROR] 启动业务容器失败；已自动还原原 %s（原镜像：%s），必要时可执行 ./docker-ctl.sh rollback %s\n' "${ENV_FILE}" "${prev_image}" "${prev_image}" >&2
     exit 1
   fi
   if ! wait_stack_ready "${target_ver}"; then
@@ -2030,9 +2364,7 @@ cmd_rollback() {
   if [[ -z "${target_ver}" ]]; then
     target_ver="${ROLLBACK_TARGET_VERSION:-}"
   fi
-  env_bak="${ENV_FILE}.pre-rollback.$$"
-  cp -p "${ENV_FILE}" "${env_bak}"
-  chmod 600 "${env_bak}"
+  env_bak="$(create_env_backup "rollback")"
 
   if (( GATEWAY_MODE_NEEDS_PERSIST == 1 )); then
     update_env_key "GATEWAY_MODE" "${EFFECTIVE_GATEWAY_MODE}"
@@ -2043,13 +2375,12 @@ cmd_rollback() {
   info "正在回滚至镜像：${old_image}（保留所有数据卷，不执行破坏性 DDL；网关模式=${EFFECTIVE_GATEWAY_MODE}；已保存可恢复副本 ${env_bak}）..."
   update_env_image "${old_image}"
   if ! dc config -q; then
-    cp -p "${env_bak}" "${ENV_FILE}"
-    chmod 600 "${ENV_FILE}"
-    rm -f "${env_bak}"
+    restore_env_backup "${env_bak}"
     die "回滚编排配置校验失败，已自动恢复原 .env"
   fi
   if ! dc up -d --no-deps core-api edge-router worker analytics-worker gateway; then
-    printf '[docker-ctl][ERROR] 回滚启动容器失败；原配置已保留于 %s（回滚前镜像：%s）\n' "${env_bak}" "${prev_image}" >&2
+    restore_env_backup "${env_bak}"
+    printf '[docker-ctl][ERROR] 回滚启动容器失败；已自动还原原 %s（回滚前镜像：%s）\n' "${ENV_FILE}" "${prev_image}" >&2
     exit 1
   fi
   if ! wait_stack_ready "${target_ver}"; then
@@ -2085,6 +2416,7 @@ case "${ACTION}" in
   admin-recover) cmd_admin_recover "$@" ;;
   apply-domain) cmd_apply_domain ;;
   backup) cmd_backup "$@" ;;
+  check-empty-db) cmd_check_empty_db "$@" ;;
   verify-backup) cmd_verify_backup "$@" ;;
   restore) cmd_restore "$@" ;;
   upgrade) cmd_upgrade "$@" ;;
