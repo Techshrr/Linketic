@@ -289,7 +289,7 @@ const legalJsonLd = {
           </div>
         </nav>
 
-        <div class="legal-body" data-legal-body>
+        <div class="legal-body" data-legal-body aria-busy="false">
           {showPendingPublication ? (
             <p>{PENDING_PUBLICATION_TEXT}</p>
           ) : (
@@ -514,6 +514,23 @@ const legalJsonLd = {
         }
       }
 
+      const bodyEl = article.querySelector<HTMLElement>("[data-legal-body]");
+      const originalHtml = bodyEl?.innerHTML ?? "";
+      const showSkeleton = showPendingPublicationFallback(article);
+      if (showSkeleton && bodyEl) {
+        bodyEl.setAttribute("aria-busy", "true");
+        bodyEl.innerHTML =
+          '<div class="legal-skeleton" aria-label="正在同步最新已发布文本">' +
+          '<span class="legal-skel-line" style="width:42%;height:20px;"></span>' +
+          '<span class="legal-skel-line" style="width:94%;"></span>' +
+          '<span class="legal-skel-line" style="width:88%;"></span>' +
+          '<span class="legal-skel-line" style="width:72%;"></span>' +
+          '<span class="legal-skel-line" style="width:36%;height:18px;margin-top:8px;"></span>' +
+          '<span class="legal-skel-line" style="width:91%;"></span>' +
+          '<span class="legal-skel-line" style="width:64%;"></span>' +
+          "</div>";
+      }
+
       const endpoint = `/api/v1/legal/public/${encodeURIComponent(slug)}`;
       fetch(endpoint, { method: "GET", headers: { Accept: "application/json" } })
         .then((res) => (res.ok ? res.json() : null))
@@ -524,7 +541,9 @@ const legalJsonLd = {
           markdown?: string;
           updated_at?: string;
         } | null) => {
+          if (bodyEl) bodyEl.setAttribute("aria-busy", "false");
           if (!data || data.published !== true || typeof data.markdown !== "string" || !data.markdown.trim()) {
+            if (showSkeleton && bodyEl) bodyEl.innerHTML = originalHtml;
             hideDraftIfUnpublished();
             return;
           }
@@ -544,7 +563,6 @@ const legalJsonLd = {
             metaEl.textContent = parts.join(" · ");
             metaEl.hidden = false;
           }
-          const bodyEl = article.querySelector<HTMLElement>("[data-legal-body]");
           if (bodyEl && html) bodyEl.innerHTML = html;
           const tocLinks = article.querySelector<HTMLElement>("[data-legal-toc-links]");
           const tocWrap = article.querySelector<HTMLElement>("[data-legal-toc]");
@@ -560,8 +578,17 @@ const legalJsonLd = {
           if (statusEl) statusEl.textContent = `状态：已发布${data.version ? `（${data.version}）` : ""}`;
         })
         .catch(() => {
+          if (bodyEl) {
+            bodyEl.setAttribute("aria-busy", "false");
+            if (showSkeleton) bodyEl.innerHTML = originalHtml;
+          }
           hideDraftIfUnpublished();
         });
+    }
+
+    function showPendingPublicationFallback(el: HTMLElement): boolean {
+      const statusEl = el.querySelector<HTMLElement>("[data-legal-status]");
+      return Boolean(statusEl && statusEl.textContent?.includes("审签准备中"));
     }
   </script>
 </BaseLayout>

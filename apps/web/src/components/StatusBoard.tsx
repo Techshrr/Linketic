@@ -295,11 +295,22 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
   const domains = Array.isArray(data?.domains) ? data.domains : [];
   const activeCustomCount =
     typeof data?.custom_domains_active === "number" ? data.custom_domains_active : null;
+  const healthyCount = components.filter((c) => {
+    const s = (c.status || "").toLowerCase();
+    return s === "operational" || s === "ok" || s === "healthy" || s === "active" || s === "configured";
+  }).length;
+  const avgLatency = (() => {
+    const nums = components
+      .map((c) => c.latency_ms)
+      .filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0);
+    if (nums.length === 0) return null;
+    return Math.round(nums.reduce((a, b) => a + b, 0) / nums.length);
+  })();
 
   return (
     <div className="status-board">
-      {/* 顶部实时汇总卡片 */}
-      <section className="doc-card" aria-live="polite">
+      {/* 顶部大厂级实时状态汇总卡片 */}
+      <section className="status-hero-card" data-tone={overallMeta.tone} aria-live="polite">
         <div className="status-summary-head">
           <div className="status-summary-meta">
             <StatusBadge
@@ -337,9 +348,63 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
           </Button>
         </div>
 
-        {/* 核心组件状态表 */}
+        {/* 关键指标概览 strip（加载时渲染真实骨架） */}
+        <div className="status-kpi-strip">
+          <div className="status-kpi-item">
+            <span className="status-kpi-label">正常组件</span>
+            <strong className="status-kpi-val lk-tabular">
+              {phase === "loading" ? (
+                <Skeleton width={64} height={22} />
+              ) : phase === "ready" && components.length > 0 ? (
+                `${healthyCount} / ${components.length}`
+              ) : (
+                "—"
+              )}
+            </strong>
+          </div>
+          <div className="status-kpi-item">
+            <span className="status-kpi-label">平均探测延迟</span>
+            <strong className="status-kpi-val lk-tabular">
+              {phase === "loading" ? (
+                <Skeleton width={60} height={22} />
+              ) : avgLatency !== null ? (
+                `${avgLatency} ms`
+              ) : (
+                "—"
+              )}
+            </strong>
+          </div>
+          <div className="status-kpi-item">
+            <span className="status-kpi-label">公开分发域名</span>
+            <strong className="status-kpi-val lk-tabular">
+              {phase === "loading" ? (
+                <Skeleton width={48} height={22} />
+              ) : phase === "ready" ? (
+                `${domains.length} 个`
+              ) : (
+                "—"
+              )}
+            </strong>
+          </div>
+          <div className="status-kpi-item">
+            <span className="status-kpi-label">已激活私域</span>
+            <strong className="status-kpi-val lk-tabular">
+              {phase === "loading" ? (
+                <Skeleton width={48} height={22} />
+              ) : activeCustomCount !== null ? (
+                activeCustomCount.toLocaleString("zh-CN")
+              ) : (
+                "—"
+              )}
+            </strong>
+          </div>
+        </div>
+      </section>
+
+      {/* 核心组件状态表 */}
+      <section className="doc-card" aria-labelledby="status-components-heading">
         <div>
-          <h2 className="status-section-title">核心服务组件</h2>
+          <h2 id="status-components-heading" className="status-section-title">核心服务组件</h2>
           <div className="table-scroll">
             <table className="data-grid">
               <thead>
