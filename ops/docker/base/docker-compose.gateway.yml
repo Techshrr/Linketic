@@ -1,6 +1,7 @@
 # 可选覆盖文件：无面板 Linux 启用自带 Caddy HTTPS 网关（占用宿主机 80/443 并自动申请/续期证书）
 # 仅在确认宿主机 80/443 空闲时叠加使用：
 #   docker compose -f docker-compose.yml -f docker-compose.gateway.yml up -d
+# 或通过 ./docker-ctl.sh init-env --domain example.com --gateway tls / USE_GATEWAY=1 ./docker-ctl.sh up 自动持久化 GATEWAY_MODE=tls
 
 services:
   gateway:
@@ -20,6 +21,8 @@ services:
       - staticdata:/var/lib/linketic/static
       - caddydata:/data
       - caddyconfig:/config
+    # v1.2.3+ 在 127.0.0.1:8080/_gw/healthz 精确返回 200 ok；回退至 v1.2.2/v1.2.1 时 Caddy 返回 308，curl -fsS 仍退出 0 保持容器健康，
+    # 完整 TLS 严格校验与版本核验由 docker-ctl.sh wait_stack_ready 执行（不放宽 v1.2.3+ 探针）
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/_gw/healthz"]
       interval: 10s
