@@ -208,6 +208,22 @@ function PromoMotif({ theme }: { theme: string }) {
           <path d="M0 280C220 245 580 245 800 280" stroke="currentColor" strokeOpacity="0.14" strokeWidth="1.2" />
         </svg>
       );
+    case "special":
+      return (
+        <svg className="promo-motif" viewBox="0 0 800 320" fill="none" aria-hidden="true">
+          <circle cx="400" cy="148" r="236" stroke="currentColor" strokeOpacity="0.14" strokeWidth="1" />
+          <circle cx="400" cy="148" r="172" stroke="currentColor" strokeOpacity="0.2" strokeWidth="1" strokeDasharray="3 8" />
+          <ellipse cx="400" cy="148" rx="318" ry="96" stroke="currentColor" strokeOpacity="0.15" strokeWidth="1" transform="rotate(-11 400 148)" />
+          <path d="M138 68l3.6 10.4L152 82l-10.4 3.6L138 96l-3.6-10.4L124 82l10.4-3.6L138 68Z" fill="currentColor" fillOpacity="0.26" />
+          <path d="M664 114l4.2 11.8L680 130l-11.8 4.2L664 146l-4.2-11.8L648 130l11.8-4.2L664 114Z" fill="currentColor" fillOpacity="0.3" />
+          <path d="M618 48l2.2 6.2 6.2 2.2-6.2 2.2-2.2 6.2-2.2-6.2-6.2-2.2 6.2-2.2 2.2-6.2Z" fill="currentColor" fillOpacity="0.22" />
+          <g fill="currentColor" fillOpacity="0.2">
+            {[84, 114, 696, 726].map((cx) =>
+              [186, 214, 242].map((cy) => <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="1.5" />),
+            )}
+          </g>
+        </svg>
+      );
     case "anniversary":
     default:
       return (

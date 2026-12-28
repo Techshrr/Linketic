@@ -82,6 +82,24 @@ func TestPublicPromosAndBillingHelpers(t *testing.T) {
 		t.Fatalf("未知活动 slug 应返 404，实际 %d", unkRec.Code)
 	}
 
+	// 新增通用临时专场 special 关闭时返 200 + inactive，且不泄露折扣与未公开文案
+	spReq := httptest.NewRequest(http.MethodGet, "/api/v1/promos/special", nil)
+	spCtx := chi.NewRouteContext()
+	spCtx.URLParams.Add("slug", "special")
+	spReq = spReq.WithContext(context.WithValue(spReq.Context(), chi.RouteCtxKey, spCtx))
+	spRec := httptest.NewRecorder()
+	svc.HandleGetPublicPromo(spRec, spReq)
+	if spRec.Code != http.StatusOK {
+		t.Fatalf("special 活动关闭时应返 200，实际 %d", spRec.Code)
+	}
+	spBody := spRec.Body.String()
+	if !strings.Contains(spBody, `"slug":"special"`) || !strings.Contains(spBody, `"status":"inactive"`) || !strings.Contains(spBody, `"active":false`) {
+		t.Fatalf("special 返回异常: %s", spBody)
+	}
+	if strings.Contains(spBody, `"discount_pct"`) || strings.Contains(spBody, `"plan_prices"`) || strings.Contains(spBody, `"headline"`) {
+		t.Fatalf("special 未开启时不得泄露折扣或未公开配置: %s", spBody)
+	}
+
 	// 已知但关闭的活动返 200 + active: false + status: inactive
 	knownReq := httptest.NewRequest(http.MethodGet, "/api/v1/promos/double-11", nil)
 	kCtx := chi.NewRouteContext()

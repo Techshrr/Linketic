@@ -202,6 +202,27 @@ export const PROMO_PRESETS: readonly PromoPresetMeta[] = [
       "平台保留对异常订单的核查权限。",
     ],
   },
+  {
+    slug: "special",
+    name: "限时专场",
+    season: "临时活动",
+    theme: "special",
+    motifLabel: "限时专场 · 特别礼遇",
+    accentNote: "珍珠香槟 · 旗舰礼遇",
+    tagline: "不挑时节的特别优惠专场，随时上线、随心配置。",
+    defaultHeadline: "限时专场开启，按需升级更从容",
+    defaultSubheadline: "本期临时专场活动期间，新购与续费指定套餐享专属限时优惠，适合团队快速扩容与项目上线。",
+    defaultHighlights: [
+      "支持按需自定义标题、角标、时间与各档活动价",
+      "新购与续费均由服务端实时核验，账单透明可查",
+      "关闭活动后自动移出官网页眉直达入口",
+    ],
+    defaultRules: [
+      "活动仅在开启且处于有效起止时间内生效。",
+      "实际优惠金额以结账页服务端核定账单为准。",
+      "企业定制合同不适用本活动。",
+    ],
+  },
 ] as const;
 
 export function findPromoPreset(slug: string): PromoPresetMeta | undefined {

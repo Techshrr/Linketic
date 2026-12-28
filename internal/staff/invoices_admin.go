@@ -635,15 +635,15 @@ func (s *Service) HandleActInvoice(w http.ResponseWriter, r *http.Request) {
 	var finalState, invNo string
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		var wsID uuid.UUID
-		var invType, cur, status, pm, pref, waiveReason string
+		var invType, cur, status, pm, pref, waiveReason, sessRef string
 		var amount, creditApplied int64
 		var itemsBytes []byte
 		var dueAt *time.Time
 		if err := pgtx.QueryRow(r.Context(), `
 			SELECT workspace_id, invoice_no, invoice_type, currency, status, payment_method, provider_ref,
-			       waive_reason, amount_minor, credit_applied_minor, items, due_at
+			       waive_reason, amount_minor, credit_applied_minor, items, due_at, COALESCE(checkout_session_ref, '')
 			FROM invoices WHERE id = $1 FOR UPDATE
-		`, invID).Scan(&wsID, &invNo, &invType, &cur, &status, &pm, &pref, &waiveReason, &amount, &creditApplied, &itemsBytes, &dueAt); err != nil {
+		`, invID).Scan(&wsID, &invNo, &invType, &cur, &status, &pm, &pref, &waiveReason, &amount, &creditApplied, &itemsBytes, &dueAt, &sessRef); err != nil {
 			return err
 		}
 		items := parseInvoiceItems(itemsBytes)
@@ -663,6 +663,31 @@ func (s *Service) HandleActInvoice(w http.ResponseWriter, r *http.Request) {
 				WHERE id = $1
 			`, invID, p.StaffID, reason, now); err != nil {
 				return err
+			}
+			// S2：免单时若曾预扣客户余额，幂等退回（避免吞掉客户已抵扣金额）
+			var waivedReleased int64
+			if creditApplied > 0 {
+				var alreadyReleased bool
+				_ = pgtx.QueryRow(r.Context(), `
+					SELECT EXISTS(SELECT 1 FROM credit_ledger WHERE invoice_id = $1 AND kind = 'void_release')
+				`, invID).Scan(&alreadyReleased)
+				if !alreadyReleased {
+					var ownerID uuid.UUID
+					if err := pgtx.QueryRow(r.Context(), `SELECT user_id FROM members WHERE workspace_id = $1 AND role = 'owner' LIMIT 1`, wsID).Scan(&ownerID); err == nil {
+						bal, lid, err := adjustUserCreditTx(r.Context(), pgtx, ownerID, &wsID, &invID, cur, creditApplied, "void_release", "账单 "+invNo+" 免单退回预扣余额", "staff", &p.StaffID)
+						if err != nil {
+							return err
+						}
+						waivedReleased = creditApplied
+						s.enqueueCreditAdjustedMail(r.Context(), pgtx, ownerID, &wsID, "inv_waive_release:"+lid.String(), cur, creditApplied, bal, "账单 "+invNo+" 免单退回抵扣余额")
+					}
+				}
+			}
+			if sessRef != "" {
+				_, _ = pgtx.Exec(r.Context(), `
+					UPDATE billing_checkout_sessions SET status = 'expired'
+					WHERE session_ref = $1 AND workspace_id = $2 AND status = 'open'
+				`, sessRef, wsID)
 			}
 			if invType == "plan" {
 				if err := s.fulfillPlanFromItemsTx(r.Context(), pgtx, wsID, items, "invoice_waive:"+invID.String(), &p.StaffID, reason); err != nil && !errors.Is(err, errPlanTierNotFound) {
@@ -686,6 +711,7 @@ func (s *Service) HandleActInvoice(w http.ResponseWriter, r *http.Request) {
 			return writeStaffAudit(r.Context(), pgtx, p, "staff.invoice_waived", "invoice", &invID, logx.RequestIDFromContext(r.Context()), map[string]any{
 				"invoice_no":           invNo,
 				"workspace_id":         wsID.String(),
+				"credit_released":      waivedReleased,
 				"reason":               reason,
 				"super_admin_override": true,
 			})
@@ -702,12 +728,23 @@ func (s *Service) HandleActInvoice(w http.ResponseWriter, r *http.Request) {
 			if newRef == "" {
 				newRef = pref
 			}
+			cashPaid := amount - creditApplied
+			if cashPaid < 0 {
+				cashPaid = 0
+			}
 			if _, err := pgtx.Exec(r.Context(), `
 				UPDATE invoices
-				SET status = 'paid', paid_minor = amount_minor, payment_method = $2, provider_ref = $3, paid_at = $4
+				SET status = 'paid', paid_minor = $5, payment_method = $2, provider_ref = $3, paid_at = $4
 				WHERE id = $1
-			`, invID, newPM, newRef, now); err != nil {
+			`, invID, newPM, newRef, now, cashPaid); err != nil {
 				return err
+			}
+			if sessRef != "" {
+				_, _ = pgtx.Exec(r.Context(), `
+					UPDATE billing_checkout_sessions
+					SET status = 'completed', completed_at = COALESCE(completed_at, now())
+					WHERE session_ref = $1 AND workspace_id = $2
+				`, sessRef, wsID)
 			}
 			expLabel := "已入账生效"
 			if invType == "plan" {
@@ -720,13 +757,19 @@ func (s *Service) HandleActInvoice(w http.ResponseWriter, r *http.Request) {
 					expLabel = curMax.UTC().Format("2006-01-02 15:04 UTC")
 				}
 			} else if invType == "topup" {
-				var ownerID uuid.UUID
-				if err := pgtx.QueryRow(r.Context(), `SELECT user_id FROM members WHERE workspace_id = $1 AND role = 'owner' LIMIT 1`, wsID).Scan(&ownerID); err == nil {
-					bal, lid, err := adjustUserCreditTx(r.Context(), pgtx, ownerID, &wsID, &invID, cur, amount, "topup", "账单 "+invNo+" 入账充值", "staff", &p.StaffID)
-					if err != nil {
-						return err
+				var alreadyTopped bool
+				_ = pgtx.QueryRow(r.Context(), `
+					SELECT EXISTS(SELECT 1 FROM credit_ledger WHERE invoice_id = $1 AND kind = 'topup')
+				`, invID).Scan(&alreadyTopped)
+				if !alreadyTopped {
+					var ownerID uuid.UUID
+					if err := pgtx.QueryRow(r.Context(), `SELECT user_id FROM members WHERE workspace_id = $1 AND role = 'owner' LIMIT 1`, wsID).Scan(&ownerID); err == nil {
+						bal, lid, err := adjustUserCreditTx(r.Context(), pgtx, ownerID, &wsID, &invID, cur, amount, "topup", "账单 "+invNo+" 入账充值", "staff", &p.StaffID)
+						if err != nil {
+							return err
+						}
+						s.enqueueCreditAdjustedMail(r.Context(), pgtx, ownerID, &wsID, "topup_paid_credit:"+lid.String(), cur, amount, bal, "账单 "+invNo+" 充值已到账")
 					}
-					s.enqueueCreditAdjustedMail(r.Context(), pgtx, ownerID, &wsID, "topup_paid_credit:"+lid.String(), cur, amount, bal, "账单 "+invNo+" 充值已到账")
 				}
 			}
 			if s.Cipher != nil {
@@ -760,14 +803,28 @@ func (s *Service) HandleActInvoice(w http.ResponseWriter, r *http.Request) {
 			`, invID, now); err != nil {
 				return err
 			}
+			if sessRef != "" {
+				_, _ = pgtx.Exec(r.Context(), `
+					UPDATE billing_checkout_sessions SET status = 'expired'
+					WHERE session_ref = $1 AND workspace_id = $2 AND status = 'open'
+				`, sessRef, wsID)
+			}
+			var releasedAmt int64
 			if creditApplied > 0 {
-				var ownerID uuid.UUID
-				if err := pgtx.QueryRow(r.Context(), `SELECT user_id FROM members WHERE workspace_id = $1 AND role = 'owner' LIMIT 1`, wsID).Scan(&ownerID); err == nil {
-					bal, lid, err := adjustUserCreditTx(r.Context(), pgtx, ownerID, &wsID, &invID, cur, creditApplied, "void_release", "账单 "+invNo+" 作废退回预扣余额", "staff", &p.StaffID)
-					if err != nil {
-						return err
+				var alreadyReleased bool
+				_ = pgtx.QueryRow(r.Context(), `
+					SELECT EXISTS(SELECT 1 FROM credit_ledger WHERE invoice_id = $1 AND kind = 'void_release')
+				`, invID).Scan(&alreadyReleased)
+				if !alreadyReleased {
+					var ownerID uuid.UUID
+					if err := pgtx.QueryRow(r.Context(), `SELECT user_id FROM members WHERE workspace_id = $1 AND role = 'owner' LIMIT 1`, wsID).Scan(&ownerID); err == nil {
+						bal, lid, err := adjustUserCreditTx(r.Context(), pgtx, ownerID, &wsID, &invID, cur, creditApplied, "void_release", "账单 "+invNo+" 作废退回预扣余额", "staff", &p.StaffID)
+						if err != nil {
+							return err
+						}
+						releasedAmt = creditApplied
+						s.enqueueCreditAdjustedMail(r.Context(), pgtx, ownerID, &wsID, "inv_cancel_release:"+lid.String(), cur, creditApplied, bal, "账单 "+invNo+" 作废退回抵扣余额")
 					}
-					s.enqueueCreditAdjustedMail(r.Context(), pgtx, ownerID, &wsID, "inv_cancel_release:"+lid.String(), cur, creditApplied, bal, "账单 "+invNo+" 作废退回抵扣余额")
 				}
 			}
 			if s.Cipher != nil {
@@ -786,7 +843,7 @@ func (s *Service) HandleActInvoice(w http.ResponseWriter, r *http.Request) {
 			return writeStaffAudit(r.Context(), pgtx, p, "staff.invoice_cancelled", "invoice", &invID, logx.RequestIDFromContext(r.Context()), map[string]any{
 				"invoice_no":      invNo,
 				"workspace_id":    wsID.String(),
-				"credit_released": creditApplied,
+				"credit_released": releasedAmt,
 				"reason":          reason,
 			})
 

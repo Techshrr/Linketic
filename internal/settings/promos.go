@@ -35,7 +35,7 @@ type PromoCampaign struct {
 
 var promoSlugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 
-// DefaultPromoCampaigns 返回 9 大预置年度节日促销活动（全部默认 enabled: false）。
+// DefaultPromoCampaigns 返回 10 大预置活动（9 大年度节日 + 1 个通用临时专场，全部默认 enabled: false）。
 func DefaultPromoCampaigns() []PromoCampaign {
 	return []PromoCampaign{
 		{
@@ -153,6 +153,19 @@ func DefaultPromoCampaigns() []PromoCampaign {
 			Description: "致谢每一位同行创作者、站长与研发团队的年度纪念礼遇。",
 			Highlights:  []string{"全线在线自助付费套餐均可参与限时优惠", "老用户提前续费无缝顺延现有到期时间", "实时服务状态透明公示，关键节点邮件提醒"},
 			Rules:       []string{"活动仅在开启且处于有效起止时间内生效", "折扣以活动页与结账账单最终核验价为准", "平台保留对异常订单的核查权限"},
+			DiscountPct: 80,
+		},
+		{
+			Slug:        "special",
+			Name:        "临时专场",
+			Enabled:     false,
+			Theme:       "special",
+			Badge:       "限时专场",
+			Headline:    "限时专场开启，按需升级更从容",
+			Subheadline: "本期临时专场活动期间，新购与续费指定套餐享专属限时优惠，适合团队快速扩容与项目上线。",
+			Description: "面向日常版本上新、临时回馈与合作专场预留的通用活动页，随时可按需改稿启用。",
+			Highlights:  []string{"支持按需自定义标题、角标、时间与各档活动价", "新购与续费均由服务端实时核验，账单透明可查", "关闭活动后自动移出官网页眉直达入口"},
+			Rules:       []string{"活动仅在开启且处于有效起止时间内生效", "实际优惠金额以结账页服务端核定账单为准", "企业定制合同不适用本活动"},
 			DiscountPct: 80,
 		},
 	}
@@ -304,7 +317,7 @@ func ValidatePromos(list []PromoCampaign) ([]PromoCampaign, error) {
 	return out, nil
 }
 
-// mergeWithDefaultPromos 将数据库已存活动与 9 大默认预置活动合并（保留已有配置，补齐新增预置项）。
+// mergeWithDefaultPromos 将数据库已存活动与 10 大默认预置活动合并（保留已有配置，补齐新增预置项）。
 func mergeWithDefaultPromos(stored []PromoCampaign) []PromoCampaign {
 	if len(stored) == 0 {
 		return clonePromoSlice(DefaultPromoCampaigns())

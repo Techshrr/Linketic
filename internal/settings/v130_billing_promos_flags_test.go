@@ -103,10 +103,10 @@ func TestBillingConfigValidationAndPrefix(t *testing.T) {
 
 func TestPromoCampaignsDefaultsValidationAndPricing(t *testing.T) {
 	defs := DefaultPromoCampaigns()
-	if len(defs) != 9 {
-		t.Fatalf("预置节日活动数量应为 9，实际 %d", len(defs))
+	if len(defs) != 10 {
+		t.Fatalf("预置活动数量应为 10（9 节日 + 1 通用临时专场），实际 %d", len(defs))
 	}
-	wantSlugs := []string{"new-year", "spring-festival", "618", "national-day", "double-11", "black-friday", "cyber-monday", "christmas", "anniversary"}
+	wantSlugs := []string{"new-year", "spring-festival", "618", "national-day", "double-11", "black-friday", "cyber-monday", "christmas", "anniversary", "special"}
 	for i, slug := range wantSlugs {
 		if defs[i].Slug != slug {
 			t.Fatalf("第 %d 个活动 slug 期望 %q，实际 %q", i, slug, defs[i].Slug)

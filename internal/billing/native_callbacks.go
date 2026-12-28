@@ -104,15 +104,16 @@ func (s *Service) fulfillPrepaidOrder(ctx context.Context, pgtx pgx.Tx, p prepai
 			hasPreInv = true
 		}
 	}
-	if hasPreInv && (preStatus == "refunded" || preStatus == "partially_refunded") {
+	if hasPreInv && (preStatus == "refunded" || preStatus == "partially_refunded" || preStatus == "waived") {
 		return nil
 	}
 
 	payMethod := inferPaymentMethod(invRef, p.AuditFacts)
+	latePaymentAfterCancel := hasPreInv && preStatus == "cancelled"
 
 	// 充值账单（invoice_type='topup'）：仅入账用户余额，绝不开通套餐权益！
 	if hasPreInv && preInvType == "topup" {
-		if preStatus == "unpaid" || preStatus == "overdue" || preStatus == "open" {
+		if preStatus == "unpaid" || preStatus == "overdue" || preStatus == "open" || preStatus == "cancelled" {
 			if _, err := pgtx.Exec(ctx, `
 				UPDATE invoices
 				SET status = 'paid',
@@ -177,6 +178,9 @@ func (s *Service) fulfillPrepaidOrder(ctx context.Context, pgtx pgx.Tx, p prepai
 			facts["provider_ref"] = invRef
 			facts["amount_minor"] = p.AmountMinor
 			facts["currency"] = cur
+			if latePaymentAfterCancel {
+				facts["late_payment_after_cancel"] = true
+			}
 			_, _ = audit.Record(ctx, pgtx, audit.Entry{
 				WorkspaceID: &wid, ActorKind: "system",
 				Event: p.AuditEvent, ObjectKind: "invoice", ObjectID: &preInvID,
@@ -230,7 +234,7 @@ func (s *Service) fulfillPrepaidOrder(ctx context.Context, pgtx pgx.Tx, p prepai
 
 	invID := id.NewV7()
 	mailRef := invRef
-	if hasPreInv && (preStatus == "unpaid" || preStatus == "overdue" || preStatus == "open") {
+	if hasPreInv && (preStatus == "unpaid" || preStatus == "overdue" || preStatus == "open" || preStatus == "cancelled") {
 		invID = preInvID
 		mailRef = preInvNo
 		if _, err := pgtx.Exec(ctx, `
@@ -305,6 +309,9 @@ func (s *Service) fulfillPrepaidOrder(ctx context.Context, pgtx pgx.Tx, p prepai
 		facts["period"] = period
 		facts["starts_at"] = periodStart.Format(time.RFC3339)
 		facts["ends_at"] = periodEnd.Format(time.RFC3339)
+		if latePaymentAfterCancel {
+			facts["late_payment_after_cancel"] = true
+		}
 		_, _ = audit.Record(ctx, pgtx, audit.Entry{
 			WorkspaceID: &wid, ActorKind: "system",
 			Event: p.AuditEvent, ObjectKind: "invoice", ObjectID: &invID,

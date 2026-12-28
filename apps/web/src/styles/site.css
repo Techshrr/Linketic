@@ -7023,6 +7023,21 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
   --promo-glow: rgba(192, 132, 252, 0.18);
   --promo-border: rgba(109, 40, 217, 0.26);
 }
+/* 临时专场：珍珠香槟 · 宝蓝鎏金（高定百搭旗舰质感） */
+.promo-theme-special {
+  --promo-accent: #1e3a8a;
+  --promo-accent-2: #b88a28;
+  --promo-on-accent: #fffdf7;
+  --promo-tint: rgba(184, 138, 40, 0.08);
+  --promo-glow: rgba(212, 175, 92, 0.22);
+  --promo-border: rgba(184, 138, 40, 0.36);
+  --promo-hero-bg: #fcfaf4;
+  --promo-hero-fg: #14171f;
+  --promo-hero-muted: #525866;
+  --promo-hero-chip-bg: rgba(255, 255, 255, 0.85);
+  --promo-hero-chip-border: rgba(184, 138, 40, 0.34);
+  --promo-cd-bg: rgba(255, 255, 255, 0.9);
+}
 
 /* 深色模式：纯中性石墨基底 + 柔和节气强调色（杜绝高饱和霓虹） */
 [data-theme="dark"] .promo-stage {
@@ -7096,6 +7111,20 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
   --promo-tint: rgba(167, 139, 250, 0.11);
   --promo-glow: rgba(229, 184, 75, 0.13);
   --promo-border: rgba(167, 139, 250, 0.28);
+}
+[data-theme="dark"] .promo-theme-special {
+  --promo-accent: #e5c36d;
+  --promo-accent-2: #f3dfb0;
+  --promo-on-accent: #14120c;
+  --promo-tint: rgba(229, 195, 109, 0.09);
+  --promo-glow: rgba(229, 195, 109, 0.17);
+  --promo-border: rgba(229, 195, 109, 0.34);
+  --promo-hero-bg: #121215;
+  --promo-hero-fg: #f8f5ec;
+  --promo-hero-muted: #b8b2a2;
+  --promo-hero-chip-bg: rgba(255, 250, 235, 0.07);
+  --promo-hero-chip-border: rgba(229, 195, 109, 0.34);
+  --promo-cd-bg: rgba(255, 250, 235, 0.06);
 }
 
 .promo-hero-card {

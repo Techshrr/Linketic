@@ -630,10 +630,14 @@ func (s *Service) HandlePayInvoice(w http.ResponseWriter, r *http.Request) {
 					"reason":  "支付账单 " + invNo,
 				})
 			}
+			payReqID := logx.RequestIDFromContext(r.Context())
+			if payReqID == "" {
+				payReqID = "inv_pay_credit:" + invID.String()
+			}
 			_, _ = audit.Record(r.Context(), pgtx, audit.Entry{
 				WorkspaceID: &wid, ActorKind: "user", ActorID: &p.UserID,
 				Event: "billing.invoice_paid_by_credit", ObjectKind: "invoice", ObjectID: &invID,
-				RequestID: logx.RequestIDFromContext(r.Context()),
+				RequestID: payReqID,
 				Facts:     map[string]any{"invoice_no": invNo, "credit_applied_minor": appliedNow},
 			})
 			paidByCredit = true
@@ -711,11 +715,19 @@ func (s *Service) HandlePayInvoice(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		var curSt string
-		if err := pgtx.QueryRow(r.Context(), `SELECT status FROM invoices WHERE id = $1 AND workspace_id = $2 FOR UPDATE`, invID, wid).Scan(&curSt); err != nil {
+		var curAmt, curApplied int64
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT status, amount_minor, credit_applied_minor
+			FROM invoices WHERE id = $1 AND workspace_id = $2 FOR UPDATE
+		`, invID, wid).Scan(&curSt, &curAmt, &curApplied); err != nil {
 			return err
 		}
 		if curSt != "unpaid" && curSt != "overdue" {
 			return errors.New("invoice_not_payable")
+		}
+		// S3：防止并发抵扣导致 credit_applied_minor > amount_minor
+		if partialApply > 0 && curApplied+partialApply > curAmt {
+			return ErrInsufficientCredit
 		}
 		var newBal int64
 		if partialApply > 0 {
@@ -846,10 +858,14 @@ func (s *Service) HandleCancelInvoice(w http.ResponseWriter, r *http.Request) {
 				WHERE session_ref = $1 AND workspace_id = $2 AND status = 'open'
 			`, sessRef, wid)
 		}
+		cancelReqID := logx.RequestIDFromContext(r.Context())
+		if cancelReqID == "" {
+			cancelReqID = "inv_cancel:" + invID.String()
+		}
 		_, _ = audit.Record(r.Context(), pgtx, audit.Entry{
 			WorkspaceID: &wid, ActorKind: "user", ActorID: &p.UserID,
 			Event: "billing.invoice_cancelled", ObjectKind: "invoice", ObjectID: &invID,
-			RequestID: logx.RequestIDFromContext(r.Context()),
+			RequestID: cancelReqID,
 			Facts:     map[string]any{"invoice_no": invNo, "reason": reason, "released_credit_minor": releasedMinor},
 		})
 		s.enqueueOwnerBillingMail(r.Context(), pgtx, wid, "invoice_cancelled", "invoice_cancelled:"+invID.String(), map[string]string{

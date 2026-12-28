@@ -344,6 +344,9 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	errExceed := errors.New("refund_exceeds_invoice")
+	errExceedCash := errors.New("refund_exceeds_cash_paid")
+	errCreditOnly := errors.New("credit_only_invoice_refund")
+	errTopupCreditDest := errors.New("topup_refund_credit_forbidden")
 	errNotPaid := errors.New("invoice_not_paid")
 	errIdempConflict := errors.New("idempotency_conflict")
 	var finalState string
@@ -352,12 +355,14 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		var wsID uuid.UUID
-		var amountMinor int64
-		var status, currency, invProviderRef, invPIRef, invChargeRef string
+		var amountMinor, paidMinor, creditAppliedMinor int64
+		var invNo, invType, status, currency, invProviderRef, invPIRef, invChargeRef string
 		if err := pgtx.QueryRow(r.Context(), `
-			SELECT workspace_id, amount_minor, status, currency, provider_ref, COALESCE(payment_intent_ref,''), COALESCE(charge_ref,'')
+			SELECT workspace_id, invoice_no, COALESCE(invoice_type,'plan'), amount_minor,
+			       COALESCE(paid_minor,0), COALESCE(credit_applied_minor,0),
+			       status, currency, provider_ref, COALESCE(payment_intent_ref,''), COALESCE(charge_ref,'')
 			FROM invoices WHERE id = $1 FOR UPDATE
-		`, invID).Scan(&wsID, &amountMinor, &status, &currency, &invProviderRef, &invPIRef, &invChargeRef); err != nil {
+		`, invID).Scan(&wsID, &invNo, &invType, &amountMinor, &paidMinor, &creditAppliedMinor, &status, &currency, &invProviderRef, &invPIRef, &invChargeRef); err != nil {
 			return err
 		}
 
@@ -380,6 +385,9 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 		if status != "paid" && status != "partially_refunded" {
 			return errNotPaid
 		}
+		if invType == "topup" && dest == "credit" {
+			return errTopupCreditDest
+		}
 		var alreadyRefunded int64
 		if err := pgtx.QueryRow(r.Context(), `
 			SELECT COALESCE(SUM(amount_minor), 0)
@@ -388,9 +396,52 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 		`, invID).Scan(&alreadyRefunded); err != nil {
 			return err
 		}
-		// AT-059：累计退款金额绝不可超过账单实付金额
+		var alreadyCreditRefunded int64
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT COALESCE(SUM(delta_minor), 0)
+			FROM credit_ledger
+			WHERE invoice_id = $1 AND kind = 'invoice_refund' AND delta_minor > 0
+		`, invID).Scan(&alreadyCreditRefunded); err != nil {
+			return err
+		}
+		cashCap, _ := computeRefundCaps(amountMinor, paidMinor, creditAppliedMinor, alreadyRefunded, alreadyCreditRefunded)
+		alreadyOrigRefunded := alreadyRefunded - alreadyCreditRefunded
+		if alreadyOrigRefunded < 0 {
+			alreadyOrigRefunded = 0
+		}
+		// S1：按去向严格校验余额支付 / 混合支付可退上限，防止超退外部渠道或重复入账
+		if dest == "original" {
+			if cashCap == 0 {
+				return errCreditOnly
+			}
+			if alreadyOrigRefunded+input.AmountMinor > cashCap {
+				return errExceedCash
+			}
+		}
+		// AT-059：累计退款金额绝不可超过账单实付总额
 		if alreadyRefunded+input.AmountMinor > amountMinor {
 			return errExceed
+		}
+
+		// 若原路退回的是余额充值账单，须先在锁内确认客户当前余额充足并扣回（防套现/负余额）
+		var ownerForTopupClawback uuid.UUID
+		if invType == "topup" && dest == "original" {
+			if err := pgtx.QueryRow(r.Context(), `
+				SELECT user_id FROM members WHERE workspace_id = $1 AND role = 'owner' LIMIT 1
+			`, wsID).Scan(&ownerForTopupClawback); err != nil {
+				return err
+			}
+			var curBal int64
+			curCheck := strings.ToUpper(strings.TrimSpace(currency))
+			if curCheck == "" {
+				curCheck = "USD"
+			}
+			_ = pgtx.QueryRow(r.Context(), `
+				SELECT balance_minor FROM user_credits WHERE user_id = $1 AND currency = $2 FOR UPDATE
+			`, ownerForTopupClawback, curCheck).Scan(&curBal)
+			if curBal < input.AmountMinor {
+				return errInsufficientCredit
+			}
 		}
 
 		actualRefundRef := providerRef
@@ -447,7 +498,7 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 			UPDATE jobs SET state = 'succeeded', progress = 100, updated_at = now()
 			WHERE workspace_id = $1 AND kind = 'billing.refund' AND state = 'queued'
 		`, wsID)
-		if finalState == "refunded" {
+		if finalState == "refunded" && invType == "plan" {
 			freePlanID := uuid.MustParse("00000000-0000-4000-8000-000000000051")
 			_, _ = pgtx.Exec(r.Context(), `
 				UPDATE subscriptions SET status = 'canceled', cancel_at_end = true
@@ -465,7 +516,14 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 		if curLabel == "" {
 			curLabel = "USD"
 		}
-		if dest == "credit" {
+		if invType == "topup" && dest == "original" {
+			// credit_ledger.kind CHECK 仅允许 admin_deduct 等标准枚举值
+			newBal, lid, err := adjustUserCreditTx(r.Context(), pgtx, ownerForTopupClawback, &wsID, &invID, curLabel, -input.AmountMinor, "admin_deduct", "充值账单 "+invNo+" 原路退款扣回余额："+reason, "staff", &p.StaffID)
+			if err != nil {
+				return err
+			}
+			s.enqueueCreditAdjustedMail(r.Context(), pgtx, ownerForTopupClawback, &wsID, "topup_refund_clawback:"+lid.String(), curLabel, -input.AmountMinor, newBal, "充值账单 "+invNo+" 原路退款扣回余额")
+		} else if dest == "credit" {
 			var ownerID uuid.UUID
 			if err := pgtx.QueryRow(r.Context(), `
 				SELECT user_id FROM members WHERE workspace_id = $1 AND role = 'owner' LIMIT 1
@@ -501,6 +559,22 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 			httpapi.WriteConflict(w, r, "idempotency_conflict", "退款请求编号冲突", "同一 request_id 不可用于不同的账单或金额。")
 			return
 		}
+		if errors.Is(txErr, errTopupCreditDest) {
+			httpapi.WriteBadRequest(w, r, "余额充值账单不支持「退回账号余额」（避免重复入账），请先确认客户余额充足后执行原路退款。", map[string]string{"destination": "充值账单仅支持原路退款"})
+			return
+		}
+		if errors.Is(txErr, errCreditOnly) {
+			httpapi.WriteConflict(w, r, "credit_only_invoice_refund", "无法原路退回外部渠道", "该账单全部由账号余额支付，请选择「退回账号余额」。")
+			return
+		}
+		if errors.Is(txErr, errExceedCash) {
+			httpapi.WriteConflict(w, r, "refund_exceeds_cash_paid", "超过外部实付可退上限", "原路退款累计金额不能超过外部渠道实付金额；若需退回抵扣余额请选择「退回账号余额」。")
+			return
+		}
+		if errors.Is(txErr, errInsufficientCredit) {
+			httpapi.WriteConflict(w, r, "insufficient_credit", "客户余额不足", "客户当前可用余额不足以扣回本次充值退款，无法原路退款。")
+			return
+		}
 		if errors.Is(txErr, errExceed) {
 			httpapi.WriteConflict(w, r, "refund_exceeds_invoice", "退款金额超出可退余额", "累计已退金额与本次退款之和不能超过账单实付金额。")
 			return
@@ -517,6 +591,21 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 		msg = "该退款请求已处理（幂等重放）。"
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": finalState, "reason": msg})
+}
+
+// computeRefundCaps 返回外部实付总上限（cashCap）与总可退上限（totalRemaining），兼容迁移 014 前 paid_minor=0 的历史账单。
+func computeRefundCaps(amountMinor, paidMinor, creditAppliedMinor, alreadyRefunded, alreadyCreditRefunded int64) (cashCap int64, totalRemaining int64) {
+	if paidMinor == 0 && creditAppliedMinor == 0 && amountMinor > 0 {
+		cashCap = amountMinor
+	} else if paidMinor > 0 {
+		cashCap = paidMinor
+	}
+	totalRemaining = amountMinor - alreadyRefunded
+	if totalRemaining < 0 {
+		totalRemaining = 0
+	}
+	_ = alreadyCreditRefunded
+	return cashCap, totalRemaining
 }
 
 // --- 员工审计查询（仅 security） ---

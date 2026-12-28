@@ -45,20 +45,50 @@ func TestParseInvoiceItemsCompatWithBillingFormat(t *testing.T) {
 func TestDefaultPromoCampaignsIncludesNationalDayParity(t *testing.T) {
 	src := settings.DefaultPromoCampaigns()
 	dst := defaultPromoCampaigns()
-	if len(dst) != 9 || len(dst) != len(src) {
-		t.Fatalf("期望 defaultPromoCampaigns 与 settings 对齐（9 个），实际 staff=%d settings=%d", len(dst), len(src))
+	if len(dst) != 10 || len(dst) != len(src) {
+		t.Fatalf("期望 defaultPromoCampaigns 与 settings 对齐（10 个），实际 staff=%d settings=%d", len(dst), len(src))
 	}
-	found := false
+	foundND := false
+	foundSpecial := false
 	for i := range src {
 		if dst[i].Slug != src[i].Slug {
 			t.Fatalf("第 %d 项 slug 不一致: staff=%q settings=%q", i, dst[i].Slug, src[i].Slug)
 		}
 		if dst[i].Slug == "national-day" {
-			found = true
+			foundND = true
+		}
+		if dst[i].Slug == "special" {
+			foundSpecial = true
 		}
 	}
-	if !found {
+	if !foundND {
 		t.Fatal("缺少 national-day 国庆节预设活动")
+	}
+	if !foundSpecial {
+		t.Fatal("缺少 special 通用临时专场预设活动")
+	}
+}
+
+func TestComputeRefundCaps(t *testing.T) {
+	// 1. 全余额支付账单：cashCap=0，不允许原路退回
+	cashCap, rem := computeRefundCaps(10000, 0, 10000, 0, 0)
+	if cashCap != 0 || rem != 10000 {
+		t.Fatalf("全余额支付上限异常: cashCap=%d rem=%d", cashCap, rem)
+	}
+	// 2. 混合支付账单（应付 10000，余额抵扣 4000，外部实付 6000）
+	cashCap, rem = computeRefundCaps(10000, 6000, 4000, 2000, 1000)
+	if cashCap != 6000 || rem != 8000 {
+		t.Fatalf("混合支付上限异常: cashCap=%d rem=%d", cashCap, rem)
+	}
+	// 3. 兼容迁移 014 前历史账单（paid_minor=0 && credit_applied_minor=0）
+	cashCap, rem = computeRefundCaps(9900, 0, 0, 0, 0)
+	if cashCap != 9900 || rem != 9900 {
+		t.Fatalf("历史账单兼容上限异常: cashCap=%d rem=%d", cashCap, rem)
+	}
+	// 4. 已全额退款
+	cashCap, rem = computeRefundCaps(9900, 9900, 0, 9900, 0)
+	if cashCap != 9900 || rem != 0 {
+		t.Fatalf("全额已退上限异常: cashCap=%d rem=%d", cashCap, rem)
 	}
 }
 

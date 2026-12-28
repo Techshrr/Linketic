@@ -755,6 +755,10 @@ func (s *Service) HandleTogglePromoHeaderNav(w http.ResponseWriter, r *http.Requ
 	}
 
 	if targetEnabled {
+		if !promo.Enabled {
+			httpapi.WriteConflict(w, r, "promo_not_enabled", "活动尚未启用", "请先勾选启用并保存该活动，再将其加入官网页眉直达导航。")
+			return
+		}
 		if curIdx >= 0 {
 			filtered[curIdx].Label = label
 			filtered[curIdx].Visible = true

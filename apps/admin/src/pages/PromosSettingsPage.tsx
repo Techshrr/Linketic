@@ -60,6 +60,7 @@ const DEFAULT_PROMO_PRESETS: PromoCampaignItem[] = [
   { slug: "cyber-monday", name: "网络星期一", enabled: false, badge: "Cyber Monday", headline: "返场加码，为自动化与 API 升级", subheadline: "Cyber Monday 返场优惠开启，轻松解锁更高 API 速率、更多自定义域名与更长访问统计留存。", description: "为独立开发者、技术团队与自动化工作流准备的年度返场礼遇。" },
   { slug: "christmas", name: "圣诞节", enabled: false, badge: "冬日暖礼", headline: "岁末致谢，给常用空间续一份从容", subheadline: "圣诞季暖心回馈期间，为你的个人或团队工作空间续费锁定优惠，安心完成年终盘点与跨年切换。", description: "适合在年末整理年度资料、复盘数据并续订常用服务的创作者与团队。" },
   { slug: "anniversary", name: "周年庆", enabled: false, badge: "周年回馈", headline: "感恩同行，共赴下一程稳健分发", subheadline: "值此品牌周年庆典，向一直信赖 Linketic 的新老用户开放限时回馈折扣，续费顺延不浪费时长。", description: "致谢每一位同行创作者、站长与研发团队的年度纪念礼遇。" },
+  { slug: "special", name: "临时专场", enabled: false, badge: "限时专场", headline: "限时专场开启，按需升级更从容", subheadline: "本期临时专场活动期间，新购与续费指定套餐享专属限时优惠，适合团队快速扩容与项目上线。", description: "面向日常版本上新、临时回馈与合作专场预留的通用活动页，随时可按需改稿启用。" },
 ];
 
 const OVERRIDE_TIERS: Array<{ tier: "lite" | "pro" | "business"; label: string }> = [
@@ -392,7 +393,7 @@ export function PromosSettingsPage() {
   return (
     <SettingsLayout
       title="营销活动"
-      subtitle="配置 9 大年度节日促销活动页、折扣价格覆写与官网页眉推广入口"
+      subtitle="配置 9 大年度节日与 1 个通用临时专场活动页、折扣价格覆写与官网页眉直达入口"
     >
       <div className="space-y-5">
         {!canEdit ? (
@@ -417,8 +418,8 @@ export function PromosSettingsPage() {
         ) : query.isLoading ? (
           <div className="space-y-4" role="status" aria-label="正在加载营销活动">
             <span className="sr-only">正在加载…</span>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-              {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => (
                 <Skeleton key={i} width="100%" height={78} radius={12} />
               ))}
             </div>
@@ -428,8 +429,8 @@ export function PromosSettingsPage() {
           </div>
         ) : (
           <>
-            {/* 9 大年度活动选择网格 */}
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {/* 10 大活动选择网格（9 大节日 + 1 通用临时专场，桌面 5×2） */}
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-2 lg:grid-cols-5">
               {promos.map((item) => {
                 const st = getPromoStatusMeta(item);
                 const active = item.slug === activePromo.slug;
@@ -506,6 +507,8 @@ export function PromosSettingsPage() {
                       size="sm"
                       variant={activePromo.in_header_nav ? "secondary" : "primary"}
                       pending={navBusy}
+                      disabled={!activePromo.in_header_nav && !activePromo.enabled}
+                      title={!activePromo.in_header_nav && !activePromo.enabled ? "请先启用并保存该活动" : undefined}
                       onClick={() => void handleToggleHeaderNav()}
                     >
                       {activePromo.in_header_nav ? "移出页眉导航" : "一键加入官网页眉导航"}

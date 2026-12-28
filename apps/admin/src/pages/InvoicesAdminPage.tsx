@@ -400,9 +400,37 @@ export function InvoicesAdminPage() {
   };
 
   const refundMinorPreview = parseMainUnitToMinor(refundMainUnit);
-  const selectedRemainingMinor = selected
-    ? Math.max(0, (selected.paid_minor || selected.amount_minor) - selected.refunded_minor)
+  const selectedIsTopup = selected?.invoice_type?.toLowerCase() === "topup";
+  const selectedCashPaidMinor = selected
+    ? selected.paid_minor === 0 && selected.credit_applied_minor === 0 && selected.amount_minor > 0
+      ? selected.amount_minor
+      : Math.max(0, selected.paid_minor)
     : 0;
+  const selectedIsCreditOnly = selected
+    ? selectedCashPaidMinor === 0 && selected.credit_applied_minor > 0
+    : false;
+  const selectedIsMixedPay = selected
+    ? selectedCashPaidMinor > 0 && selected.credit_applied_minor > 0
+    : false;
+  const selectedAlreadyCreditRefundedMinor = selected?.refunds
+    ? selected.refunds
+        .filter((r) => r.destination === "credit" && r.status !== "failed")
+        .reduce((sum, r) => sum + Number(r.amount_minor || 0), 0)
+    : 0;
+  const selectedAlreadyOrigRefundedMinor = selected
+    ? Math.max(0, selected.refunded_minor - selectedAlreadyCreditRefundedMinor)
+    : 0;
+  const selectedCashRefundLimit = Math.max(
+    0,
+    selectedCashPaidMinor - selectedAlreadyOrigRefundedMinor,
+  );
+  const selectedRemainingMinor = selected
+    ? Math.max(0, selected.amount_minor - selected.refunded_minor)
+    : 0;
+  const selectedActiveRefundLimit =
+    refundDest === "original" && !selectedIsCreditOnly
+      ? Math.min(selectedRemainingMinor, selectedCashRefundLimit)
+      : selectedRemainingMinor;
   const selectedUnitLabel = selected?.currency === "USD" ? "美元" : "元";
   const selectedIsUnpaid = selected
     ? ["unpaid", "pending", "open", "overdue"].includes(selected.status)
@@ -410,6 +438,16 @@ export function InvoicesAdminPage() {
   const selectedCanRefund = selected
     ? ["paid", "partially_refunded"].includes(selected.status) && selectedRemainingMinor > 0
     : false;
+
+  // 选中充值账单或全余额支付账单时自动切换合法退款去向，防误提交非法组合
+  useEffect(() => {
+    if (!selected) return;
+    if (selectedIsTopup && refundDest === "credit") {
+      setRefundDest("original");
+    } else if (selectedIsCreditOnly && refundDest === "original") {
+      setRefundDest("credit");
+    }
+  }, [selected, selectedIsTopup, selectedIsCreditOnly, refundDest]);
 
   const newInvoiceTotalMinor = useMemo(() => {
     return newItems.reduce((sum, row) => {
@@ -479,6 +517,13 @@ export function InvoicesAdminPage() {
       setFeedback({
         tone: "warn",
         text: `退款金额超出剩余可退上限（${formatMoney(selectedRemainingMinor, selected.currency)}）。`,
+      });
+      return;
+    }
+    if (refundDest === "original" && refundMinorPreview > selectedCashRefundLimit) {
+      setFeedback({
+        tone: "warn",
+        text: `原路退款累计金额不能超过外部实付剩余上限（${formatMoney(selectedCashRefundLimit, selected.currency)}）；若需退回抵扣部分，请选择「退回账户余额」。`,
       });
       return;
     }
@@ -1218,11 +1263,36 @@ export function InvoicesAdminPage() {
                             </p>
                           ) : (
                             <>
-                              <div className="rounded-lg bg-[var(--surface-subtle)] px-3 py-2 text-xs text-[var(--muted)]">
-                                剩余可退上限：
-                                <strong className="lk-tabular text-[var(--fg)]">
-                                  {formatMoney(selectedRemainingMinor, selected.currency)}
-                                </strong>
+                              <div className="space-y-1 rounded-lg bg-[var(--surface-subtle)] px-3 py-2 text-xs text-[var(--muted)]">
+                                <div>
+                                  总剩余可退上限：
+                                  <strong className="lk-tabular text-[var(--fg)]">
+                                    {formatMoney(selectedRemainingMinor, selected.currency)}
+                                  </strong>
+                                </div>
+                                {selectedIsMixedPay ? (
+                                  <div className="lk-tabular text-[11px]">
+                                    混合支付：外部实付可原路退回{" "}
+                                    <strong className="text-[var(--fg)]">
+                                      {formatMoney(selectedCashRefundLimit, selected.currency)}
+                                    </strong>{" "}
+                                    · 余额抵扣部分{" "}
+                                    <strong className="text-[var(--fg)]">
+                                      {formatMoney(selected.credit_applied_minor, selected.currency)}
+                                    </strong>{" "}
+                                    仅支持退回账户余额
+                                  </div>
+                                ) : null}
+                                {selectedIsTopup ? (
+                                  <div className="text-[11px] text-[var(--tone-amber-fg)]">
+                                    充值账单仅支持原路退款，执行时将同步扣回客户对应可用余额。
+                                  </div>
+                                ) : null}
+                                {selectedIsCreditOnly ? (
+                                  <div className="text-[11px] text-[var(--tone-amber-fg)]">
+                                    该账单全额由账户余额支付，仅支持「退回账户余额」。
+                                  </div>
+                                ) : null}
                               </div>
                               <Field
                                 label={`退款金额（${selectedUnitLabel}）`}
@@ -1239,10 +1309,10 @@ export function InvoicesAdminPage() {
                                     type="number"
                                     step="0.01"
                                     min="0.01"
-                                    max={(selectedRemainingMinor / 100).toFixed(2)}
+                                    max={(selectedActiveRefundLimit / 100).toFixed(2)}
                                     value={refundMainUnit}
                                     onChange={(e) => setRefundMainUnit(e.target.value)}
-                                    placeholder={`例如：${(selectedRemainingMinor / 100).toFixed(2)}`}
+                                    placeholder={`例如：${(selectedActiveRefundLimit / 100).toFixed(2)}`}
                                   />
                                 )}
                               </Field>
@@ -1251,12 +1321,13 @@ export function InvoicesAdminPage() {
                                 <span className="text-xs font-medium text-[var(--fg)]">退款去向</span>
                                 <div className="grid grid-cols-2 gap-2">
                                   <label
-                                    className="adm-provider-option py-2"
+                                    className={`adm-provider-option py-2 ${selectedIsCreditOnly ? "cursor-not-allowed opacity-50" : ""}`}
                                     data-selected={refundDest === "original" ? "true" : undefined}
                                   >
                                     <input
                                       type="radio"
                                       name="refund_dest"
+                                      disabled={selectedIsCreditOnly}
                                       checked={refundDest === "original"}
                                       onChange={() => setRefundDest("original")}
                                       className="mt-0.5 accent-[var(--brand)]"
@@ -1264,12 +1335,13 @@ export function InvoicesAdminPage() {
                                     <span className="text-xs font-medium text-[var(--fg)]">原路退回</span>
                                   </label>
                                   <label
-                                    className="adm-provider-option py-2"
+                                    className={`adm-provider-option py-2 ${selectedIsTopup ? "cursor-not-allowed opacity-50" : ""}`}
                                     data-selected={refundDest === "credit" ? "true" : undefined}
                                   >
                                     <input
                                       type="radio"
                                       name="refund_dest"
+                                      disabled={selectedIsTopup}
                                       checked={refundDest === "credit"}
                                       onChange={() => setRefundDest("credit")}
                                       className="mt-0.5 accent-[var(--brand)]"
