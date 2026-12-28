@@ -458,7 +458,7 @@ const MATRIX_GROUPS: readonly MatrixGroup[] = [
       {
         key: "bytes_egress",
         label: "月度出口流量",
-        hint: "UTC 自然月重置，耗尽停发不自动扣款",
+        hint: "默认保留资产不自动删档，流量耗尽自动暂停",
         render: (p) =>
           p.limits.bytes_egress === null ? (
             <span className="matrix-custom">按协议定制</span>
@@ -475,7 +475,7 @@ const MATRIX_GROUPS: readonly MatrixGroup[] = [
       {
         key: "domains",
         label: "自定义域名数",
-        hint: "含 TXT 所有权校验与证书自动续签",
+        hint: "自动 HTTPS 证书签发与到期提醒",
         render: (p) =>
           p.limits.domains === null ? (
             <span className="matrix-custom">按协议定制</span>
@@ -565,7 +565,7 @@ const MATRIX_GROUPS: readonly MatrixGroup[] = [
       {
         key: "access_guard",
         label: "访问密码与阅后即焚",
-        hint: "单次确认防预取消费与独立密码授权",
+        hint: "防误触确认页与独立访问密码保护",
         render: () => <MatrixCheck label="全档位支持" />,
       },
       {
@@ -960,7 +960,7 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
       </div>
 
       <p className="pricing-cards-footnote">
-        * 所有套餐均按 UTC 自然月重置创建与出口流量配额，超额自动停发且不会未经授权自动扣款。
+        * 所有套餐均按月度重置创建与下载流量配额，超额自动暂停分发，不会未经确认产生额外费用。升级套餐即刻生效，同档位提前续费自动顺延剩余有效期。
       </p>
 
       {/* 企业定制版：深炭曜石高质感横向旗舰锚点卡 */}

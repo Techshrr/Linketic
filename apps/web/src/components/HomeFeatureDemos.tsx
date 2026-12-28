@@ -9,14 +9,14 @@ const LINK_TARGETS = [
     label: "春季活动页",
     target: "https://example.com/campaign/spring-2026",
     routeCode: "302",
-    note: "已通过安全审核，扫码立即跳转至春季页面。",
+    note: "已通过安全检测，扫码立即跳转至春季页面。",
   },
   {
     id: "summer",
     label: "夏季发布页",
     target: "https://example.com/release/summer-v2",
     routeCode: "302",
-    note: "目标已更新并重新审核通过，原印刷二维码无需更换。",
+    note: "目标已更新并自动生效，原印刷二维码无需更换。",
   },
 ] as const;
 
@@ -125,7 +125,7 @@ export function FileDecoupleDemo() {
             <div className="micro-file-telemetry-head">
               <span className="micro-file-telemetry-name">
                 <Icon name="file" size="inline" />
-                <span>私有对象存储 · 分片直传 4/4</span>
+                <span>安全加密存储 · 分片上传 4/4</span>
               </span>
               <span className="micro-file-telemetry-size lk-mono">48.6 MB</span>
             </div>
@@ -237,7 +237,7 @@ export function BurnAndBioDemo() {
             <div className={`micro-demo-text-slot ${consumed ? "is-destroyed" : ""}`}>
               {consumed ? (
                 <span className="micro-demo-burned">
-                  密文已在本次确认读取后从服务端永久抹除，再次访问将显示「内容已不存在」。
+                  密文已在首次查看后永久销毁，再次访问将显示「内容已不存在」。
                 </span>
               ) : (
                 <span className="lk-mono">
@@ -263,7 +263,7 @@ export function BurnAndBioDemo() {
                   模拟读取一次
                 </button>
               )}
-              <span className="micro-demo-note">先经确认页，防止邮件预取误消费。</span>
+              <span className="micro-demo-note">确认后再解锁，避免聊天软件自动抓取误毁。</span>
             </div>
           </div>
         ) : (

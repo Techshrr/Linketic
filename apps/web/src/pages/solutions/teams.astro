@@ -6,8 +6,8 @@ const appOrigin = explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:
 
 <BaseLayout
   title="团队协作方案 · Linketic"
-  description="了解市场与运营团队如何在同一多租户空间内管理短链、品牌自有域名、4 角色权限、审计流水与离职交接。"
-  keywords="团队短链管理,品牌域名,多租户权限,审计日志,Linketic"
+  description="了解市场与运营团队如何在同一空间内管理品牌短链、动态二维码、4 角色权限、审计记录与人员变动交接。"
+  keywords="团队短链管理,品牌域名,团队协作,权限管理,审计日志,Linketic"
   breadcrumbs={[
     { name: "首页", path: "/" },
     { name: "团队协作方案", path: "/solutions/teams" },
@@ -21,31 +21,31 @@ const appOrigin = explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:
     </nav>
 
     <div class="page-hero">
-      <h1>团队协作与活动投放</h1>
+      <h1>团队协作与品牌营销投放</h1>
       <p class="doc-lead" style="margin-bottom:0;">
-        在跨部门发布活动中统一管理渠道短链与二维码，并在人员离职时安全收回访问权限，不丢失团队资产。
+        让市场、运营与品牌团队在同一空间内协作管理所有短链、二维码与投放资料，人员变动不丢失任何资产。
       </p>
     </div>
 
     <div class="steps-grid" style="margin-bottom:32px;">
       <article class="step-card">
-        <h3>绑定品牌域名与目录</h3>
-        <p>由管理员完成 TXT 所有权验证与 CNAME 指向，按活动建立文件夹与标签体系，所有成员共用同一空间。</p>
+        <h3>1. 绑定品牌域名并建立目录</h3>
+        <p>只需添加两条解析记录即可启用企业专属短域名并自动签发 HTTPS 证书；按项目、季度或渠道整理文件夹与标签。</p>
       </article>
       <article class="step-card">
-        <h3>创建短链并校验二维码</h3>
-        <p>通过自定义别名、有效期与 UTM 参数发布投放地址，导出 SVG/PNG 二维码并本地解码核验一致。</p>
+        <h3>2. 统一发布活动链接与二维码</h3>
+        <p>批量生成带渠道标记的短链与高清二维码，导出前自动核验可扫性。活动变更时后台修改目标，无需重印物料。</p>
       </article>
       <article class="step-card">
-        <h3>暂停、审计与安全交接</h3>
-        <p>活动结束后一键暂停；成员角色调整或移除后旧会话与凭证同步失效，关键变更写入空间审计流水。</p>
+        <h3>3. 精细授权与无忧交接</h3>
+        <p>区分所有者、管理员、成员与只读四种角色，关键修改留痕可查；成员离职移出后权限即时收回，历史资产完整留存。</p>
       </article>
     </div>
 
     <div class="doc-card" data-lk-reveal>
-      <h2 style="margin:0;font-size:18px;">推荐使用模板与登录后入口</h2>
-      <p style="margin:0;font-size:14px;color:var(--muted);">
-        模板组合：品牌短域 + 文件夹分类 + 30 天到期备用页。登录后前往控制台「短链接」（<code>/links</code>）、「全部资源」与「团队成员」（<code>/members</code>）开始配置。
+      <h2 style="margin:0;font-size:18px;">典型团队配置建议</h2>
+      <p style="margin:0;font-size:14px;color:var(--muted);line-height:1.7;">
+        推荐组合：品牌独立短域名 + 文件夹分渠道管理 + 到期备用跳转页 + 团队成员分级授权。注册登录后前往控制台「短链接」、「全部资源」与「团队成员」即可快速上手。
       </p>
       <div style="display:flex;gap:12px;flex-wrap:wrap;">
         <a href={`${appOrigin.replace(/\/$/, "")}/register`} data-app-path="/register" class="lk-btn lk-btn-primary"><span class="lk-btn-label">创建团队空间</span></a>

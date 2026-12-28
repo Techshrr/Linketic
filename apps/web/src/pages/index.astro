@@ -29,7 +29,7 @@ const HOME_JSON_LD = [
       "@type": "Offer",
       price: "0",
       priceCurrency: "USD",
-      description: "免费基础版（公开预览版，正式开售以最终公告为准）",
+      description: "免费基础版，注册即可开箱使用",
     },
     publisher: { "@id": `${siteOrigin}/#organization` },
   },
@@ -39,50 +39,50 @@ const HOME_JSON_LD = [
     mainEntity: [
       {
         "@type": "Question",
-        name: "绑定自有域名需要哪些 DNS 步骤？会影响原有主站吗？",
+        name: "如何绑定自己的品牌短链域名？配置复杂吗？",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "系统为每个空间生成独立的 TXT 所有权验证令牌，并将特定子域名 CNAME 指向区域接入目标，验证通过后再进入证书签发流程；不会要求修改主站根记录或现有邮件 MX 记录。",
+          text: "只需在域名解析控制台添加一条验证记录和一条子域名 CNAME 记录（例如 go.yourbrand.com），全程只需几分钟，且完全不改动您的主站或企业邮箱解析。验证通过后系统自动签发 HTTPS 证书并持续跟踪续期提醒。",
         },
       },
       {
         "@type": "Question",
-        name: "新建或修改短链后为什么需要先通过安全审核？",
+        name: "已经印在海报或包装上的二维码，后期还能修改跳转链接吗？",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "为降低钓鱼欺诈、恶意跳转与违规分发风险，新建短链或变更目标网址后会自动进入安全审核，通过后再对外恢复跳转；已印刷二维码保持不变。",
+          text: "完全可以。Linketic 的短链与二维码采用动态跳转机制，活动变更、落地页升级或链接到期时，在控制台修改目标地址即可立即生效（通过安全检测后自动恢复），已印刷的物料和二维码无需重印。",
         },
       },
       {
         "@type": "Question",
-        name: "文件对象与公开分享链接为什么要分开管理？",
+        name: "上传和分享大文件给客户下载方便吗？能设访问密码和有效期吗？",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "对象与外链解耦后，您可以随时撤回公开外链而不删除私有对象存储中的原文件，并清晰区分已用容量与上传中预占额度。",
+          text: "非常方便。大文件支持分片直传与中断续传，单文件最高支持 5 GB。您可以为公开下载链接设置访问密码、有效期与下载次数上限，并可随时一键暂停外链而不必删除原始文件，确保客户资料可控安全。",
         },
       },
       {
         "@type": "Question",
-        name: "阅后即焚文本和访问密码能阻止内容被保存吗？",
+        name: "敏感资料、口令或内部交接文本用「阅后即焚」有多安全？",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "阅后即焚仅保证在首次主动确认读取后停止再次交付并抹除密文；访问密码可限制未授权请求，但两者均无法阻止已获授权接收者在本地复制或截图。",
+          text: "所有文本内容加密保存。开启「阅后即焚」后，访客需先通过确认页面点击一次查看，避免聊天工具或邮件自动抓取误毁内容；首次阅读后服务端立即永久抹除密文，链接随之失效，适合交付一次性口令或交接说明。",
         },
       },
       {
         "@type": "Question",
-        name: "访问统计按什么时区口径计算？是否包含机器人流量？",
+        name: "支持支付宝和微信支付吗？升级套餐或提前续费怎么计算？",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "统计窗口与月度配额按 UTC 自然月计算，明确标示更新时间与估算口径，并支持区分常规访问与过滤流量。",
+          text: "我们支持支付宝、微信支付等便捷方式按月或按年订阅，年付最高立省 20%。升级套餐会即刻生效并解锁更高配额；同档位提前续费将从当前到期日自动顺延剩余有效期，不会浪费已购时长。",
         },
       },
       {
         "@type": "Question",
-        name: "团队成员离职后，之前创建的链接和凭证会怎样？",
+        name: "多人团队协作如何分工？成员变动会影响已有链接和文件吗？",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "所有资产归属团队空间。移除成员后，其旧会话与相关凭证同步失效，已有链接、文件与域名安全留存于团队空间中。",
+          text: "空间支持所有者、管理员、成员与只读四种角色，您可以按项目或部门精细授权。所有短链、文件、主页与域名均归属团队空间而非个人账号；成员离职移出后，其访问权限与密钥同步失效，团队资产完整保留。",
         },
       },
     ],
@@ -101,42 +101,42 @@ const MARQUEE_ITEMS: readonly MarqueeItem[] = [
   {
     tag: "活动短链",
     title: "s.example.com/launch-q4",
-    meta: "改目标不换二维码 · 安全审核通过",
+    meta: "改目标不换二维码 · 随时切换落地页",
     icon: "url",
     href: "/products/links",
   },
   {
-    tag: "安装包分发",
-    title: "linketic-cli-v1.0.zip",
-    meta: "私有分片直传 · 公开链接独立启停",
+    tag: "客户交付包",
+    title: "品牌方案终稿-v2.zip",
+    meta: "加密存储托管 · 公开下载一键启停",
     icon: "file",
     href: "/products/files",
   },
   {
     tag: "阅后即焚",
-    title: "维护窗口确认说明",
-    meta: "首次点击确认后返回明文并抹除密文",
+    title: "一次性交接凭据",
+    meta: "防误触确认页 · 看完立即销毁",
     icon: "text",
     href: "/products/text",
   },
   {
     tag: "创作者主页",
     title: "林越 · 产品笔记",
-    meta: "草稿与线上分离 · 双套可发布主题",
+    meta: "所见即所得排版 · 明暗双主题随心换",
     icon: "bio",
     href: "/products/bio",
   },
   {
-    tag: "自有域名",
-    title: "go.example.com",
-    meta: "TXT 所有权校验 · CNAME 证书跟踪",
+    tag: "品牌域名",
+    title: "go.yourbrand.com",
+    meta: "独立子域解析 · 自动签发 HTTPS 证书",
     icon: "domain",
     href: "/solutions/teams",
   },
   {
-    tag: "权限审计",
-    title: "4 角色协作空间",
-    meta: "离职成员会话与凭证同步失效",
+    tag: "团队协作",
+    title: "4 级成员权限",
+    meta: "资产归属团队 · 离职一键收回权限",
     icon: "security",
     href: "/solutions/teams",
   },
@@ -154,47 +154,47 @@ interface ScenarioCell {
 const SCENARIO_CELLS: readonly ScenarioCell[] = [
   {
     title: "营销投放短链",
-    desc: "统一维护多渠道落地页、自定义别名与有效期；印刷物料上的二维码无需返工即可随时切换目标。",
+    desc: "统一管理多渠道活动落地页、自定义短后缀与有效期；海报和包装上的二维码无需返工即可随时更新目标。",
     href: "/products/links",
     cta: "了解短网址",
     icon: "url",
     tone: "blue",
   },
   {
-    title: "构建产物分发",
-    desc: "大文件分片上传并校验完整性，通过安全扫描后才允许公开分享；额度已用与预占分离显示。",
+    title: "客户文件与安装包",
+    desc: "大文件稳定上传并自动完成安全检测，支持密码与有效期保护；随时撤回外链而保留原始文件备份。",
     href: "/products/files",
     cta: "了解文件分发",
     icon: "file",
     tone: "green",
   },
   {
-    title: "技术文档与密文",
-    desc: "支持纯文本、Markdown 与 JSON 语法检查；敏感配置说明可开启访问密码或阅后即焚单次销毁。",
+    title: "技术文档与阅后即焚",
+    desc: "支持纯文本、Markdown 与 JSON 实时检查；口令、配置和内部交接说明可设单次阅读自动销毁。",
     href: "/products/text",
     cta: "了解文本能力",
     icon: "text",
     tone: "amber",
   },
   {
-    title: "创作者导航主页",
-    desc: "聚合作品、课程、社群与联络方式，实时预览桌面与移动端排版，发布前不影响线上访客。",
+    title: "创作者聚合主页",
+    desc: "一页汇集作品集、专栏、社群与商务联络方式，手机与桌面实时同步预览，修改未发布前不影响访客。",
     href: "/products/bio",
     cta: "了解个人主页",
     icon: "bio",
     tone: "purple",
   },
   {
-    title: "品牌私有域名",
-    desc: "公共域名只读保护，自有域名通过向导逐项核验 DNS 记录，避免误改主站根记录或邮件解析。",
+    title: "品牌独立域名",
+    desc: "让每条对外链接都展示您的品牌域名；按向导添加两条解析即可自动开通 HTTPS，不影响原有官网和邮箱。",
     href: "/solutions/teams",
-    cta: "了解域名治理",
+    cta: "了解域名绑定",
     icon: "domain",
     tone: "blue",
   },
   {
     title: "团队权限与审计",
-    desc: "区分所有者、管理员、成员与只读四种角色，所有资产归属团队空间，关键变更记入审计流水。",
+    desc: "按角色清晰分配管理、编辑与只读权限，所有资源沉淀在团队空间，关键修改全程留痕可追溯。",
     href: "/solutions/teams",
     cta: "了解团队方案",
     icon: "security",
@@ -210,23 +210,23 @@ interface ArchMetric {
 
 const ARCH_METRICS: readonly ArchMetric[] = [
   {
-    label: "双域物理隔离",
-    detail: "控制面、访客网关与员工后台独立部署与认证，互不穿透。",
+    label: "企业级安全防护",
+    detail: "管理控制台与访客访问通道独立防护，层层拦截钓鱼与恶意链接。",
     icon: "layers",
   },
   {
-    label: "一次性原子核销",
-    detail: "邮箱验证、交接票据、验证码与阅后即焚均采用一次性消费。",
+    label: "防误触阅后即焚",
+    detail: "敏感文本经确认页再解锁查看，避免聊天或邮件软件自动抓取误毁。",
     icon: "key",
   },
   {
     label: "完整操作审计",
-    detail: "新建、改目标、停用、成员变更与域名接入均留存审计记录。",
+    detail: "新建、改目标、停用、成员调整与域名变动均有清晰记录可查。",
     icon: "history",
   },
   {
-    label: "UTC 透明配额",
-    detail: "月度创建与流量按 UTC 自然月计算，耗尽自动停发不偷扣。",
+    label: "透明配额与用量",
+    detail: "清晰的月度用量统计与到期提醒，配额用尽自动暂停不乱扣费。",
     icon: "stats",
   },
 ];
@@ -493,20 +493,20 @@ const ROLE_SCOPES = [
       <div class="trust-content" data-lk-reveal data-lk-stagger="1">
         <h2 id="governance-heading" class="lk-h1">为持续运营与团队协作设计</h2>
         <p class="lk-lead">
-          从域名归属到离职交接，每一步都有清晰的权限边界、可核对口径与审计记录。
+          从品牌域名到成员交接，每一步都简单易懂、安全可控、有迹可循。
         </p>
         <div class="trust-list">
           <div class="trust-item">
-            <h3 class="lk-h3">品牌域名保护</h3>
-            <p class="lk-body">公共域名只读保护，自有域名通过向导逐项核验 TXT 所有权与 CNAME 接入目标，并跟踪证书签发与续签提醒。</p>
+            <h3 class="lk-h3">品牌独立域名与自动 HTTPS</h3>
+            <p class="lk-body">按向导添加子域名解析即可完成绑定，自动签发加密证书并提醒续期，完全不影响原有官网与邮箱。</p>
           </div>
           <div class="trust-item">
-            <h3 class="lk-h3">透明 UTC 统计口径</h3>
-            <p class="lk-body">明确标示 UTC 统计窗口、更新时间和估算口径，支持区分常规访问与过滤流量，不虚构实时指标或成功率。</p>
+            <h3 class="lk-h3">清晰的月度用量与访问数据</h3>
+            <p class="lk-body">直观查看渠道点击趋势、地域分布与流量余量，自动识别并过滤无效抓取，助您准确评估投放效果。</p>
           </div>
           <div class="trust-item">
-            <h3 class="lk-h3">离职权限同步收回</h3>
-            <p class="lk-body">区分所有者、管理员、成员与只读角色；移除离职成员后旧会话与相应凭证同步失效，资产留存团队空间。</p>
+            <h3 class="lk-h3">成员变动无忧的交接机制</h3>
+            <p class="lk-body">区分所有者、管理员、成员与只读四种角色；移出离职成员后权限即时收回，历史链接与文件完整留存。</p>
           </div>
         </div>
         <div class="trust-cta-row">
@@ -526,7 +526,7 @@ const ROLE_SCOPES = [
     <div class="site-container cream-faq-grid">
       <div class="cream-faq-intro" data-lk-reveal>
         <h2 id="home-faq-heading" class="lk-h1">常见问题</h2>
-        <p class="lk-lead">关于域名验证、安全审核、文件隔离与团队权限的直白说明。</p>
+        <p class="lk-lead">快速了解品牌域名、二维码修改、文件安全、支付订阅与团队协作。</p>
         <a href="/help" class="cream-faq-more">查看完整帮助中心</a>
       </div>
       <HomeFaq client:load />
