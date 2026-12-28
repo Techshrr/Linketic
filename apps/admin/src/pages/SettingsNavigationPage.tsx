@@ -18,6 +18,11 @@ import {
   toast,
   useFeedback,
 } from "@linketic/ui";
+import {
+  BrandAssetSlotUploader,
+  useStaffBrandAssets,
+  type BrandAssetMetaItem,
+} from "../components/BrandAssetUploader";
 import { MetaNote } from "../components/MetaNote";
 import { SettingsLayout } from "../components/SettingsNav";
 import { useStaffAuth } from "../lib/staffAuth";
@@ -33,6 +38,14 @@ export interface NavLinkItem {
 export interface FooterColumn {
   title: string;
   links: NavLinkItem[];
+}
+
+export type FooterQrSlot = "footer_qr_1" | "footer_qr_2";
+
+export interface FooterQrCodeItem {
+  slot: FooterQrSlot;
+  title: string;
+  subtitle?: string;
 }
 
 export interface SiteNavigationSettings {
@@ -54,11 +67,30 @@ export interface SiteNavigationSettings {
     public_security_url: string;
     columns: FooterColumn[];
     legal_links: NavLinkItem[];
+    qr_codes: FooterQrCodeItem[];
   };
   icp_number?: string;
   public_security_beian?: string;
   version?: number;
   updated_at?: string;
+}
+
+const FOOTER_QR_SLOTS: FooterQrSlot[] = ["footer_qr_1", "footer_qr_2"];
+
+function normalizeQrCodes(raw?: FooterQrCodeItem[]): FooterQrCodeItem[] {
+  const bySlot = new Map<FooterQrSlot, FooterQrCodeItem>();
+  for (const item of Array.isArray(raw) ? raw : []) {
+    if (item && (item.slot === "footer_qr_1" || item.slot === "footer_qr_2")) {
+      bySlot.set(item.slot, {
+        slot: item.slot,
+        title: (item.title ?? "").slice(0, 24),
+        subtitle: (item.subtitle ?? "").slice(0, 40),
+      });
+    }
+  }
+  return FOOTER_QR_SLOTS.map(
+    (slot) => bySlot.get(slot) ?? { slot, title: "", subtitle: "" },
+  );
 }
 
 const DEFAULT_DRAFT: SiteNavigationSettings = {
@@ -80,6 +112,7 @@ const DEFAULT_DRAFT: SiteNavigationSettings = {
     public_security_url: "",
     columns: [],
     legal_links: [],
+    qr_codes: normalizeQrCodes(),
   },
   icp_number: "",
   public_security_beian: "",
@@ -132,6 +165,7 @@ function normalizeDraft(raw: SiteNavigationSettings): SiteNavigationSettings {
             visible: item.visible ?? true,
           }))
         : [],
+      qr_codes: normalizeQrCodes(raw.footer?.qr_codes),
     },
     icp_number: raw.icp_number ?? "",
     public_security_beian: raw.public_security_beian ?? "",
@@ -316,6 +350,7 @@ export function SettingsNavigationPage() {
     queryFn: () => staffFetch<SiteNavigationSettings>("/api/v1/staff/settings/navigation"),
     enabled: Boolean(staff),
   });
+  const brandAssetsQuery = useStaffBrandAssets();
 
   useEffect(() => {
     if (!query.data) return;
@@ -365,6 +400,13 @@ export function SettingsNavigationPage() {
             new_tab: Boolean(item.new_tab),
             visible: Boolean(item.visible),
           })),
+          qr_codes: draft.footer.qr_codes
+            .map((item) => ({
+              slot: item.slot,
+              title: item.title.trim(),
+              subtitle: (item.subtitle ?? "").trim(),
+            }))
+            .filter((item) => item.title !== "" || item.subtitle !== ""),
         },
       };
       const updated = await staffFetch<SiteNavigationSettings>("/api/v1/staff/settings/navigation", {
@@ -459,7 +501,26 @@ export function SettingsNavigationPage() {
     }));
   };
 
+  const updateQrCode = (slot: FooterQrSlot, patch: Partial<FooterQrCodeItem>) => {
+    setDraft((prev) => ({
+      ...prev,
+      footer: {
+        ...prev.footer,
+        qr_codes: prev.footer.qr_codes.map((item) =>
+          item.slot === slot ? { ...item, ...patch } : item,
+        ),
+      },
+    }));
+  };
+
   const data = query.data;
+  const qrAssetMap = new Map<FooterQrSlot, BrandAssetMetaItem>();
+  for (const item of brandAssetsQuery.data?.items ?? []) {
+    if (item.slot === "footer_qr_1" || item.slot === "footer_qr_2") {
+      qrAssetMap.set(item.slot, item);
+    }
+  }
+  const uploadedQrCount = FOOTER_QR_SLOTS.filter((slot) => qrAssetMap.get(slot)?.exists).length;
   const visibleHeaderLinks = draft.header_nav.links.filter((item) => item.visible && item.label.trim());
   const totalFooterLinks = draft.footer.columns.reduce((sum, col) => sum + col.links.length, 0);
   const visibleLegalLinks = draft.footer.legal_links.filter((item) => item.visible && item.label.trim()).length;
@@ -831,7 +892,86 @@ export function SettingsNavigationPage() {
                 )}
               </div>
 
-              {/* 5. 页脚法律快捷链接 */}
+              {/* 5. 页脚二维码预留位 */}
+              <div className="space-y-4 p-6">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-[var(--fg)]">页脚二维码预留位（最多 2 个）</h2>
+                    <p className="mt-0.5 text-xs text-[var(--muted)]">
+                      未上传二维码时不显示；上传 1 个显示 1 个；上传 2 个并排显示。图片上传/移除即时生效，标题与副标题随本页保存。
+                    </p>
+                  </div>
+                  <StatusBadge
+                    tone={uploadedQrCount > 0 ? "ok" : "neutral"}
+                    label={uploadedQrCount === 0 ? "当前隐藏（0/2）" : `已启用 ${uploadedQrCount}/2`}
+                  />
+                </div>
+
+                <div className="grid gap-4 md:grid-cols-2">
+                  {FOOTER_QR_SLOTS.map((slot, idx) => {
+                    const meta = qrAssetMap.get(slot);
+                    const publicUrl =
+                      slot === "footer_qr_1"
+                        ? brandAssetsQuery.data?.brand_assets?.footer_qr_1_url
+                        : brandAssetsQuery.data?.brand_assets?.footer_qr_2_url;
+                    const entry = draft.footer.qr_codes.find((q) => q.slot === slot) ?? {
+                      slot,
+                      title: "",
+                      subtitle: "",
+                    };
+                    return (
+                      <div
+                        key={slot}
+                        className="flex flex-col gap-3 rounded-[10px] border border-[var(--line)] bg-[var(--surface-subtle)] p-4"
+                      >
+                        <BrandAssetSlotUploader
+                          slot={slot}
+                          meta={meta}
+                          previewUrl={publicUrl || meta?.url}
+                          canEdit={canEdit}
+                          compact
+                        />
+                        <div className="space-y-2.5 border-t border-[var(--line)] pt-3">
+                          <Field
+                            label={`展示标题（位 ${idx + 1}）`}
+                            optional
+                            help={`最多 24 字，当前 ${entry.title.length}/24`}
+                          >
+                            {(props) => (
+                              <TextInput
+                                {...props}
+                                maxLength={24}
+                                disabled={!canEdit}
+                                value={entry.title}
+                                placeholder={idx === 0 ? "如：微信公众号" : "如：客服微信"}
+                                onChange={(e) => updateQrCode(slot, { title: e.target.value })}
+                              />
+                            )}
+                          </Field>
+                          <Field
+                            label="副标题说明"
+                            optional
+                            help={`选填，最多 40 字，当前 ${(entry.subtitle ?? "").length}/40`}
+                          >
+                            {(props) => (
+                              <TextInput
+                                {...props}
+                                maxLength={40}
+                                disabled={!canEdit}
+                                value={entry.subtitle ?? ""}
+                                placeholder={idx === 0 ? "扫码关注最新动态" : "工作日 9:00–18:00"}
+                                onChange={(e) => updateQrCode(slot, { subtitle: e.target.value })}
+                              />
+                            )}
+                          </Field>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 6. 页脚法律快捷链接 */}
               <div className="space-y-4 p-6">
                 <div>
                   <h2 className="text-sm font-semibold text-[var(--fg)]">页脚法律快捷链接</h2>
@@ -909,6 +1049,12 @@ export function SettingsNavigationPage() {
                   <div className="flex items-center justify-between py-2">
                     <dt className="text-[var(--muted)]">服务状态徽章</dt>
                     <dd className="text-[var(--fg)]">{draft.footer.show_status_badge ? "显示" : "隐藏"}</dd>
+                  </div>
+                  <div className="flex items-center justify-between py-2">
+                    <dt className="text-[var(--muted)]">页脚二维码</dt>
+                    <dd className="lk-tabular font-medium text-[var(--fg)]">
+                      {uploadedQrCount === 0 ? "已隐藏（0/2）" : `展示 ${uploadedQrCount} 个`}
+                    </dd>
                   </div>
                 </dl>
               </section>

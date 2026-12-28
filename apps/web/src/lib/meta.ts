@@ -7,6 +7,8 @@ export interface PublicBrandAssets {
   logo_dark_url?: string;
   favicon_url?: string;
   og_image_url?: string;
+  footer_qr_1_url?: string;
+  footer_qr_2_url?: string;
 }
 
 export interface HeaderNavLink {
@@ -35,6 +37,14 @@ export interface FooterColumn {
   links: FooterLink[];
 }
 
+export type FooterQrSlot = "footer_qr_1" | "footer_qr_2";
+
+export interface FooterQrCodeItem {
+  slot: FooterQrSlot;
+  title: string;
+  subtitle?: string;
+}
+
 export interface FooterConfig {
   tagline?: string;
   show_status_badge?: boolean;
@@ -45,6 +55,12 @@ export interface FooterConfig {
   public_security_url?: string;
   columns?: FooterColumn[];
   legal_links?: FooterLink[];
+  qr_codes?: FooterQrCodeItem[];
+}
+
+export interface SiteChromeConfig {
+  header_nav?: HeaderNavConfig;
+  footer?: FooterConfig;
 }
 
 export interface PublicMetaConfig {
@@ -68,6 +84,7 @@ export interface PublicMetaConfig {
   enabled_payment_methods?: string[];
   header_nav?: HeaderNavConfig;
   footer_config?: FooterConfig;
+  site_chrome?: SiteChromeConfig;
 }
 
 let cachedMeta: PublicMetaConfig | null | undefined;

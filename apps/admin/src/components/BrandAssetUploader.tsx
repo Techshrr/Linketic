@@ -11,7 +11,13 @@ import {
 import { useStaffAuth } from "../lib/staffAuth";
 import { staffFetch } from "../lib/staffClient";
 
-export type BrandAssetSlot = "logo_light" | "logo_dark" | "favicon" | "og_image";
+export type BrandAssetSlot =
+  | "logo_light"
+  | "logo_dark"
+  | "favicon"
+  | "og_image"
+  | "footer_qr_1"
+  | "footer_qr_2";
 
 export interface BrandAssetMetaItem {
   slot: BrandAssetSlot;
@@ -28,6 +34,8 @@ export interface BrandAssetsPublicMap {
   logo_dark_url?: string;
   favicon_url?: string;
   og_image_url?: string;
+  footer_qr_1_url?: string;
+  footer_qr_2_url?: string;
   versions?: Record<string, string>;
 }
 
@@ -43,11 +51,16 @@ interface SlotSpec {
   subtitle: string;
   accept: string;
   formatsLabel: string;
-  previewMode: "dual-light" | "dual-dark" | "favicon" | "og";
+  previewMode: "dual-light" | "dual-dark" | "favicon" | "og" | "qr";
   sizeHint: string;
   publicUrlKey: keyof Pick<
     BrandAssetsPublicMap,
-    "logo_light_url" | "logo_dark_url" | "favicon_url" | "og_image_url"
+    | "logo_light_url"
+    | "logo_dark_url"
+    | "favicon_url"
+    | "og_image_url"
+    | "footer_qr_1_url"
+    | "footer_qr_2_url"
   >;
 }
 
@@ -87,6 +100,24 @@ const SLOT_SPECS: Record<BrandAssetSlot, SlotSpec> = {
     previewMode: "og",
     sizeHint: "推荐 1200×630 横版封面 · ≤2MB",
     publicUrlKey: "og_image_url",
+  },
+  footer_qr_1: {
+    title: "页脚二维码位 1",
+    subtitle: "上传后在官网页脚右侧展示（如微信公众号）",
+    accept: "image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg",
+    formatsLabel: "PNG / JPG / WebP / SVG",
+    previewMode: "qr",
+    sizeHint: "推荐 1:1 正方形（≥200×200px）· ≤2MB",
+    publicUrlKey: "footer_qr_1_url",
+  },
+  footer_qr_2: {
+    title: "页脚二维码位 2",
+    subtitle: "上传后在官网页脚右侧展示（如客服微信或交流群）",
+    accept: "image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg",
+    formatsLabel: "PNG / JPG / WebP / SVG",
+    previewMode: "qr",
+    sizeHint: "推荐 1:1 正方形（≥200×200px）· ≤2MB",
+    publicUrlKey: "footer_qr_2_url",
   },
 };
 
@@ -157,6 +188,20 @@ function isAllowedClientFile(slot: BrandAssetSlot, file: File): string | null {
       name.endsWith(".jpeg") ||
       name.endsWith(".webp");
     if (!ok) return "OG 封面图仅支持 PNG、JPEG 或 WebP 格式。";
+    return null;
+  }
+  if (slot === "footer_qr_1" || slot === "footer_qr_2") {
+    const ok =
+      type === "image/png" ||
+      type === "image/jpeg" ||
+      type === "image/webp" ||
+      type === "image/svg+xml" ||
+      name.endsWith(".png") ||
+      name.endsWith(".jpg") ||
+      name.endsWith(".jpeg") ||
+      name.endsWith(".webp") ||
+      name.endsWith(".svg");
+    if (!ok) return "页脚二维码仅支持 PNG、JPG、WebP 或 SVG 格式。";
     return null;
   }
   const ok =
@@ -264,13 +309,15 @@ export function BrandAssetSlotUploader({
       await invalidateBrandQueries();
       toast.show({
         tone: "ok",
-        title: `${spec.title}已恢复默认`,
-        message: "已移除自定义图片并回退至系统默认标识。",
+        title: isQrSlot ? `${spec.title}已移除` : `${spec.title}已恢复默认`,
+        message: isQrSlot
+          ? "已删除二维码图片，官网页脚将自动隐藏该位。"
+          : "已移除自定义图片并回退至系统默认标识。",
       });
     } catch (err) {
       toast.show({
         tone: "danger",
-        title: "恢复默认失败",
+        title: isQrSlot ? "移除二维码失败" : "恢复默认失败",
         message: err instanceof Error ? err.message : "请稍后重试。",
       });
     } finally {
@@ -301,7 +348,32 @@ export function BrandAssetSlotUploader({
     if (file) void handleUpload(file);
   };
 
+  const isQrSlot = slot === "footer_qr_1" || slot === "footer_qr_2";
+
   const renderPreview = () => {
+    if (spec.previewMode === "qr") {
+      return (
+        <div className="flex items-center justify-center rounded-lg border border-dashed border-[var(--line)] bg-[var(--surface-subtle)] p-4">
+          <div className="flex h-[100px] w-[100px] items-center justify-center overflow-hidden rounded-[10px] border border-[rgba(15,23,42,0.08)] bg-white p-[6px]">
+            {resolvedUrl && !imgError ? (
+              <img
+                src={resolvedUrl}
+                alt={`${spec.title} 预览`}
+                className="h-[88px] w-[88px] object-contain"
+                onError={() => setImgError(true)}
+              />
+            ) : (
+              <span className="text-center text-[11px] leading-snug text-[#71717a]">
+                暂未上传
+                <br />
+                前端自动隐藏
+              </span>
+            )}
+          </div>
+        </div>
+      );
+    }
+
     if (spec.previewMode === "og") {
       return (
         <div className="adm-checker-light flex aspect-[1200/630] w-full items-center justify-center overflow-hidden rounded-lg border border-[var(--line)]">
@@ -503,7 +575,7 @@ export function BrandAssetSlotUploader({
               disabled={uploading || deleting}
               onClick={() => setConfirmOpen(true)}
             >
-              恢复默认
+              {isQrSlot ? "移除图片" : "恢复默认"}
             </Button>
           ) : (
             <span className="text-[11.5px] text-[var(--muted)]">支持拖拽上传</span>
@@ -511,16 +583,22 @@ export function BrandAssetSlotUploader({
         </div>
       ) : (
         <p className="mt-auto pt-1 text-[11.5px] text-[var(--muted)]">
-          仅超级管理员可上传替换或恢复默认品牌资产。
+          {isQrSlot
+            ? "仅超级管理员可上传或移除页脚二维码。"
+            : "仅超级管理员可上传替换或恢复默认品牌资产。"}
         </p>
       )}
 
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
-        title={`恢复默认${spec.title}？`}
-        description="删除自定义上传图片后，运营后台、官网与邮件将自动回退至系统默认标识。"
-        confirmLabel="确认恢复默认"
+        title={isQrSlot ? `移除${spec.title}？` : `恢复默认${spec.title}？`}
+        description={
+          isQrSlot
+            ? "删除后官网页脚将不再展示此二维码位，已填写的标题与副标题可保留以便下次重新上传。"
+            : "删除自定义上传图片后，运营后台、官网与邮件将自动回退至系统默认标识。"
+        }
+        confirmLabel={isQrSlot ? "确认移除" : "确认恢复默认"}
         tone="danger"
         pending={deleting}
         onConfirm={() => void handleDelete()}

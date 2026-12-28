@@ -14,6 +14,7 @@ import {
   TextInput,
   useFeedback,
 } from "@linketic/ui";
+import { MetaNote } from "../components/MetaNote";
 import { SettingsLayout } from "../components/SettingsNav";
 import { extractHostname } from "../lib/auditLabels";
 import { getRuntimeConfig } from "../lib/runtimeConfig";
@@ -139,6 +140,7 @@ function formatUpdatedAt(iso: string | undefined): string {
 
 export function CaptchaSettingsPage() {
   const { staff, role } = useStaffAuth();
+  const canEdit = role === "super_admin";
   const [activeProvider, setActiveProvider] = useState<CaptchaProvider>("builtin");
   const [enableLogin, setEnableLogin] = useState(true);
   const [enableRegister, setEnableRegister] = useState(true);
@@ -223,6 +225,7 @@ export function CaptchaSettingsPage() {
 
   const handleSave = async (event: FormEvent) => {
     event.preventDefault();
+    if (!canEdit) return;
     setSaving(true);
     setFeedback(null);
 
@@ -312,6 +315,9 @@ export function CaptchaSettingsPage() {
       subtitle="配置验证码服务商与启用场景"
     >
       <div className="space-y-5">
+        {!canEdit ? (
+          <MetaNote badge="只读模式">当前角色仅可查看，修改人机验证配置需超级管理员权限。</MetaNote>
+        ) : null}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--muted)]">
             <StatusBadge
@@ -384,6 +390,7 @@ export function CaptchaSettingsPage() {
                             type="radio"
                             name="active_provider"
                             value={opt.value}
+                            disabled={!canEdit}
                             checked={selected}
                             onChange={() => setActiveProvider(opt.value)}
                             className="mt-1 h-4 w-4 shrink-0 accent-[var(--brand)]"
@@ -416,6 +423,7 @@ export function CaptchaSettingsPage() {
                         {(props) => (
                           <TextInput
                             {...props}
+                            disabled={!canEdit}
                             value={drafts.geetest.captcha_id}
                             onChange={(e) => updateDraft("geetest", { captcha_id: e.target.value })}
                             placeholder="填写极验 v4 Captcha ID"
@@ -431,7 +439,7 @@ export function CaptchaSettingsPage() {
                             {...props}
                             autoComplete="new-password"
                             value={drafts.geetest.secret}
-                            disabled={drafts.geetest.clear_secret}
+                            disabled={!canEdit || drafts.geetest.clear_secret}
                             onChange={(e) => updateDraft("geetest", { secret: e.target.value })}
                             placeholder={drafts.geetest.has_secret ? "已配置，留空保留原值" : "输入 Captcha Key"}
                           />
@@ -444,6 +452,7 @@ export function CaptchaSettingsPage() {
                         {(props) => (
                           <TextInput
                             {...props}
+                            disabled={!canEdit}
                             value={drafts[selectedThirdParty].site_key}
                             onChange={(e) => updateDraft(selectedThirdParty, { site_key: e.target.value })}
                             placeholder="填写服务商提供的 Site Key"
@@ -459,7 +468,7 @@ export function CaptchaSettingsPage() {
                             {...props}
                             autoComplete="new-password"
                             value={drafts[selectedThirdParty].secret}
-                            disabled={drafts[selectedThirdParty].clear_secret}
+                            disabled={!canEdit || drafts[selectedThirdParty].clear_secret}
                             onChange={(e) => updateDraft(selectedThirdParty, { secret: e.target.value })}
                             placeholder={drafts[selectedThirdParty].has_secret ? "已配置，留空保留原值" : "输入 Secret Key"}
                           />
@@ -474,6 +483,7 @@ export function CaptchaSettingsPage() {
                         {(props) => (
                           <Select
                             {...props}
+                            disabled={!canEdit}
                             value={drafts.recaptcha.recaptcha_mode}
                             onChange={(e) => updateDraft("recaptcha", { recaptcha_mode: e.target.value === "v3" ? "v3" : "v2" })}
                           >
@@ -487,6 +497,7 @@ export function CaptchaSettingsPage() {
                           {(props) => (
                             <TextInput
                               {...props}
+                              disabled={!canEdit}
                               type="number"
                               step="0.1"
                               min="0.1"
@@ -539,7 +550,7 @@ export function CaptchaSettingsPage() {
                     </div>
                   ) : null}
 
-                  {drafts[selectedThirdParty].has_secret ? (
+                  {canEdit && drafts[selectedThirdParty].has_secret ? (
                     <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
                       <input
                         type="checkbox"
@@ -559,10 +570,14 @@ export function CaptchaSettingsPage() {
               ) : null}
 
               <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4">
-                <span className="text-xs text-[var(--muted)]">保存变更将自动记录至平台安全审计流水。</span>
-                <Button type="submit" variant="primary" pending={saving} loadingLabel="保存中…">
-                  保存配置
-                </Button>
+                <span className="text-xs text-[var(--muted)]">
+                  {canEdit ? "保存变更将自动记录至平台安全审计流水。" : "仅超级管理员可修改人机验证配置。"}
+                </span>
+                {canEdit ? (
+                  <Button type="submit" variant="primary" pending={saving} loadingLabel="保存中…">
+                    保存配置
+                  </Button>
+                ) : null}
               </div>
             </section>
 
@@ -583,6 +598,7 @@ export function CaptchaSettingsPage() {
                       <input
                         id={item.id}
                         type="checkbox"
+                        disabled={!canEdit}
                         checked={item.checked}
                         onChange={(e) => item.onChange(e.target.checked)}
                         className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
