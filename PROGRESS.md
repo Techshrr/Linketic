@@ -1,6 +1,14 @@
 # 实施进度
 
-## 2026-12-29 · v1.3.0 WHMCS 商业计费闭环、客户 360°、9 大节日活动与客户视角状态页（本地分支，待推送授权）
+## 2026-12-29 · v1.3.1 单活动直达链接与 9 大节日专属视觉精雕（分支 `fix/v1.3.1-promo-direct-and-festive-design`，Schema `v14`）
+
+基于 `main`（`e4f71d9708c67d62ca40803b1c8d8f0043deaff1`，Tag `v1.3.0`），`VERSION=1.3.1`，PostgreSQL `ExpectedSchema=14`（无新增数据库迁移，`v1.3.0 → v1.3.1` 无需停机迁库）。
+
+- **单活动直达逻辑（移除公开 9 宫格看板 `/promo`）**：移除 `apps/web/src/pages/promo/index.astro`（`/promo` 返回 `404`），9 个 `/promo/<slug>` 设置 `noIndex={true}` 且面包屑改为「首页 → 当前活动」；`GET /api/v1/promos` 仅返回 `active == true` 的活动（全关时返空数组）；`GET /api/v1/promos/{slug}` 未开启时脱敏，不泄露折扣、价格覆盖与未公开文案；后台关闭活动保存时自动移除其在官网页眉中的直达链接并记录审计。
+- **9 大节日专属氛围视觉与去 AI 味文案**：覆盖元旦、春节、618、国庆节、双十一、黑色星期五、网络星期一、圣诞节、周年庆；为每个节日定制明暗双主题专属色板与纯内联几何 SVG 节气底纹（黑五为纯净深曜石钛金舞台），升级 4 格独立数字倒计时、月付/年付 + CNY/USD 双切换实时预览与真实配额摘要、专业版焦点顶带与 `text-wrap: balance` 去孤字排版；后台「营销活动」修正 `/promo/<slug>` 直达链接说明并新增与按钮像素齐平的「页眉入口显示文案」输入框。
+- **本地验证**：改动 Go 文件 `gofmt -d` 0 差异、`go vet ./...`、`internal/settings`/`internal/billing`/`internal/staff` 单测全过；三端 `typecheck`/`build`（35 个静态页，`promo/index.html` 不存在、9 个 `/promo/<slug>/index.html` 全存在）；`node tests/e2e/v127-patch.mjs --all` 通过（390/1440 全 35 页 0 溢出 0 异常）；Playwright 10 张多节日明暗/移动截图目视复核通过（零 `pageerror`、零 `console.error`、零横向溢出，已修复黑五浅色顶部透白、孤字换行与后台输入框高度）。
+
+## 2026-12-29 · v1.3.0 WHMCS 商业计费闭环、客户 360°、9 大节日活动与客户视角状态页（已合并发版）
 
 基于 `main`（`aee90ddc2b7a0a7d048afd467fb10c9eb54acf35`，Tag `v1.2.7`），本地分支 `feat/v1.3.0-whmcs-billing-promos-status`，`VERSION=1.3.0`，PostgreSQL `ExpectedSchema=14`（增量迁移 `014_whmcs_billing_credits_promos_probes.sql`，保留 `001`–`013` 历史不动）。
 
@@ -16,7 +24,7 @@
   - 首轮 6 项 P0/P1 修复全部经真实后端 + Playwright 复验通过（0 `pageerror` / 0 `console.error` / 0 横向溢出）：`/settings/promos` 真实 UI 保存 `national-day` 返 200 并持久化、`internal/billing` 结账/退款转绿、客户 360° 余额显示 `¥50.00 · $10.00`、官网 `/promo` 3×3 整齐网格（含「国庆黄金周」）、`/status` 域名状态徽标与心跳柱严格一致（零内部设施泄露）、后台 `/users` 与 `/invoices` 1440×900 全列可见零裁切。
   - 既有回归：`tests/e2e/v123-fe-remediation.mjs` **14/14 PASS**；`tests/e2e/v127-patch.mjs --all` **PASS**（390/1440 全 36 页 0 溢出 0 异常）。
   - 隔离临时容器 `lk-v130-*` 已全部清理，原有 4 个 `openforum-*` 容器保持 `healthy`。
-- **尚未执行**：待用户明确授权后再推送分支、建立 PR、跟踪 CI、合并 `main`、构建发布 `v1.3.0` Release 与分支清理（生产服务器与仓库可见性 `PUBLIC` 保持不动）。
+- **已发布**：PR #21 已合并入 `main`（`e4f71d9708c67d62ca40803b1c8d8f0043deaff1`），PR CI `52384785866` 与 `main` CI `52385221044` 均 3/3 pass，Release `v1.3.0` 已发布，非 `main` 分支已清理。
 
 ## 2026-12-28 · v1.2.7 合并交付候选 R2
 
