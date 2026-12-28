@@ -20,7 +20,7 @@ import (
 // ErrExternalPublishDisabled 表示环境总开关 ALLOW_EXTERNAL_PUBLISH=false，禁止向外部域名服务发起写请求。
 var ErrExternalPublishDisabled = errors.New("external_publish_disabled_by_env: 环境总开关 ALLOW_EXTERNAL_PUBLISH=false，禁止向外部域名供应商发起写请求")
 
-// PaymentsRuntime 表示结合数据库设置与环境变量上限后的最终生效支付配置。
+// PaymentsRuntime 表示结合数据库设置与环境变量上限后的最终生效支付配置（平级支持支付宝、微信支付 v3 与 Stripe）。
 type PaymentsRuntime struct {
 	BillingMode          string            `json:"billing_mode"`
 	EffectiveMode        string            `json:"effective_mode"` // live | sandbox | disabled
@@ -28,16 +28,33 @@ type PaymentsRuntime struct {
 	EnvAllowPaidCheckout bool              `json:"env_allow_paid_checkout"`
 	EffectiveAllowPaid   bool              `json:"effective_allow_paid"`
 	EnvLocked            bool              `json:"env_locked"`
+	AlipayReady          bool              `json:"alipay_ready"`
+	WechatReady          bool              `json:"wechat_ready"`
+	StripeReady          bool              `json:"stripe_ready"`
+	EnabledMethods       []string          `json:"enabled_payment_methods"`
+	StripeEnabled        bool              `json:"stripe_enabled"`
 	StripeSecretKey      string            `json:"-"`
 	StripeWebhookSecret  string            `json:"-"`
 	StripeAPIBaseURL     string            `json:"-"`
 	StripePriceMap       map[string]string `json:"-"`
 	StripePublishableKey string            `json:"-"`
+	AlipayAppID          string            `json:"-"`
+	AlipayPrivateKey     string            `json:"-"`
+	AlipayPublicKey      string            `json:"-"`
+	AlipayGatewayURL     string            `json:"-"`
+	WechatMchID          string            `json:"-"`
+	WechatAppID          string            `json:"-"`
+	WechatMchSerialNo    string            `json:"-"`
+	WechatPrivateKey     string            `json:"-"`
+	WechatAPIV3Key       string            `json:"-"`
+	WechatPublicKeyID    string            `json:"-"`
+	WechatPublicKey      string            `json:"-"`
+	WechatAPIBaseURL     string            `json:"-"`
 	DisabledReason       string            `json:"disabled_reason,omitempty"`
 }
 
 // EffectivePayments 合并数据库 payments 设置与环境总开关 ALLOW_PAID_CHECKOUT。
-// 铁律：当环境总开关关闭时，后台绝不能放开真实 Stripe 收款。
+// 铁律：当环境总开关关闭时，后台绝不能放开真实收款；支付宝/微信/Stripe 三个通道独立判定就绪态。
 func (s *Service) EffectivePayments(ctx context.Context) PaymentsRuntime {
 	v, sec, _, _ := s.LoadPayments(ctx)
 	mode := strings.ToLower(strings.TrimSpace(v.BillingMode))
@@ -49,15 +66,34 @@ func (s *Service) EffectivePayments(ctx context.Context) PaymentsRuntime {
 		EffectiveMode:        "disabled",
 		DBAllowPaidCheckout:  v.AllowPaidCheckout,
 		EnvAllowPaidCheckout: s.Config.AllowPaidCheckout,
+		EnabledMethods:       []string{},
+		StripeEnabled:        v.StripeEnabled,
 		StripeSecretKey:      strings.TrimSpace(sec.StripeSecretKey),
 		StripeWebhookSecret:  strings.TrimSpace(sec.StripeWebhookSecret),
 		StripeAPIBaseURL:     strings.TrimSpace(v.StripeAPIBaseURL),
 		StripePriceMap:       v.StripePriceMap,
 		StripePublishableKey: strings.TrimSpace(v.StripePublishableKey),
+		AlipayAppID:          strings.TrimSpace(v.AlipayAppID),
+		AlipayPrivateKey:     strings.TrimSpace(sec.AlipayPrivateKey),
+		AlipayPublicKey:      strings.TrimSpace(sec.AlipayPublicKey),
+		AlipayGatewayURL:     strings.TrimSpace(v.AlipayGatewayURL),
+		WechatMchID:          strings.TrimSpace(v.WechatMchID),
+		WechatAppID:          strings.TrimSpace(v.WechatAppID),
+		WechatMchSerialNo:    strings.TrimSpace(v.WechatMchSerialNo),
+		WechatPrivateKey:     strings.TrimSpace(sec.WechatPrivateKey),
+		WechatAPIV3Key:       strings.TrimSpace(sec.WechatAPIV3Key),
+		WechatPublicKeyID:    strings.TrimSpace(v.WechatPublicKeyID),
+		WechatPublicKey:      strings.TrimSpace(sec.WechatPublicKey),
+		WechatAPIBaseURL:     strings.TrimSpace(v.WechatAPIBaseURL),
 	}
 	if rt.StripePriceMap == nil {
 		rt.StripePriceMap = map[string]string{}
 	}
+
+	rt.AlipayReady = v.AlipayEnabled && rt.AlipayAppID != "" && rt.AlipayPrivateKey != "" && rt.AlipayPublicKey != ""
+	rt.WechatReady = v.WechatEnabled && rt.WechatMchID != "" && rt.WechatAppID != "" && rt.WechatMchSerialNo != "" &&
+		rt.WechatPrivateKey != "" && rt.WechatAPIV3Key != "" && rt.WechatPublicKey != ""
+	rt.StripeReady = v.StripeEnabled && rt.StripeSecretKey != ""
 
 	switch mode {
 	case "disabled":
@@ -66,20 +102,30 @@ func (s *Service) EffectivePayments(ctx context.Context) PaymentsRuntime {
 		if s.Config.IsDevOrTest() && v.AllowPaidCheckout {
 			rt.EffectiveMode = "sandbox"
 			rt.EffectiveAllowPaid = true
+			rt.EnabledMethods = []string{"alipay", "wechat_pay", "card"}
 		} else if !s.Config.IsDevOrTest() {
 			rt.EnvLocked = true
 			rt.DisabledReason = "非开发/测试环境禁止启用沙箱模拟结账。"
 		} else {
 			rt.DisabledReason = "后台未开启允许结账开关。"
 		}
-	case "stripe":
+	case "live", "stripe":
+		if rt.AlipayReady {
+			rt.EnabledMethods = append(rt.EnabledMethods, "alipay")
+		}
+		if rt.WechatReady {
+			rt.EnabledMethods = append(rt.EnabledMethods, "wechat_pay")
+		}
+		if rt.StripeReady {
+			rt.EnabledMethods = append(rt.EnabledMethods, "card")
+		}
 		if !s.Config.AllowPaidCheckout {
 			rt.EnvLocked = true
 			rt.DisabledReason = "环境总开关 ALLOW_PAID_CHECKOUT=false，禁止发起真实付款。"
 		} else if !v.AllowPaidCheckout {
 			rt.DisabledReason = "后台未开启允许发起付费结账开关。"
-		} else if rt.StripeSecretKey == "" {
-			rt.DisabledReason = "尚未配置 Stripe Secret Key。"
+		} else if len(rt.EnabledMethods) == 0 {
+			rt.DisabledReason = "尚未启用并完整配置任何支付通道（支付宝、微信支付或 Stripe）。"
 		} else {
 			rt.EffectiveMode = "live"
 			rt.EffectiveAllowPaid = true
@@ -404,7 +450,21 @@ func (s *Service) BuildModuleRuntimeMeta(ctx context.Context, module string) Run
 		}
 	case KeyPayments:
 		rt := s.EffectivePayments(ctx)
+		var readyNames []string
+		for _, m := range rt.EnabledMethods {
+			switch m {
+			case "alipay":
+				readyNames = append(readyNames, "支付宝")
+			case "wechat_pay":
+				readyNames = append(readyNames, "微信支付")
+			case "card":
+				readyNames = append(readyNames, "Stripe")
+			}
+		}
 		sum := fmt.Sprintf("配置模式：%s · 生效模式：%s", localizeModeZH(rt.BillingMode), localizeModeZH(rt.EffectiveMode))
+		if len(readyNames) > 0 {
+			sum += " · 已就绪渠道：" + strings.Join(readyNames, "、")
+		}
 		if rt.DisabledReason != "" {
 			sum += "（" + rt.DisabledReason + "）"
 		}

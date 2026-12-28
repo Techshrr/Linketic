@@ -200,6 +200,11 @@ staffUpdatePaymentSettings,PUT,/staff/settings/payments,更新支付网关设置
 staffGetLegalSettings,GET,/staff/settings/legal,读取法律主体参数与文档列表,staff:security,V1,-,object
 staffUpdateLegalSettings,PUT,/staff/settings/legal,更新法律主体参数,staff:super_admin,V1,object,object
 staffUpdateLegalDoc,PUT,/staff/settings/legal/docs/{slug},保存并可选发布法律文档,staff:super_admin,V1,object,object
+staffGetLegalTemplateDefault,GET,/staff/settings/legal/docs/{slug}/default,读取内置最新正式法律文档模板,staff:security,V1,-,object
+staffGetNavigationSettings,GET,/staff/settings/navigation,读取站点运营模式与页眉页脚导航配置,staff:ops,V1,-,object
+staffUpdateNavigationSettings,PUT,/staff/settings/navigation,更新站点运营模式与页眉页脚导航配置,staff:super_admin,V1,object,object
+staffResetNavigationSettings,POST,/staff/settings/navigation/reset,恢复站点导航与页脚为默认正式配置,staff:super_admin,V1,-,object
+getCheckoutStatus,GET,/workspaces/{wid}/billing/checkout/{sessionRef},查询结账会话支付状态,owner,V1,-,object
 publicSEO,GET,/seo,获取全站公开SEO与推广配置,public,V1,-,object
 staffGetSEOSettings,GET,/staff/settings/seo,读取全站SEO与推广设置,staff:ops,V1,-,object
 staffUpdateSEOSettings,PUT,/staff/settings/seo,更新全站SEO与推广设置,staff:super_admin,V1,object,object

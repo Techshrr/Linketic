@@ -1,6 +1,6 @@
 # 服务条款
 
-审阅稿 · {{operator}} · {{address}} · 生效日期：{{effective_date}} · 版本：{{version}}
+发布主体：{{operator}} · {{address}} · 生效日期：{{effective_date}} · 版本：{{version}}
 
 ## 一、适用范围与协议接受
 

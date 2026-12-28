@@ -1,6 +1,6 @@
 # 举报、侵权与申诉
 
-审阅稿 · {{operator}} · 版本：{{version}} · 生效日期：{{effective_date}}
+发布主体：{{operator}} · 版本：{{version}} · 生效日期：{{effective_date}}
 
 ## 一、公众举报通道
 

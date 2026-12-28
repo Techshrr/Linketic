@@ -113,7 +113,7 @@ const createBioExample = fs.readFileSync(path.join(examplesDir, "create-bio.json
                 <tr>
                   <td>501</td>
                   <td><code>feature_unavailable</code></td>
-                  <td>当前功能尚未开放。请根据响应说明引导用户查看可用替代渠道或联系控制台「工单中心」（<code>/tickets</code>）。</td>
+                  <td>当前接口能力未在当前环境启用。请根据响应说明引导用户使用替代方式，或通过控制台「工单中心」（<code>/tickets</code>）联系支持。</td>
                 </tr>
                 <tr>
                   <td>503</td>
@@ -135,9 +135,9 @@ const createBioExample = fs.readFileSync(path.join(examplesDir, "create-bio.json
         </section>
 
         <section id="bio-example" class="doc-card" style="scroll-margin-top:72px;">
-          <h2 style="margin:0;font-size:20px;">Bio 创建请求体合成示例</h2>
+          <h2 style="margin:0;font-size:20px;">Bio 创建请求体示例</h2>
           <p style="margin:0;font-size:14px;color:var(--muted);">
-            来源：<code>contracts/examples/create-bio.json</code>（仅合成演示数据）：
+            标准请求体结构参考（来源：<code>contracts/examples/create-bio.json</code>）：
           </p>
           <pre class="code-block"><code>{createBioExample}</code></pre>
         </section>

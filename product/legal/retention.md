@@ -1,6 +1,6 @@
 # 数据保存与删除
 
-审阅稿 · {{operator}} · 版本：{{version}} · 生效日期：{{effective_date}}
+发布主体：{{operator}} · 版本：{{version}} · 生效日期：{{effective_date}}
 
 ## 一、最小必要与分类留存原则
 

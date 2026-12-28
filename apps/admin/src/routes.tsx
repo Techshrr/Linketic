@@ -47,6 +47,7 @@ import {
   SeoSettingsPage,
   StorageSettingsPage,
 } from "./pages/SettingsExtendedPages";
+import { SettingsNavigationPage } from "./pages/SettingsNavigationPage";
 import { UpgradeSettingsPage } from "./pages/UpgradeSettingsPage";
 import { StaffManagementPage } from "./pages/StaffManagementPage";
 import { StaffModulePage } from "./pages/StaffModulePage";
@@ -777,6 +778,16 @@ const settingsLegalRoute = createRoute({
   ),
 });
 
+const settingsNavigationRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/settings/navigation",
+  component: () => (
+    <RequireStaffAuth>
+      <SettingsNavigationPage />
+    </RequireStaffAuth>
+  ),
+});
+
 const settingsCaptchaRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/settings/captcha",
@@ -853,6 +864,7 @@ const routeTree = rootRoute.addChildren([
   settingsPlansRoute,
   settingsPaymentsRoute,
   settingsLegalRoute,
+  settingsNavigationRoute,
   settingsCaptchaRoute,
   securityCaptchaLegacyRoute,
   staffRoute,

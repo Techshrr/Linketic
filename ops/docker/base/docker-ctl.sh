@@ -2296,7 +2296,7 @@ cmd_upgrade() {
         ;;
     esac
   done
-  [[ -n "${new_image}" ]] || die "请指定新版本镜像（例如：linketic/linketic:1.2.4）"
+  [[ -n "${new_image}" ]] || die "请指定新版本镜像（例如：linketic/linketic:1.2.5）"
   check_env
   resolve_gateway_mode "upgrade"
 

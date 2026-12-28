@@ -287,8 +287,8 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
             phase === "loading"
               ? undefined
               : runtimeLocalPreview
-                ? "当前环境暂未连接控制面状态接口，不展示模拟可用率"
-                : "实时探测数据源暂时不可达，按透明原则仅显示未知，不展示虚假可用率或 SLA",
+                ? "当前环境暂未连接控制面状态接口，请稍后刷新重试"
+                : "实时探测数据源暂时不可达，当前仅展示已确认状态，请稍后重试",
         };
 
   const components = Array.isArray(data?.components) ? data.components : [];
@@ -469,7 +469,7 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
                         <StatusBadge tone="neutral" icon="pending" label="未知" />
                       </td>
                       <td className="num">—</td>
-                      <td>实时状态接口暂不可达，不展示模拟可用率</td>
+                      <td>实时状态接口暂不可达，恢复后自动更新</td>
                     </tr>
                     <tr>
                       <td>对象存储 / 后台异步队列</td>
@@ -477,7 +477,7 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
                         <StatusBadge tone="neutral" icon="pending" label="未知" />
                       </td>
                       <td className="num">—</td>
-                      <td>实时状态接口暂不可达，不展示虚假 SLA</td>
+                      <td>实时状态接口暂不可达，恢复后自动更新</td>
                     </tr>
                   </>
                 )}
@@ -569,7 +569,7 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
         </div>
 
         <p style={{ margin: 0, fontSize: 13, color: "var(--muted)" }}>
-          依据透明原则，所有状态均来自实时探测结果；当探测源不可用时仅显示「状态未知」，绝不虚构可用率或 SLA。若遇到异常链接或疑似滥用，请前往{" "}
+          本页面数据均来源于服务实时探测结果；若探测源暂时不可达，将如实显示「状态未知」。遇到异常链接或疑似滥用，请前往{" "}
           <a href="/abuse">举报入口</a>。
         </p>
       </section>

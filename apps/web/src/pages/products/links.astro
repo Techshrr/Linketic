@@ -4,9 +4,9 @@ import { ProductSandbox } from "../../components/ProductSandbox";
 ---
 
 <BaseLayout
-  title="短网址 · 产品能力 · Linketic"
-  description="了解 Linketic 短网址与动态二维码的公开范围、别名规范、安全审核与交互预览。改目标不换码，印刷海报无需返工。"
-  keywords="短网址,动态二维码,自定义别名,链接密码,链接过期,Linketic"
+  title="短网址与二维码 · 产品能力 · Linketic"
+  description="了解 Linketic 短网址与动态二维码的典型场景、自定义短后缀、访问密码、到期控制与交互预览。改目标不换码，印刷海报无需返工。"
+  keywords="短网址,动态二维码,自定义短链,链接密码,链接过期,Linketic"
   breadcrumbs={[
     { name: "首页", path: "/" },
     { name: "短网址与二维码", path: "/products/links" },
@@ -23,7 +23,7 @@ import { ProductSandbox } from "../../components/ProductSandbox";
     <div class="page-hero">
       <h1>短网址与二维码</h1>
       <p class="doc-lead" style="margin-bottom:0;max-width:none;">
-        稳定短地址、可修改目标、访问密码、时间窗与严格限次。活动结束后可随时暂停，无需撤回已印刷的二维码。
+        把冗长推广链接变成易记的品牌短地址与动态二维码。支持随时更换目标落地页、设置密码与有效期，已印刷物料永远有效。
       </p>
     </div>
 
@@ -31,22 +31,37 @@ import { ProductSandbox } from "../../components/ProductSandbox";
       <ProductSandbox client:load mode="links" />
     </div>
 
+    <div class="steps-grid" style="margin-bottom:28px;" data-lk-reveal>
+      <article class="step-card">
+        <h3>电商大促与海报投放</h3>
+        <p>线下海报、包装盒与展会物料印刷同一张二维码；活动换季或页面升级时后台一键切换目标，省去返工与重印成本。</p>
+      </article>
+      <article class="step-card">
+        <h3>私域限流与会员专享</h3>
+        <p>为内测活动或VIP福利设置访问密码、生效时间窗与最大点击次数，到期自动切至引导页，告别失效死链。</p>
+      </article>
+      <article class="step-card">
+        <h3>多渠道数据归因</h3>
+        <p>配合品牌独立域名与文件夹分组，直观对比短信、社群、邮件与短视频平台的真实点击趋势与地域分布。</p>
+      </article>
+    </div>
+
     <div class="two-col-grid" style="margin-bottom:28px;" data-lk-reveal>
       <div class="doc-card">
-        <h2 style="margin:0;font-size:18px;">可公开范围与核心能力</h2>
+        <h2 style="margin:0;font-size:18px;">核心能力与客户收益</h2>
         <ul class="help-list" style="font-size:14px;">
-          <li>支持 <code>http://</code> 与 <code>https://</code> 目标地址，支持 302 / 307 跳转状态。</li>
-          <li>可选访问密码、生效/到期时间窗、最大访问次数与到期备用跳转地址。</li>
-          <li>支持更换短地址（保留旧址为别名或墓碑防抢占）及本地 SVG/PNG 二维码导出校验。</li>
-          <li>团队空间支持标签、文件夹树与最多 100 项的批量暂停/恢复/删除。</li>
+          <li>支持任意 <code>http://</code> 与 <code>https://</code> 目标地址，动态跳转稳定可靠。</li>
+          <li>按需开启访问密码、生效/到期时间、点击上限与到期备用引导页。</li>
+          <li>导出高清 SVG / PNG 二维码时自动校验可扫性，避免印错地址造成损失。</li>
+          <li>团队空间支持标签分类、目录整理与批量启停，大促管理省时省心。</li>
         </ul>
       </div>
       <div class="doc-card">
-        <h2 style="margin:0;font-size:18px;">限制与安全默认</h2>
+        <h2 style="margin:0;font-size:18px;">安全与可靠保障</h2>
         <ul class="help-list" style="font-size:14px;">
-          <li>自定义别名自动小写化（2–128 位），禁止保留词与已回收墓碑重复占用。</li>
-          <li>禁止危险内网目标与包含账密信息段的网址；创建和改目标均需通过安全审核后才公开。</li>
-          <li>受保护、未审、暂停或封禁链接在 HEAD / 预览抓取时不泄露真实目标地址。</li>
+          <li>自定义短后缀自动规范化为小写并防止重名冲突，保护已发出的品牌链接。</li>
+          <li>自动拦截危险网址与可疑恶意目标，新建及变更目标后均会进行安全检测。</li>
+          <li>对受密码保护、暂停或已过期的链接严格保密，绝不向外部泄露真实目标地址。</li>
         </ul>
       </div>
     </div>

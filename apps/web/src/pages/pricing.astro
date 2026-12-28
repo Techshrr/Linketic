@@ -34,7 +34,7 @@ const PRICING_FAQ_LD = {
       name: "年付如何结算？",
       acceptedAnswer: {
         "@type": "Answer",
-        text: "所有年付方案均明确展示实际年结算总额、币种、税费口径与续费方式；当前为公开预览版参考定价，尚未授权正式收费。",
+        text: "所有年付方案均明确展示折后月均价与实际年结算总额，升级即刻生效，同档位提前续费自动顺延剩余有效期。",
       },
     },
   ],
@@ -76,15 +76,15 @@ const BILLING_RULES = [
   },
   {
     num: "03",
-    title: "当前预览零扣款承诺",
-    desc: "公开预览阶段选择套餐仅暂存至当前浏览器会话，不会触发任何真实付款。",
+    title: "灵活升级与到期顺延",
+    desc: "套餐升级即刻生效并解锁更高配额；同档位提前续费将从当前到期日自动顺延剩余有效期，不会浪费已购时长。",
   },
 ] as const;
 ---
 
 <BaseLayout
   title="定价与配额 · Linketic"
-  description="查看 Linketic 免费版、轻量版、专业版、商业版与企业版参考定价、月年付总额、完整配额对比、降级与退款规则。"
+  description="查看 Linketic 免费版、轻量版、专业版、商业版与企业版定价、月年付总额、完整配额对比、降级与退款规则。"
   keywords="Linketic 定价,套餐配额,短链收费,文件流量配额,自有域名套餐"
   breadcrumbs={[
     { name: "首页", path: "/" },
@@ -102,7 +102,7 @@ const BILLING_RULES = [
             <path d="M12 16v-4" />
             <path d="M12 8h.01" />
           </svg>
-          <span>公开预览版参考定价 · 暂不发起真实扣款</span>
+          <span data-pricing-badge>灵活按需订阅 · 月付 / 年付自由切换，配额公开透明</span>
         </div>
         <h1 class="pricing-hero-title">
           透明简单的定价，<span class="hero-tone-secondary">随业务弹性扩展</span>
@@ -177,4 +177,33 @@ const BILLING_RULES = [
       </section>
     </div>
   </div>
+  <script>
+    import { fetchPublicMeta } from "../lib/meta";
+
+    const badgeEl = document.querySelector<HTMLElement>("[data-pricing-badge]");
+    if (badgeEl) {
+      void fetchPublicMeta().then((meta) => {
+        if (!meta || typeof meta !== "object") return;
+        const customBadge =
+          typeof meta.pricing_badge_text === "string" ? meta.pricing_badge_text.trim() : "";
+        if (customBadge) {
+          badgeEl.textContent = customBadge;
+          return;
+        }
+        if (meta.site_mode === "preview") {
+          badgeEl.textContent = "\u516c\u5f00\u9884\u89c8\u7248\u53c2\u8003\u5b9a\u4ef7";
+          return;
+        }
+        const methods = Array.isArray(meta.enabled_payment_methods)
+          ? meta.enabled_payment_methods
+          : [];
+        const labels: string[] = [];
+        if (methods.includes("alipay")) labels.push("支付宝");
+        if (methods.includes("wechat_pay")) labels.push("微信支付");
+        if (labels.length > 0) {
+          badgeEl.textContent = `支持${labels.join("、")}等便捷结算 · 年付立省 20%`;
+        }
+      });
+    }
+  </script>
 </BaseLayout>

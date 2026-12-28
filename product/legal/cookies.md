@@ -1,6 +1,6 @@
 # Cookie 与偏好
 
-审阅稿 · {{operator}} · 版本：{{version}} · 生效日期：{{effective_date}}
+发布主体：{{operator}} · 版本：{{version}} · 生效日期：{{effective_date}}
 
 ## 一、什么是 Cookie 与本地存储
 

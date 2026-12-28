@@ -1,0 +1,599 @@
+package billing
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/linketic/linketic/internal/httpapi"
+	"github.com/linketic/linketic/internal/platform/audit"
+	"github.com/linketic/linketic/internal/platform/httpx"
+	"github.com/linketic/linketic/internal/platform/id"
+	"github.com/linketic/linketic/internal/platform/logx"
+	"github.com/linketic/linketic/internal/platform/tx"
+)
+
+// prepaidFulfillParams 描述一次已支付预付订单（Stripe/支付宝/微信共用）的履约入参。
+type prepaidFulfillParams struct {
+	WorkspaceID      uuid.UUID
+	PlanID           uuid.UUID
+	SessionRef       string
+	InvoiceRef       string
+	PaymentIntentRef string
+	ChargeRef        string
+	SourceKey        string
+	Period           string // "month" | "year"
+	Currency         string // "CNY" | "USD"
+	AmountMinor      int64
+	EventTime        time.Time
+	AuditEvent       string
+	AuditFacts       map[string]any
+	CompleteSession  bool
+}
+
+// fulfillPrepaidOrder 在调用方已持有 workspace 行锁的事务内执行幂等履约：
+// 1. 乱序退款防线（已退款/部分退款发票直接跳过）；
+// 2. 基于 (workspace_id, source_key) 的幂等检查；
+// 3. 同空间同 tier 未到期预付权益顺延；
+// 4. 写发票、写权益、重算空间套餐、可选更新 checkout session 完成态、写审计与发 paid 邮件。
+func (s *Service) fulfillPrepaidOrder(ctx context.Context, pgtx pgx.Tx, p prepaidFulfillParams) error {
+	wid := p.WorkspaceID
+	sessRef := strings.TrimSpace(p.SessionRef)
+	invRef := strings.TrimSpace(p.InvoiceRef)
+	if invRef == "" {
+		invRef = sessRef
+	}
+	sourceKey := strings.TrimSpace(p.SourceKey)
+	if sourceKey == "" {
+		sourceKey = "cs:" + sessRef
+	}
+	period := strings.ToLower(strings.TrimSpace(p.Period))
+	if period != "year" {
+		period = "month"
+	}
+	cur := strings.ToUpper(nonEmpty(p.Currency, "CNY"))
+	eventTime := p.EventTime.UTC()
+	if eventTime.IsZero() {
+		eventTime = s.nowUTC()
+	}
+
+	// 乱序退款防线：若该订单/支付对象已存在退款终态发票，直接跳过，不授权益也不发 paid 邮件
+	var refundedExists bool
+	_ = pgtx.QueryRow(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM invoices
+			WHERE workspace_id = $1
+			  AND status IN ('refunded', 'partially_refunded')
+			  AND (provider_ref = $2 OR checkout_session_ref = $3
+			       OR ($4 <> '' AND payment_intent_ref = $4)
+			       OR ($5 <> '' AND charge_ref = $5))
+		)
+	`, wid, invRef, sessRef, p.PaymentIntentRef, p.ChargeRef).Scan(&refundedExists)
+	if refundedExists {
+		return nil
+	}
+
+	// 幂等优先：同 source_key 权益已存在则直接返回，绝不再顺延或改写起止时间
+	var existingStart, existingEnd time.Time
+	var existingStatus string
+	if eErr := pgtx.QueryRow(ctx, `
+		SELECT starts_at, ends_at, COALESCE(benefits->>'status', '')
+		FROM entitlements
+		WHERE workspace_id = $1 AND source_key = $2
+		FOR UPDATE
+	`, wid, sourceKey).Scan(&existingStart, &existingEnd, &existingStatus); eErr == nil {
+		return nil
+	}
+
+	// 查询目标套餐 tier，同空间同 tier 未到期预付权益从 MAX(ends_at) 顺延；首购/已失效/跨套餐从 eventTime 起算
+	var targetTier string
+	_ = pgtx.QueryRow(ctx, `SELECT tier FROM plan_versions WHERE id = $1`, p.PlanID).Scan(&targetTier)
+	targetTier = strings.ToLower(strings.TrimSpace(targetTier))
+
+	periodStart := eventTime
+	if targetTier != "" {
+		var maxEnd *time.Time
+		_ = pgtx.QueryRow(ctx, `
+			SELECT MAX(e.ends_at)
+			FROM entitlements e
+			LEFT JOIN plan_versions pv ON pv.id::text = e.benefits->>'plan_id'
+			WHERE e.workspace_id = $1
+			  AND e.source_key <> $2
+			  AND COALESCE(e.benefits->>'mode', '') = 'prepaid'
+			  AND COALESCE(e.benefits->>'status', '') NOT IN ('expired', 'refunded')
+			  AND lower(COALESCE(pv.tier, e.benefits->>'tier', '')) = $3
+			  AND e.ends_at IS NOT NULL
+			  AND e.ends_at > $4
+		`, wid, sourceKey, targetTier, eventTime).Scan(&maxEnd)
+		if maxEnd != nil && maxEnd.UTC().After(periodStart) {
+			periodStart = maxEnd.UTC()
+		}
+	}
+	periodEnd := periodStart.AddDate(0, 1, 0)
+	if period == "year" {
+		periodEnd = periodStart.AddDate(1, 0, 0)
+	}
+
+	invID := id.NewV7()
+	if _, err := pgtx.Exec(ctx, `
+		INSERT INTO invoices (id, workspace_id, provider_ref, payment_intent_ref, charge_ref, checkout_session_ref, amount_minor, currency, status)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'paid')
+		ON CONFLICT (provider_ref) DO NOTHING
+	`, invID, wid, invRef, p.PaymentIntentRef, p.ChargeRef, sessRef, p.AmountMinor, cur); err != nil {
+		return err
+	}
+	benefits, _ := json.Marshal(map[string]any{
+		"plan_id": p.PlanID.String(),
+		"tier":    targetTier,
+		"mode":    "prepaid",
+		"period":  period,
+	})
+	if _, err := pgtx.Exec(ctx, `
+		INSERT INTO entitlements (id, workspace_id, source_key, benefits, starts_at, ends_at)
+		VALUES ($1,$2,$3,$4,$5,$6)
+		ON CONFLICT (workspace_id, source_key) DO NOTHING
+	`, id.NewV7(), wid, sourceKey, benefits, periodStart, periodEnd); err != nil {
+		return err
+	}
+	freePlanID := uuid.MustParse(freePlanIDStr)
+	nextPlanID, err := recomputeWorkspacePlan(ctx, pgtx, wid, freePlanID, eventTime)
+	if err != nil {
+		return err
+	}
+	if _, err := pgtx.Exec(ctx, `UPDATE workspaces SET plan_id = $2 WHERE id = $1`, wid, nextPlanID); err != nil {
+		return err
+	}
+	if p.CompleteSession && sessRef != "" {
+		if _, err := pgtx.Exec(ctx, `
+			UPDATE billing_checkout_sessions
+			SET payment_intent_ref = CASE WHEN $2 <> '' THEN $2 ELSE payment_intent_ref END,
+			    invoice_ref = CASE WHEN $3 <> '' THEN $3 ELSE invoice_ref END,
+			    status = 'completed',
+			    completed_at = COALESCE(completed_at, now())
+			WHERE session_ref = $1 AND workspace_id = $4
+		`, sessRef, p.PaymentIntentRef, invRef, wid); err != nil {
+			return err
+		}
+	}
+	if p.AuditEvent != "" {
+		facts := p.AuditFacts
+		if facts == nil {
+			facts = map[string]any{}
+		}
+		facts["provider_ref"] = invRef
+		facts["amount_minor"] = p.AmountMinor
+		facts["currency"] = cur
+		facts["period"] = period
+		facts["starts_at"] = periodStart.Format(time.RFC3339)
+		facts["ends_at"] = periodEnd.Format(time.RFC3339)
+		_, _ = audit.Record(ctx, pgtx, audit.Entry{
+			WorkspaceID: &wid, ActorKind: "system",
+			Event: p.AuditEvent, ObjectKind: "invoice", ObjectID: &invID,
+			RequestID: id.NewV7().String(),
+			Facts:     facts,
+		})
+	}
+	s.enqueueOwnerBillingMail(ctx, pgtx, wid, "paid", "billing_paid_cs:"+invRef, map[string]string{
+		"amount":  formatMoneyMinor(cur, p.AmountMinor),
+		"ref":     invRef,
+		"expires": periodEnd.UTC().Format("2006-01-02"),
+	})
+	return nil
+}
+
+// resolveAuthoritativePrice 从 plan_versions.prices JSON 读取币种与周期对应的权威金额（单位：分）。
+func resolveAuthoritativePrice(pricesBytes []byte, currency, period string) (int64, bool) {
+	if len(pricesBytes) == 0 {
+		return 0, false
+	}
+	var prices map[string]map[string]int64
+	if err := json.Unmarshal(pricesBytes, &prices); err != nil {
+		// 兼容浮点 JSON 数字
+		var generic map[string]map[string]any
+		if err2 := json.Unmarshal(pricesBytes, &generic); err2 != nil {
+			return 0, false
+		}
+		curMap, ok := generic[strings.ToUpper(strings.TrimSpace(currency))]
+		if !ok {
+			curMap, ok = generic[strings.ToLower(strings.TrimSpace(currency))]
+		}
+		if !ok {
+			return 0, false
+		}
+		rawVal, ok := curMap[strings.ToLower(strings.TrimSpace(period))]
+		if !ok {
+			return 0, false
+		}
+		if f, ok := rawVal.(float64); ok && f > 0 {
+			return int64(f), true
+		}
+		return 0, false
+	}
+	curKey := strings.ToUpper(strings.TrimSpace(currency))
+	curMap, ok := prices[curKey]
+	if !ok {
+		curMap, ok = prices[strings.ToLower(curKey)]
+	}
+	if !ok {
+		return 0, false
+	}
+	amt, ok := curMap[strings.ToLower(strings.TrimSpace(period))]
+	if !ok || amt <= 0 {
+		return 0, false
+	}
+	return amt, true
+}
+
+func writeAlipayPlain(w http.ResponseWriter, code int, body string) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(code)
+	_, _ = io.WriteString(w, body)
+}
+
+// HandleAlipayCallback 处理 POST /callbacks/alipay（独立无会话异步通知）。
+// 严格执行 RSA2 验签、AppID 与状态校验、订单金额防篡改比对与事务幂等履约。
+func (s *Service) HandleAlipayCallback(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1024*1024)
+	if err := r.ParseForm(); err != nil {
+		writeAlipayPlain(w, http.StatusBadRequest, "fail")
+		return
+	}
+	rt := s.effectivePayments(r.Context())
+	if rt.AlipayAppID == "" || rt.AlipayPublicKey == "" {
+		writeAlipayPlain(w, http.StatusUnauthorized, "fail")
+		return
+	}
+	cli, err := NewAlipayVerifierClient(rt.AlipayAppID, rt.AlipayPublicKey)
+	if err != nil {
+		writeAlipayPlain(w, http.StatusUnauthorized, "fail")
+		return
+	}
+	if err := cli.VerifyCallback(r.Form); err != nil {
+		writeAlipayPlain(w, http.StatusUnauthorized, "fail")
+		return
+	}
+
+	appID := strings.TrimSpace(r.Form.Get("app_id"))
+	if appID != rt.AlipayAppID {
+		writeAlipayPlain(w, http.StatusBadRequest, "fail")
+		return
+	}
+	tradeStatus := strings.TrimSpace(r.Form.Get("trade_status"))
+	if tradeStatus == "" {
+		writeAlipayPlain(w, http.StatusBadRequest, "fail")
+		return
+	}
+	if tradeStatus != "TRADE_SUCCESS" && tradeStatus != "TRADE_FINISHED" {
+		// 非支付成功终态（如 WAIT_BUYER_PAY / TRADE_CLOSED）已验签通过，确认接收但不履约
+		writeAlipayPlain(w, http.StatusOK, "success")
+		return
+	}
+	outTradeNo := strings.TrimSpace(r.Form.Get("out_trade_no"))
+	tradeNo := strings.TrimSpace(r.Form.Get("trade_no"))
+	totalAmountRaw := strings.TrimSpace(r.Form.Get("total_amount"))
+	if outTradeNo == "" || tradeNo == "" || totalAmountRaw == "" {
+		writeAlipayPlain(w, http.StatusBadRequest, "fail")
+		return
+	}
+	paidMinor, err := parseCNYToMinor(totalAmountRaw)
+	if err != nil || paidMinor <= 0 {
+		writeAlipayPlain(w, http.StatusBadRequest, "fail")
+		return
+	}
+
+	var wid, planID uuid.UUID
+	var period, currency string
+	var expectedMinor int64
+	err = s.Pool.QueryRow(r.Context(), `
+		SELECT workspace_id, plan_id, period, currency, amount_minor
+		FROM billing_checkout_sessions
+		WHERE provider = 'alipay' AND session_ref = $1
+	`, outTradeNo).Scan(&wid, &planID, &period, &currency, &expectedMinor)
+	if err != nil {
+		writeAlipayPlain(w, http.StatusBadRequest, "fail")
+		return
+	}
+	if expectedMinor <= 0 || paidMinor != expectedMinor {
+		_, _ = audit.Record(r.Context(), s.Pool, audit.Entry{
+			WorkspaceID: &wid, ActorKind: "system",
+			Event: "billing.callback_amount_mismatch", ObjectKind: "workspace", ObjectID: &wid,
+			RequestID: logx.RequestIDFromContext(r.Context()),
+			Facts: map[string]any{
+				"provider": "alipay", "session_ref": outTradeNo, "trade_no": tradeNo,
+				"expected_minor": expectedMinor, "paid_minor": paidMinor,
+			},
+		})
+		writeAlipayPlain(w, http.StatusBadRequest, "fail")
+		return
+	}
+
+	eventTime := s.nowUTC()
+	if gmt := strings.TrimSpace(r.Form.Get("gmt_payment")); gmt != "" {
+		if parsed, pErr := time.ParseInLocation("2006-01-02 15:04:05", gmt, alipayCSTZone); pErr == nil {
+			eventTime = parsed.UTC()
+		}
+	}
+	minimal, _ := json.Marshal(map[string]any{
+		"out_trade_no": outTradeNo,
+		"trade_no":     tradeNo,
+		"trade_status": tradeStatus,
+		"amount_minor": paidMinor,
+	})
+
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		tag, err := pgtx.Exec(r.Context(), `
+			INSERT INTO provider_events (provider, event_id, kind, object_ref, minimal_payload, status)
+			VALUES ('alipay', $1, $2, $3, $4, 'processing')
+			ON CONFLICT (provider, event_id) DO NOTHING
+		`, tradeNo, tradeStatus, outTradeNo, minimal)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			var prevStatus string
+			_ = pgtx.QueryRow(r.Context(), `SELECT status FROM provider_events WHERE provider='alipay' AND event_id=$1`, tradeNo).Scan(&prevStatus)
+			if prevStatus != "needs_reconciliation" && prevStatus != "failed" {
+				return nil
+			}
+		}
+		if err := tx.Acquire(r.Context(), pgtx, tx.LockSet{Workspaces: []uuid.UUID{wid}}); err != nil {
+			return err
+		}
+		if err := s.fulfillPrepaidOrder(r.Context(), pgtx, prepaidFulfillParams{
+			WorkspaceID:      wid,
+			PlanID:           planID,
+			SessionRef:       outTradeNo,
+			InvoiceRef:       "alipay:" + tradeNo,
+			PaymentIntentRef: tradeNo,
+			SourceKey:        "alipay:cs:" + outTradeNo,
+			Period:           period,
+			Currency:         strings.TrimSpace(nonEmpty(currency, "CNY")),
+			AmountMinor:      paidMinor,
+			EventTime:        eventTime,
+			AuditEvent:       "billing.alipay_paid",
+			AuditFacts:       map[string]any{"provider": "alipay", "session_ref": outTradeNo, "trade_no": tradeNo},
+			CompleteSession:  true,
+		}); err != nil {
+			return err
+		}
+		_, err = pgtx.Exec(r.Context(), `
+			UPDATE provider_events SET processed_at = now(), status = 'processed', error_detail = ''
+			WHERE provider = 'alipay' AND event_id = $1
+		`, tradeNo)
+		return err
+	})
+	if txErr != nil {
+		writeAlipayPlain(w, http.StatusInternalServerError, "fail")
+		return
+	}
+	writeAlipayPlain(w, http.StatusOK, "success")
+}
+
+// HandleWechatCallback 处理 POST /callbacks/wechat（微信支付 v3 异步通知）。
+// 严格执行请求头 RSA-SHA256 验签、5 分钟防重放窗口、AES-256-GCM 解密、金额校验与事务幂等履约。
+func (s *Service) HandleWechatCallback(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 2*1024*1024))
+	if err != nil {
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"code": "FAIL", "message": "读取请求体失败"})
+		return
+	}
+	rt := s.effectivePayments(r.Context())
+	if rt.WechatMchID == "" || rt.WechatAppID == "" || rt.WechatAPIV3Key == "" || rt.WechatPublicKey == "" {
+		httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"code": "FAIL", "message": "微信支付未完成配置"})
+		return
+	}
+	pub, err := parseRSAPublicKey(rt.WechatPublicKey)
+	if err != nil || len(rt.WechatAPIV3Key) != 32 {
+		httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"code": "FAIL", "message": "微信支付验签或解密密钥无效"})
+		return
+	}
+	wxCli := &WechatPayClient{
+		MchID:       rt.WechatMchID,
+		AppID:       rt.WechatAppID,
+		MchSerialNo: rt.WechatMchSerialNo,
+		APIV3Key:    []byte(rt.WechatAPIV3Key),
+		PublicKeyID: rt.WechatPublicKeyID,
+		PublicKey:   pub,
+	}
+	if err := wxCli.VerifyCallbackSignature(
+		r.Header.Get("Wechatpay-Timestamp"),
+		r.Header.Get("Wechatpay-Nonce"),
+		r.Header.Get("Wechatpay-Signature"),
+		r.Header.Get("Wechatpay-Serial"),
+		raw,
+		s.nowUTC(),
+	); err != nil {
+		httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"code": "FAIL", "message": err.Error()})
+		return
+	}
+
+	var ev WechatCallbackNotification
+	if err := json.Unmarshal(raw, &ev); err != nil || strings.TrimSpace(ev.ID) == "" || ev.Resource.Algorithm != "AEAD_AES_256_GCM" {
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"code": "FAIL", "message": "回调通知格式无效"})
+		return
+	}
+	plain, err := wxCli.DecryptResource(ev.Resource.AssociatedData, ev.Resource.Nonce, ev.Resource.Ciphertext)
+	if err != nil {
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"code": "FAIL", "message": "回调密文解密失败"})
+		return
+	}
+	var payload WechatTransactionPayload
+	if err := json.Unmarshal(plain, &payload); err != nil {
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"code": "FAIL", "message": "交易数据解析失败"})
+		return
+	}
+	if strings.TrimSpace(payload.AppID) != rt.WechatAppID || strings.TrimSpace(payload.MchID) != rt.WechatMchID {
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"code": "FAIL", "message": "商户或应用标识不匹配"})
+		return
+	}
+	if payload.TradeState != "SUCCESS" {
+		// 非支付成功状态（验签已过）确认接收，不履约
+		httpx.WriteJSON(w, http.StatusOK, map[string]string{"code": "SUCCESS", "message": "成功"})
+		return
+	}
+	outTradeNo := strings.TrimSpace(payload.OutTradeNo)
+	txID := strings.TrimSpace(payload.TransactionID)
+	if outTradeNo == "" || txID == "" {
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"code": "FAIL", "message": "缺少交易单号或商户订单号"})
+		return
+	}
+	if payload.Amount.Currency != "" && !strings.EqualFold(payload.Amount.Currency, "CNY") {
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"code": "FAIL", "message": "交易币种不匹配"})
+		return
+	}
+
+	var wid, planID uuid.UUID
+	var period, currency string
+	var expectedMinor int64
+	err = s.Pool.QueryRow(r.Context(), `
+		SELECT workspace_id, plan_id, period, currency, amount_minor
+		FROM billing_checkout_sessions
+		WHERE provider IN ('wechat_pay', 'wechat') AND session_ref = $1
+	`, outTradeNo).Scan(&wid, &planID, &period, &currency, &expectedMinor)
+	if err != nil {
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"code": "FAIL", "message": "未找到对应的结账订单"})
+		return
+	}
+	if expectedMinor <= 0 || payload.Amount.Total != expectedMinor {
+		_, _ = audit.Record(r.Context(), s.Pool, audit.Entry{
+			WorkspaceID: &wid, ActorKind: "system",
+			Event: "billing.callback_amount_mismatch", ObjectKind: "workspace", ObjectID: &wid,
+			RequestID: logx.RequestIDFromContext(r.Context()),
+			Facts: map[string]any{
+				"provider": "wechat", "session_ref": outTradeNo, "transaction_id": txID,
+				"expected_minor": expectedMinor, "paid_minor": payload.Amount.Total,
+			},
+		})
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]string{"code": "FAIL", "message": "实付金额与订单金额不一致"})
+		return
+	}
+
+	eventTime := s.nowUTC()
+	if st := strings.TrimSpace(payload.SuccessTime); st != "" {
+		if parsed, pErr := time.Parse(time.RFC3339, st); pErr == nil {
+			eventTime = parsed.UTC()
+		}
+	}
+	minimal, _ := json.Marshal(map[string]any{
+		"event_id":       ev.ID,
+		"event_type":     ev.EventType,
+		"out_trade_no":   outTradeNo,
+		"transaction_id": txID,
+		"amount_minor":   payload.Amount.Total,
+	})
+
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		tag, err := pgtx.Exec(r.Context(), `
+			INSERT INTO provider_events (provider, event_id, kind, object_ref, minimal_payload, status)
+			VALUES ('wechat', $1, $2, $3, $4, 'processing')
+			ON CONFLICT (provider, event_id) DO NOTHING
+		`, ev.ID, nonEmpty(ev.EventType, "TRANSACTION.SUCCESS"), outTradeNo, minimal)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			var prevStatus string
+			_ = pgtx.QueryRow(r.Context(), `SELECT status FROM provider_events WHERE provider='wechat' AND event_id=$1`, ev.ID).Scan(&prevStatus)
+			if prevStatus != "needs_reconciliation" && prevStatus != "failed" {
+				return nil
+			}
+		}
+		if err := tx.Acquire(r.Context(), pgtx, tx.LockSet{Workspaces: []uuid.UUID{wid}}); err != nil {
+			return err
+		}
+		if err := s.fulfillPrepaidOrder(r.Context(), pgtx, prepaidFulfillParams{
+			WorkspaceID:      wid,
+			PlanID:           planID,
+			SessionRef:       outTradeNo,
+			InvoiceRef:       "wechat:" + txID,
+			PaymentIntentRef: txID,
+			SourceKey:        "wechat:cs:" + outTradeNo,
+			Period:           period,
+			Currency:         strings.TrimSpace(nonEmpty(currency, "CNY")),
+			AmountMinor:      payload.Amount.Total,
+			EventTime:        eventTime,
+			AuditEvent:       "billing.wechat_paid",
+			AuditFacts:       map[string]any{"provider": "wechat", "session_ref": outTradeNo, "transaction_id": txID},
+			CompleteSession:  true,
+		}); err != nil {
+			return err
+		}
+		_, err = pgtx.Exec(r.Context(), `
+			UPDATE provider_events SET processed_at = now(), status = 'processed', error_detail = ''
+			WHERE provider = 'wechat' AND event_id = $1
+		`, ev.ID)
+		return err
+	})
+	if txErr != nil {
+		httpx.WriteJSON(w, http.StatusInternalServerError, map[string]string{"code": "FAIL", "message": "处理支付回调失败"})
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"code": "SUCCESS", "message": "成功"})
+}
+
+// HandleGetCheckoutStatus 处理 GET /api/v1/workspaces/{wid}/billing/checkout/{sessionRef}（仅空间 owner 可查）。
+func (s *Service) HandleGetCheckoutStatus(w http.ResponseWriter, r *http.Request) {
+	_, wid, ok := s.requireOwner(w, r)
+	if !ok {
+		return
+	}
+	sessionRef := strings.TrimSpace(chi.URLParam(r, "sessionRef"))
+	if sessionRef == "" || len(sessionRef) > 128 {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	var provider, status, codeURL, currency, method string
+	var amountMinor int64
+	var completedAt *time.Time
+	err := s.Pool.QueryRow(r.Context(), `
+		SELECT provider, status, COALESCE(code_url, ''), amount_minor, currency, method, completed_at
+		FROM billing_checkout_sessions
+		WHERE workspace_id = $1 AND session_ref = $2
+	`, wid, sessionRef).Scan(&provider, &status, &codeURL, &amountMinor, &currency, &method, &completedAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			httpapi.WriteNotFound(w, r)
+			return
+		}
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	actionType := "redirect"
+	if provider == "wechat_pay" || provider == "wechat" || (codeURL != "" && method == "wechat_pay") {
+		actionType = "qrcode"
+	}
+	var completedStr *string
+	if completedAt != nil {
+		s := completedAt.UTC().Format(time.RFC3339)
+		completedStr = &s
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"session_ref":  sessionRef,
+		"provider":     provider,
+		"status":       status,
+		"action_type":  actionType,
+		"qr_code_url":  codeURL,
+		"amount_minor": amountMinor,
+		"currency":     strings.TrimSpace(currency),
+		"completed_at": completedStr,
+	})
+}
+
+// generateNativeOrderRef 生成符合微信/支付宝长度限制（<=32 字符，仅字母数字下划线）的唯一商户订单号。
+func generateNativeOrderRef(prefix string) string {
+	raw := strings.ReplaceAll(id.NewV7().String(), "-", "")
+	// 取 prefix + 前 24 位（如 "lkali" + 24 = 29 <= 32）
+	if len(raw) > 24 {
+		raw = raw[:24]
+	}
+	return fmt.Sprintf("%s_%s", prefix, raw)
+}

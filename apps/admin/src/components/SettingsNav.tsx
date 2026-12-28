@@ -7,6 +7,7 @@ export type SettingsPath =
   | "/settings/general"
   | "/settings/seo"
   | "/settings/legal"
+  | "/settings/navigation"
   | "/settings/storage"
   | "/settings/domains"
   | "/settings/mail"
@@ -39,6 +40,7 @@ export const SETTINGS_GROUPS: SettingsNavGroup[] = [
       { label: "基础与品牌", to: "/settings/general", icon: "settings" },
       { label: "SEO 与 GEO", to: "/settings/seo", icon: "stats" },
       { label: "法律与合规", to: "/settings/legal", icon: "file" },
+      { label: "导航与页脚", to: "/settings/navigation", icon: "layers" },
     ],
   },
   {

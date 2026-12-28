@@ -4,16 +4,12 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 const explicitAppOrigin = (import.meta.env.PUBLIC_APP_ORIGIN || "").trim();
 const appOrigin = (explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:5173" : "")).replace(/\/$/, "");
 const ticketsHref = `${appOrigin}/tickets`;
-const explicitSiteOrigin = (import.meta.env.PUBLIC_SITE_ORIGIN || "").trim();
-const isLocalPreview =
-  import.meta.env.DEV ||
-  /(^|\/\/)(127\.0\.0\.1|localhost|\[?::1\]?)(:|\/|$)/i.test(explicitSiteOrigin);
 ---
 
 <BaseLayout
   title="联系方式 · Linketic"
-  description="获取 Linketic 服务工单提交入口、企业方案沟通、安全披露与免登录滥用举报渠道说明。"
-  keywords="Linketic 联系方式,服务工单,技术支持,举报滥用,合规咨询"
+  description="获取 Linketic 客户支持、服务工单、商务合作与违规举报联络渠道。"
+  keywords="Linketic 联系方式,客户支持,服务工单,商务合作,违规举报"
   breadcrumbs={[
     { name: "首页", path: "/" },
     { name: "联系方式", path: "/contact" },
@@ -21,18 +17,21 @@ const isLocalPreview =
 >
   <div class="site-container doc-page" style="max-width:880px;">
     <h1>联系方式</h1>
-    <p class="doc-lead">获取产品支持、服务工单、安全报告与合规联系渠道说明。</p>
+    <p class="doc-lead">欢迎通过以下渠道获取客户支持、商务合作咨询，或提交安全与违规内容举报。</p>
 
     <div class="ticket-guide-card" style="margin-bottom:20px;">
       <div class="ticket-guide-head">
-        <h3>提交服务工单（已登录用户）</h3>
+        <h3>客户支持与服务工单</h3>
         <span class="site-tag site-tag-brand">推荐渠道</span>
       </div>
       <p class="ticket-guide-desc">
-        涉及账户安全、工作空间权限、自定义域名解析、账单发票或接口排查的问题，推荐前往控制台提交服务工单以获得完整跟进记录。
+        涉及账户安全、工作空间权限、自定义域名绑定、账单发票、支付续费或 API 接入的问题，推荐前往控制台提交服务工单，获得完整跟进记录与进度通知。
+      </p>
+      <p class="ticket-guide-note" data-support-email-row hidden>
+        客服支持邮箱：<a href="#" data-support-email-link class="lk-mono"></a>
       </p>
       <p class="ticket-guide-note">
-        提交工单时将自动记录当前客户端 IP 以便安全排查，并通过事务邮件实时同步工单受理、回复与结单进度。请勿在工单正文中粘贴登录口令、私钥或完整银行卡号。
+        提交工单后，系统会通过邮件同步受理、回复与结单进度。为保护您的账户安全，请勿在工单正文中粘贴登录密码、私钥或完整银行卡号。
       </p>
       <div class="ticket-guide-actions">
         <a href={ticketsHref} data-app-path="/tickets" class="lk-btn lk-btn-primary">
@@ -42,18 +41,66 @@ const isLocalPreview =
       </div>
     </div>
 
-    <div class="doc-card">
-      <h2 style="margin:0;font-size:18px;">访客举报与公开邮箱公示说明</h2>
-      <p style="margin:0;color:var(--muted);font-size:14px;line-height:1.7;">
-        {isLocalPreview
-          ? "当前为本地开发环境预览版本，正式对外客服邮箱、法务送达地址与安全披露邮箱将在上线准备阶段经审签后公示。在正式发布前，我们不会填造任何虚构地址或电话。"
-          : "当前为公开预览版本，正式对外客服邮箱、法务送达地址与安全披露邮箱将在正式上线前经审签后公示。在此之前，访客违规举报请走免登录举报通道，已注册用户技术支持请通过服务工单联系。"}
-      </p>
-      <div style="display:flex;gap:12px;flex-wrap:wrap;">
-        <a href="/abuse" class="lk-btn lk-btn-secondary"><span class="lk-btn-label">免登录举报不当内容</span></a>
-        <a href="/legal/privacy" class="lk-btn lk-btn-ghost">查看隐私政策</a>
-        <a href="/status" class="lk-btn lk-btn-ghost">服务状态</a>
+    <div class="two-col-grid">
+      <div class="doc-card">
+        <h2 style="margin:0;font-size:18px;">商务合作与企业定制</h2>
+        <p style="margin:0;color:var(--muted);font-size:14px;line-height:1.7;">
+          如需定制高并发短链配额、TB 级文件存储流量、多级品牌域名管理、专属私有部署或签署书面企业服务协议（SLA / DPA），请通过控制台工单联系方案顾问，我们将结合您的业务规模制定方案。
+        </p>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;">
+          <a href="/pricing" class="lk-btn lk-btn-secondary lk-btn-sm">
+            <span class="lk-btn-label">查看企业定制与套餐</span>
+          </a>
+          <a href="/legal/sla" class="lk-btn lk-btn-ghost lk-btn-sm">服务等级附件</a>
+        </div>
+      </div>
+
+      <div class="doc-card">
+        <h2 style="margin:0;font-size:18px;">违规举报与安全反馈</h2>
+        <p style="margin:0;color:var(--muted);font-size:14px;line-height:1.7;">
+          如发现钓鱼诈骗、恶意软件传播、侵权内容或其他违反使用准则的链接，无需登录即可通过免登录举报通道提交证据，并凭回执编号匿名查询处理进度。
+        </p>
+        <p style="margin:0;color:var(--muted);font-size:13px;line-height:1.6;" data-abuse-email-row hidden>
+          举报与安全邮箱：<a href="#" data-abuse-email-link class="lk-mono"></a>
+        </p>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;">
+          <a href="/abuse" class="lk-btn lk-btn-secondary lk-btn-sm">
+            <span class="lk-btn-label">免登录举报不当内容</span>
+          </a>
+          <a href="/legal/privacy" class="lk-btn lk-btn-ghost lk-btn-sm">查看隐私政策</a>
+          <a href="/status" class="lk-btn lk-btn-ghost lk-btn-sm">服务状态</a>
+        </div>
       </div>
     </div>
   </div>
+  <script>
+    import { fetchPublicMeta } from "../lib/meta";
+
+    const EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+
+    void fetchPublicMeta().then((meta) => {
+      if (!meta || typeof meta !== "object") return;
+      const supportEmail = typeof meta.support_email === "string" ? meta.support_email.trim() : "";
+      if (supportEmail && EMAIL_RE.test(supportEmail)) {
+        const row = document.querySelector<HTMLElement>("[data-support-email-row]");
+        const link = document.querySelector<HTMLAnchorElement>("[data-support-email-link]");
+        if (row && link) {
+          link.textContent = supportEmail;
+          link.href = `mailto:${supportEmail}`;
+          row.hidden = false;
+        }
+      }
+
+      const abuseEmail = typeof meta.abuse_email === "string" ? meta.abuse_email.trim() : "";
+      if (abuseEmail && EMAIL_RE.test(abuseEmail)) {
+        const row = document.querySelector<HTMLElement>("[data-abuse-email-row]");
+        const link = document.querySelector<HTMLAnchorElement>("[data-abuse-email-link]");
+        if (row && link) {
+          link.textContent = abuseEmail;
+          link.href = `mailto:${abuseEmail}`;
+          row.hidden = false;
+        }
+      }
+    });
+  </script>
 </BaseLayout>

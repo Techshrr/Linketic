@@ -1,6 +1,6 @@
 # 隐私政策
 
-审阅稿 · {{operator}} · {{address}} · 生效日期：{{effective_date}} · 版本：{{version}}
+发布主体：{{operator}} · {{address}} · 生效日期：{{effective_date}} · 版本：{{version}}
 
 ## 一、适用原则与控制者信息
 

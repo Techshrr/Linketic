@@ -63,7 +63,7 @@ const PRODUCT_CARDS: readonly ProductNavCard[] = [
   {
     href: "/products/bio",
     label: "创作者个人主页",
-    desc: "草稿与线上隔离，双套可发布主题与私有域名。",
+    desc: "草稿与线上独立，内置双套主题与私有域名。",
     icon: "bio",
     tone: "purple",
   },
@@ -75,11 +75,18 @@ const SOLUTION_LINKS = [
   { href: "/solutions/creators", label: "创作者" },
 ] as const;
 
-const SIMPLE_NAV_ITEMS = [
+interface ResolvedHeaderNavItem {
+  label: string;
+  href: string;
+  new_tab?: boolean;
+  prefixes: readonly string[];
+}
+
+const DEFAULT_NAV_ITEMS: readonly ResolvedHeaderNavItem[] = [
   { href: "/pricing", label: "定价", prefixes: ["/pricing"] },
   { href: "/developers", label: "开发者", prefixes: ["/developers", "/docs"] },
   { href: "/help", label: "帮助", prefixes: ["/help"] },
-] as const;
+];
 
 const ANNOUNCEMENT_DISMISS_PREFIX = "lk-announcement-dismissed:";
 const THEME_STORAGE_KEY = "linketic-theme";
@@ -450,6 +457,37 @@ function SiteHeaderInner({
   const isProductActive =
     currentPath.startsWith("/products") || currentPath.startsWith("/solutions");
 
+  const headerNav = meta?.header_nav;
+  const showProductsMenu = headerNav?.show_products_menu !== false;
+  const loginLabel = headerNav?.login_label?.trim() || "登录";
+  const registerLabel = headerNav?.register_label?.trim() || "免费注册";
+
+  const resolvedNavItems: ResolvedHeaderNavItem[] = (() => {
+    if (!headerNav || !Array.isArray(headerNav.links) || headerNav.links.length === 0) {
+      return [...DEFAULT_NAV_ITEMS];
+    }
+    const items: ResolvedHeaderNavItem[] = [];
+    for (const raw of headerNav.links) {
+      if (!raw || raw.visible === false) continue;
+      const label = typeof raw.label === "string" ? raw.label.trim() : "";
+      const safeHref = sanitizePublicUrl(raw.href);
+      if (!label || !safeHref) continue;
+      const prefixes =
+        safeHref === "/developers"
+          ? (["/developers", "/docs"] as const)
+          : safeHref.startsWith("/")
+            ? ([safeHref] as const)
+            : ([] as const);
+      items.push({
+        label,
+        href: safeHref,
+        new_tab: raw.new_tab === true,
+        prefixes,
+      });
+    }
+    return items.length > 0 ? items : [...DEFAULT_NAV_ITEMS];
+  })();
+
   const hasBanners = showMaintenance || showAnnouncement;
 
   return (
@@ -539,6 +577,7 @@ function SiteHeaderInner({
             <div className="site-header-left">
               <BrandMark href="/" className="site-header-brand" />
               <nav className="site-nav" aria-label="主导航">
+                {showProductsMenu ? (
                 <div
                   ref={megaRef}
                   className="site-mega-wrap"
@@ -630,16 +669,20 @@ function SiteHeaderInner({
                     </div>
                   </div>
                 </div>
+                ) : null}
 
-                {SIMPLE_NAV_ITEMS.map((item) => {
+                {resolvedNavItems.map((item) => {
                   const isCurrent =
                     currentPath === item.href || item.prefixes.some((p) => currentPath.startsWith(p));
+                  const isExternal = item.new_tab === true || /^https?:\/\//i.test(item.href);
                   return (
                     <a
-                      key={item.href}
+                      key={`${item.href}-${item.label}`}
                       href={item.href}
                       className="site-nav-link"
                       aria-current={isCurrent ? "page" : undefined}
+                      target={isExternal && item.new_tab ? "_blank" : undefined}
+                      rel={isExternal && item.new_tab ? "noopener noreferrer" : undefined}
                     >
                       {item.label}
                     </a>
@@ -670,10 +713,10 @@ function SiteHeaderInner({
                 ) : (
                   <>
                     <a href={loginHref} className="lk-btn lk-btn-ghost lk-btn-sm">
-                      <span className="lk-btn-label">登录</span>
+                      <span className="lk-btn-label">{loginLabel}</span>
                     </a>
                     <a href={registerHref} className="lk-btn lk-btn-primary lk-btn-sm">
-                      <span className="lk-btn-label">免费注册</span>
+                      <span className="lk-btn-label">{registerLabel}</span>
                     </a>
                   </>
                 )}
@@ -704,47 +747,54 @@ function SiteHeaderInner({
         >
           <div className="site-mobile-drawer-inner">
             <nav className="site-mobile-nav" aria-label="移动端主导航">
-              <p className="site-mobile-section-label">产品能力</p>
-              {PRODUCT_CARDS.map((card) => (
-                <a
-                  key={card.href}
-                  href={card.href}
-                  className="site-nav-link site-mobile-product-link"
-                  tabIndex={menuOpen ? 0 : -1}
-                  aria-current={currentPath === card.href ? "page" : undefined}
-                  onClick={() => setMenuOpen(false)}
-                >
-                  <Icon name={card.icon} size="inline" />
-                  <span>{card.label}</span>
-                </a>
-              ))}
-              <div className="site-mobile-divider" aria-hidden="true" />
-              <p className="site-mobile-section-label">解决方案</p>
-              <div className="site-mobile-solutions-row">
-                {SOLUTION_LINKS.map((sol) => (
-                  <a
-                    key={sol.href}
-                    href={sol.href}
-                    className="site-mobile-solution-chip"
-                    tabIndex={menuOpen ? 0 : -1}
-                    aria-current={currentPath === sol.href ? "page" : undefined}
-                    onClick={() => setMenuOpen(false)}
-                  >
-                    {sol.label}
-                  </a>
-                ))}
-              </div>
-              <div className="site-mobile-divider" aria-hidden="true" />
-              {SIMPLE_NAV_ITEMS.map((item) => {
+              {showProductsMenu ? (
+                <>
+                  <p className="site-mobile-section-label">产品能力</p>
+                  {PRODUCT_CARDS.map((card) => (
+                    <a
+                      key={card.href}
+                      href={card.href}
+                      className="site-nav-link site-mobile-product-link"
+                      tabIndex={menuOpen ? 0 : -1}
+                      aria-current={currentPath === card.href ? "page" : undefined}
+                      onClick={() => setMenuOpen(false)}
+                    >
+                      <Icon name={card.icon} size="inline" />
+                      <span>{card.label}</span>
+                    </a>
+                  ))}
+                  <div className="site-mobile-divider" aria-hidden="true" />
+                  <p className="site-mobile-section-label">解决方案</p>
+                  <div className="site-mobile-solutions-row">
+                    {SOLUTION_LINKS.map((sol) => (
+                      <a
+                        key={sol.href}
+                        href={sol.href}
+                        className="site-mobile-solution-chip"
+                        tabIndex={menuOpen ? 0 : -1}
+                        aria-current={currentPath === sol.href ? "page" : undefined}
+                        onClick={() => setMenuOpen(false)}
+                      >
+                        {sol.label}
+                      </a>
+                    ))}
+                  </div>
+                  <div className="site-mobile-divider" aria-hidden="true" />
+                </>
+              ) : null}
+              {resolvedNavItems.map((item) => {
                 const isCurrent =
                   currentPath === item.href || item.prefixes.some((p) => currentPath.startsWith(p));
+                const isExternal = item.new_tab === true || /^https?:\/\//i.test(item.href);
                 return (
                   <a
-                    key={item.href}
+                    key={`${item.href}-${item.label}`}
                     href={item.href}
                     className="site-nav-link"
                     tabIndex={menuOpen ? 0 : -1}
                     aria-current={isCurrent ? "page" : undefined}
+                    target={isExternal && item.new_tab ? "_blank" : undefined}
+                    rel={isExternal && item.new_tab ? "noopener noreferrer" : undefined}
                     onClick={() => setMenuOpen(false)}
                   >
                     {item.label}
@@ -781,14 +831,14 @@ function SiteHeaderInner({
                     tabIndex={menuOpen ? 0 : -1}
                     className="lk-btn lk-btn-secondary lk-btn-full"
                   >
-                    <span className="lk-btn-label">登录</span>
+                    <span className="lk-btn-label">{loginLabel}</span>
                   </a>
                   <a
                     href={registerHref}
                     tabIndex={menuOpen ? 0 : -1}
                     className="lk-btn lk-btn-primary lk-btn-full"
                   >
-                    <span className="lk-btn-label">免费注册</span>
+                    <span className="lk-btn-label">{registerLabel}</span>
                   </a>
                 </>
               )}

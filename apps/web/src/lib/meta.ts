@@ -9,8 +9,47 @@ export interface PublicBrandAssets {
   og_image_url?: string;
 }
 
+export interface HeaderNavLink {
+  label: string;
+  href: string;
+  new_tab?: boolean;
+  visible?: boolean;
+}
+
+export interface HeaderNavConfig {
+  show_products_menu?: boolean;
+  links?: HeaderNavLink[];
+  login_label?: string;
+  register_label?: string;
+}
+
+export interface FooterLink {
+  label: string;
+  href: string;
+  new_tab?: boolean;
+  visible?: boolean;
+}
+
+export interface FooterColumn {
+  title: string;
+  links: FooterLink[];
+}
+
+export interface FooterConfig {
+  tagline?: string;
+  show_status_badge?: boolean;
+  status_badge_label?: string;
+  env_note?: string;
+  copyright_text?: string;
+  icp_link?: string;
+  public_security_url?: string;
+  columns?: FooterColumn[];
+  legal_links?: FooterLink[];
+}
+
 export interface PublicMetaConfig {
   brand_name?: string;
+  subtitle?: string;
   brand_assets?: PublicBrandAssets;
   announcement_enabled?: boolean;
   announcement_text?: string;
@@ -19,6 +58,16 @@ export interface PublicMetaConfig {
   maintenance_message?: string;
   version?: string;
   stage?: string;
+  site_mode?: "live" | "preview";
+  pricing_badge_text?: string;
+  support_email?: string;
+  abuse_email?: string;
+  icp_number?: string;
+  public_security_beian?: string;
+  allow_paid_checkout?: boolean;
+  enabled_payment_methods?: string[];
+  header_nav?: HeaderNavConfig;
+  footer_config?: FooterConfig;
 }
 
 let cachedMeta: PublicMetaConfig | null | undefined;

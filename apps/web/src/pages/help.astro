@@ -83,6 +83,8 @@ const HELP_FAQ_LD = {
       <aside class="doc-sidebar" aria-label="帮助目录">
         <p class="doc-sidebar-title">本页内容</p>
         <a href="#rules">短链规则</a>
+        <a href="#domains">品牌域名配置</a>
+        <a href="#billing">支付与订阅</a>
         <a href="#review">安全审核</a>
         <a href="#account-faq">账号与登录</a>
         <a href="#support">联系与举报</a>
@@ -107,7 +109,47 @@ const HELP_FAQ_LD = {
             <strong>修改目标网址</strong>：编辑已有短链的目标地址后，旧跳转会立即停止并重新进入安全审核，通过后再恢复公开访问，无需更换二维码。
           </li>
           <li>
-            <strong>首页草稿交接</strong>：官网首页「预览短链」仅在浏览器本地计算，不会上传输入内容。点击「登录并继续」后才创建 10 分钟有效的单次安全交接凭证，跳转链接不包含原始网址或别名。
+            <strong>快速继续创建</strong>：官网首页「预览短链」仅在浏览器本地预览，不会上传您的输入。点击「登录并继续」后通过一次性安全凭证带入控制台，跳转链接不包含原始网址或别名。
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="domains" class="help-section" aria-labelledby="domains-heading">
+      <h2 id="domains-heading">品牌自定义域名配置指引</h2>
+      <div class="doc-card">
+        <ul class="help-list">
+          <li>
+            <strong>准备子域名</strong>：推荐使用如 <code>go.yourbrand.com</code>、<code>s.yourbrand.com</code> 等独立子域名，无需改动您原有官网根记录或企业邮箱（MX）解析。
+          </li>
+          <li>
+            <strong>添加验证与指向记录</strong>：在控制台「域名管理」输入域名后，按向导前往 DNS 服务商添加一条 <code>TXT</code> 验证记录和一条 <code>CNAME</code> 指向记录。
+          </li>
+          <li>
+            <strong>自动签发 HTTPS 证书</strong>：DNS 生效并通过校验后，系统会自动签发加密证书并持续跟踪续期状态，让每条对外链接都以安全 HTTPS 打开。
+          </li>
+          <li>
+            <strong>主页专属域名</strong>：若将域名用于创作者主页（Bio），可在域名设置中选择绑定为根路径 <code>/</code>，粉丝打开域名即可直接浏览您的主页。
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="billing" class="help-section" aria-labelledby="billing-heading">
+      <h2 id="billing-heading">支付结算、升级与续费说明</h2>
+      <div class="doc-card">
+        <ul class="help-list">
+          <li>
+            <strong>便捷支付方式</strong>：支持支付宝、微信支付等常见支付方式按月或按年订阅，年付最高立省 20%。实际可用支付方式以结账页实时展示为准。
+          </li>
+          <li>
+            <strong>升级即刻生效</strong>：切换至更高档位套餐后，新配额、更多团队席位与品牌域名额度立即解锁，不影响现有短链与文件访问。
+          </li>
+          <li>
+            <strong>提前续费自动顺延</strong>：同档位提前续费将从当前到期日自动向后顺延剩余时长，无需担心浪费已购有效期。
+          </li>
+          <li>
+            <strong>到期与降级保护</strong>：取消订阅或到期后，超出免费配额的资产会进入只读或暂停状态，不会擅自删除您的历史文件或释放已绑定的自有域名。
           </li>
         </ul>
       </div>

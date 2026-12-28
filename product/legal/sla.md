@@ -1,6 +1,6 @@
 # 企业服务等级附件
 
-签署草稿 · {{operator}} 与 {{customer}} · 版本：{{version}} · 生效日期：{{effective_date}}
+企业标准附件（双方签署生效） · {{operator}} 与 {{customer}} · 版本：{{version}} · 生效日期：{{effective_date}}
 
 ## 一、适用范围与生效前提
 

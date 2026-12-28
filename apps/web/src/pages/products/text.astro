@@ -5,8 +5,8 @@ import { ProductSandbox } from "../../components/ProductSandbox";
 
 <BaseLayout
   title="文本与阅后即焚 · 产品能力 · Linketic"
-  description="了解 Linketic 加密文本分享、Markdown 安全清洗渲染、JSON 校验与防预取单次阅后即焚机制。"
-  keywords="加密文本分享,阅后即焚,Markdown 安全渲染,JSON 校验,Linketic"
+  description="了解 Linketic 加密文本分享、Markdown 清晰排版、JSON 语法校验与防误触单次阅后即焚机制。"
+  keywords="加密文本分享,阅后即焚,口令交接,Markdown 分享,JSON 校验,Linketic"
   breadcrumbs={[
     { name: "首页", path: "/" },
     { name: "文本与阅后即焚", path: "/products/text" },
@@ -23,7 +23,7 @@ import { ProductSandbox } from "../../components/ProductSandbox";
     <div class="page-hero">
       <h1>轻量文本与阅后即焚</h1>
       <p class="doc-lead" style="margin-bottom:0;">
-        适合交付说明文档、配置片段或一次性口令备忘。正文加密存储，访客端拒绝脚本执行并支持单次确认消费。
+        安全交付会议纪要、配置片段、排查日志与一次性口令。正文全程加密保存，支持防误触确认与单次阅读自动销毁。
       </p>
     </div>
 
@@ -31,28 +31,43 @@ import { ProductSandbox } from "../../components/ProductSandbox";
       <ProductSandbox client:load mode="text" />
     </div>
 
+    <div class="steps-grid" style="margin-bottom:28px;" data-lk-reveal>
+      <article class="step-card">
+        <h3>敏感凭据与交接说明</h3>
+        <p>向同事或客户交付临时密码、密钥或维护步骤时开启「阅后即焚」，不再让敏感信息长期留在聊天记录或邮件附件里。</p>
+      </article>
+      <article class="step-card">
+        <h3>防误触确认页设计</h3>
+        <p>链接发送到即时通讯或邮箱后，系统先显示确认页，避免软件自动抓取预览提前消费内容，确保接收人本人真正看到。</p>
+      </article>
+      <article class="step-card">
+        <h3>结构化文档与配置核对</h3>
+        <p>支持纯文本、Markdown、代码与 JSON 四种模式；粘贴 JSON 时实时提示语法错误位置，减少排查返工。</p>
+      </article>
+    </div>
+
     <div class="two-col-grid" style="margin-bottom:28px;" data-lk-reveal>
       <div class="doc-card">
-        <h2 style="margin:0;font-size:18px;">可公开范围与核心能力</h2>
+        <h2 style="margin:0;font-size:18px;">核心能力与客户收益</h2>
         <ul class="help-list" style="font-size:14px;">
-          <li>支持纯文本、Markdown、代码与 JSON 四种格式，单个文本上限 100,000 字符 / 400 KiB。</li>
-          <li>JSON 模式实时检查语法并定位行列号，保留原稿不丢失。</li>
-          <li>阅后即焚模式会先展示确认页防预取，仅用户主动确认消费后返回一次明文并抹除密文。</li>
+          <li>单条文本最高支持 100,000 字符，满足长篇纪要、日志与配置片段分享需求。</li>
+          <li>支持访问密码与有效期组合控制，随时可在控制台手动撤销链接。</li>
+          <li>开启「阅后即焚」后，首次主动点击查看即展示一次明文并永久抹除密文。</li>
         </ul>
       </div>
       <div class="doc-card">
-        <h2 style="margin:0;font-size:18px;">限制与安全默认</h2>
+        <h2 style="margin:0;font-size:18px;">安全与使用提醒</h2>
         <ul class="help-list" style="font-size:14px;">
-          <li>Markdown 严格剥离 <code>&lt;script&gt;</code>、内联事件、<code>javascript:</code> 链接与未授权远程图片。</li>
-          <li>阅后即焚链接强制不可编辑、限次 1 次且不保留历史正文快照。</li>
-          <li>请留意：单次交付无法阻止接收者本地复制或截图留存。</li>
+          <li>访客阅读页自动过滤危险脚本与不安全链接，确保浏览体验清爽安全。</li>
+          <li>阅后即焚链接生成后不支持修改且不保留历史副本，保护一次性数据不外流。</li>
+          <li>温馨提示：任何线上展示方式都无法阻止接收者本地复制或截图，请仅向可信对象发送敏感内容。</li>
         </ul>
       </div>
     </div>
 
     <div style="display:flex;gap:12px;flex-wrap:wrap;">
       <a href="/?tab=text" class="lk-btn lk-btn-primary"><span class="lk-btn-label">去首页预选「文本」体验</span></a>
-      <a href="/help#review" class="lk-btn lk-btn-secondary">查看安全审核说明</a>
+      <a href="/help#review" class="lk-btn lk-btn-secondary">查看安全与使用说明</a>
     </div>
   </div>
 </BaseLayout>

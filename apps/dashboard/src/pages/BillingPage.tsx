@@ -8,6 +8,7 @@ import {
   ConfirmDialog,
   EmptyState,
   Field,
+  QrCodeSvg,
   QuotaBar,
   Select,
   StatusBadge,
@@ -23,6 +24,7 @@ import {
   createCheckout,
   formatMetricLabel,
   formatMoney,
+  getCheckoutStatus,
   getInvoiceReceipt,
   getPlanIntent,
   getWorkspaceBill,
@@ -46,7 +48,14 @@ import {
 
 interface CheckoutSessionState {
   url: string;
+  actionType?: "redirect" | "qrcode";
+  qrCodeUrl?: string;
+  sessionRef?: string;
+  provider?: string;
+  amountMinor?: number;
+  sessionCurrency?: string;
   selectionKey: string;
+  workspaceId: string;
   planLabel: string;
   period: "month" | "year";
   currency: "CNY" | "USD";
@@ -54,6 +63,12 @@ interface CheckoutSessionState {
   mode: "recurring" | "prepaid";
   quoteMinor: number | null;
 }
+
+const DEFAULT_ENABLED_PAYMENT_METHODS: Array<"alipay" | "wechat_pay" | "card"> = [
+  "alipay",
+  "wechat_pay",
+  "card",
+];
 
 interface PortalLinkState {
   url: string;
@@ -202,6 +217,18 @@ export function BillingPage() {
   const billingEffectiveMode = meta?.billing_effective_mode ?? (meta?.billing_mode === "stripe" ? "live" : meta?.billing_mode === "disabled" ? "disabled" : "sandbox");
   const isCheckoutDisabled = billingEffectiveMode === "disabled";
   const isLiveBilling = billingEffectiveMode === "live";
+  const enabledMethods = useMemo<Array<"alipay" | "wechat_pay" | "card">>(() => {
+    const raw = meta?.enabled_payment_methods;
+    if (!Array.isArray(raw) || raw.length === 0) {
+      return DEFAULT_ENABLED_PAYMENT_METHODS;
+    }
+    const filtered = raw.filter(
+      (item): item is "alipay" | "wechat_pay" | "card" =>
+        item === "alipay" || item === "wechat_pay" || item === "card",
+    );
+    return filtered.length > 0 ? filtered : DEFAULT_ENABLED_PAYMENT_METHODS;
+  }, [meta?.enabled_payment_methods]);
+  const cardEnabled = enabledMethods.includes("card");
   const checkoutParam = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("checkout") : null;
   const { scope, setWorkspaceScope } = useScope();
   const currentWs = useMemo(() => workspaces.find((w) => w.slug === slug) ?? null, [workspaces, slug]);
@@ -212,8 +239,12 @@ export function BillingPage() {
   const [planId, setPlanId] = useState("");
   const [period, setPeriod] = useState<"month" | "year">("month");
   const [currency, setCurrency] = useState<"CNY" | "USD">("CNY");
-  const [method, setMethod] = useState<"card" | "alipay" | "wechat_pay">("card");
-  const [mode, setMode] = useState<"recurring" | "prepaid">("recurring");
+  const [method, setMethod] = useState<"card" | "alipay" | "wechat_pay">(() => enabledMethods[0] ?? "alipay");
+  const [mode, setMode] = useState<"recurring" | "prepaid">(() =>
+    (enabledMethods[0] ?? "alipay") === "card" ? "recurring" : "prepaid",
+  );
+  const [qrPollStatus, setQrPollStatus] = useState<"idle" | "pending" | "completed" | "failed">("idle");
+  const [qrPollBusy, setQrPollBusy] = useState(false);
 
   // 链接严格分治：升级结账会话、账单门户、发票收据互不覆盖
   const [checkoutSession, setCheckoutSession] = useState<CheckoutSessionState | null>(null);
@@ -259,10 +290,23 @@ export function BillingPage() {
     latestSelectionKeyRef.current = currentSelectionKey;
     checkoutReqSeqRef.current += 1;
     setCheckoutSession(null);
+    setQrPollStatus("idle");
+    setQrPollBusy(false);
     setActiveCheckoutSeq(null);
     setPendingAction(null);
     setStepUpOpen(false);
   }, [currentSelectionKey]);
+
+  // 动态启用渠道同步：如果当前选中支付方式不在可用列表内，自动切到首个可用方式
+  useEffect(() => {
+    if (enabledMethods.includes(method)) return;
+    const fallbackMethod = enabledMethods[0] ?? "alipay";
+    setMethod(fallbackMethod);
+    if (fallbackMethod === "alipay" || fallbackMethod === "wechat_pay") {
+      setCurrency("CNY");
+      setMode("prepaid");
+    }
+  }, [enabledMethods, method]);
 
   // 切换工作空间 wid 时立即清空门户、收据与退款草稿，杜绝跨空间串用
   useEffect(() => {
@@ -346,6 +390,64 @@ export function BillingPage() {
     queryFn: ({ signal }) => listWorkspaceInvoices(wid as string, signal),
     enabled: Boolean(user && wid && isOwner),
   });
+
+  const checkQrPaymentStatus = async (
+    targetWid: string,
+    targetSessionRef: string,
+    targetSelectionKey: string,
+    manual = false,
+  ) => {
+    if (manual) setQrPollBusy(true);
+    try {
+      const statusRes = await getCheckoutStatus(targetWid, targetSessionRef);
+      if (
+        latestWidRef.current !== targetWid ||
+        latestSelectionKeyRef.current !== targetSelectionKey
+      ) {
+        return;
+      }
+      const status = (statusRes.status ?? "").toLowerCase();
+      if (status === "completed" || status === "paid") {
+        setQrPollStatus("completed");
+        setMsg({ tone: "ok", text: "支付成功，套餐权益已生效" });
+        await Promise.all([billQuery.refetch(), invoicesQuery.refetch()]);
+      } else if (status === "failed" || status === "expired" || status === "cancelled" || status === "canceled") {
+        setQrPollStatus("failed");
+        setMsg({ tone: "warn", text: "当前支付二维码已失效或未完成，请重新发起付款。" });
+      } else {
+        setQrPollStatus("pending");
+      }
+    } catch (err) {
+      if (manual) {
+        setMsg({ tone: "danger", text: formatApiError(err) });
+      }
+    } finally {
+      if (manual) setQrPollBusy(false);
+    }
+  };
+
+  // 微信支付 Native 扫码自动轮询（每 3 秒一次，completed/failed 后停止）
+  useEffect(() => {
+    if (
+      !checkoutSession ||
+      checkoutSession.actionType !== "qrcode" ||
+      !checkoutSession.sessionRef ||
+      checkoutSession.selectionKey !== currentSelectionKey ||
+      !wid ||
+      checkoutSession.workspaceId !== wid ||
+      qrPollStatus === "completed" ||
+      qrPollStatus === "failed"
+    ) {
+      return;
+    }
+    const targetWid = checkoutSession.workspaceId;
+    const targetRef = checkoutSession.sessionRef;
+    const targetKey = checkoutSession.selectionKey;
+    const timer = window.setInterval(() => {
+      void checkQrPaymentStatus(targetWid, targetRef, targetKey, false);
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [checkoutSession, currentSelectionKey, wid, qrPollStatus]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const allPlans = plansQuery.data ?? [];
   const upgradePlans = allPlans.filter((p) => p.tier !== "free" && p.tier !== "enterprise");
@@ -483,7 +585,7 @@ export function BillingPage() {
     setActiveCheckoutSeq(reqSeq);
 
     try {
-      const url = await createCheckout(snapshot.wid, {
+      const result = await createCheckout(snapshot.wid, {
         plan_id: snapshot.planId,
         period: snapshot.period,
         currency: snapshot.currency,
@@ -500,9 +602,17 @@ export function BillingPage() {
         return;
       }
 
+      const isQr = result.action_type === "qrcode";
       setCheckoutSession({
-        url,
+        url: result.url,
+        actionType: result.action_type,
+        qrCodeUrl: result.qr_code_url,
+        sessionRef: result.session_ref,
+        provider: result.provider,
+        amountMinor: result.amount_minor,
+        sessionCurrency: result.currency,
         selectionKey: snapshot.selectionKey,
+        workspaceId: snapshot.wid,
         planLabel: snapshot.planLabel,
         period: snapshot.period,
         currency: snapshot.currency,
@@ -510,11 +620,16 @@ export function BillingPage() {
         mode: snapshot.mode,
         quoteMinor: snapshot.quoteMinor,
       });
+      setQrPollStatus(isQr ? "pending" : "idle");
       setMsg({
         tone: "ok",
-        text: isLiveBilling
-          ? "收银台链接已生成，请点击下方按钮付款。"
-          : "测试结账链接已生成（不会真实扣款）。",
+        text: isQr
+          ? "请使用微信扫一扫完成支付，系统将自动同步支付结果。"
+          : snapshot.method === "alipay" && isLiveBilling
+            ? "支付宝收银台已就绪，请点击下方按钮前往付款。"
+            : isLiveBilling
+              ? "收银台链接已生成，请点击下方按钮付款。"
+              : "测试结账链接已生成（不会真实扣款）。",
       });
     } catch (err) {
       // 过期请求的错误直接丢弃，不污染最新结账态
@@ -761,25 +876,27 @@ export function BillingPage() {
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => {
-                      const reqWid = wid;
-                      void runWithStepUp(async () => {
-                        const url = await openBillingPortal(reqWid);
-                        if (latestWidRef.current !== reqWid) return;
-                        setPortalLink({ url, workspaceId: reqWid });
-                        setMsg({
-                          tone: "ok",
-                          text: isLiveBilling ? "已生成账单门户链接。" : "已生成测试账单管理链接。",
+                  {cardEnabled && !isCheckoutDisabled ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => {
+                        const reqWid = wid;
+                        void runWithStepUp(async () => {
+                          const url = await openBillingPortal(reqWid);
+                          if (latestWidRef.current !== reqWid) return;
+                          setPortalLink({ url, workspaceId: reqWid });
+                          setMsg({
+                            tone: "ok",
+                            text: isLiveBilling ? "已生成账单门户链接。" : "已生成测试账单管理链接。",
+                          });
                         });
-                      });
-                    }}
-                  >
-                    账单门户
-                  </Button>
+                      }}
+                    >
+                      账单门户
+                    </Button>
+                  ) : null}
                   {bill?.status === "cancelling" ? (
                     <Button
                       variant="primary"
@@ -911,9 +1028,11 @@ export function BillingPage() {
                           }
                         }}
                       >
-                        <option value="card">信用卡 / 借记卡</option>
-                        <option value="alipay">支付宝</option>
-                        <option value="wechat_pay">微信支付</option>
+                        {enabledMethods.map((m) => (
+                          <option key={m} value={m}>
+                            {formatPayMethodLabel(m)}
+                          </option>
+                        ))}
                       </Select>
                     )}
                   </Field>
@@ -991,40 +1110,116 @@ export function BillingPage() {
 
                 {validCheckoutSession ? (
                   <div data-testid="checkout-session-box">
-                    <Alert tone="ok" title={isLiveBilling ? "结账会话链接已就绪" : "测试结账会话链接已生成"}>
-                      <div className="space-y-2">
-                        <p className="text-xs leading-relaxed">
-                          对应订单：<strong>{validCheckoutSession.planLabel}</strong> ·{" "}
-                          {formatPeriodLabel(validCheckoutSession.period)} ·{" "}
-                          {validCheckoutSession.currency} ·{" "}
-                          {formatPayMethodLabel(validCheckoutSession.method)} ·{" "}
-                          {formatBillModeLabel(validCheckoutSession.mode)}
-                          {validCheckoutSession.quoteMinor !== null
-                            ? ` · 核定金额 ${formatMoney(validCheckoutSession.quoteMinor, validCheckoutSession.currency)}`
-                            : ""}
-                        </p>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <a
-                            href={validCheckoutSession.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="lk-btn lk-btn-primary lk-btn-sm no-underline"
-                          >
-                            立即打开链接
-                          </a>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => {
-                              if (navigator.clipboard) void navigator.clipboard.writeText(validCheckoutSession.url);
-                              setMsg({ tone: "ok", text: "已复制结账链接至剪贴板。" });
-                            }}
-                          >
-                            复制链接
-                          </Button>
+                    {validCheckoutSession.actionType === "qrcode" ? (
+                      <div className="dash-subpanel flex flex-col items-center gap-4 p-6 text-center sm:flex-row sm:items-start sm:text-left">
+                        <div className="shrink-0 rounded-[10px] border border-[var(--line)] bg-white p-3">
+                          <QrCodeSvg
+                            value={validCheckoutSession.qrCodeUrl || validCheckoutSession.url}
+                            size={220}
+                            ariaLabel="微信支付扫码付款二维码"
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1 space-y-3">
+                          <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+                            <h3 className="text-sm font-semibold text-[var(--fg)]">微信扫一扫付款</h3>
+                            <StatusBadge
+                              tone={
+                                qrPollStatus === "completed"
+                                  ? "ok"
+                                  : qrPollStatus === "failed"
+                                    ? "danger"
+                                    : "brand"
+                              }
+                              label={
+                                qrPollStatus === "completed"
+                                  ? "支付成功"
+                                  : qrPollStatus === "failed"
+                                    ? "已失效"
+                                    : "等待扫码支付"
+                              }
+                            />
+                          </div>
+                          <div className="lk-tabular text-2xl font-semibold tracking-tight text-[var(--fg)]">
+                            {typeof validCheckoutSession.amountMinor === "number"
+                              ? formatMoney(
+                                  validCheckoutSession.amountMinor,
+                                  validCheckoutSession.sessionCurrency || validCheckoutSession.currency,
+                                )
+                              : validCheckoutSession.quoteMinor !== null
+                                ? formatMoney(validCheckoutSession.quoteMinor, validCheckoutSession.currency)
+                                : "金额以收银台为准"}
+                          </div>
+                          <p className="text-xs leading-relaxed text-[var(--muted)]">
+                            对应订单：<strong>{validCheckoutSession.planLabel}</strong> ·{" "}
+                            {formatPeriodLabel(validCheckoutSession.period)} ·{" "}
+                            {formatPayMethodLabel(validCheckoutSession.method)} ·{" "}
+                            {formatBillModeLabel(validCheckoutSession.mode)}
+                          </p>
+                          <p className="text-xs text-[var(--muted)]">
+                            {qrPollStatus === "completed"
+                              ? "支付成功，套餐权益已生效，页面已自动刷新最新配额与发票。"
+                              : qrPollStatus === "failed"
+                                ? "二维码已失效或支付未完成，请重新点击上方按钮发起付款。"
+                                : "请打开手机微信扫描左侧二维码完成付款，系统每 3 秒自动同步支付结果。"}
+                          </p>
+                          {validCheckoutSession.sessionRef && qrPollStatus !== "completed" ? (
+                            <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                pending={qrPollBusy}
+                                loadingLabel="查询中…"
+                                onClick={() =>
+                                  void checkQrPaymentStatus(
+                                    validCheckoutSession.workspaceId,
+                                    validCheckoutSession.sessionRef as string,
+                                    validCheckoutSession.selectionKey,
+                                    true,
+                                  )
+                                }
+                              >
+                                手动刷新状态
+                              </Button>
+                            </div>
+                          ) : null}
                         </div>
                       </div>
-                    </Alert>
+                    ) : (
+                      <Alert tone="ok" title={isLiveBilling ? "结账会话链接已就绪" : "测试结账会话链接已生成"}>
+                        <div className="space-y-2">
+                          <p className="text-xs leading-relaxed">
+                            对应订单：<strong>{validCheckoutSession.planLabel}</strong> ·{" "}
+                            {formatPeriodLabel(validCheckoutSession.period)} ·{" "}
+                            {validCheckoutSession.currency} ·{" "}
+                            {formatPayMethodLabel(validCheckoutSession.method)} ·{" "}
+                            {formatBillModeLabel(validCheckoutSession.mode)}
+                            {validCheckoutSession.quoteMinor !== null
+                              ? ` · 核定金额 ${formatMoney(validCheckoutSession.quoteMinor, validCheckoutSession.currency)}`
+                              : ""}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <a
+                              href={validCheckoutSession.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="lk-btn lk-btn-primary lk-btn-sm no-underline"
+                            >
+                              {validCheckoutSession.method === "alipay" ? "前往支付宝收银台付款" : "立即打开链接"}
+                            </a>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                if (navigator.clipboard) void navigator.clipboard.writeText(validCheckoutSession.url);
+                                setMsg({ tone: "ok", text: "已复制结账链接至剪贴板。" });
+                              }}
+                            >
+                              复制链接
+                            </Button>
+                          </div>
+                        </div>
+                      </Alert>
+                    )}
                   </div>
                 ) : null}
               </form>

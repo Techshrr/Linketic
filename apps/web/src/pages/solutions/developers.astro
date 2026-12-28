@@ -6,8 +6,8 @@ const appOrigin = explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:
 
 <BaseLayout
   title="开发者方案 · Linketic"
-  description="了解开发者如何使用 Linketic 管理受控文件交付、一次性敏感文本与带幂等及强 ETag 的标准 REST API。"
-  keywords="开发者 API,REST 接口,幂等键,ETag 乐观锁,文件直链,Linketic"
+  description="了解开发者如何使用 Linketic 高效集成短链生成、安装包受控下载、一次性敏感文本与标准 REST API。"
+  keywords="开发者 API,REST 接口,幂等键,文件分发,Linketic"
   breadcrumbs={[
     { name: "首页", path: "/" },
     { name: "开发者方案", path: "/solutions/developers" },
@@ -23,29 +23,29 @@ const appOrigin = explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:
     <div class="page-hero">
       <h1>开发者与工程交付</h1>
       <p class="doc-lead" style="margin-bottom:0;">
-        安全交付构建产物与一次性排查日志，并通过支持幂等键与版本控制的 REST 接口管理资源状态。
+        将短链生成、构建产物下载与一次性排障凭据无缝接入您的研发流程，提供清晰规范的 REST API 与按权限隔离的访问密钥。
       </p>
     </div>
 
     <div class="steps-grid" style="margin-bottom:32px;">
       <article class="step-card">
-        <h3>上传私有文件或加密文本</h3>
-        <p>大文件经分片直传私有对象存储并校验 SHA-256 与安全扫描；敏感片段启用「阅后即焚」单次确认消费。</p>
+        <h3>1. 分发构建包与技术资料</h3>
+        <p>上传安装包、固件或接口文档，经完整性校验后生成可控下载链接，支持断点续传与一键复制多格式嵌入代码。</p>
       </article>
       <article class="step-card">
-        <h3>复制多格式分发地址</h3>
-        <p>一键复制直链、Markdown、HTML 与 BBCode；下载支持 HEAD（不扣次）与单段 Range 断点续传。</p>
+        <h3>2. 安全交付一次性敏感信息</h3>
+        <p>交付测试账号、临时密钥或排障日志时启用「阅后即焚」，防聊天工具误触预览，查看一次即永久抹除。</p>
       </article>
       <article class="step-card">
-        <h3>使用强 ETag 与幂等键更新</h3>
-        <p>遵循 OpenAPI 3.1 标准接口规范，所有写操作携带 <code>Idempotency-Key</code> 与 <code>If-Match</code> 防止并发覆盖。</p>
+        <h3>3. 稳定可靠的开放 API</h3>
+        <p>遵循 OpenAPI 3.1 规范，内置幂等防重与版本防覆盖机制，支持细粒度密钥作用域，轻松集成 CI/CD 与内部工具。</p>
       </article>
     </div>
 
     <div class="doc-card" data-lk-reveal>
-      <h2 style="margin:0;font-size:18px;">推荐使用模板与登录后入口</h2>
-      <p style="margin:0;font-size:14px;color:var(--muted);">
-        模板组合：Markdown 文档链接 + <code>burn=true</code> 单次文本 + 最小权限 API 密钥。登录后前往 <code>/w/{"{空间标识}"}/files</code>、<code>/text</code> 与 <code>/developers</code>。
+      <h2 style="margin:0;font-size:18px;">典型集成路径</h2>
+      <p style="margin:0;font-size:14px;color:var(--muted);line-height:1.7;">
+        推荐组合：最小权限 API 密钥 + 自动化短链创建 + 安装包受控下载。阅读完整接口规范与请求示例后，前往控制台创建 API 密钥即可开始联调。
       </p>
       <div style="display:flex;gap:12px;flex-wrap:wrap;">
         <a href="/docs" class="lk-btn lk-btn-primary"><span class="lk-btn-label">阅读 API 文档</span></a>

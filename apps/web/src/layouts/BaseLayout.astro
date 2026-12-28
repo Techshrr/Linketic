@@ -42,9 +42,6 @@ const siteOrigin = (
   Astro.site?.toString() ||
   "https://www.linketic.com"
 ).replace(/\/$/, "");
-const isLocalPreview =
-  import.meta.env.DEV ||
-  /(^|\/\/)(127\.0\.0\.1|localhost|\[?::1\]?)(:|\/|$)/i.test(explicitSiteOrigin);
 
 const rawPath = Astro.url.pathname;
 const normalizedPath =
@@ -226,19 +223,15 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
               </svg>
               <span data-footer-brand-name>Linketic</span>
             </a>
-            <p class="site-footer-copy">一个链接，分享网址、文件、文本和主页。</p>
-            <a href="/status" class="site-footer-status">
+            <p class="site-footer-copy" data-footer-tagline>一个链接，分享网址、文件、文本和主页。</p>
+            <a href="/status" class="site-footer-status" data-footer-status>
               <span class="site-footer-status-dot" aria-hidden="true"></span>
-              <span>查看服务状态</span>
+              <span data-footer-status-label>查看服务状态</span>
             </a>
-            <p class="site-footer-note" data-footer-env-note>
-              {isLocalPreview
-                ? "简体中文 · 本地开发预览版（未正式开售）"
-                : "简体中文 · 公开预览版（未正式开售）"}
-            </p>
+            <p class="site-footer-note" data-footer-env-note hidden></p>
           </div>
 
-          <div class="site-footer-nav-grid" aria-label="页脚导航">
+          <div class="site-footer-nav-grid" aria-label="页脚导航" data-footer-nav-grid>
             <div class="site-footer-col">
               <p class="site-footer-col-title">产品能力</p>
               <a href="/products/links">短网址与二维码</a>
@@ -265,10 +258,11 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
         </div>
 
         <div class="site-container site-footer-bottom">
-          <p class="site-footer-legal-note" data-footer-copyright>
-            {isLocalPreview ? "© Linketic 开发预览环境" : "© Linketic"}
-          </p>
-          <div class="site-footer-legal-links" aria-label="法律快捷链接">
+          <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
+            <p class="site-footer-legal-note" data-footer-copyright>© Linketic</p>
+            <div class="site-footer-legal-links" data-footer-beian hidden></div>
+          </div>
+          <div class="site-footer-legal-links" aria-label="法律快捷链接" data-footer-legal-links>
             <a href="/legal/terms">服务条款</a>
             <a href="/legal/privacy">隐私说明</a>
             <a href="/legal/aup">使用准则</a>
@@ -282,10 +276,10 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
       import { initMotion } from "../lib/motion";
       import {
         fetchPublicMeta,
-        isLocalHostname,
         resolveSafeAppOrigin,
         sanitizePublicUrl,
         type PublicBrandAssets,
+        type PublicMetaConfig,
       } from "../lib/meta";
 
       if (document.readyState === "loading") {
@@ -364,6 +358,7 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
       let currentBrandName = "Linketic";
       let currentBrandAssets: PublicBrandAssets = {};
       let failedFooterLogoUrl: string | null = null;
+      let hasCustomCopyright = false;
 
       function applyFooterBrand(): void {
         const glyphSvg = document.querySelector<SVGElement>("[data-footer-brand-glyph]");
@@ -374,9 +369,8 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
         const name = (currentBrandName || "").trim() || "Linketic";
         if (nameEl) nameEl.textContent = name;
         if (linkEl) linkEl.setAttribute("aria-label", `${name} 首页`);
-        if (copyrightEl) {
-          const runtimeLocal = isLocalHostname(window.location.hostname);
-          copyrightEl.textContent = runtimeLocal ? `© ${name} 开发预览环境` : `© ${name}`;
+        if (copyrightEl && !hasCustomCopyright) {
+          copyrightEl.textContent = `© ${name}`;
         }
 
         const theme =
@@ -462,36 +456,138 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
         el.setAttribute("content", trimmed);
       }
 
-      (function syncFooterRuntimeEnv() {
-        try {
-          const host = window.location.hostname || "";
-          let runtimeLocal = false;
-          if (host) {
-            runtimeLocal = isLocalHostname(host);
+      function applyFooterConfig(meta: PublicMetaConfig): void {
+        const fc = meta.footer_config;
+        const taglineEl = document.querySelector<HTMLElement>("[data-footer-tagline]");
+        if (taglineEl) {
+          const nextTagline =
+            (typeof fc?.tagline === "string" && fc.tagline.trim()) ||
+            (typeof meta.subtitle === "string" && meta.subtitle.trim()) ||
+            "";
+          if (nextTagline) taglineEl.textContent = nextTagline;
+        }
+
+        const statusLinkEl = document.querySelector<HTMLElement>("[data-footer-status]");
+        const statusLabelEl = document.querySelector<HTMLElement>("[data-footer-status-label]");
+        if (statusLinkEl && fc?.show_status_badge === false) {
+          statusLinkEl.hidden = true;
+          statusLinkEl.style.display = "none";
+        } else if (statusLinkEl) {
+          statusLinkEl.hidden = false;
+          statusLinkEl.style.display = "";
+          if (statusLabelEl && typeof fc?.status_badge_label === "string" && fc.status_badge_label.trim()) {
+            statusLabelEl.textContent = fc.status_badge_label.trim();
+          }
+        }
+
+        const envNoteEl = document.querySelector<HTMLElement>("[data-footer-env-note]");
+        if (envNoteEl) {
+          const nextEnvNote = typeof fc?.env_note === "string" ? fc.env_note.trim() : "";
+          if (nextEnvNote) {
+            envNoteEl.textContent = nextEnvNote;
+            envNoteEl.hidden = false;
           } else {
-            const rc = (window as Window & { __LINKETIC_CONFIG__?: { webOrigin?: string } }).__LINKETIC_CONFIG__;
-            if (rc?.webOrigin) {
-              try {
-                runtimeLocal = isLocalHostname(new URL(rc.webOrigin).hostname);
-              } catch {
-                runtimeLocal = false;
+            envNoteEl.textContent = "";
+            envNoteEl.hidden = true;
+          }
+        }
+
+        const copyrightEl = document.querySelector<HTMLElement>("[data-footer-copyright]");
+        if (copyrightEl && typeof fc?.copyright_text === "string" && fc.copyright_text.trim()) {
+          hasCustomCopyright = true;
+          copyrightEl.textContent = fc.copyright_text.trim();
+        }
+
+        const beianEl = document.querySelector<HTMLElement>("[data-footer-beian]");
+        if (beianEl) {
+          beianEl.textContent = "";
+          const icpNumber = typeof meta.icp_number === "string" ? meta.icp_number.trim() : "";
+          const psBeian =
+            typeof meta.public_security_beian === "string"
+              ? meta.public_security_beian.trim()
+              : "";
+          if (icpNumber) {
+            const a = document.createElement("a");
+            a.href = sanitizePublicUrl(fc?.icp_link) || "https://beian.miit.gov.cn/";
+            a.target = "_blank";
+            a.rel = "noopener noreferrer";
+            a.textContent = icpNumber;
+            beianEl.appendChild(a);
+          }
+          if (psBeian) {
+            const a = document.createElement("a");
+            a.href = sanitizePublicUrl(fc?.public_security_url) || "https://beian.mps.gov.cn/";
+            a.target = "_blank";
+            a.rel = "noopener noreferrer";
+            a.textContent = psBeian;
+            beianEl.appendChild(a);
+          }
+          beianEl.hidden = beianEl.childElementCount === 0;
+        }
+
+        const navGridEl = document.querySelector<HTMLElement>("[data-footer-nav-grid]");
+        if (navGridEl && Array.isArray(fc?.columns) && fc.columns.length > 0) {
+          const validCols = fc.columns.filter(
+            (col) => col && typeof col.title === "string" && Array.isArray(col.links),
+          );
+          if (validCols.length > 0) {
+            const frag = document.createDocumentFragment();
+            for (const col of validCols) {
+              const visibleLinks = col.links.filter((l) => l && l.visible !== false);
+              if (visibleLinks.length === 0) continue;
+              const colEl = document.createElement("div");
+              colEl.className = "site-footer-col";
+              const titleEl = document.createElement("p");
+              titleEl.className = "site-footer-col-title";
+              titleEl.textContent = col.title.trim();
+              colEl.appendChild(titleEl);
+              for (const item of visibleLinks) {
+                const label = typeof item.label === "string" ? item.label.trim() : "";
+                const safeHref = sanitizePublicUrl(item.href);
+                if (!label || !safeHref) continue;
+                const a = document.createElement("a");
+                a.href = safeHref;
+                a.textContent = label;
+                if (item.new_tab === true && /^https?:\/\//i.test(safeHref)) {
+                  a.target = "_blank";
+                  a.rel = "noopener noreferrer";
+                }
+                colEl.appendChild(a);
+              }
+              if (colEl.querySelector("a")) {
+                frag.appendChild(colEl);
               }
             }
+            if (frag.childNodes.length > 0) {
+              navGridEl.textContent = "";
+              navGridEl.appendChild(frag);
+            }
           }
-          const envNote = document.querySelector<HTMLElement>("[data-footer-env-note]");
-          if (envNote) {
-            envNote.textContent = runtimeLocal
-              ? "简体中文 · 本地开发预览版（未正式开售）"
-              : "简体中文 · 公开预览版（未正式开售）";
-          }
-          const copyrightEl = document.querySelector<HTMLElement>("[data-footer-copyright]");
-          if (copyrightEl) {
-            copyrightEl.textContent = runtimeLocal ? "© Linketic 开发预览环境" : "© Linketic";
-          }
-        } catch {
-          // 静默降级
         }
-      })();
+
+        const legalLinksEl = document.querySelector<HTMLElement>("[data-footer-legal-links]");
+        if (legalLinksEl && Array.isArray(fc?.legal_links) && fc.legal_links.length > 0) {
+          const frag = document.createDocumentFragment();
+          for (const item of fc.legal_links) {
+            if (!item || item.visible === false) continue;
+            const label = typeof item.label === "string" ? item.label.trim() : "";
+            const safeHref = sanitizePublicUrl(item.href);
+            if (!label || !safeHref) continue;
+            const a = document.createElement("a");
+            a.href = safeHref;
+            a.textContent = label;
+            if (item.new_tab === true && /^https?:\/\//i.test(safeHref)) {
+              a.target = "_blank";
+              a.rel = "noopener noreferrer";
+            }
+            frag.appendChild(a);
+          }
+          if (frag.childNodes.length > 0) {
+            legalLinksEl.textContent = "";
+            legalLinksEl.appendChild(frag);
+          }
+        }
+      }
 
       (function syncPublicSeo() {
         try {
@@ -580,13 +676,14 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
               // 静默降级
             });
 
-          // 复用共享缓存的 /api/v1/meta 获取品牌名与资产（与 SiteHeader 共享单次请求）
+          // 复用共享缓存的 /api/v1/meta 获取品牌名、资产与动态页脚配置（与 SiteHeader 共享单次请求）
           void fetchPublicMeta().then((meta) => {
             if (!meta || typeof meta !== "object") return;
             if (typeof meta.brand_name === "string" && meta.brand_name.trim()) {
               currentBrandName = meta.brand_name.trim();
               upsertMeta("property", "og:site_name", currentBrandName);
             }
+            applyFooterConfig(meta);
             if (meta.brand_assets) {
               mergeBrandAssets(meta.brand_assets);
             } else {
