@@ -1,0 +1,11 @@
+Linketic 随附说明
+
+本软件包括官网、用户控制台、运营后台、服务端及部署工具。版本由根目录 VERSION 和对应发行清单标识。
+保留本说明及适用的版权、许可和第三方归属信息，避免在复制、重新打包或交接时丢失。
+
+LICENSE 与 COPYRIGHT 说明项目自有内容的权利边界。
+THIRD-PARTY-NOTICES.md 解释组件范围与待核实项。
+compliance/components.tsv 列明逐项版本及许可依据，compliance/texts-*.txt 保存可提取的上游许可与声明。
+TRADEMARK-POLICY.md 和 COMMERCIAL-LICENSE.md 说明品牌与商业授权的现状。
+
+第三方材料仍适用各自许可。列名不表示合作、认证或背书。本文件不替代上游 NOTICE，不构成登记证书、商标注册证明、商业授权书或服务等级承诺。

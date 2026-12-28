@@ -1,6 +1,26 @@
 # 实施进度
 
-> **当前状态（2026-12-28，v1.2.6 正式版发布流水线，分支 `feat/v1.2.6-upgrade-rbac-footer-qr`，`ExpectedSchema=13`）**：基于 `main`（`b370cf08289fe3f748a57a9794a468310a4910bf`，Tag `v1.2.5`）完成全部 6 项用户确认需求并经独立验证者 `qa-v126` 两轮实机 Playwright 验收裁决 **GO**（36 个 Go 文件 0 真实 `gofmt` 差异、0 `pageerror`、0 未解释 `console.error`、`admin-general-super-r2` `topDelta=0`、`admin-navigation-qr-r2` `img/btn/input topDelta=0`）：1）**Docker GitHub Release 新版本检测 + 一键保留数据升级命令**（不挂载 `docker.sock`，默认直连 `Techshrr/Linketic` Releases，宝塔/1Panel/Linux 三标签命令卡）；2）**超管可调分级后台会话离线时长 + RBAC 严格分离**（`60/30/8` 默认可配，收紧 `PUT /api/v1/staff/captcha` 仅超管可写并补前端 `canEdit`，`rbac_separation_test.go` 覆盖 5 类员工 × 15 个超管写接口全 `403`）；3）**页脚 0/1/2 自适应二维码预留位**（迁移 `012_footer_qr_brand_assets.sql`，后台上传/预览/移除，官网 0 隐藏零占位 / 1 单码均衡 / 2 双码并排 + 白底护扫码 + 坏图降级）；4）**工单客户未回复提醒 + 到期自动关闭 + 后台可配置 + 42 套邮件模板**（迁移 `013_ticket_auto_close_lifecycle.sql`，`TicketLifecycleWorker` 每分钟巡检，新增 `ticket_reply_reminder`/`ticket_auto_closed` 模板，隔离 PG 16 + Mailpit 129/129 全过）；5）**跨设备邮件激活自动同步 + 刷新不丢等待页**（`watch_token` + 防邮箱枚举 `decoy` + `POST /api/v1/auth/email/verify-status` 单次消费 + `sessionStorage` + `BroadcastChannel`）；6）**RFC 8058 一键退订邮件 + 页脚退订链接 + 公开退订确认页**（`POST /api/v1/mail/unsubscribe`，5 类可选偏好，挂载不自动退订防扫描器误触发，严格保护安全/核心账单邮件）。契约 231 ops / 225 V1 匹配 / 0 缺失；正在同步 `VERSION=1.2.6`、21 份站长手册并推进 PR → CI → 合并清理非 `main` 分支 → Release `v1.2.6`。
+## 2026-12-28 · v1.2.7 合并交付候选 R2
+
+本地追加六份权利说明、逐版本依赖清单、仓库外保全与恢复核对工具，接入原生包和 Docker 编排及镜像构建。无业务代码或迁移追加改动。项目保持现有可见性。商标、登记及商业授权由站长处理。
+
+- python scripts/rights-inventory.py 通过，重复生成后清单一致。初次检测发现 Dockerfile 已变化，复核新增随附文件后更新清单。32 个 Go 模块，601 个锁定 npm 包版本；其中 129 个未取样，13 个安装项未取到独立文本。仍须核对实际分发物、运行时与系统镜像。
+- python scripts/rights-evidence.py 已在基线 c9128de 验证 Git 对象恢复与标签核对。完整快照为私有材料，不随包分发。见 docs/rights-workflow.md。发布后在站长设备再次执行。
+- 待 Windows、真实 Docker 及远端发布流程复验。不得将清单通过解释为商业分发审批。
+
+## 2026-12-28 · v1.2.7 本地补丁候选
+
+基于 main 的 c9128de。未推送、未发布，未改数据库迁移或历史法律文件。更新部署时需同时更新官网、控制台、运营后台、后端与 product/legal。已有自定义文档请逐份对比，核实退款期限和条件，审定后另发新版本，禁止自动群发。
+
+- 修正邮箱已验证但原注册页误报过期的问题。保持刷新函数稳定，会话临时不可读时重试，不重复消费成功的验证凭据。
+- 法律预览与发布共用服务端变量和文档版本。允许保存含示例邮箱的草稿，拦截正式发布，标注旧快照问题。修订条款、数据处理、服务等级和退款模板。配置读取出错时中止发布和工单巡检。
+- 状态汇总与明细按同一数据源显示，移除固定延迟和额外行。补齐更新日志、升级与回退说明。Schema 仍为 v13。
+- 本地 Go 1.24.11，pnpm 10.7.1。隔离 PostgreSQL、Redis、Mailpit 同环境完成迁移、冒烟和重复种子导入。go vet ./...、go build ./...、go test -race -count=1 -v ./... 通过，32 包、209 个顶级测试、326 条通过记录（含子测试），零跳过。M0 生产配置保护及 M0–M2 指定集成共 24 条通过记录。
+- qa/validate.py、路由 225/225、静态审查（0 阻断、20 条 FIXTURE_REF 人工复核）、升级沙箱、离线手册、Docker 编排包生成通过。三端 lint、类型检查、构建通过。Node 17 项、原前端回归 14 项通过。新增 node tests/e2e/v127-patch.mjs --all 使用本地构建及合成响应，覆盖激活重试、法律编辑器、状态页与两种宽度的官网页面。
+- 初次独立连接临时数据库失败，已改在同一隔离环境重跑。首次退款变量清单校验失败已补齐。构建工具遥测请求被拦截，后续离线验证使用本地静态文件。后续构建设 ASTRO_TELEMETRY_DISABLED=1。
+- 待正式流水线、Docker 实机及真实第三方联调。发布前依正式 main 重新制品并核验，禁止直接拿源码补丁覆盖站点。
+
+> **历史记录（2026-12-28，v1.2.6 正式版发布流水线，分支 `feat/v1.2.6-upgrade-rbac-footer-qr`，`ExpectedSchema=13`）**：基于 `main`（`b370cf08289fe3f748a57a9794a468310a4910bf`，Tag `v1.2.5`）完成全部 6 项用户确认需求并经独立验证者 `qa-v126` 两轮实机 Playwright 验收裁决 **GO**（36 个 Go 文件 0 真实 `gofmt` 差异、0 `pageerror`、0 未解释 `console.error`、`admin-general-super-r2` `topDelta=0`、`admin-navigation-qr-r2` `img/btn/input topDelta=0`）：1）**Docker GitHub Release 新版本检测 + 一键保留数据升级命令**（不挂载 `docker.sock`，默认直连 `Techshrr/Linketic` Releases，宝塔/1Panel/Linux 三标签命令卡）；2）**超管可调分级后台会话离线时长 + RBAC 严格分离**（`60/30/8` 默认可配，收紧 `PUT /api/v1/staff/captcha` 仅超管可写并补前端 `canEdit`，`rbac_separation_test.go` 覆盖 5 类员工 × 15 个超管写接口全 `403`）；3）**页脚 0/1/2 自适应二维码预留位**（迁移 `012_footer_qr_brand_assets.sql`，后台上传/预览/移除，官网 0 隐藏零占位 / 1 单码均衡 / 2 双码并排 + 白底护扫码 + 坏图降级）；4）**工单客户未回复提醒 + 到期自动关闭 + 后台可配置 + 42 套邮件模板**（迁移 `013_ticket_auto_close_lifecycle.sql`，`TicketLifecycleWorker` 每分钟巡检，新增 `ticket_reply_reminder`/`ticket_auto_closed` 模板，隔离 PG 16 + Mailpit 129/129 全过）；5）**跨设备邮件激活自动同步 + 刷新不丢等待页**（`watch_token` + 防邮箱枚举 `decoy` + `POST /api/v1/auth/email/verify-status` 单次消费 + `sessionStorage` + `BroadcastChannel`）；6）**RFC 8058 一键退订邮件 + 页脚退订链接 + 公开退订确认页**（`POST /api/v1/mail/unsubscribe`，5 类可选偏好，挂载不自动退订防扫描器误触发，严格保护安全/核心账单邮件）。契约 231 ops / 225 V1 匹配 / 0 缺失；正在同步 `VERSION=1.2.6`、21 份站长手册并推进 PR → CI → 合并清理非 `main` 分支 → Release `v1.2.6`。
 
 > **历史记录（2026-12-28，v1.2.5 正式版已发布，PR #18 / `main` @ `b370cf08289fe3f748a57a9794a468310a4910bf`）**：PR #18 CI（`52235897879`）与 `main` CI（`52236248334`）双 3/3 通过，已发布 Release `v1.2.5`（含原生包、Docker 三路线编排包、镜像归档、离线手册与统一 `SHA256SUMS`），非 `main` 分支已全量清理。
 

@@ -3,6 +3,67 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 
 const RELEASES = [
   {
+    version: "v1.2.7 · 2026-12-28",
+    tone: "ok" as const,
+    icon: "ok" as const,
+    title: "注册激活、法律文档与服务状态",
+    items: [
+      "修复跨设备激活后注册页可能误报过期的问题，工单配置读取失败时暂停自动巡检。",
+      "法律文档预览与发布使用同一组已保存参数，修正部分模板的重复用词。",
+      "服务状态汇总与明细统一统计，区分存储配置与队列积压检查。",
+    ],
+  },
+  {
+    version: "v1.2.6 · 2026-12-28",
+    tone: "ok" as const,
+    icon: "ok" as const,
+    title: "跨设备激活、工单提醒与邮件订阅",
+    items: [
+      "在手机上验证邮箱后，发起注册的浏览器可以自动同步激活结果。",
+      "新增工单待回复提醒和自动关闭通知。可通过邮件中的退订链接管理可选通知。",
+    ],
+  },
+  {
+    version: "v1.2.5 · 2026-12-28",
+    tone: "ok" as const,
+    icon: "ok" as const,
+    title: "结账方式与法律中心",
+    items: [
+      "新增支付宝和微信支付支持，实际可选渠道以结账页为准。",
+      "改进法律文件加载和官网导航，减少页面加载过程中出现的占位文字。",
+    ],
+  },
+  {
+    version: "v1.2.4 · 2026-12-28",
+    tone: "ok" as const,
+    icon: "ok" as const,
+    title: "结账与账号切换体验",
+    items: [
+      "改进套餐选择在登录、注册和账号切换后的恢复流程。",
+      "优化控制台和管理后台的加载占位布局。",
+    ],
+  },
+  {
+    version: "v1.2.3 · 2026-12-28",
+    tone: "ok" as const,
+    icon: "ok" as const,
+    title: "套餐选择与数据导出",
+    items: [
+      "从定价页进入登录流程后可继续查看所选套餐。",
+      "完善个人数据导出文件的清理与失败重试。",
+    ],
+  },
+  {
+    version: "v1.2.2 · 2026-12-28",
+    tone: "ok" as const,
+    icon: "ok" as const,
+    title: "定价页与深色主题",
+    items: [
+      "统一套餐卡片的价格和按钮位置，优化暗色模式与移动端浏览体验。",
+      "调整控制台侧栏和访问统计地图交互。",
+    ],
+  },
+  {
     version: "v1.2.1 · 2026-12-27",
     tone: "ok" as const,
     icon: "ok" as const,

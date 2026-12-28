@@ -446,6 +446,37 @@ func decodeOperationsJSON(valBytes []byte, defaults OperationsValue) OperationsV
 	return v
 }
 
+// LoadOperationsStrict 用于会产生副作用的巡检。仅未初始化或旧版本缺字段时继承默认值。
+func (s *Service) LoadOperationsStrict(ctx context.Context) (OperationsValue, error) {
+	if s == nil || s.Pool == nil {
+		return OperationsValue{}, errors.New("工单配置服务不可用")
+	}
+	raw, _, _, _, exists, err := s.loadRow(ctx, KeyOperations)
+	if err != nil {
+		return OperationsValue{}, err
+	}
+	v := s.defaultOperations()
+	if !exists {
+		return v, ValidateOperations(v)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		return OperationsValue{}, errors.New("工单配置不是有效对象")
+	}
+	for key, value := range fields {
+		if strings.HasPrefix(key, "tickets_") && string(value) == "null" {
+			return OperationsValue{}, errors.New("工单配置包含空值")
+		}
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return OperationsValue{}, err
+	}
+	if _, ok := fields["tickets_reminder_hours"]; !ok && v.TicketsAutoCloseDays == 1 {
+		v.TicketsReminderHours = 12
+	}
+	return v, ValidateOperations(v)
+}
+
 func (s *Service) LoadOperations(ctx context.Context) (OperationsValue, int, *time.Time) {
 	v := s.defaultOperations()
 	valBytes, _, ver, ts, exists, err := s.loadRow(ctx, KeyOperations)

@@ -40,26 +40,6 @@ func (w *TicketLifecycleWorker) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (w *TicketLifecycleWorker) loadOps(ctx context.Context) settings.OperationsValue {
-	if w.Settings != nil {
-		ops, _, _ := w.Settings.LoadOperations(ctx)
-		return ops
-	}
-	return settings.OperationsValue{
-		TicketsEnabled:          true,
-		TicketsRateLimitPer10m:  15,
-		TicketsDefaultPriority:  "normal",
-		TicketsAutoCloseEnabled: true,
-		TicketsAutoCloseDays:    7,
-		TicketsReminderEnabled:  true,
-		TicketsReminderHours:    48,
-		TicketsNotifyCreated:    true,
-		TicketsNotifyReplied:    true,
-		TicketsNotifyResolved:   true,
-		TicketsNotifyAutoClosed: true,
-	}
-}
-
 func (w *TicketLifecycleWorker) ticketActionURL(ticketID uuid.UUID) string {
 	base := strings.TrimRight(strings.TrimSpace(w.AppOrigin), "/")
 	if base == "" {
@@ -144,7 +124,10 @@ func insertSystemTicketComment(ctx context.Context, pgtx pgx.Tx, ticketID uuid.U
 
 // ProcessOnce 执行一轮工单生命周期巡检（先到期自动关闭，再超时未回复提醒）。
 func (w *TicketLifecycleWorker) ProcessOnce(ctx context.Context) (reminded int, closed int, err error) {
-	ops := w.loadOps(ctx)
+	ops, err := w.Settings.LoadOperationsStrict(ctx)
+	if err != nil {
+		return 0, 0, fmt.Errorf("巡检读取工单配置失败: %w", err)
+	}
 	now := w.now()
 
 	autoCloseEnabled := ops.TicketsAutoCloseEnabled && ops.TicketsAutoCloseDays >= 1

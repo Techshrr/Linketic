@@ -393,13 +393,24 @@ function main() {
   writeLF(path.join(STAGE_DIR, "README-Docker三种部署入口.md"), buildTopReadme());
 
   // 安全审计：阻止任何 .env、私钥、docker.sock、basic_auth 进入发行包
+  const notices = "LICENSE COPYRIGHT NOTICE THIRD-PARTY-NOTICES.md TRADEMARK-POLICY.md COMMERCIAL-LICENSE.md".split(" ");
+  for (const file of notices) {
+    fs.copyFileSync(path.join(ROOT, file), path.join(STAGE_DIR, file));
+  }
+  const src = path.join(ROOT, "compliance");
+  const textFiles = fs.readdirSync(src).filter(f => /^texts-\d+\.txt$/.test(f));
+  if (!textFiles.length) throw new Error("缺少第三方声明正文");
+  fs.mkdirSync(path.join(STAGE_DIR, "compliance"), { recursive: true });
+  for (const name of ["components.tsv", "inventory.json", ...textFiles]) {
+    fs.copyFileSync(path.join(src,name), path.join(STAGE_DIR, "compliance", name));
+  }
   assertSafeBundle(STAGE_DIR);
 
   // 扁平打包 bundle tar.gz：解压至 /opt/linketic-docker 后直接可见 bt/、linux/、1panel/，无需 --strip-components=1
   if (fs.existsSync(BUNDLE_TAR)) fs.rmSync(BUNDLE_TAR, { force: true });
   execFileSync(
     "tar",
-    ["-czf", BUNDLE_TAR, "-C", STAGE_DIR, "bt", "linux", "1panel", "README-Docker三种部署入口.md"],
+    ["-czf", BUNDLE_TAR, "-C", STAGE_DIR, "bt", "linux", "1panel", "README-Docker三种部署入口.md", ...notices, "compliance"],
     { stdio: "inherit" },
   );
 

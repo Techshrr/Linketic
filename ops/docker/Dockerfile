@@ -68,6 +68,8 @@ WORKDIR /app
 COPY --from=go-builder --chown=linketic:linketic /out/bin/ /app/bin/
 COPY --from=caddy-bin /usr/bin/caddy /usr/local/bin/caddy
 
+COPY --chown=linketic:linketic LICENSE COPYRIGHT NOTICE THIRD-PARTY-NOTICES.md TRADEMARK-POLICY.md COMMERCIAL-LICENSE.md /app/rights/
+COPY --chown=linketic:linketic compliance/components.tsv compliance/inventory.json compliance/texts-*.txt /app/rights/compliance/
 COPY --chown=linketic:linketic apps/web/dist/ /app/static-src/web/
 COPY --chown=linketic:linketic apps/dashboard/dist/ /app/static-src/dashboard/
 COPY --chown=linketic:linketic apps/admin/dist/ /app/static-src/admin/

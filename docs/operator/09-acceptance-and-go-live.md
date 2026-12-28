@@ -1,6 +1,6 @@
 # 09 · 小范围验收与正式开放清单
 
-> **适用版本**：Linketic v1.2.6  
+> **适用版本**：Linketic v1.2.7\
 > **前提条件**：已完成安装、首位管理员登录与基础烟雾验证  
 > **操作账号**：站长本人 + 法务/业务负责人  
 > **目标机器**：浏览器 + 服务器（执行 `release-gate`）  
@@ -31,7 +31,7 @@
 | 2 | `privacy` | 隐私政策 | `operator`、`address`、`privacy_contact`、`purpose_basis_table`、`rights_process`、`vendor_register`、`children_terms`、`effective_date`、`version` | `/legal/privacy` |
 | 3 | `aup` | 可接受使用政策 | `operator`、`abuse_url`、`appeal_url`、`limits_url`、`effective_date`、`version` | `/legal/aup` |
 | 4 | `abuse` | 滥用与违规举报政策 | `operator`、`abuse_contact`、`abuse_url`、`appeal_url`、`regional_notice`、`effective_date`、`version` | `/legal/abuse` |
-| 5 | `billing` | 计费与退款政策 | `operator`、`billing_contact`、`pricing_url`、`refund_rules`、`downgrade_terms`、`effective_date`、`version` | `/legal/billing` |
+| 5 | `billing` | 计费与退款政策 | `operator`、`billing_contact`、`pricing_url`、`refund_rules`、`refund_window`、`downgrade_terms`、`effective_date`、`version` | `/legal/billing` |
 | 6 | `cookies` | Cookie 与存储说明 | `operator`、`privacy_contact`、`cookie_inventory`、`preferences_url`、`effective_date`、`version` | `/legal/cookies` |
 | 7 | `dpa` | 数据处理协议（DPA） | `operator`、`customer`、`contract_reference`、`processing_schedule`、`vendor_register`、`incident_terms`、`audit_terms`、`effective_date`、`version` | `/legal/dpa` |
 | 8 | `retention` | 数据保留与删除政策 | `operator`、`privacy_contact`、`privacy_url`、`retention_table`、`effective_date`、`version` | `/legal/retention` |

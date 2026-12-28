@@ -98,7 +98,6 @@ func (s *Service) HandlePublicStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 2. 控制面 API 组件
-	apiLat := int64(1)
 	apiStatus := "operational"
 	apiDetail := "核心接口服务正常响应"
 	if maintenanceMode {
@@ -106,11 +105,10 @@ func (s *Service) HandlePublicStatus(w http.ResponseWriter, r *http.Request) {
 		apiDetail = "站点当前处于维护模式"
 	}
 	apiComp := StatusComponent{
-		Key:       "core_api",
-		Name:      "控制面 API",
-		Status:    apiStatus,
-		LatencyMs: &apiLat,
-		Detail:    apiDetail,
+		Key:    "core_api",
+		Name:   "控制面 API",
+		Status: apiStatus,
+		Detail: apiDetail,
 	}
 
 	// 3. Redis 实时 Ping
@@ -126,7 +124,7 @@ func (s *Service) HandlePublicStatus(w http.ResponseWriter, r *http.Request) {
 			lat := probeLatencyMs(time.Since(start))
 			redisComp.Status = "operational"
 			redisComp.LatencyMs = &lat
-			redisComp.Detail = "缓存与边缘同步通道正常"
+			redisComp.Detail = "Redis 连接正常"
 		} else {
 			lat := probeLatencyMs(time.Since(start))
 			redisComp.Status = "degraded"
@@ -159,7 +157,7 @@ func (s *Service) HandlePublicStatus(w http.ResponseWriter, r *http.Request) {
 	} else if strings.TrimSpace(s3Cfg.Endpoint) != "" && strings.TrimSpace(s3Cfg.Bucket) != "" &&
 		strings.TrimSpace(s3Cfg.AccessKey) != "" && strings.TrimSpace(s3Cfg.SecretKey) != "" {
 		storageComp.Status = "operational"
-		storageComp.Detail = "私有对象存储配置就绪"
+		storageComp.Detail = "存储配置已填写，未执行文件读写测试"
 	}
 
 	// 5. 异步队列 Worker 活跃/积压健康度
@@ -186,7 +184,7 @@ func (s *Service) HandlePublicStatus(w http.ResponseWriter, r *http.Request) {
 			degraded = true
 		} else {
 			workerComp.Status = "operational"
-			workerComp.Detail = fmt.Sprintf("异步队列运行正常（待处理 %d 项）", duePending)
+			workerComp.Detail = fmt.Sprintf("未发现任务积压（待处理 %d 项），未探测工作进程心跳", duePending)
 		}
 	}
 
@@ -238,7 +236,7 @@ func (s *Service) HandlePublicStatus(w http.ResponseWriter, r *http.Request) {
 	overall := "operational"
 	if maintenanceMode {
 		overall = "maintenance"
-	} else if degraded {
+	} else if degraded || storageComp.Status != "operational" {
 		overall = "degraded"
 	}
 

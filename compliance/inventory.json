@@ -1,0 +1,28 @@
+{
+  "inputs": {
+    "go.mod": "6e67ae902feefff9b0450e6fbafe15b3a79186045a7cdd3317b94729f38c556d",
+    "go.sum": "42bb1865450fda96f5ef98d5e1b9ad7b2ac698d3710d6997c5ef4744951ec019",
+    "pnpm-lock.yaml": "f70e021541b4266d18af5fdd687e8794c5e6fa736032035d90e62067e8b18923",
+    "pnpm-workspace.yaml": "08d75840c97ab0e72d1d9b5b84a17e47a2e06cb159a5fbec5ee0a6a56682dad7",
+    "package.json": "ffb8fba86b31c84d8cc0172a6e7f5243519a761c99a838e3e829aed5a757d49a",
+    "ops/docker/Dockerfile": "3a2fbb66c5056bbaa63d3466f666bb214010305942bcc5ae82b6d5779ae2cbc7",
+    "ops/docker/base/docker-compose.base.yml": "3d4ffbc5ff08ddea81479fc4e2b78ce979ae4412e401351feebe1e18b7c76077",
+    "docker-compose.yml": "9bd3dfb65f9377e4cd0b7bc32a3babeff7e10338d3c193c368bb661905c12491",
+    "apps/admin/package.json": "7e72449f089f0a11514b5e884d7917dd0823e3fbe5259b6d35a473b431d50e1a",
+    "apps/dashboard/package.json": "401d617b484ca510482c915e771a9c838cd05c05dc87d26c05fdb1d853511fbb",
+    "apps/web/package.json": "f5c387103607ba47ac8e924f89300d2a726e6ff33c9925f2829afd038571460f",
+    "packages/api-client/package.json": "00fa5248e2338ec20427bade8413caa4b1d99299d2c9fe1eafee31a448993e7d",
+    "packages/ui/package.json": "8af70590b3f249442c6b4c94a2e994b94357658939e59ab2db051701d7b52867"
+  },
+  "outputs": {
+    "components.tsv": "b5f695ca6bc2a4379e574f177d5e323d44929ff0ff8281d851987fde4301fbbf",
+    "texts-01.txt": "684e3c47173fcb43921b6c9e673423f7e49b8b0f80fb1499fffb033e34c5be8b",
+    "texts-02.txt": "c2098564bacc039bada7cb9478fea354022a7ba0eeac19d5319575d5414dcc0f",
+    "texts-03.txt": "0b3c4685c292f928f1f5d01e6b00a1346e4cb15dc4fcdf5a4c00f2ede6fb38a3"
+  },
+  "go": 32,
+  "npm": 601,
+  "installed": 472,
+  "texts": 212,
+  "missing": 13
+}

@@ -27,6 +27,9 @@ var legalDraftMarkers = []struct {
 	{token: "运营主体地址待完善", label: "运营主体地址待完善"},
 }
 
+var legalVariable = regexp.MustCompile(`\{\{[a-zA-Z0-9_]+\}\}`)
+var exampleContact = regexp.MustCompile(`(?i)@([a-z0-9-]+\.)*example\.(com|org|net)($|[^a-z0-9.-]|\.($|[^a-z0-9-]))`)
+
 var legalVersionRe = regexp.MustCompile(`^v?(\d+)\.(\d+)$`)
 
 // ValidateLegalPublishContent 在法律文档正式发布前拦截草稿词、裸占位符及未填写的主体字段。
@@ -35,6 +38,9 @@ func ValidateLegalPublishContent(renderedMD string) error {
 		return errors.New("法律文档正文不能为空，无法正式发布。")
 	}
 	var hits []string
+	if exampleContact.MatchString(renderedMD) {
+		hits = append(hits, "示例邮箱")
+	}
 	for _, m := range legalDraftMarkers {
 		if strings.Contains(renderedMD, m.token) {
 			hits = append(hits, m.label)

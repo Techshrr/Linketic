@@ -999,6 +999,7 @@ interface LegalVariables {
   regional_notice: string;
   jurisdiction: string;
   refund_window: string;
+  refund_rules: string;
   retention_days: string;
   sla_target: string;
 }
@@ -1036,7 +1037,10 @@ const LEGAL_DRAFT_MARKERS = [
 ] as const;
 
 function detectDraftMarkers(markdown: string): string[] {
-  return LEGAL_DRAFT_MARKERS.filter((marker) => markdown.includes(marker));
+  const hits: string[] = LEGAL_DRAFT_MARKERS.filter((marker) => markdown.includes(marker));
+  if (/@(?:[a-z0-9-]+\.)*example\.(?:com|org|net)(?![a-z0-9-]|\.[a-z0-9-])/i.test(markdown)) hits.push("示例邮箱");
+  if (markdown.includes("{{") || markdown.includes("}}")) hits.push("未替换变量");
+  return hits;
 }
 
 function renderSafeMarkdownPreview(md: string): string {
@@ -1107,7 +1111,8 @@ const LEGAL_VAR_LABELS: Array<{ key: keyof LegalVariables; label: string }> = [
   { key: "support_contact", label: "客服支持邮箱" },
   { key: "regional_notice", label: "地区说明" },
   { key: "jurisdiction", label: "适用法律与管辖地" },
-  { key: "refund_window", label: "退款窗口期" },
+  { key: "refund_window", label: "退款申请期限（按实际政策填写）" },
+  { key: "refund_rules", label: "退款条件与折算方式" },
   { key: "retention_days", label: "保留天数说明" },
   { key: "sla_target", label: "可用性目标" },
 ];
@@ -1129,6 +1134,7 @@ export function LegalSettingsPage() {
     regional_notice: "",
     jurisdiction: "",
     refund_window: "",
+    refund_rules: "",
     retention_days: "",
     sla_target: "",
   });
@@ -1149,7 +1155,7 @@ export function LegalSettingsPage() {
   const query = useQuery({
     queryKey: ["staff", role ?? "anon", "settings-legal"],
     queryFn: () =>
-      staffFetch<{ variables: LegalVariables; docs: LegalDocView[]; version: number; updated_at?: string }>(
+      staffFetch<{ variables: LegalVariables; render_variables?: Record<string, string>; published_warnings?: Record<string, string>; docs: LegalDocView[]; version: number; updated_at?: string }>(
         "/api/v1/staff/settings/legal",
       ),
     enabled: Boolean(staff),
@@ -1175,7 +1181,17 @@ export function LegalSettingsPage() {
     setFeedback(null);
   }, [activeDoc?.slug]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const draftWarnings = useMemo(() => detectDraftMarkers(docMarkdown), [docMarkdown]);
+  const previewMarkdown = useMemo(() => {
+    // 正式保存读取已保存的主体参数，文档版本始终取编辑器的版本号。
+    const values: Record<string, string> = {
+      ...(query.data?.render_variables ?? query.data?.variables),
+      version: docVersion.trim() || "v1.0",
+    };
+    return docMarkdown.replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, (raw, key: string) =>
+      Object.hasOwn(values, key) && values[key] ? values[key] : raw,
+    );
+  }, [docMarkdown, docVersion, query.data]);
+  const draftWarnings = useMemo(() => detectDraftMarkers(previewMarkdown), [previewMarkdown]);
   const missingEntityWarning = useMemo(() => {
     const addr = (varsDraft.registered_address ?? "").trim();
     const jur = (varsDraft.jurisdiction ?? "").trim();
@@ -1219,13 +1235,7 @@ export function LegalSettingsPage() {
     }
   };
 
-  const previewHtml = useMemo(() => {
-    let md = docMarkdown;
-    for (const [k, v] of Object.entries(varsDraft)) {
-      if (v.trim()) md = md.replaceAll(`{{${k}}}`, v);
-    }
-    return renderSafeMarkdownPreview(md);
-  }, [docMarkdown, varsDraft]);
+  const previewHtml = useMemo(() => renderSafeMarkdownPreview(previewMarkdown), [previewMarkdown]);
 
   const handleSaveVars = async (e: FormEvent) => {
     e.preventDefault();
@@ -1251,7 +1261,7 @@ export function LegalSettingsPage() {
 
   const handleSaveDoc = async (e: FormEvent) => {
     e.preventDefault();
-    if (!activeDoc || !canEdit) return;
+    if (!activeDoc || !canEdit || loadingDefault || (docPublished && draftWarnings.length > 0)) return;
     setSaving(true);
     setFeedback(null);
     try {
@@ -1363,6 +1373,7 @@ export function LegalSettingsPage() {
                   key={d.slug}
                   type="button"
                   data-active={selectedSlug === d.slug ? "true" : undefined}
+                  disabled={loadingDefault || saving}
                   onClick={() => setSelectedSlug(d.slug)}
                   className="adm-doc-tab"
                 >
@@ -1371,7 +1382,7 @@ export function LegalSettingsPage() {
                     style={{ background: d.published ? "var(--tone-green-dot)" : "var(--control)" }}
                     aria-hidden="true"
                   />
-                  <span>{d.title}</span>
+                  <span>{d.title}{query.data?.published_warnings?.[d.slug] ? " · 已发布版本待检查" : ""}</span>
                 </button>
               ))}
             </div>
@@ -1379,6 +1390,11 @@ export function LegalSettingsPage() {
             {activeDoc ? (
               <form className="grid gap-5 lg:grid-cols-2" onSubmit={handleSaveDoc} noValidate>
                 <section className="adm-panel space-y-4 p-5">
+                  {query.data?.published_warnings?.[activeDoc.slug] && (
+                    <Alert tone="warn" title="官网已发布版本仍有待处理内容">
+                      {query.data.published_warnings[activeDoc.slug]} 请核对后递增版本发布，保存草稿不会更新官网。
+                    </Alert>
+                  )}
                   {draftWarnings.length > 0 ? (
                     <Alert tone="warn" title="检测到草稿或占位词条">
                       当前正文包含：{draftWarnings.map((w) => `「${w}」`).join("、")}。建议清理并核对主体参数后再正式发布。
@@ -1478,7 +1494,7 @@ export function LegalSettingsPage() {
                   </Field>
                   {canEdit ? (
                     <div className="flex justify-end border-t border-[var(--line)] pt-3">
-                      <Button type="submit" variant="primary" pending={saving} loadingLabel="保存中…">
+                      <Button type="submit" variant="primary" pending={saving} disabled={loadingDefault || (docPublished && draftWarnings.length > 0)} loadingLabel="保存中…">
                         {docPublished ? "保存并发布" : "保存为草稿"}
                       </Button>
                     </div>
@@ -1487,7 +1503,7 @@ export function LegalSettingsPage() {
 
         <section className="adm-panel flex flex-col overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-5 py-3">
-            <h2 className="text-sm font-semibold text-[var(--fg)]">安全实时渲染预览（含变量替换）</h2>
+            <h2 className="text-sm font-semibold text-[var(--fg)]">正文预览（使用已保存的主体参数）</h2>
             <StatusBadge tone={docPublished ? "ok" : "warn"} label={docPublished ? "将正式发布" : "审阅草稿"} />
           </div>
           <div

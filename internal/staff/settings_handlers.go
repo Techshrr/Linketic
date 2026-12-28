@@ -948,17 +948,48 @@ func (s *Service) HandleGetLegalSettings(w http.ResponseWriter, r *http.Request)
 	if !s.ensureSettings(w, r) {
 		return
 	}
-	v, ver, ts := s.Settings.LoadLegal(r.Context())
+	v, ver, ts, loadErr := s.Settings.LoadLegalStrict(r.Context())
+	if loadErr != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
 	docs, err := s.Settings.ListLegalDocs(r.Context())
 	if err != nil {
 		httpapi.WriteInternal(w, r)
 		return
 	}
+	// 仅检查正在生效的快照，草稿和已被替代的版本不应影响检查结果。
+	warnings := make(map[string]string)
+	rows, err := s.Pool.Query(r.Context(), `
+      SELECT DISTINCT ON (document) document, version, rendered_markdown
+      FROM legal_versions WHERE rendered_markdown <> ''
+      ORDER BY document, effective_at DESC, id DESC`)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var slug, ver, md string
+		if err := rows.Scan(&slug, &ver, &md); err != nil {
+			httpapi.WriteInternal(w, r)
+			return
+		}
+		if issue := settings.ValidateLegalPublishContent(md); issue != nil {
+			warnings[slug] = ver + " · " + issue.Error()
+		}
+	}
+	if rows.Err() != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
 	resp := map[string]any{
-		"variables":    v,
-		"docs":         docs,
-		"version":      ver,
-		"runtime_meta": s.Settings.BuildModuleRuntimeMeta(r.Context(), settings.KeyLegal),
+		"published_warnings": warnings,
+		"variables":          v,
+		"render_variables":   s.Settings.LegalRenderVariables(v),
+		"docs":               docs,
+		"version":            ver,
+		"runtime_meta":       s.Settings.BuildModuleRuntimeMeta(r.Context(), settings.KeyLegal),
 	}
 	if ts != nil {
 		resp["updated_at"] = ts.UTC().Format(time.RFC3339)
@@ -1016,7 +1047,12 @@ func (s *Service) HandleUpdateLegalDoc(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteBadRequest(w, r, "法律文档正文不能为空。", nil)
 		return
 	}
-	lv, _, _ := s.Settings.LoadLegal(r.Context())
+	lv, _, _, loadErr := s.Settings.LoadLegalStrict(r.Context())
+	if loadErr != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	lv.Version = ver
 	renderedMD := s.Settings.ApplyLegalVars(md, lv)
 	if input.Published {
 		if err := settings.ValidateLegalPublishContent(renderedMD); err != nil {
@@ -1201,8 +1237,16 @@ func (s *Service) HandlePublicLegalDoc(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		httpapi.WriteInternal(w, r)
+		return
+	}
 	doc, err := s.Settings.LoadLegalDoc(r.Context(), slug)
-	if err != nil || !doc.Published {
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	if !doc.Published {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"slug": slug, "published": false})
 		return
 	}
