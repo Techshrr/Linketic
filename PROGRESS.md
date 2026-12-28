@@ -10,6 +10,12 @@
 - **9 大年度节日活动页（含补充「国庆节 `national-day`」）**：`new-year`、`spring-festival`、`618`、`national-day`、`double-11`、`black-friday`、`cyber-monday`、`christmas`、`anniversary`，全部默认关闭；统一前后端 `discount_pct` 语义（折后占比 10–100%，如 80 表示 8 折省 20%）、统一 `system_settings[promo_campaigns]` 读写双兼容数组/包装对象格式，由 `settings.DefaultPromoCampaigns()` 单一源派生，支持后台一键加入官网页眉导航。
 - **Gatus 风格客户视角服务状态页与居中人机验证**：`StatusProbeWorker` 真实探测写入 `status_probe_samples`；公开 `/status` 展示客户视角核心服务与官方分发域名心跳柱状条（零内部 DB/Redis/MinIO/Outbox 泄露，零伪造绿柱/SLA），内部设施健康卡收口至运营后台总览；`CaptchaWidget` 与极验按钮居中适配桌面与移动端。
 - **契约与手册同步**：`contracts/openapi.yaml` 扩至 248 operations（242/242 V1 匹配，0 `locale`）；21 份 `docs/operator/*.md` 及 4 份离线 HTML 手册同步至 `V1.3.0 / Schema v14`。
+- **本地隔离验收（独立 QA `qa-v130` 第 2 轮裁决：`GO`，2026-12-29，提交 `c1cfd8d`）**：
+  - 隔离 PG 16 / Redis 7 / Mailpit 完成 `001`–`014` 迁移、`qa/db-smoke.sql`、双次 `cmd/seed` 与 4 个 Go 二进制构建（全退出 0）。
+  - `go test -count=1 -v ./internal/billing ./internal/staff ./internal/settings ./internal/messaging`：**68/68 PASS，0 FAIL，0 SKIP**（含 `TestMailTemplateQueueEvidence` 48+1+0 与 49 封 Mailpit 投递、`TestP0_03_And_P0_04_StripeCheckoutWebhookAndRefund`、`TestNativePaymentsIntegrationFlow`）；`-tags=integration` 5/5 PASS。
+  - 首轮 6 项 P0/P1 修复全部经真实后端 + Playwright 复验通过（0 `pageerror` / 0 `console.error` / 0 横向溢出）：`/settings/promos` 真实 UI 保存 `national-day` 返 200 并持久化、`internal/billing` 结账/退款转绿、客户 360° 余额显示 `¥50.00 · $10.00`、官网 `/promo` 3×3 整齐网格（含「国庆黄金周」）、`/status` 域名状态徽标与心跳柱严格一致（零内部设施泄露）、后台 `/users` 与 `/invoices` 1440×900 全列可见零裁切。
+  - 既有回归：`tests/e2e/v123-fe-remediation.mjs` **14/14 PASS**；`tests/e2e/v127-patch.mjs --all` **PASS**（390/1440 全 36 页 0 溢出 0 异常）。
+  - 隔离临时容器 `lk-v130-*` 已全部清理，原有 4 个 `openforum-*` 容器保持 `healthy`。
 - **尚未执行**：待用户明确授权后再推送分支、建立 PR、跟踪 CI、合并 `main`、构建发布 `v1.3.0` Release 与分支清理（生产服务器与仓库可见性 `PUBLIC` 保持不动）。
 
 ## 2026-12-28 · v1.2.7 合并交付候选 R2
