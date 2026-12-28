@@ -551,8 +551,36 @@ func (s *Service) HandleGetAdminPromos(w http.ResponseWriter, r *http.Request) {
 	if _, ok := requireAnyRole(w, r, "finance", "ops"); !ok {
 		return
 	}
-	items, ver, ts := s.loadPromoCampaignsRaw(r.Context())
-	navSet := s.promoHeaderNavSet(r.Context())
+	httpx.WriteJSON(w, http.StatusOK, s.buildAdminPromosPayload(r.Context()))
+}
+
+type updateAdminPromosInput struct {
+	Items []promoCampaignDTO `json:"items"`
+}
+
+func pruneDisabledPromoHeaderLinks(links []settings.NavLinkItem, enabledSet map[string]bool) ([]settings.NavLinkItem, []string) {
+	kept := make([]settings.NavLinkItem, 0, len(links))
+	removed := make([]string, 0)
+	seenRemoved := map[string]bool{}
+	for _, item := range links {
+		if strings.HasPrefix(item.Href, "/promo/") {
+			slug := strings.TrimPrefix(item.Href, "/promo/")
+			if !enabledSet[slug] {
+				if !seenRemoved[slug] {
+					seenRemoved[slug] = true
+					removed = append(removed, slug)
+				}
+				continue
+			}
+		}
+		kept = append(kept, item)
+	}
+	return kept, removed
+}
+
+func (s *Service) buildAdminPromosPayload(ctx context.Context) map[string]any {
+	items, ver, ts := s.loadPromoCampaignsRaw(ctx)
+	navSet := s.promoHeaderNavSet(ctx)
 	out := make([]map[string]any, 0, len(items))
 	for _, it := range items {
 		out = append(out, map[string]any{
@@ -580,14 +608,11 @@ func (s *Service) HandleGetAdminPromos(w http.ResponseWriter, r *http.Request) {
 	if ts != nil {
 		resp["updated_at"] = ts.UTC().Format(time.RFC3339)
 	}
-	httpx.WriteJSON(w, http.StatusOK, resp)
-}
-
-type updateAdminPromosInput struct {
-	Items []promoCampaignDTO `json:"items"`
+	return resp
 }
 
 // HandleUpdateAdminPromos 处理 PUT /api/v1/staff/settings/promos（仅 super_admin）。
+// 保存时若发现已关闭活动仍挂在官网页眉导航中，自动移除其直达入口并写入审计。
 func (s *Service) HandleUpdateAdminPromos(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.requireSuperAdmin(w, r)
 	if !ok {
@@ -626,11 +651,28 @@ func (s *Service) HandleUpdateAdminPromos(w http.ResponseWriter, r *http.Request
 	}
 	payloadBytes, _ := json.Marshal(merged)
 	enabledSlugs := make([]string, 0)
+	enabledSet := make(map[string]bool, len(merged))
 	for _, c := range merged {
 		if c.Enabled {
 			enabledSlugs = append(enabledSlugs, c.Slug)
+			enabledSet[c.Slug] = true
 		}
 	}
+
+	autoRemoved := make([]string, 0)
+	if s.Settings != nil {
+		chrome, _, _ := s.Settings.LoadSiteChrome(r.Context())
+		kept, removed := pruneDisabledPromoHeaderLinks(chrome.HeaderNav.Links, enabledSet)
+		if len(removed) > 0 {
+			chrome.HeaderNav.Links = kept
+			if _, _, err := s.Settings.SaveSiteChrome(r.Context(), chrome, &p.StaffID); err != nil {
+				httpapi.WriteInternal(w, r)
+				return
+			}
+			autoRemoved = removed
+		}
+	}
+
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		if _, err := pgtx.Exec(r.Context(), `
 			INSERT INTO system_settings (key, value, version, updated_by, updated_at)
@@ -643,14 +685,19 @@ func (s *Service) HandleUpdateAdminPromos(w http.ResponseWriter, r *http.Request
 		`, settingsKeyPromoCampaigns, payloadBytes, p.StaffID); err != nil {
 			return err
 		}
-		return writeStaffAudit(r.Context(), pgtx, p, "staff.settings_promos_updated", "system_settings", nil, logx.RequestIDFromContext(r.Context()),
-			map[string]any{"enabled_slugs": enabledSlugs, "count": len(merged), "super_admin_override": true})
+		facts := map[string]any{"enabled_slugs": enabledSlugs, "count": len(merged), "super_admin_override": true}
+		if len(autoRemoved) > 0 {
+			facts["auto_removed_header_nav_slugs"] = autoRemoved
+		}
+		return writeStaffAudit(r.Context(), pgtx, p, "staff.settings_promos_updated", "system_settings", nil, logx.RequestIDFromContext(r.Context()), facts)
 	})
 	if txErr != nil {
 		httpapi.WriteInternal(w, r)
 		return
 	}
-	s.HandleGetAdminPromos(w, r)
+	resp := s.buildAdminPromosPayload(r.Context())
+	resp["auto_removed_header_nav"] = autoRemoved
+	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
 type togglePromoHeaderNavInput struct {

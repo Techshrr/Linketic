@@ -879,7 +879,7 @@ func (s *Service) HandleCancelInvoice(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// HandleListPublicPromos 处理 GET /api/v1/promos（公开接口，返回所有活动摘要及实时状态）。
+// HandleListPublicPromos 处理 GET /api/v1/promos（公开接口，仅返回当前进行中的活动，绝不暴露未开启活动排期或折扣）。
 func (s *Service) HandleListPublicPromos(w http.ResponseWriter, r *http.Request) {
 	featureEnabled := settings.IsFlagEnabled(r.Context(), s.Pool, settings.FlagPromoCampaignsEnabled, true)
 	now := s.nowUTC()
@@ -889,26 +889,26 @@ func (s *Service) HandleListPublicPromos(w http.ResponseWriter, r *http.Request)
 	} else {
 		list = settings.DefaultPromoCampaigns()
 	}
-	items := make([]map[string]any, 0, len(list))
-	for _, c := range list {
-		status := settings.EvaluatePromoStatus(c, now)
-		active := featureEnabled && status == "active"
-		if !featureEnabled && status == "active" {
-			status = "inactive"
+	items := make([]map[string]any, 0)
+	if featureEnabled {
+		for _, c := range list {
+			if settings.EvaluatePromoStatus(c, now) != "active" {
+				continue
+			}
+			items = append(items, map[string]any{
+				"slug":         c.Slug,
+				"name":         c.Name,
+				"theme":        c.Theme,
+				"badge":        c.Badge,
+				"headline":     c.Headline,
+				"subheadline":  c.Subheadline,
+				"starts_at":    c.StartsAt,
+				"ends_at":      c.EndsAt,
+				"discount_pct": c.DiscountPct,
+				"status":       "active",
+				"active":       true,
+			})
 		}
-		items = append(items, map[string]any{
-			"slug":         c.Slug,
-			"name":         c.Name,
-			"theme":        c.Theme,
-			"badge":        c.Badge,
-			"headline":     c.Headline,
-			"subheadline":  c.Subheadline,
-			"starts_at":    c.StartsAt,
-			"ends_at":      c.EndsAt,
-			"discount_pct": c.DiscountPct,
-			"status":       status,
-			"active":       active,
-		})
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"enabled": featureEnabled,
@@ -916,7 +916,7 @@ func (s *Service) HandleListPublicPromos(w http.ResponseWriter, r *http.Request)
 	})
 }
 
-// HandleGetPublicPromo 处理 GET /api/v1/promos/{slug}（未知 slug 返 404，其余返 200）。
+// HandleGetPublicPromo 处理 GET /api/v1/promos/{slug}（未知 slug 返 404；未开启时仅返回脱敏状态，不泄露折扣与未公开配置）。
 func (s *Service) HandleGetPublicPromo(w http.ResponseWriter, r *http.Request) {
 	slug := strings.ToLower(strings.TrimSpace(chi.URLParam(r, "slug")))
 	if slug == "" || s.Settings == nil {
@@ -933,6 +933,20 @@ func (s *Service) HandleGetPublicPromo(w http.ResponseWriter, r *http.Request) {
 	if !featureEnabled && status == "active" {
 		status = "inactive"
 	}
+	if !active {
+		resp := map[string]any{
+			"slug":   camp.Slug,
+			"name":   camp.Name,
+			"theme":  camp.Theme,
+			"status": status,
+			"active": false,
+		}
+		if status == "upcoming" && camp.StartsAt != "" {
+			resp["starts_at"] = camp.StartsAt
+		}
+		httpx.WriteJSON(w, http.StatusOK, resp)
+		return
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"slug":         camp.Slug,
 		"name":         camp.Name,
@@ -947,8 +961,8 @@ func (s *Service) HandleGetPublicPromo(w http.ResponseWriter, r *http.Request) {
 		"ends_at":      camp.EndsAt,
 		"discount_pct": camp.DiscountPct,
 		"plan_prices":  camp.PlanPrices,
-		"status":       status,
-		"active":       active,
+		"status":       "active",
+		"active":       true,
 	})
 }
 

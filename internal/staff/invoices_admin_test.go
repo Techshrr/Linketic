@@ -61,3 +61,19 @@ func TestDefaultPromoCampaignsIncludesNationalDayParity(t *testing.T) {
 		t.Fatal("缺少 national-day 国庆节预设活动")
 	}
 }
+
+func TestPruneDisabledPromoHeaderLinks(t *testing.T) {
+	links := []settings.NavLinkItem{
+		{Label: "定价", Href: "/pricing", Visible: true},
+		{Label: "国庆特惠", Href: "/promo/national-day", Visible: true},
+		{Label: "双十一", Href: "/promo/double-11", Visible: true},
+		{Label: "帮助", Href: "/help", Visible: true},
+	}
+	kept, removed := pruneDisabledPromoHeaderLinks(links, map[string]bool{"national-day": true})
+	if len(kept) != 3 || kept[1].Href != "/promo/national-day" {
+		t.Fatalf("保留的导航项异常: %+v", kept)
+	}
+	if len(removed) != 1 || removed[0] != "double-11" {
+		t.Fatalf("自动移除的活动列表异常: %+v", removed)
+	}
+}

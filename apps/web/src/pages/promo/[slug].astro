@@ -23,9 +23,9 @@ const appOrigin = explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:
   title={`${preset.name} · Linketic`}
   description={preset.tagline}
   keywords={`Linketic,${preset.name},限时优惠,订阅折扣`}
+  noIndex={true}
   breadcrumbs={[
     { name: "首页", path: "/" },
-    { name: "年度活动", path: "/promo" },
     { name: preset.name, path: `/promo/${preset.slug}` },
   ]}
 >
