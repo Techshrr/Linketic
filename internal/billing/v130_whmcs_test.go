@@ -35,7 +35,7 @@ func TestPublicPromosAndBillingHelpers(t *testing.T) {
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
 	svc.Now = func() time.Time { return now }
 
-	// 列表返回全部 9 个默认活动（均 inactive）
+	// 列表仅返回当前 active==true 的活动；默认全关闭时返回空数组，不暴露其他未开启排期或折扣
 	listReq := httptest.NewRequest(http.MethodGet, "/api/v1/promos", nil)
 	listRec := httptest.NewRecorder()
 	svc.HandleListPublicPromos(listRec, listReq)
@@ -49,11 +49,11 @@ func TestPublicPromosAndBillingHelpers(t *testing.T) {
 	if err := json.Unmarshal(listRec.Body.Bytes(), &listResp); err != nil {
 		t.Fatal(err)
 	}
-	if len(listResp.Items) != 9 {
-		t.Fatalf("期望 9 个活动，实际 %d", len(listResp.Items))
+	if len(listResp.Items) != 0 {
+		t.Fatalf("默认无开启活动时期望返回空数组，实际 %d", len(listResp.Items))
 	}
 
-	// 新增国庆节活动 slug 返回 200 + inactive
+	// 新增国庆节活动 slug 关闭时返回 200 + inactive，且不泄露 discount_pct / plan_prices / 未公开文案
 	ndReq := httptest.NewRequest(http.MethodGet, "/api/v1/promos/national-day", nil)
 	ndCtx := chi.NewRouteContext()
 	ndCtx.URLParams.Add("slug", "national-day")
@@ -63,8 +63,12 @@ func TestPublicPromosAndBillingHelpers(t *testing.T) {
 	if ndRec.Code != http.StatusOK {
 		t.Fatalf("national-day 活动关闭时应返 200，实际 %d", ndRec.Code)
 	}
-	if !strings.Contains(ndRec.Body.String(), `"slug":"national-day"`) || !strings.Contains(ndRec.Body.String(), `"status":"inactive"`) {
-		t.Fatalf("national-day 返回异常: %s", ndRec.Body.String())
+	ndBody := ndRec.Body.String()
+	if !strings.Contains(ndBody, `"slug":"national-day"`) || !strings.Contains(ndBody, `"status":"inactive"`) || !strings.Contains(ndBody, `"active":false`) {
+		t.Fatalf("national-day 返回异常: %s", ndBody)
+	}
+	if strings.Contains(ndBody, `"discount_pct"`) || strings.Contains(ndBody, `"plan_prices"`) || strings.Contains(ndBody, `"headline"`) {
+		t.Fatalf("未开启活动不得泄露折扣或未公开配置: %s", ndBody)
 	}
 
 	// 未知 slug 返 404
@@ -76,6 +80,24 @@ func TestPublicPromosAndBillingHelpers(t *testing.T) {
 	svc.HandleGetPublicPromo(unkRec, unkReq)
 	if unkRec.Code != http.StatusNotFound {
 		t.Fatalf("未知活动 slug 应返 404，实际 %d", unkRec.Code)
+	}
+
+	// 新增通用临时专场 special 关闭时返 200 + inactive，且不泄露折扣与未公开文案
+	spReq := httptest.NewRequest(http.MethodGet, "/api/v1/promos/special", nil)
+	spCtx := chi.NewRouteContext()
+	spCtx.URLParams.Add("slug", "special")
+	spReq = spReq.WithContext(context.WithValue(spReq.Context(), chi.RouteCtxKey, spCtx))
+	spRec := httptest.NewRecorder()
+	svc.HandleGetPublicPromo(spRec, spReq)
+	if spRec.Code != http.StatusOK {
+		t.Fatalf("special 活动关闭时应返 200，实际 %d", spRec.Code)
+	}
+	spBody := spRec.Body.String()
+	if !strings.Contains(spBody, `"slug":"special"`) || !strings.Contains(spBody, `"status":"inactive"`) || !strings.Contains(spBody, `"active":false`) {
+		t.Fatalf("special 返回异常: %s", spBody)
+	}
+	if strings.Contains(spBody, `"discount_pct"`) || strings.Contains(spBody, `"plan_prices"`) || strings.Contains(spBody, `"headline"`) {
+		t.Fatalf("special 未开启时不得泄露折扣或未公开配置: %s", spBody)
 	}
 
 	// 已知但关闭的活动返 200 + active: false + status: inactive

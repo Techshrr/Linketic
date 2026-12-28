@@ -51,15 +51,16 @@ interface PromosResponse {
 }
 
 const DEFAULT_PROMO_PRESETS: PromoCampaignItem[] = [
-  { slug: "new-year", name: "元旦特惠", enabled: false, badge: "新年开门红", headline: "元旦焕新季 · 全年效率起跑", subheadline: "新老用户同享年度套餐专属礼遇", description: "覆盖专业版与商业版月付/年付，助团队快速完成新一年的链接与品牌分发升级。" },
-  { slug: "spring-festival", name: "春节狂欢", enabled: false, badge: "新春特惠", headline: "新春贺岁 · 团圆福利加码", subheadline: "限时年付折扣，稳享全年高速分发", description: "春节假期专属优惠，活动期间开通或续费指定套餐即可锁定全年特惠价。" },
-  { slug: "618", name: "618 大促", enabled: false, badge: "年中大促", headline: "618 年中盛典 · 效率工具直降", subheadline: "一年两度的主力套餐抄底窗口", description: "面向个人创作者、电商运营与出海团队的年中专属折扣方案。" },
-  { slug: "national-day", name: "国庆特惠", enabled: false, badge: "国庆限时", headline: "国庆黄金周 · 助力业务稳健增长", subheadline: "升级与续费指定套餐享专属节日折扣", description: "覆盖品牌短链、受控文件分发与团队协作，助力金秋营销与项目交付。" },
-  { slug: "double-11", name: "双十一大促", enabled: false, badge: "双11特惠", headline: "双十一狂欢 · 全站年付低价", subheadline: "解锁更多自定义域名与团队席位", description: "全年最大力度促销活动，适合集中扩容短链与文件分发配额。" },
-  { slug: "black-friday", name: "黑色星期五", enabled: false, badge: "黑五限时", headline: "黑色星期五 · 全球出海特惠", subheadline: "双币种同步直降，助力全球分发", description: "黑五限时窗口，CNY 与 USD 结算均享专属活动价格覆写。" },
-  { slug: "cyber-monday", name: "网络星期一", enabled: false, badge: "网一返场", headline: "网络星期一 · 开发者专场", subheadline: "最后返场机会，错过再等一年", description: "黑五返场日，聚焦 API 开发者与多域名商业空间。" },
-  { slug: "christmas", name: "圣诞季", enabled: false, badge: "圣诞礼遇", headline: "圣诞暖冬季 · 团队协作升级", subheadline: "年终预算消化与跨年续费优选", description: "圣诞与跨年衔接档期，支持灵活按月或按年锁定优惠。" },
-  { slug: "anniversary", name: "周年庆典", enabled: false, badge: "周年庆", headline: "平台周年庆 · 感恩回馈专场", subheadline: "致谢每一位同行创作者与团队", description: "平台周年纪念特别企划，限时开放专属折扣与权益礼遇。" },
+  { slug: "new-year", name: "元旦", enabled: false, badge: "元旦启新", headline: "新岁启程，换一个更利落的链接工作台", subheadline: "元旦活动期间，新购与续费指定方案可享限时优惠，把新一年的短链、文件与域名理得清清楚楚。", description: "适合在年初规划增长计划的个人创作者、品牌运营与研发团队。" },
+  { slug: "spring-festival", name: "春节", enabled: false, badge: "新春礼遇", headline: "辞旧迎新，开年分发更稳一步", subheadline: "新春活动期间，升级专业版与商业版享节日专属折扣，从容承接假期活动与开年发布。", description: "为品牌新春营销、资料分发与团队协作提前留足配额与域名容量。" },
+  { slug: "618", name: "618", enabled: false, badge: "618 年中特惠", headline: "年中冲刺，给推广链接与素材扩容", subheadline: "618 活动期间，精选套餐限时直降，轻松扛住大促短链跳转、活动物料下载与多渠道归因。", description: "面向电商运营、投放团队与高频分享创作者的年中扩容窗口。" },
+  { slug: "national-day", name: "国庆节", enabled: false, badge: "国庆华彩", headline: "金秋国庆，品牌分发稳稳在线", subheadline: "国庆黄金周期间，新购与续费指定套餐享限时优惠，安心守护假期活动与金秋发布。", description: "兼顾品牌形象、高可用访问与团队协作的秋季焕新礼遇。" },
+  { slug: "double-11", name: "双十一", enabled: false, badge: "双十一盛典", headline: "全年重磅，一次锁定更省心的订阅", subheadline: "双十一活动期间，多档套餐限时优惠，为下一年的推广投放与文件分享提前备好充足额度。", description: "面向成长型团队与重度内容创作者的年度低价窗口。" },
+  { slug: "black-friday", name: "黑色星期五", enabled: false, badge: "Black Friday", headline: "黑五限时，克制定价与实力同步到位", subheadline: "Black Friday 期间，人民币与美元双币种同步开放限时直降，适合出海团队与全球分发场景。", description: "全球同步开启的年度黑五优惠窗口，无复杂套路，实付价格一眼看清。" },
+  { slug: "cyber-monday", name: "网络星期一", enabled: false, badge: "Cyber Monday", headline: "返场加码，为自动化与 API 升级", subheadline: "Cyber Monday 返场优惠开启，轻松解锁更高 API 速率、更多自定义域名与更长访问统计留存。", description: "为独立开发者、技术团队与自动化工作流准备的年度返场礼遇。" },
+  { slug: "christmas", name: "圣诞节", enabled: false, badge: "冬日暖礼", headline: "岁末致谢，给常用空间续一份从容", subheadline: "圣诞季暖心回馈期间，为你的个人或团队工作空间续费锁定优惠，安心完成年终盘点与跨年切换。", description: "适合在年末整理年度资料、复盘数据并续订常用服务的创作者与团队。" },
+  { slug: "anniversary", name: "周年庆", enabled: false, badge: "周年回馈", headline: "感恩同行，共赴下一程稳健分发", subheadline: "值此品牌周年庆典，向一直信赖 Linketic 的新老用户开放限时回馈折扣，续费顺延不浪费时长。", description: "致谢每一位同行创作者、站长与研发团队的年度纪念礼遇。" },
+  { slug: "special", name: "临时专场", enabled: false, badge: "限时专场", headline: "限时专场开启，按需升级更从容", subheadline: "本期临时专场活动期间，新购与续费指定套餐享专属限时优惠，适合团队快速扩容与项目上线。", description: "面向日常版本上新、临时回馈与合作专场预留的通用活动页，随时可按需改稿启用。" },
 ];
 
 const OVERRIDE_TIERS: Array<{ tier: "lite" | "pro" | "business"; label: string }> = [
@@ -173,6 +174,7 @@ export function PromosSettingsPage() {
     pro: { cnyMonth: "", cnyYear: "", usdMonth: "", usdYear: "" },
     business: { cnyMonth: "", cnyYear: "", usdMonth: "", usdYear: "" },
   });
+  const [navLabel, setNavLabel] = useState("");
   const [saving, setSaving] = useState(false);
   const [navBusy, setNavBusy] = useState(false);
   const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
@@ -224,6 +226,7 @@ export function PromosSettingsPage() {
     setHighlights(Array.isArray(activePromo.highlights) ? [...activePromo.highlights] : []);
     setRules(Array.isArray(activePromo.rules) ? [...activePromo.rules] : []);
     setOverrides(extractOverrideDraft(activePromo));
+    setNavLabel(activePromo.badge || activePromo.name || "");
     setFeedback(null);
   }, [activePromo?.slug, query.dataUpdatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -308,15 +311,28 @@ export function PromosSettingsPage() {
     setSaving(true);
     setFeedback(null);
     try {
-      await staffFetch("/api/v1/staff/settings/promos", {
+      const resp = await staffFetch<{ auto_removed_header_nav?: string[] }>("/api/v1/staff/settings/promos", {
         method: "PUT",
         body: JSON.stringify({ items: nextItems }),
       });
       await query.refetch();
-      setFeedback({
-        tone: "ok",
-        text: `已保存「${activePromo.name}」活动配置。`,
-      });
+      const autoRemoved = Array.isArray(resp?.auto_removed_header_nav) ? resp.auto_removed_header_nav : [];
+      if (autoRemoved.includes(activePromo.slug)) {
+        setFeedback({
+          tone: "ok",
+          text: `已保存「${activePromo.name}」配置，并已自动将该活动直达链接从官网页眉导航移出。`,
+        });
+      } else if (autoRemoved.length > 0) {
+        setFeedback({
+          tone: "ok",
+          text: `已保存「${activePromo.name}」配置，并已自动移出已关闭活动的页眉直达链接（${autoRemoved.join("、")}）。`,
+        });
+      } else {
+        setFeedback({
+          tone: "ok",
+          text: `已保存「${activePromo.name}」活动配置。`,
+        });
+      }
     } catch (err) {
       setFeedback({
         tone: "danger",
@@ -339,7 +355,7 @@ export function PromosSettingsPage() {
           method: "POST",
           body: JSON.stringify({
             enabled: nextInNav,
-            label: activePromo.name,
+            label: (navLabel.trim() || activePromo.badge || activePromo.name),
           }),
         },
       );
@@ -377,7 +393,7 @@ export function PromosSettingsPage() {
   return (
     <SettingsLayout
       title="营销活动"
-      subtitle="配置 9 大年度节日促销活动页、折扣价格覆写与官网页眉推广入口"
+      subtitle="配置 9 大年度节日与 1 个通用临时专场活动页、折扣价格覆写与官网页眉直达入口"
     >
       <div className="space-y-5">
         {!canEdit ? (
@@ -402,8 +418,8 @@ export function PromosSettingsPage() {
         ) : query.isLoading ? (
           <div className="space-y-4" role="status" aria-label="正在加载营销活动">
             <span className="sr-only">正在加载…</span>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => (
                 <Skeleton key={i} width="100%" height={78} radius={12} />
               ))}
             </div>
@@ -413,8 +429,8 @@ export function PromosSettingsPage() {
           </div>
         ) : (
           <>
-            {/* 9 大年度活动选择网格 */}
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {/* 10 大活动选择网格（9 大节日 + 1 通用临时专场，桌面 5×2） */}
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-2 lg:grid-cols-5">
               {promos.map((item) => {
                 const st = getPromoStatusMeta(item);
                 const active = item.slug === activePromo.slug;
@@ -455,10 +471,24 @@ export function PromosSettingsPage() {
                       <StatusBadge tone="brand" label="已加入页眉导航" dot={false} />
                     ) : null}
                   </div>
-                  <p className="lk-mono text-xs text-[var(--muted)]">/promos/{activePromo.slug}</p>
+                  <p className="text-xs text-[var(--muted)]">
+                    直达链接：<span className="lk-mono text-[var(--fg)]">/promo/{activePromo.slug}</span>（加入页眉后访客点击直达本活动页，不展示其他活动）
+                  </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {canEdit ? (
+                    <div className="w-[144px]">
+                      <TextInput
+                        aria-label="页眉入口显示文案"
+                        maxLength={16}
+                        value={navLabel}
+                        onChange={(e) => setNavLabel(e.target.value)}
+                        placeholder="页眉显示文案"
+                        style={{ height: 32, minHeight: 32, fontSize: 12.5, padding: "0 10px" }}
+                      />
+                    </div>
+                  ) : null}
                   <Button size="sm" variant="secondary" onClick={handleCopyLink}>
                     <Icon name="copy" size="inline" />
                     <span>复制活动链接</span>
@@ -477,6 +507,8 @@ export function PromosSettingsPage() {
                       size="sm"
                       variant={activePromo.in_header_nav ? "secondary" : "primary"}
                       pending={navBusy}
+                      disabled={!activePromo.in_header_nav && !activePromo.enabled}
+                      title={!activePromo.in_header_nav && !activePromo.enabled ? "请先启用并保存该活动" : undefined}
                       onClick={() => void handleToggleHeaderNav()}
                     >
                       {activePromo.in_header_nav ? "移出页眉导航" : "一键加入官网页眉导航"}
