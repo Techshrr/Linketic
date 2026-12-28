@@ -1,6 +1,6 @@
 # 03 · 下载、验包与上传
 
-> **适用版本**：Linketic v1.2.4  
+> **适用版本**：Linketic v1.2.5  
 > **前提条件**：已选定部署路线（Docker 或原生）且本地有可访问 GitHub Release 的网络  
 > **操作账号**：Windows 本机 + FinalShell SSH（`root` 或具 `sudo` 权限的用户）  
 > **目标机器**：Windows 电脑 → Linux 服务器  
@@ -12,18 +12,18 @@
 
 ## 1. 如何区分 Release 中的不同文件
 
-打开项目官方 Release 页面（`v1.2.4`），你会看到以下几类文件。**严禁**把 GitHub 自动生成的 `Source code (zip)` 或 `Source code (tar.gz)` 当成安装包使用——那里面没有预编译的 Go 程序和构建好的前端页面。
+打开项目官方 Release 页面（`v1.2.5`），你会看到以下几类文件。**严禁**把 GitHub 自动生成的 `Source code (zip)` 或 `Source code (tar.gz)` 当成安装包使用——那里面没有预编译的 Go 程序和构建好的前端页面。
 
 | 文件名（以实际 Release 为准） | 用途 | 适用路线 |
 | --- | --- | --- |
-| `linketic-v1.2.4-linux-amd64.tar.gz` | **原生安装包 / 升级包**（含 4 个 Go 服务、`linketic-cli`、三端静态模板、`db/`、`product/`、`ops/`） | 无面板 Linux 原生 systemd / 从 v1.1.3 / v1.1.6 / v1.1.7 / v1.1.8 升级 |
-| `linketic-v1.2.4-docker-bundle.tar.gz` | **Docker 编排配置包**（含 `linux/`、`bt/`、`1panel/` 三套独立编排、含 `s3.conf` 的反代模板与 `docker-ctl.sh`） | 宝塔 / 1Panel / 无面板 Docker |
-| `linketic-v1.2.4-docker-images-amd64.tar.gz` | **Docker 预编译应用镜像归档**（`linux/amd64`，无需现场编译） | 无镜像仓库或内网环境导入 |
+| `linketic-v1.2.5-linux-amd64.tar.gz` | **原生安装包 / 升级包**（含 4 个 Go 服务、`linketic-cli`、三端静态模板、`db/`、`product/`、`ops/`） | 无面板 Linux 原生 systemd / 从 v1.1.3 / v1.1.6 / v1.1.7 / v1.1.8 升级 |
+| `linketic-v1.2.5-docker-bundle.tar.gz` | **Docker 编排配置包**（含 `linux/`、`bt/`、`1panel/` 三套独立编排、含 `s3.conf` 的反代模板与 `docker-ctl.sh`） | 宝塔 / 1Panel / 无面板 Docker |
+| `linketic-v1.2.5-docker-images-amd64.tar.gz` | **Docker 预编译应用镜像归档**（`linux/amd64`，无需现场编译） | 无镜像仓库或内网环境导入 |
 | `SHA256SUMS` / `SHA256SUMS.txt` | 官方校验摘要清单，用于确认文件完整未被篡改 | **所有路线必下** |
-| `Linketic-v1.2.4-operator-manual-zh.html` | 单文件离线手册（稳定 ASCII 资产名，双击浏览器直接打开） | 离线查阅 |
+| `Linketic-v1.2.5-operator-manual-zh.html` | 单文件离线手册（稳定 ASCII 资产名，双击浏览器直接打开） | 离线查阅 |
 | ~~`Source code (zip / tar.gz)`~~ | GitHub 自动生成的源码快照 | **站长安装请忽略** |
 
-> **提示**：任何“最新版本”入口都必须核对到固定版本号 `v1.2.4` 和对应的 `SHA256SUMS` 校验值。
+> **提示**：任何“最新版本”入口都必须核对到固定版本号 `v1.2.5` 和对应的 `SHA256SUMS` 校验值。
 
 ---
 
@@ -33,12 +33,12 @@
 
 1. **目标与当前画面**：在上传服务器前，确认下载的安装包字节完整，与 Release 公布的 `SHA256SUMS` 完全一致。
 2. **操作入口**：打开 Windows PowerShell，切换到你下载文件所在的目录（例如 `Downloads`）。
-3. **替换值说明**：如果是 Docker 路线，把 `linketic-v1.2.4-linux-amd64.tar.gz` 替换为 `linketic-v1.2.4-docker-bundle.tar.gz`。
+3. **替换值说明**：如果是 Docker 路线，把 `linketic-v1.2.5-linux-amd64.tar.gz` 替换为 `linketic-v1.2.5-docker-bundle.tar.gz`。
 4. **独立可复制命令**：
 
 ```powershell
 Set-Location "$env:USERPROFILE\Downloads"
-Get-FileHash -Algorithm SHA256 .\linketic-v1.2.4-linux-amd64.tar.gz
+Get-FileHash -Algorithm SHA256 .\linketic-v1.2.5-linux-amd64.tar.gz
 Get-Content .\SHA256SUMS
 ```
 
@@ -82,18 +82,18 @@ cd /opt/linketic-pkg && sha256sum -c SHA256SUMS
 
 1. **目标与当前画面**：当服务器本身能流畅访问 GitHub Release 时，跳过本地中转直接拉取并校验。
 2. **操作入口**：FinalShell 远端 Linux 终端（身份 `root` 或 `sudo`）。
-3. **替换值说明**：将 `<RELEASE_BASE_URL>` 替换为官方固定版本 Release 下载前缀（例如 `https://github.com/Techshrr/Linketic/releases/download/v1.2.4`）。
+3. **替换值说明**：将 `<RELEASE_BASE_URL>` 替换为官方固定版本 Release 下载前缀（例如 `https://github.com/Techshrr/Linketic/releases/download/v1.2.5`）。
 4. **独立可复制命令**：
 
 ```bash
 sudo mkdir -p /opt/linketic-pkg && cd /opt/linketic-pkg
 RELEASE_BASE="<RELEASE_BASE_URL>"
-curl -fsSL --proto '=https' --tlsv1.2 -O "${RELEASE_BASE}/linketic-v1.2.4-linux-amd64.tar.gz"
+curl -fsSL --proto '=https' --tlsv1.2 -O "${RELEASE_BASE}/linketic-v1.2.5-linux-amd64.tar.gz"
 curl -fsSL --proto '=https' --tlsv1.2 -O "${RELEASE_BASE}/SHA256SUMS"
 sha256sum -c --ignore-missing SHA256SUMS
 ```
 
-   预期输出：终端显示 `linketic-v1.2.4-linux-amd64.tar.gz: OK`。预计耗时：10–60 秒。
+   预期输出：终端显示 `linketic-v1.2.5-linux-amd64.tar.gz: OK`。预计耗时：10–60 秒。
 5. **失败排查**：
    - 下载超时：改用路线 A（Windows 下载后通过 FinalShell 上传）。
    - 提示 `No space left on device`：执行 `df -h` 检查 `/opt` 所在分区，清理无用旧包后再试。
@@ -109,7 +109,7 @@ sha256sum -c --ignore-missing SHA256SUMS
 
 ```bash
 mkdir -p /opt/linketic-pkg/extracted
-tar -xzf /opt/linketic-pkg/linketic-v1.2.4-linux-amd64.tar.gz --no-same-owner -C /opt/linketic-pkg/extracted
+tar -xzf /opt/linketic-pkg/linketic-v1.2.5-linux-amd64.tar.gz --no-same-owner -C /opt/linketic-pkg/extracted
 ls -la /opt/linketic-pkg/extracted
 ```
 
