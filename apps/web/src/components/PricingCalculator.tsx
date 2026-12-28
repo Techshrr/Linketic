@@ -731,6 +731,14 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
   const publicPlans = plans.filter((p) => p.tier !== "enterprise");
   const entPlan = plans.find((p) => p.tier === "enterprise");
 
+  // 动态计算当前币种下真实的最高年付节省百分比，绝不写死 20%
+  const maxAnnualSavePct = publicPlans.reduce((best, plan) => {
+    const pair = resolvePricePair(plan, currency);
+    if (!pair || pair.month <= 0 || pair.year >= pair.month * 12) return best;
+    const pct = Math.round(((pair.month * 12 - pair.year) / (pair.month * 12)) * 100);
+    return pct > best ? pct : best;
+  }, 0);
+
   return (
     <div className="pricing-shell">
       {/* 居中精致双控件条 */}
@@ -757,7 +765,9 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
             onClick={() => setCycle("year")}
           >
             <span>年付</span>
-            <span className="pricing-save-badge">立省 20%</span>
+            {maxAnnualSavePct > 0 ? (
+              <span className="pricing-save-badge">立省 {maxAnnualSavePct}%</span>
+            ) : null}
           </button>
         </div>
 

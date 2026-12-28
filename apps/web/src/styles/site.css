@@ -6726,6 +6726,604 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
   color: var(--fg);
 }
 
+/* -------- Gatus 风格客户视角服务状态页 -------- */
+.gatus-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.gatus-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.gatus-search {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.gatus-filter {
+  flex: 0 0 160px;
+}
+
+@media (max-width: 559px) {
+  .gatus-filter {
+    flex: 1 1 100%;
+  }
+}
+
+.gatus-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.gatus-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gatus-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+@media (max-width: 1023px) {
+  .gatus-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 639px) {
+  .gatus-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.gatus-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--inner-highlight), var(--shadow-xs);
+  transition: border-color 150ms var(--ease-out);
+}
+
+[data-theme="dark"] .gatus-card {
+  background: #141417;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .gatus-card:hover {
+    border-color: var(--line-strong);
+  }
+}
+
+.gatus-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.gatus-card-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gatus-card-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.gatus-card-detail {
+  color: var(--muted);
+}
+
+.gatus-hb-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: auto;
+}
+
+.gatus-hb-track {
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  width: 100%;
+  height: 26px;
+}
+
+.gatus-hb-bar {
+  flex: 1 1 0%;
+  min-width: 4px;
+  max-width: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: var(--surface-subtle);
+  cursor: pointer;
+  transition: opacity 120ms var(--ease-out);
+}
+
+.gatus-hb-bar.is-ok {
+  background: #10b981;
+}
+
+.gatus-hb-bar.is-warn {
+  background: #f59e0b;
+}
+
+.gatus-hb-bar.is-danger {
+  background: #ef4444;
+}
+
+.gatus-hb-bar.is-unconfigured {
+  background: #9ca3af;
+}
+
+[data-theme="dark"] .gatus-hb-bar.is-ok {
+  background: #34d399;
+}
+
+[data-theme="dark"] .gatus-hb-bar.is-unconfigured {
+  background: #52525b;
+}
+
+.gatus-hb-bar:hover,
+.gatus-hb-bar:focus-visible {
+  opacity: 0.78;
+  outline: 2px solid var(--fg);
+  outline-offset: 1px;
+}
+
+.gatus-hb-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.gatus-empty {
+  padding: 28px 20px;
+  text-align: center;
+  border: 1px dashed var(--line-strong);
+  border-radius: 14px;
+  font-size: 13.5px;
+  color: var(--muted);
+  background: var(--surface-subtle);
+}
+
+.gatus-footnote {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+/* -------- 8 大年度节日活动页（克制质感、纯中性石墨暗色兼容） -------- */
+.promo-page-wrap,
+.promo-hub-wrap {
+  padding-top: clamp(28px, 4vw, 52px);
+  padding-bottom: clamp(48px, 6vw, 84px);
+}
+
+.promo-hub-head {
+  max-width: 720px;
+  margin: 0 auto 36px;
+  text-align: center;
+}
+
+.promo-hub-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+@media (max-width: 1100px) {
+  .promo-hub-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 639px) {
+  .promo-hub-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.promo-stage {
+  --promo-accent: var(--brand);
+  --promo-tint: rgba(37, 99, 235, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.promo-theme-new-year { --promo-accent: #2563eb; --promo-tint: rgba(37, 99, 235, 0.06); }
+.promo-theme-spring-festival { --promo-accent: #b91c1c; --promo-tint: rgba(185, 28, 28, 0.06); }
+.promo-theme-618 { --promo-accent: #c2410c; --promo-tint: rgba(194, 65, 12, 0.06); }
+.promo-theme-double-11 { --promo-accent: #be123c; --promo-tint: rgba(190, 18, 60, 0.06); }
+.promo-theme-black-friday { --promo-accent: #18181b; --promo-tint: rgba(24, 24, 27, 0.06); }
+.promo-theme-cyber-monday { --promo-accent: #0f766e; --promo-tint: rgba(15, 118, 110, 0.06); }
+.promo-theme-christmas { --promo-accent: #15803d; --promo-tint: rgba(21, 128, 61, 0.06); }
+.promo-theme-anniversary { --promo-accent: #6d28d9; --promo-tint: rgba(109, 40, 217, 0.06); }
+
+[data-theme="dark"] .promo-theme-new-year { --promo-accent: #60a5fa; --promo-tint: rgba(96, 165, 250, 0.09); }
+[data-theme="dark"] .promo-theme-spring-festival { --promo-accent: #f87171; --promo-tint: rgba(248, 113, 113, 0.09); }
+[data-theme="dark"] .promo-theme-618 { --promo-accent: #fb923c; --promo-tint: rgba(251, 146, 60, 0.09); }
+[data-theme="dark"] .promo-theme-double-11 { --promo-accent: #fb7185; --promo-tint: rgba(251, 113, 133, 0.09); }
+[data-theme="dark"] .promo-theme-black-friday { --promo-accent: #e4e4e7; --promo-tint: rgba(255, 255, 255, 0.07); }
+[data-theme="dark"] .promo-theme-cyber-monday { --promo-accent: #2dd4bf; --promo-tint: rgba(45, 212, 191, 0.09); }
+[data-theme="dark"] .promo-theme-christmas { --promo-accent: #4ade80; --promo-tint: rgba(74, 222, 128, 0.09); }
+[data-theme="dark"] .promo-theme-anniversary { --promo-accent: #a78bfa; --promo-tint: rgba(167, 139, 250, 0.09); }
+
+.promo-hub-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--fg);
+  text-decoration: none;
+  box-shadow: var(--inner-highlight), var(--shadow-xs);
+  transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out);
+}
+
+[data-theme="dark"] .promo-hub-card {
+  background: #141417;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .promo-hub-card:hover {
+    border-color: var(--promo-accent);
+    background: linear-gradient(180deg, var(--promo-tint) 0%, var(--surface) 100%);
+  }
+  [data-theme="dark"] .promo-hub-card:hover {
+    background: linear-gradient(180deg, var(--promo-tint) 0%, #141417 100%);
+  }
+}
+
+.promo-hub-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.promo-hub-status {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.promo-hub-status[data-active="true"] {
+  color: #059669;
+}
+
+[data-theme="dark"] .promo-hub-status[data-active="true"] {
+  color: #34d399;
+}
+
+.promo-hub-card-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--fg);
+}
+
+.promo-hub-card-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.promo-hero-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: clamp(32px, 5vw, 56px) clamp(20px, 4vw, 48px);
+  text-align: center;
+  border: 1px solid var(--line-strong);
+  border-radius: 18px;
+  background: linear-gradient(180deg, var(--promo-tint) 0%, var(--surface) 65%);
+  box-shadow: var(--inner-highlight), var(--shadow-sm);
+}
+
+[data-theme="dark"] .promo-hero-card {
+  background: linear-gradient(180deg, var(--promo-tint) 0%, #141417 70%);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.promo-hero-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.promo-badge-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+[data-theme="dark"] .promo-badge-chip {
+  background: #1c1c21;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.promo-title {
+  margin: 0;
+  font-size: clamp(28px, 4.2vw, 44px);
+  font-weight: 750;
+  line-height: 1.18;
+  letter-spacing: -0.028em;
+  color: var(--fg);
+}
+
+.promo-subtitle {
+  margin: 0 auto;
+  max-width: 58ch;
+  font-size: 15.5px;
+  line-height: 1.65;
+  color: var(--muted);
+}
+
+.promo-countdown-box {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 10px 18px;
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+}
+
+[data-theme="dark"] .promo-countdown-box {
+  background: #1b1b1f;
+}
+
+.promo-countdown-label {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.promo-countdown-val {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--promo-accent);
+}
+
+.promo-window-note {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.promo-inactive-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  max-width: 52ch;
+}
+
+.promo-inactive-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--muted);
+}
+
+.promo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.promo-plans-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.promo-plans-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.promo-section-title {
+  margin: 0 0 4px;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--fg);
+}
+
+.promo-section-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.promo-currency-switch {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+}
+
+.promo-currency-switch button {
+  min-height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.promo-currency-switch button.is-active {
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: var(--shadow-xs);
+}
+
+.promo-plans-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+@media (max-width: 959px) {
+  .promo-plans-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.promo-plan-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--inner-highlight), var(--shadow-xs);
+}
+
+[data-theme="dark"] .promo-plan-card {
+  background: #141417;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.promo-plan-card.is-featured {
+  border-color: var(--promo-accent);
+}
+
+.promo-plan-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.promo-plan-head h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--fg);
+}
+
+.promo-save-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.14);
+  color: #059669;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+[data-theme="dark"] .promo-save-pill {
+  color: #34d399;
+}
+
+.promo-plan-price {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.promo-price-now {
+  font-size: 30px;
+  font-weight: 750;
+  color: var(--fg);
+  line-height: 1.1;
+}
+
+.promo-price-unit {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.promo-price-old {
+  font-size: 12.5px;
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.promo-info-card {
+  padding: 22px 24px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+[data-theme="dark"] .promo-info-card {
+  background: #141417;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.promo-list {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--muted);
+}
+
 /* -------- Dub.co 建筑纵向参考线（1px 贯通内容左右边界，建立精密工程秩序） -------- */
 .site-arch-rails {
   position: fixed;

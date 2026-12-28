@@ -2794,8 +2794,10 @@
 .lk-captcha-row {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   flex-wrap: nowrap;
+  width: 100%;
   min-width: 0;
   min-height: var(--control-height);
 }
@@ -2901,6 +2903,10 @@
 
 .lk-captcha-mount-wrap {
   position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
   min-height: 64px;
 }
 
@@ -2909,7 +2915,30 @@
 }
 
 .lk-captcha-mount {
-  min-height: 40px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+}
+
+.lk-captcha-mount > *,
+.lk-captcha-mount > iframe {
+  max-width: 100%;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.lk-captcha-mount .geetest_captcha,
+.lk-captcha-mount .geetest_holder,
+.lk-captcha-mount .geetest_box_wrap,
+.lk-captcha-mount .geetest_wrap,
+.lk-captcha-mount .geetest_widget,
+.lk-captcha-mount .geetest_btn {
+  width: 100% !important;
+  max-width: 100% !important;
+  margin-left: auto;
+  margin-right: auto;
 }
 
 .lk-captcha-mount-pending {

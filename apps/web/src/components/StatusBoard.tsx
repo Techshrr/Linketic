@@ -1,5 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, Skeleton, StatusBadge, type StatusTone } from "@linketic/ui";
+
+export interface HeartbeatSample {
+  status?: string;
+  latency_ms?: number | null;
+  checked_at?: string;
+  detail?: string;
+}
 
 export interface StatusComponentItem {
   id?: string;
@@ -8,18 +15,25 @@ export interface StatusComponentItem {
   label?: string;
   status?: string;
   latency_ms?: number | null;
+  avg_latency_ms?: number | null;
   detail?: string;
   message?: string;
+  heartbeats?: HeartbeatSample[];
 }
 
 export interface StatusDomainItem {
-  id: string;
+  id?: string;
+  key?: string;
   hostname: string;
-  purpose: string;
-  region: string;
-  state: string;
+  purpose?: string;
+  region?: string;
+  state?: string;
+  status?: string;
+  latency_ms?: number | null;
+  avg_latency_ms?: number | null;
   verified_at?: string | null;
   updated_at?: string | null;
+  heartbeats?: HeartbeatSample[];
 }
 
 export interface PublicStatusResponse {
@@ -27,6 +41,7 @@ export interface PublicStatusResponse {
   overall?: string;
   version?: string;
   maintenance_mode?: boolean;
+  external_status_url?: string;
   components?: StatusComponentItem[];
   domains?: StatusDomainItem[];
   custom_domains_active?: number;
@@ -36,27 +51,56 @@ export interface StatusBoardProps {
   isLocalPreview: boolean;
 }
 
+type FilterKey = "all" | "ok" | "warn" | "danger" | "unconfigured";
+
 const COMPONENT_NAME_ZH: Record<string, string> = {
-  api: "控制面 API",
-  core_api: "控制面 API",
-  "core-api": "控制面 API",
-  control_plane: "控制面 API",
-  postgres: "PostgreSQL 数据库",
-  postgresql: "PostgreSQL 数据库",
-  database: "PostgreSQL 数据库",
-  db: "PostgreSQL 数据库",
-  redis: "Redis 缓存",
-  cache: "Redis 缓存",
-  storage: "对象存储",
-  s3: "对象存储",
-  object_storage: "对象存储",
-  minio: "对象存储",
-  worker: "后台异步队列",
-  queue: "后台异步队列",
-  async_worker: "后台异步队列",
-  edge: "边缘访客网关",
-  edge_router: "边缘访客网关",
+  "svc:web": "官网与文档",
+  web: "官网与文档",
+  "svc:app": "用户控制台",
+  app: "用户控制台",
+  dashboard: "用户控制台",
+  "svc:api": "核心接口",
+  api: "核心接口",
+  core_api: "核心接口",
+  "core-api": "核心接口",
+  control_plane: "核心接口",
+  "svc:edge": "短链边缘",
+  edge: "短链边缘",
+  edge_router: "短链边缘",
+  "svc:files": "文件分发",
+  files: "文件分发",
+  storage: "文件分发",
+  s3: "文件分发",
+  object_storage: "文件分发",
+  minio: "文件分发",
+  "svc:mail": "事务邮件",
+  mail: "事务邮件",
+  smtp: "事务邮件",
+  postgres: "核心数据服务",
+  postgresql: "核心数据服务",
+  database: "核心数据服务",
+  db: "核心数据服务",
+  redis: "高速缓存服务",
+  cache: "高速缓存服务",
+  worker: "异步任务服务",
+  queue: "异步任务服务",
+  async_worker: "异步任务服务",
 };
+
+function sanitizeExternalUrl(raw?: string): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 function formatDateTimeZh(iso: string | null | undefined): string {
   if (!iso) return "—";
@@ -73,6 +117,54 @@ function formatDateTimeZh(iso: string | null | undefined): string {
   }).format(d);
 }
 
+function formatShortTimeZh(iso: string | null | undefined): string {
+  if (!iso) return "最新采样";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return new Intl.DateTimeFormat("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(d);
+}
+
+function normalizeStatusCategory(status?: string): Exclude<FilterKey, "all"> {
+  switch ((status || "").toLowerCase()) {
+    case "operational":
+    case "ok":
+    case "healthy":
+    case "active":
+    case "configured":
+      return "ok";
+    case "degraded":
+    case "slow":
+    case "backlog":
+    case "warn":
+    case "warning":
+    case "maintenance":
+    case "pending":
+    case "verified":
+    case "issuing":
+      return "warn";
+    case "down":
+    case "error":
+    case "unhealthy":
+    case "unavailable":
+    case "suspended":
+    case "paused":
+    case "failed":
+    case "detaching":
+    case "released":
+      return "danger";
+    case "unconfigured":
+    case "disabled":
+    default:
+      return "unconfigured";
+  }
+}
+
 function mapOverallStatus(overall: string | undefined, maintenanceMode?: boolean): {
   tone: StatusTone;
   icon: "ok" | "warn" | "danger" | "pending" | "info";
@@ -83,8 +175,8 @@ function mapOverallStatus(overall: string | undefined, maintenanceMode?: boolean
     return {
       tone: "warn",
       icon: "warn",
-      label: "系统维护中",
-      reason: "平台正在执行计划内维护，部分写操作可能暂时受限",
+      label: "平台维护中",
+      reason: "正在执行计划内升级或维护，部分写操作可能暂时受限",
     };
   }
   switch ((overall || "").toLowerCase()) {
@@ -94,7 +186,7 @@ function mapOverallStatus(overall: string | undefined, maintenanceMode?: boolean
       return {
         tone: "ok",
         icon: "ok",
-        label: "当前检查项均正常",
+        label: "全部核心服务运行正常",
       };
     case "degraded":
     case "partial":
@@ -102,7 +194,7 @@ function mapOverallStatus(overall: string | undefined, maintenanceMode?: boolean
       return {
         tone: "warn",
         icon: "warn",
-        label: "部分组件性能降级或待排查",
+        label: "部分服务出现波动",
       };
     case "outage":
     case "down":
@@ -110,7 +202,7 @@ function mapOverallStatus(overall: string | undefined, maintenanceMode?: boolean
       return {
         tone: "danger",
         icon: "danger",
-        label: "核心服务异常",
+        label: "部分核心服务异常",
       };
     default:
       return {
@@ -121,7 +213,7 @@ function mapOverallStatus(overall: string | undefined, maintenanceMode?: boolean
   }
 }
 
-function mapComponentStatus(status: string | undefined): {
+function mapItemStatusBadge(status?: string): {
   tone: StatusTone;
   icon: "ok" | "warn" | "danger" | "pending" | "paused" | "info";
   label: string;
@@ -138,13 +230,22 @@ function mapComponentStatus(status: string | undefined): {
     case "backlog":
     case "warn":
     case "warning":
-      return { tone: "warn", icon: "warn", label: "降级" };
+      return { tone: "warn", icon: "warn", label: "波动" };
     case "maintenance":
       return { tone: "warn", icon: "paused", label: "维护中" };
+    case "pending":
+    case "verified":
+    case "issuing":
+      return { tone: "warn", icon: "pending", label: "配置中" };
     case "down":
     case "error":
     case "unhealthy":
     case "unavailable":
+    case "suspended":
+    case "paused":
+    case "failed":
+    case "detaching":
+    case "released":
       return { tone: "danger", icon: "danger", label: "异常" };
     case "unconfigured":
     case "disabled":
@@ -154,23 +255,23 @@ function mapComponentStatus(status: string | undefined): {
   }
 }
 
-function mapDomainPurposeZh(purpose: string): string {
-  switch (purpose.toLowerCase()) {
+function mapDomainPurposeZh(purpose?: string): string {
+  switch ((purpose || "").toLowerCase()) {
     case "short":
-      return "短链域";
+      return "短链分发";
     case "file":
-      return "文件域";
+      return "文件分发";
     case "bio":
-      return "主页域";
+      return "个人主页";
     default:
-      return purpose;
+      return purpose || "平台域名";
   }
 }
 
-function mapRegionZh(region: string): string {
-  switch (region.toLowerCase()) {
+function mapRegionZh(region?: string): string {
+  switch ((region || "").toLowerCase()) {
     case "global":
-      return "全球区域";
+      return "全球节点";
     case "cn":
       return "中国内地";
     default:
@@ -178,37 +279,113 @@ function mapRegionZh(region: string): string {
   }
 }
 
-function mapDomainState(state: string): {
-  tone: StatusTone;
-  icon: "ok" | "warn" | "danger" | "pending" | "paused";
-  label: string;
-} {
-  switch (state.toLowerCase()) {
-    case "active":
-      return { tone: "ok", icon: "ok", label: "正常分发" };
-    case "pending":
-    case "verified":
-    case "issuing":
-      return { tone: "warn", icon: "pending", label: "待验证" };
-    case "suspended":
-    case "paused":
-    case "failed":
-    case "detaching":
-    case "released":
-      return { tone: "danger", icon: "paused", label: "已停用" };
-    default:
-      return { tone: "neutral", icon: "pending", label: state };
-  }
-}
-
 function resolveComponentLabel(item: StatusComponentItem): string {
   const rawName = (item.label || item.name || "").trim();
   const key = (item.key || item.id || rawName).toLowerCase();
-  if (COMPONENT_NAME_ZH[key]) {
-    // 若后端已返回中文名称则优先保留，否则使用映射表中文
-    return /[\u4e00-\u9fa5]/.test(rawName) ? rawName : COMPONENT_NAME_ZH[key];
+  if (rawName && /[\u4e00-\u9fa5]/.test(rawName)) {
+    return rawName;
   }
-  return rawName || key || "核心组件";
+  if (COMPONENT_NAME_ZH[key]) {
+    return COMPONENT_NAME_ZH[key];
+  }
+  return rawName || key || "核心服务";
+}
+
+function computeAvgLatency(
+  explicit: number | null | undefined,
+  fallback: number | null | undefined,
+  heartbeats: HeartbeatSample[],
+): number | null {
+  if (typeof explicit === "number" && Number.isFinite(explicit) && explicit >= 0) {
+    return Math.round(explicit);
+  }
+  if (typeof fallback === "number" && Number.isFinite(fallback) && fallback >= 0) {
+    return Math.round(fallback);
+  }
+  const nums = heartbeats
+    .map((h) => h.latency_ms)
+    .filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0);
+  if (nums.length === 0) return null;
+  return Math.round(nums.reduce((a, b) => a + b, 0) / nums.length);
+}
+
+function normalizeHeartbeats(
+  rawHeartbeats: HeartbeatSample[] | undefined,
+  fallbackStatus: string | undefined,
+  fallbackLatency: number | null | undefined,
+  fallbackCheckedAt: string | null | undefined,
+  fallbackDetail?: string,
+): HeartbeatSample[] {
+  if (Array.isArray(rawHeartbeats) && rawHeartbeats.length > 0) {
+    return rawHeartbeats.slice(-45);
+  }
+  // 严禁伪造 90 条假绿柱：无历史采样时如实仅展示当前 1 条真实状态
+  return [
+    {
+      status: fallbackStatus || "unknown",
+      latency_ms:
+        typeof fallbackLatency === "number" && Number.isFinite(fallbackLatency)
+          ? fallbackLatency
+          : null,
+      checked_at: fallbackCheckedAt || undefined,
+      detail: fallbackDetail,
+    },
+  ];
+}
+
+function HeartbeatStrip({ samples }: { samples: HeartbeatSample[] }) {
+  const [hovered, setHovered] = useState<number | null>(null);
+  const activeSample = hovered !== null ? samples[hovered] : null;
+  const isAccumulating = samples.length < 5;
+
+  return (
+    <div className="gatus-hb-wrap">
+      <div className="gatus-hb-track" role="list" aria-label={`最近 ${samples.length} 次真实采样记录`}>
+        {samples.map((sample, idx) => {
+          const cat = normalizeStatusCategory(sample.status);
+          const statusLabel = mapItemStatusBadge(sample.status).label;
+          const latency =
+            typeof sample.latency_ms === "number" && Number.isFinite(sample.latency_ms)
+              ? `${Math.round(sample.latency_ms)} ms`
+              : "—";
+          const tip = `${formatShortTimeZh(sample.checked_at)} · ${statusLabel} · ${latency}`;
+          return (
+            <button
+              key={`${sample.checked_at || idx}-${idx}`}
+              type="button"
+              role="listitem"
+              className={`gatus-hb-bar is-${cat}`}
+              aria-label={tip}
+              title={tip}
+              onMouseEnter={() => setHovered(idx)}
+              onMouseLeave={() => setHovered(null)}
+              onFocus={() => setHovered(idx)}
+              onBlur={() => setHovered(null)}
+            />
+          );
+        })}
+      </div>
+      <div className="gatus-hb-meta">
+        <span>
+          {activeSample ? (
+            <strong className="lk-tabular">
+              {formatShortTimeZh(activeSample.checked_at)} · {mapItemStatusBadge(activeSample.status).label} ·{" "}
+              {typeof activeSample.latency_ms === "number" && Number.isFinite(activeSample.latency_ms)
+                ? `${Math.round(activeSample.latency_ms)} ms`
+                : "—"}
+            </strong>
+          ) : isAccumulating ? (
+            `采样积累中（当前 ${samples.length} 条记录）`
+          ) : (
+            `最近 ${samples.length} 次真实采样`
+          )}
+        </span>
+        <span className="lk-tabular">
+          {samples.length > 1 ? "较早至最新" : "最新"}
+        </span>
+      </div>
+    </div>
+  );
 }
 
 export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
@@ -216,8 +393,9 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
   const [data, setData] = useState<PublicStatusResponse | null>(null);
   const [phase, setPhase] = useState<"loading" | "ready" | "unavailable">("loading");
   const [refreshing, setRefreshing] = useState(false);
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<FilterKey>("all");
 
-  // 客户端优先按运行时 window.location.hostname 与 runtime-config 判断，避免构建期未传 PUBLIC_SITE_ORIGIN 误标本地预览
   useEffect(() => {
     const isLocalHost = (host: string): boolean => {
       const h = host.trim().toLowerCase();
@@ -236,9 +414,8 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
     if (typeof rcWebOrigin === "string" && rcWebOrigin.trim()) {
       try {
         setRuntimeLocalPreview(isLocalHost(new URL(rcWebOrigin.trim()).hostname));
-        return;
       } catch {
-        // 忽略非法 URL，保留初始值
+        // 忽略非法 URL
       }
     }
   }, []);
@@ -257,8 +434,12 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
         return;
       }
       const json = (await res.json()) as PublicStatusResponse;
-      if (!json || !Array.isArray(json.components) || !json.components.length ||
-          json.components.some((c) => !c || typeof c.status !== "string")) {
+      if (
+        !json ||
+        !Array.isArray(json.components) ||
+        json.components.length === 0 ||
+        json.components.some((c) => !c || typeof c.status !== "string")
+      ) {
         setData(null);
         setPhase("unavailable");
         return;
@@ -277,32 +458,53 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
     void loadStatus(false);
   }, [loadStatus]);
 
+  const rawComponents = Array.isArray(data?.components) ? data.components : [];
+  const rawDomains = Array.isArray(data?.domains) ? data.domains : [];
+  const externalStatusUrl = sanitizeExternalUrl(data?.external_status_url);
+  const activeCustomCount =
+    typeof data?.custom_domains_active === "number" ? data.custom_domains_active : null;
+
+  const trimmedQuery = query.trim().toLowerCase();
+
+  const filteredComponents = useMemo(() => {
+    return rawComponents.filter((comp) => {
+      const cat = normalizeStatusCategory(comp.status);
+      if (statusFilter !== "all" && cat !== statusFilter) return false;
+      if (!trimmedQuery) return true;
+      const hay = `${resolveComponentLabel(comp)} ${comp.key || ""} ${comp.detail || ""} ${comp.message || ""}`.toLowerCase();
+      return hay.includes(trimmedQuery);
+    });
+  }, [rawComponents, statusFilter, trimmedQuery]);
+
+  const filteredDomains = useMemo(() => {
+    return rawDomains.filter((dom) => {
+      const cat = normalizeStatusCategory(dom.status || dom.state);
+      if (statusFilter !== "all" && cat !== statusFilter) return false;
+      if (!trimmedQuery) return true;
+      const hay = `${dom.hostname} ${mapDomainPurposeZh(dom.purpose)} ${mapRegionZh(dom.region)}`.toLowerCase();
+      return hay.includes(trimmedQuery);
+    });
+  }, [rawDomains, statusFilter, trimmedQuery]);
+
   const overallMeta =
     phase === "ready" && data
       ? mapOverallStatus(data.overall, data.maintenance_mode)
       : {
           tone: "neutral" as StatusTone,
           icon: "pending" as const,
-          label: phase === "loading" ? "正在探测实时状态…" : "状态未知",
+          label: phase === "loading" ? "正在同步服务运行状态…" : "状态暂不可用",
           reason:
             phase === "loading"
               ? undefined
               : runtimeLocalPreview
-                ? "当前环境暂未连接控制面状态接口，请稍后刷新重试"
-                : "实时探测数据源暂时不可达，当前仅展示已确认状态，请稍后重试",
+                ? "当前环境暂未连接状态探测接口，请稍后刷新重试"
+                : "实时状态数据源暂时不可达，请稍后刷新重试",
         };
 
-  const components = Array.isArray(data?.components) ? data.components : [];
-  const domains = Array.isArray(data?.domains) ? data.domains : [];
-  const activeCustomCount =
-    typeof data?.custom_domains_active === "number" ? data.custom_domains_active : null;
-  const healthyCount = components.filter((c) => {
-    const s = (c.status || "").toLowerCase();
-    return s === "operational" || s === "ok" || s === "healthy" || s === "active" || s === "configured";
-  }).length;
+  const healthyCount = rawComponents.filter((c) => normalizeStatusCategory(c.status) === "ok").length;
   const avgLatency = (() => {
-    const nums = components
-      .map((c) => c.latency_ms)
+    const nums = rawComponents
+      .map((c) => computeAvgLatency(c.avg_latency_ms, c.latency_ms, c.heartbeats ?? []))
       .filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0);
     if (nums.length === 0) return null;
     return Math.round(nums.reduce((a, b) => a + b, 0) / nums.length);
@@ -310,7 +512,7 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
 
   return (
     <div className="status-board">
-      {/* 顶部大厂级实时状态汇总卡片 */}
+      {/* 顶部简洁状态总览横幅 */}
       <section className="status-hero-card" data-tone={overallMeta.tone} aria-live="polite">
         <div className="status-summary-head">
           <div className="status-summary-meta">
@@ -322,167 +524,151 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
             />
             <div className="status-meta-line">
               <span>
-                最近检查：
+                最近采样：
                 <strong className="lk-tabular">
                   {phase === "ready" && data?.checked_at ? formatDateTimeZh(data.checked_at) : "—"}
                 </strong>
               </span>
-              {phase === "ready" && data?.version ? (
+              {phase === "ready" && rawComponents.length > 0 ? (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span>
-                    当前版本：<code className="lk-mono">v{data.version.replace(/^v/i, "")}</code>
+                  <span className="lk-tabular">
+                    核心服务正常 <strong>{healthyCount} / {rawComponents.length}</strong>
+                  </span>
+                </>
+              ) : null}
+              {avgLatency !== null ? (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="lk-tabular">
+                    平均延迟 <strong>{avgLatency} ms</strong>
                   </span>
                 </>
               ) : null}
             </div>
           </div>
 
-          <Button
-            variant="secondary"
-            size="sm"
-            pending={refreshing || phase === "loading"}
-            loadingLabel="刷新中…"
-            onClick={() => void loadStatus(true)}
+          <div className="gatus-hero-actions">
+            {externalStatusUrl ? (
+              <a
+                href={externalStatusUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="lk-btn lk-btn-secondary lk-btn-sm"
+              >
+                <span className="lk-btn-label">前往独立探针面板</span>
+              </a>
+            ) : null}
+            <Button
+              variant="secondary"
+              size="sm"
+              pending={refreshing || phase === "loading"}
+              loadingLabel="刷新中…"
+              onClick={() => void loadStatus(true)}
+            >
+              刷新状态
+            </Button>
+          </div>
+        </div>
+
+        {/* 搜索与状态筛选栏 */}
+        <div className="gatus-toolbar">
+          <input
+            type="search"
+            className="lk-input gatus-search"
+            placeholder="搜索服务名称或分发域名…"
+            aria-label="搜索服务或域名"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <select
+            className="lk-select gatus-filter"
+            aria-label="按运行状态筛选"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as FilterKey)}
           >
-            刷新状态
-          </Button>
-        </div>
-
-        {/* 关键指标概览 strip（加载时渲染真实骨架） */}
-        <div className="status-kpi-strip">
-          <div className="status-kpi-item">
-            <span className="status-kpi-label">正常检查项</span>
-            <strong className="status-kpi-val lk-tabular">
-              {phase === "loading" ? (
-                <Skeleton width={64} height={22} />
-              ) : phase === "ready" && components.length > 0 ? (
-                `${healthyCount} / ${components.length}`
-              ) : (
-                "—"
-              )}
-            </strong>
-          </div>
-          <div className="status-kpi-item">
-            <span className="status-kpi-label">平均探测延迟</span>
-            <strong className="status-kpi-val lk-tabular">
-              {phase === "loading" ? (
-                <Skeleton width={60} height={22} />
-              ) : avgLatency !== null ? (
-                `${avgLatency} ms`
-              ) : (
-                "—"
-              )}
-            </strong>
-          </div>
-          <div className="status-kpi-item">
-            <span className="status-kpi-label">公开分发域名</span>
-            <strong className="status-kpi-val lk-tabular">
-              {phase === "loading" ? (
-                <Skeleton width={48} height={22} />
-              ) : phase === "ready" ? (
-                `${domains.length} 个`
-              ) : (
-                "—"
-              )}
-            </strong>
-          </div>
-          <div className="status-kpi-item">
-            <span className="status-kpi-label">已激活私域</span>
-            <strong className="status-kpi-val lk-tabular">
-              {phase === "loading" ? (
-                <Skeleton width={48} height={22} />
-              ) : activeCustomCount !== null ? (
-                activeCustomCount.toLocaleString("zh-CN")
-              ) : (
-                "—"
-              )}
-            </strong>
-          </div>
+            <option value="all">全部状态</option>
+            <option value="ok">正常</option>
+            <option value="warn">波动 / 维护中</option>
+            <option value="danger">异常</option>
+            <option value="unconfigured">未配置</option>
+          </select>
         </div>
       </section>
 
-      {/* 核心组件状态表 */}
-      <section className="doc-card" aria-labelledby="status-components-heading">
-        <div>
-          <h2 id="status-components-heading" className="status-section-title">核心服务组件</h2>
-          <div className="table-scroll">
-            <table className="data-grid">
-              <thead>
-                <tr>
-                  <th scope="col">组件</th>
-                  <th scope="col">实时状态</th>
-                  <th scope="col">响应延迟</th>
-                  <th scope="col">状态说明</th>
-                </tr>
-              </thead>
-              <tbody>
-                {phase === "loading" ? (
-                  <>
-                    {[0, 1, 2, 3, 4].map((idx) => (
-                      <tr key={idx}>
-                        <td><Skeleton width={120} height={15} /></td>
-                        <td><Skeleton width={72} height={22} radius={999} /></td>
-                        <td><Skeleton width={56} height={15} /></td>
-                        <td><Skeleton width="80%" height={15} /></td>
-                      </tr>
-                    ))}
-                  </>
-                ) : phase === "ready" && components.length > 0 ? (
-                  components.map((comp, idx) => {
-                    const sm = mapComponentStatus(comp.status);
-                    const latencyText =
-                      typeof comp.latency_ms === "number" && Number.isFinite(comp.latency_ms)
-                        ? `${Math.max(0, Math.round(comp.latency_ms))} ms`
-                        : "—";
-                    const desc = (comp.detail || comp.message || "").trim() || "由服务端实时探测返回";
-                    return (
-                      <tr key={comp.key || comp.id || comp.name || idx}>
-                        <td>{resolveComponentLabel(comp)}</td>
-                        <td>
-                          <StatusBadge tone={sm.tone} icon={sm.icon} label={sm.tone === "ok" && comp.key === "storage" ? "配置就绪"
-                            : sm.tone === "ok" && comp.key === "worker" ? "无积压" : sm.label} />
-                        </td>
-                        <td className="num">{latencyText}</td>
-                        <td>{desc}</td>
-                      </tr>
-                    );
-                  })
-                ) : (
-                  <>
-                    <tr>
-                      <td>控制面 API / PostgreSQL / Redis</td>
-                      <td>
-                        <StatusBadge tone="neutral" icon="pending" label="未知" />
-                      </td>
-                      <td className="num">—</td>
-                      <td>实时状态暂不可用，请稍后刷新</td>
-                    </tr>
-                    <tr>
-                      <td>对象存储 / 后台异步队列</td>
-                      <td>
-                        <StatusBadge tone="neutral" icon="pending" label="未知" />
-                      </td>
-                      <td className="num">—</td>
-                      <td>实时状态暂不可用，请稍后刷新</td>
-                    </tr>
-                  </>
-                )}
-              </tbody>
-            </table>
+      {/* 核心服务（Gatus 风格卡片网格） */}
+      <section className="gatus-section" aria-labelledby="status-components-heading">
+        <div className="gatus-section-head">
+          <div>
+            <h2 id="status-components-heading" className="status-section-title" style={{ marginBottom: 2 }}>
+              核心服务
+            </h2>
+            <p className="status-section-desc">面向访客与客户的核心在线能力，基于真实心跳采样记录呈现。</p>
           </div>
         </div>
+
+        {phase === "loading" ? (
+          <div className="gatus-grid">
+            {[0, 1, 2, 3, 4, 5].map((idx) => (
+              <div key={idx} className="gatus-card">
+                <div className="gatus-card-head">
+                  <Skeleton width={110} height={18} />
+                  <Skeleton width={56} height={22} radius={999} />
+                </div>
+                <Skeleton width={80} height={14} />
+                <Skeleton width="100%" height={26} radius={4} />
+              </div>
+            ))}
+          </div>
+        ) : phase === "unavailable" ? (
+          <div className="gatus-empty">实时状态接口暂时不可达，请稍后点击「刷新状态」重试。</div>
+        ) : filteredComponents.length === 0 ? (
+          <div className="gatus-empty">没有符合当前搜索或筛选条件的核心服务。</div>
+        ) : (
+          <div className="gatus-grid">
+            {filteredComponents.map((comp, idx) => {
+              const sm = mapItemStatusBadge(comp.status);
+              const samples = normalizeHeartbeats(
+                comp.heartbeats,
+                comp.status,
+                comp.latency_ms,
+                data?.checked_at,
+                comp.detail || comp.message,
+              );
+              const latency = computeAvgLatency(comp.avg_latency_ms, comp.latency_ms, samples);
+              const desc = (comp.detail || comp.message || "").trim();
+              return (
+                <article
+                  key={comp.key || comp.id || comp.name || idx}
+                  className="gatus-card"
+                >
+                  <div className="gatus-card-head">
+                    <h3 className="gatus-card-title">{resolveComponentLabel(comp)}</h3>
+                    <StatusBadge tone={sm.tone} icon={sm.icon} label={sm.label} />
+                  </div>
+                  <div className="gatus-card-sub">
+                    <span className="lk-tabular">
+                      平均响应：{latency !== null ? `${latency} ms` : "—"}
+                    </span>
+                    {desc ? <span className="gatus-card-detail">{desc}</span> : null}
+                  </div>
+                  <HeartbeatStrip samples={samples} />
+                </article>
+              );
+            })}
+          </div>
+        )}
       </section>
 
-      {/* 平台分发域名状态区块 */}
-      <section className="doc-card" aria-labelledby="status-domains-heading">
+      {/* 官方分发域名（Gatus 风格卡片网格） */}
+      <section className="gatus-section" aria-labelledby="status-domains-heading">
         <div className="status-domains-head">
           <div>
-            <h2 id="status-domains-heading" className="status-section-title" style={{ marginBottom: 4 }}>
-              平台分发域名状态
+            <h2 id="status-domains-heading" className="status-section-title" style={{ marginBottom: 2 }}>
+              官方分发域名
             </h2>
             <p className="status-section-desc">
-              实时同步运营后台托管的平台共享短链域、文件域与个人主页域；自定义租户私域仅统计已激活总数，不公开具体主机名。
+              平台托管的公共短链、文件与主页分发域名可用性监控；租户自定义域名仅展示已激活总数。
             </p>
           </div>
           {activeCustomCount !== null ? (
@@ -493,73 +679,62 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
           ) : null}
         </div>
 
-        <div className="table-scroll">
-          <table className="data-grid">
-            <thead>
-              <tr>
-                <th scope="col">平台域名</th>
-                <th scope="col">用途</th>
-                <th scope="col">服务区域</th>
-                <th scope="col">实时状态</th>
-                <th scope="col">最近更新</th>
-              </tr>
-            </thead>
-            <tbody>
-              {phase === "loading" ? (
-                <>
-                  {[0, 1, 2].map((idx) => (
-                    <tr key={idx}>
-                      <td><Skeleton width={160} height={15} /></td>
-                      <td><Skeleton width={64} height={15} /></td>
-                      <td><Skeleton width={72} height={15} /></td>
-                      <td><Skeleton width={76} height={22} radius={999} /></td>
-                      <td><Skeleton width={120} height={15} /></td>
-                    </tr>
-                  ))}
-                </>
-              ) : phase === "unavailable" ? (
-                <tr>
-                  <td colSpan={5} style={{ color: "var(--muted)" }}>
-                    暂无法获取实时域名列表（状态接口不可达）。恢复连接后点击「刷新状态」即可同步最新域名状态。
-                  </td>
-                </tr>
-              ) : domains.length === 0 ? (
-                <tr>
-                  <td colSpan={5} style={{ color: "var(--muted)" }}>
-                    当前尚未配置公开展示的平台共享分发域名。
-                  </td>
-                </tr>
-              ) : (
-                domains.map((dom) => {
-                  const ds = mapDomainState(dom.state);
-                  return (
-                    <tr key={dom.id || dom.hostname}>
-                      <td>
-                        <code className="lk-mono" style={{ fontWeight: 600 }}>
-                          {dom.hostname}
-                        </code>
-                      </td>
-                      <td>{mapDomainPurposeZh(dom.purpose)}</td>
-                      <td>{mapRegionZh(dom.region)}</td>
-                      <td>
-                        <StatusBadge tone={ds.tone} icon={ds.icon} label={ds.label} />
-                      </td>
-                      <td className="num" style={{ color: "var(--muted)", fontSize: 13 }}>
-                        {formatDateTimeZh(dom.updated_at || dom.verified_at)}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        <p style={{ margin: 0, fontSize: 13, color: "var(--muted)" }}>
-          本页面数据均来源于服务实时探测结果；若探测源暂时不可达，将如实显示「状态未知」。遇到异常链接或疑似滥用，请前往{" "}
-          <a href="/abuse">举报入口</a>。
-        </p>
+        {phase === "loading" ? (
+          <div className="gatus-grid">
+            {[0, 1, 2].map((idx) => (
+              <div key={idx} className="gatus-card">
+                <div className="gatus-card-head">
+                  <Skeleton width={140} height={18} />
+                  <Skeleton width={56} height={22} radius={999} />
+                </div>
+                <Skeleton width={120} height={14} />
+                <Skeleton width="100%" height={26} radius={4} />
+              </div>
+            ))}
+          </div>
+        ) : phase === "unavailable" ? (
+          <div className="gatus-empty">暂无法获取官方分发域名状态，恢复连接后点击「刷新状态」同步。</div>
+        ) : rawDomains.length === 0 ? (
+          <div className="gatus-empty">当前尚未配置公开展示的官方分发域名。</div>
+        ) : filteredDomains.length === 0 ? (
+          <div className="gatus-empty">没有符合当前搜索或筛选条件的分发域名。</div>
+        ) : (
+          <div className="gatus-grid">
+            {filteredDomains.map((dom, idx) => {
+              const rawStatus = dom.status || dom.state;
+              const ds = mapItemStatusBadge(rawStatus);
+              const samples = normalizeHeartbeats(
+                dom.heartbeats,
+                rawStatus,
+                dom.latency_ms,
+                dom.updated_at || dom.verified_at || data?.checked_at,
+              );
+              const latency = computeAvgLatency(dom.avg_latency_ms, dom.latency_ms, samples);
+              return (
+                <article key={dom.id || dom.key || dom.hostname || idx} className="gatus-card">
+                  <div className="gatus-card-head">
+                    <h3 className="gatus-card-title lk-mono">{dom.hostname}</h3>
+                    <StatusBadge tone={ds.tone} icon={ds.icon} label={ds.label} />
+                  </div>
+                  <div className="gatus-card-sub">
+                    <span>{mapDomainPurposeZh(dom.purpose)}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{mapRegionZh(dom.region)}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="lk-tabular">{latency !== null ? `${latency} ms` : "—"}</span>
+                  </div>
+                  <HeartbeatStrip samples={samples} />
+                </article>
+              );
+            })}
+          </div>
+        )}
       </section>
+
+      <p className="gatus-footnote">
+        以上心跳条完全来源于真实探测采样记录，采样不足时如实展示已有条数，不伪造历史数据。遇到异常链接或滥用行为，请前往{" "}
+        <a href="/abuse">举报入口</a>。
+      </p>
     </div>
   );
 }
