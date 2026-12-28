@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/linketic/linketic/internal/platform/id"
+	"github.com/linketic/linketic/internal/settings"
 )
 
 // FreePlanID 对应 db/postgres/002_plans.sql 中的 free 套餐版本 ID。
@@ -47,7 +48,7 @@ func EnsurePersonalWorkspaceTx(ctx context.Context, pgtx pgx.Tx, userID uuid.UUI
 	}
 
 	candidateID := id.NewV7()
-	candidateSlug := "p-" + strings.ReplaceAll(candidateID.String()[:13], "-", "")
+	candidateSlug := settings.GetPersonalWorkspacePrefix(ctx, pgtx) + strings.ReplaceAll(candidateID.String()[:13], "-", "")
 	tag, err := pgtx.Exec(ctx, `
 		INSERT INTO workspaces (id, name, slug, personal_for, plan_id, region, state, billing_email)
 		VALUES ($1, '个人空间', $2, $3, $4, $5, 'active', $6)

@@ -549,10 +549,13 @@ func (s *Service) handleInvoicePaid(ctx context.Context, pgtx pgx.Tx, wid uuid.U
 			invStatus = "refunded"
 		}
 		if _, err := pgtx.Exec(ctx, `
-			INSERT INTO invoices (id, workspace_id, subscription_id, provider_ref, payment_intent_ref, charge_ref, amount_minor, currency, status)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+			INSERT INTO invoices (
+				id, workspace_id, subscription_id, provider_ref, payment_intent_ref, charge_ref,
+				subtotal_minor, amount_minor, paid_minor, currency, status, payment_method, paid_at
+			)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8,$9,$10,'card',$11)
 			ON CONFLICT (provider_ref) DO NOTHING
-		`, existingInvID, wid, subID, invRef, obj.PaymentIntent, obj.Charge, obj.AmountPaid, cur, invStatus); err != nil {
+		`, existingInvID, wid, subID, invRef, obj.PaymentIntent, obj.Charge, obj.AmountPaid, obj.AmountPaid, cur, invStatus, eventTime); err != nil {
 			return err
 		}
 	} else {

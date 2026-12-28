@@ -26,6 +26,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/logx"
 	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/tx"
+	"github.com/linketic/linketic/internal/settings"
 )
 
 const (
@@ -295,7 +296,7 @@ func (s *Service) HandleConvert(w http.ResponseWriter, r *http.Request) {
 		}
 		// 补建新的空个人空间
 		newPersonalID := id.NewV7()
-		newSlug := "p-" + strings.ReplaceAll(newPersonalID.String()[:13], "-", "")
+		newSlug := settings.GetPersonalWorkspacePrefix(r.Context(), pgtx) + strings.ReplaceAll(newPersonalID.String()[:13], "-", "")
 		if _, err := pgtx.Exec(r.Context(), `
 			INSERT INTO workspaces (id, name, slug, personal_for, plan_id, region, state, billing_email)
 			VALUES ($1, '个人空间', $2, $3, $4, $5, 'active', $6)

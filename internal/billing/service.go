@@ -54,23 +54,39 @@ type BillDTO struct {
 	Usage   []UsageDTO `json:"usage"`
 }
 
-// InvoiceDTO 严格对齐 contracts/openapi.yaml Invoice。
+// InvoiceDTO 严格对齐 contracts/openapi.yaml 并扩展 WHMCS 账单明细字段。
 type InvoiceDTO struct {
-	ID          string `json:"id"`
-	AmountMinor int64  `json:"amount_minor"`
-	Currency    string `json:"currency"`
-	State       string `json:"state"`
-	CreatedAt   string `json:"created_at"`
+	ID                 string        `json:"id"`
+	InvoiceNo          string        `json:"invoice_no"`
+	InvoiceType        string        `json:"invoice_type"`
+	Items              []InvoiceItem `json:"items"`
+	SubtotalMinor      int64         `json:"subtotal_minor"`
+	DiscountMinor      int64         `json:"discount_minor"`
+	CreditAppliedMinor int64         `json:"credit_applied_minor"`
+	AmountMinor        int64         `json:"amount_minor"`
+	PaidMinor          int64         `json:"paid_minor"`
+	RefundedMinor      int64         `json:"refunded_minor"`
+	Currency           string        `json:"currency"`
+	State              string        `json:"state"`
+	PaymentMethod      string        `json:"payment_method"`
+	ProviderRef        string        `json:"provider_ref"`
+	PromoSlug          string        `json:"promo_slug,omitempty"`
+	DueAt              *string       `json:"due_at,omitempty"`
+	PaidAt             *string       `json:"paid_at,omitempty"`
+	CancelledAt        *string       `json:"cancelled_at,omitempty"`
+	CreatedAt          string        `json:"created_at"`
 }
 
-// CheckoutInput 严格对齐 contracts/openapi.yaml CheckoutInput。
+// CheckoutInput 严格对齐 contracts/openapi.yaml 并支持余额抵扣与活动优惠码。
 type CheckoutInput struct {
-	PlanID   string `json:"plan_id"`
-	Period   string `json:"period"`
-	Currency string `json:"currency"`
-	Method   string `json:"method"`
-	Mode     string `json:"mode"`
-	PolicyID string `json:"policy_id"`
+	PlanID    string `json:"plan_id"`
+	Period    string `json:"period"`
+	Currency  string `json:"currency"`
+	Method    string `json:"method"`
+	Mode      string `json:"mode"`
+	PolicyID  string `json:"policy_id"`
+	UseCredit *bool  `json:"use_credit,omitempty"`
+	PromoSlug string `json:"promo_slug,omitempty"`
 }
 
 // RequestRefundInput 严格对齐 contracts/openapi.yaml RequestRefundInput。
@@ -409,84 +425,8 @@ func (s *Service) HandleGetBill(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, bill)
 }
 
-// HandleListInvoices 处理 GET /api/v1/workspaces/{wid}/billing/invoices（仅 owner）。
-func (s *Service) HandleListInvoices(w http.ResponseWriter, r *http.Request) {
-	_, wid, ok := s.requireOwner(w, r)
-	if !ok {
-		return
-	}
-	rows, err := s.Pool.Query(r.Context(), `
-		SELECT id, amount_minor, currency, status, created_at
-		FROM invoices
-		WHERE workspace_id = $1
-		ORDER BY created_at DESC, id DESC
-		LIMIT 50
-	`, wid)
-	if err != nil {
-		httpapi.WriteInternal(w, r)
-		return
-	}
-	defer rows.Close()
-
-	items := make([]InvoiceDTO, 0)
-	for rows.Next() {
-		var invID uuid.UUID
-		var amount int64
-		var cur, st string
-		var ts time.Time
-		if rows.Scan(&invID, &amount, &cur, &st, &ts) == nil {
-			items = append(items, InvoiceDTO{
-				ID:          invID.String(),
-				AmountMinor: amount,
-				Currency:    strings.TrimSpace(cur),
-				State:       st,
-				CreatedAt:   ts.UTC().Format(time.RFC3339),
-			})
-		}
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"items":       items,
-		"next_cursor": nil,
-	})
-}
-
-// HandleGetInvoiceReceipt 处理 GET /api/v1/workspaces/{wid}/billing/invoices/{id}（仅 owner）。
-func (s *Service) HandleGetInvoiceReceipt(w http.ResponseWriter, r *http.Request) {
-	_, wid, ok := s.requireOwner(w, r)
-	if !ok {
-		return
-	}
-	invID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		httpapi.WriteNotFound(w, r)
-		return
-	}
-	var providerRef string
-	if err := s.Pool.QueryRow(r.Context(), `
-		SELECT provider_ref FROM invoices WHERE id = $1 AND workspace_id = $2
-	`, invID, wid).Scan(&providerRef); err != nil {
-		httpapi.WriteNotFound(w, r)
-		return
-	}
-	if strings.EqualFold(s.Config.BillingMode, "stripe") && s.Stripe != nil {
-		u, err := s.Stripe.GetInvoiceHostedURL(r.Context(), providerRef)
-		if err != nil {
-			httpx.WriteProblem(w, r, http.StatusBadGateway, "provider_error", "获取凭证失败", "支付渠道暂未返回凭证链接，请稍后重试。", nil)
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]string{"url": u})
-		return
-	}
-	if s.Config.IsDevOrTest() && s.Config.BillingMode == "fixture" {
-		httpx.WriteJSON(w, http.StatusOK, map[string]string{
-			"url": fmt.Sprintf("%s/receipts/%s", sandboxPortalBaseURL, invID.String()),
-		})
-		return
-	}
-	httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "temporarily_unavailable", "凭证查询暂不可用", "当前环境未配置真实支付凭证渠道。", nil)
-}
-
 // HandleCheckout 处理 POST /api/v1/workspaces/{wid}/billing/checkout（owner+stepup）。
+// 采用 WHMCS「先开单、再付款」状态机：核验活动折扣 -> 创建 unpaid 账单与连续编号 -> 支持余额全额秒结或部分抵扣差额拉起支付渠道。
 // AT-056：alipay/wechat_pay 选择 recurring 一律返回 422 invalid_mode。
 func (s *Service) HandleCheckout(w http.ResponseWriter, r *http.Request) {
 	p, wid, ok := s.requireOwner(w, r)
@@ -559,237 +499,270 @@ func (s *Service) HandleCheckout(w http.ResponseWriter, r *http.Request) {
 	appOrigin := strings.TrimRight(s.Config.AppOrigin, "/")
 	billingURL := appOrigin + "/w/" + wsSlug + "/billing"
 
+	baseMinor, priceOK := resolveAuthoritativePrice(pricesBytes, cur, input.Period)
+	if !priceOK || baseMinor <= 0 {
+		httpapi.WriteBadRequest(w, r, "当前套餐/币种/周期未配置有效定价。", nil)
+		return
+	}
+
+	now := s.nowUTC()
+	appliedPromo, discountMinor := s.resolvePromoDiscount(r.Context(), input.PromoSlug, tier, cur, input.Period, baseMinor, now)
+	amountMinor := baseMinor - discountMinor
+	if amountMinor < 1 {
+		amountMinor = 1
+	}
+
+	periodLabel := map[string]string{"month": "月付", "year": "年付"}[input.Period]
+	planLabel := fmt.Sprintf("Linketic %s 套餐（%s）", strings.ToUpper(tier), periodLabel)
+	bcfg := s.loadBillingConfig(r.Context())
+	dueAt := now.Add(time.Duration(bcfg.InvoiceDueHours) * time.Hour)
+	items := []InvoiceItem{
+		{
+			Description: planLabel,
+			Kind:        "plan",
+			PlanID:      planID.String(),
+			Tier:        tier,
+			Period:      input.Period,
+			Mode:        input.Mode,
+			Qty:         1,
+			UnitMinor:   baseMinor,
+			AmountMinor: baseMinor,
+		},
+	}
+	itemsBytes, _ := json.Marshal(items)
+
+	wantCredit := s.shouldApplyCredit(r.Context(), input.UseCredit, "plan")
+	var availCredit int64
+	if wantCredit {
+		_ = s.Pool.QueryRow(r.Context(), `
+			SELECT balance_minor FROM credit_accounts WHERE user_id = $1 AND currency = $2
+		`, p.UserID, cur).Scan(&availCredit)
+	}
+
+	// 1. 余额全额覆盖：直接事务内扣除余额、生成 paid 账单并开通/顺延套餐，秒结返回
+	if wantCredit && availCredit >= amountMinor {
+		invID := id.NewV7()
+		var invNo string
+		var newBalance int64
+		var periodEnd time.Time
+		txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+			if err := tx.Acquire(r.Context(), pgtx, tx.LockSet{Workspaces: []uuid.UUID{wid}}); err != nil {
+				return err
+			}
+			no, err := settings.FormatInvoiceNo(r.Context(), pgtx, bcfg.InvoicePrefixFormat, now)
+			if err != nil {
+				return err
+			}
+			invNo = no
+			if _, err := pgtx.Exec(r.Context(), `
+				INSERT INTO invoices (
+					id, invoice_no, workspace_id, invoice_type, provider_ref,
+					items, subtotal_minor, discount_minor, credit_applied_minor, amount_minor, paid_minor,
+					currency, status, payment_method, promo_slug, due_at, paid_at, created_at
+				) VALUES ($1,$2,$3,'plan',$4,$5,$6,$7,$8,$8,0,$9,'paid','credit',$10,$11,$12,$12)
+			`, invID, invNo, wid, "credit:"+invID.String(), itemsBytes, baseMinor, discountMinor, amountMinor, cur, appliedPromo, dueAt, now); err != nil {
+				return err
+			}
+			nb, _, err := AdjustUserCreditTx(r.Context(), pgtx, p.UserID, &wid, &invID, cur, -amountMinor, "invoice_apply", "全额抵扣账单 "+invNo, "user", &p.UserID)
+			if err != nil {
+				return err
+			}
+			newBalance = nb
+			if err := FulfillInvoicePlanTx(r.Context(), pgtx, invID, now, s.Cipher, s.Config.AppOrigin); err != nil {
+				return err
+			}
+			_ = pgtx.QueryRow(r.Context(), `
+				SELECT ends_at FROM entitlements WHERE workspace_id = $1 AND source_key = $2
+			`, wid, "inv:"+invID.String()).Scan(&periodEnd)
+			expStr := periodEnd.UTC().Format("2006-01-02")
+			if periodEnd.IsZero() {
+				expStr = now.AddDate(0, 1, 0).Format("2006-01-02")
+			}
+			s.enqueueOwnerBillingMail(r.Context(), pgtx, wid, "paid", "billing_paid_credit:"+invID.String(), map[string]string{
+				"amount":  formatMoneyMinor(cur, amountMinor),
+				"ref":     invNo,
+				"expires": expStr,
+			})
+			s.enqueueUserMailTx(r.Context(), pgtx, p.UserID, &wid, wsSlug, "credit_adjusted", "credit_apply_full:"+invID.String(), map[string]string{
+				"change":  formatSignedMoneyMinor(cur, -amountMinor),
+				"balance": formatMoneyMinor(cur, newBalance),
+				"reason":  "全额支付账单 " + invNo,
+			})
+			_, err = audit.Record(r.Context(), pgtx, audit.Entry{
+				WorkspaceID: &wid, ActorKind: "user", ActorID: &p.UserID,
+				Event: "billing.checkout_paid_by_credit", ObjectKind: "invoice", ObjectID: &invID,
+				RequestID: logx.RequestIDFromContext(r.Context()),
+				Facts: map[string]any{
+					"invoice_no": invNo, "tier": tier, "period": input.Period,
+					"currency": cur, "subtotal_minor": baseMinor, "discount_minor": discountMinor,
+					"credit_applied_minor": amountMinor, "promo_slug": appliedPromo,
+				},
+			})
+			return err
+		})
+		if txErr == nil {
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{
+				"invoice_id":           invID.String(),
+				"invoice_no":           invNo,
+				"paid_by_credit":       true,
+				"url":                  billingURL + "/invoices/" + invID.String(),
+				"action_type":          "paid",
+				"qr_code_url":          "",
+				"session_ref":          "",
+				"provider":             "credit",
+				"amount_minor":         amountMinor,
+				"subtotal_minor":       baseMinor,
+				"discount_minor":       discountMinor,
+				"credit_applied_minor": amountMinor,
+				"payable_minor":        0,
+				"currency":             cur,
+			})
+			return
+		}
+		if !errors.Is(txErr, ErrInsufficientCredit) {
+			httpapi.WriteInternal(w, r)
+			return
+		}
+		// 并发下余额被其他请求消耗，重新读取可用余额继续走外部差额支付
+		availCredit = 0
+		_ = s.Pool.QueryRow(r.Context(), `
+			SELECT balance_minor FROM credit_accounts WHERE user_id = $1 AND currency = $2
+		`, p.UserID, cur).Scan(&availCredit)
+	}
+
 	rt := s.effectivePayments(r.Context())
 	if !rt.EffectiveAllowPaid || rt.EffectiveMode == "disabled" {
 		httpapi.WriteForbidden(w, r, "checkout_disabled", "暂未开放结账", nonEmptyStr(rt.DisabledReason, "当前环境或后台设置未开启结账功能。"))
 		return
 	}
 
-	amountMinor, priceOK := resolveAuthoritativePrice(pricesBytes, cur, input.Period)
-	if !priceOK || amountMinor <= 0 {
-		httpapi.WriteBadRequest(w, r, "当前套餐/币种/周期未配置有效定价。", nil)
+	var partialCredit int64
+	if wantCredit && availCredit > 0 && availCredit < amountMinor {
+		partialCredit = availCredit
+	}
+	payableMinor := amountMinor - partialCredit
+
+	var custRef string
+	if input.Method == "card" && rt.EffectiveMode == "live" {
+		_ = s.Pool.QueryRow(r.Context(), `SELECT customer_ref FROM subscriptions WHERE workspace_id = $1 AND provider = 'stripe' ORDER BY period_end DESC LIMIT 1`, wid).Scan(&custRef)
+	}
+
+	payRes, code, title, detail, sc := s.createGatewayPayment(r.Context(), rt, gatewayPayParams{
+		WorkspaceID: wid,
+		PlanID:      planID,
+		Tier:        tier,
+		Period:      input.Period,
+		Currency:    cur,
+		Method:      input.Method,
+		Mode:        input.Mode,
+		Label:       planLabel,
+		AmountMinor: payableMinor,
+		BillingURL:  billingURL,
+		CustomerRef: custRef,
+		HasDiscount: discountMinor > 0 || partialCredit > 0,
+		IdempKey:    strings.TrimSpace(r.Header.Get(httpapi.IdempotencyHeaderName)),
+	})
+	if sc != 0 {
+		if sc == http.StatusBadRequest {
+			httpapi.WriteBadRequest(w, r, detail, nil)
+			return
+		}
+		httpx.WriteProblem(w, r, sc, code, title, detail, nil)
 		return
 	}
 
-	planLabel := fmt.Sprintf("Linketic %s 套餐（%s）", strings.ToUpper(tier), map[string]string{"month": "月付", "year": "年付"}[input.Period])
-
-	if rt.EffectiveMode == "live" {
-		// 1. 原生支付宝直连优先（method=alipay 且支付宝通道就绪）
-		if input.Method == "alipay" && rt.AlipayReady {
-			if cur != "CNY" {
-				httpapi.WriteBadRequest(w, r, "原生支付宝直连仅支持人民币（CNY）结算，请切换为 CNY 后重试。", nil)
-				return
-			}
-			aliCli, err := NewAlipayClient(rt.AlipayAppID, rt.AlipayPrivateKey, rt.AlipayPublicKey, rt.AlipayGatewayURL)
-			if err != nil {
-				httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "temporarily_unavailable",
-					"支付宝通道配置无效", "支付宝直连凭据校验失败，请联系管理员。", nil)
-				return
-			}
-			sessionRef := generateNativeOrderRef("lkali")
-			payURL, err := aliCli.CreatePagePayURL(AlipayPagePayParams{
-				OutTradeNo:  sessionRef,
-				AmountMinor: amountMinor,
-				Subject:     planLabel,
-				NotifyURL:   appOrigin + "/callbacks/alipay",
-				ReturnURL:   billingURL + "?checkout=success&session_ref=" + sessionRef,
-			})
-			if err != nil {
-				httpx.WriteProblem(w, r, http.StatusBadGateway, "provider_error", "创建支付宝订单失败", "支付宝支付链接生成失败，请稍后重试。", nil)
-				return
-			}
-			if _, err := s.Pool.Exec(r.Context(), `
-				INSERT INTO billing_checkout_sessions (
-					id, workspace_id, plan_id, provider, session_ref, mode, period, currency, method, amount_minor, status, created_by
-				) VALUES ($1,$2,$3,'alipay',$4,$5,$6,$7,'alipay',$8,'open',$9)
-			`, id.NewV7(), wid, planID, sessionRef, input.Mode, input.Period, cur, amountMinor, p.UserID); err != nil {
-				httpapi.WriteInternal(w, r)
-				return
-			}
-			_, _ = audit.Record(r.Context(), s.Pool, audit.Entry{
-				WorkspaceID: &wid, ActorKind: "user", ActorID: &p.UserID,
-				Event: "billing.checkout_created", ObjectKind: "workspace", ObjectID: &wid,
-				RequestID: logx.RequestIDFromContext(r.Context()),
-				Facts: map[string]any{
-					"tier": tier, "period": input.Period, "currency": cur,
-					"method": "alipay", "provider": "alipay", "mode": input.Mode,
-					"amount_minor": amountMinor, "session_ref": sessionRef, "sandbox": false,
-				},
-			})
-			httpx.WriteJSON(w, http.StatusOK, map[string]any{
-				"url":          payURL,
-				"action_type":  "redirect",
-				"qr_code_url":  "",
-				"session_ref":  sessionRef,
-				"provider":     "alipay",
-				"amount_minor": amountMinor,
-				"currency":     cur,
-			})
-			return
+	// 事务内原子写入待付账单（unpaid）+ 可选部分余额扣减 + 结账会话 + 邮件通知
+	invID := id.NewV7()
+	var invNo string
+	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		if err := tx.Acquire(r.Context(), pgtx, tx.LockSet{Workspaces: []uuid.UUID{wid}}); err != nil {
+			return err
 		}
-
-		// 2. 原生微信支付 v3 Native 扫码直连优先（method=wechat_pay 且微信通道就绪）
-		if input.Method == "wechat_pay" && rt.WechatReady {
-			if cur != "CNY" {
-				httpapi.WriteBadRequest(w, r, "原生微信支付仅支持人民币（CNY）结算，请切换为 CNY 后重试。", nil)
-				return
-			}
-			wxCli, err := NewWechatPayClient(WechatPayConfig{
-				MchID:       rt.WechatMchID,
-				AppID:       rt.WechatAppID,
-				MchSerialNo: rt.WechatMchSerialNo,
-				PrivateKey:  rt.WechatPrivateKey,
-				APIV3Key:    rt.WechatAPIV3Key,
-				PublicKeyID: rt.WechatPublicKeyID,
-				PublicKey:   rt.WechatPublicKey,
-				BaseURL:     rt.WechatAPIBaseURL,
-			})
-			if err != nil {
-				httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "temporarily_unavailable",
-					"微信支付通道配置无效", "微信支付 v3 凭据校验失败，请联系管理员。", nil)
-				return
-			}
-			sessionRef := generateNativeOrderRef("lkwx")
-			codeURL, err := wxCli.CreateNativeOrder(r.Context(), WechatNativeOrderParams{
-				OutTradeNo:  sessionRef,
-				Description: planLabel,
-				AmountMinor: amountMinor,
-				NotifyURL:   appOrigin + "/callbacks/wechat",
-			})
-			if err != nil {
-				httpx.WriteProblem(w, r, http.StatusBadGateway, "provider_error", "创建微信支付订单失败", "微信支付渠道暂时不可用，请稍后重试。", nil)
-				return
-			}
-			if _, err := s.Pool.Exec(r.Context(), `
-				INSERT INTO billing_checkout_sessions (
-					id, workspace_id, plan_id, provider, session_ref, mode, period, currency, method, amount_minor, code_url, status, created_by
-				) VALUES ($1,$2,$3,'wechat_pay',$4,$5,$6,$7,'wechat_pay',$8,$9,'open',$10)
-			`, id.NewV7(), wid, planID, sessionRef, input.Mode, input.Period, cur, amountMinor, codeURL, p.UserID); err != nil {
-				httpapi.WriteInternal(w, r)
-				return
-			}
-			_, _ = audit.Record(r.Context(), s.Pool, audit.Entry{
-				WorkspaceID: &wid, ActorKind: "user", ActorID: &p.UserID,
-				Event: "billing.checkout_created", ObjectKind: "workspace", ObjectID: &wid,
-				RequestID: logx.RequestIDFromContext(r.Context()),
-				Facts: map[string]any{
-					"tier": tier, "period": input.Period, "currency": cur,
-					"method": "wechat_pay", "provider": "wechat_pay", "mode": input.Mode,
-					"amount_minor": amountMinor, "session_ref": sessionRef, "sandbox": false,
-				},
-			})
-			httpx.WriteJSON(w, http.StatusOK, map[string]any{
-				"url":          codeURL,
-				"action_type":  "qrcode",
-				"qr_code_url":  codeURL,
-				"session_ref":  sessionRef,
-				"provider":     "wechat_pay",
-				"amount_minor": amountMinor,
-				"currency":     cur,
-			})
-			return
-		}
-
-		// 3. 银行卡或未启用原生直连时的 Stripe 通道
-		if !rt.StripeReady {
-			httpapi.WriteBadRequest(w, r, "当前暂未启用所选支付通道，请改用其他已就绪的支付方式。", nil)
-			return
-		}
-		stripeCli, err := s.effectiveStripeClient(r.Context(), rt)
-		if err != nil || stripeCli == nil {
-			httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "temporarily_unavailable",
-				"支付渠道未就绪", "当前环境尚未配置有效的 Stripe 凭据，请联系管理员。", nil)
-			return
-		}
-		priceID, ok := stripeCli.ResolvePriceID(tier, cur, input.Period)
-		if !ok {
-			httpapi.WriteBadRequest(w, r, "当前套餐/币种/周期未配置对应的 Stripe 价格标识。", nil)
-			return
-		}
-		var custRef string
-		_ = s.Pool.QueryRow(r.Context(), `SELECT customer_ref FROM subscriptions WHERE workspace_id = $1 AND provider = 'stripe' ORDER BY period_end DESC LIMIT 1`, wid).Scan(&custRef)
-		idempKey := strings.TrimSpace(r.Header.Get(httpapi.IdempotencyHeaderName))
-		if idempKey == "" {
-			idempKey = id.NewV7().String()
-		}
-		sessionID, checkoutURL, err := stripeCli.CreateCheckoutSessionWithID(r.Context(), CheckoutSessionParams{
-			WorkspaceID: wid.String(),
-			PlanID:      planID.String(),
-			PriceID:     priceID,
-			CustomerRef: custRef,
-			Method:      input.Method,
-			Mode:        input.Mode,
-			Period:      input.Period,
-			SuccessURL:  billingURL + "?checkout=success",
-			CancelURL:   billingURL + "?checkout=cancelled",
-		}, idempKey)
+		no, err := settings.FormatInvoiceNo(r.Context(), pgtx, bcfg.InvoicePrefixFormat, now)
 		if err != nil {
-			httpx.WriteProblem(w, r, http.StatusBadGateway, "provider_error", "创建结账会话失败", "支付渠道暂时不可用，请稍后重试。", nil)
-			return
+			return err
 		}
-		if sessionID != "" {
-			_, _ = s.Pool.Exec(r.Context(), `
-				INSERT INTO billing_checkout_sessions (
-					id, workspace_id, plan_id, provider, session_ref, customer_ref, mode, period, currency, method, amount_minor, status, created_by
-				) VALUES ($1,$2,$3,'stripe',$4,$5,$6,$7,$8,$9,$10,'open',$11)
-				ON CONFLICT (session_ref) DO NOTHING
-			`, id.NewV7(), wid, planID, sessionID, custRef, input.Mode, input.Period, cur, input.Method, amountMinor, p.UserID)
+		invNo = no
+		var newBal int64
+		if _, err := pgtx.Exec(r.Context(), `
+			INSERT INTO invoices (
+				id, invoice_no, workspace_id, invoice_type, provider_ref, checkout_session_ref,
+				items, subtotal_minor, discount_minor, credit_applied_minor, amount_minor, paid_minor,
+				currency, status, payment_method, promo_slug, due_at, created_at
+			) VALUES ($1,$2,$3,'plan',$4,$5,$6,$7,$8,$9,$10,0,$11,'unpaid',$12,$13,$14,$15)
+		`, invID, invNo, wid, "pending:"+payRes.SessionRef, payRes.SessionRef,
+			itemsBytes, baseMinor, discountMinor, partialCredit, amountMinor, cur, input.Method, appliedPromo, dueAt, now); err != nil {
+			return err
 		}
-		_, _ = audit.Record(r.Context(), s.Pool, audit.Entry{
+		if partialCredit > 0 {
+			nb, _, err := AdjustUserCreditTx(r.Context(), pgtx, p.UserID, &wid, &invID, cur, -partialCredit, "invoice_apply", "部分抵扣账单 "+invNo, "user", &p.UserID)
+			if err != nil {
+				return err
+			}
+			newBal = nb
+		}
+		if _, err := pgtx.Exec(r.Context(), `
+			INSERT INTO billing_checkout_sessions (
+				id, workspace_id, plan_id, provider, session_ref, customer_ref, mode, period, currency, method, amount_minor, code_url, status, created_by
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'open',$13)
+			ON CONFLICT (session_ref) DO NOTHING
+		`, id.NewV7(), wid, planID, payRes.Provider, payRes.SessionRef, custRef, input.Mode, input.Period, cur, input.Method, payableMinor, payRes.QRCodeURL, p.UserID); err != nil {
+			return err
+		}
+		s.enqueueOwnerBillingMail(r.Context(), pgtx, wid, "invoice_created", "invoice_created:"+invID.String(), map[string]string{
+			"invoice_no": invNo,
+			"summary":    planLabel,
+			"amount":     formatMoneyMinor(cur, payableMinor),
+			"due_date":   dueAt.UTC().Format("2006-01-02 15:04 UTC"),
+		})
+		if partialCredit > 0 {
+			s.enqueueUserMailTx(r.Context(), pgtx, p.UserID, &wid, wsSlug, "credit_adjusted", "credit_apply_part:"+invID.String(), map[string]string{
+				"change":  formatSignedMoneyMinor(cur, -partialCredit),
+				"balance": formatMoneyMinor(cur, newBal),
+				"reason":  "部分抵扣账单 " + invNo,
+			})
+		}
+		_, err = audit.Record(r.Context(), pgtx, audit.Entry{
 			WorkspaceID: &wid, ActorKind: "user", ActorID: &p.UserID,
 			Event: "billing.checkout_created", ObjectKind: "workspace", ObjectID: &wid,
 			RequestID: logx.RequestIDFromContext(r.Context()),
 			Facts: map[string]any{
+				"invoice_id": invID.String(), "invoice_no": invNo,
 				"tier": tier, "period": input.Period, "currency": cur,
-				"method": input.Method, "provider": "stripe", "mode": input.Mode,
-				"amount_minor": amountMinor, "sandbox": false, "session_ref": sessionID,
+				"method": input.Method, "provider": payRes.Provider, "mode": input.Mode,
+				"subtotal_minor": baseMinor, "discount_minor": discountMinor,
+				"credit_applied_minor": partialCredit, "amount_minor": amountMinor,
+				"payable_minor": payableMinor, "promo_slug": appliedPromo,
+				"session_ref": payRes.SessionRef, "sandbox": payRes.Provider == "sandbox",
 			},
 		})
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"url":          checkoutURL,
-			"action_type":  "redirect",
-			"qr_code_url":  "",
-			"session_ref":  sessionID,
-			"provider":     "stripe",
-			"amount_minor": amountMinor,
-			"currency":     cur,
-		})
-		return
-	}
-
-	if !s.Config.IsDevOrTest() || rt.EffectiveMode != "sandbox" {
-		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "temporarily_unavailable",
-			"支付渠道未就绪", "当前环境尚未配置真实支付渠道，请联系管理员。", nil)
-		return
-	}
-
-	sessionRef := id.NewV7().String()
-	sandboxURL := fmt.Sprintf("%s/checkout/%s?tier=%s&period=%s&currency=%s&method=%s&mode=%s",
-		sandboxPortalBaseURL, sessionRef, tier, input.Period, cur, input.Method, input.Mode)
-	actionType := "redirect"
-	qrURL := ""
-	if input.Method == "wechat_pay" {
-		actionType = "qrcode"
-		qrURL = sandboxURL
-	}
-	_, _ = audit.Record(r.Context(), s.Pool, audit.Entry{
-		WorkspaceID: &wid, ActorKind: "user", ActorID: &p.UserID,
-		Event: "billing.checkout_created", ObjectKind: "workspace", ObjectID: &wid,
-		RequestID: logx.RequestIDFromContext(r.Context()),
-		Facts: map[string]any{
-			"tier": tier, "period": input.Period, "currency": cur,
-			"method": input.Method, "provider": "sandbox", "mode": input.Mode,
-			"amount_minor": amountMinor, "sandbox": true, "session_ref": sessionRef,
-		},
+		return err
 	})
+	if txErr != nil {
+		if errors.Is(txErr, ErrInsufficientCredit) {
+			httpapi.WriteConflict(w, r, "credit_balance_changed", "余额发生变动", "你的可用余额不足以完成本次部分抵扣，请刷新后重试。")
+			return
+		}
+		httpapi.WriteInternal(w, r)
+		return
+	}
+
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"url":          sandboxURL,
-		"action_type":  actionType,
-		"qr_code_url":  qrURL,
-		"session_ref":  sessionRef,
-		"provider":     "sandbox",
-		"amount_minor": amountMinor,
-		"currency":     cur,
+		"invoice_id":           invID.String(),
+		"invoice_no":           invNo,
+		"url":                  payRes.URL,
+		"action_type":          payRes.ActionType,
+		"qr_code_url":          payRes.QRCodeURL,
+		"session_ref":          payRes.SessionRef,
+		"provider":             payRes.Provider,
+		"subtotal_minor":       baseMinor,
+		"discount_minor":       discountMinor,
+		"credit_applied_minor": partialCredit,
+		"amount_minor":         amountMinor,
+		"payable_minor":        payableMinor,
+		"paid_by_credit":       false,
+		"promo_slug":           appliedPromo,
+		"currency":             cur,
 	})
 }
 
