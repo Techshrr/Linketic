@@ -211,6 +211,9 @@ func (s *Service) HandleGetGeneralSettings(w http.ResponseWriter, r *http.Reques
 		"maintenance_message":      v.MaintenanceMessage,
 		"min_password_length":      v.MinPasswordLength,
 		"closure_cooling_days":     v.ClosureCoolingDays,
+		"super_admin_idle_minutes": v.SuperAdminIdleMinutes,
+		"staff_idle_minutes":       v.StaffIdleMinutes,
+		"staff_session_ttl_hours":  v.StaffSessionTTLHours,
 		"auth_mode":                v.AuthMode,
 		"google_enabled":           v.GoogleEnabled,
 		"google_client_id":         v.GoogleClientID,
@@ -251,6 +254,9 @@ type updateGeneralSettingsInput struct {
 	MaintenanceMessage      string  `json:"maintenance_message"`
 	MinPasswordLength       int     `json:"min_password_length"`
 	ClosureCoolingDays      int     `json:"closure_cooling_days"`
+	SuperAdminIdleMinutes   int     `json:"super_admin_idle_minutes"`
+	StaffIdleMinutes        int     `json:"staff_idle_minutes"`
+	StaffSessionTTLHours    int     `json:"staff_session_ttl_hours"`
 	AuthMode                string  `json:"auth_mode"`
 	GoogleEnabled           bool    `json:"google_enabled"`
 	GoogleClientID          string  `json:"google_client_id"`
@@ -291,9 +297,12 @@ func (s *Service) HandleUpdateGeneralSettings(w http.ResponseWriter, r *http.Req
 		AnnouncementURL:     input.AnnouncementURL,
 		MaintenanceMode:     input.MaintenanceMode,
 		MaintenanceMessage:  input.MaintenanceMessage,
-		MinPasswordLength:   input.MinPasswordLength,
-		ClosureCoolingDays:  input.ClosureCoolingDays,
-		AuthMode:            input.AuthMode,
+		MinPasswordLength:     input.MinPasswordLength,
+		ClosureCoolingDays:    input.ClosureCoolingDays,
+		SuperAdminIdleMinutes: input.SuperAdminIdleMinutes,
+		StaffIdleMinutes:      input.StaffIdleMinutes,
+		StaffSessionTTLHours:  input.StaffSessionTTLHours,
+		AuthMode:              input.AuthMode,
 		GoogleEnabled:       input.GoogleEnabled,
 		GoogleClientID:      input.GoogleClientID,
 		EnableGoogleOneTap:  input.EnableGoogleOneTap,
@@ -310,11 +319,14 @@ func (s *Service) HandleUpdateGeneralSettings(w http.ResponseWriter, r *http.Req
 		map[string]any{
 			"brand_name":           v.BrandName,
 			"allow_registration":   v.AllowRegistration,
-			"auth_mode":            v.AuthMode,
-			"google_enabled":       v.GoogleEnabled,
-			"github_enabled":       v.GitHubEnabled,
-			"version":              ver,
-			"super_admin_override": true,
+			"auth_mode":                v.AuthMode,
+			"google_enabled":           v.GoogleEnabled,
+			"github_enabled":           v.GitHubEnabled,
+			"super_admin_idle_minutes": v.SuperAdminIdleMinutes,
+			"staff_idle_minutes":       v.StaffIdleMinutes,
+			"staff_session_ttl_hours":  v.StaffSessionTTLHours,
+			"version":                  ver,
+			"super_admin_override":     true,
 		})
 	s.HandleGetGeneralSettings(w, r)
 }

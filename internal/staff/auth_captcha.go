@@ -118,9 +118,13 @@ func (s *Service) resolveStaffPrincipal(r *http.Request) (StaffPrincipal, bool) 
 		return StaffPrincipal{}, false
 	}
 	if s.Redis != nil {
+		idleTTL, _, _ := s.effectiveStaffSessionPolicy(r.Context(), role)
 		seenKey := "lk:staff:seen:" + sessID.String()
-		if exists, err := s.Redis.Exists(r.Context(), seenKey).Result(); err == nil && exists == 0 {
-			return StaffPrincipal{}, false
+		if exists, err := s.Redis.Exists(r.Context(), seenKey).Result(); err == nil {
+			if exists == 0 {
+				return StaffPrincipal{}, false
+			}
+			_ = s.Redis.Expire(r.Context(), seenKey, idleTTL).Err()
 		}
 	}
 	p := StaffPrincipal{
@@ -138,7 +142,10 @@ func (s *Service) resolveStaffPrincipal(r *http.Request) (StaffPrincipal, bool) 
 	return p, true
 }
 
-func (s *Service) ensureStaffCSRFCookie(w http.ResponseWriter, r *http.Request, rotate bool) string {
+func (s *Service) ensureStaffCSRFCookie(w http.ResponseWriter, r *http.Request, rotate bool, sessionTTL time.Duration) string {
+	if sessionTTL <= 0 {
+		sessionTTL = staffSessionTTL
+	}
 	if !rotate {
 		if c, err := r.Cookie(s.staffCSRFCookie()); err == nil && len(c.Value) >= 16 {
 			return c.Value
@@ -146,13 +153,14 @@ func (s *Service) ensureStaffCSRFCookie(w http.ResponseWriter, r *http.Request, 
 	}
 	csrf, _, _ := crypto.RandomToken(32)
 	http.SetCookie(w, &http.Cookie{
-		Name: s.staffCSRFCookie(), Value: csrf, Path: "/", MaxAge: int(staffSessionTTL.Seconds()),
+		Name: s.staffCSRFCookie(), Value: csrf, Path: "/", MaxAge: int(sessionTTL.Seconds()),
 		HttpOnly: false, Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode,
 	})
 	return csrf
 }
 
-func (s *Service) issueStaffSession(ctx context.Context, w http.ResponseWriter, staffID uuid.UUID) (string, error) {
+func (s *Service) issueStaffSession(ctx context.Context, w http.ResponseWriter, staffID uuid.UUID, role string) (string, error) {
+	idleTTL, sessionTTL, _ := s.effectiveStaffSessionPolicy(ctx, role)
 	rawSess, sessDigest, err := crypto.RandomToken(32)
 	if err != nil {
 		return "", err
@@ -161,22 +169,23 @@ func (s *Service) issueStaffSession(ctx context.Context, w http.ResponseWriter, 
 	if _, err := s.Pool.Exec(ctx, `
 		INSERT INTO staff_sessions (id, staff_id, digest, mfa_at, expires_at)
 		VALUES ($1, $2, $3, now(), $4)
-	`, sessID, staffID, sessDigest, time.Now().UTC().Add(staffSessionTTL)); err != nil {
+	`, sessID, staffID, sessDigest, time.Now().UTC().Add(sessionTTL)); err != nil {
 		return "", err
 	}
 	if s.Redis != nil {
-		_ = s.Redis.Set(ctx, "lk:staff:seen:"+sessID.String(), "1", staffIdleTTL).Err()
+		_ = s.Redis.Set(ctx, "lk:staff:seen:"+sessID.String(), "1", idleTTL).Err()
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name: s.staffSessionCookie(), Value: rawSess, Path: "/", MaxAge: int(staffSessionTTL.Seconds()),
+		Name: s.staffSessionCookie(), Value: rawSess, Path: "/", MaxAge: int(sessionTTL.Seconds()),
 		HttpOnly: true, Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode,
 	})
-	return s.ensureStaffCSRFCookie(w, &http.Request{}, true), nil
+	return s.ensureStaffCSRFCookie(w, &http.Request{}, true, sessionTTL), nil
 }
 
 // HandlePublicBootstrap 处理 GET /staff/auth/bootstrap（公开 200，绝不未登录返 401）。
 func (s *Service) HandlePublicBootstrap(w http.ResponseWriter, r *http.Request) {
-	csrf := s.ensureStaffCSRFCookie(w, r, false)
+	_, defaultSessionTTL, _ := s.effectiveStaffSessionPolicy(r.Context(), "")
+	csrf := s.ensureStaffCSRFCookie(w, r, false, defaultSessionTTL)
 	var capCfg any
 	if s.Captcha != nil {
 		if cfg, err := s.Captcha.GetPublicConfig(r.Context(), captcha.SceneStaffLogin); err == nil {
@@ -259,7 +268,7 @@ func (s *Service) HandlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	csrf, err := s.issueStaffSession(r.Context(), w, staffID)
+	csrf, err := s.issueStaffSession(r.Context(), w, staffID, role)
 	if err != nil {
 		httpapi.WriteInternal(w, r)
 		return
@@ -343,9 +352,9 @@ func (s *Service) HandleGetCaptchaSettings(w http.ResponseWriter, r *http.Reques
 	httpx.WriteJSON(w, http.StatusOK, view)
 }
 
-// HandleUpdateCaptchaSettings 处理 PUT /api/v1/staff/captcha（security / super_admin + 乐观锁 + 审计）。
+// HandleUpdateCaptchaSettings 处理 PUT /api/v1/staff/captcha（严格仅 super_admin + 乐观锁 + 审计）。
 func (s *Service) HandleUpdateCaptchaSettings(w http.ResponseWriter, r *http.Request) {
-	p, ok := requireAnyRole(w, r, "security")
+	p, ok := s.requireSuperAdmin(w, r)
 	if !ok {
 		return
 	}

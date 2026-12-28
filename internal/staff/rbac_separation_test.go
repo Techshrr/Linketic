@@ -1,0 +1,212 @@
+package staff
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/linketic/linketic/internal/platform/id"
+	"github.com/linketic/linketic/internal/settings"
+)
+
+func TestRBACSeparationAndSuperAdminOnlyWrites(t *testing.T) {
+	svc := &Service{
+		Settings: &settings.Service{},
+	}
+	roles := []string{"support", "review", "finance", "ops", "security"}
+
+	makeMultipartAsset := func(role string) *http.Request {
+		var body bytes.Buffer
+		mw := multipart.NewWriter(&body)
+		fw, _ := mw.CreateFormFile("file", "qr.png")
+		_, _ = fw.Write([]byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D})
+		_ = mw.Close()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/staff/settings/brand-assets/footer_qr_1", &body)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		p := StaffPrincipal{StaffID: id.NewV7(), Role: role, Subject: "rbac-" + role}
+		req = req.WithContext(withStaff(req.Context(), p))
+		return req
+	}
+
+	type endpointCase struct {
+		name string
+		call func(role string, w http.ResponseWriter)
+	}
+	cases := []endpointCase{
+		{"基础设置 PUT", func(role string, w http.ResponseWriter) {
+			p := StaffPrincipal{StaffID: id.NewV7(), Role: role}
+			svc.HandleUpdateGeneralSettings(w, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/general", map[string]any{"brand_name": "Hack"}, p, nil))
+		}},
+		{"邮件设置 PUT", func(role string, w http.ResponseWriter) {
+			p := StaffPrincipal{StaffID: id.NewV7(), Role: role}
+			svc.HandleUpdateMailSettings(w, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/mail", map[string]any{"mail_mode": "disabled"}, p, nil))
+		}},
+		{"支付设置 PUT", func(role string, w http.ResponseWriter) {
+			p := StaffPrincipal{StaffID: id.NewV7(), Role: role}
+			svc.HandleUpdatePaymentSettings(w, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/payments", map[string]any{"billing_mode": "disabled"}, p, nil))
+		}},
+		{"域名设置 PUT", func(role string, w http.ResponseWriter) {
+			p := StaffPrincipal{StaffID: id.NewV7(), Role: role}
+			svc.HandleUpdateDomainsSettings(w, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/domains", map[string]any{"domain_mode": "fake"}, p, nil))
+		}},
+		{"存储设置 PUT", func(role string, w http.ResponseWriter) {
+			p := StaffPrincipal{StaffID: id.NewV7(), Role: role}
+			svc.HandleUpdateStorageSettings(w, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/storage", map[string]any{"default_redirect_code": "302"}, p, nil))
+		}},
+		{"SEO 设置 PUT", func(role string, w http.ResponseWriter) {
+			p := StaffPrincipal{StaffID: id.NewV7(), Role: role}
+			svc.HandleUpdateSEOSettings(w, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/seo", map[string]any{"site_title": "Hack"}, p, nil))
+		}},
+		{"法律主体设置 PUT", func(role string, w http.ResponseWriter) {
+			p := StaffPrincipal{StaffID: id.NewV7(), Role: role}
+			svc.HandleUpdateLegalSettings(w, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/legal", map[string]any{"operator": "Hack"}, p, nil))
+		}},
+		{"导航配置 PUT", func(role string, w http.ResponseWriter) {
+			p := StaffPrincipal{StaffID: id.NewV7(), Role: role}
+			svc.HandleUpdateNavigationSettings(w, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/navigation", map[string]any{"site_mode": "live"}, p, nil))
+		}},
+		{"人机验证配置 PUT", func(role string, w http.ResponseWriter) {
+			p := StaffPrincipal{StaffID: id.NewV7(), Role: role}
+			svc.HandleUpdateCaptchaSettings(w, reqWithStaff(http.MethodPut, "/api/v1/staff/captcha", map[string]any{"active_provider": "none"}, p, nil))
+		}},
+		{"工单运营配置 PUT", func(role string, w http.ResponseWriter) {
+			p := StaffPrincipal{StaffID: id.NewV7(), Role: role}
+			svc.HandleUpdateOperationsSettings(w, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/operations", map[string]any{"tickets_enabled": false}, p, nil))
+		}},
+		{"升级配置 PUT", func(role string, w http.ResponseWriter) {
+			p := StaffPrincipal{StaffID: id.NewV7(), Role: role}
+			svc.HandleUpdateUpgradeConfig(w, reqWithStaff(http.MethodPut, "/api/v1/staff/system/upgrade/config", map[string]any{"channel": "stable", "keep_backups": 3}, p, nil))
+		}},
+		{"升级执行 POST", func(role string, w http.ResponseWriter) {
+			p := StaffPrincipal{StaffID: id.NewV7(), Role: role}
+			svc.HandleExecuteUpgrade(w, reqWithStaff(http.MethodPost, "/api/v1/staff/system/upgrade/execute", map[string]any{"source": "upload", "dry_run": true}, p, nil))
+		}},
+		{"品牌资产上传 POST", func(role string, w http.ResponseWriter) {
+			svc.HandleUploadBrandAsset(w, makeMultipartAsset(role))
+		}},
+		{"品牌资产删除 DELETE", func(role string, w http.ResponseWriter) {
+			p := StaffPrincipal{StaffID: id.NewV7(), Role: role}
+			svc.HandleDeleteBrandAsset(w, reqWithStaff(http.MethodDelete, "/api/v1/staff/settings/brand-assets/footer_qr_1", nil, p, map[string]string{"slot": "footer_qr_1"}))
+		}},
+		{"新建员工 POST", func(role string, w http.ResponseWriter) {
+			p := StaffPrincipal{StaffID: id.NewV7(), Role: role}
+			svc.HandleCreateStaff(w, reqWithStaff(http.MethodPost, "/api/v1/staff/staff", map[string]any{"email": "x@example.com", "display_name": "X", "role": "ops", "password": "StrongPassword!123"}, p, nil))
+		}},
+	}
+
+	for _, role := range roles {
+		for _, tc := range cases {
+			rec := httptest.NewRecorder()
+			tc.call(role, rec)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("角色 %s 调用 %s 应返 403 Forbidden，实际 %d: %s", role, tc.name, rec.Code, rec.Body.String())
+			}
+		}
+	}
+
+	// 验证 GET /api/v1/staff/captcha 保留 security 只读权限（越过 RBAC 进入 svc.Captcha == nil 的 500 而非 403）
+	recSecRead := httptest.NewRecorder()
+	svc.HandleGetCaptchaSettings(recSecRead, reqWithStaff(http.MethodGet, "/api/v1/staff/captcha", nil, StaffPrincipal{StaffID: id.NewV7(), Role: "security"}, nil))
+	if recSecRead.Code == http.StatusForbidden {
+		t.Fatalf("security 读取 captcha 配置不应被 403 拒绝")
+	}
+	// 非 security/super_admin 读取 captcha 配置应被 403
+	recOpsRead := httptest.NewRecorder()
+	svc.HandleGetCaptchaSettings(recOpsRead, reqWithStaff(http.MethodGet, "/api/v1/staff/captcha", nil, StaffPrincipal{StaffID: id.NewV7(), Role: "ops"}, nil))
+	if recOpsRead.Code != http.StatusForbidden {
+		t.Fatalf("ops 读取 captcha 配置应返 403，实际 %d", recOpsRead.Code)
+	}
+}
+
+func TestTieredStaffSessionPolicyAndValidation(t *testing.T) {
+	// 1. 无 Settings / 无 Pool 时安全回退默认策略
+	svcNil := &Service{}
+	idleSA, ttlSA, minSA := svcNil.effectiveStaffSessionPolicy(context.Background(), "super_admin")
+	if idleSA != 60*time.Minute || ttlSA != 8*time.Hour || minSA != 60 {
+		t.Fatalf("super_admin 默认策略不符: idle=%v ttl=%v min=%d", idleSA, ttlSA, minSA)
+	}
+	idleStaff, ttlStaff, minStaff := svcNil.effectiveStaffSessionPolicy(context.Background(), "support")
+	if idleStaff != 30*time.Minute || ttlStaff != 8*time.Hour || minStaff != 30 {
+		t.Fatalf("普通员工默认策略不符: idle=%v ttl=%v min=%d", idleStaff, ttlStaff, minStaff)
+	}
+
+	// 2. SaveGeneral 边界校验
+	ss := &settings.Service{}
+	badCases := []struct {
+		name string
+		val  settings.GeneralValue
+	}{
+		{"超管超时过小", settings.GeneralValue{BrandName: "L", SuperAdminIdleMinutes: 10, StaffIdleMinutes: 15, StaffSessionTTLHours: 8}},
+		{"超管超时过大", settings.GeneralValue{BrandName: "L", SuperAdminIdleMinutes: 500, StaffIdleMinutes: 30, StaffSessionTTLHours: 12}},
+		{"员工超时过小", settings.GeneralValue{BrandName: "L", SuperAdminIdleMinutes: 60, StaffIdleMinutes: 5, StaffSessionTTLHours: 8}},
+		{"员工超时过大", settings.GeneralValue{BrandName: "L", SuperAdminIdleMinutes: 300, StaffIdleMinutes: 260, StaffSessionTTLHours: 8}},
+		{"会话有效期过小", settings.GeneralValue{BrandName: "L", SuperAdminIdleMinutes: 60, StaffIdleMinutes: 30, StaffSessionTTLHours: 1}},
+		{"会话有效期过大", settings.GeneralValue{BrandName: "L", SuperAdminIdleMinutes: 60, StaffIdleMinutes: 30, StaffSessionTTLHours: 96}},
+		{"员工超时大于超管", settings.GeneralValue{BrandName: "L", SuperAdminIdleMinutes: 30, StaffIdleMinutes: 45, StaffSessionTTLHours: 8}},
+		{"超管超时大于总有效期", settings.GeneralValue{BrandName: "L", SuperAdminIdleMinutes: 180, StaffIdleMinutes: 30, StaffSessionTTLHours: 2}},
+	}
+	for _, tc := range badCases {
+		if _, _, err := ss.SaveGeneral(context.Background(), tc.val, nil, nil, false, false, nil); err == nil {
+			t.Fatalf("用例 %s 应被拒绝", tc.name)
+		}
+	}
+
+	// 3. 测试 DB 持久化与分级策略动态生效
+	svc := openV9SettingsTestSvc(t)
+	pool := svc.Pool
+	ctx := context.Background()
+
+	lockConn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lockConn.Exec(ctx, `SELECT pg_advisory_lock(781234901234568)`); err != nil {
+		lockConn.Release()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = lockConn.Exec(context.Background(), `SELECT pg_advisory_unlock(781234901234568)`)
+		lockConn.Release()
+	})
+	superID := id.NewV7()
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = pool.Exec(bg, `DELETE FROM system_settings WHERE key = 'general'`)
+		_, _ = pool.Exec(bg, `DELETE FROM audit_log WHERE actor_id = $1`, superID)
+		_, _ = pool.Exec(bg, `DELETE FROM staff WHERE id = $1`, superID)
+	})
+	if _, err := pool.Exec(ctx, `INSERT INTO staff (id, sso_subject, role, active, display_name) VALUES ($1, $2, 'super_admin', true, '超时测试超管')`, superID, "idle-sa-"+superID.String()[:8]); err != nil {
+		t.Fatal(err)
+	}
+	pSuper := StaffPrincipal{StaffID: superID, Role: "super_admin"}
+
+	recPut := httptest.NewRecorder()
+	svc.HandleUpdateGeneralSettings(recPut, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/general", map[string]any{
+		"brand_name":               "Linketic",
+		"super_admin_idle_minutes": 120,
+		"staff_idle_minutes":       45,
+		"staff_session_ttl_hours":  12,
+	}, pSuper, nil))
+	if recPut.Code != http.StatusOK {
+		t.Fatalf("保存分级超时设置失败: %d %s", recPut.Code, recPut.Body.String())
+	}
+	var got map[string]any
+	_ = json.Unmarshal(recPut.Body.Bytes(), &got)
+	if got["super_admin_idle_minutes"] != float64(120) || got["staff_idle_minutes"] != float64(45) || got["staff_session_ttl_hours"] != float64(12) {
+		t.Fatalf("返回的分级超时字段不符: %#v", got)
+	}
+
+	iSA, tSA, mSA := svc.effectiveStaffSessionPolicy(ctx, "super_admin")
+	iSt, tSt, mSt := svc.effectiveStaffSessionPolicy(ctx, "ops")
+	if iSA != 120*time.Minute || tSA != 12*time.Hour || mSA != 120 {
+		t.Fatalf("super_admin 动态策略未生效: %v %v %d", iSA, tSA, mSA)
+	}
+	if iSt != 45*time.Minute || tSt != 12*time.Hour || mSt != 45 {
+		t.Fatalf("ops 动态策略未生效: %v %v %d", iSt, tSt, mSt)
+	}
+}

@@ -34,6 +34,16 @@ const (
 	KeyDomains    = "domains"
 	KeySecurity   = "security"
 	KeyOperations = "operations"
+
+	// 分级员工会话超时默认值与允许范围。
+	DefaultSuperAdminIdleMinutes = 60
+	DefaultStaffIdleMinutes      = 30
+	DefaultStaffSessionTTLHours  = 8
+	MinIdleMinutes               = 15
+	MaxSuperAdminIdleMinutes     = 480
+	MaxStaffIdleMinutes          = 240
+	MinStaffSessionTTLHours      = 2
+	MaxStaffSessionTTLHours      = 72
 )
 
 // SEOPageOverride 表示单页 SEO 覆盖规则。
@@ -128,9 +138,12 @@ type GeneralValue struct {
 	AnnouncementURL     string `json:"announcement_url"`
 	MaintenanceMode     bool   `json:"maintenance_mode"`
 	MaintenanceMessage  string `json:"maintenance_message"`
-	MinPasswordLength   int    `json:"min_password_length"`
-	ClosureCoolingDays  int    `json:"closure_cooling_days"`
-	AuthMode            string `json:"auth_mode"`
+	MinPasswordLength     int    `json:"min_password_length"`
+	ClosureCoolingDays    int    `json:"closure_cooling_days"`
+	SuperAdminIdleMinutes int    `json:"super_admin_idle_minutes"`
+	StaffIdleMinutes      int    `json:"staff_idle_minutes"`
+	StaffSessionTTLHours  int    `json:"staff_session_ttl_hours"`
+	AuthMode              string `json:"auth_mode"`
 	GoogleEnabled       bool   `json:"google_enabled"`
 	GoogleClientID      string `json:"google_client_id"`
 	EnableGoogleOneTap  bool   `json:"enable_google_onetap"`
@@ -354,9 +367,12 @@ func (s *Service) defaultGeneral() (GeneralValue, GeneralSecrets) {
 		SupportEmail:       s.Config.SupportEmail,
 		AbuseEmail:         s.Config.AbuseEmail,
 		AllowRegistration:  true,
-		MinPasswordLength:  8,
-		ClosureCoolingDays: 30,
-		AuthMode:           nonEmpty(s.Config.AuthMode, "local_fixture"),
+		MinPasswordLength:     8,
+		ClosureCoolingDays:    30,
+		SuperAdminIdleMinutes: DefaultSuperAdminIdleMinutes,
+		StaffIdleMinutes:      DefaultStaffIdleMinutes,
+		StaffSessionTTLHours:  DefaultStaffSessionTTLHours,
+		AuthMode:              nonEmpty(s.Config.AuthMode, "local_fixture"),
 		GoogleEnabled:      isLocalFixture || (s.Config.AuthMode == "live" && s.Config.GoogleClientID != ""),
 		GoogleClientID:     s.Config.GoogleClientID,
 		EnableGoogleOneTap: s.Config.EnableGoogleOneTap,
@@ -395,6 +411,24 @@ func (s *Service) LoadGeneralStrict(ctx context.Context) (GeneralValue, GeneralS
 	if v.ClosureCoolingDays < 7 || v.ClosureCoolingDays > 90 {
 		v.ClosureCoolingDays = 30
 	}
+	if v.SuperAdminIdleMinutes < MinIdleMinutes || v.SuperAdminIdleMinutes > MaxSuperAdminIdleMinutes {
+		v.SuperAdminIdleMinutes = DefaultSuperAdminIdleMinutes
+	}
+	if v.StaffIdleMinutes < MinIdleMinutes || v.StaffIdleMinutes > MaxStaffIdleMinutes {
+		v.StaffIdleMinutes = DefaultStaffIdleMinutes
+	}
+	if v.StaffSessionTTLHours < MinStaffSessionTTLHours || v.StaffSessionTTLHours > MaxStaffSessionTTLHours {
+		v.StaffSessionTTLHours = DefaultStaffSessionTTLHours
+	}
+	if v.StaffIdleMinutes > v.SuperAdminIdleMinutes {
+		v.StaffIdleMinutes = v.SuperAdminIdleMinutes
+	}
+	if v.SuperAdminIdleMinutes > v.StaffSessionTTLHours*60 {
+		v.SuperAdminIdleMinutes = v.StaffSessionTTLHours * 60
+		if v.StaffIdleMinutes > v.SuperAdminIdleMinutes {
+			v.StaffIdleMinutes = v.SuperAdminIdleMinutes
+		}
+	}
 	return v, sec, ver, ts, nil
 }
 
@@ -417,6 +451,30 @@ func (s *Service) SaveGeneral(ctx context.Context, v GeneralValue, googleSecret,
 	}
 	if v.ClosureCoolingDays < 7 || v.ClosureCoolingDays > 90 {
 		return 0, time.Time{}, errors.New("注销冷静期天数需在 7–90 之间")
+	}
+	if v.SuperAdminIdleMinutes == 0 {
+		v.SuperAdminIdleMinutes = DefaultSuperAdminIdleMinutes
+	}
+	if v.StaffIdleMinutes == 0 {
+		v.StaffIdleMinutes = DefaultStaffIdleMinutes
+	}
+	if v.StaffSessionTTLHours == 0 {
+		v.StaffSessionTTLHours = DefaultStaffSessionTTLHours
+	}
+	if v.SuperAdminIdleMinutes < MinIdleMinutes || v.SuperAdminIdleMinutes > MaxSuperAdminIdleMinutes {
+		return 0, time.Time{}, fmt.Errorf("超级管理员空闲离线时间需在 %d–%d 分钟之间", MinIdleMinutes, MaxSuperAdminIdleMinutes)
+	}
+	if v.StaffIdleMinutes < MinIdleMinutes || v.StaffIdleMinutes > MaxStaffIdleMinutes {
+		return 0, time.Time{}, fmt.Errorf("普通员工空闲离线时间需在 %d–%d 分钟之间", MinIdleMinutes, MaxStaffIdleMinutes)
+	}
+	if v.StaffSessionTTLHours < MinStaffSessionTTLHours || v.StaffSessionTTLHours > MaxStaffSessionTTLHours {
+		return 0, time.Time{}, fmt.Errorf("员工会话最长有效期需在 %d–%d 小时之间", MinStaffSessionTTLHours, MaxStaffSessionTTLHours)
+	}
+	if v.StaffIdleMinutes > v.SuperAdminIdleMinutes {
+		return 0, time.Time{}, errors.New("普通员工空闲离线时间不能大于超级管理员空闲离线时间")
+	}
+	if v.SuperAdminIdleMinutes > v.StaffSessionTTLHours*60 {
+		return 0, time.Time{}, errors.New("超级管理员空闲离线时间不能超过员工会话最长有效期")
 	}
 	_, curSec, _, _ := s.LoadGeneral(ctx)
 	if clearGoogle {

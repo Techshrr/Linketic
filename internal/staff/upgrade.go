@@ -17,7 +17,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -36,6 +38,7 @@ import (
 
 const (
 	upgradeSettingsKey = "upgrade"
+	defaultGitHubRepo  = "Techshrr/Linketic"
 	maxUpgradeBytes    = 300 << 20 // 300 MiB
 	minDiskFreeBytes   = 512 << 20 // 512 MiB
 )
@@ -53,15 +56,223 @@ type upgradeConfigSecrets struct {
 	FeedToken string `json:"feed_token,omitempty"`
 }
 
+type upgradeReleaseAsset struct {
+	Name               string `json:"name"`
+	BrowserDownloadURL string `json:"browser_download_url"`
+	Size               int64  `json:"size"`
+}
+
 type upgradeManifest struct {
-	Version             string `json:"version"`
-	TargetSchemaVersion int    `json:"target_schema_version"`
-	Channel             string `json:"channel,omitempty"`
-	ChangelogMD         string `json:"changelog_md,omitempty"`
-	DownloadURL         string `json:"download_url,omitempty"`
-	SHA256              string `json:"sha256,omitempty"`
-	ReleasedAt          string `json:"released_at,omitempty"`
-	MinVersion          string `json:"min_version,omitempty"`
+	Version             string                `json:"version"`
+	TargetSchemaVersion int                   `json:"target_schema_version"`
+	Channel             string                `json:"channel,omitempty"`
+	ChangelogMD         string                `json:"changelog_md,omitempty"`
+	Notes               string                `json:"notes,omitempty"`
+	DownloadURL         string                `json:"download_url,omitempty"`
+	ReleaseURL          string                `json:"release_url,omitempty"`
+	SHA256              string                `json:"sha256,omitempty"`
+	ReleasedAt          string                `json:"released_at,omitempty"`
+	PublishedAt         string                `json:"published_at,omitempty"`
+	MinVersion          string                `json:"min_version,omitempty"`
+	Assets              []upgradeReleaseAsset `json:"assets,omitempty"`
+}
+
+type githubReleasePayload struct {
+	TagName     string                `json:"tag_name"`
+	Name        string                `json:"name"`
+	Body        string                `json:"body"`
+	HTMLURL     string                `json:"html_url"`
+	PublishedAt string                `json:"published_at"`
+	Draft       bool                  `json:"draft"`
+	Prerelease  bool                  `json:"prerelease"`
+	Assets      []upgradeReleaseAsset `json:"assets"`
+}
+
+var safeReleaseVerRe = regexp.MustCompile(`^[0-9A-Za-z._-]+$`)
+
+func normalizeSemverString(raw string) string {
+	s := strings.TrimSpace(raw)
+	s = strings.TrimPrefix(strings.TrimPrefix(s, "v"), "V")
+	if idx := strings.IndexByte(s, '+'); idx >= 0 {
+		s = s[:idx]
+	}
+	return s
+}
+
+// compareSemver 按 SemVer 2.0 规则比较版本号，返回 -1 / 0 / 1。
+func compareSemver(a, b string) int {
+	na := normalizeSemverString(a)
+	nb := normalizeSemverString(b)
+	if na == nb {
+		return 0
+	}
+	coreA, preA := splitSemverCorePre(na)
+	coreB, preB := splitSemverCorePre(nb)
+
+	partsA := strings.Split(coreA, ".")
+	partsB := strings.Split(coreB, ".")
+	maxLen := len(partsA)
+	if len(partsB) > maxLen {
+		maxLen = len(partsB)
+	}
+	if maxLen < 3 {
+		maxLen = 3
+	}
+	for i := 0; i < maxLen; i++ {
+		pa, pb := "0", "0"
+		if i < len(partsA) && partsA[i] != "" {
+			pa = partsA[i]
+		}
+		if i < len(partsB) && partsB[i] != "" {
+			pb = partsB[i]
+		}
+		ia, ea := strconv.Atoi(pa)
+		ib, eb := strconv.Atoi(pb)
+		if ea == nil && eb == nil {
+			if ia < ib {
+				return -1
+			}
+			if ia > ib {
+				return 1
+			}
+			continue
+		}
+		if pa < pb {
+			return -1
+		}
+		if pa > pb {
+			return 1
+		}
+	}
+
+	if preA == "" && preB == "" {
+		return 0
+	}
+	if preA == "" {
+		return 1
+	}
+	if preB == "" {
+		return -1
+	}
+	prePartsA := strings.Split(preA, ".")
+	prePartsB := strings.Split(preB, ".")
+	minPre := len(prePartsA)
+	if len(prePartsB) < minPre {
+		minPre = len(prePartsB)
+	}
+	for i := 0; i < minPre; i++ {
+		pa, pb := prePartsA[i], prePartsB[i]
+		if pa == pb {
+			continue
+		}
+		ia, ea := strconv.Atoi(pa)
+		ib, eb := strconv.Atoi(pb)
+		switch {
+		case ea == nil && eb == nil:
+			if ia < ib {
+				return -1
+			}
+			return 1
+		case ea == nil:
+			return -1
+		case eb == nil:
+			return 1
+		default:
+			if pa < pb {
+				return -1
+			}
+			return 1
+		}
+	}
+	if len(prePartsA) < len(prePartsB) {
+		return -1
+	}
+	if len(prePartsA) > len(prePartsB) {
+		return 1
+	}
+	return 0
+}
+
+func splitSemverCorePre(v string) (string, string) {
+	if idx := strings.IndexByte(v, '-'); idx >= 0 {
+		return v[:idx], v[idx+1:]
+	}
+	return v, ""
+}
+
+func truncateReleaseNotes(s string, max int) string {
+	r := []rune(strings.TrimSpace(s))
+	if len(r) <= max {
+		return string(r)
+	}
+	return string(r[:max])
+}
+
+func buildDockerUpgradeCommands(targetVer string) map[string]string {
+	ver := normalizeSemverString(targetVer)
+	if ver == "" || !safeReleaseVerRe.MatchString(ver) {
+		ver = normalizeSemverString(version.Version)
+	}
+	if ver == "" || !safeReleaseVerRe.MatchString(ver) {
+		ver = "1.0.0"
+	}
+	mk := func(flavor string) string {
+		dir := "/opt/linketic-docker/" + flavor
+		return strings.Join([]string{
+			"set -e",
+			"VER=\"" + ver + "\"",
+			"BASE=\"https://github.com/" + defaultGitHubRepo + "/releases/download/v${VER}\"",
+			"mkdir -p /tmp/linketic-upgrade && cd /tmp/linketic-upgrade",
+			"curl -fsSLO \"${BASE}/linketic-docker-bundle-v${VER}.tar.gz\"",
+			"curl -fsSLO \"${BASE}/linketic-docker-images-amd64-v${VER}.tar.gz\"",
+			"curl -fsSLO \"${BASE}/SHA256SUMS\"",
+			"sha256sum -c --ignore-missing SHA256SUMS",
+			"cp \"" + dir + "/.env\" \"" + dir + "/.env.bak.$(date +%Y%m%d%H%M%S)\"",
+			"tar -xzf \"linketic-docker-bundle-v${VER}.tar.gz\" -C /opt",
+			"docker load -i \"linketic-docker-images-amd64-v${VER}.tar.gz\"",
+			"cd \"" + dir + "\"",
+			"bash ./docker-ctl.sh check",
+			"bash ./docker-ctl.sh upgrade \"linketic/linketic:${VER}\"",
+			"ls -lh backups/*.dump | tail -n 3",
+			"bash ./docker-ctl.sh version",
+			"bash ./docker-ctl.sh status",
+		}, "\n")
+	}
+	return map[string]string{
+		"bt":       mk("bt"),
+		"onepanel": mk("1panel"),
+		"linux":    mk("linux"),
+	}
+}
+
+func (s *Service) upgradeManifestFromGitHub(rel githubReleasePayload) upgradeManifest {
+	ver := normalizeSemverString(rel.TagName)
+	if ver == "" {
+		ver = normalizeSemverString(rel.Name)
+	}
+	ch := "stable"
+	if rel.Prerelease {
+		ch = "beta"
+	}
+	notes := truncateReleaseNotes(rel.Body, 2000)
+	assets := make([]upgradeReleaseAsset, 0, len(rel.Assets))
+	for _, a := range rel.Assets {
+		assets = append(assets, upgradeReleaseAsset{
+			Name:               a.Name,
+			BrowserDownloadURL: a.BrowserDownloadURL,
+			Size:               a.Size,
+		})
+	}
+	return upgradeManifest{
+		Version:     ver,
+		Channel:     ch,
+		ChangelogMD: notes,
+		Notes:       notes,
+		ReleaseURL:  rel.HTMLURL,
+		ReleasedAt:  rel.PublishedAt,
+		PublishedAt: rel.PublishedAt,
+		Assets:      assets,
+	}
 }
 
 type upgradeStepLog struct {
@@ -273,8 +484,9 @@ func (s *Service) HandleGetUpgradeOverview(w http.ResponseWriter, r *http.Reques
 		"arch":               runtime.GOARCH,
 		"db_schema_applied":  s.currentDBSchema(ctx),
 		"db_schema_expected": version.ExpectedSchema,
-		"disk_free_bytes":    diskFree,
-		"helper_configured":  strings.TrimSpace(s.Config.UpgradeHelperCmd) != "",
+		"disk_free_bytes":     diskFree,
+		"helper_configured":   strings.TrimSpace(s.Config.UpgradeHelperCmd) != "",
+		"default_github_repo": defaultGitHubRepo,
 		"upgrade_config": map[string]any{
 			"channel":          cfgVal.Channel,
 			"feed_url":         cfgVal.FeedURL,
@@ -362,29 +574,130 @@ func (s *Service) HandleUpdateUpgradeConfig(w http.ResponseWriter, r *http.Reque
 	s.HandleGetUpgradeOverview(w, r)
 }
 
-// HandleCheckUpgrade 处理 POST /api/v1/staff/system/upgrade/check（仅 super_admin，防 SSRF）。
+// HandleCheckUpgrade 处理 POST /api/v1/staff/system/upgrade/check（仅 super_admin，默认官方 GitHub Releases，自定义源防 SSRF）。
 func (s *Service) HandleCheckUpgrade(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireSuperAdmin(w, r); !ok {
 		return
 	}
 	cfgVal, cfgSec, _ := s.loadUpgradeConfig(r.Context())
+	reqCtx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
 	if strings.TrimSpace(cfgVal.FeedURL) == "" {
+		includePrerelease := cfgVal.AllowPrerelease || cfgVal.Channel == "beta"
+		apiURL := strings.TrimSpace(s.UpgradeGitHubAPIURL)
+		if apiURL == "" {
+			if includePrerelease {
+				apiURL = "https://api.github.com/repos/" + defaultGitHubRepo + "/releases?per_page=10"
+			} else {
+				apiURL = "https://api.github.com/repos/" + defaultGitHubRepo + "/releases/latest"
+			}
+		}
+		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, apiURL, nil)
+		if err != nil {
+			httpapi.WriteBadRequest(w, r, "构造 GitHub Releases 检查请求失败。", nil)
+			return
+		}
+		httpReq.Header.Set("Accept", "application/vnd.github+json")
+		httpReq.Header.Set("User-Agent", "Linketic/"+version.Version)
+		if cfgSec.FeedToken != "" {
+			httpReq.Header.Set("Authorization", "Bearer "+cfgSec.FeedToken)
+		}
+		client := s.UpgradeHTTPClient
+		if client == nil {
+			client = &http.Client{
+				Timeout: 10 * time.Second,
+				CheckRedirect: func(req *http.Request, via []*http.Request) error {
+					if len(via) >= 3 {
+						return errors.New("重定向次数过多")
+					}
+					_, vErr := validateFeedURL(req.Context(), req.URL.String(), false)
+					return vErr
+				},
+			}
+		}
+		resp, err := client.Do(httpReq)
+		if err != nil {
+			httpapi.WriteBadRequest(w, r, "请求 GitHub Releases 失败："+err.Error(), nil)
+			return
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
+			httpapi.WriteBadRequest(w, r, fmt.Sprintf("GitHub API 触发访问限流（HTTP %d），请稍后重试，或在升级配置中填写只读 GitHub Token / 私有 HTTPS 发布源。", resp.StatusCode), nil)
+			return
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			httpapi.WriteBadRequest(w, r, fmt.Sprintf("GitHub Releases 返回异常状态 HTTP %d。", resp.StatusCode), nil)
+			return
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		var manifest upgradeManifest
+		if includePrerelease {
+			var list []githubReleasePayload
+			if err := json.Unmarshal(body, &list); err != nil {
+				// 兼容注入单对象 mock URL 的场景
+				var single githubReleasePayload
+				if err2 := json.Unmarshal(body, &single); err2 != nil || strings.TrimSpace(single.TagName) == "" {
+					httpapi.WriteBadRequest(w, r, "GitHub Releases 列表格式无效。", nil)
+					return
+				}
+				manifest = s.upgradeManifestFromGitHub(single)
+			} else {
+				var chosen *githubReleasePayload
+				for i := range list {
+					if list[i].Draft {
+						continue
+					}
+					if chosen == nil || compareSemver(list[i].TagName, chosen.TagName) > 0 {
+						chosen = &list[i]
+					}
+				}
+				if chosen == nil || strings.TrimSpace(chosen.TagName) == "" {
+					httpx.WriteJSON(w, http.StatusOK, map[string]any{
+						"has_update":      false,
+						"current_version": version.Version,
+						"latest":          nil,
+						"source":          "github_release",
+						"repo":            defaultGitHubRepo,
+						"release_url":     "",
+						"checked_at":      time.Now().UTC().Format(time.RFC3339),
+						"message":         "当前未发现可用的正式或预发布版本。",
+					})
+					return
+				}
+				manifest = s.upgradeManifestFromGitHub(*chosen)
+			}
+		} else {
+			var single githubReleasePayload
+			if err := json.Unmarshal(body, &single); err != nil || strings.TrimSpace(single.TagName) == "" {
+				httpapi.WriteBadRequest(w, r, "GitHub Release 响应格式无效（缺少 tag_name）。", nil)
+				return
+			}
+			manifest = s.upgradeManifestFromGitHub(single)
+		}
+		if strings.TrimSpace(manifest.Version) == "" {
+			httpapi.WriteBadRequest(w, r, "GitHub Release 缺少有效版本号。", nil)
+			return
+		}
+		hasUpdate := compareSemver(manifest.Version, version.Version) > 0
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"has_update":      false,
-			"current_version": version.Version,
-			"latest":          nil,
-			"checked_at":      time.Now().UTC().Format(time.RFC3339),
-			"message":         "尚未配置在线发布源（feed_url），您仍可通过「上传离线升级包」平滑升级。",
+			"has_update":              hasUpdate,
+			"current_version":         version.Version,
+			"latest":                  manifest,
+			"source":                  "github_release",
+			"repo":                    defaultGitHubRepo,
+			"release_url":             manifest.ReleaseURL,
+			"docker_upgrade_commands": buildDockerUpgradeCommands(manifest.Version),
+			"checked_at":              time.Now().UTC().Format(time.RFC3339),
 		})
 		return
 	}
+
 	u, err := validateFeedURL(r.Context(), cfgVal.FeedURL, false)
 	if err != nil {
 		httpapi.WriteBadRequest(w, r, err.Error(), nil)
 		return
 	}
-	reqCtx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-	defer cancel()
 	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		httpapi.WriteBadRequest(w, r, "构造检查请求失败。", nil)
@@ -393,15 +706,18 @@ func (s *Service) HandleCheckUpgrade(w http.ResponseWriter, r *http.Request) {
 	if cfgSec.FeedToken != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+cfgSec.FeedToken)
 	}
-	client := &http.Client{
-		Timeout: 10 * time.Second,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 3 {
-				return errors.New("重定向次数过多")
-			}
-			_, vErr := validateFeedURL(req.Context(), req.URL.String(), false)
-			return vErr
-		},
+	client := s.UpgradeHTTPClient
+	if client == nil {
+		client = &http.Client{
+			Timeout: 10 * time.Second,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 3 {
+					return errors.New("重定向次数过多")
+				}
+				_, vErr := validateFeedURL(req.Context(), req.URL.String(), false)
+				return vErr
+			},
+		}
 	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
@@ -419,12 +735,17 @@ func (s *Service) HandleCheckUpgrade(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteBadRequest(w, r, "发布源返回的清单格式无效（缺少 version）。", nil)
 		return
 	}
-	hasUpdate := strings.TrimSpace(manifest.Version) != version.Version
+	manifest.Version = normalizeSemverString(manifest.Version)
+	hasUpdate := compareSemver(manifest.Version, version.Version) > 0
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"has_update":      hasUpdate,
-		"current_version": version.Version,
-		"latest":          manifest,
-		"checked_at":      time.Now().UTC().Format(time.RFC3339),
+		"has_update":              hasUpdate,
+		"current_version":         version.Version,
+		"latest":                  manifest,
+		"source":                  "custom_feed",
+		"repo":                    "",
+		"release_url":             manifest.ReleaseURL,
+		"docker_upgrade_commands": buildDockerUpgradeCommands(manifest.Version),
+		"checked_at":              time.Now().UTC().Format(time.RFC3339),
 	})
 }
 

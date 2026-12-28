@@ -24,6 +24,8 @@ const (
 	SlotLogoDark  = "logo_dark"
 	SlotFavicon   = "favicon"
 	SlotOGImage   = "og_image"
+	SlotFooterQR1 = "footer_qr_1"
+	SlotFooterQR2 = "footer_qr_2"
 )
 
 // BrandAssetSlots 为固定受控槽位顺序。
@@ -32,6 +34,8 @@ var BrandAssetSlots = []string{
 	SlotLogoDark,
 	SlotFavicon,
 	SlotOGImage,
+	SlotFooterQR1,
+	SlotFooterQR2,
 }
 
 // BrandAssetMeta 描述单个品牌资产的元信息（不含二进制内容）。
@@ -61,13 +65,15 @@ type BrandAssetsPublic struct {
 	LogoDarkURL  string            `json:"logo_dark_url"`
 	FaviconURL   string            `json:"favicon_url"`
 	OGImageURL   string            `json:"og_image_url"`
+	FooterQR1URL string            `json:"footer_qr_1_url"`
+	FooterQR2URL string            `json:"footer_qr_2_url"`
 	Versions     map[string]string `json:"versions"`
 }
 
 // IsValidBrandAssetSlot 校验槽位名合法性。
 func IsValidBrandAssetSlot(slot string) bool {
 	switch strings.TrimSpace(slot) {
-	case SlotLogoLight, SlotLogoDark, SlotFavicon, SlotOGImage:
+	case SlotLogoLight, SlotLogoDark, SlotFavicon, SlotOGImage, SlotFooterQR1, SlotFooterQR2:
 		return true
 	default:
 		return false
@@ -167,6 +173,8 @@ func ValidateBrandAssetBytes(slot string, raw []byte) (string, []byte, error) {
 		allowed = mimeType == "image/png" || mimeType == "image/webp" || mimeType == "image/svg+xml"
 	case SlotOGImage:
 		allowed = mimeType == "image/png" || mimeType == "image/jpeg" || mimeType == "image/webp"
+	case SlotFooterQR1, SlotFooterQR2:
+		allowed = mimeType == "image/png" || mimeType == "image/jpeg" || mimeType == "image/webp" || mimeType == "image/svg+xml"
 	}
 	if !allowed {
 		return "", nil, fmt.Errorf("槽位 %s 不支持格式 %s", slot, mimeType)
@@ -238,7 +246,7 @@ func (s *Service) brandAssetPublicURL(slot, hash string) string {
 	return base + "/brand-assets/" + slot + "?v=" + sha8(hash)
 }
 
-// ListBrandAssetsMeta 返回全部四个槽位的元数据列表（无字节）。
+// ListBrandAssetsMeta 返回全部槽位的元数据列表（无字节）。
 func (s *Service) ListBrandAssetsMeta(ctx context.Context) ([]BrandAssetMeta, error) {
 	bySlot := make(map[string]BrandAssetMeta, len(BrandAssetSlots))
 	for _, slot := range BrandAssetSlots {
@@ -387,6 +395,10 @@ func (s *Service) BuildBrandAssetsPublic(ctx context.Context) BrandAssetsPublic 
 			pub.FaviconURL = u
 		case SlotOGImage:
 			pub.OGImageURL = u
+		case SlotFooterQR1:
+			pub.FooterQR1URL = u
+		case SlotFooterQR2:
+			pub.FooterQR2URL = u
 		}
 	}
 	return pub

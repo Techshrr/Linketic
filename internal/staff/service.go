@@ -32,10 +32,48 @@ import (
 )
 
 const (
-	StaffSessionDevName = "lk_dev_staff"
-	staffSessionTTL     = 8 * time.Hour
-	staffIdleTTL        = 15 * time.Minute
+	StaffSessionDevName           = "lk_dev_staff"
+	staffSessionTTL               = 8 * time.Hour
+	staffIdleTTL                  = 30 * time.Minute
+	defaultSuperAdminIdleMinutes  = 60
+	defaultStaffIdleMinutes       = 30
+	defaultStaffSessionTTLHours   = 8
 )
+
+// effectiveStaffSessionPolicy 按角色读取动态分级空闲超时与会话总有效期；
+// 未注入 Settings 或读库失败时安全回退默认值（super_admin 60m / 普通员工 30m / 总有效期 8h）。
+func (s *Service) effectiveStaffSessionPolicy(ctx context.Context, role string) (idleTTL, sessionTTL time.Duration, idleMinutes int) {
+	superMins := defaultSuperAdminIdleMinutes
+	staffMins := defaultStaffIdleMinutes
+	ttlHours := defaultStaffSessionTTLHours
+	if s.Settings != nil && s.Settings.Pool != nil {
+		g, _, _, _ := s.Settings.LoadGeneral(ctx)
+		if g.SuperAdminIdleMinutes >= settings.MinIdleMinutes && g.SuperAdminIdleMinutes <= settings.MaxSuperAdminIdleMinutes {
+			superMins = g.SuperAdminIdleMinutes
+		}
+		if g.StaffIdleMinutes >= settings.MinIdleMinutes && g.StaffIdleMinutes <= settings.MaxStaffIdleMinutes {
+			staffMins = g.StaffIdleMinutes
+		}
+		if g.StaffSessionTTLHours >= settings.MinStaffSessionTTLHours && g.StaffSessionTTLHours <= settings.MaxStaffSessionTTLHours {
+			ttlHours = g.StaffSessionTTLHours
+		}
+		if staffMins > superMins {
+			staffMins = superMins
+		}
+		if superMins > ttlHours*60 {
+			superMins = ttlHours * 60
+			if staffMins > superMins {
+				staffMins = superMins
+			}
+		}
+	}
+	if role == "super_admin" {
+		idleMinutes = superMins
+	} else {
+		idleMinutes = staffMins
+	}
+	return time.Duration(idleMinutes) * time.Minute, time.Duration(ttlHours) * time.Hour, idleMinutes
+}
 
 // StaffPrincipal 表示当前独立员工会话主体。
 type StaffPrincipal struct {
@@ -67,6 +105,8 @@ type Service struct {
 	Captcha             *captcha.Service
 	Settings            *settings.Service
 	UpgradeStaleTimeout time.Duration
+	UpgradeGitHubAPIURL string
+	UpgradeHTTPClient   *http.Client
 	StripeRefund        func(ctx context.Context, invoiceRef string, amountMinor int64, reason, idempKey string) (string, error)
 }
 
@@ -300,24 +340,25 @@ func (s *Service) HandleDevLogin(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteInternal(w, r)
 		return
 	}
+	idleTTL, sessionTTL, _ := s.effectiveStaffSessionPolicy(r.Context(), role)
 	sessID := id.NewV7()
 	if _, err := s.Pool.Exec(r.Context(), `
 		INSERT INTO staff_sessions (id, staff_id, digest, mfa_at, expires_at)
 		VALUES ($1, $2, $3, now(), $4)
-	`, sessID, staffID, sessDigest, time.Now().UTC().Add(staffSessionTTL)); err != nil {
+	`, sessID, staffID, sessDigest, time.Now().UTC().Add(sessionTTL)); err != nil {
 		httpapi.WriteInternal(w, r)
 		return
 	}
 	if s.Redis != nil {
-		_ = s.Redis.Set(r.Context(), "lk:staff:seen:"+sessID.String(), "1", staffIdleTTL).Err()
+		_ = s.Redis.Set(r.Context(), "lk:staff:seen:"+sessID.String(), "1", idleTTL).Err()
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name: s.staffSessionCookie(), Value: rawSess, Path: "/", MaxAge: int(staffSessionTTL.Seconds()),
+		Name: s.staffSessionCookie(), Value: rawSess, Path: "/", MaxAge: int(sessionTTL.Seconds()),
 		HttpOnly: true, Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode,
 	})
 	csrf, _, _ := crypto.RandomToken(32)
 	http.SetCookie(w, &http.Cookie{
-		Name: s.staffCSRFCookie(), Value: csrf, Path: "/", MaxAge: int(staffSessionTTL.Seconds()),
+		Name: s.staffCSRFCookie(), Value: csrf, Path: "/", MaxAge: int(sessionTTL.Seconds()),
 		HttpOnly: false, Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode,
 	})
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"csrf": csrf, "role": role})
@@ -352,16 +393,16 @@ func (s *Service) RequireStaff(next http.Handler) http.Handler {
 			httpapi.WriteUnauthorized(w, r, "员工会话已失效，请重新登录。")
 			return
 		}
-		// ENG-P1-13：强制校验员工会话 15 分钟空闲超时（使用 Redis 记录最后活跃时间，免改表结构）
+		// 强制校验员工会话分级空闲超时（使用 Redis 记录最后活跃时间，免改表结构）
+		idleTTL, _, idleMinutes := s.effectiveStaffSessionPolicy(r.Context(), role)
 		if s.Redis != nil {
 			seenKey := "lk:staff:seen:" + sessID.String()
 			if exists, err := s.Redis.Exists(r.Context(), seenKey).Result(); err == nil {
 				if exists == 0 {
-					// 首次校验时允许宽容一次（兼容新登录或 Redis 重启后首个请求）；登录时写入 seenKey
-					httpapi.WriteUnauthorized(w, r, "员工会话已因 15 分钟无操作过期，请重新登录。")
+					httpapi.WriteUnauthorized(w, r, fmt.Sprintf("员工会话已因 %d 分钟无操作过期，请重新登录。", idleMinutes))
 					return
 				}
-				_ = s.Redis.Expire(r.Context(), seenKey, staffIdleTTL).Err()
+				_ = s.Redis.Expire(r.Context(), seenKey, idleTTL).Err()
 			}
 		}
 		next.ServeHTTP(w, r.WithContext(withStaff(r.Context(), StaffPrincipal{
@@ -381,9 +422,10 @@ func (s *Service) HandleBootstrap(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(s.staffCSRFCookie()); err == nil && len(c.Value) >= 16 {
 		csrf = c.Value
 	} else {
+		_, sessionTTL, _ := s.effectiveStaffSessionPolicy(r.Context(), p.Role)
 		csrf, _, _ = crypto.RandomToken(32)
 		http.SetCookie(w, &http.Cookie{
-			Name: s.staffCSRFCookie(), Value: csrf, Path: "/", MaxAge: int(staffSessionTTL.Seconds()),
+			Name: s.staffCSRFCookie(), Value: csrf, Path: "/", MaxAge: int(sessionTTL.Seconds()),
 			HttpOnly: false, Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode,
 		})
 	}

@@ -108,7 +108,7 @@ func TestV9OnlineUpgradeLifecycleAndSecurity(t *testing.T) {
 	recOv := httptest.NewRecorder()
 	svc.HandleGetUpgradeOverview(recOv, reqWithStaff(http.MethodGet, "/api/v1/staff/system/upgrade", nil, pOps, nil))
 	wantSchema := `"db_schema_expected":` + strconv.Itoa(version.ExpectedSchema)
-	if recOv.Code != http.StatusOK || !strings.Contains(recOv.Body.String(), wantSchema) || !strings.Contains(recOv.Body.String(), `"deploy_mode":"`) {
+	if recOv.Code != http.StatusOK || !strings.Contains(recOv.Body.String(), wantSchema) || !strings.Contains(recOv.Body.String(), `"deploy_mode":"`) || !strings.Contains(recOv.Body.String(), `"default_github_repo":"Techshrr/Linketic"`) {
 		t.Fatalf("ops 读取升级总览失败: %d %s", recOv.Code, recOv.Body.String())
 	}
 	// 1b. docker 模式下禁止执行真实升级或回滚（提示改用面板/Docker Compose）
@@ -453,5 +453,215 @@ func TestStaffPrivacyForbidsManualExportComplete(t *testing.T) {
 		if recAct.Code != http.StatusConflict || !strings.Contains(recAct.Body.String(), "export_manual_complete_forbidden") {
 			t.Fatalf("action=%s 对导出任务必须返 409 export_manual_complete_forbidden，实际 %d %s", act, recAct.Code, recAct.Body.String())
 		}
+	}
+}
+
+func TestCompareSemverAndDockerUpgradeCommands(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want int
+	}{
+		{"v1.2.6", "1.2.5", 1},
+		{"1.2.5", "v1.2.5", 0},
+		{"1.2.4", "1.2.5", -1},
+		{"1.10.0", "1.9.9", 1},
+		{"1.3.0-beta.1", "1.3.0", -1},
+		{"1.3.0-beta.2", "1.3.0-beta.1", 1},
+		{"1.3.0-alpha.1", "1.3.0-beta.1", -1},
+		{"1.3.0+build.123", "1.3.0", 0},
+		{"1.3.0-1", "1.3.0-alpha", -1},
+	}
+	for _, tc := range cases {
+		if got := compareSemver(tc.a, tc.b); got != tc.want {
+			t.Fatalf("compareSemver(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.want)
+		}
+	}
+
+	cmds := buildDockerUpgradeCommands("v1.2.9")
+	for key, dir := range map[string]string{
+		"bt":       "/opt/linketic-docker/bt",
+		"onepanel": "/opt/linketic-docker/1panel",
+		"linux":    "/opt/linketic-docker/linux",
+	} {
+		script := cmds[key]
+		for _, needle := range []string{
+			"set -e",
+			`VER="1.2.9"`,
+			"linketic-docker-bundle-v${VER}.tar.gz",
+			"linketic-docker-images-amd64-v${VER}.tar.gz",
+			"SHA256SUMS",
+			"sha256sum -c --ignore-missing SHA256SUMS",
+			".env.bak.",
+			"tar -xzf",
+			"docker load -i",
+			dir,
+			"bash ./docker-ctl.sh check",
+			`bash ./docker-ctl.sh upgrade "linketic/linketic:${VER}"`,
+			".dump",
+			"bash ./docker-ctl.sh version",
+			"bash ./docker-ctl.sh status",
+		} {
+			if !strings.Contains(script, needle) {
+				t.Fatalf("docker_upgrade_commands[%s] 缺少 %q:\n%s", key, needle, script)
+			}
+		}
+	}
+}
+
+func TestV126CheckUpgradeGitHubReleases(t *testing.T) {
+	svc := openV9SettingsTestSvc(t)
+	pool := svc.Pool
+	ctx := context.Background()
+
+	lockConn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lockConn.Exec(ctx, `SELECT pg_advisory_lock(781234901234567)`); err != nil {
+		lockConn.Release()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = lockConn.Exec(context.Background(), `SELECT pg_advisory_unlock(781234901234567)`)
+		lockConn.Release()
+	})
+	superID := id.NewV7()
+	sfx := strings.ReplaceAll(superID.String(), "-", "")[22:]
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = pool.Exec(bg, `DELETE FROM system_settings WHERE key = 'upgrade'`)
+		_, _ = pool.Exec(bg, `DELETE FROM audit_log WHERE actor_id = $1`, superID)
+		_, _ = pool.Exec(bg, `DELETE FROM staff WHERE id = $1`, superID)
+	})
+	if _, err := pool.Exec(ctx, `INSERT INTO staff (id, sso_subject, role, active, display_name) VALUES ($1, $2, 'super_admin', true, 'GH超管')`, superID, "gh-super-"+sfx); err != nil {
+		t.Fatal(err)
+	}
+	pSuper := StaffPrincipal{StaffID: superID, Role: "super_admin", Subject: "gh-super-" + sfx}
+
+	// 确保 feed_url 为空走 GitHub Release 分支
+	_, _ = pool.Exec(ctx, `DELETE FROM system_settings WHERE key = 'upgrade'`)
+
+	var mode string
+	var gotAuth, gotAccept, gotUA string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotAccept = r.Header.Get("Accept")
+		gotUA = r.Header.Get("User-Agent")
+		w.Header().Set("Content-Type", "application/json")
+		switch mode {
+		case "newer":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"tag_name":     "v9.9.9",
+				"name":         "Linketic v9.9.9",
+				"body":         strings.Repeat("更新内容", 600),
+				"html_url":     "https://github.com/Techshrr/Linketic/releases/tag/v9.9.9",
+				"published_at": "2026-12-28T07:00:00Z",
+				"assets": []map[string]any{
+					{"name": "linketic-docker-bundle-v9.9.9.tar.gz", "browser_download_url": "https://github.com/Techshrr/Linketic/releases/download/v9.9.9/linketic-docker-bundle-v9.9.9.tar.gz", "size": 1024},
+				},
+			})
+		case "same":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"tag_name": "v" + version.Version,
+				"body":     "同版本",
+			})
+		case "older":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"tag_name": "v0.9.0",
+				"body":     "旧版本",
+			})
+		case "prerelease":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"tag_name": "v9.9.10-rc.1", "draft": true, "prerelease": true, "body": "草稿应忽略"},
+				{"tag_name": "v9.8.0-beta.2", "draft": false, "prerelease": true, "html_url": "https://github.com/Techshrr/Linketic/releases/tag/v9.8.0-beta.2", "body": "预发布"},
+				{"tag_name": "v9.7.0", "draft": false, "prerelease": false, "body": "稳定版"},
+			})
+		case "ratelimit":
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"API rate limit exceeded"}`))
+		}
+	}))
+	defer ts.Close()
+
+	svc.UpgradeGitHubAPIURL = ts.URL
+	svc.UpgradeHTTPClient = ts.Client()
+
+	check := func() *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		svc.HandleCheckUpgrade(rec, reqWithStaff(http.MethodPost, "/api/v1/staff/system/upgrade/check", nil, pSuper, nil))
+		return rec
+	}
+
+	// 1. 有新版 + 截断 body <= 2000 字符 + docker_upgrade_commands
+	mode = "newer"
+	recNew := check()
+	if recNew.Code != http.StatusOK {
+		t.Fatalf("GitHub 新版检测失败: %d %s", recNew.Code, recNew.Body.String())
+	}
+	if gotAccept != "application/vnd.github+json" || !strings.HasPrefix(gotUA, "Linketic/") {
+		t.Fatalf("请求头不符合预期: accept=%q ua=%q", gotAccept, gotUA)
+	}
+	var newBody map[string]any
+	_ = json.Unmarshal(recNew.Body.Bytes(), &newBody)
+	if newBody["has_update"] != true || newBody["source"] != "github_release" || newBody["repo"] != "Techshrr/Linketic" {
+		t.Fatalf("新版检测响应异常: %#v", newBody)
+	}
+	latest := newBody["latest"].(map[string]any)
+	if len([]rune(latest["notes"].(string))) != 2000 {
+		t.Fatalf("notes 应截断为 2000 字符，实际=%d", len([]rune(latest["notes"].(string))))
+	}
+	cmds := newBody["docker_upgrade_commands"].(map[string]any)
+	if !strings.Contains(cmds["bt"].(string), `VER="9.9.9"`) || !strings.Contains(cmds["onepanel"].(string), "/opt/linketic-docker/1panel") || !strings.Contains(cmds["linux"].(string), "/opt/linketic-docker/linux") {
+		t.Fatalf("docker_upgrade_commands 不符合预期: %#v", cmds)
+	}
+
+	// 2. 同版
+	mode = "same"
+	var sameBody map[string]any
+	_ = json.Unmarshal(check().Body.Bytes(), &sameBody)
+	if sameBody["has_update"] != false {
+		t.Fatalf("同版不应报告有更新: %#v", sameBody)
+	}
+
+	// 3. 旧版
+	mode = "older"
+	var oldBody map[string]any
+	_ = json.Unmarshal(check().Body.Bytes(), &oldBody)
+	if oldBody["has_update"] != false {
+		t.Fatalf("旧版不应报告有更新: %#v", oldBody)
+	}
+
+	// 4. 限流 403 中文提示
+	mode = "ratelimit"
+	recRL := check()
+	if recRL.Code != http.StatusBadRequest || !strings.Contains(recRL.Body.String(), "限流") {
+		t.Fatalf("403 限流应返回 400 中文提示，实际 %d %s", recRL.Code, recRL.Body.String())
+	}
+
+	// 5. 预发布模式 + FeedToken 透传 + 跳过 draft
+	recCfg := httptest.NewRecorder()
+	svc.HandleUpdateUpgradeConfig(recCfg, reqWithStaff(http.MethodPut, "/api/v1/staff/system/upgrade/config", map[string]any{
+		"channel":          "beta",
+		"feed_url":         "",
+		"keep_backups":     3,
+		"allow_prerelease": true,
+		"feed_token":       "ghp_readonly_test_token",
+	}, pSuper, nil))
+	if recCfg.Code != http.StatusOK {
+		t.Fatalf("更新预发布配置失败: %d %s", recCfg.Code, recCfg.Body.String())
+	}
+	mode = "prerelease"
+	recPre := check()
+	if recPre.Code != http.StatusOK {
+		t.Fatalf("预发布检测失败: %d %s", recPre.Code, recPre.Body.String())
+	}
+	if gotAuth != "Bearer ghp_readonly_test_token" {
+		t.Fatalf("未透传只读 GitHub Token: %q", gotAuth)
+	}
+	var preBody map[string]any
+	_ = json.Unmarshal(recPre.Body.Bytes(), &preBody)
+	preLatest := preBody["latest"].(map[string]any)
+	if preLatest["version"] != "9.8.0-beta.2" || preLatest["channel"] != "beta" || preBody["has_update"] != true {
+		t.Fatalf("预发布应跳过 draft 并挑选 9.8.0-beta.2，实际=%#v", preBody)
 	}
 }

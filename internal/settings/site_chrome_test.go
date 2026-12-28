@@ -158,7 +158,59 @@ func TestValidateSiteChromeRejectsUnsafeURLsAndBounds(t *testing.T) {
 	okCfg.Footer.PublicSecurityURL = ""
 	okCfg.Footer.Columns = []FooterColumn{}
 	okCfg.Footer.LegalLinks = []NavLinkItem{}
+	okCfg.Footer.QRCodes = []SiteFooterQRCode{
+		{Slot: SlotFooterQR1, Title: "关注公众号", Subtitle: "获取最新动态"},
+		{Slot: SlotFooterQR2, Title: "", Subtitle: ""},
+	}
 	if _, err := ValidateSiteChrome(okCfg); err != nil {
-		t.Fatalf("合法边界配置应通过校验: %v", err)
+		t.Fatalf("合法边界配置（含 2 个页脚二维码）应通过校验: %v", err)
+	}
+
+	// 页脚二维码超限（3 项）
+	tooManyQR := DefaultSiteChrome("Linketic")
+	tooManyQR.Footer.QRCodes = []SiteFooterQRCode{
+		{Slot: SlotFooterQR1, Title: "一"},
+		{Slot: SlotFooterQR2, Title: "二"},
+		{Slot: SlotFooterQR1, Title: "三"},
+	}
+	if _, err := ValidateSiteChrome(tooManyQR); err == nil {
+		t.Fatal("超过 2 项页脚二维码应被拦截")
+	}
+	// 非法槽位
+	badQRSlot := DefaultSiteChrome("Linketic")
+	badQRSlot.Footer.QRCodes = []SiteFooterQRCode{{Slot: SlotLogoLight, Title: "非法槽位"}}
+	if _, err := ValidateSiteChrome(badQRSlot); err == nil {
+		t.Fatal("非 footer_qr_1/footer_qr_2 槽位应被拦截")
+	}
+	// 重复槽位
+	dupQRSlot := DefaultSiteChrome("Linketic")
+	dupQRSlot.Footer.QRCodes = []SiteFooterQRCode{
+		{Slot: SlotFooterQR1, Title: "甲"},
+		{Slot: SlotFooterQR1, Title: "乙"},
+	}
+	if _, err := ValidateSiteChrome(dupQRSlot); err == nil {
+		t.Fatal("重复的页脚二维码槽位应被拦截")
+	}
+	// Title 超 24 字符
+	longQRTitle := DefaultSiteChrome("Linketic")
+	longQRTitle.Footer.QRCodes = []SiteFooterQRCode{{Slot: SlotFooterQR1, Title: strings.Repeat("标", 25)}}
+	if _, err := ValidateSiteChrome(longQRTitle); err == nil {
+		t.Fatal("页脚二维码标题超过 24 字符应被拦截")
+	}
+	// Subtitle 超 40 字符
+	longQRSub := DefaultSiteChrome("Linketic")
+	longQRSub.Footer.QRCodes = []SiteFooterQRCode{{Slot: SlotFooterQR1, Title: "标题", Subtitle: strings.Repeat("副", 41)}}
+	if _, err := ValidateSiteChrome(longQRSub); err == nil {
+		t.Fatal("页脚二维码副标题超过 40 字符应被拦截")
+	}
+	// 旧 JSON 不含 qr_codes 字段向后兼容
+	legacyJSON := `{"site_mode":"live","footer":{"tagline":"简介","columns":[],"legal_links":[]}}`
+	var legacy SiteChromeValue
+	if err := json.Unmarshal([]byte(legacyJSON), &legacy); err != nil {
+		t.Fatalf("旧 JSON 反序列化失败: %v", err)
+	}
+	normalizeSiteChromeSlices(&legacy)
+	if legacy.Footer.QRCodes == nil || len(legacy.Footer.QRCodes) != 0 {
+		t.Fatalf("旧 JSON 缺 qr_codes 时应归一为空切片，实际=%#v", legacy.Footer.QRCodes)
 	}
 }

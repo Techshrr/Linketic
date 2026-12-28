@@ -33,6 +33,38 @@ func TestValidateBrandAssetBytesAndSVGSecurity(t *testing.T) {
 	if mt, _, err := ValidateBrandAssetBytes(SlotOGImage, jpegBytes); err != nil || mt != "image/jpeg" {
 		t.Fatalf("og_image JPEG 应通过: mt=%q err=%v", mt, err)
 	}
+	if mt, _, err := ValidateBrandAssetBytes(SlotFooterQR1, pngBytes); err != nil || mt != "image/png" {
+		t.Fatalf("footer_qr_1 PNG 应通过: mt=%q err=%v", mt, err)
+	}
+	if mt, _, err := ValidateBrandAssetBytes(SlotFooterQR1, jpegBytes); err != nil || mt != "image/jpeg" {
+		t.Fatalf("footer_qr_1 JPEG 应通过: mt=%q err=%v", mt, err)
+	}
+	if mt, _, err := ValidateBrandAssetBytes(SlotFooterQR2, webpBytes); err != nil || mt != "image/webp" {
+		t.Fatalf("footer_qr_2 WebP 应通过: mt=%q err=%v", mt, err)
+	}
+	if mt, _, err := ValidateBrandAssetBytes(SlotFooterQR2, cleanSVG); err != nil || mt != "image/svg+xml" {
+		t.Fatalf("footer_qr_2 干净 SVG 应通过: mt=%q err=%v", mt, err)
+	}
+	if _, _, err := ValidateBrandAssetBytes(SlotFooterQR1, icoBytes); err == nil {
+		t.Fatal("footer_qr_1 不应允许 ICO")
+	}
+	if _, _, err := ValidateBrandAssetBytes(SlotFooterQR2, []byte(`<svg><script>alert(1)</script></svg>`)); err == nil {
+		t.Fatal("footer_qr_2 危险 SVG 必须被拦截")
+	}
+	if len(BrandAssetSlots) != 6 {
+		t.Fatalf("BrandAssetSlots 应包含 6 个槽位，实际=%d", len(BrandAssetSlots))
+	}
+	pubRaw, err := json.Marshal(BrandAssetsPublic{
+		FooterQR1URL: "/brand-assets/footer_qr_1?v=12345678",
+		FooterQR2URL: "/brand-assets/footer_qr_2?v=87654321",
+		Versions:     map[string]string{"footer_qr_1": "12345678"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(pubRaw), `"footer_qr_1_url"`) || !strings.Contains(string(pubRaw), `"footer_qr_2_url"`) {
+		t.Fatalf("BrandAssetsPublic 缺少 footer_qr JSON 字段: %s", string(pubRaw))
+	}
 	if _, _, err := ValidateBrandAssetBytes(SlotOGImage, cleanSVG); err == nil {
 		t.Fatal("og_image 不应允许 SVG")
 	}
