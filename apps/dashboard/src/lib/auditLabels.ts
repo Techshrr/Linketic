@@ -81,6 +81,10 @@ const AUDIT_EVENT_ZH: Record<string, string> = {
   // 工单与支持
   "ticket.created": "创建支持工单",
   "ticket.customer_replied": "回复支持工单",
+  "ticket.reply_reminder_sent": "工单未回复提醒",
+  "ticket.auto_closed": "工单超时自动关闭",
+  "ticket_reply_reminder": "工单未回复提醒",
+  "ticket_auto_closed": "工单自动关闭通知",
 
   // 隐私与账号注销
   "privacy.export_requested": "申请导出个人数据",

@@ -338,7 +338,7 @@ export function MailTemplatesPage() {
   }, [previewData?.html, previewData?.subject, previewTheme, subject, body, cta]);
 
   return (
-    <SettingsLayout title="邮件模板" subtitle={`编辑并预览 ${allItems.length || 40} 套中文事务邮件`}>
+    <SettingsLayout title="邮件模板" subtitle={`编辑并预览 ${allItems.length || 42} 套中文事务邮件`}>
       <div className="space-y-4">
         {!canEdit ? <MetaNote badge="只读模式">当前角色仅可浏览与预览模板，修改或恢复默认需超级管理员权限。</MetaNote> : null}
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
@@ -360,7 +360,7 @@ export function MailTemplatesPage() {
           </div>
         ) : (
           <div className="adm-tpl-grid">
-            {/* 左栏：40 套模板列表 */}
+            {/* 左栏：42 套模板列表 */}
             <aside className="adm-panel flex max-h-[760px] flex-col overflow-hidden">
               <div className="space-y-2 border-b border-[var(--line)] p-3">
                 <TextInput

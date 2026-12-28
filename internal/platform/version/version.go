@@ -13,7 +13,7 @@ var (
 )
 
 // ExpectedSchema 为当前代码版本期望的最高数据库增量迁移版本（goose_db_version）。
-const ExpectedSchema = 12
+const ExpectedSchema = 13
 
 // dockerEnvPath 可在单元测试中替换，用于验证 /.dockerenv 自动检测逻辑。
 var dockerEnvPath = "/.dockerenv"

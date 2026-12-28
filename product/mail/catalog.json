@@ -424,5 +424,29 @@
     "subject": "工单状态更新：{ticket_no}",
     "body": "工单「{title}」（编号 {ticket_no}）的状态已更新为「{status_label}」。如果仍需协助，随时可以在工单中继续回复。",
     "cta": "查看工单"
+  },
+  "ticket_reply_reminder": {
+    "category": "account",
+    "action": "tickets",
+    "variables": [
+      "action_hint",
+      "ticket_no",
+      "title"
+    ],
+    "subject": "工单等待你的回复：{ticket_no}",
+    "body": "工单「{title}」（编号 {ticket_no}）已收到支持团队回复，正在等待你进一步确认。{action_hint}",
+    "cta": "查看并回复工单"
+  },
+  "ticket_auto_closed": {
+    "category": "account",
+    "action": "tickets",
+    "variables": [
+      "inactive_days",
+      "ticket_no",
+      "title"
+    ],
+    "subject": "工单因超时未回复已自动关闭：{ticket_no}",
+    "body": "工单「{title}」（编号 {ticket_no}）因连续 {inactive_days} 天未收到你的回复，系统已自动关闭。如后续仍需协助，随时可以在控制台提交新工单。",
+    "cta": "查看工单记录"
   }
 }

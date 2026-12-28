@@ -1952,10 +1952,14 @@ interface OperationsSettingsData {
   tickets_rate_limit_per_10m: number;
   tickets_default_priority: "low" | "normal" | "high" | "urgent";
   tickets_default_staff_id: string;
+  tickets_auto_close_enabled: boolean;
   tickets_auto_close_days: number;
+  tickets_reminder_enabled: boolean;
+  tickets_reminder_hours: number;
   tickets_notify_created: boolean;
   tickets_notify_replied: boolean;
   tickets_notify_resolved: boolean;
+  tickets_notify_auto_closed: boolean;
   trash_retention_days: number;
   analytics_retention_days: number;
   audit_retention_days: number;
@@ -1980,10 +1984,14 @@ export function OperationsSettingsPage() {
   const [rateLimit, setRateLimit] = useState("15");
   const [defaultPriority, setDefaultPriority] = useState<"low" | "normal" | "high" | "urgent">("normal");
   const [defaultStaffId, setDefaultStaffId] = useState("");
+  const [autoCloseEnabled, setAutoCloseEnabled] = useState(true);
   const [autoCloseDays, setAutoCloseDays] = useState("7");
+  const [reminderEnabled, setReminderEnabled] = useState(true);
+  const [reminderHours, setReminderHours] = useState("48");
   const [notifyCreated, setNotifyCreated] = useState(true);
   const [notifyReplied, setNotifyReplied] = useState(true);
   const [notifyResolved, setNotifyResolved] = useState(true);
+  const [notifyAutoClosed, setNotifyAutoClosed] = useState(true);
   const [trashDays, setTrashDays] = useState("30");
   const [analyticsDays, setAnalyticsDays] = useState("365");
   const [auditDays, setAuditDays] = useState("1095");
@@ -2011,10 +2019,14 @@ export function OperationsSettingsPage() {
     setRateLimit(String(d.tickets_rate_limit_per_10m || 15));
     setDefaultPriority(d.tickets_default_priority || "normal");
     setDefaultStaffId(d.tickets_default_staff_id || "");
+    setAutoCloseEnabled(d.tickets_auto_close_enabled !== false);
     setAutoCloseDays(String(d.tickets_auto_close_days || 7));
+    setReminderEnabled(d.tickets_reminder_enabled !== false);
+    setReminderHours(String(d.tickets_reminder_hours || (d.tickets_auto_close_days === 1 ? 12 : 48)));
     setNotifyCreated(Boolean(d.tickets_notify_created));
     setNotifyReplied(Boolean(d.tickets_notify_replied));
     setNotifyResolved(Boolean(d.tickets_notify_resolved));
+    setNotifyAutoClosed(d.tickets_notify_auto_closed !== false);
     setTrashDays(String(d.trash_retention_days || 30));
     setAnalyticsDays(String(d.analytics_retention_days || 365));
     setAuditDays(String(d.audit_retention_days || 1095));
@@ -2023,6 +2035,23 @@ export function OperationsSettingsPage() {
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     if (!canEdit) return;
+    const closeDaysNum = Number(autoCloseDays) || 7;
+    const reminderHoursNum = Number(reminderHours) || 0;
+    if (autoCloseEnabled && (closeDaysNum < 1 || closeDaysNum > 90)) {
+      setFeedback({ tone: "danger", text: "超时未回复自动关闭天数需在 1–90 之间。" });
+      return;
+    }
+    if (reminderEnabled && (reminderHoursNum < 1 || reminderHoursNum > 720)) {
+      setFeedback({ tone: "danger", text: "未回复提醒触发时长需在 1–720 小时之间。" });
+      return;
+    }
+    if (autoCloseEnabled && reminderEnabled && reminderHoursNum >= closeDaysNum * 24) {
+      setFeedback({
+        tone: "danger",
+        text: `未回复提醒触发时长（${reminderHoursNum} 小时）必须小于自动关闭时长（${closeDaysNum * 24} 小时）。`,
+      });
+      return;
+    }
     setSaving(true);
     setFeedback(null);
     try {
@@ -2033,10 +2062,14 @@ export function OperationsSettingsPage() {
           tickets_rate_limit_per_10m: Number(rateLimit) || 15,
           tickets_default_priority: defaultPriority,
           tickets_default_staff_id: defaultStaffId.trim(),
-          tickets_auto_close_days: Number(autoCloseDays) || 7,
+          tickets_auto_close_enabled: autoCloseEnabled,
+          tickets_auto_close_days: closeDaysNum,
+          tickets_reminder_enabled: reminderEnabled,
+          tickets_reminder_hours: reminderHoursNum || (closeDaysNum === 1 ? 12 : 48),
           tickets_notify_created: notifyCreated,
           tickets_notify_replied: notifyReplied,
           tickets_notify_resolved: notifyResolved,
+          tickets_notify_auto_closed: notifyAutoClosed,
           trash_retention_days: Number(trashDays) || 30,
           analytics_retention_days: Number(analyticsDays) || 365,
           audit_retention_days: Number(auditDays) || 1095,
@@ -2093,7 +2126,7 @@ export function OperationsSettingsPage() {
                 <input type="checkbox" disabled={!canEdit} checked={ticketsEnabled} onChange={(e) => setTicketsEnabled(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]" />
               </label>
 
-              <div className="grid gap-4 sm:grid-cols-3">
+              <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="提交限流（次 / 10分钟）" help="范围 1–200。">
                   {(props) => <TextInput {...props} type="number" min="1" max="200" disabled={!canEdit} value={rateLimit} onChange={(e) => setRateLimit(e.target.value)} />}
                 </Field>
@@ -2107,9 +2140,33 @@ export function OperationsSettingsPage() {
                     </Select>
                   )}
                 </Field>
-                <Field label="已解决后自动关闭（天）" help="范围 1–90 天。">
-                  {(props) => <TextInput {...props} type="number" min="1" max="90" disabled={!canEdit} value={autoCloseDays} onChange={(e) => setAutoCloseDays(e.target.value)} />}
-                </Field>
+              </div>
+
+              <div className="space-y-3 border-t border-[var(--line)] pt-4">
+                <label className="adm-toggle-row cursor-pointer">
+                  <div>
+                    <div className="text-sm font-medium text-[var(--fg)]">启用超时未回复自动关闭</div>
+                    <div className="text-xs text-[var(--muted)]">客服公开回复或标记已解决后，若客户在指定天数内未回复，系统自动关闭该工单。</div>
+                  </div>
+                  <input type="checkbox" disabled={!canEdit} checked={autoCloseEnabled} onChange={(e) => setAutoCloseEnabled(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]" />
+                </label>
+
+                <label className="adm-toggle-row cursor-pointer">
+                  <div>
+                    <div className="text-sm font-medium text-[var(--fg)]">启用客户未回复提醒邮件</div>
+                    <div className="text-xs text-[var(--muted)]">在等待客户回复期间单次发送提醒邮件；与自动关单同时开启时，触发时长须小于自动关单时长。</div>
+                  </div>
+                  <input type="checkbox" disabled={!canEdit} checked={reminderEnabled} onChange={(e) => setReminderEnabled(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]" />
+                </label>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="超时未回复自动关闭（天，1–90）" help="默认 7 天；关闭上方开关时仅保存数值不自动执行。">
+                    {(props) => <TextInput {...props} type="number" min="1" max="90" disabled={!canEdit || !autoCloseEnabled} value={autoCloseDays} onChange={(e) => setAutoCloseDays(e.target.value)} />}
+                  </Field>
+                  <Field label="未回复提醒触发时长（小时，1–720）" help="默认 48 小时；同时开启时须小于自动关闭天数 × 24。">
+                    {(props) => <TextInput {...props} type="number" min="1" max="720" disabled={!canEdit || !reminderEnabled} value={reminderHours} onChange={(e) => setReminderHours(e.target.value)} />}
+                  </Field>
+                </div>
               </div>
 
               {staffOptions.length > 0 ? (
@@ -2158,6 +2215,13 @@ export function OperationsSettingsPage() {
                   </div>
                   <input type="checkbox" disabled={!canEdit} checked={notifyResolved} onChange={(e) => setNotifyResolved(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]" />
                 </label>
+                <label className="adm-toggle-row cursor-pointer">
+                  <div>
+                    <div className="text-sm font-medium text-[var(--fg)]">自动关闭通知</div>
+                    <div className="text-xs text-[var(--muted)]">工单因超时未回复自动关闭时邮件告知客户。</div>
+                  </div>
+                  <input type="checkbox" disabled={!canEdit} checked={notifyAutoClosed} onChange={(e) => setNotifyAutoClosed(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]" />
+                </label>
               </div>
             </div>
 
@@ -2197,13 +2261,17 @@ export function OperationsSettingsPage() {
                   <dd className="lk-tabular font-medium text-[var(--fg)]">{rateLimit || "15"} 次 / 10 分钟</dd>
                 </div>
                 <div className="flex justify-between py-2">
-                  <dt className="text-[var(--muted)]">工单自动关单</dt>
-                  <dd className="lk-tabular font-medium text-[var(--fg)]">{autoCloseDays || "7"} 天</dd>
+                  <dt className="text-[var(--muted)]">未回复提醒</dt>
+                  <dd className="lk-tabular font-medium text-[var(--fg)]">{reminderEnabled ? `${reminderHours || "48"} 小时后` : "已关闭"}</dd>
+                </div>
+                <div className="flex justify-between py-2">
+                  <dt className="text-[var(--muted)]">自动关单</dt>
+                  <dd className="lk-tabular font-medium text-[var(--fg)]">{autoCloseEnabled ? `${autoCloseDays || "7"} 天` : "已关闭"}</dd>
                 </div>
                 <div className="flex justify-between py-2">
                   <dt className="text-[var(--muted)]">通知已开启</dt>
                   <dd className="lk-tabular font-medium text-[var(--fg)]">
-                    {[notifyCreated, notifyReplied, notifyResolved].filter(Boolean).length} / 3 项
+                    {[notifyCreated, notifyReplied, notifyResolved, notifyAutoClosed].filter(Boolean).length} / 4 项
                   </dd>
                 </div>
                 <div className="flex justify-between py-2">
@@ -2219,9 +2287,14 @@ export function OperationsSettingsPage() {
                   <dd className="lk-tabular font-medium text-[var(--fg)]">{auditDays || "1095"} 天</dd>
                 </div>
               </dl>
-              <Link to="/tickets" className="inline-flex text-xs font-medium text-[var(--brand)] no-underline hover:underline">
-                前往工单流转队列
-              </Link>
+              <div className="flex flex-col gap-2 pt-1">
+                <Link to="/tickets" className="inline-flex text-xs font-medium text-[var(--brand)] no-underline hover:underline">
+                  前往工单流转队列
+                </Link>
+                <Link to="/settings/mail-templates" className="inline-flex text-xs font-medium text-[var(--brand)] no-underline hover:underline">
+                  前往邮件模板中心（42 套）
+                </Link>
+              </div>
             </section>
           </aside>
         </form>

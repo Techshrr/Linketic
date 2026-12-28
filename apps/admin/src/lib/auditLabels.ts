@@ -1,7 +1,7 @@
 /**
  * 平台运营后台统一中文映射词典：
  * 覆盖后端全部审计事件、对象类型、操作者来源、员工角色、区域、域名用途/类型、
- * 资源类型、套餐档位、异步任务类型与 40 套邮件模板，确保前台界面零裸露英文系统码。
+ * 资源类型、套餐档位、异步任务类型与 42 套邮件模板，确保前台界面零裸露英文系统码。
  */
 
 export const STAFF_ROLE_ZH: Record<string, string> = {
@@ -290,6 +290,8 @@ export const AUDIT_EVENT_ZH: Record<string, string> = {
   // 客户工单与统计导出
   "ticket.created": "客户提交支持工单",
   "ticket.customer_replied": "客户回复支持工单",
+  "ticket.reply_reminder_sent": "已发送未回复提醒",
+  "ticket.auto_closed": "工单超时自动关闭",
   "ticket.updated": "更新工单内容",
   "ticket.assigned": "指派工单负责人",
   "ticket.resolved": "工单已解决",
@@ -522,6 +524,8 @@ export const MAIL_TEMPLATE_ZH: Record<string, string> = {
   ticket_created: "工单已受理回执",
   ticket_replied: "工单新回复通知",
   ticket_resolved: "工单状态更新通知",
+  ticket_reply_reminder: "工单未回复提醒",
+  ticket_auto_closed: "工单自动关闭通知",
 };
 
 export function formatMailTemplate(key: string | undefined): string {
