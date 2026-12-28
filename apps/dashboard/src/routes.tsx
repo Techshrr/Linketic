@@ -110,6 +110,7 @@ import { BioPage } from "./pages/BioPage";
 import { AnalyticsPage } from "./pages/AnalyticsPage";
 import { DevelopersPage } from "./pages/DevelopersPage";
 import { BillingPage } from "./pages/BillingPage";
+import { UnsubscribePage } from "./pages/UnsubscribePage";
 
 function resolveDashboardSkeletonVariant(pathname: string): PageSkeletonVariant {
   if (pathname === "/" || /^\/w\/[^/]+\/?$/.test(pathname)) {
@@ -1912,6 +1913,7 @@ const indexRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", val
 const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: "/login", validateSearch: optLoginSearch, component: LoginPage });
 const registerRoute = createRoute({ getParentRoute: () => rootRoute, path: "/register", validateSearch: optNextSearch, component: RegisterPage });
 const verifyEmailRoute = createRoute({ getParentRoute: () => rootRoute, path: "/verify-email", validateSearch: optVerifySearch, component: VerifyEmailPage });
+const unsubscribeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/unsubscribe", component: UnsubscribePage });
 const forgotPasswordRoute = createRoute({ getParentRoute: () => rootRoute, path: "/forgot-password", component: ForgotPasswordPage });
 const resetPasswordRoute = createRoute({ getParentRoute: () => rootRoute, path: "/reset-password", validateSearch: optTokenSearch, component: ResetPasswordPage });
 const githubCallbackRoute = createRoute({ getParentRoute: () => rootRoute, path: "/auth/github/callback", component: GithubCallbackPage });
@@ -1948,6 +1950,7 @@ const routeTree = rootRoute.addChildren([
   loginRoute,
   registerRoute,
   verifyEmailRoute,
+  unsubscribeRoute,
   forgotPasswordRoute,
   resetPasswordRoute,
   githubCallbackRoute,

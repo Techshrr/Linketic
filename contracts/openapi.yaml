@@ -388,6 +388,51 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/VerifyEmailInput'
+  /auth/email/verify-status:
+    post:
+      operationId: checkEmailVerifyStatus
+      tags:
+      - auth
+      summary: 轮询跨设备邮箱激活状态
+      security: []
+      x-permission: public
+      x-phase: V1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                watch_token:
+                  type: string
+              required:
+              - watch_token
+      responses:
+        '200':
+          description: 成功（pending / verified / expired）
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /mail/unsubscribe:
+    post:
+      operationId: mailUnsubscribe
+      tags:
+      - auth
+      summary: 邮件合规退订（支持 RFC 8058 One-Click 与确认页 JSON）
+      security: []
+      x-permission: public
+      x-phase: V1
+      responses:
+        '200':
+          description: 退订成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
   /auth/email/resend:
     post:
       operationId: resendVerification

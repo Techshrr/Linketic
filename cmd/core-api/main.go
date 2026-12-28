@@ -132,6 +132,10 @@ func main() {
 		sesSecret = cfg.SessionSecret
 	}
 	sesCallback := messaging.NewSESCallbackHandler(pool, sesSecret, cfg.AppEnv, logger)
+	unsubHandler := &messaging.UnsubscribeHandler{
+		Pool:   pool,
+		Secret: messaging.DeriveUnsubscribeSecret(cfg.FieldEncryptionKey),
+	}
 	wsSvc := workspaces.NewService(pool, cfg.Region)
 	wsSvc.SetSecurityDeps(authSvc.Cipher, cfg.AppOrigin)
 	wsSvc.WebOrigin = cfg.WebOrigin
@@ -205,6 +209,7 @@ func main() {
 			Analytics:        analyticsSvc,
 			Billing:          billingSvc,
 			SESCallback:      sesCallback,
+			MailUnsubscribe:  unsubHandler.HandleUnsubscribe,
 			Reports:          staffSvc,
 			MetaProvider:     func(r *http.Request) map[string]any { return settingsSvc.RuntimeMeta(r.Context()) },
 			MaintenanceProvider: func(r *http.Request) (bool, string) {

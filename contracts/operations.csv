@@ -9,6 +9,8 @@ login,POST,/auth/login,邮箱登录,public,V1,LoginInput,LoginResult
 logout,POST,/auth/logout,当前设备退出,session,V1,-,Ok
 logoutAll,POST,/auth/logout-all,所有设备退出,session,V1,-,Ok
 verifyEmail,POST,/auth/email/verify,确认验证,public,V1,VerifyEmailInput,LoginResult
+checkEmailVerifyStatus,POST,/auth/email/verify-status,轮询跨设备邮箱激活状态,public,V1,object,object
+mailUnsubscribe,POST,/mail/unsubscribe,邮件合规退订（支持 RFC 8058 One-Click 与确认页 JSON）,public,V1,-,object
 resendVerification,POST,/auth/email/resend,重发验证,public,V1,ResendVerificationInput,Ok
 forgotPassword,POST,/auth/password/forgot,发起恢复,public,V1,ForgotPasswordInput,Ok
 resetPassword,POST,/auth/password/reset,重置密码,public,V1,ResetPasswordInput,Ok
