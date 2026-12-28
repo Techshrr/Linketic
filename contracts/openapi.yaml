@@ -6798,6 +6798,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/StaffRowPage'
+    post:
+      operationId: staffCreateInvoice
+      tags:
+      - staff
+      summary: 手动新建账单并分配连续编号
+      security:
+      - StaffCookie: []
+      x-permission: staff:finance
+      x-phase: V1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
         default:
           description: 请求失败
           content:
@@ -8886,6 +8910,466 @@ paths:
         schema:
           type: string
           format: uuid
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /promos:
+    get:
+      operationId: listPublicPromos
+      tags:
+      - billing
+      summary: 获取当前可展示的公开节日促销活动列表
+      security: []
+      x-permission: public
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /promos/{slug}:
+    get:
+      operationId: getPublicPromo
+      tags:
+      - billing
+      summary: 获取单个节日促销活动详情与实时状态
+      security: []
+      x-permission: public
+      x-phase: V1
+      parameters:
+      - name: slug
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '404':
+          description: 活动不存在
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /me/credits:
+    get:
+      operationId: getMyCredits
+      tags:
+      - billing
+      summary: 获取当前账号 CNY/USD 双币种余额与流水
+      security:
+      - SessionCookie: []
+      x-permission: session
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /me/credits/topup:
+    post:
+      operationId: topupCredit
+      tags:
+      - billing
+      summary: 发起账号预存余额充值
+      security:
+      - SessionCookie: []
+      x-permission: session
+      x-phase: V1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: 已生成充值账单或支付会话
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /workspaces/{wid}/billing/invoices/{id}/pay:
+    post:
+      operationId: payInvoice
+      tags:
+      - billing
+      summary: 支付待付或逾期账单（支持余额抵扣）
+      security:
+      - SessionCookie: []
+      x-permission: owner
+      x-phase: V1
+      parameters:
+      - name: wid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /workspaces/{wid}/billing/invoices/{id}/cancel:
+    post:
+      operationId: cancelInvoice
+      tags:
+      - billing
+      summary: 取消待付或逾期账单并自动释放已抵扣余额
+      security:
+      - SessionCookie: []
+      x-permission: owner
+      x-phase: V1
+      parameters:
+      - name: wid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/users/{id}/profile:
+    get:
+      operationId: staffGetUserProfile
+      tags:
+      - staff
+      summary: 客户 360 全景档案（空间、用量、双币余额与流水、账单、累计实付、未结工单）
+      security:
+      - StaffCookie: []
+      x-permission: staff:support
+      x-phase: V1
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/users/{id}/credits:
+    post:
+      operationId: staffAdjustUserCredit
+      tags:
+      - staff
+      summary: 超级管理员调整客户余额（CNY/USD）
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                currency:
+                  type: string
+                  enum:
+                  - CNY
+                  - USD
+                delta_minor:
+                  type: integer
+                reason:
+                  type: string
+                  minLength: 1
+                  maxLength: 500
+              required:
+              - currency
+              - delta_minor
+              - reason
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/workspaces/{id}/assign-plan:
+    post:
+      operationId: staffAssignWorkspacePlan
+      tags:
+      - staff
+      summary: 超级管理员直接开通、调整或续期工作空间套餐
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                plan_tier:
+                  type: string
+                mode:
+                  type: string
+                  enum:
+                  - set
+                  - extend
+                  - replace
+                  - grant
+                expires_at:
+                  type: string
+                reason:
+                  type: string
+                  minLength: 1
+                  maxLength: 500
+              required:
+              - plan_tier
+              - reason
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/invoices/{id}/actions:
+    post:
+      operationId: staffActInvoice
+      tags:
+      - staff
+      summary: 执行账单运营动作（waive 仅超管、mark_paid、cancel、resend_email）
+      security:
+      - StaffCookie: []
+      x-permission: staff:finance
+      x-phase: V1
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                action:
+                  type: string
+                  enum:
+                  - waive
+                  - mark_paid
+                  - cancel
+                  - resend_email
+                reason:
+                  type: string
+                payment_method:
+                  type: string
+                provider_ref:
+                  type: string
+              required:
+              - action
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/settings/billing-config:
+    get:
+      operationId: staffGetBillingConfig
+      tags:
+      - staff
+      summary: 读取账单规则、汇率、前缀与连续编号配置
+      security:
+      - StaffCookie: []
+      x-permission: staff:finance
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+    put:
+      operationId: staffUpdateBillingConfig
+      tags:
+      - staff
+      summary: 更新账单规则、汇率、前缀与连续编号（只增不减）
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/settings/promos:
+    get:
+      operationId: staffGetPromos
+      tags:
+      - staff
+      summary: 读取全部 8 套预置节日促销活动配置
+      security:
+      - StaffCookie: []
+      x-permission: staff:ops
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+    put:
+      operationId: staffUpdatePromos
+      tags:
+      - staff
+      summary: 更新 8 套预置节日促销活动配置
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/settings/promos/{slug}/header-nav:
+    post:
+      operationId: staffTogglePromoHeaderNav
+      tags:
+      - staff
+      summary: 一键将活动链接加入或移出顶部主导航
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      parameters:
+      - name: slug
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/system/health:
+    get:
+      operationId: staffGetSystemHealth
+      tags:
+      - staff
+      summary: 运营后台内部基础设施健康检查（PG/Redis/S3/Outbox/探针统计）
+      security:
+      - StaffCookie: []
+      x-permission: staff:ops
+      x-phase: V1
       responses:
         '200':
           description: 成功
@@ -12790,6 +13274,11 @@ components:
           type: string
           minLength: 1
           maxLength: 500
+        destination:
+          type: string
+          enum:
+          - original
+          - credit
       additionalProperties: false
       required:
       - amount_minor
