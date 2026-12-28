@@ -12,6 +12,7 @@
 - pnpm 锁文件共 601 个包版本。Linux x64 取样 472 个，424 个处于生产依赖图，48 个仅在开发依赖图。其余 129 个在清单标作「锁定未取样」，包括其他平台的二进制依赖。生产依赖图包含构建时工具，最终随客户端分发的模块须按当次打包结果确认。
 - 需要补证的 13 个已安装版本为 @esbuild/linux-x64 两个版本、@img/sharp-libvips-linux-x64、@img/sharp-libvips-linuxmusl-x64、@redocly/openapi-core、@tailwindcss/oxide-wasm32-wasi、boolbase、change-case、dlv、piccolore、retext、retext-latin、retext-stringify。完整版本号见 TSV。若进入交付物，核对原始包、内嵌许可、对应源仓库标签及归属后再分发。
 - 上述数字只适用于本次样本。新的清单生成后需同步修改本页。
+- 本批 `v1.2.7` 实编核验结论：5 个 Linux/amd64 原生二进制由 `go1.24.13`（BSD-3-Clause + `PATENTS`）编译，`go version -m` 并集 32/32 与 `compliance/components.tsv` 一致（`go list -m all` 另含 12 个仅用于测试或工具的模块，未编入生产二进制）。上述 13 个缺独立文本的 npm 版本经 `pnpm why` 与 `apps/{web,dashboard,admin}/dist` 扫描确认为纯开发或构建期工具链依赖，未进入浏览器静态产物；129 个未取样项均受平台约束，未进入 Linux/amd64 或静态产物。
 
 ## 重点核对
 
@@ -26,10 +27,15 @@
 | 字体、图标、商标、宣传图、手册截图 | 展示材料 | 对外发布前逐项留存素材来源和使用依据。系统字体名不等于分发字体文件。其他品牌仍属相应权利人 |
 | Google、GitHub、Stripe、Cloudflare 等接口 | 可选外部服务 | 独立遵守各服务条款，SDK 许可不能替代服务合同。Mailpit 等测试设施单独识别 |
 
+### 容器镜像实查摘要
+
+- 应用镜像包含未修改的 `alpine:3.21`（实测 `3.21.10`）36 个系统包（含 `bash-5.2.37-r0` / `readline-8.2.13-r0` `GPL-3.0-or-later`、`postgresql16-client-16.16-r0` / `libpq-17.12-r0` PostgreSQL License、`curl`/`libcurl-8.14.1-r3`、`jq-1.8.2-r0`、`tzdata-2026f-r0`、`ca-certificates-20261020-r0`、`musl-1.2.5-r12`），以及 `caddy:2.9-alpine` 内 `caddy v2.9.1`（Apache-2.0，摘要 `sha256:b4e3952384eb9524a887633ce65c752dd7c71314d2c2acf98cd5c715aaa534f0`）。因 Go 程序采用 `CGO_ENABLED=0` 构建，未与系统 GPL 包链接；对外再分发应用镜像时须注明系统包来自 Alpine 官方源并保留对应源码获取途径。
+- 外部基础镜像仅作引用、不随离线归档导出：`postgres:16-alpine` 实测 PostgreSQL `16.16`（PostgreSQL License）；`redis:7-alpine` 实测 Redis `7.4.12`（RSALv2 / SSPLv1 双源可用许可，非 BSD，切勿与 `go-redis/v9` BSD-2-Clause 混淆）；`clickhouse/clickhouse-server:24.12-alpine` 上游 Apache-2.0（本次未拉取镜像内层核查）；`cgr.dev/chainguard/minio@sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7` 上游 AGPL-3.0，未获书面授权不得随包镜像或再分发。
+
 ## 发行复核
 
 1. 对照锁文件和构建工具链重扫，核实实际 JS、二进制和镜像内容，按版本记录「已随附」「未进入制品及依据」「待补证」。对适用组件保留完整上游通知及必要的源码提供方式。
-2. 原生和 Docker 编排压缩包根目录均应携带六份权利文件与 compliance。Docker 应用镜像对应 /app/rights。单独发布静态资源时也要核对适用通知的可获取性，不要把整个项目目录映射为公开静态站点。
+2. 原生和 Docker 编排压缩包根目录均应携带六份权利文件与 compliance。Docker 应用镜像对应 /app/rights。单独发布静态资源时也要核对适用通知的可获取性，不要把整个项目目录映射为公开静态站点。当前 `apps/{web,dashboard,admin}/dist` 与原生包 `static/` 内未内置独立通知文件或页面路由，若脱离完整发行包/容器单独托管静态站，须另行提供可公开访问的第三方声明入口。
 3. 若采用离线镜像分发，在核清基础镜像再分发条件前不要添加 --include-base-images。当前索引没有包含镜像文件系统内的所有包。待核项未处理的实际制品不得标记为已完成许可审核。
 
 参考入口：[GitHub 条款](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service)、[Redis 版本许可](https://redis.io/legal/licenses/)、[Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0)、[GNU AGPLv3](https://www.gnu.org/licenses/agpl-3.0.html)、[Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)。
