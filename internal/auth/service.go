@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,6 +49,11 @@ const (
 	socialTxTTL        = 5 * time.Minute
 	resendCooldown     = 60 * time.Second
 	handoffTTL         = 10 * time.Minute
+
+	verifyWatchTTL           = 30 * time.Minute
+	verifyWatchVerifiedTTL   = 5 * time.Minute
+	verifyWatchKeyPrefix     = "lk:auth:verify_watch:"
+	verifyWatchUserKeyPrefix = "lk:auth:verify_watch_user:"
 
 	preCookieProd = "__Host-lk-pre"
 	preCookieDev  = "lk_pre"
@@ -377,6 +383,266 @@ func normalizeEmail(raw string) (display, key string, ok bool) {
 	return local + "@" + domain, strings.ToLower(local) + "@" + domain, true
 }
 
+type verifyWatchPayload struct {
+	UserID string `json:"user_id"`
+	State  string `json:"state"`
+	Decoy  bool   `json:"decoy"`
+}
+
+func isValidWatchToken(raw string) bool {
+	if len(raw) < 32 || len(raw) > 128 {
+		return false
+	}
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		ok := (c >= 'A' && c <= 'Z') ||
+			(c >= 'a' && c <= 'z') ||
+			(c >= '0' && c <= '9') ||
+			c == '_' || c == '-'
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// issueVerifyWatch 为跨设备邮件激活自动同步生成 32 字节随机 watch_token 并写入 Redis。
+// decoy=true 用于已存在活跃邮箱的反枚举中性分支，状态恒保持 pending 且不写入反向索引。
+func (s *Service) issueVerifyWatch(ctx context.Context, userID uuid.UUID, decoy bool) string {
+	rawWatch, watchDigest, err := crypto.RandomToken(32)
+	if err != nil {
+		return ""
+	}
+	if s.Redis == nil {
+		return rawWatch
+	}
+	digestHex := hex.EncodeToString(watchDigest)
+	payload := verifyWatchPayload{
+		State: "pending",
+		Decoy: decoy,
+	}
+	if !decoy && userID != uuid.Nil {
+		payload.UserID = userID.String()
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return rawWatch
+	}
+	_ = s.Redis.Set(ctx, verifyWatchKeyPrefix+digestHex, encoded, verifyWatchTTL).Err()
+	if !decoy && userID != uuid.Nil {
+		_ = s.Redis.Set(ctx, verifyWatchUserKeyPrefix+userID.String(), digestHex, verifyWatchTTL).Err()
+	}
+	return rawWatch
+}
+
+func (s *Service) markVerifyWatchVerified(ctx context.Context, userID uuid.UUID) {
+	if s.Redis == nil || userID == uuid.Nil {
+		return
+	}
+	userKey := verifyWatchUserKeyPrefix + userID.String()
+	digestHex, err := s.Redis.Get(ctx, userKey).Result()
+	if err != nil || len(digestHex) != 64 {
+		return
+	}
+	watchKey := verifyWatchKeyPrefix + digestHex
+	raw, err := s.Redis.Get(ctx, watchKey).Result()
+	if err != nil {
+		return
+	}
+	var payload verifyWatchPayload
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		return
+	}
+	if payload.Decoy || payload.UserID != userID.String() || payload.State != "pending" {
+		return
+	}
+	payload.State = "verified"
+	updated, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	_ = s.Redis.Set(ctx, watchKey, updated, verifyWatchVerifiedTTL).Err()
+	_ = s.Redis.Expire(ctx, userKey, verifyWatchVerifiedTTL).Err()
+}
+
+func (s *Service) refreshVerifyWatchTTL(ctx context.Context, userID uuid.UUID) {
+	if s.Redis == nil || userID == uuid.Nil {
+		return
+	}
+	userKey := verifyWatchUserKeyPrefix + userID.String()
+	digestHex, err := s.Redis.Get(ctx, userKey).Result()
+	if err != nil || len(digestHex) != 64 {
+		return
+	}
+	watchKey := verifyWatchKeyPrefix + digestHex
+	raw, err := s.Redis.Get(ctx, watchKey).Result()
+	if err != nil {
+		return
+	}
+	var payload verifyWatchPayload
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil || payload.Decoy || payload.State != "pending" {
+		return
+	}
+	_ = s.Redis.Expire(ctx, watchKey, verifyWatchTTL).Err()
+	_ = s.Redis.Expire(ctx, userKey, verifyWatchTTL).Err()
+}
+
+// CheckEmailVerifyStatusInput 对应 POST /api/v1/auth/email/verify-status 请求体。
+type CheckEmailVerifyStatusInput struct {
+	WatchToken string `json:"watch_token"`
+}
+
+// HandleCheckEmailVerifyStatus 处理 POST /api/v1/auth/email/verify-status。
+// 严格从 JSON body 读取 watch_token（绝不读取 URL query），单次消费防重放，防枚举 decoy 恒返回 pending。
+func (s *Service) HandleCheckEmailVerifyStatus(w http.ResponseWriter, r *http.Request) {
+	if !s.checkRateLimit(w, r, "verify_status_ip", clientIPKey(r), 60, time.Minute) {
+		return
+	}
+	var input CheckEmailVerifyStatusInput
+	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
+		httpapi.WriteBadRequest(w, r, "请求格式无效。", nil)
+		return
+	}
+	rawWatch := strings.TrimSpace(input.WatchToken)
+	if !isValidWatchToken(rawWatch) || s.Redis == nil {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "expired"})
+		return
+	}
+
+	digestHex := crypto.SHA256Hex([]byte(rawWatch))
+	watchKey := verifyWatchKeyPrefix + digestHex
+	rawVal, err := s.Redis.Get(r.Context(), watchKey).Result()
+	if err != nil {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "expired"})
+		return
+	}
+	var payload verifyWatchPayload
+	if err := json.Unmarshal([]byte(rawVal), &payload); err != nil {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "expired"})
+		return
+	}
+	if payload.Decoy || payload.State != "verified" {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "pending"})
+		return
+	}
+
+	// 原子单次消费，防并发重放
+	consumedVal, err := s.Redis.GetDel(r.Context(), watchKey).Result()
+	if err != nil {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "expired"})
+		return
+	}
+	var consumed verifyWatchPayload
+	if err := json.Unmarshal([]byte(consumedVal), &consumed); err != nil || consumed.Decoy || consumed.State != "verified" {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "expired"})
+		return
+	}
+	userID, err := uuid.Parse(consumed.UserID)
+	if err != nil || userID == uuid.Nil {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "expired"})
+		return
+	}
+	// 若反向索引仍指向当前 watch_token 则一并清理
+	userKey := verifyWatchUserKeyPrefix + userID.String()
+	if cur, getErr := s.Redis.Get(r.Context(), userKey).Result(); getErr == nil && cur == digestHex {
+		_ = s.Redis.Del(r.Context(), userKey).Err()
+	}
+
+	// 核对 DB 中用户仍为 active 且存在已验证主邮箱
+	var displayName, emailAddr, timeZone, userState string
+	var userEpoch int
+	err = s.Pool.QueryRow(r.Context(), `
+		SELECT u.display_name, ue.address, u.time_zone, u.state, u.auth_epoch
+		FROM users u
+		JOIN user_emails ue ON ue.user_id = u.id
+		WHERE u.id = $1
+		  AND u.state = 'active'
+		  AND ue.is_primary = true
+		  AND ue.verified_at IS NOT NULL
+		  AND ue.retired_at IS NULL
+		LIMIT 1
+	`, userID).Scan(&displayName, &emailAddr, &timeZone, &userState, &userEpoch)
+	if err != nil {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "expired"})
+		return
+	}
+
+	rawSession, sessDigest, err := crypto.RandomToken(32)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	sessID := id.NewV7()
+	reqID := logx.RequestIDFromContext(r.Context())
+	if reqID == "" {
+		reqID = id.NewV7().String()
+	}
+	err = tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
+		if _, err := pgtx.Exec(r.Context(), `
+			INSERT INTO sessions (id, user_id, digest, epoch, device_label, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6)
+		`, sessID, userID, sessDigest, userEpoch, truncateStr(r.UserAgent(), 80), time.Now().UTC().Add(sessionAbsoluteTTL)); err != nil {
+			return err
+		}
+		_, err := audit.Record(r.Context(), pgtx, audit.Entry{
+			ActorKind:  "user",
+			ActorID:    &userID,
+			Event:      "auth.email_verified_synced",
+			ObjectKind: "session",
+			ObjectID:   &sessID,
+			RequestID:  reqID,
+		})
+		return err
+	})
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+
+	// 查询该用户当前区域可见工作空间列表
+	wsItems := make([]workspaces.WorkspaceDTO, 0)
+	rows, err := s.Pool.Query(r.Context(), `
+		SELECT w.id, w.name, w.slug, m.role, w.region, p.tier, w.state
+		FROM members m
+		JOIN workspaces w ON w.id = m.workspace_id
+		JOIN plan_versions p ON p.id = w.plan_id
+		WHERE m.user_id = $1 AND w.state <> 'closed' AND w.region = $2
+		ORDER BY (w.personal_for IS NOT NULL) DESC, w.created_at ASC, w.id ASC
+		LIMIT 100
+	`, userID, s.Config.Region)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var dto workspaces.WorkspaceDTO
+			var wid uuid.UUID
+			if scanErr := rows.Scan(&wid, &dto.Name, &dto.Slug, &dto.Role, &dto.Region, &dto.Tier, &dto.State); scanErr == nil {
+				dto.ID = wid.String()
+				wsItems = append(wsItems, dto)
+			}
+		}
+	}
+
+	s.setCookie(w, s.sessionCookieName(), rawSession, int(sessionAbsoluteTTL.Seconds()), true)
+	csrf, _ := s.ensureCSRFCookie(w, r, true)
+
+	methods, mfa := s.loadUserAuthSummary(r.Context(), userID)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"status":        "verified",
+		"authenticated": true,
+		"csrf":          csrf,
+		"user": UserDTO{
+			ID:          userID.String(),
+			DisplayName: displayName,
+			Email:       emailAddr,
+			TimeZone:    timeZone,
+			Methods:     methods,
+			MFA:         mfa,
+			State:       userState,
+		},
+		"workspaces": wsItems,
+	})
+}
+
 // HandleRegister 处理 POST /api/v1/auth/register。
 // 始终返回中性下一步 verify_email（防止枚举已注册邮箱）。
 func (s *Service) HandleRegister(w http.ResponseWriter, r *http.Request) {
@@ -462,8 +728,10 @@ func (s *Service) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if verifiedExists {
+		watchToken := s.issueVerifyWatch(r.Context(), uuid.Nil, true)
 		httpx.WriteJSON(w, http.StatusAccepted, map[string]any{
-			"next": "verify_email",
+			"next":        "verify_email",
+			"watch_token": watchToken,
 		})
 		return
 	}
@@ -577,8 +845,10 @@ func (s *Service) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	watchToken := s.issueVerifyWatch(r.Context(), userID, false)
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{
-		"next": "verify_email",
+		"next":        "verify_email",
+		"watch_token": watchToken,
 	})
 }
 
@@ -599,7 +869,7 @@ func (s *Service) HandleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 	errConflict := errors.New("email_already_verified")
 
 	var userID, wsID, sessID uuid.UUID
-	var displayName, emailAddr, timeZone, userState string
+	var displayName, emailAddr, timeZone, userState, verifiedPurpose string
 	var userEpoch int
 	var rawSession string
 	var sessDigest []byte
@@ -631,6 +901,7 @@ func (s *Service) HandleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 		if usedAt != nil || !expiresAt.After(time.Now().UTC()) {
 			return errExpired
 		}
+		verifiedPurpose = purpose
 
 		// 立即消费令牌，防并发重放（AT-006/007）
 		if _, err := pgtx.Exec(r.Context(), `UPDATE action_tokens SET used_at = now() WHERE id = $1`, tokID); err != nil {
@@ -815,6 +1086,10 @@ func (s *Service) HandleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if verifiedPurpose == "verify_email" {
+		s.markVerifyWatchVerified(r.Context(), userID)
+	}
+
 	s.setCookie(w, s.sessionCookieName(), rawSession, int(sessionAbsoluteTTL.Seconds()), true)
 	csrf, _ := s.ensureCSRFCookie(w, r, true)
 
@@ -924,6 +1199,8 @@ func (s *Service) HandleResendVerification(w http.ResponseWriter, r *http.Reques
 		})
 		return err
 	})
+
+	s.refreshVerifyWatchTTL(r.Context(), userID)
 
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

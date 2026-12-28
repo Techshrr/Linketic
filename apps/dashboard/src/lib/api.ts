@@ -153,6 +153,21 @@ export async function fetchLegalPolicies(): Promise<PolicyItem[]> {
   return data.items;
 }
 
+export type RegisterResult = LoginResult & {
+  watch_token?: string;
+};
+
+export type EmailVerifyStatusResponse =
+  | { status: "pending" }
+  | { status: "expired" }
+  | {
+      status: "verified";
+      authenticated: true;
+      csrf?: string;
+      user: UserData;
+      workspaces: WorkspaceItem[];
+    };
+
 export async function registerAccount(input: {
   email: string;
   password: string;
@@ -163,7 +178,7 @@ export async function registerAccount(input: {
   marketing: boolean;
   plan_intent?: string;
   idempotencyKey?: string;
-}): Promise<LoginResult> {
+}): Promise<RegisterResult> {
   const csrf = await ensureCsrf();
   const { data, error, response } = await apiClient.POST("/auth/register", {
     params: {
@@ -188,6 +203,39 @@ export async function registerAccount(input: {
   });
   if (error || !data) throw toApiError(response, error);
   if (data.csrf) setCsrfToken(data.csrf);
+  return data as RegisterResult;
+}
+
+export async function checkEmailVerifyStatus(
+  watchToken: string,
+  signal?: AbortSignal,
+): Promise<EmailVerifyStatusResponse> {
+  const csrf = await ensureCsrf();
+  const res = await fetch("/api/v1/auth/email/verify-status", {
+    method: "POST",
+    credentials: "include",
+    cache: "no-store",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      "X-CSRF-Token": csrf,
+    },
+    body: JSON.stringify({ watch_token: watchToken }),
+    signal,
+  });
+  if (!res.ok) {
+    let body: unknown = undefined;
+    try {
+      body = await res.json();
+    } catch {
+      // ignore
+    }
+    throw toApiError(res, body);
+  }
+  const data = (await res.json()) as EmailVerifyStatusResponse;
+  if (data.status === "verified" && data.csrf) {
+    setCsrfToken(data.csrf);
+  }
   return data;
 }
 
