@@ -1,0 +1,348 @@
+package settings
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+)
+
+// KeySiteChrome 为系统设置表中的站点运营模式与页眉/页脚配置键名。
+const KeySiteChrome = "site_chrome"
+
+const (
+	maxHeaderNavLinks     = 8
+	maxFooterColumns      = 5
+	maxFooterColumnLinks  = 10
+	maxFooterLegalLinks   = 10
+	maxNavLabelRunes      = 40
+	maxAuthLabelRunes     = 24
+	maxFooterTaglineRunes = 160
+	maxFooterNoteRunes    = 120
+	maxPricingBadgeRunes  = 40
+	maxSiteURLLength      = 512
+)
+
+// NavLinkItem 表示官网导航或页脚中的单个链接项。
+type NavLinkItem struct {
+	Label   string `json:"label"`
+	Href    string `json:"href"`
+	NewTab  bool   `json:"new_tab,omitempty"`
+	Visible bool   `json:"visible"`
+}
+
+// FooterColumn 表示官网页脚的一列导航链接。
+type FooterColumn struct {
+	Title string        `json:"title"`
+	Links []NavLinkItem `json:"links"`
+}
+
+// HeaderNavConfig 表示官网顶部主导航配置。
+type HeaderNavConfig struct {
+	ShowProductsMenu bool          `json:"show_products_menu"`
+	Links            []NavLinkItem `json:"links"`
+	LoginLabel       string        `json:"login_label"`
+	RegisterLabel    string        `json:"register_label"`
+}
+
+// FooterConfig 表示官网页脚文案、徽章、备案链接及多列导航配置。
+type FooterConfig struct {
+	Tagline           string         `json:"tagline"`
+	ShowStatusBadge   bool           `json:"show_status_badge"`
+	StatusBadgeLabel  string         `json:"status_badge_label"`
+	EnvNote           string         `json:"env_note"`
+	CopyrightText     string         `json:"copyright_text"`
+	ICPLink           string         `json:"icp_link"`
+	PublicSecurityURL string         `json:"public_security_url"`
+	Columns           []FooterColumn `json:"columns"`
+	LegalLinks        []NavLinkItem  `json:"legal_links"`
+}
+
+// SiteChromeValue 表示全站运营模式、价格徽章与页眉页脚结构化配置。
+type SiteChromeValue struct {
+	SiteMode         string          `json:"site_mode"`
+	PricingBadgeText string          `json:"pricing_badge_text"`
+	HeaderNav        HeaderNavConfig `json:"header_nav"`
+	Footer           FooterConfig    `json:"footer"`
+}
+
+// DefaultSiteChrome 返回与当前官网结构一致的正式默认站点配置（零预览/未开售字样）。
+func DefaultSiteChrome(brandName string) SiteChromeValue {
+	brand := nonEmpty(brandName, "Linketic")
+	return SiteChromeValue{
+		SiteMode:         "live",
+		PricingBadgeText: "",
+		HeaderNav: HeaderNavConfig{
+			ShowProductsMenu: true,
+			Links: []NavLinkItem{
+				{Label: "定价", Href: "/pricing", Visible: true},
+				{Label: "开发者", Href: "/developers", Visible: true},
+				{Label: "帮助", Href: "/help", Visible: true},
+			},
+			LoginLabel:    "登录",
+			RegisterLabel: "免费注册",
+		},
+		Footer: FooterConfig{
+			Tagline:           "一个链接，分享网址、文件、文本和主页。",
+			ShowStatusBadge:   true,
+			StatusBadgeLabel:  "查看服务状态",
+			EnvNote:           "",
+			CopyrightText:     "© " + brand,
+			ICPLink:           "https://beian.miit.gov.cn/",
+			PublicSecurityURL: "https://beian.mps.gov.cn/",
+			Columns: []FooterColumn{
+				{
+					Title: "产品能力",
+					Links: []NavLinkItem{
+						{Label: "短网址与二维码", Href: "/products/links", Visible: true},
+						{Label: "受控文件分发", Href: "/products/files", Visible: true},
+						{Label: "文本与阅后即焚", Href: "/products/text", Visible: true},
+						{Label: "创作者主页", Href: "/products/bio", Visible: true},
+					},
+				},
+				{
+					Title: "方案与开发",
+					Links: []NavLinkItem{
+						{Label: "团队协作", Href: "/solutions/teams", Visible: true},
+						{Label: "开发者方案", Href: "/solutions/developers", Visible: true},
+						{Label: "定价与配额", Href: "/pricing", Visible: true},
+						{Label: "API 文档", Href: "/docs", Visible: true},
+						{Label: "更新日志", Href: "/changelog", Visible: true},
+					},
+				},
+				{
+					Title: "支持与治理",
+					Links: []NavLinkItem{
+						{Label: "帮助中心", Href: "/help", Visible: true},
+						{Label: "举报不当内容", Href: "/abuse", Visible: true},
+						{Label: "服务状态", Href: "/status", Visible: true},
+						{Label: "联系方式", Href: "/contact", Visible: true},
+					},
+				},
+			},
+			LegalLinks: []NavLinkItem{
+				{Label: "服务条款", Href: "/legal/terms", Visible: true},
+				{Label: "隐私说明", Href: "/legal/privacy", Visible: true},
+				{Label: "使用准则", Href: "/legal/aup", Visible: true},
+				{Label: "订阅与退款", Href: "/legal/billing", Visible: true},
+			},
+		},
+	}
+}
+
+func hasControlChar(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func validateCleanText(field, raw string, maxRunes int, required bool) (string, error) {
+	if hasControlChar(raw) {
+		return "", fmt.Errorf("%s不能包含控制字符或换行符", field)
+	}
+	s := strings.TrimSpace(raw)
+	if required && s == "" {
+		return "", fmt.Errorf("%s不能为空", field)
+	}
+	if utf8.RuneCountInString(s) > maxRunes {
+		return "", fmt.Errorf("%s长度不能超过 %d 个字符", field, maxRunes)
+	}
+	return s, nil
+}
+
+// validateSafeSiteURL 校验导航与页脚链接：仅允许站内 `/`（禁 `//`）或 `http://` / `https://`。
+func validateSafeSiteURL(field, raw string, required bool) (string, error) {
+	if hasControlChar(raw) {
+		return "", fmt.Errorf("%s不能包含控制字符或换行符", field)
+	}
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		if required {
+			return "", fmt.Errorf("%s不能为空", field)
+		}
+		return "", nil
+	}
+	if len(s) > maxSiteURLLength {
+		return "", fmt.Errorf("%s长度不能超过 %d 个字节", field, maxSiteURLLength)
+	}
+	if strings.ContainsAny(s, " \t\\") {
+		return "", fmt.Errorf("%s不能包含空格或反斜杠", field)
+	}
+	lower := strings.ToLower(s)
+	for _, bad := range []string{"javascript:", "data:", "vbscript:"} {
+		if strings.HasPrefix(lower, bad) {
+			return "", fmt.Errorf("%s包含不安全的协议头", field)
+		}
+	}
+	if strings.HasPrefix(s, "/") {
+		if strings.HasPrefix(s, "//") {
+			return "", fmt.Errorf("%s不允许使用协议相对地址 //", field)
+		}
+		u, err := url.Parse(s)
+		if err != nil || u.Scheme != "" || u.Host != "" {
+			return "", fmt.Errorf("%s站内路径格式无效", field)
+		}
+		return s, nil
+	}
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		u, err := url.Parse(s)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return "", fmt.Errorf("%s外部链接格式无效", field)
+		}
+		return s, nil
+	}
+	return "", fmt.Errorf("%s仅支持以 / 开头的站内路径或 http(s):// 链接", field)
+}
+
+func validateNavLinks(groupName string, items []NavLinkItem, maxCount int) ([]NavLinkItem, error) {
+	if len(items) > maxCount {
+		return nil, fmt.Errorf("%s数量不能超过 %d 项", groupName, maxCount)
+	}
+	out := make([]NavLinkItem, 0, len(items))
+	for i, item := range items {
+		label, err := validateCleanText(fmt.Sprintf("%s第 %d 项标题", groupName, i+1), item.Label, maxNavLabelRunes, true)
+		if err != nil {
+			return nil, err
+		}
+		href, err := validateSafeSiteURL(fmt.Sprintf("%s第 %d 项链接", groupName, i+1), item.Href, true)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, NavLinkItem{
+			Label:   label,
+			Href:    href,
+			NewTab:  item.NewTab,
+			Visible: item.Visible,
+		})
+	}
+	return out, nil
+}
+
+// ValidateSiteChrome 校验并规范化站点运营模式与页眉页脚配置。
+func ValidateSiteChrome(v SiteChromeValue) (SiteChromeValue, error) {
+	mode := strings.ToLower(strings.TrimSpace(v.SiteMode))
+	switch mode {
+	case "live", "preview":
+	default:
+		return SiteChromeValue{}, errors.New("site_mode 仅支持 live 或 preview")
+	}
+	v.SiteMode = mode
+
+	var err error
+	if v.PricingBadgeText, err = validateCleanText("定价徽章文案", v.PricingBadgeText, maxPricingBadgeRunes, false); err != nil {
+		return SiteChromeValue{}, err
+	}
+	if v.HeaderNav.Links, err = validateNavLinks("顶部主导航", v.HeaderNav.Links, maxHeaderNavLinks); err != nil {
+		return SiteChromeValue{}, err
+	}
+	if v.HeaderNav.LoginLabel, err = validateCleanText("登录按钮文案", v.HeaderNav.LoginLabel, maxAuthLabelRunes, false); err != nil {
+		return SiteChromeValue{}, err
+	}
+	if v.HeaderNav.RegisterLabel, err = validateCleanText("注册按钮文案", v.HeaderNav.RegisterLabel, maxAuthLabelRunes, false); err != nil {
+		return SiteChromeValue{}, err
+	}
+	if v.Footer.Tagline, err = validateCleanText("页脚简介", v.Footer.Tagline, maxFooterTaglineRunes, false); err != nil {
+		return SiteChromeValue{}, err
+	}
+	if v.Footer.StatusBadgeLabel, err = validateCleanText("状态徽章文案", v.Footer.StatusBadgeLabel, maxPricingBadgeRunes, false); err != nil {
+		return SiteChromeValue{}, err
+	}
+	if v.Footer.EnvNote, err = validateCleanText("环境提示文案", v.Footer.EnvNote, maxFooterNoteRunes, false); err != nil {
+		return SiteChromeValue{}, err
+	}
+	if v.Footer.CopyrightText, err = validateCleanText("版权文案", v.Footer.CopyrightText, maxFooterNoteRunes, false); err != nil {
+		return SiteChromeValue{}, err
+	}
+	if v.Footer.ICPLink, err = validateSafeSiteURL("ICP 备案链接", v.Footer.ICPLink, false); err != nil {
+		return SiteChromeValue{}, err
+	}
+	if v.Footer.PublicSecurityURL, err = validateSafeSiteURL("公安备案链接", v.Footer.PublicSecurityURL, false); err != nil {
+		return SiteChromeValue{}, err
+	}
+	if len(v.Footer.Columns) > maxFooterColumns {
+		return SiteChromeValue{}, fmt.Errorf("页脚导航列数量不能超过 %d 列", maxFooterColumns)
+	}
+	cols := make([]FooterColumn, 0, len(v.Footer.Columns))
+	for i, col := range v.Footer.Columns {
+		title, err := validateCleanText(fmt.Sprintf("页脚第 %d 列标题", i+1), col.Title, maxNavLabelRunes, true)
+		if err != nil {
+			return SiteChromeValue{}, err
+		}
+		links, err := validateNavLinks(fmt.Sprintf("页脚第 %d 列链接", i+1), col.Links, maxFooterColumnLinks)
+		if err != nil {
+			return SiteChromeValue{}, err
+		}
+		cols = append(cols, FooterColumn{
+			Title: title,
+			Links: links,
+		})
+	}
+	v.Footer.Columns = cols
+	if v.Footer.LegalLinks, err = validateNavLinks("页脚法律快捷链接", v.Footer.LegalLinks, maxFooterLegalLinks); err != nil {
+		return SiteChromeValue{}, err
+	}
+	return v, nil
+}
+
+func normalizeSiteChromeSlices(v *SiteChromeValue) {
+	if v.HeaderNav.Links == nil {
+		v.HeaderNav.Links = []NavLinkItem{}
+	}
+	if v.Footer.Columns == nil {
+		v.Footer.Columns = []FooterColumn{}
+	}
+	for i := range v.Footer.Columns {
+		if v.Footer.Columns[i].Links == nil {
+			v.Footer.Columns[i].Links = []NavLinkItem{}
+		}
+	}
+	if v.Footer.LegalLinks == nil {
+		v.Footer.LegalLinks = []NavLinkItem{}
+	}
+}
+
+// LoadSiteChrome 读取站点运营模式与页眉页脚配置（未落库时返回正式默认配置）。
+func (s *Service) LoadSiteChrome(ctx context.Context) (SiteChromeValue, int, *time.Time) {
+	g, _, _, _ := s.LoadGeneral(ctx)
+	v := DefaultSiteChrome(g.BrandName)
+	valBytes, _, ver, ts, exists, err := s.loadRow(ctx, KeySiteChrome)
+	if err == nil && exists && len(valBytes) > 0 {
+		_ = json.Unmarshal(valBytes, &v)
+	}
+	mode := strings.ToLower(strings.TrimSpace(v.SiteMode))
+	if mode != "live" && mode != "preview" {
+		mode = "live"
+	}
+	v.SiteMode = mode
+	normalizeSiteChromeSlices(&v)
+	return v, ver, ts
+}
+
+// SaveSiteChrome 校验并保存站点运营模式与页眉页脚配置。
+func (s *Service) SaveSiteChrome(ctx context.Context, v SiteChromeValue, actorID *uuid.UUID) (int, time.Time, error) {
+	clean, err := ValidateSiteChrome(v)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	return s.saveRow(ctx, KeySiteChrome, clean, map[string]string{}, actorID)
+}
+
+// ResetSiteChrome 将站点运营模式与页眉页脚配置恢复为基于当前品牌名的正式默认配置并持久化。
+func (s *Service) ResetSiteChrome(ctx context.Context, actorID *uuid.UUID) (SiteChromeValue, int, time.Time, error) {
+	g, _, _, _ := s.LoadGeneral(ctx)
+	def := DefaultSiteChrome(g.BrandName)
+	ver, ts, err := s.saveRow(ctx, KeySiteChrome, def, map[string]string{}, actorID)
+	if err != nil {
+		return SiteChromeValue{}, 0, time.Time{}, err
+	}
+	return def, ver, ts, nil
+}
