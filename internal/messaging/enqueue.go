@@ -33,7 +33,7 @@ type MailRequest struct {
 // ShouldSendOptional 检查用户是否允许接收指定可选通知分类。
 // 规则：
 // - optionalCategory == ""（必要通知）恒返回 true。
-// - 若 notification_preferences 无自定义行：resource_moderation 与 workspace_invite 默认 true，product_updates 及其他默认 false。
+// - 若 notification_preferences 无自定义行：resource_moderation、workspace_invite、ticket_updates、billing_reminders 默认 true，product_updates 及其他默认 false。
 // - 若存在自定义行：按 optional_categories 切片是否包含该分类判断。
 func ShouldSendOptional(ctx context.Context, q QueryExecer, userID uuid.UUID, optionalCategory string) (bool, error) {
 	cat := strings.TrimSpace(optionalCategory)
@@ -61,7 +61,7 @@ func ShouldSendOptional(ctx context.Context, q QueryExecer, userID uuid.UUID, op
 
 func defaultOptionalPreference(cat string) bool {
 	switch cat {
-	case "resource_moderation", "workspace_invite":
+	case "resource_moderation", "workspace_invite", "ticket_updates", "billing_reminders":
 		return true
 	default:
 		return false

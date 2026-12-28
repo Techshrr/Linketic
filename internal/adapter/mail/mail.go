@@ -33,11 +33,13 @@ type Template struct {
 
 // Message 表示待渲染并发送的事务邮件。
 type Message struct {
-	TemplateKey string
-	To          string
-	ActionURL   string
-	Vars        map[string]string
-	MessageID   string
+	TemplateKey            string
+	To                     string
+	ActionURL              string
+	Vars                   map[string]string
+	MessageID              string
+	UnsubscribeURL         string
+	OneClickUnsubscribeURL string
 }
 
 // Rendered 表示已转义渲染完成的邮件内容。
@@ -166,6 +168,7 @@ func (c *Catalog) Render(msg Message) (Rendered, error) {
 	}
 
 	escapedBrand := htmltpl.EscapeString(c.Brand)
+	escapedSupportLabel := htmltpl.EscapeString(c.SupportLabel)
 	htmlOut := replaceLayout(c.LayoutHTML, map[string]string{
 		"brand":         escapedBrand,
 		"subject":       htmltpl.EscapeString(subject),
@@ -174,7 +177,7 @@ func (c *Catalog) Render(msg Message) (Rendered, error) {
 		"cta":           htmltpl.EscapeString(ctaText),
 		"action_url":    htmltpl.EscapeString(msg.ActionURL),
 		"footer":        htmltpl.EscapeString(c.Footer),
-		"support_label": htmltpl.EscapeString(c.SupportLabel),
+		"support_label": escapedSupportLabel,
 		"support_url":   htmltpl.EscapeString(c.SupportURL),
 	})
 	if logoURL := strings.TrimSpace(c.BrandLogoURL); logoURL != "" && (strings.HasPrefix(logoURL, "https://") || strings.HasPrefix(logoURL, "http://")) {
@@ -196,6 +199,20 @@ func (c *Catalog) Render(msg Message) (Rendered, error) {
 		"support_label": c.SupportLabel,
 		"support_url":   c.SupportURL,
 	})
+
+	if unsubURL := strings.TrimSpace(msg.UnsubscribeURL); unsubURL != "" {
+		if err := c.validateActionURL(unsubURL); err != nil {
+			return Rendered{}, fmt.Errorf("unsubscribe_url 无效: %w", err)
+		}
+		anchor := escapedSupportLabel + "</a>"
+		unsubLinkHTML := fmt.Sprintf(
+			`%s&nbsp;·&nbsp;<a href="%s" target="_blank" rel="noopener noreferrer" class="lk-footer-link" style="color:#475569;text-decoration:underline;">退订此类提醒</a>`,
+			anchor,
+			htmltpl.EscapeString(unsubURL),
+		)
+		htmlOut = strings.Replace(htmlOut, anchor, unsubLinkHTML, 1)
+		textOut = strings.TrimRight(textOut, "\r\n") + "\n退订此类提醒：" + unsubURL + "\n"
+	}
 
 	return Rendered{
 		Subject: subject,
@@ -283,7 +300,29 @@ func NewMailpitSender(appEnv, host string, port int, from string, catalog *Catal
 
 func (s *MailpitSender) Mode() string { return "mailpit" }
 
-func buildMultipartMIME(brand, from, to, subject, textBody, htmlBody, providerRef string) []byte {
+// validateUnsubscribeHeaderURL 校验写入 RFC 8058 邮件头的退订 URL，防止头注入与非法协议。
+func validateUnsubscribeHeaderURL(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return errors.New("退订头链接不能为空")
+	}
+	if strings.ContainsAny(raw, "\r\n<>") {
+		return errors.New("退订头链接包含非法控制或定界字符")
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return fmt.Errorf("退订头链接格式无效: %w", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return errors.New("退订头链接仅允许 http/https")
+	}
+	if u.Host == "" || u.User != nil {
+		return errors.New("退订头链接缺少有效主机或包含用户信息")
+	}
+	return nil
+}
+
+func buildMultipartMIME(brand, from, to, subject, textBody, htmlBody, providerRef, oneClickUnsubURL string) ([]byte, error) {
 	msgDomain := extractEmailDomain(from)
 	var boundaryBuf [12]byte
 	_, _ = rand.Read(boundaryBuf[:])
@@ -296,6 +335,13 @@ func buildMultipartMIME(brand, from, to, subject, textBody, htmlBody, providerRe
 	fmt.Fprintf(&buf, "Subject: %s\r\n", encodedSubject)
 	fmt.Fprintf(&buf, "Message-ID: <%s@%s>\r\n", providerRef, msgDomain)
 	fmt.Fprintf(&buf, "Date: %s\r\n", time.Now().UTC().Format(time.RFC1123Z))
+	if strings.TrimSpace(oneClickUnsubURL) != "" {
+		if err := validateUnsubscribeHeaderURL(oneClickUnsubURL); err != nil {
+			return nil, err
+		}
+		fmt.Fprintf(&buf, "List-Unsubscribe: <%s>\r\n", strings.TrimSpace(oneClickUnsubURL))
+		buf.WriteString("List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n")
+	}
 	buf.WriteString("MIME-Version: 1.0\r\n")
 	fmt.Fprintf(&buf, "Content-Type: multipart/alternative; boundary=\"%s\"\r\n", boundary)
 	buf.WriteString("\r\n")
@@ -313,7 +359,7 @@ func buildMultipartMIME(brand, from, to, subject, textBody, htmlBody, providerRe
 	buf.WriteString("\r\n")
 
 	fmt.Fprintf(&buf, "--%s--\r\n", boundary)
-	return buf.Bytes()
+	return buf.Bytes(), nil
 }
 
 func extractEmailDomain(addr string) string {
@@ -342,7 +388,10 @@ func (s *MailpitSender) Send(ctx context.Context, msg Message) (string, error) {
 		_, _ = rand.Read(refBuf[:])
 		providerRef = "mailpit-" + hex.EncodeToString(refBuf[:])
 	}
-	raw := buildMultipartMIME(s.Catalog.Brand, s.From, msg.To, rendered.Subject, rendered.Text, rendered.HTML, providerRef)
+	raw, err := buildMultipartMIME(s.Catalog.Brand, s.From, msg.To, rendered.Subject, rendered.Text, rendered.HTML, providerRef, msg.OneClickUnsubscribeURL)
+	if err != nil {
+		return "", err
+	}
 
 	addr := fmt.Sprintf("%s:%d", s.Host, s.Port)
 	var d net.Dialer

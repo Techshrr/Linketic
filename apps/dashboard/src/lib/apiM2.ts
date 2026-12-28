@@ -390,6 +390,48 @@ export async function updateNotificationPreferences(categories: string[]): Promi
   return data.categories;
 }
 
+export interface UnsubscribeResult {
+  ok: boolean;
+  category: string;
+  scope: "category" | "all_optional";
+  message: string;
+}
+
+export async function unsubscribeByToken(
+  token: string,
+  scope: "category" | "all_optional" = "category",
+): Promise<UnsubscribeResult> {
+  const res = await fetch("/api/v1/mail/unsubscribe", {
+    method: "POST",
+    credentials: "omit",
+    cache: "no-store",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json, application/problem+json",
+    },
+    body: JSON.stringify({ token, scope }),
+  });
+  let body: unknown;
+  try {
+    body = await res.json();
+  } catch {
+    body = undefined;
+  }
+  if (!res.ok) {
+    throw toApiErr(res, body);
+  }
+  const raw = (body ?? {}) as Partial<UnsubscribeResult>;
+  return {
+    ok: raw.ok !== false,
+    category: typeof raw.category === "string" ? raw.category : "",
+    scope: raw.scope === "all_optional" ? "all_optional" : "category",
+    message:
+      typeof raw.message === "string" && raw.message.trim()
+        ? raw.message
+        : "已退订此类通知邮件，您仍会正常收到账号安全与核心账单邮件。",
+  };
+}
+
 export async function listAppeals(signal?: AbortSignal): Promise<AppealItem[]> {
   const { data, error, response } = await apiClient.GET("/me/appeals", { signal });
   if (error || !data) throw toApiErr(response, error);

@@ -119,19 +119,30 @@ func (s *SESSender) Send(ctx context.Context, msg Message) (string, error) {
 		return "", err
 	}
 
+	simple := map[string]any{
+		"Subject": map[string]any{"Data": rendered.Subject, "Charset": "UTF-8"},
+		"Body": map[string]any{
+			"Text": map[string]any{"Data": rendered.Text, "Charset": "UTF-8"},
+			"Html": map[string]any{"Data": rendered.HTML, "Charset": "UTF-8"},
+		},
+	}
+	if oneClick := strings.TrimSpace(msg.OneClickUnsubscribeURL); oneClick != "" {
+		if err := validateUnsubscribeHeaderURL(oneClick); err != nil {
+			return "", err
+		}
+		simple["Headers"] = []map[string]string{
+			{"Name": "List-Unsubscribe", "Value": "<" + oneClick + ">"},
+			{"Name": "List-Unsubscribe-Post", "Value": "List-Unsubscribe=One-Click"},
+		}
+	}
+
 	payload := map[string]any{
 		"FromEmailAddress": s.cfg.FromAddress,
 		"Destination": map[string]any{
 			"ToAddresses": []string{msg.To},
 		},
 		"Content": map[string]any{
-			"Simple": map[string]any{
-				"Subject": map[string]any{"Data": rendered.Subject, "Charset": "UTF-8"},
-				"Body": map[string]any{
-					"Text": map[string]any{"Data": rendered.Text, "Charset": "UTF-8"},
-					"Html": map[string]any{"Data": rendered.HTML, "Charset": "UTF-8"},
-				},
-			},
+			"Simple": simple,
 		},
 	}
 	if cs := strings.TrimSpace(s.cfg.ConfigurationSet); cs != "" {

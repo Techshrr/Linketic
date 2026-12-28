@@ -788,9 +788,11 @@ export function SecurityPage() {
 }
 
 const OPTIONAL_NOTIFY_CATEGORIES = [
-  { key: "resource_moderation", label: "内容审核与处置通知" },
-  { key: "workspace_invite", label: "团队邀请与成员变更" },
-  { key: "product_updates", label: "产品更新与活动通知" },
+  { key: "resource_moderation", label: "内容审核与处置通知", description: "包含链接/文件审核、域名校验与 HTTPS 证书到期提醒。" },
+  { key: "workspace_invite", label: "团队邀请与成员变更", description: "包含空间邀请、角色调整、移出成员与所有权移交通知。" },
+  { key: "ticket_updates", label: "工单动态与提醒", description: "包含工单受理、新回复、待回复提醒、状态变更与超时自动关闭通知。" },
+  { key: "billing_reminders", label: "续费与配额提醒", description: "包含自动续费预告、手动续费到期与用量配额提醒。" },
+  { key: "product_updates", label: "产品更新与活动通知", description: "包含新手欢迎引导、新功能发布与平台活动动态。" },
 ];
 
 export function NotificationsPrefPage() {
@@ -856,12 +858,15 @@ export function NotificationsPrefPage() {
                 {OPTIONAL_NOTIFY_CATEGORIES.map((item) => (
                   <label
                     key={item.key}
-                    className="flex cursor-pointer items-center justify-between gap-4 py-3.5 text-sm"
+                    className="flex cursor-pointer items-start justify-between gap-4 py-3.5 text-sm"
                   >
-                    <span className="text-[var(--fg)]">{item.label}</span>
+                    <div>
+                      <div className="font-medium text-[var(--fg)]">{item.label}</div>
+                      <p className="mt-0.5 text-xs text-[var(--muted)]">{item.description}</p>
+                    </div>
                     <input
                       type="checkbox"
-                      className="h-4 w-4 shrink-0 accent-[var(--brand)]"
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
                       checked={selected.includes(item.key)}
                       onChange={() => toggle(item.key)}
                     />

@@ -104,11 +104,13 @@ func main() {
 
 	settingsSvc := settings.NewService(pool, cipher, cfg)
 	mailWorker := &messaging.Worker{
-		Pool:           pool,
-		Sender:         mailSender,
-		SenderResolver: settingsSvc.ResolveSender,
-		Cipher:         cipher,
-		Logger:         logger,
+		Pool:              pool,
+		Sender:            mailSender,
+		SenderResolver:    settingsSvc.ResolveSender,
+		Cipher:            cipher,
+		AppOrigin:         cfg.AppOrigin,
+		UnsubscribeSecret: messaging.DeriveUnsubscribeSecret(cfg.FieldEncryptionKey),
+		Logger:            logger,
 	}
 	modWorker := &moderation.Worker{
 		Pool:            pool,
