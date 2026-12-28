@@ -342,34 +342,53 @@ type promoCampaignDTO struct {
 }
 
 func defaultPromoCampaigns() []promoCampaignDTO {
-	base := func(slug, name, theme, badge, headline, subheadline, desc string) promoCampaignDTO {
-		return promoCampaignDTO{
-			Slug:        slug,
-			Name:        name,
-			Enabled:     false,
-			Theme:       theme,
-			Badge:       badge,
-			Headline:    headline,
-			Subheadline: subheadline,
-			Description: desc,
-			Highlights:  []string{"年付套餐立享限时折扣", "新购与续费均可适用", "随时可与账号余额叠加支付"},
-			Rules:       []string{"活动折扣仅在有效期内生效", "已支付订单不适用追溯调价", "如有疑问请提交工单联系支持团队"},
-			StartsAt:    "",
-			EndsAt:      "",
-			DiscountPct: 80,
-			PlanPrices:  map[string]map[string]map[string]int64{},
+	src := settings.DefaultPromoCampaigns()
+	out := make([]promoCampaignDTO, 0, len(src))
+	for _, c := range src {
+		highlights := append([]string{}, c.Highlights...)
+		if highlights == nil {
+			highlights = []string{}
 		}
+		rules := append([]string{}, c.Rules...)
+		if rules == nil {
+			rules = []string{}
+		}
+		planPrices := map[string]map[string]map[string]int64{}
+		if c.PlanPrices != nil {
+			for tier, curMap := range c.PlanPrices {
+				nm := map[string]map[string]int64{}
+				for cur, perMap := range curMap {
+					pm := map[string]int64{}
+					for per, val := range perMap {
+						pm[per] = val
+					}
+					nm[cur] = pm
+				}
+				planPrices[tier] = nm
+			}
+		}
+		pct := c.DiscountPct
+		if pct < 10 || pct > 100 {
+			pct = 80
+		}
+		out = append(out, promoCampaignDTO{
+			Slug:        c.Slug,
+			Name:        c.Name,
+			Enabled:     c.Enabled,
+			Theme:       c.Theme,
+			Badge:       c.Badge,
+			Headline:    c.Headline,
+			Subheadline: c.Subheadline,
+			Description: c.Description,
+			Highlights:  highlights,
+			Rules:       rules,
+			StartsAt:    c.StartsAt,
+			EndsAt:      c.EndsAt,
+			DiscountPct: pct,
+			PlanPrices:  planPrices,
+		})
 	}
-	return []promoCampaignDTO{
-		base("new-year", "元旦特惠", "new-year", "新年限时", "新年新气象，链接与内容效率升级", "开启年度订阅享限时折扣，助力团队全年高效分发。", "面向个人创作者与增长团队的元旦特别优惠活动。"),
-		base("spring-festival", "春节礼遇", "spring-festival", "新春特惠", "新春焕新季，品牌短链与文件分发更稳更快", "春节期间开通或续费专业套餐，享专属节日折扣。", "欢庆新春佳节，为团队与品牌带来更实惠的年度方案。"),
-		base("618", "618 年中大促", "618", "年中大促", "618 效率工具年中特惠", "年中限时特惠，轻松扩容自定义域名、团队席位与文件存储。", "精选年度与季度方案直降，适合电商运营与内容团队集中升级。"),
-		base("double-11", "双十一狂欢", "double-11", "年度低价", "双十一全站年度狂欢特惠", "全年重磅优惠窗口，多档套餐享限时活动价。", "为全年高频分享与营销投放提前锁定高性价比方案。"),
-		base("black-friday", "黑色星期五", "black-friday", "黑五限时", "黑色星期五全球限时特惠", "面向全球团队的年度黑五折扣，CNY/USD 双币种同步直降。", "黑五期间享专属套餐活动价，支持灵活升级与余额抵扣。"),
-		base("cyber-monday", "网络星期一", "cyber-monday", "返场特惠", "网络星期一开发者与团队返场优惠", "错过黑五还有 Cyber Monday，API 与多域名方案返场折扣。", "聚焦开发者与 SaaS 团队，轻松升级高配额接口与自定义域名。"),
-		base("christmas", "圣诞温暖季", "christmas", "圣诞特惠", "圣诞季感恩回馈，共享稳健链接服务", "年末感恩特惠，限时开放多档套餐折扣。", "感谢一路相伴，用专属节日优惠开启下一年的内容协作。"),
-		base("anniversary", "周年庆典", "anniversary", "周年回馈", "Linketic 周年庆专属礼遇", "携手老用户与新朋友共庆周年，全系付费套餐享限时优惠。", "周年庆期间开通或续费可享活动折扣，配额即刻生效。"),
-	}
+	return out
 }
 
 func promoSlugSet() map[string]int {
@@ -392,12 +411,20 @@ func (s *Service) loadPromoCampaignsRaw(ctx context.Context) ([]promoCampaignDTO
 	if err := s.Pool.QueryRow(ctx, `SELECT value, version, updated_at FROM system_settings WHERE key = $1`, settingsKeyPromoCampaigns).Scan(&raw, &ver, &ts); err != nil {
 		return defs, 0, nil
 	}
-	var wrapper struct {
-		Items []promoCampaignDTO `json:"items"`
+	var stored []promoCampaignDTO
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &stored); err != nil {
+			var wrapper struct {
+				Items []promoCampaignDTO `json:"items"`
+			}
+			if json.Unmarshal(raw, &wrapper) == nil {
+				stored = wrapper.Items
+			}
+		}
 	}
-	if len(raw) > 0 && json.Unmarshal(raw, &wrapper) == nil && len(wrapper.Items) > 0 {
-		bySlug := make(map[string]promoCampaignDTO, len(wrapper.Items))
-		for _, it := range wrapper.Items {
+	if len(stored) > 0 {
+		bySlug := make(map[string]promoCampaignDTO, len(stored))
+		for _, it := range stored {
 			slug := strings.ToLower(strings.TrimSpace(it.Slug))
 			if it.Highlights == nil {
 				it.Highlights = []string{}
@@ -596,7 +623,7 @@ func (s *Service) HandleUpdateAdminPromos(w http.ResponseWriter, r *http.Request
 		}
 		merged[idx] = clean
 	}
-	payloadBytes, _ := json.Marshal(map[string]any{"items": merged})
+	payloadBytes, _ := json.Marshal(merged)
 	enabledSlugs := make([]string, 0)
 	for _, c := range merged {
 		if c.Enabled {

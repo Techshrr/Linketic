@@ -144,7 +144,7 @@ const PRESET_FLAGS: PresetFlagMeta[] = [
   {
     key: "promo_campaigns_enabled",
     title: "节日营销活动总开关",
-    description: "启用后官网 /promos/* 节日活动页、页眉活动入口与活动折扣角标正常生效。",
+    description: "启用后官网 /promo/* 节日活动页、页眉活动入口与活动折扣角标正常生效。",
     group: "marketing",
     impactHint: "紧急下线全部促销页面时可一键关闭此开关",
   },

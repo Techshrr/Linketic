@@ -103,10 +103,10 @@ func TestBillingConfigValidationAndPrefix(t *testing.T) {
 
 func TestPromoCampaignsDefaultsValidationAndPricing(t *testing.T) {
 	defs := DefaultPromoCampaigns()
-	if len(defs) != 8 {
-		t.Fatalf("预置节日活动数量应为 8，实际 %d", len(defs))
+	if len(defs) != 9 {
+		t.Fatalf("预置节日活动数量应为 9，实际 %d", len(defs))
 	}
-	wantSlugs := []string{"new-year", "spring-festival", "618", "double-11", "black-friday", "cyber-monday", "christmas", "anniversary"}
+	wantSlugs := []string{"new-year", "spring-festival", "618", "national-day", "double-11", "black-friday", "cyber-monday", "christmas", "anniversary"}
 	for i, slug := range wantSlugs {
 		if defs[i].Slug != slug {
 			t.Fatalf("第 %d 个活动 slug 期望 %q，实际 %q", i, slug, defs[i].Slug)
@@ -120,7 +120,7 @@ func TestPromoCampaignsDefaultsValidationAndPricing(t *testing.T) {
 	}
 
 	now := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
-	camp := defs[3] // double-11
+	camp := defs[4] // double-11
 	if st := EvaluatePromoStatus(camp, now); st != "inactive" {
 		t.Fatalf("未启用活动状态应为 inactive，实际 %s", st)
 	}

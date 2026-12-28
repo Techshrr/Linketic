@@ -522,9 +522,9 @@ export function InvoicesAdminPage() {
     setBusy(true);
     setFeedback(null);
     try {
-      await staffFetch(`/api/v1/staff/invoices/${encodeURIComponent(selected.id)}/waive`, {
+      await staffFetch(`/api/v1/staff/invoices/${encodeURIComponent(selected.id)}/actions`, {
         method: "POST",
-        body: JSON.stringify({ reason: waiveReason.trim() }),
+        body: JSON.stringify({ action: "waive", reason: waiveReason.trim() }),
       });
       setConfirmWaiveOpen(false);
       setWaiveReason("");
@@ -549,11 +549,12 @@ export function InvoicesAdminPage() {
     setBusy(true);
     setFeedback(null);
     try {
-      await staffFetch(`/api/v1/staff/invoices/${encodeURIComponent(selected.id)}/mark-paid`, {
+      await staffFetch(`/api/v1/staff/invoices/${encodeURIComponent(selected.id)}/actions`, {
         method: "POST",
         body: JSON.stringify({
+          action: "mark_paid",
           payment_method: markPaidMethod,
-          external_ref: markPaidRef.trim(),
+          provider_ref: markPaidRef.trim(),
           reason: markPaidNote.trim() || `财务手动入账（${markPaidRef.trim()}）`,
         }),
       });
@@ -574,9 +575,9 @@ export function InvoicesAdminPage() {
     setBusy(true);
     setFeedback(null);
     try {
-      await staffFetch(`/api/v1/staff/invoices/${encodeURIComponent(selected.id)}/cancel`, {
+      await staffFetch(`/api/v1/staff/invoices/${encodeURIComponent(selected.id)}/actions`, {
         method: "POST",
-        body: JSON.stringify({ reason: cancelReason.trim() }),
+        body: JSON.stringify({ action: "cancel", reason: cancelReason.trim() }),
       });
       setConfirmCancelOpen(false);
       setCancelReason("");
@@ -600,8 +601,8 @@ export function InvoicesAdminPage() {
     setFeedback(null);
     try {
       await staffFetch(
-        `/api/v1/staff/invoices/${encodeURIComponent(selected.id)}/resend-email`,
-        { method: "POST", body: JSON.stringify({}) },
+        `/api/v1/staff/invoices/${encodeURIComponent(selected.id)}/actions`,
+        { method: "POST", body: JSON.stringify({ action: "resend_email", reason: "管理员手动重发账单通知邮件" }) },
       );
       setFeedback({ tone: "ok", text: `已重新发送账单「${selected.invoice_no}」通知邮件。` });
     } catch (err) {

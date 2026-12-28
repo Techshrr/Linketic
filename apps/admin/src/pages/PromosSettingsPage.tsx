@@ -36,10 +36,10 @@ export interface PromoCampaignItem {
   description?: string;
   starts_at?: string;
   ends_at?: string;
-  discount_percent?: number;
+  discount_pct?: number;
   highlights?: string[];
   rules?: string[];
-  plan_overrides?: Record<string, PromoPriceOverride>;
+  plan_prices?: Record<string, PromoPriceOverride>;
   updated_at?: string;
 }
 
@@ -53,8 +53,9 @@ interface PromosResponse {
 const DEFAULT_PROMO_PRESETS: PromoCampaignItem[] = [
   { slug: "new-year", name: "元旦特惠", enabled: false, badge: "新年开门红", headline: "元旦焕新季 · 全年效率起跑", subheadline: "新老用户同享年度套餐专属礼遇", description: "覆盖专业版与商业版月付/年付，助团队快速完成新一年的链接与品牌分发升级。" },
   { slug: "spring-festival", name: "春节狂欢", enabled: false, badge: "新春特惠", headline: "新春贺岁 · 团圆福利加码", subheadline: "限时年付折扣，稳享全年高速分发", description: "春节假期专属优惠，活动期间开通或续费指定套餐即可锁定全年特惠价。" },
-  { slug: "mid-year-618", name: "618 大促", enabled: false, badge: "年中大促", headline: "618 年中盛典 · 效率工具直降", subheadline: "一年两度的主力套餐抄底窗口", description: "面向个人创作者、电商运营与出海团队的年中专属折扣方案。" },
-  { slug: "singles-day-1111", name: "双十一大促", enabled: false, badge: "双11特惠", headline: "双十一狂欢 · 全站年付低价", subheadline: "解锁更多自定义域名与团队席位", description: "全年最大力度促销活动，适合集中扩容短链与文件分发配额。" },
+  { slug: "618", name: "618 大促", enabled: false, badge: "年中大促", headline: "618 年中盛典 · 效率工具直降", subheadline: "一年两度的主力套餐抄底窗口", description: "面向个人创作者、电商运营与出海团队的年中专属折扣方案。" },
+  { slug: "national-day", name: "国庆特惠", enabled: false, badge: "国庆限时", headline: "国庆黄金周 · 助力业务稳健增长", subheadline: "升级与续费指定套餐享专属节日折扣", description: "覆盖品牌短链、受控文件分发与团队协作，助力金秋营销与项目交付。" },
+  { slug: "double-11", name: "双十一大促", enabled: false, badge: "双11特惠", headline: "双十一狂欢 · 全站年付低价", subheadline: "解锁更多自定义域名与团队席位", description: "全年最大力度促销活动，适合集中扩容短链与文件分发配额。" },
   { slug: "black-friday", name: "黑色星期五", enabled: false, badge: "黑五限时", headline: "黑色星期五 · 全球出海特惠", subheadline: "双币种同步直降，助力全球分发", description: "黑五限时窗口，CNY 与 USD 结算均享专属活动价格覆写。" },
   { slug: "cyber-monday", name: "网络星期一", enabled: false, badge: "网一返场", headline: "网络星期一 · 开发者专场", subheadline: "最后返场机会，错过再等一年", description: "黑五返场日，聚焦 API 开发者与多域名商业空间。" },
   { slug: "christmas", name: "圣诞季", enabled: false, badge: "圣诞礼遇", headline: "圣诞暖冬季 · 团队协作升级", subheadline: "年终预算消化与跨年续费优选", description: "圣诞与跨年衔接档期，支持灵活按月或按年锁定优惠。" },
@@ -125,7 +126,7 @@ function buildPromoUrl(slug: string): string {
       : typeof window !== "undefined"
         ? window.location.origin
         : "";
-  return `${base}/promos/${encodeURIComponent(slug)}`;
+  return `${base}/promo/${encodeURIComponent(slug)}`;
 }
 
 type TierOverrideDraft = Record<
@@ -140,7 +141,7 @@ function extractOverrideDraft(item: PromoCampaignItem): TierOverrideDraft {
     business: { cnyMonth: "", cnyYear: "", usdMonth: "", usdYear: "" },
   };
   for (const { tier } of OVERRIDE_TIERS) {
-    const ov = item.plan_overrides?.[tier];
+    const ov = item.plan_prices?.[tier];
     if (!ov) continue;
     out[tier] = {
       cnyMonth: minorToYuanInput(ov.CNY?.month),
@@ -216,9 +217,9 @@ export function PromosSettingsPage() {
     setStartsAt(toDatetimeLocal(activePromo.starts_at));
     setEndsAt(toDatetimeLocal(activePromo.ends_at));
     setDiscountPercent(
-      typeof activePromo.discount_percent === "number" && activePromo.discount_percent > 0
-        ? String(activePromo.discount_percent)
-        : "",
+      typeof activePromo.discount_pct === "number" && activePromo.discount_pct > 0
+        ? String(activePromo.discount_pct)
+        : "80",
     );
     setHighlights(Array.isArray(activePromo.highlights) ? [...activePromo.highlights] : []);
     setRules(Array.isArray(activePromo.rules) ? [...activePromo.rules] : []);
@@ -260,9 +261,9 @@ export function PromosSettingsPage() {
     }
 
     const pctRaw = discountPercent.trim();
-    const pctNum = pctRaw ? Number(pctRaw) : 0;
-    if (pctRaw && (!Number.isFinite(pctNum) || pctNum < 0 || pctNum > 99)) {
-      setFeedback({ tone: "warn", text: "全局折扣百分比需在 0–99 之间。" });
+    const pctNum = pctRaw ? Number(pctRaw) : 80;
+    if (!Number.isFinite(pctNum) || pctNum < 10 || pctNum > 100) {
+      setFeedback({ tone: "warn", text: "折后占比（discount_pct）需在 10–100 之间（如 80 表示 8 折，100 表示按原价）。" });
       return;
     }
 
@@ -275,10 +276,10 @@ export function PromosSettingsPage() {
       badge: badge.trim(),
       starts_at: sIso,
       ends_at: eIso,
-      discount_percent: pctNum,
+      discount_pct: pctNum,
       highlights: highlights.map((h) => h.trim()).filter(Boolean),
       rules: rules.map((r) => r.trim()).filter(Boolean),
-      plan_overrides: planOverrides,
+      plan_prices: planOverrides,
     };
 
     const nextItems = promos.map((p) => (p.slug === activePromo.slug ? updatedItem : p));
@@ -355,7 +356,7 @@ export function PromosSettingsPage() {
   return (
     <SettingsLayout
       title="营销活动"
-      subtitle="配置 8 大年度节日促销活动页、折扣价格覆写与官网页眉推广入口"
+      subtitle="配置 9 大年度节日促销活动页、折扣价格覆写与官网页眉推广入口"
     >
       <div className="space-y-5">
         {!canEdit ? (
@@ -391,8 +392,8 @@ export function PromosSettingsPage() {
           </div>
         ) : (
           <>
-            {/* 8 大年度活动选择网格 */}
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {/* 9 大年度活动选择网格 */}
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
               {promos.map((item) => {
                 const st = getPromoStatusMeta(item);
                 const active = item.slug === activePromo.slug;
@@ -516,18 +517,18 @@ export function PromosSettingsPage() {
                       />
                     )}
                   </Field>
-                  <Field label="全局折扣百分比（%）" optional help="如填 20 表示立减 20%">
+                  <Field label="折后占比（%）" optional help="如填 80 表示 8 折（省 20%），100 表示按原价">
                     {(props) => (
                       <TextInput
                         {...props}
                         type="number"
-                        min="0"
-                        max="99"
+                        min="10"
+                        max="100"
                         step="1"
                         disabled={!canEdit}
                         value={discountPercent}
                         onChange={(e) => setDiscountPercent(e.target.value)}
-                        placeholder="0"
+                        placeholder="80"
                       />
                     )}
                   </Field>

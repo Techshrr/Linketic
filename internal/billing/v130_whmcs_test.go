@@ -35,7 +35,7 @@ func TestPublicPromosAndBillingHelpers(t *testing.T) {
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
 	svc.Now = func() time.Time { return now }
 
-	// 列表返回全部 8 个默认活动（均 inactive）
+	// 列表返回全部 9 个默认活动（均 inactive）
 	listReq := httptest.NewRequest(http.MethodGet, "/api/v1/promos", nil)
 	listRec := httptest.NewRecorder()
 	svc.HandleListPublicPromos(listRec, listReq)
@@ -49,8 +49,22 @@ func TestPublicPromosAndBillingHelpers(t *testing.T) {
 	if err := json.Unmarshal(listRec.Body.Bytes(), &listResp); err != nil {
 		t.Fatal(err)
 	}
-	if len(listResp.Items) != 8 {
-		t.Fatalf("期望 8 个活动，实际 %d", len(listResp.Items))
+	if len(listResp.Items) != 9 {
+		t.Fatalf("期望 9 个活动，实际 %d", len(listResp.Items))
+	}
+
+	// 新增国庆节活动 slug 返回 200 + inactive
+	ndReq := httptest.NewRequest(http.MethodGet, "/api/v1/promos/national-day", nil)
+	ndCtx := chi.NewRouteContext()
+	ndCtx.URLParams.Add("slug", "national-day")
+	ndReq = ndReq.WithContext(context.WithValue(ndReq.Context(), chi.RouteCtxKey, ndCtx))
+	ndRec := httptest.NewRecorder()
+	svc.HandleGetPublicPromo(ndRec, ndReq)
+	if ndRec.Code != http.StatusOK {
+		t.Fatalf("national-day 活动关闭时应返 200，实际 %d", ndRec.Code)
+	}
+	if !strings.Contains(ndRec.Body.String(), `"slug":"national-day"`) || !strings.Contains(ndRec.Body.String(), `"status":"inactive"`) {
+		t.Fatalf("national-day 返回异常: %s", ndRec.Body.String())
 	}
 
 	// 未知 slug 返 404

@@ -35,7 +35,7 @@ type PromoCampaign struct {
 
 var promoSlugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 
-// DefaultPromoCampaigns 返回 8 大预置年度节日促销活动（全部默认 enabled: false）。
+// DefaultPromoCampaigns 返回 9 大预置年度节日促销活动（全部默认 enabled: false）。
 func DefaultPromoCampaigns() []PromoCampaign {
 	return []PromoCampaign{
 		{
@@ -75,6 +75,19 @@ func DefaultPromoCampaigns() []PromoCampaign {
 			Description: "满足大促期间的高并发短链访问、文件下载与数据归因需求。",
 			Highlights:  []string{"高速短链跳转与实时状态监测", "支持团队权限分级管理", "年付方案可享更高综合折扣"},
 			Rules:       []string{"活动仅在开启且处于有效时间窗口内生效", "实际活动价以结账页实时生成账单为准", "禁止恶意刷单或滥用活动权益"},
+			DiscountPct: 80,
+		},
+		{
+			Slug:        "national-day",
+			Name:        "国庆节",
+			Enabled:     false,
+			Theme:       "national-day",
+			Badge:       "国庆特惠",
+			Headline:    "国庆黄金周特惠，助力业务稳健增长",
+			Subheadline: "国庆活动期间，升级与续费指定套餐享专属节日折扣。",
+			Description: "覆盖品牌短链、受控文件分发与团队协作，助力金秋营销与项目交付。",
+			Highlights:  []string{"多档套餐支持年付及月付活动价", "品牌短链与自定义域名稳定分发", "可与账户双币余额组合抵扣支付"},
+			Rules:       []string{"活动仅在开启且处于有效时间窗口内生效", "优惠金额以结账账单最终计算为准", "企业定制版不参与自助折扣活动"},
 			DiscountPct: 80,
 		},
 		{
@@ -202,8 +215,8 @@ func ValidatePromos(list []PromoCampaign) ([]PromoCampaign, error) {
 		if discount == 0 {
 			discount = 80
 		}
-		if discount < 1 || discount > 100 {
-			return nil, fmt.Errorf("活动 %q 的折扣百分比需在 1–100 之间", slug)
+		if discount < 10 || discount > 100 {
+			return nil, fmt.Errorf("活动 %q 的折扣百分比需在 10–100 之间", slug)
 		}
 
 		startsStr := strings.TrimSpace(c.StartsAt)
@@ -291,7 +304,7 @@ func ValidatePromos(list []PromoCampaign) ([]PromoCampaign, error) {
 	return out, nil
 }
 
-// mergeWithDefaultPromos 将数据库已存活动与 8 大默认预置活动合并（保留已有配置，补齐新增预置项）。
+// mergeWithDefaultPromos 将数据库已存活动与 9 大默认预置活动合并（保留已有配置，补齐新增预置项）。
 func mergeWithDefaultPromos(stored []PromoCampaign) []PromoCampaign {
 	if len(stored) == 0 {
 		return clonePromoSlice(DefaultPromoCampaigns())
@@ -299,7 +312,7 @@ func mergeWithDefaultPromos(stored []PromoCampaign) []PromoCampaign {
 	existing := make(map[string]bool, len(stored))
 	out := clonePromoSlice(stored)
 	for i := range out {
-		if out[i].DiscountPct < 1 || out[i].DiscountPct > 100 {
+		if out[i].DiscountPct < 10 || out[i].DiscountPct > 100 {
 			out[i].DiscountPct = 80
 		}
 		existing[strings.ToLower(strings.TrimSpace(out[i].Slug))] = true
@@ -312,7 +325,7 @@ func mergeWithDefaultPromos(stored []PromoCampaign) []PromoCampaign {
 	return out
 }
 
-// LoadPromosStrict 读取促销活动配置，区分未配置与真实 DB/JSON 错误。
+// LoadPromosStrict 读取促销活动配置，兼容数组 []PromoCampaign 与包装对象 {"items": [...]} 两种格式。
 func (s *Service) LoadPromosStrict(ctx context.Context) ([]PromoCampaign, int, *time.Time, error) {
 	valBytes, _, ver, ts, exists, err := s.loadRow(ctx, KeyPromoCampaigns)
 	if err != nil {
@@ -323,7 +336,13 @@ func (s *Service) LoadPromosStrict(ctx context.Context) ([]PromoCampaign, int, *
 	}
 	var stored []PromoCampaign
 	if err := json.Unmarshal(valBytes, &stored); err != nil {
-		return clonePromoSlice(DefaultPromoCampaigns()), ver, ts, fmt.Errorf("promo_campaigns_invalid: %w", err)
+		var wrapper struct {
+			Items []PromoCampaign `json:"items"`
+		}
+		if wErr := json.Unmarshal(valBytes, &wrapper); wErr != nil {
+			return clonePromoSlice(DefaultPromoCampaigns()), ver, ts, fmt.Errorf("promo_campaigns_invalid: %w", err)
+		}
+		stored = wrapper.Items
 	}
 	return mergeWithDefaultPromos(stored), ver, ts, nil
 }

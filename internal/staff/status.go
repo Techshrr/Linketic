@@ -551,10 +551,35 @@ func (s *Service) HandleStaffSystemHealth(w http.ResponseWriter, r *http.Request
 		"version":          version.Version,
 		"maintenance_mode": maintenanceMode,
 		"components":       []StatusComponent{apiComp, pgComp, redisComp, storageComp, workerComp},
+		"postgres": map[string]any{
+			"status":     pgComp.Status,
+			"ok":         pgComp.Status == "operational",
+			"latency_ms": pgComp.LatencyMs,
+			"detail":     pgComp.Detail,
+		},
+		"redis": map[string]any{
+			"status":     redisComp.Status,
+			"ok":         redisComp.Status == "operational",
+			"latency_ms": redisComp.LatencyMs,
+			"detail":     redisComp.Detail,
+		},
+		"storage": map[string]any{
+			"status":     storageComp.Status,
+			"ok":         storageComp.Status == "operational",
+			"configured": storageComp.Status != "unconfigured",
+			"detail":     storageComp.Detail,
+		},
 		"outbox": map[string]int64{
 			"due_pending":   duePending,
 			"stale_pending": stalePending,
+			"pending":       duePending,
+			"backlog":       stalePending,
 		},
-		"probes": probeStats,
+		"probes": map[string]any{
+			"total_samples":   probeTotal,
+			"target_count":    probeTargets,
+			"total":           probeTotal,
+			"last_checked_at": probeStats["last_checked_at"],
+		},
 	})
 }

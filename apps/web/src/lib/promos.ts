@@ -50,6 +50,19 @@ export const PROMO_PRESETS: readonly PromoPresetMeta[] = [
     ],
   },
   {
+    slug: "national-day",
+    name: "国庆黄金周",
+    season: "10 月",
+    theme: "national-day",
+    tagline: "金秋启航，升级品牌短链、文件分发与团队协作。",
+    defaultHeadline: "国庆黄金周限时特惠",
+    defaultSubheadline: "助力金秋营销与项目交付，稳定承载假期流量高峰。",
+    defaultRules: [
+      "活动仅在指定时间内有效，最终折扣金额以控制台下单核定为准。",
+      "活动价适用于新购与升级，同档位提前续费自动顺延有效期。",
+    ],
+  },
+  {
     slug: "double-11",
     name: "双十一年度大促",
     season: "11 月",

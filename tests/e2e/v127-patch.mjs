@@ -54,9 +54,8 @@ try {
   for(const width of [1440,390]){
     const p=await open("web","/status",width);
     await p.getByText("5 / 5",{exact:true}).waitFor();
-    assert.equal(await p.locator('[aria-labelledby="status-components-heading"] tbody tr').count(),5);
-    await p.getByText("配置就绪",{exact:true}).waitFor();
-    await p.getByText("无积压",{exact:true}).waitFor();
+    assert.equal(await p.locator('[aria-labelledby="status-components-heading"] .gatus-card').count(),5);
+    assert.equal(await p.locator('[aria-labelledby="status-components-heading"] .gatus-card').getByText("正常",{exact:true}).count(),5);
     assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await p.close();
     const a=await open("admin","/settings/legal",width);

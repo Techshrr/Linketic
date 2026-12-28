@@ -645,7 +645,7 @@ func runStatusProbeLoop(ctx context.Context, w *moderation.StatusProbeWorker, lo
 	case <-ctx.Done():
 		return
 	case <-timer.C:
-		if err := w.RunOnce(ctx); err != nil && ctx.Err() == nil {
+		if _, err := w.RunOnce(ctx); err != nil && ctx.Err() == nil {
 			logger.Warn("启动执行服务状态探针失败", slog.String("error", err.Error()))
 		}
 	}
@@ -657,7 +657,7 @@ func runStatusProbeLoop(ctx context.Context, w *moderation.StatusProbeWorker, lo
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := w.RunOnce(ctx); err != nil && ctx.Err() == nil {
+			if _, err := w.RunOnce(ctx); err != nil && ctx.Err() == nil {
 				logger.Warn("定时执行服务状态探针失败", slog.String("error", err.Error()))
 			}
 		}

@@ -396,11 +396,19 @@ func (s *Service) HandleGetUserProfile(w http.ResponseWriter, r *http.Request) {
 	`, uid).Scan(&openTicketsCount)
 
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"user":                   userMap,
-		"workspaces":             workspacesList,
-		"credits":                credits,
-		"credit_ledger":          creditLedger,
-		"recent_invoices":        recentInvoices,
+		"user":            userMap,
+		"workspaces":      workspacesList,
+		"credits":         credits,
+		"credit_balances": credits,
+		"credit_ledger":   creditLedger,
+		"recent_invoices": recentInvoices,
+		"invoices":        recentInvoices,
+		"stats": map[string]any{
+			"total_paid_cny_minor": totalPaidCNY,
+			"total_paid_usd_minor": totalPaidUSD,
+			"unpaid_invoices":      unpaidCount,
+			"open_tickets":         openTicketsCount,
+		},
 		"total_paid_cny_minor":   totalPaidCNY,
 		"total_paid_usd_minor":   totalPaidUSD,
 		"total_paid_by_currency": map[string]int64{"CNY": totalPaidCNY, "USD": totalPaidUSD},

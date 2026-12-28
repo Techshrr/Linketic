@@ -3,9 +3,9 @@
 > 更新日期：2026-12-28（分支 `feat/v1.3.0-whmcs-billing-promos-status`）。本表以 `product/mail/catalog.json`（全部 49 个模板键）与 `internal/` 非测试源码实际 `outbox.Enqueue(topic="mail.send")` 调用点为唯一事实依据。
 >
 > **状态口径**：
-> - **已触发（41 套）**：业务链路或 Worker 定时任务中存在真实 `outbox (topic="mail.send")` 入队调用（含可选通知偏好校验与幂等业务键），下方附精确 `file:line`。
+> - **已触发（48 套）**：业务链路或 Worker 定时任务中存在真实 `outbox (topic="mail.send")` 入队调用（含可选通知偏好校验与幂等业务键），下方附精确 `file:line`。
 > - **人工广播（1 套）**：`policy` 默认关闭，**仅当**超级管理员在保存法律文档时同时勾选「正式发布」与「通知活跃已验证用户」（`published=true && notify_users=true`）才触发群发。
-> - **未来功能（7 套）**：v1.3.0 新增 WHMCS 账单、余额与套餐指派通知模板（`invoice_created`、`invoice_payment_reminder`、`invoice_overdue`、`invoice_cancelled`、`invoice_waived`、`credit_adjusted`、`plan_assigned`），阶段 0 已完成模板目录、退订分类与渲染投递验证，待后续业务阶段接入 `outbox.Enqueue` 调用点。
+> - **未来功能（0 套）**：v1.3.0 新增的 7 套 WHMCS 账单、余额与套餐指派通知模板已全部完成业务触发点与定时巡检接入。
 >
 > **本轮已完成闭环**：`quota` 空 `action_url` 缺陷已修复（现为 `<AppOrigin>/w/<slug>/billing`）；全站可选分类默认偏好已统一为 `resource_moderation`/`workspace_invite` 默认开启、`product_updates` 默认关闭。
 
@@ -53,18 +53,18 @@
 | 40 | `ticket_resolved` | account | **已触发** | `internal/staff/tickets.go:1400` | 抑制列表保护 |
 | 41 | `ticket_reply_reminder` | account | **已触发** | `internal/moderation/ticket_lifecycle.go:429`（Worker 每分钟巡检，等待客户回复超时单次提醒） | 抑制列表保护 |
 | 42 | `ticket_auto_closed` | account | **已触发** | `internal/moderation/ticket_lifecycle.go:265`（Worker 每分钟巡检，超期自动关闭工单通知） | 抑制列表保护 |
-| 43 | `invoice_created` | billing | **未来功能** | 待 v1.3.0 账单业务阶段接入 | 必要履约 |
-| 44 | `invoice_payment_reminder` | billing | **未来功能** | 待 v1.3.0 账单巡检阶段接入 | 可选 `billing_reminders` |
-| 45 | `invoice_overdue` | billing | **未来功能** | 待 v1.3.0 账单巡检阶段接入 | 可选 `billing_reminders` |
-| 46 | `invoice_cancelled` | billing | **未来功能** | 待 v1.3.0 账单作废/自动取消阶段接入 | 可选 `billing_reminders` |
-| 47 | `invoice_waived` | billing | **未来功能** | 待 v1.3.0 管理员账单豁免阶段接入 | 必要履约 |
-| 48 | `credit_adjusted` | billing | **未来功能** | 待 v1.3.0 余额调账阶段接入 | 必要履约 |
-| 49 | `plan_assigned` | billing | **未来功能** | 待 v1.3.0 管理员指派套餐阶段接入 | 必要履约 |
+| 43 | `invoice_created` | billing | **已触发** | `internal/billing/service.go:712`, `internal/billing/credits.go:424`, `internal/staff/invoices_admin.go:525`, `internal/staff/invoices_admin.go:816` | 必要履约 |
+| 44 | `invoice_payment_reminder` | billing | **已触发** | `internal/moderation/invoice_lifecycle.go:173`（Worker 定时巡检，待付账单到期前单次提醒） | 可选 `billing_reminders` |
+| 45 | `invoice_overdue` | billing | **已触发** | `internal/moderation/invoice_lifecycle.go:270`, `internal/staff/invoices_admin.go:804` | 可选 `billing_reminders` |
+| 46 | `invoice_cancelled` | billing | **已触发** | `internal/billing/invoices.go:855`, `internal/moderation/invoice_lifecycle.go:370`, `internal/staff/invoices_admin.go:776`, `internal/staff/invoices_admin.go:813` | 可选 `billing_reminders` |
+| 47 | `invoice_waived` | billing | **已触发** | `internal/staff/invoices_admin.go:675`, `internal/staff/invoices_admin.go:810` | 必要履约 |
+| 48 | `credit_adjusted` | billing | **已触发** | `internal/staff/customers_360.go:132`, `internal/billing/service.go:586`, `internal/billing/service.go:719`, `internal/billing/invoices.go:627`, `internal/billing/invoices.go:751`, `internal/billing/native_callbacks.go:146` | 必要履约 |
+| 49 | `plan_assigned` | billing | **已触发** | `internal/staff/customers_360.go:632` | 必要履约 |
 
-- **源码实证统计**：合计 **49 套**（与 `product/mail/catalog.json` 键集合完全一致）；其中 **41 套**业务/定时自动触发，**1 套**超管显式人工广播（`policy`，默认关闭），**7 套**待 v1.3.0 业务阶段接入。
+- **源码实证统计**：合计 **49 套**（与 `product/mail/catalog.json` 键集合完全一致）；其中 **48 套**业务/定时自动触发，**1 套**超管显式人工广播（`policy`，默认关闭），**0 套**未来功能。
 - **测试证据**：
   - `internal/messaging/templates_test.go`（`TestAll40ChineseMailTemplates`、`TestSESCallbackSuppressionAndDedup`）
-  - `internal/messaging/mail_matrix_evidence_test.go`（`TestMailTemplateQueueEvidence`：校验 49 键覆盖、41+1+7 口径、42 套已接入源码引用真实性、49 套中文渲染及 `outbox` → `messaging.Worker` → 本地 Mailpit 投递）
+  - `internal/messaging/mail_matrix_evidence_test.go`（`TestMailTemplateQueueEvidence`：校验 49 键覆盖、48+1+0 口径、49 套已接入源码引用真实性、49 套中文渲染及 `outbox` → `messaging.Worker` → 本地 Mailpit 投递）
   - `internal/moderation/ticket_lifecycle_test.go`（工单未回复提醒与自动关闭全链路集成测试）
   - `internal/messaging/mail_guard_test.go`（邮件关闭/异常/重启/重试/DB 读失败 0 外发、恢复开关不重放旧件）
   - `internal/privacy/export_test.go`（导出全链路触发单次 `export` 邮件）

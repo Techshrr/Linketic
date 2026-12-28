@@ -23,7 +23,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/tx"
 )
 
-// invoiceLineItem 表示后台账单明细行。
+// invoiceLineItem 表示后台账单明细行，反序列化时兼容 billing.InvoiceItem 的 qty/unit_minor/tier 字段。
 type invoiceLineItem struct {
 	Description    string `json:"description"`
 	Quantity       int64  `json:"quantity"`
@@ -32,6 +32,56 @@ type invoiceLineItem struct {
 	PlanTier       string `json:"plan_tier,omitempty"`
 	Period         string `json:"period,omitempty"`
 	Kind           string `json:"kind,omitempty"`
+}
+
+func (it *invoiceLineItem) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Description    string `json:"description"`
+		Quantity       int64  `json:"quantity"`
+		Qty            int64  `json:"qty"`
+		UnitPriceMinor int64  `json:"unit_price_minor"`
+		UnitMinor      int64  `json:"unit_minor"`
+		AmountMinor    int64  `json:"amount_minor"`
+		PlanTier       string `json:"plan_tier"`
+		Tier           string `json:"tier"`
+		Period         string `json:"period"`
+		Kind           string `json:"kind"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	qty := raw.Quantity
+	if qty <= 0 {
+		qty = raw.Qty
+	}
+	if qty <= 0 {
+		qty = 1
+	}
+	unit := raw.UnitPriceMinor
+	if unit == 0 && raw.UnitMinor > 0 {
+		unit = raw.UnitMinor
+	}
+	amt := raw.AmountMinor
+	if amt == 0 && unit > 0 {
+		amt = unit * qty
+	}
+	if unit == 0 && amt > 0 && qty > 0 {
+		unit = amt / qty
+	}
+	tier := strings.ToLower(strings.TrimSpace(raw.PlanTier))
+	if tier == "" {
+		tier = strings.ToLower(strings.TrimSpace(raw.Tier))
+	}
+	*it = invoiceLineItem{
+		Description:    raw.Description,
+		Quantity:       qty,
+		UnitPriceMinor: unit,
+		AmountMinor:    amt,
+		PlanTier:       tier,
+		Period:         strings.ToLower(strings.TrimSpace(raw.Period)),
+		Kind:           strings.ToLower(strings.TrimSpace(raw.Kind)),
+	}
+	return nil
 }
 
 func summarizeInvoiceItems(items []invoiceLineItem, fallback string) string {

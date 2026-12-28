@@ -58,7 +58,7 @@ func mailpitAvailable(apiBase string) bool {
 }
 
 // TestMailTemplateQueueEvidence 核验 qa/audit/mail-template-matrix.md 与 product/mail/catalog.json
-// 及 internal/ 源码 100% 一致（41 套已触发 + 1 套人工广播 policy + 7 套待 v1.3.0 业务阶段接入），
+// 及 internal/ 源码 100% 一致（48 套已触发 + 1 套人工广播 policy + 0 套未来功能），
 // 并通过 outbox 入队 -> messaging.Worker -> 本地 Mailpit 验证全部 49 套可投递模板真实送达（零 SKIP）。
 func TestMailTemplateQueueEvidence(t *testing.T) {
 	repoRoot := filepath.Join("..", "..")
@@ -108,8 +108,8 @@ func TestMailTemplateQueueEvidence(t *testing.T) {
 		}
 	}
 
-	if triggeredCount != 41 || broadcastCount != 1 || futureCount != 7 {
-		t.Fatalf("矩阵口径不符: 期望 已触发=41 人工广播=1 未来功能=7，实际 %d/%d/%d", triggeredCount, broadcastCount, futureCount)
+	if triggeredCount != 48 || broadcastCount != 1 || futureCount != 0 {
+		t.Fatalf("矩阵口径不符: 期望 已触发=48 人工广播=1 未来功能=0，实际 %d/%d/%d", triggeredCount, broadcastCount, futureCount)
 	}
 	if !strings.HasPrefix(seen["policy"].Status, "人工广播") {
 		t.Fatalf("policy 必须标注为人工广播（默认关闭），实际 %q", seen["policy"].Status)
@@ -118,7 +118,7 @@ func TestMailTemplateQueueEvidence(t *testing.T) {
 		t.Fatalf("export 已接入异步导出 Worker，必须标注为已触发，实际 %q", seen["export"].Status)
 	}
 
-	// (c) 核验全部 42 套（已触发 + 人工广播）行引用的源码文件确实存在该模板键字面量
+	// (c) 核验全部 49 套（已触发 + 人工广播）行引用的源码文件确实存在该模板键字面量
 	reCite := regexp.MustCompile(`internal/[a-zA-Z0-9_/\-]+\.go:\d+`)
 	for _, row := range activeRows {
 		cites := reCite.FindAllString(row.Source, -1)

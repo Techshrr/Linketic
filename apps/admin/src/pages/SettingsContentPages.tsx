@@ -648,26 +648,26 @@ function yuanToMinor(raw: string): number {
 
 interface BillingConfigData {
   usd_to_cny_rate: number;
-  annual_discount_percent: number;
-  invoice_prefix_template: string;
+  annual_discount_pct: number;
+  invoice_prefix_format: string;
   invoice_next_number: number;
-  unpaid_expire_hours: number;
-  reminder_before_hours: number;
-  overdue_cancel_days: number;
-  personal_slug_prefix: string;
-  external_status_page_url: string;
+  invoice_due_hours: number;
+  invoice_reminder_before_hours: number;
+  invoice_auto_cancel_days: number;
+  personal_workspace_prefix: string;
+  external_status_url: string;
 }
 
 const DEFAULT_BILLING_CONFIG: BillingConfigData = {
   usd_to_cny_rate: 7.2,
-  annual_discount_percent: 80,
-  invoice_prefix_template: "INV-{YYYY}{MM}-",
+  annual_discount_pct: 80,
+  invoice_prefix_format: "INV-{YYYY}{MM}-",
   invoice_next_number: 10001,
-  unpaid_expire_hours: 72,
-  reminder_before_hours: 24,
-  overdue_cancel_days: 7,
-  personal_slug_prefix: "p-",
-  external_status_page_url: "",
+  invoice_due_hours: 72,
+  invoice_reminder_before_hours: 24,
+  invoice_auto_cancel_days: 7,
+  personal_workspace_prefix: "p-",
+  external_status_url: "",
 };
 
 function roundPrice2(val: number): string {
@@ -721,10 +721,10 @@ export function PlansSettingsPage() {
         Number(billingCfgQuery.data?.usd_to_cny_rate) > 0
           ? Number(billingCfgQuery.data.usd_to_cny_rate)
           : prev.usd_to_cny_rate,
-      annual_discount_percent:
-        Number(billingCfgQuery.data?.annual_discount_percent) > 0
-          ? Number(billingCfgQuery.data.annual_discount_percent)
-          : prev.annual_discount_percent,
+      annual_discount_pct:
+        Number(billingCfgQuery.data?.annual_discount_pct) > 0
+          ? Number(billingCfgQuery.data.annual_discount_pct)
+          : prev.annual_discount_pct,
     }));
   }, [billingCfgQuery.data]);
 
@@ -779,8 +779,8 @@ export function PlansSettingsPage() {
       setFeedback({ tone: "warn", text: "USD → CNY 基准汇率必须大于 0。" });
       return;
     }
-    if (billingCfg.annual_discount_percent < 1 || billingCfg.annual_discount_percent > 100) {
-      setFeedback({ tone: "warn", text: "默认年付折扣百分比需在 1%–100% 之间。" });
+    if (billingCfg.annual_discount_pct < 50 || billingCfg.annual_discount_pct > 100) {
+      setFeedback({ tone: "warn", text: "默认年付折扣百分比需在 50%–100% 之间。" });
       return;
     }
     setSavingBillingCfg(true);
@@ -803,14 +803,14 @@ export function PlansSettingsPage() {
   };
 
   const applyAnnualDiscount = () => {
-    const ratio = (billingCfg.annual_discount_percent || 80) / 100;
+    const ratio = (billingCfg.annual_discount_pct || 80) / 100;
     const cm = Number(cnyMonth) || 0;
     const um = Number(usdMonth) || 0;
     if (cm > 0) setCnyYear(roundPrice2(cm * 12 * ratio));
     if (um > 0) setUsdYear(roundPrice2(um * 12 * ratio));
     setFeedback({
       tone: "ok",
-      text: `已按 ${billingCfg.annual_discount_percent}% 折扣联动填充年付价格（点击「保存套餐配置」后生效）。`,
+      text: `已按 ${billingCfg.annual_discount_pct}% 折扣联动填充年付价格（点击「保存套餐配置」后生效）。`,
     });
   };
 
@@ -894,7 +894,7 @@ export function PlansSettingsPage() {
                 汇率、年付折扣与账单编号设置
               </h2>
               <p className="mt-0.5 text-xs text-[var(--muted)]">
-                当前汇率：1 USD = {billingCfg.usd_to_cny_rate} CNY · 默认年付 {billingCfg.annual_discount_percent}% · 账单前缀 {billingCfg.invoice_prefix_template}
+                当前汇率：1 USD = {billingCfg.usd_to_cny_rate} CNY · 默认年付 {billingCfg.annual_discount_pct}% · 账单前缀 {billingCfg.invoice_prefix_format}
               </p>
             </div>
             <span className="shrink-0 text-xs font-medium text-[var(--brand)]">
@@ -936,11 +936,11 @@ export function PlansSettingsPage() {
                       min="1"
                       max="100"
                       disabled={!canEdit}
-                      value={String(billingCfg.annual_discount_percent)}
+                      value={String(billingCfg.annual_discount_pct)}
                       onChange={(e) =>
                         setBillingCfg((prev) => ({
                           ...prev,
-                          annual_discount_percent: Number(e.target.value) || 0,
+                          annual_discount_pct: Number(e.target.value) || 0,
                         }))
                       }
                     />
@@ -952,11 +952,11 @@ export function PlansSettingsPage() {
                       {...props}
                       className="font-mono"
                       disabled={!canEdit}
-                      value={billingCfg.invoice_prefix_template}
+                      value={billingCfg.invoice_prefix_format}
                       onChange={(e) =>
                         setBillingCfg((prev) => ({
                           ...prev,
-                          invoice_prefix_template: e.target.value,
+                          invoice_prefix_format: e.target.value,
                         }))
                       }
                       placeholder="INV-{YYYY}{MM}-"
@@ -988,11 +988,11 @@ export function PlansSettingsPage() {
                       type="number"
                       min="1"
                       disabled={!canEdit}
-                      value={String(billingCfg.unpaid_expire_hours)}
+                      value={String(billingCfg.invoice_due_hours)}
                       onChange={(e) =>
                         setBillingCfg((prev) => ({
                           ...prev,
-                          unpaid_expire_hours: Math.max(1, Math.floor(Number(e.target.value) || 1)),
+                          invoice_due_hours: Math.max(1, Math.floor(Number(e.target.value) || 1)),
                         }))
                       }
                     />
@@ -1005,11 +1005,11 @@ export function PlansSettingsPage() {
                       type="number"
                       min="1"
                       disabled={!canEdit}
-                      value={String(billingCfg.reminder_before_hours)}
+                      value={String(billingCfg.invoice_reminder_before_hours)}
                       onChange={(e) =>
                         setBillingCfg((prev) => ({
                           ...prev,
-                          reminder_before_hours: Math.max(1, Math.floor(Number(e.target.value) || 1)),
+                          invoice_reminder_before_hours: Math.max(1, Math.floor(Number(e.target.value) || 1)),
                         }))
                       }
                     />
@@ -1022,11 +1022,11 @@ export function PlansSettingsPage() {
                       type="number"
                       min="1"
                       disabled={!canEdit}
-                      value={String(billingCfg.overdue_cancel_days)}
+                      value={String(billingCfg.invoice_auto_cancel_days)}
                       onChange={(e) =>
                         setBillingCfg((prev) => ({
                           ...prev,
-                          overdue_cancel_days: Math.max(1, Math.floor(Number(e.target.value) || 1)),
+                          invoice_auto_cancel_days: Math.max(1, Math.floor(Number(e.target.value) || 1)),
                         }))
                       }
                     />
@@ -1038,11 +1038,11 @@ export function PlansSettingsPage() {
                       {...props}
                       className="font-mono"
                       disabled={!canEdit}
-                      value={billingCfg.personal_slug_prefix}
+                      value={billingCfg.personal_workspace_prefix}
                       onChange={(e) =>
                         setBillingCfg((prev) => ({
                           ...prev,
-                          personal_slug_prefix: e.target.value,
+                          personal_workspace_prefix: e.target.value,
                         }))
                       }
                       placeholder="p-"
@@ -1058,11 +1058,11 @@ export function PlansSettingsPage() {
                       {...props}
                       type="url"
                       disabled={!canEdit}
-                      value={billingCfg.external_status_page_url}
+                      value={billingCfg.external_status_url}
                       onChange={(e) =>
                         setBillingCfg((prev) => ({
                           ...prev,
-                          external_status_page_url: e.target.value,
+                          external_status_url: e.target.value,
                         }))
                       }
                       placeholder="https://status.yourdomain.com"

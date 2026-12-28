@@ -437,18 +437,14 @@ export function CustomersPage() {
     setWsBusy(true);
     setFeedback(null);
     try {
-      const payload: Record<string, unknown> = {
-        action: "set_plan",
-        plan_tier: wsPlanTier,
-        mode: wsPlanMode,
-        reason: wsPlanReason.trim() || `超管在客户 360° 调整套餐为 ${formatPlanTier(wsPlanTier)}`,
-      };
-      if (wsPlanExpiresAt.trim()) {
-        payload.expires_at = new Date(wsPlanExpiresAt).toISOString();
-      }
-      await staffFetch(`/api/v1/staff/workspaces/${encodeURIComponent(wsId)}/actions`, {
+      await staffFetch(`/api/v1/staff/workspaces/${encodeURIComponent(wsId)}/assign-plan`, {
         method: "POST",
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          plan_tier: wsPlanTier,
+          mode: wsPlanMode,
+          ...(wsPlanExpiresAt.trim() ? { expires_at: new Date(wsPlanExpiresAt).toISOString() } : {}),
+          reason: wsPlanReason.trim() || `超管在客户 360° 调整套餐为 ${formatPlanTier(wsPlanTier)}`,
+        }),
       });
       setEditingWsId(null);
       setEditingWsMode(null);
@@ -469,9 +465,10 @@ export function CustomersPage() {
     setInvoiceBusyId(inv.id);
     setFeedback(null);
     try {
-      await staffFetch(`/api/v1/staff/invoices/${encodeURIComponent(inv.id)}/${action}`, {
+      await staffFetch(`/api/v1/staff/invoices/${encodeURIComponent(inv.id)}/actions`, {
         method: "POST",
         body: JSON.stringify({
+          action,
           reason: `超管在客户 360° 执行快捷${label}`,
         }),
       });

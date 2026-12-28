@@ -6927,7 +6927,7 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
   line-height: 1.6;
 }
 
-/* -------- 8 大年度节日活动页（克制质感、纯中性石墨暗色兼容） -------- */
+/* -------- 9 大年度节日活动页（克制质感、纯中性石墨暗色兼容） -------- */
 .promo-page-wrap,
 .promo-hub-wrap {
   padding-top: clamp(28px, 4vw, 52px);
@@ -6969,6 +6969,7 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
 .promo-theme-new-year { --promo-accent: #2563eb; --promo-tint: rgba(37, 99, 235, 0.06); }
 .promo-theme-spring-festival { --promo-accent: #b91c1c; --promo-tint: rgba(185, 28, 28, 0.06); }
 .promo-theme-618 { --promo-accent: #c2410c; --promo-tint: rgba(194, 65, 12, 0.06); }
+.promo-theme-national-day { --promo-accent: #dc2626; --promo-tint: rgba(220, 38, 38, 0.06); }
 .promo-theme-double-11 { --promo-accent: #be123c; --promo-tint: rgba(190, 18, 60, 0.06); }
 .promo-theme-black-friday { --promo-accent: #18181b; --promo-tint: rgba(24, 24, 27, 0.06); }
 .promo-theme-cyber-monday { --promo-accent: #0f766e; --promo-tint: rgba(15, 118, 110, 0.06); }
@@ -6978,6 +6979,7 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
 [data-theme="dark"] .promo-theme-new-year { --promo-accent: #60a5fa; --promo-tint: rgba(96, 165, 250, 0.09); }
 [data-theme="dark"] .promo-theme-spring-festival { --promo-accent: #f87171; --promo-tint: rgba(248, 113, 113, 0.09); }
 [data-theme="dark"] .promo-theme-618 { --promo-accent: #fb923c; --promo-tint: rgba(251, 146, 60, 0.09); }
+[data-theme="dark"] .promo-theme-national-day { --promo-accent: #f87171; --promo-tint: rgba(248, 113, 113, 0.10); }
 [data-theme="dark"] .promo-theme-double-11 { --promo-accent: #fb7185; --promo-tint: rgba(251, 113, 133, 0.09); }
 [data-theme="dark"] .promo-theme-black-friday { --promo-accent: #e4e4e7; --promo-tint: rgba(255, 255, 255, 0.07); }
 [data-theme="dark"] .promo-theme-cyber-monday { --promo-accent: #2dd4bf; --promo-tint: rgba(45, 212, 191, 0.09); }
