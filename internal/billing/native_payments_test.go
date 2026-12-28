@@ -398,7 +398,7 @@ func TestNativePaymentsIntegrationFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	// 检查迁移 011 字段是否已就绪，未应用则跳过避免误报
 	var hasCol bool
@@ -515,7 +515,7 @@ func TestNativePaymentsIntegrationFlow(t *testing.T) {
 	freePlanID := uuid.MustParse(freePlanIDStr)
 	proPlanID := "00000000-0000-4000-8000-000000000053"
 	var policyID string
-	_ = pool.QueryRow(ctx, `SELECT id::text FROM legal_versions ORDER BY published_at DESC NULLS LAST LIMIT 1`).Scan(&policyID)
+	_ = pool.QueryRow(ctx, `SELECT id::text FROM legal_versions WHERE document='terms' ORDER BY effective_at DESC LIMIT 1`).Scan(&policyID)
 	if policyID == "" {
 		t.Skip("缺少 legal_versions 种子数据")
 	}
@@ -526,9 +526,9 @@ func TestNativePaymentsIntegrationFlow(t *testing.T) {
 			t.Fatalf("SQL 执行失败: %v (%s)", err, sql)
 		}
 	}
-	mustExec(`INSERT INTO users (id, display_name, status) VALUES ($1,'PayOwner','active'),($2,'PayMember','active'),($3,'OtherOwner','active')`, ownerID, memberID, otherOwnerID)
+	mustExec(`INSERT INTO users (id, display_name, state) VALUES ($1,'PayOwner','active'),($2,'PayMember','active'),($3,'OtherOwner','active')`, ownerID, memberID, otherOwnerID)
 	mustExec(`INSERT INTO user_emails (id, user_id, address, email_key, is_primary, verified_at) VALUES ($1,$2,$3,$3,true,now())`, id.NewV7(), ownerID, "payowner_"+sfx+"@example.test")
-	mustExec(`INSERT INTO sessions (id, user_id, token_digest, expires_at, step_up_at) VALUES ($1,$2,$3,now()+interval '1 hour', now())`, ownerSessID, ownerID, crypto.SHA256Bytes([]byte("tok_"+sfx)))
+	mustExec(`INSERT INTO sessions (id, user_id, digest, epoch, device_label, expires_at, step_up_at) VALUES ($1,$2,$3,1,'test',now()+interval '1 hour', now())`, ownerSessID, ownerID, crypto.SHA256Bytes([]byte("tok_"+sfx)))
 	mustExec(`INSERT INTO workspaces (id, name, slug, plan_id, region, state) VALUES ($1,'PayWS',$2,$3,'cn','active'),($4,'OtherWS',$5,$3,'cn','active')`,
 		wsID, "payws-"+sfx, freePlanID, otherWSID, "otherws-"+sfx)
 	mustExec(`INSERT INTO members (workspace_id, user_id, role) VALUES ($1,$2,'owner'),($1,$3,'member'),($4,$5,'owner')`, wsID, ownerID, memberID, otherWSID, otherOwnerID)
@@ -536,7 +536,8 @@ func TestNativePaymentsIntegrationFlow(t *testing.T) {
 	t.Cleanup(func() {
 		bg := context.Background()
 		_, _ = pool.Exec(bg, `DELETE FROM provider_events WHERE object_ref LIKE 'lkali_%' OR object_ref LIKE 'lkwx_%'`)
-		_, _ = pool.Exec(bg, `DELETE FROM audit_events WHERE workspace_id IN ($1,$2)`, wsID, otherWSID)
+		_, _ = pool.Exec(bg, `DELETE FROM legal_events WHERE user_id IN ($1,$2,$3)`, ownerID, memberID, otherOwnerID)
+		_, _ = pool.Exec(bg, `DELETE FROM audit_log WHERE workspace_id IN ($1,$2)`, wsID, otherWSID)
 		_, _ = pool.Exec(bg, `DELETE FROM outbox WHERE workspace_id IN ($1,$2)`, wsID, otherWSID)
 		_, _ = pool.Exec(bg, `DELETE FROM entitlements WHERE workspace_id IN ($1,$2)`, wsID, otherWSID)
 		_, _ = pool.Exec(bg, `DELETE FROM invoices WHERE workspace_id IN ($1,$2)`, wsID, otherWSID)
