@@ -1014,6 +1014,29 @@ interface LegalDocView {
   updated_at?: string;
 }
 
+interface LegalDefaultDocResponse {
+  slug: string;
+  title: string;
+  markdown: string;
+  rendered_markdown: string;
+  suggested_version: string;
+  current_version: string;
+  current_published: boolean;
+}
+
+const LEGAL_DRAFT_MARKERS = [
+  "审阅稿",
+  "签署草稿",
+  "沙箱草案",
+  "本草稿",
+  "待填写运营主体地址",
+  "待填写适用法律",
+] as const;
+
+function detectDraftMarkers(markdown: string): string[] {
+  return LEGAL_DRAFT_MARKERS.filter((marker) => markdown.includes(marker));
+}
+
 function renderSafeMarkdownPreview(md: string): string {
   const esc = (s: string) =>
     s
@@ -1113,6 +1136,11 @@ export function LegalSettingsPage() {
   const [docPublished, setDocPublished] = useState(false);
   const [docNotifyUsers, setDocNotifyUsers] = useState(false);
   const [docMarkdown, setDocMarkdown] = useState("");
+  const [loadingDefault, setLoadingDefault] = useState(false);
+  const [suggestedVersionHint, setSuggestedVersionHint] = useState<{
+    suggested: string;
+    current: string;
+  } | null>(null);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "danger"; text: string }>();
 
@@ -1141,8 +1169,53 @@ export function LegalSettingsPage() {
     setDocPublished(activeDoc.published);
     setDocNotifyUsers(false);
     setDocMarkdown(activeDoc.markdown);
+    setSuggestedVersionHint(null);
     setFeedback(null);
   }, [activeDoc?.slug]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const draftWarnings = useMemo(() => detectDraftMarkers(docMarkdown), [docMarkdown]);
+  const missingEntityWarning = useMemo(() => {
+    const addr = (varsDraft.registered_address ?? "").trim();
+    const jur = (varsDraft.jurisdiction ?? "").trim();
+    const issues: string[] = [];
+    if (!addr || addr.includes("待填写")) issues.push("注册地址");
+    if (!jur || jur.includes("待填写")) issues.push("适用法律与管辖地");
+    return issues;
+  }, [varsDraft.registered_address, varsDraft.jurisdiction]);
+
+  const handleLoadDefaultTemplate = async () => {
+    if (!activeDoc || !canEdit) return;
+    setLoadingDefault(true);
+    setFeedback(null);
+    try {
+      const res = await staffFetch<LegalDefaultDocResponse>(
+        `/api/v1/staff/settings/legal/docs/${encodeURIComponent(activeDoc.slug)}/default`,
+      );
+      setDocMarkdown(res.markdown);
+      if (res.title && !docTitle.trim()) {
+        setDocTitle(res.title);
+      }
+      if (res.current_published && res.suggested_version && res.suggested_version !== docVersion.trim()) {
+        setSuggestedVersionHint({
+          suggested: res.suggested_version,
+          current: res.current_version || docVersion,
+        });
+      } else {
+        setSuggestedVersionHint(null);
+      }
+      setFeedback({
+        tone: "ok",
+        text: `已将「${res.title || docTitle}」的最新内置正式模板载入编辑器，请核对后保存发布。`,
+      });
+    } catch (err) {
+      setFeedback({
+        tone: "danger",
+        text: err instanceof Error ? err.message : "加载内置正式模板失败，请稍后重试。",
+      });
+    } finally {
+      setLoadingDefault(false);
+    }
+  };
 
   const previewHtml = useMemo(() => {
     let md = docMarkdown;
@@ -1249,6 +1322,11 @@ export function LegalSettingsPage() {
           </section>
         ) : tab === "vars" ? (
           <form className="adm-panel space-y-5 p-6" onSubmit={handleSaveVars} noValidate>
+            {missingEntityWarning.length > 0 ? (
+              <Alert tone="warn" title="主体信息尚待完善">
+                检测到「{missingEntityWarning.join("、")}」为空或仍包含「待填写」占位内容，请先填写真实运营主体与联系地址后再发布正式法律文档。
+              </Alert>
+            ) : null}
             <div>
               <h2 className="text-sm font-semibold text-[var(--fg)]">全局主体参数（自动替换文档中的 {`{{token}}`}）</h2>
               <p className="mt-1 text-xs text-[var(--muted)]">修改后将在草稿预览及下次发布新版本时自动替换变量，已发布的不可变快照不受影响。</p>
@@ -1299,6 +1377,31 @@ export function LegalSettingsPage() {
             {activeDoc ? (
               <form className="grid gap-5 lg:grid-cols-2" onSubmit={handleSaveDoc} noValidate>
                 <section className="adm-panel space-y-4 p-5">
+                  {draftWarnings.length > 0 ? (
+                    <Alert tone="warn" title="检测到草稿或占位词条">
+                      当前正文包含：{draftWarnings.map((w) => `「${w}」`).join("、")}。建议清理并核对主体参数后再正式发布。
+                    </Alert>
+                  ) : null}
+                  {suggestedVersionHint ? (
+                    <Alert tone="warn" title="建议递增版本号发布">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span>
+                          当前文档已发布版本 <strong>{suggestedVersionHint.current}</strong>，建议新版本使用{" "}
+                          <strong>{suggestedVersionHint.suggested}</strong> 以保留历史不可变快照。
+                        </span>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            setDocVersion(suggestedVersionHint.suggested);
+                            setSuggestedVersionHint(null);
+                          }}
+                        >
+                          采用建议版本 {suggestedVersionHint.suggested}
+                        </Button>
+                      </div>
+                    </Alert>
+                  ) : null}
                   <div className="grid gap-3 sm:grid-cols-2">
                     <Field label="文档标题" required>
                       {(props) => <TextInput {...props} disabled={!canEdit} value={docTitle} onChange={(e) => setDocTitle(e.target.value)} />}
@@ -1307,6 +1410,22 @@ export function LegalSettingsPage() {
                       {(props) => <TextInput {...props} disabled={!canEdit} value={docVersion} onChange={(e) => setDocVersion(e.target.value)} placeholder="v1.0" />}
                     </Field>
                   </div>
+                  {canEdit ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs text-[var(--muted)]">
+                        可一键载入去草稿后的最新内置正式模板正文（不会自动保存或发布）。
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        pending={loadingDefault}
+                        loadingLabel="加载中…"
+                        onClick={() => void handleLoadDefaultTemplate()}
+                      >
+                        加载最新内置正式模板
+                      </Button>
+                    </div>
+                  ) : null}
                   <div className="divide-y divide-[var(--line)] border-y border-[var(--line)]">
                     <label className="adm-toggle-row cursor-pointer">
                       <div>

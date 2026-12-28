@@ -1020,9 +1020,12 @@ export function MailSettingsPage() {
 /* ============================================================================
  * 5. 支付渠道设置（/settings/payments）
  * ============================================================================ */
+type BillingModeValue = "live" | "stripe" | "sandbox" | "fixture" | "disabled";
+
 interface PaymentSettingsData {
-  billing_mode: "stripe" | "sandbox" | "fixture" | "disabled";
+  billing_mode: BillingModeValue;
   allow_paid_checkout: boolean;
+  stripe_enabled?: boolean;
   stripe_publishable_key: string;
   has_stripe_secret_key: boolean;
   has_stripe_webhook_secret: boolean;
@@ -1030,37 +1033,99 @@ interface PaymentSettingsData {
   stripe_price_map: Record<string, string>;
   alipay_enabled: boolean;
   alipay_app_id: string;
+  alipay_gateway_url?: string;
   has_alipay_private_key: boolean;
+  has_alipay_public_key?: boolean;
+  alipay_notify_url?: string;
   wechat_enabled: boolean;
   wechat_mch_id: string;
   wechat_app_id: string;
+  wechat_mch_serial_no?: string;
   has_wechat_api_v3_key: boolean;
+  has_wechat_private_key?: boolean;
+  wechat_public_key_id?: string;
+  has_wechat_public_key?: boolean;
+  wechat_api_base_url?: string;
+  wechat_notify_url?: string;
   webhook_url: string;
+  enabled_payment_methods?: string[];
+  alipay_ready?: boolean;
+  wechat_ready?: boolean;
+  stripe_ready?: boolean;
   version: number;
   updated_at?: string;
+  runtime_meta?: SettingsRuntimeMeta;
+}
+
+function normalizeBillingMode(raw: BillingModeValue | undefined): BillingModeValue {
+  if (raw === "stripe") return "live";
+  if (raw === "live" || raw === "sandbox" || raw === "fixture" || raw === "disabled") {
+    return raw;
+  }
+  return "fixture";
+}
+
+function resolveChannelStatus(
+  enabled: boolean,
+  ready: boolean | undefined,
+): { tone: "ok" | "warn" | "neutral"; label: string } {
+  if (!enabled) return { tone: "neutral", label: "未启用" };
+  if (ready) return { tone: "ok", label: "已就绪" };
+  return { tone: "warn", label: "配置不完整" };
+}
+
+function formatPaymentMethodLabel(method: string): string {
+  switch (method) {
+    case "alipay":
+      return "支付宝";
+    case "wechat_pay":
+      return "微信支付";
+    case "card":
+      return "Stripe 银行卡";
+    default:
+      return method;
+  }
 }
 
 export function PaymentsSettingsPage() {
   const { staff, role } = useStaffAuth();
   const canEdit = role === "super_admin";
 
-  const [billingMode, setBillingMode] = useState<"stripe" | "sandbox" | "fixture" | "disabled">("fixture");
+  const [billingMode, setBillingMode] = useState<BillingModeValue>("fixture");
   const [allowPaid, setAllowPaid] = useState(false);
+
+  // 1. 支付宝（电脑网站支付 · RSA2 原生直连）
+  const [alipayEnabled, setAlipayEnabled] = useState(false);
+  const [alipayAppId, setAlipayAppId] = useState("");
+  const [alipayGatewayUrl, setAlipayGatewayUrl] = useState("");
+  const [alipayPrivateKey, setAlipayPrivateKey] = useState("");
+  const [clearAlipayPrivateKey, setClearAlipayPrivateKey] = useState(false);
+  const [alipayPublicKey, setAlipayPublicKey] = useState("");
+  const [clearAlipayPublicKey, setClearAlipayPublicKey] = useState(false);
+
+  // 2. 微信支付（v3 Native 扫码 · 原生直连）
+  const [wechatEnabled, setWechatEnabled] = useState(false);
+  const [wechatMchId, setWechatMchId] = useState("");
+  const [wechatAppId, setWechatAppId] = useState("");
+  const [wechatMchSerialNo, setWechatMchSerialNo] = useState("");
+  const [wechatApiV3Key, setWechatApiV3Key] = useState("");
+  const [clearWechatApiV3Key, setClearWechatApiV3Key] = useState(false);
+  const [wechatPrivateKey, setWechatPrivateKey] = useState("");
+  const [clearWechatPrivateKey, setClearWechatPrivateKey] = useState(false);
+  const [wechatPublicKeyId, setWechatPublicKeyId] = useState("");
+  const [wechatPublicKey, setWechatPublicKey] = useState("");
+  const [clearWechatPublicKey, setClearWechatPublicKey] = useState(false);
+  const [wechatApiBaseUrl, setWechatApiBaseUrl] = useState("");
+
+  // 3. Stripe（海外可选渠道）
+  const [stripeEnabled, setStripeEnabled] = useState(false);
   const [stripePk, setStripePk] = useState("");
   const [stripeSk, setStripeSk] = useState("");
   const [clearStripeSk, setClearStripeSk] = useState(false);
   const [stripeWh, setStripeWh] = useState("");
   const [clearStripeWh, setClearStripeWh] = useState(false);
   const [stripeBaseUrl, setStripeBaseUrl] = useState("");
-  const [alipayEnabled, setAlipayEnabled] = useState(false);
-  const [alipayAppId, setAlipayAppId] = useState("");
-  const [alipayKey, setAlipayKey] = useState("");
-  const [clearAlipayKey, setClearAlipayKey] = useState(false);
-  const [wechatEnabled, setWechatEnabled] = useState(false);
-  const [wechatMchId, setWechatMchId] = useState("");
-  const [wechatAppId, setWechatAppId] = useState("");
-  const [wechatKey, setWechatKey] = useState("");
-  const [clearWechatKey, setClearWechatKey] = useState(false);
+
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
 
@@ -1073,23 +1138,37 @@ export function PaymentsSettingsPage() {
   useEffect(() => {
     const d = query.data;
     if (!d) return;
-    setBillingMode(d.billing_mode);
-    setAllowPaid(d.allow_paid_checkout);
-    setStripePk(d.stripe_publishable_key);
-    setStripeBaseUrl(d.stripe_api_base_url);
-    setAlipayEnabled(d.alipay_enabled);
-    setAlipayAppId(d.alipay_app_id);
-    setWechatEnabled(d.wechat_enabled);
-    setWechatMchId(d.wechat_mch_id);
-    setWechatAppId(d.wechat_app_id);
+    setBillingMode(normalizeBillingMode(d.billing_mode));
+    setAllowPaid(Boolean(d.allow_paid_checkout));
+
+    setAlipayEnabled(Boolean(d.alipay_enabled));
+    setAlipayAppId(d.alipay_app_id ?? "");
+    setAlipayGatewayUrl(d.alipay_gateway_url ?? "");
+    setAlipayPrivateKey("");
+    setClearAlipayPrivateKey(false);
+    setAlipayPublicKey("");
+    setClearAlipayPublicKey(false);
+
+    setWechatEnabled(Boolean(d.wechat_enabled));
+    setWechatMchId(d.wechat_mch_id ?? "");
+    setWechatAppId(d.wechat_app_id ?? "");
+    setWechatMchSerialNo(d.wechat_mch_serial_no ?? "");
+    setWechatApiV3Key("");
+    setClearWechatApiV3Key(false);
+    setWechatPrivateKey("");
+    setClearWechatPrivateKey(false);
+    setWechatPublicKeyId(d.wechat_public_key_id ?? "");
+    setWechatPublicKey("");
+    setClearWechatPublicKey(false);
+    setWechatApiBaseUrl(d.wechat_api_base_url ?? "");
+
+    setStripeEnabled(Boolean(d.stripe_enabled));
+    setStripePk(d.stripe_publishable_key ?? "");
+    setStripeBaseUrl(d.stripe_api_base_url ?? "");
     setStripeSk("");
     setClearStripeSk(false);
     setStripeWh("");
     setClearStripeWh(false);
-    setAlipayKey("");
-    setClearAlipayKey(false);
-    setWechatKey("");
-    setClearWechatKey(false);
   }, [query.data]);
 
   const handleSave = async (e: FormEvent) => {
@@ -1098,36 +1177,69 @@ export function PaymentsSettingsPage() {
     setSaving(true);
     setFeedback(null);
     try {
+      const normalizedMode = billingMode === "stripe" ? "live" : billingMode;
       const payload: Record<string, unknown> = {
-        billing_mode: billingMode,
+        billing_mode: normalizedMode,
         allow_paid_checkout: allowPaid,
-        stripe_publishable_key: stripePk.trim(),
-        stripe_api_base_url: stripeBaseUrl.trim(),
-        stripe_price_map: query.data?.stripe_price_map ?? {},
+
         alipay_enabled: alipayEnabled,
         alipay_app_id: alipayAppId.trim(),
+        alipay_gateway_url: alipayGatewayUrl.trim(),
+
         wechat_enabled: wechatEnabled,
         wechat_mch_id: wechatMchId.trim(),
         wechat_app_id: wechatAppId.trim(),
+        wechat_mch_serial_no: wechatMchSerialNo.trim(),
+        wechat_public_key_id: wechatPublicKeyId.trim(),
+        wechat_api_base_url: wechatApiBaseUrl.trim(),
+
+        stripe_enabled: stripeEnabled,
+        stripe_publishable_key: stripePk.trim(),
+        stripe_api_base_url: stripeBaseUrl.trim(),
+        stripe_price_map: query.data?.stripe_price_map ?? {},
       };
+
+      if (clearAlipayPrivateKey) payload.clear_alipay_private_key = true;
+      else if (alipayPrivateKey.trim()) payload.alipay_private_key = alipayPrivateKey.trim();
+      if (clearAlipayPublicKey) payload.clear_alipay_public_key = true;
+      else if (alipayPublicKey.trim()) payload.alipay_public_key = alipayPublicKey.trim();
+
+      if (clearWechatApiV3Key) payload.clear_wechat_api_v3_key = true;
+      else if (wechatApiV3Key.trim()) payload.wechat_api_v3_key = wechatApiV3Key.trim();
+      if (clearWechatPrivateKey) payload.clear_wechat_private_key = true;
+      else if (wechatPrivateKey.trim()) payload.wechat_private_key = wechatPrivateKey.trim();
+      if (clearWechatPublicKey) payload.clear_wechat_public_key = true;
+      else if (wechatPublicKey.trim()) payload.wechat_public_key = wechatPublicKey.trim();
+
       if (clearStripeSk) payload.clear_stripe_secret_key = true;
       else if (stripeSk.trim()) payload.stripe_secret_key = stripeSk.trim();
       if (clearStripeWh) payload.clear_stripe_webhook_secret = true;
       else if (stripeWh.trim()) payload.stripe_webhook_secret = stripeWh.trim();
-      if (clearAlipayKey) payload.clear_alipay_private_key = true;
-      else if (alipayKey.trim()) payload.alipay_private_key = alipayKey.trim();
-      if (clearWechatKey) payload.clear_wechat_api_v3_key = true;
-      else if (wechatKey.trim()) payload.wechat_api_v3_key = wechatKey.trim();
 
       await staffFetch<PaymentSettingsData>("/api/v1/staff/settings/payments", {
         method: "PUT",
         body: JSON.stringify(payload),
       });
+      setAlipayPrivateKey("");
+      setAlipayPublicKey("");
+      setClearAlipayPrivateKey(false);
+      setClearAlipayPublicKey(false);
+      setWechatApiV3Key("");
+      setWechatPrivateKey("");
+      setWechatPublicKey("");
+      setClearWechatApiV3Key(false);
+      setClearWechatPrivateKey(false);
+      setClearWechatPublicKey(false);
       setStripeSk("");
       setStripeWh("");
-      setAlipayKey("");
-      setWechatKey("");
+      setClearStripeSk(false);
+      setClearStripeWh(false);
       await query.refetch();
+      toast.show({
+        tone: "ok",
+        title: "支付渠道设置已保存",
+        message: "渠道就绪状态与前台可用支付方式已更新。",
+      });
       setFeedback({ tone: "ok", text: "支付渠道设置已保存。" });
     } catch (err) {
       setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存失败，请稍后重试。" });
@@ -1137,12 +1249,43 @@ export function PaymentsSettingsPage() {
   };
 
   const data = query.data;
+  const savedBillingMode = data ? normalizeBillingMode(data.billing_mode) : "fixture";
+  const envLocked = Boolean(data?.runtime_meta?.env_locked);
+
+  const alipayStatus = resolveChannelStatus(Boolean(data?.alipay_enabled), data?.alipay_ready);
+  const wechatStatus = resolveChannelStatus(Boolean(data?.wechat_enabled), data?.wechat_ready);
+  const stripeStatus = resolveChannelStatus(Boolean(data?.stripe_enabled), data?.stripe_ready);
+  const enabledMethods = data?.enabled_payment_methods ?? [];
+
+  const billingSummaryBadge = (() => {
+    if (!data) return { tone: "neutral" as const, label: "加载中" };
+    if (savedBillingMode === "disabled") return { tone: "neutral" as const, label: "暂停收款" };
+    if (savedBillingMode === "sandbox" || savedBillingMode === "fixture") {
+      return { tone: "warn" as const, label: "沙箱模拟" };
+    }
+    if (envLocked || !data.allow_paid_checkout) {
+      return { tone: "warn" as const, label: "受环境锁限制" };
+    }
+    return { tone: "ok" as const, label: "正式收款" };
+  })();
 
   return (
-    <SettingsLayout title="支付渠道" subtitle="配置计费模式与支付渠道参数">
+    <SettingsLayout title="支付渠道" subtitle="配置支付宝、微信支付原生直连与 Stripe 海外渠道">
       <div className="space-y-5">
         {!canEdit ? <MetaNote badge="只读模式">当前角色仅可查看，修改支付配置需超级管理员权限。</MetaNote> : null}
-        <RuntimeMetaBanner meta={(data as { runtime_meta?: SettingsRuntimeMeta } | undefined)?.runtime_meta} />
+        {envLocked ? (
+          <Alert tone="warn">
+            <div className="flex flex-wrap items-center gap-2 text-xs leading-relaxed">
+              <StatusBadge tone="warn" label="ALLOW_PAID_CHECKOUT=false" dot={false} />
+              <span>
+                当前环境受真实收款总开关限制。需在服务器 <code className="lk-mono">.env</code> 设置{" "}
+                <code className="lk-mono">ALLOW_PAID_CHECKOUT=true</code> 并重启服务即可开启真实收款。
+              </span>
+            </div>
+          </Alert>
+        ) : (
+          <RuntimeMetaBanner meta={data?.runtime_meta} />
+        )}
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
         {query.isError ? (
@@ -1162,16 +1305,22 @@ export function PaymentsSettingsPage() {
         ) : (
           <form className="adm-split-7-5" onSubmit={handleSave} noValidate>
             <section className="adm-panel divide-y divide-[var(--line)]">
+              {/* 全局计费模式 */}
               <div className="space-y-4 p-6">
                 <h2 className="text-sm font-semibold text-[var(--fg)]">全局计费模式</h2>
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="计费模式">
+                  <Field label="计费模式" help="正式收款模式下按下方已启用且就绪的渠道独立生效。">
                     {(props) => (
-                      <Select {...props} disabled={!canEdit} value={billingMode} onChange={(e) => setBillingMode(e.target.value as typeof billingMode)}>
-                        <option value="stripe">Stripe 正式 / 测试</option>
-                        <option value="sandbox">沙箱模拟</option>
+                      <Select
+                        {...props}
+                        disabled={!canEdit}
+                        value={billingMode}
+                        onChange={(e) => setBillingMode(e.target.value as BillingModeValue)}
+                      >
+                        <option value="live">正式收款（按下方已启用渠道独立生效）</option>
+                        <option value="sandbox">沙箱模拟（仅本地开发测试）</option>
                         {billingMode === "fixture" ? <option value="fixture">本地开发模拟</option> : null}
-                        <option value="disabled">暂未开售 / 停用</option>
+                        <option value="disabled">暂停收款</option>
                       </Select>
                     )}
                   </Field>
@@ -1181,86 +1330,403 @@ export function PaymentsSettingsPage() {
                     <div className="text-sm font-medium text-[var(--fg)]">允许发起付费结账</div>
                     <div className="text-xs text-[var(--muted)]">关闭时前台仅展示定价参考，不会产生真实扣款订单。</div>
                   </div>
-                  <input type="checkbox" disabled={!canEdit} checked={allowPaid} onChange={(e) => setAllowPaid(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[var(--brand)]" />
+                  <input
+                    type="checkbox"
+                    disabled={!canEdit}
+                    checked={allowPaid}
+                    onChange={(e) => setAllowPaid(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                  />
                 </label>
               </div>
 
+              {/* ① 支付宝（电脑网站支付 · RSA2 原生直连） */}
               <div className="space-y-4 p-6">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">Stripe</h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-sm font-semibold text-[var(--fg)]">
+                      ① 支付宝（电脑网站支付 · RSA2 原生直连）
+                    </h2>
+                    <StatusBadge tone={alipayStatus.tone} label={alipayStatus.label} />
+                  </div>
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                    <input
+                      type="checkbox"
+                      aria-label="启用支付宝"
+                      disabled={!canEdit}
+                      checked={alipayEnabled}
+                      onChange={(e) => setAlipayEnabled(e.target.checked)}
+                      className="h-4 w-4 accent-[var(--brand)]"
+                    />
+                    <span>启用渠道</span>
+                  </label>
+                </div>
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="Publishable Key">
-                    {(props) => <TextInput {...props} disabled={!canEdit} value={stripePk} onChange={(e) => setStripePk(e.target.value)} placeholder="pk_..." />}
+                  <Field label="应用 AppID">
+                    {(props) => (
+                      <TextInput
+                        {...props}
+                        disabled={!canEdit}
+                        value={alipayAppId}
+                        onChange={(e) => setAlipayAppId(e.target.value)}
+                        placeholder="202100..."
+                      />
+                    )}
                   </Field>
-                  <Field label="API Base URL" optional>
-                    {(props) => <TextInput {...props} disabled={!canEdit} value={stripeBaseUrl} onChange={(e) => setStripeBaseUrl(e.target.value)} placeholder="默认官方接口" />}
+                  <Field label="网关地址" optional help="留空默认使用支付宝开放平台正式网关。">
+                    {(props) => (
+                      <TextInput
+                        {...props}
+                        disabled={!canEdit}
+                        value={alipayGatewayUrl}
+                        onChange={(e) => setAlipayGatewayUrl(e.target.value)}
+                        placeholder="https://openapi.alipay.com/gateway.do"
+                      />
+                    )}
                   </Field>
-                  <Field label="Secret Key" help={data.has_stripe_secret_key ? "已加密配置，留空保留原值。" : "未配置。"}>
-                    {(props) => <PasswordInput {...props} disabled={!canEdit || clearStripeSk} autoComplete="new-password" value={stripeSk} onChange={(e) => setStripeSk(e.target.value)} placeholder={data.has_stripe_secret_key ? "已配置，留空保留原值" : "sk_..."} />}
+                  <Field
+                    label="应用私钥（RSA2）"
+                    help={data.has_alipay_private_key ? "已加密配置，留空保留原值。" : "未配置。"}
+                  >
+                    {(props) => (
+                      <PasswordInput
+                        {...props}
+                        disabled={!canEdit || clearAlipayPrivateKey}
+                        autoComplete="new-password"
+                        value={alipayPrivateKey}
+                        onChange={(e) => setAlipayPrivateKey(e.target.value)}
+                        placeholder={data.has_alipay_private_key ? "已配置，留空保留原值" : "输入 PKCS8/RSA2 应用私钥"}
+                      />
+                    )}
                   </Field>
-                  <Field label="Webhook Signing Secret" help={data.has_stripe_webhook_secret ? "已加密配置，留空保留原值。" : "未配置。"}>
-                    {(props) => <PasswordInput {...props} disabled={!canEdit || clearStripeWh} autoComplete="new-password" value={stripeWh} onChange={(e) => setStripeWh(e.target.value)} placeholder={data.has_stripe_webhook_secret ? "已配置，留空保留原值" : "whsec_..."} />}
+                  <Field
+                    label="支付宝公钥（RSA2）"
+                    help={data.has_alipay_public_key ? "已加密配置，留空保留原值。" : "未配置。"}
+                  >
+                    {(props) => (
+                      <PasswordInput
+                        {...props}
+                        disabled={!canEdit || clearAlipayPublicKey}
+                        autoComplete="new-password"
+                        value={alipayPublicKey}
+                        onChange={(e) => setAlipayPublicKey(e.target.value)}
+                        placeholder={data.has_alipay_public_key ? "已配置，留空保留原值" : "输入支付宝平台公钥"}
+                      />
+                    )}
                   </Field>
                 </div>
-                {canEdit && (data.has_stripe_secret_key || data.has_stripe_webhook_secret) ? (
+                {canEdit && (data.has_alipay_private_key || data.has_alipay_public_key) ? (
                   <div className="flex flex-wrap gap-4">
-                    {data.has_stripe_secret_key ? (
+                    {data.has_alipay_private_key ? (
                       <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
-                        <input type="checkbox" checked={clearStripeSk} onChange={(e) => { setClearStripeSk(e.target.checked); if (e.target.checked) setStripeSk(""); }} className="h-3.5 w-3.5 accent-[var(--danger)]" />
-                        <span>清除 Secret Key</span>
+                        <input
+                          type="checkbox"
+                          checked={clearAlipayPrivateKey}
+                          onChange={(e) => {
+                            setClearAlipayPrivateKey(e.target.checked);
+                            if (e.target.checked) setAlipayPrivateKey("");
+                          }}
+                          className="h-3.5 w-3.5 accent-[var(--danger)]"
+                        />
+                        <span>清除应用私钥</span>
                       </label>
                     ) : null}
-                    {data.has_stripe_webhook_secret ? (
+                    {data.has_alipay_public_key ? (
                       <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
-                        <input type="checkbox" checked={clearStripeWh} onChange={(e) => { setClearStripeWh(e.target.checked); if (e.target.checked) setStripeWh(""); }} className="h-3.5 w-3.5 accent-[var(--danger)]" />
-                        <span>清除 Webhook Secret</span>
+                        <input
+                          type="checkbox"
+                          checked={clearAlipayPublicKey}
+                          onChange={(e) => {
+                            setClearAlipayPublicKey(e.target.checked);
+                            if (e.target.checked) setAlipayPublicKey("");
+                          }}
+                          className="h-3.5 w-3.5 accent-[var(--danger)]"
+                        />
+                        <span>清除支付宝公钥</span>
                       </label>
                     ) : null}
                   </div>
                 ) : null}
               </div>
 
+              {/* ② 微信支付（v3 Native 扫码 · 原生直连） */}
               <div className="space-y-4 p-6">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-[var(--fg)]">支付宝</h2>
-                  <input type="checkbox" aria-label="启用支付宝" disabled={!canEdit} checked={alipayEnabled} onChange={(e) => setAlipayEnabled(e.target.checked)} className="h-4 w-4 accent-[var(--brand)]" />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-sm font-semibold text-[var(--fg)]">
+                      ② 微信支付（v3 Native 扫码 · 原生直连）
+                    </h2>
+                    <StatusBadge tone={wechatStatus.tone} label={wechatStatus.label} />
+                  </div>
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                    <input
+                      type="checkbox"
+                      aria-label="启用微信支付"
+                      disabled={!canEdit}
+                      checked={wechatEnabled}
+                      onChange={(e) => setWechatEnabled(e.target.checked)}
+                      className="h-4 w-4 accent-[var(--brand)]"
+                    />
+                    <span>启用渠道</span>
+                  </label>
                 </div>
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="应用 AppID">
-                    {(props) => <TextInput {...props} disabled={!canEdit} value={alipayAppId} onChange={(e) => setAlipayAppId(e.target.value)} />}
+                  <Field label="商户号（MchID）">
+                    {(props) => (
+                      <TextInput
+                        {...props}
+                        disabled={!canEdit}
+                        value={wechatMchId}
+                        onChange={(e) => setWechatMchId(e.target.value)}
+                      />
+                    )}
                   </Field>
-                  <Field label="应用私钥" help={data.has_alipay_private_key ? "已加密配置，留空保留原值。" : "未配置。"}>
-                    {(props) => <PasswordInput {...props} disabled={!canEdit || clearAlipayKey} autoComplete="new-password" value={alipayKey} onChange={(e) => setAlipayKey(e.target.value)} placeholder={data.has_alipay_private_key ? "已配置，留空保留原值" : "输入私钥"} />}
+                  <Field label="绑定 AppID">
+                    {(props) => (
+                      <TextInput
+                        {...props}
+                        disabled={!canEdit}
+                        value={wechatAppId}
+                        onChange={(e) => setWechatAppId(e.target.value)}
+                      />
+                    )}
+                  </Field>
+                  <Field label="商户 API 证书序列号">
+                    {(props) => (
+                      <TextInput
+                        {...props}
+                        disabled={!canEdit}
+                        value={wechatMchSerialNo}
+                        onChange={(e) => setWechatMchSerialNo(e.target.value)}
+                        placeholder="用于 API v3 请求签名头"
+                      />
+                    )}
+                  </Field>
+                  <Field
+                    label="API v3 密钥"
+                    help={data.has_wechat_api_v3_key ? "已加密配置，留空保留原值。" : "未配置。"}
+                  >
+                    {(props) => (
+                      <PasswordInput
+                        {...props}
+                        disabled={!canEdit || clearWechatApiV3Key}
+                        autoComplete="new-password"
+                        value={wechatApiV3Key}
+                        onChange={(e) => setWechatApiV3Key(e.target.value)}
+                        placeholder={data.has_wechat_api_v3_key ? "已配置，留空保留原值" : "32 位密钥"}
+                      />
+                    )}
+                  </Field>
+                  <Field
+                    label="商户 API 私钥"
+                    help={data.has_wechat_private_key ? "已加密配置，留空保留原值。" : "未配置。"}
+                  >
+                    {(props) => (
+                      <PasswordInput
+                        {...props}
+                        disabled={!canEdit || clearWechatPrivateKey}
+                        autoComplete="new-password"
+                        value={wechatPrivateKey}
+                        onChange={(e) => setWechatPrivateKey(e.target.value)}
+                        placeholder={data.has_wechat_private_key ? "已配置，留空保留原值" : "输入 apiclient_key.pem 内容"}
+                      />
+                    )}
+                  </Field>
+                  <Field label="微信支付公钥 ID" help="用于回调验签（PUB_KEY_ID_...）。">
+                    {(props) => (
+                      <TextInput
+                        {...props}
+                        disabled={!canEdit}
+                        value={wechatPublicKeyId}
+                        onChange={(e) => setWechatPublicKeyId(e.target.value)}
+                        placeholder="PUB_KEY_ID_..."
+                      />
+                    )}
+                  </Field>
+                  <Field
+                    label="微信支付公钥"
+                    help={data.has_wechat_public_key ? "已加密配置，留空保留原值。" : "未配置。"}
+                  >
+                    {(props) => (
+                      <PasswordInput
+                        {...props}
+                        disabled={!canEdit || clearWechatPublicKey}
+                        autoComplete="new-password"
+                        value={wechatPublicKey}
+                        onChange={(e) => setWechatPublicKey(e.target.value)}
+                        placeholder={data.has_wechat_public_key ? "已配置，留空保留原值" : "输入微信支付平台公钥"}
+                      />
+                    )}
+                  </Field>
+                  <Field label="API Base URL" optional help="留空默认官方地址 https://api.mch.weixin.qq.com。">
+                    {(props) => (
+                      <TextInput
+                        {...props}
+                        disabled={!canEdit}
+                        value={wechatApiBaseUrl}
+                        onChange={(e) => setWechatApiBaseUrl(e.target.value)}
+                        placeholder="https://api.mch.weixin.qq.com"
+                      />
+                    )}
                   </Field>
                 </div>
-                {canEdit && data.has_alipay_private_key ? (
-                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
-                    <input type="checkbox" checked={clearAlipayKey} onChange={(e) => { setClearAlipayKey(e.target.checked); if (e.target.checked) setAlipayKey(""); }} className="h-3.5 w-3.5 accent-[var(--danger)]" />
-                    <span>清除支付宝私钥</span>
-                  </label>
+                {canEdit &&
+                (data.has_wechat_api_v3_key ||
+                  data.has_wechat_private_key ||
+                  data.has_wechat_public_key) ? (
+                  <div className="flex flex-wrap gap-4">
+                    {data.has_wechat_api_v3_key ? (
+                      <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                        <input
+                          type="checkbox"
+                          checked={clearWechatApiV3Key}
+                          onChange={(e) => {
+                            setClearWechatApiV3Key(e.target.checked);
+                            if (e.target.checked) setWechatApiV3Key("");
+                          }}
+                          className="h-3.5 w-3.5 accent-[var(--danger)]"
+                        />
+                        <span>清除 API v3 密钥</span>
+                      </label>
+                    ) : null}
+                    {data.has_wechat_private_key ? (
+                      <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                        <input
+                          type="checkbox"
+                          checked={clearWechatPrivateKey}
+                          onChange={(e) => {
+                            setClearWechatPrivateKey(e.target.checked);
+                            if (e.target.checked) setWechatPrivateKey("");
+                          }}
+                          className="h-3.5 w-3.5 accent-[var(--danger)]"
+                        />
+                        <span>清除商户 API 私钥</span>
+                      </label>
+                    ) : null}
+                    {data.has_wechat_public_key ? (
+                      <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                        <input
+                          type="checkbox"
+                          checked={clearWechatPublicKey}
+                          onChange={(e) => {
+                            setClearWechatPublicKey(e.target.checked);
+                            if (e.target.checked) setWechatPublicKey("");
+                          }}
+                          className="h-3.5 w-3.5 accent-[var(--danger)]"
+                        />
+                        <span>清除微信支付公钥</span>
+                      </label>
+                    ) : null}
+                  </div>
                 ) : null}
               </div>
 
+              {/* ③ Stripe（海外可选渠道） */}
               <div className="space-y-4 p-6">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-[var(--fg)]">微信支付</h2>
-                  <input type="checkbox" aria-label="启用微信支付" disabled={!canEdit} checked={wechatEnabled} onChange={(e) => setWechatEnabled(e.target.checked)} className="h-4 w-4 accent-[var(--brand)]" />
-                </div>
-                <div className="grid gap-4 sm:grid-cols-3">
-                  <Field label="商户号（MchID）">
-                    {(props) => <TextInput {...props} disabled={!canEdit} value={wechatMchId} onChange={(e) => setWechatMchId(e.target.value)} />}
-                  </Field>
-                  <Field label="绑定 AppID">
-                    {(props) => <TextInput {...props} disabled={!canEdit} value={wechatAppId} onChange={(e) => setWechatAppId(e.target.value)} />}
-                  </Field>
-                  <Field label="API v3 密钥" help={data.has_wechat_api_v3_key ? "已加密配置，留空保留原值。" : "未配置。"}>
-                    {(props) => <PasswordInput {...props} disabled={!canEdit || clearWechatKey} autoComplete="new-password" value={wechatKey} onChange={(e) => setWechatKey(e.target.value)} placeholder={data.has_wechat_api_v3_key ? "已配置，留空保留原值" : "32 位密钥"} />}
-                  </Field>
-                </div>
-                {canEdit && data.has_wechat_api_v3_key ? (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-sm font-semibold text-[var(--fg)]">
+                      ③ Stripe（海外可选渠道）
+                    </h2>
+                    <StatusBadge tone={stripeStatus.tone} label={stripeStatus.label} />
+                  </div>
                   <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
-                    <input type="checkbox" checked={clearWechatKey} onChange={(e) => { setClearWechatKey(e.target.checked); if (e.target.checked) setWechatKey(""); }} className="h-3.5 w-3.5 accent-[var(--danger)]" />
-                    <span>清除微信支付 API v3 密钥</span>
+                    <input
+                      type="checkbox"
+                      aria-label="启用 Stripe"
+                      disabled={!canEdit}
+                      checked={stripeEnabled}
+                      onChange={(e) => setStripeEnabled(e.target.checked)}
+                      className="h-4 w-4 accent-[var(--brand)]"
+                    />
+                    <span>启用渠道</span>
                   </label>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="Publishable Key">
+                    {(props) => (
+                      <TextInput
+                        {...props}
+                        disabled={!canEdit}
+                        value={stripePk}
+                        onChange={(e) => setStripePk(e.target.value)}
+                        placeholder="pk_..."
+                      />
+                    )}
+                  </Field>
+                  <Field label="API Base URL" optional>
+                    {(props) => (
+                      <TextInput
+                        {...props}
+                        disabled={!canEdit}
+                        value={stripeBaseUrl}
+                        onChange={(e) => setStripeBaseUrl(e.target.value)}
+                        placeholder="默认官方接口"
+                      />
+                    )}
+                  </Field>
+                  <Field
+                    label="Secret Key"
+                    help={data.has_stripe_secret_key ? "已加密配置，留空保留原值。" : "未配置。"}
+                  >
+                    {(props) => (
+                      <PasswordInput
+                        {...props}
+                        disabled={!canEdit || clearStripeSk}
+                        autoComplete="new-password"
+                        value={stripeSk}
+                        onChange={(e) => setStripeSk(e.target.value)}
+                        placeholder={data.has_stripe_secret_key ? "已配置，留空保留原值" : "sk_..."}
+                      />
+                    )}
+                  </Field>
+                  <Field
+                    label="Webhook Signing Secret"
+                    help={data.has_stripe_webhook_secret ? "已加密配置，留空保留原值。" : "未配置。"}
+                  >
+                    {(props) => (
+                      <PasswordInput
+                        {...props}
+                        disabled={!canEdit || clearStripeWh}
+                        autoComplete="new-password"
+                        value={stripeWh}
+                        onChange={(e) => setStripeWh(e.target.value)}
+                        placeholder={data.has_stripe_webhook_secret ? "已配置，留空保留原值" : "whsec_..."}
+                      />
+                    )}
+                  </Field>
+                </div>
+                {canEdit && (data.has_stripe_secret_key || data.has_stripe_webhook_secret) ? (
+                  <div className="flex flex-wrap gap-4">
+                    {data.has_stripe_secret_key ? (
+                      <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                        <input
+                          type="checkbox"
+                          checked={clearStripeSk}
+                          onChange={(e) => {
+                            setClearStripeSk(e.target.checked);
+                            if (e.target.checked) setStripeSk("");
+                          }}
+                          className="h-3.5 w-3.5 accent-[var(--danger)]"
+                        />
+                        <span>清除 Secret Key</span>
+                      </label>
+                    ) : null}
+                    {data.has_stripe_webhook_secret ? (
+                      <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                        <input
+                          type="checkbox"
+                          checked={clearStripeWh}
+                          onChange={(e) => {
+                            setClearStripeWh(e.target.checked);
+                            if (e.target.checked) setStripeWh("");
+                          }}
+                          className="h-3.5 w-3.5 accent-[var(--danger)]"
+                        />
+                        <span>清除 Webhook Secret</span>
+                      </label>
+                    ) : null}
+                  </div>
                 ) : null}
               </div>
 
@@ -1278,10 +1744,16 @@ export function PaymentsSettingsPage() {
 
             <aside className="min-w-0 space-y-5">
               <section className="adm-panel min-w-0 space-y-3 p-6">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">Webhook 回调地址</h2>
+                <h2 className="text-sm font-semibold text-[var(--fg)]">回调与异步通知地址</h2>
+                {data.alipay_notify_url ? (
+                  <CopyField label="支付宝异步通知地址" value={data.alipay_notify_url} className="w-full" />
+                ) : null}
+                {data.wechat_notify_url ? (
+                  <CopyField label="微信支付 v3 回调地址" value={data.wechat_notify_url} className="w-full" />
+                ) : null}
                 <CopyField label="Stripe Webhook Endpoint" value={data.webhook_url} className="w-full" />
                 <p className="text-xs leading-relaxed text-[var(--muted)]">
-                  请在支付平台控制台登记以上 HTTPS 回调地址，并确保签名密钥正确保存。
+                  请在对应支付平台控制台登记以上 HTTPS 回调地址，并确保密钥与签名公钥已完整保存。
                 </p>
               </section>
 
@@ -1289,22 +1761,41 @@ export function PaymentsSettingsPage() {
                 <h2 className="text-sm font-semibold text-[var(--fg)]">渠道启用状态</h2>
                 <dl className="divide-y divide-[var(--line)] text-xs">
                   <div className="flex items-center justify-between py-2">
-                    <dt className="text-[var(--muted)]">计费状态</dt>
-                    <dd><StatusBadge tone={allowPaid ? "ok" : "warn"} label={allowPaid ? "允许结账" : "未开售"} /></dd>
-                  </div>
-                  <div className="flex items-center justify-between py-2">
-                    <dt className="text-[var(--muted)]">Stripe</dt>
-                    <dd><StatusBadge tone={data.has_stripe_secret_key ? "ok" : "neutral"} label={data.has_stripe_secret_key ? "已配密钥" : "未配置"} /></dd>
+                    <dt className="text-[var(--muted)]">当前计费模式</dt>
+                    <dd>
+                      <StatusBadge tone={billingSummaryBadge.tone} label={billingSummaryBadge.label} />
+                    </dd>
                   </div>
                   <div className="flex items-center justify-between py-2">
                     <dt className="text-[var(--muted)]">支付宝</dt>
-                    <dd><StatusBadge tone={alipayEnabled ? "ok" : "neutral"} label={alipayEnabled ? "已启用" : "未启用"} /></dd>
+                    <dd>
+                      <StatusBadge tone={alipayStatus.tone} label={alipayStatus.label} />
+                    </dd>
                   </div>
                   <div className="flex items-center justify-between py-2">
                     <dt className="text-[var(--muted)]">微信支付</dt>
-                    <dd><StatusBadge tone={wechatEnabled ? "ok" : "neutral"} label={wechatEnabled ? "已启用" : "未启用"} /></dd>
+                    <dd>
+                      <StatusBadge tone={wechatStatus.tone} label={wechatStatus.label} />
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between py-2">
+                    <dt className="text-[var(--muted)]">Stripe</dt>
+                    <dd>
+                      <StatusBadge tone={stripeStatus.tone} label={stripeStatus.label} />
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 py-2">
+                    <dt className="shrink-0 text-[var(--muted)]">前台可用方式</dt>
+                    <dd className="text-right font-medium text-[var(--fg)]">
+                      {enabledMethods.length > 0
+                        ? enabledMethods.map(formatPaymentMethodLabel).join(" / ")
+                        : "暂无"}
+                    </dd>
                   </div>
                 </dl>
+                <p className="text-xs leading-relaxed text-[var(--muted)]">
+                  状态严格反映服务端已保存配置与必填密钥完整性。更改表单后请点击保存刷新真实就绪态。
+                </p>
               </section>
             </aside>
           </form>

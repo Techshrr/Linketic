@@ -12,6 +12,25 @@ export type BillData = components["schemas"]["Bill"];
 export type InvoiceItem = components["schemas"]["Invoice"];
 export type CheckoutInput = components["schemas"]["CheckoutInput"];
 
+export interface CheckoutResult {
+  url: string;
+  action_type?: "redirect" | "qrcode";
+  qr_code_url?: string;
+  session_ref?: string;
+  provider?: string;
+  amount_minor?: number;
+  currency?: string;
+}
+
+export interface CheckoutStatusResult {
+  status: string;
+  session_ref?: string;
+  provider?: string;
+  amount_minor?: number;
+  currency?: string;
+  paid_at?: string;
+}
+
 function toApiErr(response: Response, errorBody: unknown): ApiError {
   if (errorBody && typeof errorBody === "object") {
     return new ApiError(response.status, errorBody as Partial<components["schemas"]["Problem"]>);
@@ -60,7 +79,7 @@ export async function getInvoiceReceipt(wid: string, id: string): Promise<string
   return data.url;
 }
 
-export async function createCheckout(wid: string, input: CheckoutInput): Promise<string> {
+export async function createCheckout(wid: string, input: CheckoutInput): Promise<CheckoutResult> {
   const csrf = await ensureCsrf();
   const { data, error, response } = await apiClient.POST("/workspaces/{wid}/billing/checkout", {
     params: {
@@ -70,7 +89,45 @@ export async function createCheckout(wid: string, input: CheckoutInput): Promise
     body: input,
   });
   if (error || !data) throw toApiErr(response, error);
-  return data.url;
+  const raw = data as CheckoutResult;
+  return {
+    url: raw.url,
+    action_type: raw.action_type,
+    qr_code_url: raw.qr_code_url,
+    session_ref: raw.session_ref,
+    provider: raw.provider,
+    amount_minor: raw.amount_minor,
+    currency: raw.currency,
+  };
+}
+
+export async function getCheckoutStatus(
+  wid: string,
+  sessionRef: string,
+  signal?: AbortSignal,
+): Promise<CheckoutStatusResult> {
+  const res = await fetch(
+    `/api/v1/workspaces/${encodeURIComponent(wid)}/billing/checkout/${encodeURIComponent(sessionRef)}`,
+    {
+      method: "GET",
+      credentials: "include",
+      headers: {
+        Accept: "application/json",
+        "Cache-Control": "no-store",
+      },
+      signal,
+    },
+  );
+  if (!res.ok) {
+    let body: unknown = undefined;
+    try {
+      body = await res.json();
+    } catch {
+      body = undefined;
+    }
+    throw toApiErr(res, body);
+  }
+  return (await res.json()) as CheckoutStatusResult;
 }
 
 export async function openBillingPortal(wid: string): Promise<string> {

@@ -18,6 +18,7 @@ export interface PublicMeta {
   billing_mode?: "live" | "stripe" | "sandbox" | "fixture" | "disabled" | string;
   billing_effective_mode?: "live" | "sandbox" | "disabled" | string;
   allow_paid_checkout?: boolean;
+  enabled_payment_methods?: string[];
   google_enabled?: boolean;
   github_enabled?: boolean;
   google_client_id?: string;
