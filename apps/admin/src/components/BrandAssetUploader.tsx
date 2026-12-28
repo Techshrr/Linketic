@@ -103,7 +103,7 @@ const SLOT_SPECS: Record<BrandAssetSlot, SlotSpec> = {
   },
   footer_qr_1: {
     title: "页脚二维码位 1",
-    subtitle: "上传后在官网页脚右侧展示（如微信公众号）",
+    subtitle: "官网页脚右侧展示（如微信公众号）",
     accept: "image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg",
     formatsLabel: "PNG / JPG / WebP / SVG",
     previewMode: "qr",
@@ -112,7 +112,7 @@ const SLOT_SPECS: Record<BrandAssetSlot, SlotSpec> = {
   },
   footer_qr_2: {
     title: "页脚二维码位 2",
-    subtitle: "上传后在官网页脚右侧展示（如客服微信或交流群）",
+    subtitle: "官网页脚右侧展示（如客服或交流群）",
     accept: "image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg",
     formatsLabel: "PNG / JPG / WebP / SVG",
     previewMode: "qr",

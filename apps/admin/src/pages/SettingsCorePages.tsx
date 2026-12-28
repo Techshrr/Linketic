@@ -390,7 +390,7 @@ export function GeneralSettingsPage() {
                 </div>
                 <div className="grid gap-4 sm:grid-cols-3">
                   <Field
-                    label="超级管理员空闲离线时长（分钟）"
+                    label="超管空闲离线（分钟）"
                     help="默认 60 分钟，允许范围 15–480 分钟。"
                   >
                     {(props) => (
@@ -407,8 +407,8 @@ export function GeneralSettingsPage() {
                     )}
                   </Field>
                   <Field
-                    label="普通员工空闲离线时长（分钟）"
-                    help="默认 30 分钟，范围 15–240 分钟，且不得超过超管。"
+                    label="员工空闲离线（分钟）"
+                    help="默认 30 分钟，范围 15–240 分钟，且不超过超管。"
                   >
                     {(props) => (
                       <TextInput
@@ -424,8 +424,8 @@ export function GeneralSettingsPage() {
                     )}
                   </Field>
                   <Field
-                    label="会话最长有效时长（小时）"
-                    help="默认 8 小时，允许范围 2–72 小时，到期需重新登录。"
+                    label="会话最长有效（小时）"
+                    help="默认 8 小时，允许范围 2–72 小时，到期需重登。"
                   >
                     {(props) => (
                       <TextInput

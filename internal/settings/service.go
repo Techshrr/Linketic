@@ -126,30 +126,30 @@ var hanRe = regexp.MustCompile(`[\x{4e00}-\x{9fff}]`)
 
 // GeneralValue 为站点基础与登录方式的公开/非敏感字段。
 type GeneralValue struct {
-	BrandName           string `json:"brand_name"`
-	Subtitle            string `json:"subtitle"`
-	ICPNumber           string `json:"icp_number"`
-	PublicSecurityBeian string `json:"public_security_beian"`
-	SupportEmail        string `json:"support_email"`
-	AbuseEmail          string `json:"abuse_email"`
-	AllowRegistration   bool   `json:"allow_registration"`
-	AnnouncementEnabled bool   `json:"announcement_enabled"`
-	AnnouncementText    string `json:"announcement_text"`
-	AnnouncementURL     string `json:"announcement_url"`
-	MaintenanceMode     bool   `json:"maintenance_mode"`
-	MaintenanceMessage  string `json:"maintenance_message"`
+	BrandName             string `json:"brand_name"`
+	Subtitle              string `json:"subtitle"`
+	ICPNumber             string `json:"icp_number"`
+	PublicSecurityBeian   string `json:"public_security_beian"`
+	SupportEmail          string `json:"support_email"`
+	AbuseEmail            string `json:"abuse_email"`
+	AllowRegistration     bool   `json:"allow_registration"`
+	AnnouncementEnabled   bool   `json:"announcement_enabled"`
+	AnnouncementText      string `json:"announcement_text"`
+	AnnouncementURL       string `json:"announcement_url"`
+	MaintenanceMode       bool   `json:"maintenance_mode"`
+	MaintenanceMessage    string `json:"maintenance_message"`
 	MinPasswordLength     int    `json:"min_password_length"`
 	ClosureCoolingDays    int    `json:"closure_cooling_days"`
 	SuperAdminIdleMinutes int    `json:"super_admin_idle_minutes"`
 	StaffIdleMinutes      int    `json:"staff_idle_minutes"`
 	StaffSessionTTLHours  int    `json:"staff_session_ttl_hours"`
 	AuthMode              string `json:"auth_mode"`
-	GoogleEnabled       bool   `json:"google_enabled"`
-	GoogleClientID      string `json:"google_client_id"`
-	EnableGoogleOneTap  bool   `json:"enable_google_onetap"`
-	GitHubEnabled       bool   `json:"github_enabled"`
-	GitHubClientID      string `json:"github_client_id"`
-	GitHubRedirectURL   string `json:"github_redirect_url"`
+	GoogleEnabled         bool   `json:"google_enabled"`
+	GoogleClientID        string `json:"google_client_id"`
+	EnableGoogleOneTap    bool   `json:"enable_google_onetap"`
+	GitHubEnabled         bool   `json:"github_enabled"`
+	GitHubClientID        string `json:"github_client_id"`
+	GitHubRedirectURL     string `json:"github_redirect_url"`
 }
 
 // GeneralSecrets 为加密落库的 OAuth 密钥。
@@ -362,23 +362,23 @@ func (s *Service) saveRow(ctx context.Context, key string, val any, sec any, act
 func (s *Service) defaultGeneral() (GeneralValue, GeneralSecrets) {
 	isLocalFixture := s.Config.IsDevOrTest() && (s.Config.AuthMode == "" || s.Config.AuthMode == "local_fixture")
 	v := GeneralValue{
-		BrandName:          nonEmpty(s.Config.BrandName, "Linketic"),
-		Subtitle:           "一个链接，分享网址、文件、文本和主页。",
-		SupportEmail:       s.Config.SupportEmail,
-		AbuseEmail:         s.Config.AbuseEmail,
-		AllowRegistration:  true,
+		BrandName:             nonEmpty(s.Config.BrandName, "Linketic"),
+		Subtitle:              "一个链接，分享网址、文件、文本和主页。",
+		SupportEmail:          s.Config.SupportEmail,
+		AbuseEmail:            s.Config.AbuseEmail,
+		AllowRegistration:     true,
 		MinPasswordLength:     8,
 		ClosureCoolingDays:    30,
 		SuperAdminIdleMinutes: DefaultSuperAdminIdleMinutes,
 		StaffIdleMinutes:      DefaultStaffIdleMinutes,
 		StaffSessionTTLHours:  DefaultStaffSessionTTLHours,
 		AuthMode:              nonEmpty(s.Config.AuthMode, "local_fixture"),
-		GoogleEnabled:      isLocalFixture || (s.Config.AuthMode == "live" && s.Config.GoogleClientID != ""),
-		GoogleClientID:     s.Config.GoogleClientID,
-		EnableGoogleOneTap: s.Config.EnableGoogleOneTap,
-		GitHubEnabled:      isLocalFixture || (s.Config.AuthMode == "live" && s.Config.GitHubClientID != ""),
-		GitHubClientID:     s.Config.GitHubClientID,
-		GitHubRedirectURL:  s.Config.GitHubRedirectURL,
+		GoogleEnabled:         isLocalFixture || (s.Config.AuthMode == "live" && s.Config.GoogleClientID != ""),
+		GoogleClientID:        s.Config.GoogleClientID,
+		EnableGoogleOneTap:    s.Config.EnableGoogleOneTap,
+		GitHubEnabled:         isLocalFixture || (s.Config.AuthMode == "live" && s.Config.GitHubClientID != ""),
+		GitHubClientID:        s.Config.GitHubClientID,
+		GitHubRedirectURL:     s.Config.GitHubRedirectURL,
 	}
 	sec := GeneralSecrets{
 		GoogleClientSecret: s.Config.GoogleClientSecret,

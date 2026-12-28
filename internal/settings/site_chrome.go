@@ -17,7 +17,7 @@ import (
 const KeySiteChrome = "site_chrome"
 
 const (
-	maxHeaderNavLinks     = 8
+	maxHeaderNavLinks        = 8
 	maxFooterColumns         = 5
 	maxFooterColumnLinks     = 10
 	maxFooterLegalLinks      = 10
@@ -25,11 +25,11 @@ const (
 	maxFooterQRTitleRunes    = 24
 	maxFooterQRSubtitleRunes = 40
 	maxNavLabelRunes         = 40
-	maxAuthLabelRunes     = 24
-	maxFooterTaglineRunes = 160
-	maxFooterNoteRunes    = 120
-	maxPricingBadgeRunes  = 40
-	maxSiteURLLength      = 512
+	maxAuthLabelRunes        = 24
+	maxFooterTaglineRunes    = 160
+	maxFooterNoteRunes       = 120
+	maxPricingBadgeRunes     = 40
+	maxSiteURLLength         = 512
 )
 
 // NavLinkItem 表示官网导航或页脚中的单个链接项。

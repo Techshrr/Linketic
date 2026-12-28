@@ -32,12 +32,12 @@ import (
 )
 
 const (
-	StaffSessionDevName           = "lk_dev_staff"
-	staffSessionTTL               = 8 * time.Hour
-	staffIdleTTL                  = 30 * time.Minute
-	defaultSuperAdminIdleMinutes  = 60
-	defaultStaffIdleMinutes       = 30
-	defaultStaffSessionTTLHours   = 8
+	StaffSessionDevName          = "lk_dev_staff"
+	staffSessionTTL              = 8 * time.Hour
+	staffIdleTTL                 = 30 * time.Minute
+	defaultSuperAdminIdleMinutes = 60
+	defaultStaffIdleMinutes      = 30
+	defaultStaffSessionTTLHours  = 8
 )
 
 // effectiveStaffSessionPolicy 按角色读取动态分级空闲超时与会话总有效期；
