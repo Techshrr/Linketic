@@ -74,7 +74,10 @@ func (s *SMTPSender) Send(ctx context.Context, msg Message) (string, error) {
 		_, _ = rand.Read(refBuf[:])
 		providerRef = "smtp-" + hex.EncodeToString(refBuf[:])
 	}
-	raw := buildMultipartMIME(s.cfg.Catalog.Brand, s.cfg.From, msg.To, rendered.Subject, rendered.Text, rendered.HTML, providerRef)
+	raw, err := buildMultipartMIME(s.cfg.Catalog.Brand, s.cfg.From, msg.To, rendered.Subject, rendered.Text, rendered.HTML, providerRef, msg.OneClickUnsubscribeURL)
+	if err != nil {
+		return "", err
+	}
 
 	sendCtx := ctx
 	var cancel context.CancelFunc

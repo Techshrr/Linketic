@@ -17,16 +17,19 @@ import (
 const KeySiteChrome = "site_chrome"
 
 const (
-	maxHeaderNavLinks     = 8
-	maxFooterColumns      = 5
-	maxFooterColumnLinks  = 10
-	maxFooterLegalLinks   = 10
-	maxNavLabelRunes      = 40
-	maxAuthLabelRunes     = 24
-	maxFooterTaglineRunes = 160
-	maxFooterNoteRunes    = 120
-	maxPricingBadgeRunes  = 40
-	maxSiteURLLength      = 512
+	maxHeaderNavLinks        = 8
+	maxFooterColumns         = 5
+	maxFooterColumnLinks     = 10
+	maxFooterLegalLinks      = 10
+	maxFooterQRCodes         = 2
+	maxFooterQRTitleRunes    = 24
+	maxFooterQRSubtitleRunes = 40
+	maxNavLabelRunes         = 40
+	maxAuthLabelRunes        = 24
+	maxFooterTaglineRunes    = 160
+	maxFooterNoteRunes       = 120
+	maxPricingBadgeRunes     = 40
+	maxSiteURLLength         = 512
 )
 
 // NavLinkItem 表示官网导航或页脚中的单个链接项。
@@ -51,17 +54,25 @@ type HeaderNavConfig struct {
 	RegisterLabel    string        `json:"register_label"`
 }
 
+// SiteFooterQRCode 表示官网页脚二维码展示槽位与文案配置。
+type SiteFooterQRCode struct {
+	Slot     string `json:"slot"`
+	Title    string `json:"title"`
+	Subtitle string `json:"subtitle,omitempty"`
+}
+
 // FooterConfig 表示官网页脚文案、徽章、备案链接及多列导航配置。
 type FooterConfig struct {
-	Tagline           string         `json:"tagline"`
-	ShowStatusBadge   bool           `json:"show_status_badge"`
-	StatusBadgeLabel  string         `json:"status_badge_label"`
-	EnvNote           string         `json:"env_note"`
-	CopyrightText     string         `json:"copyright_text"`
-	ICPLink           string         `json:"icp_link"`
-	PublicSecurityURL string         `json:"public_security_url"`
-	Columns           []FooterColumn `json:"columns"`
-	LegalLinks        []NavLinkItem  `json:"legal_links"`
+	Tagline           string             `json:"tagline"`
+	ShowStatusBadge   bool               `json:"show_status_badge"`
+	StatusBadgeLabel  string             `json:"status_badge_label"`
+	EnvNote           string             `json:"env_note"`
+	CopyrightText     string             `json:"copyright_text"`
+	ICPLink           string             `json:"icp_link"`
+	PublicSecurityURL string             `json:"public_security_url"`
+	Columns           []FooterColumn     `json:"columns"`
+	LegalLinks        []NavLinkItem      `json:"legal_links"`
+	QRCodes           []SiteFooterQRCode `json:"qr_codes"`
 }
 
 // SiteChromeValue 表示全站运营模式、价格徽章与页眉页脚结构化配置。
@@ -132,6 +143,7 @@ func DefaultSiteChrome(brandName string) SiteChromeValue {
 				{Label: "使用准则", Href: "/legal/aup", Visible: true},
 				{Label: "订阅与退款", Href: "/legal/billing", Visible: true},
 			},
+			QRCodes: []SiteFooterQRCode{},
 		},
 	}
 }
@@ -290,6 +302,35 @@ func ValidateSiteChrome(v SiteChromeValue) (SiteChromeValue, error) {
 	if v.Footer.LegalLinks, err = validateNavLinks("页脚法律快捷链接", v.Footer.LegalLinks, maxFooterLegalLinks); err != nil {
 		return SiteChromeValue{}, err
 	}
+	if len(v.Footer.QRCodes) > maxFooterQRCodes {
+		return SiteChromeValue{}, fmt.Errorf("页脚二维码数量不能超过 %d 项", maxFooterQRCodes)
+	}
+	seenQR := make(map[string]bool, len(v.Footer.QRCodes))
+	qrCodes := make([]SiteFooterQRCode, 0, len(v.Footer.QRCodes))
+	for i, qr := range v.Footer.QRCodes {
+		slot := strings.TrimSpace(qr.Slot)
+		if slot != SlotFooterQR1 && slot != SlotFooterQR2 {
+			return SiteChromeValue{}, fmt.Errorf("页脚第 %d 项二维码槽位无效，仅支持 footer_qr_1 或 footer_qr_2", i+1)
+		}
+		if seenQR[slot] {
+			return SiteChromeValue{}, fmt.Errorf("页脚二维码槽位 %s 重复配置", slot)
+		}
+		seenQR[slot] = true
+		title, err := validateCleanText(fmt.Sprintf("页脚二维码 %s 标题", slot), qr.Title, maxFooterQRTitleRunes, false)
+		if err != nil {
+			return SiteChromeValue{}, err
+		}
+		subtitle, err := validateCleanText(fmt.Sprintf("页脚二维码 %s 副标题", slot), qr.Subtitle, maxFooterQRSubtitleRunes, false)
+		if err != nil {
+			return SiteChromeValue{}, err
+		}
+		qrCodes = append(qrCodes, SiteFooterQRCode{
+			Slot:     slot,
+			Title:    title,
+			Subtitle: subtitle,
+		})
+	}
+	v.Footer.QRCodes = qrCodes
 	return v, nil
 }
 
@@ -307,6 +348,9 @@ func normalizeSiteChromeSlices(v *SiteChromeValue) {
 	}
 	if v.Footer.LegalLinks == nil {
 		v.Footer.LegalLinks = []NavLinkItem{}
+	}
+	if v.Footer.QRCodes == nil {
+		v.Footer.QRCodes = []SiteFooterQRCode{}
 	}
 }
 

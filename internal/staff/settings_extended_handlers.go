@@ -275,10 +275,14 @@ func (s *Service) HandleGetOperationsSettings(w http.ResponseWriter, r *http.Req
 		"tickets_rate_limit_per_10m": v.TicketsRateLimitPer10m,
 		"tickets_default_priority":   v.TicketsDefaultPriority,
 		"tickets_default_staff_id":   v.TicketsDefaultStaffID,
+		"tickets_auto_close_enabled": v.TicketsAutoCloseEnabled,
 		"tickets_auto_close_days":    v.TicketsAutoCloseDays,
+		"tickets_reminder_enabled":   v.TicketsReminderEnabled,
+		"tickets_reminder_hours":     v.TicketsReminderHours,
 		"tickets_notify_created":     v.TicketsNotifyCreated,
 		"tickets_notify_replied":     v.TicketsNotifyReplied,
 		"tickets_notify_resolved":    v.TicketsNotifyResolved,
+		"tickets_notify_auto_closed": v.TicketsNotifyAutoClosed,
 		"trash_retention_days":       v.TrashRetentionDays,
 		"analytics_retention_days":   v.AnalyticsRetentionDays,
 		"audit_retention_days":       v.AuditRetentionDays,
@@ -307,6 +311,15 @@ func (s *Service) HandleUpdateOperationsSettings(w http.ResponseWriter, r *http.
 		return
 	}
 	_ = writeStaffAudit(r.Context(), s.Pool, p, "staff.settings_operations_updated", "system_settings", nil, logx.RequestIDFromContext(r.Context()),
-		map[string]any{"tickets_enabled": input.TicketsEnabled, "tickets_auto_close_days": input.TicketsAutoCloseDays, "version": ver, "super_admin_override": true})
+		map[string]any{
+			"tickets_enabled":            input.TicketsEnabled,
+			"tickets_auto_close_enabled": input.TicketsAutoCloseEnabled,
+			"tickets_auto_close_days":    input.TicketsAutoCloseDays,
+			"tickets_reminder_enabled":   input.TicketsReminderEnabled,
+			"tickets_reminder_hours":     input.TicketsReminderHours,
+			"tickets_notify_auto_closed": input.TicketsNotifyAutoClosed,
+			"version":                    ver,
+			"super_admin_override":       true,
+		})
 	s.HandleGetOperationsSettings(w, r)
 }

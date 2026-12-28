@@ -27,6 +27,7 @@ import {
   StatusBadge,
   TextInput,
   evaluatePasswordStrength,
+  toast,
   type CaptchaSubmission,
   type IconName,
   type PageSkeletonVariant,
@@ -34,7 +35,7 @@ import {
 import { DashboardShell } from "./components/DashboardShell";
 import {
   ApiError,
-  apiClient,
+  checkEmailVerifyStatus,
   createIdempotencyKey,
   ensureCsrf,
   fetchLegalPolicies,
@@ -45,10 +46,10 @@ import {
   readPendingHandoffTicket,
   registerAccount,
   resendVerificationEmail,
-  setCsrfToken,
   verifyEmailToken,
   type LoginResult,
   type PolicyItem,
+  type WorkspaceItem,
 } from "./lib/api";
 import {
   cancelAccountClosure,
@@ -109,6 +110,7 @@ import { BioPage } from "./pages/BioPage";
 import { AnalyticsPage } from "./pages/AnalyticsPage";
 import { DevelopersPage } from "./pages/DevelopersPage";
 import { BillingPage } from "./pages/BillingPage";
+import { UnsubscribePage } from "./pages/UnsubscribePage";
 
 function resolveDashboardSkeletonVariant(pathname: string): PageSkeletonVariant {
   if (pathname === "/" || /^\/w\/[^/]+\/?$/.test(pathname)) {
@@ -721,6 +723,98 @@ function WorkspaceHomeRoute() {
   return <HomePage slug={slug} />;
 }
 
+const PENDING_VERIFY_STORAGE_KEY = "lk_pending_email_verify_v1";
+const PENDING_VERIFY_MAX_AGE_MS = 30 * 60 * 1000;
+const EMAIL_VERIFIED_CHANNEL = "lk_email_verified";
+
+interface PendingEmailVerifyState {
+  watchToken: string;
+  emailMasked: string;
+  planIntent?: string;
+  next?: string;
+  createdAt: number;
+}
+
+function maskEmailForDisplay(raw: string): string {
+  const trimmed = raw.trim();
+  const at = trimmed.lastIndexOf("@");
+  if (at <= 0 || at >= trimmed.length - 1) return "***";
+  const local = trimmed.slice(0, at);
+  const domain = trimmed.slice(at + 1);
+  if (local.length <= 1) return `*@${domain}`;
+  if (local.length === 2) return `${local[0]}*@${domain}`;
+  return `${local.slice(0, 2)}***@${domain}`;
+}
+
+function savePendingVerifyState(state: PendingEmailVerifyState): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(PENDING_VERIFY_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // 兼容禁用存储/隐私模式
+  }
+}
+
+function clearPendingVerifyState(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(PENDING_VERIFY_STORAGE_KEY);
+  } catch {
+    // 兼容禁用存储/隐私模式
+  }
+}
+
+function readPendingVerifyState(): PendingEmailVerifyState | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_VERIFY_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingEmailVerifyState> | null;
+    if (
+      !parsed ||
+      typeof parsed.watchToken !== "string" ||
+      !parsed.watchToken.trim() ||
+      typeof parsed.emailMasked !== "string" ||
+      typeof parsed.createdAt !== "number" ||
+      !Number.isFinite(parsed.createdAt)
+    ) {
+      clearPendingVerifyState();
+      return null;
+    }
+    const age = Date.now() - parsed.createdAt;
+    if (age < -60_000 || age > PENDING_VERIFY_MAX_AGE_MS) {
+      clearPendingVerifyState();
+      return null;
+    }
+    return {
+      watchToken: parsed.watchToken.trim(),
+      emailMasked: parsed.emailMasked,
+      ...(typeof parsed.planIntent === "string" && parsed.planIntent.trim()
+        ? { planIntent: parsed.planIntent.trim() }
+        : {}),
+      ...(typeof parsed.next === "string" && parsed.next.trim()
+        ? { next: parsed.next.trim() }
+        : {}),
+      createdAt: parsed.createdAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function broadcastEmailVerified(): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (typeof BroadcastChannel !== "undefined") {
+      const ch = new BroadcastChannel(EMAIL_VERIFIED_CHANNEL);
+      ch.postMessage({ type: "verified", at: Date.now() });
+      ch.close();
+    }
+  } catch {
+    // 忽略不支持 BroadcastChannel 的环境
+  }
+}
+
 function RegisterPage() {
   const search = useSearch({ from: "/register" }) as { next?: string; plan_intent?: string };
   const navigate = useNavigate();
@@ -744,7 +838,11 @@ function RegisterPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [submitted, setSubmitted] = useState(false);
+  const [pendingVerify, setPendingVerify] = useState<PendingEmailVerifyState | null>(() =>
+    readPendingVerifyState(),
+  );
+  const [submitted, setSubmitted] = useState(() => readPendingVerifyState() !== null);
+  const [verifyExpired, setVerifyExpired] = useState(false);
   const [captchaShakeKey, setCaptchaShakeKey] = useState(0);
   const [socialNextState, setSocialNextState] = useState<LoginResult["next"] | null>(null);
   const [socialChallenge, setSocialChallenge] = useState("");
@@ -755,13 +853,161 @@ function RegisterPage() {
   const termsWrapRef = useRef<HTMLDivElement | null>(null);
   const termsRef = useRef<HTMLInputElement | null>(null);
   const idemKeyRef = useRef<string>(createIdempotencyKey());
+  const syncingVerifiedRef = useRef(false);
   const registrationClosed = meta?.allow_registration === false;
   const minPwLen = Math.max(8, Math.min(32, meta?.min_password_length ?? 8));
 
   const safeNext = safeNextPath(search.next);
 
+  const navigateAfterVerifySync = async (
+    syncedWorkspaces: WorkspaceItem[],
+    overrideNext?: string | null,
+    overridePlanIntent?: string | null,
+  ) => {
+    const dest = resolvePostAuthDestination({
+      safeNext: safeNext ?? overrideNext ?? null,
+      planIntent: planIntent ?? overridePlanIntent ?? null,
+      workspaces: syncedWorkspaces,
+      handoffTicket: readPendingHandoffTicket(),
+      defaultTarget: "workspace",
+    });
+    if (dest.kind === "external_replace") {
+      window.location.replace(dest.href);
+      return;
+    }
+    if (dest.to === "/w/$slug/billing") {
+      await navigate({
+        to: dest.to,
+        params: dest.params,
+        search: dest.search as never,
+        replace: true,
+      });
+      return;
+    }
+    if (dest.to === "/w/$slug/resources") {
+      await navigate({
+        to: dest.to,
+        params: dest.params,
+        search: dest.search as never,
+        replace: true,
+      });
+      return;
+    }
+    await navigate({
+      to: "/",
+      search: dest.search as never,
+      replace: true,
+    });
+  };
+
   useEffect(() => {
-    if (loading || !user || submitted || socialNextState) return;
+    if (!pendingVerify || verifyExpired) return;
+    let cancelled = false;
+    let inFlight = false;
+
+    const completeVerifiedSync = async (fallbackWorkspaces?: WorkspaceItem[]) => {
+      if (syncingVerifiedRef.current || cancelled) return;
+      syncingVerifiedRef.current = true;
+      clearPendingVerifyState();
+      try {
+        const authState = await refreshAuth();
+        if (cancelled) return;
+        toast.ok("邮箱已在其他设备激活，正在进入控制台…");
+        const targetWorkspaces =
+          authState.workspaces.length > 0
+            ? authState.workspaces
+            : (fallbackWorkspaces ?? []);
+        await navigateAfterVerifySync(
+          targetWorkspaces,
+          pendingVerify.next ?? null,
+          pendingVerify.planIntent ?? null,
+        );
+      } catch {
+        syncingVerifiedRef.current = false;
+      }
+    };
+
+    const pollOnce = async (fromBroadcast = false) => {
+      if (cancelled || inFlight || syncingVerifiedRef.current) return;
+      if (Date.now() - pendingVerify.createdAt > PENDING_VERIFY_MAX_AGE_MS) {
+        clearPendingVerifyState();
+        setVerifyExpired(true);
+        return;
+      }
+      inFlight = true;
+      try {
+        const res = await checkEmailVerifyStatus(pendingVerify.watchToken);
+        if (cancelled) return;
+        if (res.status === "verified") {
+          await completeVerifiedSync(res.workspaces);
+          return;
+        }
+        if (res.status === "expired") {
+          if (fromBroadcast) {
+            const authState = await refreshAuth();
+            if (!cancelled && authState.user) {
+              clearPendingVerifyState();
+              toast.ok("邮箱已在其他设备激活，正在进入控制台…");
+              await navigateAfterVerifySync(
+                authState.workspaces,
+                pendingVerify.next ?? null,
+                pendingVerify.planIntent ?? null,
+              );
+              return;
+            }
+          }
+          clearPendingVerifyState();
+          setVerifyExpired(true);
+        }
+      } catch {
+        // 网络抖动或限流时静默重试，避免误判为过期
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    void pollOnce(false);
+
+    const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        return;
+      }
+      void pollOnce(false);
+    }, 3000);
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void pollOnce(false);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    let channel: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        channel = new BroadcastChannel(EMAIL_VERIFIED_CHANNEL);
+        channel.onmessage = () => {
+          void pollOnce(true);
+        };
+      }
+    } catch {
+      channel = null;
+    }
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      try {
+        channel?.close();
+      } catch {
+        // ignore
+      }
+    };
+  }, [pendingVerify, verifyExpired, refreshAuth, navigate, safeNext, planIntent]);
+
+  useEffect(() => {
+    if (loading || !user || submitted || pendingVerify || socialNextState) return;
     const dest = resolvePostAuthDestination({
       safeNext,
       planIntent,
@@ -945,49 +1191,30 @@ function RegisterPage() {
     setFieldErrors({});
     setSubmitting(true);
     try {
-      if (planIntent) {
-        const csrf = await ensureCsrf();
-        const { data, error: apiErr, response } = await apiClient.POST("/auth/register", {
-          params: {
-            header: {
-              "Idempotency-Key": idemKeyRef.current,
-              "X-CSRF-Token": csrf,
-            },
-          },
-          body: {
-            email: trimmedEmail,
-            password,
-            confirm_password: confirmPassword,
-            ...(captcha ? { captcha } : {}),
-            legal: {
-              terms_id: termsDoc.id,
-              privacy_id: privacyDoc.id,
-              accept_terms: true,
-              marketing: marketingOptIn,
-            },
-            plan_intent: planIntent,
-          },
-        });
-        if (apiErr || !data) {
-          throw new ApiError(
-            response.status,
-            apiErr && typeof apiErr === "object"
-              ? (apiErr as ConstructorParameters<typeof ApiError>[1])
-              : undefined,
-          );
-        }
-        if (data.csrf) setCsrfToken(data.csrf);
-      } else {
-        await registerAccount({
-          email: trimmedEmail,
-          password,
-          confirm_password: confirmPassword,
-          captcha,
-          terms_id: termsDoc.id,
-          privacy_id: privacyDoc.id,
-          marketing: marketingOptIn,
-          idempotencyKey: idemKeyRef.current,
-        });
+      const regResult = await registerAccount({
+        email: trimmedEmail,
+        password,
+        confirm_password: confirmPassword,
+        captcha,
+        terms_id: termsDoc.id,
+        privacy_id: privacyDoc.id,
+        marketing: marketingOptIn,
+        ...(planIntent ? { plan_intent: planIntent } : {}),
+        idempotencyKey: idemKeyRef.current,
+      });
+      const watchToken =
+        typeof regResult.watch_token === "string" ? regResult.watch_token.trim() : "";
+      if (watchToken) {
+        const state: PendingEmailVerifyState = {
+          watchToken,
+          emailMasked: maskEmailForDisplay(trimmedEmail),
+          ...(planIntent ? { planIntent } : {}),
+          ...(safeNext ? { next: safeNext } : {}),
+          createdAt: Date.now(),
+        };
+        savePendingVerifyState(state);
+        setPendingVerify(state);
+        setVerifyExpired(false);
       }
       setSubmitted(true);
     } catch (err) {
@@ -1091,11 +1318,36 @@ function RegisterPage() {
         </div>
       }
     >
-      {submitted ? (
+      {submitted || pendingVerify ? (
         <div className="space-y-4">
-          <Alert tone="ok" title="请查收验证邮件">
-            我们已向您的邮箱发送验证邮件，请打开收件箱点击确认链接。
-          </Alert>
+          {verifyExpired ? (
+            <Alert tone="warn" title="验证等待已过期">
+              当前页面的自动同步监听已过期。如果您已在其他设备完成激活，请直接前往登录；若未收到邮件，请前往邮箱验证页重新发送。
+            </Alert>
+          ) : (
+            <>
+              <Alert tone="ok" title="请查收验证邮件">
+                我们已向{" "}
+                <strong className="font-semibold text-[var(--fg)]">
+                  {pendingVerify?.emailMasked || maskEmailForDisplay(email)}
+                </strong>{" "}
+                发送验证邮件，请打开收件箱点击确认链接。
+              </Alert>
+              <div
+                className="flex items-center gap-2.5 rounded-[10px] border border-[var(--line)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--muted)]"
+                role="status"
+                aria-live="polite"
+              >
+                <span
+                  className="inline-block h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--brand)]"
+                  aria-hidden="true"
+                />
+                <span>
+                  正在等待验证激活（在手机或其他设备点击邮件链接后，本页将自动同步登录）…
+                </span>
+              </div>
+            </>
+          )}
           <p className="lk-caption">
             {isLocalHostname() ? (
               <>
@@ -1105,13 +1357,46 @@ function RegisterPage() {
               "请前往您的邮箱查收验证邮件（若未收到请检查垃圾邮件箱或重新发送）。"
             )}
           </p>
-          <Link
-            to="/verify-email"
-            search={planIntent ? { plan_intent: planIntent } : {}}
-            className="lk-btn lk-btn-secondary w-full no-underline"
-          >
-            前往邮箱验证页
-          </Link>
+          <div className="space-y-2">
+            {verifyExpired ? (
+              <Link
+                to="/login"
+                search={loginLinkSearch}
+                className="lk-btn lk-btn-primary w-full no-underline"
+              >
+                前往登录
+              </Link>
+            ) : null}
+            <Link
+              to="/verify-email"
+              search={
+                (planIntent ?? pendingVerify?.planIntent)
+                  ? { plan_intent: planIntent ?? pendingVerify?.planIntent }
+                  : {}
+              }
+              className="lk-btn lk-btn-secondary w-full no-underline"
+            >
+              前往邮箱验证页
+            </Link>
+            <Button
+              type="button"
+              variant="ghost"
+              fullWidth
+              onClick={() => {
+                clearPendingVerifyState();
+                syncingVerifiedRef.current = false;
+                setPendingVerify(null);
+                setSubmitted(false);
+                setVerifyExpired(false);
+                setError(null);
+                setNotice(null);
+                setCaptchaRefreshKey((k) => k + 1);
+                idemKeyRef.current = createIdempotencyKey();
+              }}
+            >
+              更换邮箱 / 返回重新注册
+            </Button>
+          </div>
         </div>
       ) : registrationClosed ? (
         <div className="space-y-4">
@@ -1383,6 +1668,8 @@ function VerifyEmailPage() {
     setVerifyError(null);
     try {
       await verifyEmailToken(token);
+      clearPendingVerifyState();
+      broadcastEmailVerified();
       setVerified(true);
       const authState = await refreshAuth();
       const dest = resolvePostAuthDestination({
@@ -1626,6 +1913,7 @@ const indexRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", val
 const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: "/login", validateSearch: optLoginSearch, component: LoginPage });
 const registerRoute = createRoute({ getParentRoute: () => rootRoute, path: "/register", validateSearch: optNextSearch, component: RegisterPage });
 const verifyEmailRoute = createRoute({ getParentRoute: () => rootRoute, path: "/verify-email", validateSearch: optVerifySearch, component: VerifyEmailPage });
+const unsubscribeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/unsubscribe", component: UnsubscribePage });
 const forgotPasswordRoute = createRoute({ getParentRoute: () => rootRoute, path: "/forgot-password", component: ForgotPasswordPage });
 const resetPasswordRoute = createRoute({ getParentRoute: () => rootRoute, path: "/reset-password", validateSearch: optTokenSearch, component: ResetPasswordPage });
 const githubCallbackRoute = createRoute({ getParentRoute: () => rootRoute, path: "/auth/github/callback", component: GithubCallbackPage });
@@ -1662,6 +1950,7 @@ const routeTree = rootRoute.addChildren([
   loginRoute,
   registerRoute,
   verifyEmailRoute,
+  unsubscribeRoute,
   forgotPasswordRoute,
   resetPasswordRoute,
   githubCallbackRoute,

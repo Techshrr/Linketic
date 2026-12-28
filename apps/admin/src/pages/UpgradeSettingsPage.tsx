@@ -14,6 +14,7 @@ import {
   Select,
   StatusBadge,
   TextInput,
+  toast,
   useFeedback,
 } from "@linketic/ui";
 import { MetaNote } from "../components/MetaNote";
@@ -85,29 +86,108 @@ interface UpgradeOverviewResponse {
   db_schema_expected: number;
   disk_free_bytes: number;
   helper_configured: boolean;
+  default_github_repo?: string;
   upgrade_config: UpgradeConfigView;
   active_run: UpgradeRun | null;
   recent_runs: UpgradeRun[];
   available_backups: UpgradeBackup[];
 }
 
+interface ReleaseAsset {
+  name: string;
+  browser_download_url: string;
+  size: number;
+}
+
+interface DockerUpgradeCommands {
+  bt: string;
+  onepanel: string;
+  linux: string;
+}
+
 interface UpgradeManifest {
   version: string;
-  target_schema_version: number;
+  target_schema_version?: number;
   channel?: string;
+  published_at?: string;
+  notes?: string;
   changelog_md?: string;
+  release_url?: string;
   download_url?: string;
   sha256?: string;
   released_at?: string;
   min_version?: string;
+  assets?: ReleaseAsset[];
 }
 
 interface CheckUpgradeResponse {
   has_update: boolean;
   current_version: string;
+  source?: "github_release" | "custom_feed" | string;
+  repo?: string;
+  release_url?: string;
   latest: UpgradeManifest | null;
+  docker_upgrade_commands?: DockerUpgradeCommands;
   checked_at: string;
   message?: string;
+}
+
+type DockerCommandTab = "bt" | "onepanel" | "linux";
+
+const DOCKER_TAB_LABELS: Array<{ key: DockerCommandTab; label: string; hint: string }> = [
+  { key: "bt", label: "宝塔面板", hint: "在宝塔「终端」或项目目录中执行" },
+  { key: "onepanel", label: "1Panel 面板", hint: "在 1Panel「主机 → 终端」中执行" },
+  { key: "linux", label: "无面板 Linux Docker", hint: "通过 SSH 登录宿主机后执行" },
+];
+
+function sanitizeTagForPreview(raw?: string): string {
+  const cleaned = (raw ?? "").trim().replace(/[^0-9A-Za-z._-]/g, "");
+  if (!cleaned || cleaned.toLowerCase() === "dev" || cleaned.toLowerCase() === "local") {
+    return "latest";
+  }
+  return cleaned;
+}
+
+function buildFallbackDockerCommands(targetVersion?: string): DockerUpgradeCommands {
+  const tag = sanitizeTagForPreview(targetVersion);
+  const backupLine =
+    'docker compose exec -T postgres pg_dump -U "${POSTGRES_USER:-linketic}" "${POSTGRES_DB:-linketic}" > "backup-$(date +%Y%m%d-%H%M%S).sql"';
+  return {
+    bt: [
+      `# 1. 进入宝塔面板中的 Linketic 部署目录（请替换为实际路径）`,
+      `cd /www/wwwroot/linketic`,
+      `# 2. 备份数据库（保留全部数据卷）`,
+      backupLine,
+      `# 3. 拉取目标镜像（${tag}）并平滑重建容器`,
+      `docker compose pull && docker compose up -d`,
+    ].join("\n"),
+    onepanel: [
+      `# 1. 进入 1Panel 编排目录（请替换为实际路径）`,
+      `cd /opt/1panel/apps/linketic`,
+      `# 2. 备份数据库（保留全部数据卷）`,
+      backupLine,
+      `# 3. 拉取目标镜像（${tag}）并平滑重建容器`,
+      `docker compose pull && docker compose up -d`,
+    ].join("\n"),
+    linux: [
+      `# 1. 进入 docker-compose.yml 所在目录`,
+      `cd /opt/linketic`,
+      `# 2. 备份数据库（保留全部数据卷）`,
+      backupLine,
+      `# 3. 拉取目标镜像（${tag}）并平滑重建容器`,
+      `docker compose pull && docker compose up -d`,
+    ].join("\n"),
+  };
+}
+
+function isSafeExternalUrl(raw?: string): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
 }
 
 interface PreflightCheckItem {
@@ -227,6 +307,8 @@ export function UpgradeSettingsPage() {
   // 在线检查更新
   const [checking, setChecking] = useState(false);
   const [checkResult, setCheckResult] = useState<CheckUpgradeResponse | null>(null);
+  const [dockerTab, setDockerTab] = useState<DockerCommandTab>("bt");
+  const [copiedDockerTab, setCopiedDockerTab] = useState<DockerCommandTab | null>(null);
 
   // 离线上传
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -444,9 +526,49 @@ export function UpgradeSettingsPage() {
   const data = overviewQuery.data;
   const deployMode = (data?.deploy_mode || getRuntimeConfig().deployMode || "native").toLowerCase();
   const isDockerMode = deployMode === "docker";
+  const defaultGithubRepo = data?.default_github_repo?.trim() || "Techshrr/Linketic";
   const schemaMatched = data ? data.db_schema_applied >= data.db_schema_expected : true;
   const activeRunView = runQuery.data ?? data?.active_run ?? data?.recent_runs?.[0] ?? null;
   const activeIsRunning = activeRunView ? ACTIVE_STATES.has(activeRunView.state) : false;
+
+  const fallbackDockerCommands = buildFallbackDockerCommands(
+    checkResult?.latest?.version || data?.version,
+  );
+  const effectiveDockerCommands = checkResult?.docker_upgrade_commands ?? fallbackDockerCommands;
+  const currentDockerCmd = effectiveDockerCommands[dockerTab] || fallbackDockerCommands[dockerTab];
+  const latestNotes = (checkResult?.latest?.notes || checkResult?.latest?.changelog_md || "").trim();
+  const latestReleaseUrl = checkResult?.latest?.release_url || checkResult?.release_url || "";
+  const hasSafeReleaseUrl = isSafeExternalUrl(latestReleaseUrl);
+
+  const handleCopyDockerCommand = async () => {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(currentDockerCmd);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = currentDockerCmd;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      setCopiedDockerTab(dockerTab);
+      toast.show({
+        tone: "ok",
+        title: "升级命令已复制",
+        message: "请在对应终端中核对部署路径后执行。",
+      });
+      window.setTimeout(() => setCopiedDockerTab((prev) => (prev === dockerTab ? null : prev)), 2000);
+    } catch {
+      toast.show({
+        tone: "danger",
+        title: "复制失败",
+        message: "请手动选中命令文本复制。",
+      });
+    }
+  };
 
   return (
     <SettingsLayout
@@ -562,7 +684,7 @@ export function UpgradeSettingsPage() {
                     手动上传升级包
                   </button>
                 </div>
-                {!data.helper_configured ? (
+                {!isDockerMode && !data.helper_configured ? (
                   <StatusBadge tone="warn" label="演练模式可用" dot={false} />
                 ) : null}
               </div>
@@ -599,14 +721,17 @@ export function UpgradeSettingsPage() {
                         )}
                       </Field>
                     </div>
-                    <Field label="HTTPS 发布源地址（Feed URL）" help="服务端严格拦截 HTTP 与内网/环回/元数据地址（防 SSRF）。">
+                    <Field
+                      label="HTTPS 发布源地址（Feed URL）"
+                      help={`留空默认检测官方 GitHub Releases（${defaultGithubRepo}），可按需填写私有 HTTPS 发布源或只读 Token 防限流。服务端严格拦截 HTTP 与内网/环回/元数据地址（防 SSRF）。`}
+                    >
                       {(props) => (
                         <TextInput
                           {...props}
                           disabled={!canEdit}
                           value={feedUrl}
                           onChange={(e) => setFeedUrl(e.target.value)}
-                          placeholder="https://releases.linketic.com/latest.json"
+                          placeholder={`留空默认检测 ${defaultGithubRepo}（或填写私有 HTTPS JSON 源）`}
                         />
                       )}
                     </Field>
@@ -702,34 +827,117 @@ export function UpgradeSettingsPage() {
                     {checkResult?.latest ? (
                       <div className="space-y-3 border-t border-[var(--line)] pt-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="lk-mono text-sm font-semibold text-[var(--fg)]">
-                            目标版本：{checkResult.latest.version}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="lk-mono text-sm font-semibold text-[var(--fg)]">
+                              最新版本：{checkResult.latest.version}
+                            </span>
+                            <StatusBadge
+                              tone={checkResult.has_update ? "brand" : "ok"}
+                              label={checkResult.has_update ? "发现新版本" : "已是最新"}
+                              dot={false}
+                            />
+                            <StatusBadge
+                              tone="neutral"
+                              label={
+                                checkResult.source === "custom_feed"
+                                  ? "自定义发布源"
+                                  : `GitHub Releases${checkResult.repo ? ` · ${checkResult.repo}` : ""}`
+                              }
+                              dot={false}
+                            />
                           </div>
-                          <StatusBadge
-                            tone={checkResult.has_update ? "brand" : "ok"}
-                            label={checkResult.has_update ? "发现新版本" : "已是最新"}
-                            dot={false}
-                          />
+                          {hasSafeReleaseUrl ? (
+                            <a
+                              href={latestReleaseUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-xs font-medium text-[var(--brand)] no-underline hover:underline"
+                            >
+                              查看 GitHub Release ↗
+                            </a>
+                          ) : null}
                         </div>
-                        <div className="lk-mono text-xs text-[var(--muted)]">
-                          目标 Schema v{checkResult.latest.target_schema_version}
-                          {checkResult.latest.sha256 ? ` · SHA-256 ${checkResult.latest.sha256.slice(0, 16)}…` : ""}
+                        <div className="lk-mono flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--muted)]">
+                          <span>当前版本：{checkResult.current_version || data.version}</span>
+                          {checkResult.latest.target_schema_version ? (
+                            <span>目标 Schema v{checkResult.latest.target_schema_version}</span>
+                          ) : null}
+                          {checkResult.latest.published_at || checkResult.latest.released_at ? (
+                            <span>
+                              发布于 {formatTime(checkResult.latest.published_at || checkResult.latest.released_at)}
+                            </span>
+                          ) : null}
+                          {checkResult.latest.sha256 ? (
+                            <span>SHA-256 {checkResult.latest.sha256.slice(0, 16)}…</span>
+                          ) : null}
                         </div>
-                        {checkResult.latest.changelog_md ? (
-                          <pre className="max-h-40 overflow-y-auto rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] p-3 font-sans text-xs whitespace-pre-wrap text-[var(--fg)]">
-                            {checkResult.latest.changelog_md}
-                          </pre>
-                        ) : null}
+                        {latestNotes ? (
+                          <div className="max-h-48 overflow-y-auto rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] p-3.5 text-xs leading-relaxed whitespace-pre-wrap text-[var(--fg)]">
+                            {latestNotes}
+                          </div>
+                        ) : (
+                          <p className="text-xs text-[var(--muted)]">该版本未附带更新摘要，可点击右上角查看完整发行说明。</p>
+                        )}
                       </div>
                     ) : (
                       <p className="text-xs leading-relaxed text-[var(--muted)]">
-                        {data.helper_configured
-                          ? "点击「立即检查更新」拉取最新清单；无公网源时可直接切换至「手动上传升级包」。"
-                          : "当前节点未配置 UPGRADE_HELPER_CMD，不可执行真实二进制替换；您可以先发起「演练升级流程（Dry-run）」验证状态机与审计日志。"}
+                        留空自定义发布源时，点击「立即检查更新」将默认检测官方 GitHub Releases（
+                        <span className="lk-mono font-medium text-[var(--fg)]">{defaultGithubRepo}</span>
+                        ）；可按需填写私有 HTTPS 发布源或只读 Token 防限流。
                       </p>
                     )}
 
-                    {canEdit ? (
+                    {isDockerMode ? (
+                      <div className="space-y-3 rounded-[10px] border border-[var(--line)] bg-[var(--surface-subtle)] p-4">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="space-y-0.5">
+                            <h3 className="text-sm font-semibold text-[var(--fg)]">
+                              Docker 保留数据一键升级命令
+                            </h3>
+                            <p className="text-xs leading-relaxed text-[var(--muted)]">
+                              容器环境默认不挂载 docker.sock，升级命令会自动备份数据库并保留全部数据卷。
+                            </p>
+                          </div>
+                          <StatusBadge
+                            tone={checkResult?.docker_upgrade_commands ? "ok" : "neutral"}
+                            label={checkResult?.docker_upgrade_commands ? "已按检测结果生成" : "预览命令"}
+                            dot={false}
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="lk-segmented lk-segmented-sm" role="tablist" aria-label="Docker 部署方式">
+                            {DOCKER_TAB_LABELS.map((item) => (
+                              <button
+                                key={item.key}
+                                type="button"
+                                role="tab"
+                                aria-selected={dockerTab === item.key}
+                                className="lk-segmented-item"
+                                onClick={() => setDockerTab(item.key)}
+                              >
+                                {item.label}
+                              </button>
+                            ))}
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => void handleCopyDockerCommand()}
+                          >
+                            {copiedDockerTab === dockerTab ? "已复制命令" : "一键复制命令"}
+                          </Button>
+                        </div>
+
+                        <pre className="lk-mono max-h-56 overflow-x-auto overflow-y-auto rounded-[8px] border border-[var(--line)] bg-[var(--surface)] p-3.5 text-xs leading-relaxed text-[var(--fg)]">
+                          {currentDockerCmd}
+                        </pre>
+                        <p className="text-[11.5px] text-[var(--muted)]">
+                          {DOCKER_TAB_LABELS.find((t) => t.key === dockerTab)?.hint}。执行前请确认当前路径与 <code className="lk-mono">docker-compose.yml</code> 位置一致。
+                        </p>
+                      </div>
+                    ) : canEdit ? (
                       <div className="flex flex-wrap items-center gap-3">
                         <Button
                           type="button"
@@ -750,16 +958,7 @@ export function UpgradeSettingsPage() {
                         >
                           演练升级流程（Dry-run）
                         </Button>
-                        {isDockerMode ? (
-                          <Button
-                            type="button"
-                            variant="primary"
-                            disabled
-                            title="容器部署模式已禁用宿主机升级执行，请通过宝塔 / 1Panel / Docker Compose 更新镜像"
-                          >
-                            开始真实升级（容器模式已禁用）
-                          </Button>
-                        ) : data.helper_configured && checkResult?.has_update && checkResult.latest ? (
+                        {data.helper_configured && checkResult?.has_update && checkResult.latest ? (
                           <Button
                             type="button"
                             variant="primary"

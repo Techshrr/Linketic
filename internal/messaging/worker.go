@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/linketic/linketic/internal/adapter/mail"
@@ -32,11 +34,13 @@ type MailPayload struct {
 
 // Worker 处理事务发件箱中的邮件投递任务。
 type Worker struct {
-	Pool           *pgxpool.Pool
-	Sender         mail.Sender
-	SenderResolver func(ctx context.Context) (mail.Sender, string, error)
-	Cipher         *crypto.Cipher
-	Logger         *slog.Logger
+	Pool              *pgxpool.Pool
+	Sender            mail.Sender
+	SenderResolver    func(ctx context.Context) (mail.Sender, string, error)
+	Cipher            *crypto.Cipher
+	AppOrigin         string
+	UnsubscribeSecret []byte
+	Logger            *slog.Logger
 }
 
 // recordMailAuditState 幂等写入或更新 mail_messages 审计状态（绝不覆盖已 sent 记录）。
@@ -78,16 +82,45 @@ func (w *Worker) HandleOutbox(ctx context.Context, rec outbox.Record) error {
 	}
 	toAddr := strings.TrimSpace(string(toPlain))
 
-	// 检查退信/投诉抑制名单
-	var suppressed bool
-	_ = w.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM suppressions WHERE recipient_digest = $1)`, rdBytes).Scan(&suppressed)
+	unsubCategory, isOptional := OptionalCategoryForTemplate(p.TemplateKey)
+
+	// 检查退信/投诉与可选邮件退订抑制名单：
+	// - 硬退信/投诉（category != optional_unsubscribe）阻断全部邮件；
+	// - optional_unsubscribe 仅阻断可选通知模板，绝不阻断必要安全/账号/扣款/法律邮件。
+	var supCategory string
+	supErr := w.Pool.QueryRow(ctx, `SELECT category FROM suppressions WHERE recipient_digest = $1`, rdBytes).Scan(&supCategory)
 	msgID := id.NewV7()
 	if parsed, err := uuid.Parse(p.MailID); err == nil {
 		msgID = parsed
 	}
-	if suppressed {
-		w.recordMailAuditState(ctx, msgID, p.TemplateKey, rcBytes, rdBytes, rec.BusinessKey, "suppressed", "")
-		return nil
+	if supErr == nil {
+		if supCategory != SuppressionCategoryOptionalUnsubscribe || isOptional {
+			w.recordMailAuditState(ctx, msgID, p.TemplateKey, rcBytes, rdBytes, rec.BusinessKey, "suppressed", "")
+			return nil
+		}
+	}
+
+	// 对可选通知模板，若收件人对应注册用户则复核其最新 notification_preferences
+	// 例外：welcome 属于账号激活后的一次性欢迎邮件，默认未开启 product_updates 时不得拦截，
+	// 但仍保留 product_updates 退订链接与 RFC 8058 一键退订头，且仍受 suppressions 约束。
+	if isOptional && p.TemplateKey != "welcome" {
+		var userID uuid.UUID
+		uErr := w.Pool.QueryRow(ctx, `
+			SELECT user_id
+			FROM user_emails
+			WHERE retired_at IS NULL AND sha256(convert_to(email_key, 'UTF8')) = $1
+			ORDER BY is_primary DESC, verified_at DESC NULLS LAST, id ASC
+			LIMIT 1
+		`, rdBytes).Scan(&userID)
+		if uErr == nil {
+			allowed, prefErr := ShouldSendOptional(ctx, w.Pool, userID, unsubCategory)
+			if prefErr == nil && !allowed {
+				w.recordMailAuditState(ctx, msgID, p.TemplateKey, rcBytes, rdBytes, rec.BusinessKey, "suppressed", "")
+				return nil
+			}
+		} else if !errors.Is(uErr, pgx.ErrNoRows) {
+			return fmt.Errorf("lookup_mail_user_failed: %w", uErr)
+		}
 	}
 
 	// 动态解析后台最新邮件通道与覆盖模板：若注入了 SenderResolver，解析失败严禁回落启动 w.Sender！
@@ -147,15 +180,25 @@ func (w *Worker) HandleOutbox(ctx context.Context, rec outbox.Record) error {
 		return nil
 	}
 
-	sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	providerRef, err := activeSender.Send(sendCtx, mail.Message{
+	outMsg := mail.Message{
 		TemplateKey: p.TemplateKey,
 		To:          toAddr,
 		ActionURL:   p.ActionURL,
 		Vars:        p.Vars,
 		MessageID:   msgID.String(),
-	})
+	}
+	if isOptional && strings.TrimSpace(w.AppOrigin) != "" && len(w.UnsubscribeSecret) > 0 {
+		if tok := SignUnsubscribeToken(w.UnsubscribeSecret, rdBytes, unsubCategory, time.Now().UTC()); tok != "" {
+			base := strings.TrimRight(strings.TrimSpace(w.AppOrigin), "/")
+			escapedTok := url.QueryEscape(tok)
+			outMsg.UnsubscribeURL = base + "/unsubscribe?token=" + escapedTok
+			outMsg.OneClickUnsubscribeURL = base + "/api/v1/mail/unsubscribe?token=" + escapedTok
+		}
+	}
+
+	sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	providerRef, err := activeSender.Send(sendCtx, outMsg)
 	if err != nil {
 		if errors.Is(err, mail.ErrRealEmailDisabled) {
 			w.recordMailAuditState(ctx, msgID, p.TemplateKey, rcBytes, rdBytes, rec.BusinessKey, "suppressed", "blocked:env_guard:"+msgID.String())

@@ -84,6 +84,9 @@ interface GeneralSettingsData {
   maintenance_message: string;
   min_password_length: number;
   closure_cooling_days: number;
+  super_admin_idle_minutes?: number;
+  staff_idle_minutes?: number;
+  staff_session_ttl_hours?: number;
   auth_mode: string;
   google_enabled: boolean;
   google_client_id: string;
@@ -124,6 +127,9 @@ export function GeneralSettingsPage() {
   const [maintenanceMessage, setMaintenanceMessage] = useState("");
   const [minPasswordLength, setMinPasswordLength] = useState("8");
   const [closureCoolingDays, setClosureCoolingDays] = useState("30");
+  const [superAdminIdleMinutes, setSuperAdminIdleMinutes] = useState("60");
+  const [staffIdleMinutes, setStaffIdleMinutes] = useState("30");
+  const [staffSessionTtlHours, setStaffSessionTtlHours] = useState("8");
   const [authMode, setAuthMode] = useState("local_fixture");
   const [googleEnabled, setGoogleEnabled] = useState(false);
   const [googleClientId, setGoogleClientId] = useState("");
@@ -161,6 +167,9 @@ export function GeneralSettingsPage() {
     setMaintenanceMessage(d.maintenance_message ?? "");
     setMinPasswordLength(String(d.min_password_length || 8));
     setClosureCoolingDays(String(d.closure_cooling_days || 30));
+    setSuperAdminIdleMinutes(String(d.super_admin_idle_minutes ?? 60));
+    setStaffIdleMinutes(String(d.staff_idle_minutes ?? 30));
+    setStaffSessionTtlHours(String(d.staff_session_ttl_hours ?? 8));
     setAuthMode(d.auth_mode);
     setGoogleEnabled(d.google_enabled);
     setGoogleClientId(d.google_client_id);
@@ -177,6 +186,27 @@ export function GeneralSettingsPage() {
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     if (!canEdit) return;
+    const superIdle = Number(superAdminIdleMinutes);
+    const staffIdle = Number(staffIdleMinutes);
+    const ttlHours = Number(staffSessionTtlHours);
+
+    if (!Number.isInteger(superIdle) || superIdle < 15 || superIdle > 480) {
+      setFeedback({ tone: "danger", text: "超级管理员空闲离线时长须为 15–480 之间的整数（分钟）。" });
+      return;
+    }
+    if (!Number.isInteger(staffIdle) || staffIdle < 15 || staffIdle > 240) {
+      setFeedback({ tone: "danger", text: "普通员工空闲离线时长须为 15–240 之间的整数（分钟）。" });
+      return;
+    }
+    if (staffIdle > superIdle) {
+      setFeedback({ tone: "danger", text: "普通员工空闲离线时长不得超过超级管理员空闲离线时长。" });
+      return;
+    }
+    if (!Number.isInteger(ttlHours) || ttlHours < 2 || ttlHours > 72) {
+      setFeedback({ tone: "danger", text: "会话最长有效时长须为 2–72 之间的整数（小时）。" });
+      return;
+    }
+
     setSaving(true);
     setFeedback(null);
     try {
@@ -195,6 +225,9 @@ export function GeneralSettingsPage() {
         maintenance_message: maintenanceMessage.trim(),
         min_password_length: Number(minPasswordLength) || 8,
         closure_cooling_days: Number(closureCoolingDays) || 30,
+        super_admin_idle_minutes: superIdle,
+        staff_idle_minutes: staffIdle,
+        staff_session_ttl_hours: ttlHours,
         auth_mode: authMode,
         google_enabled: googleEnabled,
         google_client_id: googleClientId.trim(),
@@ -342,6 +375,71 @@ export function GeneralSettingsPage() {
                       className="mt-0.5 h-4 w-4 accent-[var(--brand)]"
                     />
                   </label>
+                </div>
+              </div>
+
+              <div className="space-y-4 p-6">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-[var(--fg)]">后台会话与离线策略</h2>
+                    <p className="mt-0.5 text-xs text-[var(--muted)]">按角色分级控制运营后台无操作自动离线时间与单次登录最长有效期。</p>
+                  </div>
+                  {!canEdit ? (
+                    <StatusBadge tone="neutral" label="仅超级管理员可调整会话策略" dot={false} />
+                  ) : null}
+                </div>
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <Field
+                    label="超管空闲离线（分钟）"
+                    help="默认 60 分钟，允许范围 15–480 分钟。"
+                  >
+                    {(props) => (
+                      <TextInput
+                        {...props}
+                        type="number"
+                        min="15"
+                        max="480"
+                        step="1"
+                        disabled={!canEdit}
+                        value={superAdminIdleMinutes}
+                        onChange={(e) => setSuperAdminIdleMinutes(e.target.value)}
+                      />
+                    )}
+                  </Field>
+                  <Field
+                    label="员工空闲离线（分钟）"
+                    help="默认 30 分钟，范围 15–240 分钟，且不超过超管。"
+                  >
+                    {(props) => (
+                      <TextInput
+                        {...props}
+                        type="number"
+                        min="15"
+                        max="240"
+                        step="1"
+                        disabled={!canEdit}
+                        value={staffIdleMinutes}
+                        onChange={(e) => setStaffIdleMinutes(e.target.value)}
+                      />
+                    )}
+                  </Field>
+                  <Field
+                    label="会话最长有效（小时）"
+                    help="默认 8 小时，允许范围 2–72 小时，到期需重登。"
+                  >
+                    {(props) => (
+                      <TextInput
+                        {...props}
+                        type="number"
+                        min="2"
+                        max="72"
+                        step="1"
+                        disabled={!canEdit}
+                        value={staffSessionTtlHours}
+                        onChange={(e) => setStaffSessionTtlHours(e.target.value)}
+                      />
+                    )}
+                  </Field>
                 </div>
               </div>
 
@@ -630,6 +728,14 @@ export function GeneralSettingsPage() {
                   <div className="flex items-center justify-between py-2">
                     <dt className="text-[var(--muted)]">注销冷静期</dt>
                     <dd className="lk-tabular font-medium text-[var(--fg)]">{closureCoolingDays || "30"} 天</dd>
+                  </div>
+                  <div className="flex items-center justify-between py-2">
+                    <dt className="text-[var(--muted)]">超管 / 员工空闲离线</dt>
+                    <dd className="lk-tabular font-medium text-[var(--fg)]">{superAdminIdleMinutes || "60"} / {staffIdleMinutes || "30"} 分钟</dd>
+                  </div>
+                  <div className="flex items-center justify-between py-2">
+                    <dt className="text-[var(--muted)]">后台会话上限</dt>
+                    <dd className="lk-tabular font-medium text-[var(--fg)]">{staffSessionTtlHours || "8"} 小时</dd>
                   </div>
                   <div className="flex items-center justify-between py-2">
                     <dt className="text-[var(--muted)]">第三方 OAuth</dt>

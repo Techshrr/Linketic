@@ -687,7 +687,13 @@ func (s *Service) HandleCustomerTicketComment(w http.ResponseWriter, r *http.Req
 			}
 		}
 		if _, err := pgtx.Exec(r.Context(), `
-			UPDATE tickets SET status = $2, version = version + 1, updated_at = now() WHERE id = $1
+			UPDATE tickets
+			SET status = $2,
+			    waiting_customer_since = NULL,
+			    reply_reminder_sent_at = NULL,
+			    version = version + 1,
+			    updated_at = now()
+			WHERE id = $1
 		`, tid, newStatus); err != nil {
 			return err
 		}
@@ -1343,12 +1349,14 @@ func (s *Service) HandleTransitionStaffTicket(w http.ResponseWriter, r *http.Req
 		if action == "close" {
 			if _, err := pgtx.Exec(r.Context(), `
 				UPDATE tickets SET status = $2, decision_note = COALESCE(NULLIF($3, ''), decision_note),
+				    waiting_customer_since = NULL,
 				    closed_at = now(), version = version + 1, updated_at = now()
 				WHERE id = $1
 			`, tid, newStatus, note); err != nil {
 				return err
 			}
 		} else {
+			startWaitingCustomer := action == "resolve" && userID != nil
 			if _, err := pgtx.Exec(r.Context(), `
 				UPDATE tickets
 				SET status = $2,
@@ -1356,11 +1364,13 @@ func (s *Service) HandleTransitionStaffTicket(w http.ResponseWriter, r *http.Req
 				    approved_by_staff_id = CASE WHEN $5 THEN $6 ELSE approved_by_staff_id END,
 				    assigned_staff_id = COALESCE(assigned_staff_id, $6),
 				    decision_note = COALESCE(NULLIF($3, ''), decision_note),
+				    waiting_customer_since = CASE WHEN $7 THEN now() ELSE waiting_customer_since END,
+				    reply_reminder_sent_at = CASE WHEN $7 THEN NULL ELSE reply_reminder_sent_at END,
 				    closed_at = CASE WHEN $2 = 'open' THEN NULL ELSE closed_at END,
 				    version = version + 1,
 				    updated_at = now()
 				WHERE id = $1
-			`, tid, newStatus, note, setSubmitted, setApproved, p.StaffID); err != nil {
+			`, tid, newStatus, note, setSubmitted, setApproved, p.StaffID, startWaitingCustomer); err != nil {
 				return err
 			}
 		}
@@ -1475,8 +1485,21 @@ func (s *Service) HandleStaffTicketComment(w http.ResponseWriter, r *http.Reques
 		if err != nil {
 			return err
 		}
-		if _, err := pgtx.Exec(r.Context(), `UPDATE tickets SET version = version + 1, updated_at = now() WHERE id = $1`, tid); err != nil {
-			return err
+		if !input.Internal && userID != nil {
+			if _, err := pgtx.Exec(r.Context(), `
+				UPDATE tickets
+				SET waiting_customer_since = now(),
+				    reply_reminder_sent_at = NULL,
+				    version = version + 1,
+				    updated_at = now()
+				WHERE id = $1
+			`, tid); err != nil {
+				return err
+			}
+		} else {
+			if _, err := pgtx.Exec(r.Context(), `UPDATE tickets SET version = version + 1, updated_at = now() WHERE id = $1`, tid); err != nil {
+				return err
+			}
 		}
 		notifyReplied := true
 		if s.Settings != nil {

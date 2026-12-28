@@ -104,11 +104,13 @@ func main() {
 
 	settingsSvc := settings.NewService(pool, cipher, cfg)
 	mailWorker := &messaging.Worker{
-		Pool:           pool,
-		Sender:         mailSender,
-		SenderResolver: settingsSvc.ResolveSender,
-		Cipher:         cipher,
-		Logger:         logger,
+		Pool:              pool,
+		Sender:            mailSender,
+		SenderResolver:    settingsSvc.ResolveSender,
+		Cipher:            cipher,
+		AppOrigin:         cfg.AppOrigin,
+		UnsubscribeSecret: messaging.DeriveUnsubscribeSecret(cfg.FieldEncryptionKey),
+		Logger:            logger,
 	}
 	modWorker := &moderation.Worker{
 		Pool:            pool,
@@ -223,6 +225,13 @@ func main() {
 		AppOrigin: cfg.AppOrigin,
 		Logger:    logger,
 	}
+	ticketLifecycleWorker := &moderation.TicketLifecycleWorker{
+		Pool:      pool,
+		Cipher:    cipher,
+		Settings:  settingsSvc,
+		AppOrigin: cfg.AppOrigin,
+		Logger:    logger,
+	}
 
 	// 启动 outbox 异步消费循环（每 300ms 轮询一次，FOR UPDATE SKIP LOCKED 短租约）
 	go runOutboxLoop(ctx, pool, mailWorker, modWorker, batchWorker, domainWorker, fileWorker, csvWorker, bioWorker, billingReconciler, exportWorker, logger)
@@ -231,6 +240,7 @@ func main() {
 	go runDomainCertCheckLoop(ctx, domainCertChecker, logger)
 	go runPrivacyCloseLoop(ctx, privacyCloser, logger)
 	go runPrivacyExportLoop(ctx, exportWorker, logger)
+	go runTicketLifecycleLoop(ctx, ticketLifecycleWorker, logger)
 
 	checks := []httpapi.DependencyCheck{
 		{
@@ -545,6 +555,41 @@ func runPrivacyExportLoop(ctx context.Context, exportW *privacy.ExportWorker, lo
 				}
 			} else if n > 0 {
 				logger.Info("定时已清理过期个人数据导出文件", slog.Int("count", n))
+			}
+		}
+	}
+}
+
+func runTicketLifecycleLoop(ctx context.Context, w *moderation.TicketLifecycleWorker, logger *slog.Logger) {
+	// 启动 10 秒后首轮巡检，之后每 1 分钟巡检一次
+	timer := time.NewTimer(10 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-timer.C:
+		if reminded, closed, err := w.ProcessOnce(ctx); err != nil {
+			if ctx.Err() == nil {
+				logger.Warn("启动执行工单生命周期巡检失败", slog.String("error", err.Error()))
+			}
+		} else if reminded > 0 || closed > 0 {
+			logger.Info("启动执行工单生命周期巡检", slog.Int("reminded", reminded), slog.Int("closed", closed))
+		}
+	}
+
+	ticker := time.NewTicker(1 * time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if reminded, closed, err := w.ProcessOnce(ctx); err != nil {
+				if ctx.Err() == nil {
+					logger.Warn("定时执行工单生命周期巡检失败", slog.String("error", err.Error()))
+				}
+			} else if reminded > 0 || closed > 0 {
+				logger.Info("定时执行工单生命周期巡检", slog.Int("reminded", reminded), slog.Int("closed", closed))
 			}
 		}
 	}

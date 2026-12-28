@@ -40,7 +40,7 @@ func (s *Service) HandleUploadBrandAsset(w http.ResponseWriter, r *http.Request)
 	}
 	slot := strings.TrimSpace(chi.URLParam(r, "slot"))
 	if !settings.IsValidBrandAssetSlot(slot) {
-		httpapi.WriteBadRequest(w, r, "不支持的品牌资产槽位，仅支持 logo_light、logo_dark、favicon 或 og_image。", nil)
+		httpapi.WriteBadRequest(w, r, "不支持的品牌资产槽位，仅支持 logo_light、logo_dark、favicon、og_image、footer_qr_1 或 footer_qr_2。", nil)
 		return
 	}
 
@@ -90,7 +90,7 @@ func (s *Service) HandleDeleteBrandAsset(w http.ResponseWriter, r *http.Request)
 	}
 	slot := strings.TrimSpace(chi.URLParam(r, "slot"))
 	if !settings.IsValidBrandAssetSlot(slot) {
-		httpapi.WriteBadRequest(w, r, "不支持的品牌资产槽位。", nil)
+		httpapi.WriteBadRequest(w, r, "不支持的品牌资产槽位，仅支持 logo_light、logo_dark、favicon、og_image、footer_qr_1 或 footer_qr_2。", nil)
 		return
 	}
 	deleted, err := s.Settings.DeleteBrandAsset(r.Context(), slot)

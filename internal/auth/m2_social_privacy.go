@@ -17,6 +17,7 @@ import (
 	"github.com/linketic/linketic/internal/adapter/oauth"
 	"github.com/linketic/linketic/internal/adapter/storage"
 	"github.com/linketic/linketic/internal/httpapi"
+	"github.com/linketic/linketic/internal/messaging"
 	"github.com/linketic/linketic/internal/platform/crypto"
 	"github.com/linketic/linketic/internal/platform/httpx"
 	"github.com/linketic/linketic/internal/platform/id"
@@ -712,7 +713,7 @@ func (s *Service) HandleGetPreferences(w http.ResponseWriter, r *http.Request) {
 	err := s.Pool.QueryRow(r.Context(), `SELECT optional_categories FROM notification_preferences WHERE user_id = $1`, p.UserID).Scan(&cats)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// 未自定义偏好时返回产品默认开启的可选类别（与 messaging.ShouldSendOptional 保持一致）
-		cats = []string{"resource_moderation", "workspace_invite"}
+		cats = messaging.DefaultOptionalCategoriesCopy()
 	} else if cats == nil {
 		cats = []string{}
 	}
@@ -739,15 +740,29 @@ func (s *Service) HandleUpdatePreferences(w http.ResponseWriter, r *http.Request
 	if input.Categories == nil {
 		input.Categories = []string{}
 	}
+	filtered := make([]string, 0, len(input.Categories))
+	seen := make(map[string]struct{}, len(input.Categories))
+	for _, raw := range input.Categories {
+		cat := strings.TrimSpace(raw)
+		if !messaging.IsValidOptionalCategory(cat) {
+			httpapi.WriteBadRequest(w, r, "包含不支持的通知偏好分类："+cat, map[string]string{"categories": "仅允许保存平台支持的通知分类"})
+			return
+		}
+		if _, exists := seen[cat]; exists {
+			continue
+		}
+		seen[cat] = struct{}{}
+		filtered = append(filtered, cat)
+	}
 	if _, err := s.Pool.Exec(r.Context(), `
 		INSERT INTO notification_preferences (user_id, optional_categories, updated_at)
 		VALUES ($1, $2, now())
 		ON CONFLICT (user_id) DO UPDATE SET optional_categories = EXCLUDED.optional_categories, updated_at = now()
-	`, p.UserID, input.Categories); err != nil {
+	`, p.UserID, filtered); err != nil {
 		httpapi.WriteInternal(w, r)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"categories": input.Categories})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"categories": filtered})
 }
 
 // PreferenceInput 对应 Preference。

@@ -1,9 +1,9 @@
-# Linketic 40 套简体中文邮件模板触发与投递对照表
+# Linketic 42 套简体中文邮件模板触发与投递对照表
 
-> 更新日期：2026-12-27（分支 `release/v1.1.4`）。本表以 `product/mail/catalog.json`（全部 40 个模板键）与 `internal/` 非测试源码实际 `outbox.Enqueue(topic="mail.send")` 调用点为唯一事实依据。
+> 更新日期：2026-12-28（分支 `v1.2.6`）。本表以 `product/mail/catalog.json`（全部 42 个模板键）与 `internal/` 非测试源码实际 `outbox.Enqueue(topic="mail.send")` 调用点为唯一事实依据。
 >
 > **状态口径**：
-> - **已触发（39 套）**：业务链路或 Worker 定时任务中存在真实 `outbox (topic="mail.send")` 入队调用（含可选通知偏好校验与幂等业务键），下方附精确 `file:line`。
+> - **已触发（41 套）**：业务链路或 Worker 定时任务中存在真实 `outbox (topic="mail.send")` 入队调用（含可选通知偏好校验与幂等业务键），下方附精确 `file:line`。
 > - **人工广播（1 套）**：`policy` 默认关闭，**仅当**超级管理员在保存法律文档时同时勾选「正式发布」与「通知活跃已验证用户」（`published=true && notify_users=true`）才触发群发。
 > - **未来功能/人工办理（0 套）**：原 `export` 已于 v1.1.4 接通异步个人数据自助导出 Worker（`internal/privacy/export_worker.go:762`），仅在导出完成后单次发送含站内登录入口与期限的通知邮件（无附件、无直链）。
 >
@@ -49,13 +49,16 @@
 | 36 | `closing` | privacy | **已触发** | `internal/auth/m2_social_privacy.go:867`（`HandlePrivacyRequest` `kind=close` 同事务入队） | 必要事务 |
 | 37 | `closed` | privacy | **已触发** | `internal/moderation/privacy_closer.go:102`, `internal/staff/m7_handlers.go:724` | 必要事务 |
 | 38 | `ticket_created` | account | **已触发** | `internal/staff/tickets.go:562` | 抑制列表保护 |
-| 39 | `ticket_replied` | account | **已触发** | `internal/staff/tickets.go:1488` | 抑制列表保护 |
-| 40 | `ticket_resolved` | account | **已触发** | `internal/staff/tickets.go:1390` | 抑制列表保护 |
+| 39 | `ticket_replied` | account | **已触发** | `internal/staff/tickets.go:1511` | 抑制列表保护 |
+| 40 | `ticket_resolved` | account | **已触发** | `internal/staff/tickets.go:1400` | 抑制列表保护 |
+| 41 | `ticket_reply_reminder` | account | **已触发** | `internal/moderation/ticket_lifecycle.go:429`（Worker 每分钟巡检，等待客户回复超时单次提醒） | 抑制列表保护 |
+| 42 | `ticket_auto_closed` | account | **已触发** | `internal/moderation/ticket_lifecycle.go:265`（Worker 每分钟巡检，超期自动关闭工单通知） | 抑制列表保护 |
 
-- **源码实证统计**：合计 **40 套**（与 `product/mail/catalog.json` 键集合完全一致）；其中 **39 套**业务/定时自动触发，**1 套**超管显式人工广播（`policy`，默认关闭），**0 套**未来功能。
+- **源码实证统计**：合计 **42 套**（与 `product/mail/catalog.json` 键集合完全一致）；其中 **41 套**业务/定时自动触发，**1 套**超管显式人工广播（`policy`，默认关闭），**0 套**未来功能。
 - **测试证据**：
   - `internal/messaging/templates_test.go`（`TestAll40ChineseMailTemplates`、`TestSESCallbackSuppressionAndDedup`）
-  - `internal/messaging/mail_matrix_evidence_test.go`（`TestMailTemplateQueueEvidence`：校验 40 键覆盖、39+1+0 口径、40 套引用源码真实性、中文渲染及 `outbox` → `messaging.Worker` → 本地 Mailpit 投递）
+  - `internal/messaging/mail_matrix_evidence_test.go`（`TestMailTemplateQueueEvidence`：校验 42 键覆盖、41+1+0 口径、42 套引用源码真实性、中文渲染及 `outbox` → `messaging.Worker` → 本地 Mailpit 投递）
+  - `internal/moderation/ticket_lifecycle_test.go`（工单未回复提醒与自动关闭全链路集成测试）
   - `internal/messaging/mail_guard_test.go`（邮件关闭/异常/重启/重试/DB 读失败 0 外发、恢复开关不重放旧件）
   - `internal/privacy/export_test.go`（导出全链路触发单次 `export` 邮件）
   - `internal/billing/mail_hooks_test.go`（`TestBillingMailHooksAndMailpit`）

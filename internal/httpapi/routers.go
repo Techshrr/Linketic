@@ -21,6 +21,7 @@ type AuthHandlers interface {
 	HandleListPolicies(w http.ResponseWriter, r *http.Request)
 	HandleRegister(w http.ResponseWriter, r *http.Request)
 	HandleVerifyEmail(w http.ResponseWriter, r *http.Request)
+	HandleCheckEmailVerifyStatus(w http.ResponseWriter, r *http.Request)
 	HandleResendVerification(w http.ResponseWriter, r *http.Request)
 	HandleLogin(w http.ResponseWriter, r *http.Request)
 	HandleLogout(w http.ResponseWriter, r *http.Request)
@@ -310,6 +311,7 @@ type RouterDeps struct {
 	Analytics           AnalyticsHandlers
 	Billing             BillingHandlers
 	SESCallback         http.Handler
+	MailUnsubscribe     http.HandlerFunc
 	Reports             ReportHandlers
 	Staff               StaffHandlers
 	EdgeSlug            http.HandlerFunc
@@ -455,7 +457,11 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 			}
 			api.Post("/auth/register", deps.Auth.HandleRegister)
 			api.Post("/auth/email/verify", deps.Auth.HandleVerifyEmail)
+			api.Post("/auth/email/verify-status", deps.Auth.HandleCheckEmailVerifyStatus)
 			api.Post("/auth/email/resend", deps.Auth.HandleResendVerification)
+			if deps.MailUnsubscribe != nil {
+				api.Post("/mail/unsubscribe", deps.MailUnsubscribe)
+			}
 			api.Post("/auth/login", deps.Auth.HandleLogin)
 			api.Post("/auth/logout", deps.Auth.HandleLogout)
 			api.Post("/auth/password/forgot", deps.Auth.HandleForgotPassword)

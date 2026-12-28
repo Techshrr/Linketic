@@ -373,40 +373,50 @@ func (s *Service) SaveSecurity(ctx context.Context, v SecurityValue, webRiskKey,
 // --- 9. Operations & Tickets Settings ---
 
 type OperationsValue struct {
-	TicketsEnabled         bool   `json:"tickets_enabled"`
-	TicketsRateLimitPer10m int    `json:"tickets_rate_limit_per_10m"`
-	TicketsDefaultPriority string `json:"tickets_default_priority"` // low | normal | high | urgent
-	TicketsDefaultStaffID  string `json:"tickets_default_staff_id"`
-	TicketsAutoCloseDays   int    `json:"tickets_auto_close_days"`
-	TicketsNotifyCreated   bool   `json:"tickets_notify_created"`
-	TicketsNotifyReplied   bool   `json:"tickets_notify_replied"`
-	TicketsNotifyResolved  bool   `json:"tickets_notify_resolved"`
-	TrashRetentionDays     int    `json:"trash_retention_days"`
-	AnalyticsRetentionDays int    `json:"analytics_retention_days"`
-	AuditRetentionDays     int    `json:"audit_retention_days"`
+	TicketsEnabled          bool   `json:"tickets_enabled"`
+	TicketsRateLimitPer10m  int    `json:"tickets_rate_limit_per_10m"`
+	TicketsDefaultPriority  string `json:"tickets_default_priority"` // low | normal | high | urgent
+	TicketsDefaultStaffID   string `json:"tickets_default_staff_id"`
+	TicketsAutoCloseEnabled bool   `json:"tickets_auto_close_enabled"`
+	TicketsAutoCloseDays    int    `json:"tickets_auto_close_days"`
+	TicketsReminderEnabled  bool   `json:"tickets_reminder_enabled"`
+	TicketsReminderHours    int    `json:"tickets_reminder_hours"`
+	TicketsNotifyCreated    bool   `json:"tickets_notify_created"`
+	TicketsNotifyReplied    bool   `json:"tickets_notify_replied"`
+	TicketsNotifyResolved   bool   `json:"tickets_notify_resolved"`
+	TicketsNotifyAutoClosed bool   `json:"tickets_notify_auto_closed"`
+	TrashRetentionDays      int    `json:"trash_retention_days"`
+	AnalyticsRetentionDays  int    `json:"analytics_retention_days"`
+	AuditRetentionDays      int    `json:"audit_retention_days"`
 }
 
 func (s *Service) defaultOperations() OperationsValue {
 	return OperationsValue{
-		TicketsEnabled:         true,
-		TicketsRateLimitPer10m: 15,
-		TicketsDefaultPriority: "normal",
-		TicketsAutoCloseDays:   7,
-		TicketsNotifyCreated:   true,
-		TicketsNotifyReplied:   true,
-		TicketsNotifyResolved:  true,
-		TrashRetentionDays:     30,
-		AnalyticsRetentionDays: 365,
-		AuditRetentionDays:     1095,
+		TicketsEnabled:          true,
+		TicketsRateLimitPer10m:  15,
+		TicketsDefaultPriority:  "normal",
+		TicketsAutoCloseEnabled: true,
+		TicketsAutoCloseDays:    7,
+		TicketsReminderEnabled:  true,
+		TicketsReminderHours:    48,
+		TicketsNotifyCreated:    true,
+		TicketsNotifyReplied:    true,
+		TicketsNotifyResolved:   true,
+		TicketsNotifyAutoClosed: true,
+		TrashRetentionDays:      30,
+		AnalyticsRetentionDays:  365,
+		AuditRetentionDays:      1095,
 	}
 }
 
-func (s *Service) LoadOperations(ctx context.Context) (OperationsValue, int, *time.Time) {
-	v := s.defaultOperations()
-	valBytes, _, ver, ts, exists, err := s.loadRow(ctx, KeyOperations)
-	if err == nil && exists {
-		_ = json.Unmarshal(valBytes, &v)
+func decodeOperationsJSON(valBytes []byte, defaults OperationsValue) OperationsValue {
+	v := defaults
+	if len(valBytes) == 0 {
+		return v
 	}
+	var raw map[string]json.RawMessage
+	_ = json.Unmarshal(valBytes, &raw)
+	_ = json.Unmarshal(valBytes, &v)
 	if v.TicketsRateLimitPer10m <= 0 {
 		v.TicketsRateLimitPer10m = 15
 	}
@@ -415,6 +425,14 @@ func (s *Service) LoadOperations(ctx context.Context) (OperationsValue, int, *ti
 	}
 	if v.TicketsAutoCloseDays <= 0 {
 		v.TicketsAutoCloseDays = 7
+	}
+	_, hasReminderHours := raw["tickets_reminder_hours"]
+	if !hasReminderHours || v.TicketsReminderHours <= 0 {
+		if v.TicketsAutoCloseDays == 1 {
+			v.TicketsReminderHours = 12
+		} else if v.TicketsReminderHours <= 0 {
+			v.TicketsReminderHours = 48
+		}
 	}
 	if v.TrashRetentionDays <= 0 {
 		v.TrashRetentionDays = 30
@@ -425,35 +443,72 @@ func (s *Service) LoadOperations(ctx context.Context) (OperationsValue, int, *ti
 	if v.AuditRetentionDays <= 0 {
 		v.AuditRetentionDays = 1095
 	}
+	return v
+}
+
+func (s *Service) LoadOperations(ctx context.Context) (OperationsValue, int, *time.Time) {
+	v := s.defaultOperations()
+	valBytes, _, ver, ts, exists, err := s.loadRow(ctx, KeyOperations)
+	if err == nil && exists {
+		v = decodeOperationsJSON(valBytes, v)
+	}
 	return v, ver, ts
 }
 
 func (s *Service) SaveOperations(ctx context.Context, v OperationsValue, actorID *uuid.UUID) (int, time.Time, error) {
+	if err := ValidateOperations(v); err != nil {
+		return 0, time.Time{}, err
+	}
+	v.TicketsDefaultStaffID = strings.TrimSpace(v.TicketsDefaultStaffID)
+	if !v.TicketsReminderEnabled && v.TicketsReminderHours == 0 {
+		if v.TicketsAutoCloseDays == 1 {
+			v.TicketsReminderHours = 12
+		} else {
+			v.TicketsReminderHours = 48
+		}
+	}
+	return s.saveRow(ctx, KeyOperations, v, map[string]string{}, actorID)
+}
+
+// ValidateOperations 校验工单与数据留存策略参数边界。
+func ValidateOperations(v OperationsValue) error {
 	if v.TicketsRateLimitPer10m < 1 || v.TicketsRateLimitPer10m > 200 {
-		return 0, time.Time{}, errors.New("工单提交限流需在 1–200 次/10分钟之间")
+		return errors.New("工单提交限流需在 1–200 次/10分钟之间")
 	}
 	switch v.TicketsDefaultPriority {
 	case "low", "normal", "high", "urgent":
 	default:
-		return 0, time.Time{}, errors.New("默认工单优先级仅支持 low / normal / high / urgent")
+		return errors.New("默认工单优先级仅支持 low / normal / high / urgent")
 	}
-	v.TicketsDefaultStaffID = strings.TrimSpace(v.TicketsDefaultStaffID)
-	if v.TicketsDefaultStaffID != "" {
-		if _, err := uuid.Parse(v.TicketsDefaultStaffID); err != nil {
-			return 0, time.Time{}, errors.New("默认分派员工 ID 格式无效")
+	staffID := strings.TrimSpace(v.TicketsDefaultStaffID)
+	if staffID != "" {
+		if _, err := uuid.Parse(staffID); err != nil {
+			return errors.New("默认分派员工 ID 格式无效")
 		}
 	}
 	if v.TicketsAutoCloseDays < 1 || v.TicketsAutoCloseDays > 90 {
-		return 0, time.Time{}, errors.New("工单自动关闭天数需在 1–90 之间")
+		return errors.New("工单自动关闭天数需在 1–90 之间")
+	}
+	if v.TicketsReminderEnabled {
+		if v.TicketsReminderHours < 1 || v.TicketsReminderHours > 720 {
+			return errors.New("工单未回复提醒时长需在 1–720 小时之间")
+		}
+	} else if v.TicketsReminderHours != 0 && (v.TicketsReminderHours < 1 || v.TicketsReminderHours > 720) {
+		return errors.New("工单未回复提醒时长需在 1–720 小时之间")
+	}
+	if v.TicketsAutoCloseEnabled && v.TicketsReminderEnabled {
+		if v.TicketsReminderHours >= v.TicketsAutoCloseDays*24 {
+			return fmt.Errorf("未回复提醒时长（%d 小时）必须小于自动关闭时长（%d 小时）", v.TicketsReminderHours, v.TicketsAutoCloseDays*24)
+		}
 	}
 	if v.TrashRetentionDays < 7 || v.TrashRetentionDays > 365 {
-		return 0, time.Time{}, errors.New("回收站留存天数需在 7–365 之间")
+		return errors.New("回收站留存天数需在 7–365 之间")
 	}
 	if v.AnalyticsRetentionDays < 30 || v.AnalyticsRetentionDays > 3650 {
-		return 0, time.Time{}, errors.New("分析数据留存天数需在 30–3650 之间")
+		return errors.New("分析数据留存天数需在 30–3650 之间")
 	}
 	if v.AuditRetentionDays < 90 || v.AuditRetentionDays > 3650 {
-		return 0, time.Time{}, errors.New("审计日志留存天数需在 90–3650 之间")
+		return errors.New("审计日志留存天数需在 90–3650 之间")
 	}
-	return s.saveRow(ctx, KeyOperations, v, map[string]string{}, actorID)
+	return nil
 }

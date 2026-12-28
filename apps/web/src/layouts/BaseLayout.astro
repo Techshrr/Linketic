@@ -255,6 +255,8 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
               <a href="/contact">联系方式</a>
             </div>
           </div>
+
+          <div class="site-footer-qr-group" data-footer-qr-group hidden aria-label="关注与联系二维码"></div>
         </div>
 
         <div class="site-container site-footer-bottom">
@@ -278,8 +280,11 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
         fetchPublicMeta,
         resolveSafeAppOrigin,
         sanitizePublicUrl,
+        type FooterQrCodeItem,
+        type FooterQrSlot,
         type PublicBrandAssets,
         type PublicMetaConfig,
+        type SiteChromeConfig,
       } from "../lib/meta";
 
       if (document.readyState === "loading") {
@@ -337,6 +342,7 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
         bing_site_verification?: string;
         baidu_site_verification?: string;
         brand_assets?: PublicBrandAssets;
+        site_chrome?: SiteChromeConfig;
         page_overrides?: SEOPageOverride[];
       }
 
@@ -357,8 +363,108 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
 
       let currentBrandName = "Linketic";
       let currentBrandAssets: PublicBrandAssets = {};
+      let currentFooterQrCodes: FooterQrCodeItem[] = [];
+      const failedFooterQrUrls = new Set<string>();
       let failedFooterLogoUrl: string | null = null;
       let hasCustomCopyright = false;
+
+      function applyFooterQrCodes(): void {
+        const footerMainEl = document.querySelector<HTMLElement>(".site-footer-main");
+        const qrGroupEl = document.querySelector<HTMLElement>("[data-footer-qr-group]");
+        if (!footerMainEl || !qrGroupEl) return;
+
+        const slots: FooterQrSlot[] = ["footer_qr_1", "footer_qr_2"];
+        const metaBySlot = new Map<FooterQrSlot, FooterQrCodeItem>();
+        for (const item of currentFooterQrCodes) {
+          if (item && (item.slot === "footer_qr_1" || item.slot === "footer_qr_2")) {
+            metaBySlot.set(item.slot, item);
+          }
+        }
+
+        const renderable: Array<{
+          slot: FooterQrSlot;
+          url: string;
+          title: string;
+          subtitle: string;
+        }> = [];
+
+        for (const slot of slots) {
+          const rawUrl =
+            slot === "footer_qr_1"
+              ? currentBrandAssets.footer_qr_1_url
+              : currentBrandAssets.footer_qr_2_url;
+          const safeUrl = sanitizePublicUrl(rawUrl);
+          if (!safeUrl || failedFooterQrUrls.has(safeUrl)) continue;
+          const item = metaBySlot.get(slot);
+          const title = typeof item?.title === "string" ? item.title.trim() : "";
+          const subtitle = typeof item?.subtitle === "string" ? item.subtitle.trim() : "";
+          renderable.push({ slot, url: safeUrl, title, subtitle });
+        }
+
+        qrGroupEl.textContent = "";
+        if (renderable.length === 0) {
+          qrGroupEl.hidden = true;
+          footerMainEl.removeAttribute("data-has-qr");
+          return;
+        }
+
+        const frag = document.createDocumentFragment();
+        for (const entry of renderable) {
+          const card = document.createElement("figure");
+          card.className = "site-footer-qr-card";
+          card.setAttribute("data-qr-slot", entry.slot);
+
+          const frame = document.createElement("div");
+          frame.className = "site-footer-qr-frame";
+
+          const img = document.createElement("img");
+          img.className = "site-footer-qr-img";
+          img.src = entry.url;
+          img.alt = entry.title || (entry.slot === "footer_qr_1" ? "二维码 1" : "二维码 2");
+          img.width = 88;
+          img.height = 88;
+          img.loading = "lazy";
+          img.decoding = "async";
+          img.onerror = () => {
+            failedFooterQrUrls.add(entry.url);
+            card.remove();
+            const remaining = qrGroupEl.querySelectorAll(".site-footer-qr-card").length;
+            if (remaining === 0) {
+              qrGroupEl.hidden = true;
+              footerMainEl.removeAttribute("data-has-qr");
+            } else {
+              footerMainEl.setAttribute("data-has-qr", String(remaining));
+            }
+          };
+
+          frame.appendChild(img);
+          card.appendChild(frame);
+
+          if (entry.title || entry.subtitle) {
+            const caption = document.createElement("figcaption");
+            caption.className = "site-footer-qr-caption";
+            if (entry.title) {
+              const titleEl = document.createElement("span");
+              titleEl.className = "site-footer-qr-title";
+              titleEl.textContent = entry.title;
+              caption.appendChild(titleEl);
+            }
+            if (entry.subtitle) {
+              const subEl = document.createElement("span");
+              subEl.className = "site-footer-qr-subtitle";
+              subEl.textContent = entry.subtitle;
+              caption.appendChild(subEl);
+            }
+            card.appendChild(caption);
+          }
+
+          frag.appendChild(card);
+        }
+
+        qrGroupEl.appendChild(frag);
+        qrGroupEl.hidden = false;
+        footerMainEl.setAttribute("data-has-qr", String(renderable.length));
+      }
 
       function applyFooterBrand(): void {
         const glyphSvg = document.querySelector<SVGElement>("[data-footer-brand-glyph]");
@@ -417,9 +523,12 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
         if (sanitizePublicUrl(next.logo_dark_url)) merged.logo_dark_url = next.logo_dark_url;
         if (sanitizePublicUrl(next.favicon_url)) merged.favicon_url = next.favicon_url;
         if (sanitizePublicUrl(next.og_image_url)) merged.og_image_url = next.og_image_url;
+        if (sanitizePublicUrl(next.footer_qr_1_url)) merged.footer_qr_1_url = next.footer_qr_1_url;
+        if (sanitizePublicUrl(next.footer_qr_2_url)) merged.footer_qr_2_url = next.footer_qr_2_url;
         currentBrandAssets = merged;
         if (merged.favicon_url) upsertFavicon(merged.favicon_url);
         applyFooterBrand();
+        applyFooterQrCodes();
       }
 
       const themeObserver = new MutationObserver(() => applyFooterBrand());
@@ -457,7 +566,13 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
       }
 
       function applyFooterConfig(meta: PublicMetaConfig): void {
-        const fc = meta.footer_config;
+        const fc = meta.site_chrome?.footer ?? meta.footer_config;
+        if (Array.isArray(meta.site_chrome?.footer?.qr_codes)) {
+          currentFooterQrCodes = meta.site_chrome.footer.qr_codes;
+        } else if (Array.isArray(meta.footer_config?.qr_codes)) {
+          currentFooterQrCodes = meta.footer_config.qr_codes;
+        }
+        applyFooterQrCodes();
         const taglineEl = document.querySelector<HTMLElement>("[data-footer-tagline]");
         if (taglineEl) {
           const nextTagline =
@@ -668,8 +783,13 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
               if (data.baidu_site_verification?.trim()) {
                 upsertMeta("name", "baidu-site-verification", data.baidu_site_verification);
               }
+              if (Array.isArray(data.site_chrome?.footer?.qr_codes) && currentFooterQrCodes.length === 0) {
+                currentFooterQrCodes = data.site_chrome.footer.qr_codes;
+              }
               if (data.brand_assets) {
                 mergeBrandAssets(data.brand_assets);
+              } else {
+                applyFooterQrCodes();
               }
             })
             .catch(() => {

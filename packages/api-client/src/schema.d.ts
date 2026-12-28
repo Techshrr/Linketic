@@ -174,6 +174,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/email/verify-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 轮询跨设备邮箱激活状态 */
+        post: operations["checkEmailVerifyStatus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mail/unsubscribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 邮件合规退订（支持 RFC 8058 One-Click 与确认页 JSON） */
+        post: operations["mailUnsubscribe"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/email/resend": {
         parameters: {
             query?: never;
@@ -3041,7 +3075,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 检查在线更新 */
+        /** 检查在线更新（默认检测 GitHub Releases，支持自定义 HTTPS feed_url，Docker 返回一键升级命令） */
         post: operations["staffCheckUpgrade"];
         delete?: never;
         options?: never;
@@ -4778,7 +4812,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                slot: "logo_light" | "logo_dark" | "favicon" | "og_image";
+                slot: "logo_light" | "logo_dark" | "favicon" | "og_image" | "footer_qr_1" | "footer_qr_2";
             };
             cookie?: never;
         };
@@ -5036,6 +5070,56 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    checkEmailVerifyStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    watch_token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 成功（pending / verified / expired） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    mailUnsubscribe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 退订成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
@@ -11610,7 +11694,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                slot: "logo_light" | "logo_dark" | "favicon" | "og_image";
+                slot: "logo_light" | "logo_dark" | "favicon" | "og_image" | "footer_qr_1" | "footer_qr_2";
             };
             cookie?: never;
         };
@@ -11641,7 +11725,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                slot: "logo_light" | "logo_dark" | "favicon" | "og_image";
+                slot: "logo_light" | "logo_dark" | "favicon" | "og_image" | "footer_qr_1" | "footer_qr_2";
             };
             cookie?: never;
         };
