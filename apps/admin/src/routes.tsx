@@ -28,7 +28,11 @@ import { formatStaffRole } from "./lib/auditLabels";
 import { useStaffAuth, type StaffRole } from "./lib/staffAuth";
 import { getStaffCsrfToken } from "./lib/staffClient";
 import { CaptchaSettingsPage } from "./pages/CaptchaSettingsPage";
+import { CustomersPage } from "./pages/CustomersPage";
+import { FlagsPage } from "./pages/FlagsPage";
+import { InvoicesAdminPage } from "./pages/InvoicesAdminPage";
 import { OverviewPage } from "./pages/OverviewPage";
+import { PromosSettingsPage } from "./pages/PromosSettingsPage";
 import { ReportDetailPage, ReportsQueuePage } from "./pages/ReportsPages";
 import {
   LegalSettingsPage,
@@ -449,21 +453,7 @@ const usersRoute = createRoute({
   path: "/users",
   component: () => (
     <RequireStaffAuth>
-      <StaffModulePage
-        title="账号管理"
-        subtitle="查看客户账号状态并处理异常账号"
-        endpoint="/api/v1/staff/users"
-        requiredRoles={["support", "security"]}
-        actions={[
-          { value: "freeze", label: "冻结账号", tone: "danger" },
-          { value: "restore", label: "解冻恢复" },
-          { value: "verify_email", label: "人工验证邮箱", superAdminOnly: true },
-          { value: "update", label: "修改显示名称", superAdminOnly: true },
-          { value: "delete", label: "注销并删除账号", tone: "danger", superAdminOnly: true },
-        ]}
-        notice="客服岗位默认仅可查看；冻结与解冻账号由安全岗位执行。"
-        superAdminNotice="超级管理员可查看完整邮箱，并可执行人工验证、修改名称与注销删除账号。"
-      />
+      <CustomersPage />
     </RequireStaffAuth>
   ),
 });
@@ -482,10 +472,11 @@ const workspacesRoute = createRoute({
           { value: "suspend", label: "暂停工作空间", tone: "danger" },
           { value: "release", label: "解除空间限制" },
           { value: "set_plan", label: "调整套餐档位", superAdminOnly: true },
+          { value: "set_slug", label: "修改空间后缀（Slug）", superAdminOnly: true },
           { value: "update", label: "重命名工作空间", superAdminOnly: true },
           { value: "delete", label: "归档并停发空间", tone: "danger", superAdminOnly: true },
         ]}
-        superAdminNotice="超级管理员可直接调整空间套餐、重命名空间或归档停发空间资源。"
+        superAdminNotice="超级管理员可直接调整空间套餐、自由修改空间 Slug 后缀、重命名空间或归档停发空间资源。"
       />
     </RequireStaffAuth>
   ),
@@ -565,17 +556,16 @@ const domainsRoute = createRoute({
 const invoicesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/invoices",
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { create?: string; workspace_id?: string; invoice_id?: string } => ({
+    create: typeof search.create === "string" ? search.create : undefined,
+    workspace_id: typeof search.workspace_id === "string" ? search.workspace_id : undefined,
+    invoice_id: typeof search.invoice_id === "string" ? search.invoice_id : undefined,
+  }),
   component: () => (
     <RequireStaffAuth>
-      <StaffModulePage
-        title="发票与退款"
-        subtitle="查看支付账单并处理退款"
-        endpoint="/api/v1/staff/invoices"
-        requiredRoles={["finance"]}
-        actions={[]}
-        extraRefundMode={true}
-        notice="仅财务岗位可执行退款；累计退款金额不得超过实付金额。"
-      />
+      <InvoicesAdminPage />
     </RequireStaffAuth>
   ),
 });
@@ -624,18 +614,7 @@ const flagsRoute = createRoute({
   path: "/flags",
   component: () => (
     <RequireStaffAuth>
-      <StaffModulePage
-        title="功能开关"
-        subtitle="管理平台功能开关状态"
-        endpoint="/api/v1/staff/flags"
-        requiredRoles={["ops"]}
-        actions={[
-          { value: "enable", label: "启用开关" },
-          { value: "disable", label: "关闭开关", tone: "danger" },
-        ]}
-        notice="生产环境开关变更需先获得授权，多人同时修改时会自动校验版本。"
-        superAdminNotice="超级管理员可新建、删除或直接切换功能开关状态。"
-      />
+      <FlagsPage />
     </RequireStaffAuth>
   ),
 });
@@ -788,6 +767,16 @@ const settingsNavigationRoute = createRoute({
   ),
 });
 
+const settingsPromosRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/settings/promos",
+  component: () => (
+    <RequireStaffAuth>
+      <PromosSettingsPage />
+    </RequireStaffAuth>
+  ),
+});
+
 const settingsCaptchaRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/settings/captcha",
@@ -865,6 +854,7 @@ const routeTree = rootRoute.addChildren([
   settingsPaymentsRoute,
   settingsLegalRoute,
   settingsNavigationRoute,
+  settingsPromosRoute,
   settingsCaptchaRoute,
   securityCaptchaLegacyRoute,
   staffRoute,

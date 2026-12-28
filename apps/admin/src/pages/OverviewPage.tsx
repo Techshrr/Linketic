@@ -189,8 +189,40 @@ function formatMoney(minor: number): string {
   })}`;
 }
 
+interface SystemHealthResponse {
+  postgres?: { status?: string; ok?: boolean; latency_ms?: number; detail?: string };
+  redis?: { status?: string; ok?: boolean; latency_ms?: number; detail?: string };
+  minio?: { status?: string; ok?: boolean; configured?: boolean; detail?: string };
+  storage?: { status?: string; ok?: boolean; configured?: boolean; detail?: string };
+  outbox?: { pending?: number; retrying?: number; failed?: number; backlog?: number };
+  worker?: { status?: string; probes_total?: number; probes_healthy?: number; probes_degraded?: number; last_checked_at?: string };
+  probes?: { total?: number; healthy?: number; degraded?: number; down?: number; last_checked_at?: string };
+}
+
+function resolveHealthTone(
+  ok: boolean | undefined,
+  status: string | undefined,
+): { label: string; tone: "ok" | "warn" | "danger" | "neutral" } {
+  const s = (status ?? "").toLowerCase();
+  if (s === "operational" || s === "healthy" || s === "ok" || s === "configured" || ok === true) {
+    return { label: "正常", tone: "ok" };
+  }
+  if (s === "unconfigured" || s === "disabled") {
+    return { label: "未配置", tone: "neutral" };
+  }
+  if (s === "degraded" || s === "warning") {
+    return { label: "降级", tone: "warn" };
+  }
+  if (s === "down" || s === "error" || s === "failed" || ok === false) {
+    return { label: "异常", tone: "danger" };
+  }
+  return { label: status || "未知", tone: "neutral" };
+}
+
 export function OverviewPage() {
   const { staff, role } = useStaffAuth();
+  const canViewHealth =
+    role === "super_admin" || role === "ops" || role === "security";
   const displayName = staff
     ? staff.label || staff.display_name || staff.email || "授权员工"
     : "授权员工";
@@ -199,6 +231,13 @@ export function OverviewPage() {
     queryKey: ["staff", role ?? "anon", "overview"],
     queryFn: () => staffFetch<OverviewResponse>("/api/v1/staff/overview"),
     enabled: Boolean(staff),
+    staleTime: 30_000,
+  });
+
+  const healthQuery = useQuery({
+    queryKey: ["staff", role ?? "anon", "system-health"],
+    queryFn: () => staffFetch<SystemHealthResponse>("/api/v1/staff/system/health"),
+    enabled: Boolean(staff) && canViewHealth,
     staleTime: 30_000,
   });
 
@@ -586,6 +625,141 @@ export function OverviewPage() {
             </div>
           </div>
         </section>
+
+        {/* 内部基础设施健康卡（仅 ops / security / super_admin 可见，承接自公开 /status 页剥离的内部指标） */}
+        {canViewHealth ? (
+          <section className="adm-panel overflow-hidden" aria-label="内部基础设施健康">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-5 py-3.5">
+              <div className="flex items-center gap-2.5">
+                <span className="lk-icon-chip lk-icon-chip-sm lk-icon-chip-green" aria-hidden="true">
+                  <Icon name="security" size="inline" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-semibold text-[var(--fg)]">内部基础设施健康</h3>
+                  <p className="text-xs text-[var(--muted)]">
+                    仅内部运维、安全与超级管理员可见，不向公开状态页暴露细节。
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="lk-btn lk-btn-secondary lk-btn-sm"
+                onClick={() => void healthQuery.refetch()}
+                disabled={healthQuery.isFetching}
+              >
+                {healthQuery.isFetching ? "探测中…" : "重新探测"}
+              </button>
+            </div>
+
+            {healthQuery.isLoading ? (
+              <div className="grid grid-cols-2 gap-4 p-5 sm:grid-cols-3 lg:grid-cols-5">
+                {[0, 1, 2, 3, 4].map((i) => (
+                  <Skeleton key={i} width="100%" height={68} radius={10} />
+                ))}
+              </div>
+            ) : healthQuery.isError ? (
+              <div className="px-5 py-6 text-xs text-[var(--muted)]">
+                暂无法获取实时基础设施探针（{healthQuery.error instanceof Error ? healthQuery.error.message : "接口尚未就绪"}）。
+              </div>
+            ) : healthQuery.data ? (
+              (() => {
+                const h = healthQuery.data;
+                const pg = resolveHealthTone(h.postgres?.ok, h.postgres?.status);
+                const rd = resolveHealthTone(h.redis?.ok, h.redis?.status);
+                const store = h.minio ?? h.storage;
+                const st = resolveHealthTone(
+                  store?.ok ?? store?.configured,
+                  store?.status ?? (store?.configured === false ? "unconfigured" : undefined),
+                );
+                const outboxPending = h.outbox?.pending ?? h.outbox?.backlog ?? 0;
+                const outboxFailed = h.outbox?.failed ?? 0;
+                const probesTotal = h.probes?.total ?? h.worker?.probes_total ?? 0;
+                const probesHealthy = h.probes?.healthy ?? h.worker?.probes_healthy ?? 0;
+                const probesDown = h.probes?.down ?? h.probes?.degraded ?? h.worker?.probes_degraded ?? 0;
+                const lastCheck = h.probes?.last_checked_at ?? h.worker?.last_checked_at;
+
+                return (
+                  <div className="grid grid-cols-1 divide-y divide-[var(--line)] sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-5 lg:divide-x">
+                    <div className="space-y-1.5 p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-[var(--muted)]">PostgreSQL</span>
+                        <StatusBadge tone={pg.tone} label={pg.label} />
+                      </div>
+                      <div className="lk-tabular text-lg font-semibold text-[var(--fg)]">
+                        {typeof h.postgres?.latency_ms === "number"
+                          ? `${h.postgres.latency_ms} ms`
+                          : "—"}
+                      </div>
+                      <div className="truncate text-[11px] text-[var(--muted)]">
+                        {h.postgres?.detail || "主数据库 Ping"}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-[var(--muted)]">Redis</span>
+                        <StatusBadge tone={rd.tone} label={rd.label} />
+                      </div>
+                      <div className="lk-tabular text-lg font-semibold text-[var(--fg)]">
+                        {typeof h.redis?.latency_ms === "number"
+                          ? `${h.redis.latency_ms} ms`
+                          : "—"}
+                      </div>
+                      <div className="truncate text-[11px] text-[var(--muted)]">
+                        {h.redis?.detail || "缓存与限流 Ping"}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-[var(--muted)]">MinIO / 存储</span>
+                        <StatusBadge tone={st.tone} label={st.label} />
+                      </div>
+                      <div className="text-lg font-semibold text-[var(--fg)]">
+                        {store?.configured === false ? "未接入" : "已就绪"}
+                      </div>
+                      <div className="truncate text-[11px] text-[var(--muted)]">
+                        {store?.detail || "对象存储配置检查"}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-[var(--muted)]">Outbox 积压</span>
+                        <StatusBadge
+                          tone={outboxFailed > 0 ? "danger" : outboxPending > 20 ? "warn" : "ok"}
+                          label={outboxFailed > 0 ? `失败 ${outboxFailed}` : "平稳"}
+                        />
+                      </div>
+                      <div className="lk-tabular text-lg font-semibold text-[var(--fg)]">
+                        {outboxPending.toLocaleString("zh-CN")} 条
+                      </div>
+                      <div className="lk-tabular truncate text-[11px] text-[var(--muted)]">
+                        重试 {h.outbox?.retrying ?? 0} · 失败 {outboxFailed}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-[var(--muted)]">Worker 探针</span>
+                        <StatusBadge
+                          tone={probesDown > 0 ? "warn" : "ok"}
+                          label={probesDown > 0 ? `异常 ${probesDown}` : "正常"}
+                        />
+                      </div>
+                      <div className="lk-tabular text-lg font-semibold text-[var(--fg)]">
+                        {probesHealthy} / {probesTotal}
+                      </div>
+                      <div className="lk-tabular truncate text-[11px] text-[var(--muted)]">
+                        {lastCheck ? `最近 ${formatTime(lastCheck)}` : "等待周期采样"}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()
+            ) : null}
+          </section>
+        ) : null}
       </div>
     </AdminShell>
   );

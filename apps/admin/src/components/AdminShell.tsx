@@ -28,6 +28,8 @@ type AdminNavPath =
   | "/settings/general"
   | "/settings/seo"
   | "/settings/legal"
+  | "/settings/navigation"
+  | "/settings/promos"
   | "/settings/storage"
   | "/settings/domains"
   | "/settings/mail"
@@ -90,7 +92,13 @@ const STAFF_MENU_GROUPS: StaffMenuGroup[] = [
         label: "站点与合规",
         icon: "settings",
         to: "/settings/general",
-        matchPrefixes: ["/settings/general", "/settings/seo", "/settings/legal"],
+        matchPrefixes: [
+          "/settings/general",
+          "/settings/seo",
+          "/settings/legal",
+          "/settings/navigation",
+          "/settings/promos",
+        ],
       },
       {
         label: "分发与邮件",
