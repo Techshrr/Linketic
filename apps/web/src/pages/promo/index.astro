@@ -1,0 +1,68 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import { PROMO_PRESETS } from "../../lib/promos";
+---
+
+<BaseLayout
+  title="年度活动中心 · Linketic"
+  description="查看 Linketic 全年 8 大节日限时优惠活动日历与当前开启状态。"
+  keywords="Linketic 活动,年度优惠,限时折扣,节日促销"
+  breadcrumbs={[
+    { name: "首页", path: "/" },
+    { name: "年度活动", path: "/promo" },
+  ]}
+>
+  <div class="site-container page-wide promo-hub-wrap">
+    <header class="promo-hub-head">
+      <h1 class="promo-title">年度活动中心</h1>
+      <p class="promo-subtitle">
+        汇集元旦、新春、618、双十一、黑五、网一、圣诞与周年庆 8 大节点。活动开启后将实时展示限时优惠。
+      </p>
+    </header>
+
+    <div class="promo-hub-grid" data-promo-hub>
+      {PROMO_PRESETS.map((item) => (
+        <a
+          href={`/promo/${item.slug}`}
+          class={`promo-hub-card promo-theme-${item.theme}`}
+          data-promo-slug={item.slug}
+        >
+          <div class="promo-hub-card-top">
+            <span class="promo-badge-chip">{item.season}</span>
+            <span class="promo-hub-status" data-promo-status>暂未开启</span>
+          </div>
+          <h2 class="promo-hub-card-title">{item.name}</h2>
+          <p class="promo-hub-card-desc">{item.tagline}</p>
+        </a>
+      ))}
+    </div>
+  </div>
+
+  <script>
+    const statusMap: Record<string, { label: string; active: boolean }> = {
+      active: { label: "限时进行中", active: true },
+      upcoming: { label: "即将开启", active: false },
+      ended: { label: "已结束", active: false },
+      inactive: { label: "暂未开启", active: false },
+    };
+
+    fetch("/api/v1/promos", { cache: "no-store", headers: { Accept: "application/json" } })
+      .then(async (res) => (res.ok ? res.json() : null))
+      .then((json: { items?: Array<{ slug?: string; active?: boolean; status?: string }> } | null) => {
+        if (!json || !Array.isArray(json.items)) return;
+        for (const item of json.items) {
+          if (!item.slug) continue;
+          const card = document.querySelector<HTMLElement>(`[data-promo-slug="${item.slug}"]`);
+          const badge = card?.querySelector<HTMLElement>("[data-promo-status]");
+          if (!badge) continue;
+          const key = item.active ? "active" : (item.status || "inactive");
+          const meta = statusMap[key] || statusMap.inactive;
+          badge.textContent = meta.label;
+          badge.dataset.active = meta.active ? "true" : "false";
+        }
+      })
+      .catch(() => {
+        // 静默保留默认预告态
+      });
+  </script>
+</BaseLayout>

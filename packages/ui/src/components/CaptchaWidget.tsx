@@ -624,6 +624,7 @@ export function CaptchaWidget({
               captchaId: config.captchaId,
               product: "float",
               language: "zho",
+              nativeButton: { width: "100%", height: "44px" },
             },
             (captchaObj) => {
               if (cancelled || !containerRef.current) {

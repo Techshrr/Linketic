@@ -862,4 +862,51 @@
       padding: 24px 20px;
     }
   }
+
+  /* -------- 收据详情打印 / 导出 PDF 样式 -------- */
+  @media print {
+    .dash-sidebar,
+    .dash-drawer-backdrop,
+    .dash-topbar,
+    .dash-status-banners,
+    .no-print {
+      display: none !important;
+    }
+
+    .dash-app {
+      display: block !important;
+      background: #ffffff !important;
+      color: #111827 !important;
+      min-height: auto !important;
+    }
+
+    .dash-main-col,
+    .dash-panel-frame,
+    .dash-content {
+      display: block !important;
+      padding: 0 !important;
+      margin: 0 !important;
+      border: 0 !important;
+      border-radius: 0 !important;
+      box-shadow: none !important;
+      max-width: none !important;
+      background: #ffffff !important;
+      min-height: auto !important;
+    }
+
+    .invoice-print-sheet {
+      border: 0 !important;
+      border-radius: 0 !important;
+      box-shadow: none !important;
+      padding: 0 !important;
+      background: #ffffff !important;
+      color: #111827 !important;
+    }
+
+    .invoice-print-sheet * {
+      color-adjust: exact;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+  }
 }

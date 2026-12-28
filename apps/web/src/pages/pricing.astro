@@ -201,7 +201,27 @@ const BILLING_RULES = [
         if (methods.includes("alipay")) labels.push("支付宝");
         if (methods.includes("wechat_pay")) labels.push("微信支付");
         if (labels.length > 0) {
-          badgeEl.textContent = `支持${labels.join("、")}等便捷结算 · 年付立省 20%`;
+          fetch("/api/v1/plans", { headers: { Accept: "application/json" } })
+            .then(async (res) => (res.ok ? res.json() : null))
+            .then((json: { items?: Array<{ prices?: Record<string, { month?: number; year?: number }> }> } | null) => {
+              let maxSavePct = 0;
+              if (json && Array.isArray(json.items)) {
+                for (const item of json.items) {
+                  const pair = item.prices?.CNY || item.prices?.USD;
+                  if (pair && pair.month && pair.year && pair.month > 0 && pair.year < pair.month * 12) {
+                    const pct = Math.round(((pair.month * 12 - pair.year) / (pair.month * 12)) * 100);
+                    if (pct > maxSavePct) maxSavePct = pct;
+                  }
+                }
+              }
+              badgeEl.textContent =
+                maxSavePct > 0
+                  ? `支持${labels.join("、")}等便捷结算 · 年付最高立省 ${maxSavePct}%`
+                  : `支持${labels.join("、")}等便捷结算 · 月付 / 年付自由切换`;
+            })
+            .catch(() => {
+              badgeEl.textContent = `支持${labels.join("、")}等便捷结算 · 月付 / 年付自由切换`;
+            });
         }
       });
     }
