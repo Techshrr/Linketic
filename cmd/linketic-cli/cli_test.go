@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -248,10 +249,7 @@ func makeFakePackage(t *testing.T, root string, withProdSignoff bool) {
 		schemaVer = 8
 	}
 	for i := 1; i <= schemaVer; i++ {
-		name := "db/postgres/00" + string(rune('0'+i)) + "_m.sql"
-		if i >= 10 {
-			name = "db/postgres/010_m.sql"
-		}
+		name := fmt.Sprintf("db/postgres/%03d_m.sql", i)
 		mustWrite(name, "-- +goose Up\nSELECT 1;\n")
 	}
 	mustWrite("db/clickhouse/001_analytics.sql", "CREATE TABLE analytics_events (x UInt8) ENGINE=Memory;")

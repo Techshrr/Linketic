@@ -283,7 +283,11 @@ func (c *WechatPayClient) DecryptResource(associatedData, nonce, ciphertextB64 s
 	if err != nil {
 		return nil, err
 	}
-	plain, err := gcm.Open(nil, []byte(nonce), ct, []byte(associatedData))
+	nonceBytes := []byte(nonce)
+	if len(nonceBytes) != gcm.NonceSize() {
+		return nil, fmt.Errorf("nonce 长度无效（期望 %d 字节，实际 %d 字节）", gcm.NonceSize(), len(nonceBytes))
+	}
+	plain, err := gcm.Open(nil, nonceBytes, ct, []byte(associatedData))
 	if err != nil {
 		return nil, fmt.Errorf("AES-256-GCM 解密失败: %w", err)
 	}

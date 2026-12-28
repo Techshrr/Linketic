@@ -74,7 +74,7 @@ func generateTestRSAKeyPair(t *testing.T) testRSAKeyPair {
 
 func signAlipayForm(t *testing.T, priv *rsa.PrivateKey, params map[string]string) url.Values {
 	t.Helper()
-	content := buildAlipaySignContent(params)
+	content := buildAlipaySignContent(params, true)
 	sig, err := signRSA2SHA256(priv, []byte(content))
 	if err != nil {
 		t.Fatal(err)
@@ -157,13 +157,26 @@ func TestAlipayRSA2FormatsAndPagePayURL(t *testing.T) {
 				t.Fatalf("biz_content 参数错误: %+v", biz)
 			}
 
-			// 用应用公钥反向校验 URL 签名
+			// 严格按支付宝请求加签规范（包含 sign_type=RSA2、仅排除 sign）反向校验 URL 签名
 			verifier, err := NewAlipayVerifierClient("2021000000000001", appKP.PKIXRaw)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := verifier.VerifyCallback(q); err != nil {
-				t.Fatalf("URL RSA2 签名校验失败: %v", err)
+			verifyRequestSig := func(vals url.Values) error {
+				flat := make(map[string]string, len(vals))
+				for k, v := range vals {
+					if len(v) > 0 {
+						flat[k] = v[0]
+					}
+				}
+				return verifyRSA2SHA256(verifier.PublicKey, []byte(buildAlipaySignContent(flat, false)), vals.Get("sign"))
+			}
+			if err := verifyRequestSig(q); err != nil {
+				t.Fatalf("URL RSA2 请求签名（含 sign_type）校验失败: %v", err)
+			}
+			// 若错误地排除 sign_type，官方网关验签必须失败（防止回归旧 Bug）
+			if err := verifier.VerifyCallback(q); err == nil {
+				t.Fatal("请求加签串未包含 sign_type，支付宝官方网关将验签失败！")
 			}
 
 			// 篡改金额后验签必须失败
@@ -172,7 +185,7 @@ func TestAlipayRSA2FormatsAndPagePayURL(t *testing.T) {
 				tampered[k] = append([]string(nil), v...)
 			}
 			tampered.Set("biz_content", strings.ReplaceAll(q.Get("biz_content"), "129.00", "0.01"))
-			if err := verifier.VerifyCallback(tampered); err == nil {
+			if err := verifyRequestSig(tampered); err == nil {
 				t.Fatal("篡改 biz_content 后验签竟然通过！")
 			}
 		})

@@ -360,7 +360,12 @@ test("release-manifest 导出单一版本与资产清单真相源", async () => 
   const repoVersion = fs.readFileSync(path.join(ROOT, "VERSION"), "utf8").trim();
   assert.equal(current.version, repoVersion);
   assert.equal(current.stage, `V${repoVersion}`);
-  assert.equal(current.schemaVersion, 10);
+  const maxMigration = Math.max(
+    ...fs
+      .readdirSync(path.join(ROOT, "db", "postgres"))
+      .map((f) => Number((f.match(/^(\d+)_/) || [])[1] || 0)),
+  );
+  assert.equal(current.schemaVersion, maxMigration);
   assert.equal(current.nativeTarball, `linketic-v${repoVersion}-linux-amd64.tar.gz`);
   assert.equal(current.dockerBundleTarball, `linketic-v${repoVersion}-docker-bundle.tar.gz`);
   assert.equal(current.dockerImagesTarball, `linketic-v${repoVersion}-docker-images-amd64.tar.gz`);
@@ -380,9 +385,14 @@ test("release-manifest 导出单一版本与资产清单真相源", async () => 
 
 test("当前 VERSION 离线手册 HTML 不含旧版目标命令且三条安装路径与 5 份资产自洽", () => {
   const repoVersion = fs.readFileSync(path.join(ROOT, "VERSION"), "utf8").trim();
+  const maxMigration = Math.max(
+    ...fs
+      .readdirSync(path.join(ROOT, "db", "postgres"))
+      .map((f) => Number((f.match(/^(\d+)_/) || [])[1] || 0)),
+  );
   assertManualForVersion({
     version: repoVersion,
-    schemaVersion: 10,
+    schemaVersion: maxMigration,
     disallowedVersions: ["1.2.0"],
     label: `current-${repoVersion}`,
   });

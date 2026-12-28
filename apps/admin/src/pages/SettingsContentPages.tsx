@@ -1029,8 +1029,10 @@ const LEGAL_DRAFT_MARKERS = [
   "签署草稿",
   "沙箱草案",
   "本草稿",
+  "草案",
   "待填写运营主体地址",
   "待填写适用法律",
+  "运营主体地址待完善",
 ] as const;
 
 function detectDraftMarkers(markdown: string): string[] {

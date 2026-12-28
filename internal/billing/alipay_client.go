@@ -127,7 +127,7 @@ func (c *AlipayClient) CreatePagePayURL(p AlipayPagePayParams) (string, error) {
 	if strings.TrimSpace(p.ReturnURL) != "" {
 		params["return_url"] = strings.TrimSpace(p.ReturnURL)
 	}
-	signContent := buildAlipaySignContent(params)
+	signContent := buildAlipaySignContent(params, false)
 	sig, err := signRSA2SHA256(c.PrivateKey, []byte(signContent))
 	if err != nil {
 		return "", err
@@ -171,14 +171,19 @@ func (c *AlipayClient) VerifyCallback(values url.Values) error {
 		}
 		filtered[k] = vals[0]
 	}
-	signContent := buildAlipaySignContent(filtered)
+	signContent := buildAlipaySignContent(filtered, true)
 	return verifyRSA2SHA256(c.PublicKey, []byte(signContent), sign)
 }
 
-func buildAlipaySignContent(params map[string]string) string {
+// buildAlipaySignContent 构造支付宝 RSA2 待签名串。
+// 官方规范：发起支付请求时必须保留 sign_type（excludeSignType=false）；异步回调验签时必须排除 sign_type（excludeSignType=true）。
+func buildAlipaySignContent(params map[string]string, excludeSignType bool) string {
 	keys := make([]string, 0, len(params))
 	for k, v := range params {
-		if k == "sign" || k == "sign_type" || v == "" {
+		if k == "sign" || v == "" {
+			continue
+		}
+		if excludeSignType && k == "sign_type" {
 			continue
 		}
 		keys = append(keys, k)

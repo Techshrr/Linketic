@@ -1008,8 +1008,9 @@ func (s *Service) HandleUpdateLegalDoc(w http.ResponseWriter, r *http.Request) {
 	renderedMD := s.Settings.ApplyLegalVars(md, lv)
 	if input.Published {
 		if err := settings.ValidateLegalPublishContent(renderedMD); err != nil {
+			detail := strings.TrimSuffix(err.Error(), "。") + "；也可取消勾选正式发布先保存为草稿。"
 			httpx.WriteProblem(w, r, http.StatusBadRequest, "unresolved_legal_tokens",
-				"法律文本尚不满足正式发布要求", err.Error()+"。请先完善内容或取消勾选正式发布保存为草稿。", nil)
+				"法律文本尚不满足正式发布要求", detail, nil)
 			return
 		}
 	}

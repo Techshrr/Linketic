@@ -19,6 +19,7 @@ var legalDraftMarkers = []struct {
 	{token: "签署草稿", label: "签署草稿"},
 	{token: "沙箱草案", label: "沙箱草案"},
 	{token: "本草稿", label: "本草稿"},
+	{token: "草案", label: "草案"},
 	{token: "{{", label: "未替换变量标记 {{"},
 	{token: "}}", label: "未替换变量标记 }}"},
 	{token: "待填写运营主体地址", label: "待填写运营主体地址"},

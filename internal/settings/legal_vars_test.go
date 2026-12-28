@@ -88,6 +88,7 @@ func TestValidateLegalPublishContentBlocksDraftsAndPlaceholders(t *testing.T) {
 		{name: "签署草稿", content: "签署草稿 · 示例", wantHit: "签署草稿"},
 		{name: "沙箱草案", content: "详见沙箱草案说明", wantHit: "沙箱草案"},
 		{name: "本草稿", content: "本草稿不构成承诺", wantHit: "本草稿"},
+		{name: "草案", content: "当前内容为草案版本", wantHit: "草案"},
 		{name: "裸占位符", content: "主体：{{operator}}", wantHit: "{{"},
 		{name: "待填写地址", content: "（待填写运营主体地址）", wantHit: "待填写运营主体地址"},
 		{name: "待填写法律", content: "（待填写适用法律与管辖地）", wantHit: "待填写适用法律"},

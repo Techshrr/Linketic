@@ -96,17 +96,17 @@ func TestSiteChromeHandlersPermissionsAndDefaults(t *testing.T) {
 
 	// 法律默认模板：ops 无权（403），security 可读（200），非法 slug 返 404
 	recTplDeny := httptest.NewRecorder()
-	svc.HandleGetLegalTemplateDefault(recTplDeny, reqWithStaff(http.MethodGet, "/api/v1/staff/settings/legal/docs/terms/default-template", nil, pOps, map[string]string{"slug": "terms"}))
+	svc.HandleGetLegalTemplateDefault(recTplDeny, reqWithStaff(http.MethodGet, "/api/v1/staff/settings/legal/docs/terms/default", nil, pOps, map[string]string{"slug": "terms"}))
 	if recTplDeny.Code != http.StatusForbidden {
 		t.Fatalf("ops 无权读取法律默认模板应返 403，实际=%d", recTplDeny.Code)
 	}
 	recTpl404 := httptest.NewRecorder()
-	svc.HandleGetLegalTemplateDefault(recTpl404, reqWithStaff(http.MethodGet, "/api/v1/staff/settings/legal/docs/nope/default-template", nil, pSec, map[string]string{"slug": "nope"}))
+	svc.HandleGetLegalTemplateDefault(recTpl404, reqWithStaff(http.MethodGet, "/api/v1/staff/settings/legal/docs/nope/default", nil, pSec, map[string]string{"slug": "nope"}))
 	if recTpl404.Code != http.StatusNotFound {
 		t.Fatalf("非法 slug 应返 404，实际=%d", recTpl404.Code)
 	}
 	recTplOK := httptest.NewRecorder()
-	svc.HandleGetLegalTemplateDefault(recTplOK, reqWithStaff(http.MethodGet, "/api/v1/staff/settings/legal/docs/billing/default-template", nil, pSec, map[string]string{"slug": "billing"}))
+	svc.HandleGetLegalTemplateDefault(recTplOK, reqWithStaff(http.MethodGet, "/api/v1/staff/settings/legal/docs/billing/default", nil, pSec, map[string]string{"slug": "billing"}))
 	if recTplOK.Code != http.StatusOK {
 		t.Fatalf("security 读取 billing 默认模板失败: %d %s", recTplOK.Code, recTplOK.Body.String())
 	}

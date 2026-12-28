@@ -93,7 +93,7 @@ func (s *Service) HandleResetNavigationSettings(w http.ResponseWriter, r *http.R
 	s.HandleGetNavigationSettings(w, r)
 }
 
-// HandleGetLegalTemplateDefault 处理 GET /api/v1/staff/settings/legal/docs/{slug}/default-template。
+// HandleGetLegalTemplateDefault 处理 GET /api/v1/staff/settings/legal/docs/{slug}/default。
 func (s *Service) HandleGetLegalTemplateDefault(w http.ResponseWriter, r *http.Request) {
 	if _, ok := requireAnyRole(w, r, "security"); !ok {
 		return
