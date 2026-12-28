@@ -82,6 +82,111 @@ func (s *Service) fulfillPrepaidOrder(ctx context.Context, pgtx pgx.Tx, p prepai
 		return nil
 	}
 
+	// 先检查是否已存在与该 session_ref 绑定的预建待付账单（先开单、再付款状态机）
+	var (
+		preInvID    uuid.UUID
+		preInvNo    string
+		preInvType  string
+		preCurrency string
+		preAmount   int64
+		preStatus   string
+		preItemsRaw []byte
+		hasPreInv   bool
+	)
+	if sessRef != "" {
+		if qErr := pgtx.QueryRow(ctx, `
+			SELECT id, invoice_no, invoice_type, currency, amount_minor, status, items
+			FROM invoices
+			WHERE workspace_id = $1 AND checkout_session_ref = $2
+			ORDER BY created_at DESC LIMIT 1
+			FOR UPDATE
+		`, wid, sessRef).Scan(&preInvID, &preInvNo, &preInvType, &preCurrency, &preAmount, &preStatus, &preItemsRaw); qErr == nil {
+			hasPreInv = true
+		}
+	}
+	if hasPreInv && (preStatus == "refunded" || preStatus == "partially_refunded") {
+		return nil
+	}
+
+	payMethod := inferPaymentMethod(invRef, p.AuditFacts)
+
+	// 充值账单（invoice_type='topup'）：仅入账用户余额，绝不开通套餐权益！
+	if hasPreInv && preInvType == "topup" {
+		if preStatus == "unpaid" || preStatus == "overdue" || preStatus == "open" {
+			if _, err := pgtx.Exec(ctx, `
+				UPDATE invoices
+				SET status = 'paid',
+				    provider_ref = $2,
+				    payment_intent_ref = CASE WHEN $3 <> '' THEN $3 ELSE payment_intent_ref END,
+				    charge_ref = CASE WHEN $4 <> '' THEN $4 ELSE charge_ref END,
+				    paid_minor = $5,
+				    payment_method = CASE WHEN $6 <> '' THEN $6 ELSE payment_method END,
+				    paid_at = $7
+				WHERE id = $1
+			`, preInvID, invRef, p.PaymentIntentRef, p.ChargeRef, p.AmountMinor, payMethod, eventTime); err != nil {
+				return err
+			}
+		}
+		var alreadyTopped bool
+		_ = pgtx.QueryRow(ctx, `
+			SELECT EXISTS(SELECT 1 FROM credit_ledger WHERE invoice_id = $1 AND kind = 'topup')
+		`, preInvID).Scan(&alreadyTopped)
+		if !alreadyTopped {
+			topupCur := strings.ToUpper(strings.TrimSpace(nonEmpty(preCurrency, cur)))
+			targetUID := resolveTopupUserID(ctx, pgtx, wid, sessRef, decodeInvoiceItems(preItemsRaw))
+			var newBal int64
+			if targetUID != uuid.Nil && preAmount > 0 {
+				nb, _, err := AdjustUserCreditTx(ctx, pgtx, targetUID, &wid, &preInvID, topupCur, preAmount, "topup", "账号余额充值（账单 "+preInvNo+"）", "system", nil)
+				if err != nil {
+					return err
+				}
+				newBal = nb
+				var wsSlug string
+				_ = pgtx.QueryRow(ctx, `SELECT slug FROM workspaces WHERE id = $1`, wid).Scan(&wsSlug)
+				s.enqueueUserMailTx(ctx, pgtx, targetUID, &wid, wsSlug, "credit_adjusted", "credit_topup:"+preInvID.String(), map[string]string{
+					"change":  formatSignedMoneyMinor(topupCur, preAmount),
+					"balance": formatMoneyMinor(topupCur, newBal),
+					"reason":  "账号余额充值（账单 " + preInvNo + "）",
+				})
+			}
+			s.enqueueOwnerBillingMail(ctx, pgtx, wid, "paid", "billing_paid_topup:"+preInvID.String(), map[string]string{
+				"amount":  formatMoneyMinor(topupCur, preAmount),
+				"ref":     preInvNo,
+				"expires": "余额长期有效",
+			})
+		}
+		if p.CompleteSession && sessRef != "" {
+			if _, err := pgtx.Exec(ctx, `
+				UPDATE billing_checkout_sessions
+				SET payment_intent_ref = CASE WHEN $2 <> '' THEN $2 ELSE payment_intent_ref END,
+				    invoice_ref = CASE WHEN $3 <> '' THEN $3 ELSE invoice_ref END,
+				    status = 'completed',
+				    completed_at = COALESCE(completed_at, now())
+				WHERE session_ref = $1 AND workspace_id = $4
+			`, sessRef, p.PaymentIntentRef, invRef, wid); err != nil {
+				return err
+			}
+		}
+		if p.AuditEvent != "" {
+			facts := p.AuditFacts
+			if facts == nil {
+				facts = map[string]any{}
+			}
+			facts["invoice_no"] = preInvNo
+			facts["invoice_type"] = "topup"
+			facts["provider_ref"] = invRef
+			facts["amount_minor"] = p.AmountMinor
+			facts["currency"] = cur
+			_, _ = audit.Record(ctx, pgtx, audit.Entry{
+				WorkspaceID: &wid, ActorKind: "system",
+				Event: p.AuditEvent, ObjectKind: "invoice", ObjectID: &preInvID,
+				RequestID: id.NewV7().String(),
+				Facts:     facts,
+			})
+		}
+		return nil
+	}
+
 	// 幂等优先：同 source_key 权益已存在则直接返回，绝不再顺延或改写起止时间
 	var existingStart, existingEnd time.Time
 	var existingStatus string
@@ -124,12 +229,37 @@ func (s *Service) fulfillPrepaidOrder(ctx context.Context, pgtx pgx.Tx, p prepai
 	}
 
 	invID := id.NewV7()
-	if _, err := pgtx.Exec(ctx, `
-		INSERT INTO invoices (id, workspace_id, provider_ref, payment_intent_ref, charge_ref, checkout_session_ref, amount_minor, currency, status)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'paid')
-		ON CONFLICT (provider_ref) DO NOTHING
-	`, invID, wid, invRef, p.PaymentIntentRef, p.ChargeRef, sessRef, p.AmountMinor, cur); err != nil {
-		return err
+	mailRef := invRef
+	if hasPreInv && (preStatus == "unpaid" || preStatus == "overdue" || preStatus == "open") {
+		invID = preInvID
+		mailRef = preInvNo
+		if _, err := pgtx.Exec(ctx, `
+			UPDATE invoices
+			SET status = 'paid',
+			    provider_ref = $2,
+			    payment_intent_ref = CASE WHEN $3 <> '' THEN $3 ELSE payment_intent_ref END,
+			    charge_ref = CASE WHEN $4 <> '' THEN $4 ELSE charge_ref END,
+			    paid_minor = $5,
+			    payment_method = CASE WHEN $6 <> '' THEN $6 ELSE payment_method END,
+			    paid_at = $7
+			WHERE id = $1
+		`, invID, invRef, p.PaymentIntentRef, p.ChargeRef, p.AmountMinor, payMethod, eventTime); err != nil {
+			return err
+		}
+	} else if !hasPreInv {
+		if _, err := pgtx.Exec(ctx, `
+			INSERT INTO invoices (
+				id, workspace_id, provider_ref, payment_intent_ref, charge_ref, checkout_session_ref,
+				subtotal_minor, amount_minor, paid_minor, currency, status, payment_method, paid_at
+			)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$7,$8,'paid',$9,$10)
+			ON CONFLICT (provider_ref) DO NOTHING
+		`, invID, wid, invRef, p.PaymentIntentRef, p.ChargeRef, sessRef, p.AmountMinor, cur, payMethod, eventTime); err != nil {
+			return err
+		}
+	} else {
+		invID = preInvID
+		mailRef = preInvNo
 	}
 	benefits, _ := json.Marshal(map[string]any{
 		"plan_id": p.PlanID.String(),
@@ -184,10 +314,38 @@ func (s *Service) fulfillPrepaidOrder(ctx context.Context, pgtx pgx.Tx, p prepai
 	}
 	s.enqueueOwnerBillingMail(ctx, pgtx, wid, "paid", "billing_paid_cs:"+invRef, map[string]string{
 		"amount":  formatMoneyMinor(cur, p.AmountMinor),
-		"ref":     invRef,
+		"ref":     mailRef,
 		"expires": periodEnd.UTC().Format("2006-01-02"),
 	})
 	return nil
+}
+
+func inferPaymentMethod(invRef string, facts map[string]any) string {
+	if facts != nil {
+		if p, ok := facts["provider"].(string); ok {
+			switch strings.ToLower(strings.TrimSpace(p)) {
+			case "alipay":
+				return "alipay"
+			case "wechat", "wechat_pay":
+				return "wechat_pay"
+			case "stripe", "card":
+				return "card"
+			}
+		}
+	}
+	lower := strings.ToLower(strings.TrimSpace(invRef))
+	switch {
+	case strings.HasPrefix(lower, "alipay:"):
+		return "alipay"
+	case strings.HasPrefix(lower, "wechat:"):
+		return "wechat_pay"
+	case strings.HasPrefix(lower, "credit:"):
+		return "credit"
+	case strings.HasPrefix(lower, "in_") || strings.HasPrefix(lower, "cs_"):
+		return "card"
+	default:
+		return ""
+	}
 }
 
 // resolveAuthoritativePrice 从 plan_versions.prices JSON 读取币种与周期对应的权威金额（单位：分）。

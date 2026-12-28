@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useParams } from "@tanstack/react-router";
+import { Link, useParams } from "@tanstack/react-router";
 import {
   Alert,
   BillingPageSkeleton,
@@ -21,19 +21,34 @@ import { StepUpDialog } from "../components/StepUpDialog";
 import { ApiError, fetchLegalPolicies, formatApiError } from "../lib/api";
 import {
   cancelSubscription,
+  cancelWorkspaceInvoice,
   createCheckout,
+  formatCreditKindLabel,
+  formatInvoiceState,
+  formatInvoiceTypeLabel,
   formatMetricLabel,
   formatMoney,
+  formatPaymentMethodZh,
   getCheckoutStatus,
-  getInvoiceReceipt,
+  getMyCredits,
   getPlanIntent,
+  getPublicPromo,
   getWorkspaceBill,
+  isInvoicePayable,
+  isInvoiceRefundable,
   listPlans,
   listWorkspaceInvoices,
   openBillingPortal,
+  payWorkspaceInvoice,
   requestRefund,
   resumeSubscription,
+  summarizeInvoiceItems,
+  topupCredit,
+  type InvoiceItem,
+  type PayInvoiceResult,
   type PlanItem,
+  type PublicPromoResponse,
+  type TopupCreditResult,
 } from "../lib/apiM7";
 import { useAuth } from "../lib/auth";
 import { buildScopePrefix, useScope } from "../lib/scope";
@@ -54,6 +69,8 @@ interface CheckoutSessionState {
   provider?: string;
   amountMinor?: number;
   sessionCurrency?: string;
+  invoiceId?: string;
+  invoiceNo?: string;
   selectionKey: string;
   workspaceId: string;
   planLabel: string;
@@ -69,6 +86,11 @@ const DEFAULT_ENABLED_PAYMENT_METHODS: Array<"alipay" | "wechat_pay" | "card"> =
   "wechat_pay",
   "card",
 ];
+
+const TOPUP_PRESETS: Record<"CNY" | "USD", number[]> = {
+  CNY: [5000, 10000, 50000],
+  USD: [1000, 2500, 5000],
+};
 
 interface PortalLinkState {
   url: string;
@@ -106,6 +128,37 @@ function resolvePlanQuoteMinor(
     return Math.max(0, Math.round(rawAny.price_minor));
   }
   return null;
+}
+
+function computeAnnualSavePercent(
+  plan: PlanItem | null | undefined,
+  currency: "CNY" | "USD",
+): number {
+  const m = resolvePlanQuoteMinor(plan, currency, "month");
+  const y = resolvePlanQuoteMinor(plan, currency, "year");
+  if (!m || !y || m <= 0 || y >= m * 12) return 0;
+  return Math.round(((m * 12 - y) / (m * 12)) * 100);
+}
+
+function resolvePromoEstimatedMinor(
+  promo: PublicPromoResponse | null | undefined,
+  plan: PlanItem | null | undefined,
+  currency: "CNY" | "USD",
+  period: "month" | "year",
+  baseMinor: number | null,
+): number | null {
+  if (!promo || !promo.active || !plan || baseMinor === null) return null;
+  const tierKey = plan.tier.toLowerCase();
+  const explicit =
+    promo.plan_prices?.[tierKey]?.[currency]?.[period] ??
+    promo.plan_prices?.[tierKey]?.[currency.toLowerCase()]?.[period];
+  if (typeof explicit === "number" && Number.isFinite(explicit) && explicit >= 0) {
+    return Math.round(explicit);
+  }
+  if (typeof promo.discount_pct === "number" && promo.discount_pct > 0 && promo.discount_pct < 100) {
+    return Math.round((baseMinor * promo.discount_pct) / 100);
+  }
+  return baseMinor;
 }
 
 function removeQueryParam(paramName: string): void {
@@ -190,31 +243,16 @@ function formatSubStatusLabel(status: string): string {
   }
 }
 
-function formatInvoiceState(state: string): { label: string; tone: "ok" | "warn" | "danger" | "neutral" } {
-  switch (state.toLowerCase()) {
-    case "paid":
-      return { label: "已支付", tone: "ok" };
-    case "open":
-      return { label: "待支付", tone: "warn" };
-    case "draft":
-      return { label: "草稿", tone: "neutral" };
-    case "void":
-      return { label: "已作废", tone: "neutral" };
-    case "uncollectible":
-      return { label: "无法收款", tone: "danger" };
-    case "partially_refunded":
-      return { label: "部分退款", tone: "warn" };
-    case "refunded":
-      return { label: "已全额退款", tone: "warn" };
-    default:
-      return { label: state, tone: "neutral" };
-  }
-}
-
 export function BillingPage() {
   const { slug } = useParams({ from: "/w/$slug/billing" });
   const { user, workspaces, loading, meta } = useAuth();
-  const billingEffectiveMode = meta?.billing_effective_mode ?? (meta?.billing_mode === "stripe" ? "live" : meta?.billing_mode === "disabled" ? "disabled" : "sandbox");
+  const billingEffectiveMode =
+    meta?.billing_effective_mode ??
+    (meta?.billing_mode === "stripe"
+      ? "live"
+      : meta?.billing_mode === "disabled"
+        ? "disabled"
+        : "sandbox");
   const isCheckoutDisabled = billingEffectiveMode === "disabled";
   const isLiveBilling = billingEffectiveMode === "live";
   const enabledMethods = useMemo<Array<"alipay" | "wechat_pay" | "card">>(() => {
@@ -229,12 +267,24 @@ export function BillingPage() {
     return filtered.length > 0 ? filtered : DEFAULT_ENABLED_PAYMENT_METHODS;
   }, [meta?.enabled_payment_methods]);
   const cardEnabled = enabledMethods.includes("card");
-  const checkoutParam = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("checkout") : null;
+  const checkoutParam =
+    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("checkout") : null;
+  const promoParam =
+    typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("promo")?.trim() || null
+      : null;
+  const planParam =
+    typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("plan")?.trim().toLowerCase() || null
+      : null;
   const { scope, setWorkspaceScope } = useScope();
   const currentWs = useMemo(() => workspaces.find((w) => w.slug === slug) ?? null, [workspaces, slug]);
   const wid = currentWs?.id;
   const basePrefix = buildScopePrefix({ ...scope, workspaceId: wid ?? null });
   const isOwner = currentWs?.role === "owner";
+
+  const checkoutSectionRef = useRef<HTMLElement>(null);
+  const refundSectionRef = useRef<HTMLElement>(null);
 
   const [planId, setPlanId] = useState("");
   const [period, setPeriod] = useState<"month" | "year">("month");
@@ -243,8 +293,30 @@ export function BillingPage() {
   const [mode, setMode] = useState<"recurring" | "prepaid">(() =>
     (enabledMethods[0] ?? "alipay") === "card" ? "recurring" : "prepaid",
   );
+  const [useCredit, setUseCredit] = useState(false);
   const [qrPollStatus, setQrPollStatus] = useState<"idle" | "pending" | "completed" | "failed">("idle");
   const [qrPollBusy, setQrPollBusy] = useState(false);
+
+  // 账户余额充值状态
+  const [ledgerOpen, setLedgerOpen] = useState(false);
+  const [topupOpen, setTopupOpen] = useState(false);
+  const [topupCurrency, setTopupCurrency] = useState<"CNY" | "USD">("CNY");
+  const [topupAmountText, setTopupAmountText] = useState("100");
+  const [topupMethod, setTopupMethod] = useState<"alipay" | "wechat_pay" | "card">(
+    () => enabledMethods[0] ?? "alipay",
+  );
+  const [topupResult, setTopupResult] = useState<TopupCreditResult | null>(null);
+  const [topupBusy, setTopupBusy] = useState(false);
+
+  // 待付账单快捷支付与取消弹窗状态
+  const [payingInvoice, setPayingInvoice] = useState<InvoiceItem | null>(null);
+  const [payInvMethod, setPayInvMethod] = useState<"alipay" | "wechat_pay" | "card">(
+    () => enabledMethods[0] ?? "alipay",
+  );
+  const [payInvUseCredit, setPayInvUseCredit] = useState(true);
+  const [payInvResult, setPayInvResult] = useState<PayInvoiceResult | null>(null);
+  const [payInvBusy, setPayInvBusy] = useState(false);
+  const [cancelInvoiceTarget, setCancelInvoiceTarget] = useState<InvoiceItem | null>(null);
 
   // 链接严格分治：升级结账会话、账单门户、发票收据互不覆盖
   const [checkoutSession, setCheckoutSession] = useState<CheckoutSessionState | null>(null);
@@ -266,11 +338,12 @@ export function BillingPage() {
   });
   const [intentExpiredNotice, setIntentExpiredNotice] = useState<string | null>(null);
   const appliedIntentRef = useRef<string | null>(null);
+  const appliedPlanParamRef = useRef<string | null>(null);
 
   // 当前完整结账组合键、最新选择引用与递增请求序号（防止乱序迟到响应覆盖或 Step-Up 旧参提交）
   const currentSelectionKey = useMemo(
-    () => [wid ?? "", planId, period, currency, method, mode].join("|"),
-    [wid, planId, period, currency, method, mode],
+    () => [wid ?? "", planId, period, currency, method, mode, useCredit ? "1" : "0", promoParam ?? ""].join("|"),
+    [wid, planId, period, currency, method, mode, useCredit, promoParam],
   );
   const latestSelectionKeyRef = useRef<string>(currentSelectionKey);
   const prevSelectionKeyRef = useRef<string>(currentSelectionKey);
@@ -297,21 +370,31 @@ export function BillingPage() {
     setStepUpOpen(false);
   }, [currentSelectionKey]);
 
-  // 动态启用渠道同步：如果当前选中支付方式不在可用列表内，自动切到首个可用方式
+  // 动态启用渠道同步
   useEffect(() => {
-    if (enabledMethods.includes(method)) return;
-    const fallbackMethod = enabledMethods[0] ?? "alipay";
-    setMethod(fallbackMethod);
-    if (fallbackMethod === "alipay" || fallbackMethod === "wechat_pay") {
-      setCurrency("CNY");
-      setMode("prepaid");
+    if (!enabledMethods.includes(method)) {
+      const fallbackMethod = enabledMethods[0] ?? "alipay";
+      setMethod(fallbackMethod);
+      if (fallbackMethod === "alipay" || fallbackMethod === "wechat_pay") {
+        setCurrency("CNY");
+        setMode("prepaid");
+      }
     }
-  }, [enabledMethods, method]);
+    if (!enabledMethods.includes(topupMethod)) {
+      setTopupMethod(enabledMethods[0] ?? "alipay");
+    }
+    if (!enabledMethods.includes(payInvMethod)) {
+      setPayInvMethod(enabledMethods[0] ?? "alipay");
+    }
+  }, [enabledMethods, method, topupMethod, payInvMethod]);
 
-  // 切换工作空间 wid 时立即清空门户、收据与退款草稿，杜绝跨空间串用
+  // 切换工作空间 wid 时立即清空门户、收据、待付操作与退款草稿，杜绝跨空间串用
   useEffect(() => {
     setPortalLink(null);
     setReceiptLink(null);
+    setPayingInvoice(null);
+    setPayInvResult(null);
+    setCancelInvoiceTarget(null);
     setRefundInvoiceId("");
     setRefundReason("");
   }, [wid]);
@@ -340,7 +423,7 @@ export function BillingPage() {
       clearPlanIntentToken();
       removeQueryParam("plan_intent");
       setActiveIntentToken(null);
-      setMsg({ tone: "ok", text: "支付已提交，权益将在几秒内生效。" });
+      setMsg({ tone: "ok", text: "支付已提交，权益与账单将在几秒内更新。" });
     } else if (checkoutParam === "cancelled") {
       setMsg({ tone: "info", text: "已取消结账，未产生扣款。" });
     }
@@ -358,6 +441,14 @@ export function BillingPage() {
     queryKey: ["public", "plans"],
     queryFn: ({ signal }) => listPlans(signal),
     staleTime: 60_000,
+  });
+
+  const promoQuery = useQuery({
+    queryKey: ["public", "promo", promoParam],
+    queryFn: ({ signal }) => getPublicPromo(promoParam as string, signal),
+    enabled: Boolean(promoParam),
+    retry: false,
+    staleTime: 30_000,
   });
 
   const planIntentQuery = useQuery({
@@ -391,6 +482,12 @@ export function BillingPage() {
     enabled: Boolean(user && wid && isOwner),
   });
 
+  const creditsQuery = useQuery({
+    queryKey: ["me", "credits", user?.id ?? "anon"],
+    queryFn: ({ signal }) => getMyCredits(signal),
+    enabled: Boolean(user && isOwner),
+  });
+
   const checkQrPaymentStatus = async (
     targetWid: string,
     targetSessionRef: string,
@@ -410,8 +507,13 @@ export function BillingPage() {
       if (status === "completed" || status === "paid") {
         setQrPollStatus("completed");
         setMsg({ tone: "ok", text: "支付成功，套餐权益已生效" });
-        await Promise.all([billQuery.refetch(), invoicesQuery.refetch()]);
-      } else if (status === "failed" || status === "expired" || status === "cancelled" || status === "canceled") {
+        await Promise.all([billQuery.refetch(), invoicesQuery.refetch(), creditsQuery.refetch()]);
+      } else if (
+        status === "failed" ||
+        status === "expired" ||
+        status === "cancelled" ||
+        status === "canceled"
+      ) {
         setQrPollStatus("failed");
         setMsg({ tone: "warn", text: "当前支付二维码已失效或未完成，请重新发起付款。" });
       } else {
@@ -452,7 +554,7 @@ export function BillingPage() {
   const allPlans = plansQuery.data ?? [];
   const upgradePlans = allPlans.filter((p) => p.tier !== "free" && p.tier !== "enterprise");
 
-  // 处理已过期或无效的 plan_intent：清理坏缓存并展示真实提示
+  // 处理已过期或无效的 plan_intent
   useEffect(() => {
     if (!activeIntentToken || !planIntentQuery.isError) return;
     const err = planIntentQuery.error;
@@ -492,6 +594,17 @@ export function BillingPage() {
     }
   }, [activeIntentToken, intentData, allPlans.length, matchedIntentPlan, wid]);
 
+  // 活动页直跳携带 ?plan=pro 时预选套餐
+  useEffect(() => {
+    if (!planParam || upgradePlans.length === 0 || activeIntentToken) return;
+    if (appliedPlanParamRef.current === planParam) return;
+    const hit = upgradePlans.find((p) => p.tier.toLowerCase() === planParam || p.id.toLowerCase() === planParam);
+    if (hit) {
+      appliedPlanParamRef.current = planParam;
+      setPlanId(hit.id);
+    }
+  }, [planParam, upgradePlans, activeIntentToken]);
+
   const handleClearIntent = () => {
     clearPlanIntentToken();
     removeQueryParam("plan_intent");
@@ -525,6 +638,31 @@ export function BillingPage() {
     () => resolvePlanQuoteMinor(selectedPlan, currency, period),
     [selectedPlan, currency, period],
   );
+  const annualSavePct = useMemo(
+    () => computeAnnualSavePercent(selectedPlan, currency),
+    [selectedPlan, currency],
+  );
+
+  const activePromo = promoQuery.data?.active ? promoQuery.data : null;
+  const estimatedAfterPromoMinor = useMemo(
+    () =>
+      activePromo
+        ? resolvePromoEstimatedMinor(activePromo, selectedPlan, currency, period, currentQuoteMinor)
+        : currentQuoteMinor,
+    [activePromo, selectedPlan, currency, period, currentQuoteMinor],
+  );
+
+  const creditBalances = creditsQuery.data?.balances ?? { CNY: 0, USD: 0 };
+  const creditLedger = creditsQuery.data?.ledger ?? [];
+  const availableCreditForCurrency = creditBalances[currency] ?? 0;
+  const estimatedCreditDeduct =
+    useCredit && estimatedAfterPromoMinor !== null
+      ? Math.min(availableCreditForCurrency, estimatedAfterPromoMinor)
+      : 0;
+  const estimatedPayableAfterCredit =
+    estimatedAfterPromoMinor !== null
+      ? Math.max(0, estimatedAfterPromoMinor - estimatedCreditDeduct)
+      : null;
 
   const runWithStepUp = async (fn: () => Promise<void>) => {
     setMsg(null);
@@ -571,13 +709,13 @@ export function BillingPage() {
     mode: "recurring" | "prepaid";
     policyId: string;
     quoteMinor: number | null;
+    useCredit: boolean;
+    promoSlug?: string;
   }) => {
-    // 若在 Step-Up 回调或提交前用户已修改选项或切换工作空间，直接中止旧参数请求
     if (latestSelectionKeyRef.current !== snapshot.selectionKey) {
       return;
     }
 
-    // 发起请求前立即清空旧结账会话，递增并捕获请求序号
     setCheckoutSession(null);
     setMsg(null);
     const reqSeq = checkoutReqSeqRef.current + 1;
@@ -592,13 +730,28 @@ export function BillingPage() {
         method: snapshot.method,
         mode: snapshot.mode,
         policy_id: snapshot.policyId,
+        ...(snapshot.useCredit ? { use_credit: true } : {}),
+        ...(snapshot.promoSlug ? { promo_slug: snapshot.promoSlug } : {}),
       });
 
-      // 乱序迟到响应直接丢弃，严禁覆盖最新选择
       if (
         checkoutReqSeqRef.current !== reqSeq ||
         latestSelectionKeyRef.current !== snapshot.selectionKey
       ) {
+        return;
+      }
+
+      // 下单成功无论是否付款完成，立即刷新账单列表
+      void invoicesQuery.refetch();
+
+      if (result.paid_by_credit) {
+        await Promise.all([billQuery.refetch(), creditsQuery.refetch()]);
+        setMsg({
+          tone: "ok",
+          text: result.invoice_no
+            ? `已使用账户余额支付成功，套餐立即生效（账单号 ${result.invoice_no}）。`
+            : "已使用账户余额支付成功，套餐立即生效。",
+        });
         return;
       }
 
@@ -611,6 +764,8 @@ export function BillingPage() {
         provider: result.provider,
         amountMinor: result.amount_minor,
         sessionCurrency: result.currency,
+        invoiceId: result.invoice_id,
+        invoiceNo: result.invoice_no,
         selectionKey: snapshot.selectionKey,
         workspaceId: snapshot.wid,
         planLabel: snapshot.planLabel,
@@ -621,34 +776,33 @@ export function BillingPage() {
         quoteMinor: snapshot.quoteMinor,
       });
       setQrPollStatus(isQr ? "pending" : "idle");
+      if (snapshot.useCredit) {
+        void creditsQuery.refetch();
+      }
+      const invTag = result.invoice_no ? `（账单号 ${result.invoice_no}）` : "";
       setMsg({
         tone: "ok",
         text: isQr
-          ? "请使用微信扫一扫完成支付，系统将自动同步支付结果。"
+          ? `账单已生成${invTag}，请使用微信扫一扫完成支付。`
           : snapshot.method === "alipay" && isLiveBilling
-            ? "支付宝收银台已就绪，请点击下方按钮前往付款。"
+            ? `账单已生成${invTag}，支付宝收银台已就绪。`
             : isLiveBilling
-              ? "收银台链接已生成，请点击下方按钮付款。"
-              : "测试结账链接已生成（不会真实扣款）。",
+              ? `账单已生成${invTag}，请点击下方按钮前往付款。`
+              : `测试结账链接已生成${invTag}（不会真实扣款）。`,
       });
     } catch (err) {
-      // 过期请求的错误直接丢弃，不污染最新结账态
       if (
         checkoutReqSeqRef.current !== reqSeq ||
         latestSelectionKeyRef.current !== snapshot.selectionKey
       ) {
         return;
       }
-
-      // 任何失败（如 503）后确保 checkoutSession === null，绝不残留旧链接
       setCheckoutSession(null);
-
       if (err instanceof ApiError && err.status === 403 && err.code === "step_up_required") {
         setPendingAction(() => () => executeCheckoutRequest(snapshot));
         setStepUpOpen(true);
         return;
       }
-
       setMsg({ tone: "danger", text: formatApiError(err) });
     } finally {
       setActiveCheckoutSeq((current) => (current === reqSeq ? null : current));
@@ -661,7 +815,8 @@ export function BillingPage() {
       setMsg({ tone: "info", text: "当前环境暂未开放付费结账，仅展示定价与配额参考。" });
       return;
     }
-    const policy = (policiesQuery.data ?? []).find((p) => p.document === "terms") ?? policiesQuery.data?.[0];
+    const policy =
+      (policiesQuery.data ?? []).find((p) => p.document === "terms") ?? policiesQuery.data?.[0];
     if (!planId || !policy) {
       setMsg({ tone: "warn", text: "未能加载套餐或条款版本，请刷新页面重试。" });
       return;
@@ -676,13 +831,56 @@ export function BillingPage() {
       method,
       mode,
       policyId: policy.id,
-      quoteMinor: currentQuoteMinor,
+      quoteMinor: estimatedAfterPromoMinor ?? currentQuoteMinor,
+      useCredit: useCredit && availableCreditForCurrency > 0,
+      promoSlug: activePromo?.slug,
     });
+  };
+
+  const handleTopupSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const parsedMajor = Number(topupAmountText.trim());
+    if (!Number.isFinite(parsedMajor) || parsedMajor < 1) {
+      setMsg({ tone: "warn", text: "请输入有效的充值金额（最少 1.00）。" });
+      return;
+    }
+    const amountMinor = Math.round(parsedMajor * 100);
+    setTopupBusy(true);
+    setTopupResult(null);
+    try {
+      await runWithStepUp(async () => {
+        const res = await topupCredit({
+          currency: topupCurrency,
+          amount_minor: amountMinor,
+          method: topupMethod,
+        });
+        setTopupResult(res);
+        void invoicesQuery.refetch();
+        setMsg({
+          tone: "ok",
+          text: res.invoice_no
+            ? `充值账单 ${res.invoice_no} 已创建，完成付款后余额自动入账。`
+            : "充值账单已创建，完成付款后余额自动入账。",
+        });
+      });
+    } finally {
+      setTopupBusy(false);
+    }
+  };
+
+  const handleRenewNow = () => {
+    const targetTier = (billQuery.data?.tier ?? currentWs.tier).toLowerCase();
+    const match = upgradePlans.find((p) => p.tier.toLowerCase() === targetTier);
+    if (match) {
+      setPlanId(match.id);
+    }
+    checkoutSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   const bill = billQuery.data;
   const invoices = invoicesQuery.data ?? [];
   const currentTier = (bill?.tier ?? currentWs.tier).toLowerCase();
+  const billMode = (bill?.mode ?? "free").toLowerCase();
   const intentCycle: "month" | "year" = intentData?.cycle === "year" ? "year" : "month";
   const intentCurrency: "CNY" | "USD" = intentData?.currency === "USD" ? "USD" : "CNY";
   const intentQuoteMinor = resolvePlanQuoteMinor(matchedIntentPlan, intentCurrency, intentCycle);
@@ -779,7 +977,7 @@ export function BillingPage() {
               当前工作空间「{currentWs.name}」
               {currentTier === "free"
                 ? "已是免费版，无需下单或付款。"
-                : `当前处于「${formatTierLabel(currentTier)}」。如需在周期结束后回到免费版，请使用下方「期末取消续费」。`}
+                : `当前处于「${formatTierLabel(currentTier)}」。`}
             </p>
             <div className="flex flex-wrap gap-2">
               <Button variant="ghost" size="sm" onClick={handleClearIntent}>
@@ -836,11 +1034,15 @@ export function BillingPage() {
     );
   })();
 
+  const payingInvCurrency =
+    (payingInvoice?.currency || "CNY").toUpperCase() === "USD" ? "USD" : "CNY";
+  const payingInvOutstanding = payingInvoice
+    ? Math.max(0, payingInvoice.amount_minor - (payingInvoice.credit_applied_minor ?? 0) - (payingInvoice.paid_minor ?? 0))
+    : 0;
+  const payingInvCreditAvail = creditBalances[payingInvCurrency] ?? 0;
+
   return (
-    <DashboardShell
-      title="套餐与账单"
-      subtitle={billingSubtitle}
-    >
+    <DashboardShell title="套餐与账单" subtitle={billingSubtitle}>
       <div className="space-y-6">
         {!isLiveBilling && !isCheckoutDisabled ? (
           <p className="text-xs text-[var(--muted)]">
@@ -849,6 +1051,28 @@ export function BillingPage() {
         ) : null}
 
         {planIntentBanner}
+
+        {/* 活动横幅（URL 带 ?promo=<slug>） */}
+        {promoParam && promoQuery.data ? (
+          activePromo ? (
+            <Alert
+              tone="ok"
+              title={`已应用节日活动：${activePromo.name || activePromo.slug}`}
+            >
+              <div className="space-y-1 text-xs leading-relaxed">
+                {activePromo.headline ? <p className="font-medium text-[var(--fg)]">{activePromo.headline}</p> : null}
+                <p>
+                  {activePromo.badge ? `${activePromo.badge} · ` : ""}
+                  活动折扣仅作展示参考，最终优惠金额严格以服务端下单核定为准。
+                </p>
+              </div>
+            </Alert>
+          ) : (
+            <Alert tone="info" title={`活动「${promoQuery.data.name || promoParam}」暂未生效`}>
+              <p className="text-xs">当前活动未开启、尚未开始或已结束，下单将按标准价格核算。</p>
+            </Alert>
+          )
+        ) : null}
 
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
 
@@ -870,7 +1094,8 @@ export function BillingPage() {
                     当前套餐：{formatTierLabel(bill?.tier ?? currentWs.tier)}
                   </h2>
                   <p className="text-xs text-[var(--muted)]">
-                    计费模式：{formatBillModeLabel(bill?.mode ?? "free")} · 状态：{formatSubStatusLabel(bill?.status ?? "active")}
+                    计费模式：{formatBillModeLabel(bill?.mode ?? "free")} · 状态：
+                    {formatSubStatusLabel(bill?.status ?? "active")}
                     {bill?.renew_at ? ` · 下次续费：${formatDateTime(bill.renew_at)}` : ""}
                     {bill?.end_at ? ` · 到期时间：${formatDateTime(bill.end_at)}` : ""}
                   </p>
@@ -912,9 +1137,13 @@ export function BillingPage() {
                     >
                       恢复续费
                     </Button>
-                  ) : bill?.tier && bill.tier !== "free" ? (
+                  ) : currentTier !== "free" && billMode === "recurring" ? (
                     <Button variant="danger" size="sm" onClick={() => setCancelOpen(true)}>
                       期末取消续费
+                    </Button>
+                  ) : currentTier !== "free" && billMode === "prepaid" ? (
+                    <Button variant="primary" size="sm" onClick={handleRenewNow}>
+                      立即续费
                     </Button>
                   ) : null}
                 </div>
@@ -950,11 +1179,14 @@ export function BillingPage() {
               <div className="grid gap-5 border-t border-[var(--line)] pt-5 md:grid-cols-2">
                 {(bill?.usage ?? []).map((u) => {
                   const isByteMetric = u.metric === "bytes_stored" || u.metric === "bytes_egress";
-                  const atLimit = typeof u.limit === "number" && u.limit > 0 && u.used + u.reserved >= u.limit;
+                  const atLimit =
+                    typeof u.limit === "number" && u.limit > 0 && u.used + u.reserved >= u.limit;
                   return (
                     <div key={u.metric} className="space-y-1">
                       <QuotaBar
-                        label={atLimit ? `${formatMetricLabel(u.metric)}（已达上限）` : formatMetricLabel(u.metric)}
+                        label={
+                          atLimit ? `${formatMetricLabel(u.metric)}（已达上限）` : formatMetricLabel(u.metric)
+                        }
                         used={u.used}
                         reserved={u.reserved}
                         limit={u.limit}
@@ -966,11 +1198,250 @@ export function BillingPage() {
               </div>
             </section>
 
-            {/* 升级结账 */}
+            {/* 账户余额（独立双币种 CNY / USD） */}
             <section className="dash-panel space-y-4 p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <h2 className="text-base font-semibold text-[var(--fg)]">账户余额</h2>
+                  <p className="text-xs text-[var(--muted)]">
+                    预存余额按账号归属，支持人民币与美元独立结算，下单时可勾选抵扣。
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setLedgerOpen((v) => !v)}
+                  >
+                    {ledgerOpen ? "收起流水" : `最近流水（${creditLedger.length}）`}
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={isCheckoutDisabled}
+                    onClick={() => setTopupOpen((v) => !v)}
+                  >
+                    {topupOpen ? "收起充值" : "充值余额"}
+                  </Button>
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="dash-subpanel flex items-center justify-between gap-3 p-4">
+                  <div>
+                    <div className="text-xs text-[var(--muted)]">人民币余额（CNY）</div>
+                    <div className="lk-tabular mt-1 text-2xl font-semibold tracking-tight text-[var(--fg)]">
+                      {creditsQuery.isLoading ? "…" : formatMoney(creditBalances.CNY, "CNY")}
+                    </div>
+                  </div>
+                  <StatusBadge tone="neutral" dot={false} label="CNY" />
+                </div>
+                <div className="dash-subpanel flex items-center justify-between gap-3 p-4">
+                  <div>
+                    <div className="text-xs text-[var(--muted)]">美元余额（USD）</div>
+                    <div className="lk-tabular mt-1 text-2xl font-semibold tracking-tight text-[var(--fg)]">
+                      {creditsQuery.isLoading ? "…" : formatMoney(creditBalances.USD, "USD")}
+                    </div>
+                  </div>
+                  <StatusBadge tone="neutral" dot={false} label="USD" />
+                </div>
+              </div>
+
+              {topupOpen ? (
+                <form className="dash-subpanel space-y-4 p-4" onSubmit={handleTopupSubmit}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-[var(--fg)]">在线充值余额</h3>
+                    <div className="flex flex-wrap gap-1.5">
+                      {TOPUP_PRESETS[topupCurrency].map((presetMinor) => (
+                        <Button
+                          key={presetMinor}
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => setTopupAmountText(String(presetMinor / 100))}
+                        >
+                          {formatMoney(presetMinor, topupCurrency)}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <Field label="充值币种">
+                      {(props) => (
+                        <Select
+                          {...props}
+                          value={topupCurrency}
+                          onChange={(e) => {
+                            const next = e.target.value as "CNY" | "USD";
+                            setTopupCurrency(next);
+                            const presetVal = TOPUP_PRESETS[next][1] ?? TOPUP_PRESETS[next][0] ?? 1000;
+                            setTopupAmountText(String(presetVal / 100));
+                          }}
+                        >
+                          <option value="CNY">CNY（人民币）</option>
+                          <option value="USD">USD（美元）</option>
+                        </Select>
+                      )}
+                    </Field>
+                    <Field label={`充值金额（${topupCurrency === "USD" ? "美元" : "元"}）`}>
+                      {(props) => (
+                        <TextInput
+                          {...props}
+                          type="number"
+                          min="1"
+                          step="0.01"
+                          value={topupAmountText}
+                          onChange={(e) => setTopupAmountText(e.target.value)}
+                          placeholder="输入自定义金额"
+                        />
+                      )}
+                    </Field>
+                    <Field label="支付方式">
+                      {(props) => (
+                        <Select
+                          {...props}
+                          value={topupMethod}
+                          onChange={(e) =>
+                            setTopupMethod(e.target.value as "alipay" | "wechat_pay" | "card")
+                          }
+                        >
+                          {enabledMethods.map((m) => (
+                            <option key={m} value={m}>
+                              {formatPayMethodLabel(m)}
+                            </option>
+                          ))}
+                        </Select>
+                      )}
+                    </Field>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      size="sm"
+                      pending={topupBusy || busy}
+                      loadingLabel="创建充值账单…"
+                    >
+                      立即充值
+                    </Button>
+                    <span className="text-xs text-[var(--muted)]">
+                      提交后自动创建充值账单，支付完成后即时入账。
+                    </span>
+                  </div>
+
+                  {topupResult ? (
+                    <div className="rounded-[10px] border border-[var(--line)] bg-[var(--surface)] p-4">
+                      {topupResult.action_type === "qrcode" ? (
+                        <div className="flex flex-col items-center gap-3 sm:flex-row">
+                          <div className="rounded-[10px] border border-[var(--line)] bg-white p-2.5">
+                            <QrCodeSvg
+                              value={topupResult.qr_code_url || topupResult.url || ""}
+                              size={176}
+                              ariaLabel="微信充值扫码二维码"
+                            />
+                          </div>
+                          <div className="space-y-1.5 text-xs text-[var(--muted)]">
+                            <p className="font-semibold text-[var(--fg)]">
+                              请使用微信扫码完成充值
+                              {topupResult.invoice_no ? `（${topupResult.invoice_no}）` : ""}
+                            </p>
+                            <p>付款完成后点击刷新即可查看最新余额。</p>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              onClick={() =>
+                                void Promise.all([creditsQuery.refetch(), invoicesQuery.refetch()])
+                              }
+                            >
+                              刷新余额与账单
+                            </Button>
+                          </div>
+                        </div>
+                      ) : topupResult.url ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {topupResult.invoice_no ? (
+                            <span className="lk-mono text-xs text-[var(--muted)]">
+                              {topupResult.invoice_no}
+                            </span>
+                          ) : null}
+                          <a
+                            href={topupResult.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="lk-btn lk-btn-primary lk-btn-sm no-underline"
+                          >
+                            前往收银台付款
+                          </a>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={() =>
+                              void Promise.all([creditsQuery.refetch(), invoicesQuery.refetch()])
+                            }
+                          >
+                            刷新余额
+                          </Button>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </form>
+              ) : null}
+
+              {ledgerOpen ? (
+                <div className="overflow-x-auto rounded-[10px] border border-[var(--line)]">
+                  {creditLedger.length === 0 ? (
+                    <p className="p-4 text-center text-xs text-[var(--muted)]">暂无余额变动流水。</p>
+                  ) : (
+                    <table className="dash-table" style={{ minWidth: 520 }}>
+                      <thead>
+                        <tr>
+                          <th>时间</th>
+                          <th>类型</th>
+                          <th>变动金额</th>
+                          <th>变动后余额</th>
+                          <th>说明</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {creditLedger.map((entry) => (
+                          <tr key={entry.id}>
+                            <td className="lk-tabular text-xs text-[var(--muted)]">
+                              {formatDateTime(entry.created_at)}
+                            </td>
+                            <td className="text-xs">{formatCreditKindLabel(entry.kind)}</td>
+                            <td
+                              className={`lk-tabular text-xs font-medium ${
+                                entry.delta_minor >= 0 ? "text-[var(--ok)]" : "text-[var(--danger)]"
+                              }`}
+                            >
+                              {entry.delta_minor >= 0 ? "+" : ""}
+                              {formatMoney(entry.delta_minor, entry.currency)}
+                            </td>
+                            <td className="lk-tabular text-xs">
+                              {formatMoney(entry.balance_after_minor, entry.currency)}
+                            </td>
+                            <td className="text-xs text-[var(--muted)]">{entry.reason || "—"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              ) : null}
+            </section>
+
+            {/* 升级结账 */}
+            <section id="checkout-section" ref={checkoutSectionRef} className="dash-panel space-y-4 p-6">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-base font-semibold text-[var(--fg)]">
-                  {isCheckoutDisabled ? "升级套餐（暂未开售）" : isLiveBilling ? "升级套餐" : "升级套餐（测试模式）"}
+                  {isCheckoutDisabled
+                    ? "升级套餐（暂未开售）"
+                    : isLiveBilling
+                      ? "升级或续费套餐"
+                      : "升级套餐（测试模式）"}
                 </h2>
                 <StatusBadge
                   tone={isCheckoutDisabled ? "neutral" : isLiveBilling ? "ok" : "warn"}
@@ -998,9 +1469,15 @@ export function BillingPage() {
                   </Field>
                   <Field label="计费周期">
                     {(props) => (
-                      <Select {...props} value={period} onChange={(e) => setPeriod(e.target.value as "month" | "year")}>
+                      <Select
+                        {...props}
+                        value={period}
+                        onChange={(e) => setPeriod(e.target.value as "month" | "year")}
+                      >
                         <option value="month">按月计费</option>
-                        <option value="year">按年计费（8 折）</option>
+                        <option value="year">
+                          {annualSavePct > 0 ? `按年计费（立省 ${annualSavePct}%）` : "按年计费"}
+                        </option>
                       </Select>
                     )}
                   </Field>
@@ -1009,7 +1486,11 @@ export function BillingPage() {
                 <div className="grid gap-3 sm:grid-cols-3">
                   <Field label="币种">
                     {(props) => (
-                      <Select {...props} value={currency} onChange={(e) => setCurrency(e.target.value as "CNY" | "USD")}>
+                      <Select
+                        {...props}
+                        value={currency}
+                        onChange={(e) => setCurrency(e.target.value as "CNY" | "USD")}
+                      >
                         <option value="CNY">CNY（人民币）</option>
                         <option value="USD">USD（美元）</option>
                       </Select>
@@ -1023,7 +1504,10 @@ export function BillingPage() {
                         onChange={(e) => {
                           const nextMethod = e.target.value as "card" | "alipay" | "wechat_pay";
                           setMethod(nextMethod);
-                          if ((nextMethod === "alipay" || nextMethod === "wechat_pay") && mode === "recurring") {
+                          if (
+                            (nextMethod === "alipay" || nextMethod === "wechat_pay") &&
+                            mode === "recurring"
+                          ) {
                             setMode("prepaid");
                           }
                         }}
@@ -1059,6 +1543,25 @@ export function BillingPage() {
                   </p>
                 ) : null}
 
+                {/* 使用账户余额抵扣 */}
+                <label className="flex cursor-pointer flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[var(--line)] bg-[var(--surface-subtle)] px-4 py-3 text-xs">
+                  <span className="flex items-center gap-2 text-[var(--fg)]">
+                    <input
+                      type="checkbox"
+                      checked={useCredit}
+                      disabled={availableCreditForCurrency <= 0}
+                      onChange={(e) => setUseCredit(e.target.checked)}
+                    />
+                    <span className="font-medium">使用账户余额抵扣</span>
+                  </span>
+                  <span className="lk-tabular text-[var(--muted)]">
+                    当前可用 {formatMoney(availableCreditForCurrency, currency)}
+                    {useCredit && estimatedCreditDeduct > 0
+                      ? ` · 预计抵扣 ${formatMoney(estimatedCreditDeduct, currency)}`
+                      : ""}
+                  </span>
+                </label>
+
                 {/* 实时当前结账报价摘要卡：严格随表单选项与 /api/v1/plans 实时派生 */}
                 <div
                   data-testid="current-checkout-quote"
@@ -1068,32 +1571,62 @@ export function BillingPage() {
                     <div className="space-y-0.5">
                       <div className="text-xs font-semibold text-[var(--fg)]">当前结账报价</div>
                       <div className="text-[11.5px] text-[var(--muted)]">
-                        以下金额与计费参数按当前选择实时核定
+                        {activePromo
+                          ? "已按活动价预估展示，最终金额严格以服务端下单核定为准"
+                          : "以下金额与计费参数按当前选择实时核定"}
                       </div>
                     </div>
-                    <div className="lk-tabular text-lg font-semibold tracking-tight text-[var(--fg)]">
-                      {currentQuoteMinor !== null
-                        ? `${formatMoney(currentQuoteMinor, currency)} / ${period === "year" ? "年" : "月"}`
-                        : plansQuery.isLoading
-                          ? "正在核定报价…"
-                          : "暂未定价"}
+                    <div className="text-right">
+                      {activePromo &&
+                      currentQuoteMinor !== null &&
+                      estimatedAfterPromoMinor !== null &&
+                      estimatedAfterPromoMinor < currentQuoteMinor ? (
+                        <div className="lk-tabular text-xs text-[var(--muted)] line-through">
+                          原价 {formatMoney(currentQuoteMinor, currency)}
+                        </div>
+                      ) : null}
+                      <div className="lk-tabular text-lg font-semibold tracking-tight text-[var(--fg)]">
+                        {estimatedAfterPromoMinor !== null
+                          ? `${formatMoney(estimatedAfterPromoMinor, currency)} / ${period === "year" ? "年" : "月"}`
+                          : plansQuery.isLoading
+                            ? "正在核定报价…"
+                            : "暂未定价"}
+                      </div>
+                      {useCredit && estimatedPayableAfterCredit !== null && estimatedCreditDeduct > 0 ? (
+                        <div className="lk-tabular text-xs font-medium text-[var(--brand)]">
+                          抵扣后预计实付 {formatMoney(estimatedPayableAfterCredit, currency)}
+                        </div>
+                      ) : null}
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-[var(--line)] pt-2.5 text-xs text-[var(--muted)]">
                     <span>
-                      套餐：<strong className="font-medium text-[var(--fg)]">{selectedPlan ? formatTierLabel(selectedPlan.tier) : "未选择"}</strong>
+                      套餐：
+                      <strong className="font-medium text-[var(--fg)]">
+                        {selectedPlan ? formatTierLabel(selectedPlan.tier) : "未选择"}
+                      </strong>
                     </span>
                     <span>
-                      周期：<strong className="font-medium text-[var(--fg)]">{formatPeriodLabel(period)}</strong>
+                      周期：
+                      <strong className="font-medium text-[var(--fg)]">{formatPeriodLabel(period)}</strong>
                     </span>
                     <span>
-                      币种：<strong className="font-medium text-[var(--fg)]">{formatCurrencyLabel(currency)}</strong>
+                      币种：
+                      <strong className="font-medium text-[var(--fg)]">
+                        {formatCurrencyLabel(currency)}
+                      </strong>
                     </span>
                     <span>
-                      支付方式：<strong className="font-medium text-[var(--fg)]">{formatPayMethodLabel(method)}</strong>
+                      支付方式：
+                      <strong className="font-medium text-[var(--fg)]">
+                        {formatPayMethodLabel(method)}
+                      </strong>
                     </span>
                     <span>
-                      续费模式：<strong className="font-medium text-[var(--fg)]">{formatBillModeLabel(mode)}</strong>
+                      续费模式：
+                      <strong className="font-medium text-[var(--fg)]">
+                        {formatBillModeLabel(mode)}
+                      </strong>
                     </span>
                   </div>
                 </div>
@@ -1105,7 +1638,13 @@ export function BillingPage() {
                   disabled={isCheckoutDisabled}
                   loadingLabel="创建结账会话…"
                 >
-                  {isCheckoutDisabled ? "暂未开放结账" : isLiveBilling ? "前往收银台付款" : "发起测试结账"}
+                  {isCheckoutDisabled
+                    ? "暂未开放结账"
+                    : useCredit && estimatedPayableAfterCredit === 0 && estimatedAfterPromoMinor !== null
+                      ? "使用账户余额立即支付"
+                      : isLiveBilling
+                        ? "前往收银台付款"
+                        : "发起测试结账"}
                 </Button>
 
                 {validCheckoutSession ? (
@@ -1150,6 +1689,11 @@ export function BillingPage() {
                                 : "金额以收银台为准"}
                           </div>
                           <p className="text-xs leading-relaxed text-[var(--muted)]">
+                            {validCheckoutSession.invoiceNo ? (
+                              <>
+                                账单号：<strong className="lk-mono">{validCheckoutSession.invoiceNo}</strong> ·{" "}
+                              </>
+                            ) : null}
                             对应订单：<strong>{validCheckoutSession.planLabel}</strong> ·{" "}
                             {formatPeriodLabel(validCheckoutSession.period)} ·{" "}
                             {formatPayMethodLabel(validCheckoutSession.method)} ·{" "}
@@ -1188,6 +1732,11 @@ export function BillingPage() {
                       <Alert tone="ok" title={isLiveBilling ? "结账会话链接已就绪" : "测试结账会话链接已生成"}>
                         <div className="space-y-2">
                           <p className="text-xs leading-relaxed">
+                            {validCheckoutSession.invoiceNo ? (
+                              <>
+                                账单号：<strong className="lk-mono">{validCheckoutSession.invoiceNo}</strong> ·{" "}
+                              </>
+                            ) : null}
                             对应订单：<strong>{validCheckoutSession.planLabel}</strong> ·{" "}
                             {formatPeriodLabel(validCheckoutSession.period)} ·{" "}
                             {validCheckoutSession.currency} ·{" "}
@@ -1204,13 +1753,16 @@ export function BillingPage() {
                               rel="noopener noreferrer"
                               className="lk-btn lk-btn-primary lk-btn-sm no-underline"
                             >
-                              {validCheckoutSession.method === "alipay" ? "前往支付宝收银台付款" : "立即打开链接"}
+                              {validCheckoutSession.method === "alipay"
+                                ? "前往支付宝收银台付款"
+                                : "立即打开链接"}
                             </a>
                             <Button
                               size="sm"
                               variant="secondary"
                               onClick={() => {
-                                if (navigator.clipboard) void navigator.clipboard.writeText(validCheckoutSession.url);
+                                if (navigator.clipboard)
+                                  void navigator.clipboard.writeText(validCheckoutSession.url);
                                 setMsg({ tone: "ok", text: "已复制结账链接至剪贴板。" });
                               }}
                             >
@@ -1225,128 +1777,305 @@ export function BillingPage() {
               </form>
             </section>
 
-            {/* 发票列表与退款申请 */}
-            <div className="grid gap-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-              <section className="dash-panel overflow-hidden">
-                <div className="border-b border-[var(--line)] px-5 py-3.5">
-                  <h2 className="text-base font-semibold text-[var(--fg)]">账单与发票</h2>
+            {/* 账单与发票列表 */}
+            <section className="dash-panel overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-5 py-3.5">
+                <h2 className="text-base font-semibold text-[var(--fg)]">账单与发票</h2>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => void invoicesQuery.refetch()}
+                >
+                  刷新列表
+                </Button>
+              </div>
+              {validReceiptLink ? (
+                <div data-testid="receipt-link-box" className="border-b border-[var(--line)] p-4">
+                  <Alert tone="ok" title={`发票 ${validReceiptLink.invoiceId} 收据已就绪`}>
+                    <div className="mt-1 flex flex-wrap items-center gap-2">
+                      <a
+                        href={validReceiptLink.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="lk-btn lk-btn-primary lk-btn-sm no-underline"
+                      >
+                        打开发票收据
+                      </a>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          if (navigator.clipboard)
+                            void navigator.clipboard.writeText(validReceiptLink.url);
+                          setMsg({ tone: "ok", text: "已复制收据链接至剪贴板。" });
+                        }}
+                      >
+                        复制收据链接
+                      </Button>
+                    </div>
+                  </Alert>
                 </div>
-                {validReceiptLink ? (
-                  <div data-testid="receipt-link-box" className="border-b border-[var(--line)] p-4">
-                    <Alert tone="ok" title={`发票 ${validReceiptLink.invoiceId} 收据已就绪`}>
-                      <div className="mt-1 flex flex-wrap items-center gap-2">
-                        <a
-                          href={validReceiptLink.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="lk-btn lk-btn-primary lk-btn-sm no-underline"
-                        >
-                          打开发票收据
-                        </a>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => {
-                            if (navigator.clipboard) void navigator.clipboard.writeText(validReceiptLink.url);
-                            setMsg({ tone: "ok", text: "已复制收据链接至剪贴板。" });
-                          }}
-                        >
-                          复制收据链接
-                        </Button>
+              ) : null}
+
+              {/* 待付账单就地支付面板 */}
+              {payingInvoice ? (
+                <div className="border-b border-[var(--line)] bg-[var(--surface-subtle)] p-4">
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-sm font-semibold text-[var(--fg)]">
+                        支付账单{" "}
+                        <span className="lk-mono">{payingInvoice.invoice_no || payingInvoice.id}</span>
                       </div>
-                    </Alert>
+                      <span className="lk-tabular text-sm font-semibold text-[var(--fg)]">
+                        待付 {formatMoney(payingInvOutstanding, payingInvCurrency)}
+                      </span>
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Field label="选择支付方式">
+                        {(props) => (
+                          <Select
+                            {...props}
+                            value={payInvMethod}
+                            onChange={(e) =>
+                              setPayInvMethod(e.target.value as "alipay" | "wechat_pay" | "card")
+                            }
+                          >
+                            {enabledMethods.map((m) => (
+                              <option key={m} value={m}>
+                                {formatPayMethodLabel(m)}
+                              </option>
+                            ))}
+                          </Select>
+                        )}
+                      </Field>
+                      <div className="flex items-end">
+                        <label className="flex cursor-pointer items-center gap-2 rounded-[8px] border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--fg)]">
+                          <input
+                            type="checkbox"
+                            checked={payInvUseCredit}
+                            disabled={payingInvCreditAvail <= 0}
+                            onChange={(e) => setPayInvUseCredit(e.target.checked)}
+                          />
+                          <span>
+                            使用余额抵扣（可用{" "}
+                            <strong className="lk-tabular">
+                              {formatMoney(payingInvCreditAvail, payingInvCurrency)}
+                            </strong>
+                            ）
+                          </span>
+                        </label>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        pending={payInvBusy}
+                        loadingLabel="发起支付中…"
+                        onClick={async () => {
+                          setPayInvBusy(true);
+                          setPayInvResult(null);
+                          try {
+                            await runWithStepUp(async () => {
+                              const res = await payWorkspaceInvoice(wid, payingInvoice.id, {
+                                method: payInvMethod,
+                                use_credit: payInvUseCredit && payingInvCreditAvail > 0,
+                              });
+                              setPayInvResult(res);
+                              await Promise.all([
+                                invoicesQuery.refetch(),
+                                creditsQuery.refetch(),
+                                billQuery.refetch(),
+                              ]);
+                              if (res.paid_by_credit) {
+                                setPayingInvoice(null);
+                                setMsg({ tone: "ok", text: "已使用账户余额支付成功，账单已结清。" });
+                              } else {
+                                setMsg({ tone: "ok", text: "支付已发起，请按提示完成付款。" });
+                              }
+                            });
+                          } finally {
+                            setPayInvBusy(false);
+                          }
+                        }}
+                      >
+                        确认支付
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setPayingInvoice(null);
+                          setPayInvResult(null);
+                        }}
+                      >
+                        取消
+                      </Button>
+                    </div>
+                    {payInvResult && !payInvResult.paid_by_credit ? (
+                      <div className="rounded-[10px] border border-[var(--line)] bg-[var(--surface)] p-4">
+                        {payInvResult.action_type === "qrcode" ? (
+                          <div className="flex flex-col items-center gap-3 sm:flex-row">
+                            <div className="rounded-[10px] border border-[var(--line)] bg-white p-2.5">
+                              <QrCodeSvg
+                                value={payInvResult.qr_code_url || payInvResult.url || ""}
+                                size={172}
+                                ariaLabel="待付账单扫码二维码"
+                              />
+                            </div>
+                            <p className="text-xs text-[var(--muted)]">
+                              请使用微信扫一扫完成支付，付款后刷新列表即可看到最新状态。
+                            </p>
+                          </div>
+                        ) : payInvResult.url ? (
+                          <a
+                            href={payInvResult.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="lk-btn lk-btn-primary lk-btn-sm no-underline"
+                          >
+                            前往收银台付款
+                          </a>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </div>
-                ) : null}
-                {invoices.length === 0 ? (
-                  <div className="p-8">
-                    <EmptyState
-                      kind="empty"
-                      title="暂无发票记录"
-                      description="完成套餐订阅或续费后，电子发票与收据将展示在此处。"
-                    />
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="dash-table">
-                      <thead>
-                        <tr>
-                          <th>发票 ID</th>
-                          <th>金额</th>
-                          <th>状态</th>
-                          <th>时间</th>
-                          <th className="text-right">操作</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {invoices.map((inv) => {
-                          const invMeta = formatInvoiceState(inv.state);
-                          return (
-                            <tr key={inv.id}>
-                              <td className="lk-mono text-xs">{inv.id}</td>
-                              <td className="lk-tabular font-medium">
+                </div>
+              ) : null}
+
+              {invoices.length === 0 ? (
+                <div className="p-8">
+                  <EmptyState
+                    kind="empty"
+                    title="暂无账单记录"
+                    description="完成套餐订阅、续费或余额充值后，账单与电子收据将展示在此处。"
+                  />
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="dash-table" style={{ minWidth: 880 }}>
+                    <thead>
+                      <tr>
+                        <th>账单号</th>
+                        <th>类型</th>
+                        <th>摘要明细</th>
+                        <th>金额 / 抵扣</th>
+                        <th>状态</th>
+                        <th>支付方式</th>
+                        <th>到期 / 付款时间</th>
+                        <th className="text-right">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {invoices.map((inv) => {
+                        const invMeta = formatInvoiceState(inv.state);
+                        const payable = isInvoicePayable(inv.state);
+                        const refundable = isInvoiceRefundable(inv.state);
+                        const creditApplied = inv.credit_applied_minor ?? 0;
+                        const timeText = inv.paid_at
+                          ? `付 ${formatDateTime(inv.paid_at)}`
+                          : inv.due_at
+                            ? `止 ${formatDateTime(inv.due_at)}`
+                            : formatDateTime(inv.created_at);
+                        return (
+                          <tr key={inv.id}>
+                            <td className="lk-mono text-xs font-medium text-[var(--fg)]">
+                              {inv.invoice_no || inv.id}
+                            </td>
+                            <td className="whitespace-nowrap text-xs text-[var(--muted)]">
+                              {formatInvoiceTypeLabel(inv.invoice_type)}
+                            </td>
+                            <td className="max-w-[220px] truncate text-xs text-[var(--fg)]">
+                              {summarizeInvoiceItems(inv)}
+                            </td>
+                            <td className="whitespace-nowrap">
+                              <div className="lk-tabular text-xs font-medium text-[var(--fg)]">
                                 {formatMoney(inv.amount_minor, inv.currency)}
-                              </td>
-                              <td>
-                                <StatusBadge
-                                  tone={invMeta.tone}
-                                  icon="info"
-                                  label={invMeta.label}
-                                />
-                              </td>
-                              <td className="lk-tabular text-xs text-[var(--muted)]">
-                                {formatDateTime(inv.created_at)}
-                              </td>
-                              <td className="whitespace-nowrap text-right">
-                                <div className="inline-flex items-center gap-1.5">
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() => {
-                                      const reqWid = wid;
-                                      const reqInvId = inv.id;
-                                      void runWithStepUp(async () => {
-                                        const url = await getInvoiceReceipt(reqWid, reqInvId);
-                                        if (latestWidRef.current !== reqWid) return;
-                                        setReceiptLink({
-                                          invoiceId: reqInvId,
-                                          url,
-                                          workspaceId: reqWid,
-                                        });
-                                        setMsg({ tone: "ok", text: `已获取发票 ${reqInvId} 的收据链接。` });
-                                      });
-                                    }}
-                                  >
-                                    收据
-                                  </Button>
+                              </div>
+                              {creditApplied > 0 ? (
+                                <div className="lk-tabular text-[11px] text-[var(--brand)]">
+                                  余额抵扣 {formatMoney(creditApplied, inv.currency)}
+                                </div>
+                              ) : null}
+                            </td>
+                            <td className="whitespace-nowrap">
+                              <StatusBadge tone={invMeta.tone} dot={false} label={invMeta.label} />
+                            </td>
+                            <td className="whitespace-nowrap text-xs text-[var(--muted)]">
+                              {formatPaymentMethodZh(inv.payment_method)}
+                            </td>
+                            <td className="lk-tabular whitespace-nowrap text-xs text-[var(--muted)]">
+                              {timeText}
+                            </td>
+                            <td className="whitespace-nowrap text-right">
+                              <div className="inline-flex items-center gap-1.5">
+                                <Link
+                                  to="/w/$slug/billing/invoices/$id"
+                                  params={{ slug, id: inv.id }}
+                                  className="lk-btn lk-btn-ghost lk-btn-sm no-underline"
+                                >
+                                  查看 / 收据
+                                </Link>
+                                {payable ? (
+                                  <>
+                                    <Button
+                                      size="sm"
+                                      variant="primary"
+                                      onClick={() => {
+                                        setPayingInvoice(inv);
+                                        setPayInvResult(null);
+                                      }}
+                                    >
+                                      立即支付
+                                    </Button>
+                                    <Button
+                                      size="sm"
+                                      variant="danger"
+                                      onClick={() => setCancelInvoiceTarget(inv)}
+                                    >
+                                      取消
+                                    </Button>
+                                  </>
+                                ) : null}
+                                {refundable ? (
                                   <Button
                                     size="sm"
                                     variant="secondary"
-                                    onClick={() => setRefundInvoiceId(inv.id)}
+                                    onClick={() => {
+                                      setRefundInvoiceId(inv.id);
+                                      refundSectionRef.current?.scrollIntoView({
+                                        behavior: "smooth",
+                                        block: "center",
+                                      });
+                                    }}
                                   >
                                     退款
                                   </Button>
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </section>
+                                ) : null}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
 
-              {(bill?.tier && bill.tier !== "free") || invoices.length > 0 ? (
-                <section className="dash-panel space-y-4 p-6">
-                  <h2 className="text-base font-semibold text-[var(--fg)]">申请退款</h2>
-                  <p className="text-xs text-[var(--muted)]">
-                    退款申请提交后将由财务岗位复核并按原路处理（累计已退不得超过实付金额）。
-                  </p>
-                  <Field label="待退款发票编号">
+            {/* 申请退款 */}
+            {(currentTier !== "free") || invoices.length > 0 ? (
+              <section ref={refundSectionRef} className="dash-panel space-y-4 p-6">
+                <h2 className="text-base font-semibold text-[var(--fg)]">申请退款</h2>
+                <p className="text-xs text-[var(--muted)]">
+                  退款申请提交后将由财务岗位复核，可选原路退回或退回账户余额（累计已退不得超过实付金额）。
+                </p>
+                <div className="grid gap-3 md:grid-cols-2">
+                  <Field label="待退款账单编号 / ID">
                     {(props) => (
                       <TextInput
                         {...props}
-                        placeholder="请输入发票编号"
+                        placeholder="点击上方账单行的「退款」自动填入"
                         value={refundInvoiceId}
                         onChange={(e) => setRefundInvoiceId(e.target.value)}
                       />
@@ -1356,38 +2085,35 @@ export function BillingPage() {
                     {(props) => (
                       <TextArea
                         {...props}
-                        rows={3}
+                        rows={2}
                         placeholder="请说明退款事由…"
                         value={refundReason}
                         onChange={(e) => setRefundReason(e.target.value)}
                       />
                     )}
                   </Field>
-                  <Button
-                    variant="secondary"
-                    disabled={busy || !refundInvoiceId.trim() || !refundReason.trim()}
-                    onClick={() =>
-                      void runWithStepUp(async () => {
-                        await requestRefund(
-                          wid,
-                          refundInvoiceId.trim(),
-                          refundReason.trim(),
-                        );
-                        setRefundInvoiceId("");
-                        setRefundReason("");
-                        setMsg({ tone: "ok", text: "已提交退款申请，请等待财务复核。" });
-                      })
-                    }
-                  >
-                    提交退款申请
-                  </Button>
-                </section>
-              ) : null}
-            </div>
+                </div>
+                <Button
+                  variant="secondary"
+                  disabled={busy || !refundInvoiceId.trim() || !refundReason.trim()}
+                  onClick={() =>
+                    void runWithStepUp(async () => {
+                      await requestRefund(wid, refundInvoiceId.trim(), refundReason.trim());
+                      setRefundInvoiceId("");
+                      setRefundReason("");
+                      setMsg({ tone: "ok", text: "已提交退款申请，请等待财务复核。" });
+                    })
+                  }
+                >
+                  提交退款申请
+                </Button>
+              </section>
+            ) : null}
           </>
         )}
       </div>
 
+      {/* 取消自动续费确认 */}
       <ConfirmDialog
         open={cancelOpen}
         onOpenChange={setCancelOpen}
@@ -1406,9 +2132,45 @@ export function BillingPage() {
         }}
       />
 
+      {/* 取消待付账单确认 */}
+      <ConfirmDialog
+        open={Boolean(cancelInvoiceTarget)}
+        onOpenChange={(open) => {
+          if (!open) setCancelInvoiceTarget(null);
+        }}
+        title="确认取消该待付账单？"
+        description={
+          cancelInvoiceTarget && (cancelInvoiceTarget.credit_applied_minor ?? 0) > 0
+            ? `取消账单 ${cancelInvoiceTarget.invoice_no || cancelInvoiceTarget.id} 后，已预扣的账户余额 ${formatMoney(
+                cancelInvoiceTarget.credit_applied_minor ?? 0,
+                cancelInvoiceTarget.currency,
+              )} 将自动退回您的账户余额。`
+            : `确认取消账单 ${cancelInvoiceTarget?.invoice_no || cancelInvoiceTarget?.id || ""}？取消后不会产生任何扣款。`
+        }
+        reversible={false}
+        tone="danger"
+        confirmLabel="确认取消账单"
+        onConfirm={async () => {
+          const target = cancelInvoiceTarget;
+          setCancelInvoiceTarget(null);
+          if (!target) return;
+          await runWithStepUp(async () => {
+            await cancelWorkspaceInvoice(wid, target.id);
+            await Promise.all([invoicesQuery.refetch(), creditsQuery.refetch()]);
+            setMsg({
+              tone: "warn",
+              text:
+                (target.credit_applied_minor ?? 0) > 0
+                  ? `账单 ${target.invoice_no || target.id} 已取消，预扣余额已自动退回。`
+                  : `账单 ${target.invoice_no || target.id} 已取消。`,
+            });
+          });
+        }}
+      />
+
       <StepUpDialog
         open={stepUpOpen}
-        reason="账单变更、升级与退款属于高敏感操作，需近期身份验证。"
+        reason="账单变更、充值、升级与退款属于高敏感操作，需近期身份验证。"
         onClose={() => {
           setStepUpOpen(false);
           setPendingAction(null);

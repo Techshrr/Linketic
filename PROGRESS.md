@@ -1,5 +1,23 @@
 # 实施进度
 
+## 2026-12-29 · v1.3.0 WHMCS 商业计费闭环、客户 360°、9 大节日活动与客户视角状态页（本地分支，待推送授权）
+
+基于 `main`（`aee90ddc2b7a0a7d048afd467fb10c9eb54acf35`，Tag `v1.2.7`），本地分支 `feat/v1.3.0-whmcs-billing-promos-status`，`VERSION=1.3.0`，PostgreSQL `ExpectedSchema=14`（增量迁移 `014_whmcs_billing_credits_promos_probes.sql`，保留 `001`–`013` 历史不动）。
+
+- **WHMCS 账单、收据与双币余额闭环**：下单先建 `unpaid` 账单（连续编号只增不减、可自定义前缀格式），支持用户级独立 `CNY`/`USD` 余额账本（充值、结账抵扣、作废幂等释放、退款退回余额）；修复单次预付方案误显示「期末取消续费」；新增可打印客户账单收据页 `/w/$slug/billing/invoices/$id`；修复后台 `parseInvoiceItems` 对 `billing.InvoiceItem` JSON（`tier`/`qty`/`unit_minor`）的兼容，确保管理员豁免/手动入账可正常开通或顺延客户结账套餐。
+- **后台客户 360°、发票管理、计费配置与 9 大真实功能开关**：客户管理页升级 4 标签 360° 档案（支持余额调账、手动指派套餐、自定义空间 slug）；发票管理页支持手工开单、免单（仅 super_admin）、标记已付、作废、重发邮件及按元/美元退款（原路或退回余额）；套餐与定价支持 `CNY`/`USD` 汇率、动态年付折扣、账单前缀/起始号、个人空间前缀、外部状态页 URL；功能开关预置 9 个真实分组开关并接入服务端校验。
+- **49 套简体中文邮件模板全部闭环（48 已触发 + 1 人工广播 `policy` + 0 未来功能）**：新增 `invoice_created`、`invoice_payment_reminder`、`invoice_overdue`、`invoice_cancelled`、`invoice_waived`、`credit_adjusted`、`plan_assigned` 全部接入真实业务与 `InvoiceLifecycleWorker` 巡检调用点，`qa/audit/mail-template-matrix.md` 与 `TestMailTemplateQueueEvidence` 同步升级。
+- **9 大年度节日活动页（含补充「国庆节 `national-day`」）**：`new-year`、`spring-festival`、`618`、`national-day`、`double-11`、`black-friday`、`cyber-monday`、`christmas`、`anniversary`，全部默认关闭；统一前后端 `discount_pct` 语义（折后占比 10–100%，如 80 表示 8 折省 20%）、统一 `system_settings[promo_campaigns]` 读写双兼容数组/包装对象格式，由 `settings.DefaultPromoCampaigns()` 单一源派生，支持后台一键加入官网页眉导航。
+- **Gatus 风格客户视角服务状态页与居中人机验证**：`StatusProbeWorker` 真实探测写入 `status_probe_samples`；公开 `/status` 展示客户视角核心服务与官方分发域名心跳柱状条（零内部 DB/Redis/MinIO/Outbox 泄露，零伪造绿柱/SLA），内部设施健康卡收口至运营后台总览；`CaptchaWidget` 与极验按钮居中适配桌面与移动端。
+- **契约与手册同步**：`contracts/openapi.yaml` 扩至 248 operations（242/242 V1 匹配，0 `locale`）；21 份 `docs/operator/*.md` 及 4 份离线 HTML 手册同步至 `V1.3.0 / Schema v14`。
+- **本地隔离验收（独立 QA `qa-v130` 第 2 轮裁决：`GO`，2026-12-29，提交 `c1cfd8d`）**：
+  - 隔离 PG 16 / Redis 7 / Mailpit 完成 `001`–`014` 迁移、`qa/db-smoke.sql`、双次 `cmd/seed` 与 4 个 Go 二进制构建（全退出 0）。
+  - `go test -count=1 -v ./internal/billing ./internal/staff ./internal/settings ./internal/messaging`：**68/68 PASS，0 FAIL，0 SKIP**（含 `TestMailTemplateQueueEvidence` 48+1+0 与 49 封 Mailpit 投递、`TestP0_03_And_P0_04_StripeCheckoutWebhookAndRefund`、`TestNativePaymentsIntegrationFlow`）；`-tags=integration` 5/5 PASS。
+  - 首轮 6 项 P0/P1 修复全部经真实后端 + Playwright 复验通过（0 `pageerror` / 0 `console.error` / 0 横向溢出）：`/settings/promos` 真实 UI 保存 `national-day` 返 200 并持久化、`internal/billing` 结账/退款转绿、客户 360° 余额显示 `¥50.00 · $10.00`、官网 `/promo` 3×3 整齐网格（含「国庆黄金周」）、`/status` 域名状态徽标与心跳柱严格一致（零内部设施泄露）、后台 `/users` 与 `/invoices` 1440×900 全列可见零裁切。
+  - 既有回归：`tests/e2e/v123-fe-remediation.mjs` **14/14 PASS**；`tests/e2e/v127-patch.mjs --all` **PASS**（390/1440 全 36 页 0 溢出 0 异常）。
+  - 隔离临时容器 `lk-v130-*` 已全部清理，原有 4 个 `openforum-*` 容器保持 `healthy`。
+- **尚未执行**：待用户明确授权后再推送分支、建立 PR、跟踪 CI、合并 `main`、构建发布 `v1.3.0` Release 与分支清理（生产服务器与仓库可见性 `PUBLIC` 保持不动）。
+
 ## 2026-12-28 · v1.2.7 合并交付候选 R2
 
 本地追加六份权利说明、逐版本依赖清单、仓库外保全与恢复核对工具，接入原生包和 Docker 编排及镜像构建。无业务代码或迁移追加改动。项目保持现有可见性。商标、登记及商业授权由站长处理。

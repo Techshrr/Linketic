@@ -301,11 +301,12 @@ func (s *Service) HandleDecideAppeal(w http.ResponseWriter, r *http.Request) {
 
 // --- 财务执行退款（严格仅 finance AT-061，累计退款不超实付金额 AT-059） ---
 
-// StaffRefundInput 严格对齐 contracts/openapi.yaml RefundInput。
+// StaffRefundInput 严格对齐 contracts/openapi.yaml RefundInput（v1.3.0 扩展可选 destination: original | credit）。
 type StaffRefundInput struct {
 	AmountMinor int64  `json:"amount_minor"`
 	RequestID   string `json:"request_id"`
 	Reason      string `json:"reason"`
+	Destination string `json:"destination,omitempty"`
 }
 
 // HandleRefundInvoice 处理 POST /api/v1/staff/invoices/{id}/refund。
@@ -331,6 +332,14 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := uuid.Parse(strings.TrimSpace(input.RequestID)); err != nil {
 		httpapi.WriteBadRequest(w, r, "退款请求编号（request_id）必须为有效 UUID。", nil)
+		return
+	}
+	dest := strings.ToLower(strings.TrimSpace(input.Destination))
+	if dest == "" {
+		dest = "original"
+	}
+	if dest != "original" && dest != "credit" {
+		httpapi.WriteBadRequest(w, r, "退款去向（destination）仅支持 original（原路退回）或 credit（退回账号余额）。", map[string]string{"destination": "去向无效"})
 		return
 	}
 
@@ -398,7 +407,7 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 			rt := s.Settings.EffectivePayments(r.Context())
 			allowExternalRefund = rt.EffectiveMode == "live" && !rt.EnvLocked
 		}
-		if allowExternalRefund && s.StripeRefund != nil && refundTargetRef != "" {
+		if dest == "original" && allowExternalRefund && s.StripeRefund != nil && refundTargetRef != "" {
 			extRef, err := s.StripeRefund(r.Context(), refundTargetRef, input.AmountMinor, reason, strings.TrimSpace(input.RequestID))
 			if err != nil {
 				return err
@@ -452,11 +461,24 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 				UPDATE workspaces SET plan_id = $2 WHERE id = $1
 			`, wsID, freePlanID)
 		}
-		wsCopy := wsID
 		curLabel := strings.ToUpper(strings.TrimSpace(currency))
 		if curLabel == "" {
 			curLabel = "USD"
 		}
+		if dest == "credit" {
+			var ownerID uuid.UUID
+			if err := pgtx.QueryRow(r.Context(), `
+				SELECT user_id FROM members WHERE workspace_id = $1 AND role = 'owner' LIMIT 1
+			`, wsID).Scan(&ownerID); err != nil {
+				return err
+			}
+			newBal, lid, err := adjustUserCreditTx(r.Context(), pgtx, ownerID, &wsID, &invID, curLabel, input.AmountMinor, "invoice_refund", reason, "staff", &p.StaffID)
+			if err != nil {
+				return err
+			}
+			s.enqueueCreditAdjustedMail(r.Context(), pgtx, ownerID, &wsID, "staff_refund_credit:"+lid.String(), curLabel, input.AmountMinor, newBal, "账单退款入账："+reason)
+		}
+		wsCopy := wsID
 		_, _ = messaging.EnqueueWorkspaceOwnerMail(r.Context(), pgtx, s.Cipher, wsID, messaging.MailRequest{
 			WorkspaceID: &wsCopy,
 			TemplateKey: "refunded",
@@ -468,7 +490,7 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 			},
 		})
 		return writeStaffAudit(r.Context(), pgtx, p, "staff.invoice_refunded", "invoice", &invID, logx.RequestIDFromContext(r.Context()),
-			map[string]any{"workspace_id": wsID.String(), "amount_minor": input.AmountMinor, "total_refunded": newTotal, "reason": reason})
+			map[string]any{"workspace_id": wsID.String(), "amount_minor": input.AmountMinor, "total_refunded": newTotal, "destination": dest, "reason": reason})
 	})
 	if txErr != nil {
 		if errors.Is(txErr, pgx.ErrNoRows) {
@@ -871,11 +893,12 @@ func (s *Service) HandleActWorkspace(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if (input.Action == "set_plan" || input.Action == "update" || input.Action == "delete") && p.Role != "super_admin" {
+	if (input.Action == "set_plan" || input.Action == "set_slug" || input.Action == "update" || input.Action == "delete") && p.Role != "super_admin" {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅超级管理员可执行该工作空间管理动作。")
 		return
 	}
 	newState := ""
+	normalizedSlug := ""
 	switch input.Action {
 	case "suspend":
 		newState = "suspended"
@@ -886,6 +909,20 @@ func (s *Service) HandleActWorkspace(w http.ResponseWriter, r *http.Request) {
 	case "set_plan":
 		if input.PlanTier == nil || strings.TrimSpace(*input.PlanTier) == "" {
 			httpapi.WriteBadRequest(w, r, "请提供目标套餐档位（plan_tier）。", nil)
+			return
+		}
+	case "set_slug":
+		if input.Slug == nil || strings.TrimSpace(*input.Slug) == "" {
+			httpapi.WriteBadRequest(w, r, "请提供新的工作空间标识（slug）。", map[string]string{"slug": "必填"})
+			return
+		}
+		normalizedSlug = strings.ToLower(strings.TrimSpace(*input.Slug))
+		if !isValidWorkspaceSlug(normalizedSlug) {
+			httpapi.WriteBadRequest(w, r, "工作空间标识（slug）须为 3–50 位小写字母、数字或连字符，且首尾必须为字母或数字。", map[string]string{"slug": "格式无效"})
+			return
+		}
+		if reservedWorkspaceSlugs[normalizedSlug] {
+			httpapi.WriteBadRequest(w, r, "该标识为系统保留词，请更换其他标识。", map[string]string{"slug": "系统保留词"})
 			return
 		}
 	case "update":
@@ -899,6 +936,8 @@ func (s *Service) HandleActWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	var wakeIDs []uuid.UUID
 	errPlanNotFound := errors.New("plan_not_found")
+	errSlugTaken := errors.New("slug_taken")
+	var oldSlug string
 	var resMsg = "工作空间状态已更新。"
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		switch input.Action {
@@ -916,6 +955,25 @@ func (s *Service) HandleActWorkspace(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			resMsg = "工作空间套餐档位已更新为 " + tier + "。"
+		case "set_slug":
+			if err := pgtx.QueryRow(r.Context(), `SELECT slug, state FROM workspaces WHERE id = $1 FOR UPDATE`, wid).Scan(&oldSlug, &newState); err != nil {
+				return err
+			}
+			var taken bool
+			if err := pgtx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM workspaces WHERE slug = $1 AND id <> $2)`, normalizedSlug, wid).Scan(&taken); err != nil {
+				return err
+			}
+			if taken {
+				return errSlugTaken
+			}
+			if _, err := pgtx.Exec(r.Context(), `UPDATE workspaces SET slug = $2 WHERE id = $1`, wid, normalizedSlug); err != nil {
+				var pgErr *pgconn.PgError
+				if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+					return errSlugTaken
+				}
+				return err
+			}
+			resMsg = "工作空间标识（slug）已更新为 " + normalizedSlug + "。"
 		case "update":
 			wsName := strings.TrimSpace(*input.Name)
 			if err := pgtx.QueryRow(r.Context(), `
@@ -986,7 +1044,11 @@ func (s *Service) HandleActWorkspace(w http.ResponseWriter, r *http.Request) {
 		if input.Name != nil {
 			facts["name"] = strings.TrimSpace(*input.Name)
 		}
-		if input.Action == "set_plan" || input.Action == "update" || input.Action == "delete" {
+		if input.Action == "set_slug" {
+			facts["old_slug"] = oldSlug
+			facts["slug"] = normalizedSlug
+		}
+		if input.Action == "set_plan" || input.Action == "set_slug" || input.Action == "update" || input.Action == "delete" {
 			facts["super_admin_override"] = true
 		}
 		return writeStaffAudit(r.Context(), pgtx, p, "staff.workspace_"+input.Action, "workspace", &wid, logx.RequestIDFromContext(r.Context()), facts)
@@ -998,6 +1060,10 @@ func (s *Service) HandleActWorkspace(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(txErr, errPlanNotFound) {
 			httpapi.WriteBadRequest(w, r, "无效的套餐档位，仅支持 free/lite/pro/business/enterprise。", nil)
+			return
+		}
+		if errors.Is(txErr, errSlugTaken) {
+			httpapi.WriteConflict(w, r, "slug_taken", "工作空间标识已被占用", "该 slug 已被其他工作空间使用，请更换后重试。")
 			return
 		}
 		httpapi.WriteInternal(w, r)
@@ -1588,74 +1654,7 @@ func uuidStrOrEmpty(id *uuid.UUID) string {
 	return id.String()
 }
 
-// --- 5. invoices（仅 finance 读） ---
-
-func (s *Service) HandleListInvoices(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireAnyRole(w, r, "finance"); !ok {
-		return
-	}
-	rows, err := s.Pool.Query(r.Context(), `
-		SELECT i.id, i.provider_ref, i.amount_minor, i.currency, i.status, i.created_at, w.slug,
-		       COALESCE((SELECT SUM(rf.amount_minor) FROM refunds rf WHERE rf.invoice_id = i.id AND rf.status = 'succeeded'), 0)
-		FROM invoices i JOIN workspaces w ON w.id = i.workspace_id
-		ORDER BY i.created_at DESC LIMIT $1
-	`, parsePageLimit(r))
-	if err != nil {
-		httpapi.WriteInternal(w, r)
-		return
-	}
-	defer rows.Close()
-	items := make([]StaffRow, 0)
-	for rows.Next() {
-		var invID uuid.UUID
-		var pref, cur, st, wsSlug string
-		var amt, refunded int64
-		var ts time.Time
-		if rows.Scan(&invID, &pref, &amt, &cur, &st, &ts, &wsSlug, &refunded) == nil {
-			items = append(items, StaffRow{
-				ID: invID.String(), Label: pref, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
-				Facts: map[string]string{
-					"workspace":      wsSlug,
-					"amount_minor":   strconv.FormatInt(amt, 10),
-					"refunded_minor": strconv.FormatInt(refunded, 10),
-					"currency":       strings.TrimSpace(cur),
-				},
-			})
-		}
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
-}
-
-func (s *Service) HandleGetInvoice(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireAnyRole(w, r, "finance"); !ok {
-		return
-	}
-	invID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		httpapi.WriteNotFound(w, r)
-		return
-	}
-	var pref, cur, st, wsSlug string
-	var amt, refunded int64
-	var ts time.Time
-	if err := s.Pool.QueryRow(r.Context(), `
-		SELECT i.provider_ref, i.amount_minor, i.currency, i.status, i.created_at, w.slug,
-		       COALESCE((SELECT SUM(rf.amount_minor) FROM refunds rf WHERE rf.invoice_id = i.id AND rf.status = 'succeeded'), 0)
-		FROM invoices i JOIN workspaces w ON w.id = i.workspace_id WHERE i.id = $1
-	`, invID).Scan(&pref, &amt, &cur, &st, &ts, &wsSlug, &refunded); err != nil {
-		httpapi.WriteNotFound(w, r)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, StaffRow{
-		ID: invID.String(), Label: pref, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
-		Facts: map[string]string{
-			"workspace":      wsSlug,
-			"amount_minor":   strconv.FormatInt(amt, 10),
-			"refunded_minor": strconv.FormatInt(refunded, 10),
-			"currency":       strings.TrimSpace(cur),
-		},
-	})
-}
+// --- 5. invoices（详见 invoices_admin.go） ---
 
 // --- 6. mail（support，严禁返回任何令牌或密文） ---
 
@@ -1864,6 +1863,63 @@ func (s *Service) HandleActJob(w http.ResponseWriter, r *http.Request) {
 
 // --- 8. flags（ops，固定 UUIDv5 + expected_version 乐观锁） ---
 
+var flagMetaZH = map[string]struct {
+	category string
+	label    string
+}{
+	"public_registration":         {category: "账号与安全", label: "开放公众注册"},
+	"credit_topup_enabled":        {category: "计费与余额", label: "允许余额充值"},
+	"credit_auto_apply":           {category: "计费与余额", label: "新账单自动抵扣余额"},
+	"invoice_auto_cancel_overdue": {category: "计费与余额", label: "逾期账单自动作废"},
+	"custom_domains_enabled":      {category: "核心功能", label: "自定义域名"},
+	"file_sharing_enabled":        {category: "核心功能", label: "文件分享"},
+	"bio_pages_enabled":           {category: "核心功能", label: "个人与品牌主页"},
+	"api_keys_enabled":            {category: "开发者", label: "开放 API 密钥"},
+	"promo_campaigns_enabled":     {category: "营销与增长", label: "节日促销活动"},
+}
+
+func buildFlagFacts(key, reason string, ver int64) (label string, facts map[string]string) {
+	cat := "自定义开关"
+	label = key
+	if meta, ok := flagMetaZH[key]; ok {
+		cat = meta.category
+		label = meta.label
+	}
+	facts = map[string]string{
+		"key":      key,
+		"reason":   reason,
+		"version":  strconv.FormatInt(ver, 10),
+		"category": cat,
+		"label":    label,
+	}
+	return label, facts
+}
+
+var reservedWorkspaceSlugs = map[string]bool{
+	"admin": true, "api": true, "login": true, "register": true,
+	"billing": true, "support": true, "status": true, "help": true,
+	"auth": true, "assets": true, "logout": true, "new": true,
+	"settings": true, "promo": true,
+}
+
+func isValidWorkspaceSlug(slug string) bool {
+	if len(slug) < 3 || len(slug) > 50 {
+		return false
+	}
+	for i := 0; i < len(slug); i++ {
+		ch := slug[i]
+		isAlnum := (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')
+		if i == 0 || i == len(slug)-1 {
+			if !isAlnum {
+				return false
+			}
+		} else if !isAlnum && ch != '-' {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Service) HandleListFlags(w http.ResponseWriter, r *http.Request) {
 	if _, ok := requireAnyRole(w, r, "ops"); !ok {
 		return
@@ -1887,9 +1943,10 @@ func (s *Service) HandleListFlags(w http.ResponseWriter, r *http.Request) {
 			if enabled {
 				st = "enabled"
 			}
+			label, facts := buildFlagFacts(key, reason, ver)
 			items = append(items, StaffRow{
-				ID: flagIDFromKey(key).String(), Key: key, Label: key, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
-				Facts: map[string]string{"key": key, "reason": reason, "version": strconv.FormatInt(ver, 10)},
+				ID: flagIDFromKey(key).String(), Key: key, Label: label, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
+				Facts: facts,
 			})
 		}
 	}
@@ -1937,9 +1994,10 @@ func (s *Service) HandleGetFlag(w http.ResponseWriter, r *http.Request) {
 	if enabled {
 		st = "enabled"
 	}
+	label, facts := buildFlagFacts(key, reason, ver)
 	httpx.WriteJSON(w, http.StatusOK, StaffRow{
-		ID: fid.String(), Key: key, Label: key, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
-		Facts: map[string]string{"key": key, "reason": reason, "version": strconv.FormatInt(ver, 10)},
+		ID: fid.String(), Key: key, Label: label, State: st, UpdatedAt: ts.UTC().Format(time.RFC3339),
+		Facts: facts,
 	})
 }
 
@@ -2498,7 +2556,7 @@ func (s *Service) HandleGetStaff(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// StaffActionInput 扩展支持超管动作 set_role / reset_password / delete / update / verify_email / set_plan（向后兼容 DecisionInput）。
+// StaffActionInput 扩展支持超管动作 set_role / reset_password / delete / update / verify_email / set_plan / set_slug（向后兼容 DecisionInput）。
 type StaffActionInput struct {
 	Action          string  `json:"action"`
 	Reason          string  `json:"reason"`
@@ -2510,6 +2568,7 @@ type StaffActionInput struct {
 	Password        *string `json:"password,omitempty"`
 	DisplayName     *string `json:"display_name,omitempty"`
 	Name            *string `json:"name,omitempty"`
+	Slug            *string `json:"slug,omitempty"`
 	PlanTier        *string `json:"plan_tier,omitempty"`
 }
 

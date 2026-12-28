@@ -646,6 +646,35 @@ function yuanToMinor(raw: string): number {
   return Math.round(num * 100);
 }
 
+interface BillingConfigData {
+  usd_to_cny_rate: number;
+  annual_discount_pct: number;
+  invoice_prefix_format: string;
+  invoice_next_number: number;
+  invoice_due_hours: number;
+  invoice_reminder_before_hours: number;
+  invoice_auto_cancel_days: number;
+  personal_workspace_prefix: string;
+  external_status_url: string;
+}
+
+const DEFAULT_BILLING_CONFIG: BillingConfigData = {
+  usd_to_cny_rate: 7.2,
+  annual_discount_pct: 80,
+  invoice_prefix_format: "INV-{YYYY}{MM}-",
+  invoice_next_number: 10001,
+  invoice_due_hours: 72,
+  invoice_reminder_before_hours: 24,
+  invoice_auto_cancel_days: 7,
+  personal_workspace_prefix: "p-",
+  external_status_url: "",
+};
+
+function roundPrice2(val: number): string {
+  if (!Number.isFinite(val) || val < 0) return "0";
+  return (Math.round(val * 100) / 100).toFixed(2).replace(/\.00$/, "");
+}
+
 export function PlansSettingsPage() {
   const { staff, role } = useStaffAuth();
   const canEdit = role === "super_admin";
@@ -663,13 +692,41 @@ export function PlansSettingsPage() {
   const [usdMonth, setUsdMonth] = useState("0");
   const [usdYear, setUsdYear] = useState("0");
   const [saving, setSaving] = useState(false);
-  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "danger"; text: string }>();
+
+  // 汇率、年付折扣与账单编号设置
+  const [billingCfgOpen, setBillingCfgOpen] = useState(false);
+  const [billingCfg, setBillingCfg] = useState<BillingConfigData>(DEFAULT_BILLING_CONFIG);
+  const [savingBillingCfg, setSavingBillingCfg] = useState(false);
+
+  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
 
   const query = useQuery({
     queryKey: ["staff", role ?? "anon", "settings-plans"],
     queryFn: () => staffFetch<{ items: PlanItem[] }>("/api/v1/staff/settings/plans"),
     enabled: Boolean(staff),
   });
+
+  const billingCfgQuery = useQuery({
+    queryKey: ["staff", role ?? "anon", "settings-billing-config"],
+    queryFn: () => staffFetch<Partial<BillingConfigData>>("/api/v1/staff/settings/billing-config"),
+    enabled: Boolean(staff),
+  });
+
+  useEffect(() => {
+    if (!billingCfgQuery.data) return;
+    setBillingCfg((prev) => ({
+      ...prev,
+      ...billingCfgQuery.data,
+      usd_to_cny_rate:
+        Number(billingCfgQuery.data?.usd_to_cny_rate) > 0
+          ? Number(billingCfgQuery.data.usd_to_cny_rate)
+          : prev.usd_to_cny_rate,
+      annual_discount_pct:
+        Number(billingCfgQuery.data?.annual_discount_pct) > 0
+          ? Number(billingCfgQuery.data.annual_discount_pct)
+          : prev.annual_discount_pct,
+    }));
+  }, [billingCfgQuery.data]);
 
   const items = query.data?.items ?? [];
   const activePlan = items.find((p) => p.id === selectedId) ?? items[0] ?? null;
@@ -700,9 +757,94 @@ export function PlansSettingsPage() {
     setFeedback(null);
   }, [activePlan?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 年付价格防呆校验：若月付 > 0，则年付必须介于 月付 ~ 月付*12 之间
+  const priceValidationError = useMemo(() => {
+    const cm = Number(cnyMonth) || 0;
+    const cy = Number(cnyYear) || 0;
+    const um = Number(usdMonth) || 0;
+    const uy = Number(usdYear) || 0;
+    if (cm > 0 && (cy < cm || cy > cm * 12)) {
+      return `CNY 年付价（¥${cy}）异常：应介于月付价 ¥${cm} 与 12 倍月付 ¥${roundPrice2(cm * 12)} 之间。`;
+    }
+    if (um > 0 && (uy < um || uy > um * 12)) {
+      return `USD 年付价（$${uy}）异常：应介于月付价 $${um} 与 12 倍月付 $${roundPrice2(um * 12)} 之间。`;
+    }
+    return null;
+  }, [cnyMonth, cnyYear, usdMonth, usdYear]);
+
+  const handleSaveBillingConfig = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!canEdit) return;
+    if (billingCfg.usd_to_cny_rate <= 0) {
+      setFeedback({ tone: "warn", text: "USD → CNY 基准汇率必须大于 0。" });
+      return;
+    }
+    if (billingCfg.annual_discount_pct < 50 || billingCfg.annual_discount_pct > 100) {
+      setFeedback({ tone: "warn", text: "默认年付折扣百分比需在 50%–100% 之间。" });
+      return;
+    }
+    setSavingBillingCfg(true);
+    setFeedback(null);
+    try {
+      await staffFetch("/api/v1/staff/settings/billing-config", {
+        method: "PUT",
+        body: JSON.stringify(billingCfg),
+      });
+      await billingCfgQuery.refetch();
+      setFeedback({ tone: "ok", text: "汇率、年付折扣与账单编号设置已保存生效。" });
+    } catch (err) {
+      setFeedback({
+        tone: "danger",
+        text: err instanceof Error ? err.message : "保存计费全局配置失败。",
+      });
+    } finally {
+      setSavingBillingCfg(false);
+    }
+  };
+
+  const applyAnnualDiscount = () => {
+    const ratio = (billingCfg.annual_discount_pct || 80) / 100;
+    const cm = Number(cnyMonth) || 0;
+    const um = Number(usdMonth) || 0;
+    if (cm > 0) setCnyYear(roundPrice2(cm * 12 * ratio));
+    if (um > 0) setUsdYear(roundPrice2(um * 12 * ratio));
+    setFeedback({
+      tone: "ok",
+      text: `已按 ${billingCfg.annual_discount_pct}% 折扣联动填充年付价格（点击「保存套餐配置」后生效）。`,
+    });
+  };
+
+  const applyCnyToUsd = () => {
+    const rate = billingCfg.usd_to_cny_rate || 7.2;
+    const cm = Number(cnyMonth) || 0;
+    const cy = Number(cnyYear) || 0;
+    if (cm > 0) setUsdMonth(roundPrice2(cm / rate));
+    if (cy > 0) setUsdYear(roundPrice2(cy / rate));
+    setFeedback({
+      tone: "ok",
+      text: `已按汇率 1 USD = ${rate} CNY 自动换算美元价格。`,
+    });
+  };
+
+  const applyUsdToCny = () => {
+    const rate = billingCfg.usd_to_cny_rate || 7.2;
+    const um = Number(usdMonth) || 0;
+    const uy = Number(usdYear) || 0;
+    if (um > 0) setCnyMonth(roundPrice2(um * rate));
+    if (uy > 0) setCnyYear(roundPrice2(uy * rate));
+    setFeedback({
+      tone: "ok",
+      text: `已按汇率 1 USD = ${rate} CNY 自动换算人民币价格。`,
+    });
+  };
+
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     if (!activePlan || !canEdit) return;
+    if (priceValidationError) {
+      setFeedback({ tone: "danger", text: priceValidationError });
+      return;
+    }
     setSaving(true);
     setFeedback(null);
     try {
@@ -738,6 +880,212 @@ export function PlansSettingsPage() {
       <div className="space-y-5">
         {!canEdit ? <MetaNote badge="只读模式">当前角色仅可查看，调整套餐配额与价格需超级管理员权限。</MetaNote> : null}
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
+
+        {/* 汇率、年付折扣与账单编号全局设置 */}
+        <section className="adm-panel overflow-hidden">
+          <button
+            type="button"
+            className="flex w-full items-center justify-between gap-3 px-5 py-3.5 text-left transition-colors hover:bg-[var(--surface-subtle)]"
+            onClick={() => setBillingCfgOpen((v) => !v)}
+            aria-expanded={billingCfgOpen}
+          >
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--fg)]">
+                汇率、年付折扣与账单编号设置
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--muted)]">
+                当前汇率：1 USD = {billingCfg.usd_to_cny_rate} CNY · 默认年付 {billingCfg.annual_discount_pct}% · 账单前缀 {billingCfg.invoice_prefix_format}
+              </p>
+            </div>
+            <span className="shrink-0 text-xs font-medium text-[var(--brand)]">
+              {billingCfgOpen ? "收起设置" : "展开编辑"}
+            </span>
+          </button>
+
+          {billingCfgOpen ? (
+            <form
+              className="space-y-4 border-t border-[var(--line)] p-5"
+              onSubmit={handleSaveBillingConfig}
+              noValidate
+            >
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <Field label="USD → CNY 基准汇率" help="如 7.20，用于一键双币种换算">
+                  {(props) => (
+                    <TextInput
+                      {...props}
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      disabled={!canEdit}
+                      value={String(billingCfg.usd_to_cny_rate)}
+                      onChange={(e) =>
+                        setBillingCfg((prev) => ({
+                          ...prev,
+                          usd_to_cny_rate: Number(e.target.value) || 0,
+                        }))
+                      }
+                    />
+                  )}
+                </Field>
+                <Field label="默认年付折扣（%）" help="如填 80 表示按 8 折计算年付">
+                  {(props) => (
+                    <TextInput
+                      {...props}
+                      type="number"
+                      step="1"
+                      min="1"
+                      max="100"
+                      disabled={!canEdit}
+                      value={String(billingCfg.annual_discount_pct)}
+                      onChange={(e) =>
+                        setBillingCfg((prev) => ({
+                          ...prev,
+                          annual_discount_pct: Number(e.target.value) || 0,
+                        }))
+                      }
+                    />
+                  )}
+                </Field>
+                <Field label="账单编号前缀模板" help="支持 {YYYY} 与 {MM} 变量">
+                  {(props) => (
+                    <TextInput
+                      {...props}
+                      className="font-mono"
+                      disabled={!canEdit}
+                      value={billingCfg.invoice_prefix_format}
+                      onChange={(e) =>
+                        setBillingCfg((prev) => ({
+                          ...prev,
+                          invoice_prefix_format: e.target.value,
+                        }))
+                      }
+                      placeholder="INV-{YYYY}{MM}-"
+                    />
+                  )}
+                </Field>
+                <Field label="下一起始编号" help="只允许向前调大防重号">
+                  {(props) => (
+                    <TextInput
+                      {...props}
+                      type="number"
+                      min="1"
+                      step="1"
+                      disabled={!canEdit}
+                      value={String(billingCfg.invoice_next_number)}
+                      onChange={(e) =>
+                        setBillingCfg((prev) => ({
+                          ...prev,
+                          invoice_next_number: Math.max(1, Math.floor(Number(e.target.value) || 1)),
+                        }))
+                      }
+                    />
+                  )}
+                </Field>
+                <Field label="未付账单过期小时数">
+                  {(props) => (
+                    <TextInput
+                      {...props}
+                      type="number"
+                      min="1"
+                      disabled={!canEdit}
+                      value={String(billingCfg.invoice_due_hours)}
+                      onChange={(e) =>
+                        setBillingCfg((prev) => ({
+                          ...prev,
+                          invoice_due_hours: Math.max(1, Math.floor(Number(e.target.value) || 1)),
+                        }))
+                      }
+                    />
+                  )}
+                </Field>
+                <Field label="到期前提醒小时数">
+                  {(props) => (
+                    <TextInput
+                      {...props}
+                      type="number"
+                      min="1"
+                      disabled={!canEdit}
+                      value={String(billingCfg.invoice_reminder_before_hours)}
+                      onChange={(e) =>
+                        setBillingCfg((prev) => ({
+                          ...prev,
+                          invoice_reminder_before_hours: Math.max(1, Math.floor(Number(e.target.value) || 1)),
+                        }))
+                      }
+                    />
+                  )}
+                </Field>
+                <Field label="逾期自动取消天数">
+                  {(props) => (
+                    <TextInput
+                      {...props}
+                      type="number"
+                      min="1"
+                      disabled={!canEdit}
+                      value={String(billingCfg.invoice_auto_cancel_days)}
+                      onChange={(e) =>
+                        setBillingCfg((prev) => ({
+                          ...prev,
+                          invoice_auto_cancel_days: Math.max(1, Math.floor(Number(e.target.value) || 1)),
+                        }))
+                      }
+                    />
+                  )}
+                </Field>
+                <Field label="新建个人空间默认前缀" help="默认 p-，可改为 u- / ws- 或留空">
+                  {(props) => (
+                    <TextInput
+                      {...props}
+                      className="font-mono"
+                      disabled={!canEdit}
+                      value={billingCfg.personal_workspace_prefix}
+                      onChange={(e) =>
+                        setBillingCfg((prev) => ({
+                          ...prev,
+                          personal_workspace_prefix: e.target.value,
+                        }))
+                      }
+                      placeholder="p-"
+                    />
+                  )}
+                </Field>
+                <Field
+                  label="外接独立状态页 URL"
+                  help="可选，如 https://status.yourdomain.com，留空使用内置客户视角状态页"
+                >
+                  {(props) => (
+                    <TextInput
+                      {...props}
+                      type="url"
+                      disabled={!canEdit}
+                      value={billingCfg.external_status_url}
+                      onChange={(e) =>
+                        setBillingCfg((prev) => ({
+                          ...prev,
+                          external_status_url: e.target.value,
+                        }))
+                      }
+                      placeholder="https://status.yourdomain.com"
+                    />
+                  )}
+                </Field>
+              </div>
+              {canEdit ? (
+                <div className="flex justify-end border-t border-[var(--line)] pt-3">
+                  <Button
+                    type="submit"
+                    size="sm"
+                    variant="primary"
+                    pending={savingBillingCfg}
+                    loadingLabel="保存中…"
+                  >
+                    保存计费与编号设置
+                  </Button>
+                </div>
+              ) : null}
+            </form>
+          ) : null}
+        </section>
 
         {query.isError ? (
           <div className="adm-panel p-8">
@@ -930,7 +1278,13 @@ export function PlansSettingsPage() {
                 <div className="flex items-center justify-between gap-3 px-6 py-4">
                   <span className="text-xs text-[var(--muted)]">保存后立即同步至配额校验与前台定价展示。</span>
                   {canEdit ? (
-                    <Button type="submit" variant="primary" pending={saving} loadingLabel="保存中…">
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      pending={saving}
+                      disabled={Boolean(priceValidationError)}
+                      loadingLabel="保存中…"
+                    >
                       保存套餐配置
                     </Button>
                   ) : null}
@@ -939,8 +1293,23 @@ export function PlansSettingsPage() {
 
               <aside className="space-y-5">
                 <section className="adm-panel space-y-4 p-6">
-                  <h2 className="text-sm font-semibold text-[var(--fg)]">双币种价格（元 / 美元）</h2>
-                  <p className="text-xs text-[var(--muted)]">按主单位输入，保存时自动换算为分/美分存储。</p>
+                  <div>
+                    <h2 className="text-sm font-semibold text-[var(--fg)]">双币种价格（元 / 美元）</h2>
+                    <p className="mt-1 text-xs text-[var(--muted)]">按主单位输入，保存时自动换算为分/美分存储。</p>
+                  </div>
+                  {canEdit ? (
+                    <div className="flex flex-wrap gap-2">
+                      <Button size="sm" variant="secondary" onClick={applyAnnualDiscount}>
+                        按折扣算年付
+                      </Button>
+                      <Button size="sm" variant="secondary" onClick={applyCnyToUsd}>
+                        CNY → USD 换算
+                      </Button>
+                      <Button size="sm" variant="secondary" onClick={applyUsdToCny}>
+                        USD → CNY 换算
+                      </Button>
+                    </div>
+                  ) : null}
                   <div className="grid gap-3 sm:grid-cols-2">
                     <Field label="CNY 月付（元）">
                       {(props) => <TextInput {...props} type="number" step="0.01" min="0" disabled={!canEdit} value={cnyMonth} onChange={(e) => setCnyMonth(e.target.value)} />}
@@ -955,6 +1324,11 @@ export function PlansSettingsPage() {
                       {(props) => <TextInput {...props} type="number" step="0.01" min="0" disabled={!canEdit} value={usdYear} onChange={(e) => setUsdYear(e.target.value)} />}
                     </Field>
                   </div>
+                  {priceValidationError ? (
+                    <p className="text-xs font-medium text-[var(--tone-red-fg)]" role="alert">
+                      {priceValidationError}
+                    </p>
+                  ) : null}
                 </section>
 
                 <section className="adm-panel space-y-3 p-6">

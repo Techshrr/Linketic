@@ -1,0 +1,35 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import { PromoLanding } from "../../components/PromoLanding";
+import { PROMO_PRESETS, type PromoPresetMeta } from "../../lib/promos";
+
+export function getStaticPaths() {
+  return PROMO_PRESETS.map((preset) => ({
+    params: { slug: preset.slug },
+    props: { preset },
+  }));
+}
+
+interface Props {
+  preset: PromoPresetMeta;
+}
+
+const { preset } = Astro.props;
+const explicitAppOrigin = (import.meta.env.PUBLIC_APP_ORIGIN || "").trim();
+const appOrigin = explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:5173" : "");
+---
+
+<BaseLayout
+  title={`${preset.name} · Linketic`}
+  description={preset.tagline}
+  keywords={`Linketic,${preset.name},限时优惠,订阅折扣`}
+  breadcrumbs={[
+    { name: "首页", path: "/" },
+    { name: "年度活动", path: "/promo" },
+    { name: preset.name, path: `/promo/${preset.slug}` },
+  ]}
+>
+  <div class="site-container page-wide promo-page-wrap">
+    <PromoLanding client:load preset={preset} appOrigin={appOrigin} />
+  </div>
+</BaseLayout>

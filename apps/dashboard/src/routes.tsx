@@ -110,6 +110,7 @@ import { BioPage } from "./pages/BioPage";
 import { AnalyticsPage } from "./pages/AnalyticsPage";
 import { DevelopersPage } from "./pages/DevelopersPage";
 import { BillingPage } from "./pages/BillingPage";
+import { InvoiceDetailPage } from "./pages/InvoiceDetailPage";
 import { UnsubscribePage } from "./pages/UnsubscribePage";
 
 function resolveDashboardSkeletonVariant(pathname: string): PageSkeletonVariant {
@@ -177,8 +178,9 @@ function withAuth(Component: () => ReactNode) {
 
 function HomePage({ slug }: { slug?: string } = {}) {
   const { scope } = useScope();
+  const navigate = useNavigate();
   const { user, workspaces, loading, meta, refreshAuth } = useAuth();
-  const search = useSearch({ strict: false }) as { plan_intent?: string };
+  const search = useSearch({ strict: false }) as { plan_intent?: string; promo?: string; plan?: string };
   const [syncingWs, setSyncingWs] = useState(false);
   const firstWorkspace = workspaces[0];
   const activeSlug = slug ?? scope.workspaceSlug ?? firstWorkspace?.slug ?? null;
@@ -193,6 +195,20 @@ function HomePage({ slug }: { slug?: string } = {}) {
       savePlanIntentToken(search.plan_intent.trim());
     }
   }, [search.plan_intent]);
+
+  // 从官网节日活动页跳转控制台带 ?promo=<slug> 时，自动引导至当前工作空间账单页
+  useEffect(() => {
+    if (!activeWs || slug || !search.promo) return;
+    void navigate({
+      to: "/w/$slug/billing",
+      params: { slug: activeWs.slug },
+      search: {
+        ...(search.promo ? { promo: search.promo } : {}),
+        ...(search.plan ? { plan: search.plan } : {}),
+      },
+      replace: true,
+    });
+  }, [activeWs, slug, search.promo, search.plan, navigate]);
   const greetingName = user?.display_name?.trim() || user?.email || "";
   const isActive = user?.state === "active";
   const accountBadge =
@@ -1877,9 +1893,17 @@ const optVerifySearch = (
 
 const optPlanIntentSearch = (
   search: Record<string, unknown>,
-): { plan_intent?: string } => {
+): { plan_intent?: string; promo?: string; plan?: string } => {
+  const out: { plan_intent?: string; promo?: string; plan?: string } = {};
   const intent = sanitizePlanIntent(search.plan_intent);
-  return intent ? { plan_intent: intent } : {};
+  if (intent) out.plan_intent = intent;
+  if (typeof search.promo === "string" && /^[a-z0-9-]{2,48}$/i.test(search.promo.trim())) {
+    out.promo = search.promo.trim().toLowerCase();
+  }
+  if (typeof search.plan === "string" && /^[a-z0-9_-]{2,48}$/i.test(search.plan.trim())) {
+    out.plan = search.plan.trim().toLowerCase();
+  }
+  return out;
 };
 
 const optNextSearch = (
@@ -1950,6 +1974,7 @@ const workspaceBioRoute = createRoute({ getParentRoute: () => rootRoute, path: "
 const workspaceAnalyticsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/analytics", component: withAuth(AnalyticsPage) });
 const workspaceDevelopersRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/developers", component: withAuth(DevelopersPage) });
 const workspaceBillingRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/billing", validateSearch: optPlanIntentSearch, component: withAuth(BillingPage) });
+const workspaceInvoiceDetailRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/billing/invoices/$id", component: withAuth(InvoiceDetailPage) });
 const workspaceTrashRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/trash", component: withAuth(TrashPage) });
 const workspaceDomainsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/domains", component: withAuth(DomainsPage) });
 const resourceDetailRoute = createRoute({ getParentRoute: () => rootRoute, path: "/w/$slug/resources/$id", component: withAuth(ResourceDetailPage) });
@@ -1983,6 +2008,7 @@ const routeTree = rootRoute.addChildren([
   workspaceAnalyticsRoute,
   workspaceDevelopersRoute,
   workspaceBillingRoute,
+  workspaceInvoiceDetailRoute,
   workspaceTrashRoute,
   workspaceDomainsRoute,
   resourceDetailRoute,

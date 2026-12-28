@@ -485,6 +485,7 @@ export function StaffModulePage({
   const [expectedVersion, setExpectedVersion] = useState("");
   const [editDisplayName, setEditDisplayName] = useState("");
   const [editWorkspaceName, setEditWorkspaceName] = useState("");
+  const [editWorkspaceSlug, setEditWorkspaceSlug] = useState("");
   const [planTier, setPlanTier] = useState("pro");
   const [refundAmount, setRefundAmount] = useState("");
   const [refundRequestId, setRefundRequestId] = useState<string>(() => createIdempotencyKey());
@@ -590,6 +591,7 @@ export function StaffModulePage({
     setExpectedVersion(row.facts?.version ?? "");
     setEditDisplayName(isUsersModule ? row.label : "");
     setEditWorkspaceName(isWorkspacesModule ? row.label : "");
+    setEditWorkspaceSlug(isWorkspacesModule ? (row.facts?.slug ?? "") : "");
     if (isWorkspacesModule && row.facts?.tier) {
       setPlanTier(row.facts.tier);
     }
@@ -675,6 +677,9 @@ export function StaffModulePage({
         if (isWorkspacesModule && action === "update") {
           body.name = editWorkspaceName.trim();
         }
+        if (isWorkspacesModule && action === "set_slug") {
+          body.slug = editWorkspaceSlug.trim().toLowerCase();
+        }
         if (isWorkspacesModule && action === "set_plan") {
           body.plan_tier = planTier;
         }
@@ -714,6 +719,13 @@ export function StaffModulePage({
     if (!extraRefundMode && isWorkspacesModule && action === "update" && !editWorkspaceName.trim()) {
       setFeedback({ tone: "warn", text: "请输入 1–100 个字符的新工作空间名称。" });
       return;
+    }
+    if (!extraRefundMode && isWorkspacesModule && action === "set_slug") {
+      const normalizedSlug = editWorkspaceSlug.trim().toLowerCase();
+      if (!/^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(normalizedSlug)) {
+        setFeedback({ tone: "warn", text: "Slug 格式不正确：仅支持小写字母、数字和连字符，且不能以连字符开头或结尾（长度 1–48 位）。" });
+        return;
+      }
     }
     if (!extraRefundMode && action === "delete") {
       setConfirmDeleteOpen(true);
@@ -1297,6 +1309,25 @@ export function StaffModulePage({
                               value={editWorkspaceName}
                               onChange={(e) => setEditWorkspaceName(e.target.value)}
                               placeholder="输入新的空间名称"
+                            />
+                          )}
+                        </Field>
+                      ) : null}
+
+                      {!extraRefundMode && isWorkspacesModule && action === "set_slug" ? (
+                        <Field
+                          label="新空间后缀（Slug）"
+                          help="小写字母/数字/连字符，全局唯一（1–48 位，不可首尾为连字符）"
+                          required
+                        >
+                          {(props) => (
+                            <TextInput
+                              {...props}
+                              maxLength={48}
+                              className="font-mono"
+                              value={editWorkspaceSlug}
+                              onChange={(e) => setEditWorkspaceSlug(e.target.value.toLowerCase())}
+                              placeholder="例如：acme-team"
                             />
                           )}
                         </Field>

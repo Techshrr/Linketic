@@ -58,8 +58,8 @@ func mailpitAvailable(apiBase string) bool {
 }
 
 // TestMailTemplateQueueEvidence 核验 qa/audit/mail-template-matrix.md 与 product/mail/catalog.json
-// 及 internal/ 源码 100% 一致（41 套已触发 + 1 套人工广播 policy + 0 套未来功能），
-// 并通过 outbox 入队 -> messaging.Worker -> 本地 Mailpit 验证全部 42 套可投递模板真实送达（零 SKIP）。
+// 及 internal/ 源码 100% 一致（48 套已触发 + 1 套人工广播 policy + 0 套未来功能），
+// 并通过 outbox 入队 -> messaging.Worker -> 本地 Mailpit 验证全部 49 套可投递模板真实送达（零 SKIP）。
 func TestMailTemplateQueueEvidence(t *testing.T) {
 	repoRoot := filepath.Join("..", "..")
 	matrixPath := filepath.Join(repoRoot, "qa", "audit", "mail-template-matrix.md")
@@ -69,13 +69,13 @@ func TestMailTemplateQueueEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("加载 catalog.json 失败: %v", err)
 	}
-	if len(cat.Templates) != 42 {
-		t.Fatalf("期望 catalog.json 含 42 个模板，实际 %d", len(cat.Templates))
+	if len(cat.Templates) != 49 {
+		t.Fatalf("期望 catalog.json 含 49 个模板，实际 %d", len(cat.Templates))
 	}
 
 	rows := parseMailTemplateMatrix(t, matrixPath)
-	if len(rows) != 42 {
-		t.Fatalf("期望 mail-template-matrix.md 解析出 42 行，实际 %d", len(rows))
+	if len(rows) != 49 {
+		t.Fatalf("期望 mail-template-matrix.md 解析出 49 行，实际 %d", len(rows))
 	}
 
 	seen := map[string]matrixRow{}
@@ -108,8 +108,8 @@ func TestMailTemplateQueueEvidence(t *testing.T) {
 		}
 	}
 
-	if triggeredCount != 41 || broadcastCount != 1 || futureCount != 0 {
-		t.Fatalf("矩阵口径不符: 期望 已触发=41 人工广播=1 未来功能=0，实际 %d/%d/%d", triggeredCount, broadcastCount, futureCount)
+	if triggeredCount != 48 || broadcastCount != 1 || futureCount != 0 {
+		t.Fatalf("矩阵口径不符: 期望 已触发=48 人工广播=1 未来功能=0，实际 %d/%d/%d", triggeredCount, broadcastCount, futureCount)
 	}
 	if !strings.HasPrefix(seen["policy"].Status, "人工广播") {
 		t.Fatalf("policy 必须标注为人工广播（默认关闭），实际 %q", seen["policy"].Status)
@@ -118,7 +118,7 @@ func TestMailTemplateQueueEvidence(t *testing.T) {
 		t.Fatalf("export 已接入异步导出 Worker，必须标注为已触发，实际 %q", seen["export"].Status)
 	}
 
-	// (c) 核验全部 42 套（已触发 + 人工广播）行引用的源码文件确实存在该模板键字面量
+	// (c) 核验全部 49 套（已触发 + 人工广播）行引用的源码文件确实存在该模板键字面量
 	reCite := regexp.MustCompile(`internal/[a-zA-Z0-9_/\-]+\.go:\d+`)
 	for _, row := range activeRows {
 		cites := reCite.FindAllString(row.Source, -1)
@@ -141,7 +141,7 @@ func TestMailTemplateQueueEvidence(t *testing.T) {
 		}
 	}
 
-	// (a) 校验全部 42 套模板可正常渲染为简体中文邮件
+	// (a) 校验全部 49 套模板可正常渲染为简体中文邮件
 	buildVars := func(key string) map[string]string {
 		tpl := cat.Templates[key]
 		vars := make(map[string]string, len(tpl.Variables))
@@ -150,7 +150,7 @@ func TestMailTemplateQueueEvidence(t *testing.T) {
 		}
 		return vars
 	}
-	for _, row := range activeRows {
+	for _, row := range rows {
 		rendered, err := cat.Render(mail.Message{
 			TemplateKey: row.Key,
 			To:          "matrix@example.org",
@@ -165,7 +165,7 @@ func TestMailTemplateQueueEvidence(t *testing.T) {
 		}
 	}
 
-	// (b) 强制要求连接 linketic_test 与本地 Mailpit (10259/8025)，实测 42 套全投递成功（零 SKIP）
+	// (b) 强制要求连接 linketic_test 与本地 Mailpit (10259/8025)，实测 49 套全投递成功（零 SKIP）
 	dsn := strings.TrimSpace(os.Getenv("POSTGRES_DSN"))
 	if dsn == "" {
 		t.Fatal("必须设置 POSTGRES_DSN 指向 linketic_test（零 SKIP）")
@@ -208,7 +208,7 @@ func TestMailTemplateQueueEvidence(t *testing.T) {
 		}
 	})
 
-	for _, row := range activeRows {
+	for _, row := range rows {
 		mid := id.NewV7()
 		mailIDs = append(mailIDs, mid.String())
 		bizKey := "matrix-ev-" + batchTag + "-" + row.Key
@@ -279,8 +279,8 @@ func TestMailTemplateQueueEvidence(t *testing.T) {
 			}
 		}
 	}
-	if found != len(activeRows) {
-		t.Fatalf("Mailpit 收到邮件数量不符: got=%d want=%d", found, len(activeRows))
+	if found != len(rows) {
+		t.Fatalf("Mailpit 收到邮件数量不符: got=%d want=%d", found, len(rows))
 	}
-	t.Logf("邮件矩阵实证通过: 总计=42 已触发=%d 人工广播=%d 未来功能=%d 投递通道=mailpit 实收=%d", triggeredCount, broadcastCount, futureCount, found)
+	t.Logf("邮件矩阵实证通过: 总计=49 已触发=%d 人工广播=%d 未来功能=%d 投递通道=mailpit 实收=%d", triggeredCount, broadcastCount, futureCount, found)
 }

@@ -97,6 +97,38 @@ func TestRBACSeparationAndSuperAdminOnlyWrites(t *testing.T) {
 			p := StaffPrincipal{StaffID: id.NewV7(), Role: role}
 			svc.HandleCreateStaff(w, reqWithStaff(http.MethodPost, "/api/v1/staff/staff", map[string]any{"email": "x@example.com", "display_name": "X", "role": "ops", "password": "StrongPassword!123"}, p, nil))
 		}},
+		{"客户余额调整 POST credits", func(role string, w http.ResponseWriter) {
+			p := StaffPrincipal{StaffID: id.NewV7(), Role: role}
+			uid := id.NewV7().String()
+			svc.HandleAdjustUserCredit(w, reqWithStaff(http.MethodPost, "/api/v1/staff/users/"+uid+"/credits", map[string]any{"currency": "CNY", "delta_minor": 1000, "reason": "补偿"}, p, map[string]string{"id": uid}))
+		}},
+		{"空间套餐指派 POST assign-plan", func(role string, w http.ResponseWriter) {
+			p := StaffPrincipal{StaffID: id.NewV7(), Role: role}
+			wid := id.NewV7().String()
+			svc.HandleAssignWorkspacePlan(w, reqWithStaff(http.MethodPost, "/api/v1/staff/workspaces/"+wid+"/assign-plan", map[string]any{"plan_tier": "pro", "mode": "set", "reason": "开通"}, p, map[string]string{"id": wid}))
+		}},
+		{"修改空间 Slug POST set_slug", func(role string, w http.ResponseWriter) {
+			p := StaffPrincipal{StaffID: id.NewV7(), Role: role}
+			wid := id.NewV7().String()
+			svc.HandleActWorkspace(w, reqWithStaff(http.MethodPost, "/api/v1/staff/workspaces/"+wid+"/actions", map[string]any{"action": "set_slug", "slug": "new-brand", "reason": "更名"}, p, map[string]string{"id": wid}))
+		}},
+		{"账单豁免 POST waive", func(role string, w http.ResponseWriter) {
+			p := StaffPrincipal{StaffID: id.NewV7(), Role: role}
+			iid := id.NewV7().String()
+			svc.HandleActInvoice(w, reqWithStaff(http.MethodPost, "/api/v1/staff/invoices/"+iid+"/actions", map[string]any{"action": "waive", "reason": "测试豁免"}, p, map[string]string{"id": iid}))
+		}},
+		{"账单配置 PUT billing-config", func(role string, w http.ResponseWriter) {
+			p := StaffPrincipal{StaffID: id.NewV7(), Role: role}
+			svc.HandleUpdateBillingConfig(w, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/billing-config", map[string]any{"usd_to_cny_rate": 7.2}, p, nil))
+		}},
+		{"节日活动 PUT promos", func(role string, w http.ResponseWriter) {
+			p := StaffPrincipal{StaffID: id.NewV7(), Role: role}
+			svc.HandleUpdateAdminPromos(w, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/promos", map[string]any{"items": []any{}}, p, nil))
+		}},
+		{"活动导航切换 POST promos/header-nav", func(role string, w http.ResponseWriter) {
+			p := StaffPrincipal{StaffID: id.NewV7(), Role: role}
+			svc.HandleTogglePromoHeaderNav(w, reqWithStaff(http.MethodPost, "/api/v1/staff/settings/promos/618/header-nav", map[string]any{"enabled": true}, p, map[string]string{"slug": "618"}))
+		}},
 	}
 
 	for _, role := range roles {
@@ -208,5 +240,110 @@ func TestTieredStaffSessionPolicyAndValidation(t *testing.T) {
 	}
 	if iSt != 45*time.Minute || tSt != 12*time.Hour || mSt != 45 {
 		t.Fatalf("ops 动态策略未生效: %v %v %d", iSt, tSt, mSt)
+	}
+}
+
+func TestV130StaffRBACAndValidators(t *testing.T) {
+	svc := &Service{Settings: &settings.Service{}}
+
+	// 1. validatePlanPricesSanity 防倒挂校验
+	if err := validatePlanPricesSanity(map[string]any{"CNY": map[string]any{"month": float64(12900), "year": float64(10000)}}); err == nil {
+		t.Fatal("年付低于月付应被拦截")
+	}
+	if err := validatePlanPricesSanity(map[string]any{"USD": map[string]any{"month": float64(1900), "year": float64(25000)}}); err == nil {
+		t.Fatal("年付高于月付×12应被拦截")
+	}
+	if err := validatePlanPricesSanity(map[string]any{"CNY": map[string]any{"month": float64(12900), "year": float64(123840)}}); err != nil {
+		t.Fatalf("合理年付价格不应被拦截: %v", err)
+	}
+
+	// 2. formatInvoiceNumber 占位符格式化
+	ts := time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
+	if got := formatInvoiceNumber("LK-{YYYY}{MM}{DD}-", ts, 10042); got != "LK-20261229-10042" {
+		t.Fatalf("账单编号格式化不符: got=%s", got)
+	}
+
+	// 3. Slug 校验与保留词
+	for _, bad := range []string{"a", "ab", "-abc", "abc-", "ABC", "a_b", "a/b"} {
+		if isValidWorkspaceSlug(bad) {
+			t.Fatalf("非法 slug %q 不应通过校验", bad)
+		}
+	}
+	for _, okSlug := range []string{"p-abc123", "acme-team", "studio2026"} {
+		if !isValidWorkspaceSlug(okSlug) {
+			t.Fatalf("合法 slug %q 应通过校验", okSlug)
+		}
+	}
+	for _, rw := range []string{"admin", "api", "billing", "status", "promo", "settings", "new"} {
+		if !reservedWorkspaceSlugs[rw] {
+			t.Fatalf("保留词 %q 必须被拦截", rw)
+		}
+	}
+
+	// 4. 客户视角公开状态页不泄露内部基础设施组件名
+	recPub := httptest.NewRecorder()
+	svc.HandlePublicStatus(recPub, httptest.NewRequest(http.MethodGet, "/api/v1/status", nil))
+	if recPub.Code != http.StatusOK {
+		t.Fatalf("HandlePublicStatus 返回码异常: %d", recPub.Code)
+	}
+	var pubStatus PublicStatusResponse
+	if err := json.Unmarshal(recPub.Body.Bytes(), &pubStatus); err != nil {
+		t.Fatalf("解析公开状态 JSON 失败: %v", err)
+	}
+	if len(pubStatus.Components) != 6 {
+		t.Fatalf("客户视角状态页应包含 6 项核心服务，实际 %d", len(pubStatus.Components))
+	}
+	for _, c := range pubStatus.Components {
+		if c.Key == "postgres" || c.Key == "redis" || c.Key == "storage" || c.Key == "worker" {
+			t.Fatalf("公开状态页严禁泄露内部组件 key=%s", c.Key)
+		}
+		if len(c.Heartbeats) != 1 {
+			t.Fatalf("无历史探针记录时应诚实仅返回 1 条当前状态，组件 %s 实际 %d", c.Key, len(c.Heartbeats))
+		}
+	}
+
+	// 5. 内部健康检查接口权限隔离
+	for _, denied := range []string{"support", "review", "finance"} {
+		rec := httptest.NewRecorder()
+		svc.HandleStaffSystemHealth(rec, reqWithStaff(http.MethodGet, "/api/v1/staff/system/health", nil, StaffPrincipal{StaffID: id.NewV7(), Role: denied}, nil))
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("角色 %s 访问 system/health 应返 403，实际 %d", denied, rec.Code)
+		}
+	}
+	recHealthOps := httptest.NewRecorder()
+	svc.HandleStaffSystemHealth(recHealthOps, reqWithStaff(http.MethodGet, "/api/v1/staff/system/health", nil, StaffPrincipal{StaffID: id.NewV7(), Role: "ops"}, nil))
+	if recHealthOps.Code != http.StatusOK {
+		t.Fatalf("ops 访问 system/health 应返 200，实际 %d", recHealthOps.Code)
+	}
+
+	// 6. bill-config 只读权限隔离
+	for _, denied := range []string{"support", "review", "ops", "security"} {
+		rec := httptest.NewRecorder()
+		svc.HandleGetBillingConfig(rec, reqWithStaff(http.MethodGet, "/api/v1/staff/settings/billing-config", nil, StaffPrincipal{StaffID: id.NewV7(), Role: denied}, nil))
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("角色 %s 读取 billing-config 应返 403，实际 %d", denied, rec.Code)
+		}
+	}
+
+	// 7. HandleGetUserProfile 非法 role 拦截
+	for _, denied := range []string{"ops", "review"} {
+		rec := httptest.NewRecorder()
+		uid := id.NewV7().String()
+		svc.HandleGetUserProfile(rec, reqWithStaff(http.MethodGet, "/api/v1/staff/users/"+uid+"/profile", nil, StaffPrincipal{StaffID: id.NewV7(), Role: denied}, map[string]string{"id": uid}))
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("角色 %s 读取用户 360 档案应返 403，实际 %d", denied, rec.Code)
+		}
+	}
+
+	// 8. 预置 9 个开关均具有中文 label/category 元数据
+	for _, k := range []string{
+		"public_registration", "credit_topup_enabled", "credit_auto_apply",
+		"invoice_auto_cancel_overdue", "custom_domains_enabled", "file_sharing_enabled",
+		"bio_pages_enabled", "api_keys_enabled", "promo_campaigns_enabled",
+	} {
+		label, facts := buildFlagFacts(k, "测试", 1)
+		if label == k || facts["category"] == "自定义开关" || facts["key"] != k || facts["version"] != "1" {
+			t.Fatalf("开关 %s 元数据异常: label=%q facts=%v", k, label, facts)
+		}
 	}
 }
