@@ -588,10 +588,14 @@ func (s *Service) HandleCheckout(w http.ResponseWriter, r *http.Request) {
 				"balance": formatMoneyMinor(cur, newBalance),
 				"reason":  "全额支付账单 " + invNo,
 			})
+			reqID := logx.RequestIDFromContext(r.Context())
+			if reqID == "" {
+				reqID = "checkout_credit:" + invID.String()
+			}
 			_, err = audit.Record(r.Context(), pgtx, audit.Entry{
 				WorkspaceID: &wid, ActorKind: "user", ActorID: &p.UserID,
 				Event: "billing.checkout_paid_by_credit", ObjectKind: "invoice", ObjectID: &invID,
-				RequestID: logx.RequestIDFromContext(r.Context()),
+				RequestID: reqID,
 				Facts: map[string]any{
 					"invoice_no": invNo, "tier": tier, "period": input.Period,
 					"currency": cur, "subtotal_minor": baseMinor, "discount_minor": discountMinor,
@@ -722,10 +726,14 @@ func (s *Service) HandleCheckout(w http.ResponseWriter, r *http.Request) {
 				"reason":  "部分抵扣账单 " + invNo,
 			})
 		}
+		reqID := logx.RequestIDFromContext(r.Context())
+		if reqID == "" {
+			reqID = "checkout:" + invID.String()
+		}
 		_, err = audit.Record(r.Context(), pgtx, audit.Entry{
 			WorkspaceID: &wid, ActorKind: "user", ActorID: &p.UserID,
 			Event: "billing.checkout_created", ObjectKind: "workspace", ObjectID: &wid,
-			RequestID: logx.RequestIDFromContext(r.Context()),
+			RequestID: reqID,
 			Facts: map[string]any{
 				"invoice_id": invID.String(), "invoice_no": invNo,
 				"tier": tier, "period": input.Period, "currency": cur,

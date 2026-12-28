@@ -38,7 +38,10 @@ interface CustomerRowRaw {
   plan_tier?: string;
   credit_cny_minor?: number;
   credit_usd_minor?: number;
-  credit_balances?: { CNY?: number; USD?: number };
+  credit_balances?: {
+    CNY?: number | { balance_minor?: number };
+    USD?: number | { balance_minor?: number };
+  };
   unpaid_invoice_count?: number;
   facts?: Record<string, string>;
 }
@@ -117,7 +120,10 @@ interface CustomerProfileResponse {
     unpaid_invoices?: number;
     open_tickets?: number;
   };
-  credit_balances?: { CNY?: number; USD?: number };
+  credit_balances?: {
+    CNY?: number | { balance_minor?: number };
+    USD?: number | { balance_minor?: number };
+  };
   workspaces?: CustomerWorkspaceItem[];
   invoices?: CustomerInvoiceItem[];
   credit_ledger?: CreditLedgerItem[];
@@ -485,8 +491,16 @@ export function CustomersPage() {
   const displayEmail =
     profileUser?.email ?? profileUser?.email_masked ?? selectedRow?.emailDisplay ?? "—";
   const displayState = (profileUser?.state ?? selectedRow?.state ?? "active").toLowerCase();
-  const cnyBal = profile?.credit_balances?.CNY ?? selectedRow?.creditCnyMinor ?? 0;
-  const usdBal = profile?.credit_balances?.USD ?? selectedRow?.creditUsdMinor ?? 0;
+  const readBalanceMinor = (val: unknown, fallback = 0): number => {
+    if (typeof val === "number" && Number.isFinite(val)) return val;
+    if (val && typeof val === "object" && "balance_minor" in val) {
+      const m = Number((val as { balance_minor?: unknown }).balance_minor);
+      if (Number.isFinite(m)) return m;
+    }
+    return fallback;
+  };
+  const cnyBal = readBalanceMinor(profile?.credit_balances?.CNY, selectedRow?.creditCnyMinor ?? 0);
+  const usdBal = readBalanceMinor(profile?.credit_balances?.USD, selectedRow?.creditUsdMinor ?? 0);
 
   return (
     <AdminShell
@@ -582,15 +596,15 @@ export function CustomersPage() {
             ) : (
               <>
                 <div className="adm-table-wrap">
-                  <table className="lk-table adm-table w-full min-w-[700px] border-collapse text-sm">
+                  <table className="lk-table adm-table w-full border-collapse text-sm">
                     <thead>
                       <tr className="text-left text-xs text-[var(--muted)]">
-                        <th className="whitespace-nowrap px-3.5 py-2.5 font-semibold">客户 / 邮箱</th>
-                        <th className="whitespace-nowrap px-3 py-2.5 font-semibold">状态</th>
-                        <th className="whitespace-nowrap px-3 py-2.5 font-semibold">空间 / 最高套餐</th>
-                        <th className="whitespace-nowrap px-3 py-2.5 font-semibold">可用余额</th>
-                        <th className="whitespace-nowrap px-3 py-2.5 font-semibold">待付账单</th>
-                        <th className="whitespace-nowrap px-3.5 py-2.5 font-semibold">注册时间</th>
+                        <th className="px-3 py-2.5 font-semibold">客户 / 邮箱</th>
+                        <th className="whitespace-nowrap px-2.5 py-2.5 font-semibold">状态</th>
+                        <th className="whitespace-nowrap px-2.5 py-2.5 font-semibold">空间 / 套餐</th>
+                        <th className="whitespace-nowrap px-2.5 py-2.5 font-semibold">可用余额</th>
+                        <th className="whitespace-nowrap px-2.5 py-2.5 font-semibold">待付</th>
+                        <th className="hidden whitespace-nowrap px-3 py-2.5 font-semibold 2xl:table-cell">注册时间</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--line)]">
@@ -608,16 +622,16 @@ export function CustomersPage() {
                             data-selected={active ? "true" : undefined}
                             className={`cursor-pointer ${active ? "adm-row-selected" : "adm-row-hover"}`}
                           >
-                            <td className="min-w-[170px] max-w-[230px] px-3.5 py-3 align-top">
+                            <td className="max-w-[200px] px-3 py-3 align-top">
                               <div className="truncate font-medium text-[var(--fg)]">{row.name}</div>
                               <div className="truncate text-xs text-[var(--muted)]">
                                 {row.emailDisplay}
                               </div>
                             </td>
-                            <td className="whitespace-nowrap px-3 py-3 align-top">
+                            <td className="whitespace-nowrap px-2.5 py-3 align-top">
                               <StatusBadge tone={st.tone} label={st.label} />
                             </td>
-                            <td className="whitespace-nowrap px-3 py-3 align-top text-xs">
+                            <td className="whitespace-nowrap px-2.5 py-3 align-top text-xs">
                               <div className="lk-tabular font-medium text-[var(--fg)]">
                                 {row.workspaceCount} 个空间
                               </div>
@@ -625,7 +639,7 @@ export function CustomersPage() {
                                 {formatPlanTier(row.highestPlan)}
                               </div>
                             </td>
-                            <td className="lk-tabular whitespace-nowrap px-3 py-3 align-top text-xs">
+                            <td className="lk-tabular whitespace-nowrap px-2.5 py-3 align-top text-xs">
                               <div className="text-[var(--fg)]">
                                 {formatMoney(row.creditCnyMinor, "CNY")}
                               </div>
@@ -633,18 +647,18 @@ export function CustomersPage() {
                                 {formatMoney(row.creditUsdMinor, "USD")}
                               </div>
                             </td>
-                            <td className="lk-tabular whitespace-nowrap px-3 py-3 align-top text-xs">
+                            <td className="lk-tabular whitespace-nowrap px-2.5 py-3 align-top text-xs">
                               {row.unpaidInvoices > 0 ? (
                                 <StatusBadge
                                   tone="warn"
-                                  label={`${row.unpaidInvoices} 笔待付`}
+                                  label={`${row.unpaidInvoices} 笔`}
                                   dot={false}
                                 />
                               ) : (
                                 <span className="text-[var(--muted)]">0</span>
                               )}
                             </td>
-                            <td className="lk-tabular whitespace-nowrap px-3.5 py-3 align-top text-xs text-[var(--muted)]">
+                            <td className="lk-tabular hidden whitespace-nowrap px-3 py-3 align-top text-xs text-[var(--muted)] 2xl:table-cell">
                               {formatTime(row.createdAt)}
                             </td>
                           </tr>

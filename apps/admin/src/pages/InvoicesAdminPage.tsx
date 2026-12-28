@@ -732,15 +732,14 @@ export function InvoicesAdminPage() {
             ) : (
               <>
                 <div className="adm-table-wrap">
-                  <table className="lk-table adm-table w-full min-w-[780px] border-collapse text-sm">
+                  <table className="lk-table adm-table w-full border-collapse text-sm">
                     <thead>
                       <tr className="text-left text-xs text-[var(--muted)]">
-                        <th className="whitespace-nowrap px-3.5 py-2.5 font-semibold">账单编号 / 类型</th>
-                        <th className="whitespace-nowrap px-3 py-2.5 font-semibold">客户与空间</th>
-                        <th className="whitespace-nowrap px-3 py-2.5 font-semibold">金额明细</th>
-                        <th className="whitespace-nowrap px-3 py-2.5 font-semibold">渠道</th>
-                        <th className="whitespace-nowrap px-3 py-2.5 font-semibold">状态</th>
-                        <th className="whitespace-nowrap px-3.5 py-2.5 font-semibold">创建 / 到期</th>
+                        <th className="whitespace-nowrap px-3 py-2.5 font-semibold">账单编号 / 类型</th>
+                        <th className="px-2.5 py-2.5 font-semibold">客户与空间</th>
+                        <th className="whitespace-nowrap px-2.5 py-2.5 font-semibold">金额 / 渠道</th>
+                        <th className="whitespace-nowrap px-2.5 py-2.5 font-semibold">状态</th>
+                        <th className="hidden whitespace-nowrap px-3 py-2.5 font-semibold 2xl:table-cell">创建 / 到期</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--line)]">
@@ -755,7 +754,7 @@ export function InvoicesAdminPage() {
                             data-selected={active ? "true" : undefined}
                             className={`cursor-pointer ${active ? "adm-row-selected" : "adm-row-hover"}`}
                           >
-                            <td className="whitespace-nowrap px-3.5 py-3 align-top">
+                            <td className="whitespace-nowrap px-3 py-3 align-top">
                               <div className="lk-mono text-xs font-semibold text-[var(--fg)]">
                                 {inv.invoice_no}
                               </div>
@@ -767,7 +766,7 @@ export function InvoicesAdminPage() {
                                 />
                               </div>
                             </td>
-                            <td className="min-w-[160px] max-w-[220px] px-3 py-3 align-top">
+                            <td className="max-w-[190px] px-2.5 py-3 align-top">
                               <div className="truncate text-xs font-medium text-[var(--fg)]">
                                 {inv.customer_name || "—"}
                               </div>
@@ -778,7 +777,7 @@ export function InvoicesAdminPage() {
                                 空间：{inv.workspace_name || inv.workspace_id || "—"}
                               </div>
                             </td>
-                            <td className="whitespace-nowrap px-3 py-3 align-top text-xs">
+                            <td className="whitespace-nowrap px-2.5 py-3 align-top text-xs">
                               <div className="lk-tabular font-semibold text-[var(--fg)]">
                                 实付 {formatMoney(inv.paid_minor, inv.currency)}
                               </div>
@@ -788,19 +787,22 @@ export function InvoicesAdminPage() {
                                   ? ` · 抵扣 ${formatMoney(inv.credit_applied_minor, inv.currency)}`
                                   : ""}
                               </div>
+                              <div className="text-[11px] text-[var(--muted)]">
+                                渠道：{getPaymentMethodLabel(inv.payment_method)}
+                              </div>
                               {inv.refunded_minor > 0 ? (
                                 <div className="lk-tabular text-[11px] text-[var(--tone-amber-fg)]">
                                   已退 {formatMoney(inv.refunded_minor, inv.currency)}
                                 </div>
                               ) : null}
                             </td>
-                            <td className="whitespace-nowrap px-3 py-3 align-top text-xs text-[var(--muted)]">
-                              {getPaymentMethodLabel(inv.payment_method)}
-                            </td>
-                            <td className="whitespace-nowrap px-3 py-3 align-top">
+                            <td className="whitespace-nowrap px-2.5 py-3 align-top">
                               <StatusBadge tone={st.tone} label={st.label} />
+                              <div className="lk-tabular mt-1 text-[11px] text-[var(--muted)] 2xl:hidden">
+                                {formatTime(inv.created_at)}
+                              </div>
                             </td>
-                            <td className="lk-tabular whitespace-nowrap px-3.5 py-3 align-top text-[11.5px] text-[var(--muted)]">
+                            <td className="lk-tabular hidden whitespace-nowrap px-3 py-3 align-top text-[11.5px] text-[var(--muted)] 2xl:table-cell">
                               <div>建：{formatTime(inv.created_at)}</div>
                               {inv.due_at ? <div>期：{formatTime(inv.due_at)}</div> : null}
                             </td>

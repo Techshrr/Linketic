@@ -267,6 +267,25 @@ export function PromosSettingsPage() {
       return;
     }
 
+    const toCleanPromoPayload = (item: PromoCampaignItem) => ({
+      slug: item.slug,
+      name: item.name,
+      enabled: Boolean(item.enabled),
+      badge: item.badge ?? "",
+      headline: item.headline ?? "",
+      subheadline: item.subheadline ?? "",
+      description: item.description ?? "",
+      starts_at: item.starts_at ?? "",
+      ends_at: item.ends_at ?? "",
+      discount_pct:
+        typeof item.discount_pct === "number" && item.discount_pct >= 10 && item.discount_pct <= 100
+          ? item.discount_pct
+          : 80,
+      highlights: Array.isArray(item.highlights) ? item.highlights : [],
+      rules: Array.isArray(item.rules) ? item.rules : [],
+      plan_prices: item.plan_prices ?? {},
+    });
+
     const updatedItem: PromoCampaignItem = {
       ...activePromo,
       enabled,
@@ -274,15 +293,17 @@ export function PromosSettingsPage() {
       subheadline: subheadline.trim(),
       description: description.trim(),
       badge: badge.trim(),
-      starts_at: sIso,
-      ends_at: eIso,
+      starts_at: sIso ?? "",
+      ends_at: eIso ?? "",
       discount_pct: pctNum,
       highlights: highlights.map((h) => h.trim()).filter(Boolean),
       rules: rules.map((r) => r.trim()).filter(Boolean),
       plan_prices: planOverrides,
     };
 
-    const nextItems = promos.map((p) => (p.slug === activePromo.slug ? updatedItem : p));
+    const nextItems = promos.map((p) =>
+      toCleanPromoPayload(p.slug === activePromo.slug ? updatedItem : p),
+    );
 
     setSaving(true);
     setFeedback(null);

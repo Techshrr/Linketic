@@ -352,13 +352,12 @@ async function main() {
       await chooseSelect(page, "币种", "USD");
       assert.equal(await sessionBox.count(), 0, "切换币种后结账链接必须立即清空");
 
-      // 再次建单 + 门户 + 收据，然后切换工作空间 -> 三者全部清空
+      // 再次建单 + 门户，确认收据链接指向当前空间，然后切换工作空间 -> 结账与门户全部清空且收据链接跟随切换
       await page.getByRole("button", { name: "发起测试结账" }).click();
       await sessionBox.waitFor({ timeout: 5000 });
       await page.getByRole("button", { name: "账单门户" }).click();
       await page.getByTestId("portal-link-box").waitFor({ timeout: 5000 });
-      await page.getByRole("button", { name: "收据" }).first().click();
-      await page.getByTestId("receipt-link-box").waitFor({ timeout: 5000 });
+      assert.equal(await page.getByRole("link", { name: "查看 / 收据" }).first().getAttribute("href"), "/w/ws-owner/billing/invoices/inv_20261201_001");
 
       await chooseSelect(page, "#workspace-switcher", "空间二");
       await waitForUrlMatch(page, /\/w\/ws-second\/billing/);
@@ -421,15 +420,16 @@ async function main() {
       assert.equal(await sessionBox.locator('a[href="https://checkout.test/fresh-month-50ms"]').count(), 1, "必须保留月付结账链接");
       assert.equal(await page.locator('a[href="https://checkout.test/stale-year-450ms"]').count(), 0, "迟到的年付响应必须被丢弃");
 
-      // 再分别触发门户和收据，三类链接在各自区块独立渲染、互不覆盖
+      // 触发门户，确认结账与门户链接互不覆盖，且收据入口直接指向独立收据详情页
       await page.getByRole("button", { name: "账单门户" }).click();
       await page.getByTestId("portal-link-box").waitFor({ timeout: 5000 });
-      await page.getByRole("button", { name: "收据" }).first().click();
-      await page.getByTestId("receipt-link-box").waitFor({ timeout: 5000 });
 
       assert.equal(await page.getByTestId("checkout-session-box").locator('a[href="https://checkout.test/fresh-month-50ms"]').count(), 1);
       assert.equal(await page.getByTestId("portal-link-box").locator('a[href="https://portal.test/isolated-portal"]').count(), 1);
-      assert.equal(await page.getByTestId("receipt-link-box").locator('a[href="https://receipt.test/isolated-receipt"]').count(), 1);
+      const receiptHref = await page.getByRole("link", { name: "查看 / 收据" }).first().getAttribute("href");
+      assert.equal(receiptHref, "/w/ws-owner/billing/invoices/inv_20261201_001", "收据入口应跳转独立收据详情页");
+      await page.getByRole("link", { name: "查看 / 收据" }).first().click();
+      await waitForUrlMatch(page, /\/w\/ws-owner\/billing\/invoices\/inv_20261201_001/);
 
       await ctx.close();
     });

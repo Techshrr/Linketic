@@ -411,10 +411,14 @@ func (s *Service) HandleTopupCredit(w http.ResponseWriter, r *http.Request) {
 		`, id.NewV7(), wsID, uuid.MustParse(freePlanIDStr), payRes.Provider, payRes.SessionRef, cur, method, input.AmountMinor, payRes.QRCodeURL, p.UserID); err != nil {
 			return err
 		}
+		reqID := logx.RequestIDFromContext(r.Context())
+		if reqID == "" {
+			reqID = "topup:" + invID.String()
+		}
 		_, err = audit.Record(r.Context(), pgtx, audit.Entry{
 			WorkspaceID: &wsID, ActorKind: "user", ActorID: &p.UserID,
 			Event: "billing.credit_topup_created", ObjectKind: "invoice", ObjectID: &invID,
-			RequestID: logx.RequestIDFromContext(r.Context()),
+			RequestID: reqID,
 			Facts: map[string]any{
 				"invoice_no": invNo, "currency": cur, "amount_minor": input.AmountMinor,
 				"method": method, "provider": payRes.Provider, "session_ref": payRes.SessionRef,

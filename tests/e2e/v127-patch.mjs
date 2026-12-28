@@ -69,7 +69,7 @@ try {
     await a.close();console.log("状态及法律编辑器通过",width);
   }
   const p=await open("web","/status",390,true);
-  await p.getByText("状态未知",{exact:true}).first().waitFor();
+  await p.getByText("状态暂不可用",{exact:true}).first().waitFor();
   assert.equal(await p.getByText("正常运行",{exact:true}).count(),0);
   await p.close();
   if (process.argv.includes("--all")) {

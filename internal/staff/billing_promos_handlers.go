@@ -339,6 +339,7 @@ type promoCampaignDTO struct {
 	EndsAt      string                                 `json:"ends_at"`
 	DiscountPct int                                    `json:"discount_pct"`
 	PlanPrices  map[string]map[string]map[string]int64 `json:"plan_prices"`
+	InHeaderNav *bool                                  `json:"in_header_nav,omitempty"` // 只读展示字段，保存时忽略
 }
 
 func defaultPromoCampaigns() []promoCampaignDTO {

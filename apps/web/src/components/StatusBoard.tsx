@@ -478,7 +478,11 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
 
   const filteredDomains = useMemo(() => {
     return rawDomains.filter((dom) => {
-      const cat = normalizeStatusCategory(dom.status || dom.state);
+      const latestSampleStatus =
+        Array.isArray(dom.heartbeats) && dom.heartbeats.length > 0
+          ? dom.heartbeats[dom.heartbeats.length - 1]?.status
+          : undefined;
+      const cat = normalizeStatusCategory(dom.status || latestSampleStatus || dom.state);
       if (statusFilter !== "all" && cat !== statusFilter) return false;
       if (!trimmedQuery) return true;
       const hay = `${dom.hostname} ${mapDomainPurposeZh(dom.purpose)} ${mapRegionZh(dom.region)}`.toLowerCase();
@@ -701,7 +705,11 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
         ) : (
           <div className="gatus-grid">
             {filteredDomains.map((dom, idx) => {
-              const rawStatus = dom.status || dom.state;
+              const latestSampleStatus =
+                Array.isArray(dom.heartbeats) && dom.heartbeats.length > 0
+                  ? dom.heartbeats[dom.heartbeats.length - 1]?.status
+                  : undefined;
+              const rawStatus = dom.status || latestSampleStatus || dom.state;
               const ds = mapItemStatusBadge(rawStatus);
               const samples = normalizeHeartbeats(
                 dom.heartbeats,

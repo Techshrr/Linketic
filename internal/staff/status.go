@@ -41,6 +41,7 @@ type PublicStatusDomain struct {
 	Purpose      string            `json:"purpose"`
 	Region       string            `json:"region"`
 	State        string            `json:"state"`
+	Status       string            `json:"status,omitempty"`
 	VerifiedAt   *string           `json:"verified_at"`
 	UpdatedAt    string            `json:"updated_at"`
 	AvgLatencyMs *int64            `json:"avg_latency_ms,omitempty"`
@@ -351,7 +352,8 @@ func (s *Service) HandlePublicStatus(w http.ResponseWriter, r *http.Request) {
 		if platformDomains[i].State != "active" {
 			domFBStatus = "degraded"
 		}
-		_, _, avgLat, _, hbs := summarizeHeartbeats(samplesMap[dKey], domFBStatus, nil, "", now)
+		st, _, avgLat, _, hbs := summarizeHeartbeats(samplesMap[dKey], domFBStatus, nil, "", now)
+		platformDomains[i].Status = st
 		platformDomains[i].AvgLatencyMs = avgLat
 		platformDomains[i].Heartbeats = hbs
 	}

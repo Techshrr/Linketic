@@ -263,6 +263,10 @@ func (s *Service) HandleGetUserProfile(w http.ResponseWriter, r *http.Request) {
 		"CNY": {"currency": "CNY", "balance_minor": int64(0), "updated_at": nil},
 		"USD": {"currency": "USD", "balance_minor": int64(0), "updated_at": nil},
 	}
+	creditBalances := map[string]int64{
+		"CNY": 0,
+		"USD": 0,
+	}
 	if credRows, err := s.Pool.Query(ctx, `SELECT currency, balance_minor, updated_at FROM credit_accounts WHERE user_id = $1`, uid); err == nil {
 		defer credRows.Close()
 		for credRows.Next() {
@@ -276,6 +280,7 @@ func (s *Service) HandleGetUserProfile(w http.ResponseWriter, r *http.Request) {
 					"balance_minor": bal,
 					"updated_at":    upd.UTC().Format(time.RFC3339),
 				}
+				creditBalances[cur] = bal
 			}
 		}
 	}
@@ -399,7 +404,7 @@ func (s *Service) HandleGetUserProfile(w http.ResponseWriter, r *http.Request) {
 		"user":            userMap,
 		"workspaces":      workspacesList,
 		"credits":         credits,
-		"credit_balances": credits,
+		"credit_balances": creditBalances,
 		"credit_ledger":   creditLedger,
 		"recent_invoices": recentInvoices,
 		"invoices":        recentInvoices,
