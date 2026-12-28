@@ -448,5 +448,89 @@
     "subject": "工单因超时未回复已自动关闭：{ticket_no}",
     "body": "工单「{title}」（编号 {ticket_no}）因连续 {inactive_days} 天未收到你的回复，系统已自动关闭。如后续仍需协助，随时可以在控制台提交新工单。",
     "cta": "查看工单记录"
+  },
+  "invoice_created": {
+    "category": "billing",
+    "action": "billing",
+    "variables": [
+      "amount",
+      "due_date",
+      "invoice_no",
+      "summary"
+    ],
+    "subject": "已生成新账单：{invoice_no}",
+    "body": "你的新账单「{summary}」（编号 {invoice_no}）已生成，应付金额为 {amount}，请在 {due_date} 前完成支付。",
+    "cta": "查看并支付账单"
+  },
+  "invoice_payment_reminder": {
+    "category": "billing",
+    "action": "billing",
+    "variables": [
+      "amount",
+      "due_date",
+      "invoice_no"
+    ],
+    "subject": "账单待支付提醒：{invoice_no}",
+    "body": "账单 {invoice_no}（应付金额 {amount}）即将于 {due_date} 到期，为避免影响相关服务，请及时完成支付。",
+    "cta": "前往支付账单"
+  },
+  "invoice_overdue": {
+    "category": "billing",
+    "action": "billing",
+    "variables": [
+      "amount",
+      "due_date",
+      "invoice_no"
+    ],
+    "subject": "账单已逾期：{invoice_no}",
+    "body": "账单 {invoice_no}（应付金额 {amount}）已超过应付日期 {due_date}。请尽快完成支付，以免账单被系统自动作废或影响服务。",
+    "cta": "立即处理账单"
+  },
+  "invoice_cancelled": {
+    "category": "billing",
+    "action": "billing",
+    "variables": [
+      "invoice_no",
+      "reason"
+    ],
+    "subject": "账单已作废：{invoice_no}",
+    "body": "账单 {invoice_no} 已被作废，原因：{reason}。如此前曾使用余额抵扣，对应金额已自动退回你的账号余额。",
+    "cta": "查看账单记录"
+  },
+  "invoice_waived": {
+    "category": "billing",
+    "action": "billing",
+    "variables": [
+      "invoice_no",
+      "reason",
+      "summary"
+    ],
+    "subject": "账单已豁免：{invoice_no}",
+    "body": "账单「{summary}」（编号 {invoice_no}）已由平台管理员豁免，无需再支付。说明：{reason}。",
+    "cta": "查看账单详情"
+  },
+  "credit_adjusted": {
+    "category": "billing",
+    "action": "billing",
+    "variables": [
+      "balance",
+      "change",
+      "reason"
+    ],
+    "subject": "账号余额已变动",
+    "body": "你的账号余额已发生变动（{change}），当前可用余额为 {balance}。变动说明：{reason}。",
+    "cta": "查看余额明细"
+  },
+  "plan_assigned": {
+    "category": "billing",
+    "action": "billing",
+    "variables": [
+      "expires",
+      "plan",
+      "space"
+    ],
+    "subject": "工作空间套餐已更新",
+    "body": "工作空间「{space}」的套餐已更新为「{plan}」，当前权益有效期至 {expires}。",
+    "cta": "查看套餐与用量"
   }
 }

@@ -94,7 +94,7 @@ func OptionalCategoryForTemplate(templateKey string) (category string, optional 
 		return UnsubscribeCategoryResourceModeration, true
 	case "ticket_created", "ticket_replied", "ticket_resolved", "ticket_reply_reminder", "ticket_auto_closed":
 		return UnsubscribeCategoryTicketUpdates, true
-	case "renewal", "manual_renew", "quota":
+	case "renewal", "manual_renew", "quota", "invoice_payment_reminder", "invoice_overdue", "invoice_cancelled":
 		return UnsubscribeCategoryBillingReminders, true
 	case "welcome":
 		return UnsubscribeCategoryProductUpdates, true
