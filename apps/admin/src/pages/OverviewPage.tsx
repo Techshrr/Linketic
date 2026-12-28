@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
-  CardGridSkeleton,
   Icon,
+  KpiStripSkeleton,
   ListSkeleton,
   Skeleton,
   StatusBadge,
@@ -448,8 +448,8 @@ export function OverviewPage() {
         <section className="space-y-4" aria-label="核心运营指标">
           {overviewQuery.isLoading ? (
             <div className="space-y-4">
-              <CardGridSkeleton count={4} />
-              <CardGridSkeleton count={4} />
+              <KpiStripSkeleton cols={4} />
+              <KpiStripSkeleton cols={4} />
             </div>
           ) : (
             <>

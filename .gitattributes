@@ -10,4 +10,5 @@ Dockerfile text eol=lf
 ops/docker/Dockerfile text eol=lf
 .env.example text eol=lf
 *.env.example text eol=lf
+.env.*.example text eol=lf
 docs/operator/*.md text eol=lf

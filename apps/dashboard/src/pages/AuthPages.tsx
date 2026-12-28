@@ -34,8 +34,8 @@ import {
 import { safeNextPath } from "../lib/redirect";
 import { getWebOrigin, isLocalHostname } from "../lib/meta";
 import {
-  pickPreferredBillingWorkspace,
   readPlanIntentToken,
+  resolvePostAuthDestination,
   savePlanIntentToken,
 } from "../lib/planIntent";
 import {
@@ -542,6 +542,7 @@ export function AuthLayout({
   footer,
   navAction = "login",
   registerSearch,
+  loginSearch,
 }: {
   title: string;
   subtitle: string;
@@ -549,6 +550,7 @@ export function AuthLayout({
   footer?: ReactNode;
   navAction?: "login" | "register" | "none";
   registerSearch?: Record<string, string>;
+  loginSearch?: Record<string, string>;
 }) {
   const { meta } = useAuth();
   const webOrigin = getWebOrigin(meta);
@@ -574,7 +576,11 @@ export function AuthLayout({
               免费注册
             </Link>
           ) : navAction === "login" ? (
-            <Link to="/login" className="lk-btn lk-btn-secondary lk-btn-sm whitespace-nowrap no-underline">
+            <Link
+              to="/login"
+              search={loginSearch as never}
+              className="lk-btn lk-btn-secondary lk-btn-sm whitespace-nowrap no-underline"
+            >
               去登录
             </Link>
           ) : null}
@@ -632,26 +638,42 @@ export function LoginPage() {
   const [nextState, setNextState] = useState<LoginResult["next"] | null>(null);
   const [challenge, setChallenge] = useState("");
 
-  // 已登录用户访问 /login 自动回跳安全目标、待确认账单页或控制台首页
+  // 已登录用户访问 /login 统一解析安全目标、待确认账单页（或无空间首页保留引用）
   useEffect(() => {
     if (loading || !user || nextState) return;
-    if (safeNext) {
-      window.location.replace(safeNext);
+    const dest = resolvePostAuthDestination({
+      safeNext,
+      planIntent,
+      workspaces,
+      defaultTarget: "home",
+    });
+    if (dest.kind === "external_replace") {
+      window.location.replace(dest.href);
       return;
     }
-    if (planIntent) {
-      const billingWs = pickPreferredBillingWorkspace(workspaces);
-      if (billingWs) {
-        void navigate({
-          to: "/w/$slug/billing",
-          params: { slug: billingWs.slug },
-          search: { plan_intent: planIntent } as never,
-          replace: true,
-        });
-        return;
-      }
+    if (dest.to === "/w/$slug/billing") {
+      void navigate({
+        to: dest.to,
+        params: dest.params,
+        search: dest.search as never,
+        replace: true,
+      });
+      return;
     }
-    void navigate({ to: "/", replace: true });
+    if (dest.to === "/w/$slug/resources") {
+      void navigate({
+        to: dest.to,
+        params: dest.params,
+        search: dest.search as never,
+        replace: true,
+      });
+      return;
+    }
+    void navigate({
+      to: "/",
+      search: dest.search as never,
+      replace: true,
+    });
   }, [loading, user, workspaces, safeNext, planIntent, navigate, nextState]);
 
   useEffect(() => {
@@ -668,32 +690,38 @@ export function LoginPage() {
 
   const completeAndRedirect = async () => {
     const authState = await refreshAuth();
-    if (safeNext) {
-      window.location.replace(safeNext);
+    const ticket = search.handoff?.trim() || readPendingHandoffTicket();
+    const dest = resolvePostAuthDestination({
+      safeNext,
+      planIntent,
+      workspaces: authState.workspaces,
+      handoffTicket: ticket,
+      defaultTarget: "workspace",
+    });
+    if (dest.kind === "external_replace") {
+      window.location.replace(dest.href);
       return;
     }
-    if (planIntent) {
-      const billingWs = pickPreferredBillingWorkspace(authState.workspaces);
-      if (billingWs) {
-        await navigate({
-          to: "/w/$slug/billing",
-          params: { slug: billingWs.slug },
-          search: { plan_intent: planIntent } as never,
-        });
-        return;
-      }
-    }
-    const firstSlug = authState.workspaces[0]?.slug;
-    const ticket = search.handoff?.trim() || readPendingHandoffTicket();
-    if (firstSlug) {
+    if (dest.to === "/w/$slug/billing") {
       await navigate({
-        to: "/w/$slug/resources",
-        params: { slug: firstSlug },
-        search: ticket ? { handoff: ticket } : {},
+        to: dest.to,
+        params: dest.params,
+        search: dest.search as never,
       });
-    } else {
-      await navigate({ to: "/" });
+      return;
     }
+    if (dest.to === "/w/$slug/resources") {
+      await navigate({
+        to: dest.to,
+        params: dest.params,
+        search: dest.search as never,
+      });
+      return;
+    }
+    await navigate({
+      to: "/",
+      search: dest.search as never,
+    });
   };
 
   const handleLoginResult = async (result: LoginResult) => {
@@ -1280,28 +1308,42 @@ export function GithubCallbackPage() {
               returnPlanIntent = null;
             }
           }
-          if (safeReturn && safeReturn !== "/" && !safeReturn.startsWith("/login?")) {
-            window.location.replace(safeReturn);
+          const directNext =
+            safeReturn &&
+            safeReturn !== "/" &&
+            !safeReturn.startsWith("/login?") &&
+            !safeReturn.startsWith("/register?")
+              ? safeReturn
+              : null;
+          const activeIntent = returnPlanIntent ?? readPlanIntentToken();
+          const dest = resolvePostAuthDestination({
+            safeNext: directNext,
+            planIntent: activeIntent,
+            workspaces: authState.workspaces,
+            handoffTicket: readPendingHandoffTicket(),
+            defaultTarget: "workspace",
+          });
+          if (dest.kind === "external_replace") {
+            window.location.replace(dest.href);
             return;
           }
-          const activeIntent = returnPlanIntent ?? readPlanIntentToken();
-          if (activeIntent) {
-            const billingWs = pickPreferredBillingWorkspace(authState.workspaces);
-            if (billingWs) {
-              await navigate({
-                to: "/w/$slug/billing",
-                params: { slug: billingWs.slug },
-                search: { plan_intent: activeIntent } as never,
-              });
-              return;
-            }
+          if (dest.to === "/w/$slug/billing") {
+            await navigate({
+              to: dest.to,
+              params: dest.params,
+              search: dest.search as never,
+            });
+            return;
           }
-          const slug = authState.workspaces[0]?.slug;
-          await navigate(
-            slug
-              ? { to: "/w/$slug/resources", params: { slug } }
-              : { to: "/" },
-          );
+          if (dest.to === "/w/$slug/resources") {
+            await navigate({
+              to: dest.to,
+              params: dest.params,
+              search: dest.search as never,
+            });
+            return;
+          }
+          await navigate({ to: "/", search: dest.search as never });
           return;
         }
         setNextStep(result.next);
@@ -1340,20 +1382,34 @@ export function GithubCallbackPage() {
       });
       if (res.next === "complete") {
         const authState = await refreshAuth();
-        const activeIntent = readPlanIntentToken();
-        if (activeIntent) {
-          const billingWs = pickPreferredBillingWorkspace(authState.workspaces);
-          if (billingWs) {
-            await navigate({
-              to: "/w/$slug/billing",
-              params: { slug: billingWs.slug },
-              search: { plan_intent: activeIntent } as never,
-            });
-            return;
-          }
+        const dest = resolvePostAuthDestination({
+          safeNext: null,
+          planIntent: readPlanIntentToken(),
+          workspaces: authState.workspaces,
+          handoffTicket: readPendingHandoffTicket(),
+          defaultTarget: "workspace",
+        });
+        if (dest.kind === "external_replace") {
+          window.location.replace(dest.href);
+          return;
         }
-        const slug = authState.workspaces[0]?.slug;
-        await navigate(slug ? { to: "/w/$slug/resources", params: { slug } } : { to: "/" });
+        if (dest.to === "/w/$slug/billing") {
+          await navigate({
+            to: dest.to,
+            params: dest.params,
+            search: dest.search as never,
+          });
+          return;
+        }
+        if (dest.to === "/w/$slug/resources") {
+          await navigate({
+            to: dest.to,
+            params: dest.params,
+            search: dest.search as never,
+          });
+          return;
+        }
+        await navigate({ to: "/", search: dest.search as never });
         return;
       }
       setNextStep(res.next);

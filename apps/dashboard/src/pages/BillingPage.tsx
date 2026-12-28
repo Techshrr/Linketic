@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import {
   Alert,
+  BillingPageSkeleton,
   Button,
-  CardGridSkeleton,
   ConfirmDialog,
   EmptyState,
   Field,
@@ -43,6 +43,28 @@ import {
   readPlanIntentToken,
   savePlanIntentToken,
 } from "../lib/planIntent";
+
+interface CheckoutSessionState {
+  url: string;
+  selectionKey: string;
+  planLabel: string;
+  period: "month" | "year";
+  currency: "CNY" | "USD";
+  method: "card" | "alipay" | "wechat_pay";
+  mode: "recurring" | "prepaid";
+  quoteMinor: number | null;
+}
+
+interface PortalLinkState {
+  url: string;
+  workspaceId: string;
+}
+
+interface ReceiptLinkState {
+  invoiceId: string;
+  url: string;
+  workspaceId: string;
+}
 
 function resolvePlanQuoteMinor(
   plan: PlanItem | null | undefined,
@@ -113,6 +135,26 @@ function formatBillModeLabel(mode: string): string {
   }
 }
 
+function formatPayMethodLabel(method: "card" | "alipay" | "wechat_pay"): string {
+  switch (method) {
+    case "alipay":
+      return "支付宝";
+    case "wechat_pay":
+      return "微信支付";
+    case "card":
+    default:
+      return "信用卡 / 借记卡";
+  }
+}
+
+function formatPeriodLabel(period: "month" | "year"): string {
+  return period === "year" ? "按年计费（年付）" : "按月计费（月付）";
+}
+
+function formatCurrencyLabel(currency: "CNY" | "USD"): string {
+  return currency === "USD" ? "USD（美元）" : "CNY（人民币）";
+}
+
 function formatSubStatusLabel(status: string): string {
   switch (status.toLowerCase()) {
     case "active":
@@ -172,12 +214,18 @@ export function BillingPage() {
   const [currency, setCurrency] = useState<"CNY" | "USD">("CNY");
   const [method, setMethod] = useState<"card" | "alipay" | "wechat_pay">("card");
   const [mode, setMode] = useState<"recurring" | "prepaid">("recurring");
-  const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
+
+  // 链接严格分治：升级结账会话、账单门户、发票收据互不覆盖
+  const [checkoutSession, setCheckoutSession] = useState<CheckoutSessionState | null>(null);
+  const [portalLink, setPortalLink] = useState<PortalLinkState | null>(null);
+  const [receiptLink, setReceiptLink] = useState<ReceiptLinkState | null>(null);
+
   const [refundInvoiceId, setRefundInvoiceId] = useState("");
   const [refundReason, setRefundReason] = useState("");
   const [cancelOpen, setCancelOpen] = useState(false);
   const [msg, setMsg] = useFeedback<{ tone: "ok" | "warn" | "danger" | "info"; text: string }>();
   const [busy, setBusy] = useState(false);
+  const [activeCheckoutSeq, setActiveCheckoutSeq] = useState<number | null>(null);
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<(() => Promise<void>) | null>(null);
   const [activeIntentToken, setActiveIntentToken] = useState<string | null>(() => {
@@ -188,8 +236,41 @@ export function BillingPage() {
   const [intentExpiredNotice, setIntentExpiredNotice] = useState<string | null>(null);
   const appliedIntentRef = useRef<string | null>(null);
 
+  // 当前完整结账组合键、最新选择引用与递增请求序号（防止乱序迟到响应覆盖或 Step-Up 旧参提交）
+  const currentSelectionKey = useMemo(
+    () => [wid ?? "", planId, period, currency, method, mode].join("|"),
+    [wid, planId, period, currency, method, mode],
+  );
+  const latestSelectionKeyRef = useRef<string>(currentSelectionKey);
+  const prevSelectionKeyRef = useRef<string>(currentSelectionKey);
+  const checkoutReqSeqRef = useRef<number>(0);
+  const latestWidRef = useRef<string | undefined>(wid);
+
+  latestSelectionKeyRef.current = currentSelectionKey;
+  latestWidRef.current = wid;
+
   const webOrigin = getWebOrigin(meta);
   const pricingHref = webOrigin ? `${webOrigin.replace(/\/+$/, "")}/pricing` : "/pricing";
+
+  // 任何表单项或工作空间变化：同步递增序号、清空结账会话与旧 Step-Up 待执行动作
+  useLayoutEffect(() => {
+    if (prevSelectionKeyRef.current === currentSelectionKey) return;
+    prevSelectionKeyRef.current = currentSelectionKey;
+    latestSelectionKeyRef.current = currentSelectionKey;
+    checkoutReqSeqRef.current += 1;
+    setCheckoutSession(null);
+    setActiveCheckoutSeq(null);
+    setPendingAction(null);
+    setStepUpOpen(false);
+  }, [currentSelectionKey]);
+
+  // 切换工作空间 wid 时立即清空门户、收据与退款草稿，杜绝跨空间串用
+  useEffect(() => {
+    setPortalLink(null);
+    setReceiptLink(null);
+    setRefundInvoiceId("");
+    setRefundReason("");
+  }, [wid]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -331,6 +412,18 @@ export function BillingPage() {
     }
   }, [planId, upgradePlans, activeIntentToken, planIntentQuery.isError]);
 
+  const selectedPlan = useMemo(
+    () =>
+      upgradePlans.find((p) => p.id === planId) ??
+      allPlans.find((p) => p.id === planId) ??
+      null,
+    [upgradePlans, allPlans, planId],
+  );
+  const currentQuoteMinor = useMemo(
+    () => resolvePlanQuoteMinor(selectedPlan, currency, period),
+    [selectedPlan, currency, period],
+  );
+
   const runWithStepUp = async (fn: () => Promise<void>) => {
     setMsg(null);
     setBusy(true);
@@ -351,7 +444,7 @@ export function BillingPage() {
   if (loading) {
     return (
       <DashboardShell title="套餐与账单">
-        <CardGridSkeleton count={4} />
+        <BillingPageSkeleton />
       </DashboardShell>
     );
   }
@@ -365,6 +458,88 @@ export function BillingPage() {
     );
   }
 
+  const executeCheckoutRequest = async (snapshot: {
+    wid: string;
+    selectionKey: string;
+    planId: string;
+    planLabel: string;
+    period: "month" | "year";
+    currency: "CNY" | "USD";
+    method: "card" | "alipay" | "wechat_pay";
+    mode: "recurring" | "prepaid";
+    policyId: string;
+    quoteMinor: number | null;
+  }) => {
+    // 若在 Step-Up 回调或提交前用户已修改选项或切换工作空间，直接中止旧参数请求
+    if (latestSelectionKeyRef.current !== snapshot.selectionKey) {
+      return;
+    }
+
+    // 发起请求前立即清空旧结账会话，递增并捕获请求序号
+    setCheckoutSession(null);
+    setMsg(null);
+    const reqSeq = checkoutReqSeqRef.current + 1;
+    checkoutReqSeqRef.current = reqSeq;
+    setActiveCheckoutSeq(reqSeq);
+
+    try {
+      const url = await createCheckout(snapshot.wid, {
+        plan_id: snapshot.planId,
+        period: snapshot.period,
+        currency: snapshot.currency,
+        method: snapshot.method,
+        mode: snapshot.mode,
+        policy_id: snapshot.policyId,
+      });
+
+      // 乱序迟到响应直接丢弃，严禁覆盖最新选择
+      if (
+        checkoutReqSeqRef.current !== reqSeq ||
+        latestSelectionKeyRef.current !== snapshot.selectionKey
+      ) {
+        return;
+      }
+
+      setCheckoutSession({
+        url,
+        selectionKey: snapshot.selectionKey,
+        planLabel: snapshot.planLabel,
+        period: snapshot.period,
+        currency: snapshot.currency,
+        method: snapshot.method,
+        mode: snapshot.mode,
+        quoteMinor: snapshot.quoteMinor,
+      });
+      setMsg({
+        tone: "ok",
+        text: isLiveBilling
+          ? "收银台链接已生成，请点击下方按钮付款。"
+          : "测试结账链接已生成（不会真实扣款）。",
+      });
+    } catch (err) {
+      // 过期请求的错误直接丢弃，不污染最新结账态
+      if (
+        checkoutReqSeqRef.current !== reqSeq ||
+        latestSelectionKeyRef.current !== snapshot.selectionKey
+      ) {
+        return;
+      }
+
+      // 任何失败（如 503）后确保 checkoutSession === null，绝不残留旧链接
+      setCheckoutSession(null);
+
+      if (err instanceof ApiError && err.status === 403 && err.code === "step_up_required") {
+        setPendingAction(() => () => executeCheckoutRequest(snapshot));
+        setStepUpOpen(true);
+        return;
+      }
+
+      setMsg({ tone: "danger", text: formatApiError(err) });
+    } finally {
+      setActiveCheckoutSeq((current) => (current === reqSeq ? null : current));
+    }
+  };
+
   const handleCheckout = async (e: FormEvent) => {
     e.preventDefault();
     if (isCheckoutDisabled) {
@@ -376,22 +551,17 @@ export function BillingPage() {
       setMsg({ tone: "warn", text: "未能加载套餐或条款版本，请刷新页面重试。" });
       return;
     }
-    await runWithStepUp(async () => {
-      const url = await createCheckout(wid, {
-        plan_id: planId,
-        period,
-        currency,
-        method,
-        mode,
-        policy_id: policy.id,
-      });
-      setCheckoutUrl(url);
-      setMsg({
-        tone: "ok",
-        text: isLiveBilling
-          ? "收银台链接已生成，请点击下方按钮付款。"
-          : "测试结账链接已生成（不会真实扣款）。",
-      });
+    await executeCheckoutRequest({
+      wid,
+      selectionKey: currentSelectionKey,
+      planId,
+      planLabel: selectedPlan ? formatTierLabel(selectedPlan.tier) : "已选套餐",
+      period,
+      currency,
+      method,
+      mode,
+      policyId: policy.id,
+      quoteMinor: currentQuoteMinor,
     });
   };
 
@@ -402,6 +572,29 @@ export function BillingPage() {
   const intentCurrency: "CNY" | "USD" = intentData?.currency === "USD" ? "USD" : "CNY";
   const intentQuoteMinor = resolvePlanQuoteMinor(matchedIntentPlan, intentCurrency, intentCycle);
   const intentPeriodLabel = intentCycle === "year" ? "年付" : "月付";
+
+  const isFormDivergedFromIntent = Boolean(
+    intentData &&
+      intentData.tier !== "free" &&
+      intentData.tier !== "enterprise" &&
+      ((matchedIntentPlan && planId && planId !== matchedIntentPlan.id) ||
+        period !== intentCycle ||
+        currency !== intentCurrency),
+  );
+
+  const checkoutBusy =
+    activeCheckoutSeq !== null && activeCheckoutSeq === checkoutReqSeqRef.current;
+
+  const validCheckoutSession =
+    checkoutSession && checkoutSession.selectionKey === currentSelectionKey
+      ? checkoutSession
+      : null;
+
+  const validPortalLink =
+    portalLink && portalLink.workspaceId === wid ? portalLink : null;
+
+  const validReceiptLink =
+    receiptLink && receiptLink.workspaceId === wid ? receiptLink : null;
 
   const billingSubtitle = isCheckoutDisabled
     ? `${currentWs.name} · 暂未开放付费结账`
@@ -465,7 +658,7 @@ export function BillingPage() {
 
     if (intentData.tier === "free") {
       return (
-        <Alert tone="info" title="已同步官网选择：免费版">
+        <Alert tone="info" title="来自官网的初始套餐选择：免费版">
           <div className="space-y-2.5">
             <p className="text-xs leading-relaxed">
               当前工作空间「{currentWs.name}」
@@ -487,12 +680,12 @@ export function BillingPage() {
     }
 
     return (
-      <Alert tone={isOwner ? "info" : "warn"} title="待确认的套餐选择（不会自动扣款）">
+      <Alert tone={isOwner ? "info" : "warn"} title="来自官网的初始套餐选择（不会自动扣款）">
         <div className="space-y-2.5">
           <p className="text-xs leading-relaxed">
-            目标方案：<strong>{formatTierLabel(intentData.tier)}</strong> · 周期：
+            初始方案：<strong>{formatTierLabel(intentData.tier)}</strong> · 周期：
             <strong>{intentPeriodLabel}</strong> · 币种：<strong>{intentCurrency}</strong> ·
-            最新核定价格：
+            参考核定价格：
             <strong className="lk-tabular">
               {intentQuoteMinor !== null
                 ? `${formatMoney(intentQuoteMinor, intentCurrency)} / ${intentCycle === "year" ? "年" : "月"}`
@@ -502,6 +695,14 @@ export function BillingPage() {
             </strong>{" "}
             · 当前空间：<strong>{currentWs.name}</strong>
           </p>
+          {isFormDivergedFromIntent ? (
+            <p
+              data-testid="plan-intent-diverged-notice"
+              className="text-xs font-medium leading-relaxed text-[var(--fg)]"
+            >
+              您已在下方调整为新的结账选项，实际下单将以下方当前结账报价为准。
+            </p>
+          ) : null}
           <p className="text-xs leading-relaxed">
             {isOwner
               ? "不会自动扣款，确认条款并手动点击生成结账链接后才会发起支付。"
@@ -564,13 +765,18 @@ export function BillingPage() {
                     variant="secondary"
                     size="sm"
                     disabled={busy}
-                    onClick={() =>
+                    onClick={() => {
+                      const reqWid = wid;
                       void runWithStepUp(async () => {
-                        const url = await openBillingPortal(wid);
-                        setCheckoutUrl(url);
-                        setMsg({ tone: "ok", text: isLiveBilling ? "已生成账单门户链接。" : "已生成测试账单管理链接。" });
-                      })
-                    }
+                        const url = await openBillingPortal(reqWid);
+                        if (latestWidRef.current !== reqWid) return;
+                        setPortalLink({ url, workspaceId: reqWid });
+                        setMsg({
+                          tone: "ok",
+                          text: isLiveBilling ? "已生成账单门户链接。" : "已生成测试账单管理链接。",
+                        });
+                      });
+                    }}
                   >
                     账单门户
                   </Button>
@@ -596,6 +802,33 @@ export function BillingPage() {
                   ) : null}
                 </div>
               </div>
+
+              {validPortalLink ? (
+                <div data-testid="portal-link-box">
+                  <Alert tone="ok" title={isLiveBilling ? "账单门户链接已就绪" : "测试账单门户链接已生成"}>
+                    <div className="mt-1 flex flex-wrap items-center gap-2">
+                      <a
+                        href={validPortalLink.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="lk-btn lk-btn-primary lk-btn-sm no-underline"
+                      >
+                        打开账单门户
+                      </a>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          if (navigator.clipboard) void navigator.clipboard.writeText(validPortalLink.url);
+                          setMsg({ tone: "ok", text: "已复制账单门户链接至剪贴板。" });
+                        }}
+                      >
+                        复制门户链接
+                      </Button>
+                    </div>
+                  </Alert>
+                </div>
+              ) : null}
 
               <div className="grid gap-5 border-t border-[var(--line)] pt-5 md:grid-cols-2">
                 {(bill?.usage ?? []).map((u) => {
@@ -670,7 +903,13 @@ export function BillingPage() {
                       <Select
                         {...props}
                         value={method}
-                        onChange={(e) => setMethod(e.target.value as "card" | "alipay" | "wechat_pay")}
+                        onChange={(e) => {
+                          const nextMethod = e.target.value as "card" | "alipay" | "wechat_pay";
+                          setMethod(nextMethod);
+                          if ((nextMethod === "alipay" || nextMethod === "wechat_pay") && mode === "recurring") {
+                            setMode("prepaid");
+                          }
+                        }}
                       >
                         <option value="card">信用卡 / 借记卡</option>
                         <option value="alipay">支付宝</option>
@@ -701,39 +940,92 @@ export function BillingPage() {
                   </p>
                 ) : null}
 
+                {/* 实时当前结账报价摘要卡：严格随表单选项与 /api/v1/plans 实时派生 */}
+                <div
+                  data-testid="current-checkout-quote"
+                  className="dash-subpanel space-y-2.5 p-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-semibold text-[var(--fg)]">当前结账报价</div>
+                      <div className="text-[11.5px] text-[var(--muted)]">
+                        以下金额与计费参数按当前选择实时核定
+                      </div>
+                    </div>
+                    <div className="lk-tabular text-lg font-semibold tracking-tight text-[var(--fg)]">
+                      {currentQuoteMinor !== null
+                        ? `${formatMoney(currentQuoteMinor, currency)} / ${period === "year" ? "年" : "月"}`
+                        : plansQuery.isLoading
+                          ? "正在核定报价…"
+                          : "暂未定价"}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-[var(--line)] pt-2.5 text-xs text-[var(--muted)]">
+                    <span>
+                      套餐：<strong className="font-medium text-[var(--fg)]">{selectedPlan ? formatTierLabel(selectedPlan.tier) : "未选择"}</strong>
+                    </span>
+                    <span>
+                      周期：<strong className="font-medium text-[var(--fg)]">{formatPeriodLabel(period)}</strong>
+                    </span>
+                    <span>
+                      币种：<strong className="font-medium text-[var(--fg)]">{formatCurrencyLabel(currency)}</strong>
+                    </span>
+                    <span>
+                      支付方式：<strong className="font-medium text-[var(--fg)]">{formatPayMethodLabel(method)}</strong>
+                    </span>
+                    <span>
+                      续费模式：<strong className="font-medium text-[var(--fg)]">{formatBillModeLabel(mode)}</strong>
+                    </span>
+                  </div>
+                </div>
+
                 <Button
                   type="submit"
                   variant="primary"
-                  pending={busy}
+                  pending={checkoutBusy}
                   disabled={isCheckoutDisabled}
                   loadingLabel="创建结账会话…"
                 >
                   {isCheckoutDisabled ? "暂未开放结账" : isLiveBilling ? "前往收银台付款" : "发起测试结账"}
                 </Button>
 
-                {checkoutUrl ? (
-                  <Alert tone="ok" title={isLiveBilling ? "会话链接已就绪" : "测试会话链接已生成"}>
-                    <div className="mt-1 flex flex-wrap items-center gap-2">
-                      <a
-                        href={checkoutUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="lk-btn lk-btn-primary lk-btn-sm no-underline"
-                      >
-                        立即打开链接
-                      </a>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => {
-                          if (navigator.clipboard) void navigator.clipboard.writeText(checkoutUrl);
-                          setMsg({ tone: "ok", text: "已复制链接至剪贴板。" });
-                        }}
-                      >
-                        复制链接
-                      </Button>
-                    </div>
-                  </Alert>
+                {validCheckoutSession ? (
+                  <div data-testid="checkout-session-box">
+                    <Alert tone="ok" title={isLiveBilling ? "结账会话链接已就绪" : "测试结账会话链接已生成"}>
+                      <div className="space-y-2">
+                        <p className="text-xs leading-relaxed">
+                          对应订单：<strong>{validCheckoutSession.planLabel}</strong> ·{" "}
+                          {formatPeriodLabel(validCheckoutSession.period)} ·{" "}
+                          {validCheckoutSession.currency} ·{" "}
+                          {formatPayMethodLabel(validCheckoutSession.method)} ·{" "}
+                          {formatBillModeLabel(validCheckoutSession.mode)}
+                          {validCheckoutSession.quoteMinor !== null
+                            ? ` · 核定金额 ${formatMoney(validCheckoutSession.quoteMinor, validCheckoutSession.currency)}`
+                            : ""}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <a
+                            href={validCheckoutSession.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="lk-btn lk-btn-primary lk-btn-sm no-underline"
+                          >
+                            立即打开链接
+                          </a>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => {
+                              if (navigator.clipboard) void navigator.clipboard.writeText(validCheckoutSession.url);
+                              setMsg({ tone: "ok", text: "已复制结账链接至剪贴板。" });
+                            }}
+                          >
+                            复制链接
+                          </Button>
+                        </div>
+                      </div>
+                    </Alert>
+                  </div>
                 ) : null}
               </form>
             </section>
@@ -744,6 +1036,32 @@ export function BillingPage() {
                 <div className="border-b border-[var(--line)] px-5 py-3.5">
                   <h2 className="text-base font-semibold text-[var(--fg)]">账单与发票</h2>
                 </div>
+                {validReceiptLink ? (
+                  <div data-testid="receipt-link-box" className="border-b border-[var(--line)] p-4">
+                    <Alert tone="ok" title={`发票 ${validReceiptLink.invoiceId} 收据已就绪`}>
+                      <div className="mt-1 flex flex-wrap items-center gap-2">
+                        <a
+                          href={validReceiptLink.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="lk-btn lk-btn-primary lk-btn-sm no-underline"
+                        >
+                          打开发票收据
+                        </a>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            if (navigator.clipboard) void navigator.clipboard.writeText(validReceiptLink.url);
+                            setMsg({ tone: "ok", text: "已复制收据链接至剪贴板。" });
+                          }}
+                        >
+                          复制收据链接
+                        </Button>
+                      </div>
+                    </Alert>
+                  </div>
+                ) : null}
                 {invoices.length === 0 ? (
                   <div className="p-8">
                     <EmptyState
@@ -788,13 +1106,20 @@ export function BillingPage() {
                                   <Button
                                     size="sm"
                                     variant="ghost"
-                                    onClick={() =>
+                                    onClick={() => {
+                                      const reqWid = wid;
+                                      const reqInvId = inv.id;
                                       void runWithStepUp(async () => {
-                                        const url = await getInvoiceReceipt(wid, inv.id);
-                                        setCheckoutUrl(url);
-                                        setMsg({ tone: "ok", text: `已获取发票收据地址：${url}` });
-                                      })
-                                    }
+                                        const url = await getInvoiceReceipt(reqWid, reqInvId);
+                                        if (latestWidRef.current !== reqWid) return;
+                                        setReceiptLink({
+                                          invoiceId: reqInvId,
+                                          url,
+                                          workspaceId: reqWid,
+                                        });
+                                        setMsg({ tone: "ok", text: `已获取发票 ${reqInvId} 的收据链接。` });
+                                      });
+                                    }}
                                   >
                                     收据
                                   </Button>
@@ -897,7 +1222,7 @@ export function BillingPage() {
           setStepUpOpen(false);
           const act = pendingAction;
           setPendingAction(null);
-          if (act) void runWithStepUp(act);
+          if (act) void act();
         }}
       />
     </DashboardShell>

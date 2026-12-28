@@ -1,6 +1,6 @@
 # 10 · 日常维护与故障速查
 
-> **适用版本**：Linketic v1.2.3  
+> **适用版本**：Linketic v1.2.4  
 > **前提条件**：已完成部署  
 > **操作账号**：SSH `root`/`sudo` + 后台运维账号  
 > **目标机器**：运行中的 Linketic 服务器  
@@ -20,7 +20,7 @@
 | **每日** | 后台告警队列 | 后台 → 运营工作台 / 异步任务 / 举报队列 | 待办工单、失败任务、投诉无异常堆积 |
 | **每日** | 邮件退信与投诉 | 后台 → 邮件投递 | 退信率 < 5%、投诉率 < 0.1% |
 | **每周** | 磁盘空间与日志轮转 | `df -h` + 检查备份目录占用 | 根分区与数据盘可用 ≥ 20% |
-| **每周** | 备份完整性核验 | `linketicctl verify-backup <备份目录>` | 校验 `db.dump` 列表与哈希通过 |
+| **每周** | 备份完整性核验 | 原生：`sudo linketicctl verify-backup <BACKUP_DIR>`；Docker：`bash ./docker-ctl.sh verify-backup ./backups/linketic-pg-<时间戳>.dump` | 原生核对 `backup-manifest.json` 与 `db.dump`；Docker 核对 `.meta.json` 与 SHA-256（无清单旧档传 `--sha256 <64位哈希>`），摘要不符在写入前中止 |
 | **每月** | TLS 证书到期检查 | `curl -vI https://www.example.com` 或面板 SSL 页 | 剩余有效期 > 14 天且自动续期正常 |
 | **每月** | 隔离恢复演练 | 参考 [11 · 备份、恢复和迁机](11-backup-restore-migration.md) | 至少在独立空环境恢复验证 1 次 |
 | **每月** | 安全更新与镜像版本 | 检查 Release 是否有新安全补丁 | 按 [12 · 升级与回滚](12-upgrade-and-rollback.md) 评估升级 |
@@ -37,9 +37,9 @@
 | 查看脱敏日志 | `sudo linketicctl logs core-api --lines 100` | `bash ./docker-ctl.sh logs core-api` |
 | 校验配置（不打印秘密） | `sudo linketicctl config-check` | `bash ./docker-ctl.sh check` |
 | 重启单个服务 | `sudo linketicctl restart edge-router` | `bash ./docker-ctl.sh restart edge-router` |
-| 创建完整备份 | `sudo linketicctl backup` | `bash ./docker-ctl.sh backup` |
-| 核验备份可读 | `sudo linketicctl verify-backup <路径>` | `bash ./docker-ctl.sh verify-backup <文件>` |
-| 刷新静态域名配置 | `sudo linketicctl apply-domain --env-file /opt/linketic/.env` | `bash ./docker-ctl.sh apply-domain` |
+| 创建完整备份 | `sudo linketicctl backup`（输出 `<BACKUP_DIR>` 含 `db.dump` + `backup-manifest.json`） | `bash ./docker-ctl.sh backup`（原子输出 `./backups/linketic-pg-<时间戳>.dump` + `.meta.json`） |
+| 核验备份可读与摘要 | `sudo linketicctl verify-backup <BACKUP_DIR>` | `bash ./docker-ctl.sh verify-backup ./backups/linketic-pg-<时间戳>.dump`（无清单旧档加 `--sha256 <64位哈希>`；**不可传目录**） |
+| 刷新静态域名配置 | `sudo linketicctl apply-domain --env-file /opt/linketic/.env` | `bash ./docker-ctl.sh apply-domain`（已持久化 `GATEWAY_MODE=tls` 时自动保留 `80/443` 与证书卷；模式不一致自动拒绝，刻意切换需 `ALLOW_GATEWAY_MODE_SWITCH=YES`） |
 
 ---
 

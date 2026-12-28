@@ -9,6 +9,12 @@ export function isValidPlanIntentToken(raw: unknown): raw is string {
   return PLAN_INTENT_RE.test(trimmed);
 }
 
+/** 清洗并校验 plan_intent 查询参数，合法则返回去空白字符串，否则返回 undefined。 */
+export function sanitizePlanIntent(raw: unknown): string | undefined {
+  if (!isValidPlanIntentToken(raw)) return undefined;
+  return raw.trim();
+}
+
 function getSafeStorage(kind: "session" | "local"): Storage | undefined {
   if (typeof window === "undefined") return undefined;
   try {
@@ -99,10 +105,114 @@ export function clearPlanIntentToken(): void {
   safeRemoveItem("local", LEGACY_PLAN_INTENT_KEY);
 }
 
+export interface PostAuthWorkspaceRef {
+  slug: string;
+  role: string;
+}
+
 /** 从工作空间列表中优先选择 owner 空间，用于套餐确认与账单跳转。 */
-export function pickPreferredBillingWorkspace<T extends { slug: string; role: string }>(
+export function pickPreferredBillingWorkspace<T extends PostAuthWorkspaceRef>(
   workspaces: readonly T[],
 ): T | null {
   if (workspaces.length === 0) return null;
   return workspaces.find((ws) => ws.role === "owner") ?? workspaces[0] ?? null;
+}
+
+export type PostAuthDestination =
+  | {
+      kind: "external_replace";
+      href: string;
+    }
+  | {
+      kind: "route";
+      to: "/w/$slug/billing";
+      params: { slug: string };
+      search: { plan_intent: string };
+    }
+  | {
+      kind: "route";
+      to: "/";
+      search: { plan_intent?: string };
+    }
+  | {
+      kind: "route";
+      to: "/w/$slug/resources";
+      params: { slug: string };
+      search: { handoff?: string };
+    };
+
+export interface ResolvePostAuthDestinationInput<
+  T extends PostAuthWorkspaceRef = PostAuthWorkspaceRef,
+> {
+  safeNext?: string | null;
+  planIntent?: string | null;
+  workspaces: readonly T[];
+  handoffTicket?: string | null;
+  /**
+   * 常规默认跳转策略：
+   * - "home"：已登录用户直接访问 /login 或 /register 时默认回 `/`
+   * - "workspace"：刚完成登录/社交授权/邮箱验证时优先进入首个工作空间 `/w/$slug/resources`
+   */
+  defaultTarget?: "home" | "workspace";
+}
+
+/**
+ * 统一解析认证后（含已登录自动跳转、账号密码/社交登录完成）的目标路由：
+ * 1. 有安全 `safeNext` 时优先回跳 `safeNext`
+ * 2. 否则若有有效 `planIntent`：
+ *    - 有可用空间 → 跳优先工作空间（owner 优先）的 `/w/$slug/billing` 且 search 显式带 `plan_intent`
+ *    - 无可用空间 → 跳 `/` 且 search 显式带 `plan_intent`（禁用存储时 URL 仍完整保留）
+ * 3. 否则走常规默认跳转
+ */
+export function resolvePostAuthDestination<T extends PostAuthWorkspaceRef>({
+  safeNext,
+  planIntent,
+  workspaces,
+  handoffTicket,
+  defaultTarget = "home",
+}: ResolvePostAuthDestinationInput<T>): PostAuthDestination {
+  const trimmedNext = typeof safeNext === "string" ? safeNext.trim() : "";
+  if (trimmedNext && trimmedNext.startsWith("/") && !trimmedNext.startsWith("//")) {
+    return {
+      kind: "external_replace",
+      href: trimmedNext,
+    };
+  }
+
+  const validIntent = sanitizePlanIntent(planIntent);
+  if (validIntent) {
+    const billingWs = pickPreferredBillingWorkspace(workspaces);
+    if (billingWs) {
+      return {
+        kind: "route",
+        to: "/w/$slug/billing",
+        params: { slug: billingWs.slug },
+        search: { plan_intent: validIntent },
+      };
+    }
+    return {
+      kind: "route",
+      to: "/",
+      search: { plan_intent: validIntent },
+    };
+  }
+
+  if (defaultTarget === "workspace") {
+    const firstSlug = workspaces[0]?.slug;
+    if (firstSlug) {
+      const trimmedTicket = typeof handoffTicket === "string" ? handoffTicket.trim() : "";
+      return {
+        kind: "route",
+        to: "/w/$slug/resources",
+        params: { slug: firstSlug },
+        search: trimmedTicket ? { handoff: trimmedTicket } : {},
+      };
+    }
+  }
+
+  return {
+    kind: "route",
+    to: "/",
+    search: {},
+  };
 }

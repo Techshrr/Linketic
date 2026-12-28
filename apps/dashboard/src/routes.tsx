@@ -15,10 +15,10 @@ import {
   Alert,
   Button,
   CaptchaWidget,
-  CardGridSkeleton,
   EmptyState,
   Field,
   Icon,
+  KpiStripSkeleton,
   ListSkeleton,
   PageSkeleton,
   PasswordInput,
@@ -29,6 +29,7 @@ import {
   evaluatePasswordStrength,
   type CaptchaSubmission,
   type IconName,
+  type PageSkeletonVariant,
 } from "@linketic/ui";
 import { DashboardShell } from "./components/DashboardShell";
 import {
@@ -64,8 +65,15 @@ import {
   formatRegionZh,
   formatTierNameZh,
   getWebLegalUrl,
+  getWebOrigin,
   isLocalHostname,
 } from "./lib/meta";
+import {
+  readPlanIntentToken,
+  resolvePostAuthDestination,
+  sanitizePlanIntent,
+  savePlanIntentToken,
+} from "./lib/planIntent";
 import { safeNextPath } from "./lib/redirect";
 import {
   AuthLayout,
@@ -102,13 +110,33 @@ import { AnalyticsPage } from "./pages/AnalyticsPage";
 import { DevelopersPage } from "./pages/DevelopersPage";
 import { BillingPage } from "./pages/BillingPage";
 
+function resolveDashboardSkeletonVariant(pathname: string): PageSkeletonVariant {
+  if (pathname === "/" || /^\/w\/[^/]+\/?$/.test(pathname)) {
+    return "dashboard";
+  }
+  if (/^\/w\/[^/]+\/analytics(?:\/|$)/.test(pathname)) {
+    return "dashboard-analytics";
+  }
+  if (/^\/w\/[^/]+\/billing(?:\/|$)/.test(pathname)) {
+    return "dashboard-billing";
+  }
+  if (
+    /^\/account(?:\/|$)/.test(pathname) ||
+    /^\/w\/[^/]+\/(?:settings|developers)(?:\/|$)/.test(pathname)
+  ) {
+    return "dashboard-settings";
+  }
+  return "dashboard-table";
+}
+
 /**
- * 强制未登录守卫：加载中仅渲染极简居中状态（绝不闪侧栏）；
+ * 强制未登录守卫：加载中渲染与当前路由 1:1 对应的真实外壳骨架；
  * 未登录立即跳转 /login?next=<安全相对路径>。
  */
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
   const navigate = useNavigate();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
   const locationHref = useRouterState({
     select: (s) => `${s.location.pathname}${s.location.searchStr ?? ""}`,
   });
@@ -124,7 +152,12 @@ function RequireAuth({ children }: { children: ReactNode }) {
   }, [loading, user, locationHref, navigate]);
 
   if (loading || !user) {
-    return <PageSkeleton label="正在验证登录状态…" />;
+    return (
+      <PageSkeleton
+        variant={resolveDashboardSkeletonVariant(pathname)}
+        label="正在验证登录状态…"
+      />
+    );
   }
 
   return <>{children}</>;
@@ -140,40 +173,24 @@ function withAuth(Component: () => ReactNode) {
   };
 }
 
-const PLAN_INTENT_STORAGE_KEY = "lk_plan_intent_token";
-const PLAN_INTENT_RE = /^[A-Za-z0-9._-]{16,256}$/;
-
-function sanitizePlanIntent(raw: unknown): string | undefined {
-  if (typeof raw !== "string") return undefined;
-  const trimmed = raw.trim();
-  return PLAN_INTENT_RE.test(trimmed) ? trimmed : undefined;
-}
-
-function readStoredPlanIntent(): string | undefined {
-  if (typeof window === "undefined") return undefined;
-  try {
-    return sanitizePlanIntent(window.sessionStorage.getItem(PLAN_INTENT_STORAGE_KEY));
-  } catch {
-    return undefined;
-  }
-}
-
-function saveStoredPlanIntent(token: string): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.sessionStorage.setItem(PLAN_INTENT_STORAGE_KEY, token);
-  } catch {
-    // 忽略隐私模式存储异常
-  }
-}
-
 function HomePage({ slug }: { slug?: string } = {}) {
   const { scope } = useScope();
-  const { user, workspaces, loading } = useAuth();
+  const { user, workspaces, loading, meta, refreshAuth } = useAuth();
+  const search = useSearch({ strict: false }) as { plan_intent?: string };
+  const [syncingWs, setSyncingWs] = useState(false);
   const firstWorkspace = workspaces[0];
   const activeSlug = slug ?? scope.workspaceSlug ?? firstWorkspace?.slug ?? null;
   const activeWs = workspaces.find((ws) => ws.slug === activeSlug) ?? firstWorkspace ?? null;
   const activeWid = activeWs?.id;
+  const activePlanIntent = readPlanIntentToken(search.plan_intent);
+  const webOrigin = getWebOrigin(meta);
+  const pricingHref = webOrigin ? `${webOrigin.replace(/\/+$/, "")}/pricing` : "/pricing";
+
+  useEffect(() => {
+    if (search.plan_intent?.trim()) {
+      savePlanIntentToken(search.plan_intent.trim());
+    }
+  }, [search.plan_intent]);
   const greetingName = user?.display_name?.trim() || user?.email || "";
   const isActive = user?.state === "active";
   const accountBadge =
@@ -257,6 +274,44 @@ function HomePage({ slug }: { slug?: string } = {}) {
   return (
     <DashboardShell title="控制台概览" subtitle={activeWs ? `${activeWs.name} · ${formatTierNameZh(activeWs.tier)} · ${regionLabel}` : regionLabel}>
       <div className="space-y-6">
+        {!loading && user && workspaces.length === 0 && activePlanIntent ? (
+          <div data-testid="no-workspace-plan-intent-banner">
+            <Alert tone="info" title="已保留您的套餐选择引用（暂无可用工作空间）">
+              <div className="space-y-2.5">
+                <p className="text-xs leading-relaxed">
+                  已为您保留来自官网的套餐选择引用（不会自动扣款或自动下单）。当前账号暂无可用工作空间，请先重新同步/创建工作空间，或联系支持团队协助开通工作空间后再进入账单页确认方案。
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    pending={syncingWs}
+                    loadingLabel="同步中…"
+                    onClick={() => {
+                      setSyncingWs(true);
+                      void refreshAuth().finally(() => setSyncingWs(false));
+                    }}
+                  >
+                    重新同步工作空间
+                  </Button>
+                  <Link
+                    to="/tickets"
+                    className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
+                  >
+                    联系支持创建空间
+                  </Link>
+                  <a
+                    href={pricingHref}
+                    className="lk-btn lk-btn-ghost lk-btn-sm no-underline"
+                  >
+                    返回官网重选
+                  </a>
+                </div>
+              </div>
+            </Alert>
+          </div>
+        ) : null}
+
         {/* 顶部简洁欢迎栏 + 主次分明快捷操作 */}
         <section className="flex flex-wrap items-center justify-between gap-4">
           <div className="min-w-0 space-y-1">
@@ -319,7 +374,7 @@ function HomePage({ slug }: { slug?: string } = {}) {
 
         {/* 一体化 4 列连体 KPI 指标条 */}
         {kpiLoading ? (
-          <CardGridSkeleton count={4} />
+          <KpiStripSkeleton cols={4} />
         ) : (
           <section className="lk-kpi-strip" aria-label="关键运行指标">
             <div className="lk-kpi-cell">
@@ -630,7 +685,7 @@ function WorkspaceHomeRoute() {
   }, [matchedWs, setWorkspaceScope]);
 
   if (loading) {
-    return <PageSkeleton label="正在加载工作空间…" />;
+    return <PageSkeleton variant="dashboard" label="正在加载工作空间…" />;
   }
 
   if (user && !matchedWs) {
@@ -669,15 +724,12 @@ function WorkspaceHomeRoute() {
 function RegisterPage() {
   const search = useSearch({ from: "/register" }) as { next?: string; plan_intent?: string };
   const navigate = useNavigate();
-  const { user, loading, meta, refreshAuth } = useAuth();
-  const urlPlanIntent = sanitizePlanIntent(search.plan_intent);
-  const [planIntent] = useState<string | undefined>(
-    () => urlPlanIntent ?? readStoredPlanIntent(),
-  );
+  const { user, workspaces, loading, meta, refreshAuth } = useAuth();
+  const planIntent = readPlanIntentToken(search.plan_intent);
 
   useEffect(() => {
-    if (urlPlanIntent) saveStoredPlanIntent(urlPlanIntent);
-  }, [urlPlanIntent]);
+    if (search.plan_intent?.trim()) savePlanIntentToken(search.plan_intent.trim());
+  }, [search.plan_intent]);
   const [policies, setPolicies] = useState<PolicyItem[]>([]);
   const [policyError, setPolicyError] = useState<string | null>(null);
   const [email, setEmail] = useState("");
@@ -710,39 +762,75 @@ function RegisterPage() {
 
   useEffect(() => {
     if (loading || !user || submitted || socialNextState) return;
-    if (safeNext) {
-      window.location.replace(safeNext);
+    const dest = resolvePostAuthDestination({
+      safeNext,
+      planIntent,
+      workspaces,
+      defaultTarget: "home",
+    });
+    if (dest.kind === "external_replace") {
+      window.location.replace(dest.href);
       return;
     }
-    void navigate({ to: "/", replace: true });
-  }, [loading, user, submitted, socialNextState, safeNext, navigate]);
+    if (dest.to === "/w/$slug/billing") {
+      void navigate({
+        to: dest.to,
+        params: dest.params,
+        search: dest.search as never,
+        replace: true,
+      });
+      return;
+    }
+    if (dest.to === "/w/$slug/resources") {
+      void navigate({
+        to: dest.to,
+        params: dest.params,
+        search: dest.search as never,
+        replace: true,
+      });
+      return;
+    }
+    void navigate({
+      to: "/",
+      search: dest.search as never,
+      replace: true,
+    });
+  }, [loading, user, workspaces, submitted, socialNextState, safeNext, planIntent, navigate]);
 
   const handleSocialResult = async (result: LoginResult) => {
     if (result.next === "complete") {
       const authState = await refreshAuth();
-      if (safeNext) {
-        window.location.replace(safeNext);
+      const dest = resolvePostAuthDestination({
+        safeNext,
+        planIntent,
+        workspaces: authState.workspaces,
+        handoffTicket: readPendingHandoffTicket(),
+        defaultTarget: "workspace",
+      });
+      if (dest.kind === "external_replace") {
+        window.location.replace(dest.href);
         return;
       }
-      const firstSlug = authState.workspaces[0]?.slug;
-      const ticket = readPendingHandoffTicket();
-      if (firstSlug) {
-        if (planIntent) {
-          await navigate({
-            to: "/w/$slug/billing",
-            params: { slug: firstSlug },
-            search: { plan_intent: planIntent },
-          });
-        } else {
-          await navigate({
-            to: "/w/$slug/resources",
-            params: { slug: firstSlug },
-            search: ticket ? { handoff: ticket } : {},
-          });
-        }
-      } else {
-        await navigate({ to: "/" });
+      if (dest.to === "/w/$slug/billing") {
+        await navigate({
+          to: dest.to,
+          params: dest.params,
+          search: dest.search as never,
+        });
+        return;
       }
+      if (dest.to === "/w/$slug/resources") {
+        await navigate({
+          to: dest.to,
+          params: dest.params,
+          search: dest.search as never,
+        });
+        return;
+      }
+      await navigate({
+        to: "/",
+        search: dest.search as never,
+      });
       return;
     }
     setSocialNextState(result.next);
@@ -989,6 +1077,7 @@ function RegisterPage() {
     <AuthLayout
       title="创建账号"
       subtitle="完成邮箱验证后即可开始使用。"
+      loginSearch={Object.keys(loginLinkSearch).length > 0 ? loginLinkSearch : undefined}
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span>已有账号？</span>
@@ -1039,6 +1128,12 @@ function RegisterPage() {
         </div>
       ) : (
         <div className="space-y-3">
+          {planIntent ? (
+            <Alert tone="info" title="已保留套餐选择（不会自动扣款）">
+              完成注册并验证邮箱后，将前往工作空间账单页确认目标空间与最新核定价格，确认条款后才会发起支付。
+            </Alert>
+          ) : null}
+
           {notice ? <Alert tone="info">{notice}</Alert> : null}
 
           <form className="space-y-3" onSubmit={onSubmit} noValidate>
@@ -1220,7 +1315,10 @@ function RegisterPage() {
 
           <SocialAuthSection
             mode="register"
-            returnPath={safeNext ?? "/"}
+            returnPath={
+              safeNext ??
+              (planIntent ? `/register?plan_intent=${encodeURIComponent(planIntent)}` : "/")
+            }
             disabled={submitting}
             onResult={handleSocialResult}
             onError={setError}
@@ -1240,17 +1338,14 @@ function VerifyEmailPage() {
   const [token] = useState(() =>
     typeof search.token === "string" ? search.token.trim() : "",
   );
-  const urlPlanIntent = sanitizePlanIntent(search.plan_intent);
-  const [planIntent] = useState<string | undefined>(
-    () => urlPlanIntent ?? readStoredPlanIntent(),
-  );
+  const planIntent = readPlanIntentToken(search.plan_intent);
   const [verifying, setVerifying] = useState(false);
   const [verified, setVerified] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (urlPlanIntent) saveStoredPlanIntent(urlPlanIntent);
-  }, [urlPlanIntent]);
+    if (search.plan_intent?.trim()) savePlanIntentToken(search.plan_intent.trim());
+  }, [search.plan_intent]);
 
   useEffect(() => {
     if (token && window.location.search.includes("token=")) {
@@ -1290,22 +1385,32 @@ function VerifyEmailPage() {
       await verifyEmailToken(token);
       setVerified(true);
       const authState = await refreshAuth();
-      const firstSlug = authState.workspaces[0]?.slug;
-      const ticket = readPendingHandoffTicket();
-      if (firstSlug) {
-        if (planIntent) {
-          await navigate({
-            to: "/w/$slug/billing",
-            params: { slug: firstSlug },
-            search: { plan_intent: planIntent },
-          });
-        } else {
-          await navigate({
-            to: "/w/$slug/resources",
-            params: { slug: firstSlug },
-            search: ticket ? { handoff: ticket } : {},
-          });
-        }
+      const dest = resolvePostAuthDestination({
+        safeNext: null,
+        planIntent,
+        workspaces: authState.workspaces,
+        handoffTicket: readPendingHandoffTicket(),
+        defaultTarget: "workspace",
+      });
+      if (dest.kind === "external_replace") {
+        window.location.replace(dest.href);
+      } else if (dest.to === "/w/$slug/billing") {
+        await navigate({
+          to: dest.to,
+          params: dest.params,
+          search: dest.search as never,
+        });
+      } else if (dest.to === "/w/$slug/resources") {
+        await navigate({
+          to: dest.to,
+          params: dest.params,
+          search: dest.search as never,
+        });
+      } else {
+        await navigate({
+          to: "/",
+          search: dest.search as never,
+        });
       }
     } catch (err) {
       setVerifyError(formatApiError(err));
@@ -1517,7 +1622,7 @@ const rootRoute = createRootRoute({
   notFoundComponent: NotFoundPage,
 });
 
-const indexRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: withAuth(HomePage) });
+const indexRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", validateSearch: optPlanIntentSearch, component: withAuth(HomePage) });
 const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: "/login", validateSearch: optLoginSearch, component: LoginPage });
 const registerRoute = createRoute({ getParentRoute: () => rootRoute, path: "/register", validateSearch: optNextSearch, component: RegisterPage });
 const verifyEmailRoute = createRoute({ getParentRoute: () => rootRoute, path: "/verify-email", validateSearch: optVerifySearch, component: VerifyEmailPage });

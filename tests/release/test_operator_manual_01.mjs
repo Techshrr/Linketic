@@ -298,9 +298,16 @@ function assertManualForVersion({ version, schemaVersion, disallowedVersions, la
     const violations = collectCurrentTargetViolations(sections, version, disallowedVersions);
     assert.deepEqual(violations, [], `[${label}] 检测到旧版本目标残留:\n${violations.join("\n")}`);
 
-    // 2. 历史回滚示例必须明确标注且非当前版本
+    // 2. 历史回滚示例必须明确标注且非当前版本；第 5.3 节保留精确 v1.2.3/v1.2.2 标签且无 1.1.9 错指（R5）
     const rollbackIssues = collectHistoricalRollbackChecks(sections, version);
     assert.deepEqual(rollbackIssues, [], `[${label}] 历史回滚示例标注异常:\n${rollbackIssues.join("\n")}`);
+    const sec53Match = sections.get("sec-ch12").match(/<h3>5\.3[\s\S]*?(?=<h2>6\.|$)/);
+    assert.ok(sec53Match, `[${label}] 第 12 章缺少第 5.3 节`);
+    const sec53Plain = stripTags(sec53Match[0]);
+    const sec53Code = extractCodeBlocks(sec53Match[0]).join("\n");
+    assert.doesNotMatch(sec53Plain, /linketic\/linketic:1\.1\.9/, `[${label}] 第 5.3 节不应出现错指 linketic/linketic:1.1.9`);
+    assert.match(sec53Code, /bash\s+\.\/docker-ctl\.sh\s+rollback\s+linketic\/linketic:1\.2\.3/, `[${label}] 第 5.3 节应保留 1.2.3 精确回退命令`);
+    assert.match(sec53Code, /bash\s+\.\/docker-ctl\.sh\s+rollback\s+linketic\/linketic:1\.2\.2/, `[${label}] 第 5.3 节应保留 1.2.2 精确回退命令`);
 
     // 3. Schema 编号与当前版本一致
     const schemaPad = String(schemaVersion).padStart(3, "0");
@@ -381,11 +388,11 @@ test("当前 VERSION 离线手册 HTML 不含旧版目标命令且三条安装�
   });
 });
 
-test("不改 markdown 源文件时，--version 9.9.9 --schema 12 生成的离线 HTML 无 1.2.0/1.2.2 残留", () => {
+test("不改 markdown 源文件时，--version 9.9.9 --schema 12 生成的离线 HTML 无 1.2.0/1.2.2/1.2.3 残留", () => {
   assertManualForVersion({
     version: "9.9.9",
     schemaVersion: 12,
-    disallowedVersions: ["1.2.0", "1.2.2"],
+    disallowedVersions: ["1.2.0", "1.2.2", "1.2.3"],
     label: "next-9.9.9",
   });
 });

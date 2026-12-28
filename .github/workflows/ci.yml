@@ -35,6 +35,10 @@ jobs:
         run: node tests/security/m0_static_audit.mjs --report
       - name: 执行升级与回滚脚本沙箱演练（5 场景）
         run: node scripts/upgrade-drill.mjs
+      - name: 校验 Docker 运维脚本语法与站长手册同步回归
+        run: |
+          bash -n ops/docker/base/docker-ctl.sh
+          node --test tests/release/test_operator_manual_01.mjs tests/release/test_operator_manual_b3_sync.mjs
 
   go-and-db:
     name: Go 静态检查、迁移、冒烟、单测与核心集成测试
@@ -236,3 +240,5 @@ jobs:
       - run: pnpm -r --if-present lint
       - run: pnpm -r --if-present typecheck
       - run: pnpm -r --if-present build
+      - name: 执行跨站套餐意图与跳转决策单元测试
+        run: node --experimental-strip-types --test apps/dashboard/src/lib/planIntent.test.ts

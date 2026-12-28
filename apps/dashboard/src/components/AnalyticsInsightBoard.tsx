@@ -12,10 +12,11 @@ import {
 } from "recharts";
 import {
   Alert,
+  AnalyticsStageSkeleton,
   Button,
-  CardGridSkeleton,
   EmptyState,
   Icon,
+  KpiStripSkeleton,
   Select,
   Skeleton,
   StatusBadge,
@@ -579,15 +580,8 @@ export function AnalyticsInsightBoard({
         </div>
       ) : insightsQuery.isLoading || !data ? (
         <div className="space-y-5" role="status" aria-label="正在加载访问统计">
-          <CardGridSkeleton count={4} />
-          <div className="grid gap-5 xl:grid-cols-12">
-            <div className="dash-panel p-4 xl:col-span-5">
-              <Skeleton width="100%" height={336} radius={12} />
-            </div>
-            <div className="dash-panel p-4 xl:col-span-7">
-              <Skeleton width="100%" height={336} radius={12} />
-            </div>
-          </div>
+          <KpiStripSkeleton cols={5} />
+          <AnalyticsStageSkeleton showStatusBar />
           <div className="dash-panel p-5">
             <Skeleton width="100%" height={260} radius={10} />
           </div>
