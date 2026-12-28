@@ -242,6 +242,7 @@ type LegalValue struct {
 	RegionalNotice string `json:"regional_notice"`
 	Jurisdiction   string `json:"jurisdiction"`
 	RefundWindow   string `json:"refund_window"`
+	RefundRules    string `json:"refund_rules"`
 	RetentionDays  string `json:"retention_days"`
 	SlaTarget      string `json:"sla_target"`
 }
@@ -1041,7 +1042,7 @@ func (s *Service) defaultLegal() LegalValue {
 		SupportContact: nonEmpty(g.SupportEmail, "support@linketic.com"),
 		RegionalNotice: "面向简体中文（zh-CN）用户提供服务",
 		Jurisdiction:   "（待填写适用法律与管辖地）",
-		RefundWindow:   "7 天",
+		RefundWindow:   "",
 		RetentionDays:  "30 天",
 		SlaTarget:      "99.5%（非承诺参考值）",
 	}
@@ -1049,12 +1050,18 @@ func (s *Service) defaultLegal() LegalValue {
 
 // LoadLegal 读取法律主体变量配置。
 func (s *Service) LoadLegal(ctx context.Context) (LegalValue, int, *time.Time) {
-	v := s.defaultLegal()
-	valBytes, _, ver, ts, exists, err := s.loadRow(ctx, KeyLegal)
-	if err == nil && exists {
-		_ = json.Unmarshal(valBytes, &v)
-	}
+	v, ver, ts, _ := s.LoadLegalStrict(ctx)
 	return v, ver, ts
+}
+
+// LoadLegalStrict 避免读取失败时将默认信息固化进正式快照。
+func (s *Service) LoadLegalStrict(ctx context.Context) (LegalValue, int, *time.Time, error) {
+	v := s.defaultLegal()
+	raw, _, ver, ts, exists, err := s.loadRow(ctx, KeyLegal)
+	if err == nil && exists {
+		err = json.Unmarshal(raw, &v)
+	}
+	return v, ver, ts, err
 }
 
 // SaveLegal 保存法律主体变量配置。
@@ -1066,6 +1073,17 @@ var legalTokenRe = regexp.MustCompile(`\{\{[a-zA-Z0-9_]+\}\}`)
 
 // ApplyLegalVars 将 {{token}} 占位符替换为后台配置的法律主体参数与温和中文默认说明（绝不裸露 {{...}}）。
 func (s *Service) ApplyLegalVars(md string, lv LegalValue) string {
+	values := s.LegalRenderVariables(lv)
+	return legalVariable.ReplaceAllStringFunc(md, func(token string) string {
+		if v, ok := values[token[2:len(token)-2]]; ok && v != "" {
+			return v
+		}
+		return token
+	})
+}
+
+// LegalRenderVariables 为后台预览和发布提供同一组已保存参数，替换时不递归展开。
+func (s *Service) LegalRenderVariables(lv LegalValue) map[string]string {
 	appBase := strings.TrimRight(s.Config.AppOrigin, "/")
 	webBase := strings.TrimRight(s.Config.WebOrigin, "/")
 	addr := nonEmpty(lv.RegisteredAddr, "（运营主体地址待完善）")
@@ -1074,8 +1092,8 @@ func (s *Service) ApplyLegalVars(md string, lv LegalValue) string {
 	abuseContact := nonEmpty(lv.AbuseContact, "abuse@linketic.com")
 	billingContact := nonEmpty(lv.BillingContact, support)
 	jurisdiction := nonEmpty(lv.Jurisdiction, "适用法律法规及双方有效协议约定")
-	slaTarget := nonEmpty(lv.SlaTarget, "以双方正式签署的企业 SLA 附件为准（默认按尽力而为可用状态提供）")
-	rep := map[string]string{
+	slaTarget := nonEmpty(lv.SlaTarget, "双方正式签署的企业 SLA 附件")
+	return map[string]string{
 		"operator":            nonEmpty(lv.Operator, "Linketic 平台运营方"),
 		"address":             addr,
 		"registered_address":  addr,
@@ -1090,7 +1108,7 @@ func (s *Service) ApplyLegalVars(md string, lv LegalValue) string {
 		"regional_notice":     nonEmpty(lv.RegionalNotice, "面向简体中文（zh-CN）用户提供服务"),
 		"jurisdiction":        jurisdiction,
 		"jurisdiction_terms":  jurisdiction,
-		"refund_window":       nonEmpty(lv.RefundWindow, "7 天"),
+		"refund_window":       nonEmpty(lv.RefundWindow, "请在付款前向账单支持确认适用的申请期限"),
 		"retention_days":      nonEmpty(lv.RetentionDays, "30 天"),
 		"sla_target":          slaTarget,
 		"service_targets":     slaTarget,
@@ -1102,12 +1120,12 @@ func (s *Service) ApplyLegalVars(md string, lv LegalValue) string {
 		"limits_url":          webBase + "/pricing",
 		"preferences_url":     appBase + "/account",
 		"customer":            "对应企业或团队客户",
-		"contract_reference":  "以双方签署的主协议或在线订阅订单为准",
+		"contract_reference":  "双方签署的主协议或在线订阅订单",
 		"purpose_basis_table": "本平台公开隐私说明及对应数据处理协议附件",
 		"vendor_register":     "平台当前启用的基础设施与安全分处理方清单（可联系隐私邮箱获取最新副本）",
 		"rights_process":      "控制台账户设置提交路径或邮件受理核验流程（通常于法定答复期内回复）",
 		"downgrade_terms":     "控制台账单页及订阅说明中的套餐降级与宽限规则",
-		"refund_rules":        "本政策及结账页公示的退款适用条件与折算说明",
+		"refund_rules":        nonEmpty(lv.RefundRules, "请在付款前向账单支持确认适用条件和已使用服务的折算方式"),
 		"cookie_inventory":    "控制台与官网实际下发的必要会话、安全校验及可选偏好存储清单",
 		"audit_terms":         "双方主协议或 DPA 书面约定的合规审计与报告提供机制",
 		"children_terms":      "本服务不面向未满法定最小年龄的未成年人主动提供",
@@ -1118,13 +1136,7 @@ func (s *Service) ApplyLegalVars(md string, lv LegalValue) string {
 		"retention_table":     "平台《数据保存与删除》政策及控制台相关期限说明",
 		"service_scope":       "当前订阅套餐对应的核心链接与内容分发服务",
 	}
-	out := md
-	for k, v := range rep {
-		if strings.TrimSpace(v) != "" {
-			out = strings.ReplaceAll(out, "{{"+k+"}}", v)
-		}
-	}
-	return out
+
 }
 
 // LegalDocView 为法律文档详情（含默认回落与替换预览）。
@@ -1144,7 +1156,10 @@ func (s *Service) LoadLegalDoc(ctx context.Context, slug string) (LegalDocView, 
 	if !IsValidLegalSlug(slug) {
 		return LegalDocView{}, errors.New("未知的法律文档标识")
 	}
-	lv, _, _ := s.LoadLegal(ctx)
+	lv, _, _, loadErr := s.LoadLegalStrict(ctx)
+	if loadErr != nil {
+		return LegalDocView{}, loadErr
+	}
 	doc := LegalDocView{
 		Slug:    slug,
 		Title:   DefaultLegalTitle(slug),
@@ -1174,6 +1189,7 @@ func (s *Service) LoadLegalDoc(ctx context.Context, slug string) (LegalDocView, 
 			return LegalDocView{}, err
 		}
 	}
+	lv.Version = doc.Version
 	doc.RenderedMarkdown = s.ApplyLegalVars(doc.Markdown, lv)
 	return doc, nil
 }

@@ -88,6 +88,16 @@ Copy-Item "$Root\db\clickhouse\*.sql" "$Stage\db\clickhouse\" -Force
 Copy-Item "$Root\product\mail" "$Stage\product\mail" -Recurse -Force
 Copy-Item "$Root\product\legal" "$Stage\product\legal" -Recurse -Force
 Copy-Item "$Root\product\plans.json" "$Stage\product\plans.json" -Force
+foreach ($item in @('LICENSE','COPYRIGHT','NOTICE','THIRD-PARTY-NOTICES.md','TRADEMARK-POLICY.md','COMMERCIAL-LICENSE.md')) {
+  Copy-Item -LiteralPath (Join-Path $Root $item) -Destination $Stage -ErrorAction Stop
+}
+$rights = Join-Path $Stage 'compliance'
+New-Item -ItemType Directory -Path $rights -ErrorAction Stop | Out-Null
+foreach ($item in @('components.tsv', 'inventory.json', 'texts-*.txt')) {
+  $sources = @(Get-Item -Path (Join-Path $Root "compliance/$item") -ErrorAction Stop)
+  if (-not $sources.Count) { throw "Missing $item" }
+  $sources | Copy-Item -Destination $rights -ErrorAction Stop
+}
 if (Test-Path "$Root\product\ui\logo-master.svg") {
   New-Item -ItemType Directory -Force -Path "$Stage\product\ui" | Out-Null
   Copy-Item "$Root\product\ui\logo-master.svg" "$Stage\product\ui\logo-master.svg" -Force

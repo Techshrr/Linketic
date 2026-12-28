@@ -103,6 +103,12 @@ cp "$ROOT"/db/postgres/*.sql "$STAGE/db/postgres/"
 cp "$ROOT"/db/clickhouse/*.sql "$STAGE/db/clickhouse/"
 cp -a "$ROOT/product/mail" "$STAGE/product/mail"
 cp -a "$ROOT/product/legal" "$STAGE/product/legal"
+for item in LICENSE COPYRIGHT NOTICE THIRD-PARTY-NOTICES.md TRADEMARK-POLICY.md COMMERCIAL-LICENSE.md; do
+  test -s "$ROOT/$item" || { echo "权利说明缺失 $item" >&2; exit 1; }
+  cp "$ROOT/$item" "$STAGE/"
+done
+mkdir -p "$STAGE/compliance"
+cp "$ROOT"/compliance/{components.tsv,inventory.json,texts-*.txt} "$STAGE/compliance/"
 cp "$ROOT/product/plans.json" "$STAGE/product/plans.json"
 if [[ -f "$ROOT/product/ui/logo-master.svg" ]]; then
   mkdir -p "$STAGE/product/ui"

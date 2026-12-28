@@ -127,6 +127,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [queryClient, resetSessionScope]);
 
+  const refreshSession = useCallback(() => refreshAuth({ probeMe: true }), [refreshAuth]);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
@@ -134,10 +136,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       meta,
       loading,
       error,
-      refreshAuth: () => refreshAuth({ probeMe: true }),
+      refreshAuth: refreshSession,
       logout,
     }),
-    [user, workspaces, meta, loading, error, refreshAuth, logout],
+    [user, workspaces, meta, loading, error, refreshSession, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

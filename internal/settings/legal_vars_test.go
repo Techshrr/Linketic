@@ -146,3 +146,28 @@ func TestLoadDefaultLegalTemplateAndSuggestVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestPatchLegalPublication(t *testing.T) {
+	s := NewService(nil, nil, config.Config{})
+	lv := LegalValue{RegisteredAddr: "示例路", Jurisdiction: "适用地区", Version: "v1.2"}
+	for _, slug := range []string{"terms", "dpa", "sla", "billing"} {
+		md, err := LoadDefaultLegalTemplate("../../product/legal", slug)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rendered := s.ApplyLegalVars(md, lv)
+		for _, bad := range []string{"要求 要求", "以 以", "为准 为准", "主协议 以", "本政策及结账页公示的退款适用条件与折算说明", "7 天"} {
+			if strings.Contains(rendered, bad) {
+				t.Errorf("%s 仍包含 %q", slug, bad)
+			}
+		}
+	}
+	for _, email := range []string{"support@example.com。", "[举报](mailto:ops@EXAMPLE.org)", "隐私：help@eu.example.net"} {
+		if ValidateLegalPublishContent(email) == nil {
+			t.Errorf("未拒绝示例邮箱 %q", email)
+		}
+	}
+	if err := ValidateLegalPublishContent("示例 https://example.com，邮箱 help@example.com.cn"); err != nil {
+		t.Fatal(err)
+	}
+}

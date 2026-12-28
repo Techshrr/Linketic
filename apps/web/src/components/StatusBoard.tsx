@@ -94,7 +94,7 @@ function mapOverallStatus(overall: string | undefined, maintenanceMode?: boolean
       return {
         tone: "ok",
         icon: "ok",
-        label: "所有核心组件运行正常",
+        label: "当前检查项均正常",
       };
     case "degraded":
     case "partial":
@@ -257,7 +257,8 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
         return;
       }
       const json = (await res.json()) as PublicStatusResponse;
-      if (!json || typeof json !== "object") {
+      if (!json || !Array.isArray(json.components) || !json.components.length ||
+          json.components.some((c) => !c || typeof c.status !== "string")) {
         setData(null);
         setPhase("unavailable");
         return;
@@ -351,7 +352,7 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
         {/* 关键指标概览 strip（加载时渲染真实骨架） */}
         <div className="status-kpi-strip">
           <div className="status-kpi-item">
-            <span className="status-kpi-label">正常组件</span>
+            <span className="status-kpi-label">正常检查项</span>
             <strong className="status-kpi-val lk-tabular">
               {phase === "loading" ? (
                 <Skeleton width={64} height={22} />
@@ -416,24 +417,9 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
                 </tr>
               </thead>
               <tbody>
-                <tr>
-                  <td>官网静态站</td>
-                  <td>
-                    <StatusBadge
-                      tone="ok"
-                      icon="ok"
-                      label={runtimeLocalPreview ? "本地可访问" : "正常运行"}
-                    />
-                  </td>
-                  <td className="num">—</td>
-                  <td>
-                    健康检查端点：<a href="/health">/health</a>
-                  </td>
-                </tr>
-
                 {phase === "loading" ? (
                   <>
-                    {[0, 1, 2, 3].map((idx) => (
+                    {[0, 1, 2, 3, 4].map((idx) => (
                       <tr key={idx}>
                         <td><Skeleton width={120} height={15} /></td>
                         <td><Skeleton width={72} height={22} radius={999} /></td>
@@ -454,7 +440,8 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
                       <tr key={comp.key || comp.id || comp.name || idx}>
                         <td>{resolveComponentLabel(comp)}</td>
                         <td>
-                          <StatusBadge tone={sm.tone} icon={sm.icon} label={sm.label} />
+                          <StatusBadge tone={sm.tone} icon={sm.icon} label={sm.tone === "ok" && comp.key === "storage" ? "配置就绪"
+                            : sm.tone === "ok" && comp.key === "worker" ? "无积压" : sm.label} />
                         </td>
                         <td className="num">{latencyText}</td>
                         <td>{desc}</td>
@@ -469,7 +456,7 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
                         <StatusBadge tone="neutral" icon="pending" label="未知" />
                       </td>
                       <td className="num">—</td>
-                      <td>实时状态接口暂不可达，恢复后自动更新</td>
+                      <td>实时状态暂不可用，请稍后刷新</td>
                     </tr>
                     <tr>
                       <td>对象存储 / 后台异步队列</td>
@@ -477,7 +464,7 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
                         <StatusBadge tone="neutral" icon="pending" label="未知" />
                       </td>
                       <td className="num">—</td>
-                      <td>实时状态接口暂不可达，恢复后自动更新</td>
+                      <td>实时状态暂不可用，请稍后刷新</td>
                     </tr>
                   </>
                 )}

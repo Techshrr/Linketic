@@ -1,4 +1,4 @@
-# Linketic · 多租户链接与内容分发平台（当前版本 `v1.2.6`）
+# Linketic · 多租户链接与内容分发平台（当前版本 `v1.2.7`）
 
 产品仅提供简体中文（`zh-CN`）。统一管理短网址与二维码、受控文件直链、轻量文本与阅后即焚、个人主页（Bio）、自定义域名、全景数据分析（3D 地球仪链路图、全球/中国区域热力图与访问状态）、品牌资产上传、真 SEO/GEO 动态直出、工单支持、个人数据自助导出与独立平台运营后台。
 
@@ -6,8 +6,8 @@
 
 | 我的情况 | 直接点这里 | 第一条关键信息 |
 | --- | --- | --- |
-| **第一次安装** | [快速安装指南](docs/operator/quickstart.md) · [选部署路线](docs/operator/01-overview-and-server.md) | 准备 `x86_64` Linux + 5 个核心子域名（使用内置 MinIO 直传另配 `s3.<主域>`），按 `v1.2.6` 与 `SHA256SUMS` 校验下载（**忽略 Source code**） |
-| **已安装 Linketic（如 v1.2.5 / v1.2.4 / v1.2.3 / v1.2.2 / v1.2.1 / v1.2.0 / v1.1.9 / v1.1.8）** | [保留数据升级与回滚](docs/operator/12-upgrade-and-rollback.md) | 先核对运行版本并备份，`v1.2.5 → v1.2.6` 会自动幂等执行 `012`–`013` 增量迁移（`v11 → v13`，前向迁移，若需回退 `v1.2.5` 请使用升级前 `.dump` 备份人工恢复）；`v1.2.4 → v1.2.6` 自动执行 `011`–`013`（`v10 → v13`）；`v1.1.9–v1.2.2 → v1.2.6` 自动执行 `010`–`013`（`v9 → v13`）；`v1.1.8` 自动补齐 `009`–`013` 与 ClickHouse `002`，**严禁重跑初装或清卷** |
+| **第一次安装** | [快速安装指南](docs/operator/quickstart.md) · [选部署路线](docs/operator/01-overview-and-server.md) | 准备 `x86_64` Linux + 5 个核心子域名（使用内置 MinIO 直传另配 `s3.<主域>`），按 `v1.2.7` 与 `SHA256SUMS` 校验下载（**忽略 Source code**） |
+| **已安装 Linketic（如 v1.2.6 / v1.2.5 / v1.2.4 / v1.2.3 / v1.2.2 / v1.2.1 / v1.2.0 / v1.1.9 / v1.1.8）** | [保留数据升级与回滚](docs/operator/12-upgrade-and-rollback.md) | 先核对运行版本并备份，`v1.2.6 → v1.2.7` 保持 Schema v13，无新增迁移。`v1.2.5 → v1.2.7` 会自动幂等执行 `012`–`013` 增量迁移（`v11 → v13`，前向迁移，若需回退 `v1.2.5` 请使用升级前 `.dump` 备份人工恢复）；`v1.2.4 → v1.2.7` 自动执行 `011`–`013`（`v10 → v13`）；`v1.1.9–v1.2.2 → v1.2.7` 自动执行 `010`–`013`（`v9 → v13`）；`v1.1.8` 自动补齐 `009`–`013` 与 ClickHouse `002`，**严禁重跑初装或清卷** |
 | **已经装好** | [配置与首次接管](docs/operator/05-config-and-admin-takeover.md) · [运营后台管理](docs/operator/06-admin-operations.md) | 先运行 `admin init` 创建首位超管，再登录 `https://admin.example.com` 检查状态 |
 
 ---
@@ -38,14 +38,14 @@
 - **依赖环境**：Docker 路线需 Docker Engine 24+ 与 Compose v2；原生路线需 `systemd`、PostgreSQL 16、Redis 7、ClickHouse 24.12 及 S3/R2/MinIO 私有桶。
 - **公网端口**：仅开放 `80/443` 与 SSH 管理端口；数据库、`18080–18084` 等内部端口均严禁暴露公网。
 
-## 版本下载（`v1.2.6`）
+## 版本下载（`v1.2.7`）
 
-请在官方 Release 页面下载固定版本 `v1.2.6` 的正式发行包并核对 `SHA256SUMS`（**勿下载 GitHub 自动生成的 `Source code (zip/tar.gz)` 用于生产部署**）：
+请在官方 Release 页面下载固定版本 `v1.2.7` 的正式发行包并核对 `SHA256SUMS`（**勿下载 GitHub 自动生成的 `Source code (zip/tar.gz)` 用于生产部署**）：
 
-- `linketic-v1.2.6-linux-amd64.tar.gz`（原生安装/升级包）
-- `linketic-v1.2.6-docker-bundle.tar.gz`（Docker 三路线编排与反代模板包，扁平解压直接得 `bt/`、`linux/`、`1panel/`，含 `s3.conf` 与动态 SEO/GEO `www.conf` 模板）
-- `linketic-v1.2.6-docker-images-amd64.tar.gz`（Docker 预编译应用镜像归档，内置零 CRLF 门禁）
-- `Linketic-v1.2.6-operator-manual-zh.html`（稳定 ASCII 资产名，零外链、可搜索、一键复制、手机自适应单文件离线手册；下载全部资产后可直接执行 `sha256sum -c SHA256SUMS` 严格校验）
+- `linketic-v1.2.7-linux-amd64.tar.gz`（原生安装/升级包）
+- `linketic-v1.2.7-docker-bundle.tar.gz`（Docker 三路线编排与反代模板包，扁平解压直接得 `bt/`、`linux/`、`1panel/`，含 `s3.conf` 与动态 SEO/GEO `www.conf` 模板）
+- `linketic-v1.2.7-docker-images-amd64.tar.gz`（Docker 预编译应用镜像归档，内置零 CRLF 门禁）
+- `Linketic-v1.2.7-operator-manual-zh.html`（稳定 ASCII 资产名，零外链、可搜索、一键复制、手机自适应单文件离线手册；下载全部资产后可直接执行 `sha256sum -c SHA256SUMS` 严格校验）
 - `SHA256SUMS`（官方 SHA-256 校验清单）
 
 ## 快速安装
@@ -57,7 +57,7 @@
   ```
 - **Docker 路线（无面板 Linux）**：
   ```bash
-  docker load -i linketic-v1.2.6-docker-images-amd64.tar.gz
+  docker load -i linketic-v1.2.7-docker-images-amd64.tar.gz
   cd linux && bash ./docker-ctl.sh init-env --domain example.com && bash ./docker-ctl.sh check
   USE_GATEWAY=1 bash ./docker-ctl.sh up && bash ./docker-ctl.sh admin-init
   ```
@@ -79,6 +79,10 @@
 - 离线打包命令：`node scripts/build-operator-manual.mjs`（输出到 `dist/manual/`）
 
 ## 许可与使用说明
+
+[软件权利说明](LICENSE) · [版权与来源](COPYRIGHT) · [随附声明](NOTICE) · [第三方清单](THIRD-PARTY-NOTICES.md) · [名称与标识](TRADEMARK-POLICY.md) · [商业使用范围](COMMERCIAL-LICENSE.md)
+
+开发者请参阅[源码留存与发行复核](docs/rights-workflow.md)。私有保全档案不得放入本仓库、公开 CI 日志或发布附件。
 
 本仓库**未附带已授权的开放源码许可证**。仓库可见性不代表授予开源再分发或商业使用许可，未经所有者明确书面授权不得擅自修改许可条款或对外再分发。
 
@@ -120,7 +124,7 @@
 | --- | --- |
 | [abuse](product/legal/abuse.md) | abuse_contact、abuse_url、appeal_url、effective_date、operator、regional_notice、version |
 | [aup](product/legal/aup.md) | abuse_url、appeal_url、effective_date、limits_url、operator、version |
-| [billing](product/legal/billing.md) | billing_contact、downgrade_terms、effective_date、operator、pricing_url、refund_rules、version |
+| [billing](product/legal/billing.md) | billing_contact、downgrade_terms、effective_date、operator、pricing_url、refund_rules、refund_window、version |
 | [cookies](product/legal/cookies.md) | cookie_inventory、effective_date、operator、preferences_url、privacy_contact、version |
 | [dpa](product/legal/dpa.md) | audit_terms、contract_reference、customer、effective_date、incident_terms、operator、processing_schedule、vendor_register、version |
 | [privacy](product/legal/privacy.md) | address、children_terms、effective_date、operator、privacy_contact、purpose_basis_table、rights_process、vendor_register、version |

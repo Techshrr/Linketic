@@ -167,6 +167,15 @@ func TestTicketLifecycleWorkerEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// 读取异常不可退回默认提醒或关单，恢复配置后仍须处理同一批工单。
+	if _, err := pool.Exec(ctx, `UPDATE system_settings SET value=jsonb_set(value,'{tickets_auto_close_enabled}','"wrong"'::jsonb) WHERE key=$1`, settings.KeyOperations); err != nil {
+		t.Fatal(err)
+	}
+	if r, c, err := worker.ProcessOnce(ctx); err == nil || r != 0 || c != 0 {
+		t.Fatalf("无效配置仍处理工单: %d %d %v", r, c, err)
+	}
+	saveOps(true, 7, true, 48, true)
+
 	// 第 1 轮：仅提醒 tRemind、自动关闭 tClose
 	reminded, closed, err := worker.ProcessOnce(ctx)
 	if err != nil {

@@ -854,6 +854,8 @@ function RegisterPage() {
   const termsRef = useRef<HTMLInputElement | null>(null);
   const idemKeyRef = useRef<string>(createIdempotencyKey());
   const syncingVerifiedRef = useRef(false);
+  // 验证凭据只消费一次。会话暂时不可读时，下一轮只刷新会话。
+  const verifiedSessionRef = useRef<{ token: string; workspaces?: WorkspaceItem[] } | null>(null);
   const registrationClosed = meta?.allow_registration === false;
   const minPwLen = Math.max(8, Math.min(32, meta?.min_password_length ?? 8));
 
@@ -908,10 +910,14 @@ function RegisterPage() {
     const completeVerifiedSync = async (fallbackWorkspaces?: WorkspaceItem[]) => {
       if (syncingVerifiedRef.current || cancelled) return;
       syncingVerifiedRef.current = true;
-      clearPendingVerifyState();
       try {
         const authState = await refreshAuth();
         if (cancelled) return;
+        if (!authState.user) {
+          syncingVerifiedRef.current = false;
+          return;
+        }
+        clearPendingVerifyState();
         toast.ok("邮箱已在其他设备激活，正在进入控制台…");
         const targetWorkspaces =
           authState.workspaces.length > 0
@@ -936,9 +942,14 @@ function RegisterPage() {
       }
       inFlight = true;
       try {
+        if (verifiedSessionRef.current?.token === pendingVerify.watchToken) {
+          await completeVerifiedSync(verifiedSessionRef.current.workspaces);
+          return;
+        }
         const res = await checkEmailVerifyStatus(pendingVerify.watchToken);
         if (cancelled) return;
         if (res.status === "verified") {
+          verifiedSessionRef.current = { token: pendingVerify.watchToken, workspaces: res.workspaces };
           await completeVerifiedSync(res.workspaces);
           return;
         }
@@ -996,6 +1007,7 @@ function RegisterPage() {
 
     return () => {
       cancelled = true;
+      syncingVerifiedRef.current = false;
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       try {

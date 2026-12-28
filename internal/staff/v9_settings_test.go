@@ -252,17 +252,53 @@ func TestV9OverviewAndSystemSettings(t *testing.T) {
 	svc.HandleUpdateLegalSettings(recLegalVars, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/legal", map[string]any{
 		"operator":        "测试运营主体有限公司",
 		"effective_date":  "2026-12-26",
-		"version":         testDocVer,
-		"privacy_contact": "privacy@example.com",
+		"version":         "v0.9",
+		"privacy_contact": "privacy@linketic.test",
 	}, pSuper, nil))
 	if recLegalVars.Code != http.StatusOK {
 		t.Fatalf("更新法律主体变量失败: %d %s", recLegalVars.Code, recLegalVars.Body.String())
 	}
+	// 模拟本次校验上线前已经发布的历史快照，草稿不能覆盖官网当前正文。
+	oldVer := testDocVer + "-old"
+	oldID := id.NewV7()
+	if _, err := pool.Exec(ctx, `INSERT INTO legal_versions (id,document,version,digest,content_key,title,rendered_markdown,is_immutable,effective_at) VALUES ($1,'privacy',$2,$3,$4,'隐私政策','联系 old@example.org',true,now())`, oldID, oldVer, strings.Repeat("a", 64), "legal:privacy:"+oldVer); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = pool.Exec(ctx, `DELETE FROM legal_versions WHERE id=$1`, oldID) }()
+	checkWarning := func(want bool) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		svc.HandleGetLegalSettings(rec, reqWithStaff(http.MethodGet, "/api/v1/staff/settings/legal", nil, pSuper, nil))
+		var response struct {
+			Warnings map[string]string `json:"published_warnings"`
+		}
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &response) != nil || response.Warnings == nil {
+			t.Fatalf("读取快照检查失败: %d", rec.Code)
+		}
+		msg := response.Warnings["privacy"]
+		if want && (!strings.Contains(msg, oldVer) || !strings.Contains(msg, "示例邮箱")) || !want && msg != "" {
+			t.Fatalf("快照告警错误: %q", msg)
+		}
+	}
+	recDraft := httptest.NewRecorder()
+	svc.HandleUpdateLegalDoc(recDraft, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/legal/docs/privacy", map[string]any{"title": "隐私政策", "version": testDocVer, "markdown": "联系 support@example.com", "published": false}, pSuper, map[string]string{"slug": "privacy"}))
+	if recDraft.Code != 200 {
+		t.Fatalf("未允许保存草稿: %d", recDraft.Code)
+	}
+	checkWarning(true)
+	recExample := httptest.NewRecorder()
+	svc.HandleUpdateLegalDoc(recExample, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/legal/docs/privacy", map[string]any{
+		"title": "隐私政策", "markdown": "联系 support@example.com", "version": testDocVer, "published": true,
+	}, pSuper, map[string]string{"slug": "privacy"}))
+	if recExample.Code != http.StatusBadRequest || !strings.Contains(recExample.Body.String(), "示例邮箱") {
+		t.Fatalf("示例邮箱未被拦截: %s", recExample.Body.String())
+	}
+	checkWarning(true)
 	recDocPub := httptest.NewRecorder()
 	svc.HandleUpdateLegalDoc(recDocPub, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/legal/docs/privacy", map[string]any{
 		"title":     "隐私政策（V9测试）",
 		"version":   testDocVer,
-		"markdown":  "## 一、运营主体\n\n本服务由 {{operator}} 提供，联系邮箱 {{privacy_contact}}。",
+		"markdown":  "## 一、运营主体\n\n本服务由 {{operator}} 提供，联系邮箱 {{privacy_contact}}。版本 {{version}}。",
 		"published": true,
 	}, pSuper, map[string]string{"slug": "privacy"}))
 	if recDocPub.Code != http.StatusOK || !strings.Contains(recDocPub.Body.String(), "测试运营主体有限公司") {
@@ -275,8 +311,13 @@ func TestV9OverviewAndSystemSettings(t *testing.T) {
 	}
 	recPublic := httptest.NewRecorder()
 	svc.HandlePublicLegalDoc(recPublic, reqWithUser(http.MethodGet, "/api/v1/legal/public/privacy", nil, reqPrincipalEmpty(), "", nil, map[string]string{"slug": "privacy"}))
-	if recPublic.Code != http.StatusOK || !strings.Contains(recPublic.Body.String(), `"published":true`) || !strings.Contains(recPublic.Body.String(), "测试运营主体有限公司") {
+	if !strings.Contains(recPublic.Body.String(), "版本 "+testDocVer+"。") || recPublic.Code != http.StatusOK || !strings.Contains(recPublic.Body.String(), `"published":true`) || !strings.Contains(recPublic.Body.String(), "测试运营主体有限公司") {
 		t.Fatalf("公开法律文档接口返回异常: %d %s", recPublic.Code, recPublic.Body.String())
+	}
+	checkWarning(false)
+	var oldText string
+	if err := pool.QueryRow(ctx, `SELECT rendered_markdown FROM legal_versions WHERE id=$1`, oldID).Scan(&oldText); err != nil || oldText != "联系 old@example.org" {
+		t.Fatalf("历史快照未保留: %v", err)
 	}
 	// 7.1 未解析 {{...}} 占位符禁止正式发布 (400 unresolved_legal_tokens)
 	recUnres := httptest.NewRecorder()
