@@ -118,8 +118,9 @@ func TestHandleCheckEmailVerifyStatus_NoRedisAndStrictJSON(t *testing.T) {
 func TestVerifyWatch_CrossDeviceSyncAndAntiEnumeration(t *testing.T) {
 	dsn := strings.TrimSpace(os.Getenv("POSTGRES_DSN"))
 	redisAddr := strings.TrimSpace(os.Getenv("REDIS_ADDR"))
-	if dsn == "" || redisAddr == "" {
-		t.Skip("跳过跨设备邮箱激活同步集成测试：需设置 POSTGRES_DSN（含 linketic_test）与 REDIS_ADDR")
+	redisURL := strings.TrimSpace(os.Getenv("REDIS_URL"))
+	if dsn == "" || (redisAddr == "" && redisURL == "") {
+		t.Skip("跳过跨设备邮箱激活同步集成测试：需设置 POSTGRES_DSN（含 linketic_test）与 REDIS_URL/REDIS_ADDR")
 	}
 	if !strings.Contains(dsn, "linketic_test") {
 		t.Fatalf("安全拦截：仅允许 linketic_test 库，当前 DSN=%q", dsn)
@@ -132,7 +133,16 @@ func TestVerifyWatch_CrossDeviceSyncAndAntiEnumeration(t *testing.T) {
 	}
 	t.Cleanup(pool.Close)
 
-	rdb := goredis.NewClient(&goredis.Options{Addr: redisAddr})
+	var rdb *goredis.Client
+	if redisURL != "" {
+		opt, parseErr := goredis.ParseURL(redisURL)
+		if parseErr != nil {
+			t.Fatalf("解析 REDIS_URL 失败: %v", parseErr)
+		}
+		rdb = goredis.NewClient(opt)
+	} else {
+		rdb = goredis.NewClient(&goredis.Options{Addr: redisAddr})
+	}
 	if err := rdb.Ping(ctx).Err(); err != nil {
 		t.Fatalf("连接测试 Redis 失败: %v", err)
 	}
