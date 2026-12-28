@@ -101,7 +101,9 @@ func (w *Worker) HandleOutbox(ctx context.Context, rec outbox.Record) error {
 	}
 
 	// 对可选通知模板，若收件人对应注册用户则复核其最新 notification_preferences
-	if isOptional {
+	// 例外：welcome 属于账号激活后的一次性欢迎邮件，默认未开启 product_updates 时不得拦截，
+	// 但仍保留 product_updates 退订链接与 RFC 8058 一键退订头，且仍受 suppressions 约束。
+	if isOptional && p.TemplateKey != "welcome" {
 		var userID uuid.UUID
 		uErr := w.Pool.QueryRow(ctx, `
 			SELECT user_id

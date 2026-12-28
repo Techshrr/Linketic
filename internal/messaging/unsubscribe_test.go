@@ -198,6 +198,40 @@ func TestUnsubscribeHandlerAndWorkerEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// 1.5 新注册用户（无 notification_preferences 记录）触发一次性 welcome 邮件：
+	// 不得被默认未开启的 product_updates 偏好拦截，且必须注入退订链接与一键退订头。
+	{
+		welcomeCap := &captureSender{}
+		welcomeWorker := &Worker{Pool: pool, Sender: welcomeCap, Cipher: cip, AppOrigin: "https://app.linketic.example", UnsubscribeSecret: secret}
+		mid := id.NewV7()
+		mailIDs = append(mailIDs, mid.String())
+		aad := "mail:" + mid.String()
+		ct, _ := cip.Encrypt([]byte(regEmail), []byte(aad))
+		pl, _ := json.Marshal(MailPayload{
+			TemplateKey:     "welcome",
+			MailID:          mid.String(),
+			RecipientCipher: base64.StdEncoding.EncodeToString(ct),
+			RecipientDigest: base64.StdEncoding.EncodeToString(regDigest),
+			AAD:             aad,
+			ActionURL:       "https://app.linketic.example/console",
+			Vars:            map[string]string{"name": "退订测试"},
+		})
+		if err := welcomeWorker.HandleOutbox(ctx, outbox.Record{
+			ID:          id.NewV7(),
+			Topic:       "mail.send",
+			BusinessKey: "unsub-welcome-" + mid.String(),
+			Payload:     pl,
+		}); err != nil {
+			t.Fatalf("HandleOutbox(welcome) 失败: %v", err)
+		}
+		if len(welcomeCap.msgs) != 1 || welcomeCap.msgs[0].TemplateKey != "welcome" {
+			t.Fatalf("新注册用户无 notification_preferences 时必须收到一次性 welcome 邮件，实际 msgs=%+v", welcomeCap.msgs)
+		}
+		if welcomeCap.msgs[0].UnsubscribeURL == "" || welcomeCap.msgs[0].OneClickUnsubscribeURL == "" {
+			t.Fatalf("welcome 邮件必须注入退订链接与一键退订头，实际 msg=%+v", welcomeCap.msgs[0])
+		}
+	}
+
 	// 2. 已注册用户通过 RFC 8058 One-Click 退订 ticket_updates
 	tokTicket := SignUnsubscribeToken(secret, regDigest, UnsubscribeCategoryTicketUpdates, time.Now().UTC())
 	formReq := httptest.NewRequest(
