@@ -775,9 +775,16 @@ func (s *Service) HandleGetPaymentSettings(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	v, sec, ver, ts := s.Settings.LoadPayments(r.Context())
+	rt := s.Settings.EffectivePayments(r.Context())
+	enabledMethods := rt.EnabledMethods
+	if enabledMethods == nil {
+		enabledMethods = []string{}
+	}
+	appOrigin := strings.TrimRight(s.Config.AppOrigin, "/")
 	resp := map[string]any{
 		"billing_mode":              v.BillingMode,
 		"allow_paid_checkout":       v.AllowPaidCheckout,
+		"stripe_enabled":            v.StripeEnabled,
 		"stripe_publishable_key":    v.StripePublishableKey,
 		"has_stripe_secret_key":     sec.StripeSecretKey != "",
 		"has_stripe_webhook_secret": sec.StripeWebhookSecret != "",
@@ -785,12 +792,25 @@ func (s *Service) HandleGetPaymentSettings(w http.ResponseWriter, r *http.Reques
 		"stripe_price_map":          v.StripePriceMap,
 		"alipay_enabled":            v.AlipayEnabled,
 		"alipay_app_id":             v.AlipayAppID,
+		"alipay_gateway_url":        v.AlipayGatewayURL,
 		"has_alipay_private_key":    sec.AlipayPrivateKey != "",
+		"has_alipay_public_key":     sec.AlipayPublicKey != "",
+		"alipay_notify_url":         appOrigin + "/callbacks/alipay",
 		"wechat_enabled":            v.WechatEnabled,
 		"wechat_mch_id":             v.WechatMchID,
 		"wechat_app_id":             v.WechatAppID,
+		"wechat_mch_serial_no":      v.WechatMchSerialNo,
+		"has_wechat_private_key":    sec.WechatPrivateKey != "",
 		"has_wechat_api_v3_key":     sec.WechatAPIV3Key != "",
-		"webhook_url":               strings.TrimRight(s.Config.AppOrigin, "/") + "/callbacks/stripe",
+		"wechat_public_key_id":      v.WechatPublicKeyID,
+		"has_wechat_public_key":     sec.WechatPublicKey != "",
+		"wechat_api_base_url":       v.WechatAPIBaseURL,
+		"wechat_notify_url":         appOrigin + "/callbacks/wechat",
+		"enabled_payment_methods":   enabledMethods,
+		"alipay_ready":              rt.AlipayReady,
+		"wechat_ready":              rt.WechatReady,
+		"stripe_ready":              rt.StripeReady,
+		"webhook_url":               appOrigin + "/callbacks/stripe",
 		"version":                   ver,
 		"runtime_meta":              s.Settings.BuildModuleRuntimeMeta(r.Context(), settings.KeyPayments),
 	}
@@ -803,6 +823,7 @@ func (s *Service) HandleGetPaymentSettings(w http.ResponseWriter, r *http.Reques
 type updatePaymentSettingsInput struct {
 	BillingMode              string            `json:"billing_mode"`
 	AllowPaidCheckout        bool              `json:"allow_paid_checkout"`
+	StripeEnabled            *bool             `json:"stripe_enabled,omitempty"`
 	StripePublishableKey     string            `json:"stripe_publishable_key"`
 	StripeSecretKey          *string           `json:"stripe_secret_key,omitempty"`
 	ClearStripeSecretKey     bool              `json:"clear_stripe_secret_key,omitempty"`
@@ -812,13 +833,23 @@ type updatePaymentSettingsInput struct {
 	StripePriceMap           map[string]string `json:"stripe_price_map"`
 	AlipayEnabled            bool              `json:"alipay_enabled"`
 	AlipayAppID              string            `json:"alipay_app_id"`
+	AlipayGatewayURL         string            `json:"alipay_gateway_url"`
 	AlipayPrivateKey         *string           `json:"alipay_private_key,omitempty"`
 	ClearAlipayPrivateKey    bool              `json:"clear_alipay_private_key,omitempty"`
+	AlipayPublicKey          *string           `json:"alipay_public_key,omitempty"`
+	ClearAlipayPublicKey     bool              `json:"clear_alipay_public_key,omitempty"`
 	WechatEnabled            bool              `json:"wechat_enabled"`
 	WechatMchID              string            `json:"wechat_mch_id"`
 	WechatAppID              string            `json:"wechat_app_id"`
+	WechatMchSerialNo        string            `json:"wechat_mch_serial_no"`
+	WechatPrivateKey         *string           `json:"wechat_private_key,omitempty"`
+	ClearWechatPrivateKey    bool              `json:"clear_wechat_private_key,omitempty"`
 	WechatAPIV3Key           *string           `json:"wechat_api_v3_key,omitempty"`
 	ClearWechatAPIV3Key      bool              `json:"clear_wechat_api_v3_key,omitempty"`
+	WechatPublicKeyID        string            `json:"wechat_public_key_id"`
+	WechatPublicKey          *string           `json:"wechat_public_key,omitempty"`
+	ClearWechatPublicKey     bool              `json:"clear_wechat_public_key,omitempty"`
+	WechatAPIBaseURL         string            `json:"wechat_api_base_url"`
 }
 
 func (s *Service) HandleUpdatePaymentSettings(w http.ResponseWriter, r *http.Request) {
@@ -831,22 +862,52 @@ func (s *Service) HandleUpdatePaymentSettings(w http.ResponseWriter, r *http.Req
 		httpapi.WriteBadRequest(w, r, "支付设置参数无效："+err.Error(), nil)
 		return
 	}
+	curVal, curSec, _, _ := s.Settings.LoadPayments(r.Context())
+	stripeEnabled := curVal.StripeEnabled
+	if input.StripeEnabled != nil {
+		stripeEnabled = *input.StripeEnabled
+	} else if !stripeEnabled {
+		// 兼容旧客户端未传 stripe_enabled 字段且刚写入或已存在 Stripe 密钥的场景
+		incoming := input.StripeSecretKey != nil && strings.TrimSpace(*input.StripeSecretKey) != ""
+		if !input.ClearStripeSecretKey && (incoming || strings.TrimSpace(curSec.StripeSecretKey) != "") {
+			stripeEnabled = true
+		}
+	}
 	v := settings.PaymentsValue{
 		BillingMode:          input.BillingMode,
 		AllowPaidCheckout:    input.AllowPaidCheckout,
+		StripeEnabled:        stripeEnabled,
 		StripePublishableKey: strings.TrimSpace(input.StripePublishableKey),
 		StripeAPIBaseURL:     strings.TrimSpace(input.StripeAPIBaseURL),
 		StripePriceMap:       input.StripePriceMap,
 		AlipayEnabled:        input.AlipayEnabled,
 		AlipayAppID:          strings.TrimSpace(input.AlipayAppID),
+		AlipayGatewayURL:     strings.TrimSpace(input.AlipayGatewayURL),
 		WechatEnabled:        input.WechatEnabled,
 		WechatMchID:          strings.TrimSpace(input.WechatMchID),
 		WechatAppID:          strings.TrimSpace(input.WechatAppID),
+		WechatMchSerialNo:    strings.TrimSpace(input.WechatMchSerialNo),
+		WechatPublicKeyID:    strings.TrimSpace(input.WechatPublicKeyID),
+		WechatAPIBaseURL:     strings.TrimSpace(input.WechatAPIBaseURL),
 	}
-	ver, _, err := s.Settings.SavePayments(
+	ver, _, err := s.Settings.SavePaymentsWithSecrets(
 		r.Context(), v,
-		input.StripeSecretKey, input.StripeWebhookSecret, input.AlipayPrivateKey, input.WechatAPIV3Key,
-		input.ClearStripeSecretKey, input.ClearStripeWebhookSecret, input.ClearAlipayPrivateKey, input.ClearWechatAPIV3Key,
+		settings.PaymentsSecretPatch{
+			StripeSecretKey:       input.StripeSecretKey,
+			ClearStripeSecretKey:  input.ClearStripeSecretKey,
+			StripeWebhookSecret:   input.StripeWebhookSecret,
+			ClearStripeWebhook:    input.ClearStripeWebhookSecret,
+			AlipayPrivateKey:      input.AlipayPrivateKey,
+			ClearAlipayPrivateKey: input.ClearAlipayPrivateKey,
+			AlipayPublicKey:       input.AlipayPublicKey,
+			ClearAlipayPublicKey:  input.ClearAlipayPublicKey,
+			WechatAPIV3Key:        input.WechatAPIV3Key,
+			ClearWechatAPIV3Key:   input.ClearWechatAPIV3Key,
+			WechatPrivateKey:      input.WechatPrivateKey,
+			ClearWechatPrivateKey: input.ClearWechatPrivateKey,
+			WechatPublicKey:       input.WechatPublicKey,
+			ClearWechatPublicKey:  input.ClearWechatPublicKey,
+		},
 		&p.StaffID,
 	)
 	if err != nil {
@@ -857,6 +918,7 @@ func (s *Service) HandleUpdatePaymentSettings(w http.ResponseWriter, r *http.Req
 		map[string]any{
 			"billing_mode":         v.BillingMode,
 			"allow_paid_checkout":  v.AllowPaidCheckout,
+			"stripe_enabled":       v.StripeEnabled,
 			"alipay_enabled":       v.AlipayEnabled,
 			"wechat_enabled":       v.WechatEnabled,
 			"version":              ver,

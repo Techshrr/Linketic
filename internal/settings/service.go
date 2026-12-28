@@ -168,18 +168,23 @@ type MailSecrets struct {
 	SESSecretAccessKey string `json:"ses_secret_access_key,omitempty"`
 }
 
-// PaymentsValue 为支付网关非敏感配置。
+// PaymentsValue 为支付网关非敏感配置（支持 Stripe、支付宝与微信支付 v3 平级多渠道）。
 type PaymentsValue struct {
-	BillingMode          string            `json:"billing_mode"` // stripe | sandbox | disabled
+	BillingMode          string            `json:"billing_mode"` // live | stripe（兼容） | sandbox | fixture | disabled
 	AllowPaidCheckout    bool              `json:"allow_paid_checkout"`
+	StripeEnabled        bool              `json:"stripe_enabled"`
 	StripePublishableKey string            `json:"stripe_publishable_key"`
 	StripeAPIBaseURL     string            `json:"stripe_api_base_url"`
 	StripePriceMap       map[string]string `json:"stripe_price_map"`
 	AlipayEnabled        bool              `json:"alipay_enabled"`
 	AlipayAppID          string            `json:"alipay_app_id"`
+	AlipayGatewayURL     string            `json:"alipay_gateway_url"`
 	WechatEnabled        bool              `json:"wechat_enabled"`
 	WechatMchID          string            `json:"wechat_mch_id"`
 	WechatAppID          string            `json:"wechat_app_id"`
+	WechatMchSerialNo    string            `json:"wechat_mch_serial_no"`
+	WechatPublicKeyID    string            `json:"wechat_public_key_id"`
+	WechatAPIBaseURL     string            `json:"wechat_api_base_url"`
 }
 
 // PaymentsSecrets 为加密落库的支付密钥。
@@ -187,7 +192,28 @@ type PaymentsSecrets struct {
 	StripeSecretKey     string `json:"stripe_secret_key,omitempty"`
 	StripeWebhookSecret string `json:"stripe_webhook_secret,omitempty"`
 	AlipayPrivateKey    string `json:"alipay_private_key,omitempty"`
+	AlipayPublicKey     string `json:"alipay_public_key,omitempty"`
 	WechatAPIV3Key      string `json:"wechat_api_v3_key,omitempty"`
+	WechatPrivateKey    string `json:"wechat_private_key,omitempty"`
+	WechatPublicKey     string `json:"wechat_public_key,omitempty"`
+}
+
+// PaymentsSecretPatch 描述更新支付设置时的可选密钥变更与显式清空标志。
+type PaymentsSecretPatch struct {
+	StripeSecretKey       *string
+	ClearStripeSecretKey  bool
+	StripeWebhookSecret   *string
+	ClearStripeWebhook    bool
+	AlipayPrivateKey      *string
+	ClearAlipayPrivateKey bool
+	AlipayPublicKey       *string
+	ClearAlipayPublicKey  bool
+	WechatAPIV3Key        *string
+	ClearWechatAPIV3Key   bool
+	WechatPrivateKey      *string
+	ClearWechatPrivateKey bool
+	WechatPublicKey       *string
+	ClearWechatPublicKey  bool
 }
 
 // LegalValue 为法律主体参数变量（用于动态替换 {{token}} 占位符）。
@@ -439,30 +465,37 @@ func (s *Service) RuntimeMeta(ctx context.Context) map[string]any {
 		githubEnabled = g.GitHubEnabled
 	}
 	payRT := s.EffectivePayments(ctx)
+	enabledPayMethods := payRT.EnabledMethods
+	if enabledPayMethods == nil {
+		enabledPayMethods = []string{}
+	}
 	meta := map[string]any{
-		"region":                 s.Config.Region,
-		"version":                version.Version,
-		"stage":                  version.Stage(),
-		"deploy_mode":            version.DeployMode(),
-		"brand_name":             g.BrandName,
-		"subtitle":               g.Subtitle,
-		"icp_number":             g.ICPNumber,
-		"public_security_beian":  g.PublicSecurityBeian,
-		"announcement_enabled":   g.AnnouncementEnabled,
-		"announcement_text":      g.AnnouncementText,
-		"announcement_url":       g.AnnouncementURL,
-		"maintenance_mode":       g.MaintenanceMode,
-		"maintenance_message":    g.MaintenanceMessage,
-		"tickets_enabled":        ops.TicketsEnabled,
-		"allow_registration":     g.AllowRegistration,
-		"min_password_length":    g.MinPasswordLength,
-		"auth_mode":              g.AuthMode,
-		"google_enabled":         googleEnabled,
-		"github_enabled":         githubEnabled,
-		"enable_google_onetap":   g.EnableGoogleOneTap && googleEnabled && hasGoogleCred,
-		"billing_mode":           payRT.BillingMode,
-		"billing_effective_mode": payRT.EffectiveMode,
-		"allow_paid_checkout":    payRT.EffectiveAllowPaid,
+		"region":                  s.Config.Region,
+		"version":                 version.Version,
+		"stage":                   version.Stage(),
+		"deploy_mode":             version.DeployMode(),
+		"brand_name":              g.BrandName,
+		"subtitle":                g.Subtitle,
+		"support_email":           g.SupportEmail,
+		"abuse_email":             g.AbuseEmail,
+		"icp_number":              g.ICPNumber,
+		"public_security_beian":   g.PublicSecurityBeian,
+		"announcement_enabled":    g.AnnouncementEnabled,
+		"announcement_text":       g.AnnouncementText,
+		"announcement_url":        g.AnnouncementURL,
+		"maintenance_mode":        g.MaintenanceMode,
+		"maintenance_message":     g.MaintenanceMessage,
+		"tickets_enabled":         ops.TicketsEnabled,
+		"allow_registration":      g.AllowRegistration,
+		"min_password_length":     g.MinPasswordLength,
+		"auth_mode":               g.AuthMode,
+		"google_enabled":          googleEnabled,
+		"github_enabled":          githubEnabled,
+		"enable_google_onetap":    g.EnableGoogleOneTap && googleEnabled && hasGoogleCred,
+		"billing_mode":            payRT.BillingMode,
+		"billing_effective_mode":  payRT.EffectiveMode,
+		"allow_paid_checkout":     payRT.EffectiveAllowPaid,
+		"enabled_payment_methods": enabledPayMethods,
 		"env_guards": map[string]bool{
 			"allow_real_email":        s.Config.AllowRealEmail,
 			"allow_external_publish":  s.Config.AllowExternalPublish,
@@ -828,6 +861,7 @@ func (s *Service) defaultPayments() (PaymentsValue, PaymentsSecrets) {
 	v := PaymentsValue{
 		BillingMode:       nonEmpty(strings.ToLower(s.Config.BillingMode), "fixture"),
 		AllowPaidCheckout: s.Config.AllowPaidCheckout,
+		StripeEnabled:     strings.TrimSpace(s.Config.StripeSecretKey) != "",
 		StripeAPIBaseURL:  s.Config.StripeAPIBaseURL,
 		StripePriceMap:    priceMap,
 	}
@@ -838,13 +872,19 @@ func (s *Service) defaultPayments() (PaymentsValue, PaymentsSecrets) {
 	return v, sec
 }
 
-// LoadPayments 读取支付设置。
+// LoadPayments 读取支付设置（向后兼容旧版不含 stripe_enabled 字段的 JSON）。
 func (s *Service) LoadPayments(ctx context.Context) (PaymentsValue, PaymentsSecrets, int, *time.Time) {
 	v, sec := s.defaultPayments()
 	valBytes, secBytes, ver, ts, exists, err := s.loadRow(ctx, KeyPayments)
 	if err == nil && exists {
+		var rawMap map[string]json.RawMessage
+		_ = json.Unmarshal(valBytes, &rawMap)
 		_ = json.Unmarshal(valBytes, &v)
 		s.decryptSecrets(KeyPayments, secBytes, &sec)
+		// 向后兼容：历史 JSON 未显式写入 stripe_enabled 字段时，若已配置 StripeSecretKey 则默认视为启用
+		if _, hasFlag := rawMap["stripe_enabled"]; !hasFlag {
+			v.StripeEnabled = strings.TrimSpace(sec.StripeSecretKey) != ""
+		}
 	}
 	if v.StripePriceMap == nil {
 		v.StripePriceMap = map[string]string{}
@@ -858,40 +898,69 @@ func (s *Service) EffectiveBillingMode(ctx context.Context) string {
 	return nonEmpty(v.BillingMode, "fixture")
 }
 
-// SavePayments 保存支付设置（空密钥保留原密文，clear_* 清空）。
-func (s *Service) SavePayments(ctx context.Context, v PaymentsValue, stripeSecret, stripeWebhook, alipayKey, wechatKey *string, clearStripeSecret, clearStripeWebhook, clearAlipayKey, clearWechatKey bool, actorID *uuid.UUID) (int, time.Time, error) {
+// SavePaymentsWithSecrets 保存支付设置（支持 Stripe/支付宝/微信平级三渠道密文与清空标志）。
+func (s *Service) SavePaymentsWithSecrets(ctx context.Context, v PaymentsValue, patch PaymentsSecretPatch, actorID *uuid.UUID) (int, time.Time, error) {
 	mode := strings.ToLower(strings.TrimSpace(v.BillingMode))
 	switch mode {
-	case "stripe", "sandbox", "fixture", "disabled":
+	case "live", "stripe", "sandbox", "fixture", "disabled":
 	default:
-		return 0, time.Time{}, errors.New("不支持的计费模式（仅支持 stripe / sandbox / disabled）")
+		return 0, time.Time{}, errors.New("不支持的计费模式（仅支持 live / stripe / sandbox / fixture / disabled）")
+	}
+	if mode == "fixture" && !s.Config.IsDevOrTest() {
+		return 0, time.Time{}, errors.New("非开发/测试环境禁止启用 fixture 计费模式")
 	}
 	v.BillingMode = mode
+	v.StripePublishableKey = strings.TrimSpace(v.StripePublishableKey)
+	v.StripeAPIBaseURL = strings.TrimSpace(v.StripeAPIBaseURL)
+	v.AlipayAppID = strings.TrimSpace(v.AlipayAppID)
+	v.AlipayGatewayURL = strings.TrimSpace(v.AlipayGatewayURL)
+	v.WechatMchID = strings.TrimSpace(v.WechatMchID)
+	v.WechatAppID = strings.TrimSpace(v.WechatAppID)
+	v.WechatMchSerialNo = strings.TrimSpace(v.WechatMchSerialNo)
+	v.WechatPublicKeyID = strings.TrimSpace(v.WechatPublicKeyID)
+	v.WechatAPIBaseURL = strings.TrimSpace(v.WechatAPIBaseURL)
 	if v.StripePriceMap == nil {
 		v.StripePriceMap = map[string]string{}
 	}
 	_, curSec, _, _ := s.LoadPayments(ctx)
-	if clearStripeSecret {
-		curSec.StripeSecretKey = ""
-	} else if stripeSecret != nil && strings.TrimSpace(*stripeSecret) != "" {
-		curSec.StripeSecretKey = strings.TrimSpace(*stripeSecret)
+	applySecretPatch := func(dst *string, val *string, clear bool) {
+		if clear {
+			*dst = ""
+		} else if val != nil && strings.TrimSpace(*val) != "" {
+			*dst = strings.TrimSpace(*val)
+		}
 	}
-	if clearStripeWebhook {
-		curSec.StripeWebhookSecret = ""
-	} else if stripeWebhook != nil && strings.TrimSpace(*stripeWebhook) != "" {
-		curSec.StripeWebhookSecret = strings.TrimSpace(*stripeWebhook)
-	}
-	if clearAlipayKey {
-		curSec.AlipayPrivateKey = ""
-	} else if alipayKey != nil && strings.TrimSpace(*alipayKey) != "" {
-		curSec.AlipayPrivateKey = strings.TrimSpace(*alipayKey)
-	}
-	if clearWechatKey {
-		curSec.WechatAPIV3Key = ""
-	} else if wechatKey != nil && strings.TrimSpace(*wechatKey) != "" {
-		curSec.WechatAPIV3Key = strings.TrimSpace(*wechatKey)
-	}
+	applySecretPatch(&curSec.StripeSecretKey, patch.StripeSecretKey, patch.ClearStripeSecretKey)
+	applySecretPatch(&curSec.StripeWebhookSecret, patch.StripeWebhookSecret, patch.ClearStripeWebhook)
+	applySecretPatch(&curSec.AlipayPrivateKey, patch.AlipayPrivateKey, patch.ClearAlipayPrivateKey)
+	applySecretPatch(&curSec.AlipayPublicKey, patch.AlipayPublicKey, patch.ClearAlipayPublicKey)
+	applySecretPatch(&curSec.WechatAPIV3Key, patch.WechatAPIV3Key, patch.ClearWechatAPIV3Key)
+	applySecretPatch(&curSec.WechatPrivateKey, patch.WechatPrivateKey, patch.ClearWechatPrivateKey)
+	applySecretPatch(&curSec.WechatPublicKey, patch.WechatPublicKey, patch.ClearWechatPublicKey)
 	return s.saveRow(ctx, KeyPayments, v, curSec, actorID)
+}
+
+// SavePayments 保存支付设置（向后兼容旧版 11 参数签名；空密钥保留原密文，clear_* 清空）。
+func (s *Service) SavePayments(ctx context.Context, v PaymentsValue, stripeSecret, stripeWebhook, alipayKey, wechatKey *string, clearStripeSecret, clearStripeWebhook, clearAlipayKey, clearWechatKey bool, actorID *uuid.UUID) (int, time.Time, error) {
+	// 旧版调用方未携带 stripe_enabled 字段：若为 stripe 模式且存在 Stripe 密钥，则默认保持启用
+	mode := strings.ToLower(strings.TrimSpace(v.BillingMode))
+	if mode == "stripe" && !v.StripeEnabled {
+		hasIncoming := stripeSecret != nil && strings.TrimSpace(*stripeSecret) != ""
+		_, curSec, _, _ := s.LoadPayments(ctx)
+		if !clearStripeSecret && (hasIncoming || strings.TrimSpace(curSec.StripeSecretKey) != "") {
+			v.StripeEnabled = true
+		}
+	}
+	return s.SavePaymentsWithSecrets(ctx, v, PaymentsSecretPatch{
+		StripeSecretKey:       stripeSecret,
+		ClearStripeSecretKey:  clearStripeSecret,
+		StripeWebhookSecret:   stripeWebhook,
+		ClearStripeWebhook:    clearStripeWebhook,
+		AlipayPrivateKey:      alipayKey,
+		ClearAlipayPrivateKey: clearAlipayKey,
+		WechatAPIV3Key:        wechatKey,
+		ClearWechatAPIV3Key:   clearWechatKey,
+	}, actorID)
 }
 
 // --- 4. Legal ---

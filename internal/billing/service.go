@@ -115,7 +115,11 @@ func (s *Service) effectivePayments(ctx context.Context) settings.PaymentsRuntim
 	case (mode == "fixture" || mode == "sandbox") && s.Config.IsDevOrTest():
 		rt.EffectiveMode = "sandbox"
 		rt.EffectiveAllowPaid = true
-	case mode == "stripe" && s.Config.AllowPaidCheckout && s.Stripe != nil:
+		rt.EnabledMethods = []string{"alipay", "wechat_pay", "card"}
+	case (mode == "live" || mode == "stripe") && s.Config.AllowPaidCheckout && s.Stripe != nil:
+		rt.StripeEnabled = true
+		rt.StripeReady = true
+		rt.EnabledMethods = []string{"card"}
 		rt.EffectiveMode = "live"
 		rt.EffectiveAllowPaid = true
 	default:
@@ -552,7 +556,8 @@ func (s *Service) HandleCheckout(w http.ResponseWriter, r *http.Request) {
 
 	var wsSlug string
 	_ = s.Pool.QueryRow(r.Context(), `SELECT slug FROM workspaces WHERE id = $1`, wid).Scan(&wsSlug)
-	billingURL := strings.TrimRight(s.Config.AppOrigin, "/") + "/w/" + wsSlug + "/billing"
+	appOrigin := strings.TrimRight(s.Config.AppOrigin, "/")
+	billingURL := appOrigin + "/w/" + wsSlug + "/billing"
 
 	rt := s.effectivePayments(r.Context())
 	if !rt.EffectiveAllowPaid || rt.EffectiveMode == "disabled" {
@@ -560,7 +565,136 @@ func (s *Service) HandleCheckout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	amountMinor, priceOK := resolveAuthoritativePrice(pricesBytes, cur, input.Period)
+	if !priceOK || amountMinor <= 0 {
+		httpapi.WriteBadRequest(w, r, "当前套餐/币种/周期未配置有效定价。", nil)
+		return
+	}
+
+	planLabel := fmt.Sprintf("Linketic %s 套餐（%s）", strings.ToUpper(tier), map[string]string{"month": "月付", "year": "年付"}[input.Period])
+
 	if rt.EffectiveMode == "live" {
+		// 1. 原生支付宝直连优先（method=alipay 且支付宝通道就绪）
+		if input.Method == "alipay" && rt.AlipayReady {
+			if cur != "CNY" {
+				httpapi.WriteBadRequest(w, r, "原生支付宝直连仅支持人民币（CNY）结算，请切换为 CNY 后重试。", nil)
+				return
+			}
+			aliCli, err := NewAlipayClient(rt.AlipayAppID, rt.AlipayPrivateKey, rt.AlipayPublicKey, rt.AlipayGatewayURL)
+			if err != nil {
+				httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "temporarily_unavailable",
+					"支付宝通道配置无效", "支付宝直连凭据校验失败，请联系管理员。", nil)
+				return
+			}
+			sessionRef := generateNativeOrderRef("lkali")
+			payURL, err := aliCli.CreatePagePayURL(AlipayPagePayParams{
+				OutTradeNo:  sessionRef,
+				AmountMinor: amountMinor,
+				Subject:     planLabel,
+				NotifyURL:   appOrigin + "/callbacks/alipay",
+				ReturnURL:   billingURL + "?checkout=success&session_ref=" + sessionRef,
+			})
+			if err != nil {
+				httpx.WriteProblem(w, r, http.StatusBadGateway, "provider_error", "创建支付宝订单失败", "支付宝支付链接生成失败，请稍后重试。", nil)
+				return
+			}
+			if _, err := s.Pool.Exec(r.Context(), `
+				INSERT INTO billing_checkout_sessions (
+					id, workspace_id, plan_id, provider, session_ref, mode, period, currency, method, amount_minor, status, created_by
+				) VALUES ($1,$2,$3,'alipay',$4,$5,$6,$7,'alipay',$8,'open',$9)
+			`, id.NewV7(), wid, planID, sessionRef, input.Mode, input.Period, cur, amountMinor, p.UserID); err != nil {
+				httpapi.WriteInternal(w, r)
+				return
+			}
+			_, _ = audit.Record(r.Context(), s.Pool, audit.Entry{
+				WorkspaceID: &wid, ActorKind: "user", ActorID: &p.UserID,
+				Event: "billing.checkout_created", ObjectKind: "workspace", ObjectID: &wid,
+				RequestID: logx.RequestIDFromContext(r.Context()),
+				Facts: map[string]any{
+					"tier": tier, "period": input.Period, "currency": cur,
+					"method": "alipay", "provider": "alipay", "mode": input.Mode,
+					"amount_minor": amountMinor, "session_ref": sessionRef, "sandbox": false,
+				},
+			})
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{
+				"url":          payURL,
+				"action_type":  "redirect",
+				"qr_code_url":  "",
+				"session_ref":  sessionRef,
+				"provider":     "alipay",
+				"amount_minor": amountMinor,
+				"currency":     cur,
+			})
+			return
+		}
+
+		// 2. 原生微信支付 v3 Native 扫码直连优先（method=wechat_pay 且微信通道就绪）
+		if input.Method == "wechat_pay" && rt.WechatReady {
+			if cur != "CNY" {
+				httpapi.WriteBadRequest(w, r, "原生微信支付仅支持人民币（CNY）结算，请切换为 CNY 后重试。", nil)
+				return
+			}
+			wxCli, err := NewWechatPayClient(WechatPayConfig{
+				MchID:       rt.WechatMchID,
+				AppID:       rt.WechatAppID,
+				MchSerialNo: rt.WechatMchSerialNo,
+				PrivateKey:  rt.WechatPrivateKey,
+				APIV3Key:    rt.WechatAPIV3Key,
+				PublicKeyID: rt.WechatPublicKeyID,
+				PublicKey:   rt.WechatPublicKey,
+				BaseURL:     rt.WechatAPIBaseURL,
+			})
+			if err != nil {
+				httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "temporarily_unavailable",
+					"微信支付通道配置无效", "微信支付 v3 凭据校验失败，请联系管理员。", nil)
+				return
+			}
+			sessionRef := generateNativeOrderRef("lkwx")
+			codeURL, err := wxCli.CreateNativeOrder(r.Context(), WechatNativeOrderParams{
+				OutTradeNo:  sessionRef,
+				Description: planLabel,
+				AmountMinor: amountMinor,
+				NotifyURL:   appOrigin + "/callbacks/wechat",
+			})
+			if err != nil {
+				httpx.WriteProblem(w, r, http.StatusBadGateway, "provider_error", "创建微信支付订单失败", "微信支付渠道暂时不可用，请稍后重试。", nil)
+				return
+			}
+			if _, err := s.Pool.Exec(r.Context(), `
+				INSERT INTO billing_checkout_sessions (
+					id, workspace_id, plan_id, provider, session_ref, mode, period, currency, method, amount_minor, code_url, status, created_by
+				) VALUES ($1,$2,$3,'wechat_pay',$4,$5,$6,$7,'wechat_pay',$8,$9,'open',$10)
+			`, id.NewV7(), wid, planID, sessionRef, input.Mode, input.Period, cur, amountMinor, codeURL, p.UserID); err != nil {
+				httpapi.WriteInternal(w, r)
+				return
+			}
+			_, _ = audit.Record(r.Context(), s.Pool, audit.Entry{
+				WorkspaceID: &wid, ActorKind: "user", ActorID: &p.UserID,
+				Event: "billing.checkout_created", ObjectKind: "workspace", ObjectID: &wid,
+				RequestID: logx.RequestIDFromContext(r.Context()),
+				Facts: map[string]any{
+					"tier": tier, "period": input.Period, "currency": cur,
+					"method": "wechat_pay", "provider": "wechat_pay", "mode": input.Mode,
+					"amount_minor": amountMinor, "session_ref": sessionRef, "sandbox": false,
+				},
+			})
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{
+				"url":          codeURL,
+				"action_type":  "qrcode",
+				"qr_code_url":  codeURL,
+				"session_ref":  sessionRef,
+				"provider":     "wechat_pay",
+				"amount_minor": amountMinor,
+				"currency":     cur,
+			})
+			return
+		}
+
+		// 3. 银行卡或未启用原生直连时的 Stripe 通道
+		if !rt.StripeReady {
+			httpapi.WriteBadRequest(w, r, "当前暂未启用所选支付通道，请改用其他已就绪的支付方式。", nil)
+			return
+		}
 		stripeCli, err := s.effectiveStripeClient(r.Context(), rt)
 		if err != nil || stripeCli == nil {
 			httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "temporarily_unavailable",
@@ -596,10 +730,10 @@ func (s *Service) HandleCheckout(w http.ResponseWriter, r *http.Request) {
 		if sessionID != "" {
 			_, _ = s.Pool.Exec(r.Context(), `
 				INSERT INTO billing_checkout_sessions (
-					id, workspace_id, plan_id, provider, session_ref, customer_ref, mode, period, currency, method, status, created_by
-				) VALUES ($1,$2,$3,'stripe',$4,$5,$6,$7,$8,$9,'open',$10)
+					id, workspace_id, plan_id, provider, session_ref, customer_ref, mode, period, currency, method, amount_minor, status, created_by
+				) VALUES ($1,$2,$3,'stripe',$4,$5,$6,$7,$8,$9,$10,'open',$11)
 				ON CONFLICT (session_ref) DO NOTHING
-			`, id.NewV7(), wid, planID, sessionID, custRef, input.Mode, input.Period, cur, input.Method, p.UserID)
+			`, id.NewV7(), wid, planID, sessionID, custRef, input.Mode, input.Period, cur, input.Method, amountMinor, p.UserID)
 		}
 		_, _ = audit.Record(r.Context(), s.Pool, audit.Entry{
 			WorkspaceID: &wid, ActorKind: "user", ActorID: &p.UserID,
@@ -607,11 +741,19 @@ func (s *Service) HandleCheckout(w http.ResponseWriter, r *http.Request) {
 			RequestID: logx.RequestIDFromContext(r.Context()),
 			Facts: map[string]any{
 				"tier": tier, "period": input.Period, "currency": cur,
-				"method": input.Method, "mode": input.Mode, "sandbox": false,
-				"session_ref": sessionID,
+				"method": input.Method, "provider": "stripe", "mode": input.Mode,
+				"amount_minor": amountMinor, "sandbox": false, "session_ref": sessionID,
 			},
 		})
-		httpx.WriteJSON(w, http.StatusOK, map[string]string{"url": checkoutURL})
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{
+			"url":          checkoutURL,
+			"action_type":  "redirect",
+			"qr_code_url":  "",
+			"session_ref":  sessionID,
+			"provider":     "stripe",
+			"amount_minor": amountMinor,
+			"currency":     cur,
+		})
 		return
 	}
 
@@ -622,18 +764,32 @@ func (s *Service) HandleCheckout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sessionRef := id.NewV7().String()
+	sandboxURL := fmt.Sprintf("%s/checkout/%s?tier=%s&period=%s&currency=%s&method=%s&mode=%s",
+		sandboxPortalBaseURL, sessionRef, tier, input.Period, cur, input.Method, input.Mode)
+	actionType := "redirect"
+	qrURL := ""
+	if input.Method == "wechat_pay" {
+		actionType = "qrcode"
+		qrURL = sandboxURL
+	}
 	_, _ = audit.Record(r.Context(), s.Pool, audit.Entry{
 		WorkspaceID: &wid, ActorKind: "user", ActorID: &p.UserID,
 		Event: "billing.checkout_created", ObjectKind: "workspace", ObjectID: &wid,
 		RequestID: logx.RequestIDFromContext(r.Context()),
 		Facts: map[string]any{
 			"tier": tier, "period": input.Period, "currency": cur,
-			"method": input.Method, "mode": input.Mode, "sandbox": true,
+			"method": input.Method, "provider": "sandbox", "mode": input.Mode,
+			"amount_minor": amountMinor, "sandbox": true, "session_ref": sessionRef,
 		},
 	})
-	httpx.WriteJSON(w, http.StatusOK, map[string]string{
-		"url": fmt.Sprintf("%s/checkout/%s?tier=%s&period=%s&currency=%s&method=%s&mode=%s",
-			sandboxPortalBaseURL, sessionRef, tier, input.Period, cur, input.Method, input.Mode),
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"url":          sandboxURL,
+		"action_type":  actionType,
+		"qr_code_url":  qrURL,
+		"session_ref":  sessionRef,
+		"provider":     "sandbox",
+		"amount_minor": amountMinor,
+		"currency":     cur,
 	})
 }
 

@@ -78,7 +78,7 @@ type AnalyticsHandlers interface {
 	HandleDownloadExport(w http.ResponseWriter, r *http.Request)
 }
 
-// BillingHandlers 定义工作空间计费视图、跨站套餐选择引用、沙箱结账/取消/恢复/退款与 Stripe 签名回调。
+// BillingHandlers 定义工作空间计费视图、跨站套餐选择引用、结账/轮询/取消/恢复/退款与三渠道签名回调。
 type BillingHandlers interface {
 	HandleCreatePlanIntent(w http.ResponseWriter, r *http.Request)
 	HandleGetPlanIntent(w http.ResponseWriter, r *http.Request)
@@ -86,11 +86,14 @@ type BillingHandlers interface {
 	HandleListInvoices(w http.ResponseWriter, r *http.Request)
 	HandleGetInvoiceReceipt(w http.ResponseWriter, r *http.Request)
 	HandleCheckout(w http.ResponseWriter, r *http.Request)
+	HandleGetCheckoutStatus(w http.ResponseWriter, r *http.Request)
 	HandlePortal(w http.ResponseWriter, r *http.Request)
 	HandleCancelPlan(w http.ResponseWriter, r *http.Request)
 	HandleResumePlan(w http.ResponseWriter, r *http.Request)
 	HandleRequestRefund(w http.ResponseWriter, r *http.Request)
 	HandleStripeCallback(w http.ResponseWriter, r *http.Request)
+	HandleAlipayCallback(w http.ResponseWriter, r *http.Request)
+	HandleWechatCallback(w http.ResponseWriter, r *http.Request)
 }
 
 // WorkspaceHandlers 定义挂载到客户 API 的工作空间与团队协作处理器接口。
@@ -334,11 +337,13 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 			"/readyz",
 			"/api/v1/bootstrap",
 			"/api/v1/auth/bootstrap",
+			"/callbacks/alipay",
+			"/callbacks/wechat",
 		},
 		AllowBearerBypass: true,
 	}))
 	r.Use(Idempotency(deps.IdempotencyStore, IdempotencyConfig{
-		SkipPaths: []string{"/livez", "/readyz", "/callbacks/stripe", "/callbacks/ses"},
+		SkipPaths: []string{"/livez", "/readyz", "/callbacks/stripe", "/callbacks/alipay", "/callbacks/wechat", "/callbacks/ses"},
 		Logger:    deps.Logger,
 	}))
 	r.Use(MaintenanceMode(deps.MaintenanceProvider))
@@ -420,9 +425,11 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 		r.Head("/_seo/web/*", deps.Reports.HandleSEOWebHTML)
 	}
 
-	// 独立无会话回调端点（严格校验 HMAC 签名，已跳过 Origin/CSRF）
+	// 独立无会话回调端点（严格校验签名，已跳过 Origin/CSRF/Idempotency）
 	if deps.Billing != nil {
 		r.Post("/callbacks/stripe", deps.Billing.HandleStripeCallback)
+		r.Post("/callbacks/alipay", deps.Billing.HandleAlipayCallback)
+		r.Post("/callbacks/wechat", deps.Billing.HandleWechatCallback)
 	}
 	if deps.SESCallback != nil {
 		r.Post("/callbacks/ses", deps.SESCallback.ServeHTTP)
@@ -568,6 +575,7 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 					authed.Get("/workspaces/{wid}/billing/invoices", deps.Billing.HandleListInvoices)
 					authed.Get("/workspaces/{wid}/billing/invoices/{id}", deps.Billing.HandleGetInvoiceReceipt)
 					authed.Post("/workspaces/{wid}/billing/checkout", deps.Billing.HandleCheckout)
+					authed.Get("/workspaces/{wid}/billing/checkout/{sessionRef}", deps.Billing.HandleGetCheckoutStatus)
 					authed.Post("/workspaces/{wid}/billing/portal", deps.Billing.HandlePortal)
 					authed.Post("/workspaces/{wid}/billing/cancel", deps.Billing.HandleCancelPlan)
 					authed.Post("/workspaces/{wid}/billing/resume", deps.Billing.HandleResumePlan)

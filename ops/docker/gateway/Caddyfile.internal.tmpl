@@ -16,7 +16,7 @@ http://__WEB_HOST__:__HTTP_PORT__ {
 		respond "Not Found" 404
 	}
 
-	@api path /api/v1/* /callbacks/stripe /callbacks/ses /robots.txt /sitemap.xml /llms.txt /llms-full.txt /brand-assets/*
+	@api path /api/v1/* /callbacks/stripe /callbacks/alipay /callbacks/wechat /callbacks/ses /robots.txt /sitemap.xml /llms.txt /llms-full.txt /brand-assets/*
 	handle @api {
 		reverse_proxy __CORE_UPSTREAM__ {
 			header_up Host {host}
@@ -71,7 +71,7 @@ http://__APP_HOST__:__HTTP_PORT__ {
 		respond "Not Found" 404
 	}
 
-	@api path /api/v1/* /callbacks/stripe /callbacks/ses /brand-assets/*
+	@api path /api/v1/* /callbacks/stripe /callbacks/alipay /callbacks/wechat /callbacks/ses /brand-assets/*
 	handle @api {
 		reverse_proxy __CORE_UPSTREAM__ {
 			header_up Host {host}
