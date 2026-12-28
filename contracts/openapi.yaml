@@ -90,6 +90,8 @@ paths:
           - logo_dark
           - favicon
           - og_image
+          - footer_qr_1
+          - footer_qr_2
       responses:
         '200':
           description: 返回对应槽位图片字节
@@ -8420,7 +8422,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [logo_light, logo_dark, favicon, og_image]
+          enum: [logo_light, logo_dark, favicon, og_image, footer_qr_1, footer_qr_2]
       requestBody:
         required: true
         content:
@@ -8456,7 +8458,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [logo_light, logo_dark, favicon, og_image]
+          enum: [logo_light, logo_dark, favicon, og_image, footer_qr_1, footer_qr_2]
       responses:
         '200':
           description: 删除成功
@@ -8723,7 +8725,7 @@ paths:
       operationId: staffCheckUpgrade
       tags:
       - staff
-      summary: 检查在线更新
+      summary: 检查在线更新（默认检测 GitHub Releases，支持自定义 HTTPS feed_url，Docker 返回一键升级命令）
       security:
       - StaffCookie: []
       x-permission: staff:super_admin
@@ -8878,7 +8880,7 @@ paths:
       summary: 更新人机验证配置
       security:
       - StaffCookie: []
-      x-permission: staff:security
+      x-permission: staff:super_admin
       x-phase: V1
       parameters:
       - name: Idempotency-Key

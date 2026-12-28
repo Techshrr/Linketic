@@ -162,7 +162,7 @@ staffActPrivacy,POST,/staff/privacy/{id}/actions,后台操作 privacy,staff:secu
 staffListStaff,GET,/staff/staff,后台列表 staff,staff:security,V1,-,StaffRowPage
 staffCreateStaff,POST,/staff/staff,新建员工账号,staff:super_admin,V1,CreateStaffInput,StaffRow
 staffGetCaptcha,GET,/staff/captcha,读取人机验证配置,staff:security,V1,-,CaptchaAdminSettings
-staffUpdateCaptcha,PUT,/staff/captcha,更新人机验证配置,staff:security,V1,CaptchaUpdateInput,CaptchaAdminSettings
+staffUpdateCaptcha,PUT,/staff/captcha,更新人机验证配置,staff:super_admin,V1,CaptchaUpdateInput,CaptchaAdminSettings
 staffReadStaff,GET,/staff/staff/{id},后台详情 staff,staff:security,V1,-,StaffRow
 staffActStaff,POST,/staff/staff/{id}/actions,后台操作 staff,staff:security,V1,Decision,State
 convertWorkspace,POST,/workspaces/{wid}/convert,个人空间转团队,owner+stepup,V1,CloseWorkspaceInput,Job

@@ -3041,7 +3041,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 检查在线更新 */
+        /** 检查在线更新（默认检测 GitHub Releases，支持自定义 HTTPS feed_url，Docker 返回一键升级命令） */
         post: operations["staffCheckUpgrade"];
         delete?: never;
         options?: never;
@@ -4778,7 +4778,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                slot: "logo_light" | "logo_dark" | "favicon" | "og_image";
+                slot: "logo_light" | "logo_dark" | "favicon" | "og_image" | "footer_qr_1" | "footer_qr_2";
             };
             cookie?: never;
         };
@@ -11610,7 +11610,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                slot: "logo_light" | "logo_dark" | "favicon" | "og_image";
+                slot: "logo_light" | "logo_dark" | "favicon" | "og_image" | "footer_qr_1" | "footer_qr_2";
             };
             cookie?: never;
         };
@@ -11641,7 +11641,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                slot: "logo_light" | "logo_dark" | "favicon" | "og_image";
+                slot: "logo_light" | "logo_dark" | "favicon" | "og_image" | "footer_qr_1" | "footer_qr_2";
             };
             cookie?: never;
         };
