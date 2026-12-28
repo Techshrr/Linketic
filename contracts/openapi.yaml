@@ -5573,6 +5573,44 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/CheckoutInput'
+  /workspaces/{wid}/billing/checkout/{sessionRef}:
+    get:
+      operationId: getCheckoutStatus
+      tags:
+      - billing
+      summary: 查询结账会话支付状态
+      security:
+      - SessionCookie: []
+      x-permission: owner
+      x-phase: V1
+      parameters:
+      - name: wid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: sessionRef
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /workspaces/{wid}/billing/portal:
     post:
       operationId: portal
@@ -8241,6 +8279,90 @@ paths:
       responses:
         '200':
           description: 已保存
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/settings/legal/docs/{slug}/default:
+    get:
+      operationId: staffGetLegalTemplateDefault
+      tags:
+      - staff
+      summary: 读取内置最新正式法律文档模板
+      security:
+      - StaffCookie: []
+      x-permission: staff:security
+      x-phase: V1
+      parameters:
+      - name: slug
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/settings/navigation:
+    get:
+      operationId: staffGetNavigationSettings
+      tags:
+      - staff
+      summary: 读取站点运营模式与页眉页脚导航配置
+      security:
+      - StaffCookie: []
+      x-permission: staff:ops
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+    put:
+      operationId: staffUpdateNavigationSettings
+      tags:
+      - staff
+      summary: 更新站点运营模式与页眉页脚导航配置
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: 已保存
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/settings/navigation/reset:
+    post:
+      operationId: staffResetNavigationSettings
+      tags:
+      - staff
+      summary: 恢复站点导航与页脚为默认正式配置
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      responses:
+        '200':
+          description: 已恢复默认
           content:
             application/json:
               schema:

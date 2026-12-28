@@ -1006,10 +1006,12 @@ func (s *Service) HandleUpdateLegalDoc(w http.ResponseWriter, r *http.Request) {
 	}
 	lv, _, _ := s.Settings.LoadLegal(r.Context())
 	renderedMD := s.Settings.ApplyLegalVars(md, lv)
-	if input.Published && strings.Contains(renderedMD, "{{") && strings.Contains(renderedMD, "}}") {
-		httpx.WriteProblem(w, r, http.StatusBadRequest, "unresolved_legal_tokens",
-			"法律文本仍含未填写占位符", "正式发布前请先补齐所有 {{...}} 变量（如运营主体、地址、管辖地等），或取消勾选正式发布保存为草稿。", nil)
-		return
+	if input.Published {
+		if err := settings.ValidateLegalPublishContent(renderedMD); err != nil {
+			httpx.WriteProblem(w, r, http.StatusBadRequest, "unresolved_legal_tokens",
+				"法律文本尚不满足正式发布要求", err.Error()+"。请先完善内容或取消勾选正式发布保存为草稿。", nil)
+			return
+		}
 	}
 	sum := sha256.Sum256([]byte(renderedMD))
 	digestHex := hex.EncodeToString(sum[:])

@@ -469,6 +469,7 @@ func (s *Service) RuntimeMeta(ctx context.Context) map[string]any {
 	if enabledPayMethods == nil {
 		enabledPayMethods = []string{}
 	}
+	chrome, _, _ := s.LoadSiteChrome(ctx)
 	meta := map[string]any{
 		"region":                  s.Config.Region,
 		"version":                 version.Version,
@@ -480,6 +481,10 @@ func (s *Service) RuntimeMeta(ctx context.Context) map[string]any {
 		"abuse_email":             g.AbuseEmail,
 		"icp_number":              g.ICPNumber,
 		"public_security_beian":   g.PublicSecurityBeian,
+		"site_mode":               chrome.SiteMode,
+		"pricing_badge_text":      chrome.PricingBadgeText,
+		"header_nav":              chrome.HeaderNav,
+		"footer_config":           chrome.Footer,
 		"announcement_enabled":    g.AnnouncementEnabled,
 		"announcement_text":       g.AnnouncementText,
 		"announcement_url":        g.AnnouncementURL,

@@ -310,7 +310,7 @@ func isMaintenanceExemptPath(path string) bool {
 		"/api/v1/auth/bootstrap", "/api/v1/auth/login", "/api/v1/auth/logout",
 		"/api/v1/auth/logout-all", "/api/v1/auth/csrf", "/api/v1/auth/captcha/challenge",
 		"/api/v1/auth/mfa/verify", "/api/v1/handoffs", "/api/v1/handoffs/redeem",
-		"/callbacks/stripe", "/callbacks/ses",
+		"/callbacks/stripe", "/callbacks/alipay", "/callbacks/wechat", "/callbacks/ses",
 		"/api/v1/reports", "/api/v1/reports/status":
 		return true
 	}
