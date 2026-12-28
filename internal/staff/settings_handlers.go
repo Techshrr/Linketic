@@ -741,6 +741,10 @@ func (s *Service) HandleUpdateAdminPlan(w http.ResponseWriter, r *http.Request) 
 	if input.Prices == nil {
 		input.Prices = map[string]any{}
 	}
+	if err := validatePlanPricesSanity(input.Prices); err != nil {
+		httpapi.WriteBadRequest(w, r, err.Error(), nil)
+		return
+	}
 	limitsBytes, _ := json.Marshal(input.Limits)
 	pricesBytes, _ := json.Marshal(input.Prices)
 

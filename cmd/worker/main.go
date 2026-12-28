@@ -232,6 +232,19 @@ func main() {
 		AppOrigin: cfg.AppOrigin,
 		Logger:    logger,
 	}
+	invoiceLifecycleWorker := &moderation.InvoiceLifecycleWorker{
+		Pool:      pool,
+		Cipher:    cipher,
+		Settings:  settingsSvc,
+		AppOrigin: cfg.AppOrigin,
+		Logger:    logger,
+	}
+	statusProbeWorker := &moderation.StatusProbeWorker{
+		Pool:     pool,
+		Settings: settingsSvc,
+		Config:   cfg,
+		Logger:   logger,
+	}
 
 	// 启动 outbox 异步消费循环（每 300ms 轮询一次，FOR UPDATE SKIP LOCKED 短租约）
 	go runOutboxLoop(ctx, pool, mailWorker, modWorker, batchWorker, domainWorker, fileWorker, csvWorker, bioWorker, billingReconciler, exportWorker, logger)
@@ -241,6 +254,8 @@ func main() {
 	go runPrivacyCloseLoop(ctx, privacyCloser, logger)
 	go runPrivacyExportLoop(ctx, exportWorker, logger)
 	go runTicketLifecycleLoop(ctx, ticketLifecycleWorker, logger)
+	go runInvoiceLifecycleLoop(ctx, invoiceLifecycleWorker, logger)
+	go runStatusProbeLoop(ctx, statusProbeWorker, logger)
 
 	checks := []httpapi.DependencyCheck{
 		{
@@ -590,6 +605,60 @@ func runTicketLifecycleLoop(ctx context.Context, w *moderation.TicketLifecycleWo
 				}
 			} else if reminded > 0 || closed > 0 {
 				logger.Info("定时执行工单生命周期巡检", slog.Int("reminded", reminded), slog.Int("closed", closed))
+			}
+		}
+	}
+}
+
+func runInvoiceLifecycleLoop(ctx context.Context, w *moderation.InvoiceLifecycleWorker, logger *slog.Logger) {
+	// 启动 15 秒后首轮巡检，之后每 2 分钟巡检一次
+	timer := time.NewTimer(15 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-timer.C:
+		if _, err := w.RunOnce(ctx); err != nil && ctx.Err() == nil {
+			logger.Warn("启动执行账单生命周期巡检失败", slog.String("error", err.Error()))
+		}
+	}
+
+	ticker := time.NewTicker(2 * time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if _, err := w.RunOnce(ctx); err != nil && ctx.Err() == nil {
+				logger.Warn("定时执行账单生命周期巡检失败", slog.String("error", err.Error()))
+			}
+		}
+	}
+}
+
+func runStatusProbeLoop(ctx context.Context, w *moderation.StatusProbeWorker, logger *slog.Logger) {
+	// 启动 5 秒后执行首轮真实探测，之后每 60 秒探测一次
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-timer.C:
+		if err := w.RunOnce(ctx); err != nil && ctx.Err() == nil {
+			logger.Warn("启动执行服务状态探针失败", slog.String("error", err.Error()))
+		}
+	}
+
+	ticker := time.NewTicker(60 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := w.RunOnce(ctx); err != nil && ctx.Err() == nil {
+				logger.Warn("定时执行服务状态探针失败", slog.String("error", err.Error()))
 			}
 		}
 	}
