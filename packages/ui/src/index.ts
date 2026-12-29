@@ -101,6 +101,8 @@ export {
 
 export {
   BrandAssetsProvider,
+  readDocumentTheme,
+  subscribeDocumentTheme,
   useBrandAssets,
   type BrandAssets,
   type BrandAssetsContextValue,

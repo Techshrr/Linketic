@@ -14,6 +14,8 @@ import {
   StatusBadge,
   TextArea,
   TextInput,
+  readDocumentTheme,
+  subscribeDocumentTheme,
   useFeedback,
 } from "@linketic/ui";
 import { MetaNote } from "../components/MetaNote";
@@ -56,11 +58,13 @@ export function MailTemplatesPage() {
   const [body, setBody] = useState("");
   const [cta, setCta] = useState("");
   const [previewMode, setPreviewMode] = useState<"html" | "text">("html");
-  const [previewTheme, setPreviewTheme] = useState<"light" | "dark">(() =>
-    typeof document !== "undefined" && document.documentElement.dataset.theme === "dark"
-      ? "dark"
-      : "light",
-  );
+  const [previewTheme, setPreviewTheme] = useState<"light" | "dark">(() => readDocumentTheme());
+
+  useEffect(() => {
+    return subscribeDocumentTheme((nextTheme) => {
+      setPreviewTheme(nextTheme);
+    });
+  }, []);
   const [previewData, setPreviewData] = useState<{ subject: string; html: string; text: string } | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -194,49 +198,51 @@ export function MailTemplatesPage() {
     const isDark = previewTheme === "dark";
     const scheme = isDark ? "dark" : "light";
 
-    // 与 product/mail/layout.html 100% 同步的亮/暗双主题强制样式（确保后台切换器不受系统偏好限制）
+    // 与 product/mail/layout.html 及 internal/adapter/mail/mail.go 100% 同步的亮/暗双主题强制样式
     const themeOverrideCss = isDark
       ? `<style>
           :root { color-scheme: dark !important; }
           html, body, .lk-body { background-color: #09090b !important; color: #fafafa !important; margin: 0 !important; padding: 0 !important; }
           .lk-card { background-color: #111113 !important; border-color: #27272a !important; }
-          .lk-accent-bar { background-color: #3b82f6 !important; }
           .lk-header-cell { border-bottom-color: #27272a !important; }
           .lk-brand { color: #fafafa !important; }
-          .lk-brand-glyph { stroke: #60a5fa !important; }
+          .lk-logo-light { display: none !important; }
+          .lk-logo-dark { display: block !important; }
+          .lk-logo-light-only { background-color: #ffffff !important; padding: 4px 8px !important; border-radius: 6px !important; }
+          .lk-logo-dark-only { background-color: transparent !important; padding: 0 !important; }
           .lk-kind-label { color: #a1a1aa !important; }
           .lk-title { color: #fafafa !important; }
           .lk-text { color: #d4d4d8 !important; }
-          .lk-btn { background-color: #3b82f6 !important; border-color: #60a5fa !important; }
-          .lk-btn-link { background-color: #3b82f6 !important; color: #ffffff !important; }
-          .lk-fallback-card { background-color: #18181b !important; border-color: #27272a !important; }
+          .lk-btn { background-color: #2563eb !important; }
+          .lk-btn-link { background-color: #2563eb !important; color: #ffffff !important; }
+          .lk-fallback { border-top-color: #27272a !important; }
           .lk-fallback-heading { color: #a1a1aa !important; }
-          .lk-fallback-link { color: #93c5fd !important; }
-          .lk-footer-wrap { background-color: #0d0d0f !important; border-top-color: #27272a !important; }
-          .lk-footer { color: #a1a1aa !important; }
-          .lk-footer-link { color: #e4e4e7 !important; }
+          .lk-fallback-link { color: #a1a1aa !important; }
+          .lk-footer-wrap { border-top-color: #27272a !important; }
+          .lk-footer-link { color: #d4d4d8 !important; }
           .lk-footer-muted { color: #a1a1aa !important; }
         </style>`
       : `<style>
           :root { color-scheme: light !important; }
-          html, body, .lk-body { background-color: #f4f6fa !important; color: #0b1220 !important; margin: 0 !important; padding: 0 !important; }
-          .lk-card { background-color: #ffffff !important; border-color: #e2e8f0 !important; }
-          .lk-accent-bar { background-color: #2563eb !important; }
-          .lk-header-cell { border-bottom-color: #eef2f6 !important; }
-          .lk-brand { color: #111827 !important; }
-          .lk-brand-glyph { stroke: #2563eb !important; }
-          .lk-kind-label { color: #52525b !important; }
-          .lk-title { color: #0b1220 !important; }
-          .lk-text { color: #334155 !important; }
-          .lk-btn { background-color: #2563eb !important; border-color: #2563eb !important; }
-          .lk-btn-link { background-color: #2563eb !important; color: #ffffff !important; }
-          .lk-fallback-card { background-color: #f8fafc !important; border-color: #e2e8f0 !important; }
-          .lk-fallback-heading { color: #52525b !important; }
-          .lk-fallback-link { color: #1d4ed8 !important; }
-          .lk-footer-wrap { background-color: #f8fafc !important; border-top-color: #eef2f6 !important; }
-          .lk-footer { color: #475569 !important; }
-          .lk-footer-link { color: #0b1220 !important; }
-          .lk-footer-muted { color: #52525b !important; }
+          html, body, .lk-body { background-color: #f6f7f9 !important; color: #09090b !important; margin: 0 !important; padding: 0 !important; }
+          .lk-card { background-color: #ffffff !important; border-color: #e5e7eb !important; }
+          .lk-header-cell { border-bottom-color: #eceff3 !important; }
+          .lk-brand { color: #0f172a !important; }
+          .lk-logo-light { display: block !important; }
+          .lk-logo-dark { display: none !important; }
+          .lk-logo-light-only { background-color: transparent !important; padding: 0 !important; }
+          .lk-logo-dark-only { background-color: #111113 !important; padding: 4px 8px !important; border-radius: 6px !important; }
+          .lk-kind-label { color: #71717a !important; }
+          .lk-title { color: #09090b !important; }
+          .lk-text { color: #374151 !important; }
+          .lk-btn { background-color: #1649c6 !important; }
+          .lk-btn-link { background-color: #1649c6 !important; color: #ffffff !important; }
+          .lk-fallback { border-top-color: #eceff3 !important; }
+          .lk-fallback-heading { color: #71717a !important; }
+          .lk-fallback-link { color: #52525b !important; }
+          .lk-footer-wrap { border-top-color: #eceff3 !important; }
+          .lk-footer-link { color: #52525b !important; }
+          .lk-footer-muted { color: #71717a !important; }
         </style>`;
 
     // 如果后端已使用新版 product/mail/layout.html 渲染，直接注入主题强覆盖以保障实时双主题切换
