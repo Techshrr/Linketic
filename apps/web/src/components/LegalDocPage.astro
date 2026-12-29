@@ -37,16 +37,20 @@ function renderInline(text: string, maskPlaceholders = false): string {
   const escaped = escapeHtml(text);
   const withCode = escaped.replace(/`([^`]+)`/g, "<code>$1</code>");
   const withBold = withCode.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  if (maskPlaceholders) {
-    return withBold.replace(
-      /\{\{[a-z0-9_]+\}\}/gi,
-      '<span class="legal-placeholder-neutral">待公示</span>',
+    const withDatesNoWrap = withBold.replace(
+      /\b(\d{4}-\d{2}-\d{2})\b/g,
+      '<span class="legal-date-nowrap">$1</span>',
     );
-  }
-  return withBold.replace(
-    /\{\{([a-z0-9_]+)\}\}/gi,
-    '<span class="legal-placeholder">{{$1}}</span>',
-  );
+    if (maskPlaceholders) {
+      return withDatesNoWrap.replace(
+        /\{\{[a-z0-9_]+\}\}/gi,
+        '<span class="legal-placeholder-neutral">待公示</span>',
+      );
+    }
+    return withDatesNoWrap.replace(
+      /\{\{([a-z0-9_]+)\}\}/gi,
+      '<span class="legal-placeholder">{{$1}}</span>',
+    );
 }
 
 type Block =
@@ -379,7 +383,8 @@ const legalJsonLd = {
     function inlineMd(text: string, maskPlaceholders: boolean): string {
       const base = esc(text)
         .replace(/`([^`]+)`/g, "<code>$1</code>")
-        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/\b(\d{4}-\d{2}-\d{2})\b/g, '<span class="legal-date-nowrap">$1</span>');
       if (maskPlaceholders) {
         return base.replace(PLACEHOLDER_RE, '<span class="legal-placeholder-neutral">待公示</span>');
       }
@@ -554,14 +559,14 @@ const legalJsonLd = {
           const metaEl = article.querySelector<HTMLElement>("[data-legal-meta]");
           if (metaEl) {
             const parts = ["正式已发布版本"];
-            if (data.version) parts.push(`版本：${data.version}`);
+            if (data.version) parts.push(`版本：${esc(data.version)}`);
             const dateLabel = data.effective_date
-              ? `生效日期：${data.effective_date.slice(0, 10)}`
+              ? `生效日期：<span class="legal-date-nowrap">${esc(data.effective_date.slice(0, 10))}</span>`
               : data.updated_at
-                ? `更新日期：${data.updated_at.slice(0, 10)}`
+                ? `更新日期：<span class="legal-date-nowrap">${esc(data.updated_at.slice(0, 10))}</span>`
                 : "";
             if (dateLabel) parts.push(dateLabel);
-            metaEl.textContent = parts.join(" · ");
+            metaEl.innerHTML = parts.join(" · ");
             metaEl.hidden = false;
           }
           if (bodyEl && html) bodyEl.innerHTML = html;

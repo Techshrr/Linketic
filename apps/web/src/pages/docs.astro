@@ -41,9 +41,9 @@ const createBioExample = fs.readFileSync(path.join(examplesDir, "create-bio.json
         <a href="#bio-example">Bio 结构示例</a>
       </aside>
 
-      <div class="doc-article">
-        <section id="auth" class="doc-card" style="scroll-margin-top:72px;">
-          <h2 style="margin:0;font-size:20px;">鉴权与 CSRF</h2>
+      <div class="doc-article docs-prose">
+        <section id="auth" class="docs-section">
+          <h2 class="docs-section-title">鉴权与 CSRF</h2>
           <ul class="help-list" style="font-size:14px;">
             <li><strong>浏览器会话</strong>：先调用 <code>GET /api/v1/auth/bootstrap</code> 获取匿名预会话与 <code>csrf</code>，所有非 GET 写操作携带 <code>X-CSRF-Token</code>。</li>
             <li><strong>Bearer 客户端</strong>：使用显式作用域的密钥（正式前缀 <code>lk_live_</code>，测试前缀 <code>lk_test_</code>；格式示例：<code>Authorization: Bearer &lt;API_TOKEN_PLACEHOLDER&gt;</code>），<strong>严禁与浏览器会话 Cookie 混用</strong>。可选作用域包括：<code>resources.read</code>、<code>resources.write</code>、<code>files.read</code>、<code>files.write</code>、<code>domains.read</code>、<code>analytics.read</code>、<code>jobs.read</code>。</li>
@@ -52,8 +52,8 @@ const createBioExample = fs.readFileSync(path.join(examplesDir, "create-bio.json
           </ul>
         </section>
 
-        <section id="idempotency" class="doc-card" style="scroll-margin-top:72px;">
-          <h2 style="margin:0;font-size:20px;">幂等键与强 ETag 乐观锁</h2>
+        <section id="idempotency" class="docs-section">
+          <h2 class="docs-section-title">幂等键与强 ETag 乐观锁</h2>
           <ul class="help-list" style="font-size:14px;">
             <li>所有非 GET 写请求需携带 <code>Idempotency-Key</code>（建议 UUID）。同键同体返回重放结果，同键异体返回 <code>409 idempotency_conflict</code>。</li>
             <li>资源、Bio 草稿与域名读取返回强 <code>ETag</code>（例如 <code>"7"</code>）；修改时须携带 <code>If-Match</code>，缺失返回 <code>428</code>，版本过期返回 <code>412</code>。</li>
@@ -61,15 +61,15 @@ const createBioExample = fs.readFileSync(path.join(examplesDir, "create-bio.json
           </ul>
         </section>
 
-        <section id="pagination" class="doc-card" style="scroll-margin-top:72px;">
-          <h2 style="margin:0;font-size:20px;">游标分页</h2>
+        <section id="pagination" class="docs-section">
+          <h2 class="docs-section-title">游标分页</h2>
           <p style="margin:0;font-size:14px;line-height:1.65;color:var(--muted);">
             列表默认每页 20 条，最大 100 条，按 <code>updated_at DESC, id DESC</code> 稳定排序。返回的 <code>next_cursor</code> 为与权限、筛选条件绑定的不透明字符串，末页为 <code>null</code>。
           </p>
         </section>
 
-        <section id="errors" class="doc-card" style="scroll-margin-top:72px;" data-lk-reveal>
-          <h2 style="margin:0;font-size:20px;">常见错误码对照</h2>
+        <section id="errors" class="docs-section" data-lk-reveal>
+          <h2 class="docs-section-title">常见错误码对照</h2>
           <div class="table-scroll">
             <table class="data-grid">
               <thead>
@@ -125,8 +125,8 @@ const createBioExample = fs.readFileSync(path.join(examplesDir, "create-bio.json
           </div>
         </section>
 
-        <section id="ratelimit" class="doc-card" style="scroll-margin-top:72px;">
-          <h2 style="margin:0;font-size:20px;">限流与版本兼容</h2>
+        <section id="ratelimit" class="docs-section">
+          <h2 class="docs-section-title">限流与版本兼容</h2>
           <ul class="help-list" style="font-size:14px;">
             <li>API 速率按空间所有密钥共享每分钟桶（Free 10 / Lite 60 / Pro 300 / Business 1200 次每分钟，详见 <a href="/pricing">定价页</a>）。</li>
             <li>兼容演进仅新增可选字段；破坏性语义变更会通过 <code>/v2</code> 与迁移周期独立提供。</li>
@@ -134,14 +134,36 @@ const createBioExample = fs.readFileSync(path.join(examplesDir, "create-bio.json
           </ul>
         </section>
 
-        <section id="bio-example" class="doc-card" style="scroll-margin-top:72px;">
-          <h2 style="margin:0;font-size:20px;">Bio 创建请求体示例</h2>
+        <section id="bio-example" class="docs-section">
+          <h2 class="docs-section-title">Bio 创建请求体示例</h2>
           <p style="margin:0;font-size:14px;color:var(--muted);">
-            标准请求体结构参考（来源：<code>contracts/examples/create-bio.json</code>）：
+            Bio 创建请求体示例：
           </p>
-          <pre class="code-block"><code>{createBioExample}</code></pre>
+          <div class="code-block-wrap">
+            <button type="button" class="dev-copy-btn code-block-copy" data-copy-block>复制</button>
+            <pre class="code-block"><code>{createBioExample}</code></pre>
+          </div>
         </section>
       </div>
     </div>
   </div>
+  <script>
+    document.querySelectorAll<HTMLButtonElement>("[data-copy-block]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const code = btn.parentElement?.querySelector("code")?.textContent ?? "";
+        if (!code) return;
+        const done = () => {
+          btn.textContent = "已复制";
+          window.setTimeout(() => {
+            btn.textContent = "复制";
+          }, 1600);
+        };
+        if (navigator.clipboard?.writeText) {
+          void navigator.clipboard.writeText(code).then(done, done);
+        } else {
+          done();
+        }
+      });
+    });
+  </script>
 </BaseLayout>

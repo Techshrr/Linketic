@@ -1,49 +1,17 @@
 /**
- * Linketic 大厂级渐入渐出与交互动效编排脚本（v1.2.2）：
- * 1. 顶部 2px GPU scaleX 滚动阅读进度条（#lk-read-progress）
- * 2. 全局滚动渐入（[data-lk-reveal] + 自动同组错峰 60ms cascade）：
- *    - 视口内首屏元素立即显现，杜绝白屏空盒
- *    - IntersectionObserver + scroll/resize 扫掠 + 安全兜底超时，确保任何滚速都顺滑落定
- *    - 入场动画完成后 CSS 回到 transform: none，100% 保证 Windows HiDPI 文字锐利不模糊
- * 3. 卡片鼠标微光追踪（[data-lk-spotlight]）：纯 --mx/--my 径向受光，零 hover transform
+ * Linketic 官网滚动显现编排脚本：
+ * - 仅保留低开销 [data-lk-reveal] 滚动渐入与自动 60ms 错峰
+ * - 已移除全站顶部 2px 阅读进度条与父节点 pointermove CSS 变量聚光灯
+ * - 入场结束后回到 transform: none，确保高 DPI 字体清晰锐利
  */
 
 const REDUCED_QUERY = "(prefers-reduced-motion: reduce)";
-const FINE_HOVER_QUERY = "(hover: hover) and (pointer: fine)";
 
 function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && window.matchMedia(REDUCED_QUERY).matches;
 }
 
-function initReadProgress(): void {
-  const bar = document.getElementById("lk-read-progress");
-  if (!bar) return;
-
-  let rafId = 0;
-  const update = () => {
-    rafId = 0;
-    const scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
-    const maxScroll = Math.max(
-      1,
-      document.documentElement.scrollHeight -
-        (window.innerHeight || document.documentElement.clientHeight || 0),
-    );
-    const ratio = Math.max(0, Math.min(1, scrollTop / maxScroll));
-    bar.style.transform = `scaleX(${ratio.toFixed(4)})`;
-  };
-
-  const schedule = () => {
-    if (rafId !== 0) return;
-    rafId = window.requestAnimationFrame(update);
-  };
-
-  update();
-  window.addEventListener("scroll", schedule, { passive: true });
-  window.addEventListener("resize", schedule, { passive: true });
-}
-
 function assignAutoCascade(nodes: HTMLElement[]): void {
-  // 对同父容器下的连续 reveal 元素自动分配 60ms 错峰延迟（若已显式声明 data-lk-stagger 则优先保留）
   const siblingsMap = new Map<Element, HTMLElement[]>();
   for (const el of nodes) {
     const parent = el.parentElement;
@@ -66,11 +34,10 @@ function assignAutoCascade(nodes: HTMLElement[]): void {
 }
 
 function initReveals(): void {
-  // 自动为未显式标记的卡片组补充渐入能力，覆盖首页与各内页
   const explicit = Array.from(document.querySelectorAll<HTMLElement>("[data-lk-reveal]"));
   const autoTargets = Array.from(
     document.querySelectorAll<HTMLElement>(
-      ".bento-card, .matrix-group-row, .policy-card, .step-card, .changelog-item, .pricing-matrix-section",
+      ".bento-card, .policy-card, .step-card, .changelog-item, .pricing-matrix-section",
     ),
   ).filter((el) => !el.hasAttribute("data-lk-reveal") && !el.closest("[data-lk-reveal]"));
 
@@ -151,7 +118,6 @@ function initReveals(): void {
   window.addEventListener("scroll", scheduleSweep, { passive: true });
   window.addEventListener("resize", scheduleSweep, { passive: true });
 
-  // 安全兜底：确保任何极端场景下都不永久隐藏元素
   window.setTimeout(() => {
     for (const el of Array.from(remaining)) {
       const rect = el.getBoundingClientRect();
@@ -162,40 +128,10 @@ function initReveals(): void {
   }, 1600);
 }
 
-function initSpotlights(): void {
-  if (prefersReducedMotion()) return;
-  if (typeof window === "undefined" || !window.matchMedia(FINE_HOVER_QUERY).matches) return;
-
-  const targets = Array.from(
-    document.querySelectorAll<HTMLElement>(
-      ".bento-card, .matrix-cell, .arch-card, .plan-card, .step-card, .closing-card, .policy-card, .changelog-item",
-    ),
-  );
-  if (targets.length === 0) return;
-
-  for (const el of targets) {
-    el.setAttribute("data-lk-spotlight", "true");
-    el.addEventListener(
-      "pointermove",
-      (event: PointerEvent) => {
-        if (event.pointerType === "touch") return;
-        const rect = el.getBoundingClientRect();
-        const x = event.clientX - rect.left;
-        const y = event.clientY - rect.top;
-        el.style.setProperty("--mx", `${x.toFixed(1)}px`);
-        el.style.setProperty("--my", `${y.toFixed(1)}px`);
-      },
-      { passive: true },
-    );
-  }
-}
-
 let initialized = false;
 
 export function initMotion(): void {
   if (initialized || typeof document === "undefined") return;
   initialized = true;
-  initReadProgress();
   initReveals();
-  initSpotlights();
 }

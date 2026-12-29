@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Button, Field, Select, TextArea, TextInput } from "@linketic/ui";
+import { Button, Field, QrCodeSvg, Select, TextArea, TextInput } from "@linketic/ui";
 import { getRuntimeConfig } from "../lib/runtimeConfig";
 
 export interface ProductSandboxProps {
@@ -13,6 +13,7 @@ export function ProductSandbox({ mode }: ProductSandboxProps) {
   const [fileSizeMb, setFileSizeMb] = useState("12");
   const [textFormat, setTextFormat] = useState<"plain" | "markdown" | "json">("markdown");
   const [textVal, setTextVal] = useState("# 会议纪要\n- 确认发布时间\n- 准备分享链接");
+  const [burnEnabled, setBurnEnabled] = useState(true);
   const [bioTitle, setBioTitle] = useState("林越 · 产品笔记");
   const [bioLayout, setBioLayout] = useState<"list" | "grid_2col">("list");
 
@@ -27,6 +28,7 @@ export function ProductSandbox({ mode }: ProductSandboxProps) {
     setFileSizeMb("12");
     setTextFormat("markdown");
     setTextVal("# 会议纪要\n- 确认发布时间\n- 准备分享链接");
+    setBurnEnabled(true);
     setBioTitle("林越 · 产品笔记");
     setBioLayout("list");
   };
@@ -70,13 +72,25 @@ export function ProductSandbox({ mode }: ProductSandboxProps) {
             </Field>
           </div>
           <div className="sandbox-output-col">
-            <span className="sandbox-output-label">示例短链预览</span>
+            <span className="sandbox-output-label">示例短链与二维码预览</span>
             <code className="lk-mono sandbox-output-code">
               https://{shortHost}/{cleanSlug}
             </code>
-            <span className="sandbox-output-hint">
-              修改目标后旧跳转将停发并重新进入安全审核，二维码无需更换。
-            </span>
+            <div className="sandbox-qr-row">
+              <div className="sandbox-qr-frame">
+                <QrCodeSvg
+                  value={`https://${shortHost}/${cleanSlug}`}
+                  size={84}
+                  quietZone={4}
+                  fgColor="#09090b"
+                  bgColor="transparent"
+                  ariaLabel={`示例短链二维码：https://${shortHost}/${cleanSlug}`}
+                />
+              </div>
+              <span className="sandbox-output-hint">
+                修改目标后旧跳转将停发并重新进入安全审核，二维码无需更换。
+              </span>
+            </div>
           </div>
         </div>
       ) : null}
@@ -151,8 +165,28 @@ export function ProductSandbox({ mode }: ProductSandboxProps) {
           </div>
           <div className="sandbox-output-col">
             <span className="sandbox-output-label">安全策略预览</span>
+            <label className="sandbox-toggle-row">
+              <input
+                type="checkbox"
+                checked={burnEnabled}
+                onChange={(e) => setBurnEnabled(e.target.checked)}
+              />
+              <span>开启「阅后即焚」（首次确认查看后销毁密文）</span>
+            </label>
+            <div className="sandbox-badge-row">
+              <span className="site-tag site-tag-neutral">格式：{textFormat}</span>
+              {textFormat === "json" ? (
+                <span className={`site-tag ${jsonOk ? "site-tag-ok" : "site-tag-danger"}`}>
+                  {jsonOk ? "JSON 语法有效" : "JSON 语法有误"}
+                </span>
+              ) : null}
+              <span className={`site-tag ${burnEnabled ? "site-tag-warn" : "site-tag-neutral"}`}>
+                {burnEnabled ? "单次确认销毁" : "常规加密留存"}
+              </span>
+            </div>
             <p className="sandbox-output-desc">
-              当前格式：<strong>{textFormat}</strong>。服务端加密保存正文，访客端拒绝执行脚本、事件属性与未授权远程图片。若开启「阅后即焚」，仅首次确认消费返回明文。
+              服务端加密保存正文，访客端拒绝执行脚本、事件属性与未授权远程图片。
+              {burnEnabled ? "已开启阅后即焚，首次主动确认查看后立即抹除密文。" : "未开启阅后即焚，可在控制台随时手动撤销或设置过期时间。"}
             </p>
           </div>
         </div>
@@ -190,7 +224,7 @@ export function ProductSandbox({ mode }: ProductSandboxProps) {
                 <div className="bio-link-pill">官网</div>
                 <div className="bio-link-pill">文档</div>
               </div>
-              <span className="bio-brand-caption">由 Linketic 强力驱动（付费版本可隐藏）</span>
+              <span className="bio-brand-caption">由 Linketic 提供支持（付费版本可隐藏）</span>
             </div>
           </div>
         </div>

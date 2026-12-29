@@ -22,7 +22,6 @@ const ticketsHref = `${appOrigin}/tickets`;
     <div class="ticket-guide-card" style="margin-bottom:20px;">
       <div class="ticket-guide-head">
         <h3>客户支持与服务工单</h3>
-        <span class="site-tag site-tag-brand">推荐渠道</span>
       </div>
       <p class="ticket-guide-desc">
         涉及账户安全、工作空间权限、自定义域名绑定、账单发票、支付续费或 API 接入的问题，推荐前往控制台提交服务工单，获得完整跟进记录与进度通知。
@@ -47,11 +46,11 @@ const ticketsHref = `${appOrigin}/tickets`;
         <p style="margin:0;color:var(--muted);font-size:14px;line-height:1.7;">
           如需定制高并发短链配额、TB 级文件存储流量、多级品牌域名管理、专属私有部署或签署书面企业服务协议（SLA / DPA），请通过控制台工单联系方案顾问，我们将结合您的业务规模制定方案。
         </p>
-        <div style="display:flex;gap:12px;flex-wrap:wrap;">
+        <div class="contact-card-actions">
           <a href="/pricing" class="lk-btn lk-btn-secondary lk-btn-sm">
             <span class="lk-btn-label">查看企业定制与套餐</span>
           </a>
-          <a href="/legal/sla" class="lk-btn lk-btn-ghost lk-btn-sm">服务等级附件</a>
+          <a href="/legal/sla" class="lk-btn lk-btn-ghost lk-btn-sm"><span class="lk-btn-label">服务等级附件</span></a>
         </div>
       </div>
 
@@ -63,12 +62,12 @@ const ticketsHref = `${appOrigin}/tickets`;
         <p style="margin:0;color:var(--muted);font-size:13px;line-height:1.6;" data-abuse-email-row hidden>
           举报与安全邮箱：<a href="#" data-abuse-email-link class="lk-mono"></a>
         </p>
-        <div style="display:flex;gap:12px;flex-wrap:wrap;">
+        <div class="contact-card-actions">
           <a href="/abuse" class="lk-btn lk-btn-secondary lk-btn-sm">
             <span class="lk-btn-label">免登录举报不当内容</span>
           </a>
-          <a href="/legal/privacy" class="lk-btn lk-btn-ghost lk-btn-sm">查看隐私政策</a>
-          <a href="/status" class="lk-btn lk-btn-ghost lk-btn-sm">服务状态</a>
+          <a href="/legal/privacy" class="lk-btn lk-btn-ghost lk-btn-sm"><span class="lk-btn-label">查看隐私政策</span></a>
+          <a href="/status" class="lk-btn lk-btn-ghost lk-btn-sm"><span class="lk-btn-label">服务状态</span></a>
         </div>
       </div>
     </div>

@@ -2,7 +2,6 @@
 import "@linketic/ui/styles.css";
 import "../styles/site.css";
 import { SiteHeader } from "../components/SiteHeader";
-import { AmbientCanvas } from "../components/AmbientCanvas";
 
 interface BreadcrumbItem {
   name: string;
@@ -183,11 +182,9 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
     </script>
   </head>
   <body class={heroOverDark ? "has-hero-stage lk-noise-overlay" : "lk-noise-overlay"}>
-    <div id="lk-read-progress" class="lk-read-progress" aria-hidden="true"></div>
     <a class="lk-skip-link" href="#main-content">跳到主要内容</a>
     <div class="site-shell">
       <div class="site-arch-rails" aria-hidden="true"></div>
-      <AmbientCanvas client:idle />
       <SiteHeader
         client:load
         currentPath={rawPath}
@@ -225,7 +222,6 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
             </a>
             <p class="site-footer-copy" data-footer-tagline>一个链接，分享网址、文件、文本和主页。</p>
             <a href="/status" class="site-footer-status" data-footer-status>
-              <span class="site-footer-status-dot" aria-hidden="true"></span>
               <span data-footer-status-label>查看服务状态</span>
             </a>
             <p class="site-footer-note" data-footer-env-note hidden></p>
@@ -266,8 +262,8 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
           </div>
           <div class="site-footer-legal-links" aria-label="法律快捷链接" data-footer-legal-links>
             <a href="/legal/terms">服务条款</a>
-            <a href="/legal/privacy">隐私说明</a>
-            <a href="/legal/aup">使用准则</a>
+            <a href="/legal/privacy">隐私政策</a>
+            <a href="/legal/aup">可接受使用政策</a>
             <a href="/legal/billing">订阅与退款</a>
           </div>
         </div>

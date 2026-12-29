@@ -7,14 +7,14 @@ const LINK_TARGETS = [
   {
     id: "spring",
     label: "春季活动页",
-    target: "https://example.com/campaign/spring-2026",
+    target: "https://example.com/spring-2026",
     routeCode: "302",
     note: "已通过安全检测，扫码立即跳转至春季页面。",
   },
   {
     id: "summer",
     label: "夏季发布页",
-    target: "https://example.com/release/summer-v2",
+    target: "https://example.com/summer-v2",
     routeCode: "302",
     note: "目标已更新并自动生效，原印刷二维码无需更换。",
   },
@@ -62,7 +62,11 @@ export function DynamicLinkDemo() {
             </div>
             <div className="micro-demo-row">
               <span className="micro-demo-k">当前目标</span>
-              <span key={current.id} className="micro-demo-v lk-mono micro-demo-fade">
+              <span
+                key={current.id}
+                className="micro-demo-v lk-mono micro-demo-fade"
+                title={current.target}
+              >
                 {current.target}
               </span>
             </div>

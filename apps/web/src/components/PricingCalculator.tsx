@@ -275,9 +275,10 @@ function formatDaysLabel(days: number | null): string {
 function formatMoney(minor: number, currency: Currency): string {
   const safeMinor = Number.isFinite(minor) ? minor : 0;
   const major = safeMinor / 100;
-  const formatted = Number.isInteger(major)
-    ? new Intl.NumberFormat("zh-CN").format(major)
-    : major.toFixed(2);
+  const formatted = new Intl.NumberFormat("zh-CN", {
+    minimumFractionDigits: Number.isInteger(major) ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(major);
   return currency === "CNY" ? `¥${formatted}` : `$${formatted}`;
 }
 
@@ -285,7 +286,7 @@ function formatMoney(minor: number, currency: Currency): string {
 function CheckIcon({ featured = false }: { featured?: boolean }) {
   return (
     <span className={`pricing-check${featured ? " is-featured" : ""}`} aria-hidden="true">
-      <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
         <path d="M3 8.5 6.3 11.8 13 4.8" />
       </svg>
     </span>
@@ -311,14 +312,6 @@ function MatrixMinus({ label = "不支持" }: { label?: string }) {
       </svg>
       <span className="lk-sr-only">{label}</span>
     </span>
-  );
-}
-
-function StarBadgeIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M12 2.2 14.9 8.1 21.4 9 16.7 13.6 17.8 20.1 12 17 6.2 20.1 7.3 13.6 2.6 9 9.1 8.1 12 2.2Z" />
-    </svg>
   );
 }
 
@@ -875,18 +868,13 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
               key={plan.id}
               className={`plan-card${meta.featured ? " plan-card-featured" : ""}`}
             >
-              {meta.featured ? (
-                <div className="plan-featured-ribbon">
-                  <StarBadgeIcon />
-                  <span>最受欢迎 · 成长团队首选</span>
-                </div>
-              ) : null}
-
               <div className="plan-card-body">
                 <header className="plan-card-top">
                   <div className="plan-head">
                     <h2 className="plan-name">{meta.name}</h2>
-                    {plan.tier === "business" ? (
+                    {meta.featured ? (
+                      <span className="plan-featured-tag">推荐</span>
+                    ) : plan.tier === "business" ? (
                       <span className="plan-tier-pill">大规模分发</span>
                     ) : null}
                   </div>
@@ -908,17 +896,15 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
                       <>
                         {pair.month > monthlyEqMinor ? (
                           <span className="plan-price-strike lk-tabular">
-                            原价 {formatMoney(pair.month, currency)}
+                            原价 {formatMoney(pair.month, currency)}/月
                           </span>
                         ) : null}
                         <span className="plan-price-sub lk-tabular">
                           年付 {formatMoney(pair.year, currency)}
+                          {annualSavingsMinor > 0
+                            ? ` · 省 ${formatMoney(annualSavingsMinor, currency)}`
+                            : ""}
                         </span>
-                        {annualSavingsMinor > 0 ? (
-                          <span className="plan-annual-save lk-tabular">
-                            立省 {formatMoney(annualSavingsMinor, currency)}
-                          </span>
-                        ) : null}
                       </>
                     ) : pair ? (
                       <span className="plan-price-sub lk-tabular">

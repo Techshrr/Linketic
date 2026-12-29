@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Alert,
   Button,
@@ -11,6 +11,7 @@ import {
   TextInput,
   type StatusTone,
 } from "@linketic/ui";
+import { getRuntimeConfig } from "../lib/runtimeConfig";
 
 type AbuseTab = "submit" | "status";
 
@@ -125,6 +126,12 @@ function mapReportState(state: string): {
 
 export function AbuseForm() {
   const [activeTab, setActiveTab] = useState<AbuseTab>("submit");
+  const [shortHost, setShortHost] = useState("go.example.com");
+
+  useEffect(() => {
+    const host = getRuntimeConfig().shortHost;
+    if (host) setShortHost(host);
+  }, []);
 
   // 提交举报状态（纯内存持有，不写入 URL 或 localStorage）
   const [url, setUrl] = useState("");
@@ -410,7 +417,7 @@ export function AbuseForm() {
                 {...controlProps}
                 type="url"
                 inputMode="url"
-                placeholder="https://s.example.com/example"
+                placeholder={`https://${shortHost}/example`}
                 value={url}
                 onChange={(event) => {
                   setUrl(event.target.value);

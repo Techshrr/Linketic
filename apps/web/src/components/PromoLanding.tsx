@@ -57,9 +57,10 @@ const TIER_DESC_ZH: Record<string, string> = {
 
 function formatMoney(minor: number, currency: "CNY" | "USD"): string {
   const major = minor / 100;
-  const formatted = Number.isInteger(major)
-    ? new Intl.NumberFormat("zh-CN").format(major)
-    : major.toFixed(2);
+  const formatted = new Intl.NumberFormat("zh-CN", {
+    minimumFractionDigits: Number.isInteger(major) ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(major);
   return currency === "CNY" ? `¥${formatted}` : `$${formatted}`;
 }
 
@@ -145,131 +146,6 @@ function getCountdownParts(targetIso?: string, nowMs = Date.now()): CountdownPar
     minutes: String(minutes).padStart(2, "0"),
     seconds: String(seconds).padStart(2, "0"),
   };
-}
-
-/** 贴合 9 大节日时节气氛的克制几何 SVG 氛围纹样（纯装饰，aria-hidden） */
-function PromoMotif({ theme }: { theme: string }) {
-  switch (theme) {
-    case "new-year":
-      return (
-        <svg className="promo-motif" viewBox="0 0 800 320" fill="none" aria-hidden="true">
-          <circle cx="670" cy="48" r="148" stroke="currentColor" strokeOpacity="0.16" strokeWidth="1" />
-          <circle cx="670" cy="48" r="96" stroke="currentColor" strokeOpacity="0.22" strokeWidth="1" strokeDasharray="4 6" />
-          <path d="M670 -60V156M562 48H778" stroke="currentColor" strokeOpacity="0.1" strokeWidth="1" />
-          <path d="M-20 260C160 190 360 290 560 205C680 155 760 185 830 140" stroke="currentColor" strokeOpacity="0.16" strokeWidth="1.2" />
-          <circle cx="146" cy="96" r="3" fill="currentColor" fillOpacity="0.32" />
-          <circle cx="560" cy="205" r="3.5" fill="currentColor" fillOpacity="0.36" />
-        </svg>
-      );
-    case "spring-festival":
-      return (
-        <svg className="promo-motif" viewBox="0 0 800 320" fill="none" aria-hidden="true">
-          <g stroke="currentColor" strokeOpacity="0.2" strokeWidth="1.2">
-            <rect x="76" y="40" width="44" height="58" rx="22" />
-            <path d="M98 18V40M86 98H110M98 98V122" />
-            <rect x="688" y="28" width="52" height="68" rx="26" />
-            <path d="M714 0V28M700 96H728M714 96V128" />
-          </g>
-          <path d="M40 280C150 250 230 296 340 268C450 240 560 296 675 262C730 246 775 258 810 248" stroke="currentColor" strokeOpacity="0.16" strokeWidth="1.2" />
-          <path d="M180 62l6-6 6 6-6 6-6-6Z" stroke="currentColor" strokeOpacity="0.28" strokeWidth="1.1" />
-          <path d="M618 118l7-7 7 7-7 7-7-7Z" stroke="currentColor" strokeOpacity="0.3" strokeWidth="1.1" />
-        </svg>
-      );
-    case "618":
-      return (
-        <svg className="promo-motif" viewBox="0 0 800 320" fill="none" aria-hidden="true">
-          <path d="M-20 270L240 120M80 310L390 130M480 280L790 100M580 310L840 160" stroke="currentColor" strokeOpacity="0.16" strokeWidth="1.2" />
-          <path d="M60 220L210 133M610 140L755 56" stroke="currentColor" strokeOpacity="0.28" strokeWidth="1.8" strokeLinecap="round" />
-          <circle cx="610" cy="140" r="3" fill="currentColor" fillOpacity="0.38" />
-          <circle cx="240" cy="120" r="3" fill="currentColor" fillOpacity="0.3" />
-        </svg>
-      );
-    case "national-day":
-      return (
-        <svg className="promo-motif" viewBox="0 0 800 320" fill="none" aria-hidden="true">
-          <circle cx="400" cy="40" r="240" stroke="currentColor" strokeOpacity="0.14" strokeWidth="1" />
-          <circle cx="400" cy="40" r="165" stroke="currentColor" strokeOpacity="0.18" strokeWidth="1" strokeDasharray="3 7" />
-          <path d="M126 78l4 10 11 1-8 7 2 11-9-6-9 6 2-11-8-7 11-1 4-10Z" stroke="currentColor" strokeOpacity="0.34" strokeWidth="1.2" fill="currentColor" fillOpacity="0.1" />
-          <path d="M668 62l5 12 13 1-10 8 3 13-11-7-11 7 3-13-10-8 13-1 5-12Z" stroke="currentColor" strokeOpacity="0.34" strokeWidth="1.2" fill="currentColor" fillOpacity="0.1" />
-          <path d="M632 108l2.2 5.2 5.6.4-4.2 3.6 1.3 5.5-4.9-3-4.9 3 1.3-5.5-4.2-3.6 5.6-.4 2.2-5.2Z" fill="currentColor" fillOpacity="0.22" />
-          <path d="M168 122l2.2 5.2 5.6.4-4.2 3.6 1.3 5.5-4.9-3-4.9 3 1.3-5.5-4.2-3.6 5.6-.4 2.2-5.2Z" fill="currentColor" fillOpacity="0.22" />
-        </svg>
-      );
-    case "double-11":
-      return (
-        <svg className="promo-motif" viewBox="0 0 800 320" fill="none" aria-hidden="true">
-          <g stroke="currentColor" strokeOpacity="0.18" strokeWidth="1.2">
-            <rect x="64" y="54" width="16" height="106" rx="4" transform="skewX(-14)" />
-            <rect x="94" y="54" width="16" height="106" rx="4" transform="skewX(-14)" />
-            <rect x="698" y="42" width="18" height="122" rx="4" transform="skewX(-14)" />
-            <rect x="730" y="42" width="18" height="122" rx="4" transform="skewX(-14)" />
-          </g>
-          <path d="M0 245L800 185" stroke="currentColor" strokeOpacity="0.12" strokeWidth="1" />
-        </svg>
-      );
-    case "black-friday":
-      return (
-        <svg className="promo-motif" viewBox="0 0 800 320" fill="none" aria-hidden="true">
-          <path d="M0 64H800M0 128H800M0 192H800M0 256H800" stroke="currentColor" strokeOpacity="0.11" strokeWidth="1" />
-          <path d="M120 0V320M280 0V320M520 0V320M680 0V320" stroke="currentColor" strokeOpacity="0.09" strokeWidth="1" />
-          <path d="M60 280L260 20L320 20L120 280Z" fill="currentColor" fillOpacity="0.05" />
-          <path d="M540 300L720 0L770 0L590 300Z" fill="currentColor" fillOpacity="0.06" />
-        </svg>
-      );
-    case "cyber-monday":
-      return (
-        <svg className="promo-motif" viewBox="0 0 800 320" fill="none" aria-hidden="true">
-          <g fill="currentColor" fillOpacity="0.24">
-            {[60, 100, 140, 660, 700, 740].map((cx) =>
-              [48, 88, 128, 168].map((cy) => <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="1.8" />),
-            )}
-          </g>
-          <path d="M40 220H170L210 180H260M760 98H630L590 138H540" stroke="currentColor" strokeOpacity="0.2" strokeWidth="1.2" />
-          <circle cx="260" cy="180" r="3" stroke="currentColor" strokeOpacity="0.34" strokeWidth="1.2" />
-          <circle cx="540" cy="138" r="3" stroke="currentColor" strokeOpacity="0.34" strokeWidth="1.2" />
-        </svg>
-      );
-    case "christmas":
-      return (
-        <svg className="promo-motif" viewBox="0 0 800 320" fill="none" aria-hidden="true">
-          <g stroke="currentColor" strokeOpacity="0.28" strokeWidth="1.2" strokeLinecap="round">
-            <path d="M112 52V104M86 78H138M94 60L130 96M130 60L94 96" />
-            <path d="M688 76V140M656 108H720M666 86L710 130M710 86L666 130" />
-            <path d="M622 36V62M609 49H635M613 40L631 58M631 40L613 58" />
-          </g>
-          <circle cx="192" cy="126" r="3" fill="currentColor" fillOpacity="0.2" />
-          <circle cx="604" cy="168" r="2.5" fill="currentColor" fillOpacity="0.2" />
-          <path d="M0 280C220 245 580 245 800 280" stroke="currentColor" strokeOpacity="0.14" strokeWidth="1.2" />
-        </svg>
-      );
-    case "special":
-      return (
-        <svg className="promo-motif" viewBox="0 0 800 320" fill="none" aria-hidden="true">
-          <circle cx="400" cy="148" r="236" stroke="currentColor" strokeOpacity="0.14" strokeWidth="1" />
-          <circle cx="400" cy="148" r="172" stroke="currentColor" strokeOpacity="0.2" strokeWidth="1" strokeDasharray="3 8" />
-          <ellipse cx="400" cy="148" rx="318" ry="96" stroke="currentColor" strokeOpacity="0.15" strokeWidth="1" transform="rotate(-11 400 148)" />
-          <path d="M138 68l3.6 10.4L152 82l-10.4 3.6L138 96l-3.6-10.4L124 82l10.4-3.6L138 68Z" fill="currentColor" fillOpacity="0.26" />
-          <path d="M664 114l4.2 11.8L680 130l-11.8 4.2L664 146l-4.2-11.8L648 130l11.8-4.2L664 114Z" fill="currentColor" fillOpacity="0.3" />
-          <path d="M618 48l2.2 6.2 6.2 2.2-6.2 2.2-2.2 6.2-2.2-6.2-6.2-2.2 6.2-2.2 2.2-6.2Z" fill="currentColor" fillOpacity="0.22" />
-          <g fill="currentColor" fillOpacity="0.2">
-            {[84, 114, 696, 726].map((cx) =>
-              [186, 214, 242].map((cy) => <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="1.5" />),
-            )}
-          </g>
-        </svg>
-      );
-    case "anniversary":
-    default:
-      return (
-        <svg className="promo-motif" viewBox="0 0 800 320" fill="none" aria-hidden="true">
-          <ellipse cx="400" cy="150" rx="310" ry="118" stroke="currentColor" strokeOpacity="0.16" strokeWidth="1" transform="rotate(-6 400 150)" />
-          <ellipse cx="400" cy="150" rx="220" ry="82" stroke="currentColor" strokeOpacity="0.2" strokeWidth="1" strokeDasharray="5 7" transform="rotate(5 400 150)" />
-          <circle cx="150" cy="96" r="3" fill="currentColor" fillOpacity="0.34" />
-          <circle cx="654" cy="112" r="3.5" fill="currentColor" fillOpacity="0.34" />
-          <path d="M622 52l3 8 8 3-8 3-3 8-3-8-8-3 8-3 3-8Z" fill="currentColor" fillOpacity="0.26" />
-        </svg>
-      );
-  }
 }
 
 export interface PromoLandingProps {
@@ -370,7 +246,7 @@ export function PromoLanding({ preset, appOrigin }: PromoLandingProps) {
       case "ended":
         return "已结束";
       case "active":
-        return "限时进行中";
+        return "进行中";
       default:
         return "暂未开启";
     }
@@ -412,11 +288,8 @@ export function PromoLanding({ preset, appOrigin }: PromoLandingProps) {
   return (
     <section className={`promo-stage promo-theme-${theme}`}>
       <div className="promo-hero-card">
-        <PromoMotif theme={theme} />
-
         <div className="promo-hero-inner">
           <div className="promo-hero-badges">
-            <span className="promo-motif-pill">{preset.motifLabel}</span>
             <StatusBadge tone={statusTone} dot={isActive} label={statusText} />
             {isActive && promo?.badge ? (
               <span className="promo-badge-chip">{promo.badge}</span>
@@ -476,9 +349,7 @@ export function PromoLanding({ preset, appOrigin }: PromoLandingProps) {
 
               <div className="promo-meta-strip">
                 <span>服务端实时核定折扣</span>
-                <span aria-hidden="true">·</span>
                 <span>老用户续费自动顺延</span>
-                <span aria-hidden="true">·</span>
                 <span>CNY / USD 双币透明账单</span>
               </div>
             </>
@@ -602,12 +473,14 @@ export function PromoLanding({ preset, appOrigin }: PromoLandingProps) {
                   key={plan.id}
                   className={`promo-plan-card${tier === "pro" ? " is-featured" : ""}`}
                 >
-                  {tier === "pro" ? (
-                    <div className="promo-featured-bar">本期推荐</div>
-                  ) : null}
                   <div className="promo-plan-head">
                     <div>
-                      <h3>{TIER_NAME_ZH[tier] || plan.tier}</h3>
+                      <div className="promo-plan-title-row">
+                        <h3>{TIER_NAME_ZH[tier] || plan.tier}</h3>
+                        {tier === "pro" ? (
+                          <span className="promo-featured-tag">推荐</span>
+                        ) : null}
+                      </div>
                       <p className="promo-plan-desc">{TIER_DESC_ZH[tier] || "按需扩容工作空间配额"}</p>
                     </div>
                     {savedPct > 0 ? (
@@ -654,7 +527,7 @@ export function PromoLanding({ preset, appOrigin }: PromoLandingProps) {
       <div className={`promo-two-col${isActive ? "" : " is-single"}`}>
         {isActive && highlights.length > 0 ? (
           <div className="promo-info-card">
-            <h2 className="promo-section-title">活动专属亮点</h2>
+            <h2 className="promo-section-title">适用权益</h2>
             <ul className="promo-list">
               {highlights.map((item) => (
                 <li key={item}>{item}</li>
@@ -664,7 +537,7 @@ export function PromoLanding({ preset, appOrigin }: PromoLandingProps) {
         ) : null}
 
         <div className="promo-info-card">
-          <h2 className="promo-section-title">规则与保障</h2>
+          <h2 className="promo-section-title">活动规则</h2>
           <ul className="promo-list">
             {rules.map((item) => (
               <li key={item}>{item}</li>

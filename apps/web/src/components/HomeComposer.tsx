@@ -634,9 +634,12 @@ export function HomeComposer({
                       ) : (
                         <ChevronDown size={15} strokeWidth={2} aria-hidden="true" />
                       )}
-                      <span>高级选项</span>
+                      <span>自定义别名与有效期</span>
                     </button>
                   </div>
+                  <p className="composer-privacy-note" style={{ margin: 0 }}>
+                    支持动态 302 跳转、访问密码与过期时间，改目标不换二维码。
+                  </p>
                 </div>
 
                 {advancedOpen ? (
@@ -856,38 +859,47 @@ export function HomeComposer({
             </div>
           </div>
 
-          {/* 右栏：活态实时交付预览舞台（进站 1 秒可见可玩） */}
+          {/* 右栏：实时交付预览舞台 */}
           <aside className="live-preview-pane" aria-label="实时交付预览">
-            <div className="live-pane-bar" aria-hidden="true">
+            <div className="live-pane-bar">
               <span className="live-pane-bar-title">
-                <span className="live-pane-status-dot" />
-                <span className="lk-mono">
+                <span className="live-pane-status-dot" aria-hidden="true" />
+                <span>
                   {activeTab === "url"
-                    ? "实时预览 · 动态短链"
+                    ? "动态短链预览"
                     : activeTab === "file"
-                      ? "实时预览 · 受控文件"
+                      ? "受控文件预览"
                       : activeTab === "text"
-                        ? "实时预览 · 阅后即焚"
-                        : "实时预览 · 个人主页"}
+                        ? "阅后即焚预览"
+                        : "个人主页预览"}
                 </span>
               </span>
-              <span className="live-pane-mode-pill lk-mono">本地演练</span>
+              {activeTab === "url" ? (
+                <span className="live-route-tag lk-mono">302</span>
+              ) : activeTab === "file" ? (
+                <span className="live-route-tag lk-mono">
+                  {fileShareEnabled ? "可下载" : "已暂停"}
+                </span>
+              ) : activeTab === "text" ? (
+                <span className="live-route-tag lk-mono">AES-256</span>
+              ) : (
+                <span className="live-route-tag lk-mono">
+                  {bioPreviewTheme === "dark" ? "暗色主题" : "亮色主题"}
+                </span>
+              )}
             </div>
             {activeTab === "url" ? (
               <div className="live-card live-card-url" key="pane-url" aria-live="polite">
-                <div className="live-card-head">
-                  {preview ? (
+                {preview ? (
+                  <div className="live-card-head">
                     <span
                       className="site-tag site-tag-warn"
                       title="登录后提交安全审核"
                     >
-                      本地预览 · 尚未公开
+                      尚未公开 · 待审核
                     </span>
-                  ) : (
-                    <span className="site-tag site-tag-neutral">本地实时预览</span>
-                  )}
-                  <span className="live-route-tag lk-mono">302 动态</span>
-                </div>
+                  </div>
+                ) : null}
 
                 <div className="live-short-bar">
                   <span className="live-short-url lk-mono">{liveShortUrl}</span>
