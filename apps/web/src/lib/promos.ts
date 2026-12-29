@@ -5,6 +5,7 @@ export interface PromoPresetMeta {
   theme: string;
   eyebrow: string;
   ctaLabel: string;
+  authedCtaLabel: string;
   tagline: string;
   defaultHeadline: string;
   defaultSubheadline: string;
@@ -20,6 +21,7 @@ export const PROMO_PRESETS: readonly PromoPresetMeta[] = [
     theme: "new-year",
     eyebrow: "元旦迎新季 · 1 月启新礼遇",
     ctaLabel: "登录控制台锁定迎新价",
+    authedCtaLabel: "立即锁定迎新价",
     tagline: "元旦迎新季期间新购或续费指定套餐享限时折扣，为新年链接与内容分发轻装启程。",
     defaultHeadline: "元旦迎新季 · 启新限时礼遇",
     defaultSubheadline:
@@ -44,6 +46,7 @@ export const PROMO_PRESETS: readonly PromoPresetMeta[] = [
     theme: "spring-festival",
     eyebrow: "新春贺岁盛典 · 岁序迎春特惠",
     ctaLabel: "登录控制台领取新春礼遇",
+    authedCtaLabel: "立即领取新春礼遇",
     tagline: "新春贺岁期间升级专业版与商业版享限时直降，老用户续费时长自动顺延。",
     defaultHeadline: "新春贺岁盛典 · 鸿运续费与升级礼遇",
     defaultSubheadline:
@@ -68,6 +71,7 @@ export const PROMO_PRESETS: readonly PromoPresetMeta[] = [
     theme: "618",
     eyebrow: "618 年中增长季 · 流量扩容专场",
     ctaLabel: "登录控制台解锁年中直降",
+    authedCtaLabel: "立即解锁年中直降",
     tagline: "618 年中增长季精选套餐限时直降，按需扩展短链创建、下载带宽与团队席位。",
     defaultHeadline: "618 年中增长季 · 精选套餐限时直降",
     defaultSubheadline:
@@ -92,6 +96,7 @@ export const PROMO_PRESETS: readonly PromoPresetMeta[] = [
     theme: "national-day",
     eyebrow: "金秋国庆礼遇 · 十月丰收专场",
     ctaLabel: "登录控制台享国庆礼遇",
+    authedCtaLabel: "立即享国庆礼遇",
     tagline: "金秋十月新购与续费指定套餐享限时折扣，月付年付同步开放并支持余额抵扣。",
     defaultHeadline: "金秋国庆礼遇 · 四季度稳健扩容专场",
     defaultSubheadline:
@@ -116,6 +121,7 @@ export const PROMO_PRESETS: readonly PromoPresetMeta[] = [
     theme: "double-11",
     eyebrow: "11.11 年度大促 · 全线自助直降",
     ctaLabel: "登录控制台抢年度大促价",
+    authedCtaLabel: "立即抢年度大促价",
     tagline: "11.11 年度大促开放全线自助套餐限时折扣，支持主流支付方式与顺延续费。",
     defaultHeadline: "11.11 年度大促 · 全线套餐重磅回馈",
     defaultSubheadline:
@@ -140,6 +146,7 @@ export const PROMO_PRESETS: readonly PromoPresetMeta[] = [
     theme: "black-friday",
     eyebrow: "BLACK FRIDAY · 双币年度精选",
     ctaLabel: "登录控制台解锁黑五专享价",
+    authedCtaLabel: "立即解锁黑五专享价",
     tagline: "黑色星期五期间人民币与美元双币种同步开放直降，满足出海与全球化团队需求。",
     defaultHeadline: "Black Friday · 黑色星期五限时直降",
     defaultSubheadline:
@@ -164,6 +171,7 @@ export const PROMO_PRESETS: readonly PromoPresetMeta[] = [
     theme: "cyber-monday",
     eyebrow: "CYBER MONDAY · 开发者与自动化返场",
     ctaLabel: "登录控制台升级研发配额",
+    authedCtaLabel: "立即升级研发配额",
     tagline: "网络星期一返场专场，面向研发与自动化团队开放更高 API 速率与多域名折扣。",
     defaultHeadline: "Cyber Monday · 研发与自动化返场专场",
     defaultSubheadline:
@@ -188,6 +196,7 @@ export const PROMO_PRESETS: readonly PromoPresetMeta[] = [
     theme: "christmas",
     eyebrow: "暖冬圣诞礼季 · 岁末续费专场",
     ctaLabel: "登录控制台领取暖冬礼遇",
+    authedCtaLabel: "立即领取暖冬礼遇",
     tagline: "岁末暖冬新购或续费锁定限时折扣，为来年个人与团队空间提早备好配额。",
     defaultHeadline: "暖冬圣诞礼季 · 岁末续费与扩容专场",
     defaultSubheadline:
@@ -212,6 +221,7 @@ export const PROMO_PRESETS: readonly PromoPresetMeta[] = [
     theme: "anniversary",
     eyebrow: "品牌周年庆典 · 致谢同行回馈",
     ctaLabel: "登录控制台享周年回馈价",
+    authedCtaLabel: "立即享周年回馈价",
     tagline: "品牌周年庆典向新老用户开放全线自助套餐限时折扣，老用户续费无缝顺延。",
     defaultHeadline: "品牌周年庆典 · 全线套餐感恩回馈",
     defaultSubheadline:
@@ -236,6 +246,7 @@ export const PROMO_PRESETS: readonly PromoPresetMeta[] = [
     theme: "special",
     eyebrow: "限时尊享专场 · 官方定向开放",
     ctaLabel: "登录控制台参与限时专场",
+    authedCtaLabel: "立即参与限时专场",
     tagline: "官方特别开放的限时尊享专场，指定自助套餐享服务端实时核定折后价。",
     defaultHeadline: "限时尊享专场 · 指定套餐专属礼遇",
     defaultSubheadline:
