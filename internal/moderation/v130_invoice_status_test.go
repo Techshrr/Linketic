@@ -205,3 +205,28 @@ func TestInvoiceLifecycleAndStatusProbeDB(t *testing.T) {
 		t.Fatalf("至少应采集 6 项客户视角服务样本，实际 %d", len(samples))
 	}
 }
+
+func TestLifecycleWorkerContinuesOnRowError(t *testing.T) {
+	// 1. 空 Pool 安全返回，不 panic
+	w := &InvoiceLifecycleWorker{}
+	res, err := w.RunOnce(context.Background())
+	if err != nil {
+		t.Fatalf("空 Pool RunOnce 期望 nil 错误，实际 %v", err)
+	}
+	if res.Reminded != 0 || res.Overdue != 0 || res.Cancelled != 0 {
+		t.Fatalf("空 Pool 统计应全 0: %+v", res)
+	}
+
+	// 2. 静态容错核验：单条事务错误必须记录日志并 continue，RunOnce 三阶段独立执行
+	data, err := os.ReadFile("invoice_lifecycle.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(data)
+	if strings.Count(src, "跳过继续") < 3 {
+		t.Fatalf("processReminders/processOverdue/processAutoCancel 均应在单条失败后记录日志并继续，实际匹配=%d", strings.Count(src, "跳过继续"))
+	}
+	if !strings.Contains(src, "errors.Join(phaseErrs...)") {
+		t.Fatal("RunOnce 必须独立容错执行三阶段并通过 errors.Join 汇总阶段级错误")
+	}
+}

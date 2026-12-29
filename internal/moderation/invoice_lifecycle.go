@@ -72,24 +72,38 @@ func (w *InvoiceLifecycleWorker) RunOnce(ctx context.Context) (InvoiceLifecycleR
 	cfg := w.loadBillingConfig(ctx)
 	autoCancel := settings.IsFlagEnabled(ctx, w.Pool, settings.FlagInvoiceAutoCancelOverdue, true)
 
+	var phaseErrs []error
+
 	reminded, err := w.processReminders(ctx, cfg, now)
 	if err != nil {
-		return res, err
+		if w.Logger != nil {
+			w.Logger.Error("账单到期提醒阶段执行失败", slog.Any("err", err))
+		}
+		phaseErrs = append(phaseErrs, err)
+	} else {
+		res.Reminded = reminded
 	}
-	res.Reminded = reminded
 
 	overdue, err := w.processOverdue(ctx, now)
 	if err != nil {
-		return res, err
+		if w.Logger != nil {
+			w.Logger.Error("账单逾期标记阶段执行失败", slog.Any("err", err))
+		}
+		phaseErrs = append(phaseErrs, err)
+	} else {
+		res.Overdue = overdue
 	}
-	res.Overdue = overdue
 
 	if autoCancel {
 		cancelled, err := w.processAutoCancel(ctx, cfg, now)
 		if err != nil {
-			return res, err
+			if w.Logger != nil {
+				w.Logger.Error("账单超期自动作废阶段执行失败", slog.Any("err", err))
+			}
+			phaseErrs = append(phaseErrs, err)
+		} else {
+			res.Cancelled = cancelled
 		}
-		res.Cancelled = cancelled
 	}
 
 	if w.Logger != nil && (res.Reminded > 0 || res.Overdue > 0 || res.Cancelled > 0) {
@@ -99,7 +113,7 @@ func (w *InvoiceLifecycleWorker) RunOnce(ctx context.Context) (InvoiceLifecycleR
 			slog.Int("cancelled", res.Cancelled),
 		)
 	}
-	return res, nil
+	return res, errors.Join(phaseErrs...)
 }
 
 func (w *InvoiceLifecycleWorker) processReminders(ctx context.Context, cfg settings.BillingConfigValue, now time.Time) (int, error) {
@@ -190,7 +204,10 @@ func (w *InvoiceLifecycleWorker) processReminders(ctx context.Context, cfg setti
 			sent = true
 			return err
 		}); err != nil {
-			return count, err
+			if w.Logger != nil {
+				w.Logger.Warn("单条账单到期提醒处理失败，跳过继续", slog.String("invoice_id", invID.String()), slog.Any("err", err))
+			}
+			continue
 		}
 		if sent {
 			count++
@@ -288,7 +305,10 @@ func (w *InvoiceLifecycleWorker) processOverdue(ctx context.Context, now time.Ti
 			marked = true
 			return err
 		}); err != nil {
-			return count, err
+			if w.Logger != nil {
+				w.Logger.Warn("单条账单逾期标记处理失败，跳过继续", slog.String("invoice_id", invID.String()), slog.Any("err", err))
+			}
+			continue
 		}
 		if marked {
 			count++
@@ -386,7 +406,10 @@ func (w *InvoiceLifecycleWorker) processAutoCancel(ctx context.Context, cfg sett
 			cancelled = true
 			return err
 		}); err != nil {
-			return count, err
+			if w.Logger != nil {
+				w.Logger.Warn("单条账单超期自动作废处理失败，跳过继续", slog.String("invoice_id", invID.String()), slog.Any("err", err))
+			}
+			continue
 		}
 		if cancelled {
 			count++

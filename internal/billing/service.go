@@ -707,10 +707,10 @@ func (s *Service) HandleCheckout(w http.ResponseWriter, r *http.Request) {
 		}
 		if _, err := pgtx.Exec(r.Context(), `
 			INSERT INTO billing_checkout_sessions (
-				id, workspace_id, plan_id, provider, session_ref, customer_ref, mode, period, currency, method, amount_minor, code_url, status, created_by
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'open',$13)
+				id, workspace_id, plan_id, invoice_id, provider, session_ref, customer_ref, mode, period, currency, method, amount_minor, code_url, status, created_by
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'open',$14)
 			ON CONFLICT (session_ref) DO NOTHING
-		`, id.NewV7(), wid, planID, payRes.Provider, payRes.SessionRef, custRef, input.Mode, input.Period, cur, input.Method, payableMinor, payRes.QRCodeURL, p.UserID); err != nil {
+		`, id.NewV7(), wid, planID, invID, payRes.Provider, payRes.SessionRef, custRef, input.Mode, input.Period, cur, input.Method, payableMinor, payRes.QRCodeURL, p.UserID); err != nil {
 			return err
 		}
 		s.enqueueOwnerBillingMail(r.Context(), pgtx, wid, "invoice_created", "invoice_created:"+invID.String(), map[string]string{

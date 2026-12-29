@@ -136,6 +136,92 @@ func TestPublicPromosAndBillingHelpers(t *testing.T) {
 	}
 }
 
+func TestInvoiceItemPlanTierCompat(t *testing.T) {
+	// 1. 兼容后台格式：plan_tier / quantity / unit_price_minor
+	rawStaff := []byte(`[
+		{"description":"专业版 · 按年","kind":"plan","plan_tier":"PRO","period":"year","quantity":2,"unit_price_minor":9900}
+	]`)
+	items := decodeInvoiceItems(rawStaff)
+	if len(items) != 1 {
+		t.Fatalf("期望 1 条明细，实际 %d", len(items))
+	}
+	it := items[0]
+	if it.Tier != "pro" || it.PlanTier != "pro" || it.Qty != 2 || it.UnitMinor != 9900 || it.AmountMinor != 19800 {
+		t.Fatalf("后台格式兼容解析异常: %+v", it)
+	}
+
+	// 2. 兼容计费格式：tier / qty / unit_minor
+	rawBilling := []byte(`[
+		{"description":"轻量版 · 月付","kind":"plan","tier":"LITE","period":"month","qty":3,"unit_minor":3900,"amount_minor":11700}
+	]`)
+	bItems := decodeInvoiceItems(rawBilling)
+	if len(bItems) != 1 {
+		t.Fatalf("期望 1 条明细，实际 %d", len(bItems))
+	}
+	bit := bItems[0]
+	if bit.Tier != "lite" || bit.PlanTier != "lite" || bit.Qty != 3 || bit.UnitMinor != 3900 || bit.AmountMinor != 11700 {
+		t.Fatalf("计费格式兼容解析异常: %+v", bit)
+	}
+}
+
+func TestLateCallbackGuards(t *testing.T) {
+	// 1. 正常待付账单非迟到
+	if isLate, insuff := evaluateLatePayment("unpaid", "open", 1000, 0, 1000); isLate || insuff {
+		t.Fatalf("正常待付账单误判: isLate=%v insuff=%v", isLate, insuff)
+	}
+	// 2. 已作废账单但外部实付+净抵扣余额足额覆盖
+	if isLate, insuff := evaluateLatePayment("cancelled", "expired", 6000, 4000, 10000); !isLate || insuff {
+		t.Fatalf("足额迟到支付误判: isLate=%v insuff=%v", isLate, insuff)
+	}
+	// 3. 已过期会话且实付+净抵扣余额不足额 -> 严禁开通套餐
+	if isLate, insuff := evaluateLatePayment("unpaid", "expired", 6000, 0, 10000); !isLate || !insuff {
+		t.Fatalf("不足额迟到支付应拦截: isLate=%v insuff=%v", isLate, insuff)
+	}
+	// 4. 负值净抵扣余额（异常数据）被归零防绕过
+	if isLate, insuff := evaluateLatePayment("cancelled", "open", 5000, -9999, 10000); !isLate || !insuff {
+		t.Fatalf("负净抵扣余额应按 0 计算: isLate=%v insuff=%v", isLate, insuff)
+	}
+
+	// 5. manual 账单无有效付费套餐不写权益、不降级
+	if !isManualWithoutPaidPlan("manual", "") || !isManualWithoutPaidPlan("manual", "free") {
+		t.Fatal("无有效付费套餐的 manual 账单应被识别")
+	}
+	if isManualWithoutPaidPlan("manual", "pro") || isManualWithoutPaidPlan("plan", "") {
+		t.Fatal("带付费套餐的 manual 或 plan 账单不应被误判为无套餐 manual")
+	}
+
+	// 6. 统一 source_key 与历史查重键集合
+	invID := uuid.New()
+	pk, ck := resolvePrepaidSourceKeys(invID, true, "lkali_123", "alipay:cs:lkali_123")
+	if pk != "inv:"+invID.String() {
+		t.Fatalf("有预建账单时 primaryKey 应统一为 inv:<id>，实际 %q", pk)
+	}
+	wantPresent := map[string]bool{
+		"inv:" + invID.String():               false,
+		"invoice_waive:" + invID.String():     false,
+		"invoice_mark_paid:" + invID.String(): false,
+		"alipay:cs:lkali_123":                 false,
+		"stripe:cs:lkali_123":                 false,
+		"wechat:cs:lkali_123":                 false,
+		"cs:lkali_123":                        false,
+	}
+	for _, k := range ck {
+		if _, ok := wantPresent[k]; ok {
+			wantPresent[k] = true
+		}
+	}
+	for k, ok := range wantPresent {
+		if !ok {
+			t.Fatalf("查重键集合缺少 %q: %v", k, ck)
+		}
+	}
+	// 无预建账单时保留原 fallbackSourceKey（兼容历史直连 Stripe 回调）
+	pkLegacy, _ := resolvePrepaidSourceKeys(uuid.Nil, false, "cs_abc", "stripe:cs:cs_abc")
+	if pkLegacy != "stripe:cs:cs_abc" {
+		t.Fatalf("无预建账单时应保留原 source_key，实际 %q", pkLegacy)
+	}
+}
+
 func TestCreditsConcurrencyReceiptAndFulfillDB(t *testing.T) {
 	dsn := strings.TrimSpace(os.Getenv("POSTGRES_DSN"))
 	if dsn == "" {

@@ -220,7 +220,7 @@ func (s *Service) HandleGetUserProfile(w http.ResponseWriter, r *http.Request) {
 	defer wsRows.Close()
 
 	workspacesList := make([]map[string]any, 0)
-	wsIDs := make([]uuid.UUID, 0)
+	ownerWSIDs := make([]uuid.UUID, 0)
 	for wsRows.Next() {
 		var wid uuid.UUID
 		var wName, wSlug, mRole, wRegion, wState, tier string
@@ -230,7 +230,9 @@ func (s *Service) HandleGetUserProfile(w http.ResponseWriter, r *http.Request) {
 		var resCnt, activeLinks, filesCnt, bioCnt, domCnt, storageBytes, membersCnt int64
 		if wsRows.Scan(&wid, &wName, &wSlug, &isPersonal, &mRole, &wRegion, &wState, &tier, &wCreatedAt, &planExpires,
 			&resCnt, &activeLinks, &filesCnt, &bioCnt, &domCnt, &storageBytes, &membersCnt) == nil {
-			wsIDs = append(wsIDs, wid)
+			if mRole == "owner" {
+				ownerWSIDs = append(ownerWSIDs, wid)
+			}
 			item := map[string]any{
 				"id":          wid.String(),
 				"name":        wName,
@@ -326,16 +328,28 @@ func (s *Service) HandleGetUserProfile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 名下空间近 30 条账单 + 累计实付（CNY/USD 分开）+ 待付账单数
+	// 仅统计当前用户作为 owner 的工作空间账单 + 现金累计实付（排除纯余额消费防与 topup 双倍计入）+ 待付账单数
 	recentInvoices := make([]map[string]any, 0)
 	var totalPaidCNY, totalPaidUSD, unpaidCount int64
-	if len(wsIDs) > 0 {
+	if len(ownerWSIDs) > 0 {
 		_ = s.Pool.QueryRow(ctx, `
 			SELECT
 				COALESCE(SUM(CASE WHEN UPPER(TRIM(i.currency)) = 'CNY' AND i.status IN ('paid','partially_refunded','refunded')
-					THEN GREATEST(CASE WHEN i.paid_minor > 0 THEN i.paid_minor ELSE i.amount_minor END - COALESCE(rf.total_rf, 0), 0) ELSE 0 END), 0),
+					THEN GREATEST(
+						CASE
+							WHEN i.credit_applied_minor > 0 AND i.paid_minor = 0 THEN 0
+							WHEN i.paid_minor > 0 THEN i.paid_minor
+							ELSE i.amount_minor
+						END - COALESCE(rf.total_rf, 0), 0)
+					ELSE 0 END), 0),
 				COALESCE(SUM(CASE WHEN UPPER(TRIM(i.currency)) = 'USD' AND i.status IN ('paid','partially_refunded','refunded')
-					THEN GREATEST(CASE WHEN i.paid_minor > 0 THEN i.paid_minor ELSE i.amount_minor END - COALESCE(rf.total_rf, 0), 0) ELSE 0 END), 0),
+					THEN GREATEST(
+						CASE
+							WHEN i.credit_applied_minor > 0 AND i.paid_minor = 0 THEN 0
+							WHEN i.paid_minor > 0 THEN i.paid_minor
+							ELSE i.amount_minor
+						END - COALESCE(rf.total_rf, 0), 0)
+					ELSE 0 END), 0),
 				COUNT(*) FILTER (WHERE i.status IN ('unpaid','overdue'))
 			FROM invoices i
 			LEFT JOIN (
@@ -344,11 +358,11 @@ func (s *Service) HandleGetUserProfile(w http.ResponseWriter, r *http.Request) {
 				GROUP BY invoice_id
 			) rf ON rf.invoice_id = i.id
 			WHERE i.workspace_id = ANY($1)
-		`, wsIDs).Scan(&totalPaidCNY, &totalPaidUSD, &unpaidCount)
+		`, ownerWSIDs).Scan(&totalPaidCNY, &totalPaidUSD, &unpaidCount)
 
 		if invRows, err := s.Pool.Query(ctx, `
 			SELECT i.id, i.invoice_no, i.invoice_type, i.workspace_id, w.slug, w.name,
-			       i.amount_minor, i.paid_minor, i.credit_applied_minor, i.currency, i.status,
+			       i.items, i.amount_minor, i.paid_minor, i.credit_applied_minor, i.currency, i.status,
 			       i.payment_method, i.provider_ref, i.due_at, i.paid_at, i.created_at,
 			       COALESCE((SELECT SUM(rf.amount_minor) FROM refunds rf WHERE rf.invoice_id = i.id AND rf.status = 'succeeded'), 0)
 			FROM invoices i
@@ -356,19 +370,22 @@ func (s *Service) HandleGetUserProfile(w http.ResponseWriter, r *http.Request) {
 			WHERE i.workspace_id = ANY($1)
 			ORDER BY i.created_at DESC, i.id DESC
 			LIMIT 30
-		`, wsIDs); err == nil {
+		`, ownerWSIDs); err == nil {
 			defer invRows.Close()
 			for invRows.Next() {
 				var invID, wid uuid.UUID
 				var invNo, invType, wsSlug, wsName, cur, status, pm, pref string
+				var itemsBytes []byte
 				var amt, paidMinor, creditApplied, refunded int64
 				var dueAt, paidAt *time.Time
 				var ts time.Time
-				if invRows.Scan(&invID, &invNo, &invType, &wid, &wsSlug, &wsName, &amt, &paidMinor, &creditApplied, &cur, &status, &pm, &pref, &dueAt, &paidAt, &ts, &refunded) == nil {
+				if invRows.Scan(&invID, &invNo, &invType, &wid, &wsSlug, &wsName, &itemsBytes, &amt, &paidMinor, &creditApplied, &cur, &status, &pm, &pref, &dueAt, &paidAt, &ts, &refunded) == nil {
+					summary := summarizeInvoiceItems(parseInvoiceItems(itemsBytes), "账单服务")
 					it := map[string]any{
 						"id":                   invID.String(),
 						"invoice_no":           invNo,
 						"invoice_type":         invType,
+						"summary":              summary,
 						"workspace_id":         wid.String(),
 						"workspace_slug":       wsSlug,
 						"workspace_name":       wsName,
@@ -566,7 +583,7 @@ func (s *Service) assignWorkspacePlanTx(
 	}
 	now := time.Now().UTC()
 
-	// 计算目标到期时间
+	// 计算目标到期时间（grant 与 extend 均在同 tier 现有有效权益到期日基础上顺延）
 	var endsAt *time.Time
 	switch {
 	case tier == "free" && expiresAt == nil:
@@ -574,13 +591,19 @@ func (s *Service) assignWorkspacePlanTx(
 	case expiresAt != nil:
 		e := expiresAt.UTC()
 		endsAt = &e
-	case mode == "extend":
+	case mode == "extend" || mode == "grant":
 		base := now
 		var curMax *time.Time
 		_ = pgtx.QueryRow(ctx, `
-			SELECT MAX(ends_at) FROM entitlements
-			WHERE workspace_id = $1 AND ends_at IS NOT NULL AND ends_at > now()
-		`, wsID).Scan(&curMax)
+			SELECT MAX(e.ends_at)
+			FROM entitlements e
+			LEFT JOIN plan_versions pv ON pv.id::text = e.benefits->>'plan_id'
+			WHERE e.workspace_id = $1
+			  AND lower(COALESCE(pv.tier, e.benefits->>'tier', '')) = $2
+			  AND COALESCE(e.benefits->>'status', '') NOT IN ('expired', 'refunded')
+			  AND e.ends_at IS NOT NULL
+			  AND e.ends_at > now()
+		`, wsID, tier).Scan(&curMax)
 		if curMax != nil && curMax.After(base) {
 			base = *curMax
 		}
@@ -607,10 +630,11 @@ func (s *Service) assignWorkspacePlanTx(
 			sourceKey = "admin_assign:" + id.NewV7().String()
 		}
 		benefits := map[string]any{
-			"tier":    tier,
-			"plan_id": planID.String(),
-			"mode":    mode,
-			"reason":  reason,
+			"tier":        tier,
+			"plan_id":     planID.String(),
+			"mode":        "prepaid",
+			"assign_mode": mode,
+			"reason":      reason,
 		}
 		if actorStaffID != nil {
 			benefits["assigned_by"] = actorStaffID.String()
