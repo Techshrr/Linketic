@@ -114,6 +114,15 @@ func TestPromoCampaignsDefaultsValidationAndPricing(t *testing.T) {
 		if defs[i].Enabled {
 			t.Fatalf("预置活动 %s 必须默认 disabled", slug)
 		}
+		if defs[i].Badge == "" || defs[i].Headline == "" || defs[i].Subheadline == "" || defs[i].Description == "" || len(defs[i].Highlights) < 3 || len(defs[i].Rules) < 3 {
+			t.Fatalf("预置活动 %s 文案或卖点/规则不完整: %+v", slug, defs[i])
+		}
+		joined := strings.Join(append(append([]string{defs[i].Name, defs[i].Badge, defs[i].Headline, defs[i].Subheadline, defs[i].Description}, defs[i].Highlights...), defs[i].Rules...), "\n")
+		for _, banned := range []string{"你", "→", "赋能", "抓手", "态势", "强力驱动", "360° 全景", "一站式"} {
+			if strings.Contains(joined, banned) {
+				t.Fatalf("预置活动 %s 文案包含禁用词或违规范字符 %q", slug, banned)
+			}
+		}
 	}
 	if _, err := ValidatePromos(defs); err != nil {
 		t.Fatalf("默认活动列表校验失败: %v", err)

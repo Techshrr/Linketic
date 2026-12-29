@@ -706,65 +706,67 @@ export function InvoicesAdminPage() {
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
         {/* 筛选与新建栏 */}
-        <div className="adm-filter-bar">
-          <div className="adm-filter-group">
-            <div className="w-full max-w-[260px]">
-              <TextInput
-                type="search"
-                aria-label="搜索账单"
-                placeholder="搜编号、客户邮箱或空间…"
-                value={keyword}
-                onChange={(e) => setKeyword(e.target.value)}
-              />
+        <div className="adm-toolbar">
+          <div className="adm-filter-bar">
+            <div className="adm-filter-group">
+              <div className="w-full max-w-[260px]">
+                <TextInput
+                  type="search"
+                  aria-label="搜索账单"
+                  placeholder="搜编号、客户邮箱或空间…"
+                  value={keyword}
+                  onChange={(e) => setKeyword(e.target.value)}
+                />
+              </div>
+              <div className="w-[148px]">
+                <Select
+                  aria-label="筛选账单状态"
+                  value={statusFilter}
+                  onChange={(e) => {
+                    setStatusFilter(e.target.value);
+                    setCursor(undefined);
+                    setCursorStack([]);
+                  }}
+                >
+                  <option value="">全部状态</option>
+                  <option value="unpaid">待付</option>
+                  <option value="overdue">逾期</option>
+                  <option value="paid">已支付</option>
+                  <option value="waived">已免单</option>
+                  <option value="cancelled">已取消</option>
+                  <option value="partially_refunded">部分退款</option>
+                  <option value="refunded">已全额退款</option>
+                </Select>
+              </div>
+              <div className="w-[128px]">
+                <Select
+                  aria-label="筛选账单类型"
+                  value={typeFilter}
+                  onChange={(e) => {
+                    setTypeFilter(e.target.value);
+                    setCursor(undefined);
+                    setCursorStack([]);
+                  }}
+                >
+                  <option value="">全部类型</option>
+                  <option value="plan">套餐</option>
+                  <option value="topup">充值</option>
+                  <option value="manual">人工</option>
+                </Select>
+              </div>
             </div>
-            <div className="w-[148px]">
-              <Select
-                aria-label="筛选账单状态"
-                value={statusFilter}
-                onChange={(e) => {
-                  setStatusFilter(e.target.value);
-                  setCursor(undefined);
-                  setCursorStack([]);
-                }}
-              >
-                <option value="">全部状态</option>
-                <option value="unpaid">待付</option>
-                <option value="overdue">逾期</option>
-                <option value="paid">已支付</option>
-                <option value="waived">已免单</option>
-                <option value="cancelled">已取消</option>
-                <option value="partially_refunded">部分退款</option>
-                <option value="refunded">已全额退款</option>
-              </Select>
-            </div>
-            <div className="w-[128px]">
-              <Select
-                aria-label="筛选账单类型"
-                value={typeFilter}
-                onChange={(e) => {
-                  setTypeFilter(e.target.value);
-                  setCursor(undefined);
-                  setCursorStack([]);
-                }}
-              >
-                <option value="">全部类型</option>
-                <option value="plan">套餐</option>
-                <option value="topup">充值</option>
-                <option value="manual">人工</option>
-              </Select>
-            </div>
-          </div>
 
-          <div className="adm-filter-actions">
-            <Button size="sm" variant="secondary" onClick={() => void listQuery.refetch()}>
-              刷新
-            </Button>
-            {canFinance ? (
-              <Button size="sm" variant="primary" onClick={() => setCreateOpen(true)}>
-                <Icon name="create" size="inline" />
-                <span>新建账单</span>
+            <div className="adm-filter-actions">
+              <Button size="sm" variant="secondary" onClick={() => void listQuery.refetch()}>
+                刷新
               </Button>
-            ) : null}
+              {canFinance ? (
+                <Button size="sm" variant="primary" onClick={() => setCreateOpen(true)}>
+                  <Icon name="create" size="inline" />
+                  <span>新建账单</span>
+                </Button>
+              ) : null}
+            </div>
           </div>
         </div>
 
@@ -772,12 +774,12 @@ export function InvoicesAdminPage() {
         <div
           className={
             filteredItems.length > 0 || selected
-              ? "grid gap-5 xl:grid-cols-[minmax(0,1.65fr)_minmax(380px,1fr)]"
+              ? "grid items-start gap-6 xl:grid-cols-[minmax(0,1.65fr)_minmax(380px,1fr)]"
               : ""
           }
         >
           {/* 账单列表 */}
-          <section className="adm-panel self-start overflow-hidden">
+          <section className="adm-ledger self-start">
             <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3">
               <h2 className="text-sm font-semibold text-[var(--fg)]">
                 账单列表{filteredItems.length > 0 ? `（本页 ${filteredItems.length} 笔）` : ""}
@@ -927,9 +929,9 @@ export function InvoicesAdminPage() {
             )}
           </section>
 
-          {/* 右侧详情与财务操作面板 */}
+          {/* 右侧详情与财务操作检查器 */}
           {filteredItems.length > 0 || selected ? (
-            <section className="adm-panel adm-detail-sticky self-start space-y-4 p-5">
+            <aside className="adm-detail-pane adm-detail-sticky self-start">
               <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] pb-3">
                 <div className="min-w-0">
                   <h2 className="truncate text-sm font-semibold text-[var(--fg)]">
@@ -952,68 +954,59 @@ export function InvoicesAdminPage() {
                   点击左侧任意账单查看明细行、余额抵扣、退款记录并执行免单、手动入账、取消或退款操作。
                 </p>
               ) : (
-                <div className="space-y-4">
-                  {/* 财务摘要卡片网格 */}
-                  <div className="grid grid-cols-2 gap-2.5 text-xs">
-                    <div className="rounded-lg bg-[var(--surface-subtle)] p-2.5">
-                      <div className="text-[var(--muted)]">小计</div>
-                      <div className="lk-tabular mt-0.5 font-semibold text-[var(--fg)]">
-                        {formatMoney(selected.subtotal_minor, selected.currency)}
-                      </div>
-                    </div>
-                    <div className="rounded-lg bg-[var(--surface-subtle)] p-2.5">
-                      <div className="text-[var(--muted)]">优惠折扣</div>
-                      <div className="lk-tabular mt-0.5 font-semibold text-[var(--fg)]">
+                <div className="space-y-5">
+                  {/* 财务摘要与基本信息 */}
+                  <dl className="adm-kv-list text-xs">
+                    <div className="adm-kv-row text-xs">
+                      <dt className="text-[var(--muted)]">小计 / 优惠折扣</dt>
+                      <dd className="lk-tabular font-semibold text-[var(--fg)]">
+                        {formatMoney(selected.subtotal_minor, selected.currency)} /{" "}
                         {selected.discount_minor > 0 ? "-" : ""}
                         {formatMoney(selected.discount_minor, selected.currency)}
-                      </div>
+                      </dd>
                     </div>
-                    <div className="rounded-lg bg-[var(--surface-subtle)] p-2.5">
-                      <div className="text-[var(--muted)]">余额抵扣</div>
-                      <div className="lk-tabular mt-0.5 font-semibold text-[var(--fg)]">
+                    <div className="adm-kv-row text-xs">
+                      <dt className="text-[var(--muted)]">余额抵扣</dt>
+                      <dd className="lk-tabular font-semibold text-[var(--fg)]">
                         {selected.credit_applied_minor > 0 ? "-" : ""}
                         {formatMoney(selected.credit_applied_minor, selected.currency)}
-                      </div>
+                      </dd>
                     </div>
-                    <div className="rounded-lg bg-[var(--surface-subtle)] p-2.5">
-                      <div className="text-[var(--muted)]">实付 / 已退</div>
-                      <div className="lk-tabular mt-0.5 font-semibold text-[var(--fg)]">
+                    <div className="adm-kv-row text-xs">
+                      <dt className="text-[var(--muted)]">实付 / 已退</dt>
+                      <dd className="lk-tabular font-semibold text-[var(--fg)]">
                         {formatMoney(selected.paid_minor, selected.currency)} /{" "}
                         {formatMoney(selected.refunded_minor, selected.currency)}
-                      </div>
+                      </dd>
                     </div>
-                  </div>
-
-                  {/* 基本信息 */}
-                  <dl className="divide-y divide-[var(--line)] text-xs">
-                    <div className="flex justify-between gap-2 py-1.5">
+                    <div className="adm-kv-row text-xs">
                       <dt className="text-[var(--muted)]">客户</dt>
                       <dd className="text-right font-medium text-[var(--fg)]">
                         {selected.customer_name || "—"}{" "}
                         {selected.customer_email ? `(${selected.customer_email})` : ""}
                       </dd>
                     </div>
-                    <div className="flex justify-between gap-2 py-1.5">
+                    <div className="adm-kv-row text-xs">
                       <dt className="text-[var(--muted)]">工作空间</dt>
                       <dd className="text-right text-[var(--fg)]">
                         {selected.workspace_name || selected.workspace_id || "—"}
                       </dd>
                     </div>
-                    <div className="flex justify-between gap-2 py-1.5">
+                    <div className="adm-kv-row text-xs">
                       <dt className="text-[var(--muted)]">账单类型 / 渠道</dt>
                       <dd className="text-right text-[var(--fg)]">
                         {getTypeLabel(selected.invoice_type)} ·{" "}
                         {getPaymentMethodLabel(selected.payment_method)}
                       </dd>
                     </div>
-                    <div className="flex justify-between gap-2 py-1.5">
+                    <div className="adm-kv-row text-xs">
                       <dt className="text-[var(--muted)]">创建时间</dt>
                       <dd className="lk-tabular text-right text-[var(--fg)]">
                         {formatTime(selected.created_at)}
                       </dd>
                     </div>
                     {selected.due_at ? (
-                      <div className="flex justify-between gap-2 py-1.5">
+                      <div className="adm-kv-row text-xs">
                         <dt className="text-[var(--muted)]">到期时间</dt>
                         <dd className="lk-tabular text-right text-[var(--fg)]">
                           {formatTime(selected.due_at)}
@@ -1021,7 +1014,7 @@ export function InvoicesAdminPage() {
                       </div>
                     ) : null}
                     {selected.paid_at ? (
-                      <div className="flex justify-between gap-2 py-1.5">
+                      <div className="adm-kv-row text-xs">
                         <dt className="text-[var(--muted)]">支付时间</dt>
                         <dd className="lk-tabular text-right text-[var(--fg)]">
                           {formatTime(selected.paid_at)}
@@ -1029,13 +1022,13 @@ export function InvoicesAdminPage() {
                       </div>
                     ) : null}
                     {selected.waive_reason ? (
-                      <div className="flex justify-between gap-2 py-1.5">
+                      <div className="adm-kv-row text-xs">
                         <dt className="text-[var(--muted)]">免单原因</dt>
                         <dd className="text-right text-[var(--fg)]">{selected.waive_reason}</dd>
                       </div>
                     ) : null}
                     {selected.notes ? (
-                      <div className="flex justify-between gap-2 py-1.5">
+                      <div className="adm-kv-row text-xs">
                         <dt className="text-[var(--muted)]">备注</dt>
                         <dd className="text-right text-[var(--fg)]">{selected.notes}</dd>
                       </div>
@@ -1048,11 +1041,11 @@ export function InvoicesAdminPage() {
                     {selected.items.length === 0 ? (
                       <p className="text-xs text-[var(--muted)]">无分项明细记录。</p>
                     ) : (
-                      <div className="divide-y divide-[var(--line)] rounded-lg border border-[var(--line)]">
+                      <div className="divide-y divide-[var(--line)] border-y border-[var(--line)]">
                         {selected.items.map((item, idx) => (
                           <div
                             key={idx}
-                            className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                            className="flex items-center justify-between gap-2 py-2 text-xs"
                           >
                             <div className="min-w-0">
                               <div className="truncate font-medium text-[var(--fg)]">
@@ -1079,14 +1072,14 @@ export function InvoicesAdminPage() {
                   {selected.refunds && selected.refunds.length > 0 ? (
                     <div className="space-y-1.5">
                       <h3 className="text-xs font-semibold text-[var(--fg)]">退款历史</h3>
-                      <div className="divide-y divide-[var(--line)] rounded-lg border border-[var(--line)]">
+                      <div className="divide-y divide-[var(--line)] border-y border-[var(--line)]">
                         {selected.refunds.map((rf, idx) => {
                           const isSuperseded = rf.status === "superseded";
                           const isFailed = rf.status === "failed";
                           return (
                             <div
                               key={rf.id || idx}
-                              className={`space-y-0.5 px-3 py-2 text-xs ${isSuperseded ? "opacity-55" : ""}`}
+                              className={`space-y-0.5 py-2 text-xs ${isSuperseded ? "opacity-55" : ""}`}
                             >
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <span
@@ -1322,7 +1315,7 @@ export function InvoicesAdminPage() {
                             </p>
                           ) : (
                             <>
-                              <div className="space-y-1 rounded-lg bg-[var(--surface-subtle)] px-3 py-2 text-xs text-[var(--muted)]">
+                              <div className="space-y-1 border-l-2 border-[var(--line-strong)] pl-3 py-0.5 text-xs text-[var(--muted)]">
                                 <div>
                                   总剩余可退上限：
                                   <strong className="lk-tabular text-[var(--fg)]">
@@ -1432,7 +1425,7 @@ export function InvoicesAdminPage() {
                   ) : null}
                 </div>
               )}
-            </section>
+            </aside>
           ) : null}
         </div>
       </div>

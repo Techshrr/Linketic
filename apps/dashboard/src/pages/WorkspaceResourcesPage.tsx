@@ -229,7 +229,7 @@ export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageP
   if (!user) {
     return (
       <DashboardShell title={pageTitle} subtitle={`工作空间：${slug}`}>
-        <div className="dash-panel p-8 sm:p-12">
+        <div className="py-10 sm:py-14">
           <EmptyState
             kind="forbidden"
             title={`请先登录以访问${pageLabel}`}
@@ -248,7 +248,7 @@ export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageP
   if (!currentWorkspace || !wid) {
     return (
       <DashboardShell title={pageTitle} subtitle={`工作空间：${slug}`}>
-        <div className="dash-panel p-8 sm:p-12">
+        <div className="py-10 sm:py-14">
           <EmptyState
             kind="forbidden"
             title="未找到该工作空间或无权访问"
@@ -470,160 +470,161 @@ export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageP
       actions={
         <div className="flex w-full flex-col gap-3">
           {!isLinksMode ? <ResourcesSubtabs slug={currentWorkspace.slug} /> : null}
-          {/* 第一行：筛选状态提示与主操作按钮组，避免 1440px 下孤零零折行 */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex min-w-0 items-center gap-2 text-xs text-[var(--muted)]">
-              <span className="font-medium text-[var(--fg)]">{isLinksMode ? "短链列表" : "资源列表"}</span>
-              {hasFilters ? (
-                <button
-                  type="button"
-                  className="text-xs font-medium text-[var(--brand)] hover:underline"
+          {/* 顶部操作与开放式多维筛选工具栏：直接落于主画布，仅以底边 1px 细线收束 */}
+          <div className="dash-toolbar w-full flex-col items-stretch gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex min-w-0 items-center gap-2 text-xs text-[var(--muted)]">
+                <span className="font-medium text-[var(--fg)]">{isLinksMode ? "短链列表" : "资源列表"}</span>
+                {hasFilters ? (
+                  <button
+                    type="button"
+                    className="text-xs font-medium text-[var(--brand)] hover:underline"
+                    onClick={() => {
+                      setRawKeyword("");
+                      setDebouncedKeyword("");
+                      if (!isLinksMode) setKindFilter("");
+                      setStatusFilter("");
+                      setDomainFilter("");
+                      setTagFilter("");
+                      setFolderFilter("");
+                    }}
+                  >
+                    清空筛选
+                  </button>
+                ) : null}
+              </div>
+
+              <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={!canWrite}
+                  onClick={() => setCsvOpen(true)}
+                >
+                  CSV 导入
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setTaxonomyOpen((v) => !v)}
+                >
+                  标签/文件夹
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  leadingIcon="create"
+                  className="flex-1 sm:flex-none"
+                  disabled={!canWrite}
                   onClick={() => {
-                    setRawKeyword("");
-                    setDebouncedKeyword("");
-                    if (!isLinksMode) setKindFilter("");
-                    setStatusFilter("");
-                    setDomainFilter("");
-                    setTagFilter("");
-                    setFolderFilter("");
+                    setHandoffTargetUrl("");
+                    setHandoffNotice(null);
+                    setDrawerOpen(true);
                   }}
                 >
-                  清空筛选
-                </button>
+                  {isLinksMode ? "新建短链接" : "新建短网址"}
+                </Button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="w-full min-w-[200px] sm:flex-1 sm:max-w-xs">
+                <TextInput
+                  type="search"
+                  aria-label={isLinksMode ? "搜索短链接" : "搜索资源"}
+                  placeholder={isLinksMode ? "搜索短链标题、网址或别名…" : "搜索标题、短网址或别名…"}
+                  value={rawKeyword}
+                  onChange={(e) => setRawKeyword(e.target.value)}
+                />
+              </div>
+
+              {!isLinksMode ? (
+                <div className="w-[calc(50%-4px)] sm:w-28">
+                  <Select
+                    aria-label="按类型筛选"
+                    value={kindFilter}
+                    onChange={(e) => {
+                      setKindFilter(e.target.value as "" | "url" | "file" | "text" | "bio");
+                      setCursorStack([]);
+                      setCurrentCursor(undefined);
+                    }}
+                  >
+                    <option value="">全部类型</option>
+                    <option value="url">短网址</option>
+                    <option value="file">文件</option>
+                    <option value="text">文本</option>
+                    <option value="bio">个人主页</option>
+                  </Select>
+                </div>
               ) : null}
-            </div>
 
-            <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto">
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={!canWrite}
-                onClick={() => setCsvOpen(true)}
-              >
-                CSV 导入
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setTaxonomyOpen((v) => !v)}
-              >
-                标签/文件夹
-              </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                leadingIcon="create"
-                className="flex-1 sm:flex-none"
-                disabled={!canWrite}
-                onClick={() => {
-                  setHandoffTargetUrl("");
-                  setHandoffNotice(null);
-                  setDrawerOpen(true);
-                }}
-              >
-                {isLinksMode ? "新建短链接" : "新建短网址"}
-              </Button>
-            </div>
-          </div>
-
-          {/* 第二行：搜索与多维筛选控件统一齐排 */}
-          <div className="flex flex-wrap items-center gap-2 rounded-[12px] border border-[var(--line)] bg-[var(--surface)]/75 p-2.5">
-            <div className="w-full min-w-[200px] sm:flex-1 sm:max-w-xs">
-              <TextInput
-                type="search"
-                aria-label={isLinksMode ? "搜索短链接" : "搜索资源"}
-                placeholder={isLinksMode ? "搜索短链标题、网址或别名…" : "搜索标题、短网址或别名…"}
-                value={rawKeyword}
-                onChange={(e) => setRawKeyword(e.target.value)}
-              />
-            </div>
-
-            {!isLinksMode ? (
-              <div className="w-[calc(50%-4px)] sm:w-28">
+              <div className="w-[calc(50%-4px)] sm:w-32">
                 <Select
-                  aria-label="按类型筛选"
-                  value={kindFilter}
+                  aria-label="按状态筛选"
+                  value={statusFilter}
                   onChange={(e) => {
-                    setKindFilter(e.target.value as "" | "url" | "file" | "text" | "bio");
+                    setStatusFilter(e.target.value);
                     setCursorStack([]);
                     setCurrentCursor(undefined);
                   }}
                 >
-                  <option value="">全部类型</option>
-                  <option value="url">短网址</option>
-                  <option value="file">文件</option>
-                  <option value="text">文本</option>
-                  <option value="bio">个人主页</option>
+                  <option value="">全部状态</option>
+                  <option value="active">可公开访问</option>
+                  <option value="paused">已暂停</option>
+                  <option value="draft">草稿/审核中</option>
                 </Select>
               </div>
-            ) : null}
 
-            <div className="w-[calc(50%-4px)] sm:w-32">
-              <Select
-                aria-label="按状态筛选"
-                value={statusFilter}
-                onChange={(e) => {
-                  setStatusFilter(e.target.value);
-                  setCursorStack([]);
-                  setCurrentCursor(undefined);
-                }}
-              >
-                <option value="">全部状态</option>
-                <option value="active">可公开访问</option>
-                <option value="paused">已暂停</option>
-                <option value="draft">草稿/审核中</option>
-              </Select>
-            </div>
+              <div className="w-[calc(50%-4px)] sm:w-40">
+                <Select
+                  aria-label="按域名筛选"
+                  value={domainFilter}
+                  onChange={(e) => {
+                    setDomainFilter(e.target.value);
+                    setCursorStack([]);
+                    setCurrentCursor(undefined);
+                  }}
+                >
+                  <option value="">全部域名</option>
+                  {(domainsQuery.data ?? []).map((d) => (
+                    <option key={d.id} value={d.id}>{d.hostname}</option>
+                  ))}
+                </Select>
+              </div>
 
-            <div className="w-[calc(50%-4px)] sm:w-40">
-              <Select
-                aria-label="按域名筛选"
-                value={domainFilter}
-                onChange={(e) => {
-                  setDomainFilter(e.target.value);
-                  setCursorStack([]);
-                  setCurrentCursor(undefined);
-                }}
-              >
-                <option value="">全部域名</option>
-                {(domainsQuery.data ?? []).map((d) => (
-                  <option key={d.id} value={d.id}>{d.hostname}</option>
-                ))}
-              </Select>
-            </div>
+              <div className="w-[calc(50%-4px)] sm:w-32">
+                <Select
+                  aria-label="按标签筛选"
+                  value={tagFilter}
+                  onChange={(e) => {
+                    setTagFilter(e.target.value);
+                    setCursorStack([]);
+                    setCurrentCursor(undefined);
+                  }}
+                >
+                  <option value="">全部标签</option>
+                  {(tagsQuery.data ?? []).map((t) => (
+                    <option key={t.id} value={t.id}>{t.name}</option>
+                  ))}
+                </Select>
+              </div>
 
-            <div className="w-[calc(50%-4px)] sm:w-32">
-              <Select
-                aria-label="按标签筛选"
-                value={tagFilter}
-                onChange={(e) => {
-                  setTagFilter(e.target.value);
-                  setCursorStack([]);
-                  setCurrentCursor(undefined);
-                }}
-              >
-                <option value="">全部标签</option>
-                {(tagsQuery.data ?? []).map((t) => (
-                  <option key={t.id} value={t.id}>{t.name}</option>
-                ))}
-              </Select>
-            </div>
-
-            <div className="w-[calc(50%-4px)] sm:w-36">
-              <Select
-                aria-label="按文件夹筛选"
-                value={folderFilter}
-                onChange={(e) => {
-                  setFolderFilter(e.target.value);
-                  setCursorStack([]);
-                  setCurrentCursor(undefined);
-                }}
-              >
-                <option value="">全部文件夹</option>
-                {(foldersQuery.data ?? []).map((f) => (
-                  <option key={f.id} value={f.id}>{f.name}</option>
-                ))}
-              </Select>
+              <div className="w-[calc(50%-4px)] sm:w-36">
+                <Select
+                  aria-label="按文件夹筛选"
+                  value={folderFilter}
+                  onChange={(e) => {
+                    setFolderFilter(e.target.value);
+                    setCursorStack([]);
+                    setCurrentCursor(undefined);
+                  }}
+                >
+                  <option value="">全部文件夹</option>
+                  {(foldersQuery.data ?? []).map((f) => (
+                    <option key={f.id} value={f.id}>{f.name}</option>
+                  ))}
+                </Select>
+              </div>
             </div>
           </div>
         </div>
@@ -631,7 +632,7 @@ export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageP
     >
       <div className="space-y-4">
         {taxonomyOpen ? (
-          <section className="dash-panel grid gap-5 p-5 md:grid-cols-2">
+          <section className="grid gap-6 border-b border-[var(--line)] pb-6 md:grid-cols-2">
             <div className="space-y-3">
               <h2 className="text-sm font-semibold text-[var(--fg)]">管理标签</h2>
               <form className="flex gap-2" onSubmit={handleAddTag}>
@@ -864,10 +865,10 @@ export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageP
           />
         </div>
 
-        {/* 移动端紧凑两行列表 */}
-        <div className="dash-panel overflow-hidden md:hidden">
+        {/* 移动端开放式紧凑台账列表 */}
+        <div className="md:hidden">
           {resourcesQuery.isError ? (
-            <div className="p-6">
+            <div className="py-8">
               <EmptyState
                 kind={
                   resourcesQuery.error instanceof ApiError && resourcesQuery.error.status === 403
@@ -884,11 +885,11 @@ export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageP
               />
             </div>
           ) : resourcesQuery.isLoading ? (
-            <div className="p-4">
+            <div className="py-4">
               <TableSkeleton rows={5} cols={3} />
             </div>
           ) : items.length === 0 ? (
-            <div className="p-6">
+            <div className="py-8">
               <EmptyState
                 kind={hasFilters ? "no-match" : "empty"}
                 description={
@@ -904,11 +905,11 @@ export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageP
             </div>
           ) : (
             <>
-              <ul className="divide-y divide-[var(--line)]">
+              <ul className="dash-ledger divide-y divide-[var(--line)]">
                 {items.map((item) => {
                   const meta = getResourceStatusMeta(item);
                   return (
-                    <li key={item.id} className="space-y-2.5 p-4">
+                    <li key={item.id} className="dash-list-row space-y-2.5 px-1 py-4">
                       <div className="flex items-start justify-between gap-2">
                         <Link
                           to="/w/$slug/resources/$id"
@@ -941,7 +942,7 @@ export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageP
                 })}
               </ul>
               {cursorStack.length > 0 || nextCursor ? (
-                <div className="flex items-center justify-end gap-2 border-t border-[var(--line)] px-4 py-3">
+                <div className="flex items-center justify-end gap-2 pt-3">
                   <Button
                     size="sm"
                     variant="secondary"

@@ -25,6 +25,62 @@
         } catch (e) {}
       })();
     </script>
+    <style id="lk-brand-noflash">html[data-has-brand-logo="1"] .lk-brand-fallback{display:none!important}</style>
+    <script src="/brand-assets/bootstrap.js"></script>
+    <script>
+      (function () {
+        try {
+          var b = window.__LINKETIC_BRAND__;
+          if (!b || typeof b !== "object") {
+            var raw = window.localStorage.getItem("lk_brand_meta");
+            if (raw) {
+              var parsed = JSON.parse(raw);
+              if (parsed && typeof parsed === "object") {
+                b = parsed;
+                window.__LINKETIC_BRAND__ = parsed;
+              }
+            }
+          }
+          var ba = b && b.brand_assets && typeof b.brand_assets === "object" ? b.brand_assets : null;
+          if (!ba) return;
+          var safe = function (u) {
+            if (typeof u !== "string") return "";
+            var t = u.trim();
+            if (!t) return "";
+            if (t.charAt(0) === "/" && t.charAt(1) !== "/") return t;
+            if (/^https?:\/\//i.test(t)) return t;
+            return "";
+          };
+          var theme = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+          var lightUrl = safe(ba.logo_light_url);
+          var darkUrl = safe(ba.logo_dark_url);
+          var activeUrl = theme === "dark" ? darkUrl || lightUrl : lightUrl;
+          if (activeUrl) {
+            document.documentElement.setAttribute("data-has-brand-logo", "1");
+            var escaped = activeUrl.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+            if (!document.head.querySelector('link[rel="preload"][as="image"][href="' + escaped + '"]')) {
+              var preload = document.createElement("link");
+              preload.rel = "preload";
+              preload.as = "image";
+              preload.href = activeUrl;
+              document.head.appendChild(preload);
+            }
+          }
+          var fav = safe(ba.favicon_url);
+          if (fav) {
+            var icon = document.head.querySelector('link[rel="icon"]');
+            if (!icon) {
+              icon = document.createElement("link");
+              icon.rel = "icon";
+              document.head.appendChild(icon);
+            }
+            if (icon.getAttribute("href") !== fav) {
+              icon.setAttribute("href", fav);
+            }
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

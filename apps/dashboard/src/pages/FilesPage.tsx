@@ -141,7 +141,7 @@ export function FilesPage() {
   if (!user || !currentWs || !wid) {
     return (
       <DashboardShell title="文件存储">
-        <div className="dash-panel p-8">
+        <div className="py-10 sm:py-14">
           <EmptyState kind="forbidden" title="无权访问文件存储" />
         </div>
       </DashboardShell>
@@ -312,7 +312,10 @@ export function FilesPage() {
       title="文件存储"
       subtitle={`${currentWs.name} · 文件上传与分享管理`}
       actions={
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="dash-toolbar w-full">
+          <span className="text-xs text-[var(--muted)]">
+            已上传 <strong className="lk-tabular font-semibold text-[var(--fg)]">{files.length}</strong> 个文件对象 · 通过安全扫描后可创建公开直链
+          </span>
           <div className="flex items-center gap-2">
             <label htmlFor="files-domain-select" className="shrink-0 text-xs font-medium text-[var(--muted)]">
               分享域名
@@ -336,7 +339,7 @@ export function FilesPage() {
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
 
         {storageUsage ? (
-          <div className="dash-panel p-4">
+          <div className="py-1">
             <QuotaBar
               label="空间文件存储配额"
               used={storageUsage.used}
@@ -395,7 +398,7 @@ export function FilesPage() {
 
         {/* 分享成功后的多格式复制区 */}
         {sharedResource ? (
-          <section className="dash-panel space-y-3 p-5">
+          <section className="dash-section dash-section-divider">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-semibold text-[var(--fg)]">
                 文件分享输出：{sharedResource.title}
@@ -424,7 +427,7 @@ export function FilesPage() {
 
         {/* 上传队列（带 aria-live 读屏播报） */}
         {queue.length > 0 ? (
-          <section className="dash-panel space-y-3 p-5" aria-live="polite">
+          <section className="dash-section dash-section-divider" aria-live="polite">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-[var(--fg)]">分片上传队列（8 MB / 片）</h2>
               <Button
@@ -438,11 +441,11 @@ export function FilesPage() {
                 清理已完成/已取消
               </Button>
             </div>
-            <ul className="divide-y divide-[var(--line)]">
+            <ul className="dash-ledger divide-y divide-[var(--line)]">
               {queue.map((item) => {
                 const qm = QUEUE_STATE_META[item.state];
                 return (
-                  <li key={item.localId} className="space-y-2 py-3 text-sm">
+                  <li key={item.localId} className="dash-list-row space-y-2 px-1 py-3.5 text-sm">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2">
                         <span className="truncate font-medium text-[var(--fg)]">{item.file.name}</span>
@@ -517,12 +520,13 @@ export function FilesPage() {
         ) : null}
 
         {/* 文件对象列表 */}
-        <section className="dash-panel overflow-hidden">
-          <div className="border-b border-[var(--line)] px-5 py-3.5">
+        <section className="dash-section dash-section-divider">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-base font-semibold text-[var(--fg)]">已上传文件</h2>
+            <span className="lk-tabular text-xs text-[var(--muted)]">共 {files.length} 项</span>
           </div>
           {filesQuery.isError ? (
-            <div className="p-8">
+            <div className="py-8">
               <EmptyState
                 kind="error"
                 title="加载文件列表失败"
@@ -535,15 +539,15 @@ export function FilesPage() {
               />
             </div>
           ) : filesQuery.isLoading ? (
-            <div className="p-4">
+            <div className="py-2">
               <TableSkeleton rows={5} cols={5} />
             </div>
           ) : files.length === 0 ? (
-            <div className="p-8">
+            <div className="py-8">
               <EmptyState kind="empty" title="还没有上传文件" description="上传的文件会先完成安全扫描，通过后即可生成公开分享链接。" />
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="dash-table-frame">
               <table className="dash-table">
                 <thead>
                   <tr>

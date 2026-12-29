@@ -326,8 +326,9 @@ export function AbuseForm() {
   const statusMeta = statusResult ? mapReportState(statusResult.state) : null;
 
   return (
-    <div className="composer-card" style={{ maxWidth: "100%" }}>
-      <div className="composer-tabs" role="tablist" aria-label="举报与进度查询">
+    <div className="sandbox-bezel">
+      <div className="composer-card abuse-composer-card">
+        <div className="composer-tabs" role="tablist" aria-label="举报与进度查询">
         <button
           id="abuse-tab-submit"
           type="button"
@@ -404,7 +405,7 @@ export function AbuseForm() {
             void handleSubmit();
           }}
           noValidate
-          style={{ display: "flex", flexDirection: "column", gap: 16 }}
+          className="abuse-form-stack"
         >
           <Field
             label="违规链接地址"
@@ -528,7 +529,7 @@ export function AbuseForm() {
             void handleQueryStatus();
           }}
           noValidate
-          style={{ display: "flex", flexDirection: "column", gap: 16 }}
+          className="abuse-form-stack"
         >
           <div className="composer-input-row">
             <Field
@@ -579,16 +580,17 @@ export function AbuseForm() {
               />
             </div>
             {statusResult.reason ? (
-              <p style={{ margin: 0, fontSize: 14, lineHeight: 1.6, color: "var(--fg)" }}>
+              <p className="abuse-status-reason">
                 处理说明：{statusResult.reason}
               </p>
             ) : (
-              <p style={{ margin: 0, fontSize: 14, lineHeight: 1.6, color: "var(--muted)" }}>
+              <p className="abuse-status-muted">
                 审核团队正在按优先级核查线索，请稍后再次使用同一回执编号查询更新。
               </p>
             )}
           </div>
         ) : null}
+      </div>
       </div>
     </div>
   );

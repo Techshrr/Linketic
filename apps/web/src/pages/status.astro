@@ -1,5 +1,6 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
+import "../styles/promo-status.css";
 import { StatusBoard } from "../components/StatusBoard";
 
 const explicitSiteOrigin = (import.meta.env.PUBLIC_SITE_ORIGIN || "").trim();
@@ -17,9 +18,12 @@ const isLocalPreview =
     { name: "服务状态", path: "/status" },
   ]}
 >
-  <div class="site-container doc-page">
-    <h1>服务状态</h1>
-    <p class="doc-lead">实时展示平台核心在线服务、官方分发域名可用性与真实历史心跳采样。</p>
+  <div class="site-container status-page-shell">
+    <p class="status-page-kicker">系统运行台账</p>
+    <h1 class="status-page-h1">服务状态</h1>
+    <p class="status-page-lead">
+      实时公开平台核心在线服务与官方分发域名的运行可用性、响应延迟及历史心跳采样。
+    </p>
     <StatusBoard client:load isLocalPreview={isLocalPreview} />
   </div>
 </BaseLayout>

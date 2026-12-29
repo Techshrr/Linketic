@@ -403,7 +403,7 @@ export function AuthNextStepView({
 
   if (nextState === "mfa") {
     return (
-      <AuthLayout title="两步验证" subtitle="输入验证器中的 6 位验证码，或使用单次恢复码。">
+      <AuthLayout mode="security" title="两步验证" subtitle="输入验证器中的 6 位验证码，或使用单次恢复码。">
         <form
           className="space-y-4"
           onSubmit={(e) => {
@@ -437,6 +437,7 @@ export function AuthNextStepView({
   if (nextState === "consent" || nextState === "supply_email") {
     return (
       <AuthLayout
+        mode="security"
         title={nextState === "supply_email" ? "补充并验证邮箱" : "确认服务条款"}
         subtitle="首次使用第三方账号登录，请确认服务条款以完成创建。"
       >
@@ -510,7 +511,7 @@ export function AuthNextStepView({
   }
 
   return (
-    <AuthLayout title="账号处于注销冷静期" subtitle="账号正在注销冷静期内，您可以撤销申请以恢复正常登录。">
+    <AuthLayout mode="security" title="账号处于注销冷静期" subtitle="账号正在注销冷静期内，您可以撤销申请以恢复正常登录。">
       <div className="space-y-4">
         {error ? <Alert tone="danger">{error}</Alert> : null}
         <Alert tone="warn" title="撤销注销后账号将立即恢复正常">
@@ -533,6 +534,313 @@ export function AuthNextStepView({
   );
 }
 
+export type AuthStageMode = "login" | "register" | "recovery" | "verify" | "security";
+
+interface AuthStageCopy {
+  badge: string;
+  headline: string;
+  description: string;
+  previewHost: string;
+  previewPath: string;
+  previewKicker: string;
+  previewStatus: string;
+  metrics: ReadonlyArray<{ label: string; value: string }>;
+  footLeft: string;
+  footRight: string;
+}
+
+const AUTH_STAGE_COPY: Record<AuthStageMode, AuthStageCopy> = {
+  login: {
+    badge: "多租户内容分发控制台",
+    headline: "品牌短链、文件与文本，一处安全分发",
+    description: "登录控制台即可管理您的自定义域名、实时访问分析与高敏内容安全访问策略。",
+    previewHost: "go.acme.cn",
+    previewPath: "/launch-2026",
+    previewKicker: "自定义品牌短链 · 合成示例",
+    previewStatus: "运行正常",
+    metrics: [
+      { label: "传输加密", value: "TLS 1.3" },
+      { label: "证书维护", value: "自动续期" },
+      { label: "防误毁策略", value: "二次确认" },
+    ],
+    footLeft: "已通过安全检测 · 阻断网关预抓取误消耗",
+    footRight: "独立工作空间",
+  },
+  register: {
+    badge: "即刻建立独立工作空间",
+    headline: "完成验证后，启用专属品牌分发链路",
+    description: "创建账号即可绑定自定义域名、同步生成矢量二维码，并按角色邀请团队成员协作。",
+    previewHost: "s.brand.cn",
+    previewPath: "/welcome-kit",
+    previewKicker: "空间首条分发预览 · 合成示例",
+    previewStatus: "自动签发就绪",
+    metrics: [
+      { label: "短链与二维码", value: "同步生成" },
+      { label: "域名配置", value: "DNS 向导" },
+      { label: "团队权限", value: "按空间隔离" },
+    ],
+    footLeft: "默认启用强密码校验与邮箱验证保护",
+    footRight: "配额清晰透明",
+  },
+  recovery: {
+    badge: "零信任凭据与会话防护",
+    headline: "重置密码生效后，历史设备会话即时退出",
+    description: "重置链接采用单次短时效令牌校验，保障您的工作空间、API 密钥与域名资产持续受控。",
+    previewHost: "go.acme.cn",
+    previewPath: "/sec-brief",
+    previewKicker: "高敏内容保护预览 · 合成示例",
+    previewStatus: "会话防护生效",
+    metrics: [
+      { label: "重置令牌", value: "单次有效" },
+      { label: "历史会话", value: "自动失效" },
+      { label: "安全变更", value: "全程审计" },
+    ],
+    footLeft: "支持两步验证与 10 组单次恢复码兜底",
+    footRight: "高危操作再验证",
+  },
+  verify: {
+    badge: "跨设备实时激活同步",
+    headline: "任一设备点击邮件链接，当前页自动就绪",
+    description: "验证电子邮箱后即刻激活空间完整能力，并确保重要安全告警与账单通知准确送达。",
+    previewHost: "go.acme.cn",
+    previewPath: "/team-docs",
+    previewKicker: "工作空间就绪预览 · 合成示例",
+    previewStatus: "激活同步就绪",
+    metrics: [
+      { label: "跨端激活", value: "自动同步" },
+      { label: "传输加密", value: "TLS 1.3" },
+      { label: "通知偏好", value: "自主可控" },
+    ],
+    footLeft: "验证令牌单次消费，地址栏参数自动清除",
+    footRight: "防扫描误触发",
+  },
+  security: {
+    badge: "企业级账号安全防线",
+    headline: "每项身份与授权变更，均由您显式确认",
+    description: "第三方账号绑定、两步验证校验与退订确认均遵循最小权限原则，杜绝静默合并与误操作。",
+    previewHost: "go.acme.cn",
+    previewPath: "/secure-share",
+    previewKicker: "安全策略预览 · 合成示例",
+    previewStatus: "策略已生效",
+    metrics: [
+      { label: "身份确认", value: "显式授权" },
+      { label: "传输加密", value: "TLS 1.3" },
+      { label: "内容防误毁", value: "阅后即焚" },
+    ],
+    footLeft: "自动拦截邮件安全网关预抓取行为",
+    footRight: "多租户严格隔离",
+  },
+};
+
+const AUTH_STAGE_GUARANTEES = [
+  {
+    key: "tls",
+    title: "TLS 1.3 自动签发与续期",
+    desc: "自定义域名经 DNS 向导核验后自动签发并续期 HTTPS 证书，零人工值守。",
+  },
+  {
+    key: "burn",
+    title: "阅后即焚防预抓误毁",
+    desc: "隔离邮件安全网关与社交预览爬虫，经访客显式确认后才消耗查看次数。",
+  },
+  {
+    key: "audit",
+    title: "多租户隔离与完整审计",
+    desc: "工作空间数据、自定义域名、两步验证与 API 密钥分域隔离并全程留痕。",
+  },
+] as const;
+
+function resolveAuthStageMode(explicitMode: AuthStageMode | undefined, title: string): AuthStageMode {
+  if (explicitMode) return explicitMode;
+  if (title.includes("创建账号") || title.includes("注册")) return "register";
+  if (title.includes("找回密码") || title.includes("重置")) return "recovery";
+  if (title.includes("验证电子邮箱") || title.includes("邮箱验证")) return "verify";
+  if (
+    title.includes("两步验证") ||
+    title.includes("注销") ||
+    title.includes("GitHub") ||
+    title.includes("服务条款") ||
+    title.includes("补充") ||
+    title.includes("退订")
+  ) {
+    return "security";
+  }
+  if (typeof window !== "undefined") {
+    const pathname = window.location.pathname;
+    if (pathname.startsWith("/register")) return "register";
+    if (pathname.startsWith("/forgot-password") || pathname.startsWith("/reset-password")) {
+      return "recovery";
+    }
+    if (pathname.startsWith("/verify-email")) return "verify";
+  }
+  return "login";
+}
+
+function StageShieldIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+      <path d="m9 12 2 2 4-4" />
+    </svg>
+  );
+}
+
+function StageFlameIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z" />
+    </svg>
+  );
+}
+
+function StageGuaranteeIcon({ kind }: { kind: "tls" | "burn" | "audit" }) {
+  if (kind === "tls") {
+    return (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="4" y="11" width="16" height="10" rx="2" />
+        <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+      </svg>
+    );
+  }
+  if (kind === "burn") {
+    return (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+        <path d="M12 8v4" />
+        <path d="M12 16h.01" />
+      </svg>
+    );
+  }
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 2 2 7l10 5 10-5-10-5Z" />
+      <path d="m2 17 10 5 10-5" />
+      <path d="m2 12 10 5 10-5" />
+    </svg>
+  );
+}
+
+/** 矢量二维码产品实景示意图（纯 SVG 几何模块，高 DPI 锐利清晰） */
+function VectorQrPreview() {
+  return (
+    <svg
+      width="74"
+      height="74"
+      viewBox="0 0 25 25"
+      fill="currentColor"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+    >
+      {/* 左上定位框 */}
+      <path d="M0 0h7v7H0V0zm1 1v5h5V1H1zm1 1h3v3H2V2z" />
+      {/* 右上定位框 */}
+      <path d="M18 0h7v7h-7V0zm1 1v5h5V1h-5zm1 1h3v3h-3V2z" />
+      {/* 左下定位框 */}
+      <path d="M0 18h7v7H0v-7zm1 1v5h5v-5H1zm1 1h3v3H2v-3z" />
+      {/* 时序与数据点阵 */}
+      <path d="M9 1h2v1H9zm3 0h1v2h-1zm3 0h2v1h-2zM9 3h1v2H9zm4 1h2v1h-2zm-3 2h2v1h-2zm4 0h1v2h-1zM1 9h2v1H1zm4 0h2v2H5zm4 0h1v2H9zm3-1h2v2h-2zm4 1h2v1h-2zm4 0h2v2h-2zm3 0h2v1h-2zM0 11h1v2H0zm2 1h2v1H2zm4 0h2v2H6zm4-1h2v1h-2zm5 0h2v2h-2zm4 1h2v1h-2zm4 0h2v2h-2zM1 14h2v2H1zm4 1h1v2H5zm3-1h2v2H8zm4 0h2v1h-2zm3 1h2v2h-2zm4-1h1v2h-1zm3 1h2v1h-2zM9 18h2v2H9zm3 0h1v1h-1zm3 0h2v1h-2zm3 0h2v2h-2zm4 0h2v1h-2zM9 21h1v2H9zm2-1h2v2h-2zm4 1h2v2h-2zm3 0h1v3h-1zm3-1h2v2h-2zM11 23h2v2h-2zm5 1h2v1h-2zm5-1h3v2h-3z" />
+      {/* 居中微标识模块 */}
+      <rect x="11" y="11" width="3" height="3" rx="0.4" fill="#2563eb" />
+    </svg>
+  );
+}
+
+function AuthProductStage({ mode }: { mode: AuthStageMode }) {
+  const copy = AUTH_STAGE_COPY[mode];
+  return (
+    <aside className="lk-auth-stage" aria-label="产品能力与安全保障实景展示">
+      <div className="lk-auth-stage-grid" aria-hidden="true" />
+      <div className="lk-auth-stage-inner">
+        <div className="lk-auth-stage-head">
+          <span className="lk-auth-stage-badge">
+            <span className="lk-auth-stage-badge-dot" aria-hidden="true" />
+            <span>{copy.badge}</span>
+          </span>
+          <h2 className="lk-auth-stage-headline">{copy.headline}</h2>
+          <p className="lk-auth-stage-desc">{copy.description}</p>
+        </div>
+
+        <div className="lk-auth-preview-frame" aria-hidden="true">
+          <div className="lk-auth-preview-card">
+            <div className="lk-auth-preview-bar">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div className="lk-auth-preview-dots">
+                  <span />
+                  <span />
+                  <span />
+                </div>
+                <span className="lk-auth-preview-domain">
+                  {copy.previewHost}
+                  {copy.previewPath}
+                </span>
+              </div>
+              <span className="lk-auth-preview-status">
+                <span className="lk-auth-preview-status-dot" />
+                <span>{copy.previewStatus}</span>
+              </span>
+            </div>
+
+            <div className="lk-auth-preview-body">
+              <div className="lk-auth-preview-row">
+                <div className="lk-auth-preview-link-box">
+                  <span className="lk-auth-preview-kicker">{copy.previewKicker}</span>
+                  <div className="lk-auth-preview-url">
+                    <span>https://{copy.previewHost}</span>
+                    <span className="lk-auth-preview-url-accent">{copy.previewPath}</span>
+                  </div>
+                  <div className="lk-auth-preview-chips">
+                    <span className="lk-auth-preview-chip lk-auth-preview-chip--tls">
+                      <StageShieldIcon />
+                      <span>TLS 1.3 自动签发</span>
+                    </span>
+                    <span className="lk-auth-preview-chip lk-auth-preview-chip--burn">
+                      <StageFlameIcon />
+                      <span>阅后即焚防误毁</span>
+                    </span>
+                  </div>
+                </div>
+
+                <div className="lk-auth-preview-qr">
+                  <VectorQrPreview />
+                  <span className="lk-auth-preview-qr-caption">矢量 SVG</span>
+                </div>
+              </div>
+
+              <div className="lk-auth-preview-metrics">
+                {copy.metrics.map((item) => (
+                  <div key={item.label} className="lk-auth-preview-metric">
+                    <span className="lk-auth-preview-metric-label">{item.label}</span>
+                    <span className="lk-auth-preview-metric-value">{item.value}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="lk-auth-preview-foot">
+              <span className="truncate">{copy.footLeft}</span>
+              <span className="shrink-0 font-medium text-[var(--fg)]">{copy.footRight}</span>
+            </div>
+          </div>
+        </div>
+
+        <ul className="lk-auth-guarantees">
+          {AUTH_STAGE_GUARANTEES.map((item) => (
+            <li key={item.key} className="lk-auth-guarantee">
+              <span className="lk-auth-guarantee-icon" aria-hidden="true">
+                <StageGuaranteeIcon kind={item.key} />
+              </span>
+              <div className="lk-auth-guarantee-body">
+                <span className="lk-auth-guarantee-title">{item.title}</span>
+                <span className="lk-auth-guarantee-desc">{item.desc}</span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </aside>
+  );
+}
+
 export function AuthLayout({
   title,
   subtitle,
@@ -541,6 +849,7 @@ export function AuthLayout({
   navAction = "login",
   registerSearch,
   loginSearch,
+  mode,
 }: {
   title: string;
   subtitle: string;
@@ -549,59 +858,64 @@ export function AuthLayout({
   navAction?: "login" | "register" | "none";
   registerSearch?: Record<string, string>;
   loginSearch?: Record<string, string>;
+  mode?: AuthStageMode;
 }) {
   const { meta } = useAuth();
   const webOrigin = getWebOrigin(meta);
+  const stageMode = resolveAuthStageMode(mode, title);
 
   return (
-    <div className="dash-auth-shell">
+    <div className="lk-auth-shell">
       <div id="lk-google-onetap-anchor" className="dash-onetap-anchor" />
       <SiteStatusBanners meta={meta} />
-      <header className="dash-auth-header">
-        <BrandMark href={webOrigin || "/login"} suffix="控制台" size="sm" />
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          {webOrigin ? (
-            <a href={webOrigin} className="lk-btn lk-btn-ghost lk-btn-sm hidden whitespace-nowrap no-underline sm:inline-flex">
-              返回官网
-            </a>
-          ) : null}
-          <ThemeToggle />
-          {navAction === "register" ? (
-            <Link
-              to="/register"
-              search={registerSearch as never}
-              className="lk-btn lk-btn-secondary lk-btn-sm whitespace-nowrap no-underline"
-            >
-              免费注册
-            </Link>
-          ) : navAction === "login" ? (
-            <Link
-              to="/login"
-              search={loginSearch as never}
-              className="lk-btn lk-btn-secondary lk-btn-sm whitespace-nowrap no-underline"
-            >
-              去登录
-            </Link>
-          ) : null}
-        </div>
-      </header>
+      <div className="lk-auth-grid">
+        <div className="lk-auth-left">
+          <header className="lk-auth-header">
+            <BrandMark href={webOrigin || "/login"} suffix="控制台" size="sm" />
+            <div className="lk-auth-header-actions">
+              {webOrigin ? (
+                <a
+                  href={webOrigin}
+                  className="lk-btn lk-btn-ghost lk-btn-sm hidden whitespace-nowrap no-underline sm:inline-flex"
+                >
+                  返回官网
+                </a>
+              ) : null}
+              <ThemeToggle />
+              {navAction === "register" ? (
+                <Link
+                  to="/register"
+                  search={registerSearch as never}
+                  className="lk-btn lk-btn-secondary lk-btn-sm whitespace-nowrap no-underline"
+                >
+                  免费注册
+                </Link>
+              ) : navAction === "login" ? (
+                <Link
+                  to="/login"
+                  search={loginSearch as never}
+                  className="lk-btn lk-btn-secondary lk-btn-sm whitespace-nowrap no-underline"
+                >
+                  去登录
+                </Link>
+              ) : null}
+            </div>
+          </header>
 
-      <main className="relative flex flex-1 items-center justify-center p-4 sm:p-6">
-        <div className="dash-auth-frame lk-fade-in">
-          <div className="dash-auth-card space-y-5">
-            <header className="space-y-1.5">
-              <h1 className="text-[22px] font-semibold tracking-tight text-[var(--fg)]">{title}</h1>
-              <p className="text-[13.5px] leading-relaxed text-[var(--muted)]">{subtitle}</p>
-            </header>
-            {children}
-            {footer ? (
-              <div className="border-t border-[var(--line)] pt-4 text-sm text-[var(--muted)]">
-                {footer}
-              </div>
-            ) : null}
-          </div>
+          <main className="lk-auth-main">
+            <div className="lk-auth-form-col lk-fade-in">
+              <header className="lk-auth-heading">
+                <h1 className="lk-auth-title">{title}</h1>
+                <p className="lk-auth-subtitle">{subtitle}</p>
+              </header>
+              <div className="lk-auth-body">{children}</div>
+              {footer ? <footer className="lk-auth-footer">{footer}</footer> : null}
+            </div>
+          </main>
         </div>
-      </main>
+
+        <AuthProductStage mode={stageMode} />
+      </div>
     </div>
   );
 }
@@ -881,6 +1195,7 @@ export function LoginPage() {
 
   return (
     <AuthLayout
+      mode="login"
       title="登录 Linketic"
       subtitle="使用邮箱密码或第三方账号登录控制台。"
       navAction="register"
@@ -1069,6 +1384,7 @@ export function ForgotPasswordPage() {
 
   return (
     <AuthLayout
+      mode="recovery"
       title="找回密码"
       subtitle="输入注册邮箱，我们将向符合条件的账号发送重置说明。"
       footer={
@@ -1202,6 +1518,7 @@ export function ResetPasswordPage() {
 
   return (
     <AuthLayout
+      mode="recovery"
       title="重置登录密码"
       subtitle="设置新密码后，其他设备的登录状态将自动退出。"
       footer={
@@ -1434,6 +1751,7 @@ export function GithubCallbackPage() {
   if (nextStep === "consent" || nextStep === "supply_email") {
     return (
       <AuthLayout
+        mode="security"
         title={nextStep === "supply_email" ? "补充邮箱完成授权" : "确认服务条款"}
         subtitle="确认服务条款后即可完成账号创建。"
       >
@@ -1473,7 +1791,7 @@ export function GithubCallbackPage() {
   }
 
   return (
-    <AuthLayout title="GitHub 登录" subtitle="正在完成账号验证，请稍候。">
+    <AuthLayout mode="security" title="GitHub 登录" subtitle="正在完成账号验证，请稍候。">
       <div className="space-y-4">
         {nextStep === "link_required" ? (
           <Alert tone="warn" title="需要手动绑定">

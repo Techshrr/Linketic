@@ -637,8 +637,8 @@ export function HomeComposer({
                       <span>自定义别名与有效期</span>
                     </button>
                   </div>
-                  <p className="composer-privacy-note" style={{ margin: 0 }}>
-                    支持动态 302 跳转、访问密码与过期时间，改目标不换二维码。
+                  <p className="composer-privacy-note">
+                    支持动态 302 跳转、访问密码、生效时间窗与过期备用页，变更目标地址无需重印二维码。
                   </p>
                 </div>
 
@@ -732,7 +732,7 @@ export function HomeComposer({
                 <Icon name="upload" size="prominent" />
                 <p className="file-dropzone-title">选择本地文件，右侧实时生成交付卡</p>
                 <p className="composer-privacy-note">
-                  仅读取文件名、体积与类型用于本地预览，不会上传文件本体。
+                  仅读取文件名、体积与 MIME 类型用于本地演练，不会上传文件本体；正式空间支持单文件最高 5 GB 分片续传。
                 </p>
                 <input
                   ref={fileInputRef}
@@ -776,7 +776,7 @@ export function HomeComposer({
               className="composer-body"
             >
               <p className="composer-privacy-note">
-                仅在本地内存中演示，请勿粘贴真实密码或私钥；右侧可直接体验阅后即焚解密与销毁流程。
+                仅在本地内存中演示，请勿粘贴真实密码或私钥；右侧可直接体验防误触确认页与单次销毁流程。
               </p>
               <Field
                 label="临时文本草稿"
@@ -986,7 +986,7 @@ export function HomeComposer({
                     </div>
                   ) : (
                     <p className="live-foot-hint">
-                      输入网址并点击「预览短链」即可锁定参数，或直接切换上方标签体验文件 / 密文 / 3D 主页。
+                      输入目标网址并点击「预览短链」即可锁定参数，或切换上方标签即时体验文件直链、阅后即焚与 3D 主页。
                     </p>
                   )}
                 </div>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
@@ -100,7 +100,7 @@ function RequireAuthGuard({ children, title }: { children: React.ReactNode; titl
     return (
       <DashboardShell title={title}>
         <SubtabsSkeleton count={4} className="mb-5" />
-        <div className="dash-panel max-w-4xl p-6" role="status" aria-label="正在加载账号信息">
+        <div className="max-w-4xl py-2" role="status" aria-label="正在加载账号信息">
           <FormSkeleton fields={3} />
         </div>
       </DashboardShell>
@@ -109,7 +109,7 @@ function RequireAuthGuard({ children, title }: { children: React.ReactNode; titl
   if (!user) {
     return (
       <DashboardShell title={title}>
-        <div className="dash-panel p-8">
+        <div className="py-12">
           <EmptyState
             kind="forbidden"
             title="请先登录"
@@ -159,56 +159,80 @@ export function ProfilePage() {
     <RequireAuthGuard title="个人资料">
       <DashboardShell title="个人资料" subtitle="管理显示名称与偏好时区">
         <AccountSubtabs />
-        <div className="dash-panel space-y-5 p-6">
+        <div className="space-y-4">
           {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
-          <form className="max-w-xl space-y-4" onSubmit={onSubmit}>
-            <Field label="当前邮箱" help="如需更换邮箱，请前往「安全与登录」">
-              {(props) => <TextInput {...props} value={user?.email ?? ""} disabled />}
-            </Field>
-            <Field label="显示名称" required>
-              {(props) => (
-                <TextInput
-                  {...props}
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                />
-              )}
-            </Field>
-            <Field label="偏好时区" help="统计报表窗口统一采用 UTC 口径">
-              {(props) => (
-                <Select
-                  {...props}
-                  value={timeZone}
-                  onChange={(e) => setTimeZone(e.target.value)}
-                >
-                  <option value="Asia/Shanghai">Asia/Shanghai（中国标准时间 UTC+8）</option>
-                  <option value="Asia/Hong_Kong">Asia/Hong_Kong（香港时间 UTC+8）</option>
-                  <option value="Asia/Taipei">Asia/Taipei（台北时间 UTC+8）</option>
-                  <option value="Asia/Singapore">Asia/Singapore（新加坡时间 UTC+8）</option>
-                  <option value="Asia/Tokyo">Asia/Tokyo（东京时间 UTC+9）</option>
-                  <option value="UTC">UTC（协调世界时）</option>
-                  <option value="Europe/London">Europe/London（伦敦时间）</option>
-                  <option value="America/Los_Angeles">America/Los_Angeles（太平洋时间）</option>
-                  <option value="America/New_York">America/New_York（美国东部时间）</option>
-                  {![
-                    "Asia/Shanghai",
-                    "Asia/Hong_Kong",
-                    "Asia/Taipei",
-                    "Asia/Singapore",
-                    "Asia/Tokyo",
-                    "UTC",
-                    "Europe/London",
-                    "America/Los_Angeles",
-                    "America/New_York",
-                  ].includes(timeZone) && timeZone ? (
-                    <option value={timeZone}>{timeZone}</option>
-                  ) : null}
-                </Select>
-              )}
-            </Field>
-            <Button type="submit" variant="primary" pending={pending} loadingLabel="保存中…">
-              保存资料
-            </Button>
+
+          <form className="dash-split-stack" onSubmit={onSubmit}>
+            <section className="dash-split-section">
+              <div className="dash-split-aside">
+                <h2 className="dash-split-title">基本信息</h2>
+                <p className="dash-split-desc">
+                  设置您在团队空间、协作邀请与操作记录中展示的名称。如需更换登录邮箱，请前往「安全与登录」。
+                </p>
+              </div>
+              <div className="dash-split-body max-w-xl">
+                <Field label="当前邮箱">
+                  {(props) => <TextInput {...props} value={user?.email ?? ""} disabled />}
+                </Field>
+                <Field label="显示名称" required>
+                  {(props) => (
+                    <TextInput
+                      {...props}
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                    />
+                  )}
+                </Field>
+              </div>
+            </section>
+
+            <section className="dash-split-section">
+              <div className="dash-split-aside">
+                <h2 className="dash-split-title">偏好时区</h2>
+                <p className="dash-split-desc">
+                  用于个人界面时间显示偏好；访问统计报表窗口仍统一采用 UTC 口径。
+                </p>
+              </div>
+              <div className="dash-split-body max-w-xl">
+                <Field label="默认时区">
+                  {(props) => (
+                    <Select
+                      {...props}
+                      value={timeZone}
+                      onChange={(e) => setTimeZone(e.target.value)}
+                    >
+                      <option value="Asia/Shanghai">Asia/Shanghai（中国标准时间 UTC+8）</option>
+                      <option value="Asia/Hong_Kong">Asia/Hong_Kong（香港时间 UTC+8）</option>
+                      <option value="Asia/Taipei">Asia/Taipei（台北时间 UTC+8）</option>
+                      <option value="Asia/Singapore">Asia/Singapore（新加坡时间 UTC+8）</option>
+                      <option value="Asia/Tokyo">Asia/Tokyo（东京时间 UTC+9）</option>
+                      <option value="UTC">UTC（协调世界时）</option>
+                      <option value="Europe/London">Europe/London（伦敦时间）</option>
+                      <option value="America/Los_Angeles">America/Los_Angeles（太平洋时间）</option>
+                      <option value="America/New_York">America/New_York（美国东部时间）</option>
+                      {![
+                        "Asia/Shanghai",
+                        "Asia/Hong_Kong",
+                        "Asia/Taipei",
+                        "Asia/Singapore",
+                        "Asia/Tokyo",
+                        "UTC",
+                        "Europe/London",
+                        "America/Los_Angeles",
+                        "America/New_York",
+                      ].includes(timeZone) && timeZone ? (
+                        <option value={timeZone}>{timeZone}</option>
+                      ) : null}
+                    </Select>
+                  )}
+                </Field>
+                <div>
+                  <Button type="submit" variant="primary" pending={pending} loadingLabel="保存中…">
+                    保存资料
+                  </Button>
+                </div>
+              </div>
+            </section>
           </form>
         </div>
       </DashboardShell>
@@ -340,7 +364,7 @@ export function SecurityPage() {
     <RequireAuthGuard title="安全与登录">
       <DashboardShell title="安全与登录" subtitle="登录设备、密码、第三方账号与两步验证">
         <AccountSubtabs />
-        <div className="space-y-6">
+        <div className="space-y-4">
           {notice ? <Alert tone={notice.tone}>{notice.text}</Alert> : null}
 
           {recoveryCodes ? (
@@ -367,336 +391,450 @@ export function SecurityPage() {
             </Alert>
           ) : null}
 
-          {/* 活跃会话 */}
-          <section className="dash-panel space-y-4 p-6">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-base font-semibold text-[var(--fg)]">已登录设备会话</h2>
-                <p className="text-xs text-[var(--muted)]">发现异常设备请立即撤销或退出所有设备</p>
-              </div>
-              <Button variant="danger-ghost" size="sm" onClick={() => setLogoutAllOpen(true)}>
-                退出所有设备
-              </Button>
-            </div>
-
-            {sessionsQuery.isError ? (
-              <Alert tone="danger">
-                会话列表加载失败：{formatApiError(sessionsQuery.error)}
-              </Alert>
-            ) : sessionsQuery.isLoading ? (
-              <ListSkeleton rows={3} showAvatar />
-            ) : (sessionsQuery.data ?? []).length === 0 ? (
-              <p className="text-sm text-[var(--muted)]">暂无会话记录。</p>
-            ) : (
-              <ul className="divide-y divide-[var(--line)]">
-                {(sessionsQuery.data ?? []).map((s) => (
-                  <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate font-medium text-[var(--fg)]" title={s.device || "浏览器设备"}>
-                          {formatUserAgentLabel(s.device)}
-                        </span>
-                        {s.current ? <StatusBadge tone="ok" dot={false} label="当前设备" /> : null}
-                      </div>
-                      <p className="lk-tabular text-xs text-[var(--muted)]">
-                        最近活跃：{formatDateTime(s.seen_at)} · 过期时间：{formatDateTime(s.expires_at)}
-                      </p>
-                    </div>
-                    {!s.current ? (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() =>
-                          void runWithStepUp(async () => {
-                            await revokeSession(s.id);
-                            await sessionsQuery.refetch();
-                            setNotice({ tone: "ok", text: "已退出该设备。" });
-                          })
-                        }
-                      >
-                        撤销
-                      </Button>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          {/* 两步验证 */}
-          <section className="dash-panel space-y-4 p-6">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-base font-semibold text-[var(--fg)]">两步验证</h2>
-                <p className="text-xs text-[var(--muted)]">使用验证器应用生成动态验证码，建议妥善保管单次恢复码</p>
-              </div>
-              <StatusBadge
-                tone={user?.mfa ? "ok" : "neutral"}
-                icon={user?.mfa ? "ok" : "pending"}
-                label={user?.mfa ? "已启用" : "未启用"}
-              />
-            </div>
-
-            {user?.mfa ? (
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() =>
-                    void runWithStepUp(async () => {
-                      const codes = await rotateRecoveryCodes();
-                      setRecoveryCodes(codes);
-                      setNotice({ tone: "ok", text: "新恢复码已生成，旧恢复码已失效。" });
-                    })
-                  }
-                >
-                  轮换恢复码
-                </Button>
-                <Button
-                  variant="danger-ghost"
-                  size="sm"
-                  onClick={() =>
-                    void runWithStepUp(async () => {
-                      await disableMfa();
-                      await refreshAuth();
-                      setNotice({ tone: "ok", text: "两步验证已关闭。" });
-                    })
-                  }
-                >
-                  关闭两步验证
-                </Button>
-              </div>
-            ) : mfaStart ? (
-              <div className="max-w-lg space-y-3">
-                <CopyField
-                  label="TOTP 绑定 URI（复制到验证器应用）"
-                  value={mfaStart.setup_uri}
-                  copyLabel="复制 URI"
-                />
-                <div className="flex flex-wrap gap-2">
-                  <div className="flex-1 min-w-[180px]">
-                    <TextInput
-                      aria-label="6 位动态口令"
-                      placeholder="输入验证器生成的 6 位数字"
-                      value={mfaCode}
-                      onChange={(e) => setMfaCode(e.target.value)}
-                    />
-                  </div>
-                  <Button
-                    variant="primary"
-                    onClick={() =>
-                      void runWithStepUp(async () => {
-                        const codes = await confirmMfaEnrollment(mfaStart.enrollment, mfaCode.trim());
-                        setRecoveryCodes(codes);
-                        setMfaStart(null);
-                        setMfaCode("");
-                        await refreshAuth();
-                        setNotice({ tone: "ok", text: "两步验证已开启，请保存恢复码。" });
-                      })
-                    }
-                  >
-                    确认开通
+          <div className="dash-split-stack">
+            {/* 活跃会话台账 */}
+            <section className="dash-split-section">
+              <div className="dash-split-aside">
+                <h2 className="dash-split-title">已登录设备会话</h2>
+                <p className="dash-split-desc">
+                  查看当前活跃的浏览器与客户端登录记录。发现异常设备请立即撤销或退出全部设备。
+                </p>
+                <div className="pt-1">
+                  <Button variant="danger-ghost" size="sm" onClick={() => setLogoutAllOpen(true)}>
+                    退出所有设备
                   </Button>
                 </div>
               </div>
-            ) : (
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => {
-                  // 开通 MFA 属于高危操作，若未验证近期身份可直接引导弹出二次验证框，避免盲发触发控制台 403 报错
-                  setPendingAction(() => async () => {
-                    const data = await startMfaEnrollment();
-                    setMfaStart(data);
-                  });
-                  setStepUpOpen(true);
-                }}
-              >
-                开通动态口令
-              </Button>
-            )}
-          </section>
 
-          {/* 凭据与邮箱 */}
-          <div className="grid gap-5 lg:grid-cols-2">
-            <section className="dash-panel space-y-3 p-6">
-              <h2 className="text-base font-semibold text-[var(--fg)]">增设或修改密码</h2>
-              <p className="text-xs text-[var(--muted)]">需近期身份验证；须同时包含大小写字母、数字与特殊符号</p>
-              <Field label="新密码" autocomplete="new-password" error={pwError ?? undefined}>
-                {(props) => (
-                  <PasswordInput
-                    {...props}
-                    value={newPassword}
-                    onChange={(e) => {
-                      setNewPassword(e.target.value);
-                      if (pwError) setPwError(null);
-                    }}
-                    placeholder={`请输入 ${minPwLen} 位以上强密码`}
-                  />
-                )}
-              </Field>
-              <PasswordStrengthMeter
-                password={newPassword}
-                minLength={minPwLen}
-                emailHint={user?.email}
-                invalid={Boolean(pwError)}
-              />
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  const res = evaluatePasswordStrength(newPassword, minPwLen, user?.email);
-                  if (!res.valid) {
-                    setPwError(res.reason || `密码强度未达标：需至少 ${minPwLen} 位并包含大小写字母、数字与特殊符号。`);
-                    return;
-                  }
-                  setPwError(null);
-                  void runWithStepUp(async () => {
-                    await changePassword(newPassword);
-                    setNewPassword("");
-                    await refreshAuth();
-                    setNotice({ tone: "ok", text: "登录密码已更新。" });
-                  });
-                }}
-              >
-                更新密码
-              </Button>
-            </section>
-
-            <section className="dash-panel space-y-3 p-6">
-              <h2 className="text-base font-semibold text-[var(--fg)]">修改绑定邮箱</h2>
-              <p className="text-xs text-[var(--muted)]">将先验证新邮箱再完成切换，并发送通知至原邮箱</p>
-              <Field label="新电子邮箱" autocomplete="email">
-                {(props) => (
-                  <TextInput
-                    {...props}
-                    type="email"
-                    value={newEmail}
-                    onChange={(e) => setNewEmail(e.target.value)}
-                    placeholder="new@example.com"
-                  />
-                )}
-              </Field>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() =>
-                  void runWithStepUp(async () => {
-                    await changeEmail(newEmail.trim());
-                    setNewEmail("");
-                    setNotice({ tone: "ok", text: "验证邮件已发送至新邮箱。" });
-                  })
-                }
-              >
-                发起换绑验证
-              </Button>
-            </section>
-          </div>
-
-          {/* 第三方身份 */}
-          <section className="dash-panel space-y-3 p-6">
-            <h2 className="text-base font-semibold text-[var(--fg)]">已绑定登录方式</h2>
-            <p className="text-xs text-[var(--muted)]">
-              当前方式：
-              <span className="font-medium text-[var(--fg)]">
-                {(user?.methods ?? []).map(formatAuthMethodZh).join("、") || "邮箱密码"}
-              </span>
-              ，至少需保留一种主登录方式。
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {(["google", "github"] as const).map((provider) => {
-                const linked = (user?.methods ?? []).includes(provider);
-                const label = provider === "google" ? "Google" : "GitHub";
-                return linked ? (
-                  <Button
-                    key={provider}
-                    variant="secondary"
-                    size="sm"
-                    onClick={() =>
-                      void runWithStepUp(async () => {
-                        await unlinkIdentity(provider);
-                        await refreshAuth();
-                        setNotice({ tone: "ok", text: `已解绑 ${label}。` });
-                      })
-                    }
-                  >
-                    解绑 {label}
-                  </Button>
+              <div className="dash-split-body">
+                {sessionsQuery.isError ? (
+                  <Alert tone="danger">
+                    会话列表加载失败：{formatApiError(sessionsQuery.error)}
+                  </Alert>
+                ) : sessionsQuery.isLoading ? (
+                  <ListSkeleton rows={3} showAvatar />
+                ) : (sessionsQuery.data ?? []).length === 0 ? (
+                  <div className="dash-ledger py-6 text-sm text-[var(--muted)]">暂无会话记录。</div>
                 ) : (
-                  <Button
-                    key={provider}
-                    variant="secondary"
-                    size="sm"
-                    disabled={provider === "google" && googleLinkTx !== null}
-                    onClick={() =>
-                      void runWithStepUp(async () => {
-                        const started = await startSocialAuth(provider, "link", "/account/security");
-                        if (provider === "google") {
-                          // P0-01：Google 绑定走 GIS ID Token（携带本事务 nonce）内联完成，动态加载 GIS 支持直达安全页与失败重试
-                          setGoogleGisError(null);
-                          setGoogleLinkTx({ transaction: started.transaction, nonce: started.nonce ?? "" });
-                          setNotice({
-                            tone: "info",
-                            text:
-                              meta?.auth_mode === "live"
-                                ? "已准备 Google 绑定事务，正在加载授权按钮。"
-                                : "已发起本地 Google 绑定事务，请在下方测试适配器中确认绑定。",
-                          });
-                          return;
-                        }
-                        if (started.authorization_url) {
-                          window.location.assign(started.authorization_url);
-                          return;
-                        }
-                        setNotice({
-                          tone: "warn",
-                          text: `已发起 ${label} 绑定事务，但当前环境未配置外部 OAuth 跳转地址。`,
-                        });
-                      })
-                    }
-                  >
-                    <span className="inline-flex items-center gap-1.5">
-                      <BrandProviderIcon provider={provider} />
-                      <span>{provider === "google" && googleLinkTx !== null ? "绑定进行中…" : `绑定 ${label}`}</span>
-                    </span>
-                  </Button>
-                );
-              })}
-            </div>
-            {googleLinkTx ? (
-              <div
-                data-testid="google-link-panel"
-                className="mt-3 max-w-md space-y-2.5 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] p-3"
-              >
-                {isLiveGoogleLink ? (
-                  <>
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-medium text-[var(--fg)]">Google 账号绑定</p>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => clearGoogleLinkState("已取消 Google 绑定事务。")}
+                  <ul className="dash-ledger divide-y divide-[var(--line)]">
+                    {(sessionsQuery.data ?? []).map((s) => (
+                      <li
+                        key={s.id}
+                        className="dash-list-row flex flex-wrap items-center justify-between gap-3 px-1 py-3.5 text-sm"
                       >
-                        取消绑定
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className="truncate font-medium text-[var(--fg)]"
+                              title={s.device || "浏览器设备"}
+                            >
+                              {formatUserAgentLabel(s.device)}
+                            </span>
+                            {s.current ? <StatusBadge tone="ok" dot={false} label="当前设备" /> : null}
+                          </div>
+                          <p className="lk-tabular text-xs text-[var(--muted)]">
+                            最近活跃：{formatDateTime(s.seen_at)} · 过期时间：{formatDateTime(s.expires_at)}
+                          </p>
+                        </div>
+                        {!s.current ? (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() =>
+                              void runWithStepUp(async () => {
+                                await revokeSession(s.id);
+                                await sessionsQuery.refetch();
+                                setNotice({ tone: "ok", text: "已退出该设备。" });
+                              })
+                            }
+                          >
+                            撤销
+                          </Button>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </section>
+
+            {/* 两步验证 TOTP 与恢复码 */}
+            <section className="dash-split-section">
+              <div className="dash-split-aside">
+                <h2 className="dash-split-title">两步验证</h2>
+                <p className="dash-split-desc">
+                  使用验证器应用生成动态验证码保护账号安全，并妥善保管单次恢复码。
+                </p>
+                <div className="pt-1">
+                  <StatusBadge
+                    tone={user?.mfa ? "ok" : "neutral"}
+                    icon={user?.mfa ? "ok" : "pending"}
+                    label={user?.mfa ? "已启用" : "未启用"}
+                  />
+                </div>
+              </div>
+
+              <div className="dash-split-body max-w-xl">
+                {user?.mfa ? (
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() =>
+                        void runWithStepUp(async () => {
+                          const codes = await rotateRecoveryCodes();
+                          setRecoveryCodes(codes);
+                          setNotice({ tone: "ok", text: "新恢复码已生成，旧恢复码已失效。" });
+                        })
+                      }
+                    >
+                      轮换恢复码
+                    </Button>
+                    <Button
+                      variant="danger-ghost"
+                      size="sm"
+                      onClick={() =>
+                        void runWithStepUp(async () => {
+                          await disableMfa();
+                          await refreshAuth();
+                          setNotice({ tone: "ok", text: "两步验证已关闭。" });
+                        })
+                      }
+                    >
+                      关闭两步验证
+                    </Button>
+                  </div>
+                ) : mfaStart ? (
+                  <div className="space-y-3">
+                    <CopyField
+                      label="TOTP 绑定 URI（复制到验证器应用）"
+                      value={mfaStart.setup_uri}
+                      copyLabel="复制 URI"
+                    />
+                    <div className="flex flex-wrap gap-2">
+                      <div className="min-w-[180px] flex-1">
+                        <TextInput
+                          aria-label="6 位动态口令"
+                          placeholder="输入验证器生成的 6 位数字"
+                          value={mfaCode}
+                          onChange={(e) => setMfaCode(e.target.value)}
+                        />
+                      </div>
+                      <Button
+                        variant="primary"
+                        onClick={() =>
+                          void runWithStepUp(async () => {
+                            const codes = await confirmMfaEnrollment(mfaStart.enrollment, mfaCode.trim());
+                            setRecoveryCodes(codes);
+                            setMfaStart(null);
+                            setMfaCode("");
+                            await refreshAuth();
+                            setNotice({ tone: "ok", text: "两步验证已开启，请保存恢复码。" });
+                          })
+                        }
+                      >
+                        确认开通
                       </Button>
                     </div>
-                    {googleGisStatus === "loading" ? (
-                      <p className="text-xs text-[var(--muted)]" role="status">
-                        正在加载 Google 授权组件…
-                      </p>
-                    ) : null}
-                    {googleGisStatus === "error" ? (
-                      <div className="space-y-2">
-                        <Alert tone="danger">
-                          {googleGisError || "Google 授权脚本加载失败，请重试。"}
-                        </Alert>
-                        <div className="flex flex-wrap gap-2">
+                  </div>
+                ) : (
+                  <div>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() => {
+                        // 开通 MFA 属于高危操作，提前引导近期身份验证，避免盲发触发控制台 403 报错
+                        setPendingAction(() => async () => {
+                          const data = await startMfaEnrollment();
+                          setMfaStart(data);
+                        });
+                        setStepUpOpen(true);
+                      }}
+                    >
+                      开通动态口令
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* 修改密码 */}
+            <section className="dash-split-section">
+              <div className="dash-split-aside">
+                <h2 className="dash-split-title">增设或修改密码</h2>
+                <p className="dash-split-desc">
+                  需通过近期身份验证；新密码须至少 {minPwLen} 位并同时包含大小写字母、数字与特殊符号。
+                </p>
+              </div>
+              <div className="dash-split-body max-w-xl">
+                <Field label="新密码" autocomplete="new-password" error={pwError ?? undefined}>
+                  {(props) => (
+                    <PasswordInput
+                      {...props}
+                      value={newPassword}
+                      onChange={(e) => {
+                        setNewPassword(e.target.value);
+                        if (pwError) setPwError(null);
+                      }}
+                      placeholder={`请输入 ${minPwLen} 位以上强密码`}
+                    />
+                  )}
+                </Field>
+                <PasswordStrengthMeter
+                  password={newPassword}
+                  minLength={minPwLen}
+                  emailHint={user?.email}
+                  invalid={Boolean(pwError)}
+                />
+                <div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      const res = evaluatePasswordStrength(newPassword, minPwLen, user?.email);
+                      if (!res.valid) {
+                        setPwError(
+                          res.reason ||
+                            `密码强度未达标：需至少 ${minPwLen} 位并包含大小写字母、数字与特殊符号。`,
+                        );
+                        return;
+                      }
+                      setPwError(null);
+                      void runWithStepUp(async () => {
+                        await changePassword(newPassword);
+                        setNewPassword("");
+                        await refreshAuth();
+                        setNotice({ tone: "ok", text: "登录密码已更新。" });
+                      });
+                    }}
+                  >
+                    更新密码
+                  </Button>
+                </div>
+              </div>
+            </section>
+
+            {/* 修改绑定邮箱 */}
+            <section className="dash-split-section">
+              <div className="dash-split-aside">
+                <h2 className="dash-split-title">修改绑定邮箱</h2>
+                <p className="dash-split-desc">
+                  系统将先向新邮箱发送验证链接，完成确认后才切换账号邮箱，并同步通知原邮箱。
+                </p>
+              </div>
+              <div className="dash-split-body max-w-xl">
+                <Field label="新电子邮箱" autocomplete="email">
+                  {(props) => (
+                    <TextInput
+                      {...props}
+                      type="email"
+                      value={newEmail}
+                      onChange={(e) => setNewEmail(e.target.value)}
+                      placeholder="new@example.com"
+                    />
+                  )}
+                </Field>
+                <div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() =>
+                      void runWithStepUp(async () => {
+                        await changeEmail(newEmail.trim());
+                        setNewEmail("");
+                        setNotice({ tone: "ok", text: "验证邮件已发送至新邮箱。" });
+                      })
+                    }
+                  >
+                    发起换绑验证
+                  </Button>
+                </div>
+              </div>
+            </section>
+
+            {/* 第三方登录方式绑定 */}
+            <section className="dash-split-section">
+              <div className="dash-split-aside">
+                <h2 className="dash-split-title">已绑定登录方式</h2>
+                <p className="dash-split-desc">
+                  当前方式：
+                  <span className="font-medium text-[var(--fg)]">
+                    {(user?.methods ?? []).map(formatAuthMethodZh).join("、") || "邮箱密码"}
+                  </span>
+                  ，至少需保留一种主登录方式。
+                </p>
+              </div>
+              <div className="dash-split-body max-w-xl">
+                <ul className="dash-ledger divide-y divide-[var(--line)]">
+                  {(["google", "github"] as const).map((provider) => {
+                    const linked = (user?.methods ?? []).includes(provider);
+                    const label = provider === "google" ? "Google" : "GitHub";
+                    return (
+                      <li
+                        key={provider}
+                        className="dash-list-row flex flex-wrap items-center justify-between gap-3 px-1 py-3.5 text-sm"
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <BrandProviderIcon provider={provider} />
+                          <span className="font-medium text-[var(--fg)]">{label}</span>
+                          <StatusBadge
+                            tone={linked ? "ok" : "neutral"}
+                            dot={false}
+                            label={linked ? "已绑定" : "未绑定"}
+                          />
+                        </div>
+                        {linked ? (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() =>
+                              void runWithStepUp(async () => {
+                                await unlinkIdentity(provider);
+                                await refreshAuth();
+                                setNotice({ tone: "ok", text: `已解绑 ${label}。` });
+                              })
+                            }
+                          >
+                            解绑 {label}
+                          </Button>
+                        ) : (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={provider === "google" && googleLinkTx !== null}
+                            onClick={() =>
+                              void runWithStepUp(async () => {
+                                const started = await startSocialAuth(provider, "link", "/account/security");
+                                if (provider === "google") {
+                                  // P0-01：Google 绑定走 GIS ID Token（携带本事务 nonce）内联完成，动态加载 GIS 支持直达安全页与失败重试
+                                  setGoogleGisError(null);
+                                  setGoogleLinkTx({
+                                    transaction: started.transaction,
+                                    nonce: started.nonce ?? "",
+                                  });
+                                  setNotice({
+                                    tone: "info",
+                                    text:
+                                      meta?.auth_mode === "live"
+                                        ? "已准备 Google 绑定事务，正在加载授权按钮。"
+                                        : "已发起本地 Google 绑定事务，请在下方测试适配器中确认绑定。",
+                                  });
+                                  return;
+                                }
+                                if (started.authorization_url) {
+                                  window.location.assign(started.authorization_url);
+                                  return;
+                                }
+                                setNotice({
+                                  tone: "warn",
+                                  text: `已发起 ${label} 绑定事务，但当前环境未配置外部 OAuth 跳转地址。`,
+                                });
+                              })
+                            }
+                          >
+                            {provider === "google" && googleLinkTx !== null ? "绑定进行中…" : `绑定 ${label}`}
+                          </Button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+
+                {googleLinkTx ? (
+                  <div
+                    data-testid="google-link-panel"
+                    className="space-y-2.5 border-t border-[var(--line)] pt-4"
+                  >
+                    {isLiveGoogleLink ? (
+                      <>
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-medium text-[var(--fg)]">Google 账号绑定</p>
                           <Button
                             size="sm"
-                            variant="secondary"
-                            onClick={() => setGoogleGisRetryEpoch((epoch) => epoch + 1)}
+                            variant="ghost"
+                            onClick={() => clearGoogleLinkState("已取消 Google 绑定事务。")}
                           >
-                            重试加载
+                            取消绑定
+                          </Button>
+                        </div>
+                        {googleGisStatus === "loading" ? (
+                          <p className="text-xs text-[var(--muted)]" role="status">
+                            正在加载 Google 授权组件…
+                          </p>
+                        ) : null}
+                        {googleGisStatus === "error" ? (
+                          <div className="space-y-2">
+                            <Alert tone="danger">
+                              {googleGisError || "Google 授权脚本加载失败，请重试。"}
+                            </Alert>
+                            <div className="flex flex-wrap gap-2">
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                onClick={() => setGoogleGisRetryEpoch((epoch) => epoch + 1)}
+                              >
+                                重试加载
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => clearGoogleLinkState("已取消 Google 绑定事务。")}
+                              >
+                                取消
+                              </Button>
+                            </div>
+                          </div>
+                        ) : null}
+                        {googleGisStatus === "ready" ? (
+                          <>
+                            <p className="text-xs text-[var(--muted)]">
+                              请点击下方按钮打开 Google 账号选择器完成绑定：
+                            </p>
+                            <button
+                              type="button"
+                              data-testid="google-link-button-host"
+                              className="dash-social-btn"
+                              onClick={handleConfirmGoogleLink}
+                            >
+                              <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" className="shrink-0">
+                                <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.54 5.54 0 0 1-2.4 3.63v3h3.86c2.26-2.08 3.56-5.15 3.56-8.87z" />
+                                <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.15-4.07 1.15-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09A12 12 0 0 0 12 24z" />
+                                <path fill="#FBBC05" d="M5.27 14.28A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.37-2.28V6.63H1.29A12 12 0 0 0 0 12c0 1.94.46 3.77 1.29 5.37l3.98-3.09z" />
+                                <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.63l3.98 3.09c.95-2.85 3.6-4.97 6.73-4.97z" />
+                              </svg>
+                              <span>选择 Google 账号并绑定</span>
+                            </button>
+                          </>
+                        ) : null}
+                      </>
+                    ) : isLocalHostname() ? (
+                      <>
+                        <p className="text-xs font-medium text-[var(--fg)]">
+                          本地测试模式：Google 绑定凭据（非真实授权）
+                        </p>
+                        <TextInput
+                          aria-label="绑定测试凭据"
+                          value={googleLinkFixture}
+                          onChange={(e) => setGoogleLinkFixture(e.target.value)}
+                        />
+                        <div className="flex gap-2">
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onClick={() =>
+                              void runWithStepUp(async () => {
+                                await submitGoogleCredential(
+                                  googleLinkTx.transaction,
+                                  googleLinkFixture.trim(),
+                                  "button",
+                                );
+                                clearGoogleLinkState();
+                                await refreshAuth();
+                                setNotice({ tone: "ok", text: "已绑定 Google 登录方式（本地测试适配）。" });
+                              })
+                            }
+                          >
+                            确认绑定
                           </Button>
                           <Button
                             size="sm"
@@ -706,75 +844,24 @@ export function SecurityPage() {
                             取消
                           </Button>
                         </div>
-                      </div>
-                    ) : null}
-                    {googleGisStatus === "ready" ? (
-                      <>
-                        <p className="text-xs text-[var(--muted)]">请点击下方按钮打开 Google 账号选择器完成绑定：</p>
-                        <button
-                          type="button"
-                          data-testid="google-link-button-host"
-                          className="dash-social-btn"
-                          onClick={handleConfirmGoogleLink}
-                        >
-                          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" className="shrink-0">
-                            <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.54 5.54 0 0 1-2.4 3.63v3h3.86c2.26-2.08 3.56-5.15 3.56-8.87z" />
-                            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.15-4.07 1.15-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09A12 12 0 0 0 12 24z" />
-                            <path fill="#FBBC05" d="M5.27 14.28A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.37-2.28V6.63H1.29A12 12 0 0 0 0 12c0 1.94.46 3.77 1.29 5.37l3.98-3.09z" />
-                            <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.63l3.98 3.09c.95-2.85 3.6-4.97 6.73-4.97z" />
-                          </svg>
-                          <span>选择 Google 账号并绑定</span>
-                        </button>
                       </>
-                    ) : null}
-                  </>
-                ) : isLocalHostname() ? (
-                  <>
-                    <p className="text-xs font-medium text-[var(--fg)]">本地测试模式：Google 绑定凭据（非真实授权）</p>
-                    <TextInput
-                      aria-label="绑定测试凭据"
-                      value={googleLinkFixture}
-                      onChange={(e) => setGoogleLinkFixture(e.target.value)}
-                    />
-                    <div className="flex gap-2">
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        onClick={() =>
-                          void runWithStepUp(async () => {
-                            await submitGoogleCredential(googleLinkTx.transaction, googleLinkFixture.trim(), "button");
-                            clearGoogleLinkState();
-                            await refreshAuth();
-                            setNotice({ tone: "ok", text: "已绑定 Google 登录方式（本地测试适配）。" });
-                          })
-                        }
-                      >
-                        确认绑定
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => clearGoogleLinkState("已取消 Google 绑定事务。")}
-                      >
-                        取消
-                      </Button>
-                    </div>
-                  </>
-                ) : (
-                  <div className="space-y-2">
-                    <p className="text-xs text-[var(--warn)]">当前环境未配置 Google GIS 客户端，暂无法绑定。</p>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => clearGoogleLinkState("已取消 Google 绑定事务。")}
-                    >
-                      取消绑定
-                    </Button>
+                    ) : (
+                      <div className="space-y-2">
+                        <p className="text-xs text-[var(--warn)]">当前环境未配置 Google GIS 客户端，暂无法绑定。</p>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => clearGoogleLinkState("已取消 Google 绑定事务。")}
+                        >
+                          取消绑定
+                        </Button>
+                      </div>
+                    )}
                   </div>
-                )}
+                ) : null}
               </div>
-            ) : null}
-          </section>
+            </section>
+          </div>
         </div>
 
         <StepUpDialog
@@ -857,7 +944,7 @@ export function NotificationsPrefPage() {
     <RequireAuthGuard title="通知偏好">
       <DashboardShell title="通知偏好" subtitle="管理邮件与系统通知偏好">
         <AccountSubtabs />
-        <div className="dash-panel max-w-4xl space-y-5 p-6">
+        <div className="space-y-4">
           {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
 
           {prefsQuery.isError ? (
@@ -865,43 +952,72 @@ export function NotificationsPrefPage() {
               加载通知偏好失败：{formatApiError(prefsQuery.error)}
             </Alert>
           ) : prefsQuery.isLoading ? (
-            <div role="status" aria-label="正在加载通知偏好">
+            <div className="max-w-4xl py-2" role="status" aria-label="正在加载通知偏好">
               <ListSkeleton rows={4} showAvatar={false} />
             </div>
           ) : (
-            <>
-              <div className="divide-y divide-[var(--line)]">
-                <div className="flex items-start justify-between gap-4 py-3.5 first:pt-0 text-sm">
-                  <div>
-                    <div className="font-medium text-[var(--fg)]">账号安全、密码重置与账单通知</div>
-                    <p className="mt-0.5 text-xs text-[var(--muted)]">必要事务邮件，默认开启且不可关闭。</p>
-                  </div>
-                  <input type="checkbox" checked disabled className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]" />
+            <div className="dash-split-stack">
+              <section className="dash-split-section">
+                <div className="dash-split-aside">
+                  <h2 className="dash-split-title">必要事务邮件</h2>
+                  <p className="dash-split-desc">
+                    涉及账号安全、登录校验、密码重置与账单付款的邮件属于必要通知，始终保持开启。
+                  </p>
                 </div>
-
-                {OPTIONAL_NOTIFY_CATEGORIES.map((item) => (
-                  <label
-                    key={item.key}
-                    className="flex cursor-pointer items-start justify-between gap-4 py-3.5 text-sm"
-                  >
-                    <div>
-                      <div className="font-medium text-[var(--fg)]">{item.label}</div>
-                      <p className="mt-0.5 text-xs text-[var(--muted)]">{item.description}</p>
+                <div className="dash-split-body max-w-xl">
+                  <div className="dash-ledger">
+                    <div className="flex items-start justify-between gap-4 px-1 py-3.5 text-sm">
+                      <div>
+                        <div className="font-medium text-[var(--fg)]">账号安全、密码重置与账单通知</div>
+                        <p className="mt-0.5 text-xs text-[var(--muted)]">必要事务邮件，默认开启且不可关闭。</p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked
+                        disabled
+                        aria-label="必要事务邮件（默认开启）"
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                      />
                     </div>
-                    <input
-                      type="checkbox"
-                      className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
-                      checked={selected.includes(item.key)}
-                      onChange={() => toggle(item.key)}
-                    />
-                  </label>
-                ))}
-              </div>
+                  </div>
+                </div>
+              </section>
 
-              <Button variant="primary" pending={pending} loadingLabel="保存中…" onClick={() => void handleSave()}>
-                保存偏好
-              </Button>
-            </>
+              <section className="dash-split-section">
+                <div className="dash-split-aside">
+                  <h2 className="dash-split-title">可选通知类别</h2>
+                  <p className="dash-split-desc">
+                    根据您的工作习惯按需订阅审核、团队协作、工单与产品更新通知。
+                  </p>
+                </div>
+                <div className="dash-split-body max-w-xl">
+                  <div className="dash-ledger divide-y divide-[var(--line)]">
+                    {OPTIONAL_NOTIFY_CATEGORIES.map((item) => (
+                      <label
+                        key={item.key}
+                        className="dash-list-row flex cursor-pointer items-start justify-between gap-4 px-1 py-3.5 text-sm"
+                      >
+                        <div>
+                          <div className="font-medium text-[var(--fg)]">{item.label}</div>
+                          <p className="mt-0.5 text-xs text-[var(--muted)]">{item.description}</p>
+                        </div>
+                        <input
+                          type="checkbox"
+                          className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                          checked={selected.includes(item.key)}
+                          onChange={() => toggle(item.key)}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                  <div>
+                    <Button variant="primary" pending={pending} loadingLabel="保存中…" onClick={() => void handleSave()}>
+                      保存偏好
+                    </Button>
+                  </div>
+                </div>
+              </section>
+            </div>
           )}
         </div>
       </DashboardShell>
@@ -1022,200 +1138,219 @@ export function PrivacyPage() {
     <RequireAuthGuard title="隐私与注销">
       <DashboardShell title="隐私与注销" subtitle="数据导出、更正与账号注销">
         <AccountSubtabs />
-        <div className="grid gap-5 lg:grid-cols-2">
-          {notice ? (
-            <div className="lg:col-span-2">
-              <Alert tone={notice.tone}>{notice.text}</Alert>
-            </div>
-          ) : null}
+        <div className="space-y-4">
+          {notice ? <Alert tone={notice.tone}>{notice.text}</Alert> : null}
 
-          <section className="dash-panel space-y-4 p-6 lg:col-span-2">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0 flex-1 space-y-1">
-                <h2 className="text-base font-semibold text-[var(--fg)]">导出个人数据</h2>
-                <p className="text-sm leading-relaxed text-[var(--muted)]">
+          <div className="dash-split-stack">
+            {/* 导出个人数据与历史记录 */}
+            <section className="dash-split-section">
+              <div className="dash-split-aside">
+                <h2 className="dash-split-title">导出个人数据</h2>
+                <p className="dash-split-desc">
                   打包个人资料、账号验证状态、安全记录、资源元数据及工单账单摘要供下载保存，不包含团队私有数据、原始文件或密钥。
                 </p>
+                {exportPolicy ? (
+                  <p className="text-xs leading-relaxed text-[var(--muted)]">
+                    每 {exportPolicy.cooldown_hours} 小时可申请 1 次 · 有效期 {exportPolicy.ttl_hours} 小时 · 单包上限{" "}
+                    {exportPolicy.max_bytes === 104_857_600 ? "100 MB" : formatDecimalBytes(exportPolicy.max_bytes)} · 最多重试 {exportPolicy.max_attempts} 次。
+                  </p>
+                ) : (
+                  <p className="text-xs leading-relaxed text-[var(--muted)]">
+                    默认每 24 小时可申请 1 次，下载有效期 24 小时，失败可重试且不永久锁定。
+                  </p>
+                )}
               </div>
-              <Button
-                variant="secondary"
-                size="sm"
-                className="shrink-0"
-                disabled={exportsQuery.isFetching}
-                onClick={() => void exportsQuery.refetch()}
-              >
-                刷新状态
-              </Button>
-            </div>
 
-            {exportPolicy ? (
-              <p className="text-xs text-[var(--muted)]">
-                导出策略：每 {exportPolicy.cooldown_hours} 小时可申请 1 次 · 有效期 {exportPolicy.ttl_hours} 小时 · 单包上限{" "}
-                {exportPolicy.max_bytes === 104_857_600 ? "100 MB" : formatDecimalBytes(exportPolicy.max_bytes)} · 最多重试 {exportPolicy.max_attempts} 次（失败不永久锁定）。
-              </p>
-            ) : (
-              <p className="text-xs text-[var(--muted)]">
-                默认策略：每 24 小时可申请 1 次 · 下载有效期 24 小时 · 失败可重试且不永久锁定；完成后仅发送站内入口通知（不含附件或直链）。
-              </p>
-            )}
+              <div className="dash-split-body">
+                {exportsQuery.isError ? (
+                  <Alert tone="danger" title="加载导出记录失败">
+                    {formatApiError(exportsQuery.error)}
+                  </Alert>
+                ) : null}
 
-            {exportsQuery.isError ? (
-              <Alert tone="danger" title="加载导出记录失败">
-                {formatApiError(exportsQuery.error)}
-              </Alert>
-            ) : null}
+                {exportPage && !exportAvailable ? (
+                  <Alert tone="warn" title="当前环境暂不支持自助在线导出">
+                    {exportPage.unavailable_reason || "私有导出存储尚未配置或暂不可用，请通过工单中心提交人工数据导出申请。"}
+                  </Alert>
+                ) : null}
 
-            {exportPage && !exportAvailable ? (
-              <Alert tone="warn" title="当前环境暂不支持自助在线导出">
-                {exportPage.unavailable_reason || "私有导出存储尚未配置或暂不可用，请通过工单中心提交人工数据导出申请。"}
-              </Alert>
-            ) : null}
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="primary"
+                    pending={requestingExport}
+                    loadingLabel="提交申请中…"
+                    disabled={exportsQuery.isLoading || !exportAvailable || hasActiveExport}
+                    onClick={handleRequestExport}
+                  >
+                    {hasActiveExport ? "导出生成中…" : "申请导出个人数据"}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={exportsQuery.isFetching}
+                    onClick={() => void exportsQuery.refetch()}
+                  >
+                    刷新状态
+                  </Button>
+                  {exportPage && !exportAvailable ? (
+                    <Link to="/tickets" className="lk-btn lk-btn-secondary lk-btn-sm no-underline">
+                      前往工单中心申请导出
+                    </Link>
+                  ) : null}
+                  {lastJobId ? (
+                    <span className="lk-mono text-xs text-[var(--muted)]">最近任务：{lastJobId.slice(0, 8)}</span>
+                  ) : null}
+                </div>
 
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <Button
-                variant="primary"
-                pending={requestingExport}
-                loadingLabel="提交申请中…"
-                disabled={exportsQuery.isLoading || !exportAvailable || hasActiveExport}
-                onClick={handleRequestExport}
-              >
-                {hasActiveExport ? "导出生成中…" : "申请导出个人数据"}
-              </Button>
-              {exportPage && !exportAvailable ? (
-                <Link to="/tickets" className="lk-btn lk-btn-secondary no-underline">
-                  前往工单中心申请导出
-                </Link>
-              ) : null}
-              {lastJobId ? (
-                <span className="lk-mono text-xs text-[var(--muted)]">最近任务：{lastJobId.slice(0, 8)}</span>
-              ) : null}
-            </div>
-
-            <div className="border-t border-[var(--line)] pt-4">
-              <h3 className="mb-2 text-sm font-medium text-[var(--fg)]">导出任务记录</h3>
-              {exportsQuery.isLoading ? (
-                <ListSkeleton rows={2} showAvatar={false} />
-              ) : exportItems.length === 0 ? (
-                <p className="text-sm text-[var(--muted)]">暂无个人数据导出记录。</p>
-              ) : (
-                <ul className="divide-y divide-[var(--line)]">
-                  {exportItems.map((item) => {
-                    const meta = getPrivacyExportStateMeta(item.state);
-                    const isBusy = busyExportId === item.id;
-                    return (
-                      <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="truncate font-medium text-[var(--fg)]">
-                              {item.filename || `个人数据导出（${item.id.slice(0, 8)}）`}
-                            </span>
-                            <StatusBadge tone={meta.tone} icon={meta.icon} label={meta.label} />
-                          </div>
-                          <p className="lk-tabular text-xs text-[var(--muted)]">
-                            申请时间：{formatDateTime(item.created_at)}
-                            {item.ready_at ? ` · 就绪：${formatDateTime(item.ready_at)}` : ""}
-                            {item.expires_at ? ` · 过期：${formatDateTime(item.expires_at)}` : ""}
-                            {item.size_bytes > 0 ? ` · 大小：${formatDecimalBytes(item.size_bytes)}` : ""}
-                            {item.downloaded_count > 0 ? ` · 已下载 ${item.downloaded_count} 次` : ""}
-                            {item.attempts > 0 ? ` · 尝试 ${item.attempts}/${item.max_attempts}` : ""}
-                          </p>
-                          {item.sha256 ? (
-                            <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
-                              <span className="lk-mono">SHA-256：{item.sha256.slice(0, 16)}…</span>
-                              <button
-                                type="button"
-                                className="font-medium text-[var(--brand)] hover:underline"
-                                onClick={() => {
-                                  if (navigator.clipboard) {
-                                    void navigator.clipboard.writeText(item.sha256 ?? "").then(() => {
-                                      setNotice({ tone: "ok", text: "已复制完整 SHA-256 校验值。" });
-                                    });
-                                  }
-                                }}
-                              >
-                                复制校验值
-                              </button>
+                <div className="pt-2">
+                  <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">
+                    导出任务记录
+                  </h3>
+                  {exportsQuery.isLoading ? (
+                    <ListSkeleton rows={2} showAvatar={false} />
+                  ) : exportItems.length === 0 ? (
+                    <div className="dash-ledger py-6 text-sm text-[var(--muted)]">暂无个人数据导出记录。</div>
+                  ) : (
+                    <ul className="dash-ledger divide-y divide-[var(--line)]">
+                      {exportItems.map((item) => {
+                        const meta = getPrivacyExportStateMeta(item.state);
+                        const isBusy = busyExportId === item.id;
+                        return (
+                          <li
+                            key={item.id}
+                            className="dash-list-row flex flex-wrap items-center justify-between gap-3 px-1 py-3.5 text-sm"
+                          >
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="truncate font-medium text-[var(--fg)]">
+                                  {item.filename || `个人数据导出（${item.id.slice(0, 8)}）`}
+                                </span>
+                                <StatusBadge tone={meta.tone} icon={meta.icon} label={meta.label} />
+                              </div>
+                              <p className="lk-tabular text-xs text-[var(--muted)]">
+                                申请时间：{formatDateTime(item.created_at)}
+                                {item.ready_at ? ` · 就绪：${formatDateTime(item.ready_at)}` : ""}
+                                {item.expires_at ? ` · 过期：${formatDateTime(item.expires_at)}` : ""}
+                                {item.size_bytes > 0 ? ` · 大小：${formatDecimalBytes(item.size_bytes)}` : ""}
+                                {item.downloaded_count > 0 ? ` · 已下载 ${item.downloaded_count} 次` : ""}
+                                {item.attempts > 0 ? ` · 尝试 ${item.attempts}/${item.max_attempts}` : ""}
+                              </p>
+                              {item.sha256 ? (
+                                <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
+                                  <span className="lk-mono">SHA-256：{item.sha256.slice(0, 16)}…</span>
+                                  <button
+                                    type="button"
+                                    className="font-medium text-[var(--brand)] hover:underline"
+                                    onClick={() => {
+                                      if (navigator.clipboard) {
+                                        void navigator.clipboard.writeText(item.sha256 ?? "").then(() => {
+                                          setNotice({ tone: "ok", text: "已复制完整 SHA-256 校验值。" });
+                                        });
+                                      }
+                                    }}
+                                  >
+                                    复制校验值
+                                  </button>
+                                </div>
+                              ) : null}
+                              {item.state === "failed" && (item.error_detail || item.error_code) ? (
+                                <p className="text-xs text-[var(--danger)]">
+                                  失败原因：{item.error_detail || item.error_code}
+                                </p>
+                              ) : null}
                             </div>
-                          ) : null}
-                          {item.state === "failed" && (item.error_detail || item.error_code) ? (
-                            <p className="text-xs text-[var(--danger)]">
-                              失败原因：{item.error_detail || item.error_code}
-                            </p>
-                          ) : null}
-                        </div>
-                        <div className="flex shrink-0 flex-wrap items-center gap-2">
-                          {item.can_download ? (
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              pending={isBusy}
-                              loadingLabel="下载中…"
-                              onClick={() => handleDownloadExport(item)}
-                            >
-                              下载导出包
-                            </Button>
-                          ) : null}
-                          {item.can_retry ? (
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              pending={isBusy}
-                              loadingLabel="重试中…"
-                              disabled={!exportAvailable || hasActiveExport}
-                              onClick={() => handleRetryExport(item)}
-                            >
-                              重试导出
-                            </Button>
-                          ) : null}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-          </section>
+                            <div className="flex shrink-0 flex-wrap items-center gap-2">
+                              {item.can_download ? (
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  pending={isBusy}
+                                  loadingLabel="下载中…"
+                                  onClick={() => handleDownloadExport(item)}
+                                >
+                                  下载导出包
+                                </Button>
+                              ) : null}
+                              {item.can_retry ? (
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  pending={isBusy}
+                                  loadingLabel="重试中…"
+                                  disabled={!exportAvailable || hasActiveExport}
+                                  onClick={() => handleRetryExport(item)}
+                                >
+                                  重试导出
+                                </Button>
+                              ) : null}
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            </section>
 
-          <section className="dash-panel space-y-3 p-6">
-            <h2 className="text-base font-semibold text-[var(--fg)]">申请更正个人数据</h2>
-            <p className="text-sm text-[var(--muted)]">
-              如发现账号档案或关联记录存在不准确之处，请填写需要更正的具体内容。
-            </p>
-            <Field label="更正说明">
-              {(props) => (
-                <TextInput
-                  {...props}
-                  placeholder="请描述需要更正的字段与正确信息…"
-                  value={correctDetail}
-                  onChange={(e) => setCorrectDetail(e.target.value)}
-                />
-              )}
-            </Field>
-            <Button
-              variant="secondary"
-              disabled={!correctDetail.trim()}
-              onClick={() =>
-                void runWithStepUp(async () => {
-                  const job = await requestPrivacyAction("correct", correctDetail.trim());
-                  setLastJobId(job.id);
-                  setCorrectDetail("");
-                  setNotice({ tone: "ok", text: "已提交数据更正申请。" });
-                })
-              }
-            >
-              提交更正申请
-            </Button>
-          </section>
+            {/* 申请更正个人数据 */}
+            <section className="dash-split-section">
+              <div className="dash-split-aside">
+                <h2 className="dash-split-title">申请更正个人数据</h2>
+                <p className="dash-split-desc">
+                  如发现账号档案或关联记录存在不准确之处，请填写需要更正的具体内容。
+                </p>
+              </div>
+              <div className="dash-split-body max-w-xl">
+                <Field label="更正说明">
+                  {(props) => (
+                    <TextInput
+                      {...props}
+                      placeholder="请描述需要更正的字段与正确信息…"
+                      value={correctDetail}
+                      onChange={(e) => setCorrectDetail(e.target.value)}
+                    />
+                  )}
+                </Field>
+                <div>
+                  <Button
+                    variant="secondary"
+                    disabled={!correctDetail.trim()}
+                    onClick={() =>
+                      void runWithStepUp(async () => {
+                        const job = await requestPrivacyAction("correct", correctDetail.trim());
+                        setLastJobId(job.id);
+                        setCorrectDetail("");
+                        setNotice({ tone: "ok", text: "已提交数据更正申请。" });
+                      })
+                    }
+                  >
+                    提交更正申请
+                  </Button>
+                </div>
+              </div>
+            </section>
 
-          <section className="dash-panel space-y-3 border-[var(--tone-red-border)] p-6">
-            <h2 className="text-base font-semibold text-[var(--tone-red-fg)]">注销个人账号</h2>
-            <p className="text-sm text-[var(--muted)]">
-              申请注销后账号将进入冷静期（期间可重新验证凭据撤销注销）。若您仍是某个团队空间的唯一所有者，须先移交所有权或关闭团队后才可注销。个人操作不会直接删除团队共享资产。
-            </p>
-            <Button variant="danger-ghost" onClick={() => setCloseOpen(true)}>
-              申请注销账号
-            </Button>
-          </section>
+            {/* 注销个人账号 */}
+            <section className="dash-split-section">
+              <div className="dash-split-aside">
+                <h2 className="dash-split-title text-[var(--tone-red-fg)]">注销个人账号</h2>
+                <p className="dash-split-desc">
+                  申请后进入冷静期，期间重新登录可撤销注销。个人注销不会直接删除团队共享资产。
+                </p>
+              </div>
+              <div className="dash-split-body max-w-xl">
+                <p className="text-sm leading-relaxed text-[var(--muted)]">
+                  若您仍是某个团队空间的唯一所有者，须先移交所有权或关闭团队空间后才可提交注销申请。
+                </p>
+                <div>
+                  <Button variant="danger-ghost" onClick={() => setCloseOpen(true)}>
+                    申请注销账号
+                  </Button>
+                </div>
+              </div>
+            </section>
+          </div>
         </div>
 
         <ConfirmDialog

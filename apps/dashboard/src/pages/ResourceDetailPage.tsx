@@ -149,7 +149,7 @@ export function ResourceDetailPage() {
   if (authLoading || detailQuery.isLoading) {
     return (
       <DashboardShell title="资源详情" subtitle={currentWorkspace?.name ?? "工作空间"}>
-        <div className="dash-panel p-6" aria-busy="true" aria-label="正在加载资源详情">
+        <div className="py-4" aria-busy="true" aria-label="正在加载资源详情">
           <DetailPanelSkeleton />
         </div>
       </DashboardShell>
@@ -159,7 +159,7 @@ export function ResourceDetailPage() {
   if (!user || !currentWorkspace || !wid) {
     return (
       <DashboardShell title="资源详情">
-        <div className="dash-panel p-8 sm:p-12">
+        <div className="py-10 sm:py-14">
           <EmptyState
             kind="forbidden"
             title="无权访问该资源"
@@ -180,7 +180,7 @@ export function ResourceDetailPage() {
       detailQuery.error instanceof ApiError && detailQuery.error.status === 404;
     return (
       <DashboardShell title="资源详情" subtitle={currentWorkspace.name}>
-        <div className="dash-panel p-8 sm:p-12">
+        <div className="py-10 sm:py-14">
           <EmptyState
             kind={isNotFound ? "forbidden" : "error"}
             title={isNotFound ? "资源不存在或无权访问" : "加载资源详情失败"}
@@ -325,14 +325,21 @@ export function ResourceDetailPage() {
       title={resource.title || resource.slug}
       subtitle={`${currentWorkspace.name} · /${resource.slug}`}
       actions={
-        <div className="flex w-full flex-wrap items-center justify-between gap-2">
-          <Link
-            to="/w/$slug/resources"
-            params={{ slug: currentWorkspace.slug }}
-            className="lk-btn lk-btn-ghost lk-btn-sm no-underline"
-          >
-            返回全部资源
-          </Link>
+        <div className="dash-toolbar w-full">
+          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+            <Link
+              to="/w/$slug/resources"
+              params={{ slug: currentWorkspace.slug }}
+              className="lk-btn lk-btn-ghost lk-btn-sm no-underline"
+            >
+              返回全部资源
+            </Link>
+            <span className="h-4 w-px bg-[var(--line)]" aria-hidden="true" />
+            <StatusBadge tone={meta.tone} icon={meta.icon} label={meta.label} reason={meta.reason} />
+            <span className="lk-mono truncate text-xs text-[var(--muted)]">
+              {resource.short_url || `/${resource.slug}`}
+            </span>
+          </div>
 
           <div className="flex flex-wrap items-center gap-2">
             {meta.publiclyShareable ? (
@@ -379,12 +386,12 @@ export function ResourceDetailPage() {
         </div>
       }
     >
-      <div className="space-y-5">
+      <div className="space-y-6">
         {conflict ? (
           <Alert tone="warn" title="检测到数据版本冲突">
             <div className="space-y-2">
               <p>{conflict.message}</p>
-              <div className="rounded bg-[var(--surface)] p-2.5 text-xs">
+              <div className="space-y-1 border-l-2 border-[var(--warn)] pl-3 text-xs">
                 <div>本地待保存副本：<span className="lk-mono">{conflict.localTarget}</span></div>
                 <div>当前已加载目标：<span className="lk-mono">{resource.target_url ?? "—"}</span></div>
               </div>
@@ -431,15 +438,15 @@ export function ResourceDetailPage() {
         </div>
 
         {tab === "overview" ? (
-          <div className="space-y-5">
-            <section className="dash-panel space-y-4 p-6">
+          <div className="dash-split-stack">
+            <section className="dash-section pb-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-base font-semibold text-[var(--fg)]">当前分发状态</h2>
                 <StatusBadge tone={meta.tone} icon={meta.icon} label={meta.label} reason={meta.reason} />
               </div>
 
               {meta.publiclyShareable ? (
-                <div className="space-y-3">
+                <div className="max-w-3xl space-y-3">
                   <CopyField label="公开短网址" value={resource.short_url} helperText="状态已通过安全审核且处于启用中" />
                   <div className="flex flex-wrap gap-2">
                     <a
@@ -510,31 +517,34 @@ export function ResourceDetailPage() {
                 </Alert>
               )}
 
-              <dl className="grid gap-3 border-t border-[var(--line)] pt-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
-                <div>
-                  <dt className="text-xs text-[var(--muted)]">访问密码保护</dt>
-                  <dd className="mt-0.5 font-medium text-[var(--fg)]">{resource.has_password ? "已设置" : "未设置"}</dd>
+              <dl className="dash-kv-list max-w-3xl">
+                <div className="dash-kv-row">
+                  <dt className="text-[var(--muted)]">访问密码保护</dt>
+                  <dd className="font-medium text-[var(--fg)]">{resource.has_password ? "已设置" : "未设置"}</dd>
                 </div>
-                <div>
-                  <dt className="text-xs text-[var(--muted)]">已访问 / 上限</dt>
-                  <dd className="lk-tabular mt-0.5 font-medium text-[var(--fg)]">
+                <div className="dash-kv-row">
+                  <dt className="text-[var(--muted)]">已访问 / 上限</dt>
+                  <dd className="lk-tabular font-medium text-[var(--fg)]">
                     {resource.used_count} / {resource.max_clicks ?? "不限"}
                   </dd>
                 </div>
-                <div>
-                  <dt className="text-xs text-[var(--muted)]">创建时间</dt>
-                  <dd className="lk-tabular mt-0.5 text-[var(--fg)]">{formatDateTime(resource.created_at)}</dd>
+                <div className="dash-kv-row">
+                  <dt className="text-[var(--muted)]">创建时间</dt>
+                  <dd className="lk-tabular text-[var(--fg)]">{formatDateTime(resource.created_at)}</dd>
                 </div>
-                <div>
-                  <dt className="text-xs text-[var(--muted)]">最后更新</dt>
-                  <dd className="lk-tabular mt-0.5 text-[var(--fg)]">{formatDateTime(resource.updated_at)}</dd>
+                <div className="dash-kv-row">
+                  <dt className="text-[var(--muted)]">最后更新</dt>
+                  <dd className="lk-tabular text-[var(--fg)]">{formatDateTime(resource.updated_at)}</dd>
                 </div>
               </dl>
             </section>
 
-            <section className="dash-panel space-y-4 p-6">
-              <h2 className="text-base font-semibold text-[var(--fg)]">编辑目标网址与备注</h2>
-              <form className="max-w-4xl space-y-4" onSubmit={handleSaveOverview} noValidate>
+            <section className="dash-section-divider dash-split-section">
+              <div className="dash-split-aside">
+                <h2 className="dash-split-title">编辑目标网址与备注</h2>
+                <p className="dash-split-desc">变更目标网址将立即停发并重新触发安全审核，仅修改标题备注不影响分发。</p>
+              </div>
+              <form className="dash-split-body max-w-2xl" onSubmit={handleSaveOverview} noValidate>
                 <Field label="标题备注">
                   {(props) => (
                     <TextInput {...props} value={titleInput} disabled={!canEdit || actionPending} onChange={(e) => setTitleInput(e.target.value)} />
@@ -545,16 +555,21 @@ export function ResourceDetailPage() {
                     <TextInput {...props} type="url" value={targetUrlInput} disabled={!canEdit || actionPending} onChange={(e) => setTargetUrlInput(e.target.value)} />
                   )}
                 </Field>
-                <Button type="submit" variant="primary" disabled={!canEdit} pending={actionPending}>
-                  保存变更
-                </Button>
+                <div>
+                  <Button type="submit" variant="primary" disabled={!canEdit} pending={actionPending}>
+                    保存变更
+                  </Button>
+                </div>
               </form>
             </section>
 
             {canEdit ? (
-              <section className="dash-panel space-y-4 p-6">
-                <h2 className="text-base font-semibold text-[var(--fg)]">更换短链地址</h2>
-                <form className="max-w-4xl space-y-4" onSubmit={handleChangeAddress}>
+              <section className="dash-section-divider dash-split-section">
+                <div className="dash-split-aside">
+                  <h2 className="dash-split-title">更换短链地址</h2>
+                  <p className="dash-split-desc">可切换至当前工作空间内其他已启用的短链域名或更新短别名。</p>
+                </div>
+                <form className="dash-split-body max-w-2xl" onSubmit={handleChangeAddress}>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <Field label="目标域名">
                       {(props) => (
@@ -580,9 +595,11 @@ export function ResourceDetailPage() {
                     />
                     <span>保留旧地址作为跳转别名（取消勾选将停用旧地址并永久保留占位，防止被他人抢注）</span>
                   </label>
-                  <Button type="submit" variant="secondary" pending={actionPending}>
-                    更换地址
-                  </Button>
+                  <div>
+                    <Button type="submit" variant="secondary" pending={actionPending}>
+                      更换地址
+                    </Button>
+                  </div>
                 </form>
               </section>
             ) : null}
@@ -590,54 +607,66 @@ export function ResourceDetailPage() {
         ) : null}
 
         {tab === "access" ? (
-          <section className="dash-panel space-y-4 p-6">
-            <h2 className="text-base font-semibold text-[var(--fg)]">访问策略与路由设置</h2>
-            <form className="max-w-4xl space-y-4" onSubmit={handleSaveAccess}>
-              <Field
-                label={resource.has_password ? "重设访问密码（留空保持不变）" : "设置访问密码（可选）"}
-                help="修改或清除密码后，所有旧访客解锁授权将立即失效"
-              >
-                {(props) => (
-                  <PasswordInput
-                    {...props}
-                    value={passwordInput}
-                    disabled={!canEdit || clearPassword}
-                    onChange={(e) => setPasswordInput(e.target.value)}
-                    placeholder="访客访问前需输入此密码"
-                  />
-                )}
-              </Field>
-              {resource.has_password ? (
-                <label className="flex cursor-pointer items-center gap-2 text-sm text-[var(--fg)]">
-                  <input
-                    type="checkbox"
-                    className="h-4 w-4 accent-[var(--brand)]"
-                    checked={clearPassword}
-                    onChange={(e) => setClearPassword(e.target.checked)}
-                  />
-                  <span>清除访问密码保护</span>
-                </label>
-              ) : null}
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="生效开始时间（可选）">
-                  {(props) => (
-                    <TextInput {...props} type="datetime-local" value={activeFrom} disabled={!canEdit} onChange={(e) => setActiveFrom(e.target.value)} />
-                  )}
-                </Field>
-                <Field label="到期时间（可选）">
-                  {(props) => (
-                    <TextInput {...props} type="datetime-local" value={expiresAt} disabled={!canEdit} onChange={(e) => setExpiresAt(e.target.value)} />
-                  )}
-                </Field>
+          <form className="dash-split-stack" onSubmit={handleSaveAccess}>
+            <section className="dash-split-section">
+              <div className="dash-split-aside">
+                <h2 className="dash-split-title">访问保护与有效期</h2>
+                <p className="dash-split-desc">控制访问密码、生效窗口与最大点击上限，策略在边缘网关实时生效。</p>
               </div>
+              <div className="dash-split-body max-w-2xl">
+                <Field
+                  label={resource.has_password ? "重设访问密码（留空保持不变）" : "设置访问密码（可选）"}
+                  help="修改或清除密码后，所有旧访客解锁授权将立即失效"
+                >
+                  {(props) => (
+                    <PasswordInput
+                      {...props}
+                      value={passwordInput}
+                      disabled={!canEdit || clearPassword}
+                      onChange={(e) => setPasswordInput(e.target.value)}
+                      placeholder="访客访问前需输入此密码"
+                    />
+                  )}
+                </Field>
+                {resource.has_password ? (
+                  <label className="flex cursor-pointer items-center gap-2 text-sm text-[var(--fg)]">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 accent-[var(--brand)]"
+                      checked={clearPassword}
+                      onChange={(e) => setClearPassword(e.target.checked)}
+                    />
+                    <span>清除访问密码保护</span>
+                  </label>
+                ) : null}
 
-              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="生效开始时间（可选）">
+                    {(props) => (
+                      <TextInput {...props} type="datetime-local" value={activeFrom} disabled={!canEdit} onChange={(e) => setActiveFrom(e.target.value)} />
+                    )}
+                  </Field>
+                  <Field label="到期时间（可选）">
+                    {(props) => (
+                      <TextInput {...props} type="datetime-local" value={expiresAt} disabled={!canEdit} onChange={(e) => setExpiresAt(e.target.value)} />
+                    )}
+                  </Field>
+                </div>
+
                 <Field label="最大访问次数（留空不限）">
                   {(props) => (
                     <TextInput {...props} type="number" min="1" value={maxClicks} disabled={!canEdit} onChange={(e) => setMaxClicks(e.target.value)} />
                   )}
                 </Field>
+              </div>
+            </section>
+
+            <section className="dash-split-section">
+              <div className="dash-split-aside">
+                <h2 className="dash-split-title">访问策略与路由设置</h2>
+                <p className="dash-split-desc">配置跳转状态码、到期兜底网址以及自动附加的 UTM 渠道追踪参数。</p>
+              </div>
+              <div className="dash-split-body max-w-2xl">
                 <Field label="重定向状态码">
                   {(props) => (
                     <Select {...props} value={httpStatus} disabled={!canEdit} onChange={(e) => setHttpStatus(e.target.value as "302" | "307")}>
@@ -646,41 +675,43 @@ export function ResourceDetailPage() {
                     </Select>
                   )}
                 </Field>
+
+                <Field label="到期备用网址（可选）" help="链接到期后访客将安全跳转至此地址">
+                  {(props) => (
+                    <TextInput {...props} type="url" value={fallbackUrl} disabled={!canEdit} onChange={(e) => setFallbackUrl(e.target.value)} placeholder="https://example.com/expired" />
+                  )}
+                </Field>
+
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <Field label="UTM 来源（Source）">
+                    {(props) => <TextInput {...props} value={utmSource} disabled={!canEdit} onChange={(e) => setUtmSource(e.target.value)} />}
+                  </Field>
+                  <Field label="UTM 媒介（Medium）">
+                    {(props) => <TextInput {...props} value={utmMedium} disabled={!canEdit} onChange={(e) => setUtmMedium(e.target.value)} />}
+                  </Field>
+                  <Field label="UTM 活动（Campaign）">
+                    {(props) => <TextInput {...props} value={utmCampaign} disabled={!canEdit} onChange={(e) => setUtmCampaign(e.target.value)} />}
+                  </Field>
+                </div>
+
+                <div>
+                  <Button type="submit" variant="primary" disabled={!canEdit} pending={actionPending}>
+                    保存访问与路由策略
+                  </Button>
+                </div>
               </div>
-
-              <Field label="到期备用网址（可选）" help="链接到期后访客将安全跳转至此地址">
-                {(props) => (
-                  <TextInput {...props} type="url" value={fallbackUrl} disabled={!canEdit} onChange={(e) => setFallbackUrl(e.target.value)} placeholder="https://example.com/expired" />
-                )}
-              </Field>
-
-              <div className="grid gap-3 sm:grid-cols-3">
-                <Field label="UTM 来源（Source）">
-                  {(props) => <TextInput {...props} value={utmSource} disabled={!canEdit} onChange={(e) => setUtmSource(e.target.value)} />}
-                </Field>
-                <Field label="UTM 媒介（Medium）">
-                  {(props) => <TextInput {...props} value={utmMedium} disabled={!canEdit} onChange={(e) => setUtmMedium(e.target.value)} />}
-                </Field>
-                <Field label="UTM 活动（Campaign）">
-                  {(props) => <TextInput {...props} value={utmCampaign} disabled={!canEdit} onChange={(e) => setUtmCampaign(e.target.value)} />}
-                </Field>
-              </div>
-
-              <Button type="submit" variant="primary" disabled={!canEdit} pending={actionPending}>
-                保存访问与路由策略
-              </Button>
-            </form>
-          </section>
+            </section>
+          </form>
         ) : null}
 
         {tab === "versions" ? (
-          <section className="dash-panel overflow-hidden">
-            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--line)] px-5 py-3.5">
+          <section className="dash-section">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h2 className="text-base font-semibold text-[var(--fg)]">历史版本</h2>
               <span className="text-xs text-[var(--muted)]">历史快照不保存明文访问密码</span>
             </div>
             {versionsQuery.isError ? (
-              <div className="p-8">
+              <div className="py-8">
                 <EmptyState
                   kind="error"
                   title="加载历史版本失败"
@@ -693,15 +724,15 @@ export function ResourceDetailPage() {
                 />
               </div>
             ) : versionsQuery.isLoading ? (
-              <div className="p-5" aria-busy="true" aria-label="正在加载历史版本">
+              <div className="py-4" aria-busy="true" aria-label="正在加载历史版本">
                 <ListSkeleton rows={3} showAvatar={false} />
               </div>
             ) : (versionsQuery.data ?? []).length === 0 ? (
-              <div className="p-8">
+              <div className="py-8">
                 <EmptyState kind="empty" title="暂无历史版本记录" />
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <div className="dash-table-frame">
                 <table className="dash-table">
                   <thead>
                     <tr>
@@ -751,12 +782,14 @@ export function ResourceDetailPage() {
         ) : null}
 
         {tab === "analytics" ? (
-          <AnalyticsInsightBoard
-            workspaceId={wid}
-            workspaceSlug={currentWorkspace.slug}
-            resourceId={resource.id}
-            canExport={false}
-          />
+          <section className="dash-section">
+            <AnalyticsInsightBoard
+              workspaceId={wid}
+              workspaceSlug={currentWorkspace.slug}
+              resourceId={resource.id}
+              canExport={false}
+            />
+          </section>
         ) : null}
       </div>
 

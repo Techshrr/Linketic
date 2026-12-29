@@ -400,7 +400,7 @@ var (
 	htmlAttrTypeRe    = regexp.MustCompile(`(?i)\stype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+))`)
 	seoInjectedStart  = "<!-- linketic-seo-start -->"
 	seoInjectedEnd    = "<!-- linketic-seo-end -->"
-	seoBlockRe        = regexp.MustCompile(`(?is)<!-- linketic-seo-start -->.*?<!-- linketic-seo-end -->`)
+	seoBlockRe        = regexp.MustCompile(`(?is)<!-- linketic-seo-start -->.*?<!-- linketic-seo-end -->[ \t]*\r?\n?`)
 )
 
 func extractHTMLAttrValue(re *regexp.Regexp, openTag string) string {
@@ -655,6 +655,15 @@ func InjectSEOIntoHTML(htmlContent, pagePath, brandName string, v settings.SEOVa
 		removeLinkRels["icon"] = true
 		head.WriteString(fmt.Sprintf(`<link rel="icon" href="%s">`+"\n", htmltpl.EscapeString(ba.FaviconURL)))
 	}
+	// SSR 零闪烁品牌引导：隐藏默认字标防闪、预加载自定义浅/深 Logo，并同步注入 window.__LINKETIC_BRAND__ 与 localStorage
+	head.WriteString(`<style data-lk-brand-noflash>html[data-has-brand-logo="1"] .lk-brand-fallback,html[data-has-brand-logo="1"] [data-footer-brand-fallback]{display:none!important}</style>` + "\n")
+	if lightLogo := strings.TrimSpace(ba.LogoLightURL); lightLogo != "" {
+		head.WriteString(fmt.Sprintf(`<link rel="preload" as="image" href="%s">`+"\n", htmltpl.EscapeString(lightLogo)))
+	}
+	if darkLogo := strings.TrimSpace(ba.LogoDarkURL); darkLogo != "" && darkLogo != strings.TrimSpace(ba.LogoLightURL) {
+		head.WriteString(fmt.Sprintf(`<link rel="preload" as="image" href="%s">`+"\n", htmltpl.EscapeString(darkLogo)))
+	}
+	head.WriteString(`<script data-lk-brand-ssr>` + buildBrandBootstrapJS(brandName, ba, false) + `</script>` + "\n")
 	if strings.TrimSpace(v.GoogleSiteVerification) != "" {
 		removeMetaNames["google-site-verification"] = true
 		head.WriteString(fmt.Sprintf(`<meta name="google-site-verification" content="%s">`+"\n", htmltpl.EscapeString(v.GoogleSiteVerification)))

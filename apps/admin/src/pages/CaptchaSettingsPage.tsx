@@ -308,6 +308,8 @@ export function CaptchaSettingsPage() {
   ];
 
   const activeProviderMeta = PROVIDER_OPTIONS.find((p) => p.value === activeProvider);
+  const enabledSceneCount =
+    activeProvider === "none" ? 0 : sceneRows.filter((s) => s.checked).length;
 
   return (
     <SettingsLayout
@@ -318,7 +320,7 @@ export function CaptchaSettingsPage() {
         {!canEdit ? (
           <MetaNote badge="只读模式">当前角色仅可查看，修改人机验证配置需超级管理员权限。</MetaNote>
         ) : null}
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="adm-toolbar flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--muted)]">
             <StatusBadge
               tone={activeProvider === "none" ? "warn" : "ok"}
@@ -348,7 +350,7 @@ export function CaptchaSettingsPage() {
         ) : null}
 
         {settingsQuery.isError ? (
-          <div className="adm-panel p-8">
+          <div className="py-8">
             <EmptyState
               kind={settingsQuery.error instanceof StaffApiError && settingsQuery.error.status === 403 ? "forbidden" : "error"}
               title={settingsQuery.error instanceof StaffApiError && settingsQuery.error.status === 403 ? "当前员工角色无权配置安全验证" : "加载验证配置失败"}
@@ -356,220 +358,266 @@ export function CaptchaSettingsPage() {
             />
           </div>
         ) : settingsQuery.isLoading ? (
-          <div className="adm-split-7-5" role="status" aria-label="正在加载验证配置">
+          <div className="adm-split-stack" role="status" aria-label="正在加载验证配置">
             <span className="sr-only">正在加载…</span>
-            <section className="adm-panel space-y-5 p-6">
-              <CardGridSkeleton count={6} />
-            </section>
-            <section className="adm-panel p-6">
-              <DetailPanelSkeleton />
+            <section className="adm-split-section">
+              <div className="adm-split-aside">
+                <DetailPanelSkeleton />
+              </div>
+              <div className="adm-split-body">
+                <CardGridSkeleton count={6} />
+              </div>
             </section>
           </div>
         ) : (
-          <form className="adm-split-7-5" onSubmit={handleSave} noValidate>
-            {/* 左栏：6 选 1 引擎与密钥配置 */}
-            <section className="adm-panel divide-y divide-[var(--line)]">
-              <div className="p-6">
-                <fieldset className="m-0 border-0 p-0">
-                  <legend className="mb-2 block w-full text-sm font-semibold text-[var(--fg)]">
-                    验证引擎
-                  </legend>
-                  <p className="mb-3 text-xs text-[var(--muted)]">
-                    全站同一时间启用一套验证引擎。切换第三方引擎前请确认对应公开键与服务端密钥已填写完整。
-                  </p>
-                  <div className="grid gap-2.5 sm:grid-cols-2">
-                    {PROVIDER_OPTIONS.map((opt) => {
-                      const selected = activeProvider === opt.value;
-                      return (
-                        <label
-                          key={opt.value}
-                          className="adm-provider-option"
-                          data-selected={selected ? "true" : undefined}
-                        >
-                          <input
-                            type="radio"
-                            name="active_provider"
-                            value={opt.value}
-                            disabled={!canEdit}
-                            checked={selected}
-                            onChange={() => setActiveProvider(opt.value)}
-                            className="mt-1 h-4 w-4 shrink-0 accent-[var(--brand)]"
-                          />
-                          <span className="min-w-0 space-y-0.5">
-                            <span className="block text-sm font-medium text-[var(--fg)]">{opt.title}</span>
-                            <span className="block text-xs leading-relaxed text-[var(--muted)]">{opt.desc}</span>
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </fieldset>
-              </div>
-
-              {selectedThirdParty ? (
-                <div className="space-y-4 p-6">
-                  <div>
-                    <h2 className="text-sm font-semibold text-[var(--fg)]">
-                      {PROVIDER_OPTIONS.find((p) => p.value === selectedThirdParty)?.title} 参数配置
-                    </h2>
-                    <p className="mt-1 text-xs text-[var(--muted)]">
-                      服务端密钥经加密存储且绝不回传明文；保存后仅显示配置状态。
+          <div className="space-y-6">
+            <form onSubmit={handleSave} noValidate>
+              <div className="adm-split-stack">
+                {/* 1. 6 选 1 验证引擎 */}
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <h2 className="adm-split-title">验证引擎</h2>
+                    <p className="adm-split-desc">
+                      全站同一时间启用一套验证引擎。切换第三方引擎前请确认对应公开键与服务端密钥已填写完整。
                     </p>
                   </div>
-
-                  {selectedThirdParty === "geetest" ? (
-                    <>
-                      <Field label="Captcha ID（公开参数）" required>
-                        {(props) => (
-                          <TextInput
-                            {...props}
-                            disabled={!canEdit}
-                            value={drafts.geetest.captcha_id}
-                            onChange={(e) => updateDraft("geetest", { captcha_id: e.target.value })}
-                            placeholder="填写极验 v4 Captcha ID"
-                          />
-                        )}
-                      </Field>
-                      <Field
-                        label="Captcha Key（服务端密钥）"
-                        help={drafts.geetest.has_secret ? "已配置密钥，留空保留原值。" : "首次启用必须填写。"}
-                      >
-                        {(props) => (
-                          <PasswordInput
-                            {...props}
-                            autoComplete="new-password"
-                            value={drafts.geetest.secret}
-                            disabled={!canEdit || drafts.geetest.clear_secret}
-                            onChange={(e) => updateDraft("geetest", { secret: e.target.value })}
-                            placeholder={drafts.geetest.has_secret ? "已配置，留空保留原值" : "输入 Captcha Key"}
-                          />
-                        )}
-                      </Field>
-                    </>
-                  ) : (
-                    <>
-                      <Field label="Site Key（公开站点键）" required>
-                        {(props) => (
-                          <TextInput
-                            {...props}
-                            disabled={!canEdit}
-                            value={drafts[selectedThirdParty].site_key}
-                            onChange={(e) => updateDraft(selectedThirdParty, { site_key: e.target.value })}
-                            placeholder="填写服务商提供的 Site Key"
-                          />
-                        )}
-                      </Field>
-                      <Field
-                        label="Secret Key（服务端密钥）"
-                        help={drafts[selectedThirdParty].has_secret ? "已配置密钥，留空保留原值。" : "首次启用必须填写。"}
-                      >
-                        {(props) => (
-                          <PasswordInput
-                            {...props}
-                            autoComplete="new-password"
-                            value={drafts[selectedThirdParty].secret}
-                            disabled={!canEdit || drafts[selectedThirdParty].clear_secret}
-                            onChange={(e) => updateDraft(selectedThirdParty, { secret: e.target.value })}
-                            placeholder={drafts[selectedThirdParty].has_secret ? "已配置，留空保留原值" : "输入 Secret Key"}
-                          />
-                        )}
-                      </Field>
-                    </>
-                  )}
-
-                  {selectedThirdParty === "recaptcha" ? (
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <Field label="reCAPTCHA 模式">
-                        {(props) => (
-                          <Select
-                            {...props}
-                            disabled={!canEdit}
-                            value={drafts.recaptcha.recaptcha_mode}
-                            onChange={(e) => updateDraft("recaptcha", { recaptcha_mode: e.target.value === "v3" ? "v3" : "v2" })}
-                          >
-                            <option value="v2">v2 交互勾选模式</option>
-                            <option value="v3">v3 无感风险评分模式</option>
-                          </Select>
-                        )}
-                      </Field>
-                      {drafts.recaptcha.recaptcha_mode === "v3" ? (
-                        <Field label="最低放行分值（0.1–1.0）" help="推荐 0.5">
-                          {(props) => (
-                            <TextInput
-                              {...props}
-                              disabled={!canEdit}
-                              type="number"
-                              step="0.1"
-                              min="0.1"
-                              max="1"
-                              value={drafts.recaptcha.min_score}
-                              onChange={(e) => updateDraft("recaptcha", { min_score: e.target.value })}
-                            />
-                          )}
-                        </Field>
-                      ) : null}
-                    </div>
-                  ) : null}
-
-                  {selectedThirdParty === "turnstile" ? (
-                    <div className="space-y-3 border-t border-[var(--line)] pt-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h3 className="text-xs font-semibold text-[var(--fg)]">
-                          Cloudflare Turnstile 主机名白名单
-                        </h3>
-                        {turnstileHostItems.length > 1 ? (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="secondary"
-                            onClick={handleCopyAllTurnstileHosts}
-                          >
-                            {copiedAllHosts ? "已复制全部主机名" : "复制全部主机名"}
-                          </Button>
-                        ) : null}
+                  <div className="adm-split-body">
+                    <fieldset className="m-0 border-0 p-0">
+                      <legend className="sr-only">验证引擎</legend>
+                      <div className="grid gap-2.5 sm:grid-cols-2">
+                        {PROVIDER_OPTIONS.map((opt) => {
+                          const selected = activeProvider === opt.value;
+                          return (
+                            <label
+                              key={opt.value}
+                              className="adm-provider-option"
+                              data-selected={selected ? "true" : undefined}
+                            >
+                              <input
+                                type="radio"
+                                name="active_provider"
+                                value={opt.value}
+                                disabled={!canEdit}
+                                checked={selected}
+                                onChange={() => setActiveProvider(opt.value)}
+                                className="mt-1 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                              />
+                              <span className="min-w-0 space-y-0.5">
+                                <span className="block text-sm font-medium text-[var(--fg)]">{opt.title}</span>
+                                <span className="block text-xs leading-relaxed text-[var(--muted)]">{opt.desc}</span>
+                              </span>
+                            </label>
+                          );
+                        })}
                       </div>
-                      <p className="text-xs leading-relaxed text-[var(--warn)]">
-                        仅填写根域名不会自动放行独立子域，请将以下全部主机名加入 Cloudflare Turnstile「主机名管理」白名单。
+                    </fieldset>
+                  </div>
+                </section>
+
+                {/* 2. 第三方服务商参数配置 */}
+                {selectedThirdParty ? (
+                  <section className="adm-split-section">
+                    <div className="adm-split-aside">
+                      <h2 className="adm-split-title">
+                        {PROVIDER_OPTIONS.find((p) => p.value === selectedThirdParty)?.title} 参数配置
+                      </h2>
+                      <p className="adm-split-desc">
+                        服务端密钥经加密存储且绝不回传明文；保存后仅显示配置状态。
                       </p>
-                      {turnstileHostItems.length > 0 ? (
-                        <div className="grid gap-2.5 sm:grid-cols-1">
-                          {turnstileHostItems.map((item) => (
-                            <CopyField
-                              key={item.hostname}
-                              label={item.label}
-                              value={item.hostname}
-                              className="w-full"
-                            />
-                          ))}
+                    </div>
+                    <div className="adm-split-body">
+                      {selectedThirdParty === "geetest" ? (
+                        <div className="grid gap-4 sm:grid-cols-2">
+                          <Field label="Captcha ID（公开参数）" required>
+                            {(props) => (
+                              <TextInput
+                                {...props}
+                                disabled={!canEdit}
+                                value={drafts.geetest.captcha_id}
+                                onChange={(e) => updateDraft("geetest", { captcha_id: e.target.value })}
+                                placeholder="填写极验 v4 Captcha ID"
+                              />
+                            )}
+                          </Field>
+                          <Field
+                            label="Captcha Key（服务端密钥）"
+                            help={drafts.geetest.has_secret ? "已配置密钥，留空保留原值。" : "首次启用必须填写。"}
+                          >
+                            {(props) => (
+                              <PasswordInput
+                                {...props}
+                                autoComplete="new-password"
+                                value={drafts.geetest.secret}
+                                disabled={!canEdit || drafts.geetest.clear_secret}
+                                onChange={(e) => updateDraft("geetest", { secret: e.target.value })}
+                                placeholder={drafts.geetest.has_secret ? "已配置，留空保留原值" : "输入 Captcha Key"}
+                              />
+                            )}
+                          </Field>
                         </div>
                       ) : (
-                        <p className="text-xs text-[var(--muted)]">
-                          请将控制台、运营后台与官网所使用的全部子域名（如 app.example.com、admin.example.com、www.example.com）加入白名单。
-                        </p>
+                        <div className="grid gap-4 sm:grid-cols-2">
+                          <Field label="Site Key（公开站点键）" required>
+                            {(props) => (
+                              <TextInput
+                                {...props}
+                                disabled={!canEdit}
+                                value={drafts[selectedThirdParty].site_key}
+                                onChange={(e) => updateDraft(selectedThirdParty, { site_key: e.target.value })}
+                                placeholder="填写服务商提供的 Site Key"
+                              />
+                            )}
+                          </Field>
+                          <Field
+                            label="Secret Key（服务端密钥）"
+                            help={drafts[selectedThirdParty].has_secret ? "已配置密钥，留空保留原值。" : "首次启用必须填写。"}
+                          >
+                            {(props) => (
+                              <PasswordInput
+                                {...props}
+                                autoComplete="new-password"
+                                value={drafts[selectedThirdParty].secret}
+                                disabled={!canEdit || drafts[selectedThirdParty].clear_secret}
+                                onChange={(e) => updateDraft(selectedThirdParty, { secret: e.target.value })}
+                                placeholder={drafts[selectedThirdParty].has_secret ? "已配置，留空保留原值" : "输入 Secret Key"}
+                              />
+                            )}
+                          </Field>
+                        </div>
                       )}
+
+                      {selectedThirdParty === "recaptcha" ? (
+                        <div className="grid gap-4 sm:grid-cols-2">
+                          <Field label="reCAPTCHA 模式">
+                            {(props) => (
+                              <Select
+                                {...props}
+                                disabled={!canEdit}
+                                value={drafts.recaptcha.recaptcha_mode}
+                                onChange={(e) => updateDraft("recaptcha", { recaptcha_mode: e.target.value === "v3" ? "v3" : "v2" })}
+                              >
+                                <option value="v2">v2 交互勾选模式</option>
+                                <option value="v3">v3 无感风险评分模式</option>
+                              </Select>
+                            )}
+                          </Field>
+                          {drafts.recaptcha.recaptcha_mode === "v3" ? (
+                            <Field label="最低放行分值（0.1–1.0）" help="推荐 0.5">
+                              {(props) => (
+                                <TextInput
+                                  {...props}
+                                  disabled={!canEdit}
+                                  type="number"
+                                  step="0.1"
+                                  min="0.1"
+                                  max="1"
+                                  value={drafts.recaptcha.min_score}
+                                  onChange={(e) => updateDraft("recaptcha", { min_score: e.target.value })}
+                                />
+                              )}
+                            </Field>
+                          ) : null}
+                        </div>
+                      ) : null}
+
+                      {selectedThirdParty === "turnstile" ? (
+                        <div className="space-y-3 border-t border-[var(--line)] pt-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <h3 className="text-xs font-semibold text-[var(--fg)]">
+                              Cloudflare Turnstile 主机名白名单
+                            </h3>
+                            {turnstileHostItems.length > 1 ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="secondary"
+                                onClick={handleCopyAllTurnstileHosts}
+                              >
+                                {copiedAllHosts ? "已复制全部主机名" : "复制全部主机名"}
+                              </Button>
+                            ) : null}
+                          </div>
+                          <p className="text-xs leading-relaxed text-[var(--warn)]">
+                            仅填写根域名不会自动放行独立子域，请将以下全部主机名加入 Cloudflare Turnstile「主机名管理」白名单。
+                          </p>
+                          {turnstileHostItems.length > 0 ? (
+                            <div className="grid gap-2.5 sm:grid-cols-1">
+                              {turnstileHostItems.map((item) => (
+                                <CopyField
+                                  key={item.hostname}
+                                  label={item.label}
+                                  value={item.hostname}
+                                  className="w-full"
+                                />
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-xs text-[var(--muted)]">
+                              请将控制台、运营后台与官网所使用的全部子域名（如 app.example.com、admin.example.com、www.example.com）加入白名单。
+                            </p>
+                          )}
+                        </div>
+                      ) : null}
+
+                      {canEdit && drafts[selectedThirdParty].has_secret ? (
+                        <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                          <input
+                            type="checkbox"
+                            checked={drafts[selectedThirdParty].clear_secret}
+                            onChange={(e) =>
+                              updateDraft(selectedThirdParty, {
+                                clear_secret: e.target.checked,
+                                ...(e.target.checked ? { secret: "" } : {}),
+                              })
+                            }
+                            className="h-3.5 w-3.5 accent-[var(--danger)]"
+                          />
+                          <span>清空已保存密钥（同时需切换至其他引擎或重新填写密钥）</span>
+                        </label>
+                      ) : null}
                     </div>
-                  ) : null}
+                  </section>
+                ) : null}
 
-                  {canEdit && drafts[selectedThirdParty].has_secret ? (
-                    <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
-                      <input
-                        type="checkbox"
-                        checked={drafts[selectedThirdParty].clear_secret}
-                        onChange={(e) =>
-                          updateDraft(selectedThirdParty, {
-                            clear_secret: e.target.checked,
-                            ...(e.target.checked ? { secret: "" } : {}),
-                          })
-                        }
-                        className="h-3.5 w-3.5 accent-[var(--danger)]"
+                {/* 3. 启用场景 */}
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="adm-split-title">启用场景</h2>
+                      <StatusBadge
+                        tone={enabledSceneCount > 0 ? "ok" : "neutral"}
+                        label={`${enabledSceneCount} / 4 已启用`}
+                        dot={false}
                       />
-                      <span>清空已保存密钥（同时需切换至其他引擎或重新填写密钥）</span>
-                    </label>
-                  ) : null}
-                </div>
-              ) : null}
+                    </div>
+                    <p className="adm-split-desc">
+                      按场景分别开关安全校验；当引擎设为「暂不启用」时以下开关不生效。
+                    </p>
+                  </div>
+                  <div className="adm-split-body">
+                    <div className="divide-y divide-[var(--line)]">
+                      {sceneRows.map((item) => (
+                        <label key={item.id} htmlFor={item.id} className="adm-toggle-row cursor-pointer">
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium text-[var(--fg)]">{item.label}</div>
+                            <div className="text-xs text-[var(--muted)]">{item.desc}</div>
+                          </div>
+                          <input
+                            id={item.id}
+                            type="checkbox"
+                            disabled={!canEdit}
+                            checked={item.checked}
+                            onChange={(e) => item.onChange(e.target.checked)}
+                            className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                </section>
+              </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] pt-5">
                 <span className="text-xs text-[var(--muted)]">
                   {canEdit ? "保存变更将自动记录至平台安全审计流水。" : "仅超级管理员可修改人机验证配置。"}
                 </span>
@@ -579,73 +627,52 @@ export function CaptchaSettingsPage() {
                   </Button>
                 ) : null}
               </div>
-            </section>
+            </form>
 
-            {/* 右栏：启用场景与当前摘要 */}
-            <aside className="space-y-5">
-              <section className="adm-panel space-y-2 p-6">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">启用场景</h2>
-                <p className="text-xs text-[var(--muted)]">
-                  按场景分别开关安全校验；当引擎设为「暂不启用」时以下开关不生效。
-                </p>
-                <div className="divide-y divide-[var(--line)] pt-2">
-                  {sceneRows.map((item) => (
-                    <label key={item.id} htmlFor={item.id} className="adm-toggle-row cursor-pointer">
-                      <div className="min-w-0">
-                        <div className="text-sm font-medium text-[var(--fg)]">{item.label}</div>
-                        <div className="text-xs text-[var(--muted)]">{item.desc}</div>
+            {/* 4. 当前配置摘要 */}
+            <div className="adm-section-divider">
+              <div className="adm-split-stack">
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <h2 className="adm-split-title">当前配置摘要</h2>
+                    <p className="adm-split-desc">
+                      {activeProvider === "none"
+                        ? "关闭后登录与注册页将完全隐藏校验区域（不展示加载占位）。"
+                        : activeProvider === "geetest"
+                          ? "已启用极验（GeeTest v4）行为式人机验证，需确保 Captcha ID 与 Captcha Key 有效且域名在白名单内。"
+                          : activeProvider === "turnstile"
+                            ? "已启用 Cloudflare Turnstile 无感验证，需确保 Site Key 与 Secret Key 对应当前域名。"
+                            : activeProvider === "hcaptcha"
+                              ? "已启用 hCaptcha 人机验证，需确保 Site Key 与 Secret Key 有效。"
+                              : activeProvider === "recaptcha"
+                                ? "已启用 Google reCAPTCHA 人机验证，需确保 Site Key 与 Secret Key 有效且域名已授权。"
+                                : "内置图形验证码本地生成且一次有效，不依赖第三方网络服务。"}
+                    </p>
+                  </div>
+                  <div className="adm-split-body">
+                    <dl className="adm-kv-list">
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">当前引擎</dt>
+                        <dd className="font-medium text-[var(--fg)]">{activeProviderMeta?.title ?? activeProvider}</dd>
                       </div>
-                      <input
-                        id={item.id}
-                        type="checkbox"
-                        disabled={!canEdit}
-                        checked={item.checked}
-                        onChange={(e) => item.onChange(e.target.checked)}
-                        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
-                      />
-                    </label>
-                  ))}
-                </div>
-              </section>
-
-              <section className="adm-panel space-y-3 p-6">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">当前配置摘要</h2>
-                <dl className="divide-y divide-[var(--line)] text-xs">
-                  <div className="flex justify-between gap-3 py-2">
-                    <dt className="text-[var(--muted)]">当前引擎</dt>
-                    <dd className="font-medium text-[var(--fg)]">{activeProviderMeta?.title ?? activeProvider}</dd>
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">已启用场景</dt>
+                        <dd className="lk-tabular font-medium text-[var(--fg)]">{enabledSceneCount} / 4</dd>
+                      </div>
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">配置版本</dt>
+                        <dd className="lk-tabular font-medium text-[var(--fg)]">v{version}</dd>
+                      </div>
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">最近更新</dt>
+                        <dd className="lk-tabular text-[var(--fg)]">{formatUpdatedAt(updatedAt)}</dd>
+                      </div>
+                    </dl>
                   </div>
-                  <div className="flex justify-between gap-3 py-2">
-                    <dt className="text-[var(--muted)]">已启用场景</dt>
-                    <dd className="lk-tabular font-medium text-[var(--fg)]">
-                      {activeProvider === "none" ? 0 : sceneRows.filter((s) => s.checked).length} / 4
-                    </dd>
-                  </div>
-                  <div className="flex justify-between gap-3 py-2">
-                    <dt className="text-[var(--muted)]">配置版本</dt>
-                    <dd className="lk-tabular font-medium text-[var(--fg)]">v{version}</dd>
-                  </div>
-                  <div className="flex justify-between gap-3 py-2">
-                    <dt className="text-[var(--muted)]">最近更新</dt>
-                    <dd className="lk-tabular text-[var(--fg)]">{formatUpdatedAt(updatedAt)}</dd>
-                  </div>
-                </dl>
-                <p className="text-xs leading-relaxed text-[var(--muted)]">
-                  {activeProvider === "none"
-                    ? "关闭后登录与注册页将完全隐藏校验区域（不展示加载占位）。"
-                    : activeProvider === "geetest"
-                      ? "已启用极验（GeeTest v4）行为式人机验证，需确保 Captcha ID 与 Captcha Key 有效且域名在白名单内。"
-                      : activeProvider === "turnstile"
-                        ? "已启用 Cloudflare Turnstile 无感验证，需确保 Site Key 与 Secret Key 对应当前域名。"
-                        : activeProvider === "hcaptcha"
-                          ? "已启用 hCaptcha 人机验证，需确保 Site Key 与 Secret Key 有效。"
-                          : activeProvider === "recaptcha"
-                            ? "已启用 Google reCAPTCHA 人机验证，需确保 Site Key 与 Secret Key 有效且域名已授权。"
-                            : "内置图形验证码本地生成且一次有效，不依赖第三方网络服务。"}
-                </p>
-              </section>
-            </aside>
-          </form>
+                </section>
+              </div>
+            </div>
+          </div>
         )}
       </div>
     </SettingsLayout>

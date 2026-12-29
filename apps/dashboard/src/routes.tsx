@@ -496,16 +496,16 @@ function HomePage({ slug }: { slug?: string } = {}) {
           </section>
         )}
 
-        {/* 黄金比例双栏主区（左 8 列近期资源资产，右 4 列配额 + 快捷创建） */}
-        <section className="grid gap-5 lg:grid-cols-12">
-          <div className="dash-panel flex flex-col overflow-hidden lg:col-span-8">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-5 py-3.5">
+        {/* 开放式黄金比例双栏工作台（左 8 列无框近期资源台账，右 4 列细线分隔配额 + 快捷创建） */}
+        <section className="dash-section-divider grid gap-8 lg:grid-cols-12">
+          <div className="flex min-w-0 flex-col lg:col-span-8">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5">
               <div>
-                <h2 className="text-sm font-semibold text-[var(--fg)]">近期资源资产</h2>
+                <h2 className="text-[15px] font-semibold tracking-tight text-[var(--fg)]">近期资源资产</h2>
                 <p className="text-xs text-[var(--muted)]">最近更新的短链、文件、文本与个人主页</p>
               </div>
               {activeWs ? (
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-1.5">
                   <Link
                     to="/w/$slug/analytics"
                     params={{ slug: activeWs.slug }}
@@ -525,11 +525,11 @@ function HomePage({ slug }: { slug?: string } = {}) {
             </div>
 
             {resourcesQuery.isLoading ? (
-              <div className="p-5">
+              <div className="border-t border-[var(--line)] py-4">
                 <ListSkeleton rows={4} showAvatar />
               </div>
             ) : resourcesQuery.isError ? (
-              <div className="p-6">
+              <div className="border-t border-[var(--line)] py-8">
                 <EmptyState
                   kind="error"
                   title="加载资源概览失败"
@@ -542,7 +542,7 @@ function HomePage({ slug }: { slug?: string } = {}) {
                 />
               </div>
             ) : recentResources.length === 0 ? (
-              <div className="flex flex-1 items-center justify-center p-8">
+              <div className="flex flex-1 items-center justify-center border-t border-[var(--line)] py-10">
                 <EmptyState
                   kind="empty"
                   title="当前空间还没有分发资源"
@@ -561,14 +561,14 @@ function HomePage({ slug }: { slug?: string } = {}) {
                 />
               </div>
             ) : (
-              <ul className="divide-y divide-[var(--line)]">
+              <ul className="dash-ledger divide-y divide-[var(--line)]">
                 {recentResources.map((item) => {
                   const kindMeta = formatKindLabel(item.resource_type);
                   const statusMeta = getResourceStatusMeta(item);
                   return (
                     <li
                       key={item.id}
-                      className="dash-ws-card flex flex-wrap items-center justify-between gap-3 px-5 py-3.5"
+                      className="dash-list-row flex flex-wrap items-center justify-between gap-3 px-2 py-3.5"
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-3">
                         <span className={kindMeta.chipClass} aria-hidden="true">
@@ -611,11 +611,11 @@ function HomePage({ slug }: { slug?: string } = {}) {
             )}
           </div>
 
-          <div className="flex flex-col gap-5 lg:col-span-4">
-            {/* 空间配额进度 */}
-            <div className="dash-panel space-y-4 p-5">
+          <div className="flex min-w-0 flex-col gap-6 border-t border-[var(--line)] pt-6 lg:col-span-4 lg:border-l lg:border-t-0 lg:pl-7 lg:pt-0">
+            {/* 空间配额进度（无外盒） */}
+            <div className="space-y-4">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">空间配额消耗</h2>
+                <h2 className="text-[15px] font-semibold tracking-tight text-[var(--fg)]">空间配额消耗</h2>
                 {activeWs ? (
                   <Link
                     to="/w/$slug/billing"
@@ -661,11 +661,11 @@ function HomePage({ slug }: { slug?: string } = {}) {
               )}
             </div>
 
-            {/* 精炼 2×2 快捷创建网格 */}
+            {/* 开放式快捷创建栏 */}
             {activeWs ? (
-              <div className="dash-panel space-y-3 p-5">
+              <div className="space-y-3 border-t border-[var(--line)] pt-5">
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-sm font-semibold text-[var(--fg)]">快捷创建</h2>
+                  <h2 className="text-[15px] font-semibold tracking-tight text-[var(--fg)]">快捷创建</h2>
                   <Link
                     to="/account/security"
                     className="text-xs text-[var(--muted)] no-underline hover:text-[var(--fg)]"
@@ -679,7 +679,7 @@ function HomePage({ slug }: { slug?: string } = {}) {
                       key={act.to}
                       to={act.to}
                       params={{ slug: activeWs.slug }}
-                      className="dash-quick-link flex flex-col gap-2 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] p-3 no-underline"
+                      className="dash-quick-link flex flex-col gap-2 rounded-[10px] border border-[var(--line)] bg-transparent p-3 no-underline"
                     >
                       <span className={`lk-icon-chip lk-icon-chip-sm lk-icon-chip-${act.tone}`} aria-hidden="true">
                         <Icon name={act.icon} size="inline" />
@@ -720,7 +720,7 @@ function WorkspaceHomeRoute() {
     const fallbackWs = workspaces[0] ?? null;
     return (
       <DashboardShell title="无权访问">
-        <div className="dash-panel p-8 sm:p-12">
+        <div className="py-12">
           <EmptyState
             kind="no-match"
             title="无权访问该工作空间"
@@ -1851,7 +1851,7 @@ function NotFoundPage() {
   const navigate = useNavigate();
   return (
     <DashboardShell title="页面不存在">
-      <div className="dash-panel p-8 sm:p-12">
+      <div className="py-12">
         <EmptyState
           kind="no-match"
           title="未找到请求的页面"

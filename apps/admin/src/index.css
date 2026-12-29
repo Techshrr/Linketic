@@ -6,26 +6,25 @@
 
 @layer components {
   /* -------------------------------------------------------------------------
-   * 平台运营后台主外壳：Inset Panel 嵌入式工作台（对标 Dub / Linear / Cal.com）
-   * 三阶表面色梯：
-   *   亮色：#f4f4f5（壳）→ #fafafa（工作区）→ #ffffff（卡片）
-   *   暗色：#09090b（壳）→ #0e0e11（工作区）→ #141418（卡片）→ #1c1c21（浅底子块）
+   * 平台运营后台主外壳：Inset Panel 纯粹主画布工作台（Linear / Stripe / Vercel）
+   *   亮色：#f3f4f6（壳）→ #ffffff（主画布）
+   *   暗色：#09090b（壳）→ #101013（主画布）→ #16161b（轻底）/ #1b1b20（抬升）
    * ------------------------------------------------------------------------- */
   .adm-app,
   .adm-auth-shell {
-    --shell-bg: #f4f4f5;
-    --shell-panel-bg: #fafafa;
+    --shell-bg: #f3f4f6;
+    --shell-panel-bg: #ffffff;
     --surface: #ffffff;
-    --surface-subtle: #f4f4f5;
+    --surface-subtle: #f8f9fb;
   }
 
   [data-theme="dark"] .adm-app,
   [data-theme="dark"] .adm-auth-shell {
     --shell-bg: #09090b;
-    --shell-panel-bg: #0e0e11;
+    --shell-panel-bg: #101013;
     --surface: #141418;
-    --surface-elevated: #1c1c21;
-    --surface-subtle: #1c1c21;
+    --surface-elevated: #1b1b20;
+    --surface-subtle: #16161b;
   }
 
   .adm-app {
@@ -243,12 +242,12 @@
   }
 
   /* -------------------------------------------------------------------------
-   * 实体单层面板、宽屏网格与安静元信息条
+   * 开放式工作台分节、左右分栏设置、细线台账与主从检查器（拆除「容器套容器」）
    * ------------------------------------------------------------------------- */
   .adm-panel {
-    background: var(--surface);
+    background: var(--shell-panel-bg);
     border: 1px solid var(--line);
-    border-radius: var(--radius-panel);
+    border-radius: 10px;
   }
 
   [data-theme="dark"] .adm-panel {
@@ -256,13 +255,128 @@
     border-color: var(--line);
   }
 
+  .adm-section {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .adm-section-divider {
+    border-top: 1px solid var(--line);
+    padding-top: 24px;
+  }
+
+  .adm-split-stack {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .adm-split-section {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    padding: 22px 0;
+  }
+
+  .adm-split-stack > .adm-split-section:first-child {
+    padding-top: 4px;
+  }
+
+  .adm-split-stack > .adm-split-section + .adm-split-section {
+    border-top: 1px solid var(--line);
+  }
+
+  @media (min-width: 1024px) {
+    .adm-split-section {
+      grid-template-columns: minmax(240px, 280px) minmax(0, 1fr);
+      gap: 24px 40px;
+      align-items: start;
+      padding: 26px 0;
+    }
+  }
+
+  .adm-split-aside {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .adm-split-title {
+    font-size: 14.5px;
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: -0.01em;
+    color: var(--fg);
+  }
+
+  .adm-split-desc {
+    font-size: 12.5px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
+
+  .adm-split-body {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+  }
+
+  .adm-toolbar {
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .adm-ledger {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    overflow: hidden;
+    background: transparent;
+  }
+
+  .adm-detail-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    border-top: 1px solid var(--line);
+    padding-top: 20px;
+    min-width: 0;
+  }
+
+  @media (min-width: 1080px) {
+    .adm-detail-pane {
+      border-top: 0;
+      padding-top: 0;
+      border-left: 1px solid var(--line);
+      padding-left: 24px;
+    }
+  }
+
+  .adm-kv-list {
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid var(--line);
+  }
+
+  .adm-kv-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px 16px;
+    padding: 9px 0;
+    border-bottom: 1px solid var(--line);
+    font-size: 13px;
+  }
+
   .adm-meta-note {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
-    padding: 9px 13px;
-    border-radius: 10px;
+    padding: 9px 12px;
+    border-radius: 8px;
     border: 1px solid var(--line);
     background: var(--surface-subtle);
     font-size: 12px;
@@ -271,7 +385,7 @@
   }
 
   [data-theme="dark"] .adm-meta-note {
-    background: rgba(255, 255, 255, 0.03);
+    background: rgba(255, 255, 255, 0.025);
   }
 
   .adm-split-7-5 {
@@ -988,47 +1102,130 @@
   }
 
   /* -------------------------------------------------------------------------
-   * 员工登录页：克制丝绸光感舞台 + 单层精致卡片
+   * 平台运营安全门户登录页：建筑细网格 + 微光顶幕 + 双层细框基座卡片
    * ------------------------------------------------------------------------- */
   .adm-auth-shell {
+    position: relative;
     min-height: 100vh;
     display: flex;
     flex-direction: column;
     overflow-x: clip;
     color: var(--fg);
     background-color: var(--shell-bg);
-    background-image: var(--stage-glow-primary), var(--stage-glow-secondary);
+    background-image: radial-gradient(
+      ellipse 72% 48% at 50% -14%,
+      rgba(9, 9, 11, 0.045),
+      transparent 72%
+    );
+  }
+
+  [data-theme="dark"] .adm-auth-shell {
+    background-color: #09090b;
+    background-image: radial-gradient(
+      ellipse 72% 46% at 50% -12%,
+      rgba(255, 255, 255, 0.065),
+      transparent 70%
+    );
+  }
+
+  .adm-auth-grid {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background-image:
+      linear-gradient(to right, rgba(9, 9, 11, 0.045) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(9, 9, 11, 0.045) 1px, transparent 1px);
+    background-size: 40px 40px;
+    -webkit-mask-image: radial-gradient(ellipse 75% 65% at 50% 24%, #000 18%, transparent 82%);
+    mask-image: radial-gradient(ellipse 75% 65% at 50% 24%, #000 18%, transparent 82%);
+  }
+
+  [data-theme="dark"] .adm-auth-grid {
+    background-image:
+      linear-gradient(to right, rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
   }
 
   .adm-auth-header {
     position: sticky;
     top: 0;
     z-index: 20;
-    height: 60px;
+    height: 58px;
     display: flex;
     align-items: center;
     justify-content: space-between;
     padding: 0 var(--s6);
     background: color-mix(in srgb, var(--shell-bg) 82%, transparent);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
     border-bottom: 1px solid var(--line);
   }
 
-  .adm-auth-card {
-    background: var(--surface);
+  /* 双层细框建筑基座容器 */
+  .adm-auth-frame {
+    position: relative;
+    width: 100%;
+    max-width: 448px;
+    padding: 6px;
+    border-radius: 20px;
     border: 1px solid var(--line);
-    border-radius: var(--shell-panel-radius);
-    box-shadow: var(--inner-highlight), var(--shadow-md);
+    background: color-mix(in srgb, var(--surface) 64%, transparent);
+    box-shadow:
+      0 1px 2px rgba(9, 9, 11, 0.04),
+      0 20px 48px -24px rgba(9, 9, 11, 0.16);
+  }
+
+  [data-theme="dark"] .adm-auth-frame {
+    border-color: rgba(255, 255, 255, 0.09);
+    background: rgba(20, 20, 24, 0.62);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.06),
+      0 28px 64px -22px rgba(0, 0, 0, 0.84);
+  }
+
+  .adm-auth-card {
+    position: relative;
+    width: 100%;
+    background: var(--surface);
+    border: 1px solid var(--line-strong);
+    border-radius: 14px;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.9),
+      0 2px 8px -2px rgba(9, 9, 11, 0.05);
   }
 
   [data-theme="dark"] .adm-auth-card {
-    background: var(--surface);
-    border-color: var(--line);
+    background: #121216;
+    border-color: rgba(255, 255, 255, 0.12);
     box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.07),
-      0 20px 48px -18px rgba(0, 0, 0, 0.78),
-      0 4px 12px rgba(0, 0, 0, 0.42);
+      inset 0 1px 0 rgba(255, 255, 255, 0.08),
+      0 8px 24px -8px rgba(0, 0, 0, 0.62);
+  }
+
+  .adm-auth-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--surface-subtle);
+    font-size: 11.5px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    color: var(--muted);
+  }
+
+  .adm-auth-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+    font-size: 11.5px;
+    color: var(--muted);
   }
 
   /* -------------------------------------------------------------------------

@@ -290,3 +290,82 @@ func TestInnerPagePreservesStaticTitleAndDescAndLLMSContentType(t *testing.T) {
 		t.Fatalf("15ms 延迟应返回 15，实际=%d", got)
 	}
 }
+
+func TestInjectSEOBrandNoFlashAndIdempotency(t *testing.T) {
+	baseHTML := `<!doctype html><html lang="zh-CN"><head>
+<meta charset="utf-8" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+<title>首页 · Linketic</title>
+<meta name="description" content="默认描述" />
+</head><body><span class="lk-brand-fallback">Linketic</span></body></html>`
+	seoVal := settings.SEOValue{
+		SiteTitle:       "星云链接 · Linketic",
+		MetaDescription: "面向企业与创作者的简体中文多租户链接与内容分发平台。",
+		CanonicalOrigin: "https://www.linketic.example",
+		AllowIndexing:   true,
+	}
+
+	// 1. 同时配置浅色与深色自定义 Logo（且互不相同）：应分别注入 preload、防闪样式与内联同步引导脚本
+	baDual := settings.BrandAssetsPublic{
+		LogoLightURL: "https://www.linketic.example/brand-assets/logo_light?v=aaaa1111",
+		LogoDarkURL:  "https://www.linketic.example/brand-assets/logo_dark?v=bbbb2222",
+		FaviconURL:   "https://www.linketic.example/brand-assets/favicon?v=cccc3333",
+		FooterQR1URL: "https://www.linketic.example/brand-assets/footer_qr_1?v=dddd4444",
+	}
+	once := InjectSEOIntoHTML(baseHTML, "/", "星云链接</script>\u2028\u2029", seoVal, baDual, "https://www.linketic.example")
+	for _, want := range []string{
+		`<style data-lk-brand-noflash>html[data-has-brand-logo="1"] .lk-brand-fallback,html[data-has-brand-logo="1"] [data-footer-brand-fallback]{display:none!important}</style>`,
+		`<link rel="preload" as="image" href="https://www.linketic.example/brand-assets/logo_light?v=aaaa1111">`,
+		`<link rel="preload" as="image" href="https://www.linketic.example/brand-assets/logo_dark?v=bbbb2222">`,
+		`<script data-lk-brand-ssr>`,
+		`window.__LINKETIC_BRAND__=d`,
+		`localStorage.setItem("lk_brand_meta",JSON.stringify(d))`,
+		`setAttribute("data-has-brand-logo","1")`,
+		`"logo_light_url":"https://www.linketic.example/brand-assets/logo_light?v=aaaa1111"`,
+		`"logo_dark_url":"https://www.linketic.example/brand-assets/logo_dark?v=bbbb2222"`,
+		`"footer_qr_1_url":"https://www.linketic.example/brand-assets/footer_qr_1?v=dddd4444"`,
+	} {
+		if !strings.Contains(once, want) {
+			t.Fatalf("SSR 注入后缺少预期零闪烁品牌片段 %q:\n%s", want, once)
+		}
+	}
+	if strings.Contains(once, "星云链接</script>") || strings.Contains(once, "\u2028") || strings.Contains(once, "\u2029") {
+		t.Fatalf("SSR 品牌引导脚本未转义危险字符:\n%s", once)
+	}
+
+	// 重复调用 InjectSEOIntoHTML 必须 100% 幂等（逐字节完全相等，且标签计数唯一）
+	twice := InjectSEOIntoHTML(once, "/", "星云链接</script>\u2028\u2029", seoVal, baDual, "https://www.linketic.example")
+	if twice != once {
+		t.Fatalf("重复调用 InjectSEOIntoHTML 应逐字节完全幂等。\nonce:\n%s\ntwice:\n%s", once, twice)
+	}
+	for _, pat := range []string{
+		`<style data-lk-brand-noflash>`,
+		`<script data-lk-brand-ssr>`,
+		`href="https://www.linketic.example/brand-assets/logo_light?v=aaaa1111"`,
+		`href="https://www.linketic.example/brand-assets/logo_dark?v=bbbb2222"`,
+		`rel="icon"`,
+	} {
+		if c := strings.Count(twice, pat); c != 1 {
+			t.Fatalf("二次注入后 %q 期望恰好 1 次，实际 %d 次", pat, c)
+		}
+	}
+
+	// 2. 浅色与深色 Logo URL 相同时，preload 仅注入 1 条不重复
+	baSame := settings.BrandAssetsPublic{
+		LogoLightURL: "https://www.linketic.example/brand-assets/logo_light?v=same1111",
+		LogoDarkURL:  "https://www.linketic.example/brand-assets/logo_light?v=same1111",
+	}
+	sameHTML := InjectSEOIntoHTML(baseHTML, "/", "Linketic", seoVal, baSame, "https://www.linketic.example")
+	if c := strings.Count(sameHTML, `rel="preload" as="image"`); c != 1 {
+		t.Fatalf("浅深 Logo 相同时 preload 期望 1 条，实际 %d 条:\n%s", c, sameHTML)
+	}
+
+	// 3. 未上传自定义 Logo 时不注入 preload，但仍注入防闪样式与同步状态脚本
+	emptyHTML := InjectSEOIntoHTML(baseHTML, "/", "Linketic", seoVal, settings.BrandAssetsPublic{}, "https://www.linketic.example")
+	if strings.Contains(emptyHTML, `rel="preload"`) {
+		t.Fatalf("无自定义 Logo 时不应注入 preload:\n%s", emptyHTML)
+	}
+	if !strings.Contains(emptyHTML, `<style data-lk-brand-noflash>`) || !strings.Contains(emptyHTML, `<script data-lk-brand-ssr>`) {
+		t.Fatalf("无自定义 Logo 时仍应注入零闪烁样式与引导脚本:\n%s", emptyHTML)
+	}
+}

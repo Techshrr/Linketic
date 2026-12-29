@@ -11,7 +11,6 @@ import {
   ListSkeleton,
   Select,
   StatusBadge,
-  TableSkeleton,
   TextInput,
   useFeedback,
 } from "@linketic/ui";
@@ -93,7 +92,7 @@ export function DevelopersPage() {
   if (loading) {
     return (
       <DashboardShell title="开发者 API">
-        <div className="dash-panel p-6">
+        <div className="py-2">
           <ListSkeleton rows={4} showAvatar={false} />
         </div>
       </DashboardShell>
@@ -102,7 +101,7 @@ export function DevelopersPage() {
   if (!user || !currentWs || !wid) {
     return (
       <DashboardShell title="开发者 API">
-        <div className="dash-panel p-8">
+        <div className="py-12">
           <EmptyState kind="forbidden" title="无权访问开发者设置" />
         </div>
       </DashboardShell>
@@ -143,13 +142,14 @@ export function DevelopersPage() {
   };
 
   const keys = keysQuery.data ?? [];
+  const sampleCurl = `curl -sS "https://<您的服务域名>/api/v1/workspaces/${wid}/resources?limit=20" \\\n  -H "Authorization: Bearer <您的 API 密钥>" \\\n  -H "Accept: application/json"`;
 
   return (
     <DashboardShell
       title="开发者 API 与密钥"
       subtitle={`${currentWs.name} · 管理开放接口访问密钥`}
     >
-      <div className="space-y-6">
+      <div className="space-y-4">
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
 
         {issuedSecret ? (
@@ -174,133 +174,148 @@ export function DevelopersPage() {
           </Alert>
         ) : null}
 
-        {!isOwner ? (
-          <div className="dash-panel p-8">
-            <EmptyState
-              kind="forbidden"
-              title="仅空间所有者可管理 API 密钥"
-              description="当前角色不具备查看、签发或撤销 API 密钥的权限。如需调用开放 API，请联系空间所有者。"
-            />
-          </div>
-        ) : (
-          <>
-            <section className="dash-panel space-y-4 p-6">
-              <h2 className="text-base font-semibold text-[var(--fg)]">生成新 API 密钥</h2>
-              <form className="space-y-4" onSubmit={handleIssue}>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label="密钥名称" required>
-                    {(props) => (
-                      <TextInput
-                        {...props}
-                        placeholder="例如：CI 自动发布"
-                        value={label}
-                        onChange={(e) => setLabel(e.target.value)}
-                      />
-                    )}
-                  </Field>
-                  <Field label="有效期">
-                    {(props) => (
-                      <Select
-                        {...props}
-                        value={ttlDays}
-                        onChange={(e) => setTtlDays(e.target.value)}
-                      >
-                        <option value="30">30 天</option>
-                        <option value="90">90 天（推荐）</option>
-                        <option value="180">180 天</option>
-                        <option value="365">365 天</option>
-                      </Select>
-                    )}
-                  </Field>
-                </div>
-
-                <fieldset className="m-0 space-y-2 border-0 p-0">
-                  <legend className="mb-2 block text-xs font-medium text-[var(--fg)]">
-                    授权权限范围（遵循最小权限原则，按需勾选）
-                  </legend>
-                  <div className="overflow-hidden rounded-[10px] border border-[var(--line)] bg-[var(--surface)] grid sm:grid-cols-2">
-                    {SCOPE_OPTIONS.map((opt) => {
-                      const checked = selectedScopes.includes(opt.key);
-                      return (
-                        <label
-                          key={opt.key}
-                          className={`flex cursor-pointer items-start gap-3 border-b border-[var(--line)] px-3.5 py-2.5 transition-[background-color] duration-150 sm:odd:border-r last:border-b-0 ${
-                            checked
-                              ? "bg-[var(--tone-blue-bg)]"
-                              : "bg-[var(--surface)] hover:bg-[var(--surface-subtle)]"
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
-                            checked={checked}
-                            onChange={() => toggleScope(opt.key)}
-                          />
-                          <span className="min-w-0 flex-1">
-                            <span className="block text-sm font-medium text-[var(--fg)]">{opt.name}</span>
-                            <span className="mt-0.5 block text-xs leading-relaxed text-[var(--muted)]">{opt.desc}</span>
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </fieldset>
-
-                <Button type="submit" variant="primary" pending={submitting} loadingLabel="签发中…">
-                  生成 API 密钥
-                </Button>
-              </form>
-            </section>
-
-            <section className="dash-panel overflow-hidden">
-              <div className="border-b border-[var(--line)] px-5 py-3.5">
-                <h2 className="text-base font-semibold text-[var(--fg)]">已签发密钥</h2>
+        <div className="dash-split-stack">
+          {!isOwner ? (
+            <section className="dash-split-section">
+              <div className="dash-split-aside">
+                <h2 className="dash-split-title">API 访问密钥</h2>
+                <p className="dash-split-desc">
+                  签发与撤销空间 API 密钥属于高敏感权限操作，仅向空间所有者开放。
+                </p>
               </div>
-              {keysQuery.isError ? (
-                <div className="p-8">
+              <div className="dash-split-body">
+                <div className="py-4">
                   <EmptyState
-                    kind="error"
-                    title="加载 API 密钥失败"
-                    description={formatApiError(keysQuery.error)}
-                    action={
-                      <Button variant="secondary" onClick={() => void keysQuery.refetch()}>
-                        重试
+                    kind="forbidden"
+                    title="仅空间所有者可管理 API 密钥"
+                    description="当前角色不具备查看、签发或撤销 API 密钥的权限。如需调用开放 API，请联系空间所有者。"
+                  />
+                </div>
+              </div>
+            </section>
+          ) : (
+            <>
+              <section className="dash-split-section">
+                <div className="dash-split-aside">
+                  <h2 className="dash-split-title">生成新 API 密钥</h2>
+                  <p className="dash-split-desc">
+                    遵循最小权限原则按需勾选授权范围，签发后明文仅展示一次。
+                  </p>
+                </div>
+                <div className="dash-split-body">
+                  <form className="space-y-5" onSubmit={handleIssue}>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Field label="密钥名称" required>
+                        {(props) => (
+                          <TextInput
+                            {...props}
+                            placeholder="例如：CI 自动发布"
+                            value={label}
+                            onChange={(e) => setLabel(e.target.value)}
+                          />
+                        )}
+                      </Field>
+                      <Field label="有效期">
+                        {(props) => (
+                          <Select
+                            {...props}
+                            value={ttlDays}
+                            onChange={(e) => setTtlDays(e.target.value)}
+                          >
+                            <option value="30">30 天</option>
+                            <option value="90">90 天（推荐）</option>
+                            <option value="180">180 天</option>
+                            <option value="365">365 天</option>
+                          </Select>
+                        )}
+                      </Field>
+                    </div>
+
+                    <fieldset className="m-0 space-y-2 border-0 p-0">
+                      <legend className="mb-1 block text-xs font-medium text-[var(--fg)]">
+                        授权权限范围（已选 {selectedScopes.length} 项）
+                      </legend>
+                      <div className="dash-ledger divide-y divide-[var(--line)]">
+                        {SCOPE_OPTIONS.map((opt) => {
+                          const checked = selectedScopes.includes(opt.key);
+                          return (
+                            <label
+                              key={opt.key}
+                              className={`dash-list-row flex cursor-pointer items-start gap-3 px-2 py-2.5 transition-[background-color] duration-150 ${
+                                checked ? "bg-[color-mix(in_srgb,var(--brand)_6%,transparent)]" : ""
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                                checked={checked}
+                                onChange={() => toggleScope(opt.key)}
+                              />
+                              <span className="min-w-0 flex-1">
+                                <span className="block text-sm font-medium text-[var(--fg)]">{opt.name}</span>
+                                <span className="mt-0.5 block text-xs leading-relaxed text-[var(--muted)]">
+                                  {opt.desc}
+                                </span>
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </fieldset>
+
+                    <div>
+                      <Button type="submit" variant="primary" pending={submitting} loadingLabel="签发中…">
+                        生成 API 密钥
                       </Button>
-                    }
-                  />
+                    </div>
+                  </form>
                 </div>
-              ) : keysQuery.isLoading ? (
-                <div className="p-4">
-                  <TableSkeleton rows={3} cols={4} />
+              </section>
+
+              <section className="dash-split-section">
+                <div className="dash-split-aside">
+                  <h2 className="dash-split-title">已签发密钥</h2>
+                  <p className="dash-split-desc">
+                    服务端仅存储密钥摘要，若怀疑泄露请立即撤销并重新签发。
+                  </p>
+                  <p className="lk-tabular text-xs text-[var(--muted)]">当前有效：{keys.length} 个</p>
                 </div>
-              ) : keys.length === 0 ? (
-                <div className="p-8">
-                  <EmptyState
-                    kind="empty"
-                    title="还没有签发 API 密钥"
-                    description="签发密钥后，可通过开放 API 自动化管理资源与读取统计数据。"
-                  />
-                </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="dash-table">
-                    <thead>
-                      <tr>
-                        <th>名称 / 前缀</th>
-                        <th>权限范围</th>
-                        <th>最近使用</th>
-                        <th>过期时间</th>
-                        <th className="text-right">操作</th>
-                      </tr>
-                    </thead>
-                    <tbody>
+                <div className="dash-split-body">
+                  {keysQuery.isError ? (
+                    <div className="py-6">
+                      <EmptyState
+                        kind="error"
+                        title="加载 API 密钥失败"
+                        description={formatApiError(keysQuery.error)}
+                        action={
+                          <Button variant="secondary" onClick={() => void keysQuery.refetch()}>
+                            重试
+                          </Button>
+                        }
+                      />
+                    </div>
+                  ) : keysQuery.isLoading ? (
+                    <ListSkeleton rows={3} showAvatar={false} />
+                  ) : keys.length === 0 ? (
+                    <div className="dash-ledger py-8">
+                      <EmptyState
+                        kind="empty"
+                        title="还没有签发 API 密钥"
+                        description="签发密钥后，可通过开放 API 自动化管理资源与读取统计数据。"
+                      />
+                    </div>
+                  ) : (
+                    <ul className="dash-ledger divide-y divide-[var(--line)]">
                       {keys.map((k) => (
-                        <tr key={k.id}>
-                          <td>
-                            <div className="font-medium text-[var(--fg)]">{k.label}</div>
-                            <div className="lk-mono text-xs text-[var(--muted)]">{k.prefix}…</div>
-                          </td>
-                          <td>
+                        <li
+                          key={k.id}
+                          className="dash-list-row flex flex-wrap items-start justify-between gap-4 px-1 py-4"
+                        >
+                          <div className="min-w-0 flex-1 space-y-2">
+                            <div className="flex flex-wrap items-baseline gap-2">
+                              <span className="font-semibold text-sm text-[var(--fg)]">{k.label}</span>
+                              <code className="lk-mono text-xs text-[var(--muted)]">{k.prefix}…</code>
+                            </div>
                             <div className="flex flex-wrap gap-1.5">
                               {k.scopes.map((sc) => (
                                 <span key={sc} title={sc}>
@@ -308,14 +323,12 @@ export function DevelopersPage() {
                                 </span>
                               ))}
                             </div>
-                          </td>
-                          <td className="lk-tabular text-xs text-[var(--muted)]">
-                            {k.last_used_at ? formatDateTime(k.last_used_at) : "尚未使用"}
-                          </td>
-                          <td className="lk-tabular text-xs text-[var(--muted)]">
-                            {formatDateTime(k.expires_at)}
-                          </td>
-                          <td className="text-right">
+                            <p className="lk-tabular text-xs text-[var(--muted)]">
+                              最近使用：{k.last_used_at ? formatDateTime(k.last_used_at) : "尚未使用"} · 过期时间：
+                              {formatDateTime(k.expires_at)}
+                            </p>
+                          </div>
+                          <div className="shrink-0">
                             <Button
                               variant="danger-ghost"
                               size="sm"
@@ -323,28 +336,33 @@ export function DevelopersPage() {
                             >
                               撤销
                             </Button>
-                          </td>
-                        </tr>
+                          </div>
+                        </li>
                       ))}
-                    </tbody>
-                  </table>
+                    </ul>
+                  )}
                 </div>
-              )}
-            </section>
-          </>
-        )}
+              </section>
+            </>
+          )}
 
-        <section className="dash-panel space-y-3 p-6">
-          <h2 className="text-base font-semibold text-[var(--fg)]">调用示例</h2>
-          <pre className="lk-mono overflow-x-auto rounded-[10px] border border-[var(--line)] bg-[var(--surface-subtle)] p-4 text-xs leading-relaxed text-[var(--fg)]">
-{`curl -sS "https://<您的服务域名>/api/v1/workspaces/${wid}/resources?limit=20" \\
-  -H "Authorization: Bearer <您的 API 密钥>" \\
-  -H "Accept: application/json"`}
-          </pre>
-          <p className="text-xs leading-relaxed text-[var(--muted)]">
-            请勿将真实密钥提交至代码仓库或前端构建产物。当调用频率超过当前套餐每分钟上限时，接口将返回 429 限流状态与建议重试间隔。
-          </p>
-        </section>
+          <section className="dash-split-section">
+            <div className="dash-split-aside">
+              <h2 className="dash-split-title">调用示例</h2>
+              <p className="dash-split-desc">
+                在请求头中使用 Bearer Token 认证；超出当前套餐每分钟调用上限时将返回 429 限流状态与建议重试间隔。
+              </p>
+            </div>
+            <div className="dash-split-body">
+              <pre className="lk-mono overflow-x-auto rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] p-4 text-xs leading-relaxed text-[var(--fg)]">
+                {sampleCurl}
+              </pre>
+              <p className="text-xs leading-relaxed text-[var(--muted)]">
+                请勿将真实密钥提交至代码仓库或前端构建产物，建议通过服务端环境变量注入。
+              </p>
+            </div>
+          </section>
+        </div>
       </div>
 
       <ConfirmDialog

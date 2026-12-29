@@ -383,7 +383,7 @@ export function FlagsPage() {
     return (
       <div
         key={meta.key}
-        className="flex items-center justify-between gap-4 px-5 py-3.5"
+        className="flex items-center justify-between gap-4 py-3.5"
       >
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -440,7 +440,7 @@ export function FlagsPage() {
       subtitle="按业务分组管理平台 9 项核心开关与高级自定义灰度开关"
     >
       <div className="space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="adm-toolbar flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
             <StatusBadge tone="brand" label={`共 ${flags.length} 项记录`} dot={false} />
             <StatusBadge tone="ok" label={`已启用 ${enabledCount} 项`} dot={false} />
@@ -462,7 +462,7 @@ export function FlagsPage() {
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
         {listQuery.isError ? (
-          <div className="adm-panel p-8">
+          <div className="adm-ledger p-8">
             <EmptyState
               kind={
                 listQuery.error instanceof StaffApiError && listQuery.error.status === 403
@@ -474,38 +474,41 @@ export function FlagsPage() {
             />
           </div>
         ) : listQuery.isLoading ? (
-          <div className="space-y-4" role="status" aria-label="正在加载功能开关">
+          <div className="adm-split-stack" role="status" aria-label="正在加载功能开关">
             <span className="sr-only">正在加载…</span>
             {[0, 1, 2].map((i) => (
-              <div key={i} className="adm-panel space-y-3 p-5">
-                <Skeleton width={160} height={18} radius={6} />
-                <Skeleton width="100%" height={56} radius={8} />
-                <Skeleton width="100%" height={56} radius={8} />
+              <div key={i} className="adm-split-section">
+                <div className="adm-split-aside space-y-2">
+                  <Skeleton width={120} height={18} radius={6} />
+                  <Skeleton width={200} height={14} radius={5} />
+                </div>
+                <div className="adm-split-body">
+                  <Skeleton width="100%" height={56} radius={6} />
+                  <Skeleton width="100%" height={56} radius={6} />
+                </div>
               </div>
             ))}
           </div>
         ) : (
-          <div className="space-y-5">
+          <div className="adm-split-stack">
             {(["commerce", "product", "marketing"] as const).map((groupId) => {
               const group = FLAG_GROUPS.find((g) => g.id === groupId)!;
               const items = PRESET_FLAGS.filter((f) => f.group === groupId);
               return (
-                <section key={group.id} className="adm-panel overflow-hidden">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-5 py-3.5">
+                <section key={group.id} className="adm-split-section">
+                  <div className="adm-split-aside">
                     <div className="flex items-center gap-2">
                       <span className="text-[var(--muted)]" aria-hidden="true">
                         <Icon name={group.icon} size="inline" />
                       </span>
-                      <div>
-                        <h2 className="text-sm font-semibold text-[var(--fg)]">{group.title}</h2>
-                        <p className="text-xs text-[var(--muted)]">{group.subtitle}</p>
-                      </div>
+                      <h2 className="adm-split-title">{group.title}</h2>
                     </div>
-                    <span className="lk-tabular text-xs text-[var(--muted)]">
+                    <p className="adm-split-desc">{group.subtitle}</p>
+                    <div className="lk-tabular pt-1 text-xs text-[var(--muted)]">
                       {items.filter((i) => flagsByKey.get(i.key)?.enabled).length} / {items.length} 项启用
-                    </span>
+                    </div>
                   </div>
-                  <div className="divide-y divide-[var(--line)]">
+                  <div className="adm-split-body gap-0 divide-y divide-[var(--line)] border-t border-[var(--line)] lg:border-t-0">
                     {items.map((item) => renderPresetCard(item))}
                   </div>
                 </section>
@@ -513,30 +516,28 @@ export function FlagsPage() {
             })}
 
             {customFlags.length > 0 ? (
-              <section className="adm-panel overflow-hidden">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-5 py-3.5">
+              <section className="adm-split-section">
+                <div className="adm-split-aside">
                   <div className="flex items-center gap-2">
                     <span className="text-[var(--muted)]" aria-hidden="true">
                       <Icon name="settings" size="inline" />
                     </span>
-                    <div>
-                      <h2 className="text-sm font-semibold text-[var(--fg)]">高级自定义开关</h2>
-                      <p className="text-xs text-[var(--muted)]">
-                        未列入预置 9 项的扩展开关，可在此切换状态或由超级管理员移除。
-                      </p>
-                    </div>
+                    <h2 className="adm-split-title">高级自定义开关</h2>
                   </div>
-                  <span className="lk-tabular text-xs text-[var(--muted)]">
+                  <p className="adm-split-desc">
+                    未列入预置 9 项的扩展开关，可在此切换状态或由超级管理员移除。
+                  </p>
+                  <div className="lk-tabular pt-1 text-xs text-[var(--muted)]">
                     共 {customFlags.length} 项
-                  </span>
+                  </div>
                 </div>
-                <div className="divide-y divide-[var(--line)]">
+                <div className="adm-split-body gap-0 divide-y divide-[var(--line)] border-t border-[var(--line)] lg:border-t-0">
                   {customFlags.map((flag) => {
                     const isBusy = busyKey === flag.key;
                     return (
                       <div
                         key={flag.id}
-                        className="flex flex-col justify-between gap-4 px-5 py-4 sm:flex-row sm:items-center"
+                        className="flex flex-col justify-between gap-4 py-3.5 sm:flex-row sm:items-center"
                       >
                         <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
@@ -588,77 +589,82 @@ export function FlagsPage() {
             ) : null}
 
             {isSuperAdmin ? (
-              <section className="adm-panel overflow-hidden">
-                <button
-                  type="button"
-                  className="flex w-full items-center justify-between px-5 py-3.5 text-left transition-colors hover:bg-[var(--surface-subtle)]"
-                  onClick={() => setShowCreatePanel((v) => !v)}
-                  aria-expanded={showCreatePanel}
-                >
-                  <div>
-                    <h2 className="text-sm font-semibold text-[var(--fg)]">新建高级自定义开关</h2>
-                    <p className="text-xs text-[var(--muted)]">
-                      用于灰度发布或自定义业务模块控制（仅超级管理员可用）
-                    </p>
-                  </div>
-                  {showCreatePanel ? (
-                    <ChevronUp size={18} className="text-[var(--muted)]" aria-hidden="true" />
-                  ) : (
-                    <ChevronDown size={18} className="text-[var(--muted)]" aria-hidden="true" />
-                  )}
-                </button>
-                {showCreatePanel ? (
-                  <form
-                    className="grid gap-4 border-t border-[var(--line)] p-5 sm:grid-cols-2"
-                    onSubmit={handleCreateCustom}
-                    noValidate
+              <section className="adm-split-section">
+                <div className="adm-split-aside">
+                  <h2 className="adm-split-title">新建高级自定义开关</h2>
+                  <p className="adm-split-desc">
+                    用于灰度发布或自定义业务模块控制（仅超级管理员可用）。
+                  </p>
+                </div>
+                <div className="adm-split-body gap-0">
+                  <button
+                    type="button"
+                    className="flex w-full items-center justify-between border-b border-[var(--line)] py-2.5 text-left transition-colors hover:text-[var(--brand)]"
+                    onClick={() => setShowCreatePanel((v) => !v)}
+                    aria-expanded={showCreatePanel}
                   >
-                    <Field label="开关键名" required help="小写字母/数字/点/下划线/连字符">
-                      {(props) => (
-                        <TextInput
-                          {...props}
-                          className="font-mono"
-                          placeholder="例如：feature.beta_dashboard"
-                          value={newFlagKey}
-                          onChange={(e) => setNewFlagKey(e.target.value)}
-                        />
-                      )}
-                    </Field>
-                    <Field label="创建用途与原因" required>
-                      {(props) => (
-                        <TextInput
-                          {...props}
-                          placeholder="说明此开关控制的功能范围"
-                          value={newFlagReason}
-                          onChange={(e) => setNewFlagReason(e.target.value)}
-                        />
-                      )}
-                    </Field>
-                    <div className="flex flex-wrap items-center justify-between gap-3 sm:col-span-2">
-                      <label className="flex cursor-pointer items-center gap-2 text-sm text-[var(--fg)]">
-                        <input
-                          type="checkbox"
-                          checked={newFlagEnabled}
-                          onChange={(e) => setNewFlagEnabled(e.target.checked)}
-                          className="h-4 w-4 accent-[var(--brand)]"
-                        />
-                        <span>创建后立即启用</span>
-                      </label>
-                      <div className="flex items-center gap-2">
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => setShowCreatePanel(false)}
-                        >
-                          取消
-                        </Button>
-                        <Button size="sm" type="submit" variant="primary" pending={creating}>
-                          确认创建
-                        </Button>
+                    <span className="text-sm font-medium text-[var(--fg)]">
+                      {showCreatePanel ? "收起新建表单" : "展开新建表单"}
+                    </span>
+                    {showCreatePanel ? (
+                      <ChevronUp size={18} className="text-[var(--muted)]" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown size={18} className="text-[var(--muted)]" aria-hidden="true" />
+                    )}
+                  </button>
+                  {showCreatePanel ? (
+                    <form
+                      className="grid gap-4 pt-4 sm:grid-cols-2"
+                      onSubmit={handleCreateCustom}
+                      noValidate
+                    >
+                      <Field label="开关键名" required help="小写字母/数字/点/下划线/连字符">
+                        {(props) => (
+                          <TextInput
+                            {...props}
+                            className="font-mono"
+                            placeholder="例如：feature.beta_dashboard"
+                            value={newFlagKey}
+                            onChange={(e) => setNewFlagKey(e.target.value)}
+                          />
+                        )}
+                      </Field>
+                      <Field label="创建用途与原因" required>
+                        {(props) => (
+                          <TextInput
+                            {...props}
+                            placeholder="说明此开关控制的功能范围"
+                            value={newFlagReason}
+                            onChange={(e) => setNewFlagReason(e.target.value)}
+                          />
+                        )}
+                      </Field>
+                      <div className="flex flex-wrap items-center justify-between gap-3 sm:col-span-2">
+                        <label className="flex cursor-pointer items-center gap-2 text-sm text-[var(--fg)]">
+                          <input
+                            type="checkbox"
+                            checked={newFlagEnabled}
+                            onChange={(e) => setNewFlagEnabled(e.target.checked)}
+                            className="h-4 w-4 accent-[var(--brand)]"
+                          />
+                          <span>创建后立即启用</span>
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => setShowCreatePanel(false)}
+                          >
+                            取消
+                          </Button>
+                          <Button size="sm" type="submit" variant="primary" pending={creating}>
+                            确认创建
+                          </Button>
+                        </div>
                       </div>
-                    </div>
-                  </form>
-                ) : null}
+                    </form>
+                  ) : null}
+                </div>
               </section>
             ) : null}
           </div>

@@ -241,14 +241,14 @@ function BreakdownCard({
   headless?: boolean;
 }) {
   return (
-    <div className={headless ? "flex flex-1 flex-col" : "dash-panel flex flex-col overflow-hidden"}>
+    <div className="flex flex-1 flex-col">
       {!headless ? (
-        <div className="border-b border-[var(--line)] px-4 py-3">
+        <div className="border-b border-[var(--line)] pb-2.5">
           <h3 className="text-[13px] font-semibold text-[var(--fg)]">{title}</h3>
         </div>
       ) : null}
       {items.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center p-6 text-xs text-[var(--muted)]">
+        <div className="flex flex-1 items-center justify-center py-8 text-xs text-[var(--muted)]">
           {emptyText}
         </div>
       ) : (
@@ -258,7 +258,7 @@ function BreakdownCard({
             const pct = clamped > 0 ? Math.max(2, clamped) : 0;
             const displayLabel = formatDimLabel(item.label || item.key, dimKind);
             return (
-              <li key={item.key} className="space-y-1.5 px-4 py-2.5">
+              <li key={item.key} className="space-y-1.5 py-2.5">
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="truncate font-medium text-[var(--fg)]" title={displayLabel}>
                     {displayLabel}
@@ -461,9 +461,9 @@ export function AnalyticsInsightBoard({
   const successRateDisplay = data ? clampSharePct(data.totals.success_rate) : 100;
 
   return (
-    <div className="space-y-5">
-      {/* 筛选控制条 */}
-      <div className="dash-panel flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+    <div className="space-y-6">
+      {/* 开放式筛选控制条（直接落于纯粹主画布） */}
+      <div className="dash-toolbar">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="lk-segmented lk-segmented-sm" role="group" aria-label="时间范围选择">
             {(
@@ -574,7 +574,7 @@ export function AnalyticsInsightBoard({
           分析服务当前暂时不可用或正在同步积压事件。访客短链跳转与访问控制不受影响，请稍后刷新重试。
         </Alert>
       ) : insightsQuery.isError ? (
-        <div className="dash-panel p-8">
+        <div className="py-10">
           <EmptyState
             kind="error"
             title="加载访问统计失败"
@@ -590,7 +590,7 @@ export function AnalyticsInsightBoard({
         <div className="space-y-5" role="status" aria-label="正在加载访问统计">
           <KpiStripSkeleton cols={5} />
           <AnalyticsStageSkeleton showStatusBar />
-          <div className="dash-panel p-5">
+          <div className="border-t border-[var(--line)] pt-5">
             <Skeleton width="100%" height={260} radius={10} />
           </div>
         </div>
@@ -707,8 +707,8 @@ export function AnalyticsInsightBoard({
             </div>
           </section>
 
-          {/* 访问状态分布 */}
-          <section className="dash-panel space-y-4 p-5">
+          {/* 开放式访问状态分布 */}
+          <section className="dash-section-divider space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-semibold text-[var(--fg)]">访问状态</h3>
@@ -768,8 +768,8 @@ export function AnalyticsInsightBoard({
             )}
           </section>
 
-          {/* 时间趋势面积折线图 */}
-          <section className="dash-panel space-y-3 p-5" aria-label="访问趋势图">
+          {/* 开放式时间趋势面积折线图 */}
+          <section className="dash-section-divider space-y-3" aria-label="访问趋势图">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-semibold text-[var(--fg)]">访问趋势</h3>
@@ -883,11 +883,11 @@ export function AnalyticsInsightBoard({
             )}
           </section>
 
-          {/* 多维占比洞察：2 列宽幅 Tab 面板（流量来源 / 客户端环境） */}
-          <section className="grid gap-4 lg:grid-cols-2">
-            <div className="dash-panel flex flex-col overflow-hidden">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-4 py-2.5">
-                <h3 className="text-[13px] font-semibold text-[var(--fg)]">流量来源</h3>
+          {/* 开放式双栏细线排行：流量来源 / 客户端环境 */}
+          <section className="dash-section-divider grid gap-8 lg:grid-cols-2 lg:gap-0 lg:divide-x lg:divide-[var(--line)]">
+            <div className="flex min-w-0 flex-col lg:pr-7">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-3">
+                <h3 className="text-[14px] font-semibold text-[var(--fg)]">流量来源</h3>
                 <div className="lk-segmented lk-segmented-sm" role="tablist" aria-label="流量来源维度">
                   <button
                     type="button"
@@ -919,9 +919,9 @@ export function AnalyticsInsightBoard({
               />
             </div>
 
-            <div className="dash-panel flex flex-col overflow-hidden">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-4 py-2.5">
-                <h3 className="text-[13px] font-semibold text-[var(--fg)]">客户端环境</h3>
+            <div className="flex min-w-0 flex-col border-t border-[var(--line)] pt-6 lg:border-t-0 lg:pl-7 lg:pt-0">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-3">
+                <h3 className="text-[14px] font-semibold text-[var(--fg)]">客户端环境</h3>
                 <div className="lk-segmented lk-segmented-sm" role="tablist" aria-label="客户端环境维度">
                   <button
                     type="button"
@@ -965,11 +965,11 @@ export function AnalyticsInsightBoard({
             </div>
           </section>
 
-          {/* 热门资源榜（仅整空间模式显示） */}
+          {/* 热门资源榜（仅整空间模式显示，开放式标题 + 单层细线表） */}
           {!fixedResourceId ? (
-            <section className="dash-panel overflow-hidden">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-5 py-3.5">
-                <h3 className="text-sm font-semibold text-[var(--fg)]">热门分发资源</h3>
+            <section className="dash-section-divider space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-[15px] font-semibold tracking-tight text-[var(--fg)]">热门分发资源</h3>
                 <Link
                   to="/w/$slug/resources"
                   params={{ slug: workspaceSlug }}
@@ -979,9 +979,9 @@ export function AnalyticsInsightBoard({
                 </Link>
               </div>
               {data.top_resources.length === 0 ? (
-                <p className="p-8 text-center text-xs text-[var(--muted)]">当前时间窗暂无热门资源记录。</p>
+                <p className="border-t border-[var(--line)] py-8 text-center text-xs text-[var(--muted)]">当前时间窗暂无热门资源记录。</p>
               ) : (
-                <div className="overflow-x-auto">
+                <div className="dash-table-frame">
                   <table className="dash-table">
                     <thead>
                       <tr>
@@ -1038,11 +1038,11 @@ export function AnalyticsInsightBoard({
             </section>
           ) : null}
 
-          {/* 近期脱敏访问流水 */}
-          <section className="dash-panel overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-5 py-3.5">
+          {/* 近期脱敏访问流水（开放式标题 + 单层细线表） */}
+          <section className="dash-section-divider space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-semibold text-[var(--fg)]">近期访问流水（已脱敏）</h3>
+                <h3 className="text-[15px] font-semibold tracking-tight text-[var(--fg)]">近期访问流水（已脱敏）</h3>
                 <p className="text-xs text-[var(--muted)]">不存储或回显访客完整 IP 地址，仅展示聚合地域与客户端环境</p>
               </div>
               <span className="lk-tabular text-xs text-[var(--muted)]">
@@ -1050,9 +1050,9 @@ export function AnalyticsInsightBoard({
               </span>
             </div>
             {data.recent_events.length === 0 ? (
-              <p className="p-8 text-center text-xs text-[var(--muted)]">暂无近期访问流水。</p>
+              <p className="border-t border-[var(--line)] py-8 text-center text-xs text-[var(--muted)]">暂无近期访问流水。</p>
             ) : (
-              <div className="overflow-x-auto">
+              <div className="dash-table-frame">
                 <table className="dash-table">
                   <thead>
                     <tr>

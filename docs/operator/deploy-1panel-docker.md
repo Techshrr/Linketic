@@ -1,6 +1,6 @@
-# 独立教程：1Panel 面板 + 容器编排部署 Linketic v1.3.3
+# 独立教程：1Panel 面板 + 容器编排部署 Linketic v1.4.0
 
-> **适用版本**：Linketic v1.3.3（`linux/amd64`）\
+> **适用版本**：Linketic v1.4.0（`linux/amd64`）\
 > **适用读者**：已安装 **1Panel** 的 Linux 服务器站长（**无需先读宝塔 / Linux CLI / 原生教程**）  
 > **实测状态说明**：本教程按 1Panel v2 容器编排与 OpenResty 反向代理架构撰写（与 `docker-compose.1panel.yml` 基线一致）；具体真机验收状态请以 Release 发布说明与验收台账为准（若无授权 1Panel 真机，将明确标注为「编排与反代模板已校验，待真机面板复验」）。  
 > **操作账号**：1Panel 管理员 + FinalShell SSH（`root`/`sudo`）  
@@ -28,14 +28,14 @@
 ## 2. 下载、校验并解压 Docker 发行包
 
 1. **在 Windows 下载以下 3 个 Release 文件**（**忽略** `Source code` 与原生安装版 `linux-amd64.tar.gz`）：
-   - `linketic-v1.3.3-docker-bundle.tar.gz`
-   - `linketic-v1.3.3-docker-images-amd64.tar.gz`
+   - `linketic-v1.4.0-docker-bundle.tar.gz`
+   - `linketic-v1.4.0-docker-images-amd64.tar.gz`
    - `SHA256SUMS`
 2. **在 Windows PowerShell 校验**：
 
 ```powershell
 Set-Location "$env:USERPROFILE\Downloads"
-Get-FileHash -Algorithm SHA256 .\linketic-v1.3.3-docker-bundle.tar.gz, .\linketic-v1.3.3-docker-images-amd64.tar.gz
+Get-FileHash -Algorithm SHA256 .\linketic-v1.4.0-docker-bundle.tar.gz, .\linketic-v1.4.0-docker-images-amd64.tar.gz
 Get-Content .\SHA256SUMS
 ```
 
@@ -50,7 +50,7 @@ sudo mkdir -p /opt/linketic-1panel && sudo chmod 750 /opt/linketic-1panel
 ```bash
 cd /opt/linketic-1panel
 sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf linketic-v1.3.3-docker-bundle.tar.gz --no-same-owner -C /opt/linketic-1panel
+tar -xzf linketic-v1.4.0-docker-bundle.tar.gz --no-same-owner -C /opt/linketic-1panel
 docker network inspect 1panel-network >/dev/null 2>&1 && echo "1panel-network OK" || echo "缺少 1panel-network，请先在 1Panel 安装或启动 OpenResty"
 ```
 
@@ -61,11 +61,11 @@ docker network inspect 1panel-network >/dev/null 2>&1 && echo "1panel-network OK
 ## 3. 导入预编译应用镜像
 
 ```bash
-docker load -i /opt/linketic-1panel/linketic-v1.3.3-docker-images-amd64.tar.gz
+docker load -i /opt/linketic-1panel/linketic-v1.4.0-docker-images-amd64.tar.gz
 docker images | grep linketic
 ```
 
-   预期输出：可见固定标签 `linketic/linketic:1.3.3`（**无 `latest`**）。注：当前离线镜像归档**仅包含应用镜像**，不包含 PostgreSQL / Redis / ClickHouse / MinIO 基础依赖镜像，首次启动时需服务器可拉取依赖镜像。
+   预期输出：可见固定标签 `linketic/linketic:1.4.0`（**无 `latest`**）。注：当前离线镜像归档**仅包含应用镜像**，不包含 PostgreSQL / Redis / ClickHouse / MinIO 基础依赖镜像，首次启动时需服务器可拉取依赖镜像。
 
 ---
 
@@ -129,11 +129,11 @@ docker compose -p linketic exec -it core-api linketic-cli admin init
 
 ## 8. 验证、备份、从 `v1.1.6` / `v1.1.7` 无痛升级与回滚
 
-1. **验收验证**：访问 `www`/`app`/`admin` 确认 HTTPS 绿色正常且无 502；登录后台核对 `version` 为 `1.3.3`、`deploy_mode` 显示为 `docker`；创建空间、短链、测试暂停与文件直传（验证 `https://s3.<主域>` 200 无 Mixed Content / 无 `SignatureDoesNotMatch`）；重启服务器或编排确认数据不丢。
-2. **从 `v1.1.6` / `v1.1.7` 保留数据无痛升级到 `v1.3.3`**：
+1. **验收验证**：访问 `www`/`app`/`admin` 确认 HTTPS 绿色正常且无 502；登录后台核对 `version` 为 `1.4.0`、`deploy_mode` 显示为 `docker`；创建空间、短链、测试暂停与文件直传（验证 `https://s3.<主域>` 200 无 Mixed Content / 无 `SignatureDoesNotMatch`）；重启服务器或编排确认数据不丢。
+2. **从 `v1.1.6` / `v1.1.7` 保留数据无痛升级到 `v1.4.0`**：
    - 先运行 `bash ./docker-ctl.sh backup` 备份数据库并离线确认 `.env` 已备份；
-   - 上传并校验 `v1.3.3` 的 `docker-bundle` 与 `docker-images-amd64`，`docker load` 导入 `linketic/linketic:1.3.3`，解压新 bundle 更新 `1panel/docker-compose.1panel.yml`、`1panel/docker-ctl.sh` 与 `1panel/openresty/`（**不要覆盖 `.env`**）；
-   - 更新 `.env` 的 `LINKETIC_IMAGE=linketic/linketic:1.3.3` 并补齐 `S3_PUBLIC_HOST=s3.<主域>` 与 `S3_PUBLIC_ENDPOINT=https://s3.<主域>`（执行 `bash ./docker-ctl.sh check` 核验）；
+   - 上传并校验 `v1.4.0` 的 `docker-bundle` 与 `docker-images-amd64`，`docker load` 导入 `linketic/linketic:1.4.0`，解压新 bundle 更新 `1panel/docker-compose.1panel.yml`、`1panel/docker-ctl.sh` 与 `1panel/openresty/`（**不要覆盖 `.env`**）；
+   - 更新 `.env` 的 `LINKETIC_IMAGE=linketic/linketic:1.4.0` 并补齐 `S3_PUBLIC_HOST=s3.<主域>` 与 `S3_PUBLIC_ENDPOINT=https://s3.<主域>`（执行 `bash ./docker-ctl.sh check` 核验）；
    - 按第 7 节为 `s3.<主域>` 创建 OpenResty HTTPS 反代站点（粘贴 `openresty/s3.conf`）；
    - 在 1Panel **容器 → 编排 → `linketic` → 编辑**，同步新版编排内容并点击「确认 / 重建」（**保持项目名 `linketic` 不变，严禁勾选删除数据卷**）。
 3. **回滚**：在 1Panel 编辑编排或 `.env` 把 `LINKETIC_IMAGE` 改回升级前记录的历史镜像标签（`<升级前记录的历史镜像标签>`；例如明确回退到 `v1.2.3` 时改回 `linketic/linketic:1.2.3`，明确回退到 `v1.2.2` 时改回 `linketic/linketic:1.2.2`，均为历史回滚示例，非当前安装目标）重新部署即可（**绝不清卷**）。仅允许同 Schema 或已验证有方向兼容窗口（`v10 → v9`）；若涉及超出兼容窗口的 Schema 变更，先停写再按 [11 · 备份、恢复和迁机](11-backup-restore-migration.md) 用备份 `.dump` 归档人工恢复。

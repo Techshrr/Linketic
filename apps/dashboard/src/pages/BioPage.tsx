@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
 import {
@@ -121,6 +130,7 @@ function SortableBlockItem({
   onToggleVisible,
   onDuplicate,
   onDelete,
+  editorContent,
 }: {
   block: BioBlock;
   index: number;
@@ -131,15 +141,16 @@ function SortableBlockItem({
   onToggleVisible: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
+  editorContent?: ReactNode;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: block.id,
   });
 
-  const style = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    opacity: isDragging ? 0.65 : 1,
+  const style: CSSProperties = {
+    ...(transform ? { transform: CSS.Transform.toString(transform) } : {}),
+    ...(transition ? { transition } : {}),
+    opacity: isDragging ? 0.72 : 1,
   };
 
   const title =
@@ -155,91 +166,103 @@ function SortableBlockItem({
               ? `${block.data.provider}:${block.data.video_id}`
               : `社交栏（${block.data.links.length} 项）`;
 
+  const highlighted = selected || isDragging;
+
   return (
     <div
       ref={setNodeRef}
       style={style}
-      className={`rounded-[var(--radius-control)] border p-2.5 text-sm ${
-        selected
-          ? "border-[var(--brand)] bg-[var(--brand-soft)]"
-          : "border-[var(--line)] bg-[var(--surface)]"
+      className={`text-sm transition-colors duration-150 ${
+        highlighted
+          ? "bg-[var(--brand-soft)]/50"
+          : "dash-list-row"
       }`}
     >
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          className="cursor-grab rounded px-1 py-1 text-xs text-[var(--muted)] hover:bg-[var(--surface-subtle)]"
-          aria-label={`拖动排序 ${title}（支持 Space 和方向键）`}
-          {...attributes}
-          {...listeners}
-        >
-          ⋮⋮
-        </button>
-        <button
-          type="button"
-          onClick={onSelect}
-          className="min-w-0 flex-1 text-left"
-        >
-          <div className="truncate font-medium text-[var(--fg)]">{title}</div>
-          <div className="text-xs text-[var(--muted)]">
-            {BLOCK_TYPE_LABEL[block.type]}
-            {!block.visible ? " · 已隐藏" : ""}
-          </div>
-        </button>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <button
+            type="button"
+            className="cursor-grab rounded px-1.5 py-1 text-xs text-[var(--muted)] hover:bg-[var(--surface-subtle)]"
+            aria-label={`拖动排序 ${title}（支持 Space 和方向键）`}
+            {...attributes}
+            {...listeners}
+          >
+            ⋮⋮
+          </button>
+          <button
+            type="button"
+            onClick={onSelect}
+            aria-expanded={selected}
+            className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-left"
+          >
+            <span className="truncate font-medium text-[var(--fg)]">{title}</span>
+            <span className="shrink-0 text-xs text-[var(--muted)]">
+              {BLOCK_TYPE_LABEL[block.type]}
+              {!block.visible ? " · 已隐藏" : ""}
+            </span>
+          </button>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-xs text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--fg)] disabled:opacity-35"
+            disabled={index === 0}
+            aria-label="上移"
+            title="上移"
+            onClick={() => onMove(-1)}
+          >
+            ↑
+          </button>
+          <button
+            type="button"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-xs text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--fg)] disabled:opacity-35"
+            disabled={index === total - 1}
+            aria-label="下移"
+            title="下移"
+            onClick={() => onMove(1)}
+          >
+            ↓
+          </button>
+          <button
+            type="button"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--fg)]"
+            aria-label={block.visible ? "隐藏" : "显示"}
+            title={block.visible ? "隐藏" : "显示"}
+            onClick={onToggleVisible}
+          >
+            {block.visible ? (
+              <Eye size={14} strokeWidth={1.8} aria-hidden="true" />
+            ) : (
+              <EyeOff size={14} strokeWidth={1.8} aria-hidden="true" />
+            )}
+          </button>
+          <button
+            type="button"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--fg)]"
+            aria-label="复制组件"
+            title="复制组件"
+            onClick={onDuplicate}
+          >
+            <Icon name="copy" size="inline" />
+          </button>
+          <button
+            type="button"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--tone-red-fg)] hover:bg-[var(--tone-red-bg)]"
+            aria-label="删除组件"
+            title="删除组件"
+            onClick={onDelete}
+          >
+            <Icon name="trash" size="inline" />
+          </button>
+        </div>
       </div>
-      <div className="mt-2 flex items-center justify-end gap-0.5 border-t border-[var(--line)] pt-1.5">
-        <button
-          type="button"
-          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-xs text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--fg)] disabled:opacity-35"
-          disabled={index === 0}
-          aria-label="上移"
-          title="上移"
-          onClick={() => onMove(-1)}
-        >
-          ↑
-        </button>
-        <button
-          type="button"
-          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-xs text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--fg)] disabled:opacity-35"
-          disabled={index === total - 1}
-          aria-label="下移"
-          title="下移"
-          onClick={() => onMove(1)}
-        >
-          ↓
-        </button>
-        <button
-          type="button"
-          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--fg)]"
-          aria-label={block.visible ? "隐藏" : "显示"}
-          title={block.visible ? "隐藏" : "显示"}
-          onClick={onToggleVisible}
-        >
-          {block.visible ? (
-            <Eye size={14} strokeWidth={1.8} aria-hidden="true" />
-          ) : (
-            <EyeOff size={14} strokeWidth={1.8} aria-hidden="true" />
-          )}
-        </button>
-        <button
-          type="button"
-          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--fg)]"
-          aria-label="复制组件"
-          title="复制组件"
-          onClick={onDuplicate}
-        >
-          <Icon name="copy" size="inline" />
-        </button>
-        <button
-          type="button"
-          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--tone-red-fg)] hover:bg-[var(--tone-red-bg)]"
-          aria-label="删除组件"
-          title="删除组件"
-          onClick={onDelete}
-        >
-          <Icon name="trash" size="inline" />
-        </button>
-      </div>
+
+      {selected && editorContent ? (
+        <div className="border-t border-[var(--line)] px-3 pb-4 pt-3.5 sm:pl-9">
+          {editorContent}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -525,10 +548,9 @@ export function BioPage() {
   if (loading) {
     return (
       <DashboardShell title="个人主页">
-        <div className="grid gap-4 xl:grid-cols-[264px_minmax(340px,1fr)_288px]">
-          <div className="dash-panel space-y-3 p-4"><Skeleton lines={6} height={16} /></div>
-          <div className="dash-panel space-y-3 p-6"><Skeleton width="40%" height={20} /><Skeleton lines={5} height={18} /></div>
-          <div className="dash-panel space-y-3 p-4"><Skeleton lines={6} height={16} /></div>
+        <div className="grid gap-8 xl:grid-cols-[minmax(0,1fr)_380px]">
+          <div className="space-y-4"><Skeleton width="35%" height={20} /><Skeleton lines={6} height={20} /></div>
+          <div className="space-y-3"><Skeleton lines={6} height={20} /></div>
         </div>
       </DashboardShell>
     );
@@ -536,7 +558,7 @@ export function BioPage() {
   if (!user || !currentWs || !wid) {
     return (
       <DashboardShell title="个人主页">
-        <div className="dash-panel p-8">
+        <div className="py-10 sm:py-14">
           <EmptyState kind="forbidden" title="无权访问个人主页工作台" />
         </div>
       </DashboardShell>
@@ -632,7 +654,7 @@ export function BioPage() {
       title="个人主页"
       subtitle={`${currentWs.name} · 草稿与线上发布分离`}
       actions={
-        <div className="flex w-full flex-wrap items-center justify-between gap-2">
+        <div className="dash-toolbar w-full">
           <div className="flex flex-wrap items-center gap-2">
             {bioItems.length > 0 ? (
               <div className="w-52">
@@ -742,14 +764,14 @@ export function BioPage() {
         </div>
       }
     >
-      <div className="space-y-5">
+      <div className="space-y-6">
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
         {createOpen ? (
-          <form className="dash-panel space-y-4 p-6" onSubmit={handleCreateBio}>
+          <form className="space-y-4 border-b border-[var(--line)] pb-6" onSubmit={handleCreateBio}>
             <h2 className="text-base font-semibold text-[var(--fg)]">新建个人主页草稿</h2>
             {createError ? <Alert tone="danger">{createError}</Alert> : null}
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid max-w-3xl gap-3 sm:grid-cols-2">
               <Field label="显示名称" required>
                 {(props) => (
                   <TextInput
@@ -797,16 +819,18 @@ export function BioPage() {
             ) : null}
 
             {!createRoot ? (
-              <Field label="路径别名" required>
-                {(props) => (
-                  <TextInput
-                    {...props}
-                    placeholder="例如：alice"
-                    value={createSlug}
-                    onChange={(e) => setCreateSlug(e.target.value)}
-                  />
-                )}
-              </Field>
+              <div className="max-w-md">
+                <Field label="路径别名" required>
+                  {(props) => (
+                    <TextInput
+                      {...props}
+                      placeholder="例如：alice"
+                      value={createSlug}
+                      onChange={(e) => setCreateSlug(e.target.value)}
+                    />
+                  )}
+                </Field>
+              </div>
             ) : null}
 
             <div className="flex gap-2">
@@ -817,8 +841,8 @@ export function BioPage() {
         ) : null}
 
         {activeRes && activeResMeta ? (
-          <div className="dash-panel flex flex-wrap items-center justify-between gap-3 p-4">
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] pb-4">
+            <div className="flex flex-wrap items-center gap-2.5">
               <StatusBadge
                 tone={activeResMeta.tone}
                 icon={activeResMeta.icon}
@@ -830,7 +854,7 @@ export function BioPage() {
                   value={activeRes.short_url}
                   href={activeRes.short_url}
                   ariaLabel="复制主页地址"
-                  className="min-w-[260px]"
+                  className="min-w-[240px]"
                 />
               ) : null}
             </div>
@@ -847,13 +871,12 @@ export function BioPage() {
         ) : null}
 
         {bioListQuery.isLoading || (bioItems.length > 0 && !doc) ? (
-          <div className="grid gap-4 xl:grid-cols-[264px_minmax(340px,1fr)_288px]" role="status" aria-label="正在加载个人主页工作台">
-            <div className="dash-panel space-y-3 p-4"><Skeleton lines={6} height={24} radius={8} /></div>
-            <div className="dash-panel space-y-4 p-6"><Skeleton width="38%" height={20} /><Skeleton lines={6} height={28} radius={8} /></div>
-            <div className="dash-panel space-y-3 p-4"><Skeleton lines={6} height={20} radius={8} /></div>
+          <div className="grid gap-8 xl:grid-cols-[minmax(0,1fr)_380px]" role="status" aria-label="正在加载个人主页工作台">
+            <div className="space-y-4"><Skeleton width="38%" height={20} /><Skeleton lines={6} height={28} radius={8} /></div>
+            <div className="space-y-3"><Skeleton lines={6} height={24} radius={8} /></div>
           </div>
         ) : !doc ? (
-          <div className="dash-panel p-10">
+          <div className="py-12">
             <EmptyState
               kind="empty"
               title="还没有个人主页"
@@ -862,7 +885,7 @@ export function BioPage() {
           </div>
         ) : (
           <>
-            {/* 小于 1280px 视口下的平滑视图切换栏，避免中栏被三栏挤压 */}
+            {/* 小于 1280px 视口下的平滑视图切换栏 */}
             <div className="flex flex-wrap items-center justify-between gap-3 xl:hidden">
               <div className="lk-segmented" role="tablist" aria-label="个人主页工作台视图切换">
                 <button
@@ -890,97 +913,580 @@ export function BioPage() {
               </div>
             </div>
 
-            {/* 桌面三栏（xl+）/ 窄屏双栏或预览视图 */}
-            <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] xl:grid-cols-[264px_minmax(340px,1fr)_288px] 2xl:grid-cols-[288px_minmax(380px,1fr)_312px]">
-              {/* 左栏：组件列表与添加 */}
-              <section
-                className={`dash-panel min-w-0 space-y-3 p-4 ${mobilePane === "preview" ? "hidden xl:block" : ""}`}
+            {/* 开放主画布双栏：左栏 1px 细线分节配置流与无框模块台账 + 右栏粘性手机实时预览台 */}
+            <div className="grid gap-8 xl:grid-cols-[minmax(0,1fr)_384px] 2xl:grid-cols-[minmax(0,1fr)_420px] xl:items-start">
+              {/* 左栏：开放式配置流与无框模块台账 */}
+              <div
+                className={`min-w-0 divide-y divide-[var(--line)] ${
+                  mobilePane === "preview" ? "hidden xl:block" : ""
+                }`}
               >
-                <h2 className="text-sm font-semibold text-[var(--fg)]">
-                  页面组件（{doc.blocks.length} / 60）
-                </h2>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {(["link", "heading", "divider", "social_bar", "file_card", "embed_media"] as const).map(
-                    (type) => (
-                      <Button
-                        key={type}
-                        size="sm"
-                        variant="secondary"
-                        disabled={!canWrite || doc.blocks.length >= 60}
-                        onClick={() => {
-                          const nb = makeBlock(type);
-                          commitDoc((prev) => ({ ...prev, blocks: [...prev.blocks, nb] }));
-                          setSelectedBlockId(nb.id);
-                        }}
-                      >
-                        + {BLOCK_TYPE_LABEL[type]}
-                      </Button>
-                    ),
-                  )}
-                </div>
+                {/* 第一节：主页资料与主题 */}
+                <section className="space-y-4 pb-6">
+                  <div>
+                    <h2 className="text-sm font-semibold text-[var(--fg)]">主页资料与主题</h2>
+                    <p className="mt-0.5 text-xs text-[var(--muted)]">
+                      自动保存草稿，点击右上角「发布草稿」并经安全审核后才会更新线上页面。
+                    </p>
+                  </div>
 
-                <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-                  <SortableContext items={doc.blocks.map((b) => b.id)} strategy={verticalListSortingStrategy}>
-                    <div className="space-y-2 pt-1">
-                      {doc.blocks.length === 0 ? (
-                        <p className="py-4 text-center text-xs text-[var(--muted)]">
-                          点击上方按钮添加组件（支持拖动与键盘方向键排序）
-                        </p>
-                      ) : (
-                        doc.blocks.map((b, idx) => (
-                          <SortableBlockItem
-                            key={b.id}
-                            block={b}
-                            index={idx}
-                            total={doc.blocks.length}
-                            selected={selectedBlockId === b.id}
-                            onSelect={() => setSelectedBlockId(b.id)}
-                            onMove={(delta) => {
-                              const nextIdx = idx + delta;
-                              if (nextIdx < 0 || nextIdx >= doc.blocks.length) return;
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="显示名" required>
+                      {(props) => (
+                        <TextInput
+                          {...props}
+                          value={doc.profile.display_name}
+                          onChange={(e) =>
+                            commitDoc((prev) => ({
+                              ...prev,
+                              profile: { ...prev.profile, display_name: e.target.value },
+                            }))
+                          }
+                        />
+                      )}
+                    </Field>
+
+                    <Field label="主题预设">
+                      {(props) => (
+                        <Select
+                          {...props}
+                          value={doc.theme.preset_id}
+                          onChange={(e) => {
+                            const val = e.target.value as BioDoc["theme"]["preset_id"];
+                            commitDoc((prev) => ({
+                              ...prev,
+                              theme: { ...prev.theme, preset_id: val },
+                            }));
+                          }}
+                        >
+                          {BIO_THEMES.map((t) => (
+                            <option key={t.id} value={t.id} disabled={!t.available}>
+                              {t.label}
+                              {t.available ? "" : "（敬请期待）"}
+                            </option>
+                          ))}
+                        </Select>
+                      )}
+                    </Field>
+                  </div>
+
+                  <Field label="简介">
+                    {(props) => (
+                      <TextArea
+                        {...props}
+                        rows={2}
+                        value={doc.profile.bio_text ?? ""}
+                        onChange={(e) =>
+                          commitDoc((prev) => ({
+                            ...prev,
+                            profile: {
+                              ...prev.profile,
+                              ...(e.target.value ? { bio_text: e.target.value } : { bio_text: undefined }),
+                            },
+                          }))
+                        }
+                      />
+                    )}
+                  </Field>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="布局">
+                      {(props) => (
+                        <Select
+                          {...props}
+                          value={doc.theme.layout}
+                          onChange={(e) =>
+                            commitDoc((prev) => ({
+                              ...prev,
+                              theme: { ...prev.theme, layout: e.target.value as BioDoc["theme"]["layout"] },
+                            }))
+                          }
+                        >
+                          <option value="list">单列列表</option>
+                          <option value="grid_2col">双列网格</option>
+                          <option value="bento">错落网格</option>
+                        </Select>
+                      )}
+                    </Field>
+                    <Field label="品牌主色">
+                      {(props) => (
+                        <div className="flex h-[38px] items-center gap-2 rounded-[var(--radius-control)] border border-[var(--line-strong)] bg-[var(--surface)] px-2.5">
+                          <input
+                            {...props}
+                            type="color"
+                            className="h-5 w-5 shrink-0 cursor-pointer rounded border-0 bg-transparent p-0"
+                            value={doc.theme.brand_color ?? "#1649c6"}
+                            onChange={(e) =>
                               commitDoc((prev) => ({
                                 ...prev,
-                                blocks: arrayMove(prev.blocks, idx, nextIdx),
-                              }));
-                            }}
-                            onToggleVisible={() =>
-                              commitDoc((prev) => ({
-                                ...prev,
-                                blocks: prev.blocks.map((x) =>
-                                  x.id === b.id ? { ...x, visible: !x.visible } : x,
-                                ),
-                              }))
-                            }
-                            onDuplicate={() => {
-                              if (doc.blocks.length >= 60) return;
-                              const copy = { ...b, id: makeUuid(), data: { ...b.data } } as BioBlock;
-                              commitDoc((prev) => ({
-                                ...prev,
-                                blocks: [
-                                  ...prev.blocks.slice(0, idx + 1),
-                                  copy,
-                                  ...prev.blocks.slice(idx + 1),
-                                ],
-                              }));
-                            }}
-                            onDelete={() =>
-                              commitDoc((prev) => ({
-                                ...prev,
-                                blocks: prev.blocks.filter((x) => x.id !== b.id),
+                                theme: { ...prev.theme, brand_color: e.target.value },
                               }))
                             }
                           />
-                        ))
+                          <span className="lk-mono text-xs uppercase text-[var(--fg)]">
+                            {doc.theme.brand_color ?? "#1649c6"}
+                          </span>
+                        </div>
                       )}
-                    </div>
-                  </SortableContext>
-                </DndContext>
-              </section>
+                    </Field>
+                  </div>
 
-              {/* 中栏：拟态手机 / 桌面实时预览 */}
-              <section
-                className={`dash-panel min-w-0 flex-col items-center gap-4 p-5 ${
-                  mobilePane === "edit" ? "hidden xl:flex" : "flex md:col-span-2 xl:col-span-1"
+                  <label className="flex cursor-pointer items-start gap-2 text-xs text-[var(--fg)]">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 h-4 w-4 accent-[var(--brand)]"
+                      checked={Boolean(doc.theme.hide_platform_branding)}
+                      onChange={(e) =>
+                        commitDoc((prev) => ({
+                          ...prev,
+                          theme: { ...prev.theme, hide_platform_branding: e.target.checked },
+                        }))
+                      }
+                    />
+                    <span>隐藏底部平台标识（需专业版及以上套餐）</span>
+                  </label>
+                </section>
+
+                {/* 第二节：页面组件添加与 1px 细线无框模块行 */}
+                <section className="dash-section-divider space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold text-[var(--fg)]">
+                      页面组件（{doc.blocks.length} / 60）
+                    </h2>
+                    <span className="text-xs text-[var(--muted)]">点击模块展开编辑，拖动 ⋮⋮ 调整顺序</span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {(["link", "heading", "divider", "social_bar", "file_card", "embed_media"] as const).map(
+                      (type) => (
+                        <Button
+                          key={type}
+                          size="sm"
+                          variant="secondary"
+                          disabled={!canWrite || doc.blocks.length >= 60}
+                          onClick={() => {
+                            const nb = makeBlock(type);
+                            commitDoc((prev) => ({ ...prev, blocks: [...prev.blocks, nb] }));
+                            setSelectedBlockId(nb.id);
+                          }}
+                        >
+                          + {BLOCK_TYPE_LABEL[type]}
+                        </Button>
+                      ),
+                    )}
+                  </div>
+
+                  <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+                    <SortableContext items={doc.blocks.map((b) => b.id)} strategy={verticalListSortingStrategy}>
+                      {doc.blocks.length === 0 ? (
+                        <div className="dash-ledger py-8 text-center text-xs text-[var(--muted)]">
+                          点击上方按钮添加组件（支持拖动与键盘方向键排序）
+                        </div>
+                      ) : (
+                        <div className="dash-ledger divide-y divide-[var(--line)]">
+                          {doc.blocks.map((b, idx) => {
+                            const isSelected = selectedBlock?.id === b.id;
+                            return (
+                              <SortableBlockItem
+                                key={b.id}
+                                block={b}
+                                index={idx}
+                                total={doc.blocks.length}
+                                selected={isSelected}
+                                onSelect={() =>
+                                  setSelectedBlockId((curr) => (curr === b.id ? null : b.id))
+                                }
+                                onMove={(delta) => {
+                                  const nextIdx = idx + delta;
+                                  if (nextIdx < 0 || nextIdx >= doc.blocks.length) return;
+                                  commitDoc((prev) => ({
+                                    ...prev,
+                                    blocks: arrayMove(prev.blocks, idx, nextIdx),
+                                  }));
+                                }}
+                                onToggleVisible={() =>
+                                  commitDoc((prev) => ({
+                                    ...prev,
+                                    blocks: prev.blocks.map((x) =>
+                                      x.id === b.id ? { ...x, visible: !x.visible } : x,
+                                    ),
+                                  }))
+                                }
+                                onDuplicate={() => {
+                                  if (doc.blocks.length >= 60) return;
+                                  const copy = { ...b, id: makeUuid(), data: { ...b.data } } as BioBlock;
+                                  commitDoc((prev) => ({
+                                    ...prev,
+                                    blocks: [
+                                      ...prev.blocks.slice(0, idx + 1),
+                                      copy,
+                                      ...prev.blocks.slice(idx + 1),
+                                    ],
+                                  }));
+                                }}
+                                onDelete={() =>
+                                  commitDoc((prev) => ({
+                                    ...prev,
+                                    blocks: prev.blocks.filter((x) => x.id !== b.id),
+                                  }))
+                                }
+                                editorContent={
+                                  isSelected && selectedBlock ? (
+                                    <div className="space-y-3">
+                                      <h3 className="text-xs font-semibold text-[var(--muted)]">
+                                        编辑：{BLOCK_TYPE_LABEL[selectedBlock.type]}
+                                      </h3>
+                                      {selectedBlock.type === "link" ? (
+                                        <div className="grid gap-3 sm:grid-cols-2">
+                                          <Field label="按钮文案">
+                                            {(props) => (
+                                              <TextInput
+                                                {...props}
+                                                value={selectedBlock.data.label}
+                                                onChange={(e) =>
+                                                  commitDoc((prev) => ({
+                                                    ...prev,
+                                                    blocks: prev.blocks.map((item) =>
+                                                      item.id === selectedBlock.id && item.type === "link"
+                                                        ? { ...item, data: { ...item.data, label: e.target.value } }
+                                                        : item,
+                                                    ),
+                                                  }))
+                                                }
+                                              />
+                                            )}
+                                          </Field>
+                                          <Field label="目标网址">
+                                            {(props) => (
+                                              <TextInput
+                                                {...props}
+                                                type="url"
+                                                value={selectedBlock.data.url}
+                                                onChange={(e) =>
+                                                  commitDoc((prev) => ({
+                                                    ...prev,
+                                                    blocks: prev.blocks.map((item) =>
+                                                      item.id === selectedBlock.id && item.type === "link"
+                                                        ? { ...item, data: { ...item.data, url: e.target.value } }
+                                                        : item,
+                                                    ),
+                                                  }))
+                                                }
+                                              />
+                                            )}
+                                          </Field>
+                                        </div>
+                                      ) : selectedBlock.type === "heading" ? (
+                                        <Field label="标题文字">
+                                          {(props) => (
+                                            <TextInput
+                                              {...props}
+                                              value={selectedBlock.data.text}
+                                              onChange={(e) =>
+                                                commitDoc((prev) => ({
+                                                  ...prev,
+                                                  blocks: prev.blocks.map((item) =>
+                                                    item.id === selectedBlock.id && item.type === "heading"
+                                                      ? { ...item, data: { text: e.target.value } }
+                                                      : item,
+                                                  ),
+                                                }))
+                                              }
+                                            />
+                                          )}
+                                        </Field>
+                                      ) : selectedBlock.type === "divider" ? (
+                                        <Field label="分隔文字（可选）">
+                                          {(props) => (
+                                            <TextInput
+                                              {...props}
+                                              value={selectedBlock.data.label ?? ""}
+                                              onChange={(e) =>
+                                                commitDoc((prev) => ({
+                                                  ...prev,
+                                                  blocks: prev.blocks.map((item) =>
+                                                    item.id === selectedBlock.id && item.type === "divider"
+                                                      ? { ...item, data: e.target.value ? { label: e.target.value } : {} }
+                                                      : item,
+                                                  ),
+                                                }))
+                                              }
+                                            />
+                                          )}
+                                        </Field>
+                                      ) : selectedBlock.type === "social_bar" ? (
+                                        <div className="space-y-3">
+                                          <div className="divide-y divide-[var(--line)]">
+                                            {selectedBlock.data.links.map((item, sIdx) => (
+                                              <div key={sIdx} className="space-y-2 py-3 first:pt-0">
+                                                <div className="flex items-center justify-between">
+                                                  <span className="text-xs font-medium text-[var(--muted)]">
+                                                    社交项 #{sIdx + 1}
+                                                  </span>
+                                                  <button
+                                                    type="button"
+                                                    className="text-xs text-[var(--danger)] hover:underline"
+                                                    onClick={() =>
+                                                      commitDoc((prev) => ({
+                                                        ...prev,
+                                                        blocks: prev.blocks.map((blk) =>
+                                                          blk.id === selectedBlock.id && blk.type === "social_bar"
+                                                            ? {
+                                                                ...blk,
+                                                                data: {
+                                                                  links: blk.data.links.filter((_, i) => i !== sIdx),
+                                                                },
+                                                              }
+                                                            : blk,
+                                                        ),
+                                                      }))
+                                                    }
+                                                  >
+                                                    移除
+                                                  </button>
+                                                </div>
+                                                <div className="grid gap-2 sm:grid-cols-2">
+                                                  <TextInput
+                                                    aria-label={`社交名称 ${sIdx + 1}`}
+                                                    placeholder="显示名称（如 GitHub）"
+                                                    value={item.label}
+                                                    onChange={(e) =>
+                                                      commitDoc((prev) => ({
+                                                        ...prev,
+                                                        blocks: prev.blocks.map((blk) =>
+                                                          blk.id === selectedBlock.id && blk.type === "social_bar"
+                                                            ? {
+                                                                ...blk,
+                                                                data: {
+                                                                  links: blk.data.links.map((l, i) =>
+                                                                    i === sIdx ? { ...l, label: e.target.value } : l,
+                                                                  ),
+                                                                },
+                                                              }
+                                                            : blk,
+                                                        ),
+                                                      }))
+                                                    }
+                                                  />
+                                                  <Select
+                                                    aria-label={`社交平台标识 ${sIdx + 1}`}
+                                                    value={item.network}
+                                                    onChange={(e) =>
+                                                      commitDoc((prev) => ({
+                                                        ...prev,
+                                                        blocks: prev.blocks.map((blk) =>
+                                                          blk.id === selectedBlock.id && blk.type === "social_bar"
+                                                            ? {
+                                                                ...blk,
+                                                                data: {
+                                                                  links: blk.data.links.map((l, i) =>
+                                                                    i === sIdx
+                                                                      ? {
+                                                                          ...l,
+                                                                          network: e.target.value as
+                                                                            | "x"
+                                                                            | "github"
+                                                                            | "youtube"
+                                                                            | "linkedin"
+                                                                            | "instagram"
+                                                                            | "website",
+                                                                        }
+                                                                      : l,
+                                                                  ),
+                                                                },
+                                                              }
+                                                            : blk,
+                                                        ),
+                                                      }))
+                                                    }
+                                                  >
+                                                    <option value="github">GitHub</option>
+                                                    <option value="x">X / Twitter</option>
+                                                    <option value="youtube">YouTube</option>
+                                                    <option value="linkedin">LinkedIn</option>
+                                                    <option value="instagram">Instagram</option>
+                                                    <option value="website">个人网站</option>
+                                                  </Select>
+                                                </div>
+                                                <TextInput
+                                                  aria-label={`社交链接 ${sIdx + 1}`}
+                                                  type="url"
+                                                  placeholder="https://..."
+                                                  value={item.url}
+                                                  onChange={(e) =>
+                                                    commitDoc((prev) => ({
+                                                      ...prev,
+                                                      blocks: prev.blocks.map((blk) =>
+                                                        blk.id === selectedBlock.id && blk.type === "social_bar"
+                                                          ? {
+                                                              ...blk,
+                                                              data: {
+                                                                links: blk.data.links.map((l, i) =>
+                                                                  i === sIdx ? { ...l, url: e.target.value } : l,
+                                                                ),
+                                                              },
+                                                            }
+                                                          : blk,
+                                                      ),
+                                                    }))
+                                                  }
+                                                />
+                                              </div>
+                                            ))}
+                                          </div>
+                                          <Button
+                                            size="sm"
+                                            variant="secondary"
+                                            onClick={() =>
+                                              commitDoc((prev) => ({
+                                                ...prev,
+                                                blocks: prev.blocks.map((blk) =>
+                                                  blk.id === selectedBlock.id && blk.type === "social_bar"
+                                                    ? {
+                                                        ...blk,
+                                                        data: {
+                                                          links: [
+                                                            ...blk.data.links,
+                                                            {
+                                                              label: "新社交链接",
+                                                              network: "website",
+                                                              url: "https://example.com",
+                                                            },
+                                                          ],
+                                                        },
+                                                      }
+                                                    : blk,
+                                                ),
+                                              }))
+                                            }
+                                          >
+                                            + 添加社交图标
+                                          </Button>
+                                        </div>
+                                      ) : selectedBlock.type === "file_card" ? (
+                                        <div className="space-y-3">
+                                          <div className="grid gap-3 sm:grid-cols-2">
+                                            <Field label="卡片按钮文案">
+                                              {(props) => (
+                                                <TextInput
+                                                  {...props}
+                                                  value={selectedBlock.data.label}
+                                                  onChange={(e) =>
+                                                    commitDoc((prev) => ({
+                                                      ...prev,
+                                                      blocks: prev.blocks.map((item) =>
+                                                        item.id === selectedBlock.id && item.type === "file_card"
+                                                          ? { ...item, data: { ...item.data, label: e.target.value } }
+                                                          : item,
+                                                      ),
+                                                    }))
+                                                  }
+                                                />
+                                              )}
+                                            </Field>
+                                            <Field label="关联文件分享资源" help="仅可选择当前空间内的文件分享资源">
+                                              {(props) => (
+                                                <Select
+                                                  {...props}
+                                                  value={selectedBlock.data.resource_id}
+                                                  onChange={(e) =>
+                                                    commitDoc((prev) => ({
+                                                      ...prev,
+                                                      blocks: prev.blocks.map((item) =>
+                                                        item.id === selectedBlock.id && item.type === "file_card"
+                                                          ? { ...item, data: { ...item.data, resource_id: e.target.value } }
+                                                          : item,
+                                                      ),
+                                                    }))
+                                                  }
+                                                >
+                                                  <option value="">请选择已创建的文件分享…</option>
+                                                  {fileResourceItems.map((fr) => (
+                                                    <option key={fr.id} value={fr.id}>
+                                                      {fr.title || fr.slug}（/{fr.slug}）
+                                                    </option>
+                                                  ))}
+                                                </Select>
+                                              )}
+                                            </Field>
+                                          </div>
+                                          {fileResourceItems.length === 0 ? (
+                                            <p className="text-xs text-[var(--muted)]">
+                                              当前空间暂无文件分享资源，请先在「文件存储」上传文件并创建公开分享。
+                                            </p>
+                                          ) : null}
+                                        </div>
+                                      ) : selectedBlock.type === "embed_media" ? (
+                                        <div className="grid gap-3 sm:grid-cols-2">
+                                          <Field label="媒体平台">
+                                            {(props) => (
+                                              <Select
+                                                {...props}
+                                                value={selectedBlock.data.provider}
+                                                onChange={(e) =>
+                                                  commitDoc((prev) => ({
+                                                    ...prev,
+                                                    blocks: prev.blocks.map((item) =>
+                                                      item.id === selectedBlock.id && item.type === "embed_media"
+                                                        ? {
+                                                            ...item,
+                                                            data: {
+                                                              ...item.data,
+                                                              provider: e.target.value as "youtube" | "vimeo",
+                                                            },
+                                                          }
+                                                        : item,
+                                                    ),
+                                                  }))
+                                                }
+                                              >
+                                                <option value="youtube">YouTube</option>
+                                                <option value="vimeo">Vimeo</option>
+                                              </Select>
+                                            )}
+                                          </Field>
+                                          <Field label="视频 ID" help="仅展示点击跳转卡片，不在访客页自动加载第三方 iframe">
+                                            {(props) => (
+                                              <TextInput
+                                                {...props}
+                                                placeholder={
+                                                  selectedBlock.data.provider === "vimeo"
+                                                    ? "例如：数字视频 ID"
+                                                    : "例如：11 位视频 ID"
+                                                }
+                                                value={selectedBlock.data.video_id}
+                                                onChange={(e) =>
+                                                  commitDoc((prev) => ({
+                                                    ...prev,
+                                                    blocks: prev.blocks.map((item) =>
+                                                      item.id === selectedBlock.id && item.type === "embed_media"
+                                                        ? { ...item, data: { ...item.data, video_id: e.target.value.trim() } }
+                                                        : item,
+                                                    ),
+                                                  }))
+                                                }
+                                              />
+                                            )}
+                                          </Field>
+                                        </div>
+                                      ) : null}
+                                    </div>
+                                  ) : null
+                                }
+                              />
+                            );
+                          })}
+                        </div>
+                      )}
+                    </SortableContext>
+                  </DndContext>
+                </section>
+              </div>
+
+              {/* 右栏：粘性手机实时预览台（保留手机机身外框，无冗余外包父盒） */}
+              <aside
+                className={`min-w-0 flex-col items-center gap-4 xl:sticky xl:top-[82px] xl:border-l xl:border-[var(--line)] xl:pl-8 ${
+                  mobilePane === "edit" ? "hidden xl:flex" : "flex"
                 }`}
               >
                 <div className="flex w-full flex-wrap items-center justify-between gap-3">
@@ -1011,15 +1517,26 @@ export function BioPage() {
                   </div>
                 </div>
 
+                {/* 单层手机 / 桌面机身外框 */}
                 <div
-                  className={`w-full overflow-hidden rounded-[20px] border border-[var(--line)] p-5 transition-[max-width] duration-200 ${
-                    previewDevice === "mobile" ? "max-w-[356px]" : "max-w-[540px]"
+                  className={`w-full overflow-hidden border border-[var(--line-strong)] px-5 pb-6 pt-4 shadow-sm transition-[max-width,border-radius] duration-200 ${
+                    previewDevice === "mobile"
+                      ? "max-w-[348px] rounded-[28px]"
+                      : "max-w-[540px] rounded-[16px]"
                   }`}
                   style={{
                     background: isDarkPreview ? "#09090b" : "#f7f8fa",
                     color: isDarkPreview ? "#f4f5f7" : "#0a0f1a",
                   }}
                 >
+                  {previewDevice === "mobile" ? (
+                    <div
+                      className="mx-auto mb-4 h-1 w-12 rounded-full opacity-20"
+                      style={{ backgroundColor: isDarkPreview ? "#ffffff" : "#09090b" }}
+                      aria-hidden="true"
+                    />
+                  ) : null}
+
                   <div className="mb-4 text-center">
                     <div
                       className="mx-auto mb-2 flex h-14 w-14 items-center justify-center rounded-full text-lg font-bold text-white"
@@ -1109,445 +1626,7 @@ export function BioPage() {
                     </footer>
                   ) : null}
                 </div>
-              </section>
-
-              {/* 右栏：资料、主题与选中块属性 */}
-              <section
-                className={`dash-panel min-w-0 space-y-5 p-4 ${mobilePane === "preview" ? "hidden xl:block" : ""}`}
-              >
-                <div className="space-y-3">
-                  <h2 className="text-sm font-semibold text-[var(--fg)]">主页资料与主题</h2>
-                  <Field label="显示名" required>
-                    {(props) => (
-                      <TextInput
-                        {...props}
-                        value={doc.profile.display_name}
-                        onChange={(e) =>
-                          commitDoc((prev) => ({
-                            ...prev,
-                            profile: { ...prev.profile, display_name: e.target.value },
-                          }))
-                        }
-                      />
-                    )}
-                  </Field>
-                  <Field label="简介">
-                    {(props) => (
-                      <TextArea
-                        {...props}
-                        rows={2}
-                        value={doc.profile.bio_text ?? ""}
-                        onChange={(e) =>
-                          commitDoc((prev) => ({
-                            ...prev,
-                            profile: {
-                              ...prev.profile,
-                              ...(e.target.value ? { bio_text: e.target.value } : { bio_text: undefined }),
-                            },
-                          }))
-                        }
-                      />
-                    )}
-                  </Field>
-
-                  <Field label="主题预设">
-                    {(props) => (
-                      <Select
-                        {...props}
-                        value={doc.theme.preset_id}
-                        onChange={(e) => {
-                          const val = e.target.value as BioDoc["theme"]["preset_id"];
-                          commitDoc((prev) => ({
-                            ...prev,
-                            theme: { ...prev.theme, preset_id: val },
-                          }));
-                        }}
-                      >
-                        {BIO_THEMES.map((t) => (
-                          <option key={t.id} value={t.id} disabled={!t.available}>
-                            {t.label}
-                            {t.available ? "" : "（敬请期待）"}
-                          </option>
-                        ))}
-                      </Select>
-                    )}
-                  </Field>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <Field label="布局">
-                      {(props) => (
-                        <Select
-                          {...props}
-                          value={doc.theme.layout}
-                          onChange={(e) =>
-                            commitDoc((prev) => ({
-                              ...prev,
-                              theme: { ...prev.theme, layout: e.target.value as BioDoc["theme"]["layout"] },
-                            }))
-                          }
-                        >
-                          <option value="list">单列列表</option>
-                          <option value="grid_2col">双列网格</option>
-                          <option value="bento">错落网格</option>
-                        </Select>
-                      )}
-                    </Field>
-                    <Field label="品牌主色">
-                      {(props) => (
-                        <div className="flex h-[44px] items-center gap-2 rounded-[var(--radius-control)] border border-[var(--line-strong)] bg-[var(--surface)] px-2.5">
-                          <input
-                            {...props}
-                            type="color"
-                            className="h-6 w-6 shrink-0 cursor-pointer rounded border-0 bg-transparent p-0"
-                            value={doc.theme.brand_color ?? "#1649c6"}
-                            onChange={(e) =>
-                              commitDoc((prev) => ({
-                                ...prev,
-                                theme: { ...prev.theme, brand_color: e.target.value },
-                              }))
-                            }
-                          />
-                          <span className="lk-mono text-xs uppercase text-[var(--fg)]">
-                            {doc.theme.brand_color ?? "#1649c6"}
-                          </span>
-                        </div>
-                      )}
-                    </Field>
-                  </div>
-
-                  <label className="flex cursor-pointer items-start gap-2 text-xs text-[var(--fg)]">
-                    <input
-                      type="checkbox"
-                      className="mt-0.5 h-4 w-4 accent-[var(--brand)]"
-                      checked={Boolean(doc.theme.hide_platform_branding)}
-                      onChange={(e) =>
-                        commitDoc((prev) => ({
-                          ...prev,
-                          theme: { ...prev.theme, hide_platform_branding: e.target.checked },
-                        }))
-                      }
-                    />
-                    <span>隐藏底部平台标识（需专业版及以上套餐）</span>
-                  </label>
-                </div>
-
-                {selectedBlock ? (
-                  <div className="space-y-3 border-t border-[var(--line)] pt-4">
-                    <h3 className="text-sm font-semibold text-[var(--fg)]">
-                      编辑：{BLOCK_TYPE_LABEL[selectedBlock.type]}
-                    </h3>
-                    {selectedBlock.type === "link" ? (
-                      <>
-                        <Field label="按钮文案">
-                          {(props) => (
-                            <TextInput
-                              {...props}
-                              value={selectedBlock.data.label}
-                              onChange={(e) =>
-                                commitDoc((prev) => ({
-                                  ...prev,
-                                  blocks: prev.blocks.map((b) =>
-                                    b.id === selectedBlock.id && b.type === "link"
-                                      ? { ...b, data: { ...b.data, label: e.target.value } }
-                                      : b,
-                                  ),
-                                }))
-                              }
-                            />
-                          )}
-                        </Field>
-                        <Field label="目标网址">
-                          {(props) => (
-                            <TextInput
-                              {...props}
-                              type="url"
-                              value={selectedBlock.data.url}
-                              onChange={(e) =>
-                                commitDoc((prev) => ({
-                                  ...prev,
-                                  blocks: prev.blocks.map((b) =>
-                                    b.id === selectedBlock.id && b.type === "link"
-                                      ? { ...b, data: { ...b.data, url: e.target.value } }
-                                      : b,
-                                  ),
-                                }))
-                              }
-                            />
-                          )}
-                        </Field>
-                      </>
-                    ) : selectedBlock.type === "heading" ? (
-                      <Field label="标题文字">
-                        {(props) => (
-                          <TextInput
-                            {...props}
-                            value={selectedBlock.data.text}
-                            onChange={(e) =>
-                              commitDoc((prev) => ({
-                                ...prev,
-                                blocks: prev.blocks.map((b) =>
-                                  b.id === selectedBlock.id && b.type === "heading"
-                                    ? { ...b, data: { text: e.target.value } }
-                                    : b,
-                                ),
-                              }))
-                            }
-                          />
-                        )}
-                      </Field>
-                    ) : selectedBlock.type === "divider" ? (
-                      <Field label="分隔文字（可选）">
-                        {(props) => (
-                          <TextInput
-                            {...props}
-                            value={selectedBlock.data.label ?? ""}
-                            onChange={(e) =>
-                              commitDoc((prev) => ({
-                                ...prev,
-                                blocks: prev.blocks.map((b) =>
-                                  b.id === selectedBlock.id && b.type === "divider"
-                                    ? { ...b, data: e.target.value ? { label: e.target.value } : {} }
-                                    : b,
-                                ),
-                              }))
-                            }
-                          />
-                        )}
-                      </Field>
-                    ) : selectedBlock.type === "social_bar" ? (
-                      <div className="divide-y divide-[var(--line)]">
-                        {selectedBlock.data.links.map((item, idx) => (
-                          <div key={idx} className="space-y-2 py-3 first:pt-0">
-                            <div className="flex items-center justify-between">
-                              <span className="text-xs font-medium text-[var(--muted)]">社交项 #{idx + 1}</span>
-                              <button
-                                type="button"
-                                className="text-xs text-[var(--danger)]"
-                                onClick={() =>
-                                  commitDoc((prev) => ({
-                                    ...prev,
-                                    blocks: prev.blocks.map((b) =>
-                                      b.id === selectedBlock.id && b.type === "social_bar"
-                                        ? {
-                                            ...b,
-                                            data: {
-                                              links: b.data.links.filter((_, i) => i !== idx),
-                                            },
-                                          }
-                                        : b,
-                                    ),
-                                  }))
-                                }
-                              >
-                                移除
-                              </button>
-                            </div>
-                            <TextInput
-                              aria-label={`社交名称 ${idx + 1}`}
-                              placeholder="显示名称（如 GitHub）"
-                              value={item.label}
-                              onChange={(e) =>
-                                commitDoc((prev) => ({
-                                  ...prev,
-                                  blocks: prev.blocks.map((b) =>
-                                    b.id === selectedBlock.id && b.type === "social_bar"
-                                      ? {
-                                          ...b,
-                                          data: {
-                                            links: b.data.links.map((l, i) =>
-                                              i === idx ? { ...l, label: e.target.value } : l,
-                                            ),
-                                          },
-                                        }
-                                      : b,
-                                  ),
-                                }))
-                              }
-                            />
-                            <Select
-                              aria-label={`社交平台标识 ${idx + 1}`}
-                              value={item.network}
-                              onChange={(e) =>
-                                commitDoc((prev) => ({
-                                  ...prev,
-                                  blocks: prev.blocks.map((b) =>
-                                    b.id === selectedBlock.id && b.type === "social_bar"
-                                      ? {
-                                          ...b,
-                                          data: {
-                                            links: b.data.links.map((l, i) =>
-                                              i === idx
-                                                ? {
-                                                    ...l,
-                                                    network: e.target.value as
-                                                      | "x"
-                                                      | "github"
-                                                      | "youtube"
-                                                      | "linkedin"
-                                                      | "instagram"
-                                                      | "website",
-                                                  }
-                                                : l,
-                                            ),
-                                          },
-                                        }
-                                      : b,
-                                  ),
-                                }))
-                              }
-                            >
-                              <option value="github">GitHub</option>
-                              <option value="x">X / Twitter</option>
-                              <option value="youtube">YouTube</option>
-                              <option value="linkedin">LinkedIn</option>
-                              <option value="instagram">Instagram</option>
-                              <option value="website">个人网站</option>
-                            </Select>
-                            <TextInput
-                              aria-label={`社交链接 ${idx + 1}`}
-                              type="url"
-                              placeholder="https://..."
-                              value={item.url}
-                              onChange={(e) =>
-                                commitDoc((prev) => ({
-                                  ...prev,
-                                  blocks: prev.blocks.map((b) =>
-                                    b.id === selectedBlock.id && b.type === "social_bar"
-                                      ? {
-                                          ...b,
-                                          data: {
-                                            links: b.data.links.map((l, i) =>
-                                              i === idx ? { ...l, url: e.target.value } : l,
-                                            ),
-                                          },
-                                        }
-                                      : b,
-                                  ),
-                                }))
-                              }
-                            />
-                          </div>
-                        ))}
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() =>
-                            commitDoc((prev) => ({
-                              ...prev,
-                              blocks: prev.blocks.map((b) =>
-                                b.id === selectedBlock.id && b.type === "social_bar"
-                                  ? {
-                                      ...b,
-                                      data: {
-                                        links: [...b.data.links, { label: "新社交链接", network: "website", url: "https://example.com" }],
-                                      },
-                                    }
-                                  : b,
-                              ),
-                            }))
-                          }
-                        >
-                          + 添加社交图标
-                        </Button>
-                      </div>
-                    ) : selectedBlock.type === "file_card" ? (
-                      <>
-                        <Field label="卡片按钮文案">
-                          {(props) => (
-                            <TextInput
-                              {...props}
-                              value={selectedBlock.data.label}
-                              onChange={(e) =>
-                                commitDoc((prev) => ({
-                                  ...prev,
-                                  blocks: prev.blocks.map((b) =>
-                                    b.id === selectedBlock.id && b.type === "file_card"
-                                      ? { ...b, data: { ...b.data, label: e.target.value } }
-                                      : b,
-                                  ),
-                                }))
-                              }
-                            />
-                          )}
-                        </Field>
-                        <Field label="关联文件分享资源" help="仅可选择当前空间内的文件分享资源">
-                          {(props) => (
-                            <Select
-                              {...props}
-                              value={selectedBlock.data.resource_id}
-                              onChange={(e) =>
-                                commitDoc((prev) => ({
-                                  ...prev,
-                                  blocks: prev.blocks.map((b) =>
-                                    b.id === selectedBlock.id && b.type === "file_card"
-                                      ? { ...b, data: { ...b.data, resource_id: e.target.value } }
-                                      : b,
-                                  ),
-                                }))
-                              }
-                            >
-                              <option value="">请选择已创建的文件分享…</option>
-                              {fileResourceItems.map((fr) => (
-                                <option key={fr.id} value={fr.id}>
-                                  {fr.title || fr.slug}（/{fr.slug}）
-                                </option>
-                              ))}
-                            </Select>
-                          )}
-                        </Field>
-                        {fileResourceItems.length === 0 ? (
-                          <p className="text-xs text-[var(--muted)]">
-                            当前空间暂无文件分享资源，请先在「文件存储」上传文件并创建公开分享。
-                          </p>
-                        ) : null}
-                      </>
-                    ) : selectedBlock.type === "embed_media" ? (
-                      <>
-                        <Field label="媒体平台">
-                          {(props) => (
-                            <Select
-                              {...props}
-                              value={selectedBlock.data.provider}
-                              onChange={(e) =>
-                                commitDoc((prev) => ({
-                                  ...prev,
-                                  blocks: prev.blocks.map((b) =>
-                                    b.id === selectedBlock.id && b.type === "embed_media"
-                                      ? { ...b, data: { ...b.data, provider: e.target.value as "youtube" | "vimeo" } }
-                                      : b,
-                                  ),
-                                }))
-                              }
-                            >
-                              <option value="youtube">YouTube</option>
-                              <option value="vimeo">Vimeo</option>
-                            </Select>
-                          )}
-                        </Field>
-                        <Field label="视频 ID" help="仅展示点击跳转卡片，不在访客页自动加载第三方 iframe">
-                          {(props) => (
-                            <TextInput
-                              {...props}
-                              placeholder={selectedBlock.data.provider === "vimeo" ? "例如：数字视频 ID" : "例如：11 位视频 ID"}
-                              value={selectedBlock.data.video_id}
-                              onChange={(e) =>
-                                commitDoc((prev) => ({
-                                  ...prev,
-                                  blocks: prev.blocks.map((b) =>
-                                    b.id === selectedBlock.id && b.type === "embed_media"
-                                      ? { ...b, data: { ...b.data, video_id: e.target.value.trim() } }
-                                      : b,
-                                  ),
-                                }))
-                              }
-                            />
-                          )}
-                        </Field>
-                      </>
-                    ) : null}
-                  </div>
-                ) : null}
-              </section>
+              </aside>
             </div>
           </>
         )}

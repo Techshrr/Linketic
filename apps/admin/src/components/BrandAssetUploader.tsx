@@ -10,6 +10,10 @@ import {
 } from "@linketic/ui";
 import { useStaffAuth } from "../lib/staffAuth";
 import { staffFetch } from "../lib/staffClient";
+import {
+  readAdminBootstrapBrand,
+  syncAdminBootstrapBrand,
+} from "./brandBootstrap";
 
 export type BrandAssetSlot =
   | "logo_light"
@@ -245,7 +249,45 @@ export function BrandAssetSlotUploader({
 
   const resolvedUrl = meta?.exists ? previewUrl || meta.url : undefined;
 
-  const invalidateBrandQueries = async () => {
+  const syncBootstrapFromNext = (
+    next: BrandAssetsResponse | null,
+    optimisticUrl?: string | null,
+  ) => {
+    const current = readAdminBootstrapBrand();
+    const overviewCached = queryClient.getQueryData<{
+      settings_summary?: { brand_name?: string };
+    }>(["staff", role ?? "anon", "overview"]);
+    const brandName =
+      overviewCached?.settings_summary?.brand_name ||
+      current?.brand_name ||
+      "Linketic";
+    if (next?.brand_assets) {
+      syncAdminBootstrapBrand({
+        brand_name: brandName,
+        brand_assets: {
+          logo_light_url: next.brand_assets.logo_light_url || undefined,
+          logo_dark_url: next.brand_assets.logo_dark_url || undefined,
+          favicon_url: next.brand_assets.favicon_url || undefined,
+          og_image_url: next.brand_assets.og_image_url || undefined,
+          footer_qr_1_url: next.brand_assets.footer_qr_1_url || undefined,
+          footer_qr_2_url: next.brand_assets.footer_qr_2_url || undefined,
+        },
+      });
+      return;
+    }
+    const mergedAssets = { ...(current?.brand_assets ?? {}) };
+    if (optimisticUrl) {
+      mergedAssets[spec.publicUrlKey] = optimisticUrl;
+    } else if (optimisticUrl === null) {
+      delete mergedAssets[spec.publicUrlKey];
+    }
+    syncAdminBootstrapBrand({
+      brand_name: brandName,
+      brand_assets: mergedAssets,
+    });
+  };
+
+  const invalidateBrandQueries = async (optimisticUrl?: string | null) => {
     const next = await queryClient
       .fetchQuery({
         queryKey: ["staff", role ?? "anon", "brand-assets"],
@@ -253,6 +295,7 @@ export function BrandAssetSlotUploader({
           staffFetch<BrandAssetsResponse>("/api/v1/staff/settings/brand-assets"),
       })
       .catch(() => null);
+    syncBootstrapFromNext(next, optimisticUrl);
     void queryClient.invalidateQueries({ queryKey: ["staff", role ?? "anon", "seo-preview"] });
     void queryClient.invalidateQueries({ queryKey: ["staff", role ?? "anon", "overview"] });
     onChanged?.(next);
@@ -271,14 +314,14 @@ export function BrandAssetSlotUploader({
     try {
       const formData = new FormData();
       formData.append("file", file);
-      await staffFetch<BrandAssetMetaItem>(
+      const uploaded = await staffFetch<BrandAssetMetaItem>(
         `/api/v1/staff/settings/brand-assets/${slot}`,
         {
           method: "POST",
           body: formData,
         },
       );
-      await invalidateBrandQueries();
+      await invalidateBrandQueries(uploaded?.url);
       toast.show({
         tone: "ok",
         title: `${spec.title}已更新`,
@@ -306,7 +349,7 @@ export function BrandAssetSlotUploader({
       );
       setConfirmOpen(false);
       setImgError(false);
-      await invalidateBrandQueries();
+      await invalidateBrandQueries(null);
       toast.show({
         tone: "ok",
         title: isQrSlot ? `${spec.title}已移除` : `${spec.title}已恢复默认`,
@@ -520,7 +563,7 @@ export function BrandAssetSlotUploader({
 
   return (
     <div
-      className={compact ? "flex h-full flex-col gap-3" : "flex h-full flex-col gap-3 py-1"}
+      className={compact ? "flex h-full min-w-0 flex-col gap-3" : "flex h-full min-w-0 flex-col gap-3 py-1"}
       data-dragging={dragging ? "true" : undefined}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -542,14 +585,14 @@ export function BrandAssetSlotUploader({
 
       {renderPreview()}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[var(--muted)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 overflow-hidden pr-0.5 text-[11.5px] text-[var(--muted)]">
         <span className="lk-tabular">
           {meta?.exists
             ? `${formatMimeShort(meta.mime_type)} · ${formatByteSize(meta.byte_size)}`
             : `${spec.formatsLabel} · ${spec.sizeHint}`}
         </span>
         {meta?.exists && meta.sha256 ? (
-          <span className="lk-mono text-[11px]">#{meta.sha256.slice(0, 8)}</span>
+          <span className="lk-mono shrink-0 text-[11px] tabular-nums">#{meta.sha256.slice(0, 8)}</span>
         ) : null}
       </div>
 
@@ -627,7 +670,7 @@ export function BrandAssetsCenter({ canEdit }: { canEdit: boolean }) {
   }
 
   return (
-    <section className="adm-panel space-y-4 p-6" aria-label="品牌标识与图标">
+    <section className="adm-section space-y-4 pb-6 border-b border-[var(--line)]" aria-label="品牌标识与图标">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-2.5">
           <span className="mt-0.5 text-[var(--muted)]" aria-hidden="true">

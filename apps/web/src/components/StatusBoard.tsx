@@ -53,6 +53,8 @@ export interface StatusBoardProps {
 
 type FilterKey = "all" | "ok" | "warn" | "danger" | "unconfigured";
 
+const HEARTBEAT_SLOTS = 48;
+
 const COMPONENT_NAME_ZH: Record<string, string> = {
   "svc:web": "官网与文档",
   web: "官网与文档",
@@ -167,14 +169,12 @@ function normalizeStatusCategory(status?: string): Exclude<FilterKey, "all"> {
 
 function mapOverallStatus(overall: string | undefined, maintenanceMode?: boolean): {
   tone: StatusTone;
-  icon: "ok" | "warn" | "danger" | "pending" | "info";
   label: string;
   reason?: string;
 } {
   if (maintenanceMode || overall === "maintenance") {
     return {
       tone: "warn",
-      icon: "warn",
       label: "平台维护中",
       reason: "正在执行计划内升级或维护，部分写操作可能暂时受限",
     };
@@ -185,7 +185,6 @@ function mapOverallStatus(overall: string | undefined, maintenanceMode?: boolean
     case "healthy":
       return {
         tone: "ok",
-        icon: "ok",
         label: "全部核心服务运行正常",
       };
     case "degraded":
@@ -193,7 +192,6 @@ function mapOverallStatus(overall: string | undefined, maintenanceMode?: boolean
     case "warn":
       return {
         tone: "warn",
-        icon: "warn",
         label: "部分服务出现波动",
       };
     case "outage":
@@ -201,13 +199,11 @@ function mapOverallStatus(overall: string | undefined, maintenanceMode?: boolean
     case "error":
       return {
         tone: "danger",
-        icon: "danger",
         label: "部分核心服务异常",
       };
     default:
       return {
         tone: "neutral",
-        icon: "pending",
         label: "状态未知",
       };
   }
@@ -337,9 +333,9 @@ function normalizeHeartbeats(
   fallbackDetail?: string,
 ): HeartbeatSample[] {
   if (Array.isArray(rawHeartbeats) && rawHeartbeats.length > 0) {
-    return rawHeartbeats.slice(-45);
+    return rawHeartbeats.slice(-HEARTBEAT_SLOTS);
   }
-  // 严禁伪造 90 条假绿柱：无历史采样时如实仅展示当前 1 条真实状态
+  // 严禁伪造历史绿柱：无历史采样时仅保留当前 1 条真实状态，其余历史槽位如实置空
   return [
     {
       status: fallbackStatus || "unknown",
@@ -350,15 +346,43 @@ function normalizeHeartbeats(
   ];
 }
 
+/**
+ * 通栏 48 柱高密度心跳状态条：
+ * 右对齐真实采样（最右为最新采样），尚未积累的早期时段以中性空槽如实占位，悬停/聚焦实时回显时间与延迟。
+ */
 function HeartbeatStrip({ samples }: { samples: HeartbeatSample[] }) {
-  const [hovered, setHovered] = useState<number | null>(null);
-  const activeSample = hovered !== null ? samples[hovered] : null;
+  const [hoveredSlot, setHoveredSlot] = useState<number | null>(null);
+  const emptyCount = Math.max(0, HEARTBEAT_SLOTS - samples.length);
+  const slots: Array<HeartbeatSample | null> = useMemo(
+    () => [
+      ...Array.from<null>({ length: emptyCount }).fill(null),
+      ...samples.slice(-HEARTBEAT_SLOTS),
+    ],
+    [emptyCount, samples],
+  );
+
+  const activeSample = hoveredSlot !== null ? slots[hoveredSlot] : null;
   const isAccumulating = samples.length < 5;
 
   return (
-    <div className="gatus-hb-wrap">
-      <div className="gatus-hb-track" role="list" aria-label={`最近 ${samples.length} 次真实采样记录`}>
-        {samples.map((sample, idx) => {
+    <div className="status-hb-block">
+      <div
+        className="status-hb-track"
+        role="list"
+        aria-label={`近 ${HEARTBEAT_SLOTS} 个采样槽位，含 ${samples.length} 次真实采样记录`}
+      >
+        {slots.map((sample, idx) => {
+          if (!sample) {
+            return (
+              <span
+                key={`empty-${idx}`}
+                role="listitem"
+                className="status-hb-bar is-empty"
+                title="暂无该时段历史采样"
+                aria-label="暂无该时段历史采样"
+              />
+            );
+          }
           const cat = normalizeStatusCategory(sample.status);
           const statusLabel = mapItemStatusBadge(sample.status).label;
           const latency = formatLatencyMs(sample.latency_ms, sample.status);
@@ -368,34 +392,61 @@ function HeartbeatStrip({ samples }: { samples: HeartbeatSample[] }) {
               key={`${sample.checked_at || idx}-${idx}`}
               type="button"
               role="listitem"
-              className={`gatus-hb-bar is-${cat}`}
+              className={`status-hb-bar is-${cat}`}
               aria-label={tip}
               title={tip}
-              onMouseEnter={() => setHovered(idx)}
-              onMouseLeave={() => setHovered(null)}
-              onFocus={() => setHovered(idx)}
-              onBlur={() => setHovered(null)}
+              onMouseEnter={() => setHoveredSlot(idx)}
+              onMouseLeave={() => setHoveredSlot(null)}
+              onFocus={() => setHoveredSlot(idx)}
+              onBlur={() => setHoveredSlot(null)}
             />
           );
         })}
       </div>
-      <div className="gatus-hb-meta">
+      <div className="status-hb-meta">
         <span>
           {activeSample ? (
             <strong className="lk-tabular">
-              {formatShortTimeZh(activeSample.checked_at)} · {mapItemStatusBadge(activeSample.status).label} ·{" "}
+              {formatShortTimeZh(activeSample.checked_at)} ·{" "}
+              {mapItemStatusBadge(activeSample.status).label} ·{" "}
               {formatLatencyMs(activeSample.latency_ms, activeSample.status)}
             </strong>
           ) : isAccumulating ? (
-            `采样积累中（当前 ${samples.length} 条记录）`
+            `采样积累中（当前 ${samples.length} / ${HEARTBEAT_SLOTS} 条真实记录）`
           ) : (
             `最近 ${samples.length} 次真实采样`
           )}
         </span>
-        <span className="lk-tabular">
-          {samples.length > 1 ? "较早至最新" : "最新"}
-        </span>
+        <span className="lk-tabular">{samples.length > 1 ? "较早至最新" : "最新"}</span>
       </div>
+    </div>
+  );
+}
+
+function StatusLedgerRowSkeleton({ count }: { count: number }) {
+  return (
+    <div className="status-ledger-list" aria-hidden="true">
+      {Array.from({ length: count }, (_, idx) => (
+        <div key={idx} className="gatus-card">
+          <div className="status-row-top">
+            <div className="status-row-identity">
+              <Skeleton width={idx % 2 === 0 ? 112 : 138} height={18} radius={5} />
+              <Skeleton width={idx % 2 === 0 ? 164 : 132} height={13} radius={5} />
+            </div>
+            <div className="status-row-right">
+              <Skeleton width={52} height={14} radius={5} />
+              <Skeleton width={54} height={22} radius={6} />
+            </div>
+          </div>
+          <div className="status-hb-block">
+            <Skeleton width="100%" height={28} radius={4} />
+            <div className="status-hb-meta">
+              <Skeleton width={136} height={12} radius={4} />
+              <Skeleton width={48} height={12} radius={4} />
+            </div>
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -502,10 +553,10 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
     });
   }, [rawDomains, statusFilter, trimmedQuery]);
 
-  const healthyCount = rawComponents.filter((c) => normalizeStatusCategory(c.status) === "ok").length;
+  const activeComponents = rawComponents.filter((c) => !isUnconfiguredStatus(c.status));
+  const healthyCount = activeComponents.filter((c) => normalizeStatusCategory(c.status) === "ok").length;
   const avgLatency = (() => {
-    const nums = rawComponents
-      .filter((c) => !isUnconfiguredStatus(c.status))
+    const nums = activeComponents
       .map((c) => computeAvgLatency(c.avg_latency_ms, c.latency_ms, c.heartbeats ?? [], c.status))
       .filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0);
     if (nums.length === 0) return null;
@@ -516,7 +567,6 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
     if (phase !== "ready" || !data) {
       return {
         tone: "neutral" as StatusTone,
-        icon: "pending" as const,
         label: phase === "loading" ? "正在同步服务运行状态…" : "状态暂不可用",
         reason:
           phase === "loading"
@@ -529,13 +579,12 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
     const base = mapOverallStatus(data.overall, data.maintenance_mode);
     if (
       !data.maintenance_mode &&
-      rawComponents.length > 0 &&
-      healthyCount < rawComponents.length &&
+      activeComponents.length > 0 &&
+      healthyCount < activeComponents.length &&
       base.tone === "ok"
     ) {
       return {
         tone: "warn" as StatusTone,
-        icon: "warn" as const,
         label: "部分服务出现波动",
         reason: undefined,
       };
@@ -544,115 +593,138 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
   })();
 
   return (
-    <div className="status-board">
-      {/* 顶部简洁状态总览横幅 */}
-      <section className="status-hero-card" data-tone={overallMeta.tone} aria-live="polite">
-        <div className="status-summary-head">
-          <div className="status-summary-meta">
-            <StatusBadge
-              tone={overallMeta.tone}
-              icon={overallMeta.icon}
-              label={overallMeta.label}
-              reason={overallMeta.reason}
-            />
-            <div className="status-meta-line">
-              <span>
-                最近采样：
-                <strong className="lk-tabular">
-                  {phase === "ready" && data?.checked_at ? formatDateTimeZh(data.checked_at) : "—"}
-                </strong>
-              </span>
-              {phase === "ready" && rawComponents.length > 0 ? (
-                <span className="lk-tabular">
-                  核心服务正常 <strong>{healthyCount} / {rawComponents.length}</strong>
-                </span>
-              ) : null}
-              {avgLatency !== null ? (
-                <span className="lk-tabular">
-                  平均延迟 <strong>{avgLatency} ms</strong>
-                </span>
-              ) : null}
-            </div>
+    <div className="status-ledger-board">
+      {/* 顶部开放式实时状态主视觉区（无盒状边框，1px 通栏架构线收束） */}
+      <section className="status-editorial-hero" aria-live="polite">
+        <div className="status-hero-primary">
+          <div className="status-hero-status-row">
+            <span
+              className="status-pulse-beacon"
+              data-tone={overallMeta.tone}
+              aria-hidden="true"
+            >
+              <span className="status-pulse-ring" />
+              <span className="status-pulse-core" />
+            </span>
+            <h2 className="status-hero-headline">{overallMeta.label}</h2>
           </div>
 
-          <div className="gatus-hero-actions">
-            {externalStatusUrl ? (
-              <a
-                href={externalStatusUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="lk-btn lk-btn-secondary lk-btn-sm"
-              >
-                <span className="lk-btn-label">前往独立探针面板</span>
-              </a>
+          {overallMeta.reason ? (
+            <p className="status-hero-reason">{overallMeta.reason}</p>
+          ) : null}
+
+          <div className="status-metrics-inline">
+            <span className="status-metric-item">
+              <span>最近采样</span>
+              <strong className="lk-tabular">
+                {phase === "ready" && data?.checked_at ? formatDateTimeZh(data.checked_at) : "—"}
+              </strong>
+            </span>
+            {phase === "ready" && activeComponents.length > 0 ? (
+              <span className="status-metric-item">
+                <span>核心服务正常</span>
+                <strong className="lk-tabular">
+                  {healthyCount} / {activeComponents.length}
+                </strong>
+              </span>
             ) : null}
-            <Button
-              variant="secondary"
-              size="sm"
-              pending={refreshing || phase === "loading"}
-              loadingLabel="刷新中…"
-              onClick={() => void loadStatus(true)}
-            >
-              刷新状态
-            </Button>
+            {avgLatency !== null ? (
+              <span className="status-metric-item">
+                <span>平均延迟</span>
+                <strong className="lk-tabular">{avgLatency} ms</strong>
+              </span>
+            ) : null}
           </div>
+        </div>
+
+        {/* 右侧紧凑搜索、状态筛选与刷新控制 */}
+        <div className="status-hero-controls">
+          <div className="status-search-wrap">
+            <svg
+              className="status-search-icon"
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <circle cx="11" cy="11" r="8" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+            <input
+              type="search"
+              className="lk-input status-compact-search"
+              placeholder="搜索服务或域名…"
+              aria-label="搜索服务或域名"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+
+          <select
+            className="lk-select status-compact-filter"
+            aria-label="按运行状态筛选"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as FilterKey)}
+          >
+            <option value="all">全部状态</option>
+            <option value="ok">正常</option>
+            <option value="warn">波动 / 维护中</option>
+            <option value="danger">异常</option>
+            <option value="unconfigured">未配置</option>
+          </select>
+
+          {externalStatusUrl ? (
+            <a
+              href={externalStatusUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="lk-btn lk-btn-secondary lk-btn-sm"
+            >
+              <span className="lk-btn-label">独立探针面板</span>
+            </a>
+          ) : null}
+
+          <Button
+            variant="secondary"
+            size="sm"
+            pending={refreshing || phase === "loading"}
+            loadingLabel="刷新中…"
+            onClick={() => void loadStatus(true)}
+          >
+            刷新状态
+          </Button>
         </div>
       </section>
 
-      {/* 搜索与状态筛选栏（独立于状态总览卡片之外） */}
-      <div className="gatus-toolbar">
-        <input
-          type="search"
-          className="lk-input gatus-search"
-          placeholder="搜索服务名称或分发域名…"
-          aria-label="搜索服务或域名"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <select
-          className="lk-select gatus-filter"
-          aria-label="按运行状态筛选"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as FilterKey)}
-        >
-          <option value="all">全部状态</option>
-          <option value="ok">正常</option>
-          <option value="warn">波动 / 维护中</option>
-          <option value="danger">异常</option>
-          <option value="unconfigured">未配置</option>
-        </select>
-      </div>
-
-      {/* 核心服务（Gatus 风格卡片网格） */}
-      <section className="gatus-section" aria-labelledby="status-components-heading">
-        <div className="gatus-section-head">
+      {/* 核心服务：单层无框通栏台账列表 */}
+      <section className="status-ledger-section" aria-labelledby="status-components-heading">
+        <div className="status-ledger-head">
           <div>
-            <h2 id="status-components-heading" className="status-section-title" style={{ marginBottom: 2 }}>
+            <h2 id="status-components-heading" className="status-ledger-heading">
               核心服务
             </h2>
-            <p className="status-section-desc">面向访客与客户的核心在线能力，基于真实心跳采样记录呈现。</p>
+            <p className="status-ledger-desc">
+              面向访客与客户的核心在线能力，基于真实心跳采样记录呈现。
+            </p>
           </div>
         </div>
 
         {phase === "loading" ? (
-          <div className="gatus-grid">
-            {[0, 1, 2, 3, 4, 5].map((idx) => (
-              <div key={idx} className="gatus-card">
-                <div className="gatus-card-head">
-                  <Skeleton width={110} height={18} />
-                  <Skeleton width={56} height={22} radius={999} />
-                </div>
-                <Skeleton width={80} height={14} />
-                <Skeleton width="100%" height={26} radius={4} />
-              </div>
-            ))}
-          </div>
+          <StatusLedgerRowSkeleton count={5} />
         ) : phase === "unavailable" ? (
-          <div className="gatus-empty">实时状态接口暂时不可达，请稍后点击「刷新状态」重试。</div>
+          <div className="status-ledger-empty">
+            实时状态接口暂时不可达，请稍后点击「刷新状态」重试。
+          </div>
         ) : filteredComponents.length === 0 ? (
-          <div className="gatus-empty">没有符合当前搜索或筛选条件的核心服务。</div>
+          <div className="status-ledger-empty">没有符合当前搜索或筛选条件的核心服务。</div>
         ) : (
-          <div className="gatus-grid">
+          <div className="status-ledger-list">
             {filteredComponents.map((comp, idx) => {
               const sm = mapItemStatusBadge(comp.status);
               const samples = normalizeHeartbeats(
@@ -662,27 +734,29 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
                 data?.checked_at,
                 comp.detail || comp.message,
               );
-              const latency = computeAvgLatency(comp.avg_latency_ms, comp.latency_ms, samples, comp.status);
+              const latency = computeAvgLatency(
+                comp.avg_latency_ms,
+                comp.latency_ms,
+                samples,
+                comp.status,
+              );
               const desc = (comp.detail || comp.message || "").trim();
               return (
                 <article
                   key={comp.key || comp.id || comp.name || idx}
                   className="gatus-card"
                 >
-                  <div className="gatus-card-head">
-                    <h3 className="gatus-card-title">{resolveComponentLabel(comp)}</h3>
-                    <StatusBadge tone={sm.tone} icon={sm.icon} label={sm.label} />
-                  </div>
-                  <div className="gatus-card-sub">
-                    <span className="lk-tabular">
-                      平均响应：{latency !== null ? `${latency} ms` : "—"}
-                    </span>
-                    {desc ? (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="gatus-card-detail">{desc}</span>
-                      </>
-                    ) : null}
+                  <div className="status-row-top">
+                    <div className="status-row-identity">
+                      <h3 className="status-row-name">{resolveComponentLabel(comp)}</h3>
+                      {desc ? <span className="status-row-sub">{desc}</span> : null}
+                    </div>
+                    <div className="status-row-right">
+                      <span className="status-row-latency lk-tabular">
+                        {latency !== null ? `${latency} ms` : "—"}
+                      </span>
+                      <StatusBadge tone={sm.tone} icon={sm.icon} label={sm.label} />
+                    </div>
                   </div>
                   <HeartbeatStrip samples={samples} />
                 </article>
@@ -692,19 +766,19 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
         )}
       </section>
 
-      {/* 官方分发域名（Gatus 风格卡片网格） */}
-      <section className="gatus-section" aria-labelledby="status-domains-heading">
-        <div className="status-domains-head">
+      {/* 官方分发域名：单层无框通栏台账列表 */}
+      <section className="status-ledger-section" aria-labelledby="status-domains-heading">
+        <div className="status-ledger-head">
           <div>
-            <h2 id="status-domains-heading" className="status-section-title" style={{ marginBottom: 2 }}>
+            <h2 id="status-domains-heading" className="status-ledger-heading">
               官方分发域名
             </h2>
-            <p className="status-section-desc">
+            <p className="status-ledger-desc">
               平台托管的公共短链、文件与主页分发域名可用性监控；租户自定义域名仅展示已激活总数。
             </p>
           </div>
           {activeCustomCount !== null ? (
-            <div className="status-custom-pill">
+            <div className="status-custom-stat">
               <span>已激活自定义域名</span>
               <strong className="lk-tabular">{activeCustomCount.toLocaleString("zh-CN")}</strong>
             </div>
@@ -712,26 +786,17 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
         </div>
 
         {phase === "loading" ? (
-          <div className="gatus-grid">
-            {[0, 1, 2].map((idx) => (
-              <div key={idx} className="gatus-card">
-                <div className="gatus-card-head">
-                  <Skeleton width={140} height={18} />
-                  <Skeleton width={56} height={22} radius={999} />
-                </div>
-                <Skeleton width={120} height={14} />
-                <Skeleton width="100%" height={26} radius={4} />
-              </div>
-            ))}
-          </div>
+          <StatusLedgerRowSkeleton count={3} />
         ) : phase === "unavailable" ? (
-          <div className="gatus-empty">暂无法获取官方分发域名状态，恢复连接后点击「刷新状态」同步。</div>
+          <div className="status-ledger-empty">
+            暂无法获取官方分发域名状态，恢复连接后请点击「刷新状态」同步。
+          </div>
         ) : rawDomains.length === 0 ? (
-          <div className="gatus-empty">当前尚未配置公开展示的官方分发域名。</div>
+          <div className="status-ledger-empty">当前尚未配置公开展示的官方分发域名。</div>
         ) : filteredDomains.length === 0 ? (
-          <div className="gatus-empty">没有符合当前搜索或筛选条件的分发域名。</div>
+          <div className="status-ledger-empty">没有符合当前搜索或筛选条件的分发域名。</div>
         ) : (
-          <div className="gatus-grid">
+          <div className="status-ledger-list">
             {filteredDomains.map((dom, idx) => {
               const latestSampleStatus =
                 Array.isArray(dom.heartbeats) && dom.heartbeats.length > 0
@@ -745,19 +810,30 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
                 dom.latency_ms,
                 dom.updated_at || dom.verified_at || data?.checked_at,
               );
-              const latency = computeAvgLatency(dom.avg_latency_ms, dom.latency_ms, samples, rawStatus);
+              const latency = computeAvgLatency(
+                dom.avg_latency_ms,
+                dom.latency_ms,
+                samples,
+                rawStatus,
+              );
               return (
-                <article key={dom.id || dom.key || dom.hostname || idx} className="gatus-card">
-                  <div className="gatus-card-head">
-                    <h3 className="gatus-card-title lk-mono">{dom.hostname}</h3>
-                    <StatusBadge tone={ds.tone} icon={ds.icon} label={ds.label} />
-                  </div>
-                  <div className="gatus-card-sub">
-                    <span>{mapDomainPurposeZh(dom.purpose)}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{mapRegionZh(dom.region)}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="lk-tabular">{latency !== null ? `${latency} ms` : "—"}</span>
+                <article
+                  key={dom.id || dom.key || dom.hostname || idx}
+                  className="gatus-card"
+                >
+                  <div className="status-row-top">
+                    <div className="status-row-identity">
+                      <h3 className="status-row-name lk-mono">{dom.hostname}</h3>
+                      <span className="status-row-sub">
+                        {mapDomainPurposeZh(dom.purpose)} · {mapRegionZh(dom.region)}
+                      </span>
+                    </div>
+                    <div className="status-row-right">
+                      <span className="status-row-latency lk-tabular">
+                        {latency !== null ? `${latency} ms` : "—"}
+                      </span>
+                      <StatusBadge tone={ds.tone} icon={ds.icon} label={ds.label} />
+                    </div>
                   </div>
                   <HeartbeatStrip samples={samples} />
                 </article>
@@ -767,9 +843,9 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
         )}
       </section>
 
-      <p className="gatus-footnote">
-        探测数据由平台节点定时采集，反映近期服务可用性与响应延迟。遇到异常链接请前往{" "}
-        <a href="/abuse">举报入口</a>。
+      <p className="status-ledger-footnote">
+        探测数据由平台节点定时采集，客观反映近期服务可用性与响应延迟。如您遇到异常链接，请前往{" "}
+        <a href="/abuse">举报入口</a> 提交核查。
       </p>
     </div>
   );

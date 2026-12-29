@@ -215,15 +215,15 @@ const legalJsonLd = {
   ]}
   jsonLd={legalJsonLd}
 >
-  <div class="site-container page-wide">
-    <div class="page-hero">
+  <div class="site-container page-wide subpage-flow">
+    <header class="subpage-hero subpage-hero-compact">
       <h1>法律中心</h1>
-      <p class="doc-lead" style="margin-bottom:0;">
-        集中存放服务条款、隐私政策、可接受使用准则、订阅退款、数据保存与企业附件。
+      <p class="subpage-lead">
+        集中公示服务条款、隐私政策、可接受使用准则、订阅与退款规则、数据保存与企业标准附件，支持一键打印或另存为 PDF 归档。
       </p>
-    </div>
+    </header>
 
-    <div style="margin-bottom:24px;" data-legal-alert-wrap data-is-dev={isDevBuild ? "true" : "false"} hidden={!isDevBuild}>
+    <div class="legal-alert-wrap" data-legal-alert-wrap data-is-dev={isDevBuild ? "true" : "false"} hidden={!isDevBuild}>
       {isDevBuild ? (
         <Alert tone="warn" title="本地开发环境展示，含待替换法务占位字段">
           高亮标记的字段需按运营主体、适用地区与实际供应商逐项确认替换；DPA 与 SLA 仅在双方正式签署后生效。
@@ -231,8 +231,8 @@ const legalJsonLd = {
       ) : null}
     </div>
 
-    <div class="doc-layout">
-      <aside class="doc-sidebar" aria-label="法律文档目录">
+    <div class="doc-layout doc-layout-open">
+      <aside class="doc-sidebar doc-sidebar-open" aria-label="法律文档目录">
         <p class="doc-sidebar-title">全部文档（9 份）</p>
         {LEGAL_DOCS.map((item) => (
           <a
@@ -245,7 +245,7 @@ const legalJsonLd = {
       </aside>
 
       <article
-        class="doc-card doc-article"
+        class="doc-article legal-open-article"
         data-legal-slug={currentDoc.slug}
         data-legal-label={currentDoc.label}
       >

@@ -232,7 +232,7 @@ function LinkListEditor({
   return (
     <div className="space-y-2">
       {items.length === 0 ? (
-        <p className="rounded-[8px] border border-dashed border-[var(--line)] px-3 py-4 text-center text-xs text-[var(--muted)]">
+        <p className="border-y border-dashed border-[var(--line)] py-3.5 text-center text-xs text-[var(--muted)]">
           {emptyHint}
         </p>
       ) : (
@@ -526,7 +526,7 @@ export function SettingsNavigationPage() {
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
         {query.isError ? (
-          <div className="adm-panel p-8">
+          <div className="py-8">
             <EmptyState
               kind={query.error instanceof StaffApiError && query.error.status === 403 ? "forbidden" : "error"}
               title={query.error instanceof StaffApiError && query.error.status === 403 ? "当前角色无权查看导航配置" : "加载失败"}
@@ -534,458 +534,527 @@ export function SettingsNavigationPage() {
             />
           </div>
         ) : query.isLoading || !data ? (
-          <div className="adm-split-7-5" role="status" aria-label="正在加载导航与页脚配置">
+          <div className="adm-split-stack" role="status" aria-label="正在加载导航与页脚配置">
             <span className="sr-only">正在加载…</span>
-            <section className="adm-panel p-6"><FormSkeleton fields={6} /></section>
-            <section className="adm-panel p-6"><DetailPanelSkeleton /></section>
+            <section className="adm-split-section">
+              <div className="adm-split-aside">
+                <DetailPanelSkeleton />
+              </div>
+              <div className="adm-split-body">
+                <FormSkeleton fields={6} />
+              </div>
+            </section>
           </div>
         ) : (
-          <form className="adm-split-7-5" onSubmit={handleSave} noValidate>
-            <section className="adm-panel divide-y divide-[var(--line)]">
-              {/* 1. 站点运营模式与定价提示 */}
-              <div className="space-y-4 p-6">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-sm font-semibold text-[var(--fg)]">站点运营模式与定价提示</h2>
+          <div className="space-y-6">
+            {/* 顶部宽幅页眉实时预览 */}
+            <section className="adm-section border-b border-[var(--line)] pb-6" aria-label="页眉实时预览">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="adm-split-title">页眉实时预览</h2>
                   <StatusBadge
                     tone={draft.site_mode === "live" ? "ok" : "warn"}
                     label={draft.site_mode === "live" ? "正式运营版" : "公开预览版"}
                   />
                 </div>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="站点运营模式" help="切换为正式运营版后将去除预览态提示语。">
-                    {(props) => (
-                      <Select
-                        {...props}
-                        disabled={!canEdit}
-                        value={draft.site_mode}
-                        onChange={(e) =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            site_mode: e.target.value === "preview" ? "preview" : "live",
-                          }))
-                        }
-                      >
-                        <option value="live">正式运营版</option>
-                        <option value="preview">公开预览版</option>
-                      </Select>
-                    )}
-                  </Field>
-                  <Field label="定价页顶部提示语" optional help="留空则不展示额外提示徽章。">
-                    {(props) => (
-                      <TextInput
-                        {...props}
-                        disabled={!canEdit}
-                        value={draft.pricing_badge_text}
-                        placeholder="例如：支持支付宝与微信支付 · 年付享 8 折"
-                        onChange={(e) =>
-                          setDraft((prev) => ({ ...prev, pricing_badge_text: e.target.value }))
-                        }
-                      />
-                    )}
-                  </Field>
-                </div>
+                <span className="lk-tabular text-xs text-[var(--muted)]">
+                  页眉 {visibleHeaderLinks.length} 项 · 页脚 {draft.footer.columns.length} 列 / {totalFooterLinks} 项 · 二维码 {uploadedQrCount}/2
+                </span>
               </div>
-
-              {/* 2. 页眉主导航 */}
-              <div className="space-y-4 p-6">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">页眉主导航</h2>
-                <label className="adm-toggle-row cursor-pointer">
-                  <div>
-                    <div className="text-sm font-medium text-[var(--fg)]">显示「产品」下拉菜单</div>
-                    <div className="text-xs text-[var(--muted)]">包含短链接、文件分享、文本分享与个人主页四个核心入口。</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    disabled={!canEdit}
-                    checked={draft.header_nav.show_products_menu}
-                    onChange={(e) =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        header_nav: { ...prev.header_nav, show_products_menu: e.target.checked },
-                      }))
-                    }
-                    className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
-                  />
-                </label>
-
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="登录按钮文案" required>
-                    {(props) => (
-                      <TextInput
-                        {...props}
-                        disabled={!canEdit}
-                        value={draft.header_nav.login_label}
-                        placeholder="登录"
-                        onChange={(e) =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            header_nav: { ...prev.header_nav, login_label: e.target.value },
-                          }))
-                        }
-                      />
-                    )}
-                  </Field>
-                  <Field label="注册按钮文案" required>
-                    {(props) => (
-                      <TextInput
-                        {...props}
-                        disabled={!canEdit}
-                        value={draft.header_nav.register_label}
-                        placeholder="免费开始"
-                        onChange={(e) =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            header_nav: { ...prev.header_nav, register_label: e.target.value },
-                          }))
-                        }
-                      />
-                    )}
-                  </Field>
-                </div>
-
-                <div className="space-y-2 border-t border-[var(--line)] pt-4">
-                  <div className="text-xs font-medium text-[var(--muted)]">主导航链接列表</div>
-                  <LinkListEditor
-                    idPrefix="header-link"
-                    items={draft.header_nav.links}
-                    canEdit={canEdit}
-                    addLabel="新增页眉链接"
-                    emptyHint="暂无主导航链接，点击下方按钮添加。"
-                    onChange={(next) =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        header_nav: { ...prev.header_nav, links: next },
-                      }))
-                    }
-                  />
-                </div>
+              <div className="adm-ledger flex flex-nowrap items-center gap-2 overflow-x-auto bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs">
+                {draft.header_nav.show_products_menu ? (
+                  <span className="shrink-0 whitespace-nowrap rounded bg-[var(--surface)] px-2.5 py-1 font-medium text-[var(--fg)]">产品 ▾</span>
+                ) : null}
+                {visibleHeaderLinks.map((item, idx) => (
+                  <span key={`preview-${idx}`} className="shrink-0 whitespace-nowrap rounded bg-[var(--surface)] px-2.5 py-1 text-[var(--fg)]">
+                    {item.label}
+                  </span>
+                ))}
+                <span className="ml-auto shrink-0 whitespace-nowrap rounded border border-[var(--line)] px-2.5 py-1 text-[var(--muted)]">
+                  {draft.header_nav.login_label || "登录"}
+                </span>
+                <span className="shrink-0 whitespace-nowrap rounded bg-[var(--brand)] px-2.5 py-1 font-medium text-white">
+                  {draft.header_nav.register_label || "免费开始"}
+                </span>
               </div>
+            </section>
 
-              {/* 3. 页脚基础信息与备案 */}
-              <div className="space-y-4 p-6">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">页脚文案与备案链接</h2>
-                <Field label="品牌副标语" optional>
-                  {(props) => (
-                    <TextInput
-                      {...props}
-                      disabled={!canEdit}
-                      value={draft.footer.tagline}
-                      placeholder="一个链接，分享网址、文件、文本和主页。"
-                      onChange={(e) =>
-                        setDraft((prev) => ({
-                          ...prev,
-                          footer: { ...prev.footer, tagline: e.target.value },
-                        }))
-                      }
-                    />
-                  )}
-                </Field>
-
-                <label className="adm-toggle-row cursor-pointer">
-                  <div>
-                    <div className="text-sm font-medium text-[var(--fg)]">展示服务状态徽章</div>
-                    <div className="text-xs text-[var(--muted)]">在页脚显示系统实时状态入口，可跳转至 /status。</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    disabled={!canEdit}
-                    checked={draft.footer.show_status_badge}
-                    onChange={(e) =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        footer: { ...prev.footer, show_status_badge: e.target.checked },
-                      }))
-                    }
-                    className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
-                  />
-                </label>
-
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="状态徽章文案" optional>
-                    {(props) => (
-                      <TextInput
-                        {...props}
-                        disabled={!canEdit || !draft.footer.show_status_badge}
-                        value={draft.footer.status_badge_label}
-                        placeholder="服务正常运行"
-                        onChange={(e) =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            footer: { ...prev.footer, status_badge_label: e.target.value },
-                          }))
-                        }
+            <form onSubmit={handleSave} noValidate>
+              <div className="adm-split-stack">
+                {/* 1. 站点运营模式与定价提示 */}
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="adm-split-title">站点运营模式与定价提示</h2>
+                      <StatusBadge
+                        tone={draft.site_mode === "live" ? "ok" : "warn"}
+                        label={draft.site_mode === "live" ? "正式运营版" : "公开预览版"}
                       />
-                    )}
-                  </Field>
-                  <Field label="版权文字" optional>
-                    {(props) => (
-                      <TextInput
-                        {...props}
-                        disabled={!canEdit}
-                        value={draft.footer.copyright_text}
-                        placeholder="© 2026 Linketic. 保留所有权利。"
-                        onChange={(e) =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            footer: { ...prev.footer, copyright_text: e.target.value },
-                          }))
-                        }
-                      />
-                    )}
-                  </Field>
-                </div>
-
-                <Field label="底部补充说明" optional help="留空则不展示额外说明行。">
-                  {(props) => (
-                    <TextArea
-                      {...props}
-                      rows={2}
-                      disabled={!canEdit}
-                      value={draft.footer.env_note}
-                      placeholder="例如：数据加密传输，支持中国内地与全球访问加速。"
-                      onChange={(e) =>
-                        setDraft((prev) => ({
-                          ...prev,
-                          footer: { ...prev.footer, env_note: e.target.value },
-                        }))
-                      }
-                    />
-                  )}
-                </Field>
-
-                <div className="space-y-3 border-t border-[var(--line)] pt-4">
-                  <Alert tone="info">
-                    备案号自动复用「基础与品牌」中填写的字段：ICP 备案号{" "}
-                    <strong className="text-[var(--fg)]">{draft.icp_number?.trim() || "暂未填写"}</strong>
-                    {" · "}公安联网备案{" "}
-                    <strong className="text-[var(--fg)]">{draft.public_security_beian?.trim() || "暂未填写"}</strong>
-                    。下方仅配置点击跳转链接。
-                  </Alert>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <Field label="ICP 备案链接" optional>
-                      {(props) => (
-                        <TextInput
-                          {...props}
-                          disabled={!canEdit}
-                          value={draft.footer.icp_link}
-                          placeholder="https://beian.miit.gov.cn/"
-                          onChange={(e) =>
-                            setDraft((prev) => ({
-                              ...prev,
-                              footer: { ...prev.footer, icp_link: e.target.value },
-                            }))
-                          }
-                        />
-                      )}
-                    </Field>
-                    <Field label="公安联网备案链接" optional>
-                      {(props) => (
-                        <TextInput
-                          {...props}
-                          disabled={!canEdit}
-                          value={draft.footer.public_security_url}
-                          placeholder="https://beian.mps.gov.cn/"
-                          onChange={(e) =>
-                            setDraft((prev) => ({
-                              ...prev,
-                              footer: { ...prev.footer, public_security_url: e.target.value },
-                            }))
-                          }
-                        />
-                      )}
-                    </Field>
-                  </div>
-                </div>
-              </div>
-
-              {/* 4. 页脚 3 列导航分组 */}
-              <div className="space-y-4 p-6">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-sm font-semibold text-[var(--fg)]">页脚导航分组</h2>
-                    <p className="mt-0.5 text-xs text-[var(--muted)]">建议维护 3 列分组，每组内支持增删改、排序与显隐控制。</p>
-                  </div>
-                  {canEdit ? (
-                    <Button size="sm" variant="secondary" onClick={addColumn}>
-                      <Icon name="create" size="inline" />
-                      <span>新增分组</span>
-                    </Button>
-                  ) : null}
-                </div>
-
-                {draft.footer.columns.length === 0 ? (
-                  <p className="rounded-[8px] border border-dashed border-[var(--line)] px-3 py-5 text-center text-xs text-[var(--muted)]">
-                    暂无页脚分组，点击右上角「新增分组」创建。
-                  </p>
-                ) : (
-                  <div className="divide-y divide-[var(--line)]">
-                    {draft.footer.columns.map((col, colIdx) => (
-                      <div
-                        key={`footer-col-${colIdx}`}
-                        className="space-y-3 py-4 first:pt-0 last:pb-0"
-                      >
-                        <div className="flex flex-wrap items-end justify-between gap-3">
-                          <div className="min-w-[200px] flex-1">
-                            <Field label={`第 ${colIdx + 1} 列分组标题`} required>
-                              {(props) => (
-                                <TextInput
-                                  {...props}
-                                  disabled={!canEdit}
-                                  value={col.title}
-                                  placeholder="例如 产品 / 支持 / 关于"
-                                  onChange={(e) => updateColumn(colIdx, { title: e.target.value })}
-                                />
-                              )}
-                            </Field>
-                          </div>
-                          {canEdit ? (
-                            <div className="flex items-center gap-1 pb-0.5">
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                disabled={colIdx === 0}
-                                aria-label={`上移分组 ${colIdx + 1}`}
-                                onClick={() => moveColumn(colIdx, -1)}
-                              >
-                                <ChevronUp size={14} aria-hidden="true" />
-                              </Button>
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                disabled={colIdx === draft.footer.columns.length - 1}
-                                aria-label={`下移分组 ${colIdx + 1}`}
-                                onClick={() => moveColumn(colIdx, 1)}
-                              >
-                                <ChevronDown size={14} aria-hidden="true" />
-                              </Button>
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                aria-label={`删除分组 ${colIdx + 1}`}
-                                onClick={() => removeColumn(colIdx)}
-                              >
-                                <Icon name="trash" size="inline" />
-                              </Button>
-                            </div>
-                          ) : null}
-                        </div>
-
-                        <LinkListEditor
-                          idPrefix={`footer-col-${colIdx}-link`}
-                          items={col.links}
-                          canEdit={canEdit}
-                          addLabel="新增此列链接"
-                          emptyHint="此分组暂无链接。"
-                          onChange={(next) => updateColumn(colIdx, { links: next })}
-                        />
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* 5. 页脚二维码预留位 */}
-              <div className="space-y-4 p-6">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <h2 className="text-sm font-semibold text-[var(--fg)]">页脚二维码预留位（最多 2 个）</h2>
-                    <p className="mt-0.5 text-xs text-[var(--muted)]">
-                      未上传二维码时不显示；上传 1 个显示 1 个；上传 2 个并排显示。图片上传/移除即时生效，标题与副标题随本页保存。
+                    </div>
+                    <p className="adm-split-desc">
+                      控制官网当前处于正式运营或公开预览状态，并可配置定价页顶部的补充提示徽章。
                     </p>
                   </div>
-                  <StatusBadge
-                    tone={uploadedQrCount > 0 ? "ok" : "neutral"}
-                    label={uploadedQrCount === 0 ? "当前隐藏（0/2）" : `已启用 ${uploadedQrCount}/2`}
-                  />
-                </div>
+                  <div className="adm-split-body">
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <Field label="站点运营模式" help="切换为正式运营版后将去除预览态提示语。">
+                        {(props) => (
+                          <Select
+                            {...props}
+                            disabled={!canEdit}
+                            value={draft.site_mode}
+                            onChange={(e) =>
+                              setDraft((prev) => ({
+                                ...prev,
+                                site_mode: e.target.value === "preview" ? "preview" : "live",
+                              }))
+                            }
+                          >
+                            <option value="live">正式运营版</option>
+                            <option value="preview">公开预览版</option>
+                          </Select>
+                        )}
+                      </Field>
+                      <Field label="定价页顶部提示语" optional help="留空则不展示额外提示徽章。">
+                        {(props) => (
+                          <TextInput
+                            {...props}
+                            disabled={!canEdit}
+                            value={draft.pricing_badge_text}
+                            placeholder="例如：支持支付宝与微信支付 · 年付享 8 折"
+                            onChange={(e) =>
+                              setDraft((prev) => ({ ...prev, pricing_badge_text: e.target.value }))
+                            }
+                          />
+                        )}
+                      </Field>
+                    </div>
+                  </div>
+                </section>
 
-                <div className="grid gap-6 md:grid-cols-2 md:divide-x md:divide-[var(--line)]">
-                  {FOOTER_QR_SLOTS.map((slot, idx) => {
-                    const meta = qrAssetMap.get(slot);
-                    const publicUrl =
-                      slot === "footer_qr_1"
-                        ? brandAssetsQuery.data?.brand_assets?.footer_qr_1_url
-                        : brandAssetsQuery.data?.brand_assets?.footer_qr_2_url;
-                    const entry = draft.footer.qr_codes.find((q) => q.slot === slot) ?? {
-                      slot,
-                      title: "",
-                      subtitle: "",
-                    };
-                    return (
-                      <div
-                        key={slot}
-                        className={`flex flex-col gap-3 ${idx > 0 ? "md:pl-6" : ""}`}
-                      >
-                        <BrandAssetSlotUploader
-                          slot={slot}
-                          meta={meta}
-                          previewUrl={publicUrl || meta?.url}
-                          canEdit={canEdit}
-                          compact
-                        />
-                        <div className="space-y-2.5 border-t border-[var(--line)] pt-3">
-                          <Field
-                            label={`展示标题（位 ${idx + 1}）`}
-                            optional
-                            help={`最多 24 字，当前 ${entry.title.length}/24`}
-                          >
-                            {(props) => (
-                              <TextInput
-                                {...props}
-                                maxLength={24}
-                                disabled={!canEdit}
-                                value={entry.title}
-                                placeholder={idx === 0 ? "如：微信公众号" : "如：客服微信"}
-                                onChange={(e) => updateQrCode(slot, { title: e.target.value })}
-                              />
-                            )}
-                          </Field>
-                          <Field
-                            label="副标题说明"
-                            optional
-                            help={`选填，最多 40 字，当前 ${(entry.subtitle ?? "").length}/40`}
-                          >
-                            {(props) => (
-                              <TextInput
-                                {...props}
-                                maxLength={40}
-                                disabled={!canEdit}
-                                value={entry.subtitle ?? ""}
-                                placeholder={idx === 0 ? "扫码关注最新动态" : "工作日 9:00–18:00"}
-                                onChange={(e) => updateQrCode(slot, { subtitle: e.target.value })}
-                              />
-                            )}
-                          </Field>
-                        </div>
+                {/* 2. 页眉主导航 */}
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <h2 className="adm-split-title">页眉主导航</h2>
+                    <p className="adm-split-desc">
+                      管理官网顶部的产品下拉菜单、登录与注册按钮文案，以及主导航链接排序与显隐。
+                    </p>
+                  </div>
+                  <div className="adm-split-body">
+                    <label className="adm-toggle-row cursor-pointer">
+                      <div>
+                        <div className="text-sm font-medium text-[var(--fg)]">显示「产品」下拉菜单</div>
+                        <div className="text-xs text-[var(--muted)]">包含短链接、文件分享、文本分享与个人主页四个核心入口。</div>
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
+                      <input
+                        type="checkbox"
+                        disabled={!canEdit}
+                        checked={draft.header_nav.show_products_menu}
+                        onChange={(e) =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            header_nav: { ...prev.header_nav, show_products_menu: e.target.checked },
+                          }))
+                        }
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                      />
+                    </label>
 
-              {/* 6. 页脚法律快捷链接 */}
-              <div className="space-y-4 p-6">
-                <div>
-                  <h2 className="text-sm font-semibold text-[var(--fg)]">页脚法律快捷链接</h2>
-                  <p className="mt-0.5 text-xs text-[var(--muted)]">展示在页脚底部备案行旁的快捷入口，如服务条款、隐私政策等。</p>
-                </div>
-                <LinkListEditor
-                  idPrefix="legal-link"
-                  items={draft.footer.legal_links}
-                  canEdit={canEdit}
-                  addLabel="新增法律快捷链接"
-                  emptyHint="暂无法律快捷链接。"
-                  onChange={(next) =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      footer: { ...prev.footer, legal_links: next },
-                    }))
-                  }
-                />
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <Field label="登录按钮文案" required>
+                        {(props) => (
+                          <TextInput
+                            {...props}
+                            disabled={!canEdit}
+                            value={draft.header_nav.login_label}
+                            placeholder="登录"
+                            onChange={(e) =>
+                              setDraft((prev) => ({
+                                ...prev,
+                                header_nav: { ...prev.header_nav, login_label: e.target.value },
+                              }))
+                            }
+                          />
+                        )}
+                      </Field>
+                      <Field label="注册按钮文案" required>
+                        {(props) => (
+                          <TextInput
+                            {...props}
+                            disabled={!canEdit}
+                            value={draft.header_nav.register_label}
+                            placeholder="免费开始"
+                            onChange={(e) =>
+                              setDraft((prev) => ({
+                                ...prev,
+                                header_nav: { ...prev.header_nav, register_label: e.target.value },
+                              }))
+                            }
+                          />
+                        )}
+                      </Field>
+                    </div>
+
+                    <div className="space-y-2 border-t border-[var(--line)] pt-4">
+                      <div className="text-xs font-medium text-[var(--muted)]">主导航链接列表</div>
+                      <LinkListEditor
+                        idPrefix="header-link"
+                        items={draft.header_nav.links}
+                        canEdit={canEdit}
+                        addLabel="新增页眉链接"
+                        emptyHint="暂无主导航链接，点击下方按钮添加。"
+                        onChange={(next) =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            header_nav: { ...prev.header_nav, links: next },
+                          }))
+                        }
+                      />
+                    </div>
+                  </div>
+                </section>
+
+                {/* 3. 页脚文案与备案链接 */}
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <h2 className="adm-split-title">页脚文案与备案链接</h2>
+                    <p className="adm-split-desc">
+                      设置品牌副标语、服务状态徽章、底部版权文字，以及复用自「基础与品牌」的备案号跳转链接。
+                    </p>
+                  </div>
+                  <div className="adm-split-body">
+                    <Field label="品牌副标语" optional>
+                      {(props) => (
+                        <TextInput
+                          {...props}
+                          disabled={!canEdit}
+                          value={draft.footer.tagline}
+                          placeholder="一个链接，分享网址、文件、文本和主页。"
+                          onChange={(e) =>
+                            setDraft((prev) => ({
+                              ...prev,
+                              footer: { ...prev.footer, tagline: e.target.value },
+                            }))
+                          }
+                        />
+                      )}
+                    </Field>
+
+                    <label className="adm-toggle-row cursor-pointer">
+                      <div>
+                        <div className="text-sm font-medium text-[var(--fg)]">展示服务状态徽章</div>
+                        <div className="text-xs text-[var(--muted)]">在页脚显示系统实时状态入口，可跳转至 /status。</div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        disabled={!canEdit}
+                        checked={draft.footer.show_status_badge}
+                        onChange={(e) =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            footer: { ...prev.footer, show_status_badge: e.target.checked },
+                          }))
+                        }
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                      />
+                    </label>
+
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <Field label="状态徽章文案" optional>
+                        {(props) => (
+                          <TextInput
+                            {...props}
+                            disabled={!canEdit || !draft.footer.show_status_badge}
+                            value={draft.footer.status_badge_label}
+                            placeholder="服务正常运行"
+                            onChange={(e) =>
+                              setDraft((prev) => ({
+                                ...prev,
+                                footer: { ...prev.footer, status_badge_label: e.target.value },
+                              }))
+                            }
+                          />
+                        )}
+                      </Field>
+                      <Field label="版权文字" optional>
+                        {(props) => (
+                          <TextInput
+                            {...props}
+                            disabled={!canEdit}
+                            value={draft.footer.copyright_text}
+                            placeholder="© 2026 Linketic. 保留所有权利。"
+                            onChange={(e) =>
+                              setDraft((prev) => ({
+                                ...prev,
+                                footer: { ...prev.footer, copyright_text: e.target.value },
+                              }))
+                            }
+                          />
+                        )}
+                      </Field>
+                    </div>
+
+                    <Field label="底部补充说明" optional help="留空则不展示额外说明行。">
+                      {(props) => (
+                        <TextArea
+                          {...props}
+                          rows={2}
+                          disabled={!canEdit}
+                          value={draft.footer.env_note}
+                          placeholder="例如：数据加密传输，支持中国内地与全球访问加速。"
+                          onChange={(e) =>
+                            setDraft((prev) => ({
+                              ...prev,
+                              footer: { ...prev.footer, env_note: e.target.value },
+                            }))
+                          }
+                        />
+                      )}
+                    </Field>
+
+                    <div className="space-y-3 border-t border-[var(--line)] pt-4">
+                      <Alert tone="info">
+                        备案号自动复用「基础与品牌」中填写的字段：ICP 备案号{" "}
+                        <strong className="text-[var(--fg)]">{draft.icp_number?.trim() || "暂未填写"}</strong>
+                        {" · "}公安联网备案{" "}
+                        <strong className="text-[var(--fg)]">{draft.public_security_beian?.trim() || "暂未填写"}</strong>
+                        。下方仅配置点击跳转链接。
+                      </Alert>
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <Field label="ICP 备案链接" optional>
+                          {(props) => (
+                            <TextInput
+                              {...props}
+                              disabled={!canEdit}
+                              value={draft.footer.icp_link}
+                              placeholder="https://beian.miit.gov.cn/"
+                              onChange={(e) =>
+                                setDraft((prev) => ({
+                                  ...prev,
+                                  footer: { ...prev.footer, icp_link: e.target.value },
+                                }))
+                              }
+                            />
+                          )}
+                        </Field>
+                        <Field label="公安联网备案链接" optional>
+                          {(props) => (
+                            <TextInput
+                              {...props}
+                              disabled={!canEdit}
+                              value={draft.footer.public_security_url}
+                              placeholder="https://beian.mps.gov.cn/"
+                              onChange={(e) =>
+                                setDraft((prev) => ({
+                                  ...prev,
+                                  footer: { ...prev.footer, public_security_url: e.target.value },
+                                }))
+                              }
+                            />
+                          )}
+                        </Field>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                {/* 4. 页脚 3 列导航分组 */}
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <h2 className="adm-split-title">页脚导航分组</h2>
+                    <p className="adm-split-desc">
+                      建议维护 3 列分组，每组内支持增删改、排序与显隐控制。
+                    </p>
+                    {canEdit ? (
+                      <div className="pt-2">
+                        <Button size="sm" variant="secondary" onClick={addColumn}>
+                          <Icon name="create" size="inline" />
+                          <span>新增分组</span>
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
+                  <div className="adm-split-body">
+                    {draft.footer.columns.length === 0 ? (
+                      <p className="border-y border-dashed border-[var(--line)] py-4 text-center text-xs text-[var(--muted)]">
+                        暂无页脚分组，点击左侧「新增分组」创建。
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-[var(--line)]">
+                        {draft.footer.columns.map((col, colIdx) => (
+                          <div
+                            key={`footer-col-${colIdx}`}
+                            className="space-y-3 py-4 first:pt-0 last:pb-0"
+                          >
+                            <div className="flex flex-wrap items-end justify-between gap-3">
+                              <div className="min-w-[200px] flex-1">
+                                <Field label={`第 ${colIdx + 1} 列分组标题`} required>
+                                  {(props) => (
+                                    <TextInput
+                                      {...props}
+                                      disabled={!canEdit}
+                                      value={col.title}
+                                      placeholder="例如 产品 / 支持 / 关于"
+                                      onChange={(e) => updateColumn(colIdx, { title: e.target.value })}
+                                    />
+                                  )}
+                                </Field>
+                              </div>
+                              {canEdit ? (
+                                <div className="flex items-center gap-1 pb-0.5">
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    disabled={colIdx === 0}
+                                    aria-label={`上移分组 ${colIdx + 1}`}
+                                    onClick={() => moveColumn(colIdx, -1)}
+                                  >
+                                    <ChevronUp size={14} aria-hidden="true" />
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    disabled={colIdx === draft.footer.columns.length - 1}
+                                    aria-label={`下移分组 ${colIdx + 1}`}
+                                    onClick={() => moveColumn(colIdx, 1)}
+                                  >
+                                    <ChevronDown size={14} aria-hidden="true" />
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    aria-label={`删除分组 ${colIdx + 1}`}
+                                    onClick={() => removeColumn(colIdx)}
+                                  >
+                                    <Icon name="trash" size="inline" />
+                                  </Button>
+                                </div>
+                              ) : null}
+                            </div>
+
+                            <LinkListEditor
+                              idPrefix={`footer-col-${colIdx}-link`}
+                              items={col.links}
+                              canEdit={canEdit}
+                              addLabel="新增此列链接"
+                              emptyHint="此分组暂无链接。"
+                              onChange={(next) => updateColumn(colIdx, { links: next })}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </section>
+
+                {/* 5. 页脚二维码预留位 */}
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="adm-split-title">页脚二维码预留位</h2>
+                      <StatusBadge
+                        tone={uploadedQrCount > 0 ? "ok" : "neutral"}
+                        label={uploadedQrCount === 0 ? "当前隐藏（0/2）" : `已启用 ${uploadedQrCount}/2`}
+                      />
+                    </div>
+                    <p className="adm-split-desc">
+                      最多 2 个；未上传时不显示，上传 1 个显示 1 个，上传 2 个并排显示。图片上传/移除即时生效，标题与副标题随本页保存。
+                    </p>
+                  </div>
+                  <div className="adm-split-body">
+                    <div className="grid gap-6 md:grid-cols-2 md:divide-x md:divide-[var(--line)]">
+                      {FOOTER_QR_SLOTS.map((slot, idx) => {
+                        const meta = qrAssetMap.get(slot);
+                        const publicUrl =
+                          slot === "footer_qr_1"
+                            ? brandAssetsQuery.data?.brand_assets?.footer_qr_1_url
+                            : brandAssetsQuery.data?.brand_assets?.footer_qr_2_url;
+                        const entry = draft.footer.qr_codes.find((q) => q.slot === slot) ?? {
+                          slot,
+                          title: "",
+                          subtitle: "",
+                        };
+                        return (
+                          <div
+                            key={slot}
+                            className={`flex flex-col gap-3 ${idx > 0 ? "md:pl-6" : ""}`}
+                          >
+                            <BrandAssetSlotUploader
+                              slot={slot}
+                              meta={meta}
+                              previewUrl={publicUrl || meta?.url}
+                              canEdit={canEdit}
+                              compact
+                            />
+                            <div className="space-y-2.5 border-t border-[var(--line)] pt-3">
+                              <Field
+                                label={`展示标题（位 ${idx + 1}）`}
+                                optional
+                                help={`最多 24 字，当前 ${entry.title.length}/24`}
+                              >
+                                {(props) => (
+                                  <TextInput
+                                    {...props}
+                                    maxLength={24}
+                                    disabled={!canEdit}
+                                    value={entry.title}
+                                    placeholder={idx === 0 ? "如：微信公众号" : "如：客服微信"}
+                                    onChange={(e) => updateQrCode(slot, { title: e.target.value })}
+                                  />
+                                )}
+                              </Field>
+                              <Field
+                                label="副标题说明"
+                                optional
+                                help={`选填，最多 40 字，当前 ${(entry.subtitle ?? "").length}/40`}
+                              >
+                                {(props) => (
+                                  <TextInput
+                                    {...props}
+                                    maxLength={40}
+                                    disabled={!canEdit}
+                                    value={entry.subtitle ?? ""}
+                                    placeholder={idx === 0 ? "扫码关注最新动态" : "工作日 9:00–18:00"}
+                                    onChange={(e) => updateQrCode(slot, { subtitle: e.target.value })}
+                                  />
+                                )}
+                              </Field>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </section>
+
+                {/* 6. 页脚法律快捷链接 */}
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <h2 className="adm-split-title">页脚法律快捷链接</h2>
+                    <p className="adm-split-desc">
+                      展示在页脚底部备案行旁的快捷入口，如服务条款、隐私政策等。
+                    </p>
+                  </div>
+                  <div className="adm-split-body">
+                    <LinkListEditor
+                      idPrefix="legal-link"
+                      items={draft.footer.legal_links}
+                      canEdit={canEdit}
+                      addLabel="新增法律快捷链接"
+                      emptyHint="暂无法律快捷链接。"
+                      onChange={(next) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          footer: { ...prev.footer, legal_links: next },
+                        }))
+                      }
+                    />
+                  </div>
+                </section>
               </div>
 
               {/* 底部保存栏 */}
-              <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] pt-5">
                 <span className="lk-tabular text-xs text-[var(--muted)]">
                   版本 v{draft.version ?? 1} · {formatUpdatedAt(draft.updated_at)}
                 </span>
@@ -1004,77 +1073,63 @@ export function SettingsNavigationPage() {
                   </div>
                 ) : null}
               </div>
-            </section>
+            </form>
 
-            {/* 右侧摘要栏 */}
-            <aside className="space-y-5">
-              <section className="adm-panel space-y-3 p-6">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">前台结构摘要</h2>
-                <dl className="divide-y divide-[var(--line)] text-xs">
-                  <div className="flex items-center justify-between py-2">
-                    <dt className="text-[var(--muted)]">站点模式</dt>
-                    <dd>
-                      <StatusBadge
-                        tone={draft.site_mode === "live" ? "ok" : "warn"}
-                        label={draft.site_mode === "live" ? "正式运营版" : "公开预览版"}
-                      />
-                    </dd>
+            {/* 7. 前台结构摘要 */}
+            <div className="adm-section-divider">
+              <div className="adm-split-stack">
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <h2 className="adm-split-title">前台结构摘要</h2>
+                    <p className="adm-split-desc">
+                      支持站内相对路径（如 <span className="lk-mono">/pricing</span>）及完整 <span className="lk-mono">https://</span> 外链。保存后官网公共元信息与导航栏自动同步。
+                    </p>
                   </div>
-                  <div className="flex items-center justify-between py-2">
-                    <dt className="text-[var(--muted)]">产品下拉菜单</dt>
-                    <dd className="text-[var(--fg)]">{draft.header_nav.show_products_menu ? "显示" : "隐藏"}</dd>
+                  <div className="adm-split-body">
+                    <dl className="adm-kv-list">
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">站点模式</dt>
+                        <dd>
+                          <StatusBadge
+                            tone={draft.site_mode === "live" ? "ok" : "warn"}
+                            label={draft.site_mode === "live" ? "正式运营版" : "公开预览版"}
+                          />
+                        </dd>
+                      </div>
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">产品下拉菜单</dt>
+                        <dd className="text-[var(--fg)]">{draft.header_nav.show_products_menu ? "显示" : "隐藏"}</dd>
+                      </div>
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">页眉可见链接</dt>
+                        <dd className="lk-tabular font-medium text-[var(--fg)]">{visibleHeaderLinks.length} 项</dd>
+                      </div>
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">页脚导航分组</dt>
+                        <dd className="lk-tabular font-medium text-[var(--fg)]">
+                          {draft.footer.columns.length} 列 / {totalFooterLinks} 项
+                        </dd>
+                      </div>
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">法律快捷链接</dt>
+                        <dd className="lk-tabular font-medium text-[var(--fg)]">{visibleLegalLinks} 项可见</dd>
+                      </div>
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">服务状态徽章</dt>
+                        <dd className="text-[var(--fg)]">{draft.footer.show_status_badge ? "显示" : "隐藏"}</dd>
+                      </div>
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">页脚二维码</dt>
+                        <dd className="lk-tabular font-medium text-[var(--fg)]">
+                          {uploadedQrCount === 0 ? "已隐藏（0/2）" : `展示 ${uploadedQrCount} 个`}
+                        </dd>
+                      </div>
+                    </dl>
                   </div>
-                  <div className="flex items-center justify-between py-2">
-                    <dt className="text-[var(--muted)]">页眉可见链接</dt>
-                    <dd className="lk-tabular font-medium text-[var(--fg)]">{visibleHeaderLinks.length} 项</dd>
-                  </div>
-                  <div className="flex items-center justify-between py-2">
-                    <dt className="text-[var(--muted)]">页脚导航分组</dt>
-                    <dd className="lk-tabular font-medium text-[var(--fg)]">
-                      {draft.footer.columns.length} 列 / {totalFooterLinks} 项
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between py-2">
-                    <dt className="text-[var(--muted)]">法律快捷链接</dt>
-                    <dd className="lk-tabular font-medium text-[var(--fg)]">{visibleLegalLinks} 项可见</dd>
-                  </div>
-                  <div className="flex items-center justify-between py-2">
-                    <dt className="text-[var(--muted)]">服务状态徽章</dt>
-                    <dd className="text-[var(--fg)]">{draft.footer.show_status_badge ? "显示" : "隐藏"}</dd>
-                  </div>
-                  <div className="flex items-center justify-between py-2">
-                    <dt className="text-[var(--muted)]">页脚二维码</dt>
-                    <dd className="lk-tabular font-medium text-[var(--fg)]">
-                      {uploadedQrCount === 0 ? "已隐藏（0/2）" : `展示 ${uploadedQrCount} 个`}
-                    </dd>
-                  </div>
-                </dl>
-              </section>
-
-              <section className="adm-panel space-y-3 p-6">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">页眉预览</h2>
-                <div className="flex flex-nowrap items-center gap-2 overflow-x-auto rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] p-3 text-xs">
-                  {draft.header_nav.show_products_menu ? (
-                    <span className="shrink-0 whitespace-nowrap rounded bg-[var(--surface)] px-2 py-1 font-medium text-[var(--fg)]">产品 ▾</span>
-                  ) : null}
-                  {visibleHeaderLinks.map((item, idx) => (
-                    <span key={`preview-${idx}`} className="shrink-0 whitespace-nowrap rounded bg-[var(--surface)] px-2 py-1 text-[var(--fg)]">
-                      {item.label}
-                    </span>
-                  ))}
-                  <span className="ml-auto shrink-0 whitespace-nowrap rounded border border-[var(--line)] px-2 py-1 text-[var(--muted)]">
-                    {draft.header_nav.login_label || "登录"}
-                  </span>
-                  <span className="shrink-0 whitespace-nowrap rounded bg-[var(--brand)] px-2 py-1 font-medium text-white">
-                    {draft.header_nav.register_label || "免费开始"}
-                  </span>
-                </div>
-                <p className="text-xs leading-relaxed text-[var(--muted)]">
-                  支持站内相对路径（如 <span className="lk-mono">/pricing</span>）及完整 <span className="lk-mono">https://</span> 外链。保存后官网公共元信息与导航栏自动同步。
-                </p>
-              </section>
-            </aside>
-          </form>
+                </section>
+              </div>
+            </div>
+          </div>
         )}
       </div>
 

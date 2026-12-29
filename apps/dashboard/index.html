@@ -26,6 +26,57 @@
         } catch (e) {}
       })();
     </script>
+    <style id="lk-brand-noflash">html[data-has-brand-logo="1"] .lk-brand-fallback{display:none!important}</style>
+    <script src="/brand-assets/bootstrap.js"></script>
+    <script>
+      (function () {
+        try {
+          var brand = window.__LINKETIC_BRAND__;
+          if (!brand || typeof brand !== "object") {
+            try {
+              var raw = window.localStorage.getItem("lk_brand_meta");
+              if (raw) {
+                var parsed = JSON.parse(raw);
+                if (parsed && typeof parsed === "object") {
+                  brand = parsed;
+                  window.__LINKETIC_BRAND__ = parsed;
+                }
+              }
+            } catch (e) {}
+          }
+          var assets = brand && brand.brand_assets && typeof brand.brand_assets === "object" ? brand.brand_assets : null;
+          if (!assets) return;
+          var safe = function (u) {
+            if (typeof u !== "string") return "";
+            var s = u.trim();
+            if (!s) return "";
+            if (s.charAt(0) === "/" && s.charAt(1) !== "/") return s;
+            if (/^https?:\/\//i.test(s)) return s;
+            return "";
+          };
+          var theme = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+          var lightLogo = safe(assets.logo_light_url);
+          var darkLogo = safe(assets.logo_dark_url);
+          var activeLogoUrl = theme === "dark" ? darkLogo || lightLogo : lightLogo;
+          if (activeLogoUrl) {
+            document.documentElement.setAttribute("data-has-brand-logo", "1");
+          }
+          var fav = safe(assets.favicon_url);
+          if (fav) {
+            var link = document.querySelector('link[rel="icon"]');
+            if (!link) {
+              link = document.createElement("link");
+              link.rel = "icon";
+              document.head.appendChild(link);
+            }
+            if (!/\.svg(?:$|\?)/i.test(fav)) {
+              link.removeAttribute("type");
+            }
+            link.setAttribute("href", fav);
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

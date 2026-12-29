@@ -1,5 +1,27 @@
 # 实施进度
 
+## 2026-12-30 · v1.4.0 全局大厂级 UI/UX 重塑、0ms 零闪烁品牌加载与十大节日专场重构（分支 `feat/v1.4.0-flagship-ui-ux-overhaul`，Schema `v15`）
+
+基于 `main`（`7e39f226b68ae2f55db070058a6136bc48a77d84`，Tag `v1.3.3`），`VERSION=1.4.0`，PostgreSQL `ExpectedSchema=15`（无新增数据库迁移，`v1.3.3 / v1.3.2 → v1.4.0` 可保留数据平滑升级）。
+
+- **0ms 零闪烁自定义 Logo（全端统一引导协议）**：
+  - 后端：`internal/staff/brand_assets_handlers.go` 的 `HandlePublicBrandAsset` 新增 `slot == "bootstrap.js"`（GET/HEAD），同步写入 `window.__LINKETIC_BRAND__`、`localStorage("lk_brand_meta")`、按主题匹配 `data-has-brand-logo="1"`、预加载与 favicon；`internal/staff/seo_geo_public.go` `InjectSEOIntoHTML` 幂等注入 `<style data-lk-brand-noflash>` 与 `<script data-lk-brand-ssr>`。
+  - 前端：`packages/ui`（`BrandAssetsContext` / `BrandMark`）与 `apps/{web,dashboard,admin}` 各自内置 `public/brand-assets/bootstrap.js` 兜底及首帧同步脚本，默认链条 `.lk-brand-fallback` 由 `html[data-has-brand-logo="1"]` 第 0 帧隐藏（`onError` 无痕回退），解决首屏与跨页切换闪烁问题。
+- **10 大节日氛围专场、1:1 骨架屏与无套娃 `/status` 开放台账**：
+  - 全面重做 10 套节日专场（元旦、春节、618、国庆节、双十一、黑色星期五、网络星期一、圣诞节、周年庆、限时特惠）：`PromoFestivalArtwork` 专属节气 SVG 矢量背景、高对比节日主按钮（WCAG AA `>= 4.5:1`）、44px 建筑倒计时条、连体 3 档价格矩阵与开放式双栏详情；同步升级 `internal/settings/promos.go`、`apps/web/src/lib/promos.ts` 与 `apps/admin/src/pages/PromosSettingsPage.tsx` 预设。
+  - `PromoPageSkeleton` 改为 1:1 真实间距 Hero/倒计时/3 列矩阵/双栏骨架屏；`/status` 重构为单层开放式 48 柱真实心跳采样台账（保留 `.gatus-card`、`5 / 5`、`正常`、`状态暂不可用` E2E 契约）。
+- **全局 UI/UX 去 AI 化、去「容器套容器」与 49 封商务信纸精修**：
+  - 设计系统 5.0（`packages/ui/src/styles/{tokens,components}.css`）与分屏认证舞台（`AuthPages.tsx`，保留极验 v4 `diffW === 0` 与 Google One Tap）；官网 36 页视觉与文案全面升级（清晰锐利首屏 `<h1>`、双层画框交互体验盒、4 列建筑能力导轨）；客户控制台与运营后台全面拆除 `.dash-panel` / `.adm-panel` 多层套娃，切换为开放式 `.dash-toolbar`/`.adm-toolbar`、左右分栏 `.dash-split-section`/`.adm-split-section`、细线台账 `.dash-ledger`/`.adm-ledger`；49 套邮件模板与 `product/mail/layout.{html,txt}` 去 AI 化精修。
+  - 全仓扫描确认面向用户文案零「你」（统一敬称「您」）、零尾随 `→`、仅 `.lk-skeleton::after` 流光层含 `will-change: transform`（零文字行/卡片悬浮模糊）；未触碰任何历史迁移 `001`–`015`、`go.mod`/`go.sum`/`pnpm-lock.yaml`/`package.json`/`contracts/openapi.yaml`/`ops/docker/Dockerfile`。
+- **独立四层实测验收（`qa-v140` 两轮裁决：`GO`，2026-12-30，修复提交 `f996744`）**：
+  - **层 1（隔离 PG 16 / Redis 7 / Mailpit，14 PASS / 0 FAIL / 0 SKIP）**：`001`–`015` 迁移至 `v15`、`qa/db-smoke.sql`、双次幂等 `cmd/seed`；`gofmt -d`（8 个改动 `.go` 文件 0 差异）、`go vet ./...`、`go build ./...`；5 组重点 Go 单测（`mail`/`settings`/`staff`/`billing`/`auth`，含 `bootstrap.js`、`InjectSEOIntoHTML` 与 49/49 Mailpit 实收邮件）；`qa/validate.py`（248 ops / 49 中文邮件）、`route_parity_check.mjs`（242/242）、`m0_static_audit.mjs`（0 阻断）、`rights-inventory.py`、`v123-fe-remediation.mjs`（14/14）、`v127-patch.mjs --all` 全过；21 份 `docs/operator/*.md` 已同步至 `V1.4.0 / Schema v15`，手册回归 `10/10 PASS`。
+  - **层 2 首轮审查（44 PASS / 2 FAIL P1 / 0 SKIP）与修复提交 `f996744`（6 文件 `+45/-53`）**：
+    1. **P1-1 React Hydration `#418`（上传自定义 Logo 时触发）**：在 `packages/ui/src/components/BrandAssetsContext.tsx` 新增 `deferBootstrapToEffect` + `useIsomorphicLayoutEffect`，`apps/web/src/components/SiteHeader.tsx` 启用并移除旧清理 effect；移除 `apps/web/src/layouts/BaseLayout.astro` 改动 island DOM 的内联脚本，改为 `<head>` CSS `--lk-boot-logo-url` 背景兜底，兼顾 0ms 零闪烁与零水合告警。
+    2. **P1-2 运营后台暗色邮件预览页脚白底**：在 `apps/admin/src/pages/SettingsContentPages.tsx` 为 `.lk-footer-wrap` 补齐暗色 `background-color: #0d0d10 !important` 与亮色 `#fafafa !important`。
+    3. **P2-1 无 S3 下 `/status` 误报琥珀告警**：在 `apps/web/src/components/StatusBoard.tsx` 仅将已配置服务计入健康总数、平均延迟与顶栏整体状态。
+    4. **P2-2 品牌资产槽位短哈希右侧微裁切**：在 `apps/admin/src/components/BrandAssetUploader.tsx` 补齐 `min-w-0`、`overflow-hidden pr-0.5` 与 `shrink-0 tabular-nums`。
+  - **层 2 R2 复验（9 PASS / 0 FAIL / 0 SKIP → `GO`）**：人工延迟引导 API 1500ms 后实测官网 `/`、`/pricing`、`/status`、`/promo/spring-festival` 及 MPA 跳转 `/` → `/pricing` 均为 `pageErrors=0`（React `#418` = 0）、`data-has-brand-logo="1"`、`visibleFallbacks=0`、真实 `<img>`（`naturalWidth=160`）0ms 直出；暗色邮件预览页脚 `rgb(13, 13, 16)`（链接对比度 `13.13:1`、辅助字 `7.57:1`）；无 S3 下 `/status` 绿色「全部核心服务运行正常」（`5 / 5`）；三槽位哈希 `#6d0ff9a2` / `#2582709c` / `#c41341e2` 零裁切。41 张高清截图已核验；临时 `lk-v140-*` 容器与网络全部销毁，宿主机 4 个 `openforum-*` 容器持续 healthy。
+
 ## 2026-12-29 · v1.3.3 全局 UI/UX 去 AI 化重修、极验 v4 根治与 49 套邮件信纸重写（分支 `fix/v1.3.3-global-ui-ux-deai-and-captcha`，Schema `v15`）
 
 基于 `main`（`374188d17acf48703ab6100fe8f7b1a4867aea08`，Tag `v1.3.2`），`VERSION=1.3.3`，PostgreSQL `ExpectedSchema=15`（无新增数据库迁移，`v1.3.2 → v1.3.3` 可保留数据平滑升级）。

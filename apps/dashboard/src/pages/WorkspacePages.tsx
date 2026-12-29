@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import {
   Alert,
   Button,
@@ -41,7 +41,7 @@ import {
 import { useAuth } from "../lib/auth";
 import { buildScopePrefix, useScope } from "../lib/scope";
 import { formatDateTime, formatRoleLabel } from "../lib/resourceStatus";
-import { formatJobStateZh } from "../lib/meta";
+import { formatJobStateZh, formatRegionZh } from "../lib/meta";
 import { formatAuditActorLabel, formatAuditEventLabel } from "../lib/auditLabels";
 
 export function MembersPage() {
@@ -90,7 +90,7 @@ export function MembersPage() {
   if (loading) {
     return (
       <DashboardShell title="成员与权限">
-        <div className="dash-panel p-5">
+        <div className="py-2">
           <ListSkeleton rows={4} showAvatar />
         </div>
       </DashboardShell>
@@ -100,7 +100,7 @@ export function MembersPage() {
   if (!user || !currentWs || !wid) {
     return (
       <DashboardShell title="成员与权限">
-        <div className="dash-panel p-8">
+        <div className="py-12">
           <EmptyState kind="forbidden" title="无权访问成员管理" />
         </div>
       </DashboardShell>
@@ -108,6 +108,8 @@ export function MembersPage() {
   }
 
   const canManage = currentWs.role === "owner" || currentWs.role === "admin";
+  const members = membersQuery.data ?? [];
+  const invitations = invitesQuery.data ?? [];
 
   const handleInvite = async (event: FormEvent) => {
     event.preventDefault();
@@ -125,149 +127,200 @@ export function MembersPage() {
 
   return (
     <DashboardShell title="成员与权限" subtitle={`${currentWs.name} · ${formatRoleLabel(currentWs.role)}`}>
-      <div className="space-y-6">
+      <div className="space-y-8">
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
 
         {canManage ? (
-          <section className="dash-panel space-y-4 p-6">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-base font-semibold text-[var(--fg)]">邀请新成员</h2>
-              {isSeatsFull ? (
-                <StatusBadge tone="warn" label="席位已满" reason={`当前套餐已达 ${seatUsage?.limit ?? 1} 人上限`} />
-              ) : null}
-            </div>
-            <form className="flex flex-wrap items-end gap-3" onSubmit={handleInvite}>
-              <div className="min-w-[220px] flex-1">
-                <Field label="成员邮箱" required>
-                  {(props) => (
-                    <TextInput
-                      {...props}
-                      type="email"
-                      disabled={isSeatsFull}
-                      placeholder={isSeatsFull ? "请先升级套餐以增加席位" : "colleague@example.com"}
-                      value={inviteEmail}
-                      onChange={(e) => setInviteEmail(e.target.value)}
+          <div className="dash-split-stack">
+            <section className="dash-split-section">
+              <div className="dash-split-aside">
+                <h2 className="dash-split-title">邀请新成员</h2>
+                <p className="dash-split-desc">
+                  通过邮箱邀请同事加入当前团队空间，邀请链接将在 7 天后自动失效。
+                </p>
+                {seatUsage ? (
+                  <p className="lk-tabular text-xs text-[var(--muted)]">
+                    当前席位：{seatUsage.used + seatUsage.reserved} /{" "}
+                    {typeof seatUsage.limit === "number" && seatUsage.limit > 0 ? seatUsage.limit : "不限"}
+                  </p>
+                ) : null}
+                {isSeatsFull ? (
+                  <div className="pt-1">
+                    <StatusBadge
+                      tone="warn"
+                      label="席位已满"
+                      reason={`当前套餐已达 ${seatUsage?.limit ?? 1} 人上限`}
                     />
-                  )}
-                </Field>
+                  </div>
+                ) : null}
               </div>
-              <div className="w-40">
-                <Field label="角色">
-                  {(props) => (
-                    <Select
-                      {...props}
-                      disabled={isSeatsFull}
-                      value={inviteRole}
-                      onChange={(e) => setInviteRole(e.target.value as "admin" | "member" | "viewer")}
-                    >
-                      {currentWs.role === "owner" ? <option value="admin">管理员</option> : null}
-                      <option value="member">成员</option>
-                      <option value="viewer">只读</option>
-                    </Select>
-                  )}
-                </Field>
+
+              <div className="dash-split-body">
+                <form className="flex flex-wrap items-end gap-3" onSubmit={handleInvite}>
+                  <div className="min-w-[220px] flex-1">
+                    <Field label="成员邮箱" required>
+                      {(props) => (
+                        <TextInput
+                          {...props}
+                          type="email"
+                          disabled={isSeatsFull}
+                          placeholder={isSeatsFull ? "请先升级套餐以增加席位" : "colleague@example.com"}
+                          value={inviteEmail}
+                          onChange={(e) => setInviteEmail(e.target.value)}
+                        />
+                      )}
+                    </Field>
+                  </div>
+                  <div className="w-full sm:w-40">
+                    <Field label="角色">
+                      {(props) => (
+                        <Select
+                          {...props}
+                          disabled={isSeatsFull}
+                          value={inviteRole}
+                          onChange={(e) => setInviteRole(e.target.value as "admin" | "member" | "viewer")}
+                        >
+                          {currentWs.role === "owner" ? <option value="admin">管理员</option> : null}
+                          <option value="member">成员</option>
+                          <option value="viewer">只读</option>
+                        </Select>
+                      )}
+                    </Field>
+                  </div>
+                  <Button type="submit" variant="primary" disabled={isSeatsFull}>
+                    {isSeatsFull ? "席位已满" : "发送邀请"}
+                  </Button>
+                </form>
               </div>
-              <Button type="submit" variant="primary" disabled={isSeatsFull}>
-                {isSeatsFull ? "席位已满" : "发送邀请"}
-              </Button>
-            </form>
-          </section>
+            </section>
+          </div>
         ) : null}
 
-        <section className="dash-panel overflow-hidden">
-          <div className="border-b border-[var(--line)] px-5 py-3.5">
-            <h2 className="text-base font-semibold text-[var(--fg)]">空间成员</h2>
+        <section className={canManage ? "dash-section-divider space-y-4" : "space-y-4"}>
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <h2 className="dash-split-title">空间成员</h2>
+              <p className="mt-1 text-xs text-[var(--muted)]">
+                共 <span className="lk-tabular font-medium text-[var(--fg)]">{members.length}</span> 位成员，管理员与所有者可调整成员角色。
+              </p>
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={membersQuery.isFetching}
+              onClick={() => void membersQuery.refetch()}
+            >
+              刷新
+            </Button>
           </div>
+
           {membersQuery.isError ? (
-            <div className="p-6">
+            <div className="py-8">
               <EmptyState kind="error" title="加载成员列表失败" description={formatApiError(membersQuery.error)} />
             </div>
           ) : membersQuery.isLoading ? (
-            <div className="p-4"><TableSkeleton rows={4} cols={4} /></div>
+            <TableSkeleton rows={4} cols={4} />
           ) : (
-            <div className="overflow-x-auto">
-            <table className="dash-table">
-              <thead>
-                <tr>
-                  <th>成员</th>
-                  <th>角色</th>
-                  <th>加入时间</th>
-                  <th className="text-right">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(membersQuery.data ?? []).map((m) => (
-                  <tr key={m.user_id}>
-                    <td className="font-medium text-[var(--fg)]">{m.name || m.user_id}</td>
-                    <td>
-                      <StatusBadge tone={m.role === "owner" ? "brand" : "neutral"} dot={false} label={formatRoleLabel(m.role)} />
-                    </td>
-                    <td className="lk-tabular text-xs text-[var(--muted)]">{formatDateTime(m.joined_at)}</td>
-                    <td className="whitespace-nowrap text-right">
-                      {canManage && m.role !== "owner" ? (
-                        <div className="inline-flex items-center gap-2">
-                          <div className="w-28">
-                            <Select
-                              compact
-                              aria-label={`调整 ${m.name} 的角色`}
-                              value={m.role}
-                              onChange={(e) => {
-                                const nextRole = e.target.value as "admin" | "member" | "viewer";
-                                void updateMemberRole(wid, m.user_id, nextRole)
-                                  .then(() => membersQuery.refetch())
-                                  .then(() => setMsg({ tone: "ok", text: "已更新成员角色。" }))
-                                  .catch((err) => setMsg({ tone: "danger", text: formatApiError(err) }));
-                              }}
-                            >
-                              {currentWs.role === "owner" ? <option value="admin">管理员</option> : null}
-                              <option value="member">成员</option>
-                              <option value="viewer">只读</option>
-                            </Select>
-                          </div>
-                          <Button variant="danger-ghost" size="sm" onClick={() => setRemoveTarget(m)}>
-                            移除
-                          </Button>
-                        </div>
-                      ) : (
-                        <span className="text-xs text-[var(--muted)]">
-                          {m.role === "owner" ? "所有者不可直接移除" : "—"}
-                        </span>
-                      )}
-                    </td>
+            <div className="dash-table-frame">
+              <table className="dash-table">
+                <thead>
+                  <tr>
+                    <th>成员</th>
+                    <th>角色</th>
+                    <th>加入时间</th>
+                    <th className="text-right">操作</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {members.map((m) => (
+                    <tr key={m.user_id}>
+                      <td className="font-medium text-[var(--fg)]">{m.name || m.user_id}</td>
+                      <td>
+                        <StatusBadge
+                          tone={m.role === "owner" ? "brand" : "neutral"}
+                          dot={false}
+                          label={formatRoleLabel(m.role)}
+                        />
+                      </td>
+                      <td className="lk-tabular whitespace-nowrap text-xs text-[var(--muted)]">
+                        {formatDateTime(m.joined_at)}
+                      </td>
+                      <td className="whitespace-nowrap text-right">
+                        {canManage && m.role !== "owner" ? (
+                          <div className="inline-flex items-center gap-2">
+                            <div className="w-28">
+                              <Select
+                                compact
+                                aria-label={`调整 ${m.name} 的角色`}
+                                value={m.role}
+                                onChange={(e) => {
+                                  const nextRole = e.target.value as "admin" | "member" | "viewer";
+                                  void updateMemberRole(wid, m.user_id, nextRole)
+                                    .then(() => membersQuery.refetch())
+                                    .then(() => setMsg({ tone: "ok", text: "已更新成员角色。" }))
+                                    .catch((err) => setMsg({ tone: "danger", text: formatApiError(err) }));
+                                }}
+                              >
+                                {currentWs.role === "owner" ? <option value="admin">管理员</option> : null}
+                                <option value="member">成员</option>
+                                <option value="viewer">只读</option>
+                              </Select>
+                            </div>
+                            <Button variant="danger-ghost" size="sm" onClick={() => setRemoveTarget(m)}>
+                              移除
+                            </Button>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-[var(--muted)]">
+                            {m.role === "owner" ? "所有者不可直接移除" : "—"}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </section>
 
-        <section className="dash-panel overflow-hidden">
-          <div className="border-b border-[var(--line)] px-5 py-3.5">
-            <h2 className="text-base font-semibold text-[var(--fg)]">待接受邀请（7 天有效）</h2>
+        <section className="dash-section-divider space-y-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <h2 className="dash-split-title">待接受邀请（7 天有效）</h2>
+              <p className="mt-1 text-xs text-[var(--muted)]">
+                已发出且尚未接受的邀请，可重发确认邮件或随时撤销。
+              </p>
+            </div>
+            <span className="lk-tabular text-xs text-[var(--muted)]">{invitations.length} 条记录</span>
           </div>
+
           {invitesQuery.isError ? (
-            <div className="p-6">
+            <div className="py-6">
               <EmptyState kind="error" title="加载邀请列表失败" description={formatApiError(invitesQuery.error)} />
             </div>
           ) : invitesQuery.isLoading ? (
-            <div className="p-4"><TableSkeleton rows={2} cols={3} /></div>
-          ) : (invitesQuery.data ?? []).length === 0 ? (
-            <p className="p-5 text-sm text-[var(--muted)]">当前没有待接受的邀请。</p>
+            <TableSkeleton rows={2} cols={3} />
+          ) : invitations.length === 0 ? (
+            <div className="dash-ledger py-6 text-sm text-[var(--muted)]">当前没有待接受的邀请。</div>
           ) : (
-            <ul className="divide-y divide-[var(--line)]">
-              {(invitesQuery.data ?? []).map((inv) => (
-                <li key={inv.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm">
-                  <div>
-                    <div className="font-medium text-[var(--fg)]">
-                      {inv.email} · {formatRoleLabel(inv.role)}
+            <ul className="dash-ledger divide-y divide-[var(--line)]">
+              {invitations.map((inv) => (
+                <li
+                  key={inv.id}
+                  className="dash-list-row flex flex-wrap items-center justify-between gap-3 px-1 py-3.5 text-sm"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="truncate font-medium text-[var(--fg)]">{inv.email}</span>
+                      <StatusBadge tone="neutral" dot={false} label={formatRoleLabel(inv.role)} />
                     </div>
                     <div className="lk-tabular text-xs text-[var(--muted)]">
                       过期时间：{formatDateTime(inv.expires_at)}
                     </div>
                   </div>
                   {canManage ? (
-                    <div className="flex gap-2">
+                    <div className="flex shrink-0 gap-2">
                       <Button
                         variant="secondary"
                         size="sm"
@@ -361,14 +414,32 @@ export function AcceptInvitePage() {
 
   return (
     <DashboardShell title="接受团队邀请" subtitle="请确认受邀邮箱与当前登录账号一致">
-      <div className="dash-panel max-w-lg space-y-4 p-6">
-        {error ? <Alert tone="danger">{error}</Alert> : null}
-        <p className="text-sm leading-relaxed text-[var(--muted)]">
-          请确认当前登录邮箱与受邀邮箱一致，点击下方按钮即可加入该团队空间。
-        </p>
-        <Button variant="primary" disabled={!token} pending={pending} loadingLabel="加入中…" onClick={() => void handleAccept()}>
-          确认加入团队空间
-        </Button>
+      <div className="dash-split-stack max-w-3xl">
+        <section className="dash-split-section">
+          <div className="dash-split-aside">
+            <h2 className="dash-split-title">加入团队空间</h2>
+            <p className="dash-split-desc">
+              系统将核验当前登录邮箱是否与受邀邮箱一致，加入后即可按分配角色访问空间资源。
+            </p>
+          </div>
+          <div className="dash-split-body">
+            {error ? <Alert tone="danger">{error}</Alert> : null}
+            <p className="text-sm leading-relaxed text-[var(--muted)]">
+              请确认您当前登录的邮箱与受邀邮箱一致，点击下方按钮即可加入该团队空间。
+            </p>
+            <div>
+              <Button
+                variant="primary"
+                disabled={!token}
+                pending={pending}
+                loadingLabel="加入中…"
+                onClick={() => void handleAccept()}
+              >
+                确认加入团队空间
+              </Button>
+            </div>
+          </div>
+        </section>
       </div>
     </DashboardShell>
   );
@@ -382,6 +453,7 @@ export function AuditPage() {
   const wid = currentWs?.id;
   const [cursor, setCursor] = useState<string | undefined>(undefined);
   const [stack, setStack] = useState<string[]>([]);
+  const [keyword, setKeyword] = useState("");
 
   useEffect(() => {
     setWorkspaceScope({ workspaceId: wid ?? null, workspaceSlug: slug });
@@ -393,37 +465,95 @@ export function AuditPage() {
     enabled: Boolean(user && wid),
   });
 
+  const items = auditQuery.data?.items ?? [];
+  const filteredItems = useMemo(() => {
+    const q = keyword.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter((a) => {
+      const eventZh = formatAuditEventLabel(a.event).toLowerCase();
+      const actorZh = formatAuditActorLabel(a.actor).toLowerCase();
+      return (
+        eventZh.includes(q) ||
+        a.event.toLowerCase().includes(q) ||
+        actorZh.includes(q) ||
+        (a.request_id ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [items, keyword]);
+
   if (!user || !currentWs) {
     return (
       <DashboardShell title="操作审计">
-        <div className="dash-panel p-8">
+        <div className="py-12">
           <EmptyState kind="forbidden" title="无权查看操作审计" />
         </div>
       </DashboardShell>
     );
   }
 
-  const items = auditQuery.data?.items ?? [];
-
   return (
     <DashboardShell title="操作审计" subtitle={`${currentWs.name} · 成员与资源操作记录`}>
       <SettingsSubtabs slug={currentWs.slug} />
-      <div className="dash-panel overflow-hidden">
+      <div className="space-y-5">
+        <div className="dash-toolbar">
+          <div className="flex flex-1 flex-wrap items-center gap-3 min-w-0">
+            <div className="w-full sm:w-72">
+              <TextInput
+                aria-label="筛选当前页审计记录"
+                placeholder="筛选本页事项、主体或请求编号…"
+                value={keyword}
+                onChange={(e) => setKeyword(e.target.value)}
+              />
+            </div>
+            <span className="lk-tabular text-xs text-[var(--muted)]">
+              本页共 {filteredItems.length} / {items.length} 条
+            </span>
+            {keyword.trim() ? (
+              <Button variant="ghost" size="sm" onClick={() => setKeyword("")}>
+                清空
+              </Button>
+            ) : null}
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={auditQuery.isFetching}
+            onClick={() => void auditQuery.refetch()}
+          >
+            刷新记录
+          </Button>
+        </div>
+
         {auditQuery.isError ? (
-          <div className="p-8">
+          <div className="py-10">
             <EmptyState kind="forbidden" title="无法读取审计日志" description={formatApiError(auditQuery.error)} />
           </div>
         ) : auditQuery.isLoading ? (
-          <div className="p-4">
-            <TableSkeleton rows={6} cols={4} />
-          </div>
+          <TableSkeleton rows={6} cols={4} />
         ) : items.length === 0 ? (
-          <div className="p-8">
-            <EmptyState kind="empty" title="暂无审计记录" description="工作空间内的成员变更、资源操作与安全设置调整将自动记录于此。" />
+          <div className="py-10">
+            <EmptyState
+              kind="empty"
+              title="暂无审计记录"
+              description="工作空间内的成员变更、资源操作与安全设置调整将自动记录于此。"
+            />
+          </div>
+        ) : filteredItems.length === 0 ? (
+          <div className="py-10">
+            <EmptyState
+              kind="no-match"
+              title="当前页未匹配到审计记录"
+              description="请尝试调整筛选关键词，或切换上一页、下一页继续检索。"
+              action={
+                <Button variant="secondary" size="sm" onClick={() => setKeyword("")}>
+                  清空筛选
+                </Button>
+              }
+            />
           </div>
         ) : (
           <>
-            <div className="overflow-x-auto">
+            <div className="dash-table-frame">
               <table className="dash-table">
                 <thead>
                   <tr>
@@ -434,7 +564,7 @@ export function AuditPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {items.map((a) => (
+                  {filteredItems.map((a) => (
                     <tr key={a.id}>
                       <td className="lk-tabular whitespace-nowrap text-xs text-[var(--muted)]">
                         {formatDateTime(a.created_at)}
@@ -455,32 +585,38 @@ export function AuditPage() {
                 </tbody>
               </table>
             </div>
-            <div className="flex justify-end gap-2 border-t border-[var(--line)] px-4 py-3">
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={stack.length === 0}
-                onClick={() => {
-                  const prev = stack[stack.length - 1];
-                  setStack((s) => s.slice(0, -1));
-                  setCursor(prev);
-                }}
-              >
-                上一页
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={!auditQuery.data?.next_cursor}
-                onClick={() => {
-                  const next = auditQuery.data?.next_cursor;
-                  if (!next) return;
-                  setStack((s) => [...s, cursor ?? ""]);
-                  setCursor(next);
-                }}
-              >
-                下一页
-              </Button>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <span className="lk-tabular text-xs text-[var(--muted)]">第 {stack.length + 1} 页</span>
+              <div className="flex gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={stack.length === 0}
+                  onClick={() => {
+                    const prev = stack[stack.length - 1];
+                    setStack((s) => s.slice(0, -1));
+                    setCursor(prev);
+                    setKeyword("");
+                  }}
+                >
+                  上一页
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={!auditQuery.data?.next_cursor}
+                  onClick={() => {
+                    const next = auditQuery.data?.next_cursor;
+                    if (!next) return;
+                    setStack((s) => [...s, cursor ?? ""]);
+                    setCursor(next);
+                    setKeyword("");
+                  }}
+                >
+                  下一页
+                </Button>
+              </div>
             </div>
           </>
         )}
@@ -537,7 +673,7 @@ export function WorkspaceSettingsPage() {
     return (
       <DashboardShell title="空间设置">
         <SubtabsSkeleton count={2} className="mb-5" />
-        <div className="dash-panel max-w-4xl p-6">
+        <div className="max-w-4xl py-2">
           <FormSkeleton fields={3} />
         </div>
       </DashboardShell>
@@ -547,190 +683,288 @@ export function WorkspaceSettingsPage() {
   if (!user || !currentWs || !wid) {
     return (
       <DashboardShell title="空间设置">
-        <div className="dash-panel p-8">
+        <div className="py-12">
           <EmptyState kind="forbidden" title="无权访问空间设置" />
         </div>
       </DashboardShell>
     );
   }
 
+  const canEditBasics = currentWs.role === "owner" || currentWs.role === "admin";
+  const members = membersQuery.data ?? [];
+  const transferCandidates = members.filter((m) => m.role !== "owner");
+
   return (
     <DashboardShell title="空间设置" subtitle={currentWs.name}>
       <SettingsSubtabs slug={currentWs.slug} />
-      <div className="space-y-6">
+      <div className="space-y-4">
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
 
-        {currentWs.role === "owner" || currentWs.role === "admin" ? (
-          <section className="dash-panel space-y-3 p-6">
-            <h2 className="text-base font-semibold text-[var(--fg)]">基本信息</h2>
-            <Field label="空间名称" help={`当前路径标识：${currentWs.slug}（仅创建时指定）`}>
-              {(props) => (
-                <TextInput {...props} value={wsNameEdit} onChange={(e) => setWsNameEdit(e.target.value)} />
-              )}
-            </Field>
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={!wsNameEdit.trim()}
-              onClick={() =>
-                void runWithStepUp(async () => {
-                  await editWorkspace(wid, { name: wsNameEdit.trim() });
-                  await refreshAuth();
-                  setMsg({ tone: "ok", text: "空间名称已保存。" });
-                })
-              }
-            >
-              保存空间名称
-            </Button>
+        <div className="dash-split-stack">
+          {canEditBasics ? (
+            <section className="dash-split-section">
+              <div className="dash-split-aside">
+                <h2 className="dash-split-title">基本信息</h2>
+                <p className="dash-split-desc">
+                  修改工作空间的显示名称，变更将在导航栏与协作通知中即时生效。
+                </p>
+              </div>
+              <div className="dash-split-body max-w-xl">
+                <Field label="空间名称">
+                  {(props) => (
+                    <TextInput {...props} value={wsNameEdit} onChange={(e) => setWsNameEdit(e.target.value)} />
+                  )}
+                </Field>
+                <div>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={!wsNameEdit.trim()}
+                    onClick={() =>
+                      void runWithStepUp(async () => {
+                        await editWorkspace(wid, { name: wsNameEdit.trim() });
+                        await refreshAuth();
+                        setMsg({ tone: "ok", text: "空间名称已保存。" });
+                      })
+                    }
+                  >
+                    保存空间名称
+                  </Button>
+                </div>
+              </div>
+            </section>
+          ) : null}
+
+          <section className="dash-split-section">
+            <div className="dash-split-aside">
+              <h2 className="dash-split-title">空间标识与区域</h2>
+              <p className="dash-split-desc">
+                路径标识与数据驻留区域仅在创建时确定，用于路由地址、API 隔离与合规边界。
+              </p>
+            </div>
+            <div className="dash-split-body max-w-xl">
+              <dl className="dash-kv-list">
+                <div className="dash-kv-row">
+                  <dt className="text-[var(--muted)]">空间名称</dt>
+                  <dd className="font-medium text-[var(--fg)]">{currentWs.name}</dd>
+                </div>
+                <div className="dash-kv-row">
+                  <dt className="text-[var(--muted)]">路径标识</dt>
+                  <dd className="lk-mono text-xs font-medium text-[var(--fg)]">{currentWs.slug}</dd>
+                </div>
+                <div className="dash-kv-row">
+                  <dt className="text-[var(--muted)]">数据区域</dt>
+                  <dd className="font-medium text-[var(--fg)]">{formatRegionZh(currentWs.region)}</dd>
+                </div>
+                <div className="dash-kv-row">
+                  <dt className="text-[var(--muted)]">您的角色</dt>
+                  <dd>
+                    <StatusBadge
+                      tone={currentWs.role === "owner" ? "brand" : "neutral"}
+                      dot={false}
+                      label={formatRoleLabel(currentWs.role)}
+                    />
+                  </dd>
+                </div>
+              </dl>
+            </div>
           </section>
-        ) : null}
 
-        <section className="dash-panel space-y-3 p-6">
-          <h2 className="text-base font-semibold text-[var(--fg)]">新建团队空间</h2>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="团队名称">
-              {(props) => (
-                <TextInput {...props} value={newTeamName} onChange={(e) => setNewTeamName(e.target.value)} placeholder="例如：市场增长团队" />
-              )}
-            </Field>
-            <Field label="空间路径标识">
-              {(props) => (
-                <TextInput {...props} value={newTeamSlug} onChange={(e) => setNewTeamSlug(e.target.value)} placeholder="例如：growth-team" />
-              )}
-            </Field>
-          </div>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() =>
-              void runWithStepUp(async () => {
-                const ws = await createWorkspace(newTeamName.trim(), newTeamSlug.trim());
-                await refreshAuth();
-                await navigate({ to: "/w/$slug/resources", params: { slug: ws.slug } });
-              })
-            }
-          >
-            创建团队空间
-          </Button>
-        </section>
-
-        {currentWs.role === "owner" ? (
-          <>
-            {(membersQuery.data ?? []).length <= 1 ? (
-              <section className="dash-panel space-y-3 p-6">
-                <h2 className="text-base font-semibold text-[var(--fg)]">个人空间转为团队</h2>
-                <p className="text-xs text-[var(--muted)]">保留原空间 ID 与全部资源，并为您另建空个人空间。</p>
+          <section className="dash-split-section">
+            <div className="dash-split-aside">
+              <h2 className="dash-split-title">新建团队空间</h2>
+              <p className="dash-split-desc">
+                为不同业务线或客户项目创建独立协作空间，成员、配额与资源彼此隔离。
+              </p>
+            </div>
+            <div className="dash-split-body max-w-xl">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="团队名称">
+                  {(props) => (
+                    <TextInput
+                      {...props}
+                      value={newTeamName}
+                      onChange={(e) => setNewTeamName(e.target.value)}
+                      placeholder="例如：市场增长团队"
+                    />
+                  )}
+                </Field>
+                <Field label="空间路径标识">
+                  {(props) => (
+                    <TextInput
+                      {...props}
+                      value={newTeamSlug}
+                      onChange={(e) => setNewTeamSlug(e.target.value)}
+                      placeholder="例如：growth-team"
+                    />
+                  )}
+                </Field>
+              </div>
+              <div>
                 <Button
                   variant="secondary"
                   size="sm"
                   onClick={() =>
                     void runWithStepUp(async () => {
-                      const job = await convertWorkspaceToTeam(wid, currentWs.slug);
+                      const ws = await createWorkspace(newTeamName.trim(), newTeamSlug.trim());
                       await refreshAuth();
-                      setMsg({ tone: "ok", text: `已提交转换申请（${formatJobStateZh(job.state)}）。` });
+                      await navigate({ to: "/w/$slug/resources", params: { slug: ws.slug } });
                     })
                   }
                 >
-                  转为团队空间
+                  创建团队空间
                 </Button>
-              </section>
-            ) : null}
+              </div>
+            </div>
+          </section>
 
-            {(membersQuery.data ?? []).filter((m) => m.role !== "owner").length > 0 ? (
-            <section className="dash-panel space-y-3 p-6">
-              <h2 className="text-base font-semibold text-[var(--fg)]">双步移交所有权</h2>
-              <p className="text-xs text-[var(--muted)]">
-                移交需经对方接受确认后生效；移交完成后旧所有者签发的 API 密钥将自动撤销。
-              </p>
-              <Field label="接收方成员">
-                {(props) => {
-                  const candidates = (membersQuery.data ?? []).filter((m) => m.role !== "owner");
-                  return (
+          {currentWs.role === "owner" && members.length <= 1 ? (
+            <section className="dash-split-section">
+              <div className="dash-split-aside">
+                <h2 className="dash-split-title">个人空间转为团队</h2>
+                <p className="dash-split-desc">
+                  保留原空间 ID 与全部资源，并为您另建一个空的个人空间。
+                </p>
+              </div>
+              <div className="dash-split-body max-w-xl">
+                <p className="text-sm leading-relaxed text-[var(--muted)]">
+                  转换完成后，您可邀请同事协作管理当前空间内的短链、文件、主页与域名。
+                </p>
+                <div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() =>
+                      void runWithStepUp(async () => {
+                        const job = await convertWorkspaceToTeam(wid, currentWs.slug);
+                        await refreshAuth();
+                        setMsg({ tone: "ok", text: `已提交转换申请（${formatJobStateZh(job.state)}）。` });
+                      })
+                    }
+                  >
+                    转为团队空间
+                  </Button>
+                </div>
+              </div>
+            </section>
+          ) : null}
+
+          {currentWs.role === "owner" && transferCandidates.length > 0 ? (
+            <section className="dash-split-section">
+              <div className="dash-split-aside">
+                <h2 className="dash-split-title">双步移交所有权</h2>
+                <p className="dash-split-desc">
+                  移交需经对方接受确认后生效；移交完成后旧所有者签发的 API 密钥将自动撤销。
+                </p>
+              </div>
+              <div className="dash-split-body max-w-xl">
+                <Field label="接收方成员">
+                  {(props) => (
                     <Select
                       {...props}
                       value={transferUserId}
                       onChange={(e) => setTransferUserId(e.target.value)}
                     >
                       <option value="">请选择空间成员…</option>
-                      {candidates.map((m) => (
+                      {transferCandidates.map((m) => (
                         <option key={m.user_id} value={m.user_id}>
                           {m.name || m.user_id}（{formatRoleLabel(m.role)}）
                         </option>
                       ))}
                     </Select>
-                  );
-                }}
-              </Field>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() =>
-                  void runWithStepUp(async () => {
-                    await transferOwnership(wid, transferUserId.trim());
-                    setTransferUserId("");
-                    setMsg({ tone: "ok", text: "已发送所有权移交确认邮件。" });
-                  })
-                }
-              >
-                发起移交
-              </Button>
+                  )}
+                </Field>
+                <div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() =>
+                      void runWithStepUp(async () => {
+                        await transferOwnership(wid, transferUserId.trim());
+                        setTransferUserId("");
+                        setMsg({ tone: "ok", text: "已发送所有权移交确认邮件。" });
+                      })
+                    }
+                  >
+                    发起移交
+                  </Button>
+                </div>
+              </div>
             </section>
-            ) : null}
-          </>
-        ) : null}
+          ) : null}
 
-        <details className="dash-panel p-6">
-          <summary className="cursor-pointer select-none text-sm font-semibold text-[var(--fg)]">
-            接受所有权移交
-          </summary>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <div className="min-w-[200px] flex-1">
-              <TextInput
-                aria-label="移交确认令牌"
-                placeholder="输入邮件中的移交确认令牌"
-                value={transferToken}
-                onChange={(e) => setTransferToken(e.target.value)}
-              />
+          <section className="dash-split-section">
+            <div className="dash-split-aside">
+              <h2 className="dash-split-title">接受所有权移交</h2>
+              <p className="dash-split-desc">
+                若您收到其他所有者发起的移交确认邮件，请在此输入邮件中的确认令牌。
+              </p>
             </div>
-            <Button
-              variant="secondary"
-              disabled={!transferToken.trim()}
-              onClick={() =>
-                void runWithStepUp(async () => {
-                  await acceptOwnershipTransfer(wid, transferToken.trim());
-                  setTransferToken("");
-                  await refreshAuth();
-                  setMsg({ tone: "ok", text: "已接受空间所有权。" });
-                })
-              }
-            >
-              确认接受
-            </Button>
-          </div>
-        </details>
-
-        {currentWs.role === "owner" && (currentWs.tier !== "free" || (membersQuery.data ?? []).length > 1) ? (
-          <section className="dash-panel space-y-3 border-[var(--tone-red-border)] p-6">
-            <h2 className="text-base font-semibold text-[var(--tone-red-fg)]">危险操作：关闭团队空间</h2>
-            <p className="text-xs text-[var(--muted)]">
-              关闭前请先确认关联域名、计费订阅与文件影响。请输入空间标识 <code>{currentWs.slug}</code> 以确认。
-            </p>
-            <TextInput
-              aria-label="确认关闭空间标识"
-              placeholder={currentWs.slug}
-              value={confirmText}
-              onChange={(e) => setConfirmText(e.target.value)}
-            />
-            <Button
-              variant="danger-ghost"
-              size="sm"
-              disabled={confirmText.trim() !== currentWs.slug}
-              onClick={() => setCloseOpen(true)}
-            >
-              关闭此空间
-            </Button>
+            <div className="dash-split-body max-w-xl">
+              <details>
+                <summary className="cursor-pointer select-none text-sm font-medium text-[var(--brand)] hover:underline">
+                  展开填写移交确认令牌
+                </summary>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <div className="min-w-[200px] flex-1">
+                    <TextInput
+                      aria-label="移交确认令牌"
+                      placeholder="输入邮件中的移交确认令牌"
+                      value={transferToken}
+                      onChange={(e) => setTransferToken(e.target.value)}
+                    />
+                  </div>
+                  <Button
+                    variant="secondary"
+                    disabled={!transferToken.trim()}
+                    onClick={() =>
+                      void runWithStepUp(async () => {
+                        await acceptOwnershipTransfer(wid, transferToken.trim());
+                        setTransferToken("");
+                        await refreshAuth();
+                        setMsg({ tone: "ok", text: "已接受空间所有权。" });
+                      })
+                    }
+                  >
+                    确认接受
+                  </Button>
+                </div>
+              </details>
+            </div>
           </section>
-        ) : null}
+
+          {currentWs.role === "owner" && (currentWs.tier !== "free" || members.length > 1) ? (
+            <section className="dash-split-section">
+              <div className="dash-split-aside">
+                <h2 className="dash-split-title text-[var(--tone-red-fg)]">危险操作：关闭团队空间</h2>
+                <p className="dash-split-desc">
+                  关闭前请先确认关联域名、计费订阅与文件影响。提交后空间资源将进入停发与关闭流程。
+                </p>
+              </div>
+              <div className="dash-split-body max-w-xl">
+                <p className="text-xs leading-relaxed text-[var(--muted)]">
+                  请输入空间路径标识 <code className="lk-mono font-semibold text-[var(--fg)]">{currentWs.slug}</code> 以解锁关闭操作。
+                </p>
+                <TextInput
+                  aria-label="确认关闭空间标识"
+                  placeholder={currentWs.slug}
+                  value={confirmText}
+                  onChange={(e) => setConfirmText(e.target.value)}
+                />
+                <div>
+                  <Button
+                    variant="danger-ghost"
+                    size="sm"
+                    disabled={confirmText.trim() !== currentWs.slug}
+                    onClick={() => setCloseOpen(true)}
+                  >
+                    关闭此空间
+                  </Button>
+                </div>
+              </div>
+            </section>
+          ) : null}
+        </div>
       </div>
 
       <ConfirmDialog

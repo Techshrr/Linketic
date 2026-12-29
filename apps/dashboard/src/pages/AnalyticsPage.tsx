@@ -23,8 +23,8 @@ export function AnalyticsPage() {
   if (loading) {
     return (
       <DashboardShell title="数据分析">
-        <div className="space-y-5" role="status" aria-label="正在加载数据分析">
-          <div className="dash-panel flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+        <div className="space-y-6" role="status" aria-label="正在加载数据分析">
+          <div className="dash-toolbar">
             <div className="flex flex-wrap items-center gap-2.5">
               <Skeleton width={208} height={34} radius={9} />
               <Skeleton width={104} height={34} radius={8} />
@@ -45,7 +45,7 @@ export function AnalyticsPage() {
   if (!user || !currentWs || !wid) {
     return (
       <DashboardShell title="数据分析">
-        <div className="dash-panel p-8">
+        <div className="py-12">
           <EmptyState kind="forbidden" title="无权访问数据分析" />
         </div>
       </DashboardShell>

@@ -1,6 +1,7 @@
 package staff
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -12,6 +13,78 @@ import (
 	"github.com/linketic/linketic/internal/platform/logx"
 	"github.com/linketic/linketic/internal/settings"
 )
+
+// BrandBootstrapSlot 为零闪烁品牌引导脚本的公开虚拟槽位名。
+const BrandBootstrapSlot = "bootstrap.js"
+
+type brandBootstrapAssets struct {
+	LogoLightURL string `json:"logo_light_url"`
+	LogoDarkURL  string `json:"logo_dark_url"`
+	FaviconURL   string `json:"favicon_url"`
+	OGImageURL   string `json:"og_image_url"`
+	FooterQR1URL string `json:"footer_qr_1_url"`
+	FooterQR2URL string `json:"footer_qr_2_url"`
+}
+
+type brandBootstrapPayload struct {
+	BrandName   string               `json:"brand_name"`
+	BrandAssets brandBootstrapAssets `json:"brand_assets"`
+}
+
+func marshalBrandBootstrapJSON(brandName string, ba settings.BrandAssetsPublic) string {
+	payload := brandBootstrapPayload{
+		BrandName: nonEmptyStr(strings.TrimSpace(brandName), "Linketic"),
+		BrandAssets: brandBootstrapAssets{
+			LogoLightURL: strings.TrimSpace(ba.LogoLightURL),
+			LogoDarkURL:  strings.TrimSpace(ba.LogoDarkURL),
+			FaviconURL:   strings.TrimSpace(ba.FaviconURL),
+			OGImageURL:   strings.TrimSpace(ba.OGImageURL),
+			FooterQR1URL: strings.TrimSpace(ba.FooterQR1URL),
+			FooterQR2URL: strings.TrimSpace(ba.FooterQR2URL),
+		},
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return `{"brand_name":"Linketic","brand_assets":{"logo_light_url":"","logo_dark_url":"","favicon_url":"","og_image_url":"","footer_qr_1_url":"","footer_qr_2_url":""}}`
+	}
+	s := string(raw)
+	s = strings.ReplaceAll(s, "</", `<\/`)
+	s = strings.ReplaceAll(s, "\u2028", `\u2028`)
+	s = strings.ReplaceAll(s, "\u2029", `\u2029`)
+	return s
+}
+
+// buildBrandBootstrapJS 生成零闪烁品牌引导自包含 IIFE 脚本。
+// injectHeadLinks 为 true 时（/brand-assets/bootstrap.js）同时向 document.head 去重注入 Logo preload 与更新 favicon；
+// 为 false 时（SSR <script data-lk-brand-ssr>）复用同一同步状态逻辑，避免与 SSR 静态标签重复。
+func buildBrandBootstrapJS(brandName string, ba settings.BrandAssetsPublic, injectHeadLinks bool) string {
+	dataJSON := marshalBrandBootstrapJSON(brandName, ba)
+	var b strings.Builder
+	b.WriteString("(function(){var d=")
+	b.WriteString(dataJSON)
+	b.WriteString(`;window.__LINKETIC_BRAND__=d;try{localStorage.setItem("lk_brand_meta",JSON.stringify(d));}catch(e){}var r=document.documentElement;var ba=(d&&d.brand_assets)||{};var t=r?r.getAttribute("data-theme"):"";if(t!=="dark"&&t!=="light"){try{t=localStorage.getItem("linketic-theme")||"";}catch(e){t="";}}if(t!=="dark"&&t!=="light"){try{var m=document.cookie.match(/(?:^|;\s*)lk_theme=(dark|light)(?:;|$)/);t=m?m[1]:"";}catch(e){t="";}}if(t!=="dark"&&t!=="light"){try{t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}catch(e){t="light";}}var activeUrl=t==="dark"?(ba.logo_dark_url||ba.logo_light_url):ba.logo_light_url;if(activeUrl){if(r){r.setAttribute("data-has-brand-logo","1");}`)
+	if injectHeadLinks {
+		b.WriteString(`var h=document.head;if(h){var ls=h.getElementsByTagName("link"),dup=false;for(var i=0;i<ls.length;i++){if(ls[i].rel==="preload"&&ls[i].getAttribute("as")==="image"&&ls[i].getAttribute("href")===activeUrl){dup=true;break;}}if(!dup){var pl=document.createElement("link");pl.rel="preload";pl.as="image";pl.href=activeUrl;h.appendChild(pl);}}`)
+	}
+	b.WriteString(`}else if(r){r.removeAttribute("data-has-brand-logo");}`)
+	if injectHeadLinks {
+		b.WriteString(`if(ba.favicon_url&&document.head){var h2=document.head,ls2=h2.getElementsByTagName("link"),fav=null;for(var j=0;j<ls2.length;j++){var rl=(ls2[j].rel||"").toLowerCase();if(rl==="icon"||rl==="shortcut icon"){fav=ls2[j];break;}}if(fav){fav.removeAttribute("type");fav.setAttribute("href",ba.favicon_url);}else{fav=document.createElement("link");fav.rel="icon";fav.href=ba.favicon_url;h2.appendChild(fav);}}`)
+	}
+	b.WriteString("})();")
+	return b.String()
+}
+
+func writeBrandBootstrapJSResponse(w http.ResponseWriter, r *http.Request, brandName string, ba settings.BrandAssetsPublic) {
+	body := buildBrandBootstrapJS(brandName, ba, true)
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache, max-age=0, must-revalidate")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cross-Origin-Resource-Policy", "cross-origin")
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write([]byte(body))
+	}
+}
 
 // HandleListBrandAssets 处理 GET /api/v1/staff/settings/brand-assets。
 func (s *Service) HandleListBrandAssets(w http.ResponseWriter, r *http.Request) {
@@ -112,11 +185,22 @@ func (s *Service) HandleDeleteBrandAsset(w http.ResponseWriter, r *http.Request)
 
 // HandlePublicBrandAsset 处理公开读取 GET /api/v1/brand-assets/{slot} 与 GET /brand-assets/{slot}。
 func (s *Service) HandlePublicBrandAsset(w http.ResponseWriter, r *http.Request) {
+	slot := strings.TrimSpace(chi.URLParam(r, "slot"))
+	if slot == BrandBootstrapSlot {
+		brandName := nonEmptyStr(strings.TrimSpace(s.Config.BrandName), "Linketic")
+		var ba settings.BrandAssetsPublic
+		if s.Settings != nil {
+			g, _, _, _ := s.Settings.LoadGeneral(r.Context())
+			brandName = nonEmptyStr(strings.TrimSpace(g.BrandName), brandName)
+			ba = s.Settings.BuildBrandAssetsPublic(r.Context())
+		}
+		writeBrandBootstrapJSResponse(w, r, brandName, ba)
+		return
+	}
 	if s.Settings == nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	slot := strings.TrimSpace(chi.URLParam(r, "slot"))
 	if !settings.IsValidBrandAssetSlot(slot) {
 		httpapi.WriteNotFound(w, r)
 		return

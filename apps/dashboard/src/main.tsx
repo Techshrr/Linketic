@@ -24,17 +24,17 @@ const queryClient = new QueryClient({
 
 function BrandAssetsBridge({ children }: { children: ReactNode }) {
   const { meta } = useAuth();
+  const hasBrandPayload = Boolean(meta && (meta.brand_name || meta.brand_assets));
   return (
     <BrandAssetsProvider
       initialMeta={
-        meta
+        hasBrandPayload && meta
           ? {
               brand_name: meta.brand_name,
               brand_assets: meta.brand_assets,
             }
           : undefined
       }
-      disableAutoFetch={!meta}
     >
       {children}
     </BrandAssetsProvider>

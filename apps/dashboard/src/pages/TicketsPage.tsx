@@ -97,7 +97,7 @@ function commentAuthorLabel(c: CustomerTicketComment): string {
 
 function TicketDetailSkeleton() {
   return (
-    <div className="dash-panel p-6" aria-busy="true" aria-label="正在加载工单详情">
+    <div className="py-2" aria-busy="true" aria-label="正在加载工单详情">
       <DetailPanelSkeleton />
     </div>
   );
@@ -171,7 +171,7 @@ export function TicketsPage() {
   if (!user) {
     return (
       <DashboardShell title="工单支持">
-        <div className="dash-panel p-8">
+        <div className="py-12">
           <EmptyState
             kind="forbidden"
             title="请先登录查看工单支持"
@@ -270,6 +270,7 @@ export function TicketsPage() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
+  const hasFilters = Boolean(statusFilter || categoryFilter || keyword.trim());
   const selectedTicket = detailQuery.data ?? allItems.find((i) => i.id === selectedId) ?? null;
   const stepIndex = selectedTicket ? getStepIndex(selectedTicket.status) : 0;
 
@@ -282,7 +283,7 @@ export function TicketsPage() {
           <SupportSubtabs />
           <div className="flex w-full flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-[var(--muted)]">
-              处理进度同步邮件通知；如为资源误判复核，可切换上方「申诉记录」。
+              处理进度将同步通过邮件通知；如为资源误判复核，可切换上方「申诉记录」。
             </p>
             <Button
               variant={createOpen ? "secondary" : "primary"}
@@ -298,178 +299,139 @@ export function TicketsPage() {
       <div className="space-y-6">
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
 
-        {/* 新建工单表单（含下方真实提交 IP 提示） */}
+        {/* 新建工单：开放式左右分栏（无嵌套卡片外框） */}
         {createOpen ? (
-          <section className="dash-panel space-y-5 p-6">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <h2 className="text-base font-semibold text-[var(--fg)]">新建支持工单</h2>
-                <p className="mt-0.5 text-xs text-[var(--muted)]">
+          <div className="dash-split-stack border-b border-[var(--line)] pb-6">
+            <section className="dash-split-section">
+              <div className="dash-split-aside">
+                <h2 className="dash-split-title">新建支持工单</h2>
+                <p className="dash-split-desc">
                   工单内容仅您本人与平台授权支持团队可见，请勿填写账号密码、恢复码或 API 密钥等敏感凭证。
                 </p>
               </div>
-            </div>
+              <div className="dash-split-body">
+                <form className="space-y-4" onSubmit={handleCreate} noValidate>
+                  <div className="grid gap-4 sm:grid-cols-3">
+                    <Field label="工单分类" required>
+                      {(props) => (
+                        <Select
+                          {...props}
+                          value={category}
+                          onChange={(e) => setCategory(e.target.value as CustomerTicketCategory)}
+                        >
+                          {CATEGORY_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </Select>
+                      )}
+                    </Field>
 
-            <form className="space-y-4" onSubmit={handleCreate} noValidate>
-              <div className="grid gap-4 sm:grid-cols-3">
-                <Field label="工单分类" required>
-                  {(props) => (
-                    <Select
-                      {...props}
-                      value={category}
-                      onChange={(e) => setCategory(e.target.value as CustomerTicketCategory)}
-                    >
-                      {CATEGORY_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </Select>
-                  )}
-                </Field>
+                    <Field label="优先级" required>
+                      {(props) => (
+                        <Select
+                          {...props}
+                          value={priority}
+                          onChange={(e) => setPriority(e.target.value as TicketPriority)}
+                        >
+                          {PRIORITY_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </Select>
+                      )}
+                    </Field>
 
-                <Field label="优先级" required>
-                  {(props) => (
-                    <Select
-                      {...props}
-                      value={priority}
-                      onChange={(e) => setPriority(e.target.value as TicketPriority)}
-                    >
-                      {PRIORITY_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </Select>
-                  )}
-                </Field>
+                    <Field label="关联工作空间" optional>
+                      {(props) => (
+                        <Select
+                          {...props}
+                          value={workspaceId}
+                          onChange={(e) => setWorkspaceId(e.target.value)}
+                        >
+                          <option value="">不关联特定空间</option>
+                          {workspaces.map((ws) => (
+                            <option key={ws.id} value={ws.id}>
+                              {ws.name}（{formatRoleLabel(ws.role)}）
+                            </option>
+                          ))}
+                        </Select>
+                      )}
+                    </Field>
+                  </div>
 
-                <Field label="关联工作空间" optional>
-                  {(props) => (
-                    <Select
-                      {...props}
-                      value={workspaceId}
-                      onChange={(e) => setWorkspaceId(e.target.value)}
+                  <Field
+                    label="工单标题"
+                    required
+                    error={formErrors.title}
+                    help={`简明概括问题，2–120 字（当前 ${[...title.trim()].length}/120）`}
+                  >
+                    {(props) => (
+                      <TextInput
+                        {...props}
+                        maxLength={120}
+                        placeholder="例如：自定义域名 go.example.com DNS 校验未通过"
+                        value={title}
+                        onChange={(e) => {
+                          setTitle(e.target.value);
+                          if (formErrors.title) setFormErrors((p) => ({ ...p, title: undefined }));
+                        }}
+                      />
+                    )}
+                  </Field>
+
+                  <Field
+                    label="问题描述"
+                    required
+                    error={formErrors.description}
+                    help={`请描述复现步骤、相关资源/域名及报错信息，5–4000 字（当前 ${[...description.trim()].length}/4000）`}
+                  >
+                    {(props) => (
+                      <TextArea
+                        {...props}
+                        rows={5}
+                        maxLength={4000}
+                        placeholder="请详细说明遇到的问题、发生时间、期望结果以及相关请求编号（如有）…"
+                        value={description}
+                        onChange={(e) => {
+                          setDescription(e.target.value);
+                          if (formErrors.description) setFormErrors((p) => ({ ...p, description: undefined }));
+                        }}
+                      />
+                    )}
+                  </Field>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] pt-4">
+                    <Button type="submit" variant="primary" pending={submitting} loadingLabel="提交中…">
+                      提交工单
+                    </Button>
+                    <p
+                      className="text-xs text-[var(--muted)]"
+                      data-testid="ticket-client-ip"
                     >
-                      <option value="">不关联特定空间</option>
-                      {workspaces.map((ws) => (
-                        <option key={ws.id} value={ws.id}>
-                          {ws.name}（{formatRoleLabel(ws.role)}）
-                        </option>
-                      ))}
-                    </Select>
-                  )}
-                </Field>
+                      {ticketsQuery.isLoading ? (
+                        <Skeleton width={160} height={13} label="正在获取提交环境" />
+                      ) : (
+                        <>
+                          提交时将记录来源 IP
+                          {clientIp ? <code className="lk-mono ml-1 text-[11px]">{clientIp}</code> : null}
+                          ，仅用于安全排查。
+                        </>
+                      )}
+                    </p>
+                  </div>
+                </form>
               </div>
-
-              <Field
-                label="工单标题"
-                required
-                error={formErrors.title}
-                help={`简明概括问题，2–120 字（当前 ${[...title.trim()].length}/120）`}
-              >
-                {(props) => (
-                  <TextInput
-                    {...props}
-                    maxLength={120}
-                    placeholder="例如：自定义域名 go.example.com DNS 校验未通过"
-                    value={title}
-                    onChange={(e) => {
-                      setTitle(e.target.value);
-                      if (formErrors.title) setFormErrors((p) => ({ ...p, title: undefined }));
-                    }}
-                  />
-                )}
-              </Field>
-
-              <Field
-                label="问题描述"
-                required
-                error={formErrors.description}
-                help={`请描述复现步骤、相关资源/域名及报错信息，5–4000 字（当前 ${[...description.trim()].length}/4000）`}
-              >
-                {(props) => (
-                  <TextArea
-                    {...props}
-                    rows={5}
-                    maxLength={4000}
-                    placeholder="请详细说明遇到的问题、发生时间、期望结果以及相关请求编号（如有）…"
-                    value={description}
-                    onChange={(e) => {
-                      setDescription(e.target.value);
-                      if (formErrors.description) setFormErrors((p) => ({ ...p, description: undefined }));
-                    }}
-                  />
-                )}
-              </Field>
-
-              {/* 提交按钮 + 弱化的提交环境提示 */}
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] pt-4">
-                <Button type="submit" variant="primary" pending={submitting} loadingLabel="提交中…">
-                  提交工单
-                </Button>
-                <p
-                  className="text-xs text-[var(--muted)]"
-                  data-testid="ticket-client-ip"
-                >
-                  {ticketsQuery.isLoading ? (
-                    <Skeleton width={160} height={13} label="正在获取提交环境" />
-                  ) : (
-                    <>
-                      提交时将记录来源 IP
-                      {clientIp ? <code className="lk-mono ml-1 text-[11px]">{clientIp}</code> : null}
-                      ，仅用于安全排查。
-                    </>
-                  )}
-                </p>
-              </div>
-            </form>
-          </section>
+            </section>
+          </div>
         ) : null}
 
-        {/* 工单列表与详情双栏（1280px+ 双栏并排，窄桌面单栏堆叠防元信息挤贴） */}
-        <section className="grid gap-6 xl:grid-cols-[minmax(0,340px)_minmax(0,1fr)]">
-          {/* 左栏：筛选与工单列表 */}
-          <div className="dash-panel flex flex-col overflow-hidden xl:self-start">
-            <div className="space-y-3 border-b border-[var(--line)] p-4">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">
-                  我的工单
-                  {ticketsQuery.data ? (
-                    <span className="ml-1.5 font-normal text-[var(--muted)]">（{filteredItems.length}）</span>
-                  ) : null}
-                </h2>
-                <Button variant="ghost" size="sm" onClick={() => void ticketsQuery.refetch()}>
-                  刷新
-                </Button>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <Select
-                  compact
-                  aria-label="按状态筛选"
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
-                >
-                  {STATUS_FILTER_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </Select>
-                <Select
-                  compact
-                  aria-label="按分类筛选"
-                  value={categoryFilter}
-                  onChange={(e) => setCategoryFilter(e.target.value)}
-                >
-                  <option value="">全部分类</option>
-                  {CATEGORY_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </Select>
-              </div>
+        {/* 开放式筛选工具栏 */}
+        <div className="dash-toolbar">
+          <div className="flex flex-1 flex-wrap items-center gap-2.5 min-w-0">
+            <div className="w-full sm:w-56">
               <TextInput
                 aria-label="搜索工单"
                 placeholder="搜索工单号或标题…"
@@ -477,9 +439,74 @@ export function TicketsPage() {
                 onChange={(e) => setKeyword(e.target.value)}
               />
             </div>
+            <div className="w-[calc(50%-5px)] sm:w-32">
+              <Select
+                compact
+                aria-label="按状态筛选"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+              >
+                {STATUS_FILTER_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div className="w-[calc(50%-5px)] sm:w-32">
+              <Select
+                compact
+                aria-label="按分类筛选"
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+              >
+                <option value="">全部分类</option>
+                {CATEGORY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            {ticketsQuery.data ? (
+              <span className="lk-tabular text-xs text-[var(--muted)]">
+                共 {filteredItems.length} 条工单
+              </span>
+            ) : null}
+            {hasFilters ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setStatusFilter("");
+                  setCategoryFilter("");
+                  setKeyword("");
+                }}
+              >
+                清空筛选
+              </Button>
+            ) : null}
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={ticketsQuery.isFetching}
+            onClick={() => void ticketsQuery.refetch()}
+          >
+            刷新
+          </Button>
+        </div>
+
+        {/* 工单列表与详情双栏（开放主画布，单细线分隔） */}
+        <section className="grid gap-8 xl:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
+          {/* 左栏：开放式 divide-y 工单列表 */}
+          <div className="min-w-0 border-b border-[var(--line)] pb-6 xl:self-start xl:border-b-0 xl:border-r xl:pb-0 xl:pr-6">
+            <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">
+              我的工单
+            </h2>
 
             {ticketsQuery.isError ? (
-              <div className="p-6">
+              <div className="py-6">
                 <EmptyState
                   kind="error"
                   title="加载工单列表失败"
@@ -492,23 +519,21 @@ export function TicketsPage() {
                 />
               </div>
             ) : ticketsQuery.isLoading ? (
-              <div className="p-4">
-                <ListSkeleton rows={5} showAvatar={false} />
-              </div>
+              <ListSkeleton rows={5} showAvatar={false} />
             ) : filteredItems.length === 0 ? (
-              <div className="p-6">
+              <div className="py-6">
                 <EmptyState
-                  kind={statusFilter || categoryFilter || keyword ? "no-match" : "empty"}
-                  title={statusFilter || categoryFilter || keyword ? "未找到匹配工单" : "暂无历史工单"}
+                  kind={hasFilters ? "no-match" : "empty"}
+                  title={hasFilters ? "未找到匹配工单" : "暂无历史工单"}
                   description={
-                    statusFilter || categoryFilter || keyword
+                    hasFilters
                       ? "请尝试调整筛选条件或清空关键词。"
                       : "遇到使用问题时，可在上方提交新工单，支持团队将尽快跟进。"
                   }
                 />
               </div>
             ) : (
-              <ul className="divide-y divide-[var(--line)]">
+              <ul className="dash-ledger divide-y divide-[var(--line)]">
                 {filteredItems.map((item) => {
                   const st = STATUS_META[item.status] ?? {
                     label: item.status,
@@ -522,12 +547,18 @@ export function TicketsPage() {
                       <button
                         type="button"
                         onClick={() => setSelectedId(item.id)}
-                        className={`w-full space-y-2 p-4 text-left transition-colors duration-150 ${
+                        className={`dash-list-row relative w-full space-y-1.5 py-3.5 pl-3 pr-2 text-left ${
                           isActive
-                            ? "bg-[color-mix(in_srgb,var(--brand)_8%,transparent)]"
-                            : "hover:bg-[var(--surface-subtle)]"
+                            ? "bg-[color-mix(in_srgb,var(--brand)_6%,transparent)]"
+                            : ""
                         }`}
                       >
+                        {isActive ? (
+                          <span
+                            className="absolute bottom-2 left-0 top-2 w-[2px] rounded-full bg-[var(--brand)]"
+                            aria-hidden="true"
+                          />
+                        ) : null}
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="lk-mono text-xs text-[var(--muted)]">{item.ticket_no}</span>
                           <StatusBadge tone={st.tone} icon={st.icon} label={st.label} />
@@ -552,12 +583,12 @@ export function TicketsPage() {
             )}
           </div>
 
-          {/* 右栏：工单详情与公开沟通时间线 */}
+          {/* 右栏：开放式工单详情、kv 元信息与 divide-y 对话时间线 */}
           <div className="min-w-0">
             {selectedId && detailQuery.isLoading ? (
               <TicketDetailSkeleton />
             ) : selectedId && detailQuery.isError ? (
-              <div className="dash-panel p-8">
+              <div className="py-10">
                 <EmptyState
                   kind="error"
                   title="加载工单详情失败"
@@ -570,7 +601,7 @@ export function TicketsPage() {
                 />
               </div>
             ) : !selectedTicket ? (
-              <div className="dash-panel p-10">
+              <div className="py-12">
                 <EmptyState
                   kind="empty"
                   title="请选择或创建一张工单"
@@ -583,8 +614,8 @@ export function TicketsPage() {
                 />
               </div>
             ) : (
-              <article className="dash-panel space-y-6 p-6">
-                <header className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--line)] pb-4">
+              <article className="space-y-6">
+                <header className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
                       <span className="lk-mono font-medium">{selectedTicket.ticket_no}</span>
@@ -627,23 +658,23 @@ export function TicketsPage() {
                   })}
                 </ol>
 
-                {/* 元信息 */}
-                <dl className="grid grid-cols-1 gap-x-6 gap-y-3 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] p-4 text-xs sm:grid-cols-2 xl:grid-cols-3">
-                  <div className="min-w-0">
+                {/* 顶部元信息：开放式 .dash-kv-list */}
+                <dl className="dash-kv-list">
+                  <div className="dash-kv-row">
                     <dt className="text-[var(--muted)]">来源 IP</dt>
-                    <dd className="lk-mono mt-1 break-all font-medium text-[var(--fg)]">
+                    <dd className="lk-mono break-all font-medium text-[var(--fg)]">
                       {selectedTicket.created_ip || "未记录"}
                     </dd>
                   </div>
-                  <div className="min-w-0">
+                  <div className="dash-kv-row">
                     <dt className="text-[var(--muted)]">创建时间</dt>
-                    <dd className="lk-tabular mt-1 whitespace-nowrap font-medium text-[var(--fg)]">
+                    <dd className="lk-tabular font-medium text-[var(--fg)]">
                       {formatDateTime(selectedTicket.created_at)}
                     </dd>
                   </div>
-                  <div className="min-w-0">
+                  <div className="dash-kv-row">
                     <dt className="text-[var(--muted)]">最近更新</dt>
-                    <dd className="lk-tabular mt-1 whitespace-nowrap font-medium text-[var(--fg)]">
+                    <dd className="lk-tabular font-medium text-[var(--fg)]">
                       {formatDateTime(selectedTicket.updated_at)}
                     </dd>
                   </div>
@@ -657,29 +688,34 @@ export function TicketsPage() {
                   </div>
                 </section>
 
-                {/* 公开沟通时间线 */}
+                {/* 公开沟通时间线：开放式 divide-y 流，左竖线区分官方回复 */}
                 <section className="space-y-3 border-t border-[var(--line)] pt-5">
                   <h3 className="text-sm font-semibold text-[var(--fg)]">沟通与处理记录</h3>
                   {(selectedTicket.comments ?? []).length === 0 ? (
                     <p className="text-xs text-[var(--muted)]">暂无回复记录，支持团队处理后将在此与邮件通知您。</p>
                   ) : (
-                    <ul className="space-y-2.5">
+                    <ul className="dash-ledger divide-y divide-[var(--line)]">
                       {(selectedTicket.comments ?? []).map((c) => {
                         const isStaff = c.author_kind === "staff";
+                        const isSystem = c.author_kind === "system";
                         return (
                           <li
                             key={c.id}
-                            className={`space-y-1.5 text-sm ${
+                            className={`space-y-1.5 py-4 text-sm ${
                               isStaff
-                                ? "rounded-[var(--radius-control)] bg-[var(--brand-soft)] p-3.5"
-                                : "border-b border-[var(--line)] pb-3 last:border-b-0 last:pb-0"
+                                ? "border-l-2 border-l-[var(--brand)] bg-[color-mix(in_srgb,var(--brand)_4%,transparent)] pl-4 pr-2"
+                                : isSystem
+                                  ? "pl-1 text-[var(--muted)]"
+                                  : "pl-1"
                             }`}
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                              <span className="font-semibold text-[var(--fg)]">
-                                {commentAuthorLabel(c)}
+                              <span className="inline-flex items-center gap-2 font-semibold text-[var(--fg)]">
+                                <span>{commentAuthorLabel(c)}</span>
                                 {isStaff ? (
-                                  <span className="ml-1.5 font-normal text-[var(--brand)]">官方回复</span>
+                                  <StatusBadge tone="brand" dot={false} label="官方回复" />
+                                ) : isSystem ? (
+                                  <StatusBadge tone="neutral" dot={false} label="系统记录" />
                                 ) : null}
                               </span>
                               <span className="lk-tabular text-[var(--muted)]">
@@ -697,9 +733,9 @@ export function TicketsPage() {
                 </section>
 
                 {/* 追加回复 / 已关闭引导 */}
-                <section className="space-y-3 border-t border-[var(--line)] pt-5">
+                <section className="space-y-3 pt-1">
                   {selectedTicket.status === "closed" ? (
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-control)] bg-[var(--surface-subtle)] px-4 py-3 text-xs text-[var(--muted)]">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] pt-4 text-xs text-[var(--muted)]">
                       <span>工单已关闭，如需继续跟进可发起关联工单。</span>
                       <Button
                         variant="secondary"
