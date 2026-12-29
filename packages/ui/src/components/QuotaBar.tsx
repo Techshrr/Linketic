@@ -129,15 +129,23 @@ export function QuotaBar({
       </div>
 
       <div className="lk-quota-meta lk-tabular">
-        <span className="lk-quota-legend">
-          <span className="lk-quota-swatch lk-quota-swatch-used" aria-hidden="true" />
-          <span>已用：{fmt(safeUsed)}</span>
-        </span>
-        <span className="lk-quota-legend">
-          <span className="lk-quota-swatch lk-quota-swatch-reserved" aria-hidden="true" />
-          <span>预占：{fmt(safeReserved)}</span>
-        </span>
-        <span>{remainingText}</span>
+        {safeReserved > 0 ? (
+          <>
+            <span className="lk-quota-legend">
+              <span className="lk-quota-swatch lk-quota-swatch-used" aria-hidden="true" />
+              <span>已用 {fmt(safeUsed)}</span>
+            </span>
+            <span className="lk-quota-legend">
+              <span className="lk-quota-swatch lk-quota-swatch-reserved" aria-hidden="true" />
+              <span>预占 {fmt(safeReserved)}</span>
+            </span>
+            <span>{remainingText}</span>
+          </>
+        ) : (
+          <span>
+            已用 {fmt(safeUsed)} · {remainingText}
+          </span>
+        )}
         {isDisabled && total > 0 ? (
           <StatusBadge tone="danger" label="已超额" icon="danger" />
         ) : isDisabled ? (

@@ -181,6 +181,8 @@ export interface PasswordStrengthMeterProps {
   emailHint?: string;
   invalid?: boolean;
   hideReason?: boolean;
+  /** 空输入时是否仍展示空置强度条（默认 false：输入首字符后再展开，保持首屏紧凑） */
+  showWhenEmpty?: boolean;
   className?: string;
 }
 
@@ -190,8 +192,13 @@ export function PasswordStrengthMeter({
   emailHint,
   invalid = false,
   hideReason = false,
+  showWhenEmpty = false,
   className,
 }: PasswordStrengthMeterProps) {
+  if (!showWhenEmpty && password.length === 0 && !invalid) {
+    return null;
+  }
+
   const result = evaluatePasswordStrength(password, minLength, emailHint);
   const showWarningReason =
     !hideReason &&

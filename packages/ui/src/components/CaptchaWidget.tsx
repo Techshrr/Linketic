@@ -8,8 +8,7 @@ import {
   type CompositionEvent,
   type RefObject,
 } from "react";
-import { RotateCcw } from "lucide-react";
-import { Skeleton } from "./Skeleton";
+import { AlertCircle, RotateCcw } from "lucide-react";
 import { cn } from "../utils/cn";
 
 export type CaptchaProviderType =
@@ -146,6 +145,7 @@ type CaptchaWindow = Window & {
       product?: string;
       language?: string;
       nativeButton?: { width: string; height: string };
+      mask?: { outside?: boolean; bgColor?: string };
     },
     callback: (captchaObj: GeetestInstance) => void,
   ) => void;
@@ -775,16 +775,13 @@ export function CaptchaWidget({
           };
           readyTimeoutId = window.setTimeout(finishLoading, 10_000);
 
-          const measuredWidth = Math.min(
-            300,
-            Math.max(240, Math.floor(containerRef.current.getBoundingClientRect().width || 300)),
-          );
           win.initGeetest4(
             {
               captchaId: config.captchaId,
-              product: "float",
+              product: "popup",
               language: "zho",
-              nativeButton: { width: `${measuredWidth}px`, height: "44px" },
+              nativeButton: { width: "100%", height: "44px" },
+              mask: { outside: true, bgColor: "rgba(9, 9, 11, 0.45)" },
             },
             (captchaObj) => {
               if (cancelled || !containerRef.current) {
@@ -793,7 +790,7 @@ export function CaptchaWidget({
               }
               instance = captchaObj;
               geetestInstanceRef.current = captchaObj;
-              captchaObj.appendTo(containerRef.current);
+              // 必须在 appendTo 之前注册回调，避免脚本命中缓存同步就绪时丢失 onReady 导致卡在加载态
               if (typeof captchaObj.onReady === "function") {
                 captchaObj.onReady(() => {
                   finishLoading();
@@ -825,8 +822,9 @@ export function CaptchaWidget({
                 finishLoading();
                 hasVerifiedTokenRef.current = false;
                 onChangeRef.current(null, false);
-                setProviderError("验证服务异常，请点击重试。");
+                setProviderError("验证服务异常，请点击重试");
               });
+              captchaObj.appendTo(containerRef.current);
             },
           );
           cleanupWidget = () => {
@@ -848,7 +846,7 @@ export function CaptchaWidget({
         if (!cancelled) {
           hasVerifiedTokenRef.current = false;
           onChangeRef.current(null, false);
-          setProviderError("安全校验加载失败，请检查网络或点击重试。");
+          setProviderError("安全校验加载失败，请检查网络或点击重试");
         }
       } finally {
         if (!cancelled && !deferLoadingEnd) {
@@ -875,7 +873,10 @@ export function CaptchaWidget({
       <div className={cn("lk-captcha", className)} role="alert">
         <span className="lk-field-label">安全校验</span>
         <div className="lk-captcha-error-row">
-          <span className="lk-captcha-error">{configError}</span>
+          <span className="lk-field-error lk-captcha-error">
+            <AlertCircle size={14} strokeWidth={1.8} className="lk-icon" aria-hidden="true" />
+            <span>{configError.replace(/。$/, "")}</span>
+          </span>
           <button
             type="button"
             className="lk-captcha-refresh"
@@ -1034,8 +1035,9 @@ export function CaptchaWidget({
           </button>
         </div>
         {visibleError ? (
-          <p id={errorId} className="lk-captcha-error" role="alert">
-            {visibleError}
+          <p id={errorId} className="lk-field-error lk-captcha-error" role="alert">
+            <AlertCircle size={14} strokeWidth={1.8} className="lk-icon" aria-hidden="true" />
+            <span>{visibleError.replace(/。$/, "")}</span>
           </p>
         ) : null}
       </div>
@@ -1043,10 +1045,12 @@ export function CaptchaWidget({
   }
 
   // 第三方人机验证
+  const isGeetest = config.provider === "geetest";
   return (
     <div
       className={cn(
         "lk-captcha lk-captcha-locked",
+        isGeetest && "lk-captcha-locked--geetest",
         invalid && "lk-field-invalid",
         shaking && "lk-shake",
         className,
@@ -1072,25 +1076,35 @@ export function CaptchaWidget({
           </button>
         </div>
       ) : (
-        <div className="lk-captcha-mount-wrap">
+        <div
+          className={cn(
+            "lk-captcha-mount-wrap",
+            isGeetest && "lk-captcha-mount-wrap--geetest",
+          )}
+        >
           {providerLoading ? (
-            <Skeleton
-              className="lk-captcha-mount-skeleton"
-              height={64}
-              radius={8}
-              label="正在加载安全校验组件"
-            />
+            <div className="lk-captcha-loading-bar" role="status" aria-live="polite">
+              <span className="lk-spinner" aria-hidden="true" />
+              <span>正在加载安全校验…</span>
+            </div>
           ) : null}
           <div
             ref={containerRef}
-            className={cn("lk-captcha-mount", providerLoading && "lk-captcha-mount-pending")}
+            className={cn(
+              "lk-captcha-mount",
+              isGeetest && "lk-captcha-mount--geetest",
+              providerLoading && "lk-captcha-mount-pending",
+            )}
             aria-busy={providerLoading ? true : undefined}
           />
         </div>
       )}
       {providerError ? (
         <div className="lk-captcha-error-row" role="alert">
-          <span className="lk-captcha-error">{providerError}</span>
+          <span className="lk-field-error lk-captcha-error">
+            <AlertCircle size={14} strokeWidth={1.8} className="lk-icon" aria-hidden="true" />
+            <span>{providerError.replace(/。$/, "")}</span>
+          </span>
           <button
             type="button"
             className="lk-captcha-refresh"
@@ -1101,8 +1115,9 @@ export function CaptchaWidget({
           </button>
         </div>
       ) : invalid && error ? (
-        <p id={errorId} className="lk-captcha-error" role="alert">
-          {error}
+        <p id={errorId} className="lk-field-error lk-captcha-error" role="alert">
+          <AlertCircle size={14} strokeWidth={1.8} className="lk-icon" aria-hidden="true" />
+          <span>{error.replace(/。$/, "")}</span>
         </p>
       ) : null}
     </div>

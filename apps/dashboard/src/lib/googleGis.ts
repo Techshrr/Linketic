@@ -19,6 +19,7 @@ export interface GoogleGisInitConfig {
   callback: (resp: GoogleCredentialResponse) => void;
   auto_select?: boolean;
   cancel_on_tap_outside?: boolean;
+  prompt_parent_id?: string;
 }
 
 export interface GoogleTokenResponse {

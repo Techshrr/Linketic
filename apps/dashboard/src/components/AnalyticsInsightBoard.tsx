@@ -231,18 +231,22 @@ function BreakdownCard({
   emptyText = "暂无数据",
   barColor,
   dimKind = "generic",
+  headless = false,
 }: {
   title: string;
   items: InsightsShareBucket[];
   emptyText?: string;
   barColor?: string;
   dimKind?: "device" | "os" | "browser" | "generic";
+  headless?: boolean;
 }) {
   return (
-    <div className="dash-panel flex flex-col overflow-hidden">
-      <div className="border-b border-[var(--line)] px-4 py-3">
-        <h3 className="text-[13px] font-semibold text-[var(--fg)]">{title}</h3>
-      </div>
+    <div className={headless ? "flex flex-1 flex-col" : "dash-panel flex flex-col overflow-hidden"}>
+      {!headless ? (
+        <div className="border-b border-[var(--line)] px-4 py-3">
+          <h3 className="text-[13px] font-semibold text-[var(--fg)]">{title}</h3>
+        </div>
+      ) : null}
       {items.length === 0 ? (
         <div className="flex flex-1 items-center justify-center p-6 text-xs text-[var(--muted)]">
           {emptyText}
@@ -316,6 +320,8 @@ export function AnalyticsInsightBoard({
   const [selectedResourceId, setSelectedResourceId] = useState<string>("");
   const [includeBots, setIncludeBots] = useState(false);
   const [selectedCountryCode, setSelectedCountryCode] = useState<string | null>(null);
+  const [sourceTab, setSourceTab] = useState<"referer" | "utm">("referer");
+  const [envTab, setEnvTab] = useState<"device" | "os" | "browser">("device");
   // N04：维护最新查询终点时间戳，点击刷新或切换条件时严格推进 to，避免整日午夜截断导致请求窗口停滞
   const [refreshAtMs, setRefreshAtMs] = useState(() => Date.now());
   const bumpRefresh = () => setRefreshAtMs((prev) => Math.max(Date.now(), prev + 1));
@@ -482,6 +488,7 @@ export function AnalyticsInsightBoard({
 
           <div className="w-28">
             <Select
+              compact
               aria-label="统计粒度"
               value={interval}
               onChange={(e) => setIntervalMode(e.target.value as IntervalMode)}
@@ -495,6 +502,7 @@ export function AnalyticsInsightBoard({
           {!fixedResourceId ? (
             <div className="w-48">
               <Select
+                compact
                 aria-label="筛选资源"
                 value={selectedResourceId}
                 onChange={(e) => setSelectedResourceId(e.target.value)}
@@ -619,7 +627,7 @@ export function AnalyticsInsightBoard({
               <div className="lk-tabular text-[26px] font-semibold leading-tight tracking-tight text-[var(--fg)]">
                 {data.totals.clicks.toLocaleString()}
               </div>
-              <div className="text-[11.5px] text-[var(--muted)]">不含重复机器人抓取</div>
+              <div className="text-[11.5px] text-[var(--muted)]">已过滤常见爬虫</div>
             </div>
 
             <div className="lk-kpi-cell">
@@ -659,7 +667,7 @@ export function AnalyticsInsightBoard({
                 {formatBytes(data.totals.bytes)}
               </div>
               <div className="lk-tabular text-[11.5px] text-[var(--muted)]">
-                日独立访客之和 ≈ {data.totals.daily_uv_sum.toLocaleString()}
+                日去重访客累计 {data.totals.daily_uv_sum.toLocaleString()}
               </div>
             </div>
           </section>
@@ -733,24 +741,24 @@ export function AnalyticsInsightBoard({
                   })}
                 </div>
 
-                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="grid gap-x-6 gap-y-2.5 sm:grid-cols-2 lg:grid-cols-3">
                   {data.outcomes.map((o) => {
                     const meta = getOutcomeMeta(o.key, o.label);
                     return (
                       <div
                         key={o.key}
-                        className="flex items-center justify-between gap-2 rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)]/55 px-3 py-2 text-xs"
+                        className="flex items-center justify-between gap-2 border-b border-[var(--line)] py-2 text-xs last:border-b-0 sm:last:border-b"
                       >
                         <div className="flex min-w-0 items-center gap-2">
                           <span
-                            className="h-2.5 w-2.5 shrink-0 rounded-full"
+                            className="h-2 w-2 shrink-0 rounded-full"
                             style={{ backgroundColor: meta.color }}
                             aria-hidden="true"
                           />
                           <span className="truncate font-medium text-[var(--fg)]">{meta.label}</span>
                         </div>
                         <span className="lk-tabular shrink-0 text-[var(--muted)]">
-                          {o.count.toLocaleString()} ({formatSharePct(o.share)})
+                          {o.count.toLocaleString()}（{formatSharePct(o.share)}）
                         </span>
                       </div>
                     );
@@ -875,13 +883,86 @@ export function AnalyticsInsightBoard({
             )}
           </section>
 
-          {/* 多维占比矩阵：来源、UTM、设备、OS、浏览器 */}
-          <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
-            <BreakdownCard title="来源域名" items={data.referers} barColor="#2563eb" />
-            <BreakdownCard title="UTM 来源" items={data.utm_sources} barColor="#4f46e5" />
-            <BreakdownCard title="设备类型" items={data.devices} barColor="#0284c7" dimKind="device" />
-            <BreakdownCard title="操作系统" items={data.oses} barColor="#16a34a" dimKind="os" />
-            <BreakdownCard title="浏览器" items={data.browsers} barColor="#d97706" dimKind="browser" />
+          {/* 多维占比洞察：2 列宽幅 Tab 面板（流量来源 / 客户端环境） */}
+          <section className="grid gap-4 lg:grid-cols-2">
+            <div className="dash-panel flex flex-col overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-4 py-2.5">
+                <h3 className="text-[13px] font-semibold text-[var(--fg)]">流量来源</h3>
+                <div className="lk-segmented lk-segmented-sm" role="tablist" aria-label="流量来源维度">
+                  <button
+                    type="button"
+                    role="tab"
+                    className="lk-segmented-item"
+                    aria-selected={sourceTab === "referer"}
+                    data-active={sourceTab === "referer" ? "true" : undefined}
+                    onClick={() => setSourceTab("referer")}
+                  >
+                    来源域名
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    className="lk-segmented-item"
+                    aria-selected={sourceTab === "utm"}
+                    data-active={sourceTab === "utm" ? "true" : undefined}
+                    onClick={() => setSourceTab("utm")}
+                  >
+                    UTM 来源
+                  </button>
+                </div>
+              </div>
+              <BreakdownCard
+                title={sourceTab === "referer" ? "来源域名" : "UTM 来源"}
+                items={sourceTab === "referer" ? data.referers : data.utm_sources}
+                barColor={sourceTab === "referer" ? "#2563eb" : "#4f46e5"}
+                headless
+              />
+            </div>
+
+            <div className="dash-panel flex flex-col overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-4 py-2.5">
+                <h3 className="text-[13px] font-semibold text-[var(--fg)]">客户端环境</h3>
+                <div className="lk-segmented lk-segmented-sm" role="tablist" aria-label="客户端环境维度">
+                  <button
+                    type="button"
+                    role="tab"
+                    className="lk-segmented-item"
+                    aria-selected={envTab === "device"}
+                    data-active={envTab === "device" ? "true" : undefined}
+                    onClick={() => setEnvTab("device")}
+                  >
+                    设备
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    className="lk-segmented-item"
+                    aria-selected={envTab === "os"}
+                    data-active={envTab === "os" ? "true" : undefined}
+                    onClick={() => setEnvTab("os")}
+                  >
+                    系统
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    className="lk-segmented-item"
+                    aria-selected={envTab === "browser"}
+                    data-active={envTab === "browser" ? "true" : undefined}
+                    onClick={() => setEnvTab("browser")}
+                  >
+                    浏览器
+                  </button>
+                </div>
+              </div>
+              <BreakdownCard
+                title={envTab === "device" ? "设备类型" : envTab === "os" ? "操作系统" : "浏览器"}
+                items={envTab === "device" ? data.devices : envTab === "os" ? data.oses : data.browsers}
+                barColor={envTab === "device" ? "#0284c7" : envTab === "os" ? "#16a34a" : "#d97706"}
+                dimKind={envTab}
+                headless
+              />
+            </div>
           </section>
 
           {/* 热门资源榜（仅整空间模式显示） */}

@@ -216,7 +216,7 @@ export function TextPage() {
 
   return (
     <DashboardShell
-      title="文本与阅后即焚"
+      title="文本分享"
       subtitle={`${currentWs.name} · 加密文本与阅后即焚`}
     >
       <div className="space-y-6">
@@ -278,7 +278,7 @@ export function TextPage() {
           <form className="dash-panel space-y-4 p-6" onSubmit={handleSubmit} noValidate>
             {error ? <Alert tone="danger">{error}</Alert> : null}
 
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className={`grid gap-3 ${format === "code" ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
               <Field label="文本格式">
                 {(props) => (
                   <Select
@@ -440,7 +440,7 @@ export function TextPage() {
 
             <Button
               type="submit"
-              variant={burn ? "danger" : "primary"}
+              variant="primary"
               fullWidth
               disabled={!canWrite || overLimit}
               pending={submitting}

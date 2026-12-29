@@ -353,7 +353,7 @@ export function ResourceDetailPage() {
             </Button>
 
             {canEdit && resource.status === "active" ? (
-              <Button variant="danger" size="sm" leadingIcon="pause" onClick={() => setConfirmAction("pause")}>
+              <Button variant="danger-ghost" size="sm" leadingIcon="pause" onClick={() => setConfirmAction("pause")}>
                 暂停访问
               </Button>
             ) : null}
@@ -442,9 +442,6 @@ export function ResourceDetailPage() {
                 <div className="space-y-3">
                   <CopyField label="公开短网址" value={resource.short_url} helperText="状态已通过安全审核且处于启用中" />
                   <div className="flex flex-wrap gap-2">
-                    <Button variant="secondary" size="sm" leadingIcon="qr" onClick={() => setQrOpen(true)}>
-                      生成二维码
-                    </Button>
                     <a
                       href={resource.short_url}
                       target="_blank"
@@ -581,7 +578,7 @@ export function ResourceDetailPage() {
                       checked={keepOld}
                       onChange={(e) => setKeepOld(e.target.checked)}
                     />
-                    <span>保留旧地址作为跳转别名（取消勾选则将旧地址永久置为墓碑态，防抢占）</span>
+                    <span>保留旧地址作为跳转别名（取消勾选将停用旧地址并永久保留占位，防止被他人抢注）</span>
                   </label>
                   <Button type="submit" variant="secondary" pending={actionPending}>
                     更换地址

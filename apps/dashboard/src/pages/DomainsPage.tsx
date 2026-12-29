@@ -335,13 +335,13 @@ export function DomainsPage() {
                 支持 Unicode / IDNA 域名规范化；禁止绑定 IP、内网主机、平台保留域与通配符。
               </p>
             </div>
-            <form className="flex flex-wrap items-end gap-3" onSubmit={handleBind}>
-              <div className="min-w-[240px] flex-1">
-                <Field label="域名" required help="例如：go.example.com">
+            <form className="grid items-start gap-3 sm:grid-cols-[minmax(0,1fr)_160px_auto] sm:items-end" onSubmit={handleBind}>
+              <div className="min-w-0">
+                <Field label="域名" required>
                   {(props) => (
                     <TextInput
                       {...props}
-                      placeholder="go.example.com"
+                      placeholder="例如：go.example.com"
                       value={hostname}
                       disabled={quotaBlockedFree}
                       onChange={(e) => setHostname(e.target.value)}
@@ -349,7 +349,7 @@ export function DomainsPage() {
                   )}
                 </Field>
               </div>
-              <div className="w-40">
+              <div className="min-w-0">
                 <Field label="用途">
                   {(props) => (
                     <Select
@@ -418,7 +418,6 @@ export function DomainsPage() {
                   status={mapDomainStatus(d.state)}
                   statusReason={d.problem || undefined}
                   validUntil={d.valid_until ? formatDateTime(d.valid_until) : undefined}
-                  routingHint="支持 CNAME 指向目标主机，或使用根域 A 记录 / CNAME 展平（公网 IP 一致即通过校验）。"
                   records={mapDnsRecords(d)}
                   checking={checkingId === d.id}
                   checkDisabled={!canManage || d.state === "detaching" || d.state === "released"}
@@ -534,7 +533,7 @@ export function DomainsPage() {
                               >
                                 设置兜底跳转
                               </Button>
-                              <Button variant="danger" size="sm" onClick={() => setDetachTarget(d)}>
+                              <Button variant="danger-ghost" size="sm" onClick={() => setDetachTarget(d)}>
                                 解除绑定
                               </Button>
                             </>

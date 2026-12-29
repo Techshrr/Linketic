@@ -9,6 +9,8 @@ export {
   Bell,
   ChevronDown,
   ChevronUp,
+  Eye,
+  EyeOff,
   Info,
   Layers,
   Lock,
@@ -55,7 +57,13 @@ export {
   type PasswordStrengthResult,
 } from "./components/PasswordStrengthMeter";
 
-export { CopyField, type CopyFieldProps } from "./components/CopyField";
+export {
+  CopyField,
+  InlineCopyLink,
+  writeClipboard,
+  type CopyFieldProps,
+  type InlineCopyLinkProps,
+} from "./components/CopyField";
 
 export {
   StatusBadge,

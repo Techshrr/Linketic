@@ -8,6 +8,7 @@ import {
   DataTable,
   EmptyState,
   Icon,
+  InlineCopyLink,
   Select,
   StatusBadge,
   TableSkeleton,
@@ -333,7 +334,13 @@ export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageP
         </span>
       );
     }
-    return <CopyField value={item.short_url} copyLabel="复制" copiedLabel="已复制" className="w-full" />;
+    return (
+      <InlineCopyLink
+        value={item.short_url}
+        href={getEdgeTestUrl(item.slug, publicMeta) ?? item.short_url}
+        ariaLabel={`复制 ${item.slug} 短网址`}
+      />
+    );
   };
 
   const columns: DataTableColumn<ResourceItem>[] = [
@@ -356,7 +363,7 @@ export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageP
     {
       key: "short_url",
       header: "短网址",
-      render: (item) => <div className="min-w-[380px] max-w-[460px]">{renderCopyAction(item)}</div>,
+      render: (item) => <div className="min-w-[180px] max-w-[280px]">{renderCopyAction(item)}</div>,
     },
     {
       key: "status",
@@ -466,8 +473,7 @@ export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageP
           {/* 第一行：筛选状态提示与主操作按钮组，避免 1440px 下孤零零折行 */}
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex min-w-0 items-center gap-2 text-xs text-[var(--muted)]">
-              <span className="font-medium text-[var(--fg)]">筛选条件</span>
-              <span className="lk-tabular">本页 {items.length} 条</span>
+              <span className="font-medium text-[var(--fg)]">{isLinksMode ? "短链列表" : "资源列表"}</span>
               {hasFilters ? (
                 <button
                   type="button"

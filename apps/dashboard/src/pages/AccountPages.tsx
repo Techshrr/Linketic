@@ -12,6 +12,7 @@ import {
   ListSkeleton,
   PasswordInput,
   PasswordStrengthMeter,
+  Select,
   StatusBadge,
   SubtabsSkeleton,
   TextInput,
@@ -158,9 +159,9 @@ export function ProfilePage() {
     <RequireAuthGuard title="个人资料">
       <DashboardShell title="个人资料" subtitle="管理显示名称与偏好时区">
         <AccountSubtabs />
-        <div className="dash-panel max-w-4xl space-y-5 p-6">
+        <div className="dash-panel space-y-5 p-6">
           {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
-          <form className="space-y-4" onSubmit={onSubmit}>
+          <form className="max-w-xl space-y-4" onSubmit={onSubmit}>
             <Field label="当前邮箱" help="如需更换邮箱，请前往「安全与登录」">
               {(props) => <TextInput {...props} value={user?.email ?? ""} disabled />}
             </Field>
@@ -173,13 +174,36 @@ export function ProfilePage() {
                 />
               )}
             </Field>
-            <Field label="偏好时区" help="例如：Asia/Shanghai 或 UTC（统计报表窗口统一基于 UTC）">
+            <Field label="偏好时区" help="统计报表窗口统一采用 UTC 口径">
               {(props) => (
-                <TextInput
+                <Select
                   {...props}
                   value={timeZone}
                   onChange={(e) => setTimeZone(e.target.value)}
-                />
+                >
+                  <option value="Asia/Shanghai">Asia/Shanghai（中国标准时间 UTC+8）</option>
+                  <option value="Asia/Hong_Kong">Asia/Hong_Kong（香港时间 UTC+8）</option>
+                  <option value="Asia/Taipei">Asia/Taipei（台北时间 UTC+8）</option>
+                  <option value="Asia/Singapore">Asia/Singapore（新加坡时间 UTC+8）</option>
+                  <option value="Asia/Tokyo">Asia/Tokyo（东京时间 UTC+9）</option>
+                  <option value="UTC">UTC（协调世界时）</option>
+                  <option value="Europe/London">Europe/London（伦敦时间）</option>
+                  <option value="America/Los_Angeles">America/Los_Angeles（太平洋时间）</option>
+                  <option value="America/New_York">America/New_York（美国东部时间）</option>
+                  {![
+                    "Asia/Shanghai",
+                    "Asia/Hong_Kong",
+                    "Asia/Taipei",
+                    "Asia/Singapore",
+                    "Asia/Tokyo",
+                    "UTC",
+                    "Europe/London",
+                    "America/Los_Angeles",
+                    "America/New_York",
+                  ].includes(timeZone) && timeZone ? (
+                    <option value={timeZone}>{timeZone}</option>
+                  ) : null}
+                </Select>
               )}
             </Field>
             <Button type="submit" variant="primary" pending={pending} loadingLabel="保存中…">
@@ -350,7 +374,7 @@ export function SecurityPage() {
                 <h2 className="text-base font-semibold text-[var(--fg)]">已登录设备会话</h2>
                 <p className="text-xs text-[var(--muted)]">发现异常设备请立即撤销或退出所有设备</p>
               </div>
-              <Button variant="danger" size="sm" onClick={() => setLogoutAllOpen(true)}>
+              <Button variant="danger-ghost" size="sm" onClick={() => setLogoutAllOpen(true)}>
                 退出所有设备
               </Button>
             </div>
@@ -429,7 +453,7 @@ export function SecurityPage() {
                   轮换恢复码
                 </Button>
                 <Button
-                  variant="danger"
+                  variant="danger-ghost"
                   size="sm"
                   onClick={() =>
                     void runWithStepUp(async () => {
@@ -1010,7 +1034,7 @@ export function PrivacyPage() {
               <div className="min-w-0 flex-1 space-y-1">
                 <h2 className="text-base font-semibold text-[var(--fg)]">导出个人数据</h2>
                 <p className="text-sm leading-relaxed text-[var(--muted)]">
-                  异步打包个人资料、验证状态、安全活动、资源元数据及工单账单摘要为 UTF-8 JSON 压缩包，不包含团队私有数据、原始文件或敏感密钥。
+                  打包个人资料、账号验证状态、安全记录、资源元数据及工单账单摘要供下载保存，不包含团队私有数据、原始文件或密钥。
                 </p>
               </div>
               <Button
@@ -1122,7 +1146,7 @@ export function PrivacyPage() {
                         <div className="flex shrink-0 flex-wrap items-center gap-2">
                           {item.can_download ? (
                             <Button
-                              variant="primary"
+                              variant="secondary"
                               size="sm"
                               pending={isBusy}
                               loadingLabel="下载中…"
@@ -1183,12 +1207,12 @@ export function PrivacyPage() {
             </Button>
           </section>
 
-          <section className="dash-panel space-y-3 border-[var(--danger)] p-6">
-            <h2 className="text-base font-semibold text-[var(--danger)]">注销个人账号</h2>
+          <section className="dash-panel space-y-3 border-[var(--tone-red-border)] p-6">
+            <h2 className="text-base font-semibold text-[var(--tone-red-fg)]">注销个人账号</h2>
             <p className="text-sm text-[var(--muted)]">
               申请注销后账号将进入冷静期（期间可重新验证凭据撤销注销）。若您仍是某个团队空间的唯一所有者，须先移交所有权或关闭团队后才可注销。个人操作不会直接删除团队共享资产。
             </p>
-            <Button variant="danger" onClick={() => setCloseOpen(true)}>
+            <Button variant="danger-ghost" onClick={() => setCloseOpen(true)}>
               申请注销账号
             </Button>
           </section>

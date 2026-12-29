@@ -8,6 +8,7 @@ export type ButtonVariant =
   | "secondary"
   | "ghost"
   | "danger"
+  | "danger-ghost"
   | "aurora"
   | "bubble"
   | "outline-glow";

@@ -508,7 +508,8 @@
     transition:
       background-color 150ms var(--ease-out),
       border-color 150ms var(--ease-out),
-      box-shadow 150ms var(--ease-out);
+      box-shadow 150ms var(--ease-out),
+      transform 140ms var(--ease-out);
   }
 
   [data-theme="dark"] .dash-social-btn {
@@ -533,6 +534,21 @@
 
   .dash-social-btn:active:not(:disabled) {
     background: var(--surface-hover);
+    transform: scale(0.97);
+  }
+
+  .dash-onetap-anchor {
+    position: fixed;
+    top: 68px;
+    right: 20px;
+    z-index: 45;
+  }
+
+  @media (max-width: 639px) {
+    .dash-onetap-anchor {
+      top: 64px;
+      right: 12px;
+    }
   }
 
   .dash-social-btn:disabled {
@@ -864,6 +880,11 @@
   }
 
   /* -------- 收据详情打印 / 导出 PDF 样式 -------- */
+  @page {
+    size: A4;
+    margin: 16mm;
+  }
+
   @media print {
     :root,
     [data-theme="dark"],

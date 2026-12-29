@@ -147,12 +147,30 @@ export function formatAuditActorLabel(actor: string | null | undefined): string 
   if (lower === "system" || lower === "worker" || lower === "scheduler") {
     return "系统自动任务";
   }
+  if (lower.startsWith("system:")) {
+    const sub = lower.slice(7).trim();
+    const map: Record<string, string> = {
+      billing: "计费系统",
+      domain: "域名与证书服务",
+      mail: "邮件服务",
+      security: "安全风控",
+      cleanup: "定时清理",
+      quota: "配额引擎",
+      privacy: "隐私任务",
+    };
+    return map[sub] ? `系统（${map[sub]}）` : "系统自动任务";
+  }
   if (lower === "webhook" || lower === "stripe") {
     return "支付网关回调";
   }
   if (lower.startsWith("user:")) {
     const id = clean.slice(5).trim();
-    return id ? `空间成员（${id.slice(0, 8)}）` : "空间成员";
+    if (!id) return "空间成员";
+    if (id.includes("@")) {
+      const local = id.split("@")[0] || id;
+      return `空间成员（${local}）`;
+    }
+    return `空间成员（${id.slice(0, 8)}）`;
   }
   if (lower.startsWith("staff:")) {
     return "平台支持团队";

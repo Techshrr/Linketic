@@ -258,13 +258,15 @@ export function Toaster() {
 
 export type FeedbackSetter<T extends FeedbackMessage> = (
   value: T | null | ((prev: T | null) => T | null),
-  options?: { silent?: boolean },
+  options?: { silent?: boolean; inline?: boolean },
 ) => void;
 
 /**
- * 保留页面既有顶部 Alert 状态的同时，自动向全局右上角 Toaster 推送成功/失败悬浮提示。
+ * 统一的操作反馈状态 Hook：
+ * - 瞬时成功/信息提示默认仅向全局右上角 Toaster 推送，避免顶部 Alert 与 Toast 重复播报及布局跳动。
+ * - 警告/错误默认同时保留内联 Alert，便于用户持续核对与修复。
  * - 传入 null 仅清空内联状态，不弹出 Toast。
- * - 可通过第二个参数 `{ silent: true }` 仅更新内联提示。
+ * - 可通过 `{ silent: true }` 禁止弹 Toast，或 `{ inline: true/false }` 显式控制是否写入内联 Alert。
  */
 export function useFeedback<T extends FeedbackMessage = FeedbackMessage>(
   initial: T | null = null,
@@ -272,17 +274,23 @@ export function useFeedback<T extends FeedbackMessage = FeedbackMessage>(
   const [feedback, setFeedbackState] = useState<T | null>(initial);
 
   const setFeedback = useCallback<FeedbackSetter<T>>((value, options) => {
+    const resolveInline = (next: T | null): T | null => {
+      if (!next) return null;
+      if (options?.inline !== undefined) return options.inline ? next : null;
+      return next.tone === "ok" || next.tone === "info" ? null : next;
+    };
+
     if (typeof value === "function") {
       setFeedbackState((prev) => {
         const next = value(prev);
         if (next && !options?.silent && next.text.trim()) {
           showToast({ tone: next.tone, title: next.title, message: next.text });
         }
-        return next;
+        return resolveInline(next);
       });
       return;
     }
-    setFeedbackState(value);
+    setFeedbackState(resolveInline(value));
     if (value && !options?.silent && value.text.trim()) {
       showToast({ tone: value.tone, title: value.title, message: value.text });
     }

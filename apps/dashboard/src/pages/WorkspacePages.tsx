@@ -206,22 +206,25 @@ export function MembersPage() {
                     <td className="whitespace-nowrap text-right">
                       {canManage && m.role !== "owner" ? (
                         <div className="inline-flex items-center gap-2">
-                          <Select
-                            aria-label={`调整 ${m.name} 的角色`}
-                            value={m.role}
-                            onChange={(e) => {
-                              const nextRole = e.target.value as "admin" | "member" | "viewer";
-                              void updateMemberRole(wid, m.user_id, nextRole)
-                                .then(() => membersQuery.refetch())
-                                .then(() => setMsg({ tone: "ok", text: "已更新成员角色。" }))
-                                .catch((err) => setMsg({ tone: "danger", text: formatApiError(err) }));
-                            }}
-                          >
-                            {currentWs.role === "owner" ? <option value="admin">管理员</option> : null}
-                            <option value="member">成员</option>
-                            <option value="viewer">只读</option>
-                          </Select>
-                          <Button variant="danger" size="sm" onClick={() => setRemoveTarget(m)}>
+                          <div className="w-28">
+                            <Select
+                              compact
+                              aria-label={`调整 ${m.name} 的角色`}
+                              value={m.role}
+                              onChange={(e) => {
+                                const nextRole = e.target.value as "admin" | "member" | "viewer";
+                                void updateMemberRole(wid, m.user_id, nextRole)
+                                  .then(() => membersQuery.refetch())
+                                  .then(() => setMsg({ tone: "ok", text: "已更新成员角色。" }))
+                                  .catch((err) => setMsg({ tone: "danger", text: formatApiError(err) }));
+                              }}
+                            >
+                              {currentWs.role === "owner" ? <option value="admin">管理员</option> : null}
+                              <option value="member">成员</option>
+                              <option value="viewer">只读</option>
+                            </Select>
+                          </div>
+                          <Button variant="danger-ghost" size="sm" onClick={() => setRemoveTarget(m)}>
                             移除
                           </Button>
                         </div>
@@ -277,7 +280,7 @@ export function MembersPage() {
                         重发
                       </Button>
                       <Button
-                        variant="danger"
+                        variant="danger-ghost"
                         size="sm"
                         onClick={() =>
                           void revokeInvitation(wid, inv.id)
@@ -554,7 +557,7 @@ export function WorkspaceSettingsPage() {
   return (
     <DashboardShell title="空间设置" subtitle={currentWs.name}>
       <SettingsSubtabs slug={currentWs.slug} />
-      <div className="max-w-4xl space-y-6">
+      <div className="space-y-6">
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
 
         {currentWs.role === "owner" || currentWs.role === "admin" ? (
@@ -566,7 +569,7 @@ export function WorkspaceSettingsPage() {
               )}
             </Field>
             <Button
-              variant="secondary"
+              variant="primary"
               size="sm"
               disabled={!wsNameEdit.trim()}
               onClick={() =>
@@ -597,7 +600,7 @@ export function WorkspaceSettingsPage() {
             </Field>
           </div>
           <Button
-            variant="primary"
+            variant="secondary"
             size="sm"
             onClick={() =>
               void runWithStepUp(async () => {
@@ -613,23 +616,25 @@ export function WorkspaceSettingsPage() {
 
         {currentWs.role === "owner" ? (
           <>
-            <section className="dash-panel space-y-3 p-6">
-              <h2 className="text-base font-semibold text-[var(--fg)]">个人空间转为团队</h2>
-              <p className="text-xs text-[var(--muted)]">保留原空间 ID 与全部资源，并为您另建空个人空间。</p>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() =>
-                  void runWithStepUp(async () => {
-                    const job = await convertWorkspaceToTeam(wid, currentWs.slug);
-                    await refreshAuth();
-                    setMsg({ tone: "ok", text: `已提交转换申请（${formatJobStateZh(job.state)}）。` });
-                  })
-                }
-              >
-                转为团队空间
-              </Button>
-            </section>
+            {(membersQuery.data ?? []).length <= 1 ? (
+              <section className="dash-panel space-y-3 p-6">
+                <h2 className="text-base font-semibold text-[var(--fg)]">个人空间转为团队</h2>
+                <p className="text-xs text-[var(--muted)]">保留原空间 ID 与全部资源，并为您另建空个人空间。</p>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() =>
+                    void runWithStepUp(async () => {
+                      const job = await convertWorkspaceToTeam(wid, currentWs.slug);
+                      await refreshAuth();
+                      setMsg({ tone: "ok", text: `已提交转换申请（${formatJobStateZh(job.state)}）。` });
+                    })
+                  }
+                >
+                  转为团队空间
+                </Button>
+              </section>
+            ) : null}
 
             {(membersQuery.data ?? []).filter((m) => m.role !== "owner").length > 0 ? (
             <section className="dash-panel space-y-3 p-6">
@@ -674,9 +679,11 @@ export function WorkspaceSettingsPage() {
           </>
         ) : null}
 
-        <section className="dash-panel space-y-3 p-6">
-          <h2 className="text-base font-semibold text-[var(--fg)]">接受所有权移交</h2>
-          <div className="flex flex-wrap gap-2">
+        <details className="dash-panel p-6">
+          <summary className="cursor-pointer select-none text-sm font-semibold text-[var(--fg)]">
+            接受所有权移交
+          </summary>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
             <div className="min-w-[200px] flex-1">
               <TextInput
                 aria-label="移交确认令牌"
@@ -686,8 +693,8 @@ export function WorkspaceSettingsPage() {
               />
             </div>
             <Button
-              variant="primary"
-              size="sm"
+              variant="secondary"
+              disabled={!transferToken.trim()}
               onClick={() =>
                 void runWithStepUp(async () => {
                   await acceptOwnershipTransfer(wid, transferToken.trim());
@@ -700,11 +707,11 @@ export function WorkspaceSettingsPage() {
               确认接受
             </Button>
           </div>
-        </section>
+        </details>
 
         {currentWs.role === "owner" && (currentWs.tier !== "free" || (membersQuery.data ?? []).length > 1) ? (
-          <section className="dash-panel space-y-3 border-[var(--danger)] p-6">
-            <h2 className="text-base font-semibold text-[var(--danger)]">危险操作：关闭团队空间</h2>
+          <section className="dash-panel space-y-3 border-[var(--tone-red-border)] p-6">
+            <h2 className="text-base font-semibold text-[var(--tone-red-fg)]">危险操作：关闭团队空间</h2>
             <p className="text-xs text-[var(--muted)]">
               关闭前请先确认关联域名、计费订阅与文件影响。请输入空间标识 <code>{currentWs.slug}</code> 以确认。
             </p>
@@ -715,7 +722,7 @@ export function WorkspaceSettingsPage() {
               onChange={(e) => setConfirmText(e.target.value)}
             />
             <Button
-              variant="danger"
+              variant="danger-ghost"
               size="sm"
               disabled={confirmText.trim() !== currentWs.slug}
               onClick={() => setCloseOpen(true)}

@@ -576,7 +576,7 @@ export function FilesPage() {
                           <div className="inline-flex items-center gap-2">
                             <Button
                               size="sm"
-                              variant="primary"
+                              variant="secondary"
                               disabled={!canWrite || f.scan !== "clean"}
                               title={f.scan !== "clean" ? "仅扫描通过的文件可生成公开分享" : undefined}
                               onClick={() => void handleCreateShare(f)}
@@ -585,7 +585,7 @@ export function FilesPage() {
                             </Button>
                             <Button
                               size="sm"
-                              variant="danger"
+                              variant="danger-ghost"
                               disabled={!canWrite}
                               onClick={() => setPurgeTarget(f)}
                             >

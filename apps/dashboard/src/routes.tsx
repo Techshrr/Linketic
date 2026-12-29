@@ -61,7 +61,7 @@ import {
 import { getWorkspaceBill } from "./lib/apiM7";
 import { useAuth } from "./lib/auth";
 import { useScope } from "./lib/scope";
-import { formatDateTime, getResourceStatusMeta } from "./lib/resourceStatus";
+import { formatDateTime, formatRoleLabel, getResourceStatusMeta } from "./lib/resourceStatus";
 import {
   formatDecimalBytes,
   formatRegionZh,
@@ -356,7 +356,8 @@ function HomePage({ slug }: { slug?: string } = {}) {
               ) : null}
             </div>
             <p className="text-xs text-[var(--muted)]">
-              当前账号共有 {workspaces.length} 个可用工作空间，点击右侧按钮可快速创建分发资产或进入访问统计。
+              当前账号共有 {workspaces.length} 个工作空间
+              {activeWs ? ` · ${activeWs.name}（${formatRoleLabel(activeWs.role)}）` : ""}
             </p>
           </div>
 
@@ -501,7 +502,7 @@ function HomePage({ slug }: { slug?: string } = {}) {
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-5 py-3.5">
               <div>
                 <h2 className="text-sm font-semibold text-[var(--fg)]">近期资源资产</h2>
-                <p className="text-xs text-[var(--muted)]">点击条目直达详情配置跳转策略、访问密码与单链统计</p>
+                <p className="text-xs text-[var(--muted)]">最近更新的短链、文件、文本与个人主页</p>
               </div>
               {activeWs ? (
                 <div className="flex items-center gap-1">
@@ -1451,7 +1452,7 @@ function RegisterPage() {
           </Link>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-4">
           {planIntent ? (
             <Alert tone="info" title="已保留套餐选择（不会自动扣款）">
               完成注册并验证邮箱后，将前往工作空间账单页确认目标空间与最新核定价格，确认条款后才会发起支付。
@@ -1460,7 +1461,7 @@ function RegisterPage() {
 
           {notice ? <Alert tone="info">{notice}</Alert> : null}
 
-          <form className="space-y-3" onSubmit={onSubmit} noValidate>
+          <form className="space-y-4" onSubmit={onSubmit} noValidate>
           {policyError ? (
             <Alert tone="warn" title="加载法律版本失败">
               {policyError}
@@ -1592,7 +1593,7 @@ function RegisterPage() {
                     target="_blank"
                     rel="noopener noreferrer"
                     title={termsDoc ? `当前生效版本：${termsDoc.version}` : undefined}
-                    className="mx-1 font-medium text-[var(--accent-ink)] underline underline-offset-2"
+                    className="mx-1 font-medium text-[var(--brand)] underline underline-offset-2"
                     onClick={(e) => e.stopPropagation()}
                   >
                     服务条款
@@ -1603,7 +1604,7 @@ function RegisterPage() {
                     target="_blank"
                     rel="noopener noreferrer"
                     title={privacyDoc ? `当前生效版本：${privacyDoc.version}` : undefined}
-                    className="ml-1 font-medium text-[var(--accent-ink)] underline underline-offset-2"
+                    className="ml-1 font-medium text-[var(--brand)] underline underline-offset-2"
                     onClick={(e) => e.stopPropagation()}
                   >
                     隐私告知
@@ -1772,14 +1773,11 @@ function VerifyEmailPage() {
   return (
     <AuthLayout
       title="验证电子邮箱"
-      subtitle="点击下方按钮完成验证，避免邮件客户端自动预检导致链接失效。"
+      subtitle="请点击下方按钮完成验证并激活账号。"
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <Link to="/login" className="font-medium text-[var(--accent-ink)]">
+          <Link to="/login" className="font-medium text-[var(--brand)]">
             返回登录
-          </Link>
-          <Link to="/" className="text-[var(--muted)]">
-            返回控制台概览
           </Link>
         </div>
       }

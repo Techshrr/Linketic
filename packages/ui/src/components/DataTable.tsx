@@ -193,7 +193,9 @@ export function DataTable<T extends { id: string }>({
   };
 
   const showToolbar =
-    selectable || hideableColumns.length > 0 || Boolean(sortDescription) || Boolean(bulkResult);
+    currentSelectedIds.length > 0 ||
+    hideableColumns.length > 0 ||
+    Boolean(sortDescription);
   const showPagination = Boolean(onPrevPage || onNextPage || pageSummary);
 
   return (
@@ -204,7 +206,7 @@ export function DataTable<T extends { id: string }>({
             {currentSelectedIds.length > 0 ? (
               <div className="lk-table-bulk" role="region" aria-label="当前页批量操作栏">
                 <span className="lk-table-bulk-count lk-tabular">
-                  已选当前页 <strong>{currentSelectedIds.length}</strong> 项（不会默认跨页全选）
+                  已选当前页 <strong>{currentSelectedIds.length}</strong> 项
                 </span>
                 {renderBulkActions
                   ? renderBulkActions(currentSelectedIds, () => updateSelected(new Set()))
@@ -219,11 +221,7 @@ export function DataTable<T extends { id: string }>({
               </div>
             ) : sortDescription ? (
               <span className="lk-table-sort-note">{sortDescription}</span>
-            ) : (
-              <span className="lk-table-sort-note">
-                {selectable ? "勾选仅作用于当前页已选项。" : ""}
-              </span>
-            )}
+            ) : null}
           </div>
 
           {hideableColumns.length > 0 ? (

@@ -85,18 +85,11 @@ export function InboxPage() {
   return (
     <DashboardShell
       title="站内消息"
-      subtitle={unreadCount > 0 ? `审核结果、成员变更与平台通知 · ${unreadCount} 条未读` : "审核结果、成员变更与平台通知"}
+      subtitle="审核结果、成员变更与平台通知"
       actions={
         <div className="flex w-full flex-col gap-3">
           <SupportSubtabs unreadCount={unreadCount} />
-          <div className="flex w-full flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
-              <StatusBadge
-                tone={unreadCount > 0 ? "brand" : "neutral"}
-                dot={false}
-                label={unreadCount > 0 ? `${unreadCount} 条未读` : "全部已读"}
-              />
-            </div>
+          <div className="flex w-full flex-wrap items-center justify-end gap-2">
             <Button
               variant="secondary"
               size="sm"

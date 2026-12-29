@@ -18,9 +18,9 @@
   --glass-border: rgba(9, 9, 11, 0.08);
   --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
 
-  /* Inset Panel 工作台容器令牌 */
+  /* Inset Panel 工作台容器令牌（三层表面阶梯：#f4f4f5 -> #fafafa -> #ffffff） */
   --shell-bg: #f4f4f5;
-  --shell-panel-bg: #ffffff;
+  --shell-panel-bg: #fafafa;
   --shell-panel-radius: 14px;
 
   /* 前景与描边（正文与次级文本均满足 WCAG AA ≥ 4.5:1） */
@@ -243,17 +243,17 @@
   --bg-sky-top: #0c0c0e;
   --bg-sky-mid: #09090b;
 
-  --surface: #111113;
-  --surface-elevated: #18181b;
-  --surface-subtle: #141417;
-  --surface-hover: #202024;
-  --glass-bg: rgba(17, 17, 19, 0.88);
+  --surface: #141418;
+  --surface-elevated: #1c1c21;
+  --surface-subtle: #1c1c21;
+  --surface-hover: #25252b;
+  --glass-bg: rgba(20, 20, 24, 0.88);
   --glass-border: rgba(255, 255, 255, 0.08);
   --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 
-  /* 深色 Inset Panel 工作台容器令牌 */
+  /* 深色 Inset Panel 工作台容器令牌（四阶石墨：#09090b -> #0e0e11 -> #141418 -> #1c1c21） */
   --shell-bg: #09090b;
-  --shell-panel-bg: #111113;
+  --shell-panel-bg: #0e0e11;
 
   /* 前景与描边 */
   --fg: #fafafa;
