@@ -1,5 +1,17 @@
 # 实施进度
 
+## 2026-12-29 · v1.3.3 全局 UI/UX 去 AI 化重修、极验 v4 根治与 49 套邮件信纸重写（分支 `fix/v1.3.3-global-ui-ux-deai-and-captcha`，Schema `v15`）
+
+基于 `main`（`374188d17acf48703ab6100fe8f7b1a4867aea08`，Tag `v1.3.2`），`VERSION=1.3.3`，PostgreSQL `ExpectedSchema=15`（无新增数据库迁移，`v1.3.2 → v1.3.3` 可保留数据平滑升级）。
+
+- **Stage 1 四路真机审查（203 张截图）**：完成 `audit-web`（49 张）、`audit-dash`（42 张）、`audit-admin`（83 张）、`audit-mail`（29 张）独立审查，定位极验 v4 加载态/限宽/左偏弹窗、Google One Tap 遮挡右上角按钮、暗色 OG 棋盘格对比度、双 Logo 重叠及暗色 Logo 隐身、四端 AI 味文案与冗余动效等根因。
+- **Stage 2 四路并行重修（已合入当前分支，零越界、全仓零「你」残留）**：
+  - `polish-ui-dash`（`4bd5c25`，34 文件 `+842/-345`）：根治极验 v4（`onReady`/`onSuccess`/`onError` 在 `appendTo` 前注册、44px 细边框加载态、移除 300px 限宽改为 `nativeButton: { width: "100%", height: "44px" }` + 严格子选择器不污染弹窗滑块、`product: "popup"` + 居中遮罩）、Google One Tap 挂载 `#lk-google-onetap-anchor` 下移避让「免费注册」、三/四阶中性表面层级、`InlineCopyLink`/`Select compact`/`danger-ghost`/`:active scale(0.97)`、`PasswordStrengthMeter`/`QuotaBar`/`useFeedback`/账单收据 A4 打印及分析/域名/个人主页/工单精修。
+  - `polish-web`（`0ade1ee`，28 文件 `+1017/-1645`）：落实 `WEB-01..17`（停用 `AmbientCanvas` 与 620ms 流光/阅读进度条/光标聚光灯、`help.astro` 升级 `0fr→1fr` 展开、10 大活动页去 AI 味并统一中性底、定价页去丝带光环并千分位格式化、页眉透明度特异性修复与暗色纯中性 Zinc/Graphite、首页工作台/动态演示/更新日志/客户状态页/开发者文档/法律中心/页脚精修）。
+  - `polish-admin`（`b5347e4`，21 文件 `+903/-628`）：落实 `ADMIN-03..24`（暗色 OG 棋盘格对比度修复、极验摘要错配修复、邮件预览跟随主题与 `49 套` 兜底、去 AI 腔文案、10 套活动预设同步、`SettingsNavigationPage` 扁平化、36px `.adm-filter-bar`、`FlagsPage` Switch + 弹窗选填原因、恢复 `.adm-legal-preview ul/ol` 列表符号、三阶表面与弹窗 `scale(0.96)` 入场）。
+  - `polish-mail-be`（`077cb6f`，11 文件 `+442/-253`）：落实 `MAIL-01..15`（移除 3px 彩条与 inline `<svg>`、接入 `{{category_label}}` 与 `BrandLogoDarkURL` 双模式切换防重叠/隐身、主按钮亮 `#1649c6` / 暗 `#2563eb` 与完整 `[data-ogsc]`、移动端全宽 48px、两行防断词页脚、49 套中文模板全量重写且变量 100% 保留、`settings_handlers.go` 20+ 拟真示例变量），同步 `internal/settings/promos.go` 10 套默认活动预设与 `product/legal/terms.md` 称谓统一。
+- **独立四层实测验收（`qa-v133`）**：待执行。
+
 ## 2026-12-29 · v1.3.2 极验滑块变形与全站 P0/P1/P2 35 项缺陷根治（分支 `fix/v1.3.2-audit-remediation`，Schema `v15`）
 
 基于 `main`（`b33e62f4d6c0476fe1b88f9f877b93543e8f151b`，Tag `v1.3.1`），`VERSION=1.3.2`，PostgreSQL `ExpectedSchema=15`（新增前向增量迁移 `015_refund_destination_and_idempotency.sql`，绝不修改 `001`–`014` 历史迁移）。
