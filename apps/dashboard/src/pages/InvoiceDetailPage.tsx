@@ -232,7 +232,7 @@ export function InvoiceDetailPage() {
   if (!user || !currentWs || !wid || !isOwner) {
     return (
       <DashboardShell title="账单详情">
-        <div className="dash-panel p-8">
+        <div className="py-12">
           <EmptyState
             kind="forbidden"
             title="无权查看该账单"
@@ -253,9 +253,9 @@ export function InvoiceDetailPage() {
       title={`账单 ${displayNo}`}
       subtitle={currentWs.name}
     >
-      <div className="space-y-5">
-        {/* 顶部操作栏（打印时隐藏） */}
-        <div className="no-print flex flex-wrap items-center justify-between gap-3">
+      <div className="space-y-6">
+        {/* 开放式顶部操作栏（打印时隐藏） */}
+        <div className="no-print dash-toolbar">
           <Link
             to="/w/$slug/billing"
             params={{ slug }}
@@ -269,7 +269,7 @@ export function InvoiceDetailPage() {
                 <Button variant="primary" size="sm" onClick={() => setPayOpen((v) => !v)}>
                   立即支付
                 </Button>
-                <Button variant="danger" size="sm" onClick={() => setCancelOpen(true)}>
+                <Button variant="secondary" size="sm" onClick={() => setCancelOpen(true)}>
                   取消账单
                 </Button>
               </>
@@ -302,9 +302,9 @@ export function InvoiceDetailPage() {
 
         {msg ? <Alert tone={msg.tone} className="no-print">{msg.text}</Alert> : null}
 
-        {/* 待付账单快捷支付抽屉面板 */}
+        {/* 待付账单快捷支付开放分节（彻底拆除 .dash-panel -> .dash-subpanel 套娃） */}
         {inv && isInvoicePayable(inv.state) && payOpen ? (
-          <section className="no-print dash-panel space-y-4 p-5">
+          <section className="no-print space-y-4 border-b border-[var(--line)] pb-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-[var(--fg)]">支付账单 {displayNo}</h2>
               <span className="lk-tabular text-sm font-semibold text-[var(--fg)]">
@@ -328,12 +328,13 @@ export function InvoiceDetailPage() {
                 )}
               </Field>
               <div className="flex items-end">
-                <label className="flex cursor-pointer items-center gap-2 rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] px-3 py-2 text-xs text-[var(--fg)]">
+                <label className="flex h-11 w-full cursor-pointer items-center gap-2 border-b border-[var(--line)] px-1 text-xs text-[var(--fg)]">
                   <input
                     type="checkbox"
                     checked={useCredit}
                     onChange={(e) => setUseCredit(e.target.checked)}
                     disabled={availableCredit <= 0}
+                    className="accent-[var(--brand)]"
                   />
                   <span>
                     使用账户余额抵扣（可用{" "}
@@ -379,10 +380,10 @@ export function InvoiceDetailPage() {
               </Button>
             </div>
             {payResult && !payResult.paid_by_credit ? (
-              <div className="dash-subpanel p-4">
+              <div className="border-t border-[var(--line)] pt-4">
                 {payResult.action_type === "qrcode" ? (
-                  <div className="flex flex-col items-center gap-3 sm:flex-row">
-                    <div className="rounded-[10px] border border-[var(--line)] bg-white p-2.5">
+                  <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-start">
+                    <div className="shrink-0 rounded-[10px] border border-[var(--line)] bg-white p-2.5">
                       <QrCodeSvg
                         value={payResult.qr_code_url || payResult.url || ""}
                         size={180}
@@ -433,7 +434,7 @@ export function InvoiceDetailPage() {
         {invoiceQuery.isLoading ? (
           <BillingPageSkeleton />
         ) : invoiceQuery.isError || !inv ? (
-          <div className="dash-panel p-8">
+          <div className="py-10">
             <EmptyState
               kind="error"
               title="未能加载账单详情"
@@ -446,7 +447,7 @@ export function InvoiceDetailPage() {
             />
           </div>
         ) : (
-          <article className="invoice-print-sheet dash-panel mx-auto max-w-4xl space-y-6 p-6 sm:p-8">
+          <article className="invoice-print-sheet mx-auto max-w-4xl space-y-6 py-2">
             {/* WHMCS 风格顶部抬头 */}
             <header className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--line)] pb-6">
               <div className="space-y-2">
@@ -527,10 +528,10 @@ export function InvoiceDetailPage() {
               </p>
             ) : null}
 
-            {/* 明细表格 */}
-            <section className="space-y-2">
+            {/* 明细台账（开放式上下细线表，零外框套娃） */}
+            <section className="space-y-2.5">
               <h2 className="text-sm font-semibold text-[var(--fg)]">账单明细</h2>
-              <div className="overflow-x-auto rounded-[10px] border border-[var(--line)]">
+              <div className="dash-ledger overflow-x-auto">
                 <table className="dash-table" style={{ minWidth: 480 }}>
                   <thead>
                     <tr>
@@ -673,11 +674,11 @@ export function InvoiceDetailPage() {
               </section>
             ) : null}
 
-            {/* 退款记录 */}
+            {/* 退款记录（开放式上下细线表） */}
             {visibleRefunds.length > 0 ? (
-              <section className="space-y-2 border-t border-[var(--line)] pt-5">
+              <section className="space-y-2.5 border-t border-[var(--line)] pt-5">
                 <h2 className="text-sm font-semibold text-[var(--fg)]">退款记录</h2>
-                <div className="overflow-x-auto rounded-[10px] border border-[var(--line)]">
+                <div className="dash-ledger overflow-x-auto">
                   <table className="dash-table" style={{ minWidth: 420 }}>
                     <thead>
                       <tr>

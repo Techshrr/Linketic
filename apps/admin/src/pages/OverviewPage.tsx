@@ -519,10 +519,10 @@ export function OverviewPage() {
           )}
         </section>
 
-        {/* 左右等高均衡：待办工单 + 最新安全审计动态 */}
-        <section className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-2">
-          <div className="adm-panel flex h-full flex-col overflow-hidden">
-            <div className="flex items-center justify-between border-b border-[var(--line)] px-5 py-3.5">
+        {/* 左右等高均衡：待办工单 + 最新安全审计动态（开放式双栏，零冗余套盒） */}
+        <section className="adm-section-divider grid grid-cols-1 items-start gap-8 lg:grid-cols-2 lg:gap-10">
+          <div className="flex h-full min-w-0 flex-col">
+            <div className="flex items-center justify-between border-b border-[var(--line)] pb-3">
               <div className="flex items-center gap-2">
                 <span className="text-[var(--muted)]" aria-hidden="true">
                   <Icon name="report" size="inline" />
@@ -538,16 +538,16 @@ export function OverviewPage() {
             </div>
             <div className="flex flex-1 flex-col">
               {overviewQuery.isLoading ? (
-                <div className="p-4">
+                <div className="py-4">
                   <ListSkeleton rows={4} showAvatar={false} />
                 </div>
               ) : recentTickets.length === 0 ? (
-                <div className="flex flex-1 flex-col items-center justify-center gap-1.5 px-5 py-12 text-center">
+                <div className="flex flex-1 flex-col items-center justify-center gap-1.5 border-b border-[var(--line)] px-4 py-12 text-center">
                   <p className="text-sm font-medium text-[var(--fg)]">暂无待处理工单</p>
                   <p className="text-xs text-[var(--muted)]">当前没有待受理或待审批工单。</p>
                 </div>
               ) : (
-                <div className="divide-y divide-[var(--line)]">
+                <div className="divide-y divide-[var(--line)] border-b border-[var(--line)]">
                   {recentTickets.slice(0, 5).map((t) => {
                     const st = TICKET_STATUS_META[t.status] ?? {
                       label: t.status,
@@ -558,7 +558,7 @@ export function OverviewPage() {
                         key={t.id}
                         to="/tickets/$id"
                         params={{ id: t.id }}
-                        className="adm-row-hover flex items-center justify-between gap-4 px-5 py-3.5 text-sm no-underline"
+                        className="adm-row-hover -mx-2 flex items-center justify-between gap-4 rounded-[6px] px-2 py-3 text-sm no-underline"
                       >
                         <div className="min-w-0 space-y-0.5">
                           <div className="truncate font-medium text-[var(--fg)]">{t.title}</div>
@@ -576,7 +576,7 @@ export function OverviewPage() {
                 </div>
               )}
             </div>
-            <div className="mt-auto flex items-center justify-between border-t border-[var(--line)] bg-[color-mix(in_srgb,var(--surface-subtle)_55%,transparent)] px-5 py-2.5 text-xs text-[var(--muted)]">
+            <div className="mt-auto flex items-center justify-between pt-2.5 text-xs text-[var(--muted)]">
               <span className="lk-tabular">
                 当前待办 {(kpis ? kpis.tickets_open + kpis.tickets_pending_approval : 0).toLocaleString("zh-CN")} 项
               </span>
@@ -586,8 +586,8 @@ export function OverviewPage() {
             </div>
           </div>
 
-          <div className="adm-panel flex h-full flex-col overflow-hidden">
-            <div className="flex items-center justify-between border-b border-[var(--line)] px-5 py-3.5">
+          <div className="flex h-full min-w-0 flex-col">
+            <div className="flex items-center justify-between border-b border-[var(--line)] pb-3">
               <div className="flex items-center gap-2">
                 <span className="text-[var(--muted)]" aria-hidden="true">
                   <Icon name="file" size="inline" />
@@ -603,20 +603,20 @@ export function OverviewPage() {
             </div>
             <div className="flex flex-1 flex-col">
               {overviewQuery.isLoading ? (
-                <div className="p-4">
+                <div className="py-4">
                   <ListSkeleton rows={5} showAvatar={false} />
                 </div>
               ) : recentAudit.length === 0 ? (
-                <div className="flex flex-1 flex-col items-center justify-center gap-1.5 px-5 py-12 text-center">
+                <div className="flex flex-1 flex-col items-center justify-center gap-1.5 border-b border-[var(--line)] px-4 py-12 text-center">
                   <p className="text-sm font-medium text-[var(--fg)]">暂无审计记录</p>
                   <p className="text-xs text-[var(--muted)]">管理与安全事件发生后将在此实时汇总。</p>
                 </div>
               ) : (
-                <div className="divide-y divide-[var(--line)]">
+                <div className="divide-y divide-[var(--line)] border-b border-[var(--line)]">
                   {recentAudit.map((ev) => (
                     <div
                       key={ev.id}
-                      className="flex items-center justify-between gap-3 px-5 py-3 text-xs"
+                      className="flex items-center justify-between gap-3 py-3 text-xs"
                     >
                       <div className="min-w-0 space-y-0.5">
                         <div className="truncate font-medium text-[var(--fg)]">
@@ -634,7 +634,7 @@ export function OverviewPage() {
                 </div>
               )}
             </div>
-            <div className="mt-auto flex items-center justify-between border-t border-[var(--line)] bg-[color-mix(in_srgb,var(--surface-subtle)_55%,transparent)] px-5 py-2.5 text-xs text-[var(--muted)]">
+            <div className="mt-auto flex items-center justify-between pt-2.5 text-xs text-[var(--muted)]">
               <span className="lk-tabular">
                 {allAuditCount > 5
                   ? `显示最近 5 条（共返回 ${allAuditCount} 条）`
@@ -647,10 +647,10 @@ export function OverviewPage() {
           </div>
         </section>
 
-        {/* 内部基础设施健康卡（仅 ops / security / super_admin 可见，承接自公开 /status 页剥离的内部指标） */}
+        {/* 内部基础设施健康条（仅 ops / security / super_admin 可见，承接自公开 /status 页剥离的内部指标） */}
         {canViewHealth ? (
-          <section className="adm-panel overflow-hidden" aria-label="内部基础设施健康">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-5 py-3.5">
+          <section className="adm-section-divider space-y-3.5" aria-label="内部基础设施健康">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="text-[var(--muted)]" aria-hidden="true">
                   <Icon name="security" size="inline" />
@@ -673,13 +673,15 @@ export function OverviewPage() {
             </div>
 
             {healthQuery.isLoading ? (
-              <div className="grid grid-cols-2 gap-4 p-5 sm:grid-cols-3 lg:grid-cols-5">
+              <div className="adm-ledger grid grid-cols-2 divide-y divide-[var(--line)] sm:grid-cols-3 sm:divide-y-0 lg:grid-cols-5 lg:divide-x">
                 {[0, 1, 2, 3, 4].map((i) => (
-                  <Skeleton key={i} width="100%" height={68} radius={10} />
+                  <div key={i} className="p-4">
+                    <Skeleton width="100%" height={56} radius={6} />
+                  </div>
                 ))}
               </div>
             ) : healthQuery.isError ? (
-              <div className="px-5 py-6 text-xs text-[var(--muted)]">
+              <div className="border-t border-[var(--line)] py-4 text-xs text-[var(--muted)]">
                 暂无法获取实时基础设施探针（{healthQuery.error instanceof Error ? healthQuery.error.message : "接口尚未就绪"}）。
               </div>
             ) : healthQuery.data ? (
@@ -715,7 +717,7 @@ export function OverviewPage() {
                 const lastCheck = h.probes?.last_checked_at ?? h.worker?.last_checked_at;
 
                 return (
-                  <div className="grid grid-cols-1 divide-y divide-[var(--line)] sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-5 lg:divide-x">
+                  <div className="adm-ledger grid grid-cols-1 divide-y divide-[var(--line)] sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-5 lg:divide-x">
                     <div className="space-y-1.5 p-4">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-medium text-[var(--muted)]">PostgreSQL</span>

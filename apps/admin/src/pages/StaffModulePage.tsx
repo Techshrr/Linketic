@@ -580,7 +580,7 @@ export function StaffModulePage({
   if (!staff) {
     return (
       <AdminShell title={title}>
-        <div className="adm-panel p-8">
+        <div className="adm-ledger p-8">
           <EmptyState
             kind="forbidden"
             title="请先完成员工身份认证"
@@ -861,76 +861,80 @@ export function StaffModulePage({
         {activeNotice ? <MetaNote>{activeNotice}</MetaNote> : null}
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
-        <div className="adm-filter-bar">
-          <div className="adm-filter-group">
-            <div className="w-full max-w-[280px]">
-              <TextInput
-                type="search"
-                aria-label="筛选记录"
-                placeholder="按名称、ID 或摘要搜索…"
-                value={keyword}
-                onChange={(e) => setKeyword(e.target.value)}
-              />
+        <div className="adm-toolbar">
+          <div className="adm-filter-bar">
+            <div className="adm-filter-group">
+              <div className="w-full max-w-[280px]">
+                <TextInput
+                  type="search"
+                  aria-label="筛选记录"
+                  placeholder="按名称、ID 或摘要搜索…"
+                  value={keyword}
+                  onChange={(e) => setKeyword(e.target.value)}
+                />
+              </div>
+              {availableStates.length > 1 || stateFilter ? (
+                <div className="w-full max-w-[200px]">
+                  <Select
+                    aria-label="按状态筛选"
+                    value={stateFilter}
+                    onChange={(e) => {
+                      setStateFilter(e.target.value);
+                      setCursor(undefined);
+                      setCursorStack([]);
+                    }}
+                  >
+                    <option value="">全部状态</option>
+                    {availableStates.map((st) => (
+                      <option key={st} value={st}>
+                        {getStateMeta(st, moduleKind).label}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              ) : null}
             </div>
-            {availableStates.length > 1 || stateFilter ? (
-              <div className="w-full max-w-[200px]">
-                <Select
-                  aria-label="按状态筛选"
-                  value={stateFilter}
-                  onChange={(e) => {
-                    setStateFilter(e.target.value);
-                    setCursor(undefined);
-                    setCursorStack([]);
+            <div className="adm-filter-actions">
+              <Button size="sm" variant="secondary" onClick={() => void listQuery.refetch()}>
+                刷新
+              </Button>
+              {isDomainsModule && isSuperAdmin ? (
+                <Button
+                  size="sm"
+                  variant={showCreateDomain ? "secondary" : "primary"}
+                  onClick={() => {
+                    setShowCreateDomain((v) => !v);
+                    setFeedback(null);
                   }}
                 >
-                  <option value="">全部状态</option>
-                  {availableStates.map((st) => (
-                    <option key={st} value={st}>
-                      {getStateMeta(st, moduleKind).label}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-            ) : null}
-          </div>
-          <div className="adm-filter-actions">
-            <Button size="sm" variant="secondary" onClick={() => void listQuery.refetch()}>
-              刷新
-            </Button>
-            {isDomainsModule && isSuperAdmin ? (
-              <Button
-                size="sm"
-                variant={showCreateDomain ? "secondary" : "primary"}
-                onClick={() => {
-                  setShowCreateDomain((v) => !v);
-                  setFeedback(null);
-                }}
-              >
-                {showCreateDomain ? "收起表单" : "添加平台共享域名"}
-              </Button>
-            ) : null}
-            {isFlagsModule && isSuperAdmin ? (
-              <Button
-                size="sm"
-                variant={showCreateFlag ? "secondary" : "primary"}
-                onClick={() => {
-                  setShowCreateFlag((v) => !v);
-                  setFeedback(null);
-                }}
-              >
-                {showCreateFlag ? "收起新建" : "新建功能开关"}
-              </Button>
-            ) : null}
+                  {showCreateDomain ? "收起表单" : "添加平台共享域名"}
+                </Button>
+              ) : null}
+              {isFlagsModule && isSuperAdmin ? (
+                <Button
+                  size="sm"
+                  variant={showCreateFlag ? "secondary" : "primary"}
+                  onClick={() => {
+                    setShowCreateFlag((v) => !v);
+                    setFeedback(null);
+                  }}
+                >
+                  {showCreateFlag ? "收起新建" : "新建功能开关"}
+                </Button>
+              ) : null}
+            </div>
           </div>
         </div>
 
         {isDomainsModule && isSuperAdmin && showCreateDomain ? (
-          <section className="adm-panel p-5 sm:p-6" aria-label="添加平台共享域名">
-            <h2 className="text-sm font-semibold text-[var(--fg)]">添加平台共享域名</h2>
-            <p className="mt-1 text-xs text-[var(--muted)]">
-              创建后全体工作空间即可按用途选择该共享域名分发链接或文件，并自动同步至官网服务状态页（/status）与边缘网关缓存。
-            </p>
-            <form className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3" onSubmit={handleCreateDomain} noValidate>
+          <section className="adm-split-section border-b border-[var(--line)]" aria-label="添加平台共享域名">
+            <div className="adm-split-aside">
+              <h2 className="adm-split-title">添加平台共享域名</h2>
+              <p className="adm-split-desc">
+                创建后全体工作空间即可按用途选择该共享域名分发链接或文件，并自动同步至官网服务状态页（/status）与边缘网关缓存。
+              </p>
+            </div>
+            <form className="adm-split-body grid gap-4 sm:grid-cols-2 lg:grid-cols-3" onSubmit={handleCreateDomain} noValidate>
               <Field label="共享域名（FQDN）" required help="小写完整域名，禁止 IP、localhost 或通配符">
                 {(props) => (
                   <TextInput
@@ -1031,9 +1035,12 @@ export function StaffModulePage({
         ) : null}
 
         {isFlagsModule && isSuperAdmin && showCreateFlag ? (
-          <section className="adm-panel p-5" aria-label="新建功能开关">
-            <h2 className="text-sm font-semibold text-[var(--fg)]">新建功能开关</h2>
-            <form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={handleCreateFlag} noValidate>
+          <section className="adm-split-section border-b border-[var(--line)]" aria-label="新建功能开关">
+            <div className="adm-split-aside">
+              <h2 className="adm-split-title">新建功能开关</h2>
+              <p className="adm-split-desc">创建自定义扩展开关或灰度控制键。</p>
+            </div>
+            <form className="adm-split-body grid gap-3 sm:grid-cols-2" onSubmit={handleCreateFlag} noValidate>
               <Field label="开关键名" required>
                 {(props) => (
                   <TextInput
@@ -1077,8 +1084,8 @@ export function StaffModulePage({
           </section>
         ) : null}
 
-        <div className={showDetailColumn ? "grid gap-5 xl:grid-cols-[minmax(0,1.7fr)_minmax(320px,1fr)]" : ""}>
-          <section className="adm-panel self-start overflow-hidden">
+        <div className={showDetailColumn ? "grid items-start gap-6 xl:grid-cols-[minmax(0,1.7fr)_minmax(320px,1fr)]" : ""}>
+          <section className="adm-ledger self-start">
             <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3">
               <h2 className="text-sm font-semibold text-[var(--fg)]">
                 记录列表{filteredItems.length > 0 ? `（本页 ${filteredItems.length} 条）` : ""}
@@ -1215,7 +1222,7 @@ export function StaffModulePage({
           </section>
 
           {showDetailColumn ? (
-            <section className="adm-panel adm-detail-sticky self-start space-y-4 p-5">
+            <aside className="adm-detail-pane adm-detail-sticky self-start">
               <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] pb-3">
                 <h2 className="truncate text-sm font-semibold text-[var(--fg)]">
                   {selected
@@ -1236,10 +1243,10 @@ export function StaffModulePage({
                     : "点击左侧任意记录行可查看脱敏详情并执行受控操作，所有操作均记录至安全审计。"}
                 </p>
               ) : (
-                <div className="space-y-4">
-                  <dl className="divide-y divide-[var(--line)] text-xs">
+                <div className="space-y-5">
+                  <dl className="adm-kv-list text-xs">
                     {!isAuditModule ? (
-                      <div className="flex justify-between gap-3 py-2">
+                      <div className="adm-kv-row text-xs">
                         <dt className="shrink-0 text-[var(--muted)]">当前状态</dt>
                         <dd className="text-right font-medium text-[var(--fg)]">
                           {getStateMeta(selected.state, moduleKind).label}
@@ -1247,7 +1254,7 @@ export function StaffModulePage({
                       </div>
                     ) : null}
                     {getDisplayFactsEntries(selected, moduleKind).map(([k, v]) => (
-                      <div key={k} className="flex justify-between gap-3 py-2">
+                      <div key={k} className="adm-kv-row text-xs">
                         <dt className="shrink-0 text-[var(--muted)]">{formatFactLabel(k)}</dt>
                         <dd className="break-all text-right font-medium text-[var(--fg)]">
                           {formatFactValue(k, v, selected.facts)}
@@ -1257,7 +1264,7 @@ export function StaffModulePage({
                   </dl>
 
                   {isAuditModule && selected.rawEvent ? (
-                    <details className="rounded-[9px] border border-[var(--line)] bg-[var(--surface-subtle)] px-3 py-2 text-xs text-[var(--muted)]">
+                    <details className="border-b border-[var(--line)] pb-3 text-xs text-[var(--muted)]">
                       <summary className="cursor-pointer select-none font-medium text-[var(--fg)]">
                         查看原始事件编码（排查参考）
                       </summary>
@@ -1268,16 +1275,16 @@ export function StaffModulePage({
                   ) : null}
 
                   {isPrivacyModule && (selected.facts?.kind ?? selected.label ?? "").toLowerCase() === "export" ? (
-                    <div className="border-t border-[var(--line)] pt-4">
+                    <div>
                       <MetaNote badge="个人数据导出受隐私隔离保护">
                         导出任务由系统异步生成并加密存储，后台仅查看进度，不支持手工标记完成或下载导出包。
                       </MetaNote>
                     </div>
                   ) : visibleActions.length > 0 || extraRefundMode ? (
-                    <form className="space-y-3 border-t border-[var(--line)] pt-4" onSubmit={handleSubmit}>
+                    <form className="space-y-3" onSubmit={handleSubmit}>
                       {extraRefundMode ? (
                         <div className="space-y-2.5">
-                          <div className="rounded-[9px] bg-[var(--surface-subtle)] px-3 py-2.5 text-xs leading-relaxed text-[var(--muted)]">
+                          <div className="border-l-2 border-[var(--line-strong)] pl-3 py-0.5 text-xs leading-relaxed text-[var(--muted)]">
                             币种：<strong className="text-[var(--fg)]">{invoiceCurrency}</strong>
                             {" · "}实付：<strong className="lk-tabular text-[var(--fg)]">{formatMinorMoney(invoiceAmountMinor, invoiceCurrency)}</strong>
                             {" · "}剩余可退：<strong className="lk-tabular text-[var(--fg)]">{formatMinorMoney(invoiceRemainingMinor, invoiceCurrency)}</strong>（{invoiceRemainingMinor} 最小单位）
@@ -1445,7 +1452,7 @@ export function StaffModulePage({
                   )}
                 </div>
               )}
-            </section>
+            </aside>
           ) : null}
         </div>
       </div>

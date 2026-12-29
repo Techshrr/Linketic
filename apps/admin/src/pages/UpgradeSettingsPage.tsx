@@ -136,7 +136,7 @@ type DockerCommandTab = "bt" | "onepanel" | "linux";
 
 const DOCKER_TAB_LABELS: Array<{ key: DockerCommandTab; label: string; hint: string }> = [
   { key: "bt", label: "宝塔面板", hint: "在宝塔「终端」或项目目录中执行" },
-  { key: "onepanel", label: "1Panel 面板", hint: "在 1Panel「主机 → 终端」中执行" },
+  { key: "onepanel", label: "1Panel 面板", hint: "在 1Panel「主机 / 终端」中执行" },
   { key: "linux", label: "无面板 Linux Docker", hint: "通过 SSH 登录宿主机后执行" },
 ];
 
@@ -586,7 +586,7 @@ export function UpgradeSettingsPage() {
       {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
       {overviewQuery.isError ? (
-        <div className="adm-panel p-8">
+        <div className="py-10">
           <EmptyState
             kind={overviewQuery.error instanceof StaffApiError && overviewQuery.error.status === 403 ? "forbidden" : "error"}
             title={overviewQuery.error instanceof StaffApiError && overviewQuery.error.status === 403 ? "当前角色无权查看系统升级信息" : "加载升级信息失败"}
@@ -594,12 +594,12 @@ export function UpgradeSettingsPage() {
           />
         </div>
       ) : overviewQuery.isLoading || !data ? (
-        <div className="space-y-4" role="status" aria-label="正在加载系统升级信息">
+        <div className="space-y-5" role="status" aria-label="正在加载系统升级信息">
           <span className="sr-only">正在加载…</span>
           <KpiStripSkeleton cols={5} />
-          <div className="adm-split-7-5">
-            <section className="adm-panel p-6"><FormSkeleton fields={5} /></section>
-            <section className="adm-panel p-6"><DetailPanelSkeleton /></section>
+          <div className="adm-split-7-5 adm-section-divider">
+            <section><FormSkeleton fields={5} /></section>
+            <section className="adm-detail-pane"><DetailPanelSkeleton /></section>
           </div>
         </div>
       ) : (
@@ -660,10 +660,10 @@ export function UpgradeSettingsPage() {
             </div>
           </section>
 
-          <div className="adm-split-7-5">
-            {/* 左栏：在线检查更新 & 手动上传离线包 */}
-            <section className="adm-panel overflow-hidden">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-6 py-4">
+          <div className="adm-split-7-5 adm-section-divider">
+            {/* 左栏：在线检查更新 & 手动上传离线包（开放式水平分节，拆除冗余外盒） */}
+            <section className="min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-4">
                 <div className="lk-segmented lk-segmented-sm" role="tablist" aria-label="升级方式">
                   <button
                     type="button"
@@ -691,7 +691,7 @@ export function UpgradeSettingsPage() {
 
               {tab === "online" ? (
                 <div className="divide-y divide-[var(--line)]">
-                  <form className="space-y-4 p-6" onSubmit={handleSaveConfig} noValidate>
+                  <form className="space-y-4 py-5" onSubmit={handleSaveConfig} noValidate>
                     <h2 className="text-sm font-semibold text-[var(--fg)]">发布源配置</h2>
                     <div className="grid gap-4 sm:grid-cols-2">
                       <Field label="升级通道">
@@ -814,7 +814,7 @@ export function UpgradeSettingsPage() {
                     </div>
                   </form>
 
-                  <div className="space-y-4 p-6">
+                  <div className="space-y-4 py-5">
                     <div className="flex items-center justify-between gap-2">
                       <h2 className="text-sm font-semibold text-[var(--fg)]">版本检测与演练执行</h2>
                       {checkResult ? (
@@ -853,7 +853,8 @@ export function UpgradeSettingsPage() {
                               rel="noopener noreferrer"
                               className="inline-flex items-center gap-1 text-xs font-medium text-[var(--brand)] no-underline hover:underline"
                             >
-                              查看 GitHub Release ↗
+                              <Icon name="external" size={12} />
+                              <span>查看 GitHub Release</span>
                             </a>
                           ) : null}
                         </div>
@@ -987,7 +988,7 @@ export function UpgradeSettingsPage() {
                 </div>
               ) : (
                 <div className="divide-y divide-[var(--line)]">
-                  <form className="space-y-4 p-6" onSubmit={handleUploadPackage} noValidate>
+                  <form className="space-y-4 py-5" onSubmit={handleUploadPackage} noValidate>
                     <h2 className="text-sm font-semibold text-[var(--fg)]">上传离线升级包（.tar.gz）</h2>
                     <p className="text-xs leading-relaxed text-[var(--muted)]">
                       服务端限制最大 300 MB，自动拦截路径穿越（..）与越界符号链接，并强制校验根目录 manifest.json 与可选 SHA-256 摘要。
@@ -1023,7 +1024,7 @@ export function UpgradeSettingsPage() {
                   </form>
 
                   {uploadedPkg ? (
-                    <div className="space-y-4 p-6">
+                    <div className="space-y-4 py-5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h3 className="text-sm font-semibold text-[var(--fg)]">已校验升级包摘要</h3>
                         <StatusBadge tone="ok" label="校验通过" />
@@ -1114,9 +1115,9 @@ export function UpgradeSettingsPage() {
               )}
             </section>
 
-            {/* 右栏：6 项体检、实时日志与一键回滚 */}
-            <aside className="space-y-5">
-              <section className="adm-panel space-y-4 p-6">
+            {/* 右栏：拍平的 6 项体检、实时日志与一键回滚检查器 */}
+            <aside className="adm-detail-pane divide-y divide-[var(--line)]">
+              <section className="space-y-3.5 pb-5">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-[var(--fg)]">升级前体检（6 项）</h2>
                   {canEdit ? (
@@ -1157,7 +1158,7 @@ export function UpgradeSettingsPage() {
                 )}
               </section>
 
-              <section className="adm-panel space-y-3 p-6">
+              <section className="space-y-3 py-5">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-[var(--fg)]">实时步骤日志</h2>
                   {activeRunView ? (
@@ -1175,7 +1176,7 @@ export function UpgradeSettingsPage() {
                       </span>
                       <span className="lk-tabular">{formatTime(activeRunView.started_at)}</span>
                     </div>
-                    <ol className="max-h-96 space-y-2.5 overflow-y-auto rounded-[10px] border border-[var(--line)] bg-[var(--surface-subtle)] p-3.5 pb-5 text-xs">
+                    <ol className="max-h-96 space-y-2.5 overflow-y-auto rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] p-3.5 pb-5 text-xs">
                       {(activeRunView.step_logs ?? []).map((log, i) => (
                         <li key={`${log.step}-${i}`} className="flex items-start justify-between gap-3">
                           <div className="min-w-0 space-y-0.5">
@@ -1197,7 +1198,7 @@ export function UpgradeSettingsPage() {
                 )}
               </section>
 
-              <section className="adm-panel space-y-3 p-6">
+              <section className="space-y-3 pt-5">
                 <h2 className="text-sm font-semibold text-[var(--fg)]">历史记录与一键回滚</h2>
                 {data.recent_runs.length === 0 ? (
                   <p className="text-xs text-[var(--muted)]">尚未产生升级或演练历史记录。</p>

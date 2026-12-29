@@ -288,7 +288,7 @@ export function GeneralSettingsPage() {
         <BrandAssetsCenter canEdit={canEdit} />
 
         {query.isError ? (
-          <div className="adm-panel p-8">
+          <div className="py-8">
             <EmptyState
               kind={query.error instanceof StaffApiError && query.error.status === 403 ? "forbidden" : "error"}
               title={query.error instanceof StaffApiError && query.error.status === 403 ? "当前角色无权查看站点设置" : "加载失败"}
@@ -296,378 +296,423 @@ export function GeneralSettingsPage() {
             />
           </div>
         ) : query.isLoading || !data ? (
-          <div className="adm-split-7-5" role="status" aria-label="正在加载站点设置">
+          <div className="adm-split-stack" role="status" aria-label="正在加载站点设置">
             <span className="sr-only">正在加载…</span>
-            <section className="adm-panel p-6"><FormSkeleton fields={6} /></section>
-            <section className="adm-panel p-6"><DetailPanelSkeleton /></section>
+            <section className="adm-split-section">
+              <div className="adm-split-aside">
+                <DetailPanelSkeleton />
+              </div>
+              <div className="adm-split-body">
+                <FormSkeleton fields={6} />
+              </div>
+            </section>
           </div>
         ) : (
-          <form className="adm-split-7-5" onSubmit={handleSave} noValidate>
-            <section className="adm-panel divide-y divide-[var(--line)]">
-              <div className="space-y-4 p-6">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">基础站点信息</h2>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="品牌名称" required>
-                    {(props) => (
-                      <TextInput {...props} disabled={!canEdit} value={brandName} onChange={(e) => setBrandName(e.target.value)} />
-                    )}
-                  </Field>
-                  <Field label="认证模式">
-                    {(props) => (
-                      <Select {...props} disabled={!canEdit} value={authMode} onChange={(e) => setAuthMode(e.target.value)}>
-                        <option value="live">正式生产模式</option>
-                        <option value="local_fixture">本地测试模式</option>
-                      </Select>
-                    )}
-                  </Field>
-                  <Field label="技术支持邮箱">
-                    {(props) => (
-                      <TextInput {...props} type="email" disabled={!canEdit} value={supportEmail} onChange={(e) => setSupportEmail(e.target.value)} placeholder="support@linketic.com" />
-                    )}
-                  </Field>
-                  <Field label="滥用举报邮箱">
-                    {(props) => (
-                      <TextInput {...props} type="email" disabled={!canEdit} value={abuseEmail} onChange={(e) => setAbuseEmail(e.target.value)} placeholder="abuse@linketic.com" />
-                    )}
-                  </Field>
-                </div>
-
-                <Field label="站点副标题" optional help="用于页头/官网简介与公开元数据展示。">
-                  {(props) => (
-                    <TextInput {...props} disabled={!canEdit} value={subtitle} onChange={(e) => setSubtitle(e.target.value)} placeholder="一个链接，分享网址、文件、文本和主页。" />
-                  )}
-                </Field>
-
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="ICP 备案号" optional>
-                    {(props) => (
-                      <TextInput {...props} disabled={!canEdit} value={icpNumber} onChange={(e) => setIcpNumber(e.target.value)} placeholder="例如 京ICP备2025000000号-1" />
-                    )}
-                  </Field>
-                  <Field label="公安联网备案" optional>
-                    {(props) => (
-                      <TextInput {...props} disabled={!canEdit} value={publicSecurityBeian} onChange={(e) => setPublicSecurityBeian(e.target.value)} placeholder="例如 京公网安备11010502000000号" />
-                    )}
-                  </Field>
-                  <Field label="密码最小长度（8–32 位）" help="默认 8 位（允许范围 8–32 位），系统始终强制包含大写字母、小写字母、数字与特殊符号 4 类混合并拦截常见弱口令。">
-                    {(props) => (
-                      <TextInput {...props} type="number" min="8" max="32" disabled={!canEdit} value={minPasswordLength} onChange={(e) => setMinPasswordLength(e.target.value)} />
-                    )}
-                  </Field>
-                  <Field label="账号注销冷静期（7–90 天）" help="冷静期内客户可撤销注销申请。">
-                    {(props) => (
-                      <TextInput {...props} type="number" min="7" max="90" disabled={!canEdit} value={closureCoolingDays} onChange={(e) => setClosureCoolingDays(e.target.value)} />
-                    )}
-                  </Field>
-                </div>
-
-                <div className="border-t border-[var(--line)] pt-2">
-                  <label className="adm-toggle-row cursor-pointer">
-                    <div>
-                      <div className="text-sm font-medium text-[var(--fg)]">开放新用户自助注册</div>
-                      <div className="text-xs text-[var(--muted)]">关闭后，前台将暂停接收新用户注册。</div>
-                    </div>
-                    <input
-                      type="checkbox"
-                      disabled={!canEdit}
-                      checked={allowReg}
-                      onChange={(e) => setAllowReg(e.target.checked)}
-                      className="mt-0.5 h-4 w-4 accent-[var(--brand)]"
-                    />
-                  </label>
-                </div>
-              </div>
-
-              <div className="space-y-4 p-6">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-sm font-semibold text-[var(--fg)]">后台会话与离线策略</h2>
-                    <p className="mt-0.5 text-xs text-[var(--muted)]">按角色分级控制运营后台无操作自动离线时间与单次登录最长有效期。</p>
-                  </div>
-                  {!canEdit ? (
-                    <StatusBadge tone="neutral" label="仅超级管理员可调整会话策略" dot={false} />
-                  ) : null}
-                </div>
-                <div className="grid gap-4 sm:grid-cols-3">
-                  <Field
-                    label="超管空闲离线（分钟）"
-                    help="默认 60 分钟，允许范围 15–480 分钟。"
-                  >
-                    {(props) => (
-                      <TextInput
-                        {...props}
-                        type="number"
-                        min="15"
-                        max="480"
-                        step="1"
-                        disabled={!canEdit}
-                        value={superAdminIdleMinutes}
-                        onChange={(e) => setSuperAdminIdleMinutes(e.target.value)}
-                      />
-                    )}
-                  </Field>
-                  <Field
-                    label="员工空闲离线（分钟）"
-                    help="默认 30 分钟，范围 15–240 分钟，且不超过超管。"
-                  >
-                    {(props) => (
-                      <TextInput
-                        {...props}
-                        type="number"
-                        min="15"
-                        max="240"
-                        step="1"
-                        disabled={!canEdit}
-                        value={staffIdleMinutes}
-                        onChange={(e) => setStaffIdleMinutes(e.target.value)}
-                      />
-                    )}
-                  </Field>
-                  <Field
-                    label="会话最长有效（小时）"
-                    help="默认 8 小时，允许范围 2–72 小时，到期需重登。"
-                  >
-                    {(props) => (
-                      <TextInput
-                        {...props}
-                        type="number"
-                        min="2"
-                        max="72"
-                        step="1"
-                        disabled={!canEdit}
-                        value={staffSessionTtlHours}
-                        onChange={(e) => setStaffSessionTtlHours(e.target.value)}
-                      />
-                    )}
-                  </Field>
-                </div>
-              </div>
-
-              <div className="space-y-4 p-6">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-[var(--fg)]">全站公告横幅与维护模式</h2>
-                  <StatusBadge
-                    tone={maintenanceMode ? "danger" : announcementEnabled ? "brand" : "neutral"}
-                    label={maintenanceMode ? "维护模式开启" : announcementEnabled ? "公告展示中" : "正常运行"}
-                  />
-                </div>
-                <label className="adm-toggle-row cursor-pointer">
-                  <div>
-                    <div className="text-sm font-medium text-[var(--fg)]">启用全站顶部公告横幅</div>
-                    <div className="text-xs text-[var(--muted)]">适合发布版本更新、节假日服务通知或计划性维护提醒。</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    disabled={!canEdit}
-                    checked={announcementEnabled}
-                    onChange={(e) => setAnnouncementEnabled(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
-                  />
-                </label>
-                {announcementEnabled ? (
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <Field label="公告文案" required>
-                      {(props) => (
-                        <TextInput {...props} disabled={!canEdit} value={announcementText} onChange={(e) => setAnnouncementText(e.target.value)} placeholder="本周六 02:00–03:00 进行例行数据库维护。" />
-                      )}
-                    </Field>
-                    <Field label="跳转链接" optional help="支持 https:// 或站内路径。">
-                      {(props) => (
-                        <TextInput {...props} disabled={!canEdit} value={announcementUrl} onChange={(e) => setAnnouncementUrl(e.target.value)} placeholder="/help" />
-                      )}
-                    </Field>
-                  </div>
-                ) : null}
-
-                <div className="border-t border-[var(--line)] pt-3">
-                  <label className="adm-toggle-row cursor-pointer">
-                    <div>
-                      <div className="text-sm font-medium text-[var(--fg)]">开启站点维护模式</div>
-                      <div className="text-xs text-[var(--muted)]">开启后全站将展示维护状态与下方维护提示，请谨慎操作。</div>
-                    </div>
-                    <input
-                      type="checkbox"
-                      disabled={!canEdit}
-                      checked={maintenanceMode}
-                      onChange={(e) => setMaintenanceMode(e.target.checked)}
-                      className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--danger)]"
-                    />
-                  </label>
-                </div>
-                {maintenanceMode ? (
-                  <Field label="维护提示说明">
-                    {(props) => (
-                      <TextInput {...props} disabled={!canEdit} value={maintenanceMessage} onChange={(e) => setMaintenanceMessage(e.target.value)} placeholder="平台正在升级维护，预计 15 分钟后恢复访问。" />
-                    )}
-                  </Field>
-                ) : null}
-
-                {/* 线上公告 / 维护横幅实时效果预览 */}
-                {maintenanceMode || announcementEnabled ? (
-                  <div className="space-y-2 border-t border-[var(--line)] pt-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)]">
-                      <span className="font-medium text-[var(--fg)]">线上横幅实时预览</span>
-                      <span>
-                        {maintenanceMode
-                          ? "维护模式优先级高于普通公告，且访客不可关闭"
-                          : "访客端以 44px 高对比横幅置顶展示"}
-                      </span>
-                    </div>
-                    <div className="overflow-hidden rounded-[10px] border border-[var(--line)] shadow-[var(--shadow-xs)]">
-                      {maintenanceMode ? (
-                        <AnnouncementBanner
-                          variant="maintenance"
-                          text={
-                            maintenanceMessage.trim() ||
-                            "平台正在升级维护，预计 15 分钟后恢复访问。"
-                          }
-                        />
-                      ) : (
-                        <AnnouncementBanner
-                          variant="announcement"
-                          text={
-                            announcementText.trim() ||
-                            "本周六 02:00–03:00 进行例行数据库维护，届时服务可能短暂抖动。"
-                          }
-                          actionUrl={announcementUrl.trim() || undefined}
-                          dismissible
-                          onDismiss={() => {
-                            toast.show({
-                              tone: "info",
-                              title: "预览态示意",
-                              message: "访客端点击此处可关闭普通公告；维护模式横幅强制不可关闭。",
-                            });
-                          }}
-                        />
-                      )}
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-
-              <div className="space-y-4 p-6">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-[var(--fg)]">Google OAuth 登录</h2>
-                  <StatusBadge tone={googleEnabled ? "ok" : "neutral"} label={googleEnabled ? "已启用" : "未启用"} />
-                </div>
-                <div className="divide-y divide-[var(--line)]">
-                  <label className="adm-toggle-row cursor-pointer">
-                    <div>
-                      <div className="text-sm font-medium text-[var(--fg)]">启用 Google 登录按钮</div>
-                      <div className="text-xs text-[var(--muted)]">生产环境需填写有效 Client ID 方在前台展示。</div>
-                    </div>
-                    <input type="checkbox" disabled={!canEdit} checked={googleEnabled} onChange={(e) => setGoogleEnabled(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[var(--brand)]" />
-                  </label>
-                  <label className="adm-toggle-row cursor-pointer">
-                    <div>
-                      <div className="text-sm font-medium text-[var(--fg)]">启用 Google One Tap</div>
-                      <div className="text-xs text-[var(--muted)]">在支持的浏览器中提供快捷登录弹窗。</div>
-                    </div>
-                    <input type="checkbox" disabled={!canEdit} checked={googleOneTap} onChange={(e) => setGoogleOneTap(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[var(--brand)]" />
-                  </label>
-                </div>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="Google Client ID">
-                    {(props) => (
-                      <TextInput {...props} disabled={!canEdit} value={googleClientId} onChange={(e) => setGoogleClientId(e.target.value)} placeholder="xxxx.apps.googleusercontent.com" />
-                    )}
-                  </Field>
-                  <Field
-                    label="Google Client Secret"
-                    help={data.has_google_client_secret ? "已加密配置，留空保留原值。" : "尚未配置密钥。"}
-                  >
-                    {(props) => (
-                      <PasswordInput
-                        {...props}
-                        disabled={!canEdit || clearGoogleSecret}
-                        autoComplete="new-password"
-                        value={googleSecret}
-                        onChange={(e) => setGoogleSecret(e.target.value)}
-                        placeholder={data.has_google_client_secret ? "已配置，留空保留原值" : "输入 Client Secret"}
-                      />
-                    )}
-                  </Field>
-                </div>
-                {effectiveAppOrigin ? (
-                  <div className="space-y-1.5 border-t border-[var(--line)] pt-3.5">
-                    <CopyField
-                      label="已获授权的 JavaScript 来源（Authorized JavaScript Origins）"
-                      value={effectiveAppOrigin}
-                      className="w-full"
-                    />
-                    <p className="text-xs text-[var(--muted)]">
-                      请在 Google Cloud Console 的「OAuth 2.0 客户端 ID」中填入以上完整来源地址（含协议、不含末尾斜杠），避免登录时报来源不匹配。
+          <div className="space-y-6">
+            <form onSubmit={handleSave} noValidate>
+              <div className="adm-split-stack">
+                {/* 1. 基础站点信息 */}
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <h2 className="adm-split-title">基础站点信息</h2>
+                    <p className="adm-split-desc">
+                      配置品牌展示名称、联系邮箱、备案号、密码复杂度与账号注销冷静期。
                     </p>
                   </div>
-                ) : null}
-                {canEdit && data.has_google_client_secret ? (
-                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
-                    <input type="checkbox" checked={clearGoogleSecret} onChange={(e) => { setClearGoogleSecret(e.target.checked); if (e.target.checked) setGoogleSecret(""); }} className="h-3.5 w-3.5 accent-[var(--danger)]" />
-                    <span>清除已保存的 Google Client Secret</span>
-                  </label>
-                ) : null}
-              </div>
+                  <div className="adm-split-body">
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <Field label="品牌名称" required>
+                        {(props) => (
+                          <TextInput {...props} disabled={!canEdit} value={brandName} onChange={(e) => setBrandName(e.target.value)} />
+                        )}
+                      </Field>
+                      <Field label="认证模式">
+                        {(props) => (
+                          <Select {...props} disabled={!canEdit} value={authMode} onChange={(e) => setAuthMode(e.target.value)}>
+                            <option value="live">正式生产模式</option>
+                            <option value="local_fixture">本地测试模式</option>
+                          </Select>
+                        )}
+                      </Field>
+                      <Field label="技术支持邮箱">
+                        {(props) => (
+                          <TextInput {...props} type="email" disabled={!canEdit} value={supportEmail} onChange={(e) => setSupportEmail(e.target.value)} placeholder="support@linketic.com" />
+                        )}
+                      </Field>
+                      <Field label="滥用举报邮箱">
+                        {(props) => (
+                          <TextInput {...props} type="email" disabled={!canEdit} value={abuseEmail} onChange={(e) => setAbuseEmail(e.target.value)} placeholder="abuse@linketic.com" />
+                        )}
+                      </Field>
+                    </div>
 
-              <div className="space-y-4 p-6">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-[var(--fg)]">GitHub OAuth 登录</h2>
-                  <StatusBadge tone={githubEnabled ? "ok" : "neutral"} label={githubEnabled ? "已启用" : "未启用"} />
-                </div>
-                <label className="adm-toggle-row cursor-pointer">
-                  <div>
-                    <div className="text-sm font-medium text-[var(--fg)]">启用 GitHub 登录按钮</div>
-                    <div className="text-xs text-[var(--muted)]">生产环境需同时配置 Client ID 与 Secret。</div>
+                    <Field label="站点副标题" optional help="用于页头/官网简介与公开元数据展示。">
+                      {(props) => (
+                        <TextInput {...props} disabled={!canEdit} value={subtitle} onChange={(e) => setSubtitle(e.target.value)} placeholder="一个链接，分享网址、文件、文本和主页。" />
+                      )}
+                    </Field>
+
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <Field label="ICP 备案号" optional>
+                        {(props) => (
+                          <TextInput {...props} disabled={!canEdit} value={icpNumber} onChange={(e) => setIcpNumber(e.target.value)} placeholder="例如 京ICP备2025000000号-1" />
+                        )}
+                      </Field>
+                      <Field label="公安联网备案" optional>
+                        {(props) => (
+                          <TextInput {...props} disabled={!canEdit} value={publicSecurityBeian} onChange={(e) => setPublicSecurityBeian(e.target.value)} placeholder="例如 京公网安备11010502000000号" />
+                        )}
+                      </Field>
+                      <Field label="密码最小长度（8–32 位）" help="默认 8 位（允许范围 8–32 位），系统始终强制包含大写字母、小写字母、数字与特殊符号 4 类混合并拦截常见弱口令。">
+                        {(props) => (
+                          <TextInput {...props} type="number" min="8" max="32" disabled={!canEdit} value={minPasswordLength} onChange={(e) => setMinPasswordLength(e.target.value)} />
+                        )}
+                      </Field>
+                      <Field label="账号注销冷静期（7–90 天）" help="冷静期内客户可撤销注销申请。">
+                        {(props) => (
+                          <TextInput {...props} type="number" min="7" max="90" disabled={!canEdit} value={closureCoolingDays} onChange={(e) => setClosureCoolingDays(e.target.value)} />
+                        )}
+                      </Field>
+                    </div>
+
+                    <div className="border-t border-[var(--line)] pt-2">
+                      <label className="adm-toggle-row cursor-pointer">
+                        <div>
+                          <div className="text-sm font-medium text-[var(--fg)]">开放新用户自助注册</div>
+                          <div className="text-xs text-[var(--muted)]">关闭后，前台将暂停接收新用户注册。</div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          disabled={!canEdit}
+                          checked={allowReg}
+                          onChange={(e) => setAllowReg(e.target.checked)}
+                          className="mt-0.5 h-4 w-4 accent-[var(--brand)]"
+                        />
+                      </label>
+                    </div>
                   </div>
-                  <input type="checkbox" disabled={!canEdit} checked={githubEnabled} onChange={(e) => setGithubEnabled(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[var(--brand)]" />
-                </label>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="GitHub Client ID">
-                    {(props) => (
-                      <TextInput {...props} disabled={!canEdit} value={githubClientId} onChange={(e) => setGithubClientId(e.target.value)} placeholder="Ov23li..." />
-                    )}
-                  </Field>
-                  <Field
-                    label="GitHub Client Secret"
-                    help={data.has_github_client_secret ? "已加密配置，留空保留原值。" : "尚未配置密钥。"}
-                  >
-                    {(props) => (
-                      <PasswordInput
-                        {...props}
-                        disabled={!canEdit || clearGithubSecret}
-                        autoComplete="new-password"
-                        value={githubSecret}
-                        onChange={(e) => setGithubSecret(e.target.value)}
-                        placeholder={data.has_github_client_secret ? "已配置，留空保留原值" : "输入 Client Secret"}
-                      />
-                    )}
-                  </Field>
-                </div>
-                <Field label="GitHub 回调地址（Authorization callback URL）">
-                  {(props) => (
-                    <TextInput {...props} disabled={!canEdit} value={githubRedirectUrl} onChange={(e) => setGithubRedirectUrl(e.target.value)} placeholder={recommendedGithubCallback || "https://app.example.com/auth/callback/github"} />
-                  )}
-                </Field>
-                {recommendedGithubCallback ? (
-                  <div className="space-y-1.5 border-t border-[var(--line)] pt-3.5">
-                    <CopyField
-                      label="推荐 GitHub OAuth 回调地址"
-                      value={recommendedGithubCallback}
-                      className="w-full"
-                    />
-                    <p className="text-xs text-[var(--muted)]">
-                      请确保 GitHub OAuth App 后台登记的回调地址与上方配置完全一致。
+                </section>
+
+                {/* 2. 后台会话与离线策略 */}
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="adm-split-title">后台会话与离线策略</h2>
+                      {!canEdit ? (
+                        <StatusBadge tone="neutral" label="仅超级管理员可调整会话策略" dot={false} />
+                      ) : null}
+                    </div>
+                    <p className="adm-split-desc">
+                      按角色分级控制运营后台无操作自动离线时间与单次登录最长有效期。
                     </p>
                   </div>
-                ) : null}
-                {canEdit && data.has_github_client_secret ? (
-                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
-                    <input type="checkbox" checked={clearGithubSecret} onChange={(e) => { setClearGithubSecret(e.target.checked); if (e.target.checked) setGithubSecret(""); }} className="h-3.5 w-3.5 accent-[var(--danger)]" />
-                    <span>清除已保存的 GitHub Client Secret</span>
-                  </label>
-                ) : null}
+                  <div className="adm-split-body">
+                    <div className="grid gap-4 sm:grid-cols-3">
+                      <Field
+                        label="超管空闲离线（分钟）"
+                        help="默认 60 分钟，允许范围 15–480 分钟。"
+                      >
+                        {(props) => (
+                          <TextInput
+                            {...props}
+                            type="number"
+                            min="15"
+                            max="480"
+                            step="1"
+                            disabled={!canEdit}
+                            value={superAdminIdleMinutes}
+                            onChange={(e) => setSuperAdminIdleMinutes(e.target.value)}
+                          />
+                        )}
+                      </Field>
+                      <Field
+                        label="员工空闲离线（分钟）"
+                        help="默认 30 分钟，范围 15–240 分钟，且不超过超管。"
+                      >
+                        {(props) => (
+                          <TextInput
+                            {...props}
+                            type="number"
+                            min="15"
+                            max="240"
+                            step="1"
+                            disabled={!canEdit}
+                            value={staffIdleMinutes}
+                            onChange={(e) => setStaffIdleMinutes(e.target.value)}
+                          />
+                        )}
+                      </Field>
+                      <Field
+                        label="会话最长有效（小时）"
+                        help="默认 8 小时，允许范围 2–72 小时，到期需重登。"
+                      >
+                        {(props) => (
+                          <TextInput
+                            {...props}
+                            type="number"
+                            min="2"
+                            max="72"
+                            step="1"
+                            disabled={!canEdit}
+                            value={staffSessionTtlHours}
+                            onChange={(e) => setStaffSessionTtlHours(e.target.value)}
+                          />
+                        )}
+                      </Field>
+                    </div>
+                  </div>
+                </section>
+
+                {/* 3. 全站公告横幅与维护模式 */}
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="adm-split-title">全站公告横幅与维护模式</h2>
+                      <StatusBadge
+                        tone={maintenanceMode ? "danger" : announcementEnabled ? "brand" : "neutral"}
+                        label={maintenanceMode ? "维护模式开启" : announcementEnabled ? "公告展示中" : "正常运行"}
+                      />
+                    </div>
+                    <p className="adm-split-desc">
+                      发布全站顶部通知横幅或临时切换至系统维护状态，开启后可实时预览访客端展示效果。
+                    </p>
+                  </div>
+                  <div className="adm-split-body">
+                    <label className="adm-toggle-row cursor-pointer">
+                      <div>
+                        <div className="text-sm font-medium text-[var(--fg)]">启用全站顶部公告横幅</div>
+                        <div className="text-xs text-[var(--muted)]">适合发布版本更新、节假日服务通知或计划性维护提醒。</div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        disabled={!canEdit}
+                        checked={announcementEnabled}
+                        onChange={(e) => setAnnouncementEnabled(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                      />
+                    </label>
+                    {announcementEnabled ? (
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <Field label="公告文案" required>
+                          {(props) => (
+                            <TextInput {...props} disabled={!canEdit} value={announcementText} onChange={(e) => setAnnouncementText(e.target.value)} placeholder="本周六 02:00–03:00 进行例行数据库维护。" />
+                          )}
+                        </Field>
+                        <Field label="跳转链接" optional help="支持 https:// 或站内路径。">
+                          {(props) => (
+                            <TextInput {...props} disabled={!canEdit} value={announcementUrl} onChange={(e) => setAnnouncementUrl(e.target.value)} placeholder="/help" />
+                          )}
+                        </Field>
+                      </div>
+                    ) : null}
+
+                    <div className="border-t border-[var(--line)] pt-3">
+                      <label className="adm-toggle-row cursor-pointer">
+                        <div>
+                          <div className="text-sm font-medium text-[var(--fg)]">开启站点维护模式</div>
+                          <div className="text-xs text-[var(--muted)]">开启后全站将展示维护状态与下方维护提示，请谨慎操作。</div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          disabled={!canEdit}
+                          checked={maintenanceMode}
+                          onChange={(e) => setMaintenanceMode(e.target.checked)}
+                          className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--danger)]"
+                        />
+                      </label>
+                    </div>
+                    {maintenanceMode ? (
+                      <Field label="维护提示说明">
+                        {(props) => (
+                          <TextInput {...props} disabled={!canEdit} value={maintenanceMessage} onChange={(e) => setMaintenanceMessage(e.target.value)} placeholder="平台正在升级维护，预计 15 分钟后恢复访问。" />
+                        )}
+                      </Field>
+                    ) : null}
+
+                    {/* 线上公告 / 维护横幅实时效果预览 */}
+                    {maintenanceMode || announcementEnabled ? (
+                      <div className="space-y-2 border-t border-[var(--line)] pt-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)]">
+                          <span className="font-medium text-[var(--fg)]">线上横幅实时预览</span>
+                          <span>
+                            {maintenanceMode
+                              ? "维护模式优先级高于普通公告，且访客不可关闭"
+                              : "访客端以 44px 高对比横幅置顶展示"}
+                          </span>
+                        </div>
+                        <div className="adm-ledger">
+                          {maintenanceMode ? (
+                            <AnnouncementBanner
+                              variant="maintenance"
+                              text={
+                                maintenanceMessage.trim() ||
+                                "平台正在升级维护，预计 15 分钟后恢复访问。"
+                              }
+                            />
+                          ) : (
+                            <AnnouncementBanner
+                              variant="announcement"
+                              text={
+                                announcementText.trim() ||
+                                "本周六 02:00–03:00 进行例行数据库维护，届时服务可能短暂抖动。"
+                              }
+                              actionUrl={announcementUrl.trim() || undefined}
+                              dismissible
+                              onDismiss={() => {
+                                toast.show({
+                                  tone: "info",
+                                  title: "预览态示意",
+                                  message: "访客端点击此处可关闭普通公告；维护模式横幅强制不可关闭。",
+                                });
+                              }}
+                            />
+                          )}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                </section>
+
+                {/* 4. Google OAuth 登录 */}
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="adm-split-title">Google OAuth 登录</h2>
+                      <StatusBadge tone={googleEnabled ? "ok" : "neutral"} label={googleEnabled ? "已启用" : "未启用"} />
+                    </div>
+                    <p className="adm-split-desc">
+                      接入 Google 账号快捷登录与 One Tap 弹窗，密钥经加密存储且不回传明文。
+                    </p>
+                  </div>
+                  <div className="adm-split-body">
+                    <div className="divide-y divide-[var(--line)]">
+                      <label className="adm-toggle-row cursor-pointer">
+                        <div>
+                          <div className="text-sm font-medium text-[var(--fg)]">启用 Google 登录按钮</div>
+                          <div className="text-xs text-[var(--muted)]">生产环境需填写有效 Client ID 方在前台展示。</div>
+                        </div>
+                        <input type="checkbox" disabled={!canEdit} checked={googleEnabled} onChange={(e) => setGoogleEnabled(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[var(--brand)]" />
+                      </label>
+                      <label className="adm-toggle-row cursor-pointer">
+                        <div>
+                          <div className="text-sm font-medium text-[var(--fg)]">启用 Google One Tap</div>
+                          <div className="text-xs text-[var(--muted)]">在支持的浏览器中提供快捷登录弹窗。</div>
+                        </div>
+                        <input type="checkbox" disabled={!canEdit} checked={googleOneTap} onChange={(e) => setGoogleOneTap(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[var(--brand)]" />
+                      </label>
+                    </div>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <Field label="Google Client ID">
+                        {(props) => (
+                          <TextInput {...props} disabled={!canEdit} value={googleClientId} onChange={(e) => setGoogleClientId(e.target.value)} placeholder="xxxx.apps.googleusercontent.com" />
+                        )}
+                      </Field>
+                      <Field
+                        label="Google Client Secret"
+                        help={data.has_google_client_secret ? "已加密配置，留空保留原值。" : "尚未配置密钥。"}
+                      >
+                        {(props) => (
+                          <PasswordInput
+                            {...props}
+                            disabled={!canEdit || clearGoogleSecret}
+                            autoComplete="new-password"
+                            value={googleSecret}
+                            onChange={(e) => setGoogleSecret(e.target.value)}
+                            placeholder={data.has_google_client_secret ? "已配置，留空保留原值" : "输入 Client Secret"}
+                          />
+                        )}
+                      </Field>
+                    </div>
+                    {effectiveAppOrigin ? (
+                      <div className="space-y-1.5 border-t border-[var(--line)] pt-3.5">
+                        <CopyField
+                          label="已获授权的 JavaScript 来源（Authorized JavaScript Origins）"
+                          value={effectiveAppOrigin}
+                          className="w-full"
+                        />
+                        <p className="text-xs text-[var(--muted)]">
+                          请在 Google Cloud Console 的「OAuth 2.0 客户端 ID」中填入以上完整来源地址（含协议、不含末尾斜杠），避免登录时报来源不匹配。
+                        </p>
+                      </div>
+                    ) : null}
+                    {canEdit && data.has_google_client_secret ? (
+                      <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                        <input type="checkbox" checked={clearGoogleSecret} onChange={(e) => { setClearGoogleSecret(e.target.checked); if (e.target.checked) setGoogleSecret(""); }} className="h-3.5 w-3.5 accent-[var(--danger)]" />
+                        <span>清除已保存的 Google Client Secret</span>
+                      </label>
+                    ) : null}
+                  </div>
+                </section>
+
+                {/* 5. GitHub OAuth 登录 */}
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="adm-split-title">GitHub OAuth 登录</h2>
+                      <StatusBadge tone={githubEnabled ? "ok" : "neutral"} label={githubEnabled ? "已启用" : "未启用"} />
+                    </div>
+                    <p className="adm-split-desc">
+                      接入 GitHub OAuth App 快捷登录，生产环境需同时配置 Client ID、Secret 与回调地址。
+                    </p>
+                  </div>
+                  <div className="adm-split-body">
+                    <label className="adm-toggle-row cursor-pointer">
+                      <div>
+                        <div className="text-sm font-medium text-[var(--fg)]">启用 GitHub 登录按钮</div>
+                        <div className="text-xs text-[var(--muted)]">生产环境需同时配置 Client ID 与 Secret。</div>
+                      </div>
+                      <input type="checkbox" disabled={!canEdit} checked={githubEnabled} onChange={(e) => setGithubEnabled(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[var(--brand)]" />
+                    </label>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <Field label="GitHub Client ID">
+                        {(props) => (
+                          <TextInput {...props} disabled={!canEdit} value={githubClientId} onChange={(e) => setGithubClientId(e.target.value)} placeholder="Ov23li..." />
+                        )}
+                      </Field>
+                      <Field
+                        label="GitHub Client Secret"
+                        help={data.has_github_client_secret ? "已加密配置，留空保留原值。" : "尚未配置密钥。"}
+                      >
+                        {(props) => (
+                          <PasswordInput
+                            {...props}
+                            disabled={!canEdit || clearGithubSecret}
+                            autoComplete="new-password"
+                            value={githubSecret}
+                            onChange={(e) => setGithubSecret(e.target.value)}
+                            placeholder={data.has_github_client_secret ? "已配置，留空保留原值" : "输入 Client Secret"}
+                          />
+                        )}
+                      </Field>
+                    </div>
+                    <Field label="GitHub 回调地址（Authorization callback URL）">
+                      {(props) => (
+                        <TextInput {...props} disabled={!canEdit} value={githubRedirectUrl} onChange={(e) => setGithubRedirectUrl(e.target.value)} placeholder={recommendedGithubCallback || "https://app.example.com/auth/callback/github"} />
+                      )}
+                    </Field>
+                    {recommendedGithubCallback ? (
+                      <div className="space-y-1.5 border-t border-[var(--line)] pt-3.5">
+                        <CopyField
+                          label="推荐 GitHub OAuth 回调地址"
+                          value={recommendedGithubCallback}
+                          className="w-full"
+                        />
+                        <p className="text-xs text-[var(--muted)]">
+                          请确保 GitHub OAuth App 后台登记的回调地址与上方配置完全一致。
+                        </p>
+                      </div>
+                    ) : null}
+                    {canEdit && data.has_github_client_secret ? (
+                      <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                        <input type="checkbox" checked={clearGithubSecret} onChange={(e) => { setClearGithubSecret(e.target.checked); if (e.target.checked) setGithubSecret(""); }} className="h-3.5 w-3.5 accent-[var(--danger)]" />
+                        <span>清除已保存的 GitHub Client Secret</span>
+                      </label>
+                    ) : null}
+                  </div>
+                </section>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] pt-5">
                 <span className="lk-tabular text-xs text-[var(--muted)]">
                   版本 v{data.version} · {formatUpdatedAt(data.updated_at)}
                 </span>
@@ -677,79 +722,93 @@ export function GeneralSettingsPage() {
                   </Button>
                 ) : null}
               </div>
-            </section>
+            </form>
 
-            <aside className="space-y-5">
-              <section className="adm-panel space-y-3 p-6">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">运行域名（只读）</h2>
-                <dl className="divide-y divide-[var(--line)] text-xs">
-                  {[
-                    ["官网访问地址", data.runtime_origins.web_origin],
-                    ["控制台访问地址", data.runtime_origins.app_origin],
-                    ["运营后台地址", data.runtime_origins.staff_origin],
-                    ["公共短链主机", data.runtime_origins.short_host],
-                    ["公共文件主机", data.runtime_origins.file_host],
-                  ].map(([lbl, val]) => (
-                    <div key={lbl} className="flex justify-between gap-3 py-2">
-                      <dt className="shrink-0 text-[var(--muted)]">{lbl}</dt>
-                      <dd className="lk-mono break-all text-right font-medium text-[var(--fg)]">{val || "—"}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </section>
+            {/* 6. 运行域名与前台配置摘要 */}
+            <div className="adm-section-divider">
+              <div className="adm-split-stack">
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <h2 className="adm-split-title">运行域名（只读）</h2>
+                    <p className="adm-split-desc">
+                      由部署环境决定的官网、控制台、运营后台与公共短链及文件分发主机。
+                    </p>
+                  </div>
+                  <div className="adm-split-body">
+                    <dl className="adm-kv-list">
+                      {[
+                        ["官网访问地址", data.runtime_origins.web_origin],
+                        ["控制台访问地址", data.runtime_origins.app_origin],
+                        ["运营后台地址", data.runtime_origins.staff_origin],
+                        ["公共短链主机", data.runtime_origins.short_host],
+                        ["公共文件主机", data.runtime_origins.file_host],
+                      ].map(([lbl, val]) => (
+                        <div key={lbl} className="adm-kv-row">
+                          <dt className="shrink-0 text-[var(--muted)]">{lbl}</dt>
+                          <dd className="lk-mono break-all text-right font-medium text-[var(--fg)]">{val || "—"}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </div>
+                </section>
 
-              <section className="adm-panel space-y-3 p-6">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">前台配置摘要</h2>
-                <dl className="divide-y divide-[var(--line)] text-xs">
-                  <div className="flex items-center justify-between py-2">
-                    <dt className="text-[var(--muted)]">品牌展示</dt>
-                    <dd className="font-semibold text-[var(--fg)]">{brandName || "Linketic"}</dd>
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <h2 className="adm-split-title">前台配置摘要</h2>
+                    <p className="adm-split-desc">
+                      敏感密钥均采用加密存储，保存后不会回传明文，也不会写入审计日志。
+                    </p>
                   </div>
-                  <div className="flex items-center justify-between py-2">
-                    <dt className="text-[var(--muted)]">新用户注册</dt>
-                    <dd><StatusBadge tone={allowReg ? "ok" : "warn"} label={allowReg ? "开放中" : "已关闭"} /></dd>
+                  <div className="adm-split-body">
+                    <dl className="adm-kv-list">
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">品牌展示</dt>
+                        <dd className="font-semibold text-[var(--fg)]">{brandName || "Linketic"}</dd>
+                      </div>
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">新用户注册</dt>
+                        <dd><StatusBadge tone={allowReg ? "ok" : "warn"} label={allowReg ? "开放中" : "已关闭"} /></dd>
+                      </div>
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">邮箱密码登录</dt>
+                        <dd><StatusBadge tone="ok" label="始终启用" /></dd>
+                      </div>
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">运行状态</dt>
+                        <dd><StatusBadge tone={maintenanceMode ? "danger" : "ok"} label={maintenanceMode ? "维护中" : "正常运行"} /></dd>
+                      </div>
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">公告横幅</dt>
+                        <dd><StatusBadge tone={announcementEnabled ? "brand" : "neutral"} label={announcementEnabled ? "展示中" : "已关闭"} /></dd>
+                      </div>
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">密码最小长度</dt>
+                        <dd className="lk-tabular font-medium text-[var(--fg)]">{minPasswordLength || "8"} 位</dd>
+                      </div>
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">注销冷静期</dt>
+                        <dd className="lk-tabular font-medium text-[var(--fg)]">{closureCoolingDays || "30"} 天</dd>
+                      </div>
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">超管 / 员工空闲离线</dt>
+                        <dd className="lk-tabular font-medium text-[var(--fg)]">{superAdminIdleMinutes || "60"} / {staffIdleMinutes || "30"} 分钟</dd>
+                      </div>
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">后台会话上限</dt>
+                        <dd className="lk-tabular font-medium text-[var(--fg)]">{staffSessionTtlHours || "8"} 小时</dd>
+                      </div>
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">第三方 OAuth</dt>
+                        <dd className="text-[var(--fg)]">
+                          {[googleEnabled ? "Google" : "", githubEnabled ? "GitHub" : ""].filter(Boolean).join(" / ") || "未启用"}
+                        </dd>
+                      </div>
+                    </dl>
                   </div>
-                  <div className="flex items-center justify-between py-2">
-                    <dt className="text-[var(--muted)]">邮箱密码登录</dt>
-                    <dd><StatusBadge tone="ok" label="始终启用" /></dd>
-                  </div>
-                  <div className="flex items-center justify-between py-2">
-                    <dt className="text-[var(--muted)]">运行状态</dt>
-                    <dd><StatusBadge tone={maintenanceMode ? "danger" : "ok"} label={maintenanceMode ? "维护中" : "正常运行"} /></dd>
-                  </div>
-                  <div className="flex items-center justify-between py-2">
-                    <dt className="text-[var(--muted)]">公告横幅</dt>
-                    <dd><StatusBadge tone={announcementEnabled ? "brand" : "neutral"} label={announcementEnabled ? "展示中" : "已关闭"} /></dd>
-                  </div>
-                  <div className="flex items-center justify-between py-2">
-                    <dt className="text-[var(--muted)]">密码最小长度</dt>
-                    <dd className="lk-tabular font-medium text-[var(--fg)]">{minPasswordLength || "8"} 位</dd>
-                  </div>
-                  <div className="flex items-center justify-between py-2">
-                    <dt className="text-[var(--muted)]">注销冷静期</dt>
-                    <dd className="lk-tabular font-medium text-[var(--fg)]">{closureCoolingDays || "30"} 天</dd>
-                  </div>
-                  <div className="flex items-center justify-between py-2">
-                    <dt className="text-[var(--muted)]">超管 / 员工空闲离线</dt>
-                    <dd className="lk-tabular font-medium text-[var(--fg)]">{superAdminIdleMinutes || "60"} / {staffIdleMinutes || "30"} 分钟</dd>
-                  </div>
-                  <div className="flex items-center justify-between py-2">
-                    <dt className="text-[var(--muted)]">后台会话上限</dt>
-                    <dd className="lk-tabular font-medium text-[var(--fg)]">{staffSessionTtlHours || "8"} 小时</dd>
-                  </div>
-                  <div className="flex items-center justify-between py-2">
-                    <dt className="text-[var(--muted)]">第三方 OAuth</dt>
-                    <dd className="text-[var(--fg)]">
-                      {[googleEnabled ? "Google" : "", githubEnabled ? "GitHub" : ""].filter(Boolean).join(" / ") || "未启用"}
-                    </dd>
-                  </div>
-                </dl>
-                <p className="text-xs leading-relaxed text-[var(--muted)]">
-                  敏感密钥均采用加密存储，保存后不会回传明文，也不会写入审计日志。
-                </p>
-              </section>
-            </aside>
-          </form>
+                </section>
+              </div>
+            </div>
+          </div>
         )}
       </div>
     </SettingsLayout>
@@ -918,7 +977,7 @@ export function MailSettingsPage() {
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
         {query.isError ? (
-          <div className="adm-panel p-8">
+          <div className="py-8">
             <EmptyState
               kind={query.error instanceof StaffApiError && query.error.status === 403 ? "forbidden" : "error"}
               title="无法加载邮件服务设置"
@@ -926,140 +985,162 @@ export function MailSettingsPage() {
             />
           </div>
         ) : query.isLoading || !data ? (
-          <div className="adm-split-7-5" role="status" aria-label="正在加载邮件服务设置">
+          <div className="adm-split-stack" role="status" aria-label="正在加载邮件服务设置">
             <span className="sr-only">正在加载…</span>
-            <section className="adm-panel p-6"><FormSkeleton fields={5} /></section>
-            <section className="adm-panel p-6"><DetailPanelSkeleton /></section>
+            <section className="adm-split-section">
+              <div className="adm-split-aside">
+                <DetailPanelSkeleton />
+              </div>
+              <div className="adm-split-body">
+                <FormSkeleton fields={5} />
+              </div>
+            </section>
           </div>
         ) : (
-          <div className="adm-split-7-5">
-            <form className="adm-panel divide-y divide-[var(--line)]" onSubmit={handleSave} noValidate>
-              <div className="p-6">
-                <fieldset className="m-0 border-0 p-0">
-                  <legend className="mb-3 block w-full text-sm font-semibold text-[var(--fg)]">
-                    投递通道模式
-                  </legend>
-                  <div className="grid gap-2.5 sm:grid-cols-2">
-                    {[
-                      { value: "smtp", title: "SMTP 服务", desc: "对接企业邮箱、Postmark、Resend 或自建 SMTP。" },
-                      { value: "ses", title: "Amazon SES", desc: "通过 AWS SigV4 调用 SES API 高并发投递。" },
-                      { value: "mailpit", title: "本地 Mailpit", desc: "仅供本地开发隔离测试（生产环境禁选）。" },
-                      { value: "disabled", title: "暂不发送", desc: "停用事务邮件真实投递（保留队列审计）。" },
-                    ].map((opt) => (
-                      <label
-                        key={opt.value}
-                        className="adm-provider-option"
-                        data-selected={mode === opt.value ? "true" : undefined}
-                      >
-                        <input
-                          type="radio"
-                          name="mail_mode"
-                          disabled={!canEdit}
-                          checked={mode === opt.value}
-                          onChange={() => setMode(opt.value as typeof mode)}
-                          className="mt-1 h-4 w-4 accent-[var(--brand)]"
-                        />
-                        <span className="min-w-0 space-y-0.5">
-                          <span className="block text-sm font-medium text-[var(--fg)]">{opt.title}</span>
-                          <span className="block text-xs text-[var(--muted)]">{opt.desc}</span>
-                        </span>
-                      </label>
-                    ))}
+          <div className="space-y-6">
+            <form onSubmit={handleSave} noValidate>
+              <div className="adm-split-stack">
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <h2 className="adm-split-title">投递通道模式</h2>
+                    <p className="adm-split-desc">
+                      选择事务通知邮件的底层发送驱动；生产环境请配置 SMTP 或 Amazon SES。
+                    </p>
                   </div>
-                </fieldset>
-              </div>
+                  <div className="adm-split-body">
+                    <fieldset className="m-0 border-0 p-0">
+                      <legend className="sr-only">投递通道模式</legend>
+                      <div className="grid gap-2.5 sm:grid-cols-2">
+                        {[
+                          { value: "smtp", title: "SMTP 服务", desc: "对接企业邮箱、Postmark、Resend 或自建 SMTP。" },
+                          { value: "ses", title: "Amazon SES", desc: "通过 AWS SigV4 调用 SES API 高并发投递。" },
+                          { value: "mailpit", title: "本地 Mailpit", desc: "仅供本地开发隔离测试（生产环境禁选）。" },
+                          { value: "disabled", title: "暂不发送", desc: "停用事务邮件真实投递（保留队列审计）。" },
+                        ].map((opt) => (
+                          <label
+                            key={opt.value}
+                            className="adm-provider-option"
+                            data-selected={mode === opt.value ? "true" : undefined}
+                          >
+                            <input
+                              type="radio"
+                              name="mail_mode"
+                              disabled={!canEdit}
+                              checked={mode === opt.value}
+                              onChange={() => setMode(opt.value as typeof mode)}
+                              className="mt-1 h-4 w-4 accent-[var(--brand)]"
+                            />
+                            <span className="min-w-0 space-y-0.5">
+                              <span className="block text-sm font-medium text-[var(--fg)]">{opt.title}</span>
+                              <span className="block text-xs text-[var(--muted)]">{opt.desc}</span>
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                    </fieldset>
+                  </div>
+                </section>
 
-              <div className="space-y-4 p-6">
-                <Field label="默认发件人（Mail From）" help="例如 Linketic <no-reply@linketic.com>">
-                  {(props) => (
-                    <TextInput {...props} disabled={!canEdit} value={mailFrom} onChange={(e) => setMailFrom(e.target.value)} />
-                  )}
-                </Field>
-
-                {mode === "smtp" ? (
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <Field label="SMTP 主机" required>
-                      {(props) => <TextInput {...props} disabled={!canEdit} value={smtpHost} onChange={(e) => setSmtpHost(e.target.value)} placeholder="smtp.example.com" />}
-                    </Field>
-                    <Field label="SMTP 端口" required>
-                      {(props) => <TextInput {...props} type="number" disabled={!canEdit} value={smtpPort} onChange={(e) => setSmtpPort(e.target.value)} />}
-                    </Field>
-                    <Field label="SMTP 用户名">
-                      {(props) => <TextInput {...props} disabled={!canEdit} value={smtpUser} onChange={(e) => setSmtpUser(e.target.value)} />}
-                    </Field>
-                    <Field label="SMTP 密码" help={data.has_smtp_password ? "已加密配置，留空保留原值。" : "尚未配置密码。"}>
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <h2 className="adm-split-title">发件参数与通道凭证</h2>
+                    <p className="adm-split-desc">
+                      配置默认发件人显示名与当前所选通道的连接参数，敏感密码与密钥经加密存储。
+                    </p>
+                  </div>
+                  <div className="adm-split-body">
+                    <Field label="默认发件人（Mail From）" help="例如 Linketic <no-reply@linketic.com>">
                       {(props) => (
-                        <PasswordInput {...props} disabled={!canEdit || clearSmtpPass} autoComplete="new-password" value={smtpPass} onChange={(e) => setSmtpPass(e.target.value)} placeholder={data.has_smtp_password ? "已配置，留空保留原值" : "输入 SMTP 密码"} />
+                        <TextInput {...props} disabled={!canEdit} value={mailFrom} onChange={(e) => setMailFrom(e.target.value)} />
                       )}
                     </Field>
-                    <label className="adm-toggle-row cursor-pointer sm:col-span-2">
-                      <div>
-                        <div className="text-sm font-medium text-[var(--fg)]">启用 STARTTLS 加密</div>
-                        <div className="text-xs text-[var(--muted)]">端口 587 建议开启；465 使用隐式 TLS。</div>
-                      </div>
-                      <input type="checkbox" disabled={!canEdit} checked={smtpStartTls} onChange={(e) => setSmtpStartTls(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[var(--brand)]" />
-                    </label>
-                    {canEdit && data.has_smtp_password ? (
-                      <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)] sm:col-span-2">
-                        <input type="checkbox" checked={clearSmtpPass} onChange={(e) => { setClearSmtpPass(e.target.checked); if (e.target.checked) setSmtpPass(""); }} className="h-3.5 w-3.5 accent-[var(--danger)]" />
-                        <span>清除已保存的 SMTP 密码</span>
-                      </label>
-                    ) : null}
-                  </div>
-                ) : null}
 
-                {mode === "ses" ? (
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <Field label="AWS Region" required>
-                      {(props) => <TextInput {...props} disabled={!canEdit} value={awsRegion} onChange={(e) => setAwsRegion(e.target.value)} placeholder="us-east-1" />}
-                    </Field>
-                    <Field label="SES 发件邮箱" required>
-                      {(props) => <TextInput {...props} type="email" disabled={!canEdit} value={sesFrom} onChange={(e) => setSesFrom(e.target.value)} placeholder="no-reply@linketic.com" />}
-                    </Field>
-                    <Field label="Access Key ID" help={data.has_ses_access_key_id ? "已加密配置，留空保留原值。" : "尚未配置。"}>
-                      {(props) => <PasswordInput {...props} disabled={!canEdit || clearSesKeyId} autoComplete="new-password" value={sesKeyId} onChange={(e) => setSesKeyId(e.target.value)} placeholder={data.has_ses_access_key_id ? "已配置，留空保留原值" : "输入 Access Key ID"} />}
-                    </Field>
-                    <Field label="Secret Access Key" help={data.has_ses_secret_key ? "已加密配置，留空保留原值。" : "尚未配置。"}>
-                      {(props) => <PasswordInput {...props} disabled={!canEdit || clearSesSecret} autoComplete="new-password" value={sesSecret} onChange={(e) => setSesSecret(e.target.value)} placeholder={data.has_ses_secret_key ? "已配置，留空保留原值" : "输入 Secret Key"} />}
-                    </Field>
-                    <Field label="自定义 Endpoint URL" optional>
-                      {(props) => <TextInput {...props} disabled={!canEdit} value={sesEndpoint} onChange={(e) => setSesEndpoint(e.target.value)} placeholder="留空使用 AWS 官方端点" />}
-                    </Field>
-                    <Field label="Configuration Set" optional>
-                      {(props) => <TextInput {...props} disabled={!canEdit} value={sesConfigSet} onChange={(e) => setSesConfigSet(e.target.value)} />}
-                    </Field>
-                    {canEdit && (data.has_ses_access_key_id || data.has_ses_secret_key) ? (
-                      <div className="flex flex-wrap gap-4 sm:col-span-2">
-                        {data.has_ses_access_key_id ? (
-                          <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
-                            <input type="checkbox" checked={clearSesKeyId} onChange={(e) => { setClearSesKeyId(e.target.checked); if (e.target.checked) setSesKeyId(""); }} className="h-3.5 w-3.5 accent-[var(--danger)]" />
-                            <span>清除 Access Key ID</span>
-                          </label>
-                        ) : null}
-                        {data.has_ses_secret_key ? (
-                          <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
-                            <input type="checkbox" checked={clearSesSecret} onChange={(e) => { setClearSesSecret(e.target.checked); if (e.target.checked) setSesSecret(""); }} className="h-3.5 w-3.5 accent-[var(--danger)]" />
-                            <span>清除 Secret Access Key</span>
+                    {mode === "smtp" ? (
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <Field label="SMTP 主机" required>
+                          {(props) => <TextInput {...props} disabled={!canEdit} value={smtpHost} onChange={(e) => setSmtpHost(e.target.value)} placeholder="smtp.example.com" />}
+                        </Field>
+                        <Field label="SMTP 端口" required>
+                          {(props) => <TextInput {...props} type="number" disabled={!canEdit} value={smtpPort} onChange={(e) => setSmtpPort(e.target.value)} />}
+                        </Field>
+                        <Field label="SMTP 用户名">
+                          {(props) => <TextInput {...props} disabled={!canEdit} value={smtpUser} onChange={(e) => setSmtpUser(e.target.value)} />}
+                        </Field>
+                        <Field label="SMTP 密码" help={data.has_smtp_password ? "已加密配置，留空保留原值。" : "尚未配置密码。"}>
+                          {(props) => (
+                            <PasswordInput {...props} disabled={!canEdit || clearSmtpPass} autoComplete="new-password" value={smtpPass} onChange={(e) => setSmtpPass(e.target.value)} placeholder={data.has_smtp_password ? "已配置，留空保留原值" : "输入 SMTP 密码"} />
+                          )}
+                        </Field>
+                        <label className="adm-toggle-row cursor-pointer sm:col-span-2">
+                          <div>
+                            <div className="text-sm font-medium text-[var(--fg)]">启用 STARTTLS 加密</div>
+                            <div className="text-xs text-[var(--muted)]">端口 587 建议开启；465 使用隐式 TLS。</div>
+                          </div>
+                          <input type="checkbox" disabled={!canEdit} checked={smtpStartTls} onChange={(e) => setSmtpStartTls(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[var(--brand)]" />
+                        </label>
+                        {canEdit && data.has_smtp_password ? (
+                          <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)] sm:col-span-2">
+                            <input type="checkbox" checked={clearSmtpPass} onChange={(e) => { setClearSmtpPass(e.target.checked); if (e.target.checked) setSmtpPass(""); }} className="h-3.5 w-3.5 accent-[var(--danger)]" />
+                            <span>清除已保存的 SMTP 密码</span>
                           </label>
                         ) : null}
                       </div>
                     ) : null}
-                  </div>
-                ) : null}
 
-                {mode === "mailpit" ? (
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <Field label="Mailpit 主机">
-                      {(props) => <TextInput {...props} disabled={!canEdit} value={testHost} onChange={(e) => setTestHost(e.target.value)} />}
-                    </Field>
-                    <Field label="Mailpit SMTP 端口">
-                      {(props) => <TextInput {...props} type="number" disabled={!canEdit} value={testPort} onChange={(e) => setTestPort(e.target.value)} />}
-                    </Field>
+                    {mode === "ses" ? (
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <Field label="AWS Region" required>
+                          {(props) => <TextInput {...props} disabled={!canEdit} value={awsRegion} onChange={(e) => setAwsRegion(e.target.value)} placeholder="us-east-1" />}
+                        </Field>
+                        <Field label="SES 发件邮箱" required>
+                          {(props) => <TextInput {...props} type="email" disabled={!canEdit} value={sesFrom} onChange={(e) => setSesFrom(e.target.value)} placeholder="no-reply@linketic.com" />}
+                        </Field>
+                        <Field label="Access Key ID" help={data.has_ses_access_key_id ? "已加密配置，留空保留原值。" : "尚未配置。"}>
+                          {(props) => <PasswordInput {...props} disabled={!canEdit || clearSesKeyId} autoComplete="new-password" value={sesKeyId} onChange={(e) => setSesKeyId(e.target.value)} placeholder={data.has_ses_access_key_id ? "已配置，留空保留原值" : "输入 Access Key ID"} />}
+                        </Field>
+                        <Field label="Secret Access Key" help={data.has_ses_secret_key ? "已加密配置，留空保留原值。" : "尚未配置。"}>
+                          {(props) => <PasswordInput {...props} disabled={!canEdit || clearSesSecret} autoComplete="new-password" value={sesSecret} onChange={(e) => setSesSecret(e.target.value)} placeholder={data.has_ses_secret_key ? "已配置，留空保留原值" : "输入 Secret Key"} />}
+                        </Field>
+                        <Field label="自定义 Endpoint URL" optional>
+                          {(props) => <TextInput {...props} disabled={!canEdit} value={sesEndpoint} onChange={(e) => setSesEndpoint(e.target.value)} placeholder="留空使用 AWS 官方端点" />}
+                        </Field>
+                        <Field label="Configuration Set" optional>
+                          {(props) => <TextInput {...props} disabled={!canEdit} value={sesConfigSet} onChange={(e) => setSesConfigSet(e.target.value)} />}
+                        </Field>
+                        {canEdit && (data.has_ses_access_key_id || data.has_ses_secret_key) ? (
+                          <div className="flex flex-wrap gap-4 sm:col-span-2">
+                            {data.has_ses_access_key_id ? (
+                              <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                                <input type="checkbox" checked={clearSesKeyId} onChange={(e) => { setClearSesKeyId(e.target.checked); if (e.target.checked) setSesKeyId(""); }} className="h-3.5 w-3.5 accent-[var(--danger)]" />
+                                <span>清除 Access Key ID</span>
+                              </label>
+                            ) : null}
+                            {data.has_ses_secret_key ? (
+                              <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                                <input type="checkbox" checked={clearSesSecret} onChange={(e) => { setClearSesSecret(e.target.checked); if (e.target.checked) setSesSecret(""); }} className="h-3.5 w-3.5 accent-[var(--danger)]" />
+                                <span>清除 Secret Access Key</span>
+                              </label>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {mode === "mailpit" ? (
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <Field label="Mailpit 主机">
+                          {(props) => <TextInput {...props} disabled={!canEdit} value={testHost} onChange={(e) => setTestHost(e.target.value)} />}
+                        </Field>
+                        <Field label="Mailpit SMTP 端口">
+                          {(props) => <TextInput {...props} type="number" disabled={!canEdit} value={testPort} onChange={(e) => setTestPort(e.target.value)} />}
+                        </Field>
+                      </div>
+                    ) : null}
                   </div>
-                ) : null}
+                </section>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] pt-5">
                 <span className="lk-tabular text-xs text-[var(--muted)]">
                   版本 v{data.version} · {formatUpdatedAt(data.updated_at)}
                 </span>
@@ -1071,51 +1152,70 @@ export function MailSettingsPage() {
               </div>
             </form>
 
-            <aside className="space-y-5">
-              <form className="adm-panel space-y-4 p-6" onSubmit={handleTestSend} noValidate>
-                <div>
-                  <h2 className="text-sm font-semibold text-[var(--fg)]">发送测试邮件</h2>
-                  <p className="mt-1 text-xs text-[var(--muted)]">
-                    使用当前已保存并生效的邮件通道立即发送一封中文欢迎测试邮件（先保存改动再测试）。
-                  </p>
-                </div>
-                {testResult ? <Alert tone={testResult.tone}>{testResult.text}</Alert> : null}
-                <Field label="测试收件人邮箱" required>
-                  {(props) => (
-                    <TextInput {...props} type="email" disabled={!canEdit} value={testTo} onChange={(e) => setTestTo(e.target.value)} placeholder="you@example.com" />
-                  )}
-                </Field>
-                <Button type="submit" variant="secondary" fullWidth disabled={!canEdit} pending={testing} loadingLabel="发送测试中…">
-                  发送测试邮件
-                </Button>
-              </form>
+            <div className="adm-section-divider">
+              <div className="adm-split-stack">
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <h2 className="adm-split-title">发送测试邮件</h2>
+                    <p className="adm-split-desc">
+                      使用当前已保存并生效的邮件通道立即发送一封中文欢迎测试邮件（先保存改动再测试）。
+                    </p>
+                  </div>
+                  <div className="adm-split-body">
+                    <form className="space-y-4" onSubmit={handleTestSend} noValidate>
+                      {testResult ? <Alert tone={testResult.tone}>{testResult.text}</Alert> : null}
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                        <div className="min-w-0 flex-1">
+                          <Field label="测试收件人邮箱" required>
+                            {(props) => (
+                              <TextInput {...props} type="email" disabled={!canEdit} value={testTo} onChange={(e) => setTestTo(e.target.value)} placeholder="name@example.com" />
+                            )}
+                          </Field>
+                        </div>
+                        <div className="shrink-0">
+                          <Button type="submit" variant="secondary" disabled={!canEdit} pending={testing} loadingLabel="发送测试中…">
+                            发送测试邮件
+                          </Button>
+                        </div>
+                      </div>
+                    </form>
+                  </div>
+                </section>
 
-              <section className="adm-panel space-y-3 p-6">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">投递通道状态</h2>
-                <dl className="divide-y divide-[var(--line)] text-xs">
-                  <div className="flex justify-between py-2">
-                    <dt className="text-[var(--muted)]">当前模式</dt>
-                    <dd className="font-medium text-[var(--fg)]">
-                      {data.mail_mode === "smtp"
-                        ? "SMTP 服务"
-                        : data.mail_mode === "ses"
-                          ? "Amazon SES"
-                          : data.mail_mode === "mailpit"
-                            ? "本地 Mailpit"
-                            : "暂不发送"}
-                    </dd>
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <h2 className="adm-split-title">投递通道状态</h2>
+                    <p className="adm-split-desc">
+                      反映当前服务端已保存生效的通道与密钥完整性状态。
+                    </p>
                   </div>
-                  <div className="flex justify-between py-2">
-                    <dt className="text-[var(--muted)]">SMTP 凭证</dt>
-                    <dd className="text-[var(--fg)]">{data.has_smtp_password ? "已配置" : "未配置"}</dd>
+                  <div className="adm-split-body">
+                    <dl className="adm-kv-list">
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">当前模式</dt>
+                        <dd className="font-medium text-[var(--fg)]">
+                          {data.mail_mode === "smtp"
+                            ? "SMTP 服务"
+                            : data.mail_mode === "ses"
+                              ? "Amazon SES"
+                              : data.mail_mode === "mailpit"
+                                ? "本地 Mailpit"
+                                : "暂不发送"}
+                        </dd>
+                      </div>
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">SMTP 凭证</dt>
+                        <dd className="text-[var(--fg)]">{data.has_smtp_password ? "已配置" : "未配置"}</dd>
+                      </div>
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">SES 凭证</dt>
+                        <dd className="text-[var(--fg)]">{data.has_ses_access_key_id && data.has_ses_secret_key ? "已完整配置" : "未完整配置"}</dd>
+                      </div>
+                    </dl>
                   </div>
-                  <div className="flex justify-between py-2">
-                    <dt className="text-[var(--muted)]">SES 凭证</dt>
-                    <dd className="text-[var(--fg)]">{data.has_ses_access_key_id && data.has_ses_secret_key ? "已完整配置" : "未完整配置"}</dd>
-                  </div>
-                </dl>
-              </section>
-            </aside>
+                </section>
+              </div>
+            </div>
           </div>
         )}
       </div>
@@ -1395,7 +1495,7 @@ export function PaymentsSettingsPage() {
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
         {query.isError ? (
-          <div className="adm-panel p-8">
+          <div className="py-8">
             <EmptyState
               kind={query.error instanceof StaffApiError && query.error.status === 403 ? "forbidden" : "error"}
               title="无法加载支付设置"
@@ -1403,440 +1503,478 @@ export function PaymentsSettingsPage() {
             />
           </div>
         ) : query.isLoading || !data ? (
-          <div className="adm-split-7-5" role="status" aria-label="正在加载支付设置">
+          <div className="adm-split-stack" role="status" aria-label="正在加载支付设置">
             <span className="sr-only">正在加载…</span>
-            <section className="adm-panel p-6"><FormSkeleton fields={6} /></section>
-            <section className="adm-panel p-6"><DetailPanelSkeleton /></section>
+            <section className="adm-split-section">
+              <div className="adm-split-aside">
+                <DetailPanelSkeleton />
+              </div>
+              <div className="adm-split-body">
+                <FormSkeleton fields={6} />
+              </div>
+            </section>
           </div>
         ) : (
-          <form className="adm-split-7-5" onSubmit={handleSave} noValidate>
-            <section className="adm-panel divide-y divide-[var(--line)]">
-              {/* 全局计费模式 */}
-              <div className="space-y-4 p-6">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">全局计费模式</h2>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="计费模式" help="正式收款模式下按下方已启用且就绪的渠道独立生效。">
-                    {(props) => (
-                      <Select
-                        {...props}
+          <div className="space-y-6">
+            <form onSubmit={handleSave} noValidate>
+              <div className="adm-split-stack">
+                {/* 1. 全局计费模式 */}
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="adm-split-title">全局计费模式</h2>
+                      <StatusBadge tone={billingSummaryBadge.tone} label={billingSummaryBadge.label} />
+                    </div>
+                    <p className="adm-split-desc">
+                      控制平台订阅订单的计费环境与付费结账总开关，正式收款按已启用且配置完整的渠道生效。
+                    </p>
+                  </div>
+                  <div className="adm-split-body">
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <Field label="计费模式" help="正式收款模式下按下方已启用且就绪的渠道独立生效。">
+                        {(props) => (
+                          <Select
+                            {...props}
+                            disabled={!canEdit}
+                            value={billingMode}
+                            onChange={(e) => setBillingMode(e.target.value as BillingModeValue)}
+                          >
+                            <option value="live">正式收款（按已启用渠道）</option>
+                            <option value="sandbox">沙箱模拟（仅本地开发测试）</option>
+                            {billingMode === "fixture" ? <option value="fixture">本地开发模拟</option> : null}
+                            <option value="disabled">暂停收款</option>
+                          </Select>
+                        )}
+                      </Field>
+                    </div>
+                    <div className="border-t border-[var(--line)] pt-2">
+                      <label className="adm-toggle-row cursor-pointer">
+                        <div>
+                          <div className="text-sm font-medium text-[var(--fg)]">允许发起付费结账</div>
+                          <div className="text-xs text-[var(--muted)]">关闭时前台仅展示定价参考，不会产生真实扣款订单。</div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          disabled={!canEdit}
+                          checked={allowPaid}
+                          onChange={(e) => setAllowPaid(e.target.checked)}
+                          className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                </section>
+
+                {/* 2. 支付宝（电脑网站支付 · RSA2） */}
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="adm-split-title">支付宝（电脑网站支付 · RSA2）</h2>
+                      <StatusBadge tone={alipayStatus.tone} label={alipayStatus.label} />
+                    </div>
+                    <p className="adm-split-desc">
+                      支付宝开放平台原生 RSA2 直连，支持桌面网页扫码与跳转结账。
+                    </p>
+                  </div>
+                  <div className="adm-split-body">
+                    <label className="adm-toggle-row cursor-pointer border-b border-[var(--line)] pb-3">
+                      <div>
+                        <div className="text-sm font-medium text-[var(--fg)]">启用支付宝渠道</div>
+                        <div className="text-xs text-[var(--muted)]">需填写完整 AppID、应用私钥与支付宝平台公钥后方可在前台生效。</div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        aria-label="启用支付宝"
                         disabled={!canEdit}
-                        value={billingMode}
-                        onChange={(e) => setBillingMode(e.target.value as BillingModeValue)}
+                        checked={alipayEnabled}
+                        onChange={(e) => setAlipayEnabled(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                      />
+                    </label>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <Field label="应用 AppID">
+                        {(props) => (
+                          <TextInput
+                            {...props}
+                            disabled={!canEdit}
+                            value={alipayAppId}
+                            onChange={(e) => setAlipayAppId(e.target.value)}
+                            placeholder="202100..."
+                          />
+                        )}
+                      </Field>
+                      <Field label="网关地址" optional help="留空默认使用支付宝开放平台正式网关。">
+                        {(props) => (
+                          <TextInput
+                            {...props}
+                            disabled={!canEdit}
+                            value={alipayGatewayUrl}
+                            onChange={(e) => setAlipayGatewayUrl(e.target.value)}
+                            placeholder="https://openapi.alipay.com/gateway.do"
+                          />
+                        )}
+                      </Field>
+                      <Field
+                        label="应用私钥（RSA2）"
+                        help={data.has_alipay_private_key ? "已加密配置，留空保留原值。" : "未配置。"}
                       >
-                        <option value="live">正式收款（按已启用渠道）</option>
-                        <option value="sandbox">沙箱模拟（仅本地开发测试）</option>
-                        {billingMode === "fixture" ? <option value="fixture">本地开发模拟</option> : null}
-                        <option value="disabled">暂停收款</option>
-                      </Select>
-                    )}
-                  </Field>
-                </div>
-                <label className="adm-toggle-row cursor-pointer">
-                  <div>
-                    <div className="text-sm font-medium text-[var(--fg)]">允许发起付费结账</div>
-                    <div className="text-xs text-[var(--muted)]">关闭时前台仅展示定价参考，不会产生真实扣款订单。</div>
+                        {(props) => (
+                          <PasswordInput
+                            {...props}
+                            disabled={!canEdit || clearAlipayPrivateKey}
+                            autoComplete="new-password"
+                            value={alipayPrivateKey}
+                            onChange={(e) => setAlipayPrivateKey(e.target.value)}
+                            placeholder={data.has_alipay_private_key ? "已配置，留空保留原值" : "输入 PKCS8/RSA2 应用私钥"}
+                          />
+                        )}
+                      </Field>
+                      <Field
+                        label="支付宝公钥（RSA2）"
+                        help={data.has_alipay_public_key ? "已加密配置，留空保留原值。" : "未配置。"}
+                      >
+                        {(props) => (
+                          <PasswordInput
+                            {...props}
+                            disabled={!canEdit || clearAlipayPublicKey}
+                            autoComplete="new-password"
+                            value={alipayPublicKey}
+                            onChange={(e) => setAlipayPublicKey(e.target.value)}
+                            placeholder={data.has_alipay_public_key ? "已配置，留空保留原值" : "输入支付宝平台公钥"}
+                          />
+                        )}
+                      </Field>
+                    </div>
+                    {canEdit && (data.has_alipay_private_key || data.has_alipay_public_key) ? (
+                      <div className="flex flex-wrap gap-4">
+                        {data.has_alipay_private_key ? (
+                          <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                            <input
+                              type="checkbox"
+                              checked={clearAlipayPrivateKey}
+                              onChange={(e) => {
+                                setClearAlipayPrivateKey(e.target.checked);
+                                if (e.target.checked) setAlipayPrivateKey("");
+                              }}
+                              className="h-3.5 w-3.5 accent-[var(--danger)]"
+                            />
+                            <span>清除应用私钥</span>
+                          </label>
+                        ) : null}
+                        {data.has_alipay_public_key ? (
+                          <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                            <input
+                              type="checkbox"
+                              checked={clearAlipayPublicKey}
+                              onChange={(e) => {
+                                setClearAlipayPublicKey(e.target.checked);
+                                if (e.target.checked) setAlipayPublicKey("");
+                              }}
+                              className="h-3.5 w-3.5 accent-[var(--danger)]"
+                            />
+                            <span>清除支付宝公钥</span>
+                          </label>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </div>
-                  <input
-                    type="checkbox"
-                    disabled={!canEdit}
-                    checked={allowPaid}
-                    onChange={(e) => setAllowPaid(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
-                  />
-                </label>
+                </section>
+
+                {/* 3. 微信支付（v3 Native 扫码） */}
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="adm-split-title">微信支付（v3 Native 扫码）</h2>
+                      <StatusBadge tone={wechatStatus.tone} label={wechatStatus.label} />
+                    </div>
+                    <p className="adm-split-desc">
+                      微信支付商户平台 API v3 原生直连，采用商户私钥签名与微信支付公钥验签。
+                    </p>
+                  </div>
+                  <div className="adm-split-body">
+                    <label className="adm-toggle-row cursor-pointer border-b border-[var(--line)] pb-3">
+                      <div>
+                        <div className="text-sm font-medium text-[var(--fg)]">启用微信支付渠道</div>
+                        <div className="text-xs text-[var(--muted)]">需配置完整商户号、AppID、API v3 密钥及公私钥对。</div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        aria-label="启用微信支付"
+                        disabled={!canEdit}
+                        checked={wechatEnabled}
+                        onChange={(e) => setWechatEnabled(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                      />
+                    </label>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <Field label="商户号（MchID）">
+                        {(props) => (
+                          <TextInput
+                            {...props}
+                            disabled={!canEdit}
+                            value={wechatMchId}
+                            onChange={(e) => setWechatMchId(e.target.value)}
+                          />
+                        )}
+                      </Field>
+                      <Field label="绑定 AppID">
+                        {(props) => (
+                          <TextInput
+                            {...props}
+                            disabled={!canEdit}
+                            value={wechatAppId}
+                            onChange={(e) => setWechatAppId(e.target.value)}
+                          />
+                        )}
+                      </Field>
+                      <Field label="商户 API 证书序列号">
+                        {(props) => (
+                          <TextInput
+                            {...props}
+                            disabled={!canEdit}
+                            value={wechatMchSerialNo}
+                            onChange={(e) => setWechatMchSerialNo(e.target.value)}
+                            placeholder="用于 API v3 请求签名头"
+                          />
+                        )}
+                      </Field>
+                      <Field
+                        label="API v3 密钥"
+                        help={data.has_wechat_api_v3_key ? "已加密配置，留空保留原值。" : "未配置。"}
+                      >
+                        {(props) => (
+                          <PasswordInput
+                            {...props}
+                            disabled={!canEdit || clearWechatApiV3Key}
+                            autoComplete="new-password"
+                            value={wechatApiV3Key}
+                            onChange={(e) => setWechatApiV3Key(e.target.value)}
+                            placeholder={data.has_wechat_api_v3_key ? "已配置，留空保留原值" : "32 位密钥"}
+                          />
+                        )}
+                      </Field>
+                      <Field
+                        label="商户 API 私钥"
+                        help={data.has_wechat_private_key ? "已加密配置，留空保留原值。" : "未配置。"}
+                      >
+                        {(props) => (
+                          <PasswordInput
+                            {...props}
+                            disabled={!canEdit || clearWechatPrivateKey}
+                            autoComplete="new-password"
+                            value={wechatPrivateKey}
+                            onChange={(e) => setWechatPrivateKey(e.target.value)}
+                            placeholder={data.has_wechat_private_key ? "已配置，留空保留原值" : "输入 apiclient_key.pem 内容"}
+                          />
+                        )}
+                      </Field>
+                      <Field label="微信支付公钥 ID" help="用于回调验签（PUB_KEY_ID_...）。">
+                        {(props) => (
+                          <TextInput
+                            {...props}
+                            disabled={!canEdit}
+                            value={wechatPublicKeyId}
+                            onChange={(e) => setWechatPublicKeyId(e.target.value)}
+                            placeholder="PUB_KEY_ID_..."
+                          />
+                        )}
+                      </Field>
+                      <Field
+                        label="微信支付公钥"
+                        help={data.has_wechat_public_key ? "已加密配置，留空保留原值。" : "未配置。"}
+                      >
+                        {(props) => (
+                          <PasswordInput
+                            {...props}
+                            disabled={!canEdit || clearWechatPublicKey}
+                            autoComplete="new-password"
+                            value={wechatPublicKey}
+                            onChange={(e) => setWechatPublicKey(e.target.value)}
+                            placeholder={data.has_wechat_public_key ? "已配置，留空保留原值" : "输入微信支付平台公钥"}
+                          />
+                        )}
+                      </Field>
+                      <Field label="API Base URL" optional help="留空默认官方地址 https://api.mch.weixin.qq.com。">
+                        {(props) => (
+                          <TextInput
+                            {...props}
+                            disabled={!canEdit}
+                            value={wechatApiBaseUrl}
+                            onChange={(e) => setWechatApiBaseUrl(e.target.value)}
+                            placeholder="https://api.mch.weixin.qq.com"
+                          />
+                        )}
+                      </Field>
+                    </div>
+                    {canEdit &&
+                    (data.has_wechat_api_v3_key ||
+                      data.has_wechat_private_key ||
+                      data.has_wechat_public_key) ? (
+                      <div className="flex flex-wrap gap-4">
+                        {data.has_wechat_api_v3_key ? (
+                          <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                            <input
+                              type="checkbox"
+                              checked={clearWechatApiV3Key}
+                              onChange={(e) => {
+                                setClearWechatApiV3Key(e.target.checked);
+                                if (e.target.checked) setWechatApiV3Key("");
+                              }}
+                              className="h-3.5 w-3.5 accent-[var(--danger)]"
+                            />
+                            <span>清除 API v3 密钥</span>
+                          </label>
+                        ) : null}
+                        {data.has_wechat_private_key ? (
+                          <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                            <input
+                              type="checkbox"
+                              checked={clearWechatPrivateKey}
+                              onChange={(e) => {
+                                setClearWechatPrivateKey(e.target.checked);
+                                if (e.target.checked) setWechatPrivateKey("");
+                              }}
+                              className="h-3.5 w-3.5 accent-[var(--danger)]"
+                            />
+                            <span>清除商户 API 私钥</span>
+                          </label>
+                        ) : null}
+                        {data.has_wechat_public_key ? (
+                          <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                            <input
+                              type="checkbox"
+                              checked={clearWechatPublicKey}
+                              onChange={(e) => {
+                                setClearWechatPublicKey(e.target.checked);
+                                if (e.target.checked) setWechatPublicKey("");
+                              }}
+                              className="h-3.5 w-3.5 accent-[var(--danger)]"
+                            />
+                            <span>清除微信支付公钥</span>
+                          </label>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                </section>
+
+                {/* 4. Stripe（海外支付） */}
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="adm-split-title">Stripe（海外支付）</h2>
+                      <StatusBadge tone={stripeStatus.tone} label={stripeStatus.label} />
+                    </div>
+                    <p className="adm-split-desc">
+                      可选海外国际信用卡渠道，支持 USD / CNY 结账与 Webhook 状态同步。
+                    </p>
+                  </div>
+                  <div className="adm-split-body">
+                    <label className="adm-toggle-row cursor-pointer border-b border-[var(--line)] pb-3">
+                      <div>
+                        <div className="text-sm font-medium text-[var(--fg)]">启用 Stripe 渠道</div>
+                        <div className="text-xs text-[var(--muted)]">需填写 Publishable Key、Secret Key 与 Webhook Signing Secret。</div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        aria-label="启用 Stripe"
+                        disabled={!canEdit}
+                        checked={stripeEnabled}
+                        onChange={(e) => setStripeEnabled(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                      />
+                    </label>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <Field label="Publishable Key">
+                        {(props) => (
+                          <TextInput
+                            {...props}
+                            disabled={!canEdit}
+                            value={stripePk}
+                            onChange={(e) => setStripePk(e.target.value)}
+                            placeholder="pk_..."
+                          />
+                        )}
+                      </Field>
+                      <Field label="API Base URL" optional>
+                        {(props) => (
+                          <TextInput
+                            {...props}
+                            disabled={!canEdit}
+                            value={stripeBaseUrl}
+                            onChange={(e) => setStripeBaseUrl(e.target.value)}
+                            placeholder="默认官方接口"
+                          />
+                        )}
+                      </Field>
+                      <Field
+                        label="Secret Key"
+                        help={data.has_stripe_secret_key ? "已加密配置，留空保留原值。" : "未配置。"}
+                      >
+                        {(props) => (
+                          <PasswordInput
+                            {...props}
+                            disabled={!canEdit || clearStripeSk}
+                            autoComplete="new-password"
+                            value={stripeSk}
+                            onChange={(e) => setStripeSk(e.target.value)}
+                            placeholder={data.has_stripe_secret_key ? "已配置，留空保留原值" : "sk_..."}
+                          />
+                        )}
+                      </Field>
+                      <Field
+                        label="Webhook Signing Secret"
+                        help={data.has_stripe_webhook_secret ? "已加密配置，留空保留原值。" : "未配置。"}
+                      >
+                        {(props) => (
+                          <PasswordInput
+                            {...props}
+                            disabled={!canEdit || clearStripeWh}
+                            autoComplete="new-password"
+                            value={stripeWh}
+                            onChange={(e) => setStripeWh(e.target.value)}
+                            placeholder={data.has_stripe_webhook_secret ? "已配置，留空保留原值" : "whsec_..."}
+                          />
+                        )}
+                      </Field>
+                    </div>
+                    {canEdit && (data.has_stripe_secret_key || data.has_stripe_webhook_secret) ? (
+                      <div className="flex flex-wrap gap-4">
+                        {data.has_stripe_secret_key ? (
+                          <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                            <input
+                              type="checkbox"
+                              checked={clearStripeSk}
+                              onChange={(e) => {
+                                setClearStripeSk(e.target.checked);
+                                if (e.target.checked) setStripeSk("");
+                              }}
+                              className="h-3.5 w-3.5 accent-[var(--danger)]"
+                            />
+                            <span>清除 Secret Key</span>
+                          </label>
+                        ) : null}
+                        {data.has_stripe_webhook_secret ? (
+                          <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                            <input
+                              type="checkbox"
+                              checked={clearStripeWh}
+                              onChange={(e) => {
+                                setClearStripeWh(e.target.checked);
+                                if (e.target.checked) setStripeWh("");
+                              }}
+                              className="h-3.5 w-3.5 accent-[var(--danger)]"
+                            />
+                            <span>清除 Webhook Secret</span>
+                          </label>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                </section>
               </div>
 
-              {/* 支付宝（电脑网站支付 · RSA2） */}
-              <div className="space-y-4 p-6">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-sm font-semibold text-[var(--fg)]">
-                      支付宝（电脑网站支付 · RSA2）
-                    </h2>
-                    <StatusBadge tone={alipayStatus.tone} label={alipayStatus.label} />
-                  </div>
-                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
-                    <input
-                      type="checkbox"
-                      aria-label="启用支付宝"
-                      disabled={!canEdit}
-                      checked={alipayEnabled}
-                      onChange={(e) => setAlipayEnabled(e.target.checked)}
-                      className="h-4 w-4 accent-[var(--brand)]"
-                    />
-                    <span>启用渠道</span>
-                  </label>
-                </div>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="应用 AppID">
-                    {(props) => (
-                      <TextInput
-                        {...props}
-                        disabled={!canEdit}
-                        value={alipayAppId}
-                        onChange={(e) => setAlipayAppId(e.target.value)}
-                        placeholder="202100..."
-                      />
-                    )}
-                  </Field>
-                  <Field label="网关地址" optional help="留空默认使用支付宝开放平台正式网关。">
-                    {(props) => (
-                      <TextInput
-                        {...props}
-                        disabled={!canEdit}
-                        value={alipayGatewayUrl}
-                        onChange={(e) => setAlipayGatewayUrl(e.target.value)}
-                        placeholder="https://openapi.alipay.com/gateway.do"
-                      />
-                    )}
-                  </Field>
-                  <Field
-                    label="应用私钥（RSA2）"
-                    help={data.has_alipay_private_key ? "已加密配置，留空保留原值。" : "未配置。"}
-                  >
-                    {(props) => (
-                      <PasswordInput
-                        {...props}
-                        disabled={!canEdit || clearAlipayPrivateKey}
-                        autoComplete="new-password"
-                        value={alipayPrivateKey}
-                        onChange={(e) => setAlipayPrivateKey(e.target.value)}
-                        placeholder={data.has_alipay_private_key ? "已配置，留空保留原值" : "输入 PKCS8/RSA2 应用私钥"}
-                      />
-                    )}
-                  </Field>
-                  <Field
-                    label="支付宝公钥（RSA2）"
-                    help={data.has_alipay_public_key ? "已加密配置，留空保留原值。" : "未配置。"}
-                  >
-                    {(props) => (
-                      <PasswordInput
-                        {...props}
-                        disabled={!canEdit || clearAlipayPublicKey}
-                        autoComplete="new-password"
-                        value={alipayPublicKey}
-                        onChange={(e) => setAlipayPublicKey(e.target.value)}
-                        placeholder={data.has_alipay_public_key ? "已配置，留空保留原值" : "输入支付宝平台公钥"}
-                      />
-                    )}
-                  </Field>
-                </div>
-                {canEdit && (data.has_alipay_private_key || data.has_alipay_public_key) ? (
-                  <div className="flex flex-wrap gap-4">
-                    {data.has_alipay_private_key ? (
-                      <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
-                        <input
-                          type="checkbox"
-                          checked={clearAlipayPrivateKey}
-                          onChange={(e) => {
-                            setClearAlipayPrivateKey(e.target.checked);
-                            if (e.target.checked) setAlipayPrivateKey("");
-                          }}
-                          className="h-3.5 w-3.5 accent-[var(--danger)]"
-                        />
-                        <span>清除应用私钥</span>
-                      </label>
-                    ) : null}
-                    {data.has_alipay_public_key ? (
-                      <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
-                        <input
-                          type="checkbox"
-                          checked={clearAlipayPublicKey}
-                          onChange={(e) => {
-                            setClearAlipayPublicKey(e.target.checked);
-                            if (e.target.checked) setAlipayPublicKey("");
-                          }}
-                          className="h-3.5 w-3.5 accent-[var(--danger)]"
-                        />
-                        <span>清除支付宝公钥</span>
-                      </label>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-
-              {/* 微信支付（v3 Native 扫码） */}
-              <div className="space-y-4 p-6">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-sm font-semibold text-[var(--fg)]">
-                      微信支付（v3 Native 扫码）
-                    </h2>
-                    <StatusBadge tone={wechatStatus.tone} label={wechatStatus.label} />
-                  </div>
-                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
-                    <input
-                      type="checkbox"
-                      aria-label="启用微信支付"
-                      disabled={!canEdit}
-                      checked={wechatEnabled}
-                      onChange={(e) => setWechatEnabled(e.target.checked)}
-                      className="h-4 w-4 accent-[var(--brand)]"
-                    />
-                    <span>启用渠道</span>
-                  </label>
-                </div>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="商户号（MchID）">
-                    {(props) => (
-                      <TextInput
-                        {...props}
-                        disabled={!canEdit}
-                        value={wechatMchId}
-                        onChange={(e) => setWechatMchId(e.target.value)}
-                      />
-                    )}
-                  </Field>
-                  <Field label="绑定 AppID">
-                    {(props) => (
-                      <TextInput
-                        {...props}
-                        disabled={!canEdit}
-                        value={wechatAppId}
-                        onChange={(e) => setWechatAppId(e.target.value)}
-                      />
-                    )}
-                  </Field>
-                  <Field label="商户 API 证书序列号">
-                    {(props) => (
-                      <TextInput
-                        {...props}
-                        disabled={!canEdit}
-                        value={wechatMchSerialNo}
-                        onChange={(e) => setWechatMchSerialNo(e.target.value)}
-                        placeholder="用于 API v3 请求签名头"
-                      />
-                    )}
-                  </Field>
-                  <Field
-                    label="API v3 密钥"
-                    help={data.has_wechat_api_v3_key ? "已加密配置，留空保留原值。" : "未配置。"}
-                  >
-                    {(props) => (
-                      <PasswordInput
-                        {...props}
-                        disabled={!canEdit || clearWechatApiV3Key}
-                        autoComplete="new-password"
-                        value={wechatApiV3Key}
-                        onChange={(e) => setWechatApiV3Key(e.target.value)}
-                        placeholder={data.has_wechat_api_v3_key ? "已配置，留空保留原值" : "32 位密钥"}
-                      />
-                    )}
-                  </Field>
-                  <Field
-                    label="商户 API 私钥"
-                    help={data.has_wechat_private_key ? "已加密配置，留空保留原值。" : "未配置。"}
-                  >
-                    {(props) => (
-                      <PasswordInput
-                        {...props}
-                        disabled={!canEdit || clearWechatPrivateKey}
-                        autoComplete="new-password"
-                        value={wechatPrivateKey}
-                        onChange={(e) => setWechatPrivateKey(e.target.value)}
-                        placeholder={data.has_wechat_private_key ? "已配置，留空保留原值" : "输入 apiclient_key.pem 内容"}
-                      />
-                    )}
-                  </Field>
-                  <Field label="微信支付公钥 ID" help="用于回调验签（PUB_KEY_ID_...）。">
-                    {(props) => (
-                      <TextInput
-                        {...props}
-                        disabled={!canEdit}
-                        value={wechatPublicKeyId}
-                        onChange={(e) => setWechatPublicKeyId(e.target.value)}
-                        placeholder="PUB_KEY_ID_..."
-                      />
-                    )}
-                  </Field>
-                  <Field
-                    label="微信支付公钥"
-                    help={data.has_wechat_public_key ? "已加密配置，留空保留原值。" : "未配置。"}
-                  >
-                    {(props) => (
-                      <PasswordInput
-                        {...props}
-                        disabled={!canEdit || clearWechatPublicKey}
-                        autoComplete="new-password"
-                        value={wechatPublicKey}
-                        onChange={(e) => setWechatPublicKey(e.target.value)}
-                        placeholder={data.has_wechat_public_key ? "已配置，留空保留原值" : "输入微信支付平台公钥"}
-                      />
-                    )}
-                  </Field>
-                  <Field label="API Base URL" optional help="留空默认官方地址 https://api.mch.weixin.qq.com。">
-                    {(props) => (
-                      <TextInput
-                        {...props}
-                        disabled={!canEdit}
-                        value={wechatApiBaseUrl}
-                        onChange={(e) => setWechatApiBaseUrl(e.target.value)}
-                        placeholder="https://api.mch.weixin.qq.com"
-                      />
-                    )}
-                  </Field>
-                </div>
-                {canEdit &&
-                (data.has_wechat_api_v3_key ||
-                  data.has_wechat_private_key ||
-                  data.has_wechat_public_key) ? (
-                  <div className="flex flex-wrap gap-4">
-                    {data.has_wechat_api_v3_key ? (
-                      <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
-                        <input
-                          type="checkbox"
-                          checked={clearWechatApiV3Key}
-                          onChange={(e) => {
-                            setClearWechatApiV3Key(e.target.checked);
-                            if (e.target.checked) setWechatApiV3Key("");
-                          }}
-                          className="h-3.5 w-3.5 accent-[var(--danger)]"
-                        />
-                        <span>清除 API v3 密钥</span>
-                      </label>
-                    ) : null}
-                    {data.has_wechat_private_key ? (
-                      <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
-                        <input
-                          type="checkbox"
-                          checked={clearWechatPrivateKey}
-                          onChange={(e) => {
-                            setClearWechatPrivateKey(e.target.checked);
-                            if (e.target.checked) setWechatPrivateKey("");
-                          }}
-                          className="h-3.5 w-3.5 accent-[var(--danger)]"
-                        />
-                        <span>清除商户 API 私钥</span>
-                      </label>
-                    ) : null}
-                    {data.has_wechat_public_key ? (
-                      <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
-                        <input
-                          type="checkbox"
-                          checked={clearWechatPublicKey}
-                          onChange={(e) => {
-                            setClearWechatPublicKey(e.target.checked);
-                            if (e.target.checked) setWechatPublicKey("");
-                          }}
-                          className="h-3.5 w-3.5 accent-[var(--danger)]"
-                        />
-                        <span>清除微信支付公钥</span>
-                      </label>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-
-              {/* Stripe（海外支付） */}
-              <div className="space-y-4 p-6">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-sm font-semibold text-[var(--fg)]">
-                      Stripe（海外支付）
-                    </h2>
-                    <StatusBadge tone={stripeStatus.tone} label={stripeStatus.label} />
-                  </div>
-                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
-                    <input
-                      type="checkbox"
-                      aria-label="启用 Stripe"
-                      disabled={!canEdit}
-                      checked={stripeEnabled}
-                      onChange={(e) => setStripeEnabled(e.target.checked)}
-                      className="h-4 w-4 accent-[var(--brand)]"
-                    />
-                    <span>启用渠道</span>
-                  </label>
-                </div>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="Publishable Key">
-                    {(props) => (
-                      <TextInput
-                        {...props}
-                        disabled={!canEdit}
-                        value={stripePk}
-                        onChange={(e) => setStripePk(e.target.value)}
-                        placeholder="pk_..."
-                      />
-                    )}
-                  </Field>
-                  <Field label="API Base URL" optional>
-                    {(props) => (
-                      <TextInput
-                        {...props}
-                        disabled={!canEdit}
-                        value={stripeBaseUrl}
-                        onChange={(e) => setStripeBaseUrl(e.target.value)}
-                        placeholder="默认官方接口"
-                      />
-                    )}
-                  </Field>
-                  <Field
-                    label="Secret Key"
-                    help={data.has_stripe_secret_key ? "已加密配置，留空保留原值。" : "未配置。"}
-                  >
-                    {(props) => (
-                      <PasswordInput
-                        {...props}
-                        disabled={!canEdit || clearStripeSk}
-                        autoComplete="new-password"
-                        value={stripeSk}
-                        onChange={(e) => setStripeSk(e.target.value)}
-                        placeholder={data.has_stripe_secret_key ? "已配置，留空保留原值" : "sk_..."}
-                      />
-                    )}
-                  </Field>
-                  <Field
-                    label="Webhook Signing Secret"
-                    help={data.has_stripe_webhook_secret ? "已加密配置，留空保留原值。" : "未配置。"}
-                  >
-                    {(props) => (
-                      <PasswordInput
-                        {...props}
-                        disabled={!canEdit || clearStripeWh}
-                        autoComplete="new-password"
-                        value={stripeWh}
-                        onChange={(e) => setStripeWh(e.target.value)}
-                        placeholder={data.has_stripe_webhook_secret ? "已配置，留空保留原值" : "whsec_..."}
-                      />
-                    )}
-                  </Field>
-                </div>
-                {canEdit && (data.has_stripe_secret_key || data.has_stripe_webhook_secret) ? (
-                  <div className="flex flex-wrap gap-4">
-                    {data.has_stripe_secret_key ? (
-                      <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
-                        <input
-                          type="checkbox"
-                          checked={clearStripeSk}
-                          onChange={(e) => {
-                            setClearStripeSk(e.target.checked);
-                            if (e.target.checked) setStripeSk("");
-                          }}
-                          className="h-3.5 w-3.5 accent-[var(--danger)]"
-                        />
-                        <span>清除 Secret Key</span>
-                      </label>
-                    ) : null}
-                    {data.has_stripe_webhook_secret ? (
-                      <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
-                        <input
-                          type="checkbox"
-                          checked={clearStripeWh}
-                          onChange={(e) => {
-                            setClearStripeWh(e.target.checked);
-                            if (e.target.checked) setStripeWh("");
-                          }}
-                          className="h-3.5 w-3.5 accent-[var(--danger)]"
-                        />
-                        <span>清除 Webhook Secret</span>
-                      </label>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] pt-5">
                 <span className="lk-tabular text-xs text-[var(--muted)]">
                   版本 v{data.version} · {formatUpdatedAt(data.updated_at)}
                 </span>
@@ -1846,74 +1984,85 @@ export function PaymentsSettingsPage() {
                   </Button>
                 ) : null}
               </div>
-            </section>
+            </form>
 
-            <aside className="min-w-0 space-y-5">
-              <section className="adm-panel min-w-0 space-y-3 p-6">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">回调与异步通知地址</h2>
-                {data.alipay_notify_url ? (
-                  <div className="space-y-1">
-                    <CopyField label="支付宝异步通知地址" value={data.alipay_notify_url} className="w-full" />
-                    <p className="adm-url-block text-[var(--muted)]">{data.alipay_notify_url}</p>
+            {/* 5. 回调地址与渠道启用状态 */}
+            <div className="adm-section-divider">
+              <div className="adm-split-stack">
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <h2 className="adm-split-title">回调与异步通知地址</h2>
+                    <p className="adm-split-desc">
+                      请在对应支付平台控制台登记以下 HTTPS 回调地址，并确保密钥与签名公钥已完整保存。
+                    </p>
                   </div>
-                ) : null}
-                {data.wechat_notify_url ? (
-                  <div className="space-y-1">
-                    <CopyField label="微信支付 v3 回调地址" value={data.wechat_notify_url} className="w-full" />
-                    <p className="adm-url-block text-[var(--muted)]">{data.wechat_notify_url}</p>
+                  <div className="adm-split-body">
+                    {data.alipay_notify_url ? (
+                      <div className="space-y-1">
+                        <CopyField label="支付宝异步通知地址" value={data.alipay_notify_url} className="w-full" />
+                        <p className="adm-url-block text-[var(--muted)]">{data.alipay_notify_url}</p>
+                      </div>
+                    ) : null}
+                    {data.wechat_notify_url ? (
+                      <div className="space-y-1">
+                        <CopyField label="微信支付 v3 回调地址" value={data.wechat_notify_url} className="w-full" />
+                        <p className="adm-url-block text-[var(--muted)]">{data.wechat_notify_url}</p>
+                      </div>
+                    ) : null}
+                    <div className="space-y-1">
+                      <CopyField label="Stripe Webhook Endpoint" value={data.webhook_url} className="w-full" />
+                      <p className="adm-url-block text-[var(--muted)]">{data.webhook_url}</p>
+                    </div>
                   </div>
-                ) : null}
-                <div className="space-y-1">
-                  <CopyField label="Stripe Webhook Endpoint" value={data.webhook_url} className="w-full" />
-                  <p className="adm-url-block text-[var(--muted)]">{data.webhook_url}</p>
-                </div>
-                <p className="text-xs leading-relaxed text-[var(--muted)]">
-                  请在对应支付平台控制台登记以上 HTTPS 回调地址，并确保密钥与签名公钥已完整保存。
-                </p>
-              </section>
+                </section>
 
-              <section className="adm-panel space-y-3 p-6">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">渠道启用状态</h2>
-                <dl className="divide-y divide-[var(--line)] text-xs">
-                  <div className="flex items-center justify-between py-2">
-                    <dt className="text-[var(--muted)]">当前计费模式</dt>
-                    <dd>
-                      <StatusBadge tone={billingSummaryBadge.tone} label={billingSummaryBadge.label} />
-                    </dd>
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <h2 className="adm-split-title">渠道启用状态</h2>
+                    <p className="adm-split-desc">
+                      状态严格反映服务端已保存配置与必填密钥完整性。更改表单后请点击保存刷新真实就绪态。
+                    </p>
                   </div>
-                  <div className="flex items-center justify-between py-2">
-                    <dt className="text-[var(--muted)]">支付宝</dt>
-                    <dd>
-                      <StatusBadge tone={alipayStatus.tone} label={alipayStatus.label} />
-                    </dd>
+                  <div className="adm-split-body">
+                    <dl className="adm-kv-list">
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">当前计费模式</dt>
+                        <dd>
+                          <StatusBadge tone={billingSummaryBadge.tone} label={billingSummaryBadge.label} />
+                        </dd>
+                      </div>
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">支付宝</dt>
+                        <dd>
+                          <StatusBadge tone={alipayStatus.tone} label={alipayStatus.label} />
+                        </dd>
+                      </div>
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">微信支付</dt>
+                        <dd>
+                          <StatusBadge tone={wechatStatus.tone} label={wechatStatus.label} />
+                        </dd>
+                      </div>
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">Stripe</dt>
+                        <dd>
+                          <StatusBadge tone={stripeStatus.tone} label={stripeStatus.label} />
+                        </dd>
+                      </div>
+                      <div className="adm-kv-row">
+                        <dt className="shrink-0 text-[var(--muted)]">前台可用方式</dt>
+                        <dd className="text-right font-medium text-[var(--fg)]">
+                          {enabledMethods.length > 0
+                            ? enabledMethods.map(formatPaymentMethodLabel).join(" / ")
+                            : "暂无"}
+                        </dd>
+                      </div>
+                    </dl>
                   </div>
-                  <div className="flex items-center justify-between py-2">
-                    <dt className="text-[var(--muted)]">微信支付</dt>
-                    <dd>
-                      <StatusBadge tone={wechatStatus.tone} label={wechatStatus.label} />
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between py-2">
-                    <dt className="text-[var(--muted)]">Stripe</dt>
-                    <dd>
-                      <StatusBadge tone={stripeStatus.tone} label={stripeStatus.label} />
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 py-2">
-                    <dt className="shrink-0 text-[var(--muted)]">前台可用方式</dt>
-                    <dd className="text-right font-medium text-[var(--fg)]">
-                      {enabledMethods.length > 0
-                        ? enabledMethods.map(formatPaymentMethodLabel).join(" / ")
-                        : "暂无"}
-                    </dd>
-                  </div>
-                </dl>
-                <p className="text-xs leading-relaxed text-[var(--muted)]">
-                  状态严格反映服务端已保存配置与必填密钥完整性。更改表单后请点击保存刷新真实就绪态。
-                </p>
-              </section>
-            </aside>
-          </form>
+                </section>
+              </div>
+            </div>
+          </div>
         )}
       </div>
     </SettingsLayout>

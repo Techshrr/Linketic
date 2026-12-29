@@ -83,7 +83,7 @@ export function SeoGeoPreviewCard() {
 
   return (
     <>
-      <section className="adm-panel space-y-4 p-6" aria-label="SEO 与 GEO 就绪体检">
+      <section className="adm-section space-y-4" aria-label="SEO 与 GEO 就绪体检">
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="text-[var(--muted)]" aria-hidden="true">

@@ -16,6 +16,7 @@ import {
   Button,
   CaptchaWidget,
   Field,
+  Icon,
   PageSkeleton,
   PasswordInput,
   Select,
@@ -254,21 +255,34 @@ function StaffLoginPage() {
 
   return (
     <div className="adm-auth-shell">
+      <div className="adm-auth-grid" aria-hidden="true" />
       <header className="adm-auth-header">
         <BrandMark href="/login" suffix="平台运营后台" />
-        <ThemeToggle />
+        <div className="flex items-center gap-2.5">
+          <span className="hidden items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--muted)] sm:inline-flex">
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--ok)]" aria-hidden="true" />
+            隔离安全域
+          </span>
+          <ThemeToggle />
+        </div>
       </header>
 
-      <main className="flex flex-1 items-center justify-center p-4 sm:p-8">
-        <div className="lk-fade-in w-full max-w-[432px]">
+      <main className="relative z-10 flex flex-1 flex-col items-center justify-center p-4 sm:p-8">
+        <div className="lk-fade-in adm-auth-frame">
           <section className="adm-auth-card w-full space-y-6 p-6 sm:p-8">
-            <header className="space-y-1.5">
-              <h1 className="text-xl font-semibold tracking-tight text-[var(--fg)]">
-                员工身份登录
-              </h1>
-              <p className="lk-caption">
-                仅限授权员工登录，普通客户账号无法访问。所有管理操作均记录至安全审计。
-              </p>
+            <header className="space-y-2.5">
+              <div className="adm-auth-eyebrow">
+                <Icon name="security" size={13} />
+                <span>平台运营安全门户</span>
+              </div>
+              <div className="space-y-1">
+                <h1 className="text-xl font-semibold tracking-tight text-[var(--fg)]">
+                  员工身份登录
+                </h1>
+                <p className="text-[13px] leading-relaxed text-[var(--muted)]">
+                  仅限授权员工进入，普通客户账号无法访问；所有管理与变更操作均自动写入安全审计日志。
+                </p>
+              </div>
             </header>
 
             {serverError ? <Alert tone="danger">{serverError}</Alert> : null}
@@ -359,6 +373,14 @@ function StaffLoginPage() {
               </Button>
             </form>
             )}
+
+            <div className="adm-auth-meta">
+              <span className="inline-flex items-center gap-1.5">
+                <Icon name="review" size={13} />
+                <span>独立员工会话与 RBAC 鉴权</span>
+              </span>
+              <span className="lk-mono text-[11px]">全程审计留痕</span>
+            </div>
 
             {devLoginEnabled ? (
               <details className="border-t border-[var(--line)] pt-4">

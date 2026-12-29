@@ -88,7 +88,7 @@ export function ReportsQueuePage() {
   if (!staff) {
     return (
       <AdminShell title="资源与举报">
-        <div className="adm-panel p-8">
+        <div className="adm-ledger p-8">
           <EmptyState
             kind="forbidden"
             title="请先完成员工身份认证"
@@ -121,45 +121,47 @@ export function ReportsQueuePage() {
       subtitle="处理用户提交的违规举报"
     >
       <div className="space-y-4">
-        <div className="adm-filter-bar">
-          <div className="adm-filter-group">
-            <div className="w-full max-w-[260px]">
-              <TextInput
-                type="search"
-                aria-label="搜索举报工单"
-                placeholder="搜索摘要、工单 ID 或关联对象…"
-                value={keyword}
-                onChange={(e) => setKeyword(e.target.value)}
-              />
+        <div className="adm-toolbar">
+          <div className="adm-filter-bar">
+            <div className="adm-filter-group">
+              <div className="w-full max-w-[260px]">
+                <TextInput
+                  type="search"
+                  aria-label="搜索举报工单"
+                  placeholder="搜索摘要、工单 ID 或关联对象…"
+                  value={keyword}
+                  onChange={(e) => setKeyword(e.target.value)}
+                />
+              </div>
+              <div className="w-full max-w-[220px]">
+                <Select
+                  aria-label="按举报状态筛选"
+                  value={stateFilter}
+                  onChange={(e) => {
+                    setStateFilter(e.target.value);
+                    setCursor(undefined);
+                    setCursorStack([]);
+                  }}
+                >
+                  <option value="">全部状态</option>
+                  <option value="received">待分派</option>
+                  <option value="triaged">已分派</option>
+                  <option value="investigating">核查中</option>
+                  <option value="restricted">已限制</option>
+                  <option value="dismissed">已驳回</option>
+                  <option value="restored">已恢复</option>
+                </Select>
+              </div>
             </div>
-            <div className="w-full max-w-[220px]">
-              <Select
-                aria-label="按举报状态筛选"
-                value={stateFilter}
-                onChange={(e) => {
-                  setStateFilter(e.target.value);
-                  setCursor(undefined);
-                  setCursorStack([]);
-                }}
-              >
-                <option value="">全部状态</option>
-                <option value="received">待分派</option>
-                <option value="triaged">已分派</option>
-                <option value="investigating">核查中</option>
-                <option value="restricted">已限制</option>
-                <option value="dismissed">已驳回</option>
-                <option value="restored">已恢复</option>
-              </Select>
+            <div className="adm-filter-actions">
+              <Button variant="secondary" size="sm" onClick={() => void query.refetch()}>
+                刷新队列
+              </Button>
             </div>
-          </div>
-          <div className="adm-filter-actions">
-            <Button variant="secondary" size="sm" onClick={() => void query.refetch()}>
-              刷新队列
-            </Button>
           </div>
         </div>
 
-        <div className="adm-panel overflow-hidden">
+        <div className="adm-ledger">
           {query.isError ? (
             <div className="p-8">
               <EmptyState
@@ -300,7 +302,7 @@ export function ReportDetailPage() {
   if (!staff) {
     return (
       <AdminShell title="举报详情">
-        <div className="adm-panel p-8">
+        <div className="adm-ledger p-8">
           <EmptyState kind="forbidden" title="请先登录授权员工账号" />
         </div>
       </AdminShell>
@@ -351,7 +353,7 @@ export function ReportDetailPage() {
       subtitle={`工单 ${id}`}
     >
       <div className="space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="adm-toolbar flex flex-wrap items-center justify-between gap-2">
           <Link to="/reports" className="lk-btn lk-btn-ghost lk-btn-sm whitespace-nowrap no-underline">
             返回举报队列
           </Link>
@@ -363,7 +365,7 @@ export function ReportDetailPage() {
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
         {detailQuery.isError ? (
-          <div className="adm-panel p-8">
+          <div className="adm-ledger p-8">
             <EmptyState
               kind={detailQuery.error instanceof StaffApiError && detailQuery.error.status === 403 ? "forbidden" : "error"}
               title="无法加载举报详情"
@@ -371,68 +373,66 @@ export function ReportDetailPage() {
             />
           </div>
         ) : !row ? (
-          <div className="grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]" role="status" aria-label="正在加载举报工单">
+          <div className="grid gap-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]" role="status" aria-label="正在加载举报工单">
             <span className="sr-only">正在加载工单…</span>
-            <section className="adm-panel p-6">
+            <section className="py-2">
               <DetailPanelSkeleton />
             </section>
-            <section className="adm-panel p-6">
+            <section className="adm-detail-pane">
               <FormSkeleton fields={4} />
             </section>
           </div>
         ) : (
-          <div className="grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
-            <div className="space-y-5">
-              <section className="adm-panel space-y-4 p-6">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <h2 className="text-lg font-semibold text-[var(--fg)]">
-                      {row.summary || "举报工单"}
-                    </h2>
-                    <p className="lk-mono mt-0.5 text-xs text-[var(--muted)]">{row.id}</p>
-                  </div>
-                  {meta ? <StatusBadge tone={meta.tone} label={meta.label} /> : null}
+          <div className="grid gap-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+            <div className="adm-section">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-lg font-semibold text-[var(--fg)]">
+                    {row.summary || "举报工单"}
+                  </h2>
+                  <p className="lk-mono mt-0.5 text-xs text-[var(--muted)]">{row.id}</p>
                 </div>
+                {meta ? <StatusBadge tone={meta.tone} label={meta.label} /> : null}
+              </div>
 
-                <MetaNote badge="隐私隔离">
-                  举报人联系信息已与被举报方隔离；审核时请查阅快照与扫描摘要，勿直接访问不可信外链。
-                </MetaNote>
+              <MetaNote badge="隐私隔离">
+                举报人联系信息已与被举报方隔离；审核时请查阅快照与扫描摘要，勿直接访问不可信外链。
+              </MetaNote>
 
-                <dl className="grid gap-x-6 gap-y-3 border-t border-[var(--line)] pt-4 text-sm sm:grid-cols-2">
-                  <div className="border-b border-[var(--line)] pb-2.5">
-                    <dt className="text-xs text-[var(--muted)]">举报类别</dt>
-                    <dd className="mt-1 text-sm font-medium text-[var(--fg)]">
-                      {CATEGORY_ZH[row.category] ?? row.category}
-                    </dd>
-                  </div>
-                  <div className="border-b border-[var(--line)] pb-2.5">
-                    <dt className="text-xs text-[var(--muted)]">关联对象 ID</dt>
-                    <dd className="lk-mono mt-1 break-all text-xs font-medium text-[var(--fg)]">
-                      {row.subject_id ?? "未关联内部资源"}
-                    </dd>
-                  </div>
-                  <div className="border-b border-[var(--line)] pb-2.5 sm:border-b-0 sm:pb-0">
-                    <dt className="text-xs text-[var(--muted)]">当前状态</dt>
-                    <dd className="mt-1 text-sm font-medium text-[var(--fg)]">
-                      {meta?.label ?? row.state}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-xs text-[var(--muted)]">提交时间</dt>
-                    <dd className="lk-tabular mt-1 text-sm font-medium text-[var(--fg)]">
-                      {formatTime(row.created_at)}
-                    </dd>
-                  </div>
-                </dl>
-              </section>
+              <dl className="adm-kv-list">
+                <div className="adm-kv-row">
+                  <dt className="text-xs text-[var(--muted)]">举报类别</dt>
+                  <dd className="text-sm font-medium text-[var(--fg)]">
+                    {CATEGORY_ZH[row.category] ?? row.category}
+                  </dd>
+                </div>
+                <div className="adm-kv-row">
+                  <dt className="text-xs text-[var(--muted)]">关联对象 ID</dt>
+                  <dd className="lk-mono break-all text-right text-xs font-medium text-[var(--fg)]">
+                    {row.subject_id ?? "未关联内部资源"}
+                  </dd>
+                </div>
+                <div className="adm-kv-row">
+                  <dt className="text-xs text-[var(--muted)]">当前状态</dt>
+                  <dd className="text-sm font-medium text-[var(--fg)]">
+                    {meta?.label ?? row.state}
+                  </dd>
+                </div>
+                <div className="adm-kv-row">
+                  <dt className="text-xs text-[var(--muted)]">提交时间</dt>
+                  <dd className="lk-tabular text-sm font-medium text-[var(--fg)]">
+                    {formatTime(row.created_at)}
+                  </dd>
+                </div>
+              </dl>
             </div>
 
-            <section className="adm-panel space-y-4 p-6">
+            <aside className="adm-detail-pane">
               <div>
                 <h2 className="text-base font-semibold text-[var(--fg)]">
                   {isSuperAdmin ? "管理员处置" : "处置与双人复核"}
                 </h2>
-                <p className="mt-0.5 text-xs text-[var(--muted)]">
+                <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">
                   {isSuperAdmin
                     ? "管理员可直接裁决与恢复，变更将记入安全审计；恢复仅解除平台限制，保留原有的暂停、过期与访问密码。"
                     : "高影响处置需由另一位有权员工填写原决策编号复核通过；恢复仅解除本次平台限制，保留原有的暂停、过期与访问密码。"}
@@ -520,7 +520,7 @@ export function ReportDetailPage() {
                   提交处置决策
                 </Button>
               </form>
-            </section>
+            </aside>
           </div>
         )}
       </div>

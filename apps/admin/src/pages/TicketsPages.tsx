@@ -306,93 +306,97 @@ export function TicketsQueuePage() {
         )}
 
         {/* 工具与筛选栏 */}
-        <div className="adm-filter-bar">
-          <div className="adm-filter-group">
-            <div className="w-full max-w-[230px]">
-              <TextInput
-                type="search"
-                aria-label="搜索工单"
-                placeholder="搜索工单号、标题或描述…"
-                value={keyword}
-                onChange={(e) => setKeyword(e.target.value)}
-              />
+        <div className="adm-toolbar">
+          <div className="adm-filter-bar">
+            <div className="adm-filter-group">
+              <div className="w-full max-w-[230px]">
+                <TextInput
+                  type="search"
+                  aria-label="搜索工单"
+                  placeholder="搜索工单号、标题或描述…"
+                  value={keyword}
+                  onChange={(e) => setKeyword(e.target.value)}
+                />
+              </div>
+              <div className="w-full max-w-[144px]">
+                <Select
+                  aria-label="按分类筛选"
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value)}
+                >
+                  <option value="">全部分类</option>
+                  {Object.entries(CATEGORY_ZH).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <div className="w-full max-w-[132px]">
+                <Select
+                  aria-label="按优先级筛选"
+                  value={priorityFilter}
+                  onChange={(e) => setPriorityFilter(e.target.value)}
+                >
+                  <option value="">全部优先级</option>
+                  <option value="urgent">紧急</option>
+                  <option value="high">高</option>
+                  <option value="normal">普通</option>
+                  <option value="low">低</option>
+                </Select>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant={mineOnly ? "primary" : "secondary"}
+                  onClick={() => setMineOnly((v) => !v)}
+                >
+                  指派给我
+                </Button>
+                <Button
+                  size="sm"
+                  variant={pendingApprovalOnly ? "primary" : "secondary"}
+                  onClick={() => {
+                    setPendingApprovalOnly((v) => {
+                      const next = !v;
+                      if (next) setStatusFilter("");
+                      return next;
+                    });
+                  }}
+                >
+                  待审批
+                </Button>
+              </div>
             </div>
-            <div className="w-full max-w-[144px]">
-              <Select
-                aria-label="按分类筛选"
-                value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
-              >
-                <option value="">全部分类</option>
-                {Object.entries(CATEGORY_ZH).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </Select>
-            </div>
-            <div className="w-full max-w-[132px]">
-              <Select
-                aria-label="按优先级筛选"
-                value={priorityFilter}
-                onChange={(e) => setPriorityFilter(e.target.value)}
-              >
-                <option value="">全部优先级</option>
-                <option value="urgent">紧急</option>
-                <option value="high">高</option>
-                <option value="normal">普通</option>
-                <option value="low">低</option>
-              </Select>
-            </div>
-            <div className="flex items-center gap-2">
-              <Button
-                size="sm"
-                variant={mineOnly ? "primary" : "secondary"}
-                onClick={() => setMineOnly((v) => !v)}
-              >
-                指派给我
+
+            <div className="adm-filter-actions">
+              <Button size="sm" variant="secondary" onClick={() => void listQuery.refetch()}>
+                刷新
               </Button>
               <Button
                 size="sm"
-                variant={pendingApprovalOnly ? "primary" : "secondary"}
+                variant={showCreate ? "secondary" : "primary"}
                 onClick={() => {
-                  setPendingApprovalOnly((v) => {
-                    const next = !v;
-                    if (next) setStatusFilter("");
-                    return next;
-                  });
+                  setShowCreate((v) => !v);
+                  setFeedback(null);
                 }}
               >
-                待审批
+                {showCreate ? "收起表单" : "发起内部工单"}
               </Button>
             </div>
-          </div>
-
-          <div className="adm-filter-actions">
-            <Button size="sm" variant="secondary" onClick={() => void listQuery.refetch()}>
-              刷新
-            </Button>
-            <Button
-              size="sm"
-              variant={showCreate ? "secondary" : "primary"}
-              onClick={() => {
-                setShowCreate((v) => !v);
-                setFeedback(null);
-              }}
-            >
-              {showCreate ? "收起表单" : "发起内部工单"}
-            </Button>
           </div>
         </div>
 
         {/* 发起内部工单折叠表单 */}
         {showCreate ? (
-          <section className="adm-panel p-5 sm:p-6" aria-label="发起内部工单">
-            <h2 className="text-sm font-semibold text-[var(--fg)]">发起内部协同 / 审批工单</h2>
-            <p className="mt-1 text-xs text-[var(--muted)]">
-              创建时将自动记录您的操作来源 IP 并写入审计日志；勾选直接提交审批后将进入待审批队列。
-            </p>
-            <form className="mt-4 grid gap-4 sm:grid-cols-2" onSubmit={handleCreate} noValidate>
+          <section className="adm-split-section border-b border-[var(--line)]" aria-label="发起内部工单">
+            <div className="adm-split-aside">
+              <h2 className="adm-split-title">发起内部协同 / 审批工单</h2>
+              <p className="adm-split-desc">
+                创建时将自动记录您的操作来源 IP 并写入审计日志；勾选直接提交审批后将进入待审批队列。
+              </p>
+            </div>
+            <form className="adm-split-body grid gap-4 sm:grid-cols-2" onSubmit={handleCreate} noValidate>
               <Field label="工单分类" required>
                 {(props) => (
                   <Select
@@ -506,7 +510,7 @@ export function TicketsQueuePage() {
         ) : null}
 
         {/* 工单列表 */}
-        <section className="adm-panel overflow-hidden">
+        <section className="adm-ledger">
           {listQuery.isError ? (
             <div className="p-8">
               <EmptyState
@@ -823,7 +827,7 @@ export function TicketDetailPage() {
       subtitle={ticket ? ticket.title : "工单流转与沟通记录"}
     >
       <div className="space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="adm-toolbar flex flex-wrap items-center justify-between gap-2">
           <Link to="/tickets" className="lk-btn lk-btn-ghost lk-btn-sm whitespace-nowrap no-underline">
             返回工单列表
           </Link>
@@ -852,7 +856,7 @@ export function TicketDetailPage() {
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
         {detailQuery.isError ? (
-          <div className="adm-panel p-8">
+          <div className="adm-ledger p-8">
             <EmptyState
               kind={
                 detailQuery.error instanceof StaffApiError && detailQuery.error.status === 404
@@ -864,26 +868,26 @@ export function TicketDetailPage() {
             />
           </div>
         ) : !ticket ? (
-          <div className="grid gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(300px,1fr)]" role="status" aria-label="正在加载工单详情">
+          <div className="grid gap-6 lg:grid-cols-[minmax(0,1.45fr)_minmax(300px,1fr)]" role="status" aria-label="正在加载工单详情">
             <span className="sr-only">正在加载…</span>
-            <div className="space-y-5">
-              <section className="adm-panel p-6">
+            <div className="space-y-6">
+              <section className="py-2">
                 <DetailPanelSkeleton />
               </section>
-              <section className="adm-panel p-6">
+              <section className="adm-section-divider">
                 <ListSkeleton rows={4} showAvatar={false} />
               </section>
             </div>
-            <section className="adm-panel p-5">
+            <section className="adm-detail-pane">
               <FormSkeleton fields={4} />
             </section>
           </div>
         ) : (
-          <div className="grid gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(300px,1fr)]">
-            <div className="space-y-5">
+          <div className="grid gap-6 lg:grid-cols-[minmax(0,1.45fr)_minmax(300px,1fr)]">
+            <div className="min-w-0 space-y-6">
               {/* 超管直接编辑面板 */}
               {isSuperAdmin && showEdit ? (
-                <section className="adm-panel p-5" aria-label="编辑工单">
+                <section className="border-b border-[var(--line)] pb-6" aria-label="编辑工单">
                   <h2 className="text-sm font-semibold text-[var(--fg)]">超级管理员编辑工单</h2>
                   <form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={handleEditSave}>
                     <div className="sm:col-span-2">
@@ -965,8 +969,8 @@ export function TicketDetailPage() {
                 </section>
               ) : null}
 
-              {/* 基础信息卡 */}
-              <section className="adm-panel space-y-4 p-6">
+              {/* 基础信息区 */}
+              <section className="adm-section">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 space-y-1">
                     <h2 className="text-lg font-semibold text-[var(--fg)]">{ticket.title}</h2>
@@ -984,14 +988,14 @@ export function TicketDetailPage() {
                   {ticket.description}
                 </p>
 
-                <dl className="grid gap-x-6 gap-y-2.5 border-t border-[var(--line)] pt-4 text-xs sm:grid-cols-2">
-                  <div className="flex justify-between gap-3 border-b border-[var(--line)] pb-2">
+                <dl className="adm-kv-list text-xs">
+                  <div className="adm-kv-row text-xs">
                     <dt className="text-[var(--muted)]">提交 IP</dt>
                     <dd className="lk-mono font-medium text-[var(--fg)]">
                       {ticket.created_ip || "未记录"}
                     </dd>
                   </div>
-                  <div className="flex justify-between gap-3 border-b border-[var(--line)] pb-2">
+                  <div className="adm-kv-row text-xs">
                     <dt className="text-[var(--muted)]">工单来源</dt>
                     <dd className="font-medium text-[var(--fg)]">
                       {ticket.created_by_kind === "user"
@@ -999,26 +1003,26 @@ export function TicketDetailPage() {
                         : "内部员工"}
                     </dd>
                   </div>
-                  <div className="flex justify-between gap-3 border-b border-[var(--line)] pb-2">
+                  <div className="adm-kv-row text-xs">
                     <dt className="text-[var(--muted)]">分类</dt>
                     <dd className="font-medium text-[var(--fg)]">
                       {CATEGORY_ZH[ticket.category] ?? ticket.category}
                     </dd>
                   </div>
-                  <div className="flex justify-between gap-3 border-b border-[var(--line)] pb-2">
+                  <div className="adm-kv-row text-xs">
                     <dt className="text-[var(--muted)]">当前指派</dt>
                     <dd className="font-medium text-[var(--fg)]">
                       {ticket.assigned_staff_label || "未指派"}
                     </dd>
                   </div>
                   {ticket.workspace_name ? (
-                    <div className="flex justify-between gap-3 border-b border-[var(--line)] pb-2">
+                    <div className="adm-kv-row text-xs">
                       <dt className="text-[var(--muted)]">关联空间</dt>
                       <dd className="font-medium text-[var(--fg)]">{ticket.workspace_name}</dd>
                     </div>
                   ) : null}
                   {ticket.related_kind || ticket.related_id ? (
-                    <div className="flex justify-between gap-3 border-b border-[var(--line)] pb-2">
+                    <div className="adm-kv-row text-xs">
                       <dt className="text-[var(--muted)]">关联对象</dt>
                       <dd className="break-all text-right font-medium text-[var(--fg)]">
                         {formatObjectKind(ticket.related_kind)}：
@@ -1027,22 +1031,22 @@ export function TicketDetailPage() {
                     </div>
                   ) : null}
                   {ticket.submitted_by_label ? (
-                    <div className="flex justify-between gap-3 border-b border-[var(--line)] pb-2">
+                    <div className="adm-kv-row text-xs">
                       <dt className="text-[var(--muted)]">提交审批人</dt>
                       <dd className="font-medium text-[var(--fg)]">{ticket.submitted_by_label}</dd>
                     </div>
                   ) : null}
                   {ticket.approved_by_label ? (
-                    <div className="flex justify-between gap-3 border-b border-[var(--line)] pb-2">
+                    <div className="adm-kv-row text-xs">
                       <dt className="text-[var(--muted)]">审批人</dt>
                       <dd className="font-medium text-[var(--fg)]">{ticket.approved_by_label}</dd>
                     </div>
                   ) : null}
-                  <div className="flex justify-between gap-3 pt-1">
+                  <div className="adm-kv-row text-xs">
                     <dt className="text-[var(--muted)]">创建时间</dt>
                     <dd className="lk-tabular text-[var(--fg)]">{formatTime(ticket.created_at)}</dd>
                   </div>
-                  <div className="flex justify-between gap-3 pt-1">
+                  <div className="adm-kv-row text-xs">
                     <dt className="text-[var(--muted)]">更新时间</dt>
                     <dd className="lk-tabular text-[var(--fg)]">{formatTime(ticket.updated_at)}</dd>
                   </div>
@@ -1059,7 +1063,7 @@ export function TicketDetailPage() {
               </section>
 
               {/* 时间线与双标签回复框 */}
-              <section className="adm-panel space-y-5 p-6">
+              <section className="adm-section-divider space-y-5">
                 <h3 className="text-sm font-semibold text-[var(--fg)]">
                   流转时间线与沟通记录（{comments.length}）
                 </h3>
@@ -1067,7 +1071,7 @@ export function TicketDetailPage() {
                 {comments.length === 0 ? (
                   <p className="text-xs text-[var(--muted)]">暂无记录。</p>
                 ) : (
-                  <ol className="space-y-3">
+                  <ol className="divide-y divide-[var(--line)] border-y border-[var(--line)]">
                     {comments.map((c) => {
                       const isInternal = c.internal || c.event_type === "internal_note";
                       const tagTone = isInternal
@@ -1080,10 +1084,8 @@ export function TicketDetailPage() {
                       return (
                         <li
                           key={c.id}
-                          className={`rounded-[var(--radius-control)] p-3.5 text-sm ${
-                            isInternal
-                              ? "adm-internal-note"
-                              : "border border-[var(--line)] bg-[var(--surface-subtle)]"
+                          className={`py-3.5 text-sm ${
+                            isInternal ? "adm-internal-note px-3.5" : "px-1"
                           }`}
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1112,7 +1114,7 @@ export function TicketDetailPage() {
                   </ol>
                 )}
 
-                <form className="space-y-3 border-t border-[var(--line)] pt-4" onSubmit={handleReplySubmit}>
+                <form className="space-y-3 pt-1" onSubmit={handleReplySubmit}>
                   <div className="lk-segmented lk-segmented-sm" role="tablist" aria-label="回复类型">
                     <button
                       type="button"
@@ -1164,9 +1166,9 @@ export function TicketDetailPage() {
               </section>
             </div>
 
-            {/* 右侧粘性流转与指派面板 */}
-            <aside className="adm-panel adm-detail-sticky self-start space-y-5 p-5">
-              <div className="space-y-3 border-b border-[var(--line)] pb-4">
+            {/* 右侧粘性流转与指派检查器 */}
+            <aside className="adm-detail-pane adm-detail-sticky self-start">
+              <div className="space-y-3 border-b border-[var(--line)] pb-5">
                 <h3 className="text-sm font-semibold text-[var(--fg)]">认领与转派</h3>
                 <Button
                   size="sm"

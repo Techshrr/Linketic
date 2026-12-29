@@ -246,43 +246,49 @@ export function StaffManagementPage() {
         </MetaNote>
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="w-full max-w-[280px]">
-            <TextInput
-              type="search"
-              aria-label="筛选员工"
-              placeholder="按姓名、掩码邮箱或角色搜索…"
-              value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
-            />
-          </div>
-          <div className="flex items-center gap-2">
-            <Button size="sm" variant="secondary" onClick={() => void listQuery.refetch()}>
-              刷新
-            </Button>
-            {isSuperAdmin ? (
-              <Button
-                size="sm"
-                variant={showCreateForm ? "secondary" : "primary"}
-                onClick={() => {
-                  setShowCreateForm((v) => !v);
-                  setFeedback(null);
-                }}
-              >
-                {showCreateForm ? "收起新建" : "新建员工账号"}
+        <div className="adm-toolbar">
+          <div className="adm-filter-bar">
+            <div className="adm-filter-group">
+              <div className="w-full max-w-[280px]">
+                <TextInput
+                  type="search"
+                  aria-label="筛选员工"
+                  placeholder="按姓名、掩码邮箱或角色搜索…"
+                  value={keyword}
+                  onChange={(e) => setKeyword(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="adm-filter-actions">
+              <Button size="sm" variant="secondary" onClick={() => void listQuery.refetch()}>
+                刷新
               </Button>
-            ) : null}
+              {isSuperAdmin ? (
+                <Button
+                  size="sm"
+                  variant={showCreateForm ? "secondary" : "primary"}
+                  onClick={() => {
+                    setShowCreateForm((v) => !v);
+                    setFeedback(null);
+                  }}
+                >
+                  {showCreateForm ? "收起新建" : "新建员工账号"}
+                </Button>
+              ) : null}
+            </div>
           </div>
         </div>
 
         {/* 超级管理员：新建员工账号 */}
         {isSuperAdmin && showCreateForm ? (
-          <section className="adm-panel p-6" aria-label="新建员工账号">
-            <h2 className="text-sm font-semibold text-[var(--fg)]">新建员工账号</h2>
-            <p className="mt-1 text-xs text-[var(--muted)]">
-              创建后员工可使用邮箱与初始密码登录平台运营后台，操作全量记入审计日志。
-            </p>
-            <form className="mt-4 grid gap-4 sm:grid-cols-2" onSubmit={handleCreate} noValidate>
+          <section className="adm-split-section border-b border-[var(--line)]" aria-label="新建员工账号">
+            <div className="adm-split-aside">
+              <h2 className="adm-split-title">新建员工账号</h2>
+              <p className="adm-split-desc">
+                创建后员工可使用邮箱与初始密码登录平台运营后台，操作全量记入审计日志。
+              </p>
+            </div>
+            <form className="adm-split-body grid gap-4 sm:grid-cols-2" onSubmit={handleCreate} noValidate>
               <Field label="员工邮箱" required>
                 {(props) => (
                   <TextInput
@@ -359,11 +365,11 @@ export function StaffManagementPage() {
         <div
           className={
             !listQuery.isError && filteredItems.length > 0
-              ? "grid gap-5 xl:grid-cols-[minmax(0,1.7fr)_minmax(320px,1fr)]"
+              ? "grid items-start gap-6 xl:grid-cols-[minmax(0,1.7fr)_minmax(320px,1fr)]"
               : ""
           }
         >
-          <section className="adm-panel self-start overflow-hidden">
+          <section className="adm-ledger self-start">
             <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3">
               <h2 className="text-sm font-semibold text-[var(--fg)]">
                 员工列表{filteredItems.length > 0 ? `（共 ${filteredItems.length} 人）` : ""}
@@ -477,7 +483,7 @@ export function StaffManagementPage() {
           </section>
 
           {!listQuery.isError && filteredItems.length > 0 ? (
-            <section className="adm-panel adm-detail-sticky self-start space-y-4 p-5">
+            <aside className="adm-detail-pane adm-detail-sticky self-start">
               <div className="border-b border-[var(--line)] pb-3">
                 <h2 className="truncate text-sm font-semibold text-[var(--fg)]">
                   {selected ? `账号操作：${selected.label}` : "账号详情与受控操作"}
@@ -490,21 +496,21 @@ export function StaffManagementPage() {
                   {isSuperAdmin ? "、调整角色或重置密码。" : "操作。"}
                 </p>
               ) : (
-                <div className="space-y-4">
-                  <dl className="divide-y divide-[var(--line)] text-xs">
-                    <div className="flex justify-between gap-3 py-2">
+                <div className="space-y-5">
+                  <dl className="adm-kv-list text-xs">
+                    <div className="adm-kv-row text-xs">
                       <dt className="text-[var(--muted)]">当前角色</dt>
                       <dd className="font-medium text-[var(--fg)]">
                         {ROLE_LABELS[selected.facts?.role ?? ""] ?? selected.facts?.role ?? "—"}
                       </dd>
                     </div>
-                    <div className="flex justify-between gap-3 py-2">
+                    <div className="adm-kv-row text-xs">
                       <dt className="text-[var(--muted)]">掩码邮箱</dt>
                       <dd className="lk-mono text-[var(--fg)]">
                         {selected.facts?.email_masked ?? "—"}
                       </dd>
                     </div>
-                    <div className="flex justify-between gap-3 py-2">
+                    <div className="adm-kv-row text-xs">
                       <dt className="text-[var(--muted)]">状态</dt>
                       <dd className="font-medium text-[var(--fg)]">
                         {selected.state === "active" ? "正常" : "已禁用"}
@@ -517,7 +523,7 @@ export function StaffManagementPage() {
                       当前选中为您的本人账号。出于安全约束，不允许停用或修改自己的权限。
                     </Alert>
                   ) : (
-                    <form className="space-y-3 border-t border-[var(--line)] pt-4" onSubmit={handleAction}>
+                    <form className="space-y-3" onSubmit={handleAction}>
                       <Field label="执行动作" required>
                         {(props) => (
                           <Select
@@ -602,7 +608,7 @@ export function StaffManagementPage() {
                   )}
                 </div>
               )}
-            </section>
+            </aside>
           ) : null}
         </div>
       </div>

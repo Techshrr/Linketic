@@ -40,7 +40,7 @@ export function TrashPage() {
   if (!user || !currentWs || !wid) {
     return (
       <DashboardShell title="回收站">
-        <div className="dash-panel p-8">
+        <div className="py-10 sm:py-14">
           <EmptyState kind="forbidden" title="无权访问回收站" />
         </div>
       </DashboardShell>
@@ -54,67 +54,91 @@ export function TrashPage() {
     <DashboardShell
       title="回收站"
       subtitle={`${currentWs.name} · 已删除资源保留 30 天`}
+      actions={
+        <div className="flex w-full flex-col gap-3">
+          <ResourcesSubtabs slug={currentWs.slug} />
+          <div className="dash-toolbar w-full">
+            <span className="text-xs text-[var(--muted)]">
+              共 <strong className="lk-tabular font-semibold text-[var(--fg)]">{items.length}</strong> 项待恢复资源 · 移入满 30 天后自动清理
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                to="/w/$slug/resources"
+                params={{ slug: currentWs.slug }}
+                className="lk-btn lk-btn-ghost lk-btn-sm no-underline"
+              >
+                返回全部资源
+              </Link>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={trashQuery.isFetching}
+                onClick={() => void trashQuery.refetch()}
+              >
+                刷新
+              </Button>
+            </div>
+          </div>
+        </div>
+      }
     >
-      <ResourcesSubtabs slug={currentWs.slug} />
       <div className="space-y-4">
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
 
-        <div className="dash-panel overflow-hidden">
-          {trashQuery.isError ? (
-            <div className="p-8">
-              <EmptyState kind="error" title="加载回收站失败" description={formatApiError(trashQuery.error)} />
-            </div>
-          ) : trashQuery.isLoading ? (
-            <div className="p-4">
-              <TableSkeleton rows={4} cols={5} />
-            </div>
-          ) : items.length === 0 ? (
-            <div className="p-8">
-              <EmptyState kind="empty" title="回收站为空" description="没有待恢复的已删除资源。" />
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="dash-table">
-                <thead>
-                  <tr>
-                    <th>标题 / 别名</th>
-                    <th>原短地址</th>
-                    <th>状态</th>
-                    <th>删除时间</th>
-                    <th className="text-right">操作</th>
+        {trashQuery.isError ? (
+          <div className="py-8">
+            <EmptyState kind="error" title="加载回收站失败" description={formatApiError(trashQuery.error)} />
+          </div>
+        ) : trashQuery.isLoading ? (
+          <div className="py-2">
+            <TableSkeleton rows={4} cols={5} />
+          </div>
+        ) : items.length === 0 ? (
+          <div className="py-8">
+            <EmptyState kind="empty" title="回收站为空" description="没有待恢复的已删除资源。" />
+          </div>
+        ) : (
+          <div className="dash-table-frame">
+            <table className="dash-table">
+              <thead>
+                <tr>
+                  <th>标题 / 别名</th>
+                  <th>原短地址</th>
+                  <th>状态</th>
+                  <th>删除时间</th>
+                  <th className="text-right">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((item) => (
+                  <tr key={item.id}>
+                    <td>
+                      <div className="font-medium text-[var(--fg)]">{item.title || item.slug}</div>
+                      <div className="lk-mono text-xs text-[var(--muted)]">/{item.slug}</div>
+                    </td>
+                    <td className="lk-mono text-xs text-[var(--muted)]">{item.short_url}</td>
+                    <td>
+                      <StatusBadge tone="neutral" icon="blocked" label="已删除" reason="保留 30 天" />
+                    </td>
+                    <td className="lk-tabular text-xs text-[var(--muted)]">
+                      {formatDateTime(item.updated_at)}
+                    </td>
+                    <td className="text-right">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={!canRestore || pending}
+                        onClick={() => setTarget(item)}
+                      >
+                        恢复至暂停
+                      </Button>
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {items.map((item) => (
-                    <tr key={item.id}>
-                      <td>
-                        <div className="font-medium text-[var(--fg)]">{item.title || item.slug}</div>
-                        <div className="lk-mono text-xs text-[var(--muted)]">/{item.slug}</div>
-                      </td>
-                      <td className="lk-mono text-xs text-[var(--muted)]">{item.short_url}</td>
-                      <td>
-                        <StatusBadge tone="neutral" icon="blocked" label="已删除" reason="保留 30 天" />
-                      </td>
-                      <td className="lk-tabular text-xs text-[var(--muted)]">
-                        {formatDateTime(item.updated_at)}
-                      </td>
-                      <td className="text-right">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          disabled={!canRestore || pending}
-                          onClick={() => setTarget(item)}
-                        >
-                          恢复至暂停
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
 
         <p className="text-xs leading-relaxed text-[var(--muted)]">
           资源恢复后默认处于暂停状态，请在全部资源核对后手动启用；受法务保全的对象暂不支持永久删除。

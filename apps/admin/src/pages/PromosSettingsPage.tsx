@@ -52,16 +52,186 @@ interface PromosResponse {
 }
 
 const DEFAULT_PROMO_PRESETS: PromoCampaignItem[] = [
-  { slug: "new-year", name: "元旦", enabled: false, badge: "元旦优惠", headline: "元旦限时订阅优惠", subheadline: "元旦期间新购或续费指定套餐享限时折扣，集中管理短链、文件、文本与自定义域名。", description: "适用于年初新购或续费指定套餐的个人与团队工作空间。" },
-  { slug: "spring-festival", name: "春节", enabled: false, badge: "春节优惠", headline: "春节订阅优惠", subheadline: "春节期间升级专业版与商业版享限时折扣，支持提前续费自动顺延到期时间。", description: "适合春节期间提前锁定套餐额度与自定义域名容量。" },
-  { slug: "618", name: "618", enabled: false, badge: "618 优惠", headline: "618 年中套餐优惠", subheadline: "年中期间精选套餐限时直降，按需扩展月度短链额度、文件存储与团队席位。", description: "面向电商运营、投放团队与高频分享用户的年中扩容窗口。" },
-  { slug: "national-day", name: "国庆节", enabled: false, badge: "国庆优惠", headline: "国庆限时套餐优惠", subheadline: "国庆期间新购与续费指定套餐享限时折扣，支持月付、年付及账户余额抵扣。", description: "国庆期间新购与续费指定套餐享限时直降。" },
-  { slug: "double-11", name: "双十一", enabled: false, badge: "双十一优惠", headline: "双十一年度订阅优惠", subheadline: "双十一期间多档自助套餐开放限时折扣，支持微信支付、支付宝与电子收据。", description: "面向成长型团队与重度内容创作者的年度折扣窗口。" },
-  { slug: "black-friday", name: "黑色星期五", enabled: false, badge: "Black Friday", headline: "黑色星期五限时直降", subheadline: "黑五期间人民币与美元双币种同步开放折扣，最终价格由服务端下单核验。", description: "人民币与美元双币种同步开放限时直降。" },
-  { slug: "cyber-monday", name: "网络星期一", enabled: false, badge: "Cyber Monday", headline: "网络星期一返场优惠", subheadline: "面向研发与自动化团队的返场折扣，按需升级更高 API 速率与自定义域名额度。", description: "适用于开发者、技术团队与自动化工作流扩容。" },
-  { slug: "christmas", name: "圣诞节", enabled: false, badge: "岁末优惠", headline: "岁末订阅续费优惠", subheadline: "年底期间为您的个人或团队工作空间新购或续费锁定折扣，续费时长自动顺延。", description: "适合年末整理资料、复盘数据并续订常用服务的个人与团队。" },
-  { slug: "anniversary", name: "周年庆", enabled: false, badge: "周年回馈", headline: "周年订阅回馈", subheadline: "品牌周年期间向新老用户开放指定套餐限时折扣，老用户提前续费不浪费已购时长。", description: "向新老用户开放指定套餐限时折扣。" },
-  { slug: "special", name: "临时专场", enabled: false, badge: "限时专场", headline: "限时专场优惠", subheadline: "本期专场开放指定套餐限时折扣，支持按需升级工作空间配额与自定义域名。", description: "面向版本上新、临时回馈与合作专场预留的通用活动页，可按需修改文案后启用。" },
+  {
+    slug: "new-year",
+    name: "元旦",
+    enabled: false,
+    badge: "新年启程特惠",
+    headline: "元旦新年订阅礼遇，全年分发从容起步",
+    subheadline: "新年伊始新购或续费指定套餐享限时直降，为您全年短链、文件、文本与自定义域名配额提前锁定更优单价。",
+    description: "面向新年规划团队协作与内容分发的个人创作者及企业空间，支持月付、年付及账户余额自动抵扣，续费时长按原到期日顺延。",
+    highlights: [
+      "新购与老用户提前续费同享折扣，已购剩余时长自动顺延不浪费",
+      "支持绑定独立品牌域名与自动签发 TLS 1.3 证书，开年即刻上线",
+      "人民币与美元双币种实时核价，支付完成自动生成可打印电子收据",
+    ],
+    rules: [
+      "活动仅在有效起止时间内生效，最终实付金额以结账页服务端实时核验为准。",
+      "账户可用余额将按当前币种优先抵扣，不足部分通过在线支付补足。",
+    ],
+  },
+  {
+    slug: "spring-festival",
+    name: "春节",
+    enabled: false,
+    badge: "新春团圆礼遇",
+    headline: "新春限时订阅回馈，节假日分发稳如磐石",
+    subheadline: "春节期间升级或续订专业版、商业版享新春专享折扣，节日期间全天候保障短链跳转与文件高速分发。",
+    description: "专为春节营销活动、拜年素材分享及节后开工扩容准备的限时专场，助您轻松应对节日流量高峰与多渠道传播需求。",
+    highlights: [
+      "专业版与商业版同步让利，月度创建额度与文件出站流量大幅扩容",
+      "支持自定义访问密码、有效期与阅后即焚，敏感资料分发更安心",
+      "升级即时生效，节前囤货续订自动衔接现有订阅周期",
+    ],
+    rules: [
+      "支持新购、升档及提前续费，同一工作空间可按需选择月付或年付周期。",
+      "若活动期间发生退款申请，将依据实付金额与平台现行退款政策处理。",
+    ],
+  },
+  {
+    slug: "618",
+    name: "618",
+    enabled: false,
+    badge: "618 年中直降",
+    headline: "618 年中大促专场，高频投放轻松扩容",
+    subheadline: "年中大促精选套餐限时直降，一次补齐月度短链配额、自定义域名数量、团队成员席位与精细化数据分析。",
+    description: "专为电商运营、广告投放团队与私域增长负责人打造的年中扩容窗口，助力大促期间精准追踪每一条外链转化。",
+    highlights: [
+      "精选多档主力套餐年中底价直降，无需繁琐领券，结账页自动核减",
+      "支持智能分流、UTM 归因分析与地域分布统计，实时洞察大促流量",
+      "支持批量导入短链与高速 API 集成，大幅提升运营上新效率",
+    ],
+    rules: [
+      "活动价格仅适用于 618 专场有效期内创建的结账订单，逾期自动恢复原价。",
+      "企业定制版如需大额并发或专属资源池，请联系客户团队获取定制报价。",
+    ],
+  },
+  {
+    slug: "national-day",
+    name: "国庆节",
+    enabled: false,
+    badge: "金秋国庆特惠",
+    headline: "国庆金秋限时特惠，轻松升级高阶空间",
+    subheadline: "国庆长假期间新购与续费指定套餐享金秋专享折扣，个人主页、短链与云端文件随时随地可靠交付。",
+    description: "无论假期出行资料分享还是节后四季度业务冲刺，均可在国庆专场以更优成本完成工作空间升级与续费。",
+    highlights: [
+      "全线自助套餐限时特惠，年付叠加折扣更具长期性价比",
+      "长假期间系统持续自动监控域名解析与证书续期，安心出行无忧",
+      "支持随时导出完整合规电子收据，便于企业节后统一报销归档",
+    ],
+    rules: [
+      "金秋特惠覆盖轻量版、专业版与商业版，结账前可自由切换周期对比实时报价。",
+      "系统不会在未经您明确确认的情况下自动扣款，请放心浏览并试算。",
+    ],
+  },
+  {
+    slug: "double-11",
+    name: "双十一",
+    enabled: false,
+    badge: "双十一年度钜惠",
+    headline: "双十一年度订阅钜惠，全年性价比之选",
+    subheadline: "年度重磅折扣窗口开启，多档自助套餐同步直降，助力内容创作者与成长型团队以更低成本锁定整年配额。",
+    description: "作为全年力度最大的核心回馈节点，双十一专场同步支持微信支付、支付宝与余额抵扣，新购与老客续费同享透明底价。",
+    highlights: [
+      "年度重点折扣力度，专业版与商业版年付方案直省可观预算",
+      "全面解锁隐藏品牌角标、CSV 数据导出与高配额文件分发通道",
+      "支持多工作空间独立下单与统一账单管理，满足团队多项目需求",
+    ],
+    rules: [
+      "双十一专场价格以服务端实时核验结果为准，严禁任何形式的恶意刷单或套利。",
+      "每个工作空间在活动期内均可享受续费或升级优惠，不限制老用户参与。",
+    ],
+  },
+  {
+    slug: "black-friday",
+    name: "黑色星期五",
+    enabled: false,
+    badge: "Black Friday 特惠",
+    headline: "黑色星期五全球同享直降，双币种透明特惠",
+    subheadline: "黑五期间人民币（CNY）与美元（USD）双币种同步开放限时直降，跨境团队与独立开发者均可即刻享受年度好价。",
+    description: "面向出海业务、全球化产品团队与跨区域协作用户打造的黑五专场，全球低延迟解析与多币种电子收据同步就绪。",
+    highlights: [
+      "CNY 与 USD 双币种独立定价与同等折扣力度，跨境结算更透明",
+      "支持全球多地区访问统计、独立品牌短链与自动化 API 密钥管理",
+      "即时开通生效，提供标准合规电子收据满足境内外报销要求",
+    ],
+    rules: [
+      "您可在结账前自由切换人民币或美元币种，系统将按对应币种实时展示活动价。",
+      "活动倒计时结束后将自动切回常规目录价，未支付过期订单不再保留优惠。",
+    ],
+  },
+  {
+    slug: "cyber-monday",
+    name: "网络星期一",
+    enabled: false,
+    badge: "Cyber Monday 返场",
+    headline: "网络星期一开发者返场专场，解锁更高接口配额",
+    subheadline: "面向研发、运维与自动化工作流团队的限时返场优惠，轻松升级高 RPM 接口速率、Webhook 推送与多域名配额。",
+    description: "错过黑五仍可把握网络星期一返场窗口，专为需要高频调用 API、自动化分发文档与构建自定义短链基础设施的技术团队准备。",
+    highlights: [
+      "返场延续黑五同等诚意折扣，重点面向专业版与商业版扩容",
+      "提供细粒度 API 令牌权限、Webhook 签名验签与详尽操作审计日志",
+      "支持快速绑定多个业务子域名并自动维护全链路 HTTPS 加密",
+    ],
+    rules: [
+      "网络星期一为黑五后限时返场窗口，结束后本年度常规海外大促即告收官。",
+      "已有订阅用户在活动期内续费或升档同样可享本次返场活动价格。",
+    ],
+  },
+  {
+    slug: "christmas",
+    name: "圣诞节",
+    enabled: false,
+    badge: "岁末暖心礼遇",
+    headline: "岁末暖心订阅续费礼遇，从容迎接新一年",
+    subheadline: "年底盘点与续订良机，为您的个人或团队工作空间提前锁定来年的短链、存储与成员席位，续费时长自动顺延。",
+    description: "适合年末整理年度资料包、归档项目文档并提前完成次年服务预算采购的个人用户与企业团队。",
+    highlights: [
+      "年底续订与新购同享折扣，帮助团队高效使用年度剩余软件采购预算",
+      "支持一键导出规范电子收据，清晰列明订单号、空间与实付明细",
+      "所有历史短链、统计数据与自定义域名平滑延续，零停机零迁移成本",
+    ],
+    rules: [
+      "活动期内完成的年付续费将在当前到期时间基础上整年顺延。",
+      "如需多人协作与多空间集中开票说明，可随时在控制台提交工单获取协助。",
+    ],
+  },
+  {
+    slug: "anniversary",
+    name: "周年庆",
+    enabled: false,
+    badge: "品牌周年回馈",
+    headline: "品牌周年诚意回馈，致谢每一位同行者",
+    subheadline: "感谢一路相伴！周年庆期间向所有新老用户开放指定套餐限时回馈价，老用户提前续费完整保留原有剩余时长。",
+    description: "面向长期信赖与支持我们的创作者、开发者与企业客户推出的周年答谢专场，以透明实惠的订阅方案陪伴您的下一个里程碑。",
+    highlights: [
+      "新老用户一视同仁，老客户续订不设门槛、剩余订阅天数自动累计",
+      "全线升级更精致的链接管理、文件直传与访问洞察工作台体验",
+      "活动折扣由服务端自动核减，所见即所得，无隐性附加条款",
+    ],
+    rules: [
+      "周年回馈价仅在活动公示有效期内有效，具体适用套餐与价格以结账页为准。",
+      "活动最终解释与账单核验均遵循平台公开服务条款与透明计费原则。",
+    ],
+  },
+  {
+    slug: "special",
+    name: "临时专场",
+    enabled: false,
+    badge: "限时专场特惠",
+    headline: "本期限时专场开启，按需升级专属分发能力",
+    subheadline: "面向版本焕新、生态合作与主题回馈开放的限时专场，精选套餐立享折扣，轻松扩展空间配额与自定义品牌域名。",
+    description: "预留给重大版本发布、品牌联名或阶段性回馈活动的通用专场模板，您可直接启用或按实际主题微调文案与价目。",
+    highlights: [
+      "灵活覆盖单档或多档指定套餐，支持全局折扣或精细化单档覆写定价",
+      "支持一键推送至官网页眉导航入口，活动下线时自动清理避免死链",
+      "全链路对接控制台账单核价，访客点击即可平滑完成选型与结账",
+    ],
+    rules: [
+      "本专场为阶段性限时活动，实际起止时间与适用档位以页面实时展示为准。",
+      "最终下单前均会在控制台明确展示实时报价明细，确认后才会发起支付。",
+    ],
+  },
 ];
 
 const OVERRIDE_TIERS: Array<{ tier: "lite" | "pro" | "business"; label: string }> = [
@@ -416,7 +586,7 @@ export function PromosSettingsPage() {
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
         {query.isError ? (
-          <div className="adm-panel p-8">
+          <div className="py-10">
             <EmptyState
               kind={
                 query.error instanceof StaffApiError && query.error.status === 403
@@ -428,14 +598,14 @@ export function PromosSettingsPage() {
             />
           </div>
         ) : query.isLoading ? (
-          <div className="space-y-4" role="status" aria-label="正在加载营销活动">
+          <div className="space-y-5" role="status" aria-label="正在加载营销活动">
             <span className="sr-only">正在加载…</span>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-2 lg:grid-cols-5">
               {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => (
                 <Skeleton key={i} width="100%" height={78} radius={12} />
               ))}
             </div>
-            <section className="adm-panel p-6">
+            <section className="adm-section-divider">
               <FormSkeleton fields={6} />
             </section>
           </div>
@@ -471,10 +641,10 @@ export function PromosSettingsPage() {
               })}
             </div>
 
-            {/* 当前活动编辑区 */}
-            <form className="adm-panel divide-y divide-[var(--line)]" onSubmit={handleSave} noValidate>
+            {/* 当前活动编辑区（开放式水平分节，拆除冗余外盒） */}
+            <form className="divide-y divide-[var(--line)] border-t border-[var(--line)]" onSubmit={handleSave} noValidate>
               {/* 顶部信息与快捷动作栏 */}
-              <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 py-5">
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-base font-semibold text-[var(--fg)]">{activePromo.name}</h2>
@@ -529,215 +699,227 @@ export function PromosSettingsPage() {
                 </div>
               </div>
 
-              {/* 基本配置 */}
-              <div className="space-y-4 p-6">
-                <label className="adm-toggle-row cursor-pointer">
-                  <div>
-                    <div className="text-sm font-medium text-[var(--fg)]">启用此节日活动</div>
-                    <div className="text-xs text-[var(--muted)]">
-                      需同时开启「功能开关 → 节日营销活动总开关」且在有效起止时间内，前台活动页才会显示进行中状态。
+              {/* 基本配置（Stripe/Vercel 左右分栏） */}
+              <div className="adm-split-section">
+                <div className="adm-split-aside">
+                  <h3 className="adm-split-title">基础信息与排期</h3>
+                  <p className="adm-split-desc">
+                    设置活动开关、起止时间、全局折扣与主副文案。开启后配合功能开关即可在前台生效。
+                  </p>
+                </div>
+                <div className="adm-split-body">
+                  <label className="adm-toggle-row cursor-pointer border-b border-[var(--line)] pb-4">
+                    <div>
+                      <div className="text-sm font-medium text-[var(--fg)]">启用此节日活动</div>
+                      <div className="text-xs text-[var(--muted)]">
+                        需同时开启「功能开关 / 节日营销活动总开关」且在有效起止时间内，前台活动页才会显示进行中状态。
+                      </div>
                     </div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    disabled={!canEdit}
-                    checked={enabled}
-                    onChange={(e) => setEnabled(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
-                  />
-                </label>
-
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                  <Field label="活动开始时间" optional>
-                    {(props) => (
-                      <TextInput
-                        {...props}
-                        type="datetime-local"
-                        disabled={!canEdit}
-                        value={startsAt}
-                        onChange={(e) => setStartsAt(e.target.value)}
-                      />
-                    )}
-                  </Field>
-                  <Field label="活动结束时间" optional>
-                    {(props) => (
-                      <TextInput
-                        {...props}
-                        type="datetime-local"
-                        disabled={!canEdit}
-                        value={endsAt}
-                        onChange={(e) => setEndsAt(e.target.value)}
-                      />
-                    )}
-                  </Field>
-                  <Field label="折扣角标文案" optional help="如：限时 7 折 / 黑五特惠">
-                    {(props) => (
-                      <TextInput
-                        {...props}
-                        disabled={!canEdit}
-                        maxLength={24}
-                        value={badge}
-                        onChange={(e) => setBadge(e.target.value)}
-                        placeholder="限时特惠"
-                      />
-                    )}
-                  </Field>
-                  <Field label="折后占比（%）" optional help="如填 80 表示 8 折（省 20%），100 表示按原价">
-                    {(props) => (
-                      <TextInput
-                        {...props}
-                        type="number"
-                        min="10"
-                        max="100"
-                        step="1"
-                        disabled={!canEdit}
-                        value={discountPercent}
-                        onChange={(e) => setDiscountPercent(e.target.value)}
-                        placeholder="80"
-                      />
-                    )}
-                  </Field>
-                </div>
-
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="主标题" required>
-                    {(props) => (
-                      <TextInput
-                        {...props}
-                        disabled={!canEdit}
-                        value={headline}
-                        onChange={(e) => setHeadline(e.target.value)}
-                        placeholder="输入活动主标题"
-                      />
-                    )}
-                  </Field>
-                  <Field label="副标题" optional>
-                    {(props) => (
-                      <TextInput
-                        {...props}
-                        disabled={!canEdit}
-                        value={subheadline}
-                        onChange={(e) => setSubheadline(e.target.value)}
-                        placeholder="输入简洁副标题"
-                      />
-                    )}
-                  </Field>
-                </div>
-
-                <Field label="活动简介" optional>
-                  {(props) => (
-                    <TextArea
-                      {...props}
-                      rows={3}
+                    <input
+                      type="checkbox"
                       disabled={!canEdit}
-                      value={description}
-                      onChange={(e) => setDescription(e.target.value)}
-                      placeholder="说明活动面向的用户群体与核心优惠政策…"
+                      checked={enabled}
+                      onChange={(e) => setEnabled(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
                     />
-                  )}
-                </Field>
+                  </label>
+
+                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                    <Field label="活动开始时间" optional>
+                      {(props) => (
+                        <TextInput
+                          {...props}
+                          type="datetime-local"
+                          disabled={!canEdit}
+                          value={startsAt}
+                          onChange={(e) => setStartsAt(e.target.value)}
+                        />
+                      )}
+                    </Field>
+                    <Field label="活动结束时间" optional>
+                      {(props) => (
+                        <TextInput
+                          {...props}
+                          type="datetime-local"
+                          disabled={!canEdit}
+                          value={endsAt}
+                          onChange={(e) => setEndsAt(e.target.value)}
+                        />
+                      )}
+                    </Field>
+                    <Field label="折扣角标文案" optional help="如：限时 7 折 / 黑五特惠">
+                      {(props) => (
+                        <TextInput
+                          {...props}
+                          disabled={!canEdit}
+                          maxLength={24}
+                          value={badge}
+                          onChange={(e) => setBadge(e.target.value)}
+                          placeholder="限时特惠"
+                        />
+                      )}
+                    </Field>
+                    <Field label="折后占比（%）" optional help="如填 80 表示 8 折（省 20%），100 表示按原价">
+                      {(props) => (
+                        <TextInput
+                          {...props}
+                          type="number"
+                          min="10"
+                          max="100"
+                          step="1"
+                          disabled={!canEdit}
+                          value={discountPercent}
+                          onChange={(e) => setDiscountPercent(e.target.value)}
+                          placeholder="80"
+                        />
+                      )}
+                    </Field>
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field label="主标题" required>
+                      {(props) => (
+                        <TextInput
+                          {...props}
+                          disabled={!canEdit}
+                          value={headline}
+                          onChange={(e) => setHeadline(e.target.value)}
+                          placeholder="输入活动主标题"
+                        />
+                      )}
+                    </Field>
+                    <Field label="副标题" optional>
+                      {(props) => (
+                        <TextInput
+                          {...props}
+                          disabled={!canEdit}
+                          value={subheadline}
+                          onChange={(e) => setSubheadline(e.target.value)}
+                          placeholder="输入简洁副标题"
+                        />
+                      )}
+                    </Field>
+                  </div>
+
+                  <Field label="活动简介" optional>
+                    {(props) => (
+                      <TextArea
+                        {...props}
+                        rows={3}
+                        disabled={!canEdit}
+                        value={description}
+                        onChange={(e) => setDescription(e.target.value)}
+                        placeholder="说明活动面向的用户群体与核心优惠政策…"
+                      />
+                    )}
+                  </Field>
+                </div>
               </div>
 
               {/* 各套餐活动价覆写 */}
-              <div className="space-y-4 p-6">
-                <div>
-                  <h3 className="text-sm font-semibold text-[var(--fg)]">各套餐活动价覆写（选填）</h3>
-                  <p className="mt-1 text-xs text-[var(--muted)]">
-                    按主单位（元 / 美元）输入；留空则沿用全局折扣百分比自动计算。保存时自动换算为分/美分。
+              <div className="adm-split-section">
+                <div className="adm-split-aside">
+                  <h3 className="adm-split-title">各套餐活动价覆写</h3>
+                  <p className="adm-split-desc">
+                    选填。按主单位（元 / 美元）输入；留空则沿用全局折扣百分比自动计算，保存时自动换算为分/美分。
                   </p>
                 </div>
-                <div className="adm-table-wrap">
-                  <table className="lk-table w-full min-w-[600px] border-collapse text-sm">
-                    <thead>
-                      <tr className="border-b border-[var(--line)] text-left text-xs text-[var(--muted)]">
-                        <th className="py-2 pr-3 font-semibold">套餐档位</th>
-                        <th className="px-2 py-2 font-semibold">CNY 月付（元）</th>
-                        <th className="px-2 py-2 font-semibold">CNY 年付（元）</th>
-                        <th className="px-2 py-2 font-semibold">USD 月付（美元）</th>
-                        <th className="py-2 pl-2 font-semibold">USD 年付（美元）</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[var(--line)]">
-                      {OVERRIDE_TIERS.map(({ tier, label }) => (
-                        <tr key={tier}>
-                          <td className="py-2.5 pr-3 font-medium text-[var(--fg)]">{label}</td>
-                          <td className="px-2 py-2.5">
-                            <TextInput
-                              type="number"
-                              step="0.01"
-                              min="0"
-                              aria-label={`${label} CNY 月付活动价`}
-                              disabled={!canEdit}
-                              placeholder="不覆写"
-                              value={overrides[tier].cnyMonth}
-                              onChange={(e) =>
-                                setOverrides((prev) => ({
-                                  ...prev,
-                                  [tier]: { ...prev[tier], cnyMonth: e.target.value },
-                                }))
-                              }
-                            />
-                          </td>
-                          <td className="px-2 py-2.5">
-                            <TextInput
-                              type="number"
-                              step="0.01"
-                              min="0"
-                              aria-label={`${label} CNY 年付活动价`}
-                              disabled={!canEdit}
-                              placeholder="不覆写"
-                              value={overrides[tier].cnyYear}
-                              onChange={(e) =>
-                                setOverrides((prev) => ({
-                                  ...prev,
-                                  [tier]: { ...prev[tier], cnyYear: e.target.value },
-                                }))
-                              }
-                            />
-                          </td>
-                          <td className="px-2 py-2.5">
-                            <TextInput
-                              type="number"
-                              step="0.01"
-                              min="0"
-                              aria-label={`${label} USD 月付活动价`}
-                              disabled={!canEdit}
-                              placeholder="不覆写"
-                              value={overrides[tier].usdMonth}
-                              onChange={(e) =>
-                                setOverrides((prev) => ({
-                                  ...prev,
-                                  [tier]: { ...prev[tier], usdMonth: e.target.value },
-                                }))
-                              }
-                            />
-                          </td>
-                          <td className="py-2.5 pl-2">
-                            <TextInput
-                              type="number"
-                              step="0.01"
-                              min="0"
-                              aria-label={`${label} USD 年付活动价`}
-                              disabled={!canEdit}
-                              placeholder="不覆写"
-                              value={overrides[tier].usdYear}
-                              onChange={(e) =>
-                                setOverrides((prev) => ({
-                                  ...prev,
-                                  [tier]: { ...prev[tier], usdYear: e.target.value },
-                                }))
-                              }
-                            />
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                <div className="adm-split-body">
+                  <div className="adm-ledger">
+                    <div className="adm-table-wrap">
+                      <table className="lk-table w-full min-w-[600px] border-collapse text-sm">
+                        <thead>
+                          <tr className="border-b border-[var(--line)] text-left text-xs text-[var(--muted)]">
+                            <th className="px-4 py-2.5 font-semibold">套餐档位</th>
+                            <th className="px-2 py-2.5 font-semibold">CNY 月付（元）</th>
+                            <th className="px-2 py-2.5 font-semibold">CNY 年付（元）</th>
+                            <th className="px-2 py-2.5 font-semibold">USD 月付（美元）</th>
+                            <th className="px-4 py-2.5 font-semibold">USD 年付（美元）</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[var(--line)]">
+                          {OVERRIDE_TIERS.map(({ tier, label }) => (
+                            <tr key={tier}>
+                              <td className="px-4 py-2.5 font-medium text-[var(--fg)]">{label}</td>
+                              <td className="px-2 py-2.5">
+                                <TextInput
+                                  type="number"
+                                  step="0.01"
+                                  min="0"
+                                  aria-label={`${label} CNY 月付活动价`}
+                                  disabled={!canEdit}
+                                  placeholder="不覆写"
+                                  value={overrides[tier].cnyMonth}
+                                  onChange={(e) =>
+                                    setOverrides((prev) => ({
+                                      ...prev,
+                                      [tier]: { ...prev[tier], cnyMonth: e.target.value },
+                                    }))
+                                  }
+                                />
+                              </td>
+                              <td className="px-2 py-2.5">
+                                <TextInput
+                                  type="number"
+                                  step="0.01"
+                                  min="0"
+                                  aria-label={`${label} CNY 年付活动价`}
+                                  disabled={!canEdit}
+                                  placeholder="不覆写"
+                                  value={overrides[tier].cnyYear}
+                                  onChange={(e) =>
+                                    setOverrides((prev) => ({
+                                      ...prev,
+                                      [tier]: { ...prev[tier], cnyYear: e.target.value },
+                                    }))
+                                  }
+                                />
+                              </td>
+                              <td className="px-2 py-2.5">
+                                <TextInput
+                                  type="number"
+                                  step="0.01"
+                                  min="0"
+                                  aria-label={`${label} USD 月付活动价`}
+                                  disabled={!canEdit}
+                                  placeholder="不覆写"
+                                  value={overrides[tier].usdMonth}
+                                  onChange={(e) =>
+                                    setOverrides((prev) => ({
+                                      ...prev,
+                                      [tier]: { ...prev[tier], usdMonth: e.target.value },
+                                    }))
+                                  }
+                                />
+                              </td>
+                              <td className="px-4 py-2.5">
+                                <TextInput
+                                  type="number"
+                                  step="0.01"
+                                  min="0"
+                                  aria-label={`${label} USD 年付活动价`}
+                                  disabled={!canEdit}
+                                  placeholder="不覆写"
+                                  value={overrides[tier].usdYear}
+                                  onChange={(e) =>
+                                    setOverrides((prev) => ({
+                                      ...prev,
+                                      [tier]: { ...prev[tier], usdYear: e.target.value },
+                                    }))
+                                  }
+                                />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
                 </div>
               </div>
 
               {/* 活动亮点与规则条目 */}
-              <div className="grid gap-6 p-6 lg:grid-cols-2">
+              <div className="grid gap-8 py-6 lg:grid-cols-2">
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-semibold text-[var(--fg)]">活动亮点</h3>
@@ -831,7 +1013,7 @@ export function PromosSettingsPage() {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 py-5">
                 <span className="text-xs text-[var(--muted)]">
                   保存后将同步更新官网活动页与定价关联展示。
                 </span>

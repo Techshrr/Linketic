@@ -131,7 +131,7 @@ export function UnsubscribePage() {
             </Button>
           </div>
 
-          <p className="text-xs leading-relaxed text-[var(--muted)]">
+          <p className="border-t border-[var(--line)] pt-3.5 text-xs leading-relaxed text-[var(--muted)]">
             账号安全、密码找回、登录验证及核心扣款与退款等必要事务邮件不受本次退订影响。
           </p>
         </div>

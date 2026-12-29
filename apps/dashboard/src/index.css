@@ -71,14 +71,26 @@
     }
   }
 
-  /* -------- Inset Panel 嵌入式工作台框架（Linear / Dub 纯净石墨/纸白阶梯） -------- */
+  /* -------- Inset Panel 嵌入式工作台框架（Linear / Stripe / Vercel 纯粹主画布） -------- */
   .dash-app {
+    --shell-bg: #f3f4f6;
+    --shell-panel-bg: #ffffff;
+    --surface: #ffffff;
+    --surface-subtle: #f8f9fb;
     --dash-sidebar-w: 244px;
     display: grid;
     grid-template-columns: var(--dash-sidebar-w) minmax(0, 1fr);
     min-height: 100vh;
     background: var(--shell-bg);
     color: var(--fg);
+  }
+
+  [data-theme="dark"] .dash-app {
+    --shell-bg: #09090b;
+    --shell-panel-bg: #101013;
+    --surface: #141418;
+    --surface-elevated: #1b1b20;
+    --surface-subtle: #16161b;
   }
 
   .dash-sidebar {
@@ -351,28 +363,151 @@
     animation: dash-view-in 180ms var(--ease-out);
   }
 
-  /* -------- 精致单层卡片面板（纯粹石墨/纸白，零发蓝底） -------- */
+  /* -------- 纯净单层面板与开放式工作台原语（告别「容器套容器」） -------- */
   .dash-panel {
-    background: var(--surface);
+    background: var(--shell-panel-bg);
     border: 1px solid var(--line);
-    border-radius: var(--shell-panel-radius);
-    box-shadow: var(--inner-highlight), var(--shadow-xs);
+    border-radius: 10px;
   }
 
   [data-theme="dark"] .dash-panel {
-    background: var(--surface-subtle);
+    background: var(--surface);
     border-color: var(--line);
   }
 
   .dash-subpanel {
     background: var(--surface-subtle);
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: 8px;
   }
 
   [data-theme="dark"] .dash-subpanel {
-    background: var(--surface-elevated);
+    background: rgba(255, 255, 255, 0.025);
     border-color: var(--line);
+  }
+
+  /* 开放式筛选工具栏：直接落于纯粹主画布，仅用底部分割线收束 */
+  .dash-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 12px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .dash-section {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .dash-section-divider {
+    border-top: 1px solid var(--line);
+    padding-top: 24px;
+  }
+
+  /* Stripe / Vercel 经典左右分栏设置版式（桌面左 240–280px 无框标题说明 + 右表单区） */
+  .dash-split-stack {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .dash-split-section {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    padding: 22px 0;
+  }
+
+  .dash-split-stack > .dash-split-section:first-child {
+    padding-top: 4px;
+  }
+
+  .dash-split-stack > .dash-split-section + .dash-split-section {
+    border-top: 1px solid var(--line);
+  }
+
+  @media (min-width: 1024px) {
+    .dash-split-section {
+      grid-template-columns: minmax(240px, 280px) minmax(0, 1fr);
+      gap: 24px 44px;
+      align-items: start;
+      padding: 26px 0;
+    }
+  }
+
+  .dash-split-aside {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .dash-split-title {
+    font-size: 14.5px;
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: -0.01em;
+    color: var(--fg);
+  }
+
+  .dash-split-desc {
+    font-size: 12.5px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
+
+  .dash-split-body {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+  }
+
+  /* 开放式细线台账与单层表格画框（绝不套外盒） */
+  .dash-ledger {
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .dash-table-frame {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    overflow-x: auto;
+    background: transparent;
+  }
+
+  .dash-kv-list {
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid var(--line);
+  }
+
+  .dash-kv-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px 16px;
+    padding: 11px 0;
+    border-bottom: 1px solid var(--line);
+    font-size: 13px;
+  }
+
+  .dash-list-row {
+    transition: background-color 140ms var(--ease-out);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .dash-list-row:hover {
+      background: color-mix(in srgb, var(--surface-subtle) 78%, transparent);
+    }
+
+    [data-theme="dark"] .dash-list-row:hover {
+      background: rgba(255, 255, 255, 0.025);
+    }
   }
 
   .dash-kpi-card {

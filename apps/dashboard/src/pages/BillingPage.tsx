@@ -856,7 +856,7 @@ export function BillingPage() {
   if (!user || !currentWs || !wid) {
     return (
       <DashboardShell title="套餐与账单">
-        <div className="dash-panel p-8">
+        <div className="py-12">
           <EmptyState kind="forbidden" title="无权访问计费信息" />
         </div>
       </DashboardShell>
@@ -1248,7 +1248,7 @@ export function BillingPage() {
         {msg ? <Alert tone={msg.tone}>{msg.text}</Alert> : null}
 
         {!isOwner ? (
-          <div className="dash-panel p-8">
+          <div className="py-10">
             <EmptyState
               kind="forbidden"
               title="仅空间所有者可管理订阅与付款"
@@ -1256,9 +1256,9 @@ export function BillingPage() {
             />
           </div>
         ) : (
-          <>
-            {/* 当前订阅与配额 */}
-            <section className="dash-panel space-y-5 p-6">
+          <div className="dash-split-stack">
+            {/* 1. 当前订阅与配额（开放式水平分节，无外盒套娃） */}
+            <section className="space-y-5 pb-7">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="space-y-1">
                   <h2 className="text-base font-semibold tracking-tight text-[var(--fg)]">
@@ -1369,16 +1369,14 @@ export function BillingPage() {
               </div>
             </section>
 
-            {/* 账户余额（独立双币种 CNY / USD） */}
-            <section className="dash-panel space-y-4 p-6">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <h2 className="text-base font-semibold text-[var(--fg)]">账户余额</h2>
-                  <p className="text-xs text-[var(--muted)]">
-                    预存余额按账号归属，支持人民币与美元独立结算，下单时可勾选抵扣。
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-2">
+            {/* 2. 账户余额（Stripe 左右分栏开放版式） */}
+            <section className="dash-split-section border-t border-[var(--line)]">
+              <div className="dash-split-aside">
+                <h2 className="dash-split-title">账户余额</h2>
+                <p className="dash-split-desc">
+                  预存余额按账号归属，支持人民币与美元独立结算，下单或支付待付账单时可勾选自动抵扣。
+                </p>
+                <div className="flex flex-wrap gap-2 pt-1">
                   <Button
                     variant="secondary"
                     size="sm"
@@ -1397,91 +1395,346 @@ export function BillingPage() {
                 </div>
               </div>
 
-              <div className="grid gap-4 border-t border-[var(--line)] pt-4 sm:grid-cols-2 sm:divide-x sm:divide-[var(--line)]">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <div className="text-xs text-[var(--muted)]">人民币余额（CNY）</div>
-                    <div className="lk-tabular mt-1 text-2xl font-semibold tracking-tight text-[var(--fg)]">
-                      {creditsQuery.isLoading ? "…" : formatMoney(creditBalances.CNY, "CNY")}
+              <div className="dash-split-body">
+                <div className="grid gap-4 border-b border-[var(--line)] pb-4 sm:grid-cols-2 sm:divide-x sm:divide-[var(--line)]">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs text-[var(--muted)]">人民币余额（CNY）</div>
+                      <div className="lk-tabular mt-1 text-2xl font-semibold tracking-tight text-[var(--fg)]">
+                        {creditsQuery.isLoading ? "…" : formatMoney(creditBalances.CNY, "CNY")}
+                      </div>
                     </div>
+                    <StatusBadge tone="neutral" dot={false} label="CNY" />
                   </div>
-                  <StatusBadge tone="neutral" dot={false} label="CNY" />
-                </div>
-                <div className="flex items-center justify-between gap-3 sm:pl-4">
-                  <div>
-                    <div className="text-xs text-[var(--muted)]">美元余额（USD）</div>
-                    <div className="lk-tabular mt-1 text-2xl font-semibold tracking-tight text-[var(--fg)]">
-                      {creditsQuery.isLoading ? "…" : formatMoney(creditBalances.USD, "USD")}
+                  <div className="flex items-center justify-between gap-3 sm:pl-5">
+                    <div>
+                      <div className="text-xs text-[var(--muted)]">美元余额（USD）</div>
+                      <div className="lk-tabular mt-1 text-2xl font-semibold tracking-tight text-[var(--fg)]">
+                        {creditsQuery.isLoading ? "…" : formatMoney(creditBalances.USD, "USD")}
+                      </div>
                     </div>
+                    <StatusBadge tone="neutral" dot={false} label="USD" />
                   </div>
-                  <StatusBadge tone="neutral" dot={false} label="USD" />
                 </div>
+
+                {!topupEnabled ? (
+                  <p className="text-xs text-[var(--muted)]">
+                    平台当前已暂时关闭余额充值功能；已有账户余额仍可用于账单抵扣。
+                  </p>
+                ) : null}
+
+                {topupOpen && topupEnabled ? (
+                  <form className="space-y-4 pt-1" onSubmit={handleTopupSubmit}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-semibold text-[var(--fg)]">在线充值余额</h3>
+                      <div className="flex flex-wrap gap-1.5">
+                        {TOPUP_PRESETS[topupCurrency].map((presetMinor) => (
+                          <Button
+                            key={presetMinor}
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => setTopupAmountText(String(presetMinor / 100))}
+                          >
+                            {formatMoney(presetMinor, topupCurrency)}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <Field label="充值币种">
+                        {(props) => (
+                          <Select
+                            {...props}
+                            value={topupCurrency}
+                            onChange={(e) => {
+                              const next = e.target.value as "CNY" | "USD";
+                              setTopupCurrency(next);
+                              const presetVal = TOPUP_PRESETS[next][1] ?? TOPUP_PRESETS[next][0] ?? 1000;
+                              setTopupAmountText(String(presetVal / 100));
+                            }}
+                          >
+                            <option value="CNY">CNY（人民币）</option>
+                            <option value="USD">USD（美元）</option>
+                          </Select>
+                        )}
+                      </Field>
+                      <Field label={`充值金额（${topupCurrency === "USD" ? "美元" : "元"}）`}>
+                        {(props) => (
+                          <TextInput
+                            {...props}
+                            type="number"
+                            min="1"
+                            max="100000"
+                            step="0.01"
+                            value={topupAmountText}
+                            onChange={(e) => setTopupAmountText(e.target.value)}
+                            placeholder="1.00 - 100000.00"
+                          />
+                        )}
+                      </Field>
+                      <Field label="支付方式">
+                        {(props) => (
+                          <Select
+                            {...props}
+                            value={topupMethod}
+                            onChange={(e) =>
+                              setTopupMethod(e.target.value as "alipay" | "wechat_pay" | "card")
+                            }
+                          >
+                            {enabledMethods.map((m) => (
+                              <option key={m} value={m}>
+                                {formatPayMethodLabel(m)}
+                              </option>
+                            ))}
+                          </Select>
+                        )}
+                      </Field>
+                    </div>
+                    {(topupMethod === "alipay" || topupMethod === "wechat_pay") &&
+                    topupCurrency === "USD" ? (
+                      <Alert tone="warn">
+                        微信支付与支付宝通道通常仅支持人民币（CNY）结算；若需充值美元（USD），建议切换为信用卡 / 借记卡或改选 CNY。
+                      </Alert>
+                    ) : null}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="submit"
+                        variant="primary"
+                        size="sm"
+                        pending={topupBusy || busy}
+                        loadingLabel="创建充值账单…"
+                      >
+                        立即充值
+                      </Button>
+                      <span className="text-xs text-[var(--muted)]">
+                        单次范围 1.00–100,000.00，提交后自动创建充值账单，支付完成后即时入账。
+                      </span>
+                    </div>
+
+                    {topupResult ? (
+                      <div className="border-t border-[var(--line)] pt-4">
+                        {topupResult.action_type === "qrcode" ? (
+                          <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-start">
+                            <div className="shrink-0 rounded-[10px] border border-[var(--line)] bg-white p-2.5">
+                              <QrCodeSvg
+                                value={topupResult.qr_code_url || topupResult.url || ""}
+                                size={176}
+                                ariaLabel="微信充值扫码二维码"
+                              />
+                            </div>
+                            <div className="space-y-1.5 text-xs text-[var(--muted)]">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <p className="font-semibold text-[var(--fg)]">
+                                  请使用微信扫码完成充值
+                                  {topupResult.invoice_no ? `（${topupResult.invoice_no}）` : ""}
+                                </p>
+                                <StatusBadge
+                                  tone={
+                                    topupPollStatus === "completed"
+                                      ? "ok"
+                                      : topupPollStatus === "failed"
+                                        ? "danger"
+                                        : "brand"
+                                  }
+                                  label={
+                                    topupPollStatus === "completed"
+                                      ? "充值成功"
+                                      : topupPollStatus === "failed"
+                                        ? "已失效"
+                                        : "等待扫码支付"
+                                  }
+                                />
+                              </div>
+                              <p>
+                                {topupPollStatus === "completed"
+                                  ? "充值已完成，账户余额已更新。"
+                                  : topupPollStatus === "failed"
+                                    ? "二维码已失效，请重新发起充值。"
+                                    : "系统每 3 秒自动同步支付结果，您也可手动刷新。"}
+                              </p>
+                              {topupPollStatus !== "completed" ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="secondary"
+                                  pending={topupPollBusy}
+                                  loadingLabel="查询中…"
+                                  onClick={() => {
+                                    if (topupResult.session_ref) {
+                                      void checkTopupQrStatus(wid, topupResult.session_ref, true);
+                                    } else {
+                                      void Promise.all([creditsQuery.refetch(), invoicesQuery.refetch()]);
+                                    }
+                                  }}
+                                >
+                                  刷新余额与账单
+                                </Button>
+                              ) : null}
+                            </div>
+                          </div>
+                        ) : topupResult.url ? (
+                          <div className="flex flex-wrap items-center gap-2">
+                            {topupResult.invoice_no ? (
+                              <span className="lk-mono text-xs text-[var(--muted)]">
+                                {topupResult.invoice_no}
+                              </span>
+                            ) : null}
+                            <a
+                              href={topupResult.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="lk-btn lk-btn-primary lk-btn-sm no-underline"
+                            >
+                              前往收银台付款
+                            </a>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              onClick={() =>
+                                void Promise.all([creditsQuery.refetch(), invoicesQuery.refetch()])
+                              }
+                            >
+                              刷新余额
+                            </Button>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </form>
+                ) : null}
+
+                {ledgerOpen ? (
+                  <div className="dash-table-frame">
+                    {creditLedger.length === 0 ? (
+                      <p className="p-5 text-center text-xs text-[var(--muted)]">暂无余额变动流水。</p>
+                    ) : (
+                      <table className="dash-table" style={{ minWidth: 520 }}>
+                        <thead>
+                          <tr>
+                            <th>时间</th>
+                            <th>类型</th>
+                            <th>变动金额</th>
+                            <th>变动后余额</th>
+                            <th>说明</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {creditLedger.map((entry) => (
+                            <tr key={entry.id}>
+                              <td className="lk-tabular text-xs text-[var(--muted)]">
+                                {formatDateTime(entry.created_at)}
+                              </td>
+                              <td className="text-xs">{formatCreditKindLabel(entry.kind)}</td>
+                              <td
+                                className={`lk-tabular text-xs font-medium ${
+                                  entry.delta_minor >= 0 ? "text-[var(--ok)]" : "text-[var(--danger)]"
+                                }`}
+                              >
+                                {entry.delta_minor >= 0 ? "+" : ""}
+                                {formatMoney(entry.delta_minor, entry.currency)}
+                              </td>
+                              <td className="lk-tabular text-xs">
+                                {formatMoney(entry.balance_after_minor, entry.currency)}
+                              </td>
+                              <td className="text-xs text-[var(--muted)]">{entry.reason || "—"}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            </section>
+
+            {/* 3. 升级结账（Stripe 左右分栏开放版式） */}
+            <section
+              id="checkout-section"
+              ref={checkoutSectionRef}
+              className="dash-split-section"
+            >
+              <div className="dash-split-aside">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="dash-split-title">
+                    {isCheckoutDisabled
+                      ? "升级套餐（暂未开售）"
+                      : isLiveBilling
+                        ? "升级或续费套餐"
+                        : "升级套餐（测试模式）"}
+                  </h2>
+                  <StatusBadge
+                    tone={isCheckoutDisabled ? "neutral" : isLiveBilling ? "ok" : "warn"}
+                    dot={false}
+                    label={isCheckoutDisabled ? "暂未开放结账" : isLiveBilling ? "正式结账" : "沙箱测试"}
+                  />
+                </div>
+                <p className="dash-split-desc">
+                  {isCheckoutDisabled
+                    ? "当前环境暂未开放付费结账，以下套餐与配额仅作参考，不会发起任何扣款。"
+                    : "选择目标套餐、计费周期与结算币种，系统将按最新价目表实时核定报价；确认提交前不会扣款。"}
+                </p>
               </div>
 
-              {!topupEnabled ? (
-                <p className="text-xs text-[var(--muted)]">
-                  平台当前已暂时关闭余额充值功能；已有账户余额仍可用于账单抵扣。
-                </p>
-              ) : null}
-
-              {topupOpen && topupEnabled ? (
-                <form className="space-y-4 border-t border-[var(--line)] pt-4" onSubmit={handleTopupSubmit}>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold text-[var(--fg)]">在线充值余额</h3>
-                    <div className="flex flex-wrap gap-1.5">
-                      {TOPUP_PRESETS[topupCurrency].map((presetMinor) => (
-                        <Button
-                          key={presetMinor}
-                          type="button"
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => setTopupAmountText(String(presetMinor / 100))}
-                        >
-                          {formatMoney(presetMinor, topupCurrency)}
-                        </Button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    <Field label="充值币种">
+              <div className="dash-split-body">
+                <form className="space-y-4" onSubmit={handleCheckout}>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="目标套餐">
+                      {(props) => (
+                        <Select {...props} value={planId} onChange={(e) => setPlanId(e.target.value)}>
+                          {upgradePlans.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {formatTierLabel(p.tier)}
+                            </option>
+                          ))}
+                        </Select>
+                      )}
+                    </Field>
+                    <Field label="计费周期">
                       {(props) => (
                         <Select
                           {...props}
-                          value={topupCurrency}
-                          onChange={(e) => {
-                            const next = e.target.value as "CNY" | "USD";
-                            setTopupCurrency(next);
-                            const presetVal = TOPUP_PRESETS[next][1] ?? TOPUP_PRESETS[next][0] ?? 1000;
-                            setTopupAmountText(String(presetVal / 100));
-                          }}
+                          value={period}
+                          onChange={(e) => setPeriod(e.target.value as "month" | "year")}
+                        >
+                          <option value="month">按月计费</option>
+                          <option value="year">
+                            {annualSavePct > 0 ? `按年计费（立省 ${annualSavePct}%）` : "按年计费"}
+                          </option>
+                        </Select>
+                      )}
+                    </Field>
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <Field label="币种">
+                      {(props) => (
+                        <Select
+                          {...props}
+                          value={currency}
+                          onChange={(e) => setCurrency(e.target.value as "CNY" | "USD")}
                         >
                           <option value="CNY">CNY（人民币）</option>
                           <option value="USD">USD（美元）</option>
                         </Select>
                       )}
                     </Field>
-                    <Field label={`充值金额（${topupCurrency === "USD" ? "美元" : "元"}）`}>
-                      {(props) => (
-                        <TextInput
-                          {...props}
-                          type="number"
-                          min="1"
-                          max="100000"
-                          step="0.01"
-                          value={topupAmountText}
-                          onChange={(e) => setTopupAmountText(e.target.value)}
-                          placeholder="1.00 - 100000.00"
-                        />
-                      )}
-                    </Field>
                     <Field label="支付方式">
                       {(props) => (
                         <Select
                           {...props}
-                          value={topupMethod}
-                          onChange={(e) =>
-                            setTopupMethod(e.target.value as "alipay" | "wechat_pay" | "card")
-                          }
+                          value={method}
+                          onChange={(e) => {
+                            const nextMethod = e.target.value as "card" | "alipay" | "wechat_pay";
+                            setMethod(nextMethod);
+                            if (
+                              (nextMethod === "alipay" || nextMethod === "wechat_pay") &&
+                              mode === "recurring"
+                            ) {
+                              setMode("prepaid");
+                            }
+                          }}
                         >
                           {enabledMethods.map((m) => (
                             <option key={m} value={m}>
@@ -1491,547 +1744,310 @@ export function BillingPage() {
                         </Select>
                       )}
                     </Field>
+                    <Field label="计费模式">
+                      {(props) => (
+                        <Select
+                          {...props}
+                          value={mode}
+                          disabled={isWalletMethod}
+                          onChange={(e) => setMode(e.target.value as "recurring" | "prepaid")}
+                        >
+                          <option value="recurring" disabled={isWalletMethod}>
+                            自动续费
+                          </option>
+                          <option value="prepaid">单次预付</option>
+                        </Select>
+                      )}
+                    </Field>
                   </div>
-                  {(topupMethod === "alipay" || topupMethod === "wechat_pay") &&
-                  topupCurrency === "USD" ? (
-                    <Alert tone="warn">
-                      微信支付与支付宝通道通常仅支持人民币（CNY）结算；若需充值美元（USD），建议切换为信用卡 / 借记卡或改选 CNY。
-                    </Alert>
+
+                  {isWalletMethod ? (
+                    <p className="text-xs text-[var(--muted)]">
+                      微信支付与支付宝仅支持单次预付，不支持自动续费。
+                    </p>
                   ) : null}
-                  <div className="flex flex-wrap items-center gap-2">
+
+                  {/* 使用账户余额抵扣（开放式细线行，去除嵌套圆角盒） */}
+                  <label className="flex cursor-pointer flex-wrap items-center justify-between gap-2 border-y border-[var(--line)] py-3 text-xs">
+                    <span className="flex items-center gap-2 text-[var(--fg)]">
+                      <input
+                        type="checkbox"
+                        checked={useCredit}
+                        disabled={availableCreditForCurrency <= 0}
+                        onChange={(e) => setUseCredit(e.target.checked)}
+                        className="accent-[var(--brand)]"
+                      />
+                      <span className="font-medium">
+                        使用账户余额抵扣
+                        {autoApplyEnabled && availableCreditForCurrency > 0 ? "（已默认开启自动抵扣）" : ""}
+                      </span>
+                    </span>
+                    <span className="lk-tabular text-[var(--muted)]">
+                      当前可用 {formatMoney(availableCreditForCurrency, currency)}
+                      {useCredit && estimatedCreditDeduct > 0
+                        ? ` · 预计抵扣 ${formatMoney(estimatedCreditDeduct, currency)}`
+                        : ""}
+                    </span>
+                  </label>
+
+                  {/* 实时当前结账报价摘要台账：拆除 .dash-subpanel 套娃，严格保留 data-testid 与派生文案 */}
+                  <div
+                    data-testid="current-checkout-quote"
+                    className="space-y-2.5 border-b border-[var(--line)] pb-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="space-y-0.5">
+                        <div className="text-xs font-semibold text-[var(--fg)]">当前结账报价</div>
+                        <div className="text-[11.5px] text-[var(--muted)]">
+                          {activePromo
+                            ? "已按活动价预估展示，最终金额严格以服务端下单核定为准"
+                            : "以下金额与计费参数按当前选择实时核定"}
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        {activePromo &&
+                        currentQuoteMinor !== null &&
+                        estimatedAfterPromoMinor !== null &&
+                        estimatedAfterPromoMinor < currentQuoteMinor ? (
+                          <div className="lk-tabular text-xs text-[var(--muted)] line-through">
+                            原价 {formatMoney(currentQuoteMinor, currency)}
+                          </div>
+                        ) : null}
+                        <div className="lk-tabular text-lg font-semibold tracking-tight text-[var(--fg)]">
+                          {estimatedAfterPromoMinor !== null
+                            ? `${formatMoney(estimatedAfterPromoMinor, currency)} / ${period === "year" ? "年" : "月"}`
+                            : plansQuery.isLoading
+                              ? "正在核定报价…"
+                              : "暂未定价"}
+                        </div>
+                        {useCredit && estimatedPayableAfterCredit !== null && estimatedCreditDeduct > 0 ? (
+                          <div className="lk-tabular text-xs font-medium text-[var(--brand)]">
+                            抵扣后预计实付 {formatMoney(estimatedPayableAfterCredit, currency)}
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[var(--muted)]">
+                      <span>
+                        套餐：
+                        <strong className="font-medium text-[var(--fg)]">
+                          {selectedPlan ? formatTierLabel(selectedPlan.tier) : "未选择"}
+                        </strong>
+                      </span>
+                      <span>
+                        周期：
+                        <strong className="font-medium text-[var(--fg)]">{formatPeriodLabel(period)}</strong>
+                      </span>
+                      <span>
+                        币种：
+                        <strong className="font-medium text-[var(--fg)]">
+                          {formatCurrencyLabel(currency)}
+                        </strong>
+                      </span>
+                      <span>
+                        支付方式：
+                        <strong className="font-medium text-[var(--fg)]">
+                          {formatPayMethodLabel(method)}
+                        </strong>
+                      </span>
+                      <span>
+                        续费模式：
+                        <strong className="font-medium text-[var(--fg)]">
+                          {formatBillModeLabel(mode)}
+                        </strong>
+                      </span>
+                    </div>
+                  </div>
+
+                  <div>
                     <Button
                       type="submit"
                       variant="primary"
-                      size="sm"
-                      pending={topupBusy || busy}
-                      loadingLabel="创建充值账单…"
+                      pending={checkoutBusy}
+                      disabled={isCheckoutDisabled}
+                      loadingLabel="创建结账会话…"
                     >
-                      立即充值
+                      {isCheckoutDisabled
+                        ? "暂未开放结账"
+                        : useCredit && estimatedPayableAfterCredit === 0 && estimatedAfterPromoMinor !== null
+                          ? "使用账户余额立即支付"
+                          : isLiveBilling
+                            ? "前往收银台付款"
+                            : "发起测试结账"}
                     </Button>
-                    <span className="text-xs text-[var(--muted)]">
-                      单次范围 1.00–100,000.00，提交后自动创建充值账单，支付完成后即时入账。
-                    </span>
                   </div>
 
-                  {topupResult ? (
-                    <div className="rounded-[10px] border border-[var(--line)] bg-[var(--surface)] p-4">
-                      {topupResult.action_type === "qrcode" ? (
-                        <div className="flex flex-col items-center gap-3 sm:flex-row">
-                          <div className="rounded-[10px] border border-[var(--line)] bg-white p-2.5">
-                            <QrCodeSvg
-                              value={topupResult.qr_code_url || topupResult.url || ""}
-                              size={176}
-                              ariaLabel="微信充值扫码二维码"
-                            />
-                          </div>
-                          <div className="space-y-1.5 text-xs text-[var(--muted)]">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <p className="font-semibold text-[var(--fg)]">
-                                请使用微信扫码完成充值
-                                {topupResult.invoice_no ? `（${topupResult.invoice_no}）` : ""}
-                              </p>
-                              <StatusBadge
-                                tone={
-                                  topupPollStatus === "completed"
-                                    ? "ok"
-                                    : topupPollStatus === "failed"
-                                      ? "danger"
-                                      : "brand"
-                                }
-                                label={
-                                  topupPollStatus === "completed"
-                                    ? "充值成功"
-                                    : topupPollStatus === "failed"
-                                      ? "已失效"
-                                      : "等待扫码支付"
-                                }
+                  {validCheckoutSession ? (
+                    <div data-testid="checkout-session-box">
+                      {(() => {
+                        const sessionCur =
+                          validCheckoutSession.sessionCurrency || validCheckoutSession.currency;
+                        const sessionTotalMinor =
+                          typeof validCheckoutSession.amountMinor === "number"
+                            ? validCheckoutSession.amountMinor
+                            : validCheckoutSession.quoteMinor;
+                        const sessionCreditApplied =
+                          typeof validCheckoutSession.creditAppliedMinor === "number" &&
+                          validCheckoutSession.creditAppliedMinor > 0
+                            ? validCheckoutSession.creditAppliedMinor
+                            : 0;
+                        const sessionPayableMinor =
+                          typeof validCheckoutSession.payableMinor === "number"
+                            ? validCheckoutSession.payableMinor
+                            : sessionTotalMinor;
+                        const showCreditBreakdown = sessionCreditApplied > 0 && sessionTotalMinor !== null;
+                        return validCheckoutSession.actionType === "qrcode" ? (
+                          <div className="flex flex-col items-center gap-4 border-t border-[var(--line)] pt-5 text-center sm:flex-row sm:items-start sm:text-left">
+                            <div className="shrink-0 rounded-[10px] border border-[var(--line)] bg-white p-3">
+                              <QrCodeSvg
+                                value={validCheckoutSession.qrCodeUrl || validCheckoutSession.url}
+                                size={220}
+                                ariaLabel="微信支付扫码付款二维码"
                               />
                             </div>
-                            <p>
-                              {topupPollStatus === "completed"
-                                ? "充值已完成，账户余额已更新。"
-                                : topupPollStatus === "failed"
-                                  ? "二维码已失效，请重新发起充值。"
-                                  : "系统每 3 秒自动同步支付结果，您也可手动刷新。"}
-                            </p>
-                            {topupPollStatus !== "completed" ? (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="secondary"
-                                pending={topupPollBusy}
-                                loadingLabel="查询中…"
-                                onClick={() => {
-                                  if (topupResult.session_ref) {
-                                    void checkTopupQrStatus(wid, topupResult.session_ref, true);
-                                  } else {
-                                    void Promise.all([creditsQuery.refetch(), invoicesQuery.refetch()]);
-                                  }
-                                }}
-                              >
-                                刷新余额与账单
-                              </Button>
-                            ) : null}
-                          </div>
-                        </div>
-                      ) : topupResult.url ? (
-                        <div className="flex flex-wrap items-center gap-2">
-                          {topupResult.invoice_no ? (
-                            <span className="lk-mono text-xs text-[var(--muted)]">
-                              {topupResult.invoice_no}
-                            </span>
-                          ) : null}
-                          <a
-                            href={topupResult.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="lk-btn lk-btn-primary lk-btn-sm no-underline"
-                          >
-                            前往收银台付款
-                          </a>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="secondary"
-                            onClick={() =>
-                              void Promise.all([creditsQuery.refetch(), invoicesQuery.refetch()])
-                            }
-                          >
-                            刷新余额
-                          </Button>
-                        </div>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </form>
-              ) : null}
-
-              {ledgerOpen ? (
-                <div className="overflow-x-auto rounded-[10px] border border-[var(--line)]">
-                  {creditLedger.length === 0 ? (
-                    <p className="p-4 text-center text-xs text-[var(--muted)]">暂无余额变动流水。</p>
-                  ) : (
-                    <table className="dash-table" style={{ minWidth: 520 }}>
-                      <thead>
-                        <tr>
-                          <th>时间</th>
-                          <th>类型</th>
-                          <th>变动金额</th>
-                          <th>变动后余额</th>
-                          <th>说明</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {creditLedger.map((entry) => (
-                          <tr key={entry.id}>
-                            <td className="lk-tabular text-xs text-[var(--muted)]">
-                              {formatDateTime(entry.created_at)}
-                            </td>
-                            <td className="text-xs">{formatCreditKindLabel(entry.kind)}</td>
-                            <td
-                              className={`lk-tabular text-xs font-medium ${
-                                entry.delta_minor >= 0 ? "text-[var(--ok)]" : "text-[var(--danger)]"
-                              }`}
-                            >
-                              {entry.delta_minor >= 0 ? "+" : ""}
-                              {formatMoney(entry.delta_minor, entry.currency)}
-                            </td>
-                            <td className="lk-tabular text-xs">
-                              {formatMoney(entry.balance_after_minor, entry.currency)}
-                            </td>
-                            <td className="text-xs text-[var(--muted)]">{entry.reason || "—"}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
-              ) : null}
-            </section>
-
-            {/* 升级结账 */}
-            <section id="checkout-section" ref={checkoutSectionRef} className="dash-panel space-y-4 p-6">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-base font-semibold text-[var(--fg)]">
-                  {isCheckoutDisabled
-                    ? "升级套餐（暂未开售）"
-                    : isLiveBilling
-                      ? "升级或续费套餐"
-                      : "升级套餐（测试模式）"}
-                </h2>
-                <StatusBadge
-                  tone={isCheckoutDisabled ? "neutral" : isLiveBilling ? "ok" : "warn"}
-                  dot={false}
-                  label={isCheckoutDisabled ? "暂未开放结账" : isLiveBilling ? "正式结账" : "沙箱测试"}
-                />
-              </div>
-              {isCheckoutDisabled ? (
-                <p className="text-xs text-[var(--muted)]">
-                  当前环境暂未开放付费结账，以下套餐与配额仅作参考，不会发起任何扣款。
-                </p>
-              ) : null}
-              <form className="space-y-4" onSubmit={handleCheckout}>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label="目标套餐">
-                    {(props) => (
-                      <Select {...props} value={planId} onChange={(e) => setPlanId(e.target.value)}>
-                        {upgradePlans.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {formatTierLabel(p.tier)}
-                          </option>
-                        ))}
-                      </Select>
-                    )}
-                  </Field>
-                  <Field label="计费周期">
-                    {(props) => (
-                      <Select
-                        {...props}
-                        value={period}
-                        onChange={(e) => setPeriod(e.target.value as "month" | "year")}
-                      >
-                        <option value="month">按月计费</option>
-                        <option value="year">
-                          {annualSavePct > 0 ? `按年计费（立省 ${annualSavePct}%）` : "按年计费"}
-                        </option>
-                      </Select>
-                    )}
-                  </Field>
-                </div>
-
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <Field label="币种">
-                    {(props) => (
-                      <Select
-                        {...props}
-                        value={currency}
-                        onChange={(e) => setCurrency(e.target.value as "CNY" | "USD")}
-                      >
-                        <option value="CNY">CNY（人民币）</option>
-                        <option value="USD">USD（美元）</option>
-                      </Select>
-                    )}
-                  </Field>
-                  <Field label="支付方式">
-                    {(props) => (
-                      <Select
-                        {...props}
-                        value={method}
-                        onChange={(e) => {
-                          const nextMethod = e.target.value as "card" | "alipay" | "wechat_pay";
-                          setMethod(nextMethod);
-                          if (
-                            (nextMethod === "alipay" || nextMethod === "wechat_pay") &&
-                            mode === "recurring"
-                          ) {
-                            setMode("prepaid");
-                          }
-                        }}
-                      >
-                        {enabledMethods.map((m) => (
-                          <option key={m} value={m}>
-                            {formatPayMethodLabel(m)}
-                          </option>
-                        ))}
-                      </Select>
-                    )}
-                  </Field>
-                  <Field label="计费模式">
-                    {(props) => (
-                      <Select
-                        {...props}
-                        value={mode}
-                        disabled={isWalletMethod}
-                        onChange={(e) => setMode(e.target.value as "recurring" | "prepaid")}
-                      >
-                        <option value="recurring" disabled={isWalletMethod}>
-                          自动续费
-                        </option>
-                        <option value="prepaid">单次预付</option>
-                      </Select>
-                    )}
-                  </Field>
-                </div>
-
-                {isWalletMethod ? (
-                  <p className="text-xs text-[var(--muted)]">
-                    微信支付与支付宝仅支持单次预付，不支持自动续费。
-                  </p>
-                ) : null}
-
-                {/* 使用账户余额抵扣 */}
-                <label className="flex cursor-pointer flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[var(--line)] bg-[var(--surface-subtle)] px-4 py-3 text-xs">
-                  <span className="flex items-center gap-2 text-[var(--fg)]">
-                    <input
-                      type="checkbox"
-                      checked={useCredit}
-                      disabled={availableCreditForCurrency <= 0}
-                      onChange={(e) => setUseCredit(e.target.checked)}
-                    />
-                    <span className="font-medium">
-                      使用账户余额抵扣
-                      {autoApplyEnabled && availableCreditForCurrency > 0 ? "（已默认开启自动抵扣）" : ""}
-                    </span>
-                  </span>
-                  <span className="lk-tabular text-[var(--muted)]">
-                    当前可用 {formatMoney(availableCreditForCurrency, currency)}
-                    {useCredit && estimatedCreditDeduct > 0
-                      ? ` · 预计抵扣 ${formatMoney(estimatedCreditDeduct, currency)}`
-                      : ""}
-                  </span>
-                </label>
-
-                {/* 实时当前结账报价摘要卡：严格随表单选项与 /api/v1/plans 实时派生 */}
-                <div
-                  data-testid="current-checkout-quote"
-                  className="dash-subpanel space-y-2.5 p-4"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="space-y-0.5">
-                      <div className="text-xs font-semibold text-[var(--fg)]">当前结账报价</div>
-                      <div className="text-[11.5px] text-[var(--muted)]">
-                        {activePromo
-                          ? "已按活动价预估展示，最终金额严格以服务端下单核定为准"
-                          : "以下金额与计费参数按当前选择实时核定"}
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      {activePromo &&
-                      currentQuoteMinor !== null &&
-                      estimatedAfterPromoMinor !== null &&
-                      estimatedAfterPromoMinor < currentQuoteMinor ? (
-                        <div className="lk-tabular text-xs text-[var(--muted)] line-through">
-                          原价 {formatMoney(currentQuoteMinor, currency)}
-                        </div>
-                      ) : null}
-                      <div className="lk-tabular text-lg font-semibold tracking-tight text-[var(--fg)]">
-                        {estimatedAfterPromoMinor !== null
-                          ? `${formatMoney(estimatedAfterPromoMinor, currency)} / ${period === "year" ? "年" : "月"}`
-                          : plansQuery.isLoading
-                            ? "正在核定报价…"
-                            : "暂未定价"}
-                      </div>
-                      {useCredit && estimatedPayableAfterCredit !== null && estimatedCreditDeduct > 0 ? (
-                        <div className="lk-tabular text-xs font-medium text-[var(--brand)]">
-                          抵扣后预计实付 {formatMoney(estimatedPayableAfterCredit, currency)}
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-[var(--line)] pt-2.5 text-xs text-[var(--muted)]">
-                    <span>
-                      套餐：
-                      <strong className="font-medium text-[var(--fg)]">
-                        {selectedPlan ? formatTierLabel(selectedPlan.tier) : "未选择"}
-                      </strong>
-                    </span>
-                    <span>
-                      周期：
-                      <strong className="font-medium text-[var(--fg)]">{formatPeriodLabel(period)}</strong>
-                    </span>
-                    <span>
-                      币种：
-                      <strong className="font-medium text-[var(--fg)]">
-                        {formatCurrencyLabel(currency)}
-                      </strong>
-                    </span>
-                    <span>
-                      支付方式：
-                      <strong className="font-medium text-[var(--fg)]">
-                        {formatPayMethodLabel(method)}
-                      </strong>
-                    </span>
-                    <span>
-                      续费模式：
-                      <strong className="font-medium text-[var(--fg)]">
-                        {formatBillModeLabel(mode)}
-                      </strong>
-                    </span>
-                  </div>
-                </div>
-
-                <Button
-                  type="submit"
-                  variant="primary"
-                  pending={checkoutBusy}
-                  disabled={isCheckoutDisabled}
-                  loadingLabel="创建结账会话…"
-                >
-                  {isCheckoutDisabled
-                    ? "暂未开放结账"
-                    : useCredit && estimatedPayableAfterCredit === 0 && estimatedAfterPromoMinor !== null
-                      ? "使用账户余额立即支付"
-                      : isLiveBilling
-                        ? "前往收银台付款"
-                        : "发起测试结账"}
-                </Button>
-
-                {validCheckoutSession ? (
-                  <div data-testid="checkout-session-box">
-                    {(() => {
-                      const sessionCur =
-                        validCheckoutSession.sessionCurrency || validCheckoutSession.currency;
-                      const sessionTotalMinor =
-                        typeof validCheckoutSession.amountMinor === "number"
-                          ? validCheckoutSession.amountMinor
-                          : validCheckoutSession.quoteMinor;
-                      const sessionCreditApplied =
-                        typeof validCheckoutSession.creditAppliedMinor === "number" &&
-                        validCheckoutSession.creditAppliedMinor > 0
-                          ? validCheckoutSession.creditAppliedMinor
-                          : 0;
-                      const sessionPayableMinor =
-                        typeof validCheckoutSession.payableMinor === "number"
-                          ? validCheckoutSession.payableMinor
-                          : sessionTotalMinor;
-                      const showCreditBreakdown = sessionCreditApplied > 0 && sessionTotalMinor !== null;
-                      return validCheckoutSession.actionType === "qrcode" ? (
-                        <div className="dash-subpanel flex flex-col items-center gap-4 p-6 text-center sm:flex-row sm:items-start sm:text-left">
-                          <div className="shrink-0 rounded-[10px] border border-[var(--line)] bg-white p-3">
-                            <QrCodeSvg
-                              value={validCheckoutSession.qrCodeUrl || validCheckoutSession.url}
-                              size={220}
-                              ariaLabel="微信支付扫码付款二维码"
-                            />
-                          </div>
-                          <div className="min-w-0 flex-1 space-y-3">
-                            <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
-                              <h3 className="text-sm font-semibold text-[var(--fg)]">微信扫一扫付款</h3>
-                              <StatusBadge
-                                tone={
-                                  qrPollStatus === "completed"
-                                    ? "ok"
-                                    : qrPollStatus === "failed"
-                                      ? "danger"
-                                      : "brand"
-                                }
-                                label={
-                                  qrPollStatus === "completed"
-                                    ? "支付成功"
-                                    : qrPollStatus === "failed"
-                                      ? "已失效"
-                                      : "等待扫码支付"
-                                }
-                              />
-                            </div>
-                            <div className="lk-tabular text-2xl font-semibold tracking-tight text-[var(--fg)]">
-                              {sessionPayableMinor !== null
-                                ? formatMoney(sessionPayableMinor, sessionCur)
-                                : "金额以收银台为准"}
-                            </div>
-                            {showCreditBreakdown ? (
-                              <p className="lk-tabular text-xs font-medium text-[var(--brand)]">
-                                账单总额 {formatMoney(sessionTotalMinor, sessionCur)} · 已抵扣余额{" "}
-                                {formatMoney(sessionCreditApplied, sessionCur)} · 本次实付{" "}
-                                {formatMoney(sessionPayableMinor ?? 0, sessionCur)}
-                              </p>
-                            ) : null}
-                            <p className="text-xs leading-relaxed text-[var(--muted)]">
-                              {validCheckoutSession.invoiceNo ? (
-                                <>
-                                  账单号：<strong className="lk-mono">{validCheckoutSession.invoiceNo}</strong> ·{" "}
-                                </>
-                              ) : null}
-                              对应订单：<strong>{validCheckoutSession.planLabel}</strong> ·{" "}
-                              {formatPeriodLabel(validCheckoutSession.period)} ·{" "}
-                              {formatPayMethodLabel(validCheckoutSession.method)} ·{" "}
-                              {formatBillModeLabel(validCheckoutSession.mode)}
-                            </p>
-                            <p className="text-xs text-[var(--muted)]">
-                              {qrPollStatus === "completed"
-                                ? "支付成功，套餐权益已生效，页面已自动刷新最新配额与发票。"
-                                : qrPollStatus === "failed"
-                                  ? "二维码已失效或支付未完成，请重新点击上方按钮发起付款。"
-                                  : "请打开手机微信扫描左侧二维码完成付款，系统每 3 秒自动同步支付结果。"}
-                            </p>
-                            {validCheckoutSession.sessionRef && qrPollStatus !== "completed" ? (
+                            <div className="min-w-0 flex-1 space-y-3">
                               <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+                                <h3 className="text-sm font-semibold text-[var(--fg)]">微信扫一扫付款</h3>
+                                <StatusBadge
+                                  tone={
+                                    qrPollStatus === "completed"
+                                      ? "ok"
+                                      : qrPollStatus === "failed"
+                                        ? "danger"
+                                        : "brand"
+                                  }
+                                  label={
+                                    qrPollStatus === "completed"
+                                      ? "支付成功"
+                                      : qrPollStatus === "failed"
+                                        ? "已失效"
+                                        : "等待扫码支付"
+                                  }
+                                />
+                              </div>
+                              <div className="lk-tabular text-2xl font-semibold tracking-tight text-[var(--fg)]">
+                                {sessionPayableMinor !== null
+                                  ? formatMoney(sessionPayableMinor, sessionCur)
+                                  : "金额以收银台为准"}
+                              </div>
+                              {showCreditBreakdown ? (
+                                <p className="lk-tabular text-xs font-medium text-[var(--brand)]">
+                                  账单总额 {formatMoney(sessionTotalMinor, sessionCur)} · 已抵扣余额{" "}
+                                  {formatMoney(sessionCreditApplied, sessionCur)} · 本次实付{" "}
+                                  {formatMoney(sessionPayableMinor ?? 0, sessionCur)}
+                                </p>
+                              ) : null}
+                              <p className="text-xs leading-relaxed text-[var(--muted)]">
+                                {validCheckoutSession.invoiceNo ? (
+                                  <>
+                                    账单号：<strong className="lk-mono">{validCheckoutSession.invoiceNo}</strong> ·{" "}
+                                  </>
+                                ) : null}
+                                对应订单：<strong>{validCheckoutSession.planLabel}</strong> ·{" "}
+                                {formatPeriodLabel(validCheckoutSession.period)} ·{" "}
+                                {formatPayMethodLabel(validCheckoutSession.method)} ·{" "}
+                                {formatBillModeLabel(validCheckoutSession.mode)}
+                              </p>
+                              <p className="text-xs text-[var(--muted)]">
+                                {qrPollStatus === "completed"
+                                  ? "支付成功，套餐权益已生效，页面已自动刷新最新配额与发票。"
+                                  : qrPollStatus === "failed"
+                                    ? "二维码已失效或支付未完成，请重新点击上方按钮发起付款。"
+                                    : "请打开手机微信扫描左侧二维码完成付款，系统每 3 秒自动同步支付结果。"}
+                              </p>
+                              {validCheckoutSession.sessionRef && qrPollStatus !== "completed" ? (
+                                <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    pending={qrPollBusy}
+                                    loadingLabel="查询中…"
+                                    onClick={() =>
+                                      void checkQrPaymentStatus(
+                                        validCheckoutSession.workspaceId,
+                                        validCheckoutSession.sessionRef as string,
+                                        validCheckoutSession.selectionKey,
+                                        true,
+                                      )
+                                    }
+                                  >
+                                    手动刷新状态
+                                  </Button>
+                                </div>
+                              ) : null}
+                            </div>
+                          </div>
+                        ) : (
+                          <Alert tone="ok" title={isLiveBilling ? "结账会话链接已就绪" : "测试结账会话链接已生成"}>
+                            <div className="space-y-2">
+                              <p className="text-xs leading-relaxed">
+                                {validCheckoutSession.invoiceNo ? (
+                                  <>
+                                    账单号：<strong className="lk-mono">{validCheckoutSession.invoiceNo}</strong> ·{" "}
+                                  </>
+                                ) : null}
+                                对应订单：<strong>{validCheckoutSession.planLabel}</strong> ·{" "}
+                                {formatPeriodLabel(validCheckoutSession.period)} ·{" "}
+                                {sessionCur} ·{" "}
+                                {formatPayMethodLabel(validCheckoutSession.method)} ·{" "}
+                                {formatBillModeLabel(validCheckoutSession.mode)}
+                                {showCreditBreakdown
+                                  ? ` · 账单总额 ${formatMoney(sessionTotalMinor, sessionCur)} · 已抵扣余额 ${formatMoney(sessionCreditApplied, sessionCur)} · 本次实付 ${formatMoney(sessionPayableMinor ?? 0, sessionCur)}`
+                                  : sessionPayableMinor !== null
+                                    ? ` · 本次实付 ${formatMoney(sessionPayableMinor, sessionCur)}`
+                                    : ""}
+                              </p>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <a
+                                  href={validCheckoutSession.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="lk-btn lk-btn-primary lk-btn-sm no-underline"
+                                >
+                                  {validCheckoutSession.method === "alipay"
+                                    ? "前往支付宝收银台付款"
+                                    : "立即打开链接"}
+                                </a>
                                 <Button
                                   size="sm"
                                   variant="secondary"
-                                  pending={qrPollBusy}
-                                  loadingLabel="查询中…"
-                                  onClick={() =>
-                                    void checkQrPaymentStatus(
-                                      validCheckoutSession.workspaceId,
-                                      validCheckoutSession.sessionRef as string,
-                                      validCheckoutSession.selectionKey,
-                                      true,
-                                    )
-                                  }
+                                  onClick={() => {
+                                    if (navigator.clipboard)
+                                      void navigator.clipboard.writeText(validCheckoutSession.url);
+                                    setMsg({ tone: "ok", text: "已复制结账链接至剪贴板。" });
+                                  }}
                                 >
-                                  手动刷新状态
+                                  复制链接
                                 </Button>
                               </div>
-                            ) : null}
-                          </div>
-                        </div>
-                      ) : (
-                        <Alert tone="ok" title={isLiveBilling ? "结账会话链接已就绪" : "测试结账会话链接已生成"}>
-                          <div className="space-y-2">
-                            <p className="text-xs leading-relaxed">
-                              {validCheckoutSession.invoiceNo ? (
-                                <>
-                                  账单号：<strong className="lk-mono">{validCheckoutSession.invoiceNo}</strong> ·{" "}
-                                </>
-                              ) : null}
-                              对应订单：<strong>{validCheckoutSession.planLabel}</strong> ·{" "}
-                              {formatPeriodLabel(validCheckoutSession.period)} ·{" "}
-                              {sessionCur} ·{" "}
-                              {formatPayMethodLabel(validCheckoutSession.method)} ·{" "}
-                              {formatBillModeLabel(validCheckoutSession.mode)}
-                              {showCreditBreakdown
-                                ? ` · 账单总额 ${formatMoney(sessionTotalMinor, sessionCur)} · 已抵扣余额 ${formatMoney(sessionCreditApplied, sessionCur)} · 本次实付 ${formatMoney(sessionPayableMinor ?? 0, sessionCur)}`
-                                : sessionPayableMinor !== null
-                                  ? ` · 本次实付 ${formatMoney(sessionPayableMinor, sessionCur)}`
-                                  : ""}
-                            </p>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <a
-                                href={validCheckoutSession.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="lk-btn lk-btn-primary lk-btn-sm no-underline"
-                              >
-                                {validCheckoutSession.method === "alipay"
-                                  ? "前往支付宝收银台付款"
-                                  : "立即打开链接"}
-                              </a>
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                onClick={() => {
-                                  if (navigator.clipboard)
-                                    void navigator.clipboard.writeText(validCheckoutSession.url);
-                                  setMsg({ tone: "ok", text: "已复制结账链接至剪贴板。" });
-                                }}
-                              >
-                                复制链接
-                              </Button>
                             </div>
-                          </div>
-                        </Alert>
-                      );
-                    })()}
-                  </div>
-                ) : null}
-              </form>
+                          </Alert>
+                        );
+                      })()}
+                    </div>
+                  ) : null}
+                </form>
+              </div>
             </section>
 
-            {/* 账单与发票列表 */}
-            <section className="dash-panel overflow-hidden">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-5 py-3.5">
-                <h2 className="text-base font-semibold text-[var(--fg)]">账单与发票</h2>
+            {/* 4. 账单与发票列表（开放式标题 + 单层细线表） */}
+            <section className="space-y-4 border-t border-[var(--line)] pt-7">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-[15px] font-semibold tracking-tight text-[var(--fg)]">账单与发票</h2>
+                  <p className="text-xs text-[var(--muted)]">查看历史订单、待付账单与可打印电子收据</p>
+                </div>
                 <Button
                   size="sm"
-                  variant="ghost"
+                  variant="secondary"
                   onClick={() => void invoicesQuery.refetch()}
                 >
                   刷新列表
                 </Button>
               </div>
+
               {validReceiptLink ? (
-                <div data-testid="receipt-link-box" className="border-b border-[var(--line)] p-4">
+                <div data-testid="receipt-link-box">
                   <Alert tone="ok" title={`发票 ${validReceiptLink.invoiceId} 收据已就绪`}>
                     <div className="mt-1 flex flex-wrap items-center gap-2">
                       <a
@@ -2058,184 +2074,183 @@ export function BillingPage() {
                 </div>
               ) : null}
 
-              {/* 待付账单就地支付面板 */}
+              {/* 待付账单就地支付区（拍平为上下细线开放分节） */}
               {payingInvoice ? (
-                <div className="border-b border-[var(--line)] bg-[var(--surface-subtle)] p-4">
-                  <div className="space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="text-sm font-semibold text-[var(--fg)]">
-                        支付账单{" "}
-                        <span className="lk-mono">{payingInvoice.invoice_no || payingInvoice.id}</span>
-                      </div>
-                      <span className="lk-tabular text-sm font-semibold text-[var(--fg)]">
-                        待付 {formatMoney(payingInvOutstanding, payingInvCurrency)}
-                      </span>
+                <div className="space-y-3.5 border-y border-[var(--line)] py-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-sm font-semibold text-[var(--fg)]">
+                      支付账单{" "}
+                      <span className="lk-mono">{payingInvoice.invoice_no || payingInvoice.id}</span>
                     </div>
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <Field label="选择支付方式">
-                        {(props) => (
-                          <Select
-                            {...props}
-                            value={payInvMethod}
-                            onChange={(e) =>
-                              setPayInvMethod(e.target.value as "alipay" | "wechat_pay" | "card")
-                            }
-                          >
-                            {enabledMethods.map((m) => (
-                              <option key={m} value={m}>
-                                {formatPayMethodLabel(m)}
-                              </option>
-                            ))}
-                          </Select>
-                        )}
-                      </Field>
-                      <div className="flex items-end">
-                        <label className="flex cursor-pointer items-center gap-2 rounded-[8px] border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--fg)]">
-                          <input
-                            type="checkbox"
-                            checked={payInvUseCredit}
-                            disabled={payingInvCreditAvail <= 0}
-                            onChange={(e) => setPayInvUseCredit(e.target.checked)}
-                          />
-                          <span>
-                            使用余额抵扣（可用{" "}
-                            <strong className="lk-tabular">
-                              {formatMoney(payingInvCreditAvail, payingInvCurrency)}
-                            </strong>
-                            ）
-                          </span>
-                        </label>
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        pending={payInvBusy}
-                        loadingLabel="发起支付中…"
-                        onClick={async () => {
-                          setPayInvBusy(true);
-                          setPayInvResult(null);
-                          setPayInvPollStatus("idle");
-                          try {
-                            await runWithStepUp(async () => {
-                              const res = await payWorkspaceInvoice(wid, payingInvoice.id, {
-                                method: payInvMethod,
-                                use_credit: payInvUseCredit && payingInvCreditAvail > 0,
-                              });
-                              setPayInvResult(res);
-                              setPayInvPollStatus(res.action_type === "qrcode" ? "pending" : "idle");
-                              await Promise.all([
-                                invoicesQuery.refetch(),
-                                creditsQuery.refetch(),
-                                billQuery.refetch(),
-                              ]);
-                              if (res.paid_by_credit) {
-                                setPayingInvoice(null);
-                                setMsg({ tone: "ok", text: "已使用账户余额支付成功，账单已结清。" });
-                              } else {
-                                setMsg({ tone: "ok", text: "支付已发起，请按提示完成付款。" });
-                              }
-                            });
-                          } finally {
-                            setPayInvBusy(false);
+                    <span className="lk-tabular text-sm font-semibold text-[var(--fg)]">
+                      待付 {formatMoney(payingInvOutstanding, payingInvCurrency)}
+                    </span>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="选择支付方式">
+                      {(props) => (
+                        <Select
+                          {...props}
+                          value={payInvMethod}
+                          onChange={(e) =>
+                            setPayInvMethod(e.target.value as "alipay" | "wechat_pay" | "card")
                           }
-                        }}
-                      >
-                        确认支付
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                          setPayingInvoice(null);
-                          setPayInvResult(null);
-                          setPayInvPollStatus("idle");
-                        }}
-                      >
-                        取消
-                      </Button>
+                        >
+                          {enabledMethods.map((m) => (
+                            <option key={m} value={m}>
+                              {formatPayMethodLabel(m)}
+                            </option>
+                          ))}
+                        </Select>
+                      )}
+                    </Field>
+                    <div className="flex items-end">
+                      <label className="flex h-11 w-full cursor-pointer items-center gap-2 border-b border-[var(--line)] px-1 text-xs text-[var(--fg)]">
+                        <input
+                          type="checkbox"
+                          checked={payInvUseCredit}
+                          disabled={payingInvCreditAvail <= 0}
+                          onChange={(e) => setPayInvUseCredit(e.target.checked)}
+                          className="accent-[var(--brand)]"
+                        />
+                        <span>
+                          使用余额抵扣（可用{" "}
+                          <strong className="lk-tabular">
+                            {formatMoney(payingInvCreditAvail, payingInvCurrency)}
+                          </strong>
+                          ）
+                        </span>
+                      </label>
                     </div>
-                    {payInvResult && !payInvResult.paid_by_credit ? (
-                      <div className="rounded-[10px] border border-[var(--line)] bg-[var(--surface)] p-4">
-                        {payInvResult.action_type === "qrcode" ? (
-                          <div className="flex flex-col items-center gap-3 sm:flex-row">
-                            <div className="rounded-[10px] border border-[var(--line)] bg-white p-2.5">
-                              <QrCodeSvg
-                                value={payInvResult.qr_code_url || payInvResult.url || ""}
-                                size={172}
-                                ariaLabel="待付账单扫码二维码"
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      pending={payInvBusy}
+                      loadingLabel="发起支付中…"
+                      onClick={async () => {
+                        setPayInvBusy(true);
+                        setPayInvResult(null);
+                        setPayInvPollStatus("idle");
+                        try {
+                          await runWithStepUp(async () => {
+                            const res = await payWorkspaceInvoice(wid, payingInvoice.id, {
+                              method: payInvMethod,
+                              use_credit: payInvUseCredit && payingInvCreditAvail > 0,
+                            });
+                            setPayInvResult(res);
+                            setPayInvPollStatus(res.action_type === "qrcode" ? "pending" : "idle");
+                            await Promise.all([
+                              invoicesQuery.refetch(),
+                              creditsQuery.refetch(),
+                              billQuery.refetch(),
+                            ]);
+                            if (res.paid_by_credit) {
+                              setPayingInvoice(null);
+                              setMsg({ tone: "ok", text: "已使用账户余额支付成功，账单已结清。" });
+                            } else {
+                              setMsg({ tone: "ok", text: "支付已发起，请按提示完成付款。" });
+                            }
+                          });
+                        } finally {
+                          setPayInvBusy(false);
+                        }
+                      }}
+                    >
+                      确认支付
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setPayingInvoice(null);
+                        setPayInvResult(null);
+                        setPayInvPollStatus("idle");
+                      }}
+                    >
+                      取消
+                    </Button>
+                  </div>
+                  {payInvResult && !payInvResult.paid_by_credit ? (
+                    <div className="border-t border-[var(--line)] pt-4">
+                      {payInvResult.action_type === "qrcode" ? (
+                        <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-start">
+                          <div className="shrink-0 rounded-[10px] border border-[var(--line)] bg-white p-2.5">
+                            <QrCodeSvg
+                              value={payInvResult.qr_code_url || payInvResult.url || ""}
+                              size={172}
+                              ariaLabel="待付账单扫码二维码"
+                            />
+                          </div>
+                          <div className="space-y-1.5 text-xs text-[var(--muted)]">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="font-semibold text-[var(--fg)]">请使用微信扫一扫完成支付</p>
+                              <StatusBadge
+                                tone={
+                                  payInvPollStatus === "completed"
+                                    ? "ok"
+                                    : payInvPollStatus === "failed"
+                                      ? "danger"
+                                      : "brand"
+                                }
+                                label={
+                                  payInvPollStatus === "completed"
+                                    ? "支付成功"
+                                    : payInvPollStatus === "failed"
+                                      ? "已失效"
+                                      : "等待扫码支付"
+                                }
                               />
                             </div>
-                            <div className="space-y-1.5 text-xs text-[var(--muted)]">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <p className="font-semibold text-[var(--fg)]">请使用微信扫一扫完成支付</p>
-                                <StatusBadge
-                                  tone={
-                                    payInvPollStatus === "completed"
-                                      ? "ok"
-                                      : payInvPollStatus === "failed"
-                                        ? "danger"
-                                        : "brand"
+                            <p>
+                              {payInvPollStatus === "completed"
+                                ? "支付成功，账单状态已自动更新。"
+                                : payInvPollStatus === "failed"
+                                  ? "二维码已失效，请重新发起付款。"
+                                  : "系统每 3 秒自动同步支付结果，您也可手动刷新。"}
+                            </p>
+                            {payInvPollStatus !== "completed" ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="secondary"
+                                pending={payInvPollBusy}
+                                loadingLabel="查询中…"
+                                onClick={() => {
+                                  if (payInvResult.session_ref) {
+                                    void checkPayInvQrStatus(wid, payInvResult.session_ref, true);
+                                  } else {
+                                    void Promise.all([
+                                      invoicesQuery.refetch(),
+                                      creditsQuery.refetch(),
+                                      billQuery.refetch(),
+                                    ]);
                                   }
-                                  label={
-                                    payInvPollStatus === "completed"
-                                      ? "支付成功"
-                                      : payInvPollStatus === "failed"
-                                        ? "已失效"
-                                        : "等待扫码支付"
-                                  }
-                                />
-                              </div>
-                              <p>
-                                {payInvPollStatus === "completed"
-                                  ? "支付成功，账单状态已自动更新。"
-                                  : payInvPollStatus === "failed"
-                                    ? "二维码已失效，请重新发起付款。"
-                                    : "系统每 3 秒自动同步支付结果，您也可手动刷新。"}
-                              </p>
-                              {payInvPollStatus !== "completed" ? (
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="secondary"
-                                  pending={payInvPollBusy}
-                                  loadingLabel="查询中…"
-                                  onClick={() => {
-                                    if (payInvResult.session_ref) {
-                                      void checkPayInvQrStatus(wid, payInvResult.session_ref, true);
-                                    } else {
-                                      void Promise.all([
-                                        invoicesQuery.refetch(),
-                                        creditsQuery.refetch(),
-                                        billQuery.refetch(),
-                                      ]);
-                                    }
-                                  }}
-                                >
-                                  手动刷新状态
-                                </Button>
-                              ) : null}
-                            </div>
+                                }}
+                              >
+                                手动刷新状态
+                              </Button>
+                            ) : null}
                           </div>
-                        ) : payInvResult.url ? (
-                          <a
-                            href={payInvResult.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="lk-btn lk-btn-primary lk-btn-sm no-underline"
-                          >
-                            前往收银台付款
-                          </a>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </div>
+                        </div>
+                      ) : payInvResult.url ? (
+                        <a
+                          href={payInvResult.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="lk-btn lk-btn-primary lk-btn-sm no-underline"
+                        >
+                          前往收银台付款
+                        </a>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
 
               {invoices.length === 0 ? (
-                <div className="p-8">
+                <div className="border-t border-[var(--line)] py-10">
                   <EmptyState
                     kind="empty"
                     title="暂无账单记录"
@@ -2243,7 +2258,7 @@ export function BillingPage() {
                   />
                 </div>
               ) : (
-                <div className="overflow-x-auto">
+                <div className="dash-table-frame">
                   <table className="dash-table" style={{ minWidth: 880 }}>
                     <thead>
                       <tr>
@@ -2322,7 +2337,7 @@ export function BillingPage() {
                                     </Button>
                                     <Button
                                       size="sm"
-                                      variant="danger"
+                                      variant="secondary"
                                       onClick={() => setCancelInvoiceTarget(inv)}
                                     >
                                       取消
@@ -2355,53 +2370,59 @@ export function BillingPage() {
               )}
             </section>
 
-            {/* 申请退款（仅在选中账单后按需展示，避免常驻空表单） */}
+            {/* 5. 申请退款（仅在选中账单后按需展示，Stripe 左右分栏开放版式） */}
             {refundInvoiceId.trim() ? (
-              <section ref={refundSectionRef} className="dash-panel space-y-4 p-6">
-                <h2 className="text-base font-semibold text-[var(--fg)]">申请退款</h2>
-                <p className="text-xs text-[var(--muted)]">
-                  退款申请提交后将由财务岗位复核，可选原路退回或退回账户余额（累计已退不得超过实付金额）。
-                </p>
-                <div className="grid gap-3 md:grid-cols-2">
-                  <Field label="待退款账单编号 / ID">
-                    {(props) => (
-                      <TextInput
-                        {...props}
-                        placeholder="点击上方账单行的「退款」自动填入"
-                        value={refundInvoiceId}
-                        onChange={(e) => setRefundInvoiceId(e.target.value)}
-                      />
-                    )}
-                  </Field>
-                  <Field label="退款原因">
-                    {(props) => (
-                      <TextArea
-                        {...props}
-                        rows={2}
-                        placeholder="请说明退款事由…"
-                        value={refundReason}
-                        onChange={(e) => setRefundReason(e.target.value)}
-                      />
-                    )}
-                  </Field>
+              <section ref={refundSectionRef} className="dash-split-section mt-7 border-t border-[var(--line)]">
+                <div className="dash-split-aside">
+                  <h2 className="dash-split-title">申请退款</h2>
+                  <p className="dash-split-desc">
+                    退款申请提交后将由财务岗位复核，可选原路退回或退回账户余额（累计已退不得超过实付金额）。
+                  </p>
                 </div>
-                <Button
-                  variant="secondary"
-                  disabled={busy || !refundInvoiceId.trim() || !refundReason.trim()}
-                  onClick={() =>
-                    void runWithStepUp(async () => {
-                      await requestRefund(wid, refundInvoiceId.trim(), refundReason.trim());
-                      setRefundInvoiceId("");
-                      setRefundReason("");
-                      setMsg({ tone: "ok", text: "已提交退款申请，请等待财务复核。" });
-                    })
-                  }
-                >
-                  提交退款申请
-                </Button>
+                <div className="dash-split-body">
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <Field label="待退款账单编号 / ID">
+                      {(props) => (
+                        <TextInput
+                          {...props}
+                          placeholder="点击上方账单行的「退款」自动填入"
+                          value={refundInvoiceId}
+                          onChange={(e) => setRefundInvoiceId(e.target.value)}
+                        />
+                      )}
+                    </Field>
+                    <Field label="退款原因">
+                      {(props) => (
+                        <TextArea
+                          {...props}
+                          rows={2}
+                          placeholder="请说明退款事由…"
+                          value={refundReason}
+                          onChange={(e) => setRefundReason(e.target.value)}
+                        />
+                      )}
+                    </Field>
+                  </div>
+                  <div>
+                    <Button
+                      variant="secondary"
+                      disabled={busy || !refundInvoiceId.trim() || !refundReason.trim()}
+                      onClick={() =>
+                        void runWithStepUp(async () => {
+                          await requestRefund(wid, refundInvoiceId.trim(), refundReason.trim());
+                          setRefundInvoiceId("");
+                          setRefundReason("");
+                          setMsg({ tone: "ok", text: "已提交退款申请，请等待财务复核。" });
+                        })
+                      }
+                    >
+                      提交退款申请
+                    </Button>
+                  </div>
+                </div>
               </section>
             ) : null}
-          </>
+          </div>
         )}
       </div>
 

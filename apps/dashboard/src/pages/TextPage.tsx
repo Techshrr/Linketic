@@ -146,7 +146,7 @@ export function TextPage() {
   if (loading) {
     return (
       <DashboardShell title="文本分享">
-        <div className="dash-panel p-6">
+        <div className="py-4">
           <FormSkeleton fields={4} />
         </div>
       </DashboardShell>
@@ -155,7 +155,7 @@ export function TextPage() {
   if (!user || !currentWs || !wid) {
     return (
       <DashboardShell title="文本分享">
-        <div className="dash-panel p-8">
+        <div className="py-10 sm:py-14">
           <EmptyState kind="forbidden" title="无权访问文本分享工作台" />
         </div>
       </DashboardShell>
@@ -221,7 +221,7 @@ export function TextPage() {
     >
       <div className="space-y-6">
         {created && statusMeta ? (
-          <section className="dash-panel space-y-4 p-6">
+          <section className="dash-section border-b border-[var(--line)] pb-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-semibold text-[var(--fg)]">
                 文本分享已创建：{created.title || created.slug}
@@ -235,7 +235,7 @@ export function TextPage() {
             </div>
 
             {statusMeta.publiclyShareable ? (
-              <div className="space-y-3">
+              <div className="max-w-3xl space-y-3">
                 <CopyField
                   label={burn ? "阅后即焚链接（仅限读取一次）" : "公开访问链接"}
                   value={created.short_url}
@@ -274,8 +274,8 @@ export function TextPage() {
           </section>
         ) : null}
 
-        <div className="grid gap-5 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
-          <form className="dash-panel space-y-4 p-6" onSubmit={handleSubmit} noValidate>
+        <div className="grid gap-8 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:items-start">
+          <form className="min-w-0 space-y-5" onSubmit={handleSubmit} noValidate>
             {error ? <Alert tone="danger">{error}</Alert> : null}
 
             <div className={`grid gap-3 ${format === "code" ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
@@ -453,15 +453,15 @@ export function TextPage() {
             </p>
           </form>
 
-          {/* 右侧安全预览区 */}
-          <section className="dash-panel flex flex-col overflow-hidden">
-            <header className="flex items-center justify-between border-b border-[var(--line)] px-5 py-3.5">
+          {/* 右侧开放式安全预览区 */}
+          <section className="flex min-w-0 flex-col border-t border-[var(--line)] pt-6 lg:sticky lg:top-[82px] lg:border-l lg:border-t-0 lg:pl-7 lg:pt-0">
+            <header className="flex items-center justify-between border-b border-[var(--line)] pb-3">
               <h2 className="text-sm font-semibold text-[var(--fg)]">实时预览</h2>
               <span className="lk-tabular text-xs text-[var(--muted)]">
                 {formatBytes(byteCount)}
               </span>
             </header>
-            <div className="flex-1 overflow-auto p-5">
+            <div className="flex-1 overflow-auto pt-4">
               {!content.trim() ? (
                 <p className="text-sm text-[var(--muted)]">输入内容后可在此实时预览效果。</p>
               ) : format === "markdown" ? (
@@ -470,7 +470,7 @@ export function TextPage() {
                   dangerouslySetInnerHTML={{ __html: sanitizedMarkdownHtml }}
                 />
               ) : (
-                <pre className="lk-mono whitespace-pre-wrap break-words rounded bg-[var(--surface-subtle)] p-4 text-xs leading-relaxed text-[var(--fg)]">
+                <pre className="lk-mono whitespace-pre-wrap break-words rounded-lg border border-[var(--line)] bg-[var(--surface-subtle)]/70 p-4 text-xs leading-relaxed text-[var(--fg)]">
                   {content}
                 </pre>
               )}

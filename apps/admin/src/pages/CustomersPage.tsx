@@ -575,39 +575,41 @@ export function CustomersPage() {
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
         {/* 顶部搜索与筛选 */}
-        <div className="adm-filter-bar">
-          <div className="adm-filter-group">
-            <div className="w-full max-w-[280px]">
-              <TextInput
-                type="search"
-                aria-label="搜索客户"
-                placeholder="搜姓名、邮箱或客户 ID…"
-                value={keyword}
-                onChange={(e) => setKeyword(e.target.value)}
-              />
+        <div className="adm-toolbar">
+          <div className="adm-filter-bar">
+            <div className="adm-filter-group">
+              <div className="w-full max-w-[280px]">
+                <TextInput
+                  type="search"
+                  aria-label="搜索客户"
+                  placeholder="搜姓名、邮箱或客户 ID…"
+                  value={keyword}
+                  onChange={(e) => setKeyword(e.target.value)}
+                />
+              </div>
+              <div className="w-[150px]">
+                <Select
+                  aria-label="筛选账号状态"
+                  value={stateFilter}
+                  onChange={(e) => {
+                    setStateFilter(e.target.value);
+                    setCursor(undefined);
+                    setCursorStack([]);
+                  }}
+                >
+                  <option value="">全部状态</option>
+                  <option value="active">正常</option>
+                  <option value="pending">待验证</option>
+                  <option value="suspended">已冻结</option>
+                  <option value="closing">注销中</option>
+                </Select>
+              </div>
             </div>
-            <div className="w-[150px]">
-              <Select
-                aria-label="筛选账号状态"
-                value={stateFilter}
-                onChange={(e) => {
-                  setStateFilter(e.target.value);
-                  setCursor(undefined);
-                  setCursorStack([]);
-                }}
-              >
-                <option value="">全部状态</option>
-                <option value="active">正常</option>
-                <option value="pending">待验证</option>
-                <option value="suspended">已冻结</option>
-                <option value="closing">注销中</option>
-              </Select>
+            <div className="adm-filter-actions">
+              <Button size="sm" variant="secondary" onClick={() => void listQuery.refetch()}>
+                刷新列表
+              </Button>
             </div>
-          </div>
-          <div className="adm-filter-actions">
-            <Button size="sm" variant="secondary" onClick={() => void listQuery.refetch()}>
-              刷新列表
-            </Button>
           </div>
         </div>
 
@@ -615,12 +617,12 @@ export function CustomersPage() {
         <div
           className={
             filteredItems.length > 0 || selectedId
-              ? "grid gap-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(420px,1.05fr)]"
+              ? "grid items-start gap-6 xl:grid-cols-[minmax(0,1.45fr)_minmax(420px,1.05fr)]"
               : ""
           }
         >
           {/* 客户列表 */}
-          <section className="adm-panel self-start overflow-hidden">
+          <section className="adm-ledger self-start">
             <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3">
               <h2 className="text-sm font-semibold text-[var(--fg)]">
                 客户列表{filteredItems.length > 0 ? `（本页 ${filteredItems.length} 位）` : ""}
@@ -761,11 +763,11 @@ export function CustomersPage() {
             )}
           </section>
 
-          {/* 右侧客户详情抽屉 */}
+          {/* 右侧客户详情检查器 */}
           {filteredItems.length > 0 || selectedId ? (
-            <section className="adm-panel adm-detail-sticky self-start overflow-hidden">
+            <aside className="adm-detail-pane adm-detail-sticky self-start">
               {!selectedId ? (
-                <div className="p-8 text-center">
+                <div className="py-10 text-center">
                   <p className="text-sm font-medium text-[var(--fg)]">选择左侧客户查看档案</p>
                   <p className="mt-1 text-xs text-[var(--muted)]">
                     查看名下空间、调整套餐与 Slug、管理余额与账单。
@@ -774,7 +776,7 @@ export function CustomersPage() {
               ) : (
                 <>
                   {/* 头部摘要 */}
-                  <div className="space-y-3 border-b border-[var(--line)] px-5 py-4">
+                  <div className="space-y-3 border-b border-[var(--line)] pb-3.5">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
@@ -832,44 +834,44 @@ export function CustomersPage() {
                     </nav>
                   </div>
 
-                  <div className="p-5">
+                  <div>
                     {profileQuery.isLoading ? (
                       <DetailPanelSkeleton />
                     ) : activeTab === "overview" ? (
                       <div className="space-y-5">
                         {/* 核心统计 */}
-                        <div className="grid grid-cols-2 gap-2.5 text-xs">
-                          <div className="rounded-lg bg-[var(--surface-subtle)] p-3">
-                            <div className="text-[var(--muted)]">可用余额（CNY / USD）</div>
-                            <div className="lk-tabular mt-1 font-semibold text-[var(--fg)]">
+                        <dl className="adm-kv-list text-xs">
+                          <div className="adm-kv-row text-xs">
+                            <dt className="text-[var(--muted)]">可用余额（CNY / USD）</dt>
+                            <dd className="lk-tabular font-semibold text-[var(--fg)]">
                               {formatMoney(cnyBal, "CNY")} · {formatMoney(usdBal, "USD")}
-                            </div>
+                            </dd>
                           </div>
-                          <div className="rounded-lg bg-[var(--surface-subtle)] p-3">
-                            <div className="text-[var(--muted)]">累计实付（CNY / USD）</div>
-                            <div className="lk-tabular mt-1 font-semibold text-[var(--fg)]">
+                          <div className="adm-kv-row text-xs">
+                            <dt className="text-[var(--muted)]">累计实付（CNY / USD）</dt>
+                            <dd className="lk-tabular font-semibold text-[var(--fg)]">
                               {formatMoney(profile?.stats?.total_paid_cny_minor, "CNY")} ·{" "}
                               {formatMoney(profile?.stats?.total_paid_usd_minor, "USD")}
-                            </div>
+                            </dd>
                           </div>
-                          <div className="rounded-lg bg-[var(--surface-subtle)] p-3">
-                            <div className="text-[var(--muted)]">待付账单</div>
-                            <div className="lk-tabular mt-1 text-base font-semibold text-[var(--fg)]">
-                              {profile?.stats?.unpaid_invoices ?? selectedRow?.unpaidInvoices ?? 0}
-                            </div>
+                          <div className="adm-kv-row text-xs">
+                            <dt className="text-[var(--muted)]">待付账单</dt>
+                            <dd className="lk-tabular font-semibold text-[var(--fg)]">
+                              {profile?.stats?.unpaid_invoices ?? selectedRow?.unpaidInvoices ?? 0} 笔
+                            </dd>
                           </div>
-                          <div className="rounded-lg bg-[var(--surface-subtle)] p-3">
-                            <div className="text-[var(--muted)]">未结工单</div>
-                            <div className="lk-tabular mt-1 text-base font-semibold text-[var(--fg)]">
-                              {profile?.stats?.open_tickets ?? 0}
-                            </div>
+                          <div className="adm-kv-row text-xs">
+                            <dt className="text-[var(--muted)]">未结工单</dt>
+                            <dd className="lk-tabular font-semibold text-[var(--fg)]">
+                              {profile?.stats?.open_tickets ?? 0} 项
+                            </dd>
                           </div>
-                        </div>
+                        </dl>
 
                         {/* 超管专属：手动增减余额 */}
                         {isSuperAdmin ? (
                           <form
-                            className="space-y-3 border-t border-[var(--line)] pt-4"
+                            className="space-y-3"
                             onSubmit={handleAdjustCredit}
                           >
                             <h3 className="text-sm font-semibold text-[var(--fg)]">手动增减余额</h3>
@@ -1393,7 +1395,7 @@ export function CustomersPage() {
                   </div>
                 </>
               )}
-            </section>
+            </aside>
           ) : null}
         </div>
       </div>

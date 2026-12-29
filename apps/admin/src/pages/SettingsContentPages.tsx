@@ -270,7 +270,7 @@ export function MailTemplatesPage() {
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
         {query.isError ? (
-          <div className="adm-panel p-8">
+          <div className="py-10">
             <EmptyState
               kind={query.error instanceof StaffApiError && query.error.status === 403 ? "forbidden" : "error"}
               title="无法加载邮件模板"
@@ -278,16 +278,16 @@ export function MailTemplatesPage() {
             />
           </div>
         ) : query.isLoading ? (
-          <div className="adm-tpl-grid" role="status" aria-label="正在加载邮件模板">
+          <div className="adm-tpl-grid border-t border-[var(--line)] pt-5" role="status" aria-label="正在加载邮件模板">
             <span className="sr-only">正在加载…</span>
-            <section className="adm-panel p-4"><ListSkeleton rows={7} showAvatar={false} /></section>
-            <section className="adm-panel p-5"><FormSkeleton fields={4} /></section>
-            <section className="adm-panel p-5"><DetailPanelSkeleton /></section>
+            <section><ListSkeleton rows={7} showAvatar={false} /></section>
+            <section><FormSkeleton fields={4} /></section>
+            <section><DetailPanelSkeleton /></section>
           </div>
         ) : (
-          <div className="adm-tpl-grid">
-            {/* 左栏：49 套模板列表 */}
-            <aside className="adm-panel flex max-h-[760px] flex-col overflow-hidden">
+          <div className="adm-tpl-grid border-t border-[var(--line)] pt-5">
+            {/* 左栏：49 套模板目录（单一细线列表，消除外盒嵌套） */}
+            <aside className="flex max-h-[760px] flex-col overflow-hidden rounded-[10px] border border-[var(--line)]">
               <div className="space-y-2 border-b border-[var(--line)] p-3">
                 <TextInput
                   type="search"
@@ -331,8 +331,8 @@ export function MailTemplatesPage() {
               </div>
             </aside>
 
-            {/* 中栏：编辑器 */}
-            <form className="adm-panel space-y-4 p-5" onSubmit={handleSave} noValidate>
+            {/* 中栏：开放式模板编辑器 */}
+            <form className="space-y-4 px-1" onSubmit={handleSave} noValidate>
               {activeItem ? (
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-3">
@@ -391,7 +391,7 @@ export function MailTemplatesPage() {
             </form>
 
             {/* 右栏：安全沙箱实时预览 */}
-            <section className="adm-panel flex flex-col overflow-hidden">
+            <section className="flex flex-col overflow-hidden rounded-[10px] border border-[var(--line)]">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-4 py-3">
                 <div className="lk-segmented lk-segmented-sm" role="tablist" aria-label="邮件预览模式">
                   <button
@@ -709,7 +709,7 @@ export function PlansSettingsPage() {
     e.preventDefault();
     if (!canEdit) return;
     if (billingCfg.usd_to_cny_rate <= 0) {
-      setFeedback({ tone: "warn", text: "USD → CNY 基准汇率必须大于 0。" });
+      setFeedback({ tone: "warn", text: "USD / CNY 基准汇率必须大于 0。" });
       return;
     }
     if (billingCfg.annual_discount_pct < 50 || billingCfg.annual_discount_pct > 100) {
@@ -826,12 +826,12 @@ export function PlansSettingsPage() {
         {!canEdit ? <MetaNote badge="只读模式">当前角色仅可查看，调整套餐配额与价格需超级管理员权限。</MetaNote> : null}
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
-        {/* 汇率、年付折扣与账单编号全局设置（仅 finance / super_admin 可见，避免 ops 静默吃 403 或看到假默认值） */}
+        {/* 汇率、年付折扣与账单编号全局设置（开放式可折叠分节） */}
         {canViewBillingCfg ? (
-        <section className="adm-panel overflow-hidden">
+        <section className="border-y border-[var(--line)]">
           <button
             type="button"
-            className="flex w-full items-center justify-between gap-3 px-5 py-3.5 text-left transition-colors hover:bg-[var(--surface-subtle)]"
+            className="flex w-full items-center justify-between gap-3 py-3.5 text-left transition-colors hover:text-[var(--fg)]"
             onClick={() => setBillingCfgOpen((v) => !v)}
             aria-expanded={billingCfgOpen}
           >
@@ -850,12 +850,12 @@ export function PlansSettingsPage() {
 
           {billingCfgOpen ? (
             <form
-              className="space-y-4 border-t border-[var(--line)] p-5"
+              className="space-y-4 border-t border-[var(--line)] py-5"
               onSubmit={handleSaveBillingConfig}
               noValidate
             >
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                <Field label="USD → CNY 基准汇率" help="如 7.20，用于一键双币种换算">
+                <Field label="USD / CNY 基准汇率" help="如 7.20，用于一键双币种换算">
                   {(props) => (
                     <TextInput
                       {...props}
@@ -1035,7 +1035,7 @@ export function PlansSettingsPage() {
         ) : null}
 
         {query.isError ? (
-          <div className="adm-panel p-8">
+          <div className="py-10">
             <EmptyState
               kind={query.error instanceof StaffApiError && query.error.status === 403 ? "forbidden" : "error"}
               title="无法加载套餐配置"
@@ -1048,9 +1048,9 @@ export function PlansSettingsPage() {
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
               {[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} width="100%" height={76} radius={12} />)}
             </div>
-            <div className="adm-split-7-5">
-              <section className="adm-panel p-6"><FormSkeleton fields={6} /></section>
-              <section className="adm-panel p-6"><DetailPanelSkeleton /></section>
+            <div className="adm-split-7-5 adm-section-divider">
+              <section><FormSkeleton fields={6} /></section>
+              <section className="adm-detail-pane"><DetailPanelSkeleton /></section>
             </div>
           </div>
         ) : (
@@ -1071,9 +1071,9 @@ export function PlansSettingsPage() {
               ))}
             </div>
 
-            <form className="adm-split-7-5" onSubmit={handleSave} noValidate>
-              <section className="adm-panel divide-y divide-[var(--line)]">
-                <div className="space-y-4 p-6">
+            <form className="adm-split-7-5 adm-section-divider" onSubmit={handleSave} noValidate>
+              <section className="min-w-0 divide-y divide-[var(--line)]">
+                <div className="space-y-4 pb-6">
                   <h2 className="text-sm font-semibold text-[var(--fg)]">配额上限配置（勾选「不限」表示无固定上限）</h2>
                   <div className="grid gap-x-5 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
                     {LIMIT_FIELDS.map((lf) => {
@@ -1196,7 +1196,7 @@ export function PlansSettingsPage() {
                   </div>
                 </div>
 
-                <div className="space-y-2 p-6">
+                <div className="space-y-2 py-6">
                   <h2 className="text-sm font-semibold text-[var(--fg)]">高级能力开关</h2>
                   <div className="divide-y divide-[var(--line)]">
                     {BOOL_CAPS.map((cap) => (
@@ -1222,7 +1222,7 @@ export function PlansSettingsPage() {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-3 px-6 py-4">
+                <div className="flex items-center justify-between gap-3 pt-5">
                   <span className="text-xs text-[var(--muted)]">保存后立即同步至配额校验与前台定价展示。</span>
                   {canEdit ? (
                     <Button
@@ -1238,8 +1238,8 @@ export function PlansSettingsPage() {
                 </div>
               </section>
 
-              <aside className="space-y-5">
-                <section className="adm-panel space-y-4 p-6">
+              <aside className="adm-detail-pane divide-y divide-[var(--line)]">
+                <section className="space-y-4 pb-6">
                   <div>
                     <h2 className="text-sm font-semibold text-[var(--fg)]">双币种价格（元 / 美元）</h2>
                     <p className="mt-1 text-xs text-[var(--muted)]">按主单位输入，保存时自动换算为分/美分存储。</p>
@@ -1250,10 +1250,10 @@ export function PlansSettingsPage() {
                         按折扣算年付
                       </Button>
                       <Button size="sm" variant="secondary" onClick={applyCnyToUsd}>
-                        CNY → USD 换算
+                        CNY 换算为 USD
                       </Button>
                       <Button size="sm" variant="secondary" onClick={applyUsdToCny}>
-                        USD → CNY 换算
+                        USD 换算为 CNY
                       </Button>
                     </div>
                   ) : null}
@@ -1278,7 +1278,7 @@ export function PlansSettingsPage() {
                   ) : null}
                 </section>
 
-                <section className="adm-panel space-y-3 p-6">
+                <section className="space-y-3 pt-6">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-sm font-semibold text-[var(--fg)]">前台定价预览</h2>
                     <StatusBadge tone="brand" label={`${getPlanWorkspaceCount(activePlan)} 个空间`} dot={false} />
@@ -1655,7 +1655,7 @@ export function LegalSettingsPage() {
         </div>
 
         {query.isError ? (
-          <div className="adm-panel p-8">
+          <div className="py-10">
             <EmptyState
               kind={query.error instanceof StaffApiError && query.error.status === 403 ? "forbidden" : "error"}
               title="无法加载法律中心配置"
@@ -1663,42 +1663,50 @@ export function LegalSettingsPage() {
             />
           </div>
         ) : query.isLoading ? (
-          <section className="adm-panel p-6" role="status" aria-label="正在加载法律中心配置">
+          <section className="adm-section-divider" role="status" aria-label="正在加载法律中心配置">
             <span className="sr-only">正在加载…</span>
             <FormSkeleton fields={6} />
           </section>
         ) : tab === "vars" ? (
-          <form className="adm-panel space-y-5 p-6" onSubmit={handleSaveVars} noValidate>
+          <form className="adm-split-stack border-t border-[var(--line)] pt-2" onSubmit={handleSaveVars} noValidate>
             {missingEntityWarning.length > 0 ? (
-              <Alert tone="warn" title="主体信息尚待完善">
-                检测到「{missingEntityWarning.join("、")}」为空或仍包含「待填写」占位内容，请先填写真实运营主体与联系地址后再发布正式法律文档。
-              </Alert>
-            ) : null}
-            <div>
-              <h2 className="text-sm font-semibold text-[var(--fg)]">全局主体参数（自动替换文档中的 {`{{token}}`}）</h2>
-              <p className="mt-1 text-xs text-[var(--muted)]">修改后将在草稿预览及下次发布新版本时自动替换变量，已发布的不可变快照不受影响。</p>
-            </div>
-            <div className="grid gap-4 md:grid-cols-2">
-              {LEGAL_VAR_LABELS.map((item) => (
-                <Field key={item.key} label={item.label}>
-                  {(props) => (
-                    <TextInput
-                      {...props}
-                      disabled={!canEdit}
-                      value={varsDraft[item.key] ?? ""}
-                      onChange={(e) => setVarsDraft((prev) => ({ ...prev, [item.key]: e.target.value }))}
-                    />
-                  )}
-                </Field>
-              ))}
-            </div>
-            {canEdit ? (
-              <div className="flex justify-end border-t border-[var(--line)] pt-4">
-                <Button type="submit" variant="primary" pending={saving} loadingLabel="保存中…">
-                  保存主体参数
-                </Button>
+              <div className="pt-4">
+                <Alert tone="warn" title="主体信息尚待完善">
+                  检测到「{missingEntityWarning.join("、")}」为空或仍包含「待填写」占位内容，请先填写真实运营主体与联系地址后再发布正式法律文档。
+                </Alert>
               </div>
             ) : null}
+            <div className="adm-split-section">
+              <div className="adm-split-aside">
+                <h2 className="adm-split-title">全局主体参数</h2>
+                <p className="adm-split-desc">
+                  自动替换文档中的 {`{{token}}`} 占位符；修改后将在草稿预览及下次发布新版本时自动应用，已发布的不可变快照不受影响。
+                </p>
+              </div>
+              <div className="adm-split-body">
+                <div className="grid gap-4 md:grid-cols-2">
+                  {LEGAL_VAR_LABELS.map((item) => (
+                    <Field key={item.key} label={item.label}>
+                      {(props) => (
+                        <TextInput
+                          {...props}
+                          disabled={!canEdit}
+                          value={varsDraft[item.key] ?? ""}
+                          onChange={(e) => setVarsDraft((prev) => ({ ...prev, [item.key]: e.target.value }))}
+                        />
+                      )}
+                    </Field>
+                  ))}
+                </div>
+                {canEdit ? (
+                  <div className="flex justify-end border-t border-[var(--line)] pt-4">
+                    <Button type="submit" variant="primary" pending={saving} loadingLabel="保存中…">
+                      保存主体参数
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            </div>
           </form>
         ) : (
           <div className="space-y-4">
@@ -1723,8 +1731,8 @@ export function LegalSettingsPage() {
             </div>
 
             {activeDoc ? (
-              <form className="grid gap-5 lg:grid-cols-2" onSubmit={handleSaveDoc} noValidate>
-                <section className="adm-panel space-y-4 p-5">
+              <form className="grid gap-6 border-t border-[var(--line)] pt-5 lg:grid-cols-2" onSubmit={handleSaveDoc} noValidate>
+                <section className="min-w-0 space-y-4">
                   {query.data?.published_warnings?.[activeDoc.slug] && (
                     <Alert tone="warn" title="官网已发布版本仍有待处理内容">
                       {query.data.published_warnings[activeDoc.slug]} 请核对后递增版本发布，保存草稿不会更新官网。
@@ -1836,13 +1844,13 @@ export function LegalSettingsPage() {
                   ) : null}
                 </section>
 
-        <section className="adm-panel flex flex-col overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-5 py-3">
+        <section className="flex min-w-0 flex-col border-t border-[var(--line)] pt-5 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-3">
             <h2 className="text-sm font-semibold text-[var(--fg)]">正文预览（使用已保存的主体参数）</h2>
             <StatusBadge tone={docPublished ? "ok" : "warn"} label={docPublished ? "将正式发布" : "审阅草稿"} />
           </div>
           <div
-            className="adm-legal-preview max-h-[680px] overflow-y-auto p-6"
+            className="adm-legal-preview max-h-[680px] overflow-y-auto pt-4"
             // previewHtml 已通过 renderSafeMarkdownPreview 全量 HTML 转义
             dangerouslySetInnerHTML={{ __html: previewHtml }}
           />
