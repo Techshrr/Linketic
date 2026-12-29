@@ -16,6 +16,8 @@ export interface BrandAssets {
   logo_dark_url?: string;
   favicon_url?: string;
   og_image_url?: string;
+  footer_qr_1_url?: string;
+  footer_qr_2_url?: string;
 }
 
 export interface BrandMeta {
@@ -47,7 +49,13 @@ export interface BrandAssetsProviderProps {
 }
 
 export const DEFAULT_BRAND_NAME = "Linketic";
+export const BRAND_META_STORAGE_KEY = "lk_brand_meta";
+export const BRAND_LOGO_ATTR = "data-has-brand-logo";
 const DEFAULT_META_ENDPOINT = "/api/v1/meta";
+
+type BrandBootstrapWindow = Window & {
+  __LINKETIC_BRAND__?: BrandMeta;
+};
 
 const BrandAssetsContext = createContext<BrandAssetsContextValue | null>(null);
 
@@ -79,6 +87,8 @@ function normalizeBrandAssets(assets?: BrandAssets | null): BrandAssets {
     logo_dark_url: sanitizeBrandAssetUrl(assets?.logo_dark_url),
     favicon_url: sanitizeBrandAssetUrl(assets?.favicon_url),
     og_image_url: sanitizeBrandAssetUrl(assets?.og_image_url),
+    footer_qr_1_url: sanitizeBrandAssetUrl(assets?.footer_qr_1_url),
+    footer_qr_2_url: sanitizeBrandAssetUrl(assets?.footer_qr_2_url),
   };
 }
 
@@ -86,6 +96,15 @@ function normalizeBrandName(raw?: string | null): string {
   if (typeof raw !== "string") return DEFAULT_BRAND_NAME;
   const trimmed = raw.trim();
   return trimmed || DEFAULT_BRAND_NAME;
+}
+
+function hasUsableBrandMeta(raw?: unknown): raw is BrandMeta {
+  if (!raw || typeof raw !== "object") return false;
+  const candidate = raw as BrandMeta;
+  return Boolean(
+    (typeof candidate.brand_name === "string" && candidate.brand_name.trim()) ||
+      (candidate.brand_assets && typeof candidate.brand_assets === "object"),
+  );
 }
 
 function normalizeMeta(raw?: BrandMeta | null): BrandMeta {
@@ -99,6 +118,81 @@ function normalizeMeta(raw?: BrandMeta | null): BrandMeta {
     brand_name: normalizeBrandName(raw.brand_name),
     brand_assets: normalizeBrandAssets(raw.brand_assets),
   };
+}
+
+/** 按当前主题解析应展示的品牌 Logo URL（深色优先 logo_dark_url 回落 logo_light_url） */
+export function resolveActiveBrandLogoUrl(
+  assets?: BrandAssets | null,
+  theme?: BrandThemeMode,
+): string | undefined {
+  const mode = theme ?? readDocumentTheme();
+  const light = sanitizeBrandAssetUrl(assets?.logo_light_url);
+  const dark = sanitizeBrandAssetUrl(assets?.logo_dark_url);
+  return mode === "dark" ? dark ?? light : light;
+}
+
+/** 同步 documentElement 的 data-has-brand-logo 属性以配合首屏防闪烁样式 */
+function applyBrandLogoAttribute(
+  assets?: BrandAssets | null,
+  theme?: BrandThemeMode,
+): void {
+  if (typeof document === "undefined") return;
+  const activeUrl = resolveActiveBrandLogoUrl(assets, theme);
+  if (activeUrl) {
+    document.documentElement.setAttribute(BRAND_LOGO_ATTR, "1");
+  } else {
+    document.documentElement.removeAttribute(BRAND_LOGO_ATTR);
+  }
+}
+
+/** 同步读取首屏品牌引导数据：优先 window.__LINKETIC_BRAND__，其次 localStorage("lk_brand_meta") */
+export function readBootstrapBrandMeta(): BrandMeta | null {
+  if (typeof window === "undefined") return null;
+  const winBrand = (window as BrandBootstrapWindow).__LINKETIC_BRAND__;
+  if (hasUsableBrandMeta(winBrand)) {
+    return normalizeMeta(winBrand);
+  }
+  try {
+    const raw = window.localStorage.getItem(BRAND_META_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (hasUsableBrandMeta(parsed)) {
+      return normalizeMeta(parsed);
+    }
+  } catch {
+    // 兼容禁用 Web Storage 或隐私浏览模式
+  }
+  return null;
+}
+
+/** 安全回写 window.__LINKETIC_BRAND__、localStorage("lk_brand_meta") 与 data-has-brand-logo */
+export function syncBootstrapBrandMeta(
+  meta: BrandMeta | null | undefined,
+  theme?: BrandThemeMode,
+): void {
+  if (typeof window === "undefined") return;
+  const normalized = normalizeMeta(meta);
+  const serialized: BrandMeta = {
+    brand_name: normalized.brand_name ?? DEFAULT_BRAND_NAME,
+    brand_assets: {
+      logo_light_url: normalized.brand_assets?.logo_light_url ?? "",
+      logo_dark_url: normalized.brand_assets?.logo_dark_url ?? "",
+      favicon_url: normalized.brand_assets?.favicon_url ?? "",
+      og_image_url: normalized.brand_assets?.og_image_url ?? "",
+      footer_qr_1_url: normalized.brand_assets?.footer_qr_1_url ?? "",
+      footer_qr_2_url: normalized.brand_assets?.footer_qr_2_url ?? "",
+    },
+  };
+  (window as BrandBootstrapWindow).__LINKETIC_BRAND__ = serialized;
+  try {
+    window.localStorage.setItem(BRAND_META_STORAGE_KEY, JSON.stringify(serialized));
+  } catch {
+    // 兼容禁用 Web Storage 或隐私浏览模式
+  }
+  applyBrandLogoAttribute(normalized.brand_assets, theme);
+  if (normalized.brand_assets?.favicon_url) {
+    applyFavicon(normalized.brand_assets.favicon_url);
+  }
 }
 
 /** 读取当前文档主题（SSR 安全，默认 light） */
@@ -167,6 +261,9 @@ function applyFavicon(faviconUrl?: string): void {
     link.setAttribute("data-lk-brand-favicon", "true");
     document.head.appendChild(link);
   }
+  if (!/\.svg(?:$|\?)/i.test(safeUrl)) {
+    link.removeAttribute("type");
+  }
   if (link.getAttribute("href") !== safeUrl) {
     link.setAttribute("href", safeUrl);
   }
@@ -192,6 +289,7 @@ async function fetchBrandMeta(endpoint: string, bypassCache: boolean): Promise<B
       const data = (await res.json()) as BrandMeta;
       const normalized = normalizeMeta(data);
       metaCache.set(endpoint, normalized);
+      syncBootstrapBrandMeta(normalized);
       return normalized;
     })
     .finally(() => {
@@ -204,9 +302,9 @@ async function fetchBrandMeta(endpoint: string, bypassCache: boolean): Promise<B
 
 /**
  * 品牌资产上下文提供者：
- * - 支持 initialMeta 直接注入（避免首屏闪烁）或自动拉取同源 /api/v1/meta；
- * - 缓存 brand_name 与 brand_assets（logo_light_url / logo_dark_url / favicon_url / og_image_url）；
- * - 监听 data-theme，在存在合法 favicon_url 时动态更新 <link rel="icon">。
+ * - 首帧按 initialMeta -> 内存缓存 -> bootstrap(window.__LINKETIC_BRAND__ / localStorage) -> 默认值 同步初始化，实现 0ms 零闪烁；
+ * - 缓存 brand_name 与 brand_assets（含 logo、favicon、og_image 与 footer 二维码）；
+ * - 监听 data-theme，实时同步 html[data-has-brand-logo] 与 <link rel="icon">。
  */
 export function BrandAssetsProvider({
   initialMeta,
@@ -214,9 +312,7 @@ export function BrandAssetsProvider({
   disableAutoFetch = false,
   children,
 }: BrandAssetsProviderProps) {
-  const hasInitialMeta = Boolean(
-    initialMeta && (initialMeta.brand_name || initialMeta.brand_assets),
-  );
+  const hasInitialMeta = hasUsableBrandMeta(initialMeta);
 
   const [meta, setMeta] = useState<BrandMeta>(() => {
     if (hasInitialMeta) {
@@ -224,6 +320,8 @@ export function BrandAssetsProvider({
     }
     const cached = metaCache.get(fetchUrl);
     if (cached) return cached;
+    const bootstrapped = readBootstrapBrandMeta();
+    if (bootstrapped) return bootstrapped;
     return normalizeMeta(null);
   });
 
@@ -241,11 +339,12 @@ export function BrandAssetsProvider({
     };
   }, []);
 
-  // 外部更新 initialMeta 时同步缓存与状态
+  // 外部更新 initialMeta 时同步内存缓存、bootstrap 持久化与状态
   useEffect(() => {
     if (!hasInitialMeta) return;
     const normalized = normalizeMeta(initialMeta);
     metaCache.set(fetchUrl, normalized);
+    syncBootstrapBrandMeta(normalized, readDocumentTheme());
     setMeta(normalized);
     setError(null);
     setLoading(false);
@@ -276,20 +375,26 @@ export function BrandAssetsProvider({
     if (disableAutoFetch) return;
     if (hasInitialMeta) return;
     if (metaCache.has(fetchUrl)) {
-      setMeta(metaCache.get(fetchUrl)!);
+      const cached = metaCache.get(fetchUrl)!;
+      setMeta(cached);
+      syncBootstrapBrandMeta(cached, readDocumentTheme());
       setLoading(false);
       return;
     }
     void loadMeta(false);
   }, [disableAutoFetch, hasInitialMeta, fetchUrl, loadMeta]);
 
-  // 监听主题变化，并在存在 favicon_url 时动态同步 <link rel="icon">
+  // 监听主题变化，实时同步 data-has-brand-logo 与 favicon
   useEffect(() => {
     setTheme(readDocumentTheme());
     return subscribeDocumentTheme((nextTheme) => {
       setTheme(nextTheme);
     });
   }, []);
+
+  useEffect(() => {
+    applyBrandLogoAttribute(meta.brand_assets, theme);
+  }, [meta.brand_assets, theme]);
 
   const faviconUrl = meta.brand_assets?.favicon_url;
   useEffect(() => {

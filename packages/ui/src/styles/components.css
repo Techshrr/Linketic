@@ -1,6 +1,6 @@
-/* Linketic v1.1.9 共享核心组件样式 2.0（克制光感、1px 架构细边、顶部内高光、显式属性过渡与实体按压回弹） */
+/* Linketic v1.4.0 共享核心组件样式 5.0（纯纸白/四阶纯石墨炭黑、顶部 1px 内高光、140ms 精准回弹与大厂级双栏认证舞台） */
 
-/* -------- BrandMark -------- */
+/* -------- BrandMark（含 0ms 零闪烁自定义 Logo 兜底） -------- */
 .lk-brand {
   display: inline-flex;
   align-items: center;
@@ -13,6 +13,23 @@
   text-decoration: none;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.lk-brand-fallback {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+html[data-has-brand-logo="1"] .lk-brand-fallback {
+  display: none !important;
+}
+
+@media (max-width: 1023px) {
+  html:not([data-has-brand-logo="1"]) .dash-sidebar-header .lk-brand > .lk-brand-fallback {
+    display: inline-flex !important;
+  }
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -190,7 +207,7 @@
   animation: lk-spin 650ms linear infinite;
 }
 
-/* -------- Button（v1.2.0：悬停/按下仅改色阶、边框与阴影，禁止 transform/filter，根治 Windows 高 DPI 文字模糊） -------- */
+/* -------- Button（设计系统 5.0：顶部 1px 内高光、140ms 显式过渡、仅 :active 允许 scale(0.98) 按压回弹，杜绝悬停模糊） -------- */
 .lk-btn {
   position: relative;
   display: inline-flex;
@@ -211,16 +228,21 @@
   flex-shrink: 0;
   cursor: pointer;
   user-select: none;
-  transition: background-color 150ms var(--ease-out),
-    border-color 150ms var(--ease-out),
-    color 150ms var(--ease-out),
-    box-shadow 150ms var(--ease-out),
+  transition: background-color 140ms var(--ease-out),
+    border-color 140ms var(--ease-out),
+    color 140ms var(--ease-out),
+    box-shadow 140ms var(--ease-out),
     transform 140ms var(--ease-out),
-    opacity 150ms var(--ease-out);
+    opacity 140ms var(--ease-out);
 }
 
 .lk-btn:active:not(:disabled):not([aria-disabled="true"]) {
-  transform: scale(0.97);
+  transform: scale(0.98);
+}
+
+.lk-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 
 .lk-btn-label {
@@ -2348,18 +2370,18 @@
   font-size: 14px;
   line-height: 20px;
   box-shadow: var(--shadow-xs);
-  transition: border-color 150ms var(--ease-out),
-    background-color 150ms var(--ease-out),
-    box-shadow 150ms var(--ease-out);
+  transition: border-color 140ms var(--ease-out),
+    background-color 140ms var(--ease-out),
+    box-shadow 140ms var(--ease-out);
 }
 
 [data-theme="dark"] .lk-input,
 [data-theme="dark"] .lk-select,
 [data-theme="dark"] .lk-textarea,
 [data-theme="dark"] .lk-select-trigger {
-  background-color: #0c0c0e;
-  border-color: rgba(255, 255, 255, 0.12);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.34);
+  background-color: #101013;
+  border-color: rgba(255, 255, 255, 0.13);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.36);
 }
 
 .lk-select {
@@ -3323,9 +3345,9 @@
 }
 
 [data-theme="dark"] .lk-input-group {
-  background-color: #0c0c0e;
-  border-color: rgba(255, 255, 255, 0.12);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.34);
+  background-color: #101013;
+  border-color: rgba(255, 255, 255, 0.13);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.36);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -3736,22 +3758,22 @@ button.lk-user-chip {
 @keyframes lk-dialog-in {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.96);
+    transform: translateY(8px) scale(0.97);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: none;
   }
 }
 
 @keyframes lk-popover-in {
   from {
     opacity: 0;
-    transform: scale(0.96);
+    transform: scale(0.97);
   }
   to {
     opacity: 1;
-    transform: scale(1);
+    transform: none;
   }
 }
 
@@ -3775,17 +3797,17 @@ button.lk-user-chip {
   border-radius: var(--radius-dialog);
   background: var(--surface-elevated);
   color: var(--fg);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--inner-highlight), var(--shadow-lg);
   padding: var(--s6);
   display: flex;
   flex-direction: column;
   gap: var(--s4);
   transform-origin: center;
-  animation: lk-dialog-in 180ms var(--ease-out);
+  animation: lk-dialog-in 200ms var(--ease-drawer);
 }
 
 [data-theme="dark"] .lk-dialog {
-  border-color: rgba(255, 255, 255, 0.10);
+  border-color: rgba(255, 255, 255, 0.11);
 }
 
 .lk-dialog-header {
@@ -4819,4 +4841,578 @@ button.lk-user-chip {
 
 .lk-popover-fade {
   animation: lk-popover-in 160ms var(--ease-out);
+}
+
+/* -------- Auth Split Stage（v1.4.0 大厂级双栏认证舞台：Clerk / Linear / Dub.co 建筑美学） -------- */
+.lk-auth-shell {
+  position: relative;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow-x: clip;
+  background-color: var(--surface);
+  color: var(--fg);
+}
+
+[data-theme="dark"] .lk-auth-shell {
+  background-color: var(--bg);
+}
+
+.lk-auth-grid {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 54fr) minmax(0, 46fr);
+  min-width: 0;
+}
+
+.lk-auth-left {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background-color: var(--surface);
+}
+
+[data-theme="dark"] .lk-auth-left {
+  background-color: var(--bg);
+}
+
+.lk-auth-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  height: 58px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 28px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--line);
+}
+
+[data-theme="dark"] .lk-auth-header {
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+}
+
+.lk-auth-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.lk-auth-main {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 36px 28px 48px;
+  min-width: 0;
+}
+
+.lk-auth-form-col {
+  width: 100%;
+  max-width: 400px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.lk-auth-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 24px;
+}
+
+.lk-auth-title {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.28;
+  letter-spacing: -0.025em;
+  color: var(--fg);
+}
+
+.lk-auth-subtitle {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.lk-auth-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.lk-auth-footer {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* 右栏：建筑级产品与安全实景舞台（亮色温润石白光幕网格 / 暗色深邃曜石顶光网格） */
+.lk-auth-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: 44px 40px;
+  border-left: 1px solid var(--line);
+  overflow: hidden;
+  background-color: #f4f4f3;
+  background-image:
+    radial-gradient(ellipse 80% 56% at 50% -8%, rgba(37, 99, 235, 0.075), transparent 68%),
+    radial-gradient(ellipse 70% 52% at 50% 0%, rgba(255, 255, 255, 0.92), transparent 72%),
+    linear-gradient(180deg, #f8f8f7 0%, #f1f1ef 100%);
+}
+
+[data-theme="dark"] .lk-auth-stage {
+  background-color: #101013;
+  background-image:
+    radial-gradient(ellipse 76% 52% at 50% -10%, rgba(59, 130, 246, 0.11), transparent 66%),
+    radial-gradient(ellipse 68% 42% at 50% -4%, rgba(255, 255, 255, 0.06), transparent 64%),
+    linear-gradient(180deg, #101013 0%, #09090b 100%);
+}
+
+.lk-auth-stage-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, rgba(28, 25, 23, 0.048) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(28, 25, 23, 0.048) 1px, transparent 1px);
+  background-size: 28px 28px;
+  -webkit-mask-image: radial-gradient(ellipse 88% 76% at 50% 42%, #000 32%, transparent 100%);
+  mask-image: radial-gradient(ellipse 88% 76% at 50% 42%, #000 32%, transparent 100%);
+}
+
+[data-theme="dark"] .lk-auth-stage-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.042) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.042) 1px, transparent 1px);
+}
+
+.lk-auth-stage-inner {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 452px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.lk-auth-stage-head {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lk-auth-stage-badge {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 7px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.82);
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  box-shadow: var(--shadow-xs);
+}
+
+[data-theme="dark"] .lk-auth-stage-badge {
+  background: rgba(29, 29, 34, 0.82);
+  border-color: rgba(255, 255, 255, 0.11);
+  color: var(--fg);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.lk-auth-stage-badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--brand);
+  flex: none;
+}
+
+.lk-auth-stage-headline {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 650;
+  line-height: 1.32;
+  letter-spacing: -0.024em;
+  color: var(--fg);
+}
+
+.lk-auth-stage-desc {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.62;
+  color: var(--muted);
+}
+
+/* 双层玻璃画框产品实景卡 */
+.lk-auth-preview-frame {
+  padding: 8px;
+  border-radius: 18px;
+  border: 1px solid rgba(28, 25, 23, 0.085);
+  background: rgba(255, 255, 255, 0.62);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 1px 2px rgba(9, 9, 11, 0.04),
+    0 18px 40px -18px rgba(9, 9, 11, 0.14);
+}
+
+[data-theme="dark"] .lk-auth-preview-frame {
+  border-color: rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.03);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 24px 48px -20px rgba(0, 0, 0, 0.78);
+}
+
+.lk-auth-preview-card {
+  position: relative;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  overflow: hidden;
+  box-shadow: var(--shadow-xs);
+}
+
+[data-theme="dark"] .lk-auth-preview-card {
+  background: #151519;
+  border-color: rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.lk-auth-preview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-subtle);
+}
+
+[data-theme="dark"] .lk-auth-preview-bar {
+  background: #1d1d22;
+}
+
+.lk-auth-preview-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+.lk-auth-preview-dots span {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fg) 18%, transparent);
+}
+
+.lk-auth-preview-domain {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.lk-auth-preview-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--tone-green-border);
+  background: var(--tone-green-bg);
+  color: var(--tone-green-fg);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.lk-auth-preview-status-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--tone-green-dot);
+}
+
+.lk-auth-preview-body {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lk-auth-preview-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: center;
+}
+
+.lk-auth-preview-link-box {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lk-auth-preview-kicker {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.lk-auth-preview-url {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--fg);
+  word-break: break-all;
+}
+
+.lk-auth-preview-url-accent {
+  color: var(--brand);
+}
+
+[data-theme="dark"] .lk-auth-preview-url-accent {
+  color: #60a5fa;
+}
+
+.lk-auth-preview-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lk-auth-preview-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+  color: var(--fg);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.lk-auth-preview-chip--tls {
+  background: var(--tone-blue-bg);
+  border-color: var(--tone-blue-border);
+  color: var(--tone-blue-fg);
+}
+
+.lk-auth-preview-chip--burn {
+  background: var(--tone-amber-bg);
+  border-color: var(--tone-amber-border);
+  color: var(--tone-amber-fg);
+}
+
+.lk-auth-preview-qr {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #ffffff;
+  color: #09090b;
+  box-shadow: var(--shadow-xs);
+  flex: none;
+}
+
+[data-theme="dark"] .lk-auth-preview-qr {
+  background: #fafafa;
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.lk-auth-preview-qr-caption {
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  color: #52525b;
+  letter-spacing: 0.01em;
+}
+
+.lk-auth-preview-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-subtle);
+  overflow: hidden;
+}
+
+[data-theme="dark"] .lk-auth-preview-metrics {
+  background: #101013;
+}
+
+.lk-auth-preview-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 10px;
+  min-width: 0;
+}
+
+.lk-auth-preview-metric + .lk-auth-preview-metric {
+  border-left: 1px solid var(--line);
+}
+
+.lk-auth-preview-metric-label {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lk-auth-preview-metric-value {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lk-auth-preview-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 14px;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-subtle) 65%, var(--surface));
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+[data-theme="dark"] .lk-auth-preview-foot {
+  background: #101013;
+}
+
+/* 底部 3 项核心安全保障 */
+.lk-auth-guarantees {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lk-auth-guarantee {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+
+.lk-auth-guarantee-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.86);
+  color: var(--fg);
+  flex: none;
+  margin-top: 1px;
+  box-shadow: var(--shadow-xs);
+}
+
+[data-theme="dark"] .lk-auth-guarantee-icon {
+  background: #1d1d22;
+  border-color: rgba(255, 255, 255, 0.1);
+  color: #e4e4e7;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.lk-auth-guarantee-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.lk-auth-guarantee-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--fg);
+}
+
+.lk-auth-guarantee-desc {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+@media (max-width: 1023px) {
+  .lk-auth-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lk-auth-stage {
+    display: none;
+  }
+  .lk-auth-header {
+    padding: 0 20px;
+  }
+  .lk-auth-main {
+    padding: 28px 20px 44px;
+  }
+}
+
+@media (max-width: 639px) {
+  .lk-auth-header {
+    padding: 0 16px;
+  }
+  .lk-auth-main {
+    align-items: flex-start;
+    padding: 24px 16px 40px;
+  }
+  .lk-auth-heading {
+    margin-bottom: 20px;
+  }
+  .lk-auth-title {
+    font-size: 22px;
+  }
 }

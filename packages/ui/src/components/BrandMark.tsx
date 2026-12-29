@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { cn } from "../utils/cn";
 import {
+  BRAND_LOGO_ATTR,
   DEFAULT_BRAND_NAME,
   readDocumentTheme,
   sanitizeBrandAssetUrl,
@@ -85,11 +86,17 @@ export function BrandMark({
           src={activeLogoUrl}
           alt={resolvedBrandName}
           className={cn("lk-brand-logo-img", logoSizeClass)}
-          decoding="async"
-          onError={() => setFailedUrl(activeLogoUrl ?? null)}
+          fetchPriority="high"
+          decoding="sync"
+          onError={() => {
+            setFailedUrl(activeLogoUrl ?? null);
+            if (typeof document !== "undefined") {
+              document.documentElement.removeAttribute(BRAND_LOGO_ATTR);
+            }
+          }}
         />
       ) : (
-        <>
+        <span className="lk-brand-fallback">
           <svg
             className="lk-brand-glyph"
             viewBox="0 0 24 24"
@@ -108,7 +115,7 @@ export function BrandMark({
             <path d="M13 16.8 11.4 18.4a3.9 3.9 0 0 1-5.5-5.5l1.6-1.6" />
           </svg>
           <span className="lk-brand-wordmark">{resolvedBrandName}</span>
-        </>
+        </span>
       )}
       {suffix ? <span className="lk-brand-note">{suffix}</span> : null}
     </>

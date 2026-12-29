@@ -100,9 +100,14 @@ export {
 } from "./components/Toast";
 
 export {
+  BRAND_LOGO_ATTR,
+  BRAND_META_STORAGE_KEY,
   BrandAssetsProvider,
+  readBootstrapBrandMeta,
   readDocumentTheme,
+  resolveActiveBrandLogoUrl,
   subscribeDocumentTheme,
+  syncBootstrapBrandMeta,
   useBrandAssets,
   type BrandAssets,
   type BrandAssetsContextValue,
