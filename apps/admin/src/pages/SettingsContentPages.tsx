@@ -218,7 +218,7 @@ export function MailTemplatesPage() {
           .lk-fallback { border-top-color: #27272a !important; }
           .lk-fallback-heading { color: #a1a1aa !important; }
           .lk-fallback-link { color: #a1a1aa !important; }
-          .lk-footer-wrap { border-top-color: #27272a !important; }
+          .lk-footer-wrap { background-color: #0d0d10 !important; border-top-color: #27272a !important; }
           .lk-footer-link { color: #d4d4d8 !important; }
           .lk-footer-muted { color: #a1a1aa !important; }
         </style>`
@@ -240,7 +240,7 @@ export function MailTemplatesPage() {
           .lk-fallback { border-top-color: #eceff3 !important; }
           .lk-fallback-heading { color: #71717a !important; }
           .lk-fallback-link { color: #52525b !important; }
-          .lk-footer-wrap { border-top-color: #eceff3 !important; }
+          .lk-footer-wrap { background-color: #fafafa !important; border-top-color: #eceff3 !important; }
           .lk-footer-link { color: #52525b !important; }
           .lk-footer-muted { color: #71717a !important; }
         </style>`;

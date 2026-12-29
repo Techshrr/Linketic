@@ -3,11 +3,14 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export type BrandThemeMode = "light" | "dark";
 
@@ -45,6 +48,8 @@ export interface BrandAssetsProviderProps {
   fetchUrl?: string;
   /** 是否禁用自动拉取（例如纯本地 Storybook / 静态演示场景） */
   disableAutoFetch?: boolean;
+  /** 延后读取引导数据至客户端 layoutEffect（用于 Astro SSR 岛屿防 React Hydration #418） */
+  deferBootstrapToEffect?: boolean;
   children: ReactNode;
 }
 
@@ -310,6 +315,7 @@ export function BrandAssetsProvider({
   initialMeta,
   fetchUrl = DEFAULT_META_ENDPOINT,
   disableAutoFetch = false,
+  deferBootstrapToEffect = false,
   children,
 }: BrandAssetsProviderProps) {
   const hasInitialMeta = hasUsableBrandMeta(initialMeta);
@@ -320,10 +326,22 @@ export function BrandAssetsProvider({
     }
     const cached = metaCache.get(fetchUrl);
     if (cached) return cached;
-    const bootstrapped = readBootstrapBrandMeta();
-    if (bootstrapped) return bootstrapped;
+    if (!deferBootstrapToEffect) {
+      const bootstrapped = readBootstrapBrandMeta();
+      if (bootstrapped) return bootstrapped;
+    }
     return normalizeMeta(null);
   });
+
+  useIsomorphicLayoutEffect(() => {
+    if (!deferBootstrapToEffect || hasInitialMeta) return;
+    const bootstrapped = readBootstrapBrandMeta();
+    if (bootstrapped) {
+      metaCache.set(fetchUrl, bootstrapped);
+      setMeta(bootstrapped);
+      applyBrandLogoAttribute(bootstrapped.brand_assets, readDocumentTheme());
+    }
+  }, [deferBootstrapToEffect, hasInitialMeta, fetchUrl]);
 
   const [loading, setLoading] = useState<boolean>(
     () => !disableAutoFetch && !hasInitialMeta && !metaCache.has(fetchUrl),
@@ -393,8 +411,11 @@ export function BrandAssetsProvider({
   }, []);
 
   useEffect(() => {
+    if (deferBootstrapToEffect && !hasInitialMeta && !metaCache.has(fetchUrl)) {
+      return;
+    }
     applyBrandLogoAttribute(meta.brand_assets, theme);
-  }, [meta.brand_assets, theme]);
+  }, [deferBootstrapToEffect, hasInitialMeta, fetchUrl, meta.brand_assets, theme]);
 
   const faviconUrl = meta.brand_assets?.favicon_url;
   useEffect(() => {

@@ -553,10 +553,10 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
     });
   }, [rawDomains, statusFilter, trimmedQuery]);
 
-  const healthyCount = rawComponents.filter((c) => normalizeStatusCategory(c.status) === "ok").length;
+  const activeComponents = rawComponents.filter((c) => !isUnconfiguredStatus(c.status));
+  const healthyCount = activeComponents.filter((c) => normalizeStatusCategory(c.status) === "ok").length;
   const avgLatency = (() => {
-    const nums = rawComponents
-      .filter((c) => !isUnconfiguredStatus(c.status))
+    const nums = activeComponents
       .map((c) => computeAvgLatency(c.avg_latency_ms, c.latency_ms, c.heartbeats ?? [], c.status))
       .filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0);
     if (nums.length === 0) return null;
@@ -579,8 +579,8 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
     const base = mapOverallStatus(data.overall, data.maintenance_mode);
     if (
       !data.maintenance_mode &&
-      rawComponents.length > 0 &&
-      healthyCount < rawComponents.length &&
+      activeComponents.length > 0 &&
+      healthyCount < activeComponents.length &&
       base.tone === "ok"
     ) {
       return {
@@ -620,11 +620,11 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
                 {phase === "ready" && data?.checked_at ? formatDateTimeZh(data.checked_at) : "—"}
               </strong>
             </span>
-            {phase === "ready" && rawComponents.length > 0 ? (
+            {phase === "ready" && activeComponents.length > 0 ? (
               <span className="status-metric-item">
                 <span>核心服务正常</span>
                 <strong className="lk-tabular">
-                  {healthyCount} / {rawComponents.length}
+                  {healthyCount} / {activeComponents.length}
                 </strong>
               </span>
             ) : null}

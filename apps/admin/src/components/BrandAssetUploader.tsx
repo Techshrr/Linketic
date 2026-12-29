@@ -563,7 +563,7 @@ export function BrandAssetSlotUploader({
 
   return (
     <div
-      className={compact ? "flex h-full flex-col gap-3" : "flex h-full flex-col gap-3 py-1"}
+      className={compact ? "flex h-full min-w-0 flex-col gap-3" : "flex h-full min-w-0 flex-col gap-3 py-1"}
       data-dragging={dragging ? "true" : undefined}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -585,14 +585,14 @@ export function BrandAssetSlotUploader({
 
       {renderPreview()}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[var(--muted)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 overflow-hidden pr-0.5 text-[11.5px] text-[var(--muted)]">
         <span className="lk-tabular">
           {meta?.exists
             ? `${formatMimeShort(meta.mime_type)} · ${formatByteSize(meta.byte_size)}`
             : `${spec.formatsLabel} · ${spec.sizeHint}`}
         </span>
         {meta?.exists && meta.sha256 ? (
-          <span className="lk-mono text-[11px]">#{meta.sha256.slice(0, 8)}</span>
+          <span className="lk-mono shrink-0 text-[11px] tabular-nums">#{meta.sha256.slice(0, 8)}</span>
         ) : null}
       </div>
 

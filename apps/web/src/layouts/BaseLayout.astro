@@ -180,7 +180,7 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
         }
       })();
     </script>
-    <style is:inline id="lk-brand-noflash">html[data-has-brand-logo="1"] .lk-brand-fallback,html[data-has-brand-logo="1"] [data-footer-brand-fallback],html[data-has-brand-logo="1"] .site-header-brand .lk-brand-glyph,html[data-has-brand-logo="1"] .site-header-brand .lk-brand-wordmark{display:none!important}</style>
+    <style is:inline id="lk-brand-noflash">html[data-has-brand-logo="1"] .lk-brand-fallback,html[data-has-brand-logo="1"] [data-footer-brand-fallback],html[data-has-brand-logo="1"] .site-header-brand .lk-brand-glyph,html[data-has-brand-logo="1"] .site-header-brand .lk-brand-wordmark{display:none!important}html[data-has-brand-logo="1"] .site-header-brand:not(:has(img.lk-brand-logo-img)){min-width:96px;min-height:24px;background-image:var(--lk-boot-logo-url);background-repeat:no-repeat;background-position:left center;background-size:contain}</style>
     <script is:inline src="/brand-assets/bootstrap.js"></script>
     <script is:inline>
       (function () {
@@ -232,6 +232,8 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
           };
           if (activeLogoUrl) {
             document.documentElement.setAttribute("data-has-brand-logo", "1");
+            var safeCssUrl = activeLogoUrl.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+            document.documentElement.style.setProperty("--lk-boot-logo-url", 'url("' + safeCssUrl + '")');
           }
           if (faviconUrl) {
             var iconEl = document.head.querySelector('link[rel="icon"]');
@@ -254,28 +256,6 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
         appOrigin={appOrigin}
         heroOverDark={heroOverDark}
       />
-      <script is:inline>
-        (function () {
-          try {
-            var boot = window.__LK_BRAND_BOOT__;
-            if (!boot || !boot.activeLogoUrl) return;
-            var el = document.querySelector(".site-header-brand");
-            if (!el || el.querySelector("img.lk-brand-logo-img")) return;
-            var img = document.createElement("img");
-            img.className = "lk-brand-logo-img";
-            img.setAttribute("data-lk-boot-logo", "1");
-            img.setAttribute("decoding", "sync");
-            img.setAttribute("fetchpriority", "high");
-            img.src = boot.activeLogoUrl;
-            img.alt = boot.name || "Linketic";
-            img.onerror = function () {
-              img.remove();
-              document.documentElement.removeAttribute("data-has-brand-logo");
-            };
-            el.insertBefore(img, el.firstChild);
-          } catch (e) {}
-        })();
-      </script>
 
       <main id="main-content" class="site-main" tabindex="-1">
         <slot />

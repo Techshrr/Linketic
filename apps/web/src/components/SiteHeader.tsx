@@ -402,19 +402,6 @@ function SiteHeaderInner({
     setEffectiveAppOrigin(resolveSafeAppOrigin(appOrigin));
   }, [appOrigin]);
 
-  // 水合完成后若 React BrandMark 已渲染自有 <img> 或不再启用自定义 Logo，立即清理首帧注入节点
-  useLayoutEffect(() => {
-    const brandEl = document.querySelector<HTMLElement>(".site-header-brand");
-    if (!brandEl) return;
-    const bootImgs = brandEl.querySelectorAll<HTMLImageElement>('img[data-lk-boot-logo="1"]');
-    if (bootImgs.length === 0) return;
-    const allImgs = brandEl.querySelectorAll<HTMLImageElement>("img.lk-brand-logo-img");
-    const hasLogoFlag = document.documentElement.getAttribute("data-has-brand-logo") === "1";
-    if (!hasLogoFlag || allImgs.length > bootImgs.length) {
-      bootImgs.forEach((node) => node.remove());
-    }
-  });
-
   useEffect(() => {
     let cancelled = false;
     void fetchPublicMeta().then((data) => {
@@ -975,10 +962,14 @@ function SiteHeaderInner({
 }
 
 export function SiteHeader(props: SiteHeaderProps) {
-  const [brandMeta, setBrandMeta] = useState<BrandMeta | null>(() => readInitialBrandMeta());
+  const [brandMeta, setBrandMeta] = useState<BrandMeta | null>(null);
 
   return (
-    <BrandAssetsProvider initialMeta={brandMeta} disableAutoFetch={Boolean(brandMeta)}>
+    <BrandAssetsProvider
+      initialMeta={brandMeta}
+      disableAutoFetch={true}
+      deferBootstrapToEffect={true}
+    >
       <SiteHeaderInner {...props} onBrandMetaSynced={setBrandMeta} />
     </BrandAssetsProvider>
   );
