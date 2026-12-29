@@ -230,3 +230,99 @@ func TestLifecycleWorkerContinuesOnRowError(t *testing.T) {
 		t.Fatal("RunOnce 必须独立容错执行三阶段并通过 errors.Join 汇总阶段级错误")
 	}
 }
+
+func TestStatusProbeDesensitizedDetailAndFallback(t *testing.T) {
+	forbidden := []string{"SMTP", "SES", "本地邮件捕获", "环境总开关", "HTTP 403", "HTTP 200", "HTTP 404", "对象存储", "存储端点"}
+	assertClean := func(label, detail string) {
+		t.Helper()
+		for _, bad := range forbidden {
+			if strings.Contains(detail, bad) {
+				t.Fatalf("%s detail 泄露内部实现细节 %q: %q", label, bad, detail)
+			}
+		}
+	}
+
+	okSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer okSrv.Close()
+	forbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer forbSrv.Close()
+
+	now := time.Date(2026, 12, 29, 8, 0, 0, 0, time.UTC)
+
+	// 1. 0.0.0.0 / [::] 监听地址转换
+	wAddr := &StatusProbeWorker{
+		Config: config.Config{
+			CoreAPIAddr:    "0.0.0.0:18080",
+			EdgeRouterAddr: "[::]:18081",
+		},
+	}
+	if got := wAddr.resolveAPIProbeURL(); got != "http://127.0.0.1:18080/readyz" {
+		t.Fatalf("0.0.0.0 应转换为 127.0.0.1，实际 %q", got)
+	}
+	if got := wAddr.resolveEdgeProbeURL(); got != "http://127.0.0.1:18081/readyz" {
+		t.Fatalf("[::] 应转换为 127.0.0.1，实际 %q", got)
+	}
+
+	// 2. 公网文案脱敏检查
+	w := &StatusProbeWorker{
+		Config: config.Config{
+			AppEnv:         "test",
+			S3Endpoint:     forbSrv.URL,
+			S3Bucket:       "test-bucket",
+			MailMode:       "smtp",
+			AllowRealEmail: false,
+		},
+	}
+	webSm := w.probeHTTP(context.Background(), "svc:web", "infra", "官网", okSrv.URL, now)
+	assertClean("probeHTTP", webSm.Detail)
+
+	fileSm := w.probeFilesService(context.Background(), now)
+	if fileSm.Status != "operational" {
+		t.Fatalf("文件端点返回 403 应判 operational，实际 %+v", fileSm)
+	}
+	assertClean("probeFilesService", fileSm.Detail)
+
+	smtpMaint := w.probeMailService(context.Background(), now)
+	if smtpMaint.Status != "maintenance" {
+		t.Fatalf("AllowRealEmail=false SMTP 应判 maintenance，实际 %+v", smtpMaint)
+	}
+	assertClean("probeMailService(smtp-maint)", smtpMaint.Detail)
+
+	w.Config.MailMode = "ses"
+	w.Config.AllowRealEmail = true
+	w.Config.AWSRegion = "us-east-1"
+	w.Config.SESFromAddress = "noreply@example.com"
+	sesSm := w.probeMailService(context.Background(), now)
+	if sesSm.Status != "operational" {
+		t.Fatalf("SES 就绪应判 operational，实际 %+v", sesSm)
+	}
+	assertClean("probeMailService(ses)", sesSm.Detail)
+
+	w.Config.MailMode = "mailpit"
+	w.Config.SMTPTestHost = ""
+	w.Config.SMTPTestPort = 0
+	mpSm := w.probeMailService(context.Background(), now)
+	assertClean("probeMailService(mailpit)", mpSm.Detail)
+
+	// 3. Settings 为 nil Pool（DB 无覆盖行且返回空 SMTPHost/AWSRegion/SESFromAddress）时保留环境变量回退
+	envCfg := config.Config{
+		AppEnv:         "test",
+		MailMode:       "ses",
+		AllowRealEmail: true,
+		AWSRegion:      "ap-southeast-1",
+		SESFromAddress: "env@example.com",
+	}
+	wFallback := &StatusProbeWorker{
+		Config:   envCfg,
+		Settings: &settings.Service{Config: config.Config{AppEnv: "test", MailMode: "ses"}},
+	}
+	fbSm := wFallback.probeMailService(context.Background(), now)
+	if fbSm.Status != "operational" {
+		t.Fatalf("DB 空字段应保留环境变量配置并判 operational，实际 %+v", fbSm)
+	}
+	assertClean("probeMailService(env-fallback)", fbSm.Detail)
+}

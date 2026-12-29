@@ -68,7 +68,7 @@ func (s *Service) verifyTurnstile(ctx context.Context, secret, token, remoteIP s
 	return nil
 }
 
-func (s *Service) verifyReCAPTCHA(ctx context.Context, secret, token, remoteIP, mode string, minScore float64) error {
+func (s *Service) verifyReCAPTCHA(ctx context.Context, secret, token, remoteIP, mode, expectedAction string, minScore float64) error {
 	token = strings.TrimSpace(token)
 	if strings.TrimSpace(secret) == "" || token == "" {
 		return ErrCaptchaRequired
@@ -86,11 +86,17 @@ func (s *Service) verifyReCAPTCHA(ctx context.Context, secret, token, remoteIP, 
 	var out struct {
 		Success bool    `json:"success"`
 		Score   float64 `json:"score"`
+		Action  string  `json:"action"`
 	}
 	if err := s.postVerifyForm(ctx, endpoint, form, &out); err != nil || !out.Success {
 		return ErrCaptchaFailed
 	}
 	if mode == "v3" {
+		if want := strings.TrimSpace(expectedAction); want != "" {
+			if !strings.EqualFold(strings.TrimSpace(out.Action), want) {
+				return ErrCaptchaFailed
+			}
+		}
 		threshold := minScore
 		if threshold <= 0 {
 			threshold = 0.5

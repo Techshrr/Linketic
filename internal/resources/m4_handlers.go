@@ -27,6 +27,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/logx"
 	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/tx"
+	"github.com/linketic/linketic/internal/settings"
 )
 
 // MaxTextRunes / MaxTextBytes 限制文本资源正文长度（docs/11-text.md）。
@@ -100,6 +101,10 @@ func (s *Service) handleCreateFile(w http.ResponseWriter, r *http.Request, rawBo
 	p, ok := httpapi.AuthPrincipalFromContext(r.Context())
 	if !ok || p.State != "active" {
 		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	if !settings.IsFlagEnabled(r.Context(), s.Pool, settings.FlagFileSharingEnabled, true) {
+		httpapi.WriteForbidden(w, r, "feature_disabled", "文件分享功能已关闭", "平台当前已暂停创建文件分享资源，请稍后再试。")
 		return
 	}
 	wid, err := uuid.Parse(chi.URLParam(r, "wid"))

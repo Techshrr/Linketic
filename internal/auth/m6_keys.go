@@ -19,6 +19,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/id"
 	"github.com/linketic/linketic/internal/platform/jsonx"
 	"github.com/linketic/linketic/internal/platform/logx"
+	"github.com/linketic/linketic/internal/settings"
 )
 
 // AllowedAPIKeyScopes 为 M6 支持的最小权限白名单（默认建议只读 resources.read）。
@@ -111,6 +112,10 @@ func (s *Service) HandleIssueKey(w http.ResponseWriter, r *http.Request) {
 	p, ok := httpapi.AuthPrincipalFromContext(r.Context())
 	if !ok {
 		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	if !settings.IsFlagEnabled(r.Context(), s.Pool, settings.FlagAPIKeysEnabled, true) {
+		httpapi.WriteForbidden(w, r, "feature_disabled", "API 密钥功能已关闭", "平台当前已暂停签发新的开发者密钥，请稍后再试。")
 		return
 	}
 	wid, err := uuid.Parse(chi.URLParam(r, "wid"))

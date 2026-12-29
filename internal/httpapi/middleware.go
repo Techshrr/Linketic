@@ -190,11 +190,12 @@ func SessionSyncCORS(allowedOrigins []string) func(http.Handler) http.Handler {
 
 func isPublicReadCORSPath(path string) bool {
 	switch path {
-	case "/api/v1/seo", "/api/v1/plans", "/api/v1/meta", "/api/v1/status",
+	case "/api/v1/seo", "/api/v1/plans", "/api/v1/meta", "/api/v1/status", "/api/v1/promos",
 		"/robots.txt", "/sitemap.xml", "/llms.txt", "/llms-full.txt":
 		return true
 	}
-	return strings.HasPrefix(path, "/api/v1/legal/public/") ||
+	return strings.HasPrefix(path, "/api/v1/promos/") ||
+		strings.HasPrefix(path, "/api/v1/legal/public/") ||
 		strings.HasPrefix(path, "/api/v1/brand-assets/") ||
 		strings.HasPrefix(path, "/brand-assets/")
 }

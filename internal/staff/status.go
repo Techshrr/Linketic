@@ -522,19 +522,36 @@ func (s *Service) HandleStaffSystemHealth(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	// 6. 状态探针样本统计
+	// 6. 状态探针样本统计（保留原汇总字段并补充按 target_key 最新状态统计）
 	var probeTotal, probeTargets int64
+	var targetsTotal, targetsHealthy, targetsDegraded, targetsDown int64
 	var lastProbeAt *time.Time
 	if pgOK {
 		_ = s.Pool.QueryRow(ctx, `
 			SELECT COUNT(*), COUNT(DISTINCT target_key), MAX(checked_at)
 			FROM status_probe_samples
 		`).Scan(&probeTotal, &probeTargets, &lastProbeAt)
+		_ = s.Pool.QueryRow(ctx, `
+			SELECT
+				COUNT(*),
+				COUNT(*) FILTER (WHERE status = 'operational'),
+				COUNT(*) FILTER (WHERE status = 'degraded'),
+				COUNT(*) FILTER (WHERE status = 'down')
+			FROM (
+				SELECT DISTINCT ON (target_key) status
+				FROM status_probe_samples
+				ORDER BY target_key, checked_at DESC, id DESC
+			) latest
+		`).Scan(&targetsTotal, &targetsHealthy, &targetsDegraded, &targetsDown)
 	}
 
 	probeStats := map[string]any{
-		"total_samples": probeTotal,
-		"target_count":  probeTargets,
+		"total_samples":    probeTotal,
+		"target_count":     probeTargets,
+		"targets_total":    targetsTotal,
+		"targets_healthy":  targetsHealthy,
+		"targets_degraded": targetsDegraded,
+		"targets_down":     targetsDown,
 	}
 	if lastProbeAt != nil {
 		probeStats["last_checked_at"] = lastProbeAt.UTC().Format(time.RFC3339)
@@ -578,10 +595,14 @@ func (s *Service) HandleStaffSystemHealth(w http.ResponseWriter, r *http.Request
 			"backlog":       stalePending,
 		},
 		"probes": map[string]any{
-			"total_samples":   probeTotal,
-			"target_count":    probeTargets,
-			"total":           probeTotal,
-			"last_checked_at": probeStats["last_checked_at"],
+			"total_samples":    probeTotal,
+			"target_count":     probeTargets,
+			"total":            probeTotal,
+			"targets_total":    targetsTotal,
+			"targets_healthy":  targetsHealthy,
+			"targets_degraded": targetsDegraded,
+			"targets_down":     targetsDown,
+			"last_checked_at":  probeStats["last_checked_at"],
 		},
 	})
 }

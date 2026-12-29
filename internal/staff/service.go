@@ -459,14 +459,17 @@ func (s *Service) HandleMe(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// HandleLogout 处理 POST /api/v1/staff/logout。
+// HandleLogout 处理 POST /api/v1/staff/logout（撤销会话并轮换下发新匿名 CSRF Cookie，避免登出后重新登录死锁）。
 func (s *Service) HandleLogout(w http.ResponseWriter, r *http.Request) {
-	if p, ok := staffFrom(r.Context()); ok {
-		_, _ = s.Pool.Exec(r.Context(), `UPDATE staff_sessions SET revoked_at = now() WHERE id = $1`, p.SessionID)
+	if s.Pool != nil {
+		if p, ok := staffFrom(r.Context()); ok {
+			_, _ = s.Pool.Exec(r.Context(), `UPDATE staff_sessions SET revoked_at = now() WHERE id = $1`, p.SessionID)
+		}
 	}
 	http.SetCookie(w, &http.Cookie{Name: s.staffSessionCookie(), Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode})
-	http.SetCookie(w, &http.Cookie{Name: s.staffCSRFCookie(), Value: "", Path: "/", MaxAge: -1, HttpOnly: false, Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode})
-	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	_, defaultSessionTTL, _ := s.effectiveStaffSessionPolicy(r.Context(), "")
+	csrf := s.ensureStaffCSRFCookie(w, r, true, defaultSessionTTL)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "csrf": csrf})
 }
 
 func requireReviewRole(w http.ResponseWriter, r *http.Request) (StaffPrincipal, bool) {

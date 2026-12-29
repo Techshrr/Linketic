@@ -34,6 +34,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/logx"
 	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/tx"
+	"github.com/linketic/linketic/internal/settings"
 )
 
 const (
@@ -178,12 +179,16 @@ type CreateUploadInput struct {
 
 // HandleCreateUpload 处理 POST /api/v1/workspaces/{wid}/uploads。
 func (s *Service) HandleCreateUpload(w http.ResponseWriter, r *http.Request) {
-	if !s.requireStorageReady(w, r) {
-		return
-	}
 	p, ok := httpapi.AuthPrincipalFromContext(r.Context())
 	if !ok {
 		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	if !settings.IsFlagEnabled(r.Context(), s.Pool, settings.FlagFileSharingEnabled, true) {
+		httpapi.WriteForbidden(w, r, "feature_disabled", "文件分享功能已关闭", "平台当前已暂停文件上传与分享功能，请稍后再试。")
+		return
+	}
+	if !s.requireStorageReady(w, r) {
 		return
 	}
 	wid, err := uuid.Parse(chi.URLParam(r, "wid"))

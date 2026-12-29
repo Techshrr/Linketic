@@ -687,7 +687,7 @@ func (s *Service) HandleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.Captcha != nil {
-		if err := s.Captcha.Verify(r.Context(), captcha.SceneRegister, input.Captcha, ""); err != nil {
+		if err := s.Captcha.Verify(r.Context(), captcha.SceneRegister, input.Captcha, httpapi.ClientIP(r)); err != nil {
 			httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"captcha": err.Error()})
 			return
 		}
@@ -1232,7 +1232,7 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.Captcha != nil {
-		if err := s.Captcha.Verify(r.Context(), captcha.SceneLogin, input.Captcha, ""); err != nil {
+		if err := s.Captcha.Verify(r.Context(), captcha.SceneLogin, input.Captcha, httpapi.ClientIP(r)); err != nil {
 			httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"captcha": err.Error()})
 			return
 		}

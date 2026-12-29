@@ -54,3 +54,31 @@ func TestSessionSyncCORSExactMatchOnly(t *testing.T) {
 		t.Fatalf("OPTIONS 预检响应异常: code=%d origin=%q", w4.Code, w4.Header().Get("Access-Control-Allow-Origin"))
 	}
 }
+
+func TestPublicReadCORSPromos(t *testing.T) {
+	mw := PublicReadCORS([]string{"https://www.linketic.example", "https://app.linketic.example"})
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	for _, p := range []string{"/api/v1/promos", "/api/v1/promos/double-11"} {
+		r := httptest.NewRequest(http.MethodGet, p, nil)
+		r.Header.Set("Origin", "https://www.linketic.example")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if got := w.Header().Get("Access-Control-Allow-Origin"); got != "https://www.linketic.example" {
+			t.Fatalf("路径 %s 应允许白名单 Origin，实际 %q", p, got)
+		}
+		if w.Header().Get("Access-Control-Allow-Credentials") != "" {
+			t.Fatalf("公开只读路径 %s 严禁返回 Allow-Credentials", p)
+		}
+
+		rEvil := httptest.NewRequest(http.MethodGet, p, nil)
+		rEvil.Header.Set("Origin", "https://evil.example")
+		wEvil := httptest.NewRecorder()
+		handler.ServeHTTP(wEvil, rEvil)
+		if got := wEvil.Header().Get("Access-Control-Allow-Origin"); got != "" {
+			t.Fatalf("路径 %s 非白名单 Origin 不应返回 CORS 头，实际 %q", p, got)
+		}
+	}
+}

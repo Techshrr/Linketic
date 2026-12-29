@@ -244,3 +244,39 @@ func TestBillingSequenceMonotonicAndPrefixDB(t *testing.T) {
 		t.Fatalf("nil querier 应回退 %s，实际 %s", DefaultPersonalWorkspacePrefix, got)
 	}
 }
+
+func TestMergeWithDefaultPromosPreservesTheme(t *testing.T) {
+	stored := []PromoCampaign{
+		{
+			Slug:        "double-11",
+			Name:        "双十一大促",
+			Enabled:     true,
+			Theme:       "",
+			DiscountPct: 75,
+		},
+		{
+			Slug:        "618",
+			Name:        "618 自定义",
+			Enabled:     true,
+			Theme:       "custom-618",
+			DiscountPct: 85,
+		},
+	}
+	merged := mergeWithDefaultPromos(stored)
+	if len(merged) != 10 {
+		t.Fatalf("合并后应包含全部 10 个预置活动，实际 %d", len(merged))
+	}
+	bySlug := map[string]PromoCampaign{}
+	for _, c := range merged {
+		bySlug[c.Slug] = c
+	}
+	if bySlug["double-11"].Theme != "double-11" {
+		t.Fatalf("空 theme 应自动回填默认 theme=double-11，实际 %q", bySlug["double-11"].Theme)
+	}
+	if bySlug["double-11"].DiscountPct != 75 || !bySlug["double-11"].Enabled {
+		t.Fatalf("已有活动开关和折扣应保留: %+v", bySlug["double-11"])
+	}
+	if bySlug["618"].Theme != "custom-618" {
+		t.Fatalf("已有非空 theme 不应被覆盖，实际 %q", bySlug["618"].Theme)
+	}
+}

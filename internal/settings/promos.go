@@ -317,20 +317,35 @@ func ValidatePromos(list []PromoCampaign) ([]PromoCampaign, error) {
 	return out, nil
 }
 
-// mergeWithDefaultPromos 将数据库已存活动与 10 大默认预置活动合并（保留已有配置，补齐新增预置项）。
+// mergeWithDefaultPromos 将数据库已存活动与 10 大默认预置活动合并（保留已有配置，补齐新增预置项与缺失主题）。
 func mergeWithDefaultPromos(stored []PromoCampaign) []PromoCampaign {
+	defs := DefaultPromoCampaigns()
 	if len(stored) == 0 {
-		return clonePromoSlice(DefaultPromoCampaigns())
+		return clonePromoSlice(defs)
+	}
+	defBySlug := make(map[string]PromoCampaign, len(defs))
+	for _, def := range defs {
+		defBySlug[def.Slug] = def
 	}
 	existing := make(map[string]bool, len(stored))
 	out := clonePromoSlice(stored)
 	for i := range out {
+		slug := strings.ToLower(strings.TrimSpace(out[i].Slug))
 		if out[i].DiscountPct < 10 || out[i].DiscountPct > 100 {
 			out[i].DiscountPct = 80
 		}
-		existing[strings.ToLower(strings.TrimSpace(out[i].Slug))] = true
+		if strings.TrimSpace(out[i].Theme) == "" {
+			if def, ok := defBySlug[slug]; ok && strings.TrimSpace(def.Theme) != "" {
+				out[i].Theme = def.Theme
+			} else if def, ok := defBySlug[slug]; ok {
+				out[i].Theme = def.Slug
+			} else {
+				out[i].Theme = slug
+			}
+		}
+		existing[slug] = true
 	}
-	for _, def := range DefaultPromoCampaigns() {
+	for _, def := range defs {
 		if !existing[def.Slug] {
 			out = append(out, def)
 		}

@@ -240,10 +240,14 @@ func main() {
 		Logger:    logger,
 	}
 	statusProbeWorker := &moderation.StatusProbeWorker{
-		Pool:     pool,
-		Settings: settingsSvc,
-		Config:   cfg,
-		Logger:   logger,
+		Pool:         pool,
+		Settings:     settingsSvc,
+		Config:       cfg,
+		Logger:       logger,
+		WebProbeURL:  strings.TrimSpace(os.Getenv("STATUS_PROBE_WEB_URL")),
+		AppProbeURL:  strings.TrimSpace(os.Getenv("STATUS_PROBE_APP_URL")),
+		APIProbeURL:  strings.TrimSpace(os.Getenv("STATUS_PROBE_API_URL")),
+		EdgeProbeURL: strings.TrimSpace(os.Getenv("STATUS_PROBE_EDGE_URL")),
 	}
 
 	// 启动 outbox 异步消费循环（每 300ms 轮询一次，FOR UPDATE SKIP LOCKED 短租约）
