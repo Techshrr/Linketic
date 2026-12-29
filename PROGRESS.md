@@ -1,5 +1,20 @@
 # 实施进度
 
+## 2026-12-30 · v1.4.0 全局大厂级 UI/UX 重塑、0ms 零闪烁品牌加载与十大节日专场重构（分支 `feat/v1.4.0-flagship-ui-ux-overhaul`，Schema `v15`）
+
+基于 `main`（`7e39f226b68ae2f55db070058a6136bc48a77d84`，Tag `v1.3.3`），`VERSION=1.4.0`，PostgreSQL `ExpectedSchema=15`（无新增数据库迁移，`v1.3.3 / v1.3.2 → v1.4.0` 可保留数据平滑升级）。
+
+- **0ms 零闪烁自定义 Logo（全端统一引导协议）**：
+  - 后端：`internal/staff/brand_assets_handlers.go` 的 `HandlePublicBrandAsset` 新增 `slot == "bootstrap.js"`（GET/HEAD），同步写入 `window.__LINKETIC_BRAND__`、`localStorage("lk_brand_meta")`、按主题匹配 `data-has-brand-logo="1"`、预加载与 favicon；`internal/staff/seo_geo_public.go` `InjectSEOIntoHTML` 幂等注入 `<style data-lk-brand-noflash>` 与 `<script data-lk-brand-ssr>`。
+  - 前端：`packages/ui`（`BrandAssetsContext` / `BrandMark`）与 `apps/{web,dashboard,admin}` 各自内置 `public/brand-assets/bootstrap.js` 兜底及首帧同步脚本，默认链条 `.lk-brand-fallback` 由 `html[data-has-brand-logo="1"]` 第 0 帧隐藏（`onError` 无痕回退），解决首屏与跨页切换闪烁问题。
+- **10 大节日氛围专场、1:1 骨架屏与无套娃 `/status` 开放台账**：
+  - 全面重做 10 套节日专场（元旦、春节、618、国庆节、双十一、黑色星期五、网络星期一、圣诞节、周年庆、限时特惠）：`PromoFestivalArtwork` 专属节气 SVG 矢量背景、高对比节日主按钮（WCAG AA `>= 4.5:1`）、44px 建筑倒计时条、连体 3 档价格矩阵与开放式双栏详情；同步升级 `internal/settings/promos.go`、`apps/web/src/lib/promos.ts` 与 `apps/admin/src/pages/PromosSettingsPage.tsx` 预设。
+  - `PromoPageSkeleton` 改为 1:1 真实间距 Hero/倒计时/3 列矩阵/双栏骨架屏；`/status` 重构为单层开放式 48 柱真实心跳采样台账（保留 `.gatus-card`、`5 / 5`、`正常`、`状态暂不可用` E2E 契约）。
+- **全局 UI/UX 去 AI 化、去「容器套容器」与 49 封商务信纸精修**：
+  - 设计系统 5.0（`packages/ui/src/styles/{tokens,components}.css`）与分屏认证舞台（`AuthPages.tsx`，保留极验 v4 `diffW === 0` 与 Google One Tap）；官网 36 页视觉与文案全面升级（清晰锐利首屏 `<h1>`、双层画框交互体验盒、4 列建筑能力导轨）；客户控制台与运营后台全面拆除 `.dash-panel` / `.adm-panel` 多层套娃，切换为开放式 `.dash-toolbar`/`.adm-toolbar`、左右分栏 `.dash-split-section`/`.adm-split-section`、细线台账 `.dash-ledger`/`.adm-ledger`；49 套邮件模板与 `product/mail/layout.{html,txt}` 去 AI 化精修。
+  - 全仓扫描确认面向用户文案零「你」（统一敬称「您」）、零尾随 `→`、仅 `.lk-skeleton::after` 流光层含 `will-change: transform`（零文字行/卡片悬浮模糊）；未触碰任何历史迁移 `001`–`015`、`go.mod`/`go.sum`/`pnpm-lock.yaml`/`package.json`/`contracts/openapi.yaml`/`ops/docker/Dockerfile`。
+- **独立四层验收状态**：待 `qa-v140` 实测补录。
+
 ## 2026-12-29 · v1.3.3 全局 UI/UX 去 AI 化重修、极验 v4 根治与 49 套邮件信纸重写（分支 `fix/v1.3.3-global-ui-ux-deai-and-captcha`，Schema `v15`）
 
 基于 `main`（`374188d17acf48703ab6100fe8f7b1a4867aea08`，Tag `v1.3.2`），`VERSION=1.3.3`，PostgreSQL `ExpectedSchema=15`（无新增数据库迁移，`v1.3.2 → v1.3.3` 可保留数据平滑升级）。
