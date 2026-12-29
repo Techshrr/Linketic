@@ -1,10 +1,12 @@
 ---
 import fs from "node:fs";
 import path from "node:path";
+import { highlightCodeToHtml } from "@linketic/ui";
 import BaseLayout from "../layouts/BaseLayout.astro";
 
 const examplesDir = path.resolve(process.cwd(), "../../contracts/examples");
 const createBioExample = fs.readFileSync(path.join(examplesDir, "create-bio.json"), "utf8").trim();
+const createBioHtml = highlightCodeToHtml(createBioExample, "json");
 ---
 
 <BaseLayout
@@ -139,10 +141,15 @@ const createBioExample = fs.readFileSync(path.join(examplesDir, "create-bio.json
           <p class="docs-paragraph">
             以下为创作者主页草稿创建的标准 JSON 请求体结构示例：
           </p>
-          <div class="code-block-wrap">
-            <button type="button" class="dev-copy-btn code-block-copy" data-copy-block>复制</button>
-            <pre class="code-block"><code>{createBioExample}</code></pre>
-          </div>
+          <section class="dev-terminal">
+            <div class="dev-terminal-bar">
+              <span class="dev-terminal-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+              <span class="dev-terminal-lang">JSON</span>
+              <span class="lk-mono dev-terminal-label">create-bio.json</span>
+              <button type="button" class="dev-copy-btn" data-copy-block>复制</button>
+            </div>
+            <pre class="code-block"><code set:html={createBioHtml} /></pre>
+          </section>
         </section>
       </div>
     </div>
@@ -150,13 +157,16 @@ const createBioExample = fs.readFileSync(path.join(examplesDir, "create-bio.json
   <script>
     document.querySelectorAll<HTMLButtonElement>("[data-copy-block]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const code = btn.parentElement?.querySelector("code")?.textContent ?? "";
+        const container = btn.closest(".dev-terminal") ?? btn.parentElement;
+        const code = container?.querySelector("code")?.textContent ?? "";
         if (!code) return;
         const done = () => {
-          btn.textContent = "已复制";
+          btn.textContent = "已复制 ✓";
+          btn.dataset.copied = "true";
           window.setTimeout(() => {
             btn.textContent = "复制";
-          }, 1600);
+            delete btn.dataset.copied;
+          }, 1800);
         };
         if (navigator.clipboard?.writeText) {
           void navigator.clipboard.writeText(code).then(done, done);

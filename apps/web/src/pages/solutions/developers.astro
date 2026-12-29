@@ -1,9 +1,17 @@
 ---
+import { highlightCodeToHtml } from "@linketic/ui";
 import BaseLayout from "../../layouts/BaseLayout.astro";
 
 const explicitAppOrigin = (import.meta.env.PUBLIC_APP_ORIGIN || "").trim();
 const appOrigin = (explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:5173" : "")).replace(/\/$/, "");
 const loginHref = `${appOrigin}/login`;
+
+const quickCurlSnippet = `curl -X POST "https://<API_ORIGIN>/api/v1/workspaces/<WID>/resources" \\
+  -H "Authorization: Bearer <API_TOKEN>" \\
+  -H "Idempotency-Key: <UUID_V4>" \\
+  -H "Content-Type: application/json" \\
+  -d '{"kind":"url","target_url":"https://example.com/release"}'`;
+const quickCurlHtml = highlightCodeToHtml(quickCurlSnippet, "curl");
 ---
 
 <BaseLayout
@@ -74,15 +82,12 @@ const loginHref = `${appOrigin}/login`;
       </div>
       <section class="dev-terminal">
         <div class="dev-terminal-bar">
+          <span class="dev-terminal-dots" aria-hidden="true"><span></span><span></span><span></span></span>
           <span class="dev-terminal-method">POST</span>
-          <span class="lk-mono">/api/v1/workspaces/&lt;WID&gt;/resources</span>
+          <span class="lk-mono dev-terminal-label">/api/v1/workspaces/&lt;WID&gt;/resources</span>
           <button type="button" class="dev-copy-btn" data-copy-code>复制</button>
         </div>
-        <pre class="dev-terminal-code"><code>{`curl -X POST "https://<API_ORIGIN>/api/v1/workspaces/<WID>/resources" \\
-  -H "Authorization: Bearer <API_TOKEN>" \\
-  -H "Idempotency-Key: <UUID_V4>" \\
-  -H "Content-Type: application/json" \\
-  -d '{"kind":"url","target_url":"https://example.com/release"}'`}</code></pre>
+        <pre class="dev-terminal-code"><code set:html={quickCurlHtml} /></pre>
       </section>
     </section>
 
@@ -116,7 +121,7 @@ const loginHref = `${appOrigin}/login`;
         <a href="/docs" class="lk-btn lk-btn-primary">
           <span class="lk-btn-label">阅读 API 文档</span>
         </a>
-        <a href={loginHref} data-app-path="/login" class="lk-btn closing-btn-outline">
+        <a href={loginHref} data-app-path="/login" data-auth-cta data-authed-label="进入控制台" class="lk-btn closing-btn-outline">
           <span class="lk-btn-label">前往控制台</span>
         </a>
       </div>
@@ -128,10 +133,12 @@ const loginHref = `${appOrigin}/login`;
         const code = btn.closest(".dev-terminal")?.querySelector("code")?.textContent ?? "";
         if (!code) return;
         const done = () => {
-          btn.textContent = "已复制";
+          btn.textContent = "已复制 ✓";
+          btn.dataset.copied = "true";
           window.setTimeout(() => {
             btn.textContent = "复制";
-          }, 1600);
+            delete btn.dataset.copied;
+          }, 1800);
         };
         if (navigator.clipboard?.writeText) {
           void navigator.clipboard.writeText(code).then(done, done);

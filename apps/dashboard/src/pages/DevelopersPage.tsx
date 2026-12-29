@@ -4,6 +4,7 @@ import { useParams } from "@tanstack/react-router";
 import {
   Alert,
   Button,
+  CodeBlock,
   ConfirmDialog,
   CopyField,
   EmptyState,
@@ -143,6 +144,29 @@ export function DevelopersPage() {
 
   const keys = keysQuery.data ?? [];
   const sampleCurl = `curl -sS "https://<您的服务域名>/api/v1/workspaces/${wid}/resources?limit=20" \\\n  -H "Authorization: Bearer <您的 API 密钥>" \\\n  -H "Accept: application/json"`;
+  const sampleResponseJson = JSON.stringify(
+    {
+      items: [
+        {
+          id: "01960000-0000-7000-8000-000000000001",
+          workspace_id: wid,
+          resource_type: "url",
+          title: "秋季发布会短链",
+          domain_id: "01960000-0000-7000-8000-000000000002",
+          slug: "launch-2026",
+          short_url: "https://go.example.com/launch-2026",
+          status: "active",
+          review: "approved",
+          version: 1,
+          has_password: false,
+          created_at: "2026-10-01T08:00:00Z",
+        },
+      ],
+      next_cursor: null,
+    },
+    null,
+    2,
+  );
 
   return (
     <DashboardShell
@@ -354,9 +378,18 @@ export function DevelopersPage() {
               </p>
             </div>
             <div className="dash-split-body">
-              <pre className="lk-mono overflow-x-auto rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] p-4 text-xs leading-relaxed text-[var(--fg)]">
-                {sampleCurl}
-              </pre>
+              <CodeBlock
+                code={sampleCurl}
+                language="curl"
+                title="查询空间资源列表"
+                badge="cURL"
+              />
+              <CodeBlock
+                code={sampleResponseJson}
+                language="json"
+                title="响应结构示例"
+                badge="JSON"
+              />
               <p className="text-xs leading-relaxed text-[var(--muted)]">
                 请勿将真实密钥提交至代码仓库或前端构建产物，建议通过服务端环境变量注入。
               </p>
@@ -390,7 +423,7 @@ export function DevelopersPage() {
 
       <StepUpDialog
         open={stepUpOpen}
-        reason="签发或撤销 API 密钥属于高敏感操作，需近期身份验证。"
+        reason="签发或撤销 API 密钥属于高敏感操作，请先确认本人身份。"
         onClose={() => {
           setStepUpOpen(false);
           setPendingAction(null);

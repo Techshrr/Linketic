@@ -668,9 +668,10 @@ function HomePage({ slug }: { slug?: string } = {}) {
                   <h2 className="text-[15px] font-semibold tracking-tight text-[var(--fg)]">快捷创建</h2>
                   <Link
                     to="/account/security"
+                    hash={user?.mfa ? undefined : "mfa"}
                     className="text-xs text-[var(--muted)] no-underline hover:text-[var(--fg)]"
                   >
-                    {user?.mfa ? "两步验证已开启" : "账号安全设置"}
+                    {user?.mfa ? "两步验证已开启" : "开启两步验证"}
                   </Link>
                 </div>
                 <div className="grid grid-cols-2 gap-2.5">

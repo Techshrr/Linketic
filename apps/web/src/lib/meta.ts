@@ -82,6 +82,10 @@ export interface PublicMetaConfig {
   public_security_beian?: string;
   allow_paid_checkout?: boolean;
   enabled_payment_methods?: string[];
+  auth_mode?: string;
+  google_enabled?: boolean;
+  google_client_id?: string;
+  enable_google_onetap?: boolean;
   header_nav?: HeaderNavConfig;
   footer_config?: FooterConfig;
   site_chrome?: SiteChromeConfig;

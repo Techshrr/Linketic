@@ -87,7 +87,7 @@ export interface SocialAuthSectionProps {
  * 统一 Google / GitHub 社交登录与注册组件：
  * - 彻底移除 Google GIS renderButton 跨域 iframe（杜绝深色模式下刺眼白底方块）；
  * - Google 实时模式点击触发 OAuth2 initTokenClient 弹窗获取 access_token 提交服务端验签；
- * - 保留 Google One Tap 自动浮窗与本地测试适配器；
+ * - 登录页不再自动弹出 Google One Tap 浮窗，由官网触发后经 URL hash #onetap= 接力至此完成后续校验；
  * - 桌面并排等宽等高 42px，移动端自动堆叠，文案严格对称。
  */
 export function SocialAuthSection({
@@ -111,7 +111,6 @@ export function SocialAuthSection({
   const showSocialSection = allowGoogle || allowGithub;
   const isLiveGoogle = allowGoogle && meta?.auth_mode === "live" && Boolean(meta?.google_client_id);
 
-  const liveGoogleTxRef = useRef<{ transaction: string; nonce: string } | null>(null);
   const onResultRef = useRef(onResult);
   const onErrorRef = useRef(onError);
   onResultRef.current = onResult;
@@ -122,61 +121,6 @@ export function SocialAuthSection({
   const [googleTx, setGoogleTx] = useState<string | null>(null);
   const [googleFixtureToken, setGoogleFixtureToken] = useState("fixture-google:sub-demo:new-user@linketic.test");
   const [googleUnavailable, setGoogleUnavailable] = useState(false);
-
-  // 仅在启用 One Tap 且处于登录页时静默初始化浮窗（不挂载 renderButton iframe）
-  useEffect(() => {
-    if (!isLiveGoogle || !meta?.google_client_id || disabled || mode !== "login" || !meta.enable_google_onetap) {
-      return;
-    }
-    let cancelled = false;
-
-    const initOneTap = async () => {
-      try {
-        await loadGoogleGisScript();
-        if (cancelled || !window.google?.accounts?.id) return;
-        const started = await startSocialAuth("google", "login", returnPath || "/");
-        if (cancelled) return;
-        liveGoogleTxRef.current = { transaction: started.transaction, nonce: started.nonce ?? "" };
-        window.google.accounts.id.initialize({
-          client_id: meta.google_client_id as string,
-          nonce: started.nonce,
-          auto_select: false,
-          cancel_on_tap_outside: true,
-          prompt_parent_id: "lk-google-onetap-anchor",
-          callback: (resp) => {
-            if (!resp.credential) return;
-            const activeTx = liveGoogleTxRef.current;
-            if (!activeTx?.transaction) {
-              onErrorRef.current("Google 登录事务已失效，请点击 Google 登录按钮重试。");
-              return;
-            }
-            void (async () => {
-              onErrorRef.current(null);
-              setSubmittingGoogle(true);
-              try {
-                const result = await submitGoogleCredential(activeTx.transaction, resp.credential as string, "onetap");
-                liveGoogleTxRef.current = null;
-                await onResultRef.current(result);
-              } catch (err) {
-                liveGoogleTxRef.current = null;
-                onErrorRef.current(formatApiError(err));
-              } finally {
-                setSubmittingGoogle(false);
-              }
-            })();
-          },
-        });
-        window.google.accounts.id.prompt();
-      } catch {
-        // One Tap 属于静默增强通道，加载失败不阻断主动点击按钮或邮箱密码登录
-      }
-    };
-
-    void initOneTap();
-    return () => {
-      cancelled = true;
-    };
-  }, [isLiveGoogle, meta?.google_client_id, meta?.enable_google_onetap, disabled, mode, returnPath]);
 
   if (!showSocialSection) return null;
 
@@ -596,7 +540,7 @@ const AUTH_STAGE_COPY: Record<AuthStageMode, AuthStageCopy> = {
       { label: "安全变更", value: "全程审计" },
     ],
     footLeft: "支持两步验证与 10 组单次恢复码兜底",
-    footRight: "高危操作再验证",
+    footRight: "高危操作核验",
   },
   verify: {
     badge: "跨设备实时激活同步",
@@ -866,42 +810,40 @@ export function AuthLayout({
 
   return (
     <div className="lk-auth-shell">
-      <div id="lk-google-onetap-anchor" className="dash-onetap-anchor" />
       <SiteStatusBanners meta={meta} />
+      <header className="lk-auth-header">
+        <BrandMark href={webOrigin || "/login"} suffix="控制台" size="sm" />
+        <div className="lk-auth-header-actions">
+          {webOrigin ? (
+            <a
+              href={webOrigin}
+              className="lk-btn lk-btn-ghost lk-btn-sm hidden whitespace-nowrap no-underline sm:inline-flex"
+            >
+              返回官网
+            </a>
+          ) : null}
+          <ThemeToggle />
+          {navAction === "register" ? (
+            <Link
+              to="/register"
+              search={registerSearch as never}
+              className="lk-btn lk-btn-secondary lk-btn-sm whitespace-nowrap no-underline"
+            >
+              免费注册
+            </Link>
+          ) : navAction === "login" ? (
+            <Link
+              to="/login"
+              search={loginSearch as never}
+              className="lk-btn lk-btn-secondary lk-btn-sm whitespace-nowrap no-underline"
+            >
+              去登录
+            </Link>
+          ) : null}
+        </div>
+      </header>
       <div className="lk-auth-grid">
         <div className="lk-auth-left">
-          <header className="lk-auth-header">
-            <BrandMark href={webOrigin || "/login"} suffix="控制台" size="sm" />
-            <div className="lk-auth-header-actions">
-              {webOrigin ? (
-                <a
-                  href={webOrigin}
-                  className="lk-btn lk-btn-ghost lk-btn-sm hidden whitespace-nowrap no-underline sm:inline-flex"
-                >
-                  返回官网
-                </a>
-              ) : null}
-              <ThemeToggle />
-              {navAction === "register" ? (
-                <Link
-                  to="/register"
-                  search={registerSearch as never}
-                  className="lk-btn lk-btn-secondary lk-btn-sm whitespace-nowrap no-underline"
-                >
-                  免费注册
-                </Link>
-              ) : navAction === "login" ? (
-                <Link
-                  to="/login"
-                  search={loginSearch as never}
-                  className="lk-btn lk-btn-secondary lk-btn-sm whitespace-nowrap no-underline"
-                >
-                  去登录
-                </Link>
-              ) : null}
-            </div>
-          </header>
-
           <main className="lk-auth-main">
             <div className="lk-auth-form-col lk-fade-in">
               <header className="lk-auth-heading">
@@ -920,6 +862,76 @@ export function AuthLayout({
   );
 }
 
+const VALID_LOGIN_NEXT_STATES = new Set<LoginResult["next"]>([
+  "complete",
+  "mfa",
+  "verify_email",
+  "consent",
+  "link_required",
+  "supply_email",
+  "pending",
+  "closure_challenge",
+]);
+
+const CHALLENGE_REQUIRED_STATES = new Set<LoginResult["next"]>([
+  "mfa",
+  "consent",
+  "supply_email",
+  "closure_challenge",
+]);
+
+function decodeBase64UrlUtf8(encoded: string): string | null {
+  try {
+    const normalized = encoded.replace(/-/g, "+").replace(/_/g, "/");
+    const padLen = (4 - (normalized.length % 4)) % 4;
+    const padded = normalized + "=".repeat(padLen);
+    const binary = window.atob(padded);
+    const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+    return new TextDecoder("utf-8").decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 解析官网 One Tap 接力至登录页的 URL hash（#onetap=<base64url>）。
+ * 仅做纯解析，地址栏清理统一在 effect 中通过 history.replaceState 执行。
+ */
+function parseOneTapHandoffHash(): { hasHash: boolean; payload: LoginResult | null } {
+  if (typeof window === "undefined") return { hasHash: false, payload: null };
+  const hash = window.location.hash;
+  if (!hash || !hash.startsWith("#onetap=")) {
+    return { hasHash: false, payload: null };
+  }
+  const encoded = hash.slice("#onetap=".length).trim();
+  if (!encoded) return { hasHash: true, payload: null };
+  const jsonText = decodeBase64UrlUtf8(encoded);
+  if (!jsonText) return { hasHash: true, payload: null };
+  try {
+    const raw = JSON.parse(jsonText) as Partial<LoginResult> | null;
+    if (!raw || typeof raw !== "object" || typeof raw.next !== "string") {
+      return { hasHash: true, payload: null };
+    }
+    if (!VALID_LOGIN_NEXT_STATES.has(raw.next as LoginResult["next"])) {
+      return { hasHash: true, payload: null };
+    }
+    const next = raw.next as LoginResult["next"];
+    const challenge = typeof raw.challenge === "string" ? raw.challenge.trim() : "";
+    if (CHALLENGE_REQUIRED_STATES.has(next) && !challenge) {
+      return { hasHash: true, payload: null };
+    }
+    return {
+      hasHash: true,
+      payload: {
+        next,
+        ...(challenge ? { challenge } : {}),
+      },
+    };
+  } catch {
+    return { hasHash: true, payload: null };
+  }
+}
+
 export function LoginPage() {
   const search = useSearch({ from: "/login" }) as {
     handoff?: string;
@@ -932,6 +944,8 @@ export function LoginPage() {
   const emailInputRef = useRef<HTMLDivElement | null>(null);
   const passwordInputRef = useRef<HTMLDivElement | null>(null);
   const captchaInputRef = useRef<HTMLInputElement | null>(null);
+  const oneTapHandledRef = useRef(false);
+  const [oneTapInit] = useState(() => parseOneTapHandoffHash());
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -940,21 +954,37 @@ export function LoginPage() {
   const [captchaReady, setCaptchaReady] = useState(true);
   const [captchaRefreshKey, setCaptchaRefreshKey] = useState(0);
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() =>
+    oneTapInit.payload?.next === "verify_email"
+      ? "您的电子邮箱尚未完成验证，请先验证邮箱后再登录。"
+      : null,
+  );
+  const [notice, setNotice] = useState<string | null>(() => {
+    if (oneTapInit.payload?.next === "link_required") {
+      return "检测到已有同邮箱账号。为保护账号安全，系统不会自动合并；请先登录原账号，再前往「安全与登录」主动绑定。";
+    }
+    if (oneTapInit.payload?.next === "pending") {
+      return "账号正在等待审核或处理，请稍后重试。";
+    }
+    return null;
+  });
   const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string; captcha?: string }>({});
   const [captchaShakeKey, setCaptchaShakeKey] = useState(0);
 
   const safeNext = safeNextPath(search.next);
   const planIntent = readPlanIntentToken(search.plan_intent);
 
-  // 处理 LoginResult.next 多分支状态机
-  const [nextState, setNextState] = useState<LoginResult["next"] | null>(null);
-  const [challenge, setChallenge] = useState("");
+  // 处理 LoginResult.next 多分支状态机（支持官网 #onetap=<base64url> 首帧接力）
+  const [nextState, setNextState] = useState<LoginResult["next"] | null>(() =>
+    oneTapInit.payload && oneTapInit.payload.next !== "complete"
+      ? oneTapInit.payload.next
+      : null,
+  );
+  const [challenge, setChallenge] = useState(() => oneTapInit.payload?.challenge ?? "");
 
   // 已登录用户访问 /login 统一解析安全目标、待确认账单页（或无空间首页保留引用）
   useEffect(() => {
-    if (loading || !user || nextState) return;
+    if (loading || !user || nextState || oneTapInit.payload?.next === "complete") return;
     const dest = resolvePostAuthDestination({
       safeNext,
       planIntent,
@@ -988,7 +1018,19 @@ export function LoginPage() {
       search: dest.search as never,
       replace: true,
     });
-  }, [loading, user, workspaces, safeNext, planIntent, navigate, nextState]);
+  }, [loading, user, workspaces, safeNext, planIntent, navigate, nextState, oneTapInit.payload]);
+
+  // 立即清除地址栏中的 #onetap= hash，杜绝敏感 challenge 留在地址栏与历史记录
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (window.location.hash.startsWith("#onetap=")) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+    if (oneTapInit.payload?.next === "complete" && !oneTapHandledRef.current) {
+      oneTapHandledRef.current = true;
+      void completeAndRedirect();
+    }
+  });
 
   useEffect(() => {
     if (search.handoff?.trim()) {

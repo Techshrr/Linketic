@@ -1,5 +1,33 @@
 # 实施进度
 
+## 2026-12-30 · v1.5.0 全宽认证页眉、官网 Google One Tap、全站代码高亮、智能二次核验与十大节日/动效重塑（分支 `feat/v1.5.0-ux-motion-festivals-auth-overhaul`，Schema `v15`）
+
+基于 `main`（`ef5f7f65aa19637deb4a04ed11d750c51bd6a916`，Tag `v1.4.0`），`VERSION=1.5.0`，PostgreSQL `ExpectedSchema=15`（无新增数据库迁移，`v1.4.0 / v1.3.3 / v1.3.2 → v1.5.0` 可保留数据平滑升级）。
+
+- **全宽认证页眉与官网首页 Google One Tap 一键登录闭环**：
+  - 将 `.lk-auth-header` 提升为 `.lk-auth-shell` 直属 100% 全宽通栏页眉，覆盖登录、注册、找回/重置密码、邮箱验证及所有后续步骤视图；人机验证上方升级为统一 `.lk-field-label-row`（`安全验证 *` + 状态提示），Turnstile 启用 `size: "flexible"`，hCaptcha 居中柔槽，极验 v4 严格保持 `diffW === 0` 与 `product: "popup"`。
+  - 扩展 `SessionSyncCORS` 严格白名单 Credentials CORS 至 `/api/v1/auth/{session,bootstrap,social/start,google/credential}`（保留 `OriginCheck` + `CSRF` + `PreCookie` 并补齐单测）；官网首页挂载 `HomeGoogleOneTap`（支持即时刷态与 `#onetap=` URL fragment 接力登录页后续状态），登录页移除自动弹出 One Tap；运营后台 Google 配置区同时提供官网来源与控制台来源两个一键复制项。
+- **零依赖全站代码语法高亮**：
+  - 新增 `packages/ui/src/utils/syntaxHighlight.ts` 与 `<CodeBlock>` 组件（支持 `bash`/`curl`、`json`、`http`、`text`，内嵌 JSON 递归高亮与严格 XSS 转义）。
+  - 官网 `developers.astro`、`docs.astro`、`solutions/developers.astro` 构建期静态高亮，控制台 `DevelopersPage.tsx` 接入 `<CodeBlock>`，彻底告别纯黑代码块。
+- **智能 Step-Up 安全身份核验弹窗与 TOTP MFA 安全提醒体系**：
+  - 后端与前端全部去除「近期身份再验证」机翻腔，统一润色为「安全身份核验」（保留 `step_up_required` 错误码）；`StepUpDialog` 按账号真实能力 4 场景自适应（未开 MFA 隐藏 TOTP 选项并温和引导开启；已开 MFA 渲染分段双选且默认动态口令；无密码无 MFA 引导前往安全页）。
+  - 新增克制单行 `MfaSecurityNudge`（7 天可静默）、侧边栏「账号与安全」6px 琥珀提示点，以及 `SecurityPage` 顶部单层「账号安全体检」条与 `#mfa` 锚点定位。
+- **已登录态全站 CTA 联动、10 大震撼级节日大舞台与官网大厂动效升维**：
+  - 官网 `BaseLayout.astro`、`SiteHeader`、`HomeComposer`、`PricingCalculator` 与全部 10 个活动页接入 `useAuthSession` + `lk-auth-session-updated` 事件广播，已登录态绝不显示「登录控制台」/「免费注册」而直达工作空间/账单结算页。
+  - 10 大节日活动页升级为 Full-Bleed 沉浸式饱和大舞台、双层翻牌倒计时、`立省 ¥XXX / $XX` 标牌、专属动态矢量景深（新春宫灯、元旦星爆、618 能量脉冲、国庆晨曦金光、双十一水印扫光、黑五奢华聚光、Cyber Monday 电路矩阵、圣诞极光飘雪、周年星耀、限时电影聚光）及 1:1 同步骨架屏。
+  - 官网首页升级独立合成层极光动态光场、80ms 错峰入场、顶部 2px 阅读进度条、关键指标滚数、Spotlight 1px 光边、滑动胶囊切换及三大实时交互微演示（完整支持 `prefers-reduced-motion`）。
+- **独立四层实测验收（`qa-v150` 裁决：`GO`，2026-12-30，提交 `959e22b`，P0: 0 / P1: 0 / P2: 0）**：
+  - **层 1（隔离 PG 16 / Redis 7 / Mailpit，12/12 PASS，0 FAIL，0 SKIP）**：`001`–`015` 迁移至 `v15`、`qa/db-smoke.sql`、双次幂等 `cmd/seed`；改动 `.go` 文件 `gofmt -d` 洁净、`go vet ./...`、`go build ./...`；7 组重点 Go 单测与集成（`httpapi` 含 `TestSessionSyncCORSOneTapEndpoints`、`auth`、`staff`、`settings`、`billing`、`adapter/mail`、`messaging`，含 `TestMailTemplateQueueEvidence`）全 PASS；`qa/validate.py`（248 ops / 49 中文邮件）、`route_parity_check.mjs`（242/242）、`m0_static_audit.mjs`（0 findings）、`rights-inventory.py`、`v123-fe-remediation.mjs`（14/14）、`v127-patch.mjs --all` 全 PASS；21/21 份 `docs/operator/*.md` 同步至 `V1.5.0 / Schema v15`，手册回归 `10/10 PASS`。
+  - **层 2（真实 `core-api` + Playwright 实测，43/43 PASS，0 FAIL，0 SKIP）**：
+    - 全宽认证页眉 & 验证码（8/8）：`/login`、`/register`、`/forgot-password` 在 1440px/390px 下 `.lk-auth-header` 全宽等于 `window.innerWidth`，登录页无自动 One Tap 锚点，Turnstile（`size=flexible`, `diffW=0px`）与 GeeTest v4（`product=popup`, `diffW=0px`）对齐。
+    - 官网 Google One Tap 跨子域闭环（4/4）：4 端点 `OPTIONS` 预检回 `204` + 精确 `Allow-Origin` + `Allow-Credentials: true` 并拦截恶意 Origin；`#lk-web-onetap-anchor` `top=72px`，`complete` 即时刷新 `SiteHeader` 并弹轻提示条；`consent` 接力 `/login#onetap=` 清 hash 进入条款确认；已登录态不触发。
+    - 全站代码语法高亮（4/4）：`/developers`（106 toks/8 色）、`/docs`（65 toks/5 色）、`/solutions/developers`（44 toks/8 色）、控制台 `/w/team-a/developers`（77 toks/7 色）底色 `rgb(13, 17, 23)`，复制均切「已复制 ✓」。
+    - 已登录态 CTA 联动（7/7）：全部主按钮零「登录控制台/免费注册」并精准导向 `/w/team-a` 或 `/billing?promo=...`。
+    - 智能 Step-Up & MFA 提醒（4/4）：未开 MFA 隐藏 TOTP 选项并显示 `MfaSecurityNudge`（7 天静默持久）与琥珀点；开通 TOTP 后提醒消失、重触发 Step-Up 呈现分段双选（默认 `动态口令（推荐）`）并完成核验。
+    - 10 大节日大舞台 + 骨架屏（11/11）：全部 10 活动页 1440 亮/暗 + 390 零溢出零报错、4 翻牌 + 3 项立省标牌，对比度 `4.70`–`10.07`（全 `>= 4.5:1`）。
+    - 官网动效与后台（5/5）：`.hero-ambient-layer`、阅读进度条、`[data-lk-reveal]`、`[data-lk-count]`（`5 GB / 100,000 字 / 60 块 / 1,095 天 / 3 年`）、三大交互演示、`/status` 8 张 `.gatus-card` 正常，全程 `pageErrors=0, consoleErrors=0`。39 张高清截图已核验（临时 `lk-v150-*` 全销毁，4 个 `openforum-*` 保持 healthy）。
+
 ## 2026-12-30 · v1.4.0 全局大厂级 UI/UX 重塑、0ms 零闪烁品牌加载与十大节日专场重构（分支 `feat/v1.4.0-flagship-ui-ux-overhaul`，Schema `v15`）
 
 基于 `main`（`7e39f226b68ae2f55db070058a6136bc48a77d84`，Tag `v1.3.3`），`VERSION=1.4.0`，PostgreSQL `ExpectedSchema=15`（无新增数据库迁移，`v1.3.3 / v1.3.2 → v1.4.0` 可保留数据平滑升级）。

@@ -989,6 +989,7 @@ export function WorkspaceSettingsPage() {
 
       <StepUpDialog
         open={stepUpOpen}
+        reason="关闭空间或执行高权限空间变更前，请先确认本人身份。"
         onClose={() => {
           setStepUpOpen(false);
           setPendingAction(null);

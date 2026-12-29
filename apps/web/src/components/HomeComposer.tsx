@@ -711,8 +711,8 @@ export function HomeComposer({
                     >
                       重试交接
                     </Button>
-                    <a href={loginHref} className="lk-btn lk-btn-ghost lk-btn-sm">
-                      <span className="lk-btn-label">直接前往登录</span>
+                    <a href={isAuthenticated ? dashboardHref : loginHref} className="lk-btn lk-btn-ghost lk-btn-sm">
+                      <span className="lk-btn-label">{isAuthenticated ? "进入控制台" : "直接前往登录"}</span>
                     </a>
                   </div>
                 </div>
@@ -834,7 +834,13 @@ export function HomeComposer({
                 )}
               </Field>
               <div className="composer-actions-row">
-                <div className="live-bio-theme-switch" role="group" aria-label="切换手机预览主题">
+                <div
+                  className="live-bio-theme-switch"
+                  role="group"
+                  aria-label="切换手机预览主题"
+                  style={{ ["--seg-idx" as string]: bioPreviewTheme === "light" ? 0 : 1 }}
+                >
+                  <span className="live-bio-theme-thumb" aria-hidden="true" />
                   <button
                     type="button"
                     className="micro-demo-seg-btn"

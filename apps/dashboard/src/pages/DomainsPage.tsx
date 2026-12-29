@@ -757,7 +757,7 @@ export function DomainsPage() {
 
       <StepUpDialog
         open={stepUpOpen}
-        reason="解除自定义域名属于高影响操作，需近期身份验证。"
+        reason="解除自定义域名属于高影响操作，请先确认本人身份。"
         onClose={() => {
           setStepUpOpen(false);
           setPendingAction(null);

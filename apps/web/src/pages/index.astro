@@ -3,6 +3,7 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 import { HomeComposer } from "../components/HomeComposer";
 import { HomeFaq } from "../components/HomeFaq";
 import { HomeFeatureShowcase } from "../components/HomeFeatureShowcase";
+import { HomeGoogleOneTap } from "../components/HomeGoogleOneTap";
 import { Icon, type IconName } from "@linketic/ui";
 
 const explicitAppOrigin = (import.meta.env.PUBLIC_APP_ORIGIN || "").trim();
@@ -229,6 +230,14 @@ const ROLE_SCOPES = [
   { role: "成员", scope: "创建与管理" },
   { role: "只读", scope: "统计与审计" },
 ] as const;
+
+const TRUST_KPI_METRICS = [
+  { value: 5, suffix: " GB", display: "5 GB", label: "单文件分片直传上限" },
+  { value: 100000, suffix: " 字", display: "100,000 字", label: "单条加密文本容量" },
+  { value: 60, suffix: " 块", display: "60 块", label: "个人主页自由编排" },
+  { value: 1095, suffix: " 天", display: "1,095 天", label: "最长访问统计回溯" },
+  { value: 3, suffix: " 年", display: "3 年", label: "关键操作审计留存" },
+] as const;
 ---
 
 <BaseLayout
@@ -238,8 +247,16 @@ const ROLE_SCOPES = [
   heroOverDark={true}
   jsonLd={HOME_JSON_LD}
 >
+  <HomeGoogleOneTap client:load appOrigin={appOrigin} />
+
   {/* Section 1：首屏工作台与能力概览 */}
   <section class="hero-stage" aria-labelledby="hero-heading">
+    <div class="hero-ambient-layer" aria-hidden="true">
+      <span class="hero-orb hero-orb-1"></span>
+      <span class="hero-orb hero-orb-2"></span>
+      <span class="hero-orb hero-orb-3"></span>
+      <span class="hero-cursor-glow"></span>
+    </div>
     <div class="hero-beam-bg" aria-hidden="true"></div>
     <div class="hero-grid-bg" aria-hidden="true"></div>
 
@@ -460,6 +477,18 @@ const ROLE_SCOPES = [
   <section class="trust-section trust-obsidian" aria-labelledby="governance-heading">
     <div class="obsidian-beam" aria-hidden="true"></div>
     <div class="obsidian-grid" aria-hidden="true"></div>
+    <div class="site-container">
+      <dl class="trust-kpi-strip" aria-label="平台核心规格指标" data-lk-reveal>
+        {TRUST_KPI_METRICS.map((metric) => (
+          <div class="trust-kpi-item">
+            <dt class="trust-kpi-value lk-tabular" data-lk-count={String(metric.value)} data-lk-suffix={metric.suffix}>
+              {metric.display}
+            </dt>
+            <dd class="trust-kpi-label">{metric.label}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
     <div class="site-container trust-grid">
       <div class="arch-grid" data-lk-reveal>
         {ARCH_METRICS.map((item, idx) => (
@@ -493,7 +522,7 @@ const ROLE_SCOPES = [
           </div>
         </div>
         <div class="trust-cta-row">
-          <a href={registerHref} data-app-path="/register" class="lk-btn lk-btn-primary">
+          <a href={registerHref} data-app-path="/register" data-auth-cta data-authed-label="进入控制台" class="lk-btn lk-btn-primary">
             <span class="lk-btn-label">创建免费工作空间</span>
           </a>
           <a href="/solutions/teams" class="lk-btn trust-btn-dark">
@@ -526,7 +555,7 @@ const ROLE_SCOPES = [
           <h2 id="closing-cta-heading" class="lk-h1">把散落各处的分享收归清晰一处</h2>
           <p class="lk-lead">从一条可随时修改目标、核对用量与一键暂停的短链开始，按业务成长平滑扩展品牌域名、大文件交付与团队协作。</p>
           <div class="closing-cta-actions">
-            <a href={registerHref} data-app-path="/register" class="lk-btn lk-btn-primary lk-btn-lg">
+            <a href={registerHref} data-app-path="/register" data-auth-cta data-authed-label="进入控制台" class="lk-btn lk-btn-primary lk-btn-lg">
               <span class="lk-btn-label">免费创建工作空间</span>
             </a>
             <a href="/pricing" class="lk-btn closing-btn-outline lk-btn-lg">

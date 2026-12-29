@@ -205,6 +205,188 @@
     display: none;
   }
 
+  .dash-nav-alert-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    flex-shrink: 0;
+    border-radius: 999px;
+    background: var(--warn);
+  }
+
+  /* -------- MFA 安全防护单行提醒条（克制优雅、无多层套娃） -------- */
+  .dash-mfa-nudge {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--tone-amber-border);
+    background: var(--tone-amber-bg);
+    color: var(--fg);
+  }
+
+  .dash-mfa-nudge-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--warn) 14%, transparent);
+    color: var(--tone-amber-fg);
+  }
+
+  .dash-mfa-nudge-dismiss {
+    display: inline-flex;
+    align-items: center;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .dash-mfa-nudge-dismiss:hover {
+      background: color-mix(in srgb, var(--fg) 6%, transparent);
+      color: var(--fg);
+    }
+  }
+
+  /* -------- Step-Up 安全身份核验双选分段条与提示 -------- */
+  .dash-stepup-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+    padding: 4px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: var(--surface-subtle);
+  }
+
+  .dash-stepup-tab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 36px;
+    padding: 0 12px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      background-color 150ms var(--ease-out),
+      border-color 150ms var(--ease-out),
+      color 150ms var(--ease-out),
+      box-shadow 150ms var(--ease-out);
+  }
+
+  .dash-stepup-tab[data-active="true"] {
+    background: var(--surface);
+    border-color: var(--line);
+    color: var(--fg);
+    font-weight: 600;
+    box-shadow: var(--shadow-xs);
+  }
+
+  [data-theme="dark"] .dash-stepup-tab[data-active="true"] {
+    background: var(--surface-elevated);
+    border-color: var(--line-strong);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .dash-stepup-tab:hover:not([data-active="true"]):not(:disabled) {
+      color: var(--fg);
+    }
+  }
+
+  .dash-stepup-tab:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .dash-stepup-tip {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--surface-subtle);
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--muted);
+  }
+
+  /* -------- 账号安全体检单层横条（零多层卡片套娃） -------- */
+  .dash-health-strip {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    overflow: hidden;
+  }
+
+  [data-theme="dark"] .dash-health-strip {
+    background: var(--surface);
+  }
+
+  .dash-health-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 0;
+    padding: 14px 16px;
+    border-right: 1px solid var(--line);
+  }
+
+  .dash-health-item:last-child {
+    border-right: 0;
+  }
+
+  @media (max-width: 900px) {
+    .dash-health-strip {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .dash-health-item {
+      border-right: 0;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .dash-health-item:last-child {
+      border-bottom: 0;
+    }
+  }
+
+  .dash-section-anchor {
+    scroll-margin-top: 84px;
+    border-radius: 10px;
+    outline: none;
+    transition: background-color 320ms var(--ease-out), box-shadow 320ms var(--ease-out);
+  }
+
+  .dash-section-anchor[data-highlight="true"] {
+    background: color-mix(in srgb, var(--tone-amber-bg) 72%, transparent);
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--tone-amber-bg) 72%, transparent);
+  }
+
   .dash-nav-link svg {
     flex-shrink: 0;
   }
@@ -672,20 +854,6 @@
     transform: scale(0.97);
   }
 
-  .dash-onetap-anchor {
-    position: fixed;
-    top: 68px;
-    right: 20px;
-    z-index: 45;
-  }
-
-  @media (max-width: 639px) {
-    .dash-onetap-anchor {
-      top: 64px;
-      right: 12px;
-    }
-  }
-
   .dash-social-btn:disabled {
     opacity: 0.5;
     cursor: not-allowed;
@@ -852,7 +1020,10 @@
     .dash-quick-link,
     .dash-dropzone,
     .dash-kpi-card,
-    .dash-social-btn {
+    .dash-social-btn,
+    .dash-mfa-nudge-dismiss,
+    .dash-stepup-tab,
+    .dash-section-anchor {
       transition-property: color, background-color, border-color, opacity;
       transition-duration: 120ms;
     }
@@ -894,6 +1065,12 @@
       border-radius: 999px;
       background: var(--danger);
       box-shadow: 0 0 0 2px var(--shell-bg);
+    }
+
+    .dash-nav-badge-dot--amber {
+      width: 6px;
+      height: 6px;
+      background: var(--warn);
     }
 
     .dash-topbar {

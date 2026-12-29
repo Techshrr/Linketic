@@ -267,10 +267,18 @@ export function GeneralSettingsPage() {
   };
 
   const data = query.data;
-  const effectiveAppOrigin =
-    data?.runtime_origins?.app_origin?.trim() || getRuntimeConfig().appOrigin || "";
+  const effectiveWebOrigin = (
+    data?.runtime_origins?.web_origin?.trim() ||
+    getRuntimeConfig().webOrigin ||
+    ""
+  ).replace(/\/+$/, "");
+  const effectiveAppOrigin = (
+    data?.runtime_origins?.app_origin?.trim() ||
+    getRuntimeConfig().appOrigin ||
+    ""
+  ).replace(/\/+$/, "");
   const recommendedGithubCallback = effectiveAppOrigin
-    ? `${effectiveAppOrigin.replace(/\/+$/, "")}/auth/callback/github`
+    ? `${effectiveAppOrigin}/auth/callback/github`
     : "";
 
   return (
@@ -596,7 +604,7 @@ export function GeneralSettingsPage() {
                       <label className="adm-toggle-row cursor-pointer">
                         <div>
                           <div className="text-sm font-medium text-[var(--fg)]">启用 Google One Tap</div>
-                          <div className="text-xs text-[var(--muted)]">在支持的浏览器中提供快捷登录弹窗。</div>
+                          <div className="text-xs text-[var(--muted)]">开启后将在官网首页向未登录访客展示一键登录浮窗，请确保下方官网与控制台来源均已加入 Google 授权来源。</div>
                         </div>
                         <input type="checkbox" disabled={!canEdit} checked={googleOneTap} onChange={(e) => setGoogleOneTap(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[var(--brand)]" />
                       </label>
@@ -623,15 +631,27 @@ export function GeneralSettingsPage() {
                         )}
                       </Field>
                     </div>
-                    {effectiveAppOrigin ? (
-                      <div className="space-y-1.5 border-t border-[var(--line)] pt-3.5">
-                        <CopyField
-                          label="已获授权的 JavaScript 来源（Authorized JavaScript Origins）"
-                          value={effectiveAppOrigin}
-                          className="w-full"
-                        />
+                    {effectiveWebOrigin || effectiveAppOrigin ? (
+                      <div className="space-y-3 border-t border-[var(--line)] pt-3.5">
+                        <div className="text-xs font-medium text-[var(--fg)]">
+                          已获授权的 JavaScript 来源（Authorized JavaScript Origins）
+                        </div>
+                        {effectiveWebOrigin ? (
+                          <CopyField
+                            label="官网来源（用于官网首页 Google One Tap 一键登录）"
+                            value={effectiveWebOrigin}
+                            className="w-full"
+                          />
+                        ) : null}
+                        {effectiveAppOrigin ? (
+                          <CopyField
+                            label="控制台来源（用于登录/注册页 Google 授权）"
+                            value={effectiveAppOrigin}
+                            className="w-full"
+                          />
+                        ) : null}
                         <p className="text-xs text-[var(--muted)]">
-                          请在 Google Cloud Console 的「OAuth 2.0 客户端 ID」中填入以上完整来源地址（含协议、不含末尾斜杠），避免登录时报来源不匹配。
+                          请在 Google Cloud Console 的「OAuth 2.0 客户端 ID → 已获授权的 JavaScript 来源」中分别填入以上完整来源地址（含协议、不含末尾斜杠），避免跨子域一键登录或授权登录时报来源不匹配。
                         </p>
                       </div>
                     ) : null}

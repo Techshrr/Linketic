@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Alert, Button } from "@linketic/ui";
 import { resolveSafeAppOrigin } from "../lib/meta";
+import { getDashboardHref, useAuthSession } from "../lib/session";
 
 export interface PlanLimits {
   creations: number | null;
@@ -613,8 +614,16 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
     setEffectiveAppOrigin(resolveSafeAppOrigin(appOrigin));
   }, [appOrigin]);
 
+  const { session } = useAuthSession(effectiveAppOrigin);
+  const isAuthenticated = session.authenticated;
   const normalizedOrigin = effectiveAppOrigin.replace(/\/+$/, "");
   const loginHref = `${normalizedOrigin}/login`;
+  const dashboardHref = getDashboardHref(normalizedOrigin, session.default_workspace_slug);
+  const savedDashboardHref = savedIntent
+    ? session.default_workspace_slug?.trim()
+      ? `${normalizedOrigin}/w/${encodeURIComponent(session.default_workspace_slug.trim())}/billing?plan_intent=${encodeURIComponent(savedIntent.token)}`
+      : `${normalizedOrigin}/?plan_intent=${encodeURIComponent(savedIntent.token)}`
+    : dashboardHref;
   const savedLoginHref = savedIntent
     ? `${normalizedOrigin}/login?plan_intent=${encodeURIComponent(savedIntent.token)}`
     : loginHref;
@@ -801,12 +810,20 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
                 : "登录后需由空间所有者确认空间与最新核定价格及账单条款，不会自动扣款。"}
             </p>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <a href={savedLoginHref} className="lk-btn lk-btn-primary lk-btn-sm">
-                <span className="lk-btn-label">前往登录并确认空间</span>
-              </a>
-              <a href={savedRegisterHref} className="lk-btn lk-btn-secondary lk-btn-sm">
-                <span className="lk-btn-label">免费注册并继续</span>
-              </a>
+              {isAuthenticated ? (
+                <a href={savedDashboardHref} className="lk-btn lk-btn-primary lk-btn-sm">
+                  <span className="lk-btn-label">前往控制台确认方案</span>
+                </a>
+              ) : (
+                <>
+                  <a href={savedLoginHref} className="lk-btn lk-btn-primary lk-btn-sm">
+                    <span className="lk-btn-label">前往登录并确认空间</span>
+                  </a>
+                  <a href={savedRegisterHref} className="lk-btn lk-btn-secondary lk-btn-sm">
+                    <span className="lk-btn-label">免费注册并继续</span>
+                  </a>
+                </>
+              )}
               <Button variant="ghost" size="sm" onClick={() => setSavedIntent(null)}>
                 知道了
               </Button>
@@ -831,8 +848,10 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
               >
                 重试保存
               </Button>
-              <a href={loginHref} className="lk-btn lk-btn-secondary lk-btn-sm">
-                <span className="lk-btn-label">直接前往登录（登录后手动重选）</span>
+              <a href={isAuthenticated ? dashboardHref : loginHref} className="lk-btn lk-btn-secondary lk-btn-sm">
+                <span className="lk-btn-label">
+                  {isAuthenticated ? "直接前往控制台" : "直接前往登录（登录后手动重选）"}
+                </span>
               </a>
               <Button variant="ghost" size="sm" onClick={() => setSaveError(null)}>
                 关闭
@@ -925,9 +944,21 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
                     pending={savingPlanId === plan.id}
                     disabled={savingPlanId !== null && savingPlanId !== plan.id}
                     loadingLabel="正在保存选择…"
-                    onClick={() => void handleSelectPlan(plan)}
+                    onClick={() => {
+                      if (isAuthenticated && plan.tier === "free") {
+                        window.location.assign(dashboardHref);
+                        return;
+                      }
+                      void handleSelectPlan(plan);
+                    }}
                   >
-                    {meta.ctaLabel}
+                    {isAuthenticated
+                      ? plan.tier === "free"
+                        ? "进入控制台"
+                        : plan.tier === "enterprise"
+                          ? meta.ctaLabel
+                          : `前往控制台选购${meta.name}`
+                      : meta.ctaLabel}
                   </Button>
                 </div>
 
