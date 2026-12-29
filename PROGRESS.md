@@ -14,7 +14,10 @@
 - **后台/开关/探针/官网对齐**：
   - 修复 `/settings/plans` 白名单保存（去 `version`/`updated_at`）、`/settings/promos` 预览/复制链接改读 `runtime.webOrigin` 与保留 `theme` 及保留反馈提示；补齐 5 项功能开关后端强制守卫与缓存失效；升级客户列表/360° 真实统计与账单/开关游标分页；修正 RBAC 显隐与审计标签。
   - Docker `worker` 透传 `STATUS_PROBE_API_URL`/`EDGE_URL`、探针公网脱敏与环境变量回退、后台健康卡读取真实目标计数；官网修复 10 个活动页 `plan.limits` 真实配额渲染、失败重试态、状态页有效平均延迟与黑五浅色对比度/副按钮悬停。
-- **独立四层实测验收**：待 `qa-v132` 执行并补充实测结果。
+- **独立四层实测验收（`qa-v132` 裁决：`GO`，2026-12-29，提交 `cd8abd8`）**：
+  - **层 1（隔离 PG 16 / Redis 7 / Mailpit）**：完成 `001`–`015` 迁移（核验 `refunds.destination` CHECK、`idempotency_key`、`uq_refunds_idempotency_key`、`billing_checkout_sessions.invoice_id`）、`qa/db-smoke.sql`、双次幂等 `cmd/seed`；34 个改动 `.go` 文件 `gofmt -d` 0 差异、`go vet ./...`、`go build ./...`、10 个后端包测试全通过（`billing`/`moderation` 首轮因 UUIDv7 前缀冲突复跑通过）；`qa/validate.py`（248 ops / 49 中文邮件）、`route_parity_check.mjs`（242/242）、`m0_static_audit.mjs`（0 阻断）、三端 `typecheck`/`build`（36 页）、`v123-fe-remediation.mjs`（14/14）、`v127-patch.mjs --all`（36 页 390/1440）全通过。
+  - **层 2（真实 `core-api` + Playwright 17 项实测）**：GeeTest v4 四组（控制台/后台 × 1440/390）硬断言 `btnW=54px`、`widgetW=260px`、`overflowX=false`；关闭 `enable_login` 下 `/register` 与 `/forgot-password` 带 `?scene=` 正常渲染；脚本 abort 重试自动清理旧节点恢复；后台退出 → 不刷新重登（`logout=200/captchaAfter=200/relogin=200/csrf403s=0`）；`/settings/plans` 保存计费配置 `200`；`/settings/promos` 保存后 `theme` 非空且预览/复制指向官网域；`/users` 列表与 360° 真实统计及空间字段；`/invoices` `due_days` 上限 90；`/overview` 探针 `4 / 8` 与 Outbox 积压告警；控制台 `?promo=...&period=year&currency=USD` 预填、未勾抵扣显式传 `use_credit: false`、部分抵扣显实付差额；收据 `qty=3` 正确且暗色打印深字白底；黑五浅色 `.promo-save-pill` 对比度 `5.04`、专场配额 4 行非空、状态页未配置显 `—`。
+  - **收口 3 项非阻断 P2**：更新 `compliance/inventory.json` 中 `docker-compose.base.yml` LF 哈希并通过 `rights-inventory.py`；两处测试邮箱后缀改为 UUID 后 16 位避免前缀冲突；移除后台登录页第三方验证码加载完成即预置红字提示。临时 `lk-v132-*` 容器/网络已清理，4 个 `openforum-*` 持续 `healthy`。
 
 ## 2026-12-29 · v1.3.1 单活动直达链接、10 大专属视觉活动页与 5 项重大账务安全修复（分支 `fix/v1.3.1-promo-direct-and-festive-design`，Schema `v14`）
 

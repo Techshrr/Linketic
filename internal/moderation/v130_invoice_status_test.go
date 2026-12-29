@@ -102,7 +102,7 @@ func TestInvoiceLifecycleAndStatusProbeDB(t *testing.T) {
 
 	uid := id.NewV7()
 	wsID := id.NewV7()
-	sfx := uid.String()[:8]
+	sfx := strings.ReplaceAll(uid.String(), "-", "")[16:]
 	freePlanID := uuid.MustParse(billingFreePlanIDStr)
 
 	mustExec := func(sql string, args ...any) {

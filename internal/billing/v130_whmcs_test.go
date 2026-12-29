@@ -256,7 +256,7 @@ func TestCreditsConcurrencyReceiptAndFulfillDB(t *testing.T) {
 
 	uid := id.NewV7()
 	wsID := id.NewV7()
-	sfx := uid.String()[:8]
+	sfx := strings.ReplaceAll(uid.String(), "-", "")[16:]
 	freePlanID := uuid.MustParse(freePlanIDStr)
 	proPlanID := uuid.MustParse("00000000-0000-4000-8000-000000000053")
 

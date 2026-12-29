@@ -340,11 +340,7 @@ function StaffLoginPage() {
                   setCaptchaProvider(cfg.provider);
                   setCaptchaRequired(required);
                   setCaptchaConfigStatus("ready");
-                  if (required && cfg.provider !== "builtin") {
-                    setCaptchaError("请先完成人机验证。");
-                  } else {
-                    setCaptchaError(undefined);
-                  }
+                  setCaptchaError(undefined);
                 }}
                 onChange={(sub, ready) => {
                   setCaptchaSub(sub);
