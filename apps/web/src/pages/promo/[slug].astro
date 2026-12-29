@@ -1,5 +1,6 @@
 ---
 import BaseLayout from "../../layouts/BaseLayout.astro";
+import "../../styles/promo-status.css";
 import { PromoLanding } from "../../components/PromoLanding";
 import { PROMO_PRESETS, type PromoPresetMeta } from "../../lib/promos";
 
@@ -29,7 +30,7 @@ const appOrigin = explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:
     { name: preset.name, path: `/promo/${preset.slug}` },
   ]}
 >
-  <div class="site-container page-wide promo-page-wrap">
+  <div class="promo-page-shell">
     <PromoLanding client:load preset={preset} appOrigin={appOrigin} />
   </div>
 </BaseLayout>
