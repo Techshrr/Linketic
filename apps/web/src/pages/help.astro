@@ -74,7 +74,7 @@ const HELP_FAQ_LD = {
   <div class="site-container page-wide">
     <div class="page-hero">
       <h1>帮助中心</h1>
-      <p class="doc-lead" style="margin-bottom:0;text-wrap:balance;">
+      <p class="doc-lead" style="margin-bottom:0;">
         查阅 Linketic 的短链规范、安全审核、账号常见问题，以及联系支持与举报不当内容的入口。
       </p>
     </div>
@@ -178,47 +178,89 @@ const HELP_FAQ_LD = {
     <section id="account-faq" class="help-section" aria-labelledby="faq-heading">
       <h2 id="faq-heading">邮箱验证、密码找回与社交绑定</h2>
       <div class="help-faq">
-        <details class="help-faq-item">
-          <summary>为什么打开验证邮件链接后，还要再点击一次「确认验证邮箱」？</summary>
-          <div class="help-faq-body">
-            部分企业邮箱和安全网关会在用户打开前自动预取邮件中的链接。采用打开页面后由您主动点击确认按钮提交，可以避免一次性验证令牌被预取器误消费。
+        <div class="help-faq-item" data-help-faq-item data-open="true">
+          <h3 class="cream-faq-heading">
+            <button type="button" class="cream-faq-trigger" aria-expanded="true" aria-controls="help-faq-p1">
+              <span>为什么打开验证邮件链接后，还要再点击一次「确认验证邮箱」？</span>
+              <svg class="cream-faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+          </h3>
+          <div id="help-faq-p1" class="cream-faq-panel" data-open="true">
+            <div class="cream-faq-panel-inner">
+              <p>部分企业邮箱和安全网关会在用户打开前自动预取邮件中的链接。采用打开页面后由您主动点击确认按钮提交，可以避免一次性验证令牌被预取器误消费。</p>
+            </div>
           </div>
-        </details>
+        </div>
 
-        <details class="help-faq-item">
-          <summary>没收到验证邮件怎么办？</summary>
-          <div class="help-faq-body">
-            请先检查垃圾邮件或广告邮件文件夹。确认邮箱拼写无误后，可在验证页面点击「重新发送验证邮件」（每次重发间隔 60 秒）。重新发送后，此前同一用途的旧验证链接会自动失效。
+        <div class="help-faq-item" data-help-faq-item data-open="false">
+          <h3 class="cream-faq-heading">
+            <button type="button" class="cream-faq-trigger" aria-expanded="false" aria-controls="help-faq-p2">
+              <span>没收到验证邮件怎么办？</span>
+              <svg class="cream-faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+          </h3>
+          <div id="help-faq-p2" class="cream-faq-panel" data-open="false">
+            <div class="cream-faq-panel-inner">
+              <p>请先检查垃圾邮件或广告邮件文件夹。确认邮箱拼写无误后，可在验证页面点击「重新发送验证邮件」（每次重发间隔 60 秒）。重新发送后，此前同一用途的旧验证链接会自动失效。</p>
+            </div>
           </div>
-        </details>
+        </div>
 
-        <details class="help-faq-item">
-          <summary>忘记密码如何找回？重置后旧设备会退出吗？</summary>
-          <div class="help-faq-body">
-            请在登录页点击「忘记密码」并输入注册邮箱。为保护账号隐私，系统对所有邮箱展示相同的提交提示。若该邮箱已验证且设置了口令，会收到 20 分钟有效的单次重置链接；完成重置后，所有旧登录会话将立即失效，已启用的双重验证会继续保留。
+        <div class="help-faq-item" data-help-faq-item data-open="false">
+          <h3 class="cream-faq-heading">
+            <button type="button" class="cream-faq-trigger" aria-expanded="false" aria-controls="help-faq-p3">
+              <span>忘记密码如何找回？重置后旧设备会退出吗？</span>
+              <svg class="cream-faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+          </h3>
+          <div id="help-faq-p3" class="cream-faq-panel" data-open="false">
+            <div class="cream-faq-panel-inner">
+              <p>请在登录页点击「忘记密码」并输入注册邮箱。为保护账号隐私，系统对所有邮箱展示相同的提交提示。若该邮箱已验证且设置了口令，会收到 20 分钟有效的单次重置链接；完成重置后，所有旧登录会话将立即失效，已启用的双重验证会继续保留。</p>
+            </div>
           </div>
-        </details>
+        </div>
 
-        <details class="help-faq-item">
-          <summary>使用 Google 或 GitHub 登录时提示需要关联已有账号？</summary>
-          <div class="help-faq-body">
-            如果第三方账号的邮箱与已有账号相同，出于安全原因系统不会自动合并两个账号。请先使用原有的登录方式进入账号，再前往「账号安全」中主动完成第三方身份绑定。
+        <div class="help-faq-item" data-help-faq-item data-open="false">
+          <h3 class="cream-faq-heading">
+            <button type="button" class="cream-faq-trigger" aria-expanded="false" aria-controls="help-faq-p4">
+              <span>使用 Google 或 GitHub 登录时提示需要关联已有账号？</span>
+              <svg class="cream-faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+          </h3>
+          <div id="help-faq-p4" class="cream-faq-panel" data-open="false">
+            <div class="cream-faq-panel-inner">
+              <p>如果第三方账号的邮箱与已有账号相同，出于安全原因系统不会自动合并两个账号。请先使用原有的登录方式进入账号，再前往「账号安全」中主动完成第三方身份绑定。</p>
+            </div>
           </div>
-        </details>
+        </div>
 
-        <details class="help-faq-item">
-          <summary>为什么无法解绑某个登录方式？</summary>
-          <div class="help-faq-body">
-            系统要求每个账号至少保留一种可用的主登录方式（口令或已绑定的第三方账号）。双重验证（例如动态口令）属于二次校验，不作为独立主登录方式计算；如需解绑现有方式，请先增设口令或绑定其他可用方式。
+        <div class="help-faq-item" data-help-faq-item data-open="false">
+          <h3 class="cream-faq-heading">
+            <button type="button" class="cream-faq-trigger" aria-expanded="false" aria-controls="help-faq-p5">
+              <span>为什么无法解绑某个登录方式？</span>
+              <svg class="cream-faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+          </h3>
+          <div id="help-faq-p5" class="cream-faq-panel" data-open="false">
+            <div class="cream-faq-panel-inner">
+              <p>系统要求每个账号至少保留一种可用的主登录方式（口令或已绑定的第三方账号）。双重验证（例如动态口令）属于二次校验，不作为独立主登录方式计算；如需解绑现有方式，请先增设口令或绑定其他可用方式。</p>
+            </div>
           </div>
-        </details>
+        </div>
 
-        <details class="help-faq-item">
-          <summary>如何导出我的个人数据？</summary>
-          <div class="help-faq-body">
-            请登录控制台前往「隐私与注销」（<code>/account/privacy</code>）发起个人数据自助导出（需完成近期身份验证）。系统会异步打包本人档案、验证状态、安全活动摘要、同意记录、可见个人空间资源元数据、工单与账单摘要（UTF-8 JSON，不含他人与团队私有数据、密钥或原始上传文件）。默认每日可申请 1 次、有效期 24 小时，失败后可重试且不永久锁定。导出完成后仅发送站内入口通知（不含附件或直链）。若当前环境未配置私有导出存储或需额外协助，也可前往<a href={ticketsHref} data-app-path="/tickets">「工单中心」</a>提交人工办理申请。
+        <div class="help-faq-item" data-help-faq-item data-open="false">
+          <h3 class="cream-faq-heading">
+            <button type="button" class="cream-faq-trigger" aria-expanded="false" aria-controls="help-faq-p6">
+              <span>如何导出我的个人数据？</span>
+              <svg class="cream-faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+          </h3>
+          <div id="help-faq-p6" class="cream-faq-panel" data-open="false">
+            <div class="cream-faq-panel-inner">
+              <p>请登录控制台前往「隐私与注销」（<code>/account/privacy</code>）发起个人数据自助导出（需完成近期身份验证）。系统会异步打包本人档案、验证状态、安全活动摘要、同意记录、可见个人空间资源元数据、工单与账单摘要（UTF-8 JSON，不含他人与团队私有数据、密钥或原始上传文件）。默认每日可申请 1 次、有效期 24 小时，失败后可重试且不永久锁定。导出完成后仅发送站内入口通知（不含附件或直链）。若当前环境未配置私有导出存储或需额外协助，也可前往<a href={ticketsHref} data-app-path="/tickets">「工单中心」</a>提交人工办理申请。</p>
+            </div>
           </div>
-        </details>
+        </div>
       </div>
     </section>
 
@@ -233,13 +275,13 @@ const HELP_FAQ_LD = {
           遇到账号、账单、域名接入、接口调用或功能故障时，请在控制台提交服务工单，支持追踪受理、回复与结单状态。
         </p>
         <p class="ticket-guide-note">
-          安全说明：提交工单时系统将自动记录当前客户端 IP 以便安全排查与风控核验，并通过事务邮件同步受理、客服回复与结单通知。
+          提交工单后将通过邮件同步受理与回复进度；为保障安全，系统仅保留必要的请求来源记录。
         </p>
         <div class="ticket-guide-actions">
           <a href={ticketsHref} data-app-path="/tickets" class="lk-btn lk-btn-primary">
             <span class="lk-btn-label">前往控制台提交工单</span>
           </a>
-          <a href="/contact" class="lk-btn lk-btn-secondary">联系方式说明</a>
+          <a href="/contact" class="lk-btn lk-btn-secondary"><span class="lk-btn-label">联系方式说明</span></a>
         </div>
       </div>
 
@@ -249,11 +291,24 @@ const HELP_FAQ_LD = {
         </p>
         <div style="display:flex;gap:12px;flex-wrap:wrap;">
           <a href="/abuse" class="lk-btn lk-btn-secondary"><span class="lk-btn-label">举报不当内容</span></a>
-          <a href="/status" class="lk-btn lk-btn-ghost">查看服务状态</a>
+          <a href="/status" class="lk-btn lk-btn-ghost"><span class="lk-btn-label">查看服务状态</span></a>
         </div>
       </div>
     </section>
       </div>
     </div>
   </div>
+  <script>
+    document.querySelectorAll<HTMLElement>("[data-help-faq-item]").forEach((item) => {
+      const btn = item.querySelector<HTMLButtonElement>("button.cream-faq-trigger");
+      const panel = item.querySelector<HTMLElement>(".cream-faq-panel");
+      if (!btn || !panel) return;
+      btn.addEventListener("click", () => {
+        const nextOpen = item.dataset.open !== "true";
+        item.dataset.open = nextOpen ? "true" : "false";
+        panel.dataset.open = nextOpen ? "true" : "false";
+        btn.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+      });
+    });
+  </script>
 </BaseLayout>

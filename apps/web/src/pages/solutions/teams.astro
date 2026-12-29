@@ -43,10 +43,21 @@ const appOrigin = explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:
     </div>
 
     <div class="doc-card" data-lk-reveal>
-      <h2 style="margin:0;font-size:18px;">典型团队配置建议</h2>
-      <p style="margin:0;font-size:14px;color:var(--muted);line-height:1.7;">
-        推荐组合：品牌独立短域名 + 文件夹分渠道管理 + 到期备用跳转页 + 团队成员分级授权。注册登录后前往控制台「短链接」、「全部资源」与「团队成员」即可快速上手。
-      </p>
+      <h2 style="margin:0;font-size:18px;">推荐团队配置</h2>
+      <div class="solution-config-grid">
+        <div class="solution-config-item">
+          <strong>品牌域名</strong>
+          <span>绑定独立短域名（如 go.yourbrand.com），自动签发 HTTPS</span>
+        </div>
+        <div class="solution-config-item">
+          <strong>资产分组</strong>
+          <span>按活动、季度与渠道建立目录，设置到期备用跳转页</span>
+        </div>
+        <div class="solution-config-item">
+          <strong>成员权限</strong>
+          <span>区分所有者、管理员、成员与只读 4 类角色并保留审计日志</span>
+        </div>
+      </div>
       <div style="display:flex;gap:12px;flex-wrap:wrap;">
         <a href={`${appOrigin.replace(/\/$/, "")}/register`} data-app-path="/register" class="lk-btn lk-btn-primary"><span class="lk-btn-label">创建团队空间</span></a>
         <a href="/pricing" class="lk-btn lk-btn-secondary"><span class="lk-btn-label">查看席位与配额</span></a>

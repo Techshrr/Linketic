@@ -604,23 +604,23 @@ export function UpgradeSettingsPage() {
         </div>
       ) : (
         <div className="space-y-5">
-          {/* 顶部版本健康栏 */}
-          <section className="adm-panel grid grid-cols-1 gap-4 p-5 sm:grid-cols-2 lg:grid-cols-5">
-            <div className="space-y-1">
+          {/* 顶部版本健康栏（与 KpiStripSkeleton cols={5} 1:1 对齐） */}
+          <section className="lk-kpi-strip" data-cols="5" aria-label="系统版本与健康摘要">
+            <div className="lk-kpi-cell space-y-1">
               <div className="text-xs text-[var(--muted)]">当前运行版本</div>
               <div className="lk-mono text-base font-semibold text-[var(--fg)]">{data.version}</div>
-              <div className="lk-mono text-xs text-[var(--muted)]">
+              <div className="lk-mono truncate text-xs text-[var(--muted)]">
                 Commit {data.commit || "local"}{data.build_time ? ` · ${data.build_time}` : ""}
               </div>
             </div>
-            <div className="space-y-1">
+            <div className="lk-kpi-cell space-y-1">
               <div className="text-xs text-[var(--muted)]">运行平台</div>
               <div className="lk-mono text-sm font-semibold text-[var(--fg)]">{data.os} / {data.arch}</div>
               <div className="text-xs text-[var(--muted)]">通道：{data.upgrade_config.channel === "beta" ? "测试版" : "稳定版"}</div>
             </div>
-            <div className="space-y-1">
+            <div className="lk-kpi-cell space-y-1">
               <div className="text-xs text-[var(--muted)]">数据库 Schema</div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="lk-tabular lk-mono text-sm font-semibold text-[var(--fg)]">
                   v{data.db_schema_applied} / v{data.db_schema_expected}
                 </span>
@@ -631,14 +631,14 @@ export function UpgradeSettingsPage() {
               </div>
               <div className="text-xs text-[var(--muted)]">增量迁移版本核对</div>
             </div>
-            <div className="space-y-1">
+            <div className="lk-kpi-cell space-y-1">
               <div className="text-xs text-[var(--muted)]">升级目录剩余空间</div>
               <div className="lk-tabular text-sm font-semibold text-[var(--fg)]">
                 {data.disk_free_bytes > 0 ? formatBytes(data.disk_free_bytes) : "跨平台跳过"}
               </div>
               <div className="text-xs text-[var(--muted)]">要求至少保留 512 MB</div>
             </div>
-            <div className="space-y-1">
+            <div className="lk-kpi-cell space-y-1">
               <div className="text-xs text-[var(--muted)]">原子升级助手</div>
               <StatusBadge
                 tone={isDockerMode ? "warn" : data.helper_configured ? "ok" : "warn"}
@@ -888,7 +888,7 @@ export function UpgradeSettingsPage() {
                     )}
 
                     {isDockerMode ? (
-                      <div className="space-y-3 rounded-[10px] border border-[var(--line)] bg-[var(--surface-subtle)] p-4">
+                      <div className="space-y-3 border-t border-[var(--line)] pt-4">
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div className="space-y-0.5">
                             <h3 className="text-sm font-semibold text-[var(--fg)]">
@@ -930,9 +930,11 @@ export function UpgradeSettingsPage() {
                           </Button>
                         </div>
 
-                        <pre className="lk-mono max-h-56 overflow-x-auto overflow-y-auto rounded-[8px] border border-[var(--line)] bg-[var(--surface)] p-3.5 text-xs leading-relaxed text-[var(--fg)]">
-                          {currentDockerCmd}
-                        </pre>
+                        <div className="adm-code-scroll-wrap">
+                          <pre className="lk-mono max-h-56 overflow-x-auto overflow-y-auto rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] p-3.5 pr-8 text-xs leading-relaxed text-[var(--fg)]">
+                            {currentDockerCmd}
+                          </pre>
+                        </div>
                         <p className="text-[11.5px] text-[var(--muted)]">
                           {DOCKER_TAB_LABELS.find((t) => t.key === dockerTab)?.hint}。执行前请确认当前路径与 <code className="lk-mono">docker-compose.yml</code> 位置一致。
                         </p>

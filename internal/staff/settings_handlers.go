@@ -619,27 +619,102 @@ func (s *Service) HandlePreviewMailTemplate(w http.ResponseWriter, r *http.Reque
 	for _, v := range tpl.Variables {
 		switch v {
 		case "ticket_no":
-			vars[v] = "LK-20261226-DEMO88"
+			vars[v] = "LK-20261229-8042"
+		case "title":
+			vars[v] = "自定义域名证书续期咨询"
+		case "reply_preview":
+			vars[v] = "我们已核对您的解析记录，CNAME 指向正确，证书预计将在 15 分钟内完成签发。"
+		case "status_label":
+			vars[v] = "已解决"
+		case "action_hint":
+			vars[v] = "如问题已解决，您可在工单详情页确认关闭；如需补充信息，直接回复即可。"
+		case "inactive_days":
+			vars[v] = "7"
 		case "created_ip":
 			vars[v] = "203.0.113.42"
 		case "expires", "time":
-			vars[v] = "2026-12-27 12:00 UTC"
+			vars[v] = "2026-12-30 12:00 UTC"
+		case "due_date":
+			vars[v] = "2027-01-05"
 		case "amount":
 			vars[v] = "¥129.00"
+		case "balance":
+			vars[v] = "¥300.00"
+		case "change":
+			vars[v] = "+¥50.00"
+		case "invoice_no":
+			vars[v] = "INV-202612-0042"
+		case "summary":
+			vars[v] = "专业版月度订阅（2026-12）"
+		case "ref":
+			vars[v] = "REF-20261229-9A2C"
+		case "reason":
+			vars[v] = "年度回馈账户赠金发放"
+		case "result":
+			vars[v] = "申诉通过，已恢复访问"
 		case "brand":
 			vars[v] = cat.Brand
 		case "host":
 			vars[v] = "go.example.com"
 		case "percent":
 			vars[v] = "80%"
+		case "metric":
+			vars[v] = "月度短链创建额度"
+		case "plan":
+			vars[v] = "专业版"
+		case "space":
+			vars[v] = "示例团队空间"
+		case "inviter":
+			vars[v] = "林默"
+		case "role":
+			vars[v] = "管理员"
+		case "provider":
+			vars[v] = "GitHub"
+		case "device":
+			vars[v] = "macOS · Chrome 131 · 中国上海"
+		case "document":
+			vars[v] = "隐私政策"
 		default:
 			vars[v] = "示例内容"
 		}
 	}
+	actionPath := "/tickets"
+	switch tpl.Action {
+	case "verify":
+		actionPath = "/verify-email?token=preview"
+	case "reset":
+		actionPath = "/reset-password?token=preview"
+	case "login":
+		actionPath = "/login"
+	case "security":
+		actionPath = "/settings/security"
+	case "library":
+		actionPath = "/library"
+	case "invite":
+		actionPath = "/invite?token=preview"
+	case "team":
+		actionPath = "/team"
+	case "domains":
+		actionPath = "/domains"
+	case "billing":
+		actionPath = "/billing"
+	case "appeal", "report":
+		actionPath = "/safety"
+	case "privacy":
+		actionPath = "/settings/privacy"
+	case "support", "tickets":
+		actionPath = "/tickets"
+	case "legal":
+		actionPath = "/settings/privacy"
+	}
+	actionURL := strings.TrimRight(s.Config.AppOrigin, "/") + actionPath
+	if tpl.Action == "legal" {
+		actionURL = strings.TrimRight(s.Config.WebOrigin, "/") + "/legal/privacy"
+	}
 	rendered, err := cat.Render(mail.Message{
 		TemplateKey: key,
 		To:          "preview@example.org",
-		ActionURL:   strings.TrimRight(s.Config.AppOrigin, "/") + "/tickets",
+		ActionURL:   actionURL,
 		Vars:        vars,
 	})
 	if err != nil {

@@ -1423,7 +1423,7 @@ export function PaymentsSettingsPage() {
                         value={billingMode}
                         onChange={(e) => setBillingMode(e.target.value as BillingModeValue)}
                       >
-                        <option value="live">正式收款（按下方已启用渠道独立生效）</option>
+                        <option value="live">正式收款（按已启用渠道）</option>
                         <option value="sandbox">沙箱模拟（仅本地开发测试）</option>
                         {billingMode === "fixture" ? <option value="fixture">本地开发模拟</option> : null}
                         <option value="disabled">暂停收款</option>
@@ -1446,12 +1446,12 @@ export function PaymentsSettingsPage() {
                 </label>
               </div>
 
-              {/* ① 支付宝（电脑网站支付 · RSA2 原生直连） */}
+              {/* 支付宝（电脑网站支付 · RSA2） */}
               <div className="space-y-4 p-6">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <h2 className="text-sm font-semibold text-[var(--fg)]">
-                      ① 支付宝（电脑网站支付 · RSA2 原生直连）
+                      支付宝（电脑网站支付 · RSA2）
                     </h2>
                     <StatusBadge tone={alipayStatus.tone} label={alipayStatus.label} />
                   </div>
@@ -1555,12 +1555,12 @@ export function PaymentsSettingsPage() {
                 ) : null}
               </div>
 
-              {/* ② 微信支付（v3 Native 扫码 · 原生直连） */}
+              {/* 微信支付（v3 Native 扫码） */}
               <div className="space-y-4 p-6">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <h2 className="text-sm font-semibold text-[var(--fg)]">
-                      ② 微信支付（v3 Native 扫码 · 原生直连）
+                      微信支付（v3 Native 扫码）
                     </h2>
                     <StatusBadge tone={wechatStatus.tone} label={wechatStatus.label} />
                   </div>
@@ -1727,12 +1727,12 @@ export function PaymentsSettingsPage() {
                 ) : null}
               </div>
 
-              {/* ③ Stripe（海外可选渠道） */}
+              {/* Stripe（海外支付） */}
               <div className="space-y-4 p-6">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <h2 className="text-sm font-semibold text-[var(--fg)]">
-                      ③ Stripe（海外可选渠道）
+                      Stripe（海外支付）
                     </h2>
                     <StatusBadge tone={stripeStatus.tone} label={stripeStatus.label} />
                   </div>
@@ -1852,12 +1852,21 @@ export function PaymentsSettingsPage() {
               <section className="adm-panel min-w-0 space-y-3 p-6">
                 <h2 className="text-sm font-semibold text-[var(--fg)]">回调与异步通知地址</h2>
                 {data.alipay_notify_url ? (
-                  <CopyField label="支付宝异步通知地址" value={data.alipay_notify_url} className="w-full" />
+                  <div className="space-y-1">
+                    <CopyField label="支付宝异步通知地址" value={data.alipay_notify_url} className="w-full" />
+                    <p className="adm-url-block text-[var(--muted)]">{data.alipay_notify_url}</p>
+                  </div>
                 ) : null}
                 {data.wechat_notify_url ? (
-                  <CopyField label="微信支付 v3 回调地址" value={data.wechat_notify_url} className="w-full" />
+                  <div className="space-y-1">
+                    <CopyField label="微信支付 v3 回调地址" value={data.wechat_notify_url} className="w-full" />
+                    <p className="adm-url-block text-[var(--muted)]">{data.wechat_notify_url}</p>
+                  </div>
                 ) : null}
-                <CopyField label="Stripe Webhook Endpoint" value={data.webhook_url} className="w-full" />
+                <div className="space-y-1">
+                  <CopyField label="Stripe Webhook Endpoint" value={data.webhook_url} className="w-full" />
+                  <p className="adm-url-block text-[var(--muted)]">{data.webhook_url}</p>
+                </div>
                 <p className="text-xs leading-relaxed text-[var(--muted)]">
                   请在对应支付平台控制台登记以上 HTTPS 回调地址，并确保密钥与签名公钥已完整保存。
                 </p>

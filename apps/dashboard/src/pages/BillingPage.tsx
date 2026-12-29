@@ -1221,12 +1221,6 @@ export function BillingPage() {
   return (
     <DashboardShell title="套餐与账单" subtitle={billingSubtitle}>
       <div className="space-y-6">
-        {!isLiveBilling && !isCheckoutDisabled ? (
-          <p className="text-xs text-[var(--muted)]">
-            当前为本地沙箱计费模式，不会产生真实信用卡、支付宝或微信支付扣款。
-          </p>
-        ) : null}
-
         {planIntentBanner}
 
         {/* 活动横幅（URL 带 ?promo=<slug>） */}
@@ -1403,8 +1397,8 @@ export function BillingPage() {
                 </div>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="dash-subpanel flex items-center justify-between gap-3 p-4">
+              <div className="grid gap-4 border-t border-[var(--line)] pt-4 sm:grid-cols-2 sm:divide-x sm:divide-[var(--line)]">
+                <div className="flex items-center justify-between gap-3">
                   <div>
                     <div className="text-xs text-[var(--muted)]">人民币余额（CNY）</div>
                     <div className="lk-tabular mt-1 text-2xl font-semibold tracking-tight text-[var(--fg)]">
@@ -1413,7 +1407,7 @@ export function BillingPage() {
                   </div>
                   <StatusBadge tone="neutral" dot={false} label="CNY" />
                 </div>
-                <div className="dash-subpanel flex items-center justify-between gap-3 p-4">
+                <div className="flex items-center justify-between gap-3 sm:pl-4">
                   <div>
                     <div className="text-xs text-[var(--muted)]">美元余额（USD）</div>
                     <div className="lk-tabular mt-1 text-2xl font-semibold tracking-tight text-[var(--fg)]">
@@ -1431,7 +1425,7 @@ export function BillingPage() {
               ) : null}
 
               {topupOpen && topupEnabled ? (
-                <form className="dash-subpanel space-y-4 p-4" onSubmit={handleTopupSubmit}>
+                <form className="space-y-4 border-t border-[var(--line)] pt-4" onSubmit={handleTopupSubmit}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-sm font-semibold text-[var(--fg)]">在线充值余额</h3>
                     <div className="flex flex-wrap gap-1.5">
@@ -2276,7 +2270,7 @@ export function BillingPage() {
                             : formatDateTime(inv.created_at);
                         return (
                           <tr key={inv.id}>
-                            <td className="lk-mono text-xs font-medium text-[var(--fg)]">
+                            <td className="lk-mono whitespace-nowrap text-xs font-medium text-[var(--fg)]">
                               {inv.invoice_no || inv.id}
                             </td>
                             <td className="whitespace-nowrap text-xs text-[var(--muted)]">
@@ -2361,8 +2355,8 @@ export function BillingPage() {
               )}
             </section>
 
-            {/* 申请退款 */}
-            {(currentTier !== "free") || invoices.length > 0 ? (
+            {/* 申请退款（仅在选中账单后按需展示，避免常驻空表单） */}
+            {refundInvoiceId.trim() ? (
               <section ref={refundSectionRef} className="dash-panel space-y-4 p-6">
                 <h2 className="text-base font-semibold text-[var(--fg)]">申请退款</h2>
                 <p className="text-xs text-[var(--muted)]">

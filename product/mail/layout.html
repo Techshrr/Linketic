@@ -11,82 +11,75 @@
     :root { color-scheme: light dark; supported-color-schemes: light dark; }
     body, table, td, p, a, h1 { -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
     table, td { mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
+    .lk-logo-dark { display: none !important; }
     @media (max-width: 600px) {
-      .lk-wrap { padding: 20px 12px !important; }
-      .lk-pad { padding: 28px 22px 24px 22px !important; }
-      .lk-foot-pad { padding: 18px 22px 22px 22px !important; }
-      .lk-title { font-size: 20px !important; }
-      .lk-btn-link { display: block !important; text-align: center !important; }
+      .lk-wrap { padding: 16px 12px !important; }
+      .lk-pad { padding: 24px 20px 22px 20px !important; }
+      .lk-foot-pad { padding: 18px 20px 20px 20px !important; }
+      .lk-title { font-size: 19px !important; }
+      .lk-btn-wrap, .lk-btn { width: 100% !important; }
+      .lk-btn-link { display: block !important; width: 100% !important; box-sizing: border-box !important; padding: 14px 20px !important; text-align: center !important; }
     }
     @media (prefers-color-scheme: dark) {
       .lk-body { background-color: #09090b !important; color: #fafafa !important; }
       .lk-card { background-color: #111113 !important; border-color: #27272a !important; }
-      .lk-accent-bar { background-color: #3b82f6 !important; }
       .lk-header-cell { border-bottom-color: #27272a !important; }
       .lk-brand { color: #fafafa !important; }
-      .lk-brand-glyph { stroke: #60a5fa !important; }
+      .lk-logo-light { display: none !important; }
+      .lk-logo-dark { display: block !important; }
+      .lk-logo-light-only { background-color: #ffffff !important; padding: 4px 8px !important; border-radius: 6px !important; }
+      .lk-logo-dark-only { background-color: transparent !important; padding: 0 !important; }
       .lk-kind-label { color: #a1a1aa !important; }
       .lk-title { color: #fafafa !important; }
       .lk-text { color: #d4d4d8 !important; }
-      .lk-btn { background-color: #3b82f6 !important; border-color: #60a5fa !important; }
-      .lk-btn-link { background-color: #3b82f6 !important; color: #ffffff !important; }
-      .lk-fallback-card { background-color: #18181b !important; border-color: #27272a !important; }
+      .lk-btn { background-color: #2563eb !important; }
+      .lk-btn-link { background-color: #2563eb !important; color: #ffffff !important; }
+      .lk-fallback { border-top-color: #27272a !important; }
       .lk-fallback-heading { color: #a1a1aa !important; }
-      .lk-fallback-link { color: #93c5fd !important; }
-      .lk-footer-wrap { background-color: #0d0d0f !important; border-top-color: #27272a !important; }
-      .lk-footer { color: #a1a1aa !important; }
-      .lk-footer-link { color: #e4e4e7 !important; }
+      .lk-fallback-link { color: #a1a1aa !important; }
+      .lk-footer-wrap { border-top-color: #27272a !important; }
+      .lk-footer-link { color: #d4d4d8 !important; }
       .lk-footer-muted { color: #a1a1aa !important; }
     }
     [data-ogsc] .lk-body { background-color: #09090b !important; color: #fafafa !important; }
     [data-ogsc] .lk-card { background-color: #111113 !important; border-color: #27272a !important; }
-    [data-ogsc] .lk-accent-bar { background-color: #3b82f6 !important; }
     [data-ogsc] .lk-header-cell { border-bottom-color: #27272a !important; }
-    [data-ogsc] .lk-brand,
+    [data-ogsc] .lk-brand { color: #fafafa !important; }
+    [data-ogsc] .lk-logo-light { display: none !important; }
+    [data-ogsc] .lk-logo-dark { display: block !important; }
+    [data-ogsc] .lk-logo-light-only { background-color: #ffffff !important; padding: 4px 8px !important; border-radius: 6px !important; }
+    [data-ogsc] .lk-logo-dark-only { background-color: transparent !important; padding: 0 !important; }
+    [data-ogsc] .lk-kind-label { color: #a1a1aa !important; }
     [data-ogsc] .lk-title { color: #fafafa !important; }
     [data-ogsc] .lk-text { color: #d4d4d8 !important; }
-    [data-ogsc] .lk-fallback-card { background-color: #18181b !important; border-color: #27272a !important; }
-    [data-ogsc] .lk-fallback-link { color: #93c5fd !important; }
-    [data-ogsc] .lk-footer-wrap { background-color: #0d0d0f !important; border-top-color: #27272a !important; }
-    [data-ogsc] .lk-footer,
+    [data-ogsc] .lk-btn { background-color: #2563eb !important; }
+    [data-ogsc] .lk-btn-link { background-color: #2563eb !important; color: #ffffff !important; }
+    [data-ogsc] .lk-fallback { border-top-color: #27272a !important; }
+    [data-ogsc] .lk-fallback-heading { color: #a1a1aa !important; }
+    [data-ogsc] .lk-fallback-link { color: #a1a1aa !important; }
+    [data-ogsc] .lk-footer-wrap { border-top-color: #27272a !important; }
+    [data-ogsc] .lk-footer-link { color: #d4d4d8 !important; }
     [data-ogsc] .lk-footer-muted { color: #a1a1aa !important; }
-    [data-ogsc] .lk-footer-link { color: #e4e4e7 !important; }
   </style>
 </head>
-<body class="lk-body" style="margin:0;padding:0;background-color:#f4f6fa;color:#0b1220;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',Arial,sans-serif;font-size:15px;line-height:1.75;-webkit-font-smoothing:antialiased;">
+<body class="lk-body" style="margin:0;padding:0;background-color:#f6f7f9;color:#09090b;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',Arial,sans-serif;font-size:15px;line-height:1.75;-webkit-font-smoothing:antialiased;">
   <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;mso-hide:all;">{{preheader}}</div>
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" class="lk-body" style="width:100%;background-color:#f4f6fa;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" class="lk-body" style="width:100%;background-color:#f6f7f9;">
     <tr>
       <td align="center" class="lk-wrap" style="padding:40px 16px;">
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" class="lk-card" style="width:100%;max-width:560px;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:12px;border-collapse:separate;overflow:hidden;text-align:left;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" class="lk-card" style="width:100%;max-width:560px;background-color:#ffffff;border:1px solid #e5e7eb;border-radius:10px;border-collapse:separate;overflow:hidden;text-align:left;">
           <tr>
-            <td class="lk-accent-bar" height="3" style="height:3px;line-height:3px;font-size:0;background-color:#2563eb;">&nbsp;</td>
-          </tr>
-          <tr>
-            <td class="lk-pad" style="padding:32px 36px 28px 36px;">
+            <td class="lk-pad" style="padding:36px 40px 32px 40px;">
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
                 <tr>
-                  <td class="lk-header-cell" style="padding:0 0 20px 0;border-bottom:1px solid #eef2f6;">
+                  <td class="lk-header-cell" style="padding:0 0 20px 0;border-bottom:1px solid #eceff3;">
                     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
                       <tr>
                         <td align="left" valign="middle" style="padding:0;">
-                          <table role="presentation" cellspacing="0" cellpadding="0" border="0">
-                            <tr>
-                              <td valign="middle" style="padding:0 8px 0 0;line-height:0;">
-                                <svg class="lk-brand-glyph" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                                  <path d="M9.5 14.5 14.5 9.5" />
-                                  <path d="M11 7.2 12.6 5.6a3.9 3.9 0 0 1 5.5 5.5L16.5 12.7" />
-                                  <path d="M13 16.8 11.4 18.4a3.9 3.9 0 0 1-5.5-5.5l1.6-1.6" />
-                                </svg>
-                              </td>
-                              <td valign="middle" style="padding:0;">
-                                <span class="lk-brand" style="display:inline-block;font-size:15px;font-weight:700;letter-spacing:-0.02em;line-height:1.4;color:#111827;">{{brand}}</span>
-                              </td>
-                            </tr>
-                          </table>
+                          <!--LK_BRAND_START--><span class="lk-brand" style="display:inline-block;font-size:16px;font-weight:700;letter-spacing:-0.03em;line-height:1.25;color:#0f172a;">{{brand}}</span><!--LK_BRAND_END-->
                         </td>
                         <td align="right" valign="middle" style="padding:0;">
-                          <span class="lk-kind-label" style="display:inline-block;font-size:12px;font-weight:500;line-height:1.2;letter-spacing:0.02em;color:#52525b;white-space:nowrap;">系统通知</span>
+                          <span class="lk-kind-label" style="display:inline-block;font-size:12px;font-weight:400;line-height:1.25;letter-spacing:0.01em;color:#71717a;white-space:nowrap;">{{category_label}}</span>
                         </td>
                       </tr>
                     </table>
@@ -94,24 +87,24 @@
                 </tr>
               </table>
 
-              <h1 class="lk-title" style="margin:26px 0 14px 0;font-size:22px;font-weight:700;line-height:1.35;letter-spacing:-0.02em;color:#0b1220;">{{subject}}</h1>
+              <h1 class="lk-title" style="margin:28px 0 14px 0;font-size:20px;font-weight:600;line-height:1.4;letter-spacing:-0.015em;color:#09090b;">{{subject}}</h1>
 
-              <p class="lk-text" style="margin:0 0 28px 0;font-size:15px;line-height:1.75;color:#334155;white-space:pre-line;">{{body}}</p>
+              <p class="lk-text" style="margin:0 0 28px 0;font-size:15px;line-height:1.75;color:#374151;white-space:pre-line;font-variant-numeric:tabular-nums;">{{body}}</p>
 
-              <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 26px 0;">
+              <table role="presentation" cellspacing="0" cellpadding="0" border="0" class="lk-btn-wrap" style="margin:0 0 24px 0;">
                 <tr>
-                  <td align="center" class="lk-btn" style="border-radius:8px;background-color:#2563eb;">
-                    <a href="{{action_url}}" target="_blank" rel="noopener noreferrer" class="lk-btn-link" style="display:inline-block;padding:12px 26px;font-size:14px;font-weight:600;line-height:1.25;letter-spacing:0.01em;background-color:#2563eb;color:#ffffff;text-decoration:none;border-radius:8px;">{{cta}}</a>
+                  <td align="center" class="lk-btn" style="border-radius:6px;background-color:#1649c6;">
+                    <a href="{{action_url}}" target="_blank" rel="noopener noreferrer" class="lk-btn-link" style="display:inline-block;padding:12px 22px;font-size:14px;font-weight:600;line-height:20px;letter-spacing:0.01em;background-color:#1649c6;color:#ffffff;text-decoration:none;border-radius:6px;">{{cta}}</a>
                   </td>
                 </tr>
               </table>
 
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" class="lk-fallback-card" style="width:100%;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
                 <tr>
-                  <td style="padding:14px 16px;">
-                    <p class="lk-fallback-heading" style="margin:0 0 6px 0;font-size:12px;font-weight:500;line-height:1.5;color:#52525b;">如果按钮无法打开，请复制以下链接到浏览器访问：</p>
-                    <p style="margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace;font-size:12px;line-height:1.6;overflow-wrap:anywhere;word-break:break-all;">
-                      <a href="{{action_url}}" target="_blank" rel="noopener noreferrer" class="lk-fallback-link" style="color:#1d4ed8;text-decoration:underline;word-break:break-all;">{{action_url}}</a>
+                  <td class="lk-fallback" style="padding:16px 0 0 0;border-top:1px solid #eceff3;">
+                    <p class="lk-fallback-heading" style="margin:0 0 6px 0;font-size:12px;font-weight:400;line-height:1.5;color:#71717a;">按钮无法打开？复制链接至浏览器访问：</p>
+                    <p style="margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace;font-size:11.5px;line-height:1.6;overflow-wrap:anywhere;word-break:break-all;">
+                      <a href="{{action_url}}" target="_blank" rel="noopener noreferrer" class="lk-fallback-link" style="color:#52525b;text-decoration:underline;word-break:break-all;">{{action_url}}</a>
                     </p>
                   </td>
                 </tr>
@@ -119,12 +112,12 @@
             </td>
           </tr>
           <tr>
-            <td class="lk-footer-wrap lk-foot-pad" style="padding:20px 36px 24px 36px;background-color:#f8fafc;border-top:1px solid #eef2f6;">
-              <p class="lk-footer" style="margin:0 0 6px 0;font-size:12px;line-height:1.65;color:#475569;">
-                {{footer}}&nbsp;&nbsp;<a href="{{support_url}}" target="_blank" rel="noopener noreferrer" class="lk-footer-link" style="color:#0b1220;font-weight:500;text-decoration:underline;">{{support_label}}</a>
+            <td class="lk-footer-wrap lk-foot-pad" style="padding:20px 40px 24px 40px;border-top:1px solid #eceff3;">
+              <p style="margin:0 0 8px 0;font-size:12px;line-height:1.6;">
+                <a href="{{support_url}}" target="_blank" rel="noopener noreferrer" class="lk-footer-link" style="color:#52525b;font-weight:500;text-decoration:underline;white-space:nowrap;">{{support_label}}</a>
               </p>
-              <p class="lk-footer-muted" style="margin:0;font-size:12px;line-height:1.65;color:#52525b;">
-                请核对浏览器地址栏域名，我们不会在邮件中索要您的密码。
+              <p class="lk-footer-muted" style="margin:0;font-size:12px;line-height:1.65;color:#71717a;">
+                {{footer}} 请核对地址栏域名，我们不会在邮件中索要密码。
               </p>
             </td>
           </tr>

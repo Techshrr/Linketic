@@ -267,18 +267,18 @@ export function TicketsQueuePage() {
 
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
-        {/* 状态概览条 */}
+        {/* 状态概览条（复用连体 lk-kpi-strip 风格） */}
         {listQuery.isLoading ? (
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6" aria-hidden="true">
+          <div className="lk-kpi-strip" data-cols="6" aria-hidden="true">
             {[0, 1, 2, 3, 4, 5].map((i) => (
-              <div key={i} className="adm-panel space-y-2 p-3">
+              <div key={i} className="lk-kpi-cell space-y-2">
                 <Skeleton width="46%" height={12} radius={5} />
                 <Skeleton width="32%" height={22} radius={6} />
               </div>
             ))}
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+          <div className="lk-kpi-strip" data-cols="6">
             {summaryTabs.map((tab) => {
               const active = statusFilter === tab.key && !pendingApprovalOnly;
               return (
@@ -289,10 +289,10 @@ export function TicketsQueuePage() {
                     setStatusFilter(tab.key);
                     setPendingApprovalOnly(false);
                   }}
-                  className={`adm-panel flex flex-col items-start gap-1 px-3.5 py-2.5 text-left transition-colors ${
+                  className={`lk-kpi-cell text-left transition-colors ${
                     active
-                      ? "border-[var(--brand)] bg-[var(--tone-blue-bg)]"
-                      : "hover:border-[var(--line-strong)]"
+                      ? "bg-[var(--tone-blue-bg)]"
+                      : "hover:bg-[var(--surface-subtle)]"
                   }`}
                 >
                   <span className="text-xs text-[var(--muted)]">{tab.label}</span>
@@ -306,8 +306,8 @@ export function TicketsQueuePage() {
         )}
 
         {/* 工具与筛选栏 */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+        <div className="adm-filter-bar">
+          <div className="adm-filter-group">
             <div className="w-full max-w-[230px]">
               <TextInput
                 type="search"
@@ -344,29 +344,31 @@ export function TicketsQueuePage() {
                 <option value="low">低</option>
               </Select>
             </div>
-            <Button
-              size="sm"
-              variant={mineOnly ? "primary" : "secondary"}
-              onClick={() => setMineOnly((v) => !v)}
-            >
-              指派给我
-            </Button>
-            <Button
-              size="sm"
-              variant={pendingApprovalOnly ? "primary" : "secondary"}
-              onClick={() => {
-                setPendingApprovalOnly((v) => {
-                  const next = !v;
-                  if (next) setStatusFilter("");
-                  return next;
-                });
-              }}
-            >
-              待审批
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant={mineOnly ? "primary" : "secondary"}
+                onClick={() => setMineOnly((v) => !v)}
+              >
+                指派给我
+              </Button>
+              <Button
+                size="sm"
+                variant={pendingApprovalOnly ? "primary" : "secondary"}
+                onClick={() => {
+                  setPendingApprovalOnly((v) => {
+                    const next = !v;
+                    if (next) setStatusFilter("");
+                    return next;
+                  });
+                }}
+              >
+                待审批
+              </Button>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="adm-filter-actions">
             <Button size="sm" variant="secondary" onClick={() => void listQuery.refetch()}>
               刷新
             </Button>
@@ -834,7 +836,12 @@ export function TicketDetailPage() {
                 <Button size="sm" variant="secondary" onClick={openEditPanel}>
                   编辑工单
                 </Button>
-                <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-[var(--tone-red-fg)] hover:text-[var(--tone-red-fg)]"
+                  onClick={() => setDeleteOpen(true)}
+                >
                   删除工单
                 </Button>
               </>
@@ -1073,10 +1080,10 @@ export function TicketDetailPage() {
                       return (
                         <li
                           key={c.id}
-                          className={`rounded-[var(--radius-control)] border p-3.5 text-sm ${
+                          className={`rounded-[var(--radius-control)] p-3.5 text-sm ${
                             isInternal
-                              ? "border-[var(--tone-amber-border)] bg-[var(--tone-amber-bg)]"
-                              : "border-[var(--line)] bg-[var(--surface-subtle)]"
+                              ? "adm-internal-note"
+                              : "border border-[var(--line)] bg-[var(--surface-subtle)]"
                           }`}
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1106,30 +1113,22 @@ export function TicketDetailPage() {
                 )}
 
                 <form className="space-y-3 border-t border-[var(--line)] pt-4" onSubmit={handleReplySubmit}>
-                  <div className="flex flex-wrap gap-2" role="tablist" aria-label="回复类型">
+                  <div className="lk-segmented lk-segmented-sm" role="tablist" aria-label="回复类型">
                     <button
                       type="button"
                       role="tab"
                       aria-selected={replyTab === "public"}
                       onClick={() => setReplyTab("public")}
-                      className={`rounded-[8px] border px-3 py-1.5 text-xs font-medium transition-colors ${
-                        replyTab === "public"
-                          ? "border-[var(--brand)] bg-[color-mix(in_srgb,var(--brand)_10%,var(--surface))] text-[var(--brand)]"
-                          : "border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--fg)]"
-                      }`}
+                      className="lk-segmented-item"
                     >
-                      公开回复（自动邮件通知客户）
+                      公开回复（邮件通知客户）
                     </button>
                     <button
                       type="button"
                       role="tab"
                       aria-selected={replyTab === "internal"}
                       onClick={() => setReplyTab("internal")}
-                      className={`rounded-[8px] border px-3 py-1.5 text-xs font-medium transition-colors ${
-                        replyTab === "internal"
-                          ? "border-[var(--tone-amber-border)] bg-[var(--tone-amber-bg)] text-[var(--tone-amber-fg)]"
-                          : "border-[var(--line)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--fg)]"
-                      }`}
+                      className="lk-segmented-item"
                     >
                       内部备注（仅团队可见）
                     </button>
@@ -1267,7 +1266,12 @@ export function TicketDetailPage() {
                     </Button>
                     <Button
                       size="sm"
-                      variant="danger"
+                      variant={ticket.status === "pending_approval" ? "danger" : "ghost"}
+                      className={
+                        ticket.status !== "pending_approval"
+                          ? "text-[var(--tone-red-fg)] hover:text-[var(--tone-red-fg)]"
+                          : undefined
+                      }
                       disabled={actionBusy || (isSelfSubmitted && !isSuperAdmin)}
                       onClick={() => void handleTransition("reject")}
                     >
@@ -1276,7 +1280,7 @@ export function TicketDetailPage() {
                   </div>
                   <Button
                     size="sm"
-                    variant="primary"
+                    variant={ticket.status === "pending_approval" ? "secondary" : "primary"}
                     fullWidth
                     disabled={actionBusy || ticket.status === "resolved"}
                     onClick={() => void handleTransition("resolve")}

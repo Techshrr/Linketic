@@ -21,10 +21,12 @@ import { CSS } from "@dnd-kit/utilities";
 import {
   Alert,
   Button,
-  CopyField,
   EmptyState,
+  Eye,
+  EyeOff,
   Field,
   Icon,
+  InlineCopyLink,
   Select,
   Skeleton,
   StatusBadge,
@@ -185,45 +187,57 @@ function SortableBlockItem({
           </div>
         </button>
       </div>
-      <div className="mt-2 flex flex-wrap items-center gap-1">
+      <div className="mt-2 flex items-center justify-end gap-0.5 border-t border-[var(--line)] pt-1.5">
         <button
           type="button"
-          className="lk-btn lk-btn-ghost lk-btn-sm whitespace-nowrap shrink-0"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-xs text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--fg)] disabled:opacity-35"
           disabled={index === 0}
           aria-label="上移"
+          title="上移"
           onClick={() => onMove(-1)}
         >
           ↑
         </button>
         <button
           type="button"
-          className="lk-btn lk-btn-ghost lk-btn-sm whitespace-nowrap shrink-0"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-xs text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--fg)] disabled:opacity-35"
           disabled={index === total - 1}
           aria-label="下移"
+          title="下移"
           onClick={() => onMove(1)}
         >
           ↓
         </button>
         <button
           type="button"
-          className="lk-btn lk-btn-ghost lk-btn-sm whitespace-nowrap shrink-0"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--fg)]"
+          aria-label={block.visible ? "隐藏" : "显示"}
+          title={block.visible ? "隐藏" : "显示"}
           onClick={onToggleVisible}
         >
-          {block.visible ? "隐藏" : "显示"}
+          {block.visible ? (
+            <Eye size={14} strokeWidth={1.8} aria-hidden="true" />
+          ) : (
+            <EyeOff size={14} strokeWidth={1.8} aria-hidden="true" />
+          )}
         </button>
         <button
           type="button"
-          className="lk-btn lk-btn-ghost lk-btn-sm whitespace-nowrap shrink-0"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--fg)]"
+          aria-label="复制组件"
+          title="复制组件"
           onClick={onDuplicate}
         >
-          复制
+          <Icon name="copy" size="inline" />
         </button>
         <button
           type="button"
-          className="lk-btn lk-btn-ghost lk-btn-sm whitespace-nowrap shrink-0 text-[var(--danger)]"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--tone-red-fg)] hover:bg-[var(--tone-red-bg)]"
+          aria-label="删除组件"
+          title="删除组件"
           onClick={onDelete}
         >
-          删除
+          <Icon name="trash" size="inline" />
         </button>
       </div>
     </div>
@@ -812,7 +826,12 @@ export function BioPage() {
                 reason={activeResMeta.reason}
               />
               {activeResMeta.publiclyShareable ? (
-                <CopyField value={activeRes.short_url} copyLabel="复制主页地址" />
+                <InlineCopyLink
+                  value={activeRes.short_url}
+                  href={activeRes.short_url}
+                  ariaLabel="复制主页地址"
+                  className="min-w-[260px]"
+                />
               ) : null}
             </div>
             <div className="flex gap-2">
@@ -869,9 +888,6 @@ export function BioPage() {
                   实时预览
                 </button>
               </div>
-              <span className="text-xs text-[var(--muted)]">
-                宽屏（1280px 以上）将自动三栏并排展示
-              </span>
             </div>
 
             {/* 桌面三栏（xl+）/ 窄屏双栏或预览视图 */}
@@ -1089,7 +1105,7 @@ export function BioPage() {
 
                   {!doc.theme.hide_platform_branding ? (
                     <footer className="mt-6 border-t border-current/10 pt-3 text-center text-xs opacity-60">
-                      由 Linketic 强力驱动
+                      由 Linketic 构建
                     </footer>
                   ) : null}
                 </div>
@@ -1178,17 +1194,23 @@ export function BioPage() {
                     </Field>
                     <Field label="品牌主色">
                       {(props) => (
-                        <TextInput
-                          {...props}
-                          type="color"
-                          value={doc.theme.brand_color ?? "#1649c6"}
-                          onChange={(e) =>
-                            commitDoc((prev) => ({
-                              ...prev,
-                              theme: { ...prev.theme, brand_color: e.target.value },
-                            }))
-                          }
-                        />
+                        <div className="flex h-[44px] items-center gap-2 rounded-[var(--radius-control)] border border-[var(--line-strong)] bg-[var(--surface)] px-2.5">
+                          <input
+                            {...props}
+                            type="color"
+                            className="h-6 w-6 shrink-0 cursor-pointer rounded border-0 bg-transparent p-0"
+                            value={doc.theme.brand_color ?? "#1649c6"}
+                            onChange={(e) =>
+                              commitDoc((prev) => ({
+                                ...prev,
+                                theme: { ...prev.theme, brand_color: e.target.value },
+                              }))
+                            }
+                          />
+                          <span className="lk-mono text-xs uppercase text-[var(--fg)]">
+                            {doc.theme.brand_color ?? "#1649c6"}
+                          </span>
+                        </div>
                       )}
                     </Field>
                   </div>

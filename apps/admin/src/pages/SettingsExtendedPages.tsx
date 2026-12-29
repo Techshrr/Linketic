@@ -532,7 +532,7 @@ export function SeoSettingsPage() {
             <div className="space-y-5 p-6">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
-                  <span className="lk-icon-chip lk-icon-chip-sm lk-icon-chip-purple" aria-hidden="true">
+                  <span className="text-[var(--muted)]" aria-hidden="true">
                     <Icon name="bio" size="inline" />
                   </span>
                   <div>
@@ -1184,78 +1184,84 @@ export function StorageSettingsPage() {
               ) : null}
             </div>
 
-            <div className="space-y-4 p-6">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">文件上传与签名安全边界</h2>
-                <StatusBadge tone="warn" label="当前仅入库（未接入运行时拦截）" dot={false} />
-              </div>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="签名下载 URL 有效期（秒）" help="范围 60–86400 秒，推荐 300 秒（当前仅入库保留，尚未接入热路径）。">
-                  {(props) => <TextInput {...props} type="number" min="60" max="86400" disabled={!canEdit} value={signedTtl} onChange={(e) => setSignedTtl(e.target.value)} />}
-                </Field>
-                <Field label="单文件最大上传体积（MB）" help="范围 1–10240 MB（当前仅入库保留，实际限制由套餐与服务默认控制）。">
-                  {(props) => <TextInput {...props} type="number" min="1" max="10240" disabled={!canEdit} value={maxUploadMb} onChange={(e) => setMaxUploadMb(e.target.value)} />}
-                </Field>
-              </div>
-              <Field label={`禁止上传的扩展名（${blockedExtList.length} 项）`} help="每行一个或用逗号分隔，不区分大小写（无需加点号；当前仅入库保留）。">
-                {(props) => (
-                  <TextArea {...props} rows={3} disabled={!canEdit} value={blockedExtText} onChange={(e) => setBlockedExtText(e.target.value)} placeholder="exe&#10;bat&#10;cmd&#10;ps1" />
-                )}
-              </Field>
-            </div>
+            <details className="group border-t border-[var(--line)]">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-6 py-4 text-sm font-semibold text-[var(--fg)] hover:bg-[var(--surface-subtle)]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>预留策略参数 · 暂未接入运行时</span>
+                  <StatusBadge tone="neutral" label="仅存档" dot={false} />
+                </div>
+                <span className="text-xs font-normal text-[var(--muted)] group-open:hidden">展开查看</span>
+                <span className="hidden text-xs font-normal text-[var(--muted)] group-open:inline">收起</span>
+              </summary>
+              <div className="divide-y divide-[var(--line)] border-t border-[var(--line)]">
+                <div className="space-y-4 p-6">
+                  <h3 className="text-sm font-semibold text-[var(--fg)]">文件上传与签名安全边界</h3>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field label="签名下载 URL 有效期（秒）" help="范围 60–86400 秒，推荐 300 秒（当前仅入库保留，尚未接入热路径）。">
+                      {(props) => <TextInput {...props} type="number" min="60" max="86400" disabled={!canEdit} value={signedTtl} onChange={(e) => setSignedTtl(e.target.value)} />}
+                    </Field>
+                    <Field label="单文件最大上传体积（MB）" help="范围 1–10240 MB（当前仅入库保留，实际限制由套餐与服务默认控制）。">
+                      {(props) => <TextInput {...props} type="number" min="1" max="10240" disabled={!canEdit} value={maxUploadMb} onChange={(e) => setMaxUploadMb(e.target.value)} />}
+                    </Field>
+                  </div>
+                  <Field label={`禁止上传的扩展名（${blockedExtList.length} 项）`} help="每行一个或用逗号分隔，不区分大小写（无需加点号；当前仅入库保留）。">
+                    {(props) => (
+                      <TextArea {...props} rows={3} disabled={!canEdit} value={blockedExtText} onChange={(e) => setBlockedExtText(e.target.value)} placeholder="exe&#10;bat&#10;cmd&#10;ps1" />
+                    )}
+                  </Field>
+                </div>
 
-            <div className="space-y-4 p-6">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">短链分发默认策略</h2>
-                <StatusBadge tone="warn" label="仅存档 / 未接入运行期" dot={false} />
+                <div className="space-y-4 p-6">
+                  <h3 className="text-sm font-semibold text-[var(--fg)]">短链分发默认策略</h3>
+                  <p className="text-xs text-[var(--muted)]">
+                    以下默认参数及开关当前仅存档保留，不会在请求热路径动态覆盖服务端行为；智能路由与 Webhook 开关实际以环境变量 <code>ENABLE_SMART_ROUTING</code> / <code>ENABLE_WEBHOOKS</code>（需重启）为准。
+                  </p>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field label="默认重定向状态码">
+                      {(props) => (
+                        <Select {...props} disabled={!canEdit} value={redirectCode} onChange={(e) => setRedirectCode(e.target.value === "301" ? "301" : "302")}>
+                          <option value="302">302 临时跳转（推荐，保留实时统计）</option>
+                          <option value="301">301 永久跳转（浏览器强缓存）</option>
+                        </Select>
+                      )}
+                    </Field>
+                    <Field label="默认随机短码长度（6–12）">
+                      {(props) => <TextInput {...props} type="number" min="6" max="12" disabled={!canEdit} value={slugLength} onChange={(e) => setSlugLength(e.target.value)} />}
+                    </Field>
+                  </div>
+                  <div className="divide-y divide-[var(--line)] border-t border-[var(--line)] pt-2">
+                    <label className="adm-toggle-row cursor-pointer">
+                      <div>
+                        <div className="text-sm font-medium text-[var(--fg)]">允许自定义短链别名</div>
+                        <div className="text-xs text-[var(--muted)]">受保留别名清单与冲突校验约束。</div>
+                      </div>
+                      <input type="checkbox" disabled={!canEdit} checked={allowCustomSlug} onChange={(e) => setAllowCustomSlug(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]" />
+                    </label>
+                    <label className="adm-toggle-row cursor-pointer">
+                      <div>
+                        <div className="text-sm font-medium text-[var(--fg)]">启用阅后即焚文本</div>
+                        <div className="text-xs text-[var(--muted)]">允许创建一次读取即销毁的加密文本。</div>
+                      </div>
+                      <input type="checkbox" disabled={!canEdit} checked={enableBurn} onChange={(e) => setEnableBurn(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]" />
+                    </label>
+                    <label className="adm-toggle-row cursor-pointer">
+                      <div>
+                        <div className="text-sm font-medium text-[var(--fg)]">启用智能路由分流</div>
+                        <div className="text-xs text-[var(--muted)]">支持按设备/地区等规则条件分发。</div>
+                      </div>
+                      <input type="checkbox" disabled={!canEdit} checked={enableSmartRouting} onChange={(e) => setEnableSmartRouting(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]" />
+                    </label>
+                    <label className="adm-toggle-row cursor-pointer">
+                      <div>
+                        <div className="text-sm font-medium text-[var(--fg)]">启用 Webhook 推送</div>
+                        <div className="text-xs text-[var(--muted)]">允许客户订阅资源访问与风控事件。</div>
+                      </div>
+                      <input type="checkbox" disabled={!canEdit} checked={enableWebhooks} onChange={(e) => setEnableWebhooks(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]" />
+                    </label>
+                  </div>
+                </div>
               </div>
-              <p className="text-xs text-[var(--muted)]">
-                以下默认参数及开关当前仅存档保留，不会在请求热路径动态覆盖服务端行为；智能路由与 Webhook 开关实际以环境变量 <code>ENABLE_SMART_ROUTING</code> / <code>ENABLE_WEBHOOKS</code>（需重启）为准。
-              </p>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="默认重定向状态码">
-                  {(props) => (
-                    <Select {...props} disabled={!canEdit} value={redirectCode} onChange={(e) => setRedirectCode(e.target.value === "301" ? "301" : "302")}>
-                      <option value="302">302 临时跳转（推荐，保留实时统计）</option>
-                      <option value="301">301 永久跳转（浏览器强缓存）</option>
-                    </Select>
-                  )}
-                </Field>
-                <Field label="默认随机短码长度（6–12）">
-                  {(props) => <TextInput {...props} type="number" min="6" max="12" disabled={!canEdit} value={slugLength} onChange={(e) => setSlugLength(e.target.value)} />}
-                </Field>
-              </div>
-              <div className="divide-y divide-[var(--line)] border-t border-[var(--line)] pt-2">
-                <label className="adm-toggle-row cursor-pointer">
-                  <div>
-                    <div className="text-sm font-medium text-[var(--fg)]">允许自定义短链别名</div>
-                    <div className="text-xs text-[var(--muted)]">受保留别名清单与冲突校验约束。</div>
-                  </div>
-                  <input type="checkbox" disabled={!canEdit} checked={allowCustomSlug} onChange={(e) => setAllowCustomSlug(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]" />
-                </label>
-                <label className="adm-toggle-row cursor-pointer">
-                  <div>
-                    <div className="text-sm font-medium text-[var(--fg)]">启用阅后即焚文本</div>
-                    <div className="text-xs text-[var(--muted)]">允许创建一次读取即销毁的加密文本。</div>
-                  </div>
-                  <input type="checkbox" disabled={!canEdit} checked={enableBurn} onChange={(e) => setEnableBurn(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]" />
-                </label>
-                <label className="adm-toggle-row cursor-pointer">
-                  <div>
-                    <div className="text-sm font-medium text-[var(--fg)]">启用智能路由分流</div>
-                    <div className="text-xs text-[var(--muted)]">支持按设备/地区等规则条件分发。</div>
-                  </div>
-                  <input type="checkbox" disabled={!canEdit} checked={enableSmartRouting} onChange={(e) => setEnableSmartRouting(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]" />
-                </label>
-                <label className="adm-toggle-row cursor-pointer">
-                  <div>
-                    <div className="text-sm font-medium text-[var(--fg)]">启用 Webhook 推送</div>
-                    <div className="text-xs text-[var(--muted)]">允许客户订阅资源访问与风控事件。</div>
-                  </div>
-                  <input type="checkbox" disabled={!canEdit} checked={enableWebhooks} onChange={(e) => setEnableWebhooks(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]" />
-                </label>
-              </div>
-            </div>
+            </details>
 
             <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4">
               <span className="lk-tabular text-xs text-[var(--muted)]">
@@ -1480,22 +1486,25 @@ export function DomainsSettingsPage() {
             <div className="space-y-4 p-6">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-semibold text-[var(--fg)]">共享分发主机与接入目标</h2>
-                <StatusBadge tone="warn" label="仅环境变量生效（需重启）" dot={false} />
+                <StatusBadge tone="neutral" label="环境变量只读（需重启）" dot={false} />
               </div>
               <p className="text-xs text-[var(--muted)]">
-                以下字段为只读展示，实际仅读取启动环境变量（<code>SHORT_HOST</code>、<code>FILE_HOST</code>、<code>SAAS_TARGET</code>），修改后须重启 <code>core-api</code> / <code>worker</code> / <code>edge-router</code> 生效。
+                实际读取启动环境变量，修改后须重启 <code>core-api</code> / <code>worker</code> / <code>edge-router</code> 生效。
               </p>
-              <div className="grid gap-4 sm:grid-cols-3">
-                <Field label="默认短链主机" help="仅环境变量 SHORT_HOST 生效（需重启）">
-                  {(props) => <TextInput {...props} readOnly aria-readonly="true" value={shortHost} placeholder="go.linketic.com" />}
-                </Field>
-                <Field label="默认文件主机" help="仅环境变量 FILE_HOST 生效（需重启）">
-                  {(props) => <TextInput {...props} readOnly aria-readonly="true" value={fileHost} placeholder="dl.linketic.com" />}
-                </Field>
-                <Field label="SaaS CNAME 目标" help="仅环境变量 SAAS_TARGET 生效（需重启）">
-                  {(props) => <TextInput {...props} readOnly aria-readonly="true" value={saasTarget} placeholder="edge.linketic.com" />}
-                </Field>
-              </div>
+              <dl className="divide-y divide-[var(--line)] rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] px-4 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                  <dt className="text-[var(--muted)]">默认短链主机（<code className="lk-mono">SHORT_HOST</code>）</dt>
+                  <dd className="lk-mono font-medium text-[var(--fg)]">{shortHost || "go.linketic.com"}</dd>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                  <dt className="text-[var(--muted)]">默认文件主机（<code className="lk-mono">FILE_HOST</code>）</dt>
+                  <dd className="lk-mono font-medium text-[var(--fg)]">{fileHost || "dl.linketic.com"}</dd>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                  <dt className="text-[var(--muted)]">SaaS CNAME 目标（<code className="lk-mono">SAAS_TARGET</code>）</dt>
+                  <dd className="lk-mono font-medium text-[var(--fg)]">{saasTarget || "edge.linketic.com"}</dd>
+                </div>
+              </dl>
             </div>
 
             {domainMode === "cloudflare" ? (
@@ -1536,11 +1545,14 @@ export function DomainsSettingsPage() {
             <div className="space-y-4 p-6">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-semibold text-[var(--fg)]">安全边界与保留根域</h2>
-                <StatusBadge tone="warn" label="CIDR 仅环境变量生效（需重启）" dot={false} />
+                <StatusBadge tone="neutral" label="CIDR 环境变量只读" dot={false} />
               </div>
-              <Field label="Caddy Ask 允许来源 CIDR" help="仅环境变量 CADDY_ASK_ALLOWED_CIDRS 生效（需重启 core-api）。逗号分隔的网段白名单（如 127.0.0.1/32,10.0.0.0/8）。">
-                {(props) => <TextInput {...props} readOnly aria-readonly="true" value={caddyCidrs} placeholder="127.0.0.1/32" />}
-              </Field>
+              <dl className="rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] px-4 py-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <dt className="text-[var(--muted)]">Caddy Ask 允许来源 CIDR（<code className="lk-mono">CADDY_ASK_ALLOWED_CIDRS</code>）</dt>
+                  <dd className="lk-mono font-medium text-[var(--fg)]">{caddyCidrs || "127.0.0.1/32"}</dd>
+                </div>
+              </dl>
               <Field label={`平台保留根域清单（${reservedCount} 项）`} help="每行一个或用逗号分隔（当前仅存档/未接入运行期，实际保留域由启动时环境变量派生）。">
                 {(props) => <TextArea {...props} rows={3} disabled={!canEdit} value={reservedRootsText} onChange={(e) => setReservedRootsText(e.target.value)} placeholder="linketic.com&#10;example.com" />}
               </Field>
@@ -1844,53 +1856,69 @@ export function SecuritySettingsPage() {
 
             <div className="space-y-3 p-6">
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">自动风控复审触发</h2>
-                <StatusBadge tone="warn" label="当前仅入库（未接入热路径）" dot={false} />
+                <h2 className="text-sm font-semibold text-[var(--fg)]">网络边界</h2>
+                <StatusBadge tone="neutral" label="环境变量只读（需重启）" dot={false} />
               </div>
-              <div className="divide-y divide-[var(--line)]">
-                <label className="adm-toggle-row cursor-pointer">
-                  <div>
-                    <div className="text-sm font-medium text-[var(--fg)]">新建资源自动送检</div>
-                    <div className="text-xs text-[var(--muted)]">创建短链/文件时异步执行安全扫描。</div>
-                  </div>
-                  <input type="checkbox" disabled={!canEdit} checked={autoReviewCreate} onChange={(e) => setAutoReviewCreate(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]" />
-                </label>
-                <label className="adm-toggle-row cursor-pointer">
-                  <div>
-                    <div className="text-sm font-medium text-[var(--fg)]">修改目标 URL 重新送检</div>
-                    <div className="text-xs text-[var(--muted)]">防止先过审后篡改目标跳转至钓鱼站点。</div>
-                  </div>
-                  <input type="checkbox" disabled={!canEdit} checked={autoReviewChange} onChange={(e) => setAutoReviewChange(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]" />
-                </label>
-              </div>
+              <dl className="rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] px-4 py-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <dt className="text-[var(--muted)]">受信任反向代理 CIDR（<code className="lk-mono">TRUSTED_PROXY_CIDRS</code>）</dt>
+                  <dd className="lk-mono font-medium text-[var(--fg)]">{trustedProxyCidrs || "127.0.0.1/32,10.0.0.0/8"}</dd>
+                </div>
+              </dl>
+              <p className="text-xs text-[var(--muted)]">
+                仅来自受信任反代的 <code>X-Forwarded-For</code> 头会被采信；修改后须重启 <code>core-api</code> / <code>edge-router</code>。
+              </p>
             </div>
 
-            <div className="space-y-4 p-6">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-sm font-semibold text-[var(--fg)]">拦截清单与网络边界</h2>
-                <StatusBadge tone="warn" label="CIDR 仅环境变量生效（需重启）" dot={false} />
+            <details className="group border-t border-[var(--line)]">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-6 py-4 text-sm font-semibold text-[var(--fg)] hover:bg-[var(--surface-subtle)]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>预留策略参数 · 暂未接入运行时</span>
+                  <StatusBadge tone="neutral" label="仅存档" dot={false} />
+                </div>
+                <span className="text-xs font-normal text-[var(--muted)] group-open:hidden">展开查看</span>
+                <span className="hidden text-xs font-normal text-[var(--muted)] group-open:inline">收起</span>
+              </summary>
+              <div className="divide-y divide-[var(--line)] border-t border-[var(--line)]">
+                <div className="space-y-3 p-6">
+                  <h3 className="text-sm font-semibold text-[var(--fg)]">自动风控复审触发</h3>
+                  <div className="divide-y divide-[var(--line)]">
+                    <label className="adm-toggle-row cursor-pointer">
+                      <div>
+                        <div className="text-sm font-medium text-[var(--fg)]">新建资源自动送检</div>
+                        <div className="text-xs text-[var(--muted)]">创建短链/文件时异步执行安全扫描。</div>
+                      </div>
+                      <input type="checkbox" disabled={!canEdit} checked={autoReviewCreate} onChange={(e) => setAutoReviewCreate(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]" />
+                    </label>
+                    <label className="adm-toggle-row cursor-pointer">
+                      <div>
+                        <div className="text-sm font-medium text-[var(--fg)]">修改目标 URL 重新送检</div>
+                        <div className="text-xs text-[var(--muted)]">防止先过审后篡改目标跳转至钓鱼站点。</div>
+                      </div>
+                      <input type="checkbox" disabled={!canEdit} checked={autoReviewChange} onChange={(e) => setAutoReviewChange(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]" />
+                    </label>
+                  </div>
+                </div>
+
+                <div className="space-y-4 p-6">
+                  <h3 className="text-sm font-semibold text-[var(--fg)]">拦截清单（黑名单与保留别名）</h3>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field label={`黑名单域名（${blockedDomainsCount} 项）`} help="每行一个域名，禁止作为跳转目标（当前仅入库保留）。">
+                      {(props) => <TextArea {...props} rows={4} disabled={!canEdit} value={blockedDomainsText} onChange={(e) => setBlockedDomainsText(e.target.value)} placeholder="phishing.example" />}
+                    </Field>
+                    <Field label={`敏感关键词（${blockedKeywordsCount} 项）`} help="每行一个关键词，匹配标题或正文内容（当前仅入库保留）。">
+                      {(props) => <TextArea {...props} rows={4} disabled={!canEdit} value={blockedKeywordsText} onChange={(e) => setBlockedKeywordsText(e.target.value)} />}
+                    </Field>
+                    <Field label={`平台保留别名（${reservedSlugsCount} 项）`} help="禁止客户自定义注册的短码路径（当前校验使用内置清单，此项仅入库保留）。">
+                      {(props) => <TextArea {...props} rows={4} disabled={!canEdit} value={reservedSlugsText} onChange={(e) => setReservedSlugsText(e.target.value)} />}
+                    </Field>
+                    <Field label={`IP 黑名单（${blockedIpsCount} 项）`} help="每行一个 IP 或 CIDR，用于临时封禁恶意来源（当前仅入库保留）。">
+                      {(props) => <TextArea {...props} rows={4} disabled={!canEdit} value={blockedIpsText} onChange={(e) => setBlockedIpsText(e.target.value)} />}
+                    </Field>
+                  </div>
+                </div>
               </div>
-              <p className="text-xs text-[var(--muted)]">
-                <code>TRUSTED_PROXY_CIDRS</code> 仅环境变量生效（需重启 <code>core-api</code> / <code>edge-router</code>）；下方黑名单与保留别名列表当前仅入库保留，尚未接入请求热路径拦截。
-              </p>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field label={`黑名单域名（${blockedDomainsCount} 项）`} help="每行一个域名，禁止作为跳转目标（当前仅入库保留）。">
-                  {(props) => <TextArea {...props} rows={4} disabled={!canEdit} value={blockedDomainsText} onChange={(e) => setBlockedDomainsText(e.target.value)} placeholder="phishing.example" />}
-                </Field>
-                <Field label={`敏感关键词（${blockedKeywordsCount} 项）`} help="每行一个关键词，匹配标题或正文内容（当前仅入库保留）。">
-                  {(props) => <TextArea {...props} rows={4} disabled={!canEdit} value={blockedKeywordsText} onChange={(e) => setBlockedKeywordsText(e.target.value)} />}
-                </Field>
-                <Field label={`平台保留别名（${reservedSlugsCount} 项）`} help="禁止客户自定义注册的短码路径（当前校验使用内置清单，此项仅入库保留）。">
-                  {(props) => <TextArea {...props} rows={4} disabled={!canEdit} value={reservedSlugsText} onChange={(e) => setReservedSlugsText(e.target.value)} />}
-                </Field>
-                <Field label={`IP 黑名单（${blockedIpsCount} 项）`} help="每行一个 IP 或 CIDR，用于临时封禁恶意来源（当前仅入库保留）。">
-                  {(props) => <TextArea {...props} rows={4} disabled={!canEdit} value={blockedIpsText} onChange={(e) => setBlockedIpsText(e.target.value)} />}
-                </Field>
-              </div>
-              <Field label="受信任反向代理 CIDR" help="仅环境变量 TRUSTED_PROXY_CIDRS 生效（需重启 core-api / edge-router）。逗号分隔，仅来自受信任反代的 X-Forwarded-For 头才会被采信。">
-                {(props) => <TextInput {...props} readOnly aria-readonly="true" value={trustedProxyCidrs} placeholder="127.0.0.1/32,10.0.0.0/8" />}
-              </Field>
-            </div>
+            </details>
 
             <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4">
               <span className="lk-tabular text-xs text-[var(--muted)]">

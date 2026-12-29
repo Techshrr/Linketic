@@ -100,14 +100,14 @@ interface MarqueeItem {
 const MARQUEE_ITEMS: readonly MarqueeItem[] = [
   {
     tag: "活动短链",
-    title: "s.example.com/launch-q4",
+    title: "动态短链与二维码",
     meta: "改目标不换二维码 · 随时切换落地页",
     icon: "url",
     href: "/products/links",
   },
   {
     tag: "客户交付包",
-    title: "品牌方案终稿-v2.zip",
+    title: "受控文件分发",
     meta: "加密存储托管 · 公开下载一键启停",
     icon: "file",
     href: "/products/files",
@@ -121,24 +121,10 @@ const MARQUEE_ITEMS: readonly MarqueeItem[] = [
   },
   {
     tag: "创作者主页",
-    title: "林越 · 产品笔记",
-    meta: "所见即所得排版 · 明暗双主题随心换",
+    title: "个人与团队 Bio 页",
+    meta: "所见即所得排版 · 明暗双主题切换",
     icon: "bio",
     href: "/products/bio",
-  },
-  {
-    tag: "品牌域名",
-    title: "go.yourbrand.com",
-    meta: "独立子域解析 · 自动签发 HTTPS 证书",
-    icon: "domain",
-    href: "/solutions/teams",
-  },
-  {
-    tag: "团队协作",
-    title: "4 级成员权限",
-    meta: "资产归属团队 · 离职一键收回权限",
-    icon: "security",
-    href: "/solutions/teams",
   },
 ];
 
@@ -272,15 +258,10 @@ const ROLE_SCOPES = [
       </div>
     </div>
 
-    <div class="showcase-marquee" aria-label="核心能力场景展示">
-      <div class="showcase-marquee-track">
-        {[...MARQUEE_ITEMS, ...MARQUEE_ITEMS].map((item, idx) => (
-          <a
-            href={item.href}
-            class="showcase-marquee-card"
-            aria-hidden={idx >= MARQUEE_ITEMS.length ? "true" : undefined}
-            tabIndex={idx >= MARQUEE_ITEMS.length ? -1 : undefined}
-          >
+    <div class="site-container showcase-strip-wrap">
+      <div class="showcase-strip" aria-label="核心能力概览">
+        {MARQUEE_ITEMS.map((item) => (
+          <a href={item.href} class="showcase-strip-card">
             <Icon name={item.icon} size="inline" className="showcase-marquee-icon" />
             <span class="showcase-marquee-copy">
               <span class="showcase-marquee-tag">{item.tag}</span>
@@ -327,7 +308,7 @@ const ROLE_SCOPES = [
           <p class="lk-body bento-desc">{SCENARIO_CELLS[0].desc}</p>
           <div class="bento-visual bento-visual-links" aria-hidden="true">
             <div class="bento-link-bar">
-              <span class="lk-mono bento-link-slug">s.example.com/launch-q4</span>
+              <span class="lk-mono bento-link-slug" data-runtime-short-example>go.example.com/launch-q4</span>
               <span class="site-tag site-tag-ok">已审核</span>
             </div>
             <div class="bento-link-routes">
@@ -554,4 +535,13 @@ const ROLE_SCOPES = [
       </div>
     </div>
   </section>
+  <script>
+    import { getRuntimeConfig } from "../lib/runtimeConfig";
+    const host = getRuntimeConfig().shortHost;
+    if (host) {
+      document.querySelectorAll<HTMLElement>("[data-runtime-short-example]").forEach((el) => {
+        el.textContent = `${host}/launch-q4`;
+      });
+    }
+  </script>
 </BaseLayout>

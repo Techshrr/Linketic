@@ -1,8 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { ChevronDown, ChevronUp } from "../icons";
-import { Alert } from "./Alert";
 import { Button } from "./Button";
-import { CopyField } from "./CopyField";
+import { InlineCopyLink } from "./CopyField";
 import { StatusBadge, type StatusTone } from "./StatusBadge";
 import { cn } from "../utils/cn";
 
@@ -159,44 +158,64 @@ export function DomainWizard({
 
       {expanded ? (
         <div className="lk-dw-body">
-          <Alert tone="info" title="配置提醒">
-            请按记录类别在 DNS 服务商处添加对应条目。切勿删除现有的邮件 MX 或主站根记录。
+          <p className="lk-dw-tip">
+            请在 DNS 服务商处添加以下记录，切勿删除现有的邮件 MX 或主站根记录。
             {routingHint ? <span className="lk-dw-routing-hint">{routingHint}</span> : null}
-          </Alert>
+          </p>
 
           {records.length === 0 ? (
             <p className="lk-dw-empty">当前暂无需要配置的 DNS 记录。</p>
           ) : (
-            <ul className="lk-dw-records">
-              {records.map((rec) => {
-                const badgeTone: StatusTone = rec.verified ? "ok" : rec.reason ? "danger" : "warn";
-                const badgeIcon = rec.verified ? "ok" : rec.reason ? "danger" : "pending";
-                const badgeLabel = rec.verified ? "已通过" : rec.reason ? "需处理" : "待检测";
+            <div className="lk-dw-table-wrap">
+              <table className="lk-dw-table">
+                <thead>
+                  <tr>
+                    <th scope="col">用途 / 类型</th>
+                    <th scope="col">主机记录</th>
+                    <th scope="col">记录值</th>
+                    <th scope="col" className="lk-dw-col-status">状态</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {records.map((rec) => {
+                    const badgeTone: StatusTone = rec.verified ? "ok" : rec.reason ? "danger" : "warn";
+                    const badgeIcon = rec.verified ? "ok" : rec.reason ? "danger" : "pending";
+                    const badgeLabel = rec.verified ? "已通过" : rec.reason ? "需处理" : "待检测";
 
-                return (
-                  <li key={rec.id} className="lk-dw-record" data-verified={rec.verified ? "true" : undefined}>
-                    <div className="lk-dw-record-head">
-                      <div className="lk-dw-record-meta">
-                        <span className="lk-dw-cat">{CATEGORY_LABEL[rec.category]}</span>
-                        <span className="lk-dw-type lk-mono">{rec.type}</span>
-                      </div>
-                      <StatusBadge tone={badgeTone} icon={badgeIcon} label={badgeLabel} />
-                    </div>
-
-                    {rec.reason ? (
-                      <p className="lk-dw-record-reason" role="status">
-                        复查原因：{rec.reason}
-                      </p>
-                    ) : null}
-
-                    <div className="lk-dw-record-fields">
-                      <CopyField label="主机记录（名称）" value={rec.name} />
-                      <CopyField label="记录值（目标）" value={rec.value} />
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
+                    return (
+                      <tr key={rec.id} data-verified={rec.verified ? "true" : undefined}>
+                        <td>
+                          <div className="lk-dw-record-meta">
+                            <span className="lk-dw-cat">{CATEGORY_LABEL[rec.category]}</span>
+                            <span className="lk-dw-type lk-mono">{rec.type}</span>
+                          </div>
+                        </td>
+                        <td>
+                          <InlineCopyLink
+                            value={rec.name}
+                            ariaLabel={`复制 ${rec.name} 主机记录`}
+                          />
+                        </td>
+                        <td>
+                          <InlineCopyLink
+                            value={rec.value}
+                            ariaLabel={`复制 ${rec.name} 记录值`}
+                          />
+                          {rec.reason ? (
+                            <p className="lk-dw-record-reason" role="status">
+                              复查原因：{rec.reason}
+                            </p>
+                          ) : null}
+                        </td>
+                        <td className="lk-dw-col-status">
+                          <StatusBadge tone={badgeTone} icon={badgeIcon} label={badgeLabel} />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
 
           {footerActions ? <div className="lk-dw-footer">{footerActions}</div> : null}

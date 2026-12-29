@@ -697,7 +697,7 @@ export function InvoicesAdminPage() {
   return (
     <AdminShell
       title="账单与交易"
-      subtitle="全景管理待付、逾期、已付、免单与退款账单，支持手工建单与入账"
+      subtitle="管理客户账单状态、人工建单、线下入账与退款"
     >
       <div className="space-y-5">
         <MetaNote badge={isSuperAdmin ? "超级管理员" : "财务受控"}>
@@ -706,8 +706,8 @@ export function InvoicesAdminPage() {
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
         {/* 筛选与新建栏 */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
+        <div className="adm-filter-bar">
+          <div className="adm-filter-group">
             <div className="w-full max-w-[260px]">
               <TextInput
                 type="search"
@@ -755,7 +755,7 @@ export function InvoicesAdminPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="adm-filter-actions">
             <Button size="sm" variant="secondary" onClick={() => void listQuery.refetch()}>
               刷新
             </Button>
@@ -777,7 +777,7 @@ export function InvoicesAdminPage() {
           }
         >
           {/* 账单列表 */}
-          <section className="adm-panel overflow-hidden">
+          <section className="adm-panel self-start overflow-hidden">
             <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3">
               <h2 className="text-sm font-semibold text-[var(--fg)]">
                 账单列表{filteredItems.length > 0 ? `（本页 ${filteredItems.length} 笔）` : ""}
@@ -964,13 +964,15 @@ export function InvoicesAdminPage() {
                     <div className="rounded-lg bg-[var(--surface-subtle)] p-2.5">
                       <div className="text-[var(--muted)]">优惠折扣</div>
                       <div className="lk-tabular mt-0.5 font-semibold text-[var(--fg)]">
-                        -{formatMoney(selected.discount_minor, selected.currency)}
+                        {selected.discount_minor > 0 ? "-" : ""}
+                        {formatMoney(selected.discount_minor, selected.currency)}
                       </div>
                     </div>
                     <div className="rounded-lg bg-[var(--surface-subtle)] p-2.5">
                       <div className="text-[var(--muted)]">余额抵扣</div>
                       <div className="lk-tabular mt-0.5 font-semibold text-[var(--fg)]">
-                        -{formatMoney(selected.credit_applied_minor, selected.currency)}
+                        {selected.credit_applied_minor > 0 ? "-" : ""}
+                        {formatMoney(selected.credit_applied_minor, selected.currency)}
                       </div>
                     </div>
                     <div className="rounded-lg bg-[var(--surface-subtle)] p-2.5">
@@ -1137,7 +1139,8 @@ export function InvoicesAdminPage() {
                           <button
                             type="button"
                             role="tab"
-                            className="lk-subtab text-xs"
+                            className="lk-subtab text-xs disabled:cursor-not-allowed disabled:opacity-45"
+                            disabled={!selectedIsUnpaid}
                             data-active={activeActionTab === "waive" ? "true" : undefined}
                             onClick={() => setActiveActionTab("waive")}
                           >
@@ -1147,7 +1150,8 @@ export function InvoicesAdminPage() {
                         <button
                           type="button"
                           role="tab"
-                          className="lk-subtab text-xs"
+                          className="lk-subtab text-xs disabled:cursor-not-allowed disabled:opacity-45"
+                          disabled={!selectedIsUnpaid}
                           data-active={activeActionTab === "mark_paid" ? "true" : undefined}
                           onClick={() => setActiveActionTab("mark_paid")}
                         >
@@ -1156,7 +1160,8 @@ export function InvoicesAdminPage() {
                         <button
                           type="button"
                           role="tab"
-                          className="lk-subtab text-xs"
+                          className="lk-subtab text-xs disabled:cursor-not-allowed disabled:opacity-45"
+                          disabled={!selectedIsUnpaid}
                           data-active={activeActionTab === "cancel" ? "true" : undefined}
                           onClick={() => setActiveActionTab("cancel")}
                         >
@@ -1165,7 +1170,8 @@ export function InvoicesAdminPage() {
                         <button
                           type="button"
                           role="tab"
-                          className="lk-subtab text-xs"
+                          className="lk-subtab text-xs disabled:cursor-not-allowed disabled:opacity-45"
+                          disabled={!selectedCanRefund}
                           data-active={activeActionTab === "refund" ? "true" : undefined}
                           onClick={() => setActiveActionTab("refund")}
                         >
@@ -1374,7 +1380,7 @@ export function InvoicesAdminPage() {
                                 <span className="text-xs font-medium text-[var(--fg)]">退款去向</span>
                                 <div className="grid grid-cols-2 gap-2">
                                   <label
-                                    className={`adm-provider-option py-2 ${selectedIsCreditOnly ? "cursor-not-allowed opacity-50" : ""}`}
+                                    className={`adm-provider-option items-center py-2.5 ${selectedIsCreditOnly ? "cursor-not-allowed opacity-50" : ""}`}
                                     data-selected={refundDest === "original" ? "true" : undefined}
                                   >
                                     <input
@@ -1383,12 +1389,12 @@ export function InvoicesAdminPage() {
                                       disabled={selectedIsCreditOnly}
                                       checked={refundDest === "original"}
                                       onChange={() => setRefundDest("original")}
-                                      className="mt-0.5 accent-[var(--brand)]"
+                                      className="accent-[var(--brand)]"
                                     />
                                     <span className="text-xs font-medium text-[var(--fg)]">原路退回</span>
                                   </label>
                                   <label
-                                    className={`adm-provider-option py-2 ${selectedIsTopup ? "cursor-not-allowed opacity-50" : ""}`}
+                                    className={`adm-provider-option items-center py-2.5 ${selectedIsTopup ? "cursor-not-allowed opacity-50" : ""}`}
                                     data-selected={refundDest === "credit" ? "true" : undefined}
                                   >
                                     <input
@@ -1397,7 +1403,7 @@ export function InvoicesAdminPage() {
                                       disabled={selectedIsTopup}
                                       checked={refundDest === "credit"}
                                       onChange={() => setRefundDest("credit")}
-                                      className="mt-0.5 accent-[var(--brand)]"
+                                      className="accent-[var(--brand)]"
                                     />
                                     <span className="text-xs font-medium text-[var(--fg)]">退回账户余额</span>
                                   </label>
@@ -1534,15 +1540,22 @@ export function InvoicesAdminPage() {
                   </Button>
                 </div>
                 <div className="space-y-2">
+                  <div className="hidden grid-cols-[minmax(0,1fr)_72px_104px_40px] gap-2 px-0.5 text-[11px] font-medium text-[var(--muted)] sm:grid">
+                    <span>项目说明</span>
+                    <span>数量</span>
+                    <span>单价（{newCurrency === "USD" ? "美元" : "元"}）</span>
+                    <span className="sr-only">操作</span>
+                  </div>
                   {newItems.map((line, idx) => (
                     <div
                       key={idx}
-                      className="grid grid-cols-[minmax(0,1fr)_72px_104px_auto] items-center gap-2"
+                      className="grid grid-cols-[minmax(0,1fr)_72px_104px_40px] items-center gap-2"
                     >
                       <TextInput
                         aria-label={`明细 ${idx + 1} 名称`}
                         placeholder="项目说明（如：定制域名迁移服务）"
                         value={line.description}
+                        className="adm-compact-input"
                         onChange={(e) =>
                           setNewItems((prev) =>
                             prev.map((v, i) =>
@@ -1557,6 +1570,7 @@ export function InvoicesAdminPage() {
                         aria-label={`明细 ${idx + 1} 数量`}
                         placeholder="数量"
                         value={line.quantity}
+                        className="adm-compact-input"
                         onChange={(e) =>
                           setNewItems((prev) =>
                             prev.map((v, i) =>
@@ -1572,6 +1586,7 @@ export function InvoicesAdminPage() {
                         aria-label={`明细 ${idx + 1} 单价`}
                         placeholder={newCurrency === "USD" ? "美元" : "元"}
                         value={line.unitPrice}
+                        className="adm-compact-input"
                         onChange={(e) =>
                           setNewItems((prev) =>
                             prev.map((v, i) =>
@@ -1580,16 +1595,18 @@ export function InvoicesAdminPage() {
                           )
                         }
                       />
-                      <Button
-                        size="sm"
-                        variant="secondary"
+                      <button
+                        type="button"
+                        className="lk-icon-btn h-9 w-9 justify-self-center disabled:opacity-40"
+                        aria-label={`移除明细 ${idx + 1}`}
+                        title="移除此行"
                         disabled={newItems.length <= 1}
                         onClick={() =>
                           setNewItems((prev) => prev.filter((_, i) => i !== idx))
                         }
                       >
-                        删
-                      </Button>
+                        <Icon name="trash" size="inline" />
+                      </button>
                     </div>
                   ))}
                 </div>

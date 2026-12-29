@@ -1,6 +1,6 @@
-# 独立教程：无面板 Linux + Docker Compose 部署 Linketic v1.3.2
+# 独立教程：无面板 Linux + Docker Compose 部署 Linketic v1.3.3
 
-> **适用版本**：Linketic v1.3.2（`linux/amd64`）\
+> **适用版本**：Linketic v1.3.3（`linux/amd64`）\
 > **适用读者**：使用干净 Linux 服务器、不安装宝塔或 1Panel 的站长（**无需先读其他教程**）  
 > **操作账号**：FinalShell SSH（`root` 或具 `sudo` 权限的用户）  
 > **目标机器**：Debian 12 / 13 或 Ubuntu 22.04 / 24.04 LTS（`x86_64`）  
@@ -25,14 +25,14 @@ docker version && docker compose version
 ## 2. 下载、校验并解压 Docker 发行包
 
 1. **在 Windows 下载 Release 中的 3 个文件**（忽略 `Source code` 与原生安装版 `linux-amd64.tar.gz`）：
-   - `linketic-v1.3.2-docker-bundle.tar.gz`
-   - `linketic-v1.3.2-docker-images-amd64.tar.gz`
+   - `linketic-v1.3.3-docker-bundle.tar.gz`
+   - `linketic-v1.3.3-docker-images-amd64.tar.gz`
    - `SHA256SUMS`
 2. **在 Windows PowerShell 校验**：
 
 ```powershell
 Set-Location "$env:USERPROFILE\Downloads"
-Get-FileHash -Algorithm SHA256 .\linketic-v1.3.2-docker-bundle.tar.gz, .\linketic-v1.3.2-docker-images-amd64.tar.gz
+Get-FileHash -Algorithm SHA256 .\linketic-v1.3.3-docker-bundle.tar.gz, .\linketic-v1.3.3-docker-images-amd64.tar.gz
 Get-Content .\SHA256SUMS
 ```
 
@@ -47,7 +47,7 @@ sudo mkdir -p /opt/linketic-docker && sudo chmod 750 /opt/linketic-docker
 ```bash
 cd /opt/linketic-docker
 sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf linketic-v1.3.2-docker-bundle.tar.gz --no-same-owner -C /opt/linketic-docker
+tar -xzf linketic-v1.3.3-docker-bundle.tar.gz --no-same-owner -C /opt/linketic-docker
 ls -la /opt/linketic-docker/linux
 ```
 
@@ -58,11 +58,11 @@ ls -la /opt/linketic-docker/linux
 ## 3. 导入预编译应用镜像
 
 ```bash
-docker load -i /opt/linketic-docker/linketic-v1.3.2-docker-images-amd64.tar.gz
+docker load -i /opt/linketic-docker/linketic-v1.3.3-docker-images-amd64.tar.gz
 docker images | grep linketic
 ```
 
-   预期输出：显示固定版本标签 `linketic/linketic:1.3.2`（架构 `linux/amd64`，**无 `latest`**）。注：当前离线镜像归档**仅包含应用镜像**，不包含基础依赖镜像（`postgres:16-alpine`、`redis:7-alpine`、`clickhouse/clickhouse-server:24.12-alpine` 与 MinIO），首次启动时由服务器拉取。
+   预期输出：显示固定版本标签 `linketic/linketic:1.3.3`（架构 `linux/amd64`，**无 `latest`**）。注：当前离线镜像归档**仅包含应用镜像**，不包含基础依赖镜像（`postgres:16-alpine`、`redis:7-alpine`、`clickhouse/clickhouse-server:24.12-alpine` 与 MinIO），首次启动时由服务器拉取。
 
 ---
 
@@ -114,7 +114,7 @@ bash ./docker-ctl.sh status
 bash ./docker-ctl.sh version
 ```
 
-   预期输出：`init` 容器已幂等完成 `001`–`015` 迁移并正常退出（exit 0），其余服务均为 `healthy` / `running`，且 `version` 返回 `1.3.2` 与 `deploy_mode: "docker"`。
+   预期输出：`init` 容器已幂等完成 `001`–`015` 迁移并正常退出（exit 0），其余服务均为 `healthy` / `running`，且 `version` 返回 `1.3.3` 与 `deploy_mode: "docker"`。
 
 ---
 
@@ -150,7 +150,7 @@ bash ./docker-ctl.sh admin-init
 | 核验 `.dump` 归档与 `.meta.json` | `bash ./docker-ctl.sh verify-backup ./backups/linketic-pg-<时间戳>.dump`（校验 `.meta.json` 与 SHA-256，摘要不符在写入前中止；无清单旧档传 `--sha256 <64位哈希>`；**不可传目录**） |
 | 核验内置目标库为空（恢复前） | `bash ./docker-ctl.sh check-empty-db`（自动按当前路线与 `COMPOSE_PROJECT_NAME` 查询 `public` 表数；查询失败或非 0 退出 1 停止恢复） |
 | 恢复备份到空白内置库 | `CONFIRM_RESTORE=YES bash ./docker-ctl.sh restore ./backups/linketic-pg-<时间戳>.dump --require-empty`（**必须传 `.dump` 文件，不可传目录**；默认核对 `mode`/`database`/`source_host`/`source_port` 与 SHA-256，代理别名/迁机传 `--allow-source <host:port>` 或 `ALLOW_BACKUP_SOURCE_MISMATCH=YES`；外接库默认拒绝自动覆盖，人工步骤见 [11 · 备份、恢复和迁机](11-backup-restore-migration.md)） |
-| 保留数据升级（如 `v1.1.6` / `v1.1.7` → `v1.3.2`） | 先 `backup` + `verify-backup` → 解压新 bundle（勿覆盖 `.env`）并 `docker load` → 补齐 `S3_PUBLIC_HOST`/`S3_PUBLIC_ENDPOINT` → `bash ./docker-ctl.sh upgrade linketic/linketic:1.3.2`（外接库传 `--external-backup` 默认同时核对 `mode`/`database`/`source_host`/`source_port`，代理别名/迁机显式传 `--allow-source <host:port>` 或 `ALLOW_BACKUP_SOURCE_MISMATCH=YES`；已持久化 `GATEWAY_MODE=tls` 时自动保留 `80/443` 与证书卷；模式冲突时拦截，`restart` 绝不切换或持久化网关模式，刻意切换须用 `ALLOW_GATEWAY_MODE_SWITCH=YES USE_GATEWAY=<0\|1> bash ./docker-ctl.sh up` 或 `apply-domain`） |
+| 保留数据升级（如 `v1.1.6` / `v1.1.7` → `v1.3.3`） | 先 `backup` + `verify-backup` → 解压新 bundle（勿覆盖 `.env`）并 `docker load` → 补齐 `S3_PUBLIC_HOST`/`S3_PUBLIC_ENDPOINT` → `bash ./docker-ctl.sh upgrade linketic/linketic:1.3.3`（外接库传 `--external-backup` 默认同时核对 `mode`/`database`/`source_host`/`source_port`，代理别名/迁机显式传 `--allow-source <host:port>` 或 `ALLOW_BACKUP_SOURCE_MISMATCH=YES`；已持久化 `GATEWAY_MODE=tls` 时自动保留 `80/443` 与证书卷；模式冲突时拦截，`restart` 绝不切换或持久化网关模式，刻意切换须用 `ALLOW_GATEWAY_MODE_SWITCH=YES USE_GATEWAY=<0\|1> bash ./docker-ctl.sh up` 或 `apply-domain`） |
 | 回滚到升级前稳定镜像 | `bash ./docker-ctl.sh rollback <升级前记录的历史镜像标签>`（自动做有方向 Schema 兼容检查——仅允许同 Schema 或已验证有方向兼容窗口 `v10 → v9`，数据库 Schema 低于目标镜像如 `v9 → v10`、`v0 → v10` 会在切换前拒绝并提示先走 `upgrade` 迁移流程——以及 TLS 严格兼容探针，自动保留 `GATEWAY_MODE=tls`，**严禁加 `-v` 删卷！**） |
 | 发布门禁校验 | `bash ./docker-ctl.sh release-gate` |
 

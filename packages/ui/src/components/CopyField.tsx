@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { Check, Copy } from "lucide-react";
 import { Button } from "./Button";
 import { cn } from "../utils/cn";
 
@@ -19,7 +20,7 @@ export interface CopyFieldProps {
 
 type CopyState = "idle" | "copied" | "failed";
 
-async function writeClipboard(text: string): Promise<boolean> {
+export async function writeClipboard(text: string): Promise<boolean> {
   if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(text);
@@ -150,5 +151,116 @@ export function CopyField({
         {feedbackMessage ?? ""}
       </p>
     </div>
+  );
+}
+
+export interface InlineCopyLinkProps {
+  /** 要展示并复制的完整文本或 URL */
+  value: string;
+  /** 可选显示文本（未传则直接显示 value） */
+  displayText?: string;
+  /** 传入则渲染为可点击外链 <a>，否则渲染为等宽 <span> */
+  href?: string;
+  /** 图标按钮无障碍名称 */
+  ariaLabel?: string;
+  disabled?: boolean;
+  /** 是否使用等宽字体（默认 true） */
+  mono?: boolean;
+  className?: string;
+  textClassName?: string;
+  onCopySuccess?: (value: string) => void;
+  onCopyFailure?: (value: string) => void;
+}
+
+/**
+ * 轻量级行内复制链接控件：等宽文本/链接 + 28×28 紧凑图标复制按钮，
+ * 专用于表格单元格、DNS 记录行与窄工具栏，避免 44px CopyField 造成行高膨胀。
+ */
+export function InlineCopyLink({
+  value,
+  displayText,
+  href,
+  ariaLabel,
+  disabled = false,
+  mono = true,
+  className,
+  textClassName,
+  onCopySuccess,
+  onCopyFailure,
+}: InlineCopyLinkProps) {
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [state, setState] = useState<CopyState>("idle");
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    setState("idle");
+  }, [value]);
+
+  const handleCopy = async () => {
+    if (disabled || !value) return;
+    if (timerRef.current) clearTimeout(timerRef.current);
+    const ok = await writeClipboard(value);
+    if (ok) {
+      setState("copied");
+      onCopySuccess?.(value);
+      timerRef.current = setTimeout(() => setState("idle"), 2000);
+    } else {
+      setState("failed");
+      onCopyFailure?.(value);
+      timerRef.current = setTimeout(() => setState("idle"), 2400);
+    }
+  };
+
+  const label = displayText ?? value;
+  const copyTitle =
+    state === "copied" ? "已复制" : state === "failed" ? "复制失败" : "复制";
+
+  return (
+    <span className={cn("lk-inline-copy", className)} data-state={state}>
+      {href ? (
+        <a
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={value}
+          className={cn(
+            "lk-inline-copy-text lk-inline-copy-link",
+            mono && "lk-mono",
+            textClassName,
+          )}
+        >
+          {label}
+        </a>
+      ) : (
+        <span
+          title={value}
+          className={cn("lk-inline-copy-text", mono && "lk-mono", textClassName)}
+        >
+          {label}
+        </span>
+      )}
+      <button
+        type="button"
+        className="lk-inline-copy-btn"
+        data-copied={state === "copied" ? "true" : undefined}
+        disabled={disabled || !value}
+        aria-label={ariaLabel ?? `${copyTitle} ${label}`}
+        title={copyTitle}
+        onClick={() => {
+          void handleCopy();
+        }}
+      >
+        {state === "copied" ? (
+          <Check size={14} strokeWidth={2.2} aria-hidden="true" />
+        ) : (
+          <Copy size={14} strokeWidth={1.8} aria-hidden="true" />
+        )}
+      </button>
+    </span>
   );
 }

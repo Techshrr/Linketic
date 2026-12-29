@@ -80,7 +80,7 @@ export function TrashPage() {
                     <th>标题 / 别名</th>
                     <th>原短地址</th>
                     <th>状态</th>
-                    <th>更新时间（删除时间）</th>
+                    <th>删除时间</th>
                     <th className="text-right">操作</th>
                   </tr>
                 </thead>

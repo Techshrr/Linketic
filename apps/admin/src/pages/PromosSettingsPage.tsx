@@ -52,16 +52,16 @@ interface PromosResponse {
 }
 
 const DEFAULT_PROMO_PRESETS: PromoCampaignItem[] = [
-  { slug: "new-year", name: "元旦", enabled: false, badge: "元旦启新", headline: "新岁启程，换一个更利落的链接工作台", subheadline: "元旦活动期间，新购与续费指定方案可享限时优惠，把新一年的短链、文件与域名理得清清楚楚。", description: "适合在年初规划增长计划的个人创作者、品牌运营与研发团队。" },
-  { slug: "spring-festival", name: "春节", enabled: false, badge: "新春礼遇", headline: "辞旧迎新，开年分发更稳一步", subheadline: "新春活动期间，升级专业版与商业版享节日专属折扣，从容承接假期活动与开年发布。", description: "为品牌新春营销、资料分发与团队协作提前留足配额与域名容量。" },
-  { slug: "618", name: "618", enabled: false, badge: "618 年中特惠", headline: "年中冲刺，给推广链接与素材扩容", subheadline: "618 活动期间，精选套餐限时直降，轻松扛住大促短链跳转、活动物料下载与多渠道归因。", description: "面向电商运营、投放团队与高频分享创作者的年中扩容窗口。" },
-  { slug: "national-day", name: "国庆节", enabled: false, badge: "国庆华彩", headline: "金秋国庆，品牌分发稳稳在线", subheadline: "国庆黄金周期间，新购与续费指定套餐享限时优惠，安心守护假期活动与金秋发布。", description: "兼顾品牌形象、高可用访问与团队协作的秋季焕新礼遇。" },
-  { slug: "double-11", name: "双十一", enabled: false, badge: "双十一盛典", headline: "全年重磅，一次锁定更省心的订阅", subheadline: "双十一活动期间，多档套餐限时优惠，为下一年的推广投放与文件分享提前备好充足额度。", description: "面向成长型团队与重度内容创作者的年度低价窗口。" },
-  { slug: "black-friday", name: "黑色星期五", enabled: false, badge: "Black Friday", headline: "黑五限时，克制定价与实力同步到位", subheadline: "Black Friday 期间，人民币与美元双币种同步开放限时直降，适合出海团队与全球分发场景。", description: "全球同步开启的年度黑五优惠窗口，无复杂套路，实付价格一眼看清。" },
-  { slug: "cyber-monday", name: "网络星期一", enabled: false, badge: "Cyber Monday", headline: "返场加码，为自动化与 API 升级", subheadline: "Cyber Monday 返场优惠开启，轻松解锁更高 API 速率、更多自定义域名与更长访问统计留存。", description: "为独立开发者、技术团队与自动化工作流准备的年度返场礼遇。" },
-  { slug: "christmas", name: "圣诞节", enabled: false, badge: "冬日暖礼", headline: "岁末致谢，给常用空间续一份从容", subheadline: "圣诞季暖心回馈期间，为你的个人或团队工作空间续费锁定优惠，安心完成年终盘点与跨年切换。", description: "适合在年末整理年度资料、复盘数据并续订常用服务的创作者与团队。" },
-  { slug: "anniversary", name: "周年庆", enabled: false, badge: "周年回馈", headline: "感恩同行，共赴下一程稳健分发", subheadline: "值此品牌周年庆典，向一直信赖 Linketic 的新老用户开放限时回馈折扣，续费顺延不浪费时长。", description: "致谢每一位同行创作者、站长与研发团队的年度纪念礼遇。" },
-  { slug: "special", name: "临时专场", enabled: false, badge: "限时专场", headline: "限时专场开启，按需升级更从容", subheadline: "本期临时专场活动期间，新购与续费指定套餐享专属限时优惠，适合团队快速扩容与项目上线。", description: "面向日常版本上新、临时回馈与合作专场预留的通用活动页，随时可按需改稿启用。" },
+  { slug: "new-year", name: "元旦", enabled: false, badge: "元旦优惠", headline: "元旦限时订阅优惠", subheadline: "元旦期间新购或续费指定套餐享限时折扣，集中管理短链、文件、文本与自定义域名。", description: "适用于年初新购或续费指定套餐的个人与团队工作空间。" },
+  { slug: "spring-festival", name: "春节", enabled: false, badge: "春节优惠", headline: "春节订阅优惠", subheadline: "春节期间升级专业版与商业版享限时折扣，支持提前续费自动顺延到期时间。", description: "适合春节期间提前锁定套餐额度与自定义域名容量。" },
+  { slug: "618", name: "618", enabled: false, badge: "618 优惠", headline: "618 年中套餐优惠", subheadline: "年中期间精选套餐限时直降，按需扩展月度短链额度、文件存储与团队席位。", description: "面向电商运营、投放团队与高频分享用户的年中扩容窗口。" },
+  { slug: "national-day", name: "国庆节", enabled: false, badge: "国庆优惠", headline: "国庆限时套餐优惠", subheadline: "国庆期间新购与续费指定套餐享限时折扣，支持月付、年付及账户余额抵扣。", description: "国庆期间新购与续费指定套餐享限时直降。" },
+  { slug: "double-11", name: "双十一", enabled: false, badge: "双十一优惠", headline: "双十一年度订阅优惠", subheadline: "双十一期间多档自助套餐开放限时折扣，支持微信支付、支付宝与电子收据。", description: "面向成长型团队与重度内容创作者的年度折扣窗口。" },
+  { slug: "black-friday", name: "黑色星期五", enabled: false, badge: "Black Friday", headline: "黑色星期五限时直降", subheadline: "黑五期间人民币与美元双币种同步开放折扣，最终价格由服务端下单核验。", description: "人民币与美元双币种同步开放限时直降。" },
+  { slug: "cyber-monday", name: "网络星期一", enabled: false, badge: "Cyber Monday", headline: "网络星期一返场优惠", subheadline: "面向研发与自动化团队的返场折扣，按需升级更高 API 速率与自定义域名额度。", description: "适用于开发者、技术团队与自动化工作流扩容。" },
+  { slug: "christmas", name: "圣诞节", enabled: false, badge: "岁末优惠", headline: "岁末订阅续费优惠", subheadline: "年底期间为您的个人或团队工作空间新购或续费锁定折扣，续费时长自动顺延。", description: "适合年末整理资料、复盘数据并续订常用服务的个人与团队。" },
+  { slug: "anniversary", name: "周年庆", enabled: false, badge: "周年回馈", headline: "周年订阅回馈", subheadline: "品牌周年期间向新老用户开放指定套餐限时折扣，老用户提前续费不浪费已购时长。", description: "向新老用户开放指定套餐限时折扣。" },
+  { slug: "special", name: "临时专场", enabled: false, badge: "限时专场", headline: "限时专场优惠", subheadline: "本期专场开放指定套餐限时折扣，支持按需升级工作空间配额与自定义域名。", description: "面向版本上新、临时回馈与合作专场预留的通用活动页，可按需修改文案后启用。" },
 ];
 
 const OVERRIDE_TIERS: Array<{ tier: "lite" | "pro" | "business"; label: string }> = [
@@ -488,7 +488,7 @@ export function PromosSettingsPage() {
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="adm-filter-actions">
                   {canEdit ? (
                     <div className="w-[144px]">
                       <TextInput
@@ -497,7 +497,7 @@ export function PromosSettingsPage() {
                         value={navLabel}
                         onChange={(e) => setNavLabel(e.target.value)}
                         placeholder="页眉显示文案"
-                        style={{ height: 32, minHeight: 32, fontSize: 12.5, padding: "0 10px" }}
+                        className="adm-compact-input"
                       />
                     </div>
                   ) : null}

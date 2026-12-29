@@ -111,7 +111,7 @@ export function TicketsPage() {
   const [categoryFilter, setCategoryFilter] = useState("");
   const [keyword, setKeyword] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [createOpen, setCreateOpen] = useState(true);
+  const [createOpen, setCreateOpen] = useState(false);
 
   const [category, setCategory] = useState<CustomerTicketCategory>("support");
   const [priority, setPriority] = useState<TicketPriority>("normal");
@@ -445,6 +445,7 @@ export function TicketsPage() {
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <Select
+                  compact
                   aria-label="按状态筛选"
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value)}
@@ -456,6 +457,7 @@ export function TicketsPage() {
                   ))}
                 </Select>
                 <Select
+                  compact
                   aria-label="按分类筛选"
                   value={categoryFilter}
                   onChange={(e) => setCategoryFilter(e.target.value)}
@@ -661,14 +663,16 @@ export function TicketsPage() {
                   {(selectedTicket.comments ?? []).length === 0 ? (
                     <p className="text-xs text-[var(--muted)]">暂无回复记录，支持团队处理后将在此与邮件通知您。</p>
                   ) : (
-                    <ul className="divide-y divide-[var(--line)]">
+                    <ul className="space-y-2.5">
                       {(selectedTicket.comments ?? []).map((c) => {
                         const isStaff = c.author_kind === "staff";
                         return (
                           <li
                             key={c.id}
-                            className={`space-y-1.5 py-3.5 first:pt-0 text-sm ${
-                              isStaff ? "rounded-[var(--radius-control)] bg-[var(--brand-soft)] px-3.5" : ""
+                            className={`space-y-1.5 text-sm ${
+                              isStaff
+                                ? "rounded-[var(--radius-control)] bg-[var(--brand-soft)] p-3.5"
+                                : "border-b border-[var(--line)] pb-3 last:border-b-0 last:pb-0"
                             }`}
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">

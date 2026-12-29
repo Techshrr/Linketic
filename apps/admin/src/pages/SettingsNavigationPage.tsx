@@ -230,45 +230,37 @@ function LinkListEditor({
   };
 
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-2">
       {items.length === 0 ? (
         <p className="rounded-[8px] border border-dashed border-[var(--line)] px-3 py-4 text-center text-xs text-[var(--muted)]">
           {emptyHint}
         </p>
       ) : (
-        <div className="space-y-2.5">
+        <div className="divide-y divide-[var(--line)] border-y border-[var(--line)]">
           {items.map((item, idx) => (
             <div
               key={`${idPrefix}-${idx}`}
-              className="rounded-[10px] border border-[var(--line)] bg-[var(--surface-subtle)] p-3"
+              className="grid gap-2 py-2.5 sm:grid-cols-[minmax(0,0.85fr)_minmax(0,1.25fr)_auto] sm:items-center"
             >
-              <div className="grid gap-2.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
-                <Field label={`显示文字 #${idx + 1}`}>
-                  {(props) => (
-                    <TextInput
-                      {...props}
-                      disabled={!canEdit}
-                      value={item.label}
-                      placeholder="例如 定价"
-                      onChange={(e) => updateItem(idx, { label: e.target.value })}
-                    />
-                  )}
-                </Field>
-                <Field label="跳转地址">
-                  {(props) => (
-                    <TextInput
-                      {...props}
-                      disabled={!canEdit}
-                      value={item.href}
-                      placeholder="/pricing 或 https://..."
-                      onChange={(e) => updateItem(idx, { href: e.target.value })}
-                    />
-                  )}
-                </Field>
-              </div>
-              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-2">
-                <div className="flex flex-wrap items-center gap-4 text-xs text-[var(--fg)]">
-                  <label className="flex cursor-pointer items-center gap-1.5">
+              <TextInput
+                aria-label={`显示文字 #${idx + 1}`}
+                disabled={!canEdit}
+                value={item.label}
+                placeholder="显示文字，如 定价"
+                className="adm-compact-input"
+                onChange={(e) => updateItem(idx, { label: e.target.value })}
+              />
+              <TextInput
+                aria-label={`跳转地址 #${idx + 1}`}
+                disabled={!canEdit}
+                value={item.href}
+                placeholder="/pricing 或 https://..."
+                className="adm-compact-input"
+                onChange={(e) => updateItem(idx, { href: e.target.value })}
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
+                <div className="flex items-center gap-3 text-xs text-[var(--muted)]">
+                  <label className="flex cursor-pointer items-center gap-1 whitespace-nowrap">
                     <input
                       type="checkbox"
                       disabled={!canEdit}
@@ -278,7 +270,7 @@ function LinkListEditor({
                     />
                     <span>显示</span>
                   </label>
-                  <label className="flex cursor-pointer items-center gap-1.5">
+                  <label className="flex cursor-pointer items-center gap-1 whitespace-nowrap">
                     <input
                       type="checkbox"
                       disabled={!canEdit}
@@ -286,11 +278,11 @@ function LinkListEditor({
                       onChange={(e) => updateItem(idx, { new_tab: e.target.checked })}
                       className="h-3.5 w-3.5 accent-[var(--brand)]"
                     />
-                    <span>新标签打开</span>
+                    <span>新窗</span>
                   </label>
                 </div>
                 {canEdit ? (
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-0.5">
                     <Button
                       size="sm"
                       variant="ghost"
@@ -826,11 +818,11 @@ export function SettingsNavigationPage() {
                     暂无页脚分组，点击右上角「新增分组」创建。
                   </p>
                 ) : (
-                  <div className="space-y-4">
+                  <div className="divide-y divide-[var(--line)]">
                     {draft.footer.columns.map((col, colIdx) => (
                       <div
                         key={`footer-col-${colIdx}`}
-                        className="space-y-3 rounded-[10px] border border-[var(--line)] p-4"
+                        className="space-y-3 py-4 first:pt-0 last:pb-0"
                       >
                         <div className="flex flex-wrap items-end justify-between gap-3">
                           <div className="min-w-[200px] flex-1">
@@ -907,7 +899,7 @@ export function SettingsNavigationPage() {
                   />
                 </div>
 
-                <div className="grid gap-4 md:grid-cols-2">
+                <div className="grid gap-6 md:grid-cols-2 md:divide-x md:divide-[var(--line)]">
                   {FOOTER_QR_SLOTS.map((slot, idx) => {
                     const meta = qrAssetMap.get(slot);
                     const publicUrl =
@@ -922,7 +914,7 @@ export function SettingsNavigationPage() {
                     return (
                       <div
                         key={slot}
-                        className="flex flex-col gap-3 rounded-[10px] border border-[var(--line)] bg-[var(--surface-subtle)] p-4"
+                        className={`flex flex-col gap-3 ${idx > 0 ? "md:pl-6" : ""}`}
                       >
                         <BrandAssetSlotUploader
                           slot={slot}
@@ -1061,19 +1053,19 @@ export function SettingsNavigationPage() {
 
               <section className="adm-panel space-y-3 p-6">
                 <h2 className="text-sm font-semibold text-[var(--fg)]">页眉预览</h2>
-                <div className="flex flex-wrap items-center gap-2 rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] p-3 text-xs">
+                <div className="flex flex-nowrap items-center gap-2 overflow-x-auto rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] p-3 text-xs">
                   {draft.header_nav.show_products_menu ? (
-                    <span className="rounded bg-[var(--surface)] px-2 py-1 font-medium text-[var(--fg)]">产品 ▾</span>
+                    <span className="shrink-0 whitespace-nowrap rounded bg-[var(--surface)] px-2 py-1 font-medium text-[var(--fg)]">产品 ▾</span>
                   ) : null}
                   {visibleHeaderLinks.map((item, idx) => (
-                    <span key={`preview-${idx}`} className="rounded bg-[var(--surface)] px-2 py-1 text-[var(--fg)]">
+                    <span key={`preview-${idx}`} className="shrink-0 whitespace-nowrap rounded bg-[var(--surface)] px-2 py-1 text-[var(--fg)]">
                       {item.label}
                     </span>
                   ))}
-                  <span className="ml-auto rounded border border-[var(--line)] px-2 py-1 text-[var(--muted)]">
+                  <span className="ml-auto shrink-0 whitespace-nowrap rounded border border-[var(--line)] px-2 py-1 text-[var(--muted)]">
                     {draft.header_nav.login_label || "登录"}
                   </span>
-                  <span className="rounded bg-[var(--brand)] px-2 py-1 font-medium text-white">
+                  <span className="shrink-0 whitespace-nowrap rounded bg-[var(--brand)] px-2 py-1 font-medium text-white">
                     {draft.header_nav.register_label || "免费开始"}
                   </span>
                 </div>

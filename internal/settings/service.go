@@ -695,8 +695,12 @@ func (s *Service) BuildCatalog(ctx context.Context) (*mail.Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
-	if ba := s.BuildBrandAssetsPublic(ctx); ba.LogoLightURL != "" {
+	ba := s.BuildBrandAssetsPublic(ctx)
+	if ba.LogoLightURL != "" {
 		cat.BrandLogoURL = ba.LogoLightURL
+	}
+	if ba.LogoDarkURL != "" {
+		cat.BrandLogoDarkURL = ba.LogoDarkURL
 	}
 	if s.Pool != nil {
 		rows, err := s.Pool.Query(ctx, `SELECT template_key, subject, body, cta FROM mail_template_overrides`)

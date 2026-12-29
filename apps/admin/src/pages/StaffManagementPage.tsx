@@ -363,7 +363,7 @@ export function StaffManagementPage() {
               : ""
           }
         >
-          <section className="adm-panel overflow-hidden">
+          <section className="adm-panel self-start overflow-hidden">
             <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3">
               <h2 className="text-sm font-semibold text-[var(--fg)]">
                 员工列表{filteredItems.length > 0 ? `（共 ${filteredItems.length} 人）` : ""}

@@ -633,7 +633,15 @@ export function CaptchaSettingsPage() {
                 <p className="text-xs leading-relaxed text-[var(--muted)]">
                   {activeProvider === "none"
                     ? "关闭后登录与注册页将完全隐藏校验区域（不展示加载占位）。"
-                    : "内置图形验证码本地生成且一次有效，不依赖第三方网络服务。"}
+                    : activeProvider === "geetest"
+                      ? "已启用极验（GeeTest v4）行为式人机验证，需确保 Captcha ID 与 Captcha Key 有效且域名在白名单内。"
+                      : activeProvider === "turnstile"
+                        ? "已启用 Cloudflare Turnstile 无感验证，需确保 Site Key 与 Secret Key 对应当前域名。"
+                        : activeProvider === "hcaptcha"
+                          ? "已启用 hCaptcha 人机验证，需确保 Site Key 与 Secret Key 有效。"
+                          : activeProvider === "recaptcha"
+                            ? "已启用 Google reCAPTCHA 人机验证，需确保 Site Key 与 Secret Key 有效且域名已授权。"
+                            : "内置图形验证码本地生成且一次有效，不依赖第三方网络服务。"}
                 </p>
               </section>
             </aside>

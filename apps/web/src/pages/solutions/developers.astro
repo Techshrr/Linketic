@@ -43,13 +43,21 @@ const appOrigin = explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:
     </div>
 
     <div class="doc-card" data-lk-reveal>
-      <h2 style="margin:0;font-size:18px;">典型集成路径</h2>
-      <p style="margin:0;font-size:14px;color:var(--muted);line-height:1.7;">
-        推荐组合：最小权限 API 密钥 + 自动化短链创建 + 安装包受控下载。阅读完整接口规范与请求示例后，前往控制台创建 API 密钥即可开始联调。
-      </p>
+      <h2 style="margin:0;font-size:18px;">快速调用示例</h2>
+      <section class="dev-terminal">
+        <div class="dev-terminal-bar">
+          <span class="dev-terminal-method">POST</span>
+          <span class="lk-mono">/api/v1/workspaces/&lt;WID&gt;/resources</span>
+        </div>
+        <pre class="dev-terminal-code"><code>{`curl -X POST "https://<API_ORIGIN>/api/v1/workspaces/<WID>/resources" \\
+  -H "Authorization: Bearer <API_TOKEN>" \\
+  -H "Idempotency-Key: <UUID_V4>" \\
+  -H "Content-Type: application/json" \\
+  -d '{"kind":"url","target_url":"https://example.com/release"}'`}</code></pre>
+      </section>
       <div style="display:flex;gap:12px;flex-wrap:wrap;">
         <a href="/docs" class="lk-btn lk-btn-primary"><span class="lk-btn-label">阅读 API 文档</span></a>
-        <a href={`${appOrigin.replace(/\/$/, "")}/login`} data-app-path="/login" class="lk-btn lk-btn-secondary">前往控制台</a>
+        <a href={`${appOrigin.replace(/\/$/, "")}/login`} data-app-path="/login" class="lk-btn lk-btn-secondary"><span class="lk-btn-label">前往控制台</span></a>
       </div>
     </div>
   </div>

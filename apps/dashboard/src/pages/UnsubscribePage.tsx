@@ -104,20 +104,14 @@ export function UnsubscribePage() {
             </Alert>
           ) : null}
 
-          <div className="rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] p-4 text-sm leading-relaxed text-[var(--muted)]">
-            <p className="font-medium text-[var(--fg)]">确认后才会执行退订</p>
-            <p className="mt-1">
-              为防止邮件安全扫描误操作，打开本页不会自动退订。请点击下方按钮确认您的选择。
-            </p>
-            <p className="mt-2 text-xs">
-              提示：账号安全、密码找回、登录验证及核心扣款/退款等必要事务邮件不受退订影响。
-            </p>
-          </div>
+          <p className="text-sm leading-relaxed text-[var(--fg)]">
+            为防止邮件安全扫描误操作，打开本页不会自动退订。请点击下方按钮确认您的选择。
+          </p>
 
-          <div className="flex flex-col gap-2.5 sm:flex-row">
+          <div className="flex flex-col gap-2.5">
             <Button
               variant="primary"
-              className="flex-1"
+              fullWidth
               pending={pendingScope === "category"}
               loadingLabel="正在退订…"
               disabled={pendingScope !== null}
@@ -127,7 +121,7 @@ export function UnsubscribePage() {
             </Button>
             <Button
               variant="secondary"
-              className="flex-1"
+              fullWidth
               pending={pendingScope === "all_optional"}
               loadingLabel="正在处理…"
               disabled={pendingScope !== null}
@@ -136,6 +130,10 @@ export function UnsubscribePage() {
               退订全部非必要通知
             </Button>
           </div>
+
+          <p className="text-xs leading-relaxed text-[var(--muted)]">
+            账号安全、密码找回、登录验证及核心扣款与退款等必要事务邮件不受本次退订影响。
+          </p>
         </div>
       )}
     </AuthLayout>

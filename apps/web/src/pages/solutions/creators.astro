@@ -43,13 +43,24 @@ const appOrigin = explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:
     </div>
 
     <div class="doc-card" data-lk-reveal>
-      <h2 style="margin:0;font-size:18px;">快速上手建议</h2>
-      <p style="margin:0;font-size:14px;color:var(--muted);line-height:1.7;">
-        推荐组合：「简明白」主题 + 单列或双列作品卡片 + 社交联络栏。可先在首页互动预览体验排版，免费注册即可正式发布上线。
-      </p>
+      <h2 style="margin:0;font-size:18px;">推荐配置组合</h2>
+      <div class="solution-config-grid">
+        <div class="solution-config-item">
+          <strong>主题与布局</strong>
+          <span>「简明白」或「深色碳黑」主题 + 单列/双列作品卡片</span>
+        </div>
+        <div class="solution-config-item">
+          <strong>内容模块</strong>
+          <span>精选链接、文件下载卡、视频卡片与社交图标栏</span>
+        </div>
+        <div class="solution-config-item">
+          <strong>发布保护</strong>
+          <span>草稿与线上独立，支持一键回滚历史版本</span>
+        </div>
+      </div>
       <div style="display:flex;gap:12px;flex-wrap:wrap;">
         <a href="/?tab=bio" class="lk-btn lk-btn-primary"><span class="lk-btn-label">试用主页即时预览</span></a>
-        <a href={`${appOrigin.replace(/\/$/, "")}/register`} data-app-path="/register" class="lk-btn lk-btn-secondary">免费开始</a>
+        <a href={`${appOrigin.replace(/\/$/, "")}/register`} data-app-path="/register" class="lk-btn lk-btn-secondary"><span class="lk-btn-label">免费开始</span></a>
       </div>
     </div>
   </div>

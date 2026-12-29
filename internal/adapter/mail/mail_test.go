@@ -25,13 +25,16 @@ func TestCatalogRenderAndGuards(t *testing.T) {
 	if strings.Contains(rendered.HTML, "<script>") {
 		t.Fatal("HTML 未转义脚本标签")
 	}
-	if !strings.Contains(rendered.Subject, "验证你的邮箱") || !strings.Contains(rendered.Text, "确认邮箱") {
+	if !strings.Contains(rendered.Subject, "验证您的邮箱") || !strings.Contains(rendered.Text, "验证邮箱") {
 		t.Fatalf("中文模板内容缺失: subject=%q", rendered.Subject)
+	}
+	if !strings.Contains(rendered.HTML, "账号服务") || !strings.Contains(rendered.Text, "Linketic · 账号服务") {
+		t.Fatalf("邮件分类标签缺失: text=%q", rendered.Text)
 	}
 	if strings.Contains(rendered.HTML, "{{") || strings.Contains(rendered.Text, "{{") {
 		t.Fatal("渲染结果不应残留未替换的占位符")
 	}
-	for _, forbidden := range []string{"linear-gradient", "box-shadow", "安全事务通知", "lk-badge", "lk-link-box", "<img", "pixel"} {
+	for _, forbidden := range []string{"linear-gradient", "box-shadow", "安全事务通知", "lk-badge", "lk-link-box", "lk-accent-bar", "<svg", "<img", "pixel"} {
 		if strings.Contains(strings.ToLower(rendered.HTML), strings.ToLower(forbidden)) {
 			t.Fatalf("极简信纸邮件模板不应包含残留装饰或追踪元素: %s", forbidden)
 		}

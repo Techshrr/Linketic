@@ -446,7 +446,7 @@ export function InvoiceDetailPage() {
             />
           </div>
         ) : (
-          <article className="invoice-print-sheet dash-panel space-y-6 p-6 sm:p-8">
+          <article className="invoice-print-sheet dash-panel mx-auto max-w-4xl space-y-6 p-6 sm:p-8">
             {/* WHMCS 风格顶部抬头 */}
             <header className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--line)] pb-6">
               <div className="space-y-2">
@@ -456,7 +456,7 @@ export function InvoiceDetailPage() {
                   logoDarkUrl={meta?.brand_assets?.logo_dark_url}
                   size="md"
                 />
-                <p className="text-xs text-[var(--muted)]">电子账单与付款收据 · 简体中文</p>
+                <p className="text-xs text-[var(--muted)]">电子账单与付款收据</p>
               </div>
               <div className="space-y-2 text-left sm:text-right">
                 <div className="flex flex-wrap items-center gap-2 sm:justify-end">
@@ -481,8 +481,8 @@ export function InvoiceDetailPage() {
             </header>
 
             {/* 客户与空间 / 支付信息 */}
-            <section className="grid gap-4 sm:grid-cols-2">
-              <div className="dash-subpanel space-y-1.5 p-4 text-xs">
+            <section className="grid gap-6 border-b border-[var(--line)] pb-6 sm:grid-cols-2">
+              <div className="space-y-1.5 text-xs">
                 <div className="font-semibold text-[var(--fg)]">客户与工作空间</div>
                 <p className="text-[var(--muted)]">
                   客户名称：<span className="text-[var(--fg)]">{inv.customer_name || user.display_name || "—"}</span>
@@ -495,7 +495,7 @@ export function InvoiceDetailPage() {
                   <span className="lk-mono text-[var(--muted)]">({inv.workspace_slug || currentWs.slug})</span>
                 </p>
               </div>
-              <div className="dash-subpanel space-y-1.5 p-4 text-xs">
+              <div className="space-y-1.5 text-xs">
                 <div className="font-semibold text-[var(--fg)]">结算与渠道信息</div>
                 <p className="text-[var(--muted)]">
                   结算币种：<span className="text-[var(--fg)]">{currency}</span>
@@ -521,10 +521,10 @@ export function InvoiceDetailPage() {
               </Alert>
             ) : null}
             {inv.notes ? (
-              <div className="dash-subpanel p-4 text-xs text-[var(--muted)]">
+              <p className="border-b border-[var(--line)] pb-4 text-xs text-[var(--muted)]">
                 <span className="font-semibold text-[var(--fg)]">账单备注：</span>
                 {inv.notes}
-              </div>
+              </p>
             ) : null}
 
             {/* 明细表格 */}
@@ -571,7 +571,7 @@ export function InvoiceDetailPage() {
 
             {/* 金额汇总 */}
             <section className="flex justify-end">
-              <dl className="w-full max-w-sm space-y-2 rounded-[10px] border border-[var(--line)] bg-[var(--surface-subtle)] p-4 text-xs">
+              <dl className="w-full max-w-sm space-y-2 border-t border-[var(--line)] pt-4 text-xs">
                 <div className="flex items-center justify-between gap-4">
                   <dt className="text-[var(--muted)]">明细小计</dt>
                   <dd className="lk-tabular font-medium text-[var(--fg)]">
@@ -647,10 +647,25 @@ export function InvoiceDetailPage() {
             {timeline.length > 0 ? (
               <section className="space-y-3 border-t border-[var(--line)] pt-5">
                 <h2 className="text-sm font-semibold text-[var(--fg)]">状态时间轴</h2>
-                <ol className="space-y-2.5 text-xs">
+                <ol className="relative space-y-3 border-l border-[var(--line-strong)] pl-4 text-xs">
                   {timeline.map((ev, idx) => (
-                    <li key={idx} className="flex flex-wrap items-center justify-between gap-2">
-                      <StatusBadge tone={ev.tone} dot={false} label={ev.label} />
+                    <li key={idx} className="relative flex flex-wrap items-center justify-between gap-2">
+                      <span
+                        className="absolute -left-[20.5px] top-1.5 h-2 w-2 rounded-full bg-[var(--muted)]"
+                        style={
+                          ev.tone === "ok"
+                            ? { backgroundColor: "var(--ok)" }
+                            : ev.tone === "danger"
+                              ? { backgroundColor: "var(--danger)" }
+                              : ev.tone === "warn"
+                                ? { backgroundColor: "var(--warn)" }
+                                : ev.tone === "brand"
+                                  ? { backgroundColor: "var(--brand)" }
+                                  : undefined
+                        }
+                        aria-hidden="true"
+                      />
+                      <span className="text-[var(--fg)]">{ev.label}</span>
                       <span className="lk-tabular text-[var(--muted)]">{ev.time}</span>
                     </li>
                   ))}

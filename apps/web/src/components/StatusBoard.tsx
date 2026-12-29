@@ -502,21 +502,6 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
     });
   }, [rawDomains, statusFilter, trimmedQuery]);
 
-  const overallMeta =
-    phase === "ready" && data
-      ? mapOverallStatus(data.overall, data.maintenance_mode)
-      : {
-          tone: "neutral" as StatusTone,
-          icon: "pending" as const,
-          label: phase === "loading" ? "正在同步服务运行状态…" : "状态暂不可用",
-          reason:
-            phase === "loading"
-              ? undefined
-              : runtimeLocalPreview
-                ? "当前环境暂未连接状态探测接口，请稍后刷新重试"
-                : "实时状态数据源暂时不可达，请稍后刷新重试",
-        };
-
   const healthyCount = rawComponents.filter((c) => normalizeStatusCategory(c.status) === "ok").length;
   const avgLatency = (() => {
     const nums = rawComponents
@@ -525,6 +510,37 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
       .filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0);
     if (nums.length === 0) return null;
     return Math.round(nums.reduce((a, b) => a + b, 0) / nums.length);
+  })();
+
+  const overallMeta = (() => {
+    if (phase !== "ready" || !data) {
+      return {
+        tone: "neutral" as StatusTone,
+        icon: "pending" as const,
+        label: phase === "loading" ? "正在同步服务运行状态…" : "状态暂不可用",
+        reason:
+          phase === "loading"
+            ? undefined
+            : runtimeLocalPreview
+              ? "当前环境暂未连接状态探测接口，请稍后刷新重试"
+              : "实时状态数据源暂时不可达，请稍后刷新重试",
+      };
+    }
+    const base = mapOverallStatus(data.overall, data.maintenance_mode);
+    if (
+      !data.maintenance_mode &&
+      rawComponents.length > 0 &&
+      healthyCount < rawComponents.length &&
+      base.tone === "ok"
+    ) {
+      return {
+        tone: "warn" as StatusTone,
+        icon: "warn" as const,
+        label: "部分服务出现波动",
+        reason: undefined,
+      };
+    }
+    return base;
   })();
 
   return (
@@ -547,20 +563,14 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
                 </strong>
               </span>
               {phase === "ready" && rawComponents.length > 0 ? (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="lk-tabular">
-                    核心服务正常 <strong>{healthyCount} / {rawComponents.length}</strong>
-                  </span>
-                </>
+                <span className="lk-tabular">
+                  核心服务正常 <strong>{healthyCount} / {rawComponents.length}</strong>
+                </span>
               ) : null}
               {avgLatency !== null ? (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="lk-tabular">
-                    平均延迟 <strong>{avgLatency} ms</strong>
-                  </span>
-                </>
+                <span className="lk-tabular">
+                  平均延迟 <strong>{avgLatency} ms</strong>
+                </span>
               ) : null}
             </div>
           </div>
@@ -587,31 +597,31 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
             </Button>
           </div>
         </div>
-
-        {/* 搜索与状态筛选栏 */}
-        <div className="gatus-toolbar">
-          <input
-            type="search"
-            className="lk-input gatus-search"
-            placeholder="搜索服务名称或分发域名…"
-            aria-label="搜索服务或域名"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <select
-            className="lk-select gatus-filter"
-            aria-label="按运行状态筛选"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as FilterKey)}
-          >
-            <option value="all">全部状态</option>
-            <option value="ok">正常</option>
-            <option value="warn">波动 / 维护中</option>
-            <option value="danger">异常</option>
-            <option value="unconfigured">未配置</option>
-          </select>
-        </div>
       </section>
+
+      {/* 搜索与状态筛选栏（独立于状态总览卡片之外） */}
+      <div className="gatus-toolbar">
+        <input
+          type="search"
+          className="lk-input gatus-search"
+          placeholder="搜索服务名称或分发域名…"
+          aria-label="搜索服务或域名"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <select
+          className="lk-select gatus-filter"
+          aria-label="按运行状态筛选"
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value as FilterKey)}
+        >
+          <option value="all">全部状态</option>
+          <option value="ok">正常</option>
+          <option value="warn">波动 / 维护中</option>
+          <option value="danger">异常</option>
+          <option value="unconfigured">未配置</option>
+        </select>
+      </div>
 
       {/* 核心服务（Gatus 风格卡片网格） */}
       <section className="gatus-section" aria-labelledby="status-components-heading">
@@ -667,7 +677,12 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
                     <span className="lk-tabular">
                       平均响应：{latency !== null ? `${latency} ms` : "—"}
                     </span>
-                    {desc ? <span className="gatus-card-detail">{desc}</span> : null}
+                    {desc ? (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="gatus-card-detail">{desc}</span>
+                      </>
+                    ) : null}
                   </div>
                   <HeartbeatStrip samples={samples} />
                 </article>
@@ -753,7 +768,7 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
       </section>
 
       <p className="gatus-footnote">
-        以上心跳条完全来源于真实探测采样记录，采样不足时如实展示已有条数，不伪造历史数据。遇到异常链接或滥用行为，请前往{" "}
+        探测数据由平台节点定时采集，反映近期服务可用性与响应延迟。遇到异常链接请前往{" "}
         <a href="/abuse">举报入口</a>。
       </p>
     </div>

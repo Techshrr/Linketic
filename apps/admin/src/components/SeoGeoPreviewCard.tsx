@@ -85,8 +85,8 @@ export function SeoGeoPreviewCard() {
     <>
       <section className="adm-panel space-y-4 p-6" aria-label="SEO 与 GEO 就绪体检">
         <div className="flex items-start justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <span className="lk-icon-chip lk-icon-chip-sm lk-icon-chip-green" aria-hidden="true">
+          <div className="flex items-center gap-2">
+            <span className="text-[var(--muted)]" aria-hidden="true">
               <Icon name="stats" size="inline" />
             </span>
             <div>

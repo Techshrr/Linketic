@@ -242,10 +242,14 @@ function parseSelectChildren(children: ReactNode): {
   return { entries, options };
 }
 
-export type SelectProps = SelectHTMLAttributes<HTMLSelectElement>;
+export type SelectProps = SelectHTMLAttributes<HTMLSelectElement> & {
+  /** 紧凑 36px 规格，用于工具栏筛选区或表格行内与 sm 按钮齐平 */
+  compact?: boolean;
+};
 
 export function Select({
   className,
+  compact = false,
   children,
   value,
   defaultValue,
@@ -484,7 +488,7 @@ export function Select({
         disabled={disabled}
         title={title}
         data-open={open ? "true" : undefined}
-        className={cn("lk-select-trigger", className)}
+        className={cn("lk-select-trigger", compact && "lk-select-sm", className)}
         onClick={() => {
           if (open) {
             setOpen(false);

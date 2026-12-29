@@ -142,6 +142,7 @@ export function SocialAuthSection({
           nonce: started.nonce,
           auto_select: false,
           cancel_on_tap_outside: true,
+          prompt_parent_id: "lk-google-onetap-anchor",
           callback: (resp) => {
             if (!resp.credential) return;
             const activeTx = liveGoogleTxRef.current;
@@ -336,7 +337,7 @@ export function SocialAuthSection({
       {googleTx && isLocalDev ? (
         <div className="mt-3 space-y-2 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] p-3">
           <p className="text-xs font-medium text-[var(--fg)]">
-            本地测试模式：身份适配器（非真实 Google 授权）
+            本地调试身份适配器（非真实 Google 授权）
           </p>
           <TextInput
             aria-label="测试凭据标识"
@@ -347,10 +348,6 @@ export function SocialAuthSection({
             提交本地测试凭据
           </Button>
         </div>
-      ) : !isLiveGoogle && isLocalDev ? (
-        <p className="mt-2.5 text-center text-xs text-[var(--muted)]">
-          本地测试模式：使用模拟身份适配器，非真实第三方授权。
-        </p>
       ) : null}
     </div>
   );
@@ -558,6 +555,7 @@ export function AuthLayout({
 
   return (
     <div className="dash-auth-shell">
+      <div id="lk-google-onetap-anchor" className="dash-onetap-anchor" />
       <SiteStatusBanners meta={meta} />
       <header className="dash-auth-header">
         <BrandMark href={webOrigin || "/login"} suffix="控制台" size="sm" />

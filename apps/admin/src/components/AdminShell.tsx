@@ -70,9 +70,9 @@ const STAFF_MENU_GROUPS: StaffMenuGroup[] = [
   {
     title: "客户与资产",
     items: [
-      { label: "账号管理", icon: "team", to: "/users" },
+      { label: "客户管理", icon: "team", to: "/users" },
       { label: "工作空间", icon: "bio", to: "/workspaces" },
-      { label: "资源管理", icon: "url", to: "/resources" },
+      { label: "资源审核管理", icon: "url", to: "/resources" },
       { label: "域名与证书", icon: "domain", to: "/domains" },
     ],
   },
@@ -81,7 +81,7 @@ const STAFF_MENU_GROUPS: StaffMenuGroup[] = [
     items: [
       { label: "举报队列", icon: "review", to: "/reports", badgeKey: "reports" },
       { label: "申诉复审", icon: "history", to: "/appeals", badgeKey: "appeals" },
-      { label: "发票与退款", icon: "billing", to: "/invoices" },
+      { label: "账单与交易", icon: "billing", to: "/invoices" },
       { label: "邮件投递", icon: "notification", to: "/mail" },
     ],
   },
@@ -134,7 +134,7 @@ const STAFF_MENU_GROUPS: StaffMenuGroup[] = [
       { label: "功能开关", icon: "settings", to: "/flags" },
       { label: "异步任务", icon: "history", to: "/jobs" },
       { label: "隐私请求", icon: "warning", to: "/privacy" },
-      { label: "安全审计", icon: "file", to: "/audit" },
+      { label: "平台安全审计", icon: "file", to: "/audit" },
     ],
   },
 ];

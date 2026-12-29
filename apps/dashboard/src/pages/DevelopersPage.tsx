@@ -218,20 +218,16 @@ export function DevelopersPage() {
                   <legend className="mb-2 block text-xs font-medium text-[var(--fg)]">
                     授权权限范围（遵循最小权限原则，按需勾选）
                   </legend>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {SCOPE_OPTIONS.map((opt, idx) => {
+                  <div className="overflow-hidden rounded-[10px] border border-[var(--line)] bg-[var(--surface)] grid sm:grid-cols-2">
+                    {SCOPE_OPTIONS.map((opt) => {
                       const checked = selectedScopes.includes(opt.key);
-                      const isLoneLast =
-                        SCOPE_OPTIONS.length % 2 === 1 && idx === SCOPE_OPTIONS.length - 1;
                       return (
                         <label
                           key={opt.key}
-                          className={`flex cursor-pointer items-start gap-3 rounded-[10px] border px-3.5 py-3 transition-[background-color,border-color] duration-150 ${
-                            isLoneLast ? "sm:col-span-2" : ""
-                          } ${
+                          className={`flex cursor-pointer items-start gap-3 border-b border-[var(--line)] px-3.5 py-2.5 transition-[background-color] duration-150 sm:odd:border-r last:border-b-0 ${
                             checked
-                              ? "border-[var(--tone-blue-border)] bg-[var(--tone-blue-bg)]"
-                              : "border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--surface-subtle)]"
+                              ? "bg-[var(--tone-blue-bg)]"
+                              : "bg-[var(--surface)] hover:bg-[var(--surface-subtle)]"
                           }`}
                         >
                           <input
@@ -321,7 +317,7 @@ export function DevelopersPage() {
                           </td>
                           <td className="text-right">
                             <Button
-                              variant="danger"
+                              variant="danger-ghost"
                               size="sm"
                               onClick={() => setRevokeTarget(k)}
                             >
@@ -341,8 +337,8 @@ export function DevelopersPage() {
         <section className="dash-panel space-y-3 p-6">
           <h2 className="text-base font-semibold text-[var(--fg)]">调用示例</h2>
           <pre className="lk-mono overflow-x-auto rounded-[10px] border border-[var(--line)] bg-[var(--surface-subtle)] p-4 text-xs leading-relaxed text-[var(--fg)]">
-{`curl -sS "https://<你的服务域名>/api/v1/workspaces/${wid}/resources?limit=20" \\
-  -H "Authorization: Bearer <你的 API 密钥>" \\
+{`curl -sS "https://<您的服务域名>/api/v1/workspaces/${wid}/resources?limit=20" \\
+  -H "Authorization: Bearer <您的 API 密钥>" \\
   -H "Accept: application/json"`}
           </pre>
           <p className="text-xs leading-relaxed text-[var(--muted)]">
