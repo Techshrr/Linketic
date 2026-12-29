@@ -421,7 +421,7 @@ export function OverviewPage() {
         >
           <div className="lk-kpi-head">
             <span className="text-xs font-medium text-[var(--muted)]">{cell.label}</span>
-            <span className={`lk-icon-chip lk-icon-chip-sm lk-icon-chip-${cell.tone}`}>
+            <span className="text-[var(--muted)]" aria-hidden="true">
               <Icon name={cell.icon} size="inline" />
             </span>
           </div>
@@ -449,9 +449,6 @@ export function OverviewPage() {
                   </Link>
                 ) : null}
               </div>
-              <p className="lk-caption">
-                平台规模、待办事项与最近的操作记录。
-              </p>
             </div>
             <div className="flex shrink-0 items-center gap-2">
               <Link
@@ -463,10 +460,17 @@ export function OverviewPage() {
               </Link>
               <Link
                 to="/settings/seo"
-                className="lk-btn lk-btn-primary lk-btn-sm no-underline"
+                className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
               >
                 <Icon name="stats" size="inline" />
                 <span>SEO 与 GEO</span>
+              </Link>
+              <Link
+                to="/tickets"
+                className="lk-btn lk-btn-primary lk-btn-sm no-underline"
+              >
+                <Icon name="report" size="inline" />
+                <span>查看待办工单</span>
               </Link>
             </div>
           </div>
@@ -519,8 +523,8 @@ export function OverviewPage() {
         <section className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-2">
           <div className="adm-panel flex h-full flex-col overflow-hidden">
             <div className="flex items-center justify-between border-b border-[var(--line)] px-5 py-3.5">
-              <div className="flex items-center gap-2.5">
-                <span className="lk-icon-chip lk-icon-chip-sm lk-icon-chip-amber" aria-hidden="true">
+              <div className="flex items-center gap-2">
+                <span className="text-[var(--muted)]" aria-hidden="true">
                   <Icon name="report" size="inline" />
                 </span>
                 <h3 className="text-sm font-semibold text-[var(--fg)]">待办工单</h3>
@@ -540,7 +544,7 @@ export function OverviewPage() {
               ) : recentTickets.length === 0 ? (
                 <div className="flex flex-1 flex-col items-center justify-center gap-1.5 px-5 py-12 text-center">
                   <p className="text-sm font-medium text-[var(--fg)]">暂无待处理工单</p>
-                  <p className="text-xs text-[var(--muted)]">当前没有待受理或待审批事项，系统运行平稳。</p>
+                  <p className="text-xs text-[var(--muted)]">当前没有待受理或待审批工单。</p>
                 </div>
               ) : (
                 <div className="divide-y divide-[var(--line)]">
@@ -584,8 +588,8 @@ export function OverviewPage() {
 
           <div className="adm-panel flex h-full flex-col overflow-hidden">
             <div className="flex items-center justify-between border-b border-[var(--line)] px-5 py-3.5">
-              <div className="flex items-center gap-2.5">
-                <span className="lk-icon-chip lk-icon-chip-sm lk-icon-chip-blue" aria-hidden="true">
+              <div className="flex items-center gap-2">
+                <span className="text-[var(--muted)]" aria-hidden="true">
                   <Icon name="file" size="inline" />
                 </span>
                 <h3 className="text-sm font-semibold text-[var(--fg)]">最新安全审计动态</h3>
@@ -647,8 +651,8 @@ export function OverviewPage() {
         {canViewHealth ? (
           <section className="adm-panel overflow-hidden" aria-label="内部基础设施健康">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-5 py-3.5">
-              <div className="flex items-center gap-2.5">
-                <span className="lk-icon-chip lk-icon-chip-sm lk-icon-chip-green" aria-hidden="true">
+              <div className="flex items-center gap-2">
+                <span className="text-[var(--muted)]" aria-hidden="true">
                   <Icon name="security" size="inline" />
                 </span>
                 <div>

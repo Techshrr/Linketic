@@ -56,7 +56,11 @@ export function MailTemplatesPage() {
   const [body, setBody] = useState("");
   const [cta, setCta] = useState("");
   const [previewMode, setPreviewMode] = useState<"html" | "text">("html");
-  const [previewTheme, setPreviewTheme] = useState<"light" | "dark">("light");
+  const [previewTheme, setPreviewTheme] = useState<"light" | "dark">(() =>
+    typeof document !== "undefined" && document.documentElement.dataset.theme === "dark"
+      ? "dark"
+      : "light",
+  );
   const [previewData, setPreviewData] = useState<{ subject: string; html: string; text: string } | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -121,6 +125,15 @@ export function MailTemplatesPage() {
 
   useEffect(() => {
     if (!activeItem) return;
+    // 切换模板或首次加载时立即渲染预览，仅在编辑文案时防抖 260ms
+    const isInitialForKey =
+      subject === activeItem.subject &&
+      body === activeItem.body &&
+      cta === activeItem.cta;
+    if (isInitialForKey) {
+      void runPreview(activeItem.key, subject, body, cta);
+      return;
+    }
     const timer = window.setTimeout(() => {
       void runPreview(activeItem.key, subject, body, cta);
     }, 260);
@@ -237,108 +250,15 @@ export function MailTemplatesPage() {
       return raw.replace(/<html([^>]*)>/i, `<html$1><head>${themeOverrideCss}</head>`);
     }
 
-    // 回落/初载阶段：1:1 复刻 product/mail/layout.html 旗舰信纸壳
-    const safeSubject = escapePreviewHtml((previewData?.subject || subject || "邮件标题预览").trim());
-    const safeBody = escapePreviewHtml(body || "正在生成邮件预览…");
-    const safeCta = escapePreviewHtml((cta || "前往查看").trim());
-    const sampleUrl = "https://app.example.com/action/preview";
+    if (raw) {
+      return raw;
+    }
 
-    return `<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="${scheme}">
-  <style>
-    body, table, td, p, a, h1 { -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
-    table, td { mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
-  </style>
-  ${themeOverrideCss}
-</head>
-<body class="lk-body" style="margin:0;padding:0;background-color:${isDark ? "#09090b" : "#f4f6fa"};color:${isDark ? "#fafafa" : "#0b1220"};font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',Arial,sans-serif;font-size:15px;line-height:1.75;-webkit-font-smoothing:antialiased;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" class="lk-body" style="width:100%;">
-    <tr>
-      <td align="center" style="padding:28px 14px;">
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" class="lk-card" style="width:100%;max-width:560px;background-color:${isDark ? "#111113" : "#ffffff"};border:1px solid ${isDark ? "#27272a" : "#e2e8f0"};border-radius:12px;border-collapse:separate;overflow:hidden;text-align:left;">
-          <tr>
-            <td class="lk-accent-bar" height="3" style="height:3px;line-height:3px;font-size:0;background-color:${isDark ? "#3b82f6" : "#2563eb"};">&nbsp;</td>
-          </tr>
-          <tr>
-            <td style="padding:28px 30px 24px 30px;">
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
-                <tr>
-                  <td class="lk-header-cell" style="padding:0 0 18px 0;border-bottom:1px solid ${isDark ? "#27272a" : "#eef2f6"};">
-                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
-                      <tr>
-                        <td align="left" valign="middle" style="padding:0;">
-                          <table role="presentation" cellspacing="0" cellpadding="0" border="0">
-                            <tr>
-                              <td valign="middle" style="padding:0 8px 0 0;line-height:0;">
-                                <svg class="lk-brand-glyph" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="${isDark ? "#60a5fa" : "#2563eb"}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                                  <path d="M9.5 14.5 14.5 9.5" />
-                                  <path d="M11 7.2 12.6 5.6a3.9 3.9 0 0 1 5.5 5.5L16.5 12.7" />
-                                  <path d="M13 16.8 11.4 18.4a3.9 3.9 0 0 1-5.5-5.5l1.6-1.6" />
-                                </svg>
-                              </td>
-                              <td valign="middle" style="padding:0;">
-                                <span class="lk-brand" style="display:inline-block;font-size:15px;font-weight:700;letter-spacing:-0.02em;line-height:1.4;">Linketic</span>
-                              </td>
-                            </tr>
-                          </table>
-                        </td>
-                        <td align="right" valign="middle" style="padding:0;">
-                          <span class="lk-kind-label" style="display:inline-block;font-size:12px;font-weight:500;line-height:1.2;letter-spacing:0.02em;white-space:nowrap;">系统通知</span>
-                        </td>
-                      </tr>
-                    </table>
-                  </td>
-                </tr>
-              </table>
-
-              <h1 class="lk-title" style="margin:24px 0 12px 0;font-size:22px;font-weight:700;line-height:1.35;letter-spacing:-0.02em;">${safeSubject}</h1>
-
-              <p class="lk-text" style="margin:0 0 26px 0;font-size:15px;line-height:1.75;white-space:pre-line;">${safeBody}</p>
-
-              <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 24px 0;">
-                <tr>
-                  <td align="center" class="lk-btn" style="border-radius:8px;background-color:${isDark ? "#3b82f6" : "#2563eb"};">
-                    <a href="${sampleUrl}" target="_blank" rel="noopener noreferrer" class="lk-btn-link" style="display:inline-block;padding:12px 26px;font-size:14px;font-weight:600;line-height:1.25;letter-spacing:0.01em;background-color:${isDark ? "#3b82f6" : "#2563eb"};color:#ffffff;text-decoration:none;border-radius:8px;">${safeCta}</a>
-                  </td>
-                </tr>
-              </table>
-
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" class="lk-fallback-card" style="width:100%;border:1px solid ${isDark ? "#27272a" : "#e2e8f0"};border-radius:8px;">
-                <tr>
-                  <td style="padding:14px 16px;">
-                    <p class="lk-fallback-heading" style="margin:0 0 6px 0;font-size:12px;font-weight:500;line-height:1.5;">如果按钮无法打开，请复制以下链接到浏览器访问：</p>
-                    <p style="margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace;font-size:12px;line-height:1.6;overflow-wrap:anywhere;word-break:break-all;">
-                      <a href="${sampleUrl}" target="_blank" rel="noopener noreferrer" class="lk-fallback-link" style="text-decoration:underline;word-break:break-all;">${sampleUrl}</a>
-                    </p>
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
-          <tr>
-            <td class="lk-footer-wrap" style="padding:18px 30px 22px 30px;border-top:1px solid ${isDark ? "#27272a" : "#eef2f6"};">
-              <p class="lk-footer" style="margin:0 0 6px 0;font-size:12px;line-height:1.65;">
-                此邮件由系统自动发送，如需帮助请前往&nbsp;<a href="${sampleUrl}" target="_blank" rel="noopener noreferrer" class="lk-footer-link" style="font-weight:500;text-decoration:underline;">帮助与支持</a>
-              </p>
-              <p class="lk-footer-muted" style="margin:0;font-size:12px;line-height:1.65;">
-                请核对浏览器地址栏域名，我们不会在邮件中索要您的密码。
-              </p>
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>`;
-  }, [previewData?.html, previewData?.subject, previewTheme, subject, body, cta]);
+    return "";
+  }, [previewData?.html, previewTheme]);
 
   return (
-    <SettingsLayout title="邮件模板" subtitle={`编辑并预览 ${allItems.length || 42} 套中文事务邮件`}>
+    <SettingsLayout title="邮件模板" subtitle={`编辑并预览 ${allItems.length || 49} 套中文事务邮件`}>
       <div className="space-y-4">
         {!canEdit ? <MetaNote badge="只读模式">当前角色仅可浏览与预览模板，修改或恢复默认需超级管理员权限。</MetaNote> : null}
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
@@ -360,7 +280,7 @@ export function MailTemplatesPage() {
           </div>
         ) : (
           <div className="adm-tpl-grid">
-            {/* 左栏：42 套模板列表 */}
+            {/* 左栏：49 套模板列表 */}
             <aside className="adm-panel flex max-h-[760px] flex-col overflow-hidden">
               <div className="space-y-2 border-b border-[var(--line)] p-3">
                 <TextInput
@@ -517,12 +437,18 @@ export function MailTemplatesPage() {
               </div>
 
               {previewMode === "html" ? (
-                <iframe
-                  title="邮件 HTML 预览"
-                  sandbox=""
-                  srcDoc={iframeHtml}
-                  className={`min-h-[560px] w-full flex-1 border-0 ${previewTheme === "dark" ? "bg-[#09090b]" : "bg-[#f4f6fa]"}`}
-                />
+                iframeHtml ? (
+                  <iframe
+                    title="邮件 HTML 预览"
+                    sandbox=""
+                    srcDoc={iframeHtml}
+                    className={`min-h-[560px] w-full flex-1 border-0 ${previewTheme === "dark" ? "bg-[#09090b]" : "bg-[#f4f6fa]"}`}
+                  />
+                ) : (
+                  <div className="min-h-[560px] flex-1 p-6">
+                    <DetailPanelSkeleton />
+                  </div>
+                )
               ) : (
                 <pre className="min-h-[560px] flex-1 overflow-auto whitespace-pre-wrap p-4 font-mono text-xs leading-relaxed text-[var(--fg)]">
                   {previewData?.text ?? ""}
@@ -1363,6 +1289,20 @@ export function PlansSettingsPage() {
                       自定义域名：{limitsDraft.domains === null ? "不限" : String(limitsDraft.domains ?? 0)} · 团队席位：{limitsDraft.seats === null ? "不限" : String(limitsDraft.seats ?? 0)}
                     </div>
                   </div>
+                  {canEdit ? (
+                    <div className="border-t border-[var(--line)] pt-3">
+                      <Button
+                        type="submit"
+                        fullWidth
+                        variant="primary"
+                        pending={saving}
+                        disabled={Boolean(priceValidationError)}
+                        loadingLabel="保存中…"
+                      >
+                        保存套餐配置
+                      </Button>
+                    </div>
+                  ) : null}
                 </section>
               </aside>
             </form>

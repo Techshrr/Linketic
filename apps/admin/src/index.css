@@ -7,8 +7,27 @@
 @layer components {
   /* -------------------------------------------------------------------------
    * 平台运营后台主外壳：Inset Panel 嵌入式工作台（对标 Dub / Linear / Cal.com）
-   * 外壳使用 --shell-bg，右侧主工作区嵌入为圆角实体面板 --shell-panel-bg
+   * 三阶表面色梯：
+   *   亮色：#f4f4f5（壳）→ #fafafa（工作区）→ #ffffff（卡片）
+   *   暗色：#09090b（壳）→ #0e0e11（工作区）→ #141418（卡片）→ #1c1c21（浅底子块）
    * ------------------------------------------------------------------------- */
+  .adm-app,
+  .adm-auth-shell {
+    --shell-bg: #f4f4f5;
+    --shell-panel-bg: #fafafa;
+    --surface: #ffffff;
+    --surface-subtle: #f4f4f5;
+  }
+
+  [data-theme="dark"] .adm-app,
+  [data-theme="dark"] .adm-auth-shell {
+    --shell-bg: #09090b;
+    --shell-panel-bg: #0e0e11;
+    --surface: #141418;
+    --surface-elevated: #1c1c21;
+    --surface-subtle: #1c1c21;
+  }
+
   .adm-app {
     display: grid;
     grid-template-columns: 236px minmax(0, 1fr);
@@ -230,13 +249,11 @@
     background: var(--surface);
     border: 1px solid var(--line);
     border-radius: var(--radius-panel);
-    box-shadow: var(--inner-highlight), var(--shadow-xs);
   }
 
   [data-theme="dark"] .adm-panel {
     background: var(--surface);
     border-color: var(--line);
-    box-shadow: var(--inner-highlight), var(--shadow-xs);
   }
 
   .adm-meta-note {
@@ -396,13 +413,164 @@
   }
 
   /* -------------------------------------------------------------------------
-   * 系统设置中心：干净单行下划线轻页签（替代旧 13 按钮堆叠盒）
+   * 统一紧凑筛选栏（36px 与 Button size="sm" 严格齐高）
+   * ------------------------------------------------------------------------- */
+  .adm-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 12px;
+  }
+
+  .adm-filter-group {
+    display: flex;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .adm-filter-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .adm-filter-bar .lk-input,
+  .adm-filter-bar .lk-select,
+  .adm-filter-bar input,
+  .adm-filter-bar select {
+    height: 36px;
+    min-height: 36px;
+    font-size: 13px;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+
+  .adm-compact-input,
+  .adm-compact-input.lk-input {
+    height: 36px;
+    min-height: 36px;
+    font-size: 13px;
+    padding: 0 10px;
+  }
+
+  @media (max-width: 639px) {
+    .adm-filter-bar {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .adm-filter-group {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .adm-filter-group > * {
+      width: 100%;
+      max-width: none;
+    }
+
+    .adm-filter-actions {
+      width: 100%;
+      justify-content: flex-end;
+    }
+  }
+
+  /* -------------------------------------------------------------------------
+   * Accessible Switch 开关（功能开关页等低噪配置项）
+   * ------------------------------------------------------------------------- */
+  .adm-switch {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    width: 38px;
+    height: 22px;
+    padding: 2px;
+    border-radius: 999px;
+    border: 1px solid var(--line-strong);
+    background: var(--surface-subtle);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition:
+      background-color 160ms var(--ease-out),
+      border-color 160ms var(--ease-out);
+  }
+
+  .adm-switch[aria-checked="true"] {
+    background: var(--brand);
+    border-color: var(--brand);
+  }
+
+  .adm-switch:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .adm-switch:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+  }
+
+  .adm-switch-thumb {
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+    transform: translateX(0);
+    transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .adm-switch[aria-checked="true"] .adm-switch-thumb {
+    transform: translateX(16px);
+  }
+
+  /* 仅在支持精细指针（鼠标/触控板）的桌面端显示拖拽提示 */
+  .adm-drop-hint {
+    display: none;
+  }
+
+  @media (pointer: fine) {
+    .adm-drop-hint {
+      display: inline;
+    }
+  }
+
+  /* -------------------------------------------------------------------------
+   * 系统设置中心：干净单行下划线轻页签
    * ------------------------------------------------------------------------- */
   .adm-underline-nav {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 16px;
+    min-width: 0;
+  }
+
+  .adm-subtabs-scroll {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .adm-subtabs-scroll::-webkit-scrollbar {
+    display: none;
+  }
+
+  @media (max-width: 639px) {
+    .adm-subtabs-scroll {
+      mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent 100%);
+      -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent 100%);
+      padding-right: 16px;
+    }
   }
 
   .adm-underline-tabs {
@@ -412,58 +580,13 @@
     min-width: max-content;
   }
 
-  .adm-underline-tab {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    padding: 8px 2px 11px;
-    font-size: 13.5px;
-    font-weight: 500;
-    color: var(--muted);
-    text-decoration: none;
-    white-space: nowrap;
-    transition:
-      color 140ms var(--ease-out);
-  }
-  .adm-underline-tab::after {
-    content: "";
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: -1px;
-    height: 2px;
-    border-radius: 2px 2px 0 0;
-    background: var(--brand);
-    opacity: 0;
-    transform: scaleX(0.6);
-    transition:
-      opacity 160ms var(--ease-out),
-      transform 180ms var(--ease-out);
-  }
-
-  .adm-underline-tab[data-active="true"] {
-    color: var(--fg);
-    font-weight: 600;
-  }
-
-  .adm-underline-tab[data-active="true"]::after {
-    opacity: 1;
-    transform: scaleX(1);
-  }
-
-  @media (hover: hover) and (pointer: fine) {
-    .adm-underline-tab:hover:not([data-active="true"]) {
-      color: var(--fg);
-    }
-  }
-
   .adm-underline-group-label {
     font-size: 12px;
     font-weight: 500;
     color: var(--muted);
     white-space: nowrap;
     padding-right: 2px;
+    flex-shrink: 0;
   }
 
   /* -------------------------------------------------------------------------
@@ -507,6 +630,66 @@
       linear-gradient(-45deg, transparent 75%, #18181b 75%);
     background-size: 14px 14px;
     background-position: 0 0, 0 7px, 7px -7px, -7px 0;
+  }
+
+  /* OG 封面预览棋盘格：亮暗主题自适应，保证文字对比度 >= 4.5:1 */
+  .adm-og-checker {
+    background-color: #ffffff;
+    background-image:
+      linear-gradient(45deg, #e4e4e7 25%, transparent 25%),
+      linear-gradient(-45deg, #e4e4e7 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #e4e4e7 75%),
+      linear-gradient(-45deg, transparent 75%, #e4e4e7 75%);
+    background-size: 14px 14px;
+    background-position: 0 0, 0 7px, 7px -7px, -7px 0;
+    color: #52525b;
+  }
+
+  [data-theme="dark"] .adm-og-checker {
+    background-color: #141418;
+    background-image:
+      linear-gradient(45deg, #1f1f25 25%, transparent 25%),
+      linear-gradient(-45deg, #1f1f25 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #1f1f25 75%),
+      linear-gradient(-45deg, transparent 75%, #1f1f25 75%);
+    color: #a1a1aa;
+  }
+
+  /* 内部备注：左侧 2px 琥珀竖线 + 极淡底色，避免重黄框堆叠 */
+  .adm-internal-note {
+    border-left: 2px solid #d97706;
+    background: color-mix(in srgb, #f59e0b 6%, var(--surface));
+  }
+
+  [data-theme="dark"] .adm-internal-note {
+    border-left-color: #f59e0b;
+    background: rgba(245, 158, 11, 0.08);
+  }
+
+  /* 命令行代码块右侧滚动渐隐提示 */
+  .adm-code-scroll-wrap {
+    position: relative;
+  }
+
+  .adm-code-scroll-wrap::after {
+    content: "";
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    bottom: 1px;
+    width: 28px;
+    pointer-events: none;
+    border-radius: 0 7px 7px 0;
+    background: linear-gradient(to left, var(--surface-subtle), transparent);
+  }
+
+  /* 回调地址双行等宽完整展示（不截断尾部路径） */
+  .adm-url-block {
+    word-break: break-all;
+    overflow-wrap: anywhere;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.5;
   }
 
   /* -------------------------------------------------------------------------
@@ -582,7 +765,8 @@
     border: 1px solid var(--line-strong);
     background: var(--surface);
     box-shadow: var(--inner-highlight), var(--shadow-md);
-    animation: adm-modal-in 180ms var(--ease-out) backwards;
+    transform-origin: center;
+    animation: adm-modal-in 180ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
   }
 
   [data-theme="dark"] .adm-modal-panel {
@@ -592,9 +776,11 @@
   @keyframes adm-modal-in {
     from {
       opacity: 0;
+      transform: scale(0.96);
     }
     to {
       opacity: 1;
+      transform: scale(1);
     }
   }
 
@@ -714,9 +900,16 @@
     margin: 6px 0;
   }
 
-  .adm-legal-preview ul,
+  .adm-legal-preview ul {
+    margin: 6px 0 10px 0;
+    padding-left: 20px;
+    list-style-type: disc;
+  }
+
   .adm-legal-preview ol {
-    margin: 6px 0 10px 20px;
+    margin: 6px 0 10px 0;
+    padding-left: 20px;
+    list-style-type: decimal;
   }
 
   .adm-legal-preview li {
@@ -897,15 +1090,15 @@
   @media (prefers-reduced-motion: reduce) {
     .adm-sidebar,
     .adm-nav-item,
-    .adm-underline-tab,
-    .adm-underline-tab::after,
     .adm-doc-tab,
     .adm-row-hover,
     .adm-provider-option,
     .adm-asset-card,
     .adm-score-fill,
     .adm-plan-tab,
-    .adm-var-chip {
+    .adm-var-chip,
+    .adm-switch,
+    .adm-switch-thumb {
       transition-property: color, background-color, border-color, opacity;
       transition-duration: 120ms;
     }

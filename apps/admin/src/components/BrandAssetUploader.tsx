@@ -352,10 +352,17 @@ export function BrandAssetSlotUploader({
 
   const renderPreview = () => {
     if (spec.previewMode === "qr") {
+      const hasImage = Boolean(resolvedUrl && !imgError);
       return (
         <div className="flex items-center justify-center rounded-lg border border-dashed border-[var(--line)] bg-[var(--surface-subtle)] p-4">
-          <div className="flex h-[100px] w-[100px] items-center justify-center overflow-hidden rounded-[10px] border border-[rgba(15,23,42,0.08)] bg-white p-[6px]">
-            {resolvedUrl && !imgError ? (
+          <div
+            className={`flex h-[100px] w-[100px] items-center justify-center overflow-hidden rounded-[10px] border p-[6px] ${
+              hasImage
+                ? "border-[rgba(15,23,42,0.08)] bg-white"
+                : "border-[var(--line)] bg-[var(--surface-subtle)]"
+            }`}
+          >
+            {hasImage ? (
               <img
                 src={resolvedUrl}
                 alt={`${spec.title} 预览`}
@@ -363,7 +370,7 @@ export function BrandAssetSlotUploader({
                 onError={() => setImgError(true)}
               />
             ) : (
-              <span className="text-center text-[11px] leading-snug text-[#71717a]">
+              <span className="text-center text-[11px] leading-snug text-[var(--muted)]">
                 暂未上传
                 <br />
                 前端自动隐藏
@@ -376,7 +383,7 @@ export function BrandAssetSlotUploader({
 
     if (spec.previewMode === "og") {
       return (
-        <div className="adm-checker-light flex aspect-[1200/630] w-full items-center justify-center overflow-hidden rounded-lg border border-[var(--line)]">
+        <div className="adm-og-checker flex aspect-[1200/630] w-full items-center justify-center overflow-hidden rounded-lg border border-[var(--line)]">
           {resolvedUrl && !imgError ? (
             <img
               src={resolvedUrl}
@@ -385,7 +392,7 @@ export function BrandAssetSlotUploader({
               onError={() => setImgError(true)}
             />
           ) : (
-            <div className="flex flex-col items-center gap-1.5 px-4 text-center text-xs text-[var(--muted)]">
+            <div className="flex flex-col items-center gap-1.5 px-4 text-center text-xs">
               <Icon name="stats" size="toolbar" />
               <span>尚未上传自定义封面（推荐 1200×630）</span>
             </div>
@@ -560,7 +567,7 @@ export function BrandAssetSlotUploader({
           <Button
             type="button"
             size="sm"
-            variant={meta?.exists ? "secondary" : "primary"}
+            variant="secondary"
             pending={uploading}
             loadingLabel="上传中…"
             onClick={() => fileInputRef.current?.click()}
@@ -577,9 +584,7 @@ export function BrandAssetSlotUploader({
             >
               {isQrSlot ? "移除图片" : "恢复默认"}
             </Button>
-          ) : (
-            <span className="text-[11.5px] text-[var(--muted)]">支持拖拽上传</span>
-          )}
+          ) : null}
         </div>
       ) : (
         <p className="mt-auto pt-1 text-[11.5px] text-[var(--muted)]">
@@ -624,22 +629,21 @@ export function BrandAssetsCenter({ canEdit }: { canEdit: boolean }) {
   return (
     <section className="adm-panel space-y-4 p-6" aria-label="品牌标识与图标">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-start gap-3">
-          <span className="lk-icon-chip lk-icon-chip-blue" aria-hidden="true">
+        <div className="flex items-start gap-2.5">
+          <span className="mt-0.5 text-[var(--muted)]" aria-hidden="true">
             <Icon name="settings" size="inline" />
           </span>
           <div className="space-y-0.5">
             <h2 className="text-sm font-semibold text-[var(--fg)]">品牌标识与图标</h2>
             <p className="text-xs text-[var(--muted)]">
-              上传后即时同步至官网、控制台、运营后台与事务邮件。单文件不超过 2 MB，SVG 自动执行安全校验。
+              上传后即时同步至官网、控制台、运营后台与事务邮件。单文件不超过 2 MB，SVG 自动执行安全校验
+              <span className="adm-drop-hint">，支持拖拽上传</span>。
             </p>
           </div>
         </div>
-        <StatusBadge
-          tone={canEdit ? "brand" : "neutral"}
-          label={canEdit ? "支持拖拽上传" : "只读预览"}
-          dot={false}
-        />
+        {!canEdit ? (
+          <StatusBadge tone="neutral" label="只读预览" dot={false} />
+        ) : null}
       </div>
 
       {query.isLoading ? (

@@ -185,12 +185,12 @@ function StaffLoginPage() {
     const nextPasswordErr = !password ? "请输入登录密码" : undefined;
     const nextCaptchaErr =
       captchaConfigStatus === "loading"
-        ? "正在加载安全校验配置，请稍候。"
+        ? "正在加载安全校验配置，请稍候"
         : captchaConfigStatus === "error"
-          ? "无法加载安全校验配置，请重试后再登录。"
+          ? "无法加载安全校验配置，请重试后再登录"
           : captchaRequired && !captchaReady
             ? captchaProvider && captchaProvider !== "builtin"
-              ? "请先完成人机验证。"
+              ? "请先完成人机验证"
               : "请先完成安全校验"
             : undefined;
 
@@ -262,16 +262,10 @@ function StaffLoginPage() {
       <main className="flex flex-1 items-center justify-center p-4 sm:p-8">
         <div className="lk-fade-in w-full max-w-[432px]">
           <section className="adm-auth-card w-full space-y-6 p-6 sm:p-8">
-            <header className="space-y-2">
-              <div className="flex items-center gap-2.5">
-                <span className="lk-icon-chip lk-icon-chip-sm lk-icon-chip-blue" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10" />
-                    <path d="m9 12 2 2 4-4" />
-                  </svg>
-                </span>
-                <h1 className="lk-h1">员工身份登录</h1>
-              </div>
+            <header className="space-y-1.5">
+              <h1 className="text-xl font-semibold tracking-tight text-[var(--fg)]">
+                员工身份登录
+              </h1>
               <p className="lk-caption">
                 仅限授权员工登录，普通客户账号无法访问。所有管理操作均记录至安全审计。
               </p>
@@ -367,36 +361,38 @@ function StaffLoginPage() {
             )}
 
             {devLoginEnabled ? (
-              <div className="space-y-3 border-t border-[var(--line)] pt-5">
-                <p className="text-xs font-medium text-[var(--muted)]">
+              <details className="border-t border-[var(--line)] pt-4">
+                <summary className="cursor-pointer select-none text-xs font-medium text-[var(--muted)] hover:text-[var(--fg)]">
                   本地开发快捷入口（生产环境自动隐藏）
-                </p>
-                <Field label="测试员工角色">
-                  {(props) => (
-                    <Select
-                      {...props}
-                      value={selectedRole}
-                      onChange={(e) => setSelectedRole(e.target.value as StaffRole)}
-                    >
-                      <option value="super_admin">超级管理员 · 全模块管理</option>
-                      <option value="security">安全岗 · 验证、员工与审计</option>
-                      <option value="review">审核岗 · 举报与申诉</option>
-                      <option value="support">客服岗 · 账号与邮件</option>
-                      <option value="finance">财务岗 · 发票与退款</option>
-                      <option value="ops">运维岗 · 域名、任务与开关</option>
-                    </Select>
-                  )}
-                </Field>
-                <Button
-                  variant="secondary"
-                  fullWidth
-                  pending={devPending}
-                  loadingLabel="登录中…"
-                  onClick={() => void handleDevLogin()}
-                >
-                  本地开发员工模拟登录（{formatStaffRole(selectedRole)}）
-                </Button>
-              </div>
+                </summary>
+                <div className="mt-3 space-y-3">
+                  <Field label="测试员工角色">
+                    {(props) => (
+                      <Select
+                        {...props}
+                        value={selectedRole}
+                        onChange={(e) => setSelectedRole(e.target.value as StaffRole)}
+                      >
+                        <option value="super_admin">超级管理员 · 全模块管理</option>
+                        <option value="security">安全岗 · 验证、员工与审计</option>
+                        <option value="review">审核岗 · 举报与申诉</option>
+                        <option value="support">客服岗 · 账号与邮件</option>
+                        <option value="finance">财务岗 · 发票与退款</option>
+                        <option value="ops">运维岗 · 域名、任务与开关</option>
+                      </Select>
+                    )}
+                  </Field>
+                  <Button
+                    variant="secondary"
+                    fullWidth
+                    pending={devPending}
+                    loadingLabel="登录中…"
+                    onClick={() => void handleDevLogin()}
+                  >
+                    本地开发员工模拟登录（{formatStaffRole(selectedRole)}）
+                  </Button>
+                </div>
+              </details>
             ) : null}
           </section>
         </div>

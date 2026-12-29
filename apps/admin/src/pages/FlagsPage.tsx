@@ -192,7 +192,12 @@ export function FlagsPage() {
   const canToggle = isSuperAdmin || role === "ops";
 
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [toggleReasonMap, setToggleReasonMap] = useState<Record<string, string>>({});
+  const [toggleTarget, setToggleTarget] = useState<{
+    flag?: NormalizedFlag;
+    meta: PresetFlagMeta | null;
+    targetEnabled: boolean;
+  } | null>(null);
+  const [toggleReasonDraft, setToggleReasonDraft] = useState("");
   const [showCreatePanel, setShowCreatePanel] = useState(false);
   const [newFlagKey, setNewFlagKey] = useState("");
   const [newFlagEnabled, setNewFlagEnabled] = useState(false);
@@ -232,10 +237,12 @@ export function FlagsPage() {
     flag: NormalizedFlag | undefined,
     meta: PresetFlagMeta | null,
     targetEnabled: boolean,
+    customReasonRaw?: string,
   ) => {
     const displayKey = flag?.key ?? meta?.key ?? "";
     const displayTitle = meta?.title ?? displayKey;
     if (!canToggle) return;
+    const customReason = (customReasonRaw ?? "").trim();
     if (!flag) {
       if (!isSuperAdmin) {
         setFeedback({ tone: "warn", text: `开关键「${displayKey}」尚未在数据库中初始化，请联系超级管理员创建。` });
@@ -249,15 +256,18 @@ export function FlagsPage() {
           body: JSON.stringify({
             key: displayKey,
             enabled: targetEnabled,
-            reason: (toggleReasonMap[displayKey] || "").trim() || `初始化开关「${displayTitle}」`,
+            reason: customReason || `初始化开关「${displayTitle}」`,
           }),
         });
+        setToggleTarget(null);
+        setToggleReasonDraft("");
         await listQuery.refetch();
         setFeedback({
           tone: "ok",
           text: `已初始化并${targetEnabled ? "启用" : "关闭"}「${displayTitle}」。`,
         });
       } catch (err) {
+        setToggleTarget(null);
         setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "操作失败，请稍后重试。" });
       } finally {
         setBusyKey(null);
@@ -265,7 +275,6 @@ export function FlagsPage() {
       return;
     }
 
-    const customReason = (toggleReasonMap[flag.key] || "").trim();
     const finalReason =
       customReason ||
       `${isSuperAdmin ? "超级管理员" : "运维岗"}将「${displayTitle}」切换为${targetEnabled ? "启用" : "关闭"}`;
@@ -281,13 +290,15 @@ export function FlagsPage() {
           expected_version: flag.version,
         }),
       });
-      setToggleReasonMap((prev) => ({ ...prev, [flag.key]: "" }));
+      setToggleTarget(null);
+      setToggleReasonDraft("");
       await listQuery.refetch();
       setFeedback({
         tone: "ok",
         text: `已${targetEnabled ? "启用" : "关闭"}「${displayTitle}」，改动已记入安全审计。`,
       });
     } catch (err) {
+      setToggleTarget(null);
       setFeedback({
         tone: "danger",
         text: err instanceof Error ? err.message : "切换开关失败，可能存在并发版本冲突，请刷新后重试。",
@@ -295,6 +306,15 @@ export function FlagsPage() {
     } finally {
       setBusyKey(null);
     }
+  };
+
+  const openToggleDialog = (
+    flag: NormalizedFlag | undefined,
+    meta: PresetFlagMeta | null,
+    targetEnabled: boolean,
+  ) => {
+    setToggleReasonDraft("");
+    setToggleTarget({ flag, meta, targetEnabled });
   };
 
   const handleCreateCustom = async (e: FormEvent) => {
@@ -363,60 +383,51 @@ export function FlagsPage() {
     return (
       <div
         key={meta.key}
-        className="flex flex-col justify-between gap-4 px-5 py-4 sm:flex-row sm:items-start"
+        className="flex items-center justify-between gap-4 px-5 py-3.5"
       >
-        <div className="min-w-0 flex-1 space-y-1.5">
+        <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-sm font-semibold text-[var(--fg)]">{meta.title}</h3>
-            {flag ? (
-              <StatusBadge
-                tone={enabled ? "ok" : "neutral"}
-                label={enabled ? "已启用" : "已关闭"}
-              />
-            ) : (
+            {!flag ? (
               <StatusBadge tone="warn" label="未初始化" dot={false} />
-            )}
+            ) : null}
             <span className="lk-mono text-[11px] text-[var(--muted)]">{meta.key}</span>
           </div>
           <p className="text-xs leading-relaxed text-[var(--muted)]">{meta.description}</p>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-[var(--muted)]">
-            {meta.impactHint ? <span>影响范围：{meta.impactHint}</span> : null}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-[var(--muted)]">
+            {meta.impactHint ? <span>{meta.impactHint}</span> : null}
             {flag ? (
               <span className="lk-tabular">
-                v{flag.version} · 更新于 {formatTime(flag.updatedAt)}
+                v{flag.version} · {formatTime(flag.updatedAt)}
               </span>
             ) : null}
+            {flag?.reason ? <span className="truncate">最近：{flag.reason}</span> : null}
           </div>
-          {flag?.reason ? (
-            <p className="text-[11.5px] text-[var(--muted)]">最近事由：{flag.reason}</p>
-          ) : null}
         </div>
 
-        <div className="flex shrink-0 flex-col items-stretch gap-2 sm:w-[220px] sm:items-end">
+        <div className="flex shrink-0 items-center gap-2.5">
           {canToggle ? (
             <>
-              <TextInput
-                aria-label={`${meta.title}变更原因`}
-                placeholder="可选：填写变更原因（记入审计）"
-                value={toggleReasonMap[meta.key] ?? ""}
-                onChange={(e) =>
-                  setToggleReasonMap((prev) => ({ ...prev, [meta.key]: e.target.value }))
-                }
+              <span className="hidden text-xs text-[var(--muted)] sm:inline">
+                {enabled ? "已启用" : "已关闭"}
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={enabled}
+                aria-label={`${enabled ? "关闭" : "启用"}${meta.title}`}
                 disabled={isBusy}
-              />
-              <Button
-                size="sm"
-                variant={enabled ? "secondary" : "primary"}
-                pending={isBusy}
-                loadingLabel="切换中…"
-                onClick={() => void handleToggleFlag(flag, meta, !enabled)}
-                className="w-full sm:w-auto"
+                onClick={() => openToggleDialog(flag, meta, !enabled)}
+                className="adm-switch"
               >
-                {flag ? (enabled ? "关闭此开关" : "启用此开关") : "初始化并启用"}
-              </Button>
+                <span className="adm-switch-thumb" aria-hidden="true" />
+              </button>
             </>
           ) : (
-            <span className="text-xs text-[var(--muted)]">仅运维或超管可修改</span>
+            <StatusBadge
+              tone={enabled ? "ok" : "neutral"}
+              label={enabled ? "已启用" : "已关闭"}
+            />
           )}
         </div>
       </div>
@@ -481,11 +492,8 @@ export function FlagsPage() {
               return (
                 <section key={group.id} className="adm-panel overflow-hidden">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-5 py-3.5">
-                    <div className="flex items-center gap-2.5">
-                      <span
-                        className={`lk-icon-chip lk-icon-chip-sm lk-icon-chip-${group.chipTone}`}
-                        aria-hidden="true"
-                      >
+                    <div className="flex items-center gap-2">
+                      <span className="text-[var(--muted)]" aria-hidden="true">
                         <Icon name={group.icon} size="inline" />
                       </span>
                       <div>
@@ -507,8 +515,8 @@ export function FlagsPage() {
             {customFlags.length > 0 ? (
               <section className="adm-panel overflow-hidden">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-5 py-3.5">
-                  <div className="flex items-center gap-2.5">
-                    <span className="lk-icon-chip lk-icon-chip-sm lk-icon-chip-amber" aria-hidden="true">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[var(--muted)]" aria-hidden="true">
                       <Icon name="settings" size="inline" />
                     </span>
                     <div>
@@ -547,21 +555,24 @@ export function FlagsPage() {
                             {flag.reason || "暂无用途备注"} · 更新于 {formatTime(flag.updatedAt)}
                           </p>
                         </div>
-                        <div className="flex shrink-0 items-center gap-2">
+                        <div className="flex shrink-0 items-center gap-2.5">
                           {canToggle ? (
-                            <Button
-                              size="sm"
-                              variant={flag.enabled ? "secondary" : "primary"}
-                              pending={isBusy}
-                              onClick={() => void handleToggleFlag(flag, null, !flag.enabled)}
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={flag.enabled}
+                              aria-label={`${flag.enabled ? "关闭" : "启用"} ${flag.key}`}
+                              disabled={isBusy}
+                              onClick={() => openToggleDialog(flag, null, !flag.enabled)}
+                              className="adm-switch"
                             >
-                              {flag.enabled ? "关闭" : "启用"}
-                            </Button>
+                              <span className="adm-switch-thumb" aria-hidden="true" />
+                            </button>
                           ) : null}
                           {isSuperAdmin ? (
                             <Button
                               size="sm"
-                              variant="danger"
+                              variant="ghost"
                               disabled={isBusy}
                               onClick={() => setDeleteTarget(flag)}
                             >
@@ -653,6 +664,50 @@ export function FlagsPage() {
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(toggleTarget)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setToggleTarget(null);
+            setToggleReasonDraft("");
+          }
+        }}
+        title={
+          toggleTarget
+            ? `${toggleTarget.flag ? (toggleTarget.targetEnabled ? "启用" : "关闭") : "初始化并" + (toggleTarget.targetEnabled ? "启用" : "关闭")}「${toggleTarget.meta?.title ?? toggleTarget.flag?.key ?? ""}」`
+            : "切换功能开关"
+        }
+        description="变更将立即生效并写入平台安全审计日志。"
+        impact={
+          <div className="pt-1">
+            <Field label="变更原因" optional help="留空将自动记录操作人及切换动作">
+              {(props) => (
+                <TextInput
+                  {...props}
+                  value={toggleReasonDraft}
+                  onChange={(e) => setToggleReasonDraft(e.target.value)}
+                  placeholder="可选：填写变更原因（记入审计）"
+                />
+              )}
+            </Field>
+          </div>
+        }
+        confirmLabel={toggleTarget?.targetEnabled ? "确认启用" : "确认关闭"}
+        pending={Boolean(
+          toggleTarget &&
+            busyKey === (toggleTarget.flag?.key ?? toggleTarget.meta?.key ?? ""),
+        )}
+        onConfirm={() => {
+          if (!toggleTarget) return;
+          void handleToggleFlag(
+            toggleTarget.flag,
+            toggleTarget.meta,
+            toggleTarget.targetEnabled,
+            toggleReasonDraft,
+          );
+        }}
+      />
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}

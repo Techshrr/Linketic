@@ -473,7 +473,7 @@ export function CustomersPage() {
         body: JSON.stringify({
           action: "set_slug",
           slug,
-          reason: wsSlugReason.trim() || `超管在客户 360° 调整 Slug 为 ${slug}`,
+          reason: wsSlugReason.trim() || `管理员在客户详情调整 Slug 为 ${slug}`,
         }),
       });
       setEditingWsId(null);
@@ -497,7 +497,7 @@ export function CustomersPage() {
           plan_tier: wsPlanTier,
           mode: wsPlanMode,
           ...(wsPlanExpiresAt.trim() ? { expires_at: new Date(wsPlanExpiresAt).toISOString() } : {}),
-          reason: wsPlanReason.trim() || `超管在客户 360° 调整套餐为 ${formatPlanTier(wsPlanTier)}`,
+          reason: wsPlanReason.trim() || `管理员在客户详情调整套餐为 ${formatPlanTier(wsPlanTier)}`,
         }),
       });
       setEditingWsId(null);
@@ -564,7 +564,7 @@ export function CustomersPage() {
   return (
     <AdminShell
       title="客户管理"
-      subtitle="360° 全景查看客户资料、空间套餐、余额流水与账单交易"
+      subtitle="查看客户资料、工作空间、余额流水与账单"
     >
       <div className="space-y-5">
         <MetaNote badge={isSuperAdmin ? "超级管理员" : "受控视图"}>
@@ -575,8 +575,8 @@ export function CustomersPage() {
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
         {/* 顶部搜索与筛选 */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
+        <div className="adm-filter-bar">
+          <div className="adm-filter-group">
             <div className="w-full max-w-[280px]">
               <TextInput
                 type="search"
@@ -604,9 +604,11 @@ export function CustomersPage() {
               </Select>
             </div>
           </div>
-          <Button size="sm" variant="secondary" onClick={() => void listQuery.refetch()}>
-            刷新列表
-          </Button>
+          <div className="adm-filter-actions">
+            <Button size="sm" variant="secondary" onClick={() => void listQuery.refetch()}>
+              刷新列表
+            </Button>
+          </div>
         </div>
 
         {/* 主从布局 */}
@@ -618,7 +620,7 @@ export function CustomersPage() {
           }
         >
           {/* 客户列表 */}
-          <section className="adm-panel overflow-hidden">
+          <section className="adm-panel self-start overflow-hidden">
             <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3">
               <h2 className="text-sm font-semibold text-[var(--fg)]">
                 客户列表{filteredItems.length > 0 ? `（本页 ${filteredItems.length} 位）` : ""}
@@ -759,14 +761,14 @@ export function CustomersPage() {
             )}
           </section>
 
-          {/* 右侧 360° 全景详情抽屉 */}
+          {/* 右侧客户详情抽屉 */}
           {filteredItems.length > 0 || selectedId ? (
             <section className="adm-panel adm-detail-sticky self-start overflow-hidden">
               {!selectedId ? (
                 <div className="p-8 text-center">
-                  <p className="text-sm font-medium text-[var(--fg)]">选择左侧客户查看 360° 档案</p>
+                  <p className="text-sm font-medium text-[var(--fg)]">选择左侧客户查看档案</p>
                   <p className="mt-1 text-xs text-[var(--muted)]">
-                    支持一站式查看名下空间、调整套餐与 Slug、手动增减余额、管理账单及不可变流水。
+                    查看名下空间、调整套餐与 Slug、管理余额与账单。
                   </p>
                 </div>
               ) : (
@@ -808,7 +810,7 @@ export function CustomersPage() {
                     </div>
 
                     {/* 4 个轻页签 */}
-                    <nav className="lk-subtabs flex gap-2" aria-label="客户 360 详情页签">
+                    <nav className="lk-subtabs flex gap-2" aria-label="客户详情页签">
                       {(
                         [
                           { id: "overview", label: "概览与操作" },
@@ -830,7 +832,7 @@ export function CustomersPage() {
                     </nav>
                   </div>
 
-                  <div className="max-h-[70vh] overflow-y-auto p-5">
+                  <div className="p-5">
                     {profileQuery.isLoading ? (
                       <DetailPanelSkeleton />
                     ) : activeTab === "overview" ? (
@@ -1019,7 +1021,7 @@ export function CustomersPage() {
                         ) : null}
                       </div>
                     ) : activeTab === "workspaces" ? (
-                      <div className="space-y-3">
+                      <div className="divide-y divide-[var(--line)]">
                         {profileWorkspaces.length === 0 ? (
                           <p className="py-8 text-center text-xs text-[var(--muted)]">
                             该客户暂未创建或加入任何工作空间。
@@ -1050,12 +1052,12 @@ export function CustomersPage() {
                             return (
                               <div
                                 key={ws.id}
-                                className="space-y-3 rounded-lg border border-[var(--line)] p-4"
+                                className="space-y-3 py-4 first:pt-0 last:pb-0"
                               >
-                                <div className="flex flex-wrap items-start justify-between gap-2">
-                                  <div className="min-w-0">
-                                    <div className="flex flex-wrap items-center gap-2">
-                                      <span className="font-semibold text-[var(--fg)]">
+                                <div className="flex flex-nowrap items-start justify-between gap-3">
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex flex-nowrap items-center gap-1.5">
+                                      <span className="truncate font-semibold text-[var(--fg)]">
                                         {ws.name}
                                       </span>
                                       <StatusBadge
@@ -1069,7 +1071,7 @@ export function CustomersPage() {
                                         dot={false}
                                       />
                                     </div>
-                                    <div className="lk-mono mt-1 text-xs text-[var(--muted)]">
+                                    <div className="lk-mono mt-1 truncate text-xs text-[var(--muted)]">
                                       /{ws.slug}
                                     </div>
                                     {planExpiresAt ? (
@@ -1079,7 +1081,7 @@ export function CustomersPage() {
                                     ) : null}
                                   </div>
                                   {isSuperAdmin ? (
-                                    <div className="flex flex-wrap gap-1.5">
+                                    <div className="flex shrink-0 flex-nowrap gap-1.5">
                                       <Button
                                         size="sm"
                                         variant="secondary"
@@ -1111,16 +1113,14 @@ export function CustomersPage() {
                                 </div>
 
                                 {hasRealUsage ? (
-                                  <div className="lk-tabular grid grid-cols-2 gap-x-3 gap-y-1 rounded-md bg-[var(--surface-subtle)] px-3 py-2 text-[11.5px] text-[var(--muted)] sm:grid-cols-3">
+                                  <div className="lk-tabular flex flex-wrap gap-x-3 gap-y-1 text-[11.5px] text-[var(--muted)]">
                                     <span>资源 {usage.resources_count ?? 0}</span>
                                     <span>活跃短链 {usage.active_links ?? 0}</span>
                                     <span>文件 {usage.files_count ?? 0}</span>
                                     <span>主页 {usage.bio_count ?? 0}</span>
                                     <span>域名 {usage.domains_count ?? 0}</span>
                                     <span>成员 {usage.members_count ?? 0}</span>
-                                    <span className="col-span-2 sm:col-span-3">
-                                      存储占用 {formatBytesReadable(usage.storage_bytes)}
-                                    </span>
+                                    <span>存储 {formatBytesReadable(usage.storage_bytes)}</span>
                                   </div>
                                 ) : null}
 
@@ -1261,7 +1261,7 @@ export function CustomersPage() {
                         )}
                       </div>
                     ) : activeTab === "invoices" ? (
-                      <div className="space-y-2.5">
+                      <div className="divide-y divide-[var(--line)]">
                         {profileInvoices.length === 0 ? (
                           <p className="py-8 text-center text-xs text-[var(--muted)]">
                             该客户暂无账单记录。
@@ -1278,7 +1278,7 @@ export function CustomersPage() {
                             return (
                               <div
                                 key={inv.id}
-                                className="space-y-2 rounded-lg border border-[var(--line)] p-3.5 text-xs"
+                                className="space-y-2 py-3.5 text-xs first:pt-0 last:pb-0"
                               >
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="lk-mono font-semibold text-[var(--fg)]">
@@ -1311,7 +1311,7 @@ export function CustomersPage() {
                                   {unpaid && isSuperAdmin ? (
                                     <Button
                                       size="sm"
-                                      variant="primary"
+                                      variant="secondary"
                                       pending={invoiceBusyId === inv.id}
                                       onClick={() => openQuickInvoiceConfirm(inv, "waive")}
                                     >
@@ -1321,7 +1321,8 @@ export function CustomersPage() {
                                   {unpaid && (isSuperAdmin || role === "finance") ? (
                                     <Button
                                       size="sm"
-                                      variant="danger"
+                                      variant="ghost"
+                                      className="text-[var(--tone-red-fg)] hover:text-[var(--tone-red-fg)]"
                                       pending={invoiceBusyId === inv.id}
                                       onClick={() => openQuickInvoiceConfirm(inv, "cancel")}
                                     >

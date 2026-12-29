@@ -861,8 +861,8 @@ export function StaffModulePage({
         {activeNotice ? <MetaNote>{activeNotice}</MetaNote> : null}
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
+        <div className="adm-filter-bar">
+          <div className="adm-filter-group">
             <div className="w-full max-w-[280px]">
               <TextInput
                 type="search"
@@ -893,7 +893,7 @@ export function StaffModulePage({
               </div>
             ) : null}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="adm-filter-actions">
             <Button size="sm" variant="secondary" onClick={() => void listQuery.refetch()}>
               刷新
             </Button>
@@ -1078,7 +1078,7 @@ export function StaffModulePage({
         ) : null}
 
         <div className={showDetailColumn ? "grid gap-5 xl:grid-cols-[minmax(0,1.7fr)_minmax(320px,1fr)]" : ""}>
-          <section className="adm-panel overflow-hidden">
+          <section className="adm-panel self-start overflow-hidden">
             <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3">
               <h2 className="text-sm font-semibold text-[var(--fg)]">
                 记录列表{filteredItems.length > 0 ? `（本页 ${filteredItems.length} 条）` : ""}
@@ -1115,7 +1115,9 @@ export function StaffModulePage({
                     <thead>
                       <tr className="text-left text-xs text-[var(--muted)]">
                         <th className="whitespace-nowrap px-3.5 py-2.5 font-semibold">名称 / ID</th>
-                        <th className="whitespace-nowrap px-3 py-2.5 font-semibold">状态</th>
+                        <th className="whitespace-nowrap px-3 py-2.5 font-semibold">
+                          {isAuditModule ? "操作来源" : "状态"}
+                        </th>
                         <th className="whitespace-nowrap px-3 py-2.5 font-semibold">摘要</th>
                         <th className="whitespace-nowrap px-3.5 py-2.5 font-semibold">更新时间</th>
                       </tr>
@@ -1216,7 +1218,11 @@ export function StaffModulePage({
             <section className="adm-panel adm-detail-sticky self-start space-y-4 p-5">
               <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] pb-3">
                 <h2 className="truncate text-sm font-semibold text-[var(--fg)]">
-                  {selected ? `详情与操作：${formatRowLabel(selected, moduleKind)}` : "详情与受控处置"}
+                  {selected
+                    ? `${isAuditModule ? "审计记录详情" : "详情与操作"}：${formatRowLabel(selected, moduleKind)}`
+                    : isAuditModule
+                      ? "审计记录详情"
+                      : "详情与受控处置"}
                 </h2>
                 {detailLoading ? (
                   <span className="shrink-0 whitespace-nowrap text-xs text-[var(--muted)]">同步详情…</span>
@@ -1225,17 +1231,21 @@ export function StaffModulePage({
 
               {!selected ? (
                 <p className="py-4 text-xs leading-relaxed text-[var(--muted)]">
-                  点击左侧任意记录行可查看脱敏详情并执行受控操作，所有操作均记录至安全审计。
+                  {isAuditModule
+                    ? "点击左侧任意审计记录查看操作明细。"
+                    : "点击左侧任意记录行可查看脱敏详情并执行受控操作，所有操作均记录至安全审计。"}
                 </p>
               ) : (
                 <div className="space-y-4">
                   <dl className="divide-y divide-[var(--line)] text-xs">
-                    <div className="flex justify-between gap-3 py-2">
-                      <dt className="shrink-0 text-[var(--muted)]">当前状态</dt>
-                      <dd className="text-right font-medium text-[var(--fg)]">
-                        {getStateMeta(selected.state, moduleKind).label}
-                      </dd>
-                    </div>
+                    {!isAuditModule ? (
+                      <div className="flex justify-between gap-3 py-2">
+                        <dt className="shrink-0 text-[var(--muted)]">当前状态</dt>
+                        <dd className="text-right font-medium text-[var(--fg)]">
+                          {getStateMeta(selected.state, moduleKind).label}
+                        </dd>
+                      </div>
+                    ) : null}
                     {getDisplayFactsEntries(selected, moduleKind).map(([k, v]) => (
                       <div key={k} className="flex justify-between gap-3 py-2">
                         <dt className="shrink-0 text-[var(--muted)]">{formatFactLabel(k)}</dt>

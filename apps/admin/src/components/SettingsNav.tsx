@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { Icon, type IconName } from "@linketic/ui";
 import { AdminShell } from "./AdminShell";
@@ -95,25 +95,35 @@ export function findActiveSettingsGroup(pathname: string): SettingsNavGroup {
 export function SettingsSubNav() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const group = findActiveSettingsGroup(pathname);
+  const activeTabRef = useRef<HTMLAnchorElement | null>(null);
+
+  useEffect(() => {
+    const el = activeTabRef.current;
+    if (!el || typeof el.scrollIntoView !== "function") return;
+    el.scrollIntoView({ inline: "nearest", block: "nearest" });
+  }, [pathname]);
 
   return (
     <nav className="lk-subtabs adm-underline-nav" aria-label={`${group.label}设置页签`}>
-      <div className="adm-underline-tabs">
-        {group.items.map((item) => {
-          const active = isSettingsItemActive(pathname, item);
-          return (
-            <Link
-              key={item.to}
-              to={item.to}
-              className="lk-subtab"
-              data-active={active ? "true" : undefined}
-              aria-current={active ? "page" : undefined}
-            >
-              <Icon name={item.icon} size="inline" />
-              <span>{item.label}</span>
-            </Link>
-          );
-        })}
+      <div className="adm-subtabs-scroll">
+        <div className="adm-underline-tabs">
+          {group.items.map((item) => {
+            const active = isSettingsItemActive(pathname, item);
+            return (
+              <Link
+                key={item.to}
+                ref={active ? activeTabRef : undefined}
+                to={item.to}
+                className="lk-subtab"
+                data-active={active ? "true" : undefined}
+                aria-current={active ? "page" : undefined}
+              >
+                <Icon name={item.icon} size="inline" />
+                <span>{item.label}</span>
+              </Link>
+            );
+          })}
+        </div>
       </div>
       <span className="adm-underline-group-label hidden sm:inline">
         {group.label}

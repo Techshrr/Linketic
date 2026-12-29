@@ -121,8 +121,8 @@ export function ReportsQueuePage() {
       subtitle="处理用户提交的违规举报"
     >
       <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-1 flex-wrap items-center gap-2">
+        <div className="adm-filter-bar">
+          <div className="adm-filter-group">
             <div className="w-full max-w-[260px]">
               <TextInput
                 type="search"
@@ -152,9 +152,11 @@ export function ReportsQueuePage() {
               </Select>
             </div>
           </div>
-          <Button variant="secondary" size="sm" onClick={() => void query.refetch()}>
-            刷新队列
-          </Button>
+          <div className="adm-filter-actions">
+            <Button variant="secondary" size="sm" onClick={() => void query.refetch()}>
+              刷新队列
+            </Button>
+          </div>
         </div>
 
         <div className="adm-panel overflow-hidden">
@@ -282,7 +284,7 @@ export function ReportDetailPage() {
 
   const [action, setAction] = useState<
     "assign" | "suspend" | "reject" | "restore" | "approve" | "request_info" | "resolve"
-  >("suspend");
+  >("assign");
   const [reason, setReason] = useState("");
   const [reviewOf, setReviewOf] = useState("");
   const [note, setNote] = useState("");
