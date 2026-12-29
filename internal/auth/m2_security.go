@@ -70,7 +70,7 @@ func (s *Service) requireStepUp(w http.ResponseWriter, r *http.Request, p httpap
 	var stepUpAt *time.Time
 	err := s.Pool.QueryRow(r.Context(), `SELECT step_up_at FROM sessions WHERE id = $1 AND user_id = $2`, p.SessionID, p.UserID).Scan(&stepUpAt)
 	if err != nil || stepUpAt == nil || time.Since(*stepUpAt) > stepUpTTL {
-		httpapi.WriteForbidden(w, r, "step_up_required", "需要近期身份验证", "此操作涉及账号安全，请先完成二次身份验证后继续。")
+		httpapi.WriteForbidden(w, r, "step_up_required", "请完成安全身份核验", "为保障您的账号与资产安全，继续前请先确认本人身份。")
 		return false
 	}
 	return true

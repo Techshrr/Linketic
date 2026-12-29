@@ -147,8 +147,13 @@ func PublicReadCORS(allowedOrigins []string) func(http.Handler) http.Handler {
 	}
 }
 
-// SessionSyncCORS 仅对 GET/OPTIONS /api/v1/auth/session 启用精确白名单 Credentials CORS，
-// 允许官网（WEB_ORIGIN）与控制台（APP_ORIGIN）跨子域探测登录态；绝不回写 *，绝不改动 Cookie。
+// SessionSyncCORS 仅对跨子域认证与官网 Google One Tap 所需端点启用精确白名单 Credentials CORS，
+// 允许官网（WEB_ORIGIN）与控制台（APP_ORIGIN）在保留 OriginCheck / CSRF / PreCookie 校验前提下交互：
+// - GET/HEAD/OPTIONS /api/v1/auth/session
+// - GET/OPTIONS /api/v1/auth/bootstrap
+// - POST/OPTIONS /api/v1/auth/social/start
+// - POST/OPTIONS /api/v1/auth/google/credential
+// 绝不回写 *，绝不放宽其他业务接口。
 func SessionSyncCORS(allowedOrigins []string) func(http.Handler) http.Handler {
 	allowed := make(map[string]string, len(allowedOrigins))
 	for _, o := range allowedOrigins {
@@ -160,11 +165,7 @@ func SessionSyncCORS(allowedOrigins []string) func(http.Handler) http.Handler {
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/api/v1/auth/session" {
-				next.ServeHTTP(w, r)
-				return
-			}
-			if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
+			if !isSessionSyncCORSAllowed(r.URL.Path, r.Method) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -175,8 +176,8 @@ func SessionSyncCORS(allowedOrigins []string) func(http.Handler) http.Handler {
 					w.Header().Set("Access-Control-Allow-Origin", matched)
 					w.Header().Set("Access-Control-Allow-Credentials", "true")
 					if r.Method == http.MethodOptions {
-						w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
-						w.Header().Set("Access-Control-Allow-Headers", "Accept, Content-Type")
+						w.Header().Set("Access-Control-Allow-Methods", "GET, POST, HEAD, OPTIONS")
+						w.Header().Set("Access-Control-Allow-Headers", "Accept, Content-Type, X-CSRF-Token, Idempotency-Key")
 						w.Header().Set("Access-Control-Max-Age", "300")
 						w.WriteHeader(http.StatusNoContent)
 						return
@@ -185,6 +186,19 @@ func SessionSyncCORS(allowedOrigins []string) func(http.Handler) http.Handler {
 			}
 			next.ServeHTTP(w, r)
 		})
+	}
+}
+
+func isSessionSyncCORSAllowed(path, method string) bool {
+	switch path {
+	case "/api/v1/auth/session":
+		return method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
+	case "/api/v1/auth/bootstrap":
+		return method == http.MethodGet || method == http.MethodOptions
+	case "/api/v1/auth/social/start", "/api/v1/auth/google/credential":
+		return method == http.MethodPost || method == http.MethodOptions
+	default:
+		return false
 	}
 }
 

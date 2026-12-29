@@ -181,3 +181,16 @@ export {
   type DataTableProps,
   type DataTableSortState,
 } from "./components/DataTable";
+
+export {
+  CodeBlock,
+  type CodeBlockProps,
+} from "./components/CodeBlock";
+
+export {
+  highlightCodeToHtml,
+  tokenizeCode,
+  type CodeLanguage,
+  type CodeToken,
+  type CodeTokenType,
+} from "./utils/syntaxHighlight";
