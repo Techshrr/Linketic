@@ -194,9 +194,26 @@ interface SystemHealthResponse {
   redis?: { status?: string; ok?: boolean; latency_ms?: number; detail?: string };
   minio?: { status?: string; ok?: boolean; configured?: boolean; detail?: string };
   storage?: { status?: string; ok?: boolean; configured?: boolean; detail?: string };
-  outbox?: { pending?: number; retrying?: number; failed?: number; backlog?: number };
+  outbox?: {
+    pending?: number;
+    due_pending?: number;
+    stale_pending?: number;
+    retrying?: number;
+    failed?: number;
+    backlog?: number;
+  };
   worker?: { status?: string; probes_total?: number; probes_healthy?: number; probes_degraded?: number; last_checked_at?: string };
-  probes?: { total?: number; healthy?: number; degraded?: number; down?: number; last_checked_at?: string };
+  probes?: {
+    total?: number;
+    total_samples?: number;
+    target_count?: number;
+    targets_total?: number;
+    targets_healthy?: number;
+    healthy?: number;
+    degraded?: number;
+    down?: number;
+    last_checked_at?: string;
+  };
 }
 
 function resolveHealthTone(
@@ -671,11 +688,26 @@ export function OverviewPage() {
                   store?.ok ?? store?.configured,
                   store?.status ?? (store?.configured === false ? "unconfigured" : undefined),
                 );
-                const outboxPending = h.outbox?.pending ?? h.outbox?.backlog ?? 0;
+                const outboxPending = h.outbox?.due_pending ?? h.outbox?.pending ?? 0;
+                const outboxBacklog = h.outbox?.stale_pending ?? h.outbox?.backlog ?? 0;
                 const outboxFailed = h.outbox?.failed ?? 0;
-                const probesTotal = h.probes?.total ?? h.worker?.probes_total ?? 0;
-                const probesHealthy = h.probes?.healthy ?? h.worker?.probes_healthy ?? 0;
-                const probesDown = h.probes?.down ?? h.probes?.degraded ?? h.worker?.probes_degraded ?? 0;
+                const probesTotal =
+                  h.probes?.targets_total ??
+                  h.probes?.target_count ??
+                  h.probes?.total ??
+                  h.worker?.probes_total ??
+                  0;
+                const probesHealthyRaw =
+                  h.probes?.targets_healthy ??
+                  h.probes?.healthy ??
+                  h.worker?.probes_healthy;
+                const probesHealthy =
+                  typeof probesHealthyRaw === "number" ? probesHealthyRaw : null;
+                const probesDown =
+                  h.probes?.down ??
+                  h.probes?.degraded ??
+                  h.worker?.probes_degraded ??
+                  (probesHealthy !== null ? Math.max(0, probesTotal - probesHealthy) : 0);
                 const lastCheck = h.probes?.last_checked_at ?? h.worker?.last_checked_at;
 
                 return (
@@ -727,15 +759,21 @@ export function OverviewPage() {
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-medium text-[var(--muted)]">Outbox 积压</span>
                         <StatusBadge
-                          tone={outboxFailed > 0 ? "danger" : outboxPending > 20 ? "warn" : "ok"}
-                          label={outboxFailed > 0 ? `失败 ${outboxFailed}` : "平稳"}
+                          tone={outboxFailed > 0 ? "danger" : outboxBacklog > 0 || outboxPending > 20 ? "warn" : "ok"}
+                          label={
+                            outboxFailed > 0
+                              ? `失败 ${outboxFailed}`
+                              : outboxBacklog > 0
+                                ? `积压 ${outboxBacklog}`
+                                : "平稳"
+                          }
                         />
                       </div>
                       <div className="lk-tabular text-lg font-semibold text-[var(--fg)]">
                         {outboxPending.toLocaleString("zh-CN")} 条
                       </div>
                       <div className="lk-tabular truncate text-[11px] text-[var(--muted)]">
-                        重试 {h.outbox?.retrying ?? 0} · 失败 {outboxFailed}
+                        超时 {outboxBacklog} · 重试 {h.outbox?.retrying ?? 0} · 失败 {outboxFailed}
                       </div>
                     </div>
 
@@ -748,7 +786,7 @@ export function OverviewPage() {
                         />
                       </div>
                       <div className="lk-tabular text-lg font-semibold text-[var(--fg)]">
-                        {probesHealthy} / {probesTotal}
+                        {probesHealthy !== null ? `${probesHealthy} / ${probesTotal}` : `${probesTotal} 个目标`}
                       </div>
                       <div className="lk-tabular truncate text-[11px] text-[var(--muted)]">
                         {lastCheck ? `最近 ${formatTime(lastCheck)}` : "等待周期采样"}

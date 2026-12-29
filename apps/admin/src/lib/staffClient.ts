@@ -5,13 +5,74 @@
 const ALLOWED_PREFIX = /^\/(?:api\/v1\/staff|staff\/auth)(?:\/|$|\?)/;
 
 let staffCsrfToken: string | null = null;
+let pendingCsrfPromise: Promise<string | null> | null = null;
+
+function readStaffCsrfCookie(): string | null {
+  if (typeof document === "undefined" || !document.cookie) return null;
+  const pairs = document.cookie.split(";");
+  const names = ["__Host-lk-staff-csrf", "lk_staff_csrf"];
+  for (const target of names) {
+    for (const pair of pairs) {
+      const idx = pair.indexOf("=");
+      if (idx === -1) continue;
+      const key = pair.slice(0, idx).trim();
+      if (key === target) {
+        const val = pair.slice(idx + 1).trim();
+        if (val) {
+          try {
+            return decodeURIComponent(val);
+          } catch {
+            return val;
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
 
 export function setStaffCsrfToken(token: string | null) {
   staffCsrfToken = token;
 }
 
 export function getStaffCsrfToken(): string | null {
-  return staffCsrfToken;
+  if (staffCsrfToken) return staffCsrfToken;
+  return readStaffCsrfCookie();
+}
+
+/**
+ * 确保持有有效的员工 CSRF 令牌：内存为空时先兜底读取 Cookie，仍为空则拉取一次匿名 bootstrap。
+ */
+export async function ensureStaffCsrf(): Promise<string | null> {
+  const existing = getStaffCsrfToken();
+  if (existing) {
+    if (!staffCsrfToken) staffCsrfToken = existing;
+    return existing;
+  }
+  if (!pendingCsrfPromise) {
+    pendingCsrfPromise = (async () => {
+      try {
+        const res = await fetch("/staff/auth/bootstrap", {
+          method: "GET",
+          credentials: "include",
+          cache: "no-store",
+          headers: { Accept: "application/json" },
+        });
+        if (!res.ok) return null;
+        const data = (await res.json()) as { csrf?: string };
+        if (data?.csrf) {
+          setStaffCsrfToken(data.csrf);
+          return data.csrf;
+        }
+        return getStaffCsrfToken();
+      } catch {
+        return getStaffCsrfToken();
+      } finally {
+        pendingCsrfPromise = null;
+      }
+    })();
+  }
+  return pendingCsrfPromise;
 }
 
 export interface StaffProblemDetails {
@@ -44,8 +105,9 @@ export async function staffFetch<T>(path: string, init: RequestInit = {}): Promi
   headers.set("Accept", "application/json");
   const method = (init.method ?? "GET").toUpperCase();
   if (method !== "GET" && method !== "HEAD") {
-    if (staffCsrfToken && !headers.has("X-CSRF-Token")) {
-      headers.set("X-CSRF-Token", staffCsrfToken);
+    const csrf = getStaffCsrfToken();
+    if (csrf && !headers.has("X-CSRF-Token")) {
+      headers.set("X-CSRF-Token", csrf);
     }
     if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");

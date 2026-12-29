@@ -201,10 +201,11 @@ function normalizeInvoice(raw: Record<string, unknown>): StaffInvoiceRecord {
   const rawRefunds = Array.isArray(raw.refunds) ? raw.refunds : [];
   const refunds: InvoiceRefundRecord[] = rawRefunds.map((r) => {
     const obj = (r && typeof r === "object" ? r : {}) as Record<string, unknown>;
+    const rawDest = typeof obj.destination === "string" ? obj.destination.trim().toLowerCase() : "";
     return {
       id: String(obj.id ?? ""),
       amount_minor: toNum(obj.amount_minor, 0),
-      destination: typeof obj.destination === "string" ? obj.destination : "original",
+      destination: rawDest === "credit" || rawDest === "original" ? rawDest : "original",
       status: typeof obj.status === "string" ? obj.status : "succeeded",
       reason: typeof obj.reason === "string" ? obj.reason : "",
       request_id: typeof obj.request_id === "string" ? obj.request_id : "",
@@ -256,10 +257,25 @@ export function InvoicesAdminPage() {
   };
 
   const [keyword, setKeyword] = useState("");
+  const [debouncedKeyword, setDebouncedKeyword] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
   const [cursor, setCursor] = useState<string | undefined>(undefined);
   const [cursorStack, setCursorStack] = useState<string[]>([]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const next = keyword.trim();
+      setDebouncedKeyword((prev) => {
+        if (prev !== next) {
+          setCursor(undefined);
+          setCursorStack([]);
+        }
+        return next;
+      });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [keyword]);
 
   const [selected, setSelected] = useState<StaffInvoiceRecord | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -302,21 +318,34 @@ export function InvoicesAdminPage() {
   const [resendBusy, setResendBusy] = useState(false);
   const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
 
-  // 响应 URL query 参数
+  // 响应 URL query 参数（严格门禁 canFinance，防止非财务角色弹出新建窗）
   useEffect(() => {
-    if (search.create === "1") {
+    if (canFinance && search.create === "1") {
       if (search.workspace_id) setNewWsId(search.workspace_id);
       setCreateOpen(true);
     }
-  }, [search.create, search.workspace_id]);
+  }, [canFinance, search.create, search.workspace_id]);
+
+  // 新建账单弹窗支持 Escape 键关闭
+  useEffect(() => {
+    if (!createOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setCreateOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [createOpen]);
 
   const listQuery = useQuery({
-    queryKey: ["staff", role ?? "anon", "invoices", cursor ?? "", statusFilter, typeFilter],
+    queryKey: ["staff", role ?? "anon", "invoices", cursor ?? "", statusFilter, typeFilter, debouncedKeyword],
     queryFn: async () => {
       const qs = new URLSearchParams();
       if (cursor) qs.set("cursor", cursor);
       if (statusFilter) qs.set("status", statusFilter);
       if (typeFilter) qs.set("invoice_type", typeFilter);
+      if (debouncedKeyword) qs.set("q", debouncedKeyword);
       const url = qs.toString()
         ? `/api/v1/staff/invoices?${qs.toString()}`
         : "/api/v1/staff/invoices";
@@ -376,7 +405,7 @@ export function InvoicesAdminPage() {
   };
 
   useEffect(() => {
-    if (search.invoice_id && !selected) {
+    if (search.invoice_id && search.invoice_id !== selected?.id) {
       void loadDetail(search.invoice_id);
     }
   }, [search.invoice_id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -388,6 +417,7 @@ export function InvoicesAdminPage() {
     setRefundReason("");
     setRefundReqId(createIdempotencyKey());
     setWaiveReason("");
+    setMarkPaidMethod("bank_transfer");
     setMarkPaidRef("");
     setMarkPaidNote("");
     setCancelReason("");
@@ -412,14 +442,21 @@ export function InvoicesAdminPage() {
   const selectedIsMixedPay = selected
     ? selectedCashPaidMinor > 0 && selected.credit_applied_minor > 0
     : false;
-  const selectedAlreadyCreditRefundedMinor = selected?.refunds
-    ? selected.refunds
-        .filter((r) => r.destination === "credit" && r.status !== "failed")
+  const activeRefunds = selected?.refunds
+    ? selected.refunds.filter(
+        (r) => r.status !== "failed" && r.status !== "superseded",
+      )
+    : [];
+  const selectedAlreadyCreditRefundedMinor = activeRefunds
+    .filter((r) => r.destination === "credit")
+    .reduce((sum, r) => sum + Number(r.amount_minor || 0), 0);
+  const selectedAlreadyOrigRefundedMinor = selected?.refunds?.length
+    ? activeRefunds
+        .filter((r) => r.destination !== "credit")
         .reduce((sum, r) => sum + Number(r.amount_minor || 0), 0)
-    : 0;
-  const selectedAlreadyOrigRefundedMinor = selected
-    ? Math.max(0, selected.refunded_minor - selectedAlreadyCreditRefundedMinor)
-    : 0;
+    : selected
+      ? Math.max(0, selected.refunded_minor - selectedAlreadyCreditRefundedMinor)
+      : 0;
   const selectedCashRefundLimit = Math.max(
     0,
     selectedCashPaidMinor - selectedAlreadyOrigRefundedMinor,
@@ -474,7 +511,7 @@ export function InvoicesAdminPage() {
       setFeedback({ tone: "warn", text: "请至少填写一条有效明细行（名称非空且单价大于 0）。" });
       return;
     }
-    const dueDaysNum = Math.max(1, Math.min(365, Math.floor(Number(newDueDays) || 7)));
+    const dueDaysNum = Math.max(1, Math.min(90, Math.floor(Number(newDueDays) || 7)));
     setCreating(true);
     setFeedback(null);
     try {
@@ -1041,23 +1078,39 @@ export function InvoicesAdminPage() {
                     <div className="space-y-1.5">
                       <h3 className="text-xs font-semibold text-[var(--fg)]">退款历史</h3>
                       <div className="divide-y divide-[var(--line)] rounded-lg border border-[var(--line)]">
-                        {selected.refunds.map((rf, idx) => (
-                          <div key={rf.id || idx} className="space-y-0.5 px-3 py-2 text-xs">
-                            <div className="flex items-center justify-between">
-                              <span className="lk-tabular font-semibold text-[var(--fg)]">
-                                -{formatMoney(rf.amount_minor, selected.currency)}
-                              </span>
-                              <StatusBadge
-                                tone={rf.destination === "credit" ? "brand" : "neutral"}
-                                label={rf.destination === "credit" ? "退回余额" : "原路退回"}
-                                dot={false}
-                              />
+                        {selected.refunds.map((rf, idx) => {
+                          const isSuperseded = rf.status === "superseded";
+                          const isFailed = rf.status === "failed";
+                          return (
+                            <div
+                              key={rf.id || idx}
+                              className={`space-y-0.5 px-3 py-2 text-xs ${isSuperseded ? "opacity-55" : ""}`}
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span
+                                  className={`lk-tabular font-semibold text-[var(--fg)] ${isSuperseded ? "line-through" : ""}`}
+                                >
+                                  -{formatMoney(rf.amount_minor, selected.currency)}
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  {isSuperseded ? (
+                                    <StatusBadge tone="neutral" label="已替代" dot={false} />
+                                  ) : isFailed ? (
+                                    <StatusBadge tone="danger" label="已失败" dot={false} />
+                                  ) : null}
+                                  <StatusBadge
+                                    tone={rf.destination === "credit" ? "brand" : "neutral"}
+                                    label={rf.destination === "credit" ? "退回余额" : "原路退回"}
+                                    dot={false}
+                                  />
+                                </div>
+                              </div>
+                              <div className="text-[11px] text-[var(--muted)]">
+                                {rf.reason || "—"} · {formatTime(rf.created_at)}
+                              </div>
                             </div>
-                            <div className="text-[11px] text-[var(--muted)]">
-                              {rf.reason || "—"} · {formatTime(rf.created_at)}
-                            </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   ) : null}
@@ -1449,13 +1502,13 @@ export function InvoicesAdminPage() {
                       </Select>
                     )}
                   </Field>
-                  <Field label="到期天数" required>
+                  <Field label="到期天数（1–90）" required>
                     {(props) => (
                       <TextInput
                         {...props}
                         type="number"
                         min="1"
-                        max="365"
+                        max="90"
                         value={newDueDays}
                         onChange={(e) => setNewDueDays(e.target.value)}
                       />

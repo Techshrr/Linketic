@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   Link,
   Navigate,
@@ -26,7 +26,7 @@ import {
 import { AdminShell } from "./components/AdminShell";
 import { formatStaffRole } from "./lib/auditLabels";
 import { useStaffAuth, type StaffRole } from "./lib/staffAuth";
-import { getStaffCsrfToken } from "./lib/staffClient";
+import { ensureStaffCsrf } from "./lib/staffClient";
 import { CaptchaSettingsPage } from "./pages/CaptchaSettingsPage";
 import { CustomersPage } from "./pages/CustomersPage";
 import { FlagsPage } from "./pages/FlagsPage";
@@ -119,6 +119,8 @@ function StaffLoginPage() {
   const [captchaSub, setCaptchaSub] = useState<CaptchaSubmission | null>(null);
   const [captchaReady, setCaptchaReady] = useState(false);
   const [captchaRequired, setCaptchaRequired] = useState(false);
+  const [captchaProvider, setCaptchaProvider] = useState<string>("");
+  const [captchaConfigStatus, setCaptchaConfigStatus] = useState<"loading" | "ready" | "error">("loading");
   const [captchaRefreshKey, setCaptchaRefreshKey] = useState(0);
 
   // 分字段行内校验错误与无损抖动触发器（不改 key，确保 .focus() 绝不丢失）
@@ -139,12 +141,26 @@ function StaffLoginPage() {
   const [devPending, setDevPending] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
 
-  const getCaptchaHeaders = useCallback((): Record<string, string> => {
-    const token = getStaffCsrfToken();
-    const headers: Record<string, string> = {};
-    if (token) headers["X-CSRF-Token"] = token;
-    return headers;
+  const getCaptchaHeaders = useCallback(async (): Promise<Record<string, string>> => {
+    try {
+      const token = await ensureStaffCsrf();
+      const headers: Record<string, string> = {};
+      if (token) headers["X-CSRF-Token"] = token;
+      return headers;
+    } catch {
+      setCaptchaConfigStatus("error");
+      return {};
+    }
   }, []);
+
+  // 若 CaptchaWidget 配置请求在超时窗口后仍未触发 onConfigLoaded，显式进入 error 态阻断提交
+  useEffect(() => {
+    if (loading || staff || captchaConfigStatus !== "loading") return;
+    const timer = window.setTimeout(() => {
+      setCaptchaConfigStatus((prev) => (prev === "loading" ? "error" : prev));
+    }, 11_000);
+    return () => window.clearTimeout(timer);
+  }, [loading, staff, captchaConfigStatus]);
 
   if (!loading && staff) {
     return <Navigate to={nextPath as "/"} replace />;
@@ -154,6 +170,7 @@ function StaffLoginPage() {
     email.trim().length > 0 &&
     email.trim().includes("@") &&
     password.length > 0 &&
+    captchaConfigStatus === "ready" &&
     (!captchaRequired || captchaReady);
 
   const handlePasswordLogin = async (event: FormEvent) => {
@@ -166,7 +183,16 @@ function StaffLoginPage() {
         ? "请输入有效的邮箱地址"
         : undefined;
     const nextPasswordErr = !password ? "请输入登录密码" : undefined;
-    const nextCaptchaErr = captchaRequired && !captchaReady ? "请先完成安全校验" : undefined;
+    const nextCaptchaErr =
+      captchaConfigStatus === "loading"
+        ? "正在加载安全校验配置，请稍候。"
+        : captchaConfigStatus === "error"
+          ? "无法加载安全校验配置，请重试后再登录。"
+          : captchaRequired && !captchaReady
+            ? captchaProvider && captchaProvider !== "builtin"
+              ? "请先完成人机验证。"
+              : "请先完成安全校验"
+            : undefined;
 
     if (nextEmailErr || nextPasswordErr || nextCaptchaErr) {
       setEmailError(nextEmailErr);
@@ -253,6 +279,11 @@ function StaffLoginPage() {
 
             {serverError ? <Alert tone="danger">{serverError}</Alert> : null}
 
+            {loading ? (
+              <div className="space-y-4 py-6" role="status" aria-label="正在初始化登录环境">
+                <p className="text-center text-xs text-[var(--muted)]">正在初始化登录环境…</p>
+              </div>
+            ) : (
             <form className="space-y-4" onSubmit={handlePasswordLogin} noValidate>
               <div ref={emailWrapRef}>
                 <Field label="员工邮箱" required error={emailError}>
@@ -305,12 +336,21 @@ function StaffLoginPage() {
                 shakeKey={captchaShake}
                 inputRef={captchaInputRef}
                 onConfigLoaded={(cfg) => {
-                  setCaptchaRequired(cfg.enabled && cfg.provider !== "none");
+                  const required = cfg.enabled && cfg.provider !== "none";
+                  setCaptchaProvider(cfg.provider);
+                  setCaptchaRequired(required);
+                  setCaptchaConfigStatus("ready");
+                  if (required && cfg.provider !== "builtin") {
+                    setCaptchaError("请先完成人机验证。");
+                  } else {
+                    setCaptchaError(undefined);
+                  }
                 }}
                 onChange={(sub, ready) => {
                   setCaptchaSub(sub);
                   setCaptchaReady(ready);
                   if (ready && captchaError) setCaptchaError(undefined);
+                  if (sub !== null && serverError) setServerError(null);
                 }}
               />
 
@@ -320,6 +360,7 @@ function StaffLoginPage() {
                 size="lg"
                 fullWidth
                 pending={pending}
+                disabled={captchaConfigStatus !== "ready"}
                 loadingLabel="登录中…"
                 data-incomplete={!isFormComplete ? "true" : undefined}
                 className={!isFormComplete ? "lk-btn-incomplete" : undefined}
@@ -327,6 +368,7 @@ function StaffLoginPage() {
                 登录运营后台
               </Button>
             </form>
+            )}
 
             {devLoginEnabled ? (
               <div className="space-y-3 border-t border-[var(--line)] pt-5">
@@ -468,6 +510,7 @@ const workspacesRoute = createRoute({
         subtitle="查看工作空间状态与套餐配额"
         endpoint="/api/v1/staff/workspaces"
         requiredRoles={["support", "security"]}
+        actionRoles={["security"]}
         actions={[
           { value: "suspend", label: "暂停工作空间", tone: "danger" },
           { value: "release", label: "解除空间限制" },
@@ -537,7 +580,7 @@ const domainsRoute = createRoute({
         title="域名与证书"
         subtitle="管理共享域名与客户自定义域名"
         endpoint="/api/v1/staff/domains"
-        requiredRoles={["ops", "security"]}
+        requiredRoles={["ops"]}
         actions={[
           { value: "retry", label: "重新触发核验" },
           { value: "suspend", label: "暂停域名解析", tone: "danger" },
@@ -579,7 +622,7 @@ const mailRoute = createRoute({
         title="邮件投递与抑制"
         subtitle="查看邮件发送、退信与拦截记录"
         endpoint="/api/v1/staff/mail"
-        requiredRoles={["support", "security"]}
+        requiredRoles={["support"]}
         actions={[
           { value: "send_verification", label: "重建验证邮件流程" },
           { value: "send_reset", label: "重建密码重置流程" },

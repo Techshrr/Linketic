@@ -444,6 +444,7 @@ export function StaffModulePage({
   subtitle,
   endpoint,
   requiredRoles: _requiredRoles,
+  actionRoles,
   actions,
   notice,
   superAdminNotice,
@@ -455,6 +456,8 @@ export function StaffModulePage({
   subtitle: string;
   endpoint: string;
   requiredRoles: string[];
+  /** 可选：执行受控写操作的角色白名单（超级管理员始终放行）；缺省时与列表可读权限一致 */
+  actionRoles?: string[];
   actions: StaffActionOption[];
   notice?: string;
   superAdminNotice?: string;
@@ -472,9 +475,15 @@ export function StaffModulePage({
   const isPrivacyModule = moduleKind === "privacy";
   const isAuditModule = moduleKind === "audit";
 
+  const canWriteAction =
+    isSuperAdmin || !actionRoles || (Boolean(role) && actionRoles.includes(role ?? ""));
+
   const visibleActions = useMemo(
-    () => actions.filter((opt) => isSuperAdmin || !opt.superAdminOnly),
-    [actions, isSuperAdmin],
+    () =>
+      canWriteAction
+        ? actions.filter((opt) => isSuperAdmin || !opt.superAdminOnly)
+        : [],
+    [actions, isSuperAdmin, canWriteAction],
   );
 
   const [selected, setSelected] = useState<StaffRow | null>(null);
@@ -588,6 +597,13 @@ export function StaffModulePage({
 
   const handleSelectRow = (row: StaffRow) => {
     setSelected(row);
+    setReason("");
+    setReviewOf("");
+    const safeDefault =
+      visibleActions.find((opt) => opt.tone !== "danger")?.value ??
+      visibleActions[0]?.value ??
+      "";
+    setAction(safeDefault);
     setExpectedVersion(row.facts?.version ?? "");
     setEditDisplayName(isUsersModule ? row.label : "");
     setEditWorkspaceName(isWorkspacesModule ? row.label : "");
@@ -722,8 +738,8 @@ export function StaffModulePage({
     }
     if (!extraRefundMode && isWorkspacesModule && action === "set_slug") {
       const normalizedSlug = editWorkspaceSlug.trim().toLowerCase();
-      if (!/^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(normalizedSlug)) {
-        setFeedback({ tone: "warn", text: "Slug 格式不正确：仅支持小写字母、数字和连字符，且不能以连字符开头或结尾（长度 1–48 位）。" });
+      if (!/^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$/.test(normalizedSlug)) {
+        setFeedback({ tone: "warn", text: "Slug 格式不正确：需为 3–50 位小写字母、数字和连字符，且不能以连字符开头或结尾。" });
         return;
       }
     }
@@ -1317,13 +1333,13 @@ export function StaffModulePage({
                       {!extraRefundMode && isWorkspacesModule && action === "set_slug" ? (
                         <Field
                           label="新空间后缀（Slug）"
-                          help="小写字母/数字/连字符，全局唯一（1–48 位，不可首尾为连字符）"
+                          help="小写字母/数字/连字符，全局唯一（3–50 位，不可首尾为连字符）"
                           required
                         >
                           {(props) => (
                             <TextInput
                               {...props}
-                              maxLength={48}
+                              maxLength={50}
                               className="font-mono"
                               value={editWorkspaceSlug}
                               onChange={(e) => setEditWorkspaceSlug(e.target.value.toLowerCase())}
@@ -1411,7 +1427,11 @@ export function StaffModulePage({
                       ) : null}
                     </form>
                   ) : (
-                    <p className="text-xs text-[var(--muted)]">本模块当前为只读视图。</p>
+                    <p className="text-xs text-[var(--muted)]">
+                      {actions.length > 0 && !canWriteAction
+                        ? "当前角色仅拥有只读查看权限，处置操作需对应授权岗位或超级管理员。"
+                        : "本模块当前为只读视图。"}
+                    </p>
                   )}
                 </div>
               )}
