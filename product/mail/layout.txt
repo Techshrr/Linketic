@@ -1,4 +1,4 @@
-{{brand}} · 系统通知
+{{brand}} · {{category_label}}
 
 {{subject}}
 
@@ -9,4 +9,4 @@
 
 {{footer}}
 {{support_label}}：{{support_url}}
-请核对浏览器地址栏域名，我们不会在邮件中索要您的密码。
+请核对地址栏域名，我们不会在邮件中索要密码。

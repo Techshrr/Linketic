@@ -84,15 +84,62 @@ func (b *BlockedSender) Send(_ context.Context, _ Message) (string, error) {
 
 // Catalog 管理受控简体中文邮件模板与布局。
 type Catalog struct {
-	Brand        string
-	BrandLogoURL string
-	SupportURL   string
-	SupportLabel string
-	Footer       string
-	AllowedHosts map[string]struct{}
-	Templates    map[string]Template
-	LayoutHTML   string
-	LayoutText   string
+	Brand            string
+	BrandLogoURL     string
+	BrandLogoDarkURL string
+	SupportURL       string
+	SupportLabel     string
+	Footer           string
+	AllowedHosts     map[string]struct{}
+	Templates        map[string]Template
+	LayoutHTML       string
+	LayoutText       string
+}
+
+const (
+	brandBlockStart = "<!--LK_BRAND_START-->"
+	brandBlockEnd   = "<!--LK_BRAND_END-->"
+)
+
+func categoryLabel(templateKey, category string) string {
+	if strings.HasPrefix(templateKey, "ticket_") {
+		return "工单支持"
+	}
+	switch category {
+	case "account":
+		return "账号服务"
+	case "security":
+		return "账号安全"
+	case "team":
+		return "工作空间"
+	case "safety":
+		return "安全与审核"
+	case "domain":
+		return "自定义域名"
+	case "billing":
+		return "账单与订阅"
+	case "privacy":
+		return "隐私与合规"
+	default:
+		return "系统通知"
+	}
+}
+
+func isValidLogoURL(raw string) string {
+	u := strings.TrimSpace(raw)
+	if u != "" && (strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://")) {
+		return u
+	}
+	return ""
+}
+
+func replaceBrandBlock(htmlOut, replacement string) string {
+	startIdx := strings.Index(htmlOut, brandBlockStart)
+	endIdx := strings.Index(htmlOut, brandBlockEnd)
+	if startIdx < 0 || endIdx < 0 || endIdx < startIdx {
+		return htmlOut
+	}
+	return htmlOut[:startIdx] + replacement + htmlOut[endIdx+len(brandBlockEnd):]
 }
 
 var placeholderRe = regexp.MustCompile(`\{([a-zA-Z0-9_]+)\}`)
@@ -169,35 +216,51 @@ func (c *Catalog) Render(msg Message) (Rendered, error) {
 
 	escapedBrand := htmltpl.EscapeString(c.Brand)
 	escapedSupportLabel := htmltpl.EscapeString(c.SupportLabel)
+	catLabel := categoryLabel(msg.TemplateKey, tpl.Category)
 	htmlOut := replaceLayout(c.LayoutHTML, map[string]string{
-		"brand":         escapedBrand,
-		"subject":       htmltpl.EscapeString(subject),
-		"preheader":     htmltpl.EscapeString(preheader),
-		"body":          htmltpl.EscapeString(bodyText),
-		"cta":           htmltpl.EscapeString(ctaText),
-		"action_url":    htmltpl.EscapeString(msg.ActionURL),
-		"footer":        htmltpl.EscapeString(c.Footer),
-		"support_label": escapedSupportLabel,
-		"support_url":   htmltpl.EscapeString(c.SupportURL),
+		"brand":          escapedBrand,
+		"category_label": htmltpl.EscapeString(catLabel),
+		"subject":        htmltpl.EscapeString(subject),
+		"preheader":      htmltpl.EscapeString(preheader),
+		"body":           htmltpl.EscapeString(bodyText),
+		"cta":            htmltpl.EscapeString(ctaText),
+		"action_url":     htmltpl.EscapeString(msg.ActionURL),
+		"footer":         htmltpl.EscapeString(c.Footer),
+		"support_label":  escapedSupportLabel,
+		"support_url":    htmltpl.EscapeString(c.SupportURL),
 	})
-	if logoURL := strings.TrimSpace(c.BrandLogoURL); logoURL != "" && (strings.HasPrefix(logoURL, "https://") || strings.HasPrefix(logoURL, "http://")) {
-		brandSpan := fmt.Sprintf(`<span class="lk-brand" style="display:inline-block;font-size:15px;font-weight:700;letter-spacing:-0.02em;line-height:1.4;color:#111827;">%s</span>`, escapedBrand)
-		logoImg := fmt.Sprintf(
-			`<img src="%s" alt="%s" height="24" style="display:block;max-height:26px;max-width:160px;width:auto;height:auto;border:0;outline:none;text-decoration:none;" />`,
-			htmltpl.EscapeString(logoURL),
-			escapedBrand,
+	lightLogo := isValidLogoURL(c.BrandLogoURL)
+	darkLogo := isValidLogoURL(c.BrandLogoDarkURL)
+	if lightLogo != "" && darkLogo != "" {
+		replacement := fmt.Sprintf(
+			`<img class="lk-logo-light" src="%s" alt="%s" height="24" style="display:block;max-height:26px;max-width:160px;width:auto;height:auto;border:0;outline:none;text-decoration:none;" /><!--[if !mso]><!--><img class="lk-logo-dark" src="%s" alt="%s" height="24" style="display:none;max-height:26px;max-width:160px;width:auto;height:auto;border:0;outline:none;text-decoration:none;" /><!--<![endif]-->`,
+			htmltpl.EscapeString(lightLogo), escapedBrand,
+			htmltpl.EscapeString(darkLogo), escapedBrand,
 		)
-		htmlOut = strings.Replace(htmlOut, brandSpan, logoImg, 1)
+		htmlOut = replaceBrandBlock(htmlOut, replacement)
+	} else if lightLogo != "" {
+		replacement := fmt.Sprintf(
+			`<span class="lk-logo-light-only" style="display:inline-block;line-height:0;"><img src="%s" alt="%s" height="24" style="display:block;max-height:26px;max-width:160px;width:auto;height:auto;border:0;outline:none;text-decoration:none;" /></span>`,
+			htmltpl.EscapeString(lightLogo), escapedBrand,
+		)
+		htmlOut = replaceBrandBlock(htmlOut, replacement)
+	} else if darkLogo != "" {
+		replacement := fmt.Sprintf(
+			`<span class="lk-logo-dark-only" style="display:inline-block;line-height:0;background-color:#111113;padding:4px 8px;border-radius:6px;"><img src="%s" alt="%s" height="24" style="display:block;max-height:26px;max-width:160px;width:auto;height:auto;border:0;outline:none;text-decoration:none;" /></span>`,
+			htmltpl.EscapeString(darkLogo), escapedBrand,
+		)
+		htmlOut = replaceBrandBlock(htmlOut, replacement)
 	}
 	textOut := replaceLayout(c.LayoutText, map[string]string{
-		"brand":         c.Brand,
-		"subject":       subject,
-		"body":          bodyText,
-		"cta":           ctaText,
-		"action_url":    msg.ActionURL,
-		"footer":        c.Footer,
-		"support_label": c.SupportLabel,
-		"support_url":   c.SupportURL,
+		"brand":          c.Brand,
+		"category_label": catLabel,
+		"subject":        subject,
+		"body":           bodyText,
+		"cta":            ctaText,
+		"action_url":     msg.ActionURL,
+		"footer":         c.Footer,
+		"support_label":  c.SupportLabel,
+		"support_url":    c.SupportURL,
 	})
 
 	if unsubURL := strings.TrimSpace(msg.UnsubscribeURL); unsubURL != "" {
@@ -206,7 +269,7 @@ func (c *Catalog) Render(msg Message) (Rendered, error) {
 		}
 		anchor := escapedSupportLabel + "</a>"
 		unsubLinkHTML := fmt.Sprintf(
-			`%s&nbsp;·&nbsp;<a href="%s" target="_blank" rel="noopener noreferrer" class="lk-footer-link" style="color:#475569;text-decoration:underline;">退订此类提醒</a>`,
+			`%s&nbsp;&nbsp;·&nbsp;&nbsp;<a href="%s" target="_blank" rel="noopener noreferrer" class="lk-footer-link" style="color:#52525b;font-weight:500;text-decoration:underline;white-space:nowrap;">退订此类提醒</a>`,
 			anchor,
 			htmltpl.EscapeString(unsubURL),
 		)

@@ -54,7 +54,7 @@ for key,item in mail.items():
  assert names==set(item['variables']),key
  ctx={n:'测试 & <test>' for n in names}
  vals={k:v.format(**ctx) for k,v in loc.items()}
- vals.update(preheader=vals['subject'],brand='Linketic',action_url='https://app.example.test/action',support_url='https://www.example.test/help',support_label='联系支持',footer='此邮件由系统发送，请勿直接回复')
+ vals.update(preheader=vals['subject'],brand='Linketic',category_label='账号服务',action_url='https://app.example.test/action',support_url='https://www.example.test/help',support_label='联系支持',footer='此邮件由系统发送，请勿直接回复')
  for layout in [layout_html,layout_txt]:
   rendered=re.sub(r'{{([a-z_]+)}}',lambda m:html.escape(vals[m[1]]) if layout==layout_html else vals[m[1]],layout)
   assert '{{' not in rendered and '}}' not in rendered
