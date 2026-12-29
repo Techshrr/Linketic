@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useParams } from "@tanstack/react-router";
+import { Link, useParams, useSearch } from "@tanstack/react-router";
 import {
   Alert,
   BillingPageSkeleton,
@@ -68,6 +68,8 @@ interface CheckoutSessionState {
   sessionRef?: string;
   provider?: string;
   amountMinor?: number;
+  payableMinor?: number;
+  creditAppliedMinor?: number;
   sessionCurrency?: string;
   invoiceId?: string;
   invoiceNo?: string;
@@ -80,6 +82,9 @@ interface CheckoutSessionState {
   mode: "recurring" | "prepaid";
   quoteMinor: number | null;
 }
+
+const MIN_TOPUP_AMOUNT_MINOR = 100;
+const MAX_TOPUP_AMOUNT_MINOR = 10_000_000;
 
 const DEFAULT_ENABLED_PAYMENT_METHODS: Array<"alipay" | "wechat_pay" | "card"> = [
   "alipay",
@@ -152,8 +157,8 @@ function resolvePromoEstimatedMinor(
   const explicit =
     promo.plan_prices?.[tierKey]?.[currency]?.[period] ??
     promo.plan_prices?.[tierKey]?.[currency.toLowerCase()]?.[period];
-  if (typeof explicit === "number" && Number.isFinite(explicit) && explicit >= 0) {
-    return Math.round(explicit);
+  if (typeof explicit === "number" && Number.isFinite(explicit) && explicit > 0) {
+    return Math.min(Math.round(explicit), baseMinor);
   }
   if (typeof promo.discount_pct === "number" && promo.discount_pct > 0 && promo.discount_pct < 100) {
     return Math.round((baseMinor * promo.discount_pct) / 100);
@@ -245,6 +250,15 @@ function formatSubStatusLabel(status: string): string {
 
 export function BillingPage() {
   const { slug } = useParams({ from: "/w/$slug/billing" });
+  const search = useSearch({ from: "/w/$slug/billing" }) as {
+    checkout?: string;
+    promo?: string;
+    plan?: string;
+    period?: "month" | "year";
+    currency?: "CNY" | "USD";
+    plan_intent?: string;
+    refund_invoice?: string;
+  };
   const { user, workspaces, loading, meta } = useAuth();
   const billingEffectiveMode =
     meta?.billing_effective_mode ??
@@ -267,16 +281,14 @@ export function BillingPage() {
     return filtered.length > 0 ? filtered : DEFAULT_ENABLED_PAYMENT_METHODS;
   }, [meta?.enabled_payment_methods]);
   const cardEnabled = enabledMethods.includes("card");
-  const checkoutParam =
-    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("checkout") : null;
-  const promoParam =
-    typeof window !== "undefined"
-      ? new URLSearchParams(window.location.search).get("promo")?.trim() || null
-      : null;
-  const planParam =
-    typeof window !== "undefined"
-      ? new URLSearchParams(window.location.search).get("plan")?.trim().toLowerCase() || null
-      : null;
+  const checkoutParam = search.checkout?.trim() || null;
+  const promoParam = search.promo?.trim() || null;
+  const planParam = search.plan?.trim().toLowerCase() || null;
+  const periodParam =
+    search.period === "year" || search.period === "month" ? search.period : null;
+  const currencyParam =
+    search.currency === "USD" || search.currency === "CNY" ? search.currency : null;
+  const refundInvoiceParam = search.refund_invoice?.trim() || null;
   const { scope, setWorkspaceScope } = useScope();
   const currentWs = useMemo(() => workspaces.find((w) => w.slug === slug) ?? null, [workspaces, slug]);
   const wid = currentWs?.id;
@@ -287,13 +299,14 @@ export function BillingPage() {
   const refundSectionRef = useRef<HTMLElement>(null);
 
   const [planId, setPlanId] = useState("");
-  const [period, setPeriod] = useState<"month" | "year">("month");
-  const [currency, setCurrency] = useState<"CNY" | "USD">("CNY");
+  const [period, setPeriod] = useState<"month" | "year">(() => periodParam ?? "month");
+  const [currency, setCurrency] = useState<"CNY" | "USD">(() => currencyParam ?? "CNY");
   const [method, setMethod] = useState<"card" | "alipay" | "wechat_pay">(() => enabledMethods[0] ?? "alipay");
   const [mode, setMode] = useState<"recurring" | "prepaid">(() =>
     (enabledMethods[0] ?? "alipay") === "card" ? "recurring" : "prepaid",
   );
   const [useCredit, setUseCredit] = useState(false);
+  const autoApplyInitRef = useRef<string | null>(null);
   const [qrPollStatus, setQrPollStatus] = useState<"idle" | "pending" | "completed" | "failed">("idle");
   const [qrPollBusy, setQrPollBusy] = useState(false);
 
@@ -306,6 +319,8 @@ export function BillingPage() {
     () => enabledMethods[0] ?? "alipay",
   );
   const [topupResult, setTopupResult] = useState<TopupCreditResult | null>(null);
+  const [topupPollStatus, setTopupPollStatus] = useState<"idle" | "pending" | "completed" | "failed">("idle");
+  const [topupPollBusy, setTopupPollBusy] = useState(false);
   const [topupBusy, setTopupBusy] = useState(false);
 
   // 待付账单快捷支付与取消弹窗状态
@@ -315,6 +330,8 @@ export function BillingPage() {
   );
   const [payInvUseCredit, setPayInvUseCredit] = useState(true);
   const [payInvResult, setPayInvResult] = useState<PayInvoiceResult | null>(null);
+  const [payInvPollStatus, setPayInvPollStatus] = useState<"idle" | "pending" | "completed" | "failed">("idle");
+  const [payInvPollBusy, setPayInvPollBusy] = useState(false);
   const [payInvBusy, setPayInvBusy] = useState(false);
   const [cancelInvoiceTarget, setCancelInvoiceTarget] = useState<InvoiceItem | null>(null);
 
@@ -323,7 +340,7 @@ export function BillingPage() {
   const [portalLink, setPortalLink] = useState<PortalLinkState | null>(null);
   const [receiptLink, setReceiptLink] = useState<ReceiptLinkState | null>(null);
 
-  const [refundInvoiceId, setRefundInvoiceId] = useState("");
+  const [refundInvoiceId, setRefundInvoiceId] = useState(() => refundInvoiceParam ?? "");
   const [refundReason, setRefundReason] = useState("");
   const [cancelOpen, setCancelOpen] = useState(false);
   const [msg, setMsg] = useFeedback<{ tone: "ok" | "warn" | "danger" | "info"; text: string }>();
@@ -331,14 +348,15 @@ export function BillingPage() {
   const [activeCheckoutSeq, setActiveCheckoutSeq] = useState<number | null>(null);
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<(() => Promise<void>) | null>(null);
-  const [activeIntentToken, setActiveIntentToken] = useState<string | null>(() => {
-    if (typeof window === "undefined") return null;
-    const raw = new URLSearchParams(window.location.search).get("plan_intent");
-    return readPlanIntentToken(raw);
-  });
+  const [activeIntentToken, setActiveIntentToken] = useState<string | null>(() =>
+    readPlanIntentToken(search.plan_intent),
+  );
   const [intentExpiredNotice, setIntentExpiredNotice] = useState<string | null>(null);
   const appliedIntentRef = useRef<string | null>(null);
   const appliedPlanParamRef = useRef<string | null>(null);
+  const appliedPeriodParamRef = useRef<string | null>(null);
+  const appliedCurrencyParamRef = useRef<string | null>(null);
+  const appliedRefundParamRef = useRef<string | null>(null);
 
   // 当前完整结账组合键、最新选择引用与递增请求序号（防止乱序迟到响应覆盖或 Step-Up 旧参提交）
   const currentSelectionKey = useMemo(
@@ -394,14 +412,17 @@ export function BillingPage() {
     setReceiptLink(null);
     setPayingInvoice(null);
     setPayInvResult(null);
+    setPayInvPollStatus("idle");
     setCancelInvoiceTarget(null);
-    setRefundInvoiceId("");
+    setTopupResult(null);
+    setTopupPollStatus("idle");
+    setRefundInvoiceId(refundInvoiceParam ?? "");
     setRefundReason("");
-  }, [wid]);
+    appliedRefundParamRef.current = null;
+  }, [wid]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const raw = new URLSearchParams(window.location.search).get("plan_intent");
+    const raw = search.plan_intent;
     if (raw && isValidPlanIntentToken(raw)) {
       savePlanIntentToken(raw.trim());
       setActiveIntentToken(raw.trim());
@@ -412,7 +433,7 @@ export function BillingPage() {
     if (stored) {
       setActiveIntentToken(stored);
     }
-  }, [slug]);
+  }, [slug, search.plan_intent]);
 
   useEffect(() => {
     setWorkspaceScope({ workspaceId: wid ?? null, workspaceSlug: slug });
@@ -551,6 +572,103 @@ export function BillingPage() {
     return () => window.clearInterval(timer);
   }, [checkoutSession, currentSelectionKey, wid, qrPollStatus]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const checkTopupQrStatus = async (targetWid: string, targetRef: string, manual = false) => {
+    if (manual) setTopupPollBusy(true);
+    try {
+      const statusRes = await getCheckoutStatus(targetWid, targetRef);
+      if (latestWidRef.current !== targetWid) return;
+      const status = (statusRes.status ?? "").toLowerCase();
+      if (status === "completed" || status === "paid") {
+        setTopupPollStatus("completed");
+        setMsg({ tone: "ok", text: "充值支付成功，账户余额已自动入账。" });
+        await Promise.all([creditsQuery.refetch(), invoicesQuery.refetch()]);
+      } else if (
+        status === "failed" ||
+        status === "expired" ||
+        status === "cancelled" ||
+        status === "canceled"
+      ) {
+        setTopupPollStatus("failed");
+        setMsg({ tone: "warn", text: "当前充值二维码已失效或未完成，请重新发起充值。" });
+      } else {
+        setTopupPollStatus("pending");
+      }
+    } catch (err) {
+      if (manual) setMsg({ tone: "danger", text: formatApiError(err) });
+    } finally {
+      if (manual) setTopupPollBusy(false);
+    }
+  };
+
+  // 充值微信扫码自动轮询（每 3 秒一次）
+  useEffect(() => {
+    if (
+      !wid ||
+      !topupResult ||
+      topupResult.action_type !== "qrcode" ||
+      !topupResult.session_ref ||
+      topupPollStatus === "completed" ||
+      topupPollStatus === "failed"
+    ) {
+      return;
+    }
+    const targetWid = wid;
+    const targetRef = topupResult.session_ref;
+    const timer = window.setInterval(() => {
+      void checkTopupQrStatus(targetWid, targetRef, false);
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [wid, topupResult, topupPollStatus]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const checkPayInvQrStatus = async (targetWid: string, targetRef: string, manual = false) => {
+    if (manual) setPayInvPollBusy(true);
+    try {
+      const statusRes = await getCheckoutStatus(targetWid, targetRef);
+      if (latestWidRef.current !== targetWid) return;
+      const status = (statusRes.status ?? "").toLowerCase();
+      if (status === "completed" || status === "paid") {
+        setPayInvPollStatus("completed");
+        setMsg({ tone: "ok", text: "账单支付成功，权益与状态已更新。" });
+        await Promise.all([invoicesQuery.refetch(), creditsQuery.refetch(), billQuery.refetch()]);
+      } else if (
+        status === "failed" ||
+        status === "expired" ||
+        status === "cancelled" ||
+        status === "canceled"
+      ) {
+        setPayInvPollStatus("failed");
+        setMsg({ tone: "warn", text: "当前账单支付二维码已失效或未完成，请重新发起付款。" });
+      } else {
+        setPayInvPollStatus("pending");
+      }
+    } catch (err) {
+      if (manual) setMsg({ tone: "danger", text: formatApiError(err) });
+    } finally {
+      if (manual) setPayInvPollBusy(false);
+    }
+  };
+
+  // 待付账单微信扫码自动轮询（每 3 秒一次）
+  useEffect(() => {
+    if (
+      !wid ||
+      !payingInvoice ||
+      !payInvResult ||
+      payInvResult.action_type !== "qrcode" ||
+      !payInvResult.session_ref ||
+      payInvPollStatus === "completed" ||
+      payInvPollStatus === "failed"
+    ) {
+      return;
+    }
+    const targetWid = wid;
+    const targetRef = payInvResult.session_ref;
+    const timer = window.setInterval(() => {
+      void checkPayInvQrStatus(targetWid, targetRef, false);
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [wid, payingInvoice, payInvResult, payInvPollStatus]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const allPlans = plansQuery.data ?? [];
   const upgradePlans = allPlans.filter((p) => p.tier !== "free" && p.tier !== "enterprise");
 
@@ -594,7 +712,7 @@ export function BillingPage() {
     }
   }, [activeIntentToken, intentData, allPlans.length, matchedIntentPlan, wid]);
 
-  // 活动页直跳携带 ?plan=pro 时预选套餐
+  // 活动页直跳携带 ?plan=pro&period=year&currency=USD 时响应式预选
   useEffect(() => {
     if (!planParam || upgradePlans.length === 0 || activeIntentToken) return;
     if (appliedPlanParamRef.current === planParam) return;
@@ -604,6 +722,32 @@ export function BillingPage() {
       setPlanId(hit.id);
     }
   }, [planParam, upgradePlans, activeIntentToken]);
+
+  useEffect(() => {
+    if (!periodParam || activeIntentToken) return;
+    if (appliedPeriodParamRef.current === periodParam) return;
+    appliedPeriodParamRef.current = periodParam;
+    setPeriod(periodParam);
+  }, [periodParam, activeIntentToken]);
+
+  useEffect(() => {
+    if (!currencyParam || activeIntentToken) return;
+    if (appliedCurrencyParamRef.current === currencyParam) return;
+    appliedCurrencyParamRef.current = currencyParam;
+    setCurrency(currencyParam);
+  }, [currencyParam, activeIntentToken]);
+
+  // 账单详情页点击「申请退款」携带 ?refund_invoice=<id> 时自动预填并滚动到退款区
+  useEffect(() => {
+    if (!refundInvoiceParam || !isOwner) return;
+    if (appliedRefundParamRef.current === refundInvoiceParam) return;
+    appliedRefundParamRef.current = refundInvoiceParam;
+    setRefundInvoiceId(refundInvoiceParam);
+    const timer = window.setTimeout(() => {
+      refundSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [refundInvoiceParam, isOwner]);
 
   const handleClearIntent = () => {
     clearPlanIntentToken();
@@ -654,7 +798,28 @@ export function BillingPage() {
 
   const creditBalances = creditsQuery.data?.balances ?? { CNY: 0, USD: 0 };
   const creditLedger = creditsQuery.data?.ledger ?? [];
+  const topupEnabled = creditsQuery.data?.topup_enabled !== false;
+  const autoApplyEnabled = Boolean(creditsQuery.data?.auto_apply_enabled);
   const availableCreditForCurrency = creditBalances[currency] ?? 0;
+
+  // 若后台开启新账单自动抵扣且当前币种有可用余额，仅在首次加载时初始化勾选
+  useEffect(() => {
+    if (!creditsQuery.data || !wid) return;
+    const initKey = `${wid}:${currency}`;
+    if (autoApplyInitRef.current === initKey) return;
+    autoApplyInitRef.current = initKey;
+    if (autoApplyEnabled && availableCreditForCurrency > 0) {
+      setUseCredit(true);
+    }
+  }, [creditsQuery.data, wid, currency, autoApplyEnabled, availableCreditForCurrency]);
+
+  // 平台关闭余额充值时自动收起充值表单
+  useEffect(() => {
+    if (!topupEnabled && topupOpen) {
+      setTopupOpen(false);
+    }
+  }, [topupEnabled, topupOpen]);
+
   const estimatedCreditDeduct =
     useCredit && estimatedAfterPromoMinor !== null
       ? Math.min(availableCreditForCurrency, estimatedAfterPromoMinor)
@@ -730,7 +895,7 @@ export function BillingPage() {
         method: snapshot.method,
         mode: snapshot.mode,
         policy_id: snapshot.policyId,
-        ...(snapshot.useCredit ? { use_credit: true } : {}),
+        use_credit: Boolean(snapshot.useCredit),
         ...(snapshot.promoSlug ? { promo_slug: snapshot.promoSlug } : {}),
       });
 
@@ -763,6 +928,8 @@ export function BillingPage() {
         sessionRef: result.session_ref,
         provider: result.provider,
         amountMinor: result.amount_minor,
+        payableMinor: result.payable_minor,
+        creditAppliedMinor: result.credit_applied_minor,
         sessionCurrency: result.currency,
         invoiceId: result.invoice_id,
         invoiceNo: result.invoice_no,
@@ -839,14 +1006,23 @@ export function BillingPage() {
 
   const handleTopupSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    const parsedMajor = Number(topupAmountText.trim());
-    if (!Number.isFinite(parsedMajor) || parsedMajor < 1) {
-      setMsg({ tone: "warn", text: "请输入有效的充值金额（最少 1.00）。" });
+    if (!topupEnabled) {
+      setMsg({ tone: "warn", text: "平台当前已暂停开放账户余额充值功能。" });
       return;
     }
+    const parsedMajor = Number(topupAmountText.trim());
     const amountMinor = Math.round(parsedMajor * 100);
+    if (
+      !Number.isFinite(parsedMajor) ||
+      amountMinor < MIN_TOPUP_AMOUNT_MINOR ||
+      amountMinor > MAX_TOPUP_AMOUNT_MINOR
+    ) {
+      setMsg({ tone: "warn", text: "单次充值金额须在 1.00 至 100,000.00 之间。" });
+      return;
+    }
     setTopupBusy(true);
     setTopupResult(null);
+    setTopupPollStatus("idle");
     try {
       await runWithStepUp(async () => {
         const res = await topupCredit({
@@ -855,6 +1031,7 @@ export function BillingPage() {
           method: topupMethod,
         });
         setTopupResult(res);
+        setTopupPollStatus(res.action_type === "qrcode" ? "pending" : "idle");
         void invoicesQuery.refetch();
         setMsg({
           tone: "ok",
@@ -1218,10 +1395,10 @@ export function BillingPage() {
                   <Button
                     variant="primary"
                     size="sm"
-                    disabled={isCheckoutDisabled}
+                    disabled={isCheckoutDisabled || !topupEnabled}
                     onClick={() => setTopupOpen((v) => !v)}
                   >
-                    {topupOpen ? "收起充值" : "充值余额"}
+                    {!topupEnabled ? "暂未开放充值" : topupOpen ? "收起充值" : "充值余额"}
                   </Button>
                 </div>
               </div>
@@ -1247,7 +1424,13 @@ export function BillingPage() {
                 </div>
               </div>
 
-              {topupOpen ? (
+              {!topupEnabled ? (
+                <p className="text-xs text-[var(--muted)]">
+                  平台当前已暂时关闭余额充值功能；已有账户余额仍可用于账单抵扣。
+                </p>
+              ) : null}
+
+              {topupOpen && topupEnabled ? (
                 <form className="dash-subpanel space-y-4 p-4" onSubmit={handleTopupSubmit}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-sm font-semibold text-[var(--fg)]">在线充值余额</h3>
@@ -1289,10 +1472,11 @@ export function BillingPage() {
                           {...props}
                           type="number"
                           min="1"
+                          max="100000"
                           step="0.01"
                           value={topupAmountText}
                           onChange={(e) => setTopupAmountText(e.target.value)}
-                          placeholder="输入自定义金额"
+                          placeholder="1.00 - 100000.00"
                         />
                       )}
                     </Field>
@@ -1314,6 +1498,12 @@ export function BillingPage() {
                       )}
                     </Field>
                   </div>
+                  {(topupMethod === "alipay" || topupMethod === "wechat_pay") &&
+                  topupCurrency === "USD" ? (
+                    <Alert tone="warn">
+                      微信支付与支付宝通道通常仅支持人民币（CNY）结算；若需充值美元（USD），建议切换为信用卡 / 借记卡或改选 CNY。
+                    </Alert>
+                  ) : null}
                   <div className="flex flex-wrap items-center gap-2">
                     <Button
                       type="submit"
@@ -1325,7 +1515,7 @@ export function BillingPage() {
                       立即充值
                     </Button>
                     <span className="text-xs text-[var(--muted)]">
-                      提交后自动创建充值账单，支付完成后即时入账。
+                      单次范围 1.00–100,000.00，提交后自动创建充值账单，支付完成后即时入账。
                     </span>
                   </div>
 
@@ -1341,21 +1531,53 @@ export function BillingPage() {
                             />
                           </div>
                           <div className="space-y-1.5 text-xs text-[var(--muted)]">
-                            <p className="font-semibold text-[var(--fg)]">
-                              请使用微信扫码完成充值
-                              {topupResult.invoice_no ? `（${topupResult.invoice_no}）` : ""}
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="font-semibold text-[var(--fg)]">
+                                请使用微信扫码完成充值
+                                {topupResult.invoice_no ? `（${topupResult.invoice_no}）` : ""}
+                              </p>
+                              <StatusBadge
+                                tone={
+                                  topupPollStatus === "completed"
+                                    ? "ok"
+                                    : topupPollStatus === "failed"
+                                      ? "danger"
+                                      : "brand"
+                                }
+                                label={
+                                  topupPollStatus === "completed"
+                                    ? "充值成功"
+                                    : topupPollStatus === "failed"
+                                      ? "已失效"
+                                      : "等待扫码支付"
+                                }
+                              />
+                            </div>
+                            <p>
+                              {topupPollStatus === "completed"
+                                ? "充值已完成，账户余额已更新。"
+                                : topupPollStatus === "failed"
+                                  ? "二维码已失效，请重新发起充值。"
+                                  : "系统每 3 秒自动同步支付结果，您也可手动刷新。"}
                             </p>
-                            <p>付款完成后点击刷新即可查看最新余额。</p>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="secondary"
-                              onClick={() =>
-                                void Promise.all([creditsQuery.refetch(), invoicesQuery.refetch()])
-                              }
-                            >
-                              刷新余额与账单
-                            </Button>
+                            {topupPollStatus !== "completed" ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="secondary"
+                                pending={topupPollBusy}
+                                loadingLabel="查询中…"
+                                onClick={() => {
+                                  if (topupResult.session_ref) {
+                                    void checkTopupQrStatus(wid, topupResult.session_ref, true);
+                                  } else {
+                                    void Promise.all([creditsQuery.refetch(), invoicesQuery.refetch()]);
+                                  }
+                                }}
+                              >
+                                刷新余额与账单
+                              </Button>
+                            ) : null}
                           </div>
                         </div>
                       ) : topupResult.url ? (
@@ -1552,7 +1774,10 @@ export function BillingPage() {
                       disabled={availableCreditForCurrency <= 0}
                       onChange={(e) => setUseCredit(e.target.checked)}
                     />
-                    <span className="font-medium">使用账户余额抵扣</span>
+                    <span className="font-medium">
+                      使用账户余额抵扣
+                      {autoApplyEnabled && availableCreditForCurrency > 0 ? "（已默认开启自动抵扣）" : ""}
+                    </span>
                   </span>
                   <span className="lk-tabular text-[var(--muted)]">
                     当前可用 {formatMoney(availableCreditForCurrency, currency)}
@@ -1649,129 +1874,151 @@ export function BillingPage() {
 
                 {validCheckoutSession ? (
                   <div data-testid="checkout-session-box">
-                    {validCheckoutSession.actionType === "qrcode" ? (
-                      <div className="dash-subpanel flex flex-col items-center gap-4 p-6 text-center sm:flex-row sm:items-start sm:text-left">
-                        <div className="shrink-0 rounded-[10px] border border-[var(--line)] bg-white p-3">
-                          <QrCodeSvg
-                            value={validCheckoutSession.qrCodeUrl || validCheckoutSession.url}
-                            size={220}
-                            ariaLabel="微信支付扫码付款二维码"
-                          />
-                        </div>
-                        <div className="min-w-0 flex-1 space-y-3">
-                          <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
-                            <h3 className="text-sm font-semibold text-[var(--fg)]">微信扫一扫付款</h3>
-                            <StatusBadge
-                              tone={
-                                qrPollStatus === "completed"
-                                  ? "ok"
-                                  : qrPollStatus === "failed"
-                                    ? "danger"
-                                    : "brand"
-                              }
-                              label={
-                                qrPollStatus === "completed"
-                                  ? "支付成功"
-                                  : qrPollStatus === "failed"
-                                    ? "已失效"
-                                    : "等待扫码支付"
-                              }
+                    {(() => {
+                      const sessionCur =
+                        validCheckoutSession.sessionCurrency || validCheckoutSession.currency;
+                      const sessionTotalMinor =
+                        typeof validCheckoutSession.amountMinor === "number"
+                          ? validCheckoutSession.amountMinor
+                          : validCheckoutSession.quoteMinor;
+                      const sessionCreditApplied =
+                        typeof validCheckoutSession.creditAppliedMinor === "number" &&
+                        validCheckoutSession.creditAppliedMinor > 0
+                          ? validCheckoutSession.creditAppliedMinor
+                          : 0;
+                      const sessionPayableMinor =
+                        typeof validCheckoutSession.payableMinor === "number"
+                          ? validCheckoutSession.payableMinor
+                          : sessionTotalMinor;
+                      const showCreditBreakdown = sessionCreditApplied > 0 && sessionTotalMinor !== null;
+                      return validCheckoutSession.actionType === "qrcode" ? (
+                        <div className="dash-subpanel flex flex-col items-center gap-4 p-6 text-center sm:flex-row sm:items-start sm:text-left">
+                          <div className="shrink-0 rounded-[10px] border border-[var(--line)] bg-white p-3">
+                            <QrCodeSvg
+                              value={validCheckoutSession.qrCodeUrl || validCheckoutSession.url}
+                              size={220}
+                              ariaLabel="微信支付扫码付款二维码"
                             />
                           </div>
-                          <div className="lk-tabular text-2xl font-semibold tracking-tight text-[var(--fg)]">
-                            {typeof validCheckoutSession.amountMinor === "number"
-                              ? formatMoney(
-                                  validCheckoutSession.amountMinor,
-                                  validCheckoutSession.sessionCurrency || validCheckoutSession.currency,
-                                )
-                              : validCheckoutSession.quoteMinor !== null
-                                ? formatMoney(validCheckoutSession.quoteMinor, validCheckoutSession.currency)
-                                : "金额以收银台为准"}
-                          </div>
-                          <p className="text-xs leading-relaxed text-[var(--muted)]">
-                            {validCheckoutSession.invoiceNo ? (
-                              <>
-                                账单号：<strong className="lk-mono">{validCheckoutSession.invoiceNo}</strong> ·{" "}
-                              </>
-                            ) : null}
-                            对应订单：<strong>{validCheckoutSession.planLabel}</strong> ·{" "}
-                            {formatPeriodLabel(validCheckoutSession.period)} ·{" "}
-                            {formatPayMethodLabel(validCheckoutSession.method)} ·{" "}
-                            {formatBillModeLabel(validCheckoutSession.mode)}
-                          </p>
-                          <p className="text-xs text-[var(--muted)]">
-                            {qrPollStatus === "completed"
-                              ? "支付成功，套餐权益已生效，页面已自动刷新最新配额与发票。"
-                              : qrPollStatus === "failed"
-                                ? "二维码已失效或支付未完成，请重新点击上方按钮发起付款。"
-                                : "请打开手机微信扫描左侧二维码完成付款，系统每 3 秒自动同步支付结果。"}
-                          </p>
-                          {validCheckoutSession.sessionRef && qrPollStatus !== "completed" ? (
+                          <div className="min-w-0 flex-1 space-y-3">
                             <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+                              <h3 className="text-sm font-semibold text-[var(--fg)]">微信扫一扫付款</h3>
+                              <StatusBadge
+                                tone={
+                                  qrPollStatus === "completed"
+                                    ? "ok"
+                                    : qrPollStatus === "failed"
+                                      ? "danger"
+                                      : "brand"
+                                }
+                                label={
+                                  qrPollStatus === "completed"
+                                    ? "支付成功"
+                                    : qrPollStatus === "failed"
+                                      ? "已失效"
+                                      : "等待扫码支付"
+                                }
+                              />
+                            </div>
+                            <div className="lk-tabular text-2xl font-semibold tracking-tight text-[var(--fg)]">
+                              {sessionPayableMinor !== null
+                                ? formatMoney(sessionPayableMinor, sessionCur)
+                                : "金额以收银台为准"}
+                            </div>
+                            {showCreditBreakdown ? (
+                              <p className="lk-tabular text-xs font-medium text-[var(--brand)]">
+                                账单总额 {formatMoney(sessionTotalMinor, sessionCur)} · 已抵扣余额{" "}
+                                {formatMoney(sessionCreditApplied, sessionCur)} · 本次实付{" "}
+                                {formatMoney(sessionPayableMinor ?? 0, sessionCur)}
+                              </p>
+                            ) : null}
+                            <p className="text-xs leading-relaxed text-[var(--muted)]">
+                              {validCheckoutSession.invoiceNo ? (
+                                <>
+                                  账单号：<strong className="lk-mono">{validCheckoutSession.invoiceNo}</strong> ·{" "}
+                                </>
+                              ) : null}
+                              对应订单：<strong>{validCheckoutSession.planLabel}</strong> ·{" "}
+                              {formatPeriodLabel(validCheckoutSession.period)} ·{" "}
+                              {formatPayMethodLabel(validCheckoutSession.method)} ·{" "}
+                              {formatBillModeLabel(validCheckoutSession.mode)}
+                            </p>
+                            <p className="text-xs text-[var(--muted)]">
+                              {qrPollStatus === "completed"
+                                ? "支付成功，套餐权益已生效，页面已自动刷新最新配额与发票。"
+                                : qrPollStatus === "failed"
+                                  ? "二维码已失效或支付未完成，请重新点击上方按钮发起付款。"
+                                  : "请打开手机微信扫描左侧二维码完成付款，系统每 3 秒自动同步支付结果。"}
+                            </p>
+                            {validCheckoutSession.sessionRef && qrPollStatus !== "completed" ? (
+                              <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  pending={qrPollBusy}
+                                  loadingLabel="查询中…"
+                                  onClick={() =>
+                                    void checkQrPaymentStatus(
+                                      validCheckoutSession.workspaceId,
+                                      validCheckoutSession.sessionRef as string,
+                                      validCheckoutSession.selectionKey,
+                                      true,
+                                    )
+                                  }
+                                >
+                                  手动刷新状态
+                                </Button>
+                              </div>
+                            ) : null}
+                          </div>
+                        </div>
+                      ) : (
+                        <Alert tone="ok" title={isLiveBilling ? "结账会话链接已就绪" : "测试结账会话链接已生成"}>
+                          <div className="space-y-2">
+                            <p className="text-xs leading-relaxed">
+                              {validCheckoutSession.invoiceNo ? (
+                                <>
+                                  账单号：<strong className="lk-mono">{validCheckoutSession.invoiceNo}</strong> ·{" "}
+                                </>
+                              ) : null}
+                              对应订单：<strong>{validCheckoutSession.planLabel}</strong> ·{" "}
+                              {formatPeriodLabel(validCheckoutSession.period)} ·{" "}
+                              {sessionCur} ·{" "}
+                              {formatPayMethodLabel(validCheckoutSession.method)} ·{" "}
+                              {formatBillModeLabel(validCheckoutSession.mode)}
+                              {showCreditBreakdown
+                                ? ` · 账单总额 ${formatMoney(sessionTotalMinor, sessionCur)} · 已抵扣余额 ${formatMoney(sessionCreditApplied, sessionCur)} · 本次实付 ${formatMoney(sessionPayableMinor ?? 0, sessionCur)}`
+                                : sessionPayableMinor !== null
+                                  ? ` · 本次实付 ${formatMoney(sessionPayableMinor, sessionCur)}`
+                                  : ""}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <a
+                                href={validCheckoutSession.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="lk-btn lk-btn-primary lk-btn-sm no-underline"
+                              >
+                                {validCheckoutSession.method === "alipay"
+                                  ? "前往支付宝收银台付款"
+                                  : "立即打开链接"}
+                              </a>
                               <Button
                                 size="sm"
                                 variant="secondary"
-                                pending={qrPollBusy}
-                                loadingLabel="查询中…"
-                                onClick={() =>
-                                  void checkQrPaymentStatus(
-                                    validCheckoutSession.workspaceId,
-                                    validCheckoutSession.sessionRef as string,
-                                    validCheckoutSession.selectionKey,
-                                    true,
-                                  )
-                                }
+                                onClick={() => {
+                                  if (navigator.clipboard)
+                                    void navigator.clipboard.writeText(validCheckoutSession.url);
+                                  setMsg({ tone: "ok", text: "已复制结账链接至剪贴板。" });
+                                }}
                               >
-                                手动刷新状态
+                                复制链接
                               </Button>
                             </div>
-                          ) : null}
-                        </div>
-                      </div>
-                    ) : (
-                      <Alert tone="ok" title={isLiveBilling ? "结账会话链接已就绪" : "测试结账会话链接已生成"}>
-                        <div className="space-y-2">
-                          <p className="text-xs leading-relaxed">
-                            {validCheckoutSession.invoiceNo ? (
-                              <>
-                                账单号：<strong className="lk-mono">{validCheckoutSession.invoiceNo}</strong> ·{" "}
-                              </>
-                            ) : null}
-                            对应订单：<strong>{validCheckoutSession.planLabel}</strong> ·{" "}
-                            {formatPeriodLabel(validCheckoutSession.period)} ·{" "}
-                            {validCheckoutSession.currency} ·{" "}
-                            {formatPayMethodLabel(validCheckoutSession.method)} ·{" "}
-                            {formatBillModeLabel(validCheckoutSession.mode)}
-                            {validCheckoutSession.quoteMinor !== null
-                              ? ` · 核定金额 ${formatMoney(validCheckoutSession.quoteMinor, validCheckoutSession.currency)}`
-                              : ""}
-                          </p>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <a
-                              href={validCheckoutSession.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="lk-btn lk-btn-primary lk-btn-sm no-underline"
-                            >
-                              {validCheckoutSession.method === "alipay"
-                                ? "前往支付宝收银台付款"
-                                : "立即打开链接"}
-                            </a>
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              onClick={() => {
-                                if (navigator.clipboard)
-                                  void navigator.clipboard.writeText(validCheckoutSession.url);
-                                setMsg({ tone: "ok", text: "已复制结账链接至剪贴板。" });
-                              }}
-                            >
-                              复制链接
-                            </Button>
                           </div>
-                        </div>
-                      </Alert>
-                    )}
+                        </Alert>
+                      );
+                    })()}
                   </div>
                 ) : null}
               </form>
@@ -1875,6 +2122,7 @@ export function BillingPage() {
                         onClick={async () => {
                           setPayInvBusy(true);
                           setPayInvResult(null);
+                          setPayInvPollStatus("idle");
                           try {
                             await runWithStepUp(async () => {
                               const res = await payWorkspaceInvoice(wid, payingInvoice.id, {
@@ -1882,6 +2130,7 @@ export function BillingPage() {
                                 use_credit: payInvUseCredit && payingInvCreditAvail > 0,
                               });
                               setPayInvResult(res);
+                              setPayInvPollStatus(res.action_type === "qrcode" ? "pending" : "idle");
                               await Promise.all([
                                 invoicesQuery.refetch(),
                                 creditsQuery.refetch(),
@@ -1907,6 +2156,7 @@ export function BillingPage() {
                         onClick={() => {
                           setPayingInvoice(null);
                           setPayInvResult(null);
+                          setPayInvPollStatus("idle");
                         }}
                       >
                         取消
@@ -1923,9 +2173,56 @@ export function BillingPage() {
                                 ariaLabel="待付账单扫码二维码"
                               />
                             </div>
-                            <p className="text-xs text-[var(--muted)]">
-                              请使用微信扫一扫完成支付，付款后刷新列表即可看到最新状态。
-                            </p>
+                            <div className="space-y-1.5 text-xs text-[var(--muted)]">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <p className="font-semibold text-[var(--fg)]">请使用微信扫一扫完成支付</p>
+                                <StatusBadge
+                                  tone={
+                                    payInvPollStatus === "completed"
+                                      ? "ok"
+                                      : payInvPollStatus === "failed"
+                                        ? "danger"
+                                        : "brand"
+                                  }
+                                  label={
+                                    payInvPollStatus === "completed"
+                                      ? "支付成功"
+                                      : payInvPollStatus === "failed"
+                                        ? "已失效"
+                                        : "等待扫码支付"
+                                  }
+                                />
+                              </div>
+                              <p>
+                                {payInvPollStatus === "completed"
+                                  ? "支付成功，账单状态已自动更新。"
+                                  : payInvPollStatus === "failed"
+                                    ? "二维码已失效，请重新发起付款。"
+                                    : "系统每 3 秒自动同步支付结果，您也可手动刷新。"}
+                              </p>
+                              {payInvPollStatus !== "completed" ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="secondary"
+                                  pending={payInvPollBusy}
+                                  loadingLabel="查询中…"
+                                  onClick={() => {
+                                    if (payInvResult.session_ref) {
+                                      void checkPayInvQrStatus(wid, payInvResult.session_ref, true);
+                                    } else {
+                                      void Promise.all([
+                                        invoicesQuery.refetch(),
+                                        creditsQuery.refetch(),
+                                        billQuery.refetch(),
+                                      ]);
+                                    }
+                                  }}
+                                >
+                                  手动刷新状态
+                                </Button>
+                              ) : null}
+                            </div>
                           </div>
                         ) : payInvResult.url ? (
                           <a
@@ -2024,6 +2321,7 @@ export function BillingPage() {
                                       onClick={() => {
                                         setPayingInvoice(inv);
                                         setPayInvResult(null);
+                                        setPayInvPollStatus("idle");
                                       }}
                                     >
                                       立即支付
@@ -2156,6 +2454,11 @@ export function BillingPage() {
           if (!target) return;
           await runWithStepUp(async () => {
             await cancelWorkspaceInvoice(wid, target.id);
+            if (payingInvoice?.id === target.id) {
+              setPayingInvoice(null);
+              setPayInvResult(null);
+              setPayInvPollStatus("idle");
+            }
             await Promise.all([invoicesQuery.refetch(), creditsQuery.refetch()]);
             setMsg({
               tone: "warn",
@@ -2179,7 +2482,7 @@ export function BillingPage() {
           setStepUpOpen(false);
           const act = pendingAction;
           setPendingAction(null);
-          if (act) void act();
+          if (act) void runWithStepUp(act);
         }}
       />
     </DashboardShell>

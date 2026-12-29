@@ -28,6 +28,7 @@ import {
   TextInput,
   evaluatePasswordStrength,
   toast,
+  type CaptchaProviderType,
   type CaptchaSubmission,
   type IconName,
   type PageSkeletonVariant,
@@ -180,7 +181,13 @@ function HomePage({ slug }: { slug?: string } = {}) {
   const { scope } = useScope();
   const navigate = useNavigate();
   const { user, workspaces, loading, meta, refreshAuth } = useAuth();
-  const search = useSearch({ strict: false }) as { plan_intent?: string; promo?: string; plan?: string };
+  const search = useSearch({ strict: false }) as {
+    plan_intent?: string;
+    promo?: string;
+    plan?: string;
+    period?: "month" | "year";
+    currency?: "CNY" | "USD";
+  };
   const [syncingWs, setSyncingWs] = useState(false);
   const firstWorkspace = workspaces[0];
   const activeSlug = slug ?? scope.workspaceSlug ?? firstWorkspace?.slug ?? null;
@@ -205,10 +212,12 @@ function HomePage({ slug }: { slug?: string } = {}) {
       search: {
         ...(search.promo ? { promo: search.promo } : {}),
         ...(search.plan ? { plan: search.plan } : {}),
+        ...(search.period ? { period: search.period } : {}),
+        ...(search.currency ? { currency: search.currency } : {}),
       },
       replace: true,
     });
-  }, [activeWs, slug, search.promo, search.plan, navigate]);
+  }, [activeWs, slug, search.promo, search.plan, search.period, search.currency, navigate]);
   const greetingName = user?.display_name?.trim() || user?.email || "";
   const isActive = user?.state === "active";
   const accountBadge =
@@ -848,6 +857,7 @@ function RegisterPage() {
   const [agreeTerms, setAgreeTerms] = useState(false);
   const [marketingOptIn, setMarketingOptIn] = useState(false);
   const [captcha, setCaptcha] = useState<CaptchaSubmission | null>(null);
+  const [captchaProvider, setCaptchaProvider] = useState<CaptchaProviderType>("none");
   const [captchaReady, setCaptchaReady] = useState(true);
   const [captchaRefreshKey, setCaptchaRefreshKey] = useState(0);
   const [submitting, setSubmitting] = useState(false);
@@ -1195,7 +1205,8 @@ function RegisterPage() {
       firstInvalid = firstInvalid ?? (confirmRef.current?.querySelector("input") ?? null);
     }
     if (!captchaReady) {
-      nextErrs.captcha = "请输入 4 位验证码。";
+      nextErrs.captcha =
+        captchaProvider === "builtin" ? "请输入 4 位验证码。" : "请先完成人机验证。";
       setCaptchaShakeKey((k) => k + 1);
       firstInvalid = firstInvalid ?? captchaRef.current;
     }
@@ -1540,6 +1551,7 @@ function RegisterPage() {
             error={fieldErrors.captcha}
             shakeKey={captchaShakeKey}
             inputRef={captchaRef}
+            onConfigLoaded={(cfg) => setCaptchaProvider(cfg.provider)}
             onChange={(sub, ready) => {
               setCaptcha(sub);
               setCaptchaReady(ready);
@@ -1695,14 +1707,17 @@ function VerifyEmailPage() {
     setVerifying(true);
     setVerifyError(null);
     try {
+      const pendingVerifySnapshot = readPendingVerifyState();
+      const pendingNext = safeNextPath(pendingVerifySnapshot?.next);
+      const pendingPlanIntent = readPlanIntentToken(pendingVerifySnapshot?.planIntent);
       await verifyEmailToken(token);
       clearPendingVerifyState();
       broadcastEmailVerified();
       setVerified(true);
       const authState = await refreshAuth();
       const dest = resolvePostAuthDestination({
-        safeNext: null,
-        planIntent,
+        safeNext: pendingNext,
+        planIntent: planIntent ?? pendingPlanIntent,
         workspaces: authState.workspaces,
         handoffTicket: readPendingHandoffTicket(),
         defaultTarget: "workspace",
@@ -1893,8 +1908,24 @@ const optVerifySearch = (
 
 const optPlanIntentSearch = (
   search: Record<string, unknown>,
-): { plan_intent?: string; promo?: string; plan?: string } => {
-  const out: { plan_intent?: string; promo?: string; plan?: string } = {};
+): {
+  plan_intent?: string;
+  promo?: string;
+  plan?: string;
+  period?: "month" | "year";
+  currency?: "CNY" | "USD";
+  checkout?: string;
+  refund_invoice?: string;
+} => {
+  const out: {
+    plan_intent?: string;
+    promo?: string;
+    plan?: string;
+    period?: "month" | "year";
+    currency?: "CNY" | "USD";
+    checkout?: string;
+    refund_invoice?: string;
+  } = {};
   const intent = sanitizePlanIntent(search.plan_intent);
   if (intent) out.plan_intent = intent;
   if (typeof search.promo === "string" && /^[a-z0-9-]{2,48}$/i.test(search.promo.trim())) {
@@ -1902,6 +1933,20 @@ const optPlanIntentSearch = (
   }
   if (typeof search.plan === "string" && /^[a-z0-9_-]{2,48}$/i.test(search.plan.trim())) {
     out.plan = search.plan.trim().toLowerCase();
+  }
+  if (typeof search.period === "string") {
+    const p = search.period.trim().toLowerCase();
+    if (p === "month" || p === "year") out.period = p;
+  }
+  if (typeof search.currency === "string") {
+    const c = search.currency.trim().toUpperCase();
+    if (c === "CNY" || c === "USD") out.currency = c;
+  }
+  if (typeof search.checkout === "string" && search.checkout.trim()) {
+    out.checkout = search.checkout.trim();
+  }
+  if (typeof search.refund_invoice === "string" && search.refund_invoice.trim()) {
+    out.refund_invoice = search.refund_invoice.trim();
   }
   return out;
 };
