@@ -370,6 +370,12 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
         type PublicMetaConfig,
         type SiteChromeConfig,
       } from "../lib/meta";
+      import {
+        AUTH_SESSION_UPDATED_EVENT,
+        fetchAuthSession,
+        getDashboardHref,
+        type AuthSessionState,
+      } from "../lib/session";
 
       if (document.readyState === "loading") {
         document.addEventListener("DOMContentLoaded", initMotion, { once: true });
@@ -400,6 +406,75 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
           };
 
           document.querySelectorAll<HTMLAnchorElement>("a[data-app-path], a[href]").forEach(applyToAnchor);
+        } catch {
+          // 静默降级
+        }
+      })();
+
+      // 已登录态全站静态 CTA 联动（自动监听 lk-auth-session-updated，避免割裂显示「免费注册/登录控制台」）
+      (function syncStaticAuthCtas() {
+        try {
+          const safeAppOrigin = resolveSafeAppOrigin();
+          if (!safeAppOrigin) return;
+          const base = safeAppOrigin.replace(/\/+$/, "");
+          const origStateMap = new WeakMap<HTMLAnchorElement, { href: string; label: string }>();
+
+          const setAnchorLabel = (anchor: HTMLAnchorElement, nextLabel: string) => {
+            const inner = anchor.querySelector<HTMLElement>(".lk-btn-label");
+            if (inner) {
+              inner.textContent = nextLabel;
+            } else {
+              anchor.textContent = nextLabel;
+            }
+          };
+
+          const getAnchorLabel = (anchor: HTMLAnchorElement): string => {
+            const inner = anchor.querySelector<HTMLElement>(".lk-btn-label");
+            return (inner ? inner.textContent : anchor.textContent)?.trim() || "";
+          };
+
+          const applySessionToCtas = (session: AuthSessionState) => {
+            const targets = document.querySelectorAll<HTMLAnchorElement>(
+              'a[data-auth-cta], a[data-app-path="/register"], a[data-app-path="/login"]',
+            );
+            const dashboardHref = getDashboardHref(base, session.default_workspace_slug);
+
+            targets.forEach((anchor) => {
+              if (anchor.closest(".site-header") || anchor.closest("[data-react-auth-managed]")) {
+                return;
+              }
+              if (!origStateMap.has(anchor)) {
+                origStateMap.set(anchor, {
+                  href: anchor.getAttribute("href") || "",
+                  label: getAnchorLabel(anchor),
+                });
+              }
+              const orig = origStateMap.get(anchor)!;
+              if (session.authenticated) {
+                anchor.setAttribute("href", dashboardHref);
+                const authedLabel = anchor.getAttribute("data-authed-label")?.trim();
+                const fallbackLabel =
+                  orig.label && /注册|创建|登录|免费开始/.test(orig.label)
+                    ? "进入控制台"
+                    : orig.label || "进入控制台";
+                setAnchorLabel(anchor, authedLabel || fallbackLabel);
+                anchor.dataset.authSynced = "true";
+              } else if (anchor.dataset.authSynced === "true") {
+                if (orig.href) anchor.setAttribute("href", orig.href);
+                if (orig.label) setAnchorLabel(anchor, orig.label);
+                delete anchor.dataset.authSynced;
+              }
+            });
+          };
+
+          const refresh = () => {
+            void fetchAuthSession(base).then(applySessionToCtas).catch(() => {
+              // 静默降级
+            });
+          };
+
+          refresh();
+          window.addEventListener(AUTH_SESSION_UPDATED_EVENT, refresh);
         } catch {
           // 静默降级
         }

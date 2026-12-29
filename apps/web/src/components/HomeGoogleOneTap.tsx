@@ -1,0 +1,403 @@
+import { useEffect, useRef, useState } from "react";
+import { X } from "@linketic/ui";
+import {
+  fetchPublicMeta,
+  isLocalHostname,
+  isLocalOriginUrl,
+  resolveSafeAppOrigin,
+  type PublicMetaConfig,
+} from "../lib/meta";
+import {
+  fetchAuthSession,
+  getDashboardHref,
+  invalidateAuthSessionCache,
+  notifyAuthSessionChanged,
+  useAuthSession,
+} from "../lib/session";
+
+const GOOGLE_GIS_SCRIPT_SRC = "https://accounts.google.com/gsi/client";
+const ONETAP_ANCHOR_ID = "lk-web-onetap-anchor";
+const GIS_LOAD_TIMEOUT_MS = 15_000;
+const TOAST_AUTO_HIDE_MS = 5_000;
+
+const CHALLENGE_NEXT_STEPS = new Set([
+  "consent",
+  "mfa",
+  "supply_email",
+  "closure_challenge",
+  "link_required",
+  "verify_email",
+]);
+
+interface GoogleCredentialResponse {
+  credential?: string;
+}
+
+interface GoogleGisIdApi {
+  initialize: (cfg: {
+    client_id: string;
+    nonce?: string;
+    callback: (resp: GoogleCredentialResponse) => void;
+    auto_select?: boolean;
+    cancel_on_tap_outside?: boolean;
+    prompt_parent_id?: string;
+  }) => void;
+  prompt: () => void;
+}
+
+interface GoogleWindow extends Window {
+  google?: {
+    accounts?: {
+      id?: GoogleGisIdApi;
+    };
+  };
+}
+
+let gisScriptPromise: Promise<void> | null = null;
+
+function isGisReady(): boolean {
+  if (typeof window === "undefined") return false;
+  return Boolean((window as GoogleWindow).google?.accounts?.id);
+}
+
+function loadGoogleGisScript(): Promise<void> {
+  if (isGisReady()) return Promise.resolve();
+  if (typeof document === "undefined") {
+    return Promise.reject(new Error("unavailable"));
+  }
+  if (gisScriptPromise) return gisScriptPromise;
+
+  gisScriptPromise = new Promise<void>((resolve, reject) => {
+    let script = document.querySelector<HTMLScriptElement>(
+      `script[src="${GOOGLE_GIS_SCRIPT_SRC}"]`,
+    );
+    if (script && (script.dataset.gisStatus === "error" || script.dataset.gisStatus === "loaded")) {
+      try {
+        script.remove();
+      } catch {
+        // 忽略移除异常
+      }
+      script = null;
+    }
+
+    let settled = false;
+    let timer: number | null = null;
+
+    const cleanup = (target: HTMLScriptElement) => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      target.removeEventListener("load", onLoad);
+      target.removeEventListener("error", onError);
+    };
+
+    const fail = (target: HTMLScriptElement) => {
+      if (settled) return;
+      settled = true;
+      target.dataset.gisStatus = "error";
+      cleanup(target);
+      try {
+        target.remove();
+      } catch {
+        // 忽略移除异常
+      }
+      gisScriptPromise = null;
+      reject(new Error("gis_load_failed"));
+    };
+
+    const onLoad = () => {
+      if (settled || !script) return;
+      if (!isGisReady()) {
+        fail(script);
+        return;
+      }
+      settled = true;
+      script.dataset.gisStatus = "loaded";
+      cleanup(script);
+      gisScriptPromise = null;
+      resolve();
+    };
+
+    const onError = () => {
+      if (settled || !script) return;
+      fail(script);
+    };
+
+    if (!script) {
+      script = document.createElement("script");
+      script.src = GOOGLE_GIS_SCRIPT_SRC;
+      script.async = true;
+      script.defer = true;
+      script.dataset.gisStatus = "loading";
+      script.addEventListener("load", onLoad);
+      script.addEventListener("error", onError);
+      document.head.appendChild(script);
+    } else {
+      script.dataset.gisStatus = "loading";
+      script.addEventListener("load", onLoad);
+      script.addEventListener("error", onError);
+    }
+
+    timer = window.setTimeout(() => {
+      if (script) fail(script);
+    }, GIS_LOAD_TIMEOUT_MS);
+  });
+
+  return gisScriptPromise;
+}
+
+function generateIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `lk-onetap-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function encodeBase64Url(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i] ?? 0);
+  }
+  return window.btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+interface SocialStartResponse {
+  transaction?: string;
+  nonce?: string;
+}
+
+interface GoogleCredentialResult {
+  next?: string;
+  challenge?: string;
+  default_workspace_slug?: string;
+}
+
+export interface HomeGoogleOneTapProps {
+  appOrigin: string;
+}
+
+/**
+ * 官网首页 Google One Tap 一键登录浮窗（静默增强通道）：
+ * - 仅在未登录且服务端开启 live Google One Tap 时加载 GIS 脚本
+ * - 任何网络/跨域/拦截异常均静默降级，绝不打断首页浏览或产生红色控制台报错
+ */
+export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
+  const [effectiveAppOrigin, setEffectiveAppOrigin] = useState(appOrigin);
+  const [originReady, setOriginReady] = useState(false);
+  const [meta, setMeta] = useState<PublicMetaConfig | null>(null);
+  const [toastHref, setToastHref] = useState<string | null>(null);
+  const [toastOpen, setToastOpen] = useState(false);
+
+  const startedRef = useRef(false);
+  const activeTxRef = useRef<{ transaction: string; csrf: string } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setEffectiveAppOrigin(resolveSafeAppOrigin(appOrigin));
+    setOriginReady(true);
+  }, [appOrigin]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchPublicMeta().then((data) => {
+      if (cancelled || !data) return;
+      setMeta(data);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const { session, loaded } = useAuthSession(originReady ? effectiveAppOrigin : "");
+
+  const base = effectiveAppOrigin.trim().replace(/\/+$/, "");
+  const isBlockedLocalOrigin =
+    typeof window !== "undefined" &&
+    !isLocalHostname(window.location.hostname) &&
+    isLocalOriginUrl(base);
+
+  const canInitOneTap = Boolean(
+    originReady &&
+      base &&
+      !isBlockedLocalOrigin &&
+      loaded &&
+      !session.authenticated &&
+      meta?.auth_mode === "live" &&
+      meta?.google_enabled === true &&
+      meta?.enable_google_onetap === true &&
+      meta?.google_client_id?.trim(),
+  );
+
+  useEffect(() => {
+    if (!canInitOneTap || startedRef.current) return;
+    const clientId = meta?.google_client_id?.trim() ?? "";
+    if (!clientId) return;
+
+    startedRef.current = true;
+    let cancelled = false;
+
+    const showSuccessToast = (dashboardUrl: string) => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      setToastHref(dashboardUrl);
+      setToastOpen(true);
+      toastTimerRef.current = window.setTimeout(() => {
+        setToastOpen(false);
+        toastTimerRef.current = null;
+      }, TOAST_AUTO_HIDE_MS);
+    };
+
+    const run = async () => {
+      try {
+        await loadGoogleGisScript();
+        if (cancelled) return;
+        const gisId = (window as GoogleWindow).google?.accounts?.id;
+        if (!gisId) return;
+
+        const bootRes = await fetch(`${base}/api/v1/auth/bootstrap`, {
+          method: "GET",
+          credentials: "include",
+          headers: { Accept: "application/json" },
+        });
+        if (!bootRes.ok || cancelled) return;
+        const bootData = (await bootRes.json().catch(() => null)) as { csrf?: unknown } | null;
+        const csrf = typeof bootData?.csrf === "string" ? bootData.csrf.trim() : "";
+        if (!csrf || cancelled) return;
+
+        const startRes = await fetch(`${base}/api/v1/auth/social/start`, {
+          method: "POST",
+          credentials: "include",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+            "X-CSRF-Token": csrf,
+            "Idempotency-Key": generateIdempotencyKey(),
+          },
+          body: JSON.stringify({
+            provider: "google",
+            intent: "login",
+            return_path: "/",
+          }),
+        });
+        if (!startRes.ok || cancelled) return;
+        const started = (await startRes.json().catch(() => null)) as SocialStartResponse | null;
+        const transaction = typeof started?.transaction === "string" ? started.transaction.trim() : "";
+        const nonce = typeof started?.nonce === "string" ? started.nonce.trim() : "";
+        if (!transaction || cancelled) return;
+
+        activeTxRef.current = { transaction, csrf };
+
+        gisId.initialize({
+          client_id: clientId,
+          nonce: nonce || undefined,
+          auto_select: false,
+          cancel_on_tap_outside: true,
+          prompt_parent_id: ONETAP_ANCHOR_ID,
+          callback: (resp) => {
+            const credential = typeof resp?.credential === "string" ? resp.credential.trim() : "";
+            const active = activeTxRef.current;
+            if (!credential || !active) return;
+            activeTxRef.current = null;
+
+            void (async () => {
+              try {
+                const credRes = await fetch(`${base}/api/v1/auth/google/credential`, {
+                  method: "POST",
+                  credentials: "include",
+                  headers: {
+                    "Content-Type": "application/json",
+                    Accept: "application/json",
+                    "X-CSRF-Token": active.csrf,
+                    "Idempotency-Key": generateIdempotencyKey(),
+                  },
+                  body: JSON.stringify({
+                    transaction: active.transaction,
+                    credential,
+                    entry: "onetap",
+                  }),
+                });
+                if (!credRes.ok) return;
+                const result = (await credRes.json().catch(() => null)) as GoogleCredentialResult | null;
+                if (!result || typeof result.next !== "string") return;
+
+                if (result.next === "complete") {
+                  invalidateAuthSessionCache(base);
+                  const latestSession = await fetchAuthSession(base);
+                  notifyAuthSessionChanged({ appOrigin: base });
+                  const targetSlug =
+                    latestSession.default_workspace_slug ?? result.default_workspace_slug;
+                  showSuccessToast(getDashboardHref(base, targetSlug));
+                  return;
+                }
+
+                if (CHALLENGE_NEXT_STEPS.has(result.next)) {
+                  const payload: Record<string, string> = { next: result.next };
+                  if (typeof result.challenge === "string" && result.challenge.trim()) {
+                    payload.challenge = result.challenge.trim();
+                  }
+                  const encoded = encodeBase64Url(JSON.stringify(payload));
+                  window.location.assign(`${base}/login#onetap=${encoded}`);
+                }
+              } catch {
+                // 静默降级，绝不阻断浏览或制造红色控制台报错
+              }
+            })();
+          },
+        });
+
+        gisId.prompt();
+      } catch {
+        // 静默降级
+      }
+    };
+
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [canInitOneTap, meta?.google_client_id, base]);
+
+  return (
+    <>
+      <div id={ONETAP_ANCHOR_ID} className="lk-web-onetap-anchor" />
+      {toastOpen && toastHref ? (
+        <div
+          className="lk-web-onetap-toast"
+          role="status"
+          aria-live="polite"
+        >
+          <span className="lk-web-onetap-toast-dot" aria-hidden="true" />
+          <span className="lk-web-onetap-toast-text">已通过 Google 登录</span>
+          <a href={toastHref} className="lk-btn lk-btn-primary lk-btn-sm lk-web-onetap-toast-cta">
+            <span className="lk-btn-label">进入控制台</span>
+          </a>
+          <button
+            type="button"
+            className="lk-web-onetap-toast-close"
+            aria-label="关闭登录提示"
+            onClick={() => {
+              if (toastTimerRef.current !== null) {
+                window.clearTimeout(toastTimerRef.current);
+                toastTimerRef.current = null;
+              }
+              setToastOpen(false);
+            }}
+          >
+            <X size={14} strokeWidth={2} aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
+    </>
+  );
+}

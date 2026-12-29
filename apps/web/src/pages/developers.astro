@@ -1,6 +1,7 @@
 ---
 import fs from "node:fs";
 import path from "node:path";
+import { highlightCodeToHtml } from "@linketic/ui";
 import BaseLayout from "../layouts/BaseLayout.astro";
 
 const explicitAppOrigin = (import.meta.env.PUBLIC_APP_ORIGIN || "").trim();
@@ -14,6 +15,17 @@ const examplesDir = path.resolve(process.cwd(), "../../contracts/examples");
 const createUrlExample = fs.readFileSync(path.join(examplesDir, "create-url.json"), "utf8").trim();
 const createTextExample = fs.readFileSync(path.join(examplesDir, "create-text.json"), "utf8").trim();
 const conflictExample = fs.readFileSync(path.join(examplesDir, "conflict.json"), "utf8").trim();
+
+const curlCreateUrlSnippet = `curl -X POST \\
+  "https://<API_ORIGIN>/api/v1/workspaces/<WORKSPACE_ID>/resources" \\
+  -H "Authorization: Bearer <API_TOKEN_PLACEHOLDER>" \\
+  -H "Content-Type: application/json" \\
+  -H "Idempotency-Key: <UUID_V4>" \\
+  -d '${createUrlExample}'`;
+
+const curlCreateUrlHtml = highlightCodeToHtml(curlCreateUrlSnippet, "curl");
+const createTextHtml = highlightCodeToHtml(createTextExample, "json");
+const conflictHtml = highlightCodeToHtml(conflictExample, "json");
 ---
 
 <BaseLayout
@@ -78,35 +90,33 @@ const conflictExample = fs.readFileSync(path.join(examplesDir, "conflict.json"),
       <div class="two-col-grid">
         <section class="dev-terminal">
           <div class="dev-terminal-bar">
+            <span class="dev-terminal-dots" aria-hidden="true"><span></span><span></span><span></span></span>
             <span class="dev-terminal-method">POST</span>
-            <span class="lk-mono">/resources · curl</span>
+            <span class="lk-mono dev-terminal-label">/resources · curl</span>
             <button type="button" class="dev-copy-btn" data-copy-code>复制</button>
           </div>
-          <pre class="dev-terminal-code"><code>{`curl -X POST \\
-  "https://<API_ORIGIN>/api/v1/workspaces/<WORKSPACE_ID>/resources" \\
-  -H "Authorization: Bearer <API_TOKEN_PLACEHOLDER>" \\
-  -H "Content-Type: application/json" \\
-  -H "Idempotency-Key: <UUID_V4>" \\
-  -d '${createUrlExample}'`}</code></pre>
+          <pre class="dev-terminal-code"><code set:html={curlCreateUrlHtml} /></pre>
         </section>
 
         <section class="dev-terminal">
           <div class="dev-terminal-bar">
+            <span class="dev-terminal-dots" aria-hidden="true"><span></span><span></span><span></span></span>
             <span class="dev-terminal-lang">JSON</span>
-            <span class="lk-mono">create-text.json</span>
+            <span class="lk-mono dev-terminal-label">create-text.json</span>
             <button type="button" class="dev-copy-btn" data-copy-code>复制</button>
           </div>
-          <pre class="dev-terminal-code"><code>{createTextExample}</code></pre>
+          <pre class="dev-terminal-code"><code set:html={createTextHtml} /></pre>
         </section>
       </div>
 
       <section class="dev-terminal dev-terminal-spaced" data-lk-reveal>
         <div class="dev-terminal-bar">
-          <span class="dev-terminal-lang">409</span>
-          <span class="lk-mono">application/problem+json · 错误响应示例</span>
+          <span class="dev-terminal-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+          <span class="dev-terminal-lang dev-terminal-status-warn">409</span>
+          <span class="lk-mono dev-terminal-label">application/problem+json · 错误响应示例</span>
           <button type="button" class="dev-copy-btn" data-copy-code>复制</button>
         </div>
-        <pre class="dev-terminal-code"><code>{conflictExample}</code></pre>
+        <pre class="dev-terminal-code"><code set:html={conflictHtml} /></pre>
       </section>
     </section>
 
@@ -140,7 +150,7 @@ const conflictExample = fs.readFileSync(path.join(examplesDir, "conflict.json"),
         <a href="/docs" class="lk-btn lk-btn-primary">
           <span class="lk-btn-label">阅读完整 API 文档</span>
         </a>
-        <a href={loginHref} data-app-path="/login" class="lk-btn closing-btn-outline">
+        <a href={loginHref} data-app-path="/login" data-auth-cta data-authed-label="进入控制台" class="lk-btn closing-btn-outline">
           <span class="lk-btn-label">前往控制台</span>
         </a>
       </div>
@@ -153,10 +163,12 @@ const conflictExample = fs.readFileSync(path.join(examplesDir, "conflict.json"),
         const code = container?.querySelector("code")?.textContent ?? "";
         if (!code) return;
         const done = () => {
-          btn.textContent = "已复制";
+          btn.textContent = "已复制 ✓";
+          btn.dataset.copied = "true";
           window.setTimeout(() => {
             btn.textContent = "复制";
-          }, 1600);
+            delete btn.dataset.copied;
+          }, 1800);
         };
         if (navigator.clipboard?.writeText) {
           void navigator.clipboard.writeText(code).then(done, done);

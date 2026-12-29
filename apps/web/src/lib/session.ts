@@ -19,6 +19,12 @@ export interface UseAuthSessionResult {
   loaded: boolean;
 }
 
+export const AUTH_SESSION_UPDATED_EVENT = "lk-auth-session-updated";
+
+export interface AuthSessionUpdatedDetail {
+  appOrigin?: string;
+}
+
 const DEFAULT_SESSION: AuthSessionState = { authenticated: false };
 const SESSION_TIMEOUT_MS = 5000;
 
@@ -27,6 +33,10 @@ const inflightSessions = new Map<string, Promise<AuthSessionState>>();
 
 function normalizeOrigin(origin: string): string {
   return (origin || "").trim().replace(/\/+$/, "");
+}
+
+function buildCacheKey(appOrigin: string): string {
+  return `${normalizeOrigin(appOrigin)}/api/v1/auth/session`;
 }
 
 function normalizeSession(raw: unknown): AuthSessionState {
@@ -65,6 +75,28 @@ function normalizeSession(raw: unknown): AuthSessionState {
   };
 }
 
+/** 清除模块级会话缓存（传入 appOrigin 仅清该源，否则全部清空） */
+export function invalidateAuthSessionCache(appOrigin?: string): void {
+  if (typeof appOrigin === "string" && normalizeOrigin(appOrigin)) {
+    const key = buildCacheKey(appOrigin);
+    sessionCache.delete(key);
+    inflightSessions.delete(key);
+    return;
+  }
+  sessionCache.clear();
+  inflightSessions.clear();
+}
+
+/** 广播会话变更事件，通知所有已挂载的 useAuthSession 组件与静态 CTA 脚本立即同步 */
+export function notifyAuthSessionChanged(detail?: AuthSessionUpdatedDetail): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent<AuthSessionUpdatedDetail>(AUTH_SESSION_UPDATED_EVENT, {
+      detail: detail ?? {},
+    }),
+  );
+}
+
 /** 构造已登录用户的控制台直达地址 */
 export function getDashboardHref(appOrigin: string, workspaceSlug?: string): string {
   const base = normalizeOrigin(appOrigin);
@@ -90,7 +122,7 @@ export function getUserDisplayMeta(user?: AuthSessionUser): {
 
 /**
  * 跨子域静默探测当前登录态：
- * - 带模块级缓存与 in-flight 请求去重（SiteHeader 与 HomeComposer 共享同一请求）
+ * - 带模块级缓存与 in-flight 请求去重（SiteHeader、HomeComposer、PromoLanding 共享同一请求）
  * - 安全红线：在非本地生产域名上，绝不向 127.0.0.1 / localhost 发起探测请求
  * - 失败/跨域阻断/超时均静默降级为 { authenticated: false }，绝不产生控制台报错
  */
@@ -104,7 +136,7 @@ export function fetchAuthSession(appOrigin: string): Promise<AuthSessionState> {
     return Promise.resolve(DEFAULT_SESSION);
   }
 
-  const cacheKey = `${base}/api/v1/auth/session`;
+  const cacheKey = buildCacheKey(base);
   const cached = sessionCache.get(cacheKey);
   if (cached) {
     return Promise.resolve(cached);
@@ -150,7 +182,7 @@ export function fetchAuthSession(appOrigin: string): Promise<AuthSessionState> {
 
 export function useAuthSession(appOrigin: string): UseAuthSessionResult {
   const base = normalizeOrigin(appOrigin);
-  const cacheKey = `${base}/api/v1/auth/session`;
+  const cacheKey = buildCacheKey(base);
 
   const [session, setSession] = useState<AuthSessionState>(
     () => sessionCache.get(cacheKey) ?? DEFAULT_SESSION,
@@ -164,20 +196,37 @@ export function useAuthSession(appOrigin: string): UseAuthSessionResult {
       setLoaded(true);
       return;
     }
+
     let cancelled = false;
-    const cached = sessionCache.get(cacheKey);
-    if (cached) {
-      setSession(cached);
-      setLoaded(true);
-      return;
-    }
-    void fetchAuthSession(base).then((next) => {
-      if (cancelled) return;
-      setSession(next);
-      setLoaded(true);
-    });
+    const syncSession = (forceFetch = false) => {
+      if (!forceFetch) {
+        const cached = sessionCache.get(cacheKey);
+        if (cached) {
+          setSession(cached);
+          setLoaded(true);
+          return;
+        }
+      }
+      void fetchAuthSession(base).then((next) => {
+        if (cancelled) return;
+        setSession(next);
+        setLoaded(true);
+      });
+    };
+
+    syncSession(false);
+
+    const onSessionUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<AuthSessionUpdatedDetail>).detail;
+      const target = detail?.appOrigin ? normalizeOrigin(detail.appOrigin) : "";
+      if (target && target !== base) return;
+      syncSession(true);
+    };
+
+    window.addEventListener(AUTH_SESSION_UPDATED_EVENT, onSessionUpdated);
     return () => {
       cancelled = true;
+      window.removeEventListener(AUTH_SESSION_UPDATED_EVENT, onSessionUpdated);
     };
   }, [base, cacheKey]);
 
