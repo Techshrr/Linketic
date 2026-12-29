@@ -755,7 +755,7 @@ export function InvoiceDetailPage() {
 
       <StepUpDialog
         open={stepUpOpen}
-        reason="账单支付与取消属于高敏感操作，需近期身份验证。"
+        reason="账单支付与取消属于高敏感操作，请先确认本人身份。"
         onClose={() => {
           setStepUpOpen(false);
           setPendingAction(null);

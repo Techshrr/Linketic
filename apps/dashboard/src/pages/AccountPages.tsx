@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
@@ -9,6 +9,7 @@ import {
   EmptyState,
   Field,
   FormSkeleton,
+  Icon,
   ListSkeleton,
   PasswordInput,
   PasswordStrengthMeter,
@@ -262,7 +263,62 @@ export function SecurityPage() {
   const [googleGisStatus, setGoogleGisStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [googleGisError, setGoogleGisError] = useState<string | null>(null);
   const [googleGisRetryEpoch, setGoogleGisRetryEpoch] = useState(0);
+  const [mfaHighlighted, setMfaHighlighted] = useState(false);
+  const mfaSectionRef = useRef<HTMLElement | null>(null);
+  const passwordSectionRef = useRef<HTMLElement | null>(null);
+  const mfaHighlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isLiveGoogleLink = meta?.auth_mode === "live" && Boolean(meta?.google_client_id);
+
+  const focusSection = useCallback((sectionId: "mfa" | "password") => {
+    const target = sectionId === "mfa" ? mfaSectionRef.current : passwordSectionRef.current;
+    if (!target) return;
+    const reduced =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    target.scrollIntoView({
+      behavior: reduced ? "auto" : "smooth",
+      block: "center",
+    });
+    target.focus({ preventScroll: true });
+    if (sectionId === "mfa") {
+      setMfaHighlighted(true);
+      if (mfaHighlightTimerRef.current) clearTimeout(mfaHighlightTimerRef.current);
+      mfaHighlightTimerRef.current = setTimeout(() => {
+        setMfaHighlighted(false);
+      }, 2200);
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (mfaHighlightTimerRef.current) clearTimeout(mfaHighlightTimerRef.current);
+    };
+  }, []);
+
+  // 挂载或 hash 变化指向 #mfa 时平滑滚动定位并温和聚焦高亮
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncHash = () => {
+      if (window.location.hash === "#mfa") {
+        window.requestAnimationFrame(() => focusSection("mfa"));
+      }
+    };
+    syncHash();
+    window.addEventListener("hashchange", syncHash);
+    return () => window.removeEventListener("hashchange", syncHash);
+  }, [focusSection, user?.id]);
+
+  const hasPassword = Boolean(user?.methods?.includes("password"));
+  const hasMfa = Boolean(user?.mfa);
+  const emailBadge =
+    user?.state === "active"
+      ? { tone: "ok" as const, icon: "ok" as const, label: "已验证" }
+      : user?.state === "closing"
+        ? { tone: "warn" as const, icon: "warn" as const, label: "注销冷静期" }
+        : user?.state === "suspended"
+          ? { tone: "danger" as const, icon: "danger" as const, label: "账号受限" }
+          : { tone: "warn" as const, icon: "pending" as const, label: "待验证" };
 
   const clearGoogleLinkState = (cancelNotice?: string) => {
     setGoogleLinkTx(null);
@@ -367,6 +423,87 @@ export function SecurityPage() {
         <div className="space-y-4">
           {notice ? <Alert tone={notice.tone}>{notice.text}</Alert> : null}
 
+          {/* 单层账号安全体检条（零多层卡片套娃） */}
+          <section className="dash-health-strip" aria-label="账号安全体检">
+            <div className="dash-health-item">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="lk-icon-chip lk-icon-chip-sm lk-icon-chip-blue" aria-hidden="true">
+                  <Icon name="mail" size="inline" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-[13px] font-semibold text-[var(--fg)]">邮箱验证</div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                    <StatusBadge
+                      tone={emailBadge.tone}
+                      icon={emailBadge.icon}
+                      label={emailBadge.label}
+                    />
+                  </div>
+                </div>
+              </div>
+              {user?.state !== "active" && user?.state !== "closing" && user?.state !== "suspended" ? (
+                <Link
+                  to="/verify-email"
+                  className="lk-btn lk-btn-secondary lk-btn-sm shrink-0 whitespace-nowrap no-underline"
+                >
+                  前往验证
+                </Link>
+              ) : null}
+            </div>
+
+            <div className="dash-health-item">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="lk-icon-chip lk-icon-chip-sm lk-icon-chip-purple" aria-hidden="true">
+                  <Icon name="lock" size="inline" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-[13px] font-semibold text-[var(--fg)]">登录密码</div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                    <StatusBadge
+                      tone={hasPassword ? "ok" : "warn"}
+                      icon={hasPassword ? "ok" : "pending"}
+                      label={hasPassword ? "已设置" : "未设置"}
+                    />
+                  </div>
+                </div>
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="shrink-0 whitespace-nowrap"
+                onClick={() => focusSection("password")}
+              >
+                {hasPassword ? "修改" : "去设置"}
+              </Button>
+            </div>
+
+            <div className="dash-health-item">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="lk-icon-chip lk-icon-chip-sm lk-icon-chip-green" aria-hidden="true">
+                  <Icon name="security" size="inline" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-[13px] font-semibold text-[var(--fg)]">两步验证（TOTP）</div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                    <StatusBadge
+                      tone={hasMfa ? "ok" : "warn"}
+                      icon={hasMfa ? "ok" : "pending"}
+                      label={hasMfa ? "已开启" : "未开启"}
+                    />
+                  </div>
+                </div>
+              </div>
+              <Button
+                variant={hasMfa ? "secondary" : "primary"}
+                size="sm"
+                className="shrink-0 whitespace-nowrap"
+                onClick={() => focusSection("mfa")}
+              >
+                {hasMfa ? "管理" : "立即开启"}
+              </Button>
+            </div>
+          </section>
+
           {recoveryCodes ? (
             <Alert tone="warn" title="请立即保存这 10 个单次恢复码（仅显示本次）">
               <div className="mt-2 space-y-3">
@@ -459,7 +596,13 @@ export function SecurityPage() {
             </section>
 
             {/* 两步验证 TOTP 与恢复码 */}
-            <section className="dash-split-section">
+            <section
+              id="mfa"
+              ref={mfaSectionRef}
+              tabIndex={-1}
+              data-highlight={mfaHighlighted ? "true" : undefined}
+              className="dash-split-section dash-section-anchor"
+            >
               <div className="dash-split-aside">
                 <h2 className="dash-split-title">两步验证</h2>
                 <p className="dash-split-desc">
@@ -543,7 +686,7 @@ export function SecurityPage() {
                       variant="primary"
                       size="sm"
                       onClick={() => {
-                        // 开通 MFA 属于高危操作，提前引导近期身份验证，避免盲发触发控制台 403 报错
+                        // 开通 MFA 属于高危操作，提前引导安全身份核验，避免盲发触发控制台 403 报错
                         setPendingAction(() => async () => {
                           const data = await startMfaEnrollment();
                           setMfaStart(data);
@@ -559,11 +702,16 @@ export function SecurityPage() {
             </section>
 
             {/* 修改密码 */}
-            <section className="dash-split-section">
+            <section
+              id="password"
+              ref={passwordSectionRef}
+              tabIndex={-1}
+              className="dash-split-section dash-section-anchor"
+            >
               <div className="dash-split-aside">
                 <h2 className="dash-split-title">增设或修改密码</h2>
                 <p className="dash-split-desc">
-                  需通过近期身份验证；新密码须至少 {minPwLen} 位并同时包含大小写字母、数字与特殊符号。
+                  需先完成安全身份核验；新密码须至少 {minPwLen} 位并同时包含大小写字母、数字与特殊符号。
                 </p>
               </div>
               <div className="dash-split-body max-w-xl">
@@ -866,6 +1014,7 @@ export function SecurityPage() {
 
         <StepUpDialog
           open={stepUpOpen}
+          reason="修改密码、换绑邮箱、管理两步验证或设备会话前，请先确认本人身份。"
           onClose={() => {
             setStepUpOpen(false);
             setPendingAction(null);
@@ -1375,6 +1524,7 @@ export function PrivacyPage() {
 
         <StepUpDialog
           open={stepUpOpen}
+          reason="导出个人数据、申请更正或注销账号前，请先确认本人身份。"
           onClose={() => {
             setStepUpOpen(false);
             setPendingAction(null);

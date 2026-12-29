@@ -2488,7 +2488,7 @@ export function BillingPage() {
 
       <StepUpDialog
         open={stepUpOpen}
-        reason="账单变更、充值、升级与退款属于高敏感操作，需近期身份验证。"
+        reason="账单变更、充值、升级与退款属于高敏感操作，请先确认本人身份。"
         onClose={() => {
           setStepUpOpen(false);
           setPendingAction(null);

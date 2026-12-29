@@ -205,6 +205,85 @@ export function AccountSubtabs() {
   );
 }
 
+const MFA_NUDGE_DISMISS_KEY = "lk_mfa_nudge_dismissed_until";
+const MFA_NUDGE_DISMISS_MS = 7 * 86400 * 1000;
+
+function readMfaNudgeDismissed(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const raw = window.localStorage.getItem(MFA_NUDGE_DISMISS_KEY);
+    if (!raw) return false;
+    const until = Number(raw);
+    return Number.isFinite(until) && until > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+/** 面向未启用两步验证（TOTP）的正常活跃用户的单行克制安全提醒条 */
+function MfaSecurityNudge({ pathname }: { pathname: string }) {
+  const { user } = useAuth();
+  const [dismissed, setDismissed] = useState<boolean>(() => readMfaNudgeDismissed());
+
+  useEffect(() => {
+    setDismissed(readMfaNudgeDismissed());
+  }, [pathname, user?.id, user?.mfa]);
+
+  if (
+    !user ||
+    user.state !== "active" ||
+    user.mfa ||
+    pathname.startsWith("/account/security") ||
+    dismissed
+  ) {
+    return null;
+  }
+
+  const handleDismiss = () => {
+    setDismissed(true);
+    try {
+      window.localStorage.setItem(
+        MFA_NUDGE_DISMISS_KEY,
+        String(Date.now() + MFA_NUDGE_DISMISS_MS),
+      );
+    } catch {
+      // 忽略隐私模式存储异常
+    }
+  };
+
+  return (
+    <aside
+      className="dash-mfa-nudge no-print mb-5"
+      aria-label="账号安全建议"
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+        <span className="dash-mfa-nudge-icon" aria-hidden="true">
+          <Icon name="security" size={16} />
+        </span>
+        <p className="min-w-0 text-[13px] leading-5 text-[var(--fg)]">
+          建议开启两步验证（TOTP），为您的短链、文件与账单再添一层账号保护。
+        </p>
+      </div>
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <Link
+          to="/account/security"
+          hash="mfa"
+          className="lk-btn lk-btn-secondary lk-btn-sm whitespace-nowrap no-underline"
+        >
+          立即开启
+        </Link>
+        <button
+          type="button"
+          className="dash-mfa-nudge-dismiss"
+          onClick={handleDismiss}
+        >
+          7 天内不再提醒
+        </button>
+      </div>
+    </aside>
+  );
+}
+
 interface NavItem {
   label: string;
   icon: IconName;
@@ -212,6 +291,7 @@ interface NavItem {
   params?: { slug: string };
   matchPrefixes?: string[];
   badge?: number;
+  alertDot?: string;
   stageNote?: string;
 }
 
@@ -338,6 +418,7 @@ export function DashboardShell({
       icon: "user",
       to: "/account/profile",
       matchPrefixes: ["/account/"],
+      alertDot: user && !user.mfa ? "尚未开启两步验证" : undefined,
     },
   ];
 
@@ -372,6 +453,11 @@ export function DashboardShell({
           <Icon name={item.icon} size={17} />
           {item.badge && item.badge > 0 ? (
             <span className="dash-nav-badge-dot" aria-hidden="true" />
+          ) : item.alertDot ? (
+            <span
+              className="dash-nav-badge-dot dash-nav-badge-dot--amber"
+              aria-hidden="true"
+            />
           ) : null}
           <span className="dash-nav-label">
             <span className="truncate">{item.label}</span>
@@ -379,6 +465,13 @@ export function DashboardShell({
               <span className="lk-tabular shrink-0 rounded-full bg-[var(--tone-blue-bg)] px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-[var(--tone-blue-fg)]">
                 {item.badge > 99 ? "99+" : item.badge}
               </span>
+            ) : item.alertDot ? (
+              <span
+                className="dash-nav-alert-dot"
+                role="img"
+                aria-label={item.alertDot}
+                title={item.alertDot}
+              />
             ) : null}
           </span>
         </Link>
@@ -666,6 +759,7 @@ export function DashboardShell({
           </header>
 
           <main id="dashboard-main" key={pathname} className="dash-content lk-fade-in">
+            <MfaSecurityNudge pathname={pathname} />
             {user && !authLoading && !hasWorkspace ? (
               <div className="mb-5">
                 <Alert tone="warn" title="当前账号尚未分配可用工作空间">
