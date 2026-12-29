@@ -15,61 +15,89 @@ const ticketsHref = `${appOrigin}/tickets`;
     { name: "联系方式", path: "/contact" },
   ]}
 >
-  <div class="site-container doc-page" style="max-width:880px;">
-    <h1>联系方式</h1>
-    <p class="doc-lead">欢迎通过以下渠道获取客户支持、商务合作咨询，或提交安全与违规内容举报。</p>
+  <div class="site-container page-wide subpage-flow contact-container">
+    <header class="subpage-hero subpage-hero-compact">
+      <h1>联系方式</h1>
+      <p class="subpage-lead">
+        按您的诉求选择对应直达通道。所有渠道均配有清晰的处理进度反馈与信息隔离规范，请勿在工单或邮件正文中附带登录密码、私钥或完整银行卡号。
+      </p>
+    </header>
 
-    <div class="ticket-guide-card" style="margin-bottom:20px;">
-      <div class="ticket-guide-head">
-        <h3>客户支持与服务工单</h3>
-      </div>
-      <p class="ticket-guide-desc">
-        涉及账户安全、工作空间权限、自定义域名绑定、账单发票、支付续费或 API 接入的问题，推荐前往控制台提交服务工单，获得完整跟进记录与进度通知。
-      </p>
-      <p class="ticket-guide-note" data-support-email-row hidden>
-        客服支持邮箱：<a href="#" data-support-email-link class="lk-mono"></a>
-      </p>
-      <p class="ticket-guide-note">
-        提交工单后，系统会通过邮件同步受理、回复与结单进度。为保护您的账户安全，请勿在工单正文中粘贴登录密码、私钥或完整银行卡号。
-      </p>
-      <div class="ticket-guide-actions">
-        <a href={ticketsHref} data-app-path="/tickets" class="lk-btn lk-btn-primary">
-          <span class="lk-btn-label">前往控制台提交工单</span>
-        </a>
-        <a href="/help" class="lk-btn lk-btn-secondary">查阅帮助中心</a>
-      </div>
-    </div>
-
-    <div class="two-col-grid">
-      <div class="doc-card">
-        <h2 style="margin:0;font-size:18px;">商务合作与企业定制</h2>
-        <p style="margin:0;color:var(--muted);font-size:14px;line-height:1.7;">
-          如需定制高并发短链配额、TB 级文件存储流量、多级品牌域名管理、专属私有部署或签署书面企业服务协议（SLA / DPA），请通过控制台工单联系方案顾问，我们将结合您的业务规模制定方案。
-        </p>
-        <div class="contact-card-actions">
-          <a href="/pricing" class="lk-btn lk-btn-secondary lk-btn-sm">
-            <span class="lk-btn-label">查看企业定制与套餐</span>
-          </a>
-          <a href="/legal/sla" class="lk-btn lk-btn-ghost lk-btn-sm"><span class="lk-btn-label">服务等级附件</span></a>
+    <div class="contact-ledger" role="list" aria-label="官方联络渠道台账">
+      <section class="contact-ledger-row" role="listitem" aria-labelledby="contact-support-heading">
+        <div class="contact-ledger-meta">
+          <span class="site-tag site-tag-brand">已登录用户首选</span>
+          <h2 id="contact-support-heading">客户支持与服务工单</h2>
+          <p>账号安全、权限配置、域名接入、账单发票与 API 集成排查。</p>
         </div>
-      </div>
-
-      <div class="doc-card">
-        <h2 style="margin:0;font-size:18px;">违规举报与安全反馈</h2>
-        <p style="margin:0;color:var(--muted);font-size:14px;line-height:1.7;">
-          如发现钓鱼诈骗、恶意软件传播、侵权内容或其他违反使用准则的链接，无需登录即可通过免登录举报通道提交证据，并凭回执编号匿名查询处理进度。
-        </p>
-        <p style="margin:0;color:var(--muted);font-size:13px;line-height:1.6;" data-abuse-email-row hidden>
-          举报与安全邮箱：<a href="#" data-abuse-email-link class="lk-mono"></a>
-        </p>
-        <div class="contact-card-actions">
-          <a href="/abuse" class="lk-btn lk-btn-secondary lk-btn-sm">
-            <span class="lk-btn-label">免登录举报不当内容</span>
-          </a>
-          <a href="/legal/privacy" class="lk-btn lk-btn-ghost lk-btn-sm"><span class="lk-btn-label">查看隐私政策</span></a>
-          <a href="/status" class="lk-btn lk-btn-ghost lk-btn-sm"><span class="lk-btn-label">服务状态</span></a>
+        <div class="contact-ledger-body">
+          <p>
+            推荐前往控制台提交服务工单，系统会自动关联您的工作空间上下文，并通过邮件持续同步受理、回复与结单进度，便于团队内部长期归档追溯。
+          </p>
+          <p class="contact-email-line" data-support-email-row hidden>
+            客服支持邮箱：<a href="#" data-support-email-link class="lk-mono"></a>
+          </p>
+          <div class="contact-card-actions">
+            <a href={ticketsHref} data-app-path="/tickets" class="lk-btn lk-btn-primary">
+              <span class="lk-btn-label">前往控制台提交工单</span>
+            </a>
+            <a href="/help" class="lk-btn lk-btn-secondary">
+              <span class="lk-btn-label">查阅帮助中心</span>
+            </a>
+          </div>
         </div>
-      </div>
+      </section>
+
+      <section class="contact-ledger-row" role="listitem" aria-labelledby="contact-enterprise-heading">
+        <div class="contact-ledger-meta">
+          <span class="site-tag site-tag-neutral">组织与政企交付</span>
+          <h2 id="contact-enterprise-heading">商务合作与企业定制</h2>
+          <p>定制高并发配额、独立存储隔离、多级品牌域名与书面协议。</p>
+        </div>
+        <div class="contact-ledger-body">
+          <p>
+            如需为大型组织定制 TB 级存储与月度出口流量、多级品牌域名策略、延长审计留存周期，或签署书面企业服务等级附件（SLA）与数据处理协议（DPA），欢迎通过控制台工单预约方案顾问评估。
+          </p>
+          <div class="contact-card-actions">
+            <a href="/pricing" class="lk-btn lk-btn-secondary lk-btn-sm">
+              <span class="lk-btn-label">查看企业定制与套餐</span>
+            </a>
+            <a href="/legal/sla" class="lk-btn lk-btn-ghost lk-btn-sm">
+              <span class="lk-btn-label">服务等级附件</span>
+            </a>
+            <a href="/legal/dpa" class="lk-btn lk-btn-ghost lk-btn-sm">
+              <span class="lk-btn-label">数据处理协议</span>
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <section class="contact-ledger-row" role="listitem" aria-labelledby="contact-abuse-heading">
+        <div class="contact-ledger-meta">
+          <span class="site-tag site-tag-warn">免登录直通</span>
+          <h2 id="contact-abuse-heading">违规举报与安全反馈</h2>
+          <p>钓鱼诈骗、恶意软件传播、版权侵权与可疑跳转线索。</p>
+        </div>
+        <div class="contact-ledger-body">
+          <p>
+            无需注册或登录即可直接提交违规链接与核查说明，提交后将生成仅显示一次的安全回执编号，您可凭该编号随时匿名查询处置状态；举报人信息与被举报空间严格隔离。
+          </p>
+          <p class="contact-email-line" data-abuse-email-row hidden>
+            举报与安全邮箱：<a href="#" data-abuse-email-link class="lk-mono"></a>
+          </p>
+          <div class="contact-card-actions">
+            <a href="/abuse" class="lk-btn lk-btn-secondary lk-btn-sm">
+              <span class="lk-btn-label">免登录举报不当内容</span>
+            </a>
+            <a href="/legal/privacy" class="lk-btn lk-btn-ghost lk-btn-sm">
+              <span class="lk-btn-label">查看隐私政策</span>
+            </a>
+            <a href="/status" class="lk-btn lk-btn-ghost lk-btn-sm">
+              <span class="lk-btn-label">查看服务状态</span>
+            </a>
+          </div>
+        </div>
+      </section>
     </div>
   </div>
   <script>

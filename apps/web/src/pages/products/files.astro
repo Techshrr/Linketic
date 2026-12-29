@@ -1,6 +1,10 @@
 ---
 import BaseLayout from "../../layouts/BaseLayout.astro";
 import { ProductSandbox } from "../../components/ProductSandbox";
+
+const explicitAppOrigin = (import.meta.env.PUBLIC_APP_ORIGIN || "").trim();
+const appOrigin = (explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:5173" : "")).replace(/\/$/, "");
+const registerHref = `${appOrigin}/register`;
 ---
 
 <BaseLayout
@@ -12,7 +16,7 @@ import { ProductSandbox } from "../../components/ProductSandbox";
     { name: "受控文件分发", path: "/products/files" },
   ]}
 >
-  <div class="site-container page-wide">
+  <div class="site-container page-wide subpage-flow">
     <nav class="page-subnav" aria-label="产品能力切换">
       <a href="/products/links" class="page-subnav-link">短网址</a>
       <a href="/products/files" class="page-subnav-link" aria-current="page">文件分发</a>
@@ -20,55 +24,95 @@ import { ProductSandbox } from "../../components/ProductSandbox";
       <a href="/products/bio" class="page-subnav-link">个人主页 Bio</a>
     </nav>
 
-    <div class="page-hero">
+    <header class="subpage-hero">
       <h1>受控文件分发</h1>
-      <p class="doc-lead" style="margin-bottom:0;">
-        专为客户交付、安装包分发与设计原稿分享打造。大文件上传稳定可靠，下载链接与原文件分离管理，随时撤回不丢备份。
+      <p class="subpage-lead">
+        面向客户提案交付、软件安装包分发与设计原稿共享。文件保存在隔离私有对象存储中，公开下载外链与原文件解耦控制，随时撤回访问而完整保留源资产。
       </p>
-    </div>
+      <dl class="subpage-kpi-rail" aria-label="文件分发核心能力指标">
+        <div class="subpage-kpi-item">
+          <dt>单文件最高 5 GB</dt>
+          <dd>分片加密直传与客户端断点续传，弱网或跨区域传输同样稳健。</dd>
+        </div>
+        <div class="subpage-kpi-item">
+          <dt>SHA-256 + 安全扫描</dt>
+          <dd>每份文件自动完成完整性校验与恶意内容检测后才对外放行下载。</dd>
+        </div>
+        <div class="subpage-kpi-item">
+          <dt>外链独立启停</dt>
+          <dd>一键暂停或撤回公开下载链接，原始文件完好保留在工作空间内。</dd>
+        </div>
+      </dl>
+    </header>
 
-    <div style="margin-bottom:28px;">
+    <section class="subpage-block" aria-label="交互预览演练">
       <ProductSandbox client:load mode="files" />
-    </div>
+    </section>
 
-    <div class="steps-grid" style="margin-bottom:28px;" data-lk-reveal>
-      <article class="step-card">
-        <h3>外包与设计稿受控交付</h3>
-        <p>将提案 PDF、视频样片或设计终稿生成加密下载链接，设置密码与过期时间，项目结算或到期后一键暂停访问。</p>
-      </article>
-      <article class="step-card">
-        <h3>软件安装包与资料分发</h3>
-        <p>支持单文件最高 5 GB 分片直传与客户端断点续传，弱网环境下也能稳妥上传和高速下载，并自动记录下载用量。</p>
-      </article>
-      <article class="step-card">
-        <h3>一处上传，多渠道引用</h3>
-        <p>上传一次即可一键复制直链、Markdown、HTML 与论坛代码，轻松嵌入官网更新说明、帮助中心或客户邮件。</p>
-      </article>
-    </div>
-
-    <div class="two-col-grid" style="margin-bottom:28px;" data-lk-reveal>
-      <div class="doc-card">
-        <h2 style="margin:0;font-size:18px;">核心能力与客户收益</h2>
-        <ul class="help-list" style="font-size:14px;">
-          <li>大文件自动分片加密上传，遇到网络波动可重试续传，省去从头重传烦恼。</li>
-          <li>每份文件经完整性校验与安全检测通过后才对外开放下载，保护访客设备安全。</li>
-          <li>公开下载链接可独立启停，撤回链接后原始文件依然安全保存在您的空间中。</li>
-          <li>清晰展示已用容量与月度下载流量余量，耗尽自动暂停不产生意外费用。</li>
-        </ul>
+    <section class="subpage-block" aria-labelledby="files-scenarios-heading">
+      <div class="subpage-section-head">
+        <h2 id="files-scenarios-heading">典型业务落地场景</h2>
+        <p>把原本散落在网盘与聊天窗口中的外部交付文件，升级为可控、限期、不超额的正式分发渠道。</p>
       </div>
-      <div class="doc-card">
-        <h2 style="margin:0;font-size:18px;">安全与隔离保障</h2>
-        <ul class="help-list" style="font-size:14px;">
-          <li>禁止高风险网页脚本与可执行文件在浏览器直接运行，下载体验更安心。</li>
-          <li>每个工作空间的数据彼此独立隔离，杜绝文件信息越权访问或外泄。</li>
-          <li>清理闲置文件即可即时释放存储空间；取消未完成的上传自动返还预占额度。</li>
-        </ul>
+      <div class="arch-rail arch-rail-3" data-lk-reveal>
+        <article class="arch-rail-cell">
+          <span class="arch-rail-tag lk-mono">01 · 客户交付</span>
+          <h3>设计终稿与项目方案受控分享</h3>
+          <p>为报价方案 PDF、视频样片或设计源文件生成独立下载链接，设置访问密码与截止日期；项目结项或权限回收时一键关闭外链，原文件安心留档备查。</p>
+        </article>
+        <article class="arch-rail-cell">
+          <span class="arch-rail-tag lk-mono">02 · 研发发布</span>
+          <h3>安装包、固件与技术资料直链</h3>
+          <p>支持单文件最高 5 GB 分片直传，自动输出 SHA-256 校验摘要与独立下载页，客户端无需登录网盘或限速排队即可直接获取正式发布包。</p>
+        </article>
+        <article class="arch-rail-cell">
+          <span class="arch-rail-tag lk-mono">03 · 多端嵌入</span>
+          <h3>一次上传，多渠道安全引用</h3>
+          <p>上传审核通过后一键复制下载直链、Markdown 与 HTML 嵌入片段，快速插入官网更新日志、帮助手册或客户通知邮件，并统一统计下载流量。</p>
+        </article>
       </div>
-    </div>
+    </section>
 
-    <div style="display:flex;gap:12px;flex-wrap:wrap;">
-      <a href="/?tab=file" class="lk-btn lk-btn-primary"><span class="lk-btn-label">体验文件分发</span></a>
-      <a href="/pricing" class="lk-btn lk-btn-secondary"><span class="lk-btn-label">查看存储配额对比</span></a>
-    </div>
+    <section class="subpage-block" aria-labelledby="files-specs-heading">
+      <div class="subpage-section-head">
+        <h2 id="files-specs-heading">能力规格与隔离保障</h2>
+        <p>存储空间与月度出口流量均采用透明十进制计量，耗尽自动暂停不产生意外费用。</p>
+      </div>
+      <div class="spec-split" data-lk-reveal>
+        <div class="spec-col">
+          <h3 class="spec-col-title">核心能力与交付效率</h3>
+          <ul class="spec-list">
+            <li>支持分片并发上传与异常自动重试，取消未完成上传时即时返还预占存储配额。</li>
+            <li>公开分享链接支持独立访问密码、有效期与暂停开关，撤回链接无需删除空间内的原文件。</li>
+            <li>实时展示已用存储容量、回收站占用与月度出口流量余量，耗尽自动暂停并提示重置日期。</li>
+            <li>结合工作空间目录与标签管理，便于团队按版本、客户或产品线长期归档交付物。</li>
+          </ul>
+        </div>
+        <div class="spec-col">
+          <h3 class="spec-col-title">安全边界与隔离保障</h3>
+          <ul class="spec-list">
+            <li>高风险脚本与可执行内容禁止在浏览器内联渲染执行，强制附件下载保护访客终端。</li>
+            <li>每个工作空间的存储路径与访问鉴权完全隔离，杜绝跨租户遍历或未授权猜测直链。</li>
+            <li>文件清理或永久删除后立即释放对应存储额度；降级套餐时绝不未经确认自动删档。</li>
+            <li>支持通过开放 API 接入 CI/CD 自动发布流程，配合作用域密钥精准隔离读写权限。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="subpage-cta-band" aria-label="开始使用受控文件分发">
+      <div class="subpage-cta-copy">
+        <h2>用更体面可控的方式向客户交付文件</h2>
+        <p>对照各档位单文件上限与月度出口流量配额，或即刻体验本地交付卡预览。</p>
+      </div>
+      <div class="subpage-cta-actions">
+        <a href={registerHref} data-app-path="/register" class="lk-btn lk-btn-primary">
+          <span class="lk-btn-label">免费创建工作空间</span>
+        </a>
+        <a href="/pricing" class="lk-btn closing-btn-outline">
+          <span class="lk-btn-label">查看存储与流量配额</span>
+        </a>
+      </div>
+    </section>
   </div>
 </BaseLayout>

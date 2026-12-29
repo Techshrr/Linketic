@@ -9,6 +9,7 @@ import {
   Moon,
   Sun,
   X,
+  type BrandMeta,
   type IconName,
 } from "@linketic/ui";
 
@@ -42,28 +43,28 @@ const PRODUCT_CARDS: readonly ProductNavCard[] = [
   {
     href: "/products/links",
     label: "短网址与二维码",
-    desc: "动态路由、密码与有效期控制，改目标不换码。",
+    desc: "动态 302 路由、访问密码与有效期控制，海报印刷后改目标无需换码。",
     icon: "url",
     tone: "blue",
   },
   {
     href: "/products/files",
     label: "受控文件分发",
-    desc: "私有存储分片直传、安全扫描与外链分离治理。",
+    desc: "单文件最高 5 GB 分片直传、安全扫描与外链独立撤回，原文件不丢失。",
     icon: "file",
     tone: "green",
   },
   {
     href: "/products/text",
     label: "文本与阅后即焚",
-    desc: "加密保存代码与说明，支持单次确认消费销毁。",
+    desc: "AES 加密留存配置、日志与口令，防网关误触预取，首次确认后即刻销毁。",
     icon: "text",
     tone: "amber",
   },
   {
     href: "/products/bio",
     label: "创作者个人主页",
-    desc: "草稿与线上独立，内置双套主题与私有域名。",
+    desc: "6 类模块自由编排、明暗双主题与草稿隔离发布，支持绑定自有品牌域名。",
     icon: "bio",
     tone: "purple",
   },
@@ -89,11 +90,103 @@ const DEFAULT_NAV_ITEMS: readonly ResolvedHeaderNavItem[] = [
 ];
 
 const ANNOUNCEMENT_DISMISS_PREFIX = "lk-announcement-dismissed:";
+const BRAND_META_STORAGE_KEY = "lk_brand_meta";
 const THEME_STORAGE_KEY = "linketic-theme";
 const THEME_COOKIE_NAME = "lk_theme";
 const THEME_COOKIE_MAX_AGE = 31536000;
 const THEME_SWITCH_ATTR = "data-theme-switching";
 const THEME_SWITCH_DURATION_MS = 260;
+
+type BrandGlobalWindow = Window & {
+  __LINKETIC_BRAND__?: unknown;
+};
+
+function normalizeRawBrandMeta(raw: unknown): BrandMeta | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  const brandName =
+    typeof obj.brand_name === "string" && obj.brand_name.trim()
+      ? obj.brand_name.trim()
+      : undefined;
+  const nested =
+    obj.brand_assets && typeof obj.brand_assets === "object"
+      ? (obj.brand_assets as Record<string, unknown>)
+      : obj;
+  const assets = {
+    logo_light_url: sanitizePublicUrl(
+      typeof nested.logo_light_url === "string" ? nested.logo_light_url : undefined,
+    ),
+    logo_dark_url: sanitizePublicUrl(
+      typeof nested.logo_dark_url === "string" ? nested.logo_dark_url : undefined,
+    ),
+    favicon_url: sanitizePublicUrl(
+      typeof nested.favicon_url === "string" ? nested.favicon_url : undefined,
+    ),
+    og_image_url: sanitizePublicUrl(
+      typeof nested.og_image_url === "string" ? nested.og_image_url : undefined,
+    ),
+  };
+  if (
+    !brandName &&
+    !assets.logo_light_url &&
+    !assets.logo_dark_url &&
+    !assets.favicon_url &&
+    !assets.og_image_url
+  ) {
+    return null;
+  }
+  return { brand_name: brandName, brand_assets: assets };
+}
+
+function readInitialBrandMeta(): BrandMeta | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const injected = normalizeRawBrandMeta((window as BrandGlobalWindow).__LINKETIC_BRAND__);
+    if (injected) {
+      return injected;
+    }
+  } catch {
+    // 忽略读取异常
+  }
+  try {
+    const raw = window.localStorage.getItem(BRAND_META_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = normalizeRawBrandMeta(JSON.parse(raw));
+    if (parsed) {
+      return parsed;
+    }
+  } catch {
+    // 忽略禁用存储环境
+  }
+  return null;
+}
+
+function writeBrandMetaCache(next: BrandMeta): void {
+  if (typeof window === "undefined") return;
+  try {
+    (window as BrandGlobalWindow).__LINKETIC_BRAND__ = next;
+  } catch {
+    // 忽略写入异常
+  }
+  try {
+    window.localStorage.setItem(BRAND_META_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // 忽略禁用存储环境
+  }
+}
+
+function syncBrandLogoFlag(meta: BrandMeta | null): void {
+  if (typeof document === "undefined") return;
+  const theme = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+  const lightUrl = sanitizePublicUrl(meta?.brand_assets?.logo_light_url);
+  const darkUrl = sanitizePublicUrl(meta?.brand_assets?.logo_dark_url);
+  const activeUrl = theme === "dark" ? darkUrl || lightUrl : lightUrl;
+  if (activeUrl) {
+    document.documentElement.setAttribute("data-has-brand-logo", "1");
+  } else {
+    document.documentElement.removeAttribute("data-has-brand-logo");
+  }
+}
 
 type ThemeMode = "light" | "dark";
 type DocumentWithViewTransition = Document & {
@@ -291,7 +384,8 @@ function SiteHeaderInner({
   currentPath,
   appOrigin,
   heroOverDark = false,
-}: SiteHeaderProps) {
+  onBrandMetaSynced,
+}: SiteHeaderProps & { onBrandMetaSynced?: (next: BrandMeta) => void }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [megaOpen, setMegaOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -308,11 +402,41 @@ function SiteHeaderInner({
     setEffectiveAppOrigin(resolveSafeAppOrigin(appOrigin));
   }, [appOrigin]);
 
+  // 水合完成后若 React BrandMark 已渲染自有 <img> 或不再启用自定义 Logo，立即清理首帧注入节点
+  useLayoutEffect(() => {
+    const brandEl = document.querySelector<HTMLElement>(".site-header-brand");
+    if (!brandEl) return;
+    const bootImgs = brandEl.querySelectorAll<HTMLImageElement>('img[data-lk-boot-logo="1"]');
+    if (bootImgs.length === 0) return;
+    const allImgs = brandEl.querySelectorAll<HTMLImageElement>("img.lk-brand-logo-img");
+    const hasLogoFlag = document.documentElement.getAttribute("data-has-brand-logo") === "1";
+    if (!hasLogoFlag || allImgs.length > bootImgs.length) {
+      bootImgs.forEach((node) => node.remove());
+    }
+  });
+
   useEffect(() => {
     let cancelled = false;
     void fetchPublicMeta().then((data) => {
       if (cancelled || !data) return;
       setMeta(data);
+      const nextBrand: BrandMeta = {
+        brand_name:
+          typeof data.brand_name === "string" && data.brand_name.trim()
+            ? data.brand_name.trim()
+            : undefined,
+        brand_assets: data.brand_assets
+          ? {
+              logo_light_url: sanitizePublicUrl(data.brand_assets.logo_light_url),
+              logo_dark_url: sanitizePublicUrl(data.brand_assets.logo_dark_url),
+              favicon_url: sanitizePublicUrl(data.brand_assets.favicon_url),
+              og_image_url: sanitizePublicUrl(data.brand_assets.og_image_url),
+            }
+          : {},
+      };
+      writeBrandMetaCache(nextBrand);
+      syncBrandLogoFlag(nextBrand);
+      onBrandMetaSynced?.(nextBrand);
       const text = typeof data.announcement_text === "string" ? data.announcement_text.trim() : "";
       if (text) {
         try {
@@ -329,7 +453,7 @@ function SiteHeaderInner({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [onBrandMetaSynced]);
 
   const showMaintenance = meta?.maintenance_mode === true;
   const maintenanceText =
@@ -851,9 +975,11 @@ function SiteHeaderInner({
 }
 
 export function SiteHeader(props: SiteHeaderProps) {
+  const [brandMeta, setBrandMeta] = useState<BrandMeta | null>(() => readInitialBrandMeta());
+
   return (
-    <BrandAssetsProvider>
-      <SiteHeaderInner {...props} />
+    <BrandAssetsProvider initialMeta={brandMeta} disableAutoFetch={Boolean(brandMeta)}>
+      <SiteHeaderInner {...props} onBrandMetaSynced={setBrandMeta} />
     </BrandAssetsProvider>
   );
 }

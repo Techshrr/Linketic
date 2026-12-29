@@ -1,6 +1,10 @@
 ---
 import BaseLayout from "../../layouts/BaseLayout.astro";
 import { ProductSandbox } from "../../components/ProductSandbox";
+
+const explicitAppOrigin = (import.meta.env.PUBLIC_APP_ORIGIN || "").trim();
+const appOrigin = (explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:5173" : "")).replace(/\/$/, "");
+const registerHref = `${appOrigin}/register`;
 ---
 
 <BaseLayout
@@ -12,7 +16,7 @@ import { ProductSandbox } from "../../components/ProductSandbox";
     { name: "创作者主页 Bio", path: "/products/bio" },
   ]}
 >
-  <div class="site-container page-wide">
+  <div class="site-container page-wide subpage-flow">
     <nav class="page-subnav" aria-label="产品能力切换">
       <a href="/products/links" class="page-subnav-link">短网址</a>
       <a href="/products/files" class="page-subnav-link">文件分发</a>
@@ -20,55 +24,95 @@ import { ProductSandbox } from "../../components/ProductSandbox";
       <a href="/products/bio" class="page-subnav-link" aria-current="page">个人主页 Bio</a>
     </nav>
 
-    <div class="page-hero">
+    <header class="subpage-hero">
       <h1>创作者与团队主页（Bio）</h1>
-      <p class="doc-lead" style="margin-bottom:0;">
-        用一页高质感名片聚合您的所有社交账号、代表作品、课程资料与合作入口。修改未发布前不影响线上访客，支持绑定品牌域名。
+      <p class="subpage-lead">
+        用一页清爽、无广告的品牌名片聚合您的社交矩阵、代表作品、文档下载与商务合作入口。编辑草稿与线上访客页严格隔离，支持版本回滚与品牌独立域名直绑。
       </p>
-    </div>
+      <dl class="subpage-kpi-rail" aria-label="个人主页核心能力指标">
+        <div class="subpage-kpi-item">
+          <dt>6 类模块 · 最多 60 块</dt>
+          <dd>链接按钮、标题分组、分割线、社交栏、文件卡与视频卡自由排序。</dd>
+        </div>
+        <div class="subpage-kpi-item">
+          <dt>草稿隔离与一键回滚</dt>
+          <dd>实时编辑自动保存草稿，审核发布才替换线上版本，支持随时回退。</dd>
+        </div>
+        <div class="subpage-kpi-item">
+          <dt>明暗双主题 + 自有域名</dt>
+          <dd>内置简明白与深色碳黑主题，付费版支持直绑品牌域名并隐藏平台标识。</dd>
+        </div>
+      </dl>
+    </header>
 
-    <div style="margin-bottom:28px;">
+    <section class="subpage-block" aria-label="交互预览演练">
       <ProductSandbox client:load mode="bio" />
-    </div>
+    </section>
 
-    <div class="steps-grid" style="margin-bottom:28px;" data-lk-reveal>
-      <article class="step-card">
-        <h3>自媒体多平台聚合名片</h3>
-        <p>把小红书、B站、公众号、播客与商品橱窗放进同一链接，挂在个人简介里，粉丝点开即直达所有内容。</p>
-      </article>
-      <article class="step-card">
-        <h3>活动与新品发布页</h3>
-        <p>无需找开发搭站点，10 分钟拼装标题、下载卡片与视频入口，支持桌面和手机实时预览，发布即上线。</p>
-      </article>
-      <article class="step-card">
-        <h3>随时改版、放心回滚</h3>
-        <p>编辑自动保存为独立草稿，新版本确认通过后才会替换线上页面；万一需要恢复旧版，一键即可回退。</p>
-      </article>
-    </div>
-
-    <div class="two-col-grid" style="margin-bottom:28px;" data-lk-reveal>
-      <div class="doc-card">
-        <h2 style="margin:0;font-size:18px;">核心能力与客户收益</h2>
-        <ul class="help-list" style="font-size:14px;">
-          <li>内置 6 种实用模块：链接按钮、标题分组、分割线、社交图标栏、文件卡片与视频卡片（最多 60 块）。</li>
-          <li>提供「简明白」与「深色碳黑」两套精致主题，适配手机、平板与桌面浏览。</li>
-          <li>支持键盘便捷调整模块顺序，草稿自动保存，避免误关网页丢失编辑成果。</li>
-          <li>付费套餐可直接绑定品牌自有域名作为主入口（如 <code>bio.yourbrand.com</code>）。</li>
-        </ul>
+    <section class="subpage-block" aria-labelledby="bio-scenarios-heading">
+      <div class="subpage-section-head">
+        <h2 id="bio-scenarios-heading">典型业务落地场景</h2>
+        <p>无需懂代码或搭建独立站点，几分钟即可发布移动端与桌面端同样出众的聚合落地页。</p>
       </div>
-      <div class="doc-card">
-        <h2 style="margin:0;font-size:18px;">纯净体验与品牌权益</h2>
-        <ul class="help-list" style="font-size:14px;">
-          <li>零广告、零弹窗，自动拦截危险脚本，访客打开速度快且体验纯净专业。</li>
-          <li>免费版保留底部「由 Linketic 提供支持」标识；付费版可按需隐藏，呈现纯品牌形象。</li>
-          <li>受密码保护或暂停展示的主页会严格隐藏标题、封面与简介信息，保护私密内容。</li>
-        </ul>
+      <div class="arch-rail arch-rail-3" data-lk-reveal>
+        <article class="arch-rail-cell">
+          <span class="arch-rail-tag lk-mono">01 · 自媒体名片</span>
+          <h3>全平台个人简介统一入口</h3>
+          <p>将小红书、B站、公众号、播客专栏、课程商店与合作微信收拢至一条易记链接，挂在各平台个人简介中，持续承接粉丝与品牌商单咨询。</p>
+        </article>
+        <article class="arch-rail-cell">
+          <span class="arch-rail-tag lk-mono">02 · 活动落地页</span>
+          <h3>新品发布与资料包合集页</h3>
+          <p>市场与运营无需排期等待前端开发，10 分钟即可拼装发布会回放、白皮书文件下载卡与预约表单入口，一边调整一边在手机视图实时核对排版。</p>
+        </article>
+        <article class="arch-rail-cell">
+          <span class="arch-rail-tag lk-mono">03 · 团队形象</span>
+          <h3>无广告品牌主页与安全改版</h3>
+          <p>所有修改先保存为独立草稿并通过版本校验，确认无误后再正式上线；万一活动提前收尾，一键回滚至上一稳定版本，全程不影响访客浏览。</p>
+        </article>
       </div>
-    </div>
+    </section>
 
-    <div style="display:flex;gap:12px;flex-wrap:wrap;">
-      <a href="/?tab=bio" class="lk-btn lk-btn-primary"><span class="lk-btn-label">体验个人主页</span></a>
-      <a href="/solutions/creators" class="lk-btn lk-btn-secondary"><span class="lk-btn-label">查看创作者方案</span></a>
-    </div>
+    <section class="subpage-block" aria-labelledby="bio-specs-heading">
+      <div class="subpage-section-head">
+        <h2 id="bio-specs-heading">能力规格与品牌权益</h2>
+        <p>兼顾创作者个人名片与企业官方聚合页的纯粹体验、性能表现与隐私控制。</p>
+      </div>
+      <div class="spec-split" data-lk-reveal>
+        <div class="spec-col">
+          <h3 class="spec-col-title">编排能力与发布效率</h3>
+          <ul class="spec-list">
+            <li>支持单列列表与双列网格布局（移动端自动切换单列），兼顾清晰阅读与密集展示。</li>
+            <li>完整键盘辅助与顺序调节，草稿自动留存并采用乐观锁防止多人协同误覆盖。</li>
+            <li>可直接引用空间内的受控文件卡片，实现作品集展示与受控资料下载的联动管理。</li>
+            <li>内置主页访问与单按钮点击归因统计，清晰识别最受粉丝关注的核心内容入口。</li>
+          </ul>
+        </div>
+        <div class="spec-col">
+          <h3 class="spec-col-title">纯净体验与隐私边界</h3>
+          <ul class="spec-list">
+            <li>访客端零弹窗广告、零第三方跟踪脚本，自动过滤危险链接，打开速度轻快稳定。</li>
+            <li>付费套餐可将品牌域名（如 <code>bio.yourbrand.com</code>）直绑至根路径 <code>/</code> 并隐藏平台标识。</li>
+            <li>开启访问密码或暂停展示后，主页标题、封面与简介同步对外严格保密。</li>
+            <li>商业版支持无固定上限发布多套主题主页，适配 MCN 机构与多产品线品牌矩阵。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="subpage-cta-band" aria-label="开始搭建个人主页">
+      <div class="subpage-cta-copy">
+        <h2>打造真正属于您的无广告个人主页</h2>
+        <p>先在首页体验实时同步的 3D 手机预览，或直接注册免费空间发布您的第一页 Bio。</p>
+      </div>
+      <div class="subpage-cta-actions">
+        <a href={registerHref} data-app-path="/register" class="lk-btn lk-btn-primary">
+          <span class="lk-btn-label">免费创建个人主页</span>
+        </a>
+        <a href="/solutions/creators" class="lk-btn closing-btn-outline">
+          <span class="lk-btn-label">查看创作者方案</span>
+        </a>
+      </div>
+    </section>
   </div>
 </BaseLayout>

@@ -180,6 +180,69 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
         }
       })();
     </script>
+    <style is:inline id="lk-brand-noflash">html[data-has-brand-logo="1"] .lk-brand-fallback,html[data-has-brand-logo="1"] [data-footer-brand-fallback],html[data-has-brand-logo="1"] .site-header-brand .lk-brand-glyph,html[data-has-brand-logo="1"] .site-header-brand .lk-brand-wordmark{display:none!important}</style>
+    <script is:inline src="/brand-assets/bootstrap.js"></script>
+    <script is:inline>
+      (function () {
+        try {
+          var clean = function (v) {
+            if (typeof v !== "string") return "";
+            var s = v.trim();
+            if (!s) return "";
+            if (s.charAt(0) === "/" && s.charAt(1) !== "/") return s;
+            if (/^https?:\/\//i.test(s)) return s;
+            return "";
+          };
+          var meta = window.__LINKETIC_BRAND__;
+          if (!meta || typeof meta !== "object") {
+            try {
+              var cached = localStorage.getItem("lk_brand_meta");
+              if (cached) {
+                var parsed = JSON.parse(cached);
+                if (parsed && typeof parsed === "object") {
+                  meta = parsed;
+                  window.__LINKETIC_BRAND__ = parsed;
+                }
+              }
+            } catch (e1) {}
+          } else {
+            try {
+              localStorage.setItem("lk_brand_meta", JSON.stringify(meta));
+            } catch (e2) {}
+          }
+          var ba =
+            meta && meta.brand_assets && typeof meta.brand_assets === "object"
+              ? meta.brand_assets
+              : meta && typeof meta === "object"
+                ? meta
+                : null;
+          if (!ba) return;
+          var theme = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+          var lightUrl = clean(ba.logo_light_url);
+          var darkUrl = clean(ba.logo_dark_url);
+          var activeLogoUrl = theme === "dark" ? darkUrl || lightUrl : lightUrl;
+          var faviconUrl = clean(ba.favicon_url);
+          var brandName =
+            (meta && typeof meta.brand_name === "string" && meta.brand_name.trim()) || "Linketic";
+          window.__LK_BRAND_BOOT__ = {
+            name: brandName,
+            activeLogoUrl: activeLogoUrl,
+            lightUrl: lightUrl,
+            darkUrl: darkUrl,
+          };
+          if (activeLogoUrl) {
+            document.documentElement.setAttribute("data-has-brand-logo", "1");
+          }
+          if (faviconUrl) {
+            var iconEl = document.head.querySelector('link[rel="icon"]');
+            if (iconEl) {
+              iconEl.setAttribute("href", faviconUrl);
+              iconEl.removeAttribute("type");
+            }
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body class={heroOverDark ? "has-hero-stage lk-noise-overlay" : "lk-noise-overlay"}>
     <a class="lk-skip-link" href="#main-content">跳到主要内容</a>
@@ -191,6 +254,28 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
         appOrigin={appOrigin}
         heroOverDark={heroOverDark}
       />
+      <script is:inline>
+        (function () {
+          try {
+            var boot = window.__LK_BRAND_BOOT__;
+            if (!boot || !boot.activeLogoUrl) return;
+            var el = document.querySelector(".site-header-brand");
+            if (!el || el.querySelector("img.lk-brand-logo-img")) return;
+            var img = document.createElement("img");
+            img.className = "lk-brand-logo-img";
+            img.setAttribute("data-lk-boot-logo", "1");
+            img.setAttribute("decoding", "sync");
+            img.setAttribute("fetchpriority", "high");
+            img.src = boot.activeLogoUrl;
+            img.alt = boot.name || "Linketic";
+            img.onerror = function () {
+              img.remove();
+              document.documentElement.removeAttribute("data-has-brand-logo");
+            };
+            el.insertBefore(img, el.firstChild);
+          } catch (e) {}
+        })();
+      </script>
 
       <main id="main-content" class="site-main" tabindex="-1">
         <slot />
@@ -203,6 +288,7 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
               <svg
                 class="lk-brand-glyph"
                 data-footer-brand-glyph
+                data-footer-brand-fallback
                 viewBox="0 0 24 24"
                 width="20"
                 height="20"
@@ -218,7 +304,7 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
                 <path d="M11 7.2 12.6 5.6a3.9 3.9 0 0 1 5.5 5.5L16.5 12.7" />
                 <path d="M13 16.8 11.4 18.4a3.9 3.9 0 0 1-5.5-5.5l1.6-1.6" />
               </svg>
-              <span data-footer-brand-name>Linketic</span>
+              <span data-footer-brand-name data-footer-brand-fallback>Linketic</span>
             </a>
             <p class="site-footer-copy" data-footer-tagline>一个链接，分享网址、文件、文本和主页。</p>
             <a href="/status" class="site-footer-status" data-footer-status>
@@ -256,7 +342,7 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
         </div>
 
         <div class="site-container site-footer-bottom">
-          <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
+          <div class="site-footer-bottom-meta">
             <p class="site-footer-legal-note" data-footer-copyright>© Linketic</p>
             <div class="site-footer-legal-links" data-footer-beian hidden></div>
           </div>
@@ -268,6 +354,28 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
           </div>
         </div>
       </footer>
+      <script is:inline>
+        (function () {
+          try {
+            var boot = window.__LK_BRAND_BOOT__;
+            if (!boot || !boot.activeLogoUrl) return;
+            var link = document.querySelector("[data-footer-brand-link]");
+            if (!link || link.querySelector("img.lk-brand-logo-img")) return;
+            var img = document.createElement("img");
+            img.className = "lk-brand-logo-img";
+            img.setAttribute("data-footer-brand-logo", "");
+            img.setAttribute("decoding", "sync");
+            img.setAttribute("fetchpriority", "high");
+            img.src = boot.activeLogoUrl;
+            img.alt = boot.name || "Linketic";
+            img.onerror = function () {
+              img.remove();
+              document.documentElement.removeAttribute("data-has-brand-logo");
+            };
+            link.insertBefore(img, link.firstChild);
+          } catch (e) {}
+        })();
+      </script>
     </div>
 
     <script>
@@ -357,12 +465,45 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
         }
       }
 
-      let currentBrandName = "Linketic";
-      let currentBrandAssets: PublicBrandAssets = {};
+      type BrandWindow = Window & {
+        __LINKETIC_BRAND__?: { brand_name?: string; brand_assets?: PublicBrandAssets } & PublicBrandAssets;
+      };
+      const bootMeta = (window as BrandWindow).__LINKETIC_BRAND__;
+      const bootAssetsSource: PublicBrandAssets | undefined =
+        bootMeta?.brand_assets && typeof bootMeta.brand_assets === "object"
+          ? bootMeta.brand_assets
+          : bootMeta && typeof bootMeta === "object"
+            ? bootMeta
+            : undefined;
+      let currentBrandName =
+        (typeof bootMeta?.brand_name === "string" && bootMeta.brand_name.trim()) || "Linketic";
+      let currentBrandAssets: PublicBrandAssets = bootAssetsSource
+        ? {
+            logo_light_url: sanitizePublicUrl(bootAssetsSource.logo_light_url),
+            logo_dark_url: sanitizePublicUrl(bootAssetsSource.logo_dark_url),
+            favicon_url: sanitizePublicUrl(bootAssetsSource.favicon_url),
+            og_image_url: sanitizePublicUrl(bootAssetsSource.og_image_url),
+            footer_qr_1_url: sanitizePublicUrl(bootAssetsSource.footer_qr_1_url),
+            footer_qr_2_url: sanitizePublicUrl(bootAssetsSource.footer_qr_2_url),
+          }
+        : {};
       let currentFooterQrCodes: FooterQrCodeItem[] = [];
       const failedFooterQrUrls = new Set<string>();
       let failedFooterLogoUrl: string | null = null;
       let hasCustomCopyright = false;
+
+      function syncBrandCache(): void {
+        try {
+          const snapshot = {
+            brand_name: currentBrandName,
+            brand_assets: { ...currentBrandAssets },
+          };
+          (window as BrandWindow).__LINKETIC_BRAND__ = snapshot;
+          localStorage.setItem("lk_brand_meta", JSON.stringify(snapshot));
+        } catch {
+          // 忽略禁存储环境
+        }
+      }
 
       function applyFooterQrCodes(): void {
         const footerMainEl = document.querySelector<HTMLElement>(".site-footer-main");
@@ -484,11 +625,12 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
         if (linkEl && glyphSvg && nameEl) {
           let logoImg = linkEl.querySelector<HTMLImageElement>("[data-footer-brand-logo]");
           if (targetUrl && failedFooterLogoUrl !== targetUrl) {
+            document.documentElement.setAttribute("data-has-brand-logo", "1");
             if (!logoImg) {
               logoImg = document.createElement("img");
               logoImg.className = "lk-brand-logo-img";
               logoImg.setAttribute("data-footer-brand-logo", "");
-              logoImg.decoding = "async";
+              logoImg.decoding = "sync";
               linkEl.insertBefore(logoImg, glyphSvg);
             }
             if (logoImg.getAttribute("src") !== targetUrl) {
@@ -501,28 +643,39 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
             logoImg.onerror = () => {
               failedFooterLogoUrl = targetUrl;
               logoImg?.remove();
+              document.documentElement.removeAttribute("data-has-brand-logo");
               glyphSvg.style.display = "";
               nameEl.style.display = "";
             };
           } else {
             logoImg?.remove();
+            document.documentElement.removeAttribute("data-has-brand-logo");
             glyphSvg.style.display = "";
             nameEl.style.display = "";
           }
         }
       }
 
-      function mergeBrandAssets(next?: PublicBrandAssets): void {
+      function mergeBrandAssets(next?: PublicBrandAssets, authoritative = false): void {
         if (!next || typeof next !== "object") return;
-        const merged: PublicBrandAssets = { ...currentBrandAssets };
-        if (sanitizePublicUrl(next.logo_light_url)) merged.logo_light_url = next.logo_light_url;
-        if (sanitizePublicUrl(next.logo_dark_url)) merged.logo_dark_url = next.logo_dark_url;
-        if (sanitizePublicUrl(next.favicon_url)) merged.favicon_url = next.favicon_url;
-        if (sanitizePublicUrl(next.og_image_url)) merged.og_image_url = next.og_image_url;
-        if (sanitizePublicUrl(next.footer_qr_1_url)) merged.footer_qr_1_url = next.footer_qr_1_url;
-        if (sanitizePublicUrl(next.footer_qr_2_url)) merged.footer_qr_2_url = next.footer_qr_2_url;
+        const merged: PublicBrandAssets = authoritative ? {} : { ...currentBrandAssets };
+        const copySlot = (key: keyof PublicBrandAssets) => {
+          const safe = sanitizePublicUrl(next[key]);
+          if (safe) {
+            merged[key] = safe;
+          } else if (!authoritative && currentBrandAssets[key]) {
+            merged[key] = currentBrandAssets[key];
+          }
+        };
+        copySlot("logo_light_url");
+        copySlot("logo_dark_url");
+        copySlot("favicon_url");
+        copySlot("og_image_url");
+        copySlot("footer_qr_1_url");
+        copySlot("footer_qr_2_url");
         currentBrandAssets = merged;
         if (merged.favicon_url) upsertFavicon(merged.favicon_url);
+        syncBrandCache();
         applyFooterBrand();
         applyFooterQrCodes();
       }
@@ -801,8 +954,10 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
             }
             applyFooterConfig(meta);
             if (meta.brand_assets) {
-              mergeBrandAssets(meta.brand_assets);
+              mergeBrandAssets(meta.brand_assets, true);
             } else {
+              currentBrandAssets = {};
+              syncBrandCache();
               applyFooterBrand();
             }
           });

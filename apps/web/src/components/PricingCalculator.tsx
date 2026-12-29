@@ -69,28 +69,28 @@ interface TierMeta {
 const TIER_META: Record<string, TierMeta> = {
   free: {
     name: "免费版",
-    tagline: "适合个人快速体验短链、轻量文本与单个主页。",
+    tagline: "适合个人快速体验动态短链、轻量密文与首个个人主页。",
     ctaLabel: "免费开始使用",
   },
   lite: {
     name: "轻量版",
-    tagline: "适合独立创作者、小微项目与少量自有域名。",
+    tagline: "适合独立创作者、个人品牌域名与日常客户资料交付。",
     ctaLabel: "选择轻量版",
   },
   pro: {
     name: "专业版",
-    tagline: "适合成长型团队协作、多品牌域名与高阶路由。",
+    tagline: "适合成长型团队协作、多品牌域名与高阶动态路由控制。",
     ctaLabel: "立即选择专业版",
     featured: true,
   },
   business: {
     name: "商业版",
-    tagline: "适合大规模分发、TB 级存储流量与数据导出分析。",
+    tagline: "适合大规模营销分发、TB 级存储流量与 3 年审计导出。",
     ctaLabel: "选择商业版",
   },
   enterprise: {
     name: "企业版",
-    tagline: "适合大型组织定制配额、独立隔离与签约交付。",
+    tagline: "适合大型组织定制配额、独立隔离策略与书面 SLA 交付。",
     ctaLabel: "联系方案顾问",
     enterprise: true,
   },
@@ -333,13 +333,13 @@ function buildPlanHighlights(plan: PlanDraft): Array<{ text: string; highlight?:
       ? "不限自有域名"
       : plan.limits.domains === 0
         ? "平台共享域名分发"
-        : `${plan.limits.domains} 个品牌自定义域名`;
+        : `${formatLimitCount(plan.limits.domains)} 个品牌自定义域名`;
   const bio =
     plan.tier === "business" && plan.limits.bio === null
       ? "无固定上限个人主页*"
       : `${formatLimitCount(plan.limits.bio)} 个可发布个人主页`;
-  const team = `${plan.limits.seats === null ? "定制" : `${plan.limits.seats} 人`}团队席位 · ${
-    plan.limits.rpm === null ? "定制" : `${plan.limits.rpm}/分`
+  const team = `${plan.limits.seats === null ? "定制" : `${formatLimitCount(plan.limits.seats)} 人`}团队席位 · ${
+    plan.limits.rpm === null ? "定制" : `${formatLimitCount(plan.limits.rpm)}/分`
   } API`;
   const stats = `${formatDaysLabel(plan.limits.days)}访问统计`;
 
@@ -475,7 +475,7 @@ const MATRIX_GROUPS: readonly MatrixGroup[] = [
           ) : p.limits.domains === 0 ? (
             <MatrixMinus label="不包含自定义域名" />
           ) : (
-            <span className="lk-tabular">{p.limits.domains} 个</span>
+            <span className="lk-tabular">{formatLimitCount(p.limits.domains)} 个</span>
           ),
       },
       {
@@ -487,7 +487,7 @@ const MATRIX_GROUPS: readonly MatrixGroup[] = [
           ) : p.limits.bio === null ? (
             <span className="matrix-custom">按协议定制</span>
           ) : (
-            <span className="lk-tabular">{p.limits.bio} 个</span>
+            <span className="lk-tabular">{formatLimitCount(p.limits.bio)} 个</span>
           ),
       },
       {
@@ -530,7 +530,7 @@ const MATRIX_GROUPS: readonly MatrixGroup[] = [
           p.limits.seats === null ? (
             <span className="matrix-custom">专属配额</span>
           ) : (
-            <span className="lk-tabular">{p.limits.seats} 人</span>
+            <span className="lk-tabular">{formatLimitCount(p.limits.seats)} 人</span>
           ),
       },
       {
@@ -868,6 +868,7 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
               key={plan.id}
               className={`plan-card${meta.featured ? " plan-card-featured" : ""}`}
             >
+              {meta.featured ? <span className="plan-card-crown" aria-hidden="true" /> : null}
               <div className="plan-card-body">
                 <header className="plan-card-top">
                   <div className="plan-head">

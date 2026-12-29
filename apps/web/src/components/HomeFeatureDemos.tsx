@@ -9,14 +9,14 @@ const LINK_TARGETS = [
     label: "春季活动页",
     target: "https://example.com/spring-2026",
     routeCode: "302",
-    note: "已通过安全检测，扫码立即跳转至春季页面。",
+    note: "安全检测已通过，已印刷物料扫码即刻跳转春季落地页。",
   },
   {
     id: "summer",
     label: "夏季发布页",
     target: "https://example.com/summer-v2",
     routeCode: "302",
-    note: "目标已更新并自动生效，原印刷二维码无需更换。",
+    note: "目标落地页已平滑切换，原海报与包装二维码无需更换重印。",
   },
 ] as const;
 

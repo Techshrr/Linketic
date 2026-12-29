@@ -4,6 +4,8 @@ import path from "node:path";
 import BaseLayout from "../layouts/BaseLayout.astro";
 
 const explicitAppOrigin = (import.meta.env.PUBLIC_APP_ORIGIN || "").trim();
+const appOrigin = (explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:5173" : "")).replace(/\/$/, "");
+const loginHref = `${appOrigin}/login`;
 const isLocalPreview =
   import.meta.env.DEV ||
   /(^|\/\/)(127\.0\.0\.1|localhost|\[?::1\]?)(:|\/|$)/i.test(explicitAppOrigin);
@@ -23,20 +25,34 @@ const conflictExample = fs.readFileSync(path.join(examplesDir, "conflict.json"),
     { name: "开发者与 API", path: "/developers" },
   ]}
 >
-  <div class="site-container page-wide">
+  <div class="site-container page-wide subpage-flow">
     <nav class="page-subnav" aria-label="开发者导航">
       <a href="/developers" class="page-subnav-link" aria-current="page">快速开始</a>
       <a href="/docs" class="page-subnav-link">API 文档与规范</a>
     </nav>
 
-    <div class="page-hero">
+    <header class="subpage-hero">
       <h1>开发者与 API</h1>
-      <p class="doc-lead" style="margin-bottom:0;">
-        基于 OpenAPI 3.1 标准接口规范统一提供管理接口。示例中使用占位参数与脱敏令牌，请勿在代码中硬编码真实密钥。
+      <p class="subpage-lead">
+        基于 OpenAPI 3.1 标准契约提供工作空间级 REST 管理接口。以下示例均使用脱敏占位参数，正式集成时请通过控制台签发最小作用域 API 密钥并避免硬编码。
       </p>
-    </div>
+      <dl class="subpage-kpi-rail" aria-label="API 契约能力指标">
+        <div class="subpage-kpi-item">
+          <dt>UTF-8 JSON · 1 MiB</dt>
+          <dd>统一 <code>/api/v1</code> 路径前缀，时间全部采用 RFC 3339 UTC 格式。</dd>
+        </div>
+        <div class="subpage-kpi-item">
+          <dt>Idempotency-Key</dt>
+          <dd>所有非 GET 写操作内置幂等保护，网络重试绝不重复生成短链。</dd>
+        </div>
+        <div class="subpage-kpi-item">
+          <dt>problem+json 错误</dt>
+          <dd>结构化错误码与全链路 <code>X-Request-Id</code>，定位异常一目了然。</dd>
+        </div>
+      </dl>
+    </header>
 
-    <div class="pricing-notice-bar" role="note" style="margin-bottom:24px;">
+    <div class="pricing-notice-bar" role="note">
       <svg class="pricing-notice-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
         <circle cx="12" cy="12" r="10" />
         <path d="M12 16v-4" />
@@ -44,7 +60,7 @@ const conflictExample = fs.readFileSync(path.join(examplesDir, "conflict.json"),
       </svg>
       {isLocalPreview ? (
         <span>
-          本地开发代理：同源 <code>/api/v1</code> 代理至 <code>http://127.0.0.1:18080</code>，并拒绝 <code>/api/v1/staff/*</code>；可在控制台签发、轮换与撤销 API 密钥。
+          本地开发代理：同源 <code>/api/v1</code> 代理至 <code>http://127.0.0.1:18080</code>，并拒绝 <code>/api/v1/staff/*</code>；您可在控制台签发、轮换与撤销 API 密钥。
         </span>
       ) : (
         <span>
@@ -53,44 +69,82 @@ const conflictExample = fs.readFileSync(path.join(examplesDir, "conflict.json"),
       )}
     </div>
 
-    <div class="two-col-grid" style="margin-bottom:24px;">
-      <section class="dev-terminal">
-        <div class="dev-terminal-bar">
-          <span class="dev-terminal-method">POST</span>
-          <span class="lk-mono">/resources · curl</span>
-          <button type="button" class="dev-copy-btn" data-copy-code>复制</button>
-        </div>
-        <pre class="dev-terminal-code"><code>{`curl -X POST \\
+    <section class="subpage-block" aria-labelledby="dev-quickstart-heading">
+      <div class="subpage-section-head">
+        <h2 id="dev-quickstart-heading">请求与响应示例</h2>
+        <p>覆盖创建动态短链、加密文本以及标准冲突错误响应，支持一键复制直接调试。</p>
+      </div>
+
+      <div class="two-col-grid">
+        <section class="dev-terminal">
+          <div class="dev-terminal-bar">
+            <span class="dev-terminal-method">POST</span>
+            <span class="lk-mono">/resources · curl</span>
+            <button type="button" class="dev-copy-btn" data-copy-code>复制</button>
+          </div>
+          <pre class="dev-terminal-code"><code>{`curl -X POST \\
   "https://<API_ORIGIN>/api/v1/workspaces/<WORKSPACE_ID>/resources" \\
   -H "Authorization: Bearer <API_TOKEN_PLACEHOLDER>" \\
   -H "Content-Type: application/json" \\
   -H "Idempotency-Key: <UUID_V4>" \\
   -d '${createUrlExample}'`}</code></pre>
-      </section>
+        </section>
 
-      <section class="dev-terminal">
+        <section class="dev-terminal">
+          <div class="dev-terminal-bar">
+            <span class="dev-terminal-lang">JSON</span>
+            <span class="lk-mono">create-text.json</span>
+            <button type="button" class="dev-copy-btn" data-copy-code>复制</button>
+          </div>
+          <pre class="dev-terminal-code"><code>{createTextExample}</code></pre>
+        </section>
+      </div>
+
+      <section class="dev-terminal dev-terminal-spaced" data-lk-reveal>
         <div class="dev-terminal-bar">
-          <span class="dev-terminal-lang">JSON</span>
-          <span class="lk-mono">create-text.json</span>
+          <span class="dev-terminal-lang">409</span>
+          <span class="lk-mono">application/problem+json · 错误响应示例</span>
           <button type="button" class="dev-copy-btn" data-copy-code>复制</button>
         </div>
-        <pre class="dev-terminal-code"><code>{createTextExample}</code></pre>
+        <pre class="dev-terminal-code"><code>{conflictExample}</code></pre>
       </section>
-    </div>
-
-    <section class="dev-terminal" style="margin-bottom:24px;" data-lk-reveal>
-      <div class="dev-terminal-bar">
-        <span class="dev-terminal-lang">409</span>
-        <span class="lk-mono">application/problem+json · 错误响应示例</span>
-        <button type="button" class="dev-copy-btn" data-copy-code>复制</button>
-      </div>
-      <pre class="dev-terminal-code"><code>{conflictExample}</code></pre>
     </section>
 
-    <div style="display:flex;gap:12px;flex-wrap:wrap;">
-      <a href="/docs" class="lk-btn lk-btn-primary"><span class="lk-btn-label">查看完整鉴权、分页与限流文档</span></a>
-      <a href="/solutions/developers" class="lk-btn lk-btn-secondary"><span class="lk-btn-label">开发者方案示例</span></a>
-    </div>
+    <section class="subpage-block" aria-labelledby="dev-primitives-heading">
+      <div class="spec-split" data-lk-reveal>
+        <div class="spec-col">
+          <h3 id="dev-primitives-heading" class="spec-col-title">鉴权与权限隔离</h3>
+          <ul class="spec-list">
+            <li>支持正式前缀 <code>lk_live_</code> 与测试前缀 <code>lk_test_</code> 作用域密钥，明文仅在签发响应返回一次。</li>
+            <li>可选细粒度作用域覆盖资源读写、文件读写、域名只读、统计只读与异步任务查询。</li>
+            <li>Bearer 密钥与浏览器会话 Cookie 严格互斥，防止跨站请求伪造与凭据混用。</li>
+          </ul>
+        </div>
+        <div class="spec-col">
+          <h3 class="spec-col-title">并发、分页与限流</h3>
+          <ul class="spec-list">
+            <li>资源与域名修改采用强 <code>ETag</code> 与 <code>If-Match</code> 乐观锁校验，防止多端覆盖。</li>
+            <li>列表接口采用稳定游标分页（默认 20 条，最高 100 条），避免翻页重复或遗漏。</li>
+            <li>按工作空间共享每分钟限流桶（10 至 1,200 次/分），触发 <code>429</code> 时返回标准 <code>Retry-After</code>。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="subpage-cta-band" aria-label="深入阅读 API 文档">
+      <div class="subpage-cta-copy">
+        <h2>查阅完整鉴权、分页、乐观锁与错误码规范</h2>
+        <p>或直接进入控制台工作空间签发您的首枚作用域 API 密钥。</p>
+      </div>
+      <div class="subpage-cta-actions">
+        <a href="/docs" class="lk-btn lk-btn-primary">
+          <span class="lk-btn-label">阅读完整 API 文档</span>
+        </a>
+        <a href={loginHref} data-app-path="/login" class="lk-btn closing-btn-outline">
+          <span class="lk-btn-label">前往控制台</span>
+        </a>
+      </div>
+    </section>
   </div>
   <script>
     document.querySelectorAll<HTMLButtonElement>("[data-copy-code]").forEach((btn) => {

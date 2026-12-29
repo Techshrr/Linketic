@@ -1,7 +1,9 @@
 ---
 import BaseLayout from "../../layouts/BaseLayout.astro";
+
 const explicitAppOrigin = (import.meta.env.PUBLIC_APP_ORIGIN || "").trim();
-const appOrigin = explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:5173" : "");
+const appOrigin = (explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:5173" : "")).replace(/\/$/, "");
+const loginHref = `${appOrigin}/login`;
 ---
 
 <BaseLayout
@@ -13,41 +15,68 @@ const appOrigin = explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:
     { name: "开发者方案", path: "/solutions/developers" },
   ]}
 >
-  <div class="site-container page-wide">
+  <div class="site-container page-wide subpage-flow">
     <nav class="page-subnav" aria-label="解决方案切换">
       <a href="/solutions/teams" class="page-subnav-link">团队与运营</a>
       <a href="/solutions/developers" class="page-subnav-link" aria-current="page">开发者</a>
       <a href="/solutions/creators" class="page-subnav-link">创作者</a>
     </nav>
 
-    <div class="page-hero">
+    <header class="subpage-hero">
       <h1>开发者与工程交付</h1>
-      <p class="doc-lead" style="margin-bottom:0;">
-        将短链生成、构建产物下载与一次性排障凭据无缝接入您的研发流程，提供清晰规范的 REST API 与按权限隔离的访问密钥。
+      <p class="subpage-lead">
+        将动态短链生成、构建产物受控分发与一次性排障凭据无缝接入研发工作流。基于 OpenAPI 3.1 规范，内建幂等防重、强 ETag 乐观锁与显式作用域访问密钥。
       </p>
-    </div>
+      <dl class="subpage-kpi-rail" aria-label="开发者工程契约指标">
+        <div class="subpage-kpi-item">
+          <dt>OpenAPI 3.1 契约</dt>
+          <dd>UTF-8 JSON 与 RFC 3339 UTC 时间标准，错误统一遵循 problem+json。</dd>
+        </div>
+        <div class="subpage-kpi-item">
+          <dt>幂等键 + 强 ETag</dt>
+          <dd>写请求原生防重放，更新资源校验 If-Match 防止并发写入覆盖。</dd>
+        </div>
+        <div class="subpage-kpi-item">
+          <dt>细粒度密钥作用域</dt>
+          <dd>按需授予读写权限，支持密钥轮换、即时撤销与每分钟透明限流。</dd>
+        </div>
+      </dl>
+    </header>
 
-    <div class="steps-grid" style="margin-bottom:32px;">
-      <article class="step-card">
-        <h3>1. 分发构建包与技术资料</h3>
-        <p>上传安装包、固件或接口文档，经完整性校验后生成可控下载链接，支持断点续传与一键复制多格式嵌入代码。</p>
-      </article>
-      <article class="step-card">
-        <h3>2. 安全交付一次性敏感信息</h3>
-        <p>交付测试账号、临时密钥或排障日志时启用「阅后即焚」，防聊天工具误触预览，查看一次即永久抹除。</p>
-      </article>
-      <article class="step-card">
-        <h3>3. 稳定可靠的开放 API</h3>
-        <p>遵循 OpenAPI 3.1 规范，内置幂等防重与版本防覆盖机制，支持细粒度密钥作用域，轻松集成 CI/CD 与内部工具。</p>
-      </article>
-    </div>
+    <section class="subpage-block" aria-labelledby="dev-workflow-heading">
+      <div class="subpage-section-head">
+        <h2 id="dev-workflow-heading">三步接入工程自动化工作流</h2>
+        <p>覆盖 CI/CD 构建产物发布、安全凭据交接与业务系统动态短链调用。</p>
+      </div>
+      <div class="arch-rail arch-rail-3" data-lk-reveal>
+        <article class="arch-rail-cell">
+          <span class="arch-rail-tag lk-mono">步骤 01 · 产物分发</span>
+          <h3>自动发布安装包与固件直链</h3>
+          <p>在构建流水线末尾上传发行包或技术文档，完成 SHA-256 校验与安全检测后自动签发受控下载链接，随时可按版本号撤回旧版外链。</p>
+        </article>
+        <article class="arch-rail-cell">
+          <span class="arch-rail-tag lk-mono">步骤 02 · 安全交接</span>
+          <h3>通过 API 签发阅后即焚凭据</h3>
+          <p>为工单处理、测试环境开通或值班排障自动生成一次性密文链接，强制走防预取确认页，首次阅读后服务端原子销毁不留明文痕迹。</p>
+        </article>
+        <article class="arch-rail-cell">
+          <span class="arch-rail-tag lk-mono">步骤 03 · 稳定集成</span>
+          <h3>幂等重试与结构化错误处理</h3>
+          <p>每条响应携带唯一 X-Request-Id 与标准错误码，结合 Idempotency-Key 与 Retry-After 退避策略，轻松构建高可靠的业务短链集成。</p>
+        </article>
+      </div>
+    </section>
 
-    <div class="doc-card" data-lk-reveal>
-      <h2 style="margin:0;font-size:18px;">快速调用示例</h2>
+    <section class="open-section" aria-labelledby="dev-sample-heading" data-lk-reveal>
+      <div class="subpage-section-head">
+        <h2 id="dev-sample-heading">快速集成示例</h2>
+        <p>示例使用脱敏占位符，正式接入时请在控制台签发最小作用域 API 密钥并通过环境变量注入。</p>
+      </div>
       <section class="dev-terminal">
         <div class="dev-terminal-bar">
           <span class="dev-terminal-method">POST</span>
           <span class="lk-mono">/api/v1/workspaces/&lt;WID&gt;/resources</span>
+          <button type="button" class="dev-copy-btn" data-copy-code>复制</button>
         </div>
         <pre class="dev-terminal-code"><code>{`curl -X POST "https://<API_ORIGIN>/api/v1/workspaces/<WID>/resources" \\
   -H "Authorization: Bearer <API_TOKEN>" \\
@@ -55,10 +84,61 @@ const appOrigin = explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:
   -H "Content-Type: application/json" \\
   -d '{"kind":"url","target_url":"https://example.com/release"}'`}</code></pre>
       </section>
-      <div style="display:flex;gap:12px;flex-wrap:wrap;">
-        <a href="/docs" class="lk-btn lk-btn-primary"><span class="lk-btn-label">阅读 API 文档</span></a>
-        <a href={`${appOrigin.replace(/\/$/, "")}/login`} data-app-path="/login" class="lk-btn lk-btn-secondary"><span class="lk-btn-label">前往控制台</span></a>
+    </section>
+
+    <section class="subpage-block" aria-labelledby="dev-contract-heading">
+      <div class="spec-split" data-lk-reveal>
+        <div class="spec-col">
+          <h3 id="dev-contract-heading" class="spec-col-title">推荐密钥与安全实践</h3>
+          <ul class="spec-list">
+            <li>为 CI 发布脚本与业务查询服务签发独立密钥，最小化分配 <code>resources.write</code> / <code>files.write</code> 等作用域。</li>
+            <li>Bearer 密钥与浏览器会话 Cookie 严格隔离，避免在前端浏览器代码中暴露服务端密钥。</li>
+            <li>写操作始终附带 UUID v4 格式的 <code>Idempotency-Key</code>，网络抖动重试不会重复创建资源。</li>
+          </ul>
+        </div>
+        <div class="spec-col">
+          <h3 class="spec-col-title">并发控制与可观测性</h3>
+          <ul class="spec-list">
+            <li>读取资源与域名返回的强 <code>ETag</code> 在更新时通过 <code>If-Match</code> 回传，杜绝并发覆盖。</li>
+            <li>列表接口采用稳定游标分页（<code>next_cursor</code>），大批量同步无偏移漏行风险。</li>
+            <li>按套餐提供 10 至 1,200 次/分钟空间级速率配额，限流时返回标准 <code>429</code> 与 <code>Retry-After</code>。</li>
+          </ul>
+        </div>
       </div>
-    </div>
+    </section>
+
+    <section class="subpage-cta-band" aria-label="前往接口文档与控制台">
+      <div class="subpage-cta-copy">
+        <h2>阅读完整 API 规范或签发您的第一枚密钥</h2>
+        <p>查看鉴权、幂等、乐观锁与全量错误码对照表，数分钟完成首个接口调通。</p>
+      </div>
+      <div class="subpage-cta-actions">
+        <a href="/docs" class="lk-btn lk-btn-primary">
+          <span class="lk-btn-label">阅读 API 文档</span>
+        </a>
+        <a href={loginHref} data-app-path="/login" class="lk-btn closing-btn-outline">
+          <span class="lk-btn-label">前往控制台</span>
+        </a>
+      </div>
+    </section>
   </div>
+  <script>
+    document.querySelectorAll<HTMLButtonElement>("[data-copy-code]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const code = btn.closest(".dev-terminal")?.querySelector("code")?.textContent ?? "";
+        if (!code) return;
+        const done = () => {
+          btn.textContent = "已复制";
+          window.setTimeout(() => {
+            btn.textContent = "复制";
+          }, 1600);
+        };
+        if (navigator.clipboard?.writeText) {
+          void navigator.clipboard.writeText(code).then(done, done);
+        } else {
+          done();
+        }
+      });
+    });
+  </script>
 </BaseLayout>

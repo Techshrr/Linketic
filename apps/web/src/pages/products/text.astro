@@ -1,6 +1,10 @@
 ---
 import BaseLayout from "../../layouts/BaseLayout.astro";
 import { ProductSandbox } from "../../components/ProductSandbox";
+
+const explicitAppOrigin = (import.meta.env.PUBLIC_APP_ORIGIN || "").trim();
+const appOrigin = (explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:5173" : "")).replace(/\/$/, "");
+const registerHref = `${appOrigin}/register`;
 ---
 
 <BaseLayout
@@ -12,7 +16,7 @@ import { ProductSandbox } from "../../components/ProductSandbox";
     { name: "文本与阅后即焚", path: "/products/text" },
   ]}
 >
-  <div class="site-container page-wide">
+  <div class="site-container page-wide subpage-flow">
     <nav class="page-subnav" aria-label="产品能力切换">
       <a href="/products/links" class="page-subnav-link">短网址</a>
       <a href="/products/files" class="page-subnav-link">文件分发</a>
@@ -20,54 +24,95 @@ import { ProductSandbox } from "../../components/ProductSandbox";
       <a href="/products/bio" class="page-subnav-link">个人主页 Bio</a>
     </nav>
 
-    <div class="page-hero">
+    <header class="subpage-hero">
       <h1>轻量文本与阅后即焚</h1>
-      <p class="doc-lead" style="margin-bottom:0;">
-        安全交付会议纪要、配置片段、排查日志与一次性口令。正文全程加密保存，支持防误触确认与单次阅读自动销毁。
+      <p class="subpage-lead">
+        安全交付会议纪要、配置片段、排查日志与一次性口令。正文全程服务端加密存储，搭配防网关误触确认页与单次阅读原子销毁机制，避免敏感凭据长期滞留聊天记录。
       </p>
-    </div>
+      <dl class="subpage-kpi-rail" aria-label="文本与密文核心指标">
+        <div class="subpage-kpi-item">
+          <dt>100,000 字容量</dt>
+          <dd>原生支持纯文本、Markdown、代码与 JSON 语法实时检查。</dd>
+        </div>
+        <div class="subpage-kpi-item">
+          <dt>防误触确认解锁</dt>
+          <dd>接收人主动点击确认后才释放明文，彻底阻断 IM 与邮件网关预取误毁。</dd>
+        </div>
+        <div class="subpage-kpi-item">
+          <dt>首次查看即抹除</dt>
+          <dd>开启阅后即焚后在首次消费完成瞬间原子销毁密文，不保留二次副本。</dd>
+        </div>
+      </dl>
+    </header>
 
-    <div style="margin-bottom:28px;">
+    <section class="subpage-block" aria-label="交互预览演练">
       <ProductSandbox client:load mode="text" />
-    </div>
+    </section>
 
-    <div class="steps-grid" style="margin-bottom:28px;" data-lk-reveal>
-      <article class="step-card">
-        <h3>敏感凭据与交接说明</h3>
-        <p>向同事或客户交付临时密码、密钥或维护步骤时开启「阅后即焚」，不再让敏感信息长期留在聊天记录或邮件附件里。</p>
-      </article>
-      <article class="step-card">
-        <h3>防误触确认页设计</h3>
-        <p>链接发送到即时通讯或邮箱后，系统先显示确认页，避免软件自动抓取预览提前消费内容，确保接收人本人真正看到。</p>
-      </article>
-      <article class="step-card">
-        <h3>结构化文档与配置核对</h3>
-        <p>支持纯文本、Markdown、代码与 JSON 四种模式；粘贴 JSON 时实时提示语法错误位置，减少排查返工。</p>
-      </article>
-    </div>
-
-    <div class="two-col-grid" style="margin-bottom:28px;" data-lk-reveal>
-      <div class="doc-card">
-        <h2 style="margin:0;font-size:18px;">核心能力与客户收益</h2>
-        <ul class="help-list" style="font-size:14px;">
-          <li>单条文本最高支持 100,000 字符，满足长篇纪要、日志与配置片段分享需求。</li>
-          <li>支持访问密码与有效期组合控制，随时可在控制台手动撤销链接。</li>
-          <li>开启「阅后即焚」后，首次主动点击查看即展示一次明文并永久抹除密文。</li>
-        </ul>
+    <section class="subpage-block" aria-labelledby="text-scenarios-heading">
+      <div class="subpage-section-head">
+        <h2 id="text-scenarios-heading">典型业务落地场景</h2>
+        <p>既适合高敏感的一次性凭据交接，也适合团队日常结构化日志与技术说明的快速只读分享。</p>
       </div>
-      <div class="doc-card">
-        <h2 style="margin:0;font-size:18px;">安全与使用提醒</h2>
-        <ul class="help-list" style="font-size:14px;">
-          <li>访客阅读页自动过滤危险脚本与不安全链接，确保浏览体验清爽安全。</li>
-          <li>阅后即焚链接生成后不支持修改且不保留历史副本，保护一次性数据不外流。</li>
-          <li>温馨提示：任何线上展示方式都无法阻止接收者本地复制或截图，请仅向可信对象发送敏感内容。</li>
-        </ul>
+      <div class="arch-rail arch-rail-3" data-lk-reveal>
+        <article class="arch-rail-cell">
+          <span class="arch-rail-tag lk-mono">01 · 凭据交接</span>
+          <h3>一次性密码、密钥与维护说明</h3>
+          <p>向同事、外包工程师或客户交付测试账号、临时访问令牌与变更窗口说明时开启「阅后即焚」，看完立即销毁，告别微信群与邮件正文里的明文隐患。</p>
+        </article>
+        <article class="arch-rail-cell">
+          <span class="arch-rail-tag lk-mono">02 · 防误毁机制</span>
+          <h3>阻断聊天工具与安全网关预取</h3>
+          <p>传统短链发到企业邮箱、钉钉或飞书常被链接预览爬虫提前抓毁。Linketic 强制展示中间确认页，仅在接收人本人点击后执行单次核销。</p>
+        </article>
+        <article class="arch-rail-cell">
+          <span class="arch-rail-tag lk-mono">03 · 工程协同</span>
+          <h3>结构化日志、Markdown 与 JSON</h3>
+          <p>粘贴 JSON 配置或接口载荷时实时标注语法错误位置；Markdown 模式清晰排版故障复盘与接口指引，访客打开即读且支持一键复制。</p>
+        </article>
       </div>
-    </div>
+    </section>
 
-    <div style="display:flex;gap:12px;flex-wrap:wrap;">
-      <a href="/?tab=text" class="lk-btn lk-btn-primary"><span class="lk-btn-label">体验加密文本</span></a>
-      <a href="/help#review" class="lk-btn lk-btn-secondary"><span class="lk-btn-label">查看安全与使用说明</span></a>
-    </div>
+    <section class="subpage-block" aria-labelledby="text-specs-heading">
+      <div class="subpage-section-head">
+        <h2 id="text-specs-heading">能力规格与安全提示</h2>
+        <p>默认关闭脚本执行与外部远程图加载，保障阅读端纯净无 XSS 风险。</p>
+      </div>
+      <div class="spec-split" data-lk-reveal>
+        <div class="spec-col">
+          <h3 class="spec-col-title">核心能力与使用体验</h3>
+          <ul class="spec-list">
+            <li>单条文本最高容纳 100,000 字符，满足长篇会议纪要、堆栈日志与环境变量清单交付。</li>
+            <li>支持访问密码、过期时间与阅后即焚自由组合，并可随时在控制台主动撤销未读链接。</li>
+            <li>消费销毁后的阅后即焚链接再次访问将统一返回「内容已不存在」，不暴露是否曾经存在。</li>
+            <li>支持通过 REST API 自动化生成一次性交付链接，轻松嵌入运维工单或入职流程。</li>
+          </ul>
+        </div>
+        <div class="spec-col">
+          <h3 class="spec-col-title">安全边界与合规提醒</h3>
+          <ul class="spec-list">
+            <li>服务端严格清洗 HTML 标签、脚本事件属性与未授权远程资源，访客阅读页零脚本风险。</li>
+            <li>阅后即焚文本一经创建即锁定为不可编辑、不留历史版本快照，确保一次性数据最小暴露。</li>
+            <li>安全提示：任何浏览器展示方式均无法阻止接收人本地复制或截屏，请仅向可信对象发送。</li>
+            <li>严禁通过公开分享传播违规或侵权内容，平台提供免登录举报入口与审核处置机制。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="subpage-cta-band" aria-label="开始使用加密文本">
+      <div class="subpage-cta-copy">
+        <h2>让敏感凭据与技术说明交付更安心</h2>
+        <p>在首页直接模拟阅后即焚解密与销毁流程，或免费注册空间开始正式分发。</p>
+      </div>
+      <div class="subpage-cta-actions">
+        <a href={registerHref} data-app-path="/register" class="lk-btn lk-btn-primary">
+          <span class="lk-btn-label">免费创建工作空间</span>
+        </a>
+        <a href="/?tab=text" class="lk-btn closing-btn-outline">
+          <span class="lk-btn-label">体验阅后即焚演示</span>
+        </a>
+      </div>
+    </section>
   </div>
 </BaseLayout>

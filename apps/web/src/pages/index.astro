@@ -42,7 +42,7 @@ const HOME_JSON_LD = [
         name: "如何绑定自己的品牌短链域名？配置复杂吗？",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "只需在域名解析控制台添加一条验证记录和一条子域名 CNAME 记录（例如 go.yourbrand.com），全程只需几分钟，且完全不改动您的主站或企业邮箱解析。验证通过后系统自动签发 HTTPS 证书并持续跟踪续期提醒。",
+          text: "只需在域名解析控制台添加一条 TXT 验证记录和一条子域名 CNAME 记录（例如 go.yourbrand.com），全程只需几分钟，且完全不改动您的主站解析或企业邮箱 MX 记录。验证通过后系统自动签发 HTTPS 证书并持续跟踪续期提醒。",
         },
       },
       {
@@ -50,7 +50,7 @@ const HOME_JSON_LD = [
         name: "已经印在海报或包装上的二维码，后期还能修改跳转链接吗？",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "完全可以。Linketic 的短链与二维码采用动态跳转机制，活动变更、落地页升级或链接到期时，在控制台修改目标地址即可立即生效（通过安全检测后自动恢复），已印刷的物料和二维码无需重印。",
+          text: "完全可以。Linketic 的短链与二维码采用动态 302 跳转机制，活动换场、落地页升级或链接到期时，在控制台修改目标地址并通过安全检测即可自动生效，已印刷的线下海报、易拉宝与包装物料无需重印。",
         },
       },
       {
@@ -58,7 +58,7 @@ const HOME_JSON_LD = [
         name: "上传和分享大文件给客户下载方便吗？能设访问密码和有效期吗？",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "非常方便。大文件支持分片直传与中断续传，单文件最高支持 5 GB。您可以为公开下载链接设置访问密码、有效期与下载次数上限，并可随时一键暂停外链而不必删除原始文件，确保客户资料可控安全。",
+          text: "非常方便。大文件支持分片直传与客户端断点续传，单文件最高支持 5 GB。您可以为公开下载链接配置访问密码、有效期与下载上限，并随时一键暂停外链而不必删除原始文件，月度流量耗尽时自动停发绝不产生计划外扣费。",
         },
       },
       {
@@ -66,7 +66,7 @@ const HOME_JSON_LD = [
         name: "敏感资料、口令或内部交接文本用「阅后即焚」有多安全？",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "所有文本内容加密保存。开启「阅后即焚」后，访客需先通过确认页面点击一次查看，避免聊天工具或邮件自动抓取误毁内容；首次阅读后服务端立即永久抹除密文，链接随之失效，适合交付一次性口令或交接说明。",
+          text: "所有文本内容均在服务端加密留存。开启「阅后即焚」后，访客需先在确认页面主动点击查看，彻底避免聊天软件或企业邮件安全网关自动预取导致误毁；首次阅读后服务端原子抹除密文，链接随之永久失效，适合交付一次性口令与运维交接说明。",
         },
       },
       {
@@ -74,7 +74,7 @@ const HOME_JSON_LD = [
         name: "支持支付宝和微信支付吗？升级套餐或提前续费怎么计算？",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "我们支持支付宝、微信支付等便捷方式按月或按年订阅，年付最高立省 20%。升级套餐会即刻生效并解锁更高配额；同档位提前续费将从当前到期日自动顺延剩余有效期，不会浪费已购时长。",
+          text: "支持支付宝、微信支付等便捷方式按月或按年订阅，年付最高立省 20%。升级套餐会即刻生效并解锁更高配额与席位；同档位提前续费将从当前到期日自动向后顺延剩余有效期，不会浪费已购时长。",
         },
       },
       {
@@ -82,7 +82,7 @@ const HOME_JSON_LD = [
         name: "多人团队协作如何分工？成员变动会影响已有链接和文件吗？",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "空间支持所有者、管理员、成员与只读四种角色，您可以按项目或部门精细授权。所有短链、文件、主页与域名均归属团队空间而非个人账号；成员离职移出后，其访问权限与密钥同步失效，团队资产完整保留。",
+          text: "工作空间内置所有者、管理员、成员与只读四种角色，您可以按项目或部门精细授权。所有短链、文件、主页与品牌域名均归属团队空间而非个人账号；成员离职移出后，其访问权限、会话与个人 API 凭证同步失效，历史资产与最长 3 年审计记录完整保留。",
         },
       },
     ],
@@ -99,30 +99,30 @@ interface MarqueeItem {
 
 const MARQUEE_ITEMS: readonly MarqueeItem[] = [
   {
-    tag: "活动短链",
-    title: "动态短链与二维码",
-    meta: "改目标不换二维码 · 随时切换落地页",
+    tag: "短网址与二维码",
+    title: "动态 302 路由",
+    meta: "改目标不换印刷码 · 支持密码、到期页与渠道归因",
     icon: "url",
     href: "/products/links",
   },
   {
-    tag: "客户交付包",
-    title: "受控文件分发",
-    meta: "加密存储托管 · 公开下载一键启停",
+    tag: "受控文件分发",
+    title: "5 GB 分片直传",
+    meta: "SHA-256 校验与安全扫描 · 外链独立撤回不丢原档",
     icon: "file",
     href: "/products/files",
   },
   {
-    tag: "阅后即焚",
-    title: "一次性交接凭据",
-    meta: "防误触确认页 · 看完立即销毁",
+    tag: "文本与阅后即焚",
+    title: "防误触单次销毁",
+    meta: "100,000 字加密托管 · 确认页阻断聊天网关预取",
     icon: "text",
     href: "/products/text",
   },
   {
-    tag: "创作者主页",
-    title: "个人与团队 Bio 页",
-    meta: "所见即所得排版 · 明暗双主题切换",
+    tag: "创作者主页 Bio",
+    title: "60 块自由编排",
+    meta: "草稿线上隔离与回滚 · 明暗双主题直绑品牌域名",
     icon: "bio",
     href: "/products/bio",
   },
@@ -139,50 +139,50 @@ interface ScenarioCell {
 
 const SCENARIO_CELLS: readonly ScenarioCell[] = [
   {
-    title: "营销投放短链",
-    desc: "统一管理多渠道活动落地页、自定义短后缀与有效期；海报和包装上的二维码无需返工即可随时更新目标。",
+    title: "全渠道营销与动态二维码",
+    desc: "将短信、海报、包装与邮件投放统一收归品牌短链；支持生效时间窗、点击上限与到期备用引导页，落地页迭代无需重印任何物料。",
     href: "/products/links",
-    cta: "了解短网址",
+    cta: "了解短网址能力",
     icon: "url",
     tone: "blue",
   },
   {
-    title: "客户文件与安装包",
-    desc: "大文件稳定上传并自动完成安全检测，支持密码与有效期保护；随时撤回外链而保留原始文件备份。",
+    title: "客户交付包与软件安装包",
+    desc: "单文件最高 5 GB 分片直传与客户端断点续传，自动完成完整性核验与安全扫描；结项或风控时一键撤回公开下载链，原始资产稳妥留存。",
     href: "/products/files",
-    cta: "了解文件分发",
+    cta: "了解受控文件分发",
     icon: "file",
     tone: "green",
   },
   {
-    title: "技术文档与阅后即焚",
-    desc: "支持纯文本、Markdown 与 JSON 实时检查；口令、配置和内部交接说明可设单次阅读自动销毁。",
+    title: "配置片段与防误触阅后即焚",
+    desc: "支持纯文本、Markdown 与 JSON 实时语法检查；交付测试账号、临时密钥或故障排障日志时开启单次阅读销毁，绝不残留在聊天记录中。",
     href: "/products/text",
-    cta: "了解文本能力",
+    cta: "了解文本与密文",
     icon: "text",
     tone: "amber",
   },
   {
-    title: "创作者聚合主页",
-    desc: "一页汇集作品集、专栏、社群与商务联络方式，手机与桌面实时同步预览，修改未发布前不影响访客。",
+    title: "创作者作品集与转化主页",
+    desc: "无需建站即可在一页内汇总多平台主页、文档下载与商务入口；编辑态草稿与线上访客页严格隔离，支持桌面与手机实时预览及一键回滚。",
     href: "/products/bio",
     cta: "了解个人主页",
     icon: "bio",
     tone: "purple",
   },
   {
-    title: "品牌独立域名",
-    desc: "让每条对外链接都展示您的品牌域名；按向导添加两条解析即可自动开通 HTTPS，不影响原有官网和邮箱。",
+    title: "品牌独立域名与自动证书",
+    desc: "让每一条对外短链与个人主页都呈现您的自有品牌域名；按向导添加 TXT 与 CNAME 两条记录即可自动签发 HTTPS 证书，零改动主站与企业邮箱。",
     href: "/solutions/teams",
-    cta: "了解域名绑定",
+    cta: "了解品牌域名配置",
     icon: "domain",
     tone: "blue",
   },
   {
-    title: "团队权限与审计",
-    desc: "按角色清晰分配管理、编辑与只读权限，所有资源沉淀在团队空间，关键修改全程留痕可追溯。",
+    title: "多角色团队协作与无忧交接",
+    desc: "内置所有者、管理员、成员与只读四类角色，资源与域名均沉淀在团队空间；成员离职移出后权限与 API 凭证即时收回，操作轨迹最长保留 3 年。",
     href: "/solutions/teams",
-    cta: "了解团队方案",
+    cta: "了解团队协作方案",
     icon: "security",
     tone: "green",
   },
@@ -196,23 +196,23 @@ interface ArchMetric {
 
 const ARCH_METRICS: readonly ArchMetric[] = [
   {
-    label: "企业级安全防护",
-    detail: "管理控制台与访客访问通道独立防护，层层拦截钓鱼与恶意链接。",
+    label: "管理面与访客面隔离",
+    detail: "控制台、开放 API 与访客跳转分域隔离，新建与变更目标强制执行安全检测，层层阻断钓鱼风险。",
     icon: "layers",
   },
   {
-    label: "防误触阅后即焚",
-    detail: "敏感文本经确认页再解锁查看，避免聊天或邮件软件自动抓取误毁。",
+    label: "防网关误触的阅后即焚",
+    detail: "一次性密文须由接收人在确认页主动解锁，避免企业邮箱或聊天工具预取预览提前消耗内容。",
     icon: "key",
   },
   {
-    label: "完整操作审计",
-    detail: "新建、改目标、停用、成员调整与域名变动均有清晰记录可查。",
+    label: "最长 3 年全链路审计",
+    detail: "创建资源、修改目标、外链撤回、域名变更、密钥轮换与成员调权均自动记录操作人、时间与来源。",
     icon: "history",
   },
   {
-    label: "透明配额与用量",
-    detail: "清晰的月度用量统计与到期提醒，配额用尽自动暂停不乱扣费。",
+    label: "可预期配额与零超额扣费",
+    detail: "按 UTC 自然月精准核算创建次数、存储空间与出口流量，触达上限自动暂停分发，杜绝计划外账单。",
     icon: "stats",
   },
 ];
@@ -249,7 +249,7 @@ const ROLE_SCOPES = [
           一个链接，<br /><span class="hero-tone-secondary">分享网址、文件、文本和主页。</span>
         </h1>
         <p class="lk-lead hero-subtitle hero-seq-2">
-          统一管理短链、受控文件、轻量文本与个人主页；发布后可随时修改目标、核对用量或暂停访问。
+          面向运营、研发、创作者与协作团队的内容分发基础设施：随时修改跳转目标、撤回外链、核对流量余量或追溯每一步操作。
         </p>
       </div>
 
@@ -262,7 +262,9 @@ const ROLE_SCOPES = [
       <div class="showcase-strip" aria-label="核心能力概览">
         {MARQUEE_ITEMS.map((item) => (
           <a href={item.href} class="showcase-strip-card">
-            <Icon name={item.icon} size="inline" className="showcase-marquee-icon" />
+            <span class="showcase-marquee-icon-wrap" aria-hidden="true">
+              <Icon name={item.icon} size="inline" className="showcase-marquee-icon" />
+            </span>
             <span class="showcase-marquee-copy">
               <span class="showcase-marquee-tag">{item.tag}</span>
               <span class="showcase-marquee-title">{item.title}</span>
@@ -472,22 +474,22 @@ const ROLE_SCOPES = [
       </div>
 
       <div class="trust-content" data-lk-reveal data-lk-stagger="1">
-        <h2 id="governance-heading" class="lk-h1">为持续运营与团队协作设计</h2>
+        <h2 id="governance-heading" class="lk-h1">为持续运营与严肃协作而建</h2>
         <p class="lk-lead">
-          从品牌域名到成员交接，每一步都简单易懂、安全可控、有迹可循。
+          把临时零散的外部链接、客户交付包与口令传递，转变为权限边界明确、合规可查的长期数字资产。
         </p>
         <div class="trust-list">
           <div class="trust-item">
-            <h3 class="lk-h3">品牌独立域名与自动 HTTPS</h3>
-            <p class="lk-body">按向导添加子域名解析即可完成绑定，自动签发加密证书并提醒续期，完全不影响原有官网与邮箱。</p>
+            <h3 class="lk-h3">品牌独立域名与自动 HTTPS 签发</h3>
+            <p class="lk-body">按向导添加 TXT 校验与 CNAME 子域名解析即可完成接入，自动签发 TLS 1.3 证书并持续跟踪续期，完全不影响原有官网与企业邮箱。</p>
           </div>
           <div class="trust-item">
-            <h3 class="lk-h3">清晰的月度用量与访问数据</h3>
-            <p class="lk-body">直观查看渠道点击趋势、地域分布与流量余量，自动识别并过滤无效抓取，助您准确评估投放效果。</p>
+            <h3 class="lk-h3">剔除无效抓取的真实访问洞察</h3>
+            <p class="lk-body">按空间与单条资源追踪点击趋势、来源渠道与地域分布，自动过滤常见爬虫流量，支持长达 3 年统计回溯与 CSV 报表导出。</p>
           </div>
           <div class="trust-item">
-            <h3 class="lk-h3">成员变动无忧的交接机制</h3>
-            <p class="lk-body">区分所有者、管理员、成员与只读四种角色；移出离职成员后权限即时收回，历史链接与文件完整留存。</p>
+            <h3 class="lk-h3">成员变动无忧的资产沉淀机制</h3>
+            <p class="lk-body">区分所有者、管理员、成员与只读四种角色；移出离职成员后会话、权限与专属 API 密钥同步失效，历史短链、文件与品牌域名零中断留存。</p>
           </div>
         </div>
         <div class="trust-cta-row">
@@ -495,7 +497,7 @@ const ROLE_SCOPES = [
             <span class="lk-btn-label">创建免费工作空间</span>
           </a>
           <a href="/solutions/teams" class="lk-btn trust-btn-dark">
-            <span class="lk-btn-label">了解团队方案</span>
+            <span class="lk-btn-label">了解团队协作方案</span>
           </a>
         </div>
       </div>
@@ -522,14 +524,19 @@ const ROLE_SCOPES = [
         <div class="closing-card-grid" aria-hidden="true"></div>
         <div class="closing-card-inner">
           <h2 id="closing-cta-heading" class="lk-h1">把散落各处的分享收归清晰一处</h2>
-          <p class="lk-lead">从一条可随时暂停与核对的短链开始，按需扩展自有域名、文件托管与团队协作。</p>
+          <p class="lk-lead">从一条可随时修改目标、核对用量与一键暂停的短链开始，按业务成长平滑扩展品牌域名、大文件交付与团队协作。</p>
           <div class="closing-cta-actions">
             <a href={registerHref} data-app-path="/register" class="lk-btn lk-btn-primary lk-btn-lg">
-              <span class="lk-btn-label">立即开始使用</span>
+              <span class="lk-btn-label">免费创建工作空间</span>
             </a>
             <a href="/pricing" class="lk-btn closing-btn-outline lk-btn-lg">
               <span class="lk-btn-label">查看套餐与定价</span>
             </a>
+          </div>
+          <div class="closing-trust-row" aria-label="核心服务承诺">
+            <span>免费基础版免绑卡启用</span>
+            <span>超额自动暂停 · 零意外扣费</span>
+            <span>关键变更全程审计留痕</span>
           </div>
         </div>
       </div>

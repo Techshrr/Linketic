@@ -46,16 +46,17 @@ export function ProductSandbox({ mode }: ProductSandboxProps) {
   }
 
   return (
-    <div className="sandbox-card">
-      <div className="sandbox-head">
-        <div className="sandbox-head-info">
-          <span className="site-tag site-tag-brand">交互体验预览</span>
-          <span className="sandbox-output-hint">仅在浏览器本地演练，不发送网络请求</span>
+    <div className="sandbox-bezel">
+      <div className="sandbox-card">
+        <div className="sandbox-head">
+          <div className="sandbox-head-info">
+            <span className="site-tag site-tag-brand">交互体验预览</span>
+            <span className="sandbox-output-hint">纯浏览器本地演练，零网络上报</span>
+          </div>
+          <Button variant="ghost" size="sm" onClick={reset}>
+            重置示例
+          </Button>
         </div>
-        <Button variant="ghost" size="sm" onClick={reset}>
-          重置示例
-        </Button>
-      </div>
 
       {mode === "links" ? (
         <div className="sandbox-split">
@@ -229,6 +230,7 @@ export function ProductSandbox({ mode }: ProductSandboxProps) {
           </div>
         </div>
       ) : null}
+      </div>
     </div>
   );
 }

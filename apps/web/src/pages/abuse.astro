@@ -12,24 +12,55 @@ import { AbuseForm } from "../components/AbuseForm";
     { name: "举报不当内容", path: "/abuse" },
   ]}
 >
-  <div class="site-container doc-page help-page">
-    <div>
+  <div class="site-container page-wide subpage-flow abuse-container">
+    <header class="subpage-hero">
       <h1>举报不当内容</h1>
-      <p class="doc-lead" style="margin-bottom:0;">
-        发现钓鱼诈骗、恶意软件、侵权或垃圾信息链接时，无需登录即可直接提交举报，并通过一次性回执编号查询处理进度。
+      <p class="subpage-lead">
+        如发现通过 Linketic 分发的钓鱼诈骗、恶意软件、版权侵权、隐私泄露或垃圾推广链接，无需登录即可直接提交核查线索，并凭一次性回执编号匿名追踪处理进展。
       </p>
-    </div>
+      <dl class="subpage-kpi-rail" aria-label="举报通道保障机制">
+        <div class="subpage-kpi-item">
+          <dt>免登录匿名提交</dt>
+          <dd>联系邮箱完全选填，绝不向被举报方披露您的邮箱或身份信息。</dd>
+        </div>
+        <div class="subpage-kpi-item">
+          <dt>一次性安全回执</dt>
+          <dd>提交后在内存展示唯一回执编号，不写入网址栏与本地存储。</dd>
+        </div>
+        <div class="subpage-kpi-item">
+          <dt>独立分级处置</dt>
+          <dd>按安全风险优先级核查，确认违规即限制访问并记录审计轨迹。</dd>
+        </div>
+      </dl>
+    </header>
 
-    <AbuseForm client:load />
+    <section class="subpage-block" aria-label="举报提交与进度查询">
+      <AbuseForm client:load />
+    </section>
 
-    <div class="doc-card" data-lk-reveal>
-      <p style="margin:0;font-size:14px;line-height:1.65;color:var(--muted);">
-        为保护举报人隐私，所有举报记录与联系信息均与被举报空间严格隔离。若您是链接所有者且认为处置存在误判，请登录后前往控制台的「申诉」页面提交说明。
-      </p>
-      <div style="display:flex;gap:12px;flex-wrap:wrap;">
-        <a href="/help#review" class="lk-btn lk-btn-secondary lk-btn-sm">了解审核流程</a>
-        <a href="/contact" class="lk-btn lk-btn-ghost lk-btn-sm">联系方式</a>
+    <section class="open-section" aria-labelledby="abuse-privacy-heading" data-lk-reveal>
+      <div class="spec-split">
+        <div class="spec-col">
+          <h2 id="abuse-privacy-heading" class="spec-col-title">举报人隐私与信息隔离</h2>
+          <p class="docs-paragraph">
+            所有举报线索与选填联系信息均保存在独立审核通道，与被举报的工作空间和链接所有者严格隔离。凭回执查询时仅返回公开处理阶段与结论说明，绝不暴露审核内部日志或提交者资料。
+          </p>
+        </div>
+        <div class="spec-col">
+          <h2 class="spec-col-title">链接所有者误判申诉</h2>
+          <p class="docs-paragraph">
+            若您是某条受限链接的空间成员且认为处置存在误判，请登录控制台前往「申诉」入口提交业务证明材料，审核团队将在复核后同步结果。
+          </p>
+          <div class="arch-rail-actions">
+            <a href="/help#review" class="lk-btn lk-btn-secondary lk-btn-sm">
+              <span class="lk-btn-label">了解审核流程</span>
+            </a>
+            <a href="/contact" class="lk-btn lk-btn-ghost lk-btn-sm">
+              <span class="lk-btn-label">其他联系方式</span>
+            </a>
+          </div>
+        </div>
       </div>
-    </div>
+    </section>
   </div>
 </BaseLayout>

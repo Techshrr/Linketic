@@ -71,16 +71,16 @@ const HELP_FAQ_LD = {
   ]}
   jsonLd={HELP_FAQ_LD}
 >
-  <div class="site-container page-wide">
-    <div class="page-hero">
+  <div class="site-container page-wide subpage-flow">
+    <header class="subpage-hero subpage-hero-compact">
       <h1>帮助中心</h1>
-      <p class="doc-lead" style="margin-bottom:0;">
-        查阅 Linketic 的短链规范、安全审核、账号常见问题，以及联系支持与举报不当内容的入口。
+      <p class="subpage-lead">
+        查阅短链规范、品牌域名配置、支付与续费口径、安全审核流程与账号安全问答，快速定位您需要的操作指引。
       </p>
-    </div>
+    </header>
 
-    <div class="doc-layout">
-      <aside class="doc-sidebar" aria-label="帮助目录">
+    <div class="doc-layout doc-layout-open">
+      <aside class="doc-sidebar doc-sidebar-open" aria-label="帮助目录">
         <p class="doc-sidebar-title">本页内容</p>
         <a href="#rules">短链规则</a>
         <a href="#domains">品牌域名配置</a>
@@ -90,211 +90,203 @@ const HELP_FAQ_LD = {
         <a href="#support">联系与举报</a>
       </aside>
 
-      <div class="doc-article help-page">
+      <div class="doc-article docs-prose">
+        <section id="rules" class="docs-section" aria-labelledby="rules-heading">
+          <h2 id="rules-heading" class="docs-section-title">短链规则与别名规范</h2>
+          <ul class="spec-list">
+            <li>
+              <strong>目标协议</strong>：仅支持以 <code>http://</code> 或 <code>https://</code> 开头的完整网址，禁止包含空格、账号密码信息段或危险内网地址。
+            </li>
+            <li>
+              <strong>别名格式</strong>：自定义别名会自动转为小写，仅允许英文字母、数字、连字符（<code>-</code>）和下划线（<code>_</code>），长度 2 至 128 个字符；系统保留词不可占用。
+            </li>
+            <li>
+              <strong>有效期与暂停</strong>：可按需设定生效时间窗与过期时间；随时可在控制台一键暂停或恢复访问。暂停后访客将看到停用说明页，不再跳转到原目标网址。
+            </li>
+            <li>
+              <strong>修改目标网址</strong>：编辑已有短链的目标地址后，旧跳转会立即停止并重新进入安全审核，通过后再自动恢复公开访问，已印刷二维码无需更换。
+            </li>
+            <li>
+              <strong>快速继续创建</strong>：官网首页「预览短链」仅在浏览器本地演练，不会上传您的输入。点击「登录并继续」后通过一次性安全凭证带入控制台，跳转地址不包含原始网址或别名。
+            </li>
+          </ul>
+        </section>
 
-    <section id="rules" class="help-section" aria-labelledby="rules-heading">
-      <h2 id="rules-heading">短链规则与别名规范</h2>
-      <div class="doc-card">
-        <ul class="help-list">
-          <li>
-            <strong>目标协议</strong>：仅支持以 <code>http://</code> 或 <code>https://</code> 开头的完整网址，禁止包含空格、账号密码信息段或危险内网地址。
-          </li>
-          <li>
-            <strong>别名格式</strong>：自定义别名会自动转为小写，仅允许英文字母、数字、连字符（<code>-</code>）和下划线（<code>_</code>），长度 2 至 128 个字符；系统保留词不可占用。
-          </li>
-          <li>
-            <strong>有效期与暂停</strong>：可按需设定过期时间；随时可在控制台暂停或恢复访问。暂停后访客将看到停用说明页，不再跳转到原目标网址。
-          </li>
-          <li>
-            <strong>修改目标网址</strong>：编辑已有短链的目标地址后，旧跳转会立即停止并重新进入安全审核，通过后再恢复公开访问，无需更换二维码。
-          </li>
-          <li>
-            <strong>快速继续创建</strong>：官网首页「预览短链」仅在浏览器本地预览，不会上传您的输入。点击「登录并继续」后通过一次性安全凭证带入控制台，跳转链接不包含原始网址或别名。
-          </li>
-        </ul>
-      </div>
-    </section>
+        <section id="domains" class="docs-section" aria-labelledby="domains-heading">
+          <h2 id="domains-heading" class="docs-section-title">品牌自定义域名配置指引</h2>
+          <ul class="spec-list">
+            <li>
+              <strong>准备子域名</strong>：推荐使用如 <code>go.yourbrand.com</code>、<code>s.yourbrand.com</code> 等独立子域名，无需改动您原有官网根记录或企业邮箱（MX）解析。
+            </li>
+            <li>
+              <strong>添加验证与指向记录</strong>：在控制台「域名管理」输入域名后，按向导前往 DNS 服务商添加一条 <code>TXT</code> 所有权验证记录和一条 <code>CNAME</code> 指向记录。
+            </li>
+            <li>
+              <strong>自动签发 HTTPS 证书</strong>：DNS 生效并通过校验后，系统会自动签发加密证书并持续跟踪续期提醒，让每条对外链接都以安全 HTTPS 打开。
+            </li>
+            <li>
+              <strong>主页专属域名</strong>：若将域名用于创作者主页（Bio），可在域名设置中选择绑定为根路径 <code>/</code>，访客打开域名即可直达您的品牌主页。
+            </li>
+          </ul>
+        </section>
 
-    <section id="domains" class="help-section" aria-labelledby="domains-heading">
-      <h2 id="domains-heading">品牌自定义域名配置指引</h2>
-      <div class="doc-card">
-        <ul class="help-list">
-          <li>
-            <strong>准备子域名</strong>：推荐使用如 <code>go.yourbrand.com</code>、<code>s.yourbrand.com</code> 等独立子域名，无需改动您原有官网根记录或企业邮箱（MX）解析。
-          </li>
-          <li>
-            <strong>添加验证与指向记录</strong>：在控制台「域名管理」输入域名后，按向导前往 DNS 服务商添加一条 <code>TXT</code> 验证记录和一条 <code>CNAME</code> 指向记录。
-          </li>
-          <li>
-            <strong>自动签发 HTTPS 证书</strong>：DNS 生效并通过校验后，系统会自动签发加密证书并持续跟踪续期状态，让每条对外链接都以安全 HTTPS 打开。
-          </li>
-          <li>
-            <strong>主页专属域名</strong>：若将域名用于创作者主页（Bio），可在域名设置中选择绑定为根路径 <code>/</code>，粉丝打开域名即可直接浏览您的主页。
-          </li>
-        </ul>
-      </div>
-    </section>
+        <section id="billing" class="docs-section" aria-labelledby="billing-heading">
+          <h2 id="billing-heading" class="docs-section-title">支付结算、升级与续费说明</h2>
+          <ul class="spec-list">
+            <li>
+              <strong>便捷支付方式</strong>：支持支付宝、微信支付等常见支付方式按月或按年订阅，年付最高立省 20%。实际可用支付方式以结账页实时展示为准。
+            </li>
+            <li>
+              <strong>升级即刻生效</strong>：切换至更高档位套餐后，新配额、更多团队席位与品牌域名额度立即解锁，不影响现有短链与文件访问。
+            </li>
+            <li>
+              <strong>提前续费自动顺延</strong>：同档位提前续费将从当前到期日自动向后顺延剩余时长，无需担心浪费已购有效期。
+            </li>
+            <li>
+              <strong>到期与降级保护</strong>：取消订阅或到期后，超出免费配额的资产仅进入只读或暂停状态，绝不擅自删除您的历史文件或释放已绑定的自有域名。
+            </li>
+          </ul>
+        </section>
 
-    <section id="billing" class="help-section" aria-labelledby="billing-heading">
-      <h2 id="billing-heading">支付结算、升级与续费说明</h2>
-      <div class="doc-card">
-        <ul class="help-list">
-          <li>
-            <strong>便捷支付方式</strong>：支持支付宝、微信支付等常见支付方式按月或按年订阅，年付最高立省 20%。实际可用支付方式以结账页实时展示为准。
-          </li>
-          <li>
-            <strong>升级即刻生效</strong>：切换至更高档位套餐后，新配额、更多团队席位与品牌域名额度立即解锁，不影响现有短链与文件访问。
-          </li>
-          <li>
-            <strong>提前续费自动顺延</strong>：同档位提前续费将从当前到期日自动向后顺延剩余时长，无需担心浪费已购有效期。
-          </li>
-          <li>
-            <strong>到期与降级保护</strong>：取消订阅或到期后，超出免费配额的资产会进入只读或暂停状态，不会擅自删除您的历史文件或释放已绑定的自有域名。
-          </li>
-        </ul>
-      </div>
-    </section>
+        <section id="review" class="docs-section" aria-labelledby="review-heading">
+          <h2 id="review-heading" class="docs-section-title">安全审核流程</h2>
+          <ul class="spec-list">
+            <li>
+              <strong>发布前审核</strong>：新建短链或修改目标网址后，资源会先进入「安全审核中」状态；审核通过前无法作为公开短链对外跳转。
+            </li>
+            <li>
+              <strong>审核拦截</strong>：若目标页面触发安全规则，资源会被标记为已拦截并释放预占额度，控制台内保留记录供核对。若您认为是误判，可在登录后前往申诉入口提交说明。
+            </li>
+            <li>
+              <strong>审核异常或超时</strong>：若安全检查服务暂时不可用，链接将保持未发布状态，不会直接对外放行，待恢复后可重试或联系支持。
+            </li>
+            <li>
+              <strong>隐私提示</strong>：公开短链与文件分享内容不应包含长期有效口令、私钥、访问令牌或个人敏感证件原件。
+            </li>
+          </ul>
+        </section>
 
-    <section id="review" class="help-section" aria-labelledby="review-heading">
-      <h2 id="review-heading">安全审核流程</h2>
-      <div class="doc-card">
-        <ul class="help-list">
-          <li>
-            <strong>发布前审核</strong>：新建短链或修改目标网址后，资源会先进入「安全审核中」状态；审核通过前无法作为公开短链对外跳转。
-          </li>
-          <li>
-            <strong>审核拦截</strong>：若目标页面触发安全规则，资源会被标记为已拦截并释放预占额度，控制台内保留记录供核对。若您认为是误判，可在登录后提交申诉。
-          </li>
-          <li>
-            <strong>审核异常或超时</strong>：若安全检查服务暂时不可用，链接将保持未发布状态，不会直接对外放行，待恢复后可重试或联系支持。
-          </li>
-          <li>
-            <strong>隐私提示</strong>：公开短链与文件分享内容不应包含口令、私钥、访问令牌或个人敏感证件信息。
-          </li>
-        </ul>
-      </div>
-    </section>
+        <section id="account-faq" class="docs-section" aria-labelledby="faq-heading">
+          <h2 id="faq-heading" class="docs-section-title">邮箱验证、密码找回与社交绑定</h2>
+          <div class="cream-faq-list open-faq-list">
+            <div class="cream-faq-item open-faq-item" data-help-faq-item data-open="true">
+              <h3 class="cream-faq-heading">
+                <button type="button" class="cream-faq-trigger" aria-expanded="true" aria-controls="help-faq-p1">
+                  <span>为什么打开验证邮件链接后，还要再点击一次「确认验证邮箱」？</span>
+                  <svg class="cream-faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+              </h3>
+              <div id="help-faq-p1" class="cream-faq-panel" data-open="true">
+                <div class="cream-faq-panel-inner">
+                  <p>部分企业邮箱和安全网关会在用户打开前自动预取邮件中的链接。采用打开页面后由您主动点击确认按钮提交，可以避免一次性验证令牌被预取器误消费。</p>
+                </div>
+              </div>
+            </div>
 
-    <section id="account-faq" class="help-section" aria-labelledby="faq-heading">
-      <h2 id="faq-heading">邮箱验证、密码找回与社交绑定</h2>
-      <div class="help-faq">
-        <div class="help-faq-item" data-help-faq-item data-open="true">
-          <h3 class="cream-faq-heading">
-            <button type="button" class="cream-faq-trigger" aria-expanded="true" aria-controls="help-faq-p1">
-              <span>为什么打开验证邮件链接后，还要再点击一次「确认验证邮箱」？</span>
-              <svg class="cream-faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-            </button>
-          </h3>
-          <div id="help-faq-p1" class="cream-faq-panel" data-open="true">
-            <div class="cream-faq-panel-inner">
-              <p>部分企业邮箱和安全网关会在用户打开前自动预取邮件中的链接。采用打开页面后由您主动点击确认按钮提交，可以避免一次性验证令牌被预取器误消费。</p>
+            <div class="cream-faq-item open-faq-item" data-help-faq-item data-open="false">
+              <h3 class="cream-faq-heading">
+                <button type="button" class="cream-faq-trigger" aria-expanded="false" aria-controls="help-faq-p2">
+                  <span>没收到验证邮件怎么办？</span>
+                  <svg class="cream-faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+              </h3>
+              <div id="help-faq-p2" class="cream-faq-panel" data-open="false">
+                <div class="cream-faq-panel-inner">
+                  <p>请先检查垃圾邮件或广告邮件文件夹。确认邮箱拼写无误后，可在验证页面点击「重新发送验证邮件」（每次重发间隔 60 秒）。重新发送后，此前同一用途的旧验证链接会自动失效。</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="cream-faq-item open-faq-item" data-help-faq-item data-open="false">
+              <h3 class="cream-faq-heading">
+                <button type="button" class="cream-faq-trigger" aria-expanded="false" aria-controls="help-faq-p3">
+                  <span>忘记密码如何找回？重置后旧设备会退出吗？</span>
+                  <svg class="cream-faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+              </h3>
+              <div id="help-faq-p3" class="cream-faq-panel" data-open="false">
+                <div class="cream-faq-panel-inner">
+                  <p>请在登录页点击「忘记密码」并输入注册邮箱。为保护账号隐私，系统对所有邮箱展示相同的提交提示。若该邮箱已验证且设置了口令，会收到 20 分钟有效的单次重置链接；完成重置后，所有旧登录会话将立即失效，已启用的双重验证会继续保留。</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="cream-faq-item open-faq-item" data-help-faq-item data-open="false">
+              <h3 class="cream-faq-heading">
+                <button type="button" class="cream-faq-trigger" aria-expanded="false" aria-controls="help-faq-p4">
+                  <span>使用 Google 或 GitHub 登录时提示需要关联已有账号？</span>
+                  <svg class="cream-faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+              </h3>
+              <div id="help-faq-p4" class="cream-faq-panel" data-open="false">
+                <div class="cream-faq-panel-inner">
+                  <p>如果第三方账号的邮箱与已有账号相同，出于安全原因系统不会自动合并两个账号。请先使用原有的登录方式进入账号，再前往「账号安全」中主动完成第三方身份绑定。</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="cream-faq-item open-faq-item" data-help-faq-item data-open="false">
+              <h3 class="cream-faq-heading">
+                <button type="button" class="cream-faq-trigger" aria-expanded="false" aria-controls="help-faq-p5">
+                  <span>为什么无法解绑某个登录方式？</span>
+                  <svg class="cream-faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+              </h3>
+              <div id="help-faq-p5" class="cream-faq-panel" data-open="false">
+                <div class="cream-faq-panel-inner">
+                  <p>系统要求每个账号至少保留一种可用的主登录方式（口令或已绑定的第三方账号）。双重验证（例如动态口令）属于二次校验，不作为独立主登录方式计算；如需解绑现有方式，请先增设口令或绑定其他可用方式。</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="cream-faq-item open-faq-item" data-help-faq-item data-open="false">
+              <h3 class="cream-faq-heading">
+                <button type="button" class="cream-faq-trigger" aria-expanded="false" aria-controls="help-faq-p6">
+                  <span>如何导出我的个人数据？</span>
+                  <svg class="cream-faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+              </h3>
+              <div id="help-faq-p6" class="cream-faq-panel" data-open="false">
+                <div class="cream-faq-panel-inner">
+                  <p>请登录控制台前往「隐私与注销」（<code>/account/privacy</code>）发起个人数据自助导出（需完成近期身份验证）。系统会异步打包本人档案、验证状态、安全活动摘要、同意记录、可见个人空间资源元数据、工单与账单摘要（UTF-8 JSON，不含他人与团队私有数据、密钥或原始上传文件）。默认每日可申请 1 次、有效期 24 小时，失败后可重试且不永久锁定。导出完成后仅发送站内入口通知（不含附件或直链）。若当前环境未配置私有导出存储或需额外协助，也可前往<a href={ticketsHref} data-app-path="/tickets">「工单中心」</a>提交人工办理申请。</p>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
+        </section>
 
-        <div class="help-faq-item" data-help-faq-item data-open="false">
-          <h3 class="cream-faq-heading">
-            <button type="button" class="cream-faq-trigger" aria-expanded="false" aria-controls="help-faq-p2">
-              <span>没收到验证邮件怎么办？</span>
-              <svg class="cream-faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-            </button>
-          </h3>
-          <div id="help-faq-p2" class="cream-faq-panel" data-open="false">
-            <div class="cream-faq-panel-inner">
-              <p>请先检查垃圾邮件或广告邮件文件夹。确认邮箱拼写无误后，可在验证页面点击「重新发送验证邮件」（每次重发间隔 60 秒）。重新发送后，此前同一用途的旧验证链接会自动失效。</p>
-            </div>
+        <section id="support" class="docs-section" aria-labelledby="support-heading" data-lk-reveal>
+          <h2 id="support-heading" class="docs-section-title">联系支持、服务工单与违规举报</h2>
+          <div class="arch-rail arch-rail-2">
+            <article class="arch-rail-cell">
+              <span class="arch-rail-tag">全程邮件进度同步</span>
+              <h3>提交服务工单（已登录用户）</h3>
+              <p>遇到账号安全、账单发票、品牌域名接入、API 集成或功能异常时，请在控制台提交服务工单，持续追踪受理、回复与结单记录。</p>
+              <div class="arch-rail-actions">
+                <a href={ticketsHref} data-app-path="/tickets" class="lk-btn lk-btn-primary lk-btn-sm">
+                  <span class="lk-btn-label">前往控制台提交工单</span>
+                </a>
+                <a href="/contact" class="lk-btn lk-btn-secondary lk-btn-sm">
+                  <span class="lk-btn-label">联系方式说明</span>
+                </a>
+              </div>
+            </article>
+
+            <article class="arch-rail-cell">
+              <span class="arch-rail-tag">免登录匿名受理</span>
+              <h3>举报不当内容与核查服务状态</h3>
+              <p>发现钓鱼链接、恶意软件传播、版权侵权或其他异常行为时，无需登录即可直接提交线索，并凭一次性回执编号查询核查进度。</p>
+              <div class="arch-rail-actions">
+                <a href="/abuse" class="lk-btn lk-btn-secondary lk-btn-sm">
+                  <span class="lk-btn-label">举报不当内容</span>
+                </a>
+                <a href="/status" class="lk-btn lk-btn-ghost lk-btn-sm">
+                  <span class="lk-btn-label">查看服务状态</span>
+                </a>
+              </div>
+            </article>
           </div>
-        </div>
-
-        <div class="help-faq-item" data-help-faq-item data-open="false">
-          <h3 class="cream-faq-heading">
-            <button type="button" class="cream-faq-trigger" aria-expanded="false" aria-controls="help-faq-p3">
-              <span>忘记密码如何找回？重置后旧设备会退出吗？</span>
-              <svg class="cream-faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-            </button>
-          </h3>
-          <div id="help-faq-p3" class="cream-faq-panel" data-open="false">
-            <div class="cream-faq-panel-inner">
-              <p>请在登录页点击「忘记密码」并输入注册邮箱。为保护账号隐私，系统对所有邮箱展示相同的提交提示。若该邮箱已验证且设置了口令，会收到 20 分钟有效的单次重置链接；完成重置后，所有旧登录会话将立即失效，已启用的双重验证会继续保留。</p>
-            </div>
-          </div>
-        </div>
-
-        <div class="help-faq-item" data-help-faq-item data-open="false">
-          <h3 class="cream-faq-heading">
-            <button type="button" class="cream-faq-trigger" aria-expanded="false" aria-controls="help-faq-p4">
-              <span>使用 Google 或 GitHub 登录时提示需要关联已有账号？</span>
-              <svg class="cream-faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-            </button>
-          </h3>
-          <div id="help-faq-p4" class="cream-faq-panel" data-open="false">
-            <div class="cream-faq-panel-inner">
-              <p>如果第三方账号的邮箱与已有账号相同，出于安全原因系统不会自动合并两个账号。请先使用原有的登录方式进入账号，再前往「账号安全」中主动完成第三方身份绑定。</p>
-            </div>
-          </div>
-        </div>
-
-        <div class="help-faq-item" data-help-faq-item data-open="false">
-          <h3 class="cream-faq-heading">
-            <button type="button" class="cream-faq-trigger" aria-expanded="false" aria-controls="help-faq-p5">
-              <span>为什么无法解绑某个登录方式？</span>
-              <svg class="cream-faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-            </button>
-          </h3>
-          <div id="help-faq-p5" class="cream-faq-panel" data-open="false">
-            <div class="cream-faq-panel-inner">
-              <p>系统要求每个账号至少保留一种可用的主登录方式（口令或已绑定的第三方账号）。双重验证（例如动态口令）属于二次校验，不作为独立主登录方式计算；如需解绑现有方式，请先增设口令或绑定其他可用方式。</p>
-            </div>
-          </div>
-        </div>
-
-        <div class="help-faq-item" data-help-faq-item data-open="false">
-          <h3 class="cream-faq-heading">
-            <button type="button" class="cream-faq-trigger" aria-expanded="false" aria-controls="help-faq-p6">
-              <span>如何导出我的个人数据？</span>
-              <svg class="cream-faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-            </button>
-          </h3>
-          <div id="help-faq-p6" class="cream-faq-panel" data-open="false">
-            <div class="cream-faq-panel-inner">
-              <p>请登录控制台前往「隐私与注销」（<code>/account/privacy</code>）发起个人数据自助导出（需完成近期身份验证）。系统会异步打包本人档案、验证状态、安全活动摘要、同意记录、可见个人空间资源元数据、工单与账单摘要（UTF-8 JSON，不含他人与团队私有数据、密钥或原始上传文件）。默认每日可申请 1 次、有效期 24 小时，失败后可重试且不永久锁定。导出完成后仅发送站内入口通知（不含附件或直链）。若当前环境未配置私有导出存储或需额外协助，也可前往<a href={ticketsHref} data-app-path="/tickets">「工单中心」</a>提交人工办理申请。</p>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section id="support" class="help-section" aria-labelledby="support-heading" data-lk-reveal>
-      <h2 id="support-heading">联系支持、服务工单与违规举报</h2>
-      <div class="ticket-guide-card" style="margin-bottom:16px;">
-        <div class="ticket-guide-head">
-          <h3>提交服务工单（已登录用户）</h3>
-          <span class="site-tag site-tag-brand">全程邮件进度同步</span>
-        </div>
-        <p class="ticket-guide-desc">
-          遇到账号、账单、域名接入、接口调用或功能故障时，请在控制台提交服务工单，支持追踪受理、回复与结单状态。
-        </p>
-        <p class="ticket-guide-note">
-          提交工单后将通过邮件同步受理与回复进度；为保障安全，系统仅保留必要的请求来源记录。
-        </p>
-        <div class="ticket-guide-actions">
-          <a href={ticketsHref} data-app-path="/tickets" class="lk-btn lk-btn-primary">
-            <span class="lk-btn-label">前往控制台提交工单</span>
-          </a>
-          <a href="/contact" class="lk-btn lk-btn-secondary"><span class="lk-btn-label">联系方式说明</span></a>
-        </div>
-      </div>
-
-      <div class="doc-card">
-        <p style="margin:0;color:var(--muted);font-size:14px;line-height:1.65;">
-          遇到钓鱼链接、恶意跳转、侵权内容或其他异常情况，无需登录即可直接通过举报通道提交证据并凭一次性回执编号查询进度。
-        </p>
-        <div style="display:flex;gap:12px;flex-wrap:wrap;">
-          <a href="/abuse" class="lk-btn lk-btn-secondary"><span class="lk-btn-label">举报不当内容</span></a>
-          <a href="/status" class="lk-btn lk-btn-ghost"><span class="lk-btn-label">查看服务状态</span></a>
-        </div>
-      </div>
-    </section>
+        </section>
       </div>
     </div>
   </div>

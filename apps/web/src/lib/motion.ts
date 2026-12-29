@@ -37,7 +37,7 @@ function initReveals(): void {
   const explicit = Array.from(document.querySelectorAll<HTMLElement>("[data-lk-reveal]"));
   const autoTargets = Array.from(
     document.querySelectorAll<HTMLElement>(
-      ".bento-card, .policy-card, .step-card, .changelog-item, .pricing-matrix-section",
+      ".bento-card, .arch-rail, .spec-split, .changelog-entry, .pricing-matrix-section, .open-section",
     ),
   ).filter((el) => !el.hasAttribute("data-lk-reveal") && !el.closest("[data-lk-reveal]"));
 

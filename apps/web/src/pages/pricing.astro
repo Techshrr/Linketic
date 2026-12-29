@@ -9,57 +9,62 @@ const initialPlans = JSON.parse(fs.readFileSync(plansPath, "utf8")) as PlanDraft
 const explicitAppOrigin = (import.meta.env.PUBLIC_APP_ORIGIN || "").trim();
 const appOrigin = explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:5173" : "");
 
+const PRICING_FAQ_ITEMS = [
+  {
+    id: "downgrade-safety",
+    q: "取消订阅或降级会删除我的文件和自定义域名吗？",
+    a: "不会。取消订阅默认在当前已付周期结束后生效，宽限期届满后超出免费配额的资产仅置为只读或暂停分发，绝不未经确认自动删除历史文件或释放已绑定的自有域名。",
+  },
+  {
+    id: "egress-cap",
+    q: "月度出口流量耗尽后会发生什么？会自动额外扣费吗？",
+    a: "绝不产生未授权超额扣款。月度出口流量触达上限时，系统仅暂停对应公开文件的外部下载并提示按 UTC 自然月恢复日期，您可随时按需升级扩容或等待下月自动重置。",
+  },
+  {
+    id: "annual-billing",
+    q: "年付如何结算？同档位提前续费或中途升级怎么算？",
+    a: "所有年付方案均清晰列明折后月均价与实际年结算总额。升级至更高档位会即刻生效并解锁更高配额与席位；同档位提前续费将从当前到期日自动顺延剩余时长，零浪费已购周期。",
+  },
+  {
+    id: "workspace-billing",
+    q: "多团队或多业务线如何计费？个人账号和团队空间共享额度吗？",
+    a: "Linketic 按「工作空间」独立核算套餐配额、席位与自定义域名。同一账号下可拥有或加入多个工作空间，各空间的账单、发票与配额彼此隔离，便于按部门或客户项目精细核算成本。",
+  },
+] as const;
+
 const PRICING_FAQ_LD = {
   "@context": "https://schema.org",
   "@type": "FAQPage",
-  mainEntity: [
-    {
-      "@type": "Question",
-      name: "取消订阅或降级会删除我的文件和自定义域名吗？",
-      acceptedAnswer: {
-        "@type": "Answer",
-        text: "取消订阅默认在当前已付周期结束后生效。宽限期结束后超额部分仅置为只读或暂停，不会未经确认自动删除文件或释放自有域名。",
-      },
+  mainEntity: PRICING_FAQ_ITEMS.map((item) => ({
+    "@type": "Question",
+    name: item.q,
+    acceptedAnswer: {
+      "@type": "Answer",
+      text: item.a,
     },
-    {
-      "@type": "Question",
-      name: "月度出口流量耗尽后会发生什么？",
-      acceptedAnswer: {
-        "@type": "Answer",
-        text: "流量耗尽仅暂停对应文件分发并说明恢复日期（按 UTC 自然月重置），禁止未授权的超额自动扣款。",
-      },
-    },
-    {
-      "@type": "Question",
-      name: "年付如何结算？",
-      acceptedAnswer: {
-        "@type": "Answer",
-        text: "所有年付方案均明确展示折后月均价与实际年结算总额，升级即刻生效，同档位提前续费自动顺延剩余有效期。",
-      },
-    },
-  ],
+  })),
 };
 
 const DOWNGRADE_RULES = [
   {
     num: "01",
     title: "周期结束才生效",
-    desc: "取消订阅默认在当前已付周期结束后生效，生效前可随时撤回。",
+    desc: "取消订阅默认在当前已付周期结束后生效，生效前可随时撤回保留原有权益。",
   },
   {
     num: "02",
     title: "7 / 3 / 1 天前置提醒",
-    desc: "降级或到期前发送三次提醒，并列出超出新配额的资产供您选择保留对象。",
+    desc: "降级或到期前连续发送三次提醒，并清晰列出超出新配额的资产供您自主选择保留对象。",
   },
   {
     num: "03",
     title: "绝不擅自删除资产",
-    desc: "宽限期结束后超额部分仅置为只读或暂停，不会自动删除文件或释放自有域名。",
+    desc: "宽限期结束后超额部分仅置为只读或暂停，不会自动删除文件或释放已绑定的自有域名。",
   },
   {
     num: "04",
     title: "超额自动停发不扣款",
-    desc: "月度出口流量耗尽仅暂停对应文件分发并提示恢复日期，禁止未授权超额扣款。",
+    desc: "月度出口流量耗尽仅暂停对应文件分发并提示恢复日期，严格禁止未授权超额扣款。",
   },
 ] as const;
 
@@ -67,12 +72,12 @@ const BILLING_RULES = [
   {
     num: "01",
     title: "透明年付结算口径",
-    desc: "所有年付方案均清楚展示折后月均价、实际年结算总额、币种、税费口径与续费方式。",
+    desc: "所有年付方案均清楚展示折后月均价、实际年结算总额、币种与到期顺延规则，无隐藏费用。",
   },
   {
     num: "02",
     title: "发票与退款申请入口",
-    desc: "空间所有者可在控制台账单页查看发票、提交退款申请或联系财务复核；批准后通常原渠道退回。",
+    desc: "空间所有者可在控制台账单页查看发票与收据、提交退款申请或联系财务复核；批准后通常原渠道退回。",
   },
   {
     num: "03",
@@ -100,7 +105,7 @@ const BILLING_RULES = [
           透明简单的定价，<span class="hero-tone-secondary">随业务弹性扩展</span>
         </h1>
         <p class="pricing-hero-lead">
-          按工作空间统一管理短链、文件存储、自有域名与团队席位。所有配额按 UTC 自然月重置，绝无隐藏收费。
+          按工作空间统一管理短链、文件存储、品牌域名与团队席位。所有月度配额按 UTC 自然月精准重置，绝无隐藏收费。
         </p>
         <p class="pricing-hero-note" data-pricing-badge>
           月付 / 年付自由切换，配额公开透明
@@ -109,71 +114,121 @@ const BILLING_RULES = [
 
       <PricingCalculator client:load initialPlans={initialPlans} appOrigin={appOrigin} />
 
-      <section class="pricing-policies-grid" aria-label="降级与账单规则" data-lk-reveal>
-        <article class="policy-card">
-          <header class="policy-card-head">
-            <span class="policy-card-icon" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                <path d="m9 12 2 2 4-4" />
-              </svg>
-            </span>
-            <div>
-              <h2 class="policy-card-title">降级与超额规则</h2>
-              <p class="policy-card-sub">保护您的已有资产与域名不被意外中断</p>
-            </div>
-          </header>
-          <ol class="policy-list">
-            {DOWNGRADE_RULES.map((rule) => (
-              <li class="policy-item">
-                <span class="policy-num lk-mono">{rule.num}</span>
-                <div class="policy-item-body">
-                  <strong>{rule.title}</strong>
-                  <p>{rule.desc}</p>
-                </div>
-              </li>
-            ))}
-          </ol>
-        </article>
+      <section class="pricing-policies-open" aria-label="降级与账单规则" data-lk-reveal>
+        <div class="subpage-section-head">
+          <h2>资产保护与账单保障规则</h2>
+          <p>无论是升级、续费还是阶段性降级，您的历史链接、文件与品牌域名都享有清晰可预期的保护边界。</p>
+        </div>
 
-        <article class="policy-card">
-          <header class="policy-card-head">
-            <span class="policy-card-icon" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="2" y="5" width="20" height="14" rx="2" />
-                <path d="M2 10h20" />
-              </svg>
-            </span>
-            <div>
-              <h2 class="policy-card-title">税费、发票与退款</h2>
-              <p class="policy-card-sub">账单口径清晰可核对，流程透明可追踪</p>
-            </div>
-          </header>
-          <ol class="policy-list">
-            {BILLING_RULES.map((rule) => (
-              <li class="policy-item">
-                <span class="policy-num lk-mono">{rule.num}</span>
-                <div class="policy-item-body">
-                  <strong>{rule.title}</strong>
-                  <p>{rule.desc}</p>
-                </div>
-              </li>
-            ))}
-          </ol>
-          <div class="policy-card-actions">
-            <a href="/legal/billing" class="lk-btn lk-btn-secondary lk-btn-sm">
-              <span class="lk-btn-label">查看订阅与退款说明</span>
-            </a>
-            <a href="/contact" class="lk-btn lk-btn-ghost lk-btn-sm">
-              <span class="lk-btn-label">联系账单咨询</span>
-            </a>
+        <div class="spec-split">
+          <div class="spec-col">
+            <h3 class="spec-col-title">降级与超额规则</h3>
+            <ol class="policy-list">
+              {DOWNGRADE_RULES.map((rule) => (
+                <li class="policy-item">
+                  <span class="policy-num lk-mono">{rule.num}</span>
+                  <div class="policy-item-body">
+                    <strong>{rule.title}</strong>
+                    <p>{rule.desc}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
           </div>
-        </article>
+
+          <div class="spec-col">
+            <h3 class="spec-col-title">税费、发票与退款</h3>
+            <ol class="policy-list">
+              {BILLING_RULES.map((rule) => (
+                <li class="policy-item">
+                  <span class="policy-num lk-mono">{rule.num}</span>
+                  <div class="policy-item-body">
+                    <strong>{rule.title}</strong>
+                    <p>{rule.desc}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+            <div class="policy-card-actions">
+              <a href="/legal/billing" class="lk-btn lk-btn-secondary lk-btn-sm">
+                <span class="lk-btn-label">查看订阅与退款说明</span>
+              </a>
+              <a href="/contact" class="lk-btn lk-btn-ghost lk-btn-sm">
+                <span class="lk-btn-label">联系账单咨询</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="pricing-faq-open" aria-labelledby="pricing-faq-heading" data-lk-reveal>
+        <div class="cream-faq-grid">
+          <div class="cream-faq-intro">
+            <h2 id="pricing-faq-heading" class="lk-h2">计费常见问题</h2>
+            <p class="lk-body">关于空间计费、配额超限保护与年付顺延的高频疑问解答。</p>
+            <a href="/help#billing" class="cream-faq-more">查看完整账单帮助</a>
+          </div>
+          <div class="cream-faq-list open-faq-list">
+            {PRICING_FAQ_ITEMS.map((item, idx) => (
+              <div
+                class="cream-faq-item open-faq-item"
+                data-pricing-faq-item
+                data-open={idx === 0 ? "true" : "false"}
+              >
+                <h3 class="cream-faq-heading">
+                  <button
+                    type="button"
+                    class="cream-faq-trigger"
+                    aria-expanded={idx === 0 ? "true" : "false"}
+                    aria-controls={`pricing-faq-panel-${item.id}`}
+                  >
+                    <span>{item.q}</span>
+                    <svg
+                      class="cream-faq-chevron"
+                      width="18"
+                      height="18"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.8"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="m6 9 6 6 6-6" />
+                    </svg>
+                  </button>
+                </h3>
+                <div
+                  id={`pricing-faq-panel-${item.id}`}
+                  class="cream-faq-panel"
+                  data-open={idx === 0 ? "true" : "false"}
+                >
+                  <div class="cream-faq-panel-inner">
+                    <p>{item.a}</p>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
       </section>
     </div>
   </div>
   <script>
     import { fetchPublicMeta } from "../lib/meta";
+
+    document.querySelectorAll<HTMLElement>("[data-pricing-faq-item]").forEach((item) => {
+      const btn = item.querySelector<HTMLButtonElement>("button.cream-faq-trigger");
+      const panel = item.querySelector<HTMLElement>(".cream-faq-panel");
+      if (!btn || !panel) return;
+      btn.addEventListener("click", () => {
+        const nextOpen = item.dataset.open !== "true";
+        item.dataset.open = nextOpen ? "true" : "false";
+        panel.dataset.open = nextOpen ? "true" : "false";
+        btn.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+      });
+    });
 
     const badgeEl = document.querySelector<HTMLElement>("[data-pricing-badge]");
     if (badgeEl) {
