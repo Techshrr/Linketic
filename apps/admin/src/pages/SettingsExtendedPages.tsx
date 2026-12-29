@@ -1974,6 +1974,7 @@ interface StaffListItem {
   email?: string;
   role?: string;
   state?: string;
+  facts?: Record<string, string>;
 }
 
 export function OperationsSettingsPage() {
@@ -2176,7 +2177,7 @@ export function OperationsSettingsPage() {
                       <option value="">不自动分派（进入待认领队列）</option>
                       {staffOptions.map((item) => (
                         <option key={item.id} value={item.id}>
-                          {(item.label || item.display_name || item.email || item.id)} · {formatStaffRole(item.role)}
+                          {(item.label || item.display_name || item.email || item.id)} · {formatStaffRole(item.facts?.role ?? item.role)}
                         </option>
                       ))}
                     </Select>
@@ -2292,7 +2293,7 @@ export function OperationsSettingsPage() {
                   前往工单流转队列
                 </Link>
                 <Link to="/settings/mail-templates" className="inline-flex text-xs font-medium text-[var(--brand)] no-underline hover:underline">
-                  前往邮件模板中心（42 套）
+                  前往邮件模板中心（49 套）
                 </Link>
               </div>
             </section>

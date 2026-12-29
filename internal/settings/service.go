@@ -583,7 +583,7 @@ func (s *Service) RuntimeMeta(ctx context.Context) map[string]any {
 // IsRegistrationAllowed 检查当前是否允许公开新用户注册。
 func (s *Service) IsRegistrationAllowed(ctx context.Context) bool {
 	g, _, _, _ := s.LoadGeneral(ctx)
-	return g.AllowRegistration
+	return g.AllowRegistration && IsFlagEnabled(ctx, s.Pool, FlagPublicRegistration, true)
 }
 
 // --- 2. Mail ---

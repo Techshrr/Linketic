@@ -132,7 +132,7 @@ func (w *StatusProbeWorker) RunOnce(ctx context.Context) ([]StatusProbeSample, e
 		case "pending", "verified", "issuing":
 			samples = append(samples, StatusProbeSample{
 				TargetKey: key, TargetGroup: "domain", Label: dt.hostname,
-				Status: "degraded", Detail: "域名或证书正在配置中（" + dt.state + "）", CheckedAt: now,
+				Status: "degraded", Detail: "域名或证书正在配置中", CheckedAt: now,
 			})
 		case "failed":
 			samples = append(samples, StatusProbeSample{
@@ -163,14 +163,25 @@ func (w *StatusProbeWorker) RunOnce(ctx context.Context) ([]StatusProbeSample, e
 	return samples, nil
 }
 
+func normalizeProbeListenAddr(addr string) string {
+	addr = strings.TrimSpace(addr)
+	switch {
+	case strings.HasPrefix(addr, ":"):
+		return "127.0.0.1" + addr
+	case strings.HasPrefix(addr, "0.0.0.0:"):
+		return "127.0.0.1:" + strings.TrimPrefix(addr, "0.0.0.0:")
+	case strings.HasPrefix(addr, "[::]:"):
+		return "127.0.0.1:" + strings.TrimPrefix(addr, "[::]:")
+	default:
+		return addr
+	}
+}
+
 func (w *StatusProbeWorker) resolveAPIProbeURL() string {
 	if u := strings.TrimSpace(w.APIProbeURL); u != "" {
 		return u
 	}
-	if addr := strings.TrimSpace(w.Config.CoreAPIAddr); addr != "" {
-		if strings.HasPrefix(addr, ":") {
-			addr = "127.0.0.1" + addr
-		}
+	if addr := normalizeProbeListenAddr(w.Config.CoreAPIAddr); addr != "" {
 		return "http://" + addr + "/readyz"
 	}
 	return ""
@@ -180,10 +191,7 @@ func (w *StatusProbeWorker) resolveEdgeProbeURL() string {
 	if u := strings.TrimSpace(w.EdgeProbeURL); u != "" {
 		return u
 	}
-	if addr := strings.TrimSpace(w.Config.EdgeRouterAddr); addr != "" {
-		if strings.HasPrefix(addr, ":") {
-			addr = "127.0.0.1" + addr
-		}
+	if addr := normalizeProbeListenAddr(w.Config.EdgeRouterAddr); addr != "" {
 		return "http://" + addr + "/readyz"
 	}
 	if host := strings.TrimSpace(w.Config.ShortHost); host != "" {
@@ -206,7 +214,7 @@ func (w *StatusProbeWorker) probeHTTP(ctx context.Context, key, group, label, ra
 	target := strings.TrimSpace(rawURL)
 	if target == "" {
 		sm.Status = "unconfigured"
-		sm.Detail = "尚未配置探测地址"
+		sm.Detail = "服务尚未完成配置"
 		return sm
 	}
 	pctx, cancel := context.WithTimeout(ctx, statusProbeTimeout)
@@ -215,7 +223,7 @@ func (w *StatusProbeWorker) probeHTTP(ctx context.Context, key, group, label, ra
 	req, err := http.NewRequestWithContext(pctx, http.MethodGet, target, nil)
 	if err != nil {
 		sm.Status = "unconfigured"
-		sm.Detail = "探测地址格式无效"
+		sm.Detail = "服务地址配置异常"
 		return sm
 	}
 	req.Header.Set("User-Agent", "Linketic-StatusProbe/1.0")
@@ -229,7 +237,7 @@ func (w *StatusProbeWorker) probeHTTP(ctx context.Context, key, group, label, ra
 	sm.LatencyMs = latency
 	if err != nil {
 		sm.Status = "down"
-		sm.Detail = "连接失败或请求超时"
+		sm.Detail = "连接失败或响应超时"
 		return sm
 	}
 	defer resp.Body.Close()
@@ -238,7 +246,7 @@ func (w *StatusProbeWorker) probeHTTP(ctx context.Context, key, group, label, ra
 	switch {
 	case resp.StatusCode >= 500:
 		sm.Status = "down"
-		sm.Detail = fmt.Sprintf("服务返回异常状态码 %d", resp.StatusCode)
+		sm.Detail = "服务暂不可用，正在恢复中"
 	case resp.StatusCode >= 400 && key != "svc:edge" && group != "domain":
 		// 对于官网/控制台/核心 API，4xx 视为异常/降级；短链边缘或分发域名根路径返回 404 属正常路由行为
 		if resp.StatusCode == http.StatusTooManyRequests {
@@ -246,14 +254,14 @@ func (w *StatusProbeWorker) probeHTTP(ctx context.Context, key, group, label, ra
 			sm.Detail = "请求触发限流保护"
 		} else {
 			sm.Status = "degraded"
-			sm.Detail = fmt.Sprintf("返回非预期状态码 %d", resp.StatusCode)
+			sm.Detail = "服务响应异常"
 		}
 	case latency > statusSlowThresholdMs:
 		sm.Status = "degraded"
 		sm.Detail = fmt.Sprintf("响应偏慢（%dms）", latency)
 	default:
 		sm.Status = "operational"
-		sm.Detail = fmt.Sprintf("HTTP %d", resp.StatusCode)
+		sm.Detail = "服务正常响应"
 	}
 	return sm
 }
@@ -278,7 +286,7 @@ func (w *StatusProbeWorker) probeFilesService(ctx context.Context, now time.Time
 	}
 	if endpoint == "" || bucket == "" {
 		sm.Status = "unconfigured"
-		sm.Detail = "尚未配置对象存储端点或存储桶"
+		sm.Detail = "文件服务暂未完成配置"
 		return sm
 	}
 	pctx, cancel := context.WithTimeout(ctx, statusProbeTimeout)
@@ -286,7 +294,7 @@ func (w *StatusProbeWorker) probeFilesService(ctx context.Context, now time.Time
 	req, err := http.NewRequestWithContext(pctx, http.MethodHead, endpoint, nil)
 	if err != nil {
 		sm.Status = "unconfigured"
-		sm.Detail = "对象存储端点格式无效"
+		sm.Detail = "文件服务配置异常"
 		return sm
 	}
 	start := time.Now()
@@ -298,24 +306,24 @@ func (w *StatusProbeWorker) probeFilesService(ctx context.Context, now time.Time
 	sm.LatencyMs = latency
 	if err != nil {
 		sm.Status = "down"
-		sm.Detail = "对象存储端点不可达或超时"
+		sm.Detail = "文件服务暂时不可达或响应超时"
 		return sm
 	}
 	defer resp.Body.Close()
 	sm.HTTPStatus = resp.StatusCode
 	if resp.StatusCode >= 500 {
 		sm.Status = "down"
-		sm.Detail = fmt.Sprintf("对象存储返回异常状态码 %d", resp.StatusCode)
+		sm.Detail = "文件服务响应异常"
 		return sm
 	}
 	if latency > statusSlowThresholdMs {
 		sm.Status = "degraded"
-		sm.Detail = fmt.Sprintf("对象存储响应偏慢（%dms）", latency)
+		sm.Detail = fmt.Sprintf("文件服务响应偏慢（%dms）", latency)
 		return sm
 	}
-	// S3 根路径常返回 200/403/404，均证明对象存储端点在线
+	// S3 根路径常返回 200/403/404，均证明文件服务在线（公网文案脱敏不暴露状态码）
 	sm.Status = "operational"
-	sm.Detail = fmt.Sprintf("存储端点在线（HTTP %d）", resp.StatusCode)
+	sm.Detail = "文件服务正常响应"
 	return sm
 }
 
@@ -338,12 +346,24 @@ func (w *StatusProbeWorker) probeMailService(ctx context.Context, now time.Time)
 		if strings.TrimSpace(mv.MailMode) != "" {
 			mode = strings.ToLower(strings.TrimSpace(mv.MailMode))
 		}
-		smtpHost = strings.TrimSpace(mv.SMTPHost)
-		smtpPort = mv.SMTPPort
-		testHost = strings.TrimSpace(mv.SMTPTestHost)
-		testPort = mv.SMTPTestPort
-		awsRegion = strings.TrimSpace(mv.AWSRegion)
-		sesFrom = strings.TrimSpace(mv.SESFromAddress)
+		if h := strings.TrimSpace(mv.SMTPHost); h != "" {
+			smtpHost = h
+		}
+		if mv.SMTPPort > 0 {
+			smtpPort = mv.SMTPPort
+		}
+		if h := strings.TrimSpace(mv.SMTPTestHost); h != "" {
+			testHost = h
+		}
+		if mv.SMTPTestPort > 0 {
+			testPort = mv.SMTPTestPort
+		}
+		if reg := strings.TrimSpace(mv.AWSRegion); reg != "" {
+			awsRegion = reg
+		}
+		if from := strings.TrimSpace(mv.SESFromAddress); from != "" {
+			sesFrom = from
+		}
 	}
 	switch mode {
 	case "disabled", "":
@@ -352,38 +372,38 @@ func (w *StatusProbeWorker) probeMailService(ctx context.Context, now time.Time)
 	case "smtp":
 		if !w.Config.AllowRealEmail {
 			sm.Status = "maintenance"
-			sm.Detail = "环境总开关已拦截真实外部发信"
+			sm.Detail = "当前环境暂未启用外部邮件投递"
 			return sm
 		}
 		if smtpHost == "" || smtpPort <= 0 {
 			sm.Status = "unconfigured"
-			sm.Detail = "尚未完整配置 SMTP 主机或端口"
+			sm.Detail = "邮件投递通道尚未完成配置"
 			return sm
 		}
-		w.probeTCP(&sm, net.JoinHostPort(smtpHost, fmt.Sprintf("%d", smtpPort)), "SMTP 服务器可达")
+		w.probeTCP(&sm, net.JoinHostPort(smtpHost, fmt.Sprintf("%d", smtpPort)), "邮件投递通道正常")
 	case "ses":
 		if !w.Config.AllowRealEmail {
 			sm.Status = "maintenance"
-			sm.Detail = "环境总开关已拦截真实外部发信"
+			sm.Detail = "当前环境暂未启用外部邮件投递"
 			return sm
 		}
 		if awsRegion == "" || sesFrom == "" {
 			sm.Status = "unconfigured"
-			sm.Detail = "尚未完整配置 SES 区域或发信地址"
+			sm.Detail = "邮件投递通道尚未完成配置"
 			return sm
 		}
 		sm.Status = "operational"
-		sm.Detail = "SES 发信配置已就绪"
+		sm.Detail = "邮件投递通道已就绪"
 	case "mailpit":
 		if testHost == "" || testPort <= 0 {
 			sm.Status = "unconfigured"
-			sm.Detail = "尚未配置本地邮件捕获服务地址"
+			sm.Detail = "邮件投递通道尚未完成配置"
 			return sm
 		}
-		w.probeTCP(&sm, net.JoinHostPort(testHost, fmt.Sprintf("%d", testPort)), "本地邮件捕获服务在线")
+		w.probeTCP(&sm, net.JoinHostPort(testHost, fmt.Sprintf("%d", testPort)), "邮件投递通道正常")
 	default:
 		sm.Status = "unconfigured"
-		sm.Detail = "未知邮件模式"
+		sm.Detail = "邮件投递通道配置异常"
 	}
 	return sm
 }
@@ -398,13 +418,13 @@ func (w *StatusProbeWorker) probeTCP(sm *StatusProbeSample, addr, okDetail strin
 	sm.LatencyMs = latency
 	if err != nil {
 		sm.Status = "down"
-		sm.Detail = "邮件服务连接失败或超时"
+		sm.Detail = "邮件投递通道连接失败或超时"
 		return
 	}
 	_ = conn.Close()
 	if latency > statusSlowThresholdMs {
 		sm.Status = "degraded"
-		sm.Detail = fmt.Sprintf("邮件服务连接偏慢（%dms）", latency)
+		sm.Detail = fmt.Sprintf("邮件投递通道响应偏慢（%dms）", latency)
 		return
 	}
 	sm.Status = "operational"

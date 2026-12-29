@@ -21,20 +21,26 @@ interface PublicPromoData {
   plan_prices?: Record<string, Record<string, Record<string, number>>>;
 }
 
-interface PlanQuota {
-  creates_per_month?: number;
-  storage_bytes?: number;
-  egress_bytes_per_month?: number;
-  custom_domains?: number;
-  members?: number;
+interface PlanLimits {
+  creations?: number | string | null;
+  bytes_stored?: number | string | null;
+  bytes_file?: number | string | null;
+  bytes_egress?: number | string | null;
+  domains?: number | string | null;
+  bio?: number | string | null;
+  days?: number | string | null;
+  seats?: number | string | null;
+  rpm?: number | string | null;
+  smart?: boolean | string;
+  hide_brand?: boolean | string;
+  csv?: boolean | string;
 }
 
 interface PlanItem {
   id: string;
   tier: string;
   prices?: Record<string, { month?: number; year?: number }>;
-  quota?: PlanQuota;
-  quotas?: PlanQuota;
+  limits?: PlanLimits;
 }
 
 const TIER_NAME_ZH: Record<string, string> = {
@@ -57,22 +63,50 @@ function formatMoney(minor: number, currency: "CNY" | "USD"): string {
   return currency === "CNY" ? `¥${formatted}` : `$${formatted}`;
 }
 
-function formatBytes(bytes?: number): string | null {
-  if (typeof bytes !== "number" || !Number.isFinite(bytes)) return null;
-  if (bytes < 0) return "不限";
-  if (bytes === 0) return "—";
-  const tb = 1024 ** 4;
-  const gb = 1024 ** 3;
-  const mb = 1024 ** 2;
-  if (bytes >= tb) return `${Number((bytes / tb).toFixed(bytes % tb === 0 ? 0 : 1))} TB`;
-  if (bytes >= gb) return `${Number((bytes / gb).toFixed(bytes % gb === 0 ? 0 : 1))} GB`;
-  return `${Math.max(1, Math.round(bytes / mb))} MB`;
+function trimNum(n: number): string {
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
 }
 
-function formatLimit(n?: number, suffix = ""): string | null {
-  if (typeof n !== "number" || !Number.isFinite(n)) return null;
-  if (n < 0) return "不限";
-  return `${new Intl.NumberFormat("zh-CN").format(n)}${suffix}`;
+/** 兼容服务端返回数字、数字字符串、"unlimited" 或 null（不限），undefined 视为未提供 */
+function parseLimitValue(raw: unknown): number | "unlimited" | null {
+  if (raw === undefined) return null;
+  if (raw === null) return "unlimited";
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return raw < 0 ? "unlimited" : raw;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim().toLowerCase();
+    if (!trimmed) return null;
+    if (trimmed === "unlimited" || trimmed === "null") return "unlimited";
+    const parsed = Number(trimmed);
+    if (Number.isFinite(parsed)) {
+      return parsed < 0 ? "unlimited" : parsed;
+    }
+  }
+  return null;
+}
+
+/** 与定价页保持一致的十进制存储空间格式化 */
+function formatBytesLimit(raw: unknown): string | null {
+  const val = parseLimitValue(raw);
+  if (val === null) return null;
+  if (val === "unlimited") return "不限存储空间";
+  if (val >= 1_000_000_000_000) return `${trimNum(val / 1_000_000_000_000)} TB 存储空间`;
+  if (val >= 1_000_000_000) return `${trimNum(val / 1_000_000_000)} GB 存储空间`;
+  if (val >= 1_000_000) return `${trimNum(val / 1_000_000)} MB 存储空间`;
+  if (val >= 1_000) return `${trimNum(val / 1_000)} KB 存储空间`;
+  return `${val} B 存储空间`;
+}
+
+function formatCountLimit(
+  raw: unknown,
+  suffix: string,
+  unlimitedLabel: string,
+): string | null {
+  const val = parseLimitValue(raw);
+  if (val === null) return null;
+  if (val === "unlimited") return unlimitedLabel;
+  return `${new Intl.NumberFormat("zh-CN").format(val)}${suffix}`;
 }
 
 function formatDateZh(iso?: string): string {
@@ -247,6 +281,8 @@ export function PromoLanding({ preset, appOrigin }: PromoLandingProps) {
   const [promo, setPromo] = useState<PublicPromoData | null>(null);
   const [plans, setPlans] = useState<PlanItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [reloadSeq, setReloadSeq] = useState(0);
   const [currency, setCurrency] = useState<"CNY" | "USD">("CNY");
   const [period, setPeriod] = useState<"month" | "year">("year");
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -259,13 +295,27 @@ export function PromoLanding({ preset, appOrigin }: PromoLandingProps) {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setLoadError(false);
     Promise.all([
       fetch(`/api/v1/promos/${encodeURIComponent(preset.slug)}`, {
         cache: "no-store",
         headers: { Accept: "application/json" },
       })
-        .then(async (res) => (res.ok ? ((await res.json()) as PublicPromoData) : null))
-        .catch(() => null),
+        .then(async (res): Promise<{ data: PublicPromoData | null; error: boolean }> => {
+          // 404 代表活动不存在或未配置，按未开启处理；5xx 与其余异常视为加载故障
+          if (res.status === 404) return { data: null, error: false };
+          if (!res.ok) return { data: null, error: true };
+          try {
+            const json = (await res.json()) as unknown;
+            if (!json || typeof json !== "object" || Array.isArray(json)) {
+              return { data: null, error: true };
+            }
+            return { data: json as PublicPromoData, error: false };
+          } catch {
+            return { data: null, error: true };
+          }
+        })
+        .catch(() => ({ data: null, error: true })),
       fetch("/api/v1/plans", { headers: { Accept: "application/json" } })
         .then(async (res) => {
           if (!res.ok) return [] as PlanItem[];
@@ -273,16 +323,17 @@ export function PromoLanding({ preset, appOrigin }: PromoLandingProps) {
           return Array.isArray(json?.items) ? json.items : [];
         })
         .catch(() => [] as PlanItem[]),
-    ]).then(([promoData, planList]) => {
+    ]).then(([promoResult, planList]) => {
       if (cancelled) return;
-      setPromo(promoData);
+      setPromo(promoResult.data);
+      setLoadError(promoResult.error);
       setPlans(planList);
       setLoading(false);
     });
     return () => {
       cancelled = true;
     };
-  }, [preset.slug]);
+  }, [preset.slug, reloadSeq]);
 
   useEffect(() => {
     if (!promo?.active || !promo.ends_at) return;
@@ -312,6 +363,7 @@ export function PromoLanding({ preset, appOrigin }: PromoLandingProps) {
     promo?.rules && promo.rules.length > 0 ? promo.rules : preset.defaultRules;
 
   const statusText = (() => {
+    if (loadError) return "加载失败";
     switch (promo?.status) {
       case "upcoming":
         return "即将开启";
@@ -324,8 +376,13 @@ export function PromoLanding({ preset, appOrigin }: PromoLandingProps) {
     }
   })();
 
-  const statusTone =
-    promo?.status === "active" ? "ok" : promo?.status === "upcoming" ? "brand" : "neutral";
+  const statusTone = loadError
+    ? "danger"
+    : promo?.status === "active"
+      ? "ok"
+      : promo?.status === "upcoming"
+        ? "brand"
+        : "neutral";
 
   const buildCheckoutHref = (tier: string) => {
     const next = encodeURIComponent(
@@ -425,6 +482,24 @@ export function PromoLanding({ preset, appOrigin }: PromoLandingProps) {
                 <span>CNY / USD 双币透明账单</span>
               </div>
             </>
+          ) : loadError ? (
+            <div className="promo-inactive-box" role="alert">
+              <p className="promo-inactive-text">
+                暂时无法加载该活动的最新状态，可能是网络波动或服务繁忙，请稍后重试。
+              </p>
+              <div className="promo-actions">
+                <button
+                  type="button"
+                  className="lk-btn lk-btn-primary lk-btn-lg promo-cta-primary"
+                  onClick={() => setReloadSeq((n) => n + 1)}
+                >
+                  <span className="lk-btn-label">重试</span>
+                </button>
+                <a href="/pricing" className="lk-btn lk-btn-secondary lk-btn-lg promo-cta-secondary">
+                  <span className="lk-btn-label">查看标准定价</span>
+                </a>
+              </div>
+            </div>
           ) : (
             <div className="promo-inactive-box">
               <p className="promo-inactive-text">
@@ -514,14 +589,12 @@ export function PromoLanding({ preset, appOrigin }: PromoLandingProps) {
                 basePrice > 0 && promoPrice < basePrice
                   ? Math.round(((basePrice - promoPrice) / basePrice) * 100)
                   : 0;
-              const quota = plan.quota || plan.quotas || {};
+              const limits = plan.limits ?? {};
               const quotaLines = [
-                formatLimit(quota.creates_per_month, " 条 / 月创建额度"),
-                formatBytes(quota.storage_bytes)
-                  ? `${formatBytes(quota.storage_bytes)} 存储空间`
-                  : null,
-                formatLimit(quota.custom_domains, " 个自定义域名"),
-                formatLimit(quota.members, " 个团队成员席位"),
+                formatCountLimit(limits.creations, " 条 / 月创建额度", "不限月创建额度"),
+                formatBytesLimit(limits.bytes_stored),
+                formatCountLimit(limits.domains, " 个自定义域名", "不限自定义域名"),
+                formatCountLimit(limits.seats, " 个团队成员席位", "不限团队成员席位"),
               ].filter((x): x is string => Boolean(x));
 
               return (
@@ -554,7 +627,7 @@ export function PromoLanding({ preset, appOrigin }: PromoLandingProps) {
                       标准{period === "year" ? "年付" : "月付"} {formatMoney(basePrice, currency)}
                     </div>
                   ) : (
-                    <div className="promo-price-old">以控制台实时账单报价为准</div>
+                    <div className="promo-price-note">以控制台实时账单报价为准</div>
                   )}
 
                   {quotaLines.length > 0 ? (

@@ -347,3 +347,85 @@ func TestV130StaffRBACAndValidators(t *testing.T) {
 		}
 	}
 }
+
+func TestStaffLogoutRotatesCSRF(t *testing.T) {
+	svc := &Service{}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/staff/logout", nil)
+	rec := httptest.NewRecorder()
+	svc.HandleLogout(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("HandleLogout 应返回 200，实际 %d", rec.Code)
+	}
+	var body struct {
+		OK   bool   `json:"ok"`
+		CSRF string `json:"csrf"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("解析响应失败: %v", err)
+	}
+	if !body.OK || len(body.CSRF) < 16 {
+		t.Fatalf("退出登录应返回 ok=true 且下发新 csrf，实际 %+v", body)
+	}
+	var hasExpiredSession, hasFreshCSRF bool
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == svc.staffSessionCookie() && c.MaxAge < 0 {
+			hasExpiredSession = true
+		}
+		if c.Name == svc.staffCSRFCookie() && c.Value == body.CSRF && c.MaxAge > 0 && !c.HttpOnly {
+			hasFreshCSRF = true
+		}
+	}
+	if !hasExpiredSession {
+		t.Fatal("退出登录必须清除员工会话 Cookie")
+	}
+	if !hasFreshCSRF {
+		t.Fatal("退出登录必须同步下发与响应体一致的新匿名 CSRF Cookie")
+	}
+}
+
+func TestPromoValidateNormalizesThemeAndCurrency(t *testing.T) {
+	clean, err := validatePromoCampaign(promoCampaignDTO{
+		Slug:        "Double-11",
+		Name:        "双十一",
+		Enabled:     true,
+		Theme:       "",
+		DiscountPct: 80,
+		PlanPrices: map[string]map[string]map[string]int64{
+			"PRO": {
+				"cny": {"MONTH": 9900, "year": 99000},
+				"usd": {"month": 1500},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("规范化活动校验失败: %v", err)
+	}
+	if clean.Theme != "double-11" {
+		t.Fatalf("空 theme 应回填默认 double-11，实际 %q", clean.Theme)
+	}
+	if clean.PlanPrices["pro"]["CNY"]["month"] != 9900 || clean.PlanPrices["pro"]["CNY"]["year"] != 99000 || clean.PlanPrices["pro"]["USD"]["month"] != 1500 {
+		t.Fatalf("币种/档位/周期大小写未正确规范化: %+v", clean.PlanPrices)
+	}
+}
+
+func TestStaffSystemHealthContainsLatestTargetStats(t *testing.T) {
+	svc := &Service{Settings: &settings.Service{}}
+	rec := httptest.NewRecorder()
+	svc.HandleStaffSystemHealth(rec, reqWithStaff(http.MethodGet, "/api/v1/staff/system/health", nil, StaffPrincipal{StaffID: id.NewV7(), Role: "ops"}, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("HandleStaffSystemHealth 应返 200，实际 %d", rec.Code)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("JSON 解析失败: %v", err)
+	}
+	probes, ok := payload["probes"].(map[string]any)
+	if !ok {
+		t.Fatalf("缺少 probes 对象: %+v", payload)
+	}
+	for _, key := range []string{"total_samples", "target_count", "total", "targets_total", "targets_healthy", "targets_degraded", "targets_down"} {
+		if _, exists := probes[key]; !exists {
+			t.Fatalf("probes 缺少字段 %q: %+v", key, probes)
+		}
+	}
+}

@@ -11,6 +11,7 @@ import {
   TextInput,
   ThemeToggle,
   evaluatePasswordStrength,
+  type CaptchaProviderType,
   type CaptchaSubmission,
 } from "@linketic/ui";
 
@@ -623,6 +624,7 @@ export function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [captcha, setCaptcha] = useState<CaptchaSubmission | null>(null);
+  const [captchaProvider, setCaptchaProvider] = useState<CaptchaProviderType>("none");
   const [captchaReady, setCaptchaReady] = useState(true);
   const [captchaRefreshKey, setCaptchaRefreshKey] = useState(0);
   const [submitting, setSubmitting] = useState(false);
@@ -765,7 +767,8 @@ export function LoginPage() {
       firstInvalidEl = firstInvalidEl ?? (passwordInputRef.current?.querySelector("input") ?? null);
     }
     if (!captchaReady) {
-      nextFieldErrors.captcha = "请输入 4 位验证码。";
+      nextFieldErrors.captcha =
+        captchaProvider === "builtin" ? "请输入 4 位验证码。" : "请先完成人机验证。";
       setCaptchaShakeKey((k) => k + 1);
       firstInvalidEl = firstInvalidEl ?? captchaInputRef.current;
     }
@@ -872,12 +875,18 @@ export function LoginPage() {
     );
   }
 
+  const registerLinkSearch = {
+    ...(safeNext ? { next: safeNext } : {}),
+    ...(planIntent ? { plan_intent: planIntent } : {}),
+  };
+  const hasRegisterLinkSearch = Object.keys(registerLinkSearch).length > 0;
+
   return (
     <AuthLayout
       title="登录 Linketic"
       subtitle="使用邮箱密码或第三方账号登录控制台。"
       navAction="register"
-      registerSearch={planIntent ? { plan_intent: planIntent } : undefined}
+      registerSearch={hasRegisterLinkSearch ? registerLinkSearch : undefined}
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Link to="/forgot-password" className="text-[var(--muted)] hover:text-[var(--fg)]">
@@ -885,7 +894,7 @@ export function LoginPage() {
           </Link>
           <Link
             to="/register"
-            search={planIntent ? ({ plan_intent: planIntent } as never) : undefined}
+            search={hasRegisterLinkSearch ? (registerLinkSearch as never) : undefined}
             className="font-medium text-[var(--brand)]"
           >
             注册新账号
@@ -967,6 +976,7 @@ export function LoginPage() {
             error={fieldErrors.captcha}
             shakeKey={captchaShakeKey}
             inputRef={captchaInputRef}
+            onConfigLoaded={(cfg) => setCaptchaProvider(cfg.provider)}
             onChange={(sub, ready) => {
               setCaptcha(sub);
               setCaptchaReady(ready);
@@ -1010,6 +1020,7 @@ export function ForgotPasswordPage() {
   const captchaRef = useRef<HTMLInputElement | null>(null);
   const [email, setEmail] = useState("");
   const [captcha, setCaptcha] = useState<CaptchaSubmission | null>(null);
+  const [captchaProvider, setCaptchaProvider] = useState<CaptchaProviderType>("none");
   const [captchaReady, setCaptchaReady] = useState(true);
   const [captchaRefreshKey, setCaptchaRefreshKey] = useState(0);
   const [pending, setPending] = useState(false);
@@ -1035,7 +1046,8 @@ export function ForgotPasswordPage() {
       firstInvalid = firstInvalid ?? (emailRef.current?.querySelector("input") ?? null);
     }
     if (!captchaReady) {
-      nextErrs.captcha = "请输入 4 位验证码。";
+      nextErrs.captcha =
+        captchaProvider === "builtin" ? "请输入 4 位验证码。" : "请先完成人机验证。";
       setCaptchaShakeKey((k) => k + 1);
       firstInvalid = firstInvalid ?? captchaRef.current;
     }
@@ -1103,6 +1115,7 @@ export function ForgotPasswordPage() {
             error={fieldErrors.captcha}
             shakeKey={captchaShakeKey}
             inputRef={captchaRef}
+            onConfigLoaded={(cfg) => setCaptchaProvider(cfg.provider)}
             onChange={(sub, ready) => {
               setCaptcha(sub);
               setCaptchaReady(ready);

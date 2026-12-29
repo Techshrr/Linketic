@@ -29,6 +29,7 @@ export interface PromoCampaignItem {
   slug: string;
   name: string;
   enabled: boolean;
+  theme?: string;
   in_header_nav?: boolean;
   badge?: string;
   headline: string;
@@ -115,18 +116,14 @@ function getPromoStatusMeta(item: PromoCampaignItem): {
   return { label: "已启用", tone: "ok" };
 }
 
-function buildPromoUrl(slug: string): string {
+function buildPromoUrl(slug: string, fallbackWebOrigin?: string): string {
   const runtime = getRuntimeConfig();
-  const rawOrigin =
-    (runtime as Record<string, unknown>).marketingOrigin ??
-    (runtime as Record<string, unknown>).publicOrigin ??
-    "";
-  const base =
-    typeof rawOrigin === "string" && rawOrigin.trim()
-      ? rawOrigin.trim().replace(/\/+$/, "")
-      : typeof window !== "undefined"
-        ? window.location.origin
-        : "";
+  const rawOrigin = runtime.webOrigin?.trim() || fallbackWebOrigin?.trim() || "";
+  const base = rawOrigin
+    ? rawOrigin.replace(/\/+$/, "")
+    : typeof window !== "undefined"
+      ? window.location.origin
+      : "";
   return `${base}/promo/${encodeURIComponent(slug)}`;
 }
 
@@ -185,6 +182,16 @@ export function PromosSettingsPage() {
     enabled: Boolean(staff),
   });
 
+  const generalOriginQuery = useQuery({
+    queryKey: ["staff", role ?? "anon", "settings-general-origins"],
+    queryFn: () =>
+      staffFetch<{ runtime_origins?: { web_origin?: string } }>("/api/v1/staff/settings/general"),
+    enabled: Boolean(staff) && (role === "super_admin" || role === "security") && !getRuntimeConfig().webOrigin,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const fallbackWebOrigin = generalOriginQuery.data?.runtime_origins?.web_origin;
+
   const promos = useMemo<PromoCampaignItem[]>(() => {
     const serverList = query.data?.items ?? query.data?.campaigns ?? [];
     if (serverList.length === 0) return DEFAULT_PROMO_PRESETS;
@@ -227,8 +234,12 @@ export function PromosSettingsPage() {
     setRules(Array.isArray(activePromo.rules) ? [...activePromo.rules] : []);
     setOverrides(extractOverrideDraft(activePromo));
     setNavLabel(activePromo.badge || activePromo.name || "");
-    setFeedback(null);
   }, [activePromo?.slug, query.dataUpdatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 仅在切换活动 slug 时清除上一条提示反馈，避免保存后 refetch 刷新 dataUpdatedAt 抹掉成功提示
+  useEffect(() => {
+    setFeedback(null);
+  }, [selectedSlug]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
@@ -274,6 +285,7 @@ export function PromosSettingsPage() {
       slug: item.slug,
       name: item.name,
       enabled: Boolean(item.enabled),
+      ...(item.theme !== undefined ? { theme: item.theme } : {}),
       badge: item.badge ?? "",
       headline: item.headline ?? "",
       subheadline: item.subheadline ?? "",
@@ -377,7 +389,7 @@ export function PromosSettingsPage() {
   };
 
   const handleCopyLink = () => {
-    const url = buildPromoUrl(activePromo.slug);
+    const url = buildPromoUrl(activePromo.slug, fallbackWebOrigin);
     if (!navigator.clipboard) {
       toast.warn(`请手动复制：${url}`);
       return;
@@ -388,7 +400,7 @@ export function PromosSettingsPage() {
   };
 
   const activeStatus = getPromoStatusMeta(activePromo);
-  const previewUrl = buildPromoUrl(activePromo.slug);
+  const previewUrl = buildPromoUrl(activePromo.slug, fallbackWebOrigin);
 
   return (
     <SettingsLayout

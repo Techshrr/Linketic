@@ -40,11 +40,63 @@ type prepaidFulfillParams struct {
 	CompleteSession  bool
 }
 
+// evaluateLatePayment 判断本次支付是否落在已作废账单或已过期会话上，并核对实付+净抵扣余额是否足额覆盖账单总额。
+func evaluateLatePayment(invStatus, sessStatus string, paidMinor, netCreditApplied, invAmountMinor int64) (isLate bool, insufficient bool) {
+	isLate = invStatus == "cancelled" || sessStatus == "expired"
+	if !isLate {
+		return false, false
+	}
+	if netCreditApplied < 0 {
+		netCreditApplied = 0
+	}
+	return true, paidMinor+netCreditApplied < invAmountMinor
+}
+
+// isManualWithoutPaidPlan 判断是否为无有效付费套餐绑定的人工账单（绝不写入 free 权益或触发降级）。
+func isManualWithoutPaidPlan(invType, targetTier string) bool {
+	if invType != "manual" {
+		return false
+	}
+	t := strings.ToLower(strings.TrimSpace(targetTier))
+	return t == "" || t == "free"
+}
+
+// resolvePrepaidSourceKeys 计算履约写入的统一 source_key 与幂等查重历史键集合。
+// 有预建账单时统一写入 "inv:<invID>"；无预建账单（历史直连回调）保留原 fallbackSourceKey。
+func resolvePrepaidSourceKeys(invID uuid.UUID, hasPreInv bool, sessRef, fallbackSourceKey string) (primaryKey string, checkKeys []string) {
+	seen := make(map[string]bool)
+	add := func(k string) {
+		k = strings.TrimSpace(k)
+		if k != "" && !seen[k] {
+			seen[k] = true
+			checkKeys = append(checkKeys, k)
+		}
+	}
+	if hasPreInv && invID != uuid.Nil {
+		primaryKey = "inv:" + invID.String()
+		add(primaryKey)
+		add("invoice_waive:" + invID.String())
+		add("invoice_mark_paid:" + invID.String())
+	} else {
+		primaryKey = strings.TrimSpace(fallbackSourceKey)
+		add(primaryKey)
+	}
+	add(fallbackSourceKey)
+	if sessRef != "" {
+		add("cs:" + sessRef)
+		add("stripe:cs:" + sessRef)
+		add("alipay:cs:" + sessRef)
+		add("wechat:cs:" + sessRef)
+	}
+	return primaryKey, checkKeys
+}
+
 // fulfillPrepaidOrder 在调用方已持有 workspace 行锁的事务内执行幂等履约：
 // 1. 乱序退款防线（已退款/部分退款发票直接跳过）；
-// 2. 基于 (workspace_id, source_key) 的幂等检查；
-// 3. 同空间同 tier 未到期预付权益顺延；
-// 4. 写发票、写权益、重算空间套餐、可选更新 checkout session 完成态、写审计与发 paid 邮件。
+// 2. 基于 session.invoice_id 优先解析原账单，防御已付重复支付、作废/过期不足额迟到付款与无套餐人工账单误降级；
+// 3. 基于统一 source_key 与历史键集合的幂等检查；
+// 4. 同空间同 tier 未到期预付权益顺延；
+// 5. 写发票、写权益、重算空间套餐、可选更新 checkout session 完成态、写审计与发 paid 邮件。
 func (s *Service) fulfillPrepaidOrder(ctx context.Context, pgtx pgx.Tx, p prepaidFulfillParams) error {
 	wid := p.WorkspaceID
 	sessRef := strings.TrimSpace(p.SessionRef)
@@ -82,25 +134,53 @@ func (s *Service) fulfillPrepaidOrder(ctx context.Context, pgtx pgx.Tx, p prepai
 		return nil
 	}
 
-	// 先检查是否已存在与该 session_ref 绑定的预建待付账单（先开单、再付款状态机）
+	// 优先读取 checkout session 的 invoice_id 与状态，避免客户切换支付渠道后回调丢失原账单
 	var (
-		preInvID    uuid.UUID
-		preInvNo    string
-		preInvType  string
-		preCurrency string
-		preAmount   int64
-		preStatus   string
-		preItemsRaw []byte
-		hasPreInv   bool
+		sessInvoiceID *uuid.UUID
+		sessStatus    string
 	)
 	if sessRef != "" {
+		_ = pgtx.QueryRow(ctx, `
+			SELECT invoice_id, status
+			FROM billing_checkout_sessions
+			WHERE workspace_id = $1 AND session_ref = $2
+			LIMIT 1
+		`, wid, sessRef).Scan(&sessInvoiceID, &sessStatus)
+	}
+
+	// 解析绑定的预建待付账单（优先 session.invoice_id，其次 checkout_session_ref）
+	var (
+		preInvID       uuid.UUID
+		preInvNo       string
+		preInvType     string
+		preCurrency    string
+		preAmount      int64
+		preStatus      string
+		preProviderRef string
+		prePIRef       string
+		preItemsRaw    []byte
+		hasPreInv      bool
+	)
+	if sessInvoiceID != nil && *sessInvoiceID != uuid.Nil {
 		if qErr := pgtx.QueryRow(ctx, `
-			SELECT id, invoice_no, invoice_type, currency, amount_minor, status, items
+			SELECT id, invoice_no, invoice_type, currency, amount_minor, status,
+			       COALESCE(provider_ref, ''), COALESCE(payment_intent_ref, ''), items
+			FROM invoices
+			WHERE id = $1 AND workspace_id = $2
+			FOR UPDATE
+		`, *sessInvoiceID, wid).Scan(&preInvID, &preInvNo, &preInvType, &preCurrency, &preAmount, &preStatus, &preProviderRef, &prePIRef, &preItemsRaw); qErr == nil {
+			hasPreInv = true
+		}
+	}
+	if !hasPreInv && sessRef != "" {
+		if qErr := pgtx.QueryRow(ctx, `
+			SELECT id, invoice_no, invoice_type, currency, amount_minor, status,
+			       COALESCE(provider_ref, ''), COALESCE(payment_intent_ref, ''), items
 			FROM invoices
 			WHERE workspace_id = $1 AND checkout_session_ref = $2
 			ORDER BY created_at DESC LIMIT 1
 			FOR UPDATE
-		`, wid, sessRef).Scan(&preInvID, &preInvNo, &preInvType, &preCurrency, &preAmount, &preStatus, &preItemsRaw); qErr == nil {
+		`, wid, sessRef).Scan(&preInvID, &preInvNo, &preInvType, &preCurrency, &preAmount, &preStatus, &preProviderRef, &prePIRef, &preItemsRaw); qErr == nil {
 			hasPreInv = true
 		}
 	}
@@ -109,10 +189,69 @@ func (s *Service) fulfillPrepaidOrder(ctx context.Context, pgtx pgx.Tx, p prepai
 	}
 
 	payMethod := inferPaymentMethod(invRef, p.AuditFacts)
-	latePaymentAfterCancel := hasPreInv && preStatus == "cancelled"
+	freePlanID := uuid.MustParse(freePlanIDStr)
+
+	// 已付账单防重：严禁再次开通或顺延套餐！若确有新的外部实付流水到达，转入用户对应币种余额并写审计
+	if hasPreInv && preStatus == "paid" {
+		isSamePayment := (invRef != "" && invRef == preProviderRef) || (p.PaymentIntentRef != "" && p.PaymentIntentRef == prePIRef)
+		if !isSamePayment && p.AmountMinor > 0 {
+			dupCur := strings.ToUpper(strings.TrimSpace(nonEmpty(preCurrency, cur)))
+			dupReason := "重复支付自动转入余额（账单 " + preInvNo + "，流水 " + invRef + "）"
+			var alreadyCredited bool
+			_ = pgtx.QueryRow(ctx, `
+				SELECT EXISTS(
+					SELECT 1 FROM credit_ledger
+					WHERE invoice_id = $1 AND kind = 'topup' AND reason = $2
+				)
+			`, preInvID, dupReason).Scan(&alreadyCredited)
+			if !alreadyCredited {
+				targetUID := resolveTopupUserID(ctx, pgtx, wid, sessRef, decodeInvoiceItems(preItemsRaw))
+				if targetUID != uuid.Nil {
+					nb, _, err := AdjustUserCreditTx(ctx, pgtx, targetUID, &wid, &preInvID, dupCur, p.AmountMinor, "topup", dupReason, "system", nil)
+					if err != nil {
+						return err
+					}
+					var wsSlug string
+					_ = pgtx.QueryRow(ctx, `SELECT slug FROM workspaces WHERE id = $1`, wid).Scan(&wsSlug)
+					s.enqueueUserMailTx(ctx, pgtx, targetUID, &wid, wsSlug, "credit_adjusted", "dup_pay_credit:"+preInvID.String()+":"+invRef, map[string]string{
+						"change":  formatSignedMoneyMinor(dupCur, p.AmountMinor),
+						"balance": formatMoneyMinor(dupCur, nb),
+						"reason":  dupReason,
+					})
+				}
+				facts := p.AuditFacts
+				if facts == nil {
+					facts = map[string]any{}
+				}
+				facts["invoice_no"] = preInvNo
+				facts["provider_ref"] = invRef
+				facts["amount_minor"] = p.AmountMinor
+				facts["currency"] = dupCur
+				facts["duplicate_payment_credited"] = true
+				_, _ = audit.Record(ctx, pgtx, audit.Entry{
+					WorkspaceID: &wid, ActorKind: "system",
+					Event: nonEmpty(p.AuditEvent, "billing.duplicate_payment_credited"), ObjectKind: "invoice", ObjectID: &preInvID,
+					RequestID: id.NewV7().String(),
+					Facts:     facts,
+				})
+			}
+		}
+		if p.CompleteSession && sessRef != "" {
+			_, _ = pgtx.Exec(ctx, `
+				UPDATE billing_checkout_sessions
+				SET payment_intent_ref = CASE WHEN $2 <> '' THEN $2 ELSE payment_intent_ref END,
+				    invoice_ref = CASE WHEN $3 <> '' THEN $3 ELSE invoice_ref END,
+				    status = 'completed',
+				    completed_at = COALESCE(completed_at, now())
+				WHERE session_ref = $1 AND workspace_id = $4
+			`, sessRef, p.PaymentIntentRef, invRef, wid)
+		}
+		return nil
+	}
 
 	// 充值账单（invoice_type='topup'）：仅入账用户余额，绝不开通套餐权益！
 	if hasPreInv && preInvType == "topup" {
+		latePaymentAfterCancel := preStatus == "cancelled" || sessStatus == "expired"
 		if preStatus == "unpaid" || preStatus == "overdue" || preStatus == "open" || preStatus == "cancelled" {
 			if _, err := pgtx.Exec(ctx, `
 				UPDATE invoices
@@ -191,22 +330,217 @@ func (s *Service) fulfillPrepaidOrder(ctx context.Context, pgtx pgx.Tx, p prepai
 		return nil
 	}
 
-	// 幂等优先：同 source_key 权益已存在则直接返回，绝不再顺延或改写起止时间
-	var existingStart, existingEnd time.Time
-	var existingStatus string
-	if eErr := pgtx.QueryRow(ctx, `
-		SELECT starts_at, ends_at, COALESCE(benefits->>'status', '')
-		FROM entitlements
-		WHERE workspace_id = $1 AND source_key = $2
-		FOR UPDATE
-	`, wid, sourceKey).Scan(&existingStart, &existingEnd, &existingStatus); eErr == nil {
+	// 若未找到预建账单且计划为 free（如切换会话后的孤立充值单），严禁落入 freePlanID 写权益，仅记入用户余额并审计
+	if !hasPreInv && p.PlanID == freePlanID {
+		if p.AmountMinor > 0 {
+			targetUID := resolveTopupUserID(ctx, pgtx, wid, sessRef, nil)
+			topupReason := "未匹配账单实付自动转入余额（流水 " + invRef + "）"
+			if targetUID != uuid.Nil {
+				nb, _, err := AdjustUserCreditTx(ctx, pgtx, targetUID, &wid, nil, cur, p.AmountMinor, "topup", topupReason, "system", nil)
+				if err != nil {
+					return err
+				}
+				var wsSlug string
+				_ = pgtx.QueryRow(ctx, `SELECT slug FROM workspaces WHERE id = $1`, wid).Scan(&wsSlug)
+				s.enqueueUserMailTx(ctx, pgtx, targetUID, &wid, wsSlug, "credit_adjusted", "orphan_topup:"+invRef, map[string]string{
+					"change":  formatSignedMoneyMinor(cur, p.AmountMinor),
+					"balance": formatMoneyMinor(cur, nb),
+					"reason":  topupReason,
+				})
+			}
+			facts := p.AuditFacts
+			if facts == nil {
+				facts = map[string]any{}
+			}
+			facts["provider_ref"] = invRef
+			facts["amount_minor"] = p.AmountMinor
+			facts["currency"] = cur
+			facts["orphan_payment_credited"] = true
+			_, _ = audit.Record(ctx, pgtx, audit.Entry{
+				WorkspaceID: &wid, ActorKind: "system",
+				Event: nonEmpty(p.AuditEvent, "billing.orphan_payment_credited"), ObjectKind: "workspace", ObjectID: &wid,
+				RequestID: id.NewV7().String(),
+				Facts:     facts,
+			})
+		}
+		if p.CompleteSession && sessRef != "" {
+			_, _ = pgtx.Exec(ctx, `
+				UPDATE billing_checkout_sessions
+				SET payment_intent_ref = CASE WHEN $2 <> '' THEN $2 ELSE payment_intent_ref END,
+				    invoice_ref = CASE WHEN $3 <> '' THEN $3 ELSE invoice_ref END,
+				    status = 'completed',
+				    completed_at = COALESCE(completed_at, now())
+				WHERE session_ref = $1 AND workspace_id = $4
+			`, sessRef, p.PaymentIntentRef, invRef, wid)
+		}
 		return nil
 	}
 
-	// 查询目标套餐 tier，同空间同 tier 未到期预付权益从 MAX(ends_at) 顺延；首购/已失效/跨套餐从 eventTime 起算
+	// 已作废账单或已过期会话的迟到实付：先核对「实付 + 尚未释放净抵扣余额」是否足额覆盖账单总额
+	latePaymentAfterCancel := false
+	if hasPreInv {
+		var netCreditApplied int64
+		_ = pgtx.QueryRow(ctx, `
+			SELECT COALESCE(SUM(
+				CASE WHEN kind IN ('invoice_apply', 'void_release') THEN -delta_minor ELSE 0 END
+			), 0)
+			FROM credit_ledger
+			WHERE invoice_id = $1 AND kind IN ('invoice_apply', 'void_release')
+		`, preInvID).Scan(&netCreditApplied)
+		isLate, insufficient := evaluateLatePayment(preStatus, sessStatus, p.AmountMinor, netCreditApplied, preAmount)
+		latePaymentAfterCancel = isLate
+		if isLate && insufficient {
+			lateCur := strings.ToUpper(strings.TrimSpace(nonEmpty(preCurrency, cur)))
+			lateReason := "作废/过期账单迟到付款不足额转入余额（账单 " + preInvNo + "，流水 " + invRef + "）"
+			if p.AmountMinor > 0 {
+				var alreadyCredited bool
+				_ = pgtx.QueryRow(ctx, `
+					SELECT EXISTS(
+						SELECT 1 FROM credit_ledger
+						WHERE invoice_id = $1 AND kind = 'topup' AND reason = $2
+					)
+				`, preInvID, lateReason).Scan(&alreadyCredited)
+				if !alreadyCredited {
+					targetUID := resolveTopupUserID(ctx, pgtx, wid, sessRef, decodeInvoiceItems(preItemsRaw))
+					if targetUID != uuid.Nil {
+						nb, _, err := AdjustUserCreditTx(ctx, pgtx, targetUID, &wid, &preInvID, lateCur, p.AmountMinor, "topup", lateReason, "system", nil)
+						if err != nil {
+							return err
+						}
+						var wsSlug string
+						_ = pgtx.QueryRow(ctx, `SELECT slug FROM workspaces WHERE id = $1`, wid).Scan(&wsSlug)
+						s.enqueueUserMailTx(ctx, pgtx, targetUID, &wid, wsSlug, "credit_adjusted", "late_insuff_credit:"+preInvID.String()+":"+invRef, map[string]string{
+							"change":  formatSignedMoneyMinor(lateCur, p.AmountMinor),
+							"balance": formatMoneyMinor(lateCur, nb),
+							"reason":  lateReason,
+						})
+					}
+					facts := p.AuditFacts
+					if facts == nil {
+						facts = map[string]any{}
+					}
+					facts["invoice_no"] = preInvNo
+					facts["provider_ref"] = invRef
+					facts["expected_minor"] = preAmount
+					facts["paid_minor"] = p.AmountMinor
+					facts["net_credit_applied"] = netCreditApplied
+					facts["currency"] = lateCur
+					facts["late_payment_insufficient_credited"] = true
+					_, _ = audit.Record(ctx, pgtx, audit.Entry{
+						WorkspaceID: &wid, ActorKind: "system",
+						Event: nonEmpty(p.AuditEvent, "billing.late_payment_insufficient_credited"), ObjectKind: "invoice", ObjectID: &preInvID,
+						RequestID: id.NewV7().String(),
+						Facts:     facts,
+					})
+				}
+			}
+			if sessRef != "" {
+				_, _ = pgtx.Exec(ctx, `
+					UPDATE billing_checkout_sessions
+					SET payment_intent_ref = CASE WHEN $2 <> '' THEN $2 ELSE payment_intent_ref END,
+					    invoice_ref = CASE WHEN $3 <> '' THEN $3 ELSE invoice_ref END
+					WHERE session_ref = $1 AND workspace_id = $4
+				`, sessRef, p.PaymentIntentRef, invRef, wid)
+			}
+			return nil
+		}
+	}
+
+	// 计算统一 source_key 与历史查重键集合
+	effectiveSourceKey, checkKeys := resolvePrepaidSourceKeys(preInvID, hasPreInv, sessRef, sourceKey)
+
+	// 幂等优先：同账单/同会话历史权益已存在则直接返回，绝不再顺延或改写起止时间
+	var existingID uuid.UUID
+	if eErr := pgtx.QueryRow(ctx, `
+		SELECT id
+		FROM entitlements
+		WHERE workspace_id = $1 AND source_key = ANY($2)
+		LIMIT 1
+		FOR UPDATE
+	`, wid, checkKeys).Scan(&existingID); eErr == nil {
+		return nil
+	}
+
+	// 查询目标套餐 tier（兼容从 preInv 的 items 解析 plan_id / tier / plan_tier）
+	effectivePlanID := p.PlanID
+	if hasPreInv && (effectivePlanID == uuid.Nil || effectivePlanID == freePlanID) {
+		preItems := decodeInvoiceItems(preItemsRaw)
+		if len(preItems) > 0 {
+			if pid, err := uuid.Parse(strings.TrimSpace(preItems[0].PlanID)); err == nil && pid != uuid.Nil {
+				effectivePlanID = pid
+			} else if itemTier := strings.ToLower(strings.TrimSpace(nonEmpty(preItems[0].Tier, preItems[0].PlanTier))); itemTier != "" && itemTier != "free" {
+				var resolvedID uuid.UUID
+				if err := pgtx.QueryRow(ctx, `
+					SELECT id FROM plan_versions WHERE tier = $1 ORDER BY revision DESC LIMIT 1
+				`, itemTier).Scan(&resolvedID); err == nil {
+					effectivePlanID = resolvedID
+				}
+			}
+		}
+	}
+
 	var targetTier string
-	_ = pgtx.QueryRow(ctx, `SELECT tier FROM plan_versions WHERE id = $1`, p.PlanID).Scan(&targetTier)
+	if effectivePlanID != uuid.Nil {
+		_ = pgtx.QueryRow(ctx, `SELECT tier FROM plan_versions WHERE id = $1`, effectivePlanID).Scan(&targetTier)
+	}
 	targetTier = strings.ToLower(strings.TrimSpace(targetTier))
+
+	// 无绑定付费套餐的 manual 账单：仅置 paid、完结 session、写审计与发邮件，绝不写入 free 权益也不重算 workspaces.plan_id
+	if hasPreInv && isManualWithoutPaidPlan(preInvType, targetTier) {
+		if preStatus == "unpaid" || preStatus == "overdue" || preStatus == "open" || preStatus == "cancelled" {
+			if _, err := pgtx.Exec(ctx, `
+				UPDATE invoices
+				SET status = 'paid',
+				    provider_ref = $2,
+				    payment_intent_ref = CASE WHEN $3 <> '' THEN $3 ELSE payment_intent_ref END,
+				    charge_ref = CASE WHEN $4 <> '' THEN $4 ELSE charge_ref END,
+				    paid_minor = $5,
+				    payment_method = CASE WHEN $6 <> '' THEN $6 ELSE payment_method END,
+				    paid_at = $7
+				WHERE id = $1
+			`, preInvID, invRef, p.PaymentIntentRef, p.ChargeRef, p.AmountMinor, payMethod, eventTime); err != nil {
+				return err
+			}
+		}
+		if p.CompleteSession && sessRef != "" {
+			if _, err := pgtx.Exec(ctx, `
+				UPDATE billing_checkout_sessions
+				SET payment_intent_ref = CASE WHEN $2 <> '' THEN $2 ELSE payment_intent_ref END,
+				    invoice_ref = CASE WHEN $3 <> '' THEN $3 ELSE invoice_ref END,
+				    status = 'completed',
+				    completed_at = COALESCE(completed_at, now())
+				WHERE session_ref = $1 AND workspace_id = $4
+			`, sessRef, p.PaymentIntentRef, invRef, wid); err != nil {
+				return err
+			}
+		}
+		if p.AuditEvent != "" {
+			facts := p.AuditFacts
+			if facts == nil {
+				facts = map[string]any{}
+			}
+			facts["invoice_no"] = preInvNo
+			facts["invoice_type"] = "manual"
+			facts["provider_ref"] = invRef
+			facts["amount_minor"] = p.AmountMinor
+			facts["currency"] = cur
+			if latePaymentAfterCancel {
+				facts["late_payment_after_cancel"] = true
+			}
+			_, _ = audit.Record(ctx, pgtx, audit.Entry{
+				WorkspaceID: &wid, ActorKind: "system",
+				Event: p.AuditEvent, ObjectKind: "invoice", ObjectID: &preInvID,
+				RequestID: id.NewV7().String(),
+				Facts:     facts,
+			})
+		}
+		s.enqueueOwnerBillingMail(ctx, pgtx, wid, "paid", "billing_paid_cs:"+invRef, map[string]string{
+			"amount":  formatMoneyMinor(cur, p.AmountMinor),
+			"ref":     preInvNo,
+			"expires": "详见控制台账单",
+		})
+		return nil
+	}
 
 	periodStart := eventTime
 	if targetTier != "" {
@@ -216,13 +550,13 @@ func (s *Service) fulfillPrepaidOrder(ctx context.Context, pgtx pgx.Tx, p prepai
 			FROM entitlements e
 			LEFT JOIN plan_versions pv ON pv.id::text = e.benefits->>'plan_id'
 			WHERE e.workspace_id = $1
-			  AND e.source_key <> $2
+			  AND e.source_key <> ALL($2)
 			  AND COALESCE(e.benefits->>'mode', '') = 'prepaid'
 			  AND COALESCE(e.benefits->>'status', '') NOT IN ('expired', 'refunded')
 			  AND lower(COALESCE(pv.tier, e.benefits->>'tier', '')) = $3
 			  AND e.ends_at IS NOT NULL
 			  AND e.ends_at > $4
-		`, wid, sourceKey, targetTier, eventTime).Scan(&maxEnd)
+		`, wid, checkKeys, targetTier, eventTime).Scan(&maxEnd)
 		if maxEnd != nil && maxEnd.UTC().After(periodStart) {
 			periodStart = maxEnd.UTC()
 		}
@@ -266,7 +600,7 @@ func (s *Service) fulfillPrepaidOrder(ctx context.Context, pgtx pgx.Tx, p prepai
 		mailRef = preInvNo
 	}
 	benefits, _ := json.Marshal(map[string]any{
-		"plan_id": p.PlanID.String(),
+		"plan_id": effectivePlanID.String(),
 		"tier":    targetTier,
 		"mode":    "prepaid",
 		"period":  period,
@@ -275,10 +609,9 @@ func (s *Service) fulfillPrepaidOrder(ctx context.Context, pgtx pgx.Tx, p prepai
 		INSERT INTO entitlements (id, workspace_id, source_key, benefits, starts_at, ends_at)
 		VALUES ($1,$2,$3,$4,$5,$6)
 		ON CONFLICT (workspace_id, source_key) DO NOTHING
-	`, id.NewV7(), wid, sourceKey, benefits, periodStart, periodEnd); err != nil {
+	`, id.NewV7(), wid, effectiveSourceKey, benefits, periodStart, periodEnd); err != nil {
 		return err
 	}
-	freePlanID := uuid.MustParse(freePlanIDStr)
 	nextPlanID, err := recomputeWorkspacePlan(ctx, pgtx, wid, freePlanID, eventTime)
 	if err != nil {
 		return err

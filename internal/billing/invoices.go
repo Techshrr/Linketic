@@ -24,18 +24,78 @@ import (
 	"github.com/linketic/linketic/internal/settings"
 )
 
-// InvoiceItem 表示账单行项目明细（同时承载可选履约元数据，供免单与手动入账复用）。
+// InvoiceItem 表示账单行项目明细（同时承载可选履约元数据，兼容后台 plan_tier/quantity/unit_price_minor 字段）。
 type InvoiceItem struct {
-	Description string `json:"description"`
-	Kind        string `json:"kind,omitempty"`    // plan | topup | manual
-	PlanID      string `json:"plan_id,omitempty"` // plan 履约用
-	Tier        string `json:"tier,omitempty"`
-	Period      string `json:"period,omitempty"` // month | year
-	Mode        string `json:"mode,omitempty"`   // prepaid | recurring
-	UserID      string `json:"user_id,omitempty"`
-	Qty         int    `json:"qty"`
-	UnitMinor   int64  `json:"unit_minor"`
-	AmountMinor int64  `json:"amount_minor"`
+	Description    string `json:"description"`
+	Kind           string `json:"kind,omitempty"`    // plan | topup | manual
+	PlanID         string `json:"plan_id,omitempty"` // plan 履约用
+	Tier           string `json:"tier,omitempty"`
+	PlanTier       string `json:"plan_tier,omitempty"`
+	Period         string `json:"period,omitempty"` // month | year
+	Mode           string `json:"mode,omitempty"`   // prepaid | recurring
+	UserID         string `json:"user_id,omitempty"`
+	Qty            int    `json:"qty"`
+	Quantity       int    `json:"quantity,omitempty"`
+	UnitMinor      int64  `json:"unit_minor"`
+	UnitPriceMinor int64  `json:"unit_price_minor,omitempty"`
+	AmountMinor    int64  `json:"amount_minor"`
+}
+
+// UnmarshalJSON 兼容 tier/plan_tier、qty/quantity 与 unit_minor/unit_price_minor 两种字段命名。
+func (it *InvoiceItem) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Description    string `json:"description"`
+		Kind           string `json:"kind"`
+		PlanID         string `json:"plan_id"`
+		Tier           string `json:"tier"`
+		PlanTier       string `json:"plan_tier"`
+		Period         string `json:"period"`
+		Mode           string `json:"mode"`
+		UserID         string `json:"user_id"`
+		Qty            int    `json:"qty"`
+		Quantity       int    `json:"quantity"`
+		UnitMinor      int64  `json:"unit_minor"`
+		UnitPriceMinor int64  `json:"unit_price_minor"`
+		AmountMinor    int64  `json:"amount_minor"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	tier := strings.ToLower(strings.TrimSpace(raw.Tier))
+	if tier == "" {
+		tier = strings.ToLower(strings.TrimSpace(raw.PlanTier))
+	}
+	qty := raw.Qty
+	if qty <= 0 {
+		qty = raw.Quantity
+	}
+	if qty <= 0 {
+		qty = 1
+	}
+	unit := raw.UnitMinor
+	if unit == 0 && raw.UnitPriceMinor > 0 {
+		unit = raw.UnitPriceMinor
+	}
+	amt := raw.AmountMinor
+	if amt == 0 && unit > 0 {
+		amt = unit * int64(qty)
+	}
+	*it = InvoiceItem{
+		Description:    raw.Description,
+		Kind:           strings.ToLower(strings.TrimSpace(raw.Kind)),
+		PlanID:         strings.TrimSpace(raw.PlanID),
+		Tier:           tier,
+		PlanTier:       tier,
+		Period:         strings.ToLower(strings.TrimSpace(raw.Period)),
+		Mode:           strings.ToLower(strings.TrimSpace(raw.Mode)),
+		UserID:         strings.TrimSpace(raw.UserID),
+		Qty:            qty,
+		Quantity:       raw.Quantity,
+		UnitMinor:      unit,
+		UnitPriceMinor: raw.UnitPriceMinor,
+		AmountMinor:    amt,
+	}
+	return nil
 }
 
 // InvoiceRefundDTO 表示账单收据内附带的退款明细。
@@ -45,6 +105,7 @@ type InvoiceRefundDTO struct {
 	ProviderRef string `json:"provider_ref,omitempty"`
 	Reason      string `json:"reason"`
 	Status      string `json:"status"`
+	Destination string `json:"destination"`
 	CreatedAt   string `json:"created_at"`
 }
 
@@ -401,7 +462,7 @@ func (s *Service) HandleGetInvoiceReceipt(w http.ResponseWriter, r *http.Request
 
 	refunds := make([]InvoiceRefundDTO, 0)
 	if rRows, rErr := s.Pool.Query(r.Context(), `
-		SELECT id, amount_minor, COALESCE(provider_ref, ''), reason, status, created_at
+		SELECT id, amount_minor, COALESCE(provider_ref, ''), reason, status, COALESCE(destination, 'original'), created_at
 		FROM refunds
 		WHERE invoice_id = $1
 		ORDER BY created_at ASC
@@ -409,15 +470,16 @@ func (s *Service) HandleGetInvoiceReceipt(w http.ResponseWriter, r *http.Request
 		for rRows.Next() {
 			var rid uuid.UUID
 			var rAmt int64
-			var rRef, rReason, rStatus string
+			var rRef, rReason, rStatus, rDest string
 			var rAt time.Time
-			if rRows.Scan(&rid, &rAmt, &rRef, &rReason, &rStatus, &rAt) == nil {
+			if rRows.Scan(&rid, &rAmt, &rRef, &rReason, &rStatus, &rDest, &rAt) == nil {
 				refunds = append(refunds, InvoiceRefundDTO{
 					ID:          rid.String(),
 					AmountMinor: rAmt,
 					ProviderRef: rRef,
 					Reason:      rReason,
 					Status:      rStatus,
+					Destination: rDest,
 					CreatedAt:   rAt.UTC().Format(time.RFC3339),
 				})
 			}
@@ -607,6 +669,13 @@ func (s *Service) HandlePayInvoice(w http.ResponseWriter, r *http.Request) {
 			`, invID, appliedNow, now); err != nil {
 				return err
 			}
+			_, _ = pgtx.Exec(r.Context(), `
+				UPDATE billing_checkout_sessions
+				SET status = 'expired'
+				WHERE workspace_id = $1
+				  AND status = 'open'
+				  AND (invoice_id = $2 OR session_ref = (SELECT checkout_session_ref FROM invoices WHERE id = $2))
+			`, wid, invID)
 			if err := FulfillInvoicePlanTx(r.Context(), pgtx, invID, now, s.Cipher, s.Config.AppOrigin); err != nil {
 				return err
 			}
@@ -710,6 +779,8 @@ func (s *Service) HandlePayInvoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var settledInline bool
+	var settledAppliedTotal int64
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		if err := tx.Acquire(r.Context(), pgtx, tx.LockSet{Workspaces: []uuid.UUID{wid}}); err != nil {
 			return err
@@ -725,9 +796,74 @@ func (s *Service) HandlePayInvoice(w http.ResponseWriter, r *http.Request) {
 		if curSt != "unpaid" && curSt != "overdue" {
 			return errors.New("invoice_not_payable")
 		}
-		// S3：防止并发抵扣导致 credit_applied_minor > amount_minor
-		if partialApply > 0 && curApplied+partialApply > curAmt {
-			return ErrInsufficientCredit
+		// 若事务内发现部分抵扣加上既有抵扣已可全额结清，直接原地完结履约，绝不再返外部支付单导致用户多付
+		if partialApply > 0 && curApplied+partialApply >= curAmt {
+			applyNow := curAmt - curApplied
+			if applyNow < 0 {
+				applyNow = 0
+			}
+			var newBal int64
+			if applyNow > 0 {
+				nb, _, err := AdjustUserCreditTx(r.Context(), pgtx, p.UserID, &wid, &invID, cur, -applyNow, "invoice_apply", "抵扣账单 "+invNo, "user", &p.UserID)
+				if err != nil {
+					return err
+				}
+				newBal = nb
+			}
+			if _, err := pgtx.Exec(r.Context(), `
+				UPDATE invoices
+				SET status = 'paid',
+				    credit_applied_minor = credit_applied_minor + $2,
+				    paid_minor = 0,
+				    payment_method = 'credit',
+				    paid_at = $3
+				WHERE id = $1
+			`, invID, applyNow, now); err != nil {
+				return err
+			}
+			_, _ = pgtx.Exec(r.Context(), `
+				UPDATE billing_checkout_sessions
+				SET status = 'expired'
+				WHERE workspace_id = $1
+				  AND status = 'open'
+				  AND (invoice_id = $2 OR session_ref = (SELECT checkout_session_ref FROM invoices WHERE id = $2))
+			`, wid, invID)
+			if err := FulfillInvoicePlanTx(r.Context(), pgtx, invID, now, s.Cipher, s.Config.AppOrigin); err != nil {
+				return err
+			}
+			var periodEnd time.Time
+			_ = pgtx.QueryRow(r.Context(), `
+				SELECT ends_at FROM entitlements WHERE workspace_id = $1 AND source_key = $2
+			`, wid, "inv:"+invID.String()).Scan(&periodEnd)
+			expStr := periodEnd.UTC().Format("2006-01-02")
+			if periodEnd.IsZero() {
+				expStr = now.AddDate(0, 1, 0).Format("2006-01-02")
+			}
+			s.enqueueOwnerBillingMail(r.Context(), pgtx, wid, "paid", "billing_paid_credit:"+invID.String(), map[string]string{
+				"amount":  formatMoneyMinor(cur, curAmt),
+				"ref":     invNo,
+				"expires": expStr,
+			})
+			if applyNow > 0 {
+				s.enqueueUserMailTx(r.Context(), pgtx, p.UserID, &wid, wsSlug, "credit_adjusted", "credit_apply:"+invID.String(), map[string]string{
+					"change":  formatSignedMoneyMinor(cur, -applyNow),
+					"balance": formatMoneyMinor(cur, newBal),
+					"reason":  "支付账单 " + invNo,
+				})
+			}
+			payReqID := logx.RequestIDFromContext(r.Context())
+			if payReqID == "" {
+				payReqID = "inv_pay_credit:" + invID.String()
+			}
+			_, _ = audit.Record(r.Context(), pgtx, audit.Entry{
+				WorkspaceID: &wid, ActorKind: "user", ActorID: &p.UserID,
+				Event: "billing.invoice_paid_by_credit", ObjectKind: "invoice", ObjectID: &invID,
+				RequestID: payReqID,
+				Facts:     map[string]any{"invoice_no": invNo, "credit_applied_minor": applyNow, "settled_inline": true},
+			})
+			settledInline = true
+			settledAppliedTotal = curApplied + applyNow
+			return nil
 		}
 		var newBal int64
 		if partialApply > 0 {
@@ -740,7 +876,9 @@ func (s *Service) HandlePayInvoice(w http.ResponseWriter, r *http.Request) {
 		_, _ = pgtx.Exec(r.Context(), `
 			UPDATE billing_checkout_sessions
 			SET status = 'expired'
-			WHERE workspace_id = $1 AND session_ref = (SELECT checkout_session_ref FROM invoices WHERE id = $2) AND status = 'open'
+			WHERE workspace_id = $1
+			  AND status = 'open'
+			  AND (invoice_id = $2 OR session_ref = (SELECT checkout_session_ref FROM invoices WHERE id = $2))
 		`, wid, invID)
 		if _, err := pgtx.Exec(r.Context(), `
 			UPDATE invoices
@@ -753,10 +891,10 @@ func (s *Service) HandlePayInvoice(w http.ResponseWriter, r *http.Request) {
 		}
 		if _, err := pgtx.Exec(r.Context(), `
 			INSERT INTO billing_checkout_sessions (
-				id, workspace_id, plan_id, provider, session_ref, mode, period, currency, method, amount_minor, code_url, status, created_by
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'open',$12)
+				id, workspace_id, plan_id, invoice_id, provider, session_ref, mode, period, currency, method, amount_minor, code_url, status, created_by
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'open',$13)
 			ON CONFLICT (session_ref) DO NOTHING
-		`, id.NewV7(), wid, planID, payRes.Provider, payRes.SessionRef, mode, period, cur, method, payableMinor, payRes.QRCodeURL, p.UserID); err != nil {
+		`, id.NewV7(), wid, planID, invID, payRes.Provider, payRes.SessionRef, mode, period, cur, method, payableMinor, payRes.QRCodeURL, p.UserID); err != nil {
 			return err
 		}
 		if partialApply > 0 {
@@ -778,6 +916,18 @@ func (s *Service) HandlePayInvoice(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		httpapi.WriteInternal(w, r)
+		return
+	}
+	if settledInline {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{
+			"invoice_id":           invID.String(),
+			"invoice_no":           invNo,
+			"paid_by_credit":       true,
+			"credit_applied_minor": settledAppliedTotal,
+			"amount_minor":         amount,
+			"payable_minor":        0,
+			"currency":             cur,
+		})
 		return
 	}
 
@@ -1109,6 +1259,17 @@ func FulfillInvoicePlanTx(ctx context.Context, pgtx pgx.Tx, invID uuid.UUID, eve
 		if pid, err := uuid.Parse(strings.TrimSpace(items[0].PlanID)); err == nil {
 			planID = pid
 		}
+		if planID == uuid.Nil {
+			itemTier := strings.ToLower(strings.TrimSpace(nonEmptyStr(items[0].Tier, items[0].PlanTier)))
+			if itemTier != "" {
+				var resolvedID uuid.UUID
+				if err := pgtx.QueryRow(ctx, `
+					SELECT id FROM plan_versions WHERE tier = $1 ORDER BY revision DESC LIMIT 1
+				`, itemTier).Scan(&resolvedID); err == nil {
+					planID = resolvedID
+				}
+			}
+		}
 		if items[0].Period == "year" {
 			period = "year"
 		}
@@ -1119,10 +1280,18 @@ func FulfillInvoicePlanTx(ctx context.Context, pgtx pgx.Tx, invID uuid.UUID, eve
 	}
 
 	sourceKey := "inv:" + invID.String()
+	checkKeys := []string{
+		sourceKey,
+		"invoice_waive:" + invID.String(),
+		"invoice_mark_paid:" + invID.String(),
+	}
+	if sessRef != "" {
+		checkKeys = append(checkKeys, "cs:"+sessRef, "stripe:cs:"+sessRef, "alipay:cs:"+sessRef, "wechat:cs:"+sessRef)
+	}
 	var exists bool
 	_ = pgtx.QueryRow(ctx, `
-		SELECT EXISTS(SELECT 1 FROM entitlements WHERE workspace_id = $1 AND source_key = $2)
-	`, wid, sourceKey).Scan(&exists)
+		SELECT EXISTS(SELECT 1 FROM entitlements WHERE workspace_id = $1 AND source_key = ANY($2))
+	`, wid, checkKeys).Scan(&exists)
 	if exists {
 		return nil
 	}

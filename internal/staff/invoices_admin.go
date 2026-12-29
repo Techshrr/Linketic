@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/messaging"
@@ -23,13 +25,20 @@ import (
 	"github.com/linketic/linketic/internal/platform/tx"
 )
 
+// maxStaffInvoiceAmountMinor 限制后台单张人工账单金额上限（1 亿元，单位：分）。
+const maxStaffInvoiceAmountMinor int64 = 10_000_000_00
+
 // invoiceLineItem 表示后台账单明细行，反序列化时兼容 billing.InvoiceItem 的 qty/unit_minor/tier 字段。
 type invoiceLineItem struct {
 	Description    string `json:"description"`
 	Quantity       int64  `json:"quantity"`
+	Qty            int64  `json:"qty,omitempty"`
 	UnitPriceMinor int64  `json:"unit_price_minor"`
+	UnitMinor      int64  `json:"unit_minor,omitempty"`
 	AmountMinor    int64  `json:"amount_minor"`
+	PlanID         string `json:"plan_id,omitempty"`
 	PlanTier       string `json:"plan_tier,omitempty"`
+	Tier           string `json:"tier,omitempty"`
 	Period         string `json:"period,omitempty"`
 	Kind           string `json:"kind,omitempty"`
 }
@@ -42,6 +51,7 @@ func (it *invoiceLineItem) UnmarshalJSON(data []byte) error {
 		UnitPriceMinor int64  `json:"unit_price_minor"`
 		UnitMinor      int64  `json:"unit_minor"`
 		AmountMinor    int64  `json:"amount_minor"`
+		PlanID         string `json:"plan_id"`
 		PlanTier       string `json:"plan_tier"`
 		Tier           string `json:"tier"`
 		Period         string `json:"period"`
@@ -63,6 +73,9 @@ func (it *invoiceLineItem) UnmarshalJSON(data []byte) error {
 	}
 	amt := raw.AmountMinor
 	if amt == 0 && unit > 0 {
+		if qty > 0 && unit > math.MaxInt64/qty {
+			return errors.New("明细金额溢出")
+		}
 		amt = unit * qty
 	}
 	if unit == 0 && amt > 0 && qty > 0 {
@@ -77,6 +90,7 @@ func (it *invoiceLineItem) UnmarshalJSON(data []byte) error {
 		Quantity:       qty,
 		UnitPriceMinor: unit,
 		AmountMinor:    amt,
+		PlanID:         strings.TrimSpace(raw.PlanID),
 		PlanTier:       tier,
 		Period:         strings.ToLower(strings.TrimSpace(raw.Period)),
 		Kind:           strings.ToLower(strings.TrimSpace(raw.Kind)),
@@ -202,7 +216,7 @@ func (s *Service) loadInvoiceRefundsMap(ctx context.Context, invIDs []uuid.UUID)
 		return res
 	}
 	rows, err := s.Pool.Query(ctx, `
-		SELECT id, invoice_id, amount_minor, COALESCE(provider_ref,''), reason, status, created_at
+		SELECT id, invoice_id, amount_minor, COALESCE(provider_ref,''), reason, status, COALESCE(destination,'original'), created_at
 		FROM refunds
 		WHERE invoice_id = ANY($1)
 		ORDER BY created_at DESC
@@ -214,15 +228,16 @@ func (s *Service) loadInvoiceRefundsMap(ctx context.Context, invIDs []uuid.UUID)
 	for rows.Next() {
 		var rid, invID uuid.UUID
 		var amt int64
-		var pref, reason, st string
+		var pref, reason, st, dest string
 		var ts time.Time
-		if rows.Scan(&rid, &invID, &amt, &pref, &reason, &st, &ts) == nil {
+		if rows.Scan(&rid, &invID, &amt, &pref, &reason, &st, &dest, &ts) == nil {
 			res[invID] = append(res[invID], map[string]any{
 				"id":           rid.String(),
 				"amount_minor": amt,
 				"provider_ref": pref,
 				"reason":       reason,
 				"status":       st,
+				"destination":  dest,
 				"created_at":   ts.UTC().Format(time.RFC3339),
 			})
 		}
@@ -261,8 +276,18 @@ func (s *Service) HandleListInvoices(w http.ResponseWriter, r *http.Request) {
 		ph := addArg("%" + strings.ToLower(kw) + "%")
 		conds = append(conds, fmt.Sprintf("(LOWER(i.invoice_no) LIKE %s OR LOWER(i.provider_ref) LIKE %s OR LOWER(w.slug) LIKE %s OR LOWER(w.name) LIKE %s OR LOWER(COALESCE(ue.address,'')) LIKE %s)", ph, ph, ph, ph, ph))
 	}
+	if curStr := strings.TrimSpace(q.Get("cursor")); curStr != "" {
+		ct, cid, ok := decodeTimeIDCursor(curStr)
+		if !ok {
+			httpapi.WriteBadRequest(w, r, "分页游标（cursor）无效。", map[string]string{"cursor": "格式无效"})
+			return
+		}
+		phT := addArg(ct)
+		phID := addArg(cid)
+		conds = append(conds, fmt.Sprintf("(i.created_at, i.id) < (%s, %s)", phT, phID))
+	}
 	limit := parsePageLimit(r)
-	limitPH := addArg(limit)
+	limitPH := addArg(limit + 1)
 
 	sqlStr := fmt.Sprintf(`
 		SELECT i.id, i.invoice_no, i.invoice_type, i.workspace_id, w.slug, w.name,
@@ -322,6 +347,13 @@ func (s *Service) HandleListInvoices(w http.ResponseWriter, r *http.Request) {
 			invIDs = append(invIDs, it.id)
 		}
 	}
+	var nextCursor any
+	if len(list) > limit {
+		list = list[:limit]
+		last := list[len(list)-1]
+		nextCursor = encodeTimeIDCursor(last.createdAt, last.id)
+	}
+	invIDs = invIDs[:len(list)]
 	refundsMap := s.loadInvoiceRefundsMap(r.Context(), invIDs)
 	items := make([]map[string]any, 0, len(list))
 	for _, it := range list {
@@ -333,7 +365,7 @@ func (s *Service) HandleListInvoices(w http.ResponseWriter, r *http.Request) {
 			it.dueAt, it.paidAt, it.cancelledAt, it.createdAt, refundsMap[it.id],
 		))
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nextCursor})
 }
 
 // HandleGetInvoice 处理 GET /api/v1/staff/invoices/{id}（finance / super_admin）。
@@ -454,25 +486,47 @@ func (s *Service) HandleCreateStaffInvoice(w http.ResponseWriter, r *http.Reques
 		if qty <= 0 {
 			qty = 1
 		}
-		amt := raw.AmountMinor
+		if qty > 1_000_000 {
+			httpapi.WriteBadRequest(w, r, fmt.Sprintf("第 %d 项明细数量超出上限。", i+1), nil)
+			return
+		}
 		unit := raw.UnitPriceMinor
+		amt := raw.AmountMinor
+		if unit < 0 || amt < 0 {
+			httpapi.WriteBadRequest(w, r, fmt.Sprintf("第 %d 项明细金额不能为负数。", i+1), nil)
+			return
+		}
 		if amt == 0 && unit > 0 {
+			if unit > math.MaxInt64/qty {
+				httpapi.WriteBadRequest(w, r, fmt.Sprintf("第 %d 项明细金额溢出。", i+1), nil)
+				return
+			}
 			amt = unit * qty
 		}
-		if unit == 0 && amt > 0 {
+		if unit == 0 && amt > 0 && qty > 0 {
 			unit = amt / qty
 		}
 		if amt <= 0 {
 			httpapi.WriteBadRequest(w, r, fmt.Sprintf("第 %d 项明细金额必须大于 0。", i+1), nil)
 			return
 		}
+		if subtotal > math.MaxInt64-amt || subtotal+amt > maxStaffInvoiceAmountMinor {
+			httpapi.WriteBadRequest(w, r, "单张账单总额超出上限（最高 10,000,000.00）。", nil)
+			return
+		}
 		subtotal += amt
+		tier := strings.ToLower(strings.TrimSpace(raw.PlanTier))
+		planIDStr := strings.TrimSpace(raw.PlanID)
 		cleanItems = append(cleanItems, invoiceLineItem{
 			Description:    desc,
 			Quantity:       qty,
+			Qty:            qty,
 			UnitPriceMinor: unit,
+			UnitMinor:      unit,
 			AmountMinor:    amt,
-			PlanTier:       strings.ToLower(strings.TrimSpace(raw.PlanTier)),
+			PlanID:         planIDStr,
+			PlanTier:       tier,
+			Tier:           tier,
 			Period:         strings.ToLower(strings.TrimSpace(raw.Period)),
 			Kind:           strings.ToLower(strings.TrimSpace(raw.Kind)),
 		})
@@ -488,16 +542,32 @@ func (s *Service) HandleCreateStaffInvoice(w http.ResponseWriter, r *http.Reques
 	now := time.Now().UTC()
 	dueAt := now.Add(time.Duration(dueDays) * 24 * time.Hour)
 	notes := strings.TrimSpace(input.Notes)
-	itemsBytes, _ := json.Marshal(cleanItems)
 
 	invID := id.NewV7()
 	var invNo, wsSlug, wsName string
+	var itemsBytes []byte
 	providerRef := "manual_" + invID.String()
 
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		if err := pgtx.QueryRow(r.Context(), `SELECT slug, name FROM workspaces WHERE id = $1`, wsID).Scan(&wsSlug, &wsName); err != nil {
 			return err
 		}
+		for i := range cleanItems {
+			if cleanItems[i].PlanTier != "" {
+				var pid uuid.UUID
+				if err := pgtx.QueryRow(r.Context(), `
+					SELECT id FROM plan_versions WHERE tier = $1 ORDER BY revision DESC LIMIT 1
+				`, cleanItems[i].PlanTier).Scan(&pid); err != nil {
+					if errors.Is(err, pgx.ErrNoRows) {
+						return errPlanTierNotFound
+					}
+					return err
+				}
+				cleanItems[i].PlanID = pid.String()
+				cleanItems[i].Tier = cleanItems[i].PlanTier
+			}
+		}
+		itemsBytes, _ = json.Marshal(cleanItems)
 		var err error
 		invNo, err = s.nextInvoiceNumberTx(r.Context(), pgtx, now)
 		if err != nil {
@@ -548,6 +618,10 @@ func (s *Service) HandleCreateStaffInvoice(w http.ResponseWriter, r *http.Reques
 			httpapi.WriteNotFound(w, r)
 			return
 		}
+		if errors.Is(txErr, errPlanTierNotFound) {
+			httpapi.WriteBadRequest(w, r, "账单明细中的套餐档位（plan_tier）不存在。", map[string]string{"items": "plan_tier 无效"})
+			return
+		}
 		httpapi.WriteInternal(w, r)
 		return
 	}
@@ -567,20 +641,41 @@ type invoiceActionInput struct {
 	ProviderRef   string `json:"provider_ref,omitempty"`
 }
 
-func (s *Service) fulfillPlanFromItemsTx(ctx context.Context, pgtx pgx.Tx, wsID uuid.UUID, items []invoiceLineItem, sourceKey string, actorStaffID *uuid.UUID, reason string) error {
+func (s *Service) fulfillPlanFromItemsTx(ctx context.Context, pgtx pgx.Tx, wsID, invID uuid.UUID, items []invoiceLineItem, actorStaffID *uuid.UUID, reason string) error {
+	sourceKey := "inv:" + invID.String()
+	checkKeys := []string{
+		sourceKey,
+		"invoice_waive:" + invID.String(),
+		"invoice_mark_paid:" + invID.String(),
+	}
+	var alreadyExists bool
+	_ = pgtx.QueryRow(ctx, `
+		SELECT EXISTS(SELECT 1 FROM entitlements WHERE workspace_id = $1 AND source_key = ANY($2))
+	`, wsID, checkKeys).Scan(&alreadyExists)
+	if alreadyExists {
+		return nil
+	}
 	for _, it := range items {
 		tier := strings.ToLower(strings.TrimSpace(it.PlanTier))
 		if tier == "" {
+			tier = strings.ToLower(strings.TrimSpace(it.Tier))
+		}
+		if tier == "" {
 			continue
 		}
-		var base time.Time
 		now := time.Now().UTC()
-		base = now
+		base := now
 		var curMax *time.Time
 		_ = pgtx.QueryRow(ctx, `
-			SELECT MAX(ends_at) FROM entitlements
-			WHERE workspace_id = $1 AND ends_at IS NOT NULL AND ends_at > now()
-		`, wsID).Scan(&curMax)
+			SELECT MAX(e.ends_at)
+			FROM entitlements e
+			LEFT JOIN plan_versions pv ON pv.id::text = e.benefits->>'plan_id'
+			WHERE e.workspace_id = $1
+			  AND lower(COALESCE(pv.tier, e.benefits->>'tier', '')) = $2
+			  AND COALESCE(e.benefits->>'status', '') NOT IN ('expired', 'refunded')
+			  AND e.ends_at IS NOT NULL
+			  AND e.ends_at > now()
+		`, wsID, tier).Scan(&curMax)
 		if curMax != nil && curMax.After(base) {
 			base = *curMax
 		}
@@ -594,6 +689,29 @@ func (s *Service) fulfillPlanFromItemsTx(ctx context.Context, pgtx pgx.Tx, wsID 
 		return nil
 	}
 	return nil
+}
+
+// findInvoiceCreditPayerTx 优先按 credit_ledger(invoice_apply) 定位原扣款人，查不到再回退空间 owner。
+func findInvoiceCreditPayerTx(ctx context.Context, pgtx pgx.Tx, invID, wsID uuid.UUID) (uuid.UUID, error) {
+	var payerID uuid.UUID
+	err := pgtx.QueryRow(ctx, `
+		SELECT user_id FROM credit_ledger
+		WHERE invoice_id = $1 AND kind = 'invoice_apply'
+		ORDER BY created_at DESC LIMIT 1
+	`, invID).Scan(&payerID)
+	if err == nil {
+		return payerID, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, err
+	}
+	err = pgtx.QueryRow(ctx, `
+		SELECT user_id FROM members WHERE workspace_id = $1 AND role = 'owner' LIMIT 1
+	`, wsID).Scan(&payerID)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return payerID, nil
 }
 
 // HandleActInvoice 处理 POST /api/v1/staff/invoices/{id}/actions。
@@ -632,9 +750,18 @@ func (s *Service) HandleActInvoice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	errInvalidState := errors.New("invoice_invalid_state")
+	errProviderRefConflict := errors.New("provider_ref_conflict")
+	errRefundEmailUnsupported := errors.New("refund_email_unsupported")
 	var finalState, invNo string
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		// 固定锁序：先锁 workspaces，再 FOR UPDATE 锁 invoices，避免与计费回调死锁
 		var wsID uuid.UUID
+		if err := pgtx.QueryRow(r.Context(), `SELECT workspace_id FROM invoices WHERE id = $1`, invID).Scan(&wsID); err != nil {
+			return err
+		}
+		if err := tx.Acquire(r.Context(), pgtx, tx.LockSet{Workspaces: []uuid.UUID{wsID}}); err != nil {
+			return err
+		}
 		var invType, cur, status, pm, pref, waiveReason, sessRef string
 		var amount, creditApplied int64
 		var itemsBytes []byte
@@ -664,7 +791,7 @@ func (s *Service) HandleActInvoice(w http.ResponseWriter, r *http.Request) {
 			`, invID, p.StaffID, reason, now); err != nil {
 				return err
 			}
-			// S2：免单时若曾预扣客户余额，幂等退回（避免吞掉客户已抵扣金额）
+			// S2：免单时若曾预扣客户余额，幂等退回给原扣款人（避免吞掉客户已抵扣金额）
 			var waivedReleased int64
 			if creditApplied > 0 {
 				var alreadyReleased bool
@@ -672,14 +799,17 @@ func (s *Service) HandleActInvoice(w http.ResponseWriter, r *http.Request) {
 					SELECT EXISTS(SELECT 1 FROM credit_ledger WHERE invoice_id = $1 AND kind = 'void_release')
 				`, invID).Scan(&alreadyReleased)
 				if !alreadyReleased {
-					var ownerID uuid.UUID
-					if err := pgtx.QueryRow(r.Context(), `SELECT user_id FROM members WHERE workspace_id = $1 AND role = 'owner' LIMIT 1`, wsID).Scan(&ownerID); err == nil {
-						bal, lid, err := adjustUserCreditTx(r.Context(), pgtx, ownerID, &wsID, &invID, cur, creditApplied, "void_release", "账单 "+invNo+" 免单退回预扣余额", "staff", &p.StaffID)
+					payerID, err := findInvoiceCreditPayerTx(r.Context(), pgtx, invID, wsID)
+					if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+						return err
+					}
+					if err == nil {
+						bal, lid, err := adjustUserCreditTx(r.Context(), pgtx, payerID, &wsID, &invID, cur, creditApplied, "void_release", "账单 "+invNo+" 免单退回预扣余额", "staff", &p.StaffID)
 						if err != nil {
 							return err
 						}
 						waivedReleased = creditApplied
-						s.enqueueCreditAdjustedMail(r.Context(), pgtx, ownerID, &wsID, "inv_waive_release:"+lid.String(), cur, creditApplied, bal, "账单 "+invNo+" 免单退回抵扣余额")
+						s.enqueueCreditAdjustedMail(r.Context(), pgtx, payerID, &wsID, "inv_waive_release:"+lid.String(), cur, creditApplied, bal, "账单 "+invNo+" 免单退回抵扣余额")
 					}
 				}
 			}
@@ -690,7 +820,7 @@ func (s *Service) HandleActInvoice(w http.ResponseWriter, r *http.Request) {
 				`, sessRef, wsID)
 			}
 			if invType == "plan" {
-				if err := s.fulfillPlanFromItemsTx(r.Context(), pgtx, wsID, items, "invoice_waive:"+invID.String(), &p.StaffID, reason); err != nil && !errors.Is(err, errPlanTierNotFound) {
+				if err := s.fulfillPlanFromItemsTx(r.Context(), pgtx, wsID, invID, items, &p.StaffID, reason); err != nil && !errors.Is(err, errPlanTierNotFound) {
 					return err
 				}
 			}
@@ -737,6 +867,10 @@ func (s *Service) HandleActInvoice(w http.ResponseWriter, r *http.Request) {
 				SET status = 'paid', paid_minor = $5, payment_method = $2, provider_ref = $3, paid_at = $4
 				WHERE id = $1
 			`, invID, newPM, newRef, now, cashPaid); err != nil {
+				var pgErr *pgconn.PgError
+				if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+					return errProviderRefConflict
+				}
 				return err
 			}
 			if sessRef != "" {
@@ -748,7 +882,7 @@ func (s *Service) HandleActInvoice(w http.ResponseWriter, r *http.Request) {
 			}
 			expLabel := "已入账生效"
 			if invType == "plan" {
-				if err := s.fulfillPlanFromItemsTx(r.Context(), pgtx, wsID, items, "invoice_mark_paid:"+invID.String(), &p.StaffID, reason); err != nil && !errors.Is(err, errPlanTierNotFound) {
+				if err := s.fulfillPlanFromItemsTx(r.Context(), pgtx, wsID, invID, items, &p.StaffID, reason); err != nil && !errors.Is(err, errPlanTierNotFound) {
 					return err
 				}
 				var curMax *time.Time
@@ -816,14 +950,17 @@ func (s *Service) HandleActInvoice(w http.ResponseWriter, r *http.Request) {
 					SELECT EXISTS(SELECT 1 FROM credit_ledger WHERE invoice_id = $1 AND kind = 'void_release')
 				`, invID).Scan(&alreadyReleased)
 				if !alreadyReleased {
-					var ownerID uuid.UUID
-					if err := pgtx.QueryRow(r.Context(), `SELECT user_id FROM members WHERE workspace_id = $1 AND role = 'owner' LIMIT 1`, wsID).Scan(&ownerID); err == nil {
-						bal, lid, err := adjustUserCreditTx(r.Context(), pgtx, ownerID, &wsID, &invID, cur, creditApplied, "void_release", "账单 "+invNo+" 作废退回预扣余额", "staff", &p.StaffID)
+					payerID, err := findInvoiceCreditPayerTx(r.Context(), pgtx, invID, wsID)
+					if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+						return err
+					}
+					if err == nil {
+						bal, lid, err := adjustUserCreditTx(r.Context(), pgtx, payerID, &wsID, &invID, cur, creditApplied, "void_release", "账单 "+invNo+" 作废退回预扣余额", "staff", &p.StaffID)
 						if err != nil {
 							return err
 						}
 						releasedAmt = creditApplied
-						s.enqueueCreditAdjustedMail(r.Context(), pgtx, ownerID, &wsID, "inv_cancel_release:"+lid.String(), cur, creditApplied, bal, "账单 "+invNo+" 作废退回抵扣余额")
+						s.enqueueCreditAdjustedMail(r.Context(), pgtx, payerID, &wsID, "inv_cancel_release:"+lid.String(), cur, creditApplied, bal, "账单 "+invNo+" 作废退回抵扣余额")
 					}
 				}
 			}
@@ -860,9 +997,21 @@ func (s *Service) HandleActInvoice(w http.ResponseWriter, r *http.Request) {
 				case "overdue":
 					tplKey = "invoice_overdue"
 					vars = map[string]string{"invoice_no": invNo, "amount": formatCurrencyMinor(cur, amount), "due_date": dueLabel}
-				case "paid", "partially_refunded":
+				case "paid":
 					tplKey = "paid"
 					vars = map[string]string{"amount": formatCurrencyMinor(cur, amount), "expires": "详见控制台账单", "ref": invNo}
+				case "refunded", "partially_refunded":
+					var origRefundAmt int64
+					_ = pgtx.QueryRow(r.Context(), `
+						SELECT COALESCE(SUM(amount_minor), 0)
+						FROM refunds
+						WHERE invoice_id = $1 AND status = 'succeeded' AND COALESCE(destination, 'original') = 'original'
+					`, invID).Scan(&origRefundAmt)
+					if origRefundAmt <= 0 {
+						return errRefundEmailUnsupported
+					}
+					tplKey = "refunded"
+					vars = map[string]string{"amount": formatCurrencyMinor(cur, origRefundAmt), "ref": invNo}
 				case "waived":
 					tplKey = "invoice_waived"
 					vars = map[string]string{"invoice_no": invNo, "summary": summary, "reason": nonEmptyStr(waiveReason, "管理员豁免")}
@@ -880,6 +1029,8 @@ func (s *Service) HandleActInvoice(w http.ResponseWriter, r *http.Request) {
 					ActionURL:   billingURL,
 					Vars:        vars,
 				})
+			} else if status == "refunded" || status == "partially_refunded" {
+				return errRefundEmailUnsupported
 			}
 			finalState = status
 			return writeStaffAudit(r.Context(), pgtx, p, "staff.invoice_resend_email", "invoice", &invID, logx.RequestIDFromContext(r.Context()), map[string]any{
@@ -894,6 +1045,14 @@ func (s *Service) HandleActInvoice(w http.ResponseWriter, r *http.Request) {
 	if txErr != nil {
 		if errors.Is(txErr, pgx.ErrNoRows) {
 			httpapi.WriteNotFound(w, r)
+			return
+		}
+		if errors.Is(txErr, errProviderRefConflict) {
+			httpapi.WriteConflict(w, r, "provider_ref_conflict", "支付流水号冲突", "该支付参考号（provider_ref）已被其他账单占用，请核对后重试。")
+			return
+		}
+		if errors.Is(txErr, errRefundEmailUnsupported) {
+			httpapi.WriteConflict(w, r, "invoice_refund_email_unsupported", "不支持重发原路退款邮件", "已退款且无原路退回流水的账单不支持重发催付或原路退款邮件。")
 			return
 		}
 		if errors.Is(txErr, errInvalidState) {

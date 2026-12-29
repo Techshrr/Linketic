@@ -205,7 +205,7 @@ export function FlagsPage() {
   const listQuery = useQuery({
     queryKey: ["staff", role ?? "anon", "flags"],
     queryFn: async () => {
-      const res = await staffFetch<{ items: FlagRowRaw[] }>("/api/v1/staff/flags");
+      const res = await staffFetch<{ items: FlagRowRaw[] }>("/api/v1/staff/flags?limit=100");
       return (res.items ?? []).map(normalizeFlag);
     },
     enabled: Boolean(staff),

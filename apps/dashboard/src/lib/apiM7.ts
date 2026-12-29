@@ -17,6 +17,7 @@ export type CheckoutInput = components["schemas"]["CheckoutInput"] & {
 export interface InvoiceLineItem {
   description?: string;
   title?: string;
+  qty?: number;
   quantity?: number;
   unit_minor?: number;
   amount_minor?: number;
@@ -118,6 +119,8 @@ export interface CreditLedgerItem {
 export interface MyCreditsResponse {
   balances: CreditBalancePair;
   ledger: CreditLedgerItem[];
+  topup_enabled?: boolean;
+  auto_apply_enabled?: boolean;
 }
 
 export interface TopupCreditInput {
@@ -375,6 +378,8 @@ export async function getMyCredits(signal?: AbortSignal): Promise<MyCreditsRespo
     accounts?: Array<{ currency?: string; balance_minor?: unknown }>;
     ledger?: CreditLedgerItem[];
     items?: CreditLedgerItem[];
+    topup_enabled?: unknown;
+    auto_apply_enabled?: unknown;
   }>("/api/v1/me/credits", { method: "GET", signal });
 
   let cny = 0;
@@ -407,6 +412,10 @@ export async function getMyCredits(signal?: AbortSignal): Promise<MyCreditsRespo
       : Array.isArray(raw?.items)
         ? raw.items
         : [],
+    ...(typeof raw?.topup_enabled === "boolean" ? { topup_enabled: raw.topup_enabled } : {}),
+    ...(typeof raw?.auto_apply_enabled === "boolean"
+      ? { auto_apply_enabled: raw.auto_apply_enabled }
+      : {}),
   };
 }
 

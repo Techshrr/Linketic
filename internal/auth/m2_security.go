@@ -181,7 +181,7 @@ func (s *Service) HandleForgotPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.Captcha != nil {
-		if err := s.Captcha.Verify(r.Context(), captcha.SceneForgotPassword, input.Captcha, ""); err != nil {
+		if err := s.Captcha.Verify(r.Context(), captcha.SceneForgotPassword, input.Captcha, httpapi.ClientIP(r)); err != nil {
 			httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"captcha": err.Error()})
 			return
 		}

@@ -2,8 +2,12 @@ package staff
 
 import (
 	"encoding/json"
+	"os"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/linketic/linketic/internal/settings"
 )
 
@@ -105,5 +109,110 @@ func TestPruneDisabledPromoHeaderLinks(t *testing.T) {
 	}
 	if len(removed) != 1 || removed[0] != "double-11" {
 		t.Fatalf("自动移除的活动列表异常: %+v", removed)
+	}
+}
+
+func TestRefundTopupUsesCreditAccounts(t *testing.T) {
+	data, err := os.ReadFile("m7_handlers.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(data)
+	if strings.Contains(src, "FROM user_credits") {
+		t.Fatal("m7_handlers.go 仍存在错误表名 user_credits，必须改为 credit_accounts")
+	}
+	if !strings.Contains(src, "FROM credit_accounts") {
+		t.Fatal("m7_handlers.go 缺少 credit_accounts 查询")
+	}
+	if !strings.Contains(src, "WHERE invoice_id = $1 AND kind = 'topup'") {
+		t.Fatal("充值原路退款扣回必须优先查询 credit_ledger(kind='topup') 原入账用户")
+	}
+	if !strings.Contains(src, "idempotency_key = $1 OR provider_ref = $2") {
+		t.Fatal("退款幂等查重必须使用 idempotency_key 并兼容旧 provider_ref")
+	}
+}
+
+func TestRefundSupersedesPending(t *testing.T) {
+	data, err := os.ReadFile("m7_handlers.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(data)
+	if strings.Contains(src, "UPDATE refunds SET status = 'succeeded' WHERE invoice_id = $1 AND status = 'pending'") {
+		t.Fatal("严禁将关联 pending 退款申请更新为 succeeded")
+	}
+	if !strings.Contains(src, "UPDATE refunds SET status = 'superseded' WHERE invoice_id = $1 AND status = 'pending'") {
+		t.Fatal("关联 pending 退款申请必须更新为 superseded")
+	}
+}
+
+func TestRefundCapsWithDestination(t *testing.T) {
+	// Stripe 渠道识别：非 Stripe 渠道严禁触发 StripeRefund
+	if isStripeRefundableInvoice("alipay:20261229", "alipay") {
+		t.Fatal("支付宝账单不应调用 StripeRefund")
+	}
+	if isStripeRefundableInvoice("wechat:4200001", "wechat_pay") {
+		t.Fatal("微信支付账单不应调用 StripeRefund")
+	}
+	if isStripeRefundableInvoice("manual:123", "bank_transfer") {
+		t.Fatal("人工转账账单不应调用 StripeRefund")
+	}
+	if isStripeRefundableInvoice("credit:123", "credit") {
+		t.Fatal("余额支付账单不应调用 StripeRefund")
+	}
+	if isStripeRefundableInvoice("in_123", "alipay") {
+		t.Fatal("payment_method=alipay 不应调用 StripeRefund")
+	}
+	if isStripeRefundableInvoice("", "card") {
+		t.Fatal("空 provider_ref 不应调用 StripeRefund")
+	}
+	if !isStripeRefundableInvoice("in_123456", "card") {
+		t.Fatal("Stripe 账单应允许调用 StripeRefund")
+	}
+
+	// 精准撤销权益 source_key 列表
+	invID := uuid.New()
+	keys := buildInvoiceRevokeSourceKeys(invID, "in_abc", "cs_xyz", "sub_123")
+	keySet := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		keySet[k] = true
+	}
+	for _, must := range []string{
+		"inv:" + invID.String(),
+		"invoice_waive:" + invID.String(),
+		"invoice_mark_paid:" + invID.String(),
+		"stripe:cs:cs_xyz",
+		"alipay:cs:cs_xyz",
+		"wechat:cs:cs_xyz",
+		"cs:cs_xyz",
+		"stripe:in_abc",
+		"in_abc",
+		"stripe:sub_123",
+	} {
+		if !keySet[must] {
+			t.Fatalf("撤销列表缺少 %q: %v", must, keys)
+		}
+	}
+
+	// 游标编解码往返
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	tok := encodeTimeIDCursor(now, invID)
+	gotT, gotID, ok := decodeTimeIDCursor(tok)
+	if !ok || !gotT.Equal(now) || gotID != invID {
+		t.Fatalf("timeIDCursor 往返异常: ok=%v t=%v id=%v", ok, gotT, gotID)
+	}
+	if _, _, ok := decodeTimeIDCursor("not-valid-base64!"); ok {
+		t.Fatal("非法游标应返回 ok=false")
+	}
+	kTok := encodeKeyCursor("credit_topup_enabled")
+	gotK, ok := decodeKeyCursor(kTok)
+	if !ok || gotK != "credit_topup_enabled" {
+		t.Fatalf("keyCursor 往返异常: ok=%v k=%q", ok, gotK)
+	}
+
+	// 明细金额溢出校验
+	var overflow invoiceLineItem
+	if err := json.Unmarshal([]byte(`{"description":"溢出测试","quantity":10,"unit_price_minor":922337203685477581}`), &overflow); err == nil {
+		t.Fatal("unit_price_minor * quantity 溢出 int64 应返回错误")
 	}
 }

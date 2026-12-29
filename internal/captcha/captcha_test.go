@@ -116,11 +116,19 @@ func TestThirdPartyProvidersHTTPVerify(t *testing.T) {
 			_, _ = w.Write([]byte(`{"success":false}`))
 		case "/recaptcha":
 			if r.FormValue("secret") == "rc_sec" && r.FormValue("response") == "v3_high" {
-				_, _ = w.Write([]byte(`{"success":true,"score":0.85}`))
+				_, _ = w.Write([]byte(`{"success":true,"score":0.85,"action":"login"}`))
 				return
 			}
 			if r.FormValue("secret") == "rc_sec" && r.FormValue("response") == "v3_low" {
-				_, _ = w.Write([]byte(`{"success":true,"score":0.2}`))
+				_, _ = w.Write([]byte(`{"success":true,"score":0.2,"action":"login"}`))
+				return
+			}
+			if r.FormValue("secret") == "rc_sec" && r.FormValue("response") == "v3_wrong_action" {
+				_, _ = w.Write([]byte(`{"success":true,"score":0.95,"action":"register"}`))
+				return
+			}
+			if r.FormValue("secret") == "rc_sec" && r.FormValue("response") == "v3_empty_action" {
+				_, _ = w.Write([]byte(`{"success":true,"score":0.95}`))
 				return
 			}
 			_, _ = w.Write([]byte(`{"success":false}`))
@@ -165,10 +173,10 @@ func TestThirdPartyProvidersHTTPVerify(t *testing.T) {
 		t.Fatalf("turnstile 无效应拒绝: %v", err)
 	}
 
-	if err := svc.verifyReCAPTCHA(ctx, "rc_sec", "v3_high", "127.0.0.1", "v3", 0.5); err != nil {
-		t.Fatalf("recaptcha v3 高分应通过: %v", err)
+	if err := svc.verifyReCAPTCHA(ctx, "rc_sec", "v3_high", "127.0.0.1", "v3", SceneLogin, 0.5); err != nil {
+		t.Fatalf("recaptcha v3 高分且 action 匹配应通过: %v", err)
 	}
-	if err := svc.verifyReCAPTCHA(ctx, "rc_sec", "v3_low", "127.0.0.1", "v3", 0.5); !errors.Is(err, ErrCaptchaFailed) {
+	if err := svc.verifyReCAPTCHA(ctx, "rc_sec", "v3_low", "127.0.0.1", "v3", SceneLogin, 0.5); !errors.Is(err, ErrCaptchaFailed) {
 		t.Fatalf("recaptcha v3 低分应拒绝: %v", err)
 	}
 
@@ -188,5 +196,47 @@ func TestThirdPartyProvidersHTTPVerify(t *testing.T) {
 		Provider: ProviderGeetest, LotNumber: "lot_123", CaptchaOutput: "out_bad", PassToken: "pt", GenTime: "123",
 	}); !errors.Is(err, ErrCaptchaFailed) {
 		t.Fatalf("geetest 无效应拒绝: %v", err)
+	}
+}
+
+func TestVerifyReCAPTCHAv3ActionMismatch(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.FormValue("response") {
+		case "match":
+			_, _ = w.Write([]byte(`{"success":true,"score":0.9,"action":"login"}`))
+		case "match_case":
+			_, _ = w.Write([]byte(`{"success":true,"score":0.9,"action":"LOGIN"}`))
+		case "mismatch":
+			_, _ = w.Write([]byte(`{"success":true,"score":0.95,"action":"register"}`))
+		case "empty":
+			_, _ = w.Write([]byte(`{"success":true,"score":0.95,"action":""}`))
+		default:
+			_, _ = w.Write([]byte(`{"success":false}`))
+		}
+	}))
+	defer ts.Close()
+
+	svc := NewService(nil, nil)
+	svc.HTTPClient = ts.Client()
+	svc.Endpoints.ReCAPTCHAURL = ts.URL
+
+	ctx := context.Background()
+	if err := svc.verifyReCAPTCHA(ctx, "sec", "match", "203.0.113.1", "v3", SceneLogin, 0.5); err != nil {
+		t.Fatalf("action 匹配应通过: %v", err)
+	}
+	if err := svc.verifyReCAPTCHA(ctx, "sec", "match_case", "203.0.113.1", "v3", SceneLogin, 0.5); err != nil {
+		t.Fatalf("action 大小写不敏感匹配应通过: %v", err)
+	}
+	if err := svc.verifyReCAPTCHA(ctx, "sec", "mismatch", "203.0.113.1", "v3", SceneLogin, 0.5); !errors.Is(err, ErrCaptchaFailed) {
+		t.Fatalf("action 不匹配应拒绝防重放: %v", err)
+	}
+	if err := svc.verifyReCAPTCHA(ctx, "sec", "empty", "203.0.113.1", "v3", SceneLogin, 0.5); !errors.Is(err, ErrCaptchaFailed) {
+		t.Fatalf("空 action 应拒绝: %v", err)
+	}
+	// v2 模式不校验 action
+	if err := svc.verifyReCAPTCHA(ctx, "sec", "mismatch", "203.0.113.1", "v2", SceneLogin, 0.5); err != nil {
+		t.Fatalf("v2 模式不应因 action 不匹配拒绝: %v", err)
 	}
 }

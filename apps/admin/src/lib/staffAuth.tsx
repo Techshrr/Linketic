@@ -146,16 +146,27 @@ export function StaffAuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     try {
-      await staffFetch("/api/v1/staff/logout", {
-        method: "POST",
-        body: JSON.stringify({}),
-      });
-    } finally {
+      const res = await staffFetch<{ ok?: boolean; csrf?: string }>(
+        "/api/v1/staff/logout",
+        {
+          method: "POST",
+          body: JSON.stringify({}),
+        },
+      );
+      if (res?.csrf) {
+        setStaffCsrfToken(res.csrf);
+      } else {
+        setStaffCsrfToken(null);
+      }
+    } catch {
       setStaffCsrfToken(null);
+    } finally {
       setStaff(null);
       setRole(null);
+      setLoading(true);
+      await refreshStaff();
     }
-  }, []);
+  }, [refreshStaff]);
 
   const value = useMemo<StaffAuthContextValue>(
     () => ({

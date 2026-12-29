@@ -1,7 +1,7 @@
 /**
  * 平台运营后台统一中文映射词典：
  * 覆盖后端全部审计事件、对象类型、操作者来源、员工角色、区域、域名用途/类型、
- * 资源类型、套餐档位、异步任务类型与 42 套邮件模板，确保前台界面零裸露英文系统码。
+ * 资源类型、套餐档位、异步任务类型与 49 套邮件模板，确保前台界面零裸露英文系统码。
  */
 
 export const STAFF_ROLE_ZH: Record<string, string> = {
@@ -102,7 +102,7 @@ export const AUDIT_EVENT_ZH: Record<string, string> = {
   "staff.user_verify_email": "人工验证客户邮箱",
   "staff.user_update": "修改客户显示名称",
   "staff.user_delete": "注销并删除客户账号",
-  "staff.user_credit_adjusted": "手动调整客户余额",
+  "staff.credit_adjusted": "手动调整客户余额",
   "staff.workspace_suspend": "暂停工作空间",
   "staff.workspace_release": "解除工作空间限制",
   "staff.workspace_restore": "恢复工作空间",
@@ -141,6 +141,7 @@ export const AUDIT_EVENT_ZH: Record<string, string> = {
   "staff.invoice_waived": "超级管理员豁免账单",
   "staff.invoice_mark_paid": "手动标记账单已支付",
   "staff.invoice_cancelled": "取消/作废账单",
+  "staff.invoice_resend_email": "重发账单通知邮件",
   "staff.mail_retry": "重试发送邮件",
   "staff.mail_send_verification": "重建邮箱验证流程",
   "staff.mail_send_reset": "重建密码重置流程",
@@ -187,6 +188,9 @@ export const AUDIT_EVENT_ZH: Record<string, string> = {
   "staff.plan_updated": "更新套餐与定价配置",
   "staff.settings_billing_config_updated": "更新汇率、年付折扣与账单编号配置",
   "staff.settings_promos_updated": "更新年度节日营销活动配置",
+  "staff.promo_header_nav_toggled": "切换活动页眉导航入口",
+  "staff.settings_navigation_updated": "更新全站导航配置",
+  "staff.settings_navigation_reset": "恢复默认全站导航",
   "staff.legal_doc_updated": "更新并保存法律文档",
   "staff.upgrade_config_updated": "更新系统升级源配置",
   "staff.upgrade_package_uploaded": "上传离线系统升级包",

@@ -27,6 +27,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/tx"
 	"github.com/linketic/linketic/internal/resources"
+	"github.com/linketic/linketic/internal/settings"
 )
 
 const stepUpDuration = 10 * time.Minute
@@ -349,6 +350,10 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) {
 	p, ok := httpapi.AuthPrincipalFromContext(r.Context())
 	if !ok {
 		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	if !settings.IsFlagEnabled(r.Context(), s.Pool, settings.FlagCustomDomainsEnabled, true) {
+		httpapi.WriteForbidden(w, r, "feature_disabled", "自定义域名功能已关闭", "平台当前已暂停绑定新的自定义域名，请稍后再试。")
 		return
 	}
 	wid, err := uuid.Parse(chi.URLParam(r, "wid"))

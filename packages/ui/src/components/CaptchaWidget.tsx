@@ -6,7 +6,6 @@ import {
   useState,
   type CSSProperties,
   type CompositionEvent,
-  type HTMLAttributes,
   type RefObject,
 } from "react";
 import { RotateCcw } from "lucide-react";
@@ -74,6 +73,7 @@ interface TurnstileApi {
       sitekey: string;
       theme?: "light" | "dark";
       language?: string;
+      size?: "normal" | "compact" | "flexible";
       callback?: (token: string) => void;
       "expired-callback"?: () => void;
       "error-callback"?: () => void;
@@ -91,6 +91,7 @@ interface RecaptchaApi {
       sitekey: string;
       theme?: "light" | "dark";
       hl?: string;
+      size?: "normal" | "compact";
       callback?: (token: string) => void;
       "expired-callback"?: () => void;
       "error-callback"?: () => void;
@@ -107,6 +108,7 @@ interface HCaptchaApi {
       sitekey: string;
       theme?: "light" | "dark";
       hl?: string;
+      size?: "normal" | "compact";
       callback?: (token: string) => void;
       "expired-callback"?: () => void;
       "error-callback"?: () => void;
@@ -126,6 +128,7 @@ interface GeetestResult {
 interface GeetestInstance {
   appendTo: (container: HTMLElement) => void;
   getValidate: () => GeetestResult | false | undefined;
+  onReady?: (cb: () => void) => void;
   onSuccess: (cb: () => void) => void;
   onError: (cb: () => void) => void;
   onClose?: (cb: () => void) => void;
@@ -170,14 +173,16 @@ function loadExternalScript(src: string): Promise<void> {
   if (found && found.dataset.lkLoaded === "true") {
     return Promise.resolve();
   }
+  if (found) {
+    // 清理未完成加载且不在 promise 缓存中的旧脚本标签，避免点击「重试」永久卡死
+    found.remove();
+  }
 
   const promise = new Promise<void>((resolve, reject) => {
-    const script = found ?? document.createElement("script");
-    if (!found) {
-      script.src = src;
-      script.async = true;
-      script.defer = true;
-    }
+    const script = document.createElement("script");
+    script.src = src;
+    script.async = true;
+    script.defer = true;
     const onLoad = () => {
       script.dataset.lkLoaded = "true";
       cleanup();
@@ -186,6 +191,7 @@ function loadExternalScript(src: string): Promise<void> {
     const onError = () => {
       cleanup();
       scriptPromises.delete(src);
+      script.remove();
       reject(new Error("安全校验组件加载失败"));
     };
     const cleanup = () => {
@@ -194,13 +200,26 @@ function loadExternalScript(src: string): Promise<void> {
     };
     script.addEventListener("load", onLoad);
     script.addEventListener("error", onError);
-    if (!found) {
-      document.head.appendChild(script);
-    }
+    document.head.appendChild(script);
   });
 
   scriptPromises.set(src, promise);
   return promise;
+}
+
+function appendSceneParam(endpoint: string, scene: CaptchaScene): string {
+  if (/[?&]scene=/.test(endpoint)) {
+    return endpoint;
+  }
+  const hashIndex = endpoint.indexOf("#");
+  const base = hashIndex >= 0 ? endpoint.slice(0, hashIndex) : endpoint;
+  const hash = hashIndex >= 0 ? endpoint.slice(hashIndex) : "";
+  const sep = base.includes("?") ? "&" : "?";
+  return `${base}${sep}scene=${encodeURIComponent(scene)}${hash}`;
+}
+
+function isNarrowViewport(): boolean {
+  return typeof window !== "undefined" && window.innerWidth < 360;
 }
 
 function readDomTheme(): "light" | "dark" {
@@ -225,7 +244,7 @@ function parseConfigResponse(raw: unknown, scene: CaptchaScene): ParsedConfig {
       : null;
 
   let enabled: boolean;
-  if (provider === "none" || data.enabled === false) {
+  if (provider === "none") {
     enabled = false;
   } else if (scenesObj && typeof scenesObj[scene] === "boolean") {
     enabled = Boolean(scenesObj[scene]);
@@ -334,11 +353,20 @@ export function CaptchaWidget({
   const [providerError, setProviderError] = useState<string | null>(null);
   const [providerLoading, setProviderLoading] = useState(false);
   const [providerRetryTick, setProviderRetryTick] = useState(0);
-  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [theme, setTheme] = useState<"light" | "dark">(() => readDomTheme());
+  const themeRef = useRef<"light" | "dark">(theme);
+  themeRef.current = theme;
+
+  const challengeReqSeqRef = useRef(0);
+  const hasVerifiedTokenRef = useRef(false);
+  const mountedThemeRef = useRef<"light" | "dark">(theme);
+  const turnstileWidgetIdRef = useRef<string | null>(null);
+  const hcaptchaWidgetIdRef = useRef<string | null>(null);
+  const recaptchaWidgetIdRef = useRef<number | null>(null);
+  const geetestInstanceRef = useRef<GeetestInstance | null>(null);
 
   // 监听明暗主题变化，使第三方组件自适应
   useEffect(() => {
-    setTheme(readDomTheme());
     if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
     const observer = new MutationObserver(() => {
       const next = readDomTheme();
@@ -362,12 +390,14 @@ export function CaptchaWidget({
           }, 10000)
         : undefined;
     setConfigError(null);
+    hasVerifiedTokenRef.current = false;
     onChangeRef.current(null, false);
 
     const load = async () => {
       try {
         const extraHeaders = getHeadersRef.current ? await getHeadersRef.current() : {};
-        const res = await fetch(configEndpoint, {
+        const reqUrl = appendSceneParam(configEndpoint, scene);
+        const res = await fetch(reqUrl, {
           method: "GET",
           credentials: "same-origin",
           signal: controller?.signal,
@@ -407,13 +437,15 @@ export function CaptchaWidget({
     };
   }, [configEndpoint, scene, configReloadTick]);
 
-  // 拉取内置图形验证码
+  // 拉取内置图形验证码（带请求序号防并发乱序覆盖）
   const fetchChallenge = useCallback(async () => {
+    const seq = ++challengeReqSeqRef.current;
     setChallengeLoading(true);
     setChallengeError(null);
     setImgLoaded(false);
     isComposingRef.current = false;
     setAnswer("");
+    hasVerifiedTokenRef.current = false;
     onChangeRef.current(null, false);
 
     try {
@@ -432,6 +464,7 @@ export function CaptchaWidget({
         throw new Error("验证码获取失败");
       }
       const data = (await res.json()) as Record<string, unknown>;
+      if (challengeReqSeqRef.current !== seq) return;
       const id =
         typeof data.challenge_id === "string"
           ? data.challenge_id
@@ -450,11 +483,14 @@ export function CaptchaWidget({
       setChallengeId(id);
       setSvgDataUri(uri);
     } catch {
+      if (challengeReqSeqRef.current !== seq) return;
       setChallengeId("");
       setSvgDataUri("");
       setChallengeError("图形验证码加载失败，请点击重试。");
     } finally {
-      setChallengeLoading(false);
+      if (challengeReqSeqRef.current === seq) {
+        setChallengeLoading(false);
+      }
     }
   }, [challengeEndpoint, scene]);
 
@@ -464,17 +500,62 @@ export function CaptchaWidget({
     void fetchChallenge();
   }, [config, fetchChallenge]);
 
-  // 响应外部 refreshKey 变更（如表单提交失败后换新挑战）
+  // 主题变化策略：GeeTest 与 reCAPTCHA v3 不因主题重建；
+  // Turnstile/hCaptcha/reCAPTCHA v2 若已通过验证持有 token，切主题时保留不清空；仅未验证时重建
+  useEffect(() => {
+    if (!config || !config.enabled) return;
+    const isThemeAwareWidget =
+      config.provider === "turnstile" ||
+      config.provider === "hcaptcha" ||
+      (config.provider === "recaptcha" && config.recaptchaMode !== "v3");
+    if (!isThemeAwareWidget) return;
+    if (mountedThemeRef.current === theme) return;
+    if (hasVerifiedTokenRef.current) return;
+    setProviderRetryTick((t) => t + 1);
+  }, [theme, config]);
+
+  // 响应外部 refreshKey 变更（优先原地 reset 复用实例，避免闪烁与浮层残留）
   useEffect(() => {
     if (prevRefreshKeyRef.current === refreshKey) return;
     prevRefreshKeyRef.current = refreshKey;
     if (!config || !config.enabled) return;
     if (config.provider === "builtin") {
       void fetchChallenge();
-    } else if (config.provider !== "none") {
-      onChangeRef.current(null, false);
-      setProviderRetryTick((t) => t + 1);
+      return;
     }
+    if (config.provider === "none") return;
+
+    const win = window as CaptchaWindow;
+    hasVerifiedTokenRef.current = false;
+    setProviderError(null);
+    onChangeRef.current(null, false);
+
+    try {
+      if (config.provider === "turnstile" && turnstileWidgetIdRef.current && win.turnstile?.reset) {
+        win.turnstile.reset(turnstileWidgetIdRef.current);
+        return;
+      }
+      if (config.provider === "hcaptcha" && hcaptchaWidgetIdRef.current && win.hcaptcha?.reset) {
+        win.hcaptcha.reset(hcaptchaWidgetIdRef.current);
+        return;
+      }
+      if (
+        config.provider === "recaptcha" &&
+        config.recaptchaMode !== "v3" &&
+        recaptchaWidgetIdRef.current !== null &&
+        win.grecaptcha?.reset
+      ) {
+        win.grecaptcha.reset(recaptchaWidgetIdRef.current);
+        return;
+      }
+      if (config.provider === "geetest" && geetestInstanceRef.current?.reset) {
+        geetestInstanceRef.current.reset();
+        return;
+      }
+    } catch {
+      // reset 失败时回退重建
+    }
+    setProviderRetryTick((t) => t + 1);
   }, [refreshKey, config, fetchChallenge]);
 
   // 第三方验证组件加载与渲染
@@ -485,8 +566,20 @@ export function CaptchaWidget({
 
     let cancelled = false;
     let cleanupWidget: (() => void) | undefined;
+    let readyTimeoutId: number | undefined;
+    let v3KeepAliveTimer: number | undefined;
     const container = containerRef.current;
     if (container) container.innerHTML = "";
+
+    const activeTheme = themeRef.current;
+    mountedThemeRef.current = activeTheme;
+    const compactSize = isNarrowViewport() ? "compact" : "normal";
+
+    hasVerifiedTokenRef.current = false;
+    turnstileWidgetIdRef.current = null;
+    hcaptchaWidgetIdRef.current = null;
+    recaptchaWidgetIdRef.current = null;
+    geetestInstanceRef.current = null;
 
     setProviderError(null);
     setProviderLoading(true);
@@ -495,6 +588,7 @@ export function CaptchaWidget({
     const win = window as CaptchaWindow;
 
     const mount = async () => {
+      let deferLoadingEnd = false;
       try {
         if (config.provider === "turnstile") {
           if (!config.siteKey) throw new Error("验证站点密钥未配置");
@@ -504,25 +598,31 @@ export function CaptchaWidget({
           if (cancelled || !containerRef.current || !win.turnstile) return;
           const widgetId = win.turnstile.render(containerRef.current, {
             sitekey: config.siteKey,
-            theme,
+            theme: activeTheme,
             language: "zh-cn",
+            size: compactSize,
             callback: (token) => {
               if (cancelled) return;
+              hasVerifiedTokenRef.current = Boolean(token);
               setProviderError(null);
               onChangeRef.current({ provider: "turnstile", token }, Boolean(token));
             },
             "expired-callback": () => {
               if (cancelled) return;
+              hasVerifiedTokenRef.current = false;
               onChangeRef.current(null, false);
               setProviderError("验证已过期，请重新完成验证。");
             },
             "error-callback": () => {
               if (cancelled) return;
+              hasVerifiedTokenRef.current = false;
               onChangeRef.current(null, false);
               setProviderError("验证加载异常，请重试。");
             },
           });
+          turnstileWidgetIdRef.current = widgetId;
           cleanupWidget = () => {
+            turnstileWidgetIdRef.current = null;
             try {
               win.turnstile?.remove?.(widgetId);
             } catch {
@@ -538,6 +638,17 @@ export function CaptchaWidget({
           await loadExternalScript(scriptUrl);
           if (cancelled || !win.grecaptcha) return;
 
+          const runRecaptchaV3 = async () => {
+            const token = await win.grecaptcha?.execute(config.siteKey, { action: scene });
+            if (cancelled) return;
+            hasVerifiedTokenRef.current = Boolean(token);
+            setProviderError(null);
+            onChangeRef.current(
+              token ? { provider: "recaptcha", token } : null,
+              Boolean(token),
+            );
+          };
+
           await new Promise<void>((resolve, reject) => {
             win.grecaptcha?.ready(() => {
               if (cancelled) {
@@ -545,36 +656,62 @@ export function CaptchaWidget({
                 return;
               }
               if (config.recaptchaMode === "v3") {
-                win.grecaptcha
-                  ?.execute(config.siteKey, { action: scene })
-                  .then((token) => {
+                runRecaptchaV3()
+                  .then(() => {
                     if (!cancelled) {
-                      onChangeRef.current({ provider: "recaptcha", token }, Boolean(token));
+                      // reCAPTCHA v3 token 有效期约 2 分钟，每 90 秒自动保鲜一次
+                      v3KeepAliveTimer = window.setInterval(() => {
+                        void runRecaptchaV3().catch(() => {
+                          if (!cancelled) {
+                            hasVerifiedTokenRef.current = false;
+                            onChangeRef.current(null, false);
+                            setProviderError("无感验证续期失败，请点击重新验证。");
+                          }
+                        });
+                      }, 90_000);
                     }
                     resolve();
                   })
                   .catch(() => reject(new Error("reCAPTCHA 验证失败")));
               } else if (containerRef.current) {
-                win.grecaptcha?.render(containerRef.current, {
+                const widgetId = win.grecaptcha?.render(containerRef.current, {
                   sitekey: config.siteKey,
-                  theme,
+                  theme: activeTheme,
                   hl: "zh-CN",
+                  size: compactSize,
                   callback: (token) => {
                     if (cancelled) return;
+                    hasVerifiedTokenRef.current = Boolean(token);
                     setProviderError(null);
                     onChangeRef.current({ provider: "recaptcha", token }, Boolean(token));
                   },
                   "expired-callback": () => {
                     if (cancelled) return;
+                    hasVerifiedTokenRef.current = false;
                     onChangeRef.current(null, false);
                     setProviderError("验证已过期，请重新完成验证。");
                   },
                   "error-callback": () => {
                     if (cancelled) return;
+                    hasVerifiedTokenRef.current = false;
                     onChangeRef.current(null, false);
                     setProviderError("验证加载异常，请重试。");
                   },
                 });
+                if (typeof widgetId === "number") {
+                  recaptchaWidgetIdRef.current = widgetId;
+                }
+                cleanupWidget = () => {
+                  const id = recaptchaWidgetIdRef.current;
+                  recaptchaWidgetIdRef.current = null;
+                  if (id !== null) {
+                    try {
+                      win.grecaptcha?.reset?.(id);
+                    } catch {
+                      // 忽略卸载清理异常
+                    }
+                  }
+                };
                 resolve();
               } else {
                 resolve();
@@ -589,25 +726,31 @@ export function CaptchaWidget({
           if (cancelled || !containerRef.current || !win.hcaptcha) return;
           const widgetId = win.hcaptcha.render(containerRef.current, {
             sitekey: config.siteKey,
-            theme,
+            theme: activeTheme,
             hl: "zh-CN",
+            size: compactSize,
             callback: (token) => {
               if (cancelled) return;
+              hasVerifiedTokenRef.current = Boolean(token);
               setProviderError(null);
               onChangeRef.current({ provider: "hcaptcha", token }, Boolean(token));
             },
             "expired-callback": () => {
               if (cancelled) return;
+              hasVerifiedTokenRef.current = false;
               onChangeRef.current(null, false);
               setProviderError("验证已过期，请重新完成验证。");
             },
             "error-callback": () => {
               if (cancelled) return;
+              hasVerifiedTokenRef.current = false;
               onChangeRef.current(null, false);
               setProviderError("验证加载异常，请重试。");
             },
           });
+          hcaptchaWidgetIdRef.current = widgetId;
           cleanupWidget = () => {
+            hcaptchaWidgetIdRef.current = null;
             try {
               win.hcaptcha?.remove?.(widgetId);
             } catch {
@@ -618,13 +761,30 @@ export function CaptchaWidget({
           if (!config.captchaId) throw new Error("极验参数未配置");
           await loadExternalScript("https://static.geetest.com/v4/gt4.js");
           if (cancelled || !containerRef.current || !win.initGeetest4) return;
+          deferLoadingEnd = true;
           let instance: GeetestInstance | null = null;
+          let settled = false;
+          const finishLoading = () => {
+            if (settled || cancelled) return;
+            settled = true;
+            if (readyTimeoutId !== undefined) {
+              window.clearTimeout(readyTimeoutId);
+              readyTimeoutId = undefined;
+            }
+            setProviderLoading(false);
+          };
+          readyTimeoutId = window.setTimeout(finishLoading, 10_000);
+
+          const measuredWidth = Math.min(
+            300,
+            Math.max(240, Math.floor(containerRef.current.getBoundingClientRect().width || 300)),
+          );
           win.initGeetest4(
             {
               captchaId: config.captchaId,
               product: "float",
               language: "zho",
-              nativeButton: { width: "100%", height: "44px" },
+              nativeButton: { width: `${measuredWidth}px`, height: "44px" },
             },
             (captchaObj) => {
               if (cancelled || !containerRef.current) {
@@ -632,11 +792,18 @@ export function CaptchaWidget({
                 return;
               }
               instance = captchaObj;
+              geetestInstanceRef.current = captchaObj;
               captchaObj.appendTo(containerRef.current);
+              if (typeof captchaObj.onReady === "function") {
+                captchaObj.onReady(() => {
+                  finishLoading();
+                });
+              }
               captchaObj.onSuccess(() => {
                 if (cancelled) return;
                 const result = captchaObj.getValidate();
                 if (result && result.lot_number) {
+                  hasVerifiedTokenRef.current = true;
                   setProviderError(null);
                   onChangeRef.current(
                     {
@@ -649,17 +816,26 @@ export function CaptchaWidget({
                     true,
                   );
                 } else {
+                  hasVerifiedTokenRef.current = false;
                   onChangeRef.current(null, false);
                 }
               });
               captchaObj.onError(() => {
                 if (cancelled) return;
+                finishLoading();
+                hasVerifiedTokenRef.current = false;
                 onChangeRef.current(null, false);
                 setProviderError("验证服务异常，请点击重试。");
               });
             },
           );
           cleanupWidget = () => {
+            settled = true;
+            if (readyTimeoutId !== undefined) {
+              window.clearTimeout(readyTimeoutId);
+              readyTimeoutId = undefined;
+            }
+            geetestInstanceRef.current = null;
             try {
               instance?.destroy?.();
             } catch {
@@ -668,12 +844,16 @@ export function CaptchaWidget({
           };
         }
       } catch {
+        deferLoadingEnd = false;
         if (!cancelled) {
+          hasVerifiedTokenRef.current = false;
           onChangeRef.current(null, false);
           setProviderError("安全校验加载失败，请检查网络或点击重试。");
         }
       } finally {
-        if (!cancelled) setProviderLoading(false);
+        if (!cancelled && !deferLoadingEnd) {
+          setProviderLoading(false);
+        }
       }
     };
 
@@ -681,10 +861,13 @@ export function CaptchaWidget({
 
     return () => {
       cancelled = true;
+      if (readyTimeoutId !== undefined) window.clearTimeout(readyTimeoutId);
+      if (v3KeepAliveTimer !== undefined) window.clearInterval(v3KeepAliveTimer);
       cleanupWidget?.();
+      hasVerifiedTokenRef.current = false;
       if (container) container.innerHTML = "";
     };
-  }, [config, scene, theme, providerRetryTick]);
+  }, [config, scene, providerRetryTick]);
 
   // 加载配置失败（明确给出重试入口，绝不死锁在 loading 态）
   if (configError) {
@@ -796,7 +979,7 @@ export function CaptchaWidget({
             id={inputId}
             type="text"
             lang="en"
-            inputMode={"latin" as HTMLAttributes<HTMLInputElement>["inputMode"]}
+            inputMode="text"
             autoCapitalize="characters"
             autoComplete="one-time-code"
             autoCorrect="off"

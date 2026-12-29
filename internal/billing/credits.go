@@ -405,10 +405,10 @@ func (s *Service) HandleTopupCredit(w http.ResponseWriter, r *http.Request) {
 		}
 		if _, err := pgtx.Exec(r.Context(), `
 			INSERT INTO billing_checkout_sessions (
-				id, workspace_id, plan_id, provider, session_ref, mode, period, currency, method, amount_minor, code_url, status, created_by
-			) VALUES ($1,$2,$3,$4,$5,'prepaid','month',$6,$7,$8,$9,'open',$10)
+				id, workspace_id, plan_id, invoice_id, provider, session_ref, mode, period, currency, method, amount_minor, code_url, status, created_by
+			) VALUES ($1,$2,$3,$4,$5,$6,'prepaid','month',$7,$8,$9,$10,'open',$11)
 			ON CONFLICT (session_ref) DO NOTHING
-		`, id.NewV7(), wsID, uuid.MustParse(freePlanIDStr), payRes.Provider, payRes.SessionRef, cur, method, input.AmountMinor, payRes.QRCodeURL, p.UserID); err != nil {
+		`, id.NewV7(), wsID, uuid.MustParse(freePlanIDStr), invID, payRes.Provider, payRes.SessionRef, cur, method, input.AmountMinor, payRes.QRCodeURL, p.UserID); err != nil {
 			return err
 		}
 		reqID := logx.RequestIDFromContext(r.Context())

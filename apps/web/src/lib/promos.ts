@@ -18,7 +18,7 @@ export const PROMO_PRESETS: readonly PromoPresetMeta[] = [
     name: "元旦启新季",
     season: "1 月",
     theme: "new-year",
-    motifLabel: "新年启程 · 2027",
+    motifLabel: "新年启程 · 焕新出发",
     accentNote: "晨曦蔚蓝 · 清新序章",
     tagline: "新岁启程，换一个更利落的链接与内容分发工作台。",
     defaultHeadline: "新岁启程，换一个更利落的链接工作台",

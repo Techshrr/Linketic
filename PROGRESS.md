@@ -1,5 +1,24 @@
 # 实施进度
 
+## 2026-12-29 · v1.3.2 极验滑块变形与全站 P0/P1/P2 35 项缺陷根治（分支 `fix/v1.3.2-audit-remediation`，Schema `v15`）
+
+基于 `main`（`b33e62f4d6c0476fe1b88f9f877b93543e8f151b`，Tag `v1.3.1`），`VERSION=1.3.2`，PostgreSQL `ExpectedSchema=15`（新增前向增量迁移 `015_refund_destination_and_idempotency.sql`，绝不修改 `001`–`014` 历史迁移）。
+
+- **安全验证与登录全打通**：
+  - 彻底移除 `packages/ui/src/styles/components.css` 对 `.geetest_btn` 等极验内部弹层的 `width: 100% !important` 强拉覆盖，改为外层居中 + `nativeButton` 精确像素宽（240–300px）并监听 `onReady` 超时兜底。
+  - `CaptchaWidget` 请求 `/captcha/config` 自动附加 `?scene=` 且不再被 `data.enabled === false` 短路（关闭登录验证不影响注册/找回密码）；脚本失败移除 `<script>` 修复重试卡死；完善 5 引擎主题/保鲜/窄屏/错误提示与 reCAPTCHA v3 `action` 校验及可信 IP 透传。
+  - 修复运营后台退出登录后 CSRF 死锁（后端 `HandleLogout` 轮换下发新匿名 CSRF，前端 `ensureStaffCsrf` 异步兜底且登录页等 `loading === false`）。
+- **资金账务与数据库契约根治（迁移 `015`）**：
+  - `refunds` 新增 `destination` 与 `idempotency_key` 唯一索引，`billing_checkout_sessions` 新增 `invoice_id`；`HandleRefundInvoice` 修复 `user_credits → credit_accounts` 表名错误、改 `pending → superseded` 防已退翻倍、仅 Stripe 渠道调 `StripeRefund`、全额退款精准按 `source_key` 撤权、退回余额不附发原路退回邮件。
+  - 修复支付回调状态机 3 处漏洞（防取消退余额后白嫖、防换单脱离原账单、防余额秒结/标付后双发权益）与无绑定套餐 `manual` 账单防误降级；统一 `benefits.mode = "prepaid"` 与 `plan_tier` 契约；补齐余额抵扣显式传参、部分抵扣实付差额、Step-Up 异常恢复、微信扫码自动轮询与暗色收据打印变量。
+- **后台/开关/探针/官网对齐**：
+  - 修复 `/settings/plans` 白名单保存（去 `version`/`updated_at`）、`/settings/promos` 预览/复制链接改读 `runtime.webOrigin` 与保留 `theme` 及保留反馈提示；补齐 5 项功能开关后端强制守卫与缓存失效；升级客户列表/360° 真实统计与账单/开关游标分页；修正 RBAC 显隐与审计标签。
+  - Docker `worker` 透传 `STATUS_PROBE_API_URL`/`EDGE_URL`、探针公网脱敏与环境变量回退、后台健康卡读取真实目标计数；官网修复 10 个活动页 `plan.limits` 真实配额渲染、失败重试态、状态页有效平均延迟与黑五浅色对比度/副按钮悬停。
+- **独立四层实测验收（`qa-v132` 裁决：`GO`，2026-12-29，提交 `cd8abd8`）**：
+  - **层 1（隔离 PG 16 / Redis 7 / Mailpit）**：完成 `001`–`015` 迁移（核验 `refunds.destination` CHECK、`idempotency_key`、`uq_refunds_idempotency_key`、`billing_checkout_sessions.invoice_id`）、`qa/db-smoke.sql`、双次幂等 `cmd/seed`；34 个改动 `.go` 文件 `gofmt -d` 0 差异、`go vet ./...`、`go build ./...`、10 个后端包测试全通过（`billing`/`moderation` 首轮因 UUIDv7 前缀冲突复跑通过）；`qa/validate.py`（248 ops / 49 中文邮件）、`route_parity_check.mjs`（242/242）、`m0_static_audit.mjs`（0 阻断）、三端 `typecheck`/`build`（36 页）、`v123-fe-remediation.mjs`（14/14）、`v127-patch.mjs --all`（36 页 390/1440）全通过。
+  - **层 2（真实 `core-api` + Playwright 17 项实测）**：GeeTest v4 四组（控制台/后台 × 1440/390）硬断言 `btnW=54px`、`widgetW=260px`、`overflowX=false`；关闭 `enable_login` 下 `/register` 与 `/forgot-password` 带 `?scene=` 正常渲染；脚本 abort 重试自动清理旧节点恢复；后台退出 → 不刷新重登（`logout=200/captchaAfter=200/relogin=200/csrf403s=0`）；`/settings/plans` 保存计费配置 `200`；`/settings/promos` 保存后 `theme` 非空且预览/复制指向官网域；`/users` 列表与 360° 真实统计及空间字段；`/invoices` `due_days` 上限 90；`/overview` 探针 `4 / 8` 与 Outbox 积压告警；控制台 `?promo=...&period=year&currency=USD` 预填、未勾抵扣显式传 `use_credit: false`、部分抵扣显实付差额；收据 `qty=3` 正确且暗色打印深字白底；黑五浅色 `.promo-save-pill` 对比度 `5.04`、专场配额 4 行非空、状态页未配置显 `—`。
+  - **收口 3 项非阻断 P2**：更新 `compliance/inventory.json` 中 `docker-compose.base.yml` LF 哈希并通过 `rights-inventory.py`；两处测试邮箱后缀改为 UUID 后 16 位避免前缀冲突；移除后台登录页第三方验证码加载完成即预置红字提示。临时 `lk-v132-*` 容器/网络已清理，4 个 `openforum-*` 持续 `healthy`。
+
 ## 2026-12-29 · v1.3.1 单活动直达链接、10 大专属视觉活动页与 5 项重大账务安全修复（分支 `fix/v1.3.1-promo-direct-and-festive-design`，Schema `v14`）
 
 基于 `main`（`e4f71d9708c67d62ca40803b1c8d8f0043deaff1`，Tag `v1.3.0`），`VERSION=1.3.1`，PostgreSQL `ExpectedSchema=14`（无新增数据库迁移，`v1.3.0 → v1.3.1` 无需停机迁库）。

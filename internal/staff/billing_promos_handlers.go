@@ -497,6 +497,21 @@ func validatePromoCampaign(c promoCampaignDTO) (promoCampaignDTO, error) {
 	if hasStart && hasEnd && !startT.Before(endT) {
 		return promoCampaignDTO{}, fmt.Errorf("活动 %s 开始时间必须早于结束时间。", c.Slug)
 	}
+	if c.Theme == "" {
+		for _, def := range defaultPromoCampaigns() {
+			if def.Slug == c.Slug {
+				if strings.TrimSpace(def.Theme) != "" {
+					c.Theme = def.Theme
+				} else {
+					c.Theme = def.Slug
+				}
+				break
+			}
+		}
+		if c.Theme == "" {
+			c.Theme = c.Slug
+		}
+	}
 	if c.Highlights == nil {
 		c.Highlights = []string{}
 	}
@@ -505,29 +520,45 @@ func validatePromoCampaign(c promoCampaignDTO) (promoCampaignDTO, error) {
 	}
 	if c.PlanPrices == nil {
 		c.PlanPrices = map[string]map[string]map[string]int64{}
-	}
-	for tier, curMap := range c.PlanPrices {
-		if !validPromoTiers[tier] {
-			return promoCampaignDTO{}, fmt.Errorf("活动 %s 包含无效套餐档位：%s。", c.Slug, tier)
-		}
-		for cur, periodMap := range curMap {
-			if !validCurrencies[strings.ToUpper(cur)] {
-				return promoCampaignDTO{}, fmt.Errorf("活动 %s 包含无效币种：%s。", c.Slug, cur)
+	} else {
+		normPrices := make(map[string]map[string]map[string]int64, len(c.PlanPrices))
+		for rawTier, curMap := range c.PlanPrices {
+			tier := strings.ToLower(strings.TrimSpace(rawTier))
+			if !validPromoTiers[tier] {
+				return promoCampaignDTO{}, fmt.Errorf("活动 %s 包含无效套餐档位：%s。", c.Slug, rawTier)
 			}
-			mPrice := periodMap["month"]
-			yPrice := periodMap["year"]
-			for period, price := range periodMap {
-				if period != "month" && period != "year" {
-					return promoCampaignDTO{}, fmt.Errorf("活动 %s 包含无效周期：%s。", c.Slug, period)
+			for rawCur, periodMap := range curMap {
+				cur := strings.ToUpper(strings.TrimSpace(rawCur))
+				if !validCurrencies[cur] {
+					return promoCampaignDTO{}, fmt.Errorf("活动 %s 包含无效币种：%s。", c.Slug, rawCur)
 				}
-				if price < 0 {
-					return promoCampaignDTO{}, fmt.Errorf("活动 %s 套餐价格不能为负数。", c.Slug)
+				if normPrices[tier] == nil {
+					normPrices[tier] = make(map[string]map[string]int64)
+				}
+				if normPrices[tier][cur] == nil {
+					normPrices[tier][cur] = make(map[string]int64)
+				}
+				for rawPeriod, price := range periodMap {
+					period := strings.ToLower(strings.TrimSpace(rawPeriod))
+					if period != "month" && period != "year" {
+						return promoCampaignDTO{}, fmt.Errorf("活动 %s 包含无效周期：%s。", c.Slug, rawPeriod)
+					}
+					if price < 0 {
+						return promoCampaignDTO{}, fmt.Errorf("活动 %s 套餐价格不能为负数。", c.Slug)
+					}
+					if _, dup := normPrices[tier][cur][period]; dup {
+						return promoCampaignDTO{}, fmt.Errorf("活动 %s 档位 %s (%s/%s) 存在重复价格配置。", c.Slug, tier, cur, period)
+					}
+					normPrices[tier][cur][period] = price
+				}
+				mPrice := normPrices[tier][cur]["month"]
+				yPrice := normPrices[tier][cur]["year"]
+				if yPrice > 0 && mPrice > 0 && (yPrice < mPrice || yPrice > mPrice*12) {
+					return promoCampaignDTO{}, fmt.Errorf("活动 %s 档位 %s (%s) 年付价格倒挂：应介于月付价与月付价×12之间。", c.Slug, tier, cur)
 				}
 			}
-			if yPrice > 0 && mPrice > 0 && (yPrice < mPrice || yPrice > mPrice*12) {
-				return promoCampaignDTO{}, fmt.Errorf("活动 %s 档位 %s (%s) 年付价格倒挂：应介于月付价与月付价×12之间。", c.Slug, tier, cur)
-			}
 		}
+		c.PlanPrices = normPrices
 	}
 	return c, nil
 }
@@ -628,7 +659,8 @@ func (s *Service) HandleUpdateAdminPromos(w http.ResponseWriter, r *http.Request
 		return
 	}
 	allowed := promoSlugSet()
-	merged := defaultPromoCampaigns()
+	// 基于库内已有活动配置合并，避免仅提交部分活动时重置其余活动
+	merged, _, _ := s.loadPromoCampaignsRaw(r.Context())
 	seen := map[string]bool{}
 	for _, raw := range input.Items {
 		slug := strings.ToLower(strings.TrimSpace(raw.Slug))

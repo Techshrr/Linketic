@@ -40,6 +40,28 @@ const DEFAULT_ENABLED_PAYMENT_METHODS: Array<"alipay" | "wechat_pay" | "card"> =
   "card",
 ];
 
+function formatRefundStatusZh(raw?: string): {
+  label: string;
+  tone: "ok" | "warn" | "danger" | "neutral";
+} {
+  switch ((raw || "").toLowerCase()) {
+    case "succeeded":
+      return { label: "已退款", tone: "ok" };
+    case "failed":
+      return { label: "失败", tone: "danger" };
+    case "rejected":
+      return { label: "已驳回", tone: "danger" };
+    case "pending":
+    default:
+      return { label: "处理中", tone: "warn" };
+  }
+}
+
+function formatRefundDestinationZh(destination?: string): string {
+  if (!destination) return "退款";
+  return destination === "credit" ? "退回账户余额" : "原路退回";
+}
+
 function formatPayMethodSelectLabel(method: "alipay" | "wechat_pay" | "card"): string {
   switch (method) {
     case "alipay":
@@ -157,6 +179,14 @@ export function InvoiceDetailPage() {
     ];
   }, [inv, currency, subtotalMinor]);
 
+  const visibleRefunds = useMemo(
+    () =>
+      (inv?.refunds ?? []).filter(
+        (rf) => (rf.status || rf.state || "").toLowerCase() !== "superseded",
+      ),
+    [inv?.refunds],
+  );
+
   const timeline = useMemo(() => {
     if (!inv) return [];
     const events: Array<{ label: string; time: string; tone: "ok" | "warn" | "danger" | "neutral" | "brand" }> = [];
@@ -180,15 +210,16 @@ export function InvoiceDetailPage() {
     if (inv.cancelled_at) {
       events.push({ label: "账单已取消", time: formatDateTime(inv.cancelled_at), tone: "neutral" });
     }
-    for (const ref of inv.refunds ?? []) {
+    for (const ref of visibleRefunds) {
+      const rfStatus = formatRefundStatusZh(ref.status || ref.state);
       events.push({
-        label: `退款记录（${formatMoney(ref.amount_minor, ref.currency || currency)}）`,
+        label: `${formatRefundDestinationZh(ref.destination)}（${formatMoney(ref.amount_minor, ref.currency || currency)} · ${rfStatus.label}）`,
         time: ref.created_at ? formatDateTime(ref.created_at) : "—",
-        tone: "warn",
+        tone: rfStatus.tone,
       });
     }
     return events;
-  }, [inv, currency]);
+  }, [inv, currency, visibleRefunds]);
 
   if (loading) {
     return (
@@ -247,7 +278,13 @@ export function InvoiceDetailPage() {
               <Button
                 variant="secondary"
                 size="sm"
-                onClick={() => void navigate({ to: "/w/$slug/billing", params: { slug } })}
+                onClick={() =>
+                  void navigate({
+                    to: "/w/$slug/billing",
+                    params: { slug },
+                    search: { refund_invoice: inv.id },
+                  })
+                }
               >
                 申请退款
               </Button>
@@ -505,7 +542,8 @@ export function InvoiceDetailPage() {
                   </thead>
                   <tbody>
                     {lineItems.map((item, idx) => {
-                      const qty = typeof item.quantity === "number" && item.quantity > 0 ? item.quantity : 1;
+                      const rawQty = item.qty ?? item.quantity;
+                      const qty = typeof rawQty === "number" && rawQty > 0 ? rawQty : 1;
                       const amt = typeof item.amount_minor === "number" ? item.amount_minor : subtotalMinor;
                       const unit =
                         typeof item.unit_minor === "number"
@@ -621,7 +659,7 @@ export function InvoiceDetailPage() {
             ) : null}
 
             {/* 退款记录 */}
-            {inv.refunds && inv.refunds.length > 0 ? (
+            {visibleRefunds.length > 0 ? (
               <section className="space-y-2 border-t border-[var(--line)] pt-5">
                 <h2 className="text-sm font-semibold text-[var(--fg)]">退款记录</h2>
                 <div className="overflow-x-auto rounded-[10px] border border-[var(--line)]">
@@ -636,21 +674,26 @@ export function InvoiceDetailPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {inv.refunds.map((rf) => (
-                        <tr key={rf.id}>
-                          <td className="lk-mono text-xs">{rf.id}</td>
-                          <td className="lk-tabular font-medium">
-                            {formatMoney(rf.amount_minor, rf.currency || currency)}
-                          </td>
-                          <td className="text-xs text-[var(--muted)]">
-                            {rf.destination === "credit" ? "退回账户余额" : "原路退回"}
-                          </td>
-                          <td className="text-xs">{rf.status || rf.state || "处理中"}</td>
-                          <td className="lk-tabular text-xs text-[var(--muted)]">
-                            {rf.created_at ? formatDateTime(rf.created_at) : "—"}
-                          </td>
-                        </tr>
-                      ))}
+                      {visibleRefunds.map((rf) => {
+                        const rfStatus = formatRefundStatusZh(rf.status || rf.state);
+                        return (
+                          <tr key={rf.id}>
+                            <td className="lk-mono text-xs">{rf.id}</td>
+                            <td className="lk-tabular font-medium">
+                              {formatMoney(rf.amount_minor, rf.currency || currency)}
+                            </td>
+                            <td className="text-xs text-[var(--muted)]">
+                              {formatRefundDestinationZh(rf.destination)}
+                            </td>
+                            <td className="text-xs">
+                              <StatusBadge tone={rfStatus.tone} dot={false} label={rfStatus.label} />
+                            </td>
+                            <td className="lk-tabular text-xs text-[var(--muted)]">
+                              {rf.created_at ? formatDateTime(rf.created_at) : "—"}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -705,7 +748,7 @@ export function InvoiceDetailPage() {
           setStepUpOpen(false);
           const act = pendingAction;
           setPendingAction(null);
-          if (act) void act();
+          if (act) void runWithStepUp(act);
         }}
       />
     </DashboardShell>

@@ -546,7 +546,7 @@ func (s *Service) Verify(ctx context.Context, scene string, sub *Submission, rem
 		return s.verifyTurnstile(ctx, st.Secrets.TurnstileSecret, sub.Token, remoteIP)
 	case ProviderReCAPTCHA:
 		meta := st.Providers[ProviderReCAPTCHA]
-		return s.verifyReCAPTCHA(ctx, st.Secrets.ReCAPTCHASecret, sub.Token, remoteIP, meta.ReCAPTCHAMode, meta.MinScore)
+		return s.verifyReCAPTCHA(ctx, st.Secrets.ReCAPTCHASecret, sub.Token, remoteIP, meta.ReCAPTCHAMode, scene, meta.MinScore)
 	case ProviderHCaptcha:
 		return s.verifyHCaptcha(ctx, st.Secrets.HCaptchaSecret, sub.Token, remoteIP)
 	case ProviderGeetest:

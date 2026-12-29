@@ -865,6 +865,47 @@
 
   /* -------- 收据详情打印 / 导出 PDF 样式 -------- */
   @media print {
+    :root,
+    [data-theme="dark"],
+    .invoice-print-sheet {
+      color-scheme: light !important;
+      --bg: #ffffff !important;
+      --bg-canvas: #ffffff !important;
+      --shell-bg: #ffffff !important;
+      --shell-panel-bg: #ffffff !important;
+      --surface: #ffffff !important;
+      --surface-elevated: #ffffff !important;
+      --surface-subtle: #f4f4f5 !important;
+      --surface-hover: #e4e4e7 !important;
+      --fg: #111827 !important;
+      --muted: #52525b !important;
+      --line: #e4e4e7 !important;
+      --line-strong: #d4d4d8 !important;
+      --brand: #1d4ed8 !important;
+      --brand-soft: #eef5ff !important;
+      --ok: #15803d !important;
+      --ok-soft: #eefaf2 !important;
+      --warn: #b45309 !important;
+      --warn-soft: #fdf6ee !important;
+      --danger: #dc2626 !important;
+      --danger-soft: #fef2f2 !important;
+      --tone-blue-bg: #eef5ff !important;
+      --tone-blue-border: #bfdbfe !important;
+      --tone-blue-fg: #1d4ed8 !important;
+      --tone-green-bg: #eefaf2 !important;
+      --tone-green-border: #bbf7d0 !important;
+      --tone-green-fg: #166534 !important;
+      --tone-amber-bg: #fdf6ee !important;
+      --tone-amber-border: #fde68a !important;
+      --tone-amber-fg: #9a3412 !important;
+      --tone-red-bg: #fef2f2 !important;
+      --tone-red-border: #fecaca !important;
+      --tone-red-fg: #b91c1c !important;
+      --tone-purple-bg: #f4f2ff !important;
+      --tone-purple-border: #ddd6fe !important;
+      --tone-purple-fg: #5b21b6 !important;
+    }
+
     .dash-sidebar,
     .dash-drawer-backdrop,
     .dash-topbar,

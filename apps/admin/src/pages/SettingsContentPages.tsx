@@ -678,6 +678,7 @@ function roundPrice2(val: number): string {
 export function PlansSettingsPage() {
   const { staff, role } = useStaffAuth();
   const canEdit = role === "super_admin";
+  const canViewBillingCfg = role === "super_admin" || role === "finance";
 
   const [selectedId, setSelectedId] = useState("");
   const [limitsDraft, setLimitsDraft] = useState<Record<string, number | boolean | null>>({});
@@ -709,7 +710,7 @@ export function PlansSettingsPage() {
   const billingCfgQuery = useQuery({
     queryKey: ["staff", role ?? "anon", "settings-billing-config"],
     queryFn: () => staffFetch<Partial<BillingConfigData>>("/api/v1/staff/settings/billing-config"),
-    enabled: Boolean(staff),
+    enabled: Boolean(staff) && canViewBillingCfg,
   });
 
   useEffect(() => {
@@ -786,9 +787,21 @@ export function PlansSettingsPage() {
     setSavingBillingCfg(true);
     setFeedback(null);
     try {
+      // 显式构造 9 个可写白名单字段，严禁透传只读的 version 与 updated_at
+      const payload = {
+        usd_to_cny_rate: Number(billingCfg.usd_to_cny_rate),
+        annual_discount_pct: Math.round(Number(billingCfg.annual_discount_pct)),
+        invoice_prefix_format: String(billingCfg.invoice_prefix_format ?? "").trim(),
+        invoice_next_number: Math.round(Number(billingCfg.invoice_next_number)),
+        invoice_due_hours: Math.round(Number(billingCfg.invoice_due_hours)),
+        invoice_reminder_before_hours: Math.round(Number(billingCfg.invoice_reminder_before_hours)),
+        invoice_auto_cancel_days: Math.round(Number(billingCfg.invoice_auto_cancel_days)),
+        personal_workspace_prefix: String(billingCfg.personal_workspace_prefix ?? "").trim(),
+        external_status_url: String(billingCfg.external_status_url ?? "").trim(),
+      };
       await staffFetch("/api/v1/staff/settings/billing-config", {
         method: "PUT",
-        body: JSON.stringify(billingCfg),
+        body: JSON.stringify(payload),
       });
       await billingCfgQuery.refetch();
       setFeedback({ tone: "ok", text: "汇率、年付折扣与账单编号设置已保存生效。" });
@@ -881,7 +894,8 @@ export function PlansSettingsPage() {
         {!canEdit ? <MetaNote badge="只读模式">当前角色仅可查看，调整套餐配额与价格需超级管理员权限。</MetaNote> : null}
         {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
-        {/* 汇率、年付折扣与账单编号全局设置 */}
+        {/* 汇率、年付折扣与账单编号全局设置（仅 finance / super_admin 可见，避免 ops 静默吃 403 或看到假默认值） */}
+        {canViewBillingCfg ? (
         <section className="adm-panel overflow-hidden">
           <button
             type="button"
@@ -1086,6 +1100,7 @@ export function PlansSettingsPage() {
             </form>
           ) : null}
         </section>
+        ) : null}
 
         {query.isError ? (
           <div className="adm-panel p-8">

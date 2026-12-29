@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
@@ -64,10 +64,22 @@ interface CustomerWorkspaceItem {
   name: string;
   slug: string;
   kind?: string;
+  is_personal?: boolean;
+  role?: string;
+  region?: string;
   plan_tier?: string;
   state?: string;
+  plan_expires_at?: string;
   expires_at?: string;
+  created_at?: string;
   usage?: {
+    resources_count?: number;
+    active_links?: number;
+    files_count?: number;
+    bio_count?: number;
+    domains_count?: number;
+    storage_bytes?: number;
+    members_count?: number;
     resources_used?: number;
     resources_limit?: number | null;
     storage_used_bytes?: number;
@@ -80,12 +92,15 @@ interface CustomerInvoiceItem {
   invoice_no: string;
   summary?: string;
   invoice_type?: string;
+  workspace_slug?: string;
+  workspace_name?: string;
   currency: string;
   subtotal_minor?: number;
   discount_minor?: number;
   credit_applied_minor?: number;
   amount_minor: number;
   paid_minor?: number;
+  refunded_minor?: number;
   payment_method?: string;
   status: string;
   due_at?: string;
@@ -194,6 +209,15 @@ function parseMainUnitToMinor(raw: string): number {
   return Math.round(n * 100);
 }
 
+function formatBytesReadable(bytes: number | undefined): string {
+  const val = Number(bytes ?? 0);
+  if (!Number.isFinite(val) || val <= 0) return "0 B";
+  if (val >= 1024 * 1024 * 1024) return `${(val / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (val >= 1024 * 1024) return `${(val / (1024 * 1024)).toFixed(2)} MB`;
+  if (val >= 1024) return `${(val / 1024).toFixed(1)} KB`;
+  return `${val} B`;
+}
+
 function normalizeCustomerRow(raw: CustomerRowRaw): CustomerListRow {
   const f = raw.facts ?? {};
   const toNum = (v: unknown) => {
@@ -217,12 +241,29 @@ function normalizeCustomerRow(raw: CustomerRowRaw): CustomerListRow {
 export function CustomersPage() {
   const { staff, role } = useStaffAuth();
   const isSuperAdmin = role === "super_admin";
+  const canSecurity = isSuperAdmin || role === "security";
+  const canFinance = isSuperAdmin || role === "finance";
   const navigate = useNavigate();
 
   const [keyword, setKeyword] = useState("");
+  const [debouncedKeyword, setDebouncedKeyword] = useState("");
   const [stateFilter, setStateFilter] = useState("");
   const [cursor, setCursor] = useState<string | undefined>(undefined);
   const [cursorStack, setCursorStack] = useState<string[]>([]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const next = keyword.trim();
+      setDebouncedKeyword((prev) => {
+        if (prev !== next) {
+          setCursor(undefined);
+          setCursorStack([]);
+        }
+        return next;
+      });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [keyword]);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"overview" | "workspaces" | "invoices" | "credits">(
@@ -250,22 +291,29 @@ export function CustomersPage() {
   const [wsSlugDraft, setWsSlugDraft] = useState("");
   const [wsSlugReason, setWsSlugReason] = useState("");
   const [wsPlanTier, setWsPlanTier] = useState("pro");
-  const [wsPlanMode, setWsPlanMode] = useState<"grant" | "replace">("grant");
+  const [wsPlanMode, setWsPlanMode] = useState<"extend" | "replace">("extend");
   const [wsPlanExpiresAt, setWsPlanExpiresAt] = useState("");
   const [wsPlanReason, setWsPlanReason] = useState("");
   const [wsBusy, setWsBusy] = useState(false);
 
-  // 账单快捷弹窗/内联操作
+  // 账单快捷二次确认弹窗
+  const [quickInvoiceTarget, setQuickInvoiceTarget] = useState<{
+    inv: CustomerInvoiceItem;
+    action: "waive" | "cancel";
+  } | null>(null);
+  const [quickInvoiceReason, setQuickInvoiceReason] = useState("");
+  const [quickInvoiceReasonErr, setQuickInvoiceReasonErr] = useState<string | undefined>();
   const [invoiceBusyId, setInvoiceBusyId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
 
   const listQuery = useQuery({
-    queryKey: ["staff", role ?? "anon", "customers-360", cursor ?? "", stateFilter],
+    queryKey: ["staff", role ?? "anon", "customers-360", cursor ?? "", stateFilter, debouncedKeyword],
     queryFn: async () => {
       const qs = new URLSearchParams();
       if (cursor) qs.set("cursor", cursor);
       if (stateFilter) qs.set("state", stateFilter);
+      if (debouncedKeyword) qs.set("q", debouncedKeyword);
       const url = qs.toString() ? `/api/v1/staff/users?${qs.toString()}` : "/api/v1/staff/users";
       const res = await staffFetch<{ items: CustomerRowRaw[]; next_cursor?: string | null }>(url);
       return {
@@ -410,10 +458,10 @@ export function CustomersPage() {
 
   const handleWorkspaceSaveSlug = async (wsId: string) => {
     const slug = wsSlugDraft.trim().toLowerCase();
-    if (!/^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(slug)) {
+    if (!/^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$/.test(slug)) {
       setFeedback({
         tone: "warn",
-        text: "Slug 格式不正确：仅支持小写字母、数字和连字符，且不能以连字符开头或结尾。",
+        text: "Slug 格式不正确：需为 3–50 位小写字母、数字和连字符，且不能以连字符开头或结尾。",
       });
       return;
     }
@@ -463,24 +511,35 @@ export function CustomersPage() {
     }
   };
 
-  const handleQuickInvoiceAction = async (
-    inv: CustomerInvoiceItem,
-    action: "waive" | "cancel",
-  ) => {
+  const openQuickInvoiceConfirm = (inv: CustomerInvoiceItem, action: "waive" | "cancel") => {
+    setQuickInvoiceTarget({ inv, action });
+    setQuickInvoiceReason("");
+    setQuickInvoiceReasonErr(undefined);
+  };
+
+  const executeQuickInvoiceAction = async () => {
+    if (!quickInvoiceTarget) return;
+    const reason = quickInvoiceReason.trim();
+    if (!reason) {
+      setQuickInvoiceReasonErr("请填写操作原因（必填，记入审计）。");
+      return;
+    }
+    const { inv, action } = quickInvoiceTarget;
     const label = action === "waive" ? "免单" : "取消账单";
     setInvoiceBusyId(inv.id);
     setFeedback(null);
     try {
       await staffFetch(`/api/v1/staff/invoices/${encodeURIComponent(inv.id)}/actions`, {
         method: "POST",
-        body: JSON.stringify({
-          action,
-          reason: `超管在客户 360° 执行快捷${label}`,
-        }),
+        body: JSON.stringify({ action, reason }),
       });
+      setQuickInvoiceTarget(null);
+      setQuickInvoiceReason("");
+      setQuickInvoiceReasonErr(undefined);
       await Promise.all([listQuery.refetch(), profileQuery.refetch()]);
       setFeedback({ tone: "ok", text: `账单「${inv.invoice_no}」已完成${label}操作。` });
     } catch (err) {
+      setQuickInvoiceTarget(null);
       setFeedback({ tone: "danger", text: err instanceof Error ? err.message : `${label}失败。` });
     } finally {
       setInvoiceBusyId(null);
@@ -728,22 +787,24 @@ export function CustomersPage() {
                         <p className="mt-0.5 truncate text-xs text-[var(--muted)]">{displayEmail}</p>
                         <p className="lk-mono mt-0.5 text-[11px] text-[var(--muted)]">{selectedId}</p>
                       </div>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() =>
-                          void navigate({
-                            to: "/invoices",
-                            search: {
-                              create: "1",
-                              workspace_id: profileWorkspaces[0]?.id ?? "",
-                            } as never,
-                          })
-                        }
-                      >
-                        <Icon name="create" size="inline" />
-                        <span>新建账单</span>
-                      </Button>
+                      {canFinance ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() =>
+                            void navigate({
+                              to: "/invoices",
+                              search: {
+                                create: "1",
+                                workspace_id: profileWorkspaces[0]?.id ?? "",
+                              } as never,
+                            })
+                          }
+                        >
+                          <Icon name="create" size="inline" />
+                          <span>新建账单</span>
+                        </Button>
+                      ) : null}
                     </div>
 
                     {/* 4 个轻页签 */}
@@ -883,7 +944,8 @@ export function CustomersPage() {
                           </form>
                         ) : null}
 
-                        {/* 账号常规受控操作 */}
+                        {/* 账号受控操作（仅 security / super_admin 可见） */}
+                        {canSecurity ? (
                         <form
                           className="space-y-3 border-t border-[var(--line)] pt-4"
                           onSubmit={handleUserActionSubmit}
@@ -954,6 +1016,7 @@ export function CustomersPage() {
                             {userAction === "delete" ? "注销删除（二次确认）" : "提交账号操作"}
                           </Button>
                         </form>
+                        ) : null}
                       </div>
                     ) : activeTab === "workspaces" ? (
                       <div className="space-y-3">
@@ -967,8 +1030,23 @@ export function CustomersPage() {
                               editingWsId === ws.id && editingWsMode === "slug";
                             const isEditingPlan =
                               editingWsId === ws.id && editingWsMode === "plan";
-                            const resUsed = ws.usage?.resources_used ?? 0;
-                            const resLimit = ws.usage?.resources_limit ?? 0;
+                            const isPersonal =
+                              typeof ws.is_personal === "boolean"
+                                ? ws.is_personal
+                                : ws.kind !== "team";
+                            const planExpiresAt = ws.plan_expires_at ?? ws.expires_at;
+                            const usage = ws.usage;
+                            const hasRealUsage =
+                              usage &&
+                              (typeof usage.resources_count === "number" ||
+                                typeof usage.active_links === "number" ||
+                                typeof usage.files_count === "number" ||
+                                typeof usage.bio_count === "number" ||
+                                typeof usage.domains_count === "number" ||
+                                typeof usage.storage_bytes === "number" ||
+                                typeof usage.members_count === "number");
+                            const resUsed = usage?.resources_used ?? usage?.resources_count ?? 0;
+                            const resLimit = usage?.resources_limit ?? 0;
                             return (
                               <div
                                 key={ws.id}
@@ -982,7 +1060,7 @@ export function CustomersPage() {
                                       </span>
                                       <StatusBadge
                                         tone="neutral"
-                                        label={ws.kind === "team" ? "团队" : "个人"}
+                                        label={isPersonal ? "个人" : "团队"}
                                         dot={false}
                                       />
                                       <StatusBadge
@@ -994,9 +1072,9 @@ export function CustomersPage() {
                                     <div className="lk-mono mt-1 text-xs text-[var(--muted)]">
                                       /{ws.slug}
                                     </div>
-                                    {ws.expires_at ? (
+                                    {planExpiresAt ? (
                                       <div className="lk-tabular mt-0.5 text-[11px] text-[var(--muted)]">
-                                        到期：{formatTime(ws.expires_at)}
+                                        到期：{formatTime(planExpiresAt)}
                                       </div>
                                     ) : null}
                                   </div>
@@ -1021,6 +1099,8 @@ export function CustomersPage() {
                                           setEditingWsId(ws.id);
                                           setEditingWsMode(isEditingPlan ? null : "plan");
                                           setWsPlanTier(ws.plan_tier ?? "pro");
+                                          setWsPlanMode("extend");
+                                          setWsPlanExpiresAt("");
                                           setWsPlanReason("");
                                         }}
                                       >
@@ -1029,6 +1109,20 @@ export function CustomersPage() {
                                     </div>
                                   ) : null}
                                 </div>
+
+                                {hasRealUsage ? (
+                                  <div className="lk-tabular grid grid-cols-2 gap-x-3 gap-y-1 rounded-md bg-[var(--surface-subtle)] px-3 py-2 text-[11.5px] text-[var(--muted)] sm:grid-cols-3">
+                                    <span>资源 {usage.resources_count ?? 0}</span>
+                                    <span>活跃短链 {usage.active_links ?? 0}</span>
+                                    <span>文件 {usage.files_count ?? 0}</span>
+                                    <span>主页 {usage.bio_count ?? 0}</span>
+                                    <span>域名 {usage.domains_count ?? 0}</span>
+                                    <span>成员 {usage.members_count ?? 0}</span>
+                                    <span className="col-span-2 sm:col-span-3">
+                                      存储占用 {formatBytesReadable(usage.storage_bytes)}
+                                    </span>
+                                  </div>
+                                ) : null}
 
                                 {typeof resLimit === "number" && resLimit > 0 ? (
                                   <QuotaBar
@@ -1042,12 +1136,13 @@ export function CustomersPage() {
                                   <div className="space-y-2.5 border-t border-[var(--line)] pt-3">
                                     <Field
                                       label="新 Slug 后缀"
-                                      help="小写字母/数字/连字符，全局唯一"
+                                      help="3–50 位小写字母/数字/连字符，全局唯一，不可首尾为连字符"
                                       required
                                     >
                                       {(props) => (
                                         <TextInput
                                           {...props}
+                                          maxLength={50}
                                           className="font-mono"
                                           value={wsSlugDraft}
                                           onChange={(e) =>
@@ -1111,11 +1206,11 @@ export function CustomersPage() {
                                             value={wsPlanMode}
                                             onChange={(e) =>
                                               setWsPlanMode(
-                                                e.target.value as "grant" | "replace",
+                                                e.target.value as "extend" | "replace",
                                               )
                                             }
                                           >
-                                            <option value="grant">人工授予/顺延</option>
+                                            <option value="extend">人工授予/顺延</option>
                                             <option value="replace">直接覆盖变更</option>
                                           </Select>
                                         )}
@@ -1191,8 +1286,10 @@ export function CustomersPage() {
                                   </span>
                                   <StatusBadge tone={st.tone} label={st.label} />
                                 </div>
-                                {inv.summary ? (
-                                  <div className="text-[var(--muted)]">{inv.summary}</div>
+                                {inv.summary || inv.workspace_name || inv.workspace_slug ? (
+                                  <div className="text-[var(--muted)]">
+                                    {inv.summary || `空间：${inv.workspace_name || inv.workspace_slug}`}
+                                  </div>
                                 ) : null}
                                 <div className="lk-tabular flex flex-wrap items-center justify-between gap-2 text-[var(--muted)]">
                                   <span>
@@ -1216,7 +1313,7 @@ export function CustomersPage() {
                                       size="sm"
                                       variant="primary"
                                       pending={invoiceBusyId === inv.id}
-                                      onClick={() => void handleQuickInvoiceAction(inv, "waive")}
+                                      onClick={() => openQuickInvoiceConfirm(inv, "waive")}
                                     >
                                       免单
                                     </Button>
@@ -1226,7 +1323,7 @@ export function CustomersPage() {
                                       size="sm"
                                       variant="danger"
                                       pending={invoiceBusyId === inv.id}
-                                      onClick={() => void handleQuickInvoiceAction(inv, "cancel")}
+                                      onClick={() => openQuickInvoiceConfirm(inv, "cancel")}
                                     >
                                       取消
                                     </Button>
@@ -1311,6 +1408,55 @@ export function CustomersPage() {
         tone="danger"
         pending={busy}
         onConfirm={() => void executeUserAction()}
+      />
+
+      <ConfirmDialog
+        open={Boolean(quickInvoiceTarget)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setQuickInvoiceTarget(null);
+            setQuickInvoiceReason("");
+            setQuickInvoiceReasonErr(undefined);
+          }
+        }}
+        title={
+          quickInvoiceTarget?.action === "waive"
+            ? "确认执行账单免单"
+            : "确认取消并作废账单"
+        }
+        targetName={quickInvoiceTarget?.inv.invoice_no}
+        description={
+          quickInvoiceTarget?.action === "waive"
+            ? "账单将直接标记为已免单，且关联套餐权益会自动开通。操作不可撤销并记入审计。"
+            : "取消后客户无法再支付此账单；若已使用账户余额抵扣，系统将自动释放并退回客户余额。"
+        }
+        impact={
+          <div className="pt-1">
+            <Field label="操作原因（必填，记入审计）" required error={quickInvoiceReasonErr}>
+              {(props) => (
+                <TextArea
+                  {...props}
+                  rows={2}
+                  value={quickInvoiceReason}
+                  onChange={(e) => {
+                    setQuickInvoiceReason(e.target.value);
+                    if (quickInvoiceReasonErr) setQuickInvoiceReasonErr(undefined);
+                  }}
+                  placeholder={
+                    quickInvoiceTarget?.action === "waive"
+                      ? "如：合作渠道测试、客诉补偿…"
+                      : "如：客户重复下单、核对后作废…"
+                  }
+                />
+              )}
+            </Field>
+          </div>
+        }
+        reversible={false}
+        confirmLabel={quickInvoiceTarget?.action === "waive" ? "确认免单" : "确认取消账单"}
+        tone={quickInvoiceTarget?.action === "waive" ? "default" : "danger"}
+        pending={Boolean(quickInvoiceTarget && invoiceBusyId === quickInvoiceTarget.inv.id)}
+        onConfirm={() => void executeQuickInvoiceAction()}
       />
     </AdminShell>
   );

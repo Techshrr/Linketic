@@ -291,22 +291,42 @@ function resolveComponentLabel(item: StatusComponentItem): string {
   return rawName || key || "核心服务";
 }
 
+function isUnconfiguredStatus(status?: string): boolean {
+  return (status || "").trim().toLowerCase() === "unconfigured";
+}
+
+function isValidLatency(value: unknown, status?: string): value is number {
+  if (isUnconfiguredStatus(status)) return false;
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+function formatLatencyMs(value: unknown, status?: string): string {
+  if (!isValidLatency(value, status)) return "—";
+  const rounded = Math.round(value);
+  return rounded > 0 ? `${rounded} ms` : "—";
+}
+
 function computeAvgLatency(
   explicit: number | null | undefined,
   fallback: number | null | undefined,
   heartbeats: HeartbeatSample[],
+  status?: string,
 ): number | null {
-  if (typeof explicit === "number" && Number.isFinite(explicit) && explicit >= 0) {
-    return Math.round(explicit);
+  if (isUnconfiguredStatus(status)) return null;
+  if (isValidLatency(explicit, status)) {
+    const rounded = Math.round(explicit);
+    return rounded > 0 ? rounded : null;
   }
-  if (typeof fallback === "number" && Number.isFinite(fallback) && fallback >= 0) {
-    return Math.round(fallback);
+  if (isValidLatency(fallback, status)) {
+    const rounded = Math.round(fallback);
+    return rounded > 0 ? rounded : null;
   }
   const nums = heartbeats
-    .map((h) => h.latency_ms)
-    .filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0);
+    .filter((h) => isValidLatency(h.latency_ms, h.status ?? status))
+    .map((h) => h.latency_ms as number);
   if (nums.length === 0) return null;
-  return Math.round(nums.reduce((a, b) => a + b, 0) / nums.length);
+  const avg = Math.round(nums.reduce((a, b) => a + b, 0) / nums.length);
+  return avg > 0 ? avg : null;
 }
 
 function normalizeHeartbeats(
@@ -323,10 +343,7 @@ function normalizeHeartbeats(
   return [
     {
       status: fallbackStatus || "unknown",
-      latency_ms:
-        typeof fallbackLatency === "number" && Number.isFinite(fallbackLatency)
-          ? fallbackLatency
-          : null,
+      latency_ms: isValidLatency(fallbackLatency, fallbackStatus) ? fallbackLatency : null,
       checked_at: fallbackCheckedAt || undefined,
       detail: fallbackDetail,
     },
@@ -344,10 +361,7 @@ function HeartbeatStrip({ samples }: { samples: HeartbeatSample[] }) {
         {samples.map((sample, idx) => {
           const cat = normalizeStatusCategory(sample.status);
           const statusLabel = mapItemStatusBadge(sample.status).label;
-          const latency =
-            typeof sample.latency_ms === "number" && Number.isFinite(sample.latency_ms)
-              ? `${Math.round(sample.latency_ms)} ms`
-              : "—";
+          const latency = formatLatencyMs(sample.latency_ms, sample.status);
           const tip = `${formatShortTimeZh(sample.checked_at)} · ${statusLabel} · ${latency}`;
           return (
             <button
@@ -370,9 +384,7 @@ function HeartbeatStrip({ samples }: { samples: HeartbeatSample[] }) {
           {activeSample ? (
             <strong className="lk-tabular">
               {formatShortTimeZh(activeSample.checked_at)} · {mapItemStatusBadge(activeSample.status).label} ·{" "}
-              {typeof activeSample.latency_ms === "number" && Number.isFinite(activeSample.latency_ms)
-                ? `${Math.round(activeSample.latency_ms)} ms`
-                : "—"}
+              {formatLatencyMs(activeSample.latency_ms, activeSample.status)}
             </strong>
           ) : isAccumulating ? (
             `采样积累中（当前 ${samples.length} 条记录）`
@@ -508,8 +520,9 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
   const healthyCount = rawComponents.filter((c) => normalizeStatusCategory(c.status) === "ok").length;
   const avgLatency = (() => {
     const nums = rawComponents
-      .map((c) => computeAvgLatency(c.avg_latency_ms, c.latency_ms, c.heartbeats ?? []))
-      .filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0);
+      .filter((c) => !isUnconfiguredStatus(c.status))
+      .map((c) => computeAvgLatency(c.avg_latency_ms, c.latency_ms, c.heartbeats ?? [], c.status))
+      .filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0);
     if (nums.length === 0) return null;
     return Math.round(nums.reduce((a, b) => a + b, 0) / nums.length);
   })();
@@ -639,7 +652,7 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
                 data?.checked_at,
                 comp.detail || comp.message,
               );
-              const latency = computeAvgLatency(comp.avg_latency_ms, comp.latency_ms, samples);
+              const latency = computeAvgLatency(comp.avg_latency_ms, comp.latency_ms, samples, comp.status);
               const desc = (comp.detail || comp.message || "").trim();
               return (
                 <article
@@ -717,7 +730,7 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
                 dom.latency_ms,
                 dom.updated_at || dom.verified_at || data?.checked_at,
               );
-              const latency = computeAvgLatency(dom.avg_latency_ms, dom.latency_ms, samples);
+              const latency = computeAvgLatency(dom.avg_latency_ms, dom.latency_ms, samples, rawStatus);
               return (
                 <article key={dom.id || dom.key || dom.hostname || idx} className="gatus-card">
                   <div className="gatus-card-head">

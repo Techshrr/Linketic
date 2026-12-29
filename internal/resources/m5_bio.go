@@ -25,6 +25,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/logx"
 	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/tx"
+	"github.com/linketic/linketic/internal/settings"
 )
 
 // Bio 相关常量与校验规则（严格对齐 contracts/schemas/Bio.json 与 docs/12-bio.md）。
@@ -337,6 +338,10 @@ func (s *Service) handleCreateBio(w http.ResponseWriter, r *http.Request, rawBod
 	p, ok := httpapi.AuthPrincipalFromContext(r.Context())
 	if !ok || p.State != "active" {
 		httpapi.WriteUnauthorized(w, r, "")
+		return
+	}
+	if !settings.IsFlagEnabled(r.Context(), s.Pool, settings.FlagBioPagesEnabled, true) {
+		httpapi.WriteForbidden(w, r, "feature_disabled", "个人主页功能已关闭", "平台当前已暂停创建新的个人主页，请稍后再试。")
 		return
 	}
 	wid, err := uuid.Parse(chi.URLParam(r, "wid"))
