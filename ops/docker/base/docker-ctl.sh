@@ -2392,8 +2392,39 @@ cmd_rollback() {
 }
 
 cmd_release_gate() {
+  # 宿主机侧 bundle/env 校验（严禁向 stdout 打印提示，确保 --json 模式输出严格纯 JSON）
   check_env
-  dc exec -T core-api /app/bin/linketic-cli release-gate "$@"
+  if [[ ! -s "${COMPOSE_FILE}" ]]; then
+    die "缺少或空的编排文件：${COMPOSE_FILE}"
+  fi
+  if LC_ALL=C grep -q $'\r' "${ENV_FILE}"; then
+    die "${ENV_FILE} 含 Windows 换行符 (CRLF)，请执行 sed -i 's/\\r$//' ${ENV_FILE} 修复"
+  fi
+  if ! dc config -q 1>&2; then
+    die "宿主机编排配置校验失败（dc config -q）"
+  fi
+
+  local has_root=0
+  local has_deploy_mode=0
+  local arg
+  for arg in "$@"; do
+    case "${arg}" in
+      --root|--root=*|-root|-root=*) has_root=1 ;;
+      --deploy-mode|--deploy-mode=*|-deploy-mode|-deploy-mode=*) has_deploy_mode=1 ;;
+    esac
+  done
+
+  local rg_args=()
+  if (( has_root == 0 )); then
+    rg_args+=(--root /app)
+  fi
+  if (( has_deploy_mode == 0 )); then
+    rg_args+=(--deploy-mode docker)
+  fi
+
+  local rc=0
+  dc exec -T core-api /app/bin/linketic-cli release-gate "${rg_args[@]}" "$@" || rc=$?
+  return "${rc}"
 }
 
 ACTION="${1:-help}"

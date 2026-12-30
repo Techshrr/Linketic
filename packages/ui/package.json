@@ -17,7 +17,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "lint": "node -e \"console.log('@linketic/ui lint ok')\"",
+    "lint": "node ../../scripts/frontend-lint.mjs .",
     "build": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {

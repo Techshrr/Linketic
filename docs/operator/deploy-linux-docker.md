@@ -152,6 +152,6 @@ bash ./docker-ctl.sh admin-init
 | 恢复备份到空白内置库 | `CONFIRM_RESTORE=YES bash ./docker-ctl.sh restore ./backups/linketic-pg-<时间戳>.dump --require-empty`（**必须传 `.dump` 文件，不可传目录**；默认核对 `mode`/`database`/`source_host`/`source_port` 与 SHA-256，代理别名/迁机传 `--allow-source <host:port>` 或 `ALLOW_BACKUP_SOURCE_MISMATCH=YES`；外接库默认拒绝自动覆盖，人工步骤见 [11 · 备份、恢复和迁机](11-backup-restore-migration.md)） |
 | 保留数据升级（如 `v1.1.6` / `v1.1.7` → `v1.5.0`） | 先 `backup` + `verify-backup` → 解压新 bundle（勿覆盖 `.env`）并 `docker load` → 补齐 `S3_PUBLIC_HOST`/`S3_PUBLIC_ENDPOINT` → `bash ./docker-ctl.sh upgrade linketic/linketic:1.5.0`（外接库传 `--external-backup` 默认同时核对 `mode`/`database`/`source_host`/`source_port`，代理别名/迁机显式传 `--allow-source <host:port>` 或 `ALLOW_BACKUP_SOURCE_MISMATCH=YES`；已持久化 `GATEWAY_MODE=tls` 时自动保留 `80/443` 与证书卷；模式冲突时拦截，`restart` 绝不切换或持久化网关模式，刻意切换须用 `ALLOW_GATEWAY_MODE_SWITCH=YES USE_GATEWAY=<0\|1> bash ./docker-ctl.sh up` 或 `apply-domain`） |
 | 回滚到升级前稳定镜像 | `bash ./docker-ctl.sh rollback <升级前记录的历史镜像标签>`（自动做有方向 Schema 兼容检查——仅允许同 Schema 或已验证有方向兼容窗口 `v10 → v9`，数据库 Schema 低于目标镜像如 `v9 → v10`、`v0 → v10` 会在切换前拒绝并提示先走 `upgrade` 迁移流程——以及 TLS 严格兼容探针，自动保留 `GATEWAY_MODE=tls`，**严禁加 `-v` 删卷！**） |
-| 发布门禁校验 | `bash ./docker-ctl.sh release-gate` |
+| 发布门禁校验 | `bash ./docker-ctl.sh release-gate --mode installable`（默认先执行宿主机 `.env`/Compose 校验，再向容器传入 `--root /app --deploy-mode docker`；支持 `installable`/`staging`/`production`/`all` 与 `--json`，`--json` 时 stdout 严格为纯 JSON、阻断提示输出至 stderr） |
 
 > **安全警示**：**绝不**执行 `docker compose down -v` 或 `docker system prune -a --volumes`——那会永久删除数据库和用户上传的文件！

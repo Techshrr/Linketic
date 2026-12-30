@@ -38,7 +38,7 @@ jobs:
       - name: 校验 Docker 运维脚本语法与站长手册同步回归
         run: |
           bash -n ops/docker/base/docker-ctl.sh
-          node --test tests/release/test_operator_manual_01.mjs tests/release/test_operator_manual_b3_sync.mjs
+          node --test tests/release/test_operator_manual_01.mjs tests/release/test_operator_manual_b3_sync.mjs tests/release/test_docker_release_gate.mjs
 
   go-and-db:
     name: Go 静态检查、迁移、冒烟、单测与核心集成测试
@@ -240,5 +240,7 @@ jobs:
       - run: pnpm -r --if-present lint
       - run: pnpm -r --if-present typecheck
       - run: pnpm -r --if-present build
-      - name: 执行跨站套餐意图与跳转决策单元测试
-        run: node --experimental-strip-types --test apps/dashboard/src/lib/planIntent.test.ts
+      - name: 执行跨站套餐意图与 MFA 提醒隔离单元测试
+        run: node --experimental-strip-types --test apps/dashboard/src/lib/planIntent.test.ts apps/dashboard/src/lib/mfaNudge.test.ts
+      - name: 执行前端 AST Lint 突变回归测试
+        run: node --test tests/release/test_frontend_lint.mjs

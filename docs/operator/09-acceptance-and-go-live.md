@@ -58,6 +58,6 @@
 ## 4. 生产切换验证窗口与撤回步骤（演练模板）
 
 1. **切换前**：确认完成完整备份并校验 `backup-manifest.json` 与 `db.dump` 可读；确认旧 DNS 记录 TTL 已提前调低（如 300 秒）。
-2. **受控切换**：放行目标域名 → 执行 `linketicctl release-gate` → 启动并核对 `/livez`、`/readyz`、`/api/v1/meta`。
+2. **受控切换**：放行目标域名 → 执行 `linketicctl release-gate`（Docker 部署执行 `bash ./docker-ctl.sh release-gate --mode all`，自动传入 `--root /app --deploy-mode docker`；加 `--json` 时 stdout 保持纯 JSON、阻断摘要走 stderr） → 启动并核对 `/livez`、`/readyz`、`/api/v1/meta`。
 3. **验证窗口（建议 30 分钟）**：走完官网加载、注册/登录、建空间、短链创建/302/暂停、文件上传/下载、导出申请、后台登录与邮件/统计检查。
 4. **撤回条件与动作**：若出现 5xx 持续 > 1%、核心登录/跳转故障或数据异常，立即将 DNS 切回原目标或执行 [12 · 回滚步骤](12-upgrade-and-rollback.md)，并保留现场脱敏日志供排查。

@@ -248,6 +248,8 @@ function assertSafeBundle(dir) {
     /-----BEGIN [A-Z ]+PRIVATE KEY-----/,
   ];
 
+  const textExtForCrlf = /\.(?:sh|yml|yaml|conf|tmpl)$/i;
+
   function walk(cur) {
     for (const ent of fs.readdirSync(cur, { withFileTypes: true })) {
       const full = path.join(cur, ent.name);
@@ -262,6 +264,9 @@ function assertSafeBundle(dir) {
         }
       }
       const txt = fs.readFileSync(full, "utf8");
+      if ((textExtForCrlf.test(rel) || rel.endsWith("/.env.example")) && txt.includes("\r")) {
+        throw new Error(`换行符阻断：发行包文件 ${rel} 含 Windows CRLF（\\r），必须保持纯 LF`);
+      }
       const activeLines = txt
         .split("\n")
         .filter((l) => !/^\s*#/.test(l))
@@ -406,6 +411,18 @@ function main() {
   }
   assertSafeBundle(STAGE_DIR);
 
+  // 冒烟校验三路线 docker-ctl.sh 均包含 Docker 发布门禁调用且纯 LF
+  for (const route of ["linux", "bt", "1panel"]) {
+    const ctlPath = path.join(STAGE_DIR, route, "docker-ctl.sh");
+    const ctlTxt = fs.readFileSync(ctlPath, "utf8");
+    if (ctlTxt.includes("\r")) {
+      throw new Error(`换行符阻断：${route}/docker-ctl.sh 含 CRLF`);
+    }
+    if (!ctlTxt.includes("cmd_release_gate") || !ctlTxt.includes("--deploy-mode docker")) {
+      throw new Error(`门禁阻断：${route}/docker-ctl.sh 缺少 Docker release-gate 校验逻辑`);
+    }
+  }
+
   // 扁平打包 bundle tar.gz：解压至 /opt/linketic-docker 后直接可见 bt/、linux/、1panel/，无需 --strip-components=1
   if (fs.existsSync(BUNDLE_TAR)) fs.rmSync(BUNDLE_TAR, { force: true });
   execFileSync(
@@ -441,8 +458,8 @@ function main() {
       { stdio: "inherit" },
     );
 
-    // 强门禁冒烟检查：确保容器入口可执行、版本号正确，且关键脚本/SQL/模板零 CRLF（彻底杜绝 exit 127）
-    console.log(`执行镜像 ${APP_IMAGE} 启动冒烟与零 CRLF 门禁校验...`);
+    // 强门禁冒烟检查：确保容器入口可执行、版本号正确、关键脚本/SQL/模板/元数据零 CRLF，且 release-gate installable 纯 JSON 通过
+    console.log(`执行镜像 ${APP_IMAGE} 启动冒烟、零 CRLF 与 release-gate 门禁校验...`);
     const cliVerOut = execFileSync("docker", ["run", "--rm", APP_IMAGE, "cli", "version"], {
       encoding: "utf8",
     });
@@ -458,14 +475,67 @@ function main() {
         "sh",
         APP_IMAGE,
         "-c",
-        'hits=""; for f in $(find /app/entrypoint.sh /app/gateway /app/db -type f); do awk "/\\r$/{print FILENAME; exit}" "$f" | grep -q . && hits="$hits $f"; done; if [ -n "$hits" ]; then echo "CRLF_DETECTED:$hits" >&2; exit 1; fi; echo "ZERO_CRLF_OK"',
+        'hits=""; for f in $(find /app/entrypoint.sh /app/gateway /app/db /app/manifest.json /app/VERSION -type f); do awk "/\\r$/{print FILENAME; exit}" "$f" | grep -q . && hits="$hits $f"; done; if [ -n "$hits" ]; then echo "CRLF_DETECTED:$hits" >&2; exit 1; fi; test -s /app/product/plans.json && test -s /app/manifest.json || { echo "MISSING_DOCKER_METADATA" >&2; exit 1; }; echo "ZERO_CRLF_OK"',
       ],
       { encoding: "utf8" },
     );
     if (!crlfOut.includes("ZERO_CRLF_OK")) {
       throw new Error(`镜像 CRLF 门禁未通过：${crlfOut}`);
     }
-    console.log(`镜像冒烟通过：${APP_IMAGE}（cli version OK，ZERO_CRLF_OK）`);
+    const manifestRaw = execFileSync(
+      "docker",
+      ["run", "--rm", "--entrypoint", "cat", APP_IMAGE, "/app/manifest.json"],
+      { encoding: "utf8" },
+    );
+    let imgManifest;
+    try {
+      imgManifest = JSON.parse(manifestRaw);
+    } catch (err) {
+      throw new Error(`镜像 /app/manifest.json 非法 JSON：${err.message}`);
+    }
+    if (
+      imgManifest.version !== VERSION ||
+      imgManifest.commit !== GIT_COMMIT ||
+      imgManifest.deploy_mode !== "docker" ||
+      !(imgManifest.expected_schema > 0) ||
+      imgManifest.target_schema_version !== imgManifest.expected_schema
+    ) {
+      throw new Error(`镜像 /app/manifest.json 字段校验失败：${JSON.stringify(imgManifest)}`);
+    }
+    const rgRes = spawnSync(
+      "docker",
+      [
+        "run",
+        "--rm",
+        "--entrypoint",
+        "/app/bin/linketic-cli",
+        APP_IMAGE,
+        "release-gate",
+        "--root",
+        "/app",
+        "--deploy-mode",
+        "docker",
+        "--mode",
+        "installable",
+        "--json",
+      ],
+      { encoding: "utf8" },
+    );
+    if (rgRes.status !== 0) {
+      throw new Error(
+        `镜像 release-gate installable 冒烟失败（exit=${rgRes.status}）：stderr=${(rgRes.stderr || "").trim()} stdout=${(rgRes.stdout || "").trim()}`,
+      );
+    }
+    let rgJson;
+    try {
+      rgJson = JSON.parse(rgRes.stdout || "");
+    } catch (err) {
+      throw new Error(`镜像 release-gate --json stdout 非纯合法 JSON：${err.message}\nstdout=${rgRes.stdout}`);
+    }
+    if (!rgJson.passed || !rgJson.installable?.passed || rgJson.deploy_mode !== "docker") {
+      throw new Error(`镜像 release-gate installable 结论异常：${JSON.stringify(rgJson)}`);
+    }
+    console.log(`镜像冒烟通过：${APP_IMAGE}（cli version OK，ZERO_CRLF_OK，manifest OK，release-gate installable PASS）`);
   }
 
   if (EXPORT_IMAGES) {
