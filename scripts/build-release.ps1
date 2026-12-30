@@ -53,6 +53,15 @@ if ($MaxSchema -ne $ExpectedSchema) {
   throw "迁移编号不一致：db/postgres 最高编号=$MaxSchema，version.ExpectedSchema=$ExpectedSchema"
 }
 
+$ClArgs = @((Join-Path $Root "scripts\validate-changelog.mjs"))
+if ($IncludeStatic) {
+  $ClArgs += @("--check-html", (Join-Path $Root "apps\web\dist"))
+}
+& node @ClArgs
+if ($LASTEXITCODE -ne 0) {
+  throw "更新日志校验未通过，禁止构建发布包"
+}
+
 $OutDir = Join-Path $Root "dist\releases"
 $Stage = Join-Path $OutDir "stage-v$Version"
 if (Test-Path $Stage) {

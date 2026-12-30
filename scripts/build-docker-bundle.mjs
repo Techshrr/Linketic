@@ -330,6 +330,13 @@ function buildTopReadme() {
 }
 
 function main() {
+  const clArgs = [path.join(ROOT, "scripts", "validate-changelog.mjs")];
+  const webDist = path.join(ROOT, "apps", "web", "dist");
+  if (fs.existsSync(path.join(webDist, "changelog", "index.html"))) {
+    clArgs.push("--check-html", webDist);
+  }
+  execFileSync(process.execPath, clArgs, { stdio: "inherit" });
+
   fs.mkdirSync(OUT_DIR, { recursive: true });
   ensureCleanDir(STAGE_DIR);
 
