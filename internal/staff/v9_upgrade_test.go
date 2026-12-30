@@ -485,25 +485,44 @@ func TestCompareSemverAndDockerUpgradeCommands(t *testing.T) {
 	} {
 		script := cmds[key]
 		for _, needle := range []string{
-			"set -e",
+			"(",
+			"set -euo pipefail",
 			`VER="1.2.9"`,
-			"linketic-docker-bundle-v${VER}.tar.gz",
-			"linketic-docker-images-amd64-v${VER}.tar.gz",
-			"SHA256SUMS",
+			`rm -f "linketic-v${VER}-docker-bundle.tar.gz" "linketic-v${VER}-docker-images-amd64.tar.gz" SHA256SUMS`,
+			`curl -fL -O "${BASE}/linketic-v${VER}-docker-bundle.tar.gz"`,
+			`curl -fL -O "${BASE}/linketic-v${VER}-docker-images-amd64.tar.gz"`,
+			`curl -fL -O "${BASE}/SHA256SUMS"`,
 			"sha256sum -c --ignore-missing SHA256SUMS",
-			".env.bak.",
-			"tar -xzf",
-			"docker load -i",
+			`ENV_BAK="/opt/linketic-docker/.env.bak.$(date +%Y%m%d%H%M%S)"`,
+			`cp -p "` + dir + `/.env" "${ENV_BAK}"`,
+			`chmod 600 "${ENV_BAK}"`,
+			"mkdir -p /opt/linketic-docker",
+			`tar -xzf "linketic-v${VER}-docker-bundle.tar.gz" --no-same-owner -C /opt/linketic-docker`,
+			`docker load -i "linketic-v${VER}-docker-images-amd64.tar.gz"`,
 			dir,
 			"bash ./docker-ctl.sh check",
 			`bash ./docker-ctl.sh upgrade "linketic/linketic:${VER}"`,
 			".dump",
 			"bash ./docker-ctl.sh version",
 			"bash ./docker-ctl.sh status",
+			"bash ./docker-ctl.sh release-gate --mode installable --json",
+			")",
 		} {
 			if !strings.Contains(script, needle) {
 				t.Fatalf("docker_upgrade_commands[%s] 缺少 %q:\n%s", key, needle, script)
 			}
+		}
+		for _, forbidden := range []string{
+			"linketic-docker-bundle-v",
+			"linketic-docker-images-amd64-v",
+			"-C /opt\n",
+		} {
+			if strings.Contains(script, forbidden) {
+				t.Fatalf("docker_upgrade_commands[%s] 不应再包含错误写法 %q:\n%s", key, forbidden, script)
+			}
+		}
+		if strings.HasPrefix(script, "set -e") {
+			t.Fatalf("docker_upgrade_commands[%s] 不应在顶层使用 set -e，须包裹在子 shell 内防断开终端:\n%s", key, script)
 		}
 	}
 }
@@ -557,7 +576,7 @@ func TestV126CheckUpgradeGitHubReleases(t *testing.T) {
 				"html_url":     "https://github.com/Techshrr/Linketic/releases/tag/v9.9.9",
 				"published_at": "2026-12-28T07:00:00Z",
 				"assets": []map[string]any{
-					{"name": "linketic-docker-bundle-v9.9.9.tar.gz", "browser_download_url": "https://github.com/Techshrr/Linketic/releases/download/v9.9.9/linketic-docker-bundle-v9.9.9.tar.gz", "size": 1024},
+					{"name": "linketic-v9.9.9-docker-bundle.tar.gz", "browser_download_url": "https://github.com/Techshrr/Linketic/releases/download/v9.9.9/linketic-v9.9.9-docker-bundle.tar.gz", "size": 1024},
 				},
 			})
 		case "same":
