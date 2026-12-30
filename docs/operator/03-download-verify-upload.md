@@ -1,6 +1,6 @@
 # 03 · 下载、验包与上传
 
-> **适用版本**：Linketic v1.5.4\
+> **适用版本**：Linketic v1.5.5\
 > **前提条件**：已选定部署路线（Docker 或原生）且本地有可访问 GitHub Release 的网络  
 > **操作账号**：Windows 本机 + FinalShell SSH（`root` 或具 `sudo` 权限的用户）  
 > **目标机器**：Windows 电脑 → Linux 服务器  
@@ -12,38 +12,49 @@
 
 ## 1. 如何区分 Release 中的不同文件
 
-打开项目官方 Release 页面（`v1.5.4`），你会看到以下几类文件。**严禁**把 GitHub 自动生成的 `Source code (zip)` 或 `Source code (tar.gz)` 当成安装包使用——那里面没有预编译的 Go 程序和构建好的前端页面。
+打开项目官方 Release 页面（`v1.5.5`），你会看到以下几类文件。**严禁**把 GitHub 自动生成的 `Source code (zip)` 或 `Source code (tar.gz)` 当成安装包使用——那里面没有预编译的 Go 程序和构建好的前端页面。
 
 | 文件名（以实际 Release 为准） | 用途 | 适用路线 |
 | --- | --- | --- |
-| `linketic-v1.5.4-linux-amd64.tar.gz` | **原生安装包 / 升级包**（含 4 个 Go 服务、`linketic-cli`、三端静态模板、`db/`、`product/`、`ops/`） | 无面板 Linux 原生 systemd / 从 v1.1.3 / v1.1.6 / v1.1.7 / v1.1.8 升级 |
-| `linketic-v1.5.4-docker-bundle.tar.gz` | **Docker 编排配置包**（含 `linux/`、`bt/`、`1panel/` 三套独立编排、含 `s3.conf` 的反代模板与 `docker-ctl.sh`） | 宝塔 / 1Panel / 无面板 Docker |
-| `linketic-v1.5.4-docker-images-amd64.tar.gz` | **Docker 预编译应用镜像归档**（`linux/amd64`，无需现场编译） | 无镜像仓库或内网环境导入 |
+| `linketic-v1.5.5-linux-amd64.tar.gz` | **原生安装包 / 升级包**（含 4 个 Go 服务、`linketic-cli`、三端静态模板、`db/`、`product/`、`ops/`） | 无面板 Linux 原生 systemd / 从 v1.1.3 / v1.1.6 / v1.1.7 / v1.1.8 升级 |
+| `linketic-v1.5.5-docker-bundle.tar.gz` | **Docker 编排配置包**（含 `linux/`、`bt/`、`1panel/` 三套独立编排、含 `s3.conf` 的反代模板与 `docker-ctl.sh`） | 宝塔 / 1Panel / 无面板 Docker |
+| `linketic-v1.5.5-docker-images-amd64.tar.gz` | **Docker 预编译应用镜像归档**（`linux/amd64`，无需现场编译） | 无镜像仓库或内网环境导入 |
 | `SHA256SUMS` / `SHA256SUMS.txt` | 官方校验摘要清单，用于确认文件完整未被篡改 | **所有路线必下** |
-| `Linketic-v1.5.4-operator-manual-zh.html` | 单文件离线手册（稳定 ASCII 资产名，双击浏览器直接打开） | 离线查阅 |
+| `Linketic-v1.5.5-operator-manual-zh.html` | 单文件离线手册（稳定 ASCII 资产名，双击浏览器直接打开） | 离线查阅 |
 | ~~`Source code (zip / tar.gz)`~~ | GitHub 自动生成的源码快照 | **站长安装请忽略** |
 
-> **提示**：任何“最新版本”入口都必须核对到固定版本号 `v1.5.4` 和对应的 `SHA256SUMS` 校验值。
+> **提示**：任何“最新版本”入口都必须核对到固定版本号 `v1.5.5` 和对应的 `SHA256SUMS` 校验值。
 
 ---
 
 ## 2. 路线 A：Windows 下载校验后用 FinalShell 上传
 
-### 步骤 1：在 Windows 上校验下载包 SHA-256
+### 步骤 1：在 Windows 上严格校验下载包 SHA-256
 
-1. **目标与当前画面**：在上传服务器前，确认下载的安装包字节完整，与 Release 公布的 `SHA256SUMS` 完全一致。
+1. **目标与当前画面**：在上传服务器前，严格确认下载的每个安装包在 `SHA256SUMS` 中恰好匹配 1 条且哈希逐字一致（缺条、重复、冲突或篡改都会立即报错中止）。
 2. **操作入口**：打开 Windows PowerShell，切换到你下载文件所在的目录（例如 `Downloads`）。
-3. **替换值说明**：如果是 Docker 路线，把 `linketic-v1.5.4-linux-amd64.tar.gz` 替换为 `linketic-v1.5.4-docker-bundle.tar.gz`。
-4. **独立可复制命令**：
+3. **替换值说明**：原生路线校验 `linketic-v1.5.5-linux-amd64.tar.gz`；Docker 路线请改为双文件数组 `@("linketic-v1.5.5-docker-bundle.tar.gz", "linketic-v1.5.5-docker-images-amd64.tar.gz")`。
+4. **独立可复制命令（Docker 双文件示例；原生单文件将数组改为单元素即可）**：
 
 ```powershell
 Set-Location "$env:USERPROFILE\Downloads"
-Get-FileHash -Algorithm SHA256 .\linketic-v1.5.4-linux-amd64.tar.gz
-Get-Content .\SHA256SUMS
+$targets = @(
+  "linketic-v1.5.5-docker-bundle.tar.gz",
+  "linketic-v1.5.5-docker-images-amd64.tar.gz"
+)
+$sumLines = Get-Content -LiteralPath .\SHA256SUMS | ForEach-Object { $_.TrimEnd("`r") } | Where-Object { $_.Trim() -ne "" }
+foreach ($f in $targets) {
+  $hits = @($sumLines | Where-Object { $_ -match "^([0-9a-fA-F]{64})\s+\*?(\./)?$([regex]::Escape($f))$" })
+  if ($hits.Count -ne 1) { throw "SHA256SUMS 中 $f 匹配条数异常：$($hits.Count)（必须恰好 1 条）" }
+  $expected = ($hits[0] -split '\s+')[0].ToLowerInvariant()
+  $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath ".\$f").Hash.ToLowerInvariant()
+  if ($actual -ne $expected) { throw "SHA-256 不一致：$f`n预期：$expected`n实测：$actual" }
+  Write-Host "$f: OK ($actual)"
+}
 ```
 
-   预期输出：`Get-FileHash` 返回 64 位十六进制哈希（不区分大小写），与 `SHA256SUMS` 中对应文件名左侧的哈希**逐字符一致**。预计耗时：2 秒。
-5. **失败排查**：如果哈希不一致，**严禁继续上传或执行**！删除损坏文件重新下载，确认网络未中途断开。可安全重试。
+   预期输出：每个目标文件均打印 `<文件名>: OK (<64 位哈希>)` 且无任何异常抛出。预计耗时：2–5 秒。
+5. **失败排查**：如果提示条数异常或哈希不一致，**严禁继续上传或执行**！删除损坏文件重新下载，确认网络未中途断开、且未误下 `Source code`。可安全重试。
 
 ### 步骤 2：在 Linux 创建独立接收目录并通过 FinalShell 上传
 
@@ -59,41 +70,76 @@ sudo mkdir -p /opt/linketic-pkg && sudo chmod 750 /opt/linketic-pkg
    预期输出：命令静默成功（无报错）。预计耗时：1 秒。下一步：在 FinalShell 底部文件浏览器进入 `/opt/linketic-pkg`，将安装包与 `SHA256SUMS` 拖入上传。
 5. **失败排查**：若提示 `Permission denied`，确认当前 SSH 账号有 `sudo` 权限，或改为先上传到个人目录 `~/` 再 `sudo mv` 移入。
 
-### 步骤 3：在 Linux 复核 SHA-256 并查看目录结构
+### 步骤 3：在 Linux 严格复核 SHA-256 并查看目录结构
 
-1. **目标与当前画面**：确认 SFTP 上传过程中文件未损坏或截断。
-2. **操作入口**：FinalShell 远端 Linux 终端，工作目录 `/opt/linketic-pkg`。
-3. **替换值说明**：按你实际上传的文件名执行。
+1. **目标与当前画面**：确认 SFTP 上传过程中文件未损坏或截断，且目标文件在 `SHA256SUMS` 中恰好匹配 1 条合法 64 位哈希（旧版跳过缺失条目的校验参数在双文件场景存在漏检风险，**现已全面禁用**）。
+2. **操作入口**：FinalShell 远端 Linux 终端，工作目录 `/opt/linketic-pkg`（Docker 路线为 `/opt/linketic-docker` 或 `/opt/linketic-1panel`）。
+3. **替换值说明**：如果已把 Release 全部 5 份资产下载到同一目录，可直接运行 `sha256sum -c SHA256SUMS`；如果只下载了本路线所需资产，请运行下方严格单条匹配校验函数（Docker 路线也可解压后运行 `bash ./docker-ctl.sh verify-release-files --version 1.5.5 --dir /opt/linketic-docker`）。
 4. **独立可复制命令**：
 
 ```bash
-# 下载全部资产到同一目录时推荐不加 --ignore-missing 严格校验：
-cd /opt/linketic-pkg && sha256sum -c SHA256SUMS
-# 若仅下载了单个压缩包，请加 --ignore-missing：
-# cd /opt/linketic-pkg && sha256sum -c --ignore-missing SHA256SUMS
+cd /opt/linketic-pkg
+# 情形 1：已将全部 5 份 Release 资产放入当前目录时，直接全量严格校验
+# sha256sum -c SHA256SUMS
+
+# 情形 2：仅放入本路线所需资产时，执行严格单条匹配校验（缺条/重复/冲突/畸形行均报错中止）
+verify_one() {
+  local target="$1" sums="SHA256SUMS" expected actual
+  [ -f "$target" ] && [ -f "$sums" ] || { echo "缺少文件：$target 或 $sums" >&2; return 1; }
+  expected="$(awk -v t="$target" '
+    { sub(/\r$/, ""); if ($0 ~ /^[[:space:]]*$/) next
+      if ($0 !~ /^[0-9a-fA-F]+[[:space:]]+\*?(\.\/)?[^[:space:]]+$/) { bad=1; next }
+      h = tolower($1); if (length(h) != 64) { bad=1; next }
+      rest = $0; sub(/^[0-9a-fA-F]+[[:space:]]+\*?(\.\/)?/, "", rest)
+      if (rest == t) { c++; print h }
+    } END { if (bad) exit 2; if (c != 1) exit 3 }' "$sums")" || { echo "SHA256SUMS 校验失败（存在畸形行或 $target 非恰好 1 条）" >&2; return 1; }
+  actual="$(sha256sum "$target" | awk '{print tolower($1)}')"
+  [ "$actual" = "$expected" ] || { echo "SHA-256 不匹配：$target" >&2; return 1; }
+  echo "$target: OK"
+}
+verify_one linketic-v1.5.5-linux-amd64.tar.gz
+# Docker 双文件路线请改为依次执行：
+# verify_one linketic-v1.5.5-docker-bundle.tar.gz
+# verify_one linketic-v1.5.5-docker-images-amd64.tar.gz
 ```
 
-   预期输出：`<文件名>: OK`。预计耗时：2–5 秒。
-5. **失败排查**：如输出 `FAILED`，删除远端该文件后重新通过 SFTP 上传。**校验失败时绝对禁止解压或运行安装脚本。**
+   预期输出：每个目标文件均显示 `<文件名>: OK`。预计耗时：2–5 秒。
+5. **失败排查**：如输出失败、缺失、重复或畸形行提示，删除远端问题文件后重新通过 SFTP 上传。**校验失败时绝对禁止解压或运行安装脚本。**
 
 ---
 
-## 3. 路线 B：服务器直接下载（网络可达 GitHub 时）
+## 3. 路线 B：服务器直接下载（仅限仓库处于公开状态且网络可达 GitHub 时）
 
-1. **目标与当前画面**：当服务器本身能流畅访问 GitHub Release 时，跳过本地中转直接拉取并校验。
+> **私有仓库提醒**：当项目仓库转为 Private 后，匿名 `curl` 无法直接下载 GitHub Release 资产（会返回 404）；请一律改用上方**路线 A（站长本机登录 GitHub 下载 → 严格验包 → SFTP 上传）**，详见 [12 · 升级与回滚](12-upgrade-and-rollback.md)。
+
+1. **目标与当前画面**：当仓库保持公开且服务器本身能流畅访问 GitHub Release 时，跳过本地中转直接拉取并严格校验。
 2. **操作入口**：FinalShell 远端 Linux 终端（身份 `root` 或 `sudo`）。
-3. **替换值说明**：将 `<RELEASE_BASE_URL>` 替换为官方固定版本 Release 下载前缀（例如 `https://github.com/Techshrr/Linketic/releases/download/v1.5.4`）。
+3. **替换值说明**：将 `<RELEASE_BASE_URL>` 替换为官方固定版本 Release 下载前缀（例如 `https://github.com/Techshrr/Linketic/releases/download/v1.5.5`）。
 4. **独立可复制命令**：
 
 ```bash
 sudo mkdir -p /opt/linketic-pkg && cd /opt/linketic-pkg
 RELEASE_BASE="<RELEASE_BASE_URL>"
-curl -fsSL --proto '=https' --tlsv1.2 -O "${RELEASE_BASE}/linketic-v1.5.4-linux-amd64.tar.gz"
+curl -fsSL --proto '=https' --tlsv1.2 -O "${RELEASE_BASE}/linketic-v1.5.5-linux-amd64.tar.gz"
 curl -fsSL --proto '=https' --tlsv1.2 -O "${RELEASE_BASE}/SHA256SUMS"
-sha256sum -c --ignore-missing SHA256SUMS
+verify_one() {
+  local target="$1" sums="SHA256SUMS" expected actual
+  [ -f "$target" ] && [ -f "$sums" ] || { echo "缺少文件：$target 或 $sums" >&2; return 1; }
+  expected="$(awk -v t="$target" '
+    { sub(/\r$/, ""); if ($0 ~ /^[[:space:]]*$/) next
+      if ($0 !~ /^[0-9a-fA-F]+[[:space:]]+\*?(\.\/)?[^[:space:]]+$/) { bad=1; next }
+      h = tolower($1); if (length(h) != 64) { bad=1; next }
+      rest = $0; sub(/^[0-9a-fA-F]+[[:space:]]+\*?(\.\/)?/, "", rest)
+      if (rest == t) { c++; print h }
+    } END { if (bad) exit 2; if (c != 1) exit 3 }' "$sums")" || { echo "SHA256SUMS 校验失败（存在畸形行或 $target 非恰好 1 条）" >&2; return 1; }
+  actual="$(sha256sum "$target" | awk '{print tolower($1)}')"
+  [ "$actual" = "$expected" ] || { echo "SHA-256 不匹配：$target" >&2; return 1; }
+  echo "$target: OK"
+}
+verify_one linketic-v1.5.5-linux-amd64.tar.gz
 ```
 
-   预期输出：终端显示 `linketic-v1.5.4-linux-amd64.tar.gz: OK`。预计耗时：10–60 秒。
+   预期输出：终端显示 `linketic-v1.5.5-linux-amd64.tar.gz: OK`。预计耗时：10–60 秒。
 5. **失败排查**：
    - 下载超时：改用路线 A（Windows 下载后通过 FinalShell 上传）。
    - 提示 `No space left on device`：执行 `df -h` 检查 `/opt` 所在分区，清理无用旧包后再试。
@@ -109,7 +155,7 @@ sha256sum -c --ignore-missing SHA256SUMS
 
 ```bash
 mkdir -p /opt/linketic-pkg/extracted
-tar -xzf /opt/linketic-pkg/linketic-v1.5.4-linux-amd64.tar.gz --no-same-owner -C /opt/linketic-pkg/extracted
+tar -xzf /opt/linketic-pkg/linketic-v1.5.5-linux-amd64.tar.gz --no-same-owner -C /opt/linketic-pkg/extracted
 ls -la /opt/linketic-pkg/extracted
 ```
 

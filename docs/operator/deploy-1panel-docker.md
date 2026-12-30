@@ -1,6 +1,6 @@
-# 独立教程：1Panel 面板 + 容器编排部署 Linketic v1.5.4
+# 独立教程：1Panel 面板 + 容器编排部署 Linketic v1.5.5
 
-> **适用版本**：Linketic v1.5.4（`linux/amd64`）\
+> **适用版本**：Linketic v1.5.5（`linux/amd64`）\
 > **适用读者**：已安装 **1Panel** 的 Linux 服务器站长（**无需先读宝塔 / Linux CLI / 原生教程**）  
 > **实测状态说明**：本教程按 1Panel v2 容器编排与 OpenResty 反向代理架构撰写（与 `docker-compose.1panel.yml` 基线一致）；具体真机验收状态请以 Release 发布说明与验收台账为准（若无授权 1Panel 真机，将明确标注为「编排与反代模板已校验，待真机面板复验」）。  
 > **操作账号**：1Panel 管理员 + FinalShell SSH（`root`/`sudo`）  
@@ -28,15 +28,26 @@
 ## 2. 下载、校验并解压 Docker 发行包
 
 1. **在 Windows 下载以下 3 个 Release 文件**（**忽略** `Source code` 与原生安装版 `linux-amd64.tar.gz`）：
-   - `linketic-v1.5.4-docker-bundle.tar.gz`
-   - `linketic-v1.5.4-docker-images-amd64.tar.gz`
+   - `linketic-v1.5.5-docker-bundle.tar.gz`
+   - `linketic-v1.5.5-docker-images-amd64.tar.gz`
    - `SHA256SUMS`
 2. **在 Windows PowerShell 校验**：
 
 ```powershell
 Set-Location "$env:USERPROFILE\Downloads"
-Get-FileHash -Algorithm SHA256 .\linketic-v1.5.4-docker-bundle.tar.gz, .\linketic-v1.5.4-docker-images-amd64.tar.gz
-Get-Content .\SHA256SUMS
+$targets = @(
+  "linketic-v1.5.5-docker-bundle.tar.gz",
+  "linketic-v1.5.5-docker-images-amd64.tar.gz"
+)
+$sumLines = Get-Content -LiteralPath .\SHA256SUMS | ForEach-Object { $_.TrimEnd("`r") } | Where-Object { $_.Trim() -ne "" }
+foreach ($f in $targets) {
+  $hits = @($sumLines | Where-Object { $_ -match "^([0-9a-fA-F]{64})\s+\*?(\./)?$([regex]::Escape($f))$" })
+  if ($hits.Count -ne 1) { throw "SHA256SUMS 中 $f 匹配条数异常：$($hits.Count)（必须恰好 1 条）" }
+  $expected = ($hits[0] -split '\s+')[0].ToLowerInvariant()
+  $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath ".\$f").Hash.ToLowerInvariant()
+  if ($actual -ne $expected) { throw "SHA-256 不一致：$f`n预期：$expected`n实测：$actual" }
+  Write-Host "$f: OK ($actual)"
+}
 ```
 
 3. **在 FinalShell 创建独立目录、上传并复核**：
@@ -49,8 +60,24 @@ sudo mkdir -p /opt/linketic-1panel && sudo chmod 750 /opt/linketic-1panel
 
 ```bash
 cd /opt/linketic-1panel
-sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf linketic-v1.5.4-docker-bundle.tar.gz --no-same-owner -C /opt/linketic-1panel
+verify_one() {
+  local target="$1" sums="SHA256SUMS" expected actual
+  [ -f "$target" ] && [ -f "$sums" ] || { echo "缺少文件：$target 或 $sums" >&2; return 1; }
+  expected="$(awk -v t="$target" '
+    { sub(/\r$/, ""); if ($0 ~ /^[[:space:]]*$/) next
+      if ($0 !~ /^[0-9a-fA-F]+[[:space:]]+\*?(\.\/)?[^[:space:]]+$/) { bad=1; next }
+      h = tolower($1); if (length(h) != 64) { bad=1; next }
+      rest = $0; sub(/^[0-9a-fA-F]+[[:space:]]+\*?(\.\/)?/, "", rest)
+      if (rest == t) { c++; print h }
+    } END { if (bad) exit 2; if (c != 1) exit 3 }' "$sums")" || { echo "SHA256SUMS 校验失败（存在畸形行或 $target 非恰好 1 条）" >&2; return 1; }
+  actual="$(sha256sum "$target" | awk '{print tolower($1)}')"
+  [ "$actual" = "$expected" ] || { echo "SHA-256 不匹配：$target" >&2; return 1; }
+  echo "$target: OK"
+}
+verify_one linketic-v1.5.5-docker-bundle.tar.gz
+verify_one linketic-v1.5.5-docker-images-amd64.tar.gz
+tar -xzf linketic-v1.5.5-docker-bundle.tar.gz --no-same-owner -C /opt/linketic-1panel
+bash /opt/linketic-1panel/1panel/docker-ctl.sh verify-release-files --version 1.5.5 --dir /opt/linketic-1panel
 docker network inspect 1panel-network >/dev/null 2>&1 && echo "1panel-network OK" || echo "缺少 1panel-network，请先在 1Panel 安装或启动 OpenResty"
 ```
 
@@ -61,11 +88,11 @@ docker network inspect 1panel-network >/dev/null 2>&1 && echo "1panel-network OK
 ## 3. 导入预编译应用镜像
 
 ```bash
-docker load -i /opt/linketic-1panel/linketic-v1.5.4-docker-images-amd64.tar.gz
+docker load -i /opt/linketic-1panel/linketic-v1.5.5-docker-images-amd64.tar.gz
 docker images | grep linketic
 ```
 
-   预期输出：可见固定标签 `linketic/linketic:1.5.4`（**无 `latest`**）。注：当前离线镜像归档**仅包含应用镜像**，不包含 PostgreSQL / Redis / ClickHouse / MinIO 基础依赖镜像，首次启动时需服务器可拉取依赖镜像。
+   预期输出：可见固定标签 `linketic/linketic:1.5.5`（**无 `latest`**）。注：当前离线镜像归档**仅包含应用镜像**，不包含 PostgreSQL / Redis / ClickHouse / MinIO 基础依赖镜像，首次启动时需服务器可拉取依赖镜像。
 
 ---
 
@@ -129,11 +156,12 @@ docker compose -p linketic exec -it core-api linketic-cli admin init
 
 ## 8. 验证、备份、从 `v1.1.6` / `v1.1.7` 无痛升级与回滚
 
-1. **验收验证**：访问 `www`/`app`/`admin` 确认 HTTPS 绿色正常且无 502；登录后台核对 `version` 为 `1.5.4`、`deploy_mode` 显示为 `docker`；创建空间、短链、测试暂停与文件直传（验证 `https://s3.<主域>` 200 无 Mixed Content / 无 `SignatureDoesNotMatch`）；重启服务器或编排确认数据不丢。
-2. **从 `v1.1.6` / `v1.1.7` 保留数据无痛升级到 `v1.5.4`**：
+1. **验收验证**：访问 `www`/`app`/`admin` 确认 HTTPS 绿色正常且无 502；登录后台核对 `version` 为 `1.5.5`、`deploy_mode` 显示为 `docker`；创建空间、短链、测试暂停与文件直传（验证 `https://s3.<主域>` 200 无 Mixed Content / 无 `SignatureDoesNotMatch`）；重启服务器或编排确认数据不丢。
+2. **仓库转为 Private 后的首次过渡升级（如 `v1.5.4` 历史起点 → `v1.5.5`）**：请在仓库转私有前提前离线留存当前可回滚版本与 `v1.5.5` 的全套资产与 `SHA256SUMS`，并直接按 [12 · 升级与回滚](12-upgrade-and-rollback.md) 第 7 节逐步操作（新版 `docker-ctl.sh` 支持 `verify-release-files --dir /opt/linketic-1panel` 与 `upgrade-local --dir /opt/linketic-1panel`）。
+3. **从 `v1.1.6` / `v1.1.7` 保留数据无痛升级到 `v1.5.5`**：
    - 先运行 `bash ./docker-ctl.sh backup` 备份数据库并离线确认 `.env` 已备份；
-   - 上传并校验 `v1.5.4` 的 `docker-bundle` 与 `docker-images-amd64`，`docker load` 导入 `linketic/linketic:1.5.4`，解压新 bundle 更新 `1panel/docker-compose.1panel.yml`、`1panel/docker-ctl.sh` 与 `1panel/openresty/`（**不要覆盖 `.env`**）；
-   - 更新 `.env` 的 `LINKETIC_IMAGE=linketic/linketic:1.5.4` 并补齐 `S3_PUBLIC_HOST=s3.<主域>` 与 `S3_PUBLIC_ENDPOINT=https://s3.<主域>`（执行 `bash ./docker-ctl.sh check` 核验）；
+   - 上传并按第 2 节严格校验 `v1.5.5` 的 `docker-bundle` 与 `docker-images-amd64`（也可运行 `bash ./docker-ctl.sh verify-release-files --version 1.5.5 --dir /opt/linketic-1panel` 与 `upgrade-local`），`docker load` 导入 `linketic/linketic:1.5.5`，解压新 bundle 更新 `1panel/docker-compose.1panel.yml`、`1panel/docker-ctl.sh` 与 `1panel/openresty/`（**不要覆盖 `.env`**）；
+   - 更新 `.env` 的 `LINKETIC_IMAGE=linketic/linketic:1.5.5` 并补齐 `S3_PUBLIC_HOST=s3.<主域>` 与 `S3_PUBLIC_ENDPOINT=https://s3.<主域>`（执行 `bash ./docker-ctl.sh check` 核验）；
    - 按第 7 节为 `s3.<主域>` 创建 OpenResty HTTPS 反代站点（粘贴 `openresty/s3.conf`）；
    - 在 1Panel **容器 → 编排 → `linketic` → 编辑**，同步新版编排内容并点击「确认 / 重建」（**保持项目名 `linketic` 不变，严禁勾选删除数据卷**）。
-3. **回滚**：在 1Panel 编辑编排或 `.env` 把 `LINKETIC_IMAGE` 改回升级前记录的历史镜像标签（`<升级前记录的历史镜像标签>`；例如明确回退到 `v1.2.3` 时改回 `linketic/linketic:1.2.3`，明确回退到 `v1.2.2` 时改回 `linketic/linketic:1.2.2`，均为历史回滚示例，非当前安装目标）重新部署即可（**绝不清卷**）。仅允许同 Schema 或已验证有方向兼容窗口（`v10 → v9`）；若涉及超出兼容窗口的 Schema 变更，先停写再按 [11 · 备份、恢复和迁机](11-backup-restore-migration.md) 用备份 `.dump` 归档人工恢复。
+4. **回滚**：在 1Panel 编辑编排或 `.env` 把 `LINKETIC_IMAGE` 改回升级前记录的历史镜像标签（`<升级前记录的历史镜像标签>`；例如明确回退到 `v1.2.3` 时改回 `linketic/linketic:1.2.3`，明确回退到 `v1.2.2` 时改回 `linketic/linketic:1.2.2`，均为历史回滚示例，非当前安装目标）重新部署即可（**绝不清卷**）。仅允许同 Schema 或已验证有方向兼容窗口（`v10 → v9`）；若涉及超出兼容窗口的 Schema 变更，先停写再按 [11 · 备份、恢复和迁机](11-backup-restore-migration.md) 用备份 `.dump` 归档人工恢复。

@@ -1,10 +1,10 @@
-# 独立教程：无面板 Linux 原生 systemd 部署 Linketic v1.5.4
+# 独立教程：无面板 Linux 原生 systemd 部署 Linketic v1.5.5
 
-> **适用版本**：Linketic v1.5.4（`linux/amd64`）\
+> **适用版本**：Linketic v1.5.5（`linux/amd64`）\
 > **适用读者**：希望轻量化直装（无面板）或维持现有原生 systemd + Caddy 架构的站长（**无需先读 Docker 教程**）  
 > **操作账号**：FinalShell SSH（`root` 或具 `sudo` 权限的用户）  
 > **目标机器**：Debian 12 / 13 或 Ubuntu 22.04 / 24.04 LTS（`x86_64`）  
-> **是否停机**：否（全新空机安装；**已安装 v1.1.3 请跳到 [12 · 升级与回滚](12-upgrade-and-rollback.md)**）  
+> **是否停机**：否（全新空机安装；**已安装 v1.1.3 / v1.5.4 或拟转私有仓库请跳到 [12 · 升级与回滚](12-upgrade-and-rollback.md)**）  
 > **是否产生外部写入**：否（安装阶段所有真实外部总开关默认关闭）  
 > **预计耗时**：15–25 分钟
 
@@ -22,14 +22,20 @@
 ## 2. 下载、校验并解压原生发行包
 
 1. **在 Windows 下载以下 2 个 Release 文件**（忽略 `Source code`）：
-   - `linketic-v1.5.4-linux-amd64.tar.gz`
+   - `linketic-v1.5.5-linux-amd64.tar.gz`
    - `SHA256SUMS`
 2. **在 Windows PowerShell 校验**：
 
 ```powershell
 Set-Location "$env:USERPROFILE\Downloads"
-Get-FileHash -Algorithm SHA256 .\linketic-v1.5.4-linux-amd64.tar.gz
-Get-Content .\SHA256SUMS
+$f = "linketic-v1.5.5-linux-amd64.tar.gz"
+$sumLines = Get-Content -LiteralPath .\SHA256SUMS | ForEach-Object { $_.TrimEnd("`r") } | Where-Object { $_.Trim() -ne "" }
+$hits = @($sumLines | Where-Object { $_ -match "^([0-9a-fA-F]{64})\s+\*?(\./)?$([regex]::Escape($f))$" })
+if ($hits.Count -ne 1) { throw "SHA256SUMS 中 $f 匹配条数异常：$($hits.Count)（必须恰好 1 条）" }
+$expected = ($hits[0] -split '\s+')[0].ToLowerInvariant()
+$actual = (Get-FileHash -Algorithm SHA256 -LiteralPath ".\$f").Hash.ToLowerInvariant()
+if ($actual -ne $expected) { throw "SHA-256 不一致：$f`n预期：$expected`n实测：$actual" }
+Write-Host "$f: OK ($actual)"
 ```
 
 3. **在 FinalShell 创建独立目录、上传文件并复核解压**：
@@ -42,9 +48,23 @@ sudo mkdir -p /opt/linketic-pkg && sudo chmod 750 /opt/linketic-pkg
 
 ```bash
 cd /opt/linketic-pkg
-sha256sum -c --ignore-missing SHA256SUMS
+verify_one() {
+  local target="$1" sums="SHA256SUMS" expected actual
+  [ -f "$target" ] && [ -f "$sums" ] || { echo "缺少文件：$target 或 $sums" >&2; return 1; }
+  expected="$(awk -v t="$target" '
+    { sub(/\r$/, ""); if ($0 ~ /^[[:space:]]*$/) next
+      if ($0 !~ /^[0-9a-fA-F]+[[:space:]]+\*?(\.\/)?[^[:space:]]+$/) { bad=1; next }
+      h = tolower($1); if (length(h) != 64) { bad=1; next }
+      rest = $0; sub(/^[0-9a-fA-F]+[[:space:]]+\*?(\.\/)?/, "", rest)
+      if (rest == t) { c++; print h }
+    } END { if (bad) exit 2; if (c != 1) exit 3 }' "$sums")" || { echo "SHA256SUMS 校验失败（存在畸形行或 $target 非恰好 1 条）" >&2; return 1; }
+  actual="$(sha256sum "$target" | awk '{print tolower($1)}')"
+  [ "$actual" = "$expected" ] || { echo "SHA-256 不匹配：$target" >&2; return 1; }
+  echo "$target: OK"
+}
+verify_one linketic-v1.5.5-linux-amd64.tar.gz
 mkdir -p /opt/linketic-pkg/extracted
-tar -xzf linketic-v1.5.4-linux-amd64.tar.gz --no-same-owner -C /opt/linketic-pkg/extracted
+tar -xzf linketic-v1.5.5-linux-amd64.tar.gz --no-same-owner -C /opt/linketic-pkg/extracted
 ls -la /opt/linketic-pkg/extracted
 ```
 
@@ -115,7 +135,7 @@ sudo /opt/linketic/ops/linketicctl doctor
 curl -fsS http://127.0.0.1:18080/api/v1/meta
 ```
 
-   预期输出：交互式创建首位 `super_admin` 成功（无默认密码），4 个服务均为 `active`，`/api/v1/meta` 返回 `"version":"1.5.4"`、`"deploy_mode":"native"`、Schema `v15`。
+   预期输出：交互式创建首位 `super_admin` 成功（无默认密码），4 个服务均为 `active`，`/api/v1/meta` 返回 `"version":"1.5.5"`、`"deploy_mode":"native"`、Schema `v15`。
 
    **立刻离线备份 `/opt/linketic/.env`！** 丢失 `FIELD_ENCRYPTION_KEY` 将导致数据库内所有加密字段永久无法解密。
 
@@ -131,6 +151,6 @@ curl -fsS http://127.0.0.1:18080/api/v1/meta
 | 切换域名并刷新静态站 | `sudo /opt/linketic/ops/linketicctl apply-domain --env-file /opt/linketic/.env` |
 | 完整备份 / 校验 | `sudo /opt/linketic/ops/linketicctl backup` / `verify-backup <备份目录>` |
 | 恢复备份到新空库 | `sudo /opt/linketic/ops/linketicctl restore <备份目录> --confirm` |
-| 原子升级（先自动备份） | `sudo /opt/linketic/ops/linketicctl upgrade --package <包> --sha256 <哈希>` |
+| 原子升级（先自动备份，推荐严格校验清单） | `sudo /opt/linketic/ops/linketicctl upgrade --package /opt/linketic-pkg/linketic-v1.5.5-linux-amd64.tar.gz --checksum-file /opt/linketic-pkg/SHA256SUMS --expected-version 1.5.5 --expected-arch linux/amd64`（亦兼容 `--sha256 <哈希>`） |
 | 回滚到指定快照 | `sudo /opt/linketic/ops/linketicctl rollback <备份目录>` |
 | 上线三栏门禁检查 | `sudo /opt/linketic/ops/linketicctl release-gate --mode all` |
