@@ -9,8 +9,8 @@ import {
 } from "../lib/meta";
 import {
   fetchAuthSession,
+  getAuthSessionSnapshot,
   getDashboardHref,
-  invalidateAuthSessionCache,
   notifyAuthSessionChanged,
   useAuthSession,
 } from "../lib/session";
@@ -43,6 +43,7 @@ interface GoogleGisIdApi {
     prompt_parent_id?: string;
   }) => void;
   prompt: () => void;
+  cancel?: () => void;
 }
 
 interface GoogleWindow extends Window {
@@ -191,6 +192,7 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
   const [toastOpen, setToastOpen] = useState(false);
 
   const startedRef = useRef(false);
+  const promptedRef = useRef(false);
   const activeTxRef = useRef<{ transaction: string; csrf: string } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -218,7 +220,7 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
     };
   }, []);
 
-  const { session, loaded } = useAuthSession(originReady ? effectiveAppOrigin : "");
+  const { session, loaded, status } = useAuthSession(originReady ? effectiveAppOrigin : "");
 
   const base = effectiveAppOrigin.trim().replace(/\/+$/, "");
   const isBlockedLocalOrigin =
@@ -226,11 +228,25 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
     !isLocalHostname(window.location.hostname) &&
     isLocalOriginUrl(base);
 
+  // 若另一标签页已登录，立即撤下尚未完成的 One Tap 提示与交易状态
+  useEffect(() => {
+    if (!session.authenticated) return;
+    activeTxRef.current = null;
+    startedRef.current = false;
+    promptedRef.current = false;
+    try {
+      (window as GoogleWindow).google?.accounts?.id?.cancel?.();
+    } catch {
+      // 静默降级
+    }
+  }, [session.authenticated]);
+
   const canInitOneTap = Boolean(
     originReady &&
       base &&
       !isBlockedLocalOrigin &&
       loaded &&
+      status === "ok" &&
       !session.authenticated &&
       meta?.auth_mode === "live" &&
       meta?.google_enabled === true &&
@@ -239,7 +255,7 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
   );
 
   useEffect(() => {
-    if (!canInitOneTap || startedRef.current) return;
+    if (!canInitOneTap || startedRef.current || promptedRef.current) return;
     const clientId = meta?.google_client_id?.trim() ?? "";
     if (!clientId) return;
 
@@ -265,15 +281,29 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
         const gisId = (window as GoogleWindow).google?.accounts?.id;
         if (!gisId) return;
 
+        // 发起 One Tap 前向服务端强制核实一次最新登录态，避免已在另一标签页登录后仍弹出浮窗
+        const freshBeforeStart = await fetchAuthSession(base, { force: true });
+        const snapBeforeStart = getAuthSessionSnapshot(base);
+        if (cancelled || snapBeforeStart.status !== "ok" || freshBeforeStart.authenticated) {
+          startedRef.current = false;
+          return;
+        }
+
         const bootRes = await fetch(`${base}/api/v1/auth/bootstrap`, {
           method: "GET",
           credentials: "include",
           headers: { Accept: "application/json" },
         });
-        if (!bootRes.ok || cancelled) return;
+        if (!bootRes.ok || cancelled) {
+          startedRef.current = false;
+          return;
+        }
         const bootData = (await bootRes.json().catch(() => null)) as { csrf?: unknown } | null;
         const csrf = typeof bootData?.csrf === "string" ? bootData.csrf.trim() : "";
-        if (!csrf || cancelled) return;
+        if (!csrf || cancelled) {
+          startedRef.current = false;
+          return;
+        }
 
         const startRes = await fetch(`${base}/api/v1/auth/social/start`, {
           method: "POST",
@@ -290,11 +320,24 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
             return_path: "/",
           }),
         });
-        if (!startRes.ok || cancelled) return;
+        if (!startRes.ok || cancelled) {
+          startedRef.current = false;
+          return;
+        }
         const started = (await startRes.json().catch(() => null)) as SocialStartResponse | null;
         const transaction = typeof started?.transaction === "string" ? started.transaction.trim() : "";
         const nonce = typeof started?.nonce === "string" ? started.nonce.trim() : "";
-        if (!transaction || cancelled) return;
+        if (!transaction || cancelled) {
+          startedRef.current = false;
+          return;
+        }
+
+        // 真正展示浮窗前再次确认会话未被其他标签页切换为已登录
+        const snapBeforePrompt = getAuthSessionSnapshot(base);
+        if (cancelled || snapBeforePrompt.status !== "ok" || snapBeforePrompt.session.authenticated) {
+          startedRef.current = false;
+          return;
+        }
 
         activeTxRef.current = { transaction, csrf };
 
@@ -332,11 +375,16 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
                 if (!result || typeof result.next !== "string") return;
 
                 if (result.next === "complete") {
-                  invalidateAuthSessionCache(base);
-                  const latestSession = await fetchAuthSession(base);
-                  notifyAuthSessionChanged({ appOrigin: base });
+                  const latestSession = await fetchAuthSession(base, { force: true });
+                  const latestSnap = getAuthSessionSnapshot(base);
+                  const confirmed = latestSnap.status === "ok" && latestSession.authenticated;
+                  notifyAuthSessionChanged({
+                    appOrigin: base,
+                    skipRefetch: confirmed,
+                  });
                   const targetSlug =
-                    latestSession.default_workspace_slug ?? result.default_workspace_slug;
+                    (confirmed ? latestSession.default_workspace_slug : undefined) ??
+                    result.default_workspace_slug;
                   showSuccessToast(getDashboardHref(base, targetSlug));
                   return;
                 }
@@ -356,8 +404,10 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
           },
         });
 
+        promptedRef.current = true;
         gisId.prompt();
       } catch {
+        startedRef.current = false;
         // 静默降级
       }
     };
@@ -365,6 +415,15 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
     void run();
     return () => {
       cancelled = true;
+      if (!promptedRef.current) {
+        startedRef.current = false;
+      }
+      activeTxRef.current = null;
+      try {
+        (window as GoogleWindow).google?.accounts?.id?.cancel?.();
+      } catch {
+        // 静默降级
+      }
     };
   }, [canInitOneTap, meta?.google_client_id, base]);
 
