@@ -867,6 +867,10 @@
   - **P1-1**：修复 `internal/staff/v155_upgrade_private_test.go` 中 `TestV155DBHandlersEndToEnd` 先设置 `UpgradeHelperCmd` 再断言篡改 SHA 返回 `409 upgrade_input_mismatch`。
   - **P2-1**：为 `ops/docker/base/docker-ctl.sh` `cmd_version` 补齐 `MSYS_NO_PATHCONV=1`。
 - **新增回归**：补齐 `debian:12-slim`（`mawk 1.3.4`）与 `alpine:3.21`（`busybox awk/tar`）兼容（自动探测 `--quoting-style=literal` 与 `--absolute-names`），以及含中文文件名真实归档放行、真实反斜杠与越界链接阻断、Unicode `\u4e2d\u6587` manifest 测试。
+- **Wave 2 R2 针对性复验（`qa-v155` #906 · `@ 2861a65`）裁决：`GO`**：
+  - 修复 `2861a65`（`TestV155DBHandlersEndToEnd` `audit_log` 列名 `facts::text`/`event`）后，`internal/staff` 全量 **0 FAIL**（`TestV155*` 9/9、`v9_upgrade_test` 5/5），全仓合并统计 **32/32 有测试包 PASS、0 FAIL、1 SKIP（无 ClickHouse）**。
+  - `debian:12-slim`（`mawk 1.3.4` + `LC_ALL=C`）6/6 PASS、`alpine:3.21`（`busybox awk/tar` + `LC_ALL=C`）2/2 PASS；真实候选原生包 `linketic-v1.5.5-linux-amd64.tar.gz` 预检升级 PASS（非真实 systemd 宿主机）；真实候选 Docker bundle 三路 `verify-release-files` **3/3 PASS**；隔离栈 `lk-v155-upg` 真实 `upgrade-local`（`1.5.4 -> 1.5.5 -> 1.5.4`）PASS（`.env`/DB 哨兵保留、`backup_cnt=1`、零 `/_astro/`、`/linketic/` 200）。
+  - 全部 6 处 P0 与 1 处 P1 均已关闭；遗留 2 项低优非阻塞 P2（Git Bash 绝对 MSYS `ENV_FILE` 路径转换、`scripts/rollback-drill.mjs` 硬编码 `63799` Redis）。
 - **未验证/环境限制（诚实保留）**：本机 Windows 使用 `CGO_ENABLED=0`（`-race` 在 Linux CI 执行）；无 ClickHouse/MinIO 本地镜像（`TestConsumerRetainsOnClickHouseFailure` SKIP）；真实 GitHub 私有仓库下载待用户本人切换 Private 后终验；宝塔/1Panel 以目录与 compose 模拟演练（非真实面板 UI）；原生升级为隔离模拟环境（非真实 systemd 宿主机）；未连接/未部署生产服务器；`scripts/rollback-drill.mjs` 为历史硬编码 `127.0.0.1:63799` Redis 脚本（非 v1.5.5 回归）。
 
 
