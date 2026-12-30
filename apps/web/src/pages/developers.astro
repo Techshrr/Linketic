@@ -1,8 +1,8 @@
 ---
 import fs from "node:fs";
 import path from "node:path";
-import { highlightCodeToHtml } from "@linketic/ui";
 import BaseLayout from "../layouts/BaseLayout.astro";
+import { DeveloperApiShowcase, type ApiShowcaseTab } from "../components/DeveloperApiShowcase";
 
 const explicitAppOrigin = (import.meta.env.PUBLIC_APP_ORIGIN || "").trim();
 const appOrigin = (explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:5173" : "")).replace(/\/$/, "");
@@ -23,9 +23,38 @@ const curlCreateUrlSnippet = `curl -X POST \\
   -H "Idempotency-Key: <UUID_V4>" \\
   -d '${createUrlExample}'`;
 
-const curlCreateUrlHtml = highlightCodeToHtml(curlCreateUrlSnippet, "curl");
-const createTextHtml = highlightCodeToHtml(createTextExample, "json");
-const conflictHtml = highlightCodeToHtml(conflictExample, "json");
+const showcaseTabs: ApiShowcaseTab[] = [
+  {
+    id: "create-url",
+    label: "创建短链 (curl)",
+    badge: "POST",
+    badgeTone: "method",
+    title: "/api/v1/workspaces/<WORKSPACE_ID>/resources",
+    language: "curl",
+    code: curlCreateUrlSnippet,
+    note: "示例载荷读取自仓库 contracts/examples/create-url.json，令牌均为占位符。",
+  },
+  {
+    id: "create-text",
+    label: "加密文本 (JSON)",
+    badge: "JSON",
+    badgeTone: "lang",
+    title: "create-text.json",
+    language: "json",
+    code: createTextExample,
+    note: "启用 burn: true 与 max_clicks: 1 后，访客主动确认才会消耗一次阅读机会。",
+  },
+  {
+    id: "conflict",
+    label: "冲突错误 (409)",
+    badge: "409",
+    badgeTone: "warn",
+    title: "application/problem+json",
+    language: "json",
+    code: conflictExample,
+    note: "短码占用或并发冲突统一返回标准 problem+json 结构与 request_id。",
+  },
+];
 ---
 
 <BaseLayout
@@ -43,87 +72,62 @@ const conflictHtml = highlightCodeToHtml(conflictExample, "json");
       <a href="/docs" class="page-subnav-link">API 文档与规范</a>
     </nav>
 
-    <header class="subpage-hero">
-      <h1>开发者与 API</h1>
-      <p class="subpage-lead">
-        基于 OpenAPI 3.1 标准契约提供工作空间级 REST 管理接口。以下示例均使用脱敏占位参数，正式集成时请通过控制台签发最小作用域 API 密钥并避免硬编码。
-      </p>
-      <dl class="subpage-kpi-rail" aria-label="API 契约能力指标">
-        <div class="subpage-kpi-item">
-          <dt>UTF-8 JSON · 1 MiB</dt>
-          <dd>统一 <code>/api/v1</code> 路径前缀，时间全部采用 RFC 3339 UTC 格式。</dd>
+    <section class="dev-hero-split" aria-labelledby="dev-hero-heading">
+      <div class="dev-hero-copy">
+        <h1 id="dev-hero-heading">用 API 创建第一条短链接</h1>
+        <p class="subpage-lead">
+          基于 OpenAPI 3.1 标准契约提供工作空间级 REST 管理接口。右侧示例直接来自仓库真实契约文件，正式集成时请在控制台签发最小作用域密钥并通过环境变量注入。
+        </p>
+        <div class="product-hero-actions">
+          <a href="/docs" class="lk-btn lk-btn-primary">
+            <span class="lk-btn-label">阅读完整 API 文档</span>
+          </a>
+          <a href={loginHref} data-app-path="/login" data-auth-cta data-authed-label="进入控制台" class="lk-btn lk-btn-secondary">
+            <span class="lk-btn-label">签发 API 密钥</span>
+          </a>
         </div>
-        <div class="subpage-kpi-item">
-          <dt>Idempotency-Key</dt>
-          <dd>所有非 GET 写操作内置幂等保护，网络重试绝不重复生成短链。</dd>
+        <div class="pricing-notice-bar dev-hero-notice" role="note">
+          <svg class="pricing-notice-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+            <circle cx="12" cy="12" r="10" />
+            <path d="M12 16v-4" />
+            <path d="M12 8h.01" />
+          </svg>
+          {isLocalPreview ? (
+            <span>
+              本地开发代理：同源 <code>/api/v1</code> 代理至 <code>http://127.0.0.1:18080</code>，并拒绝 <code>/api/v1/staff/*</code>。
+            </span>
+          ) : (
+            <span>
+              接口安全隔离：管理接口统一经同源 <code>/api/v1</code> 提供，与访客跳转域隔离，并拒绝外部调用 <code>/api/v1/staff/*</code>。
+            </span>
+          )}
         </div>
-        <div class="subpage-kpi-item">
-          <dt>problem+json 错误</dt>
-          <dd>结构化错误码与全链路 <code>X-Request-Id</code>，定位异常一目了然。</dd>
-        </div>
-      </dl>
-    </header>
-
-    <div class="pricing-notice-bar" role="note">
-      <svg class="pricing-notice-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-        <circle cx="12" cy="12" r="10" />
-        <path d="M12 16v-4" />
-        <path d="M12 8h.01" />
-      </svg>
-      {isLocalPreview ? (
-        <span>
-          本地开发代理：同源 <code>/api/v1</code> 代理至 <code>http://127.0.0.1:18080</code>，并拒绝 <code>/api/v1/staff/*</code>；您可在控制台签发、轮换与撤销 API 密钥。
-        </span>
-      ) : (
-        <span>
-          接口安全隔离：管理接口统一通过同源 <code>/api/v1</code> 提供，与访客跳转域隔离，并拒绝外部调用运营接口（<code>/api/v1/staff/*</code>）。
-        </span>
-      )}
-    </div>
-
-    <section class="subpage-block" aria-labelledby="dev-quickstart-heading">
-      <div class="subpage-section-head">
-        <h2 id="dev-quickstart-heading">请求与响应示例</h2>
-        <p>覆盖创建动态短链、加密文本以及标准冲突错误响应，支持一键复制直接调试。</p>
       </div>
 
-      <div class="two-col-grid">
-        <section class="dev-terminal">
-          <div class="dev-terminal-bar">
-            <span class="dev-terminal-dots" aria-hidden="true"><span></span><span></span><span></span></span>
-            <span class="dev-terminal-method">POST</span>
-            <span class="lk-mono dev-terminal-label">/resources · curl</span>
-            <button type="button" class="dev-copy-btn" data-copy-code>复制</button>
-          </div>
-          <pre class="dev-terminal-code"><code set:html={curlCreateUrlHtml} /></pre>
-        </section>
-
-        <section class="dev-terminal">
-          <div class="dev-terminal-bar">
-            <span class="dev-terminal-dots" aria-hidden="true"><span></span><span></span><span></span></span>
-            <span class="dev-terminal-lang">JSON</span>
-            <span class="lk-mono dev-terminal-label">create-text.json</span>
-            <button type="button" class="dev-copy-btn" data-copy-code>复制</button>
-          </div>
-          <pre class="dev-terminal-code"><code set:html={createTextHtml} /></pre>
-        </section>
+      <div class="dev-hero-code">
+        <DeveloperApiShowcase client:load tabs={showcaseTabs} />
       </div>
-
-      <section class="dev-terminal dev-terminal-spaced" data-lk-reveal>
-        <div class="dev-terminal-bar">
-          <span class="dev-terminal-dots" aria-hidden="true"><span></span><span></span><span></span></span>
-          <span class="dev-terminal-lang dev-terminal-status-warn">409</span>
-          <span class="lk-mono dev-terminal-label">application/problem+json · 错误响应示例</span>
-          <button type="button" class="dev-copy-btn" data-copy-code>复制</button>
-        </div>
-        <pre class="dev-terminal-code"><code set:html={conflictHtml} /></pre>
-      </section>
     </section>
+
+    <dl class="dev-contract-strip" aria-label="核心接口约束">
+      <div>
+        <dt>编码与体量</dt>
+        <dd><code>/api/v1</code> · UTF-8 JSON · 单次上限 1 MiB · RFC 3339 UTC</dd>
+      </div>
+      <div>
+        <dt>幂等防重放</dt>
+        <dd>所有非 GET 写操作支持 <code>Idempotency-Key</code>，重试零重复创建</dd>
+      </div>
+      <div>
+        <dt>并发与限流</dt>
+        <dd>强 <code>ETag / If-Match</code> 乐观锁，限流返回 <code>429</code> 与 <code>Retry-After</code></dd>
+      </div>
+    </dl>
 
     <section class="subpage-block" aria-labelledby="dev-primitives-heading">
       <div class="spec-split" data-lk-reveal>
         <div class="spec-col">
-          <h3 id="dev-primitives-heading" class="spec-col-title">鉴权与权限隔离</h3>
+          <h2 id="dev-primitives-heading" class="spec-col-title">鉴权与权限隔离</h2>
           <ul class="spec-list">
             <li>支持正式前缀 <code>lk_live_</code> 与测试前缀 <code>lk_test_</code> 作用域密钥，明文仅在签发响应返回一次。</li>
             <li>可选细粒度作用域覆盖资源读写、文件读写、域名只读、统计只读与异步任务查询。</li>
@@ -131,11 +135,11 @@ const conflictHtml = highlightCodeToHtml(conflictExample, "json");
           </ul>
         </div>
         <div class="spec-col">
-          <h3 class="spec-col-title">并发、分页与限流</h3>
+          <h2 class="spec-col-title">并发、分页与错误处理</h2>
           <ul class="spec-list">
-            <li>资源与域名修改采用强 <code>ETag</code> 与 <code>If-Match</code> 乐观锁校验，防止多端覆盖。</li>
+            <li>资源与域名修改采用强 <code>ETag</code> 与 <code>If-Match</code> 校验，防止多端同时写入互相覆盖。</li>
             <li>列表接口采用稳定游标分页（默认 20 条，最高 100 条），避免翻页重复或遗漏。</li>
-            <li>按工作空间共享每分钟限流桶（10 至 1,200 次/分），触发 <code>429</code> 时返回标准 <code>Retry-After</code>。</li>
+            <li>错误统一采用 <code>application/problem+json</code> 并附带全链路 <code>X-Request-Id</code>。</li>
           </ul>
         </div>
       </div>
@@ -143,8 +147,8 @@ const conflictHtml = highlightCodeToHtml(conflictExample, "json");
 
     <section class="subpage-cta-band" aria-label="深入阅读 API 文档">
       <div class="subpage-cta-copy">
-        <h2>查阅完整鉴权、分页、乐观锁与错误码规范</h2>
-        <p>或直接进入控制台工作空间签发您的首枚作用域 API 密钥。</p>
+        <h2>查看鉴权、分页、乐观锁与错误码对照表</h2>
+        <p>或直接进入控制台工作空间签发您的首枚最小作用域 API 密钥。</p>
       </div>
       <div class="subpage-cta-actions">
         <a href="/docs" class="lk-btn lk-btn-primary">
@@ -156,26 +160,4 @@ const conflictHtml = highlightCodeToHtml(conflictExample, "json");
       </div>
     </section>
   </div>
-  <script>
-    document.querySelectorAll<HTMLButtonElement>("[data-copy-code]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const container = btn.closest(".dev-terminal");
-        const code = container?.querySelector("code")?.textContent ?? "";
-        if (!code) return;
-        const done = () => {
-          btn.textContent = "已复制 ✓";
-          btn.dataset.copied = "true";
-          window.setTimeout(() => {
-            btn.textContent = "复制";
-            delete btn.dataset.copied;
-          }, 1800);
-        };
-        if (navigator.clipboard?.writeText) {
-          void navigator.clipboard.writeText(code).then(done, done);
-        } else {
-          done();
-        }
-      });
-    });
-  </script>
 </BaseLayout>

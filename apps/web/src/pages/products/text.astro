@@ -1,5 +1,6 @@
 ---
 import BaseLayout from "../../layouts/BaseLayout.astro";
+import { ProductHeroDemo } from "../../components/ProductHeroDemo";
 import { ProductSandbox } from "../../components/ProductSandbox";
 
 const explicitAppOrigin = (import.meta.env.PUBLIC_APP_ORIGIN || "").trim();
@@ -24,77 +25,54 @@ const registerHref = `${appOrigin}/register`;
       <a href="/products/bio" class="page-subnav-link">个人主页 Bio</a>
     </nav>
 
-    <header class="subpage-hero">
-      <h1>轻量文本与阅后即焚</h1>
-      <p class="subpage-lead">
-        安全交付会议纪要、配置片段、排查日志与一次性口令。正文全程服务端加密存储，搭配防网关误触确认页与单次阅读原子销毁机制，避免敏感凭据长期滞留聊天记录。
-      </p>
-      <dl class="subpage-kpi-rail" aria-label="文本与密文核心指标">
-        <div class="subpage-kpi-item">
-          <dt>100,000 字容量</dt>
-          <dd>原生支持纯文本、Markdown、代码与 JSON 语法实时检查。</dd>
+    <section class="product-hero-split" aria-labelledby="text-hero-heading">
+      <div class="product-hero-copy">
+        <h1 id="text-hero-heading"><span class="accent-indigo">确认后</span>才消耗一次阅读机会</h1>
+        <p class="subpage-lead">
+          安全交付会议纪要、排查日志与一次性口令。开启阅后即焚后，访客需先在确认页主动点击解锁，彻底避免聊天软件与企业邮件网关自动预取误毁。
+        </p>
+        <div class="product-hero-actions">
+          <a href={registerHref} data-app-path="/register" data-auth-cta data-authed-label="进入控制台" class="lk-btn lk-btn-primary">
+            <span class="lk-btn-label">免费创建工作空间</span>
+          </a>
+          <a href="/?tab=text" class="lk-btn lk-btn-secondary">
+            <span class="lk-btn-label">体验首页演示</span>
+          </a>
         </div>
-        <div class="subpage-kpi-item">
-          <dt>防误触确认解锁</dt>
-          <dd>接收人主动点击确认后才释放明文，彻底阻断 IM 与邮件网关预取误毁。</dd>
-        </div>
-        <div class="subpage-kpi-item">
-          <dt>首次查看即抹除</dt>
-          <dd>开启阅后即焚后在首次消费完成瞬间原子销毁密文，不保留二次副本。</dd>
-        </div>
-      </dl>
-    </header>
+        <dl class="product-hero-facts" aria-label="关键规格">
+          <div><dt>100,000 字</dt><dd>纯文本 / MD / JSON</dd></div>
+          <div><dt>防网关预取</dt><dd>中间页确认解锁</dd></div>
+          <div><dt>单次抹除</dt><dd>销毁无二次副本</dd></div>
+        </dl>
+      </div>
 
-    <section class="subpage-block" aria-label="交互预览演练">
+      <ProductHeroDemo client:load mode="text" />
+    </section>
+
+    <section class="subpage-block" aria-labelledby="text-sandbox-heading">
+      <div class="subpage-section-head">
+        <h2 id="text-sandbox-heading">格式校验与销毁策略预览</h2>
+        <p>切换纯文本、Markdown 与 JSON 模式，本地演练语法检查与阅后即焚策略。</p>
+      </div>
       <ProductSandbox client:load mode="text" />
     </section>
 
-    <section class="subpage-block" aria-labelledby="text-scenarios-heading">
-      <div class="subpage-section-head">
-        <h2 id="text-scenarios-heading">典型业务落地场景</h2>
-        <p>既适合高敏感的一次性凭据交接，也适合团队日常结构化日志与技术说明的快速只读分享。</p>
-      </div>
-      <div class="arch-rail arch-rail-3" data-lk-reveal>
-        <article class="arch-rail-cell">
-          <span class="arch-rail-tag lk-mono">01 · 凭据交接</span>
-          <h3>一次性密码、密钥与维护说明</h3>
-          <p>向同事、外包工程师或客户交付测试账号、临时访问令牌与变更窗口说明时开启「阅后即焚」，看完立即销毁，告别微信群与邮件正文里的明文隐患。</p>
-        </article>
-        <article class="arch-rail-cell">
-          <span class="arch-rail-tag lk-mono">02 · 防误毁机制</span>
-          <h3>阻断聊天工具与安全网关预取</h3>
-          <p>传统短链发到企业邮箱、钉钉或飞书常被链接预览爬虫提前抓毁。Linketic 强制展示中间确认页，仅在接收人本人点击后执行单次核销。</p>
-        </article>
-        <article class="arch-rail-cell">
-          <span class="arch-rail-tag lk-mono">03 · 工程协同</span>
-          <h3>结构化日志、Markdown 与 JSON</h3>
-          <p>粘贴 JSON 配置或接口载荷时实时标注语法错误位置；Markdown 模式清晰排版故障复盘与接口指引，访客打开即读且支持一键复制。</p>
-        </article>
-      </div>
-    </section>
-
     <section class="subpage-block" aria-labelledby="text-specs-heading">
-      <div class="subpage-section-head">
-        <h2 id="text-specs-heading">能力规格与安全提示</h2>
-        <p>默认关闭脚本执行与外部远程图加载，保障阅读端纯净无 XSS 风险。</p>
-      </div>
       <div class="spec-split" data-lk-reveal>
         <div class="spec-col">
-          <h3 class="spec-col-title">核心能力与使用体验</h3>
+          <h2 id="text-specs-heading" class="spec-col-title">安全交接能力</h2>
           <ul class="spec-list">
-            <li>单条文本最高容纳 100,000 字符，满足长篇会议纪要、堆栈日志与环境变量清单交付。</li>
-            <li>支持访问密码、过期时间与阅后即焚自由组合，并可随时在控制台主动撤销未读链接。</li>
-            <li>消费销毁后的阅后即焚链接再次访问将统一返回「内容已不存在」，不暴露是否曾经存在。</li>
-            <li>支持通过 REST API 自动化生成一次性交付链接，轻松嵌入运维工单或入职流程。</li>
+            <li>一次性凭据、测试账号或变更说明可自由组合访问密码、有效期与单次销毁开关。</li>
+            <li>销毁后再次访问统一返回「内容已不存在」，不暴露该条链接是否曾经存在。</li>
+            <li>支持通过 REST API 自动生成一次性交付链接，轻松嵌入值班工单或入职流程。</li>
           </ul>
         </div>
         <div class="spec-col">
-          <h3 class="spec-col-title">安全边界与合规提醒</h3>
+          <h2 class="spec-col-title">渲染隔离与提醒</h2>
           <ul class="spec-list">
-            <li>服务端严格清洗 HTML 标签、脚本事件属性与未授权远程资源，访客阅读页零脚本风险。</li>
-            <li>阅后即焚文本一经创建即锁定为不可编辑、不留历史版本快照，确保一次性数据最小暴露。</li>
-            <li>安全提示：任何浏览器展示方式均无法阻止接收人本地复制或截屏，请仅向可信对象发送。</li>
-            <li>严禁通过公开分享传播违规或侵权内容，平台提供免登录举报入口与审核处置机制。</li>
+            <li>服务端严格清洗 HTML 标签、脚本事件属性与未授权远程图片，杜绝阅读端脚本风险。</li>
+            <li>阅后即焚文本一经创建即锁定为不可编辑、不留历史快照，坚持最小暴露原则。</li>
+            <li>安全提示：浏览器无法阻止接收人本地复制或截屏，请仅向可信对象发送敏感说明。</li>
           </ul>
         </div>
       </div>
@@ -102,8 +80,8 @@ const registerHref = `${appOrigin}/register`;
 
     <section class="subpage-cta-band" aria-label="开始使用加密文本">
       <div class="subpage-cta-copy">
-        <h2>让敏感凭据与技术说明交付更安心</h2>
-        <p>在首页直接模拟阅后即焚解密与销毁流程，或免费注册空间开始正式分发。</p>
+        <h2>让敏感口令与排障日志交付更安心</h2>
+        <p>告别聊天群里的长期明文记录，立即创建免费工作空间启用加密文本与阅后即焚。</p>
       </div>
       <div class="subpage-cta-actions">
         <a href={registerHref} data-app-path="/register" data-auth-cta data-authed-label="进入控制台" class="lk-btn lk-btn-primary">

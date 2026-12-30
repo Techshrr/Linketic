@@ -1,5 +1,6 @@
 ---
 import BaseLayout from "../../layouts/BaseLayout.astro";
+import { ProductHeroDemo } from "../../components/ProductHeroDemo";
 import { ProductSandbox } from "../../components/ProductSandbox";
 
 const explicitAppOrigin = (import.meta.env.PUBLIC_APP_ORIGIN || "").trim();
@@ -24,77 +25,76 @@ const registerHref = `${appOrigin}/register`;
       <a href="/products/bio" class="page-subnav-link">个人主页 Bio</a>
     </nav>
 
-    <header class="subpage-hero">
-      <h1>短网址与动态二维码</h1>
-      <p class="subpage-lead">
-        将冗长带参的推广网址收敛为可信赖的品牌短链与动态二维码。发布后随时调整目标落地页、配置访问密码与到期备用页，已印刷的海报、包装与展会物料无需返工重印。
-      </p>
-      <dl class="subpage-kpi-rail" aria-label="短网址核心能力指标">
-        <div class="subpage-kpi-item">
-          <dt>动态 302 路由</dt>
-          <dd>后台变更目标网址并过审后自动生效，原短链与印刷二维码长期有效。</dd>
+    <section class="product-hero-split" aria-labelledby="links-hero-heading">
+      <div class="product-hero-copy">
+        <h1 id="links-hero-heading">海报印好了，链接<span class="accent-cobalt">还能改</span></h1>
+        <p class="subpage-lead">
+          动态 302 跳转让海报、包装与展会物料长期有效。活动换场只需修改目标地址，过审后自动生效，无需重印二维码。
+        </p>
+        <div class="product-hero-actions">
+          <a href={registerHref} data-app-path="/register" data-auth-cta data-authed-label="进入控制台" class="lk-btn lk-btn-primary">
+            <span class="lk-btn-label">免费创建工作空间</span>
+          </a>
+          <a href="/?tab=url" class="lk-btn lk-btn-secondary">
+            <span class="lk-btn-label">前往首页工作台</span>
+          </a>
         </div>
-        <div class="subpage-kpi-item">
-          <dt>真码校验导出</dt>
-          <dd>高清 SVG 与 PNG 二维码导出前自动解码校验，规避印刷错链风险。</dd>
-        </div>
-        <div class="subpage-kpi-item">
-          <dt>最长 1,095 天统计</dt>
-          <dd>自动过滤常见爬虫抓取，按渠道、地域与时段回溯真实点击趋势。</dd>
-        </div>
-      </dl>
-    </header>
+        <dl class="product-hero-facts" aria-label="关键规格">
+          <div><dt>动态 302</dt><dd>改目标不换码</dd></div>
+          <div><dt>真码核验</dt><dd>SVG / PNG 导出</dd></div>
+          <div><dt>1,095 天</dt><dd>最长点击回溯</dd></div>
+        </dl>
+      </div>
 
-    <section class="subpage-block" aria-label="交互预览演练">
-      <ProductSandbox client:load mode="links" />
+      <ProductHeroDemo client:load mode="links" />
     </section>
 
     <section class="subpage-block" aria-labelledby="links-scenarios-heading">
       <div class="subpage-section-head">
-        <h2 id="links-scenarios-heading">典型业务落地场景</h2>
-        <p>面向线下物料投放、私域限流与全渠道拉新，让每一条对外链接都可改、可控、可归因。</p>
+        <h2 id="links-scenarios-heading">常用分发场景</h2>
+        <p>面向线下印刷物料、私域限流与全渠道投放，让每条对外链接都可改、可控、可查。</p>
       </div>
-      <div class="arch-rail arch-rail-3" data-lk-reveal>
-        <article class="arch-rail-cell">
-          <span class="arch-rail-tag lk-mono">01 · 物料投放</span>
+      <div class="scenario-ledger" data-lk-reveal>
+        <article class="scenario-ledger-row">
           <h3>电商大促与线下海报复用</h3>
-          <p>商品包装盒、宣传单页与展会展架长期印制同一张二维码；大促换季、活动下线或落地页迁移时，在控制台一键更新目标地址即可无缝承接流量。</p>
+          <p>包装盒、宣传单页与展会展架长期印制同一张二维码；大促换季或落地页迁移时，在控制台一键更新目标地址即可无缝承接流量。</p>
         </article>
-        <article class="arch-rail-cell">
-          <span class="arch-rail-tag lk-mono">02 · 精准控流</span>
+        <article class="scenario-ledger-row">
           <h3>私域内测与会员专享入口</h3>
-          <p>为新品内测、直播预约或 VIP 福利配置独立访问密码、生效时间窗与最大点击次数；达到期限自动切至备用引导页，彻底消除外链失效死页。</p>
+          <p>为新品内测、直播预约或 VIP 福利配置访问密码、生效时间窗与点击上限；到期后自动切至备用引导页，杜绝失效死页。</p>
         </article>
-        <article class="arch-rail-cell">
-          <span class="arch-rail-tag lk-mono">03 · 渠道归因</span>
+        <article class="scenario-ledger-row">
           <h3>多渠道投放与目录化管理</h3>
-          <p>绑定品牌独立短域名（如 go.yourbrand.com）并按项目与季度归档，清晰对比短信、公众号、邮件与短视频渠道的真实点击转化与地域分布。</p>
+          <p>绑定品牌短域名（如 go.yourbrand.com）并按项目归档，清晰对比短信、公众号、邮件与短视频渠道的真实点击与地域分布。</p>
         </article>
       </div>
     </section>
 
-    <section class="subpage-block" aria-labelledby="links-specs-heading">
+    <section class="subpage-block" aria-labelledby="links-sandbox-heading">
       <div class="subpage-section-head">
-        <h2 id="links-specs-heading">能力规格与安全保障</h2>
-        <p>每条短链均遵循严格的输入规范与发布前安全检测，确保高并发跳转稳定可控。</p>
+        <h2 id="links-sandbox-heading">本地交互演练</h2>
+        <p>自由修改目标网址与别名，实时查看规范化短链与二维码变化，不会向服务器提交数据。</p>
       </div>
+      <ProductSandbox client:load mode="links" />
+    </section>
+
+    <section class="subpage-block" aria-labelledby="links-specs-heading">
       <div class="spec-split" data-lk-reveal>
         <div class="spec-col">
-          <h3 class="spec-col-title">核心能力与运营收益</h3>
+          <h2 id="links-specs-heading" class="spec-col-title">核心能力与运营收益</h2>
           <ul class="spec-list">
             <li>支持标准 <code>http://</code> 与 <code>https://</code> 目标网址（最长 4,096 字符），动态 302 跳转响应迅速。</li>
             <li>自定义短后缀支持 2–128 位小写字母、数字、连字符与下划线，并自动规避系统保留词。</li>
             <li>灵活组合访问密码、定时生效/到期、点击上限与到期备用引导页，适配复杂活动周期。</li>
-            <li>空间内支持目录整理、状态筛选与一键暂停恢复，团队协同管理大促资产省时省力。</li>
+            <li>编辑已有短链的目标地址不会重复扣减月度创建配额，按 UTC 自然月精准重置。</li>
           </ul>
         </div>
         <div class="spec-col">
-          <h3 class="spec-col-title">安全边界与可靠保障</h3>
+          <h2 class="spec-col-title">安全边界与可靠保障</h2>
           <ul class="spec-list">
-            <li>自动拦截含账号密码段、危险内网地址与高风险目标，新建或变更目标均触发安全检测。</li>
-            <li>受密码保护、暂停分发或已过期的短链严格隔离元信息，绝不向未授权访客泄露真实目标。</li>
-            <li>所有新建、改目标与停用操作自动写入空间审计日志，按套餐最长保留 3 年可追溯。</li>
-            <li>月度创建额度按 UTC 自然月重置，编辑已有短链不重复扣减创建配额。</li>
+            <li>自动拦截含账号密码段、危险内网与高风险地址，新建或改目标均触发安全检测。</li>
+            <li>受密码保护、暂停分发或过期的短链严格隔离元信息，不泄露真实目标网址。</li>
+            <li>新建、改目标与停用操作自动写入审计日志，按套餐最长保留 3 年可追溯。</li>
           </ul>
         </div>
       </div>
@@ -103,7 +103,7 @@ const registerHref = `${appOrigin}/register`;
     <section class="subpage-cta-band" aria-label="开始使用短网址">
       <div class="subpage-cta-copy">
         <h2>立即生成您的第一条动态短链</h2>
-        <p>可先在首页零登录本地预览二维码，或直接创建免费工作空间体验品牌域名与渠道统计。</p>
+        <p>免费创建工作空间即可绑定自有短域名，随时调整跳转目标并查看渠道点击趋势。</p>
       </div>
       <div class="subpage-cta-actions">
         <a href={registerHref} data-app-path="/register" data-auth-cta data-authed-label="进入控制台" class="lk-btn lk-btn-primary">

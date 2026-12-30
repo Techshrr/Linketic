@@ -89,7 +89,7 @@ export function ProductSandbox({ mode }: ProductSandboxProps) {
                 />
               </div>
               <span className="sandbox-output-hint">
-                修改目标后旧跳转将停发并重新进入安全审核，二维码无需更换。
+                演示态仅在本地生成二维码；正式修改目标后旧跳转将暂停并重新进入安全审核，二维码编码无需更换。
               </span>
             </div>
           </div>

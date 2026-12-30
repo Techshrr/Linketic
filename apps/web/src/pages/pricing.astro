@@ -28,7 +28,7 @@ const PRICING_FAQ_ITEMS = [
   {
     id: "workspace-billing",
     q: "多团队或多业务线如何计费？个人账号和团队空间共享额度吗？",
-    a: "Linketic 按「工作空间」独立核算套餐配额、席位与自定义域名。同一账号下可拥有或加入多个工作空间，各空间的账单、发票与配额彼此隔离，便于按部门或客户项目精细核算成本。",
+    a: "Linketic 按「工作空间」独立核算套餐配额、席位与品牌域名。同一账号可拥有或加入多个空间，账单、发票与额度彼此隔离，方便按部门或客户项目核算成本。",
   },
 ] as const;
 
@@ -64,7 +64,7 @@ const DOWNGRADE_RULES = [
   {
     num: "04",
     title: "超额自动停发不扣款",
-    desc: "月度出口流量耗尽仅暂停对应文件分发并提示恢复日期，严格禁止未授权超额扣款。",
+    desc: "月度流量耗尽仅暂停对应文件分发并提示恢复日期，绝不产生未授权扣款。",
   },
 ] as const;
 
@@ -82,7 +82,7 @@ const BILLING_RULES = [
   {
     num: "03",
     title: "灵活升级与到期顺延",
-    desc: "套餐升级即刻生效并解锁更高配额；同档位提前续费将从当前到期日自动顺延剩余有效期，不会浪费已购时长。",
+    desc: "套餐升级即刻生效并解锁更高配额；同档位提前续费将从当前到期日向后顺延，不浪费已购时长。",
   },
 ] as const;
 ---
@@ -102,10 +102,10 @@ const BILLING_RULES = [
     <div class="site-container page-wide pricing-page-inner">
       <header class="pricing-hero">
         <h1 class="pricing-hero-title">
-          透明简单的定价，<span class="hero-tone-secondary">随业务弹性扩展</span>
+          按用量选套餐
         </h1>
         <p class="pricing-hero-lead">
-          按工作空间统一管理短链、文件存储、品牌域名与团队席位。所有月度配额按 UTC 自然月精准重置，绝无隐藏收费。
+          支持按月或按年切换展示：年付卡片呈现折后月均价，并在价格下方标明实际年结算总额与节省金额。各档位均按工作空间独立核算短链、存储、域名与席位额度。
         </p>
         <p class="pricing-hero-note" data-pricing-badge>
           月付 / 年付自由切换，配额公开透明

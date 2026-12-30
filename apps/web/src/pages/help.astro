@@ -1,5 +1,6 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
+import { HelpSearch } from "../components/HelpSearch";
 
 const explicitAppOrigin = (import.meta.env.PUBLIC_APP_ORIGIN || "").trim();
 const appOrigin = (explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:5173" : "")).replace(/\/$/, "");
@@ -72,11 +73,12 @@ const HELP_FAQ_LD = {
   jsonLd={HELP_FAQ_LD}
 >
   <div class="site-container page-wide subpage-flow">
-    <header class="subpage-hero subpage-hero-compact">
+    <header class="subpage-hero subpage-hero-compact help-hero">
       <h1>帮助中心</h1>
       <p class="subpage-lead">
-        查阅短链规范、品牌域名配置、支付与续费口径、安全审核流程与账号安全问答，快速定位您需要的操作指引。
+        直接搜索您遇到的问题，或点击常用直达快速定位短链规则、域名绑定、续费说明与账号安全指引。
       </p>
+      <HelpSearch client:load />
     </header>
 
     <div class="doc-layout doc-layout-open">
@@ -91,6 +93,10 @@ const HELP_FAQ_LD = {
       </aside>
 
       <div class="doc-article docs-prose">
+        <div id="help-search-empty" class="help-empty-state" hidden>
+          <p class="help-empty-title">没有找到匹配的帮助内容</p>
+          <p class="help-empty-desc">可以尝试搜索「域名」「二维码」「验证邮件」「退款」「审计」或清除关键词查看全部章节。</p>
+        </div>
         <section id="rules" class="docs-section" aria-labelledby="rules-heading">
           <h2 id="rules-heading" class="docs-section-title">短链规则与别名规范</h2>
           <ul class="spec-list">
@@ -104,7 +110,7 @@ const HELP_FAQ_LD = {
               <strong>有效期与暂停</strong>：可按需设定生效时间窗与过期时间；随时可在控制台一键暂停或恢复访问。暂停后访客将看到停用说明页，不再跳转到原目标网址。
             </li>
             <li>
-              <strong>修改目标网址</strong>：编辑已有短链的目标地址后，旧跳转会立即停止并重新进入安全审核，通过后再自动恢复公开访问，已印刷二维码无需更换。
+              <strong>修改目标网址</strong>：编辑已有短链的目标地址后，旧跳转会暂停并重新进入安全审核，通过后自动恢复访问，已印刷二维码无需更换。
             </li>
             <li>
               <strong>快速继续创建</strong>：官网首页「预览短链」仅在浏览器本地演练，不会上传您的输入。点击「登录并继续」后通过一次性安全凭证带入控制台，跳转地址不包含原始网址或别名。
@@ -116,16 +122,16 @@ const HELP_FAQ_LD = {
           <h2 id="domains-heading" class="docs-section-title">品牌自定义域名配置指引</h2>
           <ul class="spec-list">
             <li>
-              <strong>准备子域名</strong>：推荐使用如 <code>go.yourbrand.com</code>、<code>s.yourbrand.com</code> 等独立子域名，无需改动您原有官网根记录或企业邮箱（MX）解析。
+              <strong>准备子域名</strong>：推荐使用 <code>go.yourbrand.com</code>、<code>s.yourbrand.com</code> 等独立子域名，无需改动现有官网根记录或企业邮箱 MX 解析记录。
             </li>
             <li>
-              <strong>添加验证与指向记录</strong>：在控制台「域名管理」输入域名后，按向导前往 DNS 服务商添加一条 <code>TXT</code> 所有权验证记录和一条 <code>CNAME</code> 指向记录。
+              <strong>添加验证与指向记录</strong>：在控制台「域名管理」输入域名后，按向导在 DNS 服务商处添加一条 <code>TXT</code> 验证记录和一条 <code>CNAME</code> 指向记录。
             </li>
             <li>
-              <strong>自动签发 HTTPS 证书</strong>：DNS 生效并通过校验后，系统会自动签发加密证书并持续跟踪续期提醒，让每条对外链接都以安全 HTTPS 打开。
+              <strong>自动签发 HTTPS 证书</strong>：DNS 生效并通过校验后，系统会自动签发加密证书并跟踪续期提醒，保障对外链接全程 HTTPS 安全访问。
             </li>
             <li>
-              <strong>主页专属域名</strong>：若将域名用于创作者主页（Bio），可在域名设置中选择绑定为根路径 <code>/</code>，访客打开域名即可直达您的品牌主页。
+              <strong>主页专属域名</strong>：如需将域名用于创作者主页（Bio），可在域名设置里绑定至根路径 <code>/</code>，访客打开域名即可直达您的品牌主页。
             </li>
           </ul>
         </section>
@@ -134,16 +140,16 @@ const HELP_FAQ_LD = {
           <h2 id="billing-heading" class="docs-section-title">支付结算、升级与续费说明</h2>
           <ul class="spec-list">
             <li>
-              <strong>便捷支付方式</strong>：支持支付宝、微信支付等常见支付方式按月或按年订阅，年付最高立省 20%。实际可用支付方式以结账页实时展示为准。
+              <strong>便捷支付方式</strong>：支持按月或按年订阅，实际可用支付渠道与年付节省比例以结账页和定价页实时展示为准。
             </li>
             <li>
-              <strong>升级即刻生效</strong>：切换至更高档位套餐后，新配额、更多团队席位与品牌域名额度立即解锁，不影响现有短链与文件访问。
+              <strong>升级即刻生效</strong>：切换至更高档位后，新配额、更多团队席位与品牌域名额度立即解锁，现有短链与文件访问不受影响。
             </li>
             <li>
-              <strong>提前续费自动顺延</strong>：同档位提前续费将从当前到期日自动向后顺延剩余时长，无需担心浪费已购有效期。
+              <strong>提前续费自动顺延</strong>：同档位提前续费将从当前到期日自动向后顺延，不浪费已购有效期。
             </li>
             <li>
-              <strong>到期与降级保护</strong>：取消订阅或到期后，超出免费配额的资产仅进入只读或暂停状态，绝不擅自删除您的历史文件或释放已绑定的自有域名。
+              <strong>到期与降级保护</strong>：取消订阅或到期后，超出免费配额的资产仅置为只读或暂停状态，不会擅自删除历史文件或释放自有域名。
             </li>
           </ul>
         </section>
