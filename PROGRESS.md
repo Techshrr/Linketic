@@ -1,5 +1,21 @@
 # 实施进度
 
+## 2026-12-30 · v1.5.4 中文页面导语宽度优化、页脚自适应列数与品牌副标语边界、全站社交媒体链接（分支 `feat/v1.5.4-lead-width-footer-social`，Schema `v15`）
+
+基于 `main`（`d711a856b46587a43cdbae3d8bbc1e7ef5e598b6`，`v1.5.3` Tag 指向 `82a371d088bcfa41f20ecda0cf96c956c6dade64`），`VERSION=1.5.4`，PostgreSQL `ExpectedSchema=15`（零新增数据库迁移，零新增 Go/npm 依赖，锁文件、`contracts/openapi.yaml` 与 `compliance/*` 字节不变）。
+
+- **中文页面导语防窄栏截断感**：左对齐子页导语拓宽至 `max-width: min(100%, 56rem)` 并移除 `text-wrap: pretty`，居中主标题副文案拓宽至 `48rem`；同步收口 `qa-v154` 检出的三项 P2（`promo-status.css` 中 `.status-page-lead` `64ch → min(100%, 56rem)`、`.promo-editorial-subtitle` `58ch → min(100%, 46rem)`，以及 `site.css` / `changelog.css` 三处 `text-wrap: normal → wrap`）。
+- **页脚品牌副标语边界与 1–5 列自适应导航**：左侧品牌区固定 `minmax(236px, 288px)`、`.site-footer-copy` 限定 `max-width: 268px` 避免长标语挤压导航；右侧 `.site-footer-nav-grid` 通过 `--footer-cols` / `data-footer-cols` 在桌面端动态适配 `1..5` 列（`<=1149px` 三列、`<=639px` 两列）。
+- **社交媒体链接（零迁移，复用 `site_chrome` JSONB `FooterConfig`）**：
+  - 后端（`internal/settings/site_chrome.go`、`service.go`、`product/mail/layout.html`、`internal/adapter/mail/mail.go`）：新增 `show_social_in_mail` 与 `social_links`（预置 12 平台，仅接受 `http(s)://`，页脚上限 6 项、邮件上限 5 项，文案上限 20 字）；邮件采用纯文字点分隔链接（零 `<svg>`、深色 `[data-ogsc]` 适配、HTML/纯文本严格转义与关闭即完全剥离），并统一注入实时投递与后台 49 份模板预览。
+  - 前端与后台（`BaseLayout.astro`、`meta.ts`、`SettingsNavigationPage.tsx`）：页脚在二维码下方左对齐渲染纯 `document.createElementNS` 矢量图标（零 `innerHTML`，最多 6 枚）；后台 `/settings/navigation` 新增第 6 节「社交媒体链接」，支持全局邮件开关、单条启用/页脚/邮件开关、排序/删除与超限拦截，且对只读角色锁定编辑。
+- **文档与版本同步**：更新 `VERSION`、`version.go`、`product/changelog/candidate.json`、`THIRD-PARTY-NOTICES.md`（补记 `v1.5.3` `11/11` 与 `32/32` 实测证据）、`README.md` 及 21 份 `docs/operator/*.md`。
+- **独立验收（`qa-v154` 裁决：`GO`，2026-12-30，提交 `1896694`，P0: 0 / P1: 0 / P2: 3 已于本批收口）**：
+  - **D1 工程回归**：隔离 PG16/Redis7/Mailpit `001..015` 迁移至 `v15`、`db-smoke.sql`、双次幂等 seed 全过；`CGO_ENABLED=0 go test -p 1 -count=1 -v ./...` 43 包（32 有测试包全过，0 失败），**248 顶层 / 407 含子测试 PASS、0 FAIL、1 SKIP**（唯一跳过为未缓存 ClickHouse 的 `TestConsumerRetainsOnClickHouseFailure`）；目标 6 项测例全 PASS；`qa/validate.py`（248 ops / 49 中文邮件）、`route_parity_check`（242/242）、`m0_static_audit`（0 findings）、TS 单测 19/19、`rights-inventory.py` 一致、6 套发行测试 **34/34 PASS**。
+  - **D2 全栈与 Mailpit 实测（25/25 PASS）**：`ops` 写入 `403`、`javascript:`/7 项/6 邮件项 `400`、合法 4 列 + 长副标语 + 6 社交链接 `200`；`/api/v1/meta` 与 `/brand-assets/bootstrap.js` 同步；Mailpit 实收与预览均严格输出转义后 5 项、排除第 6 项、零 `<svg>` 与残留占位符，关闭开关完全剥离；后台 `/settings/navigation` 双主题与移动端读写持久化正常；Live SSR `/`, `/legal/terms`, `/docs`, `/status`, `/promo/spring-festival` 全绿。
+  - **D3 官网矩阵**：`v154-layout-footer-social.mjs` **12 导语 + 40 页脚 PASS**、`v153-pricing-footer.mjs` **64 定价 + 3 缩放 200% + 12 页脚 PASS（0px 跳动）**、`v123-fe-remediation.mjs` **14/14 PASS**、`v127-patch.mjs --all` **36×2 PASS**。
+  - **D4 合成发版演练**：负例门禁全阻断；合成 `v1.5.4` 打包原生/镜像 Go 模块并集各 `32/32`、版权文本 `11/11`、`verify-release-artifacts.mjs` **6/6 `ok: true`**，已还原候选态并销毁临时 `lk-v154-*` 资源。
+
 ## 2026-12-30 · v1.5.3 发版一致性强门禁、定价零跳动、第三方说明更新与页脚二维码重排（分支 `fix/v1.5.3-release-consistency-pricing-footer`，Schema `v15`）
 
 基于 `main`（`97948bc12c4d66eca1f6cc63864f0a5986268d5b`，`v1.5.2` Tag 指向 `f57f8486f7d8b479e42eeec8a37a0ac00f54823c`），`VERSION=1.5.3`，PostgreSQL `ExpectedSchema=15`（无新增数据库迁移，零新增 Go/npm 依赖，锁文件与 `compliance/*` 字节不变）。

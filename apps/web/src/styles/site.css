@@ -4958,7 +4958,7 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
 
 .page-hero > p,
 .page-hero .doc-lead {
-  text-wrap: normal;
+  text-wrap: wrap;
   max-width: min(100%, 56rem);
 }
 
@@ -8550,7 +8550,7 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
   line-height: 1.72;
   color: var(--muted);
   max-width: min(100%, 56rem);
-  text-wrap: normal;
+  text-wrap: wrap;
 }
 
 /* 产品与方案页 Hero 下方的三栏建筑指标条（上下 1px 细线 + 竖向 1px 分隔） */
