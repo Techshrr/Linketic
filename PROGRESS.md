@@ -1,5 +1,16 @@
 # 实施进度
 
+## 2026-12-30 · v1.5.2 零闪烁登录态、SVG 预览修复、SEO/GEO 标注、增值电信许可证与内联脚本卫生（分支 `feat/v1.5.2-session-noflash-brand-seo-telecom`，Schema `v15`）
+
+基于 `main`（`14e5dd4f9a0f4bb827f2791dfc5783da088f84f7`，已含 PR #29 Docker 一键升级命令修复），`VERSION=1.5.2`，PostgreSQL `ExpectedSchema=15`（无新增数据库迁移，零新增 Go/npm 依赖；`v1.5.1 / v1.5.0 / v1.4.0 / v1.3.3 / v1.3.2 → v1.5.2` 可保留数据平滑升级）。
+
+- **Docker 一键升级命令修复（随 PR #29 合入 `14e5dd4`）**：`internal/staff/upgrade.go` 修正资产名为 `linketic-v${VER}-docker-bundle.tar.gz` / `linketic-v${VER}-docker-images-amd64.tar.gz`、解压至 `--no-same-owner -C /opt/linketic-docker`、子 shell `( set -euo pipefail ... )` 包裹防断连、`.env` 备份加 `-p` 与 `chmod 600` 并附 `docker-ctl.sh release-gate --mode installable --json`。
+- **0ms 零闪烁登录态与公开运行元数据注入**：`internal/auth` 新增动态父域无令牌 UI 提示 Cookie `lk_logged_in`（`sharedHintCookieDomain` + 统一 9 处会话 Cookie 读写 + `HandleGetSession` 自愈）；`internal/staff` 在 `/brand-assets/bootstrap.js` 与 SSR 同步注入紧凑无注释 `window.__LINKETIC_META__`（19 项公开安全字段）；前端 `meta.ts` / `session.ts` / `BaseLayout.astro` / `SiteHeader.tsx` / `HomeComposer.tsx` 实现第 0 帧零访客闪烁且零 React Hydration `#418`。
+- **运营后台 SVG Logo 预览与 SEO/GEO 标注优化**：`BrandAssetUploader.tsx` 为 Logo `<img>` 补充显式 `h-8 w-auto` 解决纯 `viewBox` SVG 在 flex 棋盘格塌缩为 `0×0`，补 `useEffect` 重置与失败重试；`SettingsExtendedPages.tsx` 与 `SeoGeoPreviewCard.tsx` 清晰标注「内置默认封面」/「自定义封面」并支持一键定位上传与「线上打开」4 项动态生成文件。
+- **增值电信业务经营许可证（零迁移）**：复用 `general` JSONB 新增 `telecom_license`，`FooterConfig` 新增 `telecom_license_url`；前后台表单、`/api/v1/meta`、页脚预览与官网 `[data-footer-beian]` 全链路贯通，留空自动隐藏。
+- **HTML 内联脚本卫生清理与 CI 门禁**：清理 `BaseLayout.astro`、`apps/dashboard/index.html`、`apps/admin/index.html` 全部开发注释及硬编码 `.linketic.com`；新增 `tests/release/test_html_hygiene.mjs` 并接入 `.github/workflows/ci.yml`。
+- **待回填验收**：候选 `v1.5.2` 构建与 `qa-v152` 独立全链路验收结果将于完成后回填本节。
+
 ## 2026-12-30 · v1.5.1 R2 工程门禁修复、官网精修与更新日志重构（分支 `fix/v1.5.1-r2-engineering-and-web-polish`，Schema `v15`）
 
 基于 `main`（`eeeaad7753da1ff0e404fd97de15da0d34a0cd4d`，Tag `v1.5.0`），`VERSION=1.5.1`，PostgreSQL `ExpectedSchema=15`（无新增数据库迁移，零新增 Go/npm 依赖；`v1.5.0 / v1.4.0 / v1.3.3 / v1.3.2 → v1.5.1` 可保留数据平滑升级）。
