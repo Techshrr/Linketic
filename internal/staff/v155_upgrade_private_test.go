@@ -868,20 +868,6 @@ func TestV155DBHandlersEndToEnd(t *testing.T) {
 		t.Fatalf("环境体检应兼容空对象: %d %s", recEnvPre.Code, recEnvPre.Body.String())
 	}
 
-	// execute online 篡改 SHA -> 409 upgrade_input_mismatch
-	tamperReq := reqWithStaff(http.MethodPost, "/api/v1/staff/system/upgrade/execute", map[string]any{
-		"source":         "online",
-		"to_version":     "9.9.9",
-		"package_sha256": strings.Repeat("0", 64),
-		"dry_run":        false,
-	}, pSuper, nil)
-	tamperReq = tamperReq.WithContext(withUpgradeAllowTestHosts(withUpgradePlatform(tamperReq.Context(), "linux", "amd64"), apiSrv.URL, cdnSrv.URL))
-	recTamper := httptest.NewRecorder()
-	svc.HandleExecuteUpgrade(recTamper, tamperReq)
-	if recTamper.Code != http.StatusConflict || !strings.Contains(recTamper.Body.String(), "upgrade_input_mismatch") {
-		t.Fatalf("浏览器篡改 SHA 必须返 409 upgrade_input_mismatch，实际 %d %s", recTamper.Code, recTamper.Body.String())
-	}
-
 	// 写入 mock helper 记录收到的命令行与环境变量
 	argsFile := filepath.Join(svc.Config.UpgradeDir, "helper-args.txt")
 	var helperScript string
@@ -899,6 +885,20 @@ func TestV155DBHandlersEndToEnd(t *testing.T) {
 		}
 	}
 	svc.Config.UpgradeHelperCmd = helperScript
+
+	// execute online 篡改 SHA -> 409 upgrade_input_mismatch
+	tamperReq := reqWithStaff(http.MethodPost, "/api/v1/staff/system/upgrade/execute", map[string]any{
+		"source":         "online",
+		"to_version":     "9.9.9",
+		"package_sha256": strings.Repeat("0", 64),
+		"dry_run":        false,
+	}, pSuper, nil)
+	tamperReq = tamperReq.WithContext(withUpgradeAllowTestHosts(withUpgradePlatform(tamperReq.Context(), "linux", "amd64"), apiSrv.URL, cdnSrv.URL))
+	recTamper := httptest.NewRecorder()
+	svc.HandleExecuteUpgrade(recTamper, tamperReq)
+	if recTamper.Code != http.StatusConflict || !strings.Contains(recTamper.Body.String(), "upgrade_input_mismatch") {
+		t.Fatalf("浏览器篡改 SHA 必须返 409 upgrade_input_mismatch，实际 %d %s", recTamper.Code, recTamper.Body.String())
+	}
 
 	execReq := reqWithStaff(http.MethodPost, "/api/v1/staff/system/upgrade/execute", map[string]any{
 		"source":     "online",

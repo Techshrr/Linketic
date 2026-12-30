@@ -154,7 +154,7 @@ parse_manifest_json() {
           else if (ch == "t") s = s "\t"
           else if (ch == "u") {
             h = substr(buf, pos + 1, 4)
-            if (length(h) < 4 || h !~ /^[0-9a-fA-F]{4}$/) { err = "bad unicode escape"; return "" }
+            if (length(h) != 4 || h ~ /[^0-9a-fA-F]/) { err = "bad unicode escape"; return "" }
             pos += 4
           } else { err = "bad escape"; return "" }
           pos++
@@ -292,8 +292,19 @@ preflight_verify_package() {
     strict_mode=1
   fi
 
+  # GNU tar 在 C/POSIX locale 下会把 UTF-8 中文文件名转义为八进制 \344\270...，误触发反斜杠拦截；
+  # 探测 --quoting-style=literal 与 --absolute-names(-P) 后显式启用（Alpine BusyBox tar 不支持两者，
+  # 但保留原始 UTF-8 中文并在 stderr 输出 removing leading '/' 或 '../'，会被下方检查拦截）。
+  local -a tar_list_opts=()
+  if tar --help 2>&1 | grep -q -- '--quoting-style'; then
+    tar_list_opts+=(--quoting-style=literal)
+  fi
+  if tar --help 2>&1 | grep -q -- '--absolute-names'; then
+    tar_list_opts+=(-P)
+  fi
+
   local entries="" tar_tz_err="$WORKDIR/preflight-tz.err" tar_tv_err="$WORKDIR/preflight-tv.err"
-  if ! entries="$(tar -tzPf "$pkg" 2>"$tar_tz_err")"; then
+  if ! entries="$(tar ${tar_list_opts[@]+"${tar_list_opts[@]}"} -tzf "$pkg" 2>"$tar_tz_err")"; then
     if [[ "$strict_mode" -eq 1 ]]; then
       fail_early "preflight" "升级包不是有效的 tar.gz 归档或已损坏: $pkg"
     fi
@@ -332,9 +343,9 @@ preflight_verify_package() {
     }
   ')" || fail_early "preflight" "升级包路径安全预检失败（包含绝对路径或 .. 路径穿越）"
 
-  # 2. 使用 tar -tvzPf（禁止 GNU tar 静默剥离前导 / 或 ..）拦截越界软链/硬链及设备节点
+  # 2. 使用 tar -tvzf（GNU tar 配合 -P，BusyBox tar 依赖 Removing leading 告警）拦截越界软链/硬链及设备节点
   local verbose_entries=""
-  verbose_entries="$(tar -tvzPf "$pkg" 2>"$tar_tv_err")" || fail_early "preflight" "升级包 tar -tvzPf 预检失败"
+  verbose_entries="$(tar ${tar_list_opts[@]+"${tar_list_opts[@]}"} -tvzf "$pkg" 2>"$tar_tv_err")" || fail_early "preflight" "升级包 tar -tvzf 预检失败"
   if grep -qi 'Removing leading' "$tar_tv_err" 2>/dev/null; then
     fail_early "preflight" "升级包链接安全预检失败（检测到前导 / 或 .. 的越界目标）"
   fi

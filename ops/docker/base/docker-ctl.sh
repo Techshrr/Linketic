@@ -1958,7 +1958,7 @@ cmd_logs() {
 
 cmd_version() {
   check_env
-  dc exec -T core-api /app/bin/linketic-cli version
+  MSYS_NO_PATHCONV=1 dc exec -T core-api /app/bin/linketic-cli version
 }
 
 cmd_admin_init() {
@@ -2326,15 +2326,21 @@ strict_verify_checksum_pair() {
       line = $0
       sub(/\r$/, "", line)
       if (line ~ /^[[:space:]]*$/) next
-      if (line !~ /^[0-9a-fA-F]{64}[[:space:]]+\*?[^[:space:]].*$/) {
+      hash = substr(line, 1, 64)
+      sep = substr(line, 65, 1)
+      if (length(hash) != 64 || hash ~ /[^0-9a-fA-F]/ || (sep != " " && sep != "\t")) {
         bad = sprintf("SHA256SUMS 第 %d 行格式畸形", NR)
         exit 1
       }
-      hash = tolower(substr(line, 1, 64))
+      hash = tolower(hash)
       rest = substr(line, 65)
       sub(/^[[:space:]]+/, "", rest)
       if (substr(rest, 1, 1) == "*") rest = substr(rest, 2)
       sub(/[[:space:]]+$/, "", rest)
+      if (rest == "") {
+        bad = sprintf("SHA256SUMS 第 %d 行文件名为空", NR)
+        exit 1
+      }
       sub(/^\.\//, "", rest)
       if (rest == "" || substr(rest, 1, 1) == "/" || rest ~ /^[A-Za-z]:/ || index(rest, "\\") > 0) {
         bad = sprintf("SHA256SUMS 第 %d 行文件路径非法：%s", NR, rest)
@@ -2404,9 +2410,20 @@ strict_verify_checksum_pair() {
   fi
 
   # 校验 bundle tar.gz 无绝对路径、无 .. 路径穿越、不含任何 .env 文件（允许 .env.example）
+  # 注意：GNU tar 在 C/POSIX locale 下会把 UTF-8 中文文件名转义为八进制 \344\270...，误触发反斜杠拦截；
+  # 若 tar 支持 --quoting-style=literal 与 --absolute-names(-P) 则显式启用（Alpine BusyBox tar 不支持两者，
+  # 但本身保留原始 UTF-8 中文并在 stderr 输出 removing leading '/' 或 '../'，会被下方检查拦截）。
+  local -a tar_list_opts=()
+  if tar --help 2>&1 | grep -q -- '--quoting-style'; then
+    tar_list_opts+=(--quoting-style=literal)
+  fi
+  if tar --help 2>&1 | grep -q -- '--absolute-names'; then
+    tar_list_opts+=(-P)
+  fi
+
   local tar_entries="" tar_tz_err="" tar_tv_err=""
   tar_tz_err="$(mktemp -t lk-tar-tz-XXXXXX)"
-  if ! tar_entries="$(tar -tzPf "${bundle_path}" 2>"${tar_tz_err}")"; then
+  if ! tar_entries="$(tar ${tar_list_opts[@]+"${tar_list_opts[@]}"} -tzf "${bundle_path}" 2>"${tar_tz_err}")"; then
     rm -f "${tar_tz_err}" 2>/dev/null || true
     die "bundle 归档损坏或不是合法的 tar.gz：${bundle_path}"
   fi
@@ -2445,10 +2462,10 @@ strict_verify_checksum_pair() {
     die "bundle 安全校验失败（检测到路径穿越、非法路径或禁止的 .env 文件）：${bundle_path}"
   fi
 
-  # 同时使用 tar -tvzPf（禁止 GNU tar 静默剥离前导 / 或 ..）拦截 bundle 内越界软链/硬链与设备节点
+  # 同时使用 tar -tvzf（GNU tar 配合 -P，BusyBox tar 依赖 Removing leading 告警）拦截越界软链/硬链与设备节点
   local tar_verbose=""
   tar_tv_err="$(mktemp -t lk-tar-tv-XXXXXX)"
-  if ! tar_verbose="$(tar -tvzPf "${bundle_path}" 2>"${tar_tv_err}")"; then
+  if ! tar_verbose="$(tar ${tar_list_opts[@]+"${tar_list_opts[@]}"} -tvzf "${bundle_path}" 2>"${tar_tv_err}")"; then
     rm -f "${tar_tv_err}" 2>/dev/null || true
     die "bundle 归档 tar -tvzPf 检查失败：${bundle_path}"
   fi

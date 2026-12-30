@@ -38,9 +38,10 @@ test("buildFallbackDockerCommands 使用真实目录且严禁 pull / ignore-miss
         script.includes('bash ./docker-ctl.sh upgrade-local --version "${VER}" --dir "${ASSET_DIR}"'),
       );
 
-      // 严禁旧危险命令、错误目录与任何令牌字样
+      // 严禁旧危险命令、错误目录、不兼容 mawk 的 awk {n} 量词与任何令牌字样
       assert.equal(/docker\s+compose\s+pull/i.test(script), false);
       assert.equal(script.includes("--ignore-missing"), false);
+      assert.equal(/\{64\}/.test(script), false);
       assert.equal(script.includes("/www/wwwroot/linketic"), false);
       assert.equal(script.includes("/opt/1panel/apps/linketic"), false);
       assert.equal(script.includes('cd "/opt/linketic"'), false);

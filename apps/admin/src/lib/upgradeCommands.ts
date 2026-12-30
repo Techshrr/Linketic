@@ -300,7 +300,7 @@ export function buildFallbackDockerCommands(
       "  verify_one_sha() {",
       '    local fname="$1"',
       "    local matches count expected actual",
-      "    matches=\"$(awk -v f=\"${fname}\" '{sub(/\\r$/, \"\"); if (NF < 2) next; h=$1; p=$2; sub(/^\\*/, \"\", p); sub(/^\\.\\//, \"\", p); if (p == f) { if (h !~ /^[0-9a-fA-F]{64}$/) exit 2; print tolower(h) }}' SHA256SUMS)\"",
+      "    matches=\"$(awk -v f=\"${fname}\" '{sub(/\\r$/, \"\"); if (NF < 2) next; h=$1; p=$2; sub(/^\\*/, \"\", p); sub(/^\\.\\//, \"\", p); if (p == f) { if (length(h) != 64 || h ~ /[^0-9a-fA-F]/) exit 2; print tolower(h) }}' SHA256SUMS)\"",
       "    count=\"$(printf '%s\\n' \"${matches}\" | awk 'NF{c++} END{print c+0}')\"",
       '    if [ "${count}" -ne 1 ]; then',
       '      echo "错误：SHA256SUMS 中 ${fname} 必须恰好匹配 1 条合法摘要（当前 ${count} 条）" >&2',

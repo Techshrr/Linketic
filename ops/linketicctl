@@ -466,15 +466,21 @@ resolve_checksum_from_file() {
       line = $0
       sub(/\r$/, "", line)
       if (line ~ /^[[:space:]]*$/) next
-      if (line !~ /^[0-9a-fA-F]{64}[[:space:]]+\*?[^[:space:]].*$/) {
+      hash = substr(line, 1, 64)
+      sep = substr(line, 65, 1)
+      if (length(hash) != 64 || hash ~ /[^0-9a-fA-F]/ || (sep != " " && sep != "\t")) {
         bad = sprintf("校验清单第 %d 行格式非法", NR)
         exit 1
       }
-      hash = tolower(substr(line, 1, 64))
+      hash = tolower(hash)
       rest = substr(line, 65)
       sub(/^[[:space:]]+/, "", rest)
       if (substr(rest, 1, 1) == "*") rest = substr(rest, 2)
       sub(/[[:space:]]+$/, "", rest)
+      if (rest == "") {
+        bad = sprintf("校验清单第 %d 行文件名为空", NR)
+        exit 1
+      }
       sub(/^\.\//, "", rest)
       if (rest == "" || substr(rest, 1, 1) == "/" || rest ~ /^[A-Za-z]:/ || index(rest, "\\") > 0) {
         bad = sprintf("校验清单第 %d 行文件路径非法: %s", NR, rest)

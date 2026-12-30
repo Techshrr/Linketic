@@ -950,3 +950,85 @@ test("linketicctl upgrade --checksum-file 严格单条匹配、冲突/缺项拦�
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("docker-ctl.sh 与 linketic-upgrade.sh 放行合法 UTF-8 中文文件名并阻断真实反斜杠与非法 Unicode 转义", () => {
+  const bashBin = findBash();
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lk-v155-utf8-"));
+  try {
+    const pkgRoot = path.join(tmp, "pkg");
+    fs.mkdirSync(path.join(pkgRoot, "ops", "native"), { recursive: true });
+    fs.writeFileSync(
+      path.join(pkgRoot, "manifest.json"),
+      JSON.stringify({ version: "1.5.5", arch: "amd64", target_schema_version: 15 }) + "\n",
+      "utf8",
+    );
+    fs.writeFileSync(path.join(pkgRoot, "README-站长必读.txt"), "中文说明\n", "utf8");
+    fs.writeFileSync(path.join(pkgRoot, "README-Docker三种部署入口.md"), "Docker 中文说明\n", "utf8");
+    fs.writeFileSync(path.join(pkgRoot, "ops", "native", "README-站长必读.txt"), "ok\n", "utf8");
+
+    const ver = "1.5.5";
+    const relDir = path.join(tmp, "rel");
+    fs.mkdirSync(relDir, { recursive: true });
+    const bundleName = `linketic-v${ver}-docker-bundle.tar.gz`;
+    const imagesName = `linketic-v${ver}-docker-images-amd64.tar.gz`;
+    const bundlePath = path.join(relDir, bundleName);
+    const imagesPath = path.join(relDir, imagesName);
+
+    const tarBundle = spawnSync(
+      bashBin,
+      ["--noprofile", "--norc", "-c", `tar -czf "${toPosix(bundlePath)}" -C "${toPosix(pkgRoot)}" README-Docker三种部署入口.md ops/native/README-站长必读.txt`],
+      { env: { PATH: gitBashPath(bashBin), LC_ALL: "C", LANG: "C" }, encoding: "utf8" },
+    );
+    assert.equal(tarBundle.status, 0, tarBundle.stderr);
+    fs.writeFileSync(imagesPath, "dummy-images", "utf8");
+    fs.writeFileSync(
+      path.join(relDir, "SHA256SUMS"),
+      `${sha256File(bundlePath)}  ${bundleName}\n${sha256File(imagesPath)}  ${imagesName}\n`,
+      "utf8",
+    );
+
+    const okVerify = spawnSync(
+      bashBin,
+      ["--noprofile", "--norc", toPosix(DOCKER_CTL_SCRIPT), "verify-release-files", "--version", ver, "--dir", toPosix(relDir)],
+      { env: { PATH: gitBashPath(bashBin), LC_ALL: "C", LANG: "C" }, encoding: "utf8" },
+    );
+    assert.equal(okVerify.status, 0, `中文文件名 bundle 不得被误杀: stdout=${okVerify.stdout} stderr=${okVerify.stderr}`);
+
+    // 验证包含 \u4e2d\u6587 转义的 manifest.json 可通过 parse_manifest_json 且非法 \u4e2z 被拦截
+    const okManifest = path.join(tmp, "ok-manifest.json");
+    const badManifest = path.join(tmp, "bad-manifest.json");
+    fs.writeFileSync(okManifest, '{"version":"1.5.5","arch":"amd64","target_schema_version":15,"note":"\\u4e2d\\u6587"}\n', "utf8");
+    fs.writeFileSync(badManifest, '{"version":"1.5.5","arch":"amd64","target_schema_version":15,"note":"\\u4e2z"}\n', "utf8");
+    const awkCheck = spawnSync(
+      bashBin,
+      [
+        "--noprofile",
+        "--norc",
+        "-c",
+        `eval "$(sed -n '/^parse_manifest_json()/,/^}/p' "${toPosix(UPGRADE_SCRIPT)}")"; parse_manifest_json "${toPosix(okManifest)}"`,
+      ],
+      { env: { PATH: gitBashPath(bashBin), LC_ALL: "C", LANG: "C" }, encoding: "utf8" },
+    );
+    assert.equal(awkCheck.status, 0, awkCheck.stderr);
+    assert.match(awkCheck.stdout, /^VERSION=1\.5\.5$/m);
+    const awkBad = spawnSync(
+      bashBin,
+      [
+        "--noprofile",
+        "--norc",
+        "-c",
+        `eval "$(sed -n '/^parse_manifest_json()/,/^}/p' "${toPosix(UPGRADE_SCRIPT)}")"; parse_manifest_json "${toPosix(badManifest)}"`,
+      ],
+      { env: { PATH: gitBashPath(bashBin), LC_ALL: "C", LANG: "C" }, encoding: "utf8" },
+    );
+    assert.notEqual(awkBad.status, 0, "非法 \\u4e2z 转义必须被拒绝");
+
+    // 静态断言脚本内 awk 不含 {64}/{4} 量词（兼容 Debian/Ubuntu 默认 mawk 1.3.4）
+    for (const file of [DOCKER_CTL_SCRIPT, LINKETICCTL_SCRIPT, UPGRADE_SCRIPT]) {
+      const text = fs.readFileSync(file, "utf8");
+      assert.equal(/!~\s*\/\^\[0-9a-fA-F\]\{(?:64|4)\}/.test(text), false, `${file} 不得包含 mawk 不兼容的 {n} 正则量词`);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
