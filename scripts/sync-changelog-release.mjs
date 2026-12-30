@@ -35,11 +35,13 @@ function parseArgs(argv) {
     releasesPath: DEFAULT_RELEASES_PATH,
     candidatePath: DEFAULT_CANDIDATE_PATH,
     verifyRelease: false,
+    releaseMode: false,
     promote: false,
     releaseJsonPath: null,
     checkHtml: null,
     checkImage: null,
     checkArchive: null,
+    checkUrl: null,
     json: false,
   };
 
@@ -55,6 +57,8 @@ function parseArgs(argv) {
       opts.candidatePath = path.resolve(argv[++i]);
     } else if (arg === "--verify-release") {
       opts.verifyRelease = true;
+    } else if (arg === "--release-mode") {
+      opts.releaseMode = true;
     } else if (arg === "--promote") {
       opts.promote = true;
     } else if (arg === "--release-json" && argv[i + 1]) {
@@ -65,11 +69,13 @@ function parseArgs(argv) {
       opts.checkImage = argv[++i].trim();
     } else if (arg === "--check-archive" && argv[i + 1]) {
       opts.checkArchive = path.resolve(argv[++i]);
+    } else if (arg === "--check-url" && argv[i + 1]) {
+      opts.checkUrl = argv[++i].trim();
     } else if (arg === "--json") {
       opts.json = true;
     } else if (arg === "--help" || arg === "-h") {
       console.log(
-        "用法: node scripts/sync-changelog-release.mjs --tag <vX.Y.Z> [--verify-release|--promote] [--release-json <file>] [--repo <owner/repo>] [--check-html <dir|file>] [--check-image <image:tag>] [--check-archive <tar.gz>] [--json]",
+        "用法: node scripts/sync-changelog-release.mjs --tag <vX.Y.Z> [--verify-release|--promote] [--release-mode] [--release-json <file>] [--repo <owner/repo>] [--check-html <dir|file>] [--check-image <image:tag>] [--check-archive <tar.gz>] [--check-url <http(s)://...>] [--json]",
       );
       process.exit(0);
     } else {
@@ -251,7 +257,15 @@ function readChangelogHtmlFromImage(imageTag) {
   );
 }
 
-function readChangelogHtmlFromArchive(archivePath) {
+function readManifestFromImage(imageTag) {
+  return execFileSync(
+    "docker",
+    ["run", "--rm", "--entrypoint", "cat", imageTag, "/app/manifest.json"],
+    { encoding: "utf8", maxBuffer: 4 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] },
+  );
+}
+
+function readArchiveBundle(archivePath) {
   if (!fs.existsSync(archivePath)) {
     throw new Error(`未找到归档文件: ${archivePath}`);
   }
@@ -272,14 +286,60 @@ function readChangelogHtmlFromArchive(archivePath) {
   if (!target) {
     throw new Error(`归档内未找到更新日志静态页面 (changelog/index.html): ${archivePath}`);
   }
-  return execFileSync("tar", ["-xOzf", archivePath, target], {
+  const html = execFileSync("tar", ["-xOzf", archivePath, target], {
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"],
   });
+  const manifestEntry = entries.find((entry) => /^manifest\.json$/i.test(entry.replace(/^\.\//, "")));
+  const manifestRaw = manifestEntry
+    ? execFileSync("tar", ["-xOzf", archivePath, manifestEntry], {
+        encoding: "utf8",
+        maxBuffer: 4 * 1024 * 1024,
+        stdio: ["ignore", "pipe", "pipe"],
+      })
+    : null;
+  return { html, manifestRaw };
 }
 
-function main() {
+function verifyManifestVersion(manifestRaw, tag, label, errors) {
+  if (!tag) return;
+  const expectedVer = tag.replace(/^v/, "");
+  let manifest;
+  try {
+    manifest = JSON.parse(manifestRaw);
+  } catch (err) {
+    errors.push(`[${label}] manifest.json 不是合法 JSON：${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  const actualVer = String(manifest?.version ?? "").trim();
+  if (actualVer !== expectedVer) {
+    errors.push(`[${label}] manifest.json version 不一致：预期 ${expectedVer}，实际 ${actualVer || "(空)"}`);
+  }
+}
+
+async function fetchChangelogHtmlFromUrl(urlStr, timeoutMs = 15000) {
+  let parsed;
+  try {
+    parsed = new URL(urlStr);
+  } catch {
+    throw new Error(`无效的校验 URL: ${urlStr}`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`仅支持 http:// 或 https:// 协议: ${urlStr}`);
+  }
+  const resp = await fetch(parsed.toString(), {
+    method: "GET",
+    signal: AbortSignal.timeout(timeoutMs),
+    headers: { Accept: "text/html,*/*;q=0.8" },
+  });
+  if (!resp.ok) {
+    throw new Error(`请求线上更新日志失败（HTTP ${resp.status}）: ${urlStr}`);
+  }
+  return await resp.text();
+}
+
+async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const { releasesDoc, candidateDoc } = loadChangelogFiles({
     releasesPath: opts.releasesPath,
@@ -311,6 +371,9 @@ function main() {
   }
 
   const releases = Array.isArray(releasesDoc?.releases) ? releasesDoc.releases : [];
+  const strictReleaseMode =
+    opts.releaseMode || Boolean(opts.checkArchive || opts.checkImage || opts.checkUrl);
+  const requireInReleases = opts.verifyRelease || strictReleaseMode;
 
   const errors = [];
   const checks = [];
@@ -323,7 +386,7 @@ function main() {
       entry = releases.find((item) => item.version === opts.tag) ?? null;
       if (!entry) {
         const isCandidate = candidateDoc && candidateDoc.version === opts.tag;
-        if (isCandidate && !opts.verifyRelease) {
+        if (isCandidate && !requireInReleases) {
           checks.push(`candidate:${opts.tag}`);
         } else {
           errors.push(
@@ -336,9 +399,9 @@ function main() {
     }
   }
 
-  if (opts.verifyRelease) {
+  if (opts.verifyRelease || opts.releaseJsonPath) {
     if (!opts.tag) {
-      errors.push("使用 --verify-release 时必须指定 --tag <vX.Y.Z>");
+      errors.push("使用 --verify-release 或 --release-json 时必须指定 --tag <vX.Y.Z>");
     } else if (entry) {
       try {
         const releaseMeta = fetchReleaseMetadata(opts.repo, opts.tag, opts.releaseJsonPath);
@@ -356,7 +419,10 @@ function main() {
       errors.push(`未找到更新日志静态 HTML: ${htmlPath}`);
     } else {
       const html = fs.readFileSync(htmlPath, "utf8");
-      const res = validateChangelogHtml(html, releasesDoc, { expectedTag: opts.tag });
+      const res = validateChangelogHtml(html, releasesDoc, {
+        expectedTag: opts.tag,
+        requireReleaseMode: opts.releaseMode,
+      });
       errors.push(...res.errors.map((e) => `[html] ${e}`));
       checks.push(`html:${htmlPath}`);
     }
@@ -365,8 +431,13 @@ function main() {
   if (opts.checkImage) {
     try {
       const html = readChangelogHtmlFromImage(opts.checkImage);
-      const res = validateChangelogHtml(html, releasesDoc, { expectedTag: opts.tag });
+      const res = validateChangelogHtml(html, releasesDoc, {
+        expectedTag: opts.tag,
+        requireReleaseMode: true,
+      });
       errors.push(...res.errors.map((e) => `[image:${opts.checkImage}] ${e}`));
+      const manifestRaw = readManifestFromImage(opts.checkImage);
+      verifyManifestVersion(manifestRaw, opts.tag, `image:${opts.checkImage}`, errors);
       checks.push(`image:${opts.checkImage}`);
     } catch (err) {
       errors.push(`读取容器镜像内更新日志失败 (${opts.checkImage})：${err instanceof Error ? err.message : String(err)}`);
@@ -375,12 +446,32 @@ function main() {
 
   if (opts.checkArchive) {
     try {
-      const html = readChangelogHtmlFromArchive(opts.checkArchive);
-      const res = validateChangelogHtml(html, releasesDoc, { expectedTag: opts.tag });
+      const { html, manifestRaw } = readArchiveBundle(opts.checkArchive);
+      const res = validateChangelogHtml(html, releasesDoc, {
+        expectedTag: opts.tag,
+        requireReleaseMode: true,
+      });
       errors.push(...res.errors.map((e) => `[archive] ${e}`));
+      if (manifestRaw !== null) {
+        verifyManifestVersion(manifestRaw, opts.tag, "archive", errors);
+      }
       checks.push(`archive:${opts.checkArchive}`);
     } catch (err) {
       errors.push(`读取归档包内更新日志失败 (${opts.checkArchive})：${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  if (opts.checkUrl) {
+    try {
+      const html = await fetchChangelogHtmlFromUrl(opts.checkUrl, 15000);
+      const res = validateChangelogHtml(html, releasesDoc, {
+        expectedTag: opts.tag,
+        requireReleaseMode: true,
+      });
+      errors.push(...res.errors.map((e) => `[url:${opts.checkUrl}] ${e}`));
+      checks.push(`url:${opts.checkUrl}`);
+    } catch (err) {
+      errors.push(`读取线上更新日志失败 (${opts.checkUrl})：${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -408,9 +499,7 @@ function main() {
   process.exitCode = report.ok ? 0 : 1;
 }
 
-try {
-  main();
-} catch (err) {
+main().catch((err) => {
   console.error(`更新日志核验异常：${err instanceof Error ? err.message : String(err)}`);
   process.exitCode = 1;
-}
+});

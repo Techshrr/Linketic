@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
 
 import {
   DEFAULT_CANDIDATE_PATH,
@@ -23,7 +28,104 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..", "..");
 const VALIDATE_SCRIPT = path.join(ROOT, "scripts", "validate-changelog.mjs");
 const SYNC_SCRIPT = path.join(ROOT, "scripts", "sync-changelog-release.mjs");
+const VERIFY_ARTIFACTS_SCRIPT = path.join(ROOT, "scripts", "verify-release-artifacts.mjs");
 const BUILT_CHANGELOG_HTML = path.join(ROOT, "apps", "web", "dist", "changelog", "index.html");
+
+const RIGHTS_FILES = [
+  "LICENSE",
+  "COPYRIGHT",
+  "NOTICE",
+  "THIRD-PARTY-NOTICES.md",
+  "TRADEMARK-POLICY.md",
+  "COMMERCIAL-LICENSE.md",
+];
+
+function escapeHtmlForTest(str) {
+  return String(str)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function renderSyntheticChangelogHtml(releasesDoc, { candidate = null, latestOverride = null } = {}) {
+  const releases = sortReleasesDesc(releasesDoc.releases);
+  const stableCount = releases.filter((r) => r.channel === "正式版" && !r.prerelease).length;
+  const preCount = releases.length - stableCount;
+  const latestStable = latestOverride ?? findLatestStableVersion(releases);
+  const candidateBlock = candidate
+    ? `<details class="cl-candidate" id="candidate-${candidate.version}" open><summary><span class="cl-badge cl-badge-candidate">候选预览 · 尚未发布</span><span>${escapeHtmlForTest(candidate.title)}</span></summary></details>`
+    : "";
+  const articles = releases
+    .map((rel) => {
+      const isLatest = rel.version === latestStable;
+      const items = rel.changes.map((c) => `<li>${escapeHtmlForTest(c.text)}</li>`).join("");
+      return `<article id="${rel.version}" class="cl-entry" data-channel="${rel.channel}"${isLatest ? ' data-latest="true"' : ""}>
+  <aside class="cl-entry-rail">
+    <div class="cl-version-row">
+      <a href="#${rel.version}" class="cl-version">${rel.version}</a>
+      ${isLatest ? '<span class="cl-badge cl-badge-latest">最新正式版</span>' : ""}
+      ${rel.prerelease ? '<span class="cl-badge cl-badge-pre">预发布</span>' : ""}
+    </div>
+    <time class="cl-date" datetime="${rel.published_at}">${rel.date}</time>
+  </aside>
+  <div class="cl-entry-body">
+    <h2 class="cl-entry-title"><a href="#${rel.version}">${escapeHtmlForTest(rel.title)}</a></h2>
+    <ul>${items}</ul>
+  </div>
+</article>`;
+    })
+    .join("\n");
+  return `<!doctype html>
+<html lang="zh-CN">
+<body>
+  <p class="cl-hero-meta">
+    <span><strong>${stableCount}</strong> 个正式版</span>
+    <span><strong>${preCount}</strong> 个预发布</span>
+  </p>
+  ${candidateBlock}
+  <output class="cl-count" id="cl-count">${stableCount} 个正式版</output>
+  <section class="cl-results" id="cl-results">
+    ${articles}
+  </section>
+</body>
+</html>\n`;
+}
+
+function sha256FileSync(filePath) {
+  return crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
+}
+
+function copyRightsInto(destDir) {
+  for (const name of RIGHTS_FILES) {
+    fs.copyFileSync(path.join(ROOT, name), path.join(destDir, name));
+  }
+  const compSrc = path.join(ROOT, "compliance");
+  const compDst = path.join(destDir, "compliance");
+  fs.mkdirSync(compDst, { recursive: true });
+  for (const entry of fs.readdirSync(compSrc)) {
+    fs.copyFileSync(path.join(compSrc, entry), path.join(compDst, entry));
+  }
+}
+
+function runNodeScriptWithEnv(scriptPath, args, envExtra = {}) {
+  try {
+    const stdout = execFileSync(process.execPath, [scriptPath, ...args], {
+      cwd: ROOT,
+      env: { ...process.env, ...envExtra },
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    return { status: 0, stdout, stderr: "" };
+  } catch (err) {
+    return {
+      status: err.status ?? 1,
+      stdout: err.stdout ? String(err.stdout) : "",
+      stderr: err.stderr ? String(err.stderr) : "",
+    };
+  }
+}
 
 function cloneJson(value) {
   return JSON.parse(JSON.stringify(value));
@@ -44,6 +146,24 @@ function runNodeScript(scriptPath, args) {
   } catch (err) {
     return {
       status: err.status ?? 1,
+      stdout: err.stdout ? String(err.stdout) : "",
+      stderr: err.stderr ? String(err.stderr) : "",
+    };
+  }
+}
+
+async function runNodeScriptAsync(scriptPath, args, envExtra = {}) {
+  try {
+    const { stdout, stderr } = await execFileAsync(process.execPath, [scriptPath, ...args], {
+      cwd: ROOT,
+      env: { ...process.env, ...envExtra },
+      encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    return { status: 0, stdout: String(stdout), stderr: String(stderr) };
+  } catch (err) {
+    return {
+      status: typeof err.code === "number" ? err.code : 1,
       stdout: err.stdout ? String(err.stdout) : "",
       stderr: err.stderr ? String(err.stderr) : "",
     };
@@ -342,6 +462,444 @@ test("sync-changelog-release.mjs --promote 正确转正候选条目并将 candid
     ]);
     assert.equal(verifyRun.status, 0, verifyRun.stderr || verifyRun.stdout);
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("正式发布模式阻断候选预览、重复锚点、双计、徽标漂移与日期错误", () => {
+  const dir = makeTempDir("linketic-changelog-neg-");
+  try {
+    const { releasesDoc } = loadChangelogFiles();
+    const latest = findLatestStableVersion(releasesDoc.releases);
+    const prevStable = sortReleasesDesc(
+      releasesDoc.releases.filter((r) => !r.prerelease && r.version !== latest),
+    )[0].version;
+
+    // 1. validate-changelog.mjs --release-tag 在 candidate.json 仍为 candidate 时必须退出 1
+    const tmpReleases = path.join(dir, "releases.json");
+    const tmpCandidate = path.join(dir, "candidate.json");
+    fs.writeFileSync(tmpReleases, JSON.stringify(releasesDoc, null, 2) + "\n", "utf8");
+    fs.writeFileSync(
+      tmpCandidate,
+      JSON.stringify({
+        schema_version: 1,
+        status: "candidate",
+        version: "v9.9.1",
+        channel: "正式版",
+        prerelease: false,
+        published_at: null,
+        date: null,
+        title: "尚未发布候选版本",
+        summary: "测试正式模式拦截候选态。",
+        changes: [{ type: "修复", text: "候选态拦截测试。" }],
+      }),
+      "utf8",
+    );
+    const candReject = runNodeScript(VALIDATE_SCRIPT, [
+      "--releases",
+      tmpReleases,
+      "--candidate",
+      tmpCandidate,
+      "--release-tag",
+      latest,
+      "--skip-git-tags",
+      "--json",
+    ]);
+    assert.notEqual(candReject.status, 0);
+    assert.ok(JSON.parse(candReject.stdout).errors.some((e) => e.includes('status="idle"')));
+
+    // 2. 候选预览 HTML 误打入正式归档包（--check-archive 退出 1）
+    const makeArchive = (name, html, manifestObj = null) => {
+      const root = path.join(dir, name);
+      const pageDir = path.join(root, "static", "web", "changelog");
+      fs.mkdirSync(pageDir, { recursive: true });
+      fs.writeFileSync(path.join(pageDir, "index.html"), html, "utf8");
+      if (manifestObj) {
+        fs.writeFileSync(path.join(root, "manifest.json"), JSON.stringify(manifestObj), "utf8");
+      }
+      const tarPath = path.join(dir, `${name}.tar.gz`);
+      execFileSync("tar", ["-czf", tarPath, "-C", root, "."], { stdio: "pipe" });
+      return tarPath;
+    };
+
+    const candHtml = renderSyntheticChangelogHtml(releasesDoc, {
+      candidate: { version: "v9.9.1", title: "候选预览标题" },
+    });
+    const candTar = makeArchive("cand-in-archive", candHtml);
+    const candArchRes = runNodeScript(SYNC_SCRIPT, [
+      "--tag",
+      latest,
+      "--check-archive",
+      candTar,
+      "--json",
+    ]);
+    assert.notEqual(candArchRes.status, 0);
+    const candArchErrors = JSON.parse(candArchRes.stdout).errors;
+    assert.ok(candArchErrors.some((e) => e.includes("候选预览 · 尚未发布")));
+    assert.ok(candArchErrors.some((e) => e.includes("cl-candidate")));
+    assert.ok(candArchErrors.some((e) => e.includes("id=\"candidate-")));
+
+    // 3. 缺失目标版本锚点（退出 1）
+    const missingDoc = cloneJson(releasesDoc);
+    missingDoc.releases = missingDoc.releases.filter((r) => r.version !== latest);
+    const missingHtml = renderSyntheticChangelogHtml(missingDoc);
+    const missingTar = makeArchive("missing-target", missingHtml);
+    const missingRes = runNodeScript(SYNC_SCRIPT, [
+      "--tag",
+      latest,
+      "--check-archive",
+      missingTar,
+      "--json",
+    ]);
+    assert.notEqual(missingRes.status, 0);
+    assert.ok(JSON.parse(missingRes.stdout).errors.some((e) => e.includes(latest)));
+
+    // 4. 正式归档包日期 / 时间戳错误（退出 1）
+    const badDateDoc = cloneJson(releasesDoc);
+    const targetIdx = badDateDoc.releases.findIndex((r) => r.version === latest);
+    badDateDoc.releases[targetIdx].date = "1999-01-01";
+    badDateDoc.releases[targetIdx].published_at = "1999-01-01T00:00:00Z";
+    const badDateTar = makeArchive("bad-date", renderSyntheticChangelogHtml(badDateDoc));
+    const badDateRes = runNodeScript(SYNC_SCRIPT, [
+      "--tag",
+      latest,
+      "--check-archive",
+      badDateTar,
+      "--json",
+    ]);
+    assert.notEqual(badDateRes.status, 0);
+    assert.ok(JSON.parse(badDateRes.stdout).errors.some((e) => e.includes("datetime=")));
+
+    // 5. 正式归档包仍带着上一版本的「最新正式版」徽标（退出 1）
+    const staleBadgeHtml = renderSyntheticChangelogHtml(releasesDoc, { latestOverride: prevStable });
+    const staleBadgeTar = makeArchive("stale-badge", staleBadgeHtml);
+    const staleBadgeRes = runNodeScript(SYNC_SCRIPT, [
+      "--tag",
+      latest,
+      "--check-archive",
+      staleBadgeTar,
+      "--json",
+    ]);
+    assert.notEqual(staleBadgeRes.status, 0);
+    assert.ok(
+      JSON.parse(staleBadgeRes.stdout).errors.some((e) => e.includes("未归属于") && e.includes(latest)),
+    );
+
+    // 6. 重复版本锚点 <article id="v..."> 与 hero/cl-count 计数不一致（防双计）
+    const baseFormal = renderSyntheticChangelogHtml(releasesDoc);
+    const dupAnchorHtml = baseFormal.replace(
+      '<section class="cl-results" id="cl-results">',
+      `<section class="cl-results" id="cl-results">\n<article id="${latest}" data-channel="正式版"></article>`,
+    );
+    const dupRes = validateChangelogHtml(dupAnchorHtml, releasesDoc, {
+      expectedTag: latest,
+      requireReleaseMode: true,
+    });
+    assert.equal(dupRes.ok, false);
+    assert.ok(dupRes.errors.some((e) => e.includes("重复版本锚点")));
+
+    const wrongCountHtml = baseFormal
+      .replace(/<strong>(\d+)<\/strong> 个正式版/, (_, n) => `<strong>${Number(n) + 1}</strong> 个正式版`)
+      .replace(/<output class="cl-count" id="cl-count">(\d+) 个正式版<\/output>/, (_, n) => `<output class="cl-count" id="cl-count">${Number(n) + 1} 个正式版</output>`);
+    const countRes = validateChangelogHtml(wrongCountHtml, releasesDoc, {
+      expectedTag: latest,
+      requireReleaseMode: true,
+    });
+    assert.equal(countRes.ok, false);
+    assert.ok(countRes.errors.some((e) => e.includes("hero 正式版计数不一致")));
+    assert.ok(countRes.errors.some((e) => e.includes('id="cl-count" 不一致')));
+
+    // 7. 归档包 manifest.json version 不匹配（退出 1）
+    const badManifestTar = makeArchive("bad-manifest", baseFormal, { version: "0.0.1" });
+    const badManifestRes = runNodeScript(SYNC_SCRIPT, [
+      "--tag",
+      latest,
+      "--check-archive",
+      badManifestTar,
+      "--json",
+    ]);
+    assert.notEqual(badManifestRes.status, 0);
+    assert.ok(JSON.parse(badManifestRes.stdout).errors.some((e) => e.includes("manifest.json version")));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("完整模拟发版流水线：--promote -> 正式 HTML -> tar.gz/manifest -> --check-url -> verify-release-artifacts", async () => {
+  const dir = makeTempDir("linketic-release-e2e-");
+  let server = null;
+  try {
+    const { releasesDoc } = loadChangelogFiles();
+    const targetTag = "v9.9.9";
+    const targetVer = "9.9.9";
+    const specialTitle = `正式发版 <验证> & "引用" '实体'`;
+    const syntheticCandidate = {
+      schema_version: 1,
+      version: targetTag,
+      channel: "正式版",
+      prerelease: false,
+      status: "candidate",
+      date: null,
+      published_at: null,
+      title: specialTitle,
+      summary: "端到端模拟正式发版与回读门禁。",
+      changes: [{ type: "修复", text: "验证正式发布产物与更新日志严格一致。" }],
+    };
+
+    const tmpReleases = path.join(dir, "releases.json");
+    const tmpCandidate = path.join(dir, "candidate.json");
+    const tmpMeta = path.join(dir, "release-meta.json");
+    fs.writeFileSync(tmpReleases, JSON.stringify(releasesDoc, null, 2) + "\n", "utf8");
+    fs.writeFileSync(tmpCandidate, JSON.stringify(syntheticCandidate, null, 2) + "\n", "utf8");
+    fs.writeFileSync(
+      tmpMeta,
+      JSON.stringify({
+        tag_name: targetTag,
+        published_at: "2026-12-30T17:15:00Z",
+        prerelease: false,
+        draft: false,
+        target_commitish: "0123456789abcdef0123456789abcdef01234567",
+      }),
+      "utf8",
+    );
+
+    // 1. promote 转正
+    const promoteRes = runNodeScript(SYNC_SCRIPT, [
+      "--tag",
+      targetTag,
+      "--promote",
+      "--releases",
+      tmpReleases,
+      "--candidate",
+      tmpCandidate,
+      "--release-json",
+      tmpMeta,
+      "--json",
+    ]);
+    assert.equal(promoteRes.status, 0, promoteRes.stderr || promoteRes.stdout);
+
+    // 2. 渲染合法正式 HTML（含 HTML 实体转义标题）
+    const promotedReleases = JSON.parse(fs.readFileSync(tmpReleases, "utf8"));
+    const formalHtml = renderSyntheticChangelogHtml(promotedReleases);
+    const webDistDir = path.join(dir, "web-dist");
+    const webDistClDir = path.join(webDistDir, "changelog");
+    fs.mkdirSync(webDistClDir, { recursive: true });
+    fs.writeFileSync(path.join(webDistClDir, "index.html"), formalHtml, "utf8");
+
+    const valRes = runNodeScript(VALIDATE_SCRIPT, [
+      "--releases",
+      tmpReleases,
+      "--candidate",
+      tmpCandidate,
+      "--release-tag",
+      targetTag,
+      "--check-html",
+      webDistDir,
+      "--skip-git-tags",
+      "--json",
+    ]);
+    assert.equal(valRes.status, 0, valRes.stderr || valRes.stdout);
+
+    // 3. 打包完整 4 资产与纯 LF SHA256SUMS
+    const assetsDir = path.join(dir, "assets");
+    fs.mkdirSync(assetsDir, { recursive: true });
+
+    const nativeStage = path.join(dir, "native-stage");
+    fs.mkdirSync(path.join(nativeStage, "static", "web", "changelog"), { recursive: true });
+    fs.writeFileSync(path.join(nativeStage, "static", "web", "changelog", "index.html"), formalHtml, "utf8");
+    fs.writeFileSync(path.join(nativeStage, "manifest.json"), JSON.stringify({ version: targetVer }), "utf8");
+    copyRightsInto(nativeStage);
+    const nativeName = `linketic-v${targetVer}-linux-amd64.tar.gz`;
+    const nativeTar = path.join(assetsDir, nativeName);
+    execFileSync("tar", ["-czf", nativeTar, "-C", nativeStage, "."], { stdio: "pipe" });
+
+    const dockerBundleStage = path.join(dir, "docker-bundle-stage");
+    fs.mkdirSync(dockerBundleStage, { recursive: true });
+    copyRightsInto(dockerBundleStage);
+    const dockerBundleName = `linketic-v${targetVer}-docker-bundle.tar.gz`;
+    const dockerBundleTar = path.join(assetsDir, dockerBundleName);
+    execFileSync("tar", ["-czf", dockerBundleTar, "-C", dockerBundleStage, "."], { stdio: "pipe" });
+
+    const dockerImagesName = `linketic-v${targetVer}-docker-images-amd64.tar.gz`;
+    fs.writeFileSync(path.join(assetsDir, dockerImagesName), "synthetic-images-archive\n", "utf8");
+
+    const manualName = `Linketic-v${targetVer}-operator-manual-zh.html`;
+    fs.writeFileSync(path.join(assetsDir, manualName), "<html><body>手册</body></html>\n", "utf8");
+
+    const assetNames = [nativeName, dockerBundleName, dockerImagesName, manualName];
+    const shaLines = assetNames.map((name) => `${sha256FileSync(path.join(assetsDir, name))}  ${name}`);
+    fs.writeFileSync(path.join(assetsDir, "SHA256SUMS"), shaLines.join("\n") + "\n", "utf8");
+
+    // 4. 启动临时本机 HTTP 服务验证 --check-url
+    let serveCandidate = false;
+    server = http.createServer((req, res) => {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(
+        serveCandidate
+          ? renderSyntheticChangelogHtml(promotedReleases, {
+              candidate: { version: "v10.0.0", title: "不应出现的候选块" },
+            })
+          : formalHtml,
+      );
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address();
+    const liveUrl = `http://127.0.0.1:${port}/changelog`;
+
+    // 5. 逐项验证 sync-changelog-release.mjs 全部退出 0（使用异步子进程，避免阻塞本进程临时 HTTP 服务）
+    for (const args of [
+      ["--tag", targetTag, "--releases", tmpReleases, "--candidate", tmpCandidate, "--verify-release", "--release-json", tmpMeta, "--json"],
+      ["--tag", targetTag, "--releases", tmpReleases, "--candidate", tmpCandidate, "--check-archive", nativeTar, "--release-json", tmpMeta, "--json"],
+      ["--tag", targetTag, "--releases", tmpReleases, "--candidate", tmpCandidate, "--check-url", liveUrl, "--json"],
+    ]) {
+      const r = await runNodeScriptAsync(SYNC_SCRIPT, args);
+      assert.equal(r.status, 0, `${args.join(" ")} 失败: ${r.stdout}\n${r.stderr}`);
+    }
+
+    // 线上返回候选 HTML 时 --check-url 必须退出 1
+    serveCandidate = true;
+    const urlCandFail = await runNodeScriptAsync(SYNC_SCRIPT, [
+      "--tag",
+      targetTag,
+      "--releases",
+      tmpReleases,
+      "--candidate",
+      tmpCandidate,
+      "--check-url",
+      liveUrl,
+      "--json",
+    ]);
+    assert.notEqual(urlCandFail.status, 0);
+    serveCandidate = false;
+
+    // 6. verify-release-artifacts.mjs 完整校验（在 POSIX 下注入 fake docker 覆盖全绿退出 0）
+    const evidenceOkPath = path.join(dir, "evidence-ok.json");
+    if (process.platform !== "win32") {
+      const binDir = path.join(dir, "fake-bin");
+      fs.mkdirSync(binDir, { recursive: true });
+      const htmlPath = path.join(dir, "formal.html");
+      fs.writeFileSync(htmlPath, formalHtml, "utf8");
+      const fakeDocker = path.join(binDir, "docker");
+      fs.writeFileSync(
+        fakeDocker,
+        `#!/usr/bin/env bash
+cmd="$*"
+if [[ "$cmd" == *"find /app/rights"* ]]; then
+  echo "11"
+  exit 0
+fi
+if [[ "$cmd" == *"/app/manifest.json"* ]]; then
+  echo '{"version":"${targetVer}"}'
+  exit 0
+fi
+cat "${htmlPath}"
+`,
+        { encoding: "utf8", mode: 0o755 },
+      );
+      const fullRes = await runNodeScriptAsync(
+        VERIFY_ARTIFACTS_SCRIPT,
+        [
+          "--tag",
+          targetTag,
+          "--dir",
+          assetsDir,
+          "--releases",
+          tmpReleases,
+          "--candidate",
+          tmpCandidate,
+          "--release-json",
+          tmpMeta,
+          "--image",
+          `linketic/linketic:${targetVer}`,
+          "--live-url",
+          liveUrl,
+          "--out-evidence",
+          evidenceOkPath,
+          "--json",
+        ],
+        { PATH: `${binDir}${path.delimiter}${process.env.PATH}` },
+      );
+      assert.equal(fullRes.status, 0, fullRes.stdout + "\n" + fullRes.stderr);
+      const ev = JSON.parse(fs.readFileSync(evidenceOkPath, "utf8"));
+      assert.equal(ev.ok, true);
+      assert.equal(ev.tag, targetTag);
+      assert.equal(ev.source_tag_commit, "0123456789abcdef0123456789abcdef01234567");
+      assert.equal(ev.release_published_at, "2026-12-30T17:15:00Z");
+      assert.equal(ev.release_channel, "正式版");
+    } else {
+      // Windows 环境无 fake .exe docker，验证除容器镜像检查外的所有检查均实测通过并写出 evidence
+      const winRes = await runNodeScriptAsync(VERIFY_ARTIFACTS_SCRIPT, [
+        "--tag",
+        targetTag,
+        "--dir",
+        assetsDir,
+        "--releases",
+        tmpReleases,
+        "--candidate",
+        tmpCandidate,
+        "--release-json",
+        tmpMeta,
+        "--image",
+        `linketic/linketic-nonexistent-test:${targetVer}`,
+        "--live-url",
+        liveUrl,
+        "--out-evidence",
+        evidenceOkPath,
+        "--json",
+      ]);
+      assert.notEqual(winRes.status, 0);
+      const ev = JSON.parse(fs.readFileSync(evidenceOkPath, "utf8"));
+      const byName = Object.fromEntries(ev.checks.map((c) => [c.name, c.ok]));
+      assert.equal(byName["sha256sums"], true, JSON.stringify(ev.checks));
+      assert.equal(byName["verify-release"], true, JSON.stringify(ev.checks));
+      assert.equal(byName["check-archive"], true, JSON.stringify(ev.checks));
+      assert.equal(byName["check-url"], true, JSON.stringify(ev.checks));
+      assert.equal(byName["rights-inventory"], true, JSON.stringify(ev.checks));
+      assert.equal(ev.source_tag_commit, "0123456789abcdef0123456789abcdef01234567");
+      assert.equal(ev.release_published_at, "2026-12-30T17:15:00Z");
+      assert.equal(ev.release_channel, "正式版");
+    }
+
+    // 7. verify-release-artifacts.mjs 不短路：同时破坏 SHA256SUMS (CRLF + 错哈希)、live-url 返回候选页、镜像不存在
+    fs.writeFileSync(
+      path.join(assetsDir, "SHA256SUMS"),
+      shaLines.map((l) => l.replace(/^[0-9a-f]{4}/, "0000")).join("\r\n") + "\r\n",
+      "utf8",
+    );
+    serveCandidate = true;
+    const evidenceFailPath = path.join(dir, "evidence-fail.json");
+    const failRes = await runNodeScriptAsync(VERIFY_ARTIFACTS_SCRIPT, [
+      "--tag",
+      targetTag,
+      "--dir",
+      assetsDir,
+      "--releases",
+      tmpReleases,
+      "--candidate",
+      tmpCandidate,
+      "--release-json",
+      tmpMeta,
+      "--image",
+      `linketic/linketic-nonexistent-test:${targetVer}`,
+      "--live-url",
+      liveUrl,
+      "--skip-rights",
+      "--out-evidence",
+      evidenceFailPath,
+      "--json",
+    ]);
+    assert.notEqual(failRes.status, 0);
+    const failEv = JSON.parse(fs.readFileSync(evidenceFailPath, "utf8"));
+    assert.equal(failEv.ok, false);
+    assert.ok(failEv.errors.some((e) => e.includes("[sha256sums]") && e.includes("CRLF")));
+    assert.ok(failEv.errors.some((e) => e.includes("[sha256sums]") && e.includes("SHA-256 不匹配")));
+    assert.ok(failEv.errors.some((e) => e.includes("[check-image]")));
+    assert.ok(failEv.errors.some((e) => e.includes("[image-rights-count]")));
+    assert.ok(failEv.errors.some((e) => e.includes("[check-url]")));
+  } finally {
+    if (server) {
+      await new Promise((resolve) => server.close(resolve));
+    }
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -61,6 +61,8 @@ const BUILD_TIME = getFlag("--build-time", new Date().toISOString().replace(/\.\
 const BUILD_IMAGE = hasFlag("--build-image");
 const EXPORT_IMAGES = hasFlag("--export-images") || BUILD_IMAGE;
 const INCLUDE_BASE_IMAGES = hasFlag("--include-base-images");
+const RELEASE_MODE = hasFlag("--release-mode");
+const RELEASE_META_JSON = getFlag("--release-meta-json", "").trim();
 const IMAGE_REPO = getFlag("--image-repo", "linketic/linketic");
 const APP_IMAGE = `${IMAGE_REPO}:${VERSION}`;
 
@@ -330,12 +332,42 @@ function buildTopReadme() {
 }
 
 function main() {
-  const clArgs = [path.join(ROOT, "scripts", "validate-changelog.mjs")];
+  const releaseTag = `v${VERSION}`;
   const webDist = path.join(ROOT, "apps", "web", "dist");
-  if (fs.existsSync(path.join(webDist, "changelog", "index.html"))) {
-    clArgs.push("--check-html", webDist);
+  if (RELEASE_MODE) {
+    execFileSync(
+      process.execPath,
+      [
+        path.join(ROOT, "scripts", "validate-changelog.mjs"),
+        "--release-tag",
+        releaseTag,
+        "--check-html",
+        webDist,
+      ],
+      { stdio: "inherit" },
+    );
+    if (RELEASE_META_JSON) {
+      execFileSync(
+        process.execPath,
+        [
+          path.join(ROOT, "scripts", "sync-changelog-release.mjs"),
+          "--tag",
+          releaseTag,
+          "--verify-release",
+          "--release-json",
+          path.resolve(RELEASE_META_JSON),
+        ],
+        { stdio: "inherit" },
+      );
+    }
+  } else {
+    console.log("[CANDIDATE-PREVIEW-BUILD] 当前为候选预览构建，不得直接作为正式 Release 资产上传");
+    const clArgs = [path.join(ROOT, "scripts", "validate-changelog.mjs")];
+    if (fs.existsSync(path.join(webDist, "changelog", "index.html"))) {
+      clArgs.push("--check-html", webDist);
+    }
+    execFileSync(process.execPath, clArgs, { stdio: "inherit" });
   }
-  execFileSync(process.execPath, clArgs, { stdio: "inherit" });
 
   fs.mkdirSync(OUT_DIR, { recursive: true });
   ensureCleanDir(STAGE_DIR);
@@ -543,6 +575,19 @@ function main() {
       throw new Error(`镜像 release-gate installable 结论异常：${JSON.stringify(rgJson)}`);
     }
     console.log(`镜像冒烟通过：${APP_IMAGE}（cli version OK，ZERO_CRLF_OK，manifest OK，release-gate installable PASS）`);
+    if (RELEASE_MODE) {
+      const checkImageArgs = [
+        path.join(ROOT, "scripts", "sync-changelog-release.mjs"),
+        "--tag",
+        releaseTag,
+        "--check-image",
+        APP_IMAGE,
+      ];
+      if (RELEASE_META_JSON) {
+        checkImageArgs.push("--release-json", path.resolve(RELEASE_META_JSON));
+      }
+      execFileSync(process.execPath, checkImageArgs, { stdio: "inherit" });
+    }
   }
 
   if (EXPORT_IMAGES) {

@@ -8,6 +8,8 @@ param(
   [string]$Changelog = "版本升级与独立安装发布包",
   [switch]$IncludeStatic,
   [switch]$IncludeManual,
+  [switch]$ReleaseMode,
+  [string]$ReleaseMetaJson = "",
   [ValidateSet("backward_compatible", "manual_db_restore_required")]
   [string]$SchemaCompatibility = "backward_compatible"
 )
@@ -53,13 +55,29 @@ if ($MaxSchema -ne $ExpectedSchema) {
   throw "迁移编号不一致：db/postgres 最高编号=$MaxSchema，version.ExpectedSchema=$ExpectedSchema"
 }
 
-$ClArgs = @((Join-Path $Root "scripts\validate-changelog.mjs"))
-if ($IncludeStatic) {
-  $ClArgs += @("--check-html", (Join-Path $Root "apps\web\dist"))
-}
-& node @ClArgs
-if ($LASTEXITCODE -ne 0) {
-  throw "更新日志校验未通过，禁止构建发布包"
+$ReleaseTag = "v$Version"
+if ($ReleaseMode) {
+  $ClArgs = @((Join-Path $Root "scripts\validate-changelog.mjs"), "--release-tag", $ReleaseTag, "--check-html", (Join-Path $Root "apps\web\dist"))
+  & node @ClArgs
+  if ($LASTEXITCODE -ne 0) {
+    throw "正式发布更新日志门禁校验未通过，禁止构建正式发布包"
+  }
+  if (-not [string]::IsNullOrWhiteSpace($ReleaseMetaJson)) {
+    & node (Join-Path $Root "scripts\sync-changelog-release.mjs") --tag $ReleaseTag --verify-release --release-json $ReleaseMetaJson
+    if ($LASTEXITCODE -ne 0) {
+      throw "正式发布 Release 元数据核验未通过，禁止构建正式发布包"
+    }
+  }
+} else {
+  Write-Host "[CANDIDATE-PREVIEW-BUILD] 当前为候选预览构建，不得直接作为正式 Release 资产上传"
+  $ClArgs = @((Join-Path $Root "scripts\validate-changelog.mjs"))
+  if ($IncludeStatic) {
+    $ClArgs += @("--check-html", (Join-Path $Root "apps\web\dist"))
+  }
+  & node @ClArgs
+  if ($LASTEXITCODE -ne 0) {
+    throw "更新日志校验未通过，禁止构建发布包"
+  }
 }
 
 $OutDir = Join-Path $Root "dist\releases"
@@ -217,6 +235,16 @@ with tarfile.open(archive, "w:gz") as tf:
 '@
 $PackPy | & $PyBin - $Stage $Archive
 if ($LASTEXITCODE -ne 0) { throw "打包 tar.gz 失败（Python tarfile）" }
+if ($ReleaseMode -and $IncludeStatic) {
+  $CheckArchiveArgs = @((Join-Path $Root "scripts\sync-changelog-release.mjs"), "--tag", $ReleaseTag, "--check-archive", $Archive)
+  if (-not [string]::IsNullOrWhiteSpace($ReleaseMetaJson)) {
+    $CheckArchiveArgs += @("--release-json", $ReleaseMetaJson)
+  }
+  & node @CheckArchiveArgs
+  if ($LASTEXITCODE -ne 0) {
+    throw "正式发布包回读核验未通过（$Archive），禁止作为正式 Release 资产上传"
+  }
+}
 $Hash = (Get-FileHash -Algorithm SHA256 $Archive).Hash.ToLower()
 $ShaLines = @("$Hash  $(Split-Path -Leaf $Archive)")
 if ($IncludeManual) {

@@ -15,6 +15,7 @@ import {
   REPO_ROOT,
   listGitVersionTags,
   loadChangelogFiles,
+  parseSemver,
   resolveChangelogHtmlPath,
   validateChangelogData,
   validateChangelogHtml,
@@ -25,6 +26,7 @@ function parseArgs(argv) {
     releasesPath: DEFAULT_RELEASES_PATH,
     candidatePath: DEFAULT_CANDIDATE_PATH,
     checkHtml: null,
+    releaseTag: null,
     skipGitTags: false,
     strictCandidate: false,
     json: false,
@@ -38,6 +40,8 @@ function parseArgs(argv) {
       opts.candidatePath = path.resolve(argv[++i]);
     } else if (arg === "--check-html" && argv[i + 1]) {
       opts.checkHtml = argv[++i];
+    } else if (arg === "--release-tag" && argv[i + 1]) {
+      opts.releaseTag = argv[++i].trim();
     } else if (arg === "--skip-git-tags") {
       opts.skipGitTags = true;
     } else if (arg === "--strict-candidate") {
@@ -46,7 +50,7 @@ function parseArgs(argv) {
       opts.json = true;
     } else if (arg === "--help" || arg === "-h") {
       console.log(
-        "用法: node scripts/validate-changelog.mjs [--releases <file>] [--candidate <file>] [--check-html <dir|file>] [--skip-git-tags] [--strict-candidate] [--json]",
+        "用法: node scripts/validate-changelog.mjs [--releases <file>] [--candidate <file>] [--release-tag <vX.Y.Z>] [--check-html <dir|file>] [--skip-git-tags] [--strict-candidate] [--json]",
       );
       process.exit(0);
     } else {
@@ -73,6 +77,27 @@ function main() {
   });
 
   const allErrors = [...dataResult.errors];
+  if (opts.releaseTag !== null) {
+    if (!parseSemver(opts.releaseTag)) {
+      allErrors.push(`--release-tag 不是合法 SemVer 标签: "${opts.releaseTag}"`);
+    } else {
+      const releases = Array.isArray(releasesDoc?.releases) ? releasesDoc.releases : [];
+      if (!releases.some((item) => item.version === opts.releaseTag)) {
+        allErrors.push(`releases.json 中未找到正式发布目标版本 ${opts.releaseTag}`);
+      }
+    }
+    if (!candidateDoc || typeof candidateDoc !== "object") {
+      allErrors.push("正式发布模式要求存在 candidate.json 且 status=\"idle\"、version=null");
+    } else if (
+      candidateDoc.status !== "idle" ||
+      (candidateDoc.version !== null && candidateDoc.version !== undefined)
+    ) {
+      allErrors.push(
+        `正式发布模式要求 candidate.json 必须为 status="idle" 且 version=null，当前 status="${String(candidateDoc.status)}"、version=${JSON.stringify(candidateDoc.version ?? null)}`,
+      );
+    }
+  }
+
   let htmlCheckedPath = null;
   if (opts.checkHtml) {
     htmlCheckedPath = resolveChangelogHtmlPath(opts.checkHtml);
@@ -80,13 +105,17 @@ function main() {
       allErrors.push(`未找到待校验的更新日志 HTML: ${htmlCheckedPath}`);
     } else {
       const html = fs.readFileSync(htmlCheckedPath, "utf8");
-      const htmlResult = validateChangelogHtml(html, releasesDoc);
+      const htmlResult = validateChangelogHtml(html, releasesDoc, {
+        expectedTag: opts.releaseTag,
+        requireReleaseMode: opts.releaseTag !== null,
+      });
       allErrors.push(...htmlResult.errors);
     }
   }
 
   const report = {
     ok: allErrors.length === 0,
+    releaseTag: opts.releaseTag,
     stats: dataResult.stats,
     gitTagsChecked: Array.isArray(expectedTags) ? expectedTags.length : null,
     htmlCheckedPath,
@@ -99,7 +128,7 @@ function main() {
   } else if (report.ok) {
     const s = report.stats;
     console.log(
-      `更新日志校验通过：共 ${s.total} 个版本（正式版 ${s.stable}，预发布 ${s.prerelease}，条目 ${s.items}，最新正式版 ${s.latestStable}${s.candidateVersion ? `，候选 ${s.candidateVersion}` : ""}）`,
+      `更新日志校验通过：共 ${s.total} 个版本（正式版 ${s.stable}，预发布 ${s.prerelease}，条目 ${s.items}，最新正式版 ${s.latestStable}${s.candidateVersion ? `，候选 ${s.candidateVersion}` : ""}）${opts.releaseTag ? `，已满足正式发布目标 ${opts.releaseTag}` : ""}`,
     );
     if (htmlCheckedPath) {
       console.log(`静态 HTML 校验通过：${htmlCheckedPath}`);
