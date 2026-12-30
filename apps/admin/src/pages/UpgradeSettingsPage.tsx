@@ -22,8 +22,28 @@ import { SettingsLayout } from "../components/SettingsNav";
 import { getRuntimeConfig } from "../lib/runtimeConfig";
 import { useStaffAuth } from "../lib/staffAuth";
 import { StaffApiError, staffFetch } from "../lib/staffClient";
+import {
+  DEFAULT_GITHUB_REPO,
+  DOCKER_DEPLOY_DIRS,
+  DOCKER_UPGRADE_MODE_META,
+  SOURCE_MODE_OPTIONS,
+  buildFallbackDockerCommands,
+  canStartLiveOnlineUpgrade,
+  canStartLiveUploadUpgrade,
+  formatSchemaBadge,
+  isSafeExternalUrl,
+  isValidSha256Hex,
+  normalizeDockerUpgradeMode,
+  normalizeSourceMode,
+  type DockerCommandTab,
+  type DockerUpgradeCommands,
+  type UpgradeSourceMode,
+} from "../lib/upgradeCommands";
 
 interface UpgradeConfigView {
+  source_mode?: UpgradeSourceMode;
+  github_repo?: string;
+  has_github_token?: boolean;
   channel: "stable" | "beta";
   feed_url: string;
   auto_check: boolean;
@@ -86,6 +106,7 @@ interface UpgradeOverviewResponse {
   db_schema_expected: number;
   disk_free_bytes: number;
   helper_configured: boolean;
+  upgrade_allow_live_exec?: boolean;
   default_github_repo?: string;
   upgrade_config: UpgradeConfigView;
   active_run: UpgradeRun | null;
@@ -99,22 +120,23 @@ interface ReleaseAsset {
   size: number;
 }
 
-interface DockerUpgradeCommands {
-  bt: string;
-  onepanel: string;
-  linux: string;
-}
-
 interface UpgradeManifest {
   version: string;
   target_schema_version?: number;
+  schema_status?: "pending_verify" | "verified" | string;
   channel?: string;
   published_at?: string;
   notes?: string;
   changelog_md?: string;
   release_url?: string;
   download_url?: string;
+  asset_name?: string;
+  asset_id?: number;
+  arch?: string;
   sha256?: string;
+  sha256_verified_from?: string;
+  download_ready?: boolean;
+  download_blocked_reason?: string;
   released_at?: string;
   min_version?: string;
   assets?: ReleaseAsset[];
@@ -122,73 +144,23 @@ interface UpgradeManifest {
 
 interface CheckUpgradeResponse {
   has_update: boolean;
+  check_skipped?: boolean;
   current_version: string;
-  source?: "github_release" | "custom_feed" | string;
+  source?: "github_release" | "github_public" | "github_private" | "custom_feed" | "offline" | string;
   repo?: string;
   release_url?: string;
   latest: UpgradeManifest | null;
+  docker_upgrade_mode?: "online_public" | "custom_feed" | "offline_local" | string;
   docker_upgrade_commands?: DockerUpgradeCommands;
   checked_at: string;
   message?: string;
 }
 
-type DockerCommandTab = "bt" | "onepanel" | "linux";
-
 const DOCKER_TAB_LABELS: Array<{ key: DockerCommandTab; label: string; hint: string }> = [
-  { key: "bt", label: "宝塔面板", hint: "在宝塔「终端」或项目目录中执行" },
+  { key: "bt", label: "宝塔面板", hint: "在宝塔「终端」中执行" },
   { key: "onepanel", label: "1Panel 面板", hint: "在 1Panel「主机 / 终端」中执行" },
   { key: "linux", label: "无面板 Linux Docker", hint: "通过 SSH 登录宿主机后执行" },
 ];
-
-function sanitizeTagForPreview(raw?: string): string {
-  const cleaned = (raw ?? "").trim().replace(/[^0-9A-Za-z._-]/g, "");
-  if (!cleaned || cleaned.toLowerCase() === "dev" || cleaned.toLowerCase() === "local") {
-    return "latest";
-  }
-  return cleaned;
-}
-
-function buildFallbackDockerCommands(targetVersion?: string): DockerUpgradeCommands {
-  const tag = sanitizeTagForPreview(targetVersion);
-  const backupLine =
-    'docker compose exec -T postgres pg_dump -U "${POSTGRES_USER:-linketic}" "${POSTGRES_DB:-linketic}" > "backup-$(date +%Y%m%d-%H%M%S).sql"';
-  return {
-    bt: [
-      `# 1. 进入宝塔面板中的 Linketic 部署目录（请替换为实际路径）`,
-      `cd /www/wwwroot/linketic`,
-      `# 2. 备份数据库（保留全部数据卷）`,
-      backupLine,
-      `# 3. 拉取目标镜像（${tag}）并平滑重建容器`,
-      `docker compose pull && docker compose up -d`,
-    ].join("\n"),
-    onepanel: [
-      `# 1. 进入 1Panel 编排目录（请替换为实际路径）`,
-      `cd /opt/1panel/apps/linketic`,
-      `# 2. 备份数据库（保留全部数据卷）`,
-      backupLine,
-      `# 3. 拉取目标镜像（${tag}）并平滑重建容器`,
-      `docker compose pull && docker compose up -d`,
-    ].join("\n"),
-    linux: [
-      `# 1. 进入 docker-compose.yml 所在目录`,
-      `cd /opt/linketic`,
-      `# 2. 备份数据库（保留全部数据卷）`,
-      backupLine,
-      `# 3. 拉取目标镜像（${tag}）并平滑重建容器`,
-      `docker compose pull && docker compose up -d`,
-    ].join("\n"),
-  };
-}
-
-function isSafeExternalUrl(raw?: string): boolean {
-  if (!raw) return false;
-  try {
-    const parsed = new URL(raw);
-    return parsed.protocol === "https:" || parsed.protocol === "http:";
-  } catch {
-    return false;
-  }
-}
 
 interface PreflightCheckItem {
   key: string;
@@ -197,9 +169,25 @@ interface PreflightCheckItem {
   detail: string;
 }
 
+interface PreflightVerifyStep {
+  step: string;
+  status: "ok" | "warn" | "fail" | "error" | "skipped" | string;
+  detail: string;
+}
+
 interface PreflightResponse {
   ok: boolean;
-  checks: PreflightCheckItem[];
+  mode?: "env" | "verify_package" | string;
+  checks?: PreflightCheckItem[];
+  target_version?: string;
+  verified_version?: string;
+  verified_arch?: string;
+  verified_schema_version?: number;
+  asset_name?: string;
+  sha256?: string;
+  steps?: PreflightVerifyStep[];
+  error_code?: string;
+  error?: string;
 }
 
 interface UploadedPackage {
@@ -243,6 +231,11 @@ const SOURCE_ZH: Record<UpgradeRun["source"], string> = {
 
 const UPGRADE_STEP_ZH: Record<string, string> = {
   preflight: "升级前体检",
+  discover: "发现并定位目标版本",
+  fetch_checksums: "拉取并解析 SHA256SUMS",
+  download_package: "下载原生升级包",
+  verify_sha256: "校验 SHA-256 摘要",
+  inspect_manifest: "解包安全检查与校验 manifest.json",
   download: "下载与哈希校验",
   verify_package: "校验升级包完整性",
   backup: "备份数据库与运行文件",
@@ -253,12 +246,46 @@ const UPGRADE_STEP_ZH: Record<string, string> = {
   swapping: "原子替换并重启服务",
   verify: "服务健康检查",
   verifying: "服务健康检查",
-  dry_run: "安全演练完成",
+  dry_run: "流程模拟完成",
   rollback: "执行版本回滚",
   complete: "升级完成",
   completed: "升级完成",
   failed: "执行中断",
 };
+
+function formatApiErrorText(err: unknown, fallback: string): string {
+  if (err instanceof StaffApiError) {
+    const code = err.problem?.code?.trim();
+    return code ? `[${code}] ${err.message}` : err.message;
+  }
+  return err instanceof Error ? err.message : fallback;
+}
+
+function verifyStepBadgeMeta(status: string): {
+  tone: "ok" | "warn" | "danger" | "neutral";
+  label: string;
+} {
+  const s = status.trim().toLowerCase();
+  if (s === "ok" || s === "passed" || s === "succeeded") return { tone: "ok", label: "通过" };
+  if (s === "warn" || s === "warning") return { tone: "warn", label: "注意" };
+  if (s === "skipped") return { tone: "neutral", label: "跳过" };
+  return { tone: "danger", label: "失败" };
+}
+
+function formatCheckSourceLabel(res: CheckUpgradeResponse): string {
+  switch (res.source) {
+    case "offline":
+      return "仅离线模式（未联网）";
+    case "custom_feed":
+      return "自定义 HTTPS 发布源";
+    case "github_private":
+      return `私有 GitHub Releases${res.repo ? ` · ${res.repo}` : ""}`;
+    case "github_public":
+      return `公开 GitHub Releases${res.repo ? ` · ${res.repo}` : ""}`;
+    default:
+      return `GitHub Releases${res.repo ? ` · ${res.repo}` : ""}`;
+  }
+}
 
 function formatUpgradeStep(step: string): string {
   const key = step.trim().toLowerCase();
@@ -295,6 +322,10 @@ export function UpgradeSettingsPage() {
   const [tab, setTab] = useState<"online" | "upload">("online");
 
   // 升级源配置
+  const [sourceMode, setSourceMode] = useState<UpgradeSourceMode>("github_public");
+  const [githubRepo, setGithubRepo] = useState(DEFAULT_GITHUB_REPO);
+  const [githubToken, setGithubToken] = useState("");
+  const [clearGithubToken, setClearGithubToken] = useState(false);
   const [channel, setChannel] = useState<"stable" | "beta">("stable");
   const [feedUrl, setFeedUrl] = useState("");
   const [autoCheck, setAutoCheck] = useState(false);
@@ -307,6 +338,7 @@ export function UpgradeSettingsPage() {
   // 在线检查更新
   const [checking, setChecking] = useState(false);
   const [checkResult, setCheckResult] = useState<CheckUpgradeResponse | null>(null);
+  const [checkError, setCheckError] = useState<string | null>(null);
   const [dockerTab, setDockerTab] = useState<DockerCommandTab>("bt");
   const [copiedDockerTab, setCopiedDockerTab] = useState<DockerCommandTab | null>(null);
 
@@ -316,9 +348,11 @@ export function UpgradeSettingsPage() {
   const [uploading, setUploading] = useState(false);
   const [uploadedPkg, setUploadedPkg] = useState<UploadedPackage | null>(null);
 
-  // 预检
+  // 体检与无切换验包预检（两者状态分离，避免互相覆盖）
   const [preflighting, setPreflighting] = useState(false);
   const [preflightResult, setPreflightResult] = useState<PreflightResponse | null>(null);
+  const [verifyingPackage, setVerifyingPackage] = useState(false);
+  const [verifyPackageResult, setVerifyPackageResult] = useState<PreflightResponse | null>(null);
 
   // 正在跟踪的升级任务与执行状态
   const [trackedRunId, setTrackedRunId] = useState<string | null>(null);
@@ -337,11 +371,16 @@ export function UpgradeSettingsPage() {
   useEffect(() => {
     const d = overviewQuery.data;
     if (!d) return;
-    setChannel(d.upgrade_config.channel === "beta" ? "beta" : "stable");
-    setFeedUrl(d.upgrade_config.feed_url ?? "");
-    setAutoCheck(Boolean(d.upgrade_config.auto_check));
-    setKeepBackups(String(d.upgrade_config.keep_backups || 3));
-    setAllowPrerelease(Boolean(d.upgrade_config.allow_prerelease));
+    const cfg = d.upgrade_config;
+    setSourceMode(normalizeSourceMode(cfg.source_mode, cfg.feed_url));
+    setGithubRepo(cfg.github_repo?.trim() || d.default_github_repo?.trim() || DEFAULT_GITHUB_REPO);
+    setChannel(cfg.channel === "beta" ? "beta" : "stable");
+    setFeedUrl(cfg.feed_url ?? "");
+    setAutoCheck(Boolean(cfg.auto_check));
+    setKeepBackups(String(cfg.keep_backups || 3));
+    setAllowPrerelease(Boolean(cfg.allow_prerelease));
+    setGithubToken("");
+    setClearGithubToken(false);
     setFeedToken("");
     setClearFeedToken(false);
     if (!trackedRunId && d.active_run?.id) {
@@ -374,25 +413,37 @@ export function UpgradeSettingsPage() {
     setFeedback(null);
     try {
       const payload: Record<string, unknown> = {
+        source_mode: sourceMode,
         channel,
-        feed_url: feedUrl.trim(),
-        auto_check: autoCheck,
+        auto_check: sourceMode === "offline" ? false : autoCheck,
         keep_backups: Number(keepBackups) || 3,
         allow_prerelease: allowPrerelease,
       };
-      if (clearFeedToken) payload.clear_feed_token = true;
-      else if (feedToken.trim()) payload.feed_token = feedToken.trim();
+      if (sourceMode === "github_public" || sourceMode === "github_private") {
+        payload.github_repo = githubRepo.trim() || defaultGithubRepo;
+        if (clearGithubToken) payload.clear_github_token = true;
+        else if (githubToken.trim()) payload.github_token = githubToken.trim();
+      } else if (sourceMode === "custom_feed") {
+        payload.feed_url = feedUrl.trim();
+        if (clearFeedToken) payload.clear_feed_token = true;
+        else if (feedToken.trim()) payload.feed_token = feedToken.trim();
+      }
 
       await staffFetch<UpgradeOverviewResponse>("/api/v1/staff/system/upgrade/config", {
         method: "PUT",
         body: JSON.stringify(payload),
       });
+      setGithubToken("");
+      setClearGithubToken(false);
       setFeedToken("");
       setClearFeedToken(false);
+      setCheckResult(null);
+      setCheckError(null);
+      setVerifyPackageResult(null);
       await overviewQuery.refetch();
-      setFeedback({ tone: "ok", text: "升级源配置已保存。" });
+      setFeedback({ tone: "ok", text: "升级源配置已保存，请重新检查更新以应用新源。" });
     } catch (err) {
-      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存升级配置失败，请稍后重试。" });
+      setFeedback({ tone: "danger", text: formatApiErrorText(err, "保存升级配置失败，请稍后重试。") });
     } finally {
       setSavingConfig(false);
     }
@@ -402,21 +453,43 @@ export function UpgradeSettingsPage() {
     if (!canEdit) return;
     setChecking(true);
     setFeedback(null);
+    setCheckError(null);
+    setVerifyPackageResult(null);
     try {
       const res = await staffFetch<CheckUpgradeResponse>("/api/v1/staff/system/upgrade/check", {
         method: "POST",
         body: JSON.stringify({}),
       });
       setCheckResult(res);
-      if (res.message) {
-        setFeedback({ tone: "info", text: res.message });
+      if (res.check_skipped || res.source === "offline") {
+        setFeedback({
+          tone: "info",
+          text:
+            res.message ||
+            "当前为仅离线升级模式，未联网检查更新，也不代表当前已是最新版本。",
+        });
       } else if (res.has_update && res.latest) {
-        setFeedback({ tone: "ok", text: `发现新版本 ${res.latest.version}，可审阅更新日志后执行升级或演练。` });
+        if (res.latest.download_ready === false) {
+          setFeedback({
+            tone: "warn",
+            text: `发现新版本 ${res.latest.version}，但当前暂无法取得或校验下载资产，请查看阻断原因或改用离线升级。`,
+          });
+        } else {
+          setFeedback({
+            tone: "ok",
+            text: `发现新版本 ${res.latest.version}，建议先运行「下载并验包预检（不切换）」确认包完整性。`,
+          });
+        }
+      } else if (res.message) {
+        setFeedback({ tone: "info", text: res.message });
       } else {
         setFeedback({ tone: "ok", text: `当前版本 ${res.current_version} 已是最新。` });
       }
     } catch (err) {
-      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "检查更新失败。" });
+      const msg = formatApiErrorText(err, "检查更新失败。");
+      setCheckResult(null);
+      setCheckError(msg);
+      setFeedback({ tone: "danger", text: msg });
     } finally {
       setChecking(false);
     }
@@ -429,7 +502,7 @@ export function UpgradeSettingsPage() {
     try {
       const res = await staffFetch<PreflightResponse>("/api/v1/staff/system/upgrade/preflight", {
         method: "POST",
-        body: JSON.stringify({}),
+        body: JSON.stringify({ mode: "env" }),
       });
       setPreflightResult(res);
       setFeedback({
@@ -437,9 +510,42 @@ export function UpgradeSettingsPage() {
         text: res.ok ? "升级前体检全部通过。" : "部分体检项未通过，请先排查异常项后再执行升级。",
       });
     } catch (err) {
-      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "执行体检失败，请稍后重试。" });
+      setFeedback({ tone: "danger", text: formatApiErrorText(err, "执行体检失败，请稍后重试。") });
     } finally {
       setPreflighting(false);
+    }
+  };
+
+  const handleVerifyPackagePreflight = async () => {
+    const targetVersion = checkResult?.latest?.version?.trim();
+    if (!canEdit || !targetVersion) return;
+    setVerifyingPackage(true);
+    setFeedback(null);
+    try {
+      const res = await staffFetch<PreflightResponse>("/api/v1/staff/system/upgrade/preflight", {
+        method: "POST",
+        body: JSON.stringify({
+          mode: "verify_package",
+          target_version: targetVersion,
+        }),
+      });
+      setVerifyPackageResult(res);
+      if (res.ok) {
+        setFeedback({
+          tone: "ok",
+          text: `目标版本 ${res.verified_version || targetVersion} 已完成下载并验包预检（未切换线上程序）。`,
+        });
+      } else {
+        const detail = res.error_code
+          ? `[${res.error_code}] ${res.error || "验包预检未通过"}`
+          : res.error || "验包预检未通过，请查看分步校验详情。";
+        setFeedback({ tone: "danger", text: detail });
+      }
+    } catch (err) {
+      setVerifyPackageResult(null);
+      setFeedback({ tone: "danger", text: formatApiErrorText(err, "下载并验包预检失败，请稍后重试。") });
+    } finally {
+      setVerifyingPackage(false);
     }
   };
 
@@ -462,7 +568,7 @@ export function UpgradeSettingsPage() {
         body: fd,
       });
       setUploadedPkg(res);
-      setFeedback({ tone: "ok", text: `升级包 ${res.version} 校验通过，可进行演练或升级。` });
+      setFeedback({ tone: "ok", text: `升级包 ${res.version} 校验通过，可进行流程模拟或真实升级。` });
     } catch (err) {
       setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "上传校验升级包失败。" });
     } finally {
@@ -473,7 +579,6 @@ export function UpgradeSettingsPage() {
   const handleExecute = async (payload: {
     source: "online" | "upload";
     package_id?: string;
-    package_url?: string;
     package_sha256?: string;
     to_version?: string;
     to_schema?: number;
@@ -491,12 +596,12 @@ export function UpgradeSettingsPage() {
       setFeedback({
         tone: "info",
         text: res.dry_run
-          ? "已启动升级演练，不会替换运行程序，可在右侧查看进度。"
-          : "已启动升级任务，可在右侧查看实时进度。",
+          ? "已启动流程模拟（未验证下载和验包，不会替换程序），可在右侧查看进度。"
+          : "已启动真实升级任务（服务端将重新下载并校验升级包），可在右侧查看实时进度。",
       });
       await overviewQuery.refetch();
     } catch (err) {
-      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "启动升级任务失败。" });
+      setFeedback({ tone: "danger", text: formatApiErrorText(err, "启动升级任务失败。") });
     } finally {
       setExecuting(false);
     }
@@ -526,19 +631,51 @@ export function UpgradeSettingsPage() {
   const data = overviewQuery.data;
   const deployMode = (data?.deploy_mode || getRuntimeConfig().deployMode || "native").toLowerCase();
   const isDockerMode = deployMode === "docker";
-  const defaultGithubRepo = data?.default_github_repo?.trim() || "Techshrr/Linketic";
+  const defaultGithubRepo = data?.default_github_repo?.trim() || DEFAULT_GITHUB_REPO;
   const schemaMatched = data ? data.db_schema_applied >= data.db_schema_expected : true;
   const activeRunView = runQuery.data ?? data?.active_run ?? data?.recent_runs?.[0] ?? null;
   const activeIsRunning = activeRunView ? ACTIVE_STATES.has(activeRunView.state) : false;
 
+  const effectiveDockerMode = normalizeDockerUpgradeMode(checkResult?.docker_upgrade_mode);
+  const dockerModeMeta = DOCKER_UPGRADE_MODE_META[effectiveDockerMode];
   const fallbackDockerCommands = buildFallbackDockerCommands(
     checkResult?.latest?.version || data?.version,
+    effectiveDockerMode,
   );
   const effectiveDockerCommands = checkResult?.docker_upgrade_commands ?? fallbackDockerCommands;
   const currentDockerCmd = effectiveDockerCommands[dockerTab] || fallbackDockerCommands[dockerTab];
   const latestNotes = (checkResult?.latest?.notes || checkResult?.latest?.changelog_md || "").trim();
   const latestReleaseUrl = checkResult?.latest?.release_url || checkResult?.release_url || "";
   const hasSafeReleaseUrl = isSafeExternalUrl(latestReleaseUrl);
+  const latestSchemaBadge = formatSchemaBadge(
+    checkResult?.latest?.target_schema_version,
+    checkResult?.latest?.schema_status,
+  );
+  const latestShaValid = isValidSha256Hex(checkResult?.latest?.sha256);
+  const checkSkipped = Boolean(checkResult?.check_skipped || checkResult?.source === "offline");
+  const liveOnlineGate = canStartLiveOnlineUpgrade({
+    helperConfigured: Boolean(data?.helper_configured),
+    upgradeAllowLiveExec: data?.upgrade_allow_live_exec,
+    isDockerMode,
+    hasUpdate: Boolean(checkResult?.has_update),
+    hasTargetManifest: Boolean(checkResult?.latest),
+    downloadReady: checkResult?.latest?.download_ready,
+    sha256: checkResult?.latest?.sha256,
+  });
+  const liveUploadGate = canStartLiveUploadUpgrade({
+    helperConfigured: Boolean(data?.helper_configured),
+    upgradeAllowLiveExec: data?.upgrade_allow_live_exec,
+    isDockerMode,
+    hasUploadedPackage: Boolean(uploadedPkg),
+    sha256: uploadedPkg?.sha256,
+  });
+  const uploadedSchemaBadge = formatSchemaBadge(uploadedPkg?.target_schema_version, "verified");
+  const savedSourceMode = normalizeSourceMode(
+    data?.upgrade_config.source_mode,
+    data?.upgrade_config.feed_url,
+  );
+  const savedSourceLabel =
+    SOURCE_MODE_OPTIONS.find((item) => item.value === savedSourceMode)?.shortLabel ?? savedSourceMode;
 
   const handleCopyDockerCommand = async () => {
     try {
@@ -577,7 +714,7 @@ export function UpgradeSettingsPage() {
     >
       {isDockerMode ? (
         <Alert tone="warn" title="当前为容器部署模式（Docker）">
-          容器环境已禁用宿主机升级执行与原地回滚。请使用宝塔面板、1Panel 或 Docker Compose 拉取新版镜像完成升级；本页仍可查看版本、检查更新与运行体检。
+          容器环境已禁用宿主机升级执行与原地回滚。请按下方受控命令完成版本校验、备份与升级（私有或离线源请先上传固定版本资产至 /opt/linketic-docker）；本页仍可查看版本、检查更新与运行体检。
         </Alert>
       ) : null}
       {!canEdit ? (
@@ -641,21 +778,31 @@ export function UpgradeSettingsPage() {
             <div className="lk-kpi-cell space-y-1">
               <div className="text-xs text-[var(--muted)]">原子升级助手</div>
               <StatusBadge
-                tone={isDockerMode ? "warn" : data.helper_configured ? "ok" : "warn"}
+                tone={
+                  isDockerMode
+                    ? "warn"
+                    : data.helper_configured && data.upgrade_allow_live_exec !== false
+                      ? "ok"
+                      : "warn"
+                }
                 label={
                   isDockerMode
                     ? "容器部署（已禁用）"
-                    : data.helper_configured
-                      ? "已就绪"
-                      : "未配置（仅演练）"
+                    : !data.helper_configured
+                      ? "未配置（仅模拟）"
+                      : data.upgrade_allow_live_exec === false
+                        ? "已就绪（实升已关）"
+                        : "已就绪"
                 }
               />
               <div className="text-xs text-[var(--muted)]">
                 {isDockerMode
                   ? "请改用宝塔 / 1Panel / Docker Compose"
-                  : data.helper_configured
-                    ? "支持真实替换与自动回滚"
-                    : "仅支持预检、校验与 Dry-run"}
+                  : !data.helper_configured
+                    ? "仅支持体检、验包与流程模拟"
+                    : data.upgrade_allow_live_exec === false
+                      ? "需开启 UPGRADE_ALLOW_LIVE_EXEC"
+                      : "支持验包、真实替换与回滚"}
               </div>
             </div>
           </section>
@@ -685,14 +832,36 @@ export function UpgradeSettingsPage() {
                   </button>
                 </div>
                 {!isDockerMode && !data.helper_configured ? (
-                  <StatusBadge tone="warn" label="演练模式可用" dot={false} />
+                  <StatusBadge tone="warn" label="仅模拟与验包可用" dot={false} />
                 ) : null}
               </div>
 
               {tab === "online" ? (
                 <div className="divide-y divide-[var(--line)]">
                   <form className="space-y-4 py-5" onSubmit={handleSaveConfig} noValidate>
-                    <h2 className="text-sm font-semibold text-[var(--fg)]">发布源配置</h2>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h2 className="text-sm font-semibold text-[var(--fg)]">发布源配置</h2>
+                      <StatusBadge tone="neutral" label={`当前已保存：${savedSourceLabel}`} dot={false} />
+                    </div>
+                    <Field label="升级源模式">
+                      {(props) => (
+                        <Select
+                          {...props}
+                          disabled={!canEdit}
+                          value={sourceMode}
+                          onChange={(e) => {
+                            const next = normalizeSourceMode(e.target.value, "");
+                            setSourceMode(next);
+                          }}
+                        >
+                          {SOURCE_MODE_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </Select>
+                      )}
+                    </Field>
                     <div className="grid gap-4 sm:grid-cols-2">
                       <Field label="升级通道">
                         {(props) => (
@@ -721,60 +890,144 @@ export function UpgradeSettingsPage() {
                         )}
                       </Field>
                     </div>
-                    <Field
-                      label="HTTPS 发布源地址（Feed URL）"
-                      help={`留空默认检测官方 GitHub Releases（${defaultGithubRepo}），可按需填写私有 HTTPS 发布源或只读 Token 防限流。服务端严格拦截 HTTP 与内网/环回/元数据地址（防 SSRF）。`}
-                    >
-                      {(props) => (
-                        <TextInput
-                          {...props}
-                          disabled={!canEdit}
-                          value={feedUrl}
-                          onChange={(e) => setFeedUrl(e.target.value)}
-                          placeholder={`留空默认检测 ${defaultGithubRepo}（或填写私有 HTTPS JSON 源）`}
-                        />
-                      )}
-                    </Field>
-                    <Field
-                      label="发布源访问令牌（可选，Bearer Token）"
-                      help={data.upgrade_config.has_feed_token ? "已加密保存，留空保留原值。" : "私有源可配置加密令牌。"}
-                    >
-                      {(props) => (
-                        <PasswordInput
-                          {...props}
-                          disabled={!canEdit || clearFeedToken}
-                          autoComplete="new-password"
-                          value={feedToken}
-                          onChange={(e) => setFeedToken(e.target.value)}
-                          placeholder={data.upgrade_config.has_feed_token ? "已配置，留空保留原值" : "留空表示公开源"}
-                        />
-                      )}
-                    </Field>
-                    {canEdit && data.upgrade_config.has_feed_token ? (
-                      <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
-                        <input
-                          type="checkbox"
-                          checked={clearFeedToken}
-                          onChange={(e) => {
-                            setClearFeedToken(e.target.checked);
-                            if (e.target.checked) setFeedToken("");
-                          }}
-                          className="h-3.5 w-3.5 accent-[var(--danger)]"
-                        />
-                        <span>清除已保存的发布源访问令牌</span>
-                      </label>
+
+                    {sourceMode === "github_public" || sourceMode === "github_private" ? (
+                      <div className="space-y-4 border-t border-[var(--line)] pt-4">
+                        <Field
+                          label="GitHub 仓库（owner/repo）"
+                          help={`默认官方仓库 ${defaultGithubRepo}。服务端仅通过受控 HTTPS API 查询发行版与资产。`}
+                        >
+                          {(props) => (
+                            <TextInput
+                              {...props}
+                              disabled={!canEdit}
+                              value={githubRepo}
+                              onChange={(e) => setGithubRepo(e.target.value)}
+                              placeholder={defaultGithubRepo}
+                            />
+                          )}
+                        </Field>
+                        <Field
+                          label="GitHub 只读令牌（Contents: Read）"
+                          help={
+                            data.upgrade_config.has_github_token
+                              ? "已加密保存（仅限服务端查询与下载，绝不会下发到浏览器响应、可复制命令或日志），留空保留原值。"
+                              : sourceMode === "github_private"
+                                ? "私有仓库必填：请使用仅授权 Contents: Read 的细粒度只读令牌。仅限服务端查询与下载，绝不会下发到浏览器响应、可复制命令或日志。"
+                                : "公开仓库可选（用于提高 API 限流额度）。仅限服务端查询与下载，绝不会下发到浏览器响应、可复制命令或日志。"
+                          }
+                        >
+                          {(props) => (
+                            <PasswordInput
+                              {...props}
+                              disabled={!canEdit || clearGithubToken}
+                              autoComplete="new-password"
+                              value={githubToken}
+                              onChange={(e) => setGithubToken(e.target.value)}
+                              placeholder={
+                                data.upgrade_config.has_github_token
+                                  ? "已配置，留空保留原值"
+                                  : sourceMode === "github_private"
+                                    ? "请输入只读令牌（不回显）"
+                                    : "留空表示匿名访问公开源"
+                              }
+                            />
+                          )}
+                        </Field>
+                        {canEdit && data.upgrade_config.has_github_token ? (
+                          <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                            <input
+                              type="checkbox"
+                              checked={clearGithubToken}
+                              onChange={(e) => {
+                                setClearGithubToken(e.target.checked);
+                                if (e.target.checked) setGithubToken("");
+                              }}
+                              className="h-3.5 w-3.5 accent-[var(--danger)]"
+                            />
+                            <span>清除已保存的 GitHub 只读令牌</span>
+                          </label>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {sourceMode === "custom_feed" ? (
+                      <div className="space-y-4 border-t border-[var(--line)] pt-4">
+                        <Field
+                          label="HTTPS 发布源地址（Feed URL）"
+                          help="仅允许公网 HTTPS 清单地址。服务端严格拦截 HTTP 与内网/环回/元数据地址（防 SSRF）。"
+                        >
+                          {(props) => (
+                            <TextInput
+                              {...props}
+                              disabled={!canEdit}
+                              value={feedUrl}
+                              onChange={(e) => setFeedUrl(e.target.value)}
+                              placeholder="https://updates.example.com/linketic/feed.json"
+                            />
+                          )}
+                        </Field>
+                        <Field
+                          label="自定义发布源访问令牌（Bearer Token）"
+                          help={
+                            data.upgrade_config.has_feed_token
+                              ? "已加密保存（与 GitHub 令牌彻底分离，绝不会下发到浏览器响应、可复制命令或日志），留空保留原值。"
+                              : "私有自定义源可选配置（与 GitHub 令牌彻底分离）。仅限服务端请求同主机时附加。"
+                          }
+                        >
+                          {(props) => (
+                            <PasswordInput
+                              {...props}
+                              disabled={!canEdit || clearFeedToken}
+                              autoComplete="new-password"
+                              value={feedToken}
+                              onChange={(e) => setFeedToken(e.target.value)}
+                              placeholder={
+                                data.upgrade_config.has_feed_token ? "已配置，留空保留原值" : "留空表示公开自定义源"
+                              }
+                            />
+                          )}
+                        </Field>
+                        {canEdit && data.upgrade_config.has_feed_token ? (
+                          <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                            <input
+                              type="checkbox"
+                              checked={clearFeedToken}
+                              onChange={(e) => {
+                                setClearFeedToken(e.target.checked);
+                                if (e.target.checked) setFeedToken("");
+                              }}
+                              className="h-3.5 w-3.5 accent-[var(--danger)]"
+                            />
+                            <span>清除已保存的自定义发布源访问令牌</span>
+                          </label>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {sourceMode === "offline" ? (
+                      <Alert tone="info" title="仅离线升级模式（不联网）">
+                        系统不会联网检查或下载更新，也不代表当前已是最新版本。
+                        {isDockerMode
+                          ? "请手动下载固定正式版本资产（docker-bundle、docker-images-amd64、SHA256SUMS）上传至 /opt/linketic-docker 后，按下方命令执行 docker-ctl.sh upgrade-local。"
+                          : "请切换至「手动上传升级包」标签页上传离线 .tar.gz 升级包与预期 SHA-256。"}
+                      </Alert>
                     ) : null}
 
                     <div className="divide-y divide-[var(--line)] border-t border-[var(--line)] pt-2">
                       <label className="adm-toggle-row cursor-pointer">
                         <div>
                           <div className="text-sm font-medium text-[var(--fg)]">自动检查新版本</div>
-                          <div className="text-xs text-[var(--muted)]">仅检查并提示，不自动重启服务。</div>
+                          <div className="text-xs text-[var(--muted)]">
+                            {sourceMode === "offline"
+                              ? "离线模式下已禁用自动联网检查。"
+                              : "仅检查并提示，不自动重启服务。"}
+                          </div>
                         </div>
                         <input
                           type="checkbox"
-                          disabled={!canEdit}
-                          checked={autoCheck}
+                          disabled={!canEdit || sourceMode === "offline"}
+                          checked={sourceMode === "offline" ? false : autoCheck}
                           onChange={(e) => setAutoCheck(e.target.checked)}
                           className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
                         />
@@ -816,7 +1069,7 @@ export function UpgradeSettingsPage() {
 
                   <div className="space-y-4 py-5">
                     <div className="flex items-center justify-between gap-2">
-                      <h2 className="text-sm font-semibold text-[var(--fg)]">版本检测与演练执行</h2>
+                      <h2 className="text-sm font-semibold text-[var(--fg)]">版本检测与验包执行</h2>
                       {checkResult ? (
                         <span className="lk-tabular text-xs text-[var(--muted)]">
                           检测于 {formatTime(checkResult.checked_at)}
@@ -824,7 +1077,16 @@ export function UpgradeSettingsPage() {
                       ) : null}
                     </div>
 
-                    {checkResult?.latest ? (
+                    {checkError ? (
+                      <Alert tone="danger" title="检查更新失败（不代表当前已是最新）">
+                        {checkError}
+                      </Alert>
+                    ) : checkResult && checkSkipped ? (
+                      <Alert tone="info" title="未联网检查更新（不代表当前已是最新）">
+                        {checkResult.message ||
+                          "当前为离线升级模式，未联网检查更新，也不代表当前已是最新版本；请登录 GitHub 下载固定正式版本资产后按离线步骤校验并升级。"}
+                      </Alert>
+                    ) : checkResult?.latest ? (
                       <div className="space-y-3 border-t border-[var(--line)] pt-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2">
@@ -838,11 +1100,7 @@ export function UpgradeSettingsPage() {
                             />
                             <StatusBadge
                               tone="neutral"
-                              label={
-                                checkResult.source === "custom_feed"
-                                  ? "自定义发布源"
-                                  : `GitHub Releases${checkResult.repo ? ` · ${checkResult.repo}` : ""}`
-                              }
+                              label={formatCheckSourceLabel(checkResult)}
                               dot={false}
                             />
                           </div>
@@ -854,24 +1112,96 @@ export function UpgradeSettingsPage() {
                               className="inline-flex items-center gap-1 text-xs font-medium text-[var(--brand)] no-underline hover:underline"
                             >
                               <Icon name="external" size={12} />
-                              <span>查看 GitHub Release</span>
+                              <span>查看发行说明</span>
                             </a>
                           ) : null}
                         </div>
-                        <div className="lk-mono flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--muted)]">
-                          <span>当前版本：{checkResult.current_version || data.version}</span>
-                          {checkResult.latest.target_schema_version ? (
-                            <span>目标 Schema v{checkResult.latest.target_schema_version}</span>
-                          ) : null}
+
+                        <dl className="grid gap-x-6 gap-y-2 border-y border-[var(--line)] py-3 text-xs sm:grid-cols-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <dt className="text-[var(--muted)]">发现版本（当前 / 最新）</dt>
+                            <dd className="lk-mono font-medium text-[var(--fg)]">
+                              {checkResult.current_version || data.version} → {checkResult.latest.version}
+                            </dd>
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <dt className="text-[var(--muted)]">目标 Schema</dt>
+                            <dd className="flex items-center gap-1.5">
+                              <StatusBadge
+                                tone={latestSchemaBadge.verified ? "ok" : "warn"}
+                                label={latestSchemaBadge.label}
+                                dot={false}
+                              />
+                            </dd>
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <dt className="text-[var(--muted)]">资产文件与平台</dt>
+                            <dd className="lk-mono truncate text-right text-[var(--fg)]" title={checkResult.latest.asset_name || undefined}>
+                              {checkResult.latest.asset_name || "待定位资产"}
+                              {checkResult.latest.arch ? ` · ${checkResult.latest.arch}` : ""}
+                            </dd>
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <dt className="text-[var(--muted)]">可下载与校验状态</dt>
+                            <dd>
+                              <StatusBadge
+                                tone={
+                                  checkResult.latest.download_ready === true
+                                    ? "ok"
+                                    : checkResult.latest.download_ready === false
+                                      ? "danger"
+                                      : "warn"
+                                }
+                                label={
+                                  checkResult.latest.download_ready === true
+                                    ? "可取得并校验"
+                                    : checkResult.latest.download_ready === false
+                                      ? "暂不可下载"
+                                      : "待校验"
+                                }
+                                dot={false}
+                              />
+                            </dd>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 sm:col-span-2">
+                            <dt className="shrink-0 text-[var(--muted)]">SHA-256 摘要</dt>
+                            <dd className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+                              {latestShaValid && checkResult.latest.sha256 ? (
+                                <>
+                                  <span
+                                    className="lk-mono font-medium text-[var(--fg)]"
+                                    title={checkResult.latest.sha256}
+                                  >
+                                    {checkResult.latest.sha256.slice(0, 16)}…
+                                  </span>
+                                  <StatusBadge
+                                    tone="ok"
+                                    label={`来源：${checkResult.latest.sha256_verified_from || "SHA256SUMS"}`}
+                                    dot={false}
+                                  />
+                                </>
+                              ) : (
+                                <span className="font-medium text-[var(--warn)]">尚未取得可信摘要</span>
+                              )}
+                            </dd>
+                          </div>
                           {checkResult.latest.published_at || checkResult.latest.released_at ? (
-                            <span>
-                              发布于 {formatTime(checkResult.latest.published_at || checkResult.latest.released_at)}
-                            </span>
+                            <div className="flex items-center justify-between gap-2 sm:col-span-2">
+                              <dt className="text-[var(--muted)]">发布时间</dt>
+                              <dd className="lk-tabular text-[var(--fg)]">
+                                {formatTime(checkResult.latest.published_at || checkResult.latest.released_at)}
+                              </dd>
+                            </div>
                           ) : null}
-                          {checkResult.latest.sha256 ? (
-                            <span>SHA-256 {checkResult.latest.sha256.slice(0, 16)}…</span>
-                          ) : null}
-                        </div>
+                        </dl>
+
+                        {checkResult.latest.download_ready === false ? (
+                          <Alert tone="warn" title="已发现版本，但当前暂无法取得或校验升级包">
+                            {checkResult.latest.download_blocked_reason ||
+                              "未能取得可信资产或 SHA256SUMS 校验摘要。请检查源配置与只读令牌，或改用手动上传离线包 / Docker 离线升级。"}
+                          </Alert>
+                        ) : null}
+
                         {latestNotes ? (
                           <div className="max-h-48 overflow-y-auto rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] p-3.5 text-xs leading-relaxed whitespace-pre-wrap text-[var(--fg)]">
                             {latestNotes}
@@ -880,11 +1210,19 @@ export function UpgradeSettingsPage() {
                           <p className="text-xs text-[var(--muted)]">该版本未附带更新摘要，可点击右上角查看完整发行说明。</p>
                         )}
                       </div>
+                    ) : checkResult ? (
+                      <div className="space-y-2 border-t border-[var(--line)] pt-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <StatusBadge tone="ok" label="已是最新" dot={false} />
+                          <StatusBadge tone="neutral" label={formatCheckSourceLabel(checkResult)} dot={false} />
+                        </div>
+                        <p className="text-xs text-[var(--muted)]">
+                          {checkResult.message || `当前版本 ${checkResult.current_version || data.version} 已是最新。`}
+                        </p>
+                      </div>
                     ) : (
                       <p className="text-xs leading-relaxed text-[var(--muted)]">
-                        留空自定义发布源时，点击「立即检查更新」将默认检测官方 GitHub Releases（
-                        <span className="lk-mono font-medium text-[var(--fg)]">{defaultGithubRepo}</span>
-                        ）；可按需填写私有 HTTPS 发布源或只读 Token 防限流。
+                        点击「立即检查更新」后，系统会分别展示「发现版本」「资产与可信 SHA-256」和「目标 Schema（未验包时显示待验包确认）」。
                       </p>
                     )}
 
@@ -893,17 +1231,20 @@ export function UpgradeSettingsPage() {
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div className="space-y-0.5">
                             <h3 className="text-sm font-semibold text-[var(--fg)]">
-                              Docker 保留数据一键升级命令
+                              Docker 保留数据升级命令
                             </h3>
                             <p className="text-xs leading-relaxed text-[var(--muted)]">
-                              容器环境默认不挂载 docker.sock，升级命令会自动备份数据库并保留全部数据卷。
+                              {dockerModeMeta.description}
                             </p>
                           </div>
-                          <StatusBadge
-                            tone={checkResult?.docker_upgrade_commands ? "ok" : "neutral"}
-                            label={checkResult?.docker_upgrade_commands ? "已按检测结果生成" : "预览命令"}
-                            dot={false}
-                          />
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <StatusBadge tone={dockerModeMeta.tone} label={dockerModeMeta.label} dot={false} />
+                            <StatusBadge
+                              tone={checkResult?.docker_upgrade_commands ? "ok" : "neutral"}
+                              label={checkResult?.docker_upgrade_commands ? "服务端生成" : "离线安全预览"}
+                              dot={false}
+                            />
+                          </div>
                         </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -932,55 +1273,152 @@ export function UpgradeSettingsPage() {
                         </div>
 
                         <div className="adm-code-scroll-wrap">
-                          <pre className="lk-mono max-h-56 overflow-x-auto overflow-y-auto rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] p-3.5 pr-8 text-xs leading-relaxed text-[var(--fg)]">
+                          <pre className="lk-mono max-h-64 overflow-x-auto overflow-y-auto rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] p-3.5 pr-8 text-xs leading-relaxed text-[var(--fg)]">
                             {currentDockerCmd}
                           </pre>
                         </div>
                         <p className="text-[11.5px] text-[var(--muted)]">
-                          {DOCKER_TAB_LABELS.find((t) => t.key === dockerTab)?.hint}。执行前请确认当前路径与 <code className="lk-mono">docker-compose.yml</code> 位置一致。
+                          {DOCKER_TAB_LABELS.find((t) => t.key === dockerTab)?.hint}。默认部署目录：
+                          <code className="lk-mono">{DOCKER_DEPLOY_DIRS[dockerTab]}</code>
+                          （命令绝不包含任何令牌，且不忽略缺失校验项）。
                         </p>
                       </div>
                     ) : canEdit ? (
-                      <div className="flex flex-wrap items-center gap-3">
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          pending={executing}
-                          disabled={activeIsRunning}
-                          loadingLabel="启动中…"
-                          onClick={() =>
-                            void handleExecute({
-                              source: "online",
-                              package_url: checkResult?.latest?.download_url,
-                              package_sha256: checkResult?.latest?.sha256,
-                              to_version: checkResult?.latest?.version || `${data.version}-dryrun`,
-                              to_schema: checkResult?.latest?.target_schema_version || data.db_schema_expected,
-                              dry_run: true,
-                            })
-                          }
-                        >
-                          演练升级流程（Dry-run）
-                        </Button>
-                        {data.helper_configured && checkResult?.has_update && checkResult.latest ? (
+                      <div className="space-y-3 border-t border-[var(--line)] pt-4">
+                        <div className="flex flex-wrap items-center gap-3">
                           <Button
                             type="button"
-                            variant="primary"
+                            variant="secondary"
+                            pending={verifyingPackage}
+                            disabled={activeIsRunning || !checkResult?.latest?.version || checkSkipped}
+                            loadingLabel="验包中…"
+                            onClick={() => void handleVerifyPackagePreflight()}
+                          >
+                            下载并验包预检（不切换）
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="secondary"
                             pending={executing}
                             disabled={activeIsRunning}
                             loadingLabel="启动中…"
                             onClick={() =>
                               void handleExecute({
                                 source: "online",
-                                package_url: checkResult.latest?.download_url,
-                                package_sha256: checkResult.latest?.sha256,
-                                to_version: checkResult.latest?.version,
-                                to_schema: checkResult.latest?.target_schema_version,
-                                dry_run: false,
+                                to_version: checkResult?.latest?.version || `${data.version}-dryrun`,
+                                dry_run: true,
                               })
                             }
                           >
+                            流程模拟（Dry-run）
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="primary"
+                            pending={executing}
+                            disabled={activeIsRunning || !liveOnlineGate.allowed}
+                            loadingLabel="启动中…"
+                            onClick={() => {
+                              if (!checkResult?.latest?.version || !liveOnlineGate.allowed) return;
+                              void handleExecute({
+                                source: "online",
+                                to_version: checkResult.latest.version,
+                                dry_run: false,
+                              });
+                            }}
+                          >
                             开始真实升级
                           </Button>
+                        </div>
+
+                        <p className="text-xs leading-relaxed text-[var(--muted)]">
+                          「流程模拟（Dry-run）」<strong>仅模拟流程，未验证下载和验包，不会替换程序</strong>。
+                          「开始真实升级」仅提交目标版本号，由服务端重新解析、下载并校验资产后原子切换。
+                        </p>
+
+                        {!liveOnlineGate.allowed ? (
+                          <div className="rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] p-3 text-xs text-[var(--muted)]">
+                            <div className="font-medium text-[var(--fg)]">「开始真实升级」当前已禁用，尚缺少以下条件：</div>
+                            <ul className="mt-1.5 list-disc space-y-0.5 pl-4">
+                              {liveOnlineGate.missingReasons.map((reason) => (
+                                <li key={reason}>{reason}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        ) : null}
+
+                        {verifyPackageResult ? (
+                          <div className="space-y-3 rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] p-3.5 text-xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-semibold text-[var(--fg)]">
+                                下载并验包预检结果（未切换线上程序）
+                              </span>
+                              <StatusBadge
+                                tone={verifyPackageResult.ok ? "ok" : "danger"}
+                                label={verifyPackageResult.ok ? "验包通过" : "验包失败"}
+                              />
+                            </div>
+                            <dl className="grid gap-x-5 gap-y-1.5 sm:grid-cols-2">
+                              <div className="flex justify-between gap-2">
+                                <dt className="text-[var(--muted)]">目标 / 实测版本</dt>
+                                <dd className="lk-mono text-[var(--fg)]">
+                                  {verifyPackageResult.target_version || "—"} / {verifyPackageResult.verified_version || "—"}
+                                </dd>
+                              </div>
+                              <div className="flex justify-between gap-2">
+                                <dt className="text-[var(--muted)]">实测架构</dt>
+                                <dd className="lk-mono text-[var(--fg)]">{verifyPackageResult.verified_arch || "—"}</dd>
+                              </div>
+                              <div className="flex justify-between gap-2">
+                                <dt className="text-[var(--muted)]">实测 Schema</dt>
+                                <dd className="lk-mono text-[var(--fg)]">
+                                  {verifyPackageResult.verified_schema_version &&
+                                  verifyPackageResult.verified_schema_version > 0
+                                    ? `v${verifyPackageResult.verified_schema_version}`
+                                    : "未确认"}
+                                </dd>
+                              </div>
+                              <div className="flex justify-between gap-2">
+                                <dt className="text-[var(--muted)]">资产文件</dt>
+                                <dd className="lk-mono truncate text-right text-[var(--fg)]" title={verifyPackageResult.asset_name || undefined}>
+                                  {verifyPackageResult.asset_name || "—"}
+                                </dd>
+                              </div>
+                              {verifyPackageResult.sha256 ? (
+                                <div className="flex justify-between gap-2 sm:col-span-2">
+                                  <dt className="shrink-0 text-[var(--muted)]">实测 SHA-256</dt>
+                                  <dd className="lk-mono break-all text-right text-[var(--fg)]">
+                                    {verifyPackageResult.sha256}
+                                  </dd>
+                                </div>
+                              ) : null}
+                            </dl>
+                            {verifyPackageResult.steps && verifyPackageResult.steps.length > 0 ? (
+                              <ol className="divide-y divide-[var(--line)] border-t border-[var(--line)]">
+                                {verifyPackageResult.steps.map((st, idx) => {
+                                  const badge = verifyStepBadgeMeta(st.status);
+                                  return (
+                                    <li
+                                      key={`${st.step}-${idx}`}
+                                      className="flex items-start justify-between gap-3 py-2"
+                                    >
+                                      <div className="min-w-0 space-y-0.5">
+                                        <div className="font-medium text-[var(--fg)]">{formatUpgradeStep(st.step)}</div>
+                                        <div className="leading-relaxed text-[var(--muted)]">{st.detail}</div>
+                                      </div>
+                                      <StatusBadge tone={badge.tone} label={badge.label} />
+                                    </li>
+                                  );
+                                })}
+                              </ol>
+                            ) : null}
+                            {!verifyPackageResult.ok && (verifyPackageResult.error || verifyPackageResult.error_code) ? (
+                              <Alert tone="danger">
+                                {verifyPackageResult.error_code ? `[${verifyPackageResult.error_code}] ` : ""}
+                                {verifyPackageResult.error || "验包预检失败。"}
+                              </Alert>
+                            ) : null}
+                          </div>
                         ) : null}
                       </div>
                     ) : null}
@@ -1036,7 +1474,13 @@ export function UpgradeSettingsPage() {
                         </div>
                         <div className="flex justify-between gap-3 py-2">
                           <dt className="text-[var(--muted)]">目标 Schema</dt>
-                          <dd className="lk-mono text-[var(--fg)]">v{uploadedPkg.target_schema_version}</dd>
+                          <dd>
+                            <StatusBadge
+                              tone={uploadedSchemaBadge.verified ? "ok" : "warn"}
+                              label={uploadedSchemaBadge.label}
+                              dot={false}
+                            />
+                          </dd>
                         </div>
                         <div className="flex justify-between gap-3 py-2">
                           <dt className="text-[var(--muted)]">文件大小</dt>
@@ -1053,39 +1497,11 @@ export function UpgradeSettingsPage() {
                         </pre>
                       ) : null}
                       {canEdit ? (
-                        <div className="flex flex-wrap items-center gap-3">
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            pending={executing}
-                            disabled={activeIsRunning}
-                            loadingLabel="启动中…"
-                            onClick={() =>
-                              void handleExecute({
-                                source: "upload",
-                                package_id: uploadedPkg.package_id,
-                                package_sha256: uploadedPkg.sha256,
-                                to_version: uploadedPkg.version,
-                                to_schema: uploadedPkg.target_schema_version,
-                                dry_run: true,
-                              })
-                            }
-                          >
-                            演练离线包（Dry-run）
-                          </Button>
-                          {isDockerMode ? (
+                        <div className="space-y-3">
+                          <div className="flex flex-wrap items-center gap-3">
                             <Button
                               type="button"
-                              variant="primary"
-                              disabled
-                              title="容器部署模式已禁用宿主机升级执行，请通过宝塔 / 1Panel / Docker Compose 更新镜像"
-                            >
-                              执行真实升级（容器模式已禁用）
-                            </Button>
-                          ) : data.helper_configured ? (
-                            <Button
-                              type="button"
-                              variant="primary"
+                              variant="secondary"
                               pending={executing}
                               disabled={activeIsRunning}
                               loadingLabel="启动中…"
@@ -1096,17 +1512,38 @@ export function UpgradeSettingsPage() {
                                   package_sha256: uploadedPkg.sha256,
                                   to_version: uploadedPkg.version,
                                   to_schema: uploadedPkg.target_schema_version,
-                                  dry_run: false,
+                                  dry_run: true,
                                 })
                               }
                             >
-                              执行真实升级
+                              流程模拟（Dry-run）
                             </Button>
-                          ) : (
-                            <span className="text-xs text-[var(--muted)]">
-                              未配置 UPGRADE_HELPER_CMD，当前仅允许 Dry-run 演练。
-                            </span>
-                          )}
+                            <Button
+                              type="button"
+                              variant="primary"
+                              pending={executing}
+                              disabled={activeIsRunning || !liveUploadGate.allowed}
+                              loadingLabel="启动中…"
+                              onClick={() => {
+                                if (!liveUploadGate.allowed) return;
+                                void handleExecute({
+                                  source: "upload",
+                                  package_id: uploadedPkg.package_id,
+                                  package_sha256: uploadedPkg.sha256,
+                                  to_version: uploadedPkg.version,
+                                  to_schema: uploadedPkg.target_schema_version,
+                                  dry_run: false,
+                                });
+                              }}
+                            >
+                              {isDockerMode ? "执行真实升级（容器模式已禁用）" : "执行真实升级"}
+                            </Button>
+                          </div>
+                          {!liveUploadGate.allowed ? (
+                            <p className="text-xs text-[var(--muted)]">
+                              真实升级暂不可执行：{liveUploadGate.missingReasons.join("；")}。
+                            </p>
+                          ) : null}
                         </div>
                       ) : null}
                     </div>
@@ -1133,7 +1570,7 @@ export function UpgradeSettingsPage() {
                     </Button>
                   ) : null}
                 </div>
-                {preflightResult ? (
+                {preflightResult?.checks && preflightResult.checks.length > 0 ? (
                   <div className="divide-y divide-[var(--line)] border-t border-[var(--line)]">
                     {preflightResult.checks.map((ck) => (
                       <div
@@ -1201,7 +1638,7 @@ export function UpgradeSettingsPage() {
               <section className="space-y-3 pt-5">
                 <h2 className="text-sm font-semibold text-[var(--fg)]">历史记录与一键回滚</h2>
                 {data.recent_runs.length === 0 ? (
-                  <p className="text-xs text-[var(--muted)]">尚未产生升级或演练历史记录。</p>
+                  <p className="text-xs text-[var(--muted)]">尚未产生升级或流程模拟历史记录。</p>
                 ) : (
                   <div className="divide-y divide-[var(--line)]">
                     {data.recent_runs.slice(0, 8).map((run) => {
