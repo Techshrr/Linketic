@@ -187,10 +187,8 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
               <span data-footer-brand-name data-footer-brand-fallback>Linketic</span>
             </a>
             <p class="site-footer-copy" data-footer-tagline>一个链接，分享网址、文件、文本和主页。</p>
-            <a href="/status" class="site-footer-status" data-footer-status>
-              <span data-footer-status-label>查看服务状态</span>
-            </a>
             <p class="site-footer-note" data-footer-env-note hidden></p>
+            <div class="site-footer-qr-group" data-footer-qr-group hidden aria-label="关注与联系二维码"></div>
           </div>
 
           <div class="site-footer-nav-grid" aria-label="页脚导航" data-footer-nav-grid>
@@ -217,8 +215,6 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
               <a href="/contact">联系方式</a>
             </div>
           </div>
-
-          <div class="site-footer-qr-group" data-footer-qr-group hidden aria-label="关注与联系二维码"></div>
         </div>
 
         <div class="site-container site-footer-bottom">
@@ -657,19 +653,6 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
             (typeof meta.subtitle === "string" && meta.subtitle.trim()) ||
             "";
           if (nextTagline) taglineEl.textContent = nextTagline;
-        }
-
-        const statusLinkEl = document.querySelector<HTMLElement>("[data-footer-status]");
-        const statusLabelEl = document.querySelector<HTMLElement>("[data-footer-status-label]");
-        if (statusLinkEl && fc?.show_status_badge === false) {
-          statusLinkEl.hidden = true;
-          statusLinkEl.style.display = "none";
-        } else if (statusLinkEl) {
-          statusLinkEl.hidden = false;
-          statusLinkEl.style.display = "";
-          if (statusLabelEl && typeof fc?.status_badge_label === "string" && fc.status_badge_label.trim()) {
-            statusLabelEl.textContent = fc.status_badge_label.trim();
-          }
         }
 
         const envNoteEl = document.querySelector<HTMLElement>("[data-footer-env-note]");

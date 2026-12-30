@@ -4622,41 +4622,10 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
   padding-bottom: clamp(32px, 4vw, 48px);
 }
 
-.site-footer-main[data-has-qr="1"] {
-  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1.72fr) auto;
-  gap: clamp(24px, 3vw, 40px);
-}
-
-.site-footer-main[data-has-qr="2"] {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.64fr) auto;
-  gap: clamp(24px, 2.8vw, 36px);
-}
-
-@media (max-width: 1099px) {
-  .site-footer-main[data-has-qr="1"],
-  .site-footer-main[data-has-qr="2"] {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
-    gap: var(--s6) var(--s8);
-  }
-
-  .site-footer-main[data-has-qr] .site-footer-qr-group {
-    grid-column: 1 / -1;
-    justify-content: flex-start;
-    padding-top: var(--s2);
-  }
-}
-
 @media (max-width: 899px) {
-  .site-footer-main,
-  .site-footer-main[data-has-qr="1"],
-  .site-footer-main[data-has-qr="2"] {
+  .site-footer-main {
     grid-template-columns: 1fr;
     gap: var(--s6);
-  }
-
-  .site-footer-main[data-has-qr] .site-footer-qr-group {
-    grid-column: auto;
-    padding-top: 0;
   }
 }
 
@@ -4664,9 +4633,11 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
-  justify-content: flex-end;
-  gap: 16px;
+  justify-content: flex-start;
+  margin-top: 8px;
+  gap: 14px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .site-footer-qr-group[hidden] {
@@ -4728,18 +4699,12 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
   word-break: break-word;
 }
 
-@media (max-width: 479px) {
-  .site-footer-qr-group {
-    justify-content: flex-start;
-    gap: 14px;
-  }
-}
-
 .site-footer-brand-col {
   display: flex;
   flex-direction: column;
   gap: 10px;
   align-items: flex-start;
+  min-width: 0;
 }
 
 .site-footer-brand {
@@ -4755,35 +4720,6 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
   margin: 0;
   font-size: 14px;
   color: var(--fg);
-}
-
-.site-footer-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  padding: 4px 11px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 500;
-  text-decoration: none;
-  transition: color var(--fast) var(--ease-out), border-color var(--fast) var(--ease-out);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .site-footer-status:hover {
-    color: var(--fg);
-    border-color: var(--control);
-  }
-}
-
-@media (max-width: 767px) {
-  .site-footer-status {
-    min-height: 38px;
-  }
 }
 
 .site-footer-note {
@@ -5407,15 +5343,34 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  animation: lk-price-swap 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  min-width: 0;
+}
+
+.plan-price-row-stack {
+  display: grid;
+  align-items: start;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .plan-price-row {
+  grid-area: 1 / 1;
   display: flex;
   align-items: baseline;
   gap: 5px;
-  flex-wrap: nowrap;
-  white-space: nowrap;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.plan-price-row.is-active {
+  animation: lk-price-swap 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.plan-price-row.is-sizer {
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
 }
 
 .plan-price {
@@ -5424,6 +5379,7 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
   line-height: 1.05;
   letter-spacing: -0.03em;
   color: var(--fg);
+  overflow-wrap: anywhere;
 }
 
 .plan-card-featured .plan-price {
@@ -5434,6 +5390,7 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
   font-size: 13.5px;
   font-weight: 500;
   color: var(--muted);
+  white-space: nowrap;
 }
 
 .plan-price-strike {
@@ -5442,23 +5399,33 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
   color: var(--muted);
   text-decoration: line-through;
   opacity: 0.78;
-  white-space: nowrap;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .plan-price-meta {
+  display: grid;
+  align-items: start;
+  min-height: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.plan-price-meta-layer {
+  grid-area: 1 / 1;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
-  min-height: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
-@supports not (grid-template-rows: subgrid) {
-  @media (min-width: 640px) {
-    .plan-price-meta {
-      min-height: 54px;
-    }
-  }
+.plan-price-meta-layer.is-sizer {
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
 }
 
 .plan-card-featured .plan-card-body {
@@ -5477,6 +5444,8 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
   margin: 0;
   font-size: 12.5px;
   color: var(--muted);
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .plan-annual-save {
@@ -7232,7 +7201,7 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
   .composer-scenarios,
   .pricing-hero,
   .pricing-shell,
-  .plan-price-wrap,
+  .plan-price-row,
   .plan-card-crown,
   .legal-skel-line,
   .micro-demo-fade,

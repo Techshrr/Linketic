@@ -252,6 +252,42 @@ func buildDockerUpgradeCommands(targetVer string) map[string]string {
 	}
 }
 
+func requiredReleaseAssetNames(ver string) []string {
+	v := normalizeSemverString(ver)
+	return []string{
+		"linketic-v" + v + "-linux-amd64.tar.gz",
+		"linketic-v" + v + "-docker-bundle.tar.gz",
+		"linketic-v" + v + "-docker-images-amd64.tar.gz",
+		"Linketic-v" + v + "-operator-manual-zh.html",
+		"SHA256SUMS",
+	}
+}
+
+func missingReleaseAssets(rel githubReleasePayload) []string {
+	ver := normalizeSemverString(rel.TagName)
+	if ver == "" {
+		ver = normalizeSemverString(rel.Name)
+	}
+	required := requiredReleaseAssetNames(ver)
+	if ver == "" {
+		return required
+	}
+	ready := make(map[string]bool, len(rel.Assets))
+	for _, a := range rel.Assets {
+		name := strings.TrimSpace(a.Name)
+		if name != "" && a.Size > 0 && strings.TrimSpace(a.BrowserDownloadURL) != "" {
+			ready[name] = true
+		}
+	}
+	missing := make([]string, 0, len(required))
+	for _, name := range required {
+		if !ready[name] {
+			missing = append(missing, name)
+		}
+	}
+	return missing
+}
+
 func (s *Service) upgradeManifestFromGitHub(rel githubReleasePayload) upgradeManifest {
 	ver := normalizeSemverString(rel.TagName)
 	if ver == "" {
@@ -594,11 +630,7 @@ func (s *Service) HandleCheckUpgrade(w http.ResponseWriter, r *http.Request) {
 		includePrerelease := cfgVal.AllowPrerelease || cfgVal.Channel == "beta"
 		apiURL := strings.TrimSpace(s.UpgradeGitHubAPIURL)
 		if apiURL == "" {
-			if includePrerelease {
-				apiURL = "https://api.github.com/repos/" + defaultGitHubRepo + "/releases?per_page=10"
-			} else {
-				apiURL = "https://api.github.com/repos/" + defaultGitHubRepo + "/releases/latest"
-			}
+			apiURL = "https://api.github.com/repos/" + defaultGitHubRepo + "/releases?per_page=10"
 		}
 		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, apiURL, nil)
 		if err != nil {
@@ -638,56 +670,92 @@ func (s *Service) HandleCheckUpgrade(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-		var manifest upgradeManifest
-		if includePrerelease {
-			var list []githubReleasePayload
-			if err := json.Unmarshal(body, &list); err != nil {
-				// 兼容注入单对象 mock URL 的场景
-				var single githubReleasePayload
-				if err2 := json.Unmarshal(body, &single); err2 != nil || strings.TrimSpace(single.TagName) == "" {
-					httpapi.WriteBadRequest(w, r, "GitHub Releases 列表格式无效。", nil)
-					return
-				}
-				manifest = s.upgradeManifestFromGitHub(single)
-			} else {
-				var chosen *githubReleasePayload
-				for i := range list {
-					if list[i].Draft {
-						continue
-					}
-					if chosen == nil || compareSemver(list[i].TagName, chosen.TagName) > 0 {
-						chosen = &list[i]
-					}
-				}
-				if chosen == nil || strings.TrimSpace(chosen.TagName) == "" {
-					httpx.WriteJSON(w, http.StatusOK, map[string]any{
-						"has_update":      false,
-						"current_version": version.Version,
-						"latest":          nil,
-						"source":          "github_release",
-						"repo":            defaultGitHubRepo,
-						"release_url":     "",
-						"checked_at":      time.Now().UTC().Format(time.RFC3339),
-						"message":         "当前未发现可用的正式或预发布版本。",
-					})
-					return
-				}
-				manifest = s.upgradeManifestFromGitHub(*chosen)
-			}
-		} else {
+		var list []githubReleasePayload
+		if err := json.Unmarshal(body, &list); err != nil {
+			// 兼容单对象响应与自定义 mock URL
 			var single githubReleasePayload
-			if err := json.Unmarshal(body, &single); err != nil || strings.TrimSpace(single.TagName) == "" {
-				httpapi.WriteBadRequest(w, r, "GitHub Release 响应格式无效（缺少 tag_name）。", nil)
+			if err2 := json.Unmarshal(body, &single); err2 != nil || strings.TrimSpace(single.TagName) == "" {
+				httpapi.WriteBadRequest(w, r, "GitHub Releases 响应格式无效（缺少 tag_name 或列表格式错误）。", nil)
 				return
 			}
-			manifest = s.upgradeManifestFromGitHub(single)
+			list = []githubReleasePayload{single}
 		}
+
+		var chosen *githubReleasePayload
+		chosenVer := ""
+		pendingVer := ""
+		for i := range list {
+			rel := list[i]
+			if rel.Draft {
+				continue
+			}
+			if !includePrerelease && rel.Prerelease {
+				continue
+			}
+			ver := normalizeSemverString(rel.TagName)
+			if ver == "" {
+				ver = normalizeSemverString(rel.Name)
+			}
+			if ver == "" {
+				continue
+			}
+			if len(missingReleaseAssets(rel)) > 0 {
+				if pendingVer == "" || compareSemver(ver, pendingVer) > 0 {
+					pendingVer = ver
+				}
+				continue
+			}
+			if chosen == nil || compareSemver(ver, chosenVer) > 0 {
+				chosen = &list[i]
+				chosenVer = ver
+			}
+		}
+
+		pendingHigherThanCurrent := pendingVer != "" && compareSemver(pendingVer, version.Version) > 0
+		if chosen == nil {
+			out := map[string]any{
+				"has_update":      false,
+				"current_version": version.Version,
+				"latest":          nil,
+				"source":          "github_release",
+				"repo":            defaultGitHubRepo,
+				"release_url":     "",
+				"checked_at":      time.Now().UTC().Format(time.RFC3339),
+			}
+			if pendingVer != "" {
+				pendingTag := "v" + pendingVer
+				out["pending_version"] = pendingVer
+				out["message"] = "版本 " + pendingTag + " 发行资产尚在校验准备中，待完整资产与 SHA256SUMS 就绪后再开放升级。"
+			} else {
+				out["message"] = "当前未发现可用的正式或预发布版本。"
+			}
+			httpx.WriteJSON(w, http.StatusOK, out)
+			return
+		}
+
+		manifest := s.upgradeManifestFromGitHub(*chosen)
 		if strings.TrimSpace(manifest.Version) == "" {
 			httpapi.WriteBadRequest(w, r, "GitHub Release 缺少有效版本号。", nil)
 			return
 		}
 		hasUpdate := compareSemver(manifest.Version, version.Version) > 0
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		if pendingHigherThanCurrent && !hasUpdate {
+			pendingTag := "v" + pendingVer
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{
+				"has_update":      false,
+				"current_version": version.Version,
+				"latest":          manifest,
+				"pending_version": pendingVer,
+				"source":          "github_release",
+				"repo":            defaultGitHubRepo,
+				"release_url":     manifest.ReleaseURL,
+				"checked_at":      time.Now().UTC().Format(time.RFC3339),
+				"message":         "版本 " + pendingTag + " 发行资产尚在校验准备中，待完整资产与 SHA256SUMS 就绪后再开放升级。",
+			})
+			return
+		}
+
+		out := map[string]any{
 			"has_update":              hasUpdate,
 			"current_version":         version.Version,
 			"latest":                  manifest,
@@ -696,7 +764,12 @@ func (s *Service) HandleCheckUpgrade(w http.ResponseWriter, r *http.Request) {
 			"release_url":             manifest.ReleaseURL,
 			"docker_upgrade_commands": buildDockerUpgradeCommands(manifest.Version),
 			"checked_at":              time.Now().UTC().Format(time.RFC3339),
-		})
+		}
+		if pendingVer != "" && compareSemver(pendingVer, manifest.Version) > 0 {
+			out["pending_version"] = pendingVer
+			out["message"] = "版本 v" + pendingVer + " 发行资产尚在校验准备中，已跳过并推荐最近一个资产齐全的可升级版本 v" + manifest.Version + "。"
+		}
+		httpx.WriteJSON(w, http.StatusOK, out)
 		return
 	}
 

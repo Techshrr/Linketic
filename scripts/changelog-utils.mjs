@@ -451,8 +451,35 @@ export function validateChangelogData({
   };
 }
 
+function escapeRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function decodeHtmlEntities(str) {
+  return String(str)
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#39;", "'")
+    .replaceAll("&#x27;", "'")
+    .replaceAll("&amp;", "&");
+}
+
 /** 校验静态构建出的 /changelog HTML 文件内容是否与结构化真相源一致且无泄漏 */
-export function validateChangelogHtml(html, releasesDoc, { expectedTag = null } = {}) {
+export function validateChangelogHtml(
+  html,
+  releasesDoc,
+  { expectedTag = null, requireReleaseMode = false } = {},
+) {
   const errors = [];
   if (typeof html !== "string" || html.trim().length === 0) {
     return { ok: false, errors: ["更新日志 HTML 内容为空"] };
@@ -468,7 +495,7 @@ export function validateChangelogHtml(html, releasesDoc, { expectedTag = null } 
   }
 
   for (const ghost of GHOST_VERSIONS) {
-    const re = new RegExp(`\\b${ghost.replaceAll(".", "\\.")}\\b`);
+    const re = new RegExp(`\\b${escapeRegExp(ghost)}\\b`);
     if (re.test(html)) {
       errors.push(`公开更新日志 HTML 包含禁止出现的幽灵版本: ${ghost}`);
     }
@@ -478,7 +505,52 @@ export function validateChangelogHtml(html, releasesDoc, { expectedTag = null } 
     errors.push("公开更新日志 HTML 存在占位文案");
   }
 
+  // 检查重复版本 <article id="v..."> 锚点（防止双计或重复渲染）
+  const articleCounts = new Map();
+  const articleAnchorRe = /<article\b[^>]*\bid="(v[^"]+)"/gi;
+  for (const match of html.matchAll(articleAnchorRe)) {
+    const id = match[1];
+    articleCounts.set(id, (articleCounts.get(id) ?? 0) + 1);
+  }
+  for (const [id, count] of articleCounts.entries()) {
+    if (count > 1) {
+      errors.push(`更新日志 HTML 存在重复版本锚点 id="${id}"（出现 ${count} 次）`);
+    }
+  }
+
   const releases = Array.isArray(releasesDoc?.releases) ? releasesDoc.releases : [];
+  const stableCount = releases.filter((r) => r.channel === "正式版" && r.prerelease === false).length;
+  const prereleaseCount = releases.filter((r) => r.channel === "预发布" || r.prerelease === true).length;
+
+  // 严格校验 hero 统计与筛选栏计数（防止双计或与真相源脱节）
+  const heroStableMatch = html.match(/<strong>\s*(\d+)\s*<\/strong>\s*个正式版/);
+  if (!heroStableMatch) {
+    errors.push(`更新日志 HTML 缺少 hero 正式版计数（预期 <strong>${stableCount}</strong> 个正式版）`);
+  } else if (Number.parseInt(heroStableMatch[1], 10) !== stableCount) {
+    errors.push(
+      `更新日志 HTML hero 正式版计数不一致：预期 ${stableCount}，实际 ${heroStableMatch[1]}`,
+    );
+  }
+
+  const heroPreMatch = html.match(/<strong>\s*(\d+)\s*<\/strong>\s*个预发布/);
+  if (!heroPreMatch) {
+    errors.push(`更新日志 HTML 缺少 hero 预发布计数（预期 <strong>${prereleaseCount}</strong> 个预发布）`);
+  } else if (Number.parseInt(heroPreMatch[1], 10) !== prereleaseCount) {
+    errors.push(
+      `更新日志 HTML hero 预发布计数不一致：预期 ${prereleaseCount}，实际 ${heroPreMatch[1]}`,
+    );
+  }
+
+  const clCountMatch = html.match(/<output\b[^>]*\bid="cl-count"[^>]*>\s*([^<]*?)\s*<\/output>/i);
+  const expectedClCount = `${stableCount} 个正式版`;
+  if (!clCountMatch) {
+    errors.push(`更新日志 HTML 缺少计数输出节点 id="cl-count"（预期 "${expectedClCount}"）`);
+  } else if (clCountMatch[1].trim() !== expectedClCount) {
+    errors.push(
+      `更新日志 HTML 计数输出节点 id="cl-count" 不一致：预期 "${expectedClCount}"，实际 "${clCountMatch[1].trim()}"`,
+    );
+  }
+
   for (const rel of releases) {
     if (!html.includes(`id="${rel.version}"`)) {
       errors.push(`更新日志 HTML 缺少版本锚点 id="${rel.version}"`);
@@ -491,8 +563,60 @@ export function validateChangelogHtml(html, releasesDoc, { expectedTag = null } 
     }
   }
 
-  if (expectedTag && !html.includes(`id="${expectedTag}"`)) {
-    errors.push(`更新日志 HTML 未包含目标版本锚点 id="${expectedTag}"`);
+  if (requireReleaseMode) {
+    if (html.includes("候选预览 · 尚未发布")) {
+      errors.push("正式发布模式禁止更新日志 HTML 包含“候选预览 · 尚未发布”文案");
+    }
+    if (html.includes('class="cl-candidate"')) {
+      errors.push('正式发布模式禁止更新日志 HTML 包含候选区块 class="cl-candidate"');
+    }
+    if (html.includes('id="candidate-')) {
+      errors.push('正式发布模式禁止更新日志 HTML 包含候选锚点 id="candidate-..."');
+    }
+  }
+
+  if (expectedTag) {
+    const escapedExpected = escapeRegExp(expectedTag);
+    const expectedArticleRe = new RegExp(
+      `<article\\b[^>]*\\bid="${escapedExpected}"[^>]*>[\\s\\S]*?<\\/article>`,
+    );
+    const expectedArticleMatch = html.match(expectedArticleRe);
+    if (!html.includes(`id="${expectedTag}"`)) {
+      errors.push(`更新日志 HTML 未包含目标版本锚点 id="${expectedTag}"`);
+    }
+
+    if (requireReleaseMode) {
+      const expectedEntry = releases.find((r) => r.version === expectedTag) ?? null;
+      if (!expectedEntry) {
+        errors.push(`releases.json 中未找到目标正式发布版本 ${expectedTag}`);
+      } else if (!expectedArticleMatch) {
+        errors.push(`更新日志 HTML 缺少目标版本完整的 <article id="${expectedTag}"> 区块`);
+      } else {
+        const articleHtml = expectedArticleMatch[0];
+        if (!articleHtml.includes(`datetime="${expectedEntry.published_at}"`)) {
+          errors.push(
+            `目标版本区块 ${expectedTag} 缺少语义化时间戳 datetime="${expectedEntry.published_at}"`,
+          );
+        }
+        if (!articleHtml.includes(expectedEntry.date)) {
+          errors.push(`目标版本区块 ${expectedTag} 缺少北京时间日期 ${expectedEntry.date}`);
+        }
+        if (!articleHtml.includes(`data-channel="${expectedEntry.channel}"`)) {
+          errors.push(
+            `目标版本区块 ${expectedTag} 缺少渠道属性 data-channel="${expectedEntry.channel}"`,
+          );
+        }
+        const rawTitle = typeof expectedEntry.title === "string" ? expectedEntry.title : "";
+        if (
+          rawTitle &&
+          !articleHtml.includes(rawTitle) &&
+          !articleHtml.includes(escapeHtml(rawTitle)) &&
+          !decodeHtmlEntities(articleHtml).includes(rawTitle)
+        ) {
+          errors.push(`目标版本区块 ${expectedTag} 缺少匹配标题 "${rawTitle}"`);
+        }
+      }
+    }
   }
 
   const latestStable = findLatestStableVersion(releases);
@@ -502,18 +626,26 @@ export function validateChangelogHtml(html, releasesDoc, { expectedTag = null } 
       errors.push(`最新正式版徽标数量必须严格为 1，实际为 ${badgeMatches.length}`);
     }
     const latestArticleRe = new RegExp(
-      `<article[^>]*id="${latestStable.replaceAll(".", "\\.")}"[\\s\\S]*?<\\/article>`,
+      `<article\\b[^>]*\\bid="${escapeRegExp(latestStable)}"[^>]*>[\\s\\S]*?<\\/article>`,
     );
     const latestArticle = html.match(latestArticleRe);
     if (!latestArticle || !latestArticle[0].includes("最新正式版")) {
       errors.push(`最新正式版徽标未归属于 ${latestStable}`);
+    }
+    if (requireReleaseMode && expectedTag) {
+      const expectedEntry = releases.find((r) => r.version === expectedTag) ?? null;
+      if (expectedEntry && !expectedEntry.prerelease && expectedTag === latestStable) {
+        if (badgeMatches.length !== 1 || !latestArticle || !latestArticle[0].includes("最新正式版")) {
+          errors.push(`正式发布目标版本 ${expectedTag} 必须独占唯一的“最新正式版”徽标`);
+        }
+      }
     }
   }
 
   // 确认预发布版本未抢占最新正式版徽标
   for (const rel of releases.filter((r) => r.prerelease)) {
     const preArticleRe = new RegExp(
-      `<article[^>]*id="${rel.version.replaceAll(".", "\\.")}"[\\s\\S]*?<\\/article>`,
+      `<article\\b[^>]*\\bid="${escapeRegExp(rel.version)}"[^>]*>[\\s\\S]*?<\\/article>`,
     );
     const preArticle = html.match(preArticleRe);
     if (preArticle && preArticle[0].includes("最新正式版")) {

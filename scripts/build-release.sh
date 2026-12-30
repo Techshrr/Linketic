@@ -12,6 +12,8 @@ CHANNEL="stable"
 CHANGELOG="版本升级与独立安装发布包"
 INCLUDE_STATIC=0
 INCLUDE_MANUAL=0
+RELEASE_MODE=0
+RELEASE_META_JSON=""
 SCHEMA_COMPAT="backward_compatible"
 
 while [[ $# -gt 0 ]]; do
@@ -21,6 +23,8 @@ while [[ $# -gt 0 ]]; do
     --changelog) CHANGELOG="$2"; shift 2 ;;
     --include-static) INCLUDE_STATIC=1; shift ;;
     --include-manual) INCLUDE_MANUAL=1; shift ;;
+    --release-mode) RELEASE_MODE=1; shift ;;
+    --release-meta-json) RELEASE_META_JSON="$2"; shift 2 ;;
     --schema-compatibility) SCHEMA_COMPAT="$2"; shift 2 ;;
     *) echo "未知参数: $1" >&2; exit 2 ;;
   esac
@@ -73,11 +77,20 @@ if [[ "$MAX_SCHEMA" != "$EXPECTED_SCHEMA" ]]; then
   exit 1
 fi
 
-CL_ARGS=("$ROOT/scripts/validate-changelog.mjs")
-if [[ "$INCLUDE_STATIC" -eq 1 ]]; then
-  CL_ARGS+=("--check-html" "$ROOT/apps/web/dist")
+RELEASE_TAG="v${VERSION}"
+if [[ "$RELEASE_MODE" -eq 1 ]]; then
+  node "$ROOT/scripts/validate-changelog.mjs" --release-tag "$RELEASE_TAG" --check-html "$ROOT/apps/web/dist"
+  if [[ -n "$RELEASE_META_JSON" ]]; then
+    node "$ROOT/scripts/sync-changelog-release.mjs" --tag "$RELEASE_TAG" --verify-release --release-json "$RELEASE_META_JSON"
+  fi
+else
+  echo "[CANDIDATE-PREVIEW-BUILD] 当前为候选预览构建，不得直接作为正式 Release 资产上传"
+  CL_ARGS=("$ROOT/scripts/validate-changelog.mjs")
+  if [[ "$INCLUDE_STATIC" -eq 1 ]]; then
+    CL_ARGS+=("--check-html" "$ROOT/apps/web/dist")
+  fi
+  node "${CL_ARGS[@]}"
 fi
-node "${CL_ARGS[@]}"
 
 OUT_DIR="$ROOT/dist/releases"
 STAGE="$OUT_DIR/stage-v${VERSION}"
@@ -162,6 +175,13 @@ EOF
 
 ARCHIVE="$OUT_DIR/linketic-v${VERSION}-linux-amd64.tar.gz"
 tar -czf "$ARCHIVE" -C "$STAGE" .
+if [[ "$RELEASE_MODE" -eq 1 && "$INCLUDE_STATIC" -eq 1 ]]; then
+  CHECK_ARCHIVE_ARGS=("$ROOT/scripts/sync-changelog-release.mjs" "--tag" "$RELEASE_TAG" "--check-archive" "$ARCHIVE")
+  if [[ -n "$RELEASE_META_JSON" ]]; then
+    CHECK_ARCHIVE_ARGS+=("--release-json" "$RELEASE_META_JSON")
+  fi
+  node "${CHECK_ARCHIVE_ARGS[@]}"
+fi
 HASH="$(sha256sum "$ARCHIVE" | awk '{print $1}')"
 printf '%s  %s\n' "$HASH" "$(basename "$ARCHIVE")" > "$OUT_DIR/SHA256SUMS"
 if [[ "$INCLUDE_MANUAL" -eq 1 ]]; then

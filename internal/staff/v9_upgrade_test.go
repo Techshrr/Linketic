@@ -527,6 +527,19 @@ func TestCompareSemverAndDockerUpgradeCommands(t *testing.T) {
 	}
 }
 
+func completeTestReleaseAssets(ver string) []map[string]any {
+	names := requiredReleaseAssetNames(ver)
+	assets := make([]map[string]any, 0, len(names))
+	for i, name := range names {
+		assets = append(assets, map[string]any{
+			"name":                 name,
+			"browser_download_url": "https://github.com/Techshrr/Linketic/releases/download/v" + ver + "/" + name,
+			"size":                 int64(1024 + i),
+		})
+	}
+	return assets
+}
+
 func TestV126CheckUpgradeGitHubReleases(t *testing.T) {
 	svc := openV9SettingsTestSvc(t)
 	pool := svc.Pool
@@ -575,9 +588,7 @@ func TestV126CheckUpgradeGitHubReleases(t *testing.T) {
 				"body":         strings.Repeat("更新内容", 600),
 				"html_url":     "https://github.com/Techshrr/Linketic/releases/tag/v9.9.9",
 				"published_at": "2026-12-28T07:00:00Z",
-				"assets": []map[string]any{
-					{"name": "linketic-v9.9.9-docker-bundle.tar.gz", "browser_download_url": "https://github.com/Techshrr/Linketic/releases/download/v9.9.9/linketic-v9.9.9-docker-bundle.tar.gz", "size": 1024},
-				},
+				"assets":       completeTestReleaseAssets("9.9.9"),
 			})
 		case "same":
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -591,9 +602,9 @@ func TestV126CheckUpgradeGitHubReleases(t *testing.T) {
 			})
 		case "prerelease":
 			_ = json.NewEncoder(w).Encode([]map[string]any{
-				{"tag_name": "v9.9.10-rc.1", "draft": true, "prerelease": true, "body": "草稿应忽略"},
-				{"tag_name": "v9.8.0-beta.2", "draft": false, "prerelease": true, "html_url": "https://github.com/Techshrr/Linketic/releases/tag/v9.8.0-beta.2", "body": "预发布"},
-				{"tag_name": "v9.7.0", "draft": false, "prerelease": false, "body": "稳定版"},
+				{"tag_name": "v9.9.10-rc.1", "draft": true, "prerelease": true, "body": "草稿应忽略", "assets": completeTestReleaseAssets("9.9.10-rc.1")},
+				{"tag_name": "v9.8.0-beta.2", "draft": false, "prerelease": true, "html_url": "https://github.com/Techshrr/Linketic/releases/tag/v9.8.0-beta.2", "body": "预发布", "assets": completeTestReleaseAssets("9.8.0-beta.2")},
+				{"tag_name": "v9.7.0", "draft": false, "prerelease": false, "body": "稳定版", "assets": completeTestReleaseAssets("9.7.0")},
 			})
 		case "ratelimit":
 			w.WriteHeader(http.StatusForbidden)
@@ -682,5 +693,166 @@ func TestV126CheckUpgradeGitHubReleases(t *testing.T) {
 	preLatest := preBody["latest"].(map[string]any)
 	if preLatest["version"] != "9.8.0-beta.2" || preLatest["channel"] != "beta" || preBody["has_update"] != true {
 		t.Fatalf("预发布应跳过 draft 并挑选 9.8.0-beta.2，实际=%#v", preBody)
+	}
+}
+
+func TestV153CheckUpgradeSkipsIncompleteReleaseAssets(t *testing.T) {
+	svc := openV9SettingsTestSvc(t)
+	pool := svc.Pool
+	ctx := context.Background()
+
+	lockConn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lockConn.Exec(ctx, `SELECT pg_advisory_lock(781234901234567)`); err != nil {
+		lockConn.Release()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = lockConn.Exec(context.Background(), `SELECT pg_advisory_unlock(781234901234567)`)
+		lockConn.Release()
+	})
+	superID := id.NewV7()
+	sfx := strings.ReplaceAll(superID.String(), "-", "")[22:]
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = pool.Exec(bg, `DELETE FROM system_settings WHERE key = 'upgrade'`)
+		_, _ = pool.Exec(bg, `DELETE FROM audit_log WHERE actor_id = $1`, superID)
+		_, _ = pool.Exec(bg, `DELETE FROM staff WHERE id = $1`, superID)
+	})
+	if _, err := pool.Exec(ctx, `INSERT INTO staff (id, sso_subject, role, active, display_name) VALUES ($1, $2, 'super_admin', true, '资产完整性超管')`, superID, "asset-super-"+sfx); err != nil {
+		t.Fatal(err)
+	}
+	pSuper := StaffPrincipal{StaffID: superID, Role: "super_admin", Subject: "asset-super-" + sfx}
+	_, _ = pool.Exec(ctx, `DELETE FROM system_settings WHERE key = 'upgrade'`)
+
+	var payload any
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(payload)
+	}))
+	defer ts.Close()
+	svc.UpgradeGitHubAPIURL = ts.URL
+	svc.UpgradeHTTPClient = ts.Client()
+
+	check := func() map[string]any {
+		rec := httptest.NewRecorder()
+		svc.HandleCheckUpgrade(rec, reqWithStaff(http.MethodPost, "/api/v1/staff/system/upgrade/check", nil, pSuper, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("HandleCheckUpgrade 期望 200，实际 %d %s", rec.Code, rec.Body.String())
+		}
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("响应 JSON 解析失败: %v (%s)", err, rec.Body.String())
+		}
+		return body
+	}
+
+	// 1. 单对象缺少 SHA256SUMS / 缺少一个归档 -> has_update=false 且不返回 docker_upgrade_commands
+	missingSums := completeTestReleaseAssets("9.9.9")[:4]
+	payload = map[string]any{
+		"tag_name":     "v9.9.9",
+		"html_url":     "https://github.com/Techshrr/Linketic/releases/tag/v9.9.9",
+		"published_at": "2026-12-30T10:00:00Z",
+		"assets":       missingSums,
+	}
+	resMissingSums := check()
+	wantPendingMsg := "版本 v9.9.9 发行资产尚在校验准备中，待完整资产与 SHA256SUMS 就绪后再开放升级。"
+	if resMissingSums["has_update"] != false || resMissingSums["pending_version"] != "9.9.9" || resMissingSums["message"] != wantPendingMsg {
+		t.Fatalf("缺少 SHA256SUMS 时响应不符合预期: %#v", resMissingSums)
+	}
+	if _, hasCmds := resMissingSums["docker_upgrade_commands"]; hasCmds {
+		t.Fatalf("未就绪版本不得返回 docker_upgrade_commands: %#v", resMissingSums)
+	}
+
+	// 资产数量齐但某个资产 size=0 或 URL 为空，同样必须跳过
+	zeroSizeAssets := completeTestReleaseAssets("9.9.9")
+	zeroSizeAssets[0]["size"] = 0
+	payload = map[string]any{
+		"tag_name": "v9.9.9",
+		"assets":   zeroSizeAssets,
+	}
+	resZero := check()
+	if resZero["has_update"] != false {
+		t.Fatalf("资产 size=0 必须视为未就绪: %#v", resZero)
+	}
+	emptyURLAssets := completeTestReleaseAssets("9.9.9")
+	emptyURLAssets[1]["browser_download_url"] = "   "
+	payload = map[string]any{
+		"tag_name": "v9.9.9",
+		"assets":   emptyURLAssets,
+	}
+	resEmptyURL := check()
+	if resEmptyURL["has_update"] != false {
+		t.Fatalf("资产下载 URL 为空必须视为未就绪: %#v", resEmptyURL)
+	}
+
+	// 2. 数组：最新 v9.9.9 缺少一个归档，次新 v9.9.8 完整 -> 跳过 v9.9.9 并选中 v9.9.8
+	missingArchive := completeTestReleaseAssets("9.9.9")[1:]
+	payload = []map[string]any{
+		{
+			"tag_name":     "v9.9.9",
+			"draft":        false,
+			"prerelease":   false,
+			"published_at": "2026-12-30T11:00:00Z",
+			"assets":       missingArchive,
+		},
+		{
+			"tag_name":     "v9.9.8",
+			"draft":        false,
+			"prerelease":   false,
+			"html_url":     "https://github.com/Techshrr/Linketic/releases/tag/v9.9.8",
+			"published_at": "2026-12-30T09:00:00Z",
+			"body":         "上一完整正式版",
+			"assets":       completeTestReleaseAssets("9.9.8"),
+		},
+	}
+	resFallback := check()
+	latestFallback, _ := resFallback["latest"].(map[string]any)
+	cmdsFallback, _ := resFallback["docker_upgrade_commands"].(map[string]any)
+	if resFallback["has_update"] != true || latestFallback["version"] != "9.9.8" || resFallback["pending_version"] != "9.9.9" {
+		t.Fatalf("应跳过不完整 v9.9.9 并选中完整 v9.9.8: %#v", resFallback)
+	}
+	if !strings.Contains(cmdsFallback["linux"].(string), `VER="9.9.8"`) {
+		t.Fatalf("docker_upgrade_commands 应指向 v9.9.8: %#v", cmdsFallback)
+	}
+	if msg, _ := resFallback["message"].(string); !strings.Contains(msg, "v9.9.9") {
+		t.Fatalf("跳过新版时 message 应说明 v9.9.9 正在准备中: %#v", resFallback)
+	}
+
+	// 2b. 数组：最新 v9.9.9 不完整，仅存在旧版 v0.9.0 完整 -> has_update=false 且不下发命令
+	payload = []map[string]any{
+		{"tag_name": "v9.9.9", "draft": false, "prerelease": false, "assets": missingArchive},
+		{"tag_name": "v0.9.0", "draft": false, "prerelease": false, "assets": completeTestReleaseAssets("0.9.0")},
+	}
+	resOnlyOld := check()
+	if resOnlyOld["has_update"] != false || resOnlyOld["pending_version"] != "9.9.9" || resOnlyOld["message"] != wantPendingMsg {
+		t.Fatalf("仅有旧版完整且新版未就绪时应返回 has_update=false 及准备中提示: %#v", resOnlyOld)
+	}
+	if _, hasCmds := resOnlyOld["docker_upgrade_commands"]; hasCmds {
+		t.Fatalf("仅有旧版完整且新版未就绪时不应下发 docker_upgrade_commands: %#v", resOnlyOld)
+	}
+
+	// 3. 同一 v9.9.9 的 5 个资产与 SHA256SUMS 全部就绪 -> has_update=true 且返回升级命令
+	payload = []map[string]any{
+		{
+			"tag_name":     "v9.9.9",
+			"draft":        false,
+			"prerelease":   false,
+			"html_url":     "https://github.com/Techshrr/Linketic/releases/tag/v9.9.9",
+			"published_at": "2026-12-30T11:00:00Z",
+			"body":         "完整正式版",
+			"assets":       completeTestReleaseAssets("9.9.9"),
+		},
+	}
+	resReady := check()
+	latestReady, _ := resReady["latest"].(map[string]any)
+	cmdsReady, _ := resReady["docker_upgrade_commands"].(map[string]any)
+	if resReady["has_update"] != true || latestReady["version"] != "9.9.9" {
+		t.Fatalf("全部 5 个资产就绪后应开放升级 v9.9.9: %#v", resReady)
+	}
+	if !strings.Contains(cmdsReady["bt"].(string), `VER="9.9.9"`) {
+		t.Fatalf("就绪后 docker_upgrade_commands 应指向 v9.9.9: %#v", cmdsReady)
 	}
 }
