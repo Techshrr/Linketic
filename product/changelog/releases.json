@@ -3,6 +3,34 @@
   "timezone": "Asia/Shanghai",
   "releases": [
     {
+      "version": "v1.5.5",
+      "published_at": "2026-12-30T19:08:11Z",
+      "date": "2026-12-31",
+      "channel": "正式版",
+      "prerelease": false,
+      "title": "私有仓库升级兼容、严格验包与离线过渡指南",
+      "changes": [
+        {
+          "type": "新增",
+          "text": "运营后台与后端升级配置支持公开 GitHub、私有 GitHub（仅服务端只读令牌）、自定义 HTTPS 发布源与离线升级 4 种模式，彻底分离 GitHub 令牌与自定义发布源令牌，并新增无切换真实下载验包预检。"
+        },
+        {
+          "type": "新增",
+          "text": "Docker 运维脚本新增 verify-release-files 与 upgrade-local 子命令，原生 linketicctl upgrade 支持 --checksum-file、--expected-version 与 --expected-arch 参数；站长手册新增仓库转私有前准备与首次离线过渡指南。"
+        },
+        {
+          "type": "优化",
+          "text": "统一并加固升级检查错误分类与模拟演练提示，明确区分发现版本、可下载校验与目标 Schema 状态；完善后台 Docker 升级命令生成逻辑并统一使用实际部署目录。"
+        },
+        {
+          "type": "修复",
+          "text": "修复 GitHub Release 资产检查缺少下载 URL、可信摘要与跨主机重定向令牌剥离的问题，阻断未验证摘要的在线升级执行；全面消除文档与升级命令中跳过缺失条目的不安全校验写法，改为严格单条匹配校验。"
+        }
+      ],
+      "source_ref": "/changelog/#v1.5.5",
+      "tag_commit": "65b09f77f321e08be73d5b4bb33d040ddfff9d09"
+    },
+    {
       "version": "v1.5.4",
       "published_at": "2026-12-30T15:59:13Z",
       "date": "2026-12-30",

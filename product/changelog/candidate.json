@@ -1,29 +1,5 @@
 {
   "schema_version": 1,
-  "version": "v1.5.5",
-  "channel": "正式版",
-  "prerelease": false,
-  "status": "candidate",
-  "date": null,
-  "published_at": null,
-  "title": "私有仓库升级兼容、严格验包与离线过渡指南",
-  "summary": "v1.5.5 候选版本更新摘要，尚未正式发布且暂无发布时间。本版本完善私有 GitHub 仓库与离线升级支持，全面收紧 SHA-256 严格单条匹配校验与包级安全预检，并补齐仓库转私有前准备与首次离线过渡指南。",
-  "changes": [
-    {
-      "type": "新增",
-      "text": "运营后台与后端升级配置支持公开 GitHub、私有 GitHub（仅服务端只读令牌）、自定义 HTTPS 发布源与离线升级 4 种模式，彻底分离 GitHub 令牌与自定义发布源令牌，并新增无切换真实下载验包预检。"
-    },
-    {
-      "type": "新增",
-      "text": "Docker 运维脚本新增 verify-release-files 与 upgrade-local 子命令，原生 linketicctl upgrade 支持 --checksum-file、--expected-version 与 --expected-arch 参数；站长手册新增仓库转私有前准备与首次离线过渡指南。"
-    },
-    {
-      "type": "优化",
-      "text": "统一并加固升级检查错误分类与模拟演练提示，明确区分发现版本、可下载校验与目标 Schema 状态；完善后台 Docker 升级命令生成逻辑并统一使用实际部署目录。"
-    },
-    {
-      "type": "修复",
-      "text": "修复 GitHub Release 资产检查缺少下载 URL、可信摘要与跨主机重定向令牌剥离的问题，阻断未验证摘要的在线升级执行；全面消除文档与升级命令中跳过缺失条目的不安全校验写法，改为严格单条匹配校验。"
-    }
-  ]
+  "status": "idle",
+  "version": null
 }
