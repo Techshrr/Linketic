@@ -30,49 +30,51 @@ const quickCurlHtml = highlightCodeToHtml(quickCurlSnippet, "curl");
       <a href="/solutions/creators" class="page-subnav-link">创作者</a>
     </nav>
 
-    <header class="subpage-hero">
-      <h1>开发者与工程交付</h1>
-      <p class="subpage-lead">
-        将动态短链生成、构建产物受控分发与一次性排障凭据无缝接入研发工作流。基于 OpenAPI 3.1 规范，内建幂等防重、强 ETag 乐观锁与显式作用域访问密钥。
-      </p>
-      <dl class="subpage-kpi-rail" aria-label="开发者工程契约指标">
-        <div class="subpage-kpi-item">
-          <dt>OpenAPI 3.1 契约</dt>
-          <dd>UTF-8 JSON 与 RFC 3339 UTC 时间标准，错误统一遵循 problem+json。</dd>
+    <section class="solution-hero-split" aria-labelledby="dev-sol-hero-heading">
+      <div class="product-hero-copy">
+        <h1 id="dev-sol-hero-heading">CI 发版后，<br />自动生成<span class="accent-cyan">受控直链</span></h1>
+        <p class="subpage-lead">
+          将动态短链、构建产物分发与一次性排障凭据接入工程流水线。基于 OpenAPI 3.1 规范，内建幂等键、强 ETag 乐观锁与最小作用域 API 密钥。
+        </p>
+        <div class="product-hero-actions">
+          <a href="/developers" class="lk-btn lk-btn-primary">
+            <span class="lk-btn-label">查看 API 快速开始</span>
+          </a>
+          <a href="/docs" class="lk-btn lk-btn-secondary">
+            <span class="lk-btn-label">阅读完整规范</span>
+          </a>
         </div>
-        <div class="subpage-kpi-item">
-          <dt>幂等键 + 强 ETag</dt>
-          <dd>写请求原生防重放，更新资源校验 If-Match 防止并发写入覆盖。</dd>
-        </div>
-        <div class="subpage-kpi-item">
-          <dt>细粒度密钥作用域</dt>
-          <dd>按需授予读写权限，支持密钥轮换、即时撤销与每分钟透明限流。</dd>
-        </div>
-      </dl>
-    </header>
+      </div>
 
-    <section class="subpage-block" aria-labelledby="dev-workflow-heading">
-      <div class="subpage-section-head">
-        <h2 id="dev-workflow-heading">三步接入工程自动化工作流</h2>
-        <p>覆盖 CI/CD 构建产物发布、安全凭据交接与业务系统动态短链调用。</p>
-      </div>
-      <div class="arch-rail arch-rail-3" data-lk-reveal>
-        <article class="arch-rail-cell">
-          <span class="arch-rail-tag lk-mono">步骤 01 · 产物分发</span>
-          <h3>自动发布安装包与固件直链</h3>
-          <p>在构建流水线末尾上传发行包或技术文档，完成 SHA-256 校验与安全检测后自动签发受控下载链接，随时可按版本号撤回旧版外链。</p>
-        </article>
-        <article class="arch-rail-cell">
-          <span class="arch-rail-tag lk-mono">步骤 02 · 安全交接</span>
-          <h3>通过 API 签发阅后即焚凭据</h3>
-          <p>为工单处理、测试环境开通或值班排障自动生成一次性密文链接，强制走防预取确认页，首次阅读后服务端原子销毁不留明文痕迹。</p>
-        </article>
-        <article class="arch-rail-cell">
-          <span class="arch-rail-tag lk-mono">步骤 03 · 稳定集成</span>
-          <h3>幂等重试与结构化错误处理</h3>
-          <p>每条响应携带唯一 X-Request-Id 与标准错误码，结合 Idempotency-Key 与 Retry-After 退避策略，轻松构建高可靠的业务短链集成。</p>
-        </article>
-      </div>
+      <aside class="dev-flow-blueprint" aria-label="CI 到受控分发架构流程">
+        <div class="ph-demo-head">
+          <span class="ph-demo-title">自动化发版链路示意</span>
+          <span class="lk-mono dev-flow-tag">OpenAPI 3.1</span>
+        </div>
+        <ol class="dev-flow-list">
+          <li class="dev-flow-step is-cobalt">
+            <span class="dev-flow-step-badge lk-mono">CI</span>
+            <div>
+              <strong>构建产物归档</strong>
+              <p>流水线完成后通过分片接口上传安装包，生成 SHA-256 校验摘要。</p>
+            </div>
+          </li>
+          <li class="dev-flow-step is-cyan">
+            <span class="dev-flow-step-badge lk-mono">POST</span>
+            <div>
+              <strong>签发受控短链与凭据</strong>
+              <p>携带 <code>Idempotency-Key</code> 调用资源接口，安全检测通过即对外放行。</p>
+            </div>
+          </li>
+          <li class="dev-flow-step is-indigo">
+            <span class="dev-flow-step-badge lk-mono">201</span>
+            <div>
+              <strong>可观测回溯与随时撤回</strong>
+              <p>响应附带 <code>X-Request-Id</code> 与强 <code>ETag</code>，发现异常版本随时撤销外链。</p>
+            </div>
+          </li>
+        </ol>
+      </aside>
     </section>
 
     <section class="open-section" aria-labelledby="dev-sample-heading" data-lk-reveal>
@@ -80,14 +82,13 @@ const quickCurlHtml = highlightCodeToHtml(quickCurlSnippet, "curl");
         <h2 id="dev-sample-heading">快速集成示例</h2>
         <p>示例使用脱敏占位符，正式接入时请在控制台签发最小作用域 API 密钥并通过环境变量注入。</p>
       </div>
-      <section class="dev-terminal">
+      <section class="dev-terminal dev-terminal-clean">
         <div class="dev-terminal-bar">
-          <span class="dev-terminal-dots" aria-hidden="true"><span></span><span></span><span></span></span>
           <span class="dev-terminal-method">POST</span>
           <span class="lk-mono dev-terminal-label">/api/v1/workspaces/&lt;WID&gt;/resources</span>
           <button type="button" class="dev-copy-btn" data-copy-code>复制</button>
         </div>
-        <pre class="dev-terminal-code"><code set:html={quickCurlHtml} /></pre>
+        <pre class="dev-terminal-code" tabIndex={0}><code set:html={quickCurlHtml} /></pre>
       </section>
     </section>
 
@@ -96,17 +97,17 @@ const quickCurlHtml = highlightCodeToHtml(quickCurlSnippet, "curl");
         <div class="spec-col">
           <h3 id="dev-contract-heading" class="spec-col-title">推荐密钥与安全实践</h3>
           <ul class="spec-list">
-            <li>为 CI 发布脚本与业务查询服务签发独立密钥，最小化分配 <code>resources.write</code> / <code>files.write</code> 等作用域。</li>
-            <li>Bearer 密钥与浏览器会话 Cookie 严格隔离，避免在前端浏览器代码中暴露服务端密钥。</li>
-            <li>写操作始终附带 UUID v4 格式的 <code>Idempotency-Key</code>，网络抖动重试不会重复创建资源。</li>
+            <li>为 CI 发布脚本与查询服务签发独立密钥，最小化分配 <code>resources.write</code> / <code>files.write</code> 作用域。</li>
+            <li>Bearer 密钥与浏览器会话 Cookie 严格互斥，严禁在前端代码中暴露服务端密钥。</li>
+            <li>写操作始终附带 UUID v4 格式的 <code>Idempotency-Key</code>，重试不会重复创建资源。</li>
           </ul>
         </div>
         <div class="spec-col">
           <h3 class="spec-col-title">并发控制与可观测性</h3>
           <ul class="spec-list">
-            <li>读取资源与域名返回的强 <code>ETag</code> 在更新时通过 <code>If-Match</code> 回传，杜绝并发覆盖。</li>
-            <li>列表接口采用稳定游标分页（<code>next_cursor</code>），大批量同步无偏移漏行风险。</li>
-            <li>按套餐提供 10 至 1,200 次/分钟空间级速率配额，限流时返回标准 <code>429</code> 与 <code>Retry-After</code>。</li>
+            <li>更新资源与域名时通过 <code>If-Match</code> 回传强 <code>ETag</code>，杜绝并发写入覆盖。</li>
+            <li>列表采用稳定游标分页（<code>next_cursor</code>），大批量同步无偏移漏行风险。</li>
+            <li>按套餐提供 10 至 1,200 次/分钟空间级速率配额，限流返回 <code>429</code> 与 <code>Retry-After</code>。</li>
           </ul>
         </div>
       </div>
@@ -115,7 +116,7 @@ const quickCurlHtml = highlightCodeToHtml(quickCurlSnippet, "curl");
     <section class="subpage-cta-band" aria-label="前往接口文档与控制台">
       <div class="subpage-cta-copy">
         <h2>阅读完整 API 规范或签发您的第一枚密钥</h2>
-        <p>查看鉴权、幂等、乐观锁与全量错误码对照表，数分钟完成首个接口调通。</p>
+        <p>查看鉴权、幂等、乐观锁与错误码对照表，数分钟完成首个接口调通。</p>
       </div>
       <div class="subpage-cta-actions">
         <a href="/docs" class="lk-btn lk-btn-primary">
@@ -133,7 +134,7 @@ const quickCurlHtml = highlightCodeToHtml(quickCurlSnippet, "curl");
         const code = btn.closest(".dev-terminal")?.querySelector("code")?.textContent ?? "";
         if (!code) return;
         const done = () => {
-          btn.textContent = "已复制 ✓";
+          btn.textContent = "已复制";
           btn.dataset.copied = "true";
           window.setTimeout(() => {
             btn.textContent = "复制";

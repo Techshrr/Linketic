@@ -1,149 +1,515 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
+import "../styles/changelog.css";
+import releasesData from "../../../../product/changelog/releases.json";
+import candidateData from "../../../../product/changelog/candidate.json";
 
-const RELEASES = [
-  {
-    version: "v1.2.8",
-    date: "2026-12-28",
-    label: "最新版本",
-    title: "注册激活、支付方式与状态监控优化",
-    items: [
-      "修复跨设备激活后注册页可能误报过期的问题，工单配置读取失败时暂停自动巡检。",
-      "法律文档预览与发布使用同一组已保存参数，修正部分模板的重复用词。",
-      "服务状态汇总与明细统一统计口径，区分存储配置与队列积压检查。",
-      "新增支付宝与微信支付支持，改进套餐选择在登录、注册与账号切换后的恢复流程。",
-      "完善个人数据导出文件的清理与失败重试；统一套餐卡片价格与按钮对齐。",
-    ],
-  },
-  {
-    version: "v1.2.1",
-    date: "2026-12-27",
-    title: "全站公告横幅与移动端导航优化",
-    items: [
-      "上线全站公告横幅与维护模式联动展示：管理员发布公告或进入维护状态后，顶部自动提示并动态调整导航栏间距。",
-      "精简页面卡片与分割层级，使短链、文件、文本与个人主页说明更清晰易读。",
-      "优化 390px 手机端首页工作台布局与导航抽屉，补全解决方案入口与暗色模式主题稳定性。",
-      "修复定价页切换月付与币种时的显示异常，优化法律中心排版。",
-    ],
-  },
-  {
-    version: "v1.2.0",
-    date: "2026-12-27",
-    title: "官网双栏预览工作台与短链接独立视图",
-    items: [
-      "官网上线双栏实时预览工作台、互动功能演示与场景网格，完善明暗双主题对比度。",
-      "控制台新增独立的「短链接」管理菜单，原资源列表更名为「全部资源」。",
-      "升级数据分析视图，支持全球与区域访问分布地图及底部明细栏。",
-      "调整登录、注册页面排版及短链接工具栏列宽。",
-    ],
-  },
-  {
-    version: "v1.1.9",
-    date: "2026-12-26",
-    title: "访问数据分析、品牌资产配置与 SEO 支持",
-    items: [
-      "统一官网、控制台、访客页与事务邮件的设计规范，支持明暗主题切换。",
-      "上线访问数据分析功能，覆盖工作空间与单资源维度，展示访问分布与近期动态。",
-      "支持上传浅色/深色主题品牌标识、站点图标与分享封面图，多端同步展示。",
-      "打通官网与控制台登录态同步，完善资源状态与操作审计的简体中文展示。",
-    ],
-  },
-  {
-    version: "v1.1.8",
-    date: "2026-12-25",
-    title: "第三方登录排版与操作反馈优化",
-    items: [
-      "登录与注册页的第三方快捷登录按钮调整为桌面单行等宽并排，窄屏自动单列。",
-      "控制台接入右上角轻量消息提示，保存、状态切换与异常反馈即时可见。",
-      "调整事务邮件模板为简洁单栏布局，改善主流邮箱客户端与深色模式可读性。",
-    ],
-  },
-  {
-    version: "v1.1.7",
-    date: "2026-12-23",
-    title: "实时服务状态页与主页编辑体验改进",
-    items: [
-      "上线实时服务状态页，展示核心服务组件延迟与平台分发域名运行状态。",
-      "优化文件分片直传链路与错误提示，提升大文件上传稳定性。",
-      "改进个人主页编辑器的宽屏适配与草稿自动保存，资源详情页补齐启停开关。",
-    ],
-  },
-  {
-    version: "v1.1.4",
-    date: "2026-12-20",
-    title: "个人数据自助导出与站长使用手册",
-    items: [
-      "上线个人数据自助导出流程：支持在控制台「隐私与注销」在线发起、查看进度并经二次核验后下载。",
-      "完善站长与团队使用文档，涵盖部署、域名绑定、安全配置与日常运维。",
-    ],
-  },
-  {
-    version: "v1.1.2",
-    date: "2026-12-16",
-    title: "工单中心、系统设置与安全校验强化",
-    items: [
-      "上线双端服务工单流转，支持提交问题、回复跟进与邮件进度同步。",
-      "升级全站二维码生成与本地解码核验，强化账号口令安全策略与弱口令提示。",
-      "完善法律中心正式版本快照发布与文件安全扫描机制。",
-    ],
-  },
-  {
-    version: "v1.0.0",
-    date: "2026-12-01",
-    title: "基础平台上线与多租户协作",
-    items: [
-      "短网址与二维码：支持自定义别名、访问密码、过期时间、改目标不换码与审核保护。",
-      "受控文件分发：私有对象存储分片直传、安全扫描与公开外链独立启停。",
-      "文本与阅后即焚：支持纯文本、Markdown 与 JSON 校验，单次主动确认消费销毁。",
-      "创作者个人主页：草稿与线上版本隔离，双套可发布主题与自有域名根路径绑定。",
-      "团队协作与安全：支持四种成员角色、双重验证、自有域名验证、操作审计与免登录举报通道。",
-    ],
-  },
-] as const;
+type ChangeCategory = "新增" | "优化" | "修复";
+type ReleaseChannel = "正式版" | "预发布";
+
+interface ChangeItem {
+  type: ChangeCategory;
+  text: string;
+}
+
+interface ReleaseRecord {
+  version: string;
+  published_at: string;
+  date: string;
+  channel: ReleaseChannel;
+  prerelease: boolean;
+  title: string;
+  changes: ChangeItem[];
+  source_ref: string;
+  tag_commit?: string;
+}
+
+interface CandidateRecord {
+  version: string;
+  channel: ReleaseChannel;
+  prerelease: boolean;
+  status: "candidate";
+  date: string | null;
+  published_at: string | null;
+  title: string;
+  summary: string;
+  changes: ChangeItem[];
+}
+
+const CATEGORY_ORDER: readonly ChangeCategory[] = ["新增", "优化", "修复"];
+
+function parseSemver(version: string) {
+  const m = version.trim().match(/^v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/);
+  if (!m) return null;
+  return {
+    major: Number.parseInt(m[1]!, 10),
+    minor: Number.parseInt(m[2]!, 10),
+    patch: Number.parseInt(m[3]!, 10),
+    pre: m[4] ? m[4].split(".") : [],
+  };
+}
+
+function compareSemverDesc(a: string, b: string): number {
+  const pa = parseSemver(a);
+  const pb = parseSemver(b);
+  if (!pa || !pb) return 0;
+  if (pa.major !== pb.major) return pb.major - pa.major;
+  if (pa.minor !== pb.minor) return pb.minor - pa.minor;
+  if (pa.patch !== pb.patch) return pb.patch - pa.patch;
+  if (pa.pre.length === 0 && pb.pre.length === 0) return 0;
+  if (pa.pre.length === 0) return -1;
+  if (pb.pre.length === 0) return 1;
+  const len = Math.max(pa.pre.length, pb.pre.length);
+  for (let i = 0; i < len; i += 1) {
+    const ai = pa.pre[i];
+    const bi = pb.pre[i];
+    if (ai === undefined) return 1;
+    if (bi === undefined) return -1;
+    if (ai !== bi) return ai < bi ? 1 : -1;
+  }
+  return 0;
+}
+
+function sortReleasesDesc(list: ReleaseRecord[]): ReleaseRecord[] {
+  return [...list].sort((a, b) => {
+    const diff = Date.parse(b.published_at) - Date.parse(a.published_at);
+    return diff !== 0 ? diff : compareSemverDesc(a.version, b.version);
+  });
+}
+
+function groupChanges(changes: ChangeItem[]) {
+  return CATEGORY_ORDER.map((category) => ({
+    type: category,
+    items: changes.filter((c) => c.type === category).map((c) => c.text),
+  })).filter((g) => g.items.length > 0);
+}
+
+function categoryClass(type: ChangeCategory): string {
+  if (type === "新增") return "cl-cat cl-cat-new";
+  if (type === "优化") return "cl-cat cl-cat-opt";
+  return "cl-cat cl-cat-fix";
+}
+
+const releases = sortReleasesDesc(releasesData.releases as ReleaseRecord[]);
+const stableReleases = releases.filter((r) => r.channel === "正式版" && !r.prerelease);
+const prereleaseCount = releases.length - stableReleases.length;
+const latestStableVersion = stableReleases[0]?.version ?? null;
+const latestDisplayDate = stableReleases[0]?.date ?? "";
+
+const rawCandidate = candidateData as CandidateRecord | null;
+const activeCandidate =
+  rawCandidate &&
+  rawCandidate.status === "candidate" &&
+  !releases.some((r) => r.version === rawCandidate.version)
+    ? rawCandidate
+    : null;
+
+// 右侧 SVG 里程碑折线严格从真实正式版数据推导（提取最近最多 4 个次版本系列）
+const minorBuckets = new Map<string, { label: string; latestPatch: string; date: string; count: number }>();
+for (const rel of stableReleases) {
+  const parsed = parseSemver(rel.version);
+  if (!parsed) continue;
+  const key = `v${parsed.major}.${parsed.minor}`;
+  const existing = minorBuckets.get(key);
+  if (!existing) {
+    minorBuckets.set(key, {
+      label: key,
+      latestPatch: rel.version,
+      date: rel.date.slice(5),
+      count: 1,
+    });
+  } else {
+    existing.count += 1;
+  }
+}
+
+const milestoneSeries = Array.from(minorBuckets.values()).slice(0, 4).reverse();
+const nodeCoords = milestoneSeries.map((item, idx, arr) => {
+  const span = Math.max(1, arr.length - 1);
+  const x = Math.round(70 + (idx / span) * 320);
+  const y = Math.round(166 - (idx / span) * 96);
+  return { ...item, x, y, isLatest: idx === arr.length - 1 };
+});
+
+const tracePath = nodeCoords.reduce((acc, pt, idx) => {
+  if (idx === 0) return `M0 ${pt.y} H${pt.x}`;
+  const prev = nodeCoords[idx - 1]!;
+  const midX = Math.round((prev.x + pt.x) / 2);
+  return `${acc} C${midX} ${prev.y} ${midX} ${pt.y} ${pt.x} ${pt.y}`;
+}, "") + (nodeCoords.length > 0 ? ` H480` : "M0 120 H480");
 ---
 
 <BaseLayout
   title="更新日志 · Linketic"
-  description="了解 Linketic 最新产品功能更新、视觉体验改进与安全能力演进。"
-  keywords="Linketic 更新日志,产品更新,功能演进,版本记录"
+  description="查看 Linketic 历次版本发布记录中的新功能、体验改进与问题修复，支持分类筛选、关键词搜索与版本直链。"
+  keywords="Linketic 更新日志,版本发布记录,新功能,优化,修复"
   breadcrumbs={[
     { name: "首页", path: "/" },
     { name: "更新日志", path: "/changelog" },
   ]}
 >
-  <div class="site-container page-wide subpage-flow changelog-container">
-    <header class="subpage-hero subpage-hero-compact">
-      <h1>更新日志</h1>
-      <p class="subpage-lead">
-        按发布时间线持续记录 Linketic 面向个人与团队的产品能力演进、体验细节打磨与安全体系强化。
-      </p>
+  <div class="cl-page" id="cl-top">
+    <header class="cl-hero">
+      <div class="site-container cl-hero-inner">
+        <div class="cl-hero-lead">
+          <h1 class="cl-hero-title">
+            更新<span class="cl-hero-title-accent">日志</span>
+          </h1>
+          <p class="cl-hero-desc">查看新功能、体验改进与问题修复。</p>
+          <p class="cl-hero-meta">
+            <span><strong>{stableReleases.length}</strong> 个正式版</span>
+            <span class="cl-hero-meta-sep" aria-hidden="true"></span>
+            <span><strong>{prereleaseCount}</strong> 个预发布</span>
+            {latestDisplayDate ? (
+              <>
+                <span class="cl-hero-meta-sep" aria-hidden="true"></span>
+                <span>最新记录 {latestDisplayDate}（北京时间）</span>
+              </>
+            ) : null}
+          </p>
+        </div>
+
+        {nodeCoords.length > 0 ? (
+          <div class="cl-hero-art" aria-hidden="true">
+            <svg viewBox="0 0 480 216" fill="none">
+              <defs>
+                <pattern id="cl-dots" width="16" height="16" patternUnits="userSpaceOnUse">
+                  <circle cx="2" cy="2" r="1" fill="var(--cl-wire)" opacity="0.55" />
+                </pattern>
+              </defs>
+              <rect width="480" height="216" fill="url(#cl-dots)" opacity="0.6" />
+              <path class="cl-art-wire" d="M0 192 H120 C210 192 200 132 296 132 H480" />
+              <path class="cl-art-wire" d="M18 112 H150 C226 112 224 156 300 156 H480" />
+              <path class="cl-art-trace" d={tracePath} />
+              {nodeCoords.map((node) => (
+                <g>
+                  {node.isLatest ? (
+                    <circle class="cl-art-node-latest-halo" cx={node.x} cy={node.y} r="17" />
+                  ) : null}
+                  <circle
+                    class={node.isLatest ? "cl-art-node-latest" : "cl-art-node"}
+                    cx={node.x}
+                    cy={node.y}
+                    r={node.isLatest ? "7.5" : "5.5"}
+                  />
+                  <text class="cl-art-label" x={node.x} y={node.y - 18} text-anchor="middle">
+                    {node.label}
+                  </text>
+                  <text class="cl-art-sub" x={node.x} y={node.y + 24} text-anchor="middle">
+                    {node.count} 版
+                  </text>
+                </g>
+              ))}
+            </svg>
+          </div>
+        ) : null}
+      </div>
     </header>
 
-    <div class="changelog-timeline" aria-label="版本发布时间线">
-      {RELEASES.map((rel, idx) => (
-        <article class="changelog-entry" data-lk-reveal={idx >= 2 ? "" : undefined}>
-          <div class="changelog-rail">
-            <div class="changelog-rail-sticky">
-              <div class="changelog-version-row">
-                <span class="changelog-version lk-mono">{rel.version}</span>
-                {"label" in rel && rel.label ? (
-                  <span class="site-tag site-tag-brand">{rel.label}</span>
-                ) : null}
-              </div>
-              <time class="changelog-date lk-mono" datetime={rel.date}>{rel.date}</time>
+    <div class="site-container cl-main-wrap">
+      {activeCandidate ? (
+        <details class="cl-candidate" id={`candidate-${activeCandidate.version}`} open>
+          <summary class="cl-candidate-summary">
+            <div class="cl-candidate-head">
+              <span class="cl-candidate-ver">{activeCandidate.version}</span>
+              <span class="cl-badge cl-badge-candidate">候选预览 · 尚未发布</span>
+              <span class="cl-candidate-title">{activeCandidate.title}</span>
             </div>
+            <span class="cl-candidate-toggle">
+              <span class="cl-candidate-toggle-open">收起</span>
+              <span class="cl-candidate-toggle-closed">展开</span>
+            </span>
+          </summary>
+          <div class="cl-candidate-body">
+            <p class="cl-candidate-note">
+              {activeCandidate.summary} 此区块独立于下方已发布历史，不计入正式版数量，也不会显示为最新正式版。
+            </p>
+            {groupChanges(activeCandidate.changes).map((group) => (
+              <div class="cl-group" data-type={group.type}>
+                <span class={categoryClass(group.type)}>{group.type}</span>
+                <ul class="cl-group-list">
+                  {group.items.map((text) => (
+                    <li>{text}</li>
+                  ))}
+                </ul>
+              </div>
+            ))}
           </div>
+        </details>
+      ) : null}
 
-          <div class="changelog-content">
-            <h2 class="changelog-title">{rel.title}</h2>
-            <ul class="changelog-points">
-              {rel.items.map((item) => (
-                <li>{item}</li>
-              ))}
-            </ul>
-          </div>
-        </article>
-      ))}
+      <p class="cl-noscript-note">
+        当前浏览器未启用脚本，已为您直接展开全部正式版与预发布版本记录（按北京时间显示）。
+      </p>
+
+      <div class="cl-bar" role="region" aria-label="筛选与搜索更新日志">
+        <div class="cl-filters" role="group" aria-label="更新类别">
+          <button type="button" class="cl-filter-btn" data-cl-filter="全部" aria-pressed="true">全部</button>
+          <button type="button" class="cl-filter-btn" data-cl-filter="新增" aria-pressed="false">新增</button>
+          <button type="button" class="cl-filter-btn" data-cl-filter="优化" aria-pressed="false">优化</button>
+          <button type="button" class="cl-filter-btn" data-cl-filter="修复" aria-pressed="false">修复</button>
+          <span class="cl-indicator" aria-hidden="true"></span>
+        </div>
+
+        <div class="cl-tools">
+          <output class="cl-count" id="cl-count" aria-live="polite">
+            {stableReleases.length} 个正式版
+          </output>
+          <label class="cl-picker">
+            <span id="cl-channel-label" aria-hidden="true">正式版</span>
+            <select id="cl-channel" aria-label="发布范围">
+              <option value="正式版" selected>正式版</option>
+              <option value="预发布">预发布</option>
+              <option value="全部版本">全部版本</option>
+            </select>
+          </label>
+          <input
+            id="cl-search"
+            class="cl-search"
+            type="search"
+            placeholder="搜索版本或功能"
+            aria-label="搜索版本或功能"
+            autocomplete="off"
+          />
+          <button type="button" class="cl-reset-btn" id="cl-reset-inline" hidden>
+            清除筛选
+          </button>
+        </div>
+      </div>
+
+      <section class="cl-results" id="cl-results" aria-label="已发布版本时间线">
+        {releases.map((rel) => {
+          const isLatest = rel.version === latestStableVersion;
+          const groups = groupChanges(rel.changes);
+          return (
+            <article
+              id={rel.version}
+              class="cl-entry"
+              data-channel={rel.channel}
+              data-latest={isLatest ? "true" : undefined}
+            >
+              <aside class="cl-entry-rail">
+                <div class="cl-version-row">
+                  <a href={`#${rel.version}`} class="cl-version">{rel.version}</a>
+                  {isLatest ? (
+                    <span class="cl-badge cl-badge-latest">最新正式版</span>
+                  ) : null}
+                  {rel.prerelease ? (
+                    <span class="cl-badge cl-badge-pre">预发布</span>
+                  ) : null}
+                </div>
+                <time class="cl-date" datetime={rel.published_at} title={`UTC 时间：${rel.published_at}`}>
+                  {rel.date}
+                </time>
+              </aside>
+
+              <div class="cl-entry-body">
+                <h2 class="cl-entry-title">
+                  <a href={`#${rel.version}`}>{rel.title}</a>
+                </h2>
+                {groups.map((group) => (
+                  <div class="cl-group" data-type={group.type}>
+                    <span class={categoryClass(group.type)}>{group.type}</span>
+                    <ul class="cl-group-list">
+                      {group.items.map((text) => (
+                        <li>{text}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+                <div class="cl-entry-actions">
+                  <button
+                    type="button"
+                    class="cl-permalink-btn"
+                    data-copy-anchor={rel.version}
+                    aria-label={`复制 ${rel.version} 站内直链`}
+                  >
+                    复制版本直链
+                  </button>
+                </div>
+              </div>
+            </article>
+          );
+        })}
+      </section>
+
+      <div class="cl-empty" id="cl-empty" hidden>
+        <p>没有符合当前筛选条件的版本记录。</p>
+        <button type="button" class="cl-reset-btn" id="cl-reset-empty">清除筛选</button>
+      </div>
+
+      <footer class="cl-footnote">
+        <span>以上为版本发布记录（按北京时间展示），不等同于具体站点的生产上线时间。</span>
+        <a href="#cl-top">回到顶部 ↑</a>
+      </footer>
     </div>
   </div>
+
+  <script is:inline>
+    (function () {
+      document.documentElement.classList.add("cl-js-ready");
+      var filterButtons = Array.prototype.slice.call(document.querySelectorAll("[data-cl-filter]"));
+      var indicator = document.querySelector(".cl-indicator");
+      var channelSelect = document.getElementById("cl-channel");
+      var channelLabel = document.getElementById("cl-channel-label");
+      var searchInput = document.getElementById("cl-search");
+      var countOutput = document.getElementById("cl-count");
+      var resetInline = document.getElementById("cl-reset-inline");
+      var resetEmpty = document.getElementById("cl-reset-empty");
+      var emptyBox = document.getElementById("cl-empty");
+      var articles = Array.prototype.slice.call(document.querySelectorAll("#cl-results .cl-entry"));
+
+      if (!channelSelect || !searchInput || !countOutput || articles.length === 0) return;
+
+      var activeCategory = "全部";
+
+      function moveIndicator() {
+        if (!indicator) return;
+        var activeBtn = filterButtons.find(function (btn) {
+          return btn.getAttribute("data-cl-filter") === activeCategory;
+        });
+        if (!activeBtn) return;
+        indicator.style.width = activeBtn.offsetWidth + "px";
+        indicator.style.transform = "translateX(" + activeBtn.offsetLeft + "px)";
+      }
+
+      function applyFilters() {
+        var channelVal = channelSelect.value;
+        var term = searchInput.value.toLowerCase().trim();
+        var visibleCount = 0;
+
+        if (channelLabel) channelLabel.textContent = channelVal;
+
+        filterButtons.forEach(function (btn) {
+          var isSelected = btn.getAttribute("data-cl-filter") === activeCategory;
+          btn.setAttribute("aria-pressed", isSelected ? "true" : "false");
+        });
+        moveIndicator();
+
+        articles.forEach(function (article) {
+          var entryChannel = article.getAttribute("data-channel") || "";
+          var channelMatched = channelVal === "全部版本" || entryChannel === channelVal;
+          var headerMatched = false;
+
+          if (term === "") {
+            headerMatched = true;
+          } else {
+            var metaNodes = article.querySelectorAll(".cl-version, .cl-entry-title, .cl-date");
+            for (var i = 0; i < metaNodes.length; i += 1) {
+              if ((metaNodes[i].textContent || "").toLowerCase().indexOf(term) !== -1) {
+                headerMatched = true;
+                break;
+              }
+            }
+          }
+
+          var anyGroupVisible = false;
+          var groups = article.querySelectorAll(".cl-group");
+          for (var g = 0; g < groups.length; g += 1) {
+            var group = groups[g];
+            var groupType = group.getAttribute("data-type") || "";
+            var categoryMatched = activeCategory === "全部" || activeCategory === groupType;
+            var items = group.querySelectorAll("li");
+            var anyItemMatched = false;
+
+            for (var j = 0; j < items.length; j += 1) {
+              var li = items[j];
+              var itemMatched =
+                headerMatched || (li.textContent || "").toLowerCase().indexOf(term) !== -1;
+              li.hidden = !itemMatched;
+              if (itemMatched) anyItemMatched = true;
+            }
+
+            var showGroup = categoryMatched && anyItemMatched;
+            group.hidden = !showGroup;
+            if (showGroup) anyGroupVisible = true;
+          }
+
+          var showArticle = channelMatched && anyGroupVisible;
+          article.hidden = !showArticle;
+          if (showArticle) visibleCount += 1;
+        });
+
+        var unit = channelVal === "正式版" ? "个正式版" : channelVal === "预发布" ? "个预发布" : "个版本";
+        countOutput.textContent = term || activeCategory !== "全部"
+          ? "匹配 " + visibleCount + " " + unit
+          : visibleCount + " " + unit;
+
+        if (emptyBox) emptyBox.hidden = visibleCount !== 0;
+        if (resetInline) {
+          var isDirty = activeCategory !== "全部" || term !== "" || channelVal !== "正式版";
+          resetInline.hidden = !isDirty;
+        }
+      }
+
+      function clearFilters(focusSearch) {
+        activeCategory = "全部";
+        searchInput.value = "";
+        channelSelect.value = "正式版";
+        applyFilters();
+        if (focusSearch) searchInput.focus();
+      }
+
+      function locateHash() {
+        var raw = (window.location.hash || "").replace(/^#/, "");
+        if (!raw) return;
+        var decoded = raw;
+        try {
+          decoded = decodeURIComponent(raw);
+        } catch (e) {}
+        var target = document.getElementById(decoded);
+        if (!target || !target.classList.contains("cl-entry")) return;
+        var targetChannel = target.getAttribute("data-channel") || "正式版";
+        if (target.hidden || (channelSelect.value !== "全部版本" && channelSelect.value !== targetChannel)) {
+          activeCategory = "全部";
+          searchInput.value = "";
+          channelSelect.value = targetChannel;
+          applyFilters();
+        }
+        var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        target.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+      }
+
+      filterButtons.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          activeCategory = btn.getAttribute("data-cl-filter") || "全部";
+          applyFilters();
+        });
+      });
+
+      channelSelect.addEventListener("change", applyFilters);
+      searchInput.addEventListener("input", applyFilters);
+      if (resetInline) resetInline.addEventListener("click", function () { clearFilters(true); });
+      if (resetEmpty) resetEmpty.addEventListener("click", function () { clearFilters(true); });
+      window.addEventListener("resize", moveIndicator, { passive: true });
+      window.addEventListener("hashchange", locateHash);
+
+      document.addEventListener("click", function (ev) {
+        var btn = ev.target && ev.target.closest ? ev.target.closest("[data-copy-anchor]") : null;
+        if (!btn) return;
+        var ver = btn.getAttribute("data-copy-anchor");
+        if (!ver) return;
+        var url = window.location.origin + window.location.pathname + "#" + encodeURIComponent(ver);
+        var markCopied = function (ok) {
+          btn.setAttribute("data-copied", ok ? "true" : "false");
+          btn.textContent = ok ? "已复制链接" : "复制失败，请手动复制地址栏";
+          window.setTimeout(function () {
+            btn.removeAttribute("data-copied");
+            btn.textContent = "复制版本直链";
+          }, 2200);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(url).then(
+            function () { markCopied(true); },
+            function () { markCopied(false); },
+          );
+        } else {
+          markCopied(false);
+        }
+      });
+
+      applyFilters();
+      locateHash();
+    })();
+  </script>
 </BaseLayout>

@@ -14,6 +14,7 @@ import {
   type IconName,
 } from "@linketic/ui";
 import { useAuth } from "../lib/auth";
+import { dismissMfaNudge, isMfaNudgeDismissed } from "../lib/mfaNudge";
 import { listNotifications } from "../lib/apiM2";
 import { useScope } from "../lib/scope";
 import { formatRoleLabel } from "../lib/resourceStatus";
@@ -205,28 +206,13 @@ export function AccountSubtabs() {
   );
 }
 
-const MFA_NUDGE_DISMISS_KEY = "lk_mfa_nudge_dismissed_until";
-const MFA_NUDGE_DISMISS_MS = 7 * 86400 * 1000;
-
-function readMfaNudgeDismissed(): boolean {
-  if (typeof window === "undefined") return false;
-  try {
-    const raw = window.localStorage.getItem(MFA_NUDGE_DISMISS_KEY);
-    if (!raw) return false;
-    const until = Number(raw);
-    return Number.isFinite(until) && until > Date.now();
-  } catch {
-    return false;
-  }
-}
-
 /** 面向未启用两步验证（TOTP）的正常活跃用户的单行克制安全提醒条 */
 function MfaSecurityNudge({ pathname }: { pathname: string }) {
   const { user } = useAuth();
-  const [dismissed, setDismissed] = useState<boolean>(() => readMfaNudgeDismissed());
+  const [dismissed, setDismissed] = useState<boolean>(() => isMfaNudgeDismissed(user?.id));
 
   useEffect(() => {
-    setDismissed(readMfaNudgeDismissed());
+    setDismissed(isMfaNudgeDismissed(user?.id));
   }, [pathname, user?.id, user?.mfa]);
 
   if (
@@ -240,15 +226,8 @@ function MfaSecurityNudge({ pathname }: { pathname: string }) {
   }
 
   const handleDismiss = () => {
+    dismissMfaNudge(user.id);
     setDismissed(true);
-    try {
-      window.localStorage.setItem(
-        MFA_NUDGE_DISMISS_KEY,
-        String(Date.now() + MFA_NUDGE_DISMISS_MS),
-      );
-    } catch {
-      // 忽略隐私模式存储异常
-    }
   };
 
   return (

@@ -1,5 +1,6 @@
 ---
 import BaseLayout from "../../layouts/BaseLayout.astro";
+import { TeamHandoverDemo } from "../../components/TeamHandoverDemo";
 
 const explicitAppOrigin = (import.meta.env.PUBLIC_APP_ORIGIN || "").trim();
 const appOrigin = (explicitAppOrigin || (import.meta.env.DEV ? "http://127.0.0.1:5173" : "")).replace(/\/$/, "");
@@ -22,73 +23,45 @@ const registerHref = `${appOrigin}/register`;
       <a href="/solutions/creators" class="page-subnav-link">创作者</a>
     </nav>
 
-    <header class="subpage-hero">
-      <h1>团队协作与品牌营销投放</h1>
-      <p class="subpage-lead">
-        让市场、增长、品牌与法务在同一工作空间内协同管理全部对外短链、动态二维码与客户资料包。所有资产归属团队空间而非个人账号，人员流动零资产断档。
-      </p>
-      <dl class="subpage-kpi-rail" aria-label="团队协作核心指标">
-        <div class="subpage-kpi-item">
-          <dt>4 类精细权限角色</dt>
-          <dd>所有者、管理员、成员与只读职责分明，杜绝越权删改与误发。</dd>
+    <section class="solution-hero-split" aria-labelledby="teams-hero-heading">
+      <div class="product-hero-copy">
+        <h1 id="teams-hero-heading">同事交接，<br />发出去的链接<span class="accent-cobalt">照常用</span></h1>
+        <p class="subpage-lead">
+          所有短链、二维码、客户资料包与品牌域名均沉淀在团队工作空间内。人员调整时一键移出成员，旧会话与个人密钥即时失效，对外业务零中断。
+        </p>
+        <div class="product-hero-actions">
+          <a href={registerHref} data-app-path="/register" data-auth-cta data-authed-label="进入控制台" class="lk-btn lk-btn-primary">
+            <span class="lk-btn-label">创建团队空间</span>
+          </a>
+          <a href="/pricing" class="lk-btn lk-btn-secondary">
+            <span class="lk-btn-label">对比席位与配额</span>
+          </a>
         </div>
-        <div class="subpage-kpi-item">
-          <dt>独立品牌域名 + HTTPS</dt>
-          <dd>仅需添加 TXT 与 CNAME 两条记录，自动签发证书并持续跟踪续期。</dd>
-        </div>
-        <div class="subpage-kpi-item">
-          <dt>最长 3 年操作审计</dt>
-          <dd>改目标、撤外链、成员调权与域名变动全程留痕，随时可查可导出。</dd>
-        </div>
-      </dl>
-    </header>
+      </div>
 
-    <section class="subpage-block" aria-labelledby="teams-workflow-heading">
-      <div class="subpage-section-head">
-        <h2 id="teams-workflow-heading">三步建立规范化的团队分发秩序</h2>
-        <p>从域名接入到日常投放与离职交接，用标准流程替代散落表格与个人账号托管。</p>
-      </div>
-      <div class="arch-rail arch-rail-3" data-lk-reveal>
-        <article class="arch-rail-cell">
-          <span class="arch-rail-tag lk-mono">步骤 01 · 品牌与目录</span>
-          <h3>绑定品牌短域名并划分目录</h3>
-          <p>按向导接入独立子域名（如 go.yourbrand.com），零改动官网与企业邮箱；按季度、产品线或投放渠道建立目录结构，告别混乱无序的链接表。</p>
-        </article>
-        <article class="arch-rail-cell">
-          <span class="arch-rail-tag lk-mono">步骤 02 · 统一发布</span>
-          <h3>批量投放动态短链与核验二维码</h3>
-          <p>生成带渠道标识的品牌短链与高清可扫二维码，配置活动时间窗与到期备用页；大促换场直接修改落地页目标，线下物料零重印返工。</p>
-        </article>
-        <article class="arch-rail-cell">
-          <span class="arch-rail-tag lk-mono">步骤 03 · 授权与交接</span>
-          <h3>精细角色管控与人员无忧交接</h3>
-          <p>向数据或管理层开放只读席位查阅趋势与 CSV 报表；成员离职移出后旧会话与个人密钥即时失效，历史链接、文件与品牌域名零中断留存。</p>
-        </article>
-      </div>
+      <TeamHandoverDemo client:load />
     </section>
 
     <section class="subpage-block" aria-labelledby="teams-blueprint-heading">
       <div class="subpage-section-head">
-        <h2 id="teams-blueprint-heading">推荐团队配置蓝图与业务收益</h2>
-        <p>结合专业版与商业版的空间席位、自定义域名与审计留存能力，直接对标高频运营需求。</p>
+        <h2 id="teams-blueprint-heading">从域名接入到复盘的协作蓝图</h2>
+        <p>用清晰的空间规范取代散落表格与个人账号托管，让市场、法务与数据团队各司其职。</p>
       </div>
       <div class="spec-split" data-lk-reveal>
         <div class="spec-col">
           <h3 class="spec-col-title">推荐空间配置</h3>
           <ul class="spec-list">
-            <li><strong>主投放域名</strong>：绑定品牌专属短域名（如 <code>go.yourbrand.com</code>），自动启用 TLS 1.3 加密访问。</li>
-            <li><strong>资产目录规范</strong>：按「年份 / 活动 / 渠道」建目录并统一设置到期备用引导页，杜绝投放死链。</li>
-            <li><strong>客户交付区</strong>：对外提案与产品手册统一通过受控文件分发，配置下载密码并在结项后撤回外链。</li>
-            <li><strong>角色职责切分</strong>：市场主管任管理员管理域名与成员，执行同事任成员投放，数据分析师任只读查看报表。</li>
+            <li><strong>主投放域名</strong>：添加 TXT 与 CNAME 两条记录接入 <code>go.yourbrand.com</code>，自动签发 TLS 1.3 证书。</li>
+            <li><strong>资产目录规范</strong>：按「年份 / 活动 / 渠道」建目录并统一设置到期备用页，告别失效死链。</li>
+            <li><strong>客户交付区</strong>：对外方案与手册统一走受控文件外链，设置密码并在结项后随时撤回。</li>
           </ul>
         </div>
         <div class="spec-col">
-          <h3 class="spec-col-title">可衡量的协作收益</h3>
+          <h3 class="spec-col-title">可衡量的治理保障</h3>
           <ul class="spec-list">
-            <li><strong>零印刷返工成本</strong>：线下易拉宝、商品包装与展会折页统一采用动态二维码，落地页改版即时生效。</li>
-            <li><strong>可信品牌点击率</strong>：对外全链展示自有品牌域名而非第三方陌生短链，降低用户与社交平台风控顾虑。</li>
-            <li><strong>清晰的渠道归因</strong>：过滤无效爬虫后的真实点击统计，支持长达 1 年至 3 年回溯与 CSV 导出复盘。</li>
-            <li><strong>可控预算与合规</strong>：配额按月透明核算，超额自动暂停不产生计划外费用；降级绝不擅自删除历史资产。</li>
+            <li><strong>最长 3 年操作审计</strong>：创建、改目标、停用外链、域名变更与成员调权全程留痕可查。</li>
+            <li><strong>真实渠道归因</strong>：自动过滤常见爬虫流量，支持按时间段与渠道导出 CSV 复盘报表。</li>
+            <li><strong>预算透明可控</strong>：配额按 UTC 自然月核算，超额自动停发无未授权扣款，降级不删档。</li>
           </ul>
         </div>
       </div>
@@ -97,7 +70,7 @@ const registerHref = `${appOrigin}/register`;
     <section class="subpage-cta-band" aria-label="创建团队空间">
       <div class="subpage-cta-copy">
         <h2>为您的团队建立统一的品牌分发空间</h2>
-        <p>免费注册即刻体验工作空间与角色分工，按团队规模灵活升级专业版或商业版。</p>
+        <p>免费注册即可体验工作空间与四角色分工，按团队规模平滑升级专业版或商业版。</p>
       </div>
       <div class="subpage-cta-actions">
         <a href={registerHref} data-app-path="/register" data-auth-cta data-authed-label="进入控制台" class="lk-btn lk-btn-primary">

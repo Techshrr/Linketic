@@ -1,0 +1,546 @@
+{
+  "schema_version": 1,
+  "timezone": "Asia/Shanghai",
+  "releases": [
+    {
+      "version": "v1.5.0",
+      "published_at": "2026-12-29T20:33:05Z",
+      "date": "2026-12-30",
+      "channel": "正式版",
+      "prerelease": false,
+      "title": "Google 一键登录与代码高亮",
+      "changes": [
+        {
+          "type": "新增",
+          "text": "在支持的浏览器中，站点启用 Google One Tap 后，访客可以直接从首页登录。"
+        },
+        {
+          "type": "新增",
+          "text": "官网文档和控制台的 API 示例支持语法高亮，复制后会显示结果。"
+        },
+        {
+          "type": "新增",
+          "text": "未开启两步验证时，控制台会显示安全提醒，可选择七天内不再提示。"
+        },
+        {
+          "type": "优化",
+          "text": "身份核验只展示账号可用的验证方式。已启用两步验证时，优先显示六位动态口令。"
+        },
+        {
+          "type": "优化",
+          "text": "登录、注册和找回密码页改用通栏页眉，验证码的加载和重试提示更统一。"
+        }
+      ],
+      "source_ref": "release:v1.5.0",
+      "tag_commit": "fd18116"
+    },
+    {
+      "version": "v1.4.0",
+      "published_at": "2026-12-29T18:57:13Z",
+      "date": "2026-12-30",
+      "channel": "正式版",
+      "prerelease": false,
+      "title": "品牌标识加载更平稳，邮件更易读",
+      "changes": [
+        {
+          "type": "修复",
+          "text": "使用自定义标识时，减少页面刚打开时默认标识一闪而过的情况。"
+        },
+        {
+          "type": "优化",
+          "text": "服务状态页简化分组，加载占位与实际内容对齐。"
+        },
+        {
+          "type": "优化",
+          "text": "调整 49 套通知邮件的字号、间距和操作入口。"
+        }
+      ],
+      "source_ref": "release:v1.4.0",
+      "tag_commit": "e336767"
+    },
+    {
+      "version": "v1.3.3",
+      "published_at": "2026-12-29T12:52:51Z",
+      "date": "2026-12-29",
+      "channel": "正式版",
+      "prerelease": false,
+      "title": "登录验证不再一直等待",
+      "changes": [
+        {
+          "type": "修复",
+          "text": "修正极验组件偶尔停在加载中、Google 一键登录初始化不稳定的问题。"
+        },
+        {
+          "type": "优化",
+          "text": "减少整屏动画和扫光效果，调整桌面与手机上的验证控件。"
+        },
+        {
+          "type": "优化",
+          "text": "邮件按业务类别显示通知内容，移除容易出现兼容问题的装饰。"
+        }
+      ],
+      "source_ref": "release:v1.3.3",
+      "tag_commit": "931c2e5"
+    },
+    {
+      "version": "v1.3.2",
+      "published_at": "2026-12-29T09:11:54Z",
+      "date": "2026-12-29",
+      "channel": "正式版",
+      "prerelease": false,
+      "title": "验证码重试、后台重新登录与退款记录",
+      "changes": [
+        {
+          "type": "修复",
+          "text": "验证码加载失败后可重新尝试。单独关闭登录验证时，注册和找回密码仍按各自设置显示。"
+        },
+        {
+          "type": "修复",
+          "text": "管理员退出后再次登录，减少因旧验证状态而被拒绝的情况。"
+        },
+        {
+          "type": "新增",
+          "text": "退款记录可区分原路退回和退到账户余额。"
+        }
+      ],
+      "source_ref": "release:v1.3.2",
+      "tag_commit": "fb0ee84"
+    },
+    {
+      "version": "v1.3.1",
+      "published_at": "2026-12-28T21:56:28Z",
+      "date": "2026-12-29",
+      "channel": "正式版",
+      "prerelease": false,
+      "title": "活动有了独立入口，退款按支付来源处理",
+      "changes": [
+        {
+          "type": "新增",
+          "text": "每个活动都有独立页面，支持在活动内切换币种和付费周期查看优惠。"
+        },
+        {
+          "type": "优化",
+          "text": "关闭活动时一并撤下官网导航入口。"
+        },
+        {
+          "type": "修复",
+          "text": "纠正充值和余额支付的退款去向，避免重复入账。"
+        }
+      ],
+      "source_ref": "release:v1.3.1",
+      "tag_commit": "ee0c899"
+    },
+    {
+      "version": "v1.3.0",
+      "published_at": "2026-12-28T21:10:19Z",
+      "date": "2026-12-29",
+      "channel": "正式版",
+      "prerelease": false,
+      "title": "双币余额、账单管理和服务状态历史",
+      "changes": [
+        {
+          "type": "新增",
+          "text": "人民币和美元余额分别记账，下单后可查看待支付账单。"
+        },
+        {
+          "type": "新增",
+          "text": "管理员可以手工开单、调整余额，并配置年付折扣。"
+        },
+        {
+          "type": "新增",
+          "text": "服务状态页开始记录实际探测结果，便于查看近期可用性。"
+        },
+        {
+          "type": "优化",
+          "text": "补充账单与余额变动通知，邮件模板增至 49 套。"
+        }
+      ],
+      "source_ref": "release:v1.3.0",
+      "tag_commit": "2014216"
+    },
+    {
+      "version": "v1.2.7",
+      "published_at": "2026-12-28T14:03:54Z",
+      "date": "2026-12-28",
+      "channel": "正式版",
+      "prerelease": false,
+      "title": "跨设备激活后，注册页能正确识别结果",
+      "changes": [
+        {
+          "type": "修复",
+          "text": "在另一台设备打开激活邮件后，原页面重新读取登录状态，避免把已使用的链接误报为过期。"
+        },
+        {
+          "type": "修复",
+          "text": "工单规则暂时读取失败时暂停自动处理，防止误提醒或误关单。"
+        },
+        {
+          "type": "优化",
+          "text": "服务状态汇总和明细使用相同范围，缺少数据时显示未知。"
+        }
+      ],
+      "source_ref": "release:v1.2.7",
+      "tag_commit": "e4c0b2e"
+    },
+    {
+      "version": "v1.2.6",
+      "published_at": "2026-12-28T08:11:11Z",
+      "date": "2026-12-28",
+      "channel": "正式版",
+      "prerelease": false,
+      "title": "邮件退订、工单提醒与跨设备激活",
+      "changes": [
+        {
+          "type": "新增",
+          "text": "可从支持退订的邮件页脚管理订阅，也可使用邮箱提供的一键退订入口。"
+        },
+        {
+          "type": "新增",
+          "text": "管理员可设置工单待回复提醒和自动关闭规则。"
+        },
+        {
+          "type": "优化",
+          "text": "在另一台设备完成邮箱激活后，原注册页可同步进度。"
+        }
+      ],
+      "source_ref": "release:v1.2.6",
+      "tag_commit": "43bf32f"
+    },
+    {
+      "version": "v1.2.5",
+      "published_at": "2026-12-28T06:07:10Z",
+      "date": "2026-12-28",
+      "channel": "正式版",
+      "prerelease": false,
+      "title": "支持支付宝和微信扫码支付",
+      "changes": [
+        {
+          "type": "新增",
+          "text": "站点启用相应渠道后，用户可选择支付宝或微信扫码结账。"
+        },
+        {
+          "type": "新增",
+          "text": "管理员可调整官网导航与页脚内容。"
+        },
+        {
+          "type": "修复",
+          "text": "法律页面加载时不再短暂显示未替换的模板变量。"
+        }
+      ],
+      "source_ref": "release:v1.2.5",
+      "tag_commit": "2cead44"
+    },
+    {
+      "version": "v1.2.4",
+      "published_at": "2026-12-28T03:10:51Z",
+      "date": "2026-12-28",
+      "channel": "正式版",
+      "prerelease": false,
+      "title": "切换套餐后及时清除旧结账链接",
+      "changes": [
+        {
+          "type": "修复",
+          "text": "切换工作空间或更改结账选项时，旧支付入口随即清除，迟到的报价不会覆盖新选择。"
+        },
+        {
+          "type": "新增",
+          "text": "账单页展示当前结账报价，付款前可核对选项。"
+        },
+        {
+          "type": "优化",
+          "text": "自部署恢复前可检查目标数据库是否为空。"
+        }
+      ],
+      "source_ref": "release:v1.2.4",
+      "tag_commit": "dd7a652"
+    },
+    {
+      "version": "v1.2.3",
+      "published_at": "2026-12-27T19:19:58Z",
+      "date": "2026-12-28",
+      "channel": "正式版",
+      "prerelease": false,
+      "title": "从定价页进入控制台时保留套餐选择",
+      "changes": [
+        {
+          "type": "优化",
+          "text": "从官网选好套餐后，前往控制台可继续办理，减少重复选择。"
+        },
+        {
+          "type": "修复",
+          "text": "修正个人数据导出文件清理时可能误删或遗漏的问题。"
+        },
+        {
+          "type": "修复",
+          "text": "改善平板上的控制台布局、页面跳转与滚动操作。"
+        }
+      ],
+      "source_ref": "release:v1.2.3",
+      "tag_commit": "a5d667b"
+    },
+    {
+      "version": "v1.2.2",
+      "published_at": "2026-12-27T17:38:48Z",
+      "date": "2026-12-28",
+      "channel": "正式版",
+      "prerelease": false,
+      "title": "深色界面更统一，访问地图操作更顺畅",
+      "changes": [
+        {
+          "type": "优化",
+          "text": "深色界面统一为中性石墨色，重新整理官网与定价页布局。"
+        },
+        {
+          "type": "修复",
+          "text": "修正访问分析地球仪交互与加载占位显示异常。"
+        },
+        {
+          "type": "优化",
+          "text": "调整通知邮件的正文和操作按钮排版。"
+        }
+      ],
+      "source_ref": "release:v1.2.2",
+      "tag_commit": "ce64845"
+    },
+    {
+      "version": "v1.2.1",
+      "published_at": "2026-12-27T16:18:03Z",
+      "date": "2026-12-28",
+      "channel": "正式版",
+      "prerelease": false,
+      "title": "浅色与深色切换更自然",
+      "changes": [
+        {
+          "type": "优化",
+          "text": "官网主题按钮根据当前外观显示太阳或月亮。"
+        },
+        {
+          "type": "修复",
+          "text": "修正运营后台侧栏底部遮挡安全审计入口的问题。"
+        },
+        {
+          "type": "修复",
+          "text": "修正控制台个人资料、通知偏好等菜单图标与功能不符的问题。"
+        }
+      ],
+      "source_ref": "release:v1.2.1",
+      "tag_commit": "605a669"
+    },
+    {
+      "version": "v1.2.0",
+      "published_at": "2026-12-27T13:33:57Z",
+      "date": "2026-12-27",
+      "channel": "正式版",
+      "prerelease": false,
+      "title": "首页预览工作台与高分屏文字显示",
+      "changes": [
+        {
+          "type": "新增",
+          "text": "控制台可单独查看短链接，「全部资源」仍保留所有资源类型。"
+        },
+        {
+          "type": "优化",
+          "text": "首页集中展示输入和预览，方便对照操作结果。"
+        },
+        {
+          "type": "修复",
+          "text": "改善 Windows 高分屏下悬停或点击按钮时文字变模糊的问题。"
+        }
+      ],
+      "source_ref": "release:v1.2.0",
+      "tag_commit": "f1db382"
+    },
+    {
+      "version": "v1.1.9",
+      "published_at": "2026-12-27T12:26:09Z",
+      "date": "2026-12-27",
+      "channel": "正式版",
+      "prerelease": false,
+      "title": "按空间和单条资源查看访问分布",
+      "changes": [
+        {
+          "type": "新增",
+          "text": "访问分析可在工作空间与单条资源之间切换，并在地球仪上查看地域分布。"
+        },
+        {
+          "type": "新增",
+          "text": "管理员可上传浅色和深色标识、站点图标及分享封面。"
+        },
+        {
+          "type": "优化",
+          "text": "页面标题和分享信息随站点设置更新。"
+        }
+      ],
+      "source_ref": "release:v1.1.9",
+      "tag_commit": "aabecb6"
+    },
+    {
+      "version": "v1.1.8",
+      "published_at": "2026-12-27T10:44:55Z",
+      "date": "2026-12-27",
+      "channel": "正式版",
+      "prerelease": false,
+      "title": "保存反馈和快捷登录入口更清晰",
+      "changes": [
+        {
+          "type": "新增",
+          "text": "操作保存后通过浮动消息显示结果。"
+        },
+        {
+          "type": "优化",
+          "text": "登录和注册页的 Google、GitHub 入口并排展示，邮件和访客页减少多余装饰。"
+        }
+      ],
+      "source_ref": "release:v1.1.8",
+      "tag_commit": "2dcb885"
+    },
+    {
+      "version": "v1.1.7",
+      "published_at": "2026-12-27T06:55:21Z",
+      "date": "2026-12-27",
+      "channel": "正式版",
+      "prerelease": false,
+      "title": "浏览器文件直传与阅后即焚确认",
+      "changes": [
+        {
+          "type": "优化",
+          "text": "自部署站点可以配置供浏览器直传的 HTTPS 存储地址。"
+        },
+        {
+          "type": "修复",
+          "text": "打开一次性文本链接时先展示确认页，减少预加载造成的误消耗。"
+        },
+        {
+          "type": "修复",
+          "text": "尚未配置邮件主机时，后台任务服务仍可启动。"
+        }
+      ],
+      "source_ref": "release:v1.1.7",
+      "tag_commit": "4e2e80f"
+    },
+    {
+      "version": "v1.1.6",
+      "published_at": "2026-12-26T20:03:13Z",
+      "date": "2026-12-27",
+      "channel": "正式版",
+      "prerelease": false,
+      "title": "简化 Docker 首次安装",
+      "changes": [
+        {
+          "type": "新增",
+          "text": "提供环境初始化命令，辅助生成部署配置并检查必填项。"
+        },
+        {
+          "type": "修复",
+          "text": "解决在 Windows 环境处理过的启动脚本因换行格式导致容器无法启动的问题。"
+        }
+      ],
+      "source_ref": "release:v1.1.6",
+      "tag_commit": "4775f7d"
+    },
+    {
+      "version": "v1.1.5",
+      "published_at": "2026-12-26T18:34:33Z",
+      "date": "2026-12-27",
+      "channel": "正式版",
+      "prerelease": false,
+      "title": "修正部署域名误报和文档图片",
+      "changes": [
+        {
+          "type": "修复",
+          "text": "站点渲染检查不再误报官方子域名，也不再误扫备份目录。"
+        },
+        {
+          "type": "修复",
+          "text": "修复项目说明和站长文档中无法显示的预览图。"
+        }
+      ],
+      "source_ref": "release:v1.1.5",
+      "tag_commit": "1e8099e"
+    },
+    {
+      "version": "v1.1.4",
+      "published_at": "2026-12-26T18:06:13Z",
+      "date": "2026-12-27",
+      "channel": "正式版",
+      "prerelease": false,
+      "title": "可自行申请导出个人数据",
+      "changes": [
+        {
+          "type": "新增",
+          "text": "用户可申请导出自己的资料、安全活动和个人空间资源摘要，文件准备好后可下载。"
+        },
+        {
+          "type": "优化",
+          "text": "导出包附中文说明和字段解释，下载前需再次核验身份。"
+        }
+      ],
+      "source_ref": "release:v1.1.4",
+      "tag_commit": "b2e6f26"
+    },
+    {
+      "version": "v1.1.3",
+      "published_at": "2026-12-26T15:53:46Z",
+      "date": "2026-12-26",
+      "channel": "正式版",
+      "prerelease": false,
+      "title": "提前续费保留剩余时长",
+      "changes": [
+        {
+          "type": "修复",
+          "text": "同套餐预付续费从已有权益到期日顺延，避免提前续费损失剩余天数。"
+        },
+        {
+          "type": "修复",
+          "text": "账号注销仍被阻止时不再误报完成。解除阻止后可重新处理申请。"
+        },
+        {
+          "type": "优化",
+          "text": "邮件发送配置读取失败时暂停外发。"
+        }
+      ],
+      "source_ref": "release:v1.1.3",
+      "tag_commit": "8dcd4ad"
+    },
+    {
+      "version": "v1.1.2",
+      "published_at": "2026-12-26T10:05:09Z",
+      "date": "2026-12-26",
+      "channel": "预发布",
+      "prerelease": true,
+      "title": "支付记录和法律文档发布检查",
+      "changes": [
+        {
+          "type": "新增",
+          "text": "保存结账关联记录和法律文档发布快照。"
+        },
+        {
+          "type": "优化",
+          "text": "文档发布前检查未填写的变量，文件扫描失败后支持重试。"
+        }
+      ],
+      "source_ref": "release:v1.1.2",
+      "tag_commit": "24d1830"
+    },
+    {
+      "version": "v1.1.1",
+      "published_at": "2026-12-26T07:52:48Z",
+      "date": "2026-12-26",
+      "channel": "预发布",
+      "prerelease": true,
+      "title": "工单、后台设置与在线升级",
+      "changes": [
+        {
+          "type": "新增",
+          "text": "用户和工作人员可通过工单持续沟通，管理员可配置员工权限。"
+        },
+        {
+          "type": "新增",
+          "text": "运营后台提供系统设置及版本升级管理入口。"
+        }
+      ],
+      "source_ref": "release:v1.1.1",
+      "tag_commit": "7a8f2ed"
+    }
+  ]
+}

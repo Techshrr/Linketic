@@ -804,7 +804,10 @@ function SiteHeaderInner({
 
             <div className="site-header-right">
               <SiteThemeToggle className="site-header-theme" />
-              <div className="site-header-auth">
+              <div
+                className="site-header-auth"
+                data-auth-state={session.authenticated && userMeta ? "authenticated" : "guest"}
+              >
                 {session.authenticated && userMeta ? (
                   <>
                     <a
@@ -913,7 +916,10 @@ function SiteHeaderInner({
                 );
               })}
             </nav>
-            <div className="site-mobile-actions">
+            <div
+              className="site-mobile-actions"
+              data-auth-state={session.authenticated && userMeta ? "authenticated" : "guest"}
+            >
               {session.authenticated && userMeta ? (
                 <>
                   <div className="site-mobile-user">

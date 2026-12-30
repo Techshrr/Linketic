@@ -10,7 +10,7 @@ const LINK_TARGETS = [
     shortPath: "/spring",
     target: "https://example.com/spring-2026",
     routeCode: "302",
-    note: "安全检测已通过，已印刷物料扫码即刻跳转春季落地页。",
+    note: "演示态 · 安全检测通过后，同一二维码即刻指向春季落地页。",
   },
   {
     id: "summer",
@@ -18,7 +18,7 @@ const LINK_TARGETS = [
     shortPath: "/summer",
     target: "https://example.com/summer-v2",
     routeCode: "302",
-    note: "目标落地页已平滑切换，原海报与包装二维码无需更换重印。",
+    note: "演示态 · 目标变更后重新审核，原海报二维码无需更换重印。",
   },
 ] as const;
 
@@ -123,15 +123,15 @@ export function DynamicLinkDemo() {
           <div className="micro-qr-box">
             <div className="micro-qr-frame">
               <QrCodeSvg
-                value={current.target}
+                value={`https://${shortHost}/launch`}
                 size={88}
                 quietZone={4}
                 fgColor="#0b1224"
                 bgColor="transparent"
-                ariaLabel={`演示二维码，目标：${current.target}`}
+                ariaLabel={`演示短链二维码，固定编码 https://${shortHost}/launch，当前演示目标：${current.target}`}
               />
             </div>
-            <span className="micro-qr-cap">真码可扫 · 目标可变</span>
+            <span className="micro-qr-cap">同一短链 · 目标可变</span>
           </div>
         </div>
       </div>

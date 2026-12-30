@@ -15,7 +15,7 @@
   "scripts": {
     "generate": "openapi-typescript ../../contracts/openapi.yaml -o src/schema.d.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "lint": "node -e \"console.log('@linketic/api-client lint ok')\"",
+    "lint": "node ../../scripts/frontend-lint.mjs .",
     "build": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {

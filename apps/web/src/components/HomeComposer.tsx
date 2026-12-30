@@ -544,7 +544,7 @@ export function HomeComposer({
   ];
 
   return (
-    <div className="composer-stage composer-stage-duo">
+    <div className="composer-stage composer-stage-duo" data-active-tab={activeTab}>
       <div className="composer-frame">
       <div className="composer-beam-wrap">
         <div className="composer-duo-grid">

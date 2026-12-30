@@ -70,7 +70,7 @@ interface TierMeta {
 const TIER_META: Record<string, TierMeta> = {
   free: {
     name: "免费版",
-    tagline: "适合个人快速体验动态短链、轻量密文与首个个人主页。",
+    tagline: "适合个人体验短链、密文与首个主页。",
     ctaLabel: "免费开始使用",
   },
   lite: {
@@ -997,10 +997,9 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
           <div className="plan-enterprise-glow" aria-hidden="true" />
           <div className="plan-enterprise-copy">
             <div className="plan-enterprise-head">
-              <span className="plan-enterprise-kicker">ENTERPRISE · 专属协议交付</span>
               <h2 className="plan-enterprise-title">企业定制版</h2>
               <p className="plan-enterprise-desc">
-                面向大型组织与高合规场景，提供按需定制的分发配额、独立资源隔离与书面服务等级承诺。
+                面向大型组织与高合规场景，提供按需定制的分发配额、独立隔离与书面 SLA 承诺。
               </p>
             </div>
             <div className="plan-enterprise-grid">

@@ -22,73 +22,82 @@ const registerHref = `${appOrigin}/register`;
       <a href="/solutions/creators" class="page-subnav-link" aria-current="page">创作者</a>
     </nav>
 
-    <header class="subpage-hero">
-      <h1>创作者个人主页与作品集</h1>
-      <p class="subpage-lead">
-        无需代码与建站维护，几分钟即可打造零广告、打开迅捷的个人品牌名片页。集中承接多平台粉丝、精选作品集、受控资料包与商业合作咨询。
-      </p>
-      <dl class="subpage-kpi-rail" aria-label="创作者核心能力指标">
-        <div class="subpage-kpi-item">
-          <dt>6 类精选内容模块</dt>
-          <dd>链接按钮、分组标题、社交矩阵、受控文件卡与视频卡自由编排。</dd>
+    <section class="solution-hero-split" aria-labelledby="creators-hero-heading">
+      <div class="product-hero-copy">
+        <h1 id="creators-hero-heading">一页名片，<br />承接全网<span class="accent-indigo">作品与合作</span></h1>
+        <p class="subpage-lead">
+          不用搭站维护代码，把各平台简介链接统一收归一条清爽、无广告的个人门户。草稿改版与线上展示隔离，随时绑定个人专属域名。
+        </p>
+        <div class="product-hero-actions">
+          <a href={registerHref} data-app-path="/register" data-auth-cta data-authed-label="进入控制台" class="lk-btn lk-btn-primary">
+            <span class="lk-btn-label">免费开始搭建</span>
+          </a>
+          <a href="/?tab=bio" class="lk-btn lk-btn-secondary">
+            <span class="lk-btn-label">试用首页即时预览</span>
+          </a>
         </div>
-        <div class="subpage-kpi-item">
-          <dt>草稿隔离与回滚</dt>
-          <dd>实时预览桌面与手机排版，未发布前不影响线上访客，随时回退旧版。</dd>
-        </div>
-        <div class="subpage-kpi-item">
-          <dt>纯品牌独立域名</dt>
-          <dd>付费版直绑个人域名至根路径并隐藏平台标识，沉淀长期个人 IP。</dd>
-        </div>
-      </dl>
-    </header>
+      </div>
 
-    <section class="subpage-block" aria-labelledby="creators-workflow-heading">
-      <div class="subpage-section-head">
-        <h2 id="creators-workflow-heading">三步构建高转化创作者名片</h2>
-        <p>把分散在各个平台的简介链接，统一成一条有质感、可追踪点击表现的个人门户。</p>
-      </div>
-      <div class="arch-rail arch-rail-3" data-lk-reveal>
-        <article class="arch-rail-cell">
-          <span class="arch-rail-tag lk-mono">步骤 01 · 灵活编排</span>
-          <h3>自由组合模块与明暗主题</h3>
-          <p>选用「简明白」或「深色碳黑」主题，在单列列表与双列作品网格间一键切换，编辑时同步预览手机端真实展示效果。</p>
-        </article>
-        <article class="arch-rail-cell">
-          <span class="arch-rail-tag lk-mono">步骤 02 · 放心改版</span>
-          <h3>草稿自动留存，上线零抖动</h3>
-          <p>新课程上线或商务报价更新时，先在草稿区调整模块顺序与配图，确认无误再点击发布；活动结束可随时一键回退历史稳定版本。</p>
-        </article>
-        <article class="arch-rail-cell">
-          <span class="arch-rail-tag lk-mono">步骤 03 · 品牌沉淀</span>
-          <h3>绑定个人域名并查看点击表现</h3>
-          <p>使用专属域名（如 bio.yourname.com）作为全网简介唯一入口，结合访问统计洞察每个作品入口的点击转化，持续优化首屏排序。</p>
-        </article>
-      </div>
+      <aside class="creator-kit-card" aria-label="创作者分发工具包示例">
+        <div class="ph-demo-head">
+          <span class="ph-demo-title">创作者分发工具包示意</span>
+          <code class="lk-mono creator-domain-tag">bio.yourname.com</code>
+        </div>
+        <div class="creator-kit-grid">
+          <div class="creator-mock-bio">
+            <div class="ph-bio-top">
+              <span class="ph-bio-avatar" aria-hidden="true">周</span>
+              <div class="ph-bio-meta">
+                <strong>周宁 · 独立设计志</strong>
+                <span>作品集 · 模板下载 · 合作邮箱</span>
+              </div>
+            </div>
+            <div class="ph-bio-links">
+              <span>精选年度设计案例</span>
+              <span>Notion 模板包（受控直链）</span>
+              <span>商务与讲座预约</span>
+            </div>
+          </div>
+          <div class="creator-metrics-col">
+            <span class="ph-meta-label">入口点击占比示例</span>
+            <div class="creator-bar-row">
+              <span>精选设计案例</span>
+              <div class="creator-bar-track"><span class="creator-bar-fill is-cobalt" style="width: 72%"></span></div>
+            </div>
+            <div class="creator-bar-row">
+              <span>模板资料下载</span>
+              <div class="creator-bar-track"><span class="creator-bar-fill is-cyan" style="width: 54%"></span></div>
+            </div>
+            <div class="creator-bar-row">
+              <span>商务合作入口</span>
+              <div class="creator-bar-track"><span class="creator-bar-fill is-indigo" style="width: 34%"></span></div>
+            </div>
+            <p class="creator-kit-note">零广告干扰 · 草稿隔离改版 · 付费版可隐藏平台标识</p>
+          </div>
+        </div>
+      </aside>
     </section>
 
     <section class="subpage-block" aria-labelledby="creators-blueprint-heading">
       <div class="subpage-section-head">
-        <h2 id="creators-blueprint-heading">推荐内容组合与创作者权益</h2>
-        <p>兼顾独立博主、播客主、开源作者与知识付费团队的展示与资料分发需求。</p>
+        <h2 id="creators-blueprint-heading">推荐内容组合与纯净权益</h2>
+        <p>适配独立博主、播客主、开源作者与知识内容团队的作品展示与资料交付需求。</p>
       </div>
       <div class="spec-split" data-lk-reveal>
         <div class="spec-col">
-          <h3 class="spec-col-title">推荐主页模块组合</h3>
+          <h3 class="spec-col-title">常用主页模块</h3>
           <ul class="spec-list">
-            <li><strong>顶部黄金位</strong>：置顶最新一期专栏、课程预约或核心代表作，配合醒目主按钮承接转化。</li>
-            <li><strong>受控资料下载卡</strong>：直接关联空间内上传的免费电子书、模板或工具包，支持设置限时下载或密码。</li>
-            <li><strong>全平台社交矩阵</strong>：集中呈现小红书、B站、公众号、GitHub、播客与商务合作邮箱入口。</li>
-            <li><strong>多主题与布局</strong>：作品丰富时使用双列网格呈现视觉节奏，移动端自动切换为易点按单列。</li>
+            <li><strong>顶部置顶入口</strong>：突出最新专栏、课程预约或核心代表作，承接全平台主页流量。</li>
+            <li><strong>受控资料下载卡</strong>：直接关联空间内上传的电子书、模板或工具包，支持限时下载或密码。</li>
+            <li><strong>明暗主题与布局</strong>：支持「简明白」与「深色碳黑」，桌面双列网格、手机自动切单列。</li>
           </ul>
         </div>
         <div class="spec-col">
-          <h3 class="spec-col-title">纯净体验与数据洞察</h3>
+          <h3 class="spec-col-title">长期品牌沉淀</h3>
           <ul class="spec-list">
-            <li><strong>零广告干扰</strong>：页面加载轻快，绝不夹带平台推荐广告或无关弹窗，守住您的个人品牌调性。</li>
-            <li><strong>隐私保护完整</strong>：私密作品集可设置访问密码，未解锁前不对外暴露页面标题、封面与简介。</li>
-            <li><strong>独立短链配套</strong>：配合动态短链与二维码分发至视频简介或线下演讲 PPT，统一回溯渠道点击。</li>
-            <li><strong>灵活升级平滑扩展</strong>：免费版开箱发布 1 页主页；升级轻量版起即可绑定自有域名并隐藏平台标识。</li>
+            <li><strong>零广告与高速首屏</strong>：绝不夹带平台推荐广告或无关弹窗，守住个人品牌质感。</li>
+            <li><strong>隐私访问控制</strong>：私密作品集可设置访问密码，未解锁前不暴露标题、封面与简介。</li>
+            <li><strong>个人域名直绑</strong>：免费版开箱发布 1 页主页；升级轻量版起即可绑定自有域名并隐藏标识。</li>
           </ul>
         </div>
       </div>
@@ -96,8 +105,8 @@ const registerHref = `${appOrigin}/register`;
 
     <section class="subpage-cta-band" aria-label="开始创建创作者主页">
       <div class="subpage-cta-copy">
-        <h2>10 分钟拥有清爽无广告的个人主页</h2>
-        <p>先在首页体验实时联动的 3D 手机预览，或直接注册免费账号发布您的主页。</p>
+        <h2>10 分钟发布清爽无广告的个人主页</h2>
+        <p>先在首页体验实时联动手机预览，或直接注册免费账号搭建您的品牌门户。</p>
       </div>
       <div class="subpage-cta-actions">
         <a href={registerHref} data-app-path="/register" data-auth-cta data-authed-label="进入控制台" class="lk-btn lk-btn-primary">

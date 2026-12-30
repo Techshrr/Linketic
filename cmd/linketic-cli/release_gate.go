@@ -43,9 +43,10 @@ var (
 func cmdReleaseGate(args []string) error {
 	fs := flag.NewFlagSet("release-gate", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	rootDir := fs.String("root", ".", "发行包或安装根目录（如 /opt/linketic）")
+	rootDir := fs.String("root", ".", "发行包或安装根目录（如 /opt/linketic 或容器内 /app）")
 	envFile := fs.String("env-file", "", "环境配置文件路径（如 /opt/linketic/.env）")
 	mode := fs.String("mode", "all", "门禁判定口径：all | installable | staging | production")
+	deployModeFlag := fs.String("deploy-mode", "", "部署模式：native | docker（省略时从 manifest.json 自动识别，默认 native）")
 	effectiveVer := fs.String("effective-version", "", "当前实际生效版本（用于与 manifest.json 核对）")
 	approved := fs.Bool("approved", false, "是否已取得正式生产开放批准（也可设 PRODUCTION_APPROVED=true）")
 	asJSON := fs.Bool("json", false, "以 JSON 格式输出结果")
@@ -63,6 +64,11 @@ func cmdReleaseGate(args []string) error {
 		return fmt.Errorf("不支持的 --mode %q（仅支持 all/installable/staging/production）", *mode)
 	}
 
+	deployMode, err := resolveGateDeployMode(*rootDir, *deployModeFlag)
+	if err != nil {
+		return err
+	}
+
 	fileVals := map[string]string{}
 	if strings.TrimSpace(*envFile) != "" {
 		vals, err := loadEnvFile(*envFile)
@@ -78,7 +84,7 @@ func cmdReleaseGate(args []string) error {
 		return strings.TrimSpace(os.Getenv(k))
 	}
 
-	installCol := checkInstallable(*rootDir, *effectiveVer)
+	installCol := checkInstallableWithMode(*rootDir, *effectiveVer, deployMode)
 	stagingCol := checkStaging(getEnv)
 	prodCol := checkProduction(*rootDir, getEnv, *effectiveVer, *approved || strings.EqualFold(getEnv("PRODUCTION_APPROVED"), "true"))
 
@@ -87,6 +93,7 @@ func cmdReleaseGate(args []string) error {
 		"root":            *rootDir,
 		"env_file":        *envFile,
 		"mode":            *mode,
+		"deploy_mode":     deployMode,
 		"cli_version":     version.Version,
 		"expected_schema": version.ExpectedSchema,
 		"installable":     installCol,
@@ -128,13 +135,43 @@ func cmdReleaseGate(args []string) error {
 		printGateColumn("1. 工程可安装", installCol)
 		printGateColumn("2. 测试服可用", stagingCol)
 		printGateColumn("3. 允许生产开放", prodCol)
-		fmt.Printf("\n判定模式=%s | 总结论=%s\n", *mode, map[bool]string{true: "PASS", false: "BLOCKED"}[overallPass])
+		fmt.Printf("\n判定模式=%s | 部署模式=%s | 总结论=%s\n", *mode, deployMode, map[bool]string{true: "PASS", false: "BLOCKED"}[overallPass])
 	}
 
 	if !overallPass {
+		if *asJSON {
+			return errors.New("未通过所选发布门禁，请按 JSON 报告中的阻断项逐一补齐")
+		}
 		return errors.New("未通过所选发布门禁，请按上方阻断项逐一补齐")
 	}
 	return nil
+}
+
+func resolveGateDeployMode(rootDir, flagVal string) (string, error) {
+	explicit := strings.ToLower(strings.TrimSpace(flagVal))
+	if explicit != "" {
+		switch explicit {
+		case "native", "docker":
+			return explicit, nil
+		default:
+			return "", fmt.Errorf("不支持的 --deploy-mode %q（仅支持 native/docker）", flagVal)
+		}
+	}
+	rawManifest, err := os.ReadFile(filepath.Join(rootDir, "manifest.json"))
+	if err == nil {
+		var m struct {
+			DeployMode string `json:"deploy_mode"`
+		}
+		if json.Unmarshal(rawManifest, &m) == nil {
+			switch strings.ToLower(strings.TrimSpace(m.DeployMode)) {
+			case "docker":
+				return "docker", nil
+			case "native":
+				return "native", nil
+			}
+		}
+	}
+	return "native", nil
 }
 
 func printGateColumn(title string, col gateColumn) {
@@ -157,6 +194,10 @@ func fileExistsNonEmpty(path string) bool {
 }
 
 func checkInstallable(rootDir, effectiveVer string) gateColumn {
+	return checkInstallableWithMode(rootDir, effectiveVer, "native")
+}
+
+func checkInstallableWithMode(rootDir, effectiveVer, deployMode string) gateColumn {
 	col := gateColumn{Name: "工程可安装", Blockers: []gateFinding{}, Warnings: []gateFinding{}}
 	block := func(code, detail string) {
 		col.Blockers = append(col.Blockers, gateFinding{Code: code, Detail: detail})
@@ -174,6 +215,8 @@ func checkInstallable(rootDir, effectiveVer string) gateColumn {
 	var manifest struct {
 		Version             string   `json:"version"`
 		TargetSchemaVersion int      `json:"target_schema_version"`
+		ExpectedSchema      int      `json:"expected_schema"`
+		DeployMode          string   `json:"deploy_mode"`
 		Components          []string `json:"components"`
 		Commit              string   `json:"commit"`
 	}
@@ -190,6 +233,9 @@ func checkInstallable(rootDir, effectiveVer string) gateColumn {
 		if effectiveVer != "" && manifest.Version != effectiveVer {
 			block("MANIFEST_VERSION_MISMATCH", fmt.Sprintf("manifest 版本 (%s) 与生效版本 (%s) 不一致", manifest.Version, effectiveVer))
 		}
+		if manifest.TargetSchemaVersion > 0 && manifest.ExpectedSchema > 0 && manifest.TargetSchemaVersion != manifest.ExpectedSchema {
+			block("SCHEMA_VERSION_MISMATCH", fmt.Sprintf("manifest target_schema_version=%d 与 expected_schema=%d 不一致", manifest.TargetSchemaVersion, manifest.ExpectedSchema))
+		}
 	}
 
 	// 3. 数据库迁移文件（绝不跳过缺失目录）
@@ -198,8 +244,12 @@ func checkInstallable(rootDir, effectiveVer string) gateColumn {
 		block("MISSING_PG_MIGRATIONS", "缺少 db/postgres/*.sql 迁移文件")
 	} else {
 		highest := migs[len(migs)-1].Version
-		if manifest.TargetSchemaVersion > 0 && manifest.TargetSchemaVersion != highest {
-			block("SCHEMA_VERSION_MISMATCH", fmt.Sprintf("manifest target_schema_version=%d 与 db/postgres 最高编号 %d 不一致", manifest.TargetSchemaVersion, highest))
+		manifestSchema := manifest.TargetSchemaVersion
+		if manifestSchema == 0 {
+			manifestSchema = manifest.ExpectedSchema
+		}
+		if manifestSchema > 0 && manifestSchema != highest {
+			block("SCHEMA_VERSION_MISMATCH", fmt.Sprintf("manifest target_schema_version=%d 与 db/postgres 最高编号 %d 不一致", manifestSchema, highest))
 		}
 		if highest < version.ExpectedSchema {
 			block("MIGRATIONS_INCOMPLETE", fmt.Sprintf("db/postgres 最高编号 (%d) 低于程序期望 (%d)", highest, version.ExpectedSchema))
@@ -234,26 +284,45 @@ func checkInstallable(rootDir, effectiveVer string) gateColumn {
 		block("MISSING_LEGAL_DOCS", fmt.Sprintf("product/legal/ 法律文档不足 9 份（当前=%d）", legalCount))
 	}
 
-	// 5. 三端静态产物
+	// 5. 三端静态产物（docker 模式优先检查镜像真实目录 static-src/<app>/index.html，兼容 static/<app>/index.html）
 	for _, app := range []string{"web", "dashboard", "admin"} {
+		if deployMode == "docker" {
+			cands := []string{
+				filepath.ToSlash(filepath.Join("static-src", app, "index.html")),
+				filepath.ToSlash(filepath.Join("static", app, "index.html")),
+			}
+			found := false
+			for _, rel := range cands {
+				if fileExistsNonEmpty(filepath.Join(rootDir, filepath.FromSlash(rel))) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				block("MISSING_STATIC_"+strings.ToUpper(app), fmt.Sprintf("缺少前端静态入口: %s", strings.Join(cands, " 或 ")))
+			}
+			continue
+		}
 		if !fileExistsNonEmpty(filepath.Join(rootDir, "static", app, "index.html")) {
 			block("MISSING_STATIC_"+strings.ToUpper(app), fmt.Sprintf("缺少前端静态入口: static/%s/index.html", app))
 		}
 	}
 
-	// 6. 原生运维脚本与模板（兼容打包目录 ops/* 与安装后根目录）
-	checkAny := func(code, label string, cands ...string) {
-		for _, c := range cands {
-			if fileExistsNonEmpty(filepath.Join(rootDir, filepath.FromSlash(c))) {
-				return
+	// 6. 原生运维脚本与模板（仅 native 模式校验，兼容打包目录 ops/* 与安装后根目录）
+	if deployMode != "docker" {
+		checkAny := func(code, label string, cands ...string) {
+			for _, c := range cands {
+				if fileExistsNonEmpty(filepath.Join(rootDir, filepath.FromSlash(c))) {
+					return
+				}
 			}
+			block(code, fmt.Sprintf("缺少运维组件 %s（检查路径: %s）", label, strings.Join(cands, " 或 ")))
 		}
-		block(code, fmt.Sprintf("缺少运维组件 %s（检查路径: %s）", label, strings.Join(cands, " 或 ")))
+		checkAny("MISSING_INSTALL_SH", "install.sh", "ops/install.sh", "install.sh")
+		checkAny("MISSING_LINKETICCTL", "linketicctl", "ops/linketicctl", "linketicctl")
+		checkAny("MISSING_UPGRADE_SH", "linketic-upgrade.sh", "ops/upgrade/linketic-upgrade.sh", "upgrade/linketic-upgrade.sh")
+		checkAny("MISSING_NATIVE_TEMPLATES", "README-站长必读.txt", "README-站长必读.txt", "ops/native/README-站长必读.txt")
 	}
-	checkAny("MISSING_INSTALL_SH", "install.sh", "ops/install.sh", "install.sh")
-	checkAny("MISSING_LINKETICCTL", "linketicctl", "ops/linketicctl", "linketicctl")
-	checkAny("MISSING_UPGRADE_SH", "linketic-upgrade.sh", "ops/upgrade/linketic-upgrade.sh", "upgrade/linketic-upgrade.sh")
-	checkAny("MISSING_NATIVE_TEMPLATES", "README-站长必读.txt", "README-站长必读.txt", "ops/native/README-站长必读.txt")
 
 	col.Passed = len(col.Blockers) == 0
 	return col
@@ -413,6 +482,8 @@ func checkProduction(rootDir string, getEnv func(string) string, effectiveVer st
 	for _, rel := range []string{
 		"static/web/brand-logo.svg",
 		"static/web/logo-master.svg",
+		"static-src/web/brand-logo.svg",
+		"static-src/web/logo-master.svg",
 		"apps/web/public/brand-logo.svg",
 		"apps/web/public/logo-master.svg",
 		"product/ui/logo-master.svg",

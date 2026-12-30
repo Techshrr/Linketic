@@ -75,6 +75,7 @@ COPY --chown=linketic:linketic apps/dashboard/dist/ /app/static-src/dashboard/
 COPY --chown=linketic:linketic apps/admin/dist/ /app/static-src/admin/
 COPY --chown=linketic:linketic product/mail/ /app/product/mail/
 COPY --chown=linketic:linketic product/legal/ /app/product/legal/
+COPY --chown=linketic:linketic product/plans.json /app/product/plans.json
 COPY --chown=linketic:linketic db/postgres/ /app/db/postgres/
 COPY --chown=linketic:linketic db/clickhouse/ /app/db/clickhouse/
 COPY --chown=linketic:linketic ops/docker/gateway/ /app/gateway/
@@ -82,7 +83,15 @@ COPY --chown=linketic:linketic ops/docker/entrypoint.sh /app/entrypoint.sh
 
 RUN find /app/entrypoint.sh /app/gateway /app/db -type f -exec sed -i 's/\r$//' {} + \
  && chmod 0755 /app/entrypoint.sh /app/bin/* /usr/local/bin/caddy \
- && printf '%s\n' "${VERSION}" > /app/VERSION
+ && printf '%s\n' "${VERSION}" > /app/VERSION \
+ && CLI_VER_JSON="$(/app/bin/linketic-cli version --json)" \
+ && printf '%s' "${CLI_VER_JSON}" | jq \
+      --arg version "${VERSION}" \
+      --arg commit "${GIT_COMMIT}" \
+      --arg built_at "${BUILD_TIME}" \
+      '{version: $version, stage: (.stage // ("V" + $version)), commit: $commit, built_at: $built_at, released_at: $built_at, expected_schema: .expected_schema, target_schema_version: .expected_schema, deploy_mode: "docker", platform: "linux/amd64", arch: "linux/amd64", components: ["core-api","worker","edge-router","analytics-worker","linketic-cli","db_postgres","db_clickhouse","product_mail","product_legal","product_plans","static_web","static_dashboard","static_admin","gateway"]}' > /app/manifest.json \
+ && chown linketic:linketic /app/manifest.json /app/VERSION \
+ && chmod 0644 /app/manifest.json /app/VERSION
 
 ENV LINKETIC_DEPLOY_MODE=docker \
     LINKETIC_VERSION="${VERSION}" \

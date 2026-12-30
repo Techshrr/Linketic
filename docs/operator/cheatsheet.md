@@ -1,4 +1,4 @@
-# Linketic v1.5.0 · 日常运维速查表（可打印单页）
+# Linketic v1.5.1 · 日常运维速查表（可打印单页）
 
 > 建议打印或收藏本页。所有命令均来自真实工具链，**不含任何明文密钥或危险清卷命令**。
 
@@ -37,7 +37,7 @@
 | **恢复至新空库** | `sudo /opt/linketic/ops/linketicctl restore <BACKUP_DIR> --confirm` | 内置库：`CONFIRM_RESTORE=YES bash ./docker-ctl.sh restore ./backups/linketic-pg-<时间戳>.dump --require-empty`（**必传 `.dump` 文件**；默认核对 `mode`/`database`/`source_host`/`source_port`，迁机或代理别名传 `--allow-source <host:port>` 或 `ALLOW_BACKUP_SOURCE_MISMATCH=YES`）；外接库拒绝自动覆盖，按第 11 章人工受控步骤 |
 | **保留数据升级** | `sudo /opt/linketic/ops/linketicctl upgrade --package <包> --sha256 <HASH>` | `bash ./docker-ctl.sh upgrade linketic/linketic:<版本>`（自动保留 `GATEWAY_MODE=tls`；外接库传 `--external-backup <已核验.dump>` 默认同时核对 `mode`/`database`/`source_host`/`source_port`，代理别名或迁机显式传 `--allow-source <host:port>` 或 `ALLOW_BACKUP_SOURCE_MISMATCH=YES`，无清单旧档补 `--sha256 <64位哈希>`） |
 | **回滚至旧快照** | `sudo /opt/linketic/ops/linketicctl rollback <BACKUP_DIR>` | `bash ./docker-ctl.sh rollback <升级前记录的历史镜像标签>`（仅允许同 Schema 或已验证有方向兼容窗口 `v10 → v9`；数据库 Schema 低于目标镜像如 `v9 → v10`/`v0 → v10` 会在切换前拒绝并提示先走 `upgrade` 迁移；含 TLS 严格兼容校验，**绝不加 `-v` 删卷**） |
-| **上线三栏门禁** | `sudo /opt/linketic/ops/linketicctl release-gate --mode all` | `bash ./docker-ctl.sh release-gate` |
+| **上线三栏门禁** | `sudo /opt/linketic/ops/linketicctl release-gate --mode all` | `bash ./docker-ctl.sh release-gate --mode all`（自动附加 `--root /app --deploy-mode docker`，加 `--json` 时 stdout 为纯 JSON） |
 
 ## 4. 服务器资源与队列快速检查
 

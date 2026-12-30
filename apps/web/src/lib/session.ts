@@ -14,22 +14,54 @@ export interface AuthSessionState {
   default_workspace_slug?: string;
 }
 
-export interface UseAuthSessionResult {
+export type AuthSessionStatus = "idle" | "loading" | "ok" | "error";
+
+export interface AuthSessionSnapshot {
   session: AuthSessionState;
   loaded: boolean;
+  status: AuthSessionStatus;
 }
 
+export interface UseAuthSessionResult extends AuthSessionSnapshot {}
+
 export const AUTH_SESSION_UPDATED_EVENT = "lk-auth-session-updated";
+export const AUTH_SESSION_PING_STORAGE_KEY = "lk_auth_session_ping";
+export const SESSION_COALESCE_MS = 250;
 
 export interface AuthSessionUpdatedDetail {
   appOrigin?: string;
+  /** 为 true 时仅广播跨页脉冲，本页若刚完成强制核验则跳过重复请求 */
+  skipRefetch?: boolean;
+}
+
+export interface FetchAuthSessionOptions {
+  /** 强制穿透已有内存缓存并推进单调请求序号 */
+  force?: boolean;
 }
 
 const DEFAULT_SESSION: AuthSessionState = { authenticated: false };
 const SESSION_TIMEOUT_MS = 5000;
 
-const sessionCache = new Map<string, AuthSessionState>();
-const inflightSessions = new Map<string, Promise<AuthSessionState>>();
+interface OriginState {
+  base: string;
+  key: string;
+  /** 仅保存经权威响应（2xx JSON 或 401/403）确认的会话；网络/超时/5xx 绝不固化为访客 */
+  cachedSession: AuthSessionState | null;
+  status: AuthSessionStatus;
+  loaded: boolean;
+  currentSession: AuthSessionState;
+  /** 单调递增请求序号，用于丢弃迟到的过期响应 */
+  reqSeq: number;
+  appliedSeq: number;
+  inflight: Promise<AuthSessionState> | null;
+  inflightForced: boolean;
+  coalesceTimer: ReturnType<typeof setTimeout> | null;
+  listeners: Set<(snapshot: AuthSessionSnapshot) => void>;
+  detachLifecycle: (() => void) | null;
+}
+
+const originStates = new Map<string, OriginState>();
+let pingCounter = 0;
 
 function normalizeOrigin(origin: string): string {
   return (origin || "").trim().replace(/\/+$/, "");
@@ -37,6 +69,11 @@ function normalizeOrigin(origin: string): string {
 
 function buildCacheKey(appOrigin: string): string {
   return `${normalizeOrigin(appOrigin)}/api/v1/auth/session`;
+}
+
+function isBlockedLocalOrigin(base: string): boolean {
+  if (typeof window === "undefined" || !base) return true;
+  return !isLocalHostname(window.location.hostname) && isLocalOriginUrl(base);
 }
 
 function normalizeSession(raw: unknown): AuthSessionState {
@@ -48,18 +85,22 @@ function normalizeSession(raw: unknown): AuthSessionState {
   const user: AuthSessionUser | undefined =
     rawUser && typeof rawUser === "object"
       ? {
-          id: typeof (rawUser as Record<string, unknown>).id === "string"
-            ? String((rawUser as Record<string, unknown>).id)
-            : undefined,
-          display_name: typeof (rawUser as Record<string, unknown>).display_name === "string"
-            ? String((rawUser as Record<string, unknown>).display_name).trim()
-            : undefined,
-          primary_email: typeof (rawUser as Record<string, unknown>).primary_email === "string"
-            ? String((rawUser as Record<string, unknown>).primary_email).trim()
-            : undefined,
-          state: typeof (rawUser as Record<string, unknown>).state === "string"
-            ? String((rawUser as Record<string, unknown>).state).trim()
-            : undefined,
+          id:
+            typeof (rawUser as Record<string, unknown>).id === "string"
+              ? String((rawUser as Record<string, unknown>).id)
+              : undefined,
+          display_name:
+            typeof (rawUser as Record<string, unknown>).display_name === "string"
+              ? String((rawUser as Record<string, unknown>).display_name).trim()
+              : undefined,
+          primary_email:
+            typeof (rawUser as Record<string, unknown>).primary_email === "string"
+              ? String((rawUser as Record<string, unknown>).primary_email).trim()
+              : undefined,
+          state:
+            typeof (rawUser as Record<string, unknown>).state === "string"
+              ? String((rawUser as Record<string, unknown>).state).trim()
+              : undefined,
         }
       : undefined;
 
@@ -75,24 +116,188 @@ function normalizeSession(raw: unknown): AuthSessionState {
   };
 }
 
+function getOrCreateState(appOrigin: string): OriginState {
+  const base = normalizeOrigin(appOrigin);
+  const key = buildCacheKey(base);
+  let state = originStates.get(key);
+  if (!state) {
+    state = {
+      base,
+      key,
+      cachedSession: null,
+      status: "idle",
+      loaded: false,
+      currentSession: DEFAULT_SESSION,
+      reqSeq: 0,
+      appliedSeq: 0,
+      inflight: null,
+      inflightForced: false,
+      coalesceTimer: null,
+      listeners: new Set(),
+      detachLifecycle: null,
+    };
+    originStates.set(key, state);
+  }
+  return state;
+}
+
+function makeSnapshot(state: OriginState): AuthSessionSnapshot {
+  return {
+    session: state.currentSession,
+    loaded: state.loaded,
+    status: state.status,
+  };
+}
+
+function emitState(state: OriginState): void {
+  const snapshot = makeSnapshot(state);
+  for (const listener of Array.from(state.listeners)) {
+    listener(snapshot);
+  }
+}
+
+function clearCoalesceTimer(state: OriginState): void {
+  if (state.coalesceTimer !== null) {
+    clearTimeout(state.coalesceTimer);
+    state.coalesceTimer = null;
+  }
+}
+
+function scheduleForceRefresh(state: OriginState, delayMs = SESSION_COALESCE_MS): void {
+  if (typeof window === "undefined" || isBlockedLocalOrigin(state.base)) return;
+  clearCoalesceTimer(state);
+  state.coalesceTimer = setTimeout(() => {
+    state.coalesceTimer = null;
+    if (state.listeners.size === 0) return;
+    void fetchAuthSession(state.base, { force: true });
+  }, Math.max(0, delayMs));
+}
+
+function ensureLifecycleAttached(state: OriginState): void {
+  if (state.detachLifecycle || typeof window === "undefined") return;
+
+  const onVisibilityChange = () => {
+    if (typeof document !== "undefined" && document.visibilityState === "visible") {
+      scheduleForceRefresh(state);
+    }
+  };
+  const onFocus = () => {
+    scheduleForceRefresh(state);
+  };
+  const onPageShow = () => {
+    // 无论是否为 bfcache 恢复（event.persisted），回到前台均重新核验登录态
+    scheduleForceRefresh(state);
+  };
+  const onPageHide = () => {
+    clearCoalesceTimer(state);
+  };
+  const onSessionUpdated = (event: Event) => {
+    const detail = (event as CustomEvent<AuthSessionUpdatedDetail>).detail;
+    const target = detail?.appOrigin ? normalizeOrigin(detail.appOrigin) : "";
+    if (target && target !== state.base) return;
+    if (detail?.skipRefetch) {
+      emitState(state);
+      return;
+    }
+    scheduleForceRefresh(state);
+  };
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== AUTH_SESSION_PING_STORAGE_KEY || !event.newValue) return;
+    try {
+      const payload = JSON.parse(event.newValue) as { appOrigin?: unknown };
+      const target =
+        typeof payload?.appOrigin === "string" ? normalizeOrigin(payload.appOrigin) : "";
+      if (target && target !== state.base) return;
+    } catch {
+      // 无法解析时保守地刷新当前源
+    }
+    scheduleForceRefresh(state);
+  };
+
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onVisibilityChange);
+  }
+  window.addEventListener("focus", onFocus);
+  window.addEventListener("pageshow", onPageShow);
+  window.addEventListener("pagehide", onPageHide);
+  window.addEventListener(AUTH_SESSION_UPDATED_EVENT, onSessionUpdated);
+  window.addEventListener("storage", onStorage);
+
+  state.detachLifecycle = () => {
+    clearCoalesceTimer(state);
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    }
+    window.removeEventListener("focus", onFocus);
+    window.removeEventListener("pageshow", onPageShow);
+    window.removeEventListener("pagehide", onPageHide);
+    window.removeEventListener(AUTH_SESSION_UPDATED_EVENT, onSessionUpdated);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+function detachLifecycleIfIdle(state: OriginState): void {
+  if (state.listeners.size > 0 || !state.detachLifecycle) return;
+  state.detachLifecycle();
+  state.detachLifecycle = null;
+}
+
 /** 清除模块级会话缓存（传入 appOrigin 仅清该源，否则全部清空） */
 export function invalidateAuthSessionCache(appOrigin?: string): void {
   if (typeof appOrigin === "string" && normalizeOrigin(appOrigin)) {
     const key = buildCacheKey(appOrigin);
-    sessionCache.delete(key);
-    inflightSessions.delete(key);
+    const state = originStates.get(key);
+    if (!state) return;
+    clearCoalesceTimer(state);
+    state.reqSeq += 1;
+    state.appliedSeq = state.reqSeq;
+    state.cachedSession = null;
+    state.inflight = null;
+    state.inflightForced = false;
+    state.status = "idle";
+    state.loaded = false;
     return;
   }
-  sessionCache.clear();
-  inflightSessions.clear();
+
+  for (const state of originStates.values()) {
+    clearCoalesceTimer(state);
+    state.reqSeq += 1;
+    state.appliedSeq = state.reqSeq;
+    state.cachedSession = null;
+    state.inflight = null;
+    state.inflightForced = false;
+    state.status = "idle";
+    state.loaded = false;
+  }
 }
 
-/** 广播会话变更事件，通知所有已挂载的 useAuthSession 组件与静态 CTA 脚本立即同步 */
+/** 仅向同源/跨标签页发送无凭证的会话变更脉冲（绝不写入用户资料或令牌） */
+function emitCrossTabPing(appOrigin?: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    pingCounter += 1;
+    const payload = JSON.stringify({
+      appOrigin: appOrigin ? normalizeOrigin(appOrigin) : "",
+      ts: Date.now(),
+      seq: pingCounter,
+    });
+    window.localStorage.setItem(AUTH_SESSION_PING_STORAGE_KEY, payload);
+  } catch {
+    // 忽略禁用存储的浏览器环境
+  }
+}
+
+/** 广播会话变更事件，通知同页组件与其它标签页立即合并核验最新登录态 */
 export function notifyAuthSessionChanged(detail?: AuthSessionUpdatedDetail): void {
   if (typeof window === "undefined") return;
+  const normalizedDetail: AuthSessionUpdatedDetail = {
+    ...(detail ?? {}),
+    appOrigin: detail?.appOrigin ? normalizeOrigin(detail.appOrigin) : undefined,
+  };
+  emitCrossTabPing(normalizedDetail.appOrigin);
   window.dispatchEvent(
     new CustomEvent<AuthSessionUpdatedDetail>(AUTH_SESSION_UPDATED_EVENT, {
-      detail: detail ?? {},
+      detail: normalizedDetail,
     }),
   );
 }
@@ -120,115 +325,179 @@ export function getUserDisplayMeta(user?: AuthSessionUser): {
   return { label, initial };
 }
 
+/** 读取当前源的最近会话状态（用于调试或同步检查，不发起网络请求） */
+export function getAuthSessionSnapshot(appOrigin: string): AuthSessionSnapshot {
+  const base = normalizeOrigin(appOrigin);
+  if (!base || isBlockedLocalOrigin(base)) {
+    return { session: DEFAULT_SESSION, loaded: true, status: "ok" };
+  }
+  const state = originStates.get(buildCacheKey(base));
+  if (!state) {
+    return { session: DEFAULT_SESSION, loaded: false, status: "idle" };
+  }
+  return makeSnapshot(state);
+}
+
+type SessionFetchOutcome =
+  | { kind: "ok"; session: AuthSessionState }
+  | { kind: "error" };
+
 /**
  * 跨子域静默探测当前登录态：
- * - 带模块级缓存与 in-flight 请求去重（SiteHeader、HomeComposer、PromoLanding 共享同一请求）
+ * - 按 appOrigin 统一状态机、内存缓存、in-flight 去重与单调 reqSeq 防覆盖
+ * - options.force === true 时穿透缓存并推进请求序号，旧请求迟到绝不覆盖新状态
+ * - 5xx / 网络失败 / 超时 / 非 JSON 响应绝不永久固化为访客，也不会继续维持旧账号入口
  * - 安全红线：在非本地生产域名上，绝不向 127.0.0.1 / localhost 发起探测请求
- * - 失败/跨域阻断/超时均静默降级为 { authenticated: false }，绝不产生控制台报错
  */
-export function fetchAuthSession(appOrigin: string): Promise<AuthSessionState> {
+export function fetchAuthSession(
+  appOrigin: string,
+  options?: FetchAuthSessionOptions | boolean,
+): Promise<AuthSessionState> {
   const base = normalizeOrigin(appOrigin);
-  if (typeof window === "undefined" || !base) {
+  if (typeof window === "undefined" || !base || isBlockedLocalOrigin(base)) {
     return Promise.resolve(DEFAULT_SESSION);
   }
 
-  if (!isLocalHostname(window.location.hostname) && isLocalOriginUrl(base)) {
-    return Promise.resolve(DEFAULT_SESSION);
+  const force = typeof options === "boolean" ? options : options?.force === true;
+  const state = getOrCreateState(base);
+
+  if (!force && state.cachedSession !== null) {
+    return Promise.resolve(state.cachedSession);
   }
 
-  const cacheKey = buildCacheKey(base);
-  const cached = sessionCache.get(cacheKey);
-  if (cached) {
-    return Promise.resolve(cached);
+  if (!force && state.inflight !== null) {
+    return state.inflight;
   }
 
-  const inflight = inflightSessions.get(cacheKey);
-  if (inflight) {
-    return inflight;
+  const seq = ++state.reqSeq;
+  if (state.status === "idle") {
+    state.status = "loading";
   }
 
   const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
   const timer =
     controller !== null
-      ? window.setTimeout(() => controller.abort(), SESSION_TIMEOUT_MS)
+      ? setTimeout(() => controller.abort(), SESSION_TIMEOUT_MS)
       : null;
 
-  const promise = fetch(cacheKey, {
+  const promise: Promise<AuthSessionState> = fetch(state.key, {
     method: "GET",
     credentials: "include",
+    cache: "no-store",
     headers: { Accept: "application/json" },
     signal: controller?.signal,
   })
-    .then(async (res) => {
-      if (!res.ok) return DEFAULT_SESSION;
+    .then(async (res): Promise<SessionFetchOutcome> => {
+      if (res.status === 401 || res.status === 403) {
+        return { kind: "ok", session: DEFAULT_SESSION };
+      }
+      if (!res.ok) {
+        return { kind: "error" };
+      }
       const contentType = res.headers.get("content-type") || "";
-      if (!contentType.includes("json")) return DEFAULT_SESSION;
+      if (!contentType.toLowerCase().includes("json")) {
+        return { kind: "error" };
+      }
       const json = (await res.json()) as unknown;
-      return normalizeSession(json);
+      return { kind: "ok", session: normalizeSession(json) };
     })
-    .catch(() => DEFAULT_SESSION)
-    .then((result) => {
-      sessionCache.set(cacheKey, result);
-      return result;
+    .catch((): SessionFetchOutcome => ({ kind: "error" }))
+    .then((outcome) => {
+      // 过期响应或已被更新请求取代的响应直接丢弃，绝不写缓存或覆盖监听器
+      if (seq < state.appliedSeq || seq < state.reqSeq) {
+        return state.currentSession;
+      }
+      state.appliedSeq = seq;
+      state.loaded = true;
+
+      if (outcome.kind === "ok") {
+        state.cachedSession = outcome.session;
+        state.currentSession = outcome.session;
+        state.status = "ok";
+        emitState(state);
+        return outcome.session;
+      }
+
+      // 暂态错误（网络异常/超时/5xx/非 JSON）：
+      // 既不永久固化访客，也不保留可能已失效的旧账号入口，等待下次事件自动重试
+      state.cachedSession = null;
+      state.currentSession = DEFAULT_SESSION;
+      state.status = "error";
+      emitState(state);
+      return DEFAULT_SESSION;
     })
     .finally(() => {
-      if (timer !== null) window.clearTimeout(timer);
-      inflightSessions.delete(cacheKey);
+      if (timer !== null) clearTimeout(timer);
+      if (state.reqSeq === seq) {
+        state.inflight = null;
+        state.inflightForced = false;
+      }
     });
 
-  inflightSessions.set(cacheKey, promise);
+  state.inflight = promise;
+  state.inflightForced = force;
   return promise;
+}
+
+/**
+ * 订阅指定 appOrigin 的会话状态变化，并统一挂载/回收页面生命周期事件监听
+ * （visibilitychange / focus / pageshow / storage / lk-auth-session-updated，250ms 合并）。
+ */
+export function subscribeAuthSession(
+  appOrigin: string,
+  listener: (snapshot: AuthSessionSnapshot) => void,
+): () => void {
+  const base = normalizeOrigin(appOrigin);
+  if (typeof window === "undefined" || !base) {
+    listener({ session: DEFAULT_SESSION, loaded: false, status: "idle" });
+    return () => {};
+  }
+  if (isBlockedLocalOrigin(base)) {
+    listener({ session: DEFAULT_SESSION, loaded: true, status: "ok" });
+    return () => {};
+  }
+
+  const state = getOrCreateState(base);
+  state.listeners.add(listener);
+  ensureLifecycleAttached(state);
+
+  if (state.cachedSession !== null) {
+    listener(makeSnapshot(state));
+  } else {
+    void fetchAuthSession(base);
+  }
+
+  return () => {
+    state.listeners.delete(listener);
+    detachLifecycleIfIdle(state);
+  };
 }
 
 export function useAuthSession(appOrigin: string): UseAuthSessionResult {
   const base = normalizeOrigin(appOrigin);
-  const cacheKey = buildCacheKey(base);
-
-  const [session, setSession] = useState<AuthSessionState>(
-    () => sessionCache.get(cacheKey) ?? DEFAULT_SESSION,
-  );
-  const [loaded, setLoaded] = useState<boolean>(() => sessionCache.has(cacheKey));
+  const [snapshot, setSnapshot] = useState<AuthSessionSnapshot>(() => {
+    if (!base) return { session: DEFAULT_SESSION, loaded: false, status: "idle" };
+    return getAuthSessionSnapshot(base);
+  });
 
   useEffect(() => {
-    if (!base) return;
-    if (!isLocalHostname(window.location.hostname) && isLocalOriginUrl(base)) {
-      setSession(DEFAULT_SESSION);
-      setLoaded(true);
+    if (!base) {
+      setSnapshot({ session: DEFAULT_SESSION, loaded: false, status: "idle" });
       return;
     }
-
-    let cancelled = false;
-    const syncSession = (forceFetch = false) => {
-      if (!forceFetch) {
-        const cached = sessionCache.get(cacheKey);
-        if (cached) {
-          setSession(cached);
-          setLoaded(true);
-          return;
+    return subscribeAuthSession(base, (next) => {
+      setSnapshot((prev) => {
+        if (
+          prev.loaded === next.loaded &&
+          prev.status === next.status &&
+          prev.session === next.session
+        ) {
+          return prev;
         }
-      }
-      void fetchAuthSession(base).then((next) => {
-        if (cancelled) return;
-        setSession(next);
-        setLoaded(true);
+        return next;
       });
-    };
+    });
+  }, [base]);
 
-    syncSession(false);
-
-    const onSessionUpdated = (event: Event) => {
-      const detail = (event as CustomEvent<AuthSessionUpdatedDetail>).detail;
-      const target = detail?.appOrigin ? normalizeOrigin(detail.appOrigin) : "";
-      if (target && target !== base) return;
-      syncSession(true);
-    };
-
-    window.addEventListener(AUTH_SESSION_UPDATED_EVENT, onSessionUpdated);
-    return () => {
-      cancelled = true;
-      window.removeEventListener(AUTH_SESSION_UPDATED_EVENT, onSessionUpdated);
-    };
-  }, [base, cacheKey]);
-
-  return { session, loaded };
+  return snapshot;
 }

@@ -73,6 +73,12 @@ if [[ "$MAX_SCHEMA" != "$EXPECTED_SCHEMA" ]]; then
   exit 1
 fi
 
+CL_ARGS=("$ROOT/scripts/validate-changelog.mjs")
+if [[ "$INCLUDE_STATIC" -eq 1 ]]; then
+  CL_ARGS+=("--check-html" "$ROOT/apps/web/dist")
+fi
+node "${CL_ARGS[@]}"
+
 OUT_DIR="$ROOT/dist/releases"
 STAGE="$OUT_DIR/stage-v${VERSION}"
 if [[ -e "$STAGE" ]]; then
