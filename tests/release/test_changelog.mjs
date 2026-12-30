@@ -416,7 +416,7 @@ test("sync-changelog-release.mjs --promote 正确转正候选条目并将 candid
       tmpMeta,
       JSON.stringify({
         tag_name: targetTag,
-        published_at: "2026-12-30T17:15:00Z",
+        published_at: "2030-12-30T17:15:00Z",
         prerelease: false,
         draft: false,
         target_commitish: "0123456789abcdef0123456789abcdef01234567",
@@ -439,7 +439,7 @@ test("sync-changelog-release.mjs --promote 正确转正候选条目并将 candid
     assert.equal(promoteRun.status, 0, promoteRun.stderr || promoteRun.stdout);
     const report = JSON.parse(promoteRun.stdout);
     assert.equal(report.ok, true);
-    assert.equal(report.promoted.date, "2026-12-31");
+    assert.equal(report.promoted.date, "2030-12-31");
 
     const updatedReleases = JSON.parse(fs.readFileSync(tmpReleases, "utf8"));
     const updatedCandidate = JSON.parse(fs.readFileSync(tmpCandidate, "utf8"));
