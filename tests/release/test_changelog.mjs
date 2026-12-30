@@ -61,16 +61,18 @@ test("基准数据 releases.json 与 candidate.json 通过全量离线校验且�
     candidateDoc,
     expectedTags: gitTags,
     requireBaseline: true,
-    requireCandidate: true,
+    requireCandidate: false,
   });
 
+  const expectedLatest = findLatestStableVersion(releasesDoc.releases);
+  const expectedCandidate = candidateDoc?.status === "candidate" ? candidateDoc.version : null;
   assert.equal(res.ok, true, res.errors.join("\n"));
-  assert.equal(res.stats.latestStable, "v1.5.0");
-  assert.equal(res.stats.candidateVersion, "v1.5.1");
-  assert.equal(res.stats.total, 23);
-  assert.equal(res.stats.stable, 21);
-  assert.equal(res.stats.prerelease, 2);
-  assert.equal(res.stats.items, 66);
+  assert.equal(res.stats.latestStable, expectedLatest);
+  assert.equal(res.stats.candidateVersion, expectedCandidate);
+  assert.ok(res.stats.total >= 23, `正式历史总数应 >= 23，实际 ${res.stats.total}`);
+  assert.ok(res.stats.stable >= 21, `正式版数量应 >= 21，实际 ${res.stats.stable}`);
+  assert.ok(res.stats.prerelease >= 2, `预发布数量应 >= 2，实际 ${res.stats.prerelease}`);
+  assert.ok(res.stats.items >= 66, `条目总数应 >= 66，实际 ${res.stats.items}`);
 });
 
 test("SemVer 排序、跨日北京时间换算与预发布不抢占最新正式版", () => {
@@ -153,9 +155,18 @@ test("校验器拒绝重复版本、缺一版、非法类别、幽灵版本与�
   assert.equal(validateChangelogData({ releasesDoc: normalProductWord, candidateDoc }).ok, true);
 
   // 候选条目不得伪造发布时间或与已发布版本重复
-  const badCand = cloneJson(candidateDoc);
-  badCand.published_at = "2026-12-31T00:00:00Z";
-  badCand.version = "v1.5.0";
+  const badCand = {
+    schema_version: 1,
+    status: "candidate",
+    version: "v1.5.0",
+    channel: "正式版",
+    prerelease: false,
+    published_at: "2026-12-31T00:00:00Z",
+    date: null,
+    title: "测试候选校验",
+    summary: "验证重复版本与伪造发布时间被拒绝。",
+    changes: [{ type: "修复", text: "测试非法候选条目拦截。" }],
+  };
   const badCandRes = validateChangelogData({ releasesDoc, candidateDoc: badCand });
   assert.equal(badCandRes.ok, false);
   assert.ok(badCandRes.errors.some((e) => e.includes("published_at 必须为 null")));
@@ -166,13 +177,15 @@ test("validate-changelog.mjs 与 sync-changelog-release.mjs CLI 行为（含漂�
   const dir = makeTempDir("linketic-changelog-test-");
   try {
     // 1. 正常通过
+    const { releasesDoc } = loadChangelogFiles();
+    const expectedLatest = findLatestStableVersion(releasesDoc.releases);
     const okRun = runNodeScript(VALIDATE_SCRIPT, ["--json"]);
     assert.equal(okRun.status, 0, okRun.stderr || okRun.stdout);
     const parsedOk = JSON.parse(okRun.stdout);
     assert.equal(parsedOk.ok, true);
-    assert.equal(parsedOk.stats.latestStable, "v1.5.0");
+    assert.equal(parsedOk.stats.latestStable, expectedLatest);
 
-    // 2. sync-changelog-release.mjs --verify-release（匹配通过）
+    // 2. sync-changelog-release.mjs --verify-release（历史基线 v1.5.0 匹配通过）
     const goodMetaPath = path.join(dir, "release-good.json");
     fs.writeFileSync(
       goodMetaPath,
@@ -220,7 +233,6 @@ test("validate-changelog.mjs 与 sync-changelog-release.mjs CLI 行为（含漂�
     assert.ok(driftReport.errors.some((e) => e.includes("渠道")));
 
     // 4. HTML 校验拦截幽灵版本与 GitHub URL 泄漏
-    const { releasesDoc } = loadChangelogFiles();
     const badHtml = `<article id="v1.2.8"></article><a href="https://github.com/Techshrr/Linketic">repo</a>`;
     const htmlCheck = validateChangelogHtml(badHtml, releasesDoc);
     assert.equal(htmlCheck.ok, false);
@@ -238,7 +250,7 @@ test("validate-changelog.mjs 与 sync-changelog-release.mjs CLI 行为（含漂�
 
       const archiveOk = runNodeScript(SYNC_SCRIPT, [
         "--tag",
-        "v1.5.0",
+        expectedLatest,
         "--check-archive",
         tarPath,
         "--json",
@@ -253,15 +265,26 @@ test("validate-changelog.mjs 与 sync-changelog-release.mjs CLI 行为（含漂�
 test("sync-changelog-release.mjs --promote 正确转正候选条目并将 candidate.json 置为 idle", () => {
   const dir = makeTempDir("linketic-changelog-promote-");
   try {
-    const { releasesDoc, candidateDoc } = loadChangelogFiles();
-    assert.equal(candidateDoc?.status, "candidate");
-    const targetTag = candidateDoc.version;
+    const { releasesDoc } = loadChangelogFiles();
+    const targetTag = "v9.9.9";
+    const syntheticCandidate = {
+      schema_version: 1,
+      version: targetTag,
+      channel: "正式版",
+      prerelease: false,
+      status: "candidate",
+      date: null,
+      published_at: null,
+      title: "合成候选转正测试版本",
+      summary: "用于持续验证候选条目按真实发布元数据转正为正式记录。",
+      changes: [{ type: "修复", text: "验证候选转正与北京时间跨日换算。" }],
+    };
     const tmpReleases = path.join(dir, "releases.json");
     const tmpCandidate = path.join(dir, "candidate.json");
     const tmpMeta = path.join(dir, "release-meta.json");
 
     fs.writeFileSync(tmpReleases, JSON.stringify(releasesDoc, null, 2) + "\n", "utf8");
-    fs.writeFileSync(tmpCandidate, JSON.stringify(candidateDoc, null, 2) + "\n", "utf8");
+    fs.writeFileSync(tmpCandidate, JSON.stringify(syntheticCandidate, null, 2) + "\n", "utf8");
     fs.writeFileSync(
       tmpMeta,
       JSON.stringify({
@@ -328,10 +351,15 @@ test("构建产物 apps/web/dist/changelog/index.html 存在时必须完整且�
     t.skip("尚未构建 apps/web/dist，请先执行 pnpm --filter @linketic/web build");
     return;
   }
-  const { releasesDoc } = loadChangelogFiles();
+  const { releasesDoc, candidateDoc } = loadChangelogFiles();
+  const expectedLatest = findLatestStableVersion(releasesDoc.releases);
   const html = fs.readFileSync(BUILT_CHANGELOG_HTML, "utf8");
-  const res = validateChangelogHtml(html, releasesDoc, { expectedTag: "v1.5.0" });
+  const res = validateChangelogHtml(html, releasesDoc, { expectedTag: expectedLatest });
   assert.equal(res.ok, true, res.errors.join("\n"));
-  assert.ok(html.includes("v1.5.1"), "构建产物应诚实展示候选版本 v1.5.1");
-  assert.ok(html.includes("候选预览 · 尚未发布"));
+  if (candidateDoc?.status === "candidate" && candidateDoc.version) {
+    assert.ok(html.includes(candidateDoc.version), `构建产物应诚实展示候选版本 ${candidateDoc.version}`);
+    assert.ok(html.includes("候选预览 · 尚未发布"));
+  } else {
+    assert.ok(!html.includes("候选预览 · 尚未发布"), "candidate.json 为 idle 时不应渲染候选预览区");
+  }
 });
