@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { isLocalHostname, isLocalOriginUrl } from "./meta";
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export interface AuthSessionUser {
   id?: string;
@@ -16,16 +18,27 @@ export interface AuthSessionState {
 
 export type AuthSessionStatus = "idle" | "loading" | "ok" | "error";
 
+export interface AuthUiHint {
+  label: string;
+  initial: string;
+  default_workspace_slug?: string;
+}
+
 export interface AuthSessionSnapshot {
   session: AuthSessionState;
   loaded: boolean;
   status: AuthSessionStatus;
+  hinted: boolean;
+  hintUser?: AuthUiHint;
 }
 
 export interface UseAuthSessionResult extends AuthSessionSnapshot {}
 
 export const AUTH_SESSION_UPDATED_EVENT = "lk-auth-session-updated";
 export const AUTH_SESSION_PING_STORAGE_KEY = "lk_auth_session_ping";
+export const AUTH_HINT_COOKIE_NAME = "lk_logged_in";
+export const AUTH_UI_HINT_STORAGE_KEY = "lk_auth_ui_hint:v1";
+export const AUTH_UI_HINT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 export const SESSION_COALESCE_MS = 250;
 
 export interface AuthSessionUpdatedDetail {
@@ -41,6 +54,170 @@ export interface FetchAuthSessionOptions {
 
 const DEFAULT_SESSION: AuthSessionState = { authenticated: false };
 const SESSION_TIMEOUT_MS = 5000;
+const MULTI_PART_PUBLIC_SUFFIXES = new Set([
+  "com.cn",
+  "net.cn",
+  "org.cn",
+  "gov.cn",
+  "edu.cn",
+  "co.uk",
+  "org.uk",
+  "ac.uk",
+  "gov.uk",
+  "co.jp",
+  "ne.jp",
+  "or.jp",
+  "com.au",
+  "net.au",
+  "org.au",
+  "com.hk",
+  "com.tw",
+  "com.sg",
+  "co.kr",
+  "com.br",
+]);
+
+/** 动态推导跨子域共享 Cookie 作用域（不含硬编码域名，本机/IP/单标签返回空串） */
+export function deriveSharedCookieDomain(hostname?: string | null): string {
+  if (!hostname) return "";
+  const clean = hostname.trim().toLowerCase().replace(/\.+$/, "");
+  if (
+    !clean ||
+    clean === "localhost" ||
+    clean.includes(":") ||
+    /^\d{1,3}(?:\.\d{1,3}){3}$/.test(clean)
+  ) {
+    return "";
+  }
+  const labels = clean.split(".").filter(Boolean);
+  if (labels.length < 2) return "";
+  const lastTwo = labels.slice(-2).join(".");
+  if (MULTI_PART_PUBLIC_SUFFIXES.has(lastTwo)) {
+    return labels.length >= 3 ? `.${labels.slice(-3).join(".")}` : "";
+  }
+  return `.${lastTwo}`;
+}
+
+/** 检测同根域非敏感登录态提示 Cookie（lk_logged_in=1） */
+export function hasLoggedInHintCookie(): boolean {
+  if (typeof document === "undefined") return false;
+  try {
+    return new RegExp(`(?:^|;\\s*)${AUTH_HINT_COOKIE_NAME}=1(?:;|$)`).test(document.cookie || "");
+  } catch {
+    return false;
+  }
+}
+
+function setHtmlAuthHintAttr(active: boolean): void {
+  if (typeof document === "undefined" || !document.documentElement) return;
+  try {
+    if (active) {
+      document.documentElement.setAttribute("data-auth-hint", "1");
+    } else {
+      document.documentElement.removeAttribute("data-auth-hint");
+    }
+  } catch {
+    // 忽略受限文档环境
+  }
+}
+
+function clearAuthUiHint(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(AUTH_UI_HINT_STORAGE_KEY);
+  } catch {
+    // 忽略禁用存储环境
+  }
+}
+
+function expireLoggedInHintCookie(): void {
+  if (typeof document === "undefined" || typeof window === "undefined") return;
+  try {
+    const base = `${AUTH_HINT_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax`;
+    document.cookie = base;
+    const shared = deriveSharedCookieDomain(window.location.hostname);
+    if (shared) {
+      document.cookie = `${base}; Domain=${shared}`;
+    }
+  } catch {
+    // 忽略受限 Cookie 环境
+  }
+}
+
+function buildSanitizedHintUser(session: AuthSessionState): AuthUiHint {
+  const rawDisplay = session.user?.display_name?.trim() || "";
+  const safeLabel = rawDisplay && !rawDisplay.includes("@") ? rawDisplay.slice(0, 40) : "已登录用户";
+  const initial = (safeLabel.charAt(0) || "L").toUpperCase();
+  const slug = session.default_workspace_slug?.trim().slice(0, 128);
+  return slug
+    ? { label: safeLabel, initial, default_workspace_slug: slug }
+    : { label: safeLabel, initial };
+}
+
+function writeAuthUiHint(appOrigin: string, session: AuthSessionState): AuthUiHint {
+  const hintUser = buildSanitizedHintUser(session);
+  if (typeof window !== "undefined") {
+    try {
+      const payload: Record<string, unknown> = {
+        appOrigin: normalizeOrigin(appOrigin),
+        label: hintUser.label,
+        initial: hintUser.initial,
+        ts: Date.now(),
+      };
+      if (hintUser.default_workspace_slug) {
+        payload.default_workspace_slug = hintUser.default_workspace_slug;
+      }
+      window.localStorage.setItem(AUTH_UI_HINT_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // 忽略禁用存储环境
+    }
+  }
+  return hintUser;
+}
+
+/** 仅当存在 lk_logged_in=1 Cookie、来源匹配且未超 24 小时时返回去敏 UI 提示；缺 Cookie 立即清除陈旧项 */
+export function readAuthUiHint(appOrigin: string): AuthUiHint | null {
+  if (typeof window === "undefined") return null;
+  if (!hasLoggedInHintCookie()) {
+    clearAuthUiHint();
+    return null;
+  }
+  const expectedOrigin = normalizeOrigin(appOrigin);
+  if (!expectedOrigin) return null;
+  try {
+    const raw = window.localStorage.getItem(AUTH_UI_HINT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      clearAuthUiHint();
+      return null;
+    }
+    const obj = parsed as Record<string, unknown>;
+    const storedOrigin = typeof obj.appOrigin === "string" ? normalizeOrigin(obj.appOrigin) : "";
+    if (!storedOrigin || storedOrigin !== expectedOrigin) {
+      return null;
+    }
+    const ts = typeof obj.ts === "number" ? obj.ts : Number.NaN;
+    if (!Number.isFinite(ts) || Date.now() - ts > AUTH_UI_HINT_MAX_AGE_MS || ts > Date.now() + 60_000) {
+      clearAuthUiHint();
+      return null;
+    }
+    const label = typeof obj.label === "string" ? obj.label.trim() : "";
+    const initial = typeof obj.initial === "string" ? obj.initial.trim() : "";
+    if (!label || !initial || label.includes("@")) {
+      clearAuthUiHint();
+      return null;
+    }
+    const slug =
+      typeof obj.default_workspace_slug === "string" ? obj.default_workspace_slug.trim() : "";
+    return slug
+      ? { label: label.slice(0, 40), initial: initial.slice(0, 2), default_workspace_slug: slug.slice(0, 128) }
+      : { label: label.slice(0, 40), initial: initial.slice(0, 2) };
+  } catch {
+    clearAuthUiHint();
+    return null;
+  }
+}
 
 interface OriginState {
   base: string;
@@ -50,6 +227,8 @@ interface OriginState {
   status: AuthSessionStatus;
   loaded: boolean;
   currentSession: AuthSessionState;
+  hinted: boolean;
+  hintUser: AuthUiHint | undefined;
   /** 单调递增请求序号，用于丢弃迟到的过期响应 */
   reqSeq: number;
   appliedSeq: number;
@@ -128,6 +307,8 @@ function getOrCreateState(appOrigin: string): OriginState {
       status: "idle",
       loaded: false,
       currentSession: DEFAULT_SESSION,
+      hinted: false,
+      hintUser: undefined,
       reqSeq: 0,
       appliedSeq: 0,
       inflight: null,
@@ -146,6 +327,8 @@ function makeSnapshot(state: OriginState): AuthSessionSnapshot {
     session: state.currentSession,
     loaded: state.loaded,
     status: state.status,
+    hinted: state.hinted,
+    hintUser: state.hintUser,
   };
 }
 
@@ -329,11 +512,11 @@ export function getUserDisplayMeta(user?: AuthSessionUser): {
 export function getAuthSessionSnapshot(appOrigin: string): AuthSessionSnapshot {
   const base = normalizeOrigin(appOrigin);
   if (!base || isBlockedLocalOrigin(base)) {
-    return { session: DEFAULT_SESSION, loaded: true, status: "ok" };
+    return { session: DEFAULT_SESSION, loaded: true, status: "ok", hinted: false, hintUser: undefined };
   }
   const state = originStates.get(buildCacheKey(base));
   if (!state) {
-    return { session: DEFAULT_SESSION, loaded: false, status: "idle" };
+    return { session: DEFAULT_SESSION, loaded: false, status: "idle", hinted: false, hintUser: undefined };
   }
   return makeSnapshot(state);
 }
@@ -414,6 +597,17 @@ export function fetchAuthSession(
         state.cachedSession = outcome.session;
         state.currentSession = outcome.session;
         state.status = "ok";
+        if (outcome.session.authenticated) {
+          state.hinted = true;
+          state.hintUser = writeAuthUiHint(state.base, outcome.session);
+          setHtmlAuthHintAttr(true);
+        } else {
+          state.hinted = false;
+          state.hintUser = undefined;
+          clearAuthUiHint();
+          setHtmlAuthHintAttr(false);
+          expireLoggedInHintCookie();
+        }
         emitState(state);
         return outcome.session;
       }
@@ -422,6 +616,8 @@ export function fetchAuthSession(
       // 既不永久固化访客，也不保留可能已失效的旧账号入口，等待下次事件自动重试
       state.cachedSession = null;
       state.currentSession = DEFAULT_SESSION;
+      state.hinted = false;
+      state.hintUser = undefined;
       state.status = "error";
       emitState(state);
       return DEFAULT_SESSION;
@@ -449,11 +645,11 @@ export function subscribeAuthSession(
 ): () => void {
   const base = normalizeOrigin(appOrigin);
   if (typeof window === "undefined" || !base) {
-    listener({ session: DEFAULT_SESSION, loaded: false, status: "idle" });
+    listener({ session: DEFAULT_SESSION, loaded: false, status: "idle", hinted: false, hintUser: undefined });
     return () => {};
   }
   if (isBlockedLocalOrigin(base)) {
-    listener({ session: DEFAULT_SESSION, loaded: true, status: "ok" });
+    listener({ session: DEFAULT_SESSION, loaded: true, status: "ok", hinted: false, hintUser: undefined });
     return () => {};
   }
 
@@ -464,6 +660,12 @@ export function subscribeAuthSession(
   if (state.cachedSession !== null) {
     listener(makeSnapshot(state));
   } else {
+    const hinted = hasLoggedInHintCookie();
+    const hintUser = readAuthUiHint(base) ?? undefined;
+    state.hinted = hinted;
+    state.hintUser = hinted ? hintUser : undefined;
+    setHtmlAuthHintAttr(hinted);
+    listener(makeSnapshot(state));
     void fetchAuthSession(base);
   }
 
@@ -475,14 +677,24 @@ export function subscribeAuthSession(
 
 export function useAuthSession(appOrigin: string): UseAuthSessionResult {
   const base = normalizeOrigin(appOrigin);
-  const [snapshot, setSnapshot] = useState<AuthSessionSnapshot>(() => {
-    if (!base) return { session: DEFAULT_SESSION, loaded: false, status: "idle" };
-    return getAuthSessionSnapshot(base);
+  // 首帧（SSR 与客户端首次水合）严格保持 hinted: false，避免 React #418 水合不匹配
+  const [snapshot, setSnapshot] = useState<AuthSessionSnapshot>({
+    session: DEFAULT_SESSION,
+    loaded: false,
+    status: "idle",
+    hinted: false,
+    hintUser: undefined,
   });
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!base) {
-      setSnapshot({ session: DEFAULT_SESSION, loaded: false, status: "idle" });
+      setSnapshot({
+        session: DEFAULT_SESSION,
+        loaded: false,
+        status: "idle",
+        hinted: false,
+        hintUser: undefined,
+      });
       return;
     }
     return subscribeAuthSession(base, (next) => {
@@ -490,7 +702,11 @@ export function useAuthSession(appOrigin: string): UseAuthSessionResult {
         if (
           prev.loaded === next.loaded &&
           prev.status === next.status &&
-          prev.session === next.session
+          prev.session === next.session &&
+          prev.hinted === next.hinted &&
+          prev.hintUser?.label === next.hintUser?.label &&
+          prev.hintUser?.initial === next.hintUser?.initial &&
+          prev.hintUser?.default_workspace_slug === next.hintUser?.default_workspace_slug
         ) {
           return prev;
         }

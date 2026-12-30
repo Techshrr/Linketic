@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
   Alert,
   Button,
@@ -14,8 +14,10 @@ import {
 } from "@linketic/ui";
 
 import { getRuntimeConfig } from "../lib/runtimeConfig";
-import { resolveSafeAppOrigin } from "../lib/meta";
+import { readBootPublicMeta, resolveSafeAppOrigin } from "../lib/meta";
 import { getDashboardHref, useAuthSession } from "../lib/session";
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 type ComposerTab = "url" | "file" | "text" | "bio";
 
@@ -250,18 +252,23 @@ export function HomeComposer({
   const [effectivePreviewDomain, setEffectivePreviewDomain] = useState(previewDomain);
   const [effectiveWebOrigin, setEffectiveWebOrigin] = useState("https://www.linketic.com");
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const rc = getRuntimeConfig();
-    setEffectiveAppOrigin(resolveSafeAppOrigin(appOrigin));
-    if (rc.shortHost) setEffectivePreviewDomain(rc.shortHost);
-    if (rc.webOrigin) setEffectiveWebOrigin(rc.webOrigin.replace(/\/+$/, ""));
+    const boot = readBootPublicMeta();
+    setEffectiveAppOrigin(resolveSafeAppOrigin(boot?.app_origin || appOrigin));
+    const shortHost =
+      rc.shortHost || (typeof boot?.short_host === "string" ? boot.short_host.trim() : "");
+    if (shortHost) setEffectivePreviewDomain(shortHost);
+    const webOrigin =
+      rc.webOrigin || (typeof boot?.web_origin === "string" ? boot.web_origin.trim() : "");
+    if (webOrigin) setEffectiveWebOrigin(webOrigin.replace(/\/+$/, ""));
   }, [appOrigin]);
 
-  const { session } = useAuthSession(effectiveAppOrigin);
+  const { session, loaded, hinted } = useAuthSession(effectiveAppOrigin);
   const normalizedOrigin = effectiveAppOrigin.replace(/\/+$/, "");
   const loginHref = `${normalizedOrigin}/login`;
   const dashboardHref = getDashboardHref(normalizedOrigin, session.default_workspace_slug);
-  const isAuthenticated = session.authenticated;
+  const isAuthenticated = session.authenticated || (hinted && !loaded);
 
   useEffect(() => {
     if (typeof window !== "undefined") {

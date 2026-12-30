@@ -65,12 +65,14 @@ export interface SiteNavigationSettings {
     copyright_text: string;
     icp_link: string;
     public_security_url: string;
+    telecom_license_url?: string;
     columns: FooterColumn[];
     legal_links: NavLinkItem[];
     qr_codes: FooterQrCodeItem[];
   };
   icp_number?: string;
   public_security_beian?: string;
+  telecom_license?: string;
   version?: number;
   updated_at?: string;
 }
@@ -110,12 +112,14 @@ const DEFAULT_DRAFT: SiteNavigationSettings = {
     copyright_text: "",
     icp_link: "",
     public_security_url: "",
+    telecom_license_url: "",
     columns: [],
     legal_links: [],
     qr_codes: normalizeQrCodes(),
   },
   icp_number: "",
   public_security_beian: "",
+  telecom_license: "",
   version: 1,
 };
 
@@ -144,6 +148,7 @@ function normalizeDraft(raw: SiteNavigationSettings): SiteNavigationSettings {
       copyright_text: raw.footer?.copyright_text ?? "",
       icp_link: raw.footer?.icp_link ?? "",
       public_security_url: raw.footer?.public_security_url ?? "",
+      telecom_license_url: raw.footer?.telecom_license_url ?? "",
       columns: Array.isArray(raw.footer?.columns)
         ? raw.footer.columns.map((col) => ({
             title: col.title ?? "",
@@ -169,6 +174,7 @@ function normalizeDraft(raw: SiteNavigationSettings): SiteNavigationSettings {
     },
     icp_number: raw.icp_number ?? "",
     public_security_beian: raw.public_security_beian ?? "",
+    telecom_license: raw.telecom_license ?? "",
     version: raw.version ?? 1,
     updated_at: raw.updated_at,
   };
@@ -377,6 +383,7 @@ export function SettingsNavigationPage() {
           copyright_text: draft.footer.copyright_text.trim(),
           icp_link: draft.footer.icp_link.trim(),
           public_security_url: draft.footer.public_security_url.trim(),
+          telecom_license_url: (draft.footer.telecom_license_url ?? "").trim(),
           columns: draft.footer.columns.map((col) => ({
             title: col.title.trim(),
             links: col.links.map((item) => ({
@@ -818,6 +825,8 @@ export function SettingsNavigationPage() {
                         <strong className="text-[var(--fg)]">{draft.icp_number?.trim() || "暂未填写"}</strong>
                         {" · "}公安联网备案{" "}
                         <strong className="text-[var(--fg)]">{draft.public_security_beian?.trim() || "暂未填写"}</strong>
+                        {" · "}增值电信业务经营许可证{" "}
+                        <strong className="text-[var(--fg)]">{draft.telecom_license?.trim() || "暂未填写"}</strong>
                         。下方仅配置点击跳转链接。
                       </Alert>
                       <div className="grid gap-4 sm:grid-cols-2">
@@ -853,6 +862,24 @@ export function SettingsNavigationPage() {
                             />
                           )}
                         </Field>
+                        <div className="sm:col-span-2">
+                          <Field label="增值电信业务经营许可证链接" optional help="留空时页脚以纯文本展示">
+                            {(props) => (
+                              <TextInput
+                                {...props}
+                                disabled={!canEdit}
+                                value={draft.footer.telecom_license_url ?? ""}
+                                placeholder="https://tsm.miit.gov.cn/"
+                                onChange={(e) =>
+                                  setDraft((prev) => ({
+                                    ...prev,
+                                    footer: { ...prev.footer, telecom_license_url: e.target.value },
+                                  }))
+                                }
+                              />
+                            )}
+                          </Field>
+                        </div>
                       </div>
                     </div>
                   </div>

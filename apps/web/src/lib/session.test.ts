@@ -12,7 +12,7 @@ registerHooks({
     if (specifier === "react") {
       return {
         shortCircuit: true,
-        url: "data:text/javascript,export const useEffect=()=>{};export const useState=(v)=>[typeof v==='function'?v():v,()=>{}];",
+        url: "data:text/javascript,export const useEffect=()=>{};export const useLayoutEffect=()=>{};export const useState=(v)=>[typeof v==='function'?v():v,()=>{}];",
       };
     }
     return nextResolve(specifier, context);
@@ -99,10 +99,22 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function setupBrowserEnv(hostname = "www.linketic.test") {
+function setupBrowserEnv(hostname = "www.linketic.test", initialCookie = "") {
   const winTarget = new FakeEventTarget();
   const docTarget = new FakeEventTarget();
   const storage = createFakeLocalStorage();
+  const attrs = new Map<string, string>();
+  const cookieJar = new Map<string, string>();
+  const cookieWrites: string[] = [];
+
+  if (initialCookie) {
+    for (const part of initialCookie.split(";")) {
+      const idx = part.indexOf("=");
+      if (idx > 0) {
+        cookieJar.set(part.slice(0, idx).trim(), part.slice(idx + 1).trim());
+      }
+    }
+  }
 
   const fakeWindow = Object.assign(winTarget, {
     location: { hostname, protocol: "https:" },
@@ -111,8 +123,43 @@ function setupBrowserEnv(hostname = "www.linketic.test") {
     clearTimeout,
   });
 
+  const documentElement = {
+    setAttribute(name: string, value: string) {
+      attrs.set(name, String(value));
+    },
+    getAttribute(name: string) {
+      return attrs.has(name) ? attrs.get(name)! : null;
+    },
+    removeAttribute(name: string) {
+      attrs.delete(name);
+    },
+  };
+
   const fakeDocument = Object.assign(docTarget, {
     visibilityState: "visible",
+    documentElement,
+  });
+  Object.defineProperty(fakeDocument, "cookie", {
+    enumerable: true,
+    configurable: true,
+    get() {
+      return Array.from(cookieJar.entries())
+        .map(([k, v]) => `${k}=${v}`)
+        .join("; ");
+    },
+    set(raw: string) {
+      cookieWrites.push(raw);
+      const first = raw.split(";")[0] ?? "";
+      const eq = first.indexOf("=");
+      if (eq <= 0) return;
+      const name = first.slice(0, eq).trim();
+      const val = first.slice(eq + 1).trim();
+      if (/Max-Age=0/i.test(raw) || val === "") {
+        cookieJar.delete(name);
+      } else {
+        cookieJar.set(name, val);
+      }
+    },
   });
 
   Object.defineProperty(globalThis, "window", { value: fakeWindow, configurable: true, writable: true });
@@ -120,19 +167,25 @@ function setupBrowserEnv(hostname = "www.linketic.test") {
   Object.defineProperty(globalThis, "CustomEvent", { value: FakeCustomEvent, configurable: true, writable: true });
   Object.defineProperty(globalThis, "StorageEvent", { value: FakeStorageEvent, configurable: true, writable: true });
 
-  return { win: fakeWindow, doc: fakeDocument, storage };
+  return { win: fakeWindow, doc: fakeDocument, storage, attrs, cookieWrites };
 }
 
 const sessionMod = (await import(new URL("./session.ts", import.meta.url).href)) as typeof SessionModule;
 const {
+  AUTH_HINT_COOKIE_NAME,
   AUTH_SESSION_PING_STORAGE_KEY,
   AUTH_SESSION_UPDATED_EVENT,
+  AUTH_UI_HINT_MAX_AGE_MS,
+  AUTH_UI_HINT_STORAGE_KEY,
   SESSION_COALESCE_MS,
+  deriveSharedCookieDomain,
   fetchAuthSession,
   getAuthSessionSnapshot,
   getDashboardHref,
+  hasLoggedInHintCookie,
   invalidateAuthSessionCache,
   notifyAuthSessionChanged,
+  readAuthUiHint,
   subscribeAuthSession,
 } = sessionMod;
 
@@ -401,4 +454,145 @@ test("非本地域名严禁探测本地回环 appOrigin", async () => {
   const res = await fetchAuthSession("http://127.0.0.1:5173", { force: true });
   assert.equal(res.authenticated, false);
   assert.equal(calls, 0);
+});
+
+test("deriveSharedCookieDomain 动态适配单标签、本机、IP、多级后缀与普通域名", () => {
+  assert.equal(deriveSharedCookieDomain(""), "");
+  assert.equal(deriveSharedCookieDomain("localhost"), "");
+  assert.equal(deriveSharedCookieDomain("127.0.0.1"), "");
+  assert.equal(deriveSharedCookieDomain("::1"), "");
+  assert.equal(deriveSharedCookieDomain("[::1]"), "");
+  assert.equal(deriveSharedCookieDomain("intranet"), "");
+  assert.equal(deriveSharedCookieDomain("www.example.com"), ".example.com");
+  assert.equal(deriveSharedCookieDomain("example.com"), ".example.com");
+  assert.equal(deriveSharedCookieDomain("www.example.com.cn"), ".example.com.cn");
+  assert.equal(deriveSharedCookieDomain("example.com.cn"), ".example.com.cn");
+  assert.equal(deriveSharedCookieDomain("com.cn"), "");
+  assert.equal(deriveSharedCookieDomain("app.example.co.uk"), ".example.co.uk");
+});
+
+test("UI 提示零泄漏：写入、读取、来源校验、24h 过期、缺 Cookie 清理与权威登出清理", async () => {
+  const origin = "https://app-hint.linketic.test";
+  const env = setupBrowserEnv("www.linketic.test", `${AUTH_HINT_COOKIE_NAME}=1`);
+  invalidateAuthSessionCache(origin);
+
+  assert.equal(hasLoggedInHintCookie(), true);
+
+  // 1. 权威已登录写入去敏 UI 提示，绝不写入 email / userId / token
+  globalThis.fetch = async () =>
+    createJsonResponse({
+      authenticated: true,
+      user: {
+        id: "usr-secret-id-999",
+        display_name: "林越",
+        primary_email: "linyue@example.com",
+      },
+      default_workspace_slug: "studio",
+    });
+
+  await fetchAuthSession(origin);
+  assert.equal(env.attrs.get("data-auth-hint"), "1");
+  const rawStored = env.storage.getItem(AUTH_UI_HINT_STORAGE_KEY);
+  assert.ok(rawStored);
+  assert.equal(rawStored!.includes("linyue@example.com"), false);
+  assert.equal(rawStored!.includes("usr-secret-id-999"), false);
+  assert.equal(rawStored!.includes("primary_email"), false);
+  assert.equal(rawStored!.includes("userId"), false);
+  const parsed = JSON.parse(rawStored!) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(parsed).sort(), ["appOrigin", "default_workspace_slug", "initial", "label", "ts"]);
+  assert.deepEqual(readAuthUiHint(origin), {
+    label: "林越",
+    initial: "林",
+    default_workspace_slug: "studio",
+  });
+
+  // 2. 来源不匹配返回 null
+  assert.equal(readAuthUiHint("https://other.linketic.test"), null);
+
+  // 3. display_name 为空或为邮箱时绝不泄露邮箱地址或前缀
+  globalThis.fetch = async () =>
+    createJsonResponse({
+      authenticated: true,
+      user: {
+        id: "usr-email-only",
+        display_name: "private@example.com",
+        primary_email: "private@example.com",
+      },
+    });
+  await fetchAuthSession(origin, { force: true });
+  const rawNoEmail = env.storage.getItem(AUTH_UI_HINT_STORAGE_KEY)!;
+  assert.equal(rawNoEmail.includes("private"), false);
+  assert.equal(rawNoEmail.includes("@"), false);
+  assert.equal(readAuthUiHint(origin)?.label, "已登录用户");
+
+  // 4. 超过 24h 自动清除
+  env.storage.setItem(
+    AUTH_UI_HINT_STORAGE_KEY,
+    JSON.stringify({
+      appOrigin: origin,
+      label: "林越",
+      initial: "林",
+      ts: Date.now() - AUTH_UI_HINT_MAX_AGE_MS - 1000,
+    }),
+  );
+  assert.equal(readAuthUiHint(origin), null);
+  assert.equal(env.storage.getItem(AUTH_UI_HINT_STORAGE_KEY), null);
+
+  // 5. 权威登出（401）清除 localStorage、data-auth-hint，并在当前域与共享父域过期 lk_logged_in
+  env.storage.setItem(
+    AUTH_UI_HINT_STORAGE_KEY,
+    JSON.stringify({ appOrigin: origin, label: "林越", initial: "林", ts: Date.now() }),
+  );
+  env.attrs.set("data-auth-hint", "1");
+  globalThis.fetch = async () => createJsonResponse({ detail: "unauthorized" }, 401);
+  await fetchAuthSession(origin, { force: true });
+  assert.equal(env.storage.getItem(AUTH_UI_HINT_STORAGE_KEY), null);
+  assert.equal(env.doc.documentElement.getAttribute("data-auth-hint"), null);
+  assert.ok(env.cookieWrites.some((c) => c === `${AUTH_HINT_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax`));
+  assert.ok(
+    env.cookieWrites.some(
+      (c) => c === `${AUTH_HINT_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax; Domain=.linketic.test`,
+    ),
+  );
+
+  // 6. Cookie 缺失时立即删除陈旧 localStorage 项
+  const envNoCookie = setupBrowserEnv("www.linketic.test", "my_lk_logged_in=1; lk_logged_in=0");
+  assert.equal(hasLoggedInHintCookie(), false);
+  envNoCookie.storage.setItem(
+    AUTH_UI_HINT_STORAGE_KEY,
+    JSON.stringify({ appOrigin: origin, label: "旧用户", initial: "旧", ts: Date.now() }),
+  );
+  assert.equal(readAuthUiHint(origin), null);
+  assert.equal(envNoCookie.storage.getItem(AUTH_UI_HINT_STORAGE_KEY), null);
+
+  // 7. 订阅前快照保持 hinted: false；订阅后首帧同步推送 hinted + hintUser
+  const envSub = setupBrowserEnv("www.linketic.test", `${AUTH_HINT_COOKIE_NAME}=1`);
+  const subOrigin = "https://app-sub-hint.linketic.test";
+  invalidateAuthSessionCache(subOrigin);
+  envSub.storage.setItem(
+    AUTH_UI_HINT_STORAGE_KEY,
+    JSON.stringify({
+      appOrigin: subOrigin,
+      label: "林越",
+      initial: "林",
+      default_workspace_slug: "team-a",
+      ts: Date.now(),
+    }),
+  );
+  assert.equal(getAuthSessionSnapshot(subOrigin).hinted, false);
+
+  let releaseFetch!: (res: Response) => void;
+  globalThis.fetch = () =>
+    new Promise<Response>((resolve) => {
+      releaseFetch = resolve;
+    });
+  const snapshots: Array<{ loaded: boolean; hinted: boolean; label?: string }> = [];
+  const unsub = subscribeAuthSession(subOrigin, (snap) => {
+    snapshots.push({ loaded: snap.loaded, hinted: snap.hinted, label: snap.hintUser?.label });
+  });
+  assert.deepEqual(snapshots[0], { loaded: false, hinted: true, label: "林越" });
+  releaseFetch(createJsonResponse({ authenticated: false }));
+  await sleep(10);
+  assert.deepEqual(snapshots.at(-1), { loaded: true, hinted: false, label: undefined });
+  unsub();
 });

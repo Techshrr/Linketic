@@ -8,75 +8,10 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Linketic 控制台</title>
     <script src="/runtime-config.js"></script>
-    <script>
-      (function () {
-        try {
-          var m = document.cookie.match(/(?:^|;\s*)lk_theme=(light|dark)(?:;|$)/);
-          var cookieTheme = m ? m[1] : null;
-          var saved = window.localStorage.getItem("linketic-theme");
-          var theme =
-            cookieTheme === "dark" || cookieTheme === "light"
-              ? cookieTheme
-              : saved === "dark" || saved === "light"
-                ? saved
-                : window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
-                  ? "dark"
-                  : "light";
-          document.documentElement.setAttribute("data-theme", theme);
-        } catch (e) {}
-      })();
-    </script>
+    <script>(function(){try{var m=document.cookie.match(/(?:^|;\s*)lk_theme=(light|dark)(?:;|$)/);var c=m?m[1]:null;var s=window.localStorage.getItem("linketic-theme");var t=c==="dark"||c==="light"?c:s==="dark"||s==="light"?s:window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.setAttribute("data-theme",t)}catch(e){}})()</script>
     <style id="lk-brand-noflash">html[data-has-brand-logo="1"] .lk-brand-fallback{display:none!important}</style>
     <script src="/brand-assets/bootstrap.js"></script>
-    <script>
-      (function () {
-        try {
-          var brand = window.__LINKETIC_BRAND__;
-          if (!brand || typeof brand !== "object") {
-            try {
-              var raw = window.localStorage.getItem("lk_brand_meta");
-              if (raw) {
-                var parsed = JSON.parse(raw);
-                if (parsed && typeof parsed === "object") {
-                  brand = parsed;
-                  window.__LINKETIC_BRAND__ = parsed;
-                }
-              }
-            } catch (e) {}
-          }
-          var assets = brand && brand.brand_assets && typeof brand.brand_assets === "object" ? brand.brand_assets : null;
-          if (!assets) return;
-          var safe = function (u) {
-            if (typeof u !== "string") return "";
-            var s = u.trim();
-            if (!s) return "";
-            if (s.charAt(0) === "/" && s.charAt(1) !== "/") return s;
-            if (/^https?:\/\//i.test(s)) return s;
-            return "";
-          };
-          var theme = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
-          var lightLogo = safe(assets.logo_light_url);
-          var darkLogo = safe(assets.logo_dark_url);
-          var activeLogoUrl = theme === "dark" ? darkLogo || lightLogo : lightLogo;
-          if (activeLogoUrl) {
-            document.documentElement.setAttribute("data-has-brand-logo", "1");
-          }
-          var fav = safe(assets.favicon_url);
-          if (fav) {
-            var link = document.querySelector('link[rel="icon"]');
-            if (!link) {
-              link = document.createElement("link");
-              link.rel = "icon";
-              document.head.appendChild(link);
-            }
-            if (!/\.svg(?:$|\?)/i.test(fav)) {
-              link.removeAttribute("type");
-            }
-            link.setAttribute("href", fav);
-          }
-        } catch (e) {}
-      })();
-    </script>
+    <script>(function(){try{var b=window.__LINKETIC_BRAND__;if(!b||typeof b!=="object"){try{var r=window.localStorage.getItem("lk_brand_meta");if(r){var p=JSON.parse(r);if(p&&typeof p==="object"){b=p;window.__LINKETIC_BRAND__=p}}}catch(e){}}var a=b&&b.brand_assets&&typeof b.brand_assets==="object"?b.brand_assets:null;if(!a)return;var s=function(u){if(typeof u!=="string")return"";var v=u.trim();if(!v)return"";if(v.charAt(0)==="/"&&v.charAt(1)!=="/")return v;if(/^https?:\/\//i.test(v))return v;return""};var t=document.documentElement.getAttribute("data-theme")==="dark"?"dark":"light";var l=s(a.logo_light_url);var d=s(a.logo_dark_url);if(t==="dark"?d||l:l)document.documentElement.setAttribute("data-has-brand-logo","1");var f=s(a.favicon_url);if(f){var k=document.querySelector('link[rel="icon"]');if(!k){k=document.createElement("link");k.rel="icon";document.head.appendChild(k)}if(!/\.svg(?:$|\?)/i.test(f))k.removeAttribute("type");k.setAttribute("href",f)}}catch(e){}})()</script>
   </head>
   <body>
     <div id="root"></div>

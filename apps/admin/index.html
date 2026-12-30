@@ -9,78 +9,10 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Linketic 平台运营后台</title>
     <script src="/runtime-config.js"></script>
-    <script>
-      (function () {
-        try {
-          var cookieMatch = document.cookie.match(/(?:^|;\s*)lk_theme=(dark|light)(?:;|$)/);
-          var cookieTheme = cookieMatch ? cookieMatch[1] : null;
-          var saved = cookieTheme || window.localStorage.getItem("linketic-theme");
-          var theme =
-            saved === "dark" || saved === "light"
-              ? saved
-              : window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
-                ? "dark"
-                : "light";
-          document.documentElement.setAttribute("data-theme", theme);
-        } catch (e) {}
-      })();
-    </script>
+    <script>(function(){try{var m=document.cookie.match(/(?:^|;\s*)lk_theme=(dark|light)(?:;|$)/);var c=m?m[1]:null;var s=c||window.localStorage.getItem("linketic-theme");var t=s==="dark"||s==="light"?s:window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.setAttribute("data-theme",t)}catch(e){}})()</script>
     <style id="lk-brand-noflash">html[data-has-brand-logo="1"] .lk-brand-fallback{display:none!important}</style>
     <script src="/brand-assets/bootstrap.js"></script>
-    <script>
-      (function () {
-        try {
-          var b = window.__LINKETIC_BRAND__;
-          if (!b || typeof b !== "object") {
-            var raw = window.localStorage.getItem("lk_brand_meta");
-            if (raw) {
-              var parsed = JSON.parse(raw);
-              if (parsed && typeof parsed === "object") {
-                b = parsed;
-                window.__LINKETIC_BRAND__ = parsed;
-              }
-            }
-          }
-          var ba = b && b.brand_assets && typeof b.brand_assets === "object" ? b.brand_assets : null;
-          if (!ba) return;
-          var safe = function (u) {
-            if (typeof u !== "string") return "";
-            var t = u.trim();
-            if (!t) return "";
-            if (t.charAt(0) === "/" && t.charAt(1) !== "/") return t;
-            if (/^https?:\/\//i.test(t)) return t;
-            return "";
-          };
-          var theme = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
-          var lightUrl = safe(ba.logo_light_url);
-          var darkUrl = safe(ba.logo_dark_url);
-          var activeUrl = theme === "dark" ? darkUrl || lightUrl : lightUrl;
-          if (activeUrl) {
-            document.documentElement.setAttribute("data-has-brand-logo", "1");
-            var escaped = activeUrl.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-            if (!document.head.querySelector('link[rel="preload"][as="image"][href="' + escaped + '"]')) {
-              var preload = document.createElement("link");
-              preload.rel = "preload";
-              preload.as = "image";
-              preload.href = activeUrl;
-              document.head.appendChild(preload);
-            }
-          }
-          var fav = safe(ba.favicon_url);
-          if (fav) {
-            var icon = document.head.querySelector('link[rel="icon"]');
-            if (!icon) {
-              icon = document.createElement("link");
-              icon.rel = "icon";
-              document.head.appendChild(icon);
-            }
-            if (icon.getAttribute("href") !== fav) {
-              icon.setAttribute("href", fav);
-            }
-          }
-        } catch (e) {}
-      })();
-    </script>
+    <script>(function(){try{var b=window.__LINKETIC_BRAND__;if(!b||typeof b!=="object"){var r=window.localStorage.getItem("lk_brand_meta");if(r){var p=JSON.parse(r);if(p&&typeof p==="object"){b=p;window.__LINKETIC_BRAND__=p}}}var a=b&&b.brand_assets&&typeof b.brand_assets==="object"?b.brand_assets:null;if(!a)return;var s=function(u){if(typeof u!=="string")return"";var t=u.trim();if(!t)return"";if(t.charAt(0)==="/"&&t.charAt(1)!=="/")return t;if(/^https?:\/\//i.test(t))return t;return""};var th=document.documentElement.getAttribute("data-theme")==="dark"?"dark":"light";var l=s(a.logo_light_url);var d=s(a.logo_dark_url);var v=th==="dark"?d||l:l;if(v){document.documentElement.setAttribute("data-has-brand-logo","1");var x=v.replace(/\\/g,"\\\\").replace(/"/g,'\\"');if(!document.head.querySelector('link[rel="preload"][as="image"][href="'+x+'"]')){var pr=document.createElement("link");pr.rel="preload";pr.as="image";pr.href=v;document.head.appendChild(pr)}}var f=s(a.favicon_url);if(f){var k=document.head.querySelector('link[rel="icon"]');if(!k){k=document.createElement("link");k.rel="icon";document.head.appendChild(k)}if(k.getAttribute("href")!==f)k.setAttribute("href",f)}}catch(e){}})()</script>
   </head>
   <body>
     <div id="root"></div>
