@@ -8,18 +8,18 @@
 
 ## 本次样本
 
-以下区分**构建期/开发期依赖**、**随包/运行时依赖**与**实际制品复核证据**（`go.mod`、`go.sum`、`pnpm-lock.yaml` 与 `v1.2.7` / `v1.5.2` 保持字节级一致，零新增依赖，`compliance/*` 未改动）：
+以下区分**构建期/开发期依赖**、**随包/运行时依赖**与**实际制品复核证据**（`go.mod`、`go.sum`、`pnpm-lock.yaml` 与 `v1.2.7` / `v1.5.2` / `v1.5.3` 保持字节级一致，零新增依赖，`compliance/*` 未改动）：
 
 - **构建期 / 开发期依赖（锁文件与取样样本）**：
-  - `pnpm-lock.yaml` 共 601 个包版本（与 `v1.2.7` / `v1.5.2` 哈希完全一致，零新增依赖）。当前 `compliance/inventory.json` 为 **Windows x64** 宿主机样本（此前因 `ops/docker/Dockerfile` 与 5 个工作区 `package.json` 的 `lint` 脚本调整而更新输入哈希）：共取样 467 个（生产依赖图 420 个、开发依赖图 47 个），其余 134 个因跨平台可选依赖未在当前宿主机安装而标作「锁定未取样」。对比同一锁文件在 **Linux x64** 宿主机的基线为取样 472 个（生产依赖图 424 个、开发依赖图 48 个）、129 个未取样、13 个缺根目录独立许可文本。
+  - `pnpm-lock.yaml` 共 601 个包版本（与 `v1.2.7` / `v1.5.2` / `v1.5.3` 哈希完全一致，零新增依赖）。当前 `compliance/inventory.json` 为 **Windows x64** 宿主机样本（此前因 `ops/docker/Dockerfile` 与 5 个工作区 `package.json` 的 `lint` 脚本调整而更新输入哈希）：共取样 467 个（生产依赖图 420 个、开发依赖图 47 个），其余 134 个因跨平台可选依赖未在当前宿主机安装而标作「锁定未取样」。对比同一锁文件在 **Linux x64** 宿主机的基线为取样 472 个（生产依赖图 424 个、开发依赖图 48 个）、129 个未取样、13 个缺根目录独立许可文本。
   - Windows x64 样本中未收集到根目录独立许可文本的 11 个已安装版本为：`@esbuild/win32-x64`（`0.25.12`、`0.27.7`）、`@redocly/openapi-core`（`1.34.25`）、`@tailwindcss/oxide-wasm32-wasi`（`4.3.5`）、`boolbase`（`1.0.0`）、`change-case`（`5.4.4`）、`dlv`（`1.1.3`）、`piccolore`（`0.1.3`）、`retext`（`9.0.0`）、`retext-latin`（`4.0.0`）、`retext-stringify`（`4.0.0`）。完整版本号见 TSV；Linux x64 基线下 `@esbuild/win32-x64` ×2 对应 `@esbuild/linux-x64` ×2，另含 `@img/sharp-libvips-linux-x64` 与 `@img/sharp-libvips-linuxmusl-x64`。上述 11 / 13 项均属构建期/开发期工具链依赖，未进入浏览器静态产物。
 - **随包 / 运行时依赖（实际交付内容）**：
-  - Go 依赖来自 `go.mod`，共 10 个直接、22 个间接（合计 32 个模块，与 `v1.2.7` / `v1.5.2` 完全一致，零新增依赖），编入 5 个交付 Go 二进制。上游模块根目录均取得许可文本；AWS SDK 与 Smithy 随附的 NOTICE 也在索引内。Go 运行时须单独核对实际构建工具链根目录的 `LICENSE`、`PATENTS` 及随附声明，不能用模块数量代替。
+  - Go 依赖来自 `go.mod`，共 10 个直接、22 个间接（合计 32 个模块，与 `v1.2.7` / `v1.5.2` / `v1.5.3` 完全一致，零新增依赖），编入 5 个交付 Go 二进制。上游模块根目录均取得许可文本；AWS SDK 与 Smithy 随附的 NOTICE 也在索引内。Go 运行时须单独核对实际构建工具链根目录的 `LICENSE`、`PATENTS` 及随附声明，不能用模块数量代替。
   - 前端随包交付部分为构建打包后的 JS/CSS 运行时库；Docker 应用镜像另包含基础镜像层（`alpine:3.21` 系统包与 `caddy:2.9-alpine`，实查摘要见下文）。
-- **实测制品复核证据（`v1.5.2`）与 `v1.5.3` 复核范围**：
-  - 已核验 `v1.5.2` 制品：`linketic-v1.5.2-linux-amd64.tar.gz` 与 `linketic-v1.5.2-docker-bundle.tar.gz` 各自随附 11 份权利/合规文件且与源码一致；Docker 应用镜像内 `/app/rights` 含 11 份文件。
+- **实测制品复核证据（`v1.5.3`）与 `v1.5.4` 复核范围**：
+  - 已核验 `v1.5.3` 制品：`linketic-v1.5.3-linux-amd64.tar.gz` 与 `linketic-v1.5.3-docker-bundle.tar.gz` 各自随附 `11/11` 份权利/合规文件且与源码一致；Docker 应用镜像内 `/app/rights` 含 `11` 份文件。
   - 5 个原生二进制的 `go version -m` 模块并集与 Docker 应用镜像内二进制的 `go version -m` 模块并集，各自与 `compliance/components.tsv` 完全一致（`32/32`）。
-  - `v1.5.3` 保持 `go.mod`、`go.sum`、`pnpm-lock.yaml` 与 `v1.2.7` / `v1.5.2` 字节级一致；最终 `v1.5.3` 制品构建后将重复执行上述 `11/11` 权利文件核验与 `32/32` Go 模块并集复核。
+  - `v1.5.4` 保持 `go.mod`、`go.sum`、`pnpm-lock.yaml` 与 `v1.2.7` / `v1.5.2` / `v1.5.3` 字节级一致；最终 `v1.5.4` 制品构建后将重复执行上述 `11/11` 权利文件核验与 `32/32` Go 模块并集复核。
 - **仍待核验事项与边界说明**：
   - 134 个跨平台可选 npm 依赖包未在当前 Windows x64 样本安装/取样；
   - `clickhouse/clickhouse-server:24.12-alpine` 镜像内层未在本地拉取核查；
