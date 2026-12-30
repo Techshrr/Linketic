@@ -359,8 +359,9 @@ test("validate-changelog.mjs 与 sync-changelog-release.mjs CLI 行为（含漂�
     assert.ok(htmlCheck.errors.some((e) => e.includes("GitHub")));
     assert.ok(htmlCheck.errors.some((e) => e.includes("v1.2.8")));
 
-    // 5. tar.gz 归档检查
+    // 5. tar.gz 归档检查（严格正式模式：候选构建必须被拒绝，正式构建必须通过）
     if (fs.existsSync(BUILT_CHANGELOG_HTML)) {
+      const { candidateDoc } = loadChangelogFiles();
       const archiveRoot = path.join(dir, "bundle");
       const archivePageDir = path.join(archiveRoot, "static-src", "web", "changelog");
       fs.mkdirSync(archivePageDir, { recursive: true });
@@ -368,14 +369,20 @@ test("validate-changelog.mjs 与 sync-changelog-release.mjs CLI 行为（含漂�
       const tarPath = path.join(dir, "sample-web.tar.gz");
       execFileSync("tar", ["-czf", tarPath, "-C", archiveRoot, "static-src"], { stdio: "pipe" });
 
-      const archiveOk = runNodeScript(SYNC_SCRIPT, [
+      const archiveRes = runNodeScript(SYNC_SCRIPT, [
         "--tag",
         expectedLatest,
         "--check-archive",
         tarPath,
         "--json",
       ]);
-      assert.equal(archiveOk.status, 0, archiveOk.stderr || archiveOk.stdout);
+      if (candidateDoc?.status === "candidate") {
+        assert.notEqual(archiveRes.status, 0, "含候选预览区的构建产物不得通过正式归档检查");
+        const report = JSON.parse(archiveRes.stdout);
+        assert.ok(report.errors.some((e) => e.includes("候选预览 · 尚未发布")));
+      } else {
+        assert.equal(archiveRes.status, 0, archiveRes.stderr || archiveRes.stdout);
+      }
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
