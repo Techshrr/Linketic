@@ -1,5 +1,23 @@
 # 实施进度
 
+## 2026-12-30 · v1.5.3 发版一致性强门禁、定价零跳动、第三方说明更新与页脚二维码重排（分支 `fix/v1.5.3-release-consistency-pricing-footer`，Schema `v15`）
+
+基于 `main`（`97948bc12c4d66eca1f6cc63864f0a5986268d5b`，`v1.5.2` Tag 指向 `f57f8486f7d8b479e42eeec8a37a0ac00f54823c`），`VERSION=1.5.3`，PostgreSQL `ExpectedSchema=15`（无新增数据库迁移，零新增 Go/npm 依赖，锁文件与 `compliance/*` 字节不变）。
+
+- **复现问题 1（发布阻断）**：对已下载校验通过的 `v1.5.2` 原生包与镜像 `linketic/linketic:1.5.2` 执行 `sync-changelog-release.mjs --tag v1.5.2 --check-archive / --check-image` 均退出 `1`（缺 `id="v1.5.2"`、缺 `datetime="2026-12-30T10:23:28Z"`、最新正式版徽标未归属 `v1.5.2`），而 `main` 的 `apps/web/dist` 检查退出 `0`。
+- **根治发版一致性与升级检查资产门禁**：
+  - `scripts/changelog-utils.mjs` / `validate-changelog.mjs` / `sync-changelog-release.mjs`：新增 `--release-tag`、`--release-mode`、`--check-url`，重复 `<article id="v...">` 与计数严格拦截，`--check-archive`/`--check-image` 默认强制正式模式（拒绝候选预览残留、校验 `manifest.json` 版本），`--promote` 仅读取真实 Release 元数据。
+  - `scripts/build-release.{ps1,sh}` / `scripts/build-docker-bundle.mjs`：新增 `-ReleaseMode`/`--release-mode` 与 `-ReleaseMetaJson`/`--release-meta-json` 构建前及打包后回读强门禁，候选构建显式标注 `[CANDIDATE-PREVIEW-BUILD]`。
+  - 新建 `scripts/verify-release-artifacts.mjs`：不短路独立校验纯 LF `SHA256SUMS` 与 4 正式资产、`--verify-release`、`--check-archive`、`--check-image`（含 `/app/rights == 11`）、`--live-url`、`rights-inventory.py` 并输出关联证据 JSON。
+  - `internal/staff/upgrade.go` & `v9_upgrade_test.go`：`HandleCheckUpgrade` 校验 5 项正式资产齐全（含 `SHA256SUMS` 与 `size > 0`），跳过草稿或资产未就绪版本并提示准备中状态；新增 `TestV153CheckUpgradeSkipsIncompleteReleaseAssets`。
+- **定价页月/年付切换 0px 跳动修复**：`PricingCalculator.tsx` 与 `site.css` 为付费档 `.plan-price-meta` 与 `.plan-price-row-stack` 引入 CSS Grid 双周期 `aria-hidden` 叠层占位（无写死像素高度、无截断/缩字），消除切换时 28px 垂直跳动及 1101px 长促销价折行跳动；新增 `tests/e2e/v153-pricing-footer.mjs` 覆盖 8 视口 × CNY/USD × 普通/活动价 × 浅暗主题 + 200% 缩放。
+- **官网页脚精简与二维码迁移**：移除左侧品牌区重复的「服务状态」按钮（保留右侧导航列 `/status` 入口），将二维码预留位迁至左侧品牌简介下方并固定页脚双列布局；`internal/settings/site_chrome.go` 默认 `ShowStatusBadge: false`；`SettingsNavigationPage.tsx` 与 `BrandAssetUploader.tsx` 同步清理旧开关与文案。
+- **第三方说明与站长文档同步**：更新 `THIRD-PARTY-NOTICES.md`（区分构建期依赖与随包运行时依赖，记录 `v1.5.2` 实测 `11/11` 与 `32/32` 证据及诚实未核项）；推进 `VERSION`、`version.go`、`candidate.json`、`README.md` 与 21 份 `docs/operator/*.md` 至 `v1.5.3`。
+- **独立验收（`qa-v153` 裁决：`GO`，2026-12-30，提交 `81a6d1e`，P0: 0 / P1: 0 / P2: 3 非阻塞）**：
+  - **D1 工程回归**：隔离 PG16/Redis7/Mailpit `001..015` 迁移/UTC/db-smoke/双 seed 全过；Go 合并统计 43 包（32 有测试包全过），247 顶层 PASS / 0 FAIL / 1 SKIP（含子测试 **405 PASS / 0 FAIL / 1 SKIP**，唯一跳过为未缓存 ClickHouse 的 `TestConsumerRetainsOnClickHouseFailure`）；`TestV126CheckUpgradeGitHubReleases`、`TestV153CheckUpgradeSkipsIncompleteReleaseAssets`、`TestSiteChromeHandlersPermissionsAndDefaults`、`TestSiteChromeHandlersRoundTripDB`、`TestStaffMailHooksAndPolicyBroadcast` 全 PASS；`qa/validate.py`（248 ops / 49 中文邮件）、`route_parity_check`（242/242）、`m0_static_audit`（0 findings）、TS 单测 19/19、`rights-inventory.py` 一致（未取样 134 / 缺独立文本 11）；release suites：`test_changelog` 8/8、`test_html_hygiene` 3/3、`test_frontend_lint` 8/8、`test_docker_release_gate` 5/5、`operator_manual_01` 4/4、`operator_manual_b3_sync` 6/6（其余 3 套 docker-ctl 测试中 4 项依赖本地未缓存历史镜像 `1.2.1/1.2.2`，1 项并发 TLS 超时）。
+  - **D2 一致性演练**：4 项负例全 exit 1；模拟正式发版全链路 exit 0，原生 5 二进制与 Docker 镜像 `go version -m` 并集各 `32/32` 匹配 `components.tsv`，双包 `rights-inventory.py --archive` `11/11`，`verify-release-artifacts.mjs` 6/6 `ok: true`；新鲜卷首装（`58088`）与 `v1.5.2 → v1.5.3` 原卷升级（`58089`）`--check-url` 均 exit 0，`/changelog#v1.5.3` 锚点、搜索、筛选与独占 `最新正式版` 徽标实测通过。
+  - **D3/D4 浏览器矩阵与回归**：`v153-pricing-footer.mjs` 对升级容器实测 64 定价 + 3 缩放 200% + 12 页脚全 PASS（`maxAbsCtaDeltaYM=0px`、`maxAbsFeatDeltaYM=0px`、`maxRowCtaSpread=0px`、零溢出）；`v123-fe-remediation.mjs` 14/14 PASS、`v127-patch.mjs` PASS；收口 P2-1（`BrandAssetUploader.tsx` 二维码位副标题统一为「官网页脚品牌简介下方展示」）。所有临时 `lk-v153-*` 资源已销毁，4 个 `openforum-*` 持续 healthy。
+
 ## 2026-12-30 · v1.5.2 零闪烁登录态、SVG 预览修复、SEO/GEO 标注、增值电信许可证与内联脚本卫生（分支 `feat/v1.5.2-session-noflash-brand-seo-telecom`，Schema `v15`）
 
 基于 `main`（`14e5dd4f9a0f4bb827f2791dfc5783da088f84f7`，已含 PR #29 Docker 一键升级命令修复），`VERSION=1.5.2`，PostgreSQL `ExpectedSchema=15`（无新增数据库迁移，零新增 Go/npm 依赖；`v1.5.1 / v1.5.0 / v1.4.0 / v1.3.3 / v1.3.2 → v1.5.2` 可保留数据平滑升级）。
