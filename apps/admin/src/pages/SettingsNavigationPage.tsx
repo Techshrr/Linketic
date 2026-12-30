@@ -106,7 +106,7 @@ const DEFAULT_DRAFT: SiteNavigationSettings = {
   },
   footer: {
     tagline: "",
-    show_status_badge: true,
+    show_status_badge: false,
     status_badge_label: "服务正常运行",
     env_note: "",
     copyright_text: "",
@@ -142,7 +142,7 @@ function normalizeDraft(raw: SiteNavigationSettings): SiteNavigationSettings {
     },
     footer: {
       tagline: raw.footer?.tagline ?? "",
-      show_status_badge: raw.footer?.show_status_badge ?? true,
+      show_status_badge: false,
       status_badge_label: raw.footer?.status_badge_label ?? "服务正常运行",
       env_note: raw.footer?.env_note ?? "",
       copyright_text: raw.footer?.copyright_text ?? "",
@@ -377,7 +377,7 @@ export function SettingsNavigationPage() {
         },
         footer: {
           tagline: draft.footer.tagline.trim(),
-          show_status_badge: draft.footer.show_status_badge,
+          show_status_badge: false,
           status_badge_label: draft.footer.status_badge_label.trim(),
           env_note: draft.footer.env_note.trim(),
           copyright_text: draft.footer.copyright_text.trim(),
@@ -726,7 +726,7 @@ export function SettingsNavigationPage() {
                   <div className="adm-split-aside">
                     <h2 className="adm-split-title">页脚文案与备案链接</h2>
                     <p className="adm-split-desc">
-                      设置品牌副标语、服务状态徽章、底部版权文字，以及复用自「基础与品牌」的备案号跳转链接。
+                      设置品牌副标语、底部版权文字，以及复用自「基础与品牌」的备案号跳转链接；服务状态入口统一位于右侧页脚导航列。
                     </p>
                   </div>
                   <div className="adm-split-body">
@@ -747,59 +747,22 @@ export function SettingsNavigationPage() {
                       )}
                     </Field>
 
-                    <label className="adm-toggle-row cursor-pointer">
-                      <div>
-                        <div className="text-sm font-medium text-[var(--fg)]">展示服务状态徽章</div>
-                        <div className="text-xs text-[var(--muted)]">在页脚显示系统实时状态入口，可跳转至 /status。</div>
-                      </div>
-                      <input
-                        type="checkbox"
-                        disabled={!canEdit}
-                        checked={draft.footer.show_status_badge}
-                        onChange={(e) =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            footer: { ...prev.footer, show_status_badge: e.target.checked },
-                          }))
-                        }
-                        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
-                      />
-                    </label>
-
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <Field label="状态徽章文案" optional>
-                        {(props) => (
-                          <TextInput
-                            {...props}
-                            disabled={!canEdit || !draft.footer.show_status_badge}
-                            value={draft.footer.status_badge_label}
-                            placeholder="服务正常运行"
-                            onChange={(e) =>
-                              setDraft((prev) => ({
-                                ...prev,
-                                footer: { ...prev.footer, status_badge_label: e.target.value },
-                              }))
-                            }
-                          />
-                        )}
-                      </Field>
-                      <Field label="版权文字" optional>
-                        {(props) => (
-                          <TextInput
-                            {...props}
-                            disabled={!canEdit}
-                            value={draft.footer.copyright_text}
-                            placeholder="© 2026 Linketic. 保留所有权利。"
-                            onChange={(e) =>
-                              setDraft((prev) => ({
-                                ...prev,
-                                footer: { ...prev.footer, copyright_text: e.target.value },
-                              }))
-                            }
-                          />
-                        )}
-                      </Field>
-                    </div>
+                    <Field label="版权文字" optional>
+                      {(props) => (
+                        <TextInput
+                          {...props}
+                          disabled={!canEdit}
+                          value={draft.footer.copyright_text}
+                          placeholder="© 2026 Linketic. 保留所有权利。"
+                          onChange={(e) =>
+                            setDraft((prev) => ({
+                              ...prev,
+                              footer: { ...prev.footer, copyright_text: e.target.value },
+                            }))
+                          }
+                        />
+                      )}
+                    </Field>
 
                     <Field label="底部补充说明" optional help="留空则不展示额外说明行。">
                       {(props) => (
@@ -985,7 +948,7 @@ export function SettingsNavigationPage() {
                       />
                     </div>
                     <p className="adm-split-desc">
-                      最多 2 个；未上传时不显示，上传 1 个显示 1 个，上传 2 个并排显示。图片上传/移除即时生效，标题与副标题随本页保存。
+                      最多 2 个，展示于左侧品牌简介下方；未上传时不显示，上传 1 个显示 1 个，上传 2 个并排显示。图片上传/移除即时生效，标题与副标题随本页保存。
                     </p>
                   </div>
                   <div className="adm-split-body">
@@ -1142,10 +1105,6 @@ export function SettingsNavigationPage() {
                         <dd className="lk-tabular font-medium text-[var(--fg)]">{visibleLegalLinks} 项可见</dd>
                       </div>
                       <div className="adm-kv-row">
-                        <dt className="text-[var(--muted)]">服务状态徽章</dt>
-                        <dd className="text-[var(--fg)]">{draft.footer.show_status_badge ? "显示" : "隐藏"}</dd>
-                      </div>
-                      <div className="adm-kv-row">
                         <dt className="text-[var(--muted)]">页脚二维码</dt>
                         <dd className="lk-tabular font-medium text-[var(--fg)]">
                           {uploadedQrCount === 0 ? "已隐藏（0/2）" : `展示 ${uploadedQrCount} 个`}
@@ -1164,7 +1123,7 @@ export function SettingsNavigationPage() {
         open={resetOpen}
         onOpenChange={setResetOpen}
         title="确认恢复默认导航与页脚配置？"
-        description="将清空当前自定义配置并恢复系统内置的页眉链接、页脚分组、法律快捷链接与状态徽章设置。"
+        description="将清空当前自定义配置并恢复系统内置的页眉链接、页脚分组与法律快捷链接设置。"
         reversible={true}
         tone="danger"
         confirmLabel="确认恢复默认"

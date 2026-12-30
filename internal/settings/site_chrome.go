@@ -102,7 +102,7 @@ func DefaultSiteChrome(brandName string) SiteChromeValue {
 		},
 		Footer: FooterConfig{
 			Tagline:           "一个链接，分享网址、文件、文本和主页。",
-			ShowStatusBadge:   true,
+			ShowStatusBadge:   false,
 			StatusBadgeLabel:  "查看服务状态",
 			EnvNote:           "",
 			CopyrightText:     "© " + brand,

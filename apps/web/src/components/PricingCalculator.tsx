@@ -871,15 +871,39 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
           };
           const pair = resolvePricePair(plan, currency);
           const isFree = plan.tier === "free" || !pair || (pair.month === 0 && pair.year === 0);
+          const yearMonthlyEqMinor = pair ? Math.round(pair.year / 12) : 0;
           const monthlyEqMinor = pair
             ? cycle === "year"
-              ? Math.round(pair.year / 12)
+              ? yearMonthlyEqMinor
               : pair.month
             : 0;
-          const annualSavingsMinor =
-            pair && cycle === "year" && pair.month > 0
-              ? Math.max(0, pair.month * 12 - pair.year)
-              : 0;
+          const otherMonthlyEqMinor = pair
+            ? cycle === "year"
+              ? pair.month
+              : yearMonthlyEqMinor
+            : 0;
+          const yearSavingsMinor =
+            pair && pair.month > 0 ? Math.max(0, pair.month * 12 - pair.year) : 0;
+          const yearMetaContent = pair ? (
+            <>
+              {pair.month > yearMonthlyEqMinor ? (
+                <span className="plan-price-strike lk-tabular">
+                  原价 {formatMoney(pair.month, currency)}/月
+                </span>
+              ) : null}
+              <span className="plan-price-sub lk-tabular">
+                年付 {formatMoney(pair.year, currency)}
+                {yearSavingsMinor > 0
+                  ? ` · 省 ${formatMoney(yearSavingsMinor, currency)}`
+                  : ""}
+              </span>
+            </>
+          ) : null;
+          const monthMetaContent = pair ? (
+            <span className="plan-price-sub lk-tabular">
+              按月灵活结算 {formatMoney(pair.month, currency)}/月
+            </span>
+          ) : null;
           const highlights = buildPlanHighlights(plan);
 
           return (
@@ -901,37 +925,42 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
                   <p className="plan-tagline">{meta.tagline}</p>
                 </header>
 
-                <div className="plan-price-wrap" key={`${cycle}-${currency}`}>
-                  <div className="plan-price-row">
-                    <span className="plan-price lk-tabular">
-                      {pair ? formatMoney(monthlyEqMinor, currency) : "定制"}
-                    </span>
-                    {pair ? <span className="plan-price-unit">/ 月</span> : null}
+                <div className="plan-price-wrap">
+                  <div className="plan-price-row-stack">
+                    <div className="plan-price-row is-active" key={`${cycle}-${currency}`}>
+                      <span className="plan-price lk-tabular">
+                        {pair ? formatMoney(monthlyEqMinor, currency) : "定制"}
+                      </span>
+                      {pair ? <span className="plan-price-unit">/ 月</span> : null}
+                    </div>
+                    {!isFree && pair ? (
+                      <div className="plan-price-row is-sizer" aria-hidden="true">
+                        <span className="plan-price lk-tabular">
+                          {formatMoney(otherMonthlyEqMinor, currency)}
+                        </span>
+                        <span className="plan-price-unit">/ 月</span>
+                      </div>
+                    ) : null}
                   </div>
 
                   <div className="plan-price-meta">
                     {isFree ? (
-                      <span className="plan-price-sub">免费基础配额，无需绑定付款方式</span>
-                    ) : cycle === "year" && pair ? (
-                      <>
-                        {pair.month > monthlyEqMinor ? (
-                          <span className="plan-price-strike lk-tabular">
-                            原价 {formatMoney(pair.month, currency)}/月
-                          </span>
-                        ) : null}
-                        <span className="plan-price-sub lk-tabular">
-                          年付 {formatMoney(pair.year, currency)}
-                          {annualSavingsMinor > 0
-                            ? ` · 省 ${formatMoney(annualSavingsMinor, currency)}`
-                            : ""}
-                        </span>
-                      </>
+                      <div className="plan-price-meta-layer is-active">
+                        <span className="plan-price-sub">免费基础配额，无需绑定付款方式</span>
+                      </div>
                     ) : pair ? (
-                      <span className="plan-price-sub lk-tabular">
-                        按月灵活结算 {formatMoney(pair.month, currency)}/月
-                      </span>
+                      <>
+                        <div className="plan-price-meta-layer is-active">
+                          {cycle === "year" ? yearMetaContent : monthMetaContent}
+                        </div>
+                        <div className="plan-price-meta-layer is-sizer" aria-hidden="true">
+                          {cycle === "year" ? monthMetaContent : yearMetaContent}
+                        </div>
+                      </>
                     ) : (
-                      <span className="plan-price-sub">按协议定义结算方式</span>
+                      <div className="plan-price-meta-layer is-active">
+                        <span className="plan-price-sub">按协议定义结算方式</span>
+                      </div>
                     )}
                   </div>
                 </div>
