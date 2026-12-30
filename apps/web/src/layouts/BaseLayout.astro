@@ -189,9 +189,10 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
             <p class="site-footer-copy" data-footer-tagline>一个链接，分享网址、文件、文本和主页。</p>
             <p class="site-footer-note" data-footer-env-note hidden></p>
             <div class="site-footer-qr-group" data-footer-qr-group hidden aria-label="关注与联系二维码"></div>
+            <nav class="site-footer-social-list" data-footer-social hidden aria-label="社交媒体链接"></nav>
           </div>
 
-          <div class="site-footer-nav-grid" aria-label="页脚导航" data-footer-nav-grid>
+          <div class="site-footer-nav-grid" aria-label="页脚导航" data-footer-nav-grid data-footer-cols="3" style="--footer-cols: 3;">
             <div class="site-footer-col">
               <p class="site-footer-col-title">产品能力</p>
               <a href="/products/links">短网址与二维码</a>
@@ -240,8 +241,10 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
         readBootPublicMeta,
         resolveSafeAppOrigin,
         sanitizePublicUrl,
+        type FooterConfig,
         type FooterQrCodeItem,
         type FooterQrSlot,
+        type FooterSocialPlatform,
         type PublicBrandAssets,
         type PublicMetaConfig,
         type SiteChromeConfig,
@@ -638,6 +641,347 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
         el.setAttribute("content", trimmed);
       }
 
+      const SOCIAL_DEFAULT_LABELS: Record<FooterSocialPlatform, string> = {
+        github: "GitHub",
+        x: "X",
+        wechat: "微信",
+        xiaohongshu: "小红书",
+        bilibili: "哔哩哔哩",
+        zhihu: "知乎",
+        weibo: "微博",
+        youtube: "YouTube",
+        linkedin: "LinkedIn",
+        telegram: "Telegram",
+        discord: "Discord",
+        website: "官网",
+      };
+
+      const SOCIAL_ICON_SHAPES: Record<
+        FooterSocialPlatform,
+        Array<{ tag: "path" | "rect" | "circle" | "ellipse"; attrs: Record<string, string> }>
+      > = {
+        github: [
+          {
+            tag: "path",
+            attrs: {
+              fill: "currentColor",
+              d: "M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z",
+            },
+          },
+        ],
+        x: [
+          {
+            tag: "path",
+            attrs: {
+              fill: "currentColor",
+              d: "M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231 5.45-6.231Zm-1.161 17.52h1.833L7.084 4.126H5.117L17.083 19.77Z",
+            },
+          },
+        ],
+        wechat: [
+          {
+            tag: "path",
+            attrs: {
+              fill: "currentColor",
+              d: "M9.5 4C5.36 4 2 6.91 2 10.5c0 2.04 1.08 3.86 2.77 5.05L4 18.2l2.9-1.45c.82.22 1.7.35 2.6.35.29 0 .58-.02.86-.04A5.7 5.7 0 0 1 10 15.1c0-3.15 2.91-5.7 6.5-5.7.27 0 .54.02.8.04C16.65 6.3 13.41 4 9.5 4Zm-2.5 5a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm5 0a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z",
+            },
+          },
+          {
+            tag: "path",
+            attrs: {
+              fill: "currentColor",
+              d: "M22 15.1c0-2.76-2.46-5-5.5-5s-5.5 2.24-5.5 5 2.46 5 5.5 5c.7 0 1.38-.12 2-.34L21 21l-.65-2.17c1.02-.95 1.65-2.27 1.65-3.73Zm-7.25-.6a.85.85 0 1 1 0-1.7.85.85 0 0 1 0 1.7Zm3.5 0a.85.85 0 1 1 0-1.7.85.85 0 0 1 0 1.7Z",
+            },
+          },
+        ],
+        xiaohongshu: [
+          {
+            tag: "rect",
+            attrs: {
+              x: "2.25",
+              y: "4.25",
+              width: "19.5",
+              height: "15.5",
+              rx: "4.5",
+              fill: "none",
+              stroke: "currentColor",
+              "stroke-width": "1.6",
+            },
+          },
+          {
+            tag: "path",
+            attrs: {
+              d: "M6.2 15V9h2.2a1.7 1.7 0 0 1 0 3.4H6.2m1.7 0L9.2 15M13.8 9h-2.8v6h2.8m-2.8-3h2.3M15.6 9h1.3a2.6 2.6 0 0 1 0 6h-1.3V9Z",
+              fill: "none",
+              stroke: "currentColor",
+              "stroke-width": "1.45",
+              "stroke-linecap": "round",
+              "stroke-linejoin": "round",
+            },
+          },
+        ],
+        bilibili: [
+          {
+            tag: "rect",
+            attrs: {
+              x: "3",
+              y: "7",
+              width: "18",
+              height: "13",
+              rx: "3.2",
+              fill: "none",
+              stroke: "currentColor",
+              "stroke-width": "1.8",
+            },
+          },
+          {
+            tag: "path",
+            attrs: {
+              d: "M8.5 3.5 11.2 7M15.5 3.5 12.8 7",
+              fill: "none",
+              stroke: "currentColor",
+              "stroke-width": "1.8",
+              "stroke-linecap": "round",
+            },
+          },
+          {
+            tag: "path",
+            attrs: {
+              d: "M8 12.2v2.4M16 12.2v2.4M10.2 16.2c.6.6 1.2.8 1.8.8s1.2-.2 1.8-.8",
+              fill: "none",
+              stroke: "currentColor",
+              "stroke-width": "1.7",
+              "stroke-linecap": "round",
+            },
+          },
+        ],
+        zhihu: [
+          {
+            tag: "rect",
+            attrs: {
+              x: "3",
+              y: "3",
+              width: "18",
+              height: "18",
+              rx: "4.5",
+              fill: "none",
+              stroke: "currentColor",
+              "stroke-width": "1.6",
+            },
+          },
+          {
+            tag: "path",
+            attrs: {
+              d: "M7.8 7.5 6.8 10.6m.6-1.4h4.4M6.5 12.6h5.5M9.2 9.2v3.3c0 2.1-.9 3.6-2.5 4.7m2.8-3.4 2.1 2.5",
+              fill: "none",
+              stroke: "currentColor",
+              "stroke-width": "1.45",
+              "stroke-linecap": "round",
+              "stroke-linejoin": "round",
+            },
+          },
+          {
+            tag: "rect",
+            attrs: {
+              x: "13.4",
+              y: "9.1",
+              width: "3.7",
+              height: "7.1",
+              rx: "0.5",
+              fill: "none",
+              stroke: "currentColor",
+              "stroke-width": "1.45",
+            },
+          },
+        ],
+        weibo: [
+          {
+            tag: "path",
+            attrs: {
+              d: "M10.5 17.5c3.8 0 6.8-1.9 6.8-4.2 0-1.2-.9-2.2-2.2-2.7.2-.6.1-1.2-.4-1.5-.6-.4-1.6-.2-2.7.5.1-.8-.1-1.5-.7-1.7-1.1-.4-3.3.9-5 2.7-1.5 1.6-2.3 3.2-2.3 4.3 0 1.6 2.8 2.6 6.5 2.6Z",
+              fill: "none",
+              stroke: "currentColor",
+              "stroke-width": "1.7",
+              "stroke-linejoin": "round",
+            },
+          },
+          {
+            tag: "circle",
+            attrs: {
+              cx: "9.8",
+              cy: "14",
+              r: "1.4",
+              fill: "currentColor",
+            },
+          },
+          {
+            tag: "path",
+            attrs: {
+              d: "M15.6 7.4a3.2 3.2 0 0 1 2.6 3.1M16.2 4.5a6.1 6.1 0 0 1 4.9 6",
+              fill: "none",
+              stroke: "currentColor",
+              "stroke-width": "1.7",
+              "stroke-linecap": "round",
+            },
+          },
+        ],
+        youtube: [
+          {
+            tag: "path",
+            attrs: {
+              fill: "currentColor",
+              d: "M21.58 7.19a2.75 2.75 0 0 0-1.94-1.95C17.93 4.78 12 4.78 12 4.78s-5.93 0-7.64.46a2.75 2.75 0 0 0-1.94 1.95A28.7 28.7 0 0 0 2 12a28.7 28.7 0 0 0 .42 4.81 2.75 2.75 0 0 0 1.94 1.95c1.71.46 7.64.46 7.64.46s5.93 0 7.64-.46a2.75 2.75 0 0 0 1.94-1.95A28.7 28.7 0 0 0 22 12a28.7 28.7 0 0 0-.42-4.81ZM10 15.1V8.9l5.2 3.1-5.2 3.1Z",
+            },
+          },
+        ],
+        linkedin: [
+          {
+            tag: "path",
+            attrs: {
+              fill: "currentColor",
+              d: "M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2ZM8.34 18.34H5.67V9.76h2.67v8.58ZM7 8.59a1.55 1.55 0 1 1 0-3.1 1.55 1.55 0 0 1 0 3.1Zm11.34 9.75h-2.67v-4.17c0-1-.02-2.28-1.39-2.28-1.39 0-1.6 1.09-1.6 2.21v4.24H10V9.76h2.56v1.17h.04c.36-.68 1.23-1.39 2.53-1.39 2.71 0 3.21 1.78 3.21 4.1v4.7Z",
+            },
+          },
+        ],
+        telegram: [
+          {
+            tag: "path",
+            attrs: {
+              fill: "currentColor",
+              d: "M21.4 4.6 3.5 11.5c-1.2.5-1.2 1.2-.2 1.5l4.6 1.4 10.6-6.7c.5-.3 1-.1.6.2l-8.6 7.8-.3 4.8c.5 0 .7-.2 1-.5l2.4-2.3 4.9 3.6c.9.5 1.6.2 1.8-.9l3.2-15.1c.3-1.3-.5-1.9-2.1-1.3Z",
+            },
+          },
+        ],
+        discord: [
+          {
+            tag: "path",
+            attrs: {
+              fill: "currentColor",
+              d: "M20.32 4.37a19.8 19.8 0 0 0-4.89-1.52.07.07 0 0 0-.08.04c-.21.38-.44.86-.61 1.25a18.27 18.27 0 0 0-5.49 0 12.64 12.64 0 0 0-.62-1.25.08.08 0 0 0-.08-.04A19.74 19.74 0 0 0 3.68 4.37a.07.07 0 0 0-.03.03C.53 9.05-.32 13.58.1 18.06a.08.08 0 0 0 .03.06 19.9 19.9 0 0 0 6 3.03.08.08 0 0 0 .08-.03c.46-.63.87-1.3 1.22-2a.08.08 0 0 0-.04-.11 13.1 13.1 0 0 1-1.87-.89.08.08 0 0 1-.01-.13c.13-.09.25-.19.37-.29a.08.08 0 0 1 .08-.01c3.93 1.79 8.18 1.79 12.06 0a.08.08 0 0 1 .08.01c.12.1.25.2.37.29a.08.08 0 0 1-.01.13c-.6.35-1.22.64-1.87.89a.08.08 0 0 0-.04.11c.36.7.77 1.36 1.22 2a.08.08 0 0 0 .08.03 19.84 19.84 0 0 0 6-3.03.08.08 0 0 0 .03-.06c.5-5.18-.84-9.68-3.55-13.66a.06.06 0 0 0-.03-.03ZM8.02 15.33c-1.18 0-2.16-1.08-2.16-2.42 0-1.33.96-2.42 2.16-2.42 1.21 0 2.18 1.1 2.16 2.42 0 1.34-.96 2.42-2.16 2.42Zm7.97 0c-1.18 0-2.16-1.08-2.16-2.42 0-1.33.96-2.42 2.16-2.42 1.21 0 2.18 1.1 2.16 2.42 0 1.34-.95 2.42-2.16 2.42Z",
+            },
+          },
+        ],
+        website: [
+          {
+            tag: "circle",
+            attrs: {
+              cx: "12",
+              cy: "12",
+              r: "9",
+              fill: "none",
+              stroke: "currentColor",
+              "stroke-width": "1.8",
+            },
+          },
+          {
+            tag: "ellipse",
+            attrs: {
+              cx: "12",
+              cy: "12",
+              rx: "4",
+              ry: "9",
+              fill: "none",
+              stroke: "currentColor",
+              "stroke-width": "1.7",
+            },
+          },
+          {
+            tag: "path",
+            attrs: {
+              d: "M3.5 9.5h17M3.5 14.5h17",
+              fill: "none",
+              stroke: "currentColor",
+              "stroke-width": "1.7",
+              "stroke-linecap": "round",
+            },
+          },
+        ],
+      };
+
+      function isSocialPlatform(raw: unknown): raw is FooterSocialPlatform {
+        return (
+          typeof raw === "string" &&
+          Object.prototype.hasOwnProperty.call(SOCIAL_DEFAULT_LABELS, raw)
+        );
+      }
+
+      function sanitizeExternalHttpUrl(raw: unknown): string | undefined {
+        if (typeof raw !== "string") return undefined;
+        const trimmed = raw.trim();
+        if (!trimmed || trimmed.length > 512) return undefined;
+        if (/[\u0000-\u001f\u007f\s\\]/.test(trimmed)) return undefined;
+        if (trimmed.startsWith("/") || trimmed.startsWith("//")) return undefined;
+        try {
+          const parsed = new URL(trimmed);
+          if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return undefined;
+          if (!parsed.hostname || parsed.username || parsed.password) return undefined;
+          return parsed.toString();
+        } catch {
+          return undefined;
+        }
+      }
+
+      function createSocialIconSvg(platform: FooterSocialPlatform): SVGSVGElement {
+        const svgNS = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(svgNS, "svg");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("width", "16");
+        svg.setAttribute("height", "16");
+        svg.setAttribute("aria-hidden", "true");
+        svg.setAttribute("focusable", "false");
+        const shapes = SOCIAL_ICON_SHAPES[platform];
+        for (const shape of shapes) {
+          const node = document.createElementNS(svgNS, shape.tag);
+          for (const [key, value] of Object.entries(shape.attrs)) {
+            node.setAttribute(key, value);
+          }
+          svg.appendChild(node);
+        }
+        return svg;
+      }
+
+      function applyFooterSocialLinks(fc?: FooterConfig): void {
+        const socialEl = document.querySelector<HTMLElement>("[data-footer-social]");
+        if (!socialEl) return;
+        const rawList = Array.isArray(fc?.social_links) ? fc.social_links : [];
+        const renderable: Array<{ platform: FooterSocialPlatform; label: string; url: string }> = [];
+
+        for (const item of rawList) {
+          if (!item || typeof item !== "object") continue;
+          if (item.visible === false || item.show_in_footer === false) continue;
+          const platformKey = typeof item.platform === "string" ? item.platform.trim().toLowerCase() : "";
+          if (!isSocialPlatform(platformKey)) continue;
+          const safeUrl = sanitizeExternalHttpUrl(item.url);
+          if (!safeUrl) continue;
+          const customLabel = typeof item.label === "string" ? item.label.trim() : "";
+          const label = (customLabel || SOCIAL_DEFAULT_LABELS[platformKey]).slice(0, 20);
+          renderable.push({ platform: platformKey, label, url: safeUrl });
+          if (renderable.length >= 6) break;
+        }
+
+        socialEl.textContent = "";
+        if (renderable.length === 0) {
+          socialEl.hidden = true;
+          return;
+        }
+
+        const frag = document.createDocumentFragment();
+        for (const entry of renderable) {
+          const anchor = document.createElement("a");
+          anchor.className = "site-footer-social-link";
+          anchor.href = entry.url;
+          anchor.target = "_blank";
+          anchor.rel = "noopener noreferrer";
+          anchor.setAttribute("aria-label", entry.label);
+          anchor.setAttribute("title", entry.label);
+          anchor.setAttribute("data-social-platform", entry.platform);
+          anchor.appendChild(createSocialIconSvg(entry.platform));
+          frag.appendChild(anchor);
+        }
+        socialEl.appendChild(frag);
+        socialEl.hidden = false;
+      }
+
       function applyFooterConfig(meta: PublicMetaConfig): void {
         const fc = meta.site_chrome?.footer ?? meta.footer_config;
         if (Array.isArray(meta.site_chrome?.footer?.qr_codes)) {
@@ -646,6 +990,7 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
           currentFooterQrCodes = meta.footer_config.qr_codes;
         }
         applyFooterQrCodes();
+        applyFooterSocialLinks(fc);
         const taglineEl = document.querySelector<HTMLElement>("[data-footer-tagline]");
         if (taglineEl) {
           const nextTagline =
@@ -755,6 +1100,12 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
               navGridEl.appendChild(frag);
             }
           }
+        }
+        if (navGridEl) {
+          const renderedCols = navGridEl.querySelectorAll(".site-footer-col").length;
+          const clampedCols = Math.max(1, Math.min(5, renderedCols || 3));
+          navGridEl.style.setProperty("--footer-cols", String(clampedCols));
+          navGridEl.setAttribute("data-footer-cols", String(clampedCols));
         }
 
         const legalLinksEl = document.querySelector<HTMLElement>("[data-footer-legal-links]");

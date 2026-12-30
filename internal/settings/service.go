@@ -710,6 +710,31 @@ func (s *Service) BuildCatalog(ctx context.Context) (*mail.Catalog, error) {
 	if ba.LogoDarkURL != "" {
 		cat.BrandLogoDarkURL = ba.LogoDarkURL
 	}
+	chrome, _, _ := s.LoadSiteChrome(ctx)
+	if chrome.Footer.ShowSocialInMail {
+		for _, item := range chrome.Footer.SocialLinks {
+			if !item.Visible || !item.ShowInMail {
+				continue
+			}
+			label := strings.TrimSpace(item.Label)
+			if label == "" {
+				if defLabel, ok := DefaultSocialPlatformLabel(item.Platform); ok {
+					label = defLabel
+				}
+			}
+			linkURL := strings.TrimSpace(item.URL)
+			if label == "" || linkURL == "" {
+				continue
+			}
+			cat.SocialLinks = append(cat.SocialLinks, mail.SocialLink{
+				Label: label,
+				URL:   linkURL,
+			})
+			if len(cat.SocialLinks) >= maxMailSocialLinks {
+				break
+			}
+		}
+	}
 	if s.Pool != nil {
 		rows, err := s.Pool.Query(ctx, `SELECT template_key, subject, body, cta FROM mail_template_overrides`)
 		if err != nil {

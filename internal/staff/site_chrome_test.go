@@ -172,6 +172,185 @@ func TestSiteChromeHandlersPermissionsAndDefaults(t *testing.T) {
 	if strings.Contains(tplResp["rendered_markdown"].(string), "{{") {
 		t.Fatalf("rendered_markdown 不应裸露占位符: %s", tplResp["rendered_markdown"])
 	}
+
+	t.Run("social_links_validation_and_compat", func(t *testing.T) {
+		// 1. 全部 12 个平台默认标签校验
+		expectedLabels := map[string]string{
+			"github":      "GitHub",
+			"x":           "X",
+			"wechat":      "微信",
+			"xiaohongshu": "小红书",
+			"bilibili":    "哔哩哔哩",
+			"zhihu":       "知乎",
+			"weibo":       "微博",
+			"youtube":     "YouTube",
+			"linkedin":    "LinkedIn",
+			"telegram":    "Telegram",
+			"discord":     "Discord",
+			"website":     "官网",
+		}
+		for platform, wantLabel := range expectedLabels {
+			gotLabel, ok := settings.DefaultSocialPlatformLabel(platform)
+			if !ok || gotLabel != wantLabel {
+				t.Fatalf("平台 %s 默认标签异常: ok=%v got=%q want=%q", platform, ok, gotLabel, wantLabel)
+			}
+		}
+
+		// 2. 旧数据库行缺失 social_links / show_social_in_mail 向后兼容，且响应为 []
+		recGet := httptest.NewRecorder()
+		svc.HandleGetNavigationSettings(recGet, reqWithStaff(http.MethodGet, "/api/v1/staff/settings/navigation", nil, pSuper, nil))
+		if recGet.Code != http.StatusOK {
+			t.Fatalf("获取导航配置失败: %d %s", recGet.Code, recGet.Body.String())
+		}
+		var navBody map[string]any
+		if err := json.Unmarshal(recGet.Body.Bytes(), &navBody); err != nil {
+			t.Fatal(err)
+		}
+		footerObj := navBody["footer"].(map[string]any)
+		if footerObj["show_social_in_mail"] != true {
+			t.Fatalf("默认 show_social_in_mail 应为 true，实际=%v", footerObj["show_social_in_mail"])
+		}
+		socialSlice, ok := footerObj["social_links"].([]any)
+		if !ok || len(socialSlice) != 0 {
+			t.Fatalf("默认 social_links 应为空数组 []，实际=%#v", footerObj["social_links"])
+		}
+
+		legacy := settings.DefaultSiteChrome("Linketic")
+		legacy.Footer.SocialLinks = nil
+		if err := json.Unmarshal([]byte(`{"site_mode":"live","footer":{"tagline":"旧行"}}`), &legacy); err != nil {
+			t.Fatal(err)
+		}
+		if !legacy.Footer.ShowSocialInMail {
+			t.Fatal("旧 DB 行缺少 show_social_in_mail 时应保持默认 true")
+		}
+		validatedLegacy, err := settings.ValidateSiteChrome(legacy)
+		if err != nil {
+			t.Fatalf("旧行校验应通过: %v", err)
+		}
+		if validatedLegacy.Footer.SocialLinks == nil || len(validatedLegacy.Footer.SocialLinks) != 0 {
+			t.Fatalf("旧行校验后 social_links 应为非 nil 空切片，实际=%#v", validatedLegacy.Footer.SocialLinks)
+		}
+
+		// 3. 合法社交媒体链接往返与空 label 自动填充默认中文标签
+		valid := settings.DefaultSiteChrome("Linketic")
+		valid.Footer.SocialLinks = []settings.SiteSocialLink{
+			{Platform: "  GitHub ", Label: "   ", URL: "  https://github.com/linketic  ", Visible: true, ShowInFooter: true, ShowInMail: true},
+			{Platform: "xiaohongshu", Label: "官方小红书", URL: "https://www.xiaohongshu.com/user/profile/123", Visible: true, ShowInFooter: true, ShowInMail: true},
+		}
+		clean, err := settings.ValidateSiteChrome(valid)
+		if err != nil {
+			t.Fatalf("合法社交链接应通过校验: %v", err)
+		}
+		if clean.Footer.SocialLinks[0].Platform != "github" || clean.Footer.SocialLinks[0].Label != "GitHub" || clean.Footer.SocialLinks[0].URL != "https://github.com/linketic" {
+			t.Fatalf("第 1 项规范化结果不符: %+v", clean.Footer.SocialLinks[0])
+		}
+		rawClean, err := json.Marshal(clean)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var roundTripped settings.SiteChromeValue
+		if err := json.Unmarshal(rawClean, &roundTripped); err != nil {
+			t.Fatal(err)
+		}
+		if len(roundTripped.Footer.SocialLinks) != 2 || roundTripped.Footer.SocialLinks[1].Label != "官方小红书" {
+			t.Fatalf("JSON 往返结果不符: %+v", roundTripped.Footer.SocialLinks)
+		}
+
+		// 4. 非法平台应返回 400
+		badPlatform := settings.DefaultSiteChrome("Linketic")
+		badPlatform.Footer.SocialLinks = []settings.SiteSocialLink{
+			{Platform: "myspace", Label: "MySpace", URL: "https://myspace.com/test", Visible: true, ShowInFooter: true, ShowInMail: true},
+		}
+		recBadPlat := httptest.NewRecorder()
+		svc.HandleUpdateNavigationSettings(recBadPlat, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/navigation", badPlatform, pSuper, nil))
+		if recBadPlat.Code != http.StatusBadRequest {
+			t.Fatalf("非法平台应返回 400，实际=%d body=%s", recBadPlat.Code, recBadPlat.Body.String())
+		}
+
+		// 5. 危险或不合规 URL 应返回 400
+		for _, badURL := range []string{
+			"javascript:alert(1)",
+			"/relative/path",
+			"//evil.example/account",
+			"https://user:pass@evil.example/account",
+			"data:text/html,<script>alert(1)</script>",
+			"https://example.com/a b",
+			"https://example.com/a\\b",
+			"https://example.com/\nabc",
+			"https://example.com/" + strings.Repeat("a", 512),
+		} {
+			badItem := settings.DefaultSiteChrome("Linketic")
+			badItem.Footer.SocialLinks = []settings.SiteSocialLink{
+				{Platform: "github", Label: "GitHub", URL: badURL, Visible: true, ShowInFooter: true, ShowInMail: false},
+			}
+			recBadURL := httptest.NewRecorder()
+			svc.HandleUpdateNavigationSettings(recBadURL, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/navigation", badItem, pSuper, nil))
+			if recBadURL.Code != http.StatusBadRequest {
+				t.Fatalf("非法社媒 URL %q 应返回 400，实际=%d body=%s", badURL, recBadURL.Code, recBadURL.Body.String())
+			}
+		}
+
+		// 6. 超过 6 项返回 400
+		tooMany := settings.DefaultSiteChrome("Linketic")
+		for i := 0; i < 7; i++ {
+			tooMany.Footer.SocialLinks = append(tooMany.Footer.SocialLinks, settings.SiteSocialLink{
+				Platform: "github", Label: "GitHub", URL: "https://github.com/linketic", Visible: true, ShowInFooter: true, ShowInMail: false,
+			})
+		}
+		recTooMany := httptest.NewRecorder()
+		svc.HandleUpdateNavigationSettings(recTooMany, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/navigation", tooMany, pSuper, nil))
+		if recTooMany.Code != http.StatusBadRequest {
+			t.Fatalf("超过 6 项应返回 400，实际=%d body=%s", recTooMany.Code, recTooMany.Body.String())
+		}
+
+		// 7. show_social_in_mail=true 且生效邮件项 > 5 返回 400；show_social_in_mail=false 时允许
+		sixMail := settings.DefaultSiteChrome("Linketic")
+		for _, p := range []string{"github", "x", "bilibili", "zhihu", "weibo", "youtube"} {
+			sixMail.Footer.SocialLinks = append(sixMail.Footer.SocialLinks, settings.SiteSocialLink{
+				Platform: p, URL: "https://example.com/" + p, Visible: true, ShowInFooter: true, ShowInMail: true,
+			})
+		}
+		sixMail.Footer.ShowSocialInMail = true
+		recSixMail := httptest.NewRecorder()
+		svc.HandleUpdateNavigationSettings(recSixMail, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/navigation", sixMail, pSuper, nil))
+		if recSixMail.Code != http.StatusBadRequest {
+			t.Fatalf("邮件展示超过 5 项应返回 400，实际=%d body=%s", recSixMail.Code, recSixMail.Body.String())
+		}
+		if !strings.Contains(recSixMail.Body.String(), "邮件底栏最多展示 5 个社交媒体链接，请关闭多余项的邮件展示开关") {
+			t.Fatalf("错误信息不符预期: %s", recSixMail.Body.String())
+		}
+
+		sixMail.Footer.ShowSocialInMail = false
+		if _, err := settings.ValidateSiteChrome(sixMail); err != nil {
+			t.Fatalf("show_social_in_mail=false 时 6 项均勾选 show_in_mail 应允许通过，实际=%v", err)
+		}
+
+		// 8. 6 项中仅 5 项 visible && show_in_mail 时允许通过
+		sixMail.Footer.ShowSocialInMail = true
+		sixMail.Footer.SocialLinks[5].ShowInMail = false
+		if _, err := settings.ValidateSiteChrome(sixMail); err != nil {
+			t.Fatalf("生效邮件项为 5 时应允许通过，实际=%v", err)
+		}
+
+		// 9. label 超 20 字符返回 400
+		badLabel := settings.DefaultSiteChrome("Linketic")
+		badLabel.Footer.SocialLinks = []settings.SiteSocialLink{
+			{Platform: "wechat", Label: strings.Repeat("微", 21), URL: "https://example.com/wechat", Visible: true, ShowInFooter: true, ShowInMail: true},
+		}
+		recBadLabel := httptest.NewRecorder()
+		svc.HandleUpdateNavigationSettings(recBadLabel, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/navigation", badLabel, pSuper, nil))
+		if recBadLabel.Code != http.StatusBadRequest {
+			t.Fatalf("超长社媒标签应返回 400，实际=%d body=%s", recBadLabel.Code, recBadLabel.Body.String())
+		}
+
+		// 10. 无 Pool 时 BuildCatalog 安全执行且不 panic
+		svc.Settings.MailDir = filepath.Join("..", "..", "product", "mail")
+		if cat, err := svc.Settings.BuildCatalog(context.Background()); err != nil {
+			t.Fatalf("无 Pool 时 BuildCatalog 应安全返回，实际=%v", err)
+		} else if len(cat.SocialLinks) != 0 {
+			t.Fatalf("默认无 Pool 时 BuildCatalog 的 SocialLinks 应为空，实际=%+v", cat.SocialLinks)
+		}
+	})
 }
 
 func TestSiteChromeHandlersRoundTripDB(t *testing.T) {

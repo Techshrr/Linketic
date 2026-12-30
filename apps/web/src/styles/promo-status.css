@@ -1268,7 +1268,7 @@
 
 .promo-editorial-subtitle {
   margin: 0;
-  max-width: 58ch;
+  max-width: min(100%, 46rem);
   font-size: clamp(14.5px, 1.4vw, 16px);
   line-height: 1.72;
   color: var(--promo-stage-muted);
@@ -2048,7 +2048,7 @@
   font-size: 15px;
   line-height: 1.65;
   color: var(--muted);
-  max-width: 64ch;
+  max-width: min(100%, 56rem);
 }
 
 .status-ledger-board {

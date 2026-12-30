@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Template 定义 product/mail/catalog.json 中的单个简体中文邮件模板。
@@ -82,6 +83,12 @@ func (b *BlockedSender) Send(_ context.Context, _ Message) (string, error) {
 	return "", fmt.Errorf("%w (mode=%s)", ErrRealEmailDisabled, b.Mode())
 }
 
+// SocialLink 表示渲染在事务邮件底栏的外部社交媒体链接。
+type SocialLink struct {
+	Label string
+	URL   string
+}
+
 // Catalog 管理受控简体中文邮件模板与布局。
 type Catalog struct {
 	Brand            string
@@ -90,6 +97,7 @@ type Catalog struct {
 	SupportURL       string
 	SupportLabel     string
 	Footer           string
+	SocialLinks      []SocialLink
 	AllowedHosts     map[string]struct{}
 	Templates        map[string]Template
 	LayoutHTML       string
@@ -97,8 +105,11 @@ type Catalog struct {
 }
 
 const (
-	brandBlockStart = "<!--LK_BRAND_START-->"
-	brandBlockEnd   = "<!--LK_BRAND_END-->"
+	brandBlockStart    = "<!--LK_BRAND_START-->"
+	brandBlockEnd      = "<!--LK_BRAND_END-->"
+	socialBlockStart   = "<!--LK_SOCIAL_START-->"
+	socialBlockEnd     = "<!--LK_SOCIAL_END-->"
+	maxMailSocialLinks = 5
 )
 
 func categoryLabel(templateKey, category string) string {
@@ -140,6 +151,59 @@ func replaceBrandBlock(htmlOut, replacement string) string {
 		return htmlOut
 	}
 	return htmlOut[:startIdx] + replacement + htmlOut[endIdx+len(brandBlockEnd):]
+}
+
+func hasControlChar(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+// isValidExternalSocialURL 校验外部社交媒体链接（不走 AllowedHosts，仅允许绝对 http/https 且无用户信息/空白/控制字符/反斜杠）。
+func isValidExternalSocialURL(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || hasControlChar(s) {
+		return ""
+	}
+	if strings.ContainsAny(s, " \t\\") || strings.IndexFunc(s, unicode.IsSpace) >= 0 {
+		return ""
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Hostname() == "" || u.User != nil {
+		return ""
+	}
+	return s
+}
+
+func replaceSocialBlock(htmlOut, replacement string) string {
+	startIdx := strings.Index(htmlOut, socialBlockStart)
+	endIdx := strings.Index(htmlOut, socialBlockEnd)
+	if startIdx < 0 || endIdx < 0 || endIdx < startIdx {
+		return htmlOut
+	}
+	return htmlOut[:startIdx] + replacement + htmlOut[endIdx+len(socialBlockEnd):]
+}
+
+func insertSocialTextLine(textOut, supportLine, socialLine string) string {
+	for _, nl := range []string{"\r\n", "\n"} {
+		target := supportLine + nl
+		if idx := strings.Index(textOut, target); idx >= 0 {
+			pos := idx + len(target)
+			return textOut[:pos] + socialLine + nl + textOut[pos:]
+		}
+	}
+	if idx := strings.LastIndex(textOut, "\n"); idx >= 0 {
+		nl := "\n"
+		if idx > 0 && textOut[idx-1] == '\r' {
+			nl = "\r\n"
+			idx--
+		}
+		return textOut[:idx] + nl + socialLine + textOut[idx:]
+	}
+	return textOut + "\n" + socialLine
 }
 
 var placeholderRe = regexp.MustCompile(`\{([a-zA-Z0-9_]+)\}`)
@@ -262,6 +326,41 @@ func (c *Catalog) Render(msg Message) (Rendered, error) {
 		"support_label":  c.SupportLabel,
 		"support_url":    c.SupportURL,
 	})
+
+	validSocials := make([]SocialLink, 0, maxMailSocialLinks)
+	for _, item := range c.SocialLinks {
+		label := strings.TrimSpace(item.Label)
+		if label == "" || hasControlChar(label) {
+			continue
+		}
+		linkURL := isValidExternalSocialURL(item.URL)
+		if linkURL == "" {
+			continue
+		}
+		validSocials = append(validSocials, SocialLink{Label: label, URL: linkURL})
+		if len(validSocials) >= maxMailSocialLinks {
+			break
+		}
+	}
+	if len(validSocials) > 0 {
+		htmlParts := make([]string, 0, len(validSocials))
+		textParts := make([]string, 0, len(validSocials))
+		for _, s := range validSocials {
+			htmlParts = append(htmlParts, fmt.Sprintf(
+				`<a href="%s" target="_blank" rel="noopener noreferrer" class="lk-footer-social-link" style="color:#3f3f46;font-weight:500;text-decoration:underline;text-underline-offset:2px;white-space:nowrap;">%s</a>`,
+				htmltpl.EscapeString(s.URL),
+				htmltpl.EscapeString(s.Label),
+			))
+			textParts = append(textParts, fmt.Sprintf("%s (%s)", s.Label, s.URL))
+		}
+		socialHTML := `<p class="lk-footer-social" style="margin:0 0 8px 0;font-size:12px;line-height:1.65;color:#52525b;">关注我们：&nbsp;` + strings.Join(htmlParts, "&nbsp;·&nbsp;") + `</p>`
+		htmlOut = replaceSocialBlock(htmlOut, socialHTML)
+		supportLine := c.SupportLabel + "：" + c.SupportURL
+		socialText := "关注我们：" + strings.Join(textParts, " | ")
+		textOut = insertSocialTextLine(textOut, supportLine, socialText)
+	} else {
+		htmlOut = replaceSocialBlock(htmlOut, "")
+	}
 
 	if unsubURL := strings.TrimSpace(msg.UnsubscribeURL); unsubURL != "" {
 		if err := c.validateActionURL(unsubURL); err != nil {

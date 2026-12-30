@@ -69,11 +69,11 @@
 
 .cl-hero-desc {
   margin: 12px 0 0;
-  max-width: 34rem;
+  max-width: min(100%, 44rem);
   font-size: clamp(15px, 1.35vw, 17px);
   line-height: 1.7;
   color: var(--muted);
-  text-wrap: pretty;
+  text-wrap: wrap;
 }
 
 .cl-hero-meta {
@@ -253,7 +253,7 @@
 
 .cl-candidate-note {
   margin: 0 0 14px;
-  max-width: 44rem;
+  max-width: min(100%, 54rem);
   font-size: 13.5px;
   line-height: 1.65;
   color: var(--muted);
@@ -640,7 +640,7 @@ html.cl-js-ready .cl-noscript-note {
   font-size: 15px;
   line-height: 1.72;
   color: var(--fg);
-  max-width: 42rem;
+  max-width: min(100%, 48rem);
 }
 
 .cl-group-list li + li {

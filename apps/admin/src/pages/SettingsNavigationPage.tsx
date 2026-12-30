@@ -48,6 +48,29 @@ export interface FooterQrCodeItem {
   subtitle?: string;
 }
 
+export type FooterSocialPlatform =
+  | "github"
+  | "x"
+  | "wechat"
+  | "xiaohongshu"
+  | "bilibili"
+  | "zhihu"
+  | "weibo"
+  | "youtube"
+  | "linkedin"
+  | "telegram"
+  | "discord"
+  | "website";
+
+export interface FooterSocialLink {
+  platform: FooterSocialPlatform;
+  label: string;
+  url: string;
+  visible: boolean;
+  show_in_footer: boolean;
+  show_in_mail: boolean;
+}
+
 export interface SiteNavigationSettings {
   site_mode: "live" | "preview";
   pricing_badge_text: string;
@@ -69,6 +92,8 @@ export interface SiteNavigationSettings {
     columns: FooterColumn[];
     legal_links: NavLinkItem[];
     qr_codes: FooterQrCodeItem[];
+    show_social_in_mail: boolean;
+    social_links: FooterSocialLink[];
   };
   icp_number?: string;
   public_security_beian?: string;
@@ -78,6 +103,214 @@ export interface SiteNavigationSettings {
 }
 
 const FOOTER_QR_SLOTS: FooterQrSlot[] = ["footer_qr_1", "footer_qr_2"];
+const MAX_SOCIAL_LINKS = 6;
+const MAX_MAIL_SOCIAL_LINKS = 5;
+const MAX_SOCIAL_LABEL_LEN = 20;
+
+interface SocialPlatformMeta {
+  value: FooterSocialPlatform;
+  label: string;
+}
+
+const SOCIAL_PLATFORM_OPTIONS: SocialPlatformMeta[] = [
+  { value: "github", label: "GitHub" },
+  { value: "x", label: "X" },
+  { value: "wechat", label: "微信" },
+  { value: "xiaohongshu", label: "小红书" },
+  { value: "bilibili", label: "哔哩哔哩" },
+  { value: "zhihu", label: "知乎" },
+  { value: "weibo", label: "微博" },
+  { value: "youtube", label: "YouTube" },
+  { value: "linkedin", label: "LinkedIn" },
+  { value: "telegram", label: "Telegram" },
+  { value: "discord", label: "Discord" },
+  { value: "website", label: "官网" },
+];
+
+const SOCIAL_PLATFORM_LABEL_MAP = new Map<FooterSocialPlatform, string>(
+  SOCIAL_PLATFORM_OPTIONS.map((item) => [item.value, item.label]),
+);
+
+function isSocialPlatform(raw: unknown): raw is FooterSocialPlatform {
+  return typeof raw === "string" && SOCIAL_PLATFORM_LABEL_MAP.has(raw as FooterSocialPlatform);
+}
+
+function getDefaultSocialLabel(platform: FooterSocialPlatform): string {
+  return SOCIAL_PLATFORM_LABEL_MAP.get(platform) ?? "官网";
+}
+
+function isAbsoluteHttpUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 512) return false;
+  if (/[\u0000-\u001f\u007f\s\\]/.test(trimmed)) return false;
+  if (trimmed.startsWith("/") || trimmed.startsWith("//")) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    return Boolean(parsed.hostname) && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+}
+
+function SocialPlatformIcon({ platform }: { platform: FooterSocialPlatform }) {
+  switch (platform) {
+    case "github":
+      return (
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+          <path
+            fill="currentColor"
+            d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"
+          />
+        </svg>
+      );
+    case "x":
+      return (
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+          <path
+            fill="currentColor"
+            d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231 5.45-6.231Zm-1.161 17.52h1.833L7.084 4.126H5.117L17.083 19.77Z"
+          />
+        </svg>
+      );
+    case "wechat":
+      return (
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+          <path
+            fill="currentColor"
+            d="M9.5 4C5.36 4 2 6.91 2 10.5c0 2.04 1.08 3.86 2.77 5.05L4 18.2l2.9-1.45c.82.22 1.7.35 2.6.35.29 0 .58-.02.86-.04A5.7 5.7 0 0 1 10 15.1c0-3.15 2.91-5.7 6.5-5.7.27 0 .54.02.8.04C16.65 6.3 13.41 4 9.5 4Zm-2.5 5a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm5 0a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"
+          />
+          <path
+            fill="currentColor"
+            d="M22 15.1c0-2.76-2.46-5-5.5-5s-5.5 2.24-5.5 5 2.46 5 5.5 5c.7 0 1.38-.12 2-.34L21 21l-.65-2.17c1.02-.95 1.65-2.27 1.65-3.73Zm-7.25-.6a.85.85 0 1 1 0-1.7.85.85 0 0 1 0 1.7Zm3.5 0a.85.85 0 1 1 0-1.7.85.85 0 0 1 0 1.7Z"
+          />
+        </svg>
+      );
+    case "xiaohongshu":
+      return (
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+          <rect x="2.25" y="4.25" width="19.5" height="15.5" rx="4.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+          <path
+            d="M6.2 15V9h2.2a1.7 1.7 0 0 1 0 3.4H6.2m1.7 0L9.2 15M13.8 9h-2.8v6h2.8m-2.8-3h2.3M15.6 9h1.3a2.6 2.6 0 0 1 0 6h-1.3V9Z"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.45"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case "bilibili":
+      return (
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+          <rect x="3" y="7" width="18" height="13" rx="3.2" fill="none" stroke="currentColor" strokeWidth="1.8" />
+          <path d="M8.5 3.5 11.2 7M15.5 3.5 12.8 7" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+          <path
+            d="M8 12.2v2.4M16 12.2v2.4M10.2 16.2c.6.6 1.2.8 1.8.8s1.2-.2 1.8-.8"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+    case "zhihu":
+      return (
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+          <rect x="3" y="3" width="18" height="18" rx="4.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+          <path
+            d="M7.8 7.5 6.8 10.6m.6-1.4h4.4M6.5 12.6h5.5M9.2 9.2v3.3c0 2.1-.9 3.6-2.5 4.7m2.8-3.4 2.1 2.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.45"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <rect x="13.4" y="9.1" width="3.7" height="7.1" rx="0.5" fill="none" stroke="currentColor" strokeWidth="1.45" />
+        </svg>
+      );
+    case "weibo":
+      return (
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+          <path
+            d="M10.5 17.5c3.8 0 6.8-1.9 6.8-4.2 0-1.2-.9-2.2-2.2-2.7.2-.6.1-1.2-.4-1.5-.6-.4-1.6-.2-2.7.5.1-.8-.1-1.5-.7-1.7-1.1-.4-3.3.9-5 2.7-1.5 1.6-2.3 3.2-2.3 4.3 0 1.6 2.8 2.6 6.5 2.6Z"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinejoin="round"
+          />
+          <circle cx="9.8" cy="14" r="1.4" fill="currentColor" />
+          <path d="M15.6 7.4a3.2 3.2 0 0 1 2.6 3.1M16.2 4.5a6.1 6.1 0 0 1 4.9 6" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      );
+    case "youtube":
+      return (
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+          <path
+            fill="currentColor"
+            d="M21.58 7.19a2.75 2.75 0 0 0-1.94-1.95C17.93 4.78 12 4.78 12 4.78s-5.93 0-7.64.46a2.75 2.75 0 0 0-1.94 1.95A28.7 28.7 0 0 0 2 12a28.7 28.7 0 0 0 .42 4.81 2.75 2.75 0 0 0 1.94 1.95c1.71.46 7.64.46 7.64.46s5.93 0 7.64-.46a2.75 2.75 0 0 0 1.94-1.95A28.7 28.7 0 0 0 22 12a28.7 28.7 0 0 0-.42-4.81ZM10 15.1V8.9l5.2 3.1-5.2 3.1Z"
+          />
+        </svg>
+      );
+    case "linkedin":
+      return (
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+          <path
+            fill="currentColor"
+            d="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2ZM8.34 18.34H5.67V9.76h2.67v8.58ZM7 8.59a1.55 1.55 0 1 1 0-3.1 1.55 1.55 0 0 1 0 3.1Zm11.34 9.75h-2.67v-4.17c0-1-.02-2.28-1.39-2.28-1.39 0-1.6 1.09-1.6 2.21v4.24H10V9.76h2.56v1.17h.04c.36-.68 1.23-1.39 2.53-1.39 2.71 0 3.21 1.78 3.21 4.1v4.7Z"
+          />
+        </svg>
+      );
+    case "telegram":
+      return (
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+          <path
+            fill="currentColor"
+            d="M21.4 4.6 3.5 11.5c-1.2.5-1.2 1.2-.2 1.5l4.6 1.4 10.6-6.7c.5-.3 1-.1.6.2l-8.6 7.8-.3 4.8c.5 0 .7-.2 1-.5l2.4-2.3 4.9 3.6c.9.5 1.6.2 1.8-.9l3.2-15.1c.3-1.3-.5-1.9-2.1-1.3Z"
+          />
+        </svg>
+      );
+    case "discord":
+      return (
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+          <path
+            fill="currentColor"
+            d="M20.32 4.37a19.8 19.8 0 0 0-4.89-1.52.07.07 0 0 0-.08.04c-.21.38-.44.86-.61 1.25a18.27 18.27 0 0 0-5.49 0 12.64 12.64 0 0 0-.62-1.25.08.08 0 0 0-.08-.04A19.74 19.74 0 0 0 3.68 4.37a.07.07 0 0 0-.03.03C.53 9.05-.32 13.58.1 18.06a.08.08 0 0 0 .03.06 19.9 19.9 0 0 0 6 3.03.08.08 0 0 0 .08-.03c.46-.63.87-1.3 1.22-2a.08.08 0 0 0-.04-.11 13.1 13.1 0 0 1-1.87-.89.08.08 0 0 1-.01-.13c.13-.09.25-.19.37-.29a.08.08 0 0 1 .08-.01c3.93 1.79 8.18 1.79 12.06 0a.08.08 0 0 1 .08.01c.12.1.25.2.37.29a.08.08 0 0 1-.01.13c-.6.35-1.22.64-1.87.89a.08.08 0 0 0-.04.11c.36.7.77 1.36 1.22 2a.08.08 0 0 0 .08.03 19.84 19.84 0 0 0 6-3.03.08.08 0 0 0 .03-.06c.5-5.18-.84-9.68-3.55-13.66a.06.06 0 0 0-.03-.03ZM8.02 15.33c-1.18 0-2.16-1.08-2.16-2.42 0-1.33.96-2.42 2.16-2.42 1.21 0 2.18 1.1 2.16 2.42 0 1.34-.96 2.42-2.16 2.42Zm7.97 0c-1.18 0-2.16-1.08-2.16-2.42 0-1.33.96-2.42 2.16-2.42 1.21 0 2.18 1.1 2.16 2.42 0 1.34-.95 2.42-2.16 2.42Z"
+          />
+        </svg>
+      );
+    case "website":
+    default:
+      return (
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+          <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="1.8" />
+          <ellipse cx="12" cy="12" rx="4" ry="9" fill="none" stroke="currentColor" strokeWidth="1.7" />
+          <path d="M3.5 9.5h17M3.5 14.5h17" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      );
+  }
+}
+
+function normalizeSocialLinks(raw?: FooterSocialLink[]): FooterSocialLink[] {
+  if (!Array.isArray(raw)) return [];
+  const normalized: FooterSocialLink[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const platformKey =
+      typeof item.platform === "string" ? item.platform.trim().toLowerCase() : "";
+    const platform: FooterSocialPlatform = isSocialPlatform(platformKey) ? platformKey : "website";
+    normalized.push({
+      platform,
+      label: (item.label ?? "").slice(0, MAX_SOCIAL_LABEL_LEN),
+      url: item.url ?? "",
+      visible: item.visible ?? true,
+      show_in_footer: item.show_in_footer ?? true,
+      show_in_mail: item.show_in_mail ?? true,
+    });
+    if (normalized.length >= MAX_SOCIAL_LINKS) break;
+  }
+  return normalized;
+}
 
 function normalizeQrCodes(raw?: FooterQrCodeItem[]): FooterQrCodeItem[] {
   const bySlot = new Map<FooterQrSlot, FooterQrCodeItem>();
@@ -116,6 +349,8 @@ const DEFAULT_DRAFT: SiteNavigationSettings = {
     columns: [],
     legal_links: [],
     qr_codes: normalizeQrCodes(),
+    show_social_in_mail: true,
+    social_links: [],
   },
   icp_number: "",
   public_security_beian: "",
@@ -171,6 +406,8 @@ function normalizeDraft(raw: SiteNavigationSettings): SiteNavigationSettings {
           }))
         : [],
       qr_codes: normalizeQrCodes(raw.footer?.qr_codes),
+      show_social_in_mail: raw.footer?.show_social_in_mail ?? true,
+      social_links: normalizeSocialLinks(raw.footer?.social_links),
     },
     icp_number: raw.icp_number ?? "",
     public_security_beian: raw.public_security_beian ?? "",
@@ -358,6 +595,26 @@ export function SettingsNavigationPage() {
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     if (!canEdit) return;
+    const mailEnabled = draft.footer.social_links.filter(
+      (item) => item.visible && item.show_in_mail,
+    ).length;
+    if (draft.footer.show_social_in_mail && mailEnabled > MAX_MAIL_SOCIAL_LINKS) {
+      setFeedback({
+        tone: "warn",
+        text: "邮件底栏最多展示 5 个社交媒体链接，请关闭多余项的「邮件」开关或关闭全局同步开关。",
+      });
+      return;
+    }
+    const invalidUrlIdx = draft.footer.social_links.findIndex(
+      (item) => !isAbsoluteHttpUrl(item.url),
+    );
+    if (invalidUrlIdx >= 0) {
+      setFeedback({
+        tone: "warn",
+        text: `第 ${invalidUrlIdx + 1} 个社交媒体链接必须为完整的 http:// 或 https:// 地址。`,
+      });
+      return;
+    }
     setSaving(true);
     setFeedback(null);
     try {
@@ -406,6 +663,15 @@ export function SettingsNavigationPage() {
               subtitle: (item.subtitle ?? "").trim(),
             }))
             .filter((item) => item.title !== "" || item.subtitle !== ""),
+          show_social_in_mail: Boolean(draft.footer.show_social_in_mail),
+          social_links: draft.footer.social_links.map((item) => ({
+            platform: item.platform,
+            label: item.label.trim().slice(0, MAX_SOCIAL_LABEL_LEN),
+            url: item.url.trim(),
+            visible: Boolean(item.visible),
+            show_in_footer: Boolean(item.show_in_footer),
+            show_in_mail: Boolean(item.show_in_mail),
+          })),
         },
       };
       const updated = await staffFetch<SiteNavigationSettings>("/api/v1/staff/settings/navigation", {
@@ -512,6 +778,64 @@ export function SettingsNavigationPage() {
     }));
   };
 
+  const addSocialLink = () => {
+    setDraft((prev) => {
+      if (prev.footer.social_links.length >= MAX_SOCIAL_LINKS) return prev;
+      const used = new Set(prev.footer.social_links.map((item) => item.platform));
+      const nextPlatform =
+        SOCIAL_PLATFORM_OPTIONS.find((opt) => !used.has(opt.value))?.value ?? "website";
+      return {
+        ...prev,
+        footer: {
+          ...prev.footer,
+          social_links: [
+            ...prev.footer.social_links,
+            {
+              platform: nextPlatform,
+              label: "",
+              url: "",
+              visible: true,
+              show_in_footer: true,
+              show_in_mail: true,
+            },
+          ],
+        },
+      };
+    });
+  };
+
+  const updateSocialLink = (idx: number, patch: Partial<FooterSocialLink>) => {
+    setDraft((prev) => ({
+      ...prev,
+      footer: {
+        ...prev.footer,
+        social_links: prev.footer.social_links.map((item, i) =>
+          i === idx ? { ...item, ...patch } : item,
+        ),
+      },
+    }));
+  };
+
+  const removeSocialLink = (idx: number) => {
+    setDraft((prev) => ({
+      ...prev,
+      footer: {
+        ...prev.footer,
+        social_links: prev.footer.social_links.filter((_, i) => i !== idx),
+      },
+    }));
+  };
+
+  const moveSocialLink = (idx: number, delta: -1 | 1) => {
+    setDraft((prev) => ({
+      ...prev,
+      footer: {
+        ...prev.footer,
+        social_links: moveItem(prev.footer.social_links, idx, delta),
+      },
+    }));
+  };
+
   const data = query.data;
   const qrAssetMap = new Map<FooterQrSlot, BrandAssetMetaItem>();
   for (const item of brandAssetsQuery.data?.items ?? []) {
@@ -523,6 +847,14 @@ export function SettingsNavigationPage() {
   const visibleHeaderLinks = draft.header_nav.links.filter((item) => item.visible && item.label.trim());
   const totalFooterLinks = draft.footer.columns.reduce((sum, col) => sum + col.links.length, 0);
   const visibleLegalLinks = draft.footer.legal_links.filter((item) => item.visible && item.label.trim()).length;
+  const socialLinks = draft.footer.social_links;
+  const footerSocialCount = socialLinks.filter((item) => item.visible && item.show_in_footer).length;
+  const mailSocialEnabledCount = socialLinks.filter((item) => item.visible && item.show_in_mail).length;
+  const mailSocialOverflow =
+    draft.footer.show_social_in_mail && mailSocialEnabledCount > MAX_MAIL_SOCIAL_LINKS;
+  const socialSummaryText = draft.footer.show_social_in_mail
+    ? `页脚 ${footerSocialCount}/${MAX_SOCIAL_LINKS} · 邮件 ${mailSocialEnabledCount}/${MAX_MAIL_SOCIAL_LINKS}`
+    : `页脚 ${footerSocialCount}/${MAX_SOCIAL_LINKS} · 邮件已关闭`;
 
   return (
     <SettingsLayout title="导航与页脚" subtitle="管理官网运营模式、页眉导航与页脚链接">
@@ -565,7 +897,7 @@ export function SettingsNavigationPage() {
                   />
                 </div>
                 <span className="lk-tabular text-xs text-[var(--muted)]">
-                  页眉 {visibleHeaderLinks.length} 项 · 页脚 {draft.footer.columns.length} 列 / {totalFooterLinks} 项 · 二维码 {uploadedQrCount}/2
+                  页眉 {visibleHeaderLinks.length} 项 · 页脚 {draft.footer.columns.length} 列 / {totalFooterLinks} 项 · 二维码 {uploadedQrCount}/2 · 社交 {socialSummaryText}
                 </span>
               </div>
               <div className="adm-ledger flex flex-nowrap items-center gap-2 overflow-x-auto bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs">
@@ -848,16 +1180,21 @@ export function SettingsNavigationPage() {
                   </div>
                 </section>
 
-                {/* 4. 页脚 3 列导航分组 */}
+                {/* 4. 页脚导航分组 */}
                 <section className="adm-split-section">
                   <div className="adm-split-aside">
                     <h2 className="adm-split-title">页脚导航分组</h2>
                     <p className="adm-split-desc">
-                      建议维护 3 列分组，每组内支持增删改、排序与显隐控制。
+                      支持维护 1–5 列分组，前台桌面端按实际可见列数自适应排布；每组内支持增删改、排序与显隐控制。
                     </p>
                     {canEdit ? (
                       <div className="pt-2">
-                        <Button size="sm" variant="secondary" onClick={addColumn}>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={draft.footer.columns.length >= 5}
+                          onClick={addColumn}
+                        >
                           <Icon name="create" size="inline" />
                           <span>新增分组</span>
                         </Button>
@@ -1017,7 +1354,219 @@ export function SettingsNavigationPage() {
                   </div>
                 </section>
 
-                {/* 6. 页脚法律快捷链接 */}
+                {/* 6. 社交媒体链接 */}
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="adm-split-title">社交媒体链接</h2>
+                      <StatusBadge
+                        tone={
+                          mailSocialOverflow
+                            ? "warn"
+                            : socialLinks.length === 0 || (footerSocialCount === 0 && (!draft.footer.show_social_in_mail || mailSocialEnabledCount === 0))
+                              ? "neutral"
+                              : "ok"
+                        }
+                        label={
+                          mailSocialOverflow
+                            ? `邮件超限 ${mailSocialEnabledCount}/${MAX_MAIL_SOCIAL_LINKS}`
+                            : socialLinks.length === 0
+                              ? `当前隐藏（0/${MAX_SOCIAL_LINKS}）`
+                              : `页脚 ${footerSocialCount}/${MAX_SOCIAL_LINKS} · 邮件 ${draft.footer.show_social_in_mail ? mailSocialEnabledCount : 0}/${MAX_MAIL_SOCIAL_LINKS}`
+                        }
+                      />
+                    </div>
+                    <p className="adm-split-desc">
+                      预设 12 个常用平台，官网页脚品牌栏下方最多展示 6 枚矢量图标；可按项单独控制页脚与事务邮件展示。
+                    </p>
+                    {canEdit ? (
+                      <div className="pt-2">
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={socialLinks.length >= MAX_SOCIAL_LINKS}
+                          onClick={addSocialLink}
+                        >
+                          <Icon name="create" size="inline" />
+                          <span>新增社交媒体</span>
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
+                  <div className="adm-split-body space-y-4">
+                    <label className="adm-toggle-row cursor-pointer">
+                      <div>
+                        <div className="text-sm font-medium text-[var(--fg)]">同步展示到事务邮件底栏</div>
+                        <div className="text-xs text-[var(--muted)]">
+                          邮件中以高兼容性纯文字链接渲染（最多 5 项），避免 Gmail、Outlook、QQ 邮箱拦截内嵌 SVG 图标。
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        disabled={!canEdit}
+                        checked={draft.footer.show_social_in_mail}
+                        onChange={(e) =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            footer: { ...prev.footer, show_social_in_mail: e.target.checked },
+                          }))
+                        }
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                      />
+                    </label>
+
+                    {mailSocialOverflow ? (
+                      <Alert tone="warn">
+                        当前开启了邮件底栏展示，但已勾选「邮件」的启用项共 {mailSocialEnabledCount} 个（上限 5 个）。请关闭多余项的「邮件」开关或关闭上方全局同步开关后再保存。
+                      </Alert>
+                    ) : null}
+
+                    {socialLinks.length === 0 ? (
+                      <p className="border-y border-dashed border-[var(--line)] py-4 text-center text-xs text-[var(--muted)]">
+                        暂未配置社交媒体链接，官网与事务邮件均自动隐藏该区域。
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-[var(--line)] border-y border-[var(--line)]">
+                        {socialLinks.map((item, idx) => {
+                          const defaultLabel = getDefaultSocialLabel(item.platform);
+                          const urlInvalid = item.url.trim() !== "" && !isAbsoluteHttpUrl(item.url);
+                          return (
+                            <div
+                              key={`social-link-${idx}`}
+                              className="space-y-2.5 py-3"
+                            >
+                              <div className="grid gap-2 sm:grid-cols-[auto_136px_minmax(0,0.75fr)_minmax(0,1.25fr)] sm:items-center">
+                                <span
+                                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[var(--line)] bg-[var(--surface-subtle)] text-[var(--fg)]"
+                                  title={`${defaultLabel} 图标预览`}
+                                  aria-hidden="true"
+                                >
+                                  <SocialPlatformIcon platform={item.platform} />
+                                </span>
+                                <Select
+                                  aria-label={`社交媒体平台 #${idx + 1}`}
+                                  disabled={!canEdit}
+                                  value={item.platform}
+                                  className="adm-compact-input"
+                                  onChange={(e) => {
+                                    const nextVal = e.target.value;
+                                    if (isSocialPlatform(nextVal)) {
+                                      updateSocialLink(idx, { platform: nextVal });
+                                    }
+                                  }}
+                                >
+                                  {SOCIAL_PLATFORM_OPTIONS.map((opt) => (
+                                    <option key={opt.value} value={opt.value}>
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                                </Select>
+                                <TextInput
+                                  aria-label={`社交媒体显示名称 #${idx + 1}`}
+                                  disabled={!canEdit}
+                                  maxLength={MAX_SOCIAL_LABEL_LEN}
+                                  value={item.label}
+                                  placeholder={defaultLabel}
+                                  className="adm-compact-input"
+                                  onChange={(e) =>
+                                    updateSocialLink(idx, {
+                                      label: e.target.value.slice(0, MAX_SOCIAL_LABEL_LEN),
+                                    })
+                                  }
+                                />
+                                <TextInput
+                                  aria-label={`社交媒体链接 #${idx + 1}`}
+                                  type="url"
+                                  disabled={!canEdit}
+                                  value={item.url}
+                                  placeholder="https://..."
+                                  className="adm-compact-input"
+                                  onChange={(e) => updateSocialLink(idx, { url: e.target.value })}
+                                />
+                              </div>
+
+                              <div className="flex flex-wrap items-center justify-between gap-2 sm:pl-10">
+                                <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--muted)]">
+                                  <label className="flex cursor-pointer items-center gap-1 whitespace-nowrap">
+                                    <input
+                                      type="checkbox"
+                                      disabled={!canEdit}
+                                      checked={item.visible}
+                                      onChange={(e) =>
+                                        updateSocialLink(idx, { visible: e.target.checked })
+                                      }
+                                      className="h-3.5 w-3.5 accent-[var(--brand)]"
+                                    />
+                                    <span>启用</span>
+                                  </label>
+                                  <label className="flex cursor-pointer items-center gap-1 whitespace-nowrap">
+                                    <input
+                                      type="checkbox"
+                                      disabled={!canEdit}
+                                      checked={item.show_in_footer}
+                                      onChange={(e) =>
+                                        updateSocialLink(idx, { show_in_footer: e.target.checked })
+                                      }
+                                      className="h-3.5 w-3.5 accent-[var(--brand)]"
+                                    />
+                                    <span>页脚</span>
+                                  </label>
+                                  <label className="flex cursor-pointer items-center gap-1 whitespace-nowrap">
+                                    <input
+                                      type="checkbox"
+                                      disabled={!canEdit}
+                                      checked={item.show_in_mail}
+                                      onChange={(e) =>
+                                        updateSocialLink(idx, { show_in_mail: e.target.checked })
+                                      }
+                                      className="h-3.5 w-3.5 accent-[var(--brand)]"
+                                    />
+                                    <span>邮件</span>
+                                  </label>
+                                  {urlInvalid ? (
+                                    <span className="text-[var(--danger)]">需为完整 http(s):// 链接</span>
+                                  ) : null}
+                                </div>
+                                {canEdit ? (
+                                  <div className="flex items-center gap-0.5">
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      disabled={idx === 0}
+                                      aria-label={`上移社交媒体 #${idx + 1}`}
+                                      onClick={() => moveSocialLink(idx, -1)}
+                                    >
+                                      <ChevronUp size={14} aria-hidden="true" />
+                                    </Button>
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      disabled={idx === socialLinks.length - 1}
+                                      aria-label={`下移社交媒体 #${idx + 1}`}
+                                      onClick={() => moveSocialLink(idx, 1)}
+                                    >
+                                      <ChevronDown size={14} aria-hidden="true" />
+                                    </Button>
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      aria-label={`删除社交媒体 #${idx + 1}`}
+                                      onClick={() => removeSocialLink(idx)}
+                                    >
+                                      <Icon name="trash" size="inline" />
+                                    </Button>
+                                  </div>
+                                ) : null}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </section>
+
+                {/* 7. 页脚法律快捷链接 */}
                 <section className="adm-split-section">
                   <div className="adm-split-aside">
                     <h2 className="adm-split-title">页脚法律快捷链接</h2>
@@ -1108,6 +1657,12 @@ export function SettingsNavigationPage() {
                         <dt className="text-[var(--muted)]">页脚二维码</dt>
                         <dd className="lk-tabular font-medium text-[var(--fg)]">
                           {uploadedQrCount === 0 ? "已隐藏（0/2）" : `展示 ${uploadedQrCount} 个`}
+                        </dd>
+                      </div>
+                      <div className="adm-kv-row">
+                        <dt className="text-[var(--muted)]">社交媒体链接</dt>
+                        <dd className="lk-tabular font-medium text-[var(--fg)]">
+                          {socialLinks.length === 0 ? "已隐藏（0/6）" : socialSummaryText}
                         </dd>
                       </div>
                     </dl>

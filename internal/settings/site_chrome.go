@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -24,6 +25,9 @@ const (
 	maxFooterQRCodes         = 2
 	maxFooterQRTitleRunes    = 24
 	maxFooterQRSubtitleRunes = 40
+	maxFooterSocialLinks     = 6
+	maxMailSocialLinks       = 5
+	maxSocialLabelRunes      = 20
 	maxNavLabelRunes         = 40
 	maxAuthLabelRunes        = 24
 	maxFooterTaglineRunes    = 160
@@ -61,7 +65,38 @@ type SiteFooterQRCode struct {
 	Subtitle string `json:"subtitle,omitempty"`
 }
 
-// FooterConfig 表示官网页脚文案、徽章、备案链接及多列导航配置。
+// SiteSocialLink 表示官网页脚与事务邮件共用的社交媒体链接配置。
+type SiteSocialLink struct {
+	Platform     string `json:"platform"`
+	Label        string `json:"label"`
+	URL          string `json:"url"`
+	Visible      bool   `json:"visible"`
+	ShowInFooter bool   `json:"show_in_footer"`
+	ShowInMail   bool   `json:"show_in_mail"`
+}
+
+var socialPlatformLabels = map[string]string{
+	"github":      "GitHub",
+	"x":           "X",
+	"wechat":      "微信",
+	"xiaohongshu": "小红书",
+	"bilibili":    "哔哩哔哩",
+	"zhihu":       "知乎",
+	"weibo":       "微博",
+	"youtube":     "YouTube",
+	"linkedin":    "LinkedIn",
+	"telegram":    "Telegram",
+	"discord":     "Discord",
+	"website":     "官网",
+}
+
+// DefaultSocialPlatformLabel 返回受支持社交媒体平台的默认简体中文标签。
+func DefaultSocialPlatformLabel(platform string) (string, bool) {
+	label, ok := socialPlatformLabels[strings.ToLower(strings.TrimSpace(platform))]
+	return label, ok
+}
+
+// FooterConfig 表示官网页脚文案、徽章、备案链接、社交媒体及多列导航配置。
 type FooterConfig struct {
 	Tagline           string             `json:"tagline"`
 	ShowStatusBadge   bool               `json:"show_status_badge"`
@@ -71,6 +106,8 @@ type FooterConfig struct {
 	ICPLink           string             `json:"icp_link"`
 	PublicSecurityURL string             `json:"public_security_url"`
 	TelecomLicenseURL string             `json:"telecom_license_url"`
+	ShowSocialInMail  bool               `json:"show_social_in_mail"`
+	SocialLinks       []SiteSocialLink   `json:"social_links"`
 	Columns           []FooterColumn     `json:"columns"`
 	LegalLinks        []NavLinkItem      `json:"legal_links"`
 	QRCodes           []SiteFooterQRCode `json:"qr_codes"`
@@ -144,7 +181,9 @@ func DefaultSiteChrome(brandName string) SiteChromeValue {
 				{Label: "使用准则", Href: "/legal/aup", Visible: true},
 				{Label: "订阅与退款", Href: "/legal/billing", Visible: true},
 			},
-			QRCodes: []SiteFooterQRCode{},
+			QRCodes:          []SiteFooterQRCode{},
+			ShowSocialInMail: true,
+			SocialLinks:      []SiteSocialLink{},
 		},
 	}
 }
@@ -214,6 +253,37 @@ func validateSafeSiteURL(field, raw string, required bool) (string, error) {
 		return s, nil
 	}
 	return "", fmt.Errorf("%s仅支持以 / 开头的站内路径或 http(s):// 链接", field)
+}
+
+// validateSafeExternalHTTPURL 校验外部社交媒体链接：仅允许绝对 http:// 或 https:// 地址。
+func validateSafeExternalHTTPURL(field, raw string) (string, error) {
+	if hasControlChar(raw) {
+		return "", fmt.Errorf("%s不能包含控制字符或换行符", field)
+	}
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", fmt.Errorf("%s不能为空", field)
+	}
+	if len(s) > maxSiteURLLength {
+		return "", fmt.Errorf("%s长度不能超过 %d 个字节", field, maxSiteURLLength)
+	}
+	if strings.ContainsAny(s, " \t\\") || strings.IndexFunc(s, unicode.IsSpace) >= 0 {
+		return "", fmt.Errorf("%s不能包含空白字符或反斜杠", field)
+	}
+	lower := strings.ToLower(s)
+	for _, bad := range []string{"javascript:", "data:", "vbscript:"} {
+		if strings.HasPrefix(lower, bad) {
+			return "", fmt.Errorf("%s包含不安全的协议头", field)
+		}
+	}
+	if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
+		return "", fmt.Errorf("%s仅支持完整的 http:// 或 https:// 外部链接", field)
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Hostname() == "" || u.User != nil {
+		return "", fmt.Errorf("%s外部链接格式无效或包含用户信息", field)
+	}
+	return s, nil
 }
 
 func validateNavLinks(groupName string, items []NavLinkItem, maxCount int) ([]NavLinkItem, error) {
@@ -335,6 +405,44 @@ func ValidateSiteChrome(v SiteChromeValue) (SiteChromeValue, error) {
 		})
 	}
 	v.Footer.QRCodes = qrCodes
+	if len(v.Footer.SocialLinks) > maxFooterSocialLinks {
+		return SiteChromeValue{}, fmt.Errorf("社交媒体链接数量不能超过 %d 项", maxFooterSocialLinks)
+	}
+	socialLinks := make([]SiteSocialLink, 0, len(v.Footer.SocialLinks))
+	mailSocialCount := 0
+	for i, item := range v.Footer.SocialLinks {
+		platform := strings.ToLower(strings.TrimSpace(item.Platform))
+		defaultLabel, ok := DefaultSocialPlatformLabel(platform)
+		if !ok {
+			return SiteChromeValue{}, fmt.Errorf("社交媒体第 %d 项平台 %q 不受支持", i+1, platform)
+		}
+		label, err := validateCleanText(fmt.Sprintf("社交媒体第 %d 项名称", i+1), item.Label, maxSocialLabelRunes, false)
+		if err != nil {
+			return SiteChromeValue{}, err
+		}
+		if label == "" {
+			label = defaultLabel
+		}
+		linkURL, err := validateSafeExternalHTTPURL(fmt.Sprintf("社交媒体第 %d 项链接", i+1), item.URL)
+		if err != nil {
+			return SiteChromeValue{}, err
+		}
+		if item.Visible && item.ShowInMail {
+			mailSocialCount++
+		}
+		socialLinks = append(socialLinks, SiteSocialLink{
+			Platform:     platform,
+			Label:        label,
+			URL:          linkURL,
+			Visible:      item.Visible,
+			ShowInFooter: item.ShowInFooter,
+			ShowInMail:   item.ShowInMail,
+		})
+	}
+	if v.Footer.ShowSocialInMail && mailSocialCount > maxMailSocialLinks {
+		return SiteChromeValue{}, errors.New("邮件底栏最多展示 5 个社交媒体链接，请关闭多余项的邮件展示开关")
+	}
+	v.Footer.SocialLinks = socialLinks
 	return v, nil
 }
 
@@ -355,6 +463,9 @@ func normalizeSiteChromeSlices(v *SiteChromeValue) {
 	}
 	if v.Footer.QRCodes == nil {
 		v.Footer.QRCodes = []SiteFooterQRCode{}
+	}
+	if v.Footer.SocialLinks == nil {
+		v.Footer.SocialLinks = []SiteSocialLink{}
 	}
 }
 
