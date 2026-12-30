@@ -23,6 +23,32 @@ import (
 	"github.com/linketic/linketic/internal/platform/version"
 )
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func offlineMockClient(ts *httptest.Server) *http.Client {
+	base := ts.Client().Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	allowHost := strings.TrimPrefix(strings.TrimPrefix(ts.URL, "http://"), "https://")
+	return &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Host != allowHost {
+				rec := httptest.NewRecorder()
+				rec.WriteHeader(http.StatusNotFound)
+				_, _ = rec.WriteString("offline mock: external host blocked")
+				return rec.Result(), nil
+			}
+			return base.RoundTrip(req)
+		}),
+	}
+}
+
 func buildTestTarGz(t *testing.T, entries map[string]string) []byte {
 	t.Helper()
 	var buf bytes.Buffer
@@ -492,7 +518,9 @@ func TestCompareSemverAndDockerUpgradeCommands(t *testing.T) {
 			`curl -fL -O "${BASE}/linketic-v${VER}-docker-bundle.tar.gz"`,
 			`curl -fL -O "${BASE}/linketic-v${VER}-docker-images-amd64.tar.gz"`,
 			`curl -fL -O "${BASE}/SHA256SUMS"`,
-			"sha256sum -c --ignore-missing SHA256SUMS",
+			"verify_pair_strict",
+			"未恰好匹配 1 条记录",
+			"存在重复或冲突记录",
 			`ENV_BAK="/opt/linketic-docker/.env.bak.$(date +%Y%m%d%H%M%S)"`,
 			`cp -p "` + dir + `/.env" "${ENV_BAK}"`,
 			`chmod 600 "${ENV_BAK}"`,
@@ -515,6 +543,7 @@ func TestCompareSemverAndDockerUpgradeCommands(t *testing.T) {
 		for _, forbidden := range []string{
 			"linketic-docker-bundle-v",
 			"linketic-docker-images-amd64-v",
+			"--ignore-missing",
 			"-C /opt\n",
 		} {
 			if strings.Contains(script, forbidden) {
@@ -614,7 +643,7 @@ func TestV126CheckUpgradeGitHubReleases(t *testing.T) {
 	defer ts.Close()
 
 	svc.UpgradeGitHubAPIURL = ts.URL
-	svc.UpgradeHTTPClient = ts.Client()
+	svc.UpgradeHTTPClient = offlineMockClient(ts)
 
 	check := func() *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
@@ -734,7 +763,7 @@ func TestV153CheckUpgradeSkipsIncompleteReleaseAssets(t *testing.T) {
 	}))
 	defer ts.Close()
 	svc.UpgradeGitHubAPIURL = ts.URL
-	svc.UpgradeHTTPClient = ts.Client()
+	svc.UpgradeHTTPClient = offlineMockClient(ts)
 
 	check := func() map[string]any {
 		rec := httptest.NewRecorder()
