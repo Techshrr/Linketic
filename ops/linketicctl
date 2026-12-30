@@ -141,8 +141,8 @@ Linketic 日常运维工具 (linketicctl)
   verify-backup <备份目录>       校验备份清单、db.dump SHA-256 与 pg_restore --list
   restore <备份目录> [--db-dsn DSN] [--confirm]
                                  恢复备份快照（须显式传 --confirm，严禁无确认覆盖现库）
-  upgrade --package <tar.gz> [--sha256 HEX] [--run-id ID]
-                                 调用原子升级脚本升级（自动备份与失败回滚）
+  upgrade --package <tar.gz> [--sha256 HEX] [--checksum-file SHA256SUMS] [--expected-version VER] [--expected-arch OS/ARCH] [--run-id ID]
+                                 调用原子升级脚本升级（自动备份、严格单条校验和核验与失败回滚）
   rollback <备份目录> [--run-id ID]
                                  回滚至指定备份目录并验证健康探针与版本
   version [--json]               输出当前程序版本与部署模式
@@ -448,17 +448,118 @@ ensure_upgrade_run_record() {
   )
 }
 
+is_valid_sha256_hex() {
+  local val="${1:-}"
+  [[ "$val" =~ ^[0-9a-fA-F]{64}$ ]]
+}
+
+# 严格解析 SHA256SUMS，要求目标文件名恰好出现 1 条合法 64 位十六进制摘要
+resolve_checksum_from_file() {
+  local checksum_file="$1" target_name="$2"
+  [[ -f "$checksum_file" && -r "$checksum_file" ]] || {
+    echo "错误：校验清单文件不存在或不可读: ${checksum_file}" >&2
+    return 1
+  }
+  awk -v target="${target_name}" '
+    BEGIN { count = 0; found = ""; bad = "" }
+    {
+      line = $0
+      sub(/\r$/, "", line)
+      if (line ~ /^[[:space:]]*$/) next
+      if (line !~ /^[0-9a-fA-F]{64}[[:space:]]+\*?[^[:space:]].*$/) {
+        bad = sprintf("校验清单第 %d 行格式非法", NR)
+        exit 1
+      }
+      hash = tolower(substr(line, 1, 64))
+      rest = substr(line, 65)
+      sub(/^[[:space:]]+/, "", rest)
+      if (substr(rest, 1, 1) == "*") rest = substr(rest, 2)
+      sub(/[[:space:]]+$/, "", rest)
+      sub(/^\.\//, "", rest)
+      if (rest == "" || substr(rest, 1, 1) == "/" || rest ~ /^[A-Za-z]:/ || index(rest, "\\") > 0) {
+        bad = sprintf("校验清单第 %d 行文件路径非法: %s", NR, rest)
+        exit 1
+      }
+      n = split(rest, segs, "/")
+      for (i = 1; i <= n; i++) {
+        if (segs[i] == "..") {
+          bad = sprintf("校验清单第 %d 行包含路径穿越(..): %s", NR, rest)
+          exit 1
+        }
+      }
+      base = segs[n]
+      if (base == "" || base == "." || base == "..") {
+        bad = sprintf("校验清单第 %d 行文件名为空或非法", NR)
+        exit 1
+      }
+      if (base == target) {
+        count++
+        if (count > 1) {
+          bad = sprintf("校验清单中目标文件 %s 出现重复/冲突条目（第 %d 行）", target, NR)
+          exit 1
+        }
+        found = hash
+      }
+    }
+    END {
+      if (bad != "") { print bad > "/dev/stderr"; exit 1 }
+      if (count == 0) {
+        printf "校验清单中缺失目标文件 %s 的 SHA-256 条目\n", target > "/dev/stderr"
+        exit 1
+      }
+      printf "%s", found
+    }
+  ' "$checksum_file"
+}
+
 cmd_upgrade() {
-  local pkg="" sha="" run_id=""
+  local pkg="" sha="" checksum_file="" expected_ver="" expected_arch="" run_id=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --package) pkg="$2"; shift 2 ;;
-      --sha256) sha="$2"; shift 2 ;;
-      --run-id) run_id="$2"; shift 2 ;;
+      --package)
+        [[ $# -ge 2 ]] || { echo "缺少 --package 参数值" >&2; exit 2; }
+        pkg="$2"; shift 2 ;;
+      --package=*) pkg="${1#*=}"; shift ;;
+      --sha256)
+        [[ $# -ge 2 ]] || { echo "缺少 --sha256 参数值" >&2; exit 2; }
+        sha="$2"; shift 2 ;;
+      --sha256=*) sha="${1#*=}"; shift ;;
+      --checksum-file)
+        [[ $# -ge 2 ]] || { echo "缺少 --checksum-file 参数值" >&2; exit 2; }
+        checksum_file="$2"; shift 2 ;;
+      --checksum-file=*) checksum_file="${1#*=}"; shift ;;
+      --expected-version)
+        [[ $# -ge 2 ]] || { echo "缺少 --expected-version 参数值" >&2; exit 2; }
+        expected_ver="$2"; shift 2 ;;
+      --expected-version=*) expected_ver="${1#*=}"; shift ;;
+      --expected-arch)
+        [[ $# -ge 2 ]] || { echo "缺少 --expected-arch 参数值" >&2; exit 2; }
+        expected_arch="$2"; shift 2 ;;
+      --expected-arch=*) expected_arch="${1#*=}"; shift ;;
+      --run-id)
+        [[ $# -ge 2 ]] || { echo "缺少 --run-id 参数值" >&2; exit 2; }
+        run_id="$2"; shift 2 ;;
+      --run-id=*) run_id="${1#*=}"; shift ;;
       *) echo "未知 upgrade 参数: $1" >&2; exit 2 ;;
     esac
   done
   [[ -z "$pkg" ]] && { echo "缺少 --package <tar.gz>" >&2; return 2; }
+  if [[ -n "$sha" ]] && ! is_valid_sha256_hex "$sha"; then
+    echo "错误：--sha256 必须为 64 位十六进制摘要" >&2
+    return 1
+  fi
+  if [[ -n "$checksum_file" ]]; then
+    local target_name file_sha
+    target_name="$(basename "$pkg")"
+    if ! file_sha="$(resolve_checksum_from_file "$checksum_file" "$target_name")"; then
+      return 1
+    fi
+    if [[ -n "$sha" && "${sha,,}" != "${file_sha,,}" ]]; then
+      echo "错误：--sha256 与 --checksum-file 中 ${target_name} 的摘要不一致（arg=${sha,,} file=${file_sha,,}）" >&2
+      return 1
+    fi
+    sha="${file_sha,,}"
+  fi
   if [[ -z "$run_id" ]]; then
     if ! run_id="$(gen_uuidv4)"; then
       echo "错误：无法生成合法 UUIDv4 任务 ID（请确认系统提供 /proc/sys/kernel/random/uuid、uuidgen、python3 或 openssl）" >&2
@@ -472,6 +573,8 @@ cmd_upgrade() {
   ensure_upgrade_run_record "$run_id" "upload" "$pkg" "$sha"
   local args=(--run-id "$run_id" --source upload --package "$pkg")
   [[ -n "$sha" ]] && args+=(--sha256 "$sha")
+  [[ -n "$expected_ver" ]] && args+=(--expected-version "$expected_ver")
+  [[ -n "$expected_arch" ]] && args+=(--expected-arch "$expected_arch")
   bash "$UPGRADE_SCRIPT" "${args[@]}"
 }
 
