@@ -1,5 +1,18 @@
 # 实施进度
 
+## 2026-12-30 · v1.5.2 零闪烁登录态、SVG 预览修复、SEO/GEO 标注、增值电信许可证与内联脚本卫生（分支 `feat/v1.5.2-session-noflash-brand-seo-telecom`，Schema `v15`）
+
+基于 `main`（`14e5dd4f9a0f4bb827f2791dfc5783da088f84f7`，已含 PR #29 Docker 一键升级命令修复），`VERSION=1.5.2`，PostgreSQL `ExpectedSchema=15`（无新增数据库迁移，零新增 Go/npm 依赖；`v1.5.1 / v1.5.0 / v1.4.0 / v1.3.3 / v1.3.2 → v1.5.2` 可保留数据平滑升级）。
+
+- **Docker 一键升级命令修复（随 PR #29 合入 `14e5dd4`）**：`internal/staff/upgrade.go` 修正资产名为 `linketic-v${VER}-docker-bundle.tar.gz` / `linketic-v${VER}-docker-images-amd64.tar.gz`、解压至 `--no-same-owner -C /opt/linketic-docker`、子 shell `( set -euo pipefail ... )` 包裹防断连、`.env` 备份加 `-p` 与 `chmod 600` 并附 `docker-ctl.sh release-gate --mode installable --json`。
+- **0ms 零闪烁登录态与公开运行元数据注入**：`internal/auth` 新增动态父域无令牌 UI 提示 Cookie `lk_logged_in`（`sharedHintCookieDomain` + 统一 9 处会话 Cookie 读写 + `HandleGetSession` 自愈）；`internal/staff` 在 `/brand-assets/bootstrap.js` 与 SSR 同步注入紧凑无注释 `window.__LINKETIC_META__`（19 项公开安全字段）；前端 `meta.ts` / `session.ts` / `BaseLayout.astro` / `SiteHeader.tsx` / `HomeComposer.tsx` 实现第 0 帧零访客闪烁且零 React Hydration `#418`。
+- **运营后台 SVG Logo 预览与 SEO/GEO 标注优化**：`BrandAssetUploader.tsx` 为 Logo `<img>` 补充显式 `h-8 w-auto` 解决纯 `viewBox` SVG 在 flex 棋盘格塌缩为 `0×0`，补 `useEffect` 重置与失败重试；`SettingsExtendedPages.tsx` 与 `SeoGeoPreviewCard.tsx` 清晰标注「内置默认封面」/「自定义封面」并支持一键定位上传与「线上打开」4 项动态生成文件。
+- **增值电信业务经营许可证（零迁移）**：复用 `general` JSONB 新增 `telecom_license`，`FooterConfig` 新增 `telecom_license_url`；前后台表单、`/api/v1/meta`、页脚预览与官网 `[data-footer-beian]` 全链路贯通，留空自动隐藏。
+- **HTML 内联脚本卫生清理、品牌资源前缀与 CI 门禁**：官网静态资源前缀由 `/_astro/` 切换为 `/linketic/`（`apps/web/astro.config.mjs` 及三套 Caddy 网关模板同步兼容 `/linketic/*`）；清理 `BaseLayout.astro`、`apps/dashboard/index.html`、`apps/admin/index.html` 全部开发注释及硬编码 `.linketic.com`；新增 `tests/release/test_html_hygiene.mjs` 并接入 `.github/workflows/ci.yml`。
+- **独立验收（`qa-v152` 裁决：`GO`，2026-12-30，提交 `2cbf500`，P0: 0 / P1: 0 / P2: 1 非阻断）**：
+  - **层 1（隔离 PG16 / Redis7 / Mailpit `lk-v152-*`）**：`001`–`015` 迁移至 `v15`、`qa/db-smoke.sql`、双次幂等 `cmd/seed` 全过；`CGO_ENABLED=0 go test -p 1 -count=1 ./...` **32/32 含测试包 PASS、246 顶层 PASS / 0 FAIL / 1 SKIP**（含子测试 404/404，唯一 SKIP 为未缓存 ClickHouse 的 `TestConsumerRetainsOnClickHouseFailure`），`TestStaffMailHooksAndPolicyBroadcast` 10 封 Mailpit 实投 PASS；`qa/validate.py`（248 ops / 49 中文邮件）、`route_parity_check.mjs`（242/242）、`m0_static_audit.mjs`（0 findings）、`frontend-lint.mjs`（158 文件零错误）、6 份 release 测试 **32/32 PASS**、3 份 TS 单测 **19/19 PASS**、`rights-inventory.py --archive` 双包 `11/11`；`linketic/linketic:1.5.2` 容器 `release-gate --root /app --deploy-mode docker --mode installable --json` exit `0` 纯 JSON、`production` exit `1`、`/app/static-src/web/linketic/` 就绪且零 `/_astro/`。
+  - **层 2（Live `core-api` + Playwright E2E，亮/暗 × 1440/390）：25/25 PASS**（外加 `v123-fe-remediation` **14/14**、`v127-patch --all` 36 页 × 390/1440 全绿）：人工延迟 `/api/v1/auth/session` `1200ms` 时 frame-0 零访客按钮闪烁、`s.v152qa.test` 与自定义导航项首帧直出、React `#418 = 0`、登出/陈旧 `lk_logged_in` 自愈全过；纯 `viewBox` SVG Logo 在 4 处棋盘格均按 `120×32` 正常呈现；SEO/GEO 默认/自定义封面切换与 4 项动态生成「线上打开」全过；`telecom_license`（`京B2-20260001`）与跳转链接前后台与页脚贯通、清空隐藏；Live SSR 与三端 `dist/index.html` 零内联脚本注释、零硬编码域名、零 `/_astro/`，`/linketic/*.css` (4) 与 `/linketic/*.js` (92) 全 HTTP `200`；`POST /api/v1/staff/system/upgrade/check` 实测返回修正后的 `linketic-v...` 与子 shell 命令。非阻断 P2：`HomeFeatureDemos.tsx`/`ProductHeroDemo.tsx`/`ProductSandbox.tsx` 仍仅在 `useEffect` 读取 `getRuntimeConfig().shortHost`，留待后续批次对齐。临时 `lk-v152-*` 容器与网络已全部销毁，4 个 `openforum-*` 容器持续 healthy。
+
 ## 2026-12-30 · v1.5.1 R2 工程门禁修复、官网精修与更新日志重构（分支 `fix/v1.5.1-r2-engineering-and-web-polish`，Schema `v15`）
 
 基于 `main`（`eeeaad7753da1ff0e404fd97de15da0d34a0cd4d`，Tag `v1.5.0`），`VERSION=1.5.1`，PostgreSQL `ExpectedSchema=15`（无新增数据库迁移，零新增 Go/npm 依赖；`v1.5.0 / v1.4.0 / v1.3.3 / v1.3.2 → v1.5.1` 可保留数据平滑升级）。

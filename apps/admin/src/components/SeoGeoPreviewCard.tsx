@@ -24,14 +24,33 @@ export interface SeoPreviewResponse {
 
 export type SeoPreviewDocKey = "robots_txt" | "sitemap_xml" | "llms_txt" | "llms_full_txt";
 
-const DOC_META: Array<{ key: SeoPreviewDocKey; label: string; filename: string; desc: string }> = [
-  { key: "robots_txt", label: "robots.txt", filename: "robots.txt", desc: "搜索引擎与 AI 爬虫抓取协议" },
-  { key: "sitemap_xml", label: "sitemap.xml", filename: "sitemap.xml", desc: "动态站点地图与法律文档索引" },
-  { key: "llms_txt", label: "llms.txt", filename: "llms.txt", desc: "面向大模型的简洁品牌与页面索引" },
-  { key: "llms_full_txt", label: "llms-full.txt", filename: "llms-full.txt", desc: "含 GEO 实体、sameAs 与 FAQ 的完整档案" },
+const DOC_META: Array<{ key: SeoPreviewDocKey; label: string; filename: string; path: string; desc: string }> = [
+  { key: "robots_txt", label: "robots.txt", filename: "robots.txt", path: "/robots.txt", desc: "搜索引擎与 AI 爬虫抓取协议" },
+  { key: "sitemap_xml", label: "sitemap.xml", filename: "sitemap.xml", path: "/sitemap.xml", desc: "动态站点地图与法律文档索引" },
+  { key: "llms_txt", label: "llms.txt", filename: "llms.txt", path: "/llms.txt", desc: "面向大模型的简洁品牌与页面索引" },
+  { key: "llms_full_txt", label: "llms-full.txt", filename: "llms-full.txt", path: "/llms-full.txt", desc: "含 GEO 实体、sameAs 与 FAQ 的完整档案" },
 ];
 
-export function SeoGeoPreviewCard() {
+export interface SeoGeoPreviewCardProps {
+  siteOrigin?: string;
+}
+
+function normalizeHttpOrigin(raw?: string): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.origin;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function SeoGeoPreviewCard({ siteOrigin }: SeoGeoPreviewCardProps = {}) {
   const { staff, role } = useStaffAuth();
   const [modalDoc, setModalDoc] = useState<SeoPreviewDocKey | null>(null);
   const [copied, setCopied] = useState(false);
@@ -67,6 +86,8 @@ export function SeoGeoPreviewCard() {
 
   const activeDocMeta = DOC_META.find((d) => d.key === modalDoc) ?? DOC_META[0]!;
   const activeContent = modalDoc && data ? data[modalDoc] : "";
+  const safeOrigin = normalizeHttpOrigin(siteOrigin);
+  const liveDocUrl = safeOrigin ? `${safeOrigin}${activeDocMeta.path}` : null;
 
   const handleCopy = () => {
     if (!activeContent || !navigator.clipboard) return;
@@ -164,6 +185,9 @@ export function SeoGeoPreviewCard() {
 
             <div className="space-y-2 border-t border-[var(--line)] pt-3">
               <div className="text-xs font-medium text-[var(--fg)]">在线生成文件预览</div>
+              <p className="text-[11.5px] leading-relaxed text-[var(--muted)]">
+                由服务端按当前配置动态生成并直接输出至官网根路径，无需手动存放文件。
+              </p>
               <div className="grid grid-cols-2 gap-2">
                 {DOC_META.map((doc) => (
                   <Button
@@ -207,6 +231,16 @@ export function SeoGeoPreviewCard() {
                     <p className="mt-0.5 text-xs text-[var(--muted)]">{activeDocMeta.desc}</p>
                   </div>
                   <div className="flex items-center gap-2">
+                    {liveDocUrl ? (
+                      <a
+                        href={liveDocUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="lk-btn lk-btn-secondary lk-btn-sm"
+                      >
+                        <span className="lk-btn-label">线上打开</span>
+                      </a>
+                    ) : null}
                     <Button type="button" size="sm" variant="primary" onClick={handleCopy}>
                       {copied ? "已复制" : "一键复制"}
                     </Button>

@@ -33,6 +33,7 @@ func (s *Service) HandleGetNavigationSettings(w http.ResponseWriter, r *http.Req
 		"version":               ver,
 		"icp_number":            g.ICPNumber,
 		"public_security_beian": g.PublicSecurityBeian,
+		"telecom_license":       g.TelecomLicense,
 		"runtime_meta":          s.Settings.BuildModuleRuntimeMeta(ctx, settings.KeySiteChrome),
 	}
 	if ts != nil {

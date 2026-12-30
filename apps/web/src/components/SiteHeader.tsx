@@ -15,15 +15,19 @@ import {
 
 import {
   fetchPublicMeta,
+  readBootPublicMeta,
   resolveSafeAppOrigin,
   sanitizePublicUrl,
   type PublicMetaConfig,
 } from "../lib/meta";
 import {
+  deriveSharedCookieDomain,
   getDashboardHref,
   getUserDisplayMeta,
   useAuthSession,
 } from "../lib/session";
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export interface SiteHeaderProps {
   currentPath: string;
@@ -203,9 +207,8 @@ function readSiteCookieTheme(): ThemeMode | null {
 
 function writeSiteThemeCookie(theme: ThemeMode): void {
   if (typeof document === "undefined" || typeof window === "undefined") return;
-  const host = window.location.hostname.toLowerCase();
-  const isLinketicDomain = host === "linketic.com" || host.endsWith(".linketic.com");
-  const domainPart = isLinketicDomain ? "; Domain=.linketic.com" : "";
+  const shared = deriveSharedCookieDomain(window.location.hostname);
+  const domainPart = shared ? `; Domain=${shared}` : "";
   document.cookie = `${THEME_COOKIE_NAME}=${theme}; Path=/; Max-Age=${THEME_COOKIE_MAX_AGE}; SameSite=Lax${domainPart}`;
 }
 
@@ -398,49 +401,54 @@ function SiteHeaderInner({
   const closeTimerRef = useRef<number | null>(null);
   const megaOpenedByRef = useRef<"hover" | "click" | null>(null);
 
-  useEffect(() => {
-    setEffectiveAppOrigin(resolveSafeAppOrigin(appOrigin));
+  const applyMeta = (data: PublicMetaConfig) => {
+    setMeta(data);
+    setEffectiveAppOrigin(resolveSafeAppOrigin(data.app_origin || appOrigin));
+    const nextBrand: BrandMeta = {
+      brand_name:
+        typeof data.brand_name === "string" && data.brand_name.trim()
+          ? data.brand_name.trim()
+          : undefined,
+      brand_assets: data.brand_assets
+        ? {
+            logo_light_url: sanitizePublicUrl(data.brand_assets.logo_light_url),
+            logo_dark_url: sanitizePublicUrl(data.brand_assets.logo_dark_url),
+            favicon_url: sanitizePublicUrl(data.brand_assets.favicon_url),
+            og_image_url: sanitizePublicUrl(data.brand_assets.og_image_url),
+          }
+        : {},
+    };
+    writeBrandMetaCache(nextBrand);
+    syncBrandLogoFlag(nextBrand);
+    onBrandMetaSynced?.(nextBrand);
+    const text = typeof data.announcement_text === "string" ? data.announcement_text.trim() : "";
+    if (text) {
+      try {
+        setAnnouncementDismissed(window.sessionStorage.getItem(hashNoticeKey(text)) === "1");
+      } catch {
+        setAnnouncementDismissed(false);
+      }
+    }
+  };
+
+  useIsomorphicLayoutEffect(() => {
+    const bootMeta = readBootPublicMeta();
+    setEffectiveAppOrigin(resolveSafeAppOrigin(bootMeta?.app_origin || appOrigin));
+    if (bootMeta) {
+      applyMeta(bootMeta);
+    }
   }, [appOrigin]);
 
   useEffect(() => {
     let cancelled = false;
     void fetchPublicMeta().then((data) => {
       if (cancelled || !data) return;
-      setMeta(data);
-      const nextBrand: BrandMeta = {
-        brand_name:
-          typeof data.brand_name === "string" && data.brand_name.trim()
-            ? data.brand_name.trim()
-            : undefined,
-        brand_assets: data.brand_assets
-          ? {
-              logo_light_url: sanitizePublicUrl(data.brand_assets.logo_light_url),
-              logo_dark_url: sanitizePublicUrl(data.brand_assets.logo_dark_url),
-              favicon_url: sanitizePublicUrl(data.brand_assets.favicon_url),
-              og_image_url: sanitizePublicUrl(data.brand_assets.og_image_url),
-            }
-          : {},
-      };
-      writeBrandMetaCache(nextBrand);
-      syncBrandLogoFlag(nextBrand);
-      onBrandMetaSynced?.(nextBrand);
-      const text = typeof data.announcement_text === "string" ? data.announcement_text.trim() : "";
-      if (text) {
-        try {
-          if (window.sessionStorage.getItem(hashNoticeKey(text)) === "1") {
-            setAnnouncementDismissed(true);
-          } else {
-            setAnnouncementDismissed(false);
-          }
-        } catch {
-          setAnnouncementDismissed(false);
-        }
-      }
+      applyMeta(data);
     });
     return () => {
       cancelled = true;
     };
-  }, [onBrandMetaSynced]);
+  }, [appOrigin, onBrandMetaSynced]);
 
   const showMaintenance = meta?.maintenance_mode === true;
   const maintenanceText =
@@ -479,7 +487,8 @@ function SiteHeaderInner({
     };
   }, [showMaintenance, showAnnouncement, maintenanceText, announcementText]);
 
-  const { session } = useAuthSession(effectiveAppOrigin);
+  const { session, loaded, status, hinted, hintUser } = useAuthSession(effectiveAppOrigin);
+  const authResolved = loaded || (!hinted && status !== "idle");
 
   useEffect(() => {
     const update = () => {
@@ -564,7 +573,12 @@ function SiteHeaderInner({
   const loginHref = `${normalizedOrigin}/login`;
   const registerHref = `${normalizedOrigin}/register`;
   const dashboardHref = getDashboardHref(normalizedOrigin, session.default_workspace_slug);
+  const hintedDashboardHref = getDashboardHref(normalizedOrigin, hintUser?.default_workspace_slug);
   const userMeta = session.authenticated ? getUserDisplayMeta(session.user) : null;
+  const isAuthed = session.authenticated && Boolean(userMeta);
+  const isHinted = !isAuthed && hinted && !loaded;
+  const authState = isAuthed ? "authenticated" : isHinted ? "hinted" : "guest";
+  const authDataResolved = isAuthed || isHinted || loaded ? "true" : authResolved ? "true" : "false";
   const isProductActive =
     currentPath.startsWith("/products") || currentPath.startsWith("/solutions");
 
@@ -806,9 +820,10 @@ function SiteHeaderInner({
               <SiteThemeToggle className="site-header-theme" />
               <div
                 className="site-header-auth"
-                data-auth-state={session.authenticated && userMeta ? "authenticated" : "guest"}
+                data-auth-state={authState}
+                data-auth-resolved={authDataResolved}
               >
-                {session.authenticated && userMeta ? (
+                {isAuthed && userMeta ? (
                   <>
                     <a
                       href={dashboardHref}
@@ -821,6 +836,26 @@ function SiteHeaderInner({
                       <span className="site-user-name">{userMeta.label}</span>
                     </a>
                     <a href={dashboardHref} className="lk-btn lk-btn-primary lk-btn-sm">
+                      <span className="lk-btn-label">进入控制台</span>
+                    </a>
+                  </>
+                ) : isHinted ? (
+                  <>
+                    {hintUser ? (
+                      <a
+                        href={hintedDashboardHref}
+                        className="site-user-pill"
+                        title={hintUser.label}
+                      >
+                        <span className="site-user-avatar" aria-hidden="true">
+                          {hintUser.initial}
+                        </span>
+                        <span className="site-user-name">{hintUser.label}</span>
+                      </a>
+                    ) : (
+                      <span className="site-user-pill site-header-auth-pending" aria-hidden="true" />
+                    )}
+                    <a href={hintedDashboardHref} className="lk-btn lk-btn-primary lk-btn-sm">
                       <span className="lk-btn-label">进入控制台</span>
                     </a>
                   </>
@@ -918,9 +953,9 @@ function SiteHeaderInner({
             </nav>
             <div
               className="site-mobile-actions"
-              data-auth-state={session.authenticated && userMeta ? "authenticated" : "guest"}
+              data-auth-state={authState}
             >
-              {session.authenticated && userMeta ? (
+              {isAuthed && userMeta ? (
                 <>
                   <div className="site-mobile-user">
                     <span className="site-user-avatar" aria-hidden="true">
@@ -935,6 +970,26 @@ function SiteHeaderInner({
                   </div>
                   <a
                     href={dashboardHref}
+                    tabIndex={menuOpen ? 0 : -1}
+                    className="lk-btn lk-btn-primary lk-btn-full"
+                  >
+                    <span className="lk-btn-label">进入控制台</span>
+                  </a>
+                </>
+              ) : isHinted ? (
+                <>
+                  {hintUser ? (
+                    <div className="site-mobile-user">
+                      <span className="site-user-avatar" aria-hidden="true">
+                        {hintUser.initial}
+                      </span>
+                      <div className="site-mobile-user-copy">
+                        <span className="site-mobile-user-name">{hintUser.label}</span>
+                      </div>
+                    </div>
+                  ) : null}
+                  <a
+                    href={hintedDashboardHref}
                     tabIndex={menuOpen ? 0 : -1}
                     className="lk-btn lk-btn-primary lk-btn-full"
                   >

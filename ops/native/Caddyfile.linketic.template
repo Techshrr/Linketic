@@ -38,7 +38,7 @@
 		file_server
 	}
 
-	@static_assets path /_astro/* /assets/* *.js *.css *.png *.jpg *.jpeg *.webp *.avif *.gif *.svg *.ico *.woff *.woff2 *.ttf *.json *.txt *.xml
+	@static_assets path /linketic/* /_astro/* /assets/* *.js *.css *.png *.jpg *.jpeg *.webp *.avif *.gif *.svg *.ico *.woff *.woff2 *.ttf *.json *.txt *.xml
 	handle @static_assets {
 		root * {{INSTALL_ROOT}}/static/web
 		file_server

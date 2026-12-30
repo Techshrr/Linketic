@@ -647,6 +647,18 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
   gap: var(--s2);
 }
 
+/* 登录态确认前的等高占位胶囊，防止刷新闪烁 */
+.site-header-auth-pending {
+  width: 92px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  box-shadow: none;
+  pointer-events: none;
+}
+
 /* 跨子域已登录用户按钮 */
 .site-user-pill {
   display: inline-flex;
@@ -4869,7 +4881,8 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
   flex-wrap: wrap;
 }
 
-.site-footer-legal-links a {
+.site-footer-legal-links a,
+.site-footer-legal-links span {
   display: inline-flex;
   align-items: center;
   font-size: 12px;
@@ -4888,7 +4901,8 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
   .site-footer-legal-links {
     gap: 2px var(--s4);
   }
-  .site-footer-legal-links a {
+  .site-footer-legal-links a,
+  .site-footer-legal-links span {
     min-height: var(--touch-target);
   }
 }

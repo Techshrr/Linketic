@@ -53,6 +53,7 @@ export interface FooterConfig {
   copyright_text?: string;
   icp_link?: string;
   public_security_url?: string;
+  telecom_license_url?: string;
   columns?: FooterColumn[];
   legal_links?: FooterLink[];
   qr_codes?: FooterQrCodeItem[];
@@ -80,6 +81,11 @@ export interface PublicMetaConfig {
   abuse_email?: string;
   icp_number?: string;
   public_security_beian?: string;
+  telecom_license?: string;
+  short_host?: string;
+  file_host?: string;
+  app_origin?: string;
+  web_origin?: string;
   allow_paid_checkout?: boolean;
   enabled_payment_methods?: string[];
   auth_mode?: string;
@@ -93,6 +99,18 @@ export interface PublicMetaConfig {
 
 let cachedMeta: PublicMetaConfig | null | undefined;
 let inflightMeta: Promise<PublicMetaConfig | null> | null = null;
+
+/** 同步读取服务端首屏注入的公共元信息快照（window.__LINKETIC_META__） */
+export function readBootPublicMeta(): PublicMetaConfig | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = (window as Window & { __LINKETIC_META__?: unknown }).__LINKETIC_META__;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    return raw as PublicMetaConfig;
+  } catch {
+    return null;
+  }
+}
 
 export function sanitizePublicUrl(raw?: string | null): string | undefined {
   if (typeof raw !== "string") return undefined;

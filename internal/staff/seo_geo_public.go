@@ -554,6 +554,11 @@ func extractExistingTitleAndDesc(htmlContent string) (title, desc string) {
 // InjectSEOIntoHTML 动态向官网静态 HTML <head> 注入最新 Meta、站长验证、OG/Twitter、Favicon 及 JSON-LD。
 // 对于非首页（normPath != "/"）且未配置单页 page_overrides 的内页，严格保留静态 HTML 原有的 <title> 和 <meta name="description">，避免全站内页被盖成首页标题。
 func InjectSEOIntoHTML(htmlContent, pagePath, brandName string, v settings.SEOValue, ba settings.BrandAssetsPublic, origin string) string {
+	return InjectSEOAndMetaIntoHTML(htmlContent, pagePath, brandName, v, ba, nil, origin)
+}
+
+// InjectSEOAndMetaIntoHTML 在 InjectSEOIntoHTML 基础上将完整公开运行态 meta 同步写入 window.__LINKETIC_META__。
+func InjectSEOAndMetaIntoHTML(htmlContent, pagePath, brandName string, v settings.SEOValue, ba settings.BrandAssetsPublic, meta *metaBootstrapPayload, origin string) string {
 	normPath := pagePath
 	if normPath == "" {
 		normPath = "/"
@@ -663,7 +668,7 @@ func InjectSEOIntoHTML(htmlContent, pagePath, brandName string, v settings.SEOVa
 	if darkLogo := strings.TrimSpace(ba.LogoDarkURL); darkLogo != "" && darkLogo != strings.TrimSpace(ba.LogoLightURL) {
 		head.WriteString(fmt.Sprintf(`<link rel="preload" as="image" href="%s">`+"\n", htmltpl.EscapeString(darkLogo)))
 	}
-	head.WriteString(`<script data-lk-brand-ssr>` + buildBrandBootstrapJS(brandName, ba, false) + `</script>` + "\n")
+	head.WriteString(`<script data-lk-brand-ssr>` + buildBrandAndMetaBootstrapJS(brandName, ba, meta, false) + `</script>` + "\n")
 	if strings.TrimSpace(v.GoogleSiteVerification) != "" {
 		removeMetaNames["google-site-verification"] = true
 		head.WriteString(fmt.Sprintf(`<meta name="google-site-verification" content="%s">`+"\n", htmltpl.EscapeString(v.GoogleSiteVerification)))
@@ -817,7 +822,8 @@ func (s *Service) HandleSEOWebHTML(w http.ResponseWriter, r *http.Request) {
 		v.AllowIndexing = true
 	}
 	origin := s.seoCanonicalOrigin(v)
-	injected := InjectSEOIntoHTML(string(raw), reqPath, brand, v, ba, origin)
+	meta := s.buildMetaBootstrapPayload(r.Context(), brand, ba)
+	injected := InjectSEOAndMetaIntoHTML(string(raw), reqPath, brand, v, ba, &meta, origin)
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store, max-age=0")

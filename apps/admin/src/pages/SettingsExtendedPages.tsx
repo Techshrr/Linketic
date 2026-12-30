@@ -256,6 +256,16 @@ export function SeoSettingsPage() {
     );
   }, [canonicalOrigin, generalOriginQuery.data]);
 
+  const isUsingDefaultOg = useMemo(() => {
+    const trimmed = ogImageUrl.trim();
+    if (uploadedOgPublicUrl) return false;
+    return (
+      !trimmed ||
+      trimmed === "/og-card.png" ||
+      Boolean(webSiteOrigin && trimmed === `${webSiteOrigin.replace(/\/+$/, "")}/og-card.png`)
+    );
+  }, [ogImageUrl, webSiteOrigin, uploadedOgPublicUrl]);
+
   const safeOgImg = useMemo(() => {
     const trimmed = ogImageUrl.trim();
     const isDefault =
@@ -440,7 +450,7 @@ export function SeoSettingsPage() {
           <div className="adm-section border-b border-[var(--line)] pb-6">
             <div className="grid gap-8 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] lg:items-start">
               <div className="min-w-0">
-                <SeoGeoPreviewCard />
+                <SeoGeoPreviewCard siteOrigin={webSiteOrigin} />
               </div>
 
               <div className="min-w-0 space-y-6 lg:border-l lg:border-[var(--line)] lg:pl-8">
@@ -488,8 +498,30 @@ export function SeoSettingsPage() {
 
                 <section className="adm-section space-y-3 border-t border-[var(--line)] pt-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="adm-split-title">社交分享 OG 卡片预览</h2>
-                    <StatusBadge tone="neutral" label={twitterCard === "summary" ? "紧凑卡" : "大图卡"} dot={false} />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="adm-split-title">社交分享 OG 卡片预览</h2>
+                      <StatusBadge
+                        tone={isUsingDefaultOg ? "neutral" : "ok"}
+                        label={isUsingDefaultOg ? "内置默认封面" : "自定义封面"}
+                        dot={false}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {isUsingDefaultOg ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            document
+                              .getElementById("og-image-uploader")
+                              ?.scrollIntoView({ behavior: "smooth", block: "center" })
+                          }
+                          className="text-xs font-medium text-[var(--brand)] hover:underline"
+                        >
+                          前往下方上传替换
+                        </button>
+                      ) : null}
+                      <StatusBadge tone="neutral" label={twitterCard === "summary" ? "紧凑卡" : "大图卡"} dot={false} />
+                    </div>
                   </div>
                   <div className="adm-og-card">
                     {twitterCard === "summary_large_image" ? (
@@ -599,7 +631,7 @@ export function SeoSettingsPage() {
                   </p>
                 </div>
                 <div className="adm-split-body">
-                  <div className="border-b border-[var(--line)] pb-5">
+                  <div id="og-image-uploader" className="border-b border-[var(--line)] pb-5">
                     <BrandAssetSlotUploader
                       slot="og_image"
                       meta={ogAssetMeta}

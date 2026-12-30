@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -57,7 +58,102 @@ const (
 
 	preCookieProd = "__Host-lk-pre"
 	preCookieDev  = "lk_pre"
+
+	authHintCookieName = "lk_logged_in"
 )
+
+// multiPartPublicSuffixes 仅用于跨子域 UI 提示 Cookie 计算可注册父域，避免将 .com.cn / .co.uk 等公共后缀误作父域。
+var multiPartPublicSuffixes = map[string]struct{}{
+	"com.cn": {}, "net.cn": {}, "org.cn": {}, "gov.cn": {}, "ac.cn": {}, "edu.cn": {},
+	"co.uk": {}, "org.uk": {}, "gov.uk": {}, "ac.uk": {},
+	"com.hk": {}, "net.hk": {}, "org.hk": {},
+	"com.tw": {}, "net.tw": {}, "org.tw": {},
+	"co.jp": {}, "or.jp": {},
+	"com.au": {}, "net.au": {}, "org.au": {},
+	"com.sg": {}, "com.br": {},
+}
+
+func normalizeOriginHostname(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return ""
+	}
+	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(u.Hostname()), "."))
+	if host == "" || host == "localhost" || net.ParseIP(host) != nil || !strings.Contains(host, ".") {
+		return ""
+	}
+	return host
+}
+
+func registrableDomain(host string) string {
+	parts := strings.Split(host, ".")
+	if len(parts) < 2 {
+		return ""
+	}
+	for _, p := range parts {
+		if p == "" {
+			return ""
+		}
+	}
+	need := 2
+	if len(parts) >= 2 {
+		lastTwo := parts[len(parts)-2] + "." + parts[len(parts)-1]
+		if _, ok := multiPartPublicSuffixes[lastTwo]; ok {
+			need = 3
+		}
+	}
+	if len(parts) < need {
+		return ""
+	}
+	return strings.Join(parts[len(parts)-need:], ".")
+}
+
+func (s *Service) sharedHintCookieDomain() string {
+	webHost := normalizeOriginHostname(s.Config.WebOrigin)
+	appHost := normalizeOriginHostname(s.Config.AppOrigin)
+	if webHost == "" || appHost == "" || webHost == appHost {
+		return ""
+	}
+	webRoot := registrableDomain(webHost)
+	appRoot := registrableDomain(appHost)
+	if webRoot == "" || appRoot == "" || webRoot != appRoot {
+		return ""
+	}
+	return "." + webRoot
+}
+
+func (s *Service) setAuthHintCookie(w http.ResponseWriter, loggedIn bool) {
+	value := ""
+	maxAge := -1
+	if loggedIn {
+		value = "1"
+		maxAge = int(sessionAbsoluteTTL.Seconds())
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     authHintCookieName,
+		Value:    value,
+		Path:     "/",
+		Domain:   s.sharedHintCookieDomain(),
+		MaxAge:   maxAge,
+		HttpOnly: false,
+		Secure:   s.Config.CookieSecure,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func (s *Service) setCustomerSessionCookie(w http.ResponseWriter, rawSession string, maxAge int) {
+	s.setCookie(w, s.sessionCookieName(), rawSession, maxAge, true)
+	s.setAuthHintCookie(w, true)
+}
+
+func (s *Service) clearCustomerSessionCookie(w http.ResponseWriter) {
+	s.setCookie(w, s.sessionCookieName(), "", -1, true)
+	s.setAuthHintCookie(w, false)
+}
 
 // Service 实现 M1/M2/M6 身份认证、邮箱验证、会话管理、MFA、社交登录、API 密钥与通知/申诉。
 type Service struct {
@@ -622,7 +718,7 @@ func (s *Service) HandleCheckEmailVerifyStatus(w http.ResponseWriter, r *http.Re
 		}
 	}
 
-	s.setCookie(w, s.sessionCookieName(), rawSession, int(sessionAbsoluteTTL.Seconds()), true)
+	s.setCustomerSessionCookie(w, rawSession, int(sessionAbsoluteTTL.Seconds()))
 	csrf, _ := s.ensureCSRFCookie(w, r, true)
 
 	methods, mfa := s.loadUserAuthSummary(r.Context(), userID)
@@ -1090,7 +1186,7 @@ func (s *Service) HandleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 		s.markVerifyWatchVerified(r.Context(), userID)
 	}
 
-	s.setCookie(w, s.sessionCookieName(), rawSession, int(sessionAbsoluteTTL.Seconds()), true)
+	s.setCustomerSessionCookie(w, rawSession, int(sessionAbsoluteTTL.Seconds()))
 	csrf, _ := s.ensureCSRFCookie(w, r, true)
 
 	methods, mfa := s.loadUserAuthSummary(r.Context(), userID)
@@ -1333,7 +1429,7 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.setCookie(w, s.sessionCookieName(), rawSession, int(sessionAbsoluteTTL.Seconds()), true)
+	s.setCustomerSessionCookie(w, rawSession, int(sessionAbsoluteTTL.Seconds()))
 	csrf, _ := s.ensureCSRFCookie(w, r, true)
 
 	methods, mfaEnabled := s.loadUserAuthSummary(r.Context(), userID)
@@ -1362,7 +1458,7 @@ func (s *Service) HandleLogout(w http.ResponseWriter, r *http.Request) {
 		digest := crypto.SHA256Bytes([]byte(raw))
 		_, _ = s.Pool.Exec(r.Context(), `UPDATE sessions SET revoked_at = now() WHERE digest = $1`, digest)
 	}
-	s.setCookie(w, s.sessionCookieName(), "", -1, true)
+	s.clearCustomerSessionCookie(w)
 	s.setCookie(w, s.csrfCookieName(), "", -1, false)
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
@@ -246,8 +246,18 @@ export function BrandAssetSlotUploader({
   const [deleting, setDeleting] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [imgError, setImgError] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
 
   const resolvedUrl = meta?.exists ? previewUrl || meta.url : undefined;
+  const displayUrl =
+    resolvedUrl && retryNonce > 0
+      ? `${resolvedUrl}${resolvedUrl.includes("?") ? "&" : "?"}_r=${retryNonce}`
+      : resolvedUrl;
+
+  useEffect(() => {
+    setImgError(false);
+    setRetryNonce(0);
+  }, [resolvedUrl]);
 
   const syncBootstrapFromNext = (
     next: BrandAssetsResponse | null,
@@ -506,14 +516,35 @@ export function BrandAssetSlotUploader({
     }
 
     const renderLogoContent = (tone: "light" | "dark") => {
-      if (resolvedUrl && !imgError) {
+      if (displayUrl && !imgError) {
         return (
           <img
-            src={resolvedUrl}
+            key={`${displayUrl}-${retryNonce}`}
+            src={displayUrl}
             alt={`${spec.title}（${tone === "light" ? "浅色" : "深色"}底）`}
-            className="max-h-9 max-w-[160px] object-contain"
+            className="h-8 w-auto max-h-9 max-w-[160px] object-contain"
             onError={() => setImgError(true)}
           />
+        );
+      }
+      if (meta?.exists && imgError) {
+        return (
+          <span
+            className="inline-flex items-center gap-1.5 text-[11px]"
+            style={{ color: tone === "light" ? "#b91c1c" : "#fca5a5" }}
+          >
+            <span>预览加载失败</span>
+            <button
+              type="button"
+              className="font-medium underline underline-offset-2"
+              onClick={() => {
+                setImgError(false);
+                setRetryNonce((n) => n + 1);
+              }}
+            >
+              重试
+            </button>
+          </span>
         );
       }
       return (

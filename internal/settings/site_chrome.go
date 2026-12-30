@@ -70,6 +70,7 @@ type FooterConfig struct {
 	CopyrightText     string             `json:"copyright_text"`
 	ICPLink           string             `json:"icp_link"`
 	PublicSecurityURL string             `json:"public_security_url"`
+	TelecomLicenseURL string             `json:"telecom_license_url"`
 	Columns           []FooterColumn     `json:"columns"`
 	LegalLinks        []NavLinkItem      `json:"legal_links"`
 	QRCodes           []SiteFooterQRCode `json:"qr_codes"`
@@ -278,6 +279,9 @@ func ValidateSiteChrome(v SiteChromeValue) (SiteChromeValue, error) {
 		return SiteChromeValue{}, err
 	}
 	if v.Footer.PublicSecurityURL, err = validateSafeSiteURL("公安备案链接", v.Footer.PublicSecurityURL, false); err != nil {
+		return SiteChromeValue{}, err
+	}
+	if v.Footer.TelecomLicenseURL, err = validateSafeSiteURL("增值电信业务经营许可证链接", v.Footer.TelecomLicenseURL, false); err != nil {
 		return SiteChromeValue{}, err
 	}
 	if len(v.Footer.Columns) > maxFooterColumns {

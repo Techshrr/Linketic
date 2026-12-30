@@ -915,7 +915,7 @@ func (s *Service) HandlePrivacyRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if input.Kind == "close" {
-		s.setCookie(w, s.sessionCookieName(), "", -1, true)
+		s.clearCustomerSessionCookie(w)
 	}
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{
 		"id":       jobID.String(),

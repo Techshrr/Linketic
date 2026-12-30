@@ -74,6 +74,7 @@ interface GeneralSettingsData {
   subtitle: string;
   icp_number: string;
   public_security_beian: string;
+  telecom_license: string;
   support_email: string;
   abuse_email: string;
   allow_registration: boolean;
@@ -117,6 +118,7 @@ export function GeneralSettingsPage() {
   const [subtitle, setSubtitle] = useState("");
   const [icpNumber, setIcpNumber] = useState("");
   const [publicSecurityBeian, setPublicSecurityBeian] = useState("");
+  const [telecomLicense, setTelecomLicense] = useState("");
   const [supportEmail, setSupportEmail] = useState("");
   const [abuseEmail, setAbuseEmail] = useState("");
   const [allowReg, setAllowReg] = useState(true);
@@ -157,6 +159,7 @@ export function GeneralSettingsPage() {
     setSubtitle(d.subtitle ?? "");
     setIcpNumber(d.icp_number ?? "");
     setPublicSecurityBeian(d.public_security_beian ?? "");
+    setTelecomLicense(d.telecom_license ?? "");
     setSupportEmail(d.support_email);
     setAbuseEmail(d.abuse_email);
     setAllowReg(d.allow_registration);
@@ -215,6 +218,7 @@ export function GeneralSettingsPage() {
         subtitle: subtitle.trim(),
         icp_number: icpNumber.trim(),
         public_security_beian: publicSecurityBeian.trim(),
+        telecom_license: telecomLicense.trim(),
         support_email: supportEmail.trim(),
         abuse_email: abuseEmail.trim(),
         allow_registration: allowReg,
@@ -360,7 +364,7 @@ export function GeneralSettingsPage() {
                       )}
                     </Field>
 
-                    <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="grid gap-4 sm:grid-cols-3">
                       <Field label="ICP 备案号" optional>
                         {(props) => (
                           <TextInput {...props} disabled={!canEdit} value={icpNumber} onChange={(e) => setIcpNumber(e.target.value)} placeholder="例如 京ICP备2025000000号-1" />
@@ -371,6 +375,14 @@ export function GeneralSettingsPage() {
                           <TextInput {...props} disabled={!canEdit} value={publicSecurityBeian} onChange={(e) => setPublicSecurityBeian(e.target.value)} placeholder="例如 京公网安备11010502000000号" />
                         )}
                       </Field>
+                      <Field label="增值电信业务经营许可证" optional>
+                        {(props) => (
+                          <TextInput {...props} disabled={!canEdit} value={telecomLicense} onChange={(e) => setTelecomLicense(e.target.value)} placeholder="例如 京B2-20250000" />
+                        )}
+                      </Field>
+                    </div>
+
+                    <div className="grid gap-4 sm:grid-cols-2">
                       <Field label="密码最小长度（8–32 位）" help="默认 8 位（允许范围 8–32 位），系统始终强制包含大写字母、小写字母、数字与特殊符号 4 类混合并拦截常见弱口令。">
                         {(props) => (
                           <TextInput {...props} type="number" min="8" max="32" disabled={!canEdit} value={minPasswordLength} onChange={(e) => setMinPasswordLength(e.target.value)} />
