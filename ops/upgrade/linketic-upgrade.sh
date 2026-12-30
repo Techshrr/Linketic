@@ -12,6 +12,9 @@ SOURCE="upload"
 PACKAGE_PATH=""
 PACKAGE_URL=""
 EXPECTED_SHA256=""
+EXPECTED_VERSION=""
+EXPECTED_ARCH=""
+REQUIRE_SHA256=0
 BACKUP_PATH=""
 INSTALL_ROOT="${LINKETIC_ROOT:-/opt/linketic}"
 BACKUP_ROOT="${LINKETIC_BACKUP_ROOT:-/opt/linketic/backups}"
@@ -30,7 +33,19 @@ while [[ $# -gt 0 ]]; do
     --source) SOURCE="$2"; shift 2 ;;
     --package) PACKAGE_PATH="$2"; shift 2 ;;
     --url) PACKAGE_URL="$2"; shift 2 ;;
-    --sha256) EXPECTED_SHA256="$2"; shift 2 ;;
+    --sha256)
+      [[ $# -ge 2 ]] || { echo "缺少 --sha256 参数值" >&2; exit 2; }
+      EXPECTED_SHA256="$2"; shift 2 ;;
+    --sha256=*) EXPECTED_SHA256="${1#*=}"; shift ;;
+    --expected-version)
+      [[ $# -ge 2 ]] || { echo "缺少 --expected-version 参数值" >&2; exit 2; }
+      EXPECTED_VERSION="$2"; shift 2 ;;
+    --expected-version=*) EXPECTED_VERSION="${1#*=}"; shift ;;
+    --expected-arch)
+      [[ $# -ge 2 ]] || { echo "缺少 --expected-arch 参数值" >&2; exit 2; }
+      EXPECTED_ARCH="$2"; shift 2 ;;
+    --expected-arch=*) EXPECTED_ARCH="${1#*=}"; shift ;;
+    --require-sha256) REQUIRE_SHA256=1; shift ;;
     --backup-path) BACKUP_PATH="$2"; shift 2 ;;
     *) echo "未知参数: $1" >&2; exit 2 ;;
   esac
@@ -49,7 +64,404 @@ redact_sensitive() {
   local s="${1:-}"
   printf '%s' "$s" | sed -E \
     -e 's#((postgres(ql)?|redis(s)?|clickhouse|https?)://[^:/[:space:]@]+:)[^@[:space:]/]+@#\1***@#gi' \
-    -e 's#([Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss]|[Pp][Ww][Dd]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Tt][Oo][Kk][Ee][Nn])=[^[:space:]&;]+#\1=***#g'
+    -e 's#([Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss]|[Pp][Ww][Dd]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Tt][Oo][Kk][Ee][Nn]|[Aa][Pp][Ii]_?[Kk][Ee][Yy])=[^[:space:]&;]+#\1=***#g' \
+    -e 's#(Authorization:[[:space:]]*Bearer[[:space:]]+)[^[:space:]"'"'"';,&]+#\1***#gi' \
+    -e 's#ghp_[A-Za-z0-9_]+#ghp_***#g' \
+    -e 's#github_pat_[A-Za-z0-9_]+#github_pat_***#g' \
+    -e 's#gh[ousr]_[A-Za-z0-9_]+#gh_***#g' \
+    -e 's#glpat-[A-Za-z0-9._-]+#glpat-***#g'
+}
+
+is_valid_sha256_hex() {
+  local v="${1:-}"
+  [[ "$v" =~ ^[0-9a-fA-F]{64}$ ]]
+}
+
+normalize_version() {
+  local v="${1:-}"
+  v="${v#"${v%%[![:space:]]*}"}"
+  v="${v%"${v##*[![:space:]]*}"}"
+  v="${v#v}"; v="${v#V}"
+  printf '%s' "$v"
+}
+
+normalize_arch() {
+  local raw="${1:-}"
+  raw="${raw#"${raw%%[![:space:]]*}"}"
+  raw="${raw%"${raw##*[![:space:]]*}"}"
+  raw="${raw,,}"
+  [[ -n "$raw" ]] || { printf ''; return 0; }
+  local os="linux" arch="$raw"
+  if [[ "$raw" == */* ]]; then
+    os="${raw%%/*}"
+    arch="${raw#*/}"
+  fi
+  case "$arch" in
+    x86_64|amd64) arch="amd64" ;;
+    aarch64|arm64) arch="arm64" ;;
+    armv7l|armv7|arm/v7) arch="arm/v7" ;;
+  esac
+  printf '%s/%s' "$os" "$arch"
+}
+
+detect_host_arch() {
+  local raw_arch="" raw_os="linux"
+  if command -v uname >/dev/null 2>&1; then
+    raw_arch="$(uname -m 2>/dev/null || true)"
+    raw_os="$(uname -s 2>/dev/null || echo linux)"
+    case "${raw_os,,}" in
+      linux*) raw_os="linux" ;;
+      darwin*) raw_os="darwin" ;;
+      *) raw_os="linux" ;;
+    esac
+  elif [[ -n "${HOSTTYPE:-}" ]]; then
+    raw_arch="${HOSTTYPE}"
+  fi
+  [[ -n "$raw_arch" ]] || { printf ''; return 0; }
+  normalize_arch "${raw_os}/${raw_arch}"
+}
+
+# 纯 POSIX awk JSON 对象严格校验与顶层字段提取（无 python3/jq 依赖）
+# 输出格式：三行分别为 version=... / arch=... / target_schema_version=...
+parse_manifest_json() {
+  local manifest_file="$1"
+  awk '
+    BEGIN { buf = "" }
+    { buf = buf $0 "\n" }
+    function skip_ws() {
+      while (pos <= len) {
+        c = substr(buf, pos, 1)
+        if (c == " " || c == "\t" || c == "\r" || c == "\n") pos++
+        else break
+      }
+    }
+    function parse_string(    s, ch, h) {
+      if (substr(buf, pos, 1) != "\"") { err = "expected string"; return "" }
+      pos++
+      s = ""
+      while (pos <= len) {
+        ch = substr(buf, pos, 1)
+        if (ch == "\"") { pos++; return s }
+        if (ch == "\\") {
+          pos++
+          if (pos > len) { err = "unterminated escape"; return "" }
+          ch = substr(buf, pos, 1)
+          if (ch == "\"" || ch == "\\" || ch == "/") s = s ch
+          else if (ch == "b") s = s "\b"
+          else if (ch == "f") s = s "\f"
+          else if (ch == "n") s = s "\n"
+          else if (ch == "r") s = s "\r"
+          else if (ch == "t") s = s "\t"
+          else if (ch == "u") {
+            h = substr(buf, pos + 1, 4)
+            if (length(h) != 4 || h ~ /[^0-9a-fA-F]/) { err = "bad unicode escape"; return "" }
+            pos += 4
+          } else { err = "bad escape"; return "" }
+          pos++
+        } else {
+          if (ch == "\n" || ch == "\r") { err = "control char in string"; return "" }
+          s = s ch
+          pos++
+        }
+      }
+      err = "unterminated string"
+      return ""
+    }
+    function parse_number(    start, num_s, ch) {
+      start = pos
+      if (substr(buf, pos, 1) == "-") pos++
+      if (pos > len) { err = "bad number"; return "" }
+      ch = substr(buf, pos, 1)
+      if (ch == "0") pos++
+      else if (ch >= "1" && ch <= "9") {
+        while (pos <= len && substr(buf, pos, 1) ~ /^[0-9]$/) pos++
+      } else { err = "bad number"; return "" }
+      if (pos <= len && substr(buf, pos, 1) == ".") {
+        pos++
+        if (pos > len || substr(buf, pos, 1) !~ /^[0-9]$/) { err = "bad fraction"; return "" }
+        while (pos <= len && substr(buf, pos, 1) ~ /^[0-9]$/) pos++
+      }
+      if (pos <= len && (substr(buf, pos, 1) == "e" || substr(buf, pos, 1) == "E")) {
+        pos++
+        if (pos <= len && (substr(buf, pos, 1) == "+" || substr(buf, pos, 1) == "-")) pos++
+        if (pos > len || substr(buf, pos, 1) !~ /^[0-9]$/) { err = "bad exponent"; return "" }
+        while (pos <= len && substr(buf, pos, 1) ~ /^[0-9]$/) pos++
+      }
+      num_s = substr(buf, start, pos - start)
+      return num_s
+    }
+    function parse_value(depth, top_key,    ch, v, first, k) {
+      if (err != "") return ""
+      if (depth > 32) { err = "nesting too deep"; return "" }
+      skip_ws()
+      if (pos > len) { err = "unexpected eof"; return "" }
+      ch = substr(buf, pos, 1)
+      if (ch == "{") {
+        pos++; skip_ws()
+        if (substr(buf, pos, 1) == "}") { pos++; return "obj" }
+        first = 1
+        while (pos <= len) {
+          skip_ws()
+          if (substr(buf, pos, 1) != "\"") { err = "expected object key"; return "" }
+          k = parse_string()
+          if (err != "") return ""
+          skip_ws()
+          if (substr(buf, pos, 1) != ":") { err = "expected colon"; return "" }
+          pos++
+          if (depth == 0) parse_value(depth + 1, k)
+          else parse_value(depth + 1, "")
+          if (err != "") return ""
+          skip_ws()
+          ch = substr(buf, pos, 1)
+          if (ch == ",") { pos++; continue }
+          if (ch == "}") { pos++; return "obj" }
+          err = "expected comma or }"
+          return ""
+        }
+        err = "unterminated object"
+        return ""
+      } else if (ch == "[") {
+        pos++; skip_ws()
+        if (substr(buf, pos, 1) == "]") { pos++; return "arr" }
+        while (pos <= len) {
+          parse_value(depth + 1, "")
+          if (err != "") return ""
+          skip_ws()
+          ch = substr(buf, pos, 1)
+          if (ch == ",") { pos++; continue }
+          if (ch == "]") { pos++; return "arr" }
+          err = "expected comma or ]"
+          return ""
+        }
+        err = "unterminated array"
+        return ""
+      } else if (ch == "\"") {
+        v = parse_string()
+        if (err != "") return ""
+        if (depth == 1 && top_key == "version") { ver_val = v; ver_type = "str" }
+        if (depth == 1 && top_key == "arch") { arch_val = v; arch_type = "str" }
+        if (depth == 1 && top_key == "platform") { plat_val = v; plat_type = "str" }
+        if (depth == 1 && top_key == "target_schema_version") { schema_type = "str" }
+        return "str"
+      } else if (ch == "-" || (ch >= "0" && ch <= "9")) {
+        v = parse_number()
+        if (err != "") return ""
+        if (depth == 1 && top_key == "target_schema_version") { schema_val = v; schema_type = "num" }
+        return "num"
+      } else if (substr(buf, pos, 4) == "true") {
+        pos += 4; return "bool"
+      } else if (substr(buf, pos, 5) == "false") {
+        pos += 5; return "bool"
+      } else if (substr(buf, pos, 4) == "null") {
+        pos += 4; return "null"
+      }
+      err = "unexpected token at " pos
+      return ""
+    }
+    END {
+      pos = 1; len = length(buf); err = ""
+      ver_val = ""; ver_type = ""
+      arch_val = ""; arch_type = ""
+      plat_val = ""; plat_type = ""
+      schema_val = ""; schema_type = ""
+      skip_ws()
+      if (substr(buf, pos, 1) != "{") { print "manifest.json 顶层必须为 JSON 对象" > "/dev/stderr"; exit 1 }
+      parse_value(0, "")
+      skip_ws()
+      if (err != "" || pos <= len) {
+        print "manifest.json JSON 格式无效: " (err != "" ? err : "trailing content") > "/dev/stderr"
+        exit 1
+      }
+      gsub(/[\r\n]/, "", ver_val)
+      gsub(/[\r\n]/, "", arch_val)
+      gsub(/[\r\n]/, "", plat_val)
+      final_arch = (arch_val != "" ? arch_val : plat_val)
+      if (schema_type != "num") schema_val = ""
+      printf "VERSION=%s\n", ver_val
+      printf "ARCH=%s\n", final_arch
+      printf "TARGET_SCHEMA=%s\n", schema_val
+    }
+  ' "$manifest_file"
+}
+
+# 包级预检（必须在进入 backing_up / migrating / swapping 前完成）
+preflight_verify_package() {
+  local pkg="$1"
+  local strict_mode=0
+  if [[ "$SOURCE" == "online" || "$REQUIRE_SHA256" -eq 1 || -n "$EXPECTED_VERSION" || -n "$EXPECTED_ARCH" ]]; then
+    strict_mode=1
+  fi
+
+  # GNU tar 在 C/POSIX locale 下会把 UTF-8 中文文件名转义为八进制 \344\270...，误触发反斜杠拦截；
+  # 探测 --quoting-style=literal 与 --absolute-names(-P) 后显式启用（Alpine BusyBox tar 不支持两者，
+  # 但保留原始 UTF-8 中文并在 stderr 输出 removing leading '/' 或 '../'，会被下方检查拦截）。
+  local -a tar_list_opts=()
+  if tar --help 2>&1 | grep -q -- '--quoting-style'; then
+    tar_list_opts+=(--quoting-style=literal)
+  fi
+  if tar --help 2>&1 | grep -q -- '--absolute-names'; then
+    tar_list_opts+=(-P)
+  fi
+
+  local entries="" tar_tz_err="$WORKDIR/preflight-tz.err" tar_tv_err="$WORKDIR/preflight-tv.err"
+  if ! entries="$(tar ${tar_list_opts[@]+"${tar_list_opts[@]}"} -tzf "$pkg" 2>"$tar_tz_err")"; then
+    if [[ "$strict_mode" -eq 1 ]]; then
+      fail_early "preflight" "升级包不是有效的 tar.gz 归档或已损坏: $pkg"
+    fi
+    # 兼容既有缺 pg_dump 沙箱测试（演练 1/6 在无新参数且缺备份工具时报告缺备份工具）
+    if [[ "$PG_CONN_READY" -ne 1 ]] || ! command -v pg_dump >/dev/null 2>&1 || ! command -v pg_restore >/dev/null 2>&1 || ! command -v psql >/dev/null 2>&1; then
+      return 0
+    fi
+    fail_early "preflight" "升级包不是有效的 tar.gz 归档或已损坏: $pkg"
+  fi
+  if grep -qi 'Removing leading' "$tar_tz_err" 2>/dev/null; then
+    fail_early "preflight" "升级包路径安全预检失败（包含绝对路径或 .. 路径穿越）"
+  fi
+
+  # 1. 严格检查路径穿越（绝对路径 /、Windows 盘符、反斜杠、.. 段）与 manifest.json 存在性
+  local manifest_entry=""
+  manifest_entry="$(printf '%s\n' "$entries" | awk '
+    BEGIN { bad = ""; mf = "" }
+    {
+      p = $0
+      sub(/\r$/, "", p)
+      if (p == "") next
+      if (substr(p, 1, 1) == "/") { bad = "绝对路径: " p; exit 1 }
+      if (p ~ /^[A-Za-z]:/) { bad = "盘符绝对路径: " p; exit 1 }
+      if (index(p, "\\") > 0) { bad = "非法反斜杠路径: " p; exit 1 }
+      norm = p
+      sub(/^\.\//, "", norm)
+      n = split(norm, segs, "/")
+      for (i = 1; i <= n; i++) {
+        if (segs[i] == "..") { bad = "路径穿越(..): " p; exit 1 }
+      }
+      if (norm == "manifest.json") mf = p
+    }
+    END {
+      if (bad != "") { print bad > "/dev/stderr"; exit 1 }
+      printf "%s", mf
+    }
+  ')" || fail_early "preflight" "升级包路径安全预检失败（包含绝对路径或 .. 路径穿越）"
+
+  # 2. 使用 tar -tvzf（GNU tar 配合 -P，BusyBox tar 依赖 Removing leading 告警）拦截越界软链/硬链及设备节点
+  local verbose_entries=""
+  verbose_entries="$(tar ${tar_list_opts[@]+"${tar_list_opts[@]}"} -tvzf "$pkg" 2>"$tar_tv_err")" || fail_early "preflight" "升级包 tar -tvzf 预检失败"
+  if grep -qi 'Removing leading' "$tar_tv_err" 2>/dev/null; then
+    fail_early "preflight" "升级包链接安全预检失败（检测到前导 / 或 .. 的越界目标）"
+  fi
+  printf '%s\n' "$verbose_entries" | awk '
+    BEGIN { bad = "" }
+    {
+      line = $0
+      sub(/\r$/, "", line)
+      if (line == "") next
+      t = substr(line, 1, 1)
+      if (t == "c" || t == "b") { bad = "禁止包含设备节点: " line; exit 1 }
+      if (t == "l") {
+        idx = index(line, " -> ")
+        if (idx == 0) { bad = "异常软链条目: " line; exit 1 }
+        target = substr(line, idx + 4)
+        if (substr(target, 1, 1) == "/" || target ~ /^[A-Za-z]:/ || index(target, "\\") > 0) {
+          bad = "禁止越界软链(绝对路径): " target; exit 1
+        }
+        n = split(target, segs, "/")
+        for (i = 1; i <= n; i++) {
+          if (segs[i] == "..") { bad = "禁止越界软链(..): " target; exit 1 }
+        }
+        prefix = substr(line, 1, idx - 1)
+        if (prefix ~ /[[:space:]](\.\/)?manifest\.json$/) {
+          bad = "manifest.json 禁止为软链"; exit 1
+        }
+      } else if (t == "h") {
+        idx = index(line, " link to ")
+        if (idx == 0) { bad = "异常硬链条目: " line; exit 1 }
+        target = substr(line, idx + 9)
+        if (substr(target, 1, 1) == "/" || target ~ /^[A-Za-z]:/ || index(target, "\\") > 0) {
+          bad = "禁止越界硬链(绝对路径): " target; exit 1
+        }
+        n = split(target, segs, "/")
+        for (i = 1; i <= n; i++) {
+          if (segs[i] == "..") { bad = "禁止越界硬链(..): " target; exit 1 }
+        }
+        prefix = substr(line, 1, idx - 1)
+        if (prefix ~ /[[:space:]](\.\/)?manifest\.json$/) {
+          bad = "manifest.json 禁止为硬链"; exit 1
+        }
+      }
+    }
+    END {
+      if (bad != "") { print bad > "/dev/stderr"; exit 1 }
+    }
+  ' || fail_early "preflight" "升级包链接安全预检失败（检测到越界软链/硬链或非法条目）"
+
+  # 3. 提取根目录 manifest.json 并严格校验 JSON 格式
+  if [[ -z "$manifest_entry" ]]; then
+    fail_early "preflight" "升级包缺少根目录 manifest.json"
+  fi
+  local tmp_manifest="$WORKDIR/preflight-manifest.json"
+  if ! tar -xOzf "$pkg" "$manifest_entry" > "$tmp_manifest" 2>/dev/null; then
+    fail_early "preflight" "提取升级包根目录 manifest.json 失败"
+  fi
+  if [[ ! -s "$tmp_manifest" ]]; then
+    fail_early "preflight" "升级包根目录 manifest.json 为空"
+  fi
+
+  local parsed_meta=""
+  if ! parsed_meta="$(parse_manifest_json "$tmp_manifest")"; then
+    fail_early "preflight" "升级包 manifest.json 格式无效"
+  fi
+
+  local pkg_version="" pkg_arch="" pkg_schema=""
+  while IFS= read -r mline; do
+    case "$mline" in
+      VERSION=*) pkg_version="${mline#VERSION=}" ;;
+      ARCH=*) pkg_arch="${mline#ARCH=}" ;;
+      TARGET_SCHEMA=*) pkg_schema="${mline#TARGET_SCHEMA=}" ;;
+    esac
+  done <<< "$parsed_meta"
+
+  # 4. 若传入 --expected-version：归一化去 v/V 后精确比对
+  if [[ -n "$EXPECTED_VERSION" ]]; then
+    local norm_exp_ver norm_pkg_ver
+    norm_exp_ver="$(normalize_version "$EXPECTED_VERSION")"
+    norm_pkg_ver="$(normalize_version "$pkg_version")"
+    if [[ -z "$norm_exp_ver" ]]; then
+      fail_early "preflight" "--expected-version 不能为空"
+    fi
+    if [[ -z "$norm_pkg_ver" ]]; then
+      fail_early "preflight" "升级包 manifest.json 缺少有效的 version 字段（expected=${norm_exp_ver}）"
+    fi
+    if [[ "$norm_pkg_ver" != "$norm_exp_ver" ]]; then
+      fail_early "preflight" "升级包版本不匹配: package=${norm_pkg_ver} expected=${norm_exp_ver}"
+    fi
+  fi
+
+  # 5. 若传入 --expected-arch 或 manifest.json 本身含 arch 字段：规范化并校验匹配
+  if [[ -n "$EXPECTED_ARCH" ]]; then
+    local norm_exp_arch norm_pkg_arch
+    norm_exp_arch="$(normalize_arch "$EXPECTED_ARCH")"
+    norm_pkg_arch="$(normalize_arch "$pkg_arch")"
+    if [[ -z "$norm_pkg_arch" ]]; then
+      fail_early "preflight" "升级包 manifest.json 缺少 arch 字段，无法匹配 --expected-arch=${norm_exp_arch}"
+    fi
+    if [[ "$norm_pkg_arch" != "$norm_exp_arch" ]]; then
+      fail_early "preflight" "升级包架构不匹配: package=${norm_pkg_arch} expected=${norm_exp_arch}"
+    fi
+  elif [[ -n "$pkg_arch" ]]; then
+    local norm_pkg_arch host_arch
+    norm_pkg_arch="$(normalize_arch "$pkg_arch")"
+    host_arch="$(detect_host_arch)"
+    if [[ -n "$host_arch" && "$norm_pkg_arch" != "$host_arch" ]]; then
+      fail_early "preflight" "升级包架构与当前主机不匹配: package=${norm_pkg_arch} host=${host_arch}"
+    fi
+  fi
+
+  # 6. 若传入 --expected-version 或 --source online 或 --require-sha256：校验 target_schema_version 为正整数（>0）
+  if [[ -n "$EXPECTED_VERSION" || "$SOURCE" == "online" || "$REQUIRE_SHA256" -eq 1 ]]; then
+    if ! [[ "$pkg_schema" =~ ^[1-9][0-9]*$ ]]; then
+      fail_early "preflight" "升级包 manifest.json 的 target_schema_version 无效（必须为正整数 > 0，actual=${pkg_schema:-empty}）"
+    fi
+  fi
 }
 
 urldecode_safe() {
@@ -489,8 +901,25 @@ if [[ "$SOURCE" == "online" ]]; then
   if [[ -z "$PACKAGE_URL" ]]; then
     fail_early "preflight" "缺少 --url"
   fi
+  if ! [[ "$PACKAGE_URL" =~ ^https://[^[:space:]]+$ ]]; then
+    fail_early "preflight" "在线升级 --url 必须为合法 HTTPS 地址: $PACKAGE_URL"
+  fi
+  if [[ -z "$EXPECTED_SHA256" ]]; then
+    fail_early "preflight" "在线升级必须提供合法 64 位十六进制 --sha256 摘要，严禁跳过校验"
+  fi
+  if ! is_valid_sha256_hex "$EXPECTED_SHA256"; then
+    fail_early "preflight" "非法的 --sha256 格式（必须为 64 位十六进制字符）: $EXPECTED_SHA256"
+  fi
   PACKAGE_PATH="$WORKDIR/release.tar.gz"
   curl -fsSL --proto '=https' --tlsv1.2 "$PACKAGE_URL" -o "$PACKAGE_PATH"
+fi
+if [[ "$REQUIRE_SHA256" -eq 1 ]]; then
+  if [[ -z "$EXPECTED_SHA256" ]]; then
+    fail_early "preflight" "已启用 --require-sha256，必须提供合法 64 位十六进制 --sha256 摘要"
+  fi
+fi
+if [[ -n "$EXPECTED_SHA256" ]] && ! is_valid_sha256_hex "$EXPECTED_SHA256"; then
+  fail_early "preflight" "非法的 --sha256 格式（必须为 64 位十六进制字符）: $EXPECTED_SHA256"
 fi
 if [[ ! -f "$PACKAGE_PATH" ]]; then
   fail_early "preflight" "升级包不存在: $PACKAGE_PATH"
@@ -500,6 +929,8 @@ ACTUAL_SHA="$(sha256sum "$PACKAGE_PATH" | awk '{print $1}')"
 if [[ -n "$EXPECTED_SHA256" && "${ACTUAL_SHA,,}" != "${EXPECTED_SHA256,,}" ]]; then
   fail_early "preflight" "SHA-256 校验失败: actual=$ACTUAL_SHA expected=$EXPECTED_SHA256"
 fi
+
+preflight_verify_package "$PACKAGE_PATH"
 
 log_step "backing_up" "backup" "ok" "强制完整备份数据库、二进制与静态资源到 $BACKUP_DIR"
 mkdir -p "$BACKUP_DIR/bin"

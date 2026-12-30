@@ -1,6 +1,6 @@
 # 12 · 升级与回滚
 
-> **适用版本**：Linketic v1.1.3（原生）→ v1.5.4，以及 Docker v1.1.4 / v1.1.6 / v1.1.7 / v1.1.8 / v1.1.9 / v1.2.0 / v1.2.2 → v1.5.4 保留数据升级（含 `v1.2.3` 站长升级至目标修复版及安全回退方案）\
+> **适用版本**：Linketic v1.1.3（原生）→ v1.5.5，以及 Docker v1.1.4 / v1.1.6 / v1.1.7 / v1.1.8 / v1.1.9 / v1.2.0 / v1.2.2 → v1.5.5 保留数据升级（含 `v1.2.3` 站长升级至目标修复版及安全回退方案）\
 > **前提条件**：已完成至少一次通过 `verify-backup` 校验的完整备份  
 > **操作账号**：SSH `root`/`sudo`（或面板管理员）  
 > **目标机器**：现有 Linketic 服务器  
@@ -19,15 +19,21 @@
 
 | 当前版本 | 目标版本 | PostgreSQL Schema 变化 | ClickHouse 状态 | 推荐升级方式 | 能否自动回滚 |
 | --- | --- | --- | --- | --- | --- |
-| 原生 `v1.1.3`–`v1.1.7`（历史起点） | `Linketic v1.5.4` | 幂等升至 **`v15`**（`001`–`013`） | 缺 `002`（升级器自动幂等补齐 `http_status`/`outcome` 并校验列类型） | 先更新过渡工具，再跑 `sudo /opt/linketic/ops/linketicctl upgrade` | 程序/站点/清单/`ops`/`db` 自动回滚；不兼容标记则人工恢复 DB |
-| 原生 `v1.1.8`（历史起点） | `Linketic v1.5.4` | **`v8` → `v15`**（含 `009`–`015` 迁移） | 仅 `001`（**缺 `002_analytics_status_geo.sql`**，升级器自动补齐并严格校验） | 先更新过渡工具，再跑 `sudo /opt/linketic/ops/linketicctl upgrade` | 同上 |
-| 原生 `v1.1.9` / `v1.2.0` / `v1.2.2`（历史起点） | `Linketic v1.5.4` | **`v9` → `v15`**（含 `010`–`015` 迁移） | 已执行 `002`（升级器幂等复验列类型） | 先更新过渡工具，再跑 `sudo /opt/linketic/ops/linketicctl upgrade` | 同上 |
-| 原生 `v1.2.3`（历史起点） | `Linketic v1.5.4` | **`v10` → `v15`**（无新增迁移时幂等跳过；有新迁移自动补齐） | 已执行 `002`（升级器幂等复验列类型） | 备份并 `verify-backup` → `sudo /opt/linketic/ops/linketicctl upgrade` | 同上；快照目录执行 `linketicctl rollback <BACKUP_DIR>` |
-| Docker `v1.1.8`（历史起点） | `Linketic v1.5.4` | **`v8` → `v15`**（含 `009`–`015` 迁移） | 缺 `002`（`init` 自动执行并校验列类型） | `docker-ctl.sh upgrade`（外接 PG 可加 `--external-backup`） | 切回旧镜像标签并校验健康与版本；**绝不清卷** |
-| Docker `v1.1.9` / `v1.2.0` / `v1.2.2`（历史起点） | `Linketic v1.5.4` | **`v9` → `v15`**（含 `010`–`015` 迁移） | 已执行 `002`（`init` 幂等复验） | 宝塔 / 1Panel / `docker-ctl.sh upgrade` | 同上（支持 TLS 严格兼容回退至 `v1.2.2`） |
-| Docker `v1.2.3`（历史起点） | `Linketic v1.5.4` | **`v10` → `v15`**（无新增迁移时幂等跳过；有新迁移自动补齐） | 已执行 `002`（`init` 幂等复验） | 宝塔 / 1Panel / `docker-ctl.sh upgrade`（自动沿用 `.env` 的 `GATEWAY_MODE=tls`） | 切回旧镜像标签并执行 Schema 与健康校验；**绝不加 `-v` 删卷** |
+| 原生 `v1.1.3`–`v1.1.7`（历史起点） | `Linketic v1.5.5` | 幂等升至 **`v15`**（`001`–`013`） | 缺 `002`（升级器自动幂等补齐 `http_status`/`outcome` 并校验列类型） | 先更新过渡工具，再跑 `sudo /opt/linketic/ops/linketicctl upgrade` | 程序/站点/清单/`ops`/`db` 自动回滚；不兼容标记则人工恢复 DB |
+| 原生 `v1.1.8`（历史起点） | `Linketic v1.5.5` | **`v8` → `v15`**（含 `009`–`015` 迁移） | 仅 `001`（**缺 `002_analytics_status_geo.sql`**，升级器自动补齐并严格校验） | 先更新过渡工具，再跑 `sudo /opt/linketic/ops/linketicctl upgrade` | 同上 |
+| 原生 `v1.1.9` / `v1.2.0` / `v1.2.2`（历史起点） | `Linketic v1.5.5` | **`v9` → `v15`**（含 `010`–`015` 迁移） | 已执行 `002`（升级器幂等复验列类型） | 先更新过渡工具，再跑 `sudo /opt/linketic/ops/linketicctl upgrade` | 同上 |
+| 原生 `v1.2.3`（历史起点） | `Linketic v1.5.5` | **`v10` → `v15`**（无新增迁移时幂等跳过；有新迁移自动补齐） | 已执行 `002`（升级器幂等复验列类型） | 备份并 `verify-backup` → `sudo /opt/linketic/ops/linketicctl upgrade` | 同上；快照目录执行 `linketicctl rollback <BACKUP_DIR>` |
+| 原生 `v1.5.4`（历史起点） | `Linketic v1.5.5` | 无新增迁移（Schema 维持 **`v15`**，幂等跳过） | 已执行 `002`（升级器幂等复验列类型） | 若准备转私有仓库，请按第 7 节离线验包过渡（`linketicctl upgrade --checksum-file ...`） | 同上；快照目录执行 `linketicctl rollback <BACKUP_DIR>` |
+| 原生 `v1.5.3`（历史起点） | `Linketic v1.5.5` | 无新增迁移（Schema 维持 **`v15`**，幂等跳过） | 已执行 `002`（升级器幂等复验列类型） | 备份并 `verify-backup` → 按第 7 节或第 3 节升级 | 同上 |
+| Docker `v1.5.4`（历史起点） | `Linketic v1.5.5` | 无新增迁移（Schema 维持 **`v15`**，幂等跳过） | 已执行 `002`（`init` 幂等复验） | 若准备转私有仓库，请按第 7 节运行 `verify-release-files` 与 `upgrade-local` | 切回升级前记录的历史镜像标签（历史回滚示例：`linketic/linketic:1.5.4`）；**绝不加 `-v` 删卷** |
+| Docker `v1.5.3`（历史起点） | `Linketic v1.5.5` | 无新增迁移（Schema 维持 **`v15`**，幂等跳过） | 已执行 `002`（`init` 幂等复验） | 同上或 `docker-ctl.sh upgrade` | 同上 |
+| Docker `v1.1.8`（历史起点） | `Linketic v1.5.5` | **`v8` → `v15`**（含 `009`–`015` 迁移） | 缺 `002`（`init` 自动执行并校验列类型） | `docker-ctl.sh upgrade`（外接 PG 可加 `--external-backup`） | 切回旧镜像标签并校验健康与版本；**绝不清卷** |
+| Docker `v1.1.9` / `v1.2.0` / `v1.2.2`（历史起点） | `Linketic v1.5.5` | **`v9` → `v15`**（含 `010`–`015` 迁移） | 已执行 `002`（`init` 幂等复验） | 宝塔 / 1Panel / `docker-ctl.sh upgrade` | 同上（支持 TLS 严格兼容回退至 `v1.2.2`） |
+| Docker `v1.2.3`（历史起点） | `Linketic v1.5.5` | **`v10` → `v15`**（无新增迁移时幂等跳过；有新迁移自动补齐） | 已执行 `002`（`init` 幂等复验） | 宝塔 / 1Panel / `docker-ctl.sh upgrade`（自动沿用 `.env` 的 `GATEWAY_MODE=tls`） | 切回旧镜像标签并执行 Schema 与健康校验；**绝不加 `-v` 删卷** |
 
-> **本次补丁** 从 v1.2.6 升级时 PostgreSQL 保持 Schema v13，不新增迁移。升级前备份数据库、配置与当前镜像标签。需要回退时优先使用同 Schema 的升级前镜像。以下 v10、v9 命令仅用于相应旧库，禁止对 v13 直接照抄。
+> **转私有仓库（Private）提醒**：计划把 GitHub 仓库转为 Private 前，请务必先阅读本文 **[第 7 节：仓库转为 Private 前准备与 `v1.5.4`（历史起点）首次过渡指南](#7-仓库转为-private-前准备与-v154历史起点首次过渡指南)**，提前离线留存「当前可回滚版本」与 `v1.5.5` 的全套 5 份资产与 `SHA256SUMS`。
+>
+> **本次补丁** 从 `v1.5.4` / `v1.5.3` / `v1.2.6` 升级时：`v1.5.4`、`v1.5.3` 保持 PostgreSQL Schema **`v15`**（无新增迁移）；`v1.2.6` 升至 `v1.5.5` 时会自动执行既有增量迁移（`014`–`015`）。升级前请备份数据库、配置与当前镜像标签。需要回退时优先使用同 Schema 的升级前镜像。以下 v10、v9 命令仅用于相应旧库，禁止对 v15 直接照抄。
 >
 > **发行制品回读校验**：正式打包与发版核验阶段使用 `scripts/verify-release-artifacts.mjs` 以及 `scripts/sync-changelog-release.mjs`（支持 `--check-archive`、`--check-image`、`--check-url`）回读校验归档包、Docker 镜像与官网更新日志一致性；只有全部资产与 `SHA256SUMS` 均已就绪后，系统升级检查才会将其标记为可升级版本。
 
@@ -43,9 +49,10 @@
 
 ![v1.1.4 运营后台系统升级页（Docker 容器部署模式提示与禁用宿主机执行）](../assets/previews/admin-upgrade-docker-1440-light.png)
 
-- **在线执行默认关闭**（`UPGRADE_ALLOW_LIVE_EXEC=false`）：此时页面**仅开放只读检查、上传校验与 Dry-run 演练**，点击演练不会替换任何真实二进制或重启服务，**不能把“点一下按钮就在线升级”误解为默认开启**！
-- **Docker 部署模式**（v1.1.4 新增 `deploy_mode: "docker"`）：后台明确识别当前为容器部署，**严禁调用宿主机 `systemctl` 升级助手**，并提示改用宝塔 / 1Panel / Docker Compose CLI 更新。
-- **原生部署受控助手**：仅当站长明确在宿主机 `.env` 开启 `UPGRADE_ALLOW_LIVE_EXEC=true` 并正确配置 `UPGRADE_HELPER_CMD` 后，后台才允许触发真实受控升级脚本 `ops/upgrade/linketic-upgrade.sh`（v1.1.4 已彻底脱敏为 `0600` 临时 `PGPASSFILE`，故障路径零 DSN/口令回显）。
+- **在线执行默认关闭**（`UPGRADE_ALLOW_LIVE_EXEC=false`）：此时页面**仅开放只读检查、下载并验包预检（不切换）、上传校验与流程模拟（Dry-run）演练**，流程模拟不会验证真实下载/验包，也不会替换任何真实二进制或重启服务，**不能把“点一下按钮就在线升级”误解为默认开启**！
+- **4 种升级源模式（与仓库私有化适配）**：后台支持 `github_public`（公开 GitHub Releases）、`github_private`（私有 GitHub Releases，仅服务端配置只读 `Contents: Read` 令牌，绝不回显给浏览器或写入任何命令/日志）、`custom_feed`（自定义 HTTPS 发布源，独立令牌与 GitHub 令牌彻底隔离）及 `offline`（仅离线升级，不联网检查且绝不误报“已是最新”）。
+- **Docker 部署模式**（v1.1.4 新增 `deploy_mode: "docker"`）：后台明确识别当前为容器部署，**严禁调用宿主机 `systemctl` 升级助手**，并提示改用宝塔 / 1Panel / Docker Compose CLI（优先推荐 `verify-release-files` 与 `upgrade-local`）更新。
+- **原生部署受控助手**：仅当站长明确在宿主机 `.env` 开启 `UPGRADE_ALLOW_LIVE_EXEC=true` 并正确配置 `UPGRADE_HELPER_CMD` 后，后台才允许触发真实受控升级脚本 `ops/upgrade/linketic-upgrade.sh`（v1.1.4 已彻底脱敏为 `0600` 临时 `PGPASSFILE`；`v1.5.5` 起补充 `Authorization: Bearer`、`ghp_`、`github_pat_` 等令牌脱敏及强制 `--expected-version` / `--expected-arch` / `--require-sha256` 包级预检）。
 
 ---
 
@@ -86,11 +93,16 @@ sudo /opt/linketic/ops/linketicctl status
 
 1. **目标与当前画面**：修复版 `linketicctl` 会自动生成合法 UUIDv4 并在 `upgrade_runs` 预建记录；升级脚本强制先完整备份（含 `db.dump`、`bin/`、`product/`、`static/`、`db/`、`ops/`、`manifest.json` 与 `Caddyfile`），执行 PostgreSQL 增量迁移，调用目标 `linketic-cli ch-migrate` 幂等补齐 ClickHouse `002` 并校验 `http_status`/`outcome` 列类型，再于暂存目录用目标 `linketic-cli` 和既有 `.env` 预渲染三端静态站并校验零本机占位泄露；全部通过后才原子切换二进制、静态站点、受管脚本、`db/` 迁移与 `manifest.json`，重启 4 个服务并校验 `18080–18084` 健康探针与目标版本号。
 2. **操作入口**：FinalShell 远端 Linux 终端。
-3. **替换值说明**：`<TARGET_PKG>` 替换为目标原生包文件名（例如 `linketic-v1.5.4-linux-amd64.tar.gz`），`<SHA256>` 替换为 `SHA256SUMS` 中该包的完整 64 位哈希。
+3. **替换值说明**：`<TARGET_PKG>` 替换为目标原生包文件名（例如 `linketic-v1.5.5-linux-amd64.tar.gz`），`<SHA256>` 替换为 `SHA256SUMS` 中该包的完整 64 位哈希。
 4. **独立可复制命令**：
 
 ```bash
-sudo /opt/linketic/ops/linketicctl upgrade --package /opt/linketic-pkg/<TARGET_PKG> --sha256 <SHA256>
+# 推荐：直接传入 SHA256SUMS 做严格单条匹配校验，并锁定目标版本与架构（同时兼容 --sha256 <SHA256>）
+sudo /opt/linketic/ops/linketicctl upgrade \
+  --package /opt/linketic-pkg/<TARGET_PKG> \
+  --checksum-file /opt/linketic-pkg/SHA256SUMS \
+  --expected-version 1.5.5 \
+  --expected-arch linux/amd64
 ```
 
    预期输出：依次打印 `preflight` → `backing_up` → `migrating`（含 `migrate_clickhouse`）→ `swapping`（含 `render_static_stage`）→ `verifying` → `succeeded`，**无需手动传 `--run-id`，全过程日志不含数据库口令或完整 DSN**。预计耗时：30–90 秒。
@@ -115,17 +127,17 @@ sudo /opt/linketic/ops/linketicctl logs core-api
 
 ---
 
-## 4. Docker 安装：从 `v1.1.9` / `v1.2.0` / `v1.2.2`（及 `v1.1.6`–`v1.1.8`）保留数据无痛升级到 `v1.5.4`（及回滚）
+## 4. Docker 安装：从 `v1.1.9` / `v1.2.0` / `v1.2.2`（及 `v1.1.6`–`v1.1.8`）保留数据无痛升级到 `v1.5.5`（及回滚）
 
-> **升级要点**：升级到 `v1.5.4` 时**保留所有数据卷与原有 `.env` 密钥**。从历史起点 `v1.1.9` / `v1.2.0` / `v1.2.2` 升级时，`init` 会自动幂等执行 `010`–`015` 迁移（PG Schema 从 `v9` 升至 `v15`，如需自定义数据分析地图边缘节点名称，可在 `.env` 可选配置 `EDGE_NODE_LABEL` / `EDGE_NODE_LAT` / `EDGE_NODE_LNG`）。若从 `v1.1.6` 及更早版本升级，请同步新版编排、补齐 `S3_PUBLIC_HOST`/`S3_PUBLIC_ENDPOINT` 并为 `s3.<主域>` 配好 HTTPS 反代。
+> **升级要点**：升级到 `v1.5.5` 时**保留所有数据卷与原有 `.env` 密钥**。从历史起点 `v1.1.9` / `v1.2.0` / `v1.2.2` 升级时，`init` 会自动幂等执行 `010`–`015` 迁移（PG Schema 从 `v9` 升至 `v15`，如需自定义数据分析地图边缘节点名称，可在 `.env` 可选配置 `EDGE_NODE_LABEL` / `EDGE_NODE_LAT` / `EDGE_NODE_LNG`）。若从 `v1.1.6` 及更早版本升级，请同步新版编排、补齐 `S3_PUBLIC_HOST`/`S3_PUBLIC_ENDPOINT` 并为 `s3.<主域>` 配好 HTTPS 反代。
 
 1. **先备份并用 `verify-backup` 强校验（A1 / R1 门禁）**：
    - 进入原部署目录（如 `/opt/linketic-docker/linux`、`bt` 或 `1panel`）执行 `bash ./docker-ctl.sh backup`（自动识别内置或外接 PostgreSQL，原子发布 `.dump` 与 `.meta.json`），随后运行 `bash ./docker-ctl.sh verify-backup ./backups/linketic-pg-<UTC时间戳>.dump` 核验 `.meta.json` 与 SHA-256（摘要不符会在任何目标写入前立即中止）。
    - **升级外接备份来源强校验（R1）**：使用 `--external-backup <已核验.dump>` 时，脚本在改写 `.env` 与启动 `init` 前默认同时核对 `.meta.json` 中的 `mode`、`database`、`source_host`（大小写无关）与 `source_port`（若无法解析 `.env` 目标库则 fail-closed 直接中止，绝不跳过核对）；如因数据库代理别名或迁机导致主机/端口变化，须显式传入 `--allow-source <host:port>`（或环境变量 `ALLOW_BACKUP_SOURCE=<host:port>`）做精确来源映射，或人工复核后显式传入 `ALLOW_BACKUP_SOURCE_MISMATCH=YES`（仍强制核对 `mode`/`database`/`file`/`sha256`）。若外接库由云平台备份且无配套 `.meta.json`，升级时传 `--external-backup <已核验.dump> --sha256 <64位哈希>` 完成独立摘要核验。
    - 确认 `.env`（含 `FIELD_ENCRYPTION_KEY`）已离线加密保存。
 2. **上传并导入目标版本资产**（按固定版本标签，**不要用 `latest`**）：
-   - 上传 `linketic-v1.5.4-docker-bundle.tar.gz`、`linketic-v1.5.4-docker-images-amd64.tar.gz` 与 `SHA256SUMS` 到 `/opt/linketic-docker/`（1Panel 为 `/opt/linketic-1panel/`），执行 `sha256sum -c --ignore-missing SHA256SUMS` 确认全部 `OK`。
-   - 导入新镜像：`docker load -i linketic-v1.5.4-docker-images-amd64.tar.gz`。
+   - 上传 `linketic-v1.5.5-docker-bundle.tar.gz`、`linketic-v1.5.5-docker-images-amd64.tar.gz` 与 `SHA256SUMS` 到 `/opt/linketic-docker/`（1Panel 为 `/opt/linketic-1panel/`），按 [03 · 下载、验包与上传](03-download-verify-upload.md) 运行严格单条匹配校验确认双文件均 `OK`（严禁使用跳过缺失条目的校验参数）；解压新 bundle（**勿覆盖 `.env`**）后亦可直接运行 `bash ./docker-ctl.sh verify-release-files --version 1.5.5 --dir /opt/linketic-docker` 做完整性与安全复核。
+   - 导入新镜像：`docker load -i linketic-v1.5.5-docker-images-amd64.tar.gz`。
    - 解压新 bundle 同步新版 `docker-compose*.yml`、`docker-ctl.sh` 与 `s3.conf` 反代模板（解压包内只有 `.env.example`，**勿覆盖 `.env`**）。
 3. **保留密钥并自动补齐 `S3_PUBLIC_HOST` / `S3_PUBLIC_ENDPOINT`**（仅使用内置 MinIO 时执行；外置 R2/AWS S3 跳过）：
    ```bash
@@ -150,24 +162,24 @@ sudo /opt/linketic/ops/linketicctl logs core-api
      2. 备份 `.env`：`cp -p .env .env.bak-gw && chmod 600 .env.bak-gw`；
      3. 仅将 `.env` 中的 `GATEWAY_MODE` 对齐为 `GATEWAY_MODE=tls`（绝不改动其他密钥）；
      4. 运行 `bash ./docker-ctl.sh check`（只读校验，绝不自动改写 `.env`）确认零冲突；
-     5. 再执行 `bash ./docker-ctl.sh upgrade linketic/linketic:1.5.4`。
+     5. 再执行 `bash ./docker-ctl.sh upgrade linketic/linketic:1.5.5`。
    - **脚本窄范围自动对齐保护（R4）**：仅当运行态为 `tls` **且** 显式传入 `USE_GATEWAY=1` **且** `.env` 为旧默认 `GATEWAY_MODE=internal`（且同目录存在 `docker-compose.gateway.yml`）时，`up` / `apply-domain` / `upgrade` / `rollback` 才会在先创建 `0600` `.env` 备份后自动将 `GATEWAY_MODE` 对齐为 `tls`（若配置校验或重建失败会自动还原 `.env` 备份）；其他任何模式不一致（例如运行 `tls` 未传 `USE_GATEWAY=1` 或误传 `USE_GATEWAY=0`、运行 `internal` 却传 `USE_GATEWAY=1`）一律拦截拒绝！
    - **`restart` 绝不切换网关模式与受控重建入口（R3）**：`bash ./docker-ctl.sh restart` **绝不切换或持久化网关模式**（即使传入 `ALLOW_GATEWAY_MODE_SWITCH=YES` 也会拒绝）；确需刻意切换 `internal` / `tls` 网关模式时，必须执行受控重建 `ALLOW_GATEWAY_MODE_SWITCH=YES USE_GATEWAY=<0|1> bash ./docker-ctl.sh up` 或 `apply-domain`（重建失败自动还原 `.env` 备份，杜绝配置与运行态分离）。
 6. **平滑重建应用容器**（保持项目名 `linketic` 与卷名不变，**切勿加 `-v` 删除卷**）：
-   - **宝塔 / 1Panel**：将 `.env` 中 `LINKETIC_IMAGE` 改为 `linketic/linketic:1.5.4`，在原编排项目同步新版 Compose 内容后点击「重新部署 / 更新」。
-   - **Linux CLI**：运行 `bash ./docker-ctl.sh upgrade linketic/linketic:1.5.4`（脚本内部先备份并强校验，再更新 `LINKETIC_IMAGE`、等待 `init` 与健康/版本校验）。
-7. **升级后核验**：运行 `bash ./docker-ctl.sh status && bash ./docker-ctl.sh version` 确认返回 `1.5.4`；打开控制台测试上传小文件，确认预签名直传 `https://s3.<主域>` 返回 200 且浏览器零 Mixed Content / 零 `SignatureDoesNotMatch`。
+   - **宝塔 / 1Panel**：将 `.env` 中 `LINKETIC_IMAGE` 改为 `linketic/linketic:1.5.5`，在原编排项目同步新版 Compose 内容后点击「重新部署 / 更新」。
+   - **Linux CLI**：运行 `bash ./docker-ctl.sh upgrade linketic/linketic:1.5.5`（脚本内部先备份并强校验，再更新 `LINKETIC_IMAGE`、等待 `init` 与健康/版本校验）。
+7. **升级后核验**：运行 `bash ./docker-ctl.sh status && bash ./docker-ctl.sh version` 确认返回 `1.5.5`；打开控制台测试上传小文件，确认预签名直传 `https://s3.<主域>` 返回 200 且浏览器零 Mixed Content / 零 `SignatureDoesNotMatch`。
 8. **失败回滚**：优先切回升级前记录的精确历史镜像标签 `bash ./docker-ctl.sh rollback <升级前记录的历史镜像标签>`（例如升级前为 `v1.2.3` 则改回 `linketic/linketic:1.2.3`，升级前为 `v1.2.2` 则改回 `linketic/linketic:1.2.2`，均为历史回滚示例，**绝不清卷**）；`rollback` 仅允许同 Schema 或已验证有方向兼容窗口（`v10 → v9`），若数据库 Schema 低于目标镜像（如 `v9 → v10`、`v0 → v10`）会在切换前拒绝并提示先走 `upgrade` 迁移流程；若涉及超出兼容窗口的高版本 Schema 变更，必须先停写再按第 11 章人工恢复数据库。
 
 ---
 
 ## 5. `v1.2.3` 站长安全升级至目标修复版与安全回退方案（原生与 Docker 三路线）
 
-> **适用对象**：当前已经在生产或测试服务器稳定运行 **`v1.2.3`（历史起点）** 的站长（覆盖原生 `linketicctl`、Docker 无面板 Linux CLI、宝塔 Docker、1Panel Docker），需要平滑升级到后续目标修复版 `Linketic v1.5.4`（发版至新版本时自动同步为对应版本号），或在异常时安全回退到 **`v1.2.3`** 或 **`v1.2.2`**。
+> **适用对象**：当前已经在生产或测试服务器稳定运行 **`v1.2.3`（历史起点）** 的站长（覆盖原生 `linketicctl`、Docker 无面板 Linux CLI、宝塔 Docker、1Panel Docker），需要平滑升级到后续目标修复版 `Linketic v1.5.5`（发版至新版本时自动同步为对应版本号），或在异常时安全回退到 **`v1.2.3`** 或 **`v1.2.2`**。
 
 ### 5.1 升级前四条铁律
 
-1. **绝不覆盖旧 Release 与旧镜像**：保持历史 Release（`v1.2.3`、`v1.2.2`）和本地旧版镜像不动，仅下载新版本的固定资产与固定镜像标签（目标镜像 `linketic/linketic:1.5.4`，禁用 `latest`）。
+1. **绝不覆盖旧 Release 与旧镜像**：保持历史 Release（`v1.2.3`、`v1.2.2`）和本地旧版镜像不动，仅下载新版本的固定资产与固定镜像标签（目标镜像 `linketic/linketic:1.5.5`，禁用 `latest`）。
 2. **先备份并用 `verify-backup` 强校验**：未通过 `verify-backup` 摘要校验的备份不得作为升级保底；同时确认 `.env`（含 `FIELD_ENCRYPTION_KEY`）已离线加密留存。
 3. **解压新 bundle 绝不覆盖 `.env`**：Docker 编排包内只含 `.env.example`，严禁把模板覆盖到生产 `.env` 或重新生成密钥。
 4. **绝不加 `-v` 删卷**：升级与回退全过程禁止执行 `docker compose down -v` 或清理数据卷。
@@ -181,17 +193,35 @@ sudo /opt/linketic/ops/linketicctl logs core-api
 sudo /opt/linketic/ops/linketicctl backup
 sudo /opt/linketic/ops/linketicctl verify-backup <BACKUP_DIR>
 
-# 2. 上传并校验目标原生包与 SHA256SUMS
+# 2. 上传并严格单条匹配校验目标原生包与 SHA256SUMS（严禁使用跳过缺失条目的校验参数）
 cd /opt/linketic-pkg
-sha256sum -c --ignore-missing SHA256SUMS
+verify_one() {
+  local target="$1" sums="SHA256SUMS" expected actual
+  [ -f "$target" ] && [ -f "$sums" ] || { echo "缺少文件：$target 或 $sums" >&2; return 1; }
+  expected="$(awk -v t="$target" '
+    { sub(/\r$/, ""); if ($0 ~ /^[[:space:]]*$/) next
+      if ($0 !~ /^[0-9a-fA-F]+[[:space:]]+\*?(\.\/)?[^[:space:]]+$/) { bad=1; next }
+      h = tolower($1); if (length(h) != 64) { bad=1; next }
+      rest = $0; sub(/^[0-9a-fA-F]+[[:space:]]+\*?(\.\/)?/, "", rest)
+      if (rest == t) { c++; print h }
+    } END { if (bad) exit 2; if (c != 1) exit 3 }' "$sums")" || { echo "SHA256SUMS 校验失败（存在畸形行或 $target 非恰好 1 条）" >&2; return 1; }
+  actual="$(sha256sum "$target" | awk '{print tolower($1)}')"
+  [ "$actual" = "$expected" ] || { echo "SHA-256 不匹配：$target" >&2; return 1; }
+  echo "$target: OK"
+}
+verify_one linketic-v1.5.5-linux-amd64.tar.gz
 
 # 3. 提取新版运维脚本（确保升级器同步最新能力）后执行原子升级
 mkdir -p /opt/linketic-pkg/stage-tools
-tar -xzf linketic-v1.5.4-linux-amd64.tar.gz --no-same-owner -C /opt/linketic-pkg/stage-tools \
+tar -xzf linketic-v1.5.5-linux-amd64.tar.gz --no-same-owner -C /opt/linketic-pkg/stage-tools \
   ops/linketicctl ops/upgrade/linketic-upgrade.sh
 sudo install -m 0755 /opt/linketic-pkg/stage-tools/ops/linketicctl /opt/linketic/ops/linketicctl
 sudo install -m 0755 /opt/linketic-pkg/stage-tools/ops/upgrade/linketic-upgrade.sh /opt/linketic/ops/upgrade/linketic-upgrade.sh
-sudo /opt/linketic/ops/linketicctl upgrade --package /opt/linketic-pkg/linketic-v1.5.4-linux-amd64.tar.gz --sha256 <SHA256>
+sudo /opt/linketic/ops/linketicctl upgrade \
+  --package /opt/linketic-pkg/linketic-v1.5.5-linux-amd64.tar.gz \
+  --checksum-file /opt/linketic-pkg/SHA256SUMS \
+  --expected-version 1.5.5 \
+  --expected-arch linux/amd64
 
 # 4. 升级后核验
 curl -fsS http://127.0.0.1:18080/api/v1/meta
@@ -206,11 +236,27 @@ cd /opt/linketic-docker/linux
 bash ./docker-ctl.sh backup
 bash ./docker-ctl.sh verify-backup ./backups/linketic-pg-<UTC时间戳>.dump
 
-# 2. 上传新版资产至 /opt/linketic-docker/，核对 SHA256SUMS，解压新 bundle（勿覆盖 .env！）并导入新镜像
+# 2. 上传新版资产至 /opt/linketic-docker/，严格校验双文件（严禁使用跳过缺失条目的校验参数），解压新 bundle（勿覆盖 .env！）并导入新镜像
 cd /opt/linketic-docker
-sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf linketic-v1.5.4-docker-bundle.tar.gz --no-same-owner -C /opt/linketic-docker
-docker load -i /opt/linketic-docker/linketic-v1.5.4-docker-images-amd64.tar.gz
+verify_one() {
+  local target="$1" sums="SHA256SUMS" expected actual
+  [ -f "$target" ] && [ -f "$sums" ] || { echo "缺少文件：$target 或 $sums" >&2; return 1; }
+  expected="$(awk -v t="$target" '
+    { sub(/\r$/, ""); if ($0 ~ /^[[:space:]]*$/) next
+      if ($0 !~ /^[0-9a-fA-F]+[[:space:]]+\*?(\.\/)?[^[:space:]]+$/) { bad=1; next }
+      h = tolower($1); if (length(h) != 64) { bad=1; next }
+      rest = $0; sub(/^[0-9a-fA-F]+[[:space:]]+\*?(\.\/)?/, "", rest)
+      if (rest == t) { c++; print h }
+    } END { if (bad) exit 2; if (c != 1) exit 3 }' "$sums")" || { echo "SHA256SUMS 校验失败（存在畸形行或 $target 非恰好 1 条）" >&2; return 1; }
+  actual="$(sha256sum "$target" | awk '{print tolower($1)}')"
+  [ "$actual" = "$expected" ] || { echo "SHA-256 不匹配：$target" >&2; return 1; }
+  echo "$target: OK"
+}
+verify_one linketic-v1.5.5-docker-bundle.tar.gz
+verify_one linketic-v1.5.5-docker-images-amd64.tar.gz
+tar -xzf linketic-v1.5.5-docker-bundle.tar.gz --no-same-owner -C /opt/linketic-docker
+bash /opt/linketic-docker/linux/docker-ctl.sh verify-release-files --version 1.5.5 --dir /opt/linketic-docker
+docker load -i /opt/linketic-docker/linketic-v1.5.5-docker-images-amd64.tar.gz
 
 # 3. 若当前以旧版自带 Caddy TLS 运行但 .env 仍为旧默认 GATEWAY_MODE=internal，先显式对齐再校验：
 cd /opt/linketic-docker/linux
@@ -220,7 +266,7 @@ cp -p .env .env.bak-gw && chmod 600 .env.bak-gw
 
 # 4. 校验无冲突后执行升级（若 .env 已持久化 GATEWAY_MODE=tls，新终端直接运行即自动保留 80/443 与 Caddy 证书卷）
 bash ./docker-ctl.sh check
-bash ./docker-ctl.sh upgrade linketic/linketic:1.5.4
+bash ./docker-ctl.sh upgrade linketic/linketic:1.5.5
 
 # 5. 升级后核验
 bash ./docker-ctl.sh status && bash ./docker-ctl.sh version
@@ -233,9 +279,9 @@ bash ./docker-ctl.sh status && bash ./docker-ctl.sh version
 #### 路线 3：Docker 宝塔面板 / 1Panel 面板
 
 1. 在 `/opt/linketic-docker/bt`（宝塔）或 `/opt/linketic-1panel/1panel`（1Panel）执行 `bash ./docker-ctl.sh backup` 与 `bash ./docker-ctl.sh verify-backup ./backups/linketic-pg-<UTC时间戳>.dump`。
-2. 上传并校验目标版 `linketic-v1.5.4-docker-bundle.tar.gz`、`linketic-v1.5.4-docker-images-amd64.tar.gz` 与 `SHA256SUMS`，执行 `docker load -i ...` 导入目标镜像 `linketic/linketic:1.5.4`，再解压新 bundle 同步编排、反代模板与 `docker-ctl.sh`（**勿覆盖 `.env`**）。
-3. 将 `.env` 中的 `LINKETIC_IMAGE` 更新为 `linketic/linketic:1.5.4` 并运行 `bash ./docker-ctl.sh check`。
-4. 在宝塔「Docker → 容器编排」或 1Panel「容器 → 编排」进入原 `linketic` 项目（**项目名保持 `linketic` 不变，绝不勾选删除数据卷**），同步新版 Compose 后点击「重新部署 / 更新」，完成后校验 `/api/v1/meta` 返回 `"version":"1.5.4"`。
+2. 上传并校验目标版 `linketic-v1.5.5-docker-bundle.tar.gz`、`linketic-v1.5.5-docker-images-amd64.tar.gz` 与 `SHA256SUMS`，执行 `docker load -i ...` 导入目标镜像 `linketic/linketic:1.5.5`，再解压新 bundle 同步编排、反代模板与 `docker-ctl.sh`（**勿覆盖 `.env`**）。
+3. 将 `.env` 中的 `LINKETIC_IMAGE` 更新为 `linketic/linketic:1.5.5` 并运行 `bash ./docker-ctl.sh check`。
+4. 在宝塔「Docker → 容器编排」或 1Panel「容器 → 编排」进入原 `linketic` 项目（**项目名保持 `linketic` 不变，绝不勾选删除数据卷**），同步新版 Compose 后点击「重新部署 / 更新」，完成后校验 `/api/v1/meta` 返回 `"version":"1.5.5"`。
 
 ### 5.3 安全回退到 `v1.2.3` 或 `v1.2.2`（含 R2 有方向 Schema 边界、A3 TLS 严格兼容校验与精确回退命令）
 
@@ -285,3 +331,293 @@ sudo /opt/linketic/ops/linketicctl rollback <BAK_DIR>
 ```
 
    回滚结束后再次核对 `/api/v1/meta`、短链跳转与后台登录是否恢复正常。
+
+---
+
+## 7. 仓库转为 Private 前准备与 `v1.5.4`（历史起点）首次过渡指南
+
+> **适用对象**：计划将 GitHub 仓库转为 **Private（私有）** 的管理员，以及当前运行 **`v1.5.4`（历史起点）** 或更早旧版、需要安全过渡到 `Linketic v1.5.5` 的四类部署路线站长。**本节所有命令均禁止使用跳过缺失条目的校验参数，也绝不输出任何明文令牌。**
+
+### 7.1 为什么转私有前必须提前离线留存两套全量资产
+
+在将 GitHub 仓库可见性由 Public 切换为 Private **之前**，务必提前在受控离线介质（加密备份盘或私有对象存储）完整留存以下两套版本的全部 **5 份正式资产**（切勿下载 `Source code (zip/tar.gz)`）：
+
+1. **当前正在运行的可回滚版本**（例如 `v1.5.4`，用于异常时无网络依赖地回退或重建镜像）；
+2. **目标过渡版本 `v1.5.5`**（包含 `linketic-v1.5.5-linux-amd64.tar.gz`、`linketic-v1.5.5-docker-bundle.tar.gz`、`linketic-v1.5.5-docker-images-amd64.tar.gz`、`Linketic-v1.5.5-operator-manual-zh.html` 与 `SHA256SUMS`）。
+
+> **关键原因**：转私有后，服务器上的匿名下载请求、未配置令牌的后台检查以及未保存本地镜像的新机器都会立刻失效；提前离线留存双版本全套资产与 `SHA256SUMS`，可确保过渡期间既能严格验包升级，也能随时无损回滚。
+
+### 7.2 为什么 `v1.5.4` 及更早旧版无法在转私有后在线自修
+
+1. **旧版下载命令固定匿名公网地址**：`v1.5.4` 及更早版本生成的 Docker 升级命令依赖匿名 `curl` 访问公开 GitHub Releases URL，仓库转为 Private 后会直接返回 `404`，无法在服务端自行拉取资产。
+2. **旧版原生检查缺少资产下载 URL 与可信摘要绑定**：`v1.5.4` 及更早原生后台的 GitHub Release 检查未绑定资产 API 下载地址与来自 `SHA256SUMS` 的可信 64 位摘要，也不支持跨主机重定向时剥离认证头，无法安全完成私有仓库在线下载验包。
+3. **旧版文档曾包含跳过缺失条目的校验参数**：在仅下载双文件场景下，该参数会掩盖遗漏下载某个包的风险。`v1.5.5` 已全面改为严格单条匹配校验、`verify-release-files` / `upgrade-local` 及 `linketicctl upgrade --checksum-file`。
+
+因此，从 `v1.5.4`（历史起点）过渡至 `v1.5.5` **必须由站长本机登录 GitHub 手动下载正式资产、严格验包并上传服务器离线执行**，升级完成后方可按需在后台启用私有仓库或离线升级源模式。
+
+### 7.3 转私有后后台在线升级的 4 种源模式
+
+完成 `v1.5.5` 过渡升级后，运营后台「系统设置 → 系统升级」提供以下 4 种升级源模式：
+
+| 源模式标识 | 页面名称 | 鉴权与安全边界 | Docker 升级命令行为 |
+| --- | --- | --- | --- |
+| `github_public` | 公开 GitHub Releases | 无需令牌（仅适用于仓库保持 Public 期间） | 返回公开固定地址下载 + 严格双文件校验命令（`online_public`） |
+| `github_private` | 私有 GitHub Releases | **仅限服务端**加密保存最小权限只读令牌（`Contents: Read`）；**绝不回显给浏览器、客户、可复制命令或日志**；跨主机重定向时强制剥离 `Authorization` 头 | 返回仅基于本地已上传文件的离线升级命令（`offline_local`，推荐 `upgrade-local`） |
+| `custom_feed` | 自定义 HTTPS 发布源 | 使用独立的自定义源访问令牌（与 GitHub 令牌彻底隔离，仅发往发布源同主机） | 无认证且清单提供明确 HTTPS 下载地址时返回 `custom_feed`；需认证或缺少地址时一律回退 `offline_local` |
+| `offline` | 仅离线升级（不联网） | 不发起任何外网请求，**明确提示未联网检查且绝不误报“已是最新”** | 返回 `offline_local` 引导命令（上传后运行 `upgrade-local`） |
+
+> **重要**：后台真实在线执行仍默认受 `UPGRADE_ALLOW_LIVE_EXEC=false` 保护；「下载并验包预检（不切换）」与「流程模拟（Dry-run）」严格分离，在线真实执行由服务端重新下载并校验 `SHA256SUMS` 与包内 `manifest.json`，绝不信任浏览器端传入的 URL 或摘要。
+
+### 7.4 四条部署路线从 `v1.5.4`（历史起点）首次过渡至 `v1.5.5` 逐步指南
+
+> **通用第 1 步（所有路线相同，在站长本机浏览器完成）**：
+> 登录 GitHub → 打开仓库 Releases 页面 → 明确选择固定正式版本 **`v1.5.5`**（**忽略** `Source code (zip)` 与 `Source code (tar.gz)`）→ 下载对应资产：
+> - **原生路线**：下载 `linketic-v1.5.5-linux-amd64.tar.gz`、`SHA256SUMS`（建议同时留存 `Linketic-v1.5.5-operator-manual-zh.html`）；
+> - **Docker 三路线**：下载 `linketic-v1.5.5-docker-bundle.tar.gz`、`linketic-v1.5.5-docker-images-amd64.tar.gz`、`SHA256SUMS`（建议同时留存 `Linketic-v1.5.5-operator-manual-zh.html`）。
+
+#### 路线 1：Linux 原生 systemd 过渡步骤
+
+1. **Windows 本机严格验包（PowerShell）**：
+   ```powershell
+   Set-Location "$env:USERPROFILE\Downloads"
+   $f = "linketic-v1.5.5-linux-amd64.tar.gz"
+   $sumLines = Get-Content -LiteralPath .\SHA256SUMS | ForEach-Object { $_.TrimEnd("`r") } | Where-Object { $_.Trim() -ne "" }
+   $hits = @($sumLines | Where-Object { $_ -match "^([0-9a-fA-F]{64})\s+\*?(\./)?$([regex]::Escape($f))$" })
+   if ($hits.Count -ne 1) { throw "SHA256SUMS 中 $f 匹配条数异常：$($hits.Count)（必须恰好 1 条）" }
+   $expected = ($hits[0] -split '\s+')[0].ToLowerInvariant()
+   $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath ".\$f").Hash.ToLowerInvariant()
+   if ($actual -ne $expected) { throw "SHA-256 不一致：$f" }
+   Write-Host "$f: OK ($actual)"
+   ```
+2. **上传至独立私有目录 `/opt/linketic-pkg` 并在 Linux 严格复核**：
+   ```bash
+   sudo mkdir -p /opt/linketic-pkg && sudo chmod 750 /opt/linketic-pkg
+   # （此处通过 FinalShell SFTP 上传安装包与 SHA256SUMS 至 /opt/linketic-pkg/）
+   cd /opt/linketic-pkg
+   verify_one() {
+     local target="$1" sums="SHA256SUMS" expected actual
+     [ -f "$target" ] && [ -f "$sums" ] || { echo "缺少文件：$target 或 $sums" >&2; return 1; }
+     expected="$(awk -v t="$target" '
+       { sub(/\r$/, ""); if ($0 ~ /^[[:space:]]*$/) next
+         if ($0 !~ /^[0-9a-fA-F]+[[:space:]]+\*?(\.\/)?[^[:space:]]+$/) { bad=1; next }
+         h = tolower($1); if (length(h) != 64) { bad=1; next }
+         rest = $0; sub(/^[0-9a-fA-F]+[[:space:]]+\*?(\.\/)?/, "", rest)
+         if (rest == t) { c++; print h }
+       } END { if (bad) exit 2; if (c != 1) exit 3 }' "$sums")" || { echo "SHA256SUMS 校验失败（存在畸形行或 $target 非恰好 1 条）" >&2; return 1; }
+     actual="$(sha256sum "$target" | awk '{print tolower($1)}')"
+     [ "$actual" = "$expected" ] || { echo "SHA-256 不匹配：$target" >&2; return 1; }
+     echo "$target: OK"
+   }
+   verify_one linketic-v1.5.5-linux-amd64.tar.gz
+   ```
+3. **备份并校验备份目录**：
+   ```bash
+   sudo /opt/linketic/ops/linketicctl backup
+   ls -lt /opt/linketic/backups/ | head -n 5
+   sudo /opt/linketic/ops/linketicctl verify-backup <BACKUP_DIR>
+   ```
+4. **提取新版运维工具并执行严格校验升级**：
+   ```bash
+   cd /opt/linketic-pkg
+   mkdir -p /opt/linketic-pkg/stage-tools
+   tar -xzf linketic-v1.5.5-linux-amd64.tar.gz --no-same-owner -C /opt/linketic-pkg/stage-tools \
+     ops/linketicctl ops/upgrade/linketic-upgrade.sh
+   sudo install -m 0755 /opt/linketic-pkg/stage-tools/ops/linketicctl /opt/linketic/ops/linketicctl
+   sudo install -m 0755 /opt/linketic-pkg/stage-tools/ops/upgrade/linketic-upgrade.sh /opt/linketic/ops/upgrade/linketic-upgrade.sh
+   sudo ln -sfn /opt/linketic/ops/linketicctl /usr/local/bin/linketicctl
+   sudo /opt/linketic/ops/linketicctl upgrade \
+     --package /opt/linketic-pkg/linketic-v1.5.5-linux-amd64.tar.gz \
+     --checksum-file /opt/linketic-pkg/SHA256SUMS \
+     --expected-version 1.5.5 \
+     --expected-arch linux/amd64
+   ```
+5. **核验版本、状态与门禁**：
+   ```bash
+   curl -fsS http://127.0.0.1:18080/api/v1/meta
+   sudo /opt/linketic/ops/linketicctl status
+   sudo /opt/linketic/ops/linketicctl release-gate --mode installable
+   ```
+   预期输出：`"version":"1.5.5"`、`"deploy_mode":"native"`、Schema `v15 / v15`，4 个服务均为 `active`。
+6. **失败恢复与回滚**：
+   ```bash
+   # 回滚至升级前已通过 verify-backup 校验的快照目录
+   sudo /opt/linketic/ops/linketicctl rollback <BACKUP_DIR>
+   ```
+
+#### 路线 2：宝塔面板 + Docker 过渡步骤
+
+1. **Windows 本机严格双文件验包（PowerShell）**：
+   ```powershell
+   Set-Location "$env:USERPROFILE\Downloads"
+   $targets = @(
+     "linketic-v1.5.5-docker-bundle.tar.gz",
+     "linketic-v1.5.5-docker-images-amd64.tar.gz"
+   )
+   $sumLines = Get-Content -LiteralPath .\SHA256SUMS | ForEach-Object { $_.TrimEnd("`r") } | Where-Object { $_.Trim() -ne "" }
+   foreach ($f in $targets) {
+     $hits = @($sumLines | Where-Object { $_ -match "^([0-9a-fA-F]{64})\s+\*?(\./)?$([regex]::Escape($f))$" })
+     if ($hits.Count -ne 1) { throw "SHA256SUMS 中 $f 匹配条数异常：$($hits.Count)（必须恰好 1 条）" }
+     $expected = ($hits[0] -split '\s+')[0].ToLowerInvariant()
+     $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath ".\$f").Hash.ToLowerInvariant()
+     if ($actual -ne $expected) { throw "SHA-256 不一致：$f" }
+     Write-Host "$f: OK ($actual)"
+   }
+   ```
+2. **上传至 `/opt/linketic-docker` 并严格复核 + 备份当前库与 `.env`**：
+   ```bash
+   sudo mkdir -p /opt/linketic-docker && sudo chmod 750 /opt/linketic-docker
+   # （通过 FinalShell SFTP 上传双压缩包与 SHA256SUMS 至 /opt/linketic-docker/）
+   cd /opt/linketic-docker/bt
+   docker images | grep linketic   # 记录升级前精确镜像标签（如 linketic/linketic:1.5.4）
+   bash ./docker-ctl.sh backup
+   bash ./docker-ctl.sh verify-backup ./backups/linketic-pg-<UTC时间戳>.dump
+   cp -p .env .env.bak-v155 && chmod 600 .env.bak-v155
+   ```
+3. **先验证并安全提取新版 `docker-ctl.sh`（绝不覆盖 `.env`），再执行 `verify-release-files` 与 `upgrade-local`**：
+   ```bash
+   cd /opt/linketic-docker
+   verify_one() {
+     local target="$1" sums="SHA256SUMS" expected actual
+     [ -f "$target" ] && [ -f "$sums" ] || { echo "缺少文件：$target 或 $sums" >&2; return 1; }
+     expected="$(awk -v t="$target" '
+       { sub(/\r$/, ""); if ($0 ~ /^[[:space:]]*$/) next
+         if ($0 !~ /^[0-9a-fA-F]+[[:space:]]+\*?(\.\/)?[^[:space:]]+$/) { bad=1; next }
+         h = tolower($1); if (length(h) != 64) { bad=1; next }
+         rest = $0; sub(/^[0-9a-fA-F]+[[:space:]]+\*?(\.\/)?/, "", rest)
+         if (rest == t) { c++; print h }
+       } END { if (bad) exit 2; if (c != 1) exit 3 }' "$sums")" || { echo "SHA256SUMS 校验失败（存在畸形行或 $target 非恰好 1 条）" >&2; return 1; }
+     actual="$(sha256sum "$target" | awk '{print tolower($1)}')"
+     [ "$actual" = "$expected" ] || { echo "SHA-256 不匹配：$target" >&2; return 1; }
+     echo "$target: OK"
+   }
+   verify_one linketic-v1.5.5-docker-bundle.tar.gz
+   verify_one linketic-v1.5.5-docker-images-amd64.tar.gz
+   mkdir -p /opt/linketic-docker/stage-v155
+   tar -xzf linketic-v1.5.5-docker-bundle.tar.gz --no-same-owner -C /opt/linketic-docker/stage-v155 bt/docker-ctl.sh
+   install -m 0755 /opt/linketic-docker/stage-v155/bt/docker-ctl.sh /opt/linketic-docker/bt/docker-ctl.sh
+   cd /opt/linketic-docker/bt
+   bash ./docker-ctl.sh verify-release-files --version 1.5.5 --dir /opt/linketic-docker
+   bash ./docker-ctl.sh upgrade-local --version 1.5.5 --dir /opt/linketic-docker
+   ```
+   完成后在宝塔「Docker → 容器编排 → `linketic`」刷新确认编排状态正常（**切勿点击删除数据卷**）。
+4. **核验版本、状态与门禁**：
+   ```bash
+   cd /opt/linketic-docker/bt
+   bash ./docker-ctl.sh version && bash ./docker-ctl.sh status
+   bash ./docker-ctl.sh release-gate --mode installable
+   ```
+5. **失败恢复与回滚（历史回滚示例，绝不加 `-v` 删卷）**：
+   ```bash
+   cd /opt/linketic-docker/bt
+   bash ./docker-ctl.sh rollback <升级前记录的历史镜像标签>
+   # 历史回滚示例（仅用于从同 Schema v15 回退至升级前保留的旧镜像）：
+   bash ./docker-ctl.sh rollback linketic/linketic:1.5.4
+   ```
+
+#### 路线 3：1Panel 面板 + Docker 过渡步骤
+
+1. **Windows 本机严格双文件验包**：同宝塔路线步骤 1。
+2. **上传至 `/opt/linketic-1panel`、记录当前镜像、备份并校验**：
+   ```bash
+   sudo mkdir -p /opt/linketic-1panel && sudo chmod 750 /opt/linketic-1panel
+   # （通过 FinalShell SFTP 上传双压缩包与 SHA256SUMS 至 /opt/linketic-1panel/）
+   cd /opt/linketic-1panel/1panel
+   docker images | grep linketic
+   bash ./docker-ctl.sh backup
+   bash ./docker-ctl.sh verify-backup ./backups/linketic-pg-<UTC时间戳>.dump
+   cp -p .env .env.bak-v155 && chmod 600 .env.bak-v155
+   ```
+3. **严格复核双文件、更新 `docker-ctl.sh`（绝不覆盖 `.env`），执行 `verify-release-files` 与 `upgrade-local`**：
+   ```bash
+   cd /opt/linketic-1panel
+   verify_one() {
+     local target="$1" sums="SHA256SUMS" expected actual
+     [ -f "$target" ] && [ -f "$sums" ] || { echo "缺少文件：$target 或 $sums" >&2; return 1; }
+     expected="$(awk -v t="$target" '
+       { sub(/\r$/, ""); if ($0 ~ /^[[:space:]]*$/) next
+         if ($0 !~ /^[0-9a-fA-F]+[[:space:]]+\*?(\.\/)?[^[:space:]]+$/) { bad=1; next }
+         h = tolower($1); if (length(h) != 64) { bad=1; next }
+         rest = $0; sub(/^[0-9a-fA-F]+[[:space:]]+\*?(\.\/)?/, "", rest)
+         if (rest == t) { c++; print h }
+       } END { if (bad) exit 2; if (c != 1) exit 3 }' "$sums")" || { echo "SHA256SUMS 校验失败（存在畸形行或 $target 非恰好 1 条）" >&2; return 1; }
+     actual="$(sha256sum "$target" | awk '{print tolower($1)}')"
+     [ "$actual" = "$expected" ] || { echo "SHA-256 不匹配：$target" >&2; return 1; }
+     echo "$target: OK"
+   }
+   verify_one linketic-v1.5.5-docker-bundle.tar.gz
+   verify_one linketic-v1.5.5-docker-images-amd64.tar.gz
+   mkdir -p /opt/linketic-1panel/stage-v155
+   tar -xzf linketic-v1.5.5-docker-bundle.tar.gz --no-same-owner -C /opt/linketic-1panel/stage-v155 1panel/docker-ctl.sh
+   install -m 0755 /opt/linketic-1panel/stage-v155/1panel/docker-ctl.sh /opt/linketic-1panel/1panel/docker-ctl.sh
+   cd /opt/linketic-1panel/1panel
+   bash ./docker-ctl.sh verify-release-files --version 1.5.5 --dir /opt/linketic-1panel
+   bash ./docker-ctl.sh upgrade-local --version 1.5.5 --dir /opt/linketic-1panel
+   ```
+   完成后在 1Panel「容器 → 编排 → `linketic`」刷新确认状态正常（保持项目名 `linketic` 不变，严禁勾选删除数据卷）。
+4. **核验版本、状态与门禁**：
+   ```bash
+   cd /opt/linketic-1panel/1panel
+   bash ./docker-ctl.sh version && bash ./docker-ctl.sh status
+   bash ./docker-ctl.sh release-gate --mode installable
+   ```
+5. **失败恢复与回滚（历史回滚示例，绝不加 `-v` 删卷）**：
+   ```bash
+   cd /opt/linketic-1panel/1panel
+   bash ./docker-ctl.sh rollback <升级前记录的历史镜像标签>
+   # 历史回滚示例（仅用于从同 Schema v15 回退至升级前保留的旧镜像）：
+   bash ./docker-ctl.sh rollback linketic/linketic:1.5.4
+   ```
+
+#### 路线 4：无面板 Linux + Docker Compose 过渡步骤
+
+1. **Windows 本机严格双文件验包**：同宝塔路线步骤 1。
+2. **上传至 `/opt/linketic-docker`、记录当前镜像、备份并校验**：
+   ```bash
+   sudo mkdir -p /opt/linketic-docker && sudo chmod 750 /opt/linketic-docker
+   # （通过 FinalShell SFTP 上传双压缩包与 SHA256SUMS 至 /opt/linketic-docker/）
+   cd /opt/linketic-docker/linux
+   docker images | grep linketic
+   bash ./docker-ctl.sh backup
+   bash ./docker-ctl.sh verify-backup ./backups/linketic-pg-<UTC时间戳>.dump
+   cp -p .env .env.bak-v155 && chmod 600 .env.bak-v155
+   ```
+3. **严格复核双文件、更新 `docker-ctl.sh`（绝不覆盖 `.env`），执行 `verify-release-files` 与 `upgrade-local`**：
+   ```bash
+   cd /opt/linketic-docker
+   verify_one() {
+     local target="$1" sums="SHA256SUMS" expected actual
+     [ -f "$target" ] && [ -f "$sums" ] || { echo "缺少文件：$target 或 $sums" >&2; return 1; }
+     expected="$(awk -v t="$target" '
+       { sub(/\r$/, ""); if ($0 ~ /^[[:space:]]*$/) next
+         if ($0 !~ /^[0-9a-fA-F]+[[:space:]]+\*?(\.\/)?[^[:space:]]+$/) { bad=1; next }
+         h = tolower($1); if (length(h) != 64) { bad=1; next }
+         rest = $0; sub(/^[0-9a-fA-F]+[[:space:]]+\*?(\.\/)?/, "", rest)
+         if (rest == t) { c++; print h }
+       } END { if (bad) exit 2; if (c != 1) exit 3 }' "$sums")" || { echo "SHA256SUMS 校验失败（存在畸形行或 $target 非恰好 1 条）" >&2; return 1; }
+     actual="$(sha256sum "$target" | awk '{print tolower($1)}')"
+     [ "$actual" = "$expected" ] || { echo "SHA-256 不匹配：$target" >&2; return 1; }
+     echo "$target: OK"
+   }
+   verify_one linketic-v1.5.5-docker-bundle.tar.gz
+   verify_one linketic-v1.5.5-docker-images-amd64.tar.gz
+   mkdir -p /opt/linketic-docker/stage-v155
+   tar -xzf linketic-v1.5.5-docker-bundle.tar.gz --no-same-owner -C /opt/linketic-docker/stage-v155 linux/docker-ctl.sh
+   install -m 0755 /opt/linketic-docker/stage-v155/linux/docker-ctl.sh /opt/linketic-docker/linux/docker-ctl.sh
+   cd /opt/linketic-docker/linux
+   bash ./docker-ctl.sh verify-release-files --version 1.5.5 --dir /opt/linketic-docker
+   bash ./docker-ctl.sh upgrade-local --version 1.5.5 --dir /opt/linketic-docker
+   ```
+   > 提示：若 `.env` 已持久化 `GATEWAY_MODE=tls`，`upgrade-local` 会自动保留 `80/443` 端口绑定与 Caddy 证书卷；若使用外接数据库归档，可附加 `--external-backup <已核验.dump>`（无清单旧档补 `--sha256 <64位哈希>`，代理别名或迁机补 `--allow-source <host:port>`）。
+4. **核验版本、状态与门禁**：
+   ```bash
+   cd /opt/linketic-docker/linux
+   bash ./docker-ctl.sh version && bash ./docker-ctl.sh status
+   bash ./docker-ctl.sh release-gate --mode installable
+   ```
+5. **失败恢复与回滚（历史回滚示例，绝不加 `-v` 删卷）**：
+   ```bash
+   cd /opt/linketic-docker/linux
+   bash ./docker-ctl.sh rollback <升级前记录的历史镜像标签>
+   # 历史回滚示例（仅用于从同 Schema v15 回退至升级前保留的旧镜像）：
+   bash ./docker-ctl.sh rollback linketic/linketic:1.5.4
+   ```

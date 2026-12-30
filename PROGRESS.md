@@ -853,6 +853,26 @@
   - 控制台「设置兜底跳转」展开后的双输入框在 `footerActions` 右对齐布局下略窄，后续可改为 `w-full` 独占整行。
   - 真实外部客户自有域名解析签发 Let's Encrypt 证书需由真实域名指向 `测试服（IP 已脱敏）` 并添加 `_linketic-verify` TXT 后端到端实测；第三方 OAuth/验证码/Stripe 仍待生产凭证联调；Windows `CGO_ENABLED=0` 未执行 `go test -race`。
 
+## 2026-12-31 · Linketic v1.5.5 转私有前升级兼容补丁（修复 QA 检出项并进入复验）
+
+- **目标**：在不改变 `main` 的仓库可见性（保持 `PUBLIC`）、不改数据库迁移（维持 Schema `v15`）、不改 `contracts/openapi.yaml` 与依赖锁文件的前提下，打通核心源码仓库转私有前/后全部升级路线（原生在线/离线、Docker 宝塔/1Panel/Linux 离线与私库只读 PAT、严格 `SHA256SUMS` 双项唯一匹配、预检与流程模拟明确区分、`v1.5.4` 首次过渡手册）。
+- **本批核心提交（分支 `fix/v1.5.5-private-upgrade-compat`）**：
+  - `476bfa5`：后端 `internal/staff/upgrade.go`、`upgrade_source.go`（4 种源模式、双令牌隔离、GitHub Release Assets API + 跨域重定向剥离 `Authorization`、`parseStrictSHA256SUMS`、8 类中文错误码不误报最新、`verify_package` 无切换真实预检与 `staff.upgrade_package_verified` 审计、Dry-run 明确模拟标识、三路严格 Docker 命令无 `--ignore-missing`）。
+  - `c0e9ca5`：Admin `apps/admin/src/pages/UpgradeSettingsPage.tsx`、`lib/upgradeCommands.ts`（四模式切换、双令牌掩码、版本/资产/SHA/`待验包确认` 分离展示、预检 5 步面板、`canStartLiveOnlineUpgrade` 仅提交目标版本、移除失效 `docker compose pull` 与 `--ignore-missing`）。
+  - `27500c2`：`VERSION=1.5.5`、`internal/platform/version/version.go`、`product/changelog/candidate.json`、`THIRD-PARTY-NOTICES.md`、`README.md` 与 21 份 `docs/operator/*.md`（同步严格校验与 `v1.5.4 -> v1.5.5` 转私有过渡步骤）。
+  - `1a56dc6`：`ops/docker/base/docker-ctl.sh`（`strict_verify_checksum_pair`、`verify-release-files`、`upgrade-local`）、`ops/linketicctl`（`--checksum-file`、`--expected-version`/`--expected-arch`）、`ops/upgrade/linketic-upgrade.sh`（在线 HTTPS+SHA 强校验、pre-backup tar 与 manifest.json 校验、令牌脱敏）及 `tests/release/test_v155_upgrade_scripts.mjs`。
+- **Wave 2 独立交叉验收（`qa-v155` #901）检出并已在本轮修复的问题**：
+  - **P0-1~P0-4（Debian/Ubuntu 默认 `mawk 1.3.4` 不支持 `{n}` 正则量词）**：修复 `ops/linketicctl:469`、`ops/docker/base/docker-ctl.sh:2329`、`ops/upgrade/linketic-upgrade.sh:157` 与 `apps/admin/src/lib/upgradeCommands.ts:303`，统一改为零正则量词写法（`length(h)` + `[^0-9a-fA-F]`）。
+  - **P0-5~P0-6（GNU `tar` 在 non-UTF-8 locale 下将中文文件名转义为八进制 `\\344\\270...`，误触发反斜杠路径拦截）**：`ops/docker/base/docker-ctl.sh` 与 `ops/upgrade/linketic-upgrade.sh` 自动探测 `--quoting-style=literal`（兼容 GNU tar 与 Alpine BusyBox tar），放行 `README-Docker三种部署入口.md` 与 `README-站长必读.txt` 等合法中文文件名，同时继续拦截真实反斜杠、绝对路径、`..` 与越界链接。
+  - **P1-1**：修复 `internal/staff/v155_upgrade_private_test.go` 中 `TestV155DBHandlersEndToEnd` 先设置 `UpgradeHelperCmd` 再断言篡改 SHA 返回 `409 upgrade_input_mismatch`。
+  - **P2-1**：为 `ops/docker/base/docker-ctl.sh` `cmd_version` 补齐 `MSYS_NO_PATHCONV=1`。
+- **新增回归**：补齐 `debian:12-slim`（`mawk 1.3.4`）与 `alpine:3.21`（`busybox awk/tar`）兼容（自动探测 `--quoting-style=literal` 与 `--absolute-names`），以及含中文文件名真实归档放行、真实反斜杠与越界链接阻断、Unicode `\u4e2d\u6587` manifest 测试。
+- **Wave 2 R2 针对性复验（`qa-v155` #906 · `@ 2861a65`）裁决：`GO`**：
+  - 修复 `2861a65`（`TestV155DBHandlersEndToEnd` `audit_log` 列名 `facts::text`/`event`）后，`internal/staff` 全量 **0 FAIL**（`TestV155*` 9/9、`v9_upgrade_test` 5/5），全仓合并统计 **32/32 有测试包 PASS、0 FAIL、1 SKIP（无 ClickHouse）**。
+  - `debian:12-slim`（`mawk 1.3.4` + `LC_ALL=C`）6/6 PASS、`alpine:3.21`（`busybox awk/tar` + `LC_ALL=C`）2/2 PASS；真实候选原生包 `linketic-v1.5.5-linux-amd64.tar.gz` 预检升级 PASS（非真实 systemd 宿主机）；真实候选 Docker bundle 三路 `verify-release-files` **3/3 PASS**；隔离栈 `lk-v155-upg` 真实 `upgrade-local`（`1.5.4 -> 1.5.5 -> 1.5.4`）PASS（`.env`/DB 哨兵保留、`backup_cnt=1`、零 `/_astro/`、`/linketic/` 200）。
+  - 全部 6 处 P0 与 1 处 P1 均已关闭；遗留 2 项低优非阻塞 P2（Git Bash 绝对 MSYS `ENV_FILE` 路径转换、`scripts/rollback-drill.mjs` 硬编码 `63799` Redis）。
+- **未验证/环境限制（诚实保留）**：本机 Windows 使用 `CGO_ENABLED=0`（`-race` 在 Linux CI 执行）；无 ClickHouse/MinIO 本地镜像（`TestConsumerRetainsOnClickHouseFailure` SKIP）；真实 GitHub 私有仓库下载待用户本人切换 Private 后终验；宝塔/1Panel 以目录与 compose 模拟演练（非真实面板 UI）；原生升级为隔离模拟环境（非真实 systemd 宿主机）；未连接/未部署生产服务器；`scripts/rollback-drill.mjs` 为历史硬编码 `127.0.0.1:63799` Redis 脚本（非 v1.5.5 回归）。
+
 
 
 

@@ -107,6 +107,9 @@ TEMP_PGPASS=""
 BACKUP_TMP_DUMP=""
 BACKUP_TMP_META=""
 PROBE_TMP_HDR=""
+LAST_BACKUP_FILE=""
+LOCAL_EXTRACT_TMP=""
+MANAGED_BAK_TMP=""
 
 cleanup_temp_pgpass() {
   if [[ -n "${TEMP_PGPASS:-}" && -f "${TEMP_PGPASS}" ]]; then
@@ -134,10 +137,22 @@ cleanup_probe_temps() {
   PROBE_TMP_HDR=""
 }
 
+cleanup_local_upgrade_temps() {
+  if [[ -n "${LOCAL_EXTRACT_TMP:-}" && -d "${LOCAL_EXTRACT_TMP}" ]]; then
+    rm -rf "${LOCAL_EXTRACT_TMP}" 2>/dev/null || true
+  fi
+  if [[ -n "${MANAGED_BAK_TMP:-}" && -d "${MANAGED_BAK_TMP}" ]]; then
+    rm -rf "${MANAGED_BAK_TMP}" 2>/dev/null || true
+  fi
+  LOCAL_EXTRACT_TMP=""
+  MANAGED_BAK_TMP=""
+}
+
 cleanup_on_exit() {
   cleanup_temp_pgpass
   cleanup_backup_temps
   cleanup_probe_temps
+  cleanup_local_upgrade_temps
 }
 trap cleanup_on_exit EXIT
 
@@ -1676,8 +1691,12 @@ Linketic Docker 运维工具 (docker-ctl.sh)
                         强校验 .dump 备份归档、配套 .meta.json、SHA-256 与目标库名（不可传目录）
   restore <文件> [--sha256 <64位hex>] [--allow-source <host:port>] [--require-empty]
                         先强校验归档与来源再恢复到内置库（需 CONFIRM_RESTORE=YES；--require-empty 要求目标库表数为 0；外接库强制拒绝并输出 0600 PGPASSFILE 步骤）
+  verify-release-files --version <ver> (--dir <dir> | --bundle <f> --images <f> --checksums <f>)
+                        严格核验双发布归档（bundle + images）的唯一 SHA256SUMS 条目、实测摘要与 bundle 安全（零改动运行态）
   upgrade <新镜像标签> [--external-backup <已核验备份文件>] [--sha256 <64位hex>] [--allow-source <host:port>]
                         先备份（或强校验外部备份与来源），再切换镜像、等待 init 与健康/版本校验
+  upgrade-local --version <ver> (--dir <dir> | --bundle <f> --images <f> --checksums <f>) [--external-backup <dump>] [--sha256 <hex>] [--allow-source <host:port>]
+                        离线发布包全流程升级：先双文件严格校验，再备份 .env 与 DB、安全同步受管文件、加载镜像、校验版本并平滑切换
   rollback <旧镜像标签> 先做镜像与 DB Schema 有方向兼容性前置检查（仅同版或 v10->v9），再回切并等待严格健康与版本校验（不删卷）
   release-gate          执行发布门禁校验（区分工程可安装/测试服可用/生产开放）
 
@@ -1939,7 +1958,7 @@ cmd_logs() {
 
 cmd_version() {
   check_env
-  dc exec -T core-api /app/bin/linketic-cli version
+  MSYS_NO_PATHCONV=1 dc exec -T core-api /app/bin/linketic-cli version
 }
 
 cmd_admin_init() {
@@ -2011,6 +2030,7 @@ cmd_apply_domain() {
 cmd_backup() {
   check_env
   resolve_effective_db_target
+  LAST_BACKUP_FILE=""
   local out_dir="${1:-${BACKUP_DIR}}"
   mkdir -p "${out_dir}"
   chmod 700 "${out_dir}"
@@ -2119,6 +2139,7 @@ cmd_backup() {
   fi
 
   cleanup_backup_temps
+  LAST_BACKUP_FILE="${final_dump}"
   info "备份并归档校验完成（mode=${backup_mode}，target=${DB_TARGET_HOST}:${DB_TARGET_PORT}/${db_name}）：${final_dump}（SHA256: ${sha}）"
   info "提示：请同步将 .env（含 FIELD_ENCRYPTION_KEY）与对象存储数据异机安全备份！"
 }
@@ -2267,6 +2288,448 @@ EOF
   info "数据库恢复完成，建议执行 ./docker-ctl.sh restart 重启应用并核验健康检查"
 }
 
+# 严格双文件 SHA256SUMS 校验 + bundle 安全性检查（逐项要求恰好 1 条，绝不忽略缺失条目）
+strict_verify_checksum_pair() {
+  local raw_ver="${1:-}" bundle_path="${2:-}" images_path="${3:-}" checksums_file="${4:-}"
+  local norm_ver="${raw_ver#v}"
+  norm_ver="${norm_ver#V}"
+  if ! [[ "${norm_ver}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]; then
+    die "无效的版本号：${raw_ver}（示例：1.5.5）"
+  fi
+  VERIFIED_RELEASE_VER="${norm_ver}"
+  VERIFIED_BUNDLE_SHA=""
+  VERIFIED_IMAGES_SHA=""
+
+  local expected_bundle="linketic-v${norm_ver}-docker-bundle.tar.gz"
+  local expected_images="linketic-v${norm_ver}-docker-images-amd64.tar.gz"
+
+  [[ -f "${bundle_path}" && -r "${bundle_path}" && -s "${bundle_path}" ]] || die "bundle 归档不存在、为空或不可读：${bundle_path}"
+  [[ -f "${images_path}" && -r "${images_path}" && -s "${images_path}" ]] || die "images 归档不存在、为空或不可读：${images_path}"
+  [[ -f "${checksums_file}" && -r "${checksums_file}" && -s "${checksums_file}" ]] || die "SHA256SUMS 校验清单不存在、为空或不可读：${checksums_file}"
+
+  local actual_bundle_name actual_images_name
+  actual_bundle_name="$(basename "${bundle_path}")"
+  actual_images_name="$(basename "${images_path}")"
+  if [[ "${actual_bundle_name}" != "${expected_bundle}" ]]; then
+    die "bundle 文件名与目标版本不匹配：actual=${actual_bundle_name}，expected=${expected_bundle}"
+  fi
+  if [[ "${actual_images_name}" != "${expected_images}" ]]; then
+    die "images 文件名与目标版本不匹配：actual=${actual_images_name}，expected=${expected_images}"
+  fi
+
+  local parsed_pair=""
+  if ! parsed_pair="$(awk -v exp_bundle="${expected_bundle}" -v exp_images="${expected_images}" '
+    BEGIN {
+      b_count = 0; i_count = 0; b_hash = ""; i_hash = ""; bad = ""
+    }
+    {
+      line = $0
+      sub(/\r$/, "", line)
+      if (line ~ /^[[:space:]]*$/) next
+      hash = substr(line, 1, 64)
+      sep = substr(line, 65, 1)
+      if (length(hash) != 64 || hash ~ /[^0-9a-fA-F]/ || (sep != " " && sep != "\t")) {
+        bad = sprintf("SHA256SUMS 第 %d 行格式畸形", NR)
+        exit 1
+      }
+      hash = tolower(hash)
+      rest = substr(line, 65)
+      sub(/^[[:space:]]+/, "", rest)
+      if (substr(rest, 1, 1) == "*") rest = substr(rest, 2)
+      sub(/[[:space:]]+$/, "", rest)
+      if (rest == "") {
+        bad = sprintf("SHA256SUMS 第 %d 行文件名为空", NR)
+        exit 1
+      }
+      sub(/^\.\//, "", rest)
+      if (rest == "" || substr(rest, 1, 1) == "/" || rest ~ /^[A-Za-z]:/ || index(rest, "\\") > 0) {
+        bad = sprintf("SHA256SUMS 第 %d 行文件路径非法：%s", NR, rest)
+        exit 1
+      }
+      n = split(rest, segs, "/")
+      for (k = 1; k <= n; k++) {
+        if (segs[k] == "..") {
+          bad = sprintf("SHA256SUMS 第 %d 行含路径穿越(..)：%s", NR, rest)
+          exit 1
+        }
+      }
+      base = segs[n]
+      if (base == "" || base == "." || base == "..") {
+        bad = sprintf("SHA256SUMS 第 %d 行文件名为空或非法", NR)
+        exit 1
+      }
+      if (base == exp_bundle) {
+        b_count++
+        if (b_count > 1) {
+          bad = sprintf("SHA256SUMS 中 %s 出现重复/冲突条目（第 %d 行）", exp_bundle, NR)
+          exit 1
+        }
+        b_hash = hash
+      } else if (base == exp_images) {
+        i_count++
+        if (i_count > 1) {
+          bad = sprintf("SHA256SUMS 中 %s 出现重复/冲突条目（第 %d 行）", exp_images, NR)
+          exit 1
+        }
+        i_hash = hash
+      }
+    }
+    END {
+      if (bad != "") { print bad > "/dev/stderr"; exit 1 }
+      if (b_count == 0) {
+        printf "SHA256SUMS 缺失必需条目：%s\n", exp_bundle > "/dev/stderr"
+        exit 1
+      }
+      if (i_count == 0) {
+        printf "SHA256SUMS 缺失必需条目：%s\n", exp_images > "/dev/stderr"
+        exit 1
+      }
+      printf "BUNDLE_SHA=%s\n", b_hash
+      printf "IMAGES_SHA=%s\n", i_hash
+    }
+  ' "${checksums_file}")"; then
+    die "SHA256SUMS 严格校验失败（清单=${checksums_file}，必须同时且各自唯一包含 ${expected_bundle} 与 ${expected_images}）"
+  fi
+
+  local exp_bundle_sha="" exp_images_sha="" line
+  while IFS= read -r line; do
+    case "${line}" in
+      BUNDLE_SHA=*) exp_bundle_sha="${line#BUNDLE_SHA=}" ;;
+      IMAGES_SHA=*) exp_images_sha="${line#IMAGES_SHA=}" ;;
+    esac
+  done <<< "${parsed_pair}"
+
+  local actual_bundle_sha actual_images_sha
+  actual_bundle_sha="$(calc_sha256 "${bundle_path}")"
+  actual_images_sha="$(calc_sha256 "${images_path}")"
+  if [[ "${actual_bundle_sha}" != "${exp_bundle_sha}" ]]; then
+    die "bundle SHA-256 校验失败（${expected_bundle}）：expected=${exp_bundle_sha}，actual=${actual_bundle_sha}"
+  fi
+  if [[ "${actual_images_sha}" != "${exp_images_sha}" ]]; then
+    die "images SHA-256 校验失败（${expected_images}）：expected=${exp_images_sha}，actual=${actual_images_sha}"
+  fi
+
+  # 校验 bundle tar.gz 无绝对路径、无 .. 路径穿越、不含任何 .env 文件（允许 .env.example）
+  # 注意：GNU tar 在 C/POSIX locale 下会把 UTF-8 中文文件名转义为八进制 \344\270...，误触发反斜杠拦截；
+  # 若 tar 支持 --quoting-style=literal 与 --absolute-names(-P) 则显式启用（Alpine BusyBox tar 不支持两者，
+  # 但本身保留原始 UTF-8 中文并在 stderr 输出 removing leading '/' 或 '../'，会被下方检查拦截）。
+  local -a tar_list_opts=()
+  if tar --help 2>&1 | grep -q -- '--quoting-style'; then
+    tar_list_opts+=(--quoting-style=literal)
+  fi
+  if tar --help 2>&1 | grep -q -- '--absolute-names'; then
+    tar_list_opts+=(-P)
+  fi
+
+  local tar_entries="" tar_tz_err="" tar_tv_err=""
+  tar_tz_err="$(mktemp -t lk-tar-tz-XXXXXX)"
+  if ! tar_entries="$(tar ${tar_list_opts[@]+"${tar_list_opts[@]}"} -tzf "${bundle_path}" 2>"${tar_tz_err}")"; then
+    rm -f "${tar_tz_err}" 2>/dev/null || true
+    die "bundle 归档损坏或不是合法的 tar.gz：${bundle_path}"
+  fi
+  if grep -qi 'Removing leading' "${tar_tz_err}" 2>/dev/null; then
+    rm -f "${tar_tz_err}" 2>/dev/null || true
+    die "bundle 安全校验失败（检测到绝对路径或 .. 路径穿越）：${bundle_path}"
+  fi
+  rm -f "${tar_tz_err}" 2>/dev/null || true
+  if ! printf '%s\n' "${tar_entries}" | awk '
+    BEGIN { bad = "" }
+    {
+      p = $0
+      sub(/\r$/, "", p)
+      if (p == "") next
+      if (substr(p, 1, 1) == "/") { bad = "bundle 含绝对路径：" p; exit 1 }
+      if (p ~ /^[A-Za-z]:/) { bad = "bundle 含盘符绝对路径：" p; exit 1 }
+      if (index(p, "\\") > 0) { bad = "bundle 含非法反斜杠路径：" p; exit 1 }
+      norm = p
+      sub(/^\.\//, "", norm)
+      sub(/\/+$/, "", norm)
+      if (norm == "") next
+      n = split(norm, segs, "/")
+      for (k = 1; k <= n; k++) {
+        if (segs[k] == "..") { bad = "bundle 含路径穿越(..)：" p; exit 1 }
+      }
+      base = segs[n]
+      if (base == ".env" || (index(base, ".env.") == 1 && base != ".env.example")) {
+        bad = "bundle 严禁包含 .env 文件：" p
+        exit 1
+      }
+    }
+    END {
+      if (bad != "") { print bad > "/dev/stderr"; exit 1 }
+    }
+  '; then
+    die "bundle 安全校验失败（检测到路径穿越、非法路径或禁止的 .env 文件）：${bundle_path}"
+  fi
+
+  # 同时使用 tar -tvzf（GNU tar 配合 -P，BusyBox tar 依赖 Removing leading 告警）拦截越界软链/硬链与设备节点
+  local tar_verbose=""
+  tar_tv_err="$(mktemp -t lk-tar-tv-XXXXXX)"
+  if ! tar_verbose="$(tar ${tar_list_opts[@]+"${tar_list_opts[@]}"} -tvzf "${bundle_path}" 2>"${tar_tv_err}")"; then
+    rm -f "${tar_tv_err}" 2>/dev/null || true
+    die "bundle 归档 tar -tvzPf 检查失败：${bundle_path}"
+  fi
+  if grep -qi 'Removing leading' "${tar_tv_err}" 2>/dev/null; then
+    rm -f "${tar_tv_err}" 2>/dev/null || true
+    die "bundle 链接安全校验失败（检测到前导 / 或 .. 的越界目标）：${bundle_path}"
+  fi
+  rm -f "${tar_tv_err}" 2>/dev/null || true
+  if ! printf '%s\n' "${tar_verbose}" | awk '
+    BEGIN { bad = "" }
+    {
+      line = $0
+      sub(/\r$/, "", line)
+      if (line == "") next
+      t = substr(line, 1, 1)
+      if (t == "c" || t == "b") { bad = "bundle 禁止包含设备节点：" line; exit 1 }
+      if (t == "l") {
+        idx = index(line, " -> ")
+        if (idx == 0) { bad = "bundle 异常软链条目：" line; exit 1 }
+        target = substr(line, idx + 4)
+        if (substr(target, 1, 1) == "/" || target ~ /^[A-Za-z]:/ || index(target, "\\") > 0) {
+          bad = "bundle 禁止越界软链(绝对路径)：" target; exit 1
+        }
+        n = split(target, segs, "/")
+        for (k = 1; k <= n; k++) {
+          if (segs[k] == "..") { bad = "bundle 禁止越界软链(..)：" target; exit 1 }
+        }
+      } else if (t == "h") {
+        idx = index(line, " link to ")
+        if (idx == 0) { bad = "bundle 异常硬链条目：" line; exit 1 }
+        target = substr(line, idx + 9)
+        if (substr(target, 1, 1) == "/" || target ~ /^[A-Za-z]:/ || index(target, "\\") > 0) {
+          bad = "bundle 禁止越界硬链(绝对路径)：" target; exit 1
+        }
+        n = split(target, segs, "/")
+        for (k = 1; k <= n; k++) {
+          if (segs[k] == "..") { bad = "bundle 禁止越界硬链(..)：" target; exit 1 }
+        }
+      }
+    }
+    END {
+      if (bad != "") { print bad > "/dev/stderr"; exit 1 }
+    }
+  '; then
+    die "bundle 链接安全校验失败（检测到越界软链/硬链或设备节点）：${bundle_path}"
+  fi
+
+  VERIFIED_BUNDLE_SHA="${actual_bundle_sha}"
+  VERIFIED_IMAGES_SHA="${actual_images_sha}"
+  return 0
+}
+
+resolve_release_inputs() {
+  local raw_ver="$1" rel_dir="$2" bundle_arg="$3" images_arg="$4" checksums_arg="$5"
+  [[ -n "${raw_ver}" ]] || die "缺少 --version <ver>"
+  local norm_ver="${raw_ver#v}"
+  norm_ver="${norm_ver#V}"
+  if ! [[ "${norm_ver}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]; then
+    die "无效的 --version：${raw_ver}（示例：1.5.5）"
+  fi
+  if [[ -n "${rel_dir}" ]]; then
+    if [[ -n "${bundle_arg}" || -n "${images_arg}" || -n "${checksums_arg}" ]]; then
+      die "--dir 与 --bundle/--images/--checksums 不能同时指定"
+    fi
+    [[ -d "${rel_dir}" ]] || die "发布包目录不存在：${rel_dir}"
+    RESOLVED_BUNDLE_PATH="${rel_dir}/linketic-v${norm_ver}-docker-bundle.tar.gz"
+    RESOLVED_IMAGES_PATH="${rel_dir}/linketic-v${norm_ver}-docker-images-amd64.tar.gz"
+    RESOLVED_CHECKSUMS_PATH="${rel_dir}/SHA256SUMS"
+  else
+    [[ -n "${bundle_arg}" && -n "${images_arg}" && -n "${checksums_arg}" ]] || die "请指定 --dir <dir> 或同时提供 --bundle <f> --images <f> --checksums <f>"
+    RESOLVED_BUNDLE_PATH="${bundle_arg}"
+    RESOLVED_IMAGES_PATH="${images_arg}"
+    RESOLVED_CHECKSUMS_PATH="${checksums_arg}"
+  fi
+  RESOLVED_RELEASE_VER="${norm_ver}"
+}
+
+cmd_verify_release_files() {
+  local raw_ver="" rel_dir="" bundle_arg="" images_arg="" checksums_arg=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --version)
+        [[ $# -ge 2 ]] || die "--version 需要指定版本号"
+        raw_ver="$2"; shift 2 ;;
+      --version=*) raw_ver="${1#*=}"; shift ;;
+      --dir)
+        [[ $# -ge 2 ]] || die "--dir 需要指定目录路径"
+        rel_dir="$2"; shift 2 ;;
+      --dir=*) rel_dir="${1#*=}"; shift ;;
+      --bundle)
+        [[ $# -ge 2 ]] || die "--bundle 需要指定文件路径"
+        bundle_arg="$2"; shift 2 ;;
+      --bundle=*) bundle_arg="${1#*=}"; shift ;;
+      --images)
+        [[ $# -ge 2 ]] || die "--images 需要指定文件路径"
+        images_arg="$2"; shift 2 ;;
+      --images=*) images_arg="${1#*=}"; shift ;;
+      --checksums)
+        [[ $# -ge 2 ]] || die "--checksums 需要指定 SHA256SUMS 文件路径"
+        checksums_arg="$2"; shift 2 ;;
+      --checksums=*) checksums_arg="${1#*=}"; shift ;;
+      *) die "未知 verify-release-files 参数：$1（用法：./docker-ctl.sh verify-release-files --version <ver> (--dir <dir> | --bundle <f> --images <f> --checksums <f>)）" ;;
+    esac
+  done
+  resolve_release_inputs "${raw_ver}" "${rel_dir}" "${bundle_arg}" "${images_arg}" "${checksums_arg}"
+  strict_verify_checksum_pair "${RESOLVED_RELEASE_VER}" "${RESOLVED_BUNDLE_PATH}" "${RESOLVED_IMAGES_PATH}" "${RESOLVED_CHECKSUMS_PATH}"
+  info "发布文件双项严格校验通过（version=${VERIFIED_RELEASE_VER}）"
+  info "  bundle SHA-256: ${VERIFIED_BUNDLE_SHA} (${RESOLVED_BUNDLE_PATH})"
+  info "  images SHA-256: ${VERIFIED_IMAGES_SHA} (${RESOLVED_IMAGES_PATH})"
+}
+
+_backup_managed_files() {
+  local bak_dir="$1"
+  mkdir -p "${bak_dir}"
+  local f d
+  for f in "${SCRIPT_DIR}"/docker-compose*.yml "${SCRIPT_DIR}/docker-ctl.sh" "${SCRIPT_DIR}/.env.example"; do
+    [[ -f "${f}" ]] || continue
+    cp -p "${f}" "${bak_dir}/$(basename "${f}")"
+  done
+  for d in nginx openresty; do
+    if [[ -d "${SCRIPT_DIR}/${d}" ]]; then
+      cp -a "${SCRIPT_DIR}/${d}" "${bak_dir}/${d}"
+    fi
+  done
+}
+
+_restore_managed_files() {
+  local bak_dir="$1"
+  [[ -n "${bak_dir}" && -d "${bak_dir}" ]] || return 0
+  local f base d
+  for f in "${bak_dir}"/docker-compose*.yml "${bak_dir}/.env.example"; do
+    [[ -f "${f}" ]] || continue
+    base="$(basename "${f}")"
+    install -m 0644 "${f}" "${SCRIPT_DIR}/${base}.rb-new" && mv -f "${SCRIPT_DIR}/${base}.rb-new" "${SCRIPT_DIR}/${base}" || true
+  done
+  if [[ -f "${bak_dir}/docker-ctl.sh" ]]; then
+    install -m 0755 "${bak_dir}/docker-ctl.sh" "${SCRIPT_DIR}/docker-ctl.sh.rb-new" && mv -f "${SCRIPT_DIR}/docker-ctl.sh.rb-new" "${SCRIPT_DIR}/docker-ctl.sh" || true
+  fi
+  for d in nginx openresty; do
+    if [[ -d "${bak_dir}/${d}" ]]; then
+      rm -rf "${SCRIPT_DIR}/${d}" 2>/dev/null || true
+      cp -a "${bak_dir}/${d}" "${SCRIPT_DIR}/${d}" || true
+    fi
+  done
+}
+
+_sync_proxy_dir_safe() {
+  local src_dir="$1" dst_dir="$2"
+  mkdir -p "${dst_dir}" || return 1
+  local item name rel_dst
+  for item in "${src_dir}"/*; do
+    [[ -e "${item}" ]] || continue
+    [[ -L "${item}" ]] && continue
+    name="$(basename "${item}")"
+    if [[ "${name}" == ".env" || ( "${name}" == .env.* && "${name}" != ".env.example" ) ]]; then
+      continue
+    fi
+    rel_dst="${dst_dir}/${name}"
+    if [[ -d "${item}" ]]; then
+      _sync_proxy_dir_safe "${item}" "${rel_dst}" || return 1
+    elif [[ -f "${item}" ]]; then
+      install -m 0644 "${item}" "${rel_dst}.new" && mv -f "${rel_dst}.new" "${rel_dst}" || return 1
+    fi
+  done
+}
+
+_sync_route_managed_files() {
+  local src_route="$1"
+  [[ -d "${src_route}" ]] || return 1
+  local f base d
+  for f in "${src_route}"/docker-compose*.yml; do
+    [[ -f "${f}" && ! -L "${f}" ]] || continue
+    base="$(basename "${f}")"
+    install -m 0644 "${f}" "${SCRIPT_DIR}/${base}.new" && mv -f "${SCRIPT_DIR}/${base}.new" "${SCRIPT_DIR}/${base}" || return 1
+  done
+  if [[ -f "${src_route}/docker-ctl.sh" && ! -L "${src_route}/docker-ctl.sh" ]]; then
+    install -m 0755 "${src_route}/docker-ctl.sh" "${SCRIPT_DIR}/docker-ctl.sh.new" && mv -f "${SCRIPT_DIR}/docker-ctl.sh.new" "${SCRIPT_DIR}/docker-ctl.sh" || return 1
+  fi
+  if [[ -f "${src_route}/.env.example" && ! -L "${src_route}/.env.example" ]]; then
+    install -m 0644 "${src_route}/.env.example" "${SCRIPT_DIR}/.env.example.new" && mv -f "${SCRIPT_DIR}/.env.example.new" "${SCRIPT_DIR}/.env.example" || return 1
+  fi
+  for d in nginx openresty; do
+    if [[ -d "${src_route}/${d}" && ! -L "${src_route}/${d}" ]]; then
+      _sync_proxy_dir_safe "${src_route}/${d}" "${SCRIPT_DIR}/${d}" || return 1
+    fi
+  done
+  return 0
+}
+
+_print_local_recovery_hint() {
+  local prev_image="$1" env_parent_bak="$2" db_backup_ref="$3"
+  cat >&2 <<EOF
+[docker-ctl][ERROR] 恢复与回滚指引（已自动还原 ${ENV_FILE}）：
+  - 原镜像：${prev_image:-未记录}
+  - .env 持久备份（0600）：${env_parent_bak:-未生成}
+  - 数据库备份：${db_backup_ref:-未记录}
+  - 手动恢复 .env：cp -p "${env_parent_bak}" "${ENV_FILE}" && chmod 600 "${ENV_FILE}"
+  - 回滚应用镜像：./docker-ctl.sh rollback ${prev_image:-<原镜像标签>}
+EOF
+}
+
+_cmd_upgrade_apply() {
+  local new_image="$1" prev_image="$2" env_bak="$3"
+  local restore_on_ready_fail="${4:-0}" env_parent_bak="${5:-}" db_backup_ref="${6:-}" explicit_target_ver="${7:-}"
+  local target_ver="${explicit_target_ver}"
+  if [[ -z "${target_ver}" ]]; then
+    target_ver="$(extract_expected_version "${new_image}")"
+  fi
+
+  if (( GATEWAY_MODE_NEEDS_PERSIST == 1 )); then
+    update_env_key "GATEWAY_MODE" "${EFFECTIVE_GATEWAY_MODE}"
+    info "已将 GATEWAY_MODE=${EFFECTIVE_GATEWAY_MODE} 同步写入 ${ENV_FILE}（权限 0600）"
+    GATEWAY_MODE_NEEDS_PERSIST=0
+  fi
+
+  info "更新 .env 中的 LINKETIC_IMAGE=${new_image}（已保留可恢复配置副本：${env_bak}，网关模式=${EFFECTIVE_GATEWAY_MODE}）"
+  update_env_image "${new_image}"
+  if ! dc config -q; then
+    restore_env_backup "${env_bak}"
+    if (( restore_on_ready_fail == 1 )); then
+      _print_local_recovery_hint "${prev_image}" "${env_parent_bak}" "${db_backup_ref}"
+    fi
+    die "新编排配置校验失败，已自动恢复原 .env"
+  fi
+
+  info "执行幂等初始化并平滑重建应用容器（保留所有数据卷）..."
+  if ! dc up -d init; then
+    restore_env_backup "${env_bak}"
+    printf '[docker-ctl][ERROR] 启动 init 失败；已自动还原原 %s（原镜像：%s），请排查后重试。\n' "${ENV_FILE}" "${prev_image}" >&2
+    if (( restore_on_ready_fail == 1 )); then
+      _print_local_recovery_hint "${prev_image}" "${env_parent_bak}" "${db_backup_ref}"
+    fi
+    exit 1
+  fi
+  if ! ( wait_init_ok ); then
+    restore_env_backup "${env_bak}"
+    printf '[docker-ctl][ERROR] init 未成功退出；已自动还原原 %s（原镜像：%s），请勿视为升级成功。\n' "${ENV_FILE}" "${prev_image}" >&2
+    if (( restore_on_ready_fail == 1 )); then
+      _print_local_recovery_hint "${prev_image}" "${env_parent_bak}" "${db_backup_ref}"
+    fi
+    exit 1
+  fi
+  if ! dc up -d --no-deps core-api edge-router worker analytics-worker gateway; then
+    restore_env_backup "${env_bak}"
+    printf '[docker-ctl][ERROR] 启动业务容器失败；已自动还原原 %s（原镜像：%s），必要时可执行 ./docker-ctl.sh rollback %s\n' "${ENV_FILE}" "${prev_image}" "${prev_image}" >&2
+    if (( restore_on_ready_fail == 1 )); then
+      _print_local_recovery_hint "${prev_image}" "${env_parent_bak}" "${db_backup_ref}"
+    fi
+    exit 1
+  fi
+  if ! wait_stack_ready "${target_ver}"; then
+    if (( restore_on_ready_fail == 1 )); then
+      restore_env_backup "${env_bak}"
+      printf '[docker-ctl][ERROR] 升级后健康检查或目标版本校验未通过；已自动还原原 %s（原镜像：%s）\n' "${ENV_FILE}" "${prev_image}" >&2
+      _print_local_recovery_hint "${prev_image}" "${env_parent_bak}" "${db_backup_ref}"
+    else
+      printf '[docker-ctl][ERROR] 升级后健康检查或目标版本校验未通过；原配置已保留于 %s（原镜像：%s），可执行 ./docker-ctl.sh rollback %s\n' "${env_bak}" "${prev_image}" "${prev_image}" >&2
+    fi
+    exit 1
+  fi
+  rm -f "${env_bak}"
+  info "升级成功并已通过全部健康与版本校验！如需回退可执行：./docker-ctl.sh rollback ${prev_image}"
+}
+
 cmd_upgrade() {
   local new_image="" external_backup="" expected_sha="" allow_source=""
   while [[ $# -gt 0 ]]; do
@@ -2300,9 +2763,8 @@ cmd_upgrade() {
   check_env
   resolve_gateway_mode "upgrade"
 
-  local prev_image target_ver env_bak
+  local prev_image env_bak
   prev_image="$(read_env_val LINKETIC_IMAGE)"
-  target_ver="$(extract_expected_version "${new_image}")"
 
   if [[ -n "${external_backup}" ]]; then
     info "强校验外部数据库备份归档：${external_backup}..."
@@ -2313,42 +2775,153 @@ cmd_upgrade() {
   fi
 
   env_bak="$(create_env_backup "upgrade")"
+  _cmd_upgrade_apply "${new_image}" "${prev_image}" "${env_bak}" "0"
+}
 
-  if (( GATEWAY_MODE_NEEDS_PERSIST == 1 )); then
-    update_env_key "GATEWAY_MODE" "${EFFECTIVE_GATEWAY_MODE}"
-    info "已将 GATEWAY_MODE=${EFFECTIVE_GATEWAY_MODE} 同步写入 ${ENV_FILE}（权限 0600）"
-    GATEWAY_MODE_NEEDS_PERSIST=0
+cmd_upgrade_local() {
+  local raw_ver="" rel_dir="" bundle_arg="" images_arg="" checksums_arg=""
+  local external_backup="" expected_sha="" allow_source=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --version)
+        [[ $# -ge 2 ]] || die "--version 需要指定版本号"
+        raw_ver="$2"; shift 2 ;;
+      --version=*) raw_ver="${1#*=}"; shift ;;
+      --dir)
+        [[ $# -ge 2 ]] || die "--dir 需要指定目录路径"
+        rel_dir="$2"; shift 2 ;;
+      --dir=*) rel_dir="${1#*=}"; shift ;;
+      --bundle)
+        [[ $# -ge 2 ]] || die "--bundle 需要指定文件路径"
+        bundle_arg="$2"; shift 2 ;;
+      --bundle=*) bundle_arg="${1#*=}"; shift ;;
+      --images)
+        [[ $# -ge 2 ]] || die "--images 需要指定文件路径"
+        images_arg="$2"; shift 2 ;;
+      --images=*) images_arg="${1#*=}"; shift ;;
+      --checksums)
+        [[ $# -ge 2 ]] || die "--checksums 需要指定 SHA256SUMS 文件路径"
+        checksums_arg="$2"; shift 2 ;;
+      --checksums=*) checksums_arg="${1#*=}"; shift ;;
+      --external-backup)
+        [[ $# -ge 2 ]] || die "--external-backup 需要指定已核验的 .dump 备份文件路径"
+        external_backup="${2:-}"; shift 2 ;;
+      --external-backup=*) external_backup="${1#*=}"; shift ;;
+      --sha256)
+        [[ $# -ge 2 ]] || die "--sha256 需要指定 64 位十六进制摘要"
+        expected_sha="${2:-}"; shift 2 ;;
+      --sha256=*) expected_sha="${1#*=}"; shift ;;
+      --allow-source)
+        [[ $# -ge 2 && -n "${2:-}" ]] || die "--allow-source 需要指定合法的 <host:port> 或 IPv6 <[host]:port>"
+        allow_source="${2:-}"; shift 2 ;;
+      --allow-source=*)
+        allow_source="${1#*=}"
+        [[ -n "${allow_source}" ]] || die "--allow-source 需要指定合法的 <host:port> 或 IPv6 <[host]:port>"
+        shift ;;
+      *) die "未知 upgrade-local 参数：$1（用法：./docker-ctl.sh upgrade-local --version <ver> (--dir <dir> | --bundle <f> --images <f> --checksums <f>) [--external-backup <dump>] [--sha256 <hex>] [--allow-source <host:port>]）" ;;
+    esac
+  done
+
+  # 1. 最先执行发布双文件严格校验（任何失败立即退出，绝不触碰 .env / 编排 / 镜像 / 容器）
+  resolve_release_inputs "${raw_ver}" "${rel_dir}" "${bundle_arg}" "${images_arg}" "${checksums_arg}"
+  strict_verify_checksum_pair "${RESOLVED_RELEASE_VER}" "${RESOLVED_BUNDLE_PATH}" "${RESOLVED_IMAGES_PATH}" "${RESOLVED_CHECKSUMS_PATH}"
+  local norm_ver="${VERIFIED_RELEASE_VER}"
+  local new_image="linketic/linketic:${norm_ver}"
+
+  # 2. 检查环境、网关模式并确认当前 Compose 路线
+  check_env
+  resolve_gateway_mode "upgrade"
+  local compose_base route_dir
+  compose_base="$(basename "${COMPOSE_FILE}")"
+  case "${compose_base}" in
+    *bt*) route_dir="bt" ;;
+    *1panel*) route_dir="1panel" ;;
+    *) route_dir="linux" ;;
+  esac
+  info "发布双文件校验通过（version=${norm_ver}，路线=${route_dir}，编排=${compose_base}）"
+
+  # 3. 确认当前部署目录上级存在或创建 0600 .env 持久备份
+  local parent_dir env_parent_bak ts env_bak prev_image
+  prev_image="$(read_env_val LINKETIC_IMAGE)"
+  ts="$(date -u +%Y%m%dT%H%M%SZ)"
+  parent_dir="$(dirname "${SCRIPT_DIR}")"
+  if [[ -d "${parent_dir}" && -w "${parent_dir}" ]]; then
+    env_parent_bak="${parent_dir}/.env.pre-upgrade-${norm_ver}-${ts}.bak"
+  else
+    mkdir -p "${BACKUP_DIR}"
+    chmod 700 "${BACKUP_DIR}"
+    env_parent_bak="${BACKUP_DIR}/.env.pre-upgrade-${norm_ver}-${ts}.bak"
+  fi
+  ( umask 077; cp -p "${ENV_FILE}" "${env_parent_bak}" )
+  chmod 600 "${env_parent_bak}"
+  env_bak="$(create_env_backup "upgrade")"
+  info "已创建 0600 .env 备份：${env_parent_bak}"
+
+  # 4. 数据库备份（仅执行一次，绝不重复备份）
+  local db_backup_ref=""
+  if [[ -n "${external_backup}" ]]; then
+    info "强校验外部数据库备份归档：${external_backup}..."
+    verify_backup_artifact "${external_backup}" "upgrade" "${expected_sha}" "${allow_source}"
+    db_backup_ref="${external_backup}"
+  else
+    info "升级前执行数据库备份（当前镜像：${prev_image} -> 目标镜像：${new_image}）..."
+    cmd_backup
+    db_backup_ref="${LAST_BACKUP_FILE:-${BACKUP_DIR}}"
   fi
 
-  info "更新 .env 中的 LINKETIC_IMAGE=${new_image}（已保留可恢复配置副本：${env_bak}，网关模式=${EFFECTIVE_GATEWAY_MODE}）"
-  update_env_image "${new_image}"
-  if ! dc config -q; then
+  # 5. 安全解压 bundle 至临时目录并仅同步对应路线的受管文件（绝对不覆盖 .env 与 backups/）
+  LOCAL_EXTRACT_TMP="$(mktemp -d -t lk-local-bundle-XXXXXX)"
+  MANAGED_BAK_TMP="$(mktemp -d -t lk-managed-bak-XXXXXX)"
+  if ! tar -xzf "${RESOLVED_BUNDLE_PATH}" --no-same-owner -C "${LOCAL_EXTRACT_TMP}"; then
     restore_env_backup "${env_bak}"
-    die "新编排配置校验失败，已自动恢复原 .env"
+    _print_local_recovery_hint "${prev_image}" "${env_parent_bak}" "${db_backup_ref}"
+    cleanup_local_upgrade_temps
+    die "解压 docker-bundle 失败：${RESOLVED_BUNDLE_PATH}"
   fi
+  local src_route="${LOCAL_EXTRACT_TMP}/${route_dir}"
+  if [[ ! -d "${src_route}" ]]; then
+    restore_env_backup "${env_bak}"
+    _print_local_recovery_hint "${prev_image}" "${env_parent_bak}" "${db_backup_ref}"
+    cleanup_local_upgrade_temps
+    die "docker-bundle 中缺少路线目录 ${route_dir}/"
+  fi
+  _backup_managed_files "${MANAGED_BAK_TMP}"
+  if ! _sync_route_managed_files "${src_route}"; then
+    _restore_managed_files "${MANAGED_BAK_TMP}"
+    restore_env_backup "${env_bak}"
+    _print_local_recovery_hint "${prev_image}" "${env_parent_bak}" "${db_backup_ref}"
+    cleanup_local_upgrade_temps
+    die "同步路线 ${route_dir}/ 受管文件失败，已还原原受管文件与 .env"
+  fi
+  info "已同步路线 ${route_dir}/ 受管文件（已保护现有 .env 与 backups/）"
 
-  info "执行幂等初始化并平滑重建应用容器（保留所有数据卷）..."
-  if ! dc up -d init; then
+  # 6. 加载离线镜像并验证目标镜像 cli version 精确等于目标版本
+  info "正在加载离线镜像归档：${RESOLVED_IMAGES_PATH}..."
+  if ! docker load -i "${RESOLVED_IMAGES_PATH}"; then
+    _restore_managed_files "${MANAGED_BAK_TMP}"
     restore_env_backup "${env_bak}"
-    printf '[docker-ctl][ERROR] 启动 init 失败；已自动还原原 %s（原镜像：%s），请排查后重试。\n' "${ENV_FILE}" "${prev_image}" >&2
-    exit 1
+    _print_local_recovery_hint "${prev_image}" "${env_parent_bak}" "${db_backup_ref}"
+    cleanup_local_upgrade_temps
+    die "docker load 失败，已还原原受管文件与 .env"
   fi
-  if ! ( wait_init_ok ); then
+  local ver_out="" parsed_ver=""
+  ver_out="$(MSYS_NO_PATHCONV=1 docker run --rm "${new_image}" cli version 2>/dev/null || true)"
+  parsed_ver="$(printf '%s\n' "${ver_out}" | sed -nE 's/^Linketic[[:space:]]+v?([0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?).*/\1/p' | head -n1)"
+  if [[ -z "${parsed_ver}" ]]; then
+    parsed_ver="$(printf '%s\n' "${ver_out}" | sed -nE 's/^v?([0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?)[[:space:]]*$/\1/p' | head -n1)"
+  fi
+  if [[ "${parsed_ver}" != "${norm_ver}" ]]; then
+    _restore_managed_files "${MANAGED_BAK_TMP}"
     restore_env_backup "${env_bak}"
-    printf '[docker-ctl][ERROR] init 未成功退出；已自动还原原 %s（原镜像：%s），请勿视为升级成功。\n' "${ENV_FILE}" "${prev_image}" >&2
-    exit 1
+    _print_local_recovery_hint "${prev_image}" "${env_parent_bak}" "${db_backup_ref}"
+    cleanup_local_upgrade_temps
+    die "目标镜像 ${new_image} 版本核验失败（expected=${norm_ver}，actual=${parsed_ver:-empty}），已还原原受管文件与 .env"
   fi
-  if ! dc up -d --no-deps core-api edge-router worker analytics-worker gateway; then
-    restore_env_backup "${env_bak}"
-    printf '[docker-ctl][ERROR] 启动业务容器失败；已自动还原原 %s（原镜像：%s），必要时可执行 ./docker-ctl.sh rollback %s\n' "${ENV_FILE}" "${prev_image}" "${prev_image}" >&2
-    exit 1
-  fi
-  if ! wait_stack_ready "${target_ver}"; then
-    printf '[docker-ctl][ERROR] 升级后健康检查或目标版本校验未通过；原配置已保留于 %s（原镜像：%s），可执行 ./docker-ctl.sh rollback %s\n' "${env_bak}" "${prev_image}" "${prev_image}" >&2
-    exit 1
-  fi
-  rm -f "${env_bak}"
-  info "升级成功并已通过全部健康与版本校验！如需回退可执行：./docker-ctl.sh rollback ${prev_image}"
+  info "镜像加载与版本核验通过：${new_image}（version=${parsed_ver}）"
+
+  # 7. 复用升级切换阶段（任何失败自动还原 .env 并打印恢复/回滚命令）
+  cleanup_local_upgrade_temps
+  _cmd_upgrade_apply "${new_image}" "${prev_image}" "${env_bak}" "1" "${env_parent_bak}" "${db_backup_ref}" "${norm_ver}"
 }
 
 cmd_rollback() {
@@ -2449,8 +3022,10 @@ case "${ACTION}" in
   backup) cmd_backup "$@" ;;
   check-empty-db) cmd_check_empty_db "$@" ;;
   verify-backup) cmd_verify_backup "$@" ;;
+  verify-release-files) cmd_verify_release_files "$@" ;;
   restore) cmd_restore "$@" ;;
   upgrade) cmd_upgrade "$@" ;;
+  upgrade-local) cmd_upgrade_local "$@" ;;
   rollback) cmd_rollback "$@" ;;
   release-gate) cmd_release_gate "$@" ;;
   *) die "未知命令：${ACTION}（运行 ./docker-ctl.sh help 查看全部命令）" ;;
