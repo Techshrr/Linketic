@@ -234,3 +234,23 @@ test("注释词法扫描器正确放行 URL 字符串与正则字面量", () => 
   assert.equal(findJsComments("var a=1; // bad comment\nvar b=2;").length, 1);
   assert.equal(findJsComments("var a=1; /* block */ var b=2;").length, 1);
 });
+
+test("官网构建产物使用 /linketic/ 品牌静态资源前缀且不含 /_astro/", () => {
+  const webPages = ["apps/web/dist/index.html", ...OPTIONAL_HTML_FILES];
+  for (const rel of webPages) {
+    const abs = path.join(repoRoot, rel);
+    if (rel !== "apps/web/dist/index.html" && !fs.existsSync(abs)) continue;
+    assert.equal(fs.existsSync(abs), true, `缺少构建产物 ${rel}，请先运行前端 build`);
+    const html = fs.readFileSync(abs, "utf8");
+    assert.equal(
+      html.includes("/_astro/"),
+      false,
+      `${rel} 不应再引用默认 /_astro/ 路径`,
+    );
+    assert.equal(
+      /(?:href|src)="\/linketic\//.test(html),
+      true,
+      `${rel} 应使用 /linketic/ 品牌静态资源前缀`,
+    );
+  }
+});

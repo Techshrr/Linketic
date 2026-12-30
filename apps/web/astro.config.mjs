@@ -48,6 +48,9 @@ export default defineConfig({
   site: process.env.PUBLIC_SITE_ORIGIN || "http://127.0.0.1:4321",
   output: "static",
   trailingSlash: "ignore",
+  build: {
+    assets: "linketic",
+  },
   integrations: [react()],
   server: {
     host: "127.0.0.1",
