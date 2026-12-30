@@ -201,6 +201,7 @@ func (s *Service) HandleGetGeneralSettings(w http.ResponseWriter, r *http.Reques
 		"subtitle":                 v.Subtitle,
 		"icp_number":               v.ICPNumber,
 		"public_security_beian":    v.PublicSecurityBeian,
+		"telecom_license":          v.TelecomLicense,
 		"support_email":            v.SupportEmail,
 		"abuse_email":              v.AbuseEmail,
 		"allow_registration":       v.AllowRegistration,
@@ -244,6 +245,7 @@ type updateGeneralSettingsInput struct {
 	Subtitle                string  `json:"subtitle"`
 	ICPNumber               string  `json:"icp_number"`
 	PublicSecurityBeian     string  `json:"public_security_beian"`
+	TelecomLicense          string  `json:"telecom_license"`
 	SupportEmail            string  `json:"support_email"`
 	AbuseEmail              string  `json:"abuse_email"`
 	AllowRegistration       bool    `json:"allow_registration"`
@@ -289,6 +291,7 @@ func (s *Service) HandleUpdateGeneralSettings(w http.ResponseWriter, r *http.Req
 		Subtitle:              input.Subtitle,
 		ICPNumber:             input.ICPNumber,
 		PublicSecurityBeian:   input.PublicSecurityBeian,
+		TelecomLicense:        input.TelecomLicense,
 		SupportEmail:          input.SupportEmail,
 		AbuseEmail:            input.AbuseEmail,
 		AllowRegistration:     input.AllowRegistration,

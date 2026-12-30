@@ -2,6 +2,7 @@ package staff
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -367,5 +368,146 @@ func TestInjectSEOBrandNoFlashAndIdempotency(t *testing.T) {
 	}
 	if !strings.Contains(emptyHTML, `<style data-lk-brand-noflash>`) || !strings.Contains(emptyHTML, `<script data-lk-brand-ssr>`) {
 		t.Fatalf("无自定义 Logo 时仍应注入零闪烁样式与引导脚本:\n%s", emptyHTML)
+	}
+}
+
+func extractWindowMetaJSON(t *testing.T, js string) (map[string]any, string) {
+	t.Helper()
+	const marker = ";window.__LINKETIC_META__="
+	const endMarker = `;try{localStorage.setItem("lk_brand_meta"`
+	start := strings.Index(js, marker)
+	if start < 0 {
+		t.Fatalf("引导脚本缺少 window.__LINKETIC_META__ 赋值:\n%s", js)
+	}
+	rest := js[start+len(marker):]
+	end := strings.Index(rest, endMarker)
+	if end < 0 {
+		t.Fatalf("引导脚本缺少 meta 赋值结束锚点:\n%s", js)
+	}
+	rawJSON := rest[:end]
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(rawJSON), &parsed); err != nil {
+		t.Fatalf("window.__LINKETIC_META__ JSON 解析失败: %v\nraw=%s", err, rawJSON)
+	}
+	codeOnly := js[:start+len(marker)] + "{}" + rest[end:]
+	return parsed, codeOnly
+}
+
+func TestBrandAndMetaBootstrapScriptFieldsEscapingAndCleanJS(t *testing.T) {
+	cfg := config.Config{
+		BrandName:          "星云分发",
+		ShortHost:          "go.example.com",
+		FileHost:           "dl.example.com",
+		WebOrigin:          "https://www.example.com",
+		AppOrigin:          "https://app.example.com",
+		SupportEmail:       "private-support@example.com",
+		AbuseEmail:         "private-abuse@example.com",
+		GoogleClientSecret: "super-secret-google",
+		GitHubClientSecret: "super-secret-github",
+		SMTPHost:           "smtp.secret.internal",
+		SMTPPassword:       "super-secret-smtp",
+	}
+	svc := &Service{
+		Config:   cfg,
+		Settings: settings.NewService(nil, nil, cfg),
+	}
+	ba := settings.BrandAssetsPublic{
+		LogoLightURL: "https://www.example.com/brand-assets/logo_light?v=1234",
+	}
+	meta := svc.buildMetaBootstrapPayload(context.Background(), cfg.BrandName, ba)
+	meta.ICPNumber = "京ICP备2026000001号"
+	meta.PublicSecurityBeian = "京公网安备11010502000001号"
+	meta.TelecomLicense = "京B2-20260001"
+	meta.AnnouncementEnabled = true
+	meta.AnnouncementText = "维护公告</script>\u2028第二行\u2029第三行"
+	meta.FooterConfig.TelecomLicenseURL = "https://tsm.miit.gov.cn/example"
+
+	// 1. 验证 SSR 注入路径
+	baseHTML := `<!doctype html><html lang="zh-CN"><head><title>首页</title></head><body></body></html>`
+	ssrHTML := InjectSEOAndMetaIntoHTML(baseHTML, "/", cfg.BrandName, settings.SEOValue{AllowIndexing: true}, ba, &meta, cfg.WebOrigin)
+	sStart := strings.Index(ssrHTML, `<script data-lk-brand-ssr>`)
+	sEnd := strings.Index(ssrHTML[sStart:], `</script>`)
+	if sStart < 0 || sEnd < 0 {
+		t.Fatalf("SSR HTML 缺少 data-lk-brand-ssr 脚本:\n%s", ssrHTML)
+	}
+	ssrJS := ssrHTML[sStart+len(`<script data-lk-brand-ssr>`) : sStart+sEnd]
+
+	// 2. 验证 /brand-assets/bootstrap.js 响应路径
+	router := mountPublicBrandAssetRouter(svc)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/brand-assets/bootstrap.js", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bootstrap.js 返回异常: %d", rec.Code)
+	}
+	epJS := rec.Body.String()
+
+	for _, tc := range []struct {
+		name string
+		js   string
+	}{
+		{name: "ssr", js: ssrJS},
+		{name: "endpoint", js: epJS},
+	} {
+		// 紧凑单行、无危险转义泄漏
+		if strings.ContainsAny(tc.js, "\r\n") {
+			t.Fatalf("%s 引导脚本必须为紧凑单行 JS:\n%s", tc.name, tc.js)
+		}
+		for _, forbidden := range []string{"</script>", "</", "\u2028", "\u2029"} {
+			if strings.Contains(tc.js, forbidden) {
+				t.Fatalf("%s 引导脚本未转义危险序列 %q:\n%s", tc.name, forbidden, tc.js)
+			}
+		}
+		// 严禁泄露邮箱或任何密钥
+		for _, secret := range []string{
+			"support_email",
+			"abuse_email",
+			"private-support@example.com",
+			"private-abuse@example.com",
+			"super-secret-google",
+			"super-secret-github",
+			"smtp.secret.internal",
+			"super-secret-smtp",
+		} {
+			if strings.Contains(tc.js, secret) {
+				t.Fatalf("%s 引导脚本泄露了敏感字段 %q", tc.name, secret)
+			}
+		}
+		parsed, codeOnly := extractWindowMetaJSON(t, tc.js)
+		// 将 d 的 JSON 内容也剥离后检查 JS 代码部分零开发者注释
+		dStart := strings.Index(codeOnly, "var d=")
+		dEnd := strings.Index(codeOnly, ";window.__LINKETIC_BRAND__=d;")
+		if dStart >= 0 && dEnd > dStart {
+			codeOnly = codeOnly[:dStart+len("var d=")] + "{}" + codeOnly[dEnd:]
+		}
+		for _, comment := range []string{"//", "/*", "*/"} {
+			if strings.Contains(codeOnly, comment) {
+				t.Fatalf("%s 引导脚本代码部分不应包含注释标记 %q: %s", tc.name, comment, codeOnly)
+			}
+		}
+		for _, key := range []string{
+			"brand_name", "subtitle", "short_host", "file_host", "app_origin", "web_origin",
+			"icp_number", "public_security_beian", "telecom_license",
+			"announcement_enabled", "announcement_text", "announcement_url",
+			"maintenance_mode", "maintenance_message",
+			"site_mode", "pricing_badge_text", "header_nav", "footer_config", "brand_assets",
+		} {
+			if _, ok := parsed[key]; !ok {
+				t.Fatalf("%s window.__LINKETIC_META__ 缺少字段 %q: %+v", tc.name, key, parsed)
+			}
+		}
+		if parsed["short_host"] != "go.example.com" || parsed["app_origin"] != "https://app.example.com" {
+			t.Fatalf("%s window.__LINKETIC_META__ 域名字段不符: %+v", tc.name, parsed)
+		}
+		if _, ok := parsed["header_nav"].(map[string]any); !ok {
+			t.Fatalf("%s header_nav 应为对象: %+v", tc.name, parsed["header_nav"])
+		}
+		if tc.name == "ssr" {
+			if parsed["telecom_license"] != "京B2-20260001" {
+				t.Fatalf("SSR meta telecom_license 不符: %v", parsed["telecom_license"])
+			}
+			if parsed["announcement_text"] != meta.AnnouncementText {
+				t.Fatalf("SSR meta announcement_text 转义后未能无损还原: got=%q", parsed["announcement_text"])
+			}
+		}
 	}
 }

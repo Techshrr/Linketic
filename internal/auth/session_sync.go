@@ -12,6 +12,7 @@ import (
 func (s *Service) HandleGetSession(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.ResolveSession(r.Context(), r)
 	if !ok {
+		s.setAuthHintCookie(w, false)
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"authenticated": false,
 		})
@@ -36,6 +37,7 @@ func (s *Service) HandleGetSession(w http.ResponseWriter, r *http.Request) {
 		LIMIT 1
 	`, p.UserID).Scan(&defaultWSSlug)
 
+	s.setAuthHintCookie(w, true)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"authenticated": true,
 		"user": map[string]any{

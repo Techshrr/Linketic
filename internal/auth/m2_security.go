@@ -138,7 +138,7 @@ func (s *Service) issueFullSession(ctx context.Context, w http.ResponseWriter, r
 			"time":   time.Now().UTC().Format(time.RFC3339),
 		})
 	}
-	s.setCookie(w, s.sessionCookieName(), rawSession, int(sessionAbsoluteTTL.Seconds()), true)
+	s.setCustomerSessionCookie(w, rawSession, int(sessionAbsoluteTTL.Seconds()))
 	csrf, _ := s.ensureCSRFCookie(w, r, true)
 	methods, mfa := s.loadUserAuthSummary(ctx, userID)
 	return map[string]any{
@@ -345,7 +345,7 @@ func (s *Service) HandleResetPassword(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteInternal(w, r)
 		return
 	}
-	s.setCookie(w, s.sessionCookieName(), "", -1, true)
+	s.clearCustomerSessionCookie(w)
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -479,7 +479,7 @@ func (s *Service) HandleRevokeSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if sid == p.SessionID {
-		s.setCookie(w, s.sessionCookieName(), "", -1, true)
+		s.clearCustomerSessionCookie(w)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -498,7 +498,7 @@ func (s *Service) HandleLogoutAll(w http.ResponseWriter, r *http.Request) {
 		_, err := pgtx.Exec(r.Context(), `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, p.UserID)
 		return err
 	})
-	s.setCookie(w, s.sessionCookieName(), "", -1, true)
+	s.clearCustomerSessionCookie(w)
 	s.setCookie(w, s.csrfCookieName(), "", -1, false)
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

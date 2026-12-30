@@ -62,6 +62,16 @@ func TestSiteChromeHandlersPermissionsAndDefaults(t *testing.T) {
 		if _, hasPS := body["public_security_beian"]; !hasPS {
 			t.Fatalf("响应应包含 public_security_beian: %s", rec.Body.String())
 		}
+		if _, hasTL := body["telecom_license"]; !hasTL {
+			t.Fatalf("响应应包含 telecom_license: %s", rec.Body.String())
+		}
+		footerMap, ok := body["footer"].(map[string]any)
+		if !ok {
+			t.Fatalf("响应 footer 应为对象: %s", rec.Body.String())
+		}
+		if _, hasTLU := footerMap["telecom_license_url"]; !hasTLU {
+			t.Fatalf("footer 响应应包含 telecom_license_url: %s", rec.Body.String())
+		}
 	}
 
 	// finance 无权读取导航设置
@@ -92,6 +102,45 @@ func TestSiteChromeHandlersPermissionsAndDefaults(t *testing.T) {
 	svc.HandleUpdateNavigationSettings(recBad, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/navigation", bad, pSuper, nil))
 	if recBad.Code != http.StatusBadRequest {
 		t.Fatalf("javascript: 协议应返回 400，实际=%d body=%s", recBad.Code, recBad.Body.String())
+	}
+
+	// telecom_license_url 危险协议校验与合法地址校验
+	badTL := settings.DefaultSiteChrome("Linketic")
+	badTL.Footer.TelecomLicenseURL = "javascript:alert(1)"
+	recBadTL := httptest.NewRecorder()
+	svc.HandleUpdateNavigationSettings(recBadTL, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/navigation", badTL, pSuper, nil))
+	if recBadTL.Code != http.StatusBadRequest {
+		t.Fatalf("telecom_license_url 使用 javascript: 协议应返回 400，实际=%d body=%s", recBadTL.Code, recBadTL.Body.String())
+	}
+	goodTL := settings.DefaultSiteChrome("Linketic")
+	goodTL.Footer.TelecomLicenseURL = "  https://tsm.miit.gov.cn/example  "
+	validatedTL, err := settings.ValidateSiteChrome(goodTL)
+	if err != nil {
+		t.Fatalf("合法 telecom_license_url 校验失败: %v", err)
+	}
+	if validatedTL.Footer.TelecomLicenseURL != "https://tsm.miit.gov.cn/example" {
+		t.Fatalf("telecom_license_url 应 trim，实际=%q", validatedTL.Footer.TelecomLicenseURL)
+	}
+
+	// GeneralValue.TelecomLicense 校验：超 120 字符与控制字符拒绝，正常值可 JSON 往返
+	var gv settings.GeneralValue
+	if err := json.Unmarshal([]byte(`{"brand_name":"Linketic"}`), &gv); err != nil {
+		t.Fatal(err)
+	}
+	if gv.TelecomLicense != "" {
+		t.Fatalf("旧行缺少 telecom_license 时应默认为空字符串，实际=%q", gv.TelecomLicense)
+	}
+	if _, _, err := svc.Settings.SaveGeneral(context.Background(), settings.GeneralValue{
+		BrandName:      "Linketic",
+		TelecomLicense: "京B2-2026\n0001",
+	}, nil, nil, false, false, nil); err == nil {
+		t.Fatalf("包含控制字符的 telecom_license 应被拒绝")
+	}
+	if _, _, err := svc.Settings.SaveGeneral(context.Background(), settings.GeneralValue{
+		BrandName:      "Linketic",
+		TelecomLicense: strings.Repeat("许", 121),
+	}, nil, nil, false, false, nil); err == nil {
+		t.Fatalf("超过 120 个字符的 telecom_license 应被拒绝")
 	}
 
 	// 法律默认模板：ops 无权（403），security 可读（200），非法 slug 返 404
@@ -157,11 +206,12 @@ func TestSiteChromeHandlersRoundTripDB(t *testing.T) {
 	}
 	pSuper := StaffPrincipal{StaffID: superID, Role: "super_admin", Subject: "sc-super-" + sfx, DisplayName: "导航超管"}
 
-	// 保存自定义 preview 配置
+	// 保存自定义 preview 配置（含 telecom_license_url）
 	custom := settings.DefaultSiteChrome("Linketic")
 	custom.SiteMode = "preview"
 	custom.PricingBadgeText = "内测阶段"
 	custom.Footer.EnvNote = "当前为受邀测试环境"
+	custom.Footer.TelecomLicenseURL = "https://tsm.miit.gov.cn/dxxzsp/xkz/example"
 	custom.HeaderNav.Links = []settings.NavLinkItem{{Label: "帮助", Href: "/help", Visible: true}}
 
 	recPut := httptest.NewRecorder()
@@ -175,6 +225,45 @@ func TestSiteChromeHandlersRoundTripDB(t *testing.T) {
 	}
 	if saved["site_mode"] != "preview" || saved["pricing_badge_text"] != "内测阶段" {
 		t.Fatalf("保存后读取结果不符: %+v", saved)
+	}
+	savedFooter, _ := saved["footer"].(map[string]any)
+	if savedFooter["telecom_license_url"] != custom.Footer.TelecomLicenseURL {
+		t.Fatalf("保存后 telecom_license_url 不符: %+v", savedFooter)
+	}
+
+	// 验证 telecom_license 通过 general 设置持久化并在 navigation 与 RuntimeMeta 中暴露
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM system_settings WHERE key = 'general'`)
+	})
+	recGen := httptest.NewRecorder()
+	svc.HandleUpdateGeneralSettings(recGen, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/general", map[string]any{
+		"brand_name":      "Linketic",
+		"telecom_license": "  京B2-20260001  ",
+	}, pSuper, nil))
+	if recGen.Code != http.StatusOK {
+		t.Fatalf("保存 general telecom_license 失败: %d %s", recGen.Code, recGen.Body.String())
+	}
+	var genBody map[string]any
+	if err := json.Unmarshal(recGen.Body.Bytes(), &genBody); err != nil {
+		t.Fatal(err)
+	}
+	if genBody["telecom_license"] != "京B2-20260001" {
+		t.Fatalf("general 响应 telecom_license 未按预期 trim/回读: %v", genBody["telecom_license"])
+	}
+	if gotMeta := svc.Settings.RuntimeMeta(ctx)["telecom_license"]; gotMeta != "京B2-20260001" {
+		t.Fatalf("RuntimeMeta telecom_license 不符: %v", gotMeta)
+	}
+	recNavAfterGen := httptest.NewRecorder()
+	svc.HandleGetNavigationSettings(recNavAfterGen, reqWithStaff(http.MethodGet, "/api/v1/staff/settings/navigation", nil, pSuper, nil))
+	if recNavAfterGen.Code != http.StatusOK {
+		t.Fatalf("读取 navigation 失败: %d %s", recNavAfterGen.Code, recNavAfterGen.Body.String())
+	}
+	var navAfterGen map[string]any
+	if err := json.Unmarshal(recNavAfterGen.Body.Bytes(), &navAfterGen); err != nil {
+		t.Fatal(err)
+	}
+	if navAfterGen["telecom_license"] != "京B2-20260001" {
+		t.Fatalf("navigation 响应未包含 telecom_license: %+v", navAfterGen)
 	}
 
 	// 恢复默认

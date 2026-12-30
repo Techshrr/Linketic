@@ -130,6 +130,7 @@ type GeneralValue struct {
 	Subtitle              string `json:"subtitle"`
 	ICPNumber             string `json:"icp_number"`
 	PublicSecurityBeian   string `json:"public_security_beian"`
+	TelecomLicense        string `json:"telecom_license"`
 	SupportEmail          string `json:"support_email"`
 	AbuseEmail            string `json:"abuse_email"`
 	AllowRegistration     bool   `json:"allow_registration"`
@@ -406,6 +407,7 @@ func (s *Service) LoadGeneralStrict(ctx context.Context) (GeneralValue, GeneralS
 	if strings.TrimSpace(v.BrandName) == "" {
 		v.BrandName = "Linketic"
 	}
+	v.TelecomLicense = strings.TrimSpace(v.TelecomLicense)
 	if v.MinPasswordLength < 8 || v.MinPasswordLength > 32 {
 		v.MinPasswordLength = 8
 	}
@@ -492,6 +494,11 @@ func (s *Service) SaveGeneral(ctx context.Context, v GeneralValue, googleSecret,
 	v.Subtitle = strings.TrimSpace(v.Subtitle)
 	v.ICPNumber = strings.TrimSpace(v.ICPNumber)
 	v.PublicSecurityBeian = strings.TrimSpace(v.PublicSecurityBeian)
+	telecomLicense, err := validateCleanText("增值电信业务经营许可证号", v.TelecomLicense, 120, false)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	v.TelecomLicense = telecomLicense
 	v.SupportEmail = strings.TrimSpace(v.SupportEmail)
 	v.AbuseEmail = strings.TrimSpace(v.AbuseEmail)
 	v.AnnouncementText = strings.TrimSpace(v.AnnouncementText)
@@ -540,6 +547,7 @@ func (s *Service) RuntimeMeta(ctx context.Context) map[string]any {
 		"abuse_email":             g.AbuseEmail,
 		"icp_number":              g.ICPNumber,
 		"public_security_beian":   g.PublicSecurityBeian,
+		"telecom_license":         g.TelecomLicense,
 		"site_mode":               chrome.SiteMode,
 		"pricing_badge_text":      chrome.PricingBadgeText,
 		"header_nav":              chrome.HeaderNav,
