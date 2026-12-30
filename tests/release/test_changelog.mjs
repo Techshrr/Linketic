@@ -250,6 +250,79 @@ test("validate-changelog.mjs 与 sync-changelog-release.mjs CLI 行为（含漂�
   }
 });
 
+test("sync-changelog-release.mjs --promote 正确转正候选条目并将 candidate.json 置为 idle", () => {
+  const dir = makeTempDir("linketic-changelog-promote-");
+  try {
+    const { releasesDoc, candidateDoc } = loadChangelogFiles();
+    assert.equal(candidateDoc?.status, "candidate");
+    const targetTag = candidateDoc.version;
+    const tmpReleases = path.join(dir, "releases.json");
+    const tmpCandidate = path.join(dir, "candidate.json");
+    const tmpMeta = path.join(dir, "release-meta.json");
+
+    fs.writeFileSync(tmpReleases, JSON.stringify(releasesDoc, null, 2) + "\n", "utf8");
+    fs.writeFileSync(tmpCandidate, JSON.stringify(candidateDoc, null, 2) + "\n", "utf8");
+    fs.writeFileSync(
+      tmpMeta,
+      JSON.stringify({
+        tag_name: targetTag,
+        published_at: "2026-12-30T17:15:00Z",
+        prerelease: false,
+        draft: false,
+        target_commitish: "0123456789abcdef0123456789abcdef01234567",
+      }),
+      "utf8",
+    );
+
+    const promoteRun = runNodeScript(SYNC_SCRIPT, [
+      "--tag",
+      targetTag,
+      "--promote",
+      "--releases",
+      tmpReleases,
+      "--candidate",
+      tmpCandidate,
+      "--release-json",
+      tmpMeta,
+      "--json",
+    ]);
+    assert.equal(promoteRun.status, 0, promoteRun.stderr || promoteRun.stdout);
+    const report = JSON.parse(promoteRun.stdout);
+    assert.equal(report.ok, true);
+    assert.equal(report.promoted.date, "2026-12-31");
+
+    const updatedReleases = JSON.parse(fs.readFileSync(tmpReleases, "utf8"));
+    const updatedCandidate = JSON.parse(fs.readFileSync(tmpCandidate, "utf8"));
+    assert.equal(updatedReleases.releases[0].version, targetTag);
+    assert.equal(updatedCandidate.status, "idle");
+    assert.equal(updatedCandidate.version, null);
+
+    const recheck = validateChangelogData({
+      releasesDoc: updatedReleases,
+      candidateDoc: updatedCandidate,
+      requireBaseline: true,
+      requireCandidate: false,
+    });
+    assert.equal(recheck.ok, true, recheck.errors.join("; "));
+
+    const verifyRun = runNodeScript(SYNC_SCRIPT, [
+      "--tag",
+      targetTag,
+      "--verify-release",
+      "--releases",
+      tmpReleases,
+      "--candidate",
+      tmpCandidate,
+      "--release-json",
+      tmpMeta,
+      "--json",
+    ]);
+    assert.equal(verifyRun.status, 0, verifyRun.stderr || verifyRun.stdout);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("构建产物 apps/web/dist/changelog/index.html 存在时必须完整且零泄漏", (t) => {
   if (!fs.existsSync(BUILT_CHANGELOG_HTML)) {
     t.skip("尚未构建 apps/web/dist，请先执行 pnpm --filter @linketic/web build");

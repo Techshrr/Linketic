@@ -8,11 +8,11 @@
 
 ## 本次样本
 
-- Go 依赖来自 go.mod，10 个直接、22 个间接。上游模块根目录均取得许可文本。AWS SDK 和 Smithy 随附的 NOTICE 也在索引内。Go 运行时另核实际构建工具链根目录的 LICENSE、PATENTS 及随附声明，不能用模块数量代替。
-- pnpm 锁文件共 601 个包版本。Linux x64 取样 472 个，424 个处于生产依赖图，48 个仅在开发依赖图。其余 129 个在清单标作「锁定未取样」，包括其他平台的二进制依赖。生产依赖图包含构建时工具，最终随客户端分发的模块须按当次打包结果确认。
-- 需要补证的 13 个已安装版本为 @esbuild/linux-x64 两个版本、@img/sharp-libvips-linux-x64、@img/sharp-libvips-linuxmusl-x64、@redocly/openapi-core、@tailwindcss/oxide-wasm32-wasi、boolbase、change-case、dlv、piccolore、retext、retext-latin、retext-stringify。完整版本号见 TSV。若进入交付物，核对原始包、内嵌许可、对应源仓库标签及归属后再分发。
+- Go 依赖来自 `go.mod`，10 个直接、22 个间接（与 `v1.2.7` 完全一致，零新增依赖）。上游模块根目录均取得许可文本。AWS SDK 和 Smithy 随附的 NOTICE 也在索引内。Go 运行时另核实际构建工具链根目录的 LICENSE、PATENTS 及随附声明，不能用模块数量代替。
+- `pnpm-lock.yaml` 共 601 个包版本（与 `v1.2.7` 哈希完全一致，零新增依赖）。本次 `v1.5.1` 因 `ops/docker/Dockerfile` 与 5 个工作区 `package.json` 的 `lint` 脚本调整（无锁文件变更），于 **Windows x64** 宿主机重跑 `scripts/rights-inventory.py --generate` 更新 `compliance/inventory.json` 输入哈希：本次取样 467 个（生产依赖图 420 个、开发依赖图 47 个），其余 134 个因跨平台可选依赖在当前宿主机未安装而标作「锁定未取样」。对比同一锁文件下 `v1.2.7` 在 **Linux x64** 宿主机的取样基线为 472 个（生产依赖图 424 个、开发依赖图 48 个）、129 个未取样、13 个缺独立文本。
+- 本次 Windows x64 样本中未收集到根目录独立许可文本的 11 个已安装版本为：`@esbuild/win32-x64`（`0.25.12`、`0.27.7`）、`@redocly/openapi-core`（`1.34.25`）、`@tailwindcss/oxide-wasm32-wasi`（`4.3.5`）、`boolbase`（`1.0.0`）、`change-case`（`5.4.4`）、`dlv`（`1.1.3`）、`piccolore`（`0.1.3`）、`retext`（`9.0.0`）、`retext-latin`（`4.0.0`）、`retext-stringify`（`4.0.0`）。完整版本号见 TSV；Linux x64 基线下 `@esbuild/win32-x64` ×2 对应 `@esbuild/linux-x64` ×2 另含 `@img/sharp-libvips-linux-x64` 与 `@img/sharp-libvips-linuxmusl-x64`。上述项目均属构建期/开发期工具链依赖，未进入浏览器静态产物。
 - 上述数字只适用于本次样本。新的清单生成后需同步修改本页。
-- 本批 `v1.2.7` 实编核验结论：5 个 Linux/amd64 原生二进制由 `go1.24.13`（BSD-3-Clause + `PATENTS`）编译，`go version -m` 并集 32/32 与 `compliance/components.tsv` 一致（`go list -m all` 另含 12 个仅用于测试或工具的模块，未编入生产二进制）。上述 13 个缺独立文本的 npm 版本经 `pnpm why` 与 `apps/{web,dashboard,admin}/dist` 扫描确认为纯开发或构建期工具链依赖，未进入浏览器静态产物；129 个未取样项均受平台约束，未进入 Linux/amd64 或静态产物。
+- 本批 `v1.5.1` 复核范围说明：`go.mod`、`go.sum`、`pnpm-lock.yaml` 与 `v1.2.7` 保持字节级一致；待 `v1.5.1` Linux/amd64 制品构建后逐项复核 5 个二进制的 `go version -m` 模块并集与 `compliance/components.tsv` 一致（`32/32`），并运行 `scripts/rights-inventory.py --archive` 核验原生与 Docker 编排包随附 11 份权利文件。
 
 ## 重点核对
 

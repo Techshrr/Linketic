@@ -15,11 +15,14 @@ import { execFileSync } from "node:child_process";
 import {
   DEFAULT_CANDIDATE_PATH,
   DEFAULT_RELEASES_PATH,
+  REPO_ROOT,
+  compareReleaseOrderDesc,
   loadChangelogFiles,
   parseSemver,
   readJsonFile,
   resolveChangelogHtmlPath,
   toBeijingDate,
+  validateChangelogData,
   validateChangelogHtml,
 } from "./changelog-utils.mjs";
 
@@ -32,6 +35,7 @@ function parseArgs(argv) {
     releasesPath: DEFAULT_RELEASES_PATH,
     candidatePath: DEFAULT_CANDIDATE_PATH,
     verifyRelease: false,
+    promote: false,
     releaseJsonPath: null,
     checkHtml: null,
     checkImage: null,
@@ -51,6 +55,8 @@ function parseArgs(argv) {
       opts.candidatePath = path.resolve(argv[++i]);
     } else if (arg === "--verify-release") {
       opts.verifyRelease = true;
+    } else if (arg === "--promote") {
+      opts.promote = true;
     } else if (arg === "--release-json" && argv[i + 1]) {
       opts.releaseJsonPath = path.resolve(argv[++i]);
     } else if (arg === "--check-html" && argv[i + 1]) {
@@ -63,7 +69,7 @@ function parseArgs(argv) {
       opts.json = true;
     } else if (arg === "--help" || arg === "-h") {
       console.log(
-        "用法: node scripts/sync-changelog-release.mjs --tag <vX.Y.Z> [--verify-release] [--release-json <file>] [--repo <owner/repo>] [--check-html <dir|file>] [--check-image <image:tag>] [--check-archive <tar.gz>] [--json]",
+        "用法: node scripts/sync-changelog-release.mjs --tag <vX.Y.Z> [--verify-release|--promote] [--release-json <file>] [--repo <owner/repo>] [--check-html <dir|file>] [--check-image <image:tag>] [--check-archive <tar.gz>] [--json]",
       );
       process.exit(0);
     } else {
@@ -73,16 +79,123 @@ function parseArgs(argv) {
   return opts;
 }
 
+function resolveGhBin() {
+  return process.env.GH_BIN || (process.platform === "win32" ? "gh.exe" : "gh");
+}
+
 function fetchReleaseMetadata(repo, tag, releaseJsonPath) {
   if (releaseJsonPath) {
     return readJsonFile(releaseJsonPath);
   }
+  const ghBin = resolveGhBin();
   const output = execFileSync(
-    "gh",
+    ghBin,
     ["api", `repos/${repo}/releases/tags/${tag}`],
     { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
   );
   return JSON.parse(output);
+}
+
+function resolveTagCommit(tag, releaseMeta) {
+  try {
+    const out = execFileSync("git", ["-C", REPO_ROOT, "rev-parse", `${tag}^{commit}`], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+    if (/^[0-9a-f]{7,40}$/i.test(out)) return out;
+  } catch {
+    // 离线测试或尚未拉取标签时回退到 release 元数据中的提交哈希
+  }
+  const commitish = String(releaseMeta?.target_commitish ?? "").trim();
+  if (/^[0-9a-f]{7,40}$/i.test(commitish)) return commitish;
+  return undefined;
+}
+
+function writeJsonLF(filePath, data) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, `${JSON.stringify(data, null, 2)}\n`, "utf8");
+}
+
+function promoteCandidateToRelease({ opts, releasesDoc, candidateDoc }) {
+  const errors = [];
+  if (!opts.tag || !parseSemver(opts.tag)) {
+    errors.push(`使用 --promote 时必须传入合法 SemVer --tag: ${opts.tag ?? "(空)"}`);
+    return { ok: false, errors, promoted: null };
+  }
+  if (!candidateDoc || candidateDoc.status !== "candidate" || candidateDoc.version !== opts.tag) {
+    errors.push(
+      `candidate.json 中未找到匹配的待发布候选版本 ${opts.tag}（当前 status=${String(candidateDoc?.status)}, version=${String(candidateDoc?.version)}）`,
+    );
+    return { ok: false, errors, promoted: null };
+  }
+  let releaseMeta;
+  try {
+    releaseMeta = fetchReleaseMetadata(opts.repo, opts.tag, opts.releaseJsonPath);
+  } catch (err) {
+    errors.push(`读取 GitHub Release 元数据失败：${err instanceof Error ? err.message : String(err)}`);
+    return { ok: false, errors, promoted: null };
+  }
+  if (!releaseMeta || typeof releaseMeta !== "object") {
+    errors.push("Release 元数据为空或不是有效 JSON 对象");
+    return { ok: false, errors, promoted: null };
+  }
+  if (releaseMeta.draft === true) {
+    errors.push(`GitHub Release ${opts.tag} 仍处于草稿状态 (draft=true)，禁止写入正式历史`);
+    return { ok: false, errors, promoted: null };
+  }
+  const actualTag = String(releaseMeta.tag_name ?? releaseMeta.tagName ?? "").trim();
+  if (actualTag !== opts.tag) {
+    errors.push(`Release 标签不一致：预期 ${opts.tag}，实际 ${actualTag || "(空)"}`);
+    return { ok: false, errors, promoted: null };
+  }
+  const rawPublishedAt = String(releaseMeta.published_at ?? releaseMeta.publishedAt ?? "").trim();
+  const normalizedPublishedAt = normalizeIsoSecond(rawPublishedAt);
+  if (!rawPublishedAt || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(normalizedPublishedAt)) {
+    errors.push(`Release ${opts.tag} 缺少合法的 published_at: ${rawPublishedAt || "(空)"}`);
+    return { ok: false, errors, promoted: null };
+  }
+  const isPrerelease = Boolean(releaseMeta.prerelease ?? releaseMeta.isPrerelease);
+  const channel = isPrerelease ? "预发布" : "正式版";
+  const bjtDate = toBeijingDate(normalizedPublishedAt);
+  const tagCommit = resolveTagCommit(opts.tag, releaseMeta);
+
+  const promotedEntry = {
+    version: opts.tag,
+    published_at: normalizedPublishedAt,
+    date: bjtDate,
+    channel,
+    prerelease: isPrerelease,
+    title: candidateDoc.title,
+    changes: candidateDoc.changes,
+    source_ref: `/changelog/#${opts.tag}`,
+    ...(tagCommit ? { tag_commit: tagCommit } : {}),
+  };
+
+  const nextReleases = [...(Array.isArray(releasesDoc?.releases) ? releasesDoc.releases : []), promotedEntry]
+    .sort(compareReleaseOrderDesc);
+  const nextReleasesDoc = {
+    ...releasesDoc,
+    releases: nextReleases,
+  };
+  const idleCandidateDoc = {
+    schema_version: 1,
+    status: "idle",
+    version: null,
+  };
+
+  const validation = validateChangelogData({
+    releasesDoc: nextReleasesDoc,
+    candidateDoc: idleCandidateDoc,
+    requireBaseline: true,
+    requireCandidate: false,
+  });
+  if (!validation.ok) {
+    return { ok: false, errors: validation.errors, promoted: null };
+  }
+
+  writeJsonLF(opts.releasesPath, nextReleasesDoc);
+  writeJsonLF(opts.candidatePath, idleCandidateDoc);
+  return { ok: true, errors: [], promoted: promotedEntry };
 }
 
 function normalizeIsoSecond(iso) {
@@ -172,6 +285,31 @@ function main() {
     releasesPath: opts.releasesPath,
     candidatePath: opts.candidatePath,
   });
+
+  if (opts.promote) {
+    const promotedRes = promoteCandidateToRelease({ opts, releasesDoc, candidateDoc });
+    const report = {
+      ok: promotedRes.ok,
+      tag: opts.tag,
+      repo: opts.repo,
+      mode: "promote",
+      promoted: promotedRes.promoted,
+      errors: promotedRes.errors,
+    };
+    if (opts.json) {
+      console.log(JSON.stringify(report, null, 2));
+    } else if (report.ok) {
+      console.log(
+        `已将候选版本 ${opts.tag} 正式归档至 releases.json（published_at=${promotedRes.promoted.published_at}, 北京日期=${promotedRes.promoted.date}, 渠道=${promotedRes.promoted.channel}），candidate.json 已置为 idle。`,
+      );
+    } else {
+      console.error("更新日志候选转正失败：");
+      for (const err of promotedRes.errors) console.error(`  - ${err}`);
+    }
+    process.exitCode = report.ok ? 0 : 1;
+    return;
+  }
+
   const releases = Array.isArray(releasesDoc?.releases) ? releasesDoc.releases : [];
 
   const errors = [];

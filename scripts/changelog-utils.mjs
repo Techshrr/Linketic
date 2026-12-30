@@ -375,6 +375,16 @@ export function validateChangelogData({
     }
   } else if (typeof candidateDoc !== "object") {
     errors.push("candidate.json 根节点必须为对象");
+  } else if (candidateDoc.status === "idle") {
+    if (candidateDoc.schema_version !== 1) {
+      errors.push(`candidate.json schema_version 必须为 1，实际为 ${String(candidateDoc.schema_version)}`);
+    }
+    if (candidateDoc.version !== null && candidateDoc.version !== undefined) {
+      errors.push(`candidate.json 处于 idle 状态时 version 必须为 null，实际为 "${String(candidateDoc.version)}"`);
+    }
+    if (requireCandidate) {
+      errors.push("当前 candidate.json 为 idle 状态，缺少待发布候选版本");
+    }
   } else {
     if (candidateDoc.schema_version !== 1) {
       errors.push(`candidate.json schema_version 必须为 1，实际为 ${String(candidateDoc.schema_version)}`);

@@ -1,5 +1,17 @@
 # 实施进度
 
+## 2026-12-30 · v1.5.1 R2 工程门禁修复、官网精修与更新日志重构（分支 `fix/v1.5.1-r2-engineering-and-web-polish`，Schema `v15`）
+
+基于 `main`（`eeeaad7753da1ff0e404fd97de15da0d34a0cd4d`，Tag `v1.5.0`），`VERSION=1.5.1`，PostgreSQL `ExpectedSchema=15`（无新增数据库迁移，零新增 Go/npm 依赖；`v1.5.0 / v1.4.0 / v1.3.3 / v1.3.2 → v1.5.1` 可保留数据平滑升级）。
+
+- **Docker 发布门禁修复（Item 1）**：`cmd/linketic-cli/release_gate.go` 新增 `--deploy-mode docker|native`（支持从 `manifest.json` 自动识别，保持 `--json` stdout 纯合法 JSON 与 stderr 错误分离）；`ops/docker/Dockerfile` 拷贝 `product/plans.json` 并生成真实 `/app/manifest.json`；`ops/docker/base/docker-ctl.sh` 与 `scripts/build-docker-bundle.mjs` 补齐宿主机/容器职责分离与镜像冒烟门禁；同步更新相关站长文档。
+- **官网跨标签页会话同步（Item 2）**：`apps/web/src/lib/session.ts` 重构为按 `appOrigin` 统一状态机，新增 `force` 穿透缓存、`reqSeq` 单调防覆盖、5xx/网络异常不固化访客状态、`250ms` 合并 `visibilitychange`/`focus`/`pageshow`/跨页脉冲刷新；联动 `BaseLayout.astro`、`HomeGoogleOneTap.tsx` 与 `SiteHeader.tsx`。
+- **MFA 提醒按账号隔离（Item 3）**：新增 `apps/dashboard/src/lib/mfaNudge.ts` 按稳定 `user.id` 隔离键 `lk_mfa_nudge_dismissed_until:v2:${userId}`，忽略旧全局键并提供内存 `Map` 回退；接入 `DashboardShell.tsx`。
+- **真实零依赖前端 AST Lint（Item 4）**：新增 `scripts/frontend-lint.mjs`（复用既有 `typescript@5.9.3` 与 `@astrojs/compiler@2.13.1`），替换全部 5 个工作区占位 `lint` 脚本，接入突变回归测试 `tests/release/test_frontend_lint.mjs` 与 CI。
+- **更新日志历史恢复、分类与发版核验（Item 5）**：建立 `product/changelog/{releases,candidate}.json`（完整恢复 `v1.1.1`–`v1.5.0` 全部 23 个真实版本 / 66 条记录，去除幽灵 `v1.2.8`/`v1.0.0`，无 GitHub 仓库外链），新增 `scripts/{changelog-utils,validate-changelog,sync-changelog-release}.mjs`（含 `--verify-release` 与 `--promote` 候选转正）及 `tests/release/test_changelog.mjs`，重写 `changelog.astro` / `changelog.css`（分类筛选、关键词搜索、SVG 里程碑、无 JS 完整可读），接入 CI 与原生/Docker 发行构建门禁。
+- **官网七页精修与定价页年付对齐（Item 6 & Item 7）**：`site.css` 启用 CSS Subgrid 修复定价页人民币年付按钮 `8px` 高低差至 `0.00px` 误差；全部 16 处裸 `max-width: XXch` 替换为 `min(100%, XXrem)`；优化 `[data-lk-reveal]` 防止首屏/快速滚动出现 `opacity: 0` 空白带；修复 `DynamicLinkDemo` QR 固定编码演示短链；重构产品/方案/开发者/帮助/定价/首页首屏与交互演示（新增 `ProductHeroDemo.tsx`、`DeveloperApiShowcase.tsx`、`TeamHandoverDemo.tsx`、`HelpSearch.tsx`）。
+- **手册、合规清单与待执行验收**：21/21 份 `docs/operator/*.md` 已通过 `build-operator-manual.mjs --sync-docs` 同步至 `V1.5.1 / Schema v15`（手册测试 `10/10 PASS`）；因 `Dockerfile` 与 5 个工作区 `package.json` 变动已于 Windows x64 重生 `compliance/`（锁文件零变更），同步更新 `THIRD-PARTY-NOTICES.md`；候选独立四层验收与发布结果将于完成后回填本节。
+
 ## 2026-12-30 · v1.5.0 全宽认证页眉、官网 Google One Tap、全站代码高亮、智能二次核验与十大节日/动效重塑（分支 `feat/v1.5.0-ux-motion-festivals-auth-overhaul`，Schema `v15`）
 
 基于 `main`（`ef5f7f65aa19637deb4a04ed11d750c51bd6a916`，Tag `v1.4.0`），`VERSION=1.5.0`，PostgreSQL `ExpectedSchema=15`（无新增数据库迁移，`v1.4.0 / v1.3.3 / v1.3.2 → v1.5.0` 可保留数据平滑升级）。
