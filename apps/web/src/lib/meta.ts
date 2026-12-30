@@ -45,6 +45,29 @@ export interface FooterQrCodeItem {
   subtitle?: string;
 }
 
+export type FooterSocialPlatform =
+  | "github"
+  | "x"
+  | "wechat"
+  | "xiaohongshu"
+  | "bilibili"
+  | "zhihu"
+  | "weibo"
+  | "youtube"
+  | "linkedin"
+  | "telegram"
+  | "discord"
+  | "website";
+
+export interface FooterSocialLink {
+  platform: FooterSocialPlatform;
+  label: string;
+  url: string;
+  visible?: boolean;
+  show_in_footer?: boolean;
+  show_in_mail?: boolean;
+}
+
 export interface FooterConfig {
   tagline?: string;
   show_status_badge?: boolean;
@@ -57,6 +80,8 @@ export interface FooterConfig {
   columns?: FooterColumn[];
   legal_links?: FooterLink[];
   qr_codes?: FooterQrCodeItem[];
+  show_social_in_mail?: boolean;
+  social_links?: FooterSocialLink[];
 }
 
 export interface SiteChromeConfig {
