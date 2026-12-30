@@ -945,14 +945,14 @@ func TestV155DBHandlersEndToEnd(t *testing.T) {
 
 	// 验证审计日志不含令牌且记录了 verify_package
 	var leaked int
-	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM audit_log WHERE actor_id = $1 AND metadata::text LIKE '%' || $2 || '%'`, superID, ghTok).Scan(&leaked); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM audit_log WHERE actor_id = $1 AND facts::text LIKE '%' || $2 || '%'`, superID, ghTok).Scan(&leaked); err != nil {
 		t.Fatal(err)
 	}
 	if leaked != 0 {
 		t.Fatalf("audit_log 中检测到明文令牌泄漏！")
 	}
 	var verifyAuditCnt int
-	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM audit_log WHERE actor_id = $1 AND action = 'staff.upgrade_package_verified'`, superID).Scan(&verifyAuditCnt); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM audit_log WHERE actor_id = $1 AND event = 'staff.upgrade_package_verified'`, superID).Scan(&verifyAuditCnt); err != nil {
 		t.Fatal(err)
 	}
 	if verifyAuditCnt != 1 {
