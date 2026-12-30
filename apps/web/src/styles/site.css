@@ -2779,6 +2779,8 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
 .micro-demo {
   position: relative;
   z-index: 1;
+  min-width: 0;
+  max-width: 100%;
   border: 1px solid var(--line-strong);
   border-radius: 14px;
   background: var(--surface);
@@ -2837,11 +2839,13 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
 
 @media (max-width: 519px) {
   .micro-route-flow {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 8px;
   }
   .micro-route-track {
     min-height: 28px;
+    min-width: 0;
+    overflow: hidden;
   }
 }
 
@@ -3262,12 +3266,13 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
 
 @media (max-width: 519px) {
   .micro-demo-split {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
 .micro-demo-rows {
   padding: var(--s5);
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -3282,6 +3287,7 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
   align-items: center;
   justify-content: space-between;
   gap: var(--s3);
+  min-width: 0;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--line);
   font-size: 13px;
@@ -8227,7 +8233,7 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
 
 @media (max-width: 959px) {
   .dub-showcase-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 24px;
   }
 }
@@ -8235,12 +8241,15 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
 .dub-showcase-nav {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
   border-top: 1px solid var(--line);
 }
 
 .dub-showcase-tab {
   position: relative;
   width: 100%;
+  min-width: 0;
   padding: 20px 20px 20px 22px;
   border: 0;
   border-bottom: 1px solid var(--line);
@@ -8330,6 +8339,7 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
   font-size: 13.5px;
   line-height: 1.5;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 .dub-showcase-tab-expand {
@@ -8354,6 +8364,7 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
   font-size: 13.5px;
   line-height: 1.68;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 .dub-showcase-points {
@@ -8376,6 +8387,8 @@ html[data-theme="light"] .lk-theme-toggle .lk-theme-icon-moon {
 .dub-showcase-stage {
   position: sticky;
   top: calc(var(--topbar-offset, 60px) + 28px);
+  min-width: 0;
+  max-width: 100%;
 }
 
 @media (max-width: 959px) {
