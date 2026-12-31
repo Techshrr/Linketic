@@ -21,26 +21,17 @@ import { formatRoleLabel } from "../lib/resourceStatus";
 import { formatRegionZh, type PublicMeta } from "../lib/meta";
 import {
   THEME_POLICY_EVENT,
-  applyResolvedTheme,
-  clearExplicitThemePref,
-  getSystemPrefersDark,
-  readExplicitThemePref,
   readSiteAppearance,
-  resolveEffectiveTheme,
   type SiteAppearancePolicy,
 } from "../lib/themeBridge";
 
-/** 站点主题切换控制：锁定时隐藏入口且不删除偏好；解锁且有显式偏好时提供「恢复站点默认」 */
+/** 站点主题切换控制：锁定时隐藏入口且不删除偏好，不再渲染冗余重置按钮 */
 export function SiteThemeControl() {
   const { meta } = useAuth();
   const [policy, setPolicy] = useState<SiteAppearancePolicy>(() => readSiteAppearance());
-  const [hasExplicitPref, setHasExplicitPref] = useState<boolean>(
-    () => readExplicitThemePref() !== null,
-  );
 
   useEffect(() => {
     setPolicy(readSiteAppearance());
-    setHasExplicitPref(readExplicitThemePref() !== null);
   }, [meta]);
 
   useEffect(() => {
@@ -51,30 +42,11 @@ export function SiteThemeControl() {
       } else {
         setPolicy(readSiteAppearance());
       }
-      setHasExplicitPref(readExplicitThemePref() !== null);
-    };
-
-    const onThemeChange = (event: Event) => {
-      const detail = (
-        event as CustomEvent<{ theme?: unknown; source?: unknown; pref?: unknown }>
-      ).detail;
-      if (detail?.source === "reset" || detail?.pref === null) {
-        setHasExplicitPref(false);
-        return;
-      }
-      if (detail?.source === "system" || detail?.source === "policy") {
-        return;
-      }
-      if (detail?.theme === "light" || detail?.theme === "dark") {
-        setHasExplicitPref(true);
-      }
     };
 
     window.addEventListener(THEME_POLICY_EVENT, onPolicyChange);
-    window.addEventListener("lk-theme-change", onThemeChange);
     return () => {
       window.removeEventListener(THEME_POLICY_EVENT, onPolicyChange);
-      window.removeEventListener("lk-theme-change", onThemeChange);
     };
   }, []);
 
@@ -82,35 +54,7 @@ export function SiteThemeControl() {
     return null;
   }
 
-  const handleResetToSiteDefault = () => {
-    clearExplicitThemePref();
-    const effective = resolveEffectiveTheme(policy, null, getSystemPrefersDark());
-    applyResolvedTheme(effective);
-    setHasExplicitPref(false);
-    window.dispatchEvent(
-      new CustomEvent("lk-theme-change", {
-        detail: { theme: effective, source: "reset", pref: null },
-      }),
-    );
-  };
-
-  return (
-    <div className="inline-flex shrink-0 items-center gap-1">
-      <ThemeToggle sitePolicy={policy} showReset={false} />
-      {hasExplicitPref ? (
-        <button
-          type="button"
-          className="lk-theme-reset-btn"
-          onClick={handleResetToSiteDefault}
-          aria-label="恢复站点默认"
-          title="清除手动主题偏好，恢复跟随站点默认设置"
-        >
-          <span className="lk-theme-reset-label-full">恢复站点默认</span>
-          <span className="lk-theme-reset-label-short">重置</span>
-        </button>
-      ) : null}
-    </div>
-  );
+  return <ThemeToggle sitePolicy={policy} showReset={false} />;
 }
 
 /** 全站公告横幅与维护模式通知条（控制台与认证页共用） */

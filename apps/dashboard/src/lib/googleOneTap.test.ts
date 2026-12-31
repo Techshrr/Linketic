@@ -162,7 +162,7 @@ test("事务生命周期: 未消费且 <=4 分钟可复用，消费或过期后�
   assert.equal(getReusableOneTapTransaction("cid-1", now + 1000), null);
 });
 
-test("shouldSuppressFromPromptMoment: 排除 credential_returned 与 auto_cancel", () => {
+test("shouldSuppressFromPromptMoment: 恒返回 false，杜绝关闭/跳过导致跨子域自锁", () => {
   assert.equal(
     shouldSuppressFromPromptMoment({
       isDismissedMoment: () => true,
@@ -175,7 +175,7 @@ test("shouldSuppressFromPromptMoment: 排除 credential_returned 与 auto_cancel
       isDismissedMoment: () => true,
       getDismissedReason: () => "cancel_called",
     }),
-    true,
+    false,
   );
   assert.equal(
     shouldSuppressFromPromptMoment({
@@ -189,41 +189,52 @@ test("shouldSuppressFromPromptMoment: 排除 credential_returned 与 auto_cancel
       isSkippedMoment: () => true,
       getSkippedReason: () => "user_cancel",
     }),
-    true,
+    false,
   );
 });
 
-test("lk_onetap_suppress Cookie: 域规则、Max-Age=600 与零 PII 仅原因", () => {
+test("lk_onetap_suppress Cookie: 仅认可 logout/handoff，检测到旧 dismiss 自动清理", () => {
   assert.equal(resolveSharedCookieDomain("127.0.0.1"), "");
   assert.equal(resolveSharedCookieDomain("localhost"), "");
   assert.equal(resolveSharedCookieDomain("::1"), "");
   assert.equal(resolveSharedCookieDomain("app.linketic.com"), ".linketic.com");
   assert.equal(resolveSharedCookieDomain("console.example.co.uk"), ".example.co.uk");
 
-  const written: string[] = [];
+  let jar = "lk_onetap_suppress=dismiss; foo=bar";
+  const writes: string[] = [];
   const prevDoc = (globalThis as { document?: unknown }).document;
   (globalThis as { document?: unknown }).document = {
     get cookie() {
-      return written.join("; ");
+      return jar;
     },
     set cookie(val: string) {
-      written.push(val);
+      writes.push(val);
+      if (val.includes("Max-Age=0")) {
+        jar = "foo=bar";
+      } else {
+        jar = val;
+      }
     },
   };
   try {
-    writeOneTapSuppressCookie("dismiss", { hostname: "app.linketic.com" });
-    assert.equal(written.length, 1);
-    assert.match(written[0]!, /^lk_onetap_suppress=dismiss; Path=\/; Max-Age=600; SameSite=Lax; Domain=\.linketic\.com$/);
-    assert.equal(readOneTapSuppressReason(written[0]), "dismiss");
+    assert.equal(readOneTapSuppressReason("lk_onetap_suppress=dismiss"), null);
+    assert.equal(readOneTapSuppressReason(), null);
+    assert.ok(writes.some((w) => w.startsWith("lk_onetap_suppress=; Path=/; Max-Age=0")));
+
+    writes.length = 0;
+    writeOneTapSuppressCookie("handoff", { hostname: "app.linketic.com" });
+    assert.match(writes[0]!, /^lk_onetap_suppress=handoff; Path=\/; Max-Age=600; SameSite=Lax; Domain=\.linketic\.com$/);
+    assert.equal(readOneTapSuppressReason(writes[0]), "handoff");
 
     writeOneTapSuppressCookie("logout", { hostname: "127.0.0.1" });
-    assert.match(written[1]!, /^lk_onetap_suppress=logout; Path=\/; Max-Age=600; SameSite=Lax$/);
+    assert.match(writes[1]!, /^lk_onetap_suppress=logout; Path=\/; Max-Age=600; SameSite=Lax$/);
+    assert.equal(readOneTapSuppressReason(writes[1]), "logout");
   } finally {
     (globalThis as { document?: unknown }).document = prevDoc;
   }
 });
 
-test("initializeGoogleIdOnce: 单文档仅 initialize 一次，强制 auto_select=false 并路由最新回调", () => {
+test("initializeGoogleIdOnce: 相同 nonce 复用，新 nonce 安全重初始化，透传 prompt_parent_id 且默认不点外关闭", () => {
   resetGoogleIdInitGuardForTest();
   let initCalls = 0;
   let capturedInitCfg: GisModule.GoogleGisInitConfig | null = null;
@@ -248,17 +259,31 @@ test("initializeGoogleIdOnce: 单文档仅 initialize 一次，强制 auto_selec
     const first = initializeGoogleIdOnce({
       clientId: "cid-1",
       nonce: "n-1",
+      promptParentId: "lk-auth-onetap-anchor",
       callback: (r) => received.push(`first:${r.credential}`),
     });
-    const second = initializeGoogleIdOnce({
+    const sameReuse = initializeGoogleIdOnce({
       clientId: "cid-1",
-      nonce: "n-2",
-      callback: (r) => received.push(`second:${r.credential}`),
+      nonce: "n-1",
+      promptParentId: "lk-auth-onetap-anchor",
+      callback: (r) => received.push(`same:${r.credential}`),
     });
     assert.equal(first, true);
-    assert.equal(second, false);
+    assert.equal(sameReuse, false);
     assert.equal(initCalls, 1);
     assert.equal(capturedInitCfg!.auto_select, false);
+    assert.equal(capturedInitCfg!.cancel_on_tap_outside, false);
+    assert.equal(capturedInitCfg!.prompt_parent_id, "lk-auth-onetap-anchor");
+
+    const nextNonce = initializeGoogleIdOnce({
+      clientId: "cid-1",
+      nonce: "n-2",
+      promptParentId: "lk-auth-onetap-anchor",
+      callback: (r) => received.push(`second:${r.credential}`),
+    });
+    assert.equal(nextNonce, true);
+    assert.equal(initCalls, 2);
+    assert.equal(capturedInitCfg!.nonce, "n-2");
 
     capturedInitCfg!.callback({ credential: "tok-a" });
     assert.deepEqual(received, ["second:tok-a"]);

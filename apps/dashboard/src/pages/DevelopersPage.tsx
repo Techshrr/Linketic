@@ -125,21 +125,24 @@ export function DevelopersPage() {
       setMsg({ tone: "warn", text: "请至少勾选一个权限范围（默认仅只读）。" });
       return;
     }
-    setSubmitting(true);
     await runWithStepUp(async () => {
-      const expiresAt = new Date(Date.now() + Number(ttlDays) * 86400 * 1000).toISOString();
-      const issued = await issueApiKey(wid, {
-        label: label.trim(),
-        scopes: selectedScopes,
-        expires_at: expiresAt,
-      });
-      setIssuedSecret(issued.secret);
-      setLabel("");
-      setSelectedScopes(["resources.read"]);
-      await keysQuery.refetch();
-      setMsg({ tone: "ok", text: "API 密钥已生成，请立即复制保存。" });
+      setSubmitting(true);
+      try {
+        const expiresAt = new Date(Date.now() + Number(ttlDays) * 86400 * 1000).toISOString();
+        const issued = await issueApiKey(wid, {
+          label: label.trim(),
+          scopes: selectedScopes,
+          expires_at: expiresAt,
+        });
+        setIssuedSecret(issued.secret);
+        setLabel("");
+        setSelectedScopes(["resources.read"]);
+        await keysQuery.refetch();
+        setMsg({ tone: "ok", text: "API 密钥已生成，请立即复制保存。" });
+      } finally {
+        setSubmitting(false);
+      }
     });
-    setSubmitting(false);
   };
 
   const keys = keysQuery.data ?? [];

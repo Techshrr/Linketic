@@ -4,9 +4,11 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { CaptchaSubmission } from "@linketic/ui";
 import { setStaffCsrfToken, staffFetch } from "./staffClient";
 
@@ -54,10 +56,25 @@ export interface StaffAuthContextValue {
 const StaffAuthContext = createContext<StaffAuthContextValue | null>(null);
 
 export function StaffAuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
+  const prevStaffIdRef = useRef<string | null>(null);
   const [staff, setStaff] = useState<StaffProfile | null>(null);
   const [role, setRole] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [devLoginEnabled, setDevLoginEnabled] = useState(false);
+
+  const syncStaffIdentity = useCallback(
+    (nextStaff: StaffProfile | null, nextRole: string | null) => {
+      const nextId = nextStaff?.id ?? null;
+      if (prevStaffIdRef.current !== null && prevStaffIdRef.current !== nextId) {
+        queryClient.clear();
+      }
+      prevStaffIdRef.current = nextId;
+      setStaff(nextStaff);
+      setRole(nextRole);
+    },
+    [queryClient],
+  );
 
   const refreshStaff = useCallback(async () => {
     try {
@@ -65,22 +82,19 @@ export function StaffAuthProvider({ children }: { children: ReactNode }) {
       if (boot.csrf) setStaffCsrfToken(boot.csrf);
       setDevLoginEnabled(Boolean(boot.dev_login_enabled));
       if (boot.authenticated && boot.staff) {
-        setStaff(boot.staff);
-        setRole(boot.role ?? boot.staff.role ?? null);
+        syncStaffIdentity(boot.staff, boot.role ?? boot.staff.role ?? null);
         setLoading(false);
         return boot.staff;
       }
-      setStaff(null);
-      setRole(null);
+      syncStaffIdentity(null, null);
       setLoading(false);
       return null;
     } catch {
-      setStaff(null);
-      setRole(null);
+      syncStaffIdentity(null, null);
       setLoading(false);
       return null;
     }
-  }, []);
+  }, [syncStaffIdentity]);
 
   useEffect(() => {
     void refreshStaff();
@@ -105,12 +119,11 @@ export function StaffAuthProvider({ children }: { children: ReactNode }) {
         }),
       });
       if (res.csrf) setStaffCsrfToken(res.csrf);
-      setStaff(res.staff);
-      setRole(res.role ?? res.staff.role ?? null);
+      syncStaffIdentity(res.staff, res.role ?? res.staff.role ?? null);
       setLoading(false);
       return res.staff;
     },
-    [],
+    [syncStaffIdentity],
   );
 
   const devLogin = useCallback(async (selectedRole: StaffRole) => {
@@ -127,8 +140,7 @@ export function StaffAuthProvider({ children }: { children: ReactNode }) {
     if (boot.csrf) setStaffCsrfToken(boot.csrf);
     setDevLoginEnabled(Boolean(boot.dev_login_enabled));
     if (boot.authenticated && boot.staff) {
-      setStaff(boot.staff);
-      setRole(boot.role ?? boot.staff.role ?? selectedRole);
+      syncStaffIdentity(boot.staff, boot.role ?? boot.staff.role ?? selectedRole);
       setLoading(false);
       return boot.staff;
     }
@@ -138,11 +150,10 @@ export function StaffAuthProvider({ children }: { children: ReactNode }) {
       role: selectedRole,
       state: "active",
     };
-    setStaff(fallback);
-    setRole(res.role ?? selectedRole);
+    syncStaffIdentity(fallback, res.role ?? selectedRole);
     setLoading(false);
     return fallback;
-  }, []);
+  }, [syncStaffIdentity]);
 
   const logout = useCallback(async () => {
     try {
@@ -161,12 +172,12 @@ export function StaffAuthProvider({ children }: { children: ReactNode }) {
     } catch {
       setStaffCsrfToken(null);
     } finally {
-      setStaff(null);
-      setRole(null);
+      queryClient.clear();
+      syncStaffIdentity(null, null);
       setLoading(true);
       await refreshStaff();
     }
-  }, [refreshStaff]);
+  }, [queryClient, refreshStaff, syncStaffIdentity]);
 
   const value = useMemo<StaffAuthContextValue>(
     () => ({

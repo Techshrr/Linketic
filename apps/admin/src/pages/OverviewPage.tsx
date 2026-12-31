@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
+  Alert,
   Icon,
   KpiStripSkeleton,
   ListSkeleton,
@@ -233,7 +234,7 @@ function resolveHealthTone(
   if (s === "down" || s === "error" || s === "failed" || ok === false) {
     return { label: "异常", tone: "danger" };
   }
-  return { label: status || "未知", tone: "neutral" };
+  return { label: "未知状态", tone: "neutral" };
 }
 
 export function OverviewPage() {
@@ -504,6 +505,22 @@ export function OverviewPage() {
           ) : null}
         </section>
 
+        {overviewQuery.isError ? (
+          <Alert tone="danger" title="加载运营总览数据失败">
+            <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+              <span>{overviewQuery.error instanceof Error ? overviewQuery.error.message : "请检查网络或稍后重试。"}</span>
+              <button
+                type="button"
+                className="lk-btn lk-btn-secondary lk-btn-sm"
+                onClick={() => void overviewQuery.refetch()}
+                disabled={overviewQuery.isFetching}
+              >
+                {overviewQuery.isFetching ? "重试中…" : "重新加载"}
+              </button>
+            </div>
+          </Alert>
+        ) : null}
+
         {/* 连体 KPI 指标条（2 组 × 4 列） */}
         <section className="space-y-4" aria-label="核心运营指标">
           {overviewQuery.isLoading ? (
@@ -550,7 +567,7 @@ export function OverviewPage() {
                 <div className="divide-y divide-[var(--line)] border-b border-[var(--line)]">
                   {recentTickets.slice(0, 5).map((t) => {
                     const st = TICKET_STATUS_META[t.status] ?? {
-                      label: t.status,
+                      label: "未知状态",
                       tone: "neutral" as const,
                     };
                     return (
@@ -754,7 +771,11 @@ export function OverviewPage() {
                         <StatusBadge tone={st.tone} label={st.label} />
                       </div>
                       <div className="text-lg font-semibold text-[var(--fg)]">
-                        {store?.configured === false ? "未接入" : "已就绪"}
+                        {store?.configured === false
+                          ? "未接入"
+                          : st.tone === "ok"
+                            ? "已就绪"
+                            : st.label}
                       </div>
                       <div className="truncate text-[11px] text-[var(--muted)]">
                         {store?.detail || "对象存储配置检查"}

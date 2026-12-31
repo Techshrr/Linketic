@@ -51,10 +51,10 @@ export function UnsubscribePage() {
       navAction="login"
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <Link to="/login" className="text-[var(--brand)] hover:underline">
+          <Link to="/login" className="font-medium text-[var(--accent-ink)] hover:underline">
             返回登录
           </Link>
-          <Link to="/account/notifications" className="text-[var(--brand)] hover:underline">
+          <Link to="/account/notifications" className="font-medium text-[var(--accent-ink)] hover:underline">
             前往通知偏好
           </Link>
         </div>

@@ -1281,6 +1281,26 @@ export function BillingPage() {
           <div className="dash-split-stack">
             {/* 1. 当前订阅与配额（开放式水平分节，无外盒套娃） */}
             <section className="space-y-5 pb-7">
+              {billQuery.isError ? (
+                <Alert tone="danger" title="加载当前订阅与配额失败">
+                  <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                    <span>{formatApiError(billQuery.error)}</span>
+                    <Button size="sm" variant="secondary" onClick={() => void billQuery.refetch()}>
+                      重试
+                    </Button>
+                  </div>
+                </Alert>
+              ) : null}
+              {plansQuery.isError ? (
+                <Alert tone="warn" title="加载套餐报价列表失败">
+                  <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                    <span>{formatApiError(plansQuery.error)}</span>
+                    <Button size="sm" variant="secondary" onClick={() => void plansQuery.refetch()}>
+                      重试
+                    </Button>
+                  </div>
+                </Alert>
+              ) : null}
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="space-y-1">
                   <h2 className="text-base font-semibold tracking-tight text-[var(--fg)]">
@@ -1418,6 +1438,16 @@ export function BillingPage() {
               </div>
 
               <div className="dash-split-body">
+                {creditsQuery.isError ? (
+                  <Alert tone="danger" title="加载账户余额失败">
+                    <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                      <span>{formatApiError(creditsQuery.error)}</span>
+                      <Button size="sm" variant="secondary" onClick={() => void creditsQuery.refetch()}>
+                        重试
+                      </Button>
+                    </div>
+                  </Alert>
+                ) : null}
                 <div className="grid gap-4 border-b border-[var(--line)] pb-4 sm:grid-cols-2 sm:divide-x sm:divide-[var(--line)]">
                   <div className="flex items-center justify-between gap-3">
                     <div>
@@ -2102,6 +2132,17 @@ export function BillingPage() {
                   刷新列表
                 </Button>
               </div>
+
+              {invoicesQuery.isError ? (
+                <Alert tone="danger" title="加载账单与发票列表失败">
+                  <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                    <span>{formatApiError(invoicesQuery.error)}</span>
+                    <Button size="sm" variant="secondary" onClick={() => void invoicesQuery.refetch()}>
+                      重试
+                    </Button>
+                  </div>
+                </Alert>
+              ) : null}
 
               {validReceiptLink ? (
                 <div data-testid="receipt-link-box">

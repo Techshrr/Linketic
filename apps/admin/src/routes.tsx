@@ -289,8 +289,17 @@ function StaffLoginPage() {
             {serverError ? <Alert tone="danger">{serverError}</Alert> : null}
 
             {loading ? (
-              <div className="space-y-4 py-6" role="status" aria-label="正在初始化登录环境">
-                <p className="text-center text-xs text-[var(--muted)]">正在初始化登录环境…</p>
+              <div className="space-y-4" role="status" aria-label="正在初始化登录环境">
+                <span className="sr-only">正在初始化登录环境…</span>
+                <div className="space-y-1.5">
+                  <div className="h-3.5 w-16 animate-pulse rounded bg-[var(--surface-subtle)]" />
+                  <div className="h-[42px] w-full animate-pulse rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)]" />
+                </div>
+                <div className="space-y-1.5">
+                  <div className="h-3.5 w-16 animate-pulse rounded bg-[var(--surface-subtle)]" />
+                  <div className="h-[42px] w-full animate-pulse rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)]" />
+                </div>
+                <div className="h-[42px] w-full animate-pulse rounded-[var(--radius-control)] bg-[var(--surface-subtle)]" />
               </div>
             ) : (
             <form className="space-y-4" onSubmit={handlePasswordLogin} noValidate>
@@ -550,6 +559,7 @@ const resourcesRoute = createRoute({
         subtitle="审核分享资源并管理分发状态"
         endpoint="/api/v1/staff/resources"
         requiredRoles={["review", "security"]}
+        actionRoles={["review", "security"]}
         actions={[
           { value: "suspend", label: "限制 / 暂停分发", tone: "danger" },
           { value: "restore", label: "恢复分发（保留原暂停态）" },
@@ -574,6 +584,7 @@ const appealsRoute = createRoute({
         actionSuffix="/decisions"
         supportsDetail={false}
         requiredRoles={["review", "security"]}
+        actionRoles={["review", "security"]}
         actions={[
           { value: "approve", label: "批准申诉" },
           { value: "reject", label: "驳回申诉", tone: "danger" },
@@ -596,6 +607,7 @@ const domainsRoute = createRoute({
         subtitle="管理共享域名与客户自定义域名"
         endpoint="/api/v1/staff/domains"
         requiredRoles={["ops"]}
+        actionRoles={["ops"]}
         actions={[
           { value: "retry", label: "重新触发核验" },
           { value: "suspend", label: "暂停域名解析", tone: "danger" },
@@ -638,6 +650,7 @@ const mailRoute = createRoute({
         subtitle="查看邮件发送、退信与拦截记录"
         endpoint="/api/v1/staff/mail"
         requiredRoles={["support"]}
+        actionRoles={["support"]}
         actions={[
           { value: "send_verification", label: "重建验证邮件流程" },
           { value: "send_reset", label: "重建密码重置流程" },
@@ -658,6 +671,7 @@ const jobsRoute = createRoute({
         subtitle="查看后台任务进度并重试或取消"
         endpoint="/api/v1/staff/jobs"
         requiredRoles={["ops"]}
+        actionRoles={["ops"]}
         actions={[
           { value: "retry", label: "重试任务" },
           { value: "cancel", label: "取消任务", tone: "danger" },
@@ -687,6 +701,7 @@ const privacyRoute = createRoute({
         subtitle="处理数据导出、更正与注销申请"
         endpoint="/api/v1/staff/privacy"
         requiredRoles={["security"]}
+        actionRoles={["security"]}
         actions={[{ value: "complete", label: "标记已办结" }]}
         notice="个人数据导出仅查看任务进度，不提供导出包下载，也不支持手工标记完成。"
       />

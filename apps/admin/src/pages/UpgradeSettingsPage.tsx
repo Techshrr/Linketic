@@ -1776,7 +1776,7 @@ export function UpgradeSettingsPage() {
                 ) : (
                   <div className="divide-y divide-[var(--line)]">
                     {data.recent_runs.slice(0, 8).map((run) => {
-                      const meta = RUN_STATE_META[run.state] ?? { label: run.state, tone: "neutral" as const };
+                      const meta = RUN_STATE_META[run.state] ?? { label: "未知状态", tone: "neutral" as const };
                       const backup = data.available_backups.find((b) => b.run_id === run.id);
                       return (
                         <div key={run.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs">

@@ -84,7 +84,7 @@ function getDomainStatusMeta(state: DomainItem["state"]): {
     case "released":
       return { label: "已释放", tone: "neutral", icon: "info" };
     default:
-      return { label: state, tone: "neutral", icon: "info" };
+      return { label: "未知状态", tone: "neutral", icon: "info" };
   }
 }
 
@@ -244,6 +244,7 @@ export function DomainsPage() {
   }
 
   const canManage = currentWs.role === "owner" || currentWs.role === "admin";
+  const isOwner = currentWs.role === "owner";
   const allDomains = domainsQuery.data ?? [];
   const sharedDomains = allDomains.filter((d) => d.shared);
   const customDomains = allDomains.filter((d) => !d.shared);
@@ -312,28 +313,38 @@ export function DomainsPage() {
               支持 CNAME 指向目标主机，或使用根域 A 记录与 CNAME 展平（公网 IP 一致即通过校验）。
             </p>
           </div>
-          <Link
-            to="/w/$slug/billing"
-            params={{ slug: currentWs.slug }}
-            className="lk-btn lk-btn-secondary lk-btn-sm whitespace-nowrap no-underline"
-          >
-            {quotaBlockedFree || quotaExhausted ? "升级套餐解锁更多配额" : "查看配额与账单"}
-          </Link>
+          {isOwner ? (
+            <Link
+              to="/w/$slug/billing"
+              params={{ slug: currentWs.slug }}
+              className="lk-btn lk-btn-secondary lk-btn-sm whitespace-nowrap no-underline"
+            >
+              {quotaBlockedFree || quotaExhausted ? "升级套餐解锁更多配额" : "查看配额与账单"}
+            </Link>
+          ) : (
+            <span className="text-xs text-[var(--muted)]">
+              如需扩容配额，请联系空间所有者处理
+            </span>
+          )}
         </div>
 
         {quotaBlockedFree ? (
-          <Alert tone="warn" title="升级套餐以绑定专属品牌域名">
+          <Alert tone="warn" title="当前套餐不支持绑定专属品牌域名">
             <div className="mt-1 flex flex-wrap items-center justify-between gap-3">
               <span>
-                当前免费版仅支持使用下方只读公共平台域名；升级至付费套餐后即可绑定自定义短链域、文件域与个人主页域并自动签发 HTTPS 证书。
+                {isOwner
+                  ? "当前免费版仅支持使用下方只读公共平台域名；升级至付费套餐后即可绑定自定义短链域、文件域与个人主页域并自动签发 HTTPS 证书。"
+                  : "当前免费版仅支持使用下方只读公共平台域名；如需绑定自定义域名，请联系空间所有者升级套餐。"}
               </span>
-              <Link
-                to="/w/$slug/billing"
-                params={{ slug: currentWs.slug }}
-                className="lk-btn lk-btn-primary lk-btn-sm whitespace-nowrap no-underline"
-              >
-                前往套餐与账单升级
-              </Link>
+              {isOwner ? (
+                <Link
+                  to="/w/$slug/billing"
+                  params={{ slug: currentWs.slug }}
+                  className="lk-btn lk-btn-primary lk-btn-sm whitespace-nowrap no-underline"
+                >
+                  前往套餐与账单升级
+                </Link>
+              ) : null}
             </div>
           </Alert>
         ) : null}

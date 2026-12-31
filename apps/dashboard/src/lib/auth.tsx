@@ -154,12 +154,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const detail = (
         event as CustomEvent<{ theme?: unknown; source?: unknown; pref?: unknown }>
       ).detail;
-      if (
-        detail?.source === "reset" ||
-        detail?.source === "system" ||
-        detail?.source === "policy" ||
-        detail?.pref === null
-      ) {
+      // 仅在显式用户切换（source === "user"）时写入永久偏好，防止自动/策略/挂载同步误写
+      if (detail?.source !== "user") {
         return;
       }
       if (detail?.theme === "light" || detail?.theme === "dark") {

@@ -18,7 +18,7 @@ import { formatApiError } from "../lib/api";
 import { listAppeals, listNotifications, markAllNotificationsRead, markNotificationRead, submitAppeal } from "../lib/apiM2";
 import { useAuth } from "../lib/auth";
 import { formatDateTime } from "../lib/resourceStatus";
-import { formatAppealStateZh } from "../lib/meta";
+import { formatAppealStateZh, isAppealResolvedState } from "../lib/meta";
 
 const CATEGORY_ZH: Record<string, string> = {
   resource: "资源",
@@ -266,7 +266,7 @@ export function AppealsPage() {
   const items = appealsQuery.data ?? [];
   const filteredAppeals = items.filter((item) => {
     if (stateFilter === "all") return true;
-    const isResolved = item.state === "upheld" || item.state === "overturned" || item.state === "closed" || item.state === "rejected" || item.state === "approved";
+    const isResolved = isAppealResolvedState(item.state);
     return stateFilter === "resolved" ? isResolved : !isResolved;
   });
 

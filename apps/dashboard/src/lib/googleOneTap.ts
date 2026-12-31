@@ -70,7 +70,21 @@ export function resolveOneTapPages(meta: OneTapMetaLike | null | undefined): One
   return out;
 }
 
-/** 读取是否存在 One Tap 抑制 Cookie */
+/** 主动过期清理旧版 One Tap 抑制 Cookie（同时尝试共享域与当前域） */
+export function clearOneTapSuppressCookie(options?: { hostname?: string }): void {
+  if (typeof document === "undefined") return;
+  const host =
+    options?.hostname ?? (typeof window !== "undefined" ? window.location.hostname : "");
+  const domain = resolveSharedCookieDomain(host);
+  const secureAttr =
+    typeof window !== "undefined" && window.location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `${ONE_TAP_SUPPRESS_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax${secureAttr}`;
+  if (domain) {
+    document.cookie = `${ONE_TAP_SUPPRESS_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax; Domain=${domain}${secureAttr}`;
+  }
+}
+
+/** 读取是否存在有效的 One Tap 抑制 Cookie（仅认可 logout / handoff；检测到旧版 dismiss 时主动清理） */
 export function readOneTapSuppressReason(cookieString?: string): OneTapSuppressReason | null {
   const source =
     typeof cookieString === "string"
@@ -79,14 +93,20 @@ export function readOneTapSuppressReason(cookieString?: string): OneTapSuppressR
         ? document.cookie
         : "";
   if (!source) return null;
+  if (/(?:^|;\s*)lk_onetap_suppress=dismiss(?:;|$)/.test(source)) {
+    if (typeof cookieString !== "string") {
+      clearOneTapSuppressCookie();
+    }
+    return null;
+  }
   const match = source.match(
-    new RegExp(`(?:^|;\\s*)${ONE_TAP_SUPPRESS_COOKIE}=(dismiss|logout|handoff)(?:;|$)`),
+    new RegExp(`(?:^|;\\s*)${ONE_TAP_SUPPRESS_COOKIE}=(logout|handoff)(?:;|$)`),
   );
   if (!match?.[1]) return null;
   return match[1] as OneTapSuppressReason;
 }
 
-/** 写入 10 分钟同站共享抑制 Cookie（零 PII，仅非 localhost/IP 写 Domain=.xxx） */
+/** 写入 10 分钟同站共享抑制 Cookie（零 PII，仅非 localhost/IP 写 Domain=.xxx，https 下追加 Secure） */
 export function writeOneTapSuppressCookie(
   reason: OneTapSuppressReason,
   options?: { hostname?: string },
@@ -96,7 +116,9 @@ export function writeOneTapSuppressCookie(
     options?.hostname ?? (typeof window !== "undefined" ? window.location.hostname : "");
   const domain = resolveSharedCookieDomain(host);
   const domainAttr = domain ? `; Domain=${domain}` : "";
-  document.cookie = `${ONE_TAP_SUPPRESS_COOKIE}=${reason}; Path=/; Max-Age=${ONE_TAP_SUPPRESS_MAX_AGE_SECONDS}; SameSite=Lax${domainAttr}`;
+  const secureAttr =
+    typeof window !== "undefined" && window.location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `${ONE_TAP_SUPPRESS_COOKIE}=${reason}; Path=/; Max-Age=${ONE_TAP_SUPPRESS_MAX_AGE_SECONDS}; SameSite=Lax${domainAttr}${secureAttr}`;
 }
 
 /** 严格评估当前页面是否满足 Google One Tap 触发门禁 */
@@ -177,23 +199,12 @@ export function isOneTapSessionActive(generation: number): boolean {
 }
 
 /**
- * 判断 GIS prompt 通知回调是否属于“用户主动关闭或跳过”，
- * 排除 credential_returned 与 auto_cancel，避免成功或卸载误写抑制 Cookie。
+ * 不再因 GIS prompt 通知回调（关闭/忽略/未展示）写入全局抑制 Cookie，
+ * 避免用户在跨子域或切换认证页时发生 One Tap 自锁。
  */
 export function shouldSuppressFromPromptMoment(
-  notification: GooglePromptMomentNotification | null | undefined,
+  _notification: GooglePromptMomentNotification | null | undefined,
 ): boolean {
-  if (!notification) return false;
-  if (notification.isDismissedMoment?.()) {
-    const reason = notification.getDismissedReason?.() ?? "";
-    if (reason === "credential_returned") return false;
-    return true;
-  }
-  if (notification.isSkippedMoment?.()) {
-    const reason = notification.getSkippedReason?.() ?? "";
-    if (reason === "auto_cancel" || reason === "issuing_failed") return false;
-    return true;
-  }
   return false;
 }
 
