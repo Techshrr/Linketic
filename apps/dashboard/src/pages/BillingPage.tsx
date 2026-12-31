@@ -20,6 +20,13 @@ import { DashboardShell } from "../components/DashboardShell";
 import { StepUpDialog } from "../components/StepUpDialog";
 import { ApiError, fetchLegalPolicies, formatApiError } from "../lib/api";
 import {
+  classifyLegalFetchError,
+  extractRequiredLegalDocs,
+  hasLegalVersionChanged,
+  toLegalVersionSnapshot,
+  type LegalVersionSnapshot,
+} from "../lib/legal";
+import {
   cancelSubscription,
   cancelWorkspaceInvoice,
   createCheckout,
@@ -487,9 +494,25 @@ export function BillingPage() {
 
   const policiesQuery = useQuery({
     queryKey: ["public", "legal"],
-    queryFn: () => fetchLegalPolicies(),
+    queryFn: ({ signal }) => fetchLegalPolicies({ signal }),
     staleTime: 60_000,
+    retry: 1,
   });
+  const legalDocs = extractRequiredLegalDocs(policiesQuery.data);
+  const prevLegalVersionRef = useRef<LegalVersionSnapshot | null>(null);
+  const [legalVersionChanged, setLegalVersionChanged] = useState(false);
+
+  useEffect(() => {
+    const nextSnap = toLegalVersionSnapshot(policiesQuery.data);
+    if (!nextSnap) return;
+    if (hasLegalVersionChanged(prevLegalVersionRef.current, nextSnap)) {
+      setLegalVersionChanged(true);
+      setCheckoutSession(null);
+      setQrPollStatus("idle");
+      setQrPollBusy(false);
+    }
+    prevLegalVersionRef.current = nextSnap;
+  }, [policiesQuery.data]);
 
   const billQuery = useQuery({
     queryKey: [...basePrefix, "billing"],
@@ -982,12 +1005,11 @@ export function BillingPage() {
       setMsg({ tone: "info", text: "当前环境暂未开放付费结账，仅展示定价与配额参考。" });
       return;
     }
-    const policy =
-      (policiesQuery.data ?? []).find((p) => p.document === "terms") ?? policiesQuery.data?.[0];
-    if (!planId || !policy) {
-      setMsg({ tone: "warn", text: "未能加载套餐或条款版本，请刷新页面重试。" });
+    if (!planId || !legalDocs.ready || !legalDocs.terms) {
+      setMsg({ tone: "warn", text: "未能加载生效中的服务条款或隐私告知版本，请点击“重新加载协议”后重试。" });
       return;
     }
+    setLegalVersionChanged(false);
     await executeCheckoutRequest({
       wid,
       selectionKey: currentSelectionKey,
@@ -997,7 +1019,7 @@ export function BillingPage() {
       currency,
       method,
       mode,
-      policyId: policy.id,
+      policyId: legalDocs.terms.id,
       quoteMinor: estimatedAfterPromoMinor ?? currentQuoteMinor,
       useCredit: useCredit && availableCreditForCurrency > 0,
       promoSlug: activePromo?.slug,
@@ -1859,21 +1881,56 @@ export function BillingPage() {
                     </div>
                   </div>
 
+                  {policiesQuery.isLoading || policiesQuery.isFetching ? (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      className="rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] px-3 py-2 text-xs text-[var(--muted)]"
+                    >
+                      正在加载服务条款与隐私告知版本…
+                    </div>
+                  ) : null}
+
+                  {policiesQuery.isError ? (
+                    <div role="alert">
+                      <Alert tone="warn" title="暂时无法加载结账协议">
+                        <span>{classifyLegalFetchError(policiesQuery.error)}</span>
+                        <button
+                          type="button"
+                          className="ml-2 font-medium text-[var(--fg)] underline underline-offset-2"
+                          onClick={() => void policiesQuery.refetch()}
+                        >
+                          重新加载协议
+                        </button>
+                      </Alert>
+                    </div>
+                  ) : null}
+
+                  {legalVersionChanged ? (
+                    <div role="status" aria-live="polite">
+                      <Alert tone="info" title="协议版本已更新">
+                        服务条款或隐私告知已更新为最新版本，请重新核对套餐与条款后再发起结账。
+                      </Alert>
+                    </div>
+                  ) : null}
+
                   <div>
                     <Button
                       type="submit"
                       variant="primary"
                       pending={checkoutBusy}
-                      disabled={isCheckoutDisabled}
+                      disabled={isCheckoutDisabled || !legalDocs.ready}
                       loadingLabel="创建结账会话…"
                     >
                       {isCheckoutDisabled
                         ? "暂未开放结账"
-                        : useCredit && estimatedPayableAfterCredit === 0 && estimatedAfterPromoMinor !== null
-                          ? "使用账户余额立即支付"
-                          : isLiveBilling
-                            ? "前往收银台付款"
-                            : "发起测试结账"}
+                        : !legalDocs.ready
+                          ? "协议未就绪，请重新加载"
+                          : useCredit && estimatedPayableAfterCredit === 0 && estimatedAfterPromoMinor !== null
+                            ? "使用账户余额立即支付"
+                            : isLiveBilling
+                              ? "前往收银台付款"
+                              : "发起测试结账"}
                     </Button>
                   </div>
 

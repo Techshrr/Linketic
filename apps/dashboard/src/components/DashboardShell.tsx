@@ -19,6 +19,97 @@ import { listNotifications } from "../lib/apiM2";
 import { useScope } from "../lib/scope";
 import { formatRoleLabel } from "../lib/resourceStatus";
 import { formatRegionZh, type PublicMeta } from "../lib/meta";
+import {
+  THEME_POLICY_EVENT,
+  applyResolvedTheme,
+  clearExplicitThemePref,
+  getSystemPrefersDark,
+  readExplicitThemePref,
+  readSiteAppearance,
+  resolveEffectiveTheme,
+  type SiteAppearancePolicy,
+} from "../lib/themeBridge";
+
+/** 站点主题切换控制：锁定时隐藏入口且不删除偏好；解锁且有显式偏好时提供「恢复站点默认」 */
+export function SiteThemeControl() {
+  const { meta } = useAuth();
+  const [policy, setPolicy] = useState<SiteAppearancePolicy>(() => readSiteAppearance());
+  const [hasExplicitPref, setHasExplicitPref] = useState<boolean>(
+    () => readExplicitThemePref() !== null,
+  );
+
+  useEffect(() => {
+    setPolicy(readSiteAppearance());
+    setHasExplicitPref(readExplicitThemePref() !== null);
+  }, [meta]);
+
+  useEffect(() => {
+    const onPolicyChange = (event: Event) => {
+      const next = (event as CustomEvent<SiteAppearancePolicy>).detail;
+      if (next && typeof next === "object") {
+        setPolicy(next);
+      } else {
+        setPolicy(readSiteAppearance());
+      }
+      setHasExplicitPref(readExplicitThemePref() !== null);
+    };
+
+    const onThemeChange = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ theme?: unknown; source?: unknown; pref?: unknown }>
+      ).detail;
+      if (detail?.source === "reset" || detail?.pref === null) {
+        setHasExplicitPref(false);
+        return;
+      }
+      if (detail?.source === "system" || detail?.source === "policy") {
+        return;
+      }
+      if (detail?.theme === "light" || detail?.theme === "dark") {
+        setHasExplicitPref(true);
+      }
+    };
+
+    window.addEventListener(THEME_POLICY_EVENT, onPolicyChange);
+    window.addEventListener("lk-theme-change", onThemeChange);
+    return () => {
+      window.removeEventListener(THEME_POLICY_EVENT, onPolicyChange);
+      window.removeEventListener("lk-theme-change", onThemeChange);
+    };
+  }, []);
+
+  if (!policy.allow_user_theme_switch) {
+    return null;
+  }
+
+  const handleResetToSiteDefault = () => {
+    clearExplicitThemePref();
+    const effective = resolveEffectiveTheme(policy, null, getSystemPrefersDark());
+    applyResolvedTheme(effective);
+    setHasExplicitPref(false);
+    window.dispatchEvent(
+      new CustomEvent("lk-theme-change", {
+        detail: { theme: effective, source: "reset", pref: null },
+      }),
+    );
+  };
+
+  return (
+    <div className="inline-flex shrink-0 items-center gap-1">
+      <ThemeToggle />
+      {hasExplicitPref ? (
+        <button
+          type="button"
+          className="lk-btn lk-btn-ghost lk-btn-sm whitespace-nowrap text-xs text-[var(--muted)] hover:text-[var(--fg)]"
+          onClick={handleResetToSiteDefault}
+          title="清除手动主题偏好，恢复跟随站点默认设置"
+        >
+          恢复站点默认
+        </button>
+      ) : null}
+    </div>
+  );
+}
 
 /** 全站公告横幅与维护模式通知条（控制台与认证页共用） */
 export function SiteStatusBanners({ meta }: { meta?: PublicMeta | null }) {
@@ -713,7 +804,7 @@ export function DashboardShell({
                 ) : null}
               </Link>
 
-              <ThemeToggle />
+              <SiteThemeControl />
 
               {user ? (
                 <Button

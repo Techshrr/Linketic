@@ -27,6 +27,7 @@ function BrandAssetsBridge({ children }: { children: ReactNode }) {
   const hasBrandPayload = Boolean(meta && (meta.brand_name || meta.brand_assets));
   return (
     <BrandAssetsProvider
+      disableAutoFetch
       initialMeta={
         hasBrandPayload && meta
           ? {

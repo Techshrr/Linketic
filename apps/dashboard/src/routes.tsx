@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useRef, useState, type ComponentType, type FormEvent, type ReactNode } from "react";
 import {
   Link,
   Outlet,
@@ -34,6 +34,7 @@ import {
   type PageSkeletonVariant,
 } from "@linketic/ui";
 import { DashboardShell } from "./components/DashboardShell";
+import { RouteErrorFallback, isChunkLoadError } from "./components/ErrorBoundary";
 import {
   ApiError,
   checkEmailVerifyStatus,
@@ -82,37 +83,219 @@ import {
   AuthNextStepView,
   ForgotPasswordPage,
   GithubCallbackPage,
+  LegalPolicyStatusNotice,
   LoginPage,
   ResetPasswordPage,
   SocialAuthSection,
   triggerShake,
+  useGoogleOneTap,
 } from "./pages/AuthPages";
 import {
-  NotificationsPrefPage,
-  PrivacyPage,
-  ProfilePage,
-  SecurityPage,
-} from "./pages/AccountPages";
-import {
-  AcceptInvitePage,
-  AuditPage,
-  MembersPage,
-  WorkspaceSettingsPage,
-} from "./pages/WorkspacePages";
-import { AppealsPage, InboxPage } from "./pages/InboxAppealsPages";
-import { TicketsPage } from "./pages/TicketsPage";
-import { WorkspaceLinksPage, WorkspaceResourcesPage } from "./pages/WorkspaceResourcesPage";
-import { ResourceDetailPage } from "./pages/ResourceDetailPage";
-import { TrashPage } from "./pages/TrashPage";
-import { DomainsPage } from "./pages/DomainsPage";
-import { FilesPage } from "./pages/FilesPage";
-import { TextPage } from "./pages/TextPage";
-import { BioPage } from "./pages/BioPage";
-import { AnalyticsPage } from "./pages/AnalyticsPage";
-import { DevelopersPage } from "./pages/DevelopersPage";
-import { BillingPage } from "./pages/BillingPage";
-import { InvoiceDetailPage } from "./pages/InvoiceDetailPage";
-import { UnsubscribePage } from "./pages/UnsubscribePage";
+  classifyLegalFetchError,
+  extractRequiredLegalDocs,
+  hasLegalVersionChanged,
+  toLegalVersionSnapshot,
+  type LegalVersionSnapshot,
+} from "./lib/legal";
+
+const CHUNK_RETRY_STORAGE_PREFIX = "lk_chunk_retry:";
+
+/**
+ * 按需分包加载封装：首次遇到 chunk 404/旧版缓存失败时安全刷新一次，
+ * 若仍失败则交由路由 defaultErrorComponent 展示简体中文刷新重试界面。
+ */
+function lazyWithRetry<T extends ComponentType<any>>(
+  chunkKey: string,
+  loader: () => Promise<{ default: T }>,
+) {
+  return lazy(async () => {
+    const storageKey = `${CHUNK_RETRY_STORAGE_PREFIX}${chunkKey}`;
+    try {
+      const mod = await loader();
+      try {
+        window.sessionStorage.removeItem(storageKey);
+      } catch {
+        // 忽略受限存储
+      }
+      return mod;
+    } catch (err) {
+      if (isChunkLoadError(err) && typeof window !== "undefined") {
+        try {
+          const alreadyRetried = window.sessionStorage.getItem(storageKey) === "1";
+          if (!alreadyRetried) {
+            window.sessionStorage.setItem(storageKey, "1");
+            window.location.reload();
+            return new Promise<{ default: T }>(() => {
+              // 刷新过程中保持挂起，避免闪现错误页
+            });
+          }
+        } catch {
+          // 存储不可用时直接抛给错误边界，由用户手动刷新重试
+        }
+      }
+      throw err;
+    }
+  });
+}
+
+function withLazy(
+  LazyComp: ComponentType,
+  variant: PageSkeletonVariant,
+  label = "正在加载页面…",
+): () => ReactNode {
+  return function LazyRouteWrapper() {
+    return (
+      <Suspense fallback={<PageSkeleton variant={variant} label={label} />}>
+        <LazyComp />
+      </Suspense>
+    );
+  };
+}
+
+const ProfilePage = withLazy(
+  lazyWithRetry("account-profile", () =>
+    import("./pages/AccountPages").then((m) => ({ default: m.ProfilePage })),
+  ),
+  "dashboard-settings",
+);
+const SecurityPage = withLazy(
+  lazyWithRetry("account-security", () =>
+    import("./pages/AccountPages").then((m) => ({ default: m.SecurityPage })),
+  ),
+  "dashboard-settings",
+);
+const NotificationsPrefPage = withLazy(
+  lazyWithRetry("account-notifications", () =>
+    import("./pages/AccountPages").then((m) => ({ default: m.NotificationsPrefPage })),
+  ),
+  "dashboard-settings",
+);
+const PrivacyPage = withLazy(
+  lazyWithRetry("account-privacy", () =>
+    import("./pages/AccountPages").then((m) => ({ default: m.PrivacyPage })),
+  ),
+  "dashboard-settings",
+);
+const AcceptInvitePage = withLazy(
+  lazyWithRetry("accept-invite", () =>
+    import("./pages/WorkspacePages").then((m) => ({ default: m.AcceptInvitePage })),
+  ),
+  "dashboard-settings",
+);
+const AuditPage = withLazy(
+  lazyWithRetry("workspace-audit", () =>
+    import("./pages/WorkspacePages").then((m) => ({ default: m.AuditPage })),
+  ),
+  "dashboard-table",
+);
+const MembersPage = withLazy(
+  lazyWithRetry("workspace-members", () =>
+    import("./pages/WorkspacePages").then((m) => ({ default: m.MembersPage })),
+  ),
+  "dashboard-table",
+);
+const WorkspaceSettingsPage = withLazy(
+  lazyWithRetry("workspace-settings", () =>
+    import("./pages/WorkspacePages").then((m) => ({ default: m.WorkspaceSettingsPage })),
+  ),
+  "dashboard-settings",
+);
+const AppealsPage = withLazy(
+  lazyWithRetry("appeals", () =>
+    import("./pages/InboxAppealsPages").then((m) => ({ default: m.AppealsPage })),
+  ),
+  "dashboard-table",
+);
+const InboxPage = withLazy(
+  lazyWithRetry("inbox", () =>
+    import("./pages/InboxAppealsPages").then((m) => ({ default: m.InboxPage })),
+  ),
+  "dashboard-table",
+);
+const TicketsPage = withLazy(
+  lazyWithRetry("tickets", () =>
+    import("./pages/TicketsPage").then((m) => ({ default: m.TicketsPage })),
+  ),
+  "dashboard-table",
+);
+const WorkspaceLinksPage = withLazy(
+  lazyWithRetry("workspace-links", () =>
+    import("./pages/WorkspaceResourcesPage").then((m) => ({ default: m.WorkspaceLinksPage })),
+  ),
+  "dashboard-table",
+);
+const WorkspaceResourcesPage = withLazy(
+  lazyWithRetry("workspace-resources", () =>
+    import("./pages/WorkspaceResourcesPage").then((m) => ({ default: m.WorkspaceResourcesPage })),
+  ),
+  "dashboard-table",
+);
+const ResourceDetailPage = withLazy(
+  lazyWithRetry("resource-detail", () =>
+    import("./pages/ResourceDetailPage").then((m) => ({ default: m.ResourceDetailPage })),
+  ),
+  "dashboard-table",
+);
+const TrashPage = withLazy(
+  lazyWithRetry("trash", () =>
+    import("./pages/TrashPage").then((m) => ({ default: m.TrashPage })),
+  ),
+  "dashboard-table",
+);
+const DomainsPage = withLazy(
+  lazyWithRetry("domains", () =>
+    import("./pages/DomainsPage").then((m) => ({ default: m.DomainsPage })),
+  ),
+  "dashboard-table",
+);
+const FilesPage = withLazy(
+  lazyWithRetry("files", () =>
+    import("./pages/FilesPage").then((m) => ({ default: m.FilesPage })),
+  ),
+  "dashboard-table",
+);
+const TextPage = withLazy(
+  lazyWithRetry("text", () =>
+    import("./pages/TextPage").then((m) => ({ default: m.TextPage })),
+  ),
+  "dashboard-table",
+);
+const BioPage = withLazy(
+  lazyWithRetry("bio", () =>
+    import("./pages/BioPage").then((m) => ({ default: m.BioPage })),
+  ),
+  "dashboard-table",
+);
+const AnalyticsPage = withLazy(
+  lazyWithRetry("analytics", () =>
+    import("./pages/AnalyticsPage").then((m) => ({ default: m.AnalyticsPage })),
+  ),
+  "dashboard-analytics",
+);
+const DevelopersPage = withLazy(
+  lazyWithRetry("developers", () =>
+    import("./pages/DevelopersPage").then((m) => ({ default: m.DevelopersPage })),
+  ),
+  "dashboard-settings",
+);
+const BillingPage = withLazy(
+  lazyWithRetry("billing", () =>
+    import("./pages/BillingPage").then((m) => ({ default: m.BillingPage })),
+  ),
+  "dashboard-billing",
+);
+const InvoiceDetailPage = withLazy(
+  lazyWithRetry("invoice-detail", () =>
+    import("./pages/InvoiceDetailPage").then((m) => ({ default: m.InvoiceDetailPage })),
+  ),
+  "dashboard-billing",
+);
+const UnsubscribePage = withLazy(
+  lazyWithRetry("unsubscribe", () =>
+    import("./pages/UnsubscribePage").then((m) => ({ default: m.UnsubscribePage })),
+  ),
+  "dashboard-settings",
+);
 
 function resolveDashboardSkeletonVariant(pathname: string): PageSkeletonVariant {
   if (pathname === "/" || /^\/w\/[^/]+\/?$/.test(pathname)) {
@@ -852,7 +1035,13 @@ function RegisterPage() {
     if (search.plan_intent?.trim()) savePlanIntentToken(search.plan_intent.trim());
   }, [search.plan_intent]);
   const [policies, setPolicies] = useState<PolicyItem[]>([]);
+  const [policyLoading, setPolicyLoading] = useState(true);
+  const [policyAttempt, setPolicyAttempt] = useState(0);
   const [policyError, setPolicyError] = useState<string | null>(null);
+  const [policyVersionChanged, setPolicyVersionChanged] = useState(false);
+  const [registrationDisabledByServer, setRegistrationDisabledByServer] = useState(false);
+  const [oneTapBlockedByUser, setOneTapBlockedByUser] = useState(false);
+  const prevPolicyVersionRef = useRef<LegalVersionSnapshot | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -884,7 +1073,7 @@ function RegisterPage() {
   const syncingVerifiedRef = useRef(false);
   // 验证凭据只消费一次。会话暂时不可读时，下一轮只刷新会话。
   const verifiedSessionRef = useRef<{ token: string; workspaces?: WorkspaceItem[] } | null>(null);
-  const registrationClosed = meta?.allow_registration === false;
+  const registrationClosed = meta?.allow_registration === false || registrationDisabledByServer;
   const minPwLen = Math.max(8, Math.min(32, meta?.min_password_length ?? 8));
 
   const safeNext = safeNextPath(search.next);
@@ -1132,21 +1321,48 @@ function RegisterPage() {
 
   useEffect(() => {
     let cancelled = false;
+    setPolicyLoading(true);
+    setPolicyError(null);
     void (async () => {
       try {
         const list = await fetchLegalPolicies();
-        if (!cancelled) setPolicies(list);
+        if (cancelled) return;
+        const nextSnap = toLegalVersionSnapshot(list);
+        if (hasLegalVersionChanged(prevPolicyVersionRef.current, nextSnap)) {
+          setAgreeTerms(false);
+          setPolicyVersionChanged(true);
+        }
+        prevPolicyVersionRef.current = nextSnap;
+        setPolicies(list);
       } catch (err) {
-        if (!cancelled) setPolicyError(formatApiError(err));
+        if (!cancelled) setPolicyError(classifyLegalFetchError(err));
+      } finally {
+        if (!cancelled) setPolicyLoading(false);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [policyAttempt]);
 
-  const termsDoc = policies.find((p) => p.document === "terms");
-  const privacyDoc = policies.find((p) => p.document === "privacy");
+  const legalDocs = extractRequiredLegalDocs(policies);
+  const termsDoc = legalDocs.terms;
+  const privacyDoc = legalDocs.privacy;
+
+  const registerReturnPath =
+    safeNext ??
+    (planIntent ? `/register?plan_intent=${encodeURIComponent(planIntent)}` : "/");
+
+  useGoogleOneTap({
+    page: "register",
+    returnPath: registerReturnPath,
+    inBlockingFlow: Boolean(socialNextState || submitted || pendingVerify || registrationClosed),
+    userInteracted:
+      oneTapBlockedByUser || Boolean(email) || Boolean(password) || Boolean(confirmPassword),
+    submitting,
+    onResult: handleSocialResult,
+    onError: (msg) => setError(msg),
+  });
 
   const syncConfirmError = (nextPw: string, nextConfirm: string) => {
     const mismatch = Boolean(nextConfirm) && (nextConfirm.length >= nextPw.length || !nextPw.startsWith(nextConfirm)) && nextConfirm !== nextPw;
@@ -1164,6 +1380,7 @@ function RegisterPage() {
 
   const pwEval = evaluatePasswordStrength(password, minPwLen, email);
   const isRegComplete =
+    legalDocs.ready &&
     Boolean(email.trim()) &&
     pwEval.valid &&
     confirmPassword === password &&
@@ -1259,6 +1476,11 @@ function RegisterPage() {
       }
       setSubmitted(true);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 403 && err.code === "registration_disabled") {
+        setRegistrationDisabledByServer(true);
+        setError("平台当前已暂停开放新账号注册，请直接登录已有账号或稍后再试。");
+        return;
+      }
       setError(formatApiError(err));
       setCaptchaRefreshKey((k) => k + 1);
       if (err instanceof ApiError && err.fieldErrors) {
@@ -1462,12 +1684,24 @@ function RegisterPage() {
 
           {notice ? <Alert tone="info">{notice}</Alert> : null}
 
-          <form className="space-y-4" onSubmit={onSubmit} noValidate>
-          {policyError ? (
-            <Alert tone="warn" title="加载法律版本失败">
-              {policyError}
-            </Alert>
-          ) : null}
+          <form
+            className="space-y-4"
+            onSubmit={onSubmit}
+            onFocusCapture={() => setOneTapBlockedByUser(true)}
+            onInputCapture={() => setOneTapBlockedByUser(true)}
+            noValidate
+          >
+          <LegalPolicyStatusNotice
+            loading={policyLoading}
+            error={policyError}
+            versionChanged={policyVersionChanged}
+            errorTitle="暂时无法加载注册协议"
+            onRetry={() => {
+              setPolicyError(null);
+              setError(null);
+              setPolicyAttempt((count) => count + 1);
+            }}
+          />
 
           {error ? (
             <Alert tone="danger" title="无法完成注册">
@@ -1578,12 +1812,15 @@ function RegisterPage() {
                   aria-invalid={fieldErrors.terms ? true : undefined}
                   onChange={(e) => {
                     setAgreeTerms(e.target.checked);
-                    if (e.target.checked && fieldErrors.terms) {
-                      setFieldErrors((prev) => {
-                        const copy = { ...prev };
-                        delete copy.terms;
-                        return copy;
-                      });
+                    if (e.target.checked) {
+                      setPolicyVersionChanged(false);
+                      if (fieldErrors.terms) {
+                        setFieldErrors((prev) => {
+                          const copy = { ...prev };
+                          delete copy.terms;
+                          return copy;
+                        });
+                      }
                     }
                   }}
                 />
@@ -1634,23 +1871,26 @@ function RegisterPage() {
             fullWidth
             pending={submitting}
             loadingLabel="提交中…"
+            disabled={!legalDocs.ready || registrationClosed}
             data-incomplete={!isRegComplete ? "true" : undefined}
           >
             创建账号并继续
           </Button>
           </form>
 
-          <SocialAuthSection
-            mode="register"
-            returnPath={
-              safeNext ??
-              (planIntent ? `/register?plan_intent=${encodeURIComponent(planIntent)}` : "/")
-            }
-            disabled={submitting}
-            onResult={handleSocialResult}
-            onError={setError}
-            onNotice={setNotice}
-          />
+          <div onClickCapture={() => setOneTapBlockedByUser(true)}>
+            <SocialAuthSection
+              mode="register"
+              returnPath={
+                safeNext ??
+                (planIntent ? `/register?plan_intent=${encodeURIComponent(planIntent)}` : "/")
+              }
+              disabled={submitting}
+              onResult={handleSocialResult}
+              onError={setError}
+              onNotice={setNotice}
+            />
+          </div>
         </div>
       )}
     </AuthLayout>
@@ -2064,6 +2304,9 @@ const routeTree = rootRoute.addChildren([
 export const router = createRouter({
   routeTree,
   defaultPreload: "intent",
+  defaultErrorComponent: ({ error, reset }) => (
+    <RouteErrorFallback error={error} reset={reset} />
+  ),
 });
 
 declare module "@tanstack/react-router" {
