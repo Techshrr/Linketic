@@ -96,7 +96,7 @@ func TestV9OverviewAndSystemSettings(t *testing.T) {
 
 	t.Cleanup(func() {
 		bg := context.Background()
-		_, _ = pool.Exec(bg, `DELETE FROM system_settings WHERE key IN ('general','mail','payments','legal','seo','storage','domains','security','operations')`)
+		_, _ = pool.Exec(bg, `DELETE FROM system_settings WHERE key IN ('general','appearance','mail','payments','legal','seo','storage','domains','security','operations')`)
 		_, _ = pool.Exec(bg, `DELETE FROM mail_template_overrides WHERE template_key = 'welcome'`)
 		_, _ = pool.Exec(bg, `DELETE FROM legal_doc_overrides WHERE slug = 'privacy'`)
 		_, _ = pool.Exec(bg, `DELETE FROM legal_versions WHERE version = $1`, testDocVer)
@@ -502,5 +502,89 @@ func TestV9OverviewAndSystemSettings(t *testing.T) {
 		if !strings.Contains(recOv3.Body.String(), want) {
 			t.Fatalf("总览 settings_summary 缺少 %s: %s", want, recOv3.Body.String())
 		}
+	}
+}
+
+func TestV160AppearanceAndOneTapHandlersUnit(t *testing.T) {
+	cfg := config.Config{
+		AppEnv:             "test",
+		BrandName:          "Linketic",
+		AuthMode:           "live",
+		GoogleClientID:     "gid-handler-test",
+		EnableGoogleOneTap: true,
+	}
+	svc := &Service{
+		Config:   cfg,
+		Settings: settings.NewService(nil, nil, cfg),
+	}
+	pOps := StaffPrincipal{StaffID: id.NewV7(), Role: "ops", Subject: "ops-ap"}
+	pSec := StaffPrincipal{StaffID: id.NewV7(), Role: "security", Subject: "sec-ap"}
+	pFin := StaffPrincipal{StaffID: id.NewV7(), Role: "finance", Subject: "fin-ap"}
+	pSuper := StaffPrincipal{StaffID: id.NewV7(), Role: "super_admin", Subject: "super-ap"}
+
+	// ops / security 可读，finance 403
+	for _, p := range []StaffPrincipal{pOps, pSec, pSuper} {
+		rec := httptest.NewRecorder()
+		svc.HandleGetAppearanceSettings(rec, reqWithStaff(http.MethodGet, "/api/v1/staff/settings/appearance", nil, p, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("角色 %s 应可读外观设置: %d %s", p.Role, rec.Code, rec.Body.String())
+		}
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if out["theme_default"] != "system" || out["allow_user_theme_switch"] != true {
+			t.Fatalf("默认外观返回不符: %#v", out)
+		}
+	}
+	recFin := httptest.NewRecorder()
+	svc.HandleGetAppearanceSettings(recFin, reqWithStaff(http.MethodGet, "/api/v1/staff/settings/appearance", nil, pFin, nil))
+	if recFin.Code != http.StatusForbidden {
+		t.Fatalf("finance 读取外观设置应返 403，实际 %d", recFin.Code)
+	}
+
+	// 非超管写入/重置 -> 403
+	for _, p := range []StaffPrincipal{pOps, pSec, pFin} {
+		recPut := httptest.NewRecorder()
+		svc.HandleUpdateAppearanceSettings(recPut, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/appearance", map[string]any{"theme_default": "dark", "allow_user_theme_switch": false}, p, nil))
+		if recPut.Code != http.StatusForbidden {
+			t.Fatalf("非超管 %s 修改外观应返 403，实际 %d", p.Role, recPut.Code)
+		}
+		recReset := httptest.NewRecorder()
+		svc.HandleResetAppearanceSettings(recReset, reqWithStaff(http.MethodPost, "/api/v1/staff/settings/appearance/reset", nil, p, nil))
+		if recReset.Code != http.StatusForbidden {
+			t.Fatalf("非超管 %s 重置外观应返 403，实际 %d", p.Role, recReset.Code)
+		}
+	}
+
+	// 超管提交非法主题 -> 400
+	recBadTheme := httptest.NewRecorder()
+	svc.HandleUpdateAppearanceSettings(recBadTheme, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/appearance", map[string]any{"theme_default": "purple", "allow_user_theme_switch": true}, pSuper, nil))
+	if recBadTheme.Code != http.StatusBadRequest {
+		t.Fatalf("非法 theme_default 应返 400，实际 %d %s", recBadTheme.Code, recBadTheme.Body.String())
+	}
+
+	// HandleGetGeneralSettings 返回有效注册开关与 One Tap 字段
+	recGen := httptest.NewRecorder()
+	svc.HandleGetGeneralSettings(recGen, reqWithStaff(http.MethodGet, "/api/v1/staff/settings/general", nil, pSec, nil))
+	if recGen.Code != http.StatusOK {
+		t.Fatalf("读取 general 失败: %d %s", recGen.Code, recGen.Body.String())
+	}
+	var genOut map[string]any
+	if err := json.Unmarshal(recGen.Body.Bytes(), &genOut); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"allow_registration", "effective_allow_registration", "public_registration_flag", "google_onetap_pages", "effective_google_onetap_pages"} {
+		if _, ok := genOut[k]; !ok {
+			t.Fatalf("general 响应缺少字段 %q: %#v", k, genOut)
+		}
+	}
+
+	// bootstrap.js 输出 site_appearance
+	router := mountPublicBrandAssetRouter(svc)
+	recJS := httptest.NewRecorder()
+	router.ServeHTTP(recJS, httptest.NewRequest(http.MethodGet, "/brand-assets/bootstrap.js", nil))
+	if recJS.Code != http.StatusOK || !strings.Contains(recJS.Body.String(), `"site_appearance":{"theme_default":"system","allow_user_theme_switch":true}`) {
+		t.Fatalf("bootstrap.js 缺少 site_appearance: code=%d body=%s", recJS.Code, recJS.Body.String())
 	}
 }

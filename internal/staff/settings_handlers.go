@@ -84,7 +84,7 @@ func (s *Service) HandleOverview(w http.ResponseWriter, r *http.Request) {
 	if s.Settings != nil {
 		g, _, _, _ := s.Settings.LoadGeneral(ctx)
 		brandName = g.BrandName
-		allowReg = g.AllowRegistration
+		allowReg = s.Settings.IsRegistrationAllowed(ctx)
 		maintenanceMode = g.MaintenanceMode
 		mv, _, _, _ := s.Settings.LoadMail(ctx)
 		mailMode = mv.MailMode
@@ -196,34 +196,45 @@ func (s *Service) HandleGetGeneralSettings(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	v, sec, ver, ts := s.Settings.LoadGeneral(r.Context())
+	publicRegFlag := settings.IsFlagEnabled(r.Context(), s.Pool, settings.FlagPublicRegistration, true)
+	effectiveAllowReg := s.Settings.IsRegistrationAllowed(r.Context())
+	rawOneTapPages := v.GoogleOneTapPages
+	if rawOneTapPages == nil {
+		rawOneTapPages = []string{}
+	}
+	effectiveOneTapPages := settings.EffectiveGoogleOneTapPages(v)
 	resp := map[string]any{
-		"brand_name":               v.BrandName,
-		"subtitle":                 v.Subtitle,
-		"icp_number":               v.ICPNumber,
-		"public_security_beian":    v.PublicSecurityBeian,
-		"telecom_license":          v.TelecomLicense,
-		"support_email":            v.SupportEmail,
-		"abuse_email":              v.AbuseEmail,
-		"allow_registration":       v.AllowRegistration,
-		"announcement_enabled":     v.AnnouncementEnabled,
-		"announcement_text":        v.AnnouncementText,
-		"announcement_url":         v.AnnouncementURL,
-		"maintenance_mode":         v.MaintenanceMode,
-		"maintenance_message":      v.MaintenanceMessage,
-		"min_password_length":      v.MinPasswordLength,
-		"closure_cooling_days":     v.ClosureCoolingDays,
-		"super_admin_idle_minutes": v.SuperAdminIdleMinutes,
-		"staff_idle_minutes":       v.StaffIdleMinutes,
-		"staff_session_ttl_hours":  v.StaffSessionTTLHours,
-		"auth_mode":                v.AuthMode,
-		"google_enabled":           v.GoogleEnabled,
-		"google_client_id":         v.GoogleClientID,
-		"has_google_client_secret": sec.GoogleClientSecret != "",
-		"enable_google_onetap":     v.EnableGoogleOneTap,
-		"github_enabled":           v.GitHubEnabled,
-		"github_client_id":         v.GitHubClientID,
-		"has_github_client_secret": sec.GitHubClientSecret != "",
-		"github_redirect_url":      v.GitHubRedirectURL,
+		"brand_name":                  v.BrandName,
+		"subtitle":                    v.Subtitle,
+		"icp_number":                  v.ICPNumber,
+		"public_security_beian":       v.PublicSecurityBeian,
+		"telecom_license":             v.TelecomLicense,
+		"support_email":               v.SupportEmail,
+		"abuse_email":                 v.AbuseEmail,
+		"allow_registration":          v.AllowRegistration,
+		"effective_allow_registration": effectiveAllowReg,
+		"public_registration_flag":    publicRegFlag,
+		"announcement_enabled":        v.AnnouncementEnabled,
+		"announcement_text":           v.AnnouncementText,
+		"announcement_url":            v.AnnouncementURL,
+		"maintenance_mode":            v.MaintenanceMode,
+		"maintenance_message":         v.MaintenanceMessage,
+		"min_password_length":         v.MinPasswordLength,
+		"closure_cooling_days":        v.ClosureCoolingDays,
+		"super_admin_idle_minutes":    v.SuperAdminIdleMinutes,
+		"staff_idle_minutes":          v.StaffIdleMinutes,
+		"staff_session_ttl_hours":     v.StaffSessionTTLHours,
+		"auth_mode":                   v.AuthMode,
+		"google_enabled":              v.GoogleEnabled,
+		"google_client_id":            v.GoogleClientID,
+		"has_google_client_secret":    sec.GoogleClientSecret != "",
+		"enable_google_onetap":        v.EnableGoogleOneTap,
+		"google_onetap_pages":         rawOneTapPages,
+		"effective_google_onetap_pages": effectiveOneTapPages,
+		"github_enabled":              v.GitHubEnabled,
+		"github_client_id":            v.GitHubClientID,
+		"has_github_client_secret":    sec.GitHubClientSecret != "",
+		"github_redirect_url":         v.GitHubRedirectURL,
 		"runtime_origins": map[string]string{
 			"web_origin":   s.Config.WebOrigin,
 			"app_origin":   s.Config.AppOrigin,
@@ -264,8 +275,9 @@ type updateGeneralSettingsInput struct {
 	GoogleClientID          string  `json:"google_client_id"`
 	GoogleClientSecret      *string `json:"google_client_secret,omitempty"`
 	ClearGoogleClientSecret bool    `json:"clear_google_client_secret,omitempty"`
-	EnableGoogleOneTap      bool    `json:"enable_google_onetap"`
-	GitHubEnabled           bool    `json:"github_enabled"`
+	EnableGoogleOneTap      bool      `json:"enable_google_onetap"`
+	GoogleOneTapPages       *[]string `json:"google_onetap_pages,omitempty"`
+	GitHubEnabled           bool      `json:"github_enabled"`
 	GitHubClientID          string  `json:"github_client_id"`
 	GitHubClientSecret      *string `json:"github_client_secret,omitempty"`
 	ClearGitHubClientSecret bool    `json:"clear_github_client_secret,omitempty"`
@@ -312,6 +324,10 @@ func (s *Service) HandleUpdateGeneralSettings(w http.ResponseWriter, r *http.Req
 		GitHubEnabled:         input.GitHubEnabled,
 		GitHubClientID:        input.GitHubClientID,
 		GitHubRedirectURL:     input.GitHubRedirectURL,
+	}
+	if input.GoogleOneTapPages != nil {
+		v.GoogleOneTapPages = *input.GoogleOneTapPages
+		v.GoogleOneTapPagesConfigured = true
 	}
 	ver, _, err := s.Settings.SaveGeneral(r.Context(), v, input.GoogleClientSecret, input.GitHubClientSecret, input.ClearGoogleClientSecret, input.ClearGitHubClientSecret, &p.StaffID)
 	if err != nil {

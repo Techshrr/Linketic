@@ -439,7 +439,20 @@ func (s *Service) BuildModuleRuntimeMeta(ctx context.Context, module string) Run
 		return RuntimeMetaInfo{
 			ApplyMode:        "realtime",
 			EnvLocked:        false,
-			EffectiveSummary: fmt.Sprintf("注册：%s；密码最小 %d 位；认证模式：%s（即时生效）", localizeBoolZH(g.AllowRegistration), g.MinPasswordLength, localizeModeZH(g.AuthMode)),
+			EffectiveSummary: fmt.Sprintf("注册：%s；密码最小 %d 位；认证模式：%s（即时生效）", localizeBoolZH(s.effectiveAllowRegistration(ctx, g)), g.MinPasswordLength, localizeModeZH(g.AuthMode)),
+		}
+	case KeyAppearance:
+		ap, _, _ := s.LoadSiteAppearance(ctx)
+		themeLabel := "跟随系统"
+		if ap.ThemeDefault == "light" {
+			themeLabel = "浅色模式"
+		} else if ap.ThemeDefault == "dark" {
+			themeLabel = "深色模式"
+		}
+		return RuntimeMetaInfo{
+			ApplyMode:        "realtime",
+			EnvLocked:        false,
+			EffectiveSummary: fmt.Sprintf("默认主题：%s；允许用户切换：%s（即时生效）", themeLabel, localizeBoolZH(ap.AllowUserThemeSwitch)),
 		}
 	case KeyMail:
 		_, mode, locked, summary := s.EffectiveMailGuard(ctx)

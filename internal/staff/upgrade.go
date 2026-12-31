@@ -21,6 +21,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -314,6 +315,86 @@ func (s *Service) upgradeBaseDir() string {
 	return filepath.Join(".local", "upgrade")
 }
 
+var (
+	diskProbeMu       sync.Mutex
+	queryDiskFreeFunc = queryDiskFreeBytes
+	upgradeMkdirFunc  = os.Mkdir
+)
+
+func readDiskFreeBytes(path string) int64 {
+	diskProbeMu.Lock()
+	fn := queryDiskFreeFunc
+	diskProbeMu.Unlock()
+	if fn == nil {
+		return 0
+	}
+	return fn(path)
+}
+
+func makeUpgradeLeafDir(path string, perm os.FileMode) error {
+	diskProbeMu.Lock()
+	fn := upgradeMkdirFunc
+	diskProbeMu.Unlock()
+	if fn == nil {
+		return os.Mkdir(path, perm)
+	}
+	return fn(path, perm)
+}
+
+// readUpgradeDiskOverview 保持严格只读：绝不创建任何目录；目录缺失或探测失败时返回 (-1, "unknown")。
+func (s *Service) readUpgradeDiskOverview() (int64, string) {
+	baseDir := filepath.Clean(s.upgradeBaseDir())
+	if st, err := os.Stat(baseDir); err == nil && st.IsDir() {
+		if free := readDiskFreeBytes(baseDir); free > 0 {
+			return free, "ok"
+		}
+	}
+	return -1, "unknown"
+}
+
+// probeUpgradeDisk 在预检阶段安全检查挂载父目录与磁盘剩余空间：
+// 仅当预期父挂载目录存在且为目录时才创建叶子目录（0o700），禁止用 os.MkdirAll 落盘到系统分区。
+func (s *Service) probeUpgradeDisk() (freeBytes int64, status, detail string, dirReady bool) {
+	baseDir := filepath.Clean(s.upgradeBaseDir())
+	st, err := os.Stat(baseDir)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return 0, "fail", fmt.Sprintf("无法访问升级目录（%s），权限不足或路径异常，已按安全默认阻断正式升级", baseDir), false
+		}
+		parent := filepath.Dir(baseDir)
+		parentStat, pErr := os.Stat(parent)
+		if pErr != nil {
+			if os.IsNotExist(pErr) {
+				return 0, "fail", fmt.Sprintf("升级目录的预期挂载父目录不存在（%s），已禁止自动创建目录以免落盘到系统分区，请先挂载或创建父目录后重试", parent), false
+			}
+			return 0, "fail", fmt.Sprintf("无法访问升级目录父路径（%s），权限不足或路径异常，已按安全默认阻断正式升级", parent), false
+		}
+		if !parentStat.IsDir() {
+			return 0, "fail", fmt.Sprintf("升级目录父路径不是有效目录（%s），已按安全默认阻断正式升级", parent), false
+		}
+		if mkErr := makeUpgradeLeafDir(baseDir, 0o700); mkErr != nil {
+			if os.IsExist(mkErr) {
+				if reStat, reErr := os.Stat(baseDir); reErr == nil && reStat.IsDir() {
+					goto probeSpace
+				}
+			}
+			return 0, "fail", fmt.Sprintf("无法创建升级目录（%s），请检查挂载目录权限或是否为只读文件系统", baseDir), false
+		}
+	} else if !st.IsDir() {
+		return 0, "fail", fmt.Sprintf("升级路径不是有效目录（%s），已按安全默认阻断正式升级", baseDir), false
+	}
+
+probeSpace:
+	free := readDiskFreeBytes(baseDir)
+	if free <= 0 {
+		return 0, "fail", "无法探测挂载目录剩余磁盘空间，已按安全默认阻断正式升级", true
+	}
+	if free < minDiskFreeBytes {
+		return free, "fail", fmt.Sprintf("可用空间仅 %d MB（要求 >= 512 MB）", free/(1<<20)), true
+	}
+	return free, "ok", fmt.Sprintf("剩余可用空间约 %.1f GB", float64(free)/(1<<30)), true
+}
+
 func (s *Service) upgradeStagingDir() string {
 	return filepath.Join(s.upgradeBaseDir(), "staging")
 }
@@ -498,7 +579,7 @@ func (s *Service) HandleGetUpgradeOverview(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	diskFree := queryDiskFreeBytes(s.upgradeBaseDir())
+	diskFree, diskFreeStatus := s.readUpgradeDiskOverview()
 	readiness := s.evaluateNativeLiveExecReadiness()
 	effectiveMode := effectiveSourceMode(cfgVal)
 	effectiveRepo := effectiveGitHubRepo(cfgVal)
@@ -515,6 +596,7 @@ func (s *Service) HandleGetUpgradeOverview(w http.ResponseWriter, r *http.Reques
 		"db_schema_applied":        s.currentDBSchema(ctx),
 		"db_schema_expected":       version.ExpectedSchema,
 		"disk_free_bytes":          diskFree,
+		"disk_free_status":         diskFreeStatus,
 		"helper_configured":        strings.TrimSpace(s.Config.UpgradeHelperCmd) != "",
 		"upgrade_allow_live_exec":  s.Config.UpgradeAllowLiveExec,
 		"live_exec_ready":          readiness.Ready,
@@ -985,16 +1067,11 @@ func (s *Service) HandleUpgradePreflight(w http.ResponseWriter, r *http.Request)
 		checks = append(checks, checkItem{Key: "redis", Label: "Redis 缓存与队列", Status: "ok", Detail: "Redis 响应正常"})
 	}
 
-	// 3. 磁盘剩余空间 (>= 512MB；未知或无法读取一律 fail，绝不静默放行)
-	freeBytes := queryDiskFreeBytes(s.upgradeBaseDir())
-	if freeBytes <= 0 {
-		checks = append(checks, checkItem{Key: "disk", Label: "可用磁盘空间", Status: "fail", Detail: "无法探测挂载目录剩余磁盘空间，已按安全默认阻断正式升级"})
+	// 3. 磁盘剩余空间 (>= 512MB；未知或无法读取一律 fail，绝不静默放行；父挂载缺失禁止创建目录)
+	_, diskStatus, diskDetail, baseDirReady := s.probeUpgradeDisk()
+	checks = append(checks, checkItem{Key: "disk", Label: "可用磁盘空间", Status: diskStatus, Detail: diskDetail})
+	if diskStatus != "ok" {
 		allOK = false
-	} else if freeBytes < minDiskFreeBytes {
-		checks = append(checks, checkItem{Key: "disk", Label: "可用磁盘空间", Status: "fail", Detail: fmt.Sprintf("可用空间仅 %d MB（要求 >= 512 MB）", freeBytes/(1<<20))})
-		allOK = false
-	} else {
-		checks = append(checks, checkItem{Key: "disk", Label: "可用磁盘空间", Status: "ok", Detail: fmt.Sprintf("剩余可用空间约 %.1f GB", float64(freeBytes)/(1<<30))})
 	}
 
 	// 4. 无并发升级锁
@@ -1020,25 +1097,30 @@ func (s *Service) HandleUpgradePreflight(w http.ResponseWriter, r *http.Request)
 		checks = append(checks, checkItem{Key: "helper", Label: "升级执行助手（UPGRADE_HELPER_CMD）", Status: "ok", Detail: "已通过运行环境与可执行性探测，允许调用外部原子升级助手"})
 	}
 
-	// 6. 暂存与备份目录可写
-	writeOK := true
-	for _, d := range []string{s.upgradeStagingDir(), s.upgradeBackupDir()} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			writeOK = false
-			break
-		}
-		probe := filepath.Join(d, ".write-probe")
-		if err := os.WriteFile(probe, []byte("ok"), 0o600); err != nil {
-			writeOK = false
-			break
-		}
-		_ = os.Remove(probe)
-	}
-	if !writeOK {
-		checks = append(checks, checkItem{Key: "storage", Label: "暂存与备份目录权限", Status: "fail", Detail: "无法写入升级暂存或备份目录"})
+	// 6. 暂存与备份目录可写（仅在升级根目录通过挂载父目录核验后才创建子目录）
+	if !baseDirReady {
+		checks = append(checks, checkItem{Key: "storage", Label: "暂存与备份目录权限", Status: "fail", Detail: "升级根目录未就绪或预期挂载父目录缺失，未自动创建暂存与备份目录"})
 		allOK = false
 	} else {
-		checks = append(checks, checkItem{Key: "storage", Label: "暂存与备份目录权限", Status: "ok", Detail: "暂存与备份目录读写正常"})
+		writeOK := true
+		for _, d := range []string{s.upgradeStagingDir(), s.upgradeBackupDir()} {
+			if err := os.MkdirAll(d, 0o700); err != nil {
+				writeOK = false
+				break
+			}
+			probe := filepath.Join(d, ".write-probe")
+			if err := os.WriteFile(probe, []byte("ok"), 0o600); err != nil {
+				writeOK = false
+				break
+			}
+			_ = os.Remove(probe)
+		}
+		if !writeOK {
+			checks = append(checks, checkItem{Key: "storage", Label: "暂存与备份目录权限", Status: "fail", Detail: "无法写入升级暂存或备份目录"})
+			allOK = false
+		} else {
+			checks = append(checks, checkItem{Key: "storage", Label: "暂存与备份目录权限", Status: "ok", Detail: "暂存与备份目录读写正常"})
+		}
 	}
 
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": allOK, "checks": checks})

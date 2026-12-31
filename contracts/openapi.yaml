@@ -8439,6 +8439,66 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
+  /staff/settings/appearance:
+    get:
+      operationId: staffGetAppearanceSettings
+      tags:
+      - staff
+      summary: 读取站点外观与默认主题设置
+      security:
+      - StaffCookie: []
+      x-permission: staff:ops
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+    put:
+      operationId: staffUpdateAppearanceSettings
+      tags:
+      - staff
+      summary: 更新站点外观与默认主题设置
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: 已保存
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /staff/settings/appearance/reset:
+    post:
+      operationId: staffResetAppearanceSettings
+      tags:
+      - staff
+      summary: 恢复站点外观与默认主题为系统默认
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      responses:
+        '200':
+          description: 已恢复默认
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
   /staff/settings/seo/preview:
     get:
       operationId: staffPreviewSEOSettings
