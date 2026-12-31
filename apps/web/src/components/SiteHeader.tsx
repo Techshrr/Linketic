@@ -127,13 +127,21 @@ function normalizeRawBrandMeta(raw: unknown): BrandMeta | null {
     og_image_url: sanitizePublicUrl(
       typeof nested.og_image_url === "string" ? nested.og_image_url : undefined,
     ),
+    footer_qr_1_url: sanitizePublicUrl(
+      typeof nested.footer_qr_1_url === "string" ? nested.footer_qr_1_url : undefined,
+    ),
+    footer_qr_2_url: sanitizePublicUrl(
+      typeof nested.footer_qr_2_url === "string" ? nested.footer_qr_2_url : undefined,
+    ),
   };
   if (
     !brandName &&
     !assets.logo_light_url &&
     !assets.logo_dark_url &&
     !assets.favicon_url &&
-    !assets.og_image_url
+    !assets.og_image_url &&
+    !assets.footer_qr_1_url &&
+    !assets.footer_qr_2_url
   ) {
     return null;
   }
@@ -166,10 +174,24 @@ function readInitialBrandMeta(): BrandMeta | null {
 function writeBrandMetaCache(next: BrandMeta): void {
   if (typeof window === "undefined") return;
   const prev = (window as BrandGlobalWindow).__LINKETIC_BRAND__;
-  const merged =
+  const prevObj =
     prev && typeof prev === "object" && !Array.isArray(prev)
-      ? { ...(prev as Record<string, unknown>), ...next }
-      : next;
+      ? (prev as Record<string, unknown>)
+      : null;
+  const prevAssets =
+    prevObj?.brand_assets && typeof prevObj.brand_assets === "object" && !Array.isArray(prevObj.brand_assets)
+      ? (prevObj.brand_assets as Record<string, unknown>)
+      : {};
+  const merged = prevObj
+    ? {
+        ...prevObj,
+        ...next,
+        brand_assets: {
+          ...prevAssets,
+          ...(next.brand_assets ?? {}),
+        },
+      }
+    : next;
   try {
     (window as BrandGlobalWindow).__LINKETIC_BRAND__ = merged;
   } catch {
@@ -245,7 +267,11 @@ function SiteHeaderInner({
       setSitePolicy(normalized);
       const resolved = readResolvedThemeState("site", normalized);
       if (document.documentElement.getAttribute("data-theme") !== resolved.effectiveTheme) {
-        applyDocumentTheme(resolved.effectiveTheme, true);
+        const themeSource =
+          resolved.source === "policy_locked" || resolved.source === "policy_default"
+            ? "policy"
+            : "system";
+        applyDocumentTheme(resolved.effectiveTheme, true, themeSource);
       }
     }
     const nextBrand: BrandMeta = {
@@ -259,6 +285,8 @@ function SiteHeaderInner({
             logo_dark_url: sanitizePublicUrl(data.brand_assets.logo_dark_url),
             favicon_url: sanitizePublicUrl(data.brand_assets.favicon_url),
             og_image_url: sanitizePublicUrl(data.brand_assets.og_image_url),
+            footer_qr_1_url: sanitizePublicUrl(data.brand_assets.footer_qr_1_url),
+            footer_qr_2_url: sanitizePublicUrl(data.brand_assets.footer_qr_2_url),
           }
         : {},
     };

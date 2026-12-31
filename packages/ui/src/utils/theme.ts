@@ -1,6 +1,7 @@
 export type ThemeMode = "light" | "dark";
 export type ThemePreference = "system" | "light" | "dark";
 export type ThemeScope = "site" | "admin";
+export type ThemeChangeSource = "user" | "system" | "policy" | "reset";
 
 export interface SiteAppearancePolicy {
   theme_default: ThemePreference;
@@ -82,6 +83,7 @@ const MULTI_PART_PUBLIC_SUFFIXES = new Set([
 ]);
 
 const SAFE_SUPPRESS_REASON_RE = /^[a-z0-9_-]{1,32}$/i;
+const ACTIVE_ONETAP_SUPPRESS_REASONS = new Set(["logout", "handoff"]);
 
 /** 动态推导跨子域共享 Cookie 作用域（不含硬编码域名，本机/IP/单标签返回空串） */
 export function deriveSharedCookieDomain(hostname?: string | null): string {
@@ -308,8 +310,9 @@ function safeWriteSharedCookie(name: string, value: string, maxAgeSeconds: numbe
   try {
     const shared = deriveSharedCookieDomain(window.location.hostname);
     const domainPart = shared ? `; Domain=${shared}` : "";
+    const securePart = window.location.protocol === "https:" ? "; Secure" : "";
     const encoded = encodeURIComponent(value);
-    document.cookie = `${name}=${encoded}; Path=/; Max-Age=${maxAgeSeconds}; SameSite=Lax${domainPart}`;
+    document.cookie = `${name}=${encoded}; Path=/; Max-Age=${maxAgeSeconds}; SameSite=Lax${domainPart}${securePart}`;
   } catch {
     // 忽略受限 Cookie 环境
   }
@@ -318,7 +321,8 @@ function safeWriteSharedCookie(name: string, value: string, maxAgeSeconds: numbe
 function safeExpireCookie(name: string): void {
   if (typeof document === "undefined" || typeof window === "undefined") return;
   try {
-    const base = `${name}=; Path=/; Max-Age=0; SameSite=Lax`;
+    const securePart = window.location.protocol === "https:" ? "; Secure" : "";
+    const base = `${name}=; Path=/; Max-Age=0; SameSite=Lax${securePart}`;
     document.cookie = base;
     const shared = deriveSharedCookieDomain(window.location.hostname);
     if (shared) {
@@ -413,8 +417,12 @@ export function readResolvedThemeState(
   });
 }
 
-/** 仅更新 DOM data-theme 并可选派发变更事件，绝不持久化任何偏好 */
-export function applyDocumentTheme(theme: ThemeMode, emitEvent = true): void {
+/** 仅更新 DOM data-theme 并可选派发带来源标记的变更事件，绝不持久化任何偏好 */
+export function applyDocumentTheme(
+  theme: ThemeMode,
+  emitEvent = true,
+  source: ThemeChangeSource = "system",
+): void {
   if (typeof document !== "undefined") {
     try {
       document.documentElement.setAttribute("data-theme", theme);
@@ -424,7 +432,7 @@ export function applyDocumentTheme(theme: ThemeMode, emitEvent = true): void {
   }
   if (emitEvent && typeof window !== "undefined") {
     try {
-      window.dispatchEvent(new CustomEvent(THEME_CHANGE_EVENT, { detail: { theme } }));
+      window.dispatchEvent(new CustomEvent(THEME_CHANGE_EVENT, { detail: { theme, source } }));
     } catch {
       // 忽略事件派发异常
     }
@@ -465,17 +473,26 @@ export function readSyncedTheme(scope?: ThemeScope, sitePolicyOverride?: unknown
   return readResolvedThemeState(scope, sitePolicyOverride).effectiveTheme;
 }
 
-/** 读取跨子域 One Tap 短时抑制原因（无抑制返回 null） */
+/** 读取跨子域 One Tap 有效抑制原因（仅认可 logout / handoff；旧版 dismiss 视为无效） */
 export function readOneTapSuppressReason(cookieHeader?: string): string | null {
   const raw =
     cookieHeader !== undefined
       ? parseCookieValue(cookieHeader, ONETAP_SUPPRESS_COOKIE_NAME)
       : safeReadCookie(ONETAP_SUPPRESS_COOKIE_NAME);
   if (!raw || !SAFE_SUPPRESS_REASON_RE.test(raw)) return null;
-  return raw;
+  const normalized = raw.toLowerCase();
+  return ACTIVE_ONETAP_SUPPRESS_REASONS.has(normalized) ? normalized : null;
 }
 
 export function isOneTapSuppressed(cookieHeader?: string): boolean {
+  if (cookieHeader === undefined) {
+    const raw = safeReadCookie(ONETAP_SUPPRESS_COOKIE_NAME);
+    if (raw && raw.trim().toLowerCase() === "dismiss") {
+      // 主动清理旧版本遗留的跨子域 dismiss 自锁 Cookie
+      clearOneTapSuppressCookie();
+      return false;
+    }
+  }
   return readOneTapSuppressReason(cookieHeader) !== null;
 }
 

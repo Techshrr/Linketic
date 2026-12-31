@@ -10,6 +10,7 @@ import {
   Select,
   TextArea,
   TextInput,
+  writeClipboard,
   type IconName,
 } from "@linketic/ui";
 
@@ -222,7 +223,7 @@ export function HomeComposer({
   const [expiry, setExpiry] = useState("never");
   const [preview, setPreview] = useState<UrlPreview | null>(null);
   const [restoredNotice, setRestoredNotice] = useState(false);
-  const [copiedShort, setCopiedShort] = useState(false);
+  const [copiedShort, setCopiedShort] = useState<"idle" | "copied" | "failed">("idle");
 
   // 交接状态
   const [handoffPending, setHandoffPending] = useState(false);
@@ -300,8 +301,8 @@ export function HomeComposer({
   }, [hydrated, urlInput, aliasInput, expiry, bioName, bioDesc]);
 
   useEffect(() => {
-    if (!copiedShort) return;
-    const timer = window.setTimeout(() => setCopiedShort(false), 1800);
+    if (copiedShort === "idle") return;
+    const timer = window.setTimeout(() => setCopiedShort("idle"), 1800);
     return () => window.clearTimeout(timer);
   }, [copiedShort]);
 
@@ -384,12 +385,8 @@ export function HomeComposer({
   };
 
   const handleCopyShort = async () => {
-    try {
-      await navigator.clipboard.writeText(liveShortUrl);
-      setCopiedShort(true);
-    } catch {
-      setCopiedShort(true);
-    }
+    const ok = await writeClipboard(liveShortUrl);
+    setCopiedShort(ok ? "copied" : "failed");
   };
 
   const handleResetDraft = () => {
@@ -919,15 +916,26 @@ export function HomeComposer({
                   <button
                     type="button"
                     className="live-copy-btn"
-                    aria-label={copiedShort ? "已复制示例短链" : "复制示例短链"}
+                    aria-label={
+                      copiedShort === "copied"
+                        ? "已复制示例短链"
+                        : copiedShort === "failed"
+                          ? "复制失败，请手动选中复制"
+                          : "复制示例短链"
+                    }
                     onClick={() => {
                       void handleCopyShort();
                     }}
                   >
-                    {copiedShort ? (
+                    {copiedShort === "copied" ? (
                       <>
                         <Icon name="copied" size="inline" />
                         <span>已复制</span>
+                      </>
+                    ) : copiedShort === "failed" ? (
+                      <>
+                        <Icon name="warning" size="inline" />
+                        <span>复制失败</span>
                       </>
                     ) : (
                       <>

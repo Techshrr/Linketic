@@ -2841,10 +2841,6 @@ html[data-has-brand-logo="1"] .lk-brand-fallback {
 
 .lk-select-check {
   flex: none;
-  color: var(--brand);
-}
-
-[data-theme="dark"] .lk-select-check {
   color: var(--accent-ink);
 }
 
@@ -3239,7 +3235,7 @@ html[data-has-brand-logo="1"] .lk-brand-fallback {
 }
 
 .lk-inline-copy-link {
-  color: var(--brand);
+  color: var(--accent-ink);
   text-decoration: none;
 }
 
@@ -4966,6 +4962,26 @@ button.lk-user-chip {
   min-height: calc(100dvh - 58px);
 }
 
+.lk-auth-grid--single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* 认证页 Google One Tap 固定右上角锚点（避免挤压居中表单） */
+.lk-auth-onetap-anchor {
+  position: fixed;
+  top: calc(var(--site-banner-height, 0px) + 72px);
+  right: 20px;
+  z-index: 60;
+  pointer-events: auto;
+}
+
+@media (max-width: 767px) {
+  .lk-auth-onetap-anchor {
+    top: calc(var(--site-banner-height, 0px) + 64px);
+    right: 12px;
+  }
+}
+
 .lk-auth-left {
   display: flex;
   flex-direction: column;
@@ -5066,9 +5082,7 @@ button.lk-user-chip {
   justify-content: space-between;
   gap: 12px;
   padding: 0 28px;
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+  background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
 
@@ -5077,7 +5091,7 @@ button.lk-user-chip {
 }
 
 [data-theme="dark"] .lk-auth-header {
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  background: var(--bg);
 }
 
 .lk-auth-header-actions {
@@ -5090,9 +5104,18 @@ button.lk-user-chip {
 .lk-auth-main {
   flex: 1 1 auto;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
-  padding: 36px 28px 48px;
+  padding: clamp(40px, 7vh, 88px) 28px 48px;
+  min-width: 0;
+}
+
+/* 认证表单骨架屏（与最终输入与主按钮高度对齐，减少跳动） */
+.lk-auth-form-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
   min-width: 0;
 }
 
@@ -5385,11 +5408,7 @@ button.lk-user-chip {
 }
 
 .lk-auth-preview-url-accent {
-  color: var(--brand);
-}
-
-[data-theme="dark"] .lk-auth-preview-url-accent {
-  color: #60a5fa;
+  color: var(--accent-ink);
 }
 
 .lk-auth-preview-chips {

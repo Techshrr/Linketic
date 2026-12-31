@@ -1,5 +1,4 @@
 import type { APIRoute } from "astro";
-import { LEGAL_DOCS } from "../lib/legal";
 
 interface SitemapEntry {
   path: string;
@@ -24,13 +23,7 @@ const PUBLIC_ENTRIES: readonly SitemapEntry[] = [
   { path: "/status", changefreq: "daily", priority: "0.6" },
   { path: "/abuse", changefreq: "monthly", priority: "0.6" },
   { path: "/contact", changefreq: "monthly", priority: "0.6" },
-  ...LEGAL_DOCS.map(
-    (doc): SitemapEntry => ({
-      path: `/legal/${doc.slug}`,
-      changefreq: "monthly",
-      priority: "0.4",
-    }),
-  ),
+  // /legal/* 当前仍带 noIndex={true}（待正式发布解除 noIndex 后再纳入 sitemap，避免 SEO 信号矛盾）
 ];
 
 export const GET: APIRoute = ({ site }) => {
