@@ -499,24 +499,29 @@ func (s *Service) HandleGetUpgradeOverview(w http.ResponseWriter, r *http.Reques
 	}
 
 	diskFree := queryDiskFreeBytes(s.upgradeBaseDir())
+	readiness := s.evaluateNativeLiveExecReadiness()
 	effectiveMode := effectiveSourceMode(cfgVal)
 	effectiveRepo := effectiveGitHubRepo(cfgVal)
 	hasGHToken := effectiveGitHubToken(cfgVal, cfgSec) != ""
 	hasFeedToken := strings.TrimSpace(cfgSec.FeedToken) != ""
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"version":                 version.Version,
-		"stage":                   version.Stage(),
-		"deploy_mode":             version.DeployMode(),
-		"commit":                  version.GitCommit,
-		"build_time":              version.BuildTime,
-		"os":                      runtime.GOOS,
-		"arch":                    runtime.GOARCH,
-		"db_schema_applied":       s.currentDBSchema(ctx),
-		"db_schema_expected":      version.ExpectedSchema,
-		"disk_free_bytes":         diskFree,
-		"helper_configured":       strings.TrimSpace(s.Config.UpgradeHelperCmd) != "",
-		"upgrade_allow_live_exec": s.Config.UpgradeAllowLiveExec,
-		"default_github_repo":     defaultGitHubRepo,
+		"version":                  version.Version,
+		"stage":                    version.Stage(),
+		"deploy_mode":              version.DeployMode(),
+		"commit":                   version.GitCommit,
+		"build_time":               version.BuildTime,
+		"os":                       runtime.GOOS,
+		"arch":                     runtime.GOARCH,
+		"db_schema_applied":        s.currentDBSchema(ctx),
+		"db_schema_expected":       version.ExpectedSchema,
+		"disk_free_bytes":          diskFree,
+		"helper_configured":        strings.TrimSpace(s.Config.UpgradeHelperCmd) != "",
+		"upgrade_allow_live_exec":  s.Config.UpgradeAllowLiveExec,
+		"live_exec_ready":          readiness.Ready,
+		"live_exec_mode":           readiness.Mode,
+		"live_exec_blocked_code":   readiness.BlockedCode,
+		"live_exec_blocked_reason": readiness.BlockedReason,
+		"default_github_repo":      defaultGitHubRepo,
 		"upgrade_config": map[string]any{
 			"source_mode":      effectiveMode,
 			"github_repo":      effectiveRepo,
@@ -665,27 +670,82 @@ func (s *Service) HandleUpdateUpgradeConfig(w http.ResponseWriter, r *http.Reque
 	s.HandleGetUpgradeOverview(w, r)
 }
 
+type checkUpgradeInput struct {
+	TargetVersion string `json:"target_version,omitempty"`
+}
+
+const noNewerVersionCmdBlockedReason = "当前未检测到高于已安装版本的可升级目标；如需回退旧版本，请走独立回滚流程。"
+
 // HandleCheckUpgrade 处理 POST /api/v1/staff/system/upgrade/check（仅 super_admin，统一源模式与错误分类）。
 func (s *Service) HandleCheckUpgrade(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireSuperAdmin(w, r); !ok {
 		return
+	}
+	var input checkUpgradeInput
+	if r.Body != nil {
+		rawBody, _ := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+		if len(strings.TrimSpace(string(rawBody))) > 0 {
+			if err := jsonx.DecodeStrict(strings.NewReader(string(rawBody)), &input); err != nil {
+				httpapi.WriteBadRequest(w, r, "检查更新参数无效："+err.Error(), nil)
+				return
+			}
+		}
 	}
 	cfgVal, cfgSec, _ := s.loadUpgradeConfig(r.Context())
 	sourceMode := effectiveSourceMode(cfgVal)
 	repo := effectiveGitHubRepo(cfgVal)
 
 	if sourceMode == sourceModeOffline {
-		_, cmds := buildDockerUpgradeCommandsForSource(version.Version, sourceModeOffline, repo, false, nil)
+		normVer, status, reason := validateStrictUpgradeTargetVersion(input.TargetVersion, version.Version)
+		if status != "ok" {
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{
+				"has_update":                     false,
+				"current_version":                version.Version,
+				"latest":                         nil,
+				"source":                         sourceModeOffline,
+				"check_skipped":                  true,
+				"docker_upgrade_mode":            dockerUpgradeModeOfflineLocal,
+				"docker_upgrade_commands":        nil,
+				"docker_commands_ready":          false,
+				"docker_upgrade_target_version":  "",
+				"docker_commands_blocked_reason": reason,
+				"checked_at":                     time.Now().UTC().Format(time.RFC3339),
+				"message":                        "当前为离线升级模式，未联网检查更新，也不代表当前已是最新版本；" + reason,
+			})
+			return
+		}
+		_, cmds := buildDockerUpgradeCommandsForSource(normVer, sourceModeOffline, repo, false, nil)
+		if cmds == nil {
+			const badReason = "目标版本号格式无效，无法安全生成离线升级命令。"
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{
+				"has_update":                     false,
+				"current_version":                version.Version,
+				"latest":                         nil,
+				"source":                         sourceModeOffline,
+				"check_skipped":                  true,
+				"docker_upgrade_mode":            dockerUpgradeModeOfflineLocal,
+				"docker_upgrade_commands":        nil,
+				"docker_commands_ready":          false,
+				"docker_upgrade_target_version":  "",
+				"docker_commands_blocked_reason": badReason,
+				"checked_at":                     time.Now().UTC().Format(time.RFC3339),
+				"message":                        "当前为离线升级模式，未联网检查更新，也不代表当前已是最新版本；" + badReason,
+			})
+			return
+		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"has_update":              false,
-			"current_version":         version.Version,
-			"latest":                  nil,
-			"source":                  sourceModeOffline,
-			"check_skipped":           true,
-			"docker_upgrade_mode":     dockerUpgradeModeOfflineLocal,
-			"docker_upgrade_commands": cmds,
-			"checked_at":              time.Now().UTC().Format(time.RFC3339),
-			"message":                 "当前为离线升级模式，未联网检查更新，也不代表当前已是最新版本；请登录 GitHub 下载固定正式版本资产后按离线步骤校验并升级。",
+			"has_update":                     false,
+			"current_version":                version.Version,
+			"latest":                         nil,
+			"source":                         sourceModeOffline,
+			"check_skipped":                  true,
+			"docker_upgrade_mode":            dockerUpgradeModeOfflineLocal,
+			"docker_upgrade_commands":        cmds,
+			"docker_commands_ready":          true,
+			"docker_upgrade_target_version":  normVer,
+			"docker_commands_blocked_reason": "",
+			"checked_at":                     time.Now().UTC().Format(time.RFC3339),
+			"message":                        fmt.Sprintf("当前为离线升级模式，未联网检查更新，也不代表当前已是最新版本；已按明确指定的目标版本 v%s 生成离线校验与升级命令，请上传完整资产包与 SHA256SUMS 后执行。", normVer),
 		})
 		return
 	}
@@ -781,18 +841,35 @@ func (s *Service) HandleCheckUpgrade(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		dockerMode, cmds := buildDockerUpgradeCommandsForSource(manifest.Version, sourceMode, resolvedRepo, false, &manifest)
+		dockerMode := dockerModeForSource(sourceMode, false, &manifest)
+		var cmds map[string]string
+		cmdsReady := false
+		cmdTargetVer := ""
+		cmdBlockedReason := noNewerVersionCmdBlockedReason
+		if hasUpdate {
+			dockerMode, cmds = buildDockerUpgradeCommandsForSource(manifest.Version, sourceMode, resolvedRepo, false, &manifest)
+			if cmds != nil {
+				cmdsReady = true
+				cmdTargetVer = manifest.Version
+				cmdBlockedReason = ""
+			} else {
+				cmdBlockedReason = "目标发行版本号格式无效，无法安全生成升级命令。"
+			}
+		}
 		out := map[string]any{
-			"has_update":              hasUpdate,
-			"current_version":         version.Version,
-			"latest":                  manifest,
-			"source":                  "github_release",
-			"source_mode":             sourceMode,
-			"repo":                    resolvedRepo,
-			"release_url":             manifest.ReleaseURL,
-			"docker_upgrade_mode":     dockerMode,
-			"docker_upgrade_commands": cmds,
-			"checked_at":              time.Now().UTC().Format(time.RFC3339),
+			"has_update":                     hasUpdate,
+			"current_version":                version.Version,
+			"latest":                         manifest,
+			"source":                         "github_release",
+			"source_mode":                    sourceMode,
+			"repo":                           resolvedRepo,
+			"release_url":                    manifest.ReleaseURL,
+			"docker_upgrade_mode":            dockerMode,
+			"docker_upgrade_commands":        cmds,
+			"docker_commands_ready":          cmdsReady,
+			"docker_upgrade_target_version":  cmdTargetVer,
+			"docker_commands_blocked_reason": cmdBlockedReason,
+			"checked_at":                     time.Now().UTC().Format(time.RFC3339),
 		}
 		if pendingVer != "" && compareSemver(pendingVer, manifest.Version) > 0 {
 			out["pending_version"] = pendingVer
@@ -809,18 +886,35 @@ func (s *Service) HandleCheckUpgrade(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hasUpdate := compareSemver(manifest.Version, version.Version) > 0
-	dockerMode, cmds := buildDockerUpgradeCommandsForSource(manifest.Version, sourceModeCustomFeed, repo, feedToken != "", &manifest)
+	dockerMode := dockerModeForSource(sourceModeCustomFeed, feedToken != "", &manifest)
+	var cmds map[string]string
+	cmdsReady := false
+	cmdTargetVer := ""
+	cmdBlockedReason := noNewerVersionCmdBlockedReason
+	if hasUpdate {
+		dockerMode, cmds = buildDockerUpgradeCommandsForSource(manifest.Version, sourceModeCustomFeed, repo, feedToken != "", &manifest)
+		if cmds != nil {
+			cmdsReady = true
+			cmdTargetVer = manifest.Version
+			cmdBlockedReason = ""
+		} else {
+			cmdBlockedReason = "目标发行版本号格式无效，无法安全生成升级命令。"
+		}
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"has_update":              hasUpdate,
-		"current_version":         version.Version,
-		"latest":                  manifest,
-		"source":                  sourceModeCustomFeed,
-		"source_mode":             sourceModeCustomFeed,
-		"repo":                    "",
-		"release_url":             manifest.ReleaseURL,
-		"docker_upgrade_mode":     dockerMode,
-		"docker_upgrade_commands": cmds,
-		"checked_at":              time.Now().UTC().Format(time.RFC3339),
+		"has_update":                     hasUpdate,
+		"current_version":                version.Version,
+		"latest":                         manifest,
+		"source":                         sourceModeCustomFeed,
+		"source_mode":                    sourceModeCustomFeed,
+		"repo":                           "",
+		"release_url":                    manifest.ReleaseURL,
+		"docker_upgrade_mode":            dockerMode,
+		"docker_upgrade_commands":        cmds,
+		"docker_commands_ready":          cmdsReady,
+		"docker_upgrade_target_version":  cmdTargetVer,
+		"docker_commands_blocked_reason": cmdBlockedReason,
+		"checked_at":                     time.Now().UTC().Format(time.RFC3339),
 	})
 }
 
@@ -916,15 +1010,14 @@ func (s *Service) HandleUpgradePreflight(w http.ResponseWriter, r *http.Request)
 		checks = append(checks, checkItem{Key: "lock", Label: "并发升级互斥锁", Status: "ok", Detail: "空闲，无并发升级任务"})
 	}
 
-	// 5. 部署模式与升级助手脚本（Docker 模式禁止调用宿主机 systemctl 升级助手）
+	// 5. 部署模式与升级助手脚本真实可执行性探测（Docker / 受限 systemd 一律 fail-closed）
+	readiness := s.evaluateNativeLiveExecReadiness()
 	if version.DeployMode() == "docker" {
-		checks = append(checks, checkItem{Key: "helper", Label: "部署模式与升级入口（deploy_mode=docker）", Status: "warn", Detail: "当前运行于 Docker 容器模式，禁止执行宿主机 systemctl 升级助手，请改用宝塔面板、1Panel 或 Docker Compose 更新镜像并重启容器"})
-	} else if strings.TrimSpace(s.Config.UpgradeHelperCmd) == "" {
-		checks = append(checks, checkItem{Key: "helper", Label: "升级执行助手（UPGRADE_HELPER_CMD）", Status: "warn", Detail: "未配置真实执行助手，当前仅支持预检、上传校验与演练模式（Dry-run）"})
-	} else if !s.Config.UpgradeAllowLiveExec {
-		checks = append(checks, checkItem{Key: "helper", Label: "升级执行助手（UPGRADE_HELPER_CMD）", Status: "warn", Detail: "已配置助手，但环境总开关 UPGRADE_ALLOW_LIVE_EXEC=false，已按安全默认暂停正式在线升级"})
+		checks = append(checks, checkItem{Key: "helper", Label: "部署模式与升级入口（deploy_mode=docker）", Status: "warn", Detail: readiness.BlockedReason})
+	} else if !readiness.Ready {
+		checks = append(checks, checkItem{Key: "helper", Label: "升级执行助手（UPGRADE_HELPER_CMD）", Status: "warn", Detail: readiness.BlockedReason})
 	} else {
-		checks = append(checks, checkItem{Key: "helper", Label: "升级执行助手（UPGRADE_HELPER_CMD）", Status: "ok", Detail: "已配置外部原子升级助手且环境允许执行"})
+		checks = append(checks, checkItem{Key: "helper", Label: "升级执行助手（UPGRADE_HELPER_CMD）", Status: "ok", Detail: "已通过运行环境与可执行性探测，允许调用外部原子升级助手"})
 	}
 
 	// 6. 暂存与备份目录可写
@@ -1142,17 +1235,23 @@ func (s *Service) HandleExecuteUpgrade(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteBadRequest(w, r, "升级来源仅支持 online 或 upload。", nil)
 		return
 	}
-	if !input.DryRun && version.DeployMode() == "docker" {
-		httpapi.WriteConflict(w, r, "docker_deploy_mode", "容器部署不支持宿主机升级助手", "当前运行于 Docker 容器模式（deploy_mode=docker），已拒绝执行 systemctl 升级助手。请改用宝塔面板、1Panel 或 Docker Compose 拉取/导入新镜像并重启更新。")
-		return
-	}
-	if !input.DryRun && !s.Config.UpgradeAllowLiveExec {
-		httpapi.WriteConflict(w, r, "upgrade_live_disabled", "已暂停正式在线升级", "环境总开关 UPGRADE_ALLOW_LIVE_EXEC=false。请先使用「演练模式（Dry-run）」验证或按 ops/DEPLOYMENT.md 执行人工受控升级。")
-		return
-	}
-	if !input.DryRun && strings.TrimSpace(s.Config.UpgradeHelperCmd) == "" {
-		httpapi.WriteConflict(w, r, "helper_not_configured", "未配置真实升级执行助手", "当前节点未配置 UPGRADE_HELPER_CMD，无法执行进程外原子替换；请先勾选「演练模式（Dry-run）」体验完整流程，或在宿主机部署 ops/upgrade/linketic-upgrade.sh。")
-		return
+	if !input.DryRun {
+		readiness := s.evaluateNativeLiveExecReadiness()
+		if !readiness.Ready {
+			title := "当前环境禁止在线执行升级"
+			switch readiness.BlockedCode {
+			case "docker_deploy_mode":
+				title = "容器部署不支持宿主机升级助手"
+			case "upgrade_live_disabled":
+				title = "已暂停正式在线升级"
+			case "helper_not_configured":
+				title = "未配置真实升级执行助手"
+			case "helper_not_executable":
+				title = "升级执行助手不可执行"
+			}
+			httpapi.WriteConflict(w, r, readiness.BlockedCode, title, readiness.BlockedReason)
+			return
+		}
 	}
 	s.ReconcileStaleUpgradeRuns(r.Context())
 	var activeCnt int
@@ -1521,12 +1620,19 @@ func (s *Service) HandleRollbackUpgrade(w http.ResponseWriter, r *http.Request) 
 		httpapi.WriteConflict(w, r, "backup_missing", "该记录无可用备份快照", "仅具备有效备份路径的历史升级记录支持一键回滚。")
 		return
 	}
-	if !s.Config.UpgradeAllowLiveExec {
-		httpapi.WriteConflict(w, r, "upgrade_live_disabled", "已暂停在线自动回滚", "环境总开关 UPGRADE_ALLOW_LIVE_EXEC=false，请在宿主机核验备份清单后执行受控恢复。")
-		return
-	}
-	if strings.TrimSpace(s.Config.UpgradeHelperCmd) == "" {
-		httpapi.WriteConflict(w, r, "helper_not_configured", "未配置真实升级执行助手", "当前节点未配置 UPGRADE_HELPER_CMD，请在宿主机执行回滚脚本。")
+	readiness := s.evaluateNativeLiveExecReadiness()
+	if !readiness.Ready {
+		title := "当前环境禁止在线执行回滚"
+		switch readiness.BlockedCode {
+		case "upgrade_live_disabled":
+			title = "已暂停在线自动回滚"
+		case "helper_not_configured":
+			title = "未配置真实升级执行助手"
+		case "helper_not_executable":
+			title = "升级执行助手不可执行"
+		}
+		detail := readiness.BlockedReason + " 回滚命令：sudo /opt/linketic/ops/linketicctl rollback <BACKUP_DIR>。"
+		httpapi.WriteConflict(w, r, readiness.BlockedCode, title, detail)
 		return
 	}
 	s.ReconcileStaleUpgradeRuns(r.Context())

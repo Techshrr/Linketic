@@ -14,9 +14,11 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/linketic/linketic/internal/platform/httpx"
@@ -41,10 +43,11 @@ const (
 )
 
 var (
-	validGitHubRepoRe = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
-	validSHA256HexRe  = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
-	strictSumLineRe   = regexp.MustCompile(`^([0-9a-fA-F]{64})[ \t]+\*?(.+)$`)
-	redactTokenRes    = []*regexp.Regexp{
+	validGitHubRepoRe    = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
+	strictSemverTargetRe = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$`)
+	validSHA256HexRe     = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
+	strictSumLineRe      = regexp.MustCompile(`^([0-9a-fA-F]{64})[ \t]+\*?(.+)$`)
+	redactTokenRes       = []*regexp.Regexp{
 		regexp.MustCompile(`(?i)authorization\s*:\s*bearer\s+[^\s,;'"<>]+`),
 		regexp.MustCompile(`(?i)bearer\s+[A-Za-z0-9._\-+=]{8,}`),
 		regexp.MustCompile(`gh[pousr]_[A-Za-z0-9_]{6,}`),
@@ -822,35 +825,88 @@ func strictDockerChecksumShellLines() []string {
 	}
 }
 
-// buildDockerUpgradeCommandsForSource 按源模式生成安全的 Docker 升级命令（绝不含 --ignore-missing 与任何令牌）。
-func buildDockerUpgradeCommandsForSource(targetVer, sourceMode, githubRepo string, hasFeedToken bool, manifest *upgradeManifest) (string, map[string]string) {
-	ver := normalizeSemverString(targetVer)
-	if ver == "" || !safeReleaseVerRe.MatchString(ver) {
-		ver = normalizeSemverString(version.Version)
+// validateStrictUpgradeTargetVersion 严格校验纯离线升级目标版本：
+// 允许可选单个前导 v/V，主体匹配 ^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$，
+// 拒绝空值、..、dev、local 及任何 Shell 元字符，且必须严格高于 currentVer。
+func validateStrictUpgradeTargetVersion(rawTarget, currentVer string) (normVer, status, reason string) {
+	trimmed := strings.TrimSpace(rawTarget)
+	if trimmed == "" {
+		return "", "empty", "请先填写明确的目标正式版本号（例如 1.5.6）；纯离线升级模式严禁回退或默认使用当前已安装版本。"
 	}
-	if ver == "" || !safeReleaseVerRe.MatchString(ver) {
-		ver = "1.0.0"
+	norm, ok := parseStrictSemverTarget(rawTarget)
+	if !ok {
+		return "", "invalid", "目标版本号格式无效，仅支持标准 SemVer（如 1.5.6 或 v1.5.6），禁止空值、..、dev、local 或任何 Shell 元字符。"
 	}
-	repo, err := validateGitHubRepo(githubRepo)
-	if err != nil {
-		repo = defaultGitHubRepo
+	normCur := normalizeSemverString(currentVer)
+	if normCur == "" || !strictSemverTargetRe.MatchString(normCur) {
+		return "", "invalid", fmt.Sprintf("当前运行版本（%s）不是有效的 SemVer 正式版本，无法安全校验目标版本 v%s，已拒绝生成升级命令。", strings.TrimSpace(currentVer), norm)
 	}
+	cmp := compareSemver(norm, normCur)
+	if cmp == 0 {
+		return "", "same", fmt.Sprintf("目标版本 v%s 与当前已安装版本 v%s 相同，无需重复升级。", norm, normCur)
+	}
+	if cmp < 0 {
+		return "", "downgrade", fmt.Sprintf("目标版本 v%s 低于当前已安装版本 v%s，禁止用于升级命令。降级须走独立回滚流程：docker-ctl.sh rollback <旧镜像标签>（原生部署请执行 sudo /opt/linketic/ops/linketicctl rollback <BACKUP_DIR>）。", norm, normCur)
+	}
+	return norm, "ok", ""
+}
 
-	dockerMode := dockerUpgradeModeOfflineLocal
+func parseStrictSemverTarget(raw string) (string, bool) {
+	if strings.ContainsAny(raw, "\r\n") {
+		return "", false
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.Contains(trimmed, "..") {
+		return "", false
+	}
+	if strings.ContainsAny(trimmed, "/\\ \t'\"`$;&|<>(){}*?[]!#%^") {
+		return "", false
+	}
+	s := trimmed
+	if strings.HasPrefix(s, "v") || strings.HasPrefix(s, "V") {
+		s = s[1:]
+	}
+	if strings.EqualFold(s, "dev") || strings.EqualFold(s, "local") || !strictSemverTargetRe.MatchString(s) {
+		return "", false
+	}
+	if _, pre := splitSemverCorePre(s); pre != "" {
+		for _, part := range strings.Split(pre, ".") {
+			if part == "" || strings.EqualFold(part, "dev") || strings.EqualFold(part, "local") {
+				return "", false
+			}
+		}
+	}
+	return s, true
+}
+
+func dockerModeForSource(sourceMode string, hasFeedToken bool, manifest *upgradeManifest) string {
 	switch sourceMode {
 	case sourceModeGitHubPublic:
-		dockerMode = dockerUpgradeModeOnlinePublic
+		return dockerUpgradeModeOnlinePublic
 	case sourceModeCustomFeed:
 		if !hasFeedToken && manifest != nil &&
 			isSafeHTTPSCommandURL(manifest.DockerBundleURL) &&
 			isSafeHTTPSCommandURL(manifest.DockerImagesURL) &&
 			isSafeHTTPSCommandURL(manifest.ChecksumsURL) {
-			dockerMode = dockerUpgradeModeCustomFeed
-		} else {
-			dockerMode = dockerUpgradeModeOfflineLocal
+			return dockerUpgradeModeCustomFeed
 		}
+		return dockerUpgradeModeOfflineLocal
 	default:
-		dockerMode = dockerUpgradeModeOfflineLocal
+		return dockerUpgradeModeOfflineLocal
+	}
+}
+
+// buildDockerUpgradeCommandsForSource 按源模式生成安全的 Docker 升级命令（绝不含 --ignore-missing 与任何令牌）。
+// 严禁在 targetVer 为空或非法时回退 version.Version 或 "1.0.0"；非法时直接返回 (dockerMode, nil)。
+func buildDockerUpgradeCommandsForSource(targetVer, sourceMode, githubRepo string, hasFeedToken bool, manifest *upgradeManifest) (string, map[string]string) {
+	dockerMode := dockerModeForSource(sourceMode, hasFeedToken, manifest)
+	ver, ok := parseStrictSemverTarget(targetVer)
+	if !ok {
+		return dockerMode, nil
+	}
+	repo, err := validateGitHubRepo(githubRepo)
+	if err != nil {
+		repo = defaultGitHubRepo
 	}
 
 	mk := func(flavor string) string {
@@ -880,11 +936,31 @@ func buildDockerUpgradeCommandsForSource(targetVer, sourceMode, githubRepo strin
 			)
 		default:
 			lines = append(lines,
-				`  # 私有仓库 / 离线模式 / 需认证发布源：请先在站长本机下载并上传三个文件到 /opt/linketic-docker`,
-				`  # 若当前 docker-ctl.sh 已支持 upgrade-local，也可直接执行：`,
-				`  #   cd "`+dir+`" && bash ./docker-ctl.sh upgrade-local --version "${VER}" --dir /opt/linketic-docker`,
+				`  # 私有仓库 / 离线模式 / 需认证发布源：请先将目标版本的三个文件上传到 /opt/linketic-docker`,
+				`  # （linketic-v${VER}-docker-bundle.tar.gz、linketic-v${VER}-docker-images-amd64.tar.gz、SHA256SUMS）`,
 				`  cd /opt/linketic-docker`,
 			)
+			lines = append(lines, strictDockerChecksumShellLines()...)
+			lines = append(lines,
+				`  STAGE_DIR="$(mktemp -d /opt/linketic-docker/.stage-ctl-XXXXXX)"`,
+				`  trap 'rm -rf "${STAGE_DIR}"' EXIT`,
+				`  tar -xzf "linketic-v${VER}-docker-bundle.tar.gz" --no-same-owner -C "${STAGE_DIR}" "`+flavor+`/docker-ctl.sh"`,
+				`  mkdir -p "`+dir+`"`,
+				`  if [ -f "`+dir+`/docker-ctl.sh" ]; then`,
+				`    cp -p "`+dir+`/docker-ctl.sh" "`+dir+`/docker-ctl.sh.bak.${VER}"`,
+				`  fi`,
+				`  install -m 0755 "${STAGE_DIR}/`+flavor+`/docker-ctl.sh" "`+dir+`/docker-ctl.sh"`,
+				`  rm -rf "${STAGE_DIR}"`,
+				`  cd "`+dir+`"`,
+				`  bash ./docker-ctl.sh upgrade-local --version "${VER}" --dir /opt/linketic-docker`,
+				`  bash ./docker-ctl.sh version`,
+				`  bash ./docker-ctl.sh status`,
+				`  bash ./docker-ctl.sh release-gate --mode installable --json`,
+				`  # 失败回滚参考：先在 `+dir+` 查看 backups/*.dump，再执行：`,
+				`  #   bash ./docker-ctl.sh rollback "linketic/linketic:<旧镜像标签>" --dump backups/<最新.dump>`,
+				")",
+			)
+			return strings.Join(lines, "\n")
 		}
 		lines = append(lines, strictDockerChecksumShellLines()...)
 		lines = append(lines,
@@ -911,6 +987,202 @@ func buildDockerUpgradeCommandsForSource(targetVer, sourceMode, githubRepo strin
 		"bt":       mk("bt"),
 		"onepanel": mk("1panel"),
 		"linux":    mk("linux"),
+	}
+}
+
+type nativeExecEnv struct {
+	GOOS                     string
+	EUID                     int
+	NoNewPrivs               bool
+	InSystemd                bool
+	HelperExists             bool
+	HelperExecutable         bool
+	HelperTargetIsSelfScript bool
+	InstallRootWritable      bool
+	ExternalExecutorVerified bool
+}
+
+type nativeLiveExecReadiness struct {
+	Ready         bool
+	Mode          string // helper | ssh_cli_only | docker_cli_only
+	BlockedCode   string
+	BlockedReason string
+}
+
+var (
+	nativeExecProbeMu   sync.RWMutex
+	nativeExecProbeFunc = defaultNativeExecProbe
+)
+
+func probeNativeExecEnv(helperCmd, installRoot string) nativeExecEnv {
+	nativeExecProbeMu.RLock()
+	fn := nativeExecProbeFunc
+	nativeExecProbeMu.RUnlock()
+	if fn == nil {
+		fn = defaultNativeExecProbe
+	}
+	return fn(helperCmd, installRoot)
+}
+
+func defaultNativeExecProbe(helperCmd, installRoot string) nativeExecEnv {
+	env := nativeExecEnv{
+		GOOS:                     runtime.GOOS,
+		EUID:                     os.Geteuid(),
+		ExternalExecutorVerified: strings.EqualFold(strings.TrimSpace(os.Getenv("UPGRADE_EXTERNAL_EXECUTOR_VERIFIED")), "true"),
+	}
+	if runtime.GOOS == "linux" {
+		if statusBytes, err := os.ReadFile("/proc/self/status"); err == nil {
+			for _, line := range strings.Split(string(statusBytes), "\n") {
+				if strings.HasPrefix(line, "NoNewPrivs:") {
+					val := strings.TrimSpace(strings.TrimPrefix(line, "NoNewPrivs:"))
+					if val == "1" {
+						env.NoNewPrivs = true
+					}
+					break
+				}
+			}
+		}
+		if strings.TrimSpace(os.Getenv("INVOCATION_ID")) != "" {
+			env.InSystemd = true
+		} else if cgroupBytes, err := os.ReadFile("/proc/self/cgroup"); err == nil {
+			if strings.Contains(string(cgroupBytes), ".service") {
+				env.InSystemd = true
+			}
+		}
+	}
+
+	trimmedHelper := strings.TrimSpace(helperCmd)
+	if trimmedHelper != "" {
+		if info, err := os.Stat(trimmedHelper); err == nil && !info.IsDir() {
+			env.HelperExists = true
+			if runtime.GOOS == "windows" {
+				env.HelperExecutable = true
+			} else {
+				env.HelperExecutable = info.Mode().Perm()&0o111 != 0
+			}
+		}
+		resolved := trimmedHelper
+		if rPath, err := filepath.EvalSymlinks(trimmedHelper); err == nil && rPath != "" {
+			resolved = rPath
+		}
+		normResolved := filepath.ToSlash(strings.ToLower(resolved))
+		normRaw := filepath.ToSlash(strings.ToLower(trimmedHelper))
+		if path.Base(normResolved) == "linketic-upgrade.sh" || strings.HasSuffix(normResolved, "/linketic-upgrade.sh") ||
+			path.Base(normRaw) == "linketic-upgrade.sh" || strings.HasSuffix(normRaw, "/linketic-upgrade.sh") {
+			env.HelperTargetIsSelfScript = true
+		}
+	}
+
+	root := strings.TrimSpace(installRoot)
+	if root == "" {
+		if runtime.GOOS == "linux" {
+			root = "/opt/linketic"
+		} else {
+			root = "."
+		}
+	}
+	if f, err := os.CreateTemp(root, ".lk-write-probe-*"); err == nil {
+		probePath := f.Name()
+		_ = f.Close()
+		_ = os.Remove(probePath)
+		env.InstallRootWritable = true
+	}
+	return env
+}
+
+func (s *Service) nativeInstallRoot() string {
+	if strings.TrimSpace(s.Config.UpgradeDir) != "" {
+		return filepath.Dir(s.upgradeBaseDir())
+	}
+	if runtime.GOOS == "linux" {
+		return "/opt/linketic"
+	}
+	return filepath.Dir(s.upgradeBaseDir())
+}
+
+// evaluateNativeLiveExecReadiness 基于真实运行环境探测判断是否允许后台在线执行升级/回滚助手（fail-closed）。
+func (s *Service) evaluateNativeLiveExecReadiness() nativeLiveExecReadiness {
+	const sshHint = "默认请在站长 SSH 命令行执行 sudo /opt/linketic/ops/linketicctl upgrade / rollback。"
+	if version.DeployMode() == "docker" {
+		return nativeLiveExecReadiness{
+			Ready:         false,
+			Mode:          "docker_cli_only",
+			BlockedCode:   "docker_deploy_mode",
+			BlockedReason: "当前运行于 Docker 容器模式（deploy_mode=docker），已拒绝执行宿主机 systemctl 升级助手。请改用宝塔面板、1Panel 或 Docker Compose 导入新镜像并重启更新（降级请执行 docker-ctl.sh rollback <旧镜像标签>）。",
+		}
+	}
+	if !s.Config.UpgradeAllowLiveExec {
+		return nativeLiveExecReadiness{
+			Ready:         false,
+			Mode:          "ssh_cli_only",
+			BlockedCode:   "upgrade_live_disabled",
+			BlockedReason: "环境总开关 UPGRADE_ALLOW_LIVE_EXEC=false，已按安全默认暂停正式在线执行。" + sshHint,
+		}
+	}
+	helperCmd := strings.TrimSpace(s.Config.UpgradeHelperCmd)
+	if helperCmd == "" {
+		return nativeLiveExecReadiness{
+			Ready:         false,
+			Mode:          "ssh_cli_only",
+			BlockedCode:   "helper_not_configured",
+			BlockedReason: "当前节点未配置 UPGRADE_HELPER_CMD，无法在后台执行进程外原子替换；可先使用演练模式（Dry-run）。" + sshHint,
+		}
+	}
+	env := probeNativeExecEnv(helperCmd, s.nativeInstallRoot())
+	if !env.HelperExists || !env.HelperExecutable {
+		return nativeLiveExecReadiness{
+			Ready:         false,
+			Mode:          "ssh_cli_only",
+			BlockedCode:   "helper_not_executable",
+			BlockedReason: "配置的 UPGRADE_HELPER_CMD 不存在、为目录或缺少可执行权限，已拒绝在线执行。" + sshHint,
+		}
+	}
+	if strings.EqualFold(env.GOOS, "linux") {
+		if env.HelperTargetIsSelfScript {
+			if env.EUID != 0 {
+				return nativeLiveExecReadiness{
+					Ready:         false,
+					Mode:          "ssh_cli_only",
+					BlockedCode:   "helper_insufficient_privileges",
+					BlockedReason: fmt.Sprintf("当前服务进程权限不足（EUID=%d），不能直接执行 linketic-upgrade.sh 完成原子替换与服务重启。%s", env.EUID, sshHint),
+				}
+			}
+			if env.NoNewPrivs {
+				return nativeLiveExecReadiness{
+					Ready:         false,
+					Mode:          "ssh_cli_only",
+					BlockedCode:   "helper_sandbox_restricted",
+					BlockedReason: "检测到当前进程处于 NoNewPrivileges 沙盒限制内，无法直接执行 linketic-upgrade.sh。" + sshHint,
+				}
+			}
+			if !env.InstallRootWritable {
+				return nativeLiveExecReadiness{
+					Ready:         false,
+					Mode:          "ssh_cli_only",
+					BlockedCode:   "helper_install_root_readonly",
+					BlockedReason: "检测到安装根目录当前不可写（只读挂载或权限受限），无法直接执行原子替换。" + sshHint,
+				}
+			}
+			if env.InSystemd {
+				return nativeLiveExecReadiness{
+					Ready:         false,
+					Mode:          "ssh_cli_only",
+					BlockedCode:   "helper_same_cgroup_unsafe",
+					BlockedReason: "当前服务运行于 systemd cgroup 内，直接执行 linketic-upgrade.sh 会在服务重启时被同 cgroup 终止。" + sshHint,
+				}
+			}
+		} else if env.InSystemd && (env.NoNewPrivs || env.EUID != 0) && !env.ExternalExecutorVerified {
+			return nativeLiveExecReadiness{
+				Ready:         false,
+				Mode:          "ssh_cli_only",
+				BlockedCode:   "helper_external_executor_unverified",
+				BlockedReason: "当前服务运行于受限 systemd 环境内，且尚未验证独立进程外执行器（UPGRADE_EXTERNAL_EXECUTOR_VERIFIED 未设为 true），已按安全默认阻断在线执行。" + sshHint,
+			}
+		}
+	}
+	return nativeLiveExecReadiness{
+		Ready: true,
+		Mode:  "helper",
 	}
 }
 
