@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Skeleton, StatusBadge } from "@linketic/ui";
-import { resolveSafeAppOrigin } from "../lib/meta";
+import { fetchPublicMeta, readBootPublicMeta, resolveSafeAppOrigin } from "../lib/meta";
 import type { PromoPresetMeta } from "../lib/promos";
 import { getUserDisplayMeta, useAuthSession } from "../lib/session";
 
@@ -1004,9 +1004,22 @@ export function PromoLanding({ preset, appOrigin }: PromoLandingProps) {
   const [period, setPeriod] = useState<"month" | "year">("year");
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [effectiveAppOrigin, setEffectiveAppOrigin] = useState(appOrigin);
+  const [allowRegistration, setAllowRegistration] = useState(true);
 
   useEffect(() => {
     setEffectiveAppOrigin(resolveSafeAppOrigin(appOrigin));
+    const bootMeta = readBootPublicMeta();
+    if (bootMeta && bootMeta.allow_registration === false) {
+      setAllowRegistration(false);
+    }
+    let cancelled = false;
+    void fetchPublicMeta().then((meta) => {
+      if (cancelled || !meta) return;
+      setAllowRegistration(meta.allow_registration !== false);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [appOrigin]);
 
   const { session } = useAuthSession(effectiveAppOrigin);
@@ -1127,7 +1140,8 @@ export function PromoLanding({ preset, appOrigin }: PromoLandingProps) {
     if (isAuthed) {
       return buildAuthedBillingPath(query);
     }
-    return `${normalizedOrigin}/register?next=${encodeURIComponent(`/?${query}`)}`;
+    const authPath = allowRegistration ? "/register" : "/login";
+    return `${normalizedOrigin}${authPath}?next=${encodeURIComponent(`/?${query}`)}`;
   };
 
   if (loading) {
@@ -1364,7 +1378,9 @@ export function PromoLanding({ preset, appOrigin }: PromoLandingProps) {
                   ? isFeatured
                     ? "立即锁定此方案"
                     : "前往控制台结算"
-                  : "前往控制台选购";
+                  : allowRegistration
+                    ? "前往控制台选购"
+                    : "登录已有账号选购";
 
                 return (
                   <article

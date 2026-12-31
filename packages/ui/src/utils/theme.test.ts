@@ -1,0 +1,192 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import type * as ThemeModule from "./theme";
+
+const mod = (await import(new URL("./theme.ts", import.meta.url).href)) as typeof ThemeModule;
+
+const {
+  DEFAULT_SITE_APPEARANCE,
+  deriveSharedCookieDomain,
+  isGoogleOneTapPageEnabled,
+  isOneTapSuppressed,
+  normalizeSiteAppearancePolicy,
+  normalizeThemePreference,
+  parseCookieValue,
+  readOneTapSuppressReason,
+  resolveThemeState,
+} = mod;
+
+test("deriveSharedCookieDomain 正确处理多段后缀、本机与 IP", () => {
+  assert.equal(deriveSharedCookieDomain("www.linketic.com"), ".linketic.com");
+  assert.equal(deriveSharedCookieDomain("app.linketic.com"), ".linketic.com");
+  assert.equal(deriveSharedCookieDomain("linketic.com"), ".linketic.com");
+  assert.equal(deriveSharedCookieDomain("app.example.com.cn"), ".example.com.cn");
+  assert.equal(deriveSharedCookieDomain("example.com.cn"), ".example.com.cn");
+  assert.equal(deriveSharedCookieDomain("com.cn"), "");
+  assert.equal(deriveSharedCookieDomain("localhost"), "");
+  assert.equal(deriveSharedCookieDomain("127.0.0.1"), "");
+  assert.equal(deriveSharedCookieDomain("::1"), "");
+  assert.equal(deriveSharedCookieDomain("intranet"), "");
+  assert.equal(deriveSharedCookieDomain(""), "");
+});
+
+test("normalizeSiteAppearancePolicy 对未知值安全回落 system / true", () => {
+  assert.deepEqual(normalizeSiteAppearancePolicy(null), DEFAULT_SITE_APPEARANCE);
+  assert.deepEqual(normalizeSiteAppearancePolicy("bad"), DEFAULT_SITE_APPEARANCE);
+  assert.deepEqual(
+    normalizeSiteAppearancePolicy({ theme_default: "sepia", allow_user_theme_switch: "no" }),
+    { theme_default: "system", allow_user_theme_switch: true },
+  );
+  assert.deepEqual(
+    normalizeSiteAppearancePolicy({ theme_default: "dark", allow_user_theme_switch: false }),
+    { theme_default: "dark", allow_user_theme_switch: false },
+  );
+  assert.equal(normalizeThemePreference("light"), "light");
+  assert.equal(normalizeThemePreference("dark"), "dark");
+  assert.equal(normalizeThemePreference("invalid"), "system");
+});
+
+test("resolveThemeState 站点解锁优先级严格符合契约且不混淆旧键", () => {
+  // 新显式 Cookie > 新显式 localStorage > 旧 Cookie > 旧 localStorage > 站点默认 > 系统偏好
+  assert.deepEqual(
+    resolveThemeState({
+      scope: "site",
+      sitePolicy: { theme_default: "light", allow_user_theme_switch: true },
+      explicitCookiePref: "dark",
+      explicitStoragePref: "light",
+      legacyCookieTheme: "light",
+      legacyStorageTheme: "light",
+      prefersDark: false,
+    }),
+    {
+      effectiveTheme: "dark",
+      source: "explicit_cookie",
+      hasExplicitPreference: true,
+      usesSystem: false,
+      locked: false,
+      policy: { theme_default: "light", allow_user_theme_switch: true },
+    },
+  );
+
+  const fromStorage = resolveThemeState({
+    scope: "site",
+    sitePolicy: { theme_default: "light", allow_user_theme_switch: true },
+    explicitStoragePref: "dark",
+    legacyCookieTheme: "light",
+    prefersDark: false,
+  });
+  assert.equal(fromStorage.effectiveTheme, "dark");
+  assert.equal(fromStorage.source, "explicit_storage");
+  assert.equal(fromStorage.hasExplicitPreference, true);
+
+  // 无新显式键且旧 Cookie 与旧 localStorage 矛盾时，仅读取共享 lk_theme Cookie
+  const legacyConflict = resolveThemeState({
+    scope: "site",
+    sitePolicy: { theme_default: "light", allow_user_theme_switch: true },
+    legacyCookieTheme: "dark",
+    legacyStorageTheme: "light",
+    prefersDark: false,
+  });
+  assert.equal(legacyConflict.effectiveTheme, "dark");
+  assert.equal(legacyConflict.source, "legacy_cookie");
+  assert.equal(legacyConflict.hasExplicitPreference, true);
+
+  const fromLegacyStorage = resolveThemeState({
+    scope: "site",
+    sitePolicy: { theme_default: "light", allow_user_theme_switch: true },
+    legacyStorageTheme: "dark",
+    prefersDark: false,
+  });
+  assert.equal(fromLegacyStorage.effectiveTheme, "dark");
+  assert.equal(fromLegacyStorage.source, "legacy_storage");
+  assert.equal(fromLegacyStorage.hasExplicitPreference, true);
+
+  const fromPolicyDefault = resolveThemeState({
+    scope: "site",
+    sitePolicy: { theme_default: "dark", allow_user_theme_switch: true },
+    prefersDark: false,
+  });
+  assert.equal(fromPolicyDefault.effectiveTheme, "dark");
+  assert.equal(fromPolicyDefault.source, "policy_default");
+  assert.equal(fromPolicyDefault.hasExplicitPreference, false);
+  assert.equal(fromPolicyDefault.usesSystem, false);
+
+  const fromSystem = resolveThemeState({
+    scope: "site",
+    sitePolicy: { theme_default: "system", allow_user_theme_switch: true },
+    prefersDark: true,
+  });
+  assert.equal(fromSystem.effectiveTheme, "dark");
+  assert.equal(fromSystem.source, "system");
+  assert.equal(fromSystem.hasExplicitPreference, false);
+  assert.equal(fromSystem.usesSystem, true);
+});
+
+test("resolveThemeState 站点锁定时仅按站点默认并保留已存偏好标志", () => {
+  const lockedLight = resolveThemeState({
+    scope: "site",
+    sitePolicy: { theme_default: "light", allow_user_theme_switch: false },
+    explicitCookiePref: "dark",
+    explicitStoragePref: "dark",
+    prefersDark: true,
+  });
+  assert.equal(lockedLight.effectiveTheme, "light");
+  assert.equal(lockedLight.source, "policy_locked");
+  assert.equal(lockedLight.locked, true);
+  assert.equal(lockedLight.usesSystem, false);
+  assert.equal(lockedLight.hasExplicitPreference, true);
+
+  const lockedSystem = resolveThemeState({
+    scope: "site",
+    sitePolicy: { theme_default: "system", allow_user_theme_switch: false },
+    explicitCookiePref: "light",
+    prefersDark: true,
+  });
+  assert.equal(lockedSystem.effectiveTheme, "dark");
+  assert.equal(lockedSystem.source, "policy_locked");
+  assert.equal(lockedSystem.locked, true);
+  assert.equal(lockedSystem.usesSystem, true);
+});
+
+test("resolveThemeState 运营后台独立于站点锁定与站点 Cookie", () => {
+  const adminSys = resolveThemeState({
+    scope: "admin",
+    sitePolicy: { theme_default: "light", allow_user_theme_switch: false },
+    explicitCookiePref: "light",
+    prefersDark: true,
+  });
+  assert.equal(adminSys.effectiveTheme, "dark");
+  assert.equal(adminSys.source, "system");
+  assert.equal(adminSys.locked, false);
+  assert.equal(adminSys.usesSystem, true);
+
+  const adminPref = resolveThemeState({
+    scope: "admin",
+    sitePolicy: { theme_default: "dark", allow_user_theme_switch: false },
+    adminStoragePref: "light",
+    prefersDark: true,
+  });
+  assert.equal(adminPref.effectiveTheme, "light");
+  assert.equal(adminPref.source, "admin_storage");
+  assert.equal(adminPref.hasExplicitPreference, true);
+  assert.equal(adminPref.usesSystem, false);
+});
+
+test("Cookie 解析、One Tap 抑制原因与分页面兼容校验", () => {
+  assert.equal(parseCookieValue("a=1; lk_theme_pref=dark; b=2", "lk_theme_pref"), "dark");
+  assert.equal(parseCookieValue("lk_theme=light", "lk_theme_pref"), null);
+
+  assert.equal(readOneTapSuppressReason("lk_onetap_suppress=dismiss"), "dismiss");
+  assert.equal(readOneTapSuppressReason("lk_onetap_suppress=logout"), "logout");
+  assert.equal(readOneTapSuppressReason("lk_onetap_suppress=bad%20value%20with%20pii@a.com"), null);
+  assert.equal(isOneTapSuppressed("lk_onetap_suppress=handoff"), true);
+  assert.equal(isOneTapSuppressed("foo=bar"), false);
+
+  assert.equal(isGoogleOneTapPageEnabled({ google_onetap_pages: ["login"] }, "home"), false);
+  assert.equal(isGoogleOneTapPageEnabled({ google_onetap_pages: ["login"] }, "login"), true);
+  assert.equal(isGoogleOneTapPageEnabled({ google_onetap_pages: [] }, "home"), false);
+  // 旧数据缺 google_onetap_pages 且 enable_google_onetap === true 时视为仅含 home
+  assert.equal(isGoogleOneTapPageEnabled({ enable_google_onetap: true }, "home"), true);
+  assert.equal(isGoogleOneTapPageEnabled({ enable_google_onetap: true }, "login"), false);
+  assert.equal(isGoogleOneTapPageEnabled({ enable_google_onetap: false }, "home"), false);
+});

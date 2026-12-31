@@ -106,6 +106,7 @@ interface UpgradeOverviewResponse {
   db_schema_applied: number;
   db_schema_expected: number;
   disk_free_bytes: number;
+  disk_free_status?: "ok" | "unknown" | string;
   helper_configured: boolean;
   upgrade_allow_live_exec?: boolean;
   live_exec_ready?: boolean;
@@ -822,9 +823,15 @@ export function UpgradeSettingsPage() {
             </div>
             <div className="lk-kpi-cell space-y-1">
               <div className="text-xs text-[var(--muted)]">升级目录剩余空间</div>
-              <div className="lk-tabular text-sm font-semibold text-[var(--fg)]">
-                {data.disk_free_bytes > 0 ? formatBytes(data.disk_free_bytes) : "跨平台跳过"}
-              </div>
+              {data.disk_free_bytes < 0 || data.disk_free_status === "unknown" ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusBadge tone="neutral" label="未知（待预检）" />
+                </div>
+              ) : (
+                <div className="lk-tabular text-sm font-semibold text-[var(--fg)]">
+                  {data.disk_free_bytes > 0 ? formatBytes(data.disk_free_bytes) : "跨平台跳过"}
+                </div>
+              )}
               <div className="text-xs text-[var(--muted)]">要求至少保留 512 MB</div>
             </div>
             <div className="lk-kpi-cell space-y-1">

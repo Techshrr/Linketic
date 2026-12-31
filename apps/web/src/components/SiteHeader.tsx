@@ -1,16 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 import {
   BrandAssetsProvider,
   BrandMark,
   ChevronDown,
   Icon,
   Menu,
-  Moon,
-  Sun,
+  ThemeToggle,
   X,
+  applyDocumentTheme,
+  normalizeSiteAppearancePolicy,
+  readCachedSiteAppearancePolicy,
+  readResolvedThemeState,
+  writeCachedSiteAppearancePolicy,
   type BrandMeta,
   type IconName,
+  type SiteAppearancePolicy,
 } from "@linketic/ui";
 
 import {
@@ -21,7 +25,6 @@ import {
   type PublicMetaConfig,
 } from "../lib/meta";
 import {
-  deriveSharedCookieDomain,
   getDashboardHref,
   getUserDisplayMeta,
   useAuthSession,
@@ -95,11 +98,6 @@ const DEFAULT_NAV_ITEMS: readonly ResolvedHeaderNavItem[] = [
 
 const ANNOUNCEMENT_DISMISS_PREFIX = "lk-announcement-dismissed:";
 const BRAND_META_STORAGE_KEY = "lk_brand_meta";
-const THEME_STORAGE_KEY = "linketic-theme";
-const THEME_COOKIE_NAME = "lk_theme";
-const THEME_COOKIE_MAX_AGE = 31536000;
-const THEME_SWITCH_ATTR = "data-theme-switching";
-const THEME_SWITCH_DURATION_MS = 260;
 
 type BrandGlobalWindow = Window & {
   __LINKETIC_BRAND__?: unknown;
@@ -167,13 +165,18 @@ function readInitialBrandMeta(): BrandMeta | null {
 
 function writeBrandMetaCache(next: BrandMeta): void {
   if (typeof window === "undefined") return;
+  const prev = (window as BrandGlobalWindow).__LINKETIC_BRAND__;
+  const merged =
+    prev && typeof prev === "object" && !Array.isArray(prev)
+      ? { ...(prev as Record<string, unknown>), ...next }
+      : next;
   try {
-    (window as BrandGlobalWindow).__LINKETIC_BRAND__ = next;
+    (window as BrandGlobalWindow).__LINKETIC_BRAND__ = merged;
   } catch {
     // 忽略写入异常
   }
   try {
-    window.localStorage.setItem(BRAND_META_STORAGE_KEY, JSON.stringify(next));
+    window.localStorage.setItem(BRAND_META_STORAGE_KEY, JSON.stringify(merged));
   } catch {
     // 忽略禁用存储环境
   }
@@ -192,186 +195,17 @@ function syncBrandLogoFlag(meta: BrandMeta | null): void {
   }
 }
 
-type ThemeMode = "light" | "dark";
-type DocumentWithViewTransition = Document & {
-  startViewTransition?: (updateCallback: () => void) => { finished: Promise<void> };
-};
-
-let themeSwitchTimer: number | null = null;
-
-function readSiteCookieTheme(): ThemeMode | null {
-  if (typeof document === "undefined") return null;
-  const match = document.cookie.match(new RegExp(`(?:^|;\\s*)${THEME_COOKIE_NAME}=(light|dark)(?:;|$)`));
-  return match?.[1] === "dark" || match?.[1] === "light" ? match[1] : null;
-}
-
-function writeSiteThemeCookie(theme: ThemeMode): void {
-  if (typeof document === "undefined" || typeof window === "undefined") return;
-  const shared = deriveSharedCookieDomain(window.location.hostname);
-  const domainPart = shared ? `; Domain=${shared}` : "";
-  document.cookie = `${THEME_COOKIE_NAME}=${theme}; Path=/; Max-Age=${THEME_COOKIE_MAX_AGE}; SameSite=Lax${domainPart}`;
-}
-
-/**
- * 官网主题读取（严格与 BaseLayout 内联脚本优先级一致）：
- * localStorage > Cookie > DOM data-theme > 系统偏好，杜绝陈旧 Cookie 导致刷新回弹或图标错位。
- */
-function readSiteTheme(): ThemeMode {
-  if (typeof window !== "undefined") {
-    try {
-      const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-      if (saved === "dark" || saved === "light") return saved;
-    } catch {
-      // 忽略禁用存储的浏览器环境
-    }
+function extractSitePolicyFromMeta(data: PublicMetaConfig): SiteAppearancePolicy | null {
+  if (data.site_appearance && typeof data.site_appearance === "object") {
+    return normalizeSiteAppearancePolicy(data.site_appearance);
   }
-  const fromCookie = readSiteCookieTheme();
-  if (fromCookie) return fromCookie;
-  if (typeof document !== "undefined") {
-    const attr = document.documentElement.getAttribute("data-theme");
-    if (attr === "dark" || attr === "light") return attr;
-  }
-  if (typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches) {
-    return "dark";
-  }
-  return "light";
-}
-
-function persistSiteTheme(next: ThemeMode): void {
-  if (typeof document !== "undefined") {
-    document.documentElement.setAttribute("data-theme", next);
-  }
-  if (typeof window !== "undefined") {
-    try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, next);
-    } catch {
-      // 忽略禁用存储的浏览器环境
-    }
-  }
-  writeSiteThemeCookie(next);
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent("lk-theme-change", { detail: { theme: next } }));
-  }
-}
-
-function SiteThemeToggle({ className }: { className?: string }) {
-  const [theme, setTheme] = useState<ThemeMode>("light");
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    const synced = readSiteTheme();
-    setTheme(synced);
-    document.documentElement.setAttribute("data-theme", synced);
-    writeSiteThemeCookie(synced);
-    try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, synced);
-    } catch {
-      // 忽略存储限制
-    }
-    setMounted(true);
-
-    const onThemeChange = (event: Event) => {
-      const next = (event as CustomEvent<{ theme?: unknown }>).detail?.theme;
-      if (next === "dark" || next === "light") setTheme(next);
-    };
-
-    const onStorage = (event: StorageEvent) => {
-      if (event.key !== THEME_STORAGE_KEY) return;
-      if (event.newValue === "dark" || event.newValue === "light") {
-        document.documentElement.setAttribute("data-theme", event.newValue);
-        writeSiteThemeCookie(event.newValue);
-        setTheme(event.newValue);
-      }
-    };
-
-    const observer = new MutationObserver(() => {
-      const attr = document.documentElement.getAttribute("data-theme");
-      if (attr === "dark" || attr === "light") {
-        setTheme((prev) => (prev === attr ? prev : attr));
-      }
+  if (data.theme_default !== undefined || data.allow_user_theme_switch !== undefined) {
+    return normalizeSiteAppearancePolicy({
+      theme_default: data.theme_default,
+      allow_user_theme_switch: data.allow_user_theme_switch,
     });
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-theme"],
-    });
-
-    window.addEventListener("lk-theme-change", onThemeChange);
-    window.addEventListener("storage", onStorage);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("lk-theme-change", onThemeChange);
-      window.removeEventListener("storage", onStorage);
-    };
-  }, []);
-
-  const toggle = () => {
-    const current = readSiteTheme();
-    const next: ThemeMode = current === "dark" ? "light" : "dark";
-    const reducedMotion = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
-    const doc = document as DocumentWithViewTransition;
-
-    if (reducedMotion) {
-      persistSiteTheme(next);
-      setTheme(next);
-      return;
-    }
-
-    if (typeof doc.startViewTransition === "function") {
-      try {
-        doc.documentElement.removeAttribute(THEME_SWITCH_ATTR);
-        const transition = doc.startViewTransition(() => {
-          flushSync(() => {
-            persistSiteTheme(next);
-            setTheme(next);
-          });
-        });
-        void transition.finished.catch(() => {
-          // 忽略快速连续切换导致的中断异常
-        });
-        return;
-      } catch {
-        // 回退至属性平滑过渡
-      }
-    }
-
-    if (themeSwitchTimer !== null) window.clearTimeout(themeSwitchTimer);
-    doc.documentElement.setAttribute(THEME_SWITCH_ATTR, "true");
-    themeSwitchTimer = window.setTimeout(() => {
-      doc.documentElement.removeAttribute(THEME_SWITCH_ATTR);
-      themeSwitchTimer = null;
-    }, THEME_SWITCH_DURATION_MS);
-    persistSiteTheme(next);
-    setTheme(next);
-  };
-
-  const isDark = mounted && theme === "dark";
-  const label = isDark ? "切换为亮色主题" : "切换为暗色主题";
-
-  return (
-    <button
-      type="button"
-      className={className ? `lk-icon-btn lk-theme-toggle ${className}` : "lk-icon-btn lk-theme-toggle"}
-      onClick={toggle}
-      aria-label={label}
-      title={label}
-      aria-pressed={mounted ? isDark : undefined}
-    >
-      <span className="lk-theme-icon-stack" aria-hidden="true">
-        <Sun
-          size={18}
-          strokeWidth={1.8}
-          className="lk-theme-icon lk-theme-icon-sun"
-          data-active={isDark ? "true" : "false"}
-        />
-        <Moon
-          size={18}
-          strokeWidth={1.8}
-          className="lk-theme-icon lk-theme-icon-moon"
-          data-active={isDark ? "false" : "true"}
-        />
-      </span>
-    </button>
-  );
+  }
+  return null;
 }
 
 function hashNoticeKey(text: string): string {
@@ -394,6 +228,7 @@ function SiteHeaderInner({
   const [scrolled, setScrolled] = useState(false);
   const [effectiveAppOrigin, setEffectiveAppOrigin] = useState(appOrigin);
   const [meta, setMeta] = useState<PublicMetaConfig | null>(null);
+  const [sitePolicy, setSitePolicy] = useState<SiteAppearancePolicy | undefined>(undefined);
   const [announcementDismissed, setAnnouncementDismissed] = useState(false);
 
   const megaRef = useRef<HTMLDivElement>(null);
@@ -404,6 +239,15 @@ function SiteHeaderInner({
   const applyMeta = (data: PublicMetaConfig) => {
     setMeta(data);
     setEffectiveAppOrigin(resolveSafeAppOrigin(data.app_origin || appOrigin));
+    const policy = extractSitePolicyFromMeta(data);
+    if (policy) {
+      const normalized = writeCachedSiteAppearancePolicy(policy);
+      setSitePolicy(normalized);
+      const resolved = readResolvedThemeState("site", normalized);
+      if (document.documentElement.getAttribute("data-theme") !== resolved.effectiveTheme) {
+        applyDocumentTheme(resolved.effectiveTheme, true);
+      }
+    }
     const nextBrand: BrandMeta = {
       brand_name:
         typeof data.brand_name === "string" && data.brand_name.trim()
@@ -434,6 +278,8 @@ function SiteHeaderInner({
   useIsomorphicLayoutEffect(() => {
     const bootMeta = readBootPublicMeta();
     setEffectiveAppOrigin(resolveSafeAppOrigin(bootMeta?.app_origin || appOrigin));
+    const cachedPolicy = readCachedSiteAppearancePolicy();
+    setSitePolicy(cachedPolicy);
     if (bootMeta) {
       applyMeta(bootMeta);
     }
@@ -586,6 +432,7 @@ function SiteHeaderInner({
   const showProductsMenu = headerNav?.show_products_menu !== false;
   const loginLabel = headerNav?.login_label?.trim() || "登录";
   const registerLabel = headerNav?.register_label?.trim() || "免费注册";
+  const allowRegistration = meta?.allow_registration !== false;
 
   const resolvedNavItems: ResolvedHeaderNavItem[] = (() => {
     if (!headerNav || !Array.isArray(headerNav.links) || headerNav.links.length === 0) {
@@ -817,7 +664,7 @@ function SiteHeaderInner({
             </div>
 
             <div className="site-header-right">
-              <SiteThemeToggle className="site-header-theme" />
+              <ThemeToggle scope="site" sitePolicy={sitePolicy} className="site-header-theme" />
               <div
                 className="site-header-auth"
                 data-auth-state={authState}
@@ -864,9 +711,11 @@ function SiteHeaderInner({
                     <a href={loginHref} className="lk-btn lk-btn-ghost lk-btn-sm">
                       <span className="lk-btn-label">{loginLabel}</span>
                     </a>
-                    <a href={registerHref} className="lk-btn lk-btn-primary lk-btn-sm">
-                      <span className="lk-btn-label">{registerLabel}</span>
-                    </a>
+                    {allowRegistration ? (
+                      <a href={registerHref} className="lk-btn lk-btn-primary lk-btn-sm">
+                        <span className="lk-btn-label">{registerLabel}</span>
+                      </a>
+                    ) : null}
                   </>
                 )}
               </div>
@@ -1005,13 +854,15 @@ function SiteHeaderInner({
                   >
                     <span className="lk-btn-label">{loginLabel}</span>
                   </a>
-                  <a
-                    href={registerHref}
-                    tabIndex={menuOpen ? 0 : -1}
-                    className="lk-btn lk-btn-primary lk-btn-full"
-                  >
-                    <span className="lk-btn-label">{registerLabel}</span>
-                  </a>
+                  {allowRegistration ? (
+                    <a
+                      href={registerHref}
+                      tabIndex={menuOpen ? 0 : -1}
+                      className="lk-btn lk-btn-primary lk-btn-full"
+                    >
+                      <span className="lk-btn-label">{registerLabel}</span>
+                    </a>
+                  ) : null}
                 </>
               )}
             </div>
