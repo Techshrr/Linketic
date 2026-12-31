@@ -177,6 +177,10 @@ html[data-has-brand-logo="1"] .lk-brand-fallback {
   outline-offset: 2px;
 }
 
+.lk-theme-reset-label-short {
+  display: none;
+}
+
 .lk-theme-icon-stack {
   position: relative;
   display: inline-flex;
@@ -5584,8 +5588,27 @@ button.lk-user-chip {
 
 @media (max-width: 639px) {
   .lk-auth-header {
-    padding: 0 16px;
+    padding: 0 12px;
+    gap: 8px;
     min-width: 0;
+  }
+  .lk-auth-header .lk-brand-note {
+    display: none;
+  }
+  .lk-auth-header-actions {
+    gap: 4px;
+  }
+  .lk-auth-header .lk-btn-sm {
+    padding: 0 10px;
+  }
+  .lk-theme-reset-label-full {
+    display: none;
+  }
+  .lk-theme-reset-label-short {
+    display: inline;
+  }
+  .lk-auth-header .lk-theme-reset-btn {
+    padding: 0 7px;
   }
   .lk-auth-main {
     align-items: flex-start;

@@ -100,11 +100,13 @@ export function SiteThemeControl() {
       {hasExplicitPref ? (
         <button
           type="button"
-          className="lk-btn lk-btn-ghost lk-btn-sm whitespace-nowrap text-xs text-[var(--muted)] hover:text-[var(--fg)]"
+          className="lk-theme-reset-btn"
           onClick={handleResetToSiteDefault}
+          aria-label="恢复站点默认"
           title="清除手动主题偏好，恢复跟随站点默认设置"
         >
-          恢复站点默认
+          <span className="lk-theme-reset-label-full">恢复站点默认</span>
+          <span className="lk-theme-reset-label-short">重置</span>
         </button>
       ) : null}
     </div>

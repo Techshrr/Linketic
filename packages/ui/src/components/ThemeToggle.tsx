@@ -327,7 +327,8 @@ export function ThemeToggle({
         aria-label={resetLabel}
         title={resetLabel}
       >
-        {resetLabel}
+        <span className="lk-theme-reset-label-full">{resetLabel}</span>
+        <span className="lk-theme-reset-label-short">重置</span>
       </button>
     </span>
   );
