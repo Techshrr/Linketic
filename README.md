@@ -2,7 +2,7 @@
 
 用一个链接分享网址、文件、文本和个人主页。团队可以统一管理自定义域名、访问权限和统计数据。产品仅提供简体中文（`zh-CN`）。
 
-**当前目标版本 [v1.6.0](https://github.com/Techshrr/Linketic/releases/tag/v1.6.0)**（私有仓库请先登录有权限的 GitHub 账号）　·　[首次安装](docs/operator/quickstart.md)　·　[保留数据升级](docs/operator/12-upgrade-and-rollback.md)　·　[故障排查](docs/operator/troubleshooting.md)
+**当前目标版本 [v1.6.1](https://github.com/Techshrr/Linketic/releases/tag/v1.6.1)**（私有仓库请先登录有权限的 GitHub 账号）　·　[首次安装](docs/operator/quickstart.md)　·　[保留数据升级](docs/operator/12-upgrade-and-rollback.md)　·　[故障排查](docs/operator/troubleshooting.md)
 
 > [!IMPORTANT]
 > 已经有数据？先[备份并验证恢复](docs/operator/11-backup-restore-migration.md)，再按[升级与回滚](docs/operator/12-upgrade-and-rollback.md)操作。严禁重跑全新安装或删除数据卷。
@@ -10,7 +10,7 @@
 ## 第一次安装
 
 1. [核对服务器](docs/operator/01-overview-and-server.md)和[域名、端口](docs/operator/02-domains-and-ports.md)。当前安装包面向 `linux/amd64`（`x86_64`）。
-2. 登录有权限的 GitHub 账号，从上方 `v1.6.0` Release 页面下载对应附件。按[下载、验包与上传](docs/operator/03-download-verify-upload.md)严格核验 `SHA256SUMS` 并上传服务器后，再执行安装命令。
+2. 登录有权限的 GitHub 账号，从上方 `v1.6.1` Release 页面下载对应附件。按[下载、验包与上传](docs/operator/03-download-verify-upload.md)严格核验 `SHA256SUMS` 并上传服务器后，再执行安装命令。
 3. 从下方选一条独立路线完成部署。随后[首次接管管理员账号](docs/operator/05-config-and-admin-takeover.md)，逐项完成[上线检查](docs/operator/go-live-checklist.md)。
 
 ### 选择部署路线（任选其一，互不冲突）
@@ -25,19 +25,20 @@
 
 所有路线都要下载同一版本的 <code>SHA256SUMS</code>。GitHub 自动生成的 <code>Source code (zip/tar.gz)</code> 是源码归档，无法用作安装包。
 
-- Docker 三路线同时下载 <code>linketic-v1.6.0-docker-bundle.tar.gz</code> 和 <code>linketic-v1.6.0-docker-images-amd64.tar.gz</code>。
-- 原生部署下载 <code>linketic-v1.6.0-linux-amd64.tar.gz</code>。
-- 离线查阅手册另存 <code>Linketic-v1.6.0-operator-manual-zh.html</code>（零外链、目录导航、全文搜索、一键复制、窄屏自适应）。
+- Docker 三路线同时下载 <code>linketic-v1.6.1-docker-bundle.tar.gz</code> 和 <code>linketic-v1.6.1-docker-images-amd64.tar.gz</code>。
+- 原生部署下载 <code>linketic-v1.6.1-linux-amd64.tar.gz</code>。
+- 离线查阅手册另存 <code>Linketic-v1.6.1-operator-manual-zh.html</code>（零外链、目录导航、全文搜索、一键复制、窄屏自适应）。
 
-建议提前在受控离线介质分目录留存「当前可回滚版本」与「目标版本 <code>v1.6.0</code>」的全套正式附件与 <code>SHA256SUMS</code>。校验失败严禁解压或执行；从旧版过渡时，先在本机验包、服务器 <code>verify_one</code> 复核并隔离提取新版运维脚本（先备份旧脚本），再用新版脚本升级。
+建议提前在受控离线介质分目录留存「当前可回滚版本」与「目标版本 <code>v1.6.1</code>」的全套正式附件与 <code>SHA256SUMS</code>。校验失败严禁解压或执行；从旧版过渡时，先在本机验包、服务器 <code>verify_one</code> 复核并隔离提取新版运维脚本（先备份旧脚本），再用新版脚本升级。
 
 </details>
 
 ## 已有数据升级与回滚
 
-- `v1.5.6 → v1.6.0` **无新增数据库迁移**（PostgreSQL Schema 维持 `v15`），可保留数据平滑升级。
-- 完整历史版本迁移对照（`v1.1.3`–`v1.5.6` → `v1.6.0`）、仓库转私有过渡步骤、纯离线目标版本号规则、首次预检磁盘挂载根保护及离线回滚要求，已全部收拢至[升级与回滚](docs/operator/12-upgrade-and-rollback.md)。
+- `v1.6.0 → v1.6.1` **无新增数据库迁移**（PostgreSQL Schema 维持 `v15`），可保留数据平滑升级。
+- 完整历史版本迁移对照（`v1.1.3`–`v1.6.0` → `v1.6.1`）、仓库转私有过渡步骤、纯离线目标版本号规则、首次预检磁盘挂载根保护及离线回滚要求，已全部收拢至[升级与回滚](docs/operator/12-upgrade-and-rollback.md)。
 - 离线或私有仓库下载的详细步骤与 `verify_one` 单条严格校验命令见[下载、验包与上传](docs/operator/03-download-verify-upload.md)。
+- **升级自 `v1.6.0` 提示**：`v1.6.1` 已根治 Google One Tap 关闭自锁并会自动清理残留旧版 `dismiss` 冷却 Cookie；若浏览器仍保留旧版 `v1.6.0` 写入的冷却 Cookie，清一次站点 Cookie 或打开无痕窗口即可立即看到登录/注册/刷新弹窗。
 
 <details>
 <summary>快速安装命令预览（完成验包后执行）</summary>
@@ -51,7 +52,7 @@
 
 - **Docker 路线（无面板 Linux）**：
   ```bash
-  docker load -i linketic-v1.6.0-docker-images-amd64.tar.gz
+  docker load -i linketic-v1.6.1-docker-images-amd64.tar.gz
   cd linux && bash ./docker-ctl.sh init-env --domain example.com && bash ./docker-ctl.sh check
   USE_GATEWAY=1 bash ./docker-ctl.sh up && bash ./docker-ctl.sh admin-init
   ```
@@ -61,9 +62,15 @@
 
 ## 已经在使用
 
-- **站长**：[后台操作（含站点外观、One Tap 分页与注册双开关）](docs/operator/06-admin-operations.md) · [第三方服务](docs/operator/08-third-party-integrations.md) · [常用命令](docs/operator/cheatsheet.md)
+- **站长**：[后台操作（含站点外观、认证页右侧展示区、One Tap 分页与注册双开关）](docs/operator/06-admin-operations.md) · [第三方服务](docs/operator/08-third-party-integrations.md) · [常用命令](docs/operator/cheatsheet.md)
 - **使用者**：[控制台使用指南（含明暗主题偏好）](docs/operator/07-user-guide.md)
 - **开发者**：[接口契约](contracts/openapi.yaml) · [开发进度](PROGRESS.md) · [运行时配置矩阵](docs/runtime-config-matrix.md)
+
+### 认证页右侧展示区后台配置指引
+
+- **配置路径**：运营后台 → 站点设置 → 站点外观（`/settings/appearance`），复用 `appearance` JSONB 配置（零数据库迁移，即时生效，需 `super_admin` 权限保存）。
+- **可配置项**：支持启用/关闭右侧展示区，以及自定义顶部徽标、主标题、副描述、示例短链域名/路径和最多 3 条保障卖点。
+- **默认值与单栏回退**：留空字段自动回落系统默认中文文案与当前站点 `short_host`；关闭右侧展示区后，登录、注册、找回与验证页自动切换为单栏居中布局。
 
 ---
 
@@ -84,7 +91,7 @@
 
 **所有高风险外部动作默认安全关闭**（`ALLOW_REAL_EMAIL=false`、`ALLOW_EXTERNAL_PUBLISH=false`、`ALLOW_PAID_CHECKOUT=false`、`UPGRADE_ALLOW_LIVE_EXEC=false`）。
 
-- **已实现（待真实凭证联调）**：Google 登录、Google One Tap（支持分页面配置与冷却抑制）、GitHub 登录、SMTP、AWS SES（含 `/callbacks/ses` SNS 验签）、Cloudflare R2、S3 兼容存储、Cloudflare for SaaS 自定义域名、Caddy On-Demand TLS、Google Web Risk、ClamAV/HTTP 文件扫描、人机验证（内置图形验证码可用，Turnstile 预留）、Stripe 支付（含 `/callbacks/stripe` 验签）、**支付宝 RSA2 电脑网站支付（含 `/callbacks/alipay` 验签）**、**微信支付 v3 Native 扫码（含 `/callbacks/wechat` AEAD 解密验签）**。
+- **已实现（待真实凭证联调）**：Google 登录、Google One Tap（支持分页面配置与退出/接力短时抑制）、GitHub 登录、SMTP、AWS SES（含 `/callbacks/ses` SNS 验签）、Cloudflare R2、S3 兼容存储、Cloudflare for SaaS 自定义域名、Caddy On-Demand TLS、Google Web Risk、ClamAV/HTTP 文件扫描、人机验证（内置图形验证码可用，Turnstile 预留）、Stripe 支付（含 `/callbacks/stripe` 验签）、**支付宝 RSA2 电脑网站支付（含 `/callbacks/alipay` 验签）**、**微信支付 v3 Native 扫码（含 `/callbacks/wechat` AEAD 解密验签）**。
 - **尚未实现**：支付宝/微信支付自动退款接口尚未接入，目前仍需在对应商户后台处理退款。
 
 逐项接入步骤详见 [08 · 真实第三方服务接入](docs/operator/08-third-party-integrations.md) 与 [运行时配置矩阵](docs/runtime-config-matrix.md)。
