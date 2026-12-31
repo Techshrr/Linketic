@@ -182,9 +182,13 @@ test("Cookie 解析、One Tap 抑制原因与分页面兼容校验", () => {
   assert.equal(isOneTapSuppressed("lk_onetap_suppress=handoff"), true);
   assert.equal(isOneTapSuppressed("foo=bar"), false);
 
-  assert.equal(isGoogleOneTapPageEnabled({ google_onetap_pages: ["login"] }, "home"), false);
-  assert.equal(isGoogleOneTapPageEnabled({ google_onetap_pages: ["login"] }, "login"), true);
-  assert.equal(isGoogleOneTapPageEnabled({ google_onetap_pages: [] }, "home"), false);
+  assert.equal(isGoogleOneTapPageEnabled({ enable_google_onetap: true, google_onetap_pages: ["login"] }, "home"), false);
+  assert.equal(isGoogleOneTapPageEnabled({ enable_google_onetap: true, google_onetap_pages: ["login"] }, "login"), true);
+  assert.equal(isGoogleOneTapPageEnabled({ enable_google_onetap: true, google_onetap_pages: [] }, "home"), false);
+  // 总开关关闭时即使页面数组非空也必须拦截
+  assert.equal(isGoogleOneTapPageEnabled({ enable_google_onetap: false, google_onetap_pages: ["home", "login", "register"] }, "home"), false);
+  assert.equal(isGoogleOneTapPageEnabled({ enable_google_onetap: false, google_onetap_pages: ["login"] }, "login"), false);
+  assert.equal(isGoogleOneTapPageEnabled({ google_onetap_pages: ["home"] }, "home"), false);
   // 旧数据缺 google_onetap_pages 且 enable_google_onetap === true 时视为仅含 home
   assert.equal(isGoogleOneTapPageEnabled({ enable_google_onetap: true }, "home"), true);
   assert.equal(isGoogleOneTapPageEnabled({ enable_google_onetap: true }, "login"), false);

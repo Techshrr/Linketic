@@ -260,10 +260,11 @@ export function isGoogleOneTapPageEnabled(
   page: GoogleOneTapPageKey,
 ): boolean {
   if (!meta || typeof meta !== "object") return false;
+  if (meta.enable_google_onetap !== true) return false;
   if (Array.isArray(meta.google_onetap_pages)) {
     return meta.google_onetap_pages.includes(page);
   }
-  return meta.enable_google_onetap === true && page === "home";
+  return page === "home";
 }
 
 function safeReadLocalStorage(key: string): string | null {

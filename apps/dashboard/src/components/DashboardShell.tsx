@@ -96,7 +96,7 @@ export function SiteThemeControl() {
 
   return (
     <div className="inline-flex shrink-0 items-center gap-1">
-      <ThemeToggle />
+      <ThemeToggle sitePolicy={policy} showReset={false} />
       {hasExplicitPref ? (
         <button
           type="button"

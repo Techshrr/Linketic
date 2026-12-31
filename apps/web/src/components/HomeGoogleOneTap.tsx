@@ -286,6 +286,7 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
       !suppressed &&
       meta?.auth_mode === "live" &&
       meta?.google_enabled === true &&
+      meta?.enable_google_onetap === true &&
       homeEnabled &&
       meta?.google_client_id?.trim(),
   );
