@@ -75,6 +75,7 @@ const OUT_DIR = CLI_OPTS.outDir;
 function renderOperatorMarkdown(file, rawMd, m) {
   let out = rawMd.replace(/\r\n/g, "\n");
   const ver = m.version;
+  const verCompact = ver.replace(/\./g, "");
   const img = m.dockerImage;
   const schemaTag = m.schemaTag;
   const schemaPad = m.schemaPad;
@@ -88,6 +89,21 @@ function renderOperatorMarkdown(file, rawMd, m) {
   out = out.replace(/Linketic-v\d+\.\d+\.\d+-cheatsheet-zh\.html/g, m.cheatsheetHtml);
   out = out.replace(/Linketic-v\d+\.\d+\.\d+-config-worksheet-zh\.html/g, m.worksheetHtml);
   out = out.replace(/linketic-v\d+\.\d+\.\d+-\*\.tar\.gz/g, `linketic-v${ver}-*.tar.gz`);
+
+  // 1.1 命令参数与隔离暂存/配置备份标识（跳过历史回滚示例行，且仅同步升级校验参数，不影响 rollback <旧镜像标签>）
+  out = out
+    .split("\n")
+    .map((line) => {
+      if (/历史回滚/i.test(line)) return line;
+      return line
+        .replace(/(--expected-version\s+)\d+\.\d+\.\d+/g, `$1${ver}`)
+        .replace(/(--version\s+)\d+\.\d+\.\d+/g, `$1${ver}`)
+        .replace(/(stage-v)\d+\.\d+\.\d+/g, `$1${ver}`)
+        .replace(/(stage-v)\d{3,}/g, `$1${verCompact}`)
+        .replace(/(\.env\.bak-v)\d+\.\d+\.\d+/g, `$1${ver}`)
+        .replace(/(\.env\.bak-v)\d{3,}/g, `$1${verCompact}`);
+    })
+    .join("\n");
 
   // 2. 官方 Release 下载前缀示例
   out = out.replace(

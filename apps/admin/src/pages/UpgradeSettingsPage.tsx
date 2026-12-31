@@ -27,14 +27,15 @@ import {
   DOCKER_DEPLOY_DIRS,
   DOCKER_UPGRADE_MODE_META,
   SOURCE_MODE_OPTIONS,
-  buildFallbackDockerCommands,
   canStartLiveOnlineUpgrade,
+  canStartLiveRollback,
   canStartLiveUploadUpgrade,
   formatSchemaBadge,
   isSafeExternalUrl,
   isValidSha256Hex,
-  normalizeDockerUpgradeMode,
   normalizeSourceMode,
+  resolveDockerUpgradeCommandsView,
+  validateTargetUpgradeVersion,
   type DockerCommandTab,
   type DockerUpgradeCommands,
   type UpgradeSourceMode,
@@ -107,6 +108,10 @@ interface UpgradeOverviewResponse {
   disk_free_bytes: number;
   helper_configured: boolean;
   upgrade_allow_live_exec?: boolean;
+  live_exec_ready?: boolean;
+  live_exec_mode?: string;
+  live_exec_blocked_code?: string;
+  live_exec_blocked_reason?: string;
   default_github_repo?: string;
   upgrade_config: UpgradeConfigView;
   active_run: UpgradeRun | null;
@@ -152,6 +157,9 @@ interface CheckUpgradeResponse {
   latest: UpgradeManifest | null;
   docker_upgrade_mode?: "online_public" | "custom_feed" | "offline_local" | string;
   docker_upgrade_commands?: DockerUpgradeCommands;
+  docker_commands_ready?: boolean;
+  docker_upgrade_target_version?: string;
+  docker_commands_blocked_reason?: string;
   checked_at: string;
   message?: string;
 }
@@ -335,10 +343,11 @@ export function UpgradeSettingsPage() {
   const [clearFeedToken, setClearFeedToken] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
 
-  // 在线检查更新
+  // 在线检查更新与纯离线目标版本
   const [checking, setChecking] = useState(false);
   const [checkResult, setCheckResult] = useState<CheckUpgradeResponse | null>(null);
   const [checkError, setCheckError] = useState<string | null>(null);
+  const [offlineTargetVersion, setOfflineTargetVersion] = useState("");
   const [dockerTab, setDockerTab] = useState<DockerCommandTab>("bt");
   const [copiedDockerTab, setCopiedDockerTab] = useState<DockerCommandTab | null>(null);
 
@@ -406,6 +415,13 @@ export function UpgradeSettingsPage() {
     }
   }, [runQuery.data?.state]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const clearTransientCheckState = () => {
+    setCheckResult(null);
+    setCheckError(null);
+    setVerifyPackageResult(null);
+    setCopiedDockerTab(null);
+  };
+
   const handleSaveConfig = async (e: FormEvent) => {
     e.preventDefault();
     if (!canEdit) return;
@@ -437,9 +453,7 @@ export function UpgradeSettingsPage() {
       setClearGithubToken(false);
       setFeedToken("");
       setClearFeedToken(false);
-      setCheckResult(null);
-      setCheckError(null);
-      setVerifyPackageResult(null);
+      clearTransientCheckState();
       await overviewQuery.refetch();
       setFeedback({ tone: "ok", text: "升级源配置已保存，请重新检查更新以应用新源。" });
     } catch (err) {
@@ -455,19 +469,32 @@ export function UpgradeSettingsPage() {
     setFeedback(null);
     setCheckError(null);
     setVerifyPackageResult(null);
+    setCopiedDockerTab(null);
     try {
+      const requestBody =
+        sourceMode === "offline"
+          ? { target_version: offlineTargetVersion.trim() }
+          : {};
       const res = await staffFetch<CheckUpgradeResponse>("/api/v1/staff/system/upgrade/check", {
         method: "POST",
-        body: JSON.stringify({}),
+        body: JSON.stringify(requestBody),
       });
       setCheckResult(res);
       if (res.check_skipped || res.source === "offline") {
-        setFeedback({
-          tone: "info",
-          text:
-            res.message ||
-            "当前为仅离线升级模式，未联网检查更新，也不代表当前已是最新版本。",
-        });
+        if (res.docker_commands_ready === true && res.docker_upgrade_target_version) {
+          setFeedback({
+            tone: "ok",
+            text: `已为目标版本 ${res.docker_upgrade_target_version} 生成离线安全升级命令（未联网检查更新）。`,
+          });
+        } else {
+          setFeedback({
+            tone: res.docker_commands_blocked_reason ? "warn" : "info",
+            text:
+              res.docker_commands_blocked_reason ||
+              res.message ||
+              "当前为仅离线升级模式，未联网检查更新，也不代表当前已是最新版本。",
+          });
+        }
       } else if (res.has_update && res.latest) {
         if (res.latest.download_ready === false) {
           setFeedback({
@@ -608,7 +635,7 @@ export function UpgradeSettingsPage() {
   };
 
   const handleConfirmRollback = async () => {
-    if (!rollbackTarget || !canEdit) return;
+    if (!rollbackTarget || !canEdit || !liveRollbackGate.allowed) return;
     setRollingBack(true);
     setFeedback(null);
     try {
@@ -636,14 +663,22 @@ export function UpgradeSettingsPage() {
   const activeRunView = runQuery.data ?? data?.active_run ?? data?.recent_runs?.[0] ?? null;
   const activeIsRunning = activeRunView ? ACTIVE_STATES.has(activeRunView.state) : false;
 
-  const effectiveDockerMode = normalizeDockerUpgradeMode(checkResult?.docker_upgrade_mode);
-  const dockerModeMeta = DOCKER_UPGRADE_MODE_META[effectiveDockerMode];
-  const fallbackDockerCommands = buildFallbackDockerCommands(
-    checkResult?.latest?.version || data?.version,
-    effectiveDockerMode,
-  );
-  const effectiveDockerCommands = checkResult?.docker_upgrade_commands ?? fallbackDockerCommands;
-  const currentDockerCmd = effectiveDockerCommands[dockerTab] || fallbackDockerCommands[dockerTab];
+  const dockerCommandsView = resolveDockerUpgradeCommandsView({
+    sourceMode,
+    currentVersion: data?.version,
+    offlineTargetVersion,
+    checkResult,
+  });
+  const dockerModeMeta = DOCKER_UPGRADE_MODE_META[dockerCommandsView.mode];
+  const currentDockerCmd =
+    dockerCommandsView.ready && dockerCommandsView.commands
+      ? dockerCommandsView.commands[dockerTab]
+      : "";
+  const offlineTargetCheck =
+    sourceMode === "offline"
+      ? validateTargetUpgradeVersion(offlineTargetVersion, data?.version)
+      : null;
+  const isNativeSshOnly = !isDockerMode && data?.live_exec_ready === false;
   const latestNotes = (checkResult?.latest?.notes || checkResult?.latest?.changelog_md || "").trim();
   const latestReleaseUrl = checkResult?.latest?.release_url || checkResult?.release_url || "";
   const hasSafeReleaseUrl = isSafeExternalUrl(latestReleaseUrl);
@@ -656,6 +691,8 @@ export function UpgradeSettingsPage() {
   const liveOnlineGate = canStartLiveOnlineUpgrade({
     helperConfigured: Boolean(data?.helper_configured),
     upgradeAllowLiveExec: data?.upgrade_allow_live_exec,
+    liveExecReady: data?.live_exec_ready,
+    liveExecBlockedReason: data?.live_exec_blocked_reason,
     isDockerMode,
     hasUpdate: Boolean(checkResult?.has_update),
     hasTargetManifest: Boolean(checkResult?.latest),
@@ -665,10 +702,24 @@ export function UpgradeSettingsPage() {
   const liveUploadGate = canStartLiveUploadUpgrade({
     helperConfigured: Boolean(data?.helper_configured),
     upgradeAllowLiveExec: data?.upgrade_allow_live_exec,
+    liveExecReady: data?.live_exec_ready,
+    liveExecBlockedReason: data?.live_exec_blocked_reason,
     isDockerMode,
     hasUploadedPackage: Boolean(uploadedPkg),
     sha256: uploadedPkg?.sha256,
   });
+  const liveRollbackGate = canStartLiveRollback({
+    isDockerMode,
+    helperConfigured: Boolean(data?.helper_configured),
+    upgradeAllowLiveExec: data?.upgrade_allow_live_exec,
+    liveExecReady: data?.live_exec_ready,
+    liveExecBlockedReason: data?.live_exec_blocked_reason,
+  });
+  const nativeSshTargetHint =
+    checkResult?.latest?.version?.trim() ||
+    uploadedPkg?.version?.trim() ||
+    offlineTargetCheck?.normalized ||
+    "<目标版本>";
   const uploadedSchemaBadge = formatSchemaBadge(uploadedPkg?.target_schema_version, "verified");
   const savedSourceMode = normalizeSourceMode(
     data?.upgrade_config.source_mode,
@@ -678,6 +729,7 @@ export function UpgradeSettingsPage() {
     SOURCE_MODE_OPTIONS.find((item) => item.value === savedSourceMode)?.shortLabel ?? savedSourceMode;
 
   const handleCopyDockerCommand = async () => {
+    if (!dockerCommandsView.ready || !currentDockerCmd) return;
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         await navigator.clipboard.writeText(currentDockerCmd);
@@ -781,28 +833,34 @@ export function UpgradeSettingsPage() {
                 tone={
                   isDockerMode
                     ? "warn"
-                    : data.helper_configured && data.upgrade_allow_live_exec !== false
-                      ? "ok"
-                      : "warn"
+                    : data.live_exec_ready === false
+                      ? "warn"
+                      : data.helper_configured && data.upgrade_allow_live_exec !== false
+                        ? "ok"
+                        : "warn"
                 }
                 label={
                   isDockerMode
                     ? "容器部署（已禁用）"
-                    : !data.helper_configured
-                      ? "未配置（仅模拟）"
-                      : data.upgrade_allow_live_exec === false
-                        ? "已就绪（实升已关）"
-                        : "已就绪"
+                    : data.live_exec_ready === false
+                      ? "仅站长 SSH 命令行"
+                      : !data.helper_configured
+                        ? "未配置（仅模拟）"
+                        : data.upgrade_allow_live_exec === false
+                          ? "已就绪（实升已关）"
+                          : "已就绪"
                 }
               />
               <div className="text-xs text-[var(--muted)]">
                 {isDockerMode
                   ? "请改用宝塔 / 1Panel / Docker Compose"
-                  : !data.helper_configured
-                    ? "仅支持体检、验包与流程模拟"
-                    : data.upgrade_allow_live_exec === false
-                      ? "需开启 UPGRADE_ALLOW_LIVE_EXEC"
-                      : "支持验包、真实替换与回滚"}
+                  : data.live_exec_ready === false
+                    ? "请通过 SSH 执行 linketicctl 升级/回滚"
+                    : !data.helper_configured
+                      ? "仅支持体检、验包与流程模拟"
+                      : data.upgrade_allow_live_exec === false
+                        ? "需开启 UPGRADE_ALLOW_LIVE_EXEC"
+                        : "支持验包、真实替换与回滚"}
               </div>
             </div>
           </section>
@@ -852,6 +910,7 @@ export function UpgradeSettingsPage() {
                           onChange={(e) => {
                             const next = normalizeSourceMode(e.target.value, "");
                             setSourceMode(next);
+                            clearTransientCheckState();
                           }}
                         >
                           {SOURCE_MODE_OPTIONS.map((opt) => (
@@ -902,7 +961,10 @@ export function UpgradeSettingsPage() {
                               {...props}
                               disabled={!canEdit}
                               value={githubRepo}
-                              onChange={(e) => setGithubRepo(e.target.value)}
+                              onChange={(e) => {
+                                setGithubRepo(e.target.value);
+                                clearTransientCheckState();
+                              }}
                               placeholder={defaultGithubRepo}
                             />
                           )}
@@ -962,7 +1024,10 @@ export function UpgradeSettingsPage() {
                               {...props}
                               disabled={!canEdit}
                               value={feedUrl}
-                              onChange={(e) => setFeedUrl(e.target.value)}
+                              onChange={(e) => {
+                                setFeedUrl(e.target.value);
+                                clearTransientCheckState();
+                              }}
                               placeholder="https://updates.example.com/linketic/feed.json"
                             />
                           )}
@@ -1006,12 +1071,36 @@ export function UpgradeSettingsPage() {
                     ) : null}
 
                     {sourceMode === "offline" ? (
-                      <Alert tone="info" title="仅离线升级模式（不联网）">
-                        系统不会联网检查或下载更新，也不代表当前已是最新版本。
-                        {isDockerMode
-                          ? "请手动下载固定正式版本资产（docker-bundle、docker-images-amd64、SHA256SUMS）上传至 /opt/linketic-docker 后，按下方命令执行 docker-ctl.sh upgrade-local。"
-                          : "请切换至「手动上传升级包」标签页上传离线 .tar.gz 升级包与预期 SHA-256。"}
-                      </Alert>
+                      <div className="space-y-3 border-t border-[var(--line)] pt-4">
+                        <Alert tone="info" title="仅离线升级模式（不联网）">
+                          系统不会联网检查或下载更新，也不代表当前已是最新版本。
+                          {isDockerMode
+                            ? "请手动下载固定正式版本资产（docker-bundle、docker-images-amd64、SHA256SUMS）上传至 /opt/linketic-docker 后，先明确填写下方目标升级版本号。"
+                            : "请切换至「手动上传升级包」标签页上传离线 .tar.gz 升级包与预期 SHA-256，或填写目标版本号后按站长 SSH 命令执行升级。"}
+                        </Alert>
+                        <Field
+                          label="目标升级版本号（如 1.5.6）"
+                          help={`须为严格 SemVer 且高于当前运行版本（当前 ${data.version}）；严禁回退当前版本，降级请走独立回滚流程（docker-ctl.sh rollback <旧镜像标签> 或原生 linketicctl rollback <BACKUP_DIR>）。`}
+                        >
+                          {(props) => (
+                            <TextInput
+                              {...props}
+                              disabled={!canEdit}
+                              value={offlineTargetVersion}
+                              onChange={(e) => {
+                                setOfflineTargetVersion(e.target.value);
+                                setCopiedDockerTab(null);
+                              }}
+                              placeholder="例如 1.5.6"
+                            />
+                          )}
+                        </Field>
+                        {offlineTargetVersion.trim() !== "" &&
+                        offlineTargetCheck &&
+                        !offlineTargetCheck.ok ? (
+                          <Alert tone="warn">{offlineTargetCheck.reason}</Alert>
+                        ) : null}
+                      </div>
                     ) : null}
 
                     <div className="divide-y divide-[var(--line)] border-t border-[var(--line)] pt-2">
@@ -1240,10 +1329,17 @@ export function UpgradeSettingsPage() {
                           <div className="flex flex-wrap items-center gap-1.5">
                             <StatusBadge tone={dockerModeMeta.tone} label={dockerModeMeta.label} dot={false} />
                             <StatusBadge
-                              tone={checkResult?.docker_upgrade_commands ? "ok" : "neutral"}
-                              label={checkResult?.docker_upgrade_commands ? "服务端生成" : "离线安全预览"}
+                              tone={dockerCommandsView.ready ? "ok" : "warn"}
+                              label={dockerCommandsView.sourceLabel}
                               dot={false}
                             />
+                            {dockerCommandsView.ready && dockerCommandsView.targetVersion ? (
+                              <StatusBadge
+                                tone="neutral"
+                                label={`目标 v${dockerCommandsView.targetVersion}`}
+                                dot={false}
+                              />
+                            ) : null}
                           </div>
                         </div>
 
@@ -1266,22 +1362,31 @@ export function UpgradeSettingsPage() {
                             type="button"
                             size="sm"
                             variant="secondary"
+                            disabled={!dockerCommandsView.ready || !currentDockerCmd}
                             onClick={() => void handleCopyDockerCommand()}
                           >
                             {copiedDockerTab === dockerTab ? "已复制命令" : "一键复制命令"}
                           </Button>
                         </div>
 
-                        <div className="adm-code-scroll-wrap">
-                          <pre className="lk-mono max-h-64 overflow-x-auto overflow-y-auto rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] p-3.5 pr-8 text-xs leading-relaxed text-[var(--fg)]">
-                            {currentDockerCmd}
-                          </pre>
-                        </div>
-                        <p className="text-[11.5px] text-[var(--muted)]">
-                          {DOCKER_TAB_LABELS.find((t) => t.key === dockerTab)?.hint}。默认部署目录：
-                          <code className="lk-mono">{DOCKER_DEPLOY_DIRS[dockerTab]}</code>
-                          （命令绝不包含任何令牌，且不忽略缺失校验项）。
-                        </p>
+                        {dockerCommandsView.ready && currentDockerCmd ? (
+                          <>
+                            <div className="adm-code-scroll-wrap">
+                              <pre className="lk-mono max-h-64 overflow-x-auto overflow-y-auto rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] p-3.5 pr-8 text-xs leading-relaxed text-[var(--fg)]">
+                                {currentDockerCmd}
+                              </pre>
+                            </div>
+                            <p className="text-[11.5px] text-[var(--muted)]">
+                              {DOCKER_TAB_LABELS.find((t) => t.key === dockerTab)?.hint}。默认部署目录：
+                              <code className="lk-mono">{DOCKER_DEPLOY_DIRS[dockerTab]}</code>
+                              （命令先验证双包摘要，再隔离备份提取新版 docker-ctl.sh，绝不含令牌或忽略缺失校验项）。
+                            </p>
+                          </>
+                        ) : (
+                          <Alert tone="warn" title="尚未生成可复制的 Docker 升级命令">
+                            {dockerCommandsView.blockedReason}
+                          </Alert>
+                        )}
                       </div>
                     ) : canEdit ? (
                       <div className="space-y-3 border-t border-[var(--line)] pt-4">
@@ -1337,13 +1442,21 @@ export function UpgradeSettingsPage() {
                         </p>
 
                         {!liveOnlineGate.allowed ? (
-                          <div className="rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] p-3 text-xs text-[var(--muted)]">
+                          <div className="space-y-2 rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] p-3 text-xs text-[var(--muted)]">
                             <div className="font-medium text-[var(--fg)]">「开始真实升级」当前已禁用，尚缺少以下条件：</div>
-                            <ul className="mt-1.5 list-disc space-y-0.5 pl-4">
+                            <ul className="list-disc space-y-0.5 pl-4">
                               {liveOnlineGate.missingReasons.map((reason) => (
                                 <li key={reason}>{reason}</li>
                               ))}
                             </ul>
+                            {isNativeSshOnly ? (
+                              <div className="border-t border-[var(--line)] pt-2 text-[var(--fg)]">
+                                <div className="font-medium">站长 SSH 命令行升级提示：</div>
+                                <code className="lk-mono mt-1 block break-all rounded bg-[var(--surface)] px-2.5 py-1.5 text-[11.5px]">
+                                  {`sudo /opt/linketic/ops/linketicctl upgrade --package /opt/linketic-pkg/linketic-v${nativeSshTargetHint}-linux-amd64.tar.gz --checksum-file /opt/linketic-pkg/SHA256SUMS --expected-version ${nativeSshTargetHint} --expected-arch linux/amd64`}
+                                </code>
+                              </div>
+                            ) : null}
                           </div>
                         ) : null}
 
@@ -1540,9 +1653,14 @@ export function UpgradeSettingsPage() {
                             </Button>
                           </div>
                           {!liveUploadGate.allowed ? (
-                            <p className="text-xs text-[var(--muted)]">
-                              真实升级暂不可执行：{liveUploadGate.missingReasons.join("；")}。
-                            </p>
+                            <div className="space-y-2 rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] p-3 text-xs text-[var(--muted)]">
+                              <div>真实升级暂不可执行：{liveUploadGate.missingReasons.join("；")}。</div>
+                              {isNativeSshOnly ? (
+                                <code className="lk-mono block break-all rounded bg-[var(--surface)] px-2.5 py-1.5 text-[11.5px] text-[var(--fg)]">
+                                  {`sudo /opt/linketic/ops/linketicctl upgrade --package /opt/linketic-pkg/linketic-v${uploadedPkg.version}-linux-amd64.tar.gz --checksum-file /opt/linketic-pkg/SHA256SUMS --expected-version ${uploadedPkg.version} --expected-arch linux/amd64`}
+                                </code>
+                              ) : null}
+                            </div>
                           ) : null}
                         </div>
                       ) : null}
@@ -1637,6 +1755,15 @@ export function UpgradeSettingsPage() {
 
               <section className="space-y-3 pt-5">
                 <h2 className="text-sm font-semibold text-[var(--fg)]">历史记录与一键回滚</h2>
+                {isNativeSshOnly ? (
+                  <Alert tone="warn" title="当前原生环境仅支持站长 SSH 命令行回滚">
+                    {data.live_exec_blocked_reason ||
+                      "非特权 systemd 服务不允许直接在后台执行宿主机回滚。"}
+                    <code className="lk-mono mt-1.5 block break-all text-[11.5px]">
+                      sudo /opt/linketic/ops/linketicctl rollback &lt;BACKUP_DIR&gt;
+                    </code>
+                  </Alert>
+                ) : null}
                 {data.recent_runs.length === 0 ? (
                   <p className="text-xs text-[var(--muted)]">尚未产生升级或流程模拟历史记录。</p>
                 ) : (
@@ -1666,13 +1793,16 @@ export function UpgradeSettingsPage() {
                               type="button"
                               size="sm"
                               variant="secondary"
-                              disabled={isDockerMode}
+                              disabled={!liveRollbackGate.allowed}
                               title={
-                                isDockerMode
-                                  ? "容器部署模式请通过宝塔 / 1Panel / Docker Compose 回滚镜像版本"
+                                !liveRollbackGate.allowed
+                                  ? liveRollbackGate.missingReasons.join("；")
                                   : undefined
                               }
-                              onClick={() => setRollbackTarget(backup)}
+                              onClick={() => {
+                                if (!liveRollbackGate.allowed) return;
+                                setRollbackTarget(backup);
+                              }}
                             >
                               <Icon name="history" size="inline" />
                               回滚

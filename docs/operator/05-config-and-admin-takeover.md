@@ -1,6 +1,6 @@
 # 05 · 配置参考与首次接管
 
-> **适用版本**：Linketic v1.5.5\
+> **适用版本**：Linketic v1.5.6\
 > **前提条件**：已完成全新安装并生成 `.env`  
 > **操作账号**：Linux `root`/`sudo`（环境变量与 `admin init`）+ 超级管理员（运营后台）  
 > **目标机器**：目标 Linux 服务器 + 浏览器运营后台  
@@ -87,7 +87,7 @@ openssl rand -base64 32   # 分别用于 SESSION_SECRET、FIELD_ENCRYPTION_KEY�
 | 域名证书 | `DOMAIN_MODE`（`caddy`/`cloudflare`） | `ALLOW_EXTERNAL_PUBLISH` | `CLOUDFLARE_ZONE_ID` / `CLOUDFLARE_API_TOKEN` / `CADDY_ASK_ALLOWED_CIDRS` | 系统设置 → 域名与证书 | 提供商即时；Host/CIDR 仅 env |
 | URL 威胁检测 | `THREAT_MODE`（`webrisk`/`disabled`） | — | `WEBRISK_API_KEY` / `WEBRISK_ENDPOINT_URL` | 系统设置 → 安全与风控 | 即时生效（fail-closed） |
 | 文件扫描 | `FILESCAN_MODE`（`clamav`/`http`/`disabled`） | — | `CLAMAV_ADDR` / `FILESCAN_HTTP_URL` / `FILESCAN_HTTP_TOKEN` | 系统设置 → 安全与风控 | 即时生效（fail-closed） |
-| 在线升级 | — | `UPGRADE_ALLOW_LIVE_EXEC` | `UPGRADE_HELPER_CMD` / `UPGRADE_DIR` | 系统设置 → 系统升级 | 即时生效；Docker 模式禁执行 |
+| 在线升级 | — | `UPGRADE_ALLOW_LIVE_EXEC`（默认 `false`） | `UPGRADE_HELPER_CMD`（默认留空） / `UPGRADE_DIR` | 系统设置 → 系统升级 | 非特权 systemd 服务受 `ProtectSystem=strict` 与 `NoNewPrivileges=true` 保护（不改 `root`、不关沙箱、不授通用 `sudo`）；默认后台仅开放查新、验包预检与流程模拟，真实升级与回滚请通过站长 SSH 执行 `linketicctl`；纯离线模式须明确输入高于当前版本的目标版本号，降级走独立回滚；Docker 模式禁执行 |
 | 高级特性 | — | `ENABLE_SMART_ROUTING` / `ENABLE_WEBHOOKS` | — | 功能开关 | 注意：存储页部分字段当前仅存档未接入运行期，详见 [运行时配置矩阵](../runtime-config-matrix.md) |
 
 ---
