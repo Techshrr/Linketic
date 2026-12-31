@@ -94,6 +94,7 @@ const STAFF_MENU_GROUPS: StaffMenuGroup[] = [
         to: "/settings/general",
         matchPrefixes: [
           "/settings/general",
+          "/settings/appearance",
           "/settings/seo",
           "/settings/legal",
           "/settings/navigation",
