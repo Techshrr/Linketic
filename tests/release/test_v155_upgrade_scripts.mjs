@@ -584,7 +584,7 @@ test("docker-ctl.sh upgrade-local（linux 路线）完整路径及失败自动�
 );
 
 function makeUpgradeScriptFixture(tmp) {
-  const setupEnv = (name) => {
+  const setupEnv = (name, extraPathDirs = [], extraEnv = {}) => {
     const sDir = path.join(tmp, name);
     const installRoot = path.join(sDir, "opt");
     const backupRoot = path.join(sDir, "backups");
@@ -629,7 +629,7 @@ exit 0
     );
     const bashBin = findBash();
     const env = {
-      PATH: gitBashPath(bashBin, [mockBin]),
+      PATH: gitBashPath(bashBin, [...extraPathDirs, mockBin]),
       BASH_ENV: "",
       TEMP: os.tmpdir(),
       TMP: os.tmpdir(),
@@ -640,6 +640,7 @@ exit 0
       LINKETIC_RUN_STATE_DIR: toPosix(stateDir),
       LINKETIC_CURRENT_VERSION: "1.5.4",
       LINKETIC_HEALTH_TIMEOUT_SEC: "3",
+      ...extraEnv,
     };
     const run = (runId, args) =>
       runBash(bashBin, ["--noprofile", "--norc", toPosix(UPGRADE_SCRIPT), "--run-id", runId, ...args], {
@@ -875,13 +876,29 @@ test("linketicctl upgrade --checksum-file 严格单条匹配、冲突/缺项拦�
     fs.writeFileSync(pkgPath, "dummy-pkg-content", "utf8");
     const pkgSha = sha256File(pkgPath);
     const pkgName = path.basename(pkgPath);
+    const binDir = path.join(tmp, "mockbin");
+    const psqlCountLog = path.join(tmp, "psql-count.log");
+    fs.mkdirSync(binDir, { recursive: true });
+    writeExe(
+      binDir,
+      "psql",
+      `#!/usr/bin/env bash
+printf 'called\\n' >> "${toPosix(psqlCountLog)}"
+exit 0
+`,
+    );
     const env = {
       ...process.env,
-      PATH: gitBashPath(bashBin),
+      POSTGRES_DSN: "postgres://lk_fake:lk_fake@127.0.0.1:54399/lk_fake?sslmode=disable",
+      POSTGRES_MIGRATE_DSN: "postgres://lk_fake:lk_fake@127.0.0.1:54399/lk_fake?sslmode=disable",
+      PATH: gitBashPath(bashBin, [binDir]),
       BASH_ENV: "",
       LINKETIC_ROOT: toPosix(installRoot),
       LINKETIC_ENV_FILE: toPosix(path.join(installRoot, ".env")),
     };
+    // 这里只验证命令行参数，禁止 linketicctl 连接父进程配置的数据库。
+    delete env.POSTGRES_DSN;
+    delete env.POSTGRES_MIGRATE_DSN;
     const runCtl = (args) =>
       spawnSync(bashBin, ["--noprofile", "--norc", toPosix(LINKETICCTL_SCRIPT), "upgrade", ...args], {
         env,
@@ -946,6 +963,10 @@ test("linketicctl upgrade --checksum-file 严格单条匹配、冲突/缺项拦�
     ]);
     assert.equal(compat.status, 0, `stderr=${compat.stderr}`);
     assert.match(fs.readFileSync(argsLog, "utf8"), new RegExp(`--run-id 00000000-0000-4000-8000-000000000701 --source upload --package .* --sha256 ${pkgSha}`));
+    const psqlCalls = fs.existsSync(psqlCountLog)
+      ? fs.readFileSync(psqlCountLog, "utf8").split(/\r?\n/).filter(Boolean).length
+      : 0;
+    assert.equal(psqlCalls, 0, `参数校验用例不得调用 psql，实际调用次数=${psqlCalls}`);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -1027,6 +1048,234 @@ test("docker-ctl.sh 与 linketic-upgrade.sh 放行合法 UTF-8 中文文件名�
     for (const file of [DOCKER_CTL_SCRIPT, LINKETICCTL_SCRIPT, UPGRADE_SCRIPT]) {
       const text = fs.readFileSync(file, "utf8");
       assert.equal(/!~\s*\/\^\[0-9a-fA-F\]\{(?:64|4)\}/.test(text), false, `${file} 不得包含 mawk 不兼容的 {n} 正则量词`);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+function detectSplitTarLocales(bashBin, t) {
+  const baseEnv = { PATH: gitBashPath(bashBin), BASH_ENV: "" };
+  const locales = ["C"];
+  const locRes = spawnSync(bashBin, ["--noprofile", "--norc", "-c", "locale -a 2>/dev/null || true"], {
+    env: baseEnv,
+    encoding: "utf8",
+  });
+  const availableRaw = (locRes.stdout || "")
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const availableNorm = new Set(availableRaw.map(norm));
+
+  const tryLocale = (cand) => {
+    const chk = spawnSync(bashBin, ["--noprofile", "--norc", "-c", "true"], {
+      env: { ...baseEnv, LC_ALL: cand, LANG: cand },
+      encoding: "utf8",
+    });
+    return chk.status === 0 && !/setlocale|cannot change locale/i.test(chk.stderr || "");
+  };
+
+  let utf8Locale = null;
+  for (const cand of ["C.UTF-8", "C.utf8", "en_US.UTF-8", "en_US.utf8"]) {
+    if ((availableNorm.size === 0 || availableNorm.has(norm(cand))) && tryLocale(cand)) {
+      utf8Locale = cand;
+      break;
+    }
+  }
+  if (!utf8Locale) {
+    for (const cand of availableRaw) {
+      if (/utf-?8/i.test(cand) && tryLocale(cand)) {
+        utf8Locale = cand;
+        break;
+      }
+    }
+  }
+  if (utf8Locale) {
+    locales.push(utf8Locale);
+  } else {
+    t.diagnostic("当前环境未检测到可用 UTF-8 locale（C.UTF-8 / en_US.UTF-8 / *.utf8），仅运行 LC_ALL=C。");
+  }
+  return locales;
+}
+
+test("分段输出 tar --help（pipefail 场景）下 docker-ctl.sh 与 linketic-upgrade.sh 仍放行中文文件名并拦截负例", async (t) => {
+  const bashBin = findBash();
+  if (!bashBin) return t.skip("未检测到可用 POSIX bash");
+
+  const baseEnv = { PATH: gitBashPath(bashBin), BASH_ENV: "", LC_ALL: "C", LANG: "C" };
+  const whichTar = spawnSync(bashBin, ["--noprofile", "--norc", "-c", "command -v tar"], {
+    env: baseEnv,
+    encoding: "utf8",
+  });
+  assert.equal(whichTar.status, 0, `未找到真实 tar: ${whichTar.stderr}`);
+  const realTar = whichTar.stdout.trim();
+  assert.ok(realTar, "command -v tar 返回为空");
+
+  const realHelpRes = spawnSync(bashBin, ["--noprofile", "--norc", "-c", `"${realTar}" --help 2>&1`], {
+    env: baseEnv,
+    maxBuffer: 1024 * 1024,
+  });
+  assert.equal(realHelpRes.status, 0, `读取真实 tar --help 失败: status=${realHelpRes.status}`);
+  const realHelpBuf = realHelpRes.stdout;
+  const qsBuf = Buffer.from("--quoting-style", "ascii");
+  const anBuf = Buffer.from("--absolute-names", "ascii");
+  const qsIdx = realHelpBuf.indexOf(qsBuf);
+  const anIdx = realHelpBuf.indexOf(anBuf);
+  if (qsIdx === -1 || anIdx === -1) {
+    t.diagnostic("当前真实 tar --help 不包含 --quoting-style 或 --absolute-names（例如 BusyBox tar），跳过分段替身测试。");
+    return t.skip("真实 tar 不支持 --quoting-style/--absolute-names");
+  }
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lk-v156-tar-split-"));
+  try {
+    // 切分点位于两个选项均已出现之后，确保第一段含 --quoting-style 与 --absolute-names，且第二段非空
+    const afterOpts = Math.max(qsIdx + qsBuf.length, anIdx + anBuf.length);
+    const nextNl = realHelpBuf.indexOf(0x0a, afterOpts);
+    const splitAt = nextNl !== -1 && nextNl + 1 < realHelpBuf.length ? nextNl + 1 : Math.min(afterOpts, realHelpBuf.length - 1);
+    const part1 = realHelpBuf.subarray(0, splitAt);
+    const part2 = realHelpBuf.subarray(splitAt);
+    assert.ok(part1.length > 0 && part2.length > 0, "分段 tar --help 的两段均必须非空");
+    assert.ok(part1.includes(qsBuf) && part1.includes(anBuf), "第一段必须包含 --quoting-style 与 --absolute-names");
+    assert.equal(Buffer.compare(Buffer.concat([part1, part2]), realHelpBuf), 0, "两段拼接必须与真实 tar --help 100% 字节一致");
+
+    const part1Path = path.join(tmp, "tar-help-part1.bin");
+    const part2Path = path.join(tmp, "tar-help-part2.bin");
+    const helpLog = path.join(tmp, "tar-help-calls.log");
+    const binDir = path.join(tmp, "bin");
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.writeFileSync(part1Path, part1);
+    fs.writeFileSync(part2Path, part2);
+    writeExe(
+      binDir,
+      "tar",
+      `#!/usr/bin/env bash
+for arg in "$@"; do
+  if [[ "$arg" == "--help" ]]; then
+    printf 'help\\n' >> "${toPosix(helpLog)}"
+    cat "${toPosix(part1Path)}"
+    sleep 0.15
+    cat "${toPosix(part2Path)}"
+    exit 0
+  fi
+done
+exec "${realTar}" "$@"
+`,
+    );
+
+    // 校验替身自身 --help 输出与真实 tar --help 100% 字节一致
+    const stubHelpCheck = spawnSync(bashBin, ["--noprofile", "--norc", "-c", "tar --help 2>&1"], {
+      env: { PATH: gitBashPath(bashBin, [binDir]), BASH_ENV: "", LC_ALL: "C", LANG: "C" },
+      maxBuffer: 1024 * 1024,
+    });
+    assert.equal(stubHelpCheck.status, 0, "tar 替身 --help 必须正常退出 0");
+    assert.equal(Buffer.compare(stubHelpCheck.stdout, realHelpBuf), 0, "tar 替身拼接输出必须与真实 tar --help 100% 字节一致");
+
+    const locales = detectSplitTarLocales(bashBin, t);
+    t.diagnostic(`分段 tar --help 回归覆盖 locale: ${locales.join(", ")}`);
+
+    for (const loc of locales) {
+      const locTag = loc.replace(/[^a-zA-Z0-9]/g, "_");
+      const locTmp = path.join(tmp, `loc-${locTag}`);
+      fs.mkdirSync(locTmp, { recursive: true });
+      const locEnv = {
+        PATH: gitBashPath(bashBin, [binDir]),
+        BASH_ENV: "",
+        LC_ALL: loc,
+        LANG: loc,
+      };
+      const helpCount = () =>
+        fs.existsSync(helpLog) ? fs.readFileSync(helpLog, "utf8").split(/\r?\n/).filter(Boolean).length : 0;
+
+      // 1) docker-ctl.sh verify-release-files 正例与负例
+      const beforeDockerHelp = helpCount();
+      const okRel = createReleaseArtifacts(path.join(locTmp, "docker-ok"), "1.5.5", [
+        { name: "README-Docker三种部署入口.md", content: "Docker 中文入口说明\n" },
+        { name: "ops/", type: "dir" },
+        { name: "ops/native/", type: "dir" },
+        { name: "ops/native/README-站长必读.txt", content: "原生中文说明\n" },
+      ]);
+      const okDocker = await runBash(
+        bashBin,
+        ["--noprofile", "--norc", toPosix(DOCKER_CTL_SCRIPT), "verify-release-files", "--version", "1.5.5", "--dir", toPosix(path.dirname(okRel.bundlePath))],
+        { env: locEnv, encoding: "utf8" },
+      );
+      assert.equal(okDocker.status, 0, `[${loc}] docker-ctl.sh 中文 bundle 应通过: stdout=${okDocker.stdout} stderr=${okDocker.stderr}`);
+      assert.ok(helpCount() > beforeDockerHelp, `[${loc}] docker-ctl.sh 必须触发分段 tar --help 替身`);
+
+      const dockerBadCases = [
+        { name: "真实反斜杠", entries: [{ name: "dir\\evil.txt", content: "evil" }], expect: /反斜杠|安全校验失败/ },
+        { name: "绝对路径", entries: [{ name: "/etc/evil.txt", content: "evil" }], expect: /绝对路径|安全校验失败/ },
+        { name: "路径穿越(..)", entries: [{ name: "../escape.txt", content: "evil" }], expect: /路径穿越|安全校验失败/ },
+        { name: "越界软链", entries: [{ name: "linux/evil-link", type: "symlink", linkname: "/etc/passwd" }], expect: /越界软链|链接安全校验失败/ },
+        { name: ".env 文件", entries: [{ name: "linux/.env", content: "SECRET=1\n" }], expect: /\.env|安全校验失败/ },
+      ];
+      for (const [idx, bc] of dockerBadCases.entries()) {
+        const badRel = createReleaseArtifacts(path.join(locTmp, `docker-bad-${idx}`), "1.5.5", bc.entries);
+        const badRes = await runBash(
+          bashBin,
+          ["--noprofile", "--norc", toPosix(DOCKER_CTL_SCRIPT), "verify-release-files", "--version", "1.5.5", "--dir", toPosix(path.dirname(badRel.bundlePath))],
+          { env: locEnv, encoding: "utf8" },
+        );
+        assert.notEqual(badRes.status, 0, `[${loc}] docker-ctl.sh ${bc.name} 必须被拦截`);
+        assert.match(badRes.stderr, bc.expect, `[${loc}] docker-ctl.sh ${bc.name} stderr=${badRes.stderr}`);
+      }
+
+      // 2) linketic-upgrade.sh 预检正例与负例
+      const { setupEnv, makePkg } = makeUpgradeScriptFixture(path.join(locTmp, "native"));
+      const beforeNativeHelp = helpCount();
+      const sOk = setupEnv("ok", [binDir], { LC_ALL: loc, LANG: loc });
+      const okPkg = path.join(sOk.sDir, "native-ok.tar.gz");
+      const okSha = makePkg(okPkg, { version: "1.5.5", arch: "linux/amd64", target_schema_version: 10 }, [
+        { name: "README-站长必读.txt", content: "站长中文说明\n" },
+        { name: "ops/", type: "dir" },
+        { name: "ops/native/", type: "dir" },
+        { name: "ops/native/README-站长必读.txt", content: "原生中文说明\n" },
+      ]);
+      const okNative = await sOk.run(`00000000-0000-4000-8000-0000000008${loc === "C" ? "01" : "02"}`, [
+        "--source",
+        "upload",
+        "--package",
+        toPosix(okPkg),
+        "--require-sha256",
+        "--sha256",
+        okSha,
+        "--expected-version",
+        "1.5.5",
+        "--expected-arch",
+        "linux/amd64",
+      ]);
+      assert.equal(okNative.status, 0, `[${loc}] linketic-upgrade.sh 中文原生包应通过: stdout=${okNative.stdout} stderr=${okNative.stderr}`);
+      assert.ok(helpCount() > beforeNativeHelp, `[${loc}] linketic-upgrade.sh 必须触发分段 tar --help 替身`);
+
+      const nativeBadCases = [
+        { name: "真实反斜杠", extra: [{ name: "dir\\evil.txt", content: "evil" }], expect: /路径安全预检失败/ },
+        { name: "绝对路径", extra: [{ name: "/etc/evil.txt", content: "evil" }], expect: /路径安全预检失败/ },
+        { name: "路径穿越(..)", extra: [{ name: "../escape.txt", content: "evil" }], expect: /路径安全预检失败/ },
+        { name: "越界软链(/)", extra: [{ name: "bin/evil-link", type: "symlink", linkname: "/etc/passwd" }], expect: /链接安全预检失败/ },
+        { name: "越界软链(..)", extra: [{ name: "bin/evil-rel-link", type: "symlink", linkname: "../../outside" }], expect: /链接安全预检失败/ },
+      ];
+      for (const [idx, bc] of nativeBadCases.entries()) {
+        const sBad = setupEnv(`bad-${idx}`, [binDir], { LC_ALL: loc, LANG: loc });
+        const badPkg = path.join(sBad.sDir, `native-bad-${idx}.tar.gz`);
+        const badSha = makePkg(badPkg, { version: "1.5.5", arch: "linux/amd64", target_schema_version: 10 }, bc.extra);
+        const badRes = await sBad.run(`00000000-0000-4000-8000-0000000009${loc === "C" ? "0" : "1"}${idx}`, [
+          "--source",
+          "upload",
+          "--package",
+          toPosix(badPkg),
+          "--require-sha256",
+          "--sha256",
+          badSha,
+          "--expected-version",
+          "1.5.5",
+          "--expected-arch",
+          "linux/amd64",
+        ]);
+        assert.notEqual(badRes.status, 0, `[${loc}] linketic-upgrade.sh ${bc.name} 必须被拦截`);
+        assert.match(badRes.stderr, bc.expect, `[${loc}] linketic-upgrade.sh ${bc.name} stderr=${badRes.stderr}`);
+        sBad.assertUntouched();
+      }
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

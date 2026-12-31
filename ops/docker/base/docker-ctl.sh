@@ -2414,10 +2414,13 @@ strict_verify_checksum_pair() {
   # 若 tar 支持 --quoting-style=literal 与 --absolute-names(-P) 则显式启用（Alpine BusyBox tar 不支持两者，
   # 但本身保留原始 UTF-8 中文并在 stderr 输出 removing leading '/' 或 '../'，会被下方检查拦截）。
   local -a tar_list_opts=()
-  if tar --help 2>&1 | grep -q -- '--quoting-style'; then
+  # 完整读取帮助，避免 grep -q 提前退出使 pipefail 把支持的选项误判为不可用。
+  local tar_help=""
+  tar_help="$(LC_ALL=C tar --help 2>&1)" || tar_help=""
+  if [[ "$tar_help" == *"--quoting-style"* ]]; then
     tar_list_opts+=(--quoting-style=literal)
   fi
-  if tar --help 2>&1 | grep -q -- '--absolute-names'; then
+  if [[ "$tar_help" == *"--absolute-names"* ]]; then
     tar_list_opts+=(-P)
   fi
 

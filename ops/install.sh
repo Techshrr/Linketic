@@ -486,7 +486,9 @@ ALLOW_REAL_EMAIL=false
 ALLOW_EXTERNAL_PUBLISH=false
 ALLOW_PAID_CHECKOUT=false
 UPGRADE_DIR=${DATA_DIR}/upgrade
-UPGRADE_HELPER_CMD=${INSTALL_ROOT}/ops/upgrade/linketic-upgrade.sh
+# 非特权 systemd 服务受 ProtectSystem=strict 与 NoNewPrivileges=true 保护，默认不配置直接执行脚本的 UPGRADE_HELPER_CMD；
+# 请站长在 SSH 命令行执行 sudo ${INSTALL_ROOT}/ops/linketicctl upgrade / rollback；仅当部署并验证了独立受控执行器后才按需配置。
+UPGRADE_HELPER_CMD=
 UPGRADE_ALLOW_LIVE_EXEC=false
 LINKETIC_ROOT=${INSTALL_ROOT}
 LINKETIC_BACKUP_ROOT=${BACKUP_DIR}
