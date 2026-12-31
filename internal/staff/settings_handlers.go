@@ -204,37 +204,37 @@ func (s *Service) HandleGetGeneralSettings(w http.ResponseWriter, r *http.Reques
 	}
 	effectiveOneTapPages := settings.EffectiveGoogleOneTapPages(v)
 	resp := map[string]any{
-		"brand_name":                  v.BrandName,
-		"subtitle":                    v.Subtitle,
-		"icp_number":                  v.ICPNumber,
-		"public_security_beian":       v.PublicSecurityBeian,
-		"telecom_license":             v.TelecomLicense,
-		"support_email":               v.SupportEmail,
-		"abuse_email":                 v.AbuseEmail,
-		"allow_registration":          v.AllowRegistration,
-		"effective_allow_registration": effectiveAllowReg,
-		"public_registration_flag":    publicRegFlag,
-		"announcement_enabled":        v.AnnouncementEnabled,
-		"announcement_text":           v.AnnouncementText,
-		"announcement_url":            v.AnnouncementURL,
-		"maintenance_mode":            v.MaintenanceMode,
-		"maintenance_message":         v.MaintenanceMessage,
-		"min_password_length":         v.MinPasswordLength,
-		"closure_cooling_days":        v.ClosureCoolingDays,
-		"super_admin_idle_minutes":    v.SuperAdminIdleMinutes,
-		"staff_idle_minutes":          v.StaffIdleMinutes,
-		"staff_session_ttl_hours":     v.StaffSessionTTLHours,
-		"auth_mode":                   v.AuthMode,
-		"google_enabled":              v.GoogleEnabled,
-		"google_client_id":            v.GoogleClientID,
-		"has_google_client_secret":    sec.GoogleClientSecret != "",
-		"enable_google_onetap":        v.EnableGoogleOneTap,
-		"google_onetap_pages":         rawOneTapPages,
+		"brand_name":                    v.BrandName,
+		"subtitle":                      v.Subtitle,
+		"icp_number":                    v.ICPNumber,
+		"public_security_beian":         v.PublicSecurityBeian,
+		"telecom_license":               v.TelecomLicense,
+		"support_email":                 v.SupportEmail,
+		"abuse_email":                   v.AbuseEmail,
+		"allow_registration":            v.AllowRegistration,
+		"effective_allow_registration":  effectiveAllowReg,
+		"public_registration_flag":      publicRegFlag,
+		"announcement_enabled":          v.AnnouncementEnabled,
+		"announcement_text":             v.AnnouncementText,
+		"announcement_url":              v.AnnouncementURL,
+		"maintenance_mode":              v.MaintenanceMode,
+		"maintenance_message":           v.MaintenanceMessage,
+		"min_password_length":           v.MinPasswordLength,
+		"closure_cooling_days":          v.ClosureCoolingDays,
+		"super_admin_idle_minutes":      v.SuperAdminIdleMinutes,
+		"staff_idle_minutes":            v.StaffIdleMinutes,
+		"staff_session_ttl_hours":       v.StaffSessionTTLHours,
+		"auth_mode":                     v.AuthMode,
+		"google_enabled":                v.GoogleEnabled,
+		"google_client_id":              v.GoogleClientID,
+		"has_google_client_secret":      sec.GoogleClientSecret != "",
+		"enable_google_onetap":          v.EnableGoogleOneTap,
+		"google_onetap_pages":           rawOneTapPages,
 		"effective_google_onetap_pages": effectiveOneTapPages,
-		"github_enabled":              v.GitHubEnabled,
-		"github_client_id":            v.GitHubClientID,
-		"has_github_client_secret":    sec.GitHubClientSecret != "",
-		"github_redirect_url":         v.GitHubRedirectURL,
+		"github_enabled":                v.GitHubEnabled,
+		"github_client_id":              v.GitHubClientID,
+		"has_github_client_secret":      sec.GitHubClientSecret != "",
+		"github_redirect_url":           v.GitHubRedirectURL,
 		"runtime_origins": map[string]string{
 			"web_origin":   s.Config.WebOrigin,
 			"app_origin":   s.Config.AppOrigin,
@@ -252,36 +252,36 @@ func (s *Service) HandleGetGeneralSettings(w http.ResponseWriter, r *http.Reques
 }
 
 type updateGeneralSettingsInput struct {
-	BrandName               string  `json:"brand_name"`
-	Subtitle                string  `json:"subtitle"`
-	ICPNumber               string  `json:"icp_number"`
-	PublicSecurityBeian     string  `json:"public_security_beian"`
-	TelecomLicense          string  `json:"telecom_license"`
-	SupportEmail            string  `json:"support_email"`
-	AbuseEmail              string  `json:"abuse_email"`
-	AllowRegistration       bool    `json:"allow_registration"`
-	AnnouncementEnabled     bool    `json:"announcement_enabled"`
-	AnnouncementText        string  `json:"announcement_text"`
-	AnnouncementURL         string  `json:"announcement_url"`
-	MaintenanceMode         bool    `json:"maintenance_mode"`
-	MaintenanceMessage      string  `json:"maintenance_message"`
-	MinPasswordLength       int     `json:"min_password_length"`
-	ClosureCoolingDays      int     `json:"closure_cooling_days"`
-	SuperAdminIdleMinutes   int     `json:"super_admin_idle_minutes"`
-	StaffIdleMinutes        int     `json:"staff_idle_minutes"`
-	StaffSessionTTLHours    int     `json:"staff_session_ttl_hours"`
-	AuthMode                string  `json:"auth_mode"`
-	GoogleEnabled           bool    `json:"google_enabled"`
-	GoogleClientID          string  `json:"google_client_id"`
-	GoogleClientSecret      *string `json:"google_client_secret,omitempty"`
-	ClearGoogleClientSecret bool    `json:"clear_google_client_secret,omitempty"`
+	BrandName               string    `json:"brand_name"`
+	Subtitle                string    `json:"subtitle"`
+	ICPNumber               string    `json:"icp_number"`
+	PublicSecurityBeian     string    `json:"public_security_beian"`
+	TelecomLicense          string    `json:"telecom_license"`
+	SupportEmail            string    `json:"support_email"`
+	AbuseEmail              string    `json:"abuse_email"`
+	AllowRegistration       bool      `json:"allow_registration"`
+	AnnouncementEnabled     bool      `json:"announcement_enabled"`
+	AnnouncementText        string    `json:"announcement_text"`
+	AnnouncementURL         string    `json:"announcement_url"`
+	MaintenanceMode         bool      `json:"maintenance_mode"`
+	MaintenanceMessage      string    `json:"maintenance_message"`
+	MinPasswordLength       int       `json:"min_password_length"`
+	ClosureCoolingDays      int       `json:"closure_cooling_days"`
+	SuperAdminIdleMinutes   int       `json:"super_admin_idle_minutes"`
+	StaffIdleMinutes        int       `json:"staff_idle_minutes"`
+	StaffSessionTTLHours    int       `json:"staff_session_ttl_hours"`
+	AuthMode                string    `json:"auth_mode"`
+	GoogleEnabled           bool      `json:"google_enabled"`
+	GoogleClientID          string    `json:"google_client_id"`
+	GoogleClientSecret      *string   `json:"google_client_secret,omitempty"`
+	ClearGoogleClientSecret bool      `json:"clear_google_client_secret,omitempty"`
 	EnableGoogleOneTap      bool      `json:"enable_google_onetap"`
 	GoogleOneTapPages       *[]string `json:"google_onetap_pages,omitempty"`
 	GitHubEnabled           bool      `json:"github_enabled"`
-	GitHubClientID          string  `json:"github_client_id"`
-	GitHubClientSecret      *string `json:"github_client_secret,omitempty"`
-	ClearGitHubClientSecret bool    `json:"clear_github_client_secret,omitempty"`
-	GitHubRedirectURL       string  `json:"github_redirect_url"`
+	GitHubClientID          string    `json:"github_client_id"`
+	GitHubClientSecret      *string   `json:"github_client_secret,omitempty"`
+	ClearGitHubClientSecret bool      `json:"clear_github_client_secret,omitempty"`
+	GitHubRedirectURL       string    `json:"github_redirect_url"`
 }
 
 func (s *Service) HandleUpdateGeneralSettings(w http.ResponseWriter, r *http.Request) {
