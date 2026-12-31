@@ -873,6 +873,22 @@
   - 全部 6 处 P0 与 1 处 P1 均已关闭；遗留 2 项低优非阻塞 P2（Git Bash 绝对 MSYS `ENV_FILE` 路径转换、`scripts/rollback-drill.mjs` 硬编码 `63799` Redis）。
 - **未验证/环境限制（诚实保留）**：本机 Windows 使用 `CGO_ENABLED=0`（`-race` 在 Linux CI 执行）；无 ClickHouse/MinIO 本地镜像（`TestConsumerRetainsOnClickHouseFailure` SKIP）；真实 GitHub 私有仓库下载待用户本人切换 Private 后终验；宝塔/1Panel 以目录与 compose 模拟演练（非真实面板 UI）；原生升级为隔离模拟环境（非真实 systemd 宿主机）；未连接/未部署生产服务器；`scripts/rollback-drill.mjs` 为历史硬编码 `127.0.0.1:63799` Redis 脚本（非 v1.5.5 回归）。
 
+## 2026-12-31 · Linketic v1.5.6 R2 独立核验四项补修（验收 `GO`）
+
+- **目标**：围绕《Linketic-v1.5.5-R2-独立核验与补修包》四项问题做最小精准补修，保持 `PUBLIC` 可见性、PostgreSQL Schema `v15`、OpenAPI 契约、依赖锁文件、页面视觉与业务逻辑不变。
+- **核心提交（分支 `fix/v1.5.6-upgrade-checks-and-boundaries`）**：
+  - `4f14dae`：后端 `internal/staff/upgrade.go`、`upgrade_source.go`（纯离线必须明确输入高于当前版本的目标 SemVer，严禁回退 `version.Version`/`"1.0.0"`，降级指引独立回滚，统一 `offline_local` 三路命令为隔离提取并备份覆盖 `docker-ctl.sh` + `upgrade-local`；新增 `defaultNativeExecProbe` 与 `evaluateNativeLiveExecReadiness`，原生受限 systemd 沙箱 fail-closed 拦截至 `ssh_cli_only` 并指引 `sudo /opt/linketic/ops/linketicctl upgrade / rollback`，`dry_run` 与 `verify_package` 保持可用）及 `v156_upgrade_boundaries_test.go`。
+  - `0b322ed`：运营后台 `apps/admin/src/lib/upgradeCommands.ts`、`upgradeCommands.test.ts`（7/7）、`UpgradeSettingsPage.tsx`（纯离线目标版本输入、无有效目标隐藏命令并禁复制、切源清空旧结果、原生受限态展示「仅站长 SSH 命令行」并禁用真实升级/回滚），同步 `VERSION=1.5.6`、`version.go`、`product/changelog/candidate.json`、`THIRD-PARTY-NOTICES.md`、`scripts/build-operator-manual.mjs`、`README.md` 与 21 份 `docs/operator/*.md`。
+  - `3098c72`：等效应用 `upgrade-checks.patch`（`ops/docker/base/docker-ctl.sh`、`ops/upgrade/linketic-upgrade.sh` 完整读取 `LC_ALL=C tar --help` 消除 `pipefail` 下 `grep -q` 截断误判，`tests/release/test_v155_upgrade_scripts.mjs` 删除测试子进程继承的 `POSTGRES_DSN`/`POSTGRES_MIGRATE_DSN`），补齐分段 `tar --help` 确定性测试与 `psql=0` 计数替身；收紧 `ops/install.sh` 与 `ops/env.example` 默认 `UPGRADE_HELPER_CMD=` 为空；在 `.github/workflows/ci.yml` 纳入 `test_v155_upgrade_scripts.mjs` 与 `upgradeCommands.test.ts`。
+  - `31890ee`：修复 `TestV156DBUpgradeCheckAndBoundaryHandlers` 先 `json.Unmarshal` 解析 `code`/`detail` 再断言 `<BACKUP_DIR>`（消除 Go JSON `\u003c` 转义导致的断言必挂）。
+- **独立交叉验收（`qa-v156` #921 / #923 · 最终裁决：`GO`）**：
+  - 问题 1：`test_v155_upgrade_scripts.mjs` **11/11 PASS**；`debian:12-slim`（`mawk 1.3.4` + 150ms 分段 `tar --help` 替身 46 次调用）真实候选 `v1.5.6` 三路×2 locale **6/6 PASS**、负例 **30/30 BLOCKED**，原生包预检 **2/2 PASS**、负例 **8/8 BLOCKED**；`alpine:3.21`（BusyBox v1.37.0）三路×2 locale **6/6 PASS**、负例 **30/30 BLOCKED**。
+  - 问题 2：`linketicctl upgrade --checksum-file` `psql=0` 隔离断言随 **11/11 PASS**；待远端 CI 实跑 `.github/workflows/ci.yml`。
+  - 问题 3：`upgradeCommands.test.ts` **7/7 PASS**；Playwright Docker 模式空/`abc`/同版 `1.5.6`/降级 `1.5.5` 全阻断禁复制，`1.5.7` 三路校验双包与隔离提取备份，切源即清空，`github_private` 成功保持 `offline_local` + `1.5.7`、失败阻断不回退。
+  - 问题 4：`debian:12-slim`（`--user 999:999 --security-opt=no-new-privileges:true`、`/opt/linketic:ro`、`INVOCATION_ID=test-systemd-unit`、`UPGRADE_ALLOW_LIVE_EXEC=true`）真实 `linux/amd64` `core-api` 实测 `overview`/`preflight`/`execute 409`/`rollback 409`/`dry_run 202` 全符合预期；Playwright Native 零 mock 实测 KPI 琥珀色警示「仅站长 SSH 命令行」，真实升级/回滚禁用，0 console/page error，390px 零溢出；`TestV156DBUpgradeCheckAndBoundaryHandlers` 复验 **PASS（1.30s）**，`v156` **5/5**、`v155` **9/9**、`v9` **3/3**。
+  - 官网回归：`v153-pricing-footer.mjs`（64 定价 + 12 页脚）**0 fail**，`v154-layout-footer-social.mjs` **0 fail**；TS 单测 **26/26**，`pnpm -r lint/typecheck/build` **5/5**，`qa/validate.py`、`route_parity_check`（242/248）、`m0_static_audit`（0 findings）、`rights-inventory.py`、`upgrade-drill.mjs`（9/9）全绿。
+- **诚实未验证/环境限制**：真实 Linux PID 1 systemd 宿主机安装与重启待目标宿主机验证；本机无 ClickHouse 镜像（`TestConsumerRetainsOnClickHouseFailure` SKIP）；Windows `CGO_ENABLED=0`（`-race` 与 `ci.yml` YAML 实解析由 Ubuntu CI 执行）；宝塔/1Panel 以衍生目录、compose 与脚本演练（非真实面板 UI）；真实 GitHub 私有仓库下载待站长切换 Private 后终验；全程未触碰生产服务器。
+
 
 
 
