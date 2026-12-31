@@ -309,6 +309,18 @@ func TestV9UpgradeEarlyExitRecoveryAndStaleReconcile(t *testing.T) {
 		}
 	}
 	svc.Config.UpgradeHelperCmd = helperScript
+	// 该用例验证临时桩脚本提前退出后的状态收敛，避免受 CI Runner 宿主 systemd 环境（INVOCATION_ID）干扰。
+	withNativeExecProbe(t, func(helperCmd, installRoot string) nativeExecEnv {
+		return nativeExecEnv{
+			GOOS:                runtime.GOOS,
+			EUID:                0,
+			InSystemd:           false,
+			NoNewPrivs:          false,
+			HelperExists:        true,
+			HelperExecutable:    true,
+			InstallRootWritable: true,
+		}
+	})
 
 	recExec := httptest.NewRecorder()
 	svc.HandleExecuteUpgrade(recExec, reqWithStaff(http.MethodPost, "/api/v1/staff/system/upgrade/execute", map[string]any{

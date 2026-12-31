@@ -681,11 +681,13 @@ func TestV155DryRunLogsAndDockerUpgradeCommands(t *testing.T) {
 		"custom_feed_no_url": cfMissingCmds,
 	} {
 		for flavor, script := range set {
-			if strings.Contains(script, "curl ") || strings.Contains(script, "https://github.com/") || strings.Contains(script, "--ignore-missing") || strings.Contains(script, "ghp_") || strings.Contains(script, "Authorization") {
+			if strings.Contains(script, "curl ") || strings.Contains(script, "https://github.com/") || strings.Contains(script, "--ignore-missing") || strings.Contains(script, "docker compose pull") || strings.Contains(script, "ghp_") || strings.Contains(script, "Authorization") {
 				t.Fatalf("%s[%s] 包含禁止的匿名下载/令牌/不安全校验:\n%s", name, flavor, script)
 			}
-			if !strings.Contains(script, "upgrade-local") || !strings.Contains(script, "verify_pair_strict") {
-				t.Fatalf("%s[%s] 应提示 upgrade-local 并包含严格双文件校验:\n%s", name, flavor, script)
+			for _, needle := range []string{"cd /opt/linketic-docker", "verify_pair_strict", "STAGE_DIR=", "docker-ctl.sh.bak.", "install -m 0755", "upgrade-local --version"} {
+				if !strings.Contains(script, needle) {
+					t.Fatalf("%s[%s] 缺少离线升级关键步骤 %q:\n%s", name, flavor, needle, script)
+				}
 			}
 		}
 	}
@@ -714,6 +716,7 @@ func TestV155DryRunLogsAndDockerUpgradeCommands(t *testing.T) {
 			"online_public": pubCmds,
 			"custom_feed":   cfPubCmds,
 			"offline_local": privCmds,
+			"offline":       offCmds,
 		} {
 			for flavor, script := range set {
 				cmd := exec.Command(bashBin, "-n")
@@ -805,8 +808,27 @@ func TestV155DBHandlersEndToEnd(t *testing.T) {
 	}
 	recOffCheck := httptest.NewRecorder()
 	svc.HandleCheckUpgrade(recOffCheck, reqWithStaff(http.MethodPost, "/api/v1/staff/system/upgrade/check", nil, pSuper, nil))
-	if recOffCheck.Code != http.StatusOK || !strings.Contains(recOffCheck.Body.String(), `"check_skipped":true`) || !strings.Contains(recOffCheck.Body.String(), `"docker_upgrade_mode":"offline_local"`) {
-		t.Fatalf("offline check 响应不符合预期: %d %s", recOffCheck.Code, recOffCheck.Body.String())
+	if recOffCheck.Code != http.StatusOK ||
+		!strings.Contains(recOffCheck.Body.String(), `"check_skipped":true`) ||
+		!strings.Contains(recOffCheck.Body.String(), `"docker_upgrade_mode":"offline_local"`) ||
+		!strings.Contains(recOffCheck.Body.String(), `"docker_commands_ready":false`) ||
+		!strings.Contains(recOffCheck.Body.String(), `"docker_upgrade_commands":null`) ||
+		strings.Contains(recOffCheck.Body.String(), `VER="`) {
+		t.Fatalf("offline check 未传 target_version 时必须拒发命令: %d %s", recOffCheck.Code, recOffCheck.Body.String())
+	}
+
+	recOffWithTarget := httptest.NewRecorder()
+	svc.HandleCheckUpgrade(recOffWithTarget, reqWithStaff(http.MethodPost, "/api/v1/staff/system/upgrade/check", map[string]any{
+		"target_version": "9.9.9",
+	}, pSuper, nil))
+	if recOffWithTarget.Code != http.StatusOK ||
+		!strings.Contains(recOffWithTarget.Body.String(), `"check_skipped":true`) ||
+		!strings.Contains(recOffWithTarget.Body.String(), `"docker_upgrade_mode":"offline_local"`) ||
+		!strings.Contains(recOffWithTarget.Body.String(), `"docker_commands_ready":true`) ||
+		!strings.Contains(recOffWithTarget.Body.String(), `"docker_upgrade_target_version":"9.9.9"`) ||
+		!strings.Contains(recOffWithTarget.Body.String(), `VER=\"9.9.9\"`) ||
+		!strings.Contains(recOffWithTarget.Body.String(), `upgrade-local`) {
+		t.Fatalf("offline check 传入更高 target_version 后应生成 offline_local 命令: %d %s", recOffWithTarget.Code, recOffWithTarget.Body.String())
 	}
 
 	// 2. github_private 缺少 github_token，即使存在 feed_token 也不得跨源混用
@@ -885,6 +907,18 @@ func TestV155DBHandlersEndToEnd(t *testing.T) {
 		}
 	}
 	svc.Config.UpgradeHelperCmd = helperScript
+	// 该用例验证模拟 helper 参数透传与 SHA 篡改拦截，避免受 CI Runner 宿主 systemd 环境（INVOCATION_ID）干扰。
+	withNativeExecProbe(t, func(helperCmd, installRoot string) nativeExecEnv {
+		return nativeExecEnv{
+			GOOS:                runtime.GOOS,
+			EUID:                0,
+			InSystemd:           false,
+			NoNewPrivs:          false,
+			HelperExists:        true,
+			HelperExecutable:    true,
+			InstallRootWritable: true,
+		}
+	})
 
 	// execute online 篡改 SHA -> 409 upgrade_input_mismatch
 	tamperReq := reqWithStaff(http.MethodPost, "/api/v1/staff/system/upgrade/execute", map[string]any{
