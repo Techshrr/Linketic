@@ -536,6 +536,10 @@ func TestV160AppearanceAndOneTapHandlersUnit(t *testing.T) {
 		if out["theme_default"] != "system" || out["allow_user_theme_switch"] != true {
 			t.Fatalf("默认外观返回不符: %#v", out)
 		}
+		stage, ok := out["auth_stage"].(map[string]any)
+		if !ok || stage["enabled"] != true {
+			t.Fatalf("默认外观缺少 auth_stage.enabled=true: %#v", out["auth_stage"])
+		}
 	}
 	recFin := httptest.NewRecorder()
 	svc.HandleGetAppearanceSettings(recFin, reqWithStaff(http.MethodGet, "/api/v1/staff/settings/appearance", nil, pFin, nil))
@@ -557,11 +561,36 @@ func TestV160AppearanceAndOneTapHandlersUnit(t *testing.T) {
 		}
 	}
 
-	// 超管提交非法主题 -> 400
+	// 超管提交未知字段/错误 JSON -> 400 且不透传英文 encoding/json 详情
+	recBadJSON := httptest.NewRecorder()
+	svc.HandleUpdateAppearanceSettings(recBadJSON, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/appearance", map[string]any{"unknown_field": 123}, pSuper, nil))
+	if recBadJSON.Code != http.StatusBadRequest || strings.Contains(strings.ToLower(recBadJSON.Body.String()), "unknown field") {
+		t.Fatalf("未知字段应返固定中文 400，实际 %d %s", recBadJSON.Code, recBadJSON.Body.String())
+	}
+
+	// 超管提交非法主题或超长/控制字符 auth_stage -> 400
 	recBadTheme := httptest.NewRecorder()
 	svc.HandleUpdateAppearanceSettings(recBadTheme, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/appearance", map[string]any{"theme_default": "purple", "allow_user_theme_switch": true}, pSuper, nil))
 	if recBadTheme.Code != http.StatusBadRequest {
 		t.Fatalf("非法 theme_default 应返 400，实际 %d %s", recBadTheme.Code, recBadTheme.Body.String())
+	}
+	recBadStage := httptest.NewRecorder()
+	svc.HandleUpdateAppearanceSettings(recBadStage, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/appearance", map[string]any{
+		"theme_default":           "light",
+		"allow_user_theme_switch": true,
+		"auth_stage":              map[string]any{"enabled": true, "badge": strings.Repeat("超", 41)},
+	}, pSuper, nil))
+	if recBadStage.Code != http.StatusBadRequest {
+		t.Fatalf("超长 auth_stage.badge 应返 400，实际 %d %s", recBadStage.Code, recBadStage.Body.String())
+	}
+	recCtrlStage := httptest.NewRecorder()
+	svc.HandleUpdateAppearanceSettings(recCtrlStage, reqWithStaff(http.MethodPut, "/api/v1/staff/settings/appearance", map[string]any{
+		"theme_default":           "light",
+		"allow_user_theme_switch": true,
+		"auth_stage":              map[string]any{"enabled": true, "preview_host": "go.test\nInjected"},
+	}, pSuper, nil))
+	if recCtrlStage.Code != http.StatusBadRequest {
+		t.Fatalf("含控制字符 auth_stage.preview_host 应返 400，实际 %d %s", recCtrlStage.Code, recCtrlStage.Body.String())
 	}
 
 	// HandleGetGeneralSettings 返回有效注册开关与 One Tap 字段
@@ -584,7 +613,7 @@ func TestV160AppearanceAndOneTapHandlersUnit(t *testing.T) {
 	router := mountPublicBrandAssetRouter(svc)
 	recJS := httptest.NewRecorder()
 	router.ServeHTTP(recJS, httptest.NewRequest(http.MethodGet, "/brand-assets/bootstrap.js", nil))
-	if recJS.Code != http.StatusOK || !strings.Contains(recJS.Body.String(), `"site_appearance":{"theme_default":"system","allow_user_theme_switch":true}`) {
-		t.Fatalf("bootstrap.js 缺少 site_appearance: code=%d body=%s", recJS.Code, recJS.Body.String())
+	if recJS.Code != http.StatusOK || !strings.Contains(recJS.Body.String(), `"site_appearance":{"theme_default":"system","allow_user_theme_switch":true,"auth_stage":{"enabled":true,"badge":"","headline":"","description":"","preview_host":"","preview_path":"","guarantees":[]}}`) {
+		t.Fatalf("bootstrap.js 缺少完整 site_appearance（含 auth_stage）: code=%d body=%s", recJS.Code, recJS.Body.String())
 	}
 }

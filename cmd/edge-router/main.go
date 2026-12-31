@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -71,13 +72,21 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	if strings.TrimSpace(cfg.TrustedProxyCIDRs) != "" {
+		httpapi.SetTrustedProxyCIDRs(cfg.TrustedProxyCIDRs)
+		analytics.SetGeoTrustedProxyCIDRs(cfg.TrustedProxyCIDRs)
+	}
 	settingsSvc := settings.NewService(pool, cipher, cfg)
+	edgeSvc.BrandLogoPairProvider = func(c context.Context) (string, string) {
+		ba := settingsSvc.BuildBrandAssetsPublic(c)
+		return ba.LogoLightURL, ba.LogoDarkURL
+	}
 	edgeSvc.BrandLogoProvider = func(c context.Context) string {
 		ba := settingsSvc.BuildBrandAssetsPublic(c)
-		if ba.LogoDarkURL != "" {
-			return ba.LogoDarkURL
+		if ba.LogoLightURL != "" {
+			return ba.LogoLightURL
 		}
-		return ba.LogoLightURL
+		return ba.LogoDarkURL
 	}
 	s3Cfg, s3Err := settingsSvc.EffectiveStorageConfig(ctx)
 	if s3Err != nil {

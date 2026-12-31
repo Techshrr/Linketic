@@ -253,6 +253,7 @@ func makeFakePackage(t *testing.T, root string, withProdSignoff bool) {
 		mustWrite(name, "-- +goose Up\nSELECT 1;\n")
 	}
 	mustWrite("db/clickhouse/001_analytics.sql", "CREATE TABLE analytics_events (x UInt8) ENGINE=Memory;")
+	mustWrite("db/clickhouse/002_analytics_status_geo.sql", "ALTER TABLE analytics_events ADD COLUMN http_status UInt16;")
 	mustWrite("product/mail/catalog.json", "{}")
 	mustWrite("product/mail/layout.html", "<html></html>")
 	mustWrite("product/mail/layout.txt", "mail")

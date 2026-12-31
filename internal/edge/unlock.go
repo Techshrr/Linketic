@@ -12,11 +12,13 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/platform/crypto"
 	"github.com/linketic/linketic/internal/platform/id"
 	"github.com/linketic/linketic/internal/platform/password"
@@ -186,7 +188,7 @@ func checkSameHostOrigin(r *http.Request) bool {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.TrimSpace(r.Host) == "" {
 		return false
 	}
-	return strings.EqualFold(u.Host, r.Host) || strings.EqualFold(u.Hostname(), stripPort(r.Host))
+	return strings.EqualFold(u.Host, r.Host)
 }
 
 func stripPort(host string) string {
@@ -311,8 +313,12 @@ func (s *Service) HandleUnlock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// ENG-P1-01：解锁防暴力破解限流（按 resource_id + IP 摘要，5 分钟最多 10 次）
-	if s.checkUnlockRateLimited(r.Context(), resID.String(), r.RemoteAddr) {
+	// ENG-P1-01：解锁防暴力破解限流（按 resource_id + ClientIP 摘要，5 分钟最多 10 次）
+	unlockIP := httpapi.ClientIP(r)
+	if unlockIP == "" {
+		unlockIP = r.RemoteAddr
+	}
+	if s.checkUnlockRateLimited(r.Context(), resID.String(), unlockIP) {
 		w.Header().Set("Retry-After", "60")
 		s.renderPasswordPage(w, r, http.StatusTooManyRequests, challengeToken, "密码尝试次数过多，请稍后再试。")
 		return
@@ -328,7 +334,7 @@ func (s *Service) HandleUnlock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 解锁成功清空失败计数
-	s.resetUnlockRateLimit(r.Context(), resID.String(), r.RemoteAddr)
+	s.resetUnlockRateLimit(r.Context(), resID.String(), unlockIP)
 
 	// 签发 30 分钟且不超过资源 expires_at 的短效资源隔离授权
 	grantExp := now.Add(grantMaxDuration)
@@ -699,26 +705,74 @@ func (s *Service) unlockRateLimitKey(resID, remoteAddr string) string {
 	return "lk:rl:unlock:" + hex.EncodeToString(sum[:8])
 }
 
+type localRLBucket struct {
+	count   int64
+	resetAt time.Time
+}
+
+var (
+	localUnlockRLMu sync.Mutex
+	localUnlockRL   = make(map[string]localRLBucket)
+)
+
+const maxLocalUnlockRLKeys = 10000
+
+func checkLocalUnlockRateLimited(key string) bool {
+	now := time.Now().UTC()
+	localUnlockRLMu.Lock()
+	defer localUnlockRLMu.Unlock()
+	if len(localUnlockRL) >= maxLocalUnlockRLKeys {
+		for k, b := range localUnlockRL {
+			if !now.Before(b.resetAt) {
+				delete(localUnlockRL, k)
+			}
+		}
+		if len(localUnlockRL) >= maxLocalUnlockRLKeys {
+			for k := range localUnlockRL {
+				delete(localUnlockRL, k)
+				if len(localUnlockRL) < maxLocalUnlockRLKeys/2 {
+					break
+				}
+			}
+		}
+	}
+	b, ok := localUnlockRL[key]
+	if !ok || !now.Before(b.resetAt) {
+		localUnlockRL[key] = localRLBucket{count: 1, resetAt: now.Add(5 * time.Minute)}
+		return false
+	}
+	b.count++
+	localUnlockRL[key] = b
+	return b.count > 10
+}
+
+func resetLocalUnlockRateLimit(key string) {
+	localUnlockRLMu.Lock()
+	delete(localUnlockRL, key)
+	localUnlockRLMu.Unlock()
+}
+
 func (s *Service) checkUnlockRateLimited(ctx context.Context, resID, remoteAddr string) bool {
-	if s.Redis == nil {
-		return false
-	}
 	key := s.unlockRateLimitKey(resID, remoteAddr)
-	count, err := s.Redis.Incr(ctx, key).Result()
-	if err != nil {
-		return false
+	if s.Redis != nil {
+		count, err := s.Redis.Incr(ctx, key).Result()
+		if err == nil {
+			if count == 1 {
+				_ = s.Redis.Expire(ctx, key, 5*time.Minute).Err()
+			}
+			return count > 10
+		}
 	}
-	if count == 1 {
-		_ = s.Redis.Expire(ctx, key, 5*time.Minute).Err()
-	}
-	return count > 10
+	// Redis 不可用或报错时启用本地进程兜底限流，防暴力破解退化为无防护
+	return checkLocalUnlockRateLimited(key)
 }
 
 func (s *Service) resetUnlockRateLimit(ctx context.Context, resID, remoteAddr string) {
-	if s.Redis == nil {
-		return
+	key := s.unlockRateLimitKey(resID, remoteAddr)
+	if s.Redis != nil {
+		_ = s.Redis.Del(ctx, key).Err()
 	}
-	_ = s.Redis.Del(ctx, s.unlockRateLimitKey(resID, remoteAddr)).Err()
+	resetLocalUnlockRateLimit(key)
 }
 
 func (s *Service) emitEffectiveDeniedStatus(r *http.Request, entry RouteEntry, effective string, isBot bool) {

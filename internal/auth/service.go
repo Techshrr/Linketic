@@ -256,12 +256,23 @@ func (s *Service) ensureCSRFCookie(w http.ResponseWriter, r *http.Request, rotat
 }
 
 func (s *Service) readSessionToken(r *http.Request) string {
-	for _, name := range []string{s.sessionCookieName(), httpapi.CustomerSessionCookieName, httpapi.CustomerSessionDevCookieName} {
-		if c, err := r.Cookie(name); err == nil && strings.TrimSpace(c.Value) != "" {
-			return strings.TrimSpace(c.Value)
-		}
+	if c, err := r.Cookie(s.sessionCookieName()); err == nil && strings.TrimSpace(c.Value) != "" {
+		return strings.TrimSpace(c.Value)
 	}
 	return ""
+}
+
+func (s *Service) writeCaptchaError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, captcha.ErrCaptchaRequired),
+		errors.Is(err, captcha.ErrCaptchaFailed),
+		errors.Is(err, captcha.ErrInvalidScene),
+		errors.Is(err, captcha.ErrInvalidProvider),
+		errors.Is(err, captcha.ErrValidation):
+		httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"captcha": err.Error()})
+	default:
+		httpapi.WriteInternal(w, r)
+	}
 }
 
 // ResolveSession 校验客户会话 Cookie，返回已认证主体（严格核对撤销、过期、闲置、auth_epoch 与用户状态）。
@@ -345,11 +356,12 @@ func (s *Service) HandleBootstrap(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteInternal(w, r)
 		return
 	}
-	socialEnabled := s.OAuth != nil
+	_, googleEnabled := s.resolveOAuthProvider(r.Context(), "google")
+	_, githubEnabled := s.resolveOAuthProvider(r.Context(), "github")
 	providers := []map[string]any{
 		{"method": "password", "enabled": true},
-		{"method": "google", "enabled": socialEnabled},
-		{"method": "github", "enabled": socialEnabled},
+		{"method": "google", "enabled": googleEnabled},
+		{"method": "github", "enabled": githubEnabled},
 	}
 	_, authenticated := s.ResolveSession(r.Context(), r)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
@@ -784,7 +796,7 @@ func (s *Service) HandleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.Captcha != nil {
 		if err := s.Captcha.Verify(r.Context(), captcha.SceneRegister, input.Captcha, httpapi.ClientIP(r)); err != nil {
-			httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"captcha": err.Error()})
+			s.writeCaptchaError(w, r, err)
 			return
 		}
 	}
@@ -1212,6 +1224,9 @@ type ResendVerificationInput struct {
 
 // HandleResendVerification 处理 POST /api/v1/auth/email/resend（60s 冷却 + 中性响应）。
 func (s *Service) HandleResendVerification(w http.ResponseWriter, r *http.Request) {
+	if !s.checkRateLimit(w, r, "resend_verify_ip", clientIPKey(r), 10, 5*time.Minute) {
+		return
+	}
 	var input ResendVerificationInput
 	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
 		httpapi.WriteBadRequest(w, r, "请求格式无效。", nil)
@@ -1220,6 +1235,9 @@ func (s *Service) HandleResendVerification(w http.ResponseWriter, r *http.Reques
 	displayEmail, emailKey, ok := normalizeEmail(input.Email)
 	if !ok {
 		httpapi.WriteBadRequest(w, r, "请输入有效的邮箱地址。", map[string]string{"email": "邮箱格式无效"})
+		return
+	}
+	if !s.checkRateLimit(w, r, "resend_verify_email", emailKey, 5, 10*time.Minute) {
 		return
 	}
 
@@ -1238,19 +1256,6 @@ func (s *Service) HandleResendVerification(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// 60s 冷却检查
-	var recent bool
-	_ = s.Pool.QueryRow(r.Context(), `
-		SELECT EXISTS(
-			SELECT 1 FROM action_tokens
-			WHERE user_id = $1 AND purpose = 'verify_email' AND created_at > $2
-		)
-	`, userID, time.Now().UTC().Add(-resendCooldown)).Scan(&recent)
-	if recent {
-		httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
-		return
-	}
-
 	rawToken, tokenDigest, err := crypto.RandomToken(32)
 	if err != nil {
 		httpapi.WriteInternal(w, r)
@@ -1264,7 +1269,28 @@ func (s *Service) HandleResendVerification(w http.ResponseWriter, r *http.Reques
 	}
 	verifyURL := strings.TrimRight(s.Config.AppOrigin, "/") + "/verify-email?token=" + rawToken
 
-	_ = tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
+	var enqueued bool
+	if err := tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
+		var uState string
+		if err := pgtx.QueryRow(r.Context(), `SELECT state FROM users WHERE id = $1 FOR UPDATE`, userID).Scan(&uState); err != nil {
+			return nil
+		}
+		if uState != "pending" {
+			return nil
+		}
+		// 锁用户行后同事务复检 60s 冷却，彻底阻断并发重发
+		var recent bool
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT EXISTS(
+				SELECT 1 FROM action_tokens
+				WHERE user_id = $1 AND purpose = 'verify_email' AND created_at > $2
+			)
+		`, userID, time.Now().UTC().Add(-resendCooldown)).Scan(&recent); err != nil {
+			return err
+		}
+		if recent {
+			return nil
+		}
 		// 旧同目的令牌失效
 		if _, err := pgtx.Exec(r.Context(), `
 			UPDATE action_tokens SET used_at = now()
@@ -1293,11 +1319,18 @@ func (s *Service) HandleResendVerification(w http.ResponseWriter, r *http.Reques
 				},
 			},
 		})
+		if err == nil {
+			enqueued = true
+		}
 		return err
-	})
+	}); err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
 
-	s.refreshVerifyWatchTTL(r.Context(), userID)
-
+	if enqueued {
+		s.refreshVerifyWatchTTL(r.Context(), userID)
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -1329,7 +1362,7 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.Captcha != nil {
 		if err := s.Captcha.Verify(r.Context(), captcha.SceneLogin, input.Captcha, httpapi.ClientIP(r)); err != nil {
-			httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"captcha": err.Error()})
+			s.writeCaptchaError(w, r, err)
 			return
 		}
 	}
@@ -1446,8 +1479,8 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) {
 			State:       userState,
 		},
 	}
-	if input.ReturnPath != nil && strings.HasPrefix(*input.ReturnPath, "/") && !strings.HasPrefix(*input.ReturnPath, "//") {
-		resp["return_path"] = *input.ReturnPath
+	if rp := safeReturnPath(input.ReturnPath); input.ReturnPath != nil && strings.TrimSpace(*input.ReturnPath) != "" && rp == strings.TrimSpace(*input.ReturnPath) {
+		resp["return_path"] = rp
 	}
 	httpx.WriteJSON(w, http.StatusOK, resp)
 }

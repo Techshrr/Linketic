@@ -688,11 +688,12 @@ func (s *Service) HandleChangeAddress(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		var createdBy uuid.UUID
+		var resKind string
 		var policyVer int64
 		if err := pgtx.QueryRow(r.Context(), `
-			SELECT created_by, policy_version FROM resources
+			SELECT created_by, kind, policy_version FROM resources
 			WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NULL
-		`, resID, wid).Scan(&createdBy, &policyVer); err != nil {
+		`, resID, wid).Scan(&createdBy, &resKind, &policyVer); err != nil {
 			return errNotFound
 		}
 		if role == "member" && createdBy != p.UserID {
@@ -705,6 +706,20 @@ func (s *Service) HandleChangeAddress(w http.ResponseWriter, r *http.Request) {
 		}
 		if dState != "active" || dRegion != region || (dWS != nil && *dWS != wid) {
 			return errDomainDenied
+		}
+		switch resKind {
+		case "file":
+			if dPurpose == "bio" {
+				return errDomainDenied
+			}
+		case "bio":
+			if dPurpose != "short" && dPurpose != "bio" {
+				return errDomainDenied
+			}
+		default: // url, text
+			if dPurpose != "short" {
+				return errDomainDenied
+			}
 		}
 
 		// 旧主地址保留为 alias 或置 tombstone（墓碑永不重分配 AT-027）

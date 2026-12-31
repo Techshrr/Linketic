@@ -33,6 +33,8 @@ const (
 	l2TTL                   = 10 * time.Minute
 	negativeTTL             = 30 * time.Second
 	defaultPolicyFreshLease = 3 * time.Second
+	maxL1RouteEntries       = 20000
+	maxL1DomainEntries      = 5000
 	redisKeyPrefix          = "lk:edge:route:"
 )
 
@@ -120,18 +122,19 @@ type l1DomainItem struct {
 // - OG / HEAD 脱敏（AT-029）：受保护/未审/暂停/封禁/限次资源绝不泄露 Location、标题、封面或扣次
 // - 时间窗与严格 max_clicks（AT-030）：确认页 + 主库事务锁定 + access_claims 去重 + 条件更新
 type Service struct {
-	Pool              *pgxpool.Pool
-	Redis             *goredis.Client
-	Cipher            *crypto.Cipher
-	Storage           *storage.Client
-	Analytics         *analytics.Producer
-	AnalyticsDailyKey []byte
-	BrandLogoProvider func(ctx context.Context) string
-	Config            config.Config
-	Logger            *slog.Logger
-	ConsumerKey       string
-	PolicyLease       time.Duration
-	challengeKey      []byte
+	Pool                  *pgxpool.Pool
+	Redis                 *goredis.Client
+	Cipher                *crypto.Cipher
+	Storage               *storage.Client
+	Analytics             *analytics.Producer
+	AnalyticsDailyKey     []byte
+	BrandLogoProvider     func(ctx context.Context) string
+	BrandLogoPairProvider func(ctx context.Context) (lightURL, darkURL string)
+	Config                config.Config
+	Logger                *slog.Logger
+	ConsumerKey           string
+	PolicyLease           time.Duration
+	challengeKey          []byte
 
 	mu                 sync.RWMutex
 	l1                 map[string]l1Item
@@ -839,6 +842,7 @@ func (s *Service) lookupDomain(ctx context.Context, host string) (DomainEntry, e
 		if errors.Is(err, pgx.ErrNoRows) {
 			entry = DomainEntry{Found: false, Hostname: host}
 			s.mu.Lock()
+			s.evictL1DomainsLocked(time.Now().UTC())
 			s.l1Dom[host] = l1DomainItem{entry: entry, expiresAt: time.Now().UTC().Add(negativeTTL)}
 			s.mu.Unlock()
 			return entry, nil
@@ -854,6 +858,7 @@ func (s *Service) lookupDomain(ctx context.Context, host string) (DomainEntry, e
 		entry.NotFoundURL = *nfURL
 	}
 	s.mu.Lock()
+	s.evictL1DomainsLocked(time.Now().UTC())
 	s.l1Dom[host] = l1DomainItem{entry: entry, expiresAt: time.Now().UTC().Add(l1TTL)}
 	s.domIDToHost[entry.ID] = host
 	s.mu.Unlock()
@@ -1019,13 +1024,78 @@ func (s *Service) getL1(key string) (RouteEntry, bool) {
 	return item.entry, true
 }
 
+func (s *Service) evictL1DomainsLocked(now time.Time) {
+	if len(s.l1Dom) < maxL1DomainEntries {
+		return
+	}
+	for k, it := range s.l1Dom {
+		if !now.Before(it.expiresAt) {
+			if it.entry.ID != "" {
+				delete(s.domIDToHost, it.entry.ID)
+			}
+			delete(s.l1Dom, k)
+		}
+	}
+	if len(s.l1Dom) >= maxL1DomainEntries {
+		for k, it := range s.l1Dom {
+			if it.entry.ID != "" {
+				delete(s.domIDToHost, it.entry.ID)
+			}
+			delete(s.l1Dom, k)
+			if len(s.l1Dom) < maxL1DomainEntries*3/4 {
+				break
+			}
+		}
+	}
+}
+
+func (s *Service) evictL1RoutesLocked(now time.Time) {
+	if len(s.l1) < maxL1RouteEntries {
+		return
+	}
+	removeKey := func(k string, it l1Item) {
+		delete(s.l1, k)
+		if it.entry.ResourceID != "" {
+			if m := s.resToKeys[it.entry.ResourceID]; m != nil {
+				delete(m, k)
+				if len(m) == 0 {
+					delete(s.resToKeys, it.entry.ResourceID)
+				}
+			}
+		}
+		if it.entry.DomainID != "" {
+			if m := s.domToKeys[it.entry.DomainID]; m != nil {
+				delete(m, k)
+				if len(m) == 0 {
+					delete(s.domToKeys, it.entry.DomainID)
+				}
+			}
+		}
+	}
+	for k, it := range s.l1 {
+		if !now.Before(it.expiresAt) {
+			removeKey(k, it)
+		}
+	}
+	if len(s.l1) >= maxL1RouteEntries {
+		for k, it := range s.l1 {
+			removeKey(k, it)
+			if len(s.l1) < maxL1RouteEntries*3/4 {
+				break
+			}
+		}
+	}
+}
+
 func (s *Service) setL1(key string, e RouteEntry) {
 	ttl := l1TTL
 	if !e.Found && !e.Tombstone {
 		ttl = negativeTTL
 	}
+	now := time.Now().UTC()
 	s.mu.Lock()
-	s.l1[key] = l1Item{entry: e, expiresAt: time.Now().UTC().Add(ttl)}
+	s.evictL1RoutesLocked(now)
+	s.l1[key] = l1Item{entry: e, expiresAt: now.Add(ttl)}
 	if e.ResourceID != "" {
 		if s.resToKeys[e.ResourceID] == nil {
 			s.resToKeys[e.ResourceID] = make(map[string]struct{})

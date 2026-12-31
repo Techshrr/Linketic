@@ -183,11 +183,15 @@ func (s *Service) HandleStripeCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	whSecret := s.WebhookSecret
 	if s.Settings != nil {
-		if rt := s.Settings.EffectivePayments(r.Context()); rt.StripeWebhookSecret != "" {
+		rt := s.Settings.EffectivePayments(r.Context())
+		if rt.StripeWebhookSecret != "" {
 			whSecret = rt.StripeWebhookSecret
+		} else if rt.EffectiveMode == "live" && strings.HasPrefix(whSecret, "whsec_dev_") {
+			// live 模式下严禁回退使用开发期派生的 whsec_dev_ 密钥
+			whSecret = ""
 		}
 	}
-	if !VerifyStripeSignature(raw, r.Header.Get("Stripe-Signature"), whSecret, time.Now().UTC()) {
+	if strings.TrimSpace(whSecret) == "" || !VerifyStripeSignature(raw, r.Header.Get("Stripe-Signature"), whSecret, time.Now().UTC()) {
 		httpx.WriteProblem(w, r, http.StatusUnauthorized, "invalid_signature", "回调签名无效", "Stripe 回调签名或时间戳校验未通过。", nil)
 		return
 	}
@@ -333,7 +337,7 @@ func (s *Service) applyStripeEvent(ctx context.Context, pgtx pgx.Tx, ev stripeEv
 	case "invoice.payment_failed":
 		return s.handleInvoiceFailed(ctx, pgtx, wid, obj, eventTime)
 	case "charge.refunded":
-		return s.handleChargeRefunded(ctx, pgtx, wid, obj, eventTime)
+		return s.handleChargeRefunded(ctx, pgtx, wid, ev.ID, obj, eventTime)
 	case "customer.subscription.deleted":
 		return s.handleSubscriptionDeleted(ctx, pgtx, wid, obj, eventTime)
 	case "customer.subscription.updated":
@@ -649,7 +653,7 @@ func (s *Service) handleInvoiceFailed(ctx context.Context, pgtx pgx.Tx, wid uuid
 	return nil
 }
 
-func (s *Service) handleChargeRefunded(ctx context.Context, pgtx pgx.Tx, wid uuid.UUID, obj stripeEventObject, eventTime time.Time) error {
+func (s *Service) handleChargeRefunded(ctx context.Context, pgtx pgx.Tx, wid uuid.UUID, evID string, obj stripeEventObject, eventTime time.Time) error {
 	invRef := obj.Invoice
 	if invRef == "" {
 		invRef = obj.ID
@@ -667,9 +671,10 @@ func (s *Service) handleChargeRefunded(ctx context.Context, pgtx pgx.Tx, wid uui
 	var amountMinor int64
 	err := pgtx.QueryRow(ctx, `
 		SELECT id, subscription_id, provider_ref, COALESCE(checkout_session_ref, ''), amount_minor FROM invoices
-		WHERE provider_ref = $1 OR ($2 <> '' AND charge_ref = $2) OR ($3 <> '' AND payment_intent_ref = $3)
+		WHERE workspace_id = $4
+		  AND (provider_ref = $1 OR ($2 <> '' AND charge_ref = $2) OR ($3 <> '' AND payment_intent_ref = $3))
 		ORDER BY created_at DESC LIMIT 1 FOR UPDATE
-	`, invRef, chargeRef, obj.PaymentIntent).Scan(&invID, &subUUID, &invProviderRef, &checkoutSessionRef, &amountMinor)
+	`, invRef, chargeRef, obj.PaymentIntent, wid).Scan(&invID, &subUUID, &invProviderRef, &checkoutSessionRef, &amountMinor)
 	refundAmt := obj.AmountRefunded
 	if refundAmt <= 0 {
 		refundAmt = obj.Amount
@@ -702,12 +707,16 @@ func (s *Service) handleChargeRefunded(ctx context.Context, pgtx pgx.Tx, wid uui
 	if _, err := pgtx.Exec(ctx, `UPDATE invoices SET status = $2 WHERE id = $1`, invID, newInvStatus); err != nil {
 		return err
 	}
+	refundKey := strings.TrimSpace(evID)
+	if refundKey == "" {
+		refundKey = obj.ID
+	}
 	if refundAmt > 0 {
 		_, _ = pgtx.Exec(ctx, `
 			INSERT INTO refunds (id, invoice_id, amount_minor, provider_ref, reason, status)
 			VALUES ($1,$2,$3,$4,'stripe_charge_refunded','succeeded')
 			ON CONFLICT (provider_ref) DO NOTHING
-		`, id.NewV7(), invID, refundAmt, "re_"+obj.ID)
+		`, id.NewV7(), invID, refundAmt, "re_"+refundKey)
 	}
 	if fullRefund {
 		matchedSubExt := subRef
@@ -757,7 +766,7 @@ func (s *Service) handleChargeRefunded(ctx context.Context, pgtx pgx.Tx, wid uui
 		Facts:     map[string]any{"provider_ref": invRef, "amount_refunded": refundAmt, "full": fullRefund},
 	})
 	if refundAmt > 0 {
-		s.enqueueOwnerBillingMail(ctx, pgtx, wid, "refunded", "billing_refunded:"+obj.ID, map[string]string{
+		s.enqueueOwnerBillingMail(ctx, pgtx, wid, "refunded", "billing_refunded:"+refundKey, map[string]string{
 			"amount": formatMoneyMinor(obj.Currency, refundAmt),
 			"ref":    invRef,
 		})
@@ -793,7 +802,11 @@ func (s *Service) handleSubscriptionDeleted(ctx context.Context, pgtx pgx.Tx, wi
 			WHERE workspace_id = $1 AND source_key = $2
 		`, wid, "stripe:"+obj.ID, eventTime)
 	}
-	if _, err := pgtx.Exec(ctx, `UPDATE workspaces SET plan_id = $2 WHERE id = $1`, wid, freePlanID); err != nil {
+	nextPlanID, err := recomputeWorkspacePlan(ctx, pgtx, wid, freePlanID, eventTime)
+	if err != nil {
+		return err
+	}
+	if _, err := pgtx.Exec(ctx, `UPDATE workspaces SET plan_id = $2 WHERE id = $1`, wid, nextPlanID); err != nil {
 		return err
 	}
 

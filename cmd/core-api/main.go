@@ -164,9 +164,7 @@ func main() {
 		logger.Error("引导初始化超级管理员失败", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
-	if billingSvc.Stripe != nil {
-		staffSvc.StripeRefund = billingSvc.Stripe.CreateRefund
-	}
+	staffSvc.StripeRefund = billingSvc.RefundViaActiveStripe
 
 	checks := []httpapi.DependencyCheck{
 		{

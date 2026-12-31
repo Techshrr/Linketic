@@ -1,7 +1,9 @@
 ﻿operationId,method,path,summary,permission,phase,request,response
 bootstrap,GET,/auth/bootstrap,获取匿名会话与CSRF,public,V1,-,Bootstrap
 getSession,GET,/auth/session,跨子域探测当前登录态,public,V1,-,object
-getPublicBrandAsset,GET,/brand-assets/{slot},公开读取品牌资产二进制,public,V1,-,binary
+getPublicMeta,GET,/meta,获取公开运行时元数据与站点外观配置,public,V1,-,object
+getPublicStatus,GET,/status,获取公开服务健康状态,public,V1,-,object
+getPublicBrandAsset,GET,/brand-assets/{slot},公开读取品牌资产二进制或零闪烁引导脚本,public,V1,-,binary
 captchaConfig,GET,/auth/captcha/config,获取公开人机验证配置,public,V1,-,CaptchaPublicConfig
 captchaChallenge,POST,/auth/captcha/challenge,获取内置图形验证码挑战,public,V1,CaptchaChallengeInput,CaptchaChallenge
 register,POST,/auth/register,邮箱注册,public,V1,RegisterInput,LoginResult
@@ -83,6 +85,7 @@ publishBio,POST,/workspaces/{wid}/resources/{id}/bio/publish,发布指定草稿,
 importCsv,POST,/workspaces/{wid}/resources/import,批量导入,member,V1,ImportCsvInput,Job
 batchResources,POST,/workspaces/{wid}/resources/batch,批量操作,member,V1,BatchResourcesInput,Job
 job,GET,/workspaces/{wid}/jobs/{id},任务状态,scope:jobs.read,V1,-,Job
+downloadAnalyticsExport,GET,/workspaces/{wid}/jobs/{id}/download,下载已完成且未过期的统计导出 CSV,admin,V1,-,binary
 tags,GET,/workspaces/{wid}/tags,标签,viewer,V1,-,TagPage
 createTag,POST,/workspaces/{wid}/tags,创建标签,member,V1,CreateTagInput,Tag
 removeTag,DELETE,/workspaces/{wid}/tags/{id},删除标签,admin,V1,-,Ok
@@ -145,6 +148,7 @@ staffListResources,GET,/staff/resources,后台列表 resources,staff:review,V1,-
 staffReadResources,GET,/staff/resources/{id},后台详情 resources,staff:review,V1,-,StaffRow
 staffActResources,POST,/staff/resources/{id}/actions,后台操作 resources,staff:review,V1,Decision,State
 staffListDomains,GET,/staff/domains,后台列表 domains,staff:ops,V1,-,StaffRowPage
+staffCreateDomain,POST,/staff/domains,超级管理员新增平台共享域名,staff:super_admin,V1,CreatePlatformDomainInput,StaffRow
 staffReadDomains,GET,/staff/domains/{id},后台详情 domains,staff:ops,V1,-,StaffRow
 staffActDomains,POST,/staff/domains/{id}/actions,后台操作 domains,staff:ops,V1,Decision,State
 staffListInvoices,GET,/staff/invoices,后台列表 invoices,staff:finance,V1,-,StaffRowPage
@@ -206,9 +210,9 @@ staffGetLegalTemplateDefault,GET,/staff/settings/legal/docs/{slug}/default,读�
 staffGetNavigationSettings,GET,/staff/settings/navigation,读取站点运营模式与页眉页脚导航配置,staff:ops,V1,-,object
 staffUpdateNavigationSettings,PUT,/staff/settings/navigation,更新站点运营模式与页眉页脚导航配置,staff:super_admin,V1,object,object
 staffResetNavigationSettings,POST,/staff/settings/navigation/reset,恢复站点导航与页脚为默认正式配置,staff:super_admin,V1,-,object
-staffGetAppearanceSettings,GET,/staff/settings/appearance,读取站点外观与默认主题设置,staff:ops,V1,-,object
-staffUpdateAppearanceSettings,PUT,/staff/settings/appearance,更新站点外观与默认主题设置,staff:super_admin,V1,object,object
-staffResetAppearanceSettings,POST,/staff/settings/appearance/reset,恢复站点外观与默认主题为系统默认,staff:super_admin,V1,-,object
+staffGetAppearanceSettings,GET,/staff/settings/appearance,读取站点外观与默认主题设置,staff:ops,V1,-,SiteAppearanceResponse
+staffUpdateAppearanceSettings,PUT,/staff/settings/appearance,更新站点外观与默认主题设置,staff:super_admin,V1,SiteAppearanceConfig,SiteAppearanceResponse
+staffResetAppearanceSettings,POST,/staff/settings/appearance/reset,恢复站点外观与默认主题为系统默认,staff:super_admin,V1,-,SiteAppearanceResponse
 getCheckoutStatus,GET,/workspaces/{wid}/billing/checkout/{sessionRef},查询结账会话支付状态,owner,V1,-,object
 publicSEO,GET,/seo,获取全站公开SEO与推广配置,public,V1,-,object
 staffGetSEOSettings,GET,/staff/settings/seo,读取全站SEO与推广设置,staff:ops,V1,-,object

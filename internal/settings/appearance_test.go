@@ -11,12 +11,73 @@ import (
 
 func TestSiteAppearanceUnitDefaultsAndValidation(t *testing.T) {
 	def := DefaultSiteAppearance()
-	if def.ThemeDefault != "system" || !def.AllowUserThemeSwitch {
+	if def.ThemeDefault != "system" || !def.AllowUserThemeSwitch || !def.AuthStage.Enabled || def.AuthStage.Guarantees == nil {
 		t.Fatalf("默认站点外观不符: %+v", def)
 	}
 
+	// 旧库缺 auth_stage 或 enabled 缺省时自动回填默认 enabled=true
+	legacy := UnmarshalSiteAppearanceCompat([]byte(`{"theme_default":"dark","allow_user_theme_switch":false}`))
+	if legacy.ThemeDefault != "dark" || legacy.AllowUserThemeSwitch || !legacy.AuthStage.Enabled || legacy.AuthStage.Guarantees == nil {
+		t.Fatalf("旧 JSONB 缺 auth_stage 未正确回填默认: %+v", legacy)
+	}
+	nullStage := UnmarshalSiteAppearanceCompat([]byte(`{"theme_default":"light","auth_stage":null}`))
+	if nullStage.ThemeDefault != "light" || !nullStage.AuthStage.Enabled {
+		t.Fatalf("auth_stage=null 未回填默认: %+v", nullStage)
+	}
+	noEnabled := UnmarshalSiteAppearanceCompat([]byte(`{"theme_default":"system","auth_stage":{"badge":"测试徽章"}}`))
+	if !noEnabled.AuthStage.Enabled || noEnabled.AuthStage.Badge != "测试徽章" {
+		t.Fatalf("auth_stage 缺 enabled 未默认启用: %+v", noEnabled)
+	}
+
+	// auth_stage 校验：超长、控制字符、非法域名/路径、超过 3 条保障均拒绝
+	long41 := strings.Repeat("字", 41)
+	long81 := strings.Repeat("标", 81)
+	long201 := strings.Repeat("描", 201)
+	long141 := strings.Repeat("说", 141)
+	badStages := []struct {
+		name  string
+		stage AuthStageConfig
+	}{
+		{"badge 超长", AuthStageConfig{Enabled: true, Badge: long41}},
+		{"headline 超长", AuthStageConfig{Enabled: true, Headline: long81}},
+		{"description 超长", AuthStageConfig{Enabled: true, Description: long201}},
+		{"控制字符", AuthStageConfig{Enabled: true, Badge: "正常\x07徽章"}},
+		{"换行符", AuthStageConfig{Enabled: true, Headline: "第一行\n第二行"}},
+		{"preview_host 含协议", AuthStageConfig{Enabled: true, PreviewHost: "https://go.example.com"}},
+		{"preview_host 含路径", AuthStageConfig{Enabled: true, PreviewHost: "go.example.com/a"}},
+		{"preview_path javascript", AuthStageConfig{Enabled: true, PreviewPath: "javascript:alert(1)"}},
+		{"preview_path 反斜杠", AuthStageConfig{Enabled: true, PreviewPath: `/\evil.com`}},
+		{"preview_path 双斜杠", AuthStageConfig{Enabled: true, PreviewPath: "//evil.com"}},
+		{"guarantees 超 3 条", AuthStageConfig{Enabled: true, Guarantees: []AuthStageGuarantee{{Title: "1"}, {Title: "2"}, {Title: "3"}, {Title: "4"}}}},
+		{"guarantee desc 超长", AuthStageConfig{Enabled: true, Guarantees: []AuthStageGuarantee{{Title: "1", Desc: long141}}}},
+	}
+	for _, tc := range badStages {
+		if _, err := ValidateSiteAppearance(SiteAppearanceValue{ThemeDefault: "system", AllowUserThemeSwitch: true, AuthStage: tc.stage}); err == nil {
+			t.Fatalf("非法 auth_stage(%s) 必须返回校验错误", tc.name)
+		}
+	}
+
+	validStage, err := ValidateSiteAppearance(SiteAppearanceValue{
+		ThemeDefault:         "light",
+		AllowUserThemeSwitch: true,
+		AuthStage: AuthStageConfig{
+			Enabled:     true,
+			Badge:       "  安全可靠  ",
+			Headline:    "一个链接，管理全部内容",
+			Description: "支持短链、文件、加密文本与主页。",
+			PreviewHost: "go.example.com",
+			PreviewPath: "/launch-2026",
+			Guarantees: []AuthStageGuarantee{
+				{Title: "高速分发", Desc: "多区域边缘节点加速"},
+			},
+		},
+	})
+	if err != nil || validStage.AuthStage.Badge != "安全可靠" || len(validStage.AuthStage.Guarantees) != 1 {
+		t.Fatalf("合法 auth_stage 校验或去空白失败: got=%+v err=%v", validStage, err)
+	}
+
 	for _, raw := range []string{"system", "light", "dark", " DARK ", "Light"} {
-		clean, err := ValidateSiteAppearance(SiteAppearanceValue{ThemeDefault: raw, AllowUserThemeSwitch: false})
+		clean, err := ValidateSiteAppearance(SiteAppearanceValue{ThemeDefault: raw, AllowUserThemeSwitch: false, AuthStage: DefaultAuthStage()})
 		if err != nil {
 			t.Fatalf("合法主题 %q 校验失败: %v", raw, err)
 		}
@@ -36,7 +97,7 @@ func TestSiteAppearanceUnitDefaultsAndValidation(t *testing.T) {
 
 	svc := NewService(nil, nil, config.Config{AppEnv: "test", BrandName: "Linketic"})
 	loaded, ver, ts := svc.LoadSiteAppearance(context.Background())
-	if loaded != def || ver != 0 || ts != nil {
+	if !reflect.DeepEqual(loaded, def) || ver != 0 || ts != nil {
 		t.Fatalf("pool=nil 加载外观应返回默认值: loaded=%+v ver=%d ts=%v", loaded, ver, ts)
 	}
 	meta := svc.RuntimeMeta(context.Background())
@@ -46,6 +107,12 @@ func TestSiteAppearanceUnitDefaultsAndValidation(t *testing.T) {
 	sa, ok := meta["site_appearance"].(map[string]any)
 	if !ok || sa["theme_default"] != "system" || sa["allow_user_theme_switch"] != true {
 		t.Fatalf("RuntimeMeta 缺少 site_appearance 对象: %#v", meta["site_appearance"])
+	}
+	if _, ok := meta["auth_stage"].(AuthStageConfig); !ok {
+		t.Fatalf("RuntimeMeta 缺少顶层 auth_stage: %#v", meta["auth_stage"])
+	}
+	if _, ok := sa["auth_stage"].(AuthStageConfig); !ok {
+		t.Fatalf("RuntimeMeta site_appearance 缺少 auth_stage: %#v", sa["auth_stage"])
 	}
 }
 
@@ -143,7 +210,7 @@ func TestSiteAppearanceAndOneTapPersistence(t *testing.T) {
 	})
 
 	// 1. 保存站点外观，验证独立键存储且不被 SaveGeneral / SaveSiteChrome 抹除
-	if _, _, err := svc.SaveSiteAppearance(ctx, SiteAppearanceValue{ThemeDefault: "dark", AllowUserThemeSwitch: false}, nil); err != nil {
+	if _, _, _, err := svc.SaveSiteAppearance(ctx, SiteAppearanceValue{ThemeDefault: "dark", AllowUserThemeSwitch: false, AuthStage: DefaultAuthStage()}, nil); err != nil {
 		t.Fatalf("SaveSiteAppearance 失败: %v", err)
 	}
 	if _, _, err := svc.SaveGeneral(ctx, GeneralValue{
@@ -236,7 +303,7 @@ func TestSiteAppearanceAndOneTapPersistence(t *testing.T) {
 
 	// 6. 重置站点外观恢复默认值
 	def, _, _, err := svc.ResetSiteAppearance(ctx, nil)
-	if err != nil || def != DefaultSiteAppearance() {
+	if err != nil || !reflect.DeepEqual(def, DefaultSiteAppearance()) {
 		t.Fatalf("ResetSiteAppearance 失败: def=%+v err=%v", def, err)
 	}
 }

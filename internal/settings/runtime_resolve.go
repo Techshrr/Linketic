@@ -206,7 +206,7 @@ func (s *Service) ResolveThreatScanner(ctx context.Context) (threat.Scanner, str
 		return nil, "disabled", nil
 	case "webrisk", "web_risk":
 		if strings.TrimSpace(sec.WebRiskAPIKey) == "" {
-			return nil, "disabled", nil
+			return nil, "webrisk", fmt.Errorf("threat_scanner_config_invalid: 已显式启用 Google Web Risk 威胁检测但缺少 API Key")
 		}
 		sc, sErr := threat.NewWebRiskScanner(threat.WebRiskConfig{
 			APIKey:      sec.WebRiskAPIKey,
@@ -239,7 +239,7 @@ func (s *Service) ResolveFileScanner(ctx context.Context) (filescan.Scanner, str
 		return nil, "disabled", nil
 	case "clamav":
 		if strings.TrimSpace(v.ClamAVAddr) == "" {
-			return nil, "disabled", nil
+			return nil, "clamav", fmt.Errorf("file_scanner_config_invalid: 已显式启用 ClamAV 文件扫描但缺少服务地址")
 		}
 		sc, sErr := filescan.NewClamAVScanner(v.ClamAVAddr)
 		if sErr != nil {
@@ -248,7 +248,7 @@ func (s *Service) ResolveFileScanner(ctx context.Context) (filescan.Scanner, str
 		return sc, "clamav", nil
 	case "http":
 		if strings.TrimSpace(v.FilescanHTTPURL) == "" {
-			return nil, "disabled", nil
+			return nil, "http", fmt.Errorf("file_scanner_config_invalid: 已显式启用 HTTP 文件扫描但缺少接口地址")
 		}
 		sc, sErr := filescan.NewHTTPScanner(v.FilescanHTTPURL, sec.FilescanHTTPToken, nil)
 		if sErr != nil {

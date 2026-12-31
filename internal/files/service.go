@@ -580,6 +580,22 @@ func (s *Service) HandleAbortUpload(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		return
 	}
+	if state == "completing" {
+		httpapi.WriteConflict(w, r, "upload_completing", "上传正在合并校验中", "请稍候重试或等待合并完成。")
+		return
+	}
+	tag, err := s.Pool.Exec(r.Context(), `
+		UPDATE uploads SET state = 'aborted'
+		WHERE id = $1 AND workspace_id = $2 AND state = 'uploading'
+	`, uid, wid)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		httpapi.WriteConflict(w, r, "upload_state_changed", "上传状态已变更", "请刷新后重试。")
+		return
+	}
 	if providerUpload != nil {
 		_, _ = s.S3.AbortMultipartUpload(r.Context(), &s3.AbortMultipartUploadInput{
 			Bucket:   aws.String(s.Bucket),
@@ -671,6 +687,20 @@ func (s *Service) HandleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 原子抢占 uploading -> completing 状态机，防止并发 Abort 释放预占导致配额白嫖
+	claimTag, err := s.Pool.Exec(r.Context(), `
+		UPDATE uploads SET state = 'completing'
+		WHERE id = $1 AND workspace_id = $2 AND state = 'uploading'
+	`, uid, wid)
+	if err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	if claimTag.RowsAffected() != 1 {
+		httpapi.WriteConflict(w, r, "upload_closed", "上传会话正在处理或已关闭", "请刷新上传状态后重试。")
+		return
+	}
+
 	// 1. 合并分片
 	if _, err := s.S3.CompleteMultipartUpload(r.Context(), &s3.CompleteMultipartUploadInput{
 		Bucket:          aws.String(s.Bucket),
@@ -678,6 +708,7 @@ func (s *Service) HandleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 		UploadId:        providerUpload,
 		MultipartUpload: &types.CompletedMultipartUpload{Parts: completedParts},
 	}); err != nil {
+		_, _ = s.Pool.Exec(r.Context(), `UPDATE uploads SET state = 'uploading' WHERE id = $1 AND state = 'completing'`, uid)
 		httpapi.WriteBadRequest(w, r, "合并分片失败，请核对已上传分片后重试。", nil)
 		return
 	}
@@ -697,6 +728,8 @@ func (s *Service) HandleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 	// 3. 流式计算真实 SHA-256（不整文件入内存防 OOM）
 	getOut, err := s.S3.GetObject(r.Context(), &s3.GetObjectInput{Bucket: aws.String(s.Bucket), Key: aws.String(objectKey)})
 	if err != nil {
+		_, _ = s.S3.DeleteObject(r.Context(), &s3.DeleteObjectInput{Bucket: aws.String(s.Bucket), Key: aws.String(objectKey)})
+		s.releaseUploadReservation(r.Context(), wid, uid, declared, "failed")
 		httpapi.WriteInternal(w, r)
 		return
 	}
@@ -704,6 +737,8 @@ func (s *Service) HandleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 	written, copyErr := io.Copy(hasher, getOut.Body)
 	_ = getOut.Body.Close()
 	if copyErr != nil {
+		_, _ = s.S3.DeleteObject(r.Context(), &s3.DeleteObjectInput{Bucket: aws.String(s.Bucket), Key: aws.String(objectKey)})
+		s.releaseUploadReservation(r.Context(), wid, uid, declared, "failed")
 		httpapi.WriteInternal(w, r)
 		return
 	}
@@ -730,7 +765,7 @@ func (s *Service) HandleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 		`, fileID, wid, uid, s.Bucket, objectKey, actualSHA, filename, contentType, written); err != nil {
 			return err
 		}
-		if _, err := pgtx.Exec(r.Context(), `UPDATE uploads SET state = 'completed' WHERE id = $1`, uid); err != nil {
+		if _, err := pgtx.Exec(r.Context(), `UPDATE uploads SET state = 'completed' WHERE id = $1 AND state = 'completing'`, uid); err != nil {
 			return err
 		}
 		if _, err := outbox.Enqueue(r.Context(), pgtx, outbox.Event{

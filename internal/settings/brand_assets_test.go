@@ -113,8 +113,8 @@ func TestWriteBrandAssetHeaders(t *testing.T) {
 		MIMEType: "image/svg+xml",
 		SHA256:   "abcdef0123456789",
 	})
-	if rec.Header().Get("Content-Security-Policy") != "sandbox" {
-		t.Fatalf("SVG 必须返回 CSP sandbox, 实际=%q", rec.Header().Get("Content-Security-Policy"))
+	if rec.Header().Get("Content-Security-Policy") != "sandbox; default-src 'none'" {
+		t.Fatalf("SVG 必须返回严格 CSP sandbox; default-src 'none', 实际=%q", rec.Header().Get("Content-Security-Policy"))
 	}
 	if rec.Header().Get("Cross-Origin-Resource-Policy") != "cross-origin" {
 		t.Fatalf("必须设置 CORP cross-origin")

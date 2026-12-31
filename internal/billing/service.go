@@ -149,17 +149,23 @@ func (s *Service) effectiveStripeClient(ctx context.Context, rt settings.Payment
 		return s.Stripe, nil
 	}
 	if rt.StripeSecretKey == "" {
-		if s.Stripe != nil {
+		if s.Settings == nil && s.Stripe != nil {
 			return s.Stripe, nil
 		}
 		return nil, errors.New("缺少 Stripe Secret Key")
 	}
 	if s.Stripe != nil && s.Stripe.SecretKey == rt.StripeSecretKey &&
 		strings.TrimRight(s.Stripe.BaseURL, "/") == strings.TrimRight(nonEmptyStr(rt.StripeAPIBaseURL, defaultStripeAPIBaseURL), "/") {
+		// 浅拷贝返回，严禁无锁覆写共享 s.Stripe.PriceMap 引发数据竞态
+		cloned := *s.Stripe
 		if len(rt.StripePriceMap) > 0 {
-			s.Stripe.PriceMap = rt.StripePriceMap
+			pm := make(map[string]string, len(rt.StripePriceMap))
+			for k, v := range rt.StripePriceMap {
+				pm[k] = v
+			}
+			cloned.PriceMap = pm
 		}
-		return s.Stripe, nil
+		return &cloned, nil
 	}
 	pmBytes, _ := json.Marshal(rt.StripePriceMap)
 	cli, err := NewStripeClient(rt.StripeSecretKey, rt.StripeAPIBaseURL, string(pmBytes))
@@ -167,6 +173,19 @@ func (s *Service) effectiveStripeClient(ctx context.Context, rt settings.Payment
 		return nil, err
 	}
 	return cli, nil
+}
+
+// RefundViaActiveStripe 按运行时最新支付配置动态获取 Stripe 客户端并发起退款（避免启动期无 env 密钥后热配漏调退款 API）。
+func (s *Service) RefundViaActiveStripe(ctx context.Context, targetRef string, amountMinor int64, reason, idempKey string) (string, error) {
+	rt := s.effectivePayments(ctx)
+	if rt.EffectiveMode != "live" || rt.EnvLocked {
+		return "", errors.New("当前支付环境未启用正式退款能力")
+	}
+	cli, err := s.effectiveStripeClient(ctx, rt)
+	if err != nil {
+		return "", err
+	}
+	return cli.CreateRefund(ctx, targetRef, amountMinor, reason, idempKey)
 }
 
 func nonEmptyStr(a, b string) string {
@@ -438,7 +457,7 @@ func (s *Service) HandleCheckout(w http.ResponseWriter, r *http.Request) {
 	}
 	var input CheckoutInput
 	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
-		httpapi.WriteBadRequest(w, r, "结账参数无效："+err.Error(), nil)
+		httpapi.WriteBadRequest(w, r, "结账参数无效，请核对字段名称与类型。", nil)
 		return
 	}
 	if input.Period != "month" && input.Period != "year" {

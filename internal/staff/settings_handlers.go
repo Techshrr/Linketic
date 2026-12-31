@@ -291,7 +291,7 @@ func (s *Service) HandleUpdateGeneralSettings(w http.ResponseWriter, r *http.Req
 	}
 	var input updateGeneralSettingsInput
 	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
-		httpapi.WriteBadRequest(w, r, "基础设置参数无效："+err.Error(), nil)
+		httpapi.WriteBadRequest(w, r, "基础设置参数无效，请核对字段名称与类型。", nil)
 		return
 	}
 	if strings.TrimSpace(input.BrandName) == "" || len([]rune(strings.TrimSpace(input.BrandName))) > 60 {
@@ -334,13 +334,24 @@ func (s *Service) HandleUpdateGeneralSettings(w http.ResponseWriter, r *http.Req
 		httpapi.WriteBadRequest(w, r, err.Error(), nil)
 		return
 	}
+	googleSecretChanged := input.ClearGoogleClientSecret || (input.GoogleClientSecret != nil && strings.TrimSpace(*input.GoogleClientSecret) != "")
+	githubSecretChanged := input.ClearGitHubClientSecret || (input.GitHubClientSecret != nil && strings.TrimSpace(*input.GitHubClientSecret) != "")
 	_ = writeStaffAudit(r.Context(), s.Pool, p, "staff.settings_general_updated", "system_settings", nil, logx.RequestIDFromContext(r.Context()),
 		map[string]any{
 			"brand_name":               v.BrandName,
+			"icp_number":               strings.TrimSpace(v.ICPNumber),
+			"public_security_beian":    strings.TrimSpace(v.PublicSecurityBeian),
+			"telecom_license":          strings.TrimSpace(v.TelecomLicense),
 			"allow_registration":       v.AllowRegistration,
+			"announcement_enabled":     v.AnnouncementEnabled,
+			"maintenance_mode":         v.MaintenanceMode,
 			"auth_mode":                v.AuthMode,
 			"google_enabled":           v.GoogleEnabled,
+			"enable_google_onetap":     v.EnableGoogleOneTap,
+			"google_onetap_pages":      v.GoogleOneTapPages,
 			"github_enabled":           v.GitHubEnabled,
+			"google_secret_changed":    googleSecretChanged,
+			"github_secret_changed":    githubSecretChanged,
 			"super_admin_idle_minutes": v.SuperAdminIdleMinutes,
 			"staff_idle_minutes":       v.StaffIdleMinutes,
 			"staff_session_ttl_hours":  v.StaffSessionTTLHours,

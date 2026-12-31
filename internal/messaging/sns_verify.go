@@ -16,9 +16,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
+
+var snsCertHostRe = regexp.MustCompile(`^sns\.[a-z0-9-]+\.amazonaws\.com$`)
 
 // SNSMessage 表示 AWS SNS HTTP(S) 推送的标准 JSON 信封。
 type SNSMessage struct {
@@ -41,11 +44,14 @@ func ValidateSNSCertURL(rawURL string) error {
 	if err != nil {
 		return errors.New("SigningCertURL 格式无效")
 	}
+	if u.User != nil {
+		return errors.New("SigningCertURL 不允许包含用户信息")
+	}
 	if !strings.EqualFold(u.Scheme, "https") {
 		return errors.New("SigningCertURL 必须使用 HTTPS")
 	}
 	host := strings.ToLower(u.Hostname())
-	if !strings.HasPrefix(host, "sns.") || !strings.HasSuffix(host, ".amazonaws.com") {
+	if !snsCertHostRe.MatchString(host) {
 		return fmt.Errorf("拒绝非 AWS SNS 签名证书域名: %s", host)
 	}
 	if !strings.HasSuffix(u.Path, ".pem") {
@@ -139,7 +145,18 @@ func VerifySNSWithCertFetch(ctx context.Context, m SNSMessage, client *http.Clie
 		return err
 	}
 	if client == nil {
-		client = &http.Client{Timeout: 5 * time.Second}
+		client = &http.Client{
+			Timeout: 5 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return errors.New("拒绝跟随 SNS 证书请求重定向")
+			},
+		}
+	} else {
+		cloned := *client
+		cloned.CheckRedirect = func(*http.Request, []*http.Request) error {
+			return errors.New("拒绝跟随 SNS 证书请求重定向")
+		}
+		client = &cloned
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.SigningCertURL, nil)
 	if err != nil {

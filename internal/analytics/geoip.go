@@ -3,9 +3,76 @@ package analytics
 import (
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
+	"sync/atomic"
 )
+
+var geoTrustedProxyPrefixes atomic.Pointer[[]netip.Prefix]
+
+// SetGeoTrustedProxyCIDRs 设置受信任代理 CIDR（未配置时仅信任本机回环/私网代理注入的 Geo 头）。
+func SetGeoTrustedProxyCIDRs(csv string) {
+	raw := strings.TrimSpace(csv)
+	if raw == "" {
+		geoTrustedProxyPrefixes.Store(nil)
+		return
+	}
+	var out []netip.Prefix
+	for _, part := range strings.Split(raw, ",") {
+		tok := strings.TrimSpace(part)
+		if tok == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(tok); err == nil {
+			out = append(out, p.Masked())
+		} else if a, err := netip.ParseAddr(tok); err == nil {
+			a = a.Unmap()
+			if a.IsValid() && a.Zone() == "" {
+				bits := 32
+				if a.Is6() {
+					bits = 128
+				}
+				out = append(out, netip.PrefixFrom(a, bits))
+			}
+		}
+	}
+	if len(out) == 0 {
+		geoTrustedProxyPrefixes.Store(nil)
+		return
+	}
+	geoTrustedProxyPrefixes.Store(&out)
+}
+
+func isTrustedGeoProxy(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	raw := strings.TrimSpace(r.RemoteAddr)
+	if raw == "" {
+		return false
+	}
+	if h, _, err := net.SplitHostPort(raw); err == nil && h != "" {
+		raw = h
+	}
+	addr, err := netip.ParseAddr(strings.TrimSpace(raw))
+	if err != nil || addr.Zone() != "" {
+		return false
+	}
+	addr = addr.Unmap()
+	if !addr.IsValid() {
+		return false
+	}
+	if ptr := geoTrustedProxyPrefixes.Load(); ptr != nil && len(*ptr) > 0 {
+		for _, p := range *ptr {
+			if p.Contains(addr) {
+				return true
+			}
+		}
+		return false
+	}
+	return addr.IsLoopback() || addr.IsPrivate()
+}
 
 // GeoResult 表示严格脱敏后的粗粒度地理归属（提取后立即丢弃原始 IP，零外网调用）。
 type GeoResult struct {
@@ -290,41 +357,43 @@ func buildBuiltinCIDRGeo() []cidrGeoEntry {
 // 可选环境变量 GEOIP_MMDB_PATH 若存在，仅做扩展点记录（当前零外部依赖保持纯内存零网络解析）。
 // 原始 IP 在本函数返回后绝不保存或向外透出。
 func ResolveGeoFromRequest(r *http.Request, clientIP string) GeoResult {
-	// 1. 优先采信 Cloudflare / Vercel / CloudFront / 通用反向代理注入的粗粒度地域头
-	country := firstNonEmptySanitized(
-		r.Header.Get("CF-IPCountry"),
-		r.Header.Get("X-Vercel-IP-Country"),
-		r.Header.Get("CloudFront-Viewer-Country"),
-		r.Header.Get("X-Geo-Country"),
-	)
-	region := firstNonEmptySanitized(
-		r.Header.Get("CF-Region"),
-		r.Header.Get("X-Vercel-IP-Country-Region"),
-		r.Header.Get("CloudFront-Viewer-Country-Region"),
-		r.Header.Get("X-Geo-Region"),
-	)
-	city := firstNonEmptySanitized(
-		r.Header.Get("CF-IPCity"),
-		r.Header.Get("X-Vercel-IP-City"),
-		r.Header.Get("CloudFront-Viewer-City"),
-		r.Header.Get("X-Geo-City"),
-	)
+	// 1. 仅在受信任反向代理来源下采信 Cloudflare / Vercel / CloudFront / 通用反代注入的粗粒度地域头，防客户端直连伪造
+	if isTrustedGeoProxy(r) {
+		country := firstNonEmptySanitized(
+			r.Header.Get("CF-IPCountry"),
+			r.Header.Get("X-Vercel-IP-Country"),
+			r.Header.Get("CloudFront-Viewer-Country"),
+			r.Header.Get("X-Geo-Country"),
+		)
+		region := firstNonEmptySanitized(
+			r.Header.Get("CF-Region"),
+			r.Header.Get("X-Vercel-IP-Country-Region"),
+			r.Header.Get("CloudFront-Viewer-Country-Region"),
+			r.Header.Get("X-Geo-Region"),
+		)
+		city := firstNonEmptySanitized(
+			r.Header.Get("CF-IPCity"),
+			r.Header.Get("X-Vercel-IP-City"),
+			r.Header.Get("CloudFront-Viewer-City"),
+			r.Header.Get("X-Geo-City"),
+		)
 
-	if country != "" && !strings.EqualFold(country, "XX") && !strings.EqualFold(country, "T1") {
-		code := strings.ToUpper(country)
-		if len(code) > 8 {
-			code = code[:8]
+		if country != "" && !strings.EqualFold(country, "XX") && !strings.EqualFold(country, "T1") {
+			code := strings.ToUpper(country)
+			if len(code) > 8 {
+				code = code[:8]
+			}
+			if code == "CN" {
+				region = NormalizeCNProvince(region)
+			}
+			if region == "" {
+				region = "unknown"
+			}
+			if city == "" {
+				city = "unknown"
+			}
+			return GeoResult{Country: code, Region: region, City: city}
 		}
-		if code == "CN" {
-			region = NormalizeCNProvince(region)
-		}
-		if region == "" {
-			region = "unknown"
-		}
-		if city == "" {
-			city = "unknown"
-		}
-		return GeoResult{Country: code, Region: region, City: city}
 	}
 
 	// 2. 无代理 Geo 头时使用纯内存 IPv4 兜底（零外网调用）

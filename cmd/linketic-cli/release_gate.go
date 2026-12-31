@@ -258,6 +258,9 @@ func checkInstallableWithMode(rootDir, effectiveVer, deployMode string) gateColu
 	if !fileExistsNonEmpty(filepath.Join(rootDir, "db", "clickhouse", "001_analytics.sql")) {
 		block("MISSING_CH_MIGRATION", "缺少 db/clickhouse/001_analytics.sql")
 	}
+	if !fileExistsNonEmpty(filepath.Join(rootDir, "db", "clickhouse", "002_analytics_status_geo.sql")) {
+		block("MISSING_CH_MIGRATION", "缺少 db/clickhouse/002_analytics_status_geo.sql")
+	}
 
 	// 4. 邮件模板、法律文档与套餐文件
 	for _, rel := range []string{
@@ -404,6 +407,10 @@ func checkProduction(rootDir string, getEnv func(string) string, effectiveVer st
 			block("MISSING_"+key, fmt.Sprintf("生产环境缺少必需密钥 %s", key))
 		} else if len(val) < 32 || reWeakSecretWord.MatchString(val) {
 			block("WEAK_"+key, fmt.Sprintf("%s 长度不足 32 或疑似占位/弱密钥", key))
+		} else if key == "FIELD_ENCRYPTION_KEY" {
+			if decoded, err := crypto.DecodeKey(val); err != nil || len(decoded) != 32 {
+				block("INVALID_FIELD_ENCRYPTION_KEY", "FIELD_ENCRYPTION_KEY 必须解码为 32 字节（base64 或 64 位 hex）")
+			}
 		}
 	}
 	if !strings.EqualFold(getEnv("COOKIE_SECURE"), "true") {
@@ -424,8 +431,8 @@ func checkProduction(rootDir string, getEnv func(string) string, effectiveVer st
 	}
 	for _, key := range []string{"SHORT_HOST", "FILE_HOST", "SAAS_TARGET"} {
 		val := getEnv(key)
-		if val != "" && strings.HasSuffix(strings.ToLower(val), ".test") {
-			block("TEST_HOST_"+key, fmt.Sprintf("%s=%s 仍使用 .test 占位域名", key, val))
+		if val != "" && reLocalOrTestURL.MatchString(val) {
+			block("TEST_HOST_"+key, fmt.Sprintf("%s=%s 仍使用本地或测试占位域名", key, val))
 		}
 	}
 

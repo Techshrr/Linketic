@@ -303,7 +303,7 @@ func (s *Service) HandleTopupCredit(w http.ResponseWriter, r *http.Request) {
 
 	var input TopupCreditInput
 	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
-		httpapi.WriteBadRequest(w, r, "充值参数无效："+err.Error(), nil)
+		httpapi.WriteBadRequest(w, r, "充值参数无效，请核对字段名称与类型。", nil)
 		return
 	}
 	cur, err := normalizeCreditCurrency(input.Currency)

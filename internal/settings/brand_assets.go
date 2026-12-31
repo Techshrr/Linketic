@@ -227,7 +227,7 @@ func WriteBrandAssetHeaders(w http.ResponseWriter, asset BrandAsset) {
 	w.Header().Set("Cross-Origin-Resource-Policy", "cross-origin")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if asset.MIMEType == "image/svg+xml" {
-		w.Header().Set("Content-Security-Policy", "sandbox")
+		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
 	}
 }
 

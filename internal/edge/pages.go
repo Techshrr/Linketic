@@ -34,6 +34,9 @@ const commonPageCSS = `
   --ease-out:cubic-bezier(0.23,1,0.32,1);
 }
 @media(prefers-color-scheme:dark){
+  .brand-logo-light{display:none}
+  .brand-logo-dark{display:block}
+  .brand-fallback-dark{display:none}
   :root{
     --bg:#08090A;
     --card:#111318;
@@ -233,6 +236,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--focus);outline-offs
 }
 .brand-logo-wrap{display:inline-flex;align-items:center;gap:8px;font-weight:600;color:var(--ink)}
 .brand-logo-img{height:18px;width:auto;max-width:110px;display:block;border-radius:3px}
+.brand-logo-dark{display:none}
 footer{
   font-size:13px;
   line-height:1.55;
@@ -298,17 +302,42 @@ func statusBadgeHTML(code int) string {
 	return fmt.Sprintf(`<div class="head-row"><div class="icon-mark%s" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">%s</svg></div>%s</div>`, tone, svg, pill)
 }
 
+func isSafeLogoURL(raw string) bool {
+	u := strings.TrimSpace(raw)
+	return u != "" && (strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://"))
+}
+
 func (s *Service) footerBrandHTML(r *http.Request) string {
 	brand := strings.TrimSpace(s.Config.BrandName)
 	if brand == "" {
 		brand = "Linketic"
 	}
-	if s.BrandLogoProvider != nil {
-		if logo := strings.TrimSpace(s.BrandLogoProvider(r.Context())); logo != "" && (strings.HasPrefix(logo, "https://") || strings.HasPrefix(logo, "http://")) {
-			return fmt.Sprintf(`<span class="brand-logo-wrap"><img class="brand-logo-img" src="%s" alt="%s" referrerpolicy="no-referrer"></span>`, htmltpl.EscapeString(logo), htmltpl.EscapeString(brand))
+	escapedBrand := htmltpl.EscapeString(brand)
+	if s.BrandLogoPairProvider != nil {
+		lightURL, darkURL := s.BrandLogoPairProvider(r.Context())
+		hasLight := isSafeLogoURL(lightURL)
+		hasDark := isSafeLogoURL(darkURL)
+		if hasLight && hasDark {
+			return fmt.Sprintf(`<span class="brand-logo-wrap"><img class="brand-logo-img brand-logo-light" src="%s" alt="%s" referrerpolicy="no-referrer"><img class="brand-logo-img brand-logo-dark" src="%s" alt="%s" referrerpolicy="no-referrer"></span>`,
+				htmltpl.EscapeString(strings.TrimSpace(lightURL)), escapedBrand,
+				htmltpl.EscapeString(strings.TrimSpace(darkURL)), escapedBrand)
+		}
+		if hasLight {
+			return fmt.Sprintf(`<span class="brand-logo-wrap"><img class="brand-logo-img" src="%s" alt="%s" referrerpolicy="no-referrer"></span>`,
+				htmltpl.EscapeString(strings.TrimSpace(lightURL)), escapedBrand)
+		}
+		if hasDark {
+			// 仅有深色模式白色 Logo 时，浅色页回落文字标，深色页展示深色模式 Logo
+			return fmt.Sprintf(`<span class="brand-logo-wrap"><span class="brand-fallback-dark">%s</span><img class="brand-logo-img brand-logo-dark" src="%s" alt="%s" referrerpolicy="no-referrer"></span>`,
+				escapedBrand, htmltpl.EscapeString(strings.TrimSpace(darkURL)), escapedBrand)
 		}
 	}
-	return `<span>` + htmltpl.EscapeString(brand) + `</span>`
+	if s.BrandLogoProvider != nil {
+		if logo := strings.TrimSpace(s.BrandLogoProvider(r.Context())); isSafeLogoURL(logo) {
+			return fmt.Sprintf(`<span class="brand-logo-wrap"><img class="brand-logo-img" src="%s" alt="%s" referrerpolicy="no-referrer"></span>`, htmltpl.EscapeString(logo), escapedBrand)
+		}
+	}
+	return `<span>` + escapedBrand + `</span>`
 }
 
 func setSafeVisitorHeaders(w http.ResponseWriter) {

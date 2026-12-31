@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -114,9 +113,9 @@ func (s *Service) checkRateLimit(w http.ResponseWriter, r *http.Request, bucket 
 	if s.Redis == nil || limit <= 0 || window <= 0 {
 		return true
 	}
-	host := r.RemoteAddr
-	if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil && h != "" {
-		host = h
+	host := httpapi.ClientIP(r)
+	if host == "" {
+		host = r.RemoteAddr
 	}
 	now := time.Now().UTC()
 	winSec := int64(window.Seconds())
@@ -368,11 +367,8 @@ func (s *Service) HandleDevLogin(w http.ResponseWriter, r *http.Request) {
 func (s *Service) RequireStaff(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var raw string
-		for _, name := range []string{s.staffSessionCookie(), httpapi.StaffSessionCookieName, StaffSessionDevName} {
-			if c, err := r.Cookie(name); err == nil && strings.TrimSpace(c.Value) != "" {
-				raw = strings.TrimSpace(c.Value)
-				break
-			}
+		if c, err := r.Cookie(s.staffSessionCookie()); err == nil && strings.TrimSpace(c.Value) != "" {
+			raw = strings.TrimSpace(c.Value)
 		}
 		if raw == "" {
 			httpapi.WriteUnauthorized(w, r, "请先通过员工身份验证后访问运营后台。")
@@ -459,11 +455,14 @@ func (s *Service) HandleMe(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// HandleLogout 处理 POST /api/v1/staff/logout（撤销会话并轮换下发新匿名 CSRF Cookie，避免登出后重新登录死锁）。
+// HandleLogout 处理 POST /api/v1/staff/logout（撤销会话、清理 Redis 活跃键并轮换下发新匿名 CSRF Cookie）。
 func (s *Service) HandleLogout(w http.ResponseWriter, r *http.Request) {
-	if s.Pool != nil {
-		if p, ok := staffFrom(r.Context()); ok {
+	if p, ok := staffFrom(r.Context()); ok {
+		if s.Pool != nil {
 			_, _ = s.Pool.Exec(r.Context(), `UPDATE staff_sessions SET revoked_at = now() WHERE id = $1`, p.SessionID)
+		}
+		if s.Redis != nil {
+			_ = s.Redis.Del(r.Context(), "lk:staff:seen:"+p.SessionID.String()).Err()
 		}
 	}
 	http.SetCookie(w, &http.Cookie{Name: s.staffSessionCookie(), Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode})
@@ -638,7 +637,13 @@ func (s *Service) HandleDecideReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if input.Action == "restore" && reviewOfID == nil && p.Role != "super_admin" {
+		httpapi.WriteConflict(w, r, "review_required", "恢复处置需双人复核", "非超级管理员执行恢复操作时必须关联原处置动作编号（review_of）完成复核。")
+		return
+	}
+
 	errSelfReview := errors.New("self_review_forbidden")
+	errReviewTargetNotFound := errors.New("review_target_not_found")
 	var wakeResID uuid.UUID
 	var superAdminOverride bool
 	reqID := logx.RequestIDFromContext(r.Context())
@@ -647,11 +652,18 @@ func (s *Service) HandleDecideReport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
-		// 若是双人复核（review_of），合并加锁读取原动作 agent_id；普通员工强制校验复核人 != 原处置人，超管直通并记录审计标记
+		// 若是双人复核（review_of），合并加锁读取原动作 agent_id 与 report_id 并校验归属同一举报单
 		var origAgent *uuid.UUID
 		if reviewOfID != nil {
-			if err := pgtx.QueryRow(r.Context(), `SELECT agent_id FROM moderation_actions WHERE id = $1 FOR UPDATE`, *reviewOfID).Scan(&origAgent); err != nil {
-				return errors.New("review_target_not_found")
+			var origReportID *uuid.UUID
+			if err := pgtx.QueryRow(r.Context(), `SELECT agent_id, report_id FROM moderation_actions WHERE id = $1 FOR UPDATE`, *reviewOfID).Scan(&origAgent, &origReportID); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return errReviewTargetNotFound
+				}
+				return err
+			}
+			if origReportID == nil || *origReportID != rid {
+				return errReviewTargetNotFound
 			}
 			if origAgent != nil && *origAgent == p.StaffID {
 				if p.Role != "super_admin" {
@@ -672,7 +684,11 @@ func (s *Service) HandleDecideReport(w http.ResponseWriter, r *http.Request) {
 			var curState string
 			var wsID uuid.UUID
 			var createdBy uuid.UUID
-			if err := pgtx.QueryRow(r.Context(), `SELECT workspace_id, created_by, state, version, policy_version FROM resources WHERE id = $1 FOR UPDATE`, *resID).Scan(&wsID, &createdBy, &curState, &curVer, &curPolicyVer); err == nil {
+			resErr := pgtx.QueryRow(r.Context(), `SELECT workspace_id, created_by, state, version, policy_version FROM resources WHERE id = $1 FOR UPDATE`, *resID).Scan(&wsID, &createdBy, &curState, &curVer, &curPolicyVer)
+			if resErr != nil && !errors.Is(resErr, pgx.ErrNoRows) {
+				return resErr
+			}
+			if resErr == nil {
 				newResReview := ""
 				nextResState := curState
 				effect := ""
@@ -753,6 +769,10 @@ func (s *Service) HandleDecideReport(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if txErr != nil {
+		if errors.Is(txErr, errReviewTargetNotFound) {
+			httpapi.WriteBadRequest(w, r, "复核原动作不存在或不属于当前举报单。", map[string]string{"review_of": "归属无效"})
+			return
+		}
 		if errors.Is(txErr, errSelfReview) {
 			httpapi.WriteConflict(w, r, "self_review_forbidden", "禁止自审自复核", "高影响处置必须由另一位有权员工完成复核。")
 			return

@@ -779,7 +779,10 @@ func (w *ExportWorker) ProcessOne(ctx context.Context, exportID uuid.UUID) (bool
 		if errors.Is(err, ErrExportSizeExceeded) {
 			return true, failTask("export_size_exceeded", "导出数据超出系统允许的最大容量上限。", true)
 		}
-		return true, failTask("export_build_failed", err.Error(), false)
+		if w.Logger != nil {
+			w.Logger.Error("构建个人数据导出包失败", slog.String("export_id", exportID.String()), slog.String("error", err.Error()))
+		}
+		return true, failTask("export_build_failed", "生成导出包失败，请稍后重试或联系支持。", false)
 	}
 
 	// 3. AES-256-GCM 加密并写入私有存储
@@ -792,7 +795,10 @@ func (w *ExportWorker) ProcessOne(ctx context.Context, exportID uuid.UUID) (bool
 		return true, failTask("export_encrypt_failed", "导出包加密失败。", false)
 	}
 	if err := w.Store.Put(ctx, objKey, encrypted); err != nil {
-		return true, failTask("storage_write_failed", err.Error(), false)
+		if w.Logger != nil {
+			w.Logger.Error("写入个人数据导出包存储失败", slog.String("export_id", exportID.String()), slog.String("error", err.Error()))
+		}
+		return true, failTask("storage_write_failed", "保存导出文件失败，请稍后重试或联系支持。", false)
 	}
 
 	// 4. 事务提交 ready 状态 + 单次通知邮件（仅站内入口与有效期，无附件/直链）
@@ -892,7 +898,10 @@ func (w *ExportWorker) ProcessOne(ctx context.Context, exportID uuid.UUID) (bool
 		return nil
 	})
 	if err != nil {
-		return true, failTask("export_commit_failed", err.Error(), false)
+		if w.Logger != nil {
+			w.Logger.Error("提交个人数据导出任务结果失败", slog.String("export_id", exportID.String()), slog.String("error", err.Error()))
+		}
+		return true, failTask("export_commit_failed", "保存导出任务状态失败，请稍后重试或联系支持。", false)
 	}
 	if abortedFinal && objKey != "" && w.Store != nil && w.Store.Configured() {
 		if delErr := w.Store.Delete(ctx, objKey); delErr != nil && !errors.Is(delErr, ErrExportStoreNotFound) && w.Logger != nil {
