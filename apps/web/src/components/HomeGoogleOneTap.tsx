@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { X } from "@linketic/ui";
+import {
+  X,
+  isGoogleOneTapPageEnabled,
+  isOneTapSuppressed,
+  setOneTapSuppressCookie,
+} from "@linketic/ui";
 import {
   fetchPublicMeta,
   isLocalHostname,
@@ -19,6 +24,7 @@ const GOOGLE_GIS_SCRIPT_SRC = "https://accounts.google.com/gsi/client";
 const ONETAP_ANCHOR_ID = "lk-web-onetap-anchor";
 const GIS_LOAD_TIMEOUT_MS = 15_000;
 const TOAST_AUTO_HIDE_MS = 5_000;
+const PLAN_INTENT_TOKEN_RE = /^[A-Za-z0-9._-]{16,256}$/;
 
 const CHALLENGE_NEXT_STEPS = new Set([
   "consent",
@@ -33,6 +39,11 @@ interface GoogleCredentialResponse {
   credential?: string;
 }
 
+interface GooglePromptMomentNotification {
+  isDismissedMoment?: () => boolean;
+  isSkippedMoment?: () => boolean;
+}
+
 interface GoogleGisIdApi {
   initialize: (cfg: {
     client_id: string;
@@ -42,7 +53,7 @@ interface GoogleGisIdApi {
     cancel_on_tap_outside?: boolean;
     prompt_parent_id?: string;
   }) => void;
-  prompt: () => void;
+  prompt: (momentListener?: (notification: GooglePromptMomentNotification) => void) => void;
   cancel?: () => void;
 }
 
@@ -55,6 +66,9 @@ interface GoogleWindow extends Window {
 }
 
 let gisScriptPromise: Promise<void> | null = null;
+// 单文档仅调用一次 gisId.initialize，防止重复初始化与旧回调串用
+let gisInitializedClientId: string | null = null;
+let activeCredentialCallback: ((resp: GoogleCredentialResponse) => void) | null = null;
 
 function isGisReady(): boolean {
   if (typeof window === "undefined") return false;
@@ -164,6 +178,16 @@ function encodeBase64Url(input: string): string {
   return window.btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+function readSafePlanIntentFromUrl(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    const raw = new URLSearchParams(window.location.search).get("plan_intent")?.trim() ?? "";
+    return PLAN_INTENT_TOKEN_RE.test(raw) ? raw : "";
+  } catch {
+    return "";
+  }
+}
+
 interface SocialStartResponse {
   transaction?: string;
   nonce?: string;
@@ -181,8 +205,9 @@ export interface HomeGoogleOneTapProps {
 
 /**
  * 官网首页 Google One Tap 一键登录浮窗（静默增强通道）：
- * - 仅在未登录且服务端开启 live Google One Tap 时加载 GIS 脚本
- * - 任何网络/跨域/拦截异常均静默降级，绝不打断首页浏览或产生红色控制台报错
+ * - 严格遵循 google_onetap_pages 与 lk_onetap_suppress 抑制 Cookie
+ * - 单文档仅 initialize 一次（auto_select: false），卸载后忽略任何迟到回调
+ * - 绝不向控制台输出凭据或令牌；保留 #onetap= 接力与 plan_intent
  */
 export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
   const [effectiveAppOrigin, setEffectiveAppOrigin] = useState(appOrigin);
@@ -193,12 +218,18 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
 
   const startedRef = useRef(false);
   const promptedRef = useRef(false);
-  const activeTxRef = useRef<{ transaction: string; csrf: string } | null>(null);
+  const mountedRef = useRef(true);
+  const activeTxRef = useRef<{ transaction: string; csrf: string; planIntent: string } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    mountedRef.current = true;
     setEffectiveAppOrigin(resolveSafeAppOrigin(appOrigin));
     setOriginReady(true);
+    return () => {
+      mountedRef.current = false;
+      activeCredentialCallback = null;
+    };
   }, [appOrigin]);
 
   useEffect(() => {
@@ -232,6 +263,7 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
   useEffect(() => {
     if (!session.authenticated) return;
     activeTxRef.current = null;
+    activeCredentialCallback = null;
     startedRef.current = false;
     promptedRef.current = false;
     try {
@@ -241,6 +273,9 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
     }
   }, [session.authenticated]);
 
+  const homeEnabled = isGoogleOneTapPageEnabled(meta, "home");
+  const suppressed = originReady && isOneTapSuppressed();
+
   const canInitOneTap = Boolean(
     originReady &&
       base &&
@@ -248,14 +283,17 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
       loaded &&
       status === "ok" &&
       !session.authenticated &&
+      !suppressed &&
       meta?.auth_mode === "live" &&
       meta?.google_enabled === true &&
       meta?.enable_google_onetap === true &&
+      homeEnabled &&
       meta?.google_client_id?.trim(),
   );
 
   useEffect(() => {
     if (!canInitOneTap || startedRef.current || promptedRef.current) return;
+    if (isOneTapSuppressed()) return;
     const clientId = meta?.google_client_id?.trim() ?? "";
     if (!clientId) return;
 
@@ -263,13 +301,16 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
     let cancelled = false;
 
     const showSuccessToast = (dashboardUrl: string) => {
+      if (!mountedRef.current || cancelled) return;
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
       setToastHref(dashboardUrl);
       setToastOpen(true);
       toastTimerRef.current = window.setTimeout(() => {
-        setToastOpen(false);
+        if (mountedRef.current) {
+          setToastOpen(false);
+        }
         toastTimerRef.current = null;
       }, TOAST_AUTO_HIDE_MS);
     };
@@ -277,30 +318,47 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
     const run = async () => {
       try {
         await loadGoogleGisScript();
-        if (cancelled) return;
-        const gisId = (window as GoogleWindow).google?.accounts?.id;
-        if (!gisId) return;
-
-        // 发起 One Tap 前向服务端强制核实一次最新登录态，避免已在另一标签页登录后仍弹出浮窗
-        const freshBeforeStart = await fetchAuthSession(base, { force: true });
-        const snapBeforeStart = getAuthSessionSnapshot(base);
-        if (cancelled || snapBeforeStart.status !== "ok" || freshBeforeStart.authenticated) {
+        if (cancelled || !mountedRef.current || isOneTapSuppressed()) {
           startedRef.current = false;
           return;
         }
+        const gisId = (window as GoogleWindow).google?.accounts?.id;
+        if (!gisId) {
+          startedRef.current = false;
+          return;
+        }
+
+        // 发起 One Tap 前向服务端强制核实一次最新登录态
+        const freshBeforeStart = await fetchAuthSession(base, { force: true });
+        const snapBeforeStart = getAuthSessionSnapshot(base);
+        if (
+          cancelled ||
+          !mountedRef.current ||
+          snapBeforeStart.status !== "ok" ||
+          freshBeforeStart.authenticated ||
+          isOneTapSuppressed()
+        ) {
+          startedRef.current = false;
+          return;
+        }
+
+        const planIntent = readSafePlanIntentFromUrl();
+        const returnPath = planIntent
+          ? `/?plan_intent=${encodeURIComponent(planIntent)}`
+          : "/";
 
         const bootRes = await fetch(`${base}/api/v1/auth/bootstrap`, {
           method: "GET",
           credentials: "include",
           headers: { Accept: "application/json" },
         });
-        if (!bootRes.ok || cancelled) {
+        if (!bootRes.ok || cancelled || !mountedRef.current) {
           startedRef.current = false;
           return;
         }
         const bootData = (await bootRes.json().catch(() => null)) as { csrf?: unknown } | null;
         const csrf = typeof bootData?.csrf === "string" ? bootData.csrf.trim() : "";
-        if (!csrf || cancelled) {
+        if (!csrf || cancelled || !mountedRef.current) {
           startedRef.current = false;
           return;
         }
@@ -317,95 +375,126 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
           body: JSON.stringify({
             provider: "google",
             intent: "login",
-            return_path: "/",
+            return_path: returnPath,
           }),
         });
-        if (!startRes.ok || cancelled) {
+        if (!startRes.ok || cancelled || !mountedRef.current) {
           startedRef.current = false;
           return;
         }
         const started = (await startRes.json().catch(() => null)) as SocialStartResponse | null;
-        const transaction = typeof started?.transaction === "string" ? started.transaction.trim() : "";
+        const transaction =
+          typeof started?.transaction === "string" ? started.transaction.trim() : "";
         const nonce = typeof started?.nonce === "string" ? started.nonce.trim() : "";
-        if (!transaction || cancelled) {
+        if (!transaction || cancelled || !mountedRef.current) {
           startedRef.current = false;
           return;
         }
 
-        // 真正展示浮窗前再次确认会话未被其他标签页切换为已登录
+        // 展示浮窗前再次确认会话未被切换且未被抑制
         const snapBeforePrompt = getAuthSessionSnapshot(base);
-        if (cancelled || snapBeforePrompt.status !== "ok" || snapBeforePrompt.session.authenticated) {
+        if (
+          cancelled ||
+          !mountedRef.current ||
+          snapBeforePrompt.status !== "ok" ||
+          snapBeforePrompt.session.authenticated ||
+          isOneTapSuppressed()
+        ) {
           startedRef.current = false;
           return;
         }
 
-        activeTxRef.current = { transaction, csrf };
+        activeTxRef.current = { transaction, csrf, planIntent };
+        activeCredentialCallback = (resp) => {
+          if (cancelled || !mountedRef.current) return;
+          const credential = typeof resp?.credential === "string" ? resp.credential.trim() : "";
+          const active = activeTxRef.current;
+          if (!credential || !active) return;
+          activeTxRef.current = null;
 
-        gisId.initialize({
-          client_id: clientId,
-          nonce: nonce || undefined,
-          auto_select: false,
-          cancel_on_tap_outside: true,
-          prompt_parent_id: ONETAP_ANCHOR_ID,
-          callback: (resp) => {
-            const credential = typeof resp?.credential === "string" ? resp.credential.trim() : "";
-            const active = activeTxRef.current;
-            if (!credential || !active) return;
-            activeTxRef.current = null;
-
-            void (async () => {
-              try {
-                const credRes = await fetch(`${base}/api/v1/auth/google/credential`, {
-                  method: "POST",
-                  credentials: "include",
-                  headers: {
-                    "Content-Type": "application/json",
-                    Accept: "application/json",
-                    "X-CSRF-Token": active.csrf,
-                    "Idempotency-Key": generateIdempotencyKey(),
-                  },
-                  body: JSON.stringify({
-                    transaction: active.transaction,
-                    credential,
-                    entry: "onetap",
-                  }),
-                });
-                if (!credRes.ok) return;
-                const result = (await credRes.json().catch(() => null)) as GoogleCredentialResult | null;
-                if (!result || typeof result.next !== "string") return;
-
-                if (result.next === "complete") {
-                  const latestSession = await fetchAuthSession(base, { force: true });
-                  const latestSnap = getAuthSessionSnapshot(base);
-                  const confirmed = latestSnap.status === "ok" && latestSession.authenticated;
-                  notifyAuthSessionChanged({
-                    appOrigin: base,
-                    skipRefetch: confirmed,
-                  });
-                  const targetSlug =
-                    (confirmed ? latestSession.default_workspace_slug : undefined) ??
-                    result.default_workspace_slug;
-                  showSuccessToast(getDashboardHref(base, targetSlug));
-                  return;
-                }
-
-                if (CHALLENGE_NEXT_STEPS.has(result.next)) {
-                  const payload: Record<string, string> = { next: result.next };
-                  if (typeof result.challenge === "string" && result.challenge.trim()) {
-                    payload.challenge = result.challenge.trim();
-                  }
-                  const encoded = encodeBase64Url(JSON.stringify(payload));
-                  window.location.assign(`${base}/login#onetap=${encoded}`);
-                }
-              } catch {
-                // 静默降级，绝不阻断浏览或制造红色控制台报错
+          void (async () => {
+            try {
+              const credRes = await fetch(`${base}/api/v1/auth/google/credential`, {
+                method: "POST",
+                credentials: "include",
+                headers: {
+                  "Content-Type": "application/json",
+                  Accept: "application/json",
+                  "X-CSRF-Token": active.csrf,
+                  "Idempotency-Key": generateIdempotencyKey(),
+                },
+                body: JSON.stringify({
+                  transaction: active.transaction,
+                  credential,
+                  entry: "onetap",
+                }),
+              });
+              if (!credRes.ok || cancelled || !mountedRef.current) return;
+              const result = (await credRes.json().catch(() => null)) as GoogleCredentialResult | null;
+              if (!result || typeof result.next !== "string" || cancelled || !mountedRef.current) {
+                return;
               }
-            })();
-          },
-        });
+
+              if (result.next === "complete") {
+                const latestSession = await fetchAuthSession(base, { force: true });
+                if (cancelled || !mountedRef.current) return;
+                const latestSnap = getAuthSessionSnapshot(base);
+                const confirmed = latestSnap.status === "ok" && latestSession.authenticated;
+                notifyAuthSessionChanged({
+                  appOrigin: base,
+                  skipRefetch: confirmed,
+                });
+                const targetSlug =
+                  (confirmed ? latestSession.default_workspace_slug : undefined) ??
+                  result.default_workspace_slug;
+                const baseDashboard = getDashboardHref(base, targetSlug);
+                const nextUrl = active.planIntent
+                  ? `${baseDashboard}${baseDashboard.includes("?") ? "&" : "?"}plan_intent=${encodeURIComponent(active.planIntent)}`
+                  : baseDashboard;
+                showSuccessToast(nextUrl);
+                return;
+              }
+
+              if (CHALLENGE_NEXT_STEPS.has(result.next)) {
+                setOneTapSuppressCookie("handoff");
+                const payload: Record<string, string> = { next: result.next };
+                if (typeof result.challenge === "string" && result.challenge.trim()) {
+                  payload.challenge = result.challenge.trim();
+                }
+                const encoded = encodeBase64Url(JSON.stringify(payload));
+                const intentQuery = active.planIntent
+                  ? `?plan_intent=${encodeURIComponent(active.planIntent)}`
+                  : "";
+                window.location.assign(`${base}/login${intentQuery}#onetap=${encoded}`);
+              }
+            } catch {
+              // 静默降级，绝不输出凭据或制造红色控制台报错
+            }
+          })();
+        };
+
+        if (gisInitializedClientId !== clientId) {
+          gisId.initialize({
+            client_id: clientId,
+            nonce: nonce || undefined,
+            auto_select: false,
+            cancel_on_tap_outside: true,
+            prompt_parent_id: ONETAP_ANCHOR_ID,
+            callback: (resp) => {
+              activeCredentialCallback?.(resp);
+            },
+          });
+          gisInitializedClientId = clientId;
+        }
 
         promptedRef.current = true;
-        gisId.prompt();
+        gisId.prompt((notification) => {
+          if (cancelled || !mountedRef.current) return;
+          if (notification?.isDismissedMoment?.() || notification?.isSkippedMoment?.()) {
+            activeTxRef.current = null;
+            setOneTapSuppressCookie("dismiss");
+          }
+        });
       } catch {
         startedRef.current = false;
         // 静默降级
@@ -419,6 +508,7 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
         startedRef.current = false;
       }
       activeTxRef.current = null;
+      activeCredentialCallback = null;
       try {
         (window as GoogleWindow).google?.accounts?.id?.cancel?.();
       } catch {

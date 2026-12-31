@@ -135,6 +135,52 @@ html[data-has-brand-logo="1"] .lk-brand-fallback {
   overflow: hidden;
 }
 
+.lk-theme-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.lk-theme-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 150ms var(--ease-out),
+    background-color 150ms var(--ease-out),
+    border-color 150ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lk-theme-reset-btn:hover {
+    color: var(--fg);
+    background: var(--btn-secondary-hover-bg);
+    border-color: var(--line-strong);
+  }
+}
+
+.lk-theme-reset-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.lk-theme-reset-label-short {
+  display: none;
+}
+
 .lk-theme-icon-stack {
   position: relative;
   display: inline-flex;
@@ -4932,6 +4978,81 @@ button.lk-user-chip {
   background-color: var(--bg);
 }
 
+/* 认证页左侧克制光感表面（淡蓝柔光 + 微点阵 + 3 条细弧 + 右下微青光，严格收敛至主题令牌） */
+.lk-auth-shell .lk-auth-left {
+  --lk-auth-paper: color-mix(in srgb, var(--brand) 2.5%, var(--surface));
+  --lk-auth-wash: color-mix(in srgb, var(--brand) 11%, transparent);
+  --lk-auth-mist: color-mix(in srgb, var(--accent) 7.5%, transparent);
+  --lk-auth-dot: color-mix(in srgb, var(--brand) 15%, transparent);
+  --lk-auth-arc-brand: color-mix(in srgb, var(--brand) 14%, transparent);
+  --lk-auth-arc-accent: color-mix(in srgb, var(--accent) 14%, transparent);
+  isolation: isolate;
+  position: relative;
+  background:
+    radial-gradient(ellipse 76% 61% at 0 0, var(--lk-auth-wash), transparent 85%),
+    radial-gradient(ellipse 56% 53% at 97% 99%, var(--lk-auth-mist), transparent 90%),
+    linear-gradient(140deg, var(--lk-auth-paper), var(--surface) 52%, var(--lk-auth-paper));
+}
+
+[data-theme="dark"] .lk-auth-shell .lk-auth-left {
+  --lk-auth-paper: color-mix(in srgb, var(--brand) 5%, var(--bg));
+  --lk-auth-quiet: color-mix(in srgb, var(--surface) 70%, var(--bg));
+  --lk-auth-wash: color-mix(in srgb, var(--brand) 18%, transparent);
+  --lk-auth-mist: color-mix(in srgb, var(--accent) 12%, transparent);
+  --lk-auth-dot: color-mix(in srgb, var(--brand) 19%, transparent);
+  --lk-auth-arc-brand: color-mix(in srgb, var(--brand) 22%, transparent);
+  --lk-auth-arc-accent: color-mix(in srgb, var(--accent) 20%, transparent);
+  background:
+    radial-gradient(ellipse 76% 61% at 0 0, var(--lk-auth-wash), transparent 85%),
+    radial-gradient(ellipse 56% 53% at 97% 99%, var(--lk-auth-mist), transparent 90%),
+    linear-gradient(140deg, var(--lk-auth-paper), var(--lk-auth-quiet) 52%, var(--lk-auth-paper));
+}
+
+.lk-auth-shell .lk-auth-left::before,
+.lk-auth-shell .lk-auth-left::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.lk-auth-shell .lk-auth-left::before {
+  background: radial-gradient(circle, var(--lk-auth-dot) 0.86px, transparent 1.1px) 0 0 / 20px 20px;
+  -webkit-mask-image:
+    radial-gradient(ellipse 60% 48% at top left, #000, transparent),
+    radial-gradient(ellipse 44% 38% at bottom right, #000, transparent);
+  mask-image:
+    radial-gradient(ellipse 60% 48% at top left, #000, transparent),
+    radial-gradient(ellipse 44% 38% at bottom right, #000, transparent);
+}
+
+.lk-auth-shell .lk-auth-left::after {
+  background:
+    radial-gradient(ellipse 54% 64% at -18% -36%, transparent 99.66%, var(--lk-auth-arc-brand) 99.86%, transparent 100%),
+    radial-gradient(ellipse 56% 63% at -16% -40%, transparent 99.66%, var(--lk-auth-arc-brand) 99.86%, transparent 100%),
+    radial-gradient(ellipse 60% 64% at 126% 140%, transparent 99.66%, var(--lk-auth-arc-accent) 99.86%, transparent 100%);
+}
+
+@media (max-width: 1120px) {
+  .lk-auth-shell .lk-auth-left::after {
+    display: none;
+  }
+  .lk-auth-shell .lk-auth-left::before {
+    opacity: 0.58;
+  }
+}
+
+@media (forced-colors: active), (prefers-contrast: more) {
+  .lk-auth-shell .lk-auth-left::before,
+  .lk-auth-shell .lk-auth-left::after {
+    display: none;
+  }
+  .lk-auth-shell .lk-auth-left {
+    background: var(--bg);
+  }
+}
+
 .lk-auth-header {
   position: sticky;
   top: 0;
@@ -5467,8 +5588,27 @@ button.lk-user-chip {
 
 @media (max-width: 639px) {
   .lk-auth-header {
-    padding: 0 16px;
+    padding: 0 12px;
+    gap: 8px;
     min-width: 0;
+  }
+  .lk-auth-header .lk-brand-note {
+    display: none;
+  }
+  .lk-auth-header-actions {
+    gap: 4px;
+  }
+  .lk-auth-header .lk-btn-sm {
+    padding: 0 10px;
+  }
+  .lk-theme-reset-label-full {
+    display: none;
+  }
+  .lk-theme-reset-label-short {
+    display: inline;
+  }
+  .lk-auth-header .lk-theme-reset-btn {
+    padding: 0 7px;
   }
   .lk-auth-main {
     align-items: flex-start;

@@ -5,6 +5,7 @@ import { AdminShell } from "./AdminShell";
 
 export type SettingsPath =
   | "/settings/general"
+  | "/settings/appearance"
   | "/settings/seo"
   | "/settings/legal"
   | "/settings/navigation"
@@ -39,6 +40,7 @@ export const SETTINGS_GROUPS: SettingsNavGroup[] = [
     label: "站点与合规",
     items: [
       { label: "基础与品牌", to: "/settings/general", icon: "settings" },
+      { label: "站点外观", to: "/settings/appearance", icon: "sun" },
       { label: "SEO 与 GEO", to: "/settings/seo", icon: "stats" },
       { label: "法律与合规", to: "/settings/legal", icon: "file" },
       { label: "导航与页脚", to: "/settings/navigation", icon: "layers" },

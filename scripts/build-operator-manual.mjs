@@ -150,6 +150,12 @@ function renderOperatorMarkdown(file, rawMd, m) {
     out = out.replace(/(保留数据无痛升级到 `)v\d+\.\d+\.\d+(`)/g, `$1v${ver}$2`);
     out = out.replace(/(安全升级(?:到|至)(?:目标修复版)?\s*`)Linketic v\d+\.\d+\.\d+(`)/g, `$1Linketic v${ver}$2`);
     out = out.replace(/(安全升级(?:到|至)(?:目标修复版)?\s*`)v\d+\.\d+\.\d+(`)/g, `$1v${ver}$2`);
+    out = out.replace(/(过渡(?:到|至)\s*`)Linketic v\d+\.\d+\.\d+(`)/g, `$1Linketic v${ver}$2`);
+    out = out.replace(/(过渡(?:到|至)\s*`)v\d+\.\d+\.\d+(`)/g, `$1v${ver}$2`);
+    out = out.replace(/(目标过渡版本 `)v\d+\.\d+\.\d+(`)/g, `$1v${ver}$2`);
+    out = out.replace(/(完成 `)v\d+\.\d+\.\d+(` 过渡升级后)/g, `$1v${ver}$2`);
+    out = out.replace(/(明确选择固定正式版本 \*\*`)v\d+\.\d+\.\d+(`\*\*)/g, `$1v${ver}$2`);
+    out = out.replace(/(与 `)v\d+\.\d+\.\d+(` 的全套 5 份资产)/g, `$1v${ver}$2`);
     out = out.replace(/(目标修复版\s*`)Linketic v\d+\.\d+\.\d+(`)/g, `$1Linketic v${ver}$2`);
     out = out.replace(/(目标修复版\s*`)v\d+\.\d+\.\d+(`)/g, `$1v${ver}$2`);
     out = out.replace(/(升级要点\*\*：升级到 `)v\d+\.\d+\.\d+(` 时)/g, `$1v${ver}$2`);
@@ -265,9 +271,19 @@ function renderInline(text, fromDir, singlePageMode) {
     const idx = tokens.length;
     const rawHref = href.trim();
     const safeLabel = escapeHtml(label);
-    if (!singlePageMode && FILE_TO_ID.has(rawHref)) {
-      const targetId = FILE_TO_ID.get(rawHref);
-      tokens.push(`<a href="#sec-${targetId}" data-jump="${targetId}">${safeLabel}</a>`);
+    if (!singlePageMode) {
+      const [filePart, anchorPart] = rawHref.split("#");
+      if (filePart && FILE_TO_ID.has(filePart)) {
+        const targetId = FILE_TO_ID.get(filePart);
+        const titleAttr = anchorPart ? ` title="跳转章节（原锚点：#${escapeHtml(anchorPart)}）"` : "";
+        tokens.push(`<a href="#sec-${targetId}" data-jump="${targetId}"${titleAttr}>${safeLabel}</a>`);
+      } else if (/^https?:\/\//i.test(rawHref)) {
+        tokens.push(
+          `<a href="${escapeHtml(rawHref)}" target="_blank" rel="noopener noreferrer">${safeLabel}</a>`,
+        );
+      } else {
+        tokens.push(`<span class="doc-ref" title="${escapeHtml(rawHref)}">${safeLabel}</span>`);
+      }
     } else if (/^https?:\/\//i.test(rawHref)) {
       tokens.push(
         `<a href="${escapeHtml(rawHref)}" target="_blank" rel="noopener noreferrer">${safeLabel}</a>`,
@@ -524,7 +540,7 @@ body {
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .topbar {
   position: sticky; top: 0; z-index: 20; background: var(--surface); border-bottom: 1px solid var(--border);
-  padding: 10px 24px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 24px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
 }
 .topbar-actions { display: flex; align-items: center; gap: 8px; }
 .btn {
@@ -551,6 +567,7 @@ a { color: var(--primary); }
 code {
   background: var(--surface-sub); color: var(--fg); padding: 1px 5px; border-radius: 5px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; font-size: 0.88em;
+  overflow-wrap: anywhere; word-break: break-word;
 }
 .doc-ref { border-bottom: 1px dashed var(--muted); cursor: help; }
 blockquote { margin: 14px 0; padding: 12px 16px; border-radius: 8px; border-left: 4px solid var(--primary); background: var(--primary-soft); font-size: 14px; }
@@ -582,6 +599,10 @@ figure.shot figcaption { text-align: center; font-size: 12.5px; color: var(--mut
   .content { padding: 18px 14px 60px; }
   .section-card { padding: 20px 16px; }
   .topbar { padding: 10px 14px; }
+  .topbar-actions { flex-wrap: wrap; }
+  h1, h2, h3, h4, p, li, td { overflow-wrap: anywhere; word-break: break-word; }
+  .code-box pre { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+  .code-box pre code { white-space: inherit; overflow-wrap: anywhere; word-break: break-word; }
 }
 @media print {
   .sidebar, .topbar, .copy-btn { display: none !important; }

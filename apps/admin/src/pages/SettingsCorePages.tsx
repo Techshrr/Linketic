@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import {
   Alert,
   AnnouncementBanner,
@@ -13,8 +14,11 @@ import {
   Select,
   StatusBadge,
   TextInput,
+  normalizeThemePreference,
   toast,
   useFeedback,
+  type GoogleOneTapPageKey,
+  type ThemePreference,
 } from "@linketic/ui";
 import { BrandAssetsCenter } from "../components/BrandAssetUploader";
 import { MetaNote } from "../components/MetaNote";
@@ -78,6 +82,8 @@ interface GeneralSettingsData {
   support_email: string;
   abuse_email: string;
   allow_registration: boolean;
+  effective_allow_registration?: boolean;
+  public_registration_flag?: boolean;
   announcement_enabled: boolean;
   announcement_text: string;
   announcement_url: string;
@@ -93,6 +99,8 @@ interface GeneralSettingsData {
   google_client_id: string;
   has_google_client_secret: boolean;
   enable_google_onetap: boolean;
+  google_onetap_pages?: GoogleOneTapPageKey[];
+  effective_google_onetap_pages?: GoogleOneTapPageKey[];
   github_enabled: boolean;
   github_client_id: string;
   has_github_client_secret: boolean;
@@ -107,6 +115,31 @@ interface GeneralSettingsData {
   version: number;
   updated_at?: string;
   runtime_meta?: SettingsRuntimeMeta;
+}
+
+const ONETAP_PAGE_ORDER: readonly GoogleOneTapPageKey[] = ["home", "login", "register"];
+
+const ONETAP_PAGE_OPTIONS: ReadonlyArray<{
+  key: GoogleOneTapPageKey;
+  label: string;
+  desc: string;
+}> = [
+  { key: "home", label: "官网首页 (home)", desc: "未登录访客访问官网首页时展示浮窗。" },
+  { key: "login", label: "登录页 (login)", desc: "推荐优先验证登录页回调与会话建立。" },
+  { key: "register", label: "注册页 (register)", desc: "仅在开放新用户注册时生效，关闭注册自动隐藏。" },
+];
+
+function normalizeOneTapPages(
+  pages: unknown,
+  legacyEnabled?: boolean,
+): GoogleOneTapPageKey[] {
+  if (Array.isArray(pages)) {
+    const selected = new Set<string>(
+      pages.filter((p): p is string => typeof p === "string"),
+    );
+    return ONETAP_PAGE_ORDER.filter((key) => selected.has(key));
+  }
+  return legacyEnabled ? ["home"] : [];
 }
 
 export function GeneralSettingsPage() {
@@ -138,6 +171,7 @@ export function GeneralSettingsPage() {
   const [googleSecret, setGoogleSecret] = useState("");
   const [clearGoogleSecret, setClearGoogleSecret] = useState(false);
   const [googleOneTap, setGoogleOneTap] = useState(false);
+  const [googleOneTapPages, setGoogleOneTapPages] = useState<GoogleOneTapPageKey[]>([]);
   const [githubEnabled, setGithubEnabled] = useState(false);
   const [githubClientId, setGithubClientId] = useState("");
   const [githubSecret, setGithubSecret] = useState("");
@@ -177,6 +211,7 @@ export function GeneralSettingsPage() {
     setGoogleEnabled(d.google_enabled);
     setGoogleClientId(d.google_client_id);
     setGoogleOneTap(d.enable_google_onetap);
+    setGoogleOneTapPages(normalizeOneTapPages(d.google_onetap_pages, d.enable_google_onetap));
     setGithubEnabled(d.github_enabled);
     setGithubClientId(d.github_client_id);
     setGithubRedirectUrl(d.github_redirect_url);
@@ -236,6 +271,7 @@ export function GeneralSettingsPage() {
         google_enabled: googleEnabled,
         google_client_id: googleClientId.trim(),
         enable_google_onetap: googleOneTap,
+        google_onetap_pages: ONETAP_PAGE_ORDER.filter((key) => googleOneTapPages.includes(key)),
         github_enabled: githubEnabled,
         github_client_id: githubClientId.trim(),
         github_redirect_url: githubRedirectUrl.trim(),
@@ -284,6 +320,37 @@ export function GeneralSettingsPage() {
   const recommendedGithubCallback = effectiveAppOrigin
     ? `${effectiveAppOrigin}/auth/callback/github`
     : "";
+  const hasPublicRegFlag = typeof data?.public_registration_flag === "boolean";
+  const publicRegFlagOn = hasPublicRegFlag ? data.public_registration_flag! : true;
+  const savedEffectiveAllowReg =
+    typeof data?.effective_allow_registration === "boolean"
+      ? data.effective_allow_registration
+      : Boolean(data?.allow_registration && publicRegFlagOn);
+  const regFlagConflict = Boolean(
+    data && (savedEffectiveAllowReg !== data.allow_registration || (allowReg && !publicRegFlagOn)),
+  );
+  const googleConfiguredForOneTap =
+    authMode === "live" &&
+    googleEnabled &&
+    googleClientId.trim().length > 0 &&
+    Boolean(data?.has_google_client_secret || googleSecret.trim()) &&
+    !clearGoogleSecret;
+  const oneTapStatus: "disabled" | "no_pages" | "google_unconfigured" | "ready" = !googleOneTap
+    ? "disabled"
+    : googleOneTapPages.length === 0
+      ? "no_pages"
+      : !googleConfiguredForOneTap
+        ? "google_unconfigured"
+        : "ready";
+
+  const toggleOneTapPage = (page: GoogleOneTapPageKey, checked: boolean) => {
+    setGoogleOneTapPages((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(page);
+      else next.delete(page);
+      return ONETAP_PAGE_ORDER.filter((key) => next.has(key));
+    });
+  };
 
   return (
     <SettingsLayout
@@ -395,11 +462,11 @@ export function GeneralSettingsPage() {
                       </Field>
                     </div>
 
-                    <div className="border-t border-[var(--line)] pt-2">
+                    <div className="space-y-3 border-t border-[var(--line)] pt-2">
                       <label className="adm-toggle-row cursor-pointer">
                         <div>
                           <div className="text-sm font-medium text-[var(--fg)]">开放新用户自助注册</div>
-                          <div className="text-xs text-[var(--muted)]">关闭后，前台将暂停接收新用户注册。</div>
+                          <div className="text-xs text-[var(--muted)]">关闭后，前台将暂停接收新用户注册（需与功能开关 public_registration 同时开启才会对外开放）。</div>
                         </div>
                         <input
                           type="checkbox"
@@ -409,6 +476,20 @@ export function GeneralSettingsPage() {
                           className="mt-0.5 h-4 w-4 accent-[var(--brand)]"
                         />
                       </label>
+                      {regFlagConflict ? (
+                        <Alert tone="warn" title="实际注册状态受功能开关叠加影响">
+                          <span>
+                            当前基础设置保存值为「{data.allow_registration ? "开放" : "关闭"}」，
+                            功能开关 <code className="lk-mono">public_registration</code> 为「{publicRegFlagOn ? "开启" : "关闭"}」，
+                            因此前台<strong>实际{savedEffectiveAllowReg ? "开放注册" : "已关闭注册"}</strong>。
+                            如需同步调整，请前往{" "}
+                            <Link to="/flags" className="font-medium text-[var(--brand)] underline">
+                              功能开关页面
+                            </Link>{" "}
+                            核对 <code className="lk-mono">public_registration</code>。
+                          </span>
+                        </Alert>
+                      ) : null}
                     </div>
                   </div>
                 </section>
@@ -616,10 +697,57 @@ export function GeneralSettingsPage() {
                       <label className="adm-toggle-row cursor-pointer">
                         <div>
                           <div className="text-sm font-medium text-[var(--fg)]">启用 Google One Tap</div>
-                          <div className="text-xs text-[var(--muted)]">开启后将在官网首页向未登录访客展示一键登录浮窗，请确保下方官网与控制台来源均已加入 Google 授权来源。</div>
+                          <div className="text-xs text-[var(--muted)]">作为静默增强通道独立控制，不影响普通 Google、GitHub 与邮箱密码登录按钮。</div>
                         </div>
                         <input type="checkbox" disabled={!canEdit} checked={googleOneTap} onChange={(e) => setGoogleOneTap(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[var(--brand)]" />
                       </label>
+                      <div className="space-y-3 py-3">
+                        <div className="text-xs font-medium text-[var(--fg)]">One Tap 展示页面</div>
+                        <div className="grid gap-2 sm:grid-cols-3">
+                          {ONETAP_PAGE_OPTIONS.map((opt) => {
+                            const checked = googleOneTapPages.includes(opt.key);
+                            return (
+                              <label
+                                key={opt.key}
+                                className="flex cursor-pointer items-start gap-2 rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] p-2.5 text-xs"
+                              >
+                                <input
+                                  type="checkbox"
+                                  disabled={!canEdit || !googleOneTap}
+                                  checked={checked}
+                                  onChange={(e) => toggleOneTapPage(opt.key, e.target.checked)}
+                                  className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[var(--brand)]"
+                                />
+                                <span className="min-w-0 space-y-0.5">
+                                  <span className="block font-medium text-[var(--fg)]">{opt.label}</span>
+                                  <span className="block text-[var(--muted)]">{opt.desc}</span>
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                        {oneTapStatus === "disabled" ? (
+                          <Alert tone="info" title="One Tap 状态：总开关已关闭">
+                            当前不会在任何页面加载或展示 Google One Tap 浮窗；普通 Google、GitHub 与邮箱登录按钮保持独立可用。
+                          </Alert>
+                        ) : oneTapStatus === "no_pages" ? (
+                          <Alert tone="warn" title="One Tap 状态：未选展示页面">
+                            虽已开启总开关，但尚未勾选任何展示页面，保存后前台不会展示浮窗。请至少选择一个页面。
+                          </Alert>
+                        ) : oneTapStatus === "google_unconfigured" ? (
+                          <Alert tone="warn" title="One Tap 状态：Google 登录未完成正式配置">
+                            请先切换为「正式生产模式」、启用 Google 登录按钮并完整配置 Client ID 与 Client Secret（且未勾选清除密钥），One Tap 才会生效；邮箱与其它登录方式保持独立可用。
+                          </Alert>
+                        ) : (
+                          <Alert tone="ok" title="One Tap 状态：已就绪">
+                            建议先在登录页 (login) 实测验证授权来源与会话流程通过，再开启注册页 (register)。
+                            {googleOneTapPages.includes("register") && !savedEffectiveAllowReg
+                              ? " 当前注册实际已关闭，系统会自动剔除 register 页面。"
+                              : ""}
+                            普通 Google、GitHub 与邮箱按钮保持独立可用。
+                          </Alert>
+                        )}
+                      </div>
                     </div>
                     <div className="grid gap-4 sm:grid-cols-2">
                       <Field label="Google Client ID">
@@ -798,8 +926,13 @@ export function GeneralSettingsPage() {
                         <dd className="font-semibold text-[var(--fg)]">{brandName || "Linketic"}</dd>
                       </div>
                       <div className="adm-kv-row">
-                        <dt className="text-[var(--muted)]">新用户注册</dt>
-                        <dd><StatusBadge tone={allowReg ? "ok" : "warn"} label={allowReg ? "开放中" : "已关闭"} /></dd>
+                        <dt className="text-[var(--muted)]">新用户注册（实际生效）</dt>
+                        <dd>
+                          <StatusBadge
+                            tone={savedEffectiveAllowReg ? "ok" : "warn"}
+                            label={savedEffectiveAllowReg ? "开放中" : "已关闭"}
+                          />
+                        </dd>
                       </div>
                       <div className="adm-kv-row">
                         <dt className="text-[var(--muted)]">邮箱密码登录</dt>
@@ -2095,6 +2228,291 @@ export function PaymentsSettingsPage() {
               </div>
             </div>
           </div>
+        )}
+      </div>
+    </SettingsLayout>
+  );
+}
+
+/* ============================================================================
+ * 站点外观设置（/settings/appearance）
+ * ============================================================================ */
+interface SiteAppearanceSettingsData {
+  theme_default: ThemePreference;
+  allow_user_theme_switch: boolean;
+  version?: number;
+  updated_at?: string;
+  runtime_meta?: SettingsRuntimeMeta;
+}
+
+const THEME_DEFAULT_LABEL: Record<ThemePreference, string> = {
+  system: "跟随系统",
+  light: "浅色",
+  dark: "深色",
+};
+
+export function SiteAppearanceSettingsPage() {
+  const { staff, role } = useStaffAuth();
+  const queryClient = useQueryClient();
+  const canEdit = role === "super_admin";
+
+  const [themeDefault, setThemeDefault] = useState<ThemePreference>("system");
+  const [allowUserSwitch, setAllowUserSwitch] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
+
+  const query = useQuery({
+    queryKey: ["staff", role ?? "anon", "settings-appearance"],
+    queryFn: () => staffFetch<SiteAppearanceSettingsData>("/api/v1/staff/settings/appearance"),
+    enabled: Boolean(staff),
+  });
+
+  useEffect(() => {
+    const d = query.data;
+    if (!d) return;
+    setThemeDefault(normalizeThemePreference(d.theme_default));
+    setAllowUserSwitch(
+      typeof d.allow_user_theme_switch === "boolean" ? d.allow_user_theme_switch : true,
+    );
+  }, [query.data]);
+
+  const handleSave = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!canEdit) return;
+    setSaving(true);
+    setFeedback(null);
+    try {
+      await staffFetch<SiteAppearanceSettingsData>("/api/v1/staff/settings/appearance", {
+        method: "PUT",
+        body: JSON.stringify({
+          theme_default: themeDefault,
+          allow_user_theme_switch: allowUserSwitch,
+        }),
+      });
+      await query.refetch();
+      void queryClient.invalidateQueries({ queryKey: ["staff", role ?? "anon", "overview"] });
+      toast.show({
+        tone: "ok",
+        title: "站点外观设置已保存",
+        message: "官网、认证页与用户控制台将按最新策略呈现默认外观。",
+      });
+      setFeedback({ tone: "ok", text: "站点外观设置已保存，前台页面刷新或同步后立即生效。" });
+    } catch (err) {
+      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存失败，请稍后重试。" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleReset = async () => {
+    if (!canEdit) return;
+    setResetting(true);
+    setFeedback(null);
+    try {
+      const next = await staffFetch<SiteAppearanceSettingsData>(
+        "/api/v1/staff/settings/appearance/reset",
+        { method: "POST" },
+      );
+      setThemeDefault(normalizeThemePreference(next?.theme_default ?? "system"));
+      setAllowUserSwitch(
+        typeof next?.allow_user_theme_switch === "boolean" ? next.allow_user_theme_switch : true,
+      );
+      await query.refetch();
+      void queryClient.invalidateQueries({ queryKey: ["staff", role ?? "anon", "overview"] });
+      toast.show({
+        tone: "ok",
+        title: "已恢复默认站点外观",
+        message: "已重置为「跟随系统」且「允许用户切换外观」。",
+      });
+      setFeedback({ tone: "ok", text: "已恢复为默认设置（跟随系统 + 允许用户切换外观）。" });
+    } catch (err) {
+      setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "恢复默认失败，请稍后重试。" });
+    } finally {
+      setResetting(false);
+    }
+  };
+
+  const data = query.data;
+  const defaultLabel = THEME_DEFAULT_LABEL[themeDefault];
+  const guestPreviewText =
+    themeDefault === "system"
+      ? "根据访客设备/操作系统的明暗偏好自动呈现浅色或深色。"
+      : `统一呈现「${defaultLabel}」外观。`;
+  const prefUserPreviewText = allowUserSwitch
+    ? "保留用户已保存的个人明暗偏好；若用户点击「恢复站点默认」，将立即回落至上方默认外观。"
+    : `暂时忽略并隐藏手动切换入口，所有访客统一呈现${themeDefault === "system" ? "跟随系统" : `「${defaultLabel}」`}外观（不会删除用户此前保存的个人偏好，重新允许切换后自动恢复）。`;
+
+  return (
+    <SettingsLayout
+      title="站点外观"
+      subtitle="配置官网、认证页与用户控制台的默认明暗主题策略"
+    >
+      <div className="space-y-5">
+        {!canEdit ? (
+          <MetaNote badge="只读模式">当前角色仅可查看，修改或恢复站点外观策略需超级管理员权限。</MetaNote>
+        ) : null}
+        <RuntimeMetaBanner meta={data?.runtime_meta} />
+        {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
+
+        {query.isError ? (
+          <div className="py-8">
+            <EmptyState
+              kind={query.error instanceof StaffApiError && query.error.status === 403 ? "forbidden" : "error"}
+              title={query.error instanceof StaffApiError && query.error.status === 403 ? "当前角色无权查看站点外观设置" : "加载失败"}
+              description={query.error instanceof Error ? query.error.message : "请重试。"}
+            />
+          </div>
+        ) : query.isLoading || !data ? (
+          <div className="adm-split-stack" role="status" aria-label="正在加载站点外观设置">
+            <span className="sr-only">正在加载…</span>
+            <section className="adm-split-section">
+              <div className="adm-split-aside">
+                <DetailPanelSkeleton />
+              </div>
+              <div className="adm-split-body">
+                <FormSkeleton fields={3} />
+              </div>
+            </section>
+          </div>
+        ) : (
+          <form onSubmit={handleSave} noValidate className="space-y-6">
+            <div className="adm-split-stack">
+              <section className="adm-split-section">
+                <div className="adm-split-aside">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="adm-split-title">默认外观与切换权限</h2>
+                    <StatusBadge
+                      tone={allowUserSwitch ? "ok" : "warn"}
+                      label={allowUserSwitch ? "允许用户切换" : "已锁定站点外观"}
+                    />
+                  </div>
+                  <p className="adm-split-desc">
+                    控制未设置个人偏好访客的初始外观，以及是否允许用户手动切换明暗模式。
+                  </p>
+                </div>
+                <div className="adm-split-body">
+                  <Field
+                    label="默认外观"
+                    help="仅作为站点默认基线，不会把自动解析的明暗结果写成用户永久偏好。"
+                  >
+                    {(props) => (
+                      <Select
+                        {...props}
+                        disabled={!canEdit || resetting}
+                        value={themeDefault}
+                        onChange={(e) => setThemeDefault(normalizeThemePreference(e.target.value))}
+                      >
+                        <option value="system">跟随系统</option>
+                        <option value="light">浅色</option>
+                        <option value="dark">深色</option>
+                      </Select>
+                    )}
+                  </Field>
+
+                  <div className="border-t border-[var(--line)] pt-2">
+                    <label className="adm-toggle-row cursor-pointer">
+                      <div>
+                        <div className="text-sm font-medium text-[var(--fg)]">允许用户切换外观</div>
+                        <div className="text-xs text-[var(--muted)]">
+                          关闭后将隐藏官网与用户控制台顶栏的明暗切换及重置按钮；不会删除用户已保存的偏好。
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        disabled={!canEdit || resetting}
+                        checked={allowUserSwitch}
+                        onChange={(e) => setAllowUserSwitch(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                      />
+                    </label>
+                  </div>
+                </div>
+              </section>
+
+              <section className="adm-split-section">
+                <div className="adm-split-aside">
+                  <h2 className="adm-split-title">实时当前效果说明</h2>
+                  <p className="adm-split-desc">
+                    以下说明随上方表单选择实时更新，保存后向全站同步。
+                  </p>
+                </div>
+                <div className="adm-split-body">
+                  <dl className="adm-kv-list">
+                    <div className="adm-kv-row">
+                      <dt className="shrink-0 text-[var(--muted)]">当前默认外观</dt>
+                      <dd className="text-right font-semibold text-[var(--fg)]">{defaultLabel}</dd>
+                    </div>
+                    <div className="adm-kv-row">
+                      <dt className="shrink-0 text-[var(--muted)]">切换控件状态</dt>
+                      <dd>
+                        <StatusBadge
+                          tone={allowUserSwitch ? "ok" : "warn"}
+                          label={allowUserSwitch ? "开放切换" : "已隐藏并锁定"}
+                        />
+                      </dd>
+                    </div>
+                    <div className="adm-kv-row">
+                      <dt className="shrink-0 text-[var(--muted)]">无偏好访客</dt>
+                      <dd className="text-right text-[var(--fg)]">{guestPreviewText}</dd>
+                    </div>
+                    <div className="adm-kv-row">
+                      <dt className="shrink-0 text-[var(--muted)]">已有偏好用户</dt>
+                      <dd className="text-right text-[var(--fg)]">{prefUserPreviewText}</dd>
+                    </div>
+                  </dl>
+                </div>
+              </section>
+
+              <section className="adm-split-section">
+                <div className="adm-split-aside">
+                  <h2 className="adm-split-title">作用范围说明</h2>
+                  <p className="adm-split-desc">
+                    明暗外观策略按安全域隔离，避免干扰内容创作者与运营人员的工作界面。
+                  </p>
+                </div>
+                <div className="adm-split-body">
+                  <Alert tone="info" title="影响范围与隔离边界">
+                    <ul className="m-0 list-disc space-y-1 pl-4 text-xs leading-relaxed">
+                      <li><strong>共用生效范围</strong>：官网、登录 / 注册 / 找回密码认证页与用户控制台共用此外观策略与用户偏好。</li>
+                      <li><strong>运营后台独立</strong>：平台运营后台使用独立的本地外观偏好，不受站点默认或锁定影响，也不会写入共享站点 Cookie。</li>
+                      <li><strong>访客内容页面不受影响</strong>：用户自定义的 Bio 个人主页与访客文件下载页保持各自的独立视觉主题。</li>
+                    </ul>
+                  </Alert>
+                </div>
+              </section>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] pt-5">
+              <span className="lk-tabular text-xs text-[var(--muted)]">
+                {typeof data.version === "number" ? `版本 v${data.version} · ` : ""}
+                {formatUpdatedAt(data.updated_at)}
+              </span>
+              {canEdit ? (
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    pending={resetting}
+                    disabled={saving}
+                    loadingLabel="恢复中…"
+                    onClick={() => void handleReset()}
+                  >
+                    恢复默认
+                  </Button>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    pending={saving}
+                    disabled={resetting}
+                    loadingLabel="保存中…"
+                  >
+                    保存站点外观
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          </form>
         )}
       </div>
     </SettingsLayout>

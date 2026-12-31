@@ -9,7 +9,6 @@ import {
   PasswordInput,
   PasswordStrengthMeter,
   TextInput,
-  ThemeToggle,
   evaluatePasswordStrength,
   type CaptchaProviderType,
   type CaptchaSubmission,
@@ -50,8 +49,242 @@ import {
   verifyMfaLogin,
 } from "../lib/apiM2";
 import { useAuth } from "../lib/auth";
-import { loadGoogleGisScript } from "../lib/googleGis";
-import { SiteStatusBanners } from "../components/DashboardShell";
+import {
+  cancelGoogleOneTap,
+  initializeGoogleIdOnce,
+  isGoogleIdInitialized,
+  loadGoogleGisScript,
+  setActiveGoogleCredentialHandler,
+} from "../lib/googleGis";
+import {
+  canTriggerGoogleOneTap,
+  getReusableOneTapTransaction,
+  isOneTapSessionActive,
+  isOneTapTransactionReusable,
+  markOneTapTransactionConsumed,
+  nextOneTapSessionGeneration,
+  saveOneTapTransaction,
+  shouldSuppressFromPromptMoment,
+  writeOneTapSuppressCookie,
+  type OneTapTransaction,
+} from "../lib/googleOneTap";
+import {
+  classifyLegalFetchError,
+  extractRequiredLegalDocs,
+  hasLegalVersionChanged,
+  toLegalVersionSnapshot,
+  type LegalVersionSnapshot,
+} from "../lib/legal";
+import { SiteStatusBanners, SiteThemeControl } from "../components/DashboardShell";
+
+let inflightOneTapStart: Promise<OneTapTransaction> | null = null;
+
+/** 共享法律协议加载/失败/版本更新提示条（可供注册、社交补填与 GitHub 回调复用） */
+export function LegalPolicyStatusNotice({
+  loading,
+  error,
+  versionChanged = false,
+  onRetry,
+  errorTitle = "暂时无法加载注册协议",
+}: {
+  loading: boolean;
+  error: string | null;
+  versionChanged?: boolean;
+  onRetry: () => void;
+  errorTitle?: string;
+}) {
+  return (
+    <>
+      {loading ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] px-3 py-2 text-xs text-[var(--muted)]"
+        >
+          正在加载服务条款与隐私告知…
+        </div>
+      ) : null}
+      {error ? (
+        <div role="alert">
+          <Alert tone="warn" title={errorTitle}>
+            <span>{error}</span>
+            <button
+              type="button"
+              className="ml-2 font-medium text-[var(--fg)] underline underline-offset-2"
+              onClick={onRetry}
+            >
+              重新加载协议
+            </button>
+          </Alert>
+        </div>
+      ) : null}
+      {versionChanged ? (
+        <div role="status" aria-live="polite">
+          <Alert tone="info" title="协议版本已更新">
+            服务条款或隐私告知已更新为最新版本，请重新阅读并勾选确认后再继续。
+          </Alert>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * 控制台登录/注册页 Google One Tap 挂载 Hook：
+ * - 单文档仅 initialize 一次、auto_select: false；
+ * - 路由往返不重复初始化、不复用已消费或过期（>4 分钟）事务；
+ * - 卸载及时 cancel() 并忽略旧回调；任何脚本/FedCM/网络异常静默降级。
+ */
+export function useGoogleOneTap({
+  page,
+  returnPath,
+  inBlockingFlow,
+  hasOneTapHash = false,
+  userInteracted,
+  submitting,
+  onResult,
+  onError,
+}: {
+  page: "login" | "register";
+  returnPath: string;
+  inBlockingFlow: boolean;
+  hasOneTapHash?: boolean;
+  userInteracted: boolean;
+  submitting: boolean;
+  onResult: (result: LoginResult) => Promise<void> | void;
+  onError?: (message: string) => void;
+}) {
+  const { meta, loading, user } = useAuth();
+  const onResultRef = useRef(onResult);
+  const onErrorRef = useRef(onError);
+  const userInteractedRef = useRef(userInteracted);
+  const submittingRef = useRef(submitting);
+  onResultRef.current = onResult;
+  onErrorRef.current = onError;
+  userInteractedRef.current = userInteracted;
+  submittingRef.current = submitting;
+
+  const eligible = canTriggerGoogleOneTap({
+    page,
+    meta,
+    loading,
+    authenticated: Boolean(user),
+    inBlockingFlow,
+    hasOneTapHash,
+    pathname: typeof window !== "undefined" ? window.location.pathname : undefined,
+    userInteracted,
+    submitting,
+  });
+
+  useEffect(() => {
+    if (!eligible || !meta?.google_client_id) {
+      setActiveGoogleCredentialHandler(null);
+      cancelGoogleOneTap();
+      return;
+    }
+
+    const clientId = meta.google_client_id.trim();
+    const generation = nextOneTapSessionGeneration();
+    let cancelled = false;
+
+    const isAlive = () =>
+      !cancelled &&
+      isOneTapSessionActive(generation) &&
+      !userInteractedRef.current &&
+      !submittingRef.current;
+
+    void (async () => {
+      try {
+        let tx = getReusableOneTapTransaction(clientId);
+
+        // 若单文档已 initialize 过但旧事务已消费或过期，不重复 initialize 也不复用旧事务
+        if (isGoogleIdInitialized() && !tx) {
+          return;
+        }
+
+        if (!tx) {
+          if (!inflightOneTapStart) {
+            inflightOneTapStart = startSocialAuth("google", "login", returnPath || "/")
+              .then((started) => {
+                const created: OneTapTransaction = {
+                  transaction: started.transaction,
+                  nonce: started.nonce,
+                  createdAt: Date.now(),
+                  consumed: false,
+                  clientId,
+                };
+                saveOneTapTransaction(created);
+                return created;
+              })
+              .finally(() => {
+                inflightOneTapStart = null;
+              });
+          }
+          tx = await inflightOneTapStart;
+        }
+
+        if (!isAlive() || !isOneTapTransactionReusable(tx, clientId)) {
+          return;
+        }
+
+        await loadGoogleGisScript();
+        if (!isAlive() || !isOneTapTransactionReusable(tx, clientId)) {
+          return;
+        }
+
+        const boundTx = tx;
+        initializeGoogleIdOnce({
+          clientId,
+          nonce: boundTx.nonce,
+          context: page === "register" ? "signup" : "signin",
+          cancelOnTapOutside: true,
+          callback: (resp) => {
+            if (!isAlive()) return;
+            const credential = typeof resp?.credential === "string" ? resp.credential.trim() : "";
+            if (!credential) return;
+            if (!isOneTapTransactionReusable(boundTx, clientId)) return;
+            markOneTapTransactionConsumed(boundTx.transaction);
+            void (async () => {
+              try {
+                const result = await submitGoogleCredential(
+                  boundTx.transaction,
+                  credential,
+                  "onetap",
+                );
+                if (!isOneTapSessionActive(generation) || cancelled) return;
+                await onResultRef.current(result);
+              } catch (err) {
+                if (!isOneTapSessionActive(generation) || cancelled) return;
+                onErrorRef.current?.(formatApiError(err));
+              }
+            })();
+          },
+        });
+
+        if (!isAlive()) {
+          setActiveGoogleCredentialHandler(null);
+          cancelGoogleOneTap();
+          return;
+        }
+
+        window.google?.accounts?.id?.prompt?.((notification) => {
+          if (cancelled || !isOneTapSessionActive(generation)) return;
+          if (shouldSuppressFromPromptMoment(notification)) {
+            writeOneTapSuppressCookie("dismiss");
+          }
+        });
+      } catch {
+        // 脚本被拦、FedCM 不支持或网络异常时静默降级，邮箱表单与手动 Google 按钮始终可用
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      setActiveGoogleCredentialHandler(null);
+      cancelGoogleOneTap();
+    };
+  }, [eligible, meta?.google_client_id, page, returnPath]);
+}
 
 const EMAIL_FORMAT_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -330,20 +563,42 @@ export function AuthNextStepView({
   const [agreeTerms, setAgreeTerms] = useState(false);
   const [marketing, setMarketing] = useState(false);
   const [policies, setPolicies] = useState<PolicyItem[]>([]);
+  const [policyLoading, setPolicyLoading] = useState(false);
+  const [policyError, setPolicyError] = useState<string | null>(null);
+  const [policyAttempt, setPolicyAttempt] = useState(0);
+  const [policyVersionChanged, setPolicyVersionChanged] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const prevPolicyVersionRef = useRef<LegalVersionSnapshot | null>(null);
 
   useEffect(() => {
     if (nextState !== "consent" && nextState !== "supply_email") return;
     let cancelled = false;
+    setPolicyLoading(true);
+    setPolicyError(null);
     void fetchLegalPolicies()
       .then((list) => {
-        if (!cancelled) setPolicies(list);
+        if (cancelled) return;
+        const nextSnap = toLegalVersionSnapshot(list);
+        if (hasLegalVersionChanged(prevPolicyVersionRef.current, nextSnap)) {
+          setAgreeTerms(false);
+          setPolicyVersionChanged(true);
+        }
+        prevPolicyVersionRef.current = nextSnap;
+        setPolicies(list);
       })
-      .catch(() => null);
+      .catch((err) => {
+        if (cancelled) return;
+        setPolicyError(classifyLegalFetchError(err));
+      })
+      .finally(() => {
+        if (!cancelled) setPolicyLoading(false);
+      });
     return () => {
       cancelled = true;
     };
-  }, [nextState, challenge]);
+  }, [nextState, challenge, policyAttempt]);
+
+  const legalDocs = extractRequiredLegalDocs(policies);
 
   if (nextState === "mfa") {
     return (
@@ -390,9 +645,7 @@ export function AuthNextStepView({
           onSubmit={(e) => {
             e.preventDefault();
             setLocalError(null);
-            const terms = policies.find((p) => p.document === "terms");
-            const privacy = policies.find((p) => p.document === "privacy");
-            if (!agreeTerms || !terms || !privacy) {
+            if (!agreeTerms || !legalDocs.ready || !legalDocs.terms || !legalDocs.privacy) {
               setLocalError("请阅读并同意生效中的服务条款与隐私告知后再继续创建账号。");
               return;
             }
@@ -401,14 +654,25 @@ export function AuthNextStepView({
               return;
             }
             void onSubmitSocialConsent({
-              termsId: terms.id,
-              privacyId: privacy.id,
+              termsId: legalDocs.terms.id,
+              privacyId: legalDocs.privacy.id,
               marketing,
               ...(nextState === "supply_email" ? { email: supplyEmail.trim() } : {}),
             });
           }}
           noValidate
         >
+          <LegalPolicyStatusNotice
+            loading={policyLoading}
+            error={policyError}
+            versionChanged={policyVersionChanged}
+            errorTitle="暂时无法加载协议"
+            onRetry={() => {
+              setPolicyError(null);
+              setLocalError(null);
+              setPolicyAttempt((count) => count + 1);
+            }}
+          />
           {localError || error ? <Alert tone="danger">{localError || error}</Alert> : null}
           {nextState === "supply_email" ? (
             <Field label="电子邮箱" required autocomplete="email" help="用于接收验证邮件与安全通知">
@@ -429,7 +693,10 @@ export function AuthNextStepView({
                 type="checkbox"
                 className="h-4 w-4 shrink-0 rounded-[4px] accent-[var(--brand)]"
                 checked={agreeTerms}
-                onChange={(e) => setAgreeTerms(e.target.checked)}
+                onChange={(e) => {
+                  setAgreeTerms(e.target.checked);
+                  if (e.target.checked) setPolicyVersionChanged(false);
+                }}
               />
               <span>我已阅读并同意服务条款与隐私告知。</span>
             </label>
@@ -443,7 +710,14 @@ export function AuthNextStepView({
               <span>接收产品更新通知</span>
             </label>
           </div>
-          <Button type="submit" variant="primary" fullWidth pending={submitting} loadingLabel="创建中…">
+          <Button
+            type="submit"
+            variant="primary"
+            fullWidth
+            pending={submitting}
+            disabled={!legalDocs.ready}
+            loadingLabel="创建中…"
+          >
             创建账号并继续
           </Button>
           <Button variant="ghost" fullWidth onClick={onReset}>
@@ -822,7 +1096,7 @@ export function AuthLayout({
               返回官网
             </a>
           ) : null}
-          <ThemeToggle />
+          <SiteThemeControl />
           {navAction === "register" ? (
             <Link
               to="/register"
@@ -939,7 +1213,8 @@ export function LoginPage() {
     plan_intent?: string;
   };
   const navigate = useNavigate();
-  const { user, workspaces, loading, refreshAuth } = useAuth();
+  const { user, workspaces, loading, refreshAuth, meta } = useAuth();
+  const showRegistration = Boolean(meta) && meta?.allow_registration !== false;
 
   const emailInputRef = useRef<HTMLDivElement | null>(null);
   const passwordInputRef = useRef<HTMLDivElement | null>(null);
@@ -970,6 +1245,7 @@ export function LoginPage() {
   });
   const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string; captcha?: string }>({});
   const [captchaShakeKey, setCaptchaShakeKey] = useState(0);
+  const [oneTapBlockedByUser, setOneTapBlockedByUser] = useState(false);
 
   const safeNext = safeNextPath(search.next);
   const planIntent = readPlanIntentToken(search.plan_intent);
@@ -1208,6 +1484,20 @@ export function LoginPage() {
   };
 
   const hasPendingHandoff = Boolean(search.handoff || readPendingHandoffTicket());
+  const loginReturnPath =
+    safeNext ??
+    (planIntent ? `/login?plan_intent=${encodeURIComponent(planIntent)}` : "/");
+
+  useGoogleOneTap({
+    page: "login",
+    returnPath: loginReturnPath,
+    inBlockingFlow: Boolean(nextState),
+    hasOneTapHash: oneTapInit.hasHash,
+    userInteracted: oneTapBlockedByUser || Boolean(email) || Boolean(password),
+    submitting,
+    onResult: handleLoginResult,
+    onError: (msg) => setError(msg),
+  });
 
   if (
     nextState === "mfa" ||
@@ -1240,20 +1530,22 @@ export function LoginPage() {
       mode="login"
       title="登录 Linketic"
       subtitle="使用邮箱密码或第三方账号登录控制台。"
-      navAction="register"
+      navAction={showRegistration ? "register" : "none"}
       registerSearch={hasRegisterLinkSearch ? registerLinkSearch : undefined}
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Link to="/forgot-password" className="text-[var(--muted)] hover:text-[var(--fg)]">
             忘记密码？
           </Link>
-          <Link
-            to="/register"
-            search={hasRegisterLinkSearch ? (registerLinkSearch as never) : undefined}
-            className="font-medium text-[var(--brand)]"
-          >
-            注册新账号
-          </Link>
+          {showRegistration ? (
+            <Link
+              to="/register"
+              search={hasRegisterLinkSearch ? (registerLinkSearch as never) : undefined}
+              className="font-medium text-[var(--brand)]"
+            >
+              注册新账号
+            </Link>
+          ) : null}
         </div>
       }
     >
@@ -1285,7 +1577,13 @@ export function LoginPage() {
           </Alert>
         ) : null}
 
-        <form className="space-y-4" onSubmit={onSubmit} noValidate>
+        <form
+          className="space-y-4"
+          onSubmit={onSubmit}
+          onFocusCapture={() => setOneTapBlockedByUser(true)}
+          onInputCapture={() => setOneTapBlockedByUser(true)}
+          noValidate
+        >
           <div ref={emailInputRef} className={fieldErrors.email ? "lk-field-invalid" : undefined}>
             <Field label="电子邮箱" required autocomplete="email" error={fieldErrors.email}>
               {(props) => (
@@ -1354,17 +1652,19 @@ export function LoginPage() {
           </Button>
         </form>
 
-        <SocialAuthSection
-          mode="login"
-          returnPath={
-            safeNext ??
-            (planIntent ? `/login?plan_intent=${encodeURIComponent(planIntent)}` : "/")
-          }
-          disabled={submitting}
-          onResult={handleLoginResult}
-          onError={setError}
-          onNotice={setNotice}
-        />
+        <div onClickCapture={() => setOneTapBlockedByUser(true)}>
+          <SocialAuthSection
+            mode="login"
+            returnPath={
+              safeNext ??
+              (planIntent ? `/login?plan_intent=${encodeURIComponent(planIntent)}` : "/")
+            }
+            disabled={submitting}
+            onResult={handleLoginResult}
+            onError={setError}
+            onNotice={setNotice}
+          />
+        </div>
       </div>
     </AuthLayout>
   );
@@ -1644,7 +1944,42 @@ export function GithubCallbackPage() {
   const [email, setEmail] = useState("");
   const [agreeTerms, setAgreeTerms] = useState(false);
   const [policies, setPolicies] = useState<PolicyItem[]>([]);
+  const [policyLoading, setPolicyLoading] = useState(false);
+  const [policyError, setPolicyError] = useState<string | null>(null);
+  const [policyAttempt, setPolicyAttempt] = useState(0);
+  const [policyVersionChanged, setPolicyVersionChanged] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const prevPolicyVersionRef = useRef<LegalVersionSnapshot | null>(null);
+
+  useEffect(() => {
+    if (nextStep !== "consent" && nextStep !== "supply_email") return;
+    let cancelled = false;
+    setPolicyLoading(true);
+    setPolicyError(null);
+    void fetchLegalPolicies()
+      .then((list) => {
+        if (cancelled) return;
+        const nextSnap = toLegalVersionSnapshot(list);
+        if (hasLegalVersionChanged(prevPolicyVersionRef.current, nextSnap)) {
+          setAgreeTerms(false);
+          setPolicyVersionChanged(true);
+        }
+        prevPolicyVersionRef.current = nextSnap;
+        setPolicies(list);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setPolicyError(classifyLegalFetchError(err));
+      })
+      .finally(() => {
+        if (!cancelled) setPolicyLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [nextStep, policyAttempt]);
+
+  const legalDocs = extractRequiredLegalDocs(policies);
 
   useEffect(() => {
     if (calledRef.current) return;
@@ -1718,10 +2053,6 @@ export function GithubCallbackPage() {
         }
         setNextStep(result.next);
         setChallenge(result.challenge ?? "");
-        if (result.next === "consent" || result.next === "supply_email") {
-          const list = await fetchLegalPolicies().catch(() => []);
-          setPolicies(list);
-        }
       } catch (err) {
         setError(formatApiError(err));
       }
@@ -1730,9 +2061,7 @@ export function GithubCallbackPage() {
 
   const handleFinishInline = async (event: FormEvent) => {
     event.preventDefault();
-    const terms = policies.find((p) => p.document === "terms");
-    const privacy = policies.find((p) => p.document === "privacy");
-    if (!agreeTerms || !terms || !privacy) {
+    if (!agreeTerms || !legalDocs.ready || !legalDocs.terms || !legalDocs.privacy) {
       setError("请勾选同意生效中的服务条款与隐私告知。");
       return;
     }
@@ -1745,8 +2074,8 @@ export function GithubCallbackPage() {
     try {
       const res = await finishSocialSignup({
         challenge,
-        terms_id: terms.id,
-        privacy_id: privacy.id,
+        terms_id: legalDocs.terms.id,
+        privacy_id: legalDocs.privacy.id,
         marketing: false,
         ...(nextStep === "supply_email" ? { email: email.trim() } : {}),
       });
@@ -1798,6 +2127,17 @@ export function GithubCallbackPage() {
         subtitle="确认服务条款后即可完成账号创建。"
       >
         <form className="space-y-4" onSubmit={handleFinishInline}>
+          <LegalPolicyStatusNotice
+            loading={policyLoading}
+            error={policyError}
+            versionChanged={policyVersionChanged}
+            errorTitle="暂时无法加载协议"
+            onRetry={() => {
+              setPolicyError(null);
+              setError(null);
+              setPolicyAttempt((count) => count + 1);
+            }}
+          />
           {error ? <Alert tone="danger">{error}</Alert> : null}
           {nextStep === "supply_email" ? (
             <Field label="电子邮箱" required autocomplete="email">
@@ -1817,11 +2157,20 @@ export function GithubCallbackPage() {
               type="checkbox"
               className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
               checked={agreeTerms}
-              onChange={(e) => setAgreeTerms(e.target.checked)}
+              onChange={(e) => {
+                setAgreeTerms(e.target.checked);
+                if (e.target.checked) setPolicyVersionChanged(false);
+              }}
             />
             <span>我已阅读并同意服务条款与隐私告知。</span>
           </label>
-          <Button type="submit" variant="primary" fullWidth pending={submitting}>
+          <Button
+            type="submit"
+            variant="primary"
+            fullWidth
+            pending={submitting}
+            disabled={!legalDocs.ready}
+          >
             创建账号并继续
           </Button>
           <Link to="/login" className="lk-btn lk-btn-ghost lk-btn-sm w-full no-underline">

@@ -647,3 +647,124 @@ func TestV156DBUpgradeCheckAndBoundaryHandlers(t *testing.T) {
 		t.Fatalf("github_private 查新失败不得回退或泄漏令牌: %d %s", recPrivFail.Code, recPrivFail.Body.String())
 	}
 }
+
+func withDiskProbeHooks(t *testing.T, freeFn func(string) int64, mkdirFn func(string, os.FileMode) error) {
+	t.Helper()
+	diskProbeMu.Lock()
+	prevFree := queryDiskFreeFunc
+	prevMkdir := upgradeMkdirFunc
+	if freeFn != nil {
+		queryDiskFreeFunc = freeFn
+	}
+	if mkdirFn != nil {
+		upgradeMkdirFunc = mkdirFn
+	}
+	diskProbeMu.Unlock()
+	t.Cleanup(func() {
+		diskProbeMu.Lock()
+		queryDiskFreeFunc = prevFree
+		upgradeMkdirFunc = prevMkdir
+		diskProbeMu.Unlock()
+	})
+}
+
+func TestV160UpgradeDiskProbeAndReadOnlyOverview(t *testing.T) {
+	t.Run("first_and_second_preflight_leaf_missing_parent_writable", func(t *testing.T) {
+		parent := t.TempDir()
+		base := filepath.Join(parent, "upgrade")
+		svc := &Service{Config: config.Config{UpgradeDir: base}}
+
+		// 只读概览在叶子缺失时绝不创建目录，返回 -1 / unknown
+		freeOv, statusOv := svc.readUpgradeDiskOverview()
+		if freeOv != -1 || statusOv != "unknown" {
+			t.Fatalf("叶子缺失时 overview 应返回 (-1, unknown)，实际 (%d, %q)", freeOv, statusOv)
+		}
+		if _, err := os.Stat(base); !os.IsNotExist(err) {
+			t.Fatalf("只读 overview 不得创建升级目录: err=%v", err)
+		}
+
+		// 首次预检：父目录存在且可写 → 自动创建叶子目录并探测为 ok
+		free1, st1, detail1, ready1 := svc.probeUpgradeDisk()
+		if st1 != "ok" || !ready1 || free1 < minDiskFreeBytes {
+			t.Fatalf("首次预检期望 ok: free=%d status=%q ready=%v detail=%q", free1, st1, ready1, detail1)
+		}
+		if info, err := os.Stat(base); err != nil || !info.IsDir() {
+			t.Fatalf("首次预检应创建叶子目录: err=%v info=%v", err, info)
+		}
+
+		// 二次预检：目录已存在 → ok
+		free2, st2, detail2, ready2 := svc.probeUpgradeDisk()
+		if st2 != "ok" || !ready2 || free2 < minDiskFreeBytes {
+			t.Fatalf("二次预检期望 ok: free=%d status=%q ready=%v detail=%q", free2, st2, ready2, detail2)
+		}
+
+		// 概览在目录存在且空间可读时返回实际字节数与 ok
+		freeOv2, statusOv2 := svc.readUpgradeDiskOverview()
+		if freeOv2 <= 0 || statusOv2 != "ok" {
+			t.Fatalf("目录存在且可读时 overview 应返回 (>0, ok)，实际 (%d, %q)", freeOv2, statusOv2)
+		}
+	})
+
+	t.Run("existing_dir_ok", func(t *testing.T) {
+		base := t.TempDir()
+		svc := &Service{Config: config.Config{UpgradeDir: base}}
+		withDiskProbeHooks(t, func(string) int64 { return 2 << 30 }, nil)
+		free, st, detail, ready := svc.probeUpgradeDisk()
+		if st != "ok" || !ready || free != 2<<30 || !strings.Contains(detail, "2.0 GB") {
+			t.Fatalf("目录已存在探测异常: free=%d status=%q ready=%v detail=%q", free, st, ready, detail)
+		}
+	})
+
+	t.Run("permission_denied_or_readonly", func(t *testing.T) {
+		parent := t.TempDir()
+		base := filepath.Join(parent, "upgrade")
+		svc := &Service{Config: config.Config{UpgradeDir: base}}
+		withDiskProbeHooks(t, nil, func(string, os.FileMode) error { return os.ErrPermission })
+		_, st, detail, ready := svc.probeUpgradeDisk()
+		if st != "fail" || ready || !strings.Contains(detail, "权限") {
+			t.Fatalf("权限不足或只读时应 fail 且 ready=false: status=%q ready=%v detail=%q", st, ready, detail)
+		}
+	})
+
+	t.Run("insufficient_space_below_512mb", func(t *testing.T) {
+		base := t.TempDir()
+		svc := &Service{Config: config.Config{UpgradeDir: base}}
+		withDiskProbeHooks(t, func(string) int64 { return 256 << 20 }, nil)
+		free, st, detail, ready := svc.probeUpgradeDisk()
+		if st != "fail" || !ready || free != 256<<20 || !strings.Contains(detail, "256 MB") {
+			t.Fatalf("空间不足 <512MB 应 fail: free=%d status=%q ready=%v detail=%q", free, st, ready, detail)
+		}
+	})
+
+	t.Run("unreadable_space_fail_and_overview_unknown", func(t *testing.T) {
+		base := t.TempDir()
+		svc := &Service{Config: config.Config{UpgradeDir: base}}
+		withDiskProbeHooks(t, func(string) int64 { return 0 }, nil)
+		_, st, detail, ready := svc.probeUpgradeDisk()
+		if st != "fail" || !ready || !strings.Contains(detail, "无法探测") {
+			t.Fatalf("无法读取空间时应 fail: status=%q ready=%v detail=%q", st, ready, detail)
+		}
+		freeOv, statusOv := svc.readUpgradeDiskOverview()
+		if freeOv != -1 || statusOv != "unknown" {
+			t.Fatalf("空间不可读时 overview 应返回 (-1, unknown)，实际 (%d, %q)", freeOv, statusOv)
+		}
+	})
+
+	t.Run("missing_expected_parent_mount_does_not_create_dirs", func(t *testing.T) {
+		root := t.TempDir()
+		missingParent := filepath.Join(root, "unmounted-volume")
+		base := filepath.Join(missingParent, "upgrade")
+		svc := &Service{Config: config.Config{UpgradeDir: base}}
+
+		_, st, detail, ready := svc.probeUpgradeDisk()
+		if st != "fail" || ready || !strings.Contains(detail, "父目录不存在") {
+			t.Fatalf("父挂载缺失应 fail 且 ready=false: status=%q ready=%v detail=%q", st, ready, detail)
+		}
+		if _, err := os.Stat(missingParent); !os.IsNotExist(err) {
+			t.Fatalf("父挂载缺失时严禁创建父目录: err=%v", err)
+		}
+		if _, err := os.Stat(base); !os.IsNotExist(err) {
+			t.Fatalf("父挂载缺失时严禁创建叶子目录: err=%v", err)
+		}
+	})
+}

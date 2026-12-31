@@ -89,6 +89,15 @@ export interface SiteChromeConfig {
   footer?: FooterConfig;
 }
 
+export type ThemePreference = "system" | "light" | "dark";
+
+export type GoogleOneTapPage = "home" | "login" | "register";
+
+export interface SiteAppearanceMeta {
+  theme_default?: ThemePreference;
+  allow_user_theme_switch?: boolean;
+}
+
 export interface PublicMetaConfig {
   brand_name?: string;
   subtitle?: string;
@@ -111,12 +120,17 @@ export interface PublicMetaConfig {
   file_host?: string;
   app_origin?: string;
   web_origin?: string;
+  allow_registration?: boolean;
+  theme_default?: ThemePreference;
+  allow_user_theme_switch?: boolean;
+  site_appearance?: SiteAppearanceMeta;
   allow_paid_checkout?: boolean;
   enabled_payment_methods?: string[];
   auth_mode?: string;
   google_enabled?: boolean;
   google_client_id?: string;
   enable_google_onetap?: boolean;
+  google_onetap_pages?: GoogleOneTapPage[];
   header_nav?: HeaderNavConfig;
   footer_config?: FooterConfig;
   site_chrome?: SiteChromeConfig;

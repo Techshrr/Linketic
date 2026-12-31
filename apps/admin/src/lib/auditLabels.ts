@@ -174,6 +174,8 @@ export const AUDIT_EVENT_ZH: Record<string, string> = {
   "settings.payments_updated": "更新支付渠道设置",
   "settings.legal_updated": "更新法律主体参数",
   "staff.settings_general_updated": "更新基础与品牌设置",
+  "staff.settings_appearance_updated": "更新站点外观设置",
+  "staff.settings_appearance_reset": "恢复默认站点外观",
   "staff.settings_seo_updated": "更新 SEO 与推广设置",
   "staff.settings_storage_updated": "更新存储与分发设置",
   "staff.settings_domains_updated": "更新域名与证书设置",

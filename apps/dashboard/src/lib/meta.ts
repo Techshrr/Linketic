@@ -23,6 +23,13 @@ export interface PublicMeta {
   github_enabled?: boolean;
   google_client_id?: string;
   enable_google_onetap?: boolean;
+  google_onetap_pages?: Array<"home" | "login" | "register">;
+  theme_default?: "system" | "light" | "dark";
+  allow_user_theme_switch?: boolean;
+  site_appearance?: {
+    theme_default: "system" | "light" | "dark";
+    allow_user_theme_switch: boolean;
+  };
   edge_origin?: string;
   web_origin?: string;
   app_origin?: string;
@@ -39,21 +46,37 @@ export interface PublicMeta {
 let metaPromise: Promise<PublicMeta> | null = null;
 let cachedMeta: PublicMeta | null = null;
 
+export function resetPublicMetaCache(): void {
+  cachedMeta = null;
+  metaPromise = null;
+}
+
 export async function fetchPublicMeta(): Promise<PublicMeta> {
   if (cachedMeta) return cachedMeta;
   if (!metaPromise) {
-    metaPromise = fetch("/api/v1/meta", {
+    const currentPromise: Promise<PublicMeta> = fetch("/api/v1/meta", {
       method: "GET",
       credentials: "include",
       headers: { Accept: "application/json" },
     })
       .then(async (res) => {
-        if (!res.ok) return {};
+        if (!res.ok) {
+          if (metaPromise === currentPromise) metaPromise = null;
+          return {};
+        }
         const data = (await res.json()) as PublicMeta;
-        cachedMeta = data ?? {};
-        return cachedMeta;
+        const normalized = data && typeof data === "object" ? data : {};
+        if (metaPromise === currentPromise) {
+          cachedMeta = normalized;
+          metaPromise = null;
+        }
+        return normalized;
       })
-      .catch(() => ({}));
+      .catch(() => {
+        if (metaPromise === currentPromise) metaPromise = null;
+        return {};
+      });
+    metaPromise = currentPromise;
   }
   return metaPromise;
 }

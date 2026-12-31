@@ -1,4 +1,4 @@
-# Linketic v1.5.6 · 日常运维速查表（可打印单页）
+# Linketic v1.6.0 · 日常运维速查表（可打印单页）
 
 > 建议打印或收藏本页。所有命令均来自真实工具链，**不含任何明文密钥或危险清卷命令**。
 
@@ -35,12 +35,14 @@
 | **核验备份完整性** | `sudo /opt/linketic/ops/linketicctl verify-backup <BACKUP_DIR>` | `bash ./docker-ctl.sh verify-backup ./backups/linketic-pg-<时间戳>.dump`（校验 `.meta.json` 与 SHA-256，摘要不符在写入前中止；无清单加 `--sha256 <64位哈希>`；**不可传目录**） |
 | **空库核验（恢复前）** | 使用 `0600` 临时 `PGPASSFILE` 执行第 11 章空库 SQL（须返回 `0`） | `bash ./docker-ctl.sh check-empty-db`（三路线通用；查询失败或表数非 `0` 直接退出 1 停止恢复） |
 | **恢复至新空库** | `sudo /opt/linketic/ops/linketicctl restore <BACKUP_DIR> --confirm` | 内置库：`CONFIRM_RESTORE=YES bash ./docker-ctl.sh restore ./backups/linketic-pg-<时间戳>.dump --require-empty`（**必传 `.dump` 文件**；默认核对 `mode`/`database`/`source_host`/`source_port`，迁机或代理别名传 `--allow-source <host:port>` 或 `ALLOW_BACKUP_SOURCE_MISMATCH=YES`）；外接库拒绝自动覆盖，按第 11 章人工受控步骤 |
-| **校验发行包 / 离线升级** | `sudo /opt/linketic/ops/linketicctl upgrade --package /opt/linketic-pkg/linketic-v1.5.6-linux-amd64.tar.gz --checksum-file /opt/linketic-pkg/SHA256SUMS --expected-version 1.5.6 --expected-arch linux/amd64` | `bash ./docker-ctl.sh verify-release-files --version 1.5.6 --dir /opt/linketic-docker` 与 `bash ./docker-ctl.sh upgrade-local --version 1.5.6 --dir /opt/linketic-docker` |
-| **保留数据升级** | `sudo /opt/linketic/ops/linketicctl upgrade --package <包> --checksum-file /opt/linketic-pkg/SHA256SUMS --expected-version 1.5.6 --expected-arch linux/amd64`（兼容 `--sha256 <HASH>`） | `bash ./docker-ctl.sh upgrade linketic/linketic:<版本>`（自动保留 `GATEWAY_MODE=tls`；外接库传 `--external-backup <已核验.dump>` 默认同时核对 `mode`/`database`/`source_host`/`source_port`，代理别名或迁机显式传 `--allow-source <host:port>` 或 `ALLOW_BACKUP_SOURCE_MISMATCH=YES`，无清单旧档补 `--sha256 <64位哈希>`） |
+| **校验发行包 / 离线升级** | `sudo /opt/linketic/ops/linketicctl upgrade --package /opt/linketic-pkg/linketic-v1.6.0-linux-amd64.tar.gz --checksum-file /opt/linketic-pkg/SHA256SUMS --expected-version 1.6.0 --expected-arch linux/amd64` | `bash ./docker-ctl.sh verify-release-files --version 1.6.0 --dir /opt/linketic-docker` 与 `bash ./docker-ctl.sh upgrade-local --version 1.6.0 --dir /opt/linketic-docker` |
+| **保留数据升级** | `sudo /opt/linketic/ops/linketicctl upgrade --package <包> --checksum-file /opt/linketic-pkg/SHA256SUMS --expected-version 1.6.0 --expected-arch linux/amd64`（兼容 `--sha256 <HASH>`） | `bash ./docker-ctl.sh upgrade linketic/linketic:<版本>`（自动保留 `GATEWAY_MODE=tls`；外接库传 `--external-backup <已核验.dump>` 默认同时核对 `mode`/`database`/`source_host`/`source_port`，代理别名或迁机显式传 `--allow-source <host:port>` 或 `ALLOW_BACKUP_SOURCE_MISMATCH=YES`，无清单旧档补 `--sha256 <64位哈希>`） |
 | **回滚至旧快照** | `sudo /opt/linketic/ops/linketicctl rollback <BACKUP_DIR>` | `bash ./docker-ctl.sh rollback <升级前记录的历史镜像标签>`（仅允许同 Schema 或已验证有方向兼容窗口 `v10 → v9`；数据库 Schema 低于目标镜像如 `v9 → v10`/`v0 → v10` 会在切换前拒绝并提示先走 `upgrade` 迁移；含 TLS 严格兼容校验，**绝不加 `-v` 删卷**） |
 | **上线三栏门禁** | `sudo /opt/linketic/ops/linketicctl release-gate --mode all` | `bash ./docker-ctl.sh release-gate --mode all`（自动附加 `--root /app --deploy-mode docker`，加 `--json` 时 stdout 为纯 JSON） |
 
 ## 4. 服务器资源与队列快速检查
+
+- **运行位置**：目标 Linux 服务器 SSH｜**成功特征**：可用空间 ≥ 20%、NTP 同步为 `yes`、内部端口仅监听 `127.0.0.1`｜**失败处理**：空间不足先清理过期旧包，严禁删卷｜**数据风险**：无（只读查询）。
 
 ```bash
 df -h / /opt                # 检查磁盘余量（建议保持 ≥ 20% 可用）
@@ -49,7 +51,14 @@ timedatectl status          # 核对 NTP 时间同步为 yes
 ss -tulpn | grep -E ':(80|443|18080|18081|18082)\s'
 ```
 
-## 5. 绝对禁止的危险命令
+## 5. 新版常用功能速查（`v1.6.0`）
+
+- **公开注册双开关**：实际开放状态 = 后台「基础与品牌」保存值 `allow_registration` 与「功能开关」`public_registration` 叠加；任一关闭时注册入口隐藏，已有账号登录与找回密码不受影响。
+- **站点外观与主题同步**：后台「站点外观」（`/settings/appearance`）控制官网与控制台默认主题及是否允许用户切换；运营后台主题独立保存。
+- **Google One Tap 分页面控制**：后台勾选 `home`/`login`/`register`；开启首页时须同时在 Google 控制台添加 `https://www.<主域>` 与 `https://app.<主域>` 授权来源。
+- **升级预检磁盘空间**：概览页严格只读不创建目录（未就绪时显示「未知（待预检）」）；点击体检时先检查预期父挂载根，父目录缺失会直接 fail 并禁止落盘系统分区。
+
+## 6. 绝对禁止的危险命令
 
 - 严禁执行 `docker compose down -v`（会删除数据库与文件卷！）
 - 严禁执行 `docker system prune -a --volumes`

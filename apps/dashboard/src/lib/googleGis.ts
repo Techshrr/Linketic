@@ -1,9 +1,10 @@
 /**
- * Google Identity Services（GIS）共享脚本加载器与类型定义。
+ * Google Identity Services（GIS）共享脚本加载器、类型定义与单文档 initialize 保护。
  * - 幂等：脚本已就绪直接返回。
  * - 并发复用：加载中复用同一个 Promise，避免重复插入 <script>。
- * - 失败可恢复：加载失败、超时或脚本执行后未挂载 window.google.accounts.id 时，
+ * - 失败可恢复：加载失败、超时或脚本执行后未挂载 window.google.accounts API 时，
  *   移除失败节点并清理挂起 Promise，确保后续调用可干净重试。
+ * - 单文档仅 initialize 一次：通过动态回调路由至当前挂载的活跃处理器，避免 SPA 往返重复 initialize。
  */
 
 export const GOOGLE_GIS_SCRIPT_SRC = "https://accounts.google.com/gsi/client";
@@ -13,6 +14,18 @@ export interface GoogleCredentialResponse {
   select_by?: string;
 }
 
+export interface GooglePromptMomentNotification {
+  isDisplayMoment?: () => boolean;
+  isDisplayed?: () => boolean;
+  isNotDisplayed?: () => boolean;
+  getNotDisplayedReason?: () => string;
+  isSkippedMoment?: () => boolean;
+  getSkippedReason?: () => string;
+  isDismissedMoment?: () => boolean;
+  getDismissedReason?: () => string;
+  getMomentType?: () => string;
+}
+
 export interface GoogleGisInitConfig {
   client_id: string;
   nonce?: string;
@@ -20,6 +33,8 @@ export interface GoogleGisInitConfig {
   auto_select?: boolean;
   cancel_on_tap_outside?: boolean;
   prompt_parent_id?: string;
+  context?: "signin" | "signup" | "use";
+  use_fedcm_for_prompt?: boolean;
 }
 
 export interface GoogleTokenResponse {
@@ -50,7 +65,8 @@ export interface GoogleGisOAuth2Api {
 export interface GoogleGisIdApi {
   initialize: (cfg: GoogleGisInitConfig) => void;
   renderButton: (el: HTMLElement, opts: Record<string, unknown>) => void;
-  prompt: () => void;
+  prompt: (momentListener?: (notification: GooglePromptMomentNotification) => void) => void;
+  cancel?: () => void;
   disableAutoSelect?: () => void;
 }
 
@@ -73,6 +89,9 @@ export interface LoadGoogleGisOptions {
 }
 
 let inflightPromise: Promise<void> | null = null;
+let initializedClientId: string | null = null;
+let initializedNonce: string | undefined = undefined;
+let activeCredentialHandler: ((resp: GoogleCredentialResponse) => void) | null = null;
 
 /** 判断 Google Identity Services ID API 是否已经可用 */
 export function isGoogleGisReady(): boolean {
@@ -89,6 +108,85 @@ export function isGoogleOAuth2Ready(): boolean {
 
 function isAnyGoogleApiReady(): boolean {
   return isGoogleGisReady() || isGoogleOAuth2Ready();
+}
+
+/** 判断当前文档是否已经对 google.accounts.id 执行过 initialize */
+export function isGoogleIdInitialized(): boolean {
+  return initializedClientId !== null;
+}
+
+/** 读取单文档首次 initialize 时绑定的 client_id 与 nonce（仅内存保存） */
+export function getGoogleIdInitMeta(): { clientId: string; nonce?: string } | null {
+  if (!initializedClientId) return null;
+  return { clientId: initializedClientId, nonce: initializedNonce };
+}
+
+/**
+ * 绑定当前活跃的 One Tap 凭据回调（卸载时传 null 即可安全屏蔽旧回调）。
+ */
+export function setActiveGoogleCredentialHandler(
+  handler: ((resp: GoogleCredentialResponse) => void) | null,
+): void {
+  activeCredentialHandler = handler;
+}
+
+/**
+ * 单文档仅对 google.accounts.id.initialize 执行一次，强制 auto_select: false。
+ * 返回 true 表示本次完成了首次初始化，false 表示复用先前初始化。
+ */
+export function initializeGoogleIdOnce(config: {
+  clientId: string;
+  nonce?: string;
+  context?: "signin" | "signup" | "use";
+  cancelOnTapOutside?: boolean;
+  callback: (resp: GoogleCredentialResponse) => void;
+}): boolean {
+  const idApi = typeof window !== "undefined" ? window.google?.accounts?.id : undefined;
+  if (!idApi || typeof idApi.initialize !== "function") {
+    throw new Error("未检测到 Google Identity Services 接口");
+  }
+  activeCredentialHandler = config.callback;
+  if (initializedClientId !== null) {
+    return false;
+  }
+  initializedClientId = config.clientId;
+  initializedNonce = config.nonce;
+  idApi.initialize({
+    client_id: config.clientId,
+    ...(config.nonce ? { nonce: config.nonce } : {}),
+    auto_select: false,
+    cancel_on_tap_outside: config.cancelOnTapOutside ?? true,
+    ...(config.context ? { context: config.context } : {}),
+    callback: (resp) => {
+      activeCredentialHandler?.(resp);
+    },
+  });
+  return true;
+}
+
+/** 主动关闭当前页面的 Google One Tap 浮窗 */
+export function cancelGoogleOneTap(): void {
+  try {
+    window.google?.accounts?.id?.cancel?.();
+  } catch {
+    // 忽略脚本未就绪或浏览器拦截异常
+  }
+}
+
+/** 禁用 Google One Tap 自动选择（登出时调用） */
+export function disableGoogleAutoSelect(): void {
+  try {
+    window.google?.accounts?.id?.disableAutoSelect?.();
+  } catch {
+    // 忽略脚本未就绪或浏览器拦截异常
+  }
+}
+
+/** 仅用于单元测试重置单文档 initialize 保护状态 */
+export function resetGoogleIdInitGuardForTest(): void {
+  initializedClientId = null;
+  initializedNonce = undefined;
+  activeCredentialHandler = null;
 }
 
 /** 仅在明确失败时清理 DOM 中的 GIS 脚本节点，确保下一次重试为全新请求 */
@@ -118,7 +216,8 @@ export function loadGoogleGisScript(options: LoadGoogleGisOptions = {}): Promise
     return inflightPromise;
   }
 
-  const timeoutMs = typeof options.timeoutMs === "number" && options.timeoutMs > 0 ? options.timeoutMs : 15_000;
+  const timeoutMs =
+    typeof options.timeoutMs === "number" && options.timeoutMs > 0 ? options.timeoutMs : 15_000;
 
   inflightPromise = new Promise<void>((resolve, reject) => {
     const existing = document.querySelector<HTMLScriptElement>(

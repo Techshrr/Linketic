@@ -28,30 +28,32 @@ type brandBootstrapAssets struct {
 }
 
 type brandBootstrapPayload struct {
-	BrandName   string               `json:"brand_name"`
-	BrandAssets brandBootstrapAssets `json:"brand_assets"`
+	BrandName      string                       `json:"brand_name"`
+	BrandAssets    brandBootstrapAssets         `json:"brand_assets"`
+	SiteAppearance settings.SiteAppearanceValue `json:"site_appearance"`
 }
 
 type metaBootstrapPayload struct {
-	BrandName           string                   `json:"brand_name"`
-	Subtitle            string                   `json:"subtitle"`
-	ShortHost           string                   `json:"short_host"`
-	FileHost            string                   `json:"file_host"`
-	AppOrigin           string                   `json:"app_origin"`
-	WebOrigin           string                   `json:"web_origin"`
-	ICPNumber           string                   `json:"icp_number"`
-	PublicSecurityBeian string                   `json:"public_security_beian"`
-	TelecomLicense      string                   `json:"telecom_license"`
-	AnnouncementEnabled bool                     `json:"announcement_enabled"`
-	AnnouncementText    string                   `json:"announcement_text"`
-	AnnouncementURL     string                   `json:"announcement_url"`
-	MaintenanceMode     bool                     `json:"maintenance_mode"`
-	MaintenanceMessage  string                   `json:"maintenance_message"`
-	SiteMode            string                   `json:"site_mode"`
-	PricingBadgeText    string                   `json:"pricing_badge_text"`
-	HeaderNav           settings.HeaderNavConfig `json:"header_nav"`
-	FooterConfig        settings.FooterConfig    `json:"footer_config"`
-	BrandAssets         brandBootstrapAssets     `json:"brand_assets"`
+	BrandName           string                       `json:"brand_name"`
+	Subtitle            string                       `json:"subtitle"`
+	ShortHost           string                       `json:"short_host"`
+	FileHost            string                       `json:"file_host"`
+	AppOrigin           string                       `json:"app_origin"`
+	WebOrigin           string                       `json:"web_origin"`
+	ICPNumber           string                       `json:"icp_number"`
+	PublicSecurityBeian string                       `json:"public_security_beian"`
+	TelecomLicense      string                       `json:"telecom_license"`
+	AnnouncementEnabled bool                         `json:"announcement_enabled"`
+	AnnouncementText    string                       `json:"announcement_text"`
+	AnnouncementURL     string                       `json:"announcement_url"`
+	MaintenanceMode     bool                         `json:"maintenance_mode"`
+	MaintenanceMessage  string                       `json:"maintenance_message"`
+	SiteMode            string                       `json:"site_mode"`
+	PricingBadgeText    string                       `json:"pricing_badge_text"`
+	HeaderNav           settings.HeaderNavConfig     `json:"header_nav"`
+	FooterConfig        settings.FooterConfig        `json:"footer_config"`
+	SiteAppearance      settings.SiteAppearanceValue `json:"site_appearance"`
+	BrandAssets         brandBootstrapAssets         `json:"brand_assets"`
 }
 
 func buildBrandAssetsPayload(ba settings.BrandAssetsPublic) brandBootstrapAssets {
@@ -76,24 +78,36 @@ func escapeInlineJSON(raw []byte, err error, fallback string) string {
 	return s
 }
 
-func marshalBrandBootstrapJSON(brandName string, ba settings.BrandAssetsPublic) string {
+func normalizeSiteAppearance(ap settings.SiteAppearanceValue) settings.SiteAppearanceValue {
+	switch strings.ToLower(strings.TrimSpace(ap.ThemeDefault)) {
+	case "system", "light", "dark":
+		ap.ThemeDefault = strings.ToLower(strings.TrimSpace(ap.ThemeDefault))
+	default:
+		ap.ThemeDefault = "system"
+	}
+	return ap
+}
+
+func marshalBrandBootstrapJSON(brandName string, ba settings.BrandAssetsPublic, ap settings.SiteAppearanceValue) string {
 	payload := brandBootstrapPayload{
-		BrandName:   nonEmptyStr(strings.TrimSpace(brandName), "Linketic"),
-		BrandAssets: buildBrandAssetsPayload(ba),
+		BrandName:      nonEmptyStr(strings.TrimSpace(brandName), "Linketic"),
+		BrandAssets:    buildBrandAssetsPayload(ba),
+		SiteAppearance: normalizeSiteAppearance(ap),
 	}
 	raw, err := json.Marshal(payload)
-	return escapeInlineJSON(raw, err, `{"brand_name":"Linketic","brand_assets":{"logo_light_url":"","logo_dark_url":"","favicon_url":"","og_image_url":"","footer_qr_1_url":"","footer_qr_2_url":""}}`)
+	return escapeInlineJSON(raw, err, `{"brand_name":"Linketic","brand_assets":{"logo_light_url":"","logo_dark_url":"","favicon_url":"","og_image_url":"","footer_qr_1_url":"","footer_qr_2_url":""},"site_appearance":{"theme_default":"system","allow_user_theme_switch":true}}`)
 }
 
 func defaultMetaBootstrapPayload(brandName string, ba settings.BrandAssetsPublic) metaBootstrapPayload {
 	brand := nonEmptyStr(strings.TrimSpace(brandName), "Linketic")
 	chrome := settings.DefaultSiteChrome(brand)
 	return metaBootstrapPayload{
-		BrandName:    brand,
-		SiteMode:     chrome.SiteMode,
-		HeaderNav:    chrome.HeaderNav,
-		FooterConfig: chrome.Footer,
-		BrandAssets:  buildBrandAssetsPayload(ba),
+		BrandName:      brand,
+		SiteMode:       chrome.SiteMode,
+		HeaderNav:      chrome.HeaderNav,
+		FooterConfig:   chrome.Footer,
+		SiteAppearance: settings.DefaultSiteAppearance(),
+		BrandAssets:    buildBrandAssetsPayload(ba),
 	}
 }
 
@@ -107,6 +121,7 @@ func (s *Service) buildMetaBootstrapPayload(ctx context.Context, brandName strin
 	if s.Settings != nil {
 		g, _, _, _ := s.Settings.LoadGeneral(ctx)
 		chrome, _, _ := s.Settings.LoadSiteChrome(ctx)
+		ap, _, _ := s.Settings.LoadSiteAppearance(ctx)
 		meta.BrandName = nonEmptyStr(strings.TrimSpace(g.BrandName), brand)
 		meta.Subtitle = g.Subtitle
 		meta.ICPNumber = g.ICPNumber
@@ -121,13 +136,15 @@ func (s *Service) buildMetaBootstrapPayload(ctx context.Context, brandName strin
 		meta.PricingBadgeText = chrome.PricingBadgeText
 		meta.HeaderNav = chrome.HeaderNav
 		meta.FooterConfig = chrome.Footer
+		meta.SiteAppearance = ap
 	}
 	return meta
 }
 
 func marshalMetaBootstrapJSON(meta metaBootstrapPayload) string {
+	meta.SiteAppearance = normalizeSiteAppearance(meta.SiteAppearance)
 	raw, err := json.Marshal(meta)
-	return escapeInlineJSON(raw, err, `{"brand_name":"Linketic","brand_assets":{"logo_light_url":"","logo_dark_url":"","favicon_url":"","og_image_url":"","footer_qr_1_url":"","footer_qr_2_url":""}}`)
+	return escapeInlineJSON(raw, err, `{"brand_name":"Linketic","site_appearance":{"theme_default":"system","allow_user_theme_switch":true},"brand_assets":{"logo_light_url":"","logo_dark_url":"","favicon_url":"","og_image_url":"","footer_qr_1_url":"","footer_qr_2_url":""}}`)
 }
 
 // buildBrandBootstrapJS 生成零闪烁品牌与公开运行态引导脚本（保持既有调用签名兼容）。
@@ -139,18 +156,19 @@ func buildBrandBootstrapJS(brandName string, ba settings.BrandAssetsPublic, inje
 // injectHeadLinks 为 true 时（/brand-assets/bootstrap.js）同时向 document.head 去重注入 Logo preload 与更新 favicon；
 // 为 false 时（SSR <script data-lk-brand-ssr>）复用同一同步状态逻辑，避免与 SSR 静态标签重复。
 func buildBrandAndMetaBootstrapJS(brandName string, ba settings.BrandAssetsPublic, meta *metaBootstrapPayload, injectHeadLinks bool) string {
-	dataJSON := marshalBrandBootstrapJSON(brandName, ba)
 	resolvedMeta := defaultMetaBootstrapPayload(brandName, ba)
 	if meta != nil {
 		resolvedMeta = *meta
 	}
+	resolvedMeta.SiteAppearance = normalizeSiteAppearance(resolvedMeta.SiteAppearance)
+	dataJSON := marshalBrandBootstrapJSON(brandName, ba, resolvedMeta.SiteAppearance)
 	metaJSON := marshalMetaBootstrapJSON(resolvedMeta)
 	var b strings.Builder
 	b.WriteString("(function(){var d=")
 	b.WriteString(dataJSON)
 	b.WriteString(";window.__LINKETIC_BRAND__=d;window.__LINKETIC_META__=")
 	b.WriteString(metaJSON)
-	b.WriteString(`;try{localStorage.setItem("lk_brand_meta",JSON.stringify(d));}catch(e){}var r=document.documentElement;var ba=(d&&d.brand_assets)||{};var t=r?r.getAttribute("data-theme"):"";if(t!=="dark"&&t!=="light"){try{t=localStorage.getItem("linketic-theme")||"";}catch(e){t="";}}if(t!=="dark"&&t!=="light"){try{var m=document.cookie.match(/(?:^|;\s*)lk_theme=(dark|light)(?:;|$)/);t=m?m[1]:"";}catch(e){t="";}}if(t!=="dark"&&t!=="light"){try{t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}catch(e){t="light";}}var activeUrl=t==="dark"?(ba.logo_dark_url||ba.logo_light_url):ba.logo_light_url;if(activeUrl){if(r){r.setAttribute("data-has-brand-logo","1");}`)
+	b.WriteString(`;try{localStorage.setItem("lk_brand_meta",JSON.stringify(d));}catch(e){}var r=document.documentElement;var ba=(d&&d.brand_assets)||{};var ap=(d&&d.site_appearance)||{};var dt=(ap.theme_default==="dark"||ap.theme_default==="light"||ap.theme_default==="system")?ap.theme_default:"system";var sw=ap.allow_user_theme_switch!==false;var t=r?r.getAttribute("data-theme"):"";if(sw){if(t!=="dark"&&t!=="light"){try{t=localStorage.getItem("linketic-theme")||"";}catch(e){t="";}}if(t!=="dark"&&t!=="light"){try{var m=document.cookie.match(/(?:^|;\s*)lk_theme=(dark|light)(?:;|$)/);t=m?m[1]:"";}catch(e){t="";}}}else{t=dt==="system"?"":dt;}if(t!=="dark"&&t!=="light"){if(dt==="dark"||dt==="light"){t=dt;}else{try{t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}catch(e){t="light";}}}var activeUrl=t==="dark"?(ba.logo_dark_url||ba.logo_light_url):ba.logo_light_url;if(activeUrl){if(r){r.setAttribute("data-has-brand-logo","1");}`)
 	if injectHeadLinks {
 		b.WriteString(`var h=document.head;if(h){var ls=h.getElementsByTagName("link"),dup=false;for(var i=0;i<ls.length;i++){if(ls[i].rel==="preload"&&ls[i].getAttribute("as")==="image"&&ls[i].getAttribute("href")===activeUrl){dup=true;break;}}if(!dup){var pl=document.createElement("link");pl.rel="preload";pl.as="image";pl.href=activeUrl;h.appendChild(pl);}}`)
 	}

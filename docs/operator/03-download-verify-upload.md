@@ -1,7 +1,7 @@
 # 03 · 下载、验包与上传
 
-> **适用版本**：Linketic v1.5.6\
-> **前提条件**：已选定部署路线（Docker 或原生）且本地有可访问 GitHub Release 的网络  
+> **适用版本**：Linketic v1.6.0\
+> **前提条件**：已选定部署路线（Docker 或原生），且持有可访问本私有仓库的 GitHub 账号（或已提前离线留存发布包）  
 > **操作账号**：Windows 本机 + FinalShell SSH（`root` 或具 `sudo` 权限的用户）  
 > **目标机器**：Windows 电脑 → Linux 服务器  
 > **是否停机**：否  
@@ -12,18 +12,18 @@
 
 ## 1. 如何区分 Release 中的不同文件
 
-打开项目官方 Release 页面（`v1.5.6`），你会看到以下几类文件。**严禁**把 GitHub 自动生成的 `Source code (zip)` 或 `Source code (tar.gz)` 当成安装包使用——那里面没有预编译的 Go 程序和构建好的前端页面。
+登录有权限访问本项目私有仓库的 GitHub 账号，打开 Release 页面（`v1.6.0`），你会看到以下几类文件。**严禁**把 GitHub 自动生成的 `Source code (zip)` 或 `Source code (tar.gz)` 当成安装包使用——那里面没有预编译的 Go 程序和构建好的前端页面。
 
 | 文件名（以实际 Release 为准） | 用途 | 适用路线 |
 | --- | --- | --- |
-| `linketic-v1.5.6-linux-amd64.tar.gz` | **原生安装包 / 升级包**（含 4 个 Go 服务、`linketic-cli`、三端静态模板、`db/`、`product/`、`ops/`） | 无面板 Linux 原生 systemd / 从 v1.1.3 / v1.1.6 / v1.1.7 / v1.1.8 升级 |
-| `linketic-v1.5.6-docker-bundle.tar.gz` | **Docker 编排配置包**（含 `linux/`、`bt/`、`1panel/` 三套独立编排、含 `s3.conf` 的反代模板与 `docker-ctl.sh`） | 宝塔 / 1Panel / 无面板 Docker |
-| `linketic-v1.5.6-docker-images-amd64.tar.gz` | **Docker 预编译应用镜像归档**（`linux/amd64`，无需现场编译） | 无镜像仓库或内网环境导入 |
+| `linketic-v1.6.0-linux-amd64.tar.gz` | **原生安装包 / 升级包**（含 4 个 Go 服务、`linketic-cli`、三端静态模板、`db/`、`product/`、`ops/`） | 无面板 Linux 原生 systemd / 从 v1.1.3 / v1.1.6 / v1.1.7 / v1.1.8 升级 |
+| `linketic-v1.6.0-docker-bundle.tar.gz` | **Docker 编排配置包**（含 `linux/`、`bt/`、`1panel/` 三套独立编排、含 `s3.conf` 的反代模板与 `docker-ctl.sh`） | 宝塔 / 1Panel / 无面板 Docker |
+| `linketic-v1.6.0-docker-images-amd64.tar.gz` | **Docker 预编译应用镜像归档**（`linux/amd64`，无需现场编译） | 无镜像仓库或内网环境导入 |
 | `SHA256SUMS` / `SHA256SUMS.txt` | 官方校验摘要清单，用于确认文件完整未被篡改 | **所有路线必下** |
-| `Linketic-v1.5.6-operator-manual-zh.html` | 单文件离线手册（稳定 ASCII 资产名，双击浏览器直接打开） | 离线查阅 |
+| `Linketic-v1.6.0-operator-manual-zh.html` | 单文件离线手册（稳定 ASCII 资产名，双击浏览器直接打开） | 离线查阅 |
 | ~~`Source code (zip / tar.gz)`~~ | GitHub 自动生成的源码快照 | **站长安装请忽略** |
 
-> **提示**：任何“最新版本”入口都必须核对到固定版本号 `v1.5.6` 和对应的 `SHA256SUMS` 校验值。
+> **提示**：任何“最新版本”入口都必须核对到固定版本号 `v1.6.0` 和对应的 `SHA256SUMS` 校验值。
 
 ---
 
@@ -33,14 +33,14 @@
 
 1. **目标与当前画面**：在上传服务器前，严格确认下载的每个安装包在 `SHA256SUMS` 中恰好匹配 1 条且哈希逐字一致（缺条、重复、冲突或篡改都会立即报错中止）。
 2. **操作入口**：打开 Windows PowerShell，切换到你下载文件所在的目录（例如 `Downloads`）。
-3. **替换值说明**：原生路线校验 `linketic-v1.5.6-linux-amd64.tar.gz`；Docker 路线请改为双文件数组 `@("linketic-v1.5.6-docker-bundle.tar.gz", "linketic-v1.5.6-docker-images-amd64.tar.gz")`。
+3. **替换值说明**：原生路线校验 `linketic-v1.6.0-linux-amd64.tar.gz`；Docker 路线请改为双文件数组 `@("linketic-v1.6.0-docker-bundle.tar.gz", "linketic-v1.6.0-docker-images-amd64.tar.gz")`。
 4. **独立可复制命令（Docker 双文件示例；原生单文件将数组改为单元素即可）**：
 
 ```powershell
 Set-Location "$env:USERPROFILE\Downloads"
 $targets = @(
-  "linketic-v1.5.6-docker-bundle.tar.gz",
-  "linketic-v1.5.6-docker-images-amd64.tar.gz"
+  "linketic-v1.6.0-docker-bundle.tar.gz",
+  "linketic-v1.6.0-docker-images-amd64.tar.gz"
 )
 $sumLines = Get-Content -LiteralPath .\SHA256SUMS | ForEach-Object { $_.TrimEnd("`r") } | Where-Object { $_.Trim() -ne "" }
 foreach ($f in $targets) {
@@ -53,6 +53,7 @@ foreach ($f in $targets) {
 }
 ```
 
+   - **运行位置**：Windows 本机 PowerShell（下载目录）｜**成功特征**：每个文件打印 `<文件名>: OK (<64 位哈希>)`｜**失败处理**：删除问题文件重新下载，确认未误下 `Source code`｜**数据风险**：无（只读本地校验）。
    预期输出：每个目标文件均打印 `<文件名>: OK (<64 位哈希>)` 且无任何异常抛出。预计耗时：2–5 秒。
 5. **失败排查**：如果提示条数异常或哈希不一致，**严禁继续上传或执行**！删除损坏文件重新下载，确认网络未中途断开、且未误下 `Source code`。可安全重试。
 
@@ -97,30 +98,31 @@ verify_one() {
   [ "$actual" = "$expected" ] || { echo "SHA-256 不匹配：$target" >&2; return 1; }
   echo "$target: OK"
 }
-verify_one linketic-v1.5.6-linux-amd64.tar.gz
+verify_one linketic-v1.6.0-linux-amd64.tar.gz
 # Docker 双文件路线请改为依次执行：
-# verify_one linketic-v1.5.6-docker-bundle.tar.gz
-# verify_one linketic-v1.5.6-docker-images-amd64.tar.gz
+# verify_one linketic-v1.6.0-docker-bundle.tar.gz
+# verify_one linketic-v1.6.0-docker-images-amd64.tar.gz
 ```
 
+   - **运行位置**：Linux 终端 `/opt/linketic-pkg`（Docker 为 `/opt/linketic-docker` 或 `/opt/linketic-1panel`）｜**成功特征**：每个文件打印 `<文件名>: OK`｜**失败处理**：删除远端损坏文件后通过 SFTP 重新上传，严禁跳过校验｜**数据风险**：无（只读校验，不修改线上服务或数据）。
    预期输出：每个目标文件均显示 `<文件名>: OK`。预计耗时：2–5 秒。
 5. **失败排查**：如输出失败、缺失、重复或畸形行提示，删除远端问题文件后重新通过 SFTP 上传。**校验失败时绝对禁止解压或运行安装脚本。**
 
 ---
 
-## 3. 路线 B：服务器直接下载（仅限仓库处于公开状态且网络可达 GitHub 时）
+## 3. 路线 B（备选）：服务器直接下载（仅限仓库保持公开且网络可达 GitHub 时）
 
-> **私有仓库提醒**：当项目仓库转为 Private 后，匿名 `curl` 无法直接下载 GitHub Release 资产（会返回 404）；请一律改用上方**路线 A（站长本机登录 GitHub 下载 → 严格验包 → SFTP 上传）**，详见 [12 · 升级与回滚](12-upgrade-and-rollback.md)。
+> **默认推荐路线 A**：本仓库默认面向**有权限访问私有仓库的站长**，请登录 GitHub 下载后通过路线 A 上传并离线校验。当仓库转为 Private 后，服务器匿名 `curl` 会返回 404，无法用于下载 Release 资产；详见 [12 · 升级与回滚](12-upgrade-and-rollback.md)。
 
 1. **目标与当前画面**：当仓库保持公开且服务器本身能流畅访问 GitHub Release 时，跳过本地中转直接拉取并严格校验。
 2. **操作入口**：FinalShell 远端 Linux 终端（身份 `root` 或 `sudo`）。
-3. **替换值说明**：将 `<RELEASE_BASE_URL>` 替换为官方固定版本 Release 下载前缀（例如 `https://github.com/Techshrr/Linketic/releases/download/v1.5.6`）。
+3. **替换值说明**：将 `<RELEASE_BASE_URL>` 替换为官方固定版本 Release 下载前缀（例如 `https://github.com/Techshrr/Linketic/releases/download/v1.6.0`）。
 4. **独立可复制命令**：
 
 ```bash
 sudo mkdir -p /opt/linketic-pkg && cd /opt/linketic-pkg
 RELEASE_BASE="<RELEASE_BASE_URL>"
-curl -fsSL --proto '=https' --tlsv1.2 -O "${RELEASE_BASE}/linketic-v1.5.6-linux-amd64.tar.gz"
+curl -fsSL --proto '=https' --tlsv1.2 -O "${RELEASE_BASE}/linketic-v1.6.0-linux-amd64.tar.gz"
 curl -fsSL --proto '=https' --tlsv1.2 -O "${RELEASE_BASE}/SHA256SUMS"
 verify_one() {
   local target="$1" sums="SHA256SUMS" expected actual
@@ -136,10 +138,10 @@ verify_one() {
   [ "$actual" = "$expected" ] || { echo "SHA-256 不匹配：$target" >&2; return 1; }
   echo "$target: OK"
 }
-verify_one linketic-v1.5.6-linux-amd64.tar.gz
+verify_one linketic-v1.6.0-linux-amd64.tar.gz
 ```
 
-   预期输出：终端显示 `linketic-v1.5.6-linux-amd64.tar.gz: OK`。预计耗时：10–60 秒。
+   预期输出：终端显示 `linketic-v1.6.0-linux-amd64.tar.gz: OK`。预计耗时：10–60 秒。
 5. **失败排查**：
    - 下载超时：改用路线 A（Windows 下载后通过 FinalShell 上传）。
    - 提示 `No space left on device`：执行 `df -h` 检查 `/opt` 所在分区，清理无用旧包后再试。
@@ -155,7 +157,7 @@ verify_one linketic-v1.5.6-linux-amd64.tar.gz
 
 ```bash
 mkdir -p /opt/linketic-pkg/extracted
-tar -xzf /opt/linketic-pkg/linketic-v1.5.6-linux-amd64.tar.gz --no-same-owner -C /opt/linketic-pkg/extracted
+tar -xzf /opt/linketic-pkg/linketic-v1.6.0-linux-amd64.tar.gz --no-same-owner -C /opt/linketic-pkg/extracted
 ls -la /opt/linketic-pkg/extracted
 ```
 

@@ -126,31 +126,83 @@ var hanRe = regexp.MustCompile(`[\x{4e00}-\x{9fff}]`)
 
 // GeneralValue 为站点基础与登录方式的公开/非敏感字段。
 type GeneralValue struct {
-	BrandName             string `json:"brand_name"`
-	Subtitle              string `json:"subtitle"`
-	ICPNumber             string `json:"icp_number"`
-	PublicSecurityBeian   string `json:"public_security_beian"`
-	TelecomLicense        string `json:"telecom_license"`
-	SupportEmail          string `json:"support_email"`
-	AbuseEmail            string `json:"abuse_email"`
-	AllowRegistration     bool   `json:"allow_registration"`
-	AnnouncementEnabled   bool   `json:"announcement_enabled"`
-	AnnouncementText      string `json:"announcement_text"`
-	AnnouncementURL       string `json:"announcement_url"`
-	MaintenanceMode       bool   `json:"maintenance_mode"`
-	MaintenanceMessage    string `json:"maintenance_message"`
-	MinPasswordLength     int    `json:"min_password_length"`
-	ClosureCoolingDays    int    `json:"closure_cooling_days"`
-	SuperAdminIdleMinutes int    `json:"super_admin_idle_minutes"`
-	StaffIdleMinutes      int    `json:"staff_idle_minutes"`
-	StaffSessionTTLHours  int    `json:"staff_session_ttl_hours"`
-	AuthMode              string `json:"auth_mode"`
-	GoogleEnabled         bool   `json:"google_enabled"`
-	GoogleClientID        string `json:"google_client_id"`
-	EnableGoogleOneTap    bool   `json:"enable_google_onetap"`
-	GitHubEnabled         bool   `json:"github_enabled"`
-	GitHubClientID        string `json:"github_client_id"`
-	GitHubRedirectURL     string `json:"github_redirect_url"`
+	BrandName                   string   `json:"brand_name"`
+	Subtitle                    string   `json:"subtitle"`
+	ICPNumber                   string   `json:"icp_number"`
+	PublicSecurityBeian         string   `json:"public_security_beian"`
+	TelecomLicense              string   `json:"telecom_license"`
+	SupportEmail                string   `json:"support_email"`
+	AbuseEmail                  string   `json:"abuse_email"`
+	AllowRegistration           bool     `json:"allow_registration"`
+	AnnouncementEnabled         bool     `json:"announcement_enabled"`
+	AnnouncementText            string   `json:"announcement_text"`
+	AnnouncementURL             string   `json:"announcement_url"`
+	MaintenanceMode             bool     `json:"maintenance_mode"`
+	MaintenanceMessage          string   `json:"maintenance_message"`
+	MinPasswordLength           int      `json:"min_password_length"`
+	ClosureCoolingDays          int      `json:"closure_cooling_days"`
+	SuperAdminIdleMinutes       int      `json:"super_admin_idle_minutes"`
+	StaffIdleMinutes            int      `json:"staff_idle_minutes"`
+	StaffSessionTTLHours        int      `json:"staff_session_ttl_hours"`
+	AuthMode                    string   `json:"auth_mode"`
+	GoogleEnabled               bool     `json:"google_enabled"`
+	GoogleClientID              string   `json:"google_client_id"`
+	EnableGoogleOneTap          bool     `json:"enable_google_onetap"`
+	GoogleOneTapPages           []string `json:"google_onetap_pages,omitempty"`
+	GoogleOneTapPagesConfigured bool     `json:"google_onetap_pages_configured,omitempty"`
+	GitHubEnabled               bool     `json:"github_enabled"`
+	GitHubClientID              string   `json:"github_client_id"`
+	GitHubRedirectURL           string   `json:"github_redirect_url"`
+}
+
+// GoogleOneTapPageOrder 定义 Google One Tap 显示页面的固定顺序与合法枚举。
+var GoogleOneTapPageOrder = []string{"home", "login", "register"}
+
+// NormalizeGoogleOneTapPages 校验、去重并按 home, login, register 固定顺序规范化 Google One Tap 页面列表。
+func NormalizeGoogleOneTapPages(pages []string) ([]string, error) {
+	seen := make(map[string]bool, len(pages))
+	for _, raw := range pages {
+		p := strings.ToLower(strings.TrimSpace(raw))
+		switch p {
+		case "home", "login", "register":
+			seen[p] = true
+		default:
+			return nil, fmt.Errorf("Google One Tap 显示页面不支持 %q，仅支持 home、login 或 register", raw)
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for _, ordered := range GoogleOneTapPageOrder {
+		if seen[ordered] {
+			out = append(out, ordered)
+		}
+	}
+	return out, nil
+}
+
+// EffectiveGoogleOneTapPages 计算兼容旧数据的 Google One Tap 页面列表：
+// 未显式配置且 enable_google_onetap=true 时默认等效 ["home"]；显式保存 [] 时返回 []。
+func EffectiveGoogleOneTapPages(g GeneralValue) []string {
+	if g.GoogleOneTapPagesConfigured {
+		seen := make(map[string]bool, len(g.GoogleOneTapPages))
+		for _, raw := range g.GoogleOneTapPages {
+			p := strings.ToLower(strings.TrimSpace(raw))
+			switch p {
+			case "home", "login", "register":
+				seen[p] = true
+			}
+		}
+		out := make([]string, 0, len(seen))
+		for _, ordered := range GoogleOneTapPageOrder {
+			if seen[ordered] {
+				out = append(out, ordered)
+			}
+		}
+		return out
+	}
+	if g.EnableGoogleOneTap {
+		return []string{"home"}
+	}
+	return []string{}
 }
 
 // GeneralSecrets 为加密落库的 OAuth 密钥。
@@ -479,7 +531,26 @@ func (s *Service) SaveGeneral(ctx context.Context, v GeneralValue, googleSecret,
 	if v.SuperAdminIdleMinutes > v.StaffSessionTTLHours*60 {
 		return 0, time.Time{}, errors.New("超级管理员空闲离线时间不能超过员工会话最长有效期")
 	}
-	_, curSec, _, _ := s.LoadGeneral(ctx)
+	curVal, curSec, _, _ := s.LoadGeneral(ctx)
+	if v.GoogleOneTapPagesConfigured {
+		normPages, pErr := NormalizeGoogleOneTapPages(v.GoogleOneTapPages)
+		if pErr != nil {
+			return 0, time.Time{}, pErr
+		}
+		v.GoogleOneTapPages = normPages
+		v.GoogleOneTapPagesConfigured = true
+	} else if len(v.GoogleOneTapPages) > 0 {
+		normPages, pErr := NormalizeGoogleOneTapPages(v.GoogleOneTapPages)
+		if pErr != nil {
+			return 0, time.Time{}, pErr
+		}
+		v.GoogleOneTapPages = normPages
+		v.GoogleOneTapPagesConfigured = true
+	} else {
+		// 旧客户端未传 google_onetap_pages 字段时保留数据库原有配置，绝不清零。
+		v.GoogleOneTapPages = curVal.GoogleOneTapPages
+		v.GoogleOneTapPagesConfigured = curVal.GoogleOneTapPagesConfigured
+	}
 	if clearGoogle {
 		curSec.GoogleClientSecret = ""
 	} else if googleSecret != nil && strings.TrimSpace(*googleSecret) != "" {
@@ -536,6 +607,17 @@ func (s *Service) RuntimeMeta(ctx context.Context) map[string]any {
 		enabledPayMethods = []string{}
 	}
 	chrome, _, _ := s.LoadSiteChrome(ctx)
+	ap, _, _ := s.LoadSiteAppearance(ctx)
+	effectiveAllowReg := s.effectiveAllowRegistration(ctx, g)
+	effectiveOneTapPages := []string{}
+	if g.AuthMode == "live" && googleEnabled && hasGoogleCred && g.EnableGoogleOneTap {
+		for _, page := range EffectiveGoogleOneTapPages(g) {
+			if page == "register" && !effectiveAllowReg {
+				continue
+			}
+			effectiveOneTapPages = append(effectiveOneTapPages, page)
+		}
+	}
 	meta := map[string]any{
 		"region":                  s.Config.Region,
 		"version":                 version.Version,
@@ -552,18 +634,25 @@ func (s *Service) RuntimeMeta(ctx context.Context) map[string]any {
 		"pricing_badge_text":      chrome.PricingBadgeText,
 		"header_nav":              chrome.HeaderNav,
 		"footer_config":           chrome.Footer,
+		"theme_default":           ap.ThemeDefault,
+		"allow_user_theme_switch": ap.AllowUserThemeSwitch,
+		"site_appearance": map[string]any{
+			"theme_default":           ap.ThemeDefault,
+			"allow_user_theme_switch": ap.AllowUserThemeSwitch,
+		},
 		"announcement_enabled":    g.AnnouncementEnabled,
 		"announcement_text":       g.AnnouncementText,
 		"announcement_url":        g.AnnouncementURL,
 		"maintenance_mode":        g.MaintenanceMode,
 		"maintenance_message":     g.MaintenanceMessage,
 		"tickets_enabled":         ops.TicketsEnabled,
-		"allow_registration":      g.AllowRegistration,
+		"allow_registration":      effectiveAllowReg,
 		"min_password_length":     g.MinPasswordLength,
 		"auth_mode":               g.AuthMode,
 		"google_enabled":          googleEnabled,
 		"github_enabled":          githubEnabled,
-		"enable_google_onetap":    g.EnableGoogleOneTap && googleEnabled && hasGoogleCred,
+		"enable_google_onetap":    len(effectiveOneTapPages) > 0,
+		"google_onetap_pages":     effectiveOneTapPages,
 		"billing_mode":            payRT.BillingMode,
 		"billing_effective_mode":  payRT.EffectiveMode,
 		"allow_paid_checkout":     payRT.EffectiveAllowPaid,
@@ -588,10 +677,14 @@ func (s *Service) RuntimeMeta(ctx context.Context) map[string]any {
 	return meta
 }
 
+func (s *Service) effectiveAllowRegistration(ctx context.Context, g GeneralValue) bool {
+	return g.AllowRegistration && IsFlagEnabled(ctx, s.Pool, FlagPublicRegistration, true)
+}
+
 // IsRegistrationAllowed 检查当前是否允许公开新用户注册。
 func (s *Service) IsRegistrationAllowed(ctx context.Context) bool {
 	g, _, _, _ := s.LoadGeneral(ctx)
-	return g.AllowRegistration && IsFlagEnabled(ctx, s.Pool, FlagPublicRegistration, true)
+	return s.effectiveAllowRegistration(ctx, g)
 }
 
 // --- 2. Mail ---

@@ -5,6 +5,7 @@ import {
   type components,
   type ProblemDetails,
 } from "@linketic/api-client";
+import { LEGAL_FETCH_TIMEOUT_MS, LegalPolicyError, parseLegalPolicies } from "./legal";
 
 export type BootstrapData = components["schemas"]["Bootstrap"];
 export type PolicyItem = components["schemas"]["Policy"];
@@ -19,6 +20,7 @@ export type CaptchaSubmission = components["schemas"]["CaptchaSubmission"];
 
 let csrfTokenMemory: string | null = null;
 let bootstrapPromise: Promise<BootstrapData> | null = null;
+let bootstrapSeq = 0;
 
 export function setCsrfToken(token: string | null) {
   csrfTokenMemory = token;
@@ -106,51 +108,117 @@ export function formatApiError(err: unknown): string {
   return "网络异常或服务暂时不可用，请稍后重试。";
 }
 
+function isCsrfFailure(status: number, code: string | undefined): boolean {
+  if (status !== 403 && status !== 401) return false;
+  if (!code) return false;
+  const normalized = code.toLowerCase();
+  return normalized.includes("csrf");
+}
+
 function toApiError(response: Response, errorBody: unknown): ApiError {
-  if (errorBody && typeof errorBody === "object") {
-    return new ApiError(response.status, errorBody as Partial<ProblemDetails>);
+  const err =
+    errorBody && typeof errorBody === "object"
+      ? new ApiError(response.status, errorBody as Partial<ProblemDetails>)
+      : new ApiError(response.status);
+  if (isCsrfFailure(err.status, err.code)) {
+    resetCsrfCache();
   }
-  return new ApiError(response.status);
+  return err;
 }
 
 /**
  * 确保匿名或已登录会话已初始化并持有内存 CSRF token。
- * 并发调用自动合并为同一次请求。
+ * 并发调用自动合并为同一次请求（即使 csrfTokenMemory 尚为空）。
  */
 export async function ensureBootstrap(force = false): Promise<BootstrapData> {
-  if (!force && csrfTokenMemory && bootstrapPromise) {
+  if (!force && bootstrapPromise) {
     return bootstrapPromise;
   }
-  if (force || !bootstrapPromise) {
-    bootstrapPromise = (async () => {
+  const seq = ++bootstrapSeq;
+  const currentPromise = (async () => {
+    try {
       const { data, error, response } = await apiClient.GET("/auth/bootstrap");
       if (error || !data) {
-        bootstrapPromise = null;
         throw toApiError(response, error);
       }
-      setCsrfToken(data.csrf);
+      if (bootstrapSeq === seq) {
+        setCsrfToken(data.csrf);
+      }
       return data;
-    })();
-  }
-  return bootstrapPromise;
+    } catch (err) {
+      if (bootstrapSeq === seq) {
+        bootstrapPromise = null;
+      }
+      throw err;
+    }
+  })();
+  bootstrapPromise = currentPromise;
+  return currentPromise;
 }
 
 export async function ensureCsrf(): Promise<string> {
   if (csrfTokenMemory) return csrfTokenMemory;
-  const data = await ensureBootstrap(true);
+  const data = await ensureBootstrap(false);
+  if (!data?.csrf) {
+    resetCsrfCache();
+    throw new Error("未能获取有效的安全校验令牌，请稍后重试。");
+  }
   return data.csrf;
 }
 
 export function resetCsrfCache() {
+  bootstrapSeq += 1;
   csrfTokenMemory = null;
   bootstrapPromise = null;
 }
 
 /** 封装带自动 bootstrap CSRF、Idempotency-Key 与 Problem Details 解析的快捷 API */
-export async function fetchLegalPolicies(): Promise<PolicyItem[]> {
-  const { data, error, response } = await apiClient.GET("/legal");
-  if (error || !data) throw toApiError(response, error);
-  return data.items;
+export async function fetchLegalPolicies(options?: {
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}): Promise<PolicyItem[]> {
+  const timeoutMs =
+    typeof options?.timeoutMs === "number" && options.timeoutMs > 0
+      ? options.timeoutMs
+      : LEGAL_FETCH_TIMEOUT_MS;
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  const onExternalAbort = () => {
+    controller.abort();
+  };
+  if (options?.signal) {
+    if (options.signal.aborted) {
+      clearTimeout(timer);
+      controller.abort();
+    } else {
+      options.signal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+
+  try {
+    const { data, error, response } = await apiClient.GET("/legal", {
+      signal: controller.signal,
+    });
+    if (error || !data) throw toApiError(response, error);
+    return parseLegalPolicies(data.items);
+  } catch (err) {
+    if (timedOut) {
+      throw new LegalPolicyError(
+        "legal_timeout",
+        "加载协议超时，请检查网络后点击“重新加载协议”，已填写的内容将保留。",
+      );
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    options?.signal?.removeEventListener("abort", onExternalAbort);
+  }
 }
 
 export type RegisterResult = LoginResult & {

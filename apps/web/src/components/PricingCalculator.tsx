@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Alert, Button } from "@linketic/ui";
-import { resolveSafeAppOrigin } from "../lib/meta";
+import { fetchPublicMeta, readBootPublicMeta, resolveSafeAppOrigin } from "../lib/meta";
 import { getDashboardHref, useAuthSession } from "../lib/session";
 
 export interface PlanLimits {
@@ -609,9 +609,22 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
   const [savedIntent, setSavedIntent] = useState<SavedPlanIntentState | null>(null);
   const [saveError, setSaveError] = useState<SavePlanIntentError | null>(null);
   const [effectiveAppOrigin, setEffectiveAppOrigin] = useState(appOrigin);
+  const [allowRegistration, setAllowRegistration] = useState(true);
 
   useEffect(() => {
     setEffectiveAppOrigin(resolveSafeAppOrigin(appOrigin));
+    const bootMeta = readBootPublicMeta();
+    if (bootMeta && bootMeta.allow_registration === false) {
+      setAllowRegistration(false);
+    }
+    let cancelled = false;
+    void fetchPublicMeta().then((meta) => {
+      if (cancelled || !meta) return;
+      setAllowRegistration(meta.allow_registration !== false);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [appOrigin]);
 
   const { session } = useAuthSession(effectiveAppOrigin);
@@ -817,11 +830,15 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
               ) : (
                 <>
                   <a href={savedLoginHref} className="lk-btn lk-btn-primary lk-btn-sm">
-                    <span className="lk-btn-label">前往登录并确认空间</span>
+                    <span className="lk-btn-label">
+                      {allowRegistration ? "前往登录并确认空间" : "登录已有账号并确认空间"}
+                    </span>
                   </a>
-                  <a href={savedRegisterHref} className="lk-btn lk-btn-secondary lk-btn-sm">
-                    <span className="lk-btn-label">免费注册并继续</span>
-                  </a>
+                  {allowRegistration ? (
+                    <a href={savedRegisterHref} className="lk-btn lk-btn-secondary lk-btn-sm">
+                      <span className="lk-btn-label">免费注册并继续</span>
+                    </a>
+                  ) : null}
                 </>
               )}
               <Button variant="ghost" size="sm" onClick={() => setSavedIntent(null)}>
@@ -987,7 +1004,9 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
                         : plan.tier === "enterprise"
                           ? meta.ctaLabel
                           : `前往控制台选购${meta.name}`
-                      : meta.ctaLabel}
+                      : !allowRegistration && plan.tier === "free"
+                        ? "登录已有账号"
+                        : meta.ctaLabel}
                   </Button>
                 </div>
 

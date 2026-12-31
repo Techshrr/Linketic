@@ -44,6 +44,7 @@ import {
   GeneralSettingsPage,
   MailSettingsPage,
   PaymentsSettingsPage,
+  SiteAppearanceSettingsPage,
 } from "./pages/SettingsCorePages";
 import {
   DomainsSettingsPage,
@@ -693,13 +694,23 @@ const privacyRoute = createRoute({
   ),
 });
 
-// 13 大系统设置中心路由
+// 系统设置中心路由
 const settingsGeneralRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/settings/general",
   component: () => (
     <RequireStaffAuth>
       <GeneralSettingsPage />
+    </RequireStaffAuth>
+  ),
+});
+
+const settingsAppearanceRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/settings/appearance",
+  component: () => (
+    <RequireStaffAuth>
+      <SiteAppearanceSettingsPage />
     </RequireStaffAuth>
   ),
 });
@@ -899,6 +910,7 @@ const routeTree = rootRoute.addChildren([
   flagsRoute,
   privacyRoute,
   settingsGeneralRoute,
+  settingsAppearanceRoute,
   settingsSeoRoute,
   settingsStorageRoute,
   settingsDomainsRoute,

@@ -141,9 +141,9 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
     <meta name="twitter:image" content={resolvedOgImage} />
     <script type="application/ld+json" set:html={serializeJsonLd(structuredData)} />
     <style is:inline id="lk-auth-noflash">html[data-auth-hint="1"] .site-header-auth[data-auth-resolved="false"]>a{display:none!important}html[data-auth-hint="1"] .site-header-auth[data-auth-resolved="false"]::after{content:"";display:inline-block;width:168px;height:34px;border-radius:8px;border:1px solid var(--line);background:var(--surface-subtle);flex-shrink:0}</style>
-    <script is:inline>(function(){try{if(/(?:^|;\s*)lk_logged_in=1(?:;|$)/.test(document.cookie||""))document.documentElement.setAttribute("data-auth-hint","1")}catch(e){}try{var theme=null;try{var saved=localStorage.getItem("linketic-theme");if(saved==="dark"||saved==="light")theme=saved}catch(e1){}if(!theme){var m=document.cookie.match(/(?:^|;\s*)lk_theme=(light|dark)(?:;|$)/);if(m)theme=m[1]}if(!theme)theme=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.setAttribute("data-theme",theme);try{localStorage.setItem("linketic-theme",theme)}catch(e2){}var host=(window.location.hostname||"").toLowerCase().replace(/\.+$/,"");var domainPart="";if(host&&host!=="localhost"&&host.indexOf(":")===-1&&!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)){var parts=host.split(".");if(parts.length>=2){var t2=parts.slice(-2).join(".");var multi=t2==="com.cn"||t2==="net.cn"||t2==="org.cn"||t2==="gov.cn"||t2==="edu.cn"||t2==="co.uk"||t2==="org.uk"||t2==="ac.uk"||t2==="gov.uk"||t2==="co.jp"||t2==="ne.jp"||t2==="or.jp"||t2==="com.au"||t2==="net.au"||t2==="org.au"||t2==="com.hk"||t2==="com.tw"||t2==="com.sg"||t2==="co.kr"||t2==="com.br";if(multi){if(parts.length>=3)domainPart="; Domain=."+parts.slice(-3).join(".")}else{domainPart="; Domain=."+t2}}}document.cookie="lk_theme="+theme+"; Path=/; Max-Age=31536000; SameSite=Lax"+domainPart;var metaLight=document.querySelector('meta[name="theme-color"]');if(metaLight&&!metaLight.getAttribute("media"))metaLight.setAttribute("content",theme==="dark"?"#09090b":"#fafafa")}catch(e){document.documentElement.setAttribute("data-theme","light")}})()</script>
     <style is:inline id="lk-brand-noflash">html[data-has-brand-logo="1"] .lk-brand-fallback,html[data-has-brand-logo="1"] [data-footer-brand-fallback],html[data-has-brand-logo="1"] .site-header-brand .lk-brand-glyph,html[data-has-brand-logo="1"] .site-header-brand .lk-brand-wordmark{display:none!important}html[data-has-brand-logo="1"] .site-header-brand:not(:has(img.lk-brand-logo-img)){min-width:96px;min-height:24px;background-image:var(--lk-boot-logo-url);background-repeat:no-repeat;background-position:left center;background-size:contain}</style>
     <script is:inline src="/brand-assets/bootstrap.js"></script>
+    <script is:inline>(function(){try{if(/(?:^|;\s*)lk_logged_in=1(?:;|$)/.test(document.cookie||""))document.documentElement.setAttribute("data-auth-hint","1")}catch(e){}try{var normPref=function(v){return v==="light"||v==="dark"||v==="system"?v:"system"};var normMode=function(v){return v==="light"||v==="dark"?v:null};var readCookie=function(name){var re=new RegExp("(?:^|;\\s*)"+name+"=(light|dark)(?:;|$)");var m=(document.cookie||"").match(re);return m?m[1]:null};var readLS=function(key){try{return window.localStorage.getItem(key)}catch(e){return null}};var rawPolicy=null;var brand=window.__LINKETIC_BRAND__;if(brand&&typeof brand==="object"&&brand.site_appearance&&typeof brand.site_appearance==="object"){rawPolicy=brand.site_appearance}else{var cachedP=readLS("lk_site_appearance");if(cachedP){try{var parsedP=JSON.parse(cachedP);if(parsedP&&typeof parsedP==="object")rawPolicy=parsedP}catch(e1){}}}var themeDefault=rawPolicy?normPref(rawPolicy.theme_default):"system";var allowSwitch=rawPolicy&&typeof rawPolicy.allow_user_theme_switch==="boolean"?rawPolicy.allow_user_theme_switch:true;var prefersDark=Boolean(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches);var sysTheme=prefersDark?"dark":"light";var theme=null;if(!allowSwitch){theme=themeDefault==="system"?sysTheme:themeDefault}else{theme=readCookie("lk_theme_pref")||normMode(readLS("linketic-theme-pref"))||readCookie("lk_theme")||normMode(readLS("linketic-theme"))||(themeDefault==="light"||themeDefault==="dark"?themeDefault:sysTheme)}document.documentElement.setAttribute("data-theme",theme);var metaLight=document.querySelector('meta[name="theme-color"]');if(metaLight&&!metaLight.getAttribute("media"))metaLight.setAttribute("content",theme==="dark"?"#09090b":"#fafafa")}catch(e){document.documentElement.setAttribute("data-theme","light")}})()</script>
     <script is:inline>(function(){try{var clean=function(v){if(typeof v!=="string")return"";var s=v.trim();if(!s)return"";if(s.charAt(0)==="/"&&s.charAt(1)!=="/")return s;if(/^https?:\/\//i.test(s))return s;return""};var meta=window.__LINKETIC_BRAND__;if(!meta||typeof meta!=="object"){try{var cached=localStorage.getItem("lk_brand_meta");if(cached){var parsed=JSON.parse(cached);if(parsed&&typeof parsed==="object"){meta=parsed;window.__LINKETIC_BRAND__=parsed}}}catch(e1){}}else{try{localStorage.setItem("lk_brand_meta",JSON.stringify(meta))}catch(e2){}}var ba=meta&&meta.brand_assets&&typeof meta.brand_assets==="object"?meta.brand_assets:meta&&typeof meta==="object"?meta:null;if(!ba)return;var theme=document.documentElement.getAttribute("data-theme")==="dark"?"dark":"light";var lightUrl=clean(ba.logo_light_url);var darkUrl=clean(ba.logo_dark_url);var activeLogoUrl=theme==="dark"?darkUrl||lightUrl:lightUrl;var faviconUrl=clean(ba.favicon_url);var brandName=(meta&&typeof meta.brand_name==="string"&&meta.brand_name.trim())||"Linketic";window.__LK_BRAND_BOOT__={name:brandName,activeLogoUrl:activeLogoUrl,lightUrl:lightUrl,darkUrl:darkUrl};if(activeLogoUrl){document.documentElement.setAttribute("data-has-brand-logo","1");var safeCssUrl=activeLogoUrl.replace(/\\/g,"\\\\").replace(/"/g,'\\"');document.documentElement.style.setProperty("--lk-boot-logo-url",'url("'+safeCssUrl+'")')}if(faviconUrl){var iconEl=document.head.querySelector('link[rel="icon"]');if(iconEl){iconEl.setAttribute("href",faviconUrl);iconEl.removeAttribute("type")}}}catch(e){}})()</script>
   </head>
   <body class={heroOverDark ? "has-hero-stage lk-noise-overlay" : "lk-noise-overlay"}>
@@ -237,6 +237,12 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
     <script>
       import { initMotion } from "../lib/motion";
       import {
+        applyDocumentTheme,
+        normalizeSiteAppearancePolicy,
+        readResolvedThemeState,
+        writeCachedSiteAppearancePolicy,
+      } from "@linketic/ui";
+      import {
         fetchPublicMeta,
         readBootPublicMeta,
         resolveSafeAppOrigin,
@@ -254,6 +260,29 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
         subscribeAuthSession,
         type AuthSessionSnapshot,
       } from "../lib/session";
+
+      function extractSiteAppearance(meta: PublicMetaConfig) {
+        if (meta.site_appearance && typeof meta.site_appearance === "object") {
+          return normalizeSiteAppearancePolicy(meta.site_appearance);
+        }
+        if (meta.theme_default !== undefined || meta.allow_user_theme_switch !== undefined) {
+          return normalizeSiteAppearancePolicy({
+            theme_default: meta.theme_default,
+            allow_user_theme_switch: meta.allow_user_theme_switch,
+          });
+        }
+        return null;
+      }
+
+      function syncAppearanceFromMeta(meta: PublicMetaConfig): void {
+        const policy = extractSiteAppearance(meta);
+        if (!policy) return;
+        writeCachedSiteAppearancePolicy(policy);
+        const resolved = readResolvedThemeState("site", policy);
+        if (document.documentElement.getAttribute("data-theme") !== resolved.effectiveTheme) {
+          applyDocumentTheme(resolved.effectiveTheme, true);
+        }
+      }
 
       if (document.readyState === "loading") {
         document.addEventListener("DOMContentLoaded", initMotion, { once: true });
@@ -311,7 +340,12 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
             return (inner ? inner.textContent : anchor.textContent)?.trim() || "";
           };
 
-          const applySessionToCtas = ({ session }: AuthSessionSnapshot) => {
+          let lastAuthSnapshot: AuthSessionSnapshot | null = null;
+          let registrationAllowed = readBootPublicMeta()?.allow_registration !== false;
+
+          const applySessionToCtas = (snapshot: AuthSessionSnapshot) => {
+            lastAuthSnapshot = snapshot;
+            const { session } = snapshot;
             const targets = document.querySelectorAll<HTMLAnchorElement>(
               'a[data-auth-cta], a[data-app-path="/register"], a[data-app-path="/login"]',
             );
@@ -328,6 +362,10 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
                 });
               }
               const orig = origStateMap.get(anchor)!;
+              const isRegisterTarget =
+                anchor.getAttribute("data-app-path") === "/register" ||
+                /\/register(?:$|\?|#)/.test(orig.href);
+
               if (session.authenticated) {
                 anchor.setAttribute("href", dashboardHref);
                 const authedLabel = anchor.getAttribute("data-authed-label")?.trim();
@@ -337,7 +375,15 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
                     : orig.label || "进入控制台";
                 setAnchorLabel(anchor, authedLabel || fallbackLabel);
                 anchor.dataset.authSynced = "true";
-              } else if (anchor.dataset.authSynced === "true") {
+              } else if (!registrationAllowed && isRegisterTarget) {
+                anchor.setAttribute("href", `${base}/login`);
+                const closedLabel = anchor.getAttribute("data-reg-closed-label")?.trim();
+                setAnchorLabel(anchor, closedLabel || "登录已有账号");
+                anchor.dataset.authSynced = "reg_closed";
+              } else if (
+                anchor.dataset.authSynced === "true" ||
+                anchor.dataset.authSynced === "reg_closed"
+              ) {
                 if (orig.href) anchor.setAttribute("href", orig.href);
                 if (orig.label) setAnchorLabel(anchor, orig.label);
                 delete anchor.dataset.authSynced;
@@ -347,6 +393,19 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
 
           // 不注册 unload 监听，避免阻塞浏览器往返缓存（bfcache）；pagehide 清理已由 session.ts 统一托管
           subscribeAuthSession(base, applySessionToCtas);
+
+          // 联动 /api/v1/meta 注册关闭状态与站点外观策略
+          void fetchPublicMeta().then((meta) => {
+            if (!meta) return;
+            syncAppearanceFromMeta(meta);
+            const nextAllowed = meta.allow_registration !== false;
+            if (nextAllowed !== registrationAllowed) {
+              registrationAllowed = nextAllowed;
+              if (lastAuthSnapshot) {
+                applySessionToCtas(lastAuthSnapshot);
+              }
+            }
+          });
         } catch {
           // 静默降级
         }
@@ -393,7 +452,11 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
       }
 
       type BrandWindow = Window & {
-        __LINKETIC_BRAND__?: { brand_name?: string; brand_assets?: PublicBrandAssets } & PublicBrandAssets;
+        __LINKETIC_BRAND__?: {
+          brand_name?: string;
+          brand_assets?: PublicBrandAssets;
+          site_appearance?: unknown;
+        } & PublicBrandAssets;
       };
       const bootMeta = (window as BrandWindow).__LINKETIC_BRAND__;
       const bootAssetsSource: PublicBrandAssets | undefined =
@@ -421,7 +484,9 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
 
       function syncBrandCache(): void {
         try {
+          const prev = (window as BrandWindow).__LINKETIC_BRAND__;
           const snapshot = {
+            ...(prev && typeof prev === "object" ? prev : {}),
             brand_name: currentBrandName,
             brand_assets: { ...currentBrandAssets },
           };
@@ -612,15 +677,7 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
         attributes: true,
         attributeFilter: ["data-theme"],
       });
-      window.addEventListener("lk-theme-change", (ev) => {
-        const nextTheme = (ev as CustomEvent<{ theme?: unknown }>).detail?.theme;
-        if (nextTheme === "dark" || nextTheme === "light") {
-          try {
-            localStorage.setItem("linketic-theme", nextTheme);
-          } catch {
-            // 忽略禁用存储环境
-          }
-        }
+      window.addEventListener("lk-theme-change", () => {
         applyFooterBrand();
       });
 
@@ -1227,6 +1284,7 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
           // 先同步消费首屏注入的 window.__LINKETIC_META__，避免自定义页脚与备案号闪烁
           const bootPublicMeta = readBootPublicMeta();
           if (bootPublicMeta) {
+            syncAppearanceFromMeta(bootPublicMeta);
             if (typeof bootPublicMeta.brand_name === "string" && bootPublicMeta.brand_name.trim()) {
               currentBrandName = bootPublicMeta.brand_name.trim();
               upsertMeta("property", "og:site_name", currentBrandName);

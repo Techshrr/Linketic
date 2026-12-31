@@ -1,6 +1,6 @@
 # 05 · 配置参考与首次接管
 
-> **适用版本**：Linketic v1.5.6\
+> **适用版本**：Linketic v1.6.0\
 > **前提条件**：已完成全新安装并生成 `.env`  
 > **操作账号**：Linux `root`/`sudo`（环境变量与 `admin init`）+ 超级管理员（运营后台）  
 > **目标机器**：目标 Linux 服务器 + 浏览器运营后台  
@@ -82,7 +82,8 @@ openssl rand -base64 32   # 分别用于 SESSION_SECRET、FIELD_ENCRYPTION_KEY�
 | 模块 | 模式键 | 总开关（默认 `false`） | 密钥/关键键 | 后台路径 | 生效方式 |
 | --- | --- | --- | --- | --- | --- |
 | 邮件 | `MAIL_MODE`（`smtp`/`ses`/`disabled`） | `ALLOW_REAL_EMAIL` | `SMTP_*` / `SES_*` / `SNS_TOPIC_ARN_ALLOWLIST` / `SES_WEBHOOK_SECRET` | 系统设置 → 邮件服务 | 即时生效（Worker 热读取） |
-| 身份登录 | `AUTH_MODE`（`oidc`/`live`） | — | `GOOGLE_*` / `ENABLE_GOOGLE_ONETAP` / `GITHUB_*` | 系统设置 → 基础与品牌 | 即时生效（OAuth 按摘要缓存） |
+| 身份登录 | `AUTH_MODE`（`oidc`/`live`） | — | `GOOGLE_*` / `ENABLE_GOOGLE_ONETAP`（后台支持 `home`/`login`/`register` 分页面开关）/ `GITHUB_*` | 系统设置 → 基础与品牌 | 即时生效（OAuth 按摘要缓存；注册实际生效值为后台 `allow_registration` 与功能开关 `public_registration` 叠加结果） |
+| 站点外观 | —（数据库独立键 `appearance`） | — | `theme_default`（`system`/`light`/`dark`）、`allow_user_theme_switch` | 系统设置 → 站点外观 | 即时生效（官网、认证页与控制台共用；运营后台保持独立，不影响自定义 Bio 与访客下载页） |
 | 支付计费 | `BILLING_MODE`（`stripe`/`disabled`） | `ALLOW_PAID_CHECKOUT` | `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` / `STRIPE_PRICE_MAP_JSON` | 系统设置 → 支付渠道 | 即时生效 |
 | 域名证书 | `DOMAIN_MODE`（`caddy`/`cloudflare`） | `ALLOW_EXTERNAL_PUBLISH` | `CLOUDFLARE_ZONE_ID` / `CLOUDFLARE_API_TOKEN` / `CADDY_ASK_ALLOWED_CIDRS` | 系统设置 → 域名与证书 | 提供商即时；Host/CIDR 仅 env |
 | URL 威胁检测 | `THREAT_MODE`（`webrisk`/`disabled`） | — | `WEBRISK_API_KEY` / `WEBRISK_ENDPOINT_URL` | 系统设置 → 安全与风控 | 即时生效（fail-closed） |
