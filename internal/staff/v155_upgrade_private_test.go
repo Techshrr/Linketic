@@ -907,6 +907,18 @@ func TestV155DBHandlersEndToEnd(t *testing.T) {
 		}
 	}
 	svc.Config.UpgradeHelperCmd = helperScript
+	// 该用例验证模拟 helper 参数透传与 SHA 篡改拦截，避免受 CI Runner 宿主 systemd 环境（INVOCATION_ID）干扰。
+	withNativeExecProbe(t, func(helperCmd, installRoot string) nativeExecEnv {
+		return nativeExecEnv{
+			GOOS:                runtime.GOOS,
+			EUID:                0,
+			InSystemd:           false,
+			NoNewPrivs:          false,
+			HelperExists:        true,
+			HelperExecutable:    true,
+			InstallRootWritable: true,
+		}
+	})
 
 	// execute online 篡改 SHA -> 409 upgrade_input_mismatch
 	tamperReq := reqWithStaff(http.MethodPost, "/api/v1/staff/system/upgrade/execute", map[string]any{
