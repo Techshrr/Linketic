@@ -505,7 +505,12 @@ func TestV156DBUpgradeCheckAndBoundaryHandlers(t *testing.T) {
 	svc.HandleRollbackUpgrade(recRB, reqWithStaff(http.MethodPost, "/api/v1/staff/system/upgrade/rollback", map[string]any{
 		"run_id": runWithBakID.String(),
 	}, pSuper, nil))
-	if recRB.Code != http.StatusConflict || !strings.Contains(recRB.Body.String(), "helper_insufficient_privileges") || !strings.Contains(recRB.Body.String(), "sudo /opt/linketic/ops/linketicctl rollback <BACKUP_DIR>") {
+	var rbErr struct {
+		Code   string `json:"code"`
+		Detail string `json:"detail"`
+	}
+	_ = json.Unmarshal(recRB.Body.Bytes(), &rbErr)
+	if recRB.Code != http.StatusConflict || rbErr.Code != "helper_insufficient_privileges" || !strings.Contains(rbErr.Detail, "sudo /opt/linketic/ops/linketicctl rollback <BACKUP_DIR>") {
 		t.Fatalf("受限 systemd rollback 必须返 409 并指引 CLI: %d %s", recRB.Code, recRB.Body.String())
 	}
 	var afterCnt int
