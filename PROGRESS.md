@@ -1,5 +1,29 @@
 # 实施进度
 
+## 2026-12-31 · v1.6.0 私仓复核与优化：缺陷修复、站点外观跨站主题同步、认证页精修、Google One Tap 分页门控、登录冷启动拆包与 Docker 专项补测（分支 `feat/v1.6.0-private-review-optimization`，Schema `v15`）
+
+基于 `main`（`0d4c39304e51982515cf08234b7ea1f1daf0bdc7`，`v1.5.6` 发布后更新日志同步提交），`VERSION=1.6.0`，PostgreSQL `ExpectedSchema=15`（零新增数据库迁移，零新增 Go/npm 依赖；复用现有 JSONB 持久化站点外观与 One Tap 分页面配置）。
+
+- **已复现缺陷修复（工作流 1）**：
+  - 注册双门控：`effectiveAllowRegistration` 同时受 `allow_registration` 与 `public_registration` 功能开关约束；`/api/v1/meta`、注册页与后端注册接口一致阻断关闭状态（实测 `403 registration_disabled`）。
+  - 法律政策容错与恢复：新增 `apps/dashboard/src/lib/legal.ts` 与单测，统一处理协议响应异常与重试恢复（实测 `BillingPage` `503` 重试恢复 PASS）。
+  - 升级预检磁盘保护与只读总览：`internal/staff/upgrade.go` 在 `os.Mkdir` 前校验父挂载点边界；只读/不可测环境返回 `-1` / `"unknown"`，前端 `UpgradeSettingsPage.tsx` 清晰展示未知状态。
+- **后台「站点外观」与跨站主题同步（工作流 2）**：
+  - 后端新增 `KeyAppearance="appearance"` 与 `/api/v1/staff/settings/appearance`（GET/PUT/RESET + 审计），并在 `/brand-assets/bootstrap.js` 注入 `site_appearance`。
+  - 前端 `packages/ui/src/utils/theme.ts` 与 `ThemeToggle.tsx` 统一 `theme_default`（`system|light|dark`）与 `allow_user_theme_switch` 跨站策略（官网、认证页、控制台共用；运营后台独立 `linketic-admin-theme-pref`；Bio 访客页不受影响），锁定期间隐藏切换入口且不删除用户已存偏好，解锁且存在显式偏好时提供单一「恢复站点默认」（`<=639px` 窄屏缩写为「重置」，保留 `aria-label="恢复站点默认"`）。
+- **认证页视觉精修（工作流 3）**：优化登录、注册、找回密码、重置、验证及 MFA 页面舞台背景与暗色层次（淡钴蓝光晕、克制点阵、细弧线与右下青蓝微光），兼容移动端与 `forced-colors`；同步修复 `6fc9c91` 移动端 `320px/390px` 顶栏按钮右裁切与双份重置按钮。
+- **Google One Tap 分页面配置（工作流 4）**：支持 `home` / `login` / `register` 独立开关（兼容回落 `["home"]`），强制 `enable_google_onetap === true` 总开关校验、`auto_select: false`、单文档单次 `initialize`、冷却/登出抑制与异常优雅降级。
+- **`/login` 冷启动拆包与请求去重（工作流 5）**：
+  - Rolldown `codeSplitting` 与 22 处路由懒加载：`jsCount` **`8 → 5`**，原始 JS 体积 **`1,727,746 B → 557,627 B`（-67.7%）**，gzip 总体积 **`519,774 B → 171,851 B`（-66.9%）**，HTML 预加载彻底移除 `vendor-charts` / `vendor-qr` / `vendor-md` / `vendor-dnd` / `vendor-geo`。
+  - 并发去重：`apiCounts` 由 `{ "/api/v1/meta": 2, "/api/v1/auth/bootstrap": 2, "/api/v1/auth/captcha/config": 1 }` 降至 **`{ "/api/v1/meta": 1, "/api/v1/auth/bootstrap": 1, "/api/v1/auth/captcha/config": 1 }`**。
+- **README、部署文档与离线手册优化（工作流 6）**：任务导向重构 `README.md` 首屏，同步 21 份 `docs/operator/*.md`（纯 LF、`V1.6.0` / `v15`、私仓下载默认写法），增强 `scripts/build-operator-manual.mjs`（窄屏换行与锚点），补充 `help.astro` 3 条 FAQ、`product/changelog/candidate.json`（`v1.6.0` 候选）及 `THIRD-PARTY-NOTICES.md`（补记 `v1.5.6` `11/11` 与 `32/32` 实测证据）。
+- **独立验收（`qa-v160` 最终裁决：`GO`，HEAD `6fc9c91`，P0: 0 / P1: 0 / P2: 0 / 非阻断 P3: 1）**：
+  - 工程基线：`pnpm -r lint/typecheck/build`（5/5，官网 36 页）、`go vet/build`、`qa/validate.py`（251 ops）、`route_parity_check.mjs`（245/251，0 缺失）、`m0_static_audit.mjs`（0 findings，20 warnings）、TS 单测 42/42（含 `theme.test.ts` 6/6）、非 Docker 发行测试 29/29。
+  - Q1 隔离 DB 与全量 Go（PG16/Redis/Mailpit）：32/32 包 ok，**269 顶层 / 194 子测试 PASS，0 FAIL，1 SKIP**（唯一跳过为本地未缓存 ClickHouse 的 `TestConsumerRetainsOnClickHouseFailure`）；全部 5 项 v1.6.0/v1.5.6 目标测试 PASS。
+  - Q2 全量 Docker 与发行脚本补测（已加载历史镜像 `1.2.1–1.2.4`）：**79/79 PASS，0 FAIL，0 SKIP**（含此前跳过的 3 套 Docker 专项用例）。
+  - Q3/R2/R3 浏览器验收：`v153-pricing-footer`（64+3+12 PASS）、`v154-layout-footer-social`（12+40 PASS）、`/login` 冷启动去重 PASS、`qa-v160-live.mjs` 3/3 PASS（含 `403 customer_session_rejected` 与 `403 registration_disabled`）、One Tap 总开关关闭拦截 PASS（`actualCount=0, initCount=0`）、`BillingPage` 503 重试恢复 PASS；R3 认证页顶栏 **18/18 PASS**（`320px`: `maxRight=308<=308`，`390px`: `maxRight=378<=378`，`1440px`: `maxRight=1412<=1428`，`reset` 严格为 1）。保留 1 项非阻断 P3 观察：后台页面滚动时粘性顶栏轻微透底。
+  - 未验证项：`TestConsumerRetainsOnClickHouseFailure` 跳过；本地 Windows `CGO_ENABLED=0` 未跑 `-race`（留 Linux CI）；真实 Google OAuth/FedCM 线上弹窗未联调；`BillingPage` `v1→v2` 在 `staleTime=60s` 内未由窗口聚焦触发重拉；未接入真实 PID 1 systemd 虚拟机、真实宝塔/1Panel Web 面板及生产服务器。
+
 ## 2026-12-30 · v1.5.4 中文页面导语宽度优化、页脚自适应列数与品牌副标语边界、全站社交媒体链接（分支 `feat/v1.5.4-lead-width-footer-social`，Schema `v15`）
 
 基于 `main`（`d711a856b46587a43cdbae3d8bbc1e7ef5e598b6`，`v1.5.3` Tag 指向 `82a371d088bcfa41f20ecda0cf96c956c6dade64`），`VERSION=1.5.4`，PostgreSQL `ExpectedSchema=15`（零新增数据库迁移，零新增 Go/npm 依赖，锁文件、`contracts/openapi.yaml` 与 `compliance/*` 字节不变）。
