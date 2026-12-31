@@ -13,6 +13,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import {
   DEFAULT_CANDIDATE_PATH,
   DEFAULT_RELEASES_PATH,
@@ -24,7 +25,15 @@ import {
 const DEFAULT_REPO = "Techshrr/Linketic";
 const SYNC_SCRIPT = path.join(REPO_ROOT, "scripts", "sync-changelog-release.mjs");
 const RIGHTS_SCRIPT = path.join(REPO_ROOT, "scripts", "rights-inventory.py");
-const EXPECTED_RIGHTS_FILE_COUNT = 11;
+const ROOT_RIGHTS_FILES = [
+  "LICENSE",
+  "COPYRIGHT",
+  "NOTICE",
+  "THIRD-PARTY-NOTICES.md",
+  "TRADEMARK-POLICY.md",
+  "COMMERCIAL-LICENSE.md",
+];
+const OPTIONAL_SHA_ALLOWLIST = new Set(["images-manifest.json"]);
 
 function parseArgs(argv) {
   const opts = {
@@ -209,15 +218,23 @@ async function verifySha256Sums(assetsDir, expectedNames) {
     }
   }
   for (const name of listed.keys()) {
-    if (!expectedSet.has(name)) {
+    if (!expectedSet.has(name) && !OPTIONAL_SHA_ALLOWLIST.has(name)) {
       errors.push(`SHA256SUMS 包含非目标版本或未预期条目: ${name}`);
     }
   }
 
-  for (const name of expectedNames) {
+  const filesToHash = [
+    ...expectedNames,
+    ...[...listed.keys()].filter((name) => OPTIONAL_SHA_ALLOWLIST.has(name)),
+  ];
+  for (const name of filesToHash) {
     const fullPath = path.join(assetsDir, name);
     if (!fs.existsSync(fullPath)) {
-      errors.push(`缺少正式发布资产文件: ${name}`);
+      errors.push(
+        OPTIONAL_SHA_ALLOWLIST.has(name)
+          ? `SHA256SUMS 列出的可选元数据文件不存在: ${name}`
+          : `缺少正式发布资产文件: ${name}`,
+      );
       continue;
     }
     try {
@@ -235,27 +252,115 @@ async function verifySha256Sums(assetsDir, expectedNames) {
   return { ok: errors.length === 0, errors, assetsSha256: actualHashes };
 }
 
-function checkImageRightsCount(imageTag) {
+function sha256NormalizedLF(filePath) {
+  const raw = fs.readFileSync(filePath);
+  const stripped = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    if (raw[i] !== 0x0d) stripped.push(raw[i]);
+  }
+  return crypto.createHash("sha256").update(Buffer.from(stripped)).digest("hex");
+}
+
+function buildExpectedImageRightsMap() {
+  const map = new Map();
+  for (const name of ROOT_RIGHTS_FILES) {
+    const full = path.join(REPO_ROOT, name);
+    if (!fs.existsSync(full)) {
+      throw new Error(`仓库缺少权利说明源文件: ${name}`);
+    }
+    map.set(name, sha256NormalizedLF(full));
+  }
+  const compDir = path.join(REPO_ROOT, "compliance");
+  if (!fs.existsSync(compDir)) {
+    throw new Error("仓库缺少 compliance 目录");
+  }
+  const compFiles = fs
+    .readdirSync(compDir)
+    .filter((f) => f === "components.tsv" || f === "inventory.json" || /^texts-\d+\.txt$/.test(f))
+    .sort();
+  if (!compFiles.includes("components.tsv") || !compFiles.includes("inventory.json") || !compFiles.some((f) => /^texts-\d+\.txt$/.test(f))) {
+    throw new Error("仓库 compliance 目录缺少必需权利清单文件");
+  }
+  for (const name of compFiles) {
+    map.set(`compliance/${name}`, sha256NormalizedLF(path.join(compDir, name)));
+  }
+  return map;
+}
+
+function buildRightsProbeScript(rightsRoot = "/app/rights") {
+  return [
+    "set -eu",
+    `symlinks="$(find "${rightsRoot}" -type l)"`,
+    'if [ -n "$symlinks" ]; then echo "SYMLINKS_FOUND:$symlinks" >&2; exit 2; fi',
+    `find "${rightsRoot}" -type f | LC_ALL=C sort | while IFS= read -r f; do`,
+    `  rel="\${f#${rightsRoot}/}"`,
+    '  h="$(tr -d \'\\r\' < "$f" | sha256sum | awk \'{print tolower($1)}\')"',
+    '  printf \'%s  %s\\n\' "$h" "$rel"',
+    "done",
+  ].join("\n");
+}
+
+function compareImageRightsOutput(imageTag, stdout, expectedMap) {
+  const actualMap = new Map();
+  const errors = [];
+  const lines = String(stdout || "")
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((l) => l.trimEnd())
+    .filter(Boolean);
+  for (const line of lines) {
+    const m = line.match(/^([0-9a-f]{64})  (.+)$/);
+    if (!m) {
+      errors.push(`容器镜像 /app/rights 输出格式异常 (${imageTag})：${line}`);
+      continue;
+    }
+    const digest = m[1];
+    const rel = m[2];
+    if (actualMap.has(rel)) {
+      errors.push(`容器镜像 /app/rights 存在重复路径 (${imageTag})：${rel}`);
+    } else {
+      actualMap.set(rel, digest);
+    }
+  }
+
+  for (const [rel, expectedSha] of expectedMap.entries()) {
+    if (!actualMap.has(rel)) {
+      errors.push(`容器镜像 /app/rights 缺少权利文件 (${imageTag})：${rel}`);
+      continue;
+    }
+    const actualSha = actualMap.get(rel);
+    if (actualSha !== expectedSha) {
+      errors.push(
+        `容器镜像 /app/rights 文件内容 SHA-256 不匹配 (${imageTag}, ${rel})：预期 ${expectedSha}，实际 ${actualSha}`,
+      );
+    }
+  }
+  for (const rel of actualMap.keys()) {
+    if (!expectedMap.has(rel)) {
+      errors.push(`容器镜像 /app/rights 包含未预期文件 (${imageTag})：${rel}`);
+    }
+  }
+  return { ok: errors.length === 0, errors };
+}
+
+function checkImageRightsIntegrity(imageTag) {
+  let expectedMap;
+  try {
+    expectedMap = buildExpectedImageRightsMap();
+  } catch (err) {
+    return { ok: false, errors: [err instanceof Error ? err.message : String(err)] };
+  }
+
   const res = spawnSync(
     "docker",
-    ["run", "--rm", "--entrypoint", "sh", imageTag, "-c", "find /app/rights -type f | wc -l"],
+    ["run", "--rm", "--entrypoint", "sh", imageTag, "-c", buildRightsProbeScript("/app/rights")],
     { encoding: "utf8", maxBuffer: 4 * 1024 * 1024 },
   );
   if (res.status !== 0) {
     const msg = (res.stderr || res.stdout || res.error?.message || `退出码 ${res.status}`).trim();
-    return { ok: false, errors: [`校验容器镜像 /app/rights 文件数量失败 (${imageTag})：${msg}`] };
+    return { ok: false, errors: [`校验容器镜像 /app/rights 清单与 SHA-256 失败 (${imageTag})：${msg}`] };
   }
-  const rawCount = (res.stdout || "").trim();
-  const parsed = Number.parseInt(rawCount, 10);
-  if (!/^\d+$/.test(rawCount) || parsed !== EXPECTED_RIGHTS_FILE_COUNT) {
-    return {
-      ok: false,
-      errors: [
-        `容器镜像 /app/rights 文件数量异常 (${imageTag})：预期 ${EXPECTED_RIGHTS_FILE_COUNT}，实际 "${rawCount}"`,
-      ],
-    };
-  }
-  return { ok: true, errors: [] };
+  return compareImageRightsOutput(imageTag, res.stdout, expectedMap);
 }
 
 function checkRightsInventory(nativeTar, dockerBundleTar) {
@@ -342,13 +447,13 @@ async function main() {
   const archRes = runSyncCheck(archiveArgs);
   record("check-archive", archRes.ok, archRes.errors, path.basename(nativeTar));
 
-  // 4. 容器镜像内更新日志、/app/manifest.json 与 /app/rights 文件数量核验
+  // 4. 容器镜像内更新日志、/app/manifest.json 与 /app/rights 文件清单及 SHA-256 核验
   const imageArgs = [...commonSyncArgs, "--check-image", targetImage];
   if (opts.releaseJsonPath) imageArgs.push("--release-json", opts.releaseJsonPath);
   const imgRes = runSyncCheck(imageArgs);
   record("check-image", imgRes.ok, imgRes.errors, targetImage);
 
-  const imgRightsRes = checkImageRightsCount(targetImage);
+  const imgRightsRes = checkImageRightsIntegrity(targetImage);
   record("image-rights-count", imgRightsRes.ok, imgRightsRes.errors, `${targetImage}:/app/rights`);
 
   // 5. 线上部署 URL 核验（可选）
@@ -409,7 +514,16 @@ async function main() {
   process.exitCode = evidence.ok ? 0 : 1;
 }
 
-main().catch((err) => {
-  console.error(`发布产物核验异常：${err instanceof Error ? err.message : String(err)}`);
-  process.exitCode = 1;
-});
+export {
+  buildExpectedImageRightsMap,
+  buildRightsProbeScript,
+  compareImageRightsOutput,
+  verifySha256Sums,
+};
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error(`发布产物核验异常：${err instanceof Error ? err.message : String(err)}`);
+    process.exitCode = 1;
+  });
+}

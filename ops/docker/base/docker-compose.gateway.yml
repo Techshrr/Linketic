@@ -9,10 +9,6 @@ services:
       GATEWAY_MODE: tls
       GATEWAY_INTERNAL_HTTP_PORT: "8080"
       GATEWAY_INTERNAL_HTTPS_PORT: "8443"
-      APP_ORIGIN: "${APP_ORIGIN:-}"
-      S3_ENDPOINT: "${S3_ENDPOINT:-}"
-      S3_PUBLIC_ENDPOINT: "${S3_PUBLIC_ENDPOINT:-}"
-      S3_PUBLIC_HOST: "${S3_PUBLIC_HOST:-}"
     ports: !override
       - "${GATEWAY_BIND_IP:-0.0.0.0}:80:8080"
       - "${GATEWAY_BIND_IP:-0.0.0.0}:443:8443"

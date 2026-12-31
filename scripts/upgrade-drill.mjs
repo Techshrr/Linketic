@@ -314,11 +314,14 @@ if (bashBin) {
       });
     }
 
-    // 演练 1：缺失 pg_dump
+    // 演练 1：缺失 pg_dump（合法最小升级包通过预检后，仍被缺失备份工具阻断）
     {
       const s = setupScenario("case1-no-pgdump");
+      const pkgSrc = path.join(s.sDir, "pkgsrc");
+      fs.mkdirSync(pkgSrc, { recursive: true });
+      fs.writeFileSync(path.join(pkgSrc, "manifest.json"), JSON.stringify({ version: "1.1.4", target_schema_version: 8 }) + "\n", "utf8");
       const pkgPath = path.join(s.sDir, "pkg.tar.gz");
-      fs.writeFileSync(pkgPath, "not-used-without-backup", "utf8");
+      execFileSync(bashBin, ["-c", `tar -czf "${toPosix(pkgPath)}" -C "${toPosix(pkgSrc)}" .`]);
       writeRecordingPsql(s.mockBin, s.sqlLog, s.argvLog, s.pgpassLog);
       writeExecutable(s.mockBin, "pg_restore", "#!/bin/bash\nexit 0\n");
       const env = makeBaseEnv(s.mockBin, sandboxBin, s.installRoot, s.backupRoot, s.envFile, {
@@ -335,6 +338,29 @@ if (bashBin) {
         !containsCanary([res.stdout, res.stderr, fs.existsSync(s.argvLog) ? fs.readFileSync(s.argvLog, "utf8") : ""]);
       sandboxResults.push({
         name: "沙箱演练 1：缺失 pg_dump 立即阻断且零敏感标记泄漏",
+        pass,
+        exit_code: res.status,
+      });
+    }
+
+    // 演练 1b：即使缺失 pg_dump，预检仍必须拦截损坏/非法升级包
+    {
+      const s = setupScenario("case1b-no-pgdump-bad-tar");
+      const pkgPath = path.join(s.sDir, "corrupt.tar.gz");
+      fs.writeFileSync(pkgPath, "not-a-valid-tar-gz", "utf8");
+      writeRecordingPsql(s.mockBin, s.sqlLog, s.argvLog, s.pgpassLog);
+      writeExecutable(s.mockBin, "pg_restore", "#!/bin/bash\nexit 0\n");
+      const env = makeBaseEnv(s.mockBin, sandboxBin, s.installRoot, s.backupRoot, s.envFile, {
+        LINKETIC_CURRENT_VERSION: "1.1.3",
+        LINKETIC_RUN_STATE_DIR: toPosix(s.stateDir),
+      });
+      const res = runInSandbox(bashBin, ["--run-id", "00000000-0000-4000-8000-00000000001b", "--source", "upload", "--package", toPosix(pkgPath)], env);
+      const pass =
+        res.status === 1 &&
+        res.stderr.includes("升级包不是有效的 tar.gz 归档或已损坏") &&
+        !containsCanary([res.stdout, res.stderr]);
+      sandboxResults.push({
+        name: "沙箱演练 1b：缺失 pg_dump 时仍强制执行预检并拦截损坏 tar.gz",
         pass,
         exit_code: res.status,
       });
@@ -490,11 +516,14 @@ exit 0
       });
     }
 
-    // 演练 6：缺 pg_dump 提前失败落库 failed+finished_at
+    // 演练 6：缺 pg_dump 提前失败落库 failed+finished_at（合法最小升级包通过预检）
     {
       const s = setupScenario("case6-early-no-pgdump-sql");
+      const pkgSrc = path.join(s.sDir, "pkgsrc");
+      fs.mkdirSync(pkgSrc, { recursive: true });
+      fs.writeFileSync(path.join(pkgSrc, "manifest.json"), JSON.stringify({ version: "1.1.4", target_schema_version: 8 }) + "\n", "utf8");
       const pkgPath = path.join(s.sDir, "pkg.tar.gz");
-      fs.writeFileSync(pkgPath, "synthetic-pkg", "utf8");
+      execFileSync(bashBin, ["-c", `tar -czf "${toPosix(pkgPath)}" -C "${toPosix(pkgSrc)}" .`]);
       writeRecordingPsql(s.mockBin, s.sqlLog, s.argvLog, s.pgpassLog);
       writeExecutable(s.mockBin, "pg_restore", "#!/bin/bash\nexit 0\n");
       writeExecutable(s.mockBin, "systemctl", `#!/bin/bash\necho "$*" >> "${toPosix(s.svcLog)}"\nexit 0\n`);
@@ -668,7 +697,7 @@ const report = {
   sandbox_results: sandboxResults,
   passed:
     checks.every((c) => c.pass) &&
-    sandboxResults.length === 10 &&
+    sandboxResults.length === 11 &&
     sandboxResults.every((c) => c.pass) &&
     bashSyntax === "PASS",
 };

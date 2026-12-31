@@ -34,16 +34,68 @@ for (const key of ["AUTH_MODE", "THREAT_MODE", "BILLING_MODE", "DOMAIN_MODE", "M
   }
 }
 
-// 2. 密钥、Cookie 与 HTTPS Origin 检查
+// 与 internal/platform/crypto.DecodeKey 对齐：支持 64 位 hex、标准 base64 或 RawURL base64
+function decodeKey(encoded) {
+  if (encoded.length === 64 && /^[0-9a-fA-F]{64}$/.test(encoded)) {
+    return Buffer.from(encoded, "hex");
+  }
+  if (encoded.length > 0 && encoded.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+    const buf = Buffer.from(encoded, "base64");
+    if (buf.length > 0 && buf.toString("base64") === encoded) {
+      return buf;
+    }
+  }
+  if (encoded.length > 0 && /^[A-Za-z0-9_-]+$/.test(encoded)) {
+    const buf = Buffer.from(encoded, "base64url");
+    if (buf.length > 0 && buf.toString("base64url") === encoded) {
+      return buf;
+    }
+  }
+  return null;
+}
+
+function fileExistsNonEmpty(fullPath) {
+  try {
+    const st = fs.statSync(fullPath);
+    return !st.isDirectory() && st.size > 0;
+  } catch {
+    return false;
+  }
+}
+
+const approvedFlag = process.argv.includes("--approved");
+const productionApproved = approvedFlag || get("PRODUCTION_APPROVED").toLowerCase() === "true";
+
+// 2. 依赖连接、密钥、Cookie 与 HTTPS Origin 检查（与 cmd/linketic-cli/release_gate.go 对齐）
+for (const key of ["POSTGRES_DSN", "REDIS_URL"]) {
+  if (!get(key)) {
+    addBlocker(`MISSING_${key}`, "dependencies", `缺少必需依赖连接配置 ${key}`);
+  }
+}
 if (get("DEV_SECRETS_PATH")) {
   addBlocker("DEV_SECRETS_PATH_SET", "secrets", "生产环境严禁设置 DEV_SECRETS_PATH");
 }
-for (const key of ["SESSION_SECRET", "FIELD_ENCRYPTION_KEY", "ANALYTICS_DAILY_KEY"]) {
+for (const key of ["SESSION_SECRET", "ANALYTICS_DAILY_KEY"]) {
   const val = get(key);
   if (!val) {
     addBlocker(`MISSING_${key}`, "secrets", `生产环境缺少必需密钥 ${key}`);
   } else if (val.length < 32 || /changeme|example|test|dev|placeholder/i.test(val)) {
     addBlocker(`WEAK_${key}`, "secrets", `${key} 长度不足 32 或疑似弱密钥/占位值（须与 config.Validate 对齐）`);
+  }
+}
+const fieldEncKey = get("FIELD_ENCRYPTION_KEY");
+if (!fieldEncKey) {
+  addBlocker("MISSING_FIELD_ENCRYPTION_KEY", "secrets", "生产环境缺少必需密钥 FIELD_ENCRYPTION_KEY");
+} else {
+  const keyBytes = decodeKey(fieldEncKey);
+  if (!keyBytes || keyBytes.length !== 32) {
+    addBlocker(
+      "INVALID_FIELD_ENCRYPTION_KEY",
+      "secrets",
+      "FIELD_ENCRYPTION_KEY 必须解码为 32 字节（64 位 hex 或 32 字节 base64，须与 config.Validate 对齐）",
+    );
+  } else if (fieldEncKey.length < 32 || /changeme|example|test|dev|placeholder/i.test(fieldEncKey)) {
+    addBlocker("WEAK_FIELD_ENCRYPTION_KEY", "secrets", "FIELD_ENCRYPTION_KEY 长度不足 32 或疑似弱密钥/占位值");
   }
 }
 if (get("COOKIE_SECURE").toLowerCase() !== "true") {
@@ -63,25 +115,36 @@ for (const key of ["WEB_ORIGIN", "APP_ORIGIN", "STAFF_ORIGIN"]) {
     }
   }
 }
+if (!get("SHORT_HOST")) {
+  addBlocker("MISSING_SHORT_HOST", "domains", "缺少必需域名配置 SHORT_HOST");
+}
 
+const localOrTestHostRe = /\.test(\/|$|:)|127\.0\.0\.1|localhost/i;
 for (const key of ["SHORT_HOST", "FILE_HOST", "SAAS_TARGET"]) {
   const val = get(key);
-  if (val && /\.test$/i.test(val)) {
-    addBlocker(`TEST_HOST_${key}`, "domains", `${key}=${val} 仍使用 .test 占位域名`);
+  if (val && localOrTestHostRe.test(val)) {
+    addBlocker(`TEST_HOST_${key}`, "domains", `${key}=${val} 仍使用本地/测试域名`);
   }
 }
 
-// 3. 法律草案占位符检查（product/legal/*.md）
+// 3. 法律草案占位符与完整性检查（product/legal/*.md，缺失显式阻断）
 const legalDir = path.join(ROOT, "product", "legal");
 const unresolvedLegal = [];
-if (fs.existsSync(legalDir)) {
+if (!fs.existsSync(legalDir)) {
+  addBlocker("LEGAL_DIR_MISSING", "legal", "无法读取 product/legal/ 目录");
+} else {
+  let legalCount = 0;
   for (const name of fs.readdirSync(legalDir).sort()) {
     if (!name.endsWith(".md") || name === "README.md") continue;
+    legalCount += 1;
     const text = fs.readFileSync(path.join(legalDir, name), "utf8");
     const tokens = [...new Set([...text.matchAll(/\{\{([a-z0-9_]+)\}\}/gi)].map((m) => m[1]))];
     if (tokens.length > 0) {
       unresolvedLegal.push({ file: `product/legal/${name}`, tokens });
     }
+  }
+  if (legalCount < 9) {
+    addBlocker("MISSING_LEGAL_DOCS", "legal", `product/legal/ 法律文档不足 9 份（当前=${legalCount}）`);
   }
 }
 if (unresolvedLegal.length > 0) {
@@ -92,31 +155,55 @@ if (unresolvedLegal.length > 0) {
   );
 }
 
-// 4. 套餐草案批准状态检查（product/plans.json）
+// 4. 套餐草案批准状态检查（product/plans.json，缺失或非法显式阻断）
 const plansPath = path.join(ROOT, "product", "plans.json");
-if (fs.existsSync(plansPath)) {
-  const plans = JSON.parse(fs.readFileSync(plansPath, "utf8"));
-  const unpublished = plans.filter((p) => !p.published_at && !p.approved);
-  if (unpublished.length > 0) {
-    addBlocker(
-      "PLANS_DRAFT_ONLY",
-      "billing",
-      `product/plans.json 中 ${unpublished.length} 档套餐仍为未批准草案（缺少 published_at/approved），正式收款前需审批`,
-    );
+if (!fs.existsSync(plansPath)) {
+  addBlocker("PLANS_FILE_MISSING", "billing", "缺少 product/plans.json，无法校验套餐审批状态");
+} else {
+  let plans = null;
+  try {
+    plans = JSON.parse(fs.readFileSync(plansPath, "utf8"));
+  } catch {
+    plans = null;
+  }
+  if (!Array.isArray(plans) || plans.length === 0) {
+    addBlocker("PLANS_FILE_INVALID", "billing", "product/plans.json 格式无效或为空");
+  } else {
+    const unpublished = plans.filter((p) => !p?.published_at && !p?.approved);
+    if (unpublished.length > 0) {
+      addBlocker(
+        "PLANS_DRAFT_ONLY",
+        "billing",
+        `product/plans.json 中 ${unpublished.length} 档套餐仍为未批准草案（缺少 published_at/approved），正式收款前需审批`,
+      );
+    }
   }
 }
 
-// 5. 正式品牌母版资产检查
+// 5. 正式品牌母版资产检查（含 static/web 与 static-src/web）
 const brandAssets = [
+  "static/web/brand-logo.svg",
+  "static/web/logo-master.svg",
+  "static-src/web/brand-logo.svg",
+  "static-src/web/logo-master.svg",
   "apps/web/public/brand-logo.svg",
   "apps/web/public/logo-master.svg",
   "product/ui/logo-master.svg",
 ];
-if (!brandAssets.some((rel) => fs.existsSync(path.join(ROOT, rel)))) {
+if (!brandAssets.some((rel) => fileExistsNonEmpty(path.join(ROOT, rel)))) {
   addBlocker(
     "BRAND_MASTER_MISSING",
     "brand",
     "未检测到正式品牌母版 Logo 文件（当前仍使用 Linketic 临时文字标占位）",
+  );
+}
+
+// 6. 正式生产开放批准检查
+if (!productionApproved) {
+  addBlocker(
+    "PRODUCTION_NOT_APPROVED",
+    "release_flags",
+    "缺少正式生产开放批准（需设置 PRODUCTION_APPROVED=true 或传入 --approved）",
   );
 }
 

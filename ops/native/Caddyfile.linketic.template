@@ -13,12 +13,13 @@
 		respond "Not Found" 404
 	}
 
-	@api path /api/v1/* /callbacks/stripe /callbacks/ses /robots.txt /sitemap.xml /llms.txt /llms-full.txt /brand-assets/*
+	@api path /api/v1/* /callbacks/stripe /callbacks/alipay /callbacks/wechat /callbacks/ses /robots.txt /sitemap.xml /llms.txt /llms-full.txt /brand-assets/*
 	handle @api {
 		reverse_proxy 127.0.0.1:18080 {
 			header_up Host {host}
 			header_up X-Real-IP {remote_host}
 			header_up X-Forwarded-Proto {scheme}
+			header_up -CF-Connecting-IP
 		}
 	}
 
@@ -51,6 +52,7 @@
 			header_up Host {host}
 			header_up X-Real-IP {remote_host}
 			header_up X-Forwarded-Proto {scheme}
+			header_up -CF-Connecting-IP
 			@fallback status 404 502 503 504
 			handle_response @fallback {
 				root * {{INSTALL_ROOT}}/static/web
@@ -75,6 +77,7 @@
 			header_up Host {host}
 			header_up X-Real-IP {remote_host}
 			header_up X-Forwarded-Proto {scheme}
+			header_up -CF-Connecting-IP
 		}
 	}
 
@@ -107,6 +110,7 @@
 			header_up Host {host}
 			header_up X-Real-IP {remote_host}
 			header_up X-Forwarded-Proto {scheme}
+			header_up -CF-Connecting-IP
 		}
 	}
 
@@ -135,5 +139,6 @@
 		header_up Host {host}
 		header_up X-Real-IP {remote_host}
 		header_up X-Forwarded-Proto {scheme}
+		header_up -CF-Connecting-IP
 	}
 }

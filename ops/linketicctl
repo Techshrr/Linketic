@@ -46,12 +46,44 @@ escape_pgpass() {
   printf '%s' "$v"
 }
 
+load_env_file_safe() {
+  local file="$1"
+  [[ -f "$file" && -r "$file" ]] || return 0
+  local raw line key val first_ch last_ch
+  while IFS= read -r raw || [[ -n "$raw" ]]; do
+    line="${raw%$'\r'}"
+    line="${line#"${line%%[![:space:]]*}"}"
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    if [[ "$line" == export[[:space:]]* ]]; then
+      line="${line#export}"
+      line="${line#"${line%%[![:space:]]*}"}"
+    fi
+    [[ "$line" == *=* ]] || continue
+    key="${line%%=*}"
+    val="${line#*=}"
+    key="${key%"${key##*[![:space:]]}"}"
+    [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    if [[ ${#val} -ge 2 ]]; then
+      first_ch="${val:0:1}"
+      last_ch="${val: -1}"
+      if [[ "$first_ch" == "'" && "$last_ch" == "'" ]]; then
+        val="${val:1:${#val}-2}"
+      elif [[ "$first_ch" == '"' && "$last_ch" == '"' ]]; then
+        val="${val:1:${#val}-2}"
+        val="${val//\\\"/\"}"
+        val="${val//\\\$/\$}"
+        val="${val//\\\`/\`}"
+        val="${val//\\\\/\\}"
+      fi
+    fi
+    export "${key}=${val}"
+  done < "$file"
+}
+
 load_env() {
-  if [[ -f "$ENV_FILE" ]]; then
-    set -a
-    # shellcheck disable=SC1090
-    source "$ENV_FILE"
-    set +a
+  load_env_file_safe "$ENV_FILE"
+  if [[ -z "${POSTGRES_MIGRATE_DSN:-}" && -f "${ENV_FILE}.migrate" && -r "${ENV_FILE}.migrate" ]]; then
+    load_env_file_safe "${ENV_FILE}.migrate"
   fi
 }
 
@@ -285,16 +317,45 @@ cmd_backup() {
   echo "开始备份至 ${out_dir}（使用 0600 临时 PGPASSFILE，命令参数零密码）..."
   pg_dump -w --format=custom > "${out_dir}/db.dump"
   pg_restore --list "${out_dir}/db.dump" >/dev/null
-  cp -a "${INSTALL_ROOT}/bin/." "${out_dir}/bin/" 2>/dev/null || true
-  [[ -d "${INSTALL_ROOT}/product" ]] && cp -a "${INSTALL_ROOT}/product" "${out_dir}/product"
-  [[ -d "${INSTALL_ROOT}/static" ]] && cp -a "${INSTALL_ROOT}/static" "${out_dir}/static"
-  [[ -f "$ENV_FILE" ]] && install -m 0600 "$ENV_FILE" "${out_dir}/env.backup"
-  [[ -f /etc/caddy/sites-enabled/linketic.caddy ]] && cp -a /etc/caddy/sites-enabled/linketic.caddy "${out_dir}/linketic.caddy"
-  local prev_ver="unknown" db_sha
+  cp -a "${INSTALL_ROOT}/bin/." "${out_dir}/bin/"
+  local -a includes=("db.dump" "bin")
+  if [[ -d "${INSTALL_ROOT}/product" ]]; then
+    cp -a "${INSTALL_ROOT}/product" "${out_dir}/product"
+    includes+=("product")
+  fi
+  if [[ -d "${INSTALL_ROOT}/static" ]]; then
+    cp -a "${INSTALL_ROOT}/static" "${out_dir}/static"
+    includes+=("static")
+  fi
+  if [[ -d "${INSTALL_ROOT}/db" ]]; then
+    cp -a "${INSTALL_ROOT}/db" "${out_dir}/db"
+    includes+=("db")
+  fi
+  if [[ -d "${INSTALL_ROOT}/ops" ]]; then
+    cp -a "${INSTALL_ROOT}/ops" "${out_dir}/ops"
+    includes+=("ops")
+  fi
+  if [[ -f "${INSTALL_ROOT}/manifest.json" ]]; then
+    cp -a "${INSTALL_ROOT}/manifest.json" "${out_dir}/manifest.json"
+    includes+=("manifest.json")
+  fi
+  if [[ -f "$ENV_FILE" ]]; then
+    install -m 0600 "$ENV_FILE" "${out_dir}/env.backup"
+    includes+=("env.backup")
+  fi
+  if [[ -f /etc/caddy/sites-enabled/linketic.caddy ]]; then
+    cp -a /etc/caddy/sites-enabled/linketic.caddy "${out_dir}/linketic.caddy"
+    includes+=("linketic.caddy")
+  fi
+  local prev_ver="unknown" db_sha includes_json="" item
   [[ -f "${INSTALL_ROOT}/manifest.json" ]] && prev_ver="$(grep -oE '"version"[[:space:]]*:[[:space:]]*"[^"]+"' "${INSTALL_ROOT}/manifest.json" | head -n1 | cut -d'"' -f4 || echo "unknown")"
   db_sha="$(sha256sum "${out_dir}/db.dump" | awk '{print $1}')"
+  for item in "${includes[@]}"; do
+    [[ -n "$includes_json" ]] && includes_json+=","
+    includes_json+="\"${item}\""
+  done
   cat > "${out_dir}/backup-manifest.json" <<EOF
-{"created_at":"$(date -u +%Y-%m-%dT%H:%M:%SZ)","prev_version":"${prev_ver}","db_dump_sha256":"${db_sha}","schema_compatibility":"backward_compatible","includes":["db.dump","bin","product","static","env.backup"]}
+{"created_at":"$(date -u +%Y-%m-%dT%H:%M:%SZ)","prev_version":"${prev_ver}","db_dump_sha256":"${db_sha}","schema_compatibility":"backward_compatible","includes":[${includes_json}]}
 EOF
   echo "备份完成：${out_dir}"
   echo "  db.dump SHA-256: ${db_sha}"
@@ -310,9 +371,12 @@ cmd_verify_backup() {
   [[ -f "${dir}/backup-manifest.json" ]] || { echo "校验失败：缺少 backup-manifest.json" >&2; return 1; }
   [[ -f "${dir}/db.dump" ]] || { echo "校验失败：缺少 db.dump" >&2; return 1; }
   local expected actual
-  expected="$(grep -oE '"db_dump_sha256"[[:space:]]*:[[:space:]]*"[^"]+"' "${dir}/backup-manifest.json" | head -n1 | cut -d'"' -f4 || true)"
+  expected="$(grep -oE '"db_dump_sha256"[[:space:]]*:[[:space:]]*"[^"]*"' "${dir}/backup-manifest.json" | head -n1 | cut -d'"' -f4 || true)"
+  if ! is_valid_sha256_hex "$expected"; then
+    echo "校验失败：backup-manifest.json 缺少或包含非法的 db_dump_sha256（须为 64 位十六进制摘要，actual=${expected:-empty}）" >&2; return 1
+  fi
   actual="$(sha256sum "${dir}/db.dump" | awk '{print $1}')"
-  if [[ -n "$expected" && "${expected,,}" != "${actual,,}" ]]; then
+  if [[ "${expected,,}" != "${actual,,}" ]]; then
     echo "校验失败：db.dump SHA-256 不匹配（expected=${expected}, actual=${actual}）" >&2; return 1
   fi
   command -v pg_restore >/dev/null 2>&1 || { echo "错误：缺少 pg_restore 工具" >&2; return 1; }
@@ -578,9 +642,20 @@ cmd_upgrade() {
   fi
   ensure_upgrade_run_record "$run_id" "upload" "$pkg" "$sha"
   local args=(--run-id "$run_id" --source upload --package "$pkg")
-  [[ -n "$sha" ]] && args+=(--sha256 "$sha")
-  [[ -n "$expected_ver" ]] && args+=(--expected-version "$expected_ver")
-  [[ -n "$expected_arch" ]] && args+=(--expected-arch "$expected_arch")
+  if [[ "${LINKETIC_ALLOW_UNSIGNED_TEST:-0}" != "1" ]]; then
+    if [[ -z "$sha" ]]; then
+      echo "错误：upgrade 必须通过 --sha256 或 --checksum-file 提供合法 64 位十六进制摘要" >&2
+      return 1
+    fi
+    args+=(--sha256 "$sha")
+    [[ -n "$expected_ver" ]] && args+=(--expected-version "$expected_ver")
+    [[ -n "$expected_arch" ]] && args+=(--expected-arch "$expected_arch")
+    args+=(--require-sha256)
+  else
+    [[ -n "$sha" ]] && args+=(--sha256 "$sha")
+    [[ -n "$expected_ver" ]] && args+=(--expected-version "$expected_ver")
+    [[ -n "$expected_arch" ]] && args+=(--expected-arch "$expected_arch")
+  fi
   bash "$UPGRADE_SCRIPT" "${args[@]}"
 }
 
