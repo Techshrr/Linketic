@@ -1,4 +1,4 @@
-# Linketic v1.5.6 · 常见问题与故障排查手册（18 项高频故障）
+# Linketic v1.6.0 · 常见问题与故障排查手册（18 项高频故障）
 
 > 每一项均给出：**检查位置 → 正常输出 → 修复步骤 → 修复后验证**。排查时切勿把含密码的 `.env`、完整 `POSTGRES_DSN` 或用户令牌粘贴到聊天或工单中。
 
@@ -52,11 +52,11 @@
 - **修复步骤**：核对 `.env` 中 `ALLOW_REAL_EMAIL=true`（改后须重启）；检查邮箱垃圾箱及域名 SPF/DKIM/DMARC；核对出站 `587/465` 端口未被云厂商封禁；检查地址是否在退信抑制列表中。
 - **修复后验证**：在后台点「发送测试邮件」确认收到中文测试信。
 
-### 9. Google 登录/One Tap 失败或 Turnstile 验证不通过
-- **检查位置**：浏览器 Console 报错、Google Cloud OAuth 凭据页与 Cloudflare Turnstile「主机名管理」。
-- **正常输出**：Google 登录按钮与 Turnstile 正常加载并完成校验（One Tap 在无痕/主动退出后不自动弹出属于正常保护）。
+### 9. Google 登录/One Tap 失败、不弹出或 Turnstile 验证不通过
+- **检查位置**：浏览器 Console 报错、Google Cloud OAuth 凭据页、后台「基础与品牌」四态提示与 Cloudflare Turnstile「主机名管理」。
+- **正常输出**：Google 登录按钮与 Turnstile 正常加载并完成校验（One Tap 在无痕、屏蔽第三方 Cookie/FedCM、刚关闭弹窗 10 分钟冷却期内或主动退出登录后不自动弹出，属于正常保护）。
 - **修复步骤**：
-  - **Google OAuth**：在 Google 控制台「已获授权的 JavaScript 来源（Authorized JavaScript origins）」精确填入 **`https://app.<主域>`**（无末尾斜杠）；
+  - **Google OAuth 与 One Tap**：在 Google 控制台「已获授权的 JavaScript 来源（Authorized JavaScript origins）」精确填入 **`https://app.<主域>`**（无末尾斜杠）；**若开启了官网首页 One Tap 展示，还须一并添加 `https://www.<主域>`**。在后台核对是否已勾选目标页面（`home` / `login` / `register`）且注册未暂停；若 One Tap 处于冷却期，可直接使用普通 Google 登录按钮或邮箱密码登录。
   - **Cloudflare Turnstile**：在「主机名管理」中必须同时放行 **`app.<主域>`、`admin.<主域>`、`www.<主域>`** 三个子域名（仅填根域名不会自动放行独立子域）。
 - **修复后验证**：刷新对应页面重试，若第三方人机验证异常可在后台 `/settings/captcha` 一键切回「内置图形验证码」。
 
@@ -119,4 +119,6 @@
   - **备份校验、来源核对或空库检查被拒绝（A1 / B3 / R1 / R6）**：确认 Docker 路线传给 `docker-ctl.sh verify-backup` / `restore` 的是 `./backups/linketic-pg-<时间戳>.dump` **普通文件而非目录**；若报 `.meta.json` 摘要不匹配，说明归档被替换或损坏，脚本已在写入前中止，须重新核对或换用有效备份；若为无 `.meta.json` 的旧档或第三方归档，需显式传入 `--sha256 <64位哈希>`。升级 `--external-backup` 或 `restore` 默认同时核对 `mode`/`database`/`source_host`/`source_port`（`.env` 目标库无法解析时 fail-closed 中止）；若因代理别名或异机迁机导致主机/端口变化，须显式传入 `--allow-source <host:port>` 或 `ALLOW_BACKUP_SOURCE_MISMATCH=YES`（仍强制核对 `mode`/`database`/`file`/`sha256`）。内置库恢复前优先执行 `bash ./docker-ctl.sh check-empty-db`（或按路线带显式 `-f <对应yml> --env-file .env -p "${COMPOSE_PROJECT_NAME:-linketic}"` 手工核验），查询失败或返回值非 `0` 立即停止恢复；外接库恢复被拒绝属安全保护，按 [11 · 备份、恢复和迁机](11-backup-restore-migration.md) 路线 C 人工执行。
   - **网关模式不一致或 `restart` 拒绝切换（A2 / R3 / R4）**：运行中 `gateway` 容器为 `tls`（占 `80/443`）而 `.env` 中 `GATEWAY_MODE=internal` 或误传 `USE_GATEWAY=0` 时，脚本会拒绝继续以防意外断网。旧版 TLS 升级请按第 12 章先核实容器模式（`docker ps`/`docker inspect`）→ 备份 `.env`（`cp -p .env .env.bak-gw && chmod 600 .env.bak-gw`）→ 仅对齐 `GATEWAY_MODE=tls` → 运行 `bash ./docker-ctl.sh check` 确认无冲突 → 再执行 `upgrade`（脚本的窄范围自动对齐仅在运行态为 `tls` 且显式传 `USE_GATEWAY=1` 且 `.env` 为旧默认 `GATEWAY_MODE=internal` 时于备份 `.env` 后触发，其他模式不一致一律拦截）。**`restart` 绝不切换或持久化网关模式**（即使传 `ALLOW_GATEWAY_MODE_SWITCH=YES` 也会拒绝）；确需刻意切换模式时，必须使用 `ALLOW_GATEWAY_MODE_SWITCH=YES USE_GATEWAY=<0|1> bash ./docker-ctl.sh up` 或 `apply-domain` 执行受控重建（重建失败自动还原 `.env` 备份）。
   - **回退 Schema 或 TLS 探针拦截（A3 / R2）**：`rollback` 仅允许同 Schema 或已验证有方向兼容窗口（`v10 → v9`）。若提示当前数据库 Schema 低于目标镜像（如 `v9 → v10`、`v0 → v10`），`rollback` 不会运行 `init` 执行增量迁移并已在切换前拒绝，请改走 `bash ./docker-ctl.sh upgrade <目标镜像>` 完成迁移；若提示数据库 Schema 高于兼容窗口（如 `v11 → v10`、`v12 → v9`），切勿强退，先停写并按第 11 章用升级前备份人工恢复数据库；使用本地自签 CA 演练 TLS 回退时通过 `GATEWAY_PROBE_CACERT` 指定 CA 证书，绝不使用 `curl -k`。
+  - **升级概览显示磁盘「未知（待预检）」或预检报父挂载根缺失**：概览页保持严格只读（绝不自动建目录），目录未就绪或不可读时中性显示「未知（待预检）」属于正常保护；点击预检时若目标叶子目录缺失，系统会先检查预期父挂载根是否存在且可访问，父目录缺失将拒绝 `mkdir` 并直接报 `fail`（防止误写系统分区），请先确认数据盘已正确挂载或修正 `UPGRADE_DIR`。
+  - **注册入口消失或提示协议加载失败**：公开注册实际生效状态 = 后台「基础与品牌」`allow_registration` 与「功能开关」`public_registration` 叠加，请同时核对两处开关（暂停注册不影响已有账号登录与找回密码）；注册/授权页提示法律协议加载失败时，可点击原地「重新加载协议」，若协议版本变化需重新勾选确认。
 - **修复后验证**：`doctor` / `docker-ctl.sh check` 体检全部通过且 `/api/v1/meta` 返回预期版本。

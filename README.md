@@ -1,26 +1,69 @@
-# Linketic · 多租户链接与内容分发平台（当前版本 `v1.5.6`）
+# Linketic
 
-产品仅提供简体中文（`zh-CN`）。统一管理短网址与二维码、受控文件直链、轻量文本与阅后即焚、个人主页（Bio）、自定义域名、全景数据分析（3D 地球仪链路图、全球/中国区域热力图与访问状态）、品牌资产上传、真 SEO/GEO 动态直出、工单支持、个人数据自助导出与独立平台运营后台。
+用一个链接分享网址、文件、文本和个人主页。团队可以统一管理自定义域名、访问权限和统计数据。产品仅提供简体中文（`zh-CN`）。
 
-## 你现在要做什么？
+**当前目标版本 [v1.6.0](https://github.com/Techshrr/Linketic/releases/tag/v1.6.0)**（私有仓库请先登录有权限的 GitHub 账号）　·　[首次安装](docs/operator/quickstart.md)　·　[保留数据升级](docs/operator/12-upgrade-and-rollback.md)　·　[故障排查](docs/operator/troubleshooting.md)
 
-| 我的情况 | 直接点这里 | 第一条关键信息 |
-| --- | --- | --- |
-| **第一次安装** | [快速安装指南](docs/operator/quickstart.md) · [选部署路线](docs/operator/01-overview-and-server.md) | 准备 `x86_64` Linux + 5 个核心子域名（使用内置 MinIO 直传另配 `s3.<主域>`），按 `v1.5.6` 与 `SHA256SUMS` 严格校验下载（**忽略 Source code**） |
-| **已安装 Linketic（如 v1.5.5 / v1.5.4 / v1.5.3 / v1.5.2 / v1.5.1 / v1.5.0 / v1.4.0 / v1.3.3 / v1.3.2 / v1.3.1 / v1.3.0 / v1.2.7 / v1.2.6 / v1.2.5 / v1.2.4 / v1.2.3 / v1.2.2 / v1.2.1 / v1.2.0 / v1.1.9 / v1.1.8）** | [保留数据升级与回滚](docs/operator/12-upgrade-and-rollback.md) | 先核对运行版本并备份，`v1.5.5 / v1.5.4 / v1.5.3 / v1.5.2 / v1.5.1 / v1.5.0 / v1.4.0 / v1.3.3 / v1.3.2 → v1.5.6` 无新增数据库迁移（Schema 维持 `v15`，可保留数据直接平滑升级）；`v1.3.1 / v1.3.0 → v1.5.6` 自动幂等执行增量迁移 `015_refund_destination_and_idempotency.sql`（`v14 → v15`）；`v1.2.7 → v1.5.6` 自动按序执行 `014`–`015`（`v13 → v15`）；更早版本自动补齐 `009`–`015` 与 ClickHouse `002`，**严禁重跑初装或清卷** |
-| **仓库转私有（Private）前过渡** | [转私有前准备与首次过渡指南](docs/operator/12-upgrade-and-rollback.md) | **转私有前必须提前离线留存当前可回滚版本与 `v1.5.6` 的全套 5 份资产与 `SHA256SUMS`**；从旧版过渡时**避免要求旧脚本先校验新版包**，应按「站长本机验包 → 服务器 `verify_one` → 隔离目录提取已校验的新版运维工具 → **先备份旧脚本**再覆盖安装 → 用新版脚本执行 `verify-release-files` / `upgrade-local` / `linketicctl upgrade`」执行；纯离线模式须明确输入高于当前版本的目标版本号，降级走独立回滚 |
-| **已经装好** | [配置与首次接管](docs/operator/05-config-and-admin-takeover.md) · [运营后台管理](docs/operator/06-admin-operations.md) | 先运行 `admin init` 创建首位超管，再登录 `https://admin.example.com` 检查状态 |
+> [!IMPORTANT]
+> 已经有数据？先[备份并验证恢复](docs/operator/11-backup-restore-migration.md)，再按[升级与回滚](docs/operator/12-upgrade-and-rollback.md)操作。严禁重跑全新安装或删除数据卷。
 
----
+## 第一次安装
 
-## 四种独立部署路线（任选其一，互不冲突）
+1. [核对服务器](docs/operator/01-overview-and-server.md)和[域名、端口](docs/operator/02-domains-and-ports.md)。当前安装包面向 `linux/amd64`（`x86_64`）。
+2. 登录有权限的 GitHub 账号，从上方 `v1.6.0` Release 页面下载对应附件。按[下载、验包与上传](docs/operator/03-download-verify-upload.md)严格核验 `SHA256SUMS` 并上传服务器后，再执行安装命令。
+3. 从下方选一条独立路线完成部署。随后[首次接管管理员账号](docs/operator/05-config-and-admin-takeover.md)，逐项完成[上线检查](docs/operator/go-live-checklist.md)。
 
-| 已有服务器环境 | 独立图文教程 | 公网入口与证书 | 后续更新方式 | 当前验证状态 |
-| --- | --- | --- | --- | --- |
-| **宝塔面板** | [宝塔 + Docker 教程](docs/operator/deploy-baota-docker.md) | 保留现有 Nginx 与 SSL，仅绑 `127.0.0.1` | 宝塔 → Docker → 容器编排 | 编排与反代模板已校验（待真机宝塔面板复验） |
-| **1Panel 面板** | [1Panel + Docker 教程](docs/operator/deploy-1panel-docker.md) | 保留 OpenResty，仅网关接入 `1panel-network` | 1Panel → 容器 → 编排 | 编排与反代模板已校验（待真机 1Panel 面板复验） |
-| **无面板 Linux（Docker）** | [Linux + Docker Compose 教程](docs/operator/deploy-linux-docker.md) | 可选自带 Caddy HTTPS 网关或复用已有网关 | `bash ./docker-ctl.sh upgrade` | 见 `v1.1.4` Release 隔离实测证据 |
-| **无面板 Linux（原生）** | [Linux 原生 systemd 教程](docs/operator/deploy-linux-native.md) | 自动/保留 Caddy On-Demand TLS | `sudo /opt/linketic/ops/linketicctl upgrade` | 支持新装与 `v1.1.3+` 原生升级路径 |
+### 选择部署路线（任选其一，互不冲突）
+
+- **宝塔面板 + Docker**：[宝塔部署教程](docs/operator/deploy-baota-docker.md) — 保留现有 Nginx 与 SSL，仅绑 `127.0.0.1`（编排与反代模板已校验，待真机宝塔面板复验）。
+- **1Panel + Docker**：[1Panel 部署教程](docs/operator/deploy-1panel-docker.md) — 保留 OpenResty，仅网关接入 `1panel-network`（编排与反代模板已校验，待真机 1Panel 面板复验）。
+- **无面板 Linux + Docker Compose**：[Docker Compose 部署教程](docs/operator/deploy-linux-docker.md) — 可选自带 Caddy HTTPS 网关或复用已有网关；日常通过 `bash ./docker-ctl.sh` 运维。
+- **无面板 Linux 原生 + systemd**：[原生 systemd 部署教程](docs/operator/deploy-linux-native.md) — 自动/保留 Caddy On-Demand TLS；日常通过 `sudo /opt/linketic/ops/linketicctl` 运维。
+
+<details>
+<summary>下载哪些文件？（私有仓库下载、严格验包与离线留存，忽略 Source code）</summary>
+
+所有路线都要下载同一版本的 <code>SHA256SUMS</code>。GitHub 自动生成的 <code>Source code (zip/tar.gz)</code> 是源码归档，无法用作安装包。
+
+- Docker 三路线同时下载 <code>linketic-v1.6.0-docker-bundle.tar.gz</code> 和 <code>linketic-v1.6.0-docker-images-amd64.tar.gz</code>。
+- 原生部署下载 <code>linketic-v1.6.0-linux-amd64.tar.gz</code>。
+- 离线查阅手册另存 <code>Linketic-v1.6.0-operator-manual-zh.html</code>（零外链、目录导航、全文搜索、一键复制、窄屏自适应）。
+
+建议提前在受控离线介质分目录留存「当前可回滚版本」与「目标版本 <code>v1.6.0</code>」的全套正式附件与 <code>SHA256SUMS</code>。校验失败严禁解压或执行；从旧版过渡时，先在本机验包、服务器 <code>verify_one</code> 复核并隔离提取新版运维脚本（先备份旧脚本），再用新版脚本升级。
+
+</details>
+
+## 已有数据升级与回滚
+
+- `v1.5.6 → v1.6.0` **无新增数据库迁移**（PostgreSQL Schema 维持 `v15`），可保留数据平滑升级。
+- 完整历史版本迁移对照（`v1.1.3`–`v1.5.6` → `v1.6.0`）、仓库转私有过渡步骤、纯离线目标版本号规则、首次预检磁盘挂载根保护及离线回滚要求，已全部收拢至[升级与回滚](docs/operator/12-upgrade-and-rollback.md)。
+- 离线或私有仓库下载的详细步骤与 `verify_one` 单条严格校验命令见[下载、验包与上传](docs/operator/03-download-verify-upload.md)。
+
+<details>
+<summary>快速安装命令预览（完成验包后执行）</summary>
+
+- **原生路线**：
+  ```bash
+  sudo bash ops/install.sh --check && sudo bash ops/install.sh --plan && sudo bash ops/install.sh --install
+  sudo /opt/linketic/ops/linketicctl admin init
+  ```
+  原生 systemd 服务默认保持 `UPGRADE_HELPER_CMD=` 留空且 `UPGRADE_ALLOW_LIVE_EXEC=false`，真实升级与回滚由站长通过 SSH 执行 `linketicctl upgrade` / `rollback`。
+
+- **Docker 路线（无面板 Linux）**：
+  ```bash
+  docker load -i linketic-v1.6.0-docker-images-amd64.tar.gz
+  cd linux && bash ./docker-ctl.sh init-env --domain example.com && bash ./docker-ctl.sh check
+  USE_GATEWAY=1 bash ./docker-ctl.sh up && bash ./docker-ctl.sh admin-init
+  ```
+  使用内置 MinIO 文件直传时，请为 `init-env` 自动写入的 `s3.<主域>` 配好 DNS 与 HTTPS 反代。
+
+</details>
+
+## 已经在使用
+
+- **站长**：[后台操作（含站点外观、One Tap 分页与注册双开关）](docs/operator/06-admin-operations.md) · [第三方服务](docs/operator/08-third-party-integrations.md) · [常用命令](docs/operator/cheatsheet.md)
+- **使用者**：[控制台使用指南（含明暗主题偏好）](docs/operator/07-user-guide.md)
+- **开发者**：[接口契约](contracts/openapi.yaml) · [开发进度](PROGRESS.md) · [运行时配置矩阵](docs/runtime-config-matrix.md)
 
 ---
 
@@ -30,8 +73,6 @@
 | --- | --- | --- |
 | ![官网首页](docs/assets/previews/www-home-1440-light.png) | ![控制台登录](docs/assets/previews/app-login-1440-light.png) | ![运营工作台](docs/assets/previews/admin-overview-1440-light.png) |
 
----
-
 ## 系统要求
 
 - **架构与系统**：`linux/amd64`（`x86_64`），推荐 Debian 12 / 13 或 Ubuntu 22.04 / 24.04 LTS（暂不提供 ARM64 官方预编译包）。
@@ -39,38 +80,11 @@
 - **依赖环境**：Docker 路线需 Docker Engine 24+ 与 Compose v2；原生路线需 `systemd`、PostgreSQL 16、Redis 7、ClickHouse 24.12 及 S3/R2/MinIO 私有桶。
 - **公网端口**：仅开放 `80/443` 与 SSH 管理端口；数据库、`18080–18084` 等内部端口均严禁暴露公网。
 
-## 版本下载（`v1.5.6`）
-
-请在官方 Release 页面下载固定版本 `v1.5.6` 的正式发行包并核对 `SHA256SUMS`（**勿下载 GitHub 自动生成的 `Source code (zip/tar.gz)` 用于生产部署**；若仅下载部分资产，请使用 [03 · 下载、验包与上传](docs/operator/03-download-verify-upload.md) 中的严格单条匹配校验命令，或先按过渡顺序提取新版运维脚本后运行 `bash ./docker-ctl.sh verify-release-files --version 1.5.6 --dir /opt/linketic-docker`）：
-
-- `linketic-v1.5.6-linux-amd64.tar.gz`（原生安装/升级包）
-- `linketic-v1.5.6-docker-bundle.tar.gz`（Docker 三路线编排与反代模板包，扁平解压直接得 `bt/`、`linux/`、`1panel/`，含 `s3.conf` 与动态 SEO/GEO `www.conf` 模板）
-- `linketic-v1.5.6-docker-images-amd64.tar.gz`（Docker 预编译应用镜像归档，内置零 CRLF 门禁）
-- `Linketic-v1.5.6-operator-manual-zh.html`（稳定 ASCII 资产名，零外链、可搜索、一键复制、手机自适应单文件离线手册；下载全部资产后可直接执行 `sha256sum -c SHA256SUMS` 严格校验）
-- `SHA256SUMS`（官方 SHA-256 校验清单）
-
-## 快速安装
-
-- **原生路线**：
-  ```bash
-  sudo bash ops/install.sh --check && sudo bash ops/install.sh --plan && sudo bash ops/install.sh --install
-  sudo /opt/linketic/ops/linketicctl admin init
-  ```
-  > 升级与权限边界说明：原生 systemd 服务默认保持 `UPGRADE_HELPER_CMD=` 留空且 `UPGRADE_ALLOW_LIVE_EXEC=false`（不改 `root`、不关 `ProtectSystem=strict`、不授通用 `sudo`），运营后台仅开放查新、下载验包预检与流程模拟，真实升级与回滚由站长通过 SSH 执行：
-  > `sudo /opt/linketic/ops/linketicctl upgrade --package /opt/linketic-pkg/linketic-v1.5.6-linux-amd64.tar.gz --checksum-file /opt/linketic-pkg/SHA256SUMS --expected-version 1.5.6 --expected-arch linux/amd64`
-- **Docker 路线（无面板 Linux）**：
-  ```bash
-  docker load -i linketic-v1.5.6-docker-images-amd64.tar.gz
-  cd linux && bash ./docker-ctl.sh init-env --domain example.com && bash ./docker-ctl.sh check
-  USE_GATEWAY=1 bash ./docker-ctl.sh up && bash ./docker-ctl.sh admin-init
-  ```
-  > 提示：`init-env` 会自动写入 `S3_PUBLIC_HOST=s3.<主域>` 与 `S3_PUBLIC_ENDPOINT=https://s3.<主域>`，使用内置 MinIO 文件上传时请确保 DNS 与反向代理已绑定 `s3.<主域>`。离线或私库过渡升级时，须先明确选定高于当前运行版本的目标版本号（降级走独立 `rollback`），并按「本机验包 → 服务器 `verify_one` → 隔离目录提取新版 `docker-ctl.sh` → 先备份旧脚本再覆盖安装 → 运行新版 `upgrade-local`」操作：`bash ./docker-ctl.sh verify-release-files --version 1.5.6 --dir /opt/linketic-docker` 与 `bash ./docker-ctl.sh upgrade-local --version 1.5.6 --dir /opt/linketic-docker`。
-
 ## 第三方服务与安全默认
 
 **所有高风险外部动作默认安全关闭**（`ALLOW_REAL_EMAIL=false`、`ALLOW_EXTERNAL_PUBLISH=false`、`ALLOW_PAID_CHECKOUT=false`、`UPGRADE_ALLOW_LIVE_EXEC=false`）。
 
-- **已实现（待真实凭证联调）**：Google 登录、Google One Tap、GitHub 登录、SMTP、AWS SES（含 `/callbacks/ses` SNS 验签）、Cloudflare R2、S3 兼容存储、Cloudflare for SaaS 自定义域名、Caddy On-Demand TLS、Google Web Risk、ClamAV/HTTP 文件扫描、人机验证（内置图形验证码可用，Turnstile 预留）、Stripe 支付（含 `/callbacks/stripe` 验签）、**支付宝 RSA2 电脑网站支付（含 `/callbacks/alipay` 验签）**、**微信支付 v3 Native 扫码（含 `/callbacks/wechat` AEAD 解密验签）**。
+- **已实现（待真实凭证联调）**：Google 登录、Google One Tap（支持分页面配置与冷却抑制）、GitHub 登录、SMTP、AWS SES（含 `/callbacks/ses` SNS 验签）、Cloudflare R2、S3 兼容存储、Cloudflare for SaaS 自定义域名、Caddy On-Demand TLS、Google Web Risk、ClamAV/HTTP 文件扫描、人机验证（内置图形验证码可用，Turnstile 预留）、Stripe 支付（含 `/callbacks/stripe` 验签）、**支付宝 RSA2 电脑网站支付（含 `/callbacks/alipay` 验签）**、**微信支付 v3 Native 扫码（含 `/callbacks/wechat` AEAD 解密验签）**。
 - **尚未实现**：支付宝/微信支付自动退款接口尚未接入，目前仍需在对应商户后台处理退款。
 
 逐项接入步骤详见 [08 · 真实第三方服务接入](docs/operator/08-third-party-integrations.md) 与 [运行时配置矩阵](docs/runtime-config-matrix.md)。
