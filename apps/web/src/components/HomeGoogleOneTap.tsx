@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   X,
   isGoogleOneTapPageEnabled,
@@ -39,9 +40,30 @@ interface GoogleCredentialResponse {
   credential?: string;
 }
 
-interface GooglePromptMomentNotification {
+export interface GooglePromptMomentNotification {
   isDismissedMoment?: () => boolean;
   isSkippedMoment?: () => boolean;
+  getDismissedReason?: () => string;
+}
+
+/**
+ * 判定 Google One Tap moment 回调是否应作废当前事务：
+ * - credential_returned 是凭据回调前的正常关闭信号，绝不能清空活动事务；
+ * - skipped 或其他原因的 dismissed 才作废当前未消费事务。
+ */
+export function shouldClearOneTapTransaction(
+  notification: GooglePromptMomentNotification | undefined,
+): boolean {
+  if (!notification) return false;
+  if (notification.isSkippedMoment?.()) return true;
+  if (notification.isDismissedMoment?.()) {
+    const reason =
+      typeof notification.getDismissedReason === "function"
+        ? notification.getDismissedReason()
+        : "";
+    return reason !== "credential_returned";
+  }
+  return false;
 }
 
 interface GoogleGisIdApi {
@@ -214,6 +236,7 @@ export interface HomeGoogleOneTapProps {
 export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
   const [effectiveAppOrigin, setEffectiveAppOrigin] = useState(appOrigin);
   const [originReady, setOriginReady] = useState(false);
+  const [portalReady, setPortalReady] = useState(false);
   const [meta, setMeta] = useState<PublicMetaConfig | null>(null);
   const [toastHref, setToastHref] = useState<string | null>(null);
   const [toastOpen, setToastOpen] = useState(false);
@@ -221,13 +244,19 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
   const startedRef = useRef(false);
   const promptedRef = useRef(false);
   const mountedRef = useRef(true);
-  const activeTxRef = useRef<{ transaction: string; csrf: string; planIntent: string } | null>(null);
+  const activeTxRef = useRef<{
+    transaction: string;
+    csrf: string;
+    planIntent: string;
+    consumed: boolean;
+  } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
     setEffectiveAppOrigin(resolveSafeAppOrigin(appOrigin));
     setOriginReady(true);
+    setPortalReady(true);
     return () => {
       mountedRef.current = false;
       activeCredentialCallback = null;
@@ -280,6 +309,7 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
 
   const canInitOneTap = Boolean(
     originReady &&
+      portalReady &&
       base &&
       !isBlockedLocalOrigin &&
       loaded &&
@@ -406,12 +436,13 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
           return;
         }
 
-        activeTxRef.current = { transaction, csrf, planIntent };
+        const tx = { transaction, csrf, planIntent, consumed: false };
+        activeTxRef.current = tx;
         activeCredentialCallback = (resp) => {
-          if (cancelled || !mountedRef.current) return;
+          if (cancelled || !mountedRef.current || tx.consumed) return;
           const credential = typeof resp?.credential === "string" ? resp.credential.trim() : "";
-          const active = activeTxRef.current;
-          if (!credential || !active) return;
+          if (!credential || activeTxRef.current !== tx) return;
+          tx.consumed = true;
           activeTxRef.current = null;
 
           void (async () => {
@@ -422,11 +453,11 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
                 headers: {
                   "Content-Type": "application/json",
                   Accept: "application/json",
-                  "X-CSRF-Token": active.csrf,
+                  "X-CSRF-Token": tx.csrf,
                   "Idempotency-Key": generateIdempotencyKey(),
                 },
                 body: JSON.stringify({
-                  transaction: active.transaction,
+                  transaction: tx.transaction,
                   credential,
                   entry: "onetap",
                 }),
@@ -450,8 +481,8 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
                   (confirmed ? latestSession.default_workspace_slug : undefined) ??
                   result.default_workspace_slug;
                 const baseDashboard = getDashboardHref(base, targetSlug);
-                const nextUrl = active.planIntent
-                  ? `${baseDashboard}${baseDashboard.includes("?") ? "&" : "?"}plan_intent=${encodeURIComponent(active.planIntent)}`
+                const nextUrl = tx.planIntent
+                  ? `${baseDashboard}${baseDashboard.includes("?") ? "&" : "?"}plan_intent=${encodeURIComponent(tx.planIntent)}`
                   : baseDashboard;
                 showSuccessToast(nextUrl);
                 return;
@@ -464,8 +495,8 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
                   payload.challenge = result.challenge.trim();
                 }
                 const encoded = encodeBase64Url(JSON.stringify(payload));
-                const intentQuery = active.planIntent
-                  ? `?plan_intent=${encodeURIComponent(active.planIntent)}`
+                const intentQuery = tx.planIntent
+                  ? `?plan_intent=${encodeURIComponent(tx.planIntent)}`
                   : "";
                 window.location.assign(`${base}/login${intentQuery}#onetap=${encoded}`);
               }
@@ -499,9 +530,11 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
         promptedRef.current = true;
         gisId.prompt((notification) => {
           if (cancelled || !mountedRef.current) return;
-          if (notification?.isDismissedMoment?.() || notification?.isSkippedMoment?.()) {
-            // 不再因点击空白区/自动跳过/关闭写入跨子域 dismiss 自锁 Cookie
-            activeTxRef.current = null;
+          if (shouldClearOneTapTransaction(notification)) {
+            // 不再因点击空白区/自动跳过/关闭写入跨子域 dismiss 自锁 Cookie；保留 credential_returned 竞态事务
+            if (!tx.consumed && activeTxRef.current === tx) {
+              activeTxRef.current = null;
+            }
           }
         });
       } catch {
@@ -525,7 +558,11 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
     };
   }, [canInitOneTap, meta?.google_client_id, base]);
 
-  return (
+  if (!portalReady || typeof document === "undefined") {
+    return null;
+  }
+
+  return createPortal(
     <>
       <div id={ONETAP_ANCHOR_ID} className="lk-web-onetap-anchor" />
       {toastOpen && toastHref ? (
@@ -555,6 +592,7 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
           </button>
         </div>
       ) : null}
-    </>
+    </>,
+    document.body,
   );
 }

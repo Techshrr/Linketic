@@ -43,6 +43,8 @@ interface ScenarioPreset {
 }
 
 const DRAFT_STORAGE_KEY = "linketic-home-draft-v1";
+const DEFAULT_BIO_NAME = "林越 · 产品笔记";
+const DEFAULT_BIO_DESC = "整理工具评测、接口规范与公开文档，欢迎按主题查阅。";
 
 interface LocalFileMeta {
   name: string;
@@ -169,7 +171,10 @@ function readDraft(): PersistedDraft | null {
 function writeDraft(draft: PersistedDraft): void {
   if (typeof window === "undefined") return;
   try {
-    const hasValue = Boolean(draft.urlInput?.trim() || draft.aliasInput?.trim());
+    const hasBioChange =
+      (draft.bioName !== undefined && draft.bioName !== DEFAULT_BIO_NAME) ||
+      (draft.bioDesc !== undefined && draft.bioDesc !== DEFAULT_BIO_DESC);
+    const hasValue = Boolean(draft.urlInput?.trim() || draft.aliasInput?.trim() || hasBioChange);
     if (!hasValue && draft.expiry === "never") {
       window.sessionStorage.removeItem(DRAFT_STORAGE_KEY);
       return;
@@ -239,8 +244,8 @@ export function HomeComposer({
   const [burnState, setBurnState] = useState<"sealed" | "revealed" | "destroyed">("sealed");
 
   // 主页（Bio）实时联动 + 3D 倾斜手机预览
-  const [bioName, setBioName] = useState("林越 · 产品笔记");
-  const [bioDesc, setBioDesc] = useState("整理工具评测、接口规范与公开文档，欢迎按主题查阅。");
+  const [bioName, setBioName] = useState(DEFAULT_BIO_NAME);
+  const [bioDesc, setBioDesc] = useState(DEFAULT_BIO_DESC);
   const [bioPreviewTheme, setBioPreviewTheme] = useState<"light" | "dark">("light");
   const [tilt, setTilt] = useState<{ rx: number; ry: number; gx: number; gy: number }>({
     rx: 0,
@@ -545,15 +550,14 @@ export function HomeComposer({
       tab: "bio",
       apply: () => {
         setActiveTab("bio");
-        setBioName("林越 · 产品笔记");
-        setBioDesc("整理工具评测、接口规范与公开文档，欢迎按主题查阅。");
+        setBioName(DEFAULT_BIO_NAME);
+        setBioDesc(DEFAULT_BIO_DESC);
       },
     },
   ];
 
   return (
     <div className="composer-stage composer-stage-duo" data-active-tab={activeTab}>
-      <div className="composer-frame">
       <div className="composer-beam-wrap">
         <div className="composer-duo-grid">
           {/* 左栏：输入与配置工作台 */}
@@ -1156,7 +1160,6 @@ export function HomeComposer({
             ) : null}
           </aside>
         </div>
-      </div>
       </div>
 
       {/* 示例场景快捷填入（零网络请求，点击立即联动右栏） */}

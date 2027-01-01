@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronUp, Settings } from "../icons";
 import { Button } from "./Button";
 import { EmptyState, type EmptyStateKind } from "./EmptyState";
+import { TableSkeleton } from "./Skeleton";
 import { cn } from "../utils/cn";
 
 export interface DataTableColumn<T extends { id: string }> {
@@ -281,9 +282,12 @@ export function DataTable<T extends { id: string }>({
           }
         />
       ) : loading ? (
-        <div className="lk-table-loading" role="status" aria-live="polite">
-          <span className="lk-spinner" aria-hidden="true" />
-          <span>正在加载数据…</span>
+        <div role="status" aria-busy="true" aria-label="正在加载数据…">
+          <TableSkeleton
+            rows={5}
+            cols={Math.max(2, visibleColumns.length + (selectable ? 1 : 0))}
+          />
+          <span className="lk-sr-only">正在加载数据…</span>
         </div>
       ) : rows.length === 0 ? (
         <EmptyState kind={emptyKind} action={emptyAction} />

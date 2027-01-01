@@ -1075,7 +1075,8 @@ export function PromoLanding({ preset, appOrigin }: PromoLandingProps) {
     return () => window.clearInterval(timer);
   }, [promo?.active, promo?.ends_at]);
 
-  const isActive = Boolean(promo?.active && promo.status === "active");
+  const endedLocally = Boolean(promo?.ends_at && nowMs >= Date.parse(promo.ends_at));
+  const isActive = Boolean(promo?.active && promo.status === "active" && !endedLocally);
   const theme = promo?.theme || preset.theme;
   const countdown = isActive ? getCountdownParts(promo?.ends_at, nowMs) : null;
   const normalizedOrigin = effectiveAppOrigin.replace(/\/+$/, "");
@@ -1098,6 +1099,7 @@ export function PromoLanding({ preset, appOrigin }: PromoLandingProps) {
 
   const statusText = (() => {
     if (loadError) return "加载失败";
+    if (endedLocally) return "已结束";
     switch (promo?.status) {
       case "upcoming":
         return "即将开启";
@@ -1112,9 +1114,9 @@ export function PromoLanding({ preset, appOrigin }: PromoLandingProps) {
 
   const statusTone = loadError
     ? "danger"
-    : promo?.status === "active"
+    : isActive
       ? "ok"
-      : promo?.status === "upcoming"
+      : !endedLocally && promo?.status === "upcoming"
         ? "brand"
         : "neutral";
 
@@ -1174,7 +1176,7 @@ export function PromoLanding({ preset, appOrigin }: PromoLandingProps) {
             {isActive ? (
               <>
                 {countdown ? (
-                  <div className="promo-countdown-band" aria-live="polite">
+                  <div className="promo-countdown-band" aria-live="off">
                     <span className="promo-countdown-label">距本次活动结束</span>
                     <div className="promo-countdown-strip">
                       <div className="promo-cd-unit">
@@ -1271,7 +1273,7 @@ export function PromoLanding({ preset, appOrigin }: PromoLandingProps) {
                 <p className="promo-editorial-inactive-text">
                   {promo?.status === "upcoming"
                     ? `本期活动预计于 ${formatDateZh(promo.starts_at) || preset.season} 开启，届时本页面将自动展示专属限时价格。`
-                    : promo?.status === "ended"
+                    : promo?.status === "ended" || endedLocally
                       ? "本次限时活动已结束，感谢您的关注。您仍可随时以标准透明定价订阅或升级工作空间。"
                       : "当前活动暂未开启。如您有订阅或扩容计划，欢迎直接查看标准定价方案。"}
                 </p>

@@ -122,19 +122,32 @@ export function HelpSearch() {
 
   const jumpToQuestion = (target: string) => {
     setQuery("");
+    const scrollBehavior: ScrollBehavior =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+        ? "auto"
+        : "smooth";
     window.setTimeout(() => {
       const el = document.querySelector<HTMLElement>(target);
       if (!el) return;
+      el.hidden = false;
+      const section = el.closest<HTMLElement>(".docs-section");
+      if (section) section.hidden = false;
+      const emptyBox = document.getElementById("help-search-empty");
+      if (emptyBox) emptyBox.hidden = true;
       if (el.classList.contains("cream-faq-panel")) {
         const item = el.closest<HTMLElement>("[data-help-faq-item]");
         const btn = item?.querySelector<HTMLButtonElement>("button.cream-faq-trigger");
-        if (item) item.dataset.open = "true";
+        if (item) {
+          item.hidden = false;
+          item.dataset.open = "true";
+        }
         el.dataset.open = "true";
         if (btn) btn.setAttribute("aria-expanded", "true");
-        (item ?? el).scrollIntoView({ behavior: "smooth", block: "center" });
+        (item ?? el).scrollIntoView({ behavior: scrollBehavior, block: "center" });
         return;
       }
-      el.scrollIntoView({ behavior: "smooth", block: "start" });
+      el.scrollIntoView({ behavior: scrollBehavior, block: "start" });
       if (target.startsWith("#")) {
         window.history.replaceState(null, "", target);
       }

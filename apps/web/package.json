@@ -8,7 +8,8 @@
     "build": "astro build",
     "preview": "astro preview --host 127.0.0.1 --port 4321",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "lint": "node ../../scripts/frontend-lint.mjs ."
+    "lint": "node ../../scripts/frontend-lint.mjs .",
+    "test": "node --test src/lib/session.test.ts src/components/remediation.test.ts"
   },
   "dependencies": {
     "@astrojs/react": "4.4.2",

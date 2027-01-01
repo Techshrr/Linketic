@@ -924,11 +924,11 @@ function DashboardOverviewBody() {
       {/* 满宽 4 列连体 KPI 条 */}
       <KpiStripSkeleton cols={4} />
 
-      {/* 12 栅格 8:4 双栏 */}
-      <div className="lk-ps-grid-8-4">
-        {/* 左 8 列：近期资源资产（4 行） */}
-        <section className="lk-ps-card lk-ps-card-flush">
-          <div className="lk-ps-panel-head lk-ps-inline-spread">
+      {/* 开放式黄金比例双栏台账（左 8 列无框近期资源台账，右 4 列左竖线分隔配额与快捷创建） */}
+      <div className="lk-ps-dash-split">
+        {/* 左 8 列：无框近期资源台账（4 行） */}
+        <section className="lk-ps-dash-ledger">
+          <div className="lk-ps-dash-ledger-head lk-ps-inline-spread">
             <div className="lk-skeleton-stack" style={{ gap: 6, maxWidth: 280 }}>
               <Skeleton width={96} height={15} radius={5} />
               <Skeleton width={240} height={12} radius={5} />
@@ -938,9 +938,9 @@ function DashboardOverviewBody() {
               <Skeleton width={76} height={32} radius={8} />
             </div>
           </div>
-          <div className="lk-ps-resource-rows">
+          <div className="lk-ps-dash-ledger-rows">
             {[0, 1, 2, 3].map((idx) => (
-              <div key={idx} className="lk-ps-resource-row">
+              <div key={idx} className="lk-ps-dash-ledger-row">
                 <Skeleton width={32} height={32} radius={8} />
                 <div className="lk-ps-resource-main">
                   <div className="lk-ps-inline-row">
@@ -958,9 +958,9 @@ function DashboardOverviewBody() {
           </div>
         </section>
 
-        {/* 右 4 列：空间配额消耗（4 条进度条）+ 快捷创建（2×2 磁贴） */}
-        <div className="lk-ps-stack-5">
-          <section className="lk-ps-card lk-ps-card-pad">
+        {/* 右 4 列：左竖线分隔的无框配额消耗（4 条进度条）+ 快捷创建（2×2 磁贴） */}
+        <div className="lk-ps-dash-aside">
+          <section className="lk-ps-stack-4">
             <div className="lk-ps-inline-spread">
               <Skeleton width={88} height={15} radius={5} />
               <Skeleton width={56} height={13} radius={5} />
@@ -978,7 +978,7 @@ function DashboardOverviewBody() {
             </div>
           </section>
 
-          <section className="lk-ps-card lk-ps-card-pad">
+          <section className="lk-ps-dash-quick">
             <div className="lk-ps-inline-spread">
               <Skeleton width={64} height={15} radius={5} />
               <Skeleton width={84} height={12} radius={5} />
@@ -1761,8 +1761,8 @@ export interface CaptchaSkeletonProps {
 export function CaptchaSkeleton({ className }: CaptchaSkeletonProps) {
   return (
     <div className={cn("lk-captcha-row lk-captcha-skeleton", className)} aria-hidden="true">
-      <Skeleton className="lk-captcha-skeleton-input" height={40} radius={8} />
-      <Skeleton className="lk-captcha-skeleton-img" width={128} height={40} radius={8} />
+      <Skeleton className="lk-captcha-skeleton-input" height={44} radius={8} />
+      <Skeleton className="lk-captcha-skeleton-img" width={128} height={44} radius={8} />
       <Skeleton className="lk-captcha-skeleton-btn" width={64} height={32} radius={6} />
     </div>
   );
