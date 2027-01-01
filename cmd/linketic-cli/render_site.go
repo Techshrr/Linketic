@@ -110,9 +110,9 @@ var (
 		".json":        true,
 		".webmanifest": true,
 	}
-	// 拦截本地回环（localhost、*.localhost、127.0.0.0/8、0.0.0.0、::1、[ ::1 ]）与 .test 占位域名/邮箱；
+	// 拦截本地回环（localhost、*.localhost、127.0.0.0/8、127.1 简写、0.0.0.0、::1、[ ::1 ]、[::ffff:127.x.x.x]）与 .test 占位域名/邮箱；
 	// 不硬编码封禁官方正式域名 *.linketic.com（历史占位源主机通过 oldHosts 精确判定）。
-	reResidualForbidden = regexp.MustCompile(`(?i)(https?://(?:localhost|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\]|::1)(?::\d+)?|\b(?:www|app|admin)\.linketic\.test\b|\bs\.gojet\.test\b|\bf\.content\.test\b|\bcname\.edge\.test\b|https?://[a-z0-9.-]+\.test\b|@[a-z0-9.-]*\.test\b)`)
+	reResidualForbidden = regexp.MustCompile(`(?i)(https?://(?:localhost|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.localhost|127(?:\.\d{1,3}){1,3}|0\.0\.0\.0|\[::1\]|::1|\[::ffff:127(?:\.\d{1,3}){3}\]|::ffff:127(?:\.\d{1,3}){3})(?::\d+)?|\b(?:www|app|admin|api|s|f|cname)\.linketic\.test\b|\blinketic\.test\b|\bs\.gojet\.test\b|\bf\.content\.test\b|\bcname\.edge\.test\b|https?://[a-z0-9.-]+\.test\b|@[a-z0-9.-]*\.test\b|\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\.test\b)`)
 	reRelativeAppHref   = regexp.MustCompile(`href="/(register|login|forgot-password|reset-password|verify-email|tickets)([/?#"'])`)
 )
 
@@ -452,8 +452,11 @@ func validatePureHost(key, raw string, allowTest bool) error {
 		if domainx.IsLocalOrTestHost(h) {
 			return fmt.Errorf("%s 禁止使用本地、回环或 .test 域名: %q", key, h)
 		}
-		if ip := net.ParseIP(h); ip != nil && (ip.IsLoopback() || ip.IsUnspecified()) {
-			return fmt.Errorf("%s 禁止使用回环或未指定地址: %q", key, h)
+		if net.ParseIP(h) != nil {
+			return fmt.Errorf("%s 禁止使用纯 IP 地址，请填写公网域名: %q", key, h)
+		}
+		if !strings.Contains(h, ".") {
+			return fmt.Errorf("%s 禁止使用单标签主机名，请填写完整域名: %q", key, h)
 		}
 	}
 	return nil
@@ -471,10 +474,22 @@ func validateSiteState(st renderedState, allowTest bool) error {
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return fmt.Errorf("%s 格式无效: %q", k, v)
 		}
+		if u.User != nil {
+			return fmt.Errorf("%s 不允许包含认证信息: %q", k, v)
+		}
+		if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+			return fmt.Errorf("%s 必须为纯 Origin（不含路径、查询参数或片段）: %q", k, v)
+		}
 		if !allowTest {
-			h := strings.ToLower(u.Hostname())
+			h := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
 			if domainx.IsLocalOrTestHost(h) {
 				return fmt.Errorf("%s 禁止使用本地、回环或 .test 域名: %q（本地预览请显式传 --allow-test-hosts）", k, v)
+			}
+			if net.ParseIP(h) != nil {
+				return fmt.Errorf("%s 禁止使用纯 IP 地址: %q", k, v)
+			}
+			if !strings.Contains(h, ".") {
+				return fmt.Errorf("%s 禁止使用单标签主机名: %q", k, v)
 			}
 		}
 	}
@@ -519,9 +534,11 @@ func isAlphaNumByte(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
 }
 
-// replaceHostToken 仅在 URL/主机边界处替换纯主机名，防止将 Apex 根域作为无界子串误替正文单词、邮箱地址或无关域名。
+// replaceHostToken 仅在 URL/主机边界处（大小写不敏感）替换纯主机名，防止将 Apex 根域作为无界子串误替正文单词、URL 路径段（/brand.com）、邮箱地址或无关域名。
 func replaceHostToken(content, oldHost, token string) (string, bool) {
-	if !strings.Contains(content, oldHost) {
+	lowerContent := strings.ToLower(content)
+	lowerOld := strings.ToLower(oldHost)
+	if !strings.Contains(lowerContent, lowerOld) {
 		return content, false
 	}
 	var b strings.Builder
@@ -529,9 +546,9 @@ func replaceHostToken(content, oldHost, token string) (string, bool) {
 	i := 0
 	replaced := false
 	n := len(content)
-	m := len(oldHost)
+	m := len(lowerOld)
 	for i < n {
-		idx := strings.Index(content[i:], oldHost)
+		idx := strings.Index(lowerContent[i:], lowerOld)
 		if idx < 0 {
 			b.WriteString(content[i:])
 			break
@@ -544,6 +561,11 @@ func replaceHostToken(content, oldHost, token string) (string, bool) {
 			prev := content[pos-1]
 			if isHostWordByte(prev) || prev == '@' {
 				okBefore = false
+			} else if prev == '/' {
+				// 仅允许协议双斜杠 "//host"，拒绝替换路径段 "/brand.com"
+				if pos < 2 || content[pos-2] != '/' {
+					okBefore = false
+				}
 			} else if prev == '.' && pos >= 2 && isAlphaNumByte(content[pos-2]) {
 				// 跳过如 foo.<oldHost> 的子域后缀误替换，但允许 ".<oldHost>" 字符串字面量
 				okBefore = false
@@ -574,6 +596,52 @@ func replaceHostToken(content, oldHost, token string) (string, bool) {
 	return b.String(), true
 }
 
+// replaceOriginToken 对含 "://" 的 Origin/URL 前缀执行大小写不敏感且带主机结束边界的替换，防止 https://a.com 误替 https://a.com.evil.com。
+func replaceOriginToken(content, oldOrigin, token string) (string, bool) {
+	lowerContent := strings.ToLower(content)
+	lowerOld := strings.ToLower(oldOrigin)
+	if !strings.Contains(lowerContent, lowerOld) {
+		return content, false
+	}
+	var b strings.Builder
+	b.Grow(len(content))
+	i := 0
+	replaced := false
+	n := len(content)
+	m := len(lowerOld)
+	for i < n {
+		idx := strings.Index(lowerContent[i:], lowerOld)
+		if idx < 0 {
+			b.WriteString(content[i:])
+			break
+		}
+		pos := i + idx
+		end := pos + m
+		okAfter := true
+		if end < n {
+			next := content[end]
+			if isHostWordByte(next) || next == '@' {
+				okAfter = false
+			} else if next == '.' && end+1 < n && isAlphaNumByte(content[end+1]) {
+				okAfter = false
+			}
+		}
+		if okAfter {
+			b.WriteString(content[i:pos])
+			b.WriteString(token)
+			replaced = true
+			i = end
+		} else {
+			b.WriteString(content[i : pos+1])
+			i = pos + 1
+		}
+	}
+	if !replaced {
+		return content, false
+	}
+	return b.String(), true
+}
+
 func applyReplacements(content string, pairs [][2]string) string {
 	// 使用占位符两阶段替换，避免 A->B 后再被 B->C 链式误替换
 	type tokenPair struct {
@@ -583,13 +651,12 @@ func applyReplacements(content string, pairs [][2]string) string {
 	var tokens []tokenPair
 	out := content
 	for i, p := range pairs {
-		if !strings.Contains(out, p[0]) {
-			continue
-		}
 		tok := fmt.Sprintf("__LK_RENDER_TOK_%d__", i)
 		if strings.Contains(p[0], "://") {
-			out = strings.ReplaceAll(out, p[0], tok)
-			tokens = append(tokens, tokenPair{token: tok, newV: p[1]})
+			if next, changed := replaceOriginToken(out, p[0], tok); changed {
+				out = next
+				tokens = append(tokens, tokenPair{token: tok, newV: p[1]})
+			}
 		} else if next, changed := replaceHostToken(out, p[0], tok); changed {
 			out = next
 			tokens = append(tokens, tokenPair{token: tok, newV: p[1]})
@@ -679,10 +746,10 @@ func isInDataExampleTag(line string, start, end int) bool {
 	return false
 }
 
-var reTanstackOriginFallback = regexp.MustCompile("(?i)window\\.origin\\s*!==?\\s*['\"`]null['\"`]\\s*\\?\\s*window\\.origin\\s*:\\s*['\"`]http://localhost['\"`]")
+var reTanstackPrefix = regexp.MustCompile("(?i)window\\.origin\\s*!==?\\s*(['\"`])null(['\"`])\\s*\\?\\s*window\\.origin\\s*:\\s*(['\"`])$")
 
 // isAllowedVendorLocalhostFallback 仅放行文件名以 vendor- 开头的 .js/.mjs 分包中
-// @tanstack/router-core 的裸无端口无路径 http://localhost origin 回退字面量。
+// 紧邻 start 锚定的 @tanstack/router-core 裸无端口无路径 http://localhost origin 回退字面量（校验引号成对匹配）。
 func isAllowedVendorLocalhostFallback(baseName, ext, line string, start, end int) bool {
 	if (ext != ".js" && ext != ".mjs") || !strings.HasPrefix(strings.ToLower(baseName), "vendor-") {
 		return false
@@ -691,23 +758,25 @@ func isAllowedVendorLocalhostFallback(baseName, ext, line string, start, end int
 	if !strings.EqualFold(matched, "http://localhost") {
 		return false
 	}
-	// 末尾紧跟 ':'、'/' 或域字符（如 http://localhost:5173、http://localhost/foo、http://localhost.local）均严格拦截
-	if end < len(line) {
-		next := line[end]
-		if next == ':' || next == '/' || isHostWordByte(next) || next == '.' {
-			return false
-		}
+	if start == 0 || end >= len(line) {
+		return false
+	}
+	openQ := line[start-1]
+	closeQ := line[end]
+	if (openQ != '\'' && openQ != '"' && openQ != '`') || openQ != closeQ {
+		return false
 	}
 	ctxStart := start - 160
 	if ctxStart < 0 {
 		ctxStart = 0
 	}
-	ctxEnd := end + 40
-	if ctxEnd > len(line) {
-		ctxEnd = len(line)
+	prefix := line[ctxStart:start]
+	m := reTanstackPrefix.FindStringSubmatch(prefix)
+	if len(m) != 4 {
+		return false
 	}
-	snippet := line[ctxStart:ctxEnd]
-	return reTanstackOriginFallback.MatchString(snippet)
+	// 严格校验 "null" 两侧引号成对匹配，且末尾引号与 http://localhost 两侧引号一致
+	return m[1] == m[2] && m[3] == string(openQ)
 }
 
 func scanResiduals(baseRoot string, scanRoots []string, oldHosts []string) []string {
@@ -740,13 +809,20 @@ func scanResiduals(baseRoot string, scanRoots []string, oldHosts []string) []str
 			lines := strings.Split(string(raw), "\n")
 			for idx, line := range lines {
 				for _, loc := range reResidualForbidden.FindAllStringIndex(line, -1) {
+					matched := line[loc[0]:loc[1]]
+					// 放行 JS/MJS 中正则/对象方法调用如 obj.prop.test(x)，不误伤正常脚本代码
+					if (ext == ".js" || ext == ".mjs") && strings.HasSuffix(strings.ToLower(matched), ".test") && !strings.Contains(matched, "://") && !strings.Contains(matched, "@") {
+						if loc[1] < len(line) && line[loc[1]] == '(' {
+							continue
+						}
+					}
 					if isInDataExampleTag(line, loc[0], loc[1]) {
 						continue
 					}
 					if isAllowedVendorLocalhostFallback(base, ext, line, loc[0], loc[1]) {
 						continue
 					}
-					hits = append(hits, fmt.Sprintf("%s:%d -> %s", rel, idx+1, line[loc[0]:loc[1]]))
+					hits = append(hits, fmt.Sprintf("%s:%d -> %s", rel, idx+1, matched))
 					if len(hits) >= 50 {
 						return errors.New("stop")
 					}

@@ -315,9 +315,19 @@ func (s *Service) HandleCreateUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, _ = s.Pool.Exec(r.Context(), `
+	if _, uErr := s.Pool.Exec(r.Context(), `
 		UPDATE uploads SET provider_upload = $2, state = 'uploading' WHERE id = $1
-	`, uploadID, *mpOut.UploadId)
+	`, uploadID, *mpOut.UploadId); uErr != nil {
+		// DB 回写失败时立即中止 S3 分片上传并释放额度，避免产生孤儿 multipart upload
+		_, _ = s.S3.AbortMultipartUpload(context.WithoutCancel(r.Context()), &s3.AbortMultipartUploadInput{
+			Bucket:   aws.String(s.Bucket),
+			Key:      aws.String(objectKey),
+			UploadId: mpOut.UploadId,
+		})
+		s.releaseUploadReservation(context.WithoutCancel(r.Context()), wid, uploadID, input.SizeBytes, "failed")
+		httpapi.WriteInternal(w, r)
+		return
+	}
 
 	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
 		"id":         uploadID.String(),

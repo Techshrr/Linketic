@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/linketic/linketic/internal/billing"
 	"github.com/linketic/linketic/internal/domains"
 	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/messaging"
@@ -488,6 +490,34 @@ func recomputeWorkspacePlanStaff(ctx context.Context, pgtx pgx.Tx, wid, freePlan
 	return bestID, nil
 }
 
+var definiteStripeStatusRe = regexp.MustCompile(`\bstripe_api_(?:error\(|status_)(400|401|403|404|422)\b`)
+
+// isDefiniteStripeRefundRejection 严格区分 Stripe「明确未执行/业务拒绝」与「结果未知」。
+// 仅 400/401/403/404/422 及 unsupported_refund_ref 判定为明确拒绝；
+// 超时(DeadlineExceeded)、EOF、连接重置、408/409/429、5xx/502/504 及一切未知错误一律按「结果未知」保持 pending，绝不误标 failed 诱发双倍退款。
+func isDefiniteStripeRefundRejection(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	var apiErr *billing.StripeAPIError
+	if errors.As(err, &apiErr) {
+		switch apiErr.StatusCode {
+		case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusUnprocessableEntity:
+			return true
+		default:
+			return false
+		}
+	}
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "unsupported_refund_ref") {
+		return true
+	}
+	return definiteStripeStatusRe.MatchString(msg)
+}
+
 // HandleRefundInvoice 处理 POST /api/v1/staff/invoices/{id}/refund。
 func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 	p, ok := requireAnyRole(w, r, "finance")
@@ -531,26 +561,33 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 	errIdempConflict := errors.New("idempotency_conflict")
 	errRefundInProgress := errors.New("refund_in_progress")
 	errRefundPrevFailed := errors.New("refund_previously_failed")
+	errRefundUnknown := errors.New("refund_status_unknown")
+	errRefundSettlementPending := errors.New("refund_settlement_pending")
+	errRefundRejected := errors.New("refund_rejected_by_provider")
 	errExternalRefundUnsupported := errors.New("external_refund_unsupported")
 	var finalState string
 	var isDuplicate bool
+	var extActualRef string
+	var extRejectMsg string
 	providerRef := "staff_re_" + reqIDKey
 
-	// 阶段 1：短事务加锁校验并占位（若是外部 Stripe 退款则插入 pending 记录后立即释放 DB 行锁）
+	// 阶段 1：短事务加锁校验并占位（外部 Stripe 退款插入 pending 并对 topup 原路退款同步预扣冻结余额，随后立即释放行锁）
 	var (
-		pendingExternal   bool
-		pendingRefID      uuid.UUID
-		extWSID           uuid.UUID
-		extInvNo          string
-		extInvType        string
-		extAmountMinor    int64
-		extCurrency       string
-		extInvProviderRef string
-		extInvSessRef     string
-		extInvSubID       *uuid.UUID
-		extTopupUserID    uuid.UUID
-		extTargetRef      string
+		pendingExternal     bool
+		pendingRefID        uuid.UUID
+		extWSID             uuid.UUID
+		extInvNo            string
+		extInvType          string
+		extAmountMinor      int64
+		extCurrency         string
+		extInvProviderRef   string
+		extInvSessRef       string
+		extInvSubID         *uuid.UUID
+		extTopupUserID      uuid.UUID
+		extTopupPreDeducted bool
+		extTargetRef        string
 	)
+	reqIDLog := logx.RequestIDFromContext(r.Context())
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		// 固定锁序：先锁 workspaces，再 FOR UPDATE 锁 invoices，防止死锁
 		var wsID uuid.UUID
@@ -713,6 +750,19 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 				if tag.RowsAffected() == 0 {
 					return errRefundInProgress
 				}
+				// P0 资金安全：topup 原路退款必须在阶段 1 与 refunds(pending) 同事务内原子预扣冻结余额，
+				// 彻底消除释放行锁后客户在外部 HTTP 期间花光余额的 TOCTOU 风险。
+				preDeducted := false
+				if invType == "topup" && dest == "original" && userForTopupClawback != uuid.Nil {
+					curLabel := strings.ToUpper(strings.TrimSpace(currency))
+					if curLabel == "" {
+						curLabel = "USD"
+					}
+					if _, _, cErr := adjustUserCreditTx(r.Context(), pgtx, userForTopupClawback, &wsID, &invID, curLabel, -input.AmountMinor, "admin_deduct", "充值账单 "+invNo+" 原路退款预扣（待渠道确认）："+reqIDKey, "staff", &p.StaffID); cErr != nil {
+						return cErr
+					}
+					preDeducted = true
+				}
 				pendingExternal = true
 				pendingRefID = refID
 				extWSID = wsID
@@ -724,6 +774,7 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 				extInvSessRef = invSessRef
 				extInvSubID = invSubID
 				extTopupUserID = userForTopupClawback
+				extTopupPreDeducted = preDeducted
 				extTargetRef = refundTargetRef
 				return nil
 			} else if strings.EqualFold(strings.TrimSpace(invPayMethod), "alipay") || strings.EqualFold(strings.TrimSpace(invPayMethod), "wechat_pay") {
@@ -756,39 +807,70 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 		var errApply error
-		finalState, errApply = s.finalizeRefundTx(r.Context(), pgtx, p, invID, wsID, refID, invNo, invType, dest, reason, reqIDKey, invProviderRef, invSessRef, currency, amountMinor, alreadyRefunded, input.AmountMinor, invSubID, userForTopupClawback, logx.RequestIDFromContext(r.Context()))
+		finalState, errApply = s.finalizeRefundTx(r.Context(), pgtx, p, invID, wsID, refID, invNo, invType, dest, reason, reqIDKey, invProviderRef, invSessRef, currency, amountMinor, alreadyRefunded, input.AmountMinor, invSubID, userForTopupClawback, false, reqIDLog)
 		return errApply
 	})
 
 	// 阶段 2：在无数据库行锁事务的情况下调用外部 Stripe 退款 HTTP
 	if txErr == nil && pendingExternal {
 		extRef, extErr := s.StripeRefund(r.Context(), extTargetRef, input.AmountMinor, reason, reqIDKey)
+		// 阶段 3 一律使用脱离客户端取消信号的独立超时上下文，避免客户端断连造成 Stripe 已退而本地永久卡 pending
+		settleCtx, settleCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+		defer settleCancel()
+
 		if extErr != nil {
-			_ = tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
-				_, _ = pgtx.Exec(r.Context(), `UPDATE refunds SET status = 'failed' WHERE id = $1 AND status = 'pending'`, pendingRefID)
-				return writeStaffAudit(r.Context(), pgtx, p, "staff.invoice_refund_failed", "invoice", &invID, logx.RequestIDFromContext(r.Context()),
-					map[string]any{"workspace_id": extWSID.String(), "refund_id": pendingRefID.String(), "amount_minor": input.AmountMinor, "idempotency_key": reqIDKey, "error": extErr.Error()})
-			})
-			txErr = extErr
+			if isDefiniteStripeRefundRejection(extErr) {
+				// 明确未执行/业务拒绝：置 failed 并在同事务内回补阶段 1 预扣冻结的余额
+				extRejectMsg = extErr.Error()
+				_ = tx.WithRetry(settleCtx, s.Pool, 3, func(pgtx pgx.Tx) error {
+					if err := tx.Acquire(settleCtx, pgtx, tx.LockSet{Workspaces: []uuid.UUID{extWSID}}); err != nil {
+						return err
+					}
+					tag, err := pgtx.Exec(settleCtx, `UPDATE refunds SET status = 'failed' WHERE id = $1 AND status = 'pending'`, pendingRefID)
+					if err != nil {
+						return err
+					}
+					if tag.RowsAffected() == 1 && extTopupPreDeducted && extTopupUserID != uuid.Nil {
+						curLabel := strings.ToUpper(strings.TrimSpace(extCurrency))
+						if curLabel == "" {
+							curLabel = "USD"
+						}
+						if _, _, rErr := adjustUserCreditTx(settleCtx, pgtx, extTopupUserID, &extWSID, &invID, curLabel, input.AmountMinor, "void_release", "充值账单 "+extInvNo+" 原路退款被渠道拒绝，回补预扣余额："+reqIDKey, "staff", &p.StaffID); rErr != nil {
+							return rErr
+						}
+					}
+					return writeStaffAudit(settleCtx, pgtx, p, "staff.invoice_refund_failed", "invoice", &invID, reqIDLog,
+						map[string]any{"workspace_id": extWSID.String(), "refund_id": pendingRefID.String(), "amount_minor": input.AmountMinor, "idempotency_key": reqIDKey, "error": extErr.Error(), "topup_credit_restored": extTopupPreDeducted && tag.RowsAffected() == 1})
+				})
+				txErr = errRefundRejected
+			} else {
+				// 结果未知（超时/EOF/连接重置/5xx/408/409/429）：严格保持 refunds.status='pending' 与预扣冻结余额，绝不误标 failed
+				_ = tx.WithRetry(settleCtx, s.Pool, 3, func(pgtx pgx.Tx) error {
+					return writeStaffAudit(settleCtx, pgtx, p, "staff.invoice_refund_unknown", "invoice", &invID, reqIDLog,
+						map[string]any{"workspace_id": extWSID.String(), "refund_id": pendingRefID.String(), "amount_minor": input.AmountMinor, "idempotency_key": reqIDKey, "error": extErr.Error(), "topup_credit_held": extTopupPreDeducted})
+				})
+				txErr = errRefundUnknown
+			}
 		} else {
 			actualRef := providerRef
 			if strings.TrimSpace(extRef) != "" {
 				actualRef = strings.TrimSpace(extRef)
 			}
-			// 阶段 3：短事务落定 succeeded 状态、账单状态、权益撤销与审计邮件
-			txErr = tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
-				if err := tx.Acquire(r.Context(), pgtx, tx.LockSet{Workspaces: []uuid.UUID{extWSID}}); err != nil {
+			extActualRef = actualRef
+			// 阶段 3：独立超时短事务落定 succeeded 状态、账单状态、权益撤销与审计邮件
+			settleErr := tx.WithRetry(settleCtx, s.Pool, 3, func(pgtx pgx.Tx) error {
+				if err := tx.Acquire(settleCtx, pgtx, tx.LockSet{Workspaces: []uuid.UUID{extWSID}}); err != nil {
 					return err
 				}
 				var lockedID uuid.UUID
-				if err := pgtx.QueryRow(r.Context(), `SELECT id FROM invoices WHERE id = $1 FOR UPDATE`, invID).Scan(&lockedID); err != nil {
+				if err := pgtx.QueryRow(settleCtx, `SELECT id FROM invoices WHERE id = $1 FOR UPDATE`, invID).Scan(&lockedID); err != nil {
 					return err
 				}
 				var prevSucceeded int64
-				if err := pgtx.QueryRow(r.Context(), `SELECT COALESCE(SUM(amount_minor), 0) FROM refunds WHERE invoice_id = $1 AND status = 'succeeded'`, invID).Scan(&prevSucceeded); err != nil {
+				if err := pgtx.QueryRow(settleCtx, `SELECT COALESCE(SUM(amount_minor), 0) FROM refunds WHERE invoice_id = $1 AND status = 'succeeded'`, invID).Scan(&prevSucceeded); err != nil {
 					return err
 				}
-				tag, err := pgtx.Exec(r.Context(), `
+				tag, err := pgtx.Exec(settleCtx, `
 					UPDATE refunds SET status = 'succeeded', provider_ref = $2
 					WHERE id = $1 AND status = 'pending'
 				`, pendingRefID, actualRef)
@@ -800,9 +882,12 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 					return nil
 				}
 				var errApply error
-				finalState, errApply = s.finalizeRefundTx(r.Context(), pgtx, p, invID, extWSID, pendingRefID, extInvNo, extInvType, dest, reason, reqIDKey, extInvProviderRef, extInvSessRef, extCurrency, extAmountMinor, prevSucceeded, input.AmountMinor, extInvSubID, extTopupUserID, logx.RequestIDFromContext(r.Context()))
+				finalState, errApply = s.finalizeRefundTx(settleCtx, pgtx, p, invID, extWSID, pendingRefID, extInvNo, extInvType, dest, reason, reqIDKey, extInvProviderRef, extInvSessRef, extCurrency, extAmountMinor, prevSucceeded, input.AmountMinor, extInvSubID, extTopupUserID, extTopupPreDeducted, reqIDLog)
 				return errApply
 			})
+			if settleErr != nil {
+				txErr = errRefundSettlementPending
+			}
 		}
 	}
 	if txErr != nil {
@@ -815,11 +900,23 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(txErr, errRefundInProgress) {
-			httpapi.WriteConflict(w, r, "refund_in_progress", "退款正在处理中", "同一退款请求编号已提交至外部支付渠道，请稍后刷新账单状态确认。")
+			httpapi.WriteConflict(w, r, "refund_in_progress", "退款正在处理中或待对账", "同一退款请求编号已提交至外部支付渠道，请按原 request_id 或前往 Stripe 后台核对，切勿更换新的 request_id 重复发起退款。")
+			return
+		}
+		if errors.Is(txErr, errRefundUnknown) {
+			httpapi.WriteConflict(w, r, "refund_status_unknown", "外部退款结果待核对", "支付渠道响应超时或发生网络/服务端异常，系统已保持退款单为 pending（充值预扣余额保持冻结）。请按原 request_id 或前往 Stripe 后台核对，切勿更换新的 request_id 重复发起退款。")
+			return
+		}
+		if errors.Is(txErr, errRefundSettlementPending) {
+			httpapi.WriteConflict(w, r, "refund_settlement_pending", "外部退款已受理，本地账务待同步", fmt.Sprintf("Stripe 已返回退款单号 %s，但本地落定事务暂未完成。请运维核对同步该笔退款，切勿更换新的 request_id 重复发起退款。", extActualRef))
+			return
+		}
+		if errors.Is(txErr, errRefundRejected) {
+			httpx.WriteProblem(w, r, http.StatusBadGateway, "refund_rejected_by_provider", "支付渠道明确拒绝退款", "支付渠道明确未执行本次退款（"+extRejectMsg+"）；已将占位记录标记失败并回补预扣余额。核实原因后可更换新的 request_id 重新发起。", nil)
 			return
 		}
 		if errors.Is(txErr, errRefundPrevFailed) {
-			httpapi.WriteConflict(w, r, "refund_previously_failed", "该退款请求上次执行失败", "请更换新的 request_id 后重新发起退款。")
+			httpapi.WriteConflict(w, r, "refund_previously_failed", "该退款请求上次已被明确拒绝", "请先确认上次未发生真实退款，排除原因后再更换新的 request_id 重新发起退款。")
 			return
 		}
 		if errors.Is(txErr, errExternalRefundUnsupported) {
@@ -869,6 +966,7 @@ func (s *Service) finalizeRefundTx(
 	amountMinor, alreadyRefunded, refundMinor int64,
 	invSubID *uuid.UUID,
 	userForTopupClawback uuid.UUID,
+	topupAlreadyDeducted bool,
 	requestID string,
 ) (string, error) {
 	newTotal := alreadyRefunded + refundMinor
@@ -920,11 +1018,18 @@ func (s *Service) finalizeRefundTx(
 		curLabel = "USD"
 	}
 	if invType == "topup" && dest == "original" {
-		newBal, lid, err := adjustUserCreditTx(ctx, pgtx, userForTopupClawback, &wsID, &invID, curLabel, -refundMinor, "admin_deduct", "充值账单 "+invNo+" 原路退款扣回余额："+reason, "staff", &p.StaffID)
-		if err != nil {
-			return "", err
+		if topupAlreadyDeducted {
+			// 阶段 1 已完成预扣冻结，此处仅读取当前余额并补发扣回通知邮件，避免重复扣减
+			var curBal int64
+			_ = pgtx.QueryRow(ctx, `SELECT balance_minor FROM credit_accounts WHERE user_id = $1 AND currency = $2`, userForTopupClawback, curLabel).Scan(&curBal)
+			s.enqueueCreditAdjustedMail(ctx, pgtx, userForTopupClawback, &wsID, "topup_refund_clawback:"+refID.String(), curLabel, -refundMinor, curBal, "充值账单 "+invNo+" 原路退款扣回余额")
+		} else {
+			newBal, lid, err := adjustUserCreditTx(ctx, pgtx, userForTopupClawback, &wsID, &invID, curLabel, -refundMinor, "admin_deduct", "充值账单 "+invNo+" 原路退款扣回余额："+reason, "staff", &p.StaffID)
+			if err != nil {
+				return "", err
+			}
+			s.enqueueCreditAdjustedMail(ctx, pgtx, userForTopupClawback, &wsID, "topup_refund_clawback:"+lid.String(), curLabel, -refundMinor, newBal, "充值账单 "+invNo+" 原路退款扣回余额")
 		}
-		s.enqueueCreditAdjustedMail(ctx, pgtx, userForTopupClawback, &wsID, "topup_refund_clawback:"+lid.String(), curLabel, -refundMinor, newBal, "充值账单 "+invNo+" 原路退款扣回余额")
 	} else if dest == "credit" {
 		var ownerID uuid.UUID
 		if err := pgtx.QueryRow(ctx, `SELECT user_id FROM members WHERE workspace_id = $1 AND role = 'owner' LIMIT 1`, wsID).Scan(&ownerID); err != nil {
@@ -1739,6 +1844,7 @@ func (s *Service) HandleActResource(w http.ResponseWriter, r *http.Request) {
 	errReviewTargetNotFound := errors.New("review_target_not_found")
 	errReviewActionInvalid := errors.New("review_action_invalid")
 	errSelfReview := errors.New("self_review_forbidden")
+	errSystemActionReview := errors.New("system_action_review_super_admin_only")
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		var wsID, createdBy uuid.UUID
 		var curState, curReview string
@@ -1771,14 +1877,23 @@ func (s *Service) HandleActResource(w http.ResponseWriter, r *http.Request) {
 				if origReviewedBy != nil || !isSuspendModerationAction(origAction) {
 					return errReviewActionInvalid
 				}
-				if origAgent != nil && *origAgent == p.StaffID {
+				if origAgent == nil {
+					if p.Role != "super_admin" {
+						return errSystemActionReview
+					}
+					superAdminOverride = true
+				} else if *origAgent == p.StaffID {
 					if p.Role != "super_admin" {
 						return errSelfReview
 					}
 					superAdminOverride = true
 				}
-				if _, err := pgtx.Exec(r.Context(), `UPDATE moderation_actions SET reviewed_by = $2 WHERE id = $1`, *reviewOfID, p.StaffID); err != nil {
+				revTag, err := pgtx.Exec(r.Context(), `UPDATE moderation_actions SET reviewed_by = $2 WHERE id = $1 AND reviewed_by IS NULL`, *reviewOfID, p.StaffID)
+				if err != nil {
 					return err
+				}
+				if revTag.RowsAffected() != 1 {
+					return errReviewActionInvalid
 				}
 			} else if p.Role == "super_admin" {
 				superAdminOverride = true
@@ -1842,6 +1957,10 @@ func (s *Service) HandleActResource(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(txErr, errReviewTargetNotFound) {
 			httpapi.WriteBadRequest(w, r, "复核原动作不存在或不属于当前资源。", map[string]string{"review_of": "归属无效"})
+			return
+		}
+		if errors.Is(txErr, errSystemActionReview) {
+			httpapi.WriteForbidden(w, r, "system_action_review_super_admin_only", "系统自动处置需超管复核", "由系统自动生成的封禁或驳回动作仅允许超级管理员复核解除。")
 			return
 		}
 		if errors.Is(txErr, errSelfReview) {
@@ -2184,16 +2303,25 @@ func (s *Service) HandleActDomain(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		isReleaseOrDelete := input.Action == "delete" || input.Action == "release"
-		if isReleaseOrDelete && (wsID == nil || prov == "platform") {
-			// 核心默认平台域（SHORT_HOST / FILE_HOST）或仍绑定有未失效地址的平台共享域受保护，拒绝 release 与 delete；
+		isCoreAction := isReleaseOrDelete || input.Action == "suspend"
+		coreOverride := false
+		if isCoreAction && (wsID == nil || prov == "platform") {
+			// 核心默认平台域（SHORT_HOST / FILE_HOST）受保护：禁止 ops 暂停、释放或删除；
+			// 仍有未失效地址的平台共享域禁止 release 与 delete；super_admin 暂停核心域时必须记录超管覆写审计。
 			isDefaultCore := strings.EqualFold(hostname, strings.TrimSpace(s.Config.ShortHost)) ||
 				strings.EqualFold(hostname, strings.TrimSpace(s.Config.FileHost))
 			var activeAddrCount int64
 			_ = pgtx.QueryRow(r.Context(), `
 				SELECT COUNT(*) FROM addresses WHERE domain_id = $1 AND status <> 'tombstone'
 			`, did).Scan(&activeAddrCount)
-			if isDefaultCore || activeAddrCount > 0 {
+			if isReleaseOrDelete && (isDefaultCore || activeAddrCount > 0) {
 				return errPlatformProtected
+			}
+			if input.Action == "suspend" && isDefaultCore {
+				if p.Role != "super_admin" {
+					return errPlatformProtected
+				}
+				coreOverride = true
 			}
 		}
 		if input.Action == "force_activate" {
@@ -2255,7 +2383,7 @@ func (s *Service) HandleActDomain(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		facts := map[string]any{"state": newState, "reason": input.Reason}
-		if input.Action == "force_activate" || input.Action == "delete" {
+		if input.Action == "force_activate" || input.Action == "delete" || input.Action == "release" || coreOverride {
 			facts["super_admin_override"] = true
 		}
 		return writeStaffAudit(r.Context(), pgtx, p, "staff.domain_"+input.Action, "domain", &did, logx.RequestIDFromContext(r.Context()), facts)
@@ -2472,9 +2600,11 @@ func (s *Service) HandleActJob(w http.ResponseWriter, r *http.Request) {
 	}
 	errInvalidTransition := errors.New("job_state_transition_invalid")
 	errSensitiveJob := errors.New("job_kind_protected")
+	errRetryUnsupported := errors.New("job_retry_unsupported")
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		var kind, curState string
-		if err := pgtx.QueryRow(r.Context(), `SELECT kind, state FROM jobs WHERE id = $1 FOR UPDATE`, jid).Scan(&kind, &curState); err != nil {
+		var wsID *uuid.UUID
+		if err := pgtx.QueryRow(r.Context(), `SELECT workspace_id, kind, state FROM jobs WHERE id = $1 FOR UPDATE`, jid).Scan(&wsID, &kind, &curState); err != nil {
 			return err
 		}
 		if (strings.HasPrefix(kind, "privacy.") || kind == "billing.refund") && p.Role != "super_admin" {
@@ -2482,6 +2612,44 @@ func (s *Service) HandleActJob(w http.ResponseWriter, r *http.Request) {
 		}
 		if !isAllowedJobTransition(curState, input.Action) {
 			return errInvalidTransition
+		}
+		if input.Action == "retry" {
+			// cmd/worker 消费 outbox 而非轮询 jobs：必须真实重放对应 outbox 记录，否则返回 409 拒绝假置 queued 卡死
+			tag, err := pgtx.Exec(r.Context(), `
+				UPDATE outbox
+				SET finished_at = NULL, lease_until = NULL, available_at = now(), attempts = 0, last_error_code = NULL
+				WHERE payload->>'job_id' = $1
+			`, jid.String())
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				var topic string
+				switch kind {
+				case "privacy.export":
+					topic = "privacy.export"
+				case "privacy.close":
+					topic = "privacy.close"
+				case "domain.verify":
+					topic = "domain.verify"
+				case "file.scan":
+					topic = "file.scan"
+				}
+				if topic == "" {
+					return errRetryUnsupported
+				}
+				tag2, err2 := pgtx.Exec(r.Context(), `
+					UPDATE outbox
+					SET finished_at = NULL, lease_until = NULL, available_at = now(), attempts = 0, last_error_code = NULL
+					WHERE topic = $1 AND business_key LIKE '%' || $2 || '%'
+				`, topic, jid.String())
+				if err2 != nil {
+					return err2
+				}
+				if tag2.RowsAffected() == 0 {
+					return errRetryUnsupported
+				}
+			}
 		}
 		if _, err := pgtx.Exec(r.Context(), `UPDATE jobs SET state = $2, updated_at = now() WHERE id = $1`, jid, newState); err != nil {
 			return err
@@ -2499,6 +2667,10 @@ func (s *Service) HandleActJob(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(txErr, errSensitiveJob) {
 			httpapi.WriteForbidden(w, r, "job_kind_protected", "受保护任务", "隐私合规与退款类任务仅超级管理员可在核实后手工变更状态。")
+			return
+		}
+		if errors.Is(txErr, errRetryUnsupported) {
+			httpapi.WriteConflict(w, r, "job_retry_unsupported", "不支持直接重试该任务", "该任务未关联可重放的后台 outbox 载荷，请引导用户在业务入口重新发起。")
 			return
 		}
 		if errors.Is(txErr, errInvalidTransition) {

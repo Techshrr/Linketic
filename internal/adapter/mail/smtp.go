@@ -11,6 +11,8 @@ import (
 	"net/smtp"
 	"strings"
 	"time"
+
+	"github.com/linketic/linketic/internal/platform/domainx"
 )
 
 // SMTPConfig 描述标准认证 SMTP（STARTTLS / 隐式 TLS）邮件发送器配置。
@@ -23,6 +25,7 @@ type SMTPConfig struct {
 	StartTLS  bool
 	Catalog   *Catalog
 	TLSConfig *tls.Config // 仅测试注入自定义 CA / 证书校验配置
+	Dialer    *net.Dialer // 可选注入（仅测试/显式受信任内网使用）
 	Timeout   time.Duration
 }
 
@@ -101,7 +104,10 @@ func (s *SMTPSender) Send(ctx context.Context, msg Message) (string, error) {
 		}
 	}
 
-	dialer := &net.Dialer{Timeout: s.cfg.Timeout}
+	dialer := s.cfg.Dialer
+	if dialer == nil {
+		dialer = domainx.NewSSRFSafeDialer(s.cfg.Timeout, nil)
+	}
 	var conn net.Conn
 	if s.cfg.Port == 465 {
 		td := &tls.Dialer{NetDialer: dialer, Config: tlsCfg}

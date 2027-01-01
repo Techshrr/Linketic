@@ -977,7 +977,7 @@ func buildDockerUpgradeCommandsForSource(targetVer, sourceMode, githubRepo strin
 			`  bash ./docker-ctl.sh version`,
 			`  bash ./docker-ctl.sh status`,
 			`  bash ./docker-ctl.sh release-gate --mode installable --json`,
-			`  # 失败回滚参考：cp -p "${ENV_BAK}" "`+dir+`/.env" && bash ./docker-ctl.sh rollback "linketic/linketic:<旧版本>" --dump backups/<最新.dump>`,
+			`  # 失败回滚参考：cp -p "${ENV_BAK}" "`+dir+`/.env" && (test -f "`+dir+`/docker-ctl.sh.bak.${VER}" && cp -p "`+dir+`/docker-ctl.sh.bak.${VER}" "`+dir+`/docker-ctl.sh" || true) && bash ./docker-ctl.sh rollback "linketic/linketic:<旧版本>" --dump backups/<最新.dump>`,
 			")",
 		)
 		return strings.Join(lines, "\n")

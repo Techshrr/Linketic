@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -72,6 +74,7 @@ type SEOValue struct {
 	OGImageURL             string            `json:"og_image_url"`
 	TwitterCard            string            `json:"twitter_card"`
 	CanonicalOrigin        string            `json:"canonical_origin"`
+	CanonicalOriginCustom  bool              `json:"canonical_origin_custom,omitempty"`
 	AllowIndexing          bool              `json:"allow_indexing"`
 	AllowAICrawlers        bool              `json:"allow_ai_crawlers"`
 	AICrawlerPolicy        string            `json:"ai_crawler_policy"` // allow_all | search_only | disallow_all
@@ -622,7 +625,9 @@ func (s *Service) SaveGeneral(ctx context.Context, v GeneralValue, googleSecret,
 	v.GoogleClientID = strings.TrimSpace(v.GoogleClientID)
 	v.GitHubClientID = strings.TrimSpace(v.GitHubClientID)
 	v.GitHubRedirectURL = strings.TrimSpace(v.GitHubRedirectURL)
-	if v.GitHubRedirectURL != "" {
+	// A→B 切域后若仅修改品牌名/公告等无关字段且未改动旧 github_redirect_url、也未新开启 GitHub 登录，不阻塞保存
+	shouldValidateGHRedirect := v.GitHubRedirectURL != "" && (v.GitHubRedirectURL != curVal.GitHubRedirectURL || (v.GitHubEnabled && !curVal.GitHubEnabled))
+	if shouldValidateGHRedirect {
 		if err := s.validateGitHubRedirectURL(v.GitHubRedirectURL); err != nil {
 			return 0, time.Time{}, err
 		}
@@ -938,6 +943,10 @@ func (s *Service) BuildEffectiveSender(ctx context.Context, cat *mail.Catalog) (
 		if from == "" && strings.Contains(mv.SMTPUsername, "@") {
 			from = strings.TrimSpace(mv.SMTPUsername)
 		}
+		var smtpDialer *net.Dialer
+		if s.Config.IsDevOrTest() {
+			smtpDialer = &net.Dialer{Timeout: 15 * time.Second}
+		}
 		sender, err := mail.NewSMTPSender(mail.SMTPConfig{
 			Host:     mv.SMTPHost,
 			Port:     mv.SMTPPort,
@@ -945,6 +954,7 @@ func (s *Service) BuildEffectiveSender(ctx context.Context, cat *mail.Catalog) (
 			Password: msec.SMTPPassword,
 			From:     from,
 			StartTLS: mv.SMTPStartTLS,
+			Dialer:   smtpDialer,
 			Catalog:  cat,
 		})
 		if err != nil {
@@ -955,6 +965,12 @@ func (s *Service) BuildEffectiveSender(ctx context.Context, cat *mail.Catalog) (
 		if !s.Config.AllowRealEmail {
 			return nil, "ses", fmt.Errorf("%w: 环境总开关 ALLOW_REAL_EMAIL=false，禁止通过 SES 发送真实外部邮件", mail.ErrRealEmailDisabled)
 		}
+		var sesClient *http.Client
+		if s.Config.IsDevOrTest() && strings.TrimSpace(mv.SESEndpointURL) != "" {
+			if u, uErr := url.Parse(strings.TrimSpace(mv.SESEndpointURL)); uErr == nil && u.Hostname() != "" {
+				sesClient = domainx.NewSSRFSafeHTTPClient(nil, 10*time.Second, map[string]bool{strings.ToLower(u.Hostname()): true})
+			}
+		}
 		sender, err := mail.NewSESSender(mail.SESConfig{
 			Region:           mv.AWSRegion,
 			FromAddress:      mv.SESFromAddress,
@@ -962,6 +978,7 @@ func (s *Service) BuildEffectiveSender(ctx context.Context, cat *mail.Catalog) (
 			SecretAccessKey:  msec.SESSecretAccessKey,
 			EndpointURL:      mv.SESEndpointURL,
 			ConfigurationSet: mv.SESConfigurationSet,
+			HTTPClient:       sesClient,
 			Catalog:          cat,
 		})
 		if err != nil {
@@ -1241,20 +1258,8 @@ func (s *Service) SavePaymentsWithSecrets(ctx context.Context, v PaymentsValue, 
 	return s.saveRow(ctx, KeyPayments, v, curSec, actorID)
 }
 
-// SavePayments 保存支付设置（向后兼容旧版 11 参数签名；空密钥保留原密文，clear_* 清空）。
+// SavePayments 保存支付设置（向后兼容旧版 11 参数签名；不再隐式重开 Stripe，仅以显式 StripeEnabled 字段为准）。
 func (s *Service) SavePayments(ctx context.Context, v PaymentsValue, stripeSecret, stripeWebhook, alipayKey, wechatKey *string, clearStripeSecret, clearStripeWebhook, clearAlipayKey, clearWechatKey bool, actorID *uuid.UUID) (int, time.Time, error) {
-	// 旧版调用方未携带 stripe_enabled 字段：若为 stripe 模式且存在 Stripe 密钥，则默认保持启用
-	mode := strings.ToLower(strings.TrimSpace(v.BillingMode))
-	if mode == "stripe" && !v.StripeEnabled {
-		hasIncoming := stripeSecret != nil && strings.TrimSpace(*stripeSecret) != ""
-		_, curSec, _, _, loadErr := s.LoadPaymentsStrict(ctx)
-		if loadErr != nil {
-			return 0, time.Time{}, fmt.Errorf("读取现有支付设置失败，已拒绝覆盖保存: %w", loadErr)
-		}
-		if !clearStripeSecret && (hasIncoming || strings.TrimSpace(curSec.StripeSecretKey) != "") {
-			v.StripeEnabled = true
-		}
-	}
 	return s.SavePaymentsWithSecrets(ctx, v, PaymentsSecretPatch{
 		StripeSecretKey:       stripeSecret,
 		ClearStripeSecretKey:  clearStripeSecret,
@@ -1529,27 +1534,23 @@ func nonEmpty(a, b string) string {
 func (s *Service) defaultSEO(ctx context.Context) SEOValue {
 	g, _, _, _ := s.LoadGeneral(ctx)
 	brand := nonEmpty(g.BrandName, nonEmpty(s.Config.BrandName, "Linketic"))
-	origin := strings.TrimRight(strings.TrimSpace(s.Config.WebOrigin), "/")
-	ogImage := ""
-	if origin != "" {
-		ogImage = origin + "/og-card.png"
-	}
 	return SEOValue{
-		SiteTitle:         brand + " · 一个链接，分享网址、文件、文本和主页。",
-		TitleTemplate:     "{title} · " + brand,
-		MetaKeywords:      "短链接,文件分享,阅后即焚文本,个人主页,自定义域名,多租户分发",
-		MetaDescription:   "面向团队与创作者的简体中文多租户链接与内容分发平台：支持短网址、文件下载、加密阅后即焚文本、个人主页与自定义域名。",
-		OGTitle:           brand + " · 一个链接，分享网址、文件、文本和主页。",
-		OGDescription:     "统一管理短网址、文件交付、加密文本与公开主页，严格多租户隔离与安全审计。",
-		OGImageURL:        ogImage,
-		TwitterCard:       "summary_large_image",
-		CanonicalOrigin:   origin,
-		AllowIndexing:     true,
-		AllowAICrawlers:   true,
-		AICrawlerPolicy:   "allow_all",
-		LLMSSummary:       brand + " 是一款仅提供简体中文（zh-CN）的多租户链接与内容分发平台，覆盖短网址、文件分享、加密阅后即焚文本、个人主页与自定义域名管理。",
-		GeoEntitySummary:  brand + " 是面向创作者与团队的多租户链接与内容分发基础设施，将短链跳转、文件托管分发、加密阅后即焚文本、个人主页与自定义域名统一收口至一套安全可控的工作空间。",
-		GeoTargetAudience: "独立创作者、市场增长团队、研发团队及注重链接安全性与数据合规的中文互联网企业。",
+		SiteTitle:             brand + " · 一个链接，分享网址、文件、文本和主页。",
+		TitleTemplate:         "{title} · " + brand,
+		MetaKeywords:          "短链接,文件分享,阅后即焚文本,个人主页,自定义域名,多租户分发",
+		MetaDescription:       "面向团队与创作者的简体中文多租户链接与内容分发平台：支持短网址、文件下载、加密阅后即焚文本、个人主页与自定义域名。",
+		OGTitle:               brand + " · 一个链接，分享网址、文件、文本和主页。",
+		OGDescription:         "统一管理短网址、文件交付、加密文本与公开主页，严格多租户隔离与安全审计。",
+		OGImageURL:            "/og-card.png",
+		TwitterCard:           "summary_large_image",
+		CanonicalOrigin:       "",
+		CanonicalOriginCustom: false,
+		AllowIndexing:         true,
+		AllowAICrawlers:       true,
+		AICrawlerPolicy:       "allow_all",
+		LLMSSummary:           brand + " 是一款仅提供简体中文（zh-CN）的多租户链接与内容分发平台，覆盖短网址、文件分享、加密阅后即焚文本、个人主页与自定义域名管理。",
+		GeoEntitySummary:      brand + " 是面向创作者与团队的多租户链接与内容分发基础设施，将短链跳转、文件托管分发、加密阅后即焚文本、个人主页与自定义域名统一收口至一套安全可控的工作空间。",
+		GeoTargetAudience:     "独立创作者、市场增长团队、研发团队及注重链接安全性与数据合规的中文互联网企业。",
 		GeoKeyCapabilities: []string{
 			"多域名短网址管理与访问次数/密码/时间窗控制",
 			"分片文件上传、安全扫描与限次断点续传下载",
@@ -1661,6 +1662,13 @@ func (s *Service) SaveSEO(ctx context.Context, staffID *uuid.UUID, v SEOValue) (
 			return 0, time.Time{}, errors.New("canonical_origin 须为有效的 http(s):// 站点地址")
 		}
 		v.CanonicalOrigin = strings.TrimRight(orig, "/")
+		// 仅当显式标记自定义且（或）与当前 WebOrigin 不同且未显式关闭自定义时保留覆写标记
+		curWeb := strings.TrimRight(strings.TrimSpace(s.Config.WebOrigin), "/")
+		if !v.CanonicalOriginCustom && curWeb != "" && strings.EqualFold(v.CanonicalOrigin, curWeb) {
+			v.CanonicalOrigin = ""
+		}
+	} else {
+		v.CanonicalOriginCustom = false
 	}
 	v.MetaKeywords = strings.TrimSpace(v.MetaKeywords)
 	v.MetaDescription = strings.TrimSpace(v.MetaDescription)

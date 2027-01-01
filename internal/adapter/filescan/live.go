@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/linketic/linketic/internal/platform/config"
+	"github.com/linketic/linketic/internal/platform/domainx"
 )
 
 const clamChunkSize = 64 * 1024
@@ -27,22 +28,30 @@ const clamChunkSize = 64 * 1024
 type ClamAVScanner struct {
 	Addr    string
 	Timeout time.Duration
+	Dialer  *net.Dialer
 }
 
-// NewClamAVScanner 创建 ClamAV TCP 客户端。
+// NewClamAVScanner 创建 ClamAV TCP 客户端（默认使用防 SSRF/DNS 重绑定拨号器；Docker 内网或测试需显式注入 Dialer）。
 func NewClamAVScanner(addr string) (*ClamAVScanner, error) {
 	a := strings.TrimSpace(addr)
 	if a == "" {
 		return nil, errors.New("缺少 CLAMAV_ADDR")
 	}
-	return &ClamAVScanner{Addr: a, Timeout: 15 * time.Second}, nil
+	return &ClamAVScanner{
+		Addr:    a,
+		Timeout: 15 * time.Second,
+		Dialer:  domainx.NewSSRFSafeDialer(15*time.Second, nil),
+	}, nil
 }
 
 func (c *ClamAVScanner) Mode() string { return "clamav" }
 
 // Scan 发送 zINSTREAM\0 + 4字节大端长度分块 + 0长度结束符，解析 OK / FOUND。
 func (c *ClamAVScanner) Scan(ctx context.Context, req ScanRequest) (ScanResult, error) {
-	d := net.Dialer{Timeout: c.Timeout}
+	d := c.Dialer
+	if d == nil {
+		d = domainx.NewSSRFSafeDialer(c.Timeout, nil)
+	}
 	conn, err := d.DialContext(ctx, "tcp", c.Addr)
 	if err != nil {
 		return ScanResult{Verdict: VerdictError, Provider: "clamav", Reason: "连接 ClamAV 失败"}, err
@@ -144,7 +153,7 @@ func NewHTTPScanner(endpoint, token string, client *http.Client) (*HTTPScanner, 
 		return nil, errors.New("缺少 FILESCAN_HTTP_URL")
 	}
 	if client == nil {
-		client = &http.Client{Timeout: 15 * time.Second}
+		client = domainx.NewSSRFSafeHTTPClient(nil, 15*time.Second, nil)
 	}
 	return &HTTPScanner{
 		Endpoint:   ep,

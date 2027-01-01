@@ -51,11 +51,14 @@ type publishedLegalMeta struct {
 }
 
 func (s *Service) seoCanonicalOrigin(v settings.SEOValue) string {
-	origin := strings.TrimRight(strings.TrimSpace(v.CanonicalOrigin), "/")
-	if origin == "" {
-		origin = strings.TrimRight(strings.TrimSpace(s.Config.WebOrigin), "/")
+	cur := strings.TrimRight(strings.TrimSpace(s.Config.WebOrigin), "/")
+	saved := strings.TrimRight(strings.TrimSpace(v.CanonicalOrigin), "/")
+	if saved == "" || !v.CanonicalOriginCustom {
+		if cur != "" {
+			return cur
+		}
 	}
-	return origin
+	return saved
 }
 
 func (s *Service) publishedLegalPages(ctx context.Context) []publishedLegalMeta {

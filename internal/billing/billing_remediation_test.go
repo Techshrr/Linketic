@@ -199,7 +199,7 @@ func TestP0_03_And_P0_04_StripeCheckoutWebhookAndRefund(t *testing.T) {
 	// Part B (P0-04): 开启后验证元数据下传 + checkout.session.completed + 无 metadata invoice.paid 关联开通 + 退款用 payment_intent
 	svc, pool, uID, wsID, sessID := openBillingRemediationSvc(t, stripeSrv.URL, true)
 	_, _, _ = svc.Settings.SavePayments(context.Background(), settings.PaymentsValue{
-		BillingMode: "stripe", AllowPaidCheckout: true, StripeAPIBaseURL: stripeSrv.URL,
+		BillingMode: "stripe", AllowPaidCheckout: true, StripeEnabled: true, StripeAPIBaseURL: stripeSrv.URL,
 		StripePriceMap: map[string]string{"pro:USD:month": "price_pro_usd_m", "pro:CNY:month": "price_pro_cny_m"},
 	}, strPtr("sk_test_remed_123"), strPtr("whsec_test_remed_123"), nil, nil, false, false, false, false, nil)
 	sfx := strings.ReplaceAll(wsID.String(), "-", "")[20:]

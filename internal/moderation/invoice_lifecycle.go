@@ -126,7 +126,7 @@ func (w *InvoiceLifecycleWorker) processReminders(ctx context.Context, cfg setti
 		  AND due_at > $1
 		  AND due_at <= $2
 		  AND reminder_sent_at IS NULL
-		ORDER BY due_at ASC, id ASC
+		ORDER BY random()
 		LIMIT 100
 	`, now, windowEnd)
 	if err != nil {
@@ -223,7 +223,7 @@ func (w *InvoiceLifecycleWorker) processOverdue(ctx context.Context, now time.Ti
 		WHERE status = 'unpaid'
 		  AND due_at IS NOT NULL
 		  AND due_at <= $1
-		ORDER BY due_at ASC, id ASC
+		ORDER BY random()
 		LIMIT 100
 	`, now)
 	if err != nil {
@@ -325,7 +325,7 @@ func (w *InvoiceLifecycleWorker) processAutoCancel(ctx context.Context, cfg sett
 		WHERE status = 'overdue'
 		  AND due_at IS NOT NULL
 		  AND due_at <= $1
-		ORDER BY due_at ASC, id ASC
+		ORDER BY random()
 		LIMIT 100
 	`, cancelCutoff)
 	if err != nil {
@@ -432,13 +432,15 @@ func (w *InvoiceLifecycleWorker) notifyOwner(ctx context.Context, pgtx pgx.Tx, w
 	`, id.NewV7(), ownerID, templateKey, paramsBytes)
 	if w.Cipher != nil {
 		wsCopy := wid
-		_, _ = messaging.EnqueueUserMailDetailed(ctx, pgtx, w.Cipher, ownerID, messaging.MailRequest{
+		if _, mErr := messaging.EnqueueUserMailDetailed(ctx, pgtx, w.Cipher, ownerID, messaging.MailRequest{
 			WorkspaceID: &wsCopy,
 			TemplateKey: templateKey,
 			BusinessKey: noticeKey,
 			ActionURL:   billingActionURL(strings.TrimRight(nonEmptyOr(w.AppOrigin, "http://127.0.0.1:5173"), "/"), wsSlug) + "/invoices/" + invID.String(),
 			Vars:        mailVars,
-		})
+		}); mErr != nil && w.Logger != nil {
+			w.Logger.Warn("账单生命周期通知邮件入队失败", slog.String("invoice_id", invID.String()), slog.String("template_key", templateKey), slog.Any("err", mErr))
+		}
 	}
 }
 

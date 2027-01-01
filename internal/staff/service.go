@@ -694,6 +694,7 @@ func (s *Service) HandleDecideReport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	errSelfReview := errors.New("self_review_forbidden")
+	errSystemActionReview := errors.New("system_action_review_super_admin_only")
 	errReviewTargetNotFound := errors.New("review_target_not_found")
 	errReviewRequired := errors.New("review_required")
 	errReviewActionInvalid := errors.New("review_action_invalid")
@@ -746,14 +747,23 @@ func (s *Service) HandleDecideReport(w http.ResponseWriter, r *http.Request) {
 			if origReviewedBy != nil || !isSuspendModerationAction(origAction) {
 				return errReviewActionInvalid
 			}
-			if origAgent != nil && *origAgent == p.StaffID {
+			if origAgent == nil {
+				if p.Role != "super_admin" {
+					return errSystemActionReview
+				}
+				superAdminOverride = true
+			} else if *origAgent == p.StaffID {
 				if p.Role != "super_admin" {
 					return errSelfReview
 				}
 				superAdminOverride = true
 			}
-			if _, err := pgtx.Exec(r.Context(), `UPDATE moderation_actions SET reviewed_by = $2 WHERE id = $1`, *reviewOfID, p.StaffID); err != nil {
+			revTag, err := pgtx.Exec(r.Context(), `UPDATE moderation_actions SET reviewed_by = $2 WHERE id = $1 AND reviewed_by IS NULL`, *reviewOfID, p.StaffID)
+			if err != nil {
 				return err
+			}
+			if revTag.RowsAffected() != 1 {
+				return errReviewActionInvalid
 			}
 		} else if p.Role == "super_admin" && (input.Action == "restore" || input.Action == "approve") {
 			superAdminOverride = true
@@ -850,6 +860,10 @@ func (s *Service) HandleDecideReport(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(txErr, errReviewTargetNotFound) {
 			httpapi.WriteBadRequest(w, r, "复核原动作不存在或不属于当前举报单。", map[string]string{"review_of": "归属无效"})
+			return
+		}
+		if errors.Is(txErr, errSystemActionReview) {
+			httpapi.WriteForbidden(w, r, "system_action_review_super_admin_only", "系统自动处置需超管复核", "由系统自动生成的封禁或驳回动作仅允许超级管理员复核解除。")
 			return
 		}
 		if errors.Is(txErr, errSelfReview) {

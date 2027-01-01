@@ -11,7 +11,24 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/linketic/linketic/internal/platform/domainx"
 )
+
+// StripeAPIError 封装 Stripe REST API 返回的非 2xx 业务/服务端错误，供上层严格区分明确拒绝与未知态。
+type StripeAPIError struct {
+	StatusCode int
+	Type       string
+	Code       string
+	Message    string
+}
+
+func (e *StripeAPIError) Error() string {
+	if e.Message != "" {
+		return fmt.Sprintf("stripe_api_error(%d:%s): %s", e.StatusCode, e.Code, e.Message)
+	}
+	return fmt.Sprintf("stripe_api_status_%d", e.StatusCode)
+}
 
 const (
 	defaultStripeAPIBaseURL = "https://api.stripe.com"
@@ -47,7 +64,7 @@ func NewStripeClient(secretKey, baseURL, priceMapJSON string) (*StripeClient, er
 		SecretKey:  key,
 		BaseURL:    base,
 		PriceMap:   priceMap,
-		HTTPClient: &http.Client{Timeout: 12 * time.Second},
+		HTTPClient: domainx.NewSSRFSafeHTTPClient(nil, 12*time.Second, nil),
 	}, nil
 }
 
@@ -93,10 +110,12 @@ func (c *StripeClient) postForm(ctx context.Context, path string, form url.Value
 			} `json:"error"`
 		}
 		_ = json.Unmarshal(body, &errWrap)
-		if errWrap.Error.Message != "" {
-			return fmt.Errorf("stripe_api_error(%d:%s): %s", resp.StatusCode, errWrap.Error.Code, errWrap.Error.Message)
+		return &StripeAPIError{
+			StatusCode: resp.StatusCode,
+			Type:       errWrap.Error.Type,
+			Code:       errWrap.Error.Code,
+			Message:    errWrap.Error.Message,
 		}
-		return fmt.Errorf("stripe_api_status_%d", resp.StatusCode)
 	}
 	if out != nil && len(body) > 0 {
 		if err := json.Unmarshal(body, out); err != nil {
@@ -123,7 +142,20 @@ func (c *StripeClient) getJSON(ctx context.Context, path string, out any) error 
 		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("stripe_api_status_%d", resp.StatusCode)
+		var errWrap struct {
+			Error struct {
+				Type    string `json:"type"`
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		_ = json.Unmarshal(body, &errWrap)
+		return &StripeAPIError{
+			StatusCode: resp.StatusCode,
+			Type:       errWrap.Error.Type,
+			Code:       errWrap.Error.Code,
+			Message:    errWrap.Error.Message,
+		}
 	}
 	if out != nil && len(body) > 0 {
 		return json.Unmarshal(body, out)
