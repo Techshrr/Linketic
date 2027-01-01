@@ -1,6 +1,6 @@
 # 01 · 认识系统与选服务器
 
-> **适用版本**：Linketic v1.6.3（`zh-CN` 简体中文单语版）\
+> **适用版本**：Linketic v1.6.4（`zh-CN` 简体中文单语版）\
 > **前提条件**：无（从零开始阅读）  
 > **操作账号**：本地决策 / 云控制台账号  
 > **目标机器**：规划中的 Linux 服务器（尚未登录执行命令）  
@@ -95,6 +95,8 @@ uname -m && cat /etc/os-release && free -h && df -h / && timedatectl status
 ```
 
    预期输出应包含 `x86_64`、Debian/Ubuntu 版本号、`Mem:` ≥ 3.5Gi、根分区可用空间 ≥ 15G 以及 `System clock synchronized: yes`。预计耗时：3 秒。下一步：阅读 [02 · 上线前填写表与域名](02-domains-and-ports.md)。
+
+   - **2C4G 低内存默认配额（Docker 路线，老 `.env` 升级无需手改）**：编排文件已为全部服务内置可覆盖的 `mem_limit` 与运行时限额默认值——`POSTGRES_MEM_LIMIT=512m`（含 `shared_buffers=128MB`/`work_mem=4MB`）、`REDIS_MEM_LIMIT=192m`（`REDIS_MAXMEMORY=128mb`，保留 `noeviction`）、`CLICKHOUSE_MEM_LIMIT=512m`（`max_server_memory_usage=335544320`、`background_pool_size=4`，关闭 6 张高内存诊断表并自动收敛 `merge_tree` 池阈值）、`MINIO_MEM_LIMIT=384m`（`MINIO_GOMEMLIMIT=256MiB`）、`INIT_MEM_LIMIT=512m`、`CORE_API_MEM_LIMIT=512m`（`CORE_API_GOMEMLIMIT=384MiB`）、`EDGE_ROUTER_MEM_LIMIT` / `WORKER_MEM_LIMIT` / `ANALYTICS_WORKER_MEM_LIMIT` / `GATEWAY_MEM_LIMIT` 各 `256m`（对应 `*_GOMEMLIMIT=192MiB`）。高配服务器可按需在 `.env` 覆写后重启容器，无需改写编排文件。
 
 5. **常见情况与处理建议**：
    - **已安装宝塔 / 1Panel 且跑着其他网站**：可以共存！走 Docker 路线并仅绑定 `127.0.0.1` 高位端口，**不要**启用自带 Caddy 抢占 `80/443`。
