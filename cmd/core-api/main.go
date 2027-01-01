@@ -29,6 +29,7 @@ import (
 	"github.com/linketic/linketic/internal/messaging"
 	"github.com/linketic/linketic/internal/platform/config"
 	"github.com/linketic/linketic/internal/platform/db"
+	"github.com/linketic/linketic/internal/platform/domainx"
 	"github.com/linketic/linketic/internal/platform/httpx"
 	"github.com/linketic/linketic/internal/platform/logx"
 	"github.com/linketic/linketic/internal/platform/redis"
@@ -82,12 +83,16 @@ func main() {
 		if cfg.GoogleClientID == "" && cfg.GitHubClientID == "" && cfg.GitHubClientSecret == "" {
 			logger.Warn("未配置 Google/GitHub OAuth 环境变量，第三方登录启动期保持关闭，可在运营后台系统设置随时配置")
 		} else {
+			ghRedirect := strings.TrimSpace(cfg.GitHubRedirectURL)
+			if ghRedirect == "" && strings.TrimSpace(cfg.AppOrigin) != "" {
+				ghRedirect = strings.TrimRight(strings.TrimSpace(cfg.AppOrigin), "/") + "/auth/github/callback"
+			}
 			op, err := oauth.NewLiveProvider(oauth.LiveConfig{
 				GoogleClientID:     cfg.GoogleClientID,
 				GoogleJWKSURL:      cfg.GoogleJWKSURL,
 				GitHubClientID:     cfg.GitHubClientID,
 				GitHubClientSecret: cfg.GitHubClientSecret,
-				GitHubRedirectURL:  cfg.GitHubRedirectURL,
+				GitHubRedirectURL:  ghRedirect,
 			})
 			if err != nil {
 				logger.Error("初始化真实 OAuth 适配器失败", slog.String("error", "oauth_live_init_failed"))
@@ -137,6 +142,7 @@ func main() {
 		Secret: messaging.DeriveUnsubscribeSecret(cfg.FieldEncryptionKey),
 	}
 	wsSvc := workspaces.NewService(pool, cfg.Region)
+	wsSvc.Redis = rdb
 	wsSvc.SetSecurityDeps(authSvc.Cipher, cfg.AppOrigin)
 	wsSvc.WebOrigin = cfg.WebOrigin
 	domSvc := domains.NewService(pool, rdb, cfg.Region, cfg.SaaSTarget, cfg.ShortHost, cfg.FileHost)
@@ -355,20 +361,5 @@ func deriveDomainConfig(cfg config.Config) (string, []string) {
 }
 
 func extractRootDomain(host string) string {
-	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
-	if h == "" || net.ParseIP(h) != nil || h == "localhost" || strings.HasSuffix(h, ".localhost") {
-		return ""
-	}
-	parts := strings.Split(h, ".")
-	if len(parts) < 2 {
-		return ""
-	}
-	if len(parts) >= 3 {
-		lastTwo := parts[len(parts)-2] + "." + parts[len(parts)-1]
-		switch lastTwo {
-		case "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn", "co.uk", "org.uk", "co.jp", "com.hk", "com.tw", "com.sg":
-			return strings.Join(parts[len(parts)-3:], ".")
-		}
-	}
-	return strings.Join(parts[len(parts)-2:], ".")
+	return domainx.RegistrableDomain(host)
 }

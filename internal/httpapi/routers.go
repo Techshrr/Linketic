@@ -381,9 +381,11 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 	r.Get("/livez", LivezHandler(svc, deps.Config.AppEnv, deps.Config.Region))
 	r.Get("/readyz", ReadyzHandler(svc, deps.Config.AppEnv, deps.Config.Region, deps.Checks))
 
-	if deps.Staff != nil {
+	if deps.Staff != nil && deps.Reports == nil {
 		r.Get("/api/v1/brand-assets/{slot}", deps.Staff.HandlePublicBrandAsset)
 		r.Head("/api/v1/brand-assets/{slot}", deps.Staff.HandlePublicBrandAsset)
+	}
+	if deps.Staff != nil {
 		r.Get("/brand-assets/{slot}", deps.Staff.HandlePublicBrandAsset)
 		r.Head("/brand-assets/{slot}", deps.Staff.HandlePublicBrandAsset)
 	}
@@ -699,9 +701,11 @@ func NewStaffRouter(deps RouterDeps) http.Handler {
 	r.Get("/livez", LivezHandler(svc, deps.Config.AppEnv, deps.Config.Region))
 	r.Get("/readyz", ReadyzHandler(svc, deps.Config.AppEnv, deps.Config.Region, deps.Checks))
 
-	if deps.Staff != nil {
+	if deps.Staff != nil && deps.Reports == nil {
 		r.Get("/api/v1/brand-assets/{slot}", deps.Staff.HandlePublicBrandAsset)
 		r.Head("/api/v1/brand-assets/{slot}", deps.Staff.HandlePublicBrandAsset)
+	}
+	if deps.Staff != nil {
 		r.Get("/brand-assets/{slot}", deps.Staff.HandlePublicBrandAsset)
 		r.Head("/brand-assets/{slot}", deps.Staff.HandlePublicBrandAsset)
 	}

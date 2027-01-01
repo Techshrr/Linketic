@@ -31,9 +31,10 @@ const (
 
 var (
 	personalPrefixRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,15}$`)
-	invoicePrefixRe  = regexp.MustCompile(`^[A-Za-z0-9_.\-{}/]{1,32}$`)
-	validPromoTiers  = map[string]bool{"free": true, "lite": true, "pro": true, "business": true, "enterprise": true}
-	validCurrencies  = map[string]bool{"CNY": true, "USD": true}
+	// 与 internal/settings/billing_config.go 对齐：剥离占位符后仅允许字母、数字、- 和 _（严禁 . 或 /）。
+	invoicePrefixSafeRe = regexp.MustCompile(`^[A-Za-z0-9_-]*$`)
+	validPromoTiers     = map[string]bool{"free": true, "lite": true, "pro": true, "business": true, "enterprise": true}
+	validCurrencies     = map[string]bool{"CNY": true, "USD": true}
 )
 
 // billingConfigDTO 与 system_settings.key='billing_config' 的 JSON 协议严格对齐。
@@ -78,12 +79,15 @@ func normalizeBillingConfig(v billingConfigDTO) (billingConfigDTO, error) {
 	if v.InvoicePrefixFormat == "" {
 		v.InvoicePrefixFormat = "INV-{YYYY}{MM}-"
 	}
-	if !invoicePrefixRe.MatchString(v.InvoicePrefixFormat) {
-		return billingConfigDTO{}, errors.New("账单编号前缀（invoice_prefix_format）仅允许字母、数字、-、_、.、/ 及 {YYYY}/{MM}/{DD} 占位符。")
+	if len(v.InvoicePrefixFormat) > 32 {
+		return billingConfigDTO{}, errors.New("账单编号前缀（invoice_prefix_format）长度不能超过 32 个字符。")
 	}
 	cleanedPrefix := strings.NewReplacer("{YYYY}", "", "{MM}", "", "{DD}", "").Replace(v.InvoicePrefixFormat)
 	if strings.ContainsAny(cleanedPrefix, "{}") {
 		return billingConfigDTO{}, errors.New("账单编号前缀仅支持 {YYYY}、{MM}、{DD} 占位符。")
+	}
+	if !invoicePrefixSafeRe.MatchString(cleanedPrefix) {
+		return billingConfigDTO{}, errors.New("账单编号前缀（invoice_prefix_format）仅允许字母、数字、-、_ 及 {YYYY}/{MM}/{DD} 占位符。")
 	}
 	if v.InvoiceDueHours == 0 {
 		v.InvoiceDueHours = 72
@@ -692,15 +696,13 @@ func (s *Service) HandleUpdateAdminPromos(w http.ResponseWriter, r *http.Request
 	}
 
 	autoRemoved := make([]string, 0)
+	var updatedChrome *settings.SiteChromeValue
 	if s.Settings != nil {
 		chrome, _, _ := s.Settings.LoadSiteChrome(r.Context())
 		kept, removed := pruneDisabledPromoHeaderLinks(chrome.HeaderNav.Links, enabledSet)
 		if len(removed) > 0 {
 			chrome.HeaderNav.Links = kept
-			if _, _, err := s.Settings.SaveSiteChrome(r.Context(), chrome, &p.StaffID); err != nil {
-				httpapi.WriteInternal(w, r)
-				return
-			}
+			updatedChrome = &chrome
 			autoRemoved = removed
 		}
 	}
@@ -726,6 +728,13 @@ func (s *Service) HandleUpdateAdminPromos(w http.ResponseWriter, r *http.Request
 	if txErr != nil {
 		httpapi.WriteInternal(w, r)
 		return
+	}
+	// DB 事务提交成功后再写入 site_chrome，避免主事务失败时提前产生脏导航变更
+	if updatedChrome != nil && s.Settings != nil {
+		if _, _, err := s.Settings.SaveSiteChrome(r.Context(), *updatedChrome, &p.StaffID); err != nil {
+			httpapi.WriteInternal(w, r)
+			return
+		}
 	}
 	resp := s.buildAdminPromosPayload(r.Context())
 	resp["auto_removed_header_nav"] = autoRemoved

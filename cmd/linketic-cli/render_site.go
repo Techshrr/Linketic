@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/linketic/linketic/internal/platform/domainx"
 	"github.com/linketic/linketic/internal/platform/version"
 )
 
@@ -108,8 +110,9 @@ var (
 		".json":        true,
 		".webmanifest": true,
 	}
-	// 仅封禁本地回环与 .test 占位域名；绝不硬编码封禁正式域名 *.linketic.com。
-	reResidualForbidden = regexp.MustCompile(`(?i)(https?://(?:localhost|127\.0\.0\.1)(?::\d+)?|\b(?:www|app|admin)\.linketic\.test\b|\bs\.gojet\.test\b|\bf\.content\.test\b|\bcname\.edge\.test\b|https?://[a-z0-9.-]+\.test\b)`)
+	// 拦截本地回环（localhost、*.localhost、127.0.0.0/8、0.0.0.0、::1、[ ::1 ]）与 .test 占位域名/邮箱；
+	// 不硬编码封禁官方正式域名 *.linketic.com（历史占位源主机通过 oldHosts 精确判定）。
+	reResidualForbidden = regexp.MustCompile(`(?i)(https?://(?:localhost|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\]|::1)(?::\d+)?|\b(?:www|app|admin)\.linketic\.test\b|\bs\.gojet\.test\b|\bf\.content\.test\b|\bcname\.edge\.test\b|https?://[a-z0-9.-]+\.test\b|@[a-z0-9.-]*\.test\b)`)
 	reRelativeAppHref   = regexp.MustCompile(`href="/(register|login|forgot-password|reset-password|verify-email|tickets)([/?#"'])`)
 )
 
@@ -232,7 +235,9 @@ func cmdRenderSite(args []string) error {
 		addPair(prev.SaaSTarget, st.SaaSTarget)
 		addPair(hostOnly(prev.WebOrigin), hostOnly(st.WebOrigin))
 		addPair(hostOnly(prev.AppOrigin), hostOnly(st.AppOrigin))
+		addPair(hostOnly(prev.APIOrigin), hostOnly(st.APIOrigin))
 		addPair(hostOnly(prev.StaffOrigin), hostOnly(st.StaffOrigin))
+		addPair(hostOnly(prev.EdgeOrigin), hostOnly(st.EdgeOrigin))
 	}
 	pairs = append(pairs, defaultLegacyPairs(st)...)
 
@@ -330,14 +335,6 @@ func cmdRenderSite(args []string) error {
 				targetHosts[h] = true
 			}
 		}
-		// 若部署目标位于 *.linketic.com（官方域名），不将任何 *.linketic.com 子域视作旧占位残留
-		isOfficialLinketic := false
-		for h := range targetHosts {
-			if h == "linketic.com" || strings.HasSuffix(h, ".linketic.com") {
-				isOfficialLinketic = true
-				break
-			}
-		}
 		seenOld := make(map[string]bool)
 		oldHosts := make([]string, 0)
 		addOld := func(h string) {
@@ -349,14 +346,22 @@ func cmdRenderSite(args []string) error {
 			oldHosts = append(oldHosts, hl)
 		}
 		if hasPrev {
-			for _, h := range []string{hostOnly(prev.WebOrigin), hostOnly(prev.AppOrigin), hostOnly(prev.StaffOrigin), prev.ShortHost, prev.FileHost, prev.SaaSTarget} {
+			for _, h := range []string{
+				hostOnly(prev.WebOrigin),
+				hostOnly(prev.AppOrigin),
+				hostOnly(prev.APIOrigin),
+				hostOnly(prev.StaffOrigin),
+				hostOnly(prev.EdgeOrigin),
+				prev.ShortHost,
+				prev.FileHost,
+				prev.SaaSTarget,
+			} {
 				addOld(h)
 			}
 		}
-		if !isOfficialLinketic {
-			for _, h := range defaultSourceHosts {
-				addOld(h)
-			}
+		// 移除 isOfficialLinketic 整组豁免：逐一检查所有历史默认源主机，仅排除精确命中 targetHosts 的主机。
+		for _, h := range defaultSourceHosts {
+			addOld(h)
 		}
 		residuals = scanResiduals(*staticDir, scanRoots, oldHosts)
 	}
@@ -419,6 +424,41 @@ func hostOnly(origin string) string {
 	return strings.ToLower(u.Host)
 }
 
+func validatePureHost(key, raw string, allowTest bool) error {
+	h := strings.TrimSpace(raw)
+	if h == "" {
+		return nil
+	}
+	if strings.Contains(h, "://") || strings.ContainsAny(h, "/\\?# \t\r\n@:") {
+		return fmt.Errorf("%s 格式无效，须为不含协议、路径或端口的纯主机名: %q", key, raw)
+	}
+	if strings.HasPrefix(h, "[") || strings.HasSuffix(h, "]") {
+		return fmt.Errorf("%s 格式无效，不支持括号 IPv6 或端口形式: %q", key, raw)
+	}
+	if strings.HasPrefix(h, ".") || strings.HasSuffix(h, ".") {
+		return fmt.Errorf("%s 格式无效，首尾不能包含点号: %q", key, raw)
+	}
+	for _, label := range strings.Split(h, ".") {
+		if label == "" || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return fmt.Errorf("%s 主机名标签格式无效: %q", key, raw)
+		}
+		for _, r := range label {
+			if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-') {
+				return fmt.Errorf("%s 包含非法字符: %q", key, raw)
+			}
+		}
+	}
+	if !allowTest {
+		if domainx.IsLocalOrTestHost(h) {
+			return fmt.Errorf("%s 禁止使用本地、回环或 .test 域名: %q", key, h)
+		}
+		if ip := net.ParseIP(h); ip != nil && (ip.IsLoopback() || ip.IsUnspecified()) {
+			return fmt.Errorf("%s 禁止使用回环或未指定地址: %q", key, h)
+		}
+	}
+	return nil
+}
+
 func validateSiteState(st renderedState, allowTest bool) error {
 	for k, v := range map[string]string{
 		"WEB_ORIGIN":   st.WebOrigin,
@@ -433,20 +473,18 @@ func validateSiteState(st renderedState, allowTest bool) error {
 		}
 		if !allowTest {
 			h := strings.ToLower(u.Hostname())
-			if h == "localhost" || h == "127.0.0.1" || strings.HasSuffix(h, ".test") {
-				return fmt.Errorf("%s 禁止使用本地或 .test 域名: %q（本地预览请显式传 --allow-test-hosts）", k, v)
+			if domainx.IsLocalOrTestHost(h) {
+				return fmt.Errorf("%s 禁止使用本地、回环或 .test 域名: %q（本地预览请显式传 --allow-test-hosts）", k, v)
 			}
 		}
 	}
-	if !allowTest {
-		for k, h := range map[string]string{
-			"SHORT_HOST":  st.ShortHost,
-			"FILE_HOST":   st.FileHost,
-			"SAAS_TARGET": st.SaaSTarget,
-		} {
-			if h == "localhost" || h == "127.0.0.1" || strings.HasSuffix(h, ".test") {
-				return fmt.Errorf("%s 禁止使用本地或 .test 域名: %q", k, h)
-			}
+	for k, h := range map[string]string{
+		"SHORT_HOST":  st.ShortHost,
+		"FILE_HOST":   st.FileHost,
+		"SAAS_TARGET": st.SaaSTarget,
+	} {
+		if err := validatePureHost(k, h, allowTest); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -473,6 +511,69 @@ func dedupAndSortPairs(in [][2]string) [][2]string {
 	return out
 }
 
+func isHostWordByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
+}
+
+func isAlphaNumByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+// replaceHostToken 仅在 URL/主机边界处替换纯主机名，防止将 Apex 根域作为无界子串误替正文单词、邮箱地址或无关域名。
+func replaceHostToken(content, oldHost, token string) (string, bool) {
+	if !strings.Contains(content, oldHost) {
+		return content, false
+	}
+	var b strings.Builder
+	b.Grow(len(content))
+	i := 0
+	replaced := false
+	n := len(content)
+	m := len(oldHost)
+	for i < n {
+		idx := strings.Index(content[i:], oldHost)
+		if idx < 0 {
+			b.WriteString(content[i:])
+			break
+		}
+		pos := i + idx
+		end := pos + m
+
+		okBefore := true
+		if pos > 0 {
+			prev := content[pos-1]
+			if isHostWordByte(prev) || prev == '@' {
+				okBefore = false
+			} else if prev == '.' && pos >= 2 && isAlphaNumByte(content[pos-2]) {
+				// 跳过如 foo.<oldHost> 的子域后缀误替换，但允许 ".<oldHost>" 字符串字面量
+				okBefore = false
+			}
+		}
+		okAfter := true
+		if end < n {
+			next := content[end]
+			if isHostWordByte(next) || next == '@' {
+				okAfter = false
+			} else if next == '.' && end+1 < n && isAlphaNumByte(content[end+1]) {
+				okAfter = false
+			}
+		}
+		if okBefore && okAfter {
+			b.WriteString(content[i:pos])
+			b.WriteString(token)
+			replaced = true
+			i = end
+		} else {
+			b.WriteString(content[i : pos+1])
+			i = pos + 1
+		}
+	}
+	if !replaced {
+		return content, false
+	}
+	return b.String(), true
+}
+
 func applyReplacements(content string, pairs [][2]string) string {
 	// 使用占位符两阶段替换，避免 A->B 后再被 B->C 链式误替换
 	type tokenPair struct {
@@ -486,8 +587,13 @@ func applyReplacements(content string, pairs [][2]string) string {
 			continue
 		}
 		tok := fmt.Sprintf("__LK_RENDER_TOK_%d__", i)
-		out = strings.ReplaceAll(out, p[0], tok)
-		tokens = append(tokens, tokenPair{token: tok, newV: p[1]})
+		if strings.Contains(p[0], "://") {
+			out = strings.ReplaceAll(out, p[0], tok)
+			tokens = append(tokens, tokenPair{token: tok, newV: p[1]})
+		} else if next, changed := replaceHostToken(out, p[0], tok); changed {
+			out = next
+			tokens = append(tokens, tokenPair{token: tok, newV: p[1]})
+		}
 	}
 	for _, tp := range tokens {
 		out = strings.ReplaceAll(out, tp.token, tp.newV)
@@ -534,11 +640,81 @@ func buildRuntimeConfigJS(st renderedState) string {
 	return fmt.Sprintf("window.__LINKETIC_CONFIG__ = Object.freeze(%s);\n", string(b))
 }
 
+// isInDataExampleTag 仅判定匹配区间是否位于含 data-example="true" 的当前 HTML 标签或紧邻短元素内，杜绝豁免整行。
+func isInDataExampleTag(line string, start, end int) bool {
+	const marker = `data-example="true"`
+	if !strings.Contains(line, marker) {
+		return false
+	}
+	// 1. 匹配位于开始标签属性内：<... data-example="true" ...>
+	openLT := strings.LastIndexByte(line[:start], '<')
+	if openLT >= 0 {
+		between := line[openLT:start]
+		if !strings.ContainsRune(between, '>') {
+			closeGT := strings.IndexByte(line[end:], '>')
+			if closeGT >= 0 {
+				tag := line[openLT : end+closeGT+1]
+				if strings.Contains(tag, marker) {
+					return true
+				}
+			}
+		}
+	}
+	// 2. 匹配位于自包含短标签正文内：<code data-example="true">...</code>
+	if openLT >= 0 {
+		prevGT := strings.IndexByte(line[openLT:start], '>')
+		if prevGT >= 0 {
+			openTag := line[openLT : openLT+prevGT+1]
+			if !strings.HasPrefix(openTag, "</") && strings.Contains(openTag, marker) {
+				innerStart := openLT + prevGT + 1
+				if !strings.Contains(line[innerStart:start], "<") && end-innerStart <= 240 {
+					closeLT := strings.Index(line[end:], "</")
+					if closeLT >= 0 && !strings.Contains(line[end:end+closeLT], "<") && closeLT <= 120 {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+var reTanstackOriginFallback = regexp.MustCompile(`(?i)window\.origin\s*!==?\s*['"]null['"]\s*\?\s*window\.origin\s*:\s*['"]http://localhost['"]`)
+
+// isAllowedVendorLocalhostFallback 仅放行文件名以 vendor- 开头的 .js/.mjs 分包中
+// @tanstack/router-core 的裸无端口无路径 http://localhost origin 回退字面量。
+func isAllowedVendorLocalhostFallback(baseName, ext, line string, start, end int) bool {
+	if (ext != ".js" && ext != ".mjs") || !strings.HasPrefix(strings.ToLower(baseName), "vendor-") {
+		return false
+	}
+	matched := line[start:end]
+	if !strings.EqualFold(matched, "http://localhost") {
+		return false
+	}
+	// 末尾紧跟 ':'、'/' 或域字符（如 http://localhost:5173、http://localhost/foo、http://localhost.local）均严格拦截
+	if end < len(line) {
+		next := line[end]
+		if next == ':' || next == '/' || isHostWordByte(next) || next == '.' {
+			return false
+		}
+	}
+	ctxStart := start - 160
+	if ctxStart < 0 {
+		ctxStart = 0
+	}
+	ctxEnd := end + 40
+	if ctxEnd > len(line) {
+		ctxEnd = len(line)
+	}
+	snippet := line[ctxStart:ctxEnd]
+	return reTanstackOriginFallback.MatchString(snippet)
+}
+
 func scanResiduals(baseRoot string, scanRoots []string, oldHosts []string) []string {
 	var hits []string
 	var oldHostRegs []*regexp.Regexp
 	for _, h := range oldHosts {
-		oldHostRegs = append(oldHostRegs, regexp.MustCompile(`(?i)\b`+regexp.QuoteMeta(h)+`\b`))
+		oldHostRegs = append(oldHostRegs, regexp.MustCompile(`(?i)(?:^|[^a-z0-9-])`+regexp.QuoteMeta(h)+`(?:$|[^a-z0-9-])`))
 	}
 	for _, root := range scanRoots {
 		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -563,18 +739,34 @@ func scanResiduals(baseRoot string, scanRoots []string, oldHosts []string) []str
 			rel = filepath.ToSlash(rel)
 			lines := strings.Split(string(raw), "\n")
 			for idx, line := range lines {
-				if m := reResidualForbidden.FindString(line); m != "" {
-					if !strings.Contains(line, `data-example="true"`) {
-						hits = append(hits, fmt.Sprintf("%s:%d -> %s", rel, idx+1, m))
+				for _, loc := range reResidualForbidden.FindAllStringIndex(line, -1) {
+					if isInDataExampleTag(line, loc[0], loc[1]) {
+						continue
+					}
+					if isAllowedVendorLocalhostFallback(base, ext, line, loc[0], loc[1]) {
+						continue
+					}
+					hits = append(hits, fmt.Sprintf("%s:%d -> %s", rel, idx+1, line[loc[0]:loc[1]]))
+					if len(hits) >= 50 {
+						return errors.New("stop")
 					}
 				}
-				for _, re := range oldHostRegs {
-					if m := re.FindString(line); m != "" {
-						hits = append(hits, fmt.Sprintf("%s:%d -> 旧域名 %s", rel, idx+1, m))
+				for i, re := range oldHostRegs {
+					lowerOld := strings.ToLower(oldHosts[i])
+					for _, loc := range re.FindAllStringIndex(line, -1) {
+						mStart, mEnd := loc[0], loc[1]
+						if sub := strings.Index(strings.ToLower(line[loc[0]:loc[1]]), lowerOld); sub >= 0 {
+							mStart = loc[0] + sub
+							mEnd = mStart + len(oldHosts[i])
+						}
+						if isInDataExampleTag(line, mStart, mEnd) {
+							continue
+						}
+						hits = append(hits, fmt.Sprintf("%s:%d -> 旧域名 %s", rel, idx+1, oldHosts[i]))
+						if len(hits) >= 50 {
+							return errors.New("stop")
+						}
 					}
-				}
-				if len(hits) >= 50 {
-					return errors.New("stop")
 				}
 			}
 			return nil

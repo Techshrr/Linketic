@@ -110,7 +110,14 @@ type Service struct {
 }
 
 func (s *Service) checkRateLimit(w http.ResponseWriter, r *http.Request, bucket string, limit int64, window time.Duration) bool {
-	if s.Redis == nil || limit <= 0 || window <= 0 {
+	if limit <= 0 || window <= 0 {
+		return true
+	}
+	if s.Redis == nil {
+		if !s.Config.IsDevOrTest() {
+			httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "rate_limit_unavailable", "安全校验暂不可用", "限流服务暂时不可用，请稍后重试。", nil)
+			return false
+		}
 		return true
 	}
 	host := httpapi.ClientIP(r)
@@ -123,7 +130,8 @@ func (s *Service) checkRateLimit(w http.ResponseWriter, r *http.Request, bucket 
 	key := fmt.Sprintf("lk:rl:staff:%s:%s:%d", bucket, crypto.SHA256Hex([]byte(host))[:24], slot)
 	cnt, err := s.Redis.Incr(r.Context(), key).Result()
 	if err != nil {
-		return true
+		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "rate_limit_unavailable", "安全校验暂不可用", "限流服务暂时不可用，请稍后重试。", nil)
+		return false
 	}
 	if cnt == 1 {
 		_ = s.Redis.Expire(r.Context(), key, window+10*time.Second).Err()
@@ -135,6 +143,41 @@ func (s *Service) checkRateLimit(w http.ResponseWriter, r *http.Request, bucket 
 		}
 		w.Header().Set("Retry-After", fmt.Sprintf("%d", retry))
 		httpx.WriteProblem(w, r, http.StatusTooManyRequests, "rate_limited", "操作过于频繁", "请求次数已超过安全限制，请稍后再试。", nil)
+		return false
+	}
+	return true
+}
+
+func (s *Service) checkAccountRateLimit(w http.ResponseWriter, r *http.Request, bucket, subject string, limit int64, window time.Duration) bool {
+	if limit <= 0 || window <= 0 || strings.TrimSpace(subject) == "" {
+		return true
+	}
+	if s.Redis == nil {
+		if !s.Config.IsDevOrTest() {
+			httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "rate_limit_unavailable", "安全校验暂不可用", "限流服务暂时不可用，请稍后重试。", nil)
+			return false
+		}
+		return true
+	}
+	now := time.Now().UTC()
+	winSec := int64(window.Seconds())
+	slot := now.Unix() / winSec
+	key := fmt.Sprintf("lk:rl:staff:acct:%s:%s:%d", bucket, crypto.SHA256Hex([]byte(strings.ToLower(strings.TrimSpace(subject))))[:24], slot)
+	cnt, err := s.Redis.Incr(r.Context(), key).Result()
+	if err != nil {
+		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "rate_limit_unavailable", "安全校验暂不可用", "限流服务暂时不可用，请稍后重试。", nil)
+		return false
+	}
+	if cnt == 1 {
+		_ = s.Redis.Expire(r.Context(), key, window+10*time.Second).Err()
+	}
+	if cnt > limit {
+		retry := winSec - (now.Unix() % winSec)
+		if retry < 1 {
+			retry = 1
+		}
+		w.Header().Set("Retry-After", fmt.Sprintf("%d", retry))
+		httpx.WriteProblem(w, r, http.StatusTooManyRequests, "rate_limited", "操作过于频繁", "该账号尝试登录次数过多，请稍后再试。", nil)
 		return false
 	}
 	return true
@@ -389,17 +432,25 @@ func (s *Service) RequireStaff(next http.Handler) http.Handler {
 			httpapi.WriteUnauthorized(w, r, "员工会话已失效，请重新登录。")
 			return
 		}
-		// 强制校验员工会话分级空闲超时（使用 Redis 记录最后活跃时间，免改表结构）
+		// 强制校验员工会话分级空闲超时（Redis 故障或生产缺失 Redis 时 fail-closed 拒绝放行）
 		idleTTL, _, idleMinutes := s.effectiveStaffSessionPolicy(r.Context(), role)
-		if s.Redis != nil {
-			seenKey := "lk:staff:seen:" + sessID.String()
-			if exists, err := s.Redis.Exists(r.Context(), seenKey).Result(); err == nil {
-				if exists == 0 {
-					httpapi.WriteUnauthorized(w, r, fmt.Sprintf("员工会话已因 %d 分钟无操作过期，请重新登录。", idleMinutes))
-					return
-				}
-				_ = s.Redis.Expire(r.Context(), seenKey, idleTTL).Err()
+		if s.Redis == nil {
+			if !s.Config.IsDevOrTest() {
+				httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "session_store_unavailable", "会话状态校验暂不可用", "请稍后重试。", nil)
+				return
 			}
+		} else {
+			seenKey := "lk:staff:seen:" + sessID.String()
+			exists, err := s.Redis.Exists(r.Context(), seenKey).Result()
+			if err != nil {
+				httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "session_store_unavailable", "会话状态校验暂不可用", "请稍后重试。", nil)
+				return
+			}
+			if exists == 0 {
+				httpapi.WriteUnauthorized(w, r, fmt.Sprintf("员工会话已因 %d 分钟无操作过期，请重新登录。", idleMinutes))
+				return
+			}
+			_ = s.Redis.Expire(r.Context(), seenKey, idleTTL).Err()
 		}
 		next.ServeHTTP(w, r.WithContext(withStaff(r.Context(), StaffPrincipal{
 			StaffID: staffID, SessionID: sessID, Subject: subj, Role: role,
@@ -644,6 +695,8 @@ func (s *Service) HandleDecideReport(w http.ResponseWriter, r *http.Request) {
 
 	errSelfReview := errors.New("self_review_forbidden")
 	errReviewTargetNotFound := errors.New("review_target_not_found")
+	errReviewRequired := errors.New("review_required")
+	errReviewActionInvalid := errors.New("review_action_invalid")
 	var wakeResID uuid.UUID
 	var superAdminOverride bool
 	reqID := logx.RequestIDFromContext(r.Context())
@@ -652,11 +705,36 @@ func (s *Service) HandleDecideReport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
-		// 若是双人复核（review_of），合并加锁读取原动作 agent_id 与 report_id 并校验归属同一举报单
+		// 先锁定关联资源（若存在），确保 blocked -> approved 无论走 approve 还是 restore 均严格强制双人复核。
+		var curResState, curResReview string
+		var curResPolicyVer int64
+		var resWSID, resCreatedBy uuid.UUID
+		hasResource := false
+		if resID != nil {
+			resErr := pgtx.QueryRow(r.Context(), `
+				SELECT workspace_id, created_by, state, review, policy_version FROM resources WHERE id = $1 FOR UPDATE
+			`, *resID).Scan(&resWSID, &resCreatedBy, &curResState, &curResReview, &curResPolicyVer)
+			if resErr != nil && !errors.Is(resErr, pgx.ErrNoRows) {
+				return resErr
+			}
+			if resErr == nil {
+				hasResource = true
+			}
+		}
+		isUnblock := hasResource && curResReview == "blocked" && (input.Action == "restore" || input.Action == "approve")
+		if isUnblock && reviewOfID == nil && p.Role != "super_admin" {
+			return errReviewRequired
+		}
+
+		// 若是双人复核（review_of），合并加锁读取原动作并校验归属同一举报单、原动作未复核且属于封禁/驳回类别。
 		var origAgent *uuid.UUID
 		if reviewOfID != nil {
 			var origReportID *uuid.UUID
-			if err := pgtx.QueryRow(r.Context(), `SELECT agent_id, report_id FROM moderation_actions WHERE id = $1 FOR UPDATE`, *reviewOfID).Scan(&origAgent, &origReportID); err != nil {
+			var origAction string
+			var origReviewedBy *uuid.UUID
+			if err := pgtx.QueryRow(r.Context(), `
+				SELECT agent_id, report_id, action, reviewed_by FROM moderation_actions WHERE id = $1 FOR UPDATE
+			`, *reviewOfID).Scan(&origAgent, &origReportID, &origAction, &origReviewedBy); err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
 					return errReviewTargetNotFound
 				}
@@ -664,6 +742,9 @@ func (s *Service) HandleDecideReport(w http.ResponseWriter, r *http.Request) {
 			}
 			if origReportID == nil || *origReportID != rid {
 				return errReviewTargetNotFound
+			}
+			if origReviewedBy != nil || !isSuspendModerationAction(origAction) {
+				return errReviewActionInvalid
 			}
 			if origAgent != nil && *origAgent == p.StaffID {
 				if p.Role != "super_admin" {
@@ -679,52 +760,42 @@ func (s *Service) HandleDecideReport(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// 若关联了资源，按动作同步更新 review（恢复/通过仅解除平台封禁，绝不覆盖用户原 paused/expired/password 态 AT-034！）
-		if resID != nil {
-			var curVer, curPolicyVer int64
-			var curState string
-			var wsID uuid.UUID
-			var createdBy uuid.UUID
-			resErr := pgtx.QueryRow(r.Context(), `SELECT workspace_id, created_by, state, version, policy_version FROM resources WHERE id = $1 FOR UPDATE`, *resID).Scan(&wsID, &createdBy, &curState, &curVer, &curPolicyVer)
-			if resErr != nil && !errors.Is(resErr, pgx.ErrNoRows) {
-				return resErr
+		if hasResource {
+			newResReview := ""
+			nextResState := curResState
+			effect := ""
+			switch input.Action {
+			case "suspend":
+				newResReview = "blocked"
+				effect = "invalidate"
+			case "restore", "approve":
+				// P1-6 & AT-034：draft 审核通过自动上线为 active 并 upsert；用户原 paused 态绝不改为 active！
+				newResReview = "approved"
+				nextResState, effect = resolveResourceApproveTransition(curResState)
 			}
-			if resErr == nil {
-				newResReview := ""
-				nextResState := curState
-				effect := ""
-				switch input.Action {
-				case "suspend":
-					newResReview = "blocked"
-					effect = "invalidate"
-				case "restore", "approve":
-					// P1-6 & AT-034：draft 审核通过自动上线为 active 并 upsert；用户原 paused 态绝不改为 active！
-					newResReview = "approved"
-					nextResState, effect = resolveResourceApproveTransition(curState)
+			if newResReview != "" {
+				newPolicyVer := curResPolicyVer + 1
+				if _, err := pgtx.Exec(r.Context(), `UPDATE resources SET state = $2, review = $3, policy_version = $4, updated_at = now() WHERE id = $1`, *resID, nextResState, newResReview, newPolicyVer); err != nil {
+					return err
 				}
-				if newResReview != "" {
-					newPolicyVer := curPolicyVer + 1
-					if _, err := pgtx.Exec(r.Context(), `UPDATE resources SET state = $2, review = $3, policy_version = $4, updated_at = now() WHERE id = $1`, *resID, nextResState, newResReview, newPolicyVer); err != nil {
-						return err
-					}
-					_, _ = pgtx.Exec(r.Context(), `
-						INSERT INTO edge_changes (entity, entity_id, version, effect)
-						VALUES ('resource', $1, $2, $3)
-						ON CONFLICT (entity, entity_id, version) DO NOTHING
-					`, *resID, newPolicyVer, effect)
-					wakeResID = *resID
-					if input.Action == "suspend" {
-						s.notifyResourceMail(r.Context(), pgtx, wsID, createdBy, "restricted",
-							fmt.Sprintf("report_res_restricted:%s:%d", resID.String(), newPolicyVer),
-							s.appURL("/appeals"),
-							map[string]string{"ref": resID.String()[:8], "reason": reason},
-						)
-					} else if input.Action == "restore" {
-						s.notifyResourceMail(r.Context(), pgtx, wsID, createdBy, "restored",
-							fmt.Sprintf("report_res_restored:%s:%d", resID.String(), newPolicyVer),
-							s.workspaceURL(r.Context(), pgtx, wsID, "/resources"),
-							map[string]string{"ref": resID.String()[:8]},
-						)
-					}
+				_, _ = pgtx.Exec(r.Context(), `
+					INSERT INTO edge_changes (entity, entity_id, version, effect)
+					VALUES ('resource', $1, $2, $3)
+					ON CONFLICT (entity, entity_id, version) DO NOTHING
+				`, *resID, newPolicyVer, effect)
+				wakeResID = *resID
+				if input.Action == "suspend" {
+					s.notifyResourceMail(r.Context(), pgtx, resWSID, resCreatedBy, "restricted",
+						fmt.Sprintf("report_res_restricted:%s:%d", resID.String(), newPolicyVer),
+						s.appURL("/appeals"),
+						map[string]string{"ref": resID.String()[:8], "reason": reason},
+					)
+				} else if input.Action == "restore" || (input.Action == "approve" && curResReview == "blocked") {
+					s.notifyResourceMail(r.Context(), pgtx, resWSID, resCreatedBy, "restored",
+						fmt.Sprintf("report_res_restored:%s:%d", resID.String(), newPolicyVer),
+						s.workspaceURL(r.Context(), pgtx, resWSID, "/resources"),
+						map[string]string{"ref": resID.String()[:8]},
+					)
 				}
 			}
 		}
@@ -769,6 +840,14 @@ func (s *Service) HandleDecideReport(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if txErr != nil {
+		if errors.Is(txErr, errReviewRequired) {
+			httpapi.WriteConflict(w, r, "review_required", "解除封禁需双人复核", "非超级管理员解除已封禁资源时必须关联原封禁动作编号（review_of）完成双人复核。")
+			return
+		}
+		if errors.Is(txErr, errReviewActionInvalid) {
+			httpapi.WriteConflict(w, r, "review_action_invalid", "复核原动作无效", "复核目标必须是尚未复核过的封禁（suspend）或驳回（reject）动作。")
+			return
+		}
 		if errors.Is(txErr, errReviewTargetNotFound) {
 			httpapi.WriteBadRequest(w, r, "复核原动作不存在或不属于当前举报单。", map[string]string{"review_of": "归属无效"})
 			return
@@ -784,6 +863,15 @@ func (s *Service) HandleDecideReport(w http.ResponseWriter, r *http.Request) {
 		_ = s.Redis.Publish(r.Context(), resources.EdgeWakeupChannel, wakeResID.String()).Err()
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": newState, "reason": reportStateZH(newState)})
+}
+
+func isSuspendModerationAction(action string) bool {
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "suspend", "reject":
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *Service) appURL(path string) string {

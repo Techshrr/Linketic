@@ -322,9 +322,31 @@ func TestV9UpgradeEarlyExitRecoveryAndStaleReconcile(t *testing.T) {
 		}
 	})
 
+	// 无 package_id 的真实 upload 升级必须被 400 拒绝（防客户端参数篡改）
+	recNoPkg := httptest.NewRecorder()
+	svc.HandleExecuteUpgrade(recNoPkg, reqWithStaff(http.MethodPost, "/api/v1/staff/system/upgrade/execute", map[string]any{
+		"source": "upload", "to_version": "1.2.1", "dry_run": false,
+	}, pSuper, nil))
+	if recNoPkg.Code != http.StatusBadRequest {
+		t.Fatalf("无 package_id 的真实 upload 升级应返 400，实际 %d %s", recNoPkg.Code, recNoPkg.Body.String())
+	}
+
+	// 写入合规暂存升级包并通过服务端重算 SHA-256 发起升级
+	stagedPkgID := id.NewV7().String()
+	stagedDir := svc.upgradeStagingDir()
+	if err := os.MkdirAll(stagedDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stagedBytes := buildV163TestTarGz(t, map[string]string{
+		"manifest.json": `{"version":"1.2.1","target_schema_version":15}`,
+	})
+	if err := os.WriteFile(filepath.Join(stagedDir, stagedPkgID+".tar.gz"), stagedBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	recExec := httptest.NewRecorder()
 	svc.HandleExecuteUpgrade(recExec, reqWithStaff(http.MethodPost, "/api/v1/staff/system/upgrade/execute", map[string]any{
-		"source": "upload", "to_version": "1.2.1", "dry_run": false,
+		"source": "upload", "package_id": stagedPkgID, "to_version": "1.2.1", "dry_run": false,
 	}, pSuper, nil))
 	if recExec.Code != http.StatusAccepted {
 		t.Fatalf("首次启动升级失败: %d %s", recExec.Code, recExec.Body.String())

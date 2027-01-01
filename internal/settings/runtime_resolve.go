@@ -341,6 +341,9 @@ func (s *Service) ResolveOAuthProvider(ctx context.Context, targetProvider strin
 	ghClientID := strings.TrimSpace(g.GitHubClientID)
 	ghSecret := strings.TrimSpace(sec.GitHubClientSecret)
 	ghRedirect := strings.TrimSpace(g.GitHubRedirectURL)
+	if ghRedirect == "" && strings.TrimSpace(s.Config.AppOrigin) != "" {
+		ghRedirect = strings.TrimRight(strings.TrimSpace(s.Config.AppOrigin), "/") + "/auth/github/callback"
+	}
 	if target == "google" && gClientID == "" {
 		return nil, false, nil
 	}

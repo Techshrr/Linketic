@@ -983,14 +983,19 @@ func (s *Service) HandleUpdatePaymentSettings(w http.ResponseWriter, r *http.Req
 		httpapi.WriteBadRequest(w, r, "支付设置参数无效："+err.Error(), nil)
 		return
 	}
-	curVal, curSec, _, _ := s.Settings.LoadPayments(r.Context())
+	curVal, _, _, _, loadErr := s.Settings.LoadPaymentsStrict(r.Context())
+	if loadErr != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
 	stripeEnabled := curVal.StripeEnabled
 	if input.StripeEnabled != nil {
 		stripeEnabled = *input.StripeEnabled
 	} else if !stripeEnabled {
-		// 兼容旧客户端未传 stripe_enabled 字段且刚写入或已存在 Stripe 密钥的场景
+		// 仅在本次请求显式写入新 Stripe 密钥且未同时操作支付宝/微信通道时才自动启用 Stripe；
+		// 避免保存支付宝/微信配置时因库内残留旧密钥而静默重开 Stripe。
 		incoming := input.StripeSecretKey != nil && strings.TrimSpace(*input.StripeSecretKey) != ""
-		if !input.ClearStripeSecretKey && (incoming || strings.TrimSpace(curSec.StripeSecretKey) != "") {
+		if incoming && !input.ClearStripeSecretKey && !input.AlipayEnabled && !input.WechatEnabled {
 			stripeEnabled = true
 		}
 	}
@@ -1084,7 +1089,7 @@ func (s *Service) HandleGetLegalSettings(w http.ResponseWriter, r *http.Request)
 			httpapi.WriteInternal(w, r)
 			return
 		}
-		if issue := settings.ValidateLegalPublishContent(md); issue != nil {
+		if issue := settings.ValidateLegalPublishContentWithHost(md, s.Config.WebOrigin); issue != nil {
 			warnings[slug] = ver + " · " + issue.Error()
 		}
 	}
@@ -1164,7 +1169,7 @@ func (s *Service) HandleUpdateLegalDoc(w http.ResponseWriter, r *http.Request) {
 	lv.Version = ver
 	renderedMD := s.Settings.ApplyLegalVars(md, lv)
 	if input.Published {
-		if err := settings.ValidateLegalPublishContent(renderedMD); err != nil {
+		if err := settings.ValidateLegalPublishContentWithHost(renderedMD, s.Config.WebOrigin); err != nil {
 			detail := strings.TrimSuffix(err.Error(), "。") + "；也可取消勾选正式发布先保存为草稿。"
 			httpx.WriteProblem(w, r, http.StatusBadRequest, "unresolved_legal_tokens",
 				"法律文本尚不满足正式发布要求", detail, nil)

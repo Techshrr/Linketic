@@ -17,6 +17,7 @@ import (
 	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/platform/config"
 	"github.com/linketic/linketic/internal/platform/db"
+	"github.com/linketic/linketic/internal/platform/httpx"
 	"github.com/linketic/linketic/internal/platform/logx"
 	"github.com/linketic/linketic/internal/platform/redis"
 )
@@ -27,6 +28,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "analytics-worker 启动被拒绝: %v\n", err)
 		os.Exit(1)
 	}
+	httpx.SetErrorBaseURL(httpx.ResolveErrorBaseURL(cfg.ErrorBaseURL, cfg.WebOrigin))
 	logger := logx.New("analytics-worker", cfg.AppEnv, slog.LevelInfo)
 
 	if cfg.PostgresDSN == "" {

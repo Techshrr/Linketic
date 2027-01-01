@@ -21,6 +21,7 @@ import (
 	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/messaging"
 	"github.com/linketic/linketic/internal/platform/audit"
+	"github.com/linketic/linketic/internal/platform/domainx"
 	"github.com/linketic/linketic/internal/platform/httpx"
 	"github.com/linketic/linketic/internal/platform/id"
 	"github.com/linketic/linketic/internal/platform/jsonx"
@@ -528,11 +529,28 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 	errTopupCreditDest := errors.New("topup_refund_credit_forbidden")
 	errNotPaid := errors.New("invoice_not_paid")
 	errIdempConflict := errors.New("idempotency_conflict")
+	errRefundInProgress := errors.New("refund_in_progress")
+	errRefundPrevFailed := errors.New("refund_previously_failed")
 	errExternalRefundUnsupported := errors.New("external_refund_unsupported")
 	var finalState string
 	var isDuplicate bool
 	providerRef := "staff_re_" + reqIDKey
 
+	// 阶段 1：短事务加锁校验并占位（若是外部 Stripe 退款则插入 pending 记录后立即释放 DB 行锁）
+	var (
+		pendingExternal   bool
+		pendingRefID      uuid.UUID
+		extWSID           uuid.UUID
+		extInvNo          string
+		extInvType        string
+		extAmountMinor    int64
+		extCurrency       string
+		extInvProviderRef string
+		extInvSessRef     string
+		extInvSubID       *uuid.UUID
+		extTopupUserID    uuid.UUID
+		extTargetRef      string
+	)
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		// 固定锁序：先锁 workspaces，再 FOR UPDATE 锁 invoices，防止死锁
 		var wsID uuid.UUID
@@ -556,21 +574,28 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 
-		// AT-059 幂等重放：优先按 idempotency_key 查重并比对账单、金额与退款去向
+		// AT-059 幂等重放：优先按 idempotency_key 查重并比对账单、金额、退款去向与当前状态
 		var existingInvID uuid.UUID
 		var existingAmt int64
-		var existingDest string
+		var existingDest, existingStatus string
 		if err := pgtx.QueryRow(r.Context(), `
-			SELECT invoice_id, amount_minor, COALESCE(destination, 'original') FROM refunds
+			SELECT invoice_id, amount_minor, COALESCE(destination, 'original'), status FROM refunds
 			WHERE idempotency_key = $1 OR provider_ref = $2
 			LIMIT 1
-		`, reqIDKey, providerRef).Scan(&existingInvID, &existingAmt, &existingDest); err == nil {
+		`, reqIDKey, providerRef).Scan(&existingInvID, &existingAmt, &existingDest, &existingStatus); err == nil {
 			if existingInvID != invID || existingAmt != input.AmountMinor || !strings.EqualFold(existingDest, dest) {
 				return errIdempConflict
 			}
-			finalState = status
-			isDuplicate = true
-			return nil
+			switch existingStatus {
+			case "pending":
+				return errRefundInProgress
+			case "failed":
+				return errRefundPrevFailed
+			default:
+				finalState = status
+				isDuplicate = true
+				return nil
+			}
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -589,11 +614,20 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 		`, invID).Scan(&alreadyRefunded); err != nil {
 			return err
 		}
+		var pendingRefunded int64
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT COALESCE(SUM(amount_minor), 0)
+			FROM refunds
+			WHERE invoice_id = $1 AND status = 'pending' AND idempotency_key IS NOT NULL AND idempotency_key <> ''
+		`, invID).Scan(&pendingRefunded); err != nil {
+			return err
+		}
 		var alreadyOrigRefunded int64
 		if err := pgtx.QueryRow(r.Context(), `
 			SELECT COALESCE(SUM(amount_minor), 0)
 			FROM refunds
-			WHERE invoice_id = $1 AND status = 'succeeded' AND COALESCE(destination, 'original') = 'original'
+			WHERE invoice_id = $1 AND (status = 'succeeded' OR (status = 'pending' AND idempotency_key IS NOT NULL AND idempotency_key <> ''))
+			  AND COALESCE(destination, 'original') = 'original'
 		`, invID).Scan(&alreadyOrigRefunded); err != nil {
 			return err
 		}
@@ -606,7 +640,6 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		cashCap, _ := computeRefundCaps(amountMinor, paidMinor, creditAppliedMinor, alreadyRefunded, alreadyCreditRefunded)
-		// S1：按去向严格校验余额支付 / 混合支付可退上限，防止超退外部渠道或重复入账
 		if dest == "original" {
 			if cashCap == 0 {
 				return errCreditOnly
@@ -615,13 +648,10 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 				return errExceedCash
 			}
 		}
-		// AT-059：累计退款金额绝不可超过账单实付总额
-		if alreadyRefunded+input.AmountMinor > amountMinor {
+		if alreadyRefunded+pendingRefunded+input.AmountMinor > amountMinor {
 			return errExceed
 		}
 
-		// 若原路退回的是余额充值账单，优先按 credit_ledger(kind='topup') 找原入账用户，查不到再回退空间 owner；
-		// 查询 credit_accounts 时显式检查错误（仅 pgx.ErrNoRows 视作 0 余额）。
 		var userForTopupClawback uuid.UUID
 		if invType == "topup" && dest == "original" {
 			err := pgtx.QueryRow(r.Context(), `
@@ -653,8 +683,6 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		actualRefundRef := providerRef
-		// ENG-P1-12 / P0-04：优先使用已落库的 charge_ref / payment_intent_ref；仅 Stripe 渠道账单才调用 StripeRefund
 		refundTargetRef := invChargeRef
 		if refundTargetRef == "" {
 			refundTargetRef = invPIRef
@@ -672,25 +700,44 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 				if s.StripeRefund == nil || refundTargetRef == "" {
 					return errExternalRefundUnsupported
 				}
-				extRef, err := s.StripeRefund(r.Context(), refundTargetRef, input.AmountMinor, reason, reqIDKey)
+				// 先写入 pending 占位退款单，立即提交以释放 DB 行锁，避免在持有锁时阻塞外部 HTTP
+				refID := id.NewV7()
+				tag, err := pgtx.Exec(r.Context(), `
+					INSERT INTO refunds (id, invoice_id, amount_minor, provider_ref, reason, status, destination, idempotency_key)
+					VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7)
+					ON CONFLICT DO NOTHING
+				`, refID, invID, input.AmountMinor, providerRef, reason, dest, reqIDKey)
 				if err != nil {
 					return err
 				}
-				if extRef != "" {
-					actualRefundRef = extRef
+				if tag.RowsAffected() == 0 {
+					return errRefundInProgress
 				}
+				pendingExternal = true
+				pendingRefID = refID
+				extWSID = wsID
+				extInvNo = invNo
+				extInvType = invType
+				extAmountMinor = amountMinor
+				extCurrency = currency
+				extInvProviderRef = invProviderRef
+				extInvSessRef = invSessRef
+				extInvSubID = invSubID
+				extTopupUserID = userForTopupClawback
+				extTargetRef = refundTargetRef
+				return nil
 			} else if strings.EqualFold(strings.TrimSpace(invPayMethod), "alipay") || strings.EqualFold(strings.TrimSpace(invPayMethod), "wechat_pay") {
-				// 支付宝/微信支付尚未接入自动原路退款 API，禁止跳过网关直接标记为已原路退回
 				return errExternalRefundUnsupported
 			}
 		}
 
+		// 非外部 Stripe HTTP 退款：单事务原子完成
 		refID := id.NewV7()
 		tag, err := pgtx.Exec(r.Context(), `
 			INSERT INTO refunds (id, invoice_id, amount_minor, provider_ref, reason, status, destination, idempotency_key)
 			VALUES ($1, $2, $3, $4, $5, 'succeeded', $6, $7)
 			ON CONFLICT DO NOTHING
-		`, refID, invID, input.AmountMinor, actualRefundRef, reason, dest, reqIDKey)
+		`, refID, invID, input.AmountMinor, providerRef, reason, dest, reqIDKey)
 		if err != nil {
 			return err
 		}
@@ -699,7 +746,7 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 				SELECT invoice_id, amount_minor, COALESCE(destination, 'original') FROM refunds
 				WHERE idempotency_key = $1 OR provider_ref = $2
 				LIMIT 1
-			`, reqIDKey, actualRefundRef).Scan(&existingInvID, &existingAmt, &existingDest); qErr == nil {
+			`, reqIDKey, providerRef).Scan(&existingInvID, &existingAmt, &existingDest); qErr == nil {
 				if existingInvID != invID || existingAmt != input.AmountMinor || !strings.EqualFold(existingDest, dest) {
 					return errIdempConflict
 				}
@@ -708,93 +755,56 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 			isDuplicate = true
 			return nil
 		}
-		newTotal := alreadyRefunded + input.AmountMinor
-		finalState = "partially_refunded"
-		if newTotal >= amountMinor {
-			finalState = "refunded"
-		}
-		if _, err := pgtx.Exec(r.Context(), `UPDATE invoices SET status = $2 WHERE id = $1`, invID, finalState); err != nil {
-			return err
-		}
-		// 将关联客户 pending 退款申请标记为 superseded（严禁改为 succeeded 致已退金额翻倍或卡死后续部分退款）
-		_, _ = pgtx.Exec(r.Context(), `
-			UPDATE refunds SET status = 'superseded' WHERE invoice_id = $1 AND status = 'pending' AND id <> $2
-		`, invID, refID)
-		_, _ = pgtx.Exec(r.Context(), `
-			UPDATE jobs SET state = 'succeeded', progress = 100, updated_at = now()
-			WHERE workspace_id = $1 AND kind = 'billing.refund' AND state = 'queued'
-		`, wsID)
-		if finalState == "refunded" && invType == "plan" {
-			freePlanID := uuid.MustParse("00000000-0000-4000-8000-000000000051")
-			var matchedSubExt string
-			if invSubID != nil {
-				_ = pgtx.QueryRow(r.Context(), `
-					UPDATE subscriptions SET status = 'canceled', cancel_at_end = true
-					WHERE id = $1 AND status <> 'canceled'
-					RETURNING external_id
-				`, *invSubID).Scan(&matchedSubExt)
+		var errApply error
+		finalState, errApply = s.finalizeRefundTx(r.Context(), pgtx, p, invID, wsID, refID, invNo, invType, dest, reason, reqIDKey, invProviderRef, invSessRef, currency, amountMinor, alreadyRefunded, input.AmountMinor, invSubID, userForTopupClawback, logx.RequestIDFromContext(r.Context()))
+		return errApply
+	})
+
+	// 阶段 2：在无数据库行锁事务的情况下调用外部 Stripe 退款 HTTP
+	if txErr == nil && pendingExternal {
+		extRef, extErr := s.StripeRefund(r.Context(), extTargetRef, input.AmountMinor, reason, reqIDKey)
+		if extErr != nil {
+			_ = tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+				_, _ = pgtx.Exec(r.Context(), `UPDATE refunds SET status = 'failed' WHERE id = $1 AND status = 'pending'`, pendingRefID)
+				return writeStaffAudit(r.Context(), pgtx, p, "staff.invoice_refund_failed", "invoice", &invID, logx.RequestIDFromContext(r.Context()),
+					map[string]any{"workspace_id": extWSID.String(), "refund_id": pendingRefID.String(), "amount_minor": input.AmountMinor, "idempotency_key": reqIDKey, "error": extErr.Error()})
+			})
+			txErr = extErr
+		} else {
+			actualRef := providerRef
+			if strings.TrimSpace(extRef) != "" {
+				actualRef = strings.TrimSpace(extRef)
 			}
-			// 仅撤销本账单关联 source_key 的权益，绝不误杀同空间其他有效付费权益
-			revokeKeys := buildInvoiceRevokeSourceKeys(invID, invProviderRef, invSessRef, matchedSubExt)
-			if len(revokeKeys) > 0 {
-				now := time.Now().UTC()
-				_, _ = pgtx.Exec(r.Context(), `
-					UPDATE entitlements
-					SET ends_at = LEAST(COALESCE(ends_at, $3), $3),
-					    benefits = COALESCE(benefits, '{}'::jsonb) || jsonb_build_object('status', 'refunded', 'refunded_at', $4::text)
-					WHERE workspace_id = $1 AND source_key = ANY($2)
-				`, wsID, revokeKeys, now, now.Format(time.RFC3339))
-			}
-			nextPlanID, err := recomputeWorkspacePlanStaff(r.Context(), pgtx, wsID, freePlanID, time.Now().UTC())
-			if err != nil {
-				return err
-			}
-			if _, err := pgtx.Exec(r.Context(), `
-				UPDATE workspaces SET plan_id = $2 WHERE id = $1
-			`, wsID, nextPlanID); err != nil {
-				return err
-			}
-		}
-		curLabel := strings.ToUpper(strings.TrimSpace(currency))
-		if curLabel == "" {
-			curLabel = "USD"
-		}
-		if invType == "topup" && dest == "original" {
-			newBal, lid, err := adjustUserCreditTx(r.Context(), pgtx, userForTopupClawback, &wsID, &invID, curLabel, -input.AmountMinor, "admin_deduct", "充值账单 "+invNo+" 原路退款扣回余额："+reason, "staff", &p.StaffID)
-			if err != nil {
-				return err
-			}
-			s.enqueueCreditAdjustedMail(r.Context(), pgtx, userForTopupClawback, &wsID, "topup_refund_clawback:"+lid.String(), curLabel, -input.AmountMinor, newBal, "充值账单 "+invNo+" 原路退款扣回余额")
-		} else if dest == "credit" {
-			var ownerID uuid.UUID
-			if err := pgtx.QueryRow(r.Context(), `
-				SELECT user_id FROM members WHERE workspace_id = $1 AND role = 'owner' LIMIT 1
-			`, wsID).Scan(&ownerID); err != nil {
-				return err
-			}
-			newBal, lid, err := adjustUserCreditTx(r.Context(), pgtx, ownerID, &wsID, &invID, curLabel, input.AmountMinor, "invoice_refund", reason, "staff", &p.StaffID)
-			if err != nil {
-				return err
-			}
-			s.enqueueCreditAdjustedMail(r.Context(), pgtx, ownerID, &wsID, "staff_refund_credit:"+lid.String(), curLabel, input.AmountMinor, newBal, "账单退款入账："+reason)
-		}
-		// 退回账号余额（credit）时仅发 credit_adjusted 邮件，不再附发含「原路退回至你的支付渠道」文案的 refunded 邮件
-		if dest != "credit" {
-			wsCopy := wsID
-			_, _ = messaging.EnqueueWorkspaceOwnerMail(r.Context(), pgtx, s.Cipher, wsID, messaging.MailRequest{
-				WorkspaceID: &wsCopy,
-				TemplateKey: "refunded",
-				BusinessKey: "staff_refunded:" + refID.String(),
-				ActionURL:   s.workspaceURL(r.Context(), pgtx, wsID, "/billing"),
-				Vars: map[string]string{
-					"amount": fmt.Sprintf("%s %.2f", curLabel, float64(input.AmountMinor)/100.0),
-					"ref":    invProviderRef,
-				},
+			// 阶段 3：短事务落定 succeeded 状态、账单状态、权益撤销与审计邮件
+			txErr = tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+				if err := tx.Acquire(r.Context(), pgtx, tx.LockSet{Workspaces: []uuid.UUID{extWSID}}); err != nil {
+					return err
+				}
+				var lockedID uuid.UUID
+				if err := pgtx.QueryRow(r.Context(), `SELECT id FROM invoices WHERE id = $1 FOR UPDATE`, invID).Scan(&lockedID); err != nil {
+					return err
+				}
+				var prevSucceeded int64
+				if err := pgtx.QueryRow(r.Context(), `SELECT COALESCE(SUM(amount_minor), 0) FROM refunds WHERE invoice_id = $1 AND status = 'succeeded'`, invID).Scan(&prevSucceeded); err != nil {
+					return err
+				}
+				tag, err := pgtx.Exec(r.Context(), `
+					UPDATE refunds SET status = 'succeeded', provider_ref = $2
+					WHERE id = $1 AND status = 'pending'
+				`, pendingRefID, actualRef)
+				if err != nil {
+					return err
+				}
+				if tag.RowsAffected() == 0 {
+					isDuplicate = true
+					return nil
+				}
+				var errApply error
+				finalState, errApply = s.finalizeRefundTx(r.Context(), pgtx, p, invID, extWSID, pendingRefID, extInvNo, extInvType, dest, reason, reqIDKey, extInvProviderRef, extInvSessRef, extCurrency, extAmountMinor, prevSucceeded, input.AmountMinor, extInvSubID, extTopupUserID, logx.RequestIDFromContext(r.Context()))
+				return errApply
 			})
 		}
-		return writeStaffAudit(r.Context(), pgtx, p, "staff.invoice_refunded", "invoice", &invID, logx.RequestIDFromContext(r.Context()),
-			map[string]any{"workspace_id": wsID.String(), "amount_minor": input.AmountMinor, "total_refunded": newTotal, "destination": dest, "idempotency_key": reqIDKey, "reason": reason})
-	})
+	}
 	if txErr != nil {
 		if errors.Is(txErr, pgx.ErrNoRows) {
 			httpapi.WriteNotFound(w, r)
@@ -802,6 +812,14 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(txErr, errIdempConflict) {
 			httpapi.WriteConflict(w, r, "idempotency_conflict", "退款请求编号冲突", "同一 request_id 不可用于不同的账单、金额或退款去向。")
+			return
+		}
+		if errors.Is(txErr, errRefundInProgress) {
+			httpapi.WriteConflict(w, r, "refund_in_progress", "退款正在处理中", "同一退款请求编号已提交至外部支付渠道，请稍后刷新账单状态确认。")
+			return
+		}
+		if errors.Is(txErr, errRefundPrevFailed) {
+			httpapi.WriteConflict(w, r, "refund_previously_failed", "该退款请求上次执行失败", "请更换新的 request_id 后重新发起退款。")
 			return
 		}
 		if errors.Is(txErr, errExternalRefundUnsupported) {
@@ -840,6 +858,103 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 		msg = "该退款请求已处理（幂等重放）。"
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": finalState, "reason": msg})
+}
+
+func (s *Service) finalizeRefundTx(
+	ctx context.Context,
+	pgtx pgx.Tx,
+	p StaffPrincipal,
+	invID, wsID, refID uuid.UUID,
+	invNo, invType, dest, reason, reqIDKey, invProviderRef, invSessRef, currency string,
+	amountMinor, alreadyRefunded, refundMinor int64,
+	invSubID *uuid.UUID,
+	userForTopupClawback uuid.UUID,
+	requestID string,
+) (string, error) {
+	newTotal := alreadyRefunded + refundMinor
+	finalState := "partially_refunded"
+	if newTotal >= amountMinor {
+		finalState = "refunded"
+	}
+	if _, err := pgtx.Exec(ctx, `UPDATE invoices SET status = $2 WHERE id = $1`, invID, finalState); err != nil {
+		return "", err
+	}
+	_, _ = pgtx.Exec(ctx, `
+		UPDATE refunds SET status = 'superseded' WHERE invoice_id = $1 AND status = 'pending' AND id <> $2
+		  AND (idempotency_key IS NULL OR idempotency_key = '')
+	`, invID, refID)
+	_, _ = pgtx.Exec(ctx, `
+		UPDATE jobs SET state = 'succeeded', progress = 100, updated_at = now()
+		WHERE workspace_id = $1 AND kind = 'billing.refund' AND state = 'queued'
+	`, wsID)
+	if finalState == "refunded" && invType == "plan" {
+		freePlanID := uuid.MustParse("00000000-0000-4000-8000-000000000051")
+		var matchedSubExt string
+		if invSubID != nil {
+			_ = pgtx.QueryRow(ctx, `
+				UPDATE subscriptions SET status = 'canceled', cancel_at_end = true
+				WHERE id = $1 AND status <> 'canceled'
+				RETURNING external_id
+			`, *invSubID).Scan(&matchedSubExt)
+		}
+		revokeKeys := buildInvoiceRevokeSourceKeys(invID, invProviderRef, invSessRef, matchedSubExt)
+		if len(revokeKeys) > 0 {
+			now := time.Now().UTC()
+			_, _ = pgtx.Exec(ctx, `
+				UPDATE entitlements
+				SET ends_at = LEAST(COALESCE(ends_at, $3), $3),
+				    benefits = COALESCE(benefits, '{}'::jsonb) || jsonb_build_object('status', 'refunded', 'refunded_at', $4::text)
+				WHERE workspace_id = $1 AND source_key = ANY($2)
+			`, wsID, revokeKeys, now, now.Format(time.RFC3339))
+		}
+		nextPlanID, err := recomputeWorkspacePlanStaff(ctx, pgtx, wsID, freePlanID, time.Now().UTC())
+		if err != nil {
+			return "", err
+		}
+		if _, err := pgtx.Exec(ctx, `UPDATE workspaces SET plan_id = $2 WHERE id = $1`, wsID, nextPlanID); err != nil {
+			return "", err
+		}
+	}
+	curLabel := strings.ToUpper(strings.TrimSpace(currency))
+	if curLabel == "" {
+		curLabel = "USD"
+	}
+	if invType == "topup" && dest == "original" {
+		newBal, lid, err := adjustUserCreditTx(ctx, pgtx, userForTopupClawback, &wsID, &invID, curLabel, -refundMinor, "admin_deduct", "充值账单 "+invNo+" 原路退款扣回余额："+reason, "staff", &p.StaffID)
+		if err != nil {
+			return "", err
+		}
+		s.enqueueCreditAdjustedMail(ctx, pgtx, userForTopupClawback, &wsID, "topup_refund_clawback:"+lid.String(), curLabel, -refundMinor, newBal, "充值账单 "+invNo+" 原路退款扣回余额")
+	} else if dest == "credit" {
+		var ownerID uuid.UUID
+		if err := pgtx.QueryRow(ctx, `SELECT user_id FROM members WHERE workspace_id = $1 AND role = 'owner' LIMIT 1`, wsID).Scan(&ownerID); err != nil {
+			return "", err
+		}
+		newBal, lid, err := adjustUserCreditTx(ctx, pgtx, ownerID, &wsID, &invID, curLabel, refundMinor, "invoice_refund", reason, "staff", &p.StaffID)
+		if err != nil {
+			return "", err
+		}
+		s.enqueueCreditAdjustedMail(ctx, pgtx, ownerID, &wsID, "staff_refund_credit:"+lid.String(), curLabel, refundMinor, newBal, "账单退款入账："+reason)
+	}
+	if dest != "credit" {
+		wsCopy := wsID
+		_, _ = messaging.EnqueueWorkspaceOwnerMail(ctx, pgtx, s.Cipher, wsID, messaging.MailRequest{
+			WorkspaceID: &wsCopy,
+			TemplateKey: "refunded",
+			BusinessKey: "staff_refunded:" + refID.String(),
+			ActionURL:   s.workspaceURL(ctx, pgtx, wsID, "/billing"),
+			Vars: map[string]string{
+				"amount": fmt.Sprintf("%s %.2f", curLabel, float64(refundMinor)/100.0),
+				"ref":    invProviderRef,
+			},
+		})
+	}
+	return finalState, writeStaffAudit(ctx, pgtx, p, "staff.invoice_refunded", "invoice", &invID, requestID,
+		map[string]any{"workspace_id": wsID.String(), "amount_minor": refundMinor, "total_refunded": newTotal, "destination": dest, "idempotency_key": reqIDKey, "reason": reason})
+}
+
+func isExactEmailQuery(lowerKW string) bool {
+	return !strings.ContainsAny(lowerKW, "%_ ") && domainx.IsValidEmail(lowerKW)
 }
 
 // computeRefundCaps 返回外部实付总上限（cashCap）与总可退上限（totalRemaining），兼容迁移 014 前 paid_minor=0 的历史账单。
@@ -946,12 +1061,27 @@ func (s *Service) HandleListUsers(w http.ResponseWriter, r *http.Request) {
 		conds = append(conds, "u.state = "+addArg(st))
 	}
 	if kw := strings.TrimSpace(q.Get("q")); kw != "" {
-		ph := addArg("%" + strings.ToLower(kw) + "%")
-		conds = append(conds, fmt.Sprintf(`(
-			LOWER(u.display_name) LIKE %s
-			OR LOWER(u.id::text) LIKE %s
-			OR EXISTS (SELECT 1 FROM user_emails ue2 WHERE ue2.user_id = u.id AND LOWER(ue2.address) LIKE %s)
-		)`, ph, ph, ph))
+		lowerKW := strings.ToLower(kw)
+		ph := addArg("%" + lowerKW + "%")
+		if p.Role == "super_admin" {
+			conds = append(conds, fmt.Sprintf(`(
+				LOWER(u.display_name) LIKE %s
+				OR LOWER(u.id::text) LIKE %s
+				OR EXISTS (SELECT 1 FROM user_emails ue2 WHERE ue2.user_id = u.id AND LOWER(ue2.address) LIKE %s)
+			)`, ph, ph, ph))
+		} else if isExactEmailQuery(lowerKW) {
+			phExact := addArg(lowerKW)
+			conds = append(conds, fmt.Sprintf(`(
+				LOWER(u.display_name) LIKE %s
+				OR LOWER(u.id::text) LIKE %s
+				OR EXISTS (SELECT 1 FROM user_emails ue2 WHERE ue2.user_id = u.id AND LOWER(ue2.address) = %s)
+			)`, ph, ph, phExact))
+		} else {
+			conds = append(conds, fmt.Sprintf(`(
+				LOWER(u.display_name) LIKE %s
+				OR LOWER(u.id::text) LIKE %s
+			)`, ph, ph))
+		}
 	}
 	if curStr := strings.TrimSpace(q.Get("cursor")); curStr != "" {
 		ct, cid, ok := decodeTimeIDCursor(curStr)
@@ -1596,12 +1726,63 @@ func (s *Service) HandleActResource(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteBadRequest(w, r, "不支持的资源处置动作。", nil)
 		return
 	}
+	var reviewOfID *uuid.UUID
+	if input.ReviewOf != nil && strings.TrimSpace(*input.ReviewOf) != "" {
+		parsed, err := uuid.Parse(strings.TrimSpace(*input.ReviewOf))
+		if err != nil {
+			httpapi.WriteBadRequest(w, r, "复核原动作编号无效。", map[string]string{"review_of": "编号无效"})
+			return
+		}
+		reviewOfID = &parsed
+	}
+	errReviewRequired := errors.New("review_required")
+	errReviewTargetNotFound := errors.New("review_target_not_found")
+	errReviewActionInvalid := errors.New("review_action_invalid")
+	errSelfReview := errors.New("self_review_forbidden")
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		var wsID, createdBy uuid.UUID
 		var curState, curReview string
 		var curPolicyVer int64
 		if err := pgtx.QueryRow(r.Context(), `SELECT workspace_id, created_by, state, review, policy_version FROM resources WHERE id = $1 FOR UPDATE`, rid).Scan(&wsID, &createdBy, &curState, &curReview, &curPolicyVer); err != nil {
 			return err
+		}
+		isUnblock := curReview == "blocked" && (input.Action == "restore" || input.Action == "approve")
+		superAdminOverride := false
+		if isUnblock {
+			if reviewOfID == nil && p.Role != "super_admin" {
+				return errReviewRequired
+			}
+			if reviewOfID != nil {
+				var origObjKind, origAction string
+				var origObjID uuid.UUID
+				var origAgent, origReviewedBy *uuid.UUID
+				if err := pgtx.QueryRow(r.Context(), `
+					SELECT object_kind, object_id, action, agent_id, reviewed_by
+					FROM moderation_actions WHERE id = $1 FOR UPDATE
+				`, *reviewOfID).Scan(&origObjKind, &origObjID, &origAction, &origAgent, &origReviewedBy); err != nil {
+					if errors.Is(err, pgx.ErrNoRows) {
+						return errReviewTargetNotFound
+					}
+					return err
+				}
+				if origObjKind != "resource" || origObjID != rid {
+					return errReviewTargetNotFound
+				}
+				if origReviewedBy != nil || !isSuspendModerationAction(origAction) {
+					return errReviewActionInvalid
+				}
+				if origAgent != nil && *origAgent == p.StaffID {
+					if p.Role != "super_admin" {
+						return errSelfReview
+					}
+					superAdminOverride = true
+				}
+				if _, err := pgtx.Exec(r.Context(), `UPDATE moderation_actions SET reviewed_by = $2 WHERE id = $1`, *reviewOfID, p.StaffID); err != nil {
+					return err
+				}
+			} else if p.Role == "super_admin" {
+				superAdminOverride = true
+			}
 		}
 		newPolicyVer := curPolicyVer + 1
 		effect := "invalidate"
@@ -1628,6 +1809,10 @@ func (s *Service) HandleActResource(w http.ResponseWriter, r *http.Request) {
 			VALUES ('resource', $1, $2, $3) ON CONFLICT (entity, entity_id, version) DO NOTHING
 		`, rid, newPolicyVer, effect)
 		if input.Action == "suspend" || input.Action == "reject" {
+			_, _ = pgtx.Exec(r.Context(), `
+				INSERT INTO moderation_actions (id, object_kind, object_id, action, reason, agent_id)
+				VALUES ($1, 'resource', $2, $3, $4, $5)
+			`, id.NewV7(), rid, input.Action, input.Reason, p.StaffID)
 			s.notifyResourceMail(r.Context(), pgtx, wsID, createdBy, "restricted",
 				fmt.Sprintf("staff_res_restricted:%s:%d", rid.String(), newPolicyVer),
 				s.appURL("/appeals"),
@@ -1641,12 +1826,28 @@ func (s *Service) HandleActResource(w http.ResponseWriter, r *http.Request) {
 			)
 		}
 		facts := map[string]any{"review": newRev, "prev_review": curReview, "reason": input.Reason}
-		if input.Action == "delete" {
+		if input.Action == "delete" || superAdminOverride {
 			facts["super_admin_override"] = true
 		}
 		return writeStaffAudit(r.Context(), pgtx, p, "staff.resource_"+input.Action, "resource", &rid, logx.RequestIDFromContext(r.Context()), facts)
 	})
 	if txErr != nil {
+		if errors.Is(txErr, errReviewRequired) {
+			httpapi.WriteConflict(w, r, "review_required", "解除封禁需双人复核", "非超级管理员解除已封禁资源时必须关联原封禁动作编号（review_of）完成双人复核。")
+			return
+		}
+		if errors.Is(txErr, errReviewActionInvalid) {
+			httpapi.WriteConflict(w, r, "review_action_invalid", "复核原动作无效", "复核目标必须是尚未复核过的封禁（suspend）或驳回（reject）动作。")
+			return
+		}
+		if errors.Is(txErr, errReviewTargetNotFound) {
+			httpapi.WriteBadRequest(w, r, "复核原动作不存在或不属于当前资源。", map[string]string{"review_of": "归属无效"})
+			return
+		}
+		if errors.Is(txErr, errSelfReview) {
+			httpapi.WriteConflict(w, r, "self_review_forbidden", "禁止自审自复核", "高影响处置必须由另一位有权员工完成复核。")
+			return
+		}
 		if errors.Is(txErr, pgx.ErrNoRows) {
 			httpapi.WriteNotFound(w, r)
 			return
@@ -1982,9 +2183,9 @@ func (s *Service) HandleActDomain(w http.ResponseWriter, r *http.Request) {
 		`, did).Scan(&wsID, &hostname, &ownRec, &prov); err != nil {
 			return err
 		}
-		if input.Action == "delete" && (wsID == nil || prov == "platform") {
-			// 核心默认平台域（SHORT_HOST / FILE_HOST）或仍绑定有未失效地址的平台共享域受保护，拒绝删除；
-			// 其余后台新增且无活跃地址引用的平台共享域允许超管释放下线（released）并实时失效边缘缓存。
+		isReleaseOrDelete := input.Action == "delete" || input.Action == "release"
+		if isReleaseOrDelete && (wsID == nil || prov == "platform") {
+			// 核心默认平台域（SHORT_HOST / FILE_HOST）或仍绑定有未失效地址的平台共享域受保护，拒绝 release 与 delete；
 			isDefaultCore := strings.EqualFold(hostname, strings.TrimSpace(s.Config.ShortHost)) ||
 				strings.EqualFold(hostname, strings.TrimSpace(s.Config.FileHost))
 			var activeAddrCount int64
@@ -2003,8 +2204,8 @@ func (s *Service) HandleActDomain(w http.ResponseWriter, r *http.Request) {
 			`, did).Scan(&newVer); err != nil {
 				return err
 			}
-		} else if input.Action == "delete" {
-			// 解绑删除自定义域：置 released 并将其关联地址置为 tombstone
+		} else if isReleaseOrDelete {
+			// 解绑释放/删除域名：统一置 released、关联地址置 tombstone 并吊销 access_grants
 			if err := pgtx.QueryRow(r.Context(), `
 				UPDATE domains SET state = 'released', provider_ref = NULL, valid_until = NULL, version = version + 1
 				WHERE id = $1 RETURNING version
@@ -2269,26 +2470,57 @@ func (s *Service) HandleActJob(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteBadRequest(w, r, "不支持的任务操作动作。", nil)
 		return
 	}
+	errInvalidTransition := errors.New("job_state_transition_invalid")
+	errSensitiveJob := errors.New("job_kind_protected")
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
-		tag, err := pgtx.Exec(r.Context(), `UPDATE jobs SET state = $2, updated_at = now() WHERE id = $1`, jid, newState)
-		if err != nil {
+		var kind, curState string
+		if err := pgtx.QueryRow(r.Context(), `SELECT kind, state FROM jobs WHERE id = $1 FOR UPDATE`, jid).Scan(&kind, &curState); err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 0 {
-			return pgx.ErrNoRows
+		if (strings.HasPrefix(kind, "privacy.") || kind == "billing.refund") && p.Role != "super_admin" {
+			return errSensitiveJob
 		}
-		return writeStaffAudit(r.Context(), pgtx, p, "staff.job_"+input.Action, "job", &jid, logx.RequestIDFromContext(r.Context()),
-			map[string]any{"state": newState, "reason": input.Reason})
+		if !isAllowedJobTransition(curState, input.Action) {
+			return errInvalidTransition
+		}
+		if _, err := pgtx.Exec(r.Context(), `UPDATE jobs SET state = $2, updated_at = now() WHERE id = $1`, jid, newState); err != nil {
+			return err
+		}
+		facts := map[string]any{"kind": kind, "prev_state": curState, "state": newState, "reason": input.Reason}
+		if strings.HasPrefix(kind, "privacy.") || kind == "billing.refund" {
+			facts["super_admin_override"] = true
+		}
+		return writeStaffAudit(r.Context(), pgtx, p, "staff.job_"+input.Action, "job", &jid, logx.RequestIDFromContext(r.Context()), facts)
 	})
 	if txErr != nil {
 		if errors.Is(txErr, pgx.ErrNoRows) {
 			httpapi.WriteNotFound(w, r)
 			return
 		}
+		if errors.Is(txErr, errSensitiveJob) {
+			httpapi.WriteForbidden(w, r, "job_kind_protected", "受保护任务", "隐私合规与退款类任务仅超级管理员可在核实后手工变更状态。")
+			return
+		}
+		if errors.Is(txErr, errInvalidTransition) {
+			httpapi.WriteConflict(w, r, "job_state_transition_invalid", "任务状态不允许此操作", "仅失败或已取消任务可重试，仅排队或执行中任务可取消。")
+			return
+		}
 		httpapi.WriteInternal(w, r)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": newState, "reason": "任务状态已更新。"})
+}
+
+func isAllowedJobTransition(curState, action string) bool {
+	st := strings.ToLower(strings.TrimSpace(curState))
+	switch action {
+	case "retry":
+		return st == "failed" || st == "canceled" || st == "cancelled"
+	case "cancel":
+		return st == "queued" || st == "pending" || st == "running"
+	default:
+		return false
+	}
 }
 
 // --- 8. flags（ops，固定 UUIDv5 + expected_version 乐观锁） ---

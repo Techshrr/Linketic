@@ -126,7 +126,7 @@ func (s *Service) serveBioResource(w http.ResponseWriter, r *http.Request, entry
 		btnStyle = doc.Theme.ButtonStyle
 	}
 
-	pageHTML := renderBioHTML(doc, theme, layout, brandColor, btnStyle, hideBrand, protected, fileURLs, time.Now().UTC())
+	pageHTML := renderBioHTMLWithBrand(doc, theme, layout, brandColor, btnStyle, hideBrand, protected, fileURLs, time.Now().UTC(), s.brandName(r))
 
 	// 公开/已解锁 Bio 可见页面计入 view 事件（HEAD 不进入此处）
 	entry.WorkspaceID = wsID.String()
@@ -253,6 +253,10 @@ func safeHTTPOrHTTPSURL(raw string) string {
 }
 
 func renderBioHTML(doc BioDoc, theme, layout, brandColor, btnStyle string, hideBrand, protected bool, fileURLs map[string]string, now time.Time) string {
+	return renderBioHTMLWithBrand(doc, theme, layout, brandColor, btnStyle, hideBrand, protected, fileURLs, now, "Linketic")
+}
+
+func renderBioHTMLWithBrand(doc BioDoc, theme, layout, brandColor, btnStyle string, hideBrand, protected bool, fileURLs map[string]string, now time.Time, brand string) string {
 	displayName := strings.TrimSpace(doc.Profile.DisplayName)
 	if displayName == "" {
 		displayName = "个人主页"
@@ -426,7 +430,10 @@ func renderBioHTML(doc BioDoc, theme, layout, brandColor, btnStyle string, hideB
 		}
 	}
 
-	footerHTML := `<footer class="bio-footer"><span>由 Linketic 强力驱动</span><span class="sep" aria-hidden="true">·</span><a href="/_lk/report">举报异常主页</a></footer>`
+	if strings.TrimSpace(brand) == "" {
+		brand = "Linketic"
+	}
+	footerHTML := fmt.Sprintf(`<footer class="bio-footer"><span>由 %s 强力驱动</span><span class="sep" aria-hidden="true">·</span><a href="/_lk/report">举报异常主页</a></footer>`, htmltpl.EscapeString(brand))
 	if hideBrand {
 		footerHTML = `<footer class="bio-footer"><a href="/_lk/report">举报异常主页</a></footer>`
 	}

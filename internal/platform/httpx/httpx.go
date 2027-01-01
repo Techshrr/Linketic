@@ -41,7 +41,7 @@ func errorBaseURL() string {
 	if env := strings.TrimRight(strings.TrimSpace(os.Getenv("ERROR_BASE_URL")), "/"); env != "" {
 		return env
 	}
-	return "https://errors.linketic.test"
+	return ""
 }
 
 // Problem 对应 contracts/schemas/Problem.json 的简体中文错误响应结构。
@@ -97,8 +97,14 @@ func WriteProblem(w http.ResponseWriter, r *http.Request, status int, code, titl
 		reqID = id.NewV7().String()
 		w.Header().Set("X-Request-Id", reqID)
 	}
+	errType := "/" + code
+	if base := errorBaseURL(); base != "" {
+		errType = base + "/" + code
+	} else {
+		errType = "/problems/" + code
+	}
 	p := Problem{
-		Type:      errorBaseURL() + "/" + code,
+		Type:      errType,
 		Title:     title,
 		Status:    status,
 		Code:      code,

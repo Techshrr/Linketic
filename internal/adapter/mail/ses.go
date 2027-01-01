@@ -86,7 +86,7 @@ func NewSender(cfg config.Config, cat *Catalog) (Sender, error) {
 			return NewBlockedSender("smtp"), nil
 		}
 		from := strings.TrimSpace(cfg.MailFrom)
-		if from == "" || strings.HasSuffix(strings.ToLower(from), "@linketic.test") {
+		if from == "" {
 			if strings.TrimSpace(cfg.SMTPUsername) != "" && strings.Contains(cfg.SMTPUsername, "@") {
 				from = strings.TrimSpace(cfg.SMTPUsername)
 			}

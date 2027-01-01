@@ -823,7 +823,7 @@ func (s *Service) HandleStartMFA(w http.ResponseWriter, r *http.Request) {
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"enrollment": factorID.String(),
-		"setup_uri":  BuildTOTPSetupURI(s.Config.BrandName, p.Email, secret),
+		"setup_uri":  BuildTOTPSetupURI(s.effectiveBrandName(r.Context()), p.Email, secret),
 	})
 }
 

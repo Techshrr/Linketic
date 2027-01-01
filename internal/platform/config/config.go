@@ -3,11 +3,14 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
 
 	"github.com/linketic/linketic/internal/platform/crypto"
+	"github.com/linketic/linketic/internal/platform/domainx"
 	"github.com/linketic/linketic/internal/platform/secrets"
 )
 
@@ -115,7 +118,14 @@ type Config struct {
 
 // Load 从环境变量加载配置；仅在 development/test 模式下允许从 .local/dev-secrets.json 补齐缺失密钥。
 func Load() (Config, error) {
-	appEnv := envOr("APP_ENV", "development")
+	appEnv := strings.TrimSpace(os.Getenv("APP_ENV"))
+	if appEnv == "" {
+		if strings.EqualFold(strings.TrimSpace(os.Getenv("LINKETIC_DEPLOY_MODE")), "docker") {
+			appEnv = "production"
+		} else {
+			appEnv = "development"
+		}
+	}
 	cfg := Config{
 		AppEnv:                    appEnv,
 		Region:                    envOr("REGION", "global"),
@@ -280,6 +290,46 @@ func (c Config) Validate() error {
 		} {
 			if !strings.HasPrefix(strings.ToLower(origin), "https://") {
 				errs = append(errs, fmt.Sprintf("生产环境 %s 必须使用 https://，当前=%q", name, origin))
+				continue
+			}
+			if u, err := url.Parse(strings.TrimSpace(origin)); err != nil || u.Hostname() == "" {
+				errs = append(errs, fmt.Sprintf("生产环境 %s 格式无效：%q", name, origin))
+				continue
+			} else if domainx.IsLocalOrTestHost(u.Hostname()) {
+				errs = append(errs, fmt.Sprintf("生产环境 %s 禁止使用 .test 或本机回环域名：%q", name, origin))
+			}
+		}
+		for name, host := range map[string]string{
+			"SHORT_HOST":  c.ShortHost,
+			"FILE_HOST":   c.FileHost,
+			"SAAS_TARGET": c.SaaSTarget,
+		} {
+			h := strings.TrimSpace(host)
+			if h == "" {
+				continue
+			}
+			if strings.Contains(h, "://") || strings.ContainsAny(h, "/?# \t\r\n@") {
+				errs = append(errs, fmt.Sprintf("生产环境 %s 格式无效（仅允许纯主机名）：%q", name, host))
+			} else if _, _, splitErr := net.SplitHostPort(h); splitErr == nil {
+				errs = append(errs, fmt.Sprintf("生产环境 %s 不允许包含端口：%q", name, host))
+			} else if domainx.IsLocalOrTestHost(h) {
+				errs = append(errs, fmt.Sprintf("生产环境 %s 禁止使用 .test 或本机回环域名：%q", name, host))
+			}
+		}
+		for name, addr := range map[string]string{
+			"MAIL_FROM":     c.MailFrom,
+			"SUPPORT_EMAIL": c.SupportEmail,
+			"ABUSE_EMAIL":   c.AbuseEmail,
+		} {
+			a := strings.TrimSpace(addr)
+			if a == "" {
+				continue
+			}
+			if at := strings.LastIndex(a, "@"); at >= 0 && at+1 < len(a) {
+				dom := strings.ToLower(strings.TrimRight(strings.TrimSpace(a[at+1:]), ">"))
+				if dom == "test" || strings.HasSuffix(dom, ".test") {
+					errs = append(errs, fmt.Sprintf("生产环境 %s 禁止使用 .test 占位邮箱：%q", name, addr))
+				}
 			}
 		}
 	}

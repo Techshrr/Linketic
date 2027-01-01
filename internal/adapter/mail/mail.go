@@ -420,11 +420,14 @@ func substituteVars(tpl string, vars map[string]string) string {
 }
 
 func replaceLayout(layout string, fields map[string]string) string {
-	out := layout
-	for k, v := range fields {
-		out = strings.ReplaceAll(out, "{{"+k+"}}", v)
+	if len(fields) == 0 {
+		return layout
 	}
-	return out
+	oldnew := make([]string, 0, len(fields)*2)
+	for k, v := range fields {
+		oldnew = append(oldnew, "{{"+k+"}}", v)
+	}
+	return strings.NewReplacer(oldnew...).Replace(layout)
 }
 
 // MailpitSender 使用标准库 net/smtp 将邮件发往本地 Mailpit（仅 development/test 允许）。
@@ -447,7 +450,7 @@ func NewMailpitSender(appEnv, host string, port int, from string, catalog *Catal
 		port = 10259
 	}
 	if from == "" {
-		from = "noreply@linketic.test"
+		from = "noreply@localhost"
 	}
 	if catalog == nil {
 		return nil, errors.New("邮件模板目录不能为空")
@@ -532,7 +535,7 @@ func extractEmailDomain(addr string) string {
 			return strings.ToLower(dom)
 		}
 	}
-	return "linketic.local"
+	return "localhost"
 }
 
 // Send 渲染并通过 SMTP 发送 multipart/alternative 邮件至 Mailpit。

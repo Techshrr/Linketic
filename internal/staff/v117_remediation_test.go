@@ -237,8 +237,22 @@ func TestP1_6_ApproveDraftActivatesAndPausedStaysPausedAT034(t *testing.T) {
 	}
 	assertResourceEdge("HandleActResource(draft)", resDraftAct, "active", "approved", "upsert")
 
+	// 非超管对 blocked 资源无 review_of 直接 approve 必须被 409 拦截；关联他人 suspend 动作后复核通过并保持 paused+invalidate
+	rec2NoRev := httptest.NewRecorder()
+	svc.HandleActResource(rec2NoRev, reqWithStaff(http.MethodPost, "/api/v1/staff/resources/"+resPausedAct.String()+"/actions", map[string]any{"action": "approve", "reason": "AT-034无复核"}, pRev, map[string]string{"id": resPausedAct.String()}))
+	if rec2NoRev.Code != http.StatusConflict {
+		t.Fatalf("HandleActResource(paused) 无 review_of 应返 409，实际 %d %s", rec2NoRev.Code, rec2NoRev.Body.String())
+	}
+	resPausedActSusID := id.NewV7()
+	if _, err := pool.Exec(ctx, `INSERT INTO moderation_actions (id, object_kind, object_id, action, reason, agent_id) VALUES ($1,'resource',$2,'suspend','初审冻结',$3)`,
+		resPausedActSusID, resPausedAct, rev2ID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM moderation_actions WHERE id = $1`, resPausedActSusID)
+	})
 	rec2 := httptest.NewRecorder()
-	svc.HandleActResource(rec2, reqWithStaff(http.MethodPost, "/api/v1/staff/resources/"+resPausedAct.String()+"/actions", map[string]any{"action": "approve", "reason": "AT-034恢复"}, pRev, map[string]string{"id": resPausedAct.String()}))
+	svc.HandleActResource(rec2, reqWithStaff(http.MethodPost, "/api/v1/staff/resources/"+resPausedAct.String()+"/actions", map[string]any{"action": "approve", "reason": "AT-034恢复", "review_of": resPausedActSusID.String()}, pRev, map[string]string{"id": resPausedAct.String()}))
 	if rec2.Code != http.StatusOK {
 		t.Fatalf("HandleActResource(paused) 失败: %d %s", rec2.Code, rec2.Body.String())
 	}
