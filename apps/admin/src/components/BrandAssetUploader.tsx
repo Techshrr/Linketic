@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  BrandAssetsGridSkeleton,
   Button,
   ConfirmDialog,
   Icon,
-  Skeleton,
   StatusBadge,
   toast,
 } from "@linketic/ui";
@@ -721,11 +721,7 @@ export function BrandAssetsCenter({ canEdit }: { canEdit: boolean }) {
       </div>
 
       {query.isLoading ? (
-        <div className="grid gap-4 lg:grid-cols-3">
-          {[0, 1, 2].map((i) => (
-            <Skeleton key={i} width="100%" height={192} radius={10} />
-          ))}
-        </div>
+        <BrandAssetsGridSkeleton count={3} showHeader={false} className="border-b-0 pb-0" />
       ) : query.isError ? (
         <p className="rounded-lg border border-[var(--line)] bg-[var(--surface-subtle)] px-4 py-3 text-xs text-[var(--muted)]">
           品牌资产元信息加载失败：{query.error instanceof Error ? query.error.message : "请稍后刷新重试。"}

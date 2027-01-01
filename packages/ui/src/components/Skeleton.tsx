@@ -423,6 +423,8 @@ export function SplitSectionSkeleton({
 export interface BrandAssetsGridSkeletonProps {
   /** 卡片数量（默认 3：浅色 Logo / 深色 Logo / Favicon） */
   count?: number;
+  /** 是否展示顶部「品牌标识与图标」标题说明行（默认 true） */
+  showHeader?: boolean;
   className?: string;
 }
 
@@ -430,6 +432,7 @@ const BRAND_CARD_TITLE_WIDTHS = [88, 88, 68] as const;
 
 export function BrandAssetsGridSkeleton({
   count = 3,
+  showHeader = true,
   className,
 }: BrandAssetsGridSkeletonProps) {
   const safeCount = Math.max(1, Math.floor(count));
@@ -439,13 +442,15 @@ export function BrandAssetsGridSkeleton({
       data-skeleton="brand-assets-grid"
       aria-hidden="true"
     >
-      <div className="lk-ps-brand-assets-head">
-        <Skeleton width={16} height={16} radius={4} />
-        <div className="lk-skeleton-stack" style={{ gap: 6, maxWidth: 420 }}>
-          <Skeleton width={116} height={15} radius={5} />
-          <Skeleton width="92%" height={12} radius={5} />
+      {showHeader ? (
+        <div className="lk-ps-brand-assets-head">
+          <Skeleton width={16} height={16} radius={4} />
+          <div className="lk-skeleton-stack" style={{ gap: 6, maxWidth: 420 }}>
+            <Skeleton width={116} height={15} radius={5} />
+            <Skeleton width="92%" height={12} radius={5} />
+          </div>
         </div>
-      </div>
+      ) : null}
       <div className="lk-ps-brand-assets-grid">
         {Array.from({ length: safeCount }, (_, idx) => (
           <div key={idx} className="lk-ps-brand-asset-card">
