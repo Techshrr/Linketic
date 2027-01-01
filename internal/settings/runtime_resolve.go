@@ -104,8 +104,8 @@ func (s *Service) EffectivePayments(ctx context.Context) PaymentsRuntime {
 
 	rt.AlipayReady = v.AlipayEnabled && rt.AlipayAppID != "" && rt.AlipayPrivateKey != "" && rt.AlipayPublicKey != ""
 	rt.WechatReady = v.WechatEnabled && rt.WechatMchID != "" && rt.WechatAppID != "" && rt.WechatMchSerialNo != "" &&
-		rt.WechatPrivateKey != "" && rt.WechatAPIV3Key != "" && rt.WechatPublicKey != ""
-	rt.StripeReady = v.StripeEnabled && rt.StripeSecretKey != ""
+		rt.WechatPrivateKey != "" && rt.WechatAPIV3Key != "" && rt.WechatPublicKeyID != "" && rt.WechatPublicKey != ""
+	rt.StripeReady = v.StripeEnabled && rt.StripeSecretKey != "" && rt.StripeWebhookSecret != ""
 
 	switch mode {
 	case "disabled":

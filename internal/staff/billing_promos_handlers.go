@@ -637,8 +637,9 @@ func (s *Service) buildAdminPromosPayload(ctx context.Context) map[string]any {
 		})
 	}
 	resp := map[string]any{
-		"items":   out,
-		"version": ver,
+		"items":      out,
+		"web_origin": strings.TrimRight(strings.TrimSpace(s.Config.WebOrigin), "/"),
+		"version":    ver,
 	}
 	if ts != nil {
 		resp["updated_at"] = ts.UTC().Format(time.RFC3339)

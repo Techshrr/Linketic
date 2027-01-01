@@ -5,9 +5,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -82,17 +84,30 @@ func IsValidBrandAssetSlot(slot string) bool {
 }
 
 var (
-	svgDangerousTagRe    = regexp.MustCompile(`(?is)<\s*(script|foreignobject|iframe|object|embed|applet|meta|link|base)\b`)
+	svgDangerousTags = map[string]bool{
+		"script":        true,
+		"foreignobject": true,
+		"iframe":        true,
+		"object":        true,
+		"embed":         true,
+		"applet":        true,
+		"meta":          true,
+		"link":          true,
+		"base":          true,
+		"animate":       true,
+		"set":           true,
+		"handler":       true,
+	}
+	svgDangerousTagRe    = regexp.MustCompile(`(?is)<\s*(?:[a-z0-9_-]+:)?(script|foreignobject|iframe|object|embed|applet|meta|link|base|animate|set|handler)\b`)
 	svgEventAttrRe       = regexp.MustCompile(`(?is)\bon[a-z0-9_-]+\s*=`)
-	svgDangerousSchemeRe = regexp.MustCompile(`(?is)(javascript|vbscript|data\s*:\s*text/html)\s*:`)
-	svgDataSVGRe         = regexp.MustCompile(`(?is)data\s*:\s*image/svg\+xml`)
-	svgExternalRefRe     = regexp.MustCompile(`(?is)(?:xlink:)?href\s*=\s*["']?\s*(https?:|//)`)
-	svgExternalURLFuncRe = regexp.MustCompile(`(?is)url\s*\(\s*["']?\s*(https?:|//)`)
-	svgStyleTagRe        = regexp.MustCompile(`(?is)<\s*style\b[^>]*>(.*?)(?:</\s*style\s*>|$)`)
+	svgDangerousSchemeRe = regexp.MustCompile(`(?is)(?:javascript|vbscript|data)\s*:`)
+	svgCSSCommentRe      = regexp.MustCompile(`(?s)/\*.*?\*/`)
 	svgStyleImportRe     = regexp.MustCompile(`(?is)@import\b`)
 	svgStyleURLFuncRe    = regexp.MustCompile(`(?is)\burl\s*\(\s*["']?([^"')\s]*)`)
-	svgAnimateHrefRe     = regexp.MustCompile(`(?is)<\s*(?:animate|set)\b[^>]*\battributename\s*=\s*["']?\s*(?:xlink:)?href(?:["'\s/>]|$)`)
-	svgUseHrefRe         = regexp.MustCompile(`(?is)<\s*use\b[^>]+(?:xlink:)?href\s*=\s*["']?([^"'\s>]+)`)
+	svgCDATAMarkerRe     = regexp.MustCompile(`(?is)<!\[cdata\[|\]\]>`)
+	svgCSSHexEscape      = regexp.MustCompile(`\\([0-9a-fA-F]{1,6})[ \t\r\n\f]?`)
+	svgControlRe         = regexp.MustCompile(`[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]+`)
+	svgSafeDataImageRe   = regexp.MustCompile(`(?is)^data\s*:\s*image/(?:png|jpe?g|webp|gif)\s*;\s*base64\s*,[a-z0-9+/=\s]+$`)
 )
 
 func decodeSVGEntities(raw string) string {
@@ -106,13 +121,6 @@ func decodeSVGEntities(raw string) string {
 	}
 	return cur
 }
-
-var (
-	svgCDATAMarkerRe = regexp.MustCompile(`(?is)<!\[cdata\[|\]\]>`)
-	svgCSSHexEscape  = regexp.MustCompile(`\\([0-9a-fA-F]{1,6})[ \t\r\n\f]?`)
-	svgControlRe     = regexp.MustCompile(`[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]+`)
-	svgStyleBlockRe  = regexp.MustCompile(`(?is)<\s*style\b[^>]*>(.*?)(?:</\s*style\s*>|$)`)
-)
 
 func decodeCSSHexEscapes(s string) string {
 	return svgCSSHexEscape.ReplaceAllStringFunc(s, func(tok string) string {
@@ -140,83 +148,198 @@ func decodeCSSHexEscapes(s string) string {
 	})
 }
 
-func normalizeSVGForRiskCheck(src string) string {
+func normalizeSVGText(src string) string {
 	cleaned := svgControlRe.ReplaceAllString(src, "")
+	cleaned = decodeSVGEntities(cleaned)
+	cleaned = svgControlRe.ReplaceAllString(cleaned, "")
 	cleaned = svgCDATAMarkerRe.ReplaceAllString(cleaned, "")
 	cleaned = decodeCSSHexEscapes(cleaned)
-	return strings.ToLower(cleaned)
+	return strings.ToLower(strings.TrimSpace(cleaned))
 }
 
-func checkSVGRisk(lower string) error {
-	if strings.Contains(lower, "<!entity") || strings.Contains(lower, "<!doctype") {
-		return errors.New("SVG 不允许包含 DOCTYPE 或 ENTITY 声明")
+func isSafeSVGDataURI(norm string) bool {
+	return svgSafeDataImageRe.MatchString(norm)
+}
+
+func checkSVGCSS(rawCSS string) error {
+	norm := normalizeSVGText(rawCSS)
+	noComments := svgCSSCommentRe.ReplaceAllString(norm, "")
+	// 去注释后再做一次空白压缩前的检查，避免 /**/ 拆分 @import 或 url()
+	noComments = decodeCSSHexEscapes(noComments)
+	if svgStyleImportRe.MatchString(noComments) {
+		return errors.New("SVG 样式不允许包含 @import 指令")
 	}
-	if svgDangerousTagRe.MatchString(lower) {
-		return errors.New("SVG 含被禁止的脚本或嵌入标签")
+	if strings.Contains(noComments, "javascript:") || strings.Contains(noComments, "vbscript:") {
+		return errors.New("SVG 样式含被禁止的脚本伪协议")
 	}
-	if svgEventAttrRe.MatchString(lower) {
-		return errors.New("SVG 含被禁止的事件处理属性")
-	}
-	if svgDangerousSchemeRe.MatchString(lower) {
-		return errors.New("SVG 含被禁止的脚本伪协议")
-	}
-	if svgDataSVGRe.MatchString(lower) {
-		return errors.New("SVG 不允许嵌套 data:image/svg+xml 资源")
-	}
-	if svgAnimateHrefRe.MatchString(lower) {
-		return errors.New("SVG 不允许通过 <animate>/<set> 修改 href 属性")
-	}
-	if svgExternalRefRe.MatchString(lower) || svgExternalURLFuncRe.MatchString(lower) {
-		return errors.New("SVG 不允许引用外部资源链接")
-	}
-	// 拦截 CSS 属性值中被空白拆分或混淆的 url()/import（如 u\72l(...)、url (http://...)）
-	for _, sm := range svgStyleBlockRe.FindAllStringSubmatch(lower, -1) {
-		if len(sm) < 2 {
-			continue
-		}
-		css := sm[1]
-		cssNoComments := regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(css, "")
-		if svgStyleImportRe.MatchString(cssNoComments) {
-			return errors.New("SVG <style> 不允许包含 @import 指令")
-		}
-		for _, um := range svgStyleURLFuncRe.FindAllStringSubmatch(cssNoComments, -1) {
-			if len(um) >= 2 && !strings.HasPrefix(strings.TrimSpace(um[1]), "#") {
-				return errors.New("SVG <style> 的 url() 仅允许同文档锚点 #id")
+	for _, um := range svgStyleURLFuncRe.FindAllStringSubmatch(noComments, -1) {
+		if len(um) >= 2 {
+			target := strings.TrimSpace(um[1])
+			if !strings.HasPrefix(target, "#") {
+				return errors.New("SVG 样式的 url() 仅允许同文档锚点 #id")
 			}
 		}
 	}
-	for _, m := range svgUseHrefRe.FindAllStringSubmatch(lower, -1) {
-		if len(m) >= 2 && !strings.HasPrefix(strings.TrimSpace(m[1]), "#") {
-			return errors.New("SVG <use> 仅允许引用同文档锚点 #id")
-		}
+	// 防御 url ( ... ) 带注释拆散或 data: 嵌套
+	compact := svgCSSCommentRe.ReplaceAllString(norm, "")
+	if regexp.MustCompile(`(?is)\bdata\s*:`).MatchString(compact) {
+		return errors.New("SVG 样式不允许包含 data: 资源")
 	}
 	return nil
 }
 
-// SanitizeAndValidateSVG 强制校验并拒绝危险 SVG 元素、事件属性、脚本伪协议及外部资源引用（覆盖多层实体编码、CSS 十六进制转义、CDATA 与控制字符绕过）。
+func checkSVGHrefValue(elemLocal, rawVal string) error {
+	norm := normalizeSVGText(rawVal)
+	if norm == "" {
+		return nil
+	}
+	if strings.HasPrefix(norm, "#") {
+		return nil
+	}
+	if strings.HasPrefix(norm, "javascript:") || strings.HasPrefix(norm, "vbscript:") {
+		return errors.New("SVG href 含被禁止的脚本伪协议")
+	}
+	if strings.HasPrefix(norm, "data:") {
+		if elemLocal == "image" && isSafeSVGDataURI(norm) {
+			return nil
+		}
+		return errors.New("SVG href 含被禁止的 data: 协议")
+	}
+	if strings.HasPrefix(norm, "http:") || strings.HasPrefix(norm, "https:") || strings.HasPrefix(norm, "//") {
+		return errors.New("SVG 不允许引用外部资源链接")
+	}
+	if elemLocal == "use" {
+		return errors.New("SVG <use> 仅允许引用同文档锚点 #id")
+	}
+	return errors.New("SVG href 仅允许同文档锚点 #id")
+}
+
+// SanitizeAndValidateSVG 使用 encoding/xml 词法级白名单严格校验 SVG，拦截 DOCTYPE/ENTITY、
+// xml-stylesheet 等处理指令、危险标签（含 animate/set/handler）、on* 事件、任意命名空间 *:href
+// 非法协议/外链、非安全 data: 与混淆内联样式。
 func SanitizeAndValidateSVG(raw []byte) ([]byte, error) {
 	trimmed := bytes.TrimSpace(bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF}))
 	if len(trimmed) == 0 {
 		return nil, errors.New("SVG 内容为空")
 	}
-	src := string(trimmed)
-	lower := strings.ToLower(src)
-	if !strings.Contains(lower, "<svg") {
+	dec := xml.NewDecoder(bytes.NewReader(trimmed))
+	dec.Strict = true
+	dec.Entity = map[string]string{}
+
+	var (
+		hasRootSVG bool
+		inStyle    bool
+		styleBuf   strings.Builder
+		depth      int
+	)
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("SVG XML 结构无效：%w", err)
+		}
+		switch t := tok.(type) {
+		case xml.Directive:
+			return nil, errors.New("SVG 不允许包含 DOCTYPE、ENTITY 或其它 XML 声明指令")
+		case xml.ProcInst:
+			if !strings.EqualFold(strings.TrimSpace(t.Target), "xml") {
+				return nil, fmt.Errorf("SVG 不允许包含处理指令 <?%s?>", t.Target)
+			}
+		case xml.StartElement:
+			depth++
+			local := strings.ToLower(strings.TrimSpace(t.Name.Local))
+			if depth == 1 {
+				if local != "svg" {
+					return nil, errors.New("文件根节点不是有效的 <svg> 元素")
+				}
+				hasRootSVG = true
+			}
+			if svgDangerousTags[local] {
+				return nil, fmt.Errorf("SVG 含被禁止的元素 <%s>", local)
+			}
+			if local == "style" {
+				inStyle = true
+				styleBuf.Reset()
+			}
+			for _, attr := range t.Attr {
+				attrLocal := strings.ToLower(strings.TrimSpace(attr.Name.Local))
+				attrSpace := strings.ToLower(strings.TrimSpace(attr.Name.Space))
+				if strings.HasPrefix(attrLocal, "on") {
+					return nil, fmt.Errorf("SVG 含被禁止的事件处理属性 %s", attrLocal)
+				}
+				if attrLocal == "href" || strings.HasSuffix(attrLocal, ":href") || (attrSpace != "" && attrLocal == "href") {
+					if err := checkSVGHrefValue(local, attr.Value); err != nil {
+						return nil, err
+					}
+					continue
+				}
+				if attrLocal == "style" {
+					if err := checkSVGCSS(attr.Value); err != nil {
+						return nil, err
+					}
+					continue
+				}
+				normVal := normalizeSVGText(attr.Value)
+				if strings.Contains(normVal, "javascript:") || strings.Contains(normVal, "vbscript:") {
+					return nil, errors.New("SVG 属性含被禁止的脚本伪协议")
+				}
+				if strings.Contains(normVal, "data:") && !(local == "image" && attrLocal == "href" && isSafeSVGDataURI(normVal)) {
+					return nil, errors.New("SVG 属性含被禁止的 data: 协议")
+				}
+				if strings.Contains(normVal, "url(") {
+					if err := checkSVGCSS(attr.Value); err != nil {
+						return nil, err
+					}
+				}
+			}
+		case xml.EndElement:
+			local := strings.ToLower(strings.TrimSpace(t.Name.Local))
+			if local == "style" && inStyle {
+				if err := checkSVGCSS(styleBuf.String()); err != nil {
+					return nil, err
+				}
+				inStyle = false
+				styleBuf.Reset()
+			}
+			depth--
+		case xml.CharData:
+			if inStyle {
+				styleBuf.Write(t)
+				continue
+			}
+			// 检查双重编码或残留危险脚本标记
+			normText := normalizeSVGText(string(t))
+			if svgDangerousTagRe.MatchString(normText) {
+				return nil, errors.New("SVG 文本含被禁止的脚本或嵌入标签")
+			}
+			if svgEventAttrRe.MatchString(normText) {
+				return nil, errors.New("SVG 文本含被禁止的事件处理属性")
+			}
+		}
+	}
+	if !hasRootSVG {
 		return nil, errors.New("文件不是有效的 SVG 文档")
 	}
-	if err := checkSVGRisk(lower); err != nil {
-		return nil, err
-	}
-	decoded := decodeSVGEntities(src)
-	normalized := normalizeSVGForRiskCheck(decoded)
-	if err := checkSVGRisk(normalized); err != nil {
-		return nil, err
-	}
-	// 再做一次去注释/控制字符并解码 HTML 实体后的二次检查（防 <!CDATA[&#x...;]]> 与交叉嵌套）
-	twice := strings.ToLower(decodeSVGEntities(normalized))
-	if twice != normalized {
-		if err := checkSVGRisk(twice); err != nil {
+	if inStyle {
+		if err := checkSVGCSS(styleBuf.String()); err != nil {
 			return nil, err
+		}
+	}
+	// 兜底检查解码后整体仍不含危险脚本/伪协议（如畸形实体混淆）
+	decoded := normalizeSVGText(string(trimmed))
+	if strings.Contains(decoded, "<!entity") || strings.Contains(decoded, "<!doctype") {
+		return nil, errors.New("SVG 不允许包含 DOCTYPE 或 ENTITY 声明")
+	}
+	if svgDangerousTagRe.MatchString(decoded) {
+		return nil, errors.New("SVG 含被禁止的脚本或嵌入标签")
+	}
+	if svgDangerousSchemeRe.MatchString(decoded) {
+		// 仅允许合法 <image href="data:image/png|jpeg|webp|gif;base64,...">
+		cleanedData := regexp.MustCompile(`(?is)data\s*:\s*image/(?:png|jpe?g|webp|gif)\s*;\s*base64\s*,[a-z0-9+/=\s]+`).ReplaceAllString(decoded, "")
+		if svgDangerousSchemeRe.MatchString(cleanedData) {
+			return nil, errors.New("SVG 含被禁止的脚本或 data: 伪协议")
 		}
 	}
 	return trimmed, nil

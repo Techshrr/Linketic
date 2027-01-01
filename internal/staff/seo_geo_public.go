@@ -300,6 +300,7 @@ func (s *Service) BuildSEOChecklist(ctx context.Context) ([]map[string]any, int)
 	if s.Settings != nil {
 		effOG = s.Settings.ResolveEffectiveOGImage(ctx, v.OGImageURL, ba)
 	}
+	effCanonical := s.seoCanonicalOrigin(v)
 	checks := []struct {
 		key, label, hint string
 		weight           int
@@ -307,7 +308,7 @@ func (s *Service) BuildSEOChecklist(ctx context.Context) ([]map[string]any, int)
 	}{
 		{"site_title", "站点标题已填写且长度合理（1-60 字）", "建议控制在 60 字以内，避免搜索结果截断。", 15, len([]rune(strings.TrimSpace(v.SiteTitle))) > 0 && len([]rune(strings.TrimSpace(v.SiteTitle))) <= 60},
 		{"meta_description", "Meta 描述完整（≥30 字）", "有助于搜索引擎与 AI 摘要准确理解站点定位。", 15, len([]rune(strings.TrimSpace(v.MetaDescription))) >= 30},
-		{"canonical_origin", "规范站点域名（Canonical Origin）已配置", "用于生成 sitemap.xml、canonical 与 JSON-LD 绝对链接。", 15, strings.HasPrefix(v.CanonicalOrigin, "https://") || strings.HasPrefix(v.CanonicalOrigin, "http://")},
+		{"canonical_origin", "规范站点域名（Canonical Origin）已配置", "用于生成 sitemap.xml、canonical 与 JSON-LD 绝对链接。", 15, strings.HasPrefix(effCanonical, "https://") || strings.HasPrefix(effCanonical, "http://")},
 		{"og_image", "社交分享封面（OG Image）已配置或上传", "可在品牌资产中上传 og_image 或手动填写链接。", 10, strings.TrimSpace(effOG) != ""},
 		{"favicon", "站点图标（Favicon）已上传品牌资产", "建议上传 PNG/ICO/SVG 格式的清晰图标。", 10, ba.FaviconURL != ""},
 		{"brand_logo", "浅色主 Logo 已上传（用于 JSON-LD 与邮件）", "提升品牌在搜索富结果与邮件中的识别度。", 10, ba.LogoLightURL != ""},

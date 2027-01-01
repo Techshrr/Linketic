@@ -15,6 +15,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import zlib from "node:zlib";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -466,7 +467,7 @@ function buildTopReadme() {
 `;
 }
 
-function main() {
+async function main() {
   const releaseTag = `v${VERSION}`;
   const webDist = path.join(ROOT, "apps", "web", "dist");
   if (RELEASE_MODE) {
@@ -767,9 +768,8 @@ function main() {
     // gzip 压缩
     const gz = spawnSync("gzip", ["-f", rawTar], { stdio: "inherit" });
     if (gz.status !== 0) {
-      // Windows 无 gzip 时使用 Node zlib 流压缩
-      const zlib = awaitFallbackGzip(rawTar, IMAGES_TAR);
-      void zlib;
+      // Windows 无 gzip 时使用 Node zlib 流式压缩，避免大镜像整包读入内存触发 2GiB OOM
+      await awaitFallbackGzip(rawTar, IMAGES_TAR);
     }
   }
 
@@ -806,10 +806,16 @@ function main() {
   console.log(`校验文件：${SHA256_FILE}`);
 }
 
-function awaitFallbackGzip(src, dst) {
-  const input = fs.readFileSync(src);
-  fs.writeFileSync(dst, zlib.gzipSync(input, { level: 6 }));
+async function awaitFallbackGzip(src, dst) {
+  await pipeline(
+    fs.createReadStream(src),
+    zlib.createGzip({ level: 6 }),
+    fs.createWriteStream(dst),
+  );
   fs.rmSync(src, { force: true });
 }
 
-main();
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
