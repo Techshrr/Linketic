@@ -115,7 +115,14 @@ func truncateRunes(s string, max int) string {
 }
 
 func (s *Service) checkUserRateLimit(w http.ResponseWriter, r *http.Request, bucket, subject string, limit int64, window time.Duration) bool {
-	if s.Redis == nil || limit <= 0 || window <= 0 {
+	if limit <= 0 || window <= 0 {
+		return true
+	}
+	if s.Redis == nil {
+		if !s.Config.IsDevOrTest() {
+			httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "rate_limit_unavailable", "安全校验暂不可用", "限流服务暂时不可用，请稍后重试。", nil)
+			return false
+		}
 		return true
 	}
 	now := time.Now().UTC()
@@ -124,7 +131,8 @@ func (s *Service) checkUserRateLimit(w http.ResponseWriter, r *http.Request, buc
 	key := fmt.Sprintf("lk:rl:ticket:%s:%s:%d", bucket, crypto.SHA256Hex([]byte(subject))[:24], slot)
 	cnt, err := s.Redis.Incr(r.Context(), key).Result()
 	if err != nil {
-		return true
+		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "rate_limit_unavailable", "安全校验暂不可用", "限流服务暂时不可用，请稍后重试。", nil)
+		return false
 	}
 	if cnt == 1 {
 		_ = s.Redis.Expire(r.Context(), key, window+10*time.Second).Err()

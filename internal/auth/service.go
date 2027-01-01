@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -25,6 +24,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/audit"
 	"github.com/linketic/linketic/internal/platform/config"
 	"github.com/linketic/linketic/internal/platform/crypto"
+	"github.com/linketic/linketic/internal/platform/domainx"
 	"github.com/linketic/linketic/internal/platform/httpx"
 	"github.com/linketic/linketic/internal/platform/id"
 	"github.com/linketic/linketic/internal/platform/jsonx"
@@ -62,54 +62,12 @@ const (
 	authHintCookieName = "lk_logged_in"
 )
 
-// multiPartPublicSuffixes 仅用于跨子域 UI 提示 Cookie 计算可注册父域，避免将 .com.cn / .co.uk 等公共后缀误作父域。
-var multiPartPublicSuffixes = map[string]struct{}{
-	"com.cn": {}, "net.cn": {}, "org.cn": {}, "gov.cn": {}, "ac.cn": {}, "edu.cn": {},
-	"co.uk": {}, "org.uk": {}, "gov.uk": {}, "ac.uk": {},
-	"com.hk": {}, "net.hk": {}, "org.hk": {},
-	"com.tw": {}, "net.tw": {}, "org.tw": {},
-	"co.jp": {}, "or.jp": {},
-	"com.au": {}, "net.au": {}, "org.au": {},
-	"com.sg": {}, "com.br": {},
-}
-
 func normalizeOriginHostname(raw string) string {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return ""
-	}
-	u, err := url.Parse(s)
-	if err != nil {
-		return ""
-	}
-	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(u.Hostname()), "."))
-	if host == "" || host == "localhost" || net.ParseIP(host) != nil || !strings.Contains(host, ".") {
-		return ""
-	}
-	return host
+	return domainx.NormalizeOriginHostname(raw)
 }
 
 func registrableDomain(host string) string {
-	parts := strings.Split(host, ".")
-	if len(parts) < 2 {
-		return ""
-	}
-	for _, p := range parts {
-		if p == "" {
-			return ""
-		}
-	}
-	need := 2
-	if len(parts) >= 2 {
-		lastTwo := parts[len(parts)-2] + "." + parts[len(parts)-1]
-		if _, ok := multiPartPublicSuffixes[lastTwo]; ok {
-			need = 3
-		}
-	}
-	if len(parts) < need {
-		return ""
-	}
-	return strings.Join(parts[len(parts)-need:], ".")
+	return domainx.RegistrableDomain(host)
 }
 
 func (s *Service) sharedHintCookieDomain() string {
@@ -143,6 +101,20 @@ func (s *Service) setAuthHintCookie(w http.ResponseWriter, loggedIn bool) {
 		Secure:   s.Config.CookieSecure,
 		SameSite: http.SameSiteLaxMode,
 	})
+}
+
+func (s *Service) effectiveBrandName(ctx context.Context) string {
+	if s.Settings != nil {
+		if g, _, _, _, err := s.Settings.LoadGeneralStrict(ctx); err == nil {
+			if b := strings.TrimSpace(g.BrandName); b != "" {
+				return b
+			}
+		}
+	}
+	if b := strings.TrimSpace(s.Config.BrandName); b != "" {
+		return b
+	}
+	return "Linketic"
 }
 
 func (s *Service) setCustomerSessionCookie(w http.ResponseWriter, rawSession string, maxAge int) {
@@ -1111,7 +1083,8 @@ func (s *Service) HandleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 		err = pgtx.QueryRow(r.Context(), `SELECT id FROM workspaces WHERE personal_for = $1`, userID).Scan(&wsID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			wsID = id.NewV7()
-			wsSlug := "p-" + strings.ReplaceAll(wsID.String()[:13], "-", "")
+			prefix := settings.GetPersonalWorkspacePrefix(r.Context(), pgtx)
+			wsSlug := prefix + strings.ReplaceAll(wsID.String()[:13], "-", "")
 			if _, err := pgtx.Exec(r.Context(), `
 				INSERT INTO workspaces (id, name, slug, personal_for, plan_id, region, state, billing_email)
 				VALUES ($1, '个人空间', $2, $3, $4, $5, 'active', $6)
@@ -1125,6 +1098,7 @@ func (s *Service) HandleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			// 发送欢迎邮件
+			brand := s.effectiveBrandName(r.Context())
 			welcomeID := id.NewV7()
 			rc, err := s.Cipher.Encrypt([]byte(emailAddr), []byte("mail:"+welcomeID.String()))
 			if err != nil {
@@ -1142,7 +1116,7 @@ func (s *Service) HandleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 					"aad":              "mail:" + welcomeID.String(),
 					"action_url":       strings.TrimRight(s.Config.AppOrigin, "/") + "/w/" + wsSlug + "/resources",
 					"vars": map[string]string{
-						"brand": s.Config.BrandName,
+						"brand": brand,
 					},
 				},
 			}); err != nil {

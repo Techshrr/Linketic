@@ -114,15 +114,18 @@ func (s *Service) resolveStaffPrincipal(r *http.Request) (StaffPrincipal, bool) 
 	if err != nil || !active || revoked != nil || !exp.After(time.Now().UTC()) {
 		return StaffPrincipal{}, false
 	}
-	if s.Redis != nil {
+	if s.Redis == nil {
+		if !s.Config.IsDevOrTest() {
+			return StaffPrincipal{}, false
+		}
+	} else {
 		idleTTL, _, _ := s.effectiveStaffSessionPolicy(r.Context(), role)
 		seenKey := "lk:staff:seen:" + sessID.String()
-		if exists, err := s.Redis.Exists(r.Context(), seenKey).Result(); err == nil {
-			if exists == 0 {
-				return StaffPrincipal{}, false
-			}
-			_ = s.Redis.Expire(r.Context(), seenKey, idleTTL).Err()
+		exists, err := s.Redis.Exists(r.Context(), seenKey).Result()
+		if err != nil || exists == 0 {
+			return StaffPrincipal{}, false
 		}
+		_ = s.Redis.Expire(r.Context(), seenKey, idleTTL).Err()
 	}
 	p := StaffPrincipal{
 		StaffID:   staffID,
@@ -236,6 +239,9 @@ func (s *Service) HandlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 	_, emailKey, ok := normalizeStaffEmail(input.Email)
 	if !ok || strings.TrimSpace(input.Password) == "" {
 		httpapi.WriteUnauthorized(w, r, "邮箱或密码不正确。")
+		return
+	}
+	if !s.checkAccountRateLimit(w, r, "staff_login", emailKey, 10, 5*time.Minute) {
 		return
 	}
 

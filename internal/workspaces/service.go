@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/platform/crypto"
@@ -43,6 +44,7 @@ type DomainDTO struct {
 // Service 提供工作空间与可用域名只读查询（严格租户隔离）。
 type Service struct {
 	Pool      *pgxpool.Pool
+	Redis     *goredis.Client
 	Region    string
 	Cipher    *crypto.Cipher
 	AppOrigin string

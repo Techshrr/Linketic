@@ -273,8 +273,16 @@ func (s *Service) HandleListInvoices(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if kw := strings.TrimSpace(q.Get("q")); kw != "" {
-		ph := addArg("%" + strings.ToLower(kw) + "%")
-		conds = append(conds, fmt.Sprintf("(LOWER(i.invoice_no) LIKE %s OR LOWER(i.provider_ref) LIKE %s OR LOWER(w.slug) LIKE %s OR LOWER(w.name) LIKE %s OR LOWER(COALESCE(ue.address,'')) LIKE %s)", ph, ph, ph, ph, ph))
+		lowerKW := strings.ToLower(kw)
+		ph := addArg("%" + lowerKW + "%")
+		if p.Role == "super_admin" {
+			conds = append(conds, fmt.Sprintf("(LOWER(i.invoice_no) LIKE %s OR LOWER(i.provider_ref) LIKE %s OR LOWER(w.slug) LIKE %s OR LOWER(w.name) LIKE %s OR LOWER(COALESCE(ue.address,'')) LIKE %s)", ph, ph, ph, ph, ph))
+		} else if isExactEmailQuery(lowerKW) {
+			phExact := addArg(lowerKW)
+			conds = append(conds, fmt.Sprintf("(LOWER(i.invoice_no) LIKE %s OR LOWER(i.provider_ref) LIKE %s OR LOWER(w.slug) LIKE %s OR LOWER(w.name) LIKE %s OR LOWER(COALESCE(ue.address,'')) = %s)", ph, ph, ph, ph, phExact))
+		} else {
+			conds = append(conds, fmt.Sprintf("(LOWER(i.invoice_no) LIKE %s OR LOWER(i.provider_ref) LIKE %s OR LOWER(w.slug) LIKE %s OR LOWER(w.name) LIKE %s)", ph, ph, ph, ph))
+		}
 	}
 	if curStr := strings.TrimSpace(q.Get("cursor")); curStr != "" {
 		ct, cid, ok := decodeTimeIDCursor(curStr)

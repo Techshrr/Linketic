@@ -128,6 +128,7 @@ type Service struct {
 	Storage               *storage.Client
 	Analytics             *analytics.Producer
 	AnalyticsDailyKey     []byte
+	BrandNameProvider     func(ctx context.Context) string
 	BrandLogoProvider     func(ctx context.Context) string
 	BrandLogoPairProvider func(ctx context.Context) (lightURL, darkURL string)
 	Config                config.Config

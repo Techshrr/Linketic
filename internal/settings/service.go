@@ -21,6 +21,7 @@ import (
 	"github.com/linketic/linketic/internal/adapter/mail"
 	"github.com/linketic/linketic/internal/platform/config"
 	"github.com/linketic/linketic/internal/platform/crypto"
+	"github.com/linketic/linketic/internal/platform/domainx"
 	"github.com/linketic/linketic/internal/platform/version"
 )
 
@@ -454,7 +455,9 @@ func (s *Service) LoadGeneralStrict(ctx context.Context) (GeneralValue, GeneralS
 				return v, sec, ver, ts, fmt.Errorf("general_settings_invalid: %w", err)
 			}
 		}
-		s.decryptSecrets(KeyGeneral, secBytes, &sec)
+		if err := s.decryptSecretsStrict(KeyGeneral, secBytes, &sec); err != nil {
+			return v, sec, ver, ts, fmt.Errorf("general_settings_decrypt_failed: %w", err)
+		}
 	}
 	if strings.TrimSpace(v.BrandName) == "" {
 		v.BrandName = "Linketic"
@@ -531,7 +534,10 @@ func (s *Service) SaveGeneral(ctx context.Context, v GeneralValue, googleSecret,
 	if v.SuperAdminIdleMinutes > v.StaffSessionTTLHours*60 {
 		return 0, time.Time{}, errors.New("超级管理员空闲离线时间不能超过员工会话最长有效期")
 	}
-	curVal, curSec, _, _ := s.LoadGeneral(ctx)
+	curVal, curSec, _, _, loadErr := s.LoadGeneralStrict(ctx)
+	if loadErr != nil {
+		return 0, time.Time{}, fmt.Errorf("读取现有基础设置失败，已拒绝覆盖保存: %w", loadErr)
+	}
 	if v.GoogleOneTapPagesConfigured {
 		normPages, pErr := NormalizeGoogleOneTapPages(v.GoogleOneTapPages)
 		if pErr != nil {
@@ -586,10 +592,16 @@ func (s *Service) SaveGeneral(ctx context.Context, v GeneralValue, googleSecret,
 	if err != nil {
 		return 0, time.Time{}, err
 	}
+	if supportEmail != "" && !domainx.IsValidEmail(supportEmail) {
+		return 0, time.Time{}, errors.New("客服支持邮箱格式无效")
+	}
 	v.SupportEmail = supportEmail
 	abuseEmail, err := validateCleanText("滥用举报邮箱", v.AbuseEmail, 160, false)
 	if err != nil {
 		return 0, time.Time{}, err
+	}
+	if abuseEmail != "" && !domainx.IsValidEmail(abuseEmail) {
+		return 0, time.Time{}, errors.New("滥用举报邮箱格式无效")
 	}
 	v.AbuseEmail = abuseEmail
 	announcementText, err := validateCleanText("全站公告文案", v.AnnouncementText, 240, false)
@@ -610,6 +622,11 @@ func (s *Service) SaveGeneral(ctx context.Context, v GeneralValue, googleSecret,
 	v.GoogleClientID = strings.TrimSpace(v.GoogleClientID)
 	v.GitHubClientID = strings.TrimSpace(v.GitHubClientID)
 	v.GitHubRedirectURL = strings.TrimSpace(v.GitHubRedirectURL)
+	if v.GitHubRedirectURL != "" {
+		if err := s.validateGitHubRedirectURL(v.GitHubRedirectURL); err != nil {
+			return 0, time.Time{}, err
+		}
+	}
 	if v.AuthMode == "" {
 		v.AuthMode = nonEmpty(s.Config.AuthMode, "local_fixture")
 	}
@@ -796,6 +813,21 @@ func (s *Service) SaveMail(ctx context.Context, v MailValue, smtpPwd, sesKey, se
 		return 0, time.Time{}, errors.New("生产环境禁止启用 Mailpit 模式")
 	}
 	v.MailMode = mode
+	if !s.Config.IsDevOrTest() {
+		if mode == "smtp" && strings.TrimSpace(v.SMTPHost) != "" {
+			if err := domainx.ValidateExternalHost(ctx, v.SMTPHost, "SMTP 服务器"); err != nil {
+				return 0, time.Time{}, err
+			}
+		}
+		if strings.TrimSpace(v.SMTPTestHost) != "" && mode == "mailpit" {
+			return 0, time.Time{}, errors.New("非开发/测试环境禁止配置 Mailpit 测试主机")
+		}
+		if strings.TrimSpace(v.SESEndpointURL) != "" {
+			if _, err := domainx.ValidateExternalURL(ctx, v.SESEndpointURL, false, "SES 端点地址"); err != nil {
+				return 0, time.Time{}, err
+			}
+		}
+	}
 	_, curSec, _, _, err := s.LoadMailStrict(ctx)
 	if err != nil {
 		return 0, time.Time{}, err
@@ -980,9 +1012,13 @@ type MailTemplateView struct {
 	UpdatedAt  *string  `json:"updated_at,omitempty"`
 }
 
-// ListMailTemplates 返回全部 40 套模板及自定义状态。
+// ListMailTemplates 返回全部模板及自定义状态。
 func (s *Service) ListMailTemplates(ctx context.Context) ([]MailTemplateView, error) {
-	baseCat, err := mail.LoadCatalog(s.MailDir, "Linketic", strings.TrimRight(s.Config.WebOrigin, "/")+"/contact", extractHosts(s.Config.WebOrigin, s.Config.AppOrigin))
+	brand := nonEmpty(s.Config.BrandName, "Linketic")
+	if g, _, _, _, err := s.LoadGeneralStrict(ctx); err == nil {
+		brand = nonEmpty(g.BrandName, brand)
+	}
+	baseCat, err := mail.LoadCatalog(s.MailDir, brand, strings.TrimRight(s.Config.WebOrigin, "/")+"/contact", extractHosts(s.Config.WebOrigin, s.Config.AppOrigin))
 	if err != nil {
 		return nil, err
 	}
@@ -1036,7 +1072,11 @@ func (s *Service) ListMailTemplates(ctx context.Context) ([]MailTemplateView, er
 
 // ValidateMailTemplate 校验模板覆盖内容的中文要求、换行注入与占位符集合。
 func (s *Service) ValidateMailTemplate(key, subject, body, cta string) (mail.Template, error) {
-	baseCat, err := mail.LoadCatalog(s.MailDir, "Linketic", strings.TrimRight(s.Config.WebOrigin, "/")+"/contact", extractHosts(s.Config.WebOrigin, s.Config.AppOrigin))
+	brand := nonEmpty(s.Config.BrandName, "Linketic")
+	if g, _, _, _, err := s.LoadGeneralStrict(context.Background()); err == nil {
+		brand = nonEmpty(g.BrandName, brand)
+	}
+	baseCat, err := mail.LoadCatalog(s.MailDir, brand, strings.TrimRight(s.Config.WebOrigin, "/")+"/contact", extractHosts(s.Config.WebOrigin, s.Config.AppOrigin))
 	if err != nil {
 		return mail.Template{}, err
 	}
@@ -1100,15 +1140,26 @@ func (s *Service) defaultPayments() (PaymentsValue, PaymentsSecrets) {
 	return v, sec
 }
 
-// LoadPayments 读取支付设置（向后兼容旧版不含 stripe_enabled 字段的 JSON）。
-func (s *Service) LoadPayments(ctx context.Context) (PaymentsValue, PaymentsSecrets, int, *time.Time) {
+// LoadPaymentsStrict 读取支付设置并严格区分 pgx.ErrNoRows 与真实 DB/JSON/解密错误（fail-closed）。
+func (s *Service) LoadPaymentsStrict(ctx context.Context) (PaymentsValue, PaymentsSecrets, int, *time.Time, error) {
 	v, sec := s.defaultPayments()
 	valBytes, secBytes, ver, ts, exists, err := s.loadRow(ctx, KeyPayments)
-	if err == nil && exists {
+	if err != nil {
+		return v, sec, 0, nil, fmt.Errorf("payment_settings_load_failed: %w", err)
+	}
+	if exists {
 		var rawMap map[string]json.RawMessage
-		_ = json.Unmarshal(valBytes, &rawMap)
-		_ = json.Unmarshal(valBytes, &v)
-		s.decryptSecrets(KeyPayments, secBytes, &sec)
+		if len(valBytes) > 0 {
+			if err := json.Unmarshal(valBytes, &rawMap); err != nil {
+				return v, sec, ver, ts, fmt.Errorf("payment_settings_invalid: %w", err)
+			}
+			if err := json.Unmarshal(valBytes, &v); err != nil {
+				return v, sec, ver, ts, fmt.Errorf("payment_settings_invalid: %w", err)
+			}
+		}
+		if err := s.decryptSecretsStrict(KeyPayments, secBytes, &sec); err != nil {
+			return v, sec, ver, ts, fmt.Errorf("payment_settings_decrypt_failed: %w", err)
+		}
 		// 向后兼容：历史 JSON 未显式写入 stripe_enabled 字段时，若已配置 StripeSecretKey 则默认视为启用
 		if _, hasFlag := rawMap["stripe_enabled"]; !hasFlag {
 			v.StripeEnabled = strings.TrimSpace(sec.StripeSecretKey) != ""
@@ -1117,6 +1168,12 @@ func (s *Service) LoadPayments(ctx context.Context) (PaymentsValue, PaymentsSecr
 	if v.StripePriceMap == nil {
 		v.StripePriceMap = map[string]string{}
 	}
+	return v, sec, ver, ts, nil
+}
+
+// LoadPayments 读取支付设置（向后兼容旧版不含 stripe_enabled 字段的 JSON）。
+func (s *Service) LoadPayments(ctx context.Context) (PaymentsValue, PaymentsSecrets, int, *time.Time) {
+	v, sec, ver, ts, _ := s.LoadPaymentsStrict(ctx)
 	return v, sec, ver, ts
 }
 
@@ -1147,10 +1204,26 @@ func (s *Service) SavePaymentsWithSecrets(ctx context.Context, v PaymentsValue, 
 	v.WechatMchSerialNo = strings.TrimSpace(v.WechatMchSerialNo)
 	v.WechatPublicKeyID = strings.TrimSpace(v.WechatPublicKeyID)
 	v.WechatAPIBaseURL = strings.TrimSpace(v.WechatAPIBaseURL)
+	if !s.Config.IsDevOrTest() {
+		for label, ep := range map[string]string{
+			"Stripe API 地址": v.StripeAPIBaseURL,
+			"支付宝网关地址":       v.AlipayGatewayURL,
+			"微信支付 API 地址":   v.WechatAPIBaseURL,
+		} {
+			if ep != "" {
+				if _, err := domainx.ValidateExternalURL(ctx, ep, false, label); err != nil {
+					return 0, time.Time{}, err
+				}
+			}
+		}
+	}
 	if v.StripePriceMap == nil {
 		v.StripePriceMap = map[string]string{}
 	}
-	_, curSec, _, _ := s.LoadPayments(ctx)
+	_, curSec, _, _, loadErr := s.LoadPaymentsStrict(ctx)
+	if loadErr != nil {
+		return 0, time.Time{}, fmt.Errorf("读取现有支付设置失败，已拒绝覆盖保存: %w", loadErr)
+	}
 	applySecretPatch := func(dst *string, val *string, clear bool) {
 		if clear {
 			*dst = ""
@@ -1174,7 +1247,10 @@ func (s *Service) SavePayments(ctx context.Context, v PaymentsValue, stripeSecre
 	mode := strings.ToLower(strings.TrimSpace(v.BillingMode))
 	if mode == "stripe" && !v.StripeEnabled {
 		hasIncoming := stripeSecret != nil && strings.TrimSpace(*stripeSecret) != ""
-		_, curSec, _, _ := s.LoadPayments(ctx)
+		_, curSec, _, _, loadErr := s.LoadPaymentsStrict(ctx)
+		if loadErr != nil {
+			return 0, time.Time{}, fmt.Errorf("读取现有支付设置失败，已拒绝覆盖保存: %w", loadErr)
+		}
 		if !clearStripeSecret && (hasIncoming || strings.TrimSpace(curSec.StripeSecretKey) != "") {
 			v.StripeEnabled = true
 		}
@@ -1193,17 +1269,73 @@ func (s *Service) SavePayments(ctx context.Context, v PaymentsValue, stripeSecre
 
 // --- 4. Legal ---
 
-func (s *Service) defaultLegal() LegalValue {
-	g, _, _, _ := s.LoadGeneral(context.Background())
+// deriveDefaultContactEmail 优先采用已配置且非 .test 占位域的邮箱，否则按 WebOrigin 可注册根域派生。
+func (s *Service) deriveDefaultContactEmail(configured, localPart string) string {
+	addr := strings.TrimSpace(configured)
+	if addr != "" {
+		lower := strings.ToLower(addr)
+		if at := strings.LastIndex(lower, "@"); at >= 0 && at+1 < len(lower) {
+			dom := strings.TrimRight(strings.TrimSpace(lower[at+1:]), ">")
+			if dom != "test" && !strings.HasSuffix(dom, ".test") {
+				return addr
+			}
+		}
+	}
+	if host := domainx.NormalizeOriginHostname(s.Config.WebOrigin); host != "" {
+		if root := domainx.RegistrableDomain(host); root != "" {
+			return localPart + "@" + root
+		}
+	}
+	return ""
+}
+
+func (s *Service) validateGitHubRedirectURL(raw string) error {
+	if strings.ContainsAny(raw, " \t\r\n") {
+		return errors.New("GitHub 回调地址不允许包含空白或换行")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return errors.New("GitHub 回调地址格式无效")
+	}
+	if u.User != nil {
+		return errors.New("GitHub 回调地址不允许包含用户信息")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if s.Config.AppEnv == "production" {
+		if scheme != "https" {
+			return errors.New("生产环境 GitHub 回调地址必须使用 https://")
+		}
+	} else if scheme != "https" && scheme != "http" {
+		return errors.New("GitHub 回调地址仅支持 http:// 或 https://")
+	}
+	allowedHosts := make(map[string]bool)
+	for _, orig := range []string{s.Config.AppOrigin, s.Config.StaffOrigin, s.Config.GitHubRedirectURL} {
+		if strings.TrimSpace(orig) == "" {
+			continue
+		}
+		if au, aErr := url.Parse(strings.TrimSpace(orig)); aErr == nil && au.Host != "" {
+			allowedHosts[strings.ToLower(au.Host)] = true
+		}
+	}
+	if len(allowedHosts) > 0 && !allowedHosts[strings.ToLower(u.Host)] {
+		return fmt.Errorf("GitHub 回调地址主机 %q 不在允许名单内（须匹配 APP_ORIGIN/STAFF_ORIGIN 或环境变量已登记回调）", u.Host)
+	}
+	return nil
+}
+
+func (s *Service) defaultLegal(ctx context.Context) LegalValue {
+	g, _, _, _ := s.LoadGeneral(ctx)
+	support := s.deriveDefaultContactEmail(g.SupportEmail, "support")
+	abuse := s.deriveDefaultContactEmail(g.AbuseEmail, "abuse")
 	return LegalValue{
-		Operator:       nonEmpty(g.BrandName, "Linketic"),
+		Operator:       nonEmpty(g.BrandName, nonEmpty(s.Config.BrandName, "Linketic")),
 		RegisteredAddr: "（待填写运营主体地址）",
 		EffectiveDate:  time.Now().UTC().Format("2006-01-02"),
 		Version:        "v1.0",
-		PrivacyContact: nonEmpty(g.SupportEmail, "support@linketic.com"),
-		AbuseContact:   nonEmpty(g.AbuseEmail, "abuse@linketic.com"),
-		BillingContact: nonEmpty(g.SupportEmail, "support@linketic.com"),
-		SupportContact: nonEmpty(g.SupportEmail, "support@linketic.com"),
+		PrivacyContact: support,
+		AbuseContact:   abuse,
+		BillingContact: support,
+		SupportContact: support,
 		RegionalNotice: "面向简体中文（zh-CN）用户提供服务",
 		Jurisdiction:   "（待填写适用法律与管辖地）",
 		RefundWindow:   "",
@@ -1220,7 +1352,7 @@ func (s *Service) LoadLegal(ctx context.Context) (LegalValue, int, *time.Time) {
 
 // LoadLegalStrict 避免读取失败时将默认信息固化进正式快照。
 func (s *Service) LoadLegalStrict(ctx context.Context) (LegalValue, int, *time.Time, error) {
-	v := s.defaultLegal()
+	v := s.defaultLegal(ctx)
 	raw, _, ver, ts, exists, err := s.loadRow(ctx, KeyLegal)
 	if err == nil && exists {
 		err = json.Unmarshal(raw, &v)
@@ -1251,14 +1383,17 @@ func (s *Service) LegalRenderVariables(lv LegalValue) map[string]string {
 	appBase := strings.TrimRight(s.Config.AppOrigin, "/")
 	webBase := strings.TrimRight(s.Config.WebOrigin, "/")
 	addr := nonEmpty(lv.RegisteredAddr, "（运营主体地址待完善）")
-	support := nonEmpty(lv.SupportContact, "support@linketic.com")
+	fallbackSupport := s.deriveDefaultContactEmail("", "support")
+	fallbackAbuse := s.deriveDefaultContactEmail("", "abuse")
+	support := nonEmpty(lv.SupportContact, fallbackSupport)
 	privacyContact := nonEmpty(lv.PrivacyContact, support)
-	abuseContact := nonEmpty(lv.AbuseContact, "abuse@linketic.com")
+	abuseContact := nonEmpty(lv.AbuseContact, fallbackAbuse)
 	billingContact := nonEmpty(lv.BillingContact, support)
 	jurisdiction := nonEmpty(lv.Jurisdiction, "适用法律法规及双方有效协议约定")
 	slaTarget := nonEmpty(lv.SlaTarget, "双方正式签署的企业 SLA 附件")
+	defaultOperator := nonEmpty(s.Config.BrandName, "平台运营方")
 	return map[string]string{
-		"operator":            nonEmpty(lv.Operator, "Linketic 平台运营方"),
+		"operator":            nonEmpty(lv.Operator, defaultOperator),
 		"address":             addr,
 		"registered_address":  addr,
 		"eligibility":         "年满 18 周岁或符合所在法域完全民事行为能力要求",
@@ -1391,21 +1526,22 @@ func nonEmpty(a, b string) string {
 
 // --- 5. SEO & Promotion Settings ---
 
-func (s *Service) defaultSEO() SEOValue {
-	g, _, _, _ := s.LoadGeneral(context.Background())
-	brand := nonEmpty(g.BrandName, "Linketic")
+func (s *Service) defaultSEO(ctx context.Context) SEOValue {
+	g, _, _, _ := s.LoadGeneral(ctx)
+	brand := nonEmpty(g.BrandName, nonEmpty(s.Config.BrandName, "Linketic"))
 	origin := strings.TrimRight(strings.TrimSpace(s.Config.WebOrigin), "/")
-	if origin == "" {
-		origin = "https://www.linketic.com"
+	ogImage := ""
+	if origin != "" {
+		ogImage = origin + "/og-card.png"
 	}
 	return SEOValue{
 		SiteTitle:         brand + " · 一个链接，分享网址、文件、文本和主页。",
 		TitleTemplate:     "{title} · " + brand,
-		MetaKeywords:      "短链接,文件分享,阅后即焚文本,个人主页,自定义域名,多租户分发,Linketic",
+		MetaKeywords:      "短链接,文件分享,阅后即焚文本,个人主页,自定义域名,多租户分发",
 		MetaDescription:   "面向团队与创作者的简体中文多租户链接与内容分发平台：支持短网址、文件下载、加密阅后即焚文本、个人主页与自定义域名。",
 		OGTitle:           brand + " · 一个链接，分享网址、文件、文本和主页。",
 		OGDescription:     "统一管理短网址、文件交付、加密文本与公开主页，严格多租户隔离与安全审计。",
-		OGImageURL:        origin + "/og-card.png",
+		OGImageURL:        ogImage,
 		TwitterCard:       "summary_large_image",
 		CanonicalOrigin:   origin,
 		AllowIndexing:     true,
@@ -1447,7 +1583,7 @@ func NormalizeAICrawlerPolicy(policy string, allowLegacy bool) (string, bool) {
 
 // GetSEO 读取生效 SEO 与推广设置（DB 未配置时回落默认权威值，向后兼容旧 JSON）。
 func (s *Service) GetSEO(ctx context.Context) (SEOValue, int, *time.Time) {
-	v := s.defaultSEO()
+	v := s.defaultSEO(ctx)
 	valBytes, _, ver, ts, exists, err := s.loadRow(ctx, KeySEO)
 	if err == nil && exists {
 		// 先重置切片/政策避免旧 JSON 缺字段时无法区分 allow_ai_crawlers=false
@@ -1475,7 +1611,11 @@ func (s *Service) GetSEO(ctx context.Context) (SEOValue, int, *time.Time) {
 		v.GeoFaqs = []SEOFAQItem{}
 	}
 	if strings.TrimSpace(v.TitleTemplate) == "" {
-		v.TitleTemplate = "{title} · Linketic"
+		brand := nonEmpty(s.Config.BrandName, "Linketic")
+		if g, _, _, _, err := s.LoadGeneralStrict(ctx); err == nil {
+			brand = nonEmpty(g.BrandName, brand)
+		}
+		v.TitleTemplate = "{title} · " + brand
 	}
 	return v, ver, ts
 }
@@ -1504,7 +1644,8 @@ func (s *Service) SaveSEO(ctx context.Context, staffID *uuid.UUID, v SEOValue) (
 	if v.SiteTitle == "" || len([]rune(v.SiteTitle)) > 120 {
 		return 0, time.Time{}, errors.New("站点标题长度需在 1–120 个字符之间")
 	}
-	v.TitleTemplate = nonEmpty(strings.TrimSpace(v.TitleTemplate), "{title} · Linketic")
+	defaultTitleTpl := "{title} · " + nonEmpty(s.Config.BrandName, "Linketic")
+	v.TitleTemplate = nonEmpty(strings.TrimSpace(v.TitleTemplate), defaultTitleTpl)
 	if v.TwitterCard != "summary_large_image" && v.TwitterCard != "summary" {
 		return 0, time.Time{}, errors.New("twitter_card 仅支持 summary_large_image 或 summary")
 	}

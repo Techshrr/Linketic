@@ -26,6 +26,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/logx"
 	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/tx"
+	"github.com/linketic/linketic/internal/resources"
 	"github.com/linketic/linketic/internal/settings"
 )
 
@@ -435,7 +436,11 @@ func (s *Service) HandleClose(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteInternal(w, r)
 		return
 	}
-	_ = wakeIDs
+	if s.Redis != nil {
+		for _, rid := range wakeIDs {
+			_ = s.Redis.Publish(r.Context(), resources.EdgeWakeupChannel, rid.String()).Err()
+		}
+	}
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"id": jobID.String(), "kind": "workspace.close", "state": "succeeded", "progress": 100})
 }
 

@@ -27,6 +27,8 @@ const (
 	defaultGitHubTokenURL     = "https://github.com/login/oauth/access_token"
 	defaultGitHubAPIBaseURL   = "https://api.github.com"
 	defaultJWKSCacheTTL       = 1 * time.Hour
+	jwksRefreshCooldown       = 30 * time.Second
+	minGoogleRSAModulusBits   = 2048
 	clockSkewTolerance        = 30 * time.Second
 )
 
@@ -34,16 +36,17 @@ var maxAgeRe = regexp.MustCompile(`max-age=(\d+)`)
 
 // LiveConfig 定义真实 Google / GitHub OAuth 适配器参数。
 type LiveConfig struct {
-	GoogleClientID     string
-	GoogleJWKSURL      string // 默认 https://www.googleapis.com/oauth2/v3/certs
-	GoogleTokenInfoURL string // 默认 https://oauth2.googleapis.com/tokeninfo
-	GoogleUserInfoURL  string // 默认 https://www.googleapis.com/oauth2/v3/userinfo
-	GitHubClientID     string
-	GitHubClientSecret string
-	GitHubRedirectURL  string
-	GitHubTokenURL     string // 默认 https://github.com/login/oauth/access_token
-	GitHubAPIBaseURL   string // 默认 https://api.github.com
-	HTTPClient         *http.Client
+	GoogleClientID               string
+	GoogleJWKSURL                string // 默认 https://www.googleapis.com/oauth2/v3/certs
+	GoogleTokenInfoURL           string // 默认 https://oauth2.googleapis.com/tokeninfo
+	GoogleUserInfoURL            string // 默认 https://www.googleapis.com/oauth2/v3/userinfo
+	AllowAccessTokenWithoutNonce bool   // 仅在显式允许无 nonce access_token 校验时开启
+	GitHubClientID               string
+	GitHubClientSecret           string
+	GitHubRedirectURL            string
+	GitHubTokenURL               string // 默认 https://github.com/login/oauth/access_token
+	GitHubAPIBaseURL             string // 默认 https://api.github.com
+	HTTPClient                   *http.Client
 }
 
 type jwkDoc struct {
@@ -64,9 +67,11 @@ type LiveProvider struct {
 	cfg        LiveConfig
 	httpClient *http.Client
 
-	mu        sync.RWMutex
-	jwks      map[string]*rsa.PublicKey
-	jwksExpAt time.Time
+	mu            sync.RWMutex
+	refreshMu     sync.Mutex
+	jwks          map[string]*rsa.PublicKey
+	jwksExpAt     time.Time
+	jwksLastFetch time.Time
 }
 
 // NewLiveProvider 创建真实 OAuth 适配器；至少需配置 Google 或 GitHub 一组凭证。
@@ -173,10 +178,16 @@ func (p *LiveProvider) VerifyGoogle(ctx context.Context, credential, expectedNon
 	}
 	raw := strings.TrimSpace(credential)
 	if strings.HasPrefix(raw, "access_token:") {
+		if strings.TrimSpace(expectedNonce) != "" && !p.cfg.AllowAccessTokenWithoutNonce {
+			return VerifiedIdentity{}, errors.New("当前流程要求携带 nonce 的 Google ID Token，拒绝使用无 nonce access_token")
+		}
 		token := strings.TrimSpace(strings.TrimPrefix(raw, "access_token:"))
 		return p.verifyGoogleAccessToken(ctx, token)
 	}
 	if strings.HasPrefix(raw, "ya29.") {
+		if strings.TrimSpace(expectedNonce) != "" && !p.cfg.AllowAccessTokenWithoutNonce {
+			return VerifiedIdentity{}, errors.New("当前流程要求携带 nonce 的 Google ID Token，拒绝使用无 nonce access_token")
+		}
 		return p.verifyGoogleAccessToken(ctx, raw)
 	}
 	parts := strings.Split(raw, ".")
@@ -403,16 +414,44 @@ func matchAudience(raw json.RawMessage, want string) bool {
 }
 
 func (p *LiveProvider) getGooglePublicKey(ctx context.Context, kid string) (*rsa.PublicKey, error) {
+	now := time.Now().UTC()
 	p.mu.RLock()
-	if time.Now().UTC().Before(p.jwksExpAt) {
+	if now.Before(p.jwksExpAt) {
 		if k, ok := p.jwks[kid]; ok {
 			p.mu.RUnlock()
 			return k, nil
 		}
 	}
+	lastFetch := p.jwksLastFetch
 	p.mu.RUnlock()
 
-	// 未命中或已过期时强制刷新 JWKS 一次
+	// 单飞锁 + 刷新冷却，防止未知 kid 触发上游 JWKS 放大打击
+	p.refreshMu.Lock()
+	defer p.refreshMu.Unlock()
+
+	now = time.Now().UTC()
+	p.mu.RLock()
+	if now.Before(p.jwksExpAt) {
+		if k, ok := p.jwks[kid]; ok {
+			p.mu.RUnlock()
+			return k, nil
+		}
+	}
+	recentFetch := !p.jwksLastFetch.IsZero() && now.Sub(p.jwksLastFetch) < jwksRefreshCooldown && len(p.jwks) > 0
+	p.mu.RUnlock()
+	if recentFetch && lastFetch.Equal(p.jwksLastFetch) {
+		return nil, errors.New("未在 Google JWKS 中找到匹配的签名公钥（刷新冷却中）")
+	}
+	if recentFetch {
+		p.mu.RLock()
+		k, ok := p.jwks[kid]
+		p.mu.RUnlock()
+		if ok {
+			return k, nil
+		}
+		return nil, errors.New("未在 Google JWKS 中找到匹配的签名公钥（刷新冷却中）")
+	}
+
 	if err := p.refreshGoogleJWKS(ctx); err != nil {
 		return nil, err
 	}
@@ -451,6 +490,12 @@ func (p *LiveProvider) refreshGoogleJWKS(ctx context.Context) error {
 		if k.Kty != "RSA" || strings.TrimSpace(k.Kid) == "" || k.N == "" || k.E == "" {
 			continue
 		}
+		if k.Use != "" && k.Use != "sig" {
+			continue
+		}
+		if k.Alg != "" && k.Alg != "RS256" {
+			continue
+		}
 		nb, err := base64.RawURLEncoding.DecodeString(k.N)
 		if err != nil {
 			continue
@@ -466,8 +511,12 @@ func (p *LiveProvider) refreshGoogleJWKS(ctx context.Context) error {
 		if eVal <= 1 {
 			continue
 		}
+		mod := new(big.Int).SetBytes(nb)
+		if mod.BitLen() < minGoogleRSAModulusBits {
+			continue
+		}
 		nextKeys[k.Kid] = &rsa.PublicKey{
-			N: new(big.Int).SetBytes(nb),
+			N: mod,
 			E: eVal,
 		}
 	}
@@ -483,9 +532,11 @@ func (p *LiveProvider) refreshGoogleJWKS(ctx context.Context) error {
 			}
 		}
 	}
+	now := time.Now().UTC()
 	p.mu.Lock()
 	p.jwks = nextKeys
-	p.jwksExpAt = time.Now().UTC().Add(ttl)
+	p.jwksExpAt = now.Add(ttl)
+	p.jwksLastFetch = now
 	p.mu.Unlock()
 	return nil
 }
