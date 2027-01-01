@@ -7,12 +7,11 @@ import {
   Button,
   ConfirmDialog,
   CopyField,
-  DetailPanelSkeleton,
   EmptyState,
   Field,
-  FormSkeleton,
   PasswordInput,
   Select,
+  SplitSectionSkeleton,
   StatusBadge,
   TextInput,
   normalizeThemePreference,
@@ -452,16 +451,9 @@ export function GeneralSettingsPage() {
             />
           </div>
         ) : query.isLoading || !data ? (
-          <div className="adm-split-stack" role="status" aria-label="正在加载站点设置">
+          <div role="status" aria-label="正在加载站点设置">
             <span className="sr-only">正在加载…</span>
-            <section className="adm-split-section">
-              <div className="adm-split-aside">
-                <DetailPanelSkeleton />
-              </div>
-              <div className="adm-split-body">
-                <FormSkeleton fields={6} />
-              </div>
-            </section>
+            <SplitSectionSkeleton sections={2} fieldsPerSection={4} gridCols={2} />
           </div>
         ) : (
           <div className="space-y-6">
@@ -1264,16 +1256,9 @@ export function MailSettingsPage() {
             />
           </div>
         ) : query.isLoading || !data ? (
-          <div className="adm-split-stack" role="status" aria-label="正在加载邮件服务设置">
+          <div role="status" aria-label="正在加载邮件服务设置">
             <span className="sr-only">正在加载…</span>
-            <section className="adm-split-section">
-              <div className="adm-split-aside">
-                <DetailPanelSkeleton />
-              </div>
-              <div className="adm-split-body">
-                <FormSkeleton fields={5} />
-              </div>
-            </section>
+            <SplitSectionSkeleton sections={2} fieldsPerSection={4} gridCols={2} />
           </div>
         ) : (
           <div className="space-y-6">
@@ -1782,16 +1767,9 @@ export function PaymentsSettingsPage() {
             />
           </div>
         ) : query.isLoading || !data ? (
-          <div className="adm-split-stack" role="status" aria-label="正在加载支付设置">
+          <div role="status" aria-label="正在加载支付设置">
             <span className="sr-only">正在加载…</span>
-            <section className="adm-split-section">
-              <div className="adm-split-aside">
-                <DetailPanelSkeleton />
-              </div>
-              <div className="adm-split-body">
-                <FormSkeleton fields={6} />
-              </div>
-            </section>
+            <SplitSectionSkeleton sections={2} fieldsPerSection={4} gridCols={2} showAsideBadge />
           </div>
         ) : (
           <div className="space-y-6">
@@ -2546,16 +2524,9 @@ export function SiteAppearanceSettingsPage() {
             />
           </div>
         ) : query.isLoading || !data ? (
-          <div className="adm-split-stack" role="status" aria-label="正在加载站点外观设置">
+          <div role="status" aria-label="正在加载站点外观设置">
             <span className="sr-only">正在加载…</span>
-            <section className="adm-split-section">
-              <div className="adm-split-aside">
-                <DetailPanelSkeleton />
-              </div>
-              <div className="adm-split-body">
-                <FormSkeleton fields={3} />
-              </div>
-            </section>
+            <SplitSectionSkeleton sections={2} fieldsPerSection={3} gridCols={1} showAsideBadge />
           </div>
         ) : (
           <form onSubmit={handleSave} noValidate className="space-y-6">

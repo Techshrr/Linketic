@@ -2051,11 +2051,445 @@ html[data-has-brand-logo="1"] .lk-brand-fallback {
   border-bottom: 0;
 }
 
-.lk-ps-settings-split {
+/* -------- 1:1 真实开放式设置页、子页签、品牌资产与工作台骨架原语 -------- */
+.lk-ps-subtabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.lk-ps-subtabs-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.lk-ps-subtabs-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.lk-ps-subtabs-list {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: max-content;
+}
+
+.lk-ps-subtab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 12px;
+  flex-shrink: 0;
+}
+
+.lk-ps-subtab[data-active="true"]::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--brand);
+  opacity: 0.72;
+}
+
+.lk-ps-subtabs-group-label {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding-right: 2px;
+}
+
+.lk-ps-meta-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+}
+
+[data-theme="dark"] .lk-ps-meta-note {
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.lk-ps-aside-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lk-ps-split-stack {
+  display: flex;
+  flex-direction: column;
+}
+
+.lk-ps-split-section {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: 24px 40px;
+  align-items: start;
+  padding: 24px 0;
+}
+
+.lk-ps-split-stack > .lk-ps-split-section:first-child {
+  padding-top: 4px;
+}
+
+.lk-ps-split-stack > .lk-ps-split-section + .lk-ps-split-section {
+  border-top: 1px solid var(--line);
+}
+
+.lk-ps-split-aside {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lk-ps-split-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.lk-ps-split-fields-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.lk-ps-split-fields-1 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  max-width: 576px;
+}
+
+.lk-ps-split-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+/* 品牌资产上传 3 列开放网格（1:1 复刻 BrandAssetsCenter） */
+.lk-ps-brand-assets {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-bottom: 24px;
+  border-bottom: 1px solid var(--line);
+}
+
+.lk-ps-brand-assets-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.lk-ps-brand-assets-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 24px;
+}
+
+.lk-ps-brand-asset-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+@media (min-width: 1024px) {
+  .lk-ps-brand-asset-card + .lk-ps-brand-asset-card {
+    border-left: 1px solid var(--line);
+    padding-left: 24px;
+  }
+}
+
+.lk-ps-checker-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.lk-ps-checker-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 78px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  padding: 0 10px;
+}
+
+.lk-ps-checker-slot-light {
+  background-color: var(--surface);
+  background-image:
+    linear-gradient(45deg, color-mix(in srgb, var(--line) 65%, transparent) 25%, transparent 25%),
+    linear-gradient(-45deg, color-mix(in srgb, var(--line) 65%, transparent) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, color-mix(in srgb, var(--line) 65%, transparent) 75%),
+    linear-gradient(-45deg, transparent 75%, color-mix(in srgb, var(--line) 65%, transparent) 75%);
+  background-size: 14px 14px;
+  background-position: 0 0, 0 7px, 7px -7px, -7px 0;
+}
+
+.lk-ps-checker-slot-dark {
+  background-color: #111114;
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.05) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(255, 255, 255, 0.05) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(255, 255, 255, 0.05) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(255, 255, 255, 0.05) 75%);
+  background-size: 14px 14px;
+  background-position: 0 0, 0 7px, 7px -7px, -7px 0;
+}
+
+[data-theme="dark"] .lk-ps-checker-slot-light {
+  background-color: #202026;
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.07) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(255, 255, 255, 0.07) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(255, 255, 255, 0.07) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(255, 255, 255, 0.07) 75%);
+}
+
+/* 邮件模板三段工作台 */
+.lk-ps-tpl-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.lk-ps-tpl-grid {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.78fr) minmax(300px, 1.18fr) minmax(300px, 1.14fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.lk-ps-tpl-list,
+.lk-ps-tpl-preview {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.lk-ps-tpl-list-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.lk-ps-tpl-list-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.lk-ps-tpl-list-item:last-child {
+  border-bottom: 0;
+}
+
+.lk-ps-tpl-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 4px 2px;
+}
+
+.lk-ps-tpl-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.lk-ps-tpl-preview-subject {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-subtle);
+}
+
+.lk-ps-tpl-preview-canvas {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 360px;
+  padding: 20px;
+}
+
+/* 套餐 5 档选择卡 & 营销活动 5x2 网格 */
+.lk-ps-collapsible-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+}
+
+.lk-ps-plan-grid,
+.lk-ps-promo-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.lk-ps-choice-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 76px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.lk-ps-choice-card[data-active="true"] {
+  border-color: color-mix(in srgb, var(--brand) 55%, var(--line));
+  background: var(--tone-blue-bg);
+}
+
+/* 系统升级 / 法律与合规开放式 7:5 左右分栏 */
+.lk-ps-split-7-5 {
   display: grid;
   grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-  gap: 20px;
+  gap: 24px;
   align-items: start;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+
+.lk-ps-detail-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  border-left: 1px solid var(--line);
+  padding-left: 24px;
+}
+
+.lk-ps-history-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.lk-ps-history-row:last-child {
+  border-bottom: 0;
+}
+
+/* 法律文档 9 份标签行 */
+.lk-ps-doc-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.lk-ps-doc-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.lk-ps-doc-tab[data-active="true"] {
+  border-color: color-mix(in srgb, var(--brand) 55%, var(--line));
+  background: var(--tone-blue-bg);
+}
+
+/* 安全校验 3x2 引擎选择卡网格 */
+.lk-ps-provider-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.lk-ps-provider-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.lk-ps-provider-card[data-active="true"] {
+  border-color: color-mix(in srgb, var(--brand) 55%, var(--line));
+  background: var(--tone-blue-bg);
+}
+
+/* 功能开关细线行列表 */
+.lk-ps-toggle-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.lk-ps-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.lk-ps-toggle-row:first-child {
+  padding-top: 2px;
+}
+
+.lk-ps-toggle-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 2px;
 }
 
 .lk-card-grid-skeleton {
@@ -2219,6 +2653,9 @@ html[data-has-brand-logo="1"] .lk-brand-fallback {
   .lk-ps-analytics-stage {
     grid-template-columns: 1fr;
   }
+  .lk-ps-tpl-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 1023px) {
@@ -2255,8 +2692,20 @@ html[data-has-brand-logo="1"] .lk-brand-fallback {
   .lk-ps-grid-8-4,
   .lk-ps-admin-split,
   .lk-ps-billing-bottom,
-  .lk-ps-settings-split {
+  .lk-ps-split-section,
+  .lk-ps-brand-assets-grid,
+  .lk-ps-split-7-5 {
     grid-template-columns: 1fr;
+  }
+  .lk-ps-detail-pane {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    padding-left: 0;
+    padding-top: 20px;
+  }
+  .lk-ps-plan-grid,
+  .lk-ps-promo-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .lk-ps-outcome-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2328,8 +2777,13 @@ html[data-has-brand-logo="1"] .lk-brand-fallback {
   .lk-ps-quota-grid,
   .lk-ps-form-grid-2,
   .lk-ps-form-grid-3,
-  .lk-ps-outcome-grid {
+  .lk-ps-outcome-grid,
+  .lk-ps-split-fields-2,
+  .lk-ps-provider-grid {
     grid-template-columns: 1fr;
+  }
+  .lk-ps-subtabs-group-label {
+    display: none;
   }
   .lk-ps-table-head,
   .lk-ps-table-row {

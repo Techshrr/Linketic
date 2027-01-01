@@ -316,7 +316,172 @@ export function BillingPageSkeleton({ className }: BillingPageSkeletonProps) {
   );
 }
 
-/* -------- 1:1 真实外壳全站整页骨架（Dashboard / Admin × 8 种业务变体） -------- */
+/* -------- 窄栏标题说明骨架（用于 .adm-split-aside / .dash-split-aside） -------- */
+export interface AsideHeadingSkeletonProps {
+  /** 是否在标题旁显示轻量状态徽章占位 */
+  showBadge?: boolean;
+  /** 说明行数（默认 2 行） */
+  lines?: number;
+  className?: string;
+}
+
+export function AsideHeadingSkeleton({
+  showBadge = false,
+  lines = 2,
+  className,
+}: AsideHeadingSkeletonProps) {
+  const safeLines = Math.max(1, Math.floor(lines));
+  return (
+    <div
+      className={cn("lk-ps-aside-heading", className)}
+      data-skeleton="aside-heading"
+      aria-hidden="true"
+    >
+      <div className="lk-ps-inline-row lk-ps-wrap">
+        <Skeleton width={120} height={16} radius={5} />
+        {showBadge ? <Skeleton width={56} height={20} radius={999} /> : null}
+      </div>
+      <div className="lk-skeleton-stack" style={{ gap: 7 }}>
+        {Array.from({ length: safeLines }, (_, idx) => (
+          <Skeleton
+            key={idx}
+            width={idx === safeLines - 1 && safeLines > 1 ? "72%" : "94%"}
+            height={12}
+            radius={5}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* -------- 开放式左右分节设置骨架（1:1 复刻 .adm-split-section / .dash-split-section） -------- */
+export interface SplitSectionSkeletonProps {
+  /** 分节数量（默认 2） */
+  sections?: number;
+  /** 每节字段数量（默认 4） */
+  fieldsPerSection?: number;
+  /** 右侧字段网格列数：1 或 2（默认 2） */
+  gridCols?: 1 | 2;
+  /** 左侧窄栏标题旁是否显示徽章占位 */
+  showAsideBadge?: boolean;
+  /** 末节底部是否展示操作按钮条（默认 true） */
+  showActions?: boolean;
+  className?: string;
+}
+
+const SPLIT_FIELD_LABEL_WIDTHS = [84, 108, 92, 116, 78, 102] as const;
+
+export function SplitSectionSkeleton({
+  sections = 2,
+  fieldsPerSection = 4,
+  gridCols = 2,
+  showAsideBadge = false,
+  showActions = true,
+  className,
+}: SplitSectionSkeletonProps) {
+  const safeSections = Math.max(1, Math.floor(sections));
+  const safeFields = Math.max(1, Math.floor(fieldsPerSection));
+  return (
+    <div
+      className={cn("lk-ps-split-stack", className)}
+      data-skeleton="split-section"
+      aria-hidden="true"
+    >
+      {Array.from({ length: safeSections }, (_, sIdx) => (
+        <section key={sIdx} className="lk-ps-split-section">
+          <div className="lk-ps-split-aside">
+            <AsideHeadingSkeleton showBadge={showAsideBadge} lines={2} />
+          </div>
+          <div className="lk-ps-split-body">
+            <div className={gridCols === 1 ? "lk-ps-split-fields-1" : "lk-ps-split-fields-2"}>
+              {Array.from({ length: safeFields }, (_, fIdx) => (
+                <div key={fIdx} className="lk-form-skeleton-field">
+                  <Skeleton
+                    width={SPLIT_FIELD_LABEL_WIDTHS[(sIdx * 3 + fIdx) % SPLIT_FIELD_LABEL_WIDTHS.length]}
+                    height={13}
+                    radius={5}
+                  />
+                  <Skeleton width="100%" height={40} radius={8} />
+                </div>
+              ))}
+            </div>
+            {showActions && sIdx === safeSections - 1 ? (
+              <div className="lk-ps-split-actions">
+                <Skeleton width={104} height={36} radius={8} />
+                <Skeleton width={76} height={36} radius={8} />
+              </div>
+            ) : null}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+/* -------- 品牌资产上传 3 列网格骨架（1:1 复刻 /settings/general 顶部） -------- */
+export interface BrandAssetsGridSkeletonProps {
+  /** 卡片数量（默认 3：浅色 Logo / 深色 Logo / Favicon） */
+  count?: number;
+  className?: string;
+}
+
+const BRAND_CARD_TITLE_WIDTHS = [88, 88, 68] as const;
+
+export function BrandAssetsGridSkeleton({
+  count = 3,
+  className,
+}: BrandAssetsGridSkeletonProps) {
+  const safeCount = Math.max(1, Math.floor(count));
+  return (
+    <section
+      className={cn("lk-ps-brand-assets", className)}
+      data-skeleton="brand-assets-grid"
+      aria-hidden="true"
+    >
+      <div className="lk-ps-brand-assets-head">
+        <Skeleton width={16} height={16} radius={4} />
+        <div className="lk-skeleton-stack" style={{ gap: 6, maxWidth: 420 }}>
+          <Skeleton width={116} height={15} radius={5} />
+          <Skeleton width="92%" height={12} radius={5} />
+        </div>
+      </div>
+      <div className="lk-ps-brand-assets-grid">
+        {Array.from({ length: safeCount }, (_, idx) => (
+          <div key={idx} className="lk-ps-brand-asset-card">
+            <div className="lk-skeleton-stack" style={{ gap: 6 }}>
+              <div className="lk-ps-inline-row">
+                <Skeleton width={BRAND_CARD_TITLE_WIDTHS[idx % BRAND_CARD_TITLE_WIDTHS.length]} height={14} radius={5} />
+                <Skeleton width={44} height={20} radius={999} />
+              </div>
+              <Skeleton width="78%" height={12} radius={5} />
+            </div>
+            <div className="lk-ps-checker-pair">
+              <div className="lk-ps-checker-slot lk-ps-checker-slot-light">
+                <Skeleton width={74} height={18} radius={5} />
+                <Skeleton width={48} height={10} radius={4} />
+              </div>
+              <div className="lk-ps-checker-slot lk-ps-checker-slot-dark">
+                <Skeleton width={74} height={18} radius={5} />
+                <Skeleton width={48} height={10} radius={4} />
+              </div>
+            </div>
+            <div className="lk-ps-inline-spread">
+              <Skeleton width={112} height={11} radius={4} />
+              <Skeleton width={56} height={11} radius={4} />
+            </div>
+            <div className="lk-ps-inline-row" style={{ marginTop: "auto", paddingTop: 2 }}>
+              <Skeleton width={82} height={32} radius={7} />
+              <Skeleton width={76} height={32} radius={7} />
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/* -------- 1:1 真实外壳全站整页骨架（Dashboard / Admin × 16 种业务变体） -------- */
 export type PageSkeletonVariant =
   | "dashboard"
   | "dashboard-analytics"
@@ -325,43 +490,264 @@ export type PageSkeletonVariant =
   | "dashboard-settings"
   | "admin"
   | "admin-table"
-  | "admin-settings";
+  | "admin-settings"
+  | "admin-settings-general"
+  | "admin-settings-templates"
+  | "admin-settings-plans"
+  | "admin-settings-promos"
+  | "admin-settings-upgrade"
+  | "admin-settings-legal"
+  | "admin-settings-captcha"
+  | "admin-flags";
 
 export interface PageSkeletonProps {
   variant?: PageSkeletonVariant;
+  /** 当前路由 pathname：传入时精确匹配侧栏高亮与子页签数量/激活项 */
+  pathname?: string;
   label?: string;
   className?: string;
 }
 
-const DASH_NAV_GROUPS: ReadonlyArray<{
+interface NavSkeletonItem {
+  label: string;
+  width: number;
+  match?: (pathname: string) => boolean;
+}
+
+interface NavSkeletonGroup {
   labelWidth: number;
-  items: readonly number[];
-}> = [
+  items: readonly NavSkeletonItem[];
+}
+
+function matchPathPrefix(pathname: string, prefix: string): boolean {
+  return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
+
+function normalizePath(pathname?: string): string {
+  if (!pathname) return "";
+  const clean = pathname.split("?")[0]?.split("#")[0] ?? "";
+  return clean.length > 1 ? clean.replace(/\/+$/, "") : clean || "/";
+}
+
+const DASH_NAV_GROUPS: readonly NavSkeletonGroup[] = [
   // 分发工作台（6 项）
-  { labelWidth: 56, items: [68, 52, 60, 60, 60, 60] },
+  {
+    labelWidth: 56,
+    items: [
+      { label: "控制台概览", width: 68, match: (p) => p === "/" || /^\/w\/[^/]+$/.test(p) },
+      { label: "短链接", width: 52, match: (p) => /^\/w\/[^/]+\/links(?:\/|$)/.test(p) },
+      { label: "文件存储", width: 60, match: (p) => /^\/w\/[^/]+\/files(?:\/|$)/.test(p) },
+      { label: "文本分享", width: 60, match: (p) => /^\/w\/[^/]+\/text(?:\/|$)/.test(p) },
+      { label: "个人主页", width: 60, match: (p) => /^\/w\/[^/]+\/bio(?:\/|$)/.test(p) },
+      { label: "数据分析", width: 60, match: (p) => /^\/w\/[^/]+\/analytics(?:\/|$)/.test(p) },
+    ],
+  },
   // 空间与协作（6 项）
-  { labelWidth: 56, items: [60, 60, 68, 72, 68, 60] },
+  {
+    labelWidth: 56,
+    items: [
+      {
+        label: "全部资源",
+        width: 60,
+        match: (p) => /^\/w\/[^/]+\/(?:resources|trash)(?:\/|$)/.test(p),
+      },
+      { label: "域名管理", width: 60, match: (p) => /^\/w\/[^/]+\/domains(?:\/|$)/.test(p) },
+      { label: "成员与权限", width: 68, match: (p) => /^\/w\/[^/]+\/members(?:\/|$)/.test(p) },
+      { label: "开发者 API", width: 72, match: (p) => /^\/w\/[^/]+\/developers(?:\/|$)/.test(p) },
+      { label: "套餐与账单", width: 68, match: (p) => /^\/w\/[^/]+\/billing(?:\/|$)/.test(p) },
+      {
+        label: "空间设置",
+        width: 60,
+        match: (p) => /^\/w\/[^/]+\/(?:settings|audit)(?:\/|$)/.test(p),
+      },
+    ],
+  },
   // 支持与账号（2 项）
-  { labelWidth: 56, items: [60, 68] },
+  {
+    labelWidth: 56,
+    items: [
+      {
+        label: "支持中心",
+        width: 60,
+        match: (p) =>
+          matchPathPrefix(p, "/tickets") ||
+          matchPathPrefix(p, "/appeals") ||
+          matchPathPrefix(p, "/inbox"),
+      },
+      { label: "账号与安全", width: 68, match: (p) => matchPathPrefix(p, "/account") },
+    ],
+  },
 ];
 
-const ADMIN_NAV_GROUPS: ReadonlyArray<{
-  labelWidth: number;
-  items: readonly number[];
-}> = [
+// 与 apps/admin/src/components/AdminShell.tsx STAFF_MENU_GROUPS 1:1 严格对应（5 组 18 项）
+const ADMIN_NAV_GROUPS: readonly NavSkeletonGroup[] = [
   // 运营总览（2 项）
-  { labelWidth: 48, items: [68, 56] },
+  {
+    labelWidth: 48,
+    items: [
+      { label: "运营工作台", width: 68, match: (p) => p === "/" },
+      { label: "工单流转", width: 56, match: (p) => matchPathPrefix(p, "/tickets") },
+    ],
+  },
   // 客户与资产（4 项）
-  { labelWidth: 56, items: [56, 56, 56, 68] },
+  {
+    labelWidth: 56,
+    items: [
+      { label: "客户管理", width: 56, match: (p) => matchPathPrefix(p, "/users") },
+      { label: "工作空间", width: 56, match: (p) => matchPathPrefix(p, "/workspaces") },
+      { label: "资源审核管理", width: 72, match: (p) => matchPathPrefix(p, "/resources") },
+      { label: "域名与证书", width: 68, match: (p) => matchPathPrefix(p, "/domains") },
+    ],
+  },
   // 风控与交易（4 项）
-  { labelWidth: 56, items: [56, 56, 68, 56] },
+  {
+    labelWidth: 56,
+    items: [
+      { label: "举报队列", width: 56, match: (p) => matchPathPrefix(p, "/reports") },
+      { label: "申诉复审", width: 56, match: (p) => matchPathPrefix(p, "/appeals") },
+      { label: "账单与交易", width: 68, match: (p) => matchPathPrefix(p, "/invoices") },
+      { label: "邮件投递", width: 56, match: (p) => matchPathPrefix(p, "/mail") },
+    ],
+  },
   // 系统设置（3 项）
-  { labelWidth: 48, items: [68, 68, 68] },
+  {
+    labelWidth: 48,
+    items: [
+      {
+        label: "站点与合规",
+        width: 68,
+        match: (p) =>
+          [
+            "/settings/general",
+            "/settings/appearance",
+            "/settings/seo",
+            "/settings/legal",
+            "/settings/navigation",
+            "/settings/promos",
+          ].some((prefix) => matchPathPrefix(p, prefix)),
+      },
+      {
+        label: "分发与邮件",
+        width: 68,
+        match: (p) =>
+          [
+            "/settings/storage",
+            "/settings/domains",
+            "/settings/mail",
+            "/settings/mail-templates",
+          ].some((prefix) => matchPathPrefix(p, prefix)),
+      },
+      {
+        label: "商业与风控",
+        width: 68,
+        match: (p) =>
+          [
+            "/settings/plans",
+            "/settings/payments",
+            "/settings/security",
+            "/settings/captcha",
+            "/settings/operations",
+            "/settings/upgrade",
+            "/security-captcha",
+          ].some((prefix) => matchPathPrefix(p, prefix)),
+      },
+    ],
+  },
   // 运维与安全（5 项）
-  { labelWidth: 56, items: [56, 56, 56, 56, 56] },
+  {
+    labelWidth: 56,
+    items: [
+      { label: "员工管理", width: 56, match: (p) => matchPathPrefix(p, "/staff") },
+      { label: "功能开关", width: 56, match: (p) => matchPathPrefix(p, "/flags") },
+      { label: "异步任务", width: 56, match: (p) => matchPathPrefix(p, "/jobs") },
+      { label: "隐私请求", width: 56, match: (p) => matchPathPrefix(p, "/privacy") },
+      { label: "平台安全审计", width: 72, match: (p) => matchPathPrefix(p, "/audit") },
+    ],
+  },
 ];
 
-function isNavActive(
+interface SettingsSubtabGroupMeta {
+  id: "site" | "engine" | "commerce";
+  labelWidth: number;
+  items: ReadonlyArray<{ label: string; width: number; prefixes: readonly string[] }>;
+}
+
+// 与 apps/admin/src/components/SettingsNav.tsx SETTINGS_GROUPS 1:1 严格对应（6 / 4 / 6）
+const ADMIN_SETTINGS_SUBTAB_GROUPS: readonly SettingsSubtabGroupMeta[] = [
+  {
+    id: "site",
+    labelWidth: 64,
+    items: [
+      { label: "基础与品牌", width: 64, prefixes: ["/settings/general"] },
+      { label: "站点外观", width: 52, prefixes: ["/settings/appearance"] },
+      { label: "SEO 与 GEO", width: 70, prefixes: ["/settings/seo"] },
+      { label: "法律与合规", width: 64, prefixes: ["/settings/legal"] },
+      { label: "导航与页脚", width: 64, prefixes: ["/settings/navigation"] },
+      { label: "营销活动", width: 52, prefixes: ["/settings/promos"] },
+    ],
+  },
+  {
+    id: "engine",
+    labelWidth: 64,
+    items: [
+      { label: "存储与分发", width: 64, prefixes: ["/settings/storage"] },
+      { label: "域名与证书", width: 64, prefixes: ["/settings/domains"] },
+      { label: "邮件服务", width: 52, prefixes: ["/settings/mail"] },
+      { label: "邮件模板", width: 52, prefixes: ["/settings/mail-templates"] },
+    ],
+  },
+  {
+    id: "commerce",
+    labelWidth: 64,
+    items: [
+      { label: "套餐与定价", width: 64, prefixes: ["/settings/plans"] },
+      { label: "支付渠道", width: 52, prefixes: ["/settings/payments"] },
+      { label: "安全与风控", width: 64, prefixes: ["/settings/security"] },
+      {
+        label: "安全校验",
+        width: 52,
+        prefixes: ["/settings/captcha", "/security-captcha"],
+      },
+      { label: "工单与数据", width: 64, prefixes: ["/settings/operations"] },
+      { label: "系统升级", width: 52, prefixes: ["/settings/upgrade"] },
+    ],
+  },
+];
+
+function resolveAdminSettingsSubtabSelection(
+  variant: PageSkeletonVariant,
+  pathname?: string,
+): { group: SettingsSubtabGroupMeta; activeIndex: number } {
+  const norm = normalizePath(pathname);
+  if (norm) {
+    for (const group of ADMIN_SETTINGS_SUBTAB_GROUPS) {
+      const idx = group.items.findIndex((item) =>
+        item.prefixes.some((prefix) => matchPathPrefix(norm, prefix)),
+      );
+      if (idx >= 0) return { group, activeIndex: idx };
+    }
+  }
+  switch (variant) {
+    case "admin-settings-templates":
+      return { group: ADMIN_SETTINGS_SUBTAB_GROUPS[1]!, activeIndex: 3 };
+    case "admin-settings-plans":
+      return { group: ADMIN_SETTINGS_SUBTAB_GROUPS[2]!, activeIndex: 0 };
+    case "admin-settings-captcha":
+      return { group: ADMIN_SETTINGS_SUBTAB_GROUPS[2]!, activeIndex: 3 };
+    case "admin-settings-upgrade":
+      return { group: ADMIN_SETTINGS_SUBTAB_GROUPS[2]!, activeIndex: 5 };
+    case "admin-settings-legal":
+      return { group: ADMIN_SETTINGS_SUBTAB_GROUPS[0]!, activeIndex: 3 };
+    case "admin-settings-promos":
+      return { group: ADMIN_SETTINGS_SUBTAB_GROUPS[0]!, activeIndex: 5 };
+    case "admin-settings-general":
+    case "admin-settings":
+    default:
+      return { group: ADMIN_SETTINGS_SUBTAB_GROUPS[0]!, activeIndex: 0 };
+  }
+}
+
+function isNavActiveByVariant(
   variant: PageSkeletonVariant,
   groupIndex: number,
   itemIndex: number,
@@ -382,8 +768,133 @@ function isNavActive(
     case "admin-table":
       return groupIndex === 1 && itemIndex === 0;
     case "admin-settings":
+    case "admin-settings-general":
+    case "admin-settings-legal":
+    case "admin-settings-promos":
       return groupIndex === 3 && itemIndex === 0;
+    case "admin-settings-templates":
+      return groupIndex === 3 && itemIndex === 1;
+    case "admin-settings-plans":
+    case "admin-settings-upgrade":
+    case "admin-settings-captcha":
+      return groupIndex === 3 && itemIndex === 2;
+    case "admin-flags":
+      return groupIndex === 4 && itemIndex === 1;
   }
+}
+
+function isNavActive(
+  variant: PageSkeletonVariant,
+  navGroups: readonly NavSkeletonGroup[],
+  groupIndex: number,
+  itemIndex: number,
+  pathname?: string,
+): boolean {
+  const norm = normalizePath(pathname);
+  if (norm) {
+    const matched = navGroups[groupIndex]?.items[itemIndex]?.match?.(norm) ?? false;
+    if (matched) return true;
+    const anyMatched = navGroups.some((g) => g.items.some((item) => item.match?.(norm)));
+    if (anyMatched) return false;
+  }
+  return isNavActiveByVariant(variant, groupIndex, itemIndex);
+}
+
+function AdminSettingsSubtabsSkeleton({
+  variant,
+  pathname,
+}: {
+  variant: PageSkeletonVariant;
+  pathname?: string;
+}) {
+  const { group, activeIndex } = resolveAdminSettingsSubtabSelection(variant, pathname);
+  return (
+    <div
+      className="lk-ps-subtabs"
+      data-skeleton="settings-subtabs"
+      data-group={group.id}
+      aria-hidden="true"
+    >
+      <div className="lk-ps-subtabs-scroll">
+        <div className="lk-ps-subtabs-list">
+          {group.items.map((item, idx) => {
+            const active = idx === activeIndex;
+            return (
+              <div
+                key={item.label}
+                className="lk-ps-subtab"
+                data-skeleton="subtab"
+                data-active={active ? "true" : undefined}
+              >
+                <Skeleton width={14} height={14} radius={4} />
+                <Skeleton width={item.width} height={13} radius={4} />
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      <span className="lk-ps-subtabs-group-label" data-skeleton="subtabs-group-label">
+        <Skeleton width={group.labelWidth} height={12} radius={4} />
+      </span>
+    </div>
+  );
+}
+
+function DashboardSettingsSubtabsSkeleton({ pathname }: { pathname?: string }) {
+  const norm = normalizePath(pathname);
+  let tabs: ReadonlyArray<{ width: number; active: boolean }> = [];
+  if (/^\/w\/[^/]+\/developers(?:\/|$)/.test(norm)) {
+    return null;
+  }
+  if (/^\/w\/[^/]+\/(?:settings|audit)(?:\/|$)/.test(norm)) {
+    const isAudit = /^\/w\/[^/]+\/audit(?:\/|$)/.test(norm);
+    tabs = [
+      { width: 56, active: !isAudit },
+      { width: 56, active: isAudit },
+    ];
+  } else {
+    const activeIdx = matchPathPrefix(norm, "/account/security")
+      ? 1
+      : matchPathPrefix(norm, "/account/notifications")
+        ? 2
+        : matchPathPrefix(norm, "/account/privacy")
+          ? 3
+          : 0;
+    tabs = [
+      { width: 56, active: activeIdx === 0 },
+      { width: 68, active: activeIdx === 1 },
+      { width: 56, active: activeIdx === 2 },
+      { width: 68, active: activeIdx === 3 },
+    ];
+  }
+
+  return (
+    <div className="lk-ps-subtabs" data-skeleton="settings-subtabs" aria-hidden="true">
+      <div className="lk-ps-subtabs-scroll">
+        <div className="lk-ps-subtabs-list">
+          {tabs.map((tab, idx) => (
+            <div
+              key={idx}
+              className="lk-ps-subtab"
+              data-skeleton="subtab"
+              data-active={tab.active ? "true" : undefined}
+            >
+              <Skeleton width={tab.width} height={13} radius={4} />
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MetaNoteSkeleton() {
+  return (
+    <div className="lk-ps-meta-note" data-skeleton="meta-note" aria-hidden="true">
+      <Skeleton width={64} height={20} radius={6} />
+      <Skeleton width="56%" height={12} radius={4} />
+    </div>
+  );
 }
 
 function DashboardOverviewBody() {
@@ -631,43 +1142,100 @@ function TablePageBody({ isAdmin }: { isAdmin: boolean }) {
   );
 }
 
-function SettingsPageBody() {
+function AdminSettingsGeneralBody({
+  variant,
+  pathname,
+}: {
+  variant: PageSkeletonVariant;
+  pathname?: string;
+}) {
   return (
     <div className="lk-ps-stack-5">
-      <SubtabsSkeleton count={4} />
-      <div className="lk-ps-settings-split">
-        <section className="lk-ps-card lk-ps-card-pad-lg">
-          <div className="lk-skeleton-stack" style={{ gap: 6, maxWidth: 260 }}>
-            <Skeleton width={132} height={17} radius={6} />
-            <Skeleton width={230} height={12} radius={5} />
+      <AdminSettingsSubtabsSkeleton variant={variant} pathname={pathname} />
+      <MetaNoteSkeleton />
+      <BrandAssetsGridSkeleton count={3} />
+      <SplitSectionSkeleton sections={2} fieldsPerSection={4} gridCols={2} />
+    </div>
+  );
+}
+
+function AdminSettingsTemplatesBody({
+  variant,
+  pathname,
+}: {
+  variant: PageSkeletonVariant;
+  pathname?: string;
+}) {
+  return (
+    <div className="lk-ps-stack-5">
+      <AdminSettingsSubtabsSkeleton variant={variant} pathname={pathname} />
+      <div className="lk-ps-tpl-toolbar" aria-hidden="true">
+        <div className="lk-ps-inline-row lk-ps-wrap" style={{ gap: 8 }}>
+          <Skeleton width={220} height={36} radius={8} />
+          <Skeleton width={136} height={36} radius={8} />
+        </div>
+        <div className="lk-ps-inline-row">
+          <Skeleton width={88} height={24} radius={999} />
+          <Skeleton width={96} height={32} radius={8} />
+        </div>
+      </div>
+      <div className="lk-ps-tpl-grid" data-skeleton="templates-workbench" aria-hidden="true">
+        {/* 左栏：模板目录列表 */}
+        <section className="lk-ps-tpl-list">
+          <div className="lk-ps-tpl-list-head">
+            <Skeleton width="100%" height={34} radius={8} />
+            <Skeleton width="100%" height={34} radius={8} />
           </div>
-          {[0, 1, 2, 3].map((idx) => (
-            <div key={idx} className="lk-form-skeleton-field">
-              <Skeleton width={idx % 2 === 0 ? 96 : 124} height={13} radius={5} />
-              <Skeleton width="100%" height={42} radius={8} />
+          {[0, 1, 2, 3, 4, 5, 6].map((idx) => (
+            <div key={idx} className="lk-ps-tpl-list-item">
+              <div className="lk-ps-inline-spread">
+                <Skeleton width={idx % 2 === 0 ? 112 : 96} height={13} radius={4} />
+                {idx === 0 ? <Skeleton width={46} height={18} radius={999} /> : null}
+              </div>
+              <Skeleton width="82%" height={11} radius={4} />
+              <Skeleton width="58%" height={10} radius={4} />
             </div>
           ))}
-          <div className="lk-ps-divider" />
-          <div className="lk-ps-inline-row">
-            <Skeleton width={108} height={38} radius={8} />
-            <Skeleton width={88} height={38} radius={8} />
+        </section>
+
+        {/* 中栏：模板编辑表单 */}
+        <section className="lk-ps-tpl-editor">
+          <div className="lk-ps-inline-spread">
+            <Skeleton width={132} height={15} radius={5} />
+            <Skeleton width={76} height={22} radius={999} />
+          </div>
+          <div className="lk-form-skeleton-field">
+            <Skeleton width={68} height={12} radius={4} />
+            <Skeleton width="100%" height={38} radius={8} />
+          </div>
+          <div className="lk-form-skeleton-field">
+            <Skeleton width={84} height={12} radius={4} />
+            <Skeleton width="100%" height={164} radius={8} />
+          </div>
+          <div className="lk-form-skeleton-field">
+            <Skeleton width={80} height={12} radius={4} />
+            <Skeleton width="100%" height={116} radius={8} />
+          </div>
+          <div className="lk-ps-split-actions">
+            <Skeleton width={96} height={34} radius={8} />
+            <Skeleton width={84} height={34} radius={8} />
           </div>
         </section>
 
-        <section className="lk-ps-card lk-ps-card-pad-lg">
-          <div className="lk-ps-inline-spread">
-            <Skeleton width={120} height={16} radius={5} />
-            <Skeleton width={64} height={22} radius={999} />
+        {/* 右栏：实时 HTML / 纯文本预览 */}
+        <section className="lk-ps-tpl-preview">
+          <div className="lk-ps-tpl-preview-head">
+            <Skeleton width={144} height={28} radius={7} />
+            <Skeleton width={96} height={28} radius={7} />
           </div>
-          <Skeleton width="100%" height={13} lines={3} gap={10} radius={5} />
-          <div className="lk-ps-divider" />
-          <div className="lk-ps-stack-3">
-            {[0, 1, 2].map((idx) => (
-              <div key={idx} className="lk-ps-inline-spread">
-                <Skeleton width={idx % 2 === 0 ? 112 : 96} height={13} radius={5} />
-                <Skeleton width={76} height={13} radius={5} />
-              </div>
-            ))}
+          <div className="lk-ps-tpl-preview-subject">
+            <Skeleton width="68%" height={12} radius={4} />
+          </div>
+          <div className="lk-ps-tpl-preview-canvas">
+            <Skeleton width="42%" height={16} radius={5} />
+            <Skeleton width="100%" height={12} lines={4} gap={10} radius={4} />
+            <Skeleton width={128} height={34} radius={8} />
+            <Skeleton width="100%" height={12} lines={2} gap={8} radius={4} />
           </div>
         </section>
       </div>
@@ -675,9 +1243,312 @@ function SettingsPageBody() {
   );
 }
 
-/** 1:1 真实外壳整页骨架（严格匹配 Dashboard 与 Admin 的 Inset Panel 架构、侧栏分组、顶栏与内容区） */
+function AdminSettingsPlansBody({
+  variant,
+  pathname,
+}: {
+  variant: PageSkeletonVariant;
+  pathname?: string;
+}) {
+  return (
+    <div className="lk-ps-stack-5">
+      <AdminSettingsSubtabsSkeleton variant={variant} pathname={pathname} />
+      <div className="lk-ps-collapsible-bar" aria-hidden="true">
+        <div className="lk-ps-inline-row">
+          <Skeleton width={16} height={16} radius={4} />
+          <Skeleton width={148} height={14} radius={5} />
+          <Skeleton width={76} height={20} radius={999} />
+        </div>
+        <Skeleton width={84} height={28} radius={7} />
+      </div>
+      <div className="lk-ps-plan-grid" data-skeleton="plan-grid" aria-hidden="true">
+        {[0, 1, 2, 3, 4].map((idx) => (
+          <div key={idx} className="lk-ps-choice-card" data-active={idx === 0 ? "true" : undefined}>
+            <Skeleton width={68} height={14} radius={5} />
+            <Skeleton width={88} height={12} radius={4} />
+            <Skeleton width={72} height={11} radius={4} />
+          </div>
+        ))}
+      </div>
+      <div className="lk-ps-divider" />
+      <SplitSectionSkeleton sections={1} fieldsPerSection={6} gridCols={2} />
+    </div>
+  );
+}
+
+function AdminSettingsPromosBody({
+  variant,
+  pathname,
+}: {
+  variant: PageSkeletonVariant;
+  pathname?: string;
+}) {
+  return (
+    <div className="lk-ps-stack-5">
+      <AdminSettingsSubtabsSkeleton variant={variant} pathname={pathname} />
+      <div className="lk-ps-promo-grid" data-skeleton="promo-grid" aria-hidden="true">
+        {Array.from({ length: 10 }, (_, idx) => (
+          <div key={idx} className="lk-ps-choice-card" data-active={idx === 0 ? "true" : undefined}>
+            <div className="lk-ps-inline-spread" style={{ width: "100%" }}>
+              <Skeleton width={idx % 2 === 0 ? 64 : 74} height={14} radius={5} />
+              <Skeleton width={42} height={18} radius={999} />
+            </div>
+            <Skeleton width="76%" height={11} radius={4} />
+          </div>
+        ))}
+      </div>
+      <div className="lk-ps-divider" />
+      <SplitSectionSkeleton sections={2} fieldsPerSection={4} gridCols={2} />
+    </div>
+  );
+}
+
+function AdminSettingsUpgradeBody({
+  variant,
+  pathname,
+}: {
+  variant: PageSkeletonVariant;
+  pathname?: string;
+}) {
+  return (
+    <div className="lk-ps-stack-5">
+      <AdminSettingsSubtabsSkeleton variant={variant} pathname={pathname} />
+      <KpiStripSkeleton cols={5} />
+      <div className="lk-ps-split-7-5" aria-hidden="true">
+        {/* 左 7 列：升级操作区 */}
+        <section className="lk-ps-stack-4">
+          <div className="lk-ps-inline-spread lk-ps-wrap">
+            <Skeleton width={196} height={32} radius={8} />
+            <Skeleton width={88} height={32} radius={8} />
+          </div>
+          <div className="lk-ps-split-fields-2">
+            {[0, 1, 2, 3].map((idx) => (
+              <div key={idx} className="lk-form-skeleton-field">
+                <Skeleton width={idx % 2 === 0 ? 88 : 108} height={12} radius={4} />
+                <Skeleton width="100%" height={40} radius={8} />
+              </div>
+            ))}
+          </div>
+          <div className="lk-form-skeleton-field">
+            <Skeleton width={116} height={12} radius={4} />
+            <Skeleton width="100%" height={40} radius={8} />
+          </div>
+          <div className="lk-ps-split-actions">
+            <Skeleton width={112} height={36} radius={8} />
+            <Skeleton width={92} height={36} radius={8} />
+          </div>
+        </section>
+
+        {/* 右 5 列：执行记录与历史回滚 */}
+        <aside className="lk-ps-detail-pane">
+          <div className="lk-ps-stack-3">
+            <div className="lk-ps-inline-spread">
+              <Skeleton width={104} height={14} radius={5} />
+              <Skeleton width={56} height={20} radius={999} />
+            </div>
+            {[0, 1, 2].map((idx) => (
+              <div key={idx} className="lk-ps-history-row">
+                <div className="lk-skeleton-stack" style={{ gap: 6 }}>
+                  <Skeleton width={idx % 2 === 0 ? "72%" : "60%"} height={13} radius={4} />
+                  <Skeleton width="48%" height={11} radius={4} />
+                </div>
+                <Skeleton width={52} height={20} radius={999} />
+              </div>
+            ))}
+          </div>
+          <div className="lk-ps-divider" />
+          <div className="lk-ps-stack-3">
+            <Skeleton width={124} height={14} radius={5} />
+            {[0, 1].map((idx) => (
+              <div key={idx} className="lk-ps-history-row">
+                <div className="lk-skeleton-stack" style={{ gap: 6 }}>
+                  <Skeleton width="66%" height={13} radius={4} />
+                  <Skeleton width="44%" height={11} radius={4} />
+                </div>
+                <Skeleton width={68} height={26} radius={6} />
+              </div>
+            ))}
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function AdminSettingsLegalBody({
+  variant,
+  pathname,
+}: {
+  variant: PageSkeletonVariant;
+  pathname?: string;
+}) {
+  return (
+    <div className="lk-ps-stack-5">
+      <AdminSettingsSubtabsSkeleton variant={variant} pathname={pathname} />
+      <div className="lk-ps-inline-spread lk-ps-wrap" aria-hidden="true">
+        <Skeleton width={216} height={34} radius={9} />
+        <Skeleton width={96} height={24} radius={999} />
+      </div>
+      <div className="lk-ps-doc-tabs" data-skeleton="legal-doc-tabs" aria-hidden="true">
+        {[64, 72, 68, 76, 62, 70, 68, 60, 74].map((w, idx) => (
+          <div
+            key={idx}
+            className="lk-ps-doc-tab"
+            data-active={idx === 0 ? "true" : undefined}
+          >
+            <Skeleton width={6} height={6} circle />
+            <Skeleton width={w} height={12} radius={4} />
+          </div>
+        ))}
+      </div>
+      <div className="lk-ps-divider" />
+      <div className="lk-ps-split-7-5" aria-hidden="true">
+        <section className="lk-ps-stack-4">
+          <div className="lk-ps-split-fields-2">
+            {[0, 1].map((idx) => (
+              <div key={idx} className="lk-form-skeleton-field">
+                <Skeleton width={80} height={12} radius={4} />
+                <Skeleton width="100%" height={40} radius={8} />
+              </div>
+            ))}
+          </div>
+          <div className="lk-form-skeleton-field">
+            <Skeleton width={96} height={12} radius={4} />
+            <Skeleton width="100%" height={220} radius={8} />
+          </div>
+          <div className="lk-ps-split-actions">
+            <Skeleton width={108} height={36} radius={8} />
+            <Skeleton width={84} height={36} radius={8} />
+          </div>
+        </section>
+        <aside className="lk-ps-detail-pane">
+          <Skeleton width={96} height={14} radius={5} />
+          {[0, 1, 2, 3].map((idx) => (
+            <div key={idx} className="lk-ps-history-row">
+              <div className="lk-skeleton-stack" style={{ gap: 6 }}>
+                <Skeleton width="58%" height={13} radius={4} />
+                <Skeleton width="76%" height={11} radius={4} />
+              </div>
+              <Skeleton width={52} height={22} radius={999} />
+            </div>
+          ))}
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function AdminSettingsCaptchaBody({
+  variant,
+  pathname,
+}: {
+  variant: PageSkeletonVariant;
+  pathname?: string;
+}) {
+  return (
+    <div className="lk-ps-stack-5">
+      <AdminSettingsSubtabsSkeleton variant={variant} pathname={pathname} />
+      <MetaNoteSkeleton />
+      <div className="lk-ps-split-stack" aria-hidden="true">
+        <section className="lk-ps-split-section">
+          <div className="lk-ps-split-aside">
+            <AsideHeadingSkeleton lines={2} />
+          </div>
+          <div className="lk-ps-split-body">
+            <div className="lk-ps-provider-grid" data-skeleton="captcha-providers">
+              {[0, 1, 2, 3, 4, 5].map((idx) => (
+                <div
+                  key={idx}
+                  className="lk-ps-provider-card"
+                  data-active={idx === 0 ? "true" : undefined}
+                >
+                  <Skeleton width={16} height={16} circle />
+                  <div className="lk-skeleton-stack" style={{ gap: 6 }}>
+                    <Skeleton width={idx % 2 === 0 ? 116 : 98} height={14} radius={4} />
+                    <Skeleton width="92%" height={11} radius={4} />
+                    <Skeleton width="66%" height={11} radius={4} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      </div>
+      <div className="lk-ps-divider" />
+      <SplitSectionSkeleton sections={1} fieldsPerSection={2} gridCols={2} />
+    </div>
+  );
+}
+
+function AdminFlagsBody() {
+  return (
+    <div className="lk-ps-stack-5">
+      <div className="lk-ps-tpl-toolbar" aria-hidden="true">
+        <div className="lk-ps-inline-row lk-ps-wrap" style={{ gap: 8 }}>
+          <Skeleton width={82} height={24} radius={999} />
+          <Skeleton width={82} height={24} radius={999} />
+          <Skeleton width={82} height={24} radius={999} />
+        </div>
+        <Skeleton width={80} height={32} radius={8} />
+      </div>
+      <MetaNoteSkeleton />
+      <div className="lk-ps-split-stack" data-skeleton="split-section" aria-hidden="true">
+        {[0, 1, 2].map((groupIdx) => (
+          <section key={groupIdx} className="lk-ps-split-section">
+            <div className="lk-ps-split-aside">
+              <AsideHeadingSkeleton lines={2} />
+              <Skeleton width={68} height={12} radius={4} />
+            </div>
+            <div className="lk-ps-toggle-list">
+              {[0, 1, 2].map((rowIdx) => (
+                <div key={rowIdx} className="lk-ps-toggle-row">
+                  <div className="lk-skeleton-stack" style={{ gap: 6, maxWidth: "74%" }}>
+                    <div className="lk-ps-inline-row">
+                      <Skeleton width={rowIdx % 2 === 0 ? 128 : 108} height={14} radius={4} />
+                      <Skeleton width={52} height={20} radius={999} />
+                    </div>
+                    <Skeleton width="88%" height={12} radius={4} />
+                  </div>
+                  <Skeleton width={38} height={22} radius={999} />
+                </div>
+              ))}
+            </div>
+          </section>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function AdminSettingsDefaultBody({
+  variant,
+  pathname,
+}: {
+  variant: PageSkeletonVariant;
+  pathname?: string;
+}) {
+  return (
+    <div className="lk-ps-stack-5">
+      <AdminSettingsSubtabsSkeleton variant={variant} pathname={pathname} />
+      <MetaNoteSkeleton />
+      <SplitSectionSkeleton sections={2} fieldsPerSection={4} gridCols={2} />
+    </div>
+  );
+}
+
+function DashboardSettingsBody({ pathname }: { pathname?: string }) {
+  return (
+    <div className="lk-ps-stack-5">
+      <DashboardSettingsSubtabsSkeleton pathname={pathname} />
+      <SplitSectionSkeleton sections={2} fieldsPerSection={3} gridCols={1} />
+    </div>
+  );
+}
+
+/** 1:1 真实外壳整页骨架（严格匹配 Dashboard 与 Admin 的 Inset Panel 架构、侧栏分组、顶栏与 16 种业务变体） */
 export function PageSkeleton({
   variant = "dashboard",
+  pathname,
   label = "正在加载页面…",
   className,
 }: PageSkeletonProps) {
@@ -695,13 +1566,29 @@ export function PageSkeleton({
       case "dashboard-table":
         return <TablePageBody isAdmin={false} />;
       case "dashboard-settings":
-        return <SettingsPageBody />;
+        return <DashboardSettingsBody pathname={pathname} />;
       case "admin":
         return <AdminOverviewBody />;
       case "admin-table":
         return <TablePageBody isAdmin={true} />;
+      case "admin-settings-general":
+        return <AdminSettingsGeneralBody variant={variant} pathname={pathname} />;
+      case "admin-settings-templates":
+        return <AdminSettingsTemplatesBody variant={variant} pathname={pathname} />;
+      case "admin-settings-plans":
+        return <AdminSettingsPlansBody variant={variant} pathname={pathname} />;
+      case "admin-settings-promos":
+        return <AdminSettingsPromosBody variant={variant} pathname={pathname} />;
+      case "admin-settings-upgrade":
+        return <AdminSettingsUpgradeBody variant={variant} pathname={pathname} />;
+      case "admin-settings-legal":
+        return <AdminSettingsLegalBody variant={variant} pathname={pathname} />;
+      case "admin-settings-captcha":
+        return <AdminSettingsCaptchaBody variant={variant} pathname={pathname} />;
+      case "admin-flags":
+        return <AdminFlagsBody />;
       case "admin-settings":
-        return <SettingsPageBody />;
+        return <AdminSettingsDefaultBody variant={variant} pathname={pathname} />;
     }
   };
 
@@ -745,16 +1632,18 @@ export function PageSkeleton({
                 <Skeleton width={group.labelWidth} height={11} radius={4} />
               </div>
               <div className="lk-ps-nav-list">
-                {group.items.map((w, iIdx) => {
-                  const active = isNavActive(variant, gIdx, iIdx);
+                {group.items.map((item, iIdx) => {
+                  const active = isNavActive(variant, navGroups, gIdx, iIdx, pathname);
                   return (
                     <div
-                      key={iIdx}
+                      key={item.label}
                       className="lk-ps-nav-item"
                       data-active={active ? "true" : undefined}
+                      data-nav-label={item.label}
+                      aria-label={item.label}
                     >
                       <Skeleton width={isAdmin ? 15 : 17} height={isAdmin ? 15 : 17} radius={5} />
-                      <Skeleton width={w} height={13} radius={5} className="lk-ps-nav-item-label" />
+                      <Skeleton width={item.width} height={13} radius={5} className="lk-ps-nav-item-label" />
                     </div>
                   );
                 })}

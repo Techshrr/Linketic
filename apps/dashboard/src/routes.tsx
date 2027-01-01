@@ -147,8 +147,9 @@ function withLazy(
   label = "正在加载页面…",
 ): () => ReactNode {
   return function LazyRouteWrapper() {
+    const pathname = useRouterState({ select: (s) => s.location.pathname });
     return (
-      <Suspense fallback={<PageSkeleton variant={variant} label={label} />}>
+      <Suspense fallback={<PageSkeleton variant={variant} pathname={pathname} label={label} />}>
         <LazyComp />
       </Suspense>
     );
@@ -345,6 +346,7 @@ function RequireAuth({ children }: { children: ReactNode }) {
     return (
       <PageSkeleton
         variant={resolveDashboardSkeletonVariant(pathname)}
+        pathname={pathname}
         label="正在验证登录状态…"
       />
     );
@@ -900,7 +902,13 @@ function WorkspaceHomeRoute() {
   }, [matchedWs, setWorkspaceScope]);
 
   if (loading) {
-    return <PageSkeleton variant="dashboard" label="正在加载工作空间…" />;
+    return (
+      <PageSkeleton
+        variant="dashboard"
+        pathname={`/w/${slug}`}
+        label="正在加载工作空间…"
+      />
+    );
   }
 
   if (user && !matchedWs) {
