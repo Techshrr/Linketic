@@ -659,8 +659,8 @@ func (s *Service) HandleCheckEmailVerifyStatus(w http.ResponseWriter, r *http.Re
 	}
 	err = tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
 		if _, err := pgtx.Exec(r.Context(), `
-			INSERT INTO sessions (id, user_id, digest, epoch, device_label, expires_at, step_up_at)
-			VALUES ($1, $2, $3, $4, $5, $6, now())
+			INSERT INTO sessions (id, user_id, digest, epoch, device_label, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6)
 		`, sessID, userID, sessDigest, userEpoch, truncateStr(r.UserAgent(), 80), time.Now().UTC().Add(sessionAbsoluteTTL)); err != nil {
 			return err
 		}
@@ -1133,12 +1133,12 @@ func (s *Service) HandleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 
-		// 签发正式会话（刚完成强验证，赋予初始 step_up_at 窗口）
+		// 签发正式会话（密码/验证邮箱登录默认不预置 step_up_at，高敏操作须经 step-up 再验证）
 		sessID = id.NewV7()
 		issuedSession = true
 		if _, err := pgtx.Exec(r.Context(), `
-			INSERT INTO sessions (id, user_id, digest, epoch, device_label, expires_at, step_up_at)
-			VALUES ($1, $2, $3, $4, $5, $6, now())
+			INSERT INTO sessions (id, user_id, digest, epoch, device_label, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6)
 		`, sessID, userID, sessDigest, userEpoch, truncateStr(r.UserAgent(), 80), time.Now().UTC().Add(sessionAbsoluteTTL)); err != nil {
 			return err
 		}
@@ -1416,8 +1416,8 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) {
 			_ = pgtx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM sessions WHERE user_id = $1 AND lower(btrim(device_label)) = lower(btrim($2)))`, userID, deviceLabel).Scan(&seenDevice)
 		}
 		if _, err := pgtx.Exec(r.Context(), `
-			INSERT INTO sessions (id, user_id, digest, epoch, device_label, expires_at, step_up_at)
-			VALUES ($1, $2, $3, $4, $5, $6, now())
+			INSERT INTO sessions (id, user_id, digest, epoch, device_label, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6)
 		`, sessID, userID, sessDigest, userEpoch, deviceLabel, time.Now().UTC().Add(sessionAbsoluteTTL)); err != nil {
 			return err
 		}

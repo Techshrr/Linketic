@@ -121,10 +121,24 @@ func (s *Service) issueFullSession(ctx context.Context, w http.ResponseWriter, r
 	if hadHistory {
 		_ = s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE user_id = $1 AND lower(btrim(device_label)) = lower(btrim($2)))`, userID, deviceLabel).Scan(&seenDevice)
 	}
+	// 仅对无密码且无 MFA 的纯社交账号预置初始 step_up_at 窗口（防首登设密/开 MFA 死锁）；
+	// 其余账号仍须显式完成 step-up 再验证（AT-023）。
+	var hasPwd, hasMFA bool
+	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM credentials WHERE user_id = $1)`, userID).Scan(&hasPwd); err != nil {
+		return nil, err
+	}
+	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mfa_factors WHERE user_id = $1 AND confirmed_at IS NOT NULL AND disabled_at IS NULL)`, userID).Scan(&hasMFA); err != nil {
+		return nil, err
+	}
+	var initStepUp *time.Time
+	if !hasPwd && !hasMFA {
+		now := time.Now().UTC()
+		initStepUp = &now
+	}
 	if _, err := s.Pool.Exec(ctx, `
 		INSERT INTO sessions (id, user_id, digest, epoch, device_label, expires_at, step_up_at)
-		VALUES ($1, $2, $3, $4, $5, $6, now())
-	`, sessID, userID, sessDigest, userEpoch, deviceLabel, time.Now().UTC().Add(sessionAbsoluteTTL)); err != nil {
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+	`, sessID, userID, sessDigest, userEpoch, deviceLabel, time.Now().UTC().Add(sessionAbsoluteTTL), initStepUp); err != nil {
 		return nil, err
 	}
 	if hadHistory && !seenDevice && strings.TrimSpace(emailAddr) != "" {

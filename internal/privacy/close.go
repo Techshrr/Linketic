@@ -74,12 +74,12 @@ type Queryer interface {
 func CheckCloseBlockers(ctx context.Context, q Queryer, userID uuid.UUID) ([]string, error) {
 	var blockers []string
 
-	// (a) 非 closed 状态团队 Owner（包含 active/suspended/read_only/closing）
+	// (a) 活跃、封禁或只读状态团队 Owner 严禁注销（已通过关闭校验进入 closing 或已 closed 的团队除外）
 	var cnt int
 	if err := q.QueryRow(ctx, `
 		SELECT COUNT(*) FROM members m
 		JOIN workspaces w ON w.id = m.workspace_id
-		WHERE m.user_id = $1 AND m.role = 'owner' AND w.personal_for IS NULL AND w.state <> 'closed'
+		WHERE m.user_id = $1 AND m.role = 'owner' AND w.personal_for IS NULL AND w.state NOT IN ('closing', 'closed')
 	`, userID).Scan(&cnt); err != nil {
 		return nil, err
 	}
