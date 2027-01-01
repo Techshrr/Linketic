@@ -1198,9 +1198,15 @@ func inspectUpgradeTarGz(pkgPath string) (upgradeManifest, error) {
 		return upgradeManifest{}, errors.New("不是有效的 gzip 压缩包")
 	}
 	defer func() { _ = gr.Close() }()
+	const (
+		maxUpgradeTarEntries     = 50000
+		maxUpgradeExtractedBytes = int64(2) << 30 // 2 GiB 总解压上限，防止 gzip/tar bomb
+	)
 	tr := tar.NewReader(gr)
 	var manifest upgradeManifest
 	var hasManifest bool
+	var entryCount int
+	var totalExtracted int64
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -1209,26 +1215,47 @@ func inspectUpgradeTarGz(pkgPath string) (upgradeManifest, error) {
 		if err != nil {
 			return upgradeManifest{}, errors.New("升级包 tar 结构损坏")
 		}
-		name := filepath.ToSlash(hdr.Name)
+		entryCount++
+		if entryCount > maxUpgradeTarEntries {
+			return upgradeManifest{}, errors.New("升级包条目数量超出安全上限")
+		}
+		if hdr.Size < 0 || hdr.Size > maxUpgradeExtractedBytes-totalExtracted {
+			return upgradeManifest{}, errors.New("升级包解压体积超出安全上限")
+		}
+		name := filepath.ToSlash(strings.ReplaceAll(hdr.Name, `\`, "/"))
 		clean := filepath.ToSlash(filepath.Clean(name))
-		if strings.HasPrefix(name, "/") || strings.HasPrefix(clean, "../") || clean == ".." || hasDotDotSegment(name) {
+		if strings.HasPrefix(name, "/") || strings.HasPrefix(clean, "../") || clean == ".." || hasDotDotSegment(hdr.Name) {
 			return upgradeManifest{}, fmt.Errorf("升级包包含非法穿越路径：%s", hdr.Name)
 		}
 		if hdr.Typeflag == tar.TypeSymlink || hdr.Typeflag == tar.TypeLink {
-			linkClean := filepath.ToSlash(hdr.Linkname)
-			if strings.HasPrefix(linkClean, "/") || hasDotDotSegment(linkClean) {
+			linkClean := filepath.ToSlash(strings.ReplaceAll(hdr.Linkname, `\`, "/"))
+			if strings.HasPrefix(linkClean, "/") || hasDotDotSegment(hdr.Linkname) {
 				return upgradeManifest{}, fmt.Errorf("升级包包含越界链接：%s", hdr.Name)
 			}
 		}
 		if clean == "manifest.json" || clean == "./manifest.json" {
-			mb, rErr := io.ReadAll(io.LimitReader(tr, 256<<10))
+			mb, rErr := io.ReadAll(io.LimitReader(tr, 256<<10+1))
 			if rErr != nil {
 				return upgradeManifest{}, errors.New("读取 manifest.json 失败")
 			}
+			if len(mb) > 256<<10 {
+				return upgradeManifest{}, errors.New("manifest.json 体积超出上限")
+			}
+			totalExtracted += int64(len(mb))
 			if jErr := json.Unmarshal(mb, &manifest); jErr != nil || strings.TrimSpace(manifest.Version) == "" {
 				return upgradeManifest{}, errors.New("manifest.json 格式无效或缺少 version")
 			}
 			hasManifest = true
+		} else if hdr.Typeflag == tar.TypeReg || hdr.Typeflag == tar.TypeRegA {
+			rem := maxUpgradeExtractedBytes - totalExtracted
+			copied, cErr := io.CopyN(io.Discard, tr, rem+1)
+			if cErr != nil && !errors.Is(cErr, io.EOF) {
+				return upgradeManifest{}, errors.New("升级包内容读取失败")
+			}
+			if copied > rem {
+				return upgradeManifest{}, errors.New("升级包实际解压体积超出安全上限")
+			}
+			totalExtracted += copied
 		}
 	}
 	if !hasManifest {
@@ -1418,12 +1445,15 @@ func (s *Service) HandleExecuteUpgrade(w http.ResponseWriter, r *http.Request) {
 			httpapi.WriteConflict(w, r, "upgrade_input_mismatch", "提交的校验摘要与暂存包实测不符", "服务端已对暂存升级包重算 SHA-256，与请求参数不一致，已阻断本次升级。")
 			return
 		}
+		manifestVer := normalizeSemverString(manifest.Version)
+		if manifestVer == "" || !safeReleaseVerRe.MatchString(manifestVer) {
+			httpapi.WriteBadRequest(w, r, "暂存升级包 manifest.json 的 version 格式不合法。", nil)
+			return
+		}
 		stagedUploadPath = candidatePath
 		trustedSHA = computedSHA
 		trustedPkgURL = "" // 严禁采信客户端提交的 package_url
-		if strings.TrimSpace(manifest.Version) != "" {
-			toVer = strings.TrimSpace(manifest.Version)
-		}
+		toVer = manifestVer
 		if manifest.TargetSchemaVersion > 0 {
 			toSchema = manifest.TargetSchemaVersion
 		}
@@ -1465,6 +1495,9 @@ func (s *Service) HandleExecuteUpgrade(w http.ResponseWriter, r *http.Request) {
 		if stagedOnlinePath != "" {
 			_ = os.Remove(stagedOnlinePath)
 		}
+		if stagedUploadPath != "" {
+			_ = os.Remove(stagedUploadPath)
+		}
 		if errors.Is(err, errUpgradeInProgress) {
 			httpapi.WriteConflict(w, r, "upgrade_in_progress", "已有升级任务执行中", "请等待当前升级任务结束后再发起新任务。")
 			return
@@ -1503,6 +1536,7 @@ func (s *Service) HandleExecuteUpgrade(w http.ResponseWriter, r *http.Request) {
 				"--source", "upload",
 				"--package", stagedUploadPath,
 				"--sha256", trustedSHA,
+				"--expected-version", toVer,
 				"--require-sha256",
 			}
 		}
@@ -1512,6 +1546,9 @@ func (s *Service) HandleExecuteUpgrade(w http.ResponseWriter, r *http.Request) {
 		if err := cmd.Start(); err != nil {
 			if stagedOnlinePath != "" {
 				_ = os.Remove(stagedOnlinePath)
+			}
+			if stagedUploadPath != "" {
+				_ = os.Remove(stagedUploadPath)
 			}
 			s.appendUpgradeStep(context.Background(), runID, "failed", "launch", "error", "启动升级助手失败："+err.Error(), true)
 			httpapi.WriteInternal(w, r)
@@ -1800,7 +1837,8 @@ func (s *Service) HandleRollbackUpgrade(w http.ResponseWriter, r *http.Request) 
 }
 
 func hasDotDotSegment(p string) bool {
-	for _, seg := range strings.Split(filepath.ToSlash(p), "/") {
+	normalized := strings.ReplaceAll(p, `\`, "/")
+	for _, seg := range strings.Split(normalized, "/") {
 		if seg == ".." {
 			return true
 		}
@@ -1809,7 +1847,7 @@ func hasDotDotSegment(p string) bool {
 }
 
 func verifyUploadedStagedPackage(pkgPath string) (string, upgradeManifest, error) {
-	info, err := os.Stat(pkgPath)
+	info, err := os.Lstat(pkgPath)
 	if err != nil {
 		return "", upgradeManifest{}, errors.New("未找到暂存升级包，请先重新上传")
 	}

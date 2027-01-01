@@ -276,7 +276,10 @@ func (w *TicketLifecycleWorker) processAutoClose(ctx context.Context, ops settin
 			didClose = true
 			return nil
 		}); err != nil {
-			return closed, err
+			if w.Logger != nil {
+				w.Logger.Warn("单条工单自动关闭失败，跳过继续", slog.String("ticket_id", tid.String()), slog.Any("err", err))
+			}
+			continue
 		}
 		if didClose {
 			closed++

@@ -194,6 +194,7 @@ func (w *FileWorker) HandleOutbox(ctx context.Context, rec outbox.Record) error 
 	targetDigest := crypto.SHA256Bytes([]byte(dbSHA256))
 
 	txErr := tx.WithRetry(ctx, w.Pool, 3, func(pgtx pgx.Tx) error {
+		wakeResIDs = wakeResIDs[:0]
 		ls := tx.LockSet{
 			Workspaces: []uuid.UUID{wsID},
 		}

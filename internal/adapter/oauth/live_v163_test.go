@@ -73,6 +73,7 @@ func TestGoogleJWKSValidationAndRefreshCooldown(t *testing.T) {
 	p, err := NewLiveProvider(LiveConfig{
 		GoogleClientID: "cid.apps.googleusercontent.com",
 		GoogleJWKSURL:  srv.URL,
+		HTTPClient:     srv.Client(),
 	})
 	if err != nil {
 		t.Fatal(err)

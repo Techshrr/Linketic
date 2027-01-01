@@ -34,6 +34,8 @@ func run(args []string) int {
 		err = cmdRenderSite(rest)
 	case "release-gate":
 		err = cmdReleaseGate(rest)
+	case "registrable-domain":
+		err = cmdRegistrableDomain(rest)
 	default:
 		fmt.Fprintf(os.Stderr, "错误：未知子命令 %q\n\n", sub)
 		printUsage(os.Stderr)
@@ -68,8 +70,9 @@ func printUsage(w *os.File) {
   ch-migrate     幂等执行 ClickHouse 增量 SQL 并校验 analytics_events 必需列与类型
   admin init     本机受权一次性创建首位 super_admin（拒绝二次初始化，不打印明文口令）
   admin recover  本机受权恢复 super_admin 密码并记录审计日志（默认撤销旧会话）
-  render-site    根据 .env 域名无编译刷新三端静态资源 runtime-config.js 与 SEO/静态链接
-  release-gate   等效独立发布门禁（分「工程可安装」「测试服可用」「允许生产开放」三栏判定）
+  render-site        根据 .env 域名无编译刷新三端静态资源 runtime-config.js 与 SEO/静态链接
+  release-gate       等效独立发布门禁（分「工程可安装」「测试服可用」「允许生产开放」三栏判定）
+  registrable-domain 按 Mozilla PSL 提取主机/URL 的可注册根域（eTLD+1）
 
 示例:
   linketic-cli version --json

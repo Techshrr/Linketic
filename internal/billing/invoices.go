@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/platform/audit"
 	"github.com/linketic/linketic/internal/platform/crypto"
+	"github.com/linketic/linketic/internal/platform/domainx"
 	"github.com/linketic/linketic/internal/platform/httpx"
 	"github.com/linketic/linketic/internal/platform/id"
 	"github.com/linketic/linketic/internal/platform/jsonx"
@@ -233,6 +235,11 @@ func (s *Service) createGatewayPayment(ctx context.Context, rt settings.Payments
 			})
 			if err != nil {
 				return gatewayPayResult{}, "temporarily_unavailable", "微信支付通道配置无效", "微信支付 v3 凭据校验失败，请联系管理员。", http.StatusServiceUnavailable
+			}
+			if s.Config.IsDevOrTest() && strings.TrimSpace(rt.WechatAPIBaseURL) != "" {
+				if u, uErr := url.Parse(strings.TrimSpace(rt.WechatAPIBaseURL)); uErr == nil && u.Hostname() != "" {
+					wxCli.HTTPClient = domainx.NewSSRFSafeHTTPClient(nil, 12*time.Second, map[string]bool{strings.ToLower(u.Hostname()): true})
+				}
 			}
 			sessionRef := generateNativeOrderRef("lkwx")
 			appOrigin := strings.TrimRight(s.Config.AppOrigin, "/")

@@ -346,7 +346,13 @@ func (s *Service) HandleTopupCredit(w http.ResponseWriter, r *http.Request) {
 
 	appOrigin := strings.TrimRight(s.Config.AppOrigin, "/")
 	billingURL := appOrigin + "/w/" + wsSlug + "/billing"
-	subject := fmt.Sprintf("Linketic 账号余额充值（%s）", formatMoneyMinor(cur, input.AmountMinor))
+	brand := nonEmptyStr(s.Config.BrandName, "Linketic")
+	if s.Settings != nil {
+		if g, _, _, _ := s.Settings.LoadGeneral(r.Context()); strings.TrimSpace(g.BrandName) != "" {
+			brand = strings.TrimSpace(g.BrandName)
+		}
+	}
+	subject := fmt.Sprintf("%s 账号余额充值（%s）", brand, formatMoneyMinor(cur, input.AmountMinor))
 
 	payRes, problemCode, problemTitle, problemDetail, statusCode := s.createGatewayPayment(r.Context(), rt, gatewayPayParams{
 		WorkspaceID: wsID,

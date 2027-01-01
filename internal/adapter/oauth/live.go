@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/linketic/linketic/internal/platform/domainx"
 )
 
 const (
@@ -107,7 +109,7 @@ func NewLiveProvider(cfg LiveConfig) (*LiveProvider, error) {
 
 	hc := cfg.HTTPClient
 	if hc == nil {
-		hc = &http.Client{Timeout: 10 * time.Second}
+		hc = domainx.NewSSRFSafeHTTPClient(nil, 10*time.Second, nil)
 	}
 	return &LiveProvider{
 		cfg:        cfg,
@@ -437,7 +439,7 @@ func (p *LiveProvider) getGooglePublicKey(ctx context.Context, kid string) (*rsa
 			return k, nil
 		}
 	}
-	recentFetch := !p.jwksLastFetch.IsZero() && now.Sub(p.jwksLastFetch) < jwksRefreshCooldown && len(p.jwks) > 0
+	recentFetch := !p.jwksLastFetch.IsZero() && now.Sub(p.jwksLastFetch) < jwksRefreshCooldown
 	p.mu.RUnlock()
 	if recentFetch && lastFetch.Equal(p.jwksLastFetch) {
 		return nil, errors.New("未在 Google JWKS 中找到匹配的签名公钥（刷新冷却中）")
@@ -453,6 +455,10 @@ func (p *LiveProvider) getGooglePublicKey(ctx context.Context, kid string) (*rsa
 	}
 
 	if err := p.refreshGoogleJWKS(ctx); err != nil {
+		// 刷新失败同样记录冷却时间戳，防止上游故障期间未知 kid 持续串行击穿上游
+		p.mu.Lock()
+		p.jwksLastFetch = time.Now().UTC()
+		p.mu.Unlock()
 		return nil, err
 	}
 	p.mu.RLock()

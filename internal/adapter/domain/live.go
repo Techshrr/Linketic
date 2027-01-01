@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/linketic/linketic/internal/platform/config"
+	"github.com/linketic/linketic/internal/platform/domainx"
 )
 
 const (
@@ -70,7 +71,7 @@ func NewCloudflareProvider(apiToken, zoneID, baseURL string) (*CloudflareProvide
 		APIToken:   tok,
 		ZoneID:     zid,
 		BaseURL:    base,
-		HTTPClient: &http.Client{Timeout: 12 * time.Second},
+		HTTPClient: domainx.NewSSRFSafeHTTPClient(nil, 12*time.Second, nil),
 		Resolver:   netDNSResolver{r: net.DefaultResolver},
 	}, nil
 }

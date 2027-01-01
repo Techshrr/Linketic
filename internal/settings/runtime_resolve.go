@@ -7,15 +7,27 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"strings"
 	"sync"
+	"time"
 
 	domainadapter "github.com/linketic/linketic/internal/adapter/domain"
 	"github.com/linketic/linketic/internal/adapter/filescan"
 	"github.com/linketic/linketic/internal/adapter/oauth"
 	"github.com/linketic/linketic/internal/adapter/storage"
 	"github.com/linketic/linketic/internal/adapter/threat"
+	"github.com/linketic/linketic/internal/platform/domainx"
 )
+
+func allowTestHostMap(rawURL string) map[string]bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Hostname() == "" {
+		return nil
+	}
+	return map[string]bool{strings.ToLower(u.Hostname()): true}
+}
 
 // ErrExternalPublishDisabled 表示环境总开关 ALLOW_EXTERNAL_PUBLISH=false，禁止向外部域名服务发起写请求。
 var ErrExternalPublishDisabled = errors.New("external_publish_disabled_by_env: 环境总开关 ALLOW_EXTERNAL_PUBLISH=false，禁止向外部域名供应商发起写请求")
@@ -180,6 +192,9 @@ func (s *Service) ResolveDomainProvider(ctx context.Context) (domainadapter.Prov
 		if pErr != nil {
 			return nil, "cloudflare", fmt.Errorf("domain_provider_config_invalid: %w", pErr)
 		}
+		if s.Config.IsDevOrTest() && strings.TrimSpace(v.CloudflareAPIBaseURL) != "" {
+			p.HTTPClient = domainx.NewSSRFSafeHTTPClient(nil, 12*time.Second, allowTestHostMap(v.CloudflareAPIBaseURL))
+		}
 		return p, "cloudflare", nil
 	case "caddy":
 		return domainadapter.NewCaddyProvider(), "caddy", nil
@@ -208,10 +223,14 @@ func (s *Service) ResolveThreatScanner(ctx context.Context) (threat.Scanner, str
 		if strings.TrimSpace(sec.WebRiskAPIKey) == "" {
 			return nil, "webrisk", fmt.Errorf("threat_scanner_config_invalid: 已显式启用 Google Web Risk 威胁检测但缺少 API Key")
 		}
-		sc, sErr := threat.NewWebRiskScanner(threat.WebRiskConfig{
+		scCfg := threat.WebRiskConfig{
 			APIKey:      sec.WebRiskAPIKey,
 			EndpointURL: v.WebRiskEndpointURL,
-		})
+		}
+		if s.Config.IsDevOrTest() && strings.TrimSpace(v.WebRiskEndpointURL) != "" {
+			scCfg.HTTPClient = domainx.NewSSRFSafeHTTPClient(nil, 8*time.Second, allowTestHostMap(v.WebRiskEndpointURL))
+		}
+		sc, sErr := threat.NewWebRiskScanner(scCfg)
 		if sErr != nil {
 			return nil, "webrisk", fmt.Errorf("threat_scanner_config_invalid: %w", sErr)
 		}
@@ -245,12 +264,21 @@ func (s *Service) ResolveFileScanner(ctx context.Context) (filescan.Scanner, str
 		if sErr != nil {
 			return nil, "clamav", fmt.Errorf("file_scanner_config_invalid: %w", sErr)
 		}
+		// Docker 内网 ClamAV（与启动期运维环境变量 CLAMAV_ADDR 完全一致）或本地测试环境允许私有地址拨号；
+		// 其余后台动态修改的陌生地址强制走防 SSRF/DNS 重绑定拨号器。
+		if s.Config.IsDevOrTest() || (strings.TrimSpace(s.Config.ClamAVAddr) != "" && strings.EqualFold(strings.TrimSpace(v.ClamAVAddr), strings.TrimSpace(s.Config.ClamAVAddr))) {
+			sc.Dialer = &net.Dialer{Timeout: 15 * time.Second}
+		}
 		return sc, "clamav", nil
 	case "http":
 		if strings.TrimSpace(v.FilescanHTTPURL) == "" {
 			return nil, "http", fmt.Errorf("file_scanner_config_invalid: 已显式启用 HTTP 文件扫描但缺少接口地址")
 		}
-		sc, sErr := filescan.NewHTTPScanner(v.FilescanHTTPURL, sec.FilescanHTTPToken, nil)
+		var hc = domainx.NewSSRFSafeHTTPClient(nil, 15*time.Second, nil)
+		if s.Config.IsDevOrTest() {
+			hc = domainx.NewSSRFSafeHTTPClient(nil, 15*time.Second, allowTestHostMap(v.FilescanHTTPURL))
+		}
+		sc, sErr := filescan.NewHTTPScanner(v.FilescanHTTPURL, sec.FilescanHTTPToken, hc)
 		if sErr != nil {
 			return nil, "http", fmt.Errorf("file_scanner_config_invalid: %w", sErr)
 		}
@@ -366,12 +394,17 @@ func (s *Service) ResolveOAuthProvider(ctx context.Context, targetProvider strin
 	}
 	entry.mu.RUnlock()
 
+	var oauthHTTP = domainx.NewSSRFSafeHTTPClient(nil, 10*time.Second, nil)
+	if s.Config.IsDevOrTest() && strings.TrimSpace(s.Config.GoogleJWKSURL) != "" {
+		oauthHTTP = domainx.NewSSRFSafeHTTPClient(nil, 10*time.Second, allowTestHostMap(s.Config.GoogleJWKSURL))
+	}
 	lp, err := oauth.NewLiveProvider(oauth.LiveConfig{
 		GoogleClientID:     gClientID,
 		GoogleJWKSURL:      s.Config.GoogleJWKSURL,
 		GitHubClientID:     ghClientID,
 		GitHubClientSecret: ghSecret,
 		GitHubRedirectURL:  ghRedirect,
+		HTTPClient:         oauthHTTP,
 	})
 	if err != nil {
 		return nil, false, err

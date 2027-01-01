@@ -259,6 +259,7 @@ func TestWechatV3NativeOrderAndCallbackCrypto(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewWechatPayClient 失败: %v", err)
 	}
+	cli.HTTPClient = mockSrv.Client()
 	fixedNow := time.Date(2026, 12, 28, 5, 0, 0, 0, time.UTC)
 	cli.Now = func() time.Time { return fixedNow }
 

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/linketic/linketic/internal/platform/config"
+	"github.com/linketic/linketic/internal/platform/domainx"
 )
 
 // SESConfig 描述 AWS SES v2 REST 发送器配置。
@@ -55,7 +56,7 @@ func NewSESSender(cfg SESConfig) (*SESSender, error) {
 	}
 	hc := cfg.HTTPClient
 	if hc == nil {
-		hc = &http.Client{Timeout: 10 * time.Second}
+		hc = domainx.NewSSRFSafeHTTPClient(nil, 10*time.Second, nil)
 	}
 	return &SESSender{
 		cfg:        cfg,

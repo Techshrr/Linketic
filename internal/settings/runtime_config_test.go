@@ -136,7 +136,7 @@ func TestP0_03_RuntimeGuardsAndUnifiedVersion(t *testing.T) {
 	}
 
 	// 2. 环境 ALLOW_PAID_CHECKOUT=false 时，即使 DB 将 allow_paid_checkout 设为 true，EffectivePayments 必须锁死为 disabled
-	_, _, err = svc.SavePayments(ctx, PaymentsValue{BillingMode: "stripe", AllowPaidCheckout: true}, nil, nil, nil, nil, false, false, false, false, nil)
+	_, _, err = svc.SavePayments(ctx, PaymentsValue{BillingMode: "stripe", AllowPaidCheckout: true, StripeEnabled: true}, nil, nil, nil, nil, false, false, false, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

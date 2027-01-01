@@ -388,9 +388,13 @@ func (s *Service) serveFileResource(w http.ResponseWriter, r *http.Request, entr
 		if cookie, cErr := r.Cookie(s.downloadCookieName(entry.ResourceID)); cErr == nil && s.Redis != nil && strings.TrimSpace(cookie.Value) != "" {
 			sessSum := sha256.Sum256([]byte(cookie.Value))
 			dedupeKey := "lk:dl:counted:" + hex.EncodeToString(sessSum[:8])
-			// 仅会话首个有效响应计 download，后续重试或 Range 分段均仅计 download_bytes
-			okFirst, _ := s.Redis.SetNX(r.Context(), dedupeKey, "1", downloadGrantDuration).Result()
-			if !okFirst {
+			// 仅会话首个有效响应计 download，后续重试或 Range 分段均仅计 download_bytes；Redis 报错时退回 Range 判定避免首次下载误记为 download_bytes
+			okFirst, nxErr := s.Redis.SetNX(r.Context(), dedupeKey, "1", downloadGrantDuration).Result()
+			if nxErr == nil {
+				if !okFirst {
+					evType = "download_bytes"
+				}
+			} else if isRange && !strings.HasPrefix(forwardRange, "bytes=0-") {
 				evType = "download_bytes"
 			}
 		} else if isRange && !strings.HasPrefix(forwardRange, "bytes=0-") {

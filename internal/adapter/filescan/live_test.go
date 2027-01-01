@@ -57,6 +57,7 @@ func TestClamAVAndHTTPScanners(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cs.Dialer = &net.Dialer{Timeout: 5 * time.Second}
 	res, err := cs.Scan(context.Background(), ScanRequest{Filename: "ok.pdf", SampleBytes: []byte("%PDF-1.4 hello")})
 	if err != nil || res.Verdict != VerdictClean {
 		t.Fatalf("ClamAV OK 失败: res=%+v err=%v", res, err)
@@ -65,6 +66,7 @@ func TestClamAVAndHTTPScanners(t *testing.T) {
 	// ClamAV FOUND
 	addrFound := startFakeClamAV(t, "stream: Eicar-Test-Signature FOUND")
 	cs2, _ := NewClamAVScanner(addrFound)
+	cs2.Dialer = &net.Dialer{Timeout: 5 * time.Second}
 	res2, err := cs2.Scan(context.Background(), ScanRequest{Filename: "bad.txt", SampleBytes: bytes.Repeat([]byte("A"), 128)})
 	if err != nil || res2.Verdict != VerdictRejected {
 		t.Fatalf("ClamAV FOUND 失败: res=%+v err=%v", res2, err)
@@ -129,6 +131,7 @@ func TestClamAVAndHTTPScanners(t *testing.T) {
 	}()
 	fullData := bytes.Repeat([]byte("Z"), 200*1024)
 	csFull, _ := NewClamAVScanner(ln.Addr().String())
+	csFull.Dialer = &net.Dialer{Timeout: 5 * time.Second}
 	resFull, err := csFull.Scan(context.Background(), ScanRequest{
 		Filename:    "big.bin",
 		SizeBytes:   int64(len(fullData)),
