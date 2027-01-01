@@ -4,14 +4,13 @@ import {
   Alert,
   Button,
   ConfirmDialog,
-  DetailPanelSkeleton,
   EmptyState,
   Field,
-  FormSkeleton,
   Icon,
   KpiStripSkeleton,
   PasswordInput,
   Select,
+  Skeleton,
   StatusBadge,
   TextInput,
   toast,
@@ -818,9 +817,58 @@ export function UpgradeSettingsPage() {
         <div className="space-y-5" role="status" aria-label="正在加载系统升级信息">
           <span className="sr-only">正在加载…</span>
           <KpiStripSkeleton cols={5} />
-          <div className="adm-split-7-5 adm-section-divider">
-            <section><FormSkeleton fields={5} /></section>
-            <section className="adm-detail-pane"><DetailPanelSkeleton /></section>
+          <div className="adm-split-7-5 adm-section-divider" aria-hidden="true">
+            <section className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Skeleton width={196} height={32} radius={8} />
+                <Skeleton width={88} height={32} radius={8} />
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                {[0, 1, 2, 3].map((idx) => (
+                  <div key={idx} className="lk-form-skeleton-field">
+                    <Skeleton width={idx % 2 === 0 ? 88 : 108} height={12} radius={4} />
+                    <Skeleton width="100%" height={40} radius={8} />
+                  </div>
+                ))}
+              </div>
+              <div className="lk-form-skeleton-field">
+                <Skeleton width={116} height={12} radius={4} />
+                <Skeleton width="100%" height={40} radius={8} />
+              </div>
+              <div className="flex items-center gap-2.5 border-t border-[var(--line)] pt-4">
+                <Skeleton width={112} height={36} radius={8} />
+                <Skeleton width={92} height={36} radius={8} />
+              </div>
+            </section>
+            <aside className="adm-detail-pane space-y-5">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <Skeleton width={104} height={14} radius={5} />
+                  <Skeleton width={56} height={20} radius={999} />
+                </div>
+                {[0, 1, 2].map((idx) => (
+                  <div key={idx} className="lk-ps-history-row">
+                    <div className="lk-skeleton-stack" style={{ gap: 6 }}>
+                      <Skeleton width={idx % 2 === 0 ? "72%" : "60%"} height={13} radius={4} />
+                      <Skeleton width="48%" height={11} radius={4} />
+                    </div>
+                    <Skeleton width={52} height={20} radius={999} />
+                  </div>
+                ))}
+              </div>
+              <div className="border-t border-[var(--line)] pt-4 space-y-3">
+                <Skeleton width={124} height={14} radius={5} />
+                {[0, 1].map((idx) => (
+                  <div key={idx} className="lk-ps-history-row">
+                    <div className="lk-skeleton-stack" style={{ gap: 6 }}>
+                      <Skeleton width="66%" height={13} radius={4} />
+                      <Skeleton width="44%" height={11} radius={4} />
+                    </div>
+                    <Skeleton width={68} height={26} radius={6} />
+                  </div>
+                ))}
+              </div>
+            </aside>
           </div>
         </div>
       ) : (

@@ -10,7 +10,7 @@ import {
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { CaptchaSubmission } from "@linketic/ui";
-import { setStaffCsrfToken, staffFetch } from "./staffClient";
+import { StaffApiError, setStaffCsrfToken, staffFetch } from "./staffClient";
 
 export type StaffRole =
   | "super_admin"
@@ -42,6 +42,7 @@ export interface StaffAuthContextValue {
   staff: StaffProfile | null;
   role: string | null;
   loading: boolean;
+  bootstrapError: string | null;
   devLoginEnabled: boolean;
   refreshStaff: () => Promise<StaffProfile | null>;
   login: (
@@ -61,6 +62,7 @@ export function StaffAuthProvider({ children }: { children: ReactNode }) {
   const [staff, setStaff] = useState<StaffProfile | null>(null);
   const [role, setRole] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [bootstrapError, setBootstrapError] = useState<string | null>(null);
   const [devLoginEnabled, setDevLoginEnabled] = useState(false);
 
   const syncStaffIdentity = useCallback(
@@ -77,10 +79,15 @@ export function StaffAuthProvider({ children }: { children: ReactNode }) {
   );
 
   const refreshStaff = useCallback(async () => {
+    setBootstrapError(null);
+    if (!prevStaffIdRef.current) {
+      setLoading(true);
+    }
     try {
       const boot = await staffFetch<BootstrapResponse>("/staff/auth/bootstrap");
       if (boot.csrf) setStaffCsrfToken(boot.csrf);
       setDevLoginEnabled(Boolean(boot.dev_login_enabled));
+      setBootstrapError(null);
       if (boot.authenticated && boot.staff) {
         syncStaffIdentity(boot.staff, boot.role ?? boot.staff.role ?? null);
         setLoading(false);
@@ -89,8 +96,19 @@ export function StaffAuthProvider({ children }: { children: ReactNode }) {
       syncStaffIdentity(null, null);
       setLoading(false);
       return null;
-    } catch {
-      syncStaffIdentity(null, null);
+    } catch (err) {
+      if (err instanceof StaffApiError && err.status === 401) {
+        setBootstrapError(null);
+        syncStaffIdentity(null, null);
+        setLoading(false);
+        return null;
+      }
+      const rawMessage = err instanceof StaffApiError ? err.message.trim() : "";
+      const safeMessage =
+        rawMessage && /[\u4e00-\u9fff]/.test(rawMessage)
+          ? rawMessage
+          : "无法连接到运营后台服务，请检查网络或服务状态后重试。";
+      setBootstrapError(safeMessage);
       setLoading(false);
       return null;
     }
@@ -119,6 +137,7 @@ export function StaffAuthProvider({ children }: { children: ReactNode }) {
         }),
       });
       if (res.csrf) setStaffCsrfToken(res.csrf);
+      setBootstrapError(null);
       syncStaffIdentity(res.staff, res.role ?? res.staff.role ?? null);
       setLoading(false);
       return res.staff;
@@ -140,6 +159,7 @@ export function StaffAuthProvider({ children }: { children: ReactNode }) {
     if (boot.csrf) setStaffCsrfToken(boot.csrf);
     setDevLoginEnabled(Boolean(boot.dev_login_enabled));
     if (boot.authenticated && boot.staff) {
+      setBootstrapError(null);
       syncStaffIdentity(boot.staff, boot.role ?? boot.staff.role ?? selectedRole);
       setLoading(false);
       return boot.staff;
@@ -150,6 +170,7 @@ export function StaffAuthProvider({ children }: { children: ReactNode }) {
       role: selectedRole,
       state: "active",
     };
+    setBootstrapError(null);
     syncStaffIdentity(fallback, res.role ?? selectedRole);
     setLoading(false);
     return fallback;
@@ -174,6 +195,7 @@ export function StaffAuthProvider({ children }: { children: ReactNode }) {
     } finally {
       queryClient.clear();
       syncStaffIdentity(null, null);
+      setBootstrapError(null);
       setLoading(true);
       await refreshStaff();
     }
@@ -184,13 +206,14 @@ export function StaffAuthProvider({ children }: { children: ReactNode }) {
       staff,
       role,
       loading,
+      bootstrapError,
       devLoginEnabled,
       refreshStaff,
       login,
       devLogin,
       logout,
     }),
-    [staff, role, loading, devLoginEnabled, refreshStaff, login, devLogin, logout],
+    [staff, role, loading, bootstrapError, devLoginEnabled, refreshStaff, login, devLogin, logout],
   );
 
   return (

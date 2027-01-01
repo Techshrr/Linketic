@@ -6,12 +6,11 @@ import {
   ChevronDown,
   ChevronUp,
   ConfirmDialog,
-  DetailPanelSkeleton,
   EmptyState,
   Field,
-  FormSkeleton,
   Icon,
   Select,
+  SplitSectionSkeleton,
   StatusBadge,
   TextArea,
   TextInput,
@@ -941,16 +940,9 @@ export function SettingsNavigationPage() {
             />
           </div>
         ) : query.isLoading || !data ? (
-          <div className="adm-split-stack" role="status" aria-label="正在加载导航与页脚配置">
+          <div role="status" aria-label="正在加载导航与页脚配置">
             <span className="sr-only">正在加载…</span>
-            <section className="adm-split-section">
-              <div className="adm-split-aside">
-                <DetailPanelSkeleton />
-              </div>
-              <div className="adm-split-body">
-                <FormSkeleton fields={6} />
-              </div>
-            </section>
+            <SplitSectionSkeleton sections={2} fieldsPerSection={4} gridCols={2} showAsideBadge />
           </div>
         ) : (
           <div className="space-y-6">

@@ -140,27 +140,87 @@ export function readAdminBootstrapBrand(): BrandBootstrapMeta | null {
   return null;
 }
 
+export function isSameBrandBootstrapMeta(
+  a: BrandBootstrapMeta | null | undefined,
+  b: BrandBootstrapMeta | null | undefined,
+): boolean {
+  if (a === b) return true;
+  const normA = normalizeBootstrapMeta(a);
+  const normB = normalizeBootstrapMeta(b);
+  if (!normA && !normB) return true;
+  if (!normA || !normB) return false;
+  const assetsA = normA.brand_assets;
+  const assetsB = normB.brand_assets;
+  return (
+    normA.brand_name === normB.brand_name &&
+    (assetsA?.logo_light_url ?? "") === (assetsB?.logo_light_url ?? "") &&
+    (assetsA?.logo_dark_url ?? "") === (assetsB?.logo_dark_url ?? "") &&
+    (assetsA?.favicon_url ?? "") === (assetsB?.favicon_url ?? "") &&
+    (assetsA?.og_image_url ?? "") === (assetsB?.og_image_url ?? "") &&
+    (assetsA?.footer_qr_1_url ?? "") === (assetsB?.footer_qr_1_url ?? "") &&
+    (assetsA?.footer_qr_2_url ?? "") === (assetsB?.footer_qr_2_url ?? "")
+  );
+}
+
 /** 同步回写 window.__LINKETIC_BRAND__、localStorage("lk_brand_meta") 与 DOM 零闪烁属性 */
-export function syncAdminBootstrapBrand(meta: BrandBootstrapMeta | null): BrandBootstrapMeta {
+export function syncAdminBootstrapBrand(
+  meta: BrandBootstrapMeta | null,
+  options?: { emitEvent?: boolean },
+): BrandBootstrapMeta {
   const normalized: BrandBootstrapMeta = normalizeBootstrapMeta(meta) ?? {
     brand_name: "Linketic",
     brand_assets: {},
   };
 
   if (typeof window !== "undefined") {
-    (window as BrandWindow).__LINKETIC_BRAND__ = normalized;
+    const win = window as BrandWindow;
+    const prevWindow = normalizeBootstrapMeta(win.__LINKETIC_BRAND__);
+    const serialized = JSON.stringify(normalized);
+    const winChanged = !isSameBrandBootstrapMeta(prevWindow, normalized);
+
+    let canReadStorage = true;
+    let prevStorageRaw: string | null = null;
     try {
-      window.localStorage.setItem(BRAND_META_STORAGE_KEY, JSON.stringify(normalized));
+      prevStorageRaw = window.localStorage.getItem(BRAND_META_STORAGE_KEY);
     } catch {
-      // 兼容禁存储环境
+      canReadStorage = false;
     }
-    applyBrandDomHints(normalized.brand_assets);
-    try {
-      window.dispatchEvent(
-        new CustomEvent<BrandBootstrapMeta>("lk-admin-brand-updated", { detail: normalized }),
-      );
-    } catch {
-      // 忽略旧环境异常
+
+    const storageChanged = canReadStorage && prevStorageRaw !== serialized;
+    const prevStorageMeta = (() => {
+      if (!prevStorageRaw) return null;
+      try {
+        return normalizeBootstrapMeta(JSON.parse(prevStorageRaw));
+      } catch {
+        return null;
+      }
+    })();
+
+    const dataChanged =
+      winChanged ||
+      (canReadStorage && !isSameBrandBootstrapMeta(prevStorageMeta, normalized));
+
+    if (winChanged) {
+      win.__LINKETIC_BRAND__ = normalized;
+    }
+    if (storageChanged) {
+      try {
+        window.localStorage.setItem(BRAND_META_STORAGE_KEY, serialized);
+      } catch {
+        // 兼容禁存储环境
+      }
+    }
+    if (winChanged || storageChanged) {
+      applyBrandDomHints(normalized.brand_assets);
+    }
+    if (options?.emitEvent !== false && dataChanged) {
+      try {
+        window.dispatchEvent(
+          new CustomEvent<BrandBootstrapMeta>("lk-admin-brand-updated", { detail: normalized }),
+        );
+      } catch {
+        // 忽略旧环境异常
+      }
     }
   }
 

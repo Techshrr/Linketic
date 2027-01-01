@@ -4,13 +4,12 @@ import { Link } from "@tanstack/react-router";
 import {
   Alert,
   Button,
-  DetailPanelSkeleton,
   EmptyState,
   Field,
-  FormSkeleton,
   Icon,
   PasswordInput,
   Select,
+  SplitSectionSkeleton,
   StatusBadge,
   TextArea,
   TextInput,
@@ -441,12 +440,9 @@ export function SeoSettingsPage() {
           />
         </div>
       ) : query.isLoading || !data ? (
-        <div className="adm-split-stack" role="status" aria-label="正在加载设置">
+        <div role="status" aria-label="正在加载 SEO 设置">
           <span className="sr-only">正在加载…</span>
-          <section className="adm-split-section">
-            <div className="adm-split-aside"><DetailPanelSkeleton /></div>
-            <div className="adm-split-body"><FormSkeleton fields={6} /></div>
-          </section>
+          <SplitSectionSkeleton sections={2} fieldsPerSection={4} gridCols={2} />
         </div>
       ) : (
         <div className="space-y-6">
@@ -1212,12 +1208,9 @@ export function StorageSettingsPage() {
           />
         </div>
       ) : query.isLoading || !data ? (
-        <div className="adm-split-stack" role="status" aria-label="正在加载设置">
+        <div role="status" aria-label="正在加载存储与分发设置">
           <span className="sr-only">正在加载…</span>
-          <section className="adm-split-section">
-            <div className="adm-split-aside"><DetailPanelSkeleton /></div>
-            <div className="adm-split-body"><FormSkeleton fields={6} /></div>
-          </section>
+          <SplitSectionSkeleton sections={2} fieldsPerSection={4} gridCols={2} showAsideBadge />
         </div>
       ) : (
         <div className="space-y-6">
@@ -1558,12 +1551,9 @@ export function DomainsSettingsPage() {
           />
         </div>
       ) : query.isLoading || !data ? (
-        <div className="adm-split-stack" role="status" aria-label="正在加载设置">
+        <div role="status" aria-label="正在加载域名与证书设置">
           <span className="sr-only">正在加载…</span>
-          <section className="adm-split-section">
-            <div className="adm-split-aside"><DetailPanelSkeleton /></div>
-            <div className="adm-split-body"><FormSkeleton fields={5} /></div>
-          </section>
+          <SplitSectionSkeleton sections={2} fieldsPerSection={4} gridCols={2} showAsideBadge />
         </div>
       ) : (
         <div className="space-y-6">
@@ -1905,12 +1895,9 @@ export function SecuritySettingsPage() {
           />
         </div>
       ) : query.isLoading || !data ? (
-        <div className="adm-split-stack" role="status" aria-label="正在加载设置">
+        <div role="status" aria-label="正在加载安全与风控设置">
           <span className="sr-only">正在加载…</span>
-          <section className="adm-split-section">
-            <div className="adm-split-aside"><DetailPanelSkeleton /></div>
-            <div className="adm-split-body"><FormSkeleton fields={6} /></div>
-          </section>
+          <SplitSectionSkeleton sections={2} fieldsPerSection={4} gridCols={2} showAsideBadge />
         </div>
       ) : (
         <div className="space-y-6">
@@ -2341,12 +2328,9 @@ export function OperationsSettingsPage() {
           />
         </div>
       ) : query.isLoading || !data ? (
-        <div className="adm-split-stack" role="status" aria-label="正在加载设置">
+        <div role="status" aria-label="正在加载工单与数据设置">
           <span className="sr-only">正在加载…</span>
-          <section className="adm-split-section">
-            <div className="adm-split-aside"><DetailPanelSkeleton /></div>
-            <div className="adm-split-body"><FormSkeleton fields={5} /></div>
-          </section>
+          <SplitSectionSkeleton sections={2} fieldsPerSection={4} gridCols={2} showAsideBadge />
         </div>
       ) : (
         <div className="space-y-6">

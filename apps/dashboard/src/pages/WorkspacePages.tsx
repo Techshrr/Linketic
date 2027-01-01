@@ -7,9 +7,9 @@ import {
   ConfirmDialog,
   EmptyState,
   Field,
-  FormSkeleton,
   ListSkeleton,
   Select,
+  SplitSectionSkeleton,
   StatusBadge,
   SubtabsSkeleton,
   TableSkeleton,
@@ -727,8 +727,8 @@ export function WorkspaceSettingsPage() {
     return (
       <DashboardShell title="空间设置">
         <SubtabsSkeleton count={2} className="mb-5" />
-        <div className="max-w-4xl py-2">
-          <FormSkeleton fields={3} />
+        <div className="py-2" role="status" aria-label="正在加载空间设置">
+          <SplitSectionSkeleton sections={2} fieldsPerSection={3} gridCols={1} />
         </div>
       </DashboardShell>
     );

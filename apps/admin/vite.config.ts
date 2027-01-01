@@ -59,22 +59,58 @@ const proxyConfig = {
   },
 };
 
+function extractNodeModulePackage(id: string): string | null {
+  const normalized = id.replace(/\\/g, "/");
+  const marker = "/node_modules/";
+  const idx = normalized.lastIndexOf(marker);
+  if (idx === -1) return null;
+  const rest = normalized.slice(idx + marker.length);
+  const parts = rest.split("/");
+  if (parts[0]?.startsWith("@") && parts.length >= 2) {
+    return `${parts[0]}/${parts[1]}`;
+  }
+  return parts[0] ?? null;
+}
+
 export default defineConfig({
   plugins: [adminIsolationPlugin(), react(), tailwindcss()],
   build: {
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks(id) {
-          if (id.includes("node_modules/react/") || id.includes("node_modules/react-dom/")) {
-            return "vendor-react";
-          }
-          if (id.includes("node_modules/@tanstack/")) {
-            return "vendor-tanstack";
-          }
-          if (id.includes("node_modules/lucide-react/")) {
-            return "vendor-icons";
-          }
-          return undefined;
+        codeSplitting: {
+          // 禁用递归吞入共享依赖，避免 react / jsx-runtime 被拉入非 React vendor 包
+          includeDependenciesRecursively: false,
+          groups: [
+            {
+              name: "vendor-react",
+              priority: 50,
+              test(id: string) {
+                const pkg = extractNodeModulePackage(id);
+                return (
+                  pkg === "react" ||
+                  pkg === "react-dom" ||
+                  pkg === "scheduler" ||
+                  pkg === "use-sync-external-store"
+                );
+              },
+            },
+            {
+              name: "vendor-tanstack",
+              priority: 40,
+              test(id: string) {
+                const pkg = extractNodeModulePackage(id);
+                return Boolean(pkg && pkg.startsWith("@tanstack/"));
+              },
+            },
+            {
+              name: "vendor-icons",
+              priority: 30,
+              test(id: string) {
+                const pkg = extractNodeModulePackage(id);
+                return pkg === "lucide-react";
+              },
+            },
+          ],
         },
       },
     },

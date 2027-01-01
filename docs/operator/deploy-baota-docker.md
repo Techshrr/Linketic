@@ -1,6 +1,6 @@
-# 独立教程：宝塔面板 + Docker 容器编排部署 Linketic v1.6.3
+# 独立教程：宝塔面板 + Docker 容器编排部署 Linketic v1.6.4
 
-> **适用版本**：Linketic v1.6.3（`linux/amd64`）\
+> **适用版本**：Linketic v1.6.4（`linux/amd64`）\
 > **适用读者**：已安装**宝塔面板**的 Linux 服务器站长（**无需先读 1Panel / Linux CLI / 原生教程**）  
 > **实测状态说明**：本教程按宝塔面板 Docker 容器编排标准流程与本项目 `docker-compose.bt.yml` 单文件编排基线撰写；具体真机验收状态请以 Release 发布说明与验收台账为准（本轮若无授权宝塔真机环境，将明确标注为「编排与反代模板已校验，待真机面板复验」）。  
 > **操作账号**：宝塔面板管理员 + FinalShell SSH（`root`/`sudo`）  
@@ -30,18 +30,18 @@
 
 ### 步骤 1：在 Windows 下载并校验文件
 
-1. **目标**：从 Release 下载固定版本 `v1.6.3` 的 Docker 资产并校验未损坏。
-2. **入口**：登录有权限访问本项目私有仓库的 GitHub 账号，打开 Release 页，下载以下 3 个文件（**忽略** `Source code (zip/tar.gz)`，也**不要**下载原生安装版 `linketic-v1.6.3-linux-amd64.tar.gz`）：
-   - `linketic-v1.6.3-docker-bundle.tar.gz`（仅约 20 KB，包含 `bt/` 编排文件与 5 份 Nginx 反代模板）
-   - `linketic-v1.6.3-docker-images-amd64.tar.gz`（预编译应用镜像）
+1. **目标**：从 Release 下载固定版本 `v1.6.4` 的 Docker 资产并校验未损坏。
+2. **入口**：登录有权限访问本项目私有仓库的 GitHub 账号，打开 Release 页，下载以下 3 个文件（**忽略** `Source code (zip/tar.gz)`，也**不要**下载原生安装版 `linketic-v1.6.4-linux-amd64.tar.gz`）：
+   - `linketic-v1.6.4-docker-bundle.tar.gz`（仅约 20 KB，包含 `bt/` 编排文件与 5 份 Nginx 反代模板）
+   - `linketic-v1.6.4-docker-images-amd64.tar.gz`（预编译应用镜像）
    - `SHA256SUMS`（校验清单）
 3. **入口**：打开 Windows PowerShell，在下载目录执行校验：
 
 ```powershell
 Set-Location "$env:USERPROFILE\Downloads"
 $targets = @(
-  "linketic-v1.6.3-docker-bundle.tar.gz",
-  "linketic-v1.6.3-docker-images-amd64.tar.gz"
+  "linketic-v1.6.4-docker-bundle.tar.gz",
+  "linketic-v1.6.4-docker-images-amd64.tar.gz"
 )
 $sumLines = Get-Content -LiteralPath .\SHA256SUMS | ForEach-Object { $_.TrimEnd("`r") } | Where-Object { $_.Trim() -ne "" }
 foreach ($f in $targets) {
@@ -83,15 +83,15 @@ verify_one() {
   [ "$actual" = "$expected" ] || { echo "SHA-256 不匹配：$target" >&2; return 1; }
   echo "$target: OK"
 }
-verify_one linketic-v1.6.3-docker-bundle.tar.gz
-verify_one linketic-v1.6.3-docker-images-amd64.tar.gz
-tar -xzf linketic-v1.6.3-docker-bundle.tar.gz --no-same-owner -C /opt/linketic-docker
-bash /opt/linketic-docker/bt/docker-ctl.sh verify-release-files --version 1.6.3 --dir /opt/linketic-docker
+verify_one linketic-v1.6.4-docker-bundle.tar.gz
+verify_one linketic-v1.6.4-docker-images-amd64.tar.gz
+tar -xzf linketic-v1.6.4-docker-bundle.tar.gz --no-same-owner -C /opt/linketic-docker
+bash /opt/linketic-docker/bt/docker-ctl.sh verify-release-files --version 1.6.4 --dir /opt/linketic-docker
 ls -la /opt/linketic-docker/bt
 ```
 
    - **运行位置**：Linux 终端 `/opt/linketic-docker`｜**成功特征**：双文件校验 `OK` 并列出 `bt/` 编排与模板｜**失败处理**：删除损坏包重新上传｜**数据风险**：无（不覆盖 `.env`）。
-   预期输出：校验全部显示 `OK`（务必看到 `linketic-v1.6.3-docker-bundle.tar.gz: OK` 和 `linketic-v1.6.3-docker-images-amd64.tar.gz: OK`），且 `/opt/linketic-docker/bt` 目录下直接可见 `docker-compose.bt.yml`、`.env.example`、`docker-ctl.sh` 与 `nginx/`（含 `www.conf`、`app.conf`、`admin.conf`、`edge.conf`、`s3.conf`，扁平打包不会再多出一层目录）。
+   预期输出：校验全部显示 `OK`（务必看到 `linketic-v1.6.4-docker-bundle.tar.gz: OK` 和 `linketic-v1.6.4-docker-images-amd64.tar.gz: OK`），且 `/opt/linketic-docker/bt` 目录下直接可见 `docker-compose.bt.yml`、`.env.example`、`docker-ctl.sh` 与 `nginx/`（含 `www.conf`、`app.conf`、`admin.conf`、`edge.conf`、`s3.conf`，扁平打包不会再多出一层目录）。
 
 ---
 
@@ -103,12 +103,12 @@ ls -la /opt/linketic-docker/bt
 
 ```bash
 docker version && docker compose version
-docker load -i /opt/linketic-docker/linketic-v1.6.3-docker-images-amd64.tar.gz
+docker load -i /opt/linketic-docker/linketic-v1.6.4-docker-images-amd64.tar.gz
 docker images | grep linketic
 ```
 
-   预期输出：看到固定版本标签 `linketic/linketic:1.6.3`（**无 `latest`**）。预计耗时：30–90 秒。
-4. **基础依赖镜像说明**：`linketic-v1.6.3-docker-images-amd64.tar.gz` **仅包含应用镜像** `linketic/linketic:1.6.3`，不包含 PostgreSQL（`postgres:16-alpine`）、Redis（`redis:7-alpine`）、ClickHouse（`clickhouse/clickhouse-server:24.12-alpine`）与 MinIO 基础依赖镜像；首次启动时由服务器自动拉取（如拉取慢，可在宝塔「Docker → 设置」配置合法镜像加速）。
+   预期输出：看到固定版本标签 `linketic/linketic:1.6.4`（**无 `latest`**）。预计耗时：30–90 秒。
+4. **基础依赖镜像说明**：`linketic-v1.6.4-docker-images-amd64.tar.gz` **仅包含应用镜像** `linketic/linketic:1.6.4`，不包含 PostgreSQL（`postgres:16-alpine`）、Redis（`redis:7-alpine`）、ClickHouse（`clickhouse/clickhouse-server:24.12-alpine`）与 MinIO 基础依赖镜像；首次启动时由服务器自动拉取（如拉取慢，可在宝塔「Docker → 设置」配置合法镜像加速）。
 
 ---
 
@@ -126,9 +126,10 @@ bash ./docker-ctl.sh check
 
    预期输出：提示已生成 `/opt/linketic-docker/bt/.env`（已自动写入 `S3_PUBLIC_HOST=s3.<主域>` 与 `S3_PUBLIC_ENDPOINT=https://s3.<主域>`）并打印「编排文件与环境变量静默校验通过（未回显任何密钥）」。
 4. **需要手改第 7、8 节的第三方配置吗？**
-   - **不需要！** 邮件（SMTP/SES）、Google/GitHub 登录、WebRisk、ClamAV、Cloudflare、Stripe **首次安装均可全部留空**。`v1.6.3` 会以“未配置安全关闭”状态正常启动全部服务，启动后直接登录运营后台网页按需填写即可。
+   - **不需要！** 邮件（SMTP/SES）、Google/GitHub 登录、WebRisk、ClamAV、Cloudflare、Stripe **首次安装均可全部留空**。`v1.6.4` 会以“未配置安全关闭”状态正常启动全部服务，启动后直接登录运营后台网页按需填写即可。
 5. **重要备份提醒**：打开宝塔 →「文件」→ 进入 `/opt/linketic-docker/bt`，将 `.env` 下载到本地离线备份（里面的 `FIELD_ENCRYPTION_KEY` 丢失后历史加密数据将无法解密）。
 6. 如需查看或调整单行配置，`TRUSTED_PROXY_CIDRS` 与 `CADDY_ASK_ALLOWED_CIDRS` 默认已包含 `127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16`；真实外部开关默认关闭：`ALLOW_REAL_EMAIL=false`、`ALLOW_PAID_CHECKOUT=false`、`ALLOW_EXTERNAL_PUBLISH=false`。
+7. **2C4G 内存配额默认值（可选覆写，老 `.env` 升级无需手改）**：`docker-compose.bt.yml` 已内置 `POSTGRES_MEM_LIMIT=512m`、`REDIS_MEM_LIMIT=192m`（`REDIS_MAXMEMORY=128mb`，保留 `noeviction`）、`CLICKHOUSE_MEM_LIMIT=512m`（关闭 6 张高内存诊断表并自动收敛 `merge_tree` 池阈值）、`MINIO_MEM_LIMIT=384m`（`MINIO_GOMEMLIMIT=256MiB`）、`CORE_API_MEM_LIMIT=512m`（`CORE_API_GOMEMLIMIT=384MiB`）及 `EDGE_ROUTER`/`WORKER`/`ANALYTICS_WORKER`/`GATEWAY` 各 `256m`（`GOMEMLIMIT=192MiB`）；高配服务器如需调大，可参照 `.env.example` 末尾注释在 `.env` 按需覆写后重新部署。
 
 ---
 
@@ -149,7 +150,7 @@ bash ./docker-ctl.sh check
 curl -fsS -H "Host: app.example.com" http://127.0.0.1:18088/api/v1/meta
 ```
 
-   预期输出：默认网关发布在 `127.0.0.1:18088`（由 `.env` 中 `GATEWAY_HTTP_PORT` 控制），返回 `"version":"1.6.3"` 与 `"deploy_mode":"docker"`（内部 `18080–18084` 不向宿主机直接发布）。
+   预期输出：默认网关发布在 `127.0.0.1:18088`（由 `.env` 中 `GATEWAY_HTTP_PORT` 控制），返回 `"version":"1.6.4"` 与 `"deploy_mode":"docker"`（内部 `18080–18084` 不向宿主机直接发布）。
 5. **排查**：若报 `address already in use`（端口冲突），在 `/opt/linketic-docker/bt/.env` 调整对应的宿主机发布端口后在宝塔重新部署。若报 `db not ready`，查看 PostgreSQL 容器日志与密码一致性。
 
 ---
@@ -187,17 +188,17 @@ docker compose -p linketic exec -it core-api linketic-cli admin init
 
 ---
 
-## 8. 保留数据升级（含 `v1.1.6` / `v1.1.7` → `v1.6.3`）、备份与回滚
+## 8. 保留数据升级（含 `v1.1.6` / `v1.1.7` → `v1.6.4`）、备份与回滚
 
 - **验证重建不丢数据**：在宝塔编排列表点击「重启」或更新配置重新部署，刷新网页确认账号、空间与短链全部保留。
-- **仓库转为 Private 后的首次过渡升级（如 `v1.5.4` 历史起点 → `v1.6.3`）**：请在仓库转私有前提前离线留存当前可回滚版本与目标版本的全套资产与 `SHA256SUMS`；**避免要求旧 `docker-ctl.sh` 先校验新版包**，请严格按「站长本机验包 → 服务器 `verify_one` → 隔离目录提取已校验的新版 `bt/docker-ctl.sh` → **先备份旧脚本**再覆盖安装 → 用新版脚本执行 `verify-release-files` / `upgrade-local`」操作，详见 [12 · 升级与回滚](12-upgrade-and-rollback.md) 第 7 节。纯离线模式下必须明确输入高于当前运行版本的目标版本号，降级请走独立回滚流程（`docker-ctl.sh rollback <旧镜像标签>`）。
-- **从 `v1.1.6` / `v1.1.7` 无痛升级到 `v1.6.3`（保留全部数据）**：
+- **仓库转为 Private 后的首次过渡升级（如 `v1.5.4` 历史起点 → `v1.6.4`）**：请在仓库转私有前提前离线留存当前可回滚版本与目标版本的全套资产与 `SHA256SUMS`；**避免要求旧 `docker-ctl.sh` 先校验新版包**，请严格按「站长本机验包 → 服务器 `verify_one` → 隔离目录提取已校验的新版 `bt/docker-ctl.sh` → **先备份旧脚本**再覆盖安装 → 用新版脚本执行 `verify-release-files` / `upgrade-local`」操作，详见 [12 · 升级与回滚](12-upgrade-and-rollback.md) 第 7 节。纯离线模式下必须明确输入高于当前运行版本的目标版本号，降级请走独立回滚流程（`docker-ctl.sh rollback <旧镜像标签>`）。
+- **从 `v1.1.6` / `v1.1.7` 无痛升级到 `v1.6.4`（保留全部数据）**：
   1. **先备份**：在 `/opt/linketic-docker/bt` 执行 `bash ./docker-ctl.sh backup`，并确认已离线备份 `.env`。
-  2. **上传并严格校验新包**：上传 `linketic-v1.6.3-docker-bundle.tar.gz`、`linketic-v1.6.3-docker-images-amd64.tar.gz` 与 `SHA256SUMS` 到 `/opt/linketic-docker/`，运行 `verify-release-files`（或按第 2 节严格单条匹配校验）确认双文件均 `OK`；也可直接使用 `bash ./docker-ctl.sh upgrade-local --version 1.6.3 --dir /opt/linketic-docker` 一键完成验包、备份、同步编排、导入镜像与切换，或手工执行 `docker load -i /opt/linketic-docker/linketic-v1.6.3-docker-images-amd64.tar.gz` 并解压新 bundle 覆盖 `bt/docker-compose.bt.yml`、`bt/docker-ctl.sh` 与 `bt/nginx/`（**绝不覆盖已有 `.env`！**）；若启用动态 SEO/GEO 直出与品牌 Logo 上传（`v1.1.9+`），请同步将新版 `bt/nginx/www.conf` 中 `location ~ ^/(robots\.txt|sitemap\.xml|llms\.txt|llms-full\.txt|brand-assets/)` 及屏蔽 `/_seo` 规则合并进宝塔官网站点配置并重载 Nginx。
+  2. **上传并严格校验新包**：上传 `linketic-v1.6.4-docker-bundle.tar.gz`、`linketic-v1.6.4-docker-images-amd64.tar.gz` 与 `SHA256SUMS` 到 `/opt/linketic-docker/`，运行 `verify-release-files`（或按第 2 节严格单条匹配校验）确认双文件均 `OK`；也可直接使用 `bash ./docker-ctl.sh upgrade-local --version 1.6.4 --dir /opt/linketic-docker` 一键完成验包、备份、同步编排、导入镜像与切换，或手工执行 `docker load -i /opt/linketic-docker/linketic-v1.6.4-docker-images-amd64.tar.gz` 并解压新 bundle 覆盖 `bt/docker-compose.bt.yml`、`bt/docker-ctl.sh` 与 `bt/nginx/`（**绝不覆盖已有 `.env`！**）；若启用动态 SEO/GEO 直出与品牌 Logo 上传（`v1.1.9+`），请同步将新版 `bt/nginx/www.conf` 中 `location ~ ^/(robots\.txt|sitemap\.xml|llms\.txt|llms-full\.txt|brand-assets/)` 及屏蔽 `/_seo` 规则合并进宝塔官网站点配置并重载 Nginx。
   3. **更新镜像标签并补齐 `S3_PUBLIC_HOST`/`S3_PUBLIC_ENDPOINT`**（保留全部原有密钥）：
      ```bash
      cd /opt/linketic-docker/bt
-     sed -i -E 's|^LINKETIC_IMAGE=.*|LINKETIC_IMAGE=linketic/linketic:1.6.3|' .env
+     sed -i -E 's|^LINKETIC_IMAGE=.*|LINKETIC_IMAGE=linketic/linketic:1.6.4|' .env
      # 若老 .env 尚未设置 S3_PUBLIC_ENDPOINT，按 WEB_ORIGIN 自动补齐（仅内置 MinIO 需要）
      DOMAIN="$(grep -E '^WEB_ORIGIN=' .env | tail -n1 | sed -E 's|^WEB_ORIGIN=https?://(www\.)?([^/]+).*|\2|')"
      grep -qE '^S3_PUBLIC_HOST=.+' .env || sed -i -E "s|^S3_PUBLIC_HOST=.*|S3_PUBLIC_HOST=s3.${DOMAIN}|" .env

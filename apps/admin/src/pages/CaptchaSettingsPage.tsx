@@ -2,14 +2,15 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Alert,
+  AsideHeadingSkeleton,
   Button,
-  CardGridSkeleton,
   CopyField,
-  DetailPanelSkeleton,
   EmptyState,
   Field,
   PasswordInput,
   Select,
+  Skeleton,
+  SplitSectionSkeleton,
   StatusBadge,
   TextInput,
   toast,
@@ -364,16 +365,32 @@ export function CaptchaSettingsPage() {
             />
           </div>
         ) : settingsQuery.isLoading ? (
-          <div className="adm-split-stack" role="status" aria-label="正在加载验证配置">
+          <div className="space-y-5" role="status" aria-label="正在加载验证配置">
             <span className="sr-only">正在加载…</span>
-            <section className="adm-split-section">
-              <div className="adm-split-aside">
-                <DetailPanelSkeleton />
-              </div>
-              <div className="adm-split-body">
-                <CardGridSkeleton count={6} />
-              </div>
-            </section>
+            <div className="adm-split-stack">
+              <section className="adm-split-section">
+                <div className="adm-split-aside">
+                  <AsideHeadingSkeleton lines={2} />
+                </div>
+                <div className="adm-split-body">
+                  <div className="lk-ps-provider-grid" aria-hidden="true">
+                    {[0, 1, 2, 3, 4, 5].map((idx) => (
+                      <div key={idx} className="lk-ps-provider-card" data-active={idx === 0 ? "true" : undefined}>
+                        <Skeleton width={16} height={16} circle />
+                        <div className="lk-skeleton-stack" style={{ gap: 6 }}>
+                          <Skeleton width={idx % 2 === 0 ? 116 : 98} height={14} radius={4} />
+                          <Skeleton width="92%" height={11} radius={4} />
+                          <Skeleton width="66%" height={11} radius={4} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </section>
+            </div>
+            <div className="border-t border-[var(--line)] pt-2">
+              <SplitSectionSkeleton sections={1} fieldsPerSection={2} gridCols={2} />
+            </div>
           </div>
         ) : (
           <div className="space-y-6">

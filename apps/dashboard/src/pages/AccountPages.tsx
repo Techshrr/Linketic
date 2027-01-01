@@ -8,12 +8,12 @@ import {
   CopyField,
   EmptyState,
   Field,
-  FormSkeleton,
   Icon,
   ListSkeleton,
   PasswordInput,
   PasswordStrengthMeter,
   Select,
+  SplitSectionSkeleton,
   StatusBadge,
   SubtabsSkeleton,
   TextInput,
@@ -102,8 +102,8 @@ function RequireAuthGuard({ children, title }: { children: React.ReactNode; titl
     return (
       <DashboardShell title={title}>
         <SubtabsSkeleton count={4} className="mb-5" />
-        <div className="max-w-4xl py-2" role="status" aria-label="正在加载账号信息">
-          <FormSkeleton fields={3} />
+        <div className="py-2" role="status" aria-label="正在加载账号信息">
+          <SplitSectionSkeleton sections={2} fieldsPerSection={3} gridCols={1} />
         </div>
       </DashboardShell>
     );

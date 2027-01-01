@@ -6,6 +6,7 @@ import { BrandAssetsProvider, Toaster, type BrandMeta } from "@linketic/ui";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import {
   applyBrandDomHints,
+  isSameBrandBootstrapMeta,
   readAdminBootstrapBrand,
   syncAdminBootstrapBrand,
   toUiBrandMeta,
@@ -16,6 +17,22 @@ import { staffFetch } from "./lib/staffClient";
 import type { BrandAssetsResponse } from "./components/BrandAssetUploader";
 import { router } from "./routes";
 import "./index.css";
+
+const PRELOAD_RETRY_KEY = "lk_admin_preload_retry";
+if (typeof window !== "undefined") {
+  window.addEventListener("vite:preloadError", (event) => {
+    try {
+      if (window.sessionStorage.getItem(PRELOAD_RETRY_KEY) === "1") {
+        return;
+      }
+      window.sessionStorage.setItem(PRELOAD_RETRY_KEY, "1");
+      event.preventDefault();
+      window.location.reload();
+    } catch {
+      // 存储受限时不强行循环刷新，交由错误边界提示手动刷新
+    }
+  });
+}
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -65,15 +82,15 @@ function AdminBrandBridge({ children }: { children: ReactNode }) {
     staleTime: 30_000,
   });
 
-  // 监听上传中心主动更新事件
+  // 监听上传中心主动更新事件（结构等价短路，避免冗余 setState）
   useEffect(() => {
     const onBrandUpdated = (event: Event) => {
       const detail = (event as CustomEvent<BrandBootstrapMeta>).detail;
-      if (detail && typeof detail === "object") {
-        setBootstrapMeta(detail);
-      } else {
-        setBootstrapMeta(readAdminBootstrapBrand());
-      }
+      const next =
+        detail && typeof detail === "object"
+          ? detail
+          : readAdminBootstrapBrand();
+      setBootstrapMeta((prev) => (isSameBrandBootstrapMeta(prev, next) ? prev : next));
     };
     window.addEventListener("lk-admin-brand-updated", onBrandUpdated);
     return () => {
@@ -83,31 +100,73 @@ function AdminBrandBridge({ children }: { children: ReactNode }) {
 
   const liveBrandName = overviewBrandQuery.data?.settings_summary?.brand_name;
   const liveBrandAssets = brandAssetsQuery.data?.brand_assets;
+  const hasLiveBrand = Boolean(liveBrandName || liveBrandAssets);
+  const bootAssets = bootstrapMeta?.brand_assets;
+
+  const hasResolvedMeta = hasLiveBrand || bootstrapMeta !== null;
+  const hasResolvedAssets = hasLiveBrand
+    ? Boolean(liveBrandAssets || bootAssets)
+    : Boolean(bootAssets);
+  const resolvedBrandName = hasLiveBrand
+    ? liveBrandName || bootstrapMeta?.brand_name || "Linketic"
+    : bootstrapMeta?.brand_name;
+  const resolvedLogoLightUrl =
+    (hasLiveBrand && liveBrandAssets
+      ? liveBrandAssets.logo_light_url
+      : bootAssets?.logo_light_url) || undefined;
+  const resolvedLogoDarkUrl =
+    (hasLiveBrand && liveBrandAssets
+      ? liveBrandAssets.logo_dark_url
+      : bootAssets?.logo_dark_url) || undefined;
+  const resolvedFaviconUrl =
+    (hasLiveBrand && liveBrandAssets
+      ? liveBrandAssets.favicon_url
+      : bootAssets?.favicon_url) || undefined;
+  const resolvedOgImageUrl =
+    (hasLiveBrand && liveBrandAssets
+      ? liveBrandAssets.og_image_url
+      : bootAssets?.og_image_url) || undefined;
+  const resolvedFooterQr1Url =
+    (hasLiveBrand && liveBrandAssets
+      ? liveBrandAssets.footer_qr_1_url
+      : bootAssets?.footer_qr_1_url) || undefined;
+  const resolvedFooterQr2Url =
+    (hasLiveBrand && liveBrandAssets
+      ? liveBrandAssets.footer_qr_2_url
+      : bootAssets?.footer_qr_2_url) || undefined;
 
   const resolvedMeta = useMemo<BrandBootstrapMeta | null>(() => {
-    const hasLive = Boolean(liveBrandName || liveBrandAssets);
-    if (!hasLive) return bootstrapMeta;
+    if (!hasResolvedMeta) return null;
     return {
-      brand_name: liveBrandName || bootstrapMeta?.brand_name || "Linketic",
-      brand_assets: liveBrandAssets
+      brand_name: resolvedBrandName,
+      brand_assets: hasResolvedAssets
         ? {
-            logo_light_url: liveBrandAssets.logo_light_url || undefined,
-            logo_dark_url: liveBrandAssets.logo_dark_url || undefined,
-            favicon_url: liveBrandAssets.favicon_url || undefined,
-            og_image_url: liveBrandAssets.og_image_url || undefined,
-            footer_qr_1_url: liveBrandAssets.footer_qr_1_url || undefined,
-            footer_qr_2_url: liveBrandAssets.footer_qr_2_url || undefined,
+            logo_light_url: resolvedLogoLightUrl,
+            logo_dark_url: resolvedLogoDarkUrl,
+            favicon_url: resolvedFaviconUrl,
+            og_image_url: resolvedOgImageUrl,
+            footer_qr_1_url: resolvedFooterQr1Url,
+            footer_qr_2_url: resolvedFooterQr2Url,
           }
-        : bootstrapMeta?.brand_assets,
+        : undefined,
     };
-  }, [bootstrapMeta, liveBrandName, liveBrandAssets]);
+  }, [
+    hasResolvedMeta,
+    hasResolvedAssets,
+    resolvedBrandName,
+    resolvedLogoLightUrl,
+    resolvedLogoDarkUrl,
+    resolvedFaviconUrl,
+    resolvedOgImageUrl,
+    resolvedFooterQr1Url,
+    resolvedFooterQr2Url,
+  ]);
 
-  // 真实员工接口返回更新数据时覆盖并回写 window.__LINKETIC_BRAND__ 与 localStorage("lk_brand_meta")
+  // 真实员工接口返回更新数据时覆盖并回写缓存（禁用回播事件，彻底切断自激循环）
   useEffect(() => {
-    if (!liveBrandName && !liveBrandAssets) return;
-    if (!resolvedMeta) return;
-    syncAdminBootstrapBrand(resolvedMeta);
-  }, [liveBrandName, liveBrandAssets, resolvedMeta]);
+    if (!hasLiveBrand || !resolvedMeta) return;
+    syncAdminBootstrapBrand(resolvedMeta, { emitEvent: false });
+  }, [hasLiveBrand, resolvedMeta]);
 
   // 主题切换时实时重算 data-has-brand-logo（兼容仅上传单模式 Logo 场景）
   useEffect(() => {
@@ -136,8 +195,35 @@ function AdminBrandBridge({ children }: { children: ReactNode }) {
   }, [resolvedMeta]);
 
   const initialMeta = useMemo<BrandMeta | null>(
-    () => toUiBrandMeta(resolvedMeta),
-    [resolvedMeta],
+    () =>
+      toUiBrandMeta(
+        hasResolvedMeta
+          ? {
+              brand_name: resolvedBrandName,
+              brand_assets: hasResolvedAssets
+                ? {
+                    logo_light_url: resolvedLogoLightUrl,
+                    logo_dark_url: resolvedLogoDarkUrl,
+                    favicon_url: resolvedFaviconUrl,
+                    og_image_url: resolvedOgImageUrl,
+                    footer_qr_1_url: resolvedFooterQr1Url,
+                    footer_qr_2_url: resolvedFooterQr2Url,
+                  }
+                : undefined,
+            }
+          : null,
+      ),
+    [
+      hasResolvedMeta,
+      hasResolvedAssets,
+      resolvedBrandName,
+      resolvedLogoLightUrl,
+      resolvedLogoDarkUrl,
+      resolvedFaviconUrl,
+      resolvedOgImageUrl,
+      resolvedFooterQr1Url,
+      resolvedFooterQr2Url,
+    ],
   );
 
   return (
