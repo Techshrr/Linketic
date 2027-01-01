@@ -258,7 +258,7 @@ func TestP1_6_ApproveDraftActivatesAndPausedStaysPausedAT034(t *testing.T) {
 
 	origSusActID := id.NewV7()
 	otherRevID := id.NewV7()
-	if _, err := pool.Exec(ctx, `INSERT INTO staff (id, sso_subject, role, active, display_name) VALUES ($1, $2, 'review', true, '初审员工')`, otherRevID, "p16-rev2-"+sfx); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO staff (id, sso_subject, role, active, display_name) VALUES ($1, $2, 'review', true, '初审员工')`, otherRevID, "p16-rev3-"+sfx); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {

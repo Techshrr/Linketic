@@ -40,6 +40,7 @@ function createFakeDockerAppRoot(dir, expectedSchema, version) {
     write(`db/postgres/${String(i).padStart(3, "0")}_m.sql`, "-- +goose Up\nSELECT 1;\n");
   }
   write("db/clickhouse/001_analytics.sql", "CREATE TABLE analytics_events (x UInt8) ENGINE=Memory;");
+  write("db/clickhouse/002_analytics_status_geo.sql", "CREATE TABLE analytics_status_geo (x UInt8) ENGINE=Memory;");
   write("product/mail/catalog.json", "{}");
   write("product/mail/layout.html", "<html></html>");
   write("product/mail/layout.txt", "mail");

@@ -2347,14 +2347,20 @@ export function BillingPage() {
                 </div>
               ) : null}
 
-              {invoices.length === 0 ? (
-                <div className="border-t border-[var(--line)] py-10">
-                  <EmptyState
-                    kind="empty"
-                    title="暂无账单记录"
-                    description="完成套餐订阅、续费或余额充值后，账单与电子收据将展示在此处。"
-                  />
-                </div>
+              {invoicesQuery.isError ? null : invoices.length === 0 ? (
+                invoicesQuery.isLoading || invoicesQuery.isFetching ? (
+                  <div className="border-t border-[var(--line)] py-10 text-center text-xs text-[var(--muted)]" role="status">
+                    正在加载账单记录…
+                  </div>
+                ) : (
+                  <div className="border-t border-[var(--line)] py-10">
+                    <EmptyState
+                      kind="empty"
+                      title="暂无账单记录"
+                      description="完成套餐订阅、续费或余额充值后，账单与电子收据将展示在此处。"
+                    />
+                  </div>
+                )
               ) : (
                 <div className="dash-table-frame">
                   <table className="dash-table" style={{ minWidth: 880 }}>

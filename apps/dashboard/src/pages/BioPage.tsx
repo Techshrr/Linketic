@@ -927,7 +927,11 @@ export function BioPage() {
             <EmptyState
               kind="empty"
               title="还没有个人主页"
-              description="点击上方「新建主页」按钮，创建草稿与发布分离的个人主页。"
+              description={
+                canWrite
+                  ? "点击上方「新建主页」按钮，创建草稿与发布分离的个人主页。"
+                  : "当前空间角色为只读，暂无可查看的个人主页；请联系空间所有者或管理员创建。"
+              }
             />
           </div>
         ) : (

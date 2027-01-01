@@ -522,19 +522,17 @@ export function OverviewPage() {
         ) : null}
 
         {/* 连体 KPI 指标条（2 组 × 4 列） */}
-        <section className="space-y-4" aria-label="核心运营指标">
-          {overviewQuery.isLoading ? (
-            <div className="space-y-4">
-              <KpiStripSkeleton cols={4} />
-              <KpiStripSkeleton cols={4} />
-            </div>
-          ) : (
-            <>
-              {renderKpiRow(primaryKpis, "规模与资产指标")}
-              {renderKpiRow(opsKpis, "工单、风控与交易指标")}
-            </>
-          )}
-        </section>
+        {overviewQuery.isLoading ? (
+          <section className="space-y-4" aria-label="核心运营指标">
+            <KpiStripSkeleton cols={4} />
+            <KpiStripSkeleton cols={4} />
+          </section>
+        ) : !overviewQuery.isError && summary ? (
+          <section className="space-y-4" aria-label="核心运营指标">
+            {renderKpiRow(primaryKpis, "规模与资产指标")}
+            {renderKpiRow(opsKpis, "工单、风控与交易指标")}
+          </section>
+        ) : null}
 
         {/* 左右等高均衡：待办工单 + 最新安全审计动态（开放式双栏，零冗余套盒） */}
         <section className="adm-section-divider grid grid-cols-1 items-start gap-8 lg:grid-cols-2 lg:gap-10">
@@ -557,6 +555,11 @@ export function OverviewPage() {
               {overviewQuery.isLoading ? (
                 <div className="py-4">
                   <ListSkeleton rows={4} showAvatar={false} />
+                </div>
+              ) : overviewQuery.isError ? (
+                <div className="flex flex-1 flex-col items-center justify-center gap-1.5 border-b border-[var(--line)] px-4 py-12 text-center">
+                  <p className="text-sm font-medium text-[var(--fg)]">工单摘要暂不可用</p>
+                  <p className="text-xs text-[var(--muted)]">总览数据加载失败，请点击上方「重新加载」重试。</p>
                 </div>
               ) : recentTickets.length === 0 ? (
                 <div className="flex flex-1 flex-col items-center justify-center gap-1.5 border-b border-[var(--line)] px-4 py-12 text-center">
@@ -595,7 +598,9 @@ export function OverviewPage() {
             </div>
             <div className="mt-auto flex items-center justify-between pt-2.5 text-xs text-[var(--muted)]">
               <span className="lk-tabular">
-                当前待办 {(kpis ? kpis.tickets_open + kpis.tickets_pending_approval : 0).toLocaleString("zh-CN")} 项
+                {overviewQuery.isError
+                  ? "总览暂未加载"
+                  : `当前待办 ${(kpis ? kpis.tickets_open + kpis.tickets_pending_approval : 0).toLocaleString("zh-CN")} 项`}
               </span>
               <Link to="/tickets" className="font-medium text-[var(--fg)] no-underline hover:text-[var(--brand)]">
                 进入工单队列
@@ -622,6 +627,11 @@ export function OverviewPage() {
               {overviewQuery.isLoading ? (
                 <div className="py-4">
                   <ListSkeleton rows={5} showAvatar={false} />
+                </div>
+              ) : overviewQuery.isError ? (
+                <div className="flex flex-1 flex-col items-center justify-center gap-1.5 border-b border-[var(--line)] px-4 py-12 text-center">
+                  <p className="text-sm font-medium text-[var(--fg)]">审计摘要暂不可用</p>
+                  <p className="text-xs text-[var(--muted)]">总览数据加载失败，请点击上方「重新加载」重试。</p>
                 </div>
               ) : recentAudit.length === 0 ? (
                 <div className="flex flex-1 flex-col items-center justify-center gap-1.5 border-b border-[var(--line)] px-4 py-12 text-center">
@@ -653,9 +663,11 @@ export function OverviewPage() {
             </div>
             <div className="mt-auto flex items-center justify-between pt-2.5 text-xs text-[var(--muted)]">
               <span className="lk-tabular">
-                {allAuditCount > 5
-                  ? `显示最近 5 条（共返回 ${allAuditCount} 条）`
-                  : `显示最近 ${recentAudit.length} 条记录`}
+                {overviewQuery.isError
+                  ? "总览暂未加载"
+                  : allAuditCount > 5
+                    ? `显示最近 5 条（共返回 ${allAuditCount} 条）`
+                    : `显示最近 ${recentAudit.length} 条记录`}
               </span>
               <Link to="/audit" className="font-medium text-[var(--fg)] no-underline hover:text-[var(--brand)]">
                 查看完整流水
