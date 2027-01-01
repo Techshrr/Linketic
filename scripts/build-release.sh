@@ -190,6 +190,87 @@ if [[ "$INCLUDE_STATIC" -eq 1 && "$(uname -s)" == "Linux" ]]; then
   HOST_ARCH="$(uname -m)"
   if [[ "$HOST_ARCH" == "x86_64" || "$HOST_ARCH" == "amd64" ]]; then
     "$STAGE/bin/linketic-cli" release-gate --root "$STAGE" --mode installable
+    if [[ "${SKIP_RENDER_SITE_SMOKE:-0}" != "1" ]]; then
+      RS_WORK="$(mktemp -d /tmp/lk-build-rs-XXXXXX)"
+      trap 'rm -rf "$RS_WORK"' EXIT
+      scan_forbidden_build() {
+        local dir="$1"; shift
+        for needle in "$@"; do
+          local hit
+          hit="$(find "$dir" -type f ! -name '.linketic-rendered.json' \
+            \( -name '*.html' -o -name '*.htm' -o -name '*.js' -o -name '*.mjs' \
+               -o -name '*.css' -o -name '*.xml' -o -name '*.txt' -o -name '*.json' \
+               -o -name '*.webmanifest' \) \
+            -exec grep -i -l -F -- "$needle" {} + 2>/dev/null | head -n 5 || true)"
+          if [[ -n "$hit" ]]; then
+            echo "错误：build-release render-site 冒烟检测到残留 '${needle}': ${hit}" >&2
+            exit 1
+          fi
+        done
+      }
+      scan_forbidden_build_common() {
+        local dir="$1"
+        scan_forbidden_build "$dir" "127.0.0.1" "localhost:" "0.0.0.0" "fixture-google" "gojet.test"
+        local hit_re hit_lh
+        hit_re="$(find "$dir" -type f ! -name '.linketic-rendered.json' \
+          \( -name '*.html' -o -name '*.htm' -o -name '*.js' -o -name '*.mjs' \
+             -o -name '*.css' -o -name '*.xml' -o -name '*.txt' -o -name '*.json' \
+             -o -name '*.webmanifest' \) \
+          -exec grep -i -l -E -- '(^|[^0-9A-Fa-f:])(::1)([^0-9A-Fa-f:]|$)|https?://[A-Za-z0-9.-]+\.test([^A-Za-z0-9_-]|$)|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.test([^A-Za-z0-9_-]|$)|\b(linketic|gojet|content|edge|cname\.edge)\.test\b' {} + 2>/dev/null | head -n 5 || true)"
+        if [[ -n "$hit_re" ]]; then
+          echo "错误：build-release render-site 冒烟检测到回环/测试域名残留: ${hit_re}" >&2
+          exit 1
+        fi
+        hit_lh="$(find "$dir" -type f ! -name '.linketic-rendered.json' ! -name 'vendor-*' \
+          \( -name '*.html' -o -name '*.htm' -o -name '*.js' -o -name '*.mjs' \
+             -o -name '*.css' -o -name '*.xml' -o -name '*.txt' -o -name '*.json' \
+             -o -name '*.webmanifest' \) \
+          -exec grep -i -l -F -- "localhost" {} + 2>/dev/null | head -n 5 || true)"
+        if [[ -n "$hit_lh" ]]; then
+          echo "错误：build-release render-site 冒烟在非 vendor 文件检测到裸 localhost: ${hit_lh}" >&2
+          exit 1
+        fi
+      }
+      cp -a "$STAGE/static/." "$RS_WORK/"
+      "$STAGE/bin/linketic-cli" render-site --static-dir "$RS_WORK" \
+        --web-origin https://www.acme-brand.cn \
+        --app-origin https://app.acme-brand.cn \
+        --api-origin https://api.acme-brand.cn \
+        --staff-origin https://admin.acme-brand.cn \
+        --short-host s.acme-brand.cn \
+        --file-host f.acme-brand.cn \
+        --saas-target cname.acme-brand.cn \
+        --brand-name AcmeBrand
+      scan_forbidden_build_common "$RS_WORK"
+      scan_forbidden_build "$RS_WORK" "linketic.com"
+      "$STAGE/bin/linketic-cli" render-site --static-dir "$RS_WORK" \
+        --web-origin https://mycorp.com.cn \
+        --app-origin https://console.mycorp.com.cn \
+        --api-origin https://api.mycorp.com.cn \
+        --staff-origin https://ops.mycorp.com.cn \
+        --short-host go.mycorp.com.cn \
+        --file-host dl.mycorp.com.cn \
+        --saas-target edge.mycorp.com.cn \
+        --brand-name MyCorp
+      scan_forbidden_build_common "$RS_WORK"
+      scan_forbidden_build "$RS_WORK" "acme-brand.cn" "AcmeBrand" "api.acme-brand.cn" "cname.acme-brand.cn" "linketic.com"
+      rm -rf "$RS_WORK"/*
+      cp -a "$STAGE/static/." "$RS_WORK/"
+      "$STAGE/bin/linketic-cli" render-site --static-dir "$RS_WORK" \
+        --web-origin https://www.linketic.com \
+        --app-origin https://app.linketic.com \
+        --api-origin https://app.linketic.com \
+        --staff-origin https://admin.linketic.com \
+        --short-host s.linketic.com \
+        --file-host f.linketic.com \
+        --saas-target cname.linketic.com \
+        --brand-name Linketic
+      scan_forbidden_build_common "$RS_WORK"
+      scan_forbidden_build "$RS_WORK" "mycorp.com.cn" "MyCorp" "acme-brand.cn" "AcmeBrand"
+      rm -rf "$RS_WORK"
+      trap - EXIT
+      echo "原生发行包无 --allow-test-hosts 三轮 render-site 冒烟通过"
+    fi
   fi
 fi
 

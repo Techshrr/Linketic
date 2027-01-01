@@ -149,7 +149,7 @@ curl -fsS http://127.0.0.1:18080/api/v1/meta
 | 服务状态 / 体检 / 版本 | `sudo /opt/linketic/ops/linketicctl status` / `doctor` / `version --json` |
 | 查看脱敏日志 | `sudo /opt/linketic/ops/linketicctl logs core-api --lines 100` |
 | 校验配置 / 重载 | `sudo /opt/linketic/ops/linketicctl config-check` / `reload` |
-| 切换域名并刷新静态站 | `sudo /opt/linketic/ops/linketicctl apply-domain --env-file /opt/linketic/.env` |
+| 切换域名并刷新静态站 | `sudo /opt/linketic/ops/linketicctl apply-domain --env-file /opt/linketic/.env`（追加 `--reload-caddy` 会先校验 5 域名非空且唯一、按 `0644` 原子写入 `/etc/caddy/sites-enabled/linketic.caddy` 并执行 `caddy validate` 与 `systemctl reload caddy`，失败自动还原原配置） |
 | 完整备份 / 校验 | `sudo /opt/linketic/ops/linketicctl backup` / `verify-backup <备份目录>` |
 | 恢复备份到新空库 | `sudo /opt/linketic/ops/linketicctl restore <备份目录> --confirm` |
 | 原子升级（先自动备份，推荐严格校验清单） | 默认安装将 `UPGRADE_HELPER_CMD=` 留空且 `UPGRADE_ALLOW_LIVE_EXEC=false`（不改 `root`、不关 `ProtectSystem=strict`、不授通用 `sudo`），后台仅开放查新、验包与模拟；从旧版过渡时**避免要求旧脚本先校验新版包**，请先完成「本机验包 → 服务器 `verify_one` → 隔离目录提取新版 `linketicctl`/`linketic-upgrade.sh` → 先备份旧脚本再覆盖安装」，再用新版执行：`sudo /opt/linketic/ops/linketicctl upgrade --package /opt/linketic-pkg/linketic-v1.6.3-linux-amd64.tar.gz --checksum-file /opt/linketic-pkg/SHA256SUMS --expected-version 1.6.3 --expected-arch linux/amd64`（纯离线须明确目标版本号高于当前版本，降级走回滚） |

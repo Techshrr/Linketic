@@ -195,6 +195,9 @@ fi
 if [[ -n "${pgpassCheckLog ? toPosix(pgpassCheckLog) : ""}" && -n "\${PGPASSFILE:-}" && -f "\${PGPASSFILE:-}" ]]; then
   printf 'PGPASSFILE=%s EXISTS=1\\n' "$PGPASSFILE" >> "${pgpassCheckLog ? toPosix(pgpassCheckLog) : "/dev/null"}"
 fi
+if [[ "$*" == *"MAX(version_id)"* ]]; then
+  echo "0"
+fi
 if [[ "$*" == *"RETURNING id"* ]]; then
   rid="$(printf '%s' "$*" | sed -nE "s/.*WHERE id='([0-9a-fA-F-]+)'.*/\\1/p")"
   if [[ -n "$rid" ]]; then

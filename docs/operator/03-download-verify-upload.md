@@ -12,7 +12,7 @@
 
 ## 1. 如何区分 Release 中的不同文件
 
-登录有权限访问本项目私有仓库的 GitHub 账号，打开 Release 页面（`v1.6.2`），你会看到以下几类文件。**严禁**把 GitHub 自动生成的 `Source code (zip)` 或 `Source code (tar.gz)` 当成安装包使用——那里面没有预编译的 Go 程序和构建好的前端页面。
+登录有权限访问本项目私有仓库的 GitHub 账号，打开 Release 页面（`v1.6.3`），你会看到以下几类文件。**严禁**把 GitHub 自动生成的 `Source code (zip)` 或 `Source code (tar.gz)` 当成安装包使用——那里面没有预编译的 Go 程序和构建好的前端页面。
 
 | 文件名（以实际 Release 为准） | 用途 | 适用路线 |
 | --- | --- | --- |

@@ -33,7 +33,8 @@ read_env_val() {
     printf '%s' "${default_val}"
     return 0
   fi
-  local raw line k val first_ch last_ch found="" has_found=0
+  local raw line k val first_ch found="" has_found=0
+  local i len ch next_ch out quote closed prev_ws
   while IFS= read -r raw || [[ -n "${raw}" ]]; do
     line="${raw%$'\r'}"
     line="${line#"${line%%[![:space:]]*}"}"
@@ -47,17 +48,57 @@ read_env_val() {
     val="${line#*=}"
     k="${k%"${k##*[![:space:]]}"}"
     [[ "${k}" == "${key}" ]] || continue
-    if [[ ${#val} -ge 2 ]]; then
+    # 对齐 Docker Compose v5：剥离前导空白、单趟引号反转义并忽略引号后尾空白/注释、剥离无引号行内 # 注释
+    val="${val#"${val%%[![:space:]]*}"}"
+    if [[ -n "${val}" ]]; then
       first_ch="${val:0:1}"
-      last_ch="${val: -1}"
-      if [[ "${first_ch}" == "'" && "${last_ch}" == "'" ]]; then
-        val="${val:1:${#val}-2}"
-      elif [[ "${first_ch}" == '"' && "${last_ch}" == '"' ]]; then
-        val="${val:1:${#val}-2}"
-        val="${val//\\\"/\"}"
-        val="${val//\\\$/\$}"
-        val="${val//\\\`/\`}"
-        val="${val//\\\\/\\}"
+      if [[ "${first_ch}" == "'" || "${first_ch}" == '"' ]]; then
+        quote="${first_ch}"
+        len="${#val}"
+        i=1
+        out=""
+        closed=0
+        while (( i < len )); do
+          ch="${val:i:1}"
+          if [[ "${quote}" == '"' && "${ch}" == "\\" ]] && (( i + 1 < len )); then
+            next_ch="${val:i+1:1}"
+            case "${next_ch}" in
+              '"') out+='"' ;;
+              '\') out+='\' ;;
+              '$') out+='$' ;;
+              '`') out+='`' ;;
+              *) out+="\\${next_ch}" ;;
+            esac
+            i=$((i + 2))
+            continue
+          fi
+          if [[ "${ch}" == "${quote}" ]]; then
+            closed=1
+            break
+          fi
+          out+="${ch}"
+          i=$((i + 1))
+        done
+        if (( closed == 1 )); then
+          val="${out}"
+        fi
+      else
+        len="${#val}"
+        out=""
+        prev_ws=0
+        for (( i = 0; i < len; i++ )); do
+          ch="${val:i:1}"
+          if [[ "${ch}" == "#" && ( "${i}" == "0" || "${prev_ws}" == "1" ) ]]; then
+            break
+          fi
+          out+="${ch}"
+          if [[ "${ch}" == " " || "${ch}" == $'\t' ]]; then
+            prev_ws=1
+          else
+            prev_ws=0
+          fi
+        done
+        val="${out%"${out##*[![:space:]]}"}"
       fi
     fi
     found="${val}"
@@ -72,7 +113,7 @@ read_env_val() {
 
 warn_env_dollar_interpolation() {
   [[ -f "${ENV_FILE}" && -r "${ENV_FILE}" ]] || return 0
-  local raw line k val inner stripped
+  local raw line k val first_ch i len ch next_ch inner has_unescaped prev_ws stripped_unq closed
   while IFS= read -r raw || [[ -n "${raw}" ]]; do
     line="${raw%$'\r'}"
     line="${line#"${line%%[![:space:]]*}"}"
@@ -85,12 +126,87 @@ warn_env_dollar_interpolation() {
     k="${line%%=*}"
     val="${line#*=}"
     k="${k%"${k##*[![:space:]]}"}"
-    if [[ ${#val} -ge 2 && "${val:0:1}" == '"' && "${val: -1}" == '"' ]]; then
-      inner="${val:1:${#val}-2}"
-      stripped="${inner//\$\$/}"
-      stripped="${stripped//\\\$/}"
-      if [[ "${stripped}" == *\$* ]]; then
-        warn "${ENV_FILE} 中配置项 ${k} 使用了双引号且包含未转义的 \$；Docker Compose v5 会对其做环境变量插值导致值被静默截断，建议改用单引号包裹或将 \$ 写成 \$\$（未回显配置值）"
+    val="${val#"${val%%[![:space:]]*}"}"
+    [[ -n "${val}" ]] || continue
+    first_ch="${val:0:1}"
+    has_unescaped=0
+    if [[ "${first_ch}" == "'" ]]; then
+      # 单引号在 Compose v5 中为纯字面量，不触发环境变量插值
+      continue
+    elif [[ "${first_ch}" == '"' ]]; then
+      len="${#val}"
+      i=1
+      inner=""
+      closed=0
+      while (( i < len )); do
+        ch="${val:i:1}"
+        if [[ "${ch}" == "\\" ]] && (( i + 1 < len )); then
+          next_ch="${val:i+1:1}"
+          # 先保护 \\ 与 \$（及 $$），防止 a\\$b 误判为已转义
+          if [[ "${next_ch}" == "\\" || "${next_ch}" == "$" ]]; then
+            inner+="  "
+            i=$((i + 2))
+            continue
+          fi
+          inner+="${ch}${next_ch}"
+          i=$((i + 2))
+          continue
+        fi
+        if [[ "${ch}" == '"' ]]; then
+          closed=1
+          break
+        fi
+        inner+="${ch}"
+        i=$((i + 1))
+      done
+      if (( closed == 1 )); then
+        len="${#inner}"
+        for (( i = 0; i < len; i++ )); do
+          ch="${inner:i:1}"
+          if [[ "${ch}" == "$" ]]; then
+            if (( i + 1 < len )) && [[ "${inner:i+1:1}" == "$" ]]; then
+              i=$((i + 1))
+              continue
+            fi
+            has_unescaped=1
+            break
+          fi
+        done
+        if (( has_unescaped == 1 )); then
+          warn "${ENV_FILE} 中配置项 ${k} 使用了双引号且包含未转义的 \$（含 \\\\\$ 场景）；Docker Compose v5 会对其做环境变量插值导致值被静默截断，建议改用单引号包裹或将 \$ 写成 \$\$（未回显配置值）"
+        fi
+      fi
+    else
+      # 无引号值：先剥离行内 # 注释，再单趟扫描（Compose v5 中无引号仅 $$ 为字面 $，\$ 与 \\$ 同样会被插值截断）
+      len="${#val}"
+      stripped_unq=""
+      prev_ws=0
+      for (( i = 0; i < len; i++ )); do
+        ch="${val:i:1}"
+        if [[ "${ch}" == "#" && ( "${i}" == "0" || "${prev_ws}" == "1" ) ]]; then
+          break
+        fi
+        stripped_unq+="${ch}"
+        if [[ "${ch}" == " " || "${ch}" == $'\t' ]]; then
+          prev_ws=1
+        else
+          prev_ws=0
+        fi
+      done
+      len="${#stripped_unq}"
+      for (( i = 0; i < len; i++ )); do
+        ch="${stripped_unq:i:1}"
+        if [[ "${ch}" == "$" ]]; then
+          if (( i + 1 < len )) && [[ "${stripped_unq:i+1:1}" == "$" ]]; then
+            i=$((i + 1))
+            continue
+          fi
+          has_unescaped=1
+          break
+        fi
+      done
+      if (( has_unescaped == 1 )); then
+        warn "${ENV_FILE} 中配置项 ${k} 为无引号值且包含未转义的 \$（Compose v5 中无引号下 \\\$ 与 \\\\\$ 同样会触发插值截断），建议改用单引号包裹或将 \$ 写成 \$\$（未回显配置值）"
       fi
     fi
   done < "${ENV_FILE}"
@@ -279,11 +395,17 @@ update_env_key() {
   mkdir -p "${env_dir}"
   tmp_env="$(mktemp "${env_dir}/.env.update.XXXXXX")"
   if [[ -f "${ENV_FILE}" ]]; then
-    awk -v k="${key}" -v v="${val}" '
-      BEGIN { updated = 0 }
-      $0 ~ ("^" k "=") {
+    LK_K="${key}" LK_V="${val}" awk '
+      BEGIN {
+        k = ENVIRON["LK_K"]
+        v = ENVIRON["LK_V"]
+        prefix = k "="
+        plen = length(prefix)
+        updated = 0
+      }
+      substr($0, 1, plen) == prefix {
         if (!updated) {
-          print k "=" v
+          print prefix v
           updated = 1
         }
         next
@@ -291,7 +413,7 @@ update_env_key() {
       { print }
       END {
         if (!updated) {
-          print k "=" v
+          print prefix v
         }
       }
     ' "${ENV_FILE}" > "${tmp_env}"
@@ -677,12 +799,27 @@ resolve_effective_db_target() {
 
 extract_host() {
   local raw="${1:-}"
+  raw="${raw%$'\r'}"
+  raw="${raw#"${raw%%[![:space:]]*}"}"
+  raw="${raw%"${raw##*[![:space:]]}"}"
+  raw="$(printf '%s' "${raw}" | tr '[:upper:]' '[:lower:]')"
   raw="${raw#http://}"
   raw="${raw#https://}"
   raw="${raw%%/*}"
   raw="${raw%%\?*}"
   raw="${raw%%#*}"
-  raw="${raw%%:*}"
+  if [[ "${raw}" == *@* ]]; then
+    raw="${raw##*@}"
+  fi
+  if [[ "${raw}" == \[*\]* ]]; then
+    raw="${raw#\[}"
+    raw="${raw%%\]*}"
+  else
+    raw="${raw%%:*}"
+  fi
+  while [[ "${raw}" == *. ]]; do
+    raw="${raw%.}"
+  done
   printf '%s' "${raw}"
 }
 
@@ -1330,8 +1467,18 @@ EOF
 
 _redact_sensitive_output() {
   sed -E \
-    -e 's#((postgres(ql)?|redis(s)?|clickhouse|https?)://[^:/[:space:]@]*:)[^@[:space:]/]+@#\1***REDACTED***@#gi' \
-    -e 's#(Bearer[[:space:]]+)[A-Za-z0-9._-]+#\1***REDACTED***#gi' \
+    -e 's#((postgres(ql)?|redis(s)?|clickhouse|https?)://[^:/[:space:]@]*:)[^[:space:]/'"'"'"?,;}]+@#\1***REDACTED***@#gi' \
+    -e 's#(Authorization:[[:space:]]*(Basic|Bearer|Token)[[:space:]]+)[^[:space:]"'"'"',;}]+#\1***REDACTED***#gi' \
+    -e 's#(Bearer[[:space:]]+)[A-Za-z0-9._~+/=-]+#\1***REDACTED***#gi' \
+    -e 's#("(Set-)?Cookie"[[:space:]]*:[[:space:]]*")([^"\\]|\\.)*(")#\1***REDACTED***\4#gi' \
+    -e 's#((Set-)?Cookie:[[:space:]]*)[^"}]+#\1***REDACTED***#gi' \
+    -e 's#(sk_(live|test)_[A-Za-z0-9]+)#sk_\2_***REDACTED***#g' \
+    -e 's#(whsec_[A-Za-z0-9]+)#whsec_***REDACTED***#g' \
+    -e 's#(AKIA[0-9A-Z]{16})#AKIA***REDACTED***#g' \
+    -e 's#(X-Amz-(Signature|Credential|Security-Token)=)[^[:space:]&;"'"'"',}]+#\1***REDACTED***#gi' \
+    -e 's#("[A-Za-z0-9_-]*(PASSWORD|PASS|PWD|SECRET|TOKEN|KEY|COOKIE|CREDENTIAL)[A-Za-z0-9_-]*"[[:space:]]*:[[:space:]]*")([^"\\]|\\.)*(")#\1***REDACTED***\4#gi' \
+    -e 's#([A-Za-z0-9_]*(PASSWORD|PASS|PWD|SECRET|TOKEN|KEY|CREDENTIAL)[[:space:]]*[=:][[:space:]]*")([^"\\]|\\.)*(")#\1***REDACTED***\4#gi' \
+    -e 's#([A-Za-z0-9_]*(PASSWORD|PASS|PWD|SECRET|TOKEN|KEY|CREDENTIAL)[[:space:]]*[=:][[:space:]]*'"'"')([^'"'"'\\]|\\.)*('"'"')#\1***REDACTED***\4#gi' \
     -e 's#((POSTGRES_PASSWORD|REDIS_PASSWORD|CLICKHOUSE_PASSWORD|MINIO_ROOT_PASSWORD|SESSION_SECRET|FIELD_ENCRYPTION_KEY|ANALYTICS_DAILY_KEY|S3_SECRET_ACCESS_KEY|STRIPE_SECRET_KEY)[=:][[:space:]]*)[^[:space:]",}]+#\1***REDACTED***#g' \
     -e 's#([A-Za-z0-9_]*(PASSWORD|PASS|PWD|SECRET|TOKEN|KEY)[[:space:]]*[=:][[:space:]]*)[^[:space:]&;",}]+#\1***REDACTED***#gi'
 }
@@ -1346,6 +1493,31 @@ _dump_init_failure_logs() {
   else
     printf '[docker-ctl][ERROR] 未获取到 init 容器日志输出\n' >&2
   fi
+}
+
+_dump_unhealthy_container_logs() {
+  local ps_out=""
+  ps_out="$(dc ps -a 2>&1 || true)"
+  if [[ -n "${ps_out}" ]]; then
+    printf '[docker-ctl][ERROR] === 当前容器状态摘要 ===\n' >&2
+    printf '%s\n' "${ps_out}" | _redact_sensitive_output >&2
+    printf '[docker-ctl][ERROR] === 容器状态摘要结束 ===\n' >&2
+  fi
+  local svc cid state logs
+  for svc in postgres redis clickhouse minio core-api edge-router worker analytics-worker gateway; do
+    cid="$(dc ps -a -q "${svc}" 2>/dev/null | head -n1 || true)"
+    [[ -n "${cid}" ]] || continue
+    state="$(docker inspect --format '{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.State.ExitCode}}' "${cid}" 2>/dev/null || true)"
+    case "${state}" in
+      running\|healthy\|*|running\|none\|0|exited\|none\|0) continue ;;
+    esac
+    logs="$(dc logs --no-color --tail=40 "${svc}" 2>&1 || true)"
+    if [[ -n "${logs}" ]]; then
+      printf '[docker-ctl][ERROR] === 异常容器 %s（状态=%s）近期日志（最多 40 行，已脱敏）===\n' "${svc}" "${state:-unknown}" >&2
+      printf '%s\n' "${logs}" | _redact_sensitive_output >&2
+      printf '[docker-ctl][ERROR] === %s 日志结束 ===\n' "${svc}" >&2
+    fi
+  done
 }
 
 wait_init_ok() {
@@ -1942,10 +2114,10 @@ Linketic Docker 运维工具 (docker-ctl.sh)
                         先强校验归档与来源再恢复到内置库（需 CONFIRM_RESTORE=YES；--require-empty 要求目标库表数为 0；外接库强制拒绝并输出 0600 PGPASSFILE 步骤）
   verify-release-files --version <ver> (--dir <dir> | --bundle <f> --images <f> --checksums <f>)
                         严格核验双发布归档（bundle + images）的唯一 SHA256SUMS 条目、实测摘要与 bundle 安全（零改动运行态）
-  upgrade <新镜像标签> [--external-backup <已核验备份文件>] [--sha256 <64位hex>] [--allow-source <host:port>]
-                        先备份（或强校验外部备份与来源），再切换镜像、等待 init 与健康/版本校验
-  upgrade-local --version <ver> (--dir <dir> | --bundle <f> --images <f> --checksums <f>) [--external-backup <dump>] [--sha256 <hex>] [--allow-source <host:port>]
-                        离线发布包全流程升级：先双文件严格校验，再备份 .env 与 DB、安全同步受管文件、加载镜像、校验版本并平滑切换
+  upgrade <新镜像标签> [--external-backup <已核验备份文件>] [--sha256 <64位hex>] [--allow-source <host:port>] [--skip-schema-check]
+                        先预检 Schema 防降级再备份（或强校验外部备份与来源），随后切换镜像、等待 init 与健康/版本校验
+  upgrade-local --version <ver> (--dir <dir> | --bundle <f> --images <f> --checksums <f>) [--external-backup <dump>] [--sha256 <hex>] [--allow-source <host:port>] [--skip-schema-check]
+                        离线发布包全流程升级：先双文件严格校验，再备份 .env 与 DB、安全同步受管文件、加载镜像、校验版本与 Schema 防降级并平滑切换
   rollback <旧镜像标签> 先做镜像与 DB Schema 有方向兼容性前置检查（仅同版或 v10->v9），再回切并等待严格健康与版本校验（不删卷）
   release-gate          执行发布门禁校验（区分工程可安装/测试服可用/生产开放）
 
@@ -2017,6 +2189,9 @@ cmd_init_env() {
   domain="${domain#www.}"
   gateway_mode="$(printf '%s' "${gateway_mode}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
   [[ -n "${domain}" && "${domain}" == *.* && "${domain}" != *".."* && "${domain}" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || die "域名格式无效：${domain}（示例：example.com）"
+  if [[ "${domain}" == "localhost" || "${domain}" == *.localhost || "${domain}" == "0.0.0.0" || "${domain}" =~ ^[0-9]+(\.[0-9]+){3}$ ]]; then
+    die "主域名不可使用 localhost 或纯 IP 地址：${domain}（请传入真实公网域名，示例：example.com）"
+  fi
   [[ "${region}" == "global" || "${region}" == "cn" ]] || die "不支持的 --region=${region}（仅允许 global 或 cn）"
   [[ "${gateway_mode}" == "internal" || "${gateway_mode}" == "tls" ]] || die "不支持的 --gateway=${gateway_mode}（仅允许 internal 或 tls）"
   if [[ "${gateway_mode}" == "tls" && ! -f "${SCRIPT_DIR}/docker-compose.gateway.yml" ]]; then
@@ -2217,6 +2392,7 @@ cmd_up() {
   info "正在启动 Linketic 服务（网关模式=${EFFECTIVE_GATEWAY_MODE}）..."
   if ! dc up -d --remove-orphans; then
     _dump_init_failure_logs
+    _dump_unhealthy_container_logs
     if [[ -n "${env_bak}" ]]; then
       restore_env_backup "${env_bak}"
       die "启动服务失败（dc up -d），已自动还原 ${ENV_FILE}（避免配置与运行态分离）"
@@ -3057,7 +3233,7 @@ _cmd_upgrade_apply() {
     if (( restore_on_ready_fail == 1 )); then
       _print_local_recovery_hint "${prev_image}" "${env_parent_bak}" "${db_backup_ref}"
     else
-      printf '[docker-ctl][ERROR] 如需继续排查或显式回退历史镜像，可执行：./docker-ctl.sh rollback %s\n' "${prev_image}" >&2
+      printf '[docker-ctl][ERROR] 提示：若新镜像尚未引入更高 Schema，通常无需执行 rollback，可直接运行 docker compose up -d --no-deps core-api edge-router worker analytics-worker gateway 使容器对齐还原后的 %s；若 init 已完成更高 Schema 迁移或需切回其他历史镜像，请先核对兼容窗口后再执行：./docker-ctl.sh rollback %s\n' "${ENV_FILE}" "${prev_image}" >&2
     fi
     exit 1
   fi
@@ -3068,9 +3244,25 @@ _cmd_upgrade_apply() {
 
 _check_upgrade_schema_not_downgrade() {
   local new_image="${1:-}"
+  local skip_check="${2:-0}"
+  local fail_mode="${3:-die}"
+  _schema_chk_fail() {
+    if [[ "${fail_mode}" == "return" ]]; then
+      printf '[docker-ctl][ERROR] %s\n' "$*" >&2
+      return 1
+    fi
+    die "$*"
+  }
+  if [[ "${skip_check}" == "1" || "${SKIP_SCHEMA_CHECK:-0}" == "1" ]]; then
+    warn "已显式启用 --skip-schema-check，跳过升级前 Schema 降级检查（仅限应急使用）"
+    return 0
+  fi
   [[ -n "${new_image}" ]] || return 0
   command -v docker >/dev/null 2>&1 || return 0
-  docker image inspect "${new_image}" >/dev/null 2>&1 || return 0
+  if ! docker image inspect "${new_image}" >/dev/null 2>&1; then
+    warn "本地尚无目标镜像 ${new_image}，无法在备份前预检镜像 Schema（待镜像就绪后可再次核验）"
+    return 0
+  fi
 
   local ver_out="" img_schema=""
   ver_out="$(MSYS_NO_PATHCONV=1 docker run --rm "${new_image}" cli version 2>/dev/null || true)"
@@ -3078,35 +3270,62 @@ _check_upgrade_schema_not_downgrade() {
   [[ "${img_schema}" =~ ^[1-9][0-9]*$ ]] || return 0
 
   if ! try_resolve_env_db_target; then
-    return 0
+    _schema_chk_fail "拒绝升级：无法解析当前数据库目标以执行 Schema 防降级检查（${ENV_DB_ERR:-未知错误}）；如确认应急跳过请显式传 --skip-schema-check"
+    return 1
   fi
   local cur_schema_raw="" q_rc=0
   local query_sql="SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version WHERE is_applied = true;"
-  if [[ "${ENV_DB_MODE}" == "builtin" ]] && has_builtin_postgres_running; then
+  if [[ "${ENV_DB_MODE}" == "builtin" ]]; then
+    if ! has_builtin_postgres_running; then
+      _schema_chk_fail "拒绝升级：内置 postgres 容器未运行，无法执行 Schema 防降级检查；如确认应急跳过请显式传 --skip-schema-check"
+      return 1
+    fi
     local db_user="${POSTGRES_USER:-$(read_env_val POSTGRES_USER linketic)}"
     cur_schema_raw="$(dc exec -T postgres psql -U "${db_user}" -d "${ENV_DB_NAME}" -v ON_ERROR_STOP=1 -t -A -c "${query_sql}" 2>/dev/null)" || q_rc=$?
   elif [[ "${ENV_DB_MODE}" == "external" ]]; then
     local dsn="$(read_env_val POSTGRES_MIGRATE_DSN)"
     [[ -n "${dsn}" ]] || dsn="$(read_env_val POSTGRES_DSN)"
-    if setup_pg_env_from_dsn "${dsn}"; then
-      if command -v psql >/dev/null 2>&1; then
-        cur_schema_raw="$(psql -w -v ON_ERROR_STOP=1 -t -A -c "${query_sql}" 2>/dev/null)" || q_rc=$?
-      fi
-      cleanup_temp_pgpass
+    if ! setup_pg_env_from_dsn "${dsn}"; then
+      _schema_chk_fail "拒绝升级：无法解析外接数据库连接串以执行 Schema 防降级检查（已脱敏）；如确认应急跳过请显式传 --skip-schema-check"
+      return 1
     fi
+    if command -v psql >/dev/null 2>&1; then
+      cur_schema_raw="$(psql -w -v ON_ERROR_STOP=1 -t -A -c "${query_sql}" 2>/dev/null)" || q_rc=$?
+    elif command -v docker >/dev/null 2>&1; then
+      local pgpass_mount="${TEMP_PGPASS}"
+      if command -v cygpath >/dev/null 2>&1; then
+        pgpass_mount="$(cygpath -m "${TEMP_PGPASS}")"
+      fi
+      cur_schema_raw="$(MSYS_NO_PATHCONV=1 docker run --rm --network "${DOCKER_BACKUP_NETWORK:-host}" \
+        -v "${pgpass_mount}:/tmp/pgpass.ro:ro" \
+        -e "PGHOST=${PGHOST}" -e "PGPORT=${PGPORT}" -e "PGUSER=${PGUSER}" -e "PGDATABASE=${PGDATABASE}" \
+        -e "PGPASSFILE=/tmp/pgpass" ${PGSSLMODE:+-e "PGSSLMODE=${PGSSLMODE}"} \
+        "${PG_TOOL_IMAGE}" sh -eu -c 'umask 077; cp /tmp/pgpass.ro /tmp/pgpass; chmod 0600 /tmp/pgpass; exec psql -w -v ON_ERROR_STOP=1 -t -A -c "$1"' sh "${query_sql}" 2>/dev/null)" || q_rc=$?
+    else
+      cleanup_temp_pgpass
+      _schema_chk_fail "拒绝升级：缺少 psql 与 docker，无法查询外接库 goose_db_version 执行防降级检查；如确认应急跳过请显式传 --skip-schema-check"
+      return 1
+    fi
+    cleanup_temp_pgpass
   else
-    return 0
+    _schema_chk_fail "拒绝升级：未知数据库模式（${ENV_DB_MODE:-empty}），无法执行 Schema 防降级检查；如确认应急跳过请显式传 --skip-schema-check"
+    return 1
   fi
 
   local cur_schema
   cur_schema="$(printf '%s' "${cur_schema_raw}" | tr -d '[:space:]')"
-  if (( q_rc == 0 )) && [[ "${cur_schema}" =~ ^[1-9][0-9]*$ ]] && (( 10#${img_schema} < 10#${cur_schema} )); then
-    die "拒绝升级：检测到 Schema 降级！当前数据库 goose_db_version=v${cur_schema}，目标镜像 ${new_image} 期望 Schema=v${img_schema}。如需回退请改用 ./docker-ctl.sh rollback ${new_image}"
+  if (( q_rc != 0 )) || ! [[ "${cur_schema}" =~ ^[0-9]+$ ]]; then
+    _schema_chk_fail "拒绝升级：查询当前数据库 goose_db_version 失败或返回值无效（target=${ENV_DB_HOST}:${ENV_DB_PORT}/${ENV_DB_NAME}，exit=${q_rc}），已按 fail-closed 原则中止；请排查数据库连通性或应急时显式传 --skip-schema-check"
+    return 1
+  fi
+  if [[ "${cur_schema}" =~ ^[1-9][0-9]*$ ]] && (( 10#${img_schema} < 10#${cur_schema} )); then
+    _schema_chk_fail "拒绝升级：检测到 Schema 降级！当前数据库 goose_db_version=v${cur_schema}，目标镜像 ${new_image} 期望 Schema=v${img_schema}。如需回退请改用 ./docker-ctl.sh rollback ${new_image}"
+    return 1
   fi
 }
 
 cmd_upgrade() {
-  local new_image="" external_backup="" expected_sha="" allow_source=""
+  local new_image="" external_backup="" expected_sha="" allow_source="" skip_schema_check=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --external-backup)
@@ -3124,7 +3343,8 @@ cmd_upgrade() {
         allow_source="${1#*=}"
         [[ -n "${allow_source}" ]] || die "--allow-source 需要指定合法的 <host:port> 或 IPv6 <[host]:port>"
         shift ;;
-      -*) die "未知 upgrade 参数：$1（用法：./docker-ctl.sh upgrade <新镜像标签> [--external-backup <已核验备份文件>] [--sha256 <64位hex>] [--allow-source <host:port>]）" ;;
+      --skip-schema-check) skip_schema_check=1; shift ;;
+      -*) die "未知 upgrade 参数：$1（用法：./docker-ctl.sh upgrade <新镜像标签> [--external-backup <已核验备份文件>] [--sha256 <64位hex>] [--allow-source <host:port>] [--skip-schema-check]）" ;;
       *)
         if [[ -z "${new_image}" ]]; then
           new_image="$1"; shift
@@ -3141,6 +3361,9 @@ cmd_upgrade() {
   local prev_image env_bak
   prev_image="$(read_env_val LINKETIC_IMAGE)"
 
+  # 备份前先做 Schema 防降级预检（避免降级包或异常库浪费一次备份）
+  _check_upgrade_schema_not_downgrade "${new_image}" "${skip_schema_check}"
+
   if [[ -n "${external_backup}" ]]; then
     info "强校验外部数据库备份归档：${external_backup}..."
     verify_backup_artifact "${external_backup}" "upgrade" "${expected_sha}" "${allow_source}"
@@ -3149,14 +3372,13 @@ cmd_upgrade() {
     cmd_backup
   fi
 
-  _check_upgrade_schema_not_downgrade "${new_image}"
   env_bak="$(create_env_backup "upgrade")"
   _cmd_upgrade_apply "${new_image}" "${prev_image}" "${env_bak}" "0"
 }
 
 cmd_upgrade_local() {
   local raw_ver="" rel_dir="" bundle_arg="" images_arg="" checksums_arg=""
-  local external_backup="" expected_sha="" allow_source=""
+  local external_backup="" expected_sha="" allow_source="" skip_schema_check=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --version)
@@ -3194,7 +3416,8 @@ cmd_upgrade_local() {
         allow_source="${1#*=}"
         [[ -n "${allow_source}" ]] || die "--allow-source 需要指定合法的 <host:port> 或 IPv6 <[host]:port>"
         shift ;;
-      *) die "未知 upgrade-local 参数：$1（用法：./docker-ctl.sh upgrade-local --version <ver> (--dir <dir> | --bundle <f> --images <f> --checksums <f>) [--external-backup <dump>] [--sha256 <hex>] [--allow-source <host:port>]）" ;;
+      --skip-schema-check) skip_schema_check=1; shift ;;
+      *) die "未知 upgrade-local 参数：$1（用法：./docker-ctl.sh upgrade-local --version <ver> (--dir <dir> | --bundle <f> --images <f> --checksums <f>) [--external-backup <dump>] [--sha256 <hex>] [--allow-source <host:port>] [--skip-schema-check]）" ;;
     esac
   done
 
@@ -3297,6 +3520,15 @@ cmd_upgrade_local() {
     die "目标镜像 ${new_image} 版本核验失败（expected=${norm_ver}，actual=${parsed_ver:-empty}），已还原原受管文件与 .env"
   fi
   info "镜像加载与版本核验通过：${new_image}（version=${parsed_ver}）"
+
+  # 6.5 镜像加载后执行 Schema 防降级检查（失败时还原受管文件与 .env 并中止切换）
+  if ! _check_upgrade_schema_not_downgrade "${new_image}" "${skip_schema_check}" "return"; then
+    _restore_managed_files "${MANAGED_BAK_TMP}"
+    restore_env_backup "${env_bak}"
+    _print_local_recovery_hint "${prev_image}" "${env_parent_bak}" "${db_backup_ref}"
+    cleanup_local_upgrade_temps
+    exit 1
+  fi
 
   # 7. 复用升级切换阶段（仅释放解压临时目录，保留 MANAGED_BAK_TMP 至 _cmd_upgrade_apply 结束，失败时同步还原受管文件与 .env）
   if [[ -n "${LOCAL_EXTRACT_TMP:-}" && -d "${LOCAL_EXTRACT_TMP}" ]]; then

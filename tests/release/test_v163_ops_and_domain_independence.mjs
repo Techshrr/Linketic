@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -389,6 +390,12 @@ test("docker-compose.base.yml: 恢复非敏感安全默认值且 gateway 不继�
     assert.equal(apiEnv.ALLOW_EXTERNAL_PUBLISH, "false");
     assert.equal(apiEnv.ALLOW_PAID_CHECKOUT, "false");
     assert.equal(apiEnv.UPGRADE_ALLOW_LIVE_EXEC, "false");
+    assert.equal(apiEnv.MAIL_MODE, "smtp");
+    assert.equal(apiEnv.AUTH_MODE, "live");
+    assert.equal(apiEnv.THREAT_MODE, "webrisk");
+    assert.equal(apiEnv.FILESCAN_MODE, "clamav");
+    assert.equal(apiEnv.BILLING_MODE, "stripe");
+    assert.equal(apiEnv.DOMAIN_MODE, "caddy");
 
     const gwEnv = cfg.services.gateway.environment || {};
     assert.equal(gwEnv.WEB_ORIGIN, "https://www.legacy.example");
@@ -703,6 +710,690 @@ exit 0
     );
     assert.notEqual(res.status, 0);
     assert.match(res.stderr, /schema 降级包/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("r2 docker-ctl.sh: _redact_sensitive_output 全场景脱敏（JSON/引号空格/含@DSN/Header/Cookie/Stripe/AWS）", () => {
+  const bashBin = findBash();
+  assert.ok(bashBin, "需要可用 POSIX bash");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lk-v163-r2-redact-"));
+  try {
+    const srcCtl = makeSourceableDockerCtl(tmp);
+    const sample = [
+      '{"password": "CANARY_JSON_PW", "token": "CANARY_JSON_TOK", "POSTGRES_PASSWORD":"CANARY_JP_PW"}',
+      'password="My SECRET_WORD 123"',
+      "password='Single SECRET 456'",
+      "dsn=postgres://u:CANARY_P1@P2@db:5432/lk",
+      "Authorization: Basic CANARY_BASIC_AUTH",
+      "Authorization: Bearer CANARY_BEARER_AUTH",
+      "Authorization: Token CANARY_TOKEN_AUTH",
+      "Cookie: __Host-lk=CANARY_COOKIE_VAL",
+      "Set-Cookie: __Host-lk=CANARY_SETCOOKIE_VAL; HttpOnly; Secure",
+      '{"Set-Cookie":"__Host-lk=CANARY_JSON_COOKIE"}',
+      "stripe=sk_live_CANARY1234567890 test=sk_test_CANARY9876543210 wh=whsec_CANARYWHSEC",
+      "aws=AKIAIOSFODNN7EXAMPLE",
+      "url=https://s3.example/obj?X-Amz-Credential=CANARY_CRED&X-Amz-Signature=CANARY_SIG&X-Amz-Security-Token=CANARY_STS",
+    ].join("\n") + "\n";
+
+    const canaries = [
+      "CANARY_JSON_PW",
+      "CANARY_JSON_TOK",
+      "CANARY_JP_PW",
+      "My SECRET_WORD 123",
+      "Single SECRET 456",
+      "CANARY_P1@P2",
+      "@P2",
+      "CANARY_BASIC_AUTH",
+      "CANARY_BEARER_AUTH",
+      "CANARY_TOKEN_AUTH",
+      "CANARY_COOKIE_VAL",
+      "CANARY_SETCOOKIE_VAL",
+      "CANARY_JSON_COOKIE",
+      "CANARY1234567890",
+      "CANARY9876543210",
+      "CANARYWHSEC",
+      "AKIAIOSFODNN7EXAMPLE",
+      "CANARY_CRED",
+      "CANARY_SIG",
+      "CANARY_STS",
+    ];
+
+    const res = spawnSync(
+      bashBin,
+      ["--noprofile", "--norc", "-c", `set -euo pipefail; source "${toPosix(srcCtl)}"; _redact_sensitive_output`],
+      { input: sample, env: { PATH: gitBashPath(bashBin), BASH_ENV: "" }, encoding: "utf8" },
+    );
+    assert.equal(res.status, 0, res.stderr);
+    for (const c of canaries) {
+      assert.equal(res.stdout.includes(c), false, `脱敏后仍泄露敏感值: ${c}\n输出:\n${res.stdout}`);
+    }
+    assert.match(res.stdout, /@db:5432\/lk/, "DSN 主机端口信息应保留");
+    assert.match(res.stdout, /\*\*\*REDACTED\*\*\*/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("r2 docker-ctl.sh: read_env_val 与 warn_env_dollar_interpolation 对齐 Compose v5", () => {
+  const bashBin = findBash();
+  assert.ok(bashBin, "需要可用 POSIX bash");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lk-v163-r2-env-"));
+  try {
+    const srcCtl = makeSourceableDockerCtl(tmp);
+    const envFile = path.join(tmp, ".env");
+    fs.writeFileSync(
+      envFile,
+      [
+        'SP_AFTER_Q="bar"   ',
+        'Q_INLINE_COMMENT="baz" # note',
+        "LEAD_SP=  bar",
+        "INLINE_COMMENT=internal # note",
+        "INLINE_NO_SP=abc#def",
+        "EMPTY_UNQ=   # comment",
+        'DBL_BS="a\\\\$b"',
+        'DBL_ESC="a\\$b"',
+        "UNQ_DOLLAR=pw$raw",
+        "UNQ_ESC_DOLLAR=pw\\$raw",
+        "UNQ_BS_DOLLAR=a\\\\$b",
+        "UNQ_DD=pw$$raw",
+        "SQ_DOLLAR='a$b'",
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    const res = spawnSync(
+      bashBin,
+      [
+        "--noprofile",
+        "--norc",
+        "-c",
+        [
+          "set -euo pipefail",
+          `source "${toPosix(srcCtl)}"`,
+          'printf "SP_AFTER_Q=[%s]\\n" "$(read_env_val SP_AFTER_Q)"',
+          'printf "Q_INLINE_COMMENT=[%s]\\n" "$(read_env_val Q_INLINE_COMMENT)"',
+          'printf "LEAD_SP=[%s]\\n" "$(read_env_val LEAD_SP)"',
+          'printf "INLINE_COMMENT=[%s]\\n" "$(read_env_val INLINE_COMMENT)"',
+          'printf "INLINE_NO_SP=[%s]\\n" "$(read_env_val INLINE_NO_SP)"',
+          'printf "EMPTY_UNQ=[%s]\\n" "$(read_env_val EMPTY_UNQ)"',
+          'printf "DBL_BS=[%s]\\n" "$(read_env_val DBL_BS)"',
+          "warn_env_dollar_interpolation",
+        ].join("; "),
+      ],
+      { env: { PATH: gitBashPath(bashBin), BASH_ENV: "", ENV_FILE: toPosix(envFile) }, encoding: "utf8" },
+    );
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /^SP_AFTER_Q=\[bar\]$/m);
+    assert.match(res.stdout, /^Q_INLINE_COMMENT=\[baz\]$/m);
+    assert.match(res.stdout, /^LEAD_SP=\[bar\]$/m);
+    assert.match(res.stdout, /^INLINE_COMMENT=\[internal\]$/m);
+    assert.match(res.stdout, /^INLINE_NO_SP=\[abc#def\]$/m);
+    assert.match(res.stdout, /^EMPTY_UNQ=\[\]$/m);
+    assert.match(res.stdout, /^DBL_BS=\[a\\\$b\]$/m);
+    for (const k of ["DBL_BS", "UNQ_DOLLAR", "UNQ_ESC_DOLLAR", "UNQ_BS_DOLLAR"]) {
+      assert.match(res.stderr, new RegExp(`\\b${k}\\b`), `应告警 ${k}`);
+    }
+    for (const okKey of ["DBL_ESC", "UNQ_DD", "SQ_DOLLAR"]) {
+      assert.equal(new RegExp(`\\b${okKey}\\b`).test(res.stderr), false, `不应误报 ${okKey}`);
+    }
+    assert.equal(res.stderr.includes("pw$raw"), false, "告警严禁回显配置值");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("r2 docker-ctl.sh: extract_host/update_env_key/init-env 拒回环与纯 IP/cmd_up 异常日志 dump", () => {
+  const bashBin = findBash();
+  assert.ok(bashBin, "需要可用 POSIX bash");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lk-v163-r2-dctl-misc-"));
+  try {
+    const srcCtl = makeSourceableDockerCtl(tmp);
+    const envFile = path.join(tmp, ".env");
+    fs.writeFileSync(envFile, "A=1\n", "utf8");
+    const rHost = spawnSync(
+      bashBin,
+      [
+        "--noprofile",
+        "--norc",
+        "-c",
+        [
+          "set -euo pipefail",
+          `source "${toPosix(srcCtl)}"`,
+          'printf "%s|%s\\n" "$(extract_host "HTTPS://user:pw@[::1]:8443/path?q=1")" "$(extract_host "WWW.Brand.COM.:443/")"',
+          'update_env_key "SPECIAL" "a&b\\\\c|d=e"',
+          'read_env_val "SPECIAL"',
+        ].join("; "),
+      ],
+      { env: { PATH: gitBashPath(bashBin), BASH_ENV: "", ENV_FILE: toPosix(envFile) }, encoding: "utf8" },
+    );
+    assert.equal(rHost.status, 0, rHost.stderr);
+    assert.match(rHost.stdout, /^::1\|www\.brand\.com$/m);
+    assert.match(rHost.stdout, /a&b\\c\|d=e$/m);
+
+    // init-env 拒绝 127.0.0.1 / localhost / 0.0.0.0
+    const appDir = path.join(tmp, "app");
+    fs.mkdirSync(appDir, { recursive: true });
+    fs.copyFileSync(DOCKER_CTL, path.join(appDir, "docker-ctl.sh"));
+    fs.copyFileSync(path.join(ROOT, "ops", "docker", "base", ".env.docker.example"), path.join(appDir, ".env.example"));
+    for (const badDom of ["127.0.0.1", "localhost", "0.0.0.0", "10.0.0.1"]) {
+      const rBad = spawnSync(
+        bashBin,
+        ["--noprofile", "--norc", toPosix(path.join(appDir, "docker-ctl.sh")), "init-env", "--domain", badDom],
+        { cwd: appDir, env: { PATH: gitBashPath(bashBin), BASH_ENV: "" }, encoding: "utf8" },
+      );
+      assert.notEqual(rBad.status, 0, `init-env 必须拒绝 ${badDom}`);
+    }
+
+    // cmd_up 失败时 dump 异常业务容器日志（且脱敏）
+    const mockBin = path.join(tmp, "mockbin");
+    fs.mkdirSync(mockBin, { recursive: true });
+    writeExe(
+      mockBin,
+      "docker",
+      `#!/usr/bin/env bash
+if [[ "$1" == "compose" ]]; then
+  if [[ "$*" == *"config -q"* ]]; then exit 0; fi
+  if [[ "$*" == *"up -d --remove-orphans"* ]]; then exit 1; fi
+  if [[ "$*" == *"ps -a -q core-api"* ]]; then echo "cid-api"; exit 0; fi
+  if [[ "$*" == *"ps -a"* ]]; then echo "core-api Exit 1"; exit 0; fi
+  if [[ "$*" == *"logs --no-color --tail=40 core-api"* ]]; then
+    echo 'API_BOOT_FAIL password="My API SECRET 999"'
+    exit 0
+  fi
+  if [[ "$*" == *"logs --no-color --tail=80 init"* ]]; then
+    echo "INIT_LOG_OK"
+    exit 0
+  fi
+  exit 0
+fi
+if [[ "$1" == "inspect" ]]; then
+  echo "exited|none|1"
+  exit 0
+fi
+exit 0
+`,
+    );
+    fs.writeFileSync(path.join(appDir, "docker-compose.yml"), "services: {}\n", "utf8");
+    fs.writeFileSync(path.join(appDir, ".env"), "GATEWAY_MODE=internal\nLINKETIC_IMAGE=linketic/linketic:1.6.3\n", "utf8");
+    const rUpFail = spawnSync(
+      bashBin,
+      ["--noprofile", "--norc", toPosix(path.join(appDir, "docker-ctl.sh")), "up"],
+      { cwd: appDir, env: { PATH: gitBashPath(bashBin, [mockBin]), BASH_ENV: "" }, encoding: "utf8" },
+    );
+    assert.notEqual(rUpFail.status, 0);
+    assert.match(rUpFail.stderr, /INIT_LOG_OK/);
+    assert.match(rUpFail.stderr, /API_BOOT_FAIL/);
+    assert.equal(rUpFail.stderr.includes("My API SECRET 999"), false, "异常容器日志必须脱敏");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("r2 entrypoint.sh: 多段后缀回退与 CLI 优先、wait_for_postgres [::1]、render EXIT 清理、外置 R2 不误建 MinIO、static_site_is_current", () => {
+  const bashBin = findBash();
+  assert.ok(bashBin, "需要可用 POSIX bash");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lk-v163-r2-ep-"));
+  try {
+    const raw = fs.readFileSync(ENTRYPOINT, "utf8");
+    const fnBlock = raw.slice(0, raw.indexOf('\ncase "${ROLE}" in'));
+    const srcEp = path.join(tmp, "ep.sourceable.sh");
+    fs.writeFileSync(srcEp, fnBlock.replace(/^set -euo pipefail$/m, "").replace(/^ROLE=.*$/m, 'ROLE="test"'), "utf8");
+
+    // 1. 多段后缀回退表（覆盖 #1015 全部漏网后缀）
+    const hosts = [
+      ["portal.brand.co.za", "brand.co.za"],
+      ["portal.brand.com.tr", "brand.com.tr"],
+      ["portal.brand.co.id", "brand.co.id"],
+      ["portal.brand.com.my", "brand.com.my"],
+      ["portal.brand.com.vn", "brand.com.vn"],
+      ["portal.brand.sh.cn", "brand.sh.cn"],
+      ["portal.brand.me.uk", "brand.me.uk"],
+      ["portal.brand.co.il", "brand.co.il"],
+      ["portal.univ.ac.jp", "univ.ac.jp"],
+      ["myorg.github.io", "myorg.github.io"],
+      ["demo.pages.dev", "demo.pages.dev"],
+      ["app.vercel.app", "app.vercel.app"],
+      ["site.netlify.app", "site.netlify.app"],
+    ];
+    const checkCmd = hosts.map(([h]) => `echo "${h}=$(registrable_domain '${h}')"`).join("; ");
+    const rDom = spawnSync(
+      bashBin,
+      ["--noprofile", "--norc", "-c", `set -euo pipefail; LINKETIC_CLI_BIN=/nonexistent/cli; source "${toPosix(srcEp)}"; ${checkCmd}`],
+      { env: { PATH: gitBashPath(bashBin), BASH_ENV: "" }, encoding: "utf8" },
+    );
+    assert.equal(rDom.status, 0, rDom.stderr);
+    for (const [h, exp] of hosts) {
+      assert.match(rDom.stdout, new RegExp(`^${h.replaceAll(".", "\\.")}=${exp.replaceAll(".", "\\.")}$`, "m"), `${h} 应派生 ${exp}`);
+    }
+
+    // 2. LINKETIC_CLI_BIN 优先调用 registrable-domain；不支持时回退
+    const mockCli = path.join(tmp, "mock-cli");
+    fs.mkdirSync(mockCli, { recursive: true });
+    const okCliPath = writeExe(
+      mockCli,
+      "ok-cli",
+      "#!/usr/bin/env bash\nif [[ \"$1\" == \"registrable-domain\" ]]; then echo \"cli-derived.example\"; exit 0; fi\nexit 1\n",
+    );
+    const rCliPref = spawnSync(
+      bashBin,
+      ["--noprofile", "--norc", "-c", `set -euo pipefail; LINKETIC_CLI_BIN="${toPosix(okCliPath)}"; source "${toPosix(srcEp)}"; registrable_domain "a.b.c.example"`],
+      { env: { PATH: gitBashPath(bashBin), BASH_ENV: "" }, encoding: "utf8" },
+    );
+    assert.equal(rCliPref.status, 0, rCliPref.stderr);
+    assert.equal(rCliPref.stdout.trim(), "cli-derived.example");
+
+    // 3. wait_for_postgres key=value host=[::1] 剥方括号
+    const pgArgsLog = path.join(tmp, "pgargs.log");
+    writeExe(mockCli, "pg_isready", `#!/usr/bin/env bash\nprintf '%s\\n' "$*" > "${toPosix(pgArgsLog)}"\nexit 0\n`);
+    const rPg = spawnSync(
+      bashBin,
+      ["--noprofile", "--norc", "-c", `set -euo pipefail; source "${toPosix(srcEp)}"; POSTGRES_DSN='host=[::1] port=5433 dbname=lk' wait_for_postgres`],
+      { env: { PATH: gitBashPath(bashBin, [mockCli]), BASH_ENV: "" }, encoding: "utf8" },
+    );
+    assert.equal(rPg.status, 0, rPg.stderr);
+    assert.match(fs.readFileSync(pgArgsLog, "utf8"), /-h ::1 -p 5433/);
+
+    // 4. render_static_site 失败退出时 EXIT 清理 .staging-* 与 /tmp/linketic-render-*.log
+    const staticSrc = path.join(tmp, "ssrc");
+    const staticOut = path.join(tmp, "sout");
+    for (const app of ["web", "dashboard", "admin"]) {
+      fs.mkdirSync(path.join(staticSrc, app), { recursive: true });
+      fs.writeFileSync(path.join(staticSrc, app, "index.html"), "<html></html>", "utf8");
+    }
+    const failCli = writeExe(mockCli, "fail-cli", "#!/usr/bin/env bash\necho 'boom' >&2\nexit 1\n");
+    const rRenderFail = spawnSync(
+      bashBin,
+      [
+        "--noprofile",
+        "--norc",
+        "-c",
+        `set -euo pipefail; LINKETIC_STATIC_SRC="${toPosix(staticSrc)}"; LINKETIC_STATIC_DIR="${toPosix(staticOut)}"; LINKETIC_CLI_BIN="${toPosix(failCli)}"; source "${toPosix(srcEp)}"; WEB_ORIGIN=https://www.a.example APP_ORIGIN=https://app.a.example STAFF_ORIGIN=https://admin.a.example SHORT_HOST=s.a.example FILE_HOST=f.a.example render_static_site`,
+      ],
+      { env: { PATH: gitBashPath(bashBin), BASH_ENV: "" }, encoding: "utf8" },
+    );
+    assert.notEqual(rRenderFail.status, 0);
+    const leftStaging = fs.readdirSync(staticOut).filter((n) => n.startsWith(".staging-"));
+    assert.deepEqual(leftStaging, [], `render 失败后不应残留 .staging-*: ${leftStaging}`);
+
+    // 5. render_caddyfile 外置 R2/CDN（S3_ENDPOINT 不含 minio 且 S3_PUBLIC_HOST 为空）不误建 minio:9000 反代块
+    const caddyWork = path.join(tmp, "cw");
+    const tmplDir = path.join(tmp, "gtmpl");
+    fs.mkdirSync(tmplDir, { recursive: true });
+    fs.writeFileSync(path.join(tmplDir, "Caddyfile.internal.tmpl"), "__WEB_HOST__ {}\n", "utf8");
+    const rawCaddyEp = raw.slice(0, raw.indexOf('\ncase "${ROLE}" in')).replaceAll("/app/gateway/", `${toPosix(tmplDir)}/`).replaceAll("/usr/local/bin/caddy", "true");
+    const srcCaddyEp = path.join(tmp, "ep.caddy.sh");
+    fs.writeFileSync(srcCaddyEp, rawCaddyEp.replace(/^set -euo pipefail$/m, "").replace(/^ROLE=.*$/m, 'ROLE="test"'), "utf8");
+    const rR2 = spawnSync(
+      bashBin,
+      [
+        "--noprofile",
+        "--norc",
+        "-c",
+        `set -euo pipefail; LINKETIC_CADDY_WORK_DIR="${toPosix(caddyWork)}"; source "${toPosix(srcCaddyEp)}"; WEB_ORIGIN=https://www.mybrand.com APP_ORIGIN=https://app.mybrand.com STAFF_ORIGIN=https://admin.mybrand.com SHORT_HOST=s.mybrand.com FILE_HOST=f.mybrand.com S3_ENDPOINT=https://acct.r2.cloudflarestorage.com S3_PUBLIC_ENDPOINT=https://cdn.mybrand.com S3_PUBLIC_HOST="" render_caddyfile`,
+      ],
+      { env: { PATH: gitBashPath(bashBin), BASH_ENV: "" }, encoding: "utf8" },
+    );
+    assert.equal(rR2.status, 0, rR2.stderr);
+    const renderedCaddy = fs.readFileSync(path.join(caddyWork, "Caddyfile"), "utf8");
+    assert.equal(renderedCaddy.includes("minio:9000"), false, "外置 R2/CDN 不应误建 minio:9000 反代块");
+    assert.equal(renderedCaddy.includes("cdn.mybrand.com"), false);
+
+    // 6. static_site_is_current 校验 edge_origin、allow_test_hosts 与 trim/去多尾斜杠
+    const curOut = path.join(tmp, "cur-out");
+    for (const app of ["web", "dashboard", "admin"]) {
+      fs.mkdirSync(path.join(curOut, app), { recursive: true });
+      fs.writeFileSync(path.join(curOut, app, "index.html"), "ok", "utf8");
+      fs.writeFileSync(path.join(curOut, app, "runtime-config.js"), "ok", "utf8");
+    }
+    fs.writeFileSync(
+      path.join(curOut, ".linketic-rendered.json"),
+      JSON.stringify({
+        brand_name: "MyBrand",
+        web_origin: "https://www.mybrand.com",
+        app_origin: "https://app.mybrand.com",
+        api_origin: "https://api.mybrand.com",
+        staff_origin: "https://admin.mybrand.com",
+        edge_origin: "https://s.mybrand.com",
+        short_host: "s.mybrand.com",
+        file_host: "f.mybrand.com",
+        saas_target: "cname.mybrand.com",
+        allow_test_hosts: "1",
+        version: "1.6.3",
+      }),
+      "utf8",
+    );
+    const runCur = (extraEnv) =>
+      spawnSync(
+        bashBin,
+        [
+          "--noprofile",
+          "--norc",
+          "-c",
+          `set -euo pipefail; LINKETIC_STATIC_DIR="${toPosix(curOut)}"; source "${toPosix(srcEp)}"; static_site_is_current`,
+        ],
+        {
+          env: {
+            PATH: gitBashPath(bashBin),
+            BASH_ENV: "",
+            BRAND_NAME: "MyBrand",
+            WEB_ORIGIN: "  https://www.mybrand.com///  ",
+            APP_ORIGIN: "https://app.mybrand.com//",
+            API_ORIGIN: "https://api.mybrand.com/",
+            STAFF_ORIGIN: "https://admin.mybrand.com///",
+            SHORT_HOST: "s.mybrand.com",
+            FILE_HOST: "f.mybrand.com",
+            SAAS_TARGET: "cname.mybrand.com",
+            LINKETIC_VERSION: "1.6.3",
+            LINKETIC_ALLOW_TEST_HOSTS: "1",
+            ...extraEnv,
+          },
+          encoding: "utf8",
+        },
+      );
+    const jqProbe = spawnSync(bashBin, ["--noprofile", "--norc", "-c", "command -v jq"], { env: { PATH: gitBashPath(bashBin) }, encoding: "utf8" });
+    if (jqProbe.status === 0) {
+      assert.equal(runCur({}).status, 0, "trim 与去多尾斜杠且 allow_test_hosts 一致时应命中 current");
+      assert.notEqual(runCur({ LINKETIC_ALLOW_TEST_HOSTS: "0" }).status, 0, "allow_test_hosts 从 1->0 切换必须失效重渲染");
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("r2 docker-ctl.sh: Schema 降级预检前移、fail-closed、--skip-schema-check、upgrade-local 降级还原", () => {
+  const bashBin = findBash();
+  assert.ok(bashBin, "需要可用 POSIX bash");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lk-v163-r2-schema-"));
+  try {
+    const appDir = path.join(tmp, "linux");
+    fs.mkdirSync(appDir, { recursive: true });
+    fs.copyFileSync(DOCKER_CTL, path.join(appDir, "docker-ctl.sh"));
+    fs.writeFileSync(path.join(appDir, "docker-compose.yml"), "services: {}\n", "utf8");
+    const envText = [
+      "GATEWAY_MODE=internal",
+      "LINKETIC_IMAGE=linketic/linketic:1.6.3",
+      "POSTGRES_DB=linketic_prod",
+      "POSTGRES_USER=linketic",
+      "POSTGRES_DSN=postgres://linketic:pw@postgres:5432/linketic_prod?sslmode=disable",
+      "",
+    ].join("\n");
+    fs.writeFileSync(path.join(appDir, ".env"), envText, "utf8");
+
+    const callLog = path.join(tmp, "calls.log");
+    const mockBin = path.join(tmp, "mockbin");
+    fs.mkdirSync(mockBin, { recursive: true });
+    writeExe(
+      mockBin,
+      "docker",
+      `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "${toPosix(callLog)}"
+if [[ "$1" == "image" && "$2" == "inspect" ]]; then exit 0; fi
+if [[ "$1" == "run" && "$*" == *"cli version"* ]]; then echo "Linketic v1.6.0 (Schema: v14)"; exit 0; fi
+if [[ "$1" == "compose" ]]; then
+  if [[ "$*" == *"ps --status running --services"* ]]; then echo "postgres"; exit 0; fi
+  if [[ "$*" == *"exec -T postgres psql"* && "$*" == *"MAX(version_id)"* ]]; then
+    if [[ "\${MOCK_PSQL_FAIL:-0}" == "1" ]]; then exit 2; fi
+    echo "\${MOCK_CUR_SCHEMA:-15}"
+    exit 0
+  fi
+  if [[ "$*" == *"exec -T postgres pg_dump"* ]]; then echo "SHOULD_NOT_BACKUP"; exit 0; fi
+  if [[ "$*" == *"exec -T postgres pg_restore --list"* ]]; then echo "1; TABLE public x"; exit 0; fi
+  exit 0
+fi
+exit 0
+`,
+    );
+
+    // 1. 降级包在 cmd_backup 之前即被拦截（calls.log 中不得出现 pg_dump）
+    const rDown = spawnSync(
+      bashBin,
+      ["--noprofile", "--norc", toPosix(path.join(appDir, "docker-ctl.sh")), "upgrade", "linketic/linketic:1.6.0"],
+      { cwd: appDir, env: { PATH: gitBashPath(bashBin, [mockBin]), BASH_ENV: "", MOCK_CUR_SCHEMA: "15" }, encoding: "utf8" },
+    );
+    assert.notEqual(rDown.status, 0);
+    assert.match(rDown.stderr, /Schema 降级/);
+    assert.equal(fs.readFileSync(callLog, "utf8").includes("pg_dump"), false, "降级预检必须在 cmd_backup 之前拦截");
+
+    // 2. 查询失败 fail-closed（同样不执行备份）
+    fs.writeFileSync(callLog, "", "utf8");
+    const rFailClosed = spawnSync(
+      bashBin,
+      ["--noprofile", "--norc", toPosix(path.join(appDir, "docker-ctl.sh")), "upgrade", "linketic/linketic:1.6.0"],
+      { cwd: appDir, env: { PATH: gitBashPath(bashBin, [mockBin]), BASH_ENV: "", MOCK_PSQL_FAIL: "1" }, encoding: "utf8" },
+    );
+    assert.notEqual(rFailClosed.status, 0);
+    assert.match(rFailClosed.stderr, /fail-closed|--skip-schema-check/);
+    assert.equal(fs.readFileSync(callLog, "utf8").includes("pg_dump"), false);
+
+    // 3. 外接库无本地 psql 时通过 PG_TOOL_IMAGE 容器兜底
+    fs.writeFileSync(
+      path.join(appDir, ".env"),
+      envText.replace("postgres://linketic:pw@postgres:5432/linketic_prod?sslmode=disable", "postgres://linketic:pw@ext.db.example:5432/linketic_prod?sslmode=disable"),
+      "utf8",
+    );
+    const extLog = path.join(tmp, "ext.log");
+    const mockExtBin = path.join(tmp, "mockext");
+    fs.mkdirSync(mockExtBin, { recursive: true });
+    writeExe(
+      mockExtBin,
+      "docker",
+      `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "${toPosix(extLog)}"
+if [[ "$1" == "image" && "$2" == "inspect" ]]; then exit 0; fi
+if [[ "$1" == "run" && "$*" == *"cli version"* ]]; then echo "Linketic v1.6.0 (Schema: v14)"; exit 0; fi
+if [[ "$1" == "run" && "$*" == *"postgres:16-alpine"* ]]; then echo "15"; exit 0; fi
+exit 0
+`,
+    );
+    const rExtDown = spawnSync(
+      bashBin,
+      ["--noprofile", "--norc", toPosix(path.join(appDir, "docker-ctl.sh")), "upgrade", "linketic/linketic:1.6.0"],
+      { cwd: appDir, env: { PATH: gitBashPath(bashBin, [mockExtBin]), BASH_ENV: "" }, encoding: "utf8" },
+    );
+    assert.notEqual(rExtDown.status, 0);
+    assert.match(rExtDown.stderr, /Schema 降级/);
+    assert.match(fs.readFileSync(extLog, "utf8"), /postgres:16-alpine/);
+
+    // 4. upgrade-local 降级拦截并还原受管文件与 .env
+    const relDir = path.join(tmp, "rel");
+    fs.mkdirSync(relDir, { recursive: true });
+    const bundleSrc = path.join(tmp, "bsrc");
+    fs.mkdirSync(path.join(bundleSrc, "linux"), { recursive: true });
+    fs.writeFileSync(path.join(bundleSrc, "linux", "docker-compose.yml"), "# NEW_BAD_COMPOSE\nservices: {}\n", "utf8");
+    const bundlePath = path.join(relDir, "linketic-v1.6.0-docker-bundle.tar.gz");
+    execFileSync(bashBin, ["--noprofile", "--norc", "-c", `tar -czf "${toPosix(bundlePath)}" -C "${toPosix(bundleSrc)}" .`]);
+    const imagesPath = path.join(relDir, "linketic-v1.6.0-docker-images-amd64.tar.gz");
+    fs.writeFileSync(imagesPath, "fake-img", "utf8");
+    const bSha = crypto.createHash("sha256").update(fs.readFileSync(bundlePath)).digest("hex");
+    const iSha = crypto.createHash("sha256").update(fs.readFileSync(imagesPath)).digest("hex");
+    fs.writeFileSync(path.join(relDir, "SHA256SUMS"), `${bSha}  linketic-v1.6.0-docker-bundle.tar.gz\n${iSha}  linketic-v1.6.0-docker-images-amd64.tar.gz\n`, "utf8");
+
+    // 3b. --skip-schema-check 应急逃生允许绕过降级预检进入备份流程
+    fs.writeFileSync(callLog, "", "utf8");
+    fs.writeFileSync(path.join(appDir, ".env"), envText, "utf8");
+    const rSkip = spawnSync(
+      bashBin,
+      ["--noprofile", "--norc", toPosix(path.join(appDir, "docker-ctl.sh")), "upgrade", "linketic/linketic:1.6.0", "--skip-schema-check"],
+      { cwd: appDir, env: { PATH: gitBashPath(bashBin, [mockBin]), BASH_ENV: "", MOCK_CUR_SCHEMA: "15" }, encoding: "utf8" },
+    );
+    assert.match(rSkip.stderr, /--skip-schema-check/);
+    assert.equal(fs.readFileSync(callLog, "utf8").includes("pg_dump"), true, "--skip-schema-check 应跳过预检进入备份流程");
+
+    fs.writeFileSync(path.join(appDir, ".env"), envText, "utf8");
+    const rLocalDown = spawnSync(
+      bashBin,
+      ["--noprofile", "--norc", toPosix(path.join(appDir, "docker-ctl.sh")), "upgrade-local", "--version", "1.6.0", "--dir", toPosix(relDir)],
+      { cwd: appDir, env: { PATH: gitBashPath(bashBin, [mockBin]), BASH_ENV: "", MOCK_CUR_SCHEMA: "15" }, encoding: "utf8" },
+    );
+    assert.notEqual(rLocalDown.status, 0);
+    assert.match(rLocalDown.stderr, /Schema 降级/);
+    assert.equal(fs.readFileSync(path.join(appDir, "docker-compose.yml"), "utf8"), "services: {}\n", "upgrade-local 降级拦截必须还原原编排");
+    assert.equal(fs.readFileSync(path.join(appDir, ".env"), "utf8"), envText, "upgrade-local 降级拦截必须还原 .env");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("r2 linketic-upgrade.sh: setup_pg_env 支持 URL 解码/无端口[::1]/引号空格 key=value 与 schema 查询 fail-closed", () => {
+  const bashBin = findBash();
+  assert.ok(bashBin, "需要可用 POSIX bash");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lk-v163-r2-upg-"));
+  try {
+    // 用 sed 提取干净函数，避免截断依赖
+    const fnScript = `set -euo pipefail; eval "$(sed -n '/^urldecode_safe()/,/^}/p;/^escape_pgpass()/,/^}/p;/^cleanup_pgpass()/,/^}/p;/^setup_pg_env()/,/^}/p' "${toPosix(UPGRADE_SH)}")"`;
+    const rV6 = spawnSync(
+      bashBin,
+      [
+        "--noprofile",
+        "--norc",
+        "-c",
+        `${fnScript}; POSTGRES_DSN='postgres://u%2B1:p%3A1@[::1]/my%20db?sslmode=require' setup_pg_env; printf '%s|%s|%s|%s\\n' "$PGHOST" "$PGPORT" "$PGUSER" "$PGDATABASE"; cleanup_pgpass`,
+      ],
+      { env: { PATH: gitBashPath(bashBin), BASH_ENV: "" }, encoding: "utf8" },
+    );
+    assert.equal(rV6.status, 0, rV6.stderr);
+    assert.equal(rV6.stdout.trim(), "::1|5432|u+1|my db");
+
+    const rKv = spawnSync(
+      bashBin,
+      [
+        "--noprofile",
+        "--norc",
+        "-c",
+        `${fnScript}; POSTGRES_DSN="host=[::1] port=5434 user='op user' password='a b' dbname='my db'" setup_pg_env; printf '%s|%s|%s|%s\\n' "$PGHOST" "$PGPORT" "$PGUSER" "$PGDATABASE"; cleanup_pgpass`,
+      ],
+      { env: { PATH: gitBashPath(bashBin), BASH_ENV: "" }, encoding: "utf8" },
+    );
+    assert.equal(rKv.status, 0, rKv.stderr);
+    assert.equal(rKv.stdout.trim(), "::1|5434|op user|my db");
+
+    // 降级查询失败必须 fail-closed
+    const rootDir = path.join(tmp, "opt");
+    const bakRoot = path.join(tmp, "baks");
+    const stateDir = path.join(tmp, "states");
+    const mockBin = path.join(tmp, "mockbin");
+    fs.mkdirSync(path.join(rootDir, "bin"), { recursive: true });
+    fs.mkdirSync(path.join(rootDir, "product"), { recursive: true });
+    fs.mkdirSync(bakRoot, { recursive: true });
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.mkdirSync(mockBin, { recursive: true });
+    fs.writeFileSync(path.join(rootDir, "bin", "core-api"), "old", "utf8");
+    const envFile = path.join(tmp, ".env");
+    fs.writeFileSync(envFile, "POSTGRES_DSN=postgres://u:pw@127.0.0.1:5432/lk?sslmode=disable\n", "utf8");
+    writeExe(
+      mockBin,
+      "psql",
+      `#!/usr/bin/env bash
+if [[ "$*" == *"MAX(version_id)"* ]]; then exit 3; fi
+if [[ "$*" == *"RETURNING id"* ]]; then printf '%s' "$*" | sed -nE "s/.*WHERE id='([0-9a-fA-F-]+)'.*/\\1/p"; exit 0; fi
+exit 0
+`,
+    );
+    writeExe(mockBin, "pg_dump", "#!/usr/bin/env bash\necho DUMP\nexit 0\n");
+    writeExe(mockBin, "pg_restore", "#!/usr/bin/env bash\nexit 0\n");
+    writeExe(mockBin, "systemctl", "#!/usr/bin/env bash\nexit 0\n");
+    const pkgSrc = path.join(tmp, "pkgsrc");
+    fs.mkdirSync(path.join(pkgSrc, "db", "postgres"), { recursive: true });
+    fs.writeFileSync(path.join(pkgSrc, "manifest.json"), '{"version":"1.6.3","target_schema_version":15}\n', "utf8");
+    fs.writeFileSync(path.join(pkgSrc, "db", "postgres", "015_noop.sql"), "-- +goose Up\nSELECT 1;\n", "utf8");
+    const pkgPath = path.join(tmp, "pkg.tar.gz");
+    execFileSync(bashBin, ["--noprofile", "--norc", "-c", `tar -czf "${toPosix(pkgPath)}" -C "${toPosix(pkgSrc)}" .`]);
+    const rQFail = spawnSync(
+      bashBin,
+      ["--noprofile", "--norc", toPosix(UPGRADE_SH), "--run-id", "00000000-0000-4000-8000-000000003099", "--source", "upload", "--package", toPosix(pkgPath)],
+      {
+        env: {
+          PATH: gitBashPath(bashBin, [mockBin]),
+          BASH_ENV: "",
+          LINKETIC_ROOT: toPosix(rootDir),
+          LINKETIC_BACKUP_ROOT: toPosix(bakRoot),
+          LINKETIC_ENV_FILE: toPosix(envFile),
+          LINKETIC_RUN_STATE_DIR: toPosix(stateDir),
+        },
+        encoding: "utf8",
+      },
+    );
+    assert.notEqual(rQFail.status, 0);
+    assert.match(rQFail.stderr, /fail-closed/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("r2 linketicctl: --reload-caddy 域名校验/原子回滚/usage、JSON 安全转义与顶层键解析", () => {
+  const bashBin = findBash();
+  assert.ok(bashBin, "需要可用 POSIX bash");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lk-v163-r2-lkctl-"));
+  try {
+    const raw = fs.readFileSync(LINKETICCTL, "utf8");
+    const srcCtl = path.join(tmp, "lkctl.sourceable.sh");
+    fs.writeFileSync(srcCtl, raw.slice(0, raw.indexOf('\nSUB="${1:-}"')), "utf8");
+
+    // 1. usage() 包含 --reload-caddy
+    const rUsage = spawnSync(
+      bashBin,
+      ["--noprofile", "--norc", "-c", `set -euo pipefail; source "${toPosix(srcCtl)}"; usage`],
+      { env: { PATH: gitBashPath(bashBin), BASH_ENV: "" }, encoding: "utf8" },
+    );
+    assert.equal(rUsage.status, 0, rUsage.stderr);
+    assert.match(rUsage.stdout, /--reload-caddy/);
+
+    // 2. 顶层 JSON 解析不受嵌套同名键遮蔽
+    const nestedMeta = path.join(tmp, "nested.json");
+    fs.writeFileSync(nestedMeta, '{"nested":{"database":"bad_db","source_host":"bad.host","db_dump_sha256":"0000"},"database":"good_db","source_host":"good.host","db_dump_sha256":"abcd"}\n', "utf8");
+    const rTop = spawnSync(
+      bashBin,
+      [
+        "--noprofile",
+        "--norc",
+        "-c",
+        `set -euo pipefail; source "${toPosix(srcCtl)}"; printf "%s|%s|%s\\n" "$(extract_top_level_json_field_ctl '${toPosix(nestedMeta)}' database)" "$(extract_top_level_json_field_ctl '${toPosix(nestedMeta)}' source_host)" "$(extract_top_level_json_field_ctl '${toPosix(nestedMeta)}' db_dump_sha256)"`,
+      ],
+      { env: { PATH: gitBashPath(bashBin), BASH_ENV: "" }, encoding: "utf8" },
+    );
+    assert.equal(rTop.status, 0, rTop.stderr);
+    assert.equal(rTop.stdout.trim(), "good_db|good.host|abcd");
+
+    // 3. cmd_apply_domain --reload-caddy: 重复域名拦截 + reload 失败回滚原配置并清临时文件
+    const rootDir = path.join(tmp, "root");
+    const mockBin = path.join(tmp, "mockbin");
+    const caddyDst = path.join(tmp, "caddy", "linketic.caddy");
+    const caddyMain = path.join(tmp, "caddy", "Caddyfile");
+    fs.mkdirSync(path.join(rootDir, "bin"), { recursive: true });
+    fs.mkdirSync(path.join(rootDir, "ops", "native"), { recursive: true });
+    fs.mkdirSync(mockBin, { recursive: true });
+    fs.mkdirSync(path.dirname(caddyDst), { recursive: true });
+    fs.writeFileSync(path.join(rootDir, "ops", "native", "Caddyfile.linketic.template"), "{{WEB_HOST}} {}\n{{APP_HOST}} {}\n{{STAFF_HOST}} {}\n{{SHORT_HOST}} {}\n{{FILE_HOST}} {}\n", "utf8");
+    writeExe(path.join(rootDir, "bin"), "linketic-cli", "#!/usr/bin/env bash\nexit 0\n");
+    writeExe(mockBin, "caddy", "#!/usr/bin/env bash\nexit 0\n");
+    writeExe(mockBin, "systemctl", "#!/usr/bin/env bash\nif [[ \"$1\" == \"reload\" && \"$2\" == \"caddy\" ]]; then exit 1; fi\nexit 0\n");
+    fs.writeFileSync(caddyDst, "OLD_CADDY_CONTENT\n", "utf8");
+    fs.writeFileSync(caddyMain, "import linketic.caddy\n", "utf8");
+
+    const dupEnv = path.join(tmp, "dup.env");
+    fs.writeFileSync(dupEnv, "WEB_ORIGIN=https://www.x.example\nAPP_ORIGIN=https://www.x.example\nSTAFF_ORIGIN=https://admin.x.example\nSHORT_HOST=s.x.example\nFILE_HOST=f.x.example\n", "utf8");
+    const rDup = spawnSync(
+      bashBin,
+      ["--noprofile", "--norc", toPosix(LINKETICCTL), "apply-domain", "--env-file", toPosix(dupEnv), "--reload-caddy"],
+      { env: { PATH: gitBashPath(bashBin, [mockBin]), BASH_ENV: "", LINKETIC_ROOT: toPosix(rootDir), LINKETIC_CADDY_DST: toPosix(caddyDst), LINKETIC_CADDY_MAIN: toPosix(caddyMain) }, encoding: "utf8" },
+    );
+    assert.notEqual(rDup.status, 0);
+    assert.match(rDup.stderr, /冲突/);
+    assert.equal(fs.readFileSync(caddyDst, "utf8"), "OLD_CADDY_CONTENT\n");
+
+    const goodEnv = path.join(tmp, "good.env");
+    fs.writeFileSync(goodEnv, "WEB_ORIGIN=https://www.x.example\nAPP_ORIGIN=https://app.x.example\nSTAFF_ORIGIN=https://admin.x.example\nSHORT_HOST=s.x.example\nFILE_HOST=f.x.example\n", "utf8");
+    const rReloadFail = spawnSync(
+      bashBin,
+      ["--noprofile", "--norc", toPosix(LINKETICCTL), "apply-domain", "--env-file", toPosix(goodEnv), "--reload-caddy"],
+      { env: { PATH: gitBashPath(bashBin, [mockBin]), BASH_ENV: "", LINKETIC_ROOT: toPosix(rootDir), LINKETIC_CADDY_DST: toPosix(caddyDst), LINKETIC_CADDY_MAIN: toPosix(caddyMain) }, encoding: "utf8" },
+    );
+    assert.notEqual(rReloadFail.status, 0);
+    assert.match(rReloadFail.stderr, /已自动还原/);
+    assert.equal(fs.readFileSync(caddyDst, "utf8"), "OLD_CADDY_CONTENT\n", "reload 失败必须自动还原原 linketic.caddy");
+    const leftovers = fs.readdirSync(path.dirname(caddyDst)).filter((n) => n.includes(".tmp-") || n.includes(".bak."));
+    assert.deepEqual(leftovers, [], `失败后不应残留临时 Caddy 文件: ${leftovers}`);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

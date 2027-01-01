@@ -374,21 +374,39 @@ function buildRenderSiteProdProbeScript(cliBin, srcDir) {
     'scan_forbidden() {',
     '  dir="$1"; shift',
     '  for needle in "$@"; do',
-    '    hit="$(grep -r -i -l -F --exclude=".linketic-rendered.json" --include="*.html" --include="*.htm" --include="*.js" --include="*.mjs" --include="*.css" --include="*.xml" --include="*.txt" --include="*.json" --include="*.webmanifest" "$needle" "$dir" 2>/dev/null | head -n 5 || true)"',
+    '    hit="$(find "$dir" -type f ! -name ".linketic-rendered.json" \\( -name "*.html" -o -name "*.htm" -o -name "*.js" -o -name "*.mjs" -o -name "*.css" -o -name "*.xml" -o -name "*.txt" -o -name "*.json" -o -name "*.webmanifest" \\) -exec grep -i -l -F -- "$needle" {} + 2>/dev/null | head -n 5 || true)"',
     '    if [ -n "$hit" ]; then',
     '      echo "RESIDUAL_DETECTED needle=$needle files=$hit" >&2',
     '      exit 1',
     '    fi',
     '  done',
     '}',
+    'scan_forbidden_common() {',
+    '  dir="$1"',
+    '  scan_forbidden "$dir" "127.0.0.1" "localhost:" "0.0.0.0" "fixture-google" "gojet.test"',
+    '  hit_re="$(find "$dir" -type f ! -name ".linketic-rendered.json" \\( -name "*.html" -o -name "*.htm" -o -name "*.js" -o -name "*.mjs" -o -name "*.css" -o -name "*.xml" -o -name "*.txt" -o -name "*.json" -o -name "*.webmanifest" \\) -exec grep -i -l -E -- \'(^|[^0-9A-Fa-f:])(::1)([^0-9A-Fa-f:]|$)|https?://[A-Za-z0-9.-]+\\.test([^A-Za-z0-9_-]|$)|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.test([^A-Za-z0-9_-]|$)|\\b(linketic|gojet|content|edge|cname\\.edge)\\.test\\b\' {} + 2>/dev/null | head -n 5 || true)"',
+    '  if [ -n "$hit_re" ]; then',
+    '    echo "RESIDUAL_DETECTED pattern=test-or-loopback files=$hit_re" >&2',
+    '    exit 1',
+    '  fi',
+    '  hit_lh="$(find "$dir" -type f ! -name ".linketic-rendered.json" ! -name "vendor-*" \\( -name "*.html" -o -name "*.htm" -o -name "*.js" -o -name "*.mjs" -o -name "*.css" -o -name "*.xml" -o -name "*.txt" -o -name "*.json" -o -name "*.webmanifest" \\) -exec grep -i -l -F -- "localhost" {} + 2>/dev/null | head -n 5 || true)"',
+    '  if [ -n "$hit_lh" ]; then',
+    '    echo "RESIDUAL_DETECTED needle=localhost(non-vendor) files=$hit_lh" >&2',
+    '    exit 1',
+    '  fi',
+    '}',
     'cp -a "$SRC/." "$WORK/"',
-    '"$CLI" render-site --static-dir "$WORK" --web-origin https://www.acme-brand.cn --app-origin https://app.acme-brand.cn --staff-origin https://admin.acme-brand.cn --short-host s.acme-brand.cn --file-host f.acme-brand.cn --brand-name AcmeBrand',
-    'scan_forbidden "$WORK" "linketic.com" "127.0.0.1" "fixture-google"',
-    '"$CLI" render-site --static-dir "$WORK" --web-origin https://mycorp.com.cn --app-origin https://console.mycorp.com.cn --staff-origin https://ops.mycorp.com.cn --short-host go.mycorp.com.cn --file-host dl.mycorp.com.cn --brand-name MyCorp',
-    'scan_forbidden "$WORK" "acme-brand.cn" "linketic.com"',
+    '"$CLI" render-site --static-dir "$WORK" --web-origin https://www.acme-brand.cn --app-origin https://app.acme-brand.cn --api-origin https://api.acme-brand.cn --staff-origin https://admin.acme-brand.cn --short-host s.acme-brand.cn --file-host f.acme-brand.cn --saas-target cname.acme-brand.cn --brand-name AcmeBrand',
+    'scan_forbidden_common "$WORK"',
+    'scan_forbidden "$WORK" "linketic.com"',
+    '"$CLI" render-site --static-dir "$WORK" --web-origin https://mycorp.com.cn --app-origin https://console.mycorp.com.cn --api-origin https://api.mycorp.com.cn --staff-origin https://ops.mycorp.com.cn --short-host go.mycorp.com.cn --file-host dl.mycorp.com.cn --saas-target edge.mycorp.com.cn --brand-name MyCorp',
+    'scan_forbidden_common "$WORK"',
+    'scan_forbidden "$WORK" "acme-brand.cn" "AcmeBrand" "api.acme-brand.cn" "cname.acme-brand.cn" "linketic.com"',
     'rm -rf "$WORK"/*',
     'cp -a "$SRC/." "$WORK/"',
-    '"$CLI" render-site --static-dir "$WORK" --web-origin https://www.linketic.com --app-origin https://app.linketic.com --staff-origin https://admin.linketic.com --short-host s.linketic.com --file-host f.linketic.com --brand-name Linketic',
+    '"$CLI" render-site --static-dir "$WORK" --web-origin https://www.linketic.com --app-origin https://app.linketic.com --api-origin https://app.linketic.com --staff-origin https://admin.linketic.com --short-host s.linketic.com --file-host f.linketic.com --saas-target cname.linketic.com --brand-name Linketic',
+    'scan_forbidden_common "$WORK"',
+    'scan_forbidden "$WORK" "mycorp.com.cn" "MyCorp" "acme-brand.cn" "AcmeBrand"',
     'echo "RENDER_SITE_PROD_3ROUNDS_OK"',
   ].join("\n");
 }
@@ -417,7 +435,7 @@ function checkImageRenderSiteProd(imageTag) {
   return { ok: true, errors: [] };
 }
 
-function checkArchiveRenderSiteProd(nativeTar) {
+function checkArchiveRenderSiteProd(nativeTar, targetImage = "") {
   if (!fs.existsSync(nativeTar)) {
     return { ok: false, errors: [`缺少原生发行包，无法执行 archive-render-site-prod：${nativeTar}`] };
   }
@@ -449,16 +467,18 @@ function checkArchiveRenderSiteProd(nativeTar) {
       }
       return { ok: true, errors: [] };
     }
+    let shellArgs = ["run", "--rm", "-v", `${tmpDir}:/pkg:ro`, "alpine:3.21", "sh", "-c"];
+    if (targetImage) {
+      const inspectRes = spawnSync("docker", ["image", "inspect", targetImage], { encoding: "utf8" });
+      if (inspectRes.status === 0) {
+        // 优先复用本地已存在的应用镜像作为容器壳（零外网拉取依赖）
+        shellArgs = ["run", "--rm", "--entrypoint", "sh", "-v", `${tmpDir}:/pkg:ro`, targetImage, "-c"];
+      }
+    }
     const res = spawnSync(
       "docker",
       [
-        "run",
-        "--rm",
-        "-v",
-        `${tmpDir}:/pkg:ro`,
-        "alpine:3.21",
-        "sh",
-        "-c",
+        ...shellArgs,
         `chmod +x /tmp/lk-cli 2>/dev/null || true; cp /pkg/bin/linketic-cli /tmp/lk-cli && chmod 0755 /tmp/lk-cli && ${buildRenderSiteProdProbeScript("/tmp/lk-cli", "/pkg/static")}`,
       ],
       { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 },
@@ -569,7 +589,7 @@ async function main() {
   const imgRenderRes = checkImageRenderSiteProd(targetImage);
   record("image-render-site-prod", imgRenderRes.ok, imgRenderRes.errors, `${targetImage}:render-site(3 rounds)`);
 
-  const archRenderRes = checkArchiveRenderSiteProd(nativeTar);
+  const archRenderRes = checkArchiveRenderSiteProd(nativeTar, targetImage);
   record("archive-render-site-prod", archRenderRes.ok, archRenderRes.errors, `${path.basename(nativeTar)}:render-site(3 rounds)`);
 
   // 5. 线上部署 URL 核验（可选）

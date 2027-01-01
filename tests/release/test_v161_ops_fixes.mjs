@@ -280,6 +280,10 @@ if [[ "$*" == *"--single-transaction"* ]]; then
   cat >/dev/null
   exit 0
 fi
+if [[ "$*" == *"MAX(version_id)"* ]]; then
+  echo "14"
+  exit 0
+fi
 if [[ "$*" == *"SELECT COUNT(*)"* ]]; then
   echo "0"
   exit 0
@@ -488,6 +492,10 @@ test("ops/upgrade/linketic-upgrade.sh: 未迁移阶段失败（BACKUP_COMPLETE=1
       ],
       psqlScript: (sqlLog) => `#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "${toPosix(sqlLog)}"
+if [[ "$*" == *"MAX(version_id)"* ]]; then
+  echo "15"
+  exit 0
+fi
 if [[ "$*" == *"SELECT COUNT(*)"* ]]; then
   echo "1"
   exit 0
@@ -565,6 +573,10 @@ printf '%s\\n' "$*" >> "${toPosix(sqlLog)}"
 if [[ "$*" == *"--single-transaction"* ]]; then
   cat > "${toPosix(txStdinLog)}"
   exit 1
+fi
+if [[ "$*" == *"MAX(version_id)"* ]]; then
+  echo "14"
+  exit 0
 fi
 if [[ "$*" == *"SELECT COUNT(*)"* ]]; then
   echo "0"
@@ -647,6 +659,7 @@ if [[ "$1" == "compose" ]]; then
   if [[ "$*" == *"ps --status running --services"* ]]; then echo "postgres"; exit 0; fi
   if [[ "$*" == *"exec -T postgres pg_dump"* ]]; then echo "MOCK_DUMP"; exit 0; fi
   if [[ "$*" == *"exec -T postgres pg_restore --list"* ]]; then echo "1; TABLE public x"; exit 0; fi
+  if [[ "$*" == *"exec -T postgres psql"* && "$*" == *"MAX(version_id)"* ]]; then echo "15"; exit 0; fi
   if [[ "$*" == *"config -q"* ]]; then echo "bad compose" >&2; exit 1; fi
   exit 0
 fi
