@@ -474,7 +474,11 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
           })();
         };
 
-        if (gisInitializedClientId === null) {
+        if (
+          gisInitializedClientId === null ||
+          gisInitializedClientId !== clientId ||
+          gisInitializedNonce !== nonce
+        ) {
           gisId.initialize({
             client_id: clientId,
             nonce: nonce || undefined,
@@ -487,12 +491,6 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
           });
           gisInitializedClientId = clientId;
           gisInitializedNonce = nonce;
-        } else if (gisInitializedClientId !== clientId || gisInitializedNonce !== nonce) {
-          // 禁止在 clientId 或 nonce 不匹配时复用旧初始化发起错误验签
-          activeTxRef.current = null;
-          activeCredentialCallback = null;
-          startedRef.current = false;
-          return;
         }
 
         promptedRef.current = true;

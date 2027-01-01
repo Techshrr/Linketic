@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import {
   Link,
   Navigate,
@@ -28,36 +37,82 @@ import { AdminShell } from "./components/AdminShell";
 import { formatStaffRole } from "./lib/auditLabels";
 import { useStaffAuth, type StaffRole } from "./lib/staffAuth";
 import { ensureStaffCsrf } from "./lib/staffClient";
-import { CaptchaSettingsPage } from "./pages/CaptchaSettingsPage";
-import { CustomersPage } from "./pages/CustomersPage";
-import { FlagsPage } from "./pages/FlagsPage";
-import { InvoicesAdminPage } from "./pages/InvoicesAdminPage";
-import { OverviewPage } from "./pages/OverviewPage";
-import { PromosSettingsPage } from "./pages/PromosSettingsPage";
-import { ReportDetailPage, ReportsQueuePage } from "./pages/ReportsPages";
-import {
-  LegalSettingsPage,
-  MailTemplatesPage,
-  PlansSettingsPage,
-} from "./pages/SettingsContentPages";
-import {
-  GeneralSettingsPage,
-  MailSettingsPage,
-  PaymentsSettingsPage,
-  SiteAppearanceSettingsPage,
-} from "./pages/SettingsCorePages";
-import {
-  DomainsSettingsPage,
-  OperationsSettingsPage,
-  SecuritySettingsPage,
-  SeoSettingsPage,
-  StorageSettingsPage,
-} from "./pages/SettingsExtendedPages";
-import { SettingsNavigationPage } from "./pages/SettingsNavigationPage";
-import { UpgradeSettingsPage } from "./pages/UpgradeSettingsPage";
-import { StaffManagementPage } from "./pages/StaffManagementPage";
-import { StaffModulePage } from "./pages/StaffModulePage";
-import { TicketDetailPage, TicketsQueuePage } from "./pages/TicketsPages";
+const CaptchaSettingsPage = lazy(() =>
+  import("./pages/CaptchaSettingsPage").then((m) => ({ default: m.CaptchaSettingsPage })),
+);
+const CustomersPage = lazy(() =>
+  import("./pages/CustomersPage").then((m) => ({ default: m.CustomersPage })),
+);
+const FlagsPage = lazy(() => import("./pages/FlagsPage").then((m) => ({ default: m.FlagsPage })));
+const InvoicesAdminPage = lazy(() =>
+  import("./pages/InvoicesAdminPage").then((m) => ({ default: m.InvoicesAdminPage })),
+);
+const OverviewPage = lazy(() =>
+  import("./pages/OverviewPage").then((m) => ({ default: m.OverviewPage })),
+);
+const PromosSettingsPage = lazy(() =>
+  import("./pages/PromosSettingsPage").then((m) => ({ default: m.PromosSettingsPage })),
+);
+const ReportDetailPage = lazy(() =>
+  import("./pages/ReportsPages").then((m) => ({ default: m.ReportDetailPage })),
+);
+const ReportsQueuePage = lazy(() =>
+  import("./pages/ReportsPages").then((m) => ({ default: m.ReportsQueuePage })),
+);
+const LegalSettingsPage = lazy(() =>
+  import("./pages/SettingsContentPages").then((m) => ({ default: m.LegalSettingsPage })),
+);
+const MailTemplatesPage = lazy(() =>
+  import("./pages/SettingsContentPages").then((m) => ({ default: m.MailTemplatesPage })),
+);
+const PlansSettingsPage = lazy(() =>
+  import("./pages/SettingsContentPages").then((m) => ({ default: m.PlansSettingsPage })),
+);
+const GeneralSettingsPage = lazy(() =>
+  import("./pages/SettingsCorePages").then((m) => ({ default: m.GeneralSettingsPage })),
+);
+const MailSettingsPage = lazy(() =>
+  import("./pages/SettingsCorePages").then((m) => ({ default: m.MailSettingsPage })),
+);
+const PaymentsSettingsPage = lazy(() =>
+  import("./pages/SettingsCorePages").then((m) => ({ default: m.PaymentsSettingsPage })),
+);
+const SiteAppearanceSettingsPage = lazy(() =>
+  import("./pages/SettingsCorePages").then((m) => ({ default: m.SiteAppearanceSettingsPage })),
+);
+const DomainsSettingsPage = lazy(() =>
+  import("./pages/SettingsExtendedPages").then((m) => ({ default: m.DomainsSettingsPage })),
+);
+const OperationsSettingsPage = lazy(() =>
+  import("./pages/SettingsExtendedPages").then((m) => ({ default: m.OperationsSettingsPage })),
+);
+const SecuritySettingsPage = lazy(() =>
+  import("./pages/SettingsExtendedPages").then((m) => ({ default: m.SecuritySettingsPage })),
+);
+const SeoSettingsPage = lazy(() =>
+  import("./pages/SettingsExtendedPages").then((m) => ({ default: m.SeoSettingsPage })),
+);
+const StorageSettingsPage = lazy(() =>
+  import("./pages/SettingsExtendedPages").then((m) => ({ default: m.StorageSettingsPage })),
+);
+const SettingsNavigationPage = lazy(() =>
+  import("./pages/SettingsNavigationPage").then((m) => ({ default: m.SettingsNavigationPage })),
+);
+const UpgradeSettingsPage = lazy(() =>
+  import("./pages/UpgradeSettingsPage").then((m) => ({ default: m.UpgradeSettingsPage })),
+);
+const StaffManagementPage = lazy(() =>
+  import("./pages/StaffManagementPage").then((m) => ({ default: m.StaffManagementPage })),
+);
+const StaffModulePage = lazy(() =>
+  import("./pages/StaffModulePage").then((m) => ({ default: m.StaffModulePage })),
+);
+const TicketDetailPage = lazy(() =>
+  import("./pages/TicketsPages").then((m) => ({ default: m.TicketDetailPage })),
+);
+const TicketsQueuePage = lazy(() =>
+  import("./pages/TicketsPages").then((m) => ({ default: m.TicketsQueuePage })),
+);
 
 function getSafeNextPath(raw: unknown): string {
   if (typeof raw !== "string") return "/";
@@ -102,7 +157,18 @@ function RequireStaffAuth({ children }: { children: ReactNode }) {
     );
   }
 
-  return <>{children}</>;
+  return (
+    <Suspense
+      fallback={
+        <PageSkeleton
+          variant={resolveAdminSkeletonVariant(pathname)}
+          label="正在加载页面模块…"
+        />
+      }
+    >
+      {children}
+    </Suspense>
+  );
 }
 
 function StaffLoginPage() {

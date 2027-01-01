@@ -1,3 +1,9 @@
+import {
+  deriveSharedCookieDomain,
+  expireSharedCookie,
+  writeSharedCookie,
+} from "@linketic/ui/theme";
+
 /**
  * 控制台主题首屏策略桥接与跨子域 Cookie 工具（与 packages/ui theme 契约完全对齐）。
  * - 策略缓存：localStorage("lk_site_appearance")
@@ -27,59 +33,13 @@ const DEFAULT_APPEARANCE: SiteAppearancePolicy = {
   allow_user_theme_switch: true,
 };
 
-const MULTI_PART_PUBLIC_SUFFIXES = new Set([
-  "co.uk",
-  "org.uk",
-  "gov.uk",
-  "ac.uk",
-  "com.cn",
-  "net.cn",
-  "org.cn",
-  "gov.cn",
-  "com.hk",
-  "com.tw",
-  "co.jp",
-  "co.kr",
-  "com.au",
-  "net.au",
-  "com.sg",
-]);
-
-function isIpAddress(host: string): boolean {
-  if (!host) return true;
-  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return true;
-  if (host.includes(":")) return true;
-  return false;
-}
-
 /**
- * 计算同站共享 Cookie Domain 属性。
- * 仅在非 localhost / 非 IP / 存在合法父域时返回 `; Domain=.xxx`。
+ * 计算同站共享 Cookie Domain 属性（统一复用 @linketic/ui/theme 单一实现，不含硬编码域名）。
  */
 export function resolveSharedCookieDomain(hostname?: string): string {
-  const host = (
-    hostname ?? (typeof window !== "undefined" ? window.location.hostname : "")
-  )
-    .trim()
-    .toLowerCase()
-    .replace(/\.$/, "");
-
-  if (!host || host === "localhost" || host.endsWith(".localhost") || isIpAddress(host)) {
-    return "";
-  }
-  if (host === "linketic.com" || host.endsWith(".linketic.com")) {
-    return ".linketic.com";
-  }
-
-  const parts = host.split(".").filter(Boolean);
-  if (parts.length < 2) return "";
-
-  const tail2 = parts.slice(-2).join(".");
-  if (MULTI_PART_PUBLIC_SUFFIXES.has(tail2)) {
-    if (parts.length < 3) return "";
-    return `.${parts.slice(-3).join(".")}`;
-  }
-  return `.${tail2}`;
+  return deriveSharedCookieDomain(
+    hostname ?? (typeof window !== "undefined" ? window.location.hostname : ""),
+  );
 }
 
 export function normalizeThemeDefault(raw: unknown): ThemeDefaultSetting {
@@ -122,20 +82,13 @@ function readCookieValue(name: string): string | null {
 }
 
 function writeCookie(name: string, value: string, maxAgeSeconds: number): void {
-  if (typeof document === "undefined" || typeof window === "undefined") return;
-  const domain = resolveSharedCookieDomain(window.location.hostname);
-  const domainAttr = domain ? `; Domain=${domain}` : "";
-  const encoded = encodeURIComponent(value);
-  document.cookie = `${name}=${encoded}; Path=/; Max-Age=${maxAgeSeconds}; SameSite=Lax${domainAttr}`;
+  if (typeof window === "undefined") return;
+  writeSharedCookie(name, value, maxAgeSeconds);
 }
 
 function expireCookie(name: string): void {
-  if (typeof document === "undefined" || typeof window === "undefined") return;
-  document.cookie = `${name}=; Path=/; Max-Age=0; SameSite=Lax`;
-  const domain = resolveSharedCookieDomain(window.location.hostname);
-  if (domain) {
-    document.cookie = `${name}=; Path=/; Max-Age=0; SameSite=Lax; Domain=${domain}`;
-  }
+  if (typeof window === "undefined") return;
+  expireSharedCookie(name);
 }
 
 export function readSiteAppearance(): SiteAppearancePolicy {

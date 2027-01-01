@@ -10,6 +10,12 @@ import type * as ThemeModule from "./themeBridge";
 // 兼容 Vite 无后缀相对 TS import 在 Node 24 直接单测时解析
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier === "@linketic/ui/theme") {
+      return {
+        url: new URL("../../../../packages/ui/src/utils/theme.ts", import.meta.url).href,
+        shortCircuit: true,
+      };
+    }
     if (
       (specifier.startsWith("./") || specifier.startsWith("../")) &&
       !/\.[a-z]+$/i.test(specifier) &&
@@ -198,12 +204,18 @@ test("shouldSuppressFromPromptMoment: 恒返回 false，杜绝关闭/跳过导�
   );
 });
 
-test("lk_onetap_suppress Cookie: 仅认可 logout/handoff，检测到旧 dismiss 自动清理", () => {
+test("lk_onetap_suppress Cookie: 仅认可 logout/handoff，检测到旧 dismiss 自动清理，公共后缀与 HTTPS Secure 一致", () => {
   assert.equal(resolveSharedCookieDomain("127.0.0.1"), "");
   assert.equal(resolveSharedCookieDomain("localhost"), "");
+  assert.equal(resolveSharedCookieDomain("app.localhost"), "");
   assert.equal(resolveSharedCookieDomain("::1"), "");
+  assert.equal(resolveSharedCookieDomain("[::1]"), "");
   assert.equal(resolveSharedCookieDomain("app.linketic.com"), ".linketic.com");
   assert.equal(resolveSharedCookieDomain("console.example.co.uk"), ".example.co.uk");
+  assert.equal(resolveSharedCookieDomain("console.univ.edu.cn"), ".univ.edu.cn");
+  assert.equal(resolveSharedCookieDomain("app.example.com.cn"), ".example.com.cn");
+  assert.equal(resolveSharedCookieDomain("app.example.co.kr"), ".example.co.kr");
+  assert.equal(resolveSharedCookieDomain("app.example.com.br"), ".example.com.br");
 
   let jar = "lk_onetap_suppress=dismiss; foo=bar";
   const writes: string[] = [];

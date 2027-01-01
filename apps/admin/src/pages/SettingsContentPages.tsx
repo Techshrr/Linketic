@@ -39,14 +39,6 @@ interface MailTemplateItem {
   updated_at?: string;
 }
 
-function escapePreviewHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
 export function MailTemplatesPage() {
   const { staff, role } = useStaffAuth();
   const canEdit = role === "super_admin";

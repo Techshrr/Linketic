@@ -251,7 +251,7 @@ export function HomeComposer({
 
   const [effectiveAppOrigin, setEffectiveAppOrigin] = useState(appOrigin);
   const [effectivePreviewDomain, setEffectivePreviewDomain] = useState(previewDomain);
-  const [effectiveWebOrigin, setEffectiveWebOrigin] = useState("https://www.linketic.com");
+  const [effectiveWebOrigin, setEffectiveWebOrigin] = useState("https://example.com");
 
   useIsomorphicLayoutEffect(() => {
     const rc = getRuntimeConfig();
@@ -261,7 +261,11 @@ export function HomeComposer({
       rc.shortHost || (typeof boot?.short_host === "string" ? boot.short_host.trim() : "");
     if (shortHost) setEffectivePreviewDomain(shortHost);
     const webOrigin =
-      rc.webOrigin || (typeof boot?.web_origin === "string" ? boot.web_origin.trim() : "");
+      rc.webOrigin ||
+      (typeof boot?.web_origin === "string" ? boot.web_origin.trim() : "") ||
+      (typeof window !== "undefined" && window.location?.origin && window.location.origin !== "null"
+        ? window.location.origin
+        : "");
     if (webOrigin) setEffectiveWebOrigin(webOrigin.replace(/\/+$/, ""));
   }, [appOrigin]);
 

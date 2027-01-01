@@ -57,12 +57,21 @@ export function SiteThemeControl() {
   return <ThemeToggle sitePolicy={policy} showReset={false} />;
 }
 
+function hashAnnouncementKey(text: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return `lk_dismiss_announcement_${h.toString(36)}`;
+}
+
 /** 全站公告横幅与维护模式通知条（控制台与认证页共用） */
 export function SiteStatusBanners({ meta }: { meta?: PublicMeta | null }) {
   const announcementText = meta?.announcement_text?.trim() ?? "";
   const announcementUrl = meta?.announcement_url?.trim() || undefined;
   const maintenanceMessage = meta?.maintenance_message?.trim() ?? "";
-  const dismissKey = `lk_dismiss_announcement_${announcementText.slice(0, 64)}`;
+  const dismissKey = hashAnnouncementKey(announcementText);
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {

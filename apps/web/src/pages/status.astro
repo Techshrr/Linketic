@@ -3,10 +3,7 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 import "../styles/promo-status.css";
 import { StatusBoard } from "../components/StatusBoard";
 
-const explicitSiteOrigin = (import.meta.env.PUBLIC_SITE_ORIGIN || "").trim();
-const isLocalPreview =
-  import.meta.env.DEV ||
-  /(^|\/\/)(127\.0\.0\.1|localhost|\[?::1\]?)(:|\/|$)/i.test(explicitSiteOrigin);
+const isLocalPreview = Boolean(import.meta.env.DEV);
 ---
 
 <BaseLayout

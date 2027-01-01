@@ -105,7 +105,10 @@ export async function staffFetch<T>(path: string, init: RequestInit = {}): Promi
   headers.set("Accept", "application/json");
   const method = (init.method ?? "GET").toUpperCase();
   if (method !== "GET" && method !== "HEAD") {
-    const csrf = getStaffCsrfToken();
+    let csrf = getStaffCsrfToken();
+    if (!csrf && !path.startsWith("/staff/auth/bootstrap")) {
+      csrf = await ensureStaffCsrf();
+    }
     if (csrf && !headers.has("X-CSRF-Token")) {
       headers.set("X-CSRF-Token", csrf);
     }
@@ -133,6 +136,10 @@ export async function staffFetch<T>(path: string, init: RequestInit = {}): Promi
       res.status,
       problem,
     );
+  }
+
+  if (res.status === 204 || res.status === 205 || res.headers.get("content-length") === "0") {
+    return undefined as T;
   }
 
   return (await res.json()) as T;

@@ -135,7 +135,7 @@ export function AuthFormSkeleton({
 
   if (variant === "register") {
     return (
-      <div className="lk-auth-form-skeleton space-y-4" role="status" aria-label="正在加载注册表单">
+      <div className="lk-auth-form-skeleton" role="status" aria-label="正在加载注册表单">
         <span className="sr-only">正在加载注册表单…</span>
         {field("w-16")}
         <div className="space-y-2">
@@ -160,7 +160,7 @@ export function AuthFormSkeleton({
 
   if (variant === "recovery") {
     return (
-      <div className="lk-auth-form-skeleton space-y-4" role="status" aria-label="正在加载表单">
+      <div className="lk-auth-form-skeleton" role="status" aria-label="正在加载表单">
         <span className="sr-only">正在加载表单…</span>
         {field("w-16")}
         {bar("h-[42px] w-full rounded-[var(--radius-control)]")}
@@ -170,7 +170,7 @@ export function AuthFormSkeleton({
 
   if (variant === "verify") {
     return (
-      <div className="lk-auth-form-skeleton space-y-5" role="status" aria-label="正在加载邮箱验证页">
+      <div className="lk-auth-form-skeleton" role="status" aria-label="正在加载邮箱验证页">
         <span className="sr-only">正在加载邮箱验证页…</span>
         <div className="space-y-3">
           {bar("h-4 w-4/5")}
@@ -186,7 +186,7 @@ export function AuthFormSkeleton({
   }
 
   return (
-    <div className="lk-auth-form-skeleton space-y-4" role="status" aria-label="正在加载登录表单">
+    <div className="lk-auth-form-skeleton" role="status" aria-label="正在加载登录表单">
       <span className="sr-only">正在加载登录表单…</span>
       {field("w-16")}
       {field("w-16")}
@@ -505,7 +505,7 @@ export function SocialAuthSection({
   onNotice,
 }: SocialAuthSectionProps) {
   const { meta } = useAuth();
-  const isLocalDev = isLocalHostname();
+  const isLocalDev = import.meta.env.DEV && isLocalHostname();
   const allowGoogle =
     typeof meta?.google_enabled === "boolean"
       ? meta.google_enabled
@@ -525,7 +525,9 @@ export function SocialAuthSection({
   const [socialBusy, setSocialBusy] = useState<"google" | "github" | null>(null);
   const [submittingGoogle, setSubmittingGoogle] = useState(false);
   const [googleTx, setGoogleTx] = useState<string | null>(null);
-  const [googleFixtureToken, setGoogleFixtureToken] = useState("fixture-google:sub-demo:new-user@linketic.test");
+  const [googleFixtureToken, setGoogleFixtureToken] = useState(
+    import.meta.env.DEV ? "fixture-google:sub-demo:new-user@linketic.test" : "",
+  );
   const [googleUnavailable, setGoogleUnavailable] = useState(false);
 
   if (!showSocialSection) return null;
@@ -684,7 +686,7 @@ export function SocialAuthSection({
         ) : null}
       </div>
 
-      {googleTx && isLocalDev ? (
+      {import.meta.env.DEV && googleTx && isLocalDev ? (
         <div className="mt-3 space-y-2 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] p-3">
           <p className="text-xs font-medium text-[var(--fg)]">
             本地调试身份适配器（非真实 Google 授权）
@@ -780,11 +782,17 @@ export function AuthNextStepView({
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
-            void onSubmitMfa(mfaCode.trim());
+            setLocalError(null);
+            const cleanedCode = mfaCode.trim();
+            if (!cleanedCode) {
+              setLocalError("请输入 6 位动态验证码或单次恢复码。");
+              return;
+            }
+            void onSubmitMfa(cleanedCode);
           }}
           noValidate
         >
-          {error ? <Alert tone="danger">{error}</Alert> : null}
+          {localError || error ? <Alert tone="danger">{localError || error}</Alert> : null}
           <Field label="动态口令或恢复码" required autocomplete="one-time-code">
             {(props) => (
               <TextInput
@@ -822,9 +830,12 @@ export function AuthNextStepView({
               setLocalError("请阅读并同意生效中的服务条款与隐私告知后再继续创建账号。");
               return;
             }
-            if (nextState === "supply_email" && !supplyEmail.trim()) {
-              setLocalError("请填写可验证的电子邮箱。");
-              return;
+            if (nextState === "supply_email") {
+              const cleanedEmail = supplyEmail.trim();
+              if (!cleanedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanedEmail)) {
+                setLocalError("请填写有效的电子邮箱地址。");
+                return;
+              }
             }
             void onSubmitSocialConsent({
               termsId: legalDocs.terms.id,
@@ -940,7 +951,15 @@ interface AuthStageCopy {
   footRight: string;
 }
 
-const DEFAULT_STAGE_PREVIEW_HOST = "s.linketic.com";
+function resolveDefaultStagePreviewHost(): string {
+  if (typeof window !== "undefined") {
+    const cfg = (window as Window & { __LINKETIC_CONFIG__?: { shortHost?: string } })
+      .__LINKETIC_CONFIG__;
+    const fromCfg = typeof cfg?.shortHost === "string" ? cfg.shortHost.trim() : "";
+    if (fromCfg) return fromCfg;
+  }
+  return "s.example.com";
+}
 
 const AUTH_STAGE_COPY: Record<AuthStageMode, AuthStageCopy> = {
   login: {
@@ -1144,7 +1163,7 @@ function AuthProductStage({ mode }: { mode: AuthStageMode }) {
   const previewHost =
     cfg?.preview_host?.trim() ||
     meta?.short_host?.trim() ||
-    DEFAULT_STAGE_PREVIEW_HOST;
+    resolveDefaultStagePreviewHost();
   const rawPreviewPath = cfg?.preview_path?.trim() || baseCopy.previewPath;
   const previewPath = rawPreviewPath.startsWith("/") ? rawPreviewPath : `/${rawPreviewPath}`;
 
@@ -1972,7 +1991,7 @@ export function ForgotPasswordPage() {
         <AuthFormSkeleton variant="recovery" />
       ) : submitted ? (
         <Alert tone="ok" title="已受理请求">
-          {isLocalHostname()
+          {import.meta.env.DEV && isLocalHostname()
             ? "如果该邮箱可用于找回账号，我们会发送下一步说明。请在 20 分钟内查收邮件（本地开发环境见 Mailpit）。"
             : "如果该邮箱可用于找回账号，我们会发送下一步说明。请在 20 分钟内查收邮件（若未收到请检查垃圾邮件箱或稍后重试）。"}
         </Alert>
@@ -2303,9 +2322,12 @@ export function GithubCallbackPage() {
       setError("请勾选同意生效中的服务条款与隐私告知。");
       return;
     }
-    if (nextStep === "supply_email" && !email.trim()) {
-      setError("请输入可验证的电子邮箱。");
-      return;
+    if (nextStep === "supply_email") {
+      const cleanedEmail = email.trim();
+      if (!cleanedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanedEmail)) {
+        setError("请输入有效的电子邮箱地址。");
+        return;
+      }
     }
     setSubmitting(true);
     setError(null);
@@ -2364,7 +2386,7 @@ export function GithubCallbackPage() {
         title={nextStep === "supply_email" ? "补充邮箱完成授权" : "确认服务条款"}
         subtitle="确认服务条款后即可完成账号创建。"
       >
-        <form className="space-y-4" onSubmit={handleFinishInline}>
+        <form className="space-y-4" onSubmit={handleFinishInline} noValidate>
           <LegalPolicyStatusNotice
             loading={policyLoading}
             error={policyError}
@@ -2425,6 +2447,10 @@ export function GithubCallbackPage() {
         {nextStep === "link_required" ? (
           <Alert tone="warn" title="需要手动绑定">
             检测到同邮箱账号，系统不会自动合并。请先登录原账号，再在「安全与登录」中主动绑定 GitHub。
+          </Alert>
+        ) : nextStep === "verify_email" ? (
+          <Alert tone="info" title="请先验证电子邮箱">
+            我们已向您的邮箱发送验证邮件，请打开收件箱点击确认链接后再继续登录。
           </Alert>
         ) : null}
         {error ? (
