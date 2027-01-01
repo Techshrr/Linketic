@@ -5181,7 +5181,7 @@ paths:
       security:
       - SessionCookie: []
       x-permission: member
-      x-phase: V1.1
+      x-phase: V1
       parameters:
       - name: wid
         in: path
@@ -5223,7 +5223,7 @@ paths:
       security:
       - SessionCookie: []
       x-permission: member
-      x-phase: V1.1
+      x-phase: V1
       parameters:
       - name: wid
         in: path
@@ -5273,7 +5273,7 @@ paths:
       security:
       - SessionCookie: []
       x-permission: member
-      x-phase: V1.1
+      x-phase: V1
       parameters:
       - name: wid
         in: path
@@ -5465,7 +5465,7 @@ paths:
       security:
       - SessionCookie: []
       x-permission: owner
-      x-phase: V1.1
+      x-phase: V1
       parameters:
       - name: wid
         in: path
@@ -5507,7 +5507,7 @@ paths:
       security:
       - SessionCookie: []
       x-permission: owner+stepup
-      x-phase: V1.1
+      x-phase: V1
       parameters:
       - name: wid
         in: path
@@ -5557,7 +5557,7 @@ paths:
       security:
       - SessionCookie: []
       x-permission: owner+stepup
-      x-phase: V1.1
+      x-phase: V1
       parameters:
       - name: wid
         in: path
