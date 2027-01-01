@@ -34,9 +34,20 @@ import {
   type PageSkeletonVariant,
 } from "@linketic/ui";
 import { AdminShell } from "./components/AdminShell";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { formatStaffRole } from "./lib/auditLabels";
 import { useStaffAuth, type StaffRole } from "./lib/staffAuth";
 import { ensureStaffCsrf } from "./lib/staffClient";
+
+const STRICT_EMAIL_RE =
+  /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+
+function isValidStaffEmail(raw: string): boolean {
+  const email = raw.trim();
+  if (!email || email.length > 254 || !STRICT_EMAIL_RE.test(email)) return false;
+  const atIdx = email.indexOf("@");
+  return atIdx > 0 && atIdx < email.length - 1 && !email.slice(0, atIdx).includes("..");
+}
 const CaptchaSettingsPage = lazy(() =>
   import("./pages/CaptchaSettingsPage").then((m) => ({ default: m.CaptchaSettingsPage })),
 );
@@ -158,16 +169,18 @@ function RequireStaffAuth({ children }: { children: ReactNode }) {
   }
 
   return (
-    <Suspense
-      fallback={
-        <PageSkeleton
-          variant={resolveAdminSkeletonVariant(pathname)}
-          label="正在加载页面模块…"
-        />
-      }
-    >
-      {children}
-    </Suspense>
+    <ErrorBoundary key={pathname}>
+      <Suspense
+        fallback={
+          <PageSkeleton
+            variant={resolveAdminSkeletonVariant(pathname)}
+            label="正在加载页面模块…"
+          />
+        }
+      >
+        {children}
+      </Suspense>
+    </ErrorBoundary>
   );
 }
 
@@ -235,8 +248,7 @@ function StaffLoginPage() {
   }
 
   const isFormComplete =
-    email.trim().length > 0 &&
-    email.trim().includes("@") &&
+    isValidStaffEmail(email) &&
     password.length > 0 &&
     captchaConfigStatus === "ready" &&
     (!captchaRequired || captchaReady);
@@ -247,7 +259,7 @@ function StaffLoginPage() {
 
     const nextEmailErr = !email.trim()
       ? "请输入员工邮箱"
-      : !email.trim().includes("@")
+      : !isValidStaffEmail(email)
         ? "请输入有效的邮箱地址"
         : undefined;
     const nextPasswordErr = !password ? "请输入登录密码" : undefined;

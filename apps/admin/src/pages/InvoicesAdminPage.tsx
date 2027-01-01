@@ -288,6 +288,7 @@ export function InvoicesAdminPage() {
   const [refundDest, setRefundDest] = useState<"original" | "credit">("original");
   const [refundReason, setRefundReason] = useState("");
   const [refundReqId, setRefundReqId] = useState(() => createIdempotencyKey());
+  const [confirmRefundOpen, setConfirmRefundOpen] = useState(false);
 
   // 免单表单
   const [waiveReason, setWaiveReason] = useState("");
@@ -547,7 +548,7 @@ export function InvoicesAdminPage() {
     }
   };
 
-  const handleRefund = async (e: FormEvent) => {
+  const handleRefund = (e: FormEvent) => {
     e.preventDefault();
     if (!selected) return;
     if (refundMinorPreview <= 0) {
@@ -572,6 +573,11 @@ export function InvoicesAdminPage() {
       setFeedback({ tone: "warn", text: "请填写退款原因（记入审计）。" });
       return;
     }
+    setConfirmRefundOpen(true);
+  };
+
+  const executeRefund = async () => {
+    if (!selected) return;
     setBusy(true);
     setFeedback(null);
     try {
@@ -584,6 +590,7 @@ export function InvoicesAdminPage() {
           reason: refundReason.trim(),
         }),
       });
+      setConfirmRefundOpen(false);
       setRefundMainUnit("");
       setRefundReason("");
       setRefundReqId(createIdempotencyKey());
@@ -597,6 +604,7 @@ export function InvoicesAdminPage() {
             : "原路退款请求已提交并记录审计。",
       });
     } catch (err) {
+      setConfirmRefundOpen(false);
       setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "退款失败，请稍后重试。" });
     } finally {
       setBusy(false);
@@ -1651,8 +1659,33 @@ export function InvoicesAdminPage() {
       ) : null}
 
       <ConfirmDialog
+        open={confirmRefundOpen}
+        onOpenChange={(open) => {
+          if (!open && !busy) setConfirmRefundOpen(false);
+        }}
+        title={refundDest === "credit" ? "确认执行退回账户余额" : "确认执行原路退款"}
+        targetName={
+          selected
+            ? `${selected.invoice_no}（${formatMoney(refundMinorPreview, selected.currency)} ${selected.currency}）`
+            : undefined
+        }
+        description={
+          selected
+            ? `账单号：${selected.invoice_no}；退款金额：${formatMoney(refundMinorPreview, selected.currency)}（${selected.currency}）；退款去向：${refundDest === "credit" ? "退回客户账户余额" : "原路退回"}；退款原因：${refundReason.trim() || "—"}。提交后不可撤销，并全量记入财务审计。`
+            : "提交后不可撤销，并全量记入财务审计。"
+        }
+        reversible={false}
+        confirmLabel={refundDest === "credit" ? "确认退回账户余额" : "确认原路退款"}
+        tone="danger"
+        pending={busy}
+        onConfirm={() => void executeRefund()}
+      />
+
+      <ConfirmDialog
         open={confirmWaiveOpen}
-        onOpenChange={setConfirmWaiveOpen}
+        onOpenChange={(open) => {
+          if (!open && !busy) setConfirmWaiveOpen(false);
+        }}
         title="确认执行超级管理员免单"
         targetName={selected?.invoice_no}
         description="账单将直接标记为已免单，且关联套餐权益会自动开通。操作不可撤销并记入审计。"
@@ -1664,7 +1697,9 @@ export function InvoicesAdminPage() {
 
       <ConfirmDialog
         open={confirmCancelOpen}
-        onOpenChange={setConfirmCancelOpen}
+        onOpenChange={(open) => {
+          if (!open && !busy) setConfirmCancelOpen(false);
+        }}
         title="确认取消并作废账单"
         targetName={selected?.invoice_no}
         description="取消后客户无法再支付此账单；若已使用账户余额抵扣，系统将自动释放并退回客户余额。"

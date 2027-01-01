@@ -1,6 +1,9 @@
 import {
   deriveSharedCookieDomain,
   expireSharedCookie,
+  normalizeThemePreference,
+  parseCookieValue,
+  resolveThemeState,
   writeSharedCookie,
 } from "@linketic/ui/theme";
 
@@ -43,7 +46,7 @@ export function resolveSharedCookieDomain(hostname?: string): string {
 }
 
 export function normalizeThemeDefault(raw: unknown): ThemeDefaultSetting {
-  return raw === "light" || raw === "dark" || raw === "system" ? raw : "system";
+  return normalizeThemePreference(raw);
 }
 
 export function normalizeSiteAppearance(input: unknown): SiteAppearancePolicy {
@@ -71,14 +74,8 @@ export function normalizeSiteAppearance(input: unknown): SiteAppearancePolicy {
 
 function readCookieValue(name: string): string | null {
   if (typeof document === "undefined") return null;
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = document.cookie.match(new RegExp(`(?:^|;\\s*)${escaped}=([^;]+)(?:;|$)`));
-  if (!match?.[1]) return null;
-  try {
-    return decodeURIComponent(match[1].trim());
-  } catch {
-    return match[1].trim();
-  }
+  const val = parseCookieValue(document.cookie || "", name);
+  return val ? val : null;
 }
 
 function writeCookie(name: string, value: string, maxAgeSeconds: number): void {
@@ -199,19 +196,18 @@ export function getSystemPrefersDark(): boolean {
   return Boolean(window.matchMedia("(prefers-color-scheme: dark)").matches);
 }
 
-/** 计算当前应应用的主题；锁定时忽略显式偏好但不删除存储 */
+/** 计算当前应应用的主题（委托 @linketic/ui/theme 单一实现）；锁定时忽略显式偏好但不删除存储 */
 export function resolveEffectiveTheme(
   policy: SiteAppearancePolicy,
   explicitPref: ThemeResolved | null,
   prefersDark: boolean,
 ): ThemeResolved {
-  if (policy.allow_user_theme_switch && (explicitPref === "light" || explicitPref === "dark")) {
-    return explicitPref;
-  }
-  if (policy.theme_default === "light" || policy.theme_default === "dark") {
-    return policy.theme_default;
-  }
-  return prefersDark ? "dark" : "light";
+  return resolveThemeState({
+    scope: "site",
+    sitePolicy: policy,
+    explicitCookiePref: explicitPref,
+    prefersDark,
+  }).effectiveTheme;
 }
 
 /**

@@ -680,14 +680,22 @@ export function StaffModulePage({
         const amount = Number(refundAmount);
         if (!Number.isFinite(amount) || amount <= 0 || !Number.isInteger(amount)) {
           setFeedback({ tone: "warn", text: "请输入大于 0 的整数退款金额（最小货币单位，如分/美分）。" });
+          setConfirmRefundOpen(false);
           setBusy(false);
           return;
         }
-        if (invoiceAmountMinor > 0 && amount > invoiceRemainingMinor) {
+        if (!Number.isFinite(invoiceAmountMinor) || invoiceAmountMinor <= 0) {
+          setFeedback({ tone: "warn", text: "未获取到账单总额信息，请刷新详情后重试。" });
+          setConfirmRefundOpen(false);
+          setBusy(false);
+          return;
+        }
+        if (amount > invoiceRemainingMinor) {
           setFeedback({
             tone: "warn",
             text: `退款金额超出剩余可退上限（${formatMinorMoney(invoiceRemainingMinor, invoiceCurrency)} / ${invoiceRemainingMinor} 最小单位）。`,
           });
+          setConfirmRefundOpen(false);
           setBusy(false);
           return;
         }
@@ -777,7 +785,11 @@ export function StaffModulePage({
         setFeedback({ tone: "warn", text: "请输入大于 0 的整数退款金额（最小货币单位，如分/美分）。" });
         return;
       }
-      if (invoiceAmountMinor > 0 && amount > invoiceRemainingMinor) {
+      if (!Number.isFinite(invoiceAmountMinor) || invoiceAmountMinor <= 0) {
+        setFeedback({ tone: "warn", text: "未获取到账单总额信息，请刷新详情后重试。" });
+        return;
+      }
+      if (amount > invoiceRemainingMinor) {
         setFeedback({
           tone: "warn",
           text: `退款金额超出剩余可退上限（${formatMinorMoney(invoiceRemainingMinor, invoiceCurrency)} / ${invoiceRemainingMinor} 最小单位）。`,
@@ -865,7 +877,8 @@ export function StaffModulePage({
       host !== "localhost" &&
       !host.endsWith(".localhost") &&
       !isIpv4 &&
-      /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host);
+      host.length <= 253 &&
+      /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$/i.test(host);
     if (!isValidFqdn) {
       setFeedback({
         tone: "warn",
@@ -1542,7 +1555,9 @@ export function StaffModulePage({
 
       <ConfirmDialog
         open={confirmDeleteOpen}
-        onOpenChange={setConfirmDeleteOpen}
+        onOpenChange={(open) => {
+          if (!open && !busy) setConfirmDeleteOpen(false);
+        }}
         title="确认执行删除 / 注销操作"
         targetName={selected?.label}
         description="将对该对象执行不可逆的高危处置，并立即吊销或失效相关会话与边缘分发；操作全量记入安全审计。"
@@ -1555,7 +1570,9 @@ export function StaffModulePage({
 
       <ConfirmDialog
         open={confirmFlagDeleteOpen}
-        onOpenChange={setConfirmFlagDeleteOpen}
+        onOpenChange={(open) => {
+          if (!open && !busy) setConfirmFlagDeleteOpen(false);
+        }}
         title="确认删除功能开关"
         targetName={selected?.key ?? selected?.label}
         description="将删除该功能开关，操作不可恢复并记入安全审计。"

@@ -12,7 +12,9 @@ import {
   Select,
   StatusBadge,
   TextInput,
+  toast,
   useFeedback,
+  writeClipboard,
 } from "@linketic/ui";
 import { MetaNote } from "../components/MetaNote";
 import { SettingsLayout } from "../components/SettingsNav";
@@ -195,9 +197,13 @@ export function CaptchaSettingsPage() {
   }, [originsQuery.data]);
 
   const handleCopyAllTurnstileHosts = () => {
-    if (!navigator.clipboard || turnstileHostItems.length === 0) return;
+    if (turnstileHostItems.length === 0) return;
     const text = turnstileHostItems.map((h) => h.hostname).join("\n");
-    void navigator.clipboard.writeText(text).then(() => {
+    void writeClipboard(text).then((ok) => {
+      if (!ok) {
+        toast.warn("复制失败，请手动选中复制域名列表。");
+        return;
+      }
       setCopiedAllHosts(true);
       window.setTimeout(() => setCopiedAllHosts(false), 1800);
     });

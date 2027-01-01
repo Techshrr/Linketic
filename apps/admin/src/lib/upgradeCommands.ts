@@ -550,7 +550,7 @@ export function buildFallbackDockerCommands(
       `  VER="${ver}"`,
       `  ASSET_DIR="${DOCKER_BASE_DIR}"`,
       `  DEPLOY_DIR="${deployDir}"`,
-      `  # 确认已将以下 3 个文件上传至 \${ASSET_DIR}：`,
+      `  # 确认已将以下 3 个文件上传至 \${ASSET_DIR}（以下默认 amd64，arm64 主机请将文件名替换为 arm64）：`,
       `  #   linketic-v\${VER}-docker-bundle.tar.gz`,
       `  #   linketic-v\${VER}-docker-images-amd64.tar.gz`,
       `  #   SHA256SUMS`,

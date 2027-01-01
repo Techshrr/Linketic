@@ -12,7 +12,7 @@ const DIST_ROOTS = [
   { name: "admin", rel: "apps/admin/dist" },
 ];
 
-const SCANNED_EXT_RE = /\.(?:html|js|mjs|css|xml|txt|json)$/i;
+const SCANNED_EXT_RE = /\.(?:html|js|mjs|css|xml|txt|json|svg|webmanifest)$/i;
 
 const REQUIRED_HTML_FILES = [
   "apps/web/dist/index.html",
@@ -43,8 +43,8 @@ const GLOBAL_FORBIDDEN_PATTERNS = [
     re: /\b(?:go|dl|edge|go2|s)\.linketic\.com\b/i,
   },
   {
-    label: "硬编码平台邮箱 support@/abuse@/no-reply@linketic.com",
-    re: /\b(?:support|abuse|no-reply)@linketic\.com\b/i,
+    label: "硬编码平台邮箱 support@/abuse@/no-reply@/billing@/legal@/privacy@/security@/admin@/demo@linketic.com",
+    re: /\b(?:support|abuse|no-reply|billing|legal|privacy|security|admin|demo)@linketic\.com\b/i,
   },
 ];
 
@@ -82,7 +82,18 @@ function findUnsafeLoopbackLiterals(rel, content) {
  */
 const NON_WEB_FORBIDDEN_PATTERNS = [
   { label: "非官网产物硬编码 www.linketic.com", re: /\bwww\.linketic\.com\b/i },
-  { label: "非官网产物硬编码 linketic.com 域名", re: /(?:https?:\/\/|["']\.?)linketic\.com\b/i },
+  {
+    label: "非官网产物硬编码非 www 平台子域 *.linketic.com",
+    re: /\b(?:app|api|admin|docs|cdn|file|status|mail|auth)\.linketic\.com\b/i,
+  },
+  {
+    label: "非官网产物硬编码 linketic.com 域名或反引号模板",
+    re: /(?:https?:\/\/|["'`]\.?|`[^`]{0,120}\b)linketic\.com\b/i,
+  },
+  {
+    label: "非官网产物硬编码 @linketic.com 邮箱",
+    re: /[a-z0-9._%+-]+@linketic\.com\b/i,
+  },
 ];
 
 /**
@@ -322,17 +333,23 @@ function findJsComments(code) {
 }
 
 test("构建产物 HTML 内联脚本不含开发者注释", () => {
-  const targets = [...REQUIRED_HTML_FILES];
-  for (const rel of OPTIONAL_HTML_FILES) {
-    if (fs.existsSync(path.join(repoRoot, rel))) {
-      targets.push(rel);
+  for (const rel of REQUIRED_HTML_FILES) {
+    const abs = path.join(repoRoot, rel);
+    assert.equal(fs.existsSync(abs), true, `缺少构建产物 ${rel}，请先运行前端 build`);
+  }
+
+  const targets = new Set();
+  for (const root of DIST_ROOTS) {
+    for (const rel of collectDistFiles(root.rel)) {
+      if (/\.html$/i.test(rel)) {
+        targets.add(rel);
+      }
     }
   }
 
   const violations = [];
-  for (const rel of targets) {
+  for (const rel of [...targets].sort()) {
     const abs = path.join(repoRoot, rel);
-    assert.equal(fs.existsSync(abs), true, `缺少构建产物 ${rel}，请先运行前端 build`);
     const html = fs.readFileSync(abs, "utf8");
     const scripts = extractInlineScripts(html);
     scripts.forEach((script, idx) => {
@@ -393,10 +410,19 @@ test("三端构建产物全量卫生扫描（Zero 残留、Zero 硬编码 Cookie
           }
         }
       } else {
-        // 官网构建允许 https://www.linketic.com 作为构建期占位，但严禁非 www 邮箱/Cookie/裸子域或 http://www.linketic.com
-        const insecureCanonical = content.match(/http:\/\/www\.linketic\.com/i);
-        if (insecureCanonical) {
-          violations.push(`${rel} 命中 [非 HTTPS 规范源占位]：${insecureCanonical[0]}`);
+        // 官网构建仅白名单精确 https://www.linketic.com 作为构建期占位，严禁非 www 子域、@linketic.com 邮箱或其他协议/裸域引用
+        const webEmailMatch = content.match(/[a-z0-9._%+-]+@linketic\.com\b/i);
+        if (webEmailMatch) {
+          violations.push(`${rel} 命中 [官网产物硬编码 @linketic.com 邮箱]：${webEmailMatch[0]}`);
+        }
+        const strippedWebCanonical = content.replace(/https:\/\/www\.linketic\.com\b/gi, "");
+        const nonWhitelistedHost = strippedWebCanonical.match(
+          /(?:https?:\/\/|\/\/)?(?:[a-z0-9-]+\.)*linketic\.com\b/i,
+        );
+        if (nonWhitelistedHost) {
+          violations.push(
+            `${rel} 命中 [官网产物非白名单 linketic.com 引用]：${nonWhitelistedHost[0]}`,
+          );
         }
       }
     }

@@ -2452,6 +2452,14 @@ export function GithubCallbackPage() {
           <Alert tone="info" title="请先验证电子邮箱">
             我们已向您的邮箱发送验证邮件，请打开收件箱点击确认链接后再继续登录。
           </Alert>
+        ) : nextStep === "mfa" ? (
+          <Alert tone="info" title="需要完成双重验证（MFA）">
+            您的账号已开启双重验证，请返回登录页输入动态验证码或备用恢复码完成登录。
+          </Alert>
+        ) : nextStep === "closure_challenge" ? (
+          <Alert tone="warn" title="账号处于注销冷静期">
+            当前账号已提交注销申请且仍在冷静期内，请返回登录页确认撤销注销并恢复使用，或保持注销进度。
+          </Alert>
         ) : null}
         {error ? (
           <>

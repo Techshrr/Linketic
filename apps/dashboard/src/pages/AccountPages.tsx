@@ -19,6 +19,7 @@ import {
   TextInput,
   evaluatePasswordStrength,
   useFeedback,
+  writeClipboard,
 } from "@linketic/ui";
 import { AccountSubtabs, DashboardShell } from "../components/DashboardShell";
 import { StepUpDialog } from "../components/StepUpDialog";
@@ -1393,11 +1394,13 @@ export function PrivacyPage() {
                                     type="button"
                                     className="font-medium text-[var(--brand)] hover:underline"
                                     onClick={() => {
-                                      if (navigator.clipboard) {
-                                        void navigator.clipboard.writeText(item.sha256 ?? "").then(() => {
-                                          setNotice({ tone: "ok", text: "已复制完整 SHA-256 校验值。" });
-                                        });
-                                      }
+                                      void writeClipboard(item.sha256 ?? "").then((ok) => {
+                                        setNotice(
+                                          ok
+                                            ? { tone: "ok", text: "已复制完整 SHA-256 校验值。" }
+                                            : { tone: "warn", text: "复制失败，请手动选中复制校验值。" },
+                                        );
+                                      });
                                     }}
                                   >
                                     复制校验值
