@@ -388,7 +388,21 @@ export function InvoicesAdminPage() {
     });
   }, [allItems, keyword, statusFilter, typeFilter]);
 
-  const loadDetail = async (id: string, fallback?: StaffInvoiceRecord) => {
+  const pickDefaultActionTab = (inv: StaffInvoiceRecord): "refund" | "waive" | "mark_paid" | "cancel" => {
+    const unpaid = ["unpaid", "pending", "open", "overdue"].includes(inv.status.toLowerCase());
+    if (unpaid) return isSuperAdmin ? "waive" : "mark_paid";
+    const canRefund =
+      ["paid", "partially_refunded"].includes(inv.status.toLowerCase()) &&
+      Math.max(0, inv.amount_minor - inv.refunded_minor) > 0;
+    if (canRefund) return "refund";
+    return isSuperAdmin ? "waive" : "mark_paid";
+  };
+
+  const loadDetail = async (
+    id: string,
+    fallback?: StaffInvoiceRecord,
+    applyDefaultTab = false,
+  ) => {
     if (fallback) setSelected(fallback);
     setDetailLoading(true);
     try {
@@ -397,6 +411,9 @@ export function InvoicesAdminPage() {
       );
       const fresh = normalizeInvoice(raw);
       setSelected(fresh);
+      if (applyDefaultTab) {
+        setActiveActionTab(pickDefaultActionTab(fresh));
+      }
       return fresh;
     } catch (err) {
       setFeedback({
@@ -411,7 +428,7 @@ export function InvoicesAdminPage() {
 
   useEffect(() => {
     if (search.invoice_id && search.invoice_id !== selected?.id) {
-      void loadDetail(search.invoice_id);
+      void loadDetail(search.invoice_id, undefined, true);
     }
   }, [search.invoice_id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -426,11 +443,7 @@ export function InvoicesAdminPage() {
     setMarkPaidRef("");
     setMarkPaidNote("");
     setCancelReason("");
-    if (inv.status === "unpaid" || inv.status === "pending" || inv.status === "overdue" || inv.status === "open") {
-      setActiveActionTab(isSuperAdmin ? "waive" : "mark_paid");
-    } else {
-      setActiveActionTab("refund");
-    }
+    setActiveActionTab(pickDefaultActionTab(inv));
     void loadDetail(inv.id, inv);
   };
 
@@ -1123,18 +1136,20 @@ export function InvoicesAdminPage() {
                   ) : null}
 
                   {/* 重发账单邮件 */}
-                  <div className="flex items-center justify-between gap-2 border-t border-[var(--line)] pt-3">
-                    <span className="text-xs text-[var(--muted)]">快捷通知</span>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      pending={resendBusy}
-                      onClick={() => void handleResendEmail()}
-                    >
-                      <Icon name="mail" size="inline" />
-                      <span>重发账单邮件</span>
-                    </Button>
-                  </div>
+                  {canFinance ? (
+                    <div className="flex items-center justify-between gap-2 border-t border-[var(--line)] pt-3">
+                      <span className="text-xs text-[var(--muted)]">快捷通知</span>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        pending={resendBusy}
+                        onClick={() => void handleResendEmail()}
+                      >
+                        <Icon name="mail" size="inline" />
+                        <span>重发账单邮件</span>
+                      </Button>
+                    </div>
+                  ) : null}
 
                   {/* 财务受控操作切换 */}
                   {canFinance ? (

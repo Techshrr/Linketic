@@ -10,7 +10,21 @@ import {
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { CaptchaSubmission } from "@linketic/ui";
-import { StaffApiError, setStaffCsrfToken, staffFetch } from "./staffClient";
+import {
+  StaffApiError,
+  setStaffCsrfToken,
+  setStaffUnauthorizedHandler,
+  staffFetch,
+} from "./staffClient";
+
+const STAFF_AUTH_CHANNEL_NAME = "lk_staff_auth";
+const STAFF_AUTH_STORAGE_KEY = "lk_staff_auth_event";
+
+type StaffAuthBroadcastMessage = {
+  type: "login" | "logout";
+  staffId?: string | null;
+  ts: number;
+};
 
 export type StaffRole =
   | "super_admin"
@@ -59,11 +73,34 @@ const StaffAuthContext = createContext<StaffAuthContextValue | null>(null);
 export function StaffAuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const prevStaffIdRef = useRef<string | null>(null);
+  const channelRef = useRef<BroadcastChannel | null>(null);
+  const loggingOutRef = useRef(false);
   const [staff, setStaff] = useState<StaffProfile | null>(null);
   const [role, setRole] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [bootstrapError, setBootstrapError] = useState<string | null>(null);
   const [devLoginEnabled, setDevLoginEnabled] = useState(false);
+
+  const broadcastAuthEvent = useCallback((type: "login" | "logout", staffId?: string | null) => {
+    const payload: StaffAuthBroadcastMessage = {
+      type,
+      staffId: staffId ?? null,
+      ts: Date.now(),
+    };
+    try {
+      if (channelRef.current) {
+        channelRef.current.postMessage(payload);
+        return;
+      }
+    } catch {
+      // 回退到 localStorage storage 事件
+    }
+    try {
+      window.localStorage.setItem(STAFF_AUTH_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // 忽略受限存储
+    }
+  }, []);
 
   const syncStaffIdentity = useCallback(
     (nextStaff: StaffProfile | null, nextRole: string | null) => {
@@ -76,6 +113,24 @@ export function StaffAuthProvider({ children }: { children: ReactNode }) {
       setRole(nextRole);
     },
     [queryClient],
+  );
+
+  const clearExpiredSession = useCallback(
+    (broadcast: boolean) => {
+      if (loggingOutRef.current) return;
+      const hadSession = prevStaffIdRef.current !== null;
+      setStaffCsrfToken(null);
+      queryClient.clear();
+      prevStaffIdRef.current = null;
+      setStaff(null);
+      setRole(null);
+      setBootstrapError(null);
+      setLoading(false);
+      if (broadcast && hadSession) {
+        broadcastAuthEvent("logout", null);
+      }
+    },
+    [broadcastAuthEvent, queryClient],
   );
 
   const refreshStaff = useCallback(async () => {
@@ -118,6 +173,64 @@ export function StaffAuthProvider({ children }: { children: ReactNode }) {
     void refreshStaff();
   }, [refreshStaff]);
 
+  useEffect(() => {
+    setStaffUnauthorizedHandler(() => {
+      clearExpiredSession(true);
+    });
+    return () => setStaffUnauthorizedHandler(null);
+  }, [clearExpiredSession]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleRemoteEvent = (raw: unknown) => {
+      if (!raw || typeof raw !== "object") return;
+      const type = (raw as { type?: unknown }).type;
+      if (type === "logout") {
+        clearExpiredSession(false);
+      } else if (type === "login") {
+        void refreshStaff();
+      }
+    };
+
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== "undefined") {
+      try {
+        channel = new BroadcastChannel(STAFF_AUTH_CHANNEL_NAME);
+        channelRef.current = channel;
+        channel.onmessage = (event: MessageEvent<StaffAuthBroadcastMessage>) => {
+          handleRemoteEvent(event.data);
+        };
+      } catch {
+        channel = null;
+        channelRef.current = null;
+      }
+    }
+
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== STAFF_AUTH_STORAGE_KEY || !event.newValue) return;
+      try {
+        handleRemoteEvent(JSON.parse(event.newValue));
+      } catch {
+        // 忽略非法消息
+      }
+    };
+    window.addEventListener("storage", onStorage);
+
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      if (channel) {
+        try {
+          channel.close();
+        } catch {
+          // 忽略关闭异常
+        }
+      }
+      if (channelRef.current === channel) {
+        channelRef.current = null;
+      }
+    };
+  }, [clearExpiredSession, refreshStaff]);
+
   const login = useCallback(
     async (
       email: string,
@@ -140,9 +253,10 @@ export function StaffAuthProvider({ children }: { children: ReactNode }) {
       setBootstrapError(null);
       syncStaffIdentity(res.staff, res.role ?? res.staff.role ?? null);
       setLoading(false);
+      broadcastAuthEvent("login", res.staff.id);
       return res.staff;
     },
-    [syncStaffIdentity],
+    [broadcastAuthEvent, syncStaffIdentity],
   );
 
   const devLogin = useCallback(async (selectedRole: StaffRole) => {
@@ -162,6 +276,7 @@ export function StaffAuthProvider({ children }: { children: ReactNode }) {
       setBootstrapError(null);
       syncStaffIdentity(boot.staff, boot.role ?? boot.staff.role ?? selectedRole);
       setLoading(false);
+      broadcastAuthEvent("login", boot.staff.id);
       return boot.staff;
     }
     const fallback = res.staff ?? {
@@ -173,10 +288,12 @@ export function StaffAuthProvider({ children }: { children: ReactNode }) {
     setBootstrapError(null);
     syncStaffIdentity(fallback, res.role ?? selectedRole);
     setLoading(false);
+    broadcastAuthEvent("login", fallback.id);
     return fallback;
-  }, [syncStaffIdentity]);
+  }, [broadcastAuthEvent, syncStaffIdentity]);
 
   const logout = useCallback(async () => {
+    loggingOutRef.current = true;
     try {
       const res = await staffFetch<{ ok?: boolean; csrf?: string }>(
         "/api/v1/staff/logout",
@@ -196,10 +313,12 @@ export function StaffAuthProvider({ children }: { children: ReactNode }) {
       queryClient.clear();
       syncStaffIdentity(null, null);
       setBootstrapError(null);
+      broadcastAuthEvent("logout", null);
       setLoading(true);
       await refreshStaff();
+      loggingOutRef.current = false;
     }
-  }, [queryClient, refreshStaff, syncStaffIdentity]);
+  }, [broadcastAuthEvent, queryClient, refreshStaff, syncStaffIdentity]);
 
   const value = useMemo<StaffAuthContextValue>(
     () => ({

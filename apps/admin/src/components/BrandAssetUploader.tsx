@@ -407,29 +407,27 @@ export function BrandAssetSlotUploader({
     if (spec.previewMode === "qr") {
       const hasImage = Boolean(resolvedUrl && !imgError);
       return (
-        <div className="flex items-center justify-center rounded-lg border border-dashed border-[var(--line)] bg-[var(--surface-subtle)] p-4">
-          <div
-            className={`flex h-[100px] w-[100px] items-center justify-center overflow-hidden rounded-[10px] border p-[6px] ${
-              hasImage
-                ? "border-[rgba(15,23,42,0.08)] bg-white"
-                : "border-[var(--line)] bg-[var(--surface-subtle)]"
-            }`}
-          >
-            {hasImage ? (
-              <img
-                src={resolvedUrl}
-                alt={`${spec.title} 预览`}
-                className="h-[88px] w-[88px] object-contain"
-                onError={() => setImgError(true)}
-              />
-            ) : (
-              <span className="text-center text-[11px] leading-snug text-[var(--muted)]">
-                暂未上传
-                <br />
-                前端自动隐藏
-              </span>
-            )}
-          </div>
+        <div
+          className={`flex h-[108px] w-[108px] items-center justify-center overflow-hidden rounded-[10px] border p-2 ${
+            hasImage
+              ? "border-[rgba(15,23,42,0.08)] bg-white"
+              : "border-dashed border-[var(--line)] bg-[var(--surface-subtle)]"
+          }`}
+        >
+          {hasImage ? (
+            <img
+              src={resolvedUrl}
+              alt={`${spec.title} 预览`}
+              className="h-[92px] w-[92px] object-contain"
+              onError={() => setImgError(true)}
+            />
+          ) : (
+            <span className="text-center text-[11px] leading-snug text-[var(--muted)]">
+              暂未上传
+              <br />
+              前端自动隐藏
+            </span>
+          )}
         </div>
       );
     }
@@ -594,7 +592,11 @@ export function BrandAssetSlotUploader({
 
   return (
     <div
-      className={compact ? "flex h-full min-w-0 flex-col gap-3" : "flex h-full min-w-0 flex-col gap-3 py-1"}
+      className={
+        compact
+          ? "adm-asset-card flex h-full min-w-0 flex-col gap-3 p-2"
+          : "adm-asset-card flex h-full min-w-0 flex-col gap-3 p-2"
+      }
       data-dragging={dragging ? "true" : undefined}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}

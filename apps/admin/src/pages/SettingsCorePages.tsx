@@ -298,6 +298,13 @@ export function GeneralSettingsPage() {
       setFeedback({ tone: "danger", text: "会话最长有效时长须为 2–72 之间的整数（小时）。" });
       return;
     }
+    if (superIdle > ttlHours * 60) {
+      setFeedback({
+        tone: "danger",
+        text: `超级管理员空闲离线时长（${superIdle} 分钟）不得超过会话最长有效时长（${ttlHours * 60} 分钟）。`,
+      });
+      return;
+    }
     if (supportEmail.trim() && !isValidEmailAddress(supportEmail)) {
       setFeedback({ tone: "danger", text: "请输入有效的客服支持邮箱地址。" });
       return;
@@ -710,7 +717,7 @@ export function GeneralSettingsPage() {
                               : "访客端以 44px 高对比横幅置顶展示"}
                           </span>
                         </div>
-                        <div className="adm-ledger">
+                        <div className="overflow-hidden rounded-[8px]">
                           {maintenanceMode ? (
                             <AnnouncementBanner
                               variant="maintenance"
@@ -1595,6 +1602,9 @@ export function PaymentsSettingsPage() {
   const [stripeWh, setStripeWh] = useState("");
   const [clearStripeWh, setClearStripeWh] = useState(false);
   const [stripeBaseUrl, setStripeBaseUrl] = useState("");
+  const [stripePriceEntries, setStripePriceEntries] = useState<
+    Array<{ uid: string; key: string; priceId: string }>
+  >([]);
 
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
@@ -1635,6 +1645,13 @@ export function PaymentsSettingsPage() {
     setStripeEnabled(Boolean(d.stripe_enabled));
     setStripePk(d.stripe_publishable_key ?? "");
     setStripeBaseUrl(d.stripe_api_base_url ?? "");
+    setStripePriceEntries(
+      Object.entries(d.stripe_price_map ?? {}).map(([key, priceId], idx) => ({
+        uid: `spm-${idx}-${key}`,
+        key,
+        priceId: String(priceId ?? ""),
+      })),
+    );
     setStripeSk("");
     setClearStripeSk(false);
     setStripeWh("");
@@ -1644,6 +1661,48 @@ export function PaymentsSettingsPage() {
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     if (!canEdit) return;
+    if (alipayGatewayUrl.trim() && !isValidAbsoluteHttpUrl(alipayGatewayUrl)) {
+      setFeedback({
+        tone: "danger",
+        text: "支付宝网关地址必须为合法的 http:// 或 https:// URL。",
+      });
+      return;
+    }
+    if (wechatApiBaseUrl.trim() && !isValidAbsoluteHttpUrl(wechatApiBaseUrl)) {
+      setFeedback({
+        tone: "danger",
+        text: "微信支付 API Base URL 必须为合法的 http:// 或 https:// URL。",
+      });
+      return;
+    }
+    if (stripeBaseUrl.trim() && !isValidAbsoluteHttpUrl(stripeBaseUrl)) {
+      setFeedback({
+        tone: "danger",
+        text: "Stripe API Base URL 必须为合法的 http:// 或 https:// URL。",
+      });
+      return;
+    }
+    const nextStripePriceMap: Record<string, string> = {};
+    for (const entry of stripePriceEntries) {
+      const k = entry.key.trim();
+      const v = entry.priceId.trim();
+      if (!k && !v) continue;
+      if (!k || !v) {
+        setFeedback({
+          tone: "danger",
+          text: "Stripe 价格映射存在不完整的条目，请补全映射键名和 Price ID 或删除空行。",
+        });
+        return;
+      }
+      if (k in nextStripePriceMap) {
+        setFeedback({
+          tone: "danger",
+          text: `Stripe 价格映射键名「${k}」重复，请合并或修正。`,
+        });
+        return;
+      }
+      nextStripePriceMap[k] = v;
+    }
     setSaving(true);
     setFeedback(null);
     try {
@@ -1666,7 +1725,7 @@ export function PaymentsSettingsPage() {
         stripe_enabled: stripeEnabled,
         stripe_publishable_key: stripePk.trim(),
         stripe_api_base_url: stripeBaseUrl.trim(),
-        stripe_price_map: query.data?.stripe_price_map ?? {},
+        stripe_price_map: nextStripePriceMap,
       };
 
       if (clearAlipayPrivateKey) payload.clear_alipay_private_key = true;
@@ -2195,6 +2254,97 @@ export function PaymentsSettingsPage() {
                         )}
                       </Field>
                     </div>
+                    <div className="space-y-2.5 border-t border-[var(--line)] pt-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-semibold text-[var(--fg)]">
+                            Stripe Price ID 映射表（stripe_price_map）
+                          </div>
+                          <p className="text-[11.5px] text-[var(--muted)]">
+                            键名格式如 <code className="lk-mono">pro:USD:month</code> 或 <code className="lk-mono">pro:CNY:year</code>，值为 Stripe 后台生成的 <code className="lk-mono">price_...</code>。
+                          </p>
+                        </div>
+                        {canEdit ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={() =>
+                              setStripePriceEntries((prev) => [
+                                ...prev,
+                                {
+                                  uid:
+                                    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+                                      ? crypto.randomUUID()
+                                      : `spm-${Date.now()}-${prev.length}`,
+                                  key: "",
+                                  priceId: "",
+                                },
+                              ])
+                            }
+                          >
+                            新增映射
+                          </Button>
+                        ) : null}
+                      </div>
+                      {stripePriceEntries.length === 0 ? (
+                        <p className="text-xs text-[var(--muted)]">暂未配置 Stripe Price 映射。</p>
+                      ) : (
+                        <div className="space-y-2">
+                          {stripePriceEntries.map((entry) => (
+                            <div
+                              key={entry.uid}
+                              className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto] sm:items-center"
+                            >
+                              <TextInput
+                                aria-label="Stripe 映射键名"
+                                className="adm-compact-input font-mono"
+                                disabled={!canEdit}
+                                placeholder="例如 pro:USD:month"
+                                value={entry.key}
+                                onChange={(e) =>
+                                  setStripePriceEntries((prev) =>
+                                    prev.map((row) =>
+                                      row.uid === entry.uid ? { ...row, key: e.target.value } : row,
+                                    ),
+                                  )
+                                }
+                              />
+                              <TextInput
+                                aria-label="Stripe Price ID"
+                                className="adm-compact-input font-mono"
+                                disabled={!canEdit}
+                                placeholder="price_..."
+                                value={entry.priceId}
+                                onChange={(e) =>
+                                  setStripePriceEntries((prev) =>
+                                    prev.map((row) =>
+                                      row.uid === entry.uid
+                                        ? { ...row, priceId: e.target.value }
+                                        : row,
+                                    ),
+                                  )
+                                }
+                              />
+                              {canEdit ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() =>
+                                    setStripePriceEntries((prev) =>
+                                      prev.filter((row) => row.uid !== entry.uid),
+                                    )
+                                  }
+                                >
+                                  删除
+                                </Button>
+                              ) : null}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                     {canEdit && (data.has_stripe_secret_key || data.has_stripe_webhook_secret) ? (
                       <div className="flex flex-wrap gap-4">
                         {data.has_stripe_secret_key ? (
@@ -2255,21 +2405,12 @@ export function PaymentsSettingsPage() {
                   </div>
                   <div className="adm-split-body">
                     {data.alipay_notify_url ? (
-                      <div className="space-y-1">
-                        <CopyField label="支付宝异步通知地址" value={data.alipay_notify_url} className="w-full" />
-                        <p className="adm-url-block text-[var(--muted)]">{data.alipay_notify_url}</p>
-                      </div>
+                      <CopyField label="支付宝异步通知地址" value={data.alipay_notify_url} className="w-full" />
                     ) : null}
                     {data.wechat_notify_url ? (
-                      <div className="space-y-1">
-                        <CopyField label="微信支付 v3 回调地址" value={data.wechat_notify_url} className="w-full" />
-                        <p className="adm-url-block text-[var(--muted)]">{data.wechat_notify_url}</p>
-                      </div>
+                      <CopyField label="微信支付 v3 回调地址" value={data.wechat_notify_url} className="w-full" />
                     ) : null}
-                    <div className="space-y-1">
-                      <CopyField label="Stripe Webhook Endpoint" value={data.webhook_url} className="w-full" />
-                      <p className="adm-url-block text-[var(--muted)]">{data.webhook_url}</p>
-                    </div>
+                    <CopyField label="Stripe Webhook Endpoint" value={data.webhook_url} className="w-full" />
                   </div>
                 </section>
 
