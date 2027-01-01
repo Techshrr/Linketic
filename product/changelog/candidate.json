@@ -1,33 +1,5 @@
 {
   "schema_version": 1,
-  "status": "candidate",
-  "version": "v1.6.4",
-  "channel": "正式版",
-  "prerelease": false,
-  "date": null,
-  "published_at": null,
-  "title": "根治运营后台首刷卡骨架屏与分包循环依赖、修复 ClickHouse 低并发拒启、重做 1:1 真实结构骨架屏并补齐 2C4G 内存与网关缓存默认值",
-  "summary": "修复 v1.6.3 运营后台品牌同步自激死循环导致的永久卡骨架屏与 Vite 8 / Rolldown 分包循环依赖白屏，修复 ClickHouse 24.12 低并发配置拒启；重做后台与控制台全站 1:1 真实结构骨架屏，为 Docker 编排补齐面向 2C4G 的可覆盖低内存安全默认值并加固 Caddy SPA 缓存与缺失分片 404 防护。PostgreSQL Schema 维持 v15，零新增依赖，强烈建议 v1.6.3 站长直接升级。",
-  "changes": [
-    {
-      "type": "修复",
-      "text": "根治 v1.6.3 平台运营后台首刷永久卡在骨架屏（AdminBrandBridge 与 syncAdminBootstrapBrand 自激派发 lk-admin-brand-updated 死循环饿死 React Suspense RetryLane，触发万次调度空转），补齐结构等价短路、请求超时保护、bootstrapError 可恢复面板、lazyWithRetry / vite:preloadError 自动恢复与 OverviewPage KPI 数值空值兜底。"
-    },
-    {
-      "type": "修复",
-      "text": "根治 Vite 8 / Rolldown 分包循环依赖：消除 Dashboard vendor-charts <-> AnalyticsInsightBoard 导致的 /w/<slug>/analytics 白屏 TypeError: c is not a function，以及 Admin vendor-tanstack <-> AdminShell、vendor-qr -> DashboardShell 等循环依赖。"
-    },
-    {
-      "type": "修复",
-      "text": "实测发现并修复 ClickHouse 24.12 在 background_pool_size=4 低并发配置下的 MergeTreeSettingsImpl::sanityCheck 启动拒启问题，内联配置按池大小动态收敛 merge_tree 三项池空闲阈值并关闭 6 张高内存诊断表。"
-    },
-    {
-      "type": "优化",
-      "text": "重做后台与控制台全站 1:1 真实结构骨架屏：精确匹配 6/4/6 与 4/2/0 设置子页签及侧栏高亮，新增 3 列浅深双棋盘格品牌上传网格、开放式水平分节 SplitSectionSkeleton、邮件模板三段工作台、10 格活动网格与 5 列升级 KPI 条，清理设置页窄栏误用的 DetailPanelSkeleton。"
-    },
-    {
-      "type": "优化",
-      "text": "为 Docker 编排补齐面向 2C4G 服务器的可覆盖低内存安全默认值（mem_limit、Postgres shared_buffers/work_mem、Redis --maxmemory 保留 noeviction、ClickHouse max_server_memory_usage、MinIO/Go 服务 GOMEMLIMIT），老 .env 升级无需手改；并加固 Caddy SPA 入口 Cache-Control: no-cache, must-revalidate 与缺失 /assets/* 返回 404，防止跨版本升级返回 200 HTML。"
-    }
-  ]
+  "status": "idle",
+  "version": null
 }
