@@ -1,4 +1,4 @@
-import { StrictMode, type ReactNode } from "react";
+import { StrictMode, useMemo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
@@ -25,18 +25,47 @@ const queryClient = new QueryClient({
 function BrandAssetsBridge({ children }: { children: ReactNode }) {
   const { meta } = useAuth();
   const hasBrandPayload = Boolean(meta && (meta.brand_name || meta.brand_assets));
+  const brandName = meta?.brand_name;
+  const hasBrandAssets = Boolean(meta?.brand_assets);
+  const logoLightUrl = meta?.brand_assets?.logo_light_url;
+  const logoDarkUrl = meta?.brand_assets?.logo_dark_url;
+  const faviconUrl = meta?.brand_assets?.favicon_url;
+  const ogImageUrl = meta?.brand_assets?.og_image_url;
+  const footerQr1Url = meta?.brand_assets?.footer_qr_1_url;
+  const footerQr2Url = meta?.brand_assets?.footer_qr_2_url;
+
+  const initialMeta = useMemo(
+    () =>
+      hasBrandPayload
+        ? {
+            brand_name: brandName,
+            brand_assets: hasBrandAssets
+              ? {
+                  logo_light_url: logoLightUrl,
+                  logo_dark_url: logoDarkUrl,
+                  favicon_url: faviconUrl,
+                  og_image_url: ogImageUrl,
+                  footer_qr_1_url: footerQr1Url,
+                  footer_qr_2_url: footerQr2Url,
+                }
+              : undefined,
+          }
+        : undefined,
+    [
+      hasBrandPayload,
+      brandName,
+      hasBrandAssets,
+      logoLightUrl,
+      logoDarkUrl,
+      faviconUrl,
+      ogImageUrl,
+      footerQr1Url,
+      footerQr2Url,
+    ],
+  );
+
   return (
-    <BrandAssetsProvider
-      disableAutoFetch
-      initialMeta={
-        hasBrandPayload && meta
-          ? {
-              brand_name: meta.brand_name,
-              brand_assets: meta.brand_assets,
-            }
-          : undefined
-      }
-    >
+    <BrandAssetsProvider disableAutoFetch initialMeta={initialMeta}>
       {children}
     </BrandAssetsProvider>
   );

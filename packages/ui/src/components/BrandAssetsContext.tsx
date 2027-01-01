@@ -125,6 +125,25 @@ function normalizeMeta(raw?: BrandMeta | null): BrandMeta {
   };
 }
 
+/** 结构等价比较两份规范化后的品牌元数据（含品牌名与全部 6 个资产 URL） */
+export function isSameBrandMeta(
+  a: BrandMeta | null | undefined,
+  b: BrandMeta | null | undefined,
+): boolean {
+  if (a === b) return true;
+  const normA = normalizeMeta(a);
+  const normB = normalizeMeta(b);
+  return (
+    normA.brand_name === normB.brand_name &&
+    (normA.brand_assets?.logo_light_url ?? "") === (normB.brand_assets?.logo_light_url ?? "") &&
+    (normA.brand_assets?.logo_dark_url ?? "") === (normB.brand_assets?.logo_dark_url ?? "") &&
+    (normA.brand_assets?.favicon_url ?? "") === (normB.brand_assets?.favicon_url ?? "") &&
+    (normA.brand_assets?.og_image_url ?? "") === (normB.brand_assets?.og_image_url ?? "") &&
+    (normA.brand_assets?.footer_qr_1_url ?? "") === (normB.brand_assets?.footer_qr_1_url ?? "") &&
+    (normA.brand_assets?.footer_qr_2_url ?? "") === (normB.brand_assets?.footer_qr_2_url ?? "")
+  );
+}
+
 /** 按当前主题解析应展示的品牌 Logo URL（深色优先 logo_dark_url 回落 logo_light_url） */
 export function resolveActiveBrandLogoUrl(
   assets?: BrandAssets | null,
@@ -143,9 +162,12 @@ function applyBrandLogoAttribute(
 ): void {
   if (typeof document === "undefined") return;
   const activeUrl = resolveActiveBrandLogoUrl(assets, theme);
+  const currentAttr = document.documentElement.getAttribute(BRAND_LOGO_ATTR);
   if (activeUrl) {
-    document.documentElement.setAttribute(BRAND_LOGO_ATTR, "1");
-  } else {
+    if (currentAttr !== "1") {
+      document.documentElement.setAttribute(BRAND_LOGO_ATTR, "1");
+    }
+  } else if (currentAttr !== null) {
     document.documentElement.removeAttribute(BRAND_LOGO_ATTR);
   }
 }
@@ -195,15 +217,38 @@ export function syncBootstrapBrandMeta(
       footer_qr_2_url: normalized.brand_assets?.footer_qr_2_url ?? "",
     },
   };
-  win.__LINKETIC_BRAND__ = serialized;
+  const serializedJson = JSON.stringify(serialized);
+  let prevWindowJson: string | null = null;
   try {
-    window.localStorage.setItem(BRAND_META_STORAGE_KEY, JSON.stringify(serialized));
+    prevWindowJson = JSON.stringify(win.__LINKETIC_BRAND__ ?? null);
   } catch {
-    // 兼容禁用 Web Storage 或隐私浏览模式
+    prevWindowJson = null;
   }
-  applyBrandLogoAttribute(normalized.brand_assets, theme);
-  if (normalized.brand_assets?.favicon_url) {
-    applyFavicon(normalized.brand_assets.favicon_url);
+  const winChanged = prevWindowJson !== serializedJson;
+  if (winChanged) {
+    win.__LINKETIC_BRAND__ = serialized;
+  }
+
+  let prevStorageRaw: string | null = null;
+  let canReadStorage = true;
+  try {
+    prevStorageRaw = window.localStorage.getItem(BRAND_META_STORAGE_KEY);
+  } catch {
+    canReadStorage = false;
+  }
+  const storageChanged = canReadStorage && prevStorageRaw !== serializedJson;
+  if (storageChanged) {
+    try {
+      window.localStorage.setItem(BRAND_META_STORAGE_KEY, serializedJson);
+    } catch {
+      // 兼容禁用 Web Storage 或隐私浏览模式
+    }
+  }
+  if (winChanged || storageChanged) {
+    applyBrandLogoAttribute(normalized.brand_assets, theme);
+    if (normalized.brand_assets?.favicon_url) {
+      applyFavicon(normalized.brand_assets.favicon_url);
+    }
   }
 }
 
@@ -345,7 +390,7 @@ export function BrandAssetsProvider({
     const bootstrapped = readBootstrapBrandMeta();
     if (bootstrapped) {
       metaCache.set(fetchUrl, bootstrapped);
-      setMeta(bootstrapped);
+      setMeta((prev) => (isSameBrandMeta(prev, bootstrapped) ? prev : bootstrapped));
       applyBrandLogoAttribute(bootstrapped.brand_assets, readDocumentTheme());
     }
   }, [deferBootstrapToEffect, hasInitialMeta, fetchUrl]);
@@ -364,15 +409,18 @@ export function BrandAssetsProvider({
     };
   }, []);
 
-  // 外部更新 initialMeta 时同步内存缓存、bootstrap 持久化与状态
+  // 外部更新 initialMeta 时同步内存缓存、bootstrap 持久化与状态（等价短路防震荡）
   useEffect(() => {
     if (!hasInitialMeta) return;
     const normalized = normalizeMeta(initialMeta);
-    metaCache.set(fetchUrl, normalized);
+    const cached = metaCache.get(fetchUrl);
+    if (!cached || !isSameBrandMeta(cached, normalized)) {
+      metaCache.set(fetchUrl, normalized);
+    }
     syncBootstrapBrandMeta(normalized, readDocumentTheme());
-    setMeta(normalized);
-    setError(null);
-    setLoading(false);
+    setMeta((prev) => (isSameBrandMeta(prev, normalized) ? prev : normalized));
+    setError((prev) => (prev === null ? prev : null));
+    setLoading((prev) => (prev === false ? prev : false));
   }, [hasInitialMeta, initialMeta, fetchUrl]);
 
   const loadMeta = useCallback(
@@ -383,7 +431,7 @@ export function BrandAssetsProvider({
       try {
         const next = await fetchBrandMeta(fetchUrl, bypassCache);
         if (!mountedRef.current) return;
-        setMeta(next);
+        setMeta((prev) => (isSameBrandMeta(prev, next) ? prev : next));
       } catch (err) {
         if (!mountedRef.current) return;
         setError(err instanceof Error ? err.message : "品牌元信息加载失败");
@@ -401,9 +449,9 @@ export function BrandAssetsProvider({
     if (hasInitialMeta) return;
     if (metaCache.has(fetchUrl)) {
       const cached = metaCache.get(fetchUrl)!;
-      setMeta(cached);
+      setMeta((prev) => (isSameBrandMeta(prev, cached) ? prev : cached));
       syncBootstrapBrandMeta(cached, readDocumentTheme());
-      setLoading(false);
+      setLoading((prev) => (prev === false ? prev : false));
       return;
     }
     void loadMeta(false);
