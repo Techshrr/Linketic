@@ -15,6 +15,7 @@ import {
   TextArea,
   TextInput,
   useFeedback,
+  writeClipboard,
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
 import { StepUpDialog } from "../components/StepUpDialog";
@@ -1378,8 +1379,13 @@ export function BillingPage() {
                         size="sm"
                         variant="secondary"
                         onClick={() => {
-                          if (navigator.clipboard) void navigator.clipboard.writeText(validPortalLink.url);
-                          setMsg({ tone: "ok", text: "已复制账单门户链接至剪贴板。" });
+                          void writeClipboard(validPortalLink.url).then((ok) => {
+                            setMsg(
+                              ok
+                                ? { tone: "ok", text: "已复制账单门户链接至剪贴板。" }
+                                : { tone: "warn", text: "复制失败，请手动复制账单门户链接。" },
+                            );
+                          });
                         }}
                       >
                         复制门户链接
@@ -2099,9 +2105,13 @@ export function BillingPage() {
                                   size="sm"
                                   variant="secondary"
                                   onClick={() => {
-                                    if (navigator.clipboard)
-                                      void navigator.clipboard.writeText(validCheckoutSession.url);
-                                    setMsg({ tone: "ok", text: "已复制结账链接至剪贴板。" });
+                                    void writeClipboard(validCheckoutSession.url).then((ok) => {
+                                      setMsg(
+                                        ok
+                                          ? { tone: "ok", text: "已复制结账链接至剪贴板。" }
+                                          : { tone: "warn", text: "复制失败，请手动复制结账链接。" },
+                                      );
+                                    });
                                   }}
                                 >
                                   复制链接
@@ -2160,9 +2170,13 @@ export function BillingPage() {
                         size="sm"
                         variant="secondary"
                         onClick={() => {
-                          if (navigator.clipboard)
-                            void navigator.clipboard.writeText(validReceiptLink.url);
-                          setMsg({ tone: "ok", text: "已复制收据链接至剪贴板。" });
+                          void writeClipboard(validReceiptLink.url).then((ok) => {
+                            setMsg(
+                              ok
+                                ? { tone: "ok", text: "已复制收据链接至剪贴板。" }
+                                : { tone: "warn", text: "复制失败，请手动复制收据链接。" },
+                            );
+                          });
                         }}
                       >
                         复制收据链接

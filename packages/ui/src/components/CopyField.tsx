@@ -2,6 +2,9 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { Button } from "./Button";
 import { cn } from "../utils/cn";
+import { writeClipboard } from "../utils/clipboard";
+
+export { writeClipboard };
 
 export interface CopyFieldProps {
   /** 要复制的完整文本（不在控件内截断真值） */
@@ -19,36 +22,6 @@ export interface CopyFieldProps {
 }
 
 type CopyState = "idle" | "copied" | "failed";
-
-export async function writeClipboard(text: string): Promise<boolean> {
-  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // 回退到传统选中复制方案
-    }
-  }
-  if (typeof document !== "undefined" && typeof document.execCommand === "function") {
-    try {
-      const textarea = document.createElement("textarea");
-      textarea.value = text;
-      textarea.setAttribute("readonly", "");
-      textarea.style.position = "fixed";
-      textarea.style.opacity = "0";
-      textarea.style.pointerEvents = "none";
-      document.body.appendChild(textarea);
-      textarea.focus();
-      textarea.select();
-      const ok = document.execCommand("copy");
-      document.body.removeChild(textarea);
-      return ok;
-    } catch {
-      return false;
-    }
-  }
-  return false;
-}
 
 export function CopyField({
   value,

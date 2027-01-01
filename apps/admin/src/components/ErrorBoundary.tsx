@@ -8,18 +8,32 @@ interface ErrorBoundaryProps {
 interface ErrorBoundaryState {
   hasError: boolean;
   message: string;
+  isChunkError: boolean;
+}
+
+const CHUNK_LOAD_ERROR_RE =
+  /ChunkLoadError|Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk [\w-]+ failed|error loading dynamically imported module/i;
+
+function isChunkLoadError(error: Error | null | undefined): boolean {
+  if (!error) return false;
+  return error.name === "ChunkLoadError" || CHUNK_LOAD_ERROR_RE.test(error.message ?? "");
 }
 
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   override state: ErrorBoundaryState = {
     hasError: false,
     message: "",
+    isChunkError: false,
   };
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    const chunkError = isChunkLoadError(error);
     return {
       hasError: true,
-      message: error.message || "运营后台渲染遇到未预期错误。",
+      isChunkError: chunkError,
+      message: chunkError
+        ? "检测到新版本发布或页面模块资源加载失败，点击「重试加载」将刷新页面以获取最新资源。"
+        : error.message || "运营后台渲染遇到未预期错误。",
     };
   }
 
@@ -28,7 +42,11 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   private handleReset = () => {
-    this.setState({ hasError: false, message: "" });
+    if (this.state.isChunkError) {
+      window.location.reload();
+      return;
+    }
+    this.setState({ hasError: false, message: "", isChunkError: false });
   };
 
   override render() {

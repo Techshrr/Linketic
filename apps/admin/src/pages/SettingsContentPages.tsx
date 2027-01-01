@@ -1586,9 +1586,11 @@ export function LegalSettingsPage() {
     }
   };
 
-  const handleSaveDoc = async (e: FormEvent) => {
-    e.preventDefault();
+  const [confirmBroadcastOpen, setConfirmBroadcastOpen] = useState(false);
+
+  const executeSaveDoc = async () => {
     if (!activeDoc || !canEdit || loadingDefault || (docPublished && draftWarnings.length > 0)) return;
+    const shouldNotify = docPublished && docNotifyUsers;
     setSaving(true);
     setFeedback(null);
     try {
@@ -1598,25 +1600,37 @@ export function LegalSettingsPage() {
           title: docTitle.trim(),
           version: docVersion.trim(),
           published: docPublished,
-          notify_users: docPublished && docNotifyUsers,
+          notify_users: shouldNotify,
           markdown: docMarkdown,
         }),
       });
+      setConfirmBroadcastOpen(false);
       setDocNotifyUsers(false);
       await query.refetch();
       setFeedback({
         tone: "ok",
         text: docPublished
-          ? docNotifyUsers
+          ? shouldNotify
             ? `「${docTitle}」（${docVersion}）已发布，并已加入用户政策更新邮件队列。`
             : `「${docTitle}」（${docVersion}）已发布生效。`
           : `「${docTitle}」已保存为草稿。`,
       });
     } catch (err) {
+      setConfirmBroadcastOpen(false);
       setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "保存文档失败，请稍后重试。" });
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSaveDoc = (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeDoc || !canEdit || loadingDefault || (docPublished && draftWarnings.length > 0)) return;
+    if (docPublished && docNotifyUsers) {
+      setConfirmBroadcastOpen(true);
+      return;
+    }
+    void executeSaveDoc();
   };
 
   return (
@@ -1852,6 +1866,21 @@ export function LegalSettingsPage() {
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={confirmBroadcastOpen}
+        onOpenChange={(open) => {
+          if (!open && !saving) setConfirmBroadcastOpen(false);
+        }}
+        title="确认发布并群发政策更新通知"
+        targetName={`${docTitle.trim()}（${docVersion.trim()}）`}
+        description="即将正式发布该法律文档，并向所有活跃且已验证邮箱的用户群发「服务政策更新」通知邮件。邮件入队后不可撤回，请确认正文与版本号无误。"
+        reversible={false}
+        confirmLabel="确认发布并群发"
+        tone="danger"
+        pending={saving}
+        onConfirm={() => void executeSaveDoc()}
+      />
     </SettingsLayout>
   );
 }

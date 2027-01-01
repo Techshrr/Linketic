@@ -129,23 +129,20 @@ const quickCurlHtml = highlightCodeToHtml(quickCurlSnippet, "curl");
     </section>
   </div>
   <script>
+    import { writeClipboard } from "@linketic/ui/clipboard";
+
     document.querySelectorAll<HTMLButtonElement>("[data-copy-code]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const code = btn.closest(".dev-terminal")?.querySelector("code")?.textContent ?? "";
         if (!code) return;
-        const done = () => {
-          btn.textContent = "已复制";
-          btn.dataset.copied = "true";
+        void writeClipboard(code).then((ok) => {
+          btn.textContent = ok ? "已复制" : "复制失败";
+          btn.dataset.copied = ok ? "true" : "false";
           window.setTimeout(() => {
             btn.textContent = "复制";
             delete btn.dataset.copied;
           }, 1800);
-        };
-        if (navigator.clipboard?.writeText) {
-          void navigator.clipboard.writeText(code).then(done, done);
-        } else {
-          done();
-        }
+        });
       });
     });
   </script>

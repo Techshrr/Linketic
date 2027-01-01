@@ -13,6 +13,7 @@ import {
   Select,
   StatusBadge,
   useFeedback,
+  writeClipboard,
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
 import { StepUpDialog } from "../components/StepUpDialog";
@@ -416,10 +417,14 @@ export function InvoiceDetailPage() {
                       size="sm"
                       variant="secondary"
                       onClick={() => {
-                        if (navigator.clipboard && payResult.url) {
-                          void navigator.clipboard.writeText(payResult.url);
-                        }
-                        setMsg({ tone: "ok", text: "已复制付款链接。" });
+                        if (!payResult.url) return;
+                        void writeClipboard(payResult.url).then((ok) => {
+                          setMsg(
+                            ok
+                              ? { tone: "ok", text: "已复制付款链接。" }
+                              : { tone: "warn", text: "复制失败，请手动复制付款链接。" },
+                          );
+                        });
                       }}
                     >
                       复制付款链接

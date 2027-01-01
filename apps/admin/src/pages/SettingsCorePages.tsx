@@ -34,6 +34,50 @@ export interface SettingsRuntimeMeta {
   effective_summary: string;
 }
 
+const STRICT_EMAIL_RE =
+  /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+
+function isValidEmailAddress(raw: string): boolean {
+  const email = raw.trim();
+  if (!email || email.length > 254 || !STRICT_EMAIL_RE.test(email)) return false;
+  const atIdx = email.indexOf("@");
+  return atIdx > 0 && atIdx < email.length - 1 && !email.slice(0, atIdx).includes("..");
+}
+
+function isValidMailFromValue(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  const bracketMatch = trimmed.match(/^[^<>]*<([^<>]+)>$/);
+  if (bracketMatch?.[1]) {
+    return isValidEmailAddress(bracketMatch[1]);
+  }
+  return isValidEmailAddress(trimmed);
+}
+
+function isValidAbsoluteHttpUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f\s\\]/.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return (
+      (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+      Boolean(parsed.hostname) &&
+      !parsed.username &&
+      !parsed.password
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isValidAnnouncementUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  if (/[\u0000-\u001f\u007f\s\\]/.test(trimmed)) return false;
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
+  return isValidAbsoluteHttpUrl(trimmed);
+}
+
 export function RuntimeMetaBanner({ meta }: { meta?: SettingsRuntimeMeta }) {
   if (!meta) return null;
   const isRestart = meta.apply_mode === "restart_required";
@@ -253,6 +297,28 @@ export function GeneralSettingsPage() {
     }
     if (!Number.isInteger(ttlHours) || ttlHours < 2 || ttlHours > 72) {
       setFeedback({ tone: "danger", text: "会话最长有效时长须为 2–72 之间的整数（小时）。" });
+      return;
+    }
+    if (supportEmail.trim() && !isValidEmailAddress(supportEmail)) {
+      setFeedback({ tone: "danger", text: "请输入有效的客服支持邮箱地址。" });
+      return;
+    }
+    if (abuseEmail.trim() && !isValidEmailAddress(abuseEmail)) {
+      setFeedback({ tone: "danger", text: "请输入有效的滥用举报邮箱地址。" });
+      return;
+    }
+    if (!isValidAnnouncementUrl(announcementUrl)) {
+      setFeedback({
+        tone: "danger",
+        text: "公告链接仅支持完整的 http(s):// 地址或以单个 / 开头的站内路径。",
+      });
+      return;
+    }
+    if (githubRedirectUrl.trim() && !isValidAbsoluteHttpUrl(githubRedirectUrl)) {
+      setFeedback({
+        tone: "danger",
+        text: "GitHub OAuth 回调地址必须为合法的 http:// 或 https:// 完整 URL。",
+      });
       return;
     }
 
@@ -1077,8 +1143,31 @@ export function MailSettingsPage() {
     if (!canEdit) return;
     const parsedSmtpPort = Number(smtpPort);
     const parsedTestPort = Number(testPort);
+    if (!isValidMailFromValue(mailFrom)) {
+      setFeedback({
+        tone: "danger",
+        text: "默认发件人（Mail From）格式无效，请填写邮箱地址或「名称 <user@example.com>」。",
+      });
+      return;
+    }
+    if (mode === "smtp" && !smtpHost.trim()) {
+      setFeedback({ tone: "danger", text: "SMTP 模式下服务器主机名不能为空。" });
+      return;
+    }
     if (mode === "smtp" && (!Number.isInteger(parsedSmtpPort) || parsedSmtpPort < 1 || parsedSmtpPort > 65535)) {
       setFeedback({ tone: "danger", text: "SMTP 端口须为 1–65535 之间的整数。" });
+      return;
+    }
+    if (sesFrom.trim() && !isValidEmailAddress(sesFrom)) {
+      setFeedback({ tone: "danger", text: "SES 发件邮箱格式无效，请输入有效邮箱地址。" });
+      return;
+    }
+    if (sesEndpoint.trim() && !isValidAbsoluteHttpUrl(sesEndpoint)) {
+      setFeedback({ tone: "danger", text: "自定义 SES Endpoint URL 必须为合法的 http:// 或 https:// 地址。" });
+      return;
+    }
+    if (mode === "mailpit" && !testHost.trim()) {
+      setFeedback({ tone: "danger", text: "Mailpit 测试模式下请填写测试 SMTP 主机地址（testHost）。" });
       return;
     }
     if (mode === "mailpit" && testPort.trim() && (!Number.isInteger(parsedTestPort) || parsedTestPort < 1 || parsedTestPort > 65535)) {
@@ -1131,7 +1220,11 @@ export function MailSettingsPage() {
   const handleTestSend = async (e: FormEvent) => {
     e.preventDefault();
     if (!canEdit) return;
-    if (!testTo.trim().includes("@")) {
+    if (mode === "mailpit" && !testHost.trim()) {
+      setTestResult({ tone: "danger", text: "当前为 Mailpit 模式，请先填写并保存测试 SMTP 主机地址（testHost）。" });
+      return;
+    }
+    if (!isValidEmailAddress(testTo)) {
       setTestResult({ tone: "danger", text: "请输入有效的测试收件邮箱地址。" });
       return;
     }
