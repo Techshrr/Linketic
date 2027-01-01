@@ -441,9 +441,26 @@ function checkArchiveRenderSiteProd(nativeTar, targetImage = "") {
   }
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "lk-arch-rs-"));
   try {
-    const extract = spawnSync("tar", ["-xzf", nativeTar, "-C", tmpDir, "bin/linketic-cli", "static"], {
+    const listing = spawnSync("tar", ["-tzf", nativeTar], {
       encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
     });
+    if (listing.status !== 0) {
+      return {
+        ok: false,
+        errors: [`读取原生包目录清单失败：${(listing.stderr || listing.stdout || "").trim()}`],
+      };
+    }
+    const entries = String(listing.stdout || "")
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const prefix = entries.some((e) => e.startsWith("./bin/")) ? "./" : "";
+    const extract = spawnSync(
+      "tar",
+      ["-xzf", nativeTar, "-C", tmpDir, `${prefix}bin/linketic-cli`, `${prefix}static`],
+      { encoding: "utf8" },
+    );
     if (extract.status !== 0) {
       return {
         ok: false,

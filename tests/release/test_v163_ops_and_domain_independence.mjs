@@ -1177,6 +1177,15 @@ exit 0
     fs.mkdirSync(mockExtBin, { recursive: true });
     writeExe(
       mockExtBin,
+      "psql",
+      `#!/usr/bin/env bash
+printf 'psql %s\\n' "$*" >> "${toPosix(extLog)}"
+echo "15"
+exit 0
+`,
+    );
+    writeExe(
+      mockExtBin,
       "docker",
       `#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "${toPosix(extLog)}"
@@ -1186,6 +1195,11 @@ if [[ "$1" == "run" && "$*" == *"postgres:16-alpine"* ]]; then echo "15"; exit 0
 exit 0
 `,
     );
+    // 3a. 为保证即使宿主预装 /usr/bin/psql 也不误连外网，用 PATH 前置 mock psql 返回 15 核验外接库降级拦截
+    const extNoPsqlDir = path.join(tmp, "mockext-nopqsl");
+    fs.mkdirSync(extNoPsqlDir, { recursive: true });
+    fs.copyFileSync(path.join(mockExtBin, "docker"), path.join(extNoPsqlDir, "docker"));
+    fs.chmodSync(path.join(extNoPsqlDir, "docker"), 0o755);
     const rExtDown = spawnSync(
       bashBin,
       ["--noprofile", "--norc", toPosix(path.join(appDir, "docker-ctl.sh")), "upgrade", "linketic/linketic:1.6.0"],
@@ -1193,6 +1207,22 @@ exit 0
     );
     assert.notEqual(rExtDown.status, 0);
     assert.match(rExtDown.stderr, /Schema 降级/);
+    assert.match(fs.readFileSync(extLog, "utf8"), /psql /);
+
+    // 3b. 显式覆盖无本地 psql 时走 PG_TOOL_IMAGE 容器兜底路径（通过 export -f command 隐藏宿主 psql）
+    fs.writeFileSync(extLog, "", "utf8");
+    const rExtDocker = spawnSync(
+      bashBin,
+      [
+        "--noprofile",
+        "--norc",
+        "-c",
+        `command() { if [[ "$1" == "-v" && "$2" == "psql" ]]; then return 1; fi; builtin command "$@"; }; export -f command; "${toPosix(bashBin)}" --noprofile --norc "${toPosix(path.join(appDir, "docker-ctl.sh"))}" upgrade linketic/linketic:1.6.0`,
+      ],
+      { cwd: appDir, env: { PATH: gitBashPath(bashBin, [extNoPsqlDir]), BASH_ENV: "" }, encoding: "utf8" },
+    );
+    assert.notEqual(rExtDocker.status, 0);
+    assert.match(rExtDocker.stderr, /Schema 降级/);
     assert.match(fs.readFileSync(extLog, "utf8"), /postgres:16-alpine/);
 
     // 4. upgrade-local 降级拦截并还原受管文件与 .env
