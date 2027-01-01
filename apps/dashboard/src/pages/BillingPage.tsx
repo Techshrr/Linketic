@@ -110,12 +110,6 @@ interface PortalLinkState {
   workspaceId: string;
 }
 
-interface ReceiptLinkState {
-  invoiceId: string;
-  url: string;
-  workspaceId: string;
-}
-
 function resolvePlanQuoteMinor(
   plan: PlanItem | null | undefined,
   currency: "CNY" | "USD",
@@ -343,10 +337,9 @@ export function BillingPage() {
   const [payInvBusy, setPayInvBusy] = useState(false);
   const [cancelInvoiceTarget, setCancelInvoiceTarget] = useState<InvoiceItem | null>(null);
 
-  // 链接严格分治：升级结账会话、账单门户、发票收据互不覆盖
+  // 链接严格分治：升级结账会话与账单门户互不覆盖
   const [checkoutSession, setCheckoutSession] = useState<CheckoutSessionState | null>(null);
   const [portalLink, setPortalLink] = useState<PortalLinkState | null>(null);
-  const [receiptLink, setReceiptLink] = useState<ReceiptLinkState | null>(null);
 
   const [refundInvoiceId, setRefundInvoiceId] = useState(() => refundInvoiceParam ?? "");
   const [refundReason, setRefundReason] = useState("");
@@ -414,10 +407,9 @@ export function BillingPage() {
     }
   }, [enabledMethods, method, topupMethod, payInvMethod]);
 
-  // 切换工作空间 wid 时立即清空门户、收据、待付操作与退款草稿，杜绝跨空间串用
+  // 切换工作空间 wid 时立即清空门户、待付操作与退款草稿，杜绝跨空间串用
   useEffect(() => {
     setPortalLink(null);
-    setReceiptLink(null);
     setPayingInvoice(null);
     setPayInvResult(null);
     setPayInvPollStatus("idle");
@@ -624,10 +616,11 @@ export function BillingPage() {
     }
   };
 
-  // 充值微信扫码自动轮询（每 3 秒一次）
+  // 充值微信扫码自动轮询（每 3 秒一次，优先使用后端返回的归属 workspace_id）
   useEffect(() => {
+    const targetWid = topupResult?.workspace_id || wid;
     if (
-      !wid ||
+      !targetWid ||
       !topupResult ||
       topupResult.action_type !== "qrcode" ||
       !topupResult.session_ref ||
@@ -636,7 +629,6 @@ export function BillingPage() {
     ) {
       return;
     }
-    const targetWid = wid;
     const targetRef = topupResult.session_ref;
     const timer = window.setInterval(() => {
       void checkTopupQrStatus(targetWid, targetRef, false);
@@ -1052,6 +1044,7 @@ export function BillingPage() {
           currency: topupCurrency,
           amount_minor: amountMinor,
           method: topupMethod,
+          workspace_id: wid,
         });
         setTopupResult(res);
         setTopupPollStatus(res.action_type === "qrcode" ? "pending" : "idle");
@@ -1105,9 +1098,6 @@ export function BillingPage() {
 
   const validPortalLink =
     portalLink && portalLink.workspaceId === wid ? portalLink : null;
-
-  const validReceiptLink =
-    receiptLink && receiptLink.workspaceId === wid ? receiptLink : null;
 
   const billingSubtitle = isCheckoutDisabled
     ? `${currentWs.name} · 暂未开放付费结账`
@@ -1620,7 +1610,11 @@ export function BillingPage() {
                                   loadingLabel="查询中…"
                                   onClick={() => {
                                     if (topupResult.session_ref) {
-                                      void checkTopupQrStatus(wid, topupResult.session_ref, true);
+                                      void checkTopupQrStatus(
+                                        topupResult.workspace_id || wid,
+                                        topupResult.session_ref,
+                                        true,
+                                      );
                                     } else {
                                       void Promise.all([creditsQuery.refetch(), invoicesQuery.refetch()]);
                                     }
@@ -1823,6 +1817,12 @@ export function BillingPage() {
                     <p className="text-xs text-[var(--muted)]">
                       微信支付与支付宝仅支持单次预付，不支持自动续费。
                     </p>
+                  ) : null}
+
+                  {isWalletMethod && currency === "USD" ? (
+                    <Alert tone="warn">
+                      微信支付与支付宝通道通常仅支持人民币（CNY）结算；若需使用美元（USD），建议切换为信用卡 / 借记卡或改选 CNY。
+                    </Alert>
                   ) : null}
 
                   {/* 使用账户余额抵扣（开放式细线行，去除嵌套圆角盒） */}
@@ -2152,38 +2152,6 @@ export function BillingPage() {
                     </Button>
                   </div>
                 </Alert>
-              ) : null}
-
-              {validReceiptLink ? (
-                <div data-testid="receipt-link-box">
-                  <Alert tone="ok" title={`发票 ${validReceiptLink.invoiceId} 收据已就绪`}>
-                    <div className="mt-1 flex flex-wrap items-center gap-2">
-                      <a
-                        href={validReceiptLink.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="lk-btn lk-btn-primary lk-btn-sm no-underline"
-                      >
-                        打开发票收据
-                      </a>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => {
-                          void writeClipboard(validReceiptLink.url).then((ok) => {
-                            setMsg(
-                              ok
-                                ? { tone: "ok", text: "已复制收据链接至剪贴板。" }
-                                : { tone: "warn", text: "复制失败，请手动复制收据链接。" },
-                            );
-                          });
-                        }}
-                      >
-                        复制收据链接
-                      </Button>
-                    </div>
-                  </Alert>
-                </div>
               ) : null}
 
               {/* 待付账单就地支付区（拍平为上下细线开放分节） */}

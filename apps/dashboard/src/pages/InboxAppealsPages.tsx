@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   Alert,
@@ -35,6 +35,7 @@ const CATEGORY_ZH: Record<string, string> = {
 
 export function InboxPage() {
   const { user } = useAuth();
+  const queryClient = useQueryClient();
   const [msg, setMsg] = useState<string | null>(null);
   const [markingAll, setMarkingAll] = useState(false);
   const [readFilter, setReadFilter] = useState<"all" | "unread">("all");
@@ -74,7 +75,11 @@ export function InboxPage() {
     try {
       const res = await markAllNotificationsRead();
       toast.ok(res.updated > 0 ? `已将 ${res.updated} 条消息标为已读` : "所有消息均为已读状态");
-      await noticesQuery.refetch();
+      await Promise.all([
+        noticesQuery.refetch(),
+        queryClient.invalidateQueries({ queryKey: ["shell-unread"] }),
+        queryClient.invalidateQueries({ queryKey: ["overview"] }),
+      ]);
     } catch (err) {
       const detail = formatApiError(err);
       setMsg(detail);
@@ -189,7 +194,11 @@ export function InboxPage() {
                       void markNotificationRead(n.id)
                         .then(() => {
                           toast.ok("已标为已读");
-                          return noticesQuery.refetch();
+                          return Promise.all([
+                            noticesQuery.refetch(),
+                            queryClient.invalidateQueries({ queryKey: ["shell-unread"] }),
+                            queryClient.invalidateQueries({ queryKey: ["overview"] }),
+                          ]);
                         })
                         .catch((err) => {
                           const detail = formatApiError(err);

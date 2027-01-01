@@ -49,11 +49,18 @@ export function CsvImportModal({ open, onClose, workspaceId, onImported }: CsvIm
   };
 
   useEffect(() => {
-    if (!open) {
-      stopPolling();
-    }
+    stopPolling();
+    pollFailCountRef.current = 0;
+    setSelectedFileId("");
+    setBusy(false);
+    setUploadingLocal(false);
+    setLocalUploadNote(null);
+    setError(null);
+    setPollError(null);
+    setJob(null);
+    setDryRunDone(false);
     return () => stopPolling();
-  }, [open]);
+  }, [open, workspaceId]);
 
   const filesQuery = useQuery({
     queryKey: [...basePrefix, "csv-import-files"],

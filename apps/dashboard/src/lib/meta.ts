@@ -59,6 +59,21 @@ export interface PublicMeta {
   maintenance_message?: string;
 }
 
+export const EMAIL_FORMAT_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+export function isValidEmail(raw: string): boolean {
+  return EMAIL_FORMAT_RE.test(raw.trim());
+}
+
+export function hasAppearanceMeta(meta: PublicMeta | null | undefined): boolean {
+  if (!meta || typeof meta !== "object") return false;
+  return (
+    Object.prototype.hasOwnProperty.call(meta, "site_appearance") ||
+    Object.prototype.hasOwnProperty.call(meta, "theme_default") ||
+    Object.prototype.hasOwnProperty.call(meta, "allow_user_theme_switch")
+  );
+}
+
 let metaPromise: Promise<PublicMeta> | null = null;
 let cachedMeta: PublicMeta | null = null;
 

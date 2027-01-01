@@ -333,17 +333,30 @@ export function AnalyticsInsightBoard({
   });
 
   const [exporting, setExporting] = useState(false);
-  const [exportMsg, setExportMsg] = useState<{ tone: "ok" | "warn" | "danger"; text: string; downloadUrl?: string } | null>(null);
+  const [exportMsg, setExportMsg] = useState<{
+    tone: "ok" | "warn" | "danger";
+    text: string;
+    downloadUrl?: string;
+    retryJobId?: string;
+  } | null>(null);
   const pollTimerRef = useRef<number | null>(null);
+  const pollFailCountRef = useRef(0);
+
+  const stopExportPoll = () => {
+    if (pollTimerRef.current !== null) {
+      window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  };
 
   useEffect(() => {
+    stopExportPoll();
+    pollFailCountRef.current = 0;
+    setExportMsg(null);
     return () => {
-      if (pollTimerRef.current !== null) {
-        window.clearInterval(pollTimerRef.current);
-        pollTimerRef.current = null;
-      }
+      stopExportPoll();
     };
-  }, []);
+  }, [workspaceId]);
 
   const effectiveResourceId = fixedResourceId || selectedResourceId || undefined;
 
@@ -391,6 +404,44 @@ export function AnalyticsInsightBoard({
     bumpRefresh();
   };
 
+  const startExportPoll = (jobId: string) => {
+    stopExportPoll();
+    pollFailCountRef.current = 0;
+    pollTimerRef.current = window.setInterval(() => {
+      void getWorkspaceJob(workspaceId, jobId)
+        .then((latest) => {
+          pollFailCountRef.current = 0;
+          if (latest.state === "succeeded") {
+            stopExportPoll();
+            setExportMsg({
+              tone: "ok",
+              text: "统计 CSV 已生成，点击右侧按钮下载。",
+              downloadUrl:
+                latest.result_url ||
+                `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/jobs/${encodeURIComponent(jobId)}/download`,
+            });
+          } else if (latest.state === "failed" || latest.state === "cancelled") {
+            stopExportPoll();
+            setExportMsg({
+              tone: "danger",
+              text: `导出任务未完成（当前状态：${formatJobStateZh(latest.state)}），请稍后重试。`,
+            });
+          }
+        })
+        .catch((err) => {
+          pollFailCountRef.current += 1;
+          if (pollFailCountRef.current >= 3) {
+            stopExportPoll();
+            setExportMsg({
+              tone: "danger",
+              text: `查询导出任务状态失败：${formatApiError(err)}，请点击重试查询。`,
+              retryJobId: jobId,
+            });
+          }
+        });
+    }, 1000);
+  };
+
   const handleExport = async () => {
     setExporting(true);
     setExportMsg(null);
@@ -406,40 +457,7 @@ export function AnalyticsInsightBoard({
       };
       const job = await exportAnalyticsCsv(workspaceId, exportBody);
       setExportMsg({ tone: "ok", text: "导出任务已创建，正在生成统计 CSV 文件…" });
-      if (pollTimerRef.current !== null) window.clearInterval(pollTimerRef.current);
-      pollTimerRef.current = window.setInterval(() => {
-        void getWorkspaceJob(workspaceId, job.id)
-          .then((latest) => {
-            if (latest.state === "succeeded") {
-              if (pollTimerRef.current !== null) {
-                window.clearInterval(pollTimerRef.current);
-                pollTimerRef.current = null;
-              }
-              setExportMsg({
-                tone: "ok",
-                text: "统计 CSV 已生成，点击右侧按钮下载。",
-                downloadUrl:
-                  latest.result_url ||
-                  `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/jobs/${encodeURIComponent(job.id)}/download`,
-              });
-            } else if (latest.state === "failed" || latest.state === "cancelled") {
-              if (pollTimerRef.current !== null) {
-                window.clearInterval(pollTimerRef.current);
-                pollTimerRef.current = null;
-              }
-              setExportMsg({
-                tone: "danger",
-                text: `导出任务未完成（当前状态：${formatJobStateZh(latest.state)}），请稍后重试。`,
-              });
-            }
-          })
-          .catch(() => {
-            if (pollTimerRef.current !== null) {
-              window.clearInterval(pollTimerRef.current);
-              pollTimerRef.current = null;
-            }
-          });
-      }, 1000);
+      startExportPoll(job.id);
     } catch (err) {
       setExportMsg({ tone: "danger", text: formatApiError(err) });
     } finally {
@@ -560,11 +578,27 @@ export function AnalyticsInsightBoard({
         <Alert tone={exportMsg.tone}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span>{exportMsg.text}</span>
-            {exportMsg.downloadUrl ? (
-              <a href={exportMsg.downloadUrl} className="lk-btn lk-btn-secondary lk-btn-sm no-underline">
-                下载 CSV
-              </a>
-            ) : null}
+            <div className="flex flex-wrap items-center gap-2">
+              {exportMsg.retryJobId ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    const id = exportMsg.retryJobId!;
+                    setExportMsg({ tone: "ok", text: "正在重新查询导出任务状态…" });
+                    startExportPoll(id);
+                  }}
+                >
+                  重试查询
+                </Button>
+              ) : null}
+              {exportMsg.downloadUrl ? (
+                <a href={exportMsg.downloadUrl} className="lk-btn lk-btn-secondary lk-btn-sm no-underline">
+                  下载 CSV
+                </a>
+              ) : null}
+            </div>
           </div>
         </Alert>
       ) : null}

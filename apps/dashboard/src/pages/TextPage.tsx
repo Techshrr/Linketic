@@ -86,6 +86,15 @@ export function TextPage() {
     setWorkspaceScope({ workspaceId: wid ?? null, workspaceSlug: slug });
   }, [wid, slug, setWorkspaceScope]);
 
+  // 切空间时重置发布域名与上一空间创建结果
+  useEffect(() => {
+    setDomainId("");
+    setCreated(null);
+    setError(null);
+    setQrOpen(false);
+    idemKeyRef.current = createIdempotencyKey();
+  }, [wid]);
+
   const domainsQuery = useQuery({
     queryKey: [...basePrefix, "domains"],
     queryFn: ({ signal }) => fetchWorkspaceDomains(wid as string, signal),

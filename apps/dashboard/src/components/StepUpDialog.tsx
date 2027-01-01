@@ -28,11 +28,20 @@ const DEFAULT_STEP_UP_REASON =
  * 根据当前账号已启用的密码与两步验证能力自适应呈现 4 种核验场景。
  */
 export function StepUpDialog({ open, onClose, onSuccess, reason }: StepUpDialogProps) {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const navigate = useNavigate();
 
-  const hasPassword = Boolean(user?.methods?.includes("password"));
-  const hasMfa = Boolean(user?.mfa);
+  const advertisedMethods = Array.isArray(user?.step_up_methods) ? user.step_up_methods : null;
+  const hasPassword = advertisedMethods
+    ? advertisedMethods.includes("password")
+    : Boolean(user?.methods?.includes("password"));
+  const hasMfa = advertisedMethods
+    ? advertisedMethods.includes("totp")
+    : Boolean(user?.mfa);
+  const supportsSocialReauth = Boolean(
+    advertisedMethods?.includes("social") ||
+      (!hasPassword && !hasMfa && (user?.methods ?? []).some((m) => m === "google" || m === "github")),
+  );
   const canChooseBoth = hasPassword && hasMfa;
   const needsSetup = !hasPassword && !hasMfa;
 
@@ -72,6 +81,21 @@ export function StepUpDialog({ open, onClose, onSuccess, reason }: StepUpDialogP
   const goToSecurityMfa = () => {
     onClose();
     void navigate({ to: "/account/security", hash: "mfa" });
+  };
+
+  const handleReauthLogin = async () => {
+    setPending(true);
+    try {
+      const next =
+        typeof window !== "undefined"
+          ? `${window.location.pathname}${window.location.search}`
+          : "/";
+      await logout();
+      onClose();
+      await navigate({ to: "/login", search: { next } });
+    } finally {
+      setPending(false);
+    }
   };
 
   const handleSelectMethod = (nextMethod: "password" | "totp") => {
@@ -138,14 +162,26 @@ export function StepUpDialog({ open, onClose, onSuccess, reason }: StepUpDialogP
 
         {needsSetup ? (
           <div className="mt-5 space-y-4">
-            <Alert tone="info" title="尚未配置可用的核验方式">
-              您当前通过第三方账号登录，尚未设置登录密码或两步验证（TOTP）。请先前往「账号与安全」开启两步验证或设置登录密码，完成后即可继续操作。
+            <Alert tone="info" title={supportsSocialReauth ? "请重新验证登录或完善核验方式" : "尚未配置可用的核验方式"}>
+              {supportsSocialReauth
+                ? "您当前通过第三方账号登录，尚未设置登录密码或两步验证（TOTP）。刚完成第三方登录时系统会自动授予 10 分钟安全核验窗口；若窗口已过期，可点击下方「重新验证登录」刷新会话，或前往「账号与安全」开启两步验证 / 设置登录密码以长期支持原地核验。"
+                : "您当前通过第三方账号登录，尚未设置登录密码或两步验证（TOTP）。请先前往「账号与安全」开启两步验证或设置登录密码，完成后即可继续操作。"}
             </Alert>
-            <div className="flex justify-end gap-2">
-              <Button variant="secondary" onClick={onClose}>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button variant="ghost" onClick={onClose} disabled={pending}>
                 取消
               </Button>
-              <Button variant="primary" onClick={goToSecurityMfa}>
+              {supportsSocialReauth ? (
+                <Button
+                  variant="secondary"
+                  pending={pending}
+                  loadingLabel="正在跳转…"
+                  onClick={() => void handleReauthLogin()}
+                >
+                  重新验证登录
+                </Button>
+              ) : null}
+              <Button variant="primary" onClick={goToSecurityMfa} disabled={pending}>
                 前往账号与安全
               </Button>
             </div>

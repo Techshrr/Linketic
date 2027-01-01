@@ -19,14 +19,25 @@ export function TrashPage() {
   const [msg, setMsg] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
   const [target, setTarget] = useState<ResourceItem | null>(null);
   const [pending, setPending] = useState(false);
+  const [cursor, setCursor] = useState<string | undefined>(undefined);
+  const [cursorStack, setCursorStack] = useState<string[]>([]);
 
   useEffect(() => {
     setWorkspaceScope({ workspaceId: wid ?? null, workspaceSlug: slug });
   }, [wid, slug, setWorkspaceScope]);
 
+  // 切空间时重置待恢复目标与分页游标
+  useEffect(() => {
+    setTarget(null);
+    setCursor(undefined);
+    setCursorStack([]);
+    setMsg(null);
+  }, [wid, setMsg]);
+
   const trashQuery = useQuery({
-    queryKey: [...buildScopePrefix({ ...scope, workspaceId: wid ?? null }), "trash"],
-    queryFn: ({ signal }) => queryWorkspaceResources(wid as string, { deleted: true, limit: 50 }, signal),
+    queryKey: [...buildScopePrefix({ ...scope, workspaceId: wid ?? null }), "trash", cursor ?? ""],
+    queryFn: ({ signal }) =>
+      queryWorkspaceResources(wid as string, { deleted: true, cursor, limit: 20 }, signal),
     enabled: Boolean(user && wid),
   });
 
@@ -48,6 +59,7 @@ export function TrashPage() {
   }
 
   const items = trashQuery.data?.items ?? [];
+  const nextCursor = trashQuery.data?.next_cursor ?? null;
   const canRestore = currentWs.role !== "viewer";
 
   return (
@@ -107,45 +119,79 @@ export function TrashPage() {
             <EmptyState kind="empty" title="回收站为空" description="没有待恢复的已删除资源。" />
           </div>
         ) : (
-          <div className="dash-table-frame">
-            <table className="dash-table">
-              <thead>
-                <tr>
-                  <th>标题 / 别名</th>
-                  <th>原短地址</th>
-                  <th>状态</th>
-                  <th>删除时间</th>
-                  <th className="text-right">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((item) => (
-                  <tr key={item.id}>
-                    <td>
-                      <div className="font-medium text-[var(--fg)]">{item.title || item.slug}</div>
-                      <div className="lk-mono text-xs text-[var(--muted)]">/{item.slug}</div>
-                    </td>
-                    <td className="lk-mono text-xs text-[var(--muted)]">{item.short_url}</td>
-                    <td>
-                      <StatusBadge tone="neutral" icon="blocked" label="已删除" reason="保留 30 天" />
-                    </td>
-                    <td className="lk-tabular text-xs text-[var(--muted)]">
-                      {formatDateTime(item.updated_at)}
-                    </td>
-                    <td className="text-right">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        disabled={!canRestore || pending}
-                        onClick={() => setTarget(item)}
-                      >
-                        恢复至暂停
-                      </Button>
-                    </td>
+          <div className="space-y-3">
+            <div className="dash-table-frame">
+              <table className="dash-table">
+                <thead>
+                  <tr>
+                    <th>标题 / 别名</th>
+                    <th>原短地址</th>
+                    <th>状态</th>
+                    <th>删除时间</th>
+                    <th className="text-right">操作</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {items.map((item) => (
+                    <tr key={item.id}>
+                      <td>
+                        <div className="font-medium text-[var(--fg)]">{item.title || item.slug}</div>
+                        <div className="lk-mono text-xs text-[var(--muted)]">/{item.slug}</div>
+                      </td>
+                      <td className="lk-mono text-xs text-[var(--muted)]">{item.short_url}</td>
+                      <td>
+                        <StatusBadge tone="neutral" icon="blocked" label="已删除" reason="保留 30 天" />
+                      </td>
+                      <td className="lk-tabular text-xs text-[var(--muted)]">
+                        {formatDateTime(item.updated_at)}
+                      </td>
+                      <td className="text-right">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={!canRestore || pending}
+                          onClick={() => setTarget(item)}
+                        >
+                          恢复至暂停
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {cursorStack.length > 0 || nextCursor ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <span className="lk-tabular text-xs text-[var(--muted)]">第 {cursorStack.length + 1} 页</span>
+                <div className="flex gap-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={cursorStack.length === 0}
+                    onClick={() => {
+                      const prev = cursorStack[cursorStack.length - 1];
+                      setCursorStack((s) => s.slice(0, -1));
+                      setCursor(prev || undefined);
+                    }}
+                  >
+                    上一页
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={!nextCursor}
+                    onClick={() => {
+                      if (!nextCursor) return;
+                      setCursorStack((s) => [...s, cursor ?? ""]);
+                      setCursor(nextCursor);
+                    }}
+                  >
+                    下一页
+                  </Button>
+                </div>
+              </div>
+            ) : null}
           </div>
         )}
 

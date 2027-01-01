@@ -21,6 +21,12 @@ import {
   formatApiError,
   type ResourceDetail,
 } from "../lib/api";
+import {
+  createUtmTemplate,
+  deleteUtmTemplate,
+  listUtmTemplates,
+  type UtmFields,
+} from "../lib/apiM3";
 import { buildScopePrefix, useScope } from "../lib/scope";
 import { getResourceStatusMeta, normalizeSlugPreview } from "../lib/resourceStatus";
 import { useAuth } from "../lib/auth";
@@ -55,6 +61,13 @@ export function CreateUrlDrawer({
   const [slug, setSlug] = useState("");
   const [title, setTitle] = useState("");
   const [domainId, setDomainId] = useState("");
+  const [selectedUtmId, setSelectedUtmId] = useState("");
+  const [utmSource, setUtmSource] = useState("");
+  const [utmMedium, setUtmMedium] = useState("");
+  const [utmCampaign, setUtmCampaign] = useState("");
+  const [newUtmName, setNewUtmName] = useState("");
+  const [utmSaving, setUtmSaving] = useState(false);
+  const [utmNotice, setUtmNotice] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -69,9 +82,29 @@ export function CreateUrlDrawer({
     staleTime: 60_000,
   });
 
+  const utmTemplatesQuery = useQuery({
+    queryKey: [...buildScopePrefix({ ...scope, workspaceId }), "utm-templates"],
+    queryFn: ({ signal }) => listUtmTemplates(workspaceId, { limit: 50 }, signal),
+    enabled: open && Boolean(workspaceId),
+    staleTime: 60_000,
+  });
+
+  const utmTemplates = utmTemplatesQuery.data?.items ?? [];
+
   const shortDomains = (domainsQuery.data ?? []).filter(
     (d) => d.purpose === "short" && d.state === "active",
   );
+
+  // 随工作空间切换重置域名与 UTM 模板选择
+  useEffect(() => {
+    setDomainId("");
+    setSelectedUtmId("");
+    setUtmSource("");
+    setUtmMedium("");
+    setUtmCampaign("");
+    setNewUtmName("");
+    setUtmNotice(null);
+  }, [workspaceId]);
 
   // 打开抽屉时重置表单状态与新的幂等键；若来自 handoff 则仅预填，绝不自动提交
   useEffect(() => {
@@ -80,6 +113,12 @@ export function CreateUrlDrawer({
     setTargetUrl(initialTargetUrl);
     setSlug("");
     setTitle("");
+    setSelectedUtmId("");
+    setUtmSource("");
+    setUtmMedium("");
+    setUtmCampaign("");
+    setNewUtmName("");
+    setUtmNotice(null);
     setError(null);
     setFieldErrors({});
     setCreated(null);
@@ -143,10 +182,66 @@ export function CreateUrlDrawer({
     setTargetUrl("");
     setSlug("");
     setTitle("");
+    setSelectedUtmId("");
+    setUtmSource("");
+    setUtmMedium("");
+    setUtmCampaign("");
+    setNewUtmName("");
+    setUtmNotice(null);
     setError(null);
     setFieldErrors({});
     setCreated(null);
     window.setTimeout(() => document.getElementById(firstInputId)?.focus(), 60);
+  };
+
+  const buildCurrentUtmFields = (): UtmFields => {
+    const out: UtmFields = {};
+    if (utmSource.trim()) out.source = utmSource.trim();
+    if (utmMedium.trim()) out.medium = utmMedium.trim();
+    if (utmCampaign.trim()) out.campaign = utmCampaign.trim();
+    return out;
+  };
+
+  const handleSaveUtmTemplate = async () => {
+    const name = newUtmName.trim();
+    const fields = buildCurrentUtmFields();
+    if (!name) {
+      setUtmNotice({ tone: "warn", text: "请先输入模板名称。" });
+      return;
+    }
+    if (!fields.source && !fields.medium && !fields.campaign) {
+      setUtmNotice({ tone: "warn", text: "请至少填写一项 UTM 参数后再保存为模板。" });
+      return;
+    }
+    setUtmSaving(true);
+    setUtmNotice(null);
+    try {
+      const createdTpl = await createUtmTemplate(workspaceId, { name, fields });
+      setNewUtmName("");
+      setSelectedUtmId(createdTpl.id);
+      await utmTemplatesQuery.refetch();
+      setUtmNotice({ tone: "ok", text: `已保存 UTM 模板「${createdTpl.name}」。` });
+    } catch (err) {
+      setUtmNotice({ tone: "danger", text: formatApiError(err) });
+    } finally {
+      setUtmSaving(false);
+    }
+  };
+
+  const handleDeleteUtmTemplate = async () => {
+    if (!selectedUtmId) return;
+    setUtmSaving(true);
+    setUtmNotice(null);
+    try {
+      await deleteUtmTemplate(workspaceId, selectedUtmId);
+      setSelectedUtmId("");
+      await utmTemplatesQuery.refetch();
+      setUtmNotice({ tone: "ok", text: "已删除所选 UTM 模板。" });
+    } catch (err) {
+      setUtmNotice({ tone: "danger", text: formatApiError(err) });
+    } finally {
+      setUtmSaving(false);
+    }
   };
 
   const handleSubmit = async (event: FormEvent) => {
@@ -168,6 +263,9 @@ export function CreateUrlDrawer({
       return;
     }
 
+    const utmFields = buildCurrentUtmFields();
+    const hasUtm = Boolean(utmFields.source || utmFields.medium || utmFields.campaign);
+
     setSubmitting(true);
     try {
       const result = await createUrlResource(
@@ -177,6 +275,7 @@ export function CreateUrlDrawer({
           target_url: trimmedUrl,
           ...(slugPreview ? { slug: slugPreview } : {}),
           ...(title.trim() ? { title: title.trim() } : {}),
+          ...(hasUtm ? { routing_rules: { utm: utmFields } } : {}),
         },
         idempotencyKeyRef.current,
       );
@@ -429,6 +528,121 @@ export function CreateUrlDrawer({
                   />
                 )}
               </Field>
+
+              <div className="space-y-3 border-t border-[var(--line)] pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[var(--fg)]">UTM 追踪参数与模板（可选）</span>
+                  {utmTemplates.length > 0 && selectedUtmId ? (
+                    <button
+                      type="button"
+                      disabled={utmSaving}
+                      onClick={() => void handleDeleteUtmTemplate()}
+                      className="text-xs text-[var(--danger)] hover:underline disabled:opacity-50"
+                    >
+                      删除所选模板
+                    </button>
+                  ) : null}
+                </div>
+
+                {utmNotice ? <Alert tone={utmNotice.tone}>{utmNotice.text}</Alert> : null}
+
+                <Field label="快捷套用模板">
+                  {(props) => (
+                    <Select
+                      {...props}
+                      value={selectedUtmId}
+                      disabled={utmTemplatesQuery.isLoading || utmTemplates.length === 0}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        setSelectedUtmId(nextId);
+                        idempotencyKeyRef.current = createIdempotencyKey();
+                        const hit = utmTemplates.find((tpl) => tpl.id === nextId);
+                        if (hit) {
+                          setUtmSource(hit.fields.source ?? "");
+                          setUtmMedium(hit.fields.medium ?? "");
+                          setUtmCampaign(hit.fields.campaign ?? "");
+                        }
+                      }}
+                    >
+                      <option value="">
+                        {utmTemplatesQuery.isLoading
+                          ? "正在加载模板…"
+                          : utmTemplates.length === 0
+                            ? "暂无已保存模板"
+                            : "手动填写 / 选择已有模板…"}
+                      </option>
+                      {utmTemplates.map((tpl) => (
+                        <option key={tpl.id} value={tpl.id}>
+                          {tpl.name}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+                </Field>
+
+                <div className="grid gap-2.5 sm:grid-cols-3">
+                  <Field label="Source">
+                    {(props) => (
+                      <TextInput
+                        {...props}
+                        placeholder="wechat"
+                        value={utmSource}
+                        onChange={(e) => {
+                          setUtmSource(e.target.value);
+                          idempotencyKeyRef.current = createIdempotencyKey();
+                        }}
+                      />
+                    )}
+                  </Field>
+                  <Field label="Medium">
+                    {(props) => (
+                      <TextInput
+                        {...props}
+                        placeholder="social"
+                        value={utmMedium}
+                        onChange={(e) => {
+                          setUtmMedium(e.target.value);
+                          idempotencyKeyRef.current = createIdempotencyKey();
+                        }}
+                      />
+                    )}
+                  </Field>
+                  <Field label="Campaign">
+                    {(props) => (
+                      <TextInput
+                        {...props}
+                        placeholder="launch"
+                        value={utmCampaign}
+                        onChange={(e) => {
+                          setUtmCampaign(e.target.value);
+                          idempotencyKeyRef.current = createIdempotencyKey();
+                        }}
+                      />
+                    )}
+                  </Field>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <TextInput
+                      aria-label="新 UTM 模板名称"
+                      placeholder="保存当前参数为模板（填写模板名）"
+                      value={newUtmName}
+                      onChange={(e) => setNewUtmName(e.target.value)}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    pending={utmSaving}
+                    loadingLabel="保存中…"
+                    onClick={() => void handleSaveUtmTemplate()}
+                  >
+                    存为模板
+                  </Button>
+                </div>
+              </div>
             </form>
           )}
         </div>
