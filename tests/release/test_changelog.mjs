@@ -786,13 +786,29 @@ test("完整模拟发版流水线：--promote -> 正式 HTML -> tar.gz/manifest 
       fs.mkdirSync(binDir, { recursive: true });
       const htmlPath = path.join(dir, "formal.html");
       fs.writeFileSync(htmlPath, formalHtml, "utf8");
+      const rightsListPath = path.join(dir, "rights-sha256.txt");
+      const compDir = path.join(ROOT, "compliance");
+      const compFiles = fs
+        .readdirSync(compDir)
+        .filter((f) => f === "components.tsv" || f === "inventory.json" || /^texts-\d+\.txt$/.test(f));
+      const rightsEntries = [
+        ...RIGHTS_FILES.map((name) => [name, path.join(ROOT, name)]),
+        ...compFiles.map((name) => [`compliance/${name}`, path.join(compDir, name)]),
+      ].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+      const rightsLines = rightsEntries.map(([rel, fullPath]) => {
+        const raw = fs.readFileSync(fullPath);
+        const normalized = Buffer.from(raw.filter((b) => b !== 0x0d));
+        const digest = crypto.createHash("sha256").update(normalized).digest("hex");
+        return `${digest}  ${rel}`;
+      });
+      fs.writeFileSync(rightsListPath, `${rightsLines.join("\n")}\n`, "utf8");
       const fakeDocker = path.join(binDir, "docker");
       fs.writeFileSync(
         fakeDocker,
         `#!/usr/bin/env bash
 cmd="$*"
 if [[ "$cmd" == *"find /app/rights"* ]]; then
-  echo "11"
+  cat "${rightsListPath}"
   exit 0
 fi
 if [[ "$cmd" == *"/app/manifest.json"* ]]; then
