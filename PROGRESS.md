@@ -1,5 +1,35 @@
 # 实施进度
 
+## 2027-01-02 · v1.6.6 全系统深度审查 116 项缺陷修复、新增 6 条 UTM/Webhook 接口与三端交互统一（分支 `fix/v1.6.6-global-audit-remediation`，Schema `v15`）
+
+基于 `main`（`98fb668edb7739845f4dbb074e9de686fa06f64c`，`v1.6.5` 发布后更新日志同步提交），`VERSION=1.6.6`，PostgreSQL `ExpectedSchema=15`（零新增数据库迁移，零新增 `go.mod`/`pnpm-lock.yaml` 依赖；保留 `v1.6.0–v1.6.5 → v1.6.6` 无损平滑升级与回滚兼容性）。
+
+- **5 路并行修复与合入提交**：
+  1. **`go-biz-ops-fixer`（`95e4277` → 合并 `3661733`，32 文件）**：AWS SNS/SES 回调完整验签与防 SSRF 订阅校验；Stripe/支付宝/微信计费回调对齐退款键、防重复开单与金额币种强校验（`needs_reconciliation/amount_mismatch`）、`TopupCreditInput` 支持 `workspace_id`、品牌白标标题与版本号 UA；`SanitizeAndValidateSVG` 升级 `encoding/xml` 词法级校验；运营后台挂起联动、游标分页、分币种净现金、工单岗位与升级路径安全校验；`status_probe` 客户端复用与体排空、`release_gate` 生产变量补检、`ops/native/Caddyfile.linketic.template` 同步 SPA 缓存/404、`scripts/build-docker-bundle.mjs` 无 `gzip` 流式 `pipeline` 回退压缩及 `ops/DEPLOYMENT.md`。
+  2. **`go-core-fixer`（`6d03702` → 合并 `3c13c8d`，44 文件）**：核心安全修复（`/api/v1/mail/unsubscribe` CSRF 豁免、批量任务空间活跃态与归属校验、强认证 `step_up_at` 与 `social_reauth`、`routing_rules` 白名单与 HTTPS 校验）；**完整实现并挂载 OpenAPI 既有 6 条接口**（`GET/POST/DELETE /api/v1/workspaces/{wid}/utm` 与 `/hooks`，含 7 类事件白名单、AES-GCM 密钥加密、HMAC-SHA256 签名投递与连接级防 SSRF）；Edge 访客端 7 项修复（微信/QQ/飞书预览误判、流式下载超时、活跃空间校验、暗色 Logo、favicon、页脚与内联 Markdown）；同步 `contracts/openapi.yaml`、`contracts/operations.csv` 与 `packages/api-client/src/schema.d.ts`（注：6 条新接口在契约中仍保留 `x-phase: V1.1`）。
+  3. **`ui-web-fixer`（`7bb14e2` → 合并 `c64f2d1`，25 文件）**：`CaptchaWidget` 移除多余灰底外框与冗余状态、统一「安全验证」标题与各引擎高度/红框错误态；移除 `sandbox-bezel`/`composer-frame` 双层框；修复 `Field`/`CodeBlock`/`Toast`/`Skeleton`/`DataTable`/`BrandMark` 共享组件；修复官网 `PricingCalculator` CSRF+幂等、`HomeGoogleOneTap` 事务消费、`AbuseForm`、`developers.astro`、`HomeFeatureShowcase`、`PromoLanding`、`ProductSandbox`、主题锁定防闪、`HelpSearch` 及清理 `site.css` 千行死样式。
+  4. **`dash-fixer`（`f1f9c0b` → 合并 `efbeaeb`，34 文件）**：控制台壳层、认证/GitHub 回调/`NotFoundPage`/跨标签页 `BroadcastChannel("lk_customer_auth")` 与 `StepUpDialog` `social_reauth` 修复；全部 17 个业务页审查修复与多空间隔离；集成 `CreateUrlDrawer` UTM 模板与 `DevelopersPage` Webhook 管理（对齐 7 类事件白名单）。
+  5. **`admin-fixer`（`2f2a5cc` → 合并 `b5a59d5`，21 文件）**：运营后台壳层、登录与未登录 404 隔离、401 自动清理与 `BroadcastChannel("lk_staff_auth")`；严格按后端 RBAC 过滤侧栏/设置齿轮/`SettingsNav`/`OverviewPage`；全部 15 类管理与设置页审查修复（含分币种净现金、举报/工单/客户游标分页、`CaptchaSettingsPage` 无外框测试验证区等）。
+- **版本、文档、手册与合规同步（`release-sync`）**：
+  - 推进 `VERSION`、`internal/platform/version/version.go` 为 `1.6.6`（`ExpectedSchema` 维持 `15`）；
+  - 同步 `README.md`、`docs/operator/*.md`（21 份经 `build-operator-manual.mjs --sync-docs` 同步并手工补齐 `03`、`quickstart`、`cheatsheet` 与 `12` 中的 `v1.6.5` 历史起点行，保留 `v1.6.5` 性能无锁历史事实）；
+  - 更新 `product/changelog/candidate.json` 为 `v1.6.6` 候选版本（不提前写入 `releases.json`）；
+  - 重新生成 4 份离线站长手册 HTML（`V1.6.6 / Schema v15`，零外链/零外部字体/零敏感凭证/零 CRLF）；
+  - 核对并同步 `compliance/inventory.json` 中因补充 `test` script 而变更的两项输入哈希（`apps/web/package.json`、`packages/ui/package.json`，依赖锁与镜像配置零变化）。
+- **静态、契约与发布门禁验证结果（全部实测通过）**：
+  - `.venv\Scripts\python.exe qa/validate.py`：**PASS**（`255 operations, 19 standalone schemas, 30 cases, examples and product JSON`；`49 Chinese messages, HTML/text interpolation, legal tokens, plan seed`）。
+  - `node tests/contract/route_parity_check.mjs`：**PASS**（`ROUTE_PARITY=PASS`：`255 ops`、`249 V1 已匹配`、`0 missing`、`6 条仍标 x-phase: V1.1`，注：6 条 UTM/Webhook 接口已在 `routers.go` 真实挂载，契约相位保持未动待确认是否后续改标 `V1`）。
+  - `node tests/security/m0_static_audit.mjs`：**PASS**（`findings: 0`，既有 `warnings: 20` 均系 `local_fixture` 门禁/类型引用人工复核项）。
+  - `.venv\Scripts\python.exe scripts/rights-inventory.py`：**PASS**（`清单一致。未取样 134 未收集到独立文本 11`；临时 `--generate` 全量比对证实 `outputs` 4 份文件与计数 100% 不变，仅 `apps/web/package.json` 与 `packages/ui/package.json` 因新增 `test` script 更新输入哈希）。
+  - `node scripts/build-operator-manual.mjs --sync-docs`：**PASS**（21/21 份 `docs/operator/*.md` 同步至 `V1.6.6 / Schema v15` 并生成 4 份离线手册 HTML，零外链/零外部字体/零敏感凭证/零 CRLF）。
+  - `pnpm --filter @linketic/web build && node scripts/validate-changelog.mjs --check-html apps/web/dist`：**PASS**（36 页构建完成；`35 个版本（正式版 33，预发布 2，条目 130，最新正式版 v1.6.5，候选 v1.6.6）`）。
+  - `node scripts/upgrade-drill.mjs`：**PASS**（21/21：11 项静态与隔离自检 + 10 项沙箱演练，零敏感泄漏）。
+  - 全量 14 份 `tests/release/test_*.mjs`（`node --test`）：**103/103 PASS / 0 FAIL / 0 SKIP**（含 `test_changelog` 8/8、`test_docker_ctl_02_03_04` 1/1 [内部 16/16]、`test_docker_ctl_a1_a2_a3_b1` 10/10、`test_docker_ctl_pr17_r1_r6` 8/8、`test_docker_release_gate` 5/5、`test_frontend_lint` 8/8、`test_html_hygiene` 4/4、`test_operator_manual_01` 4/4、`test_operator_manual_b3_sync` 6/6、`test_v155_upgrade_scripts` 11/11、`test_v161_ops_fixes` 12/12、`test_v163_ops_and_domain_independence` 16/16、`test_v164_2c4g_and_gateway_cache` 5/5、`test_v165_unthrottled_resources` 5/5；其中首轮并行时 `test_changelog` 第 7 条因启动早于 `compliance/inventory.json` 刷新报 1 FAIL，刷新清单并重建 `apps/web` 后串行复跑 `test_changelog` 8/8 与 `test_html_hygiene` 4/4 全绿）。
+- **待由 QA 独立验证范围**：
+  - 隔离 `linketic_test` PostgreSQL 数据库下全部集成测试（含 `messaging`/`staff`/`moderation`/`billing`/`privacy` 零 SKIP 用例及 6 条 UTM/Webhook 新接口、`topup` `workspace_id`、`close` `session_revoked`、`social_reauth`）；
+  - 全栈真实浏览器 E2E 与截图复核（官网/控制台/运营后台无框 `CaptchaWidget`、RBAC 导航、跨标签页会话同步、1:1 骨架屏、桌面与移动端响应式）；
+  - 隔离 Docker 栈 `v1.6.5 → v1.6.6 → v1.6.5` 升级/回滚演练与原生包/镜像构建门禁；真实生产服务器、宝塔/1Panel UI、真实支付/邮件与 Linux CI `-race` 仍未执行。
+
 ## 2027-01-01 · v1.6.5 彻底移除默认容器性能硬锁、修复 Go 连接池隐式 4 连接上限、PostgreSQL 全硬件自适应与只读 `resources` 诊断（分支 `fix/v1.6.5-unthrottled-resources`，Schema `v15`）
 
 基于 `main`（`1c651a42b22a403c207a872b9c5104f1f0057dfc`，`v1.6.4` 发布后更新日志同步提交），`VERSION=1.6.5`，PostgreSQL `ExpectedSchema=15`（零新增数据库迁移，零新增 `go.mod`/`pnpm-lock.yaml` 依赖，保留 `v1.6.0–v1.6.4 → v1.6.5` 无损平滑升级与回滚兼容性）。

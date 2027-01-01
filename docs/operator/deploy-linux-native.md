@@ -1,6 +1,6 @@
-# 独立教程：无面板 Linux 原生 systemd 部署 Linketic v1.6.5
+# 独立教程：无面板 Linux 原生 systemd 部署 Linketic v1.6.6
 
-> **适用版本**：Linketic v1.6.5（`linux/amd64`）\
+> **适用版本**：Linketic v1.6.6（`linux/amd64`）\
 > **适用读者**：希望轻量化直装（无面板）或维持现有原生 systemd + Caddy 架构的站长（**无需先读 Docker 教程**）  
 > **操作账号**：FinalShell SSH（`root` 或具 `sudo` 权限的用户）  
 > **目标机器**：Debian 12 / 13 或 Ubuntu 22.04 / 24.04 LTS（`x86_64`）  
@@ -22,13 +22,13 @@
 ## 2. 下载、校验并解压原生发行包
 
 1. **登录有权限访问本项目私有仓库的 GitHub 账号，在 Windows 下载以下 2 个 Release 文件**（忽略 `Source code`）：
-   - `linketic-v1.6.5-linux-amd64.tar.gz`
+   - `linketic-v1.6.6-linux-amd64.tar.gz`
    - `SHA256SUMS`
 2. **在 Windows PowerShell 校验**：
 
 ```powershell
 Set-Location "$env:USERPROFILE\Downloads"
-$f = "linketic-v1.6.5-linux-amd64.tar.gz"
+$f = "linketic-v1.6.6-linux-amd64.tar.gz"
 $sumLines = Get-Content -LiteralPath .\SHA256SUMS | ForEach-Object { $_.TrimEnd("`r") } | Where-Object { $_.Trim() -ne "" }
 $hits = @($sumLines | Where-Object { $_ -match "^([0-9a-fA-F]{64})\s+\*?(\./)?$([regex]::Escape($f))$" })
 if ($hits.Count -ne 1) { throw "SHA256SUMS 中 $f 匹配条数异常：$($hits.Count)（必须恰好 1 条）" }
@@ -62,9 +62,9 @@ verify_one() {
   [ "$actual" = "$expected" ] || { echo "SHA-256 不匹配：$target" >&2; return 1; }
   echo "$target: OK"
 }
-verify_one linketic-v1.6.5-linux-amd64.tar.gz
+verify_one linketic-v1.6.6-linux-amd64.tar.gz
 mkdir -p /opt/linketic-pkg/extracted
-tar -xzf linketic-v1.6.5-linux-amd64.tar.gz --no-same-owner -C /opt/linketic-pkg/extracted
+tar -xzf linketic-v1.6.6-linux-amd64.tar.gz --no-same-owner -C /opt/linketic-pkg/extracted
 ls -la /opt/linketic-pkg/extracted
 ```
 
@@ -136,7 +136,7 @@ sudo /opt/linketic/ops/linketicctl doctor
 curl -fsS http://127.0.0.1:18080/api/v1/meta
 ```
 
-   预期输出：交互式创建首位 `super_admin` 成功（无默认密码），4 个服务均为 `active`，`/api/v1/meta` 返回 `"version":"1.6.5"`、`"deploy_mode":"native"`、Schema `v15`。
+   预期输出：交互式创建首位 `super_admin` 成功（无默认密码），4 个服务均为 `active`，`/api/v1/meta` 返回 `"version":"1.6.6"`、`"deploy_mode":"native"`、Schema `v15`。
 
    **立刻离线备份 `/opt/linketic/.env`！** 丢失 `FIELD_ENCRYPTION_KEY` 将导致数据库内所有加密字段永久无法解密。
 
@@ -152,6 +152,6 @@ curl -fsS http://127.0.0.1:18080/api/v1/meta
 | 切换域名并刷新静态站 | `sudo /opt/linketic/ops/linketicctl apply-domain --env-file /opt/linketic/.env`（追加 `--reload-caddy` 会先校验 5 域名非空且唯一、按 `0644` 原子写入 `/etc/caddy/sites-enabled/linketic.caddy` 并执行 `caddy validate` 与 `systemctl reload caddy`，失败自动还原原配置） |
 | 完整备份 / 校验 | `sudo /opt/linketic/ops/linketicctl backup` / `verify-backup <备份目录>` |
 | 恢复备份到新空库 | `sudo /opt/linketic/ops/linketicctl restore <备份目录> --confirm` |
-| 原子升级（先自动备份，推荐严格校验清单） | 默认安装将 `UPGRADE_HELPER_CMD=` 留空且 `UPGRADE_ALLOW_LIVE_EXEC=false`（不改 `root`、不关 `ProtectSystem=strict`、不授通用 `sudo`），后台仅开放查新、验包与模拟；从旧版过渡时**避免要求旧脚本先校验新版包**，请先完成「本机验包 → 服务器 `verify_one` → 隔离目录提取新版 `linketicctl`/`linketic-upgrade.sh` → 先备份旧脚本再覆盖安装」，再用新版执行：`sudo /opt/linketic/ops/linketicctl upgrade --package /opt/linketic-pkg/linketic-v1.6.5-linux-amd64.tar.gz --checksum-file /opt/linketic-pkg/SHA256SUMS --expected-version 1.6.5 --expected-arch linux/amd64`（纯离线须明确目标版本号高于当前版本，降级走回滚） |
+| 原子升级（先自动备份，推荐严格校验清单） | 默认安装将 `UPGRADE_HELPER_CMD=` 留空且 `UPGRADE_ALLOW_LIVE_EXEC=false`（不改 `root`、不关 `ProtectSystem=strict`、不授通用 `sudo`），后台仅开放查新、验包与模拟；从旧版过渡时**避免要求旧脚本先校验新版包**，请先完成「本机验包 → 服务器 `verify_one` → 隔离目录提取新版 `linketicctl`/`linketic-upgrade.sh` → 先备份旧脚本再覆盖安装」，再用新版执行：`sudo /opt/linketic/ops/linketicctl upgrade --package /opt/linketic-pkg/linketic-v1.6.6-linux-amd64.tar.gz --checksum-file /opt/linketic-pkg/SHA256SUMS --expected-version 1.6.6 --expected-arch linux/amd64`（纯离线须明确目标版本号高于当前版本，降级走回滚） |
 | 回滚到指定快照 | `sudo /opt/linketic/ops/linketicctl rollback <备份目录>` |
 | 上线三栏门禁检查 | `sudo /opt/linketic/ops/linketicctl release-gate --mode all` |
