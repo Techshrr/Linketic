@@ -1,5 +1,24 @@
 # 实施进度
 
+## 2027-01-01 · v1.6.2 Google One Tap 重复回调修复、升级异常日志 `v1515` 修复、CI 补齐与 Docker 三路线专项回归（分支 `fix/v1.6.2-onetap-upgrade-ci`，Schema `v15`）
+
+基于 `main`（`1fba5dd1c43ccbf1856ba04573b652fd0ddf979b`，`v1.6.1` 发布后更新日志同步提交），`VERSION=1.6.2`（纯 LF 6 字节），PostgreSQL `ExpectedSchema=15`（零新增数据库迁移，零新增 Go/npm 依赖；保留既有 UI/UX、主题锁定、右侧展示区配置、注册限制与全部登录方式）。
+
+- **修复前复现证据**：
+  - `check-auth.cjs` 复现 `login 两次模拟回调，提交次数 2`（`AssertionError: 2 !== 1`）。
+  - `ops/upgrade/linketic-upgrade.sh` 原表达式 `${highest_schema:+v${highest_schema}}${highest_schema:-unknown}` 在 `highest_schema=15` 时打印 `v1515`；Linux 模拟测试因 `psql --single-transaction` 未消费 stdin 且弱断言 `/v15/` 未能拦截 `v1515`。
+  - `.github/workflows/ci.yml` 未单独校验 `bash -n ops/upgrade/linketic-upgrade.sh`，且漏跑 `test_v161_ops_fixes.mjs` 与 4 份新增前端单测。
+- **核心修复与测试加固**：
+  - **One Tap 原地同步认领（`d2ee448`）**：`apps/dashboard/src/lib/googleOneTap.ts` 中 `markOneTapTransactionConsumed` 改为原地标记 `cachedTx.consumed = true` 并返回 `boolean`；`AuthPages.tsx` 异步提交前检查认领返回值；补充 `googleOneTap.test.ts` 同引用失效断言，并新建 `tests/e2e/v162-onetap-auth.mjs`（覆盖 `login`/`register` 双回调仅提交 1 次、首次 503 失败后点击普通「Google 登录」按钮新建事务 `mocktx-retry` 手动重试、以及 `forgot-password`/关闭注册/深色锁定场景）。
+  - **升级异常日志与 CI 补齐（`04ccf89`）**：`ops/upgrade/linketic-upgrade.sh` 仅在 `highest_schema` 匹配正整数 `^[1-9][0-9]*$` 时显示 `v${highest_schema}`，否则显示 `unknown`，保持 `set -euo pipefail`；`tests/release/test_v161_ops_fixes.mjs` 修复 `psql` stdin 消费并使用 `/最高已应用迁移版本=v15(?![0-9])/` 严格断言，新增 4 条异常路径回归（未知版本、未迁移阶段失败、备份失败、管道失败传播）；`.github/workflows/ci.yml` 拆分独立 `bash -n`，补入 `test_v161_ops_fixes.mjs` 与全量 8 份前端 TS 单测（保持免费 `ubuntu-latest` Runner）。
+  - **版本、文档与第三方证据同步（`f468692`）**：推进 `VERSION`、`internal/platform/version/version.go`、`product/changelog/candidate.json`（候选 `v1.6.2`）、`README.md`、`THIRD-PARTY-NOTICES.md`（补记 `v1.6.1` `11/11` 与 `32/32` 实测证据）与 21 份纯 LF `docs/operator/*.md`。
+- **独立验收（`qa-v162` 裁决：`GO`，HEAD `f468692`，P0: 0 / P1: 0 / P2: 0 / P3: 0）**：
+  - **Q1 隔离 PG16/Redis7/Mailpit 与 Go**：`goose up v15`（77 表）、`db-smoke.sql`、双次幂等 seed、`gofmt`/`go vet`/`go build` 全绿；`go test -count=1 -p 1 ./...` **43 包（32 pass / 11 无测试 / 0 fail）、269 顶层 / 194 子测试（463 PASS / 0 FAIL / 1 SKIP）**（唯一跳过：`TestConsumerRetainsOnClickHouseFailure`）。
+  - **Q2 运维、CI 与 Docker 脚本**：干净 Linux 容器（`deb5d6677935` + bash/jq/tar/coreutils）3 份 `bash -n` PASS、`test_v161_ops_fixes.mjs` 连续 3 轮 **12/12 PASS**、`upgrade-drill.mjs` **21/21 PASS**；8 份前端 TS 单测 **50/50 PASS**；`test_docker_ctl_02_03_04` **16/16**、`a1_a2_a3_b1` **10/10**、`pr17_r1_r6` **8/8**；`test_html_hygiene` / `test_changelog` / `test_frontend_lint` / `test_operator_manual_*` / `test_docker_release_gate` / `test_v155_upgrade_scripts` **45/45 PASS**。
+  - **Q3 浏览器与业务复测**：外置 `check-auth.cjs`（`login=1, register=1, PASS`）、原生 `v162-onetap-auth.mjs`（场景 A/B/C 全 PASS）、`/changelog/`、浅/深主题锁定、注册关闭、`v153-pricing-footer`（64+3+12=0 fail）与 `v154-layout-footer-social`（12+40=0 fail）全部通过。
+  - **Q4 Docker 镜像与 `bt` / `1panel` / `linux` 三路线隔离回归**：候选镜像 `linketic/linketic:1.6.2-qa` 启动、`/app/manifest.json`、`/app/static-src/web/changelog/index.html`、`/app/rights` **11/11** 与 `release-gate --deploy-mode docker --mode installable --json`（exit 0）全过；`bt`（`28091`）、`1panel`（`28092`）、`linux`（`28093`）三条路线 `v1.6.1 → v1.6.2 → v1.6.1` 升级/自动备份/哨兵保留/回滚全绿；`debian:12-slim` 分片 `tar --help` 校验 **3/3 PASS**；临时资源与候选镜像已清理，4 个 `openforum-*` 容器持续健康。
+  - **未验证项**：`TestConsumerRetainsOnClickHouseFailure`（无 ClickHouse 镜像）、Windows `-race`（由 Linux CI 覆盖）、真实 Google FedCM 线上弹窗、真实 PID 1 systemd 虚拟机、宝塔/1Panel Web 面板及生产服务器未联调。
+
 ## 2027-01-01 · v1.6.1 全局深度审计、One Tap 自锁根治、主题顶栏精简、认证页骨架与右侧展示区后台可配（分支 `fix/v1.6.1-onetap-theme-auth-links`，Schema `v15`）
 
 基于 `main`（`2cfb826c01026cc54324ee20b5fbe44bcb3d3a3a`，`v1.6.0` 发布后更新日志同步提交），`VERSION=1.6.1`（纯 LF 6 字节），PostgreSQL `ExpectedSchema=15`（零新增数据库迁移，零新增 Go/npm 依赖；复用 `appearance` JSONB 扩展认证页右侧展示区 `auth_stage`）。

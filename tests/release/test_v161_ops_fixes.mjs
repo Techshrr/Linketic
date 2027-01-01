@@ -276,6 +276,10 @@ test("ops/upgrade/linketic-upgrade.sh: 安全解析 .env、完整 JSON 转义、
       "psql",
       `#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "${toPosix(sqlLog)}"
+if [[ "$*" == *"--single-transaction"* ]]; then
+  cat >/dev/null
+  exit 0
+fi
 if [[ "$*" == *"SELECT COUNT(*)"* ]]; then
   echo "0"
   exit 0
@@ -330,11 +334,264 @@ exit 0
     assert.notEqual(res.status, 0);
     assert.equal(fs.existsSync(pwnFile), false, "linketic-upgrade.sh 不得执行 .env 中的命令替换");
     assert.match(res.stderr, /DB_MIGRATED=1/);
-    assert.match(res.stderr, /v15/);
+    assert.match(res.stderr, /最高已应用迁移版本=v15(?![0-9])/);
     assert.match(res.stderr, /manual_db_restore_required/);
     const stateJson = JSON.parse(fs.readFileSync(path.join(stateDir, "00000000-0000-4000-8000-000000001003.status"), "utf8"));
     assert.equal(stateJson.state, "failed");
     assert.match(stateJson.reason, /DB_MIGRATED=1/);
+    assert.match(stateJson.reason, /最高已应用迁移版本=v15(?![0-9])/);
+    assert.equal(fs.readFileSync(path.join(rootDir, "bin", "core-api"), "utf8"), "old");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+function setupUpgradeFixture(tmp, bashBin, opts) {
+  const rootDir = path.join(tmp, "inst");
+  const bakRoot = path.join(tmp, "baks");
+  const stateDir = path.join(tmp, "states");
+  const mockBin = path.join(tmp, "mockbin");
+  fs.mkdirSync(path.join(rootDir, "bin"), { recursive: true });
+  fs.mkdirSync(path.join(rootDir, "product"), { recursive: true });
+  fs.mkdirSync(bakRoot, { recursive: true });
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.mkdirSync(mockBin, { recursive: true });
+  fs.writeFileSync(path.join(rootDir, "bin", "core-api"), "old", "utf8");
+  const envFile = path.join(tmp, ".env");
+  fs.writeFileSync(envFile, opts.envLines.join("\n") + "\n", "utf8");
+  const sqlLog = path.join(tmp, "sql.log");
+  writeExe(mockBin, "psql", opts.psqlScript(sqlLog));
+  writeExe(mockBin, "pg_dump", opts.pgDumpScript ?? "#!/usr/bin/env bash\necho DUMP\nexit 0\n");
+  writeExe(mockBin, "pg_restore", "#!/usr/bin/env bash\nexit 0\n");
+  writeExe(mockBin, "systemctl", "#!/usr/bin/env bash\nexit 1\n");
+  const pkgPath = path.join(tmp, "pkg.tar.gz");
+  const pkgSha = makeTarGz(bashBin, pkgPath, opts.pkgFiles);
+  return { rootDir, bakRoot, stateDir, mockBin, envFile, sqlLog, pkgPath, pkgSha };
+}
+
+function runUpgradeScript(bashBin, fx, runId) {
+  return spawnSync(
+    bashBin,
+    [
+      "--noprofile",
+      "--norc",
+      toPosix(UPGRADE_SH),
+      "--run-id",
+      runId,
+      "--source",
+      "upload",
+      "--package",
+      toPosix(fx.pkgPath),
+      "--sha256",
+      fx.pkgSha,
+      "--require-sha256",
+    ],
+    {
+      env: {
+        PATH: gitBashPath(bashBin, [fx.mockBin]),
+        BASH_ENV: "",
+        LINKETIC_ROOT: toPosix(fx.rootDir),
+        LINKETIC_BACKUP_ROOT: toPosix(fx.bakRoot),
+        LINKETIC_ENV_FILE: toPosix(fx.envFile),
+        LINKETIC_RUN_STATE_DIR: toPosix(fx.stateDir),
+        LINKETIC_CURRENT_VERSION: "1.6.0",
+      },
+      encoding: "utf8",
+    },
+  );
+}
+
+test("ops/upgrade/linketic-upgrade.sh: 未知版本路径（DB_MIGRATED=1 且最高版本为空/0/非正整数）输出 unknown 且不替换旧程序", () => {
+  const bashBin = findBash();
+  assert.ok(bashBin, "需要可用 POSIX bash");
+  const cases = [
+    { label: "empty", queryOutput: "", expectPattern: /最高已应用迁移版本=unknown/ },
+    { label: "zero", queryOutput: "0", expectPattern: /最高已应用迁移版本=unknown/ },
+    { label: "nonnum", queryOutput: "not_a_num", expectPattern: /最高已应用迁移版本=unknown/ },
+    { label: "positive15", queryOutput: "15", expectPattern: /最高已应用迁移版本=v15(?![0-9])/ },
+  ];
+  for (let i = 0; i < cases.length; i++) {
+    const tc = cases[i];
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `lk-v162-unk-${tc.label}-`));
+    try {
+      const rootDir = path.join(tmp, "inst");
+      const bakDir = path.join(tmp, "baks", "bak-test");
+      const stateDir = path.join(tmp, "states");
+      const mockBin = path.join(tmp, "mockbin");
+      fs.mkdirSync(path.join(rootDir, "bin"), { recursive: true });
+      fs.mkdirSync(bakDir, { recursive: true });
+      fs.mkdirSync(stateDir, { recursive: true });
+      fs.mkdirSync(mockBin, { recursive: true });
+      const oldBin = path.join(rootDir, "bin", "core-api");
+      fs.writeFileSync(oldBin, "old", "utf8");
+      const runId = `00000000-0000-4000-8000-00000000200${i}`;
+      writeExe(
+        mockBin,
+        "psql",
+        `#!/usr/bin/env bash
+if [[ "$*" == *"MAX(version_id)"* ]]; then
+  printf '%s\\n' "$TEST_QUERY_OUT"
+  exit 0
+fi
+if [[ "$*" == *"RETURNING id"* ]]; then
+  printf '%s' "$*" | sed -nE "s/.*WHERE id='([0-9a-fA-F-]+)'.*/\\1/p"
+  exit 0
+fi
+exit 0
+`,
+      );
+      const script = [
+        "set -euo pipefail",
+        `RUN_ID="${runId}"`,
+        `RUN_STATE_DIR="${toPosix(stateDir)}"`,
+        `BACKUP_DIR="${toPosix(bakDir)}"`,
+        "PG_CONN_READY=1",
+        "SWAPPED=0",
+        "BACKUP_COMPLETE=1",
+        "DB_MIGRATED=1",
+        'DB_MAX_APPLIED_SCHEMA=""',
+        "BACKUP_MANIFEST_MODIFIED=0",
+        "TERMINAL_WRITTEN=0",
+        `eval "$(sed -n '/^redact_sensitive()/,/^}/p;/^json_escape()/,/^}/p;/^write_state_file()/,/^}/p;/^log_step()/,/^}/p;/^on_err()/,/^}/p' "${toPosix(UPGRADE_SH)}")"`,
+        "trap on_err ERR",
+        "false",
+      ].join("\n");
+      const res = spawnSync(bashBin, ["--noprofile", "--norc", "-c", script], {
+        env: { PATH: gitBashPath(bashBin, [mockBin]), BASH_ENV: "", TEST_QUERY_OUT: tc.queryOutput },
+        encoding: "utf8",
+      });
+      assert.notEqual(res.status, 0, `${tc.label}: on_err 应返回非 0`);
+      assert.match(res.stderr, tc.expectPattern, `${tc.label}: stderr 版本文案不匹配`);
+      assert.doesNotMatch(res.stderr, /v0(?![0-9])|v1515/, `${tc.label}: stderr 不得出现 v0 或 v1515`);
+      const stateJson = JSON.parse(fs.readFileSync(path.join(stateDir, `${runId}.status`), "utf8"));
+      assert.equal(stateJson.state, "failed");
+      assert.match(stateJson.reason, /DB_MIGRATED=1/);
+      assert.match(stateJson.reason, tc.expectPattern, `${tc.label}: .status reason 版本文案不匹配`);
+      assert.doesNotMatch(stateJson.reason, /v0(?![0-9])|v1515/, `${tc.label}: .status reason 不得出现 v0 或 v1515`);
+      assert.equal(fs.readFileSync(oldBin, "utf8"), "old", `${tc.label}: 旧程序不得被替换`);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+});
+
+test("ops/upgrade/linketic-upgrade.sh: 未迁移阶段失败（BACKUP_COMPLETE=1、DB_MIGRATED=0）提示切换前阶段失败且不替换旧程序", () => {
+  const bashBin = findBash();
+  assert.ok(bashBin, "需要可用 POSIX bash");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lk-v162-premig-"));
+  try {
+    const runId = "00000000-0000-4000-8000-000000002010";
+    const fx = setupUpgradeFixture(tmp, bashBin, {
+      envLines: [
+        "POSTGRES_DSN=postgres://u:pw@127.0.0.1:5432/lk?sslmode=disable",
+        "CLICKHOUSE_DSN=http://u:pw@127.0.0.1:8123/lk",
+      ],
+      psqlScript: (sqlLog) => `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "${toPosix(sqlLog)}"
+if [[ "$*" == *"SELECT COUNT(*)"* ]]; then
+  echo "1"
+  exit 0
+fi
+if [[ "$*" == *"RETURNING id"* ]]; then
+  printf '%s' "$*" | sed -nE "s/.*WHERE id='([0-9a-fA-F-]+)'.*/\\1/p"
+  exit 0
+fi
+exit 0
+`,
+      pkgFiles: {
+        "manifest.json": '{"version":"1.6.1","target_schema_version":15}\n',
+        "db/postgres/015_test.sql": "-- +goose Up\nSELECT 1;\n",
+        "bin/core-api": "new",
+      },
+    });
+    const res = runUpgradeScript(bashBin, fx, runId);
+    assert.notEqual(res.status, 0);
+    assert.doesNotMatch(res.stderr, /DB_MIGRATED=1/);
+    const stateJson = JSON.parse(fs.readFileSync(path.join(fx.stateDir, `${runId}.status`), "utf8"));
+    assert.equal(stateJson.state, "failed");
+    assert.match(stateJson.reason, /切换前阶段失败，线上旧程序与静态站保持未改动/);
+    assert.doesNotMatch(stateJson.reason, /DB_MIGRATED=1/);
+    assert.equal(fs.readFileSync(path.join(fx.rootDir, "bin", "core-api"), "utf8"), "old");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("ops/upgrade/linketic-upgrade.sh: 备份失败（pg_dump 非零，BACKUP_COMPLETE=0）提示备份未完成且不替换旧程序", () => {
+  const bashBin = findBash();
+  assert.ok(bashBin, "需要可用 POSIX bash");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lk-v162-bakfail-"));
+  try {
+    const runId = "00000000-0000-4000-8000-000000002011";
+    const fx = setupUpgradeFixture(tmp, bashBin, {
+      envLines: ["POSTGRES_DSN=postgres://u:pw@127.0.0.1:5432/lk?sslmode=disable"],
+      psqlScript: (sqlLog) => `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "${toPosix(sqlLog)}"
+if [[ "$*" == *"RETURNING id"* ]]; then
+  printf '%s' "$*" | sed -nE "s/.*WHERE id='([0-9a-fA-F-]+)'.*/\\1/p"
+  exit 0
+fi
+exit 0
+`,
+      pgDumpScript: "#!/usr/bin/env bash\necho 'mock pg_dump failure' >&2\nexit 1\n",
+      pkgFiles: {
+        "manifest.json": '{"version":"1.6.1","target_schema_version":15}\n',
+        "db/postgres/015_test.sql": "-- +goose Up\nSELECT 1;\n",
+        "bin/core-api": "new",
+      },
+    });
+    const res = runUpgradeScript(bashBin, fx, runId);
+    assert.notEqual(res.status, 0);
+    const stateJson = JSON.parse(fs.readFileSync(path.join(fx.stateDir, `${runId}.status`), "utf8"));
+    assert.equal(stateJson.state, "failed");
+    assert.match(stateJson.reason, /备份未完成，禁止从不完整目录回滚/);
+    assert.equal(fs.readFileSync(path.join(fx.rootDir, "bin", "core-api"), "utf8"), "old");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("ops/upgrade/linketic-upgrade.sh: psql --single-transaction 消费 stdin 后退出 1 时 pipefail 触发 on_err 且不标记 DB_MIGRATED=1", () => {
+  const bashBin = findBash();
+  assert.ok(bashBin, "需要可用 POSIX bash");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lk-v162-pipefail-"));
+  try {
+    const runId = "00000000-0000-4000-8000-000000002012";
+    const txStdinLog = path.join(tmp, "tx-stdin.sql");
+    const fx = setupUpgradeFixture(tmp, bashBin, {
+      envLines: ["POSTGRES_DSN=postgres://u:pw@127.0.0.1:5432/lk?sslmode=disable"],
+      psqlScript: (sqlLog) => `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "${toPosix(sqlLog)}"
+if [[ "$*" == *"--single-transaction"* ]]; then
+  cat > "${toPosix(txStdinLog)}"
+  exit 1
+fi
+if [[ "$*" == *"SELECT COUNT(*)"* ]]; then
+  echo "0"
+  exit 0
+fi
+if [[ "$*" == *"RETURNING id"* ]]; then
+  printf '%s' "$*" | sed -nE "s/.*WHERE id='([0-9a-fA-F-]+)'.*/\\1/p"
+  exit 0
+fi
+exit 0
+`,
+      pkgFiles: {
+        "manifest.json": '{"version":"1.6.1","target_schema_version":15}\n',
+        "db/postgres/015_test.sql": "-- +goose Up\nSELECT 1;\n",
+        "bin/core-api": "new",
+      },
+    });
+    const res = runUpgradeScript(bashBin, fx, runId);
+    assert.notEqual(res.status, 0);
+    assert.match(fs.readFileSync(fx.sqlLog, "utf8"), /--single-transaction/);
+    assert.match(fs.readFileSync(txStdinLog, "utf8"), /INSERT INTO goose_db_version/);
+    assert.doesNotMatch(res.stderr, /DB_MIGRATED=1/);
+    const stateJson = JSON.parse(fs.readFileSync(path.join(fx.stateDir, `${runId}.status`), "utf8"));
+    assert.equal(stateJson.state, "failed");
+    assert.match(stateJson.reason, /切换前阶段失败，线上旧程序与静态站保持未改动/);
+    assert.doesNotMatch(stateJson.reason, /DB_MIGRATED=1/);
+    assert.equal(fs.readFileSync(path.join(fx.rootDir, "bin", "core-api"), "utf8"), "old");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

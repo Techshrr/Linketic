@@ -964,7 +964,11 @@ on_err() {
     if [[ "$BACKUP_MANIFEST_MODIFIED" -eq 1 ]]; then
       manifest_note="，且 backup-manifest.json 已更新为 manual_db_restore_required"
     fi
-    local db_warn="告警：数据库已执行增量迁移（DB_MIGRATED=1，最高已应用迁移版本=${highest_schema:+v${highest_schema}}${highest_schema:-unknown}${manifest_note}）且可能处于半升态；线上旧程序与静态站虽未替换，请立即人工核对数据库 Schema 与旧程序兼容性（完整备份保留于 ${BACKUP_DIR}）"
+    local schema_display="unknown"
+    if [[ "$highest_schema" =~ ^[1-9][0-9]*$ ]]; then
+      schema_display="v${highest_schema}"
+    fi
+    local db_warn="告警：数据库已执行增量迁移（DB_MIGRATED=1，最高已应用迁移版本=${schema_display}${manifest_note}）且可能处于半升态；线上旧程序与静态站虽未替换，请立即人工核对数据库 Schema 与旧程序兼容性（完整备份保留于 ${BACKUP_DIR}）"
     echo "$db_warn" >&2
     log_step "failed" "error" "error" "$db_warn" true
   elif [[ "$BACKUP_COMPLETE" -eq 1 ]]; then
