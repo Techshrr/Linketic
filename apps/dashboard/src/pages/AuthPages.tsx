@@ -419,7 +419,7 @@ export function useGoogleOneTap({
             const credential = typeof resp?.credential === "string" ? resp.credential.trim() : "";
             if (!credential) return;
             if (!isOneTapTransactionReusable(boundTx, clientId)) return;
-            markOneTapTransactionConsumed(boundTx.transaction);
+            if (!markOneTapTransactionConsumed(boundTx.transaction)) return;
             void (async () => {
               try {
                 const result = await submitGoogleCredential(

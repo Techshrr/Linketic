@@ -183,10 +183,12 @@ export function saveOneTapTransaction(tx: OneTapTransaction): void {
   cachedTx = tx;
 }
 
-export function markOneTapTransactionConsumed(transactionId: string): void {
-  if (cachedTx && cachedTx.transaction === transactionId) {
-    cachedTx = { ...cachedTx, consumed: true };
-  }
+/** 在异步提交前同步认领当前事务，确保 GIS 重复回调只会提交一次。 */
+export function markOneTapTransactionConsumed(transactionId: string): boolean {
+  if (!cachedTx || cachedTx.transaction !== transactionId || cachedTx.consumed) return false;
+  // 回调闭包也持有此对象。原地标记使已有引用同步失效。
+  cachedTx.consumed = true;
+  return true;
 }
 
 export function nextOneTapSessionGeneration(): number {

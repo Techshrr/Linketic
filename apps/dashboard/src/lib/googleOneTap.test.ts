@@ -158,7 +158,12 @@ test("事务生命周期: 未消费且 <=4 分钟可复用，消费或过期后�
     false,
   );
 
-  markOneTapTransactionConsumed("tx-1");
+  const bound = getReusableOneTapTransaction("cid-1", now + 1000);
+  assert.ok(bound);
+  assert.equal(markOneTapTransactionConsumed("tx-previous"), false);
+  assert.equal(markOneTapTransactionConsumed("tx-1"), true);
+  assert.equal(isOneTapTransactionReusable(bound, "cid-1", now + 1000), false);
+  assert.equal(markOneTapTransactionConsumed("tx-1"), false);
   assert.equal(getReusableOneTapTransaction("cid-1", now + 1000), null);
 });
 
