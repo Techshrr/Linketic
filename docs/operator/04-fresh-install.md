@@ -1,6 +1,6 @@
 # 04 · 全新安装总览与引导
 
-> **适用版本**：Linketic v1.6.4\
+> **适用版本**：Linketic v1.6.5\
 > **前提条件**：已完成 [01 服务器选型](01-overview-and-server.md)、[02 域名解析](02-domains-and-ports.md) 与 [03 验包上传](03-download-verify-upload.md)  
 > **操作账号**：SSH `root` 或具 `sudo` 权限的用户（面板路线另需面板管理员账号）  
 > **目标机器**：目标 Linux 服务器  

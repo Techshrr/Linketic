@@ -1,5 +1,26 @@
 # 实施进度
 
+## 2027-01-01 · v1.6.5 彻底移除默认容器性能硬锁、修复 Go 连接池隐式 4 连接上限、PostgreSQL 全硬件自适应与只读 `resources` 诊断（分支 `fix/v1.6.5-unthrottled-resources`，Schema `v15`）
+
+基于 `main`（`1c651a42b22a403c207a872b9c5104f1f0057dfc`，`v1.6.4` 发布后更新日志同步提交），`VERSION=1.6.5`，PostgreSQL `ExpectedSchema=15`（零新增数据库迁移，零新增 `go.mod`/`pnpm-lock.yaml` 依赖，保留 `v1.6.0–v1.6.4 → v1.6.5` 无损平滑升级与回滚兼容性）。
+
+- **目标与核心修复**：
+  - **解除 Go `pgxpool` 隐式 4 连接死锁（`internal/platform/db/db.go` + `db_test.go`）**：`pgxpool.ParseConfig(dsn)` 默认把 `MaxConns` 填为 `max(4, runtime.NumCPU())`（原 `if cfg.MaxConns == 0` 为死代码），小核服务器被隐式锁死在 4 条连接。现改为复用 `pgx.ParseConfig(dsn)` 精确检测显式 `pool_max_conns`（彻底避免手工解析与 `pgx/v5` 的 `://`/双引号分歧），默认按核数弹性放开至 `clamp(NumCPU×8, 32, 256)`，支持 `POSTGRES_POOL_MAX_CONNS`（`1-4096`）严格校验覆写。
+  - **移除 Docker 11 个服务全部默认性能硬锁（`ops/docker/base/docker-compose.base.yml` + `ops/docker/entrypoint.sh`）**：全部 11 个服务默认 `mem_limit: ${*_MEM_LIMIT:-0}`（无硬上限，弹性共享宿主机全部物理内存与 Page Cache）；4 个挂载 `env_file` 的 Go 服务移除会覆盖 `env_file` 的空 `GOMEMLIMIT` 键，改由 `entrypoint.sh` 按角色读取 `*_GOMEMLIMIT`（留空自动 `unset GOMEMLIMIT`，保留 `gateway` 零 `env_file` / 零密钥隔离）；MinIO 默认空 `GOMEMLIMIT` 与空并发上限；Redis 改为 `set --` 安全构造参数（默认不传 `--maxmemory`，保留 `--appendonly yes --maxmemory-policy noeviction`，免疫含空格密码）；ClickHouse 默认仅关闭 6 张内核调试大表并清理旧 `linketic-lowmem.xml`（显式配置 `CLICKHOUSE_BACKGROUND_POOL_SIZE` 时保留 `merge_tree` 池阈值收敛保护）。
+  - **PostgreSQL 内置容器开机原地全硬件自适应**：默认 `shm_size: 256m`，零外部依赖 POSIX shell 读取真实可用内存与核数（cgroup v2/v1 与 `/proc/meminfo`、`nproc` 取较小值，零固定档位、零 64G 封顶），连续计算 `shared_buffers`（`RAM/4`，保底 `128MB`）、`effective_cache_size`（`RAM*3/4`）、`work_mem`（`4~128MB`）、`maintenance_work_mem`（`32~4096MB`）、`max_connections`（`200~2000`）与并行参数；支持 `--version`/`-V`/`--help` 短路透传与严格注入/前导零/冲突参数拦截。
+  - **只读资源诊断命令（`ops/docker/base/docker-ctl.sh resources`）**：展示宿主机 Docker 真实核数与内存、白名单资源覆写项（或默认无锁自适应状态）、仅本项目运行中容器 `docker stats`、以及 `default_transaction_read_only=on` + `psql -w </dev/null` 只读查询出的 PG 生效核心参数；严禁回显密钥或无关宿主机容器。
+  - **文档、清单与 CI 同步**：更新 `VERSION`、`version.go`、`product/changelog/candidate.json`、`.github/workflows/ci.yml`（接入 `test_v165_unthrottled_resources.mjs`）、`ops/docker/base/.env.docker.example`（补充高配 `POSTGRES_SHM_SIZE` 与手工限核 `POSTGRES_POOL_MAX_CONNS` 提示）、`README.md`、21 份 `docs/operator/*.md`（修复 9 处 `stage-v164` → `stage-v165` 并更新 4 份离线站长手册）与 `compliance/inventory.json` 唯一变更项 SHA-256（`c79b59e9212a62399065b723fafaf160eedf949a50a709923bb75f2d9c593134`）。
+- **独立严格审查（2 轮 · `2ffe433a-23a7-4590-9688-aecdd71f74f2`）**：
+  - 第 1 轮 `NO-GO`，精准定位 3 处阻断项：B1（`grep -Eq` 多行 XML/PG 注入）、B2（`CLICKHOUSE_BACKGROUND_POOL_SIZE` 前导零 `08`/`010` 八进制算术崩溃/错算）、B3（`dsnHasExplicitPoolMaxConns` 与 `pgx/v5` 解析语义分歧），以及 cgroup CPU `case` 漏 `*:`、`psql -w </dev/null`、`stage-v164` 残留；并在规划审查中同步修复 `*:*)` 通配符笔误、`validate_pg_mem` 收紧至 PG 真实单位并显式拦 `[\r\n]`。
+  - 第 2 轮复审全部确认根治且无新回归，给出 **`VERDICT: GO`**。
+- **本地全量验证汇总**：
+  - `gofmt -l cmd internal`、`go vet ./...`、`go build ./...`、`go test -v ./internal/platform/db/... ./internal/platform/version/...`：**PASS**（Windows 本机 32 位 gcc 不支持 `-race`，留由 Linux CI `go-and-db` 覆盖）。
+  - `qa/validate.py`（255 ops / 49 邮件）、`route_parity_check.mjs`（249/249）、`m0_static_audit.mjs`（0 findings）、`upgrade-drill.mjs`（11+10）、`rights-inventory.py`（清单一致）：**PASS**。
+  - `build-operator-manual.mjs`（4 份离线 HTML，`V1.6.5 / Schema v15`）、`pnpm --filter @linketic/web build`、`validate-changelog.mjs --check-html apps/web/dist`：`PASS`。
+  - `node --test`：`TestParsePoolConfig` + `test_changelog` + `test_v161_ops_fixes` + `test_v164_2c4g_and_gateway_cache` + `test_v165_unthrottled_resources` **30/30 PASS**（含真实 PG `--memory=512m`/`2g`/无硬限、`2C2G~96C128G` 算式、Redis `0` 与含空格密码、ClickHouse 默认无锁 & 低并发覆写、B1 多行注入与 B2 前导零负例、MinIO 无锁、Caddy 缓存与缺失分片 404、`docker-ctl.sh resources` 脱敏）；`test_operator_manual_01`、`test_operator_manual_b3_sync`、`test_docker_release_gate`、`test_v155_upgrade_scripts`、`test_html_hygiene`、`test_frontend_lint` 全部 **PASS**。
+  - **隔离 9 容器全栈真机冒烟（`lk_v165_smoke`，镜像 `linketic/linketic:1.6.5-smoke`，宿主机 16 核 / 7.70 GiB）**：`check` / `up` / `version`（`1.6.5`, Schema `v15`）/ `status`（9 healthy + 2 Exited 0）/ `resources` / `release-gate --mode installable --json`（`passed: true`）全部通过；9 个常驻容器实测 **`Memory=0`**（无硬笼子）；PG `ShmSize=268435456` 且自动调至 `shared_buffers=252416 8kB`（约 `1972 MiB`）、`effective_cache_size=757248 8kB`（约 `5916 MiB`）、`work_mem=30720 kB`、`maintenance_work_mem=504832 kB`、`max_connections=1600`、`max_parallel_workers=16`、`max_parallel_workers_per_gather=8`；Redis `maxmemory=0`、`noeviction`、`appendonly=yes`；冒烟后仅清理 `lk_v165_smoke`，`openforum-*` 4 容器持续健康。
+- **未验证范围**：真实生产服务器、宝塔/1Panel Web 面板 UI、真实高并发压测、真实 PID 1 systemd 虚拟机、真实扣款与真实外发邮件未执行；Windows 宿主机未跑 Go `-race`（由 Linux CI 覆盖）；免费 GitHub Actions CI Runner 无预拉取 PG/Redis/MinIO 镜像，`test_v165` 中 3 条容器测试在 CI 中按预期跳过（本地已全绿实测）。
+
 ## 2027-01-01 · v1.6.4 根治后台首刷骨架屏死循环、Rolldown 循环依赖白屏、全站 1:1 骨架屏重做与 2C4G 低内存优化（分支 `fix/v1.6.4-admin-refresh-skeleton-and-2c4g`，Schema `v15`）
 
 基于 `main`（`0067b0e5fba50ce22e7d554e4ade39ffef961348`，`v1.6.3` 发布后更新日志同步提交），`VERSION=1.6.4`，PostgreSQL `ExpectedSchema=15`（零新增数据库迁移，零新增 `go.mod`/`pnpm-lock.yaml` 依赖，保留 `v1.6.0–v1.6.3 → v1.6.4` 无损升级与回滚兼容性）。

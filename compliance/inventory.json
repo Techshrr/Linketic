@@ -6,7 +6,7 @@
     "pnpm-workspace.yaml": "08d75840c97ab0e72d1d9b5b84a17e47a2e06cb159a5fbec5ee0a6a56682dad7",
     "package.json": "ffb8fba86b31c84d8cc0172a6e7f5243519a761c99a838e3e829aed5a757d49a",
     "ops/docker/Dockerfile": "f699149d7b2052e817c19bea15ea9be030f5a6cb0fc53293ed0690ef19e323df",
-    "ops/docker/base/docker-compose.base.yml": "b6410c6e961c233fcdab1b1618fac49c20b59d1858d58e1fb5ae1ea2d948fd54",
+    "ops/docker/base/docker-compose.base.yml": "c79b59e9212a62399065b723fafaf160eedf949a50a709923bb75f2d9c593134",
     "docker-compose.yml": "9bd3dfb65f9377e4cd0b7bc32a3babeff7e10338d3c193c368bb661905c12491",
     "apps/admin/package.json": "2ce95c24c9b97d4560f014777058e4eb9c8ded4209c32630266299d5c4d68a73",
     "apps/dashboard/package.json": "c742fc4051f0962e8e983b7641452b21858b3469c7225ffd630ab4c448c9e35e",

@@ -26,7 +26,7 @@ function hasDockerImage(img) {
 }
 
 function pickCaddyImage() {
-  for (const img of ["caddy:2.9-alpine", "linketic/linketic:1.6.3"]) {
+  for (const img of ["caddy:2.9-alpine", "linketic/linketic:1.6.4", "linketic/linketic:1.6.3"]) {
     if (hasDockerImage(img)) {
       const bin = img.startsWith("caddy:") ? "/usr/bin/caddy" : "/usr/local/bin/caddy";
       return { img, bin };
@@ -90,6 +90,13 @@ function legacyEnvText(extraLines = []) {
   );
 }
 
+function assertUnlimitedMem(actual, label) {
+  assert.ok(
+    actual === undefined || actual === null || Number(actual) === 0,
+    `${label} 默认不应设 mem_limit 硬上限，实际 ${actual}`,
+  );
+}
+
 function assertMemBytes(actual, expectedMiB, label) {
   assert.equal(
     Number(actual),
@@ -98,7 +105,7 @@ function assertMemBytes(actual, expectedMiB, label) {
   );
 }
 
-test("静态基线校验：目标文件零 CRLF、.env.docker.example 含全部 2C4G 可选注释项、gateway 锚点完好", () => {
+test("静态基线校验：目标文件零 CRLF、.env.docker.example 含全部默认无锁与可选覆写项、gateway 锚点完好", () => {
   for (const f of [BASE_COMPOSE, ENV_DOCKER_EXAMPLE, CADDY_INTERNAL, CADDY_TLS]) {
     const raw = fs.readFileSync(f, "utf8");
     assert.equal(raw.includes("\r"), false, `${f} 不得包含 CR/CRLF`);
@@ -115,37 +122,43 @@ test("静态基线校验：目标文件零 CRLF、.env.docker.example 含全部 
   assert.ok(baseTxt.includes(gwDependsAnchor), "gateway depends_on 5 行锚点必须保持不变");
 
   const envExample = fs.readFileSync(ENV_DOCKER_EXAMPLE, "utf8");
-  assert.match(envExample, /可选：2C4G 与高配服务器内存配额调优参数/);
+  assert.match(envExample, /默认不设任何人为性能硬锁/);
   assert.match(envExample, /老 \.env 升级无需手改/);
   const expectedKeys = [
-    "POSTGRES_MEM_LIMIT=512m",
-    "POSTGRES_SHARED_BUFFERS=128MB",
-    "POSTGRES_WORK_MEM=4MB",
-    "POSTGRES_MAINTENANCE_WORK_MEM=32MB",
-    "POSTGRES_EFFECTIVE_CACHE_SIZE=256MB",
-    "POSTGRES_MAX_CONNECTIONS=100",
-    "REDIS_MEM_LIMIT=192m",
-    "REDIS_MAXMEMORY=128mb",
-    "CLICKHOUSE_MEM_LIMIT=512m",
-    "CLICKHOUSE_MAX_SERVER_MEMORY_USAGE=335544320",
-    "CLICKHOUSE_MARK_CACHE_SIZE=67108864",
-    "CLICKHOUSE_UNCOMPRESSED_CACHE_SIZE=33554432",
-    "CLICKHOUSE_MAX_CONCURRENT_QUERIES=24",
-    "CLICKHOUSE_BACKGROUND_POOL_SIZE=4",
-    "MINIO_MEM_LIMIT=384m",
-    "MINIO_GOMEMLIMIT=256MiB",
-    "MINIO_API_REQUESTS_MAX=64",
-    "INIT_MEM_LIMIT=512m",
-    "CORE_API_MEM_LIMIT=512m",
-    "CORE_API_GOMEMLIMIT=384MiB",
-    "EDGE_ROUTER_MEM_LIMIT=256m",
-    "EDGE_ROUTER_GOMEMLIMIT=192MiB",
-    "WORKER_MEM_LIMIT=256m",
-    "WORKER_GOMEMLIMIT=192MiB",
-    "ANALYTICS_WORKER_MEM_LIMIT=256m",
-    "ANALYTICS_WORKER_GOMEMLIMIT=192MiB",
-    "GATEWAY_MEM_LIMIT=256m",
-    "GATEWAY_GOMEMLIMIT=192MiB",
+    "POSTGRES_MEM_LIMIT=",
+    "POSTGRES_SHM_SIZE=256m",
+    "POSTGRES_SHARED_BUFFERS=",
+    "POSTGRES_WORK_MEM=",
+    "POSTGRES_MAINTENANCE_WORK_MEM=",
+    "POSTGRES_EFFECTIVE_CACHE_SIZE=",
+    "POSTGRES_MAX_CONNECTIONS=",
+    "POSTGRES_MAX_WORKER_PROCESSES=",
+    "POSTGRES_MAX_PARALLEL_WORKERS=",
+    "POSTGRES_MAX_PARALLEL_WORKERS_PER_GATHER=",
+    "POSTGRES_POOL_MAX_CONNS=",
+    "REDIS_MEM_LIMIT=",
+    "REDIS_MAXMEMORY=",
+    "CLICKHOUSE_MEM_LIMIT=",
+    "CLICKHOUSE_MAX_SERVER_MEMORY_USAGE=",
+    "CLICKHOUSE_MAX_SERVER_MEMORY_USAGE_TO_RAM_RATIO=",
+    "CLICKHOUSE_MARK_CACHE_SIZE=",
+    "CLICKHOUSE_UNCOMPRESSED_CACHE_SIZE=",
+    "CLICKHOUSE_MAX_CONCURRENT_QUERIES=",
+    "CLICKHOUSE_BACKGROUND_POOL_SIZE=",
+    "MINIO_MEM_LIMIT=",
+    "MINIO_GOMEMLIMIT=",
+    "MINIO_API_REQUESTS_MAX=",
+    "INIT_MEM_LIMIT=",
+    "CORE_API_MEM_LIMIT=",
+    "CORE_API_GOMEMLIMIT=",
+    "EDGE_ROUTER_MEM_LIMIT=",
+    "EDGE_ROUTER_GOMEMLIMIT=",
+    "WORKER_MEM_LIMIT=",
+    "WORKER_GOMEMLIMIT=",
+    "ANALYTICS_WORKER_MEM_LIMIT=",
+    "ANALYTICS_WORKER_GOMEMLIMIT=",
+    "GATEWAY_MEM_LIMIT=",
+    "GATEWAY_GOMEMLIMIT=",
   ];
   for (const kv of expectedKeys) {
     assert.match(
@@ -156,72 +169,74 @@ test("静态基线校验：目标文件零 CRLF、.env.docker.example 含全部 
   }
 });
 
-test("docker-compose.base.yml: 2C4G 默认配额、.env 覆写与 gateway 零密钥隔离（真实 docker compose config）", (t) => {
+test("docker-compose.base.yml: 默认零硬锁、.env 显式覆写生效与 gateway 零密钥隔离（真实 docker compose config）", (t) => {
   if (!hasDockerCompose()) return t.skip("当前环境未安装 Docker Compose");
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lk-v164-base-"));
   try {
+    const version = fs.readFileSync(path.join(ROOT, "VERSION"), "utf8").trim();
     const composePath = path.join(tmp, "docker-compose.yml");
-    fs.writeFileSync(composePath, fs.readFileSync(BASE_COMPOSE, "utf8").replaceAll("__VERSION__", "1.6.4"), "utf8");
+    fs.writeFileSync(composePath, fs.readFileSync(BASE_COMPOSE, "utf8").replaceAll("__VERSION__", version), "utf8");
 
-    // 1. 老 .env 默认 2C4G 配额校验
+    // 1. 老 .env 默认零硬锁校验（不设任何默认 mem_limit、GOMEMLIMIT、REDIS_MAXMEMORY、ClickHouse 硬限）
     const oldEnv = path.join(tmp, "old.env");
     fs.writeFileSync(oldEnv, legacyEnvText(), "utf8");
     const cfg = parseComposeJson(composePath, oldEnv);
 
-    assertMemBytes(cfg.services.postgres.mem_limit, 512, "postgres");
-    assert.deepEqual(cfg.services.postgres.command, [
+    for (const svcName of [
       "postgres",
-      "-c",
-      "shared_buffers=128MB",
-      "-c",
-      "work_mem=4MB",
-      "-c",
-      "maintenance_work_mem=32MB",
-      "-c",
-      "effective_cache_size=256MB",
-      "-c",
-      "max_connections=100",
-    ]);
+      "redis",
+      "clickhouse",
+      "minio",
+      "minio-init",
+      "init",
+      "core-api",
+      "edge-router",
+      "worker",
+      "analytics-worker",
+      "gateway",
+    ]) {
+      assertUnlimitedMem(cfg.services[svcName].mem_limit, svcName);
+    }
 
-    assertMemBytes(cfg.services.redis.mem_limit, 192, "redis");
-    assert.equal(cfg.services.redis.environment.REDIS_MAXMEMORY, "128mb");
+    assert.equal(Number(cfg.services.postgres.shm_size), 256 * 1024 * 1024, "postgres 默认 shm_size 应为 256m");
+    const pgEp = cfg.services.postgres.entrypoint.join("\n");
+    assert.equal(/(?<!\$)\$(?!\$)/.test(pgEp), false, `postgres entrypoint 不得含未转义裸 $:\n${pgEp}`);
+    assert.equal(cfg.services.postgres.entrypoint[cfg.services.postgres.entrypoint.length - 1], "--");
+    assert.equal(cfg.services.postgres.environment.POSTGRES_SHARED_BUFFERS, "");
+    assert.equal(cfg.services.postgres.environment.POSTGRES_MAX_CONNECTIONS, "");
+
+    assert.equal(cfg.services.redis.environment.REDIS_MAXMEMORY, "");
     const redisCmd = cfg.services.redis.command.join("\n");
     assert.equal(/(?<!\$)\$(?!\$)/.test(redisCmd), false, `redis command 不得含未转义裸 $:\n${redisCmd}`);
-    const maxmemMatches = redisCmd.match(/--appendonly yes --maxmemory-policy noeviction --maxmemory "\$\$\{REDIS_MAXMEMORY:-128mb\}"/g) || [];
-    assert.equal(maxmemMatches.length, 2, `redis 有/无密码两条分支均应包含 --maxmemory，实际:\n${redisCmd}`);
+    assert.match(redisCmd, /set -- redis-server --appendonly yes --maxmemory-policy noeviction/);
+    assert.match(redisCmd, /exec "\$\$@"/);
+    assert.match(redisCmd, /"\$\$\{REDIS_MAXMEMORY\}" != "0"/);
 
-    assertMemBytes(cfg.services.clickhouse.mem_limit, 512, "clickhouse");
-    assert.equal(cfg.services.clickhouse.environment.CLICKHOUSE_MAX_SERVER_MEMORY_USAGE, "335544320");
-    assert.equal(cfg.services.clickhouse.environment.CLICKHOUSE_MARK_CACHE_SIZE, "67108864");
-    assert.equal(cfg.services.clickhouse.environment.CLICKHOUSE_UNCOMPRESSED_CACHE_SIZE, "33554432");
-    assert.equal(cfg.services.clickhouse.environment.CLICKHOUSE_MAX_CONCURRENT_QUERIES, "24");
-    assert.equal(cfg.services.clickhouse.environment.CLICKHOUSE_BACKGROUND_POOL_SIZE, "4");
+    assert.equal(cfg.services.clickhouse.environment.CLICKHOUSE_MAX_SERVER_MEMORY_USAGE, "");
+    assert.equal(cfg.services.clickhouse.environment.CLICKHOUSE_MAX_SERVER_MEMORY_USAGE_TO_RAM_RATIO, "");
+    assert.equal(cfg.services.clickhouse.environment.CLICKHOUSE_MARK_CACHE_SIZE, "");
+    assert.equal(cfg.services.clickhouse.environment.CLICKHOUSE_UNCOMPRESSED_CACHE_SIZE, "");
+    assert.equal(cfg.services.clickhouse.environment.CLICKHOUSE_MAX_CONCURRENT_QUERIES, "");
+    assert.equal(cfg.services.clickhouse.environment.CLICKHOUSE_BACKGROUND_POOL_SIZE, "");
     const chEp = cfg.services.clickhouse.entrypoint.join("\n");
     assert.equal(/(?<!\$)\$(?!\$)/.test(chEp), false, `clickhouse entrypoint 不得含未转义裸 $:\n${chEp}`);
-    assert.match(chEp, /linketic-lowmem\.xml/);
+    assert.match(chEp, /linketic-tuning\.xml/);
+    assert.match(chEp, /rm -f \/etc\/clickhouse-server\/config\.d\/linketic-lowmem\.xml/);
     assert.match(chEp, /exec \/entrypoint\.sh "\$\$@"/);
     assert.equal(cfg.services.clickhouse.entrypoint[cfg.services.clickhouse.entrypoint.length - 1], "--");
 
-    assertMemBytes(cfg.services.minio.mem_limit, 384, "minio");
-    assert.equal(cfg.services.minio.environment.GOMEMLIMIT, "256MiB");
-    assert.equal(cfg.services.minio.environment.MINIO_API_REQUESTS_MAX, "64");
-
-    assertMemBytes(cfg.services["minio-init"].mem_limit, 512, "minio-init");
-    assertMemBytes(cfg.services.init.mem_limit, 512, "init");
-
-    assertMemBytes(cfg.services["core-api"].mem_limit, 512, "core-api");
-    assert.equal(cfg.services["core-api"].environment.GOMEMLIMIT, "384MiB");
-    assertMemBytes(cfg.services["edge-router"].mem_limit, 256, "edge-router");
-    assert.equal(cfg.services["edge-router"].environment.GOMEMLIMIT, "192MiB");
+    assert.equal(cfg.services.minio.environment.GOMEMLIMIT, "");
+    assert.equal(cfg.services.minio.environment.MINIO_API_REQUESTS_MAX, "");
+    // core-api / edge-router / worker / analytics-worker 挂载 env_file，不得在 environment 中写会覆盖 env_file 的空 GOMEMLIMIT；
+    // 改由 entrypoint.sh 读取角色专属 *_GOMEMLIMIT（留空自动 unset）
+    assert.equal("GOMEMLIMIT" in cfg.services["core-api"].environment, false, "core-api 不应设空 GOMEMLIMIT 覆盖键");
+    assert.equal("GOMEMLIMIT" in cfg.services["edge-router"].environment, false, "edge-router 不应设空 GOMEMLIMIT 覆盖键");
     assert.equal(cfg.services["edge-router"].environment.APP_ENV, "production", "edge-router 应保留 *app-env");
-    assertMemBytes(cfg.services.worker.mem_limit, 256, "worker");
-    assert.equal(cfg.services.worker.environment.GOMEMLIMIT, "192MiB");
+    assert.equal("GOMEMLIMIT" in cfg.services.worker.environment, false, "worker 不应设空 GOMEMLIMIT 覆盖键");
     assert.equal(cfg.services.worker.environment.STATUS_PROBE_API_URL, "http://core-api:18080/readyz");
-    assertMemBytes(cfg.services["analytics-worker"].mem_limit, 256, "analytics-worker");
-    assert.equal(cfg.services["analytics-worker"].environment.GOMEMLIMIT, "192MiB");
+    assert.equal("GOMEMLIMIT" in cfg.services["analytics-worker"].environment, false, "analytics-worker 不应设空 GOMEMLIMIT 覆盖键");
     assert.equal(cfg.services["analytics-worker"].environment.APP_ENV, "production", "analytics-worker 应保留 *app-env");
-    assertMemBytes(cfg.services.gateway.mem_limit, 256, "gateway");
-    assert.equal(cfg.services.gateway.environment.GOMEMLIMIT, "192MiB");
+    assert.equal(cfg.services.gateway.environment.GOMEMLIMIT, "");
 
     assert.equal(cfg.services.gateway.env_file, undefined, "gateway 严禁挂载 env_file");
     for (const secretKey of [
@@ -236,21 +251,26 @@ test("docker-compose.base.yml: 2C4G 默认配额、.env 覆写与 gateway 零密
       assert.equal(secretKey in (cfg.services.gateway.environment || {}), false, `gateway 严禁含 ${secretKey}`);
     }
 
-    // 2. 高配 .env 覆写验证
-    const highEnv = path.join(tmp, "high.env");
+    // 2. 显式 .env 覆写验证（站长如需手动限流/调优仍 100% 生效）
+    const customEnv = path.join(tmp, "custom.env");
     fs.writeFileSync(
-      highEnv,
+      customEnv,
       legacyEnvText([
         "POSTGRES_MEM_LIMIT=2048m",
+        "POSTGRES_SHM_SIZE=512m",
         "POSTGRES_SHARED_BUFFERS=512MB",
         "POSTGRES_WORK_MEM=16MB",
         "POSTGRES_MAINTENANCE_WORK_MEM=128MB",
         "POSTGRES_EFFECTIVE_CACHE_SIZE=1024MB",
         "POSTGRES_MAX_CONNECTIONS=200",
+        "POSTGRES_MAX_WORKER_PROCESSES=12",
+        "POSTGRES_MAX_PARALLEL_WORKERS=6",
+        "POSTGRES_MAX_PARALLEL_WORKERS_PER_GATHER=3",
         "REDIS_MEM_LIMIT=512m",
         "REDIS_MAXMEMORY=384mb",
         "CLICKHOUSE_MEM_LIMIT=2048m",
         "CLICKHOUSE_MAX_SERVER_MEMORY_USAGE=1610612736",
+        "CLICKHOUSE_MAX_SERVER_MEMORY_USAGE_TO_RAM_RATIO=0.8",
         "CLICKHOUSE_MARK_CACHE_SIZE=268435456",
         "CLICKHOUSE_UNCOMPRESSED_CACHE_SIZE=134217728",
         "CLICKHOUSE_MAX_CONCURRENT_QUERIES=64",
@@ -272,35 +292,46 @@ test("docker-compose.base.yml: 2C4G 默认配额、.env 覆写与 gateway 零密
       ]),
       "utf8",
     );
-    const highCfg = parseComposeJson(composePath, highEnv);
-    assertMemBytes(highCfg.services.postgres.mem_limit, 2048, "high postgres");
-    assert.ok(highCfg.services.postgres.command.includes("shared_buffers=512MB"));
-    assert.ok(highCfg.services.postgres.command.includes("max_connections=200"));
-    assertMemBytes(highCfg.services.redis.mem_limit, 512, "high redis");
+    const highCfg = parseComposeJson(composePath, customEnv);
+    assertMemBytes(highCfg.services.postgres.mem_limit, 2048, "custom postgres");
+    assert.equal(Number(highCfg.services.postgres.shm_size), 512 * 1024 * 1024);
+    assert.equal(highCfg.services.postgres.environment.POSTGRES_SHARED_BUFFERS, "512MB");
+    assert.equal(highCfg.services.postgres.environment.POSTGRES_WORK_MEM, "16MB");
+    assert.equal(highCfg.services.postgres.environment.POSTGRES_MAINTENANCE_WORK_MEM, "128MB");
+    assert.equal(highCfg.services.postgres.environment.POSTGRES_EFFECTIVE_CACHE_SIZE, "1024MB");
+    assert.equal(highCfg.services.postgres.environment.POSTGRES_MAX_CONNECTIONS, "200");
+    assert.equal(highCfg.services.postgres.environment.POSTGRES_MAX_WORKER_PROCESSES, "12");
+    assert.equal(highCfg.services.postgres.environment.POSTGRES_MAX_PARALLEL_WORKERS, "6");
+    assert.equal(highCfg.services.postgres.environment.POSTGRES_MAX_PARALLEL_WORKERS_PER_GATHER, "3");
+    assertMemBytes(highCfg.services.redis.mem_limit, 512, "custom redis");
     assert.equal(highCfg.services.redis.environment.REDIS_MAXMEMORY, "384mb");
-    assertMemBytes(highCfg.services.clickhouse.mem_limit, 2048, "high clickhouse");
+    assertMemBytes(highCfg.services.clickhouse.mem_limit, 2048, "custom clickhouse");
     assert.equal(highCfg.services.clickhouse.environment.CLICKHOUSE_MAX_SERVER_MEMORY_USAGE, "1610612736");
+    assert.equal(highCfg.services.clickhouse.environment.CLICKHOUSE_MAX_SERVER_MEMORY_USAGE_TO_RAM_RATIO, "0.8");
+    assert.equal(highCfg.services.clickhouse.environment.CLICKHOUSE_MARK_CACHE_SIZE, "268435456");
+    assert.equal(highCfg.services.clickhouse.environment.CLICKHOUSE_UNCOMPRESSED_CACHE_SIZE, "134217728");
     assert.equal(highCfg.services.clickhouse.environment.CLICKHOUSE_MAX_CONCURRENT_QUERIES, "64");
-    assertMemBytes(highCfg.services.minio.mem_limit, 1024, "high minio");
+    assert.equal(highCfg.services.clickhouse.environment.CLICKHOUSE_BACKGROUND_POOL_SIZE, "8");
+    assertMemBytes(highCfg.services.minio.mem_limit, 1024, "custom minio");
     assert.equal(highCfg.services.minio.environment.GOMEMLIMIT, "768MiB");
     assert.equal(highCfg.services.minio.environment.MINIO_API_REQUESTS_MAX, "128");
-    assertMemBytes(highCfg.services.init.mem_limit, 768, "high init");
-    assertMemBytes(highCfg.services["core-api"].mem_limit, 1024, "high core-api");
-    assert.equal(highCfg.services["core-api"].environment.GOMEMLIMIT, "768MiB");
-    assertMemBytes(highCfg.services["edge-router"].mem_limit, 512, "high edge-router");
-    assert.equal(highCfg.services["edge-router"].environment.GOMEMLIMIT, "384MiB");
-    assertMemBytes(highCfg.services.worker.mem_limit, 512, "high worker");
-    assert.equal(highCfg.services.worker.environment.GOMEMLIMIT, "384MiB");
-    assertMemBytes(highCfg.services["analytics-worker"].mem_limit, 512, "high analytics-worker");
-    assert.equal(highCfg.services["analytics-worker"].environment.GOMEMLIMIT, "384MiB");
-    assertMemBytes(highCfg.services.gateway.mem_limit, 512, "high gateway");
+    assertMemBytes(highCfg.services.init.mem_limit, 768, "custom init");
+    assertMemBytes(highCfg.services["core-api"].mem_limit, 1024, "custom core-api");
+    assert.equal("GOMEMLIMIT" in highCfg.services["core-api"].environment, false, "core-api 由 entrypoint 读取 env_file 中的 CORE_API_GOMEMLIMIT");
+    assertMemBytes(highCfg.services["edge-router"].mem_limit, 512, "custom edge-router");
+    assert.equal("GOMEMLIMIT" in highCfg.services["edge-router"].environment, false);
+    assertMemBytes(highCfg.services.worker.mem_limit, 512, "custom worker");
+    assert.equal("GOMEMLIMIT" in highCfg.services.worker.environment, false);
+    assertMemBytes(highCfg.services["analytics-worker"].mem_limit, 512, "custom analytics-worker");
+    assert.equal("GOMEMLIMIT" in highCfg.services["analytics-worker"].environment, false);
+    assertMemBytes(highCfg.services.gateway.mem_limit, 512, "custom gateway");
     assert.equal(highCfg.services.gateway.environment.GOMEMLIMIT, "384MiB");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 
-test("build-docker-bundle.mjs: linux/bt/1panel 三套编排全部合法、配额生效、1panel 仅 gateway 在 1panel-network", (t) => {
+test("build-docker-bundle.mjs: linux/bt/1panel 三套编排全部合法、默认无硬锁、1panel 仅 gateway 在 1panel-network", (t) => {
   if (!hasDockerCompose()) return t.skip("当前环境未安装 Docker Compose");
   const outDir = path.join(ROOT, "dist", "docker");
   const hadOutDir = fs.existsSync(outDir);
@@ -326,18 +357,23 @@ test("build-docker-bundle.mjs: linux/bt/1panel 三套编排全部合法、配额
     ];
     for (const r of routes) {
       const cfg = parseComposeJson(r.file, envFile);
-      assertMemBytes(cfg.services.postgres.mem_limit, 512, `${r.name} postgres`);
-      assertMemBytes(cfg.services.redis.mem_limit, 192, `${r.name} redis`);
-      assertMemBytes(cfg.services.clickhouse.mem_limit, 512, `${r.name} clickhouse`);
-      assertMemBytes(cfg.services.minio.mem_limit, 384, `${r.name} minio`);
-      assertMemBytes(cfg.services["minio-init"].mem_limit, 512, `${r.name} minio-init`);
-      assertMemBytes(cfg.services.init.mem_limit, 512, `${r.name} init`);
-      assertMemBytes(cfg.services["core-api"].mem_limit, 512, `${r.name} core-api`);
-      assertMemBytes(cfg.services["edge-router"].mem_limit, 256, `${r.name} edge-router`);
-      assertMemBytes(cfg.services.worker.mem_limit, 256, `${r.name} worker`);
-      assertMemBytes(cfg.services["analytics-worker"].mem_limit, 256, `${r.name} analytics-worker`);
-      assertMemBytes(cfg.services.gateway.mem_limit, 256, `${r.name} gateway`);
-      assert.equal(cfg.services.gateway.environment.GOMEMLIMIT, "192MiB", `${r.name} gateway GOMEMLIMIT`);
+      for (const svcName of [
+        "postgres",
+        "redis",
+        "clickhouse",
+        "minio",
+        "minio-init",
+        "init",
+        "core-api",
+        "edge-router",
+        "worker",
+        "analytics-worker",
+        "gateway",
+      ]) {
+        assertUnlimitedMem(cfg.services[svcName].mem_limit, `${r.name} ${svcName}`);
+      }
+      assert.equal(Number(cfg.services.postgres.shm_size), 256 * 1024 * 1024, `${r.name} postgres shm_size`);
+      assert.equal(cfg.services.gateway.environment.GOMEMLIMIT, "", `${r.name} gateway GOMEMLIMIT 默认留空`);
       assert.equal(cfg.services.gateway.env_file, undefined, `${r.name} gateway 不得有 env_file`);
       assert.equal("POSTGRES_PASSWORD" in (cfg.services.gateway.environment || {}), false, `${r.name} gateway 零密钥`);
 
@@ -489,157 +525,182 @@ test("Caddyfile.internal.tmpl 与 Caddyfile.tls.tmpl: 缓存头、缺失分片 4
   assert.match(out, /ADMIN_BLOCK_MAILPIT\|CODE=404\|/);
 });
 
-test("ClickHouse 24.12 真实 --memory=512m 隔离容器验证：linketic-lowmem.xml 启动、/ping、读写查询与参数校验", (t) => {
+test("ClickHouse 24.12 隔离容器验证：默认无锁仅关 6 表 + 显式低并发覆写自动收敛 merge_tree 池阈值", (t) => {
   const chImage = "clickhouse/clickhouse-server:24.12-alpine";
   if (!hasDockerCompose() || !hasDockerImage(chImage)) {
     return t.skip("当前环境缺少 docker compose 或 clickhouse/clickhouse-server:24.12-alpine 镜像");
   }
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lk-v164-ch-"));
-  const cidName = `lk-v164-ch-probe-${process.pid}`;
+  const cidDefault = `lk-v165-ch-default-${process.pid}`;
+  const cidOverride = `lk-v164-ch-probe-${process.pid}`;
   try {
+    const version = fs.readFileSync(path.join(ROOT, "VERSION"), "utf8").trim();
     const composePath = path.join(tmp, "docker-compose.yml");
-    fs.writeFileSync(composePath, fs.readFileSync(BASE_COMPOSE, "utf8").replaceAll("__VERSION__", "1.6.4"), "utf8");
+    fs.writeFileSync(composePath, fs.readFileSync(BASE_COMPOSE, "utf8").replaceAll("__VERSION__", version), "utf8");
     const envFile = path.join(tmp, ".env");
     fs.writeFileSync(envFile, legacyEnvText(), "utf8");
 
     const cfg = parseComposeJson(composePath, envFile);
     const chSvc = cfg.services.clickhouse;
-    // docker compose config --format json 为 round-trip 幂等保留 $$，创建容器时才反转义为单个 $
     const epShell = chSvc.entrypoint[2].replaceAll("$$", "$");
     const epTrail = chSvc.entrypoint.slice(3);
 
-    // 1. 非法非数字参数应快速拦截
+    // 1. 非法非数字与非法比例参数应快速拦截
     const badRes = spawnSync(
       "docker",
       [
-        "run",
-        "--rm",
-        "-e",
-        "CLICKHOUSE_MAX_SERVER_MEMORY_USAGE=320mb",
-        "--entrypoint",
-        "/bin/sh",
-        chImage,
-        "-ec",
-        epShell,
-        ...epTrail,
-        "--version",
+        "run", "--rm", "-e", "CLICKHOUSE_MAX_SERVER_MEMORY_USAGE=320mb",
+        "--entrypoint", "/bin/sh", chImage, "-ec", epShell, ...epTrail, "--version",
       ],
       { encoding: "utf8" },
     );
     assert.notEqual(badRes.status, 0, "非法 ClickHouse 内存参数应退出非 0");
-    assert.match(badRes.stderr, /无效的 ClickHouse 内存参数/);
+    assert.match(badRes.stderr, /无效的 ClickHouse 参数/);
 
-    // 2. 透传参数不丢 $1（传 clickhouse-server --version 走 /entrypoint.sh 的 exec "$@" 分支并立即退出）
+    const badRatio = spawnSync(
+      "docker",
+      [
+        "run", "--rm", "-e", "CLICKHOUSE_MAX_SERVER_MEMORY_USAGE_TO_RAM_RATIO=2.5",
+        "--entrypoint", "/bin/sh", chImage, "-ec", epShell, ...epTrail, "--version",
+      ],
+      { encoding: "utf8" },
+    );
+    assert.notEqual(badRatio.status, 0, "非法 ClickHouse 比例参数应退出非 0");
+    assert.match(badRatio.stderr, /必须为 0 至 1 之间的小数/);
+
+    // B1 回归：多行 XML 注入负例必须拦截
+    const xmlInject = spawnSync(
+      "docker",
+      [
+        "run", "--rm",
+        "-e", "CLICKHOUSE_MAX_SERVER_MEMORY_USAGE_TO_RAM_RATIO=0.5\n</max_server_memory_usage_to_ram_ratio><listen_host>0.0.0.0</listen_host>",
+        "--entrypoint", "/bin/sh", chImage, "-ec", epShell, ...epTrail, "--version",
+      ],
+      { encoding: "utf8" },
+    );
+    assert.notEqual(xmlInject.status, 0, "ClickHouse 多行 XML 注入必须退出非 0");
+    assert.match(xmlInject.stderr, /必须为 0 至 1 之间的小数/);
+
+    // B2 回归：前导零（如 08 / 010）必须拦截，防止 POSIX 八进制算术崩溃或错算
+    for (const badPool of ["08", "010", "0"]) {
+      const poolRes = spawnSync(
+        "docker",
+        [
+          "run", "--rm", "-e", `CLICKHOUSE_BACKGROUND_POOL_SIZE=${badPool}`,
+          "--entrypoint", "/bin/sh", chImage, "-ec", epShell, ...epTrail, "--version",
+        ],
+        { encoding: "utf8" },
+      );
+      assert.notEqual(poolRes.status, 0, `bg_pool=${badPool} 必须退出非 0`);
+      assert.match(poolRes.stderr, /无效的 ClickHouse 参数 CLICKHOUSE_BACKGROUND_POOL_SIZE/);
+    }
+
+    // 2. 透传参数不丢 $1
     const verRes = spawnSync(
       "docker",
       [
-        "run",
-        "--rm",
-        "-e",
-        "CLICKHOUSE_DB=linketic_analytics",
-        "-e",
-        "CLICKHOUSE_USER=linketic",
-        "-e",
-        "CLICKHOUSE_PASSWORD=test_ch_pw_v164",
-        "--entrypoint",
-        "/bin/sh",
-        chImage,
-        "-ec",
-        epShell,
-        ...epTrail,
-        "clickhouse-server",
-        "--version",
+        "run", "--rm",
+        "-e", "CLICKHOUSE_DB=linketic_analytics",
+        "-e", "CLICKHOUSE_USER=linketic",
+        "-e", "CLICKHOUSE_PASSWORD=test_ch_pw_v164",
+        "--entrypoint", "/bin/sh", chImage, "-ec", epShell, ...epTrail,
+        "clickhouse-server", "--version",
       ],
       { encoding: "utf8", timeout: 30000 },
     );
     assert.equal(verRes.status, 0, `透传 clickhouse-server --version 失败: ${verRes.stderr}`);
     assert.match(verRes.stdout + verRes.stderr, /ClickHouse server version 24\.12/i);
 
-    // 3. 在 512m 限制下真实启动并执行 /ping、配置核对、建表、写入、聚合查询
-    spawnSync("docker", ["rm", "-f", cidName], { encoding: "utf8" });
-    const runRes = spawnSync(
+    // 3. 默认无锁模式启动验证（仅关闭 6 张高内存诊断表，不锁死 max_server_memory_usage）
+    spawnSync("docker", ["rm", "-f", cidDefault], { encoding: "utf8" });
+    const defRun = spawnSync(
       "docker",
       [
-        "run",
-        "-d",
-        "--rm",
-        "--name",
-        cidName,
-        "--memory=512m",
-        "-e",
-        "CLICKHOUSE_DB=linketic_analytics",
-        "-e",
-        "CLICKHOUSE_USER=linketic",
-        "-e",
-        "CLICKHOUSE_PASSWORD=test_ch_pw_v164",
-        "-e",
-        `CLICKHOUSE_MAX_SERVER_MEMORY_USAGE=${chSvc.environment.CLICKHOUSE_MAX_SERVER_MEMORY_USAGE}`,
-        "-e",
-        `CLICKHOUSE_MARK_CACHE_SIZE=${chSvc.environment.CLICKHOUSE_MARK_CACHE_SIZE}`,
-        "-e",
-        `CLICKHOUSE_UNCOMPRESSED_CACHE_SIZE=${chSvc.environment.CLICKHOUSE_UNCOMPRESSED_CACHE_SIZE}`,
-        "-e",
-        `CLICKHOUSE_MAX_CONCURRENT_QUERIES=${chSvc.environment.CLICKHOUSE_MAX_CONCURRENT_QUERIES}`,
-        "-e",
-        `CLICKHOUSE_BACKGROUND_POOL_SIZE=${chSvc.environment.CLICKHOUSE_BACKGROUND_POOL_SIZE}`,
-        "--entrypoint",
-        "/bin/sh",
-        chImage,
-        "-ec",
-        epShell,
-        ...epTrail,
+        "run", "-d", "--rm", "--name", cidDefault,
+        "-e", "CLICKHOUSE_DB=linketic_analytics",
+        "-e", "CLICKHOUSE_USER=linketic",
+        "-e", "CLICKHOUSE_PASSWORD=test_ch_pw_v164",
+        "--entrypoint", "/bin/sh", chImage, "-ec", epShell, ...epTrail,
       ],
       { encoding: "utf8" },
     );
-    assert.equal(runRes.status, 0, `启动 ClickHouse 临时容器失败: ${runRes.stderr}`);
+    assert.equal(defRun.status, 0, `默认无锁启动 ClickHouse 失败: ${defRun.stderr}`);
 
-    const chCheckScript = [
+    const defCheck = [
       "set -eu",
-      // /entrypoint.sh 初始化建库时先起临时子进程再 exec 正式 clickhouse-server（替换 PID 1），故需等 PID 1 变为 clickhouse-server 且 /ping 与目标库均就绪
       "i=0; until (tr '\\0' ' ' < /proc/1/cmdline 2>/dev/null | grep -q 'clickhouse-server') && (wget -q -O - http://127.0.0.1:8123/ping 2>/dev/null | grep -q '^Ok\\.$') && (clickhouse-client -u linketic --password test_ch_pw_v164 -d linketic_analytics -q 'SELECT 1' >/dev/null 2>&1); do i=$((i+1)); [ $i -lt 80 ] || { echo 'CLICKHOUSE_PING_TIMEOUT' >&2; exit 1; }; sleep 0.5; done",
       "echo 'PING_OK'",
       "echo '---XML---'",
-      "cat /etc/clickhouse-server/config.d/linketic-lowmem.xml",
-      "echo '---CFG_CHECK---'",
+      "cat /etc/clickhouse-server/config.d/linketic-tuning.xml",
+      "echo '---MEM_LIMIT---'",
+      "clickhouse extract-from-config --config-file /etc/clickhouse-server/config.xml --key=max_server_memory_usage",
+      "echo '---SYS_LOGS---'",
+      "clickhouse-client -u linketic --password test_ch_pw_v164 -q \"SELECT name FROM system.tables WHERE database = 'system' AND name IN ('trace_log','asynchronous_metric_log','metric_log','opentelemetry_span_log','part_log','processors_profile_log')\"",
+      "echo '---RW_TEST---'",
+      "clickhouse-client -u linketic --password test_ch_pw_v164 -q \"CREATE TABLE linketic_analytics.v165_probe (id UInt64, v String) ENGINE = MergeTree ORDER BY id\"",
+      "clickhouse-client -u linketic --password test_ch_pw_v164 -q \"INSERT INTO linketic_analytics.v165_probe VALUES (1, 'a'), (2, 'b')\"",
+      "clickhouse-client -u linketic --password test_ch_pw_v164 -q \"SELECT count() FROM linketic_analytics.v165_probe\"",
+    ].join("\n");
+    const defExec = spawnSync("docker", ["exec", cidDefault, "/bin/sh", "-c", defCheck], {
+      encoding: "utf8",
+      timeout: 60000,
+    });
+    assert.equal(defExec.status, 0, `默认 ClickHouse 验证失败:\n${defExec.stderr}\n${defExec.stdout}`);
+    assert.match(defExec.stdout, /PING_OK/);
+    assert.match(defExec.stdout, /---MEM_LIMIT---\n0\n/);
+    assert.doesNotMatch(defExec.stdout, /<background_pool_size>/);
+    const defLogs = defExec.stdout.slice(defExec.stdout.indexOf("---SYS_LOGS---") + 14, defExec.stdout.indexOf("---RW_TEST---")).trim();
+    assert.equal(defLogs, "", `高内存诊断表应已关闭，实际仍存在: ${defLogs}`);
+    assert.equal(defExec.stdout.slice(defExec.stdout.indexOf("---RW_TEST---") + 13).trim(), "2");
+
+    // 4. 显式低并发覆写（--memory=512m + background_pool_size=4）验证 sanityCheck 保护
+    spawnSync("docker", ["rm", "-f", cidOverride], { encoding: "utf8" });
+    const runRes = spawnSync(
+      "docker",
+      [
+        "run", "-d", "--rm", "--name", cidOverride, "--memory=512m",
+        "-e", "CLICKHOUSE_DB=linketic_analytics",
+        "-e", "CLICKHOUSE_USER=linketic",
+        "-e", "CLICKHOUSE_PASSWORD=test_ch_pw_v164",
+        "-e", "CLICKHOUSE_MAX_SERVER_MEMORY_USAGE=335544320",
+        "-e", "CLICKHOUSE_MAX_SERVER_MEMORY_USAGE_TO_RAM_RATIO=0.8",
+        "-e", "CLICKHOUSE_MARK_CACHE_SIZE=67108864",
+        "-e", "CLICKHOUSE_UNCOMPRESSED_CACHE_SIZE=33554432",
+        "-e", "CLICKHOUSE_MAX_CONCURRENT_QUERIES=24",
+        "-e", "CLICKHOUSE_BACKGROUND_POOL_SIZE=4",
+        "--entrypoint", "/bin/sh", chImage, "-ec", epShell, ...epTrail,
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(runRes.status, 0, `显式覆写启动 ClickHouse 失败: ${runRes.stderr}`);
+
+    const ovCheck = [
+      "set -eu",
+      "i=0; until (tr '\\0' ' ' < /proc/1/cmdline 2>/dev/null | grep -q 'clickhouse-server') && (wget -q -O - http://127.0.0.1:8123/ping 2>/dev/null | grep -q '^Ok\\.$') && (clickhouse-client -u linketic --password test_ch_pw_v164 -d linketic_analytics -q 'SELECT 1' >/dev/null 2>&1); do i=$((i+1)); [ $i -lt 80 ] || { echo 'CLICKHOUSE_PING_TIMEOUT' >&2; exit 1; }; sleep 0.5; done",
+      "echo 'PING_OK'",
       "for k in max_server_memory_usage max_server_memory_usage_to_ram_ratio mark_cache_size uncompressed_cache_size max_concurrent_queries background_pool_size; do",
       "  printf '%s=%s\\n' \"$k\" \"$(clickhouse extract-from-config --config-file /etc/clickhouse-server/config.xml --key=$k)\"",
       "done",
       "echo '---MT_SETTINGS---'",
       "clickhouse-client -u linketic --password test_ch_pw_v164 -q \"SELECT name, value FROM system.merge_tree_settings WHERE name IN ('number_of_free_entries_in_pool_to_lower_max_size_of_merge','number_of_free_entries_in_pool_to_execute_mutation','number_of_free_entries_in_pool_to_execute_optimize_entire_partition') ORDER BY name\"",
-      "echo '---SYS_LOGS---'",
-      "clickhouse-client -u linketic --password test_ch_pw_v164 -q \"SELECT name FROM system.tables WHERE database = 'system' AND name IN ('trace_log','asynchronous_metric_log','metric_log','opentelemetry_span_log','part_log','processors_profile_log')\"",
-      "echo '---RW_TEST---'",
-      "clickhouse-client -u linketic --password test_ch_pw_v164 -q \"CREATE TABLE linketic_analytics.v164_probe (id UInt64, v String) ENGINE = MergeTree ORDER BY id\"",
-      "clickhouse-client -u linketic --password test_ch_pw_v164 -q \"INSERT INTO linketic_analytics.v164_probe VALUES (1, 'a'), (2, 'b')\"",
-      "clickhouse-client -u linketic --password test_ch_pw_v164 -q \"SELECT count() FROM linketic_analytics.v164_probe\"",
     ].join("\n");
-
-    const execRes = spawnSync("docker", ["exec", cidName, "/bin/sh", "-c", chCheckScript], {
+    const ovExec = spawnSync("docker", ["exec", cidOverride, "/bin/sh", "-c", ovCheck], {
       encoding: "utf8",
       timeout: 60000,
     });
-    if (execRes.status !== 0) {
-      const logs = spawnSync("docker", ["logs", "--tail=80", cidName], { encoding: "utf8" });
-      assert.fail(`ClickHouse 隔离验证失败:\nstdout=${execRes.stdout}\nstderr=${execRes.stderr}\nlogs=${logs.stdout}\n${logs.stderr}`);
-    }
-    const out = execRes.stdout;
-    assert.match(out, /PING_OK/);
-    assert.match(out, /max_server_memory_usage=335544320/);
-    assert.match(out, /max_server_memory_usage_to_ram_ratio=0\.8/);
-    assert.match(out, /mark_cache_size=67108864/);
-    assert.match(out, /uncompressed_cache_size=33554432/);
-    assert.match(out, /max_concurrent_queries=24/);
-    assert.match(out, /background_pool_size=4/);
-    assert.match(out, /number_of_free_entries_in_pool_to_execute_mutation\t4/);
-    assert.match(out, /number_of_free_entries_in_pool_to_execute_optimize_entire_partition\t4/);
-    assert.match(out, /number_of_free_entries_in_pool_to_lower_max_size_of_merge\t4/);
-    const sysLogsSection = out.slice(out.indexOf("---SYS_LOGS---") + 14, out.indexOf("---RW_TEST---")).trim();
-    assert.equal(sysLogsSection, "", `高内存诊断表应已关闭，实际仍存在: ${sysLogsSection}`);
-    const rwSection = out.slice(out.indexOf("---RW_TEST---") + 13).trim();
-    assert.equal(rwSection, "2", `ClickHouse 读写聚合预期 2，实际: ${rwSection}`);
+    assert.equal(ovExec.status, 0, `显式覆写 ClickHouse 验证失败:\n${ovExec.stderr}\n${ovExec.stdout}`);
+    assert.match(ovExec.stdout, /max_server_memory_usage=335544320/);
+    assert.match(ovExec.stdout, /max_server_memory_usage_to_ram_ratio=0\.8/);
+    assert.match(ovExec.stdout, /mark_cache_size=67108864/);
+    assert.match(ovExec.stdout, /uncompressed_cache_size=33554432/);
+    assert.match(ovExec.stdout, /max_concurrent_queries=24/);
+    assert.match(ovExec.stdout, /background_pool_size=4/);
+    assert.match(ovExec.stdout, /number_of_free_entries_in_pool_to_execute_mutation\t4/);
+    assert.match(ovExec.stdout, /number_of_free_entries_in_pool_to_execute_optimize_entire_partition\t4/);
+    assert.match(ovExec.stdout, /number_of_free_entries_in_pool_to_lower_max_size_of_merge\t4/);
   } finally {
-    spawnSync("docker", ["rm", "-f", cidName], { encoding: "utf8" });
+    spawnSync("docker", ["rm", "-f", cidDefault, cidOverride], { encoding: "utf8" });
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

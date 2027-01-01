@@ -2,7 +2,7 @@
 
 用一个链接分享网址、文件、文本和个人主页。团队可以统一管理自定义域名、访问权限和统计数据。产品仅提供简体中文（`zh-CN`）。
 
-**当前目标版本 [v1.6.4](https://github.com/Techshrr/Linketic/releases/tag/v1.6.4)**（私有仓库请先登录有权限的 GitHub 账号）　·　[首次安装](docs/operator/quickstart.md)　·　[保留数据升级](docs/operator/12-upgrade-and-rollback.md)　·　[故障排查](docs/operator/troubleshooting.md)
+**当前目标版本 [v1.6.5](https://github.com/Techshrr/Linketic/releases/tag/v1.6.5)**（私有仓库请先登录有权限的 GitHub 账号）　·　[首次安装](docs/operator/quickstart.md)　·　[保留数据升级](docs/operator/12-upgrade-and-rollback.md)　·　[故障排查](docs/operator/troubleshooting.md)
 
 > [!IMPORTANT]
 > 已经有数据？先[备份并验证恢复](docs/operator/11-backup-restore-migration.md)，再按[升级与回滚](docs/operator/12-upgrade-and-rollback.md)操作。严禁重跑全新安装或删除数据卷。
@@ -10,7 +10,7 @@
 ## 第一次安装
 
 1. [核对服务器](docs/operator/01-overview-and-server.md)和[域名、端口](docs/operator/02-domains-and-ports.md)。当前安装包面向 `linux/amd64`（`x86_64`）。
-2. 登录有权限的 GitHub 账号，从上方 `v1.6.4` Release 页面下载对应附件。按[下载、验包与上传](docs/operator/03-download-verify-upload.md)严格核验 `SHA256SUMS` 并上传服务器后，再执行安装命令。
+2. 登录有权限的 GitHub 账号，从上方 `v1.6.5` Release 页面下载对应附件。按[下载、验包与上传](docs/operator/03-download-verify-upload.md)严格核验 `SHA256SUMS` 并上传服务器后，再执行安装命令。
 3. 从下方选一条独立路线完成部署。随后[首次接管管理员账号](docs/operator/05-config-and-admin-takeover.md)，逐项完成[上线检查](docs/operator/go-live-checklist.md)。
 
 ### 选择部署路线（任选其一，互不冲突）
@@ -25,18 +25,18 @@
 
 所有路线都要下载同一版本的 <code>SHA256SUMS</code>。GitHub 自动生成的 <code>Source code (zip/tar.gz)</code> 是源码归档，无法用作安装包。
 
-- Docker 三路线同时下载 <code>linketic-v1.6.4-docker-bundle.tar.gz</code> 和 <code>linketic-v1.6.4-docker-images-amd64.tar.gz</code>。
-- 原生部署下载 <code>linketic-v1.6.4-linux-amd64.tar.gz</code>。
-- 离线查阅手册另存 <code>Linketic-v1.6.4-operator-manual-zh.html</code>（零外链、目录导航、全文搜索、一键复制、窄屏自适应）。
+- Docker 三路线同时下载 <code>linketic-v1.6.5-docker-bundle.tar.gz</code> 和 <code>linketic-v1.6.5-docker-images-amd64.tar.gz</code>。
+- 原生部署下载 <code>linketic-v1.6.5-linux-amd64.tar.gz</code>。
+- 离线查阅手册另存 <code>Linketic-v1.6.5-operator-manual-zh.html</code>（零外链、目录导航、全文搜索、一键复制、窄屏自适应）。
 
-建议提前在受控离线介质分目录留存「当前可回滚版本」与「目标版本 <code>v1.6.4</code>」的全套正式附件与 <code>SHA256SUMS</code>。校验失败严禁解压或执行；从旧版过渡时，先在本机验包、服务器 <code>verify_one</code> 复核并隔离提取新版运维脚本（先备份旧脚本），再用新版脚本升级。
+建议提前在受控离线介质分目录留存「当前可回滚版本」与「目标版本 <code>v1.6.5</code>」的全套正式附件与 <code>SHA256SUMS</code>。校验失败严禁解压或执行；从旧版过渡时，先在本机验包、服务器 <code>verify_one</code> 复核并隔离提取新版运维脚本（先备份旧脚本），再用新版脚本升级。
 
 </details>
 
 ## 已有数据升级与回滚
 
-- `v1.6.0–v1.6.3 → v1.6.4` **无新增数据库迁移**（PostgreSQL Schema 维持 `v15`），可保留数据平滑升级；**强烈建议正在使用 `v1.6.3`（或 `v1.6.1` / `v1.6.2`）的站长直接升级至 `v1.6.4`**（`v1.6.4` 已根治运营后台首刷永久卡骨架屏与控制台 `/w/<slug>/analytics` 分包循环依赖白屏，修复 ClickHouse 24.12 低并发拒启，重做 1:1 真实结构骨架屏，并补齐 2C4G 内存默认值与 Caddy SPA 缓存/缺失分片 404 防护）。
-- 完整历史版本迁移对照（`v1.1.3`–`v1.6.3` → `v1.6.4`）、仓库转私有过渡步骤、纯离线目标版本号规则、首次预检磁盘挂载根保护及离线回滚要求，已全部收拢至[升级与回滚](docs/operator/12-upgrade-and-rollback.md)。
+- `v1.6.0–v1.6.4 → v1.6.5` **无新增数据库迁移**（PostgreSQL Schema 维持 `v15`），可保留数据平滑升级；**强烈建议正在使用 `v1.6.4`（或 `v1.6.1`–`v1.6.3`）的站长直接升级至 `v1.6.5`**（`v1.6.5` 彻底移除了 `v1.6.4` 引入的 Docker 默认性能硬锁、修复 Go `pgxpool` 隐式 4 连接上限、让 PostgreSQL 开机按真实硬件自动释放最大性能并新增 `docker-ctl.sh resources` 只读诊断命令，同时完整保留 `v1.6.4` 的后台首刷骨架屏死循环修复、分包循环依赖修复与 Caddy SPA 缓存/缺失分片 404 防护）。
+- 完整历史版本迁移对照（`v1.1.3`–`v1.6.4` → `v1.6.5`）、仓库转私有过渡步骤、纯离线目标版本号规则、首次预检磁盘挂载根保护及离线回滚要求，已全部收拢至[升级与回滚](docs/operator/12-upgrade-and-rollback.md)。
 - 离线或私有仓库下载的详细步骤与 `verify_one` 单条严格校验命令见[下载、验包与上传](docs/operator/03-download-verify-upload.md)。
 - **升级自 `v1.6.0` 提示**：`v1.6.1` 已根治 Google One Tap 关闭自锁并会自动清理残留旧版 `dismiss` 冷却 Cookie；若浏览器仍保留旧版 `v1.6.0` 写入的冷却 Cookie，清一次站点 Cookie 或打开无痕窗口即可立即看到登录/注册/刷新弹窗。
 
@@ -52,7 +52,7 @@
 
 - **Docker 路线（无面板 Linux）**：
   ```bash
-  docker load -i linketic-v1.6.4-docker-images-amd64.tar.gz
+  docker load -i linketic-v1.6.5-docker-images-amd64.tar.gz
   cd linux && bash ./docker-ctl.sh init-env --domain example.com && bash ./docker-ctl.sh check
   USE_GATEWAY=1 bash ./docker-ctl.sh up && bash ./docker-ctl.sh admin-init
   ```
