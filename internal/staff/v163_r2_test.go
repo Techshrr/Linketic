@@ -265,13 +265,18 @@ func TestDoubleReviewCoreDomainAndJobRetry(t *testing.T) {
 		t.Fatalf("非法法律邮箱应返 400，实际 %d %s", wLegal.Code, wLegal.Body.String())
 	}
 
-	// SEO Canonical 跟随新主域并报告 mismatch
-	_, _, _ = svc.Settings.SaveSEO(ctx, &staffSuper, settings.SEOValue{
+	// SEO Canonical：模拟旧域 A 下未自定义的记录（canonical_origin_custom=false），切域 B 后跟随新主域并报告 mismatch
+	rawOldSEO, _ := json.Marshal(settings.SEOValue{
 		SiteTitle:             "R2 SEO",
 		TwitterCard:           "summary_large_image",
 		CanonicalOrigin:       "https://www.old-a.example",
 		CanonicalOriginCustom: false,
 	})
+	_, _ = svc.Pool.Exec(ctx, `
+		INSERT INTO system_settings (key, value, version, updated_at)
+		VALUES ('seo', $1, 1, now())
+		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, version = system_settings.version + 1, updated_at = now()
+	`, rawOldSEO)
 	wSEO := httptest.NewRecorder()
 	svc.HandleGetSEOSettings(wSEO, reqWithStaff(http.MethodGet, "/api/v1/staff/settings/seo", nil, pSuper, nil))
 	var seoResp map[string]any

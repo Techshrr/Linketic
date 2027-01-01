@@ -88,10 +88,27 @@
 		file_server
 	}
 
+	@spa_assets path /assets/*
+	handle @spa_assets {
+		root * {{INSTALL_ROOT}}/static/dashboard
+		@spa_asset_exists file {
+			try_files {path}
+		}
+		handle @spa_asset_exists {
+			header Cache-Control "public, max-age=31536000, immutable"
+			file_server
+		}
+		handle {
+			header Cache-Control "no-store"
+			respond "Not Found" 404
+		}
+	}
+
 	# /auth/github/callback 等 SPA 页面路由直达前端并保留查询参数，后端交换走 /api/v1/auth/github/exchange
 	handle {
 		root * {{INSTALL_ROOT}}/static/dashboard
 		try_files {path} /index.html
+		header Cache-Control "no-cache, must-revalidate"
 		file_server
 	}
 }
@@ -126,20 +143,46 @@
 		file_server
 	}
 
+	@spa_assets path /assets/*
+	handle @spa_assets {
+		root * {{INSTALL_ROOT}}/static/admin
+		@spa_asset_exists file {
+			try_files {path}
+		}
+		handle @spa_asset_exists {
+			header Cache-Control "public, max-age=31536000, immutable"
+			file_server
+		}
+		handle {
+			header Cache-Control "no-store"
+			respond "Not Found" 404
+		}
+	}
+
 	handle {
 		root * {{INSTALL_ROOT}}/static/admin
 		try_files {path} /index.html
+		header Cache-Control "no-cache, must-revalidate"
 		file_server
 	}
 }
 
 {{SHORT_HOST}}, {{FILE_HOST}} {
 	encode gzip zstd
-	reverse_proxy 127.0.0.1:18081 {
-		header_up Host {host}
-		header_up X-Real-IP {remote_host}
-		header_up X-Forwarded-Proto {scheme}
-		header_up -CF-Connecting-IP
+
+	@blocked path /api /api/* /staff /staff/* /_internal /_internal/* /_mailpit /_mailpit/*
+	handle @blocked {
+		respond "Not Found" 404
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:18081 {
+			header_up Host {host}
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+			header_up -CF-Connecting-IP
+			flush_interval -1
+		}
 	}
 }
 

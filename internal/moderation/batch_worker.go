@@ -105,16 +105,21 @@ func (w *BatchWorker) HandleOutbox(ctx context.Context, rec outbox.Record) error
 	summary := BatchSummary{Total: len(uniqueIDs)}
 	var wakeIDs []string
 
-	// 二次核验执行者空间权限（防止排队期间被降级或移除）
+	// 二次核验执行者空间权限与工作空间活跃状态（防止排队期间被降级、移除或空间被封禁/关停）
 	actorAllowed := true
+	actorRole := ""
 	if actorPtr != nil {
-		var role string
 		err := w.Pool.QueryRow(ctx, `
-			SELECT role FROM members WHERE workspace_id = $1 AND user_id = $2
-		`, wsID, *actorPtr).Scan(&role)
-		if err != nil || (role != "owner" && role != "admin" && role != "member") {
+			SELECT m.role
+			FROM members m
+			JOIN workspaces w ON w.id = m.workspace_id
+			WHERE m.workspace_id = $1 AND m.user_id = $2 AND w.state = 'active'
+		`, wsID, *actorPtr).Scan(&actorRole)
+		if err != nil || (actorRole != "owner" && actorRole != "admin" && actorRole != "member") {
 			actorAllowed = false
 		}
+	} else {
+		actorAllowed = false
 	}
 	if !actorAllowed {
 		summary.Failed = len(uniqueIDs)
@@ -130,7 +135,7 @@ func (w *BatchWorker) HandleOutbox(ctx context.Context, rec outbox.Record) error
 			continue
 		}
 
-		outcome, err := w.applyOne(ctx, wsID, resID, actorPtr, action, reqID)
+		outcome, err := w.applyOne(ctx, wsID, resID, actorPtr, actorRole, action, reqID)
 		if err != nil {
 			summary.Failed++
 			if w.Logger != nil {
@@ -184,7 +189,7 @@ func (w *BatchWorker) HandleOutbox(ctx context.Context, rec outbox.Record) error
 	return nil
 }
 
-func (w *BatchWorker) applyOne(ctx context.Context, wsID, resID uuid.UUID, actorPtr *uuid.UUID, action, reqID string) (string, error) {
+func (w *BatchWorker) applyOne(ctx context.Context, wsID, resID uuid.UUID, actorPtr *uuid.UUID, role, action, reqID string) (string, error) {
 	outcome := "skipped"
 	err := tx.WithRetry(ctx, w.Pool, 3, func(pgtx pgx.Tx) error {
 		if err := tx.Acquire(ctx, pgtx, tx.LockSet{
@@ -194,19 +199,31 @@ func (w *BatchWorker) applyOne(ctx context.Context, wsID, resID uuid.UUID, actor
 			return err
 		}
 
+		var wsState string
+		if err := pgtx.QueryRow(ctx, `SELECT state FROM workspaces WHERE id = $1`, wsID).Scan(&wsState); err != nil {
+			return err
+		}
+		if wsState != "active" {
+			return errors.New("workspace_unavailable")
+		}
+
 		var curState, curReview string
 		var curPolicyVer int64
+		var createdBy uuid.UUID
 		err := pgtx.QueryRow(ctx, `
-			SELECT state, review, policy_version
+			SELECT state, review, policy_version, created_by
 			FROM resources
 			WHERE id = $1 AND workspace_id = $2
-		`, resID, wsID).Scan(&curState, &curReview, &curPolicyVer)
+		`, resID, wsID).Scan(&curState, &curReview, &curPolicyVer, &createdBy)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				outcome = "skipped"
 				return nil
 			}
 			return err
+		}
+		if role == "member" && (actorPtr == nil || createdBy != *actorPtr) {
+			return errors.New("permission_denied")
 		}
 
 		var newState string

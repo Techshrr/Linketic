@@ -18,10 +18,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/linketic/linketic/internal/adapter/oauth"
+	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/platform/config"
+	lkcrypto "github.com/linketic/linketic/internal/platform/crypto"
 	"github.com/linketic/linketic/internal/platform/id"
 	"github.com/linketic/linketic/internal/platform/secrets"
 )
@@ -317,5 +320,67 @@ func TestP0_01_GoogleTransactionNonceAndLinkAudit(t *testing.T) {
 	}, preCookies)
 	if recDup.Code != http.StatusGone {
 		t.Fatalf("重放 Google transaction 应返 410，实际 %d", recDup.Code)
+	}
+}
+
+func TestSocialReauthCrossSessionRejected(t *testing.T) {
+	svc, pool := openAuthTestService(t, nil)
+	ctx := context.Background()
+	uID, sessA, sessB := id.NewV7(), id.NewV7(), id.NewV7()
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = pool.Exec(bg, `DELETE FROM action_tokens WHERE user_id = $1`, uID)
+		_, _ = pool.Exec(bg, `DELETE FROM sessions WHERE user_id = $1`, uID)
+		_, _ = pool.Exec(bg, `DELETE FROM users WHERE id = $1`, uID)
+	})
+	if _, err := pool.Exec(ctx, `INSERT INTO users (id, display_name, state, auth_epoch) VALUES ($1, '社交再验证用户', 'active', 1)`, uID); err != nil {
+		t.Fatal(err)
+	}
+	_, digA, err := lkcrypto.RandomToken(32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, digB, err := lkcrypto.RandomToken(32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO sessions (id, user_id, digest, epoch, device_label, expires_at)
+		VALUES ($1, $3, $4, 1, 'SessA', now() + interval '1 hour'),
+		       ($2, $3, $5, 1, 'SessB', now() + interval '1 hour')
+	`, sessA, sessB, uID, digA, digB); err != nil {
+		t.Fatal(err)
+	}
+	rawProof, proofDigest, err := lkcrypto.RandomToken(32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO action_tokens (id, purpose, digest, user_id, binding_id, expires_at)
+		VALUES ($1, 'social_reauth', $2, $3, $4, now() + interval '5 minutes')
+	`, id.NewV7(), proofDigest, uID, sessA); err != nil {
+		t.Fatal(err)
+	}
+
+	callStepUp := func(sessID uuid.UUID) *httptest.ResponseRecorder {
+		body, _ := json.Marshal(StepUpInput{Method: "social", Proof: rawProof})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/step-up", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req = req.WithContext(httpapi.WithAuthPrincipal(req.Context(), httpapi.AuthPrincipal{UserID: uID, SessionID: sessID}))
+		rec := httptest.NewRecorder()
+		svc.HandleStepUp(rec, req)
+		return rec
+	}
+
+	// 同用户会话 B 不得消费会话 A 签发的 social_reauth proof
+	if recB := callStepUp(sessB); recB.Code != http.StatusUnauthorized {
+		t.Fatalf("跨会话消费 social_reauth proof 应返 401，实际 %d %s", recB.Code, recB.Body.String())
+	}
+	// 会话 A 仍可正常消费一次，重放须返 401
+	if recA := callStepUp(sessA); recA.Code != http.StatusOK {
+		t.Fatalf("原签发会话 A 消费 social_reauth proof 应返 200，实际 %d %s", recA.Code, recA.Body.String())
+	}
+	if recDup := callStepUp(sessA); recDup.Code != http.StatusUnauthorized {
+		t.Fatalf("重放 social_reauth proof 应返 401，实际 %d %s", recDup.Code, recDup.Body.String())
 	}
 }

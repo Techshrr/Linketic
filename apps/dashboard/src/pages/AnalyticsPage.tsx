@@ -60,6 +60,7 @@ export function AnalyticsPage() {
       subtitle={`${currentWs.name} · 访问来源、区域分布与状态统计`}
     >
       <AnalyticsInsightBoard
+        key={wid}
         workspaceId={wid}
         workspaceSlug={currentWs.slug}
         canExport={canExport}

@@ -1,5 +1,42 @@
 {
   "schema_version": 1,
-  "status": "idle",
-  "version": null
+  "status": "candidate",
+  "version": "v1.6.6",
+  "channel": "正式版",
+  "prerelease": false,
+  "date": null,
+  "published_at": null,
+  "title": "完成全系统深度审查 116 项缺陷修复，新增 OpenAPI 6 条 UTM 模板与 Webhook 出站通知接口，统一安全验证与三端交互",
+  "summary": "汇总完成覆盖核心后端、业务与运维、共享 UI 与官网、用户控制台及平台运营后台 5 大模块的全系统审查修复（共 116 项缺陷），并完整实现与挂载 OpenAPI 既有的 6 条 UTM 模板与 Webhook 出站通知接口。PostgreSQL Schema 维持 v15，零新增数据库迁移与零新增依赖，保留 v1.6.0–v1.6.5 无损平滑升级与回滚兼容性。",
+  "changes": [
+    {
+      "type": "新增",
+      "text": "完整实现并挂载 OpenAPI 既有 6 条接口：工作空间 UTM 模板管理（GET/POST/DELETE /api/v1/workspaces/{wid}/utm）与 Webhook 出站通知端点管理（GET/POST/DELETE /api/v1/workspaces/{wid}/hooks），包含 7 类事件白名单校验、owner+step-up 鉴权、HTTPS 与连接级防 SSRF 校验、AES-GCM 密钥加密存储及 HMAC-SHA256 签名投递，并在控制台新建链接抽屉与开发者页同步集成。"
+    },
+    {
+      "type": "新增",
+      "text": "补齐跨标签页会话同步（控制台 lk_customer_auth 与运营后台 lk_staff_auth）、平台运营后台 11 类管理列表 cursor/q/state 游标分页、分币种净现金实付统计（CNY/USD）、纯社交账号重新验证（social_reauth / step_up_methods）、Workspace.is_personal 与 /me/credits/topup 可选 workspace_id 等契约字段同步。"
+    },
+    {
+      "type": "优化",
+      "text": "统一全站安全验证组件（CaptchaWidget）与表单交互：移除多余灰底外框与双层容器外框，统一标题为「安全验证」并锁定各引擎高度与错误态红框；对齐亮暗主题表面令牌，清理官网逾千行废弃死样式，优化原生 Caddy 模板静态分片缓存与 404 策略，并将镜像无 gzip 回退压缩升级为流式 pipeline 防止大镜像 OOM。"
+    },
+    {
+      "type": "优化",
+      "text": "强化运营后台 RBAC 导航与权限过滤：侧栏、顶栏设置齿轮、设置分组与概览页快捷入口严格按后端角色过滤，未登录 404 页不再泄露导航壳层；优化计费参数、品牌上传、促销活动、SEO 覆盖与系统状态探针（复用 HTTP 客户端并在关闭前排空响应体）的健壮性。"
+    },
+    {
+      "type": "修复",
+      "text": "修复核心安全与边缘分发缺陷：邮件退订接口（/api/v1/mail/unsubscribe）豁免 CSRF 拦截以支持 RFC 8058 一键退订；批量任务强制校验活跃工作空间与资源归属；强认证建会话补写 step_up_at 窗口解决纯社交账号死锁；routing_rules 严格白名单与 HTTPS/目标 URL 校验；修复微信/QQ/飞书等预览爬虫误判、流式下载 15s 写超时、暗色 Logo 优先级、访客页 favicon 与安全内联 Markdown 转义问题。"
+    },
+    {
+      "type": "修复",
+      "text": "修复支付计费、SNS 回调与 SVG 净化问题：AWS SES 回调接入 SNS Topic 白名单、证书验签与防 SSRF 订阅校验；Stripe 回调对齐退款匹配键、杜绝重复开单并严格核对币种与实付金额（异常标 needs_reconciliation 拒履约）；品牌 SVG 净化升级为 encoding/xml 词法级校验；升级接口禁降级/同版本并收紧架构、Schema 与受控备份路径校验。"
+    },
+    {
+      "type": "修复",
+      "text": "修复官网、控制台与运营后台全量页面审计缺陷：补齐官网套餐意图 CSRF 与幂等提交、修复 One Tap 事务消费逻辑与举报页/开发者文档/促销倒计时/帮助搜索问题；修复控制台 GitHub 回调下一步流程、404 隔离、成员/审计/工单/回收站/账单/隐私注销状态复位与并发清理，以及运营后台 401 自动登出清理、举报复审 review_of、工单权限与设置项越界校验问题。"
+    }
+  ],
+  "source_ref": "/changelog/#v1.6.6"
 }

@@ -127,6 +127,7 @@ export interface TopupCreditInput {
   currency: "CNY" | "USD";
   amount_minor: number;
   method: "alipay" | "wechat_pay" | "card";
+  workspace_id?: string;
 }
 
 export interface TopupCreditResult {
@@ -139,6 +140,8 @@ export interface TopupCreditResult {
   currency?: string;
   invoice_id?: string;
   invoice_no?: string;
+  workspace_id?: string;
+  workspace_slug?: string;
 }
 
 export interface PayInvoiceInput {

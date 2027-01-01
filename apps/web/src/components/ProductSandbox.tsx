@@ -6,6 +6,12 @@ export interface ProductSandboxProps {
   mode: "links" | "files" | "text" | "bio";
 }
 
+const TEXT_FORMAT_LABELS: Record<"plain" | "markdown" | "json", string> = {
+  plain: "纯文本",
+  markdown: "Markdown",
+  json: "JSON",
+};
+
 export function ProductSandbox({ mode }: ProductSandboxProps) {
   const [shortHost, setShortHost] = useState("s.example.com");
   const [urlVal, setUrlVal] = useState("https://example.com/launch?utm=guide");
@@ -46,17 +52,16 @@ export function ProductSandbox({ mode }: ProductSandboxProps) {
   }
 
   return (
-    <div className="sandbox-bezel">
-      <div className="sandbox-card">
-        <div className="sandbox-head">
-          <div className="sandbox-head-info">
-            <span className="site-tag site-tag-brand">交互体验预览</span>
-            <span className="sandbox-output-hint">纯浏览器本地演练，零网络上报</span>
-          </div>
-          <Button variant="ghost" size="sm" onClick={reset}>
-            重置示例
-          </Button>
+    <div className="sandbox-card">
+      <div className="sandbox-head">
+        <div className="sandbox-head-info">
+          <span className="site-tag site-tag-brand">交互体验预览</span>
+          <span className="sandbox-output-hint">纯浏览器本地演练，零网络上报</span>
         </div>
+        <Button variant="ghost" size="sm" onClick={reset}>
+          重置示例
+        </Button>
+      </div>
 
       {mode === "links" ? (
         <div className="sandbox-split">
@@ -175,7 +180,7 @@ export function ProductSandbox({ mode }: ProductSandboxProps) {
               <span>开启「阅后即焚」（首次确认查看后销毁密文）</span>
             </label>
             <div className="sandbox-badge-row">
-              <span className="site-tag site-tag-neutral">格式：{textFormat}</span>
+              <span className="site-tag site-tag-neutral">格式：{TEXT_FORMAT_LABELS[textFormat]}</span>
               {textFormat === "json" ? (
                 <span className={`site-tag ${jsonOk ? "site-tag-ok" : "site-tag-danger"}`}>
                   {jsonOk ? "JSON 语法有效" : "JSON 语法有误"}
@@ -230,7 +235,6 @@ export function ProductSandbox({ mode }: ProductSandboxProps) {
           </div>
         </div>
       ) : null}
-      </div>
     </div>
   );
 }

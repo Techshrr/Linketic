@@ -16,6 +16,15 @@ import (
 
 const statusHeartbeatLimit = 45
 
+var processStartedAt = time.Now().UTC()
+
+func (s *Service) effectiveStartedAt() time.Time {
+	if s != nil && !s.startedAt.IsZero() {
+		return s.startedAt
+	}
+	return processStartedAt
+}
+
 // StatusHeartbeat 表示单次真实探测心跳采样点（供状态页心跳柱状条渲染）。
 type StatusHeartbeat struct {
 	Status    string `json:"status"` // operational | degraded | down | maintenance | unconfigured
@@ -490,8 +499,22 @@ func (s *Service) HandleStaffSystemHealth(w http.ResponseWriter, r *http.Request
 		degraded = true
 	} else if strings.TrimSpace(s3Cfg.Endpoint) != "" && strings.TrimSpace(s3Cfg.Bucket) != "" &&
 		strings.TrimSpace(s3Cfg.AccessKey) != "" && strings.TrimSpace(s3Cfg.SecretKey) != "" {
-		storageComp.Status = "operational"
-		storageComp.Detail = "存储配置已填写，未执行文件读写测试"
+		var storageUpdatedAt *time.Time
+		if pgOK && s.Pool != nil {
+			var ts time.Time
+			if err := s.Pool.QueryRow(ctx, `SELECT updated_at FROM system_settings WHERE key = 'storage'`).Scan(&ts); err == nil {
+				u := ts.UTC()
+				storageUpdatedAt = &u
+			}
+		}
+		if storageUpdatedAt != nil && storageUpdatedAt.After(s.effectiveStartedAt()) {
+			storageComp.Status = "degraded"
+			storageComp.Detail = "对象存储配置已于服务启动后更新，当前进程仍使用启动期客户端，需重启服务生效"
+			degraded = true
+		} else {
+			storageComp.Status = "operational"
+			storageComp.Detail = "存储配置已填写，未执行文件读写测试"
+		}
 	}
 
 	// 5. 异步队列 Outbox / Worker 健康度

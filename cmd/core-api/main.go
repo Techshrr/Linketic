@@ -136,7 +136,7 @@ func main() {
 	if sesSecret == "" && cfg.IsDevOrTest() {
 		sesSecret = cfg.SessionSecret
 	}
-	sesCallback := messaging.NewSESCallbackHandler(pool, sesSecret, cfg.AppEnv, logger)
+	sesCallback := messaging.NewSESCallbackHandlerWithSNS(pool, sesSecret, splitCSVAllowlist(cfg.SNSTopicARNAllowlist), cfg.AppEnv, logger)
 	unsubHandler := &messaging.UnsubscribeHandler{
 		Pool:   pool,
 		Secret: messaging.DeriveUnsubscribeSecret(cfg.FieldEncryptionKey),
@@ -362,4 +362,18 @@ func deriveDomainConfig(cfg config.Config) (string, []string) {
 
 func extractRootDomain(host string) string {
 	return domainx.RegistrableDomain(host)
+}
+
+func splitCSVAllowlist(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if v := strings.TrimSpace(p); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }

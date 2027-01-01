@@ -432,7 +432,47 @@ type CreateCustomerTicketInput struct {
 	WorkspaceID *string `json:"workspace_id,omitempty"`
 }
 
-// HandleListCustomerTickets 处理 GET /api/v1/tickets。
+func ticketPriorityRank(prio string) int {
+	switch prio {
+	case "urgent":
+		return 0
+	case "high":
+		return 1
+	case "normal":
+		return 2
+	default:
+		return 3
+	}
+}
+
+type ticketPriorityCursor struct {
+	P  int       `json:"p"`
+	T  time.Time `json:"t"`
+	ID string    `json:"id"`
+}
+
+func encodeTicketPriorityCursor(prio string, t time.Time, tid uuid.UUID) string {
+	b, _ := json.Marshal(ticketPriorityCursor{P: ticketPriorityRank(prio), T: t.UTC(), ID: tid.String()})
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func decodeTicketPriorityCursor(raw string) (int, time.Time, uuid.UUID, bool) {
+	b, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(raw))
+	if err != nil {
+		return 0, time.Time{}, uuid.Nil, false
+	}
+	var c ticketPriorityCursor
+	if err := json.Unmarshal(b, &c); err != nil || c.T.IsZero() {
+		return 0, time.Time{}, uuid.Nil, false
+	}
+	tid, err := uuid.Parse(strings.TrimSpace(c.ID))
+	if err != nil {
+		return 0, time.Time{}, uuid.Nil, false
+	}
+	return c.P, c.T.UTC(), tid, true
+}
+
+// HandleListCustomerTickets 处理 GET /api/v1/tickets（支持 cursor 游标分页）。
 func (s *Service) HandleListCustomerTickets(w http.ResponseWriter, r *http.Request) {
 	p, ok := httpapi.AuthPrincipalFromContext(r.Context())
 	if !ok {
@@ -453,7 +493,16 @@ func (s *Service) HandleListCustomerTickets(w http.ResponseWriter, r *http.Reque
 		args = append(args, categoryFilter)
 		clauses = append(clauses, fmt.Sprintf("t.category = $%d", len(args)))
 	}
-	args = append(args, limit)
+	if curStr := strings.TrimSpace(r.URL.Query().Get("cursor")); curStr != "" {
+		ct, cid, ok := decodeTimeIDCursor(curStr)
+		if !ok {
+			httpapi.WriteBadRequest(w, r, "分页游标（cursor）无效。", map[string]string{"cursor": "格式无效"})
+			return
+		}
+		args = append(args, ct, cid)
+		clauses = append(clauses, fmt.Sprintf("(t.updated_at, t.id) < ($%d, $%d)", len(args)-1, len(args)))
+	}
+	args = append(args, limit+1)
 	q := ticketSelectSQL + " WHERE " + strings.Join(clauses, " AND ") +
 		fmt.Sprintf(" ORDER BY t.updated_at DESC, t.id DESC LIMIT $%d", len(args))
 
@@ -464,15 +513,25 @@ func (s *Service) HandleListCustomerTickets(w http.ResponseWriter, r *http.Reque
 	}
 	defer rows.Close()
 
-	items := make([]map[string]any, 0)
+	list := make([]ticketRecord, 0)
 	for rows.Next() {
 		if rec, err := scanTicketRow(rows); err == nil {
-			items = append(items, rec.toCustomerDTO())
+			list = append(list, rec)
 		}
+	}
+	var nextCursor any
+	if len(list) > limit {
+		list = list[:limit]
+		last := list[len(list)-1]
+		nextCursor = encodeTimeIDCursor(last.UpdatedAt, last.ID)
+	}
+	items := make([]map[string]any, 0, len(list))
+	for _, rec := range list {
+		items = append(items, rec.toCustomerDTO())
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"items":       items,
-		"next_cursor": nil,
+		"next_cursor": nextCursor,
 		"client_ip":   httpapi.ClientIP(r),
 	})
 }
@@ -800,7 +859,20 @@ func (s *Service) HandleListStaffTickets(w http.ResponseWriter, r *http.Request)
 		args = append(args, "%"+qText+"%")
 		clauses = append(clauses, fmt.Sprintf("(t.ticket_no ILIKE $%d OR t.title ILIKE $%d OR t.description ILIKE $%d)", len(args), len(args), len(args)))
 	}
-	args = append(args, limit)
+	if curStr := strings.TrimSpace(r.URL.Query().Get("cursor")); curStr != "" {
+		cp, ct, cid, ok := decodeTicketPriorityCursor(curStr)
+		if !ok {
+			httpapi.WriteBadRequest(w, r, "分页游标（cursor）无效。", map[string]string{"cursor": "格式无效"})
+			return
+		}
+		args = append(args, cp, ct, cid)
+		phP, phT, phID := len(args)-2, len(args)-1, len(args)
+		clauses = append(clauses, fmt.Sprintf(
+			"((CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END) > $%d OR ((CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END) = $%d AND (t.updated_at, t.id) < ($%d, $%d)))",
+			phP, phP, phT, phID,
+		))
+	}
+	args = append(args, limit+1)
 	sqlText := ticketSelectSQL + " WHERE " + strings.Join(clauses, " AND ") +
 		fmt.Sprintf(" ORDER BY CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END ASC, t.updated_at DESC, t.id DESC LIMIT $%d", len(args))
 
@@ -811,11 +883,21 @@ func (s *Service) HandleListStaffTickets(w http.ResponseWriter, r *http.Request)
 	}
 	defer rows.Close()
 
-	items := make([]map[string]any, 0)
+	list := make([]ticketRecord, 0)
 	for rows.Next() {
 		if rec, err := scanTicketRow(rows); err == nil {
-			items = append(items, rec.toStaffDTO())
+			list = append(list, rec)
 		}
+	}
+	var nextCursor any
+	if len(list) > limit {
+		list = list[:limit]
+		last := list[len(list)-1]
+		nextCursor = encodeTicketPriorityCursor(last.Priority, last.UpdatedAt, last.ID)
+	}
+	items := make([]map[string]any, 0, len(list))
+	for _, rec := range list {
+		items = append(items, rec.toStaffDTO())
 	}
 
 	counts := map[string]int{
@@ -838,7 +920,7 @@ func (s *Service) HandleListStaffTickets(w http.ResponseWriter, r *http.Request)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"items":       items,
 		"counts":      counts,
-		"next_cursor": nil,
+		"next_cursor": nextCursor,
 	})
 }
 
@@ -1376,19 +1458,26 @@ func (s *Service) HandleTransitionStaffTicket(w http.ResponseWriter, r *http.Req
 			return errInvalidTransition
 		}
 
+		// 审批动作优先检查防自批（非超管自批自己提交的审批单返回 409）
+		var isSelfSubmit bool
 		if action == "approve" || action == "reject" {
-			isSelfSubmit := (submittedBy != nil && *submittedBy == p.StaffID) ||
+			isSelfSubmit = (submittedBy != nil && *submittedBy == p.StaffID) ||
 				(createdByKind == "staff" && createdByID == p.StaffID)
 			if isSelfSubmit {
 				if p.Role != "super_admin" {
 					return errSelfApproval
 				}
 				superAdminOverride = true
-			} else if p.Role != "super_admin" {
-				isAssignee := assignedStaffID != nil && *assignedStaffID == p.StaffID
-				if !isAssignee && !ticketRoleAllowedForCategory(p.Role, curCategory) {
-					return errTicketForbidden
-				}
+			}
+		}
+
+		// [P1] 对非超管所有动作均强校验：必须为当前负责人或具备该分类对应的岗位权限
+		if p.Role != "super_admin" {
+			isAssignee := assignedStaffID != nil && *assignedStaffID == p.StaffID
+			if !isAssignee && !ticketRoleAllowedForCategory(p.Role, curCategory) {
+				return errTicketForbidden
+			}
+			if (action == "approve" || action == "reject") && !isSelfSubmit {
 				if assignedStaffID != nil && *assignedStaffID != p.StaffID && p.Role != "security" {
 					return errTicketForbidden
 				}
@@ -1529,14 +1618,28 @@ func (s *Service) HandleStaffTicketComment(w http.ResponseWriter, r *http.Reques
 	}
 	label := staffDisplayLabel(p)
 	var comment map[string]any
+	errClosed := errors.New("ticket_closed")
+	errForbidden := errors.New("ticket_role_forbidden")
 
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
-		var ticketNo, title string
-		var userID *uuid.UUID
+		var ticketNo, title, curStatus, curCategory string
+		var userID, assignedStaffID *uuid.UUID
 		if err := pgtx.QueryRow(r.Context(), `
-			SELECT ticket_no, title, user_id FROM tickets WHERE id = $1 FOR UPDATE
-		`, tid).Scan(&ticketNo, &title, &userID); err != nil {
+			SELECT ticket_no, title, status, category, user_id, assigned_staff_id
+			FROM tickets WHERE id = $1 FOR UPDATE
+		`, tid).Scan(&ticketNo, &title, &curStatus, &curCategory, &userID, &assignedStaffID); err != nil {
 			return err
+		}
+		if !input.Internal {
+			if curStatus == "closed" {
+				return errClosed
+			}
+			if p.Role != "super_admin" {
+				isAssignee := assignedStaffID != nil && *assignedStaffID == p.StaffID
+				if !isAssignee && !ticketRoleAllowedForCategory(p.Role, curCategory) {
+					return errForbidden
+				}
+			}
 		}
 		var err error
 		comment, err = insertTicketComment(r.Context(), pgtx, tid, "staff", &p.StaffID, label, evType, input.Internal, body, nil)
@@ -1584,6 +1687,14 @@ func (s *Service) HandleStaffTicketComment(w http.ResponseWriter, r *http.Reques
 	if txErr != nil {
 		if errors.Is(txErr, pgx.ErrNoRows) {
 			httpapi.WriteNotFound(w, r)
+			return
+		}
+		if errors.Is(txErr, errClosed) {
+			httpapi.WriteConflict(w, r, "ticket_closed", "工单已关闭", "已关闭的工单禁止发送公开回复，仅允许添加内部备注或先重新打开工单。")
+			return
+		}
+		if errors.Is(txErr, errForbidden) {
+			httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "您当前岗位或指派归属无权对该工单发送公开回复。")
 			return
 		}
 		httpapi.WriteInternal(w, r)

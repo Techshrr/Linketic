@@ -167,12 +167,29 @@ func (s *Service) handleCreateFile(w http.ResponseWriter, r *http.Request, rawBo
 			httpapi.WriteBadRequest(w, r, "文件夹编号无效。", nil)
 			return
 		}
+		okFolder, fErr := s.verifyFolderInWorkspace(r.Context(), wid, fid)
+		if fErr != nil {
+			httpapi.WriteInternal(w, r)
+			return
+		}
+		if !okFolder {
+			httpapi.WriteBadRequest(w, r, "所选文件夹不存在或不属于当前工作空间。", map[string]string{"folder_id": "文件夹无效"})
+			return
+		}
 		folderID = &fid
+	}
+	if input.MaxClicks != nil && *input.MaxClicks < 1 {
+		httpapi.WriteBadRequest(w, r, "最大访问次数必须大于等于 1。", map[string]string{"max_clicks": "需 >= 1"})
+		return
 	}
 
 	title := ""
 	if input.Title != nil {
 		title = strings.TrimSpace(*input.Title)
+		if utf8.RuneCountInString(title) > 160 {
+			httpapi.WriteBadRequest(w, r, "标题长度不能超过 160 个字符。", map[string]string{"title": "长度超限"})
+			return
+		}
 	}
 	payloadMap := map[string]any{"disposition": input.FileMeta.Disposition}
 	if input.FileMeta.DownloadFilename != nil && strings.TrimSpace(*input.FileMeta.DownloadFilename) != "" {
@@ -434,11 +451,28 @@ func (s *Service) handleCreateText(w http.ResponseWriter, r *http.Request, rawBo
 			httpapi.WriteBadRequest(w, r, "文件夹编号无效。", nil)
 			return
 		}
+		okFolder, fErr := s.verifyFolderInWorkspace(r.Context(), wid, fid)
+		if fErr != nil {
+			httpapi.WriteInternal(w, r)
+			return
+		}
+		if !okFolder {
+			httpapi.WriteBadRequest(w, r, "所选文件夹不存在或不属于当前工作空间。", map[string]string{"folder_id": "文件夹无效"})
+			return
+		}
 		folderID = &fid
+	}
+	if input.MaxClicks != nil && *input.MaxClicks < 1 {
+		httpapi.WriteBadRequest(w, r, "最大访问次数必须大于等于 1。", map[string]string{"max_clicks": "需 >= 1"})
+		return
 	}
 	title := ""
 	if input.Title != nil {
 		title = strings.TrimSpace(*input.Title)
+		if utf8.RuneCountInString(title) > 160 {
+			httpapi.WriteBadRequest(w, r, "标题长度不能超过 160 个字符。", map[string]string{"title": "长度超限"})
+			return
+		}
 	}
 
 	errSlugTaken := errors.New("slug_taken")
@@ -635,8 +669,8 @@ func ParseAndValidateCSV(data []byte, defaultDomainID string, blockedHosts []str
 		return nil, nil, errors.New("CSV 缺少必需列 target_url")
 	}
 
-	var valid []CSVRowItem
-	var rowErrs []CSVRowError
+	valid := make([]CSVRowItem, 0)
+	rowErrs := make([]CSVRowError, 0)
 	rowNum := 1
 	for {
 		rec, err := r.Read()
@@ -735,13 +769,17 @@ func (s *Service) HandleImportCSV(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	role, region, _, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
+	role, region, wsState, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
 	if role == "viewer" {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "只读成员无权批量导入。")
+		return
+	}
+	if wsState != "active" {
+		httpapi.WriteForbidden(w, r, "workspace_unavailable", "空间当前不可写入", "工作空间已暂停或关闭。")
 		return
 	}
 	if s.FetchObject == nil {

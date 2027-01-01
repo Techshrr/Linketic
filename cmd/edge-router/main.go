@@ -92,6 +92,9 @@ func main() {
 		}
 		return ba.LogoDarkURL
 	}
+	edgeSvc.BrandFaviconProvider = func(c context.Context) string {
+		return settingsSvc.BuildBrandAssetsPublic(c).FaviconURL
+	}
 	s3Cfg, s3Err := settingsSvc.EffectiveStorageConfig(ctx)
 	if s3Err != nil {
 		logger.Warn("读取对象存储启动配置失败，文件代理将返回 503", slog.String("error", s3Err.Error()))

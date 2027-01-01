@@ -1,4 +1,4 @@
-# Linketic v1.6.5 · 日常运维速查表（可打印单页）
+# Linketic v1.6.6 · 日常运维速查表（可打印单页）
 
 > 建议打印或收藏本页。所有命令均来自真实工具链，**不含任何明文密钥或危险清卷命令**。
 
@@ -35,8 +35,8 @@
 | **核验备份完整性** | `sudo /opt/linketic/ops/linketicctl verify-backup <BACKUP_DIR>` | `bash ./docker-ctl.sh verify-backup ./backups/linketic-pg-<时间戳>.dump`（校验 `.meta.json` 与 SHA-256，摘要不符在写入前中止；无清单加 `--sha256 <64位哈希>`；**不可传目录**） |
 | **空库核验（恢复前）** | 使用 `0600` 临时 `PGPASSFILE` 执行第 11 章空库 SQL（须返回 `0`） | `bash ./docker-ctl.sh check-empty-db`（三路线通用；查询失败或表数非 `0` 直接退出 1 停止恢复） |
 | **恢复至新空库** | `sudo /opt/linketic/ops/linketicctl restore <BACKUP_DIR> --confirm` | 内置库：`CONFIRM_RESTORE=YES bash ./docker-ctl.sh restore ./backups/linketic-pg-<时间戳>.dump --require-empty`（**必传 `.dump` 文件**；默认核对 `mode`/`database`/`source_host`/`source_port`，迁机或代理别名传 `--allow-source <host:port>` 或 `ALLOW_BACKUP_SOURCE_MISMATCH=YES`）；外接库拒绝自动覆盖，按第 11 章人工受控步骤 |
-| **校验发行包 / 离线升级** | `sudo /opt/linketic/ops/linketicctl upgrade --package /opt/linketic-pkg/linketic-v1.6.5-linux-amd64.tar.gz --checksum-file /opt/linketic-pkg/SHA256SUMS --expected-version 1.6.5 --expected-arch linux/amd64` | `bash ./docker-ctl.sh verify-release-files --version 1.6.5 --dir /opt/linketic-docker` 与 `bash ./docker-ctl.sh upgrade-local --version 1.6.5 --dir /opt/linketic-docker` |
-| **保留数据升级** | `sudo /opt/linketic/ops/linketicctl upgrade --package <包> --checksum-file /opt/linketic-pkg/SHA256SUMS --expected-version 1.6.5 --expected-arch linux/amd64`（兼容 `--sha256 <HASH>`） | `bash ./docker-ctl.sh upgrade linketic/linketic:<版本>`（自动保留 `GATEWAY_MODE=tls`；外接库传 `--external-backup <已核验.dump>` 默认同时核对 `mode`/`database`/`source_host`/`source_port`，代理别名或迁机显式传 `--allow-source <host:port>` 或 `ALLOW_BACKUP_SOURCE_MISMATCH=YES`，无清单旧档补 `--sha256 <64位哈希>`） |
+| **校验发行包 / 离线升级** | `sudo /opt/linketic/ops/linketicctl upgrade --package /opt/linketic-pkg/linketic-v1.6.6-linux-amd64.tar.gz --checksum-file /opt/linketic-pkg/SHA256SUMS --expected-version 1.6.6 --expected-arch linux/amd64` | `bash ./docker-ctl.sh verify-release-files --version 1.6.6 --dir /opt/linketic-docker` 与 `bash ./docker-ctl.sh upgrade-local --version 1.6.6 --dir /opt/linketic-docker` |
+| **保留数据升级** | `sudo /opt/linketic/ops/linketicctl upgrade --package <包> --checksum-file /opt/linketic-pkg/SHA256SUMS --expected-version 1.6.6 --expected-arch linux/amd64`（兼容 `--sha256 <HASH>`） | `bash ./docker-ctl.sh upgrade linketic/linketic:<版本>`（自动保留 `GATEWAY_MODE=tls`；外接库传 `--external-backup <已核验.dump>` 默认同时核对 `mode`/`database`/`source_host`/`source_port`，代理别名或迁机显式传 `--allow-source <host:port>` 或 `ALLOW_BACKUP_SOURCE_MISMATCH=YES`，无清单旧档补 `--sha256 <64位哈希>`） |
 | **回滚至旧快照** | `sudo /opt/linketic/ops/linketicctl rollback <BACKUP_DIR>` | `bash ./docker-ctl.sh rollback <升级前记录的历史镜像标签>`（仅允许同 Schema 或已验证有方向兼容窗口 `v10 → v9`；数据库 Schema 低于目标镜像如 `v9 → v10`/`v0 → v10` 会在切换前拒绝并提示先走 `upgrade` 迁移；含 TLS 严格兼容校验，**绝不加 `-v` 删卷**） |
 | **上线三栏门禁** | `sudo /opt/linketic/ops/linketicctl release-gate --mode all` | `bash ./docker-ctl.sh release-gate --mode all`（自动附加 `--root /app --deploy-mode docker`，加 `--json` 时 stdout 为纯 JSON） |
 
@@ -51,7 +51,9 @@ timedatectl status          # 核对 NTP 时间同步为 yes
 ss -tulpn | grep -E ':(80|443|18080|18081|18082)\s'
 ```
 
-## 5. 新版常用功能速查（`v1.6.5`）
+## 5. 新版常用功能速查（`v1.6.5`–`v1.6.6`）
+
+- **UTM 模板与 Webhook 出站通知（`v1.6.6` 新增）**：控制台新增工作空间 UTM 模板管理（`/workspaces/{wid}/utm` `GET`/`POST`/`DELETE`）与 Webhook 端点管理（`/workspaces/{wid}/hooks` `GET`/`POST`/`DELETE`，写操作强校验 step-up），同步补齐全站安全验证、认证会话、支付/SNS 回调与运营后台 RBAC 导航等修复。
 
 - **默认无锁满血自适应、`resources` 诊断与 SPA 缓存加固**：Docker 编排默认不设容器 `mem_limit`、Go/MinIO `GOMEMLIMIT` 与并发限制或 Redis `--maxmemory`（保留 `noeviction`），ClickHouse 仅关闭 6 张内核调试大表，PostgreSQL 开机按真实硬件自动释放缓冲与并行参数（Go 连接池弹性放开至 `clamp(NumCPU×8, 32, 256)`）；运行 `bash ./docker-ctl.sh resources` 可只读诊断宿主机规格、容器占用与 PG 生效参数（不回显密钥）；Caddy 网关对 SPA `index.html` 输出 `no-cache, must-revalidate`、对缺失 `/assets/*` 返回 `404`。
 

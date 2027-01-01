@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import {
@@ -24,6 +24,7 @@ import {
   formatInvoiceTypeLabel,
   formatMoney,
   formatPaymentMethodZh,
+  getCheckoutStatus,
   getInvoiceDetail,
   getMyCredits,
   isInvoicePayable,
@@ -79,11 +80,13 @@ export function InvoiceDetailPage() {
   const { slug, id } = useParams({ from: "/w/$slug/billing/invoices/$id" });
   const navigate = useNavigate();
   const { user, workspaces, loading, meta } = useAuth();
-  const { scope } = useScope();
+  const { scope, setWorkspaceScope } = useScope();
   const currentWs = useMemo(() => workspaces.find((w) => w.slug === slug) ?? null, [workspaces, slug]);
   const wid = currentWs?.id;
   const basePrefix = buildScopePrefix({ ...scope, workspaceId: wid ?? null });
   const isOwner = currentWs?.role === "owner";
+  const latestWidRef = useRef<string | undefined>(wid);
+  latestWidRef.current = wid;
 
   const enabledMethods = useMemo<Array<"alipay" | "wechat_pay" | "card">>(() => {
     const raw = meta?.enabled_payment_methods;
@@ -102,10 +105,33 @@ export function InvoiceDetailPage() {
   const [payOpen, setPayOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [payResult, setPayResult] = useState<PayInvoiceResult | null>(null);
+  const [payPollStatus, setPayPollStatus] = useState<"idle" | "pending" | "completed" | "failed">("idle");
+  const [payPollBusy, setPayPollBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useFeedback<{ tone: "ok" | "warn" | "danger" | "info"; text: string }>();
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<(() => Promise<void>) | null>(null);
+
+  useEffect(() => {
+    setWorkspaceScope({ workspaceId: wid ?? null, workspaceSlug: slug });
+  }, [wid, slug, setWorkspaceScope]);
+
+  useEffect(() => {
+    if (!enabledMethods.includes(payMethod)) {
+      setPayMethod(enabledMethods[0] ?? "alipay");
+    }
+  }, [enabledMethods, payMethod]);
+
+  useEffect(() => {
+    setPayOpen(false);
+    setCancelOpen(false);
+    setPayResult(null);
+    setPayPollStatus("idle");
+    setPayPollBusy(false);
+    setStepUpOpen(false);
+    setPendingAction(null);
+    setMsg(null);
+  }, [wid, id, setMsg]);
 
   const invoiceQuery = useQuery({
     queryKey: [...basePrefix, "invoice-detail", id],
@@ -118,6 +144,54 @@ export function InvoiceDetailPage() {
     queryFn: ({ signal }) => getMyCredits(signal),
     enabled: Boolean(user && isOwner),
   });
+
+  const checkPayQrStatus = async (targetWid: string, targetRef: string, manual = false) => {
+    if (manual) setPayPollBusy(true);
+    try {
+      const statusRes = await getCheckoutStatus(targetWid, targetRef);
+      if (latestWidRef.current !== targetWid) return;
+      const status = (statusRes.status ?? "").toLowerCase();
+      if (status === "completed" || status === "paid") {
+        setPayPollStatus("completed");
+        setMsg({ tone: "ok", text: "支付成功，账单已更新为已支付状态。" });
+        await Promise.all([invoiceQuery.refetch(), creditsQuery.refetch()]);
+      } else if (
+        status === "failed" ||
+        status === "expired" ||
+        status === "cancelled" ||
+        status === "canceled"
+      ) {
+        setPayPollStatus("failed");
+        setMsg({ tone: "warn", text: "当前支付二维码已失效或未完成，请重新发起付款。" });
+      } else {
+        setPayPollStatus("pending");
+      }
+    } catch (err) {
+      if (manual) setMsg({ tone: "danger", text: formatApiError(err) });
+    } finally {
+      if (manual) setPayPollBusy(false);
+    }
+  };
+
+  // 微信扫码支付 3 秒自动轮询（完成后或切换空间/卸载时自动停止）
+  useEffect(() => {
+    if (
+      !wid ||
+      !payResult ||
+      payResult.action_type !== "qrcode" ||
+      !payResult.session_ref ||
+      payPollStatus === "completed" ||
+      payPollStatus === "failed"
+    ) {
+      return;
+    }
+    const targetWid = wid;
+    const targetRef = payResult.session_ref;
+    const timer = window.setInterval(() => {
+      void checkPayQrStatus(targetWid, targetRef, false);
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [wid, payResult, payPollStatus]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const runWithStepUp = async (fn: () => Promise<void>) => {
     setMsg(null);
@@ -362,6 +436,7 @@ export function InvoiceDetailPage() {
                       use_credit: useCredit && availableCredit > 0,
                     });
                     setPayResult(res);
+                    setPayPollStatus(res.action_type === "qrcode" ? "pending" : "idle");
                     await Promise.all([invoiceQuery.refetch(), creditsQuery.refetch()]);
                     if (res.paid_by_credit) {
                       setPayOpen(false);
@@ -392,15 +467,49 @@ export function InvoiceDetailPage() {
                       />
                     </div>
                     <div className="space-y-1.5 text-xs text-[var(--muted)]">
-                      <p className="font-semibold text-[var(--fg)]">请使用微信扫一扫完成支付</p>
-                      <p>支付完成后点击下方刷新按钮即可同步状态。</p>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => void Promise.all([invoiceQuery.refetch(), creditsQuery.refetch()])}
-                      >
-                        刷新账单状态
-                      </Button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-semibold text-[var(--fg)]">请使用微信扫一扫完成支付</p>
+                        <StatusBadge
+                          tone={
+                            payPollStatus === "completed"
+                              ? "ok"
+                              : payPollStatus === "failed"
+                                ? "danger"
+                                : "brand"
+                          }
+                          label={
+                            payPollStatus === "completed"
+                              ? "支付成功"
+                              : payPollStatus === "failed"
+                                ? "已失效"
+                                : "等待扫码支付"
+                          }
+                        />
+                      </div>
+                      <p>
+                        {payPollStatus === "completed"
+                          ? "支付已完成，账单状态已更新。"
+                          : payPollStatus === "failed"
+                            ? "二维码已失效，请重新发起付款。"
+                            : "系统每 3 秒自动同步支付结果，您也可手动刷新。"}
+                      </p>
+                      {payPollStatus !== "completed" ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          pending={payPollBusy}
+                          loadingLabel="查询中…"
+                          onClick={() => {
+                            if (payResult.session_ref) {
+                              void checkPayQrStatus(wid, payResult.session_ref, true);
+                            } else {
+                              void Promise.all([invoiceQuery.refetch(), creditsQuery.refetch()]);
+                            }
+                          }}
+                        >
+                          刷新账单状态
+                        </Button>
+                      ) : null}
                     </div>
                   </div>
                 ) : payResult.url ? (

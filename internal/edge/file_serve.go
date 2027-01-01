@@ -377,6 +377,8 @@ func (s *Service) serveFileResource(w http.ResponseWriter, r *http.Request, entr
 		}
 		w.WriteHeader(http.StatusOK)
 	}
+	// 大文件流式传输前解除 HTTP Server 全局 WriteTimeout（15s）硬中断
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 	copied, _ := io.Copy(w, rc)
 	var servedBytes uint64
 	if copied > 0 {

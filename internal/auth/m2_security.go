@@ -121,10 +121,24 @@ func (s *Service) issueFullSession(ctx context.Context, w http.ResponseWriter, r
 	if hadHistory {
 		_ = s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE user_id = $1 AND lower(btrim(device_label)) = lower(btrim($2)))`, userID, deviceLabel).Scan(&seenDevice)
 	}
+	// 仅对无密码且无 MFA 的纯社交账号预置初始 step_up_at 窗口（防首登设密/开 MFA 死锁）；
+	// 其余账号仍须显式完成 step-up 再验证（AT-023）。
+	var hasPwd, hasMFA bool
+	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM credentials WHERE user_id = $1)`, userID).Scan(&hasPwd); err != nil {
+		return nil, err
+	}
+	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mfa_factors WHERE user_id = $1 AND confirmed_at IS NOT NULL AND disabled_at IS NULL)`, userID).Scan(&hasMFA); err != nil {
+		return nil, err
+	}
+	var initStepUp *time.Time
+	if !hasPwd && !hasMFA {
+		now := time.Now().UTC()
+		initStepUp = &now
+	}
 	if _, err := s.Pool.Exec(ctx, `
-		INSERT INTO sessions (id, user_id, digest, epoch, device_label, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6)
-	`, sessID, userID, sessDigest, userEpoch, deviceLabel, time.Now().UTC().Add(sessionAbsoluteTTL)); err != nil {
+		INSERT INTO sessions (id, user_id, digest, epoch, device_label, expires_at, step_up_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+	`, sessID, userID, sessDigest, userEpoch, deviceLabel, time.Now().UTC().Add(sessionAbsoluteTTL), initStepUp); err != nil {
 		return nil, err
 	}
 	if hadHistory && !seenDevice && strings.TrimSpace(emailAddr) != "" {
@@ -439,6 +453,27 @@ func (s *Service) HandleStepUp(w http.ResponseWriter, r *http.Request) {
 			httpapi.WriteUnauthorized(w, r, "动态口令无效或已使用，请重试。")
 			return
 		}
+	case "social":
+		proof := strings.TrimSpace(input.Proof)
+		if proof == "" {
+			httpapi.WriteUnauthorized(w, r, "请先完成第三方身份再验证。")
+			return
+		}
+		proofDigest := crypto.SHA256Bytes([]byte(proof))
+		tag, err := s.Pool.Exec(r.Context(), `
+			UPDATE action_tokens
+			SET used_at = now()
+			WHERE digest = $1 AND purpose = 'social_reauth' AND user_id = $2
+			  AND binding_id = $3 AND used_at IS NULL AND expires_at > now()
+		`, proofDigest, p.UserID, p.SessionID)
+		if err != nil {
+			httpapi.WriteInternal(w, r)
+			return
+		}
+		if tag.RowsAffected() != 1 {
+			httpapi.WriteUnauthorized(w, r, "第三方身份再验证凭证无效或已过期，请重试。")
+			return
+		}
 	default:
 		httpapi.WriteBadRequest(w, r, "不支持的再验证方式。", nil)
 		return
@@ -525,13 +560,16 @@ func (s *Service) HandleLogoutAll(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteUnauthorized(w, r, "")
 		return
 	}
-	_ = tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
+	if err := tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
 		if _, err := pgtx.Exec(r.Context(), `UPDATE users SET auth_epoch = auth_epoch + 1 WHERE id = $1`, p.UserID); err != nil {
 			return err
 		}
 		_, err := pgtx.Exec(r.Context(), `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, p.UserID)
 		return err
-	})
+	}); err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
 	s.clearCustomerSessionCookie(w)
 	s.setCookie(w, s.csrfCookieName(), "", -1, false)
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})

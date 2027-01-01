@@ -39,6 +39,14 @@ import { buildScopePrefix, useScope } from "../lib/scope";
 import { formatDateTime, getResourceStatusMeta } from "../lib/resourceStatus";
 import { formatReviewZh, getEdgeTestUrl } from "../lib/meta";
 
+function toLocalDatetimeInputValue(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+}
+
 function formatPreviewOutcomeZh(outcome: string): string {
   switch ((outcome || "").toLowerCase()) {
     case "redirect":
@@ -132,11 +140,21 @@ export function ResourceDetailPage() {
   const [previewInfo, setPreviewInfo] = useState<string | null>(null);
 
   useEffect(() => {
+    setFeedback(null);
+    setConflict(null);
+    setPreviewInfo(null);
+    setPasswordInput("");
+    setClearPassword(false);
+    setConfirmAction(null);
+    setAddrSlug("");
+  }, [id, setFeedback]);
+
+  useEffect(() => {
     if (!resource) return;
     setTargetUrlInput(resource.target_url ?? "");
     setTitleInput(resource.title ?? "");
-    setActiveFrom(resource.active_from ? resource.active_from.slice(0, 16) : "");
-    setExpiresAt(resource.expires_at ? resource.expires_at.slice(0, 16) : "");
+    setActiveFrom(toLocalDatetimeInputValue(resource.active_from));
+    setExpiresAt(toLocalDatetimeInputValue(resource.expires_at));
     setMaxClicks(resource.max_clicks != null ? String(resource.max_clicks) : "");
     setHttpStatus(resource.routing_rules?.http_status === 307 ? "307" : "302");
     setFallbackUrl(resource.routing_rules?.expiration_fallback_url ?? "");
@@ -211,9 +229,17 @@ export function ResourceDetailPage() {
     ((resource.status === "draft" && resource.review === "approved") ||
       resource.status === "paused");
   const isActivatingDraft = resource.status === "draft" && resource.review === "approved";
-  const shortDomains = (domainsQuery.data ?? []).filter(
-    (d) => d.purpose === "short" && d.state === "active",
-  );
+  const isUrlResource = resource.resource_type === "url";
+  const shortDomains = (domainsQuery.data ?? []).filter((d) => {
+    if (d.state !== "active") return false;
+    if (resource.resource_type === "file") {
+      return d.purpose === "file" || d.purpose === "short";
+    }
+    if (resource.resource_type === "bio") {
+      return d.purpose === "bio" || d.purpose === "short";
+    }
+    return d.purpose === "short";
+  });
 
   const applyPatch = async (
     patch: Parameters<typeof patchResource>[3],
@@ -243,13 +269,15 @@ export function ResourceDetailPage() {
 
   const handleSaveOverview = async (event: FormEvent) => {
     event.preventDefault();
-    const trimmed = targetUrlInput.trim();
-    if (!trimmed || !/^https?:\/\//i.test(trimmed)) {
-      setFeedback({ tone: "warn", text: "请输入以 http:// 或 https:// 开头的有效目标网址。" });
-      return;
-    }
     const patch: Parameters<typeof patchResource>[3] = {};
-    if (trimmed !== (resource.target_url ?? "")) patch.target_url = trimmed;
+    if (isUrlResource) {
+      const trimmed = targetUrlInput.trim();
+      if (!trimmed || !/^https?:\/\//i.test(trimmed)) {
+        setFeedback({ tone: "warn", text: "请输入以 http:// 或 https:// 开头的有效目标网址。" });
+        return;
+      }
+      if (trimmed !== (resource.target_url ?? "")) patch.target_url = trimmed;
+    }
     if (titleInput.trim() !== (resource.title ?? "")) patch.title = titleInput.trim();
     if (Object.keys(patch).length === 0) {
       setFeedback({ tone: "warn", text: "未检测到变更内容。" });
@@ -541,8 +569,12 @@ export function ResourceDetailPage() {
 
             <section className="dash-section-divider dash-split-section">
               <div className="dash-split-aside">
-                <h2 className="dash-split-title">编辑目标网址与备注</h2>
-                <p className="dash-split-desc">变更目标网址将立即停发并重新触发安全审核，仅修改标题备注不影响分发。</p>
+                <h2 className="dash-split-title">{isUrlResource ? "编辑目标网址与备注" : "编辑标题备注"}</h2>
+                <p className="dash-split-desc">
+                  {isUrlResource
+                    ? "变更目标网址将立即停发并重新触发安全审核，仅修改标题备注不影响分发。"
+                    : "修改标题备注不影响当前线上访问与审核状态。"}
+                </p>
               </div>
               <form className="dash-split-body max-w-2xl" onSubmit={handleSaveOverview} noValidate>
                 <Field label="标题备注">
@@ -550,11 +582,13 @@ export function ResourceDetailPage() {
                     <TextInput {...props} value={titleInput} disabled={!canEdit || actionPending} onChange={(e) => setTitleInput(e.target.value)} />
                   )}
                 </Field>
-                <Field label="目标网址" required help="变更目标网址将立即停发并重新触发安全审核">
-                  {(props) => (
-                    <TextInput {...props} type="url" value={targetUrlInput} disabled={!canEdit || actionPending} onChange={(e) => setTargetUrlInput(e.target.value)} />
-                  )}
-                </Field>
+                {isUrlResource ? (
+                  <Field label="目标网址" required help="变更目标网址将立即停发并重新触发安全审核">
+                    {(props) => (
+                      <TextInput {...props} type="url" value={targetUrlInput} disabled={!canEdit || actionPending} onChange={(e) => setTargetUrlInput(e.target.value)} />
+                    )}
+                  </Field>
+                ) : null}
                 <div>
                   <Button type="submit" variant="primary" disabled={!canEdit} pending={actionPending}>
                     保存变更

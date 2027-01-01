@@ -141,6 +141,13 @@ export function TicketsQueuePage() {
   const [keyword, setKeyword] = useState("");
   const [mineOnly, setMineOnly] = useState(false);
   const [pendingApprovalOnly, setPendingApprovalOnly] = useState(false);
+  const [cursor, setCursor] = useState<string | undefined>(undefined);
+  const [cursorStack, setCursorStack] = useState<string[]>([]);
+
+  const resetPaging = () => {
+    setCursor(undefined);
+    setCursorStack([]);
+  };
 
   // 新建内部工单
   const [showCreate, setShowCreate] = useState(false);
@@ -165,6 +172,7 @@ export function TicketsQueuePage() {
       mineOnly,
       pendingApprovalOnly,
       keyword.trim(),
+      cursor ?? "",
     ],
     queryFn: () => {
       const qs = new URLSearchParams();
@@ -174,6 +182,7 @@ export function TicketsQueuePage() {
       if (mineOnly) qs.set("mine", "true");
       if (pendingApprovalOnly) qs.set("pending_approval", "true");
       if (keyword.trim()) qs.set("q", keyword.trim());
+      if (cursor) qs.set("cursor", cursor);
       qs.set("limit", "50");
       const suffix = qs.toString() ? `?${qs.toString()}` : "";
       return staffFetch<{
@@ -243,6 +252,7 @@ export function TicketsQueuePage() {
     total: 0,
   };
   const items = listQuery.data?.items ?? [];
+  const nextCursor = listQuery.data?.next_cursor ?? null;
 
   const summaryTabs = [
     { key: "", label: "全部", count: counts.total },
@@ -288,6 +298,7 @@ export function TicketsQueuePage() {
                   onClick={() => {
                     setStatusFilter(tab.key);
                     setPendingApprovalOnly(false);
+                    resetPaging();
                   }}
                   className={`lk-kpi-cell text-left transition-colors ${
                     active
@@ -315,14 +326,20 @@ export function TicketsQueuePage() {
                   aria-label="搜索工单"
                   placeholder="搜索工单号、标题或描述…"
                   value={keyword}
-                  onChange={(e) => setKeyword(e.target.value)}
+                  onChange={(e) => {
+                    setKeyword(e.target.value);
+                    resetPaging();
+                  }}
                 />
               </div>
               <div className="w-full max-w-[144px]">
                 <Select
                   aria-label="按分类筛选"
                   value={categoryFilter}
-                  onChange={(e) => setCategoryFilter(e.target.value)}
+                  onChange={(e) => {
+                    setCategoryFilter(e.target.value);
+                    resetPaging();
+                  }}
                 >
                   <option value="">全部分类</option>
                   {Object.entries(CATEGORY_ZH).map(([k, v]) => (
@@ -336,7 +353,10 @@ export function TicketsQueuePage() {
                 <Select
                   aria-label="按优先级筛选"
                   value={priorityFilter}
-                  onChange={(e) => setPriorityFilter(e.target.value)}
+                  onChange={(e) => {
+                    setPriorityFilter(e.target.value);
+                    resetPaging();
+                  }}
                 >
                   <option value="">全部优先级</option>
                   <option value="urgent">紧急</option>
@@ -349,7 +369,10 @@ export function TicketsQueuePage() {
                 <Button
                   size="sm"
                   variant={mineOnly ? "primary" : "secondary"}
-                  onClick={() => setMineOnly((v) => !v)}
+                  onClick={() => {
+                    setMineOnly((v) => !v);
+                    resetPaging();
+                  }}
                 >
                   指派给我
                 </Button>
@@ -362,6 +385,7 @@ export function TicketsQueuePage() {
                       if (next) setStatusFilter("");
                       return next;
                     });
+                    resetPaging();
                   }}
                 >
                   待审批
@@ -547,7 +571,8 @@ export function TicketsQueuePage() {
               />
             </div>
           ) : (
-            <div className="adm-table-wrap">
+            <>
+              <div className="adm-table-wrap">
               <table className="lk-table adm-table w-full border-collapse text-sm">
                 <thead>
                   <tr className="text-left text-xs text-[var(--muted)]">
@@ -610,6 +635,35 @@ export function TicketsQueuePage() {
                 </tbody>
               </table>
             </div>
+            {cursorStack.length > 0 || nextCursor ? (
+              <div className="flex items-center justify-end gap-2 border-t border-[var(--line)] px-4 py-3">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={cursorStack.length === 0}
+                  onClick={() => {
+                    const prev = cursorStack[cursorStack.length - 1];
+                    setCursorStack((s) => s.slice(0, -1));
+                    setCursor(prev || undefined);
+                  }}
+                >
+                  上一页
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={!nextCursor}
+                  onClick={() => {
+                    if (!nextCursor) return;
+                    setCursorStack((s) => [...s, cursor ?? ""]);
+                    setCursor(nextCursor);
+                  }}
+                >
+                  下一页
+                </Button>
+              </div>
+            ) : null}
+            </>
           )}
         </section>
       </div>
@@ -773,14 +827,24 @@ export function TicketDetailPage() {
 
   const handleEditSave = async (event: FormEvent) => {
     event.preventDefault();
+    const trimmedTitle = editTitle.trim();
+    const trimmedDesc = editDesc.trim();
+    if (trimmedTitle.length < 2 || trimmedTitle.length > 120) {
+      setFeedback({ tone: "warn", text: "工单标题长度须在 2–120 个字符之间。" });
+      return;
+    }
+    if (trimmedDesc.length < 5 || trimmedDesc.length > 4000) {
+      setFeedback({ tone: "warn", text: "工单描述长度须在 5–4000 个字符之间。" });
+      return;
+    }
     setEditBusy(true);
     setFeedback(null);
     try {
       await staffFetch(`/api/v1/staff/tickets/${encodeURIComponent(id)}`, {
         method: "PATCH",
         body: JSON.stringify({
-          title: editTitle.trim(),
-          description: editDesc.trim(),
+          title: trimmedTitle,
+          description: trimmedDesc,
           category: editCategory,
           priority: editPriority,
           status: editStatus,
@@ -891,10 +955,11 @@ export function TicketDetailPage() {
                   <h2 className="text-sm font-semibold text-[var(--fg)]">超级管理员编辑工单</h2>
                   <form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={handleEditSave}>
                     <div className="sm:col-span-2">
-                      <Field label="标题" required>
+                      <Field label="标题（2–120 字）" required>
                         {(props) => (
                           <TextInput
                             {...props}
+                            maxLength={120}
                             value={editTitle}
                             onChange={(e) => setEditTitle(e.target.value)}
                           />
@@ -946,11 +1011,12 @@ export function TicketDetailPage() {
                       )}
                     </Field>
                     <div className="sm:col-span-2">
-                      <Field label="描述">
+                      <Field label="描述（5–4000 字）" required>
                         {(props) => (
                           <TextArea
                             {...props}
                             rows={3}
+                            maxLength={4000}
                             value={editDesc}
                             onChange={(e) => setEditDesc(e.target.value)}
                           />
@@ -1261,7 +1327,11 @@ export function TicketDetailPage() {
                     <Button
                       size="sm"
                       variant={ticket.status === "pending_approval" ? "primary" : "secondary"}
-                      disabled={actionBusy || (isSelfSubmitted && !isSuperAdmin)}
+                      disabled={
+                        actionBusy ||
+                        ticket.status !== "pending_approval" ||
+                        (isSelfSubmitted && !isSuperAdmin)
+                      }
                       onClick={() => void handleTransition("approve")}
                     >
                       审批通过
@@ -1274,7 +1344,11 @@ export function TicketDetailPage() {
                           ? "text-[var(--tone-red-fg)] hover:text-[var(--tone-red-fg)]"
                           : undefined
                       }
-                      disabled={actionBusy || (isSelfSubmitted && !isSuperAdmin)}
+                      disabled={
+                        actionBusy ||
+                        ticket.status !== "pending_approval" ||
+                        (isSelfSubmitted && !isSuperAdmin)
+                      }
                       onClick={() => void handleTransition("reject")}
                     >
                       驳回审批

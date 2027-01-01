@@ -14,6 +14,7 @@ import (
 	"github.com/linketic/linketic/internal/messaging"
 	"github.com/linketic/linketic/internal/platform/audit"
 	"github.com/linketic/linketic/internal/platform/crypto"
+	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/tx"
 	"github.com/linketic/linketic/internal/resources"
 )
@@ -73,12 +74,12 @@ type Queryer interface {
 func CheckCloseBlockers(ctx context.Context, q Queryer, userID uuid.UUID) ([]string, error) {
 	var blockers []string
 
-	// (a) 活跃团队 Owner
+	// (a) 活跃、封禁或只读状态团队 Owner 严禁注销（已通过关闭校验进入 closing 或已 closed 的团队除外）
 	var cnt int
 	if err := q.QueryRow(ctx, `
 		SELECT COUNT(*) FROM members m
 		JOIN workspaces w ON w.id = m.workspace_id
-		WHERE m.user_id = $1 AND m.role = 'owner' AND w.personal_for IS NULL AND w.state = 'active'
+		WHERE m.user_id = $1 AND m.role = 'owner' AND w.personal_for IS NULL AND w.state NOT IN ('closing', 'closed')
 	`, userID).Scan(&cnt); err != nil {
 		return nil, err
 	}
@@ -164,6 +165,16 @@ func ClosePersonalWorkspaceAndAssets(ctx context.Context, pgtx pgx.Tx, userID uu
 	if _, err := pgtx.Exec(ctx, `UPDATE api_keys SET revoked_at = now() WHERE created_by = $1 AND revoked_at IS NULL`, userID); err != nil {
 		return res, err
 	}
+	// 移除该用户在其他非个人空间的成员关系（前面已校验不担任任何非 closed 团队 Owner）
+	if _, err := pgtx.Exec(ctx, `
+		DELETE FROM members m
+		USING workspaces w
+		WHERE m.workspace_id = w.id
+		  AND m.user_id = $1
+		  AND w.personal_for IS NULL
+	`, userID); err != nil {
+		return res, err
+	}
 
 	var personalWSID uuid.UUID
 	err := pgtx.QueryRow(ctx, `SELECT id FROM workspaces WHERE personal_for = $1 FOR UPDATE`, userID).Scan(&personalWSID)
@@ -241,19 +252,25 @@ func ClosePersonalWorkspaceAndAssets(ctx context.Context, pgtx pgx.Tx, userID uu
 		res.WakeResourceIDs = append(res.WakeResourceIDs, it.id)
 	}
 
-	// 失效个人空间下全部未释放域名（绝不物理删除）
+	// 失效个人空间下全部未释放域名（绝不物理删除）；非平台域同步置 detaching 并入队 domain.detach
 	dRows, err := pgtx.Query(ctx, `
-		SELECT id, version FROM domains
+		SELECT id, version, state, provider FROM domains
 		WHERE workspace_id = $1 AND state <> 'released'
 		FOR UPDATE
 	`, personalWSID)
 	if err != nil {
 		return res, err
 	}
-	var domList []verItem
+	type domItem struct {
+		id       uuid.UUID
+		ver      int64
+		state    string
+		provider string
+	}
+	var domList []domItem
 	for dRows.Next() {
-		var it verItem
-		if sErr := dRows.Scan(&it.id, &it.ver); sErr != nil {
+		var it domItem
+		if sErr := dRows.Scan(&it.id, &it.ver, &it.state, &it.provider); sErr != nil {
 			dRows.Close()
 			return res, sErr
 		}
@@ -265,8 +282,28 @@ func ClosePersonalWorkspaceAndAssets(ctx context.Context, pgtx pgx.Tx, userID uu
 	}
 	for _, it := range domList {
 		newVer := it.ver + 1
-		if _, err := pgtx.Exec(ctx, `UPDATE domains SET version = $2 WHERE id = $1`, it.id, newVer); err != nil {
-			return res, err
+		if it.provider != "platform" && it.state != "detaching" {
+			if _, err := pgtx.Exec(ctx, `UPDATE domains SET state = 'detaching', version = $2 WHERE id = $1`, it.id, newVer); err != nil {
+				return res, err
+			}
+			if _, err := outbox.Enqueue(ctx, pgtx, outbox.Event{
+				WorkspaceID: &personalWSID,
+				Topic:       "domain.detach",
+				BusinessKey: "privacy_close_domain_detach:" + it.id.String(),
+				Payload: map[string]any{
+					"job_id":       "",
+					"domain_id":    it.id.String(),
+					"workspace_id": personalWSID.String(),
+					"actor_id":     userID.String(),
+					"request_id":   "privacy_close:" + userID.String(),
+				},
+			}); err != nil {
+				return res, err
+			}
+		} else {
+			if _, err := pgtx.Exec(ctx, `UPDATE domains SET version = $2 WHERE id = $1`, it.id, newVer); err != nil {
+				return res, err
+			}
 		}
 		if _, err := pgtx.Exec(ctx, `
 			INSERT INTO edge_changes (entity, entity_id, version, effect)

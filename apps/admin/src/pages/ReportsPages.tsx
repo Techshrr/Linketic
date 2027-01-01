@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
 import {
@@ -20,6 +20,14 @@ import { MetaNote } from "../components/MetaNote";
 import { useStaffAuth } from "../lib/staffAuth";
 import { StaffApiError, staffFetch } from "../lib/staffClient";
 
+export interface StaffReportActionItem {
+  id: string;
+  action: string;
+  reason: string;
+  actor_id?: string | null;
+  created_at: string;
+}
+
 export interface StaffReportRow {
   id: string;
   category: string;
@@ -27,7 +35,18 @@ export interface StaffReportRow {
   summary: string;
   created_at: string;
   subject_id?: string;
+  actions?: StaffReportActionItem[];
 }
+
+const ACTION_ZH: Record<string, string> = {
+  assign: "分派核查",
+  request_info: "要求补材料",
+  suspend: "限制 / 暂停分发",
+  reject: "驳回举报",
+  approve: "复核通过",
+  restore: "解除限制",
+  resolve: "结案办结",
+};
 
 const CATEGORY_ZH: Record<string, string> = {
   phishing: "钓鱼欺诈",
@@ -42,6 +61,8 @@ const STATE_META: Record<string, { label: string; tone: "neutral" | "brand" | "o
   received: { label: "待分派", tone: "warn" },
   triaged: { label: "已分派", tone: "brand" },
   investigating: { label: "核查中", tone: "brand" },
+  needs_info: { label: "待补材料", tone: "warn" },
+  approved: { label: "已核准", tone: "ok" },
   restricted: { label: "已限制", tone: "danger" },
   dismissed: { label: "已驳回", tone: "neutral" },
   appealed: { label: "申诉中", tone: "warn" },
@@ -68,14 +89,30 @@ export function ReportsQueuePage() {
   const { staff, role } = useStaffAuth();
   const [stateFilter, setStateFilter] = useState("");
   const [keyword, setKeyword] = useState("");
+  const [debouncedKeyword, setDebouncedKeyword] = useState("");
   const [cursor, setCursor] = useState<string | undefined>(undefined);
   const [cursorStack, setCursorStack] = useState<string[]>([]);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const next = keyword.trim();
+      setDebouncedKeyword((prev) => {
+        if (prev !== next) {
+          setCursor(undefined);
+          setCursorStack([]);
+        }
+        return next;
+      });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [keyword]);
+
   const query = useQuery({
-    queryKey: ["staff", role ?? "anon", "reports", stateFilter, cursor ?? ""],
+    queryKey: ["staff", role ?? "anon", "reports", stateFilter, debouncedKeyword, cursor ?? ""],
     queryFn: () => {
       const qs = new URLSearchParams();
       if (stateFilter) qs.set("state", stateFilter);
+      if (debouncedKeyword) qs.set("q", debouncedKeyword);
       if (cursor) qs.set("cursor", cursor);
       const suffix = qs.toString() ? `?${qs.toString()}` : "";
       return staffFetch<{ items: StaffReportRow[]; next_cursor: string | null }>(
@@ -147,9 +184,12 @@ export function ReportsQueuePage() {
                   <option value="received">待分派</option>
                   <option value="triaged">已分派</option>
                   <option value="investigating">核查中</option>
+                  <option value="needs_info">待补材料</option>
+                  <option value="approved">已核准</option>
                   <option value="restricted">已限制</option>
                   <option value="dismissed">已驳回</option>
                   <option value="restored">已恢复</option>
+                  <option value="closed">已结案</option>
                 </Select>
               </div>
             </div>
@@ -425,6 +465,70 @@ export function ReportDetailPage() {
                   </dd>
                 </div>
               </dl>
+
+              <section className="space-y-2.5 border-t border-[var(--line)] pt-4" aria-label="历史处置记录">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-[var(--fg)]">
+                    历史处置记录（{row.actions?.length ?? 0}）
+                  </h3>
+                  {!isSuperAdmin ? (
+                    <span className="text-xs text-[var(--muted)]">
+                      点选记录可填入双人复核原决策编号
+                    </span>
+                  ) : null}
+                </div>
+                {!row.actions || row.actions.length === 0 ? (
+                  <p className="text-xs text-[var(--muted)]">暂无历史处置动作记录。</p>
+                ) : (
+                  <ol className="divide-y divide-[var(--line)] border-y border-[var(--line)]">
+                    {row.actions.map((act) => {
+                      const selectedForReview = !isSuperAdmin && reviewOf === act.id;
+                      const canPickForReview =
+                        !isSuperAdmin && (act.action === "suspend" || act.action === "reject");
+                      return (
+                        <li
+                          key={act.id}
+                          className={`space-y-1 py-3 text-xs ${selectedForReview ? "adm-row-selected px-2" : ""}`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <StatusBadge
+                                tone={
+                                  act.action === "suspend" || act.action === "reject"
+                                    ? "danger"
+                                    : act.action === "restore" || act.action === "approve"
+                                      ? "ok"
+                                      : "neutral"
+                                }
+                                label={ACTION_ZH[act.action] ?? act.action}
+                                dot={false}
+                              />
+                              <span className="lk-tabular text-[var(--muted)]">
+                                {formatTime(act.created_at)}
+                              </span>
+                            </div>
+                            {canPickForReview ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant={selectedForReview ? "primary" : "secondary"}
+                                onClick={() => setReviewOf(act.id)}
+                              >
+                                {selectedForReview ? "已选为原决策" : "选为复核依据"}
+                              </Button>
+                            ) : null}
+                          </div>
+                          <p className="text-[var(--fg)]">{act.reason || "—"}</p>
+                          <p className="lk-mono text-[11px] text-[var(--muted)]">
+                            ID：{act.id}
+                            {act.actor_id ? ` · 操作人：${act.actor_id}` : ""}
+                          </p>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                )}
+              </section>
             </div>
 
             <aside className="adm-detail-pane">

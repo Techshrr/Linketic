@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import {
   Alert,
   Button,
@@ -41,7 +41,7 @@ import {
 import { useAuth } from "../lib/auth";
 import { buildScopePrefix, useScope } from "../lib/scope";
 import { formatDateTime, formatRoleLabel } from "../lib/resourceStatus";
-import { formatJobStateZh, formatRegionZh } from "../lib/meta";
+import { formatJobStateZh, formatRegionZh, isValidEmail } from "../lib/meta";
 import { formatAuditActorLabel, formatAuditEventLabel } from "../lib/auditLabels";
 
 export function MembersPage() {
@@ -60,6 +60,13 @@ export function MembersPage() {
   useEffect(() => {
     setWorkspaceScope({ workspaceId: wid ?? null, workspaceSlug: slug });
   }, [wid, slug, setWorkspaceScope]);
+
+  useEffect(() => {
+    setInviteEmail("");
+    setInviteRole("member");
+    setRemoveTarget(null);
+    setMsg(null);
+  }, [wid, setMsg]);
 
   const membersQuery = useQuery({
     queryKey: [...buildScopePrefix({ ...scope, workspaceId: wid ?? null }), "members"],
@@ -119,7 +126,7 @@ export function MembersPage() {
       setMsg({ tone: "warn", text: "请输入要邀请的成员电子邮箱。" });
       return;
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed)) {
+    if (!isValidEmail(trimmed)) {
       setMsg({ tone: "warn", text: "请输入有效的电子邮箱格式，例如 colleague@example.com。" });
       return;
     }
@@ -274,7 +281,7 @@ export function MembersPage() {
                         {formatDateTime(m.joined_at)}
                       </td>
                       <td className="whitespace-nowrap text-right">
-                        {canManage && m.role !== "owner" ? (
+                        {canManage && m.role !== "owner" && !(currentWs.role === "admin" && m.role === "admin") ? (
                           <div className="inline-flex items-center gap-2">
                             <div className="w-28">
                               <Select
@@ -300,7 +307,11 @@ export function MembersPage() {
                           </div>
                         ) : (
                           <span className="text-xs text-[var(--muted)]">
-                            {m.role === "owner" ? "所有者不可直接移除" : "—"}
+                            {m.role === "owner"
+                              ? "所有者不可直接移除"
+                              : currentWs.role === "admin" && m.role === "admin"
+                                ? "同级管理员（仅所有者可调整）"
+                                : "—"}
                           </span>
                         )}
                       </td>
@@ -421,15 +432,17 @@ export function AcceptInvitePage() {
   const search = useSearch({ from: "/invitations/accept" }) as { token?: string };
   const [token] = useState(() => search.token?.trim() ?? "");
   const navigate = useNavigate();
-  const { refreshAuth } = useAuth();
+  const { user, loading, refreshAuth } = useAuth();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // 仅在用户已登录后才清除 URL 中的 token，避免未登录刷新或前往登录后回跳丢失令牌
   useEffect(() => {
+    if (!user || loading) return;
     if (token && window.location.search.includes("token=")) {
       window.history.replaceState({}, document.title, window.location.pathname);
     }
-  }, [token]);
+  }, [token, user, loading]);
 
   const handleAccept = async () => {
     if (!token) {
@@ -449,6 +462,10 @@ export function AcceptInvitePage() {
     }
   };
 
+  const loginNext = token
+    ? `/invitations/accept?token=${encodeURIComponent(token)}`
+    : "/invitations/accept";
+
   return (
     <DashboardShell title="接受团队邀请" subtitle="请确认受邀邮箱与当前登录账号一致">
       <div className="dash-split-stack max-w-3xl">
@@ -461,20 +478,39 @@ export function AcceptInvitePage() {
           </div>
           <div className="dash-split-body">
             {error ? <Alert tone="danger">{error}</Alert> : null}
-            <p className="text-sm leading-relaxed text-[var(--muted)]">
-              请确认您当前登录的邮箱与受邀邮箱一致，点击下方按钮即可加入该团队空间。
-            </p>
-            <div>
-              <Button
-                variant="primary"
-                disabled={!token}
-                pending={pending}
-                loadingLabel="加入中…"
-                onClick={() => void handleAccept()}
-              >
-                确认加入团队空间
-              </Button>
-            </div>
+            {!loading && !user ? (
+              <>
+                <Alert tone="info" title="请先登录后接受邀请">
+                  系统已保留您的邀请链接，完成登录后将自动返回本页继续加入团队空间。
+                </Alert>
+                <div>
+                  <Link
+                    to="/login"
+                    search={{ next: loginNext } as never}
+                    className="lk-btn lk-btn-primary no-underline"
+                  >
+                    前往登录并继续
+                  </Link>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="text-sm leading-relaxed text-[var(--muted)]">
+                  请确认您当前登录的邮箱与受邀邮箱一致，点击下方按钮即可加入该团队空间。
+                </p>
+                <div>
+                  <Button
+                    variant="primary"
+                    disabled={loading || !token}
+                    pending={pending}
+                    loadingLabel="加入中…"
+                    onClick={() => void handleAccept()}
+                  >
+                    确认加入团队空间
+                  </Button>
+                </div>
+              </>
+            )}
           </div>
         </section>
       </div>
@@ -484,7 +520,7 @@ export function AcceptInvitePage() {
 
 export function AuditPage() {
   const { slug } = useParams({ from: "/w/$slug/audit" });
-  const { user, workspaces } = useAuth();
+  const { user, workspaces, loading: authLoading } = useAuth();
   const { scope, setWorkspaceScope } = useScope();
   const currentWs = useMemo(() => workspaces.find((w) => w.slug === slug) ?? null, [workspaces, slug]);
   const wid = currentWs?.id;
@@ -495,6 +531,13 @@ export function AuditPage() {
   useEffect(() => {
     setWorkspaceScope({ workspaceId: wid ?? null, workspaceSlug: slug });
   }, [wid, slug, setWorkspaceScope]);
+
+  // 切空间时重置分页游标与关键词筛选
+  useEffect(() => {
+    setCursor(undefined);
+    setStack([]);
+    setKeyword("");
+  }, [wid]);
 
   const auditQuery = useQuery({
     queryKey: [...buildScopePrefix({ ...scope, workspaceId: wid ?? null }), "audit", cursor ?? ""],
@@ -517,6 +560,15 @@ export function AuditPage() {
       );
     });
   }, [items, keyword]);
+
+  if (authLoading) {
+    return (
+      <DashboardShell title="操作审计">
+        <SubtabsSkeleton count={2} className="mb-5" />
+        <TableSkeleton rows={6} cols={4} />
+      </DashboardShell>
+    );
+  }
 
   if (!user || !currentWs) {
     return (
@@ -682,6 +734,7 @@ export function AuditPage() {
 export function WorkspaceSettingsPage() {
   const { slug } = useParams({ from: "/w/$slug/settings" });
   const { user, workspaces, loading, refreshAuth } = useAuth();
+  const { setWorkspaceScope } = useScope();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const currentWs = useMemo(() => workspaces.find((w) => w.slug === slug) ?? null, [workspaces, slug]);
@@ -698,6 +751,10 @@ export function WorkspaceSettingsPage() {
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<(() => Promise<void>) | null>(null);
 
+  useEffect(() => {
+    setWorkspaceScope({ workspaceId: wid ?? null, workspaceSlug: slug });
+  }, [wid, slug, setWorkspaceScope]);
+
   const membersQuery = useQuery({
     queryKey: ["account", user?.id ?? "anon", "settings-members", wid ?? ""],
     queryFn: ({ signal }) => listMembers(wid as string, signal),
@@ -708,6 +765,19 @@ export function WorkspaceSettingsPage() {
     if (!currentWs) return;
     setWsNameEdit(currentWs.name);
   }, [currentWs?.id, currentWs?.name]);
+
+  // 切空间时彻底重置全部表单草稿与确认状态
+  useEffect(() => {
+    setNewTeamName("");
+    setNewTeamSlug("");
+    setTransferUserId("");
+    setTransferToken("");
+    setConfirmText("");
+    setCloseOpen(false);
+    setStepUpOpen(false);
+    setPendingAction(null);
+    setMsg(null);
+  }, [wid, setMsg]);
 
   const runWithStepUp = async (fn: () => Promise<void>) => {
     setMsg(null);
@@ -747,6 +817,13 @@ export function WorkspaceSettingsPage() {
   const canEditBasics = currentWs.role === "owner" || currentWs.role === "admin";
   const members = membersQuery.data ?? [];
   const transferCandidates = members.filter((m) => m.role !== "owner");
+  const isPersonalWorkspace =
+    typeof currentWs.is_personal === "boolean" ? currentWs.is_personal : members.length <= 1;
+  const canCloseWorkspace =
+    currentWs.role === "owner" &&
+    (typeof currentWs.is_personal === "boolean"
+      ? !currentWs.is_personal
+      : currentWs.tier !== "free" || members.length > 1);
 
   return (
     <DashboardShell title="空间设置" subtitle={currentWs.name}>
@@ -858,13 +935,18 @@ export function WorkspaceSettingsPage() {
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() =>
+                  disabled={!newTeamName.trim() || !newTeamSlug.trim()}
+                  onClick={() => {
+                    if (!newTeamName.trim() || !newTeamSlug.trim()) {
+                      setMsg({ tone: "warn", text: "请填写团队名称和空间路径标识。" });
+                      return;
+                    }
                     void runWithStepUp(async () => {
                       const ws = await createWorkspace(newTeamName.trim(), newTeamSlug.trim());
                       await refreshAuth();
                       await navigate({ to: "/w/$slug/resources", params: { slug: ws.slug } });
-                    })
-                  }
+                    });
+                  }}
                 >
                   创建团队空间
                 </Button>
@@ -872,7 +954,7 @@ export function WorkspaceSettingsPage() {
             </div>
           </section>
 
-          {currentWs.role === "owner" && members.length <= 1 ? (
+          {currentWs.role === "owner" && isPersonalWorkspace ? (
             <section className="dash-split-section">
               <div className="dash-split-aside">
                 <h2 className="dash-split-title">个人空间转为团队</h2>
@@ -932,13 +1014,18 @@ export function WorkspaceSettingsPage() {
                   <Button
                     variant="secondary"
                     size="sm"
-                    onClick={() =>
+                    disabled={!transferUserId.trim()}
+                    onClick={() => {
+                      if (!transferUserId.trim()) {
+                        setMsg({ tone: "warn", text: "请先选择要接收所有权的空间成员。" });
+                        return;
+                      }
                       void runWithStepUp(async () => {
                         await transferOwnership(wid, transferUserId.trim());
                         setTransferUserId("");
                         setMsg({ tone: "ok", text: "已发送所有权移交确认邮件。" });
-                      })
-                    }
+                      });
+                    }}
                   >
                     发起移交
                   </Button>
@@ -987,7 +1074,7 @@ export function WorkspaceSettingsPage() {
             </div>
           </section>
 
-          {currentWs.role === "owner" && (currentWs.tier !== "free" || members.length > 1) ? (
+          {canCloseWorkspace ? (
             <section className="dash-split-section">
               <div className="dash-split-aside">
                 <h2 className="dash-split-title text-[var(--tone-red-fg)]">危险操作：关闭团队空间</h2>

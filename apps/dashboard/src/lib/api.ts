@@ -10,8 +10,12 @@ import { LEGAL_FETCH_TIMEOUT_MS, LegalPolicyError, parseLegalPolicies } from "./
 export type BootstrapData = components["schemas"]["Bootstrap"];
 export type PolicyItem = components["schemas"]["Policy"];
 export type LoginResult = components["schemas"]["LoginResult"];
-export type UserData = components["schemas"]["User"];
-export type WorkspaceItem = components["schemas"]["Workspace"];
+export type UserData = components["schemas"]["User"] & {
+  step_up_methods?: string[];
+};
+export type WorkspaceItem = components["schemas"]["Workspace"] & {
+  is_personal?: boolean;
+};
 export type DomainItem = components["schemas"]["Domain"];
 export type ResourceItem = components["schemas"]["Resource"];
 export type ResourceDetail = components["schemas"]["Detail"];
@@ -473,6 +477,7 @@ export async function createUrlResource(
     target_url: string;
     slug?: string;
     title?: string;
+    routing_rules?: components["schemas"]["Routing"];
   },
   idempotencyKey: string,
 ): Promise<ResourceWithETag> {
@@ -483,6 +488,7 @@ export async function createUrlResource(
     target_url: input.target_url,
     ...(input.slug ? { slug: input.slug } : {}),
     ...(input.title ? { title: input.title } : {}),
+    ...(input.routing_rules ? { routing_rules: input.routing_rules } : {}),
   };
   const { data, error, response } = await apiClient.POST("/workspaces/{wid}/resources", {
     params: {
@@ -571,12 +577,13 @@ export interface CustomerTicketListResponse {
 }
 
 export async function listCustomerTickets(
-  params?: { status?: string; category?: string; limit?: number },
+  params?: { status?: string; category?: string; cursor?: string; limit?: number },
   signal?: AbortSignal,
 ): Promise<CustomerTicketListResponse> {
   const qs = new URLSearchParams();
   if (params?.status) qs.set("status", params.status);
   if (params?.category) qs.set("category", params.category);
+  if (params?.cursor) qs.set("cursor", params.cursor);
   if (params?.limit) qs.set("limit", String(params.limit));
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   const res = await fetch(`/api/v1/tickets${suffix}`, {

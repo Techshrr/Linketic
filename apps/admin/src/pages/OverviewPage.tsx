@@ -11,8 +11,9 @@ import {
 } from "@linketic/ui";
 import { AdminShell } from "../components/AdminShell";
 import { formatActorKind, formatAuditEvent, formatObjectKind } from "../lib/auditLabels";
-import { useStaffAuth } from "../lib/staffAuth";
+import { useStaffAuth, type StaffRole } from "../lib/staffAuth";
 import { staffFetch } from "../lib/staffClient";
+import { canAccessRoles } from "../lib/staffRbac";
 
 interface OverviewResponse {
   kpis: {
@@ -29,6 +30,8 @@ interface OverviewResponse {
     appeals_pending: number;
     invoices_paid_count: number;
     invoices_paid_minor: number;
+    invoices_paid_cny_minor?: number;
+    invoices_paid_usd_minor?: number;
     mail_sent_24h: number;
     mail_failed_24h: number;
     flags_enabled: number;
@@ -166,8 +169,31 @@ interface KpiCellDef {
     | "/reports"
     | "/invoices"
     | "/mail";
+  allowedRoles?: readonly StaffRole[];
   icon: IconName;
   tone: ChipTone;
+}
+
+function formatMoney(minor: number | null | undefined, currency: "CNY" | "USD" = "CNY"): string {
+  const sym = currency === "USD" ? "$" : "¥";
+  return `${sym}${(numVal(minor) / 100).toLocaleString("zh-CN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function formatPaidRevenueSub(kpis: OverviewResponse["kpis"]): string {
+  const hasCny = typeof kpis.invoices_paid_cny_minor === "number";
+  const hasUsd = typeof kpis.invoices_paid_usd_minor === "number";
+  if (hasCny || hasUsd) {
+    const cny = numVal(kpis.invoices_paid_cny_minor);
+    const usd = numVal(kpis.invoices_paid_usd_minor);
+    const parts: string[] = [];
+    if (cny !== 0 || usd === 0) parts.push(formatMoney(cny, "CNY"));
+    if (usd !== 0) parts.push(formatMoney(usd, "USD"));
+    return `净实付 ${parts.join(" · ")}`;
+  }
+  return `累计 ${formatMoney(kpis.invoices_paid_minor, "CNY")}`;
 }
 
 function formatTime(iso: string | undefined): string {
@@ -189,13 +215,6 @@ function numVal(v: number | null | undefined): number {
 
 function fmtInt(v: number | null | undefined): string {
   return numVal(v).toLocaleString("zh-CN");
-}
-
-function formatMoney(minor: number | null | undefined): string {
-  return `¥${(numVal(minor) / 100).toLocaleString("zh-CN", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
 }
 
 interface SystemHealthResponse {
@@ -247,8 +266,10 @@ function resolveHealthTone(
 
 export function OverviewPage() {
   const { staff, role } = useStaffAuth();
-  const canViewHealth =
-    role === "super_admin" || role === "ops" || role === "security";
+  const canViewHealth = canAccessRoles(role, ["ops", "security"]);
+  const canViewAudit = canAccessRoles(role, ["security"]);
+  const canViewGeneralSettings = canAccessRoles(role, ["security"]);
+  const canViewSeoSettings = canAccessRoles(role, ["ops", "security"]);
   const displayName = staff
     ? staff.label || staff.display_name || staff.email || "授权员工"
     : "授权员工";
@@ -284,6 +305,7 @@ export function OverviewPage() {
           value: fmtInt(kpis.users_total),
           sub: `活跃 ${fmtInt(kpis.users_active)}`,
           to: "/users",
+          allowedRoles: ["support", "security"],
           icon: "team",
           tone: "blue",
         },
@@ -292,6 +314,7 @@ export function OverviewPage() {
           value: fmtInt(kpis.workspaces_total),
           sub: `启用功能开关 ${fmtInt(kpis.flags_enabled)} 项`,
           to: "/workspaces",
+          allowedRoles: ["support", "security", "finance"],
           icon: "bio",
           tone: "purple",
         },
@@ -300,6 +323,7 @@ export function OverviewPage() {
           value: fmtInt(kpis.resources_total),
           sub: `正常分发 ${fmtInt(kpis.resources_active)}`,
           to: "/resources",
+          allowedRoles: ["review", "security"],
           icon: "url",
           tone: "green",
         },
@@ -308,6 +332,7 @@ export function OverviewPage() {
           value: fmtInt(kpis.domains_custom),
           sub: `已激活 ${fmtInt(kpis.domains_active)}`,
           to: "/domains",
+          allowedRoles: ["ops"],
           icon: "domain",
           tone: "blue",
         },
@@ -329,14 +354,16 @@ export function OverviewPage() {
           value: fmtInt(kpis.reports_pending),
           sub: `待审申诉 ${fmtInt(kpis.appeals_pending)}`,
           to: "/reports",
+          allowedRoles: ["review", "security"],
           icon: "review",
           tone: numVal(kpis.reports_pending) > 0 ? "red" : "green",
         },
         {
           label: "已付账单",
           value: fmtInt(kpis.invoices_paid_count),
-          sub: `累计 ${formatMoney(kpis.invoices_paid_minor)}`,
+          sub: formatPaidRevenueSub(kpis),
           to: "/invoices",
+          allowedRoles: ["finance"],
           icon: "billing",
           tone: "purple",
         },
@@ -345,6 +372,7 @@ export function OverviewPage() {
           value: fmtInt(kpis.mail_sent_24h),
           sub: `失败 ${fmtInt(kpis.mail_failed_24h)}`,
           to: "/mail",
+          allowedRoles: ["support"],
           icon: "notification",
           tone: numVal(kpis.mail_failed_24h) > 0 ? "amber" : "blue",
         },
@@ -355,6 +383,7 @@ export function OverviewPage() {
     label: string;
     value: string;
     dotTone: "ok" | "warn" | "danger" | "brand" | "purple";
+    allowedRoles?: readonly StaffRole[];
     to:
       | "/settings/general"
       | "/settings/seo"
@@ -371,18 +400,21 @@ export function OverviewPage() {
           label: "注册",
           value: summary.allow_registration ? "开放" : "暂停",
           dotTone: summary.allow_registration ? "ok" : "warn",
+          allowedRoles: ["security"],
           to: "/settings/general",
         },
         {
           label: "收录",
           value: summary.allow_indexing === false ? "禁止" : "允许",
           dotTone: summary.allow_indexing === false ? "warn" : "ok",
+          allowedRoles: ["ops", "security"],
           to: "/settings/seo",
         },
         {
           label: "域名",
           value: formatModeLabel(DOMAIN_MODE_ZH, summary.domain_mode),
           dotTone: summary.domain_mode === "fixture" ? "warn" : "brand",
+          allowedRoles: ["ops"],
           to: "/settings/domains",
         },
         {
@@ -392,30 +424,35 @@ export function OverviewPage() {
             summary.threat_mode === "disabled" || summary.threat_mode === "off" || summary.threat_mode === "none"
               ? "warn"
               : "ok",
+          allowedRoles: ["security"],
           to: "/settings/security",
         },
         {
           label: "校验",
           value: formatModeLabel(CAPTCHA_ZH, summary.captcha_provider),
           dotTone: summary.captcha_provider === "none" ? "warn" : "ok",
+          allowedRoles: ["security"],
           to: "/settings/captcha",
         },
         {
           label: "邮件",
           value: formatModeLabel(MAIL_MODE_ZH, summary.mail_mode),
           dotTone: summary.mail_mode === "disabled" ? "warn" : "brand",
+          allowedRoles: ["ops"],
           to: "/settings/mail",
         },
         {
           label: "计费",
           value: formatModeLabel(BILLING_MODE_ZH, summary.billing_mode),
           dotTone: summary.billing_mode === "disabled" ? "purple" : "brand",
+          allowedRoles: ["finance"],
           to: "/settings/payments",
         },
         {
           label: "法律",
           value: `${fmtInt(summary.legal_published_count)}/9`,
           dotTone: numVal(summary.legal_published_count) >= 9 ? "ok" : "warn",
+          allowedRoles: ["security"],
           to: "/settings/legal",
         },
       ]
@@ -423,24 +460,31 @@ export function OverviewPage() {
 
   const renderKpiRow = (cells: KpiCellDef[], label: string) => (
     <div className="lk-kpi-strip" aria-label={label}>
-      {cells.map((cell) => (
-        <Link
-          key={cell.label}
-          to={cell.to}
-          className="lk-kpi-cell no-underline"
-        >
-          <div className="lk-kpi-head">
-            <span className="text-xs font-medium text-[var(--muted)]">{cell.label}</span>
-            <span className="text-[var(--muted)]" aria-hidden="true">
-              <Icon name={cell.icon} size="inline" />
-            </span>
+      {cells.map((cell) => {
+        const inner = (
+          <>
+            <div className="lk-kpi-head">
+              <span className="text-xs font-medium text-[var(--muted)]">{cell.label}</span>
+              <span className="text-[var(--muted)]" aria-hidden="true">
+                <Icon name={cell.icon} size="inline" />
+              </span>
+            </div>
+            <div className="lk-tabular text-[26px] font-semibold leading-tight tracking-tight text-[var(--fg)]">
+              {cell.value}
+            </div>
+            <div className="lk-tabular text-xs text-[var(--muted)]">{cell.sub}</div>
+          </>
+        );
+        return canAccessRoles(role, cell.allowedRoles) ? (
+          <Link key={cell.label} to={cell.to} className="lk-kpi-cell no-underline">
+            {inner}
+          </Link>
+        ) : (
+          <div key={cell.label} className="lk-kpi-cell">
+            {inner}
           </div>
-          <div className="lk-tabular text-[26px] font-semibold leading-tight tracking-tight text-[var(--fg)]">
-            {cell.value}
-          </div>
-          <div className="lk-tabular text-xs text-[var(--muted)]">{cell.sub}</div>
-        </Link>
-      ))}
+        );
+      })}
     </div>
   );
 
@@ -454,27 +498,35 @@ export function OverviewPage() {
               <div className="flex flex-wrap items-center gap-2.5">
                 <h2 className="lk-h2 truncate">欢迎回来，{displayName}</h2>
                 {summary?.maintenance_mode ? (
-                  <Link to="/settings/general" className="no-underline">
+                  canViewGeneralSettings ? (
+                    <Link to="/settings/general" className="no-underline">
+                      <StatusBadge tone="danger" label="站点维护模式已开启" />
+                    </Link>
+                  ) : (
                     <StatusBadge tone="danger" label="站点维护模式已开启" />
-                  </Link>
+                  )
                 ) : null}
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-2">
-              <Link
-                to="/settings/general"
-                className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
-              >
-                <Icon name="settings" size="inline" />
-                <span>品牌设置</span>
-              </Link>
-              <Link
-                to="/settings/seo"
-                className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
-              >
-                <Icon name="stats" size="inline" />
-                <span>SEO 与 GEO</span>
-              </Link>
+              {canViewGeneralSettings ? (
+                <Link
+                  to="/settings/general"
+                  className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
+                >
+                  <Icon name="settings" size="inline" />
+                  <span>品牌设置</span>
+                </Link>
+              ) : null}
+              {canViewSeoSettings ? (
+                <Link
+                  to="/settings/seo"
+                  className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
+                >
+                  <Icon name="stats" size="inline" />
+                  <span>SEO 与 GEO</span>
+                </Link>
+              ) : null}
               <Link
                 to="/tickets"
                 className="lk-btn lk-btn-primary lk-btn-sm no-underline"
@@ -495,21 +547,32 @@ export function OverviewPage() {
             </div>
           ) : statusItems.length > 0 ? (
             <div className="lk-runtime-bar" aria-label="系统运行状态摘要">
-              {statusItems.map((item) => (
-                <Link
-                  key={item.label}
-                  to={item.to}
-                  className="lk-runtime-item adm-row-hover no-underline"
-                >
-                  <span
-                    className="lk-runtime-dot"
-                    data-tone={item.dotTone}
-                    aria-hidden="true"
-                  />
-                  <span className="lk-runtime-label">{item.label}</span>
-                  <span className="lk-runtime-value">{item.value}</span>
-                </Link>
-              ))}
+              {statusItems.map((item) => {
+                const content = (
+                  <>
+                    <span
+                      className="lk-runtime-dot"
+                      data-tone={item.dotTone}
+                      aria-hidden="true"
+                    />
+                    <span className="lk-runtime-label">{item.label}</span>
+                    <span className="lk-runtime-value">{item.value}</span>
+                  </>
+                );
+                return canAccessRoles(role, item.allowedRoles) ? (
+                  <Link
+                    key={item.label}
+                    to={item.to}
+                    className="lk-runtime-item adm-row-hover no-underline"
+                  >
+                    {content}
+                  </Link>
+                ) : (
+                  <div key={item.label} className="lk-runtime-item">
+                    {content}
+                  </div>
+                );
+              })}
             </div>
           ) : null}
         </section>
@@ -625,12 +688,14 @@ export function OverviewPage() {
                 </span>
                 <h3 className="text-sm font-semibold text-[var(--fg)]">最新安全审计动态</h3>
               </div>
-              <Link
-                to="/audit"
-                className="text-xs font-medium text-[var(--brand)] no-underline hover:underline"
-              >
-                查看流水
-              </Link>
+              {canViewAudit ? (
+                <Link
+                  to="/audit"
+                  className="text-xs font-medium text-[var(--brand)] no-underline hover:underline"
+                >
+                  查看流水
+                </Link>
+              ) : null}
             </div>
             <div className="flex flex-1 flex-col">
               {overviewQuery.isLoading ? (
@@ -678,9 +743,11 @@ export function OverviewPage() {
                     ? `显示最近 5 条（共返回 ${allAuditCount} 条）`
                     : `显示最近 ${recentAudit.length} 条记录`}
               </span>
-              <Link to="/audit" className="font-medium text-[var(--fg)] no-underline hover:text-[var(--brand)]">
-                查看完整流水
-              </Link>
+              {canViewAudit ? (
+                <Link to="/audit" className="font-medium text-[var(--fg)] no-underline hover:text-[var(--brand)]">
+                  查看完整流水
+                </Link>
+              ) : null}
             </div>
           </div>
         </section>

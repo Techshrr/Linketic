@@ -96,7 +96,7 @@ func (c *AlipayClient) CreatePagePayURL(p AlipayPagePayParams) (string, error) {
 	}
 	subject := strings.TrimSpace(p.Subject)
 	if subject == "" {
-		subject = "Linketic 套餐订阅"
+		subject = "套餐订阅"
 	}
 	now := time.Now().In(alipayCSTZone)
 	if c.Now != nil {

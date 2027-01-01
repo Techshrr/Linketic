@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Alert, Button } from "@linketic/ui";
 import { AuthLayout } from "./AuthPages";
@@ -18,11 +18,25 @@ const CATEGORY_LABEL_MAP: Record<string, string> = {
  * 安全约束：严禁在页面挂载时自动提交退订请求，防止邮件安全网关/预抓取扫描器误触发退订。
  */
 export function UnsubscribePage() {
-  const token = useMemo(() => {
+  const [token] = useState(() => {
     if (typeof window === "undefined") return "";
     const params = new URLSearchParams(window.location.search);
     return (params.get("token") ?? "").trim();
-  }, []);
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !token) return;
+    if (window.location.search.includes("token=")) {
+      const params = new URLSearchParams(window.location.search);
+      params.delete("token");
+      const qs = params.toString();
+      window.history.replaceState(
+        {},
+        document.title,
+        qs ? `${window.location.pathname}?${qs}` : window.location.pathname,
+      );
+    }
+  }, [token]);
 
   const [pendingScope, setPendingScope] = useState<"category" | "all_optional" | null>(null);
   const [result, setResult] = useState<UnsubscribeResult | null>(null);

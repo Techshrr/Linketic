@@ -23,6 +23,7 @@ import (
 	"github.com/linketic/linketic/internal/adapter/mail"
 	"github.com/linketic/linketic/internal/adapter/storage"
 	"github.com/linketic/linketic/internal/adapter/threat"
+	"github.com/linketic/linketic/internal/analyticsapi"
 	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/messaging"
 	"github.com/linketic/linketic/internal/moderation"
@@ -257,6 +258,7 @@ func main() {
 	go runDomainCertCheckLoop(ctx, domainCertChecker, logger)
 	go runPrivacyCloseLoop(ctx, privacyCloser, logger)
 	go runPrivacyExportLoop(ctx, exportWorker, logger)
+	go runExpiredAnalyticsExportCleanupLoop(ctx, pool, logger)
 	go runTicketLifecycleLoop(ctx, ticketLifecycleWorker, logger)
 	go runInvoiceLifecycleLoop(ctx, invoiceLifecycleWorker, logger)
 	go runStatusProbeLoop(ctx, statusProbeWorker, logger)
@@ -574,6 +576,32 @@ func runPrivacyExportLoop(ctx context.Context, exportW *privacy.ExportWorker, lo
 				}
 			} else if n > 0 {
 				logger.Info("定时已清理过期个人数据导出文件", slog.Int("count", n))
+			}
+		}
+	}
+}
+
+func runExpiredAnalyticsExportCleanupLoop(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) {
+	exportDir := strings.TrimSpace(os.Getenv("EXPORT_DIR"))
+	if n, err := analyticsapi.CleanupExpiredExports(ctx, pool, exportDir, 100); err != nil {
+		logger.Warn("启动清理过期统计导出文件失败", slog.String("error", err.Error()))
+	} else if n > 0 {
+		logger.Info("启动已清理过期统计导出文件", slog.Int("count", n))
+	}
+
+	ticker := time.NewTicker(10 * time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if n, err := analyticsapi.CleanupExpiredExports(ctx, pool, exportDir, 100); err != nil {
+				if ctx.Err() == nil {
+					logger.Warn("定时清理过期统计导出文件失败", slog.String("error", err.Error()))
+				}
+			} else if n > 0 {
+				logger.Info("定时已清理过期统计导出文件", slog.Int("count", n))
 			}
 		}
 	}

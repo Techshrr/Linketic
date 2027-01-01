@@ -72,6 +72,9 @@ func (s *Service) resolveOAuthProvider(ctx context.Context, provider string) (oa
 
 // HandleStartSocial 处理 POST /api/v1/auth/social/start（5m auth_transactions）。
 func (s *Service) HandleStartSocial(w http.ResponseWriter, r *http.Request) {
+	if !s.checkRateLimit(w, r, "social_start_ip", clientIPKey(r), 30, time.Minute) {
+		return
+	}
 	var input StartSocialInput
 	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
 		httpapi.WriteBadRequest(w, r, "社交登录请求格式无效。", nil)
@@ -81,8 +84,8 @@ func (s *Service) HandleStartSocial(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteBadRequest(w, r, "仅支持 google 或 github 登录。", nil)
 		return
 	}
-	if input.Intent != "login" && input.Intent != "link" {
-		httpapi.WriteBadRequest(w, r, "intent 仅支持 login 或 link。", nil)
+	if input.Intent != "login" && input.Intent != "link" && input.Intent != "reauth" {
+		httpapi.WriteBadRequest(w, r, "intent 仅支持 login、link 或 reauth。", nil)
 		return
 	}
 	op, enabled := s.resolveOAuthProvider(r.Context(), input.Provider)
@@ -92,14 +95,24 @@ func (s *Service) HandleStartSocial(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var boundUserID *uuid.UUID
-	if input.Intent == "link" {
+	if input.Intent == "link" || input.Intent == "reauth" {
 		p, ok := s.ResolveSession(r.Context(), r)
 		if !ok {
-			httpapi.WriteUnauthorized(w, r, "绑定第三方账号前请先登录。")
+			httpapi.WriteUnauthorized(w, r, "请先登录后再发起此操作。")
 			return
 		}
-		if !s.requireStepUp(w, r, p) {
+		if input.Intent == "link" && !s.requireStepUp(w, r, p) {
 			return
+		}
+		if input.Intent == "reauth" {
+			var hasBound bool
+			_ = s.Pool.QueryRow(r.Context(), `
+				SELECT EXISTS(SELECT 1 FROM identities WHERE user_id = $1 AND provider = $2)
+			`, p.UserID, input.Provider).Scan(&hasBound)
+			if !hasBound {
+				httpapi.WriteBadRequest(w, r, "当前账号未绑定该第三方身份，无法用于安全再验证。", nil)
+				return
+			}
 		}
 		boundUserID = &p.UserID
 	}
@@ -180,6 +193,9 @@ type GoogleCredentialInput struct {
 
 // HandleGoogleCredential 处理 POST /api/v1/auth/google/credential。
 func (s *Service) HandleGoogleCredential(w http.ResponseWriter, r *http.Request) {
+	if !s.checkRateLimit(w, r, "google_cred_ip", clientIPKey(r), 30, time.Minute) {
+		return
+	}
 	op, enabled := s.resolveOAuthProvider(r.Context(), "google")
 	if !enabled || op == nil {
 		httpapi.WriteForbidden(w, r, "feature_disabled", "暂未启用 Google 登录", "当前环境未启用或未配置 Google 身份服务。")
@@ -243,6 +259,9 @@ type GithubExchangeInput struct {
 
 // HandleGithubExchange 处理 POST /api/v1/auth/github/exchange。
 func (s *Service) HandleGithubExchange(w http.ResponseWriter, r *http.Request) {
+	if !s.checkRateLimit(w, r, "github_ex_ip", clientIPKey(r), 30, time.Minute) {
+		return
+	}
 	op, enabled := s.resolveOAuthProvider(r.Context(), "github")
 	if !enabled || op == nil {
 		httpapi.WriteForbidden(w, r, "feature_disabled", "暂未启用 GitHub 登录", "当前环境未启用或未配置 GitHub 身份服务。")
@@ -287,6 +306,46 @@ func (s *Service) HandleGithubExchange(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) completeSocialIdentity(w http.ResponseWriter, r *http.Request, intent string, boundUserID *uuid.UUID, returnPath string, ident oauth.VerifiedIdentity) {
+	// 0. 敏感操作社交再验证（解决无密码无 MFA 账号 step-up 死锁）
+	if intent == "reauth" {
+		p, ok := s.ResolveSession(r.Context(), r)
+		if !ok || boundUserID == nil || p.UserID != *boundUserID {
+			httpapi.WriteUnauthorized(w, r, "安全再验证需要保持当前登录会话。")
+			return
+		}
+		var ownerID uuid.UUID
+		if err := s.Pool.QueryRow(r.Context(), `
+			SELECT user_id FROM identities WHERE provider = $1 AND subject = $2
+		`, ident.Provider, ident.Subject).Scan(&ownerID); err != nil || ownerID != p.UserID {
+			httpapi.WriteUnauthorized(w, r, "验证的第三方账号与当前登录账号不匹配。")
+			return
+		}
+		rawProof, proofDigest, err := crypto.RandomToken(32)
+		if err != nil {
+			httpapi.WriteInternal(w, r)
+			return
+		}
+		if err := tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
+			if _, err := pgtx.Exec(r.Context(), `UPDATE sessions SET step_up_at = now() WHERE id = $1 AND user_id = $2`, p.SessionID, p.UserID); err != nil {
+				return err
+			}
+			_, err := pgtx.Exec(r.Context(), `
+				INSERT INTO action_tokens (id, purpose, digest, user_id, binding_id, expires_at)
+				VALUES ($1, 'social_reauth', $2, $3, $4, $5)
+			`, id.NewV7(), proofDigest, p.UserID, p.SessionID, time.Now().UTC().Add(socialTxTTL))
+			return err
+		}); err != nil {
+			httpapi.WriteInternal(w, r)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{
+			"next":         "complete",
+			"reauth_proof": rawProof,
+			"return_path":  returnPath,
+		})
+		return
+	}
+
 	// 1. 显式绑定意图（AT-021：必须已有会话+提权+归属匹配，严禁覆盖他人绑定）
 	if intent == "link" {
 		p, ok := s.ResolveSession(r.Context(), r)
@@ -479,9 +538,9 @@ func (s *Service) HandleFinishSignup(w http.ResponseWriter, r *http.Request) {
 	var ctxCipher []byte
 	var returnPath string
 	if err := s.Pool.QueryRow(r.Context(), `
-		UPDATE auth_transactions SET used_at = now()
+		SELECT id, context_cipher, return_path
+		FROM auth_transactions
 		WHERE state_digest = $1 AND intent = 'signup' AND browser_digest = $2 AND used_at IS NULL AND expires_at > now()
-		RETURNING id, context_cipher, return_path
 	`, chalDigest, browserDigest).Scan(&txID, &ctxCipher, &returnPath); err != nil {
 		httpx.WriteProblem(w, r, http.StatusGone, "ticket_expired", "注册会话已失效", "请重新发起第三方登录。", nil)
 		return
@@ -503,9 +562,18 @@ func (s *Service) HandleFinishSignup(w http.ResponseWriter, r *http.Request) {
 		rawEmail = input.Email
 		needsEmailVerify = true
 	}
+	// 先校验邮箱格式再消耗 challenge，避免用户输错邮箱导致一次性注册事务作废
 	displayEmail, emailKey, ok := normalizeEmail(rawEmail)
 	if !ok {
 		httpapi.WriteBadRequest(w, r, "请提供有效的邮箱地址。", map[string]string{"email": "邮箱格式无效"})
+		return
+	}
+	tag, err := s.Pool.Exec(r.Context(), `
+		UPDATE auth_transactions SET used_at = now()
+		WHERE id = $1 AND intent = 'signup' AND browser_digest = $2 AND used_at IS NULL AND expires_at > now()
+	`, txID, browserDigest)
+	if err != nil || tag.RowsAffected() != 1 {
+		httpx.WriteProblem(w, r, http.StatusGone, "ticket_expired", "注册会话已失效", "请重新发起第三方登录。", nil)
 		return
 	}
 
@@ -937,6 +1005,15 @@ func (s *Service) HandlePrivacyRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	if input.Kind == "close" {
 		s.clearCustomerSessionCookie(w)
+		s.setCookie(w, s.csrfCookieName(), "", -1, false)
+		httpx.WriteJSON(w, http.StatusAccepted, map[string]any{
+			"id":              jobID.String(),
+			"kind":            "privacy." + input.Kind,
+			"state":           state,
+			"progress":        progress,
+			"session_revoked": true,
+		})
+		return
 	}
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{
 		"id":       jobID.String(),

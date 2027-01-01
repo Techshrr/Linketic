@@ -360,3 +360,55 @@ export async function editFolder(
   if (error || !data) throw toApiErr(response, error);
   return data;
 }
+
+// -------- UTM 模板管理 --------
+export type UtmFields = components["schemas"]["Utm"];
+export type UtmTemplateItem = components["schemas"]["Template"];
+export type UtmTemplatePage = components["schemas"]["TemplatePage"];
+
+export async function listUtmTemplates(
+  wid: string,
+  params?: { cursor?: string; limit?: number },
+  signal?: AbortSignal,
+): Promise<UtmTemplatePage> {
+  const { data, error, response } = await apiClient.GET("/workspaces/{wid}/utm", {
+    params: {
+      path: { wid },
+      query: {
+        ...(params?.cursor ? { cursor: params.cursor } : {}),
+        limit: params?.limit ?? 50,
+      },
+    },
+    signal,
+  });
+  if (error || !data) throw toApiErr(response, error);
+  return data;
+}
+
+export async function createUtmTemplate(
+  wid: string,
+  input: { name: string; fields: UtmFields },
+): Promise<UtmTemplateItem> {
+  const csrf = await ensureCsrf();
+  const { data, error, response } = await apiClient.POST("/workspaces/{wid}/utm", {
+    params: {
+      path: { wid },
+      header: { "Idempotency-Key": createIdempotencyKey(), "X-CSRF-Token": csrf },
+    },
+    body: input,
+  });
+  if (error || !data) throw toApiErr(response, error);
+  return data;
+}
+
+export async function deleteUtmTemplate(wid: string, id: string): Promise<{ ok: true }> {
+  const csrf = await ensureCsrf();
+  const { error, response } = await apiClient.DELETE("/workspaces/{wid}/utm/{id}", {
+    params: {
+      path: { wid, id },
+      header: { "Idempotency-Key": createIdempotencyKey(), "X-CSRF-Token": csrf },
+    },
+  });
+  if (error) throw toApiErr(response, error);
+  return { ok: true };
+}

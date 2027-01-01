@@ -171,7 +171,7 @@ function readInitialBrandMeta(): BrandMeta | null {
   return null;
 }
 
-function writeBrandMetaCache(next: BrandMeta): void {
+function writeBrandMetaCache(next: BrandMeta, authoritative = false): void {
   if (typeof window === "undefined") return;
   const prev = (window as BrandGlobalWindow).__LINKETIC_BRAND__;
   const prevObj =
@@ -182,16 +182,17 @@ function writeBrandMetaCache(next: BrandMeta): void {
     prevObj?.brand_assets && typeof prevObj.brand_assets === "object" && !Array.isArray(prevObj.brand_assets)
       ? (prevObj.brand_assets as Record<string, unknown>)
       : {};
+  const nextAssets = next.brand_assets ?? {};
   const merged = prevObj
     ? {
         ...prevObj,
         ...next,
-        brand_assets: {
-          ...prevAssets,
-          ...(next.brand_assets ?? {}),
-        },
+        brand_assets: authoritative ? { ...nextAssets } : { ...prevAssets, ...nextAssets },
       }
-    : next;
+    : {
+        ...next,
+        brand_assets: { ...nextAssets },
+      };
   try {
     (window as BrandGlobalWindow).__LINKETIC_BRAND__ = merged;
   } catch {
@@ -201,6 +202,15 @@ function writeBrandMetaCache(next: BrandMeta): void {
     window.localStorage.setItem(BRAND_META_STORAGE_KEY, JSON.stringify(merged));
   } catch {
     // 忽略禁用存储环境
+  }
+}
+
+function syncThemeLockAttr(policy?: SiteAppearancePolicy): void {
+  if (typeof document === "undefined") return;
+  if (policy && !policy.allow_user_theme_switch) {
+    document.documentElement.setAttribute("data-theme-locked", "1");
+  } else {
+    document.documentElement.removeAttribute("data-theme-locked");
   }
 }
 
@@ -258,13 +268,14 @@ function SiteHeaderInner({
   const closeTimerRef = useRef<number | null>(null);
   const megaOpenedByRef = useRef<"hover" | "click" | null>(null);
 
-  const applyMeta = (data: PublicMetaConfig) => {
+  const applyMeta = (data: PublicMetaConfig, authoritative = false) => {
     setMeta(data);
     setEffectiveAppOrigin(resolveSafeAppOrigin(data.app_origin || appOrigin));
     const policy = extractSitePolicyFromMeta(data);
     if (policy) {
       const normalized = writeCachedSiteAppearancePolicy(policy);
       setSitePolicy(normalized);
+      syncThemeLockAttr(normalized);
       const resolved = readResolvedThemeState("site", normalized);
       if (document.documentElement.getAttribute("data-theme") !== resolved.effectiveTheme) {
         const themeSource =
@@ -290,7 +301,7 @@ function SiteHeaderInner({
           }
         : {},
     };
-    writeBrandMetaCache(nextBrand);
+    writeBrandMetaCache(nextBrand, authoritative);
     syncBrandLogoFlag(nextBrand);
     onBrandMetaSynced?.(nextBrand);
     const text = typeof data.announcement_text === "string" ? data.announcement_text.trim() : "";
@@ -308,8 +319,9 @@ function SiteHeaderInner({
     setEffectiveAppOrigin(resolveSafeAppOrigin(bootMeta?.app_origin || appOrigin));
     const cachedPolicy = readCachedSiteAppearancePolicy();
     setSitePolicy(cachedPolicy);
+    syncThemeLockAttr(cachedPolicy);
     if (bootMeta) {
-      applyMeta(bootMeta);
+      applyMeta(bootMeta, false);
     }
   }, [appOrigin]);
 
@@ -317,7 +329,7 @@ function SiteHeaderInner({
     let cancelled = false;
     void fetchPublicMeta().then((data) => {
       if (cancelled || !data) return;
-      applyMeta(data);
+      applyMeta(data, true);
     });
     return () => {
       cancelled = true;
@@ -456,7 +468,7 @@ function SiteHeaderInner({
   const isProductActive =
     currentPath.startsWith("/products") || currentPath.startsWith("/solutions");
 
-  const headerNav = meta?.header_nav;
+  const headerNav = meta?.site_chrome?.header_nav ?? meta?.header_nav;
   const showProductsMenu = headerNav?.show_products_menu !== false;
   const loginLabel = headerNav?.login_label?.trim() || "登录";
   const registerLabel = headerNav?.register_label?.trim() || "免费注册";

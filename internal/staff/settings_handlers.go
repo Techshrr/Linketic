@@ -57,7 +57,7 @@ func (s *Service) HandleOverview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var usersTotal, usersActive, wsTotal, resTotal, resActive int64
 	var domCustom, domActive, ticketsOpen, ticketsPendingApproval int64
-	var reportsPending, appealsPending, invPaidCount, invPaidMinor int64
+	var reportsPending, appealsPending, invPaidCount, invPaidMinor, invPaidCNYMinor, invPaidUSDMinor int64
 	var mailSent24h, mailFailed24h, flagsEnabled int64
 
 	_ = s.Pool.QueryRow(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE state = 'active') FROM users`).Scan(&usersTotal, &usersActive)
@@ -68,6 +68,31 @@ func (s *Service) HandleOverview(w http.ResponseWriter, r *http.Request) {
 	_ = s.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM reports WHERE state IN ('received','triaged','investigating','needs_info')`).Scan(&reportsPending)
 	_ = s.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM appeals WHERE state IN ('received','pending','needs_info')`).Scan(&appealsPending)
 	_ = s.Pool.QueryRow(ctx, `SELECT COUNT(*), COALESCE(SUM(amount_minor), 0) FROM invoices WHERE status IN ('paid','partially_refunded')`).Scan(&invPaidCount, &invPaidMinor)
+	_ = s.Pool.QueryRow(ctx, `
+		SELECT
+			COALESCE(SUM(CASE WHEN UPPER(TRIM(i.currency)) = 'CNY' AND i.status IN ('paid','partially_refunded','refunded')
+				THEN GREATEST(
+					CASE
+						WHEN i.credit_applied_minor > 0 AND i.paid_minor = 0 THEN 0
+						WHEN i.paid_minor > 0 THEN i.paid_minor
+						ELSE i.amount_minor
+					END - COALESCE(rf.total_rf, 0), 0)
+				ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN UPPER(TRIM(i.currency)) = 'USD' AND i.status IN ('paid','partially_refunded','refunded')
+				THEN GREATEST(
+					CASE
+						WHEN i.credit_applied_minor > 0 AND i.paid_minor = 0 THEN 0
+						WHEN i.paid_minor > 0 THEN i.paid_minor
+						ELSE i.amount_minor
+					END - COALESCE(rf.total_rf, 0), 0)
+				ELSE 0 END), 0)
+		FROM invoices i
+		LEFT JOIN (
+			SELECT invoice_id, SUM(amount_minor) AS total_rf
+			FROM refunds WHERE status = 'succeeded'
+			GROUP BY invoice_id
+		) rf ON rf.invoice_id = i.id
+	`).Scan(&invPaidCNYMinor, &invPaidUSDMinor)
 	_ = s.Pool.QueryRow(ctx, `SELECT COUNT(*) FILTER (WHERE state = 'sent'), COUNT(*) FILTER (WHERE state = 'failed') FROM mail_messages WHERE created_at >= now() - interval '24 hours'`).Scan(&mailSent24h, &mailFailed24h)
 	_ = s.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM flags WHERE enabled = true`).Scan(&flagsEnabled)
 
@@ -165,6 +190,8 @@ func (s *Service) HandleOverview(w http.ResponseWriter, r *http.Request) {
 			"appeals_pending":          appealsPending,
 			"invoices_paid_count":      invPaidCount,
 			"invoices_paid_minor":      invPaidMinor,
+			"invoices_paid_cny_minor":  invPaidCNYMinor,
+			"invoices_paid_usd_minor":  invPaidUSDMinor,
 			"mail_sent_24h":            mailSent24h,
 			"mail_failed_24h":          mailFailed24h,
 			"flags_enabled":            flagsEnabled,
@@ -1120,6 +1147,7 @@ func (s *Service) HandleUpdateLegalSettings(w http.ResponseWriter, r *http.Reque
 		"联系邮箱": strings.TrimSpace(input.SupportContact),
 		"举报邮箱": strings.TrimSpace(input.AbuseContact),
 		"隐私邮箱": strings.TrimSpace(input.PrivacyContact),
+		"账单邮箱": strings.TrimSpace(input.BillingContact),
 	} {
 		if addr != "" && !domainx.IsValidEmail(addr) {
 			httpapi.WriteBadRequest(w, r, label+"格式无效，请输入有效邮箱地址。", nil)
@@ -1460,6 +1488,7 @@ func (s *Service) HandleGetSEOSettings(w http.ResponseWriter, r *http.Request) {
 		"page_overrides":            v.PageOverrides,
 		"brand_assets":              ba,
 		"version":                   ver,
+		"runtime_meta":              s.Settings.BuildModuleRuntimeMeta(r.Context(), settings.KeySEO),
 	}
 	if ts != nil {
 		resp["updated_at"] = ts.UTC().Format(time.RFC3339)

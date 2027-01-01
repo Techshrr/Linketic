@@ -651,8 +651,8 @@ func (s *Service) HandleUpdateUpgradeConfig(w http.ResponseWriter, r *http.Reque
 	rawFeedURL := strings.TrimSpace(input.FeedURL)
 	if rawFeedURL != "" {
 		u, err := url.Parse(rawFeedURL)
-		if err != nil || strings.ToLower(u.Scheme) != "https" || u.Host == "" {
-			httpapi.WriteBadRequest(w, r, "发布源地址必须为有效的 https:// URL。", nil)
+		if err != nil || strings.ToLower(u.Scheme) != "https" || u.Host == "" || u.User != nil {
+			httpapi.WriteBadRequest(w, r, "发布源地址必须为有效的 https:// URL 且不允许包含用户信息。", nil)
 			return
 		}
 	}
@@ -718,6 +718,10 @@ func (s *Service) HandleUpdateUpgradeConfig(w http.ResponseWriter, r *http.Reque
 	}
 	valBytes, _ := json.Marshal(val)
 	secPlain, _ := json.Marshal(curSec)
+	if s.Cipher == nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
 	secBytes, err := s.Cipher.Encrypt(secPlain, []byte("system-settings:"+upgradeSettingsKey))
 	if err != nil {
 		httpapi.WriteInternal(w, r)
@@ -1429,6 +1433,12 @@ func (s *Service) HandleExecuteUpgrade(w http.ResponseWriter, r *http.Request) {
 		trustedSHA = verified.SHA256
 		trustedPkgURL = verified.DownloadURL
 		expectedArch = verified.VerifiedArch
+		if compareSemver(toVer, version.Version) <= 0 {
+			_ = os.Remove(stagedOnlinePath)
+			httpapi.WriteConflict(w, r, "upgrade_downgrade_blocked", "禁止通过升级入口降级或重复安装同版本",
+				fmt.Sprintf("目标版本 v%s 不高于当前运行版本 v%s。如需降级，请改用独立回滚流程。", toVer, version.Version))
+			return
+		}
 	} else if input.Source == "upload" && !input.DryRun {
 		pkgID := strings.TrimSpace(input.PackageID)
 		if _, err := uuid.Parse(pkgID); err != nil {
@@ -1450,13 +1460,34 @@ func (s *Service) HandleExecuteUpgrade(w http.ResponseWriter, r *http.Request) {
 			httpapi.WriteBadRequest(w, r, "暂存升级包 manifest.json 的 version 格式不合法。", nil)
 			return
 		}
+		if compareSemver(manifestVer, version.Version) <= 0 {
+			httpapi.WriteConflict(w, r, "upgrade_downgrade_blocked", "禁止通过升级入口降级或重复安装同版本",
+				fmt.Sprintf("上传包版本 v%s 不高于当前运行版本 v%s。如需降级，请改用独立回滚流程。", manifestVer, version.Version))
+			return
+		}
+		goos, goarch := upgradePlatform(r.Context())
+		if !isArchCompatible(manifest.Arch, goos, goarch) {
+			httpapi.WriteBadRequest(w, r, fmt.Sprintf("上传包架构（%s）与当前节点（%s/%s）不兼容。", manifest.Arch, goos, goarch), map[string]string{"package_id": "架构不兼容"})
+			return
+		}
+		if manifest.TargetSchemaVersion <= 0 {
+			httpapi.WriteBadRequest(w, r, "上传包 manifest.json 缺少有效的 target_schema_version（须为正整数）。", map[string]string{"package_id": "Schema 版本无效"})
+			return
+		}
+		expectedArch = goos + "/" + goarch
+		if strings.TrimSpace(manifest.Arch) != "" {
+			mOS, mArch := normalizeArchToken(manifest.Arch)
+			if mOS != "" {
+				expectedArch = mOS + "/" + mArch
+			} else {
+				expectedArch = goos + "/" + mArch
+			}
+		}
 		stagedUploadPath = candidatePath
 		trustedSHA = computedSHA
 		trustedPkgURL = "" // 严禁采信客户端提交的 package_url
 		toVer = manifestVer
-		if manifest.TargetSchemaVersion > 0 {
-			toSchema = manifest.TargetSchemaVersion
-		}
+		toSchema = manifest.TargetSchemaVersion
 	}
 
 	initLogs, _ := json.Marshal([]upgradeStepLog{{
@@ -1494,9 +1525,6 @@ func (s *Service) HandleExecuteUpgrade(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		if stagedOnlinePath != "" {
 			_ = os.Remove(stagedOnlinePath)
-		}
-		if stagedUploadPath != "" {
-			_ = os.Remove(stagedUploadPath)
 		}
 		if errors.Is(err, errUpgradeInProgress) {
 			httpapi.WriteConflict(w, r, "upgrade_in_progress", "已有升级任务执行中", "请等待当前升级任务结束后再发起新任务。")
@@ -1537,6 +1565,7 @@ func (s *Service) HandleExecuteUpgrade(w http.ResponseWriter, r *http.Request) {
 				"--package", stagedUploadPath,
 				"--sha256", trustedSHA,
 				"--expected-version", toVer,
+				"--expected-arch", expectedArch,
 				"--require-sha256",
 			}
 		}
@@ -1546,9 +1575,6 @@ func (s *Service) HandleExecuteUpgrade(w http.ResponseWriter, r *http.Request) {
 		if err := cmd.Start(); err != nil {
 			if stagedOnlinePath != "" {
 				_ = os.Remove(stagedOnlinePath)
-			}
-			if stagedUploadPath != "" {
-				_ = os.Remove(stagedUploadPath)
 			}
 			s.appendUpgradeStep(context.Background(), runID, "failed", "launch", "error", "启动升级助手失败："+err.Error(), true)
 			httpapi.WriteInternal(w, r)
@@ -1777,6 +1803,7 @@ func (s *Service) HandleRollbackUpgrade(w http.ResponseWriter, r *http.Request) 
 		httpapi.WriteConflict(w, r, "backup_missing", "该记录无可用备份快照", "仅具备有效备份路径的历史升级记录支持一键回滚。")
 		return
 	}
+	// 先执行权限/环境前置检查，拒绝无权限调用后再探测宿主机备份目录（避免路径探测泄露并保住 helper_insufficient_privileges 契约）
 	readiness := s.evaluateNativeLiveExecReadiness()
 	if !readiness.Ready {
 		title := "当前环境禁止在线执行回滚"
@@ -1792,6 +1819,34 @@ func (s *Service) HandleRollbackUpgrade(w http.ResponseWriter, r *http.Request) 
 		httpapi.WriteConflict(w, r, readiness.BlockedCode, title, detail)
 		return
 	}
+	bakBaseAbs, bErr := filepath.Abs(s.upgradeBackupDir())
+	if bErr != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	if realBase, rErr := filepath.EvalSymlinks(bakBaseAbs); rErr == nil {
+		bakBaseAbs = realBase
+	}
+	bakTargetAbs, tErr := filepath.Abs(strings.TrimSpace(bakPath))
+	if tErr != nil || hasDotDotSegment(bakPath) {
+		httpapi.WriteConflict(w, r, "backup_path_invalid", "备份路径不合法", "备份目录必须位于受控备份目录内。")
+		return
+	}
+	bakStat, statErr := os.Stat(bakTargetAbs)
+	if statErr != nil || !bakStat.IsDir() {
+		httpapi.WriteConflict(w, r, "backup_missing", "备份快照目录不存在", "服务器上的备份快照目录已缺失或不是有效目录，无法执行回滚。")
+		return
+	}
+	realTarget := bakTargetAbs
+	if rt, rErr := filepath.EvalSymlinks(bakTargetAbs); rErr == nil {
+		realTarget = rt
+	}
+	basePrefix := strings.TrimRight(bakBaseAbs, string(os.PathSeparator)) + string(os.PathSeparator)
+	if !strings.HasPrefix(realTarget, basePrefix) {
+		httpapi.WriteConflict(w, r, "backup_path_invalid", "备份路径越界", "已拒绝回滚受控备份目录之外的路径。")
+		return
+	}
+	bakPath = realTarget
 	s.ReconcileStaleUpgradeRuns(r.Context())
 	rbID := id.NewV7()
 	initLogs, _ := json.Marshal([]upgradeStepLog{{Step: "rollback_queued", Status: "ok", Detail: "已发起一键回滚至 " + targetFromVer, At: time.Now().UTC().Format(time.RFC3339)}})

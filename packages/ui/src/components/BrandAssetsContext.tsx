@@ -399,7 +399,7 @@ export function BrandAssetsProvider({
     () => !disableAutoFetch && !hasInitialMeta && !metaCache.has(fetchUrl),
   );
   const [error, setError] = useState<string | null>(null);
-  const [theme, setTheme] = useState<BrandThemeMode>(() => readDocumentTheme());
+  const [theme, setTheme] = useState<BrandThemeMode>("light");
   const mountedRef = useRef(true);
 
   useEffect(() => {

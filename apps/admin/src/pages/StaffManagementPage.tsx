@@ -95,6 +95,21 @@ export function StaffManagementPage() {
     enabled: Boolean(me),
   });
 
+  const generalPolicyQuery = useQuery({
+    queryKey: ["staff", role ?? "anon", "settings-general-policy"],
+    queryFn: () =>
+      staffFetch<{ min_password_length?: number }>("/api/v1/staff/settings/general"),
+    enabled: Boolean(me) && (isSuperAdmin || role === "security"),
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  const minPasswordLength =
+    typeof generalPolicyQuery.data?.min_password_length === "number" &&
+    generalPolicyQuery.data.min_password_length >= 8
+      ? generalPolicyQuery.data.min_password_length
+      : 8;
+
   const items = listQuery.data?.items ?? [];
   const filteredItems = useMemo(() => {
     const q = keyword.trim().toLowerCase();
@@ -136,7 +151,7 @@ export function StaffManagementPage() {
       setFeedback({ tone: "warn", text: "请完整填写员工邮箱、显示名称与初始密码。" });
       return;
     }
-    const pwEval = evaluatePasswordStrength(newPassword, 8, newEmail);
+    const pwEval = evaluatePasswordStrength(newPassword, minPasswordLength, newEmail);
     if (!pwEval.valid) {
       setFeedback({ tone: "warn", text: pwEval.reason || "初始密码强度未达标。" });
       return;
@@ -224,7 +239,11 @@ export function StaffManagementPage() {
       return;
     }
     if (action === "reset_password") {
-      const pwEval = evaluatePasswordStrength(resetPassword, 8, selected.facts?.email ?? selected.facts?.email_masked);
+      const pwEval = evaluatePasswordStrength(
+        resetPassword,
+        minPasswordLength,
+        selected.facts?.email ?? selected.facts?.email_masked,
+      );
       if (!pwEval.valid) {
         setFeedback({ tone: "warn", text: pwEval.reason || "新密码强度未达标。" });
         return;
@@ -336,13 +355,17 @@ export function StaffManagementPage() {
                     <PasswordInput
                       {...props}
                       autoComplete="new-password"
-                      placeholder="请输入 8 位以上强密码"
+                      placeholder={`请输入 ${minPasswordLength} 位以上强密码`}
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
                     />
                   )}
                 </Field>
-                <PasswordStrengthMeter password={newPassword} minLength={8} emailHint={newEmail} />
+                <PasswordStrengthMeter
+                  password={newPassword}
+                  minLength={minPasswordLength}
+                  emailHint={newEmail}
+                />
               </div>
               <div className="flex items-center justify-end gap-2 sm:col-span-2">
                 <Button
@@ -575,14 +598,14 @@ export function StaffManagementPage() {
                                 autoComplete="new-password"
                                 value={resetPassword}
                                 onChange={(e) => setResetPassword(e.target.value)}
-                                placeholder="请输入 8 位以上强密码"
+                                placeholder={`请输入 ${minPasswordLength} 位以上强密码`}
                               />
                             )}
                           </Field>
                           <PasswordStrengthMeter
                             password={resetPassword}
-                            minLength={8}
-                            emailHint={selected.facts?.email}
+                            minLength={minPasswordLength}
+                            emailHint={selected.facts?.email ?? selected.facts?.email_masked}
                           />
                         </div>
                       ) : null}

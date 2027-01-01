@@ -96,6 +96,22 @@ export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageP
   const [newFolderName, setNewFolderName] = useState("");
   const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
   const [editingFolderName, setEditingFolderName] = useState("");
+  const batchPollTimerRef = useRef<number | null>(null);
+  const batchPollGenRef = useRef(0);
+
+  const clearBatchPollTimer = () => {
+    batchPollGenRef.current += 1;
+    if (batchPollTimerRef.current !== null) {
+      window.clearTimeout(batchPollTimerRef.current);
+      batchPollTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      clearBatchPollTimer();
+    };
+  }, []);
 
   const currentWorkspace = useMemo(
     () => workspaces.find((ws) => ws.slug === slug) ?? null,
@@ -103,14 +119,35 @@ export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageP
   );
 
   useEffect(() => {
+    clearBatchPollTimer();
     setWorkspaceScope({
       workspaceId: currentWorkspace?.id ?? null,
       workspaceSlug: slug,
     });
+    setRawKeyword("");
+    setDebouncedKeyword("");
+    setStatusFilter("");
+    if (!isLinksMode) setKindFilter("");
+    setDomainFilter("");
+    setTagFilter("");
+    setFolderFilter("");
     setCursorStack([]);
     setCurrentCursor(undefined);
     setSelectedIds(new Set());
-  }, [currentWorkspace?.id, slug, setWorkspaceScope]);
+    setBatchNotice(null);
+    setDrawerOpen(false);
+    setHandoffTargetUrl("");
+    setHandoffNotice(null);
+    setHandoffError(null);
+    redeemedRef.current = null;
+    setQrTarget(null);
+    setCsvOpen(false);
+    setTaxonomyOpen(false);
+    setNewTagName("");
+    setNewFolderName("");
+    setEditingFolderId(null);
+    setEditingFolderName("");
+  }, [currentWorkspace?.id, slug, isLinksMode, setWorkspaceScope, setBatchNotice]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -297,13 +334,17 @@ export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageP
         text: `已提交批量${label}（共 ${ids.length} 项）。`,
       });
       clear();
-      // 受控有限次轮询作业完成态并刷新列表
+      // 受控有限次轮询作业完成态并刷新列表（切空间或卸载时立即清理）
+      clearBatchPollTimer();
+      const pollGen = batchPollGenRef.current;
       let attempts = 0;
       const maxAttempts = 10;
       const pollBatch = () => {
+        if (batchPollGenRef.current !== pollGen) return;
         attempts += 1;
         void getWorkspaceJob(wid, job.id)
           .then((latest) => {
+            if (batchPollGenRef.current !== pollGen) return;
             if (
               latest.state === "succeeded" ||
               latest.state === "failed" ||
@@ -327,9 +368,10 @@ export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageP
               void resourcesQuery.refetch();
               return;
             }
-            window.setTimeout(pollBatch, 1000);
+            batchPollTimerRef.current = window.setTimeout(pollBatch, 1000);
           })
           .catch(() => {
+            if (batchPollGenRef.current !== pollGen) return;
             setBatchNotice({
               tone: "warn",
               text: `批量${label}已提交，但暂时无法同步任务进度，请稍后刷新列表查看最新状态。`,
@@ -337,7 +379,7 @@ export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageP
             void resourcesQuery.refetch();
           });
       };
-      window.setTimeout(pollBatch, 900);
+      batchPollTimerRef.current = window.setTimeout(pollBatch, 900);
     } catch (err) {
       setBatchNotice({ tone: "danger", text: formatApiError(err) });
     } finally {

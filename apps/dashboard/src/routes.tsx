@@ -69,6 +69,7 @@ import {
   getWebLegalUrl,
   getWebOrigin,
   isLocalHostname,
+  isValidEmail,
 } from "./lib/meta";
 import {
   readPlanIntentToken,
@@ -1060,7 +1061,7 @@ function RegisterPage() {
   const [marketingOptIn, setMarketingOptIn] = useState(false);
   const [captcha, setCaptcha] = useState<CaptchaSubmission | null>(null);
   const [captchaProvider, setCaptchaProvider] = useState<CaptchaProviderType>("none");
-  const [captchaReady, setCaptchaReady] = useState(true);
+  const [captchaReady, setCaptchaReady] = useState(false);
   const [captchaRefreshKey, setCaptchaRefreshKey] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1300,7 +1301,7 @@ function RegisterPage() {
       search: dest.search as never,
       replace: true,
     });
-  }, [loading, user, workspaces, submitted, socialNextState, safeNext, planIntent, navigate]);
+  }, [loading, user, workspaces, submitted, pendingVerify, socialNextState, safeNext, planIntent, navigate]);
 
   const handleSocialResult = async (result: LoginResult) => {
     if (result.next === "complete") {
@@ -1434,7 +1435,7 @@ function RegisterPage() {
       nextErrs.email = "请输入电子邮箱。";
       triggerShake(emailRef.current);
       firstInvalid = firstInvalid ?? (emailRef.current?.querySelector("input") ?? null);
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmedEmail)) {
+    } else if (!isValidEmail(trimmedEmail)) {
       nextErrs.email = "请输入有效的电子邮箱格式，例如 name@example.com。";
       triggerShake(emailRef.current);
       firstInvalid = firstInvalid ?? (emailRef.current?.querySelector("input") ?? null);
@@ -2026,7 +2027,7 @@ function VerifyEmailPage() {
       setResendError("请输入注册时使用的电子邮箱。");
       return;
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanedEmail)) {
+    if (!isValidEmail(cleanedEmail)) {
       setResendError("请输入有效的电子邮箱地址。");
       return;
     }
@@ -2075,23 +2076,24 @@ function VerifyEmailPage() {
             <p className="text-sm leading-relaxed text-[var(--muted)]">
               {token
                 ? "验证链接已就绪，点击下方按钮激活账号并进入控制台。"
-                : "请通过验证邮件中的链接打开本页，或在下方重新发送验证邮件。"}
+                : "当前链接未携带验证令牌。请通过验证邮件中的完整链接打开本页，或在下方重新发送验证邮件。"}
             </p>
 
-            <Button
-              variant="primary"
-              fullWidth
-              pending={verifying}
-              loadingLabel="正在验证…"
-              disabled={!token}
-              onClick={() => void handleConfirmVerify()}
-            >
-              确认验证邮箱
-            </Button>
+            {token ? (
+              <Button
+                variant="primary"
+                fullWidth
+                pending={verifying}
+                loadingLabel="正在验证…"
+                onClick={() => void handleConfirmVerify()}
+              >
+                确认验证邮箱
+              </Button>
+            ) : null}
           </div>
         )}
 
-        <form className="space-y-3 border-t border-[var(--line)] pt-4" onSubmit={handleResend} noValidate>
+        <form className={token ? "space-y-3 border-t border-[var(--line)] pt-4" : "space-y-3"} onSubmit={handleResend} noValidate>
           <p className="text-sm font-medium text-[var(--fg)]">没有收到邮件？重新发送</p>
           {resendNotice ? <Alert tone="ok">{resendNotice}</Alert> : null}
           {resendError ? <Alert tone="warn">{resendError}</Alert> : null}
@@ -2109,7 +2111,7 @@ function VerifyEmailPage() {
           </Field>
           <Button
             type="submit"
-            variant="secondary"
+            variant={token ? "secondary" : "primary"}
             fullWidth
             pending={resending}
             loadingLabel="发送中…"
@@ -2125,8 +2127,48 @@ function VerifyEmailPage() {
 }
 
 function NotFoundPage() {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
   const navigate = useNavigate();
+
+  if (loading || !user) {
+    return (
+      <AuthLayout
+        mode="security"
+        title="页面不存在"
+        subtitle="未找到您请求的页面地址。"
+        navAction={user ? "none" : "login"}
+      >
+        {loading ? (
+          <AuthFormSkeleton variant="recovery" />
+        ) : (
+          <div className="space-y-4">
+            <p className="text-sm leading-relaxed text-[var(--muted)]">
+              请检查访问地址是否正确，或先登录控制台后再继续操作。
+            </p>
+            <div className="flex flex-col gap-2.5 sm:flex-row">
+              <Link to="/login" className="lk-btn lk-btn-primary flex-1 no-underline">
+                前往登录
+              </Link>
+              <Button
+                variant="secondary"
+                className="flex-1"
+                onClick={() => {
+                  if (window.history.length > 1) {
+                    window.history.back();
+                  } else {
+                    void navigate({ to: "/login" });
+                  }
+                }}
+              >
+                返回上一页
+              </Button>
+            </div>
+          </div>
+        )}
+      </AuthLayout>
+    );
+  }
+
   return (
     <DashboardShell title="页面不存在">
       <div className="py-12">
@@ -2140,24 +2182,18 @@ function NotFoundPage() {
             </Link>
           }
           secondaryAction={
-            user ? (
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  if (window.history.length > 1) {
-                    window.history.back();
-                  } else {
-                    void navigate({ to: "/" });
-                  }
-                }}
-              >
-                返回上一页
-              </Button>
-            ) : (
-              <Link to="/login" className="lk-btn lk-btn-secondary no-underline">
-                前往登录
-              </Link>
-            )
+            <Button
+              variant="secondary"
+              onClick={() => {
+                if (window.history.length > 1) {
+                  window.history.back();
+                } else {
+                  void navigate({ to: "/" });
+                }
+              }}
+            >
+              返回上一页
+            </Button>
           }
         />
       </div>

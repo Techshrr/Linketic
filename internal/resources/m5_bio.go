@@ -106,8 +106,10 @@ type BioBlock struct {
 }
 
 // ValidateBioDocument 严格校验 Bio JSON（含 additionalProperties: false、6 种块、协议、HTTPS 主机、V1 主题与去品牌权益）。
+// 可选参数 draftMode 为 true 时（仅保存草稿）允许未填完的空占位块，但已填内容仍强制通过 XSS/HTTPS/域名校验。
 // 返回 (statusCode, code, message, error)。若返回 statusCode==403，表示套餐/版本功能门禁拒绝。
-func ValidateBioDocument(raw json.RawMessage, hideBrandAllowed bool, blockedHosts []string) (BioDocument, int, string, string) {
+func ValidateBioDocument(raw json.RawMessage, hideBrandAllowed bool, blockedHosts []string, draftMode ...bool) (BioDocument, int, string, string) {
+	isDraft := len(draftMode) > 0 && draftMode[0]
 	var doc BioDocument
 	if err := jsonx.DecodeStrictBytes(raw, &doc); err != nil {
 		return doc, http.StatusUnprocessableEntity, "validation_error", "个人主页结构无效或包含未允许字段：" + err.Error()
@@ -198,17 +200,25 @@ func ValidateBioDocument(raw json.RawMessage, hideBrandAllowed bool, blockedHost
 			if err := jsonx.DecodeStrictBytes(blk.Data, &d); err != nil {
 				return doc, http.StatusUnprocessableEntity, "validation_error", "链接组件数据无效：" + err.Error()
 			}
-			if strings.TrimSpace(d.Label) == "" || utf8.RuneCountInString(d.Label) > 80 {
+			label := strings.TrimSpace(d.Label)
+			urlStr := strings.TrimSpace(d.URL)
+			if utf8.RuneCountInString(label) > 80 || (!isDraft && label == "") {
 				return doc, http.StatusUnprocessableEntity, "validation_error", "链接文字需在 1–80 个字符之间。"
 			}
-			if _, err := ValidateTargetURL(d.URL, blockedHosts); err != nil {
-				return doc, http.StatusUnprocessableEntity, "validation_error", "链接地址无效：" + err.Error()
+			if !isDraft || urlStr != "" {
+				if _, err := ValidateTargetURL(urlStr, blockedHosts); err != nil {
+					return doc, http.StatusUnprocessableEntity, "validation_error", "链接地址无效：" + err.Error()
+				}
 			}
 		case "heading":
 			var d struct {
 				Text string `json:"text"`
 			}
-			if err := jsonx.DecodeStrictBytes(blk.Data, &d); err != nil || strings.TrimSpace(d.Text) == "" || utf8.RuneCountInString(d.Text) > 100 {
+			if err := jsonx.DecodeStrictBytes(blk.Data, &d); err != nil {
+				return doc, http.StatusUnprocessableEntity, "validation_error", "标题组件数据无效。"
+			}
+			txt := strings.TrimSpace(d.Text)
+			if utf8.RuneCountInString(txt) > 100 || (!isDraft && txt == "") {
 				return doc, http.StatusUnprocessableEntity, "validation_error", "标题组件文字需在 1–100 个字符之间。"
 			}
 		case "divider":
@@ -229,7 +239,7 @@ func ValidateBioDocument(raw json.RawMessage, hideBrandAllowed bool, blockedHost
 					URL     string `json:"url"`
 				} `json:"links"`
 			}
-			if err := jsonx.DecodeStrictBytes(blk.Data, &d); err != nil || len(d.Links) < 1 || len(d.Links) > 12 {
+			if err := jsonx.DecodeStrictBytes(blk.Data, &d); err != nil || len(d.Links) > 12 || (!isDraft && len(d.Links) < 1) {
 				return doc, http.StatusUnprocessableEntity, "validation_error", "社交图标栏需包含 1–12 个链接。"
 			}
 			for _, sl := range d.Links {
@@ -237,24 +247,28 @@ func ValidateBioDocument(raw json.RawMessage, hideBrandAllowed bool, blockedHost
 				if !known {
 					return doc, http.StatusUnprocessableEntity, "validation_error", "不支持的社交平台：" + sl.Network
 				}
-				if strings.TrimSpace(sl.Label) == "" || utf8.RuneCountInString(sl.Label) > 40 {
+				slLabel := strings.TrimSpace(sl.Label)
+				slURL := strings.TrimSpace(sl.URL)
+				if utf8.RuneCountInString(slLabel) > 40 || (!isDraft && slLabel == "") {
 					return doc, http.StatusUnprocessableEntity, "validation_error", "社交链接文字替代 label 需在 1–40 字。"
 				}
-				if err := validateHTTPSURL(sl.URL, blockedHosts); err != nil {
-					return doc, http.StatusUnprocessableEntity, "validation_error", "社交链接必须为合法 HTTPS 地址：" + err.Error()
-				}
-				if len(hosts) > 0 {
-					u, _ := url.Parse(strings.TrimSpace(sl.URL))
-					h := strings.ToLower(u.Hostname())
-					matched := false
-					for _, ah := range hosts {
-						if h == ah || strings.HasSuffix(h, "."+ah) {
-							matched = true
-							break
-						}
+				if !isDraft || slURL != "" {
+					if err := validateHTTPSURL(slURL, blockedHosts); err != nil {
+						return doc, http.StatusUnprocessableEntity, "validation_error", "社交链接必须为合法 HTTPS 地址：" + err.Error()
 					}
-					if !matched {
-						return doc, http.StatusUnprocessableEntity, "validation_error", fmt.Sprintf("社交平台 %s 的链接主机不匹配。", sl.Network)
+					if len(hosts) > 0 {
+						u, _ := url.Parse(slURL)
+						h := strings.ToLower(u.Hostname())
+						matched := false
+						for _, ah := range hosts {
+							if h == ah || strings.HasSuffix(h, "."+ah) {
+								matched = true
+								break
+							}
+						}
+						if !matched {
+							return doc, http.StatusUnprocessableEntity, "validation_error", fmt.Sprintf("社交平台 %s 的链接主机不匹配。", sl.Network)
+						}
 					}
 				}
 			}
@@ -266,10 +280,14 @@ func ValidateBioDocument(raw json.RawMessage, hideBrandAllowed bool, blockedHost
 			if err := jsonx.DecodeStrictBytes(blk.Data, &d); err != nil {
 				return doc, http.StatusUnprocessableEntity, "validation_error", "文件卡片组件数据无效。"
 			}
-			if _, err := uuid.Parse(strings.TrimSpace(d.ResourceID)); err != nil {
-				return doc, http.StatusUnprocessableEntity, "validation_error", "文件卡片 resource_id 必须是合法 UUID。"
+			rfid := strings.TrimSpace(d.ResourceID)
+			if !isDraft || rfid != "" {
+				if _, err := uuid.Parse(rfid); err != nil {
+					return doc, http.StatusUnprocessableEntity, "validation_error", "文件卡片 resource_id 必须是合法 UUID。"
+				}
 			}
-			if strings.TrimSpace(d.Label) == "" || utf8.RuneCountInString(d.Label) > 80 {
+			fcLabel := strings.TrimSpace(d.Label)
+			if utf8.RuneCountInString(fcLabel) > 80 || (!isDraft && fcLabel == "") {
 				return doc, http.StatusUnprocessableEntity, "validation_error", "文件卡片标签需在 1–80 个字符之间。"
 			}
 		case "embed_media":
@@ -283,8 +301,11 @@ func ValidateBioDocument(raw json.RawMessage, hideBrandAllowed bool, blockedHost
 			if d.Provider != "youtube" && d.Provider != "vimeo" {
 				return doc, http.StatusUnprocessableEntity, "validation_error", "嵌入视频仅支持 youtube 或 vimeo。"
 			}
-			if !videoIDRe.MatchString(strings.TrimSpace(d.VideoID)) {
-				return doc, http.StatusUnprocessableEntity, "validation_error", "视频标识 video_id 格式无效。"
+			vid := strings.TrimSpace(d.VideoID)
+			if !isDraft || vid != "" {
+				if !videoIDRe.MatchString(vid) {
+					return doc, http.StatusUnprocessableEntity, "validation_error", "视频标识 video_id 格式无效。"
+				}
 			}
 		default:
 			return doc, http.StatusUnprocessableEntity, "validation_error", "不支持的个人主页组件类型：" + blk.Type
@@ -428,9 +449,35 @@ func (s *Service) handleCreateBio(w http.ResponseWriter, r *http.Request, rawBod
 		}
 		accessHash = &h
 	}
+	if input.MaxClicks != nil && *input.MaxClicks < 1 {
+		httpapi.WriteBadRequest(w, r, "最大访问次数必须大于等于 1。", map[string]string{"max_clicks": "需 >= 1"})
+		return
+	}
+	var folderID *uuid.UUID
+	if input.FolderID != nil && strings.TrimSpace(*input.FolderID) != "" {
+		fid, err := uuid.Parse(strings.TrimSpace(*input.FolderID))
+		if err != nil {
+			httpapi.WriteBadRequest(w, r, "文件夹编号无效。", map[string]string{"folder_id": "编号无效"})
+			return
+		}
+		okFolder, fErr := s.verifyFolderInWorkspace(r.Context(), wid, fid)
+		if fErr != nil {
+			httpapi.WriteInternal(w, r)
+			return
+		}
+		if !okFolder {
+			httpapi.WriteBadRequest(w, r, "所选文件夹不存在或不属于当前工作空间。", map[string]string{"folder_id": "文件夹无效"})
+			return
+		}
+		folderID = &fid
+	}
 	title := strings.TrimSpace(bioDoc.Profile.DisplayName)
 	if input.Title != nil && strings.TrimSpace(*input.Title) != "" {
 		title = strings.TrimSpace(*input.Title)
+		if utf8.RuneCountInString(title) > 160 {
+			httpapi.WriteBadRequest(w, r, "标题长度不能超过 160 个字符。", map[string]string{"title": "长度超限"})
+			return
+		}
 	}
 	bioJSON, _ := json.Marshal(bioDoc)
 
@@ -499,12 +546,17 @@ func (s *Service) handleCreateBio(w http.ResponseWriter, r *http.Request, rawBod
 			var createdAt, updatedAt time.Time
 			if err := pgtx.QueryRow(r.Context(), `
 				INSERT INTO resources (
-					id, workspace_id, created_by, kind, title, payload, access_hash,
+					id, workspace_id, created_by, kind, title, payload, access_hash, folder_id,
 					active_from, expires_at, max_clicks, state, review, version, policy_version
-				) VALUES ($1,$2,$3,'bio',$4,$5,$6,$7,$8,$9,'draft','pending',1,1)
+				) VALUES ($1,$2,$3,'bio',$4,$5,$6,$7,$8,$9,$10,'draft','pending',1,1)
 				RETURNING created_at, updated_at
-			`, resID, wid, p.UserID, title, bioJSON, accessHash, activeFrom, expiresAt, input.MaxClicks).Scan(&createdAt, &updatedAt); err != nil {
+			`, resID, wid, p.UserID, title, bioJSON, accessHash, folderID, activeFrom, expiresAt, input.MaxClicks).Scan(&createdAt, &updatedAt); err != nil {
 				return err
+			}
+			if len(input.Tags) > 0 {
+				if err := s.syncResourceTags(r.Context(), pgtx, wid, resID, input.Tags); err != nil {
+					return err
+				}
 			}
 			if _, err := pgtx.Exec(r.Context(), `
 				INSERT INTO addresses (id, workspace_id, resource_id, domain_id, slug, status)
@@ -551,13 +603,18 @@ func (s *Service) handleCreateBio(w http.ResponseWriter, r *http.Request, rawBod
 			if isRoot {
 				shortURL = s.ShortScheme + "://" + domHost + "/"
 			}
+			var fStr *string
+			if folderID != nil {
+				fs := folderID.String()
+				fStr = &fs
+			}
 			detail = DetailDTO{
 				ResourceDTO: ResourceDTO{
 					ID: resID.String(), WorkspaceID: wid.String(), ResourceType: "bio", Title: title,
 					DomainID: domID.String(), Slug: chosenSlug, ShortURL: shortURL,
 					Status: "draft", Review: "pending", Version: 1, HasPassword: accessHash != nil,
 					CreatedAt: createdAt.UTC().Format(time.RFC3339), UpdatedAt: updatedAt.UTC().Format(time.RFC3339),
-					Tags: emptyIfNil(input.Tags), EffectiveStatus: "pending_review",
+					Tags: emptyIfNil(input.Tags), FolderID: fStr, EffectiveStatus: "pending_review",
 				},
 			}
 			return nil
@@ -640,13 +697,17 @@ func (s *Service) HandleSaveBioDraft(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	role, _, _, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
+	role, _, wsState, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
 	if role == "viewer" {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "只读成员无权编辑主页草稿。")
+		return
+	}
+	if wsState != "active" {
+		httpapi.WriteForbidden(w, r, "workspace_unavailable", "空间当前不可写入", "工作空间已暂停或关闭。")
 		return
 	}
 
@@ -672,7 +733,7 @@ func (s *Service) HandleSaveBioDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hideBrandAllowed := s.checkHideBrandEntitlement(r, wid)
-	bioDoc, errStatus, errCode, errMsg := ValidateBioDocument(limitedBody, hideBrandAllowed, s.BlockedHosts)
+	bioDoc, errStatus, errCode, errMsg := ValidateBioDocument(limitedBody, hideBrandAllowed, s.BlockedHosts, true)
 	if errStatus != 0 {
 		httpx.WriteProblem(w, r, errStatus, errCode, "草稿校验未通过", errMsg, nil)
 		return
@@ -746,7 +807,11 @@ func (s *Service) HandleSaveBioDraft(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteProblem(w, r, http.StatusPreconditionFailed, "version_conflict", "草稿版本冲突", "该主页草稿已在其他窗口更新，请先刷新对比并保留本地副本。", nil)
 			return
 		}
-		httpapi.WriteNotFound(w, r)
+		if errors.Is(txErr, errNotFound) {
+			httpapi.WriteNotFound(w, r)
+			return
+		}
+		httpapi.WriteInternal(w, r)
 		return
 	}
 	w.Header().Set("ETag", fmt.Sprintf(`"%d"`, newVer))
@@ -768,19 +833,27 @@ func (s *Service) HandlePublishBio(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteUnauthorized(w, r, "")
 		return
 	}
+	if !settings.IsFlagEnabled(r.Context(), s.Pool, settings.FlagBioPagesEnabled, true) {
+		httpapi.WriteForbidden(w, r, "feature_disabled", "个人主页功能已关闭", "平台当前已暂停发布个人主页，请稍后再试。")
+		return
+	}
 	wid, err1 := uuid.Parse(chi.URLParam(r, "wid"))
 	resID, err2 := uuid.Parse(chi.URLParam(r, "id"))
 	if err1 != nil || err2 != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	role, _, _, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
+	role, _, wsState, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
 	if role == "viewer" {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "只读成员无权发布主页。")
+		return
+	}
+	if wsState != "active" {
+		httpapi.WriteForbidden(w, r, "workspace_unavailable", "空间当前不可写入", "工作空间已暂停或关闭。")
 		return
 	}
 	var input PublishBioInput

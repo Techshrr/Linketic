@@ -11,8 +11,10 @@ import {
   type IconName,
 } from "@linketic/ui";
 import { formatStaffRole } from "../lib/auditLabels";
-import { useStaffAuth } from "../lib/staffAuth";
+import { useStaffAuth, type StaffRole } from "../lib/staffAuth";
 import { staffFetch } from "../lib/staffClient";
+import { canAccessRoles } from "../lib/staffRbac";
+import { getFirstAccessibleSettingsPath, type SettingsNavGroup } from "./SettingsNav";
 
 type AdminNavPath =
   | "/"
@@ -50,6 +52,8 @@ interface StaffMenuItem {
   label: string;
   icon: IconName;
   to: AdminNavPath;
+  allowedRoles?: readonly StaffRole[];
+  settingsGroupId?: SettingsNavGroup["id"];
   badgeKey?: "tickets" | "reports" | "appeals";
   matchPrefixes?: string[];
 }
@@ -70,19 +74,19 @@ const STAFF_MENU_GROUPS: StaffMenuGroup[] = [
   {
     title: "客户与资产",
     items: [
-      { label: "客户管理", icon: "team", to: "/users" },
-      { label: "工作空间", icon: "bio", to: "/workspaces" },
-      { label: "资源审核管理", icon: "url", to: "/resources" },
-      { label: "域名与证书", icon: "domain", to: "/domains" },
+      { label: "客户管理", icon: "team", to: "/users", allowedRoles: ["support", "security"] },
+      { label: "工作空间", icon: "bio", to: "/workspaces", allowedRoles: ["support", "security", "finance"] },
+      { label: "资源审核管理", icon: "url", to: "/resources", allowedRoles: ["review", "security"] },
+      { label: "域名与证书", icon: "domain", to: "/domains", allowedRoles: ["ops"] },
     ],
   },
   {
     title: "风控与交易",
     items: [
-      { label: "举报队列", icon: "review", to: "/reports", badgeKey: "reports" },
-      { label: "申诉复审", icon: "history", to: "/appeals", badgeKey: "appeals" },
-      { label: "账单与交易", icon: "billing", to: "/invoices" },
-      { label: "邮件投递", icon: "notification", to: "/mail" },
+      { label: "举报队列", icon: "review", to: "/reports", allowedRoles: ["review", "security"], badgeKey: "reports" },
+      { label: "申诉复审", icon: "history", to: "/appeals", allowedRoles: ["review", "security"], badgeKey: "appeals" },
+      { label: "账单与交易", icon: "billing", to: "/invoices", allowedRoles: ["finance"] },
+      { label: "邮件投递", icon: "notification", to: "/mail", allowedRoles: ["support"] },
     ],
   },
   {
@@ -92,6 +96,7 @@ const STAFF_MENU_GROUPS: StaffMenuGroup[] = [
         label: "站点与合规",
         icon: "settings",
         to: "/settings/general",
+        settingsGroupId: "site",
         matchPrefixes: [
           "/settings/general",
           "/settings/appearance",
@@ -105,6 +110,7 @@ const STAFF_MENU_GROUPS: StaffMenuGroup[] = [
         label: "分发与邮件",
         icon: "domain",
         to: "/settings/storage",
+        settingsGroupId: "engine",
         matchPrefixes: [
           "/settings/storage",
           "/settings/domains",
@@ -116,6 +122,7 @@ const STAFF_MENU_GROUPS: StaffMenuGroup[] = [
         label: "商业与风控",
         icon: "security",
         to: "/settings/plans",
+        settingsGroupId: "commerce",
         matchPrefixes: [
           "/settings/plans",
           "/settings/payments",
@@ -131,11 +138,11 @@ const STAFF_MENU_GROUPS: StaffMenuGroup[] = [
   {
     title: "运维与安全",
     items: [
-      { label: "员工管理", icon: "team", to: "/staff" },
-      { label: "功能开关", icon: "settings", to: "/flags" },
-      { label: "异步任务", icon: "history", to: "/jobs" },
-      { label: "隐私请求", icon: "warning", to: "/privacy" },
-      { label: "平台安全审计", icon: "file", to: "/audit" },
+      { label: "员工管理", icon: "team", to: "/staff", allowedRoles: ["security"] },
+      { label: "功能开关", icon: "settings", to: "/flags", allowedRoles: ["ops"] },
+      { label: "异步任务", icon: "history", to: "/jobs", allowedRoles: ["ops"] },
+      { label: "隐私请求", icon: "warning", to: "/privacy", allowedRoles: ["security"] },
+      { label: "平台安全审计", icon: "file", to: "/audit", allowedRoles: ["security"] },
     ],
   },
 ];
@@ -184,13 +191,67 @@ export function AdminShell({
   }, [pathname]);
 
   useEffect(() => {
-    if (!drawerOpen) return;
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(min-width: 901px)");
+    const handleBreakpoint = (event: MediaQueryListEvent) => {
+      if (event.matches) {
+        setDrawerOpen(false);
+        document.body.style.overflow = "";
+      }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible" && mq.matches) {
+        setDrawerOpen(false);
+        document.body.style.overflow = "";
+      }
+    };
+    if (typeof mq.addEventListener === "function") {
+      mq.addEventListener("change", handleBreakpoint);
+    } else {
+      mq.addListener(handleBreakpoint);
+    }
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      if (typeof mq.removeEventListener === "function") {
+        mq.removeEventListener("change", handleBreakpoint);
+      } else {
+        mq.removeListener(handleBreakpoint);
+      }
+      document.removeEventListener("visibilitychange", handleVisibility);
+      document.body.style.overflow = "";
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!drawerOpen) {
+      document.body.style.overflow = "";
+      return;
+    }
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") setDrawerOpen(false);
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
   }, [drawerOpen]);
+
+  const settingsShortcutPath = staff ? getFirstAccessibleSettingsPath(role) : null;
+  const visibleMenuGroups = STAFF_MENU_GROUPS.map((group) => ({
+    ...group,
+    items: group.items
+      .map((item) => {
+        if (item.settingsGroupId) {
+          const target = getFirstAccessibleSettingsPath(role, item.settingsGroupId);
+          return target ? { ...item, to: target } : null;
+        }
+        return canAccessRoles(role, item.allowedRoles) ? item : null;
+      })
+      .filter((item): item is StaffMenuItem => item !== null),
+  })).filter((group) => group.items.length > 0);
 
   const staffLabel = staff
     ? (staff.label || staff.display_name || staff.email || "授权员工").trim()
@@ -238,7 +299,7 @@ export function AdminShell({
         </div>
 
         <nav className="adm-nav">
-          {STAFF_MENU_GROUPS.map((group) => (
+          {visibleMenuGroups.map((group) => (
             <div key={group.title} className="flex flex-col gap-0.5">
               <div className="adm-nav-group-title">{group.title}</div>
               {group.items.map((item) => {
@@ -278,8 +339,8 @@ export function AdminShell({
         <div className="adm-sidebar-footer" title="所有管理操作均记录至安全审计。">
           <span className="truncate font-medium">运营后台</span>
           {isSuperAdmin ? (
-            <span className="inline-flex shrink-0 items-center rounded-[6px] border border-[var(--tone-blue-border)] bg-[var(--tone-blue-bg)] px-1.5 py-0.5 font-mono text-[10.5px] font-semibold leading-none text-[var(--tone-blue-fg)]">
-              Root
+            <span className="inline-flex shrink-0 items-center rounded-[6px] border border-[var(--tone-blue-border)] bg-[var(--tone-blue-bg)] px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-[var(--tone-blue-fg)]">
+              超管
             </span>
           ) : null}
         </div>
@@ -331,14 +392,16 @@ export function AdminShell({
                       <span className="lk-user-chip-role">{roleBadgeText}</span>
                     ) : null}
                   </span>
-                  <Link
-                    to="/settings/general"
-                    className="lk-icon-btn shrink-0 no-underline"
-                    aria-label="站点设置"
-                    title="站点与品牌设置"
-                  >
-                    <Icon name="settings" size="toolbar" />
-                  </Link>
+                  {settingsShortcutPath ? (
+                    <Link
+                      to={settingsShortcutPath}
+                      className="lk-icon-btn shrink-0 no-underline"
+                      aria-label="系统设置"
+                      title="系统设置"
+                    >
+                      <Icon name="settings" size="toolbar" />
+                    </Link>
+                  ) : null}
                 </>
               ) : null}
               <ThemeToggle />

@@ -42,7 +42,7 @@ export function BrandMark({
   className,
 }: BrandMarkProps) {
   const { brandName: ctxBrandName, brandAssets } = useBrandAssets();
-  const [theme, setTheme] = useState<BrandThemeMode>(() => readDocumentTheme());
+  const [theme, setTheme] = useState<BrandThemeMode>("light");
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
 
   useEffect(() => {
@@ -71,7 +71,8 @@ export function BrandMark({
     }
   }, [activeLogoUrl, failedUrl]);
 
-  const showImageLogo = Boolean(activeLogoUrl && failedUrl !== activeLogoUrl);
+  const isForcedFallback = Boolean(activeLogoUrl && failedUrl === activeLogoUrl);
+  const showImageLogo = Boolean(activeLogoUrl && !isForcedFallback);
   const logoSizeClass =
     size === "sm"
       ? "lk-brand-logo-sm"
@@ -96,7 +97,12 @@ export function BrandMark({
           }}
         />
       ) : (
-        <span className="lk-brand-fallback">
+        <span
+          className={cn(
+            "lk-brand-fallback",
+            isForcedFallback && "lk-brand-fallback--forced",
+          )}
+        >
           <svg
             className="lk-brand-glyph"
             viewBox="0 0 24 24"

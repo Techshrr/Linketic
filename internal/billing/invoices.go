@@ -595,7 +595,7 @@ func (s *Service) HandlePayInvoice(w http.ResponseWriter, r *http.Request) {
 	}
 	cur = strings.ToUpper(strings.TrimSpace(cur))
 	items := decodeInvoiceItems(rawItems)
-	label := fmt.Sprintf("Linketic 账单 %s", invNo)
+	label := fmt.Sprintf("%s 账单 %s", s.effectiveBrandName(r.Context()), invNo)
 	planID := uuid.MustParse(freePlanIDStr)
 	tier := ""
 	period := "month"

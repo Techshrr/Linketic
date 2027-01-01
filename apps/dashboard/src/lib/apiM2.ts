@@ -261,17 +261,21 @@ export async function unlinkIdentity(provider: "google" | "github"): Promise<voi
   if (error) throw toApiErr(response, error);
 }
 
+export type PrivacyActionResult = JobData & {
+  session_revoked?: boolean;
+};
+
 export async function requestPrivacyAction(
   kind: "export" | "close" | "correct",
   detail?: string,
-): Promise<JobData> {
+): Promise<PrivacyActionResult> {
   const csrf = await ensureCsrf();
   const { data, error, response } = await apiClient.POST("/me/privacy", {
     params: { header: { "Idempotency-Key": createIdempotencyKey(), "X-CSRF-Token": csrf } },
     body: { kind, ...(detail ? { detail } : {}) },
   });
   if (error || !data) throw toApiErr(response, error);
-  return data;
+  return data as PrivacyActionResult;
 }
 
 export async function listPrivacyExports(signal?: AbortSignal): Promise<PrivacyExportPage> {

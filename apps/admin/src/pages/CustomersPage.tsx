@@ -218,6 +218,16 @@ function formatBytesReadable(bytes: number | undefined): string {
   return `${val} B`;
 }
 
+function readBalanceMinor(val: unknown, fallback = 0): number {
+  if (typeof val === "number" && Number.isFinite(val)) return val;
+  if (val && typeof val === "object" && "balance_minor" in val) {
+    const m = Number((val as { balance_minor?: unknown }).balance_minor);
+    if (Number.isFinite(m)) return m;
+  }
+  const n = Number(val);
+  return Number.isFinite(n) ? n : fallback;
+}
+
 function normalizeCustomerRow(raw: CustomerRowRaw): CustomerListRow {
   const f = raw.facts ?? {};
   const toNum = (v: unknown) => {
@@ -232,8 +242,14 @@ function normalizeCustomerRow(raw: CustomerRowRaw): CustomerListRow {
     createdAt: raw.created_at ?? f.created_at ?? raw.updated_at ?? "",
     workspaceCount: toNum(raw.workspace_count ?? f.workspace_count),
     highestPlan: raw.highest_plan ?? raw.plan_tier ?? f.highest_plan ?? f.plan_tier ?? "free",
-    creditCnyMinor: toNum(raw.credit_cny_minor ?? raw.credit_balances?.CNY ?? f.credit_cny_minor),
-    creditUsdMinor: toNum(raw.credit_usd_minor ?? raw.credit_balances?.USD ?? f.credit_usd_minor),
+    creditCnyMinor: readBalanceMinor(
+      raw.credit_cny_minor ?? raw.credit_balances?.CNY ?? f.credit_cny_minor,
+      0,
+    ),
+    creditUsdMinor: readBalanceMinor(
+      raw.credit_usd_minor ?? raw.credit_balances?.USD ?? f.credit_usd_minor,
+      0,
+    ),
     unpaidInvoices: toNum(raw.unpaid_invoice_count ?? f.unpaid_invoice_count),
   };
 }
@@ -550,14 +566,6 @@ export function CustomersPage() {
   const displayEmail =
     profileUser?.email ?? profileUser?.email_masked ?? selectedRow?.emailDisplay ?? "—";
   const displayState = (profileUser?.state ?? selectedRow?.state ?? "active").toLowerCase();
-  const readBalanceMinor = (val: unknown, fallback = 0): number => {
-    if (typeof val === "number" && Number.isFinite(val)) return val;
-    if (val && typeof val === "object" && "balance_minor" in val) {
-      const m = Number((val as { balance_minor?: unknown }).balance_minor);
-      if (Number.isFinite(m)) return m;
-    }
-    return fallback;
-  };
   const cnyBal = readBalanceMinor(profile?.credit_balances?.CNY, selectedRow?.creditCnyMinor ?? 0);
   const usdBal = readBalanceMinor(profile?.credit_balances?.USD, selectedRow?.creditUsdMinor ?? 0);
 
@@ -837,6 +845,32 @@ export function CustomersPage() {
                   <div>
                     {profileQuery.isLoading ? (
                       <DetailPanelSkeleton />
+                    ) : profileQuery.isError ? (
+                      <div className="py-6">
+                        <EmptyState
+                          kind={
+                            profileQuery.error instanceof StaffApiError &&
+                            profileQuery.error.status === 403
+                              ? "forbidden"
+                              : "error"
+                          }
+                          title="加载客户档案失败"
+                          description={
+                            profileQuery.error instanceof Error
+                              ? profileQuery.error.message
+                              : "无法读取客户 360° 档案，请重试。"
+                          }
+                          action={
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => void profileQuery.refetch()}
+                            >
+                              重试
+                            </Button>
+                          }
+                        />
+                      </div>
                     ) : activeTab === "overview" ? (
                       <div className="space-y-5">
                         {/* 核心统计 */}
@@ -1303,13 +1337,15 @@ export function CustomersPage() {
                                   <span>到期：{formatTime(inv.due_at)}</span>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-2 pt-1">
-                                  <Link
-                                    to="/invoices"
-                                    search={{ invoice_id: inv.id } as never}
-                                    className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
-                                  >
-                                    前往详情
-                                  </Link>
+                                  {canFinance ? (
+                                    <Link
+                                      to="/invoices"
+                                      search={{ invoice_id: inv.id } as never}
+                                      className="lk-btn lk-btn-secondary lk-btn-sm no-underline"
+                                    >
+                                      前往详情
+                                    </Link>
+                                  ) : null}
                                   {unpaid && isSuperAdmin ? (
                                     <Button
                                       size="sm"

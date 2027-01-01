@@ -236,6 +236,10 @@ func TestP0_03_And_P0_04_StripeCheckoutWebhookAndRefund(t *testing.T) {
 	}
 
 	// 2. invoice.paid 故意不带顶层 metadata（真实 Stripe 行为），仅带 subscription 与 payment_intent/charge
+	var proUSDMonth int64
+	if err := pool.QueryRow(context.Background(), `SELECT (prices->'USD'->>'month')::bigint FROM plan_versions WHERE id=$1`, proPlanID).Scan(&proUSDMonth); err != nil || proUSDMonth <= 0 {
+		t.Fatalf("读取 Pro USD 月付价失败: price=%d err=%v", proUSDMonth, err)
+	}
 	invPayload, _ := json.Marshal(map[string]any{
 		"id":      "evt_remed_" + sfx + "_inv",
 		"type":    "invoice.paid",
@@ -247,7 +251,7 @@ func TestP0_03_And_P0_04_StripeCheckoutWebhookAndRefund(t *testing.T) {
 				"customer":       "cus_remed_1",
 				"payment_intent": "pi_remed_" + sfx,
 				"charge":         "ch_remed_" + sfx,
-				"amount_paid":    2900,
+				"amount_paid":    proUSDMonth,
 				"currency":       "usd",
 				"period_start":   time.Now().UTC().Unix(),
 				"period_end":     time.Now().UTC().AddDate(0, 1, 0).Unix(),

@@ -34,8 +34,6 @@ func TestIsPreviewBotUA(t *testing.T) {
 		"Discordbot/2.0",
 		"TelegramBot (like TwitterBot)",
 		"Mozilla/5.0 (compatible; Baiduspider/2.0)",
-		"Mozilla/5.0 MicroMessenger/8.0.0",
-		"Lark/1.0",
 	}
 	for _, ua := range bots {
 		if !isPreviewBotUA(ua) {
@@ -44,6 +42,11 @@ func TestIsPreviewBotUA(t *testing.T) {
 	}
 	browsers := []string{
 		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0",
+		"Mozilla/5.0 MicroMessenger/8.0.0",
+		"Lark/1.0",
+		"QQ/8.9.0",
+		"DingTalk/7.0.0",
+		"Feishu/6.0.0",
 		"curl/8.4.0",
 		"",
 	}
