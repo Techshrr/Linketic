@@ -81,7 +81,7 @@ COPY --chown=linketic:linketic db/clickhouse/ /app/db/clickhouse/
 COPY --chown=linketic:linketic ops/docker/gateway/ /app/gateway/
 COPY --chown=linketic:linketic ops/docker/entrypoint.sh /app/entrypoint.sh
 
-RUN find /app/entrypoint.sh /app/gateway /app/db -type f -exec sed -i 's/\r$//' {} + \
+RUN find /app/entrypoint.sh /app/gateway /app/db /app/product -type f -exec sed -i 's/\r$//' {} + \
  && chmod 0755 /app/entrypoint.sh /app/bin/* /usr/local/bin/caddy \
  && printf '%s\n' "${VERSION}" > /app/VERSION \
  && CLI_VER_JSON="$(/app/bin/linketic-cli version --json)" \

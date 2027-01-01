@@ -464,11 +464,25 @@ preflight_verify_package() {
 }
 
 urldecode_safe() {
-  local s="${1:-}"
-  s="${s//\\/\\\\}"
-  s="${s//+/ }"
-  s="${s//%/\\x}"
-  printf '%b' "$s"
+  local s="${1:-}" out="" i=0 len ch hex decoded
+  [[ -n "$s" ]] || return 0
+  len="${#s}"
+  while (( i < len )); do
+    ch="${s:i:1}"
+    if [[ "$ch" == "%" ]] && (( i + 2 < len )); then
+      hex="${s:i+1:2}"
+      if [[ "$hex" =~ ^[0-9A-Fa-f]{2}$ ]]; then
+        printf -v decoded '\\x%s' "$hex"
+        printf -v ch '%b' "$decoded"
+        out+="$ch"
+        i=$((i + 3))
+        continue
+      fi
+    fi
+    out+="$ch"
+    i=$((i + 1))
+  done
+  printf '%s' "$out"
 }
 
 escape_pgpass() {
@@ -1076,6 +1090,17 @@ if [[ -f "$EXTRACT/manifest.json" ]]; then
 fi
 
 if [[ -d "$EXTRACT/db/postgres" ]]; then
+  # 迁移前拦截 schema 降级包：若包内目标 schema 低于数据库已应用最高版本，拒绝执行迁移
+  if [[ "$PG_CONN_READY" -eq 1 ]] && command -v psql >/dev/null 2>&1; then
+    cur_db_schema="$(psql -w -v ON_ERROR_STOP=1 -t -A -c "SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version WHERE is_applied=true;" 2>/dev/null | tr -d '[:space:]' || true)"
+    pkg_target_schema=""
+    if [[ -f "$EXTRACT/manifest.json" ]]; then
+      pkg_target_schema="$(parse_manifest_json "$EXTRACT/manifest.json" 2>/dev/null | sed -n 's/^TARGET_SCHEMA=//p' | head -n1 || true)"
+    fi
+    if [[ "$cur_db_schema" =~ ^[1-9][0-9]*$ && "$pkg_target_schema" =~ ^[1-9][0-9]*$ ]] && (( 10#$pkg_target_schema < 10#$cur_db_schema )); then
+      fail_early "migrating" "检测到 schema 降级包（当前数据库 goose_db_version=v${cur_db_schema}，升级包 target_schema_version=v${pkg_target_schema}），严禁降级覆盖迁移；如需回滚请使用 rollback 流程"
+    fi
+  fi
   for f in "$EXTRACT/db/postgres"/*.sql; do
     [[ -f "$f" ]] || continue
     base="$(basename "$f")"
@@ -1152,6 +1177,9 @@ if [[ -d "$EXTRACT/ops" ]]; then
     if [[ ! -e /usr/local/bin/linketicctl || -L /usr/local/bin/linketicctl ]]; then
       ln -sfn "$INSTALL_ROOT/ops/linketicctl" /usr/local/bin/linketicctl
     fi
+  fi
+  if [[ -d "$EXTRACT/ops/native" ]]; then
+    echo "提示：已同步 ops/native/* 模板至 ${INSTALL_ROOT}/ops/native/；如新版调整了 systemd unit 定义，请对比更新 /etc/systemd/system/linketic-*.service 后执行 sudo systemctl daemon-reload 并重启对应服务。"
   fi
 fi
 if [[ -f "$EXTRACT/manifest.json" ]]; then
