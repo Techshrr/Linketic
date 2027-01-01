@@ -99,11 +99,13 @@ function mapReportState(state: string): {
     case "open":
     case "pending":
     case "queued":
+    case "received":
       return { label: "已受理 · 待核查", tone: "warn", icon: "pending" };
     case "assigned":
     case "triaged":
     case "in_review":
     case "reviewing":
+    case "investigating":
       return { label: "审核处理中", tone: "brand", icon: "info" };
     case "escalated":
       return { label: "已升级复核", tone: "warn", icon: "warn" };
@@ -113,16 +115,19 @@ function mapReportState(state: string): {
     case "removed":
     case "resolved":
       return { label: "已处置", tone: "ok", icon: "ok" };
+    case "closed":
+      return { label: "已办结", tone: "neutral", icon: "info" };
     case "dismissed":
     case "rejected":
-    case "closed":
       return { label: "已办结（未见违规）", tone: "neutral", icon: "info" };
     case "restored":
       return { label: "已复核恢复", tone: "ok", icon: "ok" };
     default:
-      return { label: `处理中（${state}）`, tone: "neutral", icon: "pending" };
+      return { label: "处理中", tone: "neutral", icon: "pending" };
   }
 }
+
+export { mapReportState };
 
 export function AbuseForm() {
   const [activeTab, setActiveTab] = useState<AbuseTab>("submit");
@@ -326,9 +331,8 @@ export function AbuseForm() {
   const statusMeta = statusResult ? mapReportState(statusResult.state) : null;
 
   return (
-    <div className="sandbox-bezel">
-      <div className="composer-card abuse-composer-card">
-        <div className="composer-tabs" role="tablist" aria-label="举报与进度查询">
+    <div className="composer-card abuse-composer-card">
+      <div className="composer-tabs" role="tablist" aria-label="举报与进度查询">
         <button
           id="abuse-tab-submit"
           type="button"
@@ -590,7 +594,6 @@ export function AbuseForm() {
             )}
           </div>
         ) : null}
-      </div>
       </div>
     </div>
   );

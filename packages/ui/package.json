@@ -26,6 +26,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "node ../../scripts/frontend-lint.mjs .",
+    "test": "node --test src/utils/theme.test.ts src/components/remediation.test.ts",
     "build": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {

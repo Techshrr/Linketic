@@ -86,24 +86,28 @@ export function HomeFeatureShowcase() {
         {FEATURES.map((item) => {
           const isActive = item.key === activeKey;
           return (
-            <button
+            <div
               key={item.key}
-              id={`showcase-tab-${item.key}`}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              aria-controls={`showcase-panel-${item.key}`}
               className={`dub-showcase-tab${isActive ? " is-active" : ""}`}
-              onClick={() => setActiveKey(item.key)}
             >
               <span className="dub-showcase-indicator" aria-hidden="true" />
-              <div className="dub-showcase-tab-head">
-                <span className="dub-showcase-icon" aria-hidden="true">
-                  <Icon name={item.icon} size="inline" />
-                </span>
-                <h3 className="dub-showcase-tab-title">{item.title}</h3>
-              </div>
-              <p className="dub-showcase-tab-sum">{item.summary}</p>
+              <button
+                id={`showcase-tab-${item.key}`}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                aria-controls={`showcase-panel-${item.key}`}
+                className="dub-showcase-tab-trigger"
+                onClick={() => setActiveKey(item.key)}
+              >
+                <div className="dub-showcase-tab-head">
+                  <span className="dub-showcase-icon" aria-hidden="true">
+                    <Icon name={item.icon} size="inline" />
+                  </span>
+                  <h3 className="dub-showcase-tab-title">{item.title}</h3>
+                </div>
+                <p className="dub-showcase-tab-sum">{item.summary}</p>
+              </button>
               <div className="dub-showcase-tab-expand" data-open={isActive ? "true" : "false"}>
                 <div className="dub-showcase-tab-expand-inner">
                   <p className="dub-showcase-tab-detail">{item.detail}</p>
@@ -117,7 +121,6 @@ export function HomeFeatureShowcase() {
                       href={item.primaryHref}
                       className="lk-btn lk-btn-secondary lk-btn-sm"
                       tabIndex={isActive ? 0 : -1}
-                      onClick={(e) => e.stopPropagation()}
                     >
                       <span className="lk-btn-label">{item.primaryLabel}</span>
                     </a>
@@ -126,7 +129,6 @@ export function HomeFeatureShowcase() {
                         href={item.secondaryHref}
                         className="lk-btn lk-btn-ghost lk-btn-sm"
                         tabIndex={isActive ? 0 : -1}
-                        onClick={(e) => e.stopPropagation()}
                       >
                         <span className="lk-btn-label">{item.secondaryLabel}</span>
                       </a>
@@ -134,7 +136,7 @@ export function HomeFeatureShowcase() {
                   </div>
                 </div>
               </div>
-            </button>
+            </div>
           );
         })}
       </div>

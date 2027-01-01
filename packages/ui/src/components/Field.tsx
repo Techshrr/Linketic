@@ -75,7 +75,7 @@ export function Field({
   };
 
   return (
-    <div className={cn("lk-field", className)}>
+    <div className={cn("lk-field", error && "lk-field-invalid", className)}>
       <div className="lk-field-label-row">
         <label className="lk-field-label" htmlFor={id}>
           <span>{label}</span>

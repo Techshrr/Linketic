@@ -1,7 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { Alert, Button } from "@linketic/ui";
 import { fetchPublicMeta, readBootPublicMeta, resolveSafeAppOrigin } from "../lib/meta";
 import { getDashboardHref, useAuthSession } from "../lib/session";
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+function generateIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `lk-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 export interface PlanLimits {
   creations: number | null;
@@ -611,8 +620,11 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
   const [effectiveAppOrigin, setEffectiveAppOrigin] = useState(appOrigin);
   const [allowRegistration, setAllowRegistration] = useState(true);
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     setEffectiveAppOrigin(resolveSafeAppOrigin(appOrigin));
+  }, [appOrigin]);
+
+  useEffect(() => {
     const bootMeta = readBootPublicMeta();
     if (bootMeta && bootMeta.allow_registration === false) {
       setAllowRegistration(false);
@@ -627,8 +639,8 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
     };
   }, [appOrigin]);
 
-  const { session } = useAuthSession(effectiveAppOrigin);
-  const isAuthenticated = session.authenticated;
+  const { session, loaded, hinted } = useAuthSession(effectiveAppOrigin);
+  const isAuthenticated = session.authenticated || (hinted && !loaded);
   const normalizedOrigin = effectiveAppOrigin.replace(/\/+$/, "");
   const loginHref = `${normalizedOrigin}/login`;
   const dashboardHref = getDashboardHref(normalizedOrigin, session.default_workspace_slug);
@@ -679,11 +691,46 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
     setSavedIntent(null);
 
     try {
+      const bootRes = await fetch("/api/v1/auth/bootstrap", {
+        method: "GET",
+        credentials: "include",
+        headers: { Accept: "application/json" },
+      });
+      if (!bootRes.ok) {
+        if (isUnauthFree) {
+          window.location.assign(freeFallbackHref);
+          return;
+        }
+        setSaveError({
+          plan,
+          planName: meta.name,
+          message: "暂时无法获取安全验证信息，请刷新页面后重试。",
+        });
+        return;
+      }
+      const bootData = (await bootRes.json().catch(() => null)) as { csrf?: unknown } | null;
+      const csrf = typeof bootData?.csrf === "string" ? bootData.csrf.trim() : "";
+      if (!csrf) {
+        if (isUnauthFree) {
+          window.location.assign(freeFallbackHref);
+          return;
+        }
+        setSaveError({
+          plan,
+          planName: meta.name,
+          message: "未获取到安全验证令牌，请刷新页面后重试。",
+        });
+        return;
+      }
+
       const res = await fetch("/api/v1/plan-intents", {
         method: "POST",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
+          "X-CSRF-Token": csrf,
+          "Idempotency-Key": generateIdempotencyKey(),
         },
         body: JSON.stringify({
           plan_id: plan.id,

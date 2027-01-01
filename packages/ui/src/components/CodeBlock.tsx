@@ -128,7 +128,7 @@ export function CodeBlock({
               {copied ? (
                 <>
                   <Check size={13} strokeWidth={2.2} aria-hidden="true" />
-                  <span>已复制 ✓</span>
+                  <span>已复制</span>
                 </>
               ) : (
                 <>

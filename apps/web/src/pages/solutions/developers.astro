@@ -10,7 +10,7 @@ const quickCurlSnippet = `curl -X POST "https://<API_ORIGIN>/api/v1/workspaces/<
   -H "Authorization: Bearer <API_TOKEN>" \\
   -H "Idempotency-Key: <UUID_V4>" \\
   -H "Content-Type: application/json" \\
-  -d '{"kind":"url","target_url":"https://example.com/release"}'`;
+  -d '{"domain_id":"<DOMAIN_ID>","resource_type":"url","target_url":"https://example.com/release"}'`;
 const quickCurlHtml = highlightCodeToHtml(quickCurlSnippet, "curl");
 ---
 

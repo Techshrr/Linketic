@@ -8,7 +8,7 @@ import {
   type CompositionEvent,
   type RefObject,
 } from "react";
-import { AlertCircle, CheckCircle2, RotateCcw } from "lucide-react";
+import { AlertCircle, RotateCcw } from "lucide-react";
 import { cn } from "../utils/cn";
 
 export type CaptchaProviderType =
@@ -173,7 +173,7 @@ const VALID_PROVIDERS = new Set<CaptchaProviderType>([
 const scriptPromises = new Map<string, Promise<void>>();
 const inflightConfigRequests = new Map<string, Promise<ParsedConfig>>();
 
-/** 预拉并去重解析指定场景的安全校验配置（供认证页并行预拉复用） */
+/** 预拉并去重解析指定场景的安全验证配置（供认证页并行预拉复用） */
 export async function fetchCaptchaConfig(
   configEndpoint: string,
   scene: CaptchaScene,
@@ -190,7 +190,7 @@ export async function fetchCaptchaConfig(
     })
       .then(async (res) => {
         if (!res.ok) {
-          throw new Error("无法获取安全校验配置");
+          throw new Error("无法获取安全验证配置");
         }
         const json: unknown = await res.json();
         return parseConfigResponse(json, scene);
@@ -229,7 +229,7 @@ export async function fetchCaptchaConfig(
 
 function loadExternalScript(src: string): Promise<void> {
   if (typeof document === "undefined") {
-    return Promise.reject(new Error("当前环境不支持加载安全校验脚本"));
+    return Promise.reject(new Error("当前环境不支持加载安全验证脚本"));
   }
   const existing = scriptPromises.get(src);
   if (existing) return existing;
@@ -257,7 +257,7 @@ function loadExternalScript(src: string): Promise<void> {
       cleanup();
       scriptPromises.delete(src);
       script.remove();
-      reject(new Error("安全校验组件加载失败"));
+      reject(new Error("安全验证组件加载失败"));
     };
     const cleanup = () => {
       script.removeEventListener("load", onLoad);
@@ -283,8 +283,12 @@ function appendSceneParam(endpoint: string, scene: CaptchaScene): string {
   return `${base}${sep}scene=${encodeURIComponent(scene)}${hash}`;
 }
 
-function isNarrowViewport(): boolean {
-  return typeof window !== "undefined" && window.innerWidth < 360;
+function isNarrowViewport(container?: HTMLElement | null): boolean {
+  const containerWidth = container?.clientWidth || container?.parentElement?.clientWidth || 0;
+  if (containerWidth > 0) {
+    return containerWidth < 310;
+  }
+  return typeof window !== "undefined" && window.innerWidth < 400;
 }
 
 function readDomTheme(): "light" | "dark" {
@@ -418,7 +422,6 @@ export function CaptchaWidget({
   // 第三方验证状态
   const [providerError, setProviderError] = useState<string | null>(null);
   const [providerLoading, setProviderLoading] = useState(false);
-  const [providerVerified, setProviderVerified] = useState(false);
   const [providerRetryTick, setProviderRetryTick] = useState(0);
   const [theme, setTheme] = useState<"light" | "dark">(() => readDomTheme());
   const themeRef = useRef<"light" | "dark">(theme);
@@ -426,6 +429,7 @@ export function CaptchaWidget({
 
   const challengeReqSeqRef = useRef(0);
   const challengeAbortRef = useRef<AbortController | null>(null);
+  const pendingFocusAfterRefreshRef = useRef(false);
   const hasVerifiedTokenRef = useRef(false);
   const mountedThemeRef = useRef<"light" | "dark">(theme);
   const turnstileWidgetIdRef = useRef<string | null>(null);
@@ -468,7 +472,6 @@ export function CaptchaWidget({
     let cancelled = false;
     setConfigError(null);
     hasVerifiedTokenRef.current = false;
-    setProviderVerified(false);
 
     if (hasPrefetchedConfig && configReloadTick === 0) {
       const normalized: ParsedConfig = {
@@ -531,7 +534,7 @@ export function CaptchaWidget({
       } catch {
         if (cancelled) return;
         setConfig(null);
-        setConfigError("无法加载安全校验配置，请重试。");
+        setConfigError("无法加载安全验证配置，请重试。");
         onChangeRef.current(null, false);
       } finally {
         if (timeoutId !== undefined) window.clearTimeout(timeoutId);
@@ -625,6 +628,16 @@ export function CaptchaWidget({
     void fetchChallenge();
   }, [config, fetchChallenge]);
 
+  // 内置验证码手动「换一张」完成后，等待 input 解除 disabled 再聚焦
+  useEffect(() => {
+    if (!pendingFocusAfterRefreshRef.current) return;
+    if (challengeLoading || disabled) return;
+    pendingFocusAfterRefreshRef.current = false;
+    if (config?.provider === "builtin" && !challengeError) {
+      localInputRef.current?.focus();
+    }
+  }, [challengeLoading, challengeError, disabled, config?.provider]);
+
   // 主题变化策略：GeeTest 与 reCAPTCHA v3 不因主题重建；
   // Turnstile/hCaptcha/reCAPTCHA v2 若已通过验证持有 token，切主题时保留不清空；仅未验证时重建
   useEffect(() => {
@@ -652,7 +665,6 @@ export function CaptchaWidget({
 
     const win = window as CaptchaWindow;
     hasVerifiedTokenRef.current = false;
-    setProviderVerified(false);
     setProviderError(null);
     onChangeRef.current(null, false);
 
@@ -699,10 +711,9 @@ export function CaptchaWidget({
 
     const activeTheme = themeRef.current;
     mountedThemeRef.current = activeTheme;
-    const compactSize = isNarrowViewport() ? "compact" : "normal";
+    const compactSize = isNarrowViewport(container) ? "compact" : "normal";
 
     hasVerifiedTokenRef.current = false;
-    setProviderVerified(false);
     turnstileWidgetIdRef.current = null;
     hcaptchaWidgetIdRef.current = null;
     recaptchaWidgetIdRef.current = null;
@@ -732,21 +743,18 @@ export function CaptchaWidget({
               if (cancelled) return;
               const ok = Boolean(token);
               hasVerifiedTokenRef.current = ok;
-              setProviderVerified(ok);
               setProviderError(null);
               onChangeRef.current({ provider: "turnstile", token }, ok);
             },
             "expired-callback": () => {
               if (cancelled) return;
               hasVerifiedTokenRef.current = false;
-              setProviderVerified(false);
               onChangeRef.current(null, false);
               setProviderError("验证已过期，请重新完成验证。");
             },
             "error-callback": () => {
               if (cancelled) return;
               hasVerifiedTokenRef.current = false;
-              setProviderVerified(false);
               onChangeRef.current(null, false);
               setProviderError("验证加载异常，请重试。");
             },
@@ -774,7 +782,6 @@ export function CaptchaWidget({
             if (cancelled) return;
             const ok = Boolean(token);
             hasVerifiedTokenRef.current = ok;
-            setProviderVerified(ok);
             setProviderError(null);
             onChangeRef.current(
               token ? { provider: "recaptcha", token } : null,
@@ -797,7 +804,6 @@ export function CaptchaWidget({
                         void runRecaptchaV3().catch(() => {
                           if (!cancelled) {
                             hasVerifiedTokenRef.current = false;
-                            setProviderVerified(false);
                             onChangeRef.current(null, false);
                             setProviderError("无感验证续期失败，请点击重新验证。");
                           }
@@ -817,21 +823,18 @@ export function CaptchaWidget({
                     if (cancelled) return;
                     const ok = Boolean(token);
                     hasVerifiedTokenRef.current = ok;
-                    setProviderVerified(ok);
                     setProviderError(null);
                     onChangeRef.current({ provider: "recaptcha", token }, ok);
                   },
                   "expired-callback": () => {
                     if (cancelled) return;
                     hasVerifiedTokenRef.current = false;
-                    setProviderVerified(false);
                     onChangeRef.current(null, false);
                     setProviderError("验证已过期，请重新完成验证。");
                   },
                   "error-callback": () => {
                     if (cancelled) return;
                     hasVerifiedTokenRef.current = false;
-                    setProviderVerified(false);
                     onChangeRef.current(null, false);
                     setProviderError("验证加载异常，请重试。");
                   },
@@ -871,21 +874,18 @@ export function CaptchaWidget({
               if (cancelled) return;
               const ok = Boolean(token);
               hasVerifiedTokenRef.current = ok;
-              setProviderVerified(ok);
               setProviderError(null);
               onChangeRef.current({ provider: "hcaptcha", token }, ok);
             },
             "expired-callback": () => {
               if (cancelled) return;
               hasVerifiedTokenRef.current = false;
-              setProviderVerified(false);
               onChangeRef.current(null, false);
               setProviderError("验证已过期，请重新完成验证。");
             },
             "error-callback": () => {
               if (cancelled) return;
               hasVerifiedTokenRef.current = false;
-              setProviderVerified(false);
               onChangeRef.current(null, false);
               setProviderError("验证加载异常，请重试。");
             },
@@ -943,7 +943,6 @@ export function CaptchaWidget({
                 const result = captchaObj.getValidate();
                 if (result && result.lot_number) {
                   hasVerifiedTokenRef.current = true;
-                  setProviderVerified(true);
                   setProviderError(null);
                   onChangeRef.current(
                     {
@@ -957,7 +956,6 @@ export function CaptchaWidget({
                   );
                 } else {
                   hasVerifiedTokenRef.current = false;
-                  setProviderVerified(false);
                   onChangeRef.current(null, false);
                 }
               });
@@ -965,7 +963,6 @@ export function CaptchaWidget({
                 if (cancelled) return;
                 finishLoading();
                 hasVerifiedTokenRef.current = false;
-                setProviderVerified(false);
                 onChangeRef.current(null, false);
                 setProviderError("验证服务异常，请点击重试");
               });
@@ -990,9 +987,8 @@ export function CaptchaWidget({
         deferLoadingEnd = false;
         if (!cancelled) {
           hasVerifiedTokenRef.current = false;
-          setProviderVerified(false);
           onChangeRef.current(null, false);
-          setProviderError("安全校验加载失败，请检查网络或点击重试");
+          setProviderError("安全验证加载失败，请检查网络或点击重试");
         }
       } finally {
         if (!cancelled && !deferLoadingEnd) {
@@ -1017,7 +1013,12 @@ export function CaptchaWidget({
   if (configError) {
     return (
       <div className={cn("lk-captcha", className)} role="alert">
-        <span className="lk-field-label">安全校验</span>
+        <span className="lk-field-label">
+          <span>安全验证</span>
+          <span className="lk-field-required" aria-hidden="true">
+            *
+          </span>
+        </span>
         <div className="lk-captcha-error-row">
           <span className="lk-field-error lk-captcha-error">
             <AlertCircle size={14} strokeWidth={1.8} className="lk-icon" aria-hidden="true" />
@@ -1036,7 +1037,7 @@ export function CaptchaWidget({
     );
   }
 
-  // 尚未拿到配置：严禁在确认启用前渲染「安全校验」标题或骨架屏
+  // 尚未拿到配置：严禁在确认启用前渲染「安全验证」标题或骨架屏
   if (!config) {
     return null;
   }
@@ -1101,9 +1102,8 @@ export function CaptchaWidget({
 
     const handleRefresh = () => {
       if (disabled || challengeLoading) return;
-      void fetchChallenge().then(() => {
-        localInputRef.current?.focus();
-      });
+      pendingFocusAfterRefreshRef.current = true;
+      void fetchChallenge();
     };
 
     const visibleError = challengeError || (invalid ? error : undefined);
@@ -1118,7 +1118,10 @@ export function CaptchaWidget({
         )}
       >
         <label className="lk-field-label" htmlFor={inputId}>
-          安全校验
+          <span>安全验证</span>
+          <span className="lk-field-required" aria-hidden="true">
+            *
+          </span>
         </label>
         <div className="lk-captcha-row">
           <input
@@ -1194,11 +1197,7 @@ export function CaptchaWidget({
   const isGeetest = config.provider === "geetest";
   const isTurnstile = config.provider === "turnstile";
   const isHcaptcha = config.provider === "hcaptcha";
-  const providerStatusText = providerVerified
-    ? "已通过"
-    : providerLoading
-      ? "加载中"
-      : "";
+  const isRecaptchaV2 = config.provider === "recaptcha" && config.recaptchaMode !== "v3";
   return (
     <div
       className={cn(
@@ -1216,21 +1215,6 @@ export function CaptchaWidget({
             *
           </span>
         </span>
-        {providerStatusText ? (
-          <span
-            className={cn(
-              "lk-captcha-status",
-              providerVerified && "lk-captcha-status--ok",
-            )}
-            role="status"
-            aria-live="polite"
-          >
-            {providerVerified ? (
-              <CheckCircle2 size={13} strokeWidth={2} aria-hidden="true" />
-            ) : null}
-            <span>{providerStatusText}</span>
-          </span>
-        ) : null}
       </div>
       {config.provider === "recaptcha" && config.recaptchaMode === "v3" ? (
         <div className="lk-captcha-error-row">
@@ -1239,7 +1223,7 @@ export function CaptchaWidget({
               ? "正在完成无感安全验证…"
               : providerError
                 ? ""
-                : "已启用 reCAPTCHA v3 安全校验"}
+                : "已启用 reCAPTCHA v3 安全验证"}
           </span>
           <button
             type="button"
@@ -1256,13 +1240,14 @@ export function CaptchaWidget({
             "lk-captcha-mount-wrap",
             isGeetest && "lk-captcha-mount-wrap--geetest",
             isTurnstile && "lk-captcha-mount-wrap--turnstile",
-            isHcaptcha && "lk-captcha-surface",
+            isHcaptcha && "lk-captcha-mount-wrap--hcaptcha",
+            isRecaptchaV2 && "lk-captcha-mount-wrap--recaptcha",
           )}
         >
           {providerLoading ? (
             <div className="lk-captcha-loading-bar" role="status" aria-live="polite">
               <span className="lk-spinner" aria-hidden="true" />
-              <span>正在加载安全校验…</span>
+              <span>正在加载安全验证…</span>
             </div>
           ) : null}
           <div
@@ -1271,6 +1256,8 @@ export function CaptchaWidget({
               "lk-captcha-mount",
               isGeetest && "lk-captcha-mount--geetest",
               isTurnstile && "lk-captcha-mount--turnstile",
+              isHcaptcha && "lk-captcha-mount--hcaptcha",
+              isRecaptchaV2 && "lk-captcha-mount--recaptcha",
               providerLoading && "lk-captcha-mount-pending",
             )}
             aria-busy={providerLoading ? true : undefined}
