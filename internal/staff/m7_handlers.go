@@ -1670,9 +1670,9 @@ func (s *Service) HandleListWorkspaces(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Close()
 	type wsListRow struct {
-		wid                           uuid.UUID
-		name, slug, region, st, tier  string
-		ts                            time.Time
+		wid                          uuid.UUID
+		name, slug, region, st, tier string
+		ts                           time.Time
 	}
 	list := make([]wsListRow, 0)
 	for rows.Next() {
@@ -1837,38 +1837,45 @@ func (s *Service) HandleActWorkspace(w http.ResponseWriter, r *http.Request) {
 				SELECT id, state, review, policy_version FROM resources
 				WHERE workspace_id = $1 AND deleted_at IS NULL FOR UPDATE
 			`, wid)
-			if err == nil {
-				type rItem struct {
-					id     uuid.UUID
-					state  string
-					review string
-					pv     int64
+			if err != nil {
+				return err
+			}
+			type rItem struct {
+				id     uuid.UUID
+				state  string
+				review string
+				pv     int64
+			}
+			var list []rItem
+			for rows.Next() {
+				var it rItem
+				if scanErr := rows.Scan(&it.id, &it.state, &it.review, &it.pv); scanErr != nil {
+					rows.Close()
+					return scanErr
 				}
-				var list []rItem
-				for rows.Next() {
-					var it rItem
-					if rows.Scan(&it.id, &it.state, &it.review, &it.pv) == nil {
-						list = append(list, it)
-					}
-				}
+				list = append(list, it)
+			}
+			if rowsErr := rows.Err(); rowsErr != nil {
 				rows.Close()
-				for _, it := range list {
-					eff := "invalidate"
-					if newState == "active" && it.state == "active" && it.review == "approved" {
-						eff = "upsert"
-					}
-					newPV := it.pv + 1
-					if _, err := pgtx.Exec(r.Context(), `UPDATE resources SET policy_version = $2, updated_at = now() WHERE id = $1`, it.id, newPV); err != nil {
-						return err
-					}
-					if _, err := pgtx.Exec(r.Context(), `
-						INSERT INTO edge_changes (entity, entity_id, version, effect)
-						VALUES ('resource', $1, $2, $3) ON CONFLICT (entity, entity_id, version) DO NOTHING
-					`, it.id, newPV, eff); err != nil {
-						return err
-					}
-					wakeIDs = append(wakeIDs, it.id)
+				return rowsErr
+			}
+			rows.Close()
+			for _, it := range list {
+				eff := "invalidate"
+				if newState == "active" && it.state == "active" && it.review == "approved" {
+					eff = "upsert"
 				}
+				newPV := it.pv + 1
+				if _, err := pgtx.Exec(r.Context(), `UPDATE resources SET policy_version = $2, updated_at = now() WHERE id = $1`, it.id, newPV); err != nil {
+					return err
+				}
+				if _, err := pgtx.Exec(r.Context(), `
+					INSERT INTO edge_changes (entity, entity_id, version, effect)
+					VALUES ('resource', $1, $2, $3) ON CONFLICT (entity, entity_id, version) DO NOTHING
+				`, it.id, newPV, eff); err != nil {
+					return err
+				}
+				wakeIDs = append(wakeIDs, it.id)
 			}
 			if input.Action == "delete" {
 				_, _ = pgtx.Exec(r.Context(), `UPDATE api_keys SET revoked_at = now() WHERE workspace_id = $1 AND revoked_at IS NULL`, wid)
@@ -1966,9 +1973,9 @@ func (s *Service) HandleListResources(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Close()
 	type resListRow struct {
-		rid                         uuid.UUID
-		kind, title, st, rev, slug  string
-		ts                          time.Time
+		rid                        uuid.UUID
+		kind, title, st, rev, slug string
+		ts                         time.Time
 	}
 	list := make([]resListRow, 0)
 	for rows.Next() {
@@ -2308,12 +2315,12 @@ func (s *Service) HandleListDomains(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Close()
 	type domListRow struct {
-		did                        uuid.UUID
-		wsID                       *uuid.UUID
-		host, purp, reg, prov, st  string
-		defURL, nfURL              *string
-		verifiedAt                 *time.Time
-		ts                         time.Time
+		did                       uuid.UUID
+		wsID                      *uuid.UUID
+		host, purp, reg, prov, st string
+		defURL, nfURL             *string
+		verifiedAt                *time.Time
+		ts                        time.Time
 	}
 	list := make([]domListRow, 0)
 	for rows.Next() {
@@ -3822,10 +3829,10 @@ func (s *Service) HandleListStaff(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Close()
 	type staffListRow struct {
-		sid                        uuid.UUID
-		subj, role, email, disp    string
-		active                     bool
-		ts                         time.Time
+		sid                     uuid.UUID
+		subj, role, email, disp string
+		active                  bool
+		ts                      time.Time
 	}
 	list := make([]staffListRow, 0)
 	for rows.Next() {

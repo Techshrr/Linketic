@@ -450,8 +450,8 @@ func (s *Service) HandleStepUp(w http.ResponseWriter, r *http.Request) {
 			UPDATE action_tokens
 			SET used_at = now()
 			WHERE digest = $1 AND purpose = 'social_reauth' AND user_id = $2
-			  AND used_at IS NULL AND expires_at > now()
-		`, proofDigest, p.UserID)
+			  AND binding_id = $3 AND used_at IS NULL AND expires_at > now()
+		`, proofDigest, p.UserID, p.SessionID)
 		if err != nil {
 			httpapi.WriteInternal(w, r)
 			return

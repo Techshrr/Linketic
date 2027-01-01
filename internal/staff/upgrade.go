@@ -1803,6 +1803,22 @@ func (s *Service) HandleRollbackUpgrade(w http.ResponseWriter, r *http.Request) 
 		httpapi.WriteConflict(w, r, "backup_missing", "该记录无可用备份快照", "仅具备有效备份路径的历史升级记录支持一键回滚。")
 		return
 	}
+	// 先执行权限/环境前置检查，拒绝无权限调用后再探测宿主机备份目录（避免路径探测泄露并保住 helper_insufficient_privileges 契约）
+	readiness := s.evaluateNativeLiveExecReadiness()
+	if !readiness.Ready {
+		title := "当前环境禁止在线执行回滚"
+		switch readiness.BlockedCode {
+		case "upgrade_live_disabled":
+			title = "已暂停在线自动回滚"
+		case "helper_not_configured":
+			title = "未配置真实升级执行助手"
+		case "helper_not_executable":
+			title = "升级执行助手不可执行"
+		}
+		detail := readiness.BlockedReason + " 回滚命令：sudo /opt/linketic/ops/linketicctl rollback <BACKUP_DIR>。"
+		httpapi.WriteConflict(w, r, readiness.BlockedCode, title, detail)
+		return
+	}
 	bakBaseAbs, bErr := filepath.Abs(s.upgradeBackupDir())
 	if bErr != nil {
 		httpapi.WriteInternal(w, r)
@@ -1831,21 +1847,6 @@ func (s *Service) HandleRollbackUpgrade(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	bakPath = realTarget
-	readiness := s.evaluateNativeLiveExecReadiness()
-	if !readiness.Ready {
-		title := "当前环境禁止在线执行回滚"
-		switch readiness.BlockedCode {
-		case "upgrade_live_disabled":
-			title = "已暂停在线自动回滚"
-		case "helper_not_configured":
-			title = "未配置真实升级执行助手"
-		case "helper_not_executable":
-			title = "升级执行助手不可执行"
-		}
-		detail := readiness.BlockedReason + " 回滚命令：sudo /opt/linketic/ops/linketicctl rollback <BACKUP_DIR>。"
-		httpapi.WriteConflict(w, r, readiness.BlockedCode, title, detail)
-		return
-	}
 	s.ReconcileStaleUpgradeRuns(r.Context())
 	rbID := id.NewV7()
 	initLogs, _ := json.Marshal([]upgradeStepLog{{Step: "rollback_queued", Status: "ok", Detail: "已发起一键回滚至 " + targetFromVer, At: time.Now().UTC().Format(time.RFC3339)}})

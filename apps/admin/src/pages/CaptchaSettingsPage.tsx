@@ -159,6 +159,7 @@ export function CaptchaSettingsPage() {
   const [testRefreshKey, setTestRefreshKey] = useState(0);
   const [testReady, setTestReady] = useState(false);
   const [testProvider, setTestProvider] = useState<string>("");
+  const [testEnabled, setTestEnabled] = useState(true);
   const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
 
   const getCaptchaHeaders = useCallback(async (): Promise<Record<string, string>> => {
@@ -707,6 +708,7 @@ export function CaptchaSettingsPage() {
                           refreshKey={testRefreshKey}
                           onConfigLoaded={(cfg) => {
                             setTestProvider(cfg.provider);
+                            setTestEnabled(cfg.enabled);
                             setTestReady(false);
                           }}
                           onChange={(_sub, ready) => {
@@ -715,13 +717,15 @@ export function CaptchaSettingsPage() {
                         />
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                           <StatusBadge
-                            tone={testReady ? "ok" : "neutral"}
+                            tone={testEnabled && testProvider !== "none" && testReady ? "ok" : "neutral"}
                             label={
-                              testReady
-                                ? "已生成有效校验凭据"
-                                : testProvider === "none"
-                                  ? "当前未启用"
-                                  : "等待完成验证"
+                              testProvider === "none"
+                                ? "当前未启用"
+                                : !testEnabled
+                                  ? "当前场景未启用校验（已跳过）"
+                                  : testReady
+                                    ? "已生成有效校验凭据"
+                                    : "等待完成验证"
                             }
                           />
                           <Button

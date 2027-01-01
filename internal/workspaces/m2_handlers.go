@@ -1446,8 +1446,8 @@ func (s *Service) HandleListAudit(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 
 	items := make([]map[string]any, 0)
-	var lastTime time.Time
-	var lastID uuid.UUID
+	rawTimes := make([]time.Time, 0, limit+1)
+	rawIDs := make([]uuid.UUID, 0, limit+1)
 	for rows.Next() {
 		var aid uuid.UUID
 		var actorKind, event, requestID string
@@ -1469,8 +1469,8 @@ func (s *Service) HandleListAudit(w http.ResponseWriter, r *http.Request) {
 				item["object_id"] = objID.String()
 			}
 			items = append(items, item)
-			lastTime = createdAt
-			lastID = aid
+			rawTimes = append(rawTimes, createdAt.UTC())
+			rawIDs = append(rawIDs, aid)
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -1480,17 +1480,8 @@ func (s *Service) HandleListAudit(w http.ResponseWriter, r *http.Request) {
 	var nextCursor any
 	if len(items) > limit {
 		items = items[:limit]
-		lastTime = lastTime.UTC()
-		if s, ok := items[limit-1]["id"].(string); ok {
-			if uid, parseErr := uuid.Parse(s); parseErr == nil {
-				lastID = uid
-			}
-		}
-		if tStr, ok := items[limit-1]["created_at"].(string); ok {
-			if pt, parseErr := time.Parse(time.RFC3339, tStr); parseErr == nil {
-				lastTime = pt.UTC()
-			}
-		}
+		lastTime := rawTimes[limit-1]
+		lastID := rawIDs[limit-1]
 		nextCursor = base64.RawURLEncoding.EncodeToString([]byte(lastTime.Format(time.RFC3339Nano) + "|" + lastID.String()))
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nextCursor})

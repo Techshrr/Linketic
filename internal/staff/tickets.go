@@ -1458,23 +1458,26 @@ func (s *Service) HandleTransitionStaffTicket(w http.ResponseWriter, r *http.Req
 			return errInvalidTransition
 		}
 
-		// [P1] 对非超管所有动作均强校验：必须为当前负责人或具备该分类对应的岗位权限
-		if p.Role != "super_admin" {
-			isAssignee := assignedStaffID != nil && *assignedStaffID == p.StaffID
-			if !isAssignee && !ticketRoleAllowedForCategory(p.Role, curCategory) {
-				return errTicketForbidden
-			}
-		}
-
+		// 审批动作优先检查防自批（非超管自批自己提交的审批单返回 409）
+		var isSelfSubmit bool
 		if action == "approve" || action == "reject" {
-			isSelfSubmit := (submittedBy != nil && *submittedBy == p.StaffID) ||
+			isSelfSubmit = (submittedBy != nil && *submittedBy == p.StaffID) ||
 				(createdByKind == "staff" && createdByID == p.StaffID)
 			if isSelfSubmit {
 				if p.Role != "super_admin" {
 					return errSelfApproval
 				}
 				superAdminOverride = true
-			} else if p.Role != "super_admin" {
+			}
+		}
+
+		// [P1] 对非超管所有动作均强校验：必须为当前负责人或具备该分类对应的岗位权限
+		if p.Role != "super_admin" {
+			isAssignee := assignedStaffID != nil && *assignedStaffID == p.StaffID
+			if !isAssignee && !ticketRoleAllowedForCategory(p.Role, curCategory) {
+				return errTicketForbidden
+			}
+			if (action == "approve" || action == "reject") && !isSelfSubmit {
 				if assignedStaffID != nil && *assignedStaffID != p.StaffID && p.Role != "security" {
 					return errTicketForbidden
 				}

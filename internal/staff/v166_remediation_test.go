@@ -144,5 +144,11 @@ func TestV166UpgradeBackupDirContainmentCheck(t *testing.T) {
 	if !hasDotDotSegment("../outside-bak") {
 		t.Fatal("hasDotDotSegment 应识别 ..")
 	}
+	if isArchCompatible("", "linux", "amd64") {
+		t.Fatal("isArchCompatible 对空 manifest.Arch 必须返回 false（fail-closed）")
+	}
+	if !isArchCompatible("linux/amd64", "linux", "amd64") || isArchCompatible("linux/arm64", "linux", "amd64") {
+		t.Fatal("isArchCompatible 架构匹配异常")
+	}
 	_ = version.Version
 }

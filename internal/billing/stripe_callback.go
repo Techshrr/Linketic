@@ -617,17 +617,17 @@ func (s *Service) handleInvoicePaid(ctx context.Context, pgtx pgx.Tx, wid uuid.U
 
 	// AT-055 乱序防线 1：先按 provider_ref 精确查找该发票
 	var (
-		existingInvID        uuid.UUID
-		existingInvStatus    string
-		existingInvCur       string
-		existingInvAmt       int64
-		existingInvCredit    int64
-		existingInvSessRef   string
-		claimedPreInv        bool
-		boundSessRef         string
-		boundSessCur         string
-		boundSessAmt         int64
-		hasBoundSess         bool
+		existingInvID      uuid.UUID
+		existingInvStatus  string
+		existingInvCur     string
+		existingInvAmt     int64
+		existingInvCredit  int64
+		existingInvSessRef string
+		claimedPreInv      bool
+		boundSessRef       string
+		boundSessCur       string
+		boundSessAmt       int64
+		hasBoundSess       bool
 	)
 	invErr := pgtx.QueryRow(ctx, `
 		SELECT id, status, currency, amount_minor, credit_applied_minor, COALESCE(checkout_session_ref, '')
@@ -1126,14 +1126,14 @@ func (s *Service) handleChargeRefunded(ctx context.Context, pgtx pgx.Tx, wid uui
 			if subRef != "" {
 				_, _ = pgtx.Exec(ctx, `
 					UPDATE subscriptions SET status = 'canceled', cancel_at_end = true
-					WHERE provider='stripe' AND external_id=$1
-				`, subRef)
+					WHERE provider='stripe' AND external_id=$1 AND workspace_id=$2
+				`, subRef, wid)
 			} else if subUUID != nil {
 				_ = pgtx.QueryRow(ctx, `
 					UPDATE subscriptions SET status = 'canceled', cancel_at_end = true
-					WHERE id=$1
+					WHERE id=$1 AND workspace_id=$2
 					RETURNING external_id
-				`, *subUUID).Scan(&matchedSubExt)
+				`, *subUUID, wid).Scan(&matchedSubExt)
 			}
 		}
 		// 仅撤销与被退发票匹配的权益（标记 benefits.status='refunded'），口径与 staff.buildInvoiceRevokeSourceKeys 完全一致

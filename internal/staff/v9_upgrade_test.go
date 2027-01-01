@@ -277,6 +277,7 @@ func TestV9UpgradeEarlyExitRecoveryAndStaleReconcile(t *testing.T) {
 	svc.Config.UpgradeDir = t.TempDir()
 	svc.Config.UpgradeAllowLiveExec = true
 	svc.UpgradeStaleTimeout = 5 * time.Minute
+	t.Setenv("LINKETIC_DEPLOY_MODE", "native")
 
 	superID := id.NewV7()
 	sfx := strings.ReplaceAll(superID.String(), "-", "")[22:]
@@ -325,7 +326,7 @@ func TestV9UpgradeEarlyExitRecoveryAndStaleReconcile(t *testing.T) {
 	// 无 package_id 的真实 upload 升级必须被 400 拒绝（防客户端参数篡改）
 	recNoPkg := httptest.NewRecorder()
 	svc.HandleExecuteUpgrade(recNoPkg, reqWithStaff(http.MethodPost, "/api/v1/staff/system/upgrade/execute", map[string]any{
-		"source": "upload", "to_version": "1.2.1", "dry_run": false,
+		"source": "upload", "to_version": "99.0.1", "dry_run": false,
 	}, pSuper, nil))
 	if recNoPkg.Code != http.StatusBadRequest {
 		t.Fatalf("无 package_id 的真实 upload 升级应返 400，实际 %d %s", recNoPkg.Code, recNoPkg.Body.String())
@@ -338,7 +339,7 @@ func TestV9UpgradeEarlyExitRecoveryAndStaleReconcile(t *testing.T) {
 		t.Fatal(err)
 	}
 	stagedBytes := buildV163TestTarGz(t, map[string]string{
-		"manifest.json": `{"version":"1.2.1","target_schema_version":15}`,
+		"manifest.json": `{"version":"99.0.1","target_schema_version":15,"arch":"` + runtime.GOOS + `/` + runtime.GOARCH + `"}`,
 	})
 	if err := os.WriteFile(filepath.Join(stagedDir, stagedPkgID+".tar.gz"), stagedBytes, 0o600); err != nil {
 		t.Fatal(err)
@@ -346,7 +347,7 @@ func TestV9UpgradeEarlyExitRecoveryAndStaleReconcile(t *testing.T) {
 
 	recExec := httptest.NewRecorder()
 	svc.HandleExecuteUpgrade(recExec, reqWithStaff(http.MethodPost, "/api/v1/staff/system/upgrade/execute", map[string]any{
-		"source": "upload", "package_id": stagedPkgID, "to_version": "1.2.1", "dry_run": false,
+		"source": "upload", "package_id": stagedPkgID, "to_version": "99.0.1", "dry_run": false,
 	}, pSuper, nil))
 	if recExec.Code != http.StatusAccepted {
 		t.Fatalf("首次启动升级失败: %d %s", recExec.Code, recExec.Body.String())
@@ -378,7 +379,7 @@ func TestV9UpgradeEarlyExitRecoveryAndStaleReconcile(t *testing.T) {
 	// 立即可重试（不应再 409 upgrade_in_progress）
 	recRetry := httptest.NewRecorder()
 	svc.HandleExecuteUpgrade(recRetry, reqWithStaff(http.MethodPost, "/api/v1/staff/system/upgrade/execute", map[string]any{
-		"source": "upload", "to_version": "1.2.2", "dry_run": true,
+		"source": "upload", "to_version": "99.0.2", "dry_run": true,
 	}, pSuper, nil))
 	if recRetry.Code != http.StatusAccepted {
 		t.Fatalf("失败收敛后应立即可重试 202，实际 %d: %s", recRetry.Code, recRetry.Body.String())

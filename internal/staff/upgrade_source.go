@@ -1210,7 +1210,7 @@ func normalizeArchToken(raw string) (osPart, archPart string) {
 func isArchCompatible(manifestArch, goos, goarch string) bool {
 	mOS, mArch := normalizeArchToken(manifestArch)
 	if mArch == "" {
-		return true
+		return false
 	}
 	_, wantArch := normalizeArchToken(goarch)
 	wantOS := strings.ToLower(strings.TrimSpace(goos))

@@ -948,7 +948,6 @@ func (s *Service) HandleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 	errExpired := errors.New("ticket_expired")
 	errConflict := errors.New("email_already_verified")
 	errAccountUnavailable := errors.New("account_unavailable")
-	curPrincipal, hasCurSession := s.ResolveSession(r.Context(), r)
 	var issuedSession bool
 
 	var userID, wsID, sessID uuid.UUID
@@ -1049,17 +1048,7 @@ func (s *Service) HandleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 					strings.TrimRight(s.Config.AppOrigin, "/")+"/account/security",
 					map[string]string{"time": time.Now().UTC().Format("2006-01-02 15:04 UTC")})
 			}
-			var hasMFA bool
-			_ = pgtx.QueryRow(r.Context(), `
-				SELECT EXISTS(
-					SELECT 1 FROM mfa_factors
-					WHERE user_id = $1 AND confirmed_at IS NOT NULL AND disabled_at IS NULL
-				)
-			`, userID).Scan(&hasMFA)
-			// 已开启 MFA 或无本人有效会话时仅完成换邮，严禁免 MFA 签发新会话
-			if !hasMFA && hasCurSession && curPrincipal.UserID == userID {
-				issuedSession = false
-			}
+			// change_email 仅完成换邮，严禁免 MFA 或通过邮件验证链接签发新会话（issuedSession 保持 false）
 			_, err = audit.Record(r.Context(), pgtx, audit.Entry{
 				ActorKind: "user", ActorID: &userID, Event: "auth.email_changed",
 				ObjectKind: "user", ObjectID: &userID, RequestID: reqID,

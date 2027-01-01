@@ -582,10 +582,10 @@ func (s *Service) HandleListReports(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Close()
 	type reportRow struct {
-		id       uuid.UUID
-		resID    *uuid.UUID
-		cat, st  string
-		created  time.Time
+		id      uuid.UUID
+		resID   *uuid.UUID
+		cat, st string
+		created time.Time
 	}
 	list := make([]reportRow, 0)
 	for rows.Next() {
