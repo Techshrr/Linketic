@@ -1,5 +1,39 @@
 # 实施进度
 
+## 2027-01-01 · v1.6.3 全局两轮深度审查、彻底解除域名绑定、升级兼容修复与无豁免全链路验证（分支 `fix/v1.6.3-global-audit-and-domain-independence`，Schema `v15`）
+
+基于 `main`（`9a7be342850b3bc84609afc0fcdca913334f7dc9`，`v1.6.2` 发布后更新日志同步提交），`VERSION=1.6.3`，PostgreSQL `ExpectedSchema=15`（零新增数据库迁移，保留 `v1.6.0 → v1.6.3` 无损升级与回退兼容性；零新增 `go.mod`/`pnpm-lock.yaml` 依赖变更）。
+
+- **线上根因与目标**：
+  - 阿里云宝塔 ECS 从 `linketic/linketic:1.6.0` 升级至 `1.6.2` 在 `wait_init_ok (exit=1)` 中止并自动回滚（数据无损）。根因为 `render-site` 扫描 JS 命中打包进生产产物的 Mailpit 开发提示（`http://127.0.0.1:8025`）及 `@tanstack/router-core` 裸 `` `http://localhost` `` 回退，且 Docker Compose v5 `wait init` 吞没了容器日志。
+  - 按用户要求完成两轮全系统深度审查（后端/安全、前端/卫生门禁、运维/Docker/CI/域名解耦）并清零全部已发现的 P0–P3 缺陷，同时彻底解除对 `linketic.com` 的硬编码绑定，支持任意自定义域名、Apex 根域、全球多段公共后缀（`.com.cn`、`.co.za`、`.com.tr` 等）及热换域名 `A → B`。
+- **两轮全局修复摘要**：
+  - **Round 1（`b1f0345` / `1e360d1` / `b21708c` / `a14390e`）**：
+    - Go 后端与 CLI：新建 `internal/platform/domainx`（`golang.org/x/net/publicsuffix`），`render_site.go` 同行多命中扫描与反引号兜底匹配，移除后端硬编码 `linketic.com` 与默认测试邮箱；对齐 `privacy/close.go` 阻塞枚举、举报双人复核、核心域名保护、`pg_advisory_xact_lock` 升级锁、SSRF dialer、fail-closed 密文解密、Google OAuth JWKS/nonce、RBAC 脱敏查询、两阶段退款及 `BrandName`/个人前缀热读取。
+    - 三端前端：`astro.config.mjs` 停止将本地源烤入生产静态 HTML/sitemap，GitHub 回调对齐 `/auth/github/callback`，`import.meta.env.DEV` 隔离开发提示与测试夹具，统一 Cookie/PSL 工具并加 HTTPS `; Secure`，`HomeGoogleOneTap` nonce 重建，补充升级/退款/重置 `ConfirmDialog`，`apps/admin` 路由级 `React.lazy` 拆包（主包 `686 kB → 155 kB`），升级 `test_html_hygiene.mjs`。
+    - 运维与 CI：`docker-compose.base.yml` 恢复非敏感安全默认值并隔离 `gateway`（零后端密钥），`docker-ctl.sh` 增补 Compose v5 `wait_init_ok` / `cmd_up` 脱敏日志 dump、引号/`\r` 解析与 Redis 空密码拦截；`.gitattributes` 强制 LF 与可执行位；`build-docker-bundle.mjs` / `build-release.ps1` 改用 Python `tarfile` 写入确定性 `0755`/`0644` POSIX 权限；CI 与验包脚本接入 3 轮无 `--allow-test-hosts` `render-site` 门禁。
+  - **Round 2（`61600d3` / `68cd343` / `a6c5c62` / `8b28285`）**：
+    - Go 后端与业务模块：两阶段退款安全闭环（`StripeAPIError` 未知状态保持 `pending` + `409`、原子冻结充值余额、Stage-3 `context.WithoutCancel`）、举报复核原子抢占与 `origAgent==nil` 超管限制、核心域名防挂起、全外部适配器接入 SSRF 安全客户端并封禁更多保留网段、动态 canonical 跟随、`refunds.data[].id` 去重与防覆盖 `paid`、`domains.HandleCreate` 阻止抢注 `provider='platform'`、新增 `linketic-cli registrable-domain` 子命令、16 遍 SVG 净化、Worker 防饥饿与孤儿分片清理、法律广播分批投递。
+    - 前端：`/invoices` 退款 `ConfirmDialog`、`ErrorBoundary` chunk 错误重载与路由级 key、`UpgradeSettingsPage` 执行态弹窗保持与离线摘要、扩展 PSL 列表、补齐 `test_html_hygiene.mjs` 4 类盲区、全表单 `noValidate` 校验、`staffClient` 严格 CSRF 与 JSON 保护、统一剪贴板工具。
+    - 运维与手册：`docker-compose.base.yml` 补全 6 项非敏感模式默认值，强化 `_redact_sensitive_output` 全场景脱敏，对齐 Compose v5 `$` 插值告警，`entrypoint.sh` 调用 `registrable-domain` 与 IPv6/外置 R2/EXIT 清理修复，Schema 降级预检 fail-closed 与 `--skip-schema-check`，`linketicctl --reload-caddy` 先检后切与原子回滚，同步 21 份纯 LF `docs/operator/*.md` 与 `compliance/inventory.json`（零依赖变更）。
+  - **R1–R3 审验闭环修复（`e93f358` / `4339994` / `c154c2f`）**：
+    - `e93f358`：净化 `candidate.json` 字面量、补齐反引号兜底匹配、同步 `inventory.json`、修复 `test_changelog.mjs` 与 `EXDEV` 跨盘重命名、加固 `waitPgReady`、`cmd_up` 补齐日志 dump。
+    - `4339994`：`render_site.go` 豁免 JS `.js`/`.mjs` 中 `RegExp.prototype.test` / 非引号 `.prototype.test` 同时严拦同行真实 `.test` 域名；`docker-ctl.sh` 恢复 `--external-backup` 优先归档校验再查 Schema 降级；`A2.2` 测试超时放宽至 15s。
+    - `c154c2f`：4 处外围 `scan_forbidden_common`（`build-docker-bundle.mjs`、`verify-release-artifacts.mjs`、`build-release.sh`、`ci.yml`）收紧为匹配 URL/端口回环形式，不再误杀 `isLocalHostname` 安全等值判断；`internal/platform/config/config.go` 在 `production` 且 `WEB_ORIGIN` 为合法非 `example.*` HTTPS 域名时，对旧版默认 `@example.com` 占位邮箱（含 RFC 5322 带显示名格式）按主域临时兼容派生并打印 stderr 告警（保留 `Validate()` 对非法域及 `WEB_ORIGIN=https://www.example.com` 的强检），`docker-ctl.sh cmd_check` 同步告警；`PR17 R1.2` 测试超时由 `4s` 放宽至 `15s`（bash `20s → 35s`）。
+- **独立验收（`qa-v163` R4 最终裁决：`GO`，HEAD `c154c2f`，P0: 0 / P1: 0 / P2: 0 / P3: 0）**：
+  - **全量回归与静态门禁**：R2 验证 `qa/validate.py`（255 ops / 49 邮件）、`route_parity_check.mjs`（249/249）、`m0_static_audit.mjs`（0 findings）、`pnpm -r lint/typecheck/build`、TS 单测 **51/51**、隔离 PG16/Redis7/63799/Mailpit Go 全量 **33/33 包（505 PASS / 0 FAIL / 0 SKIP）**；R4 在 `c154c2f` 复跑 `go test -count=1 ./internal/platform/config/... ./cmd/linketic-cli/...` **PASS**、8 份发布/运维测试 **77/77 PASS / 0 FAIL / 0 SKIP**（含 `test_v155_upgrade_scripts`、`test_v161_ops_fixes`、`test_v163_ops_and_domain_independence`、`test_docker_ctl_a1_a2_a3_b1`、`test_docker_ctl_pr17_r1_r6`、`test_changelog`、`test_frontend_lint`、`test_html_hygiene`）。
+  - **候选构建与合规核验（零 `LINKETIC_ALLOW_TEST_HOSTS=1`）**：`build-release.ps1 -IncludeStatic -IncludeManual` 与 `build-docker-bundle.mjs --version 1.6.3 --build-image`（含内置 3 轮无 `--allow-test-hosts` `render-site` 冒烟、`ZERO_CRLF_OK`、Python `tarfile` `0755`/`0644`、`release-gate installable PASS`）全部 **EXIT=0**；原生包与镜像 `rights-inventory.py --archive` **11/11 PASS**、镜像 `/app/rights` **11/11 PASS**；原生包与镜像各自 3 轮无 `--allow-test-hosts` `render-site`（`acme-brand.cn` → `mycorp.com.cn` Apex → `linketic.com`）双双 `ALL_3ROUNDS_OK`。
+  - **Docker 真实生产模式隔离演练（全程零 `LINKETIC_ALLOW_TEST_HOSTS=1`，4 个 `openforum-*` 持续健康）**：
+    - **Drill A-R4（`bt` 原装 `v1.6.0` `.env` 未改 `@example.com` → `1.6.3` → `1.6.0`）**：**PASS**（`check` 输出 3 条兼容告警且退出 0、`upgrade` 自动备份/`init ExitCode=0`/9/9 healthy/日志打印 `[config][WARN]`/`/api/v1/meta` 派生为 `support@linketic.com` 与 `abuse@linketic.com` 且 `version=1.6.3`/`r4-v160` 哨兵完好；回滚 `1.6.0` 哨兵完好）。
+    - **Drill B（R3 全新 `custom-site.cn` 独立域名）**：**PASS**（9/9 healthy、`gateway` 零后端密钥、33/33 端点 200 且零 `linketic.com` / 零 `127.0.0.1` URL）。
+    - **Drill C（R3 原地热换域 `custom-site.cn → brand-two.com.cn` Apex + `.com.cn`）**：**PASS**（`apply-domain` 全容器 healthy、33/33 端点 200 且零旧域/零 `linketic.com`）。
+    - **Drill D1（R4 `1panel` 真实容器运行）**：**PASS**（9/9 healthy、`version=1.6.3`、仅 `gateway` 入 `1panel-network`）。
+    - **Drill D2（R4 极简 `v1.2.x` `.env` 带 `REDIS_URL`、缺 3 邮箱键/`APP_ENV`/6 项 `*_MODE`）**：**PASS**（9/9 healthy、`version=1.6.3`）。
+  - **Playwright 浏览器验证（严格区分两类环境）**：
+    - 生产模式容器（R3 `custom-site.cn`）：官网 7 页、控制台 `/login`/`/register`/`/forgot-password`、桌面 `1440×900` 浅/深与移动 `390×844` 零 `pageerror`、零溢出、零 `linketic.com` 文案；后台门户正常触发图形验证码与生产 CSRF Origin 保护。
+    - 隔离合成后端夹具（R4 `apps/admin/dist` 已登录超管）：懒加载切页 `/`、`/invoices`、`/settings/appearance`（`ConfirmDialog` 弹出与取消生效）、`/settings/upgrade`（`1440×900` / `390×844`）均零报错、零溢出、零 `linketic.com` 文案。
+  - **未验证项与非阻断观察**：`UpgradeSettingsPage.tsx:768` 直接访问 `data?.upgrade_config.source_mode`（真实后端必返该字段，仅缺字段夹具触发路由级 ErrorBoundary）；Windows 本机未跑 `-race`（由 Linux CI 覆盖）；真实生产服务器、宝塔/1Panel Web 面板、真实 Google FedCM 线上弹窗、真实 PID 1 systemd 虚拟机、真实扣款与真实外发邮件未执行。
+
 ## 2027-01-01 · v1.6.2 Google One Tap 重复回调修复、升级异常日志 `v1515` 修复、CI 补齐与 Docker 三路线专项回归（分支 `fix/v1.6.2-onetap-upgrade-ci`，Schema `v15`）
 
 基于 `main`（`1fba5dd1c43ccbf1856ba04573b652fd0ddf979b`，`v1.6.1` 发布后更新日志同步提交），`VERSION=1.6.2`（纯 LF 6 字节），PostgreSQL `ExpectedSchema=15`（零新增数据库迁移，零新增 Go/npm 依赖；保留既有 UI/UX、主题锁定、右侧展示区配置、注册限制与全部登录方式）。
