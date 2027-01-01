@@ -2332,6 +2332,14 @@ cmd_check() {
       die "${ENV_FILE} 已设置 REDIS_PASSWORD，但 REDIS_URL 未携带非空密码认证！请改为 redis://:<密码>@redis:6379/0（否则 core-api/worker 会报 redis_connect_failed）"
     fi
   fi
+  local ek ev ev_lower
+  for ek in MAIL_FROM SUPPORT_EMAIL ABUSE_EMAIL; do
+    ev="$(read_env_val "${ek}")"
+    ev_lower="$(printf '%s' "${ev}" | tr '[:upper:]' '[:lower:]')"
+    if [[ "${ev_lower}" == *"@example.com" || "${ev_lower}" == *"@example.com>" ]]; then
+      warn "检测到 ${ENV_FILE} 中 ${ek} 仍为旧版默认占位域 @example.com；运行期将按 WEB_ORIGIN 主域临时兼容派生，建议尽快在 .env 中改为真实可用邮箱。"
+    fi
+  done
   local app_origin s3_ep s3_ep_lower s3_pub_ep s3_pub_host
   app_origin="$(read_env_val APP_ORIGIN)"
   s3_ep="$(read_env_val S3_ENDPOINT)"

@@ -155,11 +155,48 @@ func Load() (Config, error) {
 		supportEmailFallback = ""
 		abuseEmailFallback = ""
 	}
+	webOrigin := envOr("WEB_ORIGIN", "http://127.0.0.1:4321")
+	mailFrom := envOr("MAIL_FROM", mailFromFallback)
+	supportEmail := envOr("SUPPORT_EMAIL", supportEmailFallback)
+	abuseEmail := envOr("ABUSE_EMAIL", abuseEmailFallback)
+	// 兼容旧版 v1.6.0 / v1.5.x 默认 @example.com 占位邮箱（含 RFC 5322 带显示名格式），避免存量 Docker/原生站长升级启动崩溃
+	if appEnv == "production" {
+		if u, err := url.Parse(strings.TrimSpace(webOrigin)); err == nil && strings.EqualFold(u.Scheme, "https") {
+			if host := strings.TrimSpace(u.Hostname()); host != "" && !domainx.IsLocalOrTestHost(host) {
+				reg := domainx.RegistrableDomain(host)
+				if reg != "" && reg != "example.com" && reg != "example.org" && reg != "example.net" {
+					legacyEmailFields := []struct {
+						name string
+						ptr  *string
+					}{
+						{name: "MAIL_FROM", ptr: &mailFrom},
+						{name: "SUPPORT_EMAIL", ptr: &supportEmail},
+						{name: "ABUSE_EMAIL", ptr: &abuseEmail},
+					}
+					for _, field := range legacyEmailFields {
+						if isLegacyExampleComEmail(*field.ptr) {
+							orig := strings.TrimSpace(*field.ptr)
+							if at := strings.LastIndex(orig, "@"); at > 0 && at+1 < len(orig) {
+								after := strings.TrimSpace(orig[at+1:])
+								closing := ""
+								if strings.HasSuffix(after, ">") {
+									closing = ">"
+								}
+								derived := orig[:at+1] + reg + closing
+								fmt.Fprintf(os.Stderr, "[config][WARN] 检测到旧版默认占位邮箱 %s=%q，已按 WEB_ORIGIN 主域临时兼容派生为 %q；建议尽快在 .env 或后台更新为真实可用邮箱\n", field.name, orig, derived)
+								*field.ptr = derived
+							}
+						}
+					}
+				}
+			}
+		}
+	}
 	cfg := Config{
 		AppEnv:                    appEnv,
 		Region:                    envOr("REGION", "global"),
 		BrandName:                 envOr("BRAND_NAME", "Linketic"),
-		WebOrigin:                 envOr("WEB_ORIGIN", "http://127.0.0.1:4321"),
+		WebOrigin:                 webOrigin,
 		AppOrigin:                 envOr("APP_ORIGIN", "http://127.0.0.1:5173"),
 		StaffOrigin:               envOr("STAFF_ORIGIN", "http://127.0.0.1:5174"),
 		ShortHost:                 shortHost,
@@ -185,9 +222,9 @@ func Load() (Config, error) {
 		SMTPUsername:              strings.TrimSpace(os.Getenv("SMTP_USERNAME")),
 		SMTPPassword:              os.Getenv("SMTP_PASSWORD"),
 		SMTPStartTLS:              envBoolOr("SMTP_STARTTLS", true),
-		MailFrom:                  envOr("MAIL_FROM", mailFromFallback),
-		SupportEmail:              envOr("SUPPORT_EMAIL", supportEmailFallback),
-		AbuseEmail:                envOr("ABUSE_EMAIL", abuseEmailFallback),
+		MailFrom:                  mailFrom,
+		SupportEmail:              supportEmail,
+		AbuseEmail:                abuseEmail,
 		AWSRegion:                 envOr("AWS_REGION", envOr("SES_REGION", "")),
 		SESFromAddress:            strings.TrimSpace(os.Getenv("SES_FROM_ADDRESS")),
 		SESAccessKeyID:            strings.TrimSpace(os.Getenv("SES_ACCESS_KEY_ID")),
@@ -456,6 +493,19 @@ func ResolveS3PublicEndpoint(rawEndpoint, rawHost, appOrigin string) string {
 		scheme = "http"
 	}
 	return scheme + "://" + host
+}
+
+func isLegacyExampleComEmail(addr string) bool {
+	a := strings.TrimSpace(addr)
+	if a == "" {
+		return false
+	}
+	at := strings.LastIndex(a, "@")
+	if at <= 0 || at+1 >= len(a) {
+		return false
+	}
+	dom := strings.ToLower(strings.TrimRight(strings.TrimSpace(a[at+1:]), ">"))
+	return dom == "example.com"
 }
 
 func envOr(key, fallback string) string {

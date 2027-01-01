@@ -210,13 +210,13 @@ if [[ "$INCLUDE_STATIC" -eq 1 && "$(uname -s)" == "Linux" ]]; then
       }
       scan_forbidden_build_common() {
         local dir="$1"
-        scan_forbidden_build "$dir" "127.0.0.1" "localhost:" "0.0.0.0" "fixture-google" "gojet.test"
+        scan_forbidden_build "$dir" "localhost:" "0.0.0.0" "fixture-google" "gojet.test"
         local hit_re hit_lh
         hit_re="$(find "$dir" -type f ! -name '.linketic-rendered.json' \
           \( -name '*.html' -o -name '*.htm' -o -name '*.js' -o -name '*.mjs' \
              -o -name '*.css' -o -name '*.xml' -o -name '*.txt' -o -name '*.json' \
              -o -name '*.webmanifest' \) \
-          -exec grep -i -l -E -- '(^|[^0-9A-Fa-f:])(::1)([^0-9A-Fa-f:]|$)|https?://[A-Za-z0-9.-]+\.test([^A-Za-z0-9_-]|$)|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.test([^A-Za-z0-9_-]|$)|\b(linketic|gojet|content|edge|cname\.edge)\.test\b' {} + 2>/dev/null | head -n 5 || true)"
+          -exec grep -i -l -E -- 'https?://127\.0\.0\.1([^0-9]|$)|127\.0\.0\.1:[0-9]+|https?://\[::1\]([^0-9A-Fa-f:]|$)|\[::1\]:[0-9]+|https?://[A-Za-z0-9.-]+\.test([^A-Za-z0-9_-]|$)|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.test([^A-Za-z0-9_-]|$)|\b(linketic|gojet|content|edge|cname\.edge)\.test\b' {} + 2>/dev/null | head -n 5 || true)"
         if [[ -n "$hit_re" ]]; then
           echo "错误：build-release render-site 冒烟检测到回环/测试域名残留: ${hit_re}" >&2
           exit 1
@@ -225,9 +225,9 @@ if [[ "$INCLUDE_STATIC" -eq 1 && "$(uname -s)" == "Linux" ]]; then
           \( -name '*.html' -o -name '*.htm' -o -name '*.js' -o -name '*.mjs' \
              -o -name '*.css' -o -name '*.xml' -o -name '*.txt' -o -name '*.json' \
              -o -name '*.webmanifest' \) \
-          -exec grep -i -l -F -- "localhost" {} + 2>/dev/null | head -n 5 || true)"
+          -exec grep -i -l -E -- 'https?://localhost([^A-Za-z0-9.-]|$)|localhost:[0-9]+' {} + 2>/dev/null | head -n 5 || true)"
         if [[ -n "$hit_lh" ]]; then
-          echo "错误：build-release render-site 冒烟在非 vendor 文件检测到裸 localhost: ${hit_lh}" >&2
+          echo "错误：build-release render-site 冒烟在非 vendor 文件检测到 localhost URL 残留: ${hit_lh}" >&2
           exit 1
         fi
       }

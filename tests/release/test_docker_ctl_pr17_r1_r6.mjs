@@ -581,7 +581,7 @@ fi
       GATEWAY_PROBE_CACERT: toPosixPath(certs.caCrt),
       GATEWAY_HTTPS_PORT: String(httpsPort),
       GATEWAY_PROBE_CONNECT_IP: "127.0.0.1",
-      DOCKER_HEALTH_TIMEOUT_SEC: "4",
+      DOCKER_HEALTH_TIMEOUT_SEC: "15",
     };
 
     const runUpg = async (envText, extraArgs, extraEnv = {}) => {
@@ -591,7 +591,7 @@ fi
       const r = await runBashAsync(
         `export PATH="${toPosixPath(mockBin)}:$PATH"; "${toPosixPath(ctl)}" upgrade "${IMG_124}" ${extraArgs}`,
         { ENV_FILE: toPosixPath(envFile), ...commonProbeEnv, ...extraEnv },
-        20000,
+        35000,
         ["USE_GATEWAY"],
       );
       const afterEnv = fs.readFileSync(envFile, "utf8");

@@ -55,6 +55,42 @@ func TestDockerMinimalEnvDefaultsPassLoad(t *testing.T) {
 	}
 }
 
+func TestDockerLegacyExampleComEmailsCompatDerived(t *testing.T) {
+	t.Setenv("LINKETIC_DEPLOY_MODE", "docker")
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("REGION", "global")
+	t.Setenv("BRAND_NAME", "Acme")
+	t.Setenv("WEB_ORIGIN", "https://www.acme-links.com.cn")
+	t.Setenv("APP_ORIGIN", "https://app.acme-links.com.cn")
+	t.Setenv("STAFF_ORIGIN", "https://admin.acme-links.com.cn")
+	t.Setenv("SHORT_HOST", "s.acme-links.com.cn")
+	t.Setenv("FILE_HOST", "f.acme-links.com.cn")
+	t.Setenv("SAAS_TARGET", "s.acme-links.com.cn")
+	t.Setenv("MAIL_FROM", "Acme <noreply@example.com>")
+	t.Setenv("SUPPORT_EMAIL", "support@example.com")
+	t.Setenv("ABUSE_EMAIL", "abuse@example.com")
+	t.Setenv("COOKIE_SECURE", "true")
+	t.Setenv("SESSION_SECRET", strings.Repeat("s", 40))
+	t.Setenv("FIELD_ENCRYPTION_KEY", testHexKey32(t))
+	t.Setenv("ANALYTICS_DAILY_KEY", strings.Repeat("a", 40))
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("旧版 v1.6.0 默认 @example.com 在生产升级时应按 WEB_ORIGIN 主域兼容派生并通过 Load(): %v", err)
+	}
+	if cfg.MailFrom != "Acme <noreply@acme-links.com.cn>" ||
+		cfg.SupportEmail != "support@acme-links.com.cn" ||
+		cfg.AbuseEmail != "abuse@acme-links.com.cn" {
+		t.Fatalf("旧版 @example.com 派生主域邮箱不符合预期: from=%q support=%q abuse=%q", cfg.MailFrom, cfg.SupportEmail, cfg.AbuseEmail)
+	}
+
+	// WEB_ORIGIN 本身是 example.com 时绝不能放行派生
+	t.Setenv("WEB_ORIGIN", "https://www.example.com")
+	if _, err := Load(); err == nil {
+		t.Fatal("WEB_ORIGIN 为 example.com 时禁止兼容派生 @example.com，Load() 必须拒绝")
+	}
+}
+
 func TestConfigValidateProductionHardening(t *testing.T) {
 	base := Config{
 		AppEnv:             "production",
