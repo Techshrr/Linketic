@@ -38,9 +38,11 @@ jobs:
       - name: 校验 Docker 运维脚本语法与站长手册同步回归
         run: |
           bash -n ops/docker/base/docker-ctl.sh
-          bash -n ops/linketicctl ops/upgrade/linketic-upgrade.sh
+          bash -n ops/linketicctl
+          bash -n ops/upgrade/linketic-upgrade.sh
           node --test tests/release/test_operator_manual_01.mjs tests/release/test_operator_manual_b3_sync.mjs tests/release/test_docker_release_gate.mjs
           node --test tests/release/test_v155_upgrade_scripts.mjs
+          node --test tests/release/test_v161_ops_fixes.mjs
 
   go-and-db:
     name: Go 静态检查、迁移、冒烟、单测与核心集成测试
@@ -246,8 +248,8 @@ jobs:
       - run: pnpm -r --if-present build
       - name: 执行构建产物内联脚本卫生检查（零开发注释与硬编码域名）
         run: node --test tests/release/test_html_hygiene.mjs
-      - name: 执行跨站套餐意图、MFA 提醒隔离与官网会话同步单元测试
-        run: node --experimental-strip-types --test apps/dashboard/src/lib/planIntent.test.ts apps/dashboard/src/lib/mfaNudge.test.ts apps/web/src/lib/session.test.ts apps/admin/src/lib/upgradeCommands.test.ts
+      - name: 执行认证、主题、跨站会话、套餐及升级命令单元测试
+        run: node --experimental-strip-types --test apps/dashboard/src/lib/*.test.ts apps/web/src/lib/*.test.ts apps/admin/src/lib/*.test.ts packages/ui/src/utils/theme.test.ts
       - name: 执行更新日志离线校验与静态 HTML 门禁
         run: |
           node scripts/validate-changelog.mjs --check-html apps/web/dist
