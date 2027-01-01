@@ -86,7 +86,12 @@ export default defineConfig({
               priority: 50,
               test(id: string) {
                 const pkg = extractNodeModulePackage(id);
-                return pkg === "react" || pkg === "react-dom" || pkg === "scheduler";
+                return (
+                  pkg === "react" ||
+                  pkg === "react-dom" ||
+                  pkg === "scheduler" ||
+                  pkg === "use-sync-external-store"
+                );
               },
             },
             {

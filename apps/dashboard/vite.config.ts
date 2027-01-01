@@ -94,7 +94,12 @@ export default defineConfig({
               priority: 50,
               test(id: string) {
                 const pkg = extractNodeModulePackage(id);
-                return pkg === "react" || pkg === "react-dom" || pkg === "scheduler";
+                return (
+                  pkg === "react" ||
+                  pkg === "react-dom" ||
+                  pkg === "scheduler" ||
+                  pkg === "use-sync-external-store"
+                );
               },
             },
             {
@@ -127,7 +132,18 @@ export default defineConfig({
                   pkg &&
                     (pkg === "recharts" ||
                       pkg.startsWith("d3-") ||
-                      pkg === "victory-vendor"),
+                      pkg === "internmap" ||
+                      pkg === "victory-vendor" ||
+                      pkg === "@reduxjs/toolkit" ||
+                      pkg === "react-redux" ||
+                      pkg === "redux" ||
+                      pkg === "redux-thunk" ||
+                      pkg === "reselect" ||
+                      pkg === "immer" ||
+                      pkg === "es-toolkit" ||
+                      pkg === "eventemitter3" ||
+                      pkg === "decimal.js-light" ||
+                      pkg === "tiny-invariant"),
                 );
               },
             },
@@ -135,12 +151,8 @@ export default defineConfig({
               name: "vendor-qr",
               priority: 20,
               test(id: string) {
-                const normalized = id.replace(/\\/g, "/");
-                if (normalized.includes("/packages/ui/src/components/QrCodeSvg.tsx")) {
-                  return true;
-                }
-                const pkg = extractNodeModulePackage(normalized);
-                return pkg === "qrcode" || pkg === "jsqr";
+                const pkg = extractNodeModulePackage(id);
+                return pkg === "qrcode" || pkg === "dijkstrajs" || pkg === "jsqr";
               },
             },
             {
