@@ -3,6 +3,34 @@
   "timezone": "Asia/Shanghai",
   "releases": [
     {
+      "version": "v1.6.2",
+      "published_at": "2027-01-01T07:31:35Z",
+      "date": "2027-01-01",
+      "channel": "正式版",
+      "prerelease": false,
+      "title": "Google One Tap 同步认领事务去重、升级日志版本显示修复、CI 回归补齐与三路线复核",
+      "changes": [
+        {
+          "type": "修复",
+          "text": "Google One Tap 改为同步认领事务（原地标记当前事务 consumed=true 并返回是否成功认领），防止同一回调被同步重复触发时二次提交 /api/v1/auth/google/credential；完整保留过期、旧事务、不同 clientId 等既有门禁及普通 Google/GitHub/邮箱登录路径，并补齐单元测试与涵盖首次 503 后新建合法事务手动重试的浏览器回归测试。"
+        },
+        {
+          "type": "修复",
+          "text": "修复原生升级脚本 ops/upgrade/linketic-upgrade.sh 异常日志中数据库版本号重复拼接显示为 v1515 的缺陷：仅对正整数 highest_schema 格式化为 v<N>，空值、0 或非正整数统一记录为 unknown；保持 pipefail 管道失败传播不变，并补齐未知版本、未迁移阶段失败、备份失败与 psql 管道失败传播 4 条异常路径回归测试。"
+        },
+        {
+          "type": "优化",
+          "text": "补齐标准 CI 校验覆盖：将 ops/linketicctl 与 ops/upgrade/linketic-upgrade.sh 的 bash -n 语法检查拆分为独立命令，在契约与文档作业中纳入 tests/release/test_v161_ops_fixes.mjs 回归测试，并将前端单测步骤扩展至全部 8 份单元测试文件，继续运行于免费标准 Runner。"
+        },
+        {
+          "type": "优化",
+          "text": "完成 Docker 应用镜像启动及 bt、1panel、linux 三条 Docker 部署路线的隔离回归复核；本版无新增数据库迁移（Schema 维持 v15），无依赖变更，支持保留数据平滑升级。"
+        }
+      ],
+      "source_ref": "/changelog/#v1.6.2",
+      "tag_commit": "679ef00e5ff59cee393aaddabc4a29525150e9f1"
+    },
+    {
       "version": "v1.6.1",
       "published_at": "2027-01-01T00:40:03Z",
       "date": "2027-01-01",
