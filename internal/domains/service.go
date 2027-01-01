@@ -211,13 +211,17 @@ func NormalizeHostname(raw string, reservedHosts ...string) (string, error) {
 	return ascii, nil
 }
 
-func (s *Service) membership(r *http.Request, wid, uid uuid.UUID) (role, region string, err error) {
+func (s *Service) membership(r *http.Request, wid, uid uuid.UUID) (role, region, wsState string, err error) {
 	err = s.Pool.QueryRow(r.Context(), `
-		SELECT m.role, w.region
+		SELECT m.role, w.region, w.state
 		FROM members m JOIN workspaces w ON w.id = m.workspace_id
 		WHERE m.workspace_id = $1 AND m.user_id = $2 AND w.region = $3
-	`, wid, uid, s.Region).Scan(&role, &region)
+	`, wid, uid, s.Region).Scan(&role, &region, &wsState)
 	return
+}
+
+func writeWorkspaceUnavailable(w http.ResponseWriter, r *http.Request) {
+	httpapi.WriteForbidden(w, r, "workspace_unavailable", "空间当前不可写", "当前工作空间已被限制或正在关闭，无法执行修改操作。")
 }
 
 func (s *Service) requireStepUp(w http.ResponseWriter, r *http.Request, p httpapi.AuthPrincipal) bool {
@@ -328,7 +332,7 @@ func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	_, region, err := s.membership(r, wid, p.UserID)
+	_, region, _, err := s.membership(r, wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
@@ -395,13 +399,17 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	role, region, err := s.membership(r, wid, p.UserID)
+	role, region, wsState, err := s.membership(r, wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
 	if role != "owner" && role != "admin" {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅所有者或管理员可绑定自定义域名。")
+		return
+	}
+	if wsState != "active" {
+		writeWorkspaceUnavailable(w, r)
 		return
 	}
 	var input CreateDomainInput
@@ -544,14 +552,18 @@ func (s *Service) HandleGet(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	_, region, err := s.membership(r, wid, p.UserID)
+	_, region, _, err := s.membership(r, wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
 	dto, ver, err := s.loadDomain(r, wid, region, domID)
 	if err != nil {
-		httpapi.WriteNotFound(w, r)
+		if errors.Is(err, pgx.ErrNoRows) {
+			httpapi.WriteNotFound(w, r)
+			return
+		}
+		httpapi.WriteInternal(w, r)
 		return
 	}
 	w.Header().Set("ETag", fmt.Sprintf(`"%d"`, ver))
@@ -577,13 +589,17 @@ func (s *Service) HandleEdit(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	role, region, err := s.membership(r, wid, p.UserID)
+	role, region, wsState, err := s.membership(r, wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
 	if role != "owner" && role != "admin" {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅所有者或管理员可修改域名兜底设置。")
+		return
+	}
+	if wsState != "active" {
+		writeWorkspaceUnavailable(w, r)
 		return
 	}
 	ifMatch := strings.TrimSpace(r.Header.Get("If-Match"))
@@ -605,7 +621,18 @@ func (s *Service) HandleEdit(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteBadRequest(w, r, "请至少提供 default_url 或 not_found_url 之一。", nil)
 		return
 	}
-	reserved := s.reservedHosts()
+	var selfHost string
+	if err := s.Pool.QueryRow(r.Context(), `
+		SELECT hostname FROM domains WHERE id = $1 AND workspace_id = $2
+	`, domID, wid).Scan(&selfHost); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			httpapi.WriteNotFound(w, r)
+			return
+		}
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	reserved := append(s.reservedHostsCtx(r.Context()), selfHost)
 	var validatedDef, validatedNF *string
 	if input.DefaultURL.Set && !input.DefaultURL.Null {
 		u, err := resources.ValidateTargetURL(input.DefaultURL.Value, reserved)
@@ -724,13 +751,17 @@ func (s *Service) HandleVerify(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	role, region, err := s.membership(r, wid, p.UserID)
+	role, region, wsState, err := s.membership(r, wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
 	if role != "owner" && role != "admin" {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅所有者或管理员可发起域名验证。")
+		return
+	}
+	if wsState != "active" {
+		writeWorkspaceUnavailable(w, r)
 		return
 	}
 	var host, state string
@@ -740,12 +771,42 @@ func (s *Service) HandleVerify(w http.ResponseWriter, r *http.Request) {
 		SELECT hostname, state, ownership_record, version
 		FROM domains WHERE id = $1 AND workspace_id = $2
 	`, domID, wid).Scan(&host, &state, &ownRec, &ver); err != nil {
-		httpapi.WriteNotFound(w, r)
+		if errors.Is(err, pgx.ErrNoRows) {
+			httpapi.WriteNotFound(w, r)
+			return
+		}
+		httpapi.WriteInternal(w, r)
 		return
 	}
 	if state == "detaching" || state == "released" {
 		httpapi.WriteConflict(w, r, "domain_unavailable", "域名当前不可验证", "解绑中或已释放的域名不能发起验证。")
 		return
+	}
+	// 单域名 30 秒验证冷却限流（防滥用 DNS/证书外部查询）
+	if s.Redis != nil {
+		rlKey := "lk:rl:dom_verify:" + domID.String()
+		okSet, rErr := s.Redis.SetNX(r.Context(), rlKey, "1", 30*time.Second).Result()
+		if rErr == nil && !okSet {
+			w.Header().Set("Retry-After", "30")
+			httpx.WriteProblem(w, r, http.StatusTooManyRequests, "rate_limited", "验证过于频繁", "同一域名每 30 秒仅可发起一次验证，请稍后重试。", nil)
+			return
+		}
+	} else {
+		var recent bool
+		_ = s.Pool.QueryRow(r.Context(), `
+			SELECT EXISTS(
+				SELECT 1 FROM outbox
+				WHERE topic = 'domain.verify'
+				  AND workspace_id = $1
+				  AND payload->>'domain_id' = $2
+				  AND created_at > now() - interval '30 seconds'
+			)
+		`, wid, domID.String()).Scan(&recent)
+		if recent {
+			w.Header().Set("Retry-After", "30")
+			httpx.WriteProblem(w, r, http.StatusTooManyRequests, "rate_limited", "验证过于频繁", "同一域名每 30 秒仅可发起一次验证，请稍后重试。", nil)
+			return
+		}
 	}
 	own := ""
 	if ownRec != nil {
@@ -790,7 +851,7 @@ func (s *Service) HandleDetach(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	role, _, err := s.membership(r, wid, p.UserID)
+	role, _, wsState, err := s.membership(r, wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
@@ -799,11 +860,26 @@ func (s *Service) HandleDetach(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅所有者或管理员可解绑域名。")
 		return
 	}
+	if wsState != "active" {
+		writeWorkspaceUnavailable(w, r)
+		return
+	}
 	if !s.requireStepUp(w, r, p) {
+		return
+	}
+	ifMatch := strings.TrimSpace(r.Header.Get("If-Match"))
+	if ifMatch == "" {
+		httpx.WriteProblem(w, r, http.StatusPreconditionRequired, "version_required", "缺少版本标识", "解绑自定义域名必须携带 If-Match 请求头，请刷新后重试。", nil)
+		return
+	}
+	expectedVer, err := parseDomainETag(ifMatch)
+	if err != nil {
+		httpapi.WriteBadRequest(w, r, "If-Match 请求头格式无效，示例：\"1\"。", nil)
 		return
 	}
 	jobID := id.NewV7()
 	errNotFound := errors.New("not_found")
+	errVersionConflict := errors.New("version_conflict")
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		if err := tx.Acquire(r.Context(), pgtx, tx.LockSet{Workspaces: []uuid.UUID{wid}, Domains: []uuid.UUID{domID}}); err != nil {
 			return err
@@ -812,7 +888,13 @@ func (s *Service) HandleDetach(w http.ResponseWriter, r *http.Request) {
 		if err := pgtx.QueryRow(r.Context(), `
 			SELECT version FROM domains WHERE id = $1 AND workspace_id = $2 AND state <> 'released'
 		`, domID, wid).Scan(&curVer); err != nil {
-			return errNotFound
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errNotFound
+			}
+			return err
+		}
+		if curVer != expectedVer {
+			return errVersionConflict
 		}
 		newVer := curVer + 1
 		if _, err := pgtx.Exec(r.Context(), `UPDATE domains SET state = 'detaching', version = $2 WHERE id = $1`, domID, newVer); err != nil {
@@ -846,7 +928,15 @@ func (s *Service) HandleDetach(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if txErr != nil {
-		httpapi.WriteNotFound(w, r)
+		if errors.Is(txErr, errVersionConflict) {
+			httpx.WriteProblem(w, r, http.StatusPreconditionFailed, "version_conflict", "版本已过期", "域名配置已被其他人更新，请刷新后重试。", nil)
+			return
+		}
+		if errors.Is(txErr, errNotFound) {
+			httpapi.WriteNotFound(w, r)
+			return
+		}
+		httpapi.WriteInternal(w, r)
 		return
 	}
 	if s.Redis != nil {
@@ -887,7 +977,7 @@ func (s *Service) loadDomain(r *http.Request, wid uuid.UUID, region string, domI
 			ORDER BY dc.checked_at DESC, dc.id DESC
 			LIMIT 1
 		) lc ON true
-		WHERE d.id = $1 AND d.region = $2 AND (d.workspace_id = $3 OR d.workspace_id IS NULL)
+		WHERE d.id = $1 AND d.region = $2 AND (d.workspace_id = $3 OR (d.workspace_id IS NULL AND d.provider = 'platform' AND d.state = 'active'))
 	`, domID, region, wid).Scan(&wsID, &host, &purpose, &reg, &state, &own, &defURL, &nfURL, &validUntil, &ver, &checkResult, &checkDetails)
 	if err != nil {
 		return nil, 0, err

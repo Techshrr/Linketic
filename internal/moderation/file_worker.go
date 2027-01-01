@@ -432,16 +432,16 @@ func (w *FileWorker) HandleOutbox(ctx context.Context, rec outbox.Record) error 
 	return nil
 }
 
-// CleanupExpiredUploads 定时扫描并清理已过期的未完成分片上传，幂等释放预占额度（AT-037）。
+// CleanupExpiredUploads 定时扫描并清理已过期的未完成分片上传及超时僵死 completing 记录，幂等释放预占额度（AT-037）。
 func (w *FileWorker) CleanupExpiredUploads(ctx context.Context, limit int) (int, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	rows, err := w.Pool.Query(ctx, `
-		SELECT id, workspace_id, object_key, provider_upload, declared_bytes
+		SELECT id, workspace_id, object_key, provider_upload, declared_bytes, state
 		FROM uploads
-		WHERE expires_at < now()
-		  AND state IN ('initiating', 'initiated', 'uploading')
+		WHERE (expires_at < now() AND state IN ('initiating', 'initiated', 'uploading'))
+		   OR (expires_at < now() - interval '15 minutes' AND state = 'completing')
 		ORDER BY expires_at ASC
 		LIMIT $1
 	`, limit)
@@ -454,11 +454,12 @@ func (w *FileWorker) CleanupExpiredUploads(ctx context.Context, limit int) (int,
 		objectKey      string
 		providerUpload *string
 		declaredBytes  int64
+		state          string
 	}
 	var list []expiredRow
 	for rows.Next() {
 		var r expiredRow
-		if err := rows.Scan(&r.id, &r.wsID, &r.objectKey, &r.providerUpload, &r.declaredBytes); err == nil {
+		if err := rows.Scan(&r.id, &r.wsID, &r.objectKey, &r.providerUpload, &r.declaredBytes, &r.state); err == nil {
 			list = append(list, r)
 		}
 	}
@@ -469,18 +470,25 @@ func (w *FileWorker) CleanupExpiredUploads(ctx context.Context, limit int) (int,
 
 	cleaned := 0
 	for _, up := range list {
-		// 先在事务外幂等终止 S3 Multipart 上传
-		if w.Storage != nil && w.Storage.Configured() && up.providerUpload != nil && strings.TrimSpace(*up.providerUpload) != "" {
-			aCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			if err := w.Storage.AbortMultipartUpload(aCtx, w.Storage.DefaultBucket(), up.objectKey, *up.providerUpload); err != nil && w.Logger != nil {
-				w.Logger.Warn("终止过期分片上传失败，将在后续周期重试",
-					slog.String("upload_id", up.id.String()),
-					slog.String("error", err.Error()),
-				)
+		// 先在事务外幂等终止 S3 Multipart 上传；僵死 completing 记录同时清理可能已合并的孤儿对象
+		if w.Storage != nil && w.Storage.Configured() {
+			if up.providerUpload != nil && strings.TrimSpace(*up.providerUpload) != "" {
+				aCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				err := w.Storage.AbortMultipartUpload(aCtx, w.Storage.DefaultBucket(), up.objectKey, *up.providerUpload)
 				cancel()
-				continue
+				if err != nil && up.state != "completing" && w.Logger != nil {
+					w.Logger.Warn("终止过期分片上传失败，将在后续周期重试",
+						slog.String("upload_id", up.id.String()),
+						slog.String("error", err.Error()),
+					)
+					continue
+				}
 			}
-			cancel()
+			if up.state == "completing" {
+				dCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				_ = w.Storage.DeleteObject(dCtx, w.Storage.DefaultBucket(), up.objectKey)
+				cancel()
+			}
 		}
 
 		reserveKey, reservePeriod := w.findBytesReservation(ctx, up.wsID, up.id, uuid.Nil)
@@ -497,7 +505,11 @@ func (w *FileWorker) CleanupExpiredUploads(ctx context.Context, limit int) (int,
 			}
 			tag, err := pgtx.Exec(ctx, `
 				UPDATE uploads SET state = 'expired'
-				WHERE id = $1 AND workspace_id = $2 AND state IN ('initiating', 'initiated', 'uploading')
+				WHERE id = $1 AND workspace_id = $2
+				  AND (
+				    (expires_at < now() AND state IN ('initiating', 'initiated', 'uploading'))
+				    OR (expires_at < now() - interval '15 minutes' AND state = 'completing')
+				  )
 			`, up.id, up.wsID)
 			if err != nil {
 				return err

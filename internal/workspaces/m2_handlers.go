@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -190,13 +191,17 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, WorkspaceDTO{
-		ID: wsID.String(), Name: name, Slug: slug, Role: "owner", Region: s.Region, Tier: "free", State: "active",
+		ID: wsID.String(), Name: name, Slug: slug, Role: "owner", Region: s.Region, Tier: "free", State: "active", IsPersonal: false,
 	})
 }
 
 // EditWorkspaceInput 对应 EditWorkspaceInput。
 type EditWorkspaceInput struct {
 	Name string `json:"name"`
+}
+
+func writeWorkspaceUnavailable(w http.ResponseWriter, r *http.Request) {
+	httpapi.WriteForbidden(w, r, "workspace_unavailable", "空间当前不可写", "当前工作空间已被限制或正在关闭，暂时无法执行修改操作。")
 }
 
 // HandleEdit 处理 PATCH /api/v1/workspaces/{wid}。
@@ -220,6 +225,10 @@ func (s *Service) HandleEdit(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅空间所有者或管理员可修改空间设置。")
 		return
 	}
+	if state != "active" {
+		writeWorkspaceUnavailable(w, r)
+		return
+	}
 	var input EditWorkspaceInput
 	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
 		httpapi.WriteBadRequest(w, r, "修改参数无效。", nil)
@@ -231,17 +240,22 @@ func (s *Service) HandleEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var slug, tier string
+	var isPersonal bool
 	if err := s.Pool.QueryRow(r.Context(), `
 		UPDATE workspaces w SET name = $2
 		FROM plan_versions pv
-		WHERE w.id = $1 AND pv.id = w.plan_id
-		RETURNING w.slug, pv.tier
-	`, wid, name).Scan(&slug, &tier); err != nil {
+		WHERE w.id = $1 AND w.state = 'active' AND pv.id = w.plan_id
+		RETURNING w.slug, pv.tier, (w.personal_for IS NOT NULL)
+	`, wid, name).Scan(&slug, &tier, &isPersonal); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeWorkspaceUnavailable(w, r)
+			return
+		}
 		httpapi.WriteInternal(w, r)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, WorkspaceDTO{
-		ID: wid.String(), Name: name, Slug: slug, Role: role, Region: region, Tier: tier, State: state,
+		ID: wid.String(), Name: name, Slug: slug, Role: role, Region: region, Tier: tier, State: state, IsPersonal: isPersonal,
 	})
 }
 
@@ -262,13 +276,17 @@ func (s *Service) HandleConvert(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	role, region, _, err := s.Membership(r.Context(), wid, p.UserID)
+	role, region, state, err := s.Membership(r.Context(), wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
 	if role != "owner" {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅个人空间所有者可执行转团队操作。")
+		return
+	}
+	if state != "active" {
+		writeWorkspaceUnavailable(w, r)
 		return
 	}
 	if !s.requireStepUp(w, r, p) {
@@ -279,20 +297,30 @@ func (s *Service) HandleConvert(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteBadRequest(w, r, "请填写确认名称。", nil)
 		return
 	}
+	newName := strings.TrimSpace(input.Confirmation)
+	if utf8.RuneCountInString(newName) > 100 {
+		httpapi.WriteBadRequest(w, r, "团队空间名称不能超过 100 个字符。", map[string]string{"confirmation": "名称过长"})
+		return
+	}
 	jobID := id.NewV7()
 	errNotPersonal := errors.New("not_personal")
+	errWSUnavailable := errors.New("workspace_unavailable")
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		if err := tx.Acquire(r.Context(), pgtx, tx.LockSet{Workspaces: []uuid.UUID{wid}}); err != nil {
 			return err
 		}
 		var personalFor *uuid.UUID
-		if err := pgtx.QueryRow(r.Context(), `SELECT personal_for FROM workspaces WHERE id = $1`, wid).Scan(&personalFor); err != nil {
+		var curState string
+		if err := pgtx.QueryRow(r.Context(), `SELECT personal_for, state FROM workspaces WHERE id = $1`, wid).Scan(&personalFor, &curState); err != nil {
 			return err
+		}
+		if curState != "active" {
+			return errWSUnavailable
 		}
 		if personalFor == nil || *personalFor != p.UserID {
 			return errNotPersonal
 		}
-		if _, err := pgtx.Exec(r.Context(), `UPDATE workspaces SET personal_for = NULL, name = $2 WHERE id = $1`, wid, strings.TrimSpace(input.Confirmation)); err != nil {
+		if _, err := pgtx.Exec(r.Context(), `UPDATE workspaces SET personal_for = NULL, name = $2 WHERE id = $1`, wid, newName); err != nil {
 			return err
 		}
 		// 补建新的空个人空间
@@ -320,6 +348,10 @@ func (s *Service) HandleConvert(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if txErr != nil {
+		if errors.Is(txErr, errWSUnavailable) {
+			writeWorkspaceUnavailable(w, r)
+			return
+		}
 		if errors.Is(txErr, errNotPersonal) {
 			httpapi.WriteConflict(w, r, "already_team", "已是团队空间", "当前空间已是团队空间，无需重复转换。")
 			return
@@ -342,13 +374,17 @@ func (s *Service) HandleClose(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	role, _, _, err := s.Membership(r.Context(), wid, p.UserID)
+	role, _, state, err := s.Membership(r.Context(), wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
 	if role != "owner" {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅空间所有者可关闭团队空间。")
+		return
+	}
+	if state != "active" {
+		writeWorkspaceUnavailable(w, r)
 		return
 	}
 	if !s.requireStepUp(w, r, p) {
@@ -361,13 +397,20 @@ func (s *Service) HandleClose(w http.ResponseWriter, r *http.Request) {
 	}
 	jobID := id.NewV7()
 	errNotTeam := errors.New("cannot_close_personal")
+	errWSUnavailable := errors.New("workspace_unavailable")
 	errConfirmMismatch := errors.New("confirmation_mismatch")
+	errCloseBlocked := errors.New("close_blocked")
+	var blockers []string
 	var wakeIDs []uuid.UUID
+	var wakeDomIDs []uuid.UUID
 	txErr := tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
 		var personalFor *uuid.UUID
-		var wsName, wsSlug string
-		if err := pgtx.QueryRow(r.Context(), `SELECT personal_for, name, slug FROM workspaces WHERE id = $1 AND region = $2 FOR UPDATE`, wid, s.Region).Scan(&personalFor, &wsName, &wsSlug); err != nil {
+		var wsName, wsSlug, wsState string
+		if err := pgtx.QueryRow(r.Context(), `SELECT personal_for, name, slug, state FROM workspaces WHERE id = $1 AND region = $2 FOR UPDATE`, wid, s.Region).Scan(&personalFor, &wsName, &wsSlug, &wsState); err != nil {
 			return err
+		}
+		if wsState != "active" {
+			return errWSUnavailable
 		}
 		if personalFor != nil {
 			return errNotTeam
@@ -376,10 +419,43 @@ func (s *Service) HandleClose(w http.ResponseWriter, r *http.Request) {
 		if !strings.EqualFold(conf, wsSlug) && conf != strings.TrimSpace(wsName) {
 			return errConfirmMismatch
 		}
+		var cnt int
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT COUNT(*) FROM subscriptions
+			WHERE workspace_id = $1 AND status IN ('active','trialing','past_due') AND period_end > now()
+		`, wid).Scan(&cnt); err != nil {
+			return err
+		}
+		if cnt > 0 {
+			blockers = append(blockers, "active_subscription")
+		}
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT COUNT(*) FROM invoices
+			WHERE workspace_id = $1 AND status IN ('unpaid','overdue','open','disputed','past_due')
+		`, wid).Scan(&cnt); err != nil {
+			return err
+		}
+		if cnt > 0 {
+			blockers = append(blockers, "open_invoice")
+		}
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT COUNT(*) FROM reports rp
+			JOIN resources r ON r.id = rp.resource_id
+			WHERE r.workspace_id = $1
+			  AND rp.state IN ('received','triaged','investigating','needs_info','open','in_review','pending')
+		`, wid).Scan(&cnt); err != nil {
+			return err
+		}
+		if cnt > 0 {
+			blockers = append(blockers, "pending_report")
+		}
+		if len(blockers) > 0 {
+			return errCloseBlocked
+		}
 		if _, err := pgtx.Exec(r.Context(), `UPDATE workspaces SET state = 'closing' WHERE id = $1`, wid); err != nil {
 			return err
 		}
-		// ENG-P1-05：撤销全部 API 密钥、未接受邀请，并写入资源 edge_changes 立即停发
+		// ENG-P1-05：撤销全部 API 密钥、未接受邀请，并写入资源与域名 edge_changes 立即停发
 		if _, err := pgtx.Exec(r.Context(), `UPDATE api_keys SET revoked_at = now() WHERE workspace_id = $1 AND revoked_at IS NULL`, wid); err != nil {
 			return err
 		}
@@ -389,28 +465,70 @@ func (s *Service) HandleClose(w http.ResponseWriter, r *http.Request) {
 		resRows, err := pgtx.Query(r.Context(), `
 			SELECT id, policy_version FROM resources WHERE workspace_id = $1 AND deleted_at IS NULL FOR UPDATE
 		`, wid)
-		if err == nil {
-			type rv struct {
-				id  uuid.UUID
-				ver int64
+		if err != nil {
+			return err
+		}
+		type rv struct {
+			id  uuid.UUID
+			ver int64
+		}
+		var rvs []rv
+		for resRows.Next() {
+			var item rv
+			if sErr := resRows.Scan(&item.id, &item.ver); sErr != nil {
+				resRows.Close()
+				return sErr
 			}
-			var rvs []rv
-			for resRows.Next() {
-				var item rv
-				if resRows.Scan(&item.id, &item.ver) == nil {
-					rvs = append(rvs, item)
-				}
+			rvs = append(rvs, item)
+		}
+		resRows.Close()
+		if err := resRows.Err(); err != nil {
+			return err
+		}
+		for _, item := range rvs {
+			newPV := item.ver + 1
+			if _, err := pgtx.Exec(r.Context(), `UPDATE resources SET policy_version = $2, updated_at = now() WHERE id = $1`, item.id, newPV); err != nil {
+				return err
 			}
-			resRows.Close()
-			for _, item := range rvs {
-				newPV := item.ver + 1
-				_, _ = pgtx.Exec(r.Context(), `UPDATE resources SET policy_version = $2, updated_at = now() WHERE id = $1`, item.id, newPV)
-				_, _ = pgtx.Exec(r.Context(), `
-					INSERT INTO edge_changes (entity, entity_id, version, effect)
-					VALUES ('resource', $1, $2, 'invalidate') ON CONFLICT (entity, entity_id, version) DO NOTHING
-				`, item.id, newPV)
-				wakeIDs = append(wakeIDs, item.id)
+			if _, err := pgtx.Exec(r.Context(), `
+				INSERT INTO edge_changes (entity, entity_id, version, effect)
+				VALUES ('resource', $1, $2, 'invalidate') ON CONFLICT (entity, entity_id, version) DO NOTHING
+			`, item.id, newPV); err != nil {
+				return err
 			}
+			wakeIDs = append(wakeIDs, item.id)
+		}
+		domRows, err := pgtx.Query(r.Context(), `
+			SELECT id, version FROM domains WHERE workspace_id = $1 AND state <> 'released' FOR UPDATE
+		`, wid)
+		if err != nil {
+			return err
+		}
+		var dvs []rv
+		for domRows.Next() {
+			var item rv
+			if sErr := domRows.Scan(&item.id, &item.ver); sErr != nil {
+				domRows.Close()
+				return sErr
+			}
+			dvs = append(dvs, item)
+		}
+		domRows.Close()
+		if err := domRows.Err(); err != nil {
+			return err
+		}
+		for _, item := range dvs {
+			newVer := item.ver + 1
+			if _, err := pgtx.Exec(r.Context(), `UPDATE domains SET version = $2 WHERE id = $1`, item.id, newVer); err != nil {
+				return err
+			}
+			if _, err := pgtx.Exec(r.Context(), `
+				INSERT INTO edge_changes (entity, entity_id, version, effect)
+				VALUES ('domain', $1, $2, 'invalidate') ON CONFLICT (entity, entity_id, version) DO NOTHING
+			`, item.id, newVer); err != nil {
+				return err
+			}
+			wakeDomIDs = append(wakeDomIDs, item.id)
 		}
 		if _, err := pgtx.Exec(r.Context(), `
 			INSERT INTO jobs (id, workspace_id, user_id, kind, state, progress)
@@ -425,8 +543,17 @@ func (s *Service) HandleClose(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if txErr != nil {
+		if errors.Is(txErr, errWSUnavailable) {
+			writeWorkspaceUnavailable(w, r)
+			return
+		}
 		if errors.Is(txErr, errNotTeam) {
 			httpapi.WriteConflict(w, r, "cannot_close_personal", "不可单独关闭个人空间", "如需停用个人空间，请前往账号隐私页申请注销账号。")
+			return
+		}
+		if errors.Is(txErr, errCloseBlocked) {
+			httpx.WriteProblem(w, r, http.StatusConflict, "close_blocked", "当前无法关闭团队空间",
+				"请先处理完活跃订阅、未结账单或未决举报后再关闭团队空间。", map[string]string{"blockers": strings.Join(blockers, ",")})
 			return
 		}
 		if errors.Is(txErr, errConfirmMismatch) {
@@ -439,6 +566,9 @@ func (s *Service) HandleClose(w http.ResponseWriter, r *http.Request) {
 	if s.Redis != nil {
 		for _, rid := range wakeIDs {
 			_ = s.Redis.Publish(r.Context(), resources.EdgeWakeupChannel, rid.String()).Err()
+		}
+		for _, did := range wakeDomIDs {
+			_ = s.Redis.Publish(r.Context(), resources.EdgeWakeupChannel, "domain:"+did.String()).Err()
 		}
 	}
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"id": jobID.String(), "kind": "workspace.close", "state": "succeeded", "progress": 100})
@@ -507,13 +637,17 @@ func (s *Service) HandleEditMember(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	actorRole, _, _, err := s.Membership(r.Context(), wid, p.UserID)
+	actorRole, _, wsState, err := s.Membership(r.Context(), wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
 	if actorRole != "owner" && actorRole != "admin" {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅所有者或管理员可调整成员角色。")
+		return
+	}
+	if wsState != "active" {
+		writeWorkspaceUnavailable(w, r)
 		return
 	}
 	var input EditMemberInput
@@ -589,9 +723,13 @@ func (s *Service) HandleRemoveMember(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	actorRole, _, _, err := s.Membership(r.Context(), wid, p.UserID)
+	actorRole, _, wsState, err := s.Membership(r.Context(), wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
+		return
+	}
+	if wsState != "active" {
+		writeWorkspaceUnavailable(w, r)
 		return
 	}
 	targetRole, _, _, err := s.Membership(r.Context(), wid, targetUID)
@@ -714,13 +852,17 @@ func (s *Service) HandleCreateInvitation(w http.ResponseWriter, r *http.Request)
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	actorRole, _, _, err := s.Membership(r.Context(), wid, p.UserID)
+	actorRole, _, wsState, err := s.Membership(r.Context(), wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
 	if actorRole != "owner" && actorRole != "admin" {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅所有者或管理员可发送邀请。")
+		return
+	}
+	if wsState != "active" {
+		writeWorkspaceUnavailable(w, r)
 		return
 	}
 	var input CreateInviteInput
@@ -749,6 +891,7 @@ func (s *Service) HandleCreateInvitation(w http.ResponseWriter, r *http.Request)
 	errSeatsFull := errors.New("seats_exceeded")
 	errPersonal := errors.New("personal_workspace")
 	errDuplicate := errors.New("invite_exists")
+	errAlreadyMember := errors.New("already_member")
 
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		if err := tx.Acquire(r.Context(), pgtx, tx.LockSet{Workspaces: []uuid.UUID{wid}}); err != nil {
@@ -760,12 +903,25 @@ func (s *Service) HandleCreateInvitation(w http.ResponseWriter, r *http.Request)
 		if err := pgtx.QueryRow(r.Context(), `
 			SELECT w.personal_for, w.name, p.limits
 			FROM workspaces w JOIN plan_versions p ON p.id = w.plan_id
-			WHERE w.id = $1
+			WHERE w.id = $1 AND w.state = 'active'
 		`, wid).Scan(&personalFor, &wsName, &limitsBytes); err != nil {
 			return err
 		}
 		if personalFor != nil {
 			return errPersonal
+		}
+		var isMember bool
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT EXISTS(
+				SELECT 1 FROM members m
+				JOIN user_emails ue ON ue.user_id = m.user_id
+				WHERE m.workspace_id = $1 AND ue.email_key = $2 AND ue.retired_at IS NULL
+			)
+		`, wid, emailKey).Scan(&isMember); err != nil {
+			return err
+		}
+		if isMember {
+			return errAlreadyMember
 		}
 		// 清理该邮箱已过期的旧待处理邀请，允许重邀
 		_, _ = pgtx.Exec(r.Context(), `
@@ -821,6 +977,8 @@ func (s *Service) HandleCreateInvitation(w http.ResponseWriter, r *http.Request)
 		switch {
 		case errors.Is(txErr, errPersonal):
 			httpapi.WriteConflict(w, r, "personal_workspace", "个人空间不支持邀请成员", "如需协作，请先将个人空间转为团队或新建团队。")
+		case errors.Is(txErr, errAlreadyMember):
+			httpapi.WriteConflict(w, r, "already_member", "该用户已是空间成员", "请勿重复邀请已在当前团队中的成员。")
 		case errors.Is(txErr, errSeatsFull):
 			httpapi.WriteConflict(w, r, "quota_exceeded", "席位已满", "当前套餐席位已用尽（含待接受邀请），请升级套餐或撤销旧邀请。")
 		case errors.Is(txErr, errDuplicate):
@@ -848,9 +1006,13 @@ func (s *Service) HandleResendInvitation(w http.ResponseWriter, r *http.Request)
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	actorRole, _, _, err := s.Membership(r.Context(), wid, p.UserID)
+	actorRole, _, wsState, err := s.Membership(r.Context(), wid, p.UserID)
 	if err != nil || (actorRole != "owner" && actorRole != "admin") {
 		httpapi.WriteNotFound(w, r)
+		return
+	}
+	if wsState != "active" {
+		writeWorkspaceUnavailable(w, r)
 		return
 	}
 	var emailKey, irole, wsName string
@@ -919,9 +1081,13 @@ func (s *Service) HandleRevokeInvitation(w http.ResponseWriter, r *http.Request)
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	actorRole, _, _, err := s.Membership(r.Context(), wid, p.UserID)
+	actorRole, _, wsState, err := s.Membership(r.Context(), wid, p.UserID)
 	if err != nil || (actorRole != "owner" && actorRole != "admin") {
 		httpapi.WriteNotFound(w, r)
+		return
+	}
+	if wsState != "active" {
+		writeWorkspaceUnavailable(w, r)
 		return
 	}
 	var invEmailKey, wsName string
@@ -995,7 +1161,11 @@ func (s *Service) HandleAcceptInvitation(w http.ResponseWriter, r *http.Request)
 		var invEmailKey, irole string
 		var acceptedAt, revokedAt *time.Time
 		if err := pgtx.QueryRow(r.Context(), `
-			SELECT workspace_id, email_key, role, accepted_at, revoked_at FROM invitations WHERE id = $1 FOR UPDATE
+			SELECT i.workspace_id, i.email_key, i.role, i.accepted_at, i.revoked_at
+			FROM invitations i
+			JOIN workspaces w ON w.id = i.workspace_id
+			WHERE i.id = $1 AND w.state = 'active'
+			FOR UPDATE OF i
 		`, invID).Scan(&wid, &invEmailKey, &irole, &acceptedAt, &revokedAt); err != nil || acceptedAt != nil || revokedAt != nil {
 			return errExpired
 		}
@@ -1017,10 +1187,10 @@ func (s *Service) HandleAcceptInvitation(w http.ResponseWriter, r *http.Request)
 		}
 		var wsID uuid.UUID
 		if err := pgtx.QueryRow(r.Context(), `
-			SELECT w.id, w.name, w.slug, w.region, pv.tier, w.state
+			SELECT w.id, w.name, w.slug, w.region, pv.tier, w.state, (w.personal_for IS NOT NULL)
 			FROM workspaces w JOIN plan_versions pv ON pv.id = w.plan_id
 			WHERE w.id = $1
-		`, wid).Scan(&wsID, &dto.Name, &dto.Slug, &dto.Region, &dto.Tier, &dto.State); err != nil {
+		`, wid).Scan(&wsID, &dto.Name, &dto.Slug, &dto.Region, &dto.Tier, &dto.State, &dto.IsPersonal); err != nil {
 			return err
 		}
 		dto.ID = wsID.String()
@@ -1055,13 +1225,17 @@ func (s *Service) HandleTransferOwnership(w http.ResponseWriter, r *http.Request
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	role, _, _, err := s.Membership(r.Context(), wid, p.UserID)
+	role, _, wsState, err := s.Membership(r.Context(), wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
 	if role != "owner" {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅空间所有者可发起所有权移交。")
+		return
+	}
+	if wsState != "active" {
+		writeWorkspaceUnavailable(w, r)
 		return
 	}
 	if !s.requireStepUp(w, r, p) {
@@ -1077,14 +1251,14 @@ func (s *Service) HandleTransferOwnership(w http.ResponseWriter, r *http.Request
 		httpapi.WriteBadRequest(w, r, "请选择空间内其他在任成员作为新所有者。", nil)
 		return
 	}
-	var targetEmail, targetEmailKey, wsName string
+	var targetEmail, targetEmailKey, wsName, wsSlug string
 	err = s.Pool.QueryRow(r.Context(), `
-		SELECT ue.address, ue.email_key, w.name
+		SELECT ue.address, ue.email_key, w.name, w.slug
 		FROM members m
 		JOIN workspaces w ON w.id = m.workspace_id
 		JOIN user_emails ue ON ue.user_id = m.user_id AND ue.is_primary = true AND ue.verified_at IS NOT NULL
 		WHERE m.workspace_id = $1 AND m.user_id = $2
-	`, wid, targetUID).Scan(&targetEmail, &targetEmailKey, &wsName)
+	`, wid, targetUID).Scan(&targetEmail, &targetEmailKey, &wsName, &wsSlug)
 	if err != nil {
 		httpapi.WriteBadRequest(w, r, "目标用户不是该空间成员或尚无已验证主邮箱。", nil)
 		return
@@ -1104,7 +1278,7 @@ func (s *Service) HandleTransferOwnership(w http.ResponseWriter, r *http.Request
 		`, tokID, tokDigest, targetUID, wid, time.Now().UTC().Add(transferTTL)); err != nil {
 			return err
 		}
-		transferURL := strings.TrimRight(s.AppOrigin, "/") + "/w/" + wid.String() + "/settings?transfer=" + rawTok
+		transferURL := strings.TrimRight(s.AppOrigin, "/") + "/w/" + wsSlug + "/settings?transfer=" + rawTok
 		return s.enqueueMail(r.Context(), pgtx, &wid, "transfer", "transfer-req:"+tokID.String(), targetEmail, targetEmailKey, transferURL, map[string]string{
 			"space": wsName,
 			"time":  time.Now().UTC().Format("2006-01-02 15:04 UTC"),
@@ -1129,8 +1303,11 @@ func (s *Service) HandleAcceptTransfer(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	if _, _, _, err := s.Membership(r.Context(), wid, p.UserID); err != nil {
+	if _, _, wsState, err := s.Membership(r.Context(), wid, p.UserID); err != nil {
 		httpapi.WriteNotFound(w, r)
+		return
+	} else if wsState != "active" {
+		writeWorkspaceUnavailable(w, r)
 		return
 	}
 	if !s.requireStepUp(w, r, p) {
@@ -1215,13 +1392,53 @@ func (s *Service) HandleListAudit(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅所有者或管理员可查阅空间审计日志。")
 		return
 	}
-	rows, err := s.Pool.Query(r.Context(), `
-		SELECT id, actor_kind, actor_id, event, object_id, request_id, created_at
-		FROM audit_log
-		WHERE workspace_id = $1
-		ORDER BY created_at DESC, id DESC
-		LIMIT 50
-	`, wid)
+	limit := 50
+	if rawLim := strings.TrimSpace(r.URL.Query().Get("limit")); rawLim != "" {
+		n, convErr := strconv.Atoi(rawLim)
+		if convErr != nil || n < 1 || n > 100 {
+			httpapi.WriteBadRequest(w, r, "limit 需为 1–100 之间的整数。", nil)
+			return
+		}
+		limit = n
+	}
+	var cursorTime *time.Time
+	var cursorID *uuid.UUID
+	if rawCur := strings.TrimSpace(r.URL.Query().Get("cursor")); rawCur != "" {
+		decoded, decErr := base64.RawURLEncoding.DecodeString(rawCur)
+		parts := strings.SplitN(string(decoded), "|", 2)
+		if decErr != nil || len(parts) != 2 {
+			httpapi.WriteBadRequest(w, r, "分页游标无效。", nil)
+			return
+		}
+		ct, tErr := time.Parse(time.RFC3339Nano, parts[0])
+		cid, uErr := uuid.Parse(parts[1])
+		if tErr != nil || uErr != nil {
+			httpapi.WriteBadRequest(w, r, "分页游标无效。", nil)
+			return
+		}
+		ct = ct.UTC()
+		cursorTime = &ct
+		cursorID = &cid
+	}
+
+	var rows pgx.Rows
+	if cursorTime != nil && cursorID != nil {
+		rows, err = s.Pool.Query(r.Context(), `
+			SELECT id, actor_kind, actor_id, event, object_id, request_id, created_at
+			FROM audit_log
+			WHERE workspace_id = $1 AND (created_at, id) < ($2, $3)
+			ORDER BY created_at DESC, id DESC
+			LIMIT $4
+		`, wid, *cursorTime, *cursorID, limit+1)
+	} else {
+		rows, err = s.Pool.Query(r.Context(), `
+			SELECT id, actor_kind, actor_id, event, object_id, request_id, created_at
+			FROM audit_log
+			WHERE workspace_id = $1
+			ORDER BY created_at DESC, id DESC
+			LIMIT $2
+		`, wid, limit+1)
+	}
 	if err != nil {
 		httpapi.WriteInternal(w, r)
 		return
@@ -1229,6 +1446,8 @@ func (s *Service) HandleListAudit(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 
 	items := make([]map[string]any, 0)
+	var lastTime time.Time
+	var lastID uuid.UUID
 	for rows.Next() {
 		var aid uuid.UUID
 		var actorKind, event, requestID string
@@ -1250,9 +1469,31 @@ func (s *Service) HandleListAudit(w http.ResponseWriter, r *http.Request) {
 				item["object_id"] = objID.String()
 			}
 			items = append(items, item)
+			lastTime = createdAt
+			lastID = aid
 		}
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
+	if err := rows.Err(); err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	var nextCursor any
+	if len(items) > limit {
+		items = items[:limit]
+		lastTime = lastTime.UTC()
+		if s, ok := items[limit-1]["id"].(string); ok {
+			if uid, parseErr := uuid.Parse(s); parseErr == nil {
+				lastID = uid
+			}
+		}
+		if tStr, ok := items[limit-1]["created_at"].(string); ok {
+			if pt, parseErr := time.Parse(time.RFC3339, tStr); parseErr == nil {
+				lastTime = pt.UTC()
+			}
+		}
+		nextCursor = base64.RawURLEncoding.EncodeToString([]byte(lastTime.Format(time.RFC3339Nano) + "|" + lastID.String()))
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nextCursor})
 }
 
 func roleLabelZH(role string) string {

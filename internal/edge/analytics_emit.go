@@ -148,7 +148,7 @@ func (s *Service) HandleBioClick(w http.ResponseWriter, r *http.Request) {
 		JOIN workspaces w ON w.id = r.workspace_id
 		JOIN plan_versions pv ON pv.id = w.plan_id
 		WHERE r.id = $1 AND r.kind = 'bio' AND r.state = 'active' AND r.review = 'approved'
-		  AND d.hostname = $2 AND d.state = 'active' AND d.region = $3 AND w.region = $3
+		  AND d.hostname = $2 AND d.state = 'active' AND d.region = $3 AND w.region = $3 AND w.state = 'active'
 		  AND a.status IN ('primary', 'alias')
 		LIMIT 1
 	`, resUUID, host, s.Config.Region).Scan(&wsID, &domID, &limitsRaw)

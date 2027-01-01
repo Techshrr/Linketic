@@ -122,8 +122,8 @@ func (s *Service) issueFullSession(ctx context.Context, w http.ResponseWriter, r
 		_ = s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE user_id = $1 AND lower(btrim(device_label)) = lower(btrim($2)))`, userID, deviceLabel).Scan(&seenDevice)
 	}
 	if _, err := s.Pool.Exec(ctx, `
-		INSERT INTO sessions (id, user_id, digest, epoch, device_label, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO sessions (id, user_id, digest, epoch, device_label, expires_at, step_up_at)
+		VALUES ($1, $2, $3, $4, $5, $6, now())
 	`, sessID, userID, sessDigest, userEpoch, deviceLabel, time.Now().UTC().Add(sessionAbsoluteTTL)); err != nil {
 		return nil, err
 	}
@@ -439,6 +439,27 @@ func (s *Service) HandleStepUp(w http.ResponseWriter, r *http.Request) {
 			httpapi.WriteUnauthorized(w, r, "动态口令无效或已使用，请重试。")
 			return
 		}
+	case "social":
+		proof := strings.TrimSpace(input.Proof)
+		if proof == "" {
+			httpapi.WriteUnauthorized(w, r, "请先完成第三方身份再验证。")
+			return
+		}
+		proofDigest := crypto.SHA256Bytes([]byte(proof))
+		tag, err := s.Pool.Exec(r.Context(), `
+			UPDATE action_tokens
+			SET used_at = now()
+			WHERE digest = $1 AND purpose = 'social_reauth' AND user_id = $2
+			  AND used_at IS NULL AND expires_at > now()
+		`, proofDigest, p.UserID)
+		if err != nil {
+			httpapi.WriteInternal(w, r)
+			return
+		}
+		if tag.RowsAffected() != 1 {
+			httpapi.WriteUnauthorized(w, r, "第三方身份再验证凭证无效或已过期，请重试。")
+			return
+		}
 	default:
 		httpapi.WriteBadRequest(w, r, "不支持的再验证方式。", nil)
 		return
@@ -525,13 +546,16 @@ func (s *Service) HandleLogoutAll(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteUnauthorized(w, r, "")
 		return
 	}
-	_ = tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
+	if err := tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
 		if _, err := pgtx.Exec(r.Context(), `UPDATE users SET auth_epoch = auth_epoch + 1 WHERE id = $1`, p.UserID); err != nil {
 			return err
 		}
 		_, err := pgtx.Exec(r.Context(), `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, p.UserID)
 		return err
-	})
+	}); err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
 	s.clearCustomerSessionCookie(w)
 	s.setCookie(w, s.csrfCookieName(), "", -1, false)
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})

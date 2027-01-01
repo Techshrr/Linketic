@@ -155,18 +155,23 @@ func (s *Service) requireStorageReady(w http.ResponseWriter, r *http.Request) bo
 	return true
 }
 
-func (s *Service) membership(r *http.Request, wid, uid uuid.UUID) (role string, err error) {
+func (s *Service) membership(r *http.Request, wid, uid uuid.UUID) (role, wsState string, err error) {
 	if s.AppRegion != "" {
 		err = s.Pool.QueryRow(r.Context(), `
-			SELECT m.role FROM members m JOIN workspaces w ON w.id = m.workspace_id
+			SELECT m.role, w.state FROM members m JOIN workspaces w ON w.id = m.workspace_id
 			WHERE m.workspace_id = $1 AND m.user_id = $2 AND w.region = $3
-		`, wid, uid, s.AppRegion).Scan(&role)
+		`, wid, uid, s.AppRegion).Scan(&role, &wsState)
 		return
 	}
 	err = s.Pool.QueryRow(r.Context(), `
-		SELECT role FROM members WHERE workspace_id = $1 AND user_id = $2
-	`, wid, uid).Scan(&role)
+		SELECT m.role, w.state FROM members m JOIN workspaces w ON w.id = m.workspace_id
+		WHERE m.workspace_id = $1 AND m.user_id = $2
+	`, wid, uid).Scan(&role, &wsState)
 	return
+}
+
+func writeWorkspaceUnavailable(w http.ResponseWriter, r *http.Request) {
+	httpapi.WriteForbidden(w, r, "workspace_unavailable", "空间当前不可写", "当前工作空间已被限制或正在关闭，无法执行修改操作。")
 }
 
 // CreateUploadInput 对应 CreateUploadInput。
@@ -196,13 +201,17 @@ func (s *Service) HandleCreateUpload(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	role, err := s.membership(r, wid, p.UserID)
+	role, wsState, err := s.membership(r, wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
 	if role == "viewer" {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "只读成员无权上传文件。")
+		return
+	}
+	if wsState != "active" {
+		writeWorkspaceUnavailable(w, r)
 		return
 	}
 	var input CreateUploadInput
@@ -399,7 +408,7 @@ func (s *Service) HandleGetUpload(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	if _, err := s.membership(r, wid, p.UserID); err != nil {
+	if _, _, err := s.membership(r, wid, p.UserID); err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
@@ -437,7 +446,7 @@ func (s *Service) HandleListParts(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	if _, err := s.membership(r, wid, p.UserID); err != nil {
+	if _, _, err := s.membership(r, wid, p.UserID); err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
@@ -496,13 +505,17 @@ func (s *Service) HandleSignPart(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	role, err := s.membership(r, wid, p.UserID)
+	role, wsState, err := s.membership(r, wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
 	if role == "viewer" {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "只读成员无权上传分片。")
+		return
+	}
+	if wsState != "active" {
+		writeWorkspaceUnavailable(w, r)
 		return
 	}
 	var input SignPartInput
@@ -562,13 +575,17 @@ func (s *Service) HandleAbortUpload(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	role, err := s.membership(r, wid, p.UserID)
+	role, wsState, err := s.membership(r, wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
 	if role == "viewer" {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "只读成员无权取消上传。")
+		return
+	}
+	if wsState != "active" {
+		writeWorkspaceUnavailable(w, r)
 		return
 	}
 	var objectKey, state string
@@ -641,13 +658,17 @@ func (s *Service) HandleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	role, err := s.membership(r, wid, p.UserID)
+	role, wsState, err := s.membership(r, wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
 	if role == "viewer" {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "只读成员无权完成上传。")
+		return
+	}
+	if wsState != "active" {
+		writeWorkspaceUnavailable(w, r)
 		return
 	}
 	var input CompleteUploadInput
@@ -692,15 +713,15 @@ func (s *Service) HandleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if state != "uploading" {
-		httpapi.WriteConflict(w, r, "upload_closed", "上传会话已关闭", "请重新发起上传。")
+	if state != "uploading" || !exp.After(time.Now().UTC()) {
+		httpapi.WriteConflict(w, r, "upload_closed", "上传会话已过期或已关闭", "请重新发起上传。")
 		return
 	}
 
 	// 原子抢占 uploading -> completing 状态机，防止并发 Abort 释放预占导致配额白嫖
 	claimTag, err := s.Pool.Exec(r.Context(), `
 		UPDATE uploads SET state = 'completing'
-		WHERE id = $1 AND workspace_id = $2 AND state = 'uploading'
+		WHERE id = $1 AND workspace_id = $2 AND state = 'uploading' AND expires_at > now()
 	`, uid, wid)
 	if err != nil {
 		httpapi.WriteInternal(w, r)
@@ -806,6 +827,10 @@ func (s *Service) HandleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
+		// 事务失败必须补偿删除已合并 S3 对象并释放存储额度预占，防止孤儿对象与永久锁额
+		bgCtx := context.WithoutCancel(r.Context())
+		_, _ = s.S3.DeleteObject(bgCtx, &s3.DeleteObjectInput{Bucket: aws.String(s.Bucket), Key: aws.String(objectKey)})
+		s.releaseUploadReservation(bgCtx, wid, uid, declared, "failed")
 		httpapi.WriteInternal(w, r)
 		return
 	}
@@ -831,7 +856,7 @@ func (s *Service) HandleListFiles(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	if _, err := s.membership(r, wid, p.UserID); err != nil {
+	if _, _, err := s.membership(r, wid, p.UserID); err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
@@ -876,7 +901,7 @@ func (s *Service) HandleGetFile(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	if _, err := s.membership(r, wid, p.UserID); err != nil {
+	if _, _, err := s.membership(r, wid, p.UserID); err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
@@ -910,7 +935,7 @@ func (s *Service) HandlePurgeFile(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	role, err := s.membership(r, wid, p.UserID)
+	role, wsState, err := s.membership(r, wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
@@ -919,28 +944,38 @@ func (s *Service) HandlePurgeFile(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "只读成员无权删除文件。")
 		return
 	}
+	if wsState != "active" {
+		writeWorkspaceUnavailable(w, r)
+		return
+	}
 
 	errInUse := errors.New("file_in_use")
+	errScanning := errors.New("file_scanning")
 	errNotFound := errors.New("not_found")
 	jobID := id.NewV7()
 	var bucket, objectKey string
 
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		var sz int64
+		var scanState string
 		if err := pgtx.QueryRow(r.Context(), `
-			SELECT bucket, object_key, size_bytes FROM files
+			SELECT bucket, object_key, size_bytes, scan FROM files
 			WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NULL
 			FOR UPDATE
-		`, fid, wid).Scan(&bucket, &objectKey, &sz); err != nil {
+		`, fid, wid).Scan(&bucket, &objectKey, &sz, &scanState); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errNotFound
 			}
 			return err
 		}
+		if scanState == "pending" {
+			return errScanning
+		}
+		// 引用检查包含回收站资源（防恢复后产生死链）及 Bio 草稿/正文引用
 		var refCount int
 		if err := pgtx.QueryRow(r.Context(), `
 			SELECT COUNT(*) FROM resources
-			WHERE workspace_id = $1 AND deleted_at IS NULL
+			WHERE workspace_id = $1
 			  AND (
 			    file_id = $2
 			    OR (kind = 'bio' AND payload::text LIKE '%' || $3 || '%')
@@ -952,7 +987,7 @@ func (s *Service) HandlePurgeFile(w http.ResponseWriter, r *http.Request) {
 		if err := pgtx.QueryRow(r.Context(), `
 			SELECT COUNT(*) FROM bio_drafts bd
 			JOIN resources r ON r.id = bd.resource_id
-			WHERE r.workspace_id = $1 AND r.deleted_at IS NULL
+			WHERE r.workspace_id = $1
 			  AND bd.draft::text LIKE '%' || $2 || '%'
 		`, wid, fid.String()).Scan(&draftRefCount); err != nil {
 			return err
@@ -963,20 +998,23 @@ func (s *Service) HandlePurgeFile(w http.ResponseWriter, r *http.Request) {
 		if _, err := pgtx.Exec(r.Context(), `UPDATE files SET deleted_at = now() WHERE id = $1 AND workspace_id = $2`, fid, wid); err != nil {
 			return err
 		}
-		tag, err := pgtx.Exec(r.Context(), `
-			INSERT INTO usage_ledger (id, workspace_id, metric, period_key, event_key, delta, reserved_delta)
-			VALUES ($1, $2, 'bytes_stored', $3, $4, $5, 0)
-			ON CONFLICT (workspace_id, metric, event_key) DO NOTHING
-		`, id.NewV7(), wid, storagePeriodKey, "purge_file:"+fid.String(), -sz)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 1 {
-			if _, err := pgtx.Exec(r.Context(), `
-				UPDATE usage_buckets SET used = GREATEST(0, used - $3)
-				WHERE workspace_id = $1 AND metric = 'bytes_stored' AND period_key = $2
-			`, wid, storagePeriodKey, sz); err != nil {
+		// 仅 scan == 'clean' 的文件曾计入 used，rejected/error 不应扣减 used
+		if scanState == "clean" {
+			tag, err := pgtx.Exec(r.Context(), `
+				INSERT INTO usage_ledger (id, workspace_id, metric, period_key, event_key, delta, reserved_delta)
+				VALUES ($1, $2, 'bytes_stored', $3, $4, $5, 0)
+				ON CONFLICT (workspace_id, metric, event_key) DO NOTHING
+			`, id.NewV7(), wid, storagePeriodKey, "purge_file:"+fid.String(), -sz)
+			if err != nil {
 				return err
+			}
+			if tag.RowsAffected() == 1 {
+				if _, err := pgtx.Exec(r.Context(), `
+					UPDATE usage_buckets SET used = GREATEST(0, used - $3)
+					WHERE workspace_id = $1 AND metric = 'bytes_stored' AND period_key = $2
+				`, wid, storagePeriodKey, sz); err != nil {
+					return err
+				}
 			}
 		}
 		if _, err := outbox.Enqueue(r.Context(), pgtx, outbox.Event{
@@ -1004,6 +1042,8 @@ func (s *Service) HandlePurgeFile(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(txErr, errNotFound):
 			httpapi.WriteNotFound(w, r)
+		case errors.Is(txErr, errScanning):
+			httpapi.WriteConflict(w, r, "file_scanning", "文件正在安全扫描中", "请等待安全扫描完成后再删除文件。")
 		case errors.Is(txErr, errInUse):
 			httpapi.WriteConflict(w, r, "file_in_use", "文件仍被分享或主页引用", "请先将引用该文件的分享资源或主页卡片移除后再删除。")
 		default:

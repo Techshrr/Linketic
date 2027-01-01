@@ -65,7 +65,7 @@ func (s *Service) HandleCaptchaChallenge(w http.ResponseWriter, r *http.Request)
 	}
 	chal, err := s.Captcha.CreateBuiltinChallenge(r.Context(), scene)
 	if err != nil {
-		if errors.Is(err, captcha.ErrInvalidScene) {
+		if errors.Is(err, captcha.ErrInvalidScene) || errors.Is(err, captcha.ErrInvalidProvider) {
 			httpapi.WriteBadRequest(w, r, err.Error(), nil)
 			return
 		}

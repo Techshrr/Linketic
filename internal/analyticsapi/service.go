@@ -604,7 +604,12 @@ func (s *Service) HandleDownloadExport(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, http.StatusGone, "ticket_expired", "导出文件已过期", "统计导出链接已超过 24 小时有效期，请重新导出。", nil)
 		return
 	}
-	data, err := os.ReadFile(*resultKey)
+	targetPath, ok := resolveExportPathWithinDir(s.ExportDir, *resultKey)
+	if !ok {
+		httpapi.WriteNotFound(w, r)
+		return
+	}
+	data, err := os.ReadFile(targetPath)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
@@ -615,4 +620,85 @@ func (s *Service) HandleDownloadExport(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
+}
+
+func resolveExportPathWithinDir(exportDir, rawPath string) (string, bool) {
+	if strings.TrimSpace(exportDir) == "" || strings.TrimSpace(rawPath) == "" {
+		return "", false
+	}
+	baseDir, err := filepath.Abs(exportDir)
+	if err != nil {
+		return "", false
+	}
+	targetPath, err := filepath.Abs(rawPath)
+	if err != nil {
+		return "", false
+	}
+	rel, err := filepath.Rel(baseDir, targetPath)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	return targetPath, true
+}
+
+// CleanupExpiredExports 清理已过期的统计 CSV 导出文件并清空 jobs.result_key（防止磁盘泄漏）。
+func CleanupExpiredExports(ctx context.Context, pool *pgxpool.Pool, exportDir string, limit int) (int, error) {
+	if pool == nil {
+		return 0, nil
+	}
+	if strings.TrimSpace(exportDir) == "" {
+		exportDir = strings.TrimSpace(os.Getenv("EXPORT_DIR"))
+	}
+	if exportDir == "" {
+		exportDir = filepath.Join(".local", "exports")
+	}
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := pool.Query(ctx, `
+		SELECT id, result_key
+		FROM jobs
+		WHERE kind = 'analytics.export'
+		  AND result_key IS NOT NULL
+		  AND expires_at IS NOT NULL
+		  AND expires_at < now()
+		ORDER BY expires_at ASC
+		LIMIT $1
+	`, limit)
+	if err != nil {
+		return 0, err
+	}
+	type expiredJob struct {
+		id        uuid.UUID
+		resultKey string
+	}
+	var items []expiredJob
+	for rows.Next() {
+		var it expiredJob
+		if err := rows.Scan(&it.id, &it.resultKey); err == nil {
+			items = append(items, it)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+
+	cleaned := 0
+	for _, it := range items {
+		if targetPath, ok := resolveExportPathWithinDir(exportDir, it.resultKey); ok {
+			if err := os.Remove(targetPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+		}
+		if _, err := pool.Exec(ctx, `
+			UPDATE jobs
+			SET result_key = NULL, updated_at = now()
+			WHERE id = $1 AND result_key = $2
+		`, it.id, it.resultKey); err != nil {
+			continue
+		}
+		cleaned++
+	}
+	return cleaned, nil
 }

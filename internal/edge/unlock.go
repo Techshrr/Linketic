@@ -250,7 +250,8 @@ func (s *Service) HandleUnlock(w http.ResponseWriter, r *http.Request) {
 		FROM addresses a
 		JOIN domains d ON d.id = a.domain_id
 		JOIN resources r ON r.id = a.resource_id
-		WHERE d.id = $1 AND r.id = $2 AND a.slug = $3 AND d.region = $4
+		JOIN workspaces w ON w.id = r.workspace_id
+		WHERE d.id = $1 AND r.id = $2 AND a.slug = $3 AND d.region = $4 AND w.state = 'active'
 	`, domID, resID, claims.Slug, s.Config.Region).Scan(
 		&domHost, &domState, &addrStatus, &resState, &resReview, &accessHash,
 		&activeFrom, &expiresAt, &maxClicks, &usedCount, &consumedAt, &policyVer,
@@ -450,7 +451,8 @@ func (s *Service) HandleClaim(w http.ResponseWriter, r *http.Request) {
 			FROM addresses a
 			JOIN domains d ON d.id = a.domain_id
 			JOIN resources r ON r.id = a.resource_id
-			WHERE d.id = $1 AND r.id = $2 AND a.slug = $3 AND d.region = $4
+			JOIN workspaces w ON w.id = r.workspace_id
+			WHERE d.id = $1 AND r.id = $2 AND a.slug = $3 AND d.region = $4 AND w.state = 'active'
 		`, domID, resID, claims.Slug, s.Config.Region).Scan(
 			&domHost, &domState, &addrStatus, &resKind, &resState, &resReview, &targetURL, &routingRaw,
 			&activeFrom, &expiresAt, &maxClicks, &usedCount, &consumedAt, &hasPassword, &policyVer,

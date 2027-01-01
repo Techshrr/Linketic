@@ -20,13 +20,14 @@ import (
 
 // WorkspaceDTO 对应 contracts/openapi.yaml Workspace。
 type WorkspaceDTO struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Slug   string `json:"slug"`
-	Role   string `json:"role"`
-	Region string `json:"region"`
-	Tier   string `json:"tier"`
-	State  string `json:"state"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Slug       string `json:"slug"`
+	Role       string `json:"role"`
+	Region     string `json:"region"`
+	Tier       string `json:"tier"`
+	State      string `json:"state"`
+	IsPersonal bool   `json:"is_personal"`
 }
 
 // DomainDTO 对应 contracts/openapi.yaml Domain（M1 最小字段集）。
@@ -75,7 +76,7 @@ func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := s.Pool.Query(r.Context(), `
-		SELECT w.id, w.name, w.slug, m.role, w.region, p.tier, w.state
+		SELECT w.id, w.name, w.slug, m.role, w.region, p.tier, w.state, (w.personal_for IS NOT NULL)
 		FROM members m
 		JOIN workspaces w ON w.id = m.workspace_id
 		JOIN plan_versions p ON p.id = w.plan_id
@@ -93,7 +94,7 @@ func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var dto WorkspaceDTO
 		var id uuid.UUID
-		if err := rows.Scan(&id, &dto.Name, &dto.Slug, &dto.Role, &dto.Region, &dto.Tier, &dto.State); err != nil {
+		if err := rows.Scan(&id, &dto.Name, &dto.Slug, &dto.Role, &dto.Region, &dto.Tier, &dto.State, &dto.IsPersonal); err != nil {
 			httpapi.WriteInternal(w, r)
 			return
 		}
@@ -117,13 +118,14 @@ func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) {
 				return err
 			}); ensErr == nil && wsID != uuid.Nil {
 				items = append(items, WorkspaceDTO{
-					ID:     wsID.String(),
-					Name:   "个人空间",
-					Slug:   wsSlug,
-					Role:   "owner",
-					Region: s.Region,
-					Tier:   "free",
-					State:  "active",
+					ID:         wsID.String(),
+					Name:       "个人空间",
+					Slug:       wsSlug,
+					Role:       "owner",
+					Region:     s.Region,
+					Tier:       "free",
+					State:      "active",
+					IsPersonal: true,
 				})
 			}
 		}
@@ -150,12 +152,12 @@ func (s *Service) HandleGet(w http.ResponseWriter, r *http.Request) {
 	var dto WorkspaceDTO
 	var id uuid.UUID
 	err = s.Pool.QueryRow(r.Context(), `
-		SELECT w.id, w.name, w.slug, m.role, w.region, p.tier, w.state
+		SELECT w.id, w.name, w.slug, m.role, w.region, p.tier, w.state, (w.personal_for IS NOT NULL)
 		FROM members m
 		JOIN workspaces w ON w.id = m.workspace_id
 		JOIN plan_versions p ON p.id = w.plan_id
 		WHERE m.workspace_id = $1 AND m.user_id = $2 AND w.region = $3
-	`, wid, principal.UserID, s.Region).Scan(&id, &dto.Name, &dto.Slug, &dto.Role, &dto.Region, &dto.Tier, &dto.State)
+	`, wid, principal.UserID, s.Region).Scan(&id, &dto.Name, &dto.Slug, &dto.Role, &dto.Region, &dto.Tier, &dto.State, &dto.IsPersonal)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			httpapi.WriteNotFound(w, r)

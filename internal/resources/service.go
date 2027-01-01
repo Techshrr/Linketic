@@ -83,16 +83,274 @@ type CreateURLInput struct {
 
 // PatchResourceInput 对应 PatchResource 请求体（三态 OptionalNullable 区分省略/null/值）。
 type PatchResourceInput struct {
-	Title        jsonx.OptionalNullable[string]          `json:"title"`
-	Status       jsonx.OptionalNullable[string]          `json:"status"`
-	TargetURL    jsonx.OptionalNullable[string]          `json:"target_url"`
-	Password     jsonx.OptionalNullable[string]          `json:"password"`
-	ActiveFrom   jsonx.OptionalNullable[string]          `json:"active_from"`
-	ExpiresAt    jsonx.OptionalNullable[string]          `json:"expires_at"`
-	MaxClicks    jsonx.OptionalNullable[int64]           `json:"max_clicks"`
-	FolderID     jsonx.OptionalNullable[string]          `json:"folder_id"`
-	Tags         jsonx.OptionalNullable[[]string]        `json:"tags"`
-	RoutingRules jsonx.OptionalNullable[json.RawMessage] `json:"routing_rules"`
+	Title          jsonx.OptionalNullable[string]          `json:"title"`
+	Status         jsonx.OptionalNullable[string]          `json:"status"`
+	TargetURL      jsonx.OptionalNullable[string]          `json:"target_url"`
+	Password       jsonx.OptionalNullable[string]          `json:"password"`
+	ActiveFrom     jsonx.OptionalNullable[string]          `json:"active_from"`
+	ExpiresAt      jsonx.OptionalNullable[string]          `json:"expires_at"`
+	MaxClicks      jsonx.OptionalNullable[int64]           `json:"max_clicks"`
+	FolderID       jsonx.OptionalNullable[string]          `json:"folder_id"`
+	Tags           jsonx.OptionalNullable[[]string]        `json:"tags"`
+	RoutingRules   jsonx.OptionalNullable[json.RawMessage] `json:"routing_rules"`
+	FileMeta       jsonx.OptionalNullable[FileMetaInput]   `json:"file_meta"`
+	ContentPayload jsonx.OptionalNullable[json.RawMessage] `json:"content_payload"`
+}
+
+// RoutingRulesPayload 严格白名单解析 resources.routing（对齐 OpenAPI Routing）。
+type RoutingRulesPayload struct {
+	HTTPStatus            *int              `json:"http_status,omitempty"`
+	ExpirationFallbackURL *string           `json:"expiration_fallback_url,omitempty"`
+	SocialOG              *RoutingSocialOG  `json:"social_og,omitempty"`
+	UTM                   *UTMFields        `json:"utm,omitempty"`
+	PassthroughKeys       []string          `json:"passthrough_keys,omitempty"`
+	MobileDeepLinks       *RoutingDevices   `json:"mobile_deep_links,omitempty"`
+	GeoTargets            []RoutingGeo      `json:"geo_targets,omitempty"`
+	ABTesting             *RoutingABTesting `json:"ab_testing,omitempty"`
+}
+
+// RoutingSocialOG 严格白名单解析 social_og，approved 字段始终被服务端强制清空/置 false。
+type RoutingSocialOG struct {
+	Title       string  `json:"title"`
+	Description *string `json:"description,omitempty"`
+	ImageURL    *string `json:"image_url,omitempty"`
+	Approved    bool    `json:"approved,omitempty"`
+}
+
+// RoutingDevices 对应 Devices。
+type RoutingDevices struct {
+	IOS     *string `json:"ios,omitempty"`
+	Android *string `json:"android,omitempty"`
+	Desktop *string `json:"desktop,omitempty"`
+}
+
+// RoutingGeo 对应 Geo。
+type RoutingGeo struct {
+	Countries []string `json:"countries"`
+	Regions   []string `json:"regions,omitempty"`
+	URL       string   `json:"url"`
+}
+
+// RoutingVariant 对应 Variant。
+type RoutingVariant struct {
+	Key    string `json:"key"`
+	Weight int    `json:"weight"`
+	URL    string `json:"url"`
+}
+
+// RoutingABTesting 对应 AB。
+type RoutingABTesting struct {
+	Enabled      bool             `json:"enabled"`
+	Variants     []RoutingVariant `json:"variants,omitempty"`
+	StickyCookie *bool            `json:"sticky_cookie,omitempty"`
+}
+
+// validateAndNormalizeRouting 使用严格白名单解析 routing_rules，返回规范化 JSON 及所有目标 URL 集合。
+func validateAndNormalizeRouting(raw json.RawMessage, blockedHosts []string) (json.RawMessage, []string, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" || trimmed == "{}" {
+		return json.RawMessage(`{}`), nil, nil
+	}
+	var cfg RoutingRulesPayload
+	if err := jsonx.DecodeStrictBytes(raw, &cfg); err != nil {
+		return nil, nil, errors.New("routing_rules 格式无效或包含未允许字段：" + err.Error())
+	}
+	if cfg.HTTPStatus != nil && *cfg.HTTPStatus != http.StatusFound && *cfg.HTTPStatus != http.StatusTemporaryRedirect {
+		return nil, nil, errors.New("routing_rules.http_status 仅支持 302 或 307")
+	}
+	var targetURLs []string
+	if cfg.ExpirationFallbackURL != nil {
+		v := strings.TrimSpace(*cfg.ExpirationFallbackURL)
+		if v == "" {
+			cfg.ExpirationFallbackURL = nil
+		} else {
+			norm, err := ValidateTargetURL(v, blockedHosts)
+			if err != nil {
+				return nil, nil, errors.New("expiration_fallback_url 无效：" + err.Error())
+			}
+			if !strings.HasPrefix(strings.ToLower(norm), "https://") {
+				return nil, nil, errors.New("expiration_fallback_url 必须使用 https:// 协议")
+			}
+			cfg.ExpirationFallbackURL = &norm
+			targetURLs = append(targetURLs, norm)
+		}
+	}
+	if cfg.SocialOG != nil {
+		title := strings.TrimSpace(cfg.SocialOG.Title)
+		if title == "" || len([]rune(title)) > 120 {
+			return nil, nil, errors.New("social_og.title 需在 1–120 个字符之间")
+		}
+		cfg.SocialOG.Title = title
+		if cfg.SocialOG.Description != nil {
+			d := strings.TrimSpace(*cfg.SocialOG.Description)
+			if len([]rune(d)) > 300 {
+				return nil, nil, errors.New("social_og.description 不能超过 300 个字符")
+			}
+			if d == "" {
+				cfg.SocialOG.Description = nil
+			} else {
+				cfg.SocialOG.Description = &d
+			}
+		}
+		if cfg.SocialOG.ImageURL != nil {
+			img := strings.TrimSpace(*cfg.SocialOG.ImageURL)
+			if img == "" {
+				cfg.SocialOG.ImageURL = nil
+			} else {
+				norm, err := ValidateTargetURL(img, blockedHosts)
+				if err != nil {
+					return nil, nil, errors.New("social_og.image_url 无效：" + err.Error())
+				}
+				if !strings.HasPrefix(strings.ToLower(norm), "https://") {
+					return nil, nil, errors.New("social_og.image_url 必须使用 https:// 协议")
+				}
+				cfg.SocialOG.ImageURL = &norm
+			}
+		}
+		// 强制清空用户提交的 approved 标记，杜绝绕过审核伪造已通过 OG 预览
+		cfg.SocialOG.Approved = false
+	}
+	if cfg.UTM != nil {
+		cleanUTM, err := validateUTMFields(*cfg.UTM)
+		if err != nil {
+			return nil, nil, errors.New("routing_rules.utm 无效：" + err.Error())
+		}
+		cfg.UTM = &cleanUTM
+	}
+	if len(cfg.PassthroughKeys) > 100 {
+		return nil, nil, errors.New("passthrough_keys 数量不能超过 100")
+	}
+	for i, k := range cfg.PassthroughKeys {
+		kk := strings.TrimSpace(k)
+		if kk == "" || len([]rune(kk)) > 48 {
+			return nil, nil, errors.New("passthrough_keys 单项需在 1–48 个字符之间")
+		}
+		cfg.PassthroughKeys[i] = kk
+	}
+	if cfg.MobileDeepLinks != nil {
+		hasOne := false
+		checkDev := func(name string, p *string) (*string, error) {
+			if p == nil || strings.TrimSpace(*p) == "" {
+				return nil, nil
+			}
+			norm, err := ValidateTargetURL(*p, blockedHosts)
+			if err != nil {
+				return nil, errors.New("mobile_deep_links." + name + " 无效：" + err.Error())
+			}
+			if !strings.HasPrefix(strings.ToLower(norm), "https://") {
+				return nil, errors.New("mobile_deep_links." + name + " 必须使用 https:// 协议")
+			}
+			hasOne = true
+			targetURLs = append(targetURLs, norm)
+			return &norm, nil
+		}
+		var err error
+		if cfg.MobileDeepLinks.IOS, err = checkDev("ios", cfg.MobileDeepLinks.IOS); err != nil {
+			return nil, nil, err
+		}
+		if cfg.MobileDeepLinks.Android, err = checkDev("android", cfg.MobileDeepLinks.Android); err != nil {
+			return nil, nil, err
+		}
+		if cfg.MobileDeepLinks.Desktop, err = checkDev("desktop", cfg.MobileDeepLinks.Desktop); err != nil {
+			return nil, nil, err
+		}
+		if !hasOne {
+			return nil, nil, errors.New("mobile_deep_links 至少需配置一个平台链接")
+		}
+	}
+	if len(cfg.GeoTargets) > 50 {
+		return nil, nil, errors.New("geo_targets 数量不能超过 50")
+	}
+	for i := range cfg.GeoTargets {
+		if len(cfg.GeoTargets[i].Countries) == 0 || len(cfg.GeoTargets[i].Countries) > 100 {
+			return nil, nil, errors.New("geo_targets.countries 需包含 1–100 个国家代码")
+		}
+		for _, cc := range cfg.GeoTargets[i].Countries {
+			if len(cc) != 2 || cc[0] < 'A' || cc[0] > 'Z' || cc[1] < 'A' || cc[1] > 'Z' {
+				return nil, nil, errors.New("geo_targets.countries 需使用 2 位大写 ISO 国家代码")
+			}
+		}
+		norm, err := ValidateTargetURL(cfg.GeoTargets[i].URL, blockedHosts)
+		if err != nil {
+			return nil, nil, errors.New("geo_targets.url 无效：" + err.Error())
+		}
+		cfg.GeoTargets[i].URL = norm
+		targetURLs = append(targetURLs, norm)
+	}
+	if cfg.ABTesting != nil && cfg.ABTesting.Enabled {
+		if len(cfg.ABTesting.Variants) < 2 || len(cfg.ABTesting.Variants) > 5 {
+			return nil, nil, errors.New("ab_testing 开启时需配置 2–5 个变体")
+		}
+		for i := range cfg.ABTesting.Variants {
+			v := &cfg.ABTesting.Variants[i]
+			v.Key = strings.TrimSpace(v.Key)
+			if v.Key == "" || len([]rune(v.Key)) > 16 || v.Weight < 1 || v.Weight > 100 {
+				return nil, nil, errors.New("ab_testing 变体 key 或 weight 无效")
+			}
+			norm, err := ValidateTargetURL(v.URL, blockedHosts)
+			if err != nil {
+				return nil, nil, errors.New("ab_testing 变体 URL 无效：" + err.Error())
+			}
+			v.URL = norm
+			targetURLs = append(targetURLs, norm)
+		}
+	}
+	outBytes, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return outBytes, targetURLs, nil
+}
+
+func extractRoutingTargetURLs(raw json.RawMessage) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	var cfg RoutingRulesPayload
+	if json.Unmarshal(raw, &cfg) != nil {
+		return nil
+	}
+	var out []string
+	if cfg.ExpirationFallbackURL != nil && strings.TrimSpace(*cfg.ExpirationFallbackURL) != "" {
+		out = append(out, strings.TrimSpace(*cfg.ExpirationFallbackURL))
+	}
+	if cfg.MobileDeepLinks != nil {
+		for _, p := range []*string{cfg.MobileDeepLinks.IOS, cfg.MobileDeepLinks.Android, cfg.MobileDeepLinks.Desktop} {
+			if p != nil && strings.TrimSpace(*p) != "" {
+				out = append(out, strings.TrimSpace(*p))
+			}
+		}
+	}
+	for _, g := range cfg.GeoTargets {
+		if strings.TrimSpace(g.URL) != "" {
+			out = append(out, strings.TrimSpace(g.URL))
+		}
+	}
+	if cfg.ABTesting != nil {
+		for _, v := range cfg.ABTesting.Variants {
+			if strings.TrimSpace(v.URL) != "" {
+				out = append(out, strings.TrimSpace(v.URL))
+			}
+		}
+	}
+	return out
+}
+
+func stringSlicesEqualSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	m := make(map[string]int, len(a))
+	for _, s := range a {
+		m[s]++
+	}
+	for _, s := range b {
+		m[s]--
+		if m[s] < 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // Service 提供资源库列表、创建（url/file/text）、详情与 PATCH 更新能力。
@@ -188,6 +446,7 @@ func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) {
 	kindFilter := resolveListKindFilter(r.URL.Query())
 	statusFilter := strings.TrimSpace(r.URL.Query().Get("status"))
 	tagIDFilter := strings.TrimSpace(r.URL.Query().Get("tag_id"))
+	tagNameFilter := strings.TrimSpace(r.URL.Query().Get("tag"))
 	folderIDFilter := strings.TrimSpace(r.URL.Query().Get("folder_id"))
 	domainIDFilter := strings.TrimSpace(r.URL.Query().Get("domain_id"))
 	deletedMode := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("deleted")), "true")
@@ -218,6 +477,11 @@ func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) {
 			args = append(args, tid)
 			argIdx++
 		}
+	}
+	if tagNameFilter != "" {
+		clauses = append(clauses, fmt.Sprintf("EXISTS(SELECT 1 FROM resource_tags rt JOIN tags t ON t.id = rt.tag_id AND t.workspace_id = rt.workspace_id WHERE rt.workspace_id = r.workspace_id AND rt.resource_id = r.id AND t.name = $%d)", argIdx))
+		args = append(args, tagNameFilter)
+		argIdx++
 	}
 	if folderIDFilter != "" {
 		if fid, err := uuid.Parse(folderIDFilter); err == nil {
@@ -490,11 +754,25 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) {
 			httpapi.WriteBadRequest(w, r, "文件夹编号无效。", map[string]string{"folder_id": "编号无效"})
 			return
 		}
+		okFolder, fErr := s.verifyFolderInWorkspace(r.Context(), wid, fid)
+		if fErr != nil {
+			httpapi.WriteInternal(w, r)
+			return
+		}
+		if !okFolder {
+			httpapi.WriteBadRequest(w, r, "所选文件夹不存在或不属于当前工作空间。", map[string]string{"folder_id": "文件夹无效"})
+			return
+		}
 		folderID = &fid
 	}
 	routingBytes := json.RawMessage(`{}`)
 	if len(input.RoutingRules) > 0 {
-		routingBytes = input.RoutingRules
+		validated, _, err := validateAndNormalizeRouting(input.RoutingRules, s.BlockedHosts)
+		if err != nil {
+			httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"routing_rules": err.Error()})
+			return
+		}
+		routingBytes = validated
 	}
 
 	periodKey := time.Now().UTC().Format("2006-01")
@@ -806,7 +1084,8 @@ func (s *Service) HandlePatch(w http.ResponseWriter, r *http.Request) {
 	}
 	if !input.Title.Set && !input.Status.Set && !input.TargetURL.Set &&
 		!input.Password.Set && !input.ActiveFrom.Set && !input.ExpiresAt.Set &&
-		!input.MaxClicks.Set && !input.FolderID.Set && !input.Tags.Set && !input.RoutingRules.Set {
+		!input.MaxClicks.Set && !input.FolderID.Set && !input.Tags.Set && !input.RoutingRules.Set &&
+		!input.FileMeta.Set && !input.ContentPayload.Set {
 		httpapi.WriteBadRequest(w, r, "请至少提供一个待更新字段。", nil)
 		return
 	}
@@ -835,18 +1114,19 @@ func (s *Service) HandlePatch(w http.ResponseWriter, r *http.Request) {
 		var createdBy uuid.UUID
 		var kind, title, curState, curReview string
 		var curTarget, curAccessHash *string
-		var curRouting json.RawMessage
+		var curRouting, curPayload json.RawMessage
+		var curBurn bool
 		var curFolderID *uuid.UUID
 		var curActiveFrom, curExpiresAt *time.Time
 		var curMaxClicks *int64
 		var curVersion, curPolicyVer int64
 
 		err := pgtx.QueryRow(r.Context(), `
-			SELECT created_by, kind, title, target_url, routing, access_hash, folder_id, active_from, expires_at, max_clicks,
+			SELECT created_by, kind, title, target_url, routing, payload, burn, access_hash, folder_id, active_from, expires_at, max_clicks,
 			       state, review, version, policy_version
 			FROM resources
 			WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NULL
-		`, resID, wid).Scan(&createdBy, &kind, &title, &curTarget, &curRouting, &curAccessHash, &curFolderID, &curActiveFrom, &curExpiresAt, &curMaxClicks,
+		`, resID, wid).Scan(&createdBy, &kind, &title, &curTarget, &curRouting, &curPayload, &curBurn, &curAccessHash, &curFolderID, &curActiveFrom, &curExpiresAt, &curMaxClicks,
 			&curState, &curReview, &curVersion, &curPolicyVer)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -969,20 +1249,123 @@ func (s *Service) HandlePatch(w http.ResponseWriter, r *http.Request) {
 					badMsg = "文件夹编号无效。"
 					return errBadTransition
 				}
+				var folderOK bool
+				if err := pgtx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM folders WHERE id = $1 AND workspace_id = $2)`, fid, wid).Scan(&folderOK); err != nil {
+					return err
+				}
+				if !folderOK {
+					badMsg = "所选文件夹不存在或不属于当前工作空间。"
+					return errBadTransition
+				}
 				newFolderID = &fid
 			}
 		}
 
 		newRouting := curRouting
+		routingTargetsChanged := false
 		if input.RoutingRules.Set {
 			if input.RoutingRules.Null || len(input.RoutingRules.Value) == 0 {
 				newRouting = json.RawMessage(`{}`)
 			} else {
-				newRouting = input.RoutingRules.Value
+				validated, newTargets, err := validateAndNormalizeRouting(input.RoutingRules.Value, s.BlockedHosts)
+				if err != nil {
+					badMsg = err.Error()
+					return errBadTransition
+				}
+				oldTargets := extractRoutingTargetURLs(curRouting)
+				if !stringSlicesEqualSet(oldTargets, newTargets) {
+					routingTargetsChanged = true
+				}
+				newRouting = validated
 			}
 		}
 		if len(newRouting) == 0 {
 			newRouting = json.RawMessage(`{}`)
+		}
+
+		newPayload := curPayload
+		if input.FileMeta.Set {
+			if kind != "file" || input.FileMeta.Null {
+				badMsg = "仅文件分享资源支持修改 file_meta。"
+				return errBadTransition
+			}
+			fm := input.FileMeta.Value
+			if fm.Disposition != "inline" && fm.Disposition != "attachment" {
+				badMsg = "file_meta.disposition 仅支持 inline 或 attachment。"
+				return errBadTransition
+			}
+			pm := map[string]any{"disposition": fm.Disposition}
+			if fm.DownloadFilename != nil && strings.TrimSpace(*fm.DownloadFilename) != "" {
+				pm["download_filename"] = strings.TrimSpace(*fm.DownloadFilename)
+			}
+			b, err := json.Marshal(pm)
+			if err != nil {
+				return err
+			}
+			newPayload = b
+		}
+		if input.ContentPayload.Set {
+			if kind != "text" || input.ContentPayload.Null {
+				badMsg = "仅可编辑的文本资源支持修改 content_payload。"
+				return errBadTransition
+			}
+			if curBurn {
+				badMsg = "阅后即焚文本不允许编辑正文。"
+				return errBadTransition
+			}
+			var existingMeta map[string]any
+			_ = json.Unmarshal(curPayload, &existingMeta)
+			if ed, _ := existingMeta["editable"].(bool); !ed {
+				badMsg = "该文本资源未开启可编辑模式，无法修改正文。"
+				return errBadTransition
+			}
+			var tp TextPayloadInput
+			if err := jsonx.DecodeStrictBytes(input.ContentPayload.Value, &tp); err != nil {
+				badMsg = "文本正文参数无效：" + err.Error()
+				return errBadTransition
+			}
+			if tp.Burn {
+				badMsg = "已创建的普通文本不能切换为阅后即焚。"
+				return errBadTransition
+			}
+			switch tp.Format {
+			case "plain", "markdown", "code", "json":
+			default:
+				badMsg = "文本格式仅支持 plain、markdown、code 或 json。"
+				return errBadTransition
+			}
+			if len(tp.Content) == 0 || len([]rune(tp.Content)) > MaxTextRunes || len(tp.Content) > MaxTextBytes {
+				badMsg = "文本正文不能为空，且不超过 100,000 字符或 400 KiB。"
+				return errBadTransition
+			}
+			if tp.Format == "json" && !json.Valid([]byte(tp.Content)) {
+				badMsg = "JSON 语法无效，请修正后重试。"
+				return errBadTransition
+			}
+			if s.Cipher == nil {
+				return errors.New("cipher_unavailable")
+			}
+			aad := []byte("text:" + wid.String() + ":" + resID.String())
+			sealed, err := s.Cipher.Encrypt([]byte(tp.Content), aad)
+			if err != nil {
+				return err
+			}
+			lang := ""
+			if tp.Language != nil {
+				lang = strings.TrimSpace(*tp.Language)
+			}
+			b, err := json.Marshal(map[string]any{
+				"format":     tp.Format,
+				"language":   lang,
+				"editable":   tp.Editable,
+				"burn":       false,
+				"consumed":   false,
+				"cipher_b64": base64.StdEncoding.EncodeToString(sealed),
+			})
+			if err != nil {
+				return err
+			}
+			newPayload = b
 		}
 
 		newState := curState
@@ -1013,8 +1396,9 @@ func (s *Service) HandlePatch(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		// 修改目标网址后立即停发并重新送审（docs/09-links.md）
-		if targetChanged {
+		// 修改目标网址或路由/到期兜底目标 URL 后立即停发并重新送审（docs/09-links.md）
+		needsRescan := targetChanged || routingTargetsChanged
+		if needsRescan {
 			newState = "draft"
 			newReview = "pending"
 		}
@@ -1028,18 +1412,19 @@ func (s *Service) HandlePatch(w http.ResponseWriter, r *http.Request) {
 			SET title = $3,
 			    target_url = $4,
 			    routing = $5,
-			    access_hash = $6,
-			    folder_id = $7,
-			    active_from = $8,
-			    expires_at = $9,
-			    max_clicks = $10,
-			    state = $11,
-			    review = $12,
-			    version = $13,
-			    policy_version = $14,
+			    payload = $6,
+			    access_hash = $7,
+			    folder_id = $8,
+			    active_from = $9,
+			    expires_at = $10,
+			    max_clicks = $11,
+			    state = $12,
+			    review = $13,
+			    version = $14,
+			    policy_version = $15,
 			    updated_at = now()
 			WHERE id = $1 AND workspace_id = $2
-		`, resID, wid, newTitle, newTarget, newRouting, newAccessHash, newFolderID, newActiveFrom, newExpiresAt, newMaxClicks,
+		`, resID, wid, newTitle, newTarget, newRouting, newPayload, newAccessHash, newFolderID, newActiveFrom, newExpiresAt, newMaxClicks,
 			newState, newReview, newVersion, newPolicyVer); err != nil {
 			return err
 		}
@@ -1074,21 +1459,41 @@ func (s *Service) HandlePatch(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 
-		if targetChanged && newTarget != nil {
-			if _, err := outbox.Enqueue(r.Context(), pgtx, outbox.Event{
-				WorkspaceID: &wid,
-				Topic:       "resource.scan",
-				BusinessKey: fmt.Sprintf("%s:v%d", resID.String(), newVersion),
-				Payload: map[string]any{
-					"resource_id":  resID.String(),
-					"workspace_id": wid.String(),
-					"version":      newVersion,
-					"target_url":   *newTarget,
-					"created_by":   createdBy.String(),
-					"rescan":       true,
-				},
-			}); err != nil {
-				return err
+		if needsRescan {
+			scanTarget := ""
+			if targetChanged && newTarget != nil {
+				scanTarget = *newTarget
+			} else if routingTargetsChanged {
+				oldSet := make(map[string]struct{})
+				for _, u := range extractRoutingTargetURLs(curRouting) {
+					oldSet[u] = struct{}{}
+				}
+				for _, u := range extractRoutingTargetURLs(newRouting) {
+					if _, exists := oldSet[u]; !exists {
+						scanTarget = u
+						break
+					}
+				}
+				if scanTarget == "" && newTarget != nil {
+					scanTarget = *newTarget
+				}
+			}
+			if scanTarget != "" {
+				if _, err := outbox.Enqueue(r.Context(), pgtx, outbox.Event{
+					WorkspaceID: &wid,
+					Topic:       "resource.scan",
+					BusinessKey: fmt.Sprintf("%s:v%d", resID.String(), newVersion),
+					Payload: map[string]any{
+						"resource_id":  resID.String(),
+						"workspace_id": wid.String(),
+						"version":      newVersion,
+						"target_url":   scanTarget,
+						"created_by":   createdBy.String(),
+						"rescan":       true,
+					},
+				}); err != nil {
+					return err
+				}
 			}
 		}
 

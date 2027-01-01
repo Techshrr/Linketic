@@ -111,6 +111,13 @@ func (s *Service) CreateBuiltinChallenge(ctx context.Context, scene string) (Cha
 	if !validScenes[scene] {
 		return ChallengeResponse{}, ErrInvalidScene
 	}
+	st, err := s.LoadSettings(ctx)
+	if err != nil {
+		return ChallengeResponse{}, err
+	}
+	if st.ActiveProvider != ProviderBuiltin {
+		return ChallengeResponse{}, ErrInvalidProvider
+	}
 	code, err := randomCaptchaCode(4)
 	if err != nil {
 		return ChallengeResponse{}, err

@@ -4082,6 +4082,53 @@ export interface components {
             region: "global" | "cn";
             tier: string;
             state: string;
+            is_personal: boolean;
+        };
+        MailUnsubscribeInput: {
+            token?: string;
+            /** @enum {string} */
+            scope?: "category" | "all_optional";
+        };
+        MailUnsubscribeFormInput: {
+            token?: string;
+            /** @enum {string} */
+            scope?: "category" | "all_optional";
+            "List-Unsubscribe"?: string;
+        };
+        MailUnsubscribeResponse: {
+            ok: boolean;
+            category: string;
+            /** @enum {string} */
+            scope: "category" | "all_optional";
+            message: string;
+        };
+        TopupCreditInput: {
+            /** @enum {string} */
+            currency: "CNY" | "USD";
+            amount_minor: number;
+            /** @enum {string} */
+            method: "alipay" | "wechat_pay" | "card";
+            /** Format: uuid */
+            workspace_id?: string;
+        };
+        TopupCreditResponse: {
+            /** Format: uuid */
+            invoice_id: string;
+            invoice_no: string;
+            /** Format: uuid */
+            workspace_id: string;
+            workspace_slug: string;
+            url?: string;
+            action_type?: string;
+            qr_code_url?: string;
+            session_ref?: string;
+            provider?: string;
+            amount_minor: number;
+            payable_minor: number;
+            credit_applied_minor: number;
+            paid_by_credit: boolean;
+            /** @enum {string} */
+            currency: "CNY" | "USD";
         };
         Member: {
             /** Format: uuid */
@@ -5565,7 +5612,12 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["MailUnsubscribeInput"];
+                "application/x-www-form-urlencoded": components["schemas"]["MailUnsubscribeFormInput"];
+            };
+        };
         responses: {
             /** @description 退订成功 */
             200: {
@@ -5573,9 +5625,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["MailUnsubscribeResponse"];
                 };
             };
         };
@@ -12889,9 +12939,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["TopupCreditInput"];
             };
         };
         responses: {
@@ -12901,9 +12949,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["TopupCreditResponse"];
                 };
             };
         };
