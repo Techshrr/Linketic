@@ -1,5 +1,30 @@
 {
   "schema_version": 1,
-  "status": "idle",
-  "version": null
+  "status": "candidate",
+  "version": "v1.6.5",
+  "channel": "正式版",
+  "prerelease": false,
+  "date": null,
+  "published_at": null,
+  "title": "移除默认容器性能硬锁、修复 Go 数据库连接池隐式 4 连接上限、PostgreSQL 开机全硬件自适应并新增只读资源诊断命令",
+  "summary": "彻底移除 v1.6.4 引入的 Docker 默认 mem_limit、Go/MinIO GOMEMLIMIT 与并发上限、Redis --maxmemory 与 ClickHouse 默认字节硬限，确保任意规格与非对称 CPU/内存服务器开机即可释放最大物理性能；修复 Go pgxpool 默认锁死 4 条连接问题，为 PostgreSQL 内置容器新增开机原地硬件自适配（无 64G 封顶），并新增 docker-ctl.sh resources 只读诊断命令。PostgreSQL Schema 维持 v15，零新增依赖，强烈建议 v1.6.4 站长平滑升级。",
+  "changes": [
+    {
+      "type": "修复",
+      "text": "修复 internal/platform/db 中 pgxpool.ParseConfig 默认把 MaxConns 置为 max(4, NumCPU) 导致小核服务器被隐式锁死 4 条连接的问题（原 MaxConns == 0 分支为死代码），改为按核数弹性放开至 clamp(NumCPU×8, 32, 256)，完整保留 DSN 显式 pool_max_conns 并支持 POSTGRES_POOL_MAX_CONNS 覆写校验。"
+    },
+    {
+      "type": "优化",
+      "text": "移除 Docker 编排在 v1.6.4 引入的全部默认性能硬锁：11 个服务默认 mem_limit 改为 0（无硬上限，弹性共享宿主机内存与 Page Cache）；Go 服务与 MinIO 默认取消 GOMEMLIMIT 与并发上限（entrypoint 自动 unset 空 GOMEMLIMIT）；Redis 默认取消 --maxmemory（保留 appendonly 与 noeviction）；ClickHouse 默认仅关闭 6 张内核调试大表，保留原生满血默认并兼容显式低并发覆写与 merge_tree 池阈值保护。"
+    },
+    {
+      "type": "优化",
+      "text": "PostgreSQL 内置容器新增开机原地硬件自适配（读取 cgroup 与 /proc/meminfo 真实可用内存和核数，零分档、零 64G 封顶，并默认提供 shm_size=256m），按硬件比例连续计算 shared_buffers、effective_cache_size、work_mem、maintenance_work_mem、max_connections 与并行查询参数；所有覆写变量保留最高优先级与严格注入/冲突校验。"
+    },
+    {
+      "type": "新增",
+      "text": "docker-ctl.sh 新增纯只读 resources 诊断子命令，展示宿主机真实核数与内存、白名单资源覆写项（或默认无锁自适应状态）、仅本项目运行中容器实时资源占用以及只读事务查询出的内置 PostgreSQL 生效参数，严禁回显任何密钥或无关容器。"
+    }
+  ],
+  "source_ref": "/changelog/#v1.6.5"
 }

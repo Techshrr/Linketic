@@ -2101,6 +2101,7 @@ Linketic Docker 运维工具 (docker-ctl.sh)
   stop                  停止服务（保留全部数据卷）
   restart [服务名]      重启全部或指定服务
   status                查看服务运行状态与健康检查
+  resources             只读诊断宿主机硬件规格、当前容器实时占用、生效的 PG 参数与资源覆写项（不回显密钥）
   logs [服务名]         查看最近 100 行日志（自动脱敏常见 DSN/密码片段）
   version               查看当前运行镜像的版本信息
   admin-init            交互式创建首位超级管理员账户（无默认密码，二次拒绝）
@@ -2441,6 +2442,82 @@ cmd_status() {
   check_env
   resolve_gateway_mode "status"
   dc ps -a
+}
+
+cmd_resources() {
+  check_env
+  resolve_gateway_mode "status"
+
+  local info_raw host_cpus host_mem_bytes host_mem_gib host_mem_mib
+  info_raw="$(docker info --format '{{.NCPU}}|{{.MemTotal}}' 2>/dev/null || true)"
+  host_cpus="${info_raw%%|*}"
+  host_mem_bytes="${info_raw#*|}"
+  if [[ "${host_cpus}" =~ ^[0-9]+$ && "${host_mem_bytes}" =~ ^[0-9]+$ && "${host_mem_bytes}" -gt 0 ]]; then
+    host_mem_mib=$((host_mem_bytes / 1048576))
+    host_mem_gib="$(awk -v b="${host_mem_bytes}" 'BEGIN { printf "%.2f", b / 1073741824 }')"
+    info "宿主机 Docker 真实硬件规格：${host_cpus} 核 / ${host_mem_gib} GiB (${host_mem_mib} MiB)"
+  else
+    info "宿主机 Docker 真实硬件规格：暂不可读"
+  fi
+
+  local -a override_keys=(
+    POSTGRES_MEM_LIMIT POSTGRES_SHM_SIZE
+    POSTGRES_SHARED_BUFFERS POSTGRES_WORK_MEM POSTGRES_MAINTENANCE_WORK_MEM
+    POSTGRES_EFFECTIVE_CACHE_SIZE POSTGRES_MAX_CONNECTIONS
+    POSTGRES_MAX_WORKER_PROCESSES POSTGRES_MAX_PARALLEL_WORKERS
+    POSTGRES_MAX_PARALLEL_WORKERS_PER_GATHER POSTGRES_POOL_MAX_CONNS
+    REDIS_MEM_LIMIT REDIS_MAXMEMORY
+    CLICKHOUSE_MEM_LIMIT CLICKHOUSE_MAX_SERVER_MEMORY_USAGE
+    CLICKHOUSE_MAX_SERVER_MEMORY_USAGE_TO_RAM_RATIO
+    CLICKHOUSE_MARK_CACHE_SIZE CLICKHOUSE_UNCOMPRESSED_CACHE_SIZE
+    CLICKHOUSE_MAX_CONCURRENT_QUERIES CLICKHOUSE_BACKGROUND_POOL_SIZE
+    MINIO_MEM_LIMIT MINIO_GOMEMLIMIT MINIO_API_REQUESTS_MAX INIT_MEM_LIMIT
+    CORE_API_MEM_LIMIT CORE_API_GOMEMLIMIT
+    EDGE_ROUTER_MEM_LIMIT EDGE_ROUTER_GOMEMLIMIT
+    WORKER_MEM_LIMIT WORKER_GOMEMLIMIT
+    ANALYTICS_WORKER_MEM_LIMIT ANALYTICS_WORKER_GOMEMLIMIT
+    GATEWAY_MEM_LIMIT GATEWAY_GOMEMLIMIT
+  )
+  local -a overrides=()
+  local k v
+  for k in "${override_keys[@]}"; do
+    v="$(read_env_val "${k}")"
+    if [[ -n "${v}" ]]; then
+      overrides+=("${k}=${v}")
+    fi
+  done
+  if (( ${#overrides[@]} == 0 )); then
+    info "资源策略：当前未设置人为硬限，全部服务处于默认无锁满血自适应模式"
+  else
+    info "资源覆写项（仅白名单资源键，未回显任何密钥）："
+    for v in "${overrides[@]}"; do
+      printf '  %s\n' "${v}"
+    done
+  fi
+
+  local cids=()
+  local cid
+  while IFS= read -r cid; do
+    [[ -n "${cid}" ]] && cids+=("${cid}")
+  done < <(dc ps -q --status running 2>/dev/null || true)
+  if (( ${#cids[@]} > 0 )); then
+    info "本项目运行中容器实时资源占用（docker stats --no-stream）："
+    docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.PIDs}}' "${cids[@]}" 2>/dev/null || \
+      info "暂无法读取容器实时统计"
+  else
+    info "本项目当前无运行中容器"
+  fi
+
+  local pg_cid pg_user pg_db
+  pg_cid="$(dc ps -q --status running postgres 2>/dev/null | head -n1 || true)"
+  if [[ -n "${pg_cid}" ]]; then
+    pg_user="$(read_env_val POSTGRES_USER "linketic")"
+    pg_db="$(read_env_val POSTGRES_DB "linketic_prod")"
+    info "内置 PostgreSQL 当前生效核心性能参数："
+    dc exec -T -e PGOPTIONS='-c default_transaction_read_only=on' postgres psql -w -U "${pg_user}" -d "${pg_db}" -Atc \
+      "SELECT name || '=' || setting || COALESCE(' ' || unit, '') FROM pg_settings WHERE name IN ('shared_buffers','work_mem','maintenance_work_mem','effective_cache_size','max_connections','max_worker_processes','max_parallel_workers','max_parallel_workers_per_gather') ORDER BY name;" \
+      </dev/null 2>/dev/null | sed 's/^/  /' || info "暂无法读取 PostgreSQL 运行参数（数据库可能尚未就绪）"
+  fi
 }
 
 cmd_logs() {
@@ -3637,6 +3714,7 @@ case "${ACTION}" in
   stop) cmd_stop ;;
   restart) cmd_restart "$@" ;;
   status) cmd_status ;;
+  resources) cmd_resources ;;
   logs) cmd_logs "$@" ;;
   version) cmd_version ;;
   admin-init) cmd_admin_init "$@" ;;

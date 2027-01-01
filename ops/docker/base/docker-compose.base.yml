@@ -65,25 +65,238 @@ services:
     image: postgres:16-alpine
     profiles: ["builtin-postgres"]
     restart: unless-stopped
-    mem_limit: ${POSTGRES_MEM_LIMIT:-512m}
+    mem_limit: ${POSTGRES_MEM_LIMIT:-0}
+    shm_size: ${POSTGRES_SHM_SIZE:-256m}
     logging: *default-logging
-    command:
-      - "postgres"
-      - "-c"
-      - "shared_buffers=${POSTGRES_SHARED_BUFFERS:-128MB}"
-      - "-c"
-      - "work_mem=${POSTGRES_WORK_MEM:-4MB}"
-      - "-c"
-      - "maintenance_work_mem=${POSTGRES_MAINTENANCE_WORK_MEM:-32MB}"
-      - "-c"
-      - "effective_cache_size=${POSTGRES_EFFECTIVE_CACHE_SIZE:-256MB}"
-      - "-c"
-      - "max_connections=${POSTGRES_MAX_CONNECTIONS:-100}"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-linketic}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 设置强随机 POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:-linketic_prod}
+      POSTGRES_SHARED_BUFFERS: "${POSTGRES_SHARED_BUFFERS:-}"
+      POSTGRES_WORK_MEM: "${POSTGRES_WORK_MEM:-}"
+      POSTGRES_MAINTENANCE_WORK_MEM: "${POSTGRES_MAINTENANCE_WORK_MEM:-}"
+      POSTGRES_EFFECTIVE_CACHE_SIZE: "${POSTGRES_EFFECTIVE_CACHE_SIZE:-}"
+      POSTGRES_MAX_CONNECTIONS: "${POSTGRES_MAX_CONNECTIONS:-}"
+      POSTGRES_MAX_WORKER_PROCESSES: "${POSTGRES_MAX_WORKER_PROCESSES:-}"
+      POSTGRES_MAX_PARALLEL_WORKERS: "${POSTGRES_MAX_PARALLEL_WORKERS:-}"
+      POSTGRES_MAX_PARALLEL_WORKERS_PER_GATHER: "${POSTGRES_MAX_PARALLEL_WORKERS_PER_GATHER:-}"
       TZ: UTC
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        if [ "$$#" -gt 0 ] && [ "$$1" != "postgres" ]; then
+          exec docker-entrypoint.sh "$$@"
+        fi
+        if [ "$$#" -gt 0 ] && [ "$$1" = "postgres" ]; then
+          shift
+        fi
+        case "$${1:-}" in
+          --version|-V|--help|-\?|--describe-config)
+            exec docker-entrypoint.sh postgres "$$@"
+            ;;
+        esac
+        host_kb="$$(awk '/^MemTotal:/ {print $$2; exit}' /proc/meminfo 2>/dev/null || true)"
+        case "$$host_kb" in
+          ""|*[!0-9]*) avail_mb=1024 ;;
+          0) avail_mb=1024 ;;
+          *) avail_mb=$$((host_kb / 1024)) ;;
+        esac
+        if [ -r /sys/fs/cgroup/memory.max ]; then
+          cg_mem="$$(cat /sys/fs/cgroup/memory.max 2>/dev/null || true)"
+          case "$$cg_mem" in
+            ""|max|*[!0-9]*) ;;
+            *)
+              if [ "$${#cg_mem}" -le 15 ]; then
+                cg_mb=$$((cg_mem / 1048576))
+                if [ "$$cg_mb" -gt 0 ] && [ "$$cg_mb" -lt "$$avail_mb" ]; then
+                  avail_mb="$$cg_mb"
+                fi
+              fi
+              ;;
+          esac
+        elif [ -r /sys/fs/cgroup/memory/memory.limit_in_bytes ]; then
+          cg_mem="$$(cat /sys/fs/cgroup/memory/memory.limit_in_bytes 2>/dev/null || true)"
+          case "$$cg_mem" in
+            ""|*[!0-9]*) ;;
+            *)
+              if [ "$${#cg_mem}" -le 15 ]; then
+                cg_mb=$$((cg_mem / 1048576))
+                if [ "$$cg_mb" -gt 0 ] && [ "$$cg_mb" -lt "$$avail_mb" ]; then
+                  avail_mb="$$cg_mb"
+                fi
+              fi
+              ;;
+          esac
+        fi
+        [ "$$avail_mb" -lt 256 ] && avail_mb=256
+        cpus="$$(nproc 2>/dev/null || echo 1)"
+        case "$$cpus" in
+          ""|*[!0-9]*|0) cpus=1 ;;
+        esac
+        if [ -r /sys/fs/cgroup/cpu.max ]; then
+          read -r cpu_quota cpu_period < /sys/fs/cgroup/cpu.max 2>/dev/null || true
+          case "$$cpu_quota:$$cpu_period" in
+            max:*|*:*[!0-9]*|*[!0-9]*:*|:*|*:) ;;
+            *)
+              if [ "$$cpu_quota" -gt 0 ] && [ "$$cpu_period" -gt 0 ]; then
+                cg_cpus=$$(((cpu_quota + cpu_period - 1) / cpu_period))
+                if [ "$$cg_cpus" -ge 1 ] && [ "$$cg_cpus" -lt "$$cpus" ]; then
+                  cpus="$$cg_cpus"
+                fi
+              fi
+              ;;
+          esac
+        elif [ -r /sys/fs/cgroup/cpu/cpu.cfs_quota_us ] && [ -r /sys/fs/cgroup/cpu/cpu.cfs_period_us ]; then
+          cpu_quota="$$(cat /sys/fs/cgroup/cpu/cpu.cfs_quota_us 2>/dev/null || true)"
+          cpu_period="$$(cat /sys/fs/cgroup/cpu/cpu.cfs_period_us 2>/dev/null || true)"
+          case "$$cpu_quota:$$cpu_period" in
+            -1:*|*[!0-9]*:*|*:*[!0-9]*|:*|*:) ;;
+            *)
+              if [ "$$cpu_quota" -gt 0 ] && [ "$$cpu_period" -gt 0 ]; then
+                cg_cpus=$$(((cpu_quota + cpu_period - 1) / cpu_period))
+                if [ "$$cg_cpus" -ge 1 ] && [ "$$cg_cpus" -lt "$$cpus" ]; then
+                  cpus="$$cg_cpus"
+                fi
+              fi
+              ;;
+          esac
+        fi
+        [ "$$cpus" -lt 1 ] && cpus=1
+        validate_pg_mem() {
+          _name="$$1"; _val="$$2"
+          if ! LK_VAL="$$_val" awk 'BEGIN { v = ENVIRON["LK_VAL"]; exit !(v !~ /[\r\n]/ && v ~ /^[0-9]+([Bb]|[KkMmGgTt][Bb])?$$/ && v ~ /[1-9]/) }'; then
+            echo "错误：无效的 PostgreSQL 内存参数 $${_name}=$${_val}（示例：512MB、2GB）" >&2
+            exit 1
+          fi
+        }
+        validate_pg_int() {
+          _name="$$1"; _val="$$2"; _min="$$3"
+          case "$$_val" in
+            ""|*[!0-9]*|0?*)
+              echo "错误：无效的 PostgreSQL 整数参数 $${_name}=$${_val}（必须为不含前导零的非负整数）" >&2
+              exit 1
+              ;;
+          esac
+          if [ "$$_val" -lt "$$_min" ]; then
+            echo "错误：无效的 PostgreSQL 整数参数 $${_name}=$${_val}（必须 >= $${_min}）" >&2
+            exit 1
+          fi
+        }
+        sb="$${POSTGRES_SHARED_BUFFERS:-}"
+        if [ -n "$$sb" ]; then
+          validate_pg_mem "POSTGRES_SHARED_BUFFERS" "$$sb"
+        else
+          sb_mb=$$((avail_mb / 4))
+          [ "$$sb_mb" -lt 128 ] && sb_mb=128
+          sb="$${sb_mb}MB"
+        fi
+        ecs="$${POSTGRES_EFFECTIVE_CACHE_SIZE:-}"
+        if [ -n "$$ecs" ]; then
+          validate_pg_mem "POSTGRES_EFFECTIVE_CACHE_SIZE" "$$ecs"
+        else
+          ecs_mb=$$((avail_mb * 3 / 4))
+          [ "$$ecs_mb" -lt 256 ] && ecs_mb=256
+          ecs="$${ecs_mb}MB"
+        fi
+        wm="$${POSTGRES_WORK_MEM:-}"
+        if [ -n "$$wm" ]; then
+          validate_pg_mem "POSTGRES_WORK_MEM" "$$wm"
+        else
+          wm_mb=$$((avail_mb / 256))
+          wm_min=8
+          [ "$$avail_mb" -le 1024 ] && wm_min=4
+          [ "$$wm_mb" -lt "$$wm_min" ] && wm_mb="$$wm_min"
+          [ "$$wm_mb" -gt 128 ] && wm_mb=128
+          wm="$${wm_mb}MB"
+        fi
+        mwm="$${POSTGRES_MAINTENANCE_WORK_MEM:-}"
+        if [ -n "$$mwm" ]; then
+          validate_pg_mem "POSTGRES_MAINTENANCE_WORK_MEM" "$$mwm"
+        else
+          mwm_mb=$$((avail_mb / 16))
+          mwm_min=64
+          [ "$$avail_mb" -le 1024 ] && mwm_min=32
+          [ "$$mwm_mb" -lt "$$mwm_min" ] && mwm_mb="$$mwm_min"
+          [ "$$mwm_mb" -gt 4096 ] && mwm_mb=4096
+          mwm="$${mwm_mb}MB"
+        fi
+        mc="$${POSTGRES_MAX_CONNECTIONS:-}"
+        if [ -n "$$mc" ]; then
+          validate_pg_int "POSTGRES_MAX_CONNECTIONS" "$$mc" 10
+        else
+          mc=$$((cpus * 100))
+          [ "$$mc" -lt 200 ] && mc=200
+          [ "$$mc" -gt 2000 ] && mc=2000
+        fi
+        mwp_explicit=0
+        mwp="$${POSTGRES_MAX_WORKER_PROCESSES:-}"
+        if [ -n "$$mwp" ]; then
+          validate_pg_int "POSTGRES_MAX_WORKER_PROCESSES" "$$mwp" 1
+          mwp_explicit=1
+        else
+          mwp="$$cpus"
+          [ "$$mwp" -lt 8 ] && mwp=8
+          [ "$$mwp" -gt 64 ] && mwp=64
+        fi
+        mpw_explicit=0
+        mpw="$${POSTGRES_MAX_PARALLEL_WORKERS:-}"
+        if [ -n "$$mpw" ]; then
+          validate_pg_int "POSTGRES_MAX_PARALLEL_WORKERS" "$$mpw" 0
+          mpw_explicit=1
+        else
+          mpw="$$cpus"
+          [ "$$mpw" -lt 2 ] && mpw=2
+          [ "$$mpw" -gt 32 ] && mpw=32
+        fi
+        mpwg_explicit=0
+        mpwg="$${POSTGRES_MAX_PARALLEL_WORKERS_PER_GATHER:-}"
+        if [ -n "$$mpwg" ]; then
+          validate_pg_int "POSTGRES_MAX_PARALLEL_WORKERS_PER_GATHER" "$$mpwg" 0
+          mpwg_explicit=1
+        else
+          mpwg=$$((cpus / 2))
+          [ "$$mpwg" -lt 2 ] && mpwg=2
+          [ "$$mpwg" -gt 8 ] && mpwg=8
+        fi
+        if [ "$$mpw" -gt "$$mwp" ]; then
+          if [ "$$mpw_explicit" -eq 1 ] && [ "$$mwp_explicit" -eq 1 ]; then
+            echo "错误：POSTGRES_MAX_PARALLEL_WORKERS ($$mpw) 不能大于 POSTGRES_MAX_WORKER_PROCESSES ($$mwp)" >&2
+            exit 1
+          elif [ "$$mpw_explicit" -eq 0 ]; then
+            mpw="$$mwp"
+          else
+            mwp="$$mpw"
+          fi
+        fi
+        if [ "$$mpwg" -gt "$$mpw" ]; then
+          if [ "$$mpwg_explicit" -eq 1 ] && [ "$$mpw_explicit" -eq 1 ]; then
+            echo "错误：POSTGRES_MAX_PARALLEL_WORKERS_PER_GATHER ($$mpwg) 不能大于 POSTGRES_MAX_PARALLEL_WORKERS ($$mpw)" >&2
+            exit 1
+          elif [ "$$mpwg_explicit" -eq 0 ]; then
+            mpwg="$$mpw"
+          else
+            mpw="$$mpwg"
+            if [ "$$mpw" -gt "$$mwp" ]; then
+              if [ "$$mwp_explicit" -eq 1 ]; then
+                echo "错误：POSTGRES_MAX_PARALLEL_WORKERS_PER_GATHER ($$mpwg) 不能大于 POSTGRES_MAX_WORKER_PROCESSES ($$mwp)" >&2
+                exit 1
+              fi
+              mwp="$$mpw"
+            fi
+          fi
+        fi
+        exec docker-entrypoint.sh postgres \
+          -c "shared_buffers=$$sb" \
+          -c "work_mem=$$wm" \
+          -c "maintenance_work_mem=$$mwm" \
+          -c "effective_cache_size=$$ecs" \
+          -c "max_connections=$$mc" \
+          -c "max_worker_processes=$$mwp" \
+          -c "max_parallel_workers=$$mpw" \
+          -c "max_parallel_workers_per_gather=$$mpwg" \
+          "$$@"
+      - --
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -99,20 +312,23 @@ services:
     image: redis:7-alpine
     profiles: ["builtin-redis"]
     restart: unless-stopped
-    mem_limit: ${REDIS_MEM_LIMIT:-192m}
+    mem_limit: ${REDIS_MEM_LIMIT:-0}
     logging: *default-logging
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
-      REDIS_MAXMEMORY: "${REDIS_MAXMEMORY:-128mb}"
+      REDIS_MAXMEMORY: "${REDIS_MAXMEMORY:-}"
     command:
       - sh
       - -c
       - |
-        if [ -n "$${REDIS_PASSWORD:-}" ]; then
-          exec redis-server --appendonly yes --maxmemory-policy noeviction --maxmemory "$${REDIS_MAXMEMORY:-128mb}" --requirepass "$${REDIS_PASSWORD}"
-        else
-          exec redis-server --appendonly yes --maxmemory-policy noeviction --maxmemory "$${REDIS_MAXMEMORY:-128mb}"
+        set -- redis-server --appendonly yes --maxmemory-policy noeviction
+        if [ -n "$${REDIS_MAXMEMORY:-}" ] && [ "$${REDIS_MAXMEMORY}" != "0" ]; then
+          set -- "$$@" --maxmemory "$${REDIS_MAXMEMORY}"
         fi
+        if [ -n "$${REDIS_PASSWORD:-}" ]; then
+          set -- "$$@" --requirepass "$${REDIS_PASSWORD}"
+        fi
+        exec "$$@"
     volumes:
       - redisdata:/data
     healthcheck:
@@ -127,77 +343,89 @@ services:
     image: clickhouse/clickhouse-server:24.12-alpine
     profiles: ["builtin-clickhouse"]
     restart: unless-stopped
-    mem_limit: ${CLICKHOUSE_MEM_LIMIT:-512m}
+    mem_limit: ${CLICKHOUSE_MEM_LIMIT:-0}
     logging: *default-logging
     environment:
       CLICKHOUSE_DB: ${CLICKHOUSE_DB:-linketic_analytics}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-linketic}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?请在 .env 设置强随机 CLICKHOUSE_PASSWORD}
-      CLICKHOUSE_MAX_SERVER_MEMORY_USAGE: "${CLICKHOUSE_MAX_SERVER_MEMORY_USAGE:-335544320}"
-      CLICKHOUSE_MARK_CACHE_SIZE: "${CLICKHOUSE_MARK_CACHE_SIZE:-67108864}"
-      CLICKHOUSE_UNCOMPRESSED_CACHE_SIZE: "${CLICKHOUSE_UNCOMPRESSED_CACHE_SIZE:-33554432}"
-      CLICKHOUSE_MAX_CONCURRENT_QUERIES: "${CLICKHOUSE_MAX_CONCURRENT_QUERIES:-24}"
-      CLICKHOUSE_BACKGROUND_POOL_SIZE: "${CLICKHOUSE_BACKGROUND_POOL_SIZE:-4}"
+      CLICKHOUSE_MAX_SERVER_MEMORY_USAGE: "${CLICKHOUSE_MAX_SERVER_MEMORY_USAGE:-}"
+      CLICKHOUSE_MAX_SERVER_MEMORY_USAGE_TO_RAM_RATIO: "${CLICKHOUSE_MAX_SERVER_MEMORY_USAGE_TO_RAM_RATIO:-}"
+      CLICKHOUSE_MARK_CACHE_SIZE: "${CLICKHOUSE_MARK_CACHE_SIZE:-}"
+      CLICKHOUSE_UNCOMPRESSED_CACHE_SIZE: "${CLICKHOUSE_UNCOMPRESSED_CACHE_SIZE:-}"
+      CLICKHOUSE_MAX_CONCURRENT_QUERIES: "${CLICKHOUSE_MAX_CONCURRENT_QUERIES:-}"
+      CLICKHOUSE_BACKGROUND_POOL_SIZE: "${CLICKHOUSE_BACKGROUND_POOL_SIZE:-}"
       TZ: UTC
     entrypoint:
       - /bin/sh
       - -ec
       - |
         for kv in \
-          "CLICKHOUSE_MAX_SERVER_MEMORY_USAGE=$${CLICKHOUSE_MAX_SERVER_MEMORY_USAGE:-335544320}" \
-          "CLICKHOUSE_MARK_CACHE_SIZE=$${CLICKHOUSE_MARK_CACHE_SIZE:-67108864}" \
-          "CLICKHOUSE_UNCOMPRESSED_CACHE_SIZE=$${CLICKHOUSE_UNCOMPRESSED_CACHE_SIZE:-33554432}" \
-          "CLICKHOUSE_MAX_CONCURRENT_QUERIES=$${CLICKHOUSE_MAX_CONCURRENT_QUERIES:-24}" \
-          "CLICKHOUSE_BACKGROUND_POOL_SIZE=$${CLICKHOUSE_BACKGROUND_POOL_SIZE:-4}"; do
+          "CLICKHOUSE_MAX_SERVER_MEMORY_USAGE=$${CLICKHOUSE_MAX_SERVER_MEMORY_USAGE:-}" \
+          "CLICKHOUSE_MARK_CACHE_SIZE=$${CLICKHOUSE_MARK_CACHE_SIZE:-}" \
+          "CLICKHOUSE_UNCOMPRESSED_CACHE_SIZE=$${CLICKHOUSE_UNCOMPRESSED_CACHE_SIZE:-}" \
+          "CLICKHOUSE_MAX_CONCURRENT_QUERIES=$${CLICKHOUSE_MAX_CONCURRENT_QUERIES:-}" \
+          "CLICKHOUSE_BACKGROUND_POOL_SIZE=$${CLICKHOUSE_BACKGROUND_POOL_SIZE:-}"; do
           k="$${kv%%=*}"
           val="$${kv#*=}"
+          [ -z "$$val" ] && continue
           case "$$val" in
-            ""|*[!0-9]*)
-              echo "错误：无效的 ClickHouse 内存参数 $$k=$$val（必须为非负整数）" >&2
+            *[!0-9]*|0?*)
+              echo "错误：无效的 ClickHouse 参数 $$k=$$val（必须为不含前导零的非负整数）" >&2
               exit 1
               ;;
           esac
         done
-        bg_pool="$${CLICKHOUSE_BACKGROUND_POOL_SIZE:-4}"
-        if [ "$$bg_pool" -lt 1 ]; then
-          echo "错误：无效的 ClickHouse 内存参数 CLICKHOUSE_BACKGROUND_POOL_SIZE=$$bg_pool（必须为正整数）" >&2
+        ch_ratio="$${CLICKHOUSE_MAX_SERVER_MEMORY_USAGE_TO_RAM_RATIO:-}"
+        if [ -n "$$ch_ratio" ]; then
+          if ! LK_VAL="$$ch_ratio" awk 'BEGIN { v = ENVIRON["LK_VAL"]; exit !(v !~ /[\r\n]/ && v ~ /^(0(\.[0-9]+)?|1(\.0+)?)$$/) }'; then
+            echo "错误：无效的 ClickHouse 参数 CLICKHOUSE_MAX_SERVER_MEMORY_USAGE_TO_RAM_RATIO=$$ch_ratio（必须为 0 至 1 之间的小数）" >&2
+            exit 1
+          fi
+        fi
+        bg_pool="$${CLICKHOUSE_BACKGROUND_POOL_SIZE:-}"
+        if [ -n "$$bg_pool" ] && [ "$$bg_pool" -lt 1 ]; then
+          echo "错误：无效的 ClickHouse 参数 CLICKHOUSE_BACKGROUND_POOL_SIZE=$$bg_pool（必须为正整数）" >&2
           exit 1
         fi
-        # ClickHouse 默认 background_merges_mutations_concurrency_ratio=2，
-        # 当调低 background_pool_size 时必须同步收敛 merge_tree 池空闲阈值，避免 MergeTree sanityCheck 拒启
-        pool_cap=$$((bg_pool * 2))
-        free_lower_merge=8
-        if [ "$$free_lower_merge" -ge "$$pool_cap" ]; then free_lower_merge=$$((pool_cap / 2)); fi
-        [ "$$free_lower_merge" -ge 1 ] || free_lower_merge=1
-        free_mutation=20
-        if [ "$$free_mutation" -ge "$$pool_cap" ]; then free_mutation=$$((pool_cap / 2)); fi
-        [ "$$free_mutation" -ge 1 ] || free_mutation=1
-        free_optimize=25
-        if [ "$$free_optimize" -ge "$$pool_cap" ]; then free_optimize=$$((pool_cap / 2)); fi
-        [ "$$free_optimize" -ge 1 ] || free_optimize=1
         umask 022
         mkdir -p /etc/clickhouse-server/config.d
-        cat > /etc/clickhouse-server/config.d/linketic-lowmem.xml <<EOF
-        <clickhouse>
-          <max_server_memory_usage>$${CLICKHOUSE_MAX_SERVER_MEMORY_USAGE:-335544320}</max_server_memory_usage>
-          <max_server_memory_usage_to_ram_ratio>0.8</max_server_memory_usage_to_ram_ratio>
-          <mark_cache_size>$${CLICKHOUSE_MARK_CACHE_SIZE:-67108864}</mark_cache_size>
-          <uncompressed_cache_size>$${CLICKHOUSE_UNCOMPRESSED_CACHE_SIZE:-33554432}</uncompressed_cache_size>
-          <max_concurrent_queries>$${CLICKHOUSE_MAX_CONCURRENT_QUERIES:-24}</max_concurrent_queries>
-          <background_pool_size>$$bg_pool</background_pool_size>
-          <merge_tree>
-            <number_of_free_entries_in_pool_to_lower_max_size_of_merge>$$free_lower_merge</number_of_free_entries_in_pool_to_lower_max_size_of_merge>
-            <number_of_free_entries_in_pool_to_execute_mutation>$$free_mutation</number_of_free_entries_in_pool_to_execute_mutation>
-            <number_of_free_entries_in_pool_to_execute_optimize_entire_partition>$$free_optimize</number_of_free_entries_in_pool_to_execute_optimize_entire_partition>
-          </merge_tree>
-          <trace_log remove="1"/>
-          <asynchronous_metric_log remove="1"/>
-          <metric_log remove="1"/>
-          <opentelemetry_span_log remove="1"/>
-          <part_log remove="1"/>
-          <processors_profile_log remove="1"/>
-        </clickhouse>
-        EOF
+        rm -f /etc/clickhouse-server/config.d/linketic-lowmem.xml
+        {
+          echo '<clickhouse>'
+          [ -n "$${CLICKHOUSE_MAX_SERVER_MEMORY_USAGE:-}" ] && printf '  <max_server_memory_usage>%s</max_server_memory_usage>\n' "$$CLICKHOUSE_MAX_SERVER_MEMORY_USAGE"
+          [ -n "$$ch_ratio" ] && printf '  <max_server_memory_usage_to_ram_ratio>%s</max_server_memory_usage_to_ram_ratio>\n' "$$ch_ratio"
+          [ -n "$${CLICKHOUSE_MARK_CACHE_SIZE:-}" ] && printf '  <mark_cache_size>%s</mark_cache_size>\n' "$$CLICKHOUSE_MARK_CACHE_SIZE"
+          [ -n "$${CLICKHOUSE_UNCOMPRESSED_CACHE_SIZE:-}" ] && printf '  <uncompressed_cache_size>%s</uncompressed_cache_size>\n' "$$CLICKHOUSE_UNCOMPRESSED_CACHE_SIZE"
+          [ -n "$${CLICKHOUSE_MAX_CONCURRENT_QUERIES:-}" ] && printf '  <max_concurrent_queries>%s</max_concurrent_queries>\n' "$$CLICKHOUSE_MAX_CONCURRENT_QUERIES"
+          if [ -n "$$bg_pool" ]; then
+            # ClickHouse 默认 background_merges_mutations_concurrency_ratio=2，
+            # 显式调低 background_pool_size 时同步收敛 merge_tree 空闲池阈值，避免 MergeTree sanityCheck 拒启
+            pool_cap=$$((bg_pool * 2))
+            free_lower_merge=8
+            if [ "$$free_lower_merge" -ge "$$pool_cap" ]; then free_lower_merge=$$((pool_cap / 2)); fi
+            [ "$$free_lower_merge" -ge 1 ] || free_lower_merge=1
+            free_mutation=20
+            if [ "$$free_mutation" -ge "$$pool_cap" ]; then free_mutation=$$((pool_cap / 2)); fi
+            [ "$$free_mutation" -ge 1 ] || free_mutation=1
+            free_optimize=25
+            if [ "$$free_optimize" -ge "$$pool_cap" ]; then free_optimize=$$((pool_cap / 2)); fi
+            [ "$$free_optimize" -ge 1 ] || free_optimize=1
+            printf '  <background_pool_size>%s</background_pool_size>\n' "$$bg_pool"
+            echo '  <merge_tree>'
+            printf '    <number_of_free_entries_in_pool_to_lower_max_size_of_merge>%s</number_of_free_entries_in_pool_to_lower_max_size_of_merge>\n' "$$free_lower_merge"
+            printf '    <number_of_free_entries_in_pool_to_execute_mutation>%s</number_of_free_entries_in_pool_to_execute_mutation>\n' "$$free_mutation"
+            printf '    <number_of_free_entries_in_pool_to_execute_optimize_entire_partition>%s</number_of_free_entries_in_pool_to_execute_optimize_entire_partition>\n' "$$free_optimize"
+            echo '  </merge_tree>'
+          fi
+          echo '  <trace_log remove="1"/>'
+          echo '  <asynchronous_metric_log remove="1"/>'
+          echo '  <metric_log remove="1"/>'
+          echo '  <opentelemetry_span_log remove="1"/>'
+          echo '  <part_log remove="1"/>'
+          echo '  <processors_profile_log remove="1"/>'
+          echo '</clickhouse>'
+        } > /etc/clickhouse-server/config.d/linketic-tuning.xml
         exec /entrypoint.sh "$$@"
       - --
     volumes:
@@ -215,7 +443,7 @@ services:
     image: cgr.dev/chainguard/minio@sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7
     profiles: ["builtin-storage"]
     restart: unless-stopped
-    mem_limit: ${MINIO_MEM_LIMIT:-384m}
+    mem_limit: ${MINIO_MEM_LIMIT:-0}
     logging: *default-logging
     user: "0:0"
     command: ["server", "/data", "--console-address", ":9001"]
@@ -223,8 +451,8 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?请在 .env 设置 MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?请在 .env 设置强随机 MINIO_ROOT_PASSWORD}
       MINIO_API_CORS_ALLOW_ORIGIN: ${APP_ORIGIN:-}
-      GOMEMLIMIT: "${MINIO_GOMEMLIMIT:-256MiB}"
-      MINIO_API_REQUESTS_MAX: "${MINIO_API_REQUESTS_MAX:-64}"
+      GOMEMLIMIT: "${MINIO_GOMEMLIMIT:-}"
+      MINIO_API_REQUESTS_MAX: "${MINIO_API_REQUESTS_MAX:-}"
     volumes:
       - miniodata:/data
     healthcheck:
@@ -240,7 +468,7 @@ services:
     image: cgr.dev/chainguard/minio@sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7
     profiles: ["builtin-storage"]
     restart: "no"
-    mem_limit: ${INIT_MEM_LIMIT:-512m}
+    mem_limit: ${INIT_MEM_LIMIT:-0}
     logging: *default-logging
     depends_on:
       minio:
@@ -264,7 +492,7 @@ services:
   init:
     <<: *app-common
     restart: "no"
-    mem_limit: ${INIT_MEM_LIMIT:-512m}
+    mem_limit: ${INIT_MEM_LIMIT:-0}
     command: ["init"]
     depends_on:
       postgres:
@@ -281,12 +509,11 @@ services:
 
   core-api:
     <<: *app-common
-    mem_limit: ${CORE_API_MEM_LIMIT:-512m}
+    mem_limit: ${CORE_API_MEM_LIMIT:-0}
     command: ["core-api"]
     environment:
       <<: *app-env
       WEB_DIST_DIR: "/var/lib/linketic/static/web"
-      GOMEMLIMIT: "${CORE_API_GOMEMLIMIT:-384MiB}"
     depends_on:
       init:
         condition: service_completed_successfully
@@ -305,11 +532,10 @@ services:
 
   edge-router:
     <<: *app-common
-    mem_limit: ${EDGE_ROUTER_MEM_LIMIT:-256m}
+    mem_limit: ${EDGE_ROUTER_MEM_LIMIT:-0}
     command: ["edge-router"]
     environment:
       <<: *app-env
-      GOMEMLIMIT: "${EDGE_ROUTER_GOMEMLIMIT:-192MiB}"
     depends_on:
       init:
         condition: service_completed_successfully
@@ -325,13 +551,12 @@ services:
 
   worker:
     <<: *app-common
-    mem_limit: ${WORKER_MEM_LIMIT:-256m}
+    mem_limit: ${WORKER_MEM_LIMIT:-0}
     command: ["worker"]
     environment:
       <<: *app-env
       STATUS_PROBE_API_URL: "http://core-api:18080/readyz"
       STATUS_PROBE_EDGE_URL: "http://edge-router:18081/readyz"
-      GOMEMLIMIT: "${WORKER_GOMEMLIMIT:-192MiB}"
     depends_on:
       init:
         condition: service_completed_successfully
@@ -349,11 +574,10 @@ services:
 
   analytics-worker:
     <<: *app-common
-    mem_limit: ${ANALYTICS_WORKER_MEM_LIMIT:-256m}
+    mem_limit: ${ANALYTICS_WORKER_MEM_LIMIT:-0}
     command: ["analytics-worker"]
     environment:
       <<: *app-env
-      GOMEMLIMIT: "${ANALYTICS_WORKER_GOMEMLIMIT:-192MiB}"
     depends_on:
       init:
         condition: service_completed_successfully
@@ -373,7 +597,7 @@ services:
   gateway:
     # 最小权限：仅继承基础镜像/网络/日志元数据，不挂载 env_file，绝不注入数据库、缓存、存储或加密密钥
     <<: *app-meta
-    mem_limit: ${GATEWAY_MEM_LIMIT:-256m}
+    mem_limit: ${GATEWAY_MEM_LIMIT:-0}
     command: ["gateway"]
     environment:
       LINKETIC_DEPLOY_MODE: docker
@@ -385,7 +609,7 @@ services:
       STAFF_API_UPSTREAM: "core-api:18082"
       EDGE_ROUTER_UPSTREAM: "edge-router:18081"
       S3_UPSTREAM: "minio:9000"
-      GOMEMLIMIT: "${GATEWAY_GOMEMLIMIT:-192MiB}"
+      GOMEMLIMIT: ${GATEWAY_GOMEMLIMIT:-}
       BRAND_NAME: "${BRAND_NAME:-Linketic}"
       WEB_ORIGIN: ${WEB_ORIGIN:-}
       APP_ORIGIN: ${APP_ORIGIN:-}
