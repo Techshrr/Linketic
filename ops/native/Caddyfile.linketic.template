@@ -142,3 +142,16 @@
 		header_up -CF-Connecting-IP
 	}
 }
+
+# 可选：若通过本机 MinIO 等内网对象存储提供浏览器 HTTPS 直传，请取消注释以下站点块并替换 S3_PUBLIC_HOST 与上游地址（切勿设桶公开读）：
+# s3.example.com {
+# 	request_body {
+# 		max_size 512MB
+# 	}
+# 	reverse_proxy 127.0.0.1:9000 {
+# 		header_up Host {host}
+# 		header_up X-Real-IP {remote_host}
+# 		header_up X-Forwarded-Proto {scheme}
+# 		flush_interval -1
+# 	}
+# }

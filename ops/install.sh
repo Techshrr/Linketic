@@ -129,10 +129,26 @@ port_in_use() {
 
 host_from_origin() {
   local raw="${1:-}"
+  raw="${raw%$'\r'}"
+  raw="${raw#"${raw%%[![:space:]]*}"}"
+  raw="${raw%"${raw##*[![:space:]]}"}"
+  raw="${raw,,}"
   raw="${raw#http://}"
   raw="${raw#https://}"
   raw="${raw%%/*}"
-  printf '%s' "${raw,,}"
+  raw="${raw%%\?*}"
+  raw="${raw%%#*}"
+  if [[ "$raw" == *@* ]]; then
+    raw="${raw##*@}"
+  fi
+  if [[ "$raw" == \[*\]* ]]; then
+    raw="${raw#\[}"
+    raw="${raw%%\]*}"
+  else
+    raw="${raw%%:*}"
+  fi
+  raw="${raw%.}"
+  printf '%s' "$raw"
 }
 
 gen_rand_b64() {
@@ -437,26 +453,51 @@ mark_step() {
   echo "$s" >> "${STATE_DIR}/install.state"
 }
 
+replace_literal_kv() {
+  local src="$1" dst="$2" placeholder="$3" replacement="$4"
+  LK_PH="$placeholder" LK_VAL="$replacement" awk '
+    BEGIN { ph = ENVIRON["LK_PH"]; val = ENVIRON["LK_VAL"]; plen = length(ph) }
+    {
+      line = $0
+      out = ""
+      while ((idx = index(line, ph)) > 0) {
+        out = out substr(line, 1, idx - 1) val
+        line = substr(line, idx + plen)
+      }
+      print out line
+    }
+  ' "$src" > "$dst"
+}
+
 render_template() {
   local src="$1" dst="$2"
-  local web_host app_host staff_host
+  local web_host app_host staff_host tmp_a tmp_b
   web_host="$(host_from_origin "$CFG_WEB_ORIGIN")"
   app_host="$(host_from_origin "$CFG_APP_ORIGIN")"
   staff_host="$(host_from_origin "$CFG_STAFF_ORIGIN")"
-  sed \
-    -e "s|{{INSTALL_ROOT}}|${INSTALL_ROOT}|g" \
-    -e "s|{{DATA_DIR}}|${DATA_DIR}|g" \
-    -e "s|{{LOG_DIR}}|${LOG_DIR}|g" \
-    -e "s|{{BACKUP_DIR}}|${BACKUP_DIR}|g" \
-    -e "s|{{ENV_FILE}}|${ENV_FILE}|g" \
-    -e "s|{{RUN_USER}}|${RUN_USER}|g" \
-    -e "s|{{RUN_GROUP}}|${RUN_GROUP}|g" \
-    -e "s|{{WEB_HOST}}|${web_host}|g" \
-    -e "s|{{APP_HOST}}|${app_host}|g" \
-    -e "s|{{STAFF_HOST}}|${staff_host}|g" \
-    -e "s|{{SHORT_HOST}}|${CFG_SHORT_HOST}|g" \
-    -e "s|{{FILE_HOST}}|${CFG_FILE_HOST:-$CFG_SHORT_HOST}|g" \
-    "$src" > "$dst"
+  tmp_a="${dst}.tmp-a.$$"
+  tmp_b="${dst}.tmp-b.$$"
+  cp "$src" "$tmp_a"
+  local -a pairs=(
+    "{{INSTALL_ROOT}}" "$INSTALL_ROOT"
+    "{{DATA_DIR}}" "$DATA_DIR"
+    "{{LOG_DIR}}" "$LOG_DIR"
+    "{{BACKUP_DIR}}" "$BACKUP_DIR"
+    "{{ENV_FILE}}" "$ENV_FILE"
+    "{{RUN_USER}}" "$RUN_USER"
+    "{{RUN_GROUP}}" "$RUN_GROUP"
+    "{{WEB_HOST}}" "$web_host"
+    "{{APP_HOST}}" "$app_host"
+    "{{STAFF_HOST}}" "$staff_host"
+    "{{SHORT_HOST}}" "$(host_from_origin "$CFG_SHORT_HOST")"
+    "{{FILE_HOST}}" "$(host_from_origin "${CFG_FILE_HOST:-$CFG_SHORT_HOST}")"
+  )
+  local i
+  for (( i = 0; i < ${#pairs[@]}; i += 2 )); do
+    replace_literal_kv "$tmp_a" "$tmp_b" "${pairs[i]}" "${pairs[i+1]}"
+    mv -f "$tmp_b" "$tmp_a"
+  done
+  mv -f "$tmp_a" "$dst"
 }
 
 write_initial_env() {

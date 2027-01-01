@@ -12,6 +12,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE_FILE="${COMPOSE_FILE:-${SCRIPT_DIR}/docker-compose.yml}"
 ENV_FILE="${ENV_FILE:-${SCRIPT_DIR}/.env}"
 BACKUP_DIR="${BACKUP_DIR:-${SCRIPT_DIR}/backups}"
+PG_TOOL_IMAGE="${PG_TOOL_IMAGE:-postgres:16-alpine}"
 
 USE_GATEWAY_EXPLICIT=0
 USE_GATEWAY_RAW=""
@@ -28,17 +29,71 @@ GATEWAY_MODE_LEGACY_ALIGN=0
 read_env_val() {
   local key="$1"
   local default_val="${2:-}"
-  if [[ ! -f "${ENV_FILE}" ]]; then
+  if [[ ! -f "${ENV_FILE}" || ! -r "${ENV_FILE}" ]]; then
     printf '%s' "${default_val}"
     return 0
   fi
-  local line
-  line="$(grep -E "^${key}=" "${ENV_FILE}" | tail -n 1 || true)"
-  if [[ -z "${line}" ]]; then
+  local raw line k val first_ch last_ch found="" has_found=0
+  while IFS= read -r raw || [[ -n "${raw}" ]]; do
+    line="${raw%$'\r'}"
+    line="${line#"${line%%[![:space:]]*}"}"
+    [[ -z "${line}" || "${line}" == \#* ]] && continue
+    if [[ "${line}" == export[[:space:]]* ]]; then
+      line="${line#export}"
+      line="${line#"${line%%[![:space:]]*}"}"
+    fi
+    [[ "${line}" == *=* ]] || continue
+    k="${line%%=*}"
+    val="${line#*=}"
+    k="${k%"${k##*[![:space:]]}"}"
+    [[ "${k}" == "${key}" ]] || continue
+    if [[ ${#val} -ge 2 ]]; then
+      first_ch="${val:0:1}"
+      last_ch="${val: -1}"
+      if [[ "${first_ch}" == "'" && "${last_ch}" == "'" ]]; then
+        val="${val:1:${#val}-2}"
+      elif [[ "${first_ch}" == '"' && "${last_ch}" == '"' ]]; then
+        val="${val:1:${#val}-2}"
+        val="${val//\\\"/\"}"
+        val="${val//\\\$/\$}"
+        val="${val//\\\`/\`}"
+        val="${val//\\\\/\\}"
+      fi
+    fi
+    found="${val}"
+    has_found=1
+  done < "${ENV_FILE}"
+  if (( has_found == 1 )); then
+    printf '%s' "${found}"
+  else
     printf '%s' "${default_val}"
-    return 0
   fi
-  printf '%s' "${line#*=}"
+}
+
+warn_env_dollar_interpolation() {
+  [[ -f "${ENV_FILE}" && -r "${ENV_FILE}" ]] || return 0
+  local raw line k val inner stripped
+  while IFS= read -r raw || [[ -n "${raw}" ]]; do
+    line="${raw%$'\r'}"
+    line="${line#"${line%%[![:space:]]*}"}"
+    [[ -z "${line}" || "${line}" == \#* ]] && continue
+    if [[ "${line}" == export[[:space:]]* ]]; then
+      line="${line#export}"
+      line="${line#"${line%%[![:space:]]*}"}"
+    fi
+    [[ "${line}" == *=* ]] || continue
+    k="${line%%=*}"
+    val="${line#*=}"
+    k="${k%"${k##*[![:space:]]}"}"
+    if [[ ${#val} -ge 2 && "${val:0:1}" == '"' && "${val: -1}" == '"' ]]; then
+      inner="${val:1:${#val}-2}"
+      stripped="${inner//\$\$/}"
+      stripped="${stripped//\\\$/}"
+      if [[ "${stripped}" == *\$* ]]; then
+        warn "${ENV_FILE} 中配置项 ${k} 使用了双引号且包含未转义的 \$；Docker Compose v5 会对其做环境变量插值导致值被静默截断，建议改用单引号包裹或将 \$ 写成 \$\$（未回显配置值）"
+      fi
+    fi
+  done < "${ENV_FILE}"
 }
 
 rebuild_dc_args() {
@@ -157,11 +212,25 @@ cleanup_on_exit() {
 trap cleanup_on_exit EXIT
 
 urldecode_safe() {
-  local s="${1:-}"
-  s="${s//\\/\\\\}"
-  s="${s//+/ }"
-  s="${s//%/\\x}"
-  printf '%b' "$s"
+  local s="${1:-}" out="" i=0 len ch hex decoded
+  [[ -n "$s" ]] || return 0
+  len="${#s}"
+  while (( i < len )); do
+    ch="${s:i:1}"
+    if [[ "$ch" == "%" ]] && (( i + 2 < len )); then
+      hex="${s:i+1:2}"
+      if [[ "$hex" =~ ^[0-9A-Fa-f]{2}$ ]]; then
+        printf -v decoded '\\x%s' "$hex"
+        printf -v ch '%b' "$decoded"
+        out+="$ch"
+        i=$((i + 3))
+        continue
+      fi
+    fi
+    out+="$ch"
+    i=$((i + 1))
+  done
+  printf '%s' "$out"
 }
 
 escape_pgpass() {
@@ -910,7 +979,7 @@ verify_archive_file() {
   elif command -v pg_restore >/dev/null 2>&1; then
     toc_out="$(pg_restore --list "${file}" 2>/dev/null)" || rc=$?
   elif command -v docker >/dev/null 2>&1; then
-    toc_out="$(docker run --rm -i postgres:16-alpine pg_restore --list < "${file}" 2>/dev/null)" || rc=$?
+    toc_out="$(docker run --rm -i "${PG_TOOL_IMAGE}" pg_restore --list < "${file}" 2>/dev/null)" || rc=$?
   else
     die "缺少可用的 pg_restore 或 Docker 工具，无法校验备份归档完整性：${file}"
   fi
@@ -930,41 +999,104 @@ extract_meta_json_field() {
   local file="$1" field="$2"
   [[ -f "${file}" && -r "${file}" ]] || return 1
   awk -v key="${field}" '
-    BEGIN { found = 0 }
-    {
-      buf = buf $0
-    }
-    END {
-      # 简单校验为 JSON 对象结构
-      trimmed = buf
-      gsub(/^[[:space:]]+|[[:space:]]+$/, "", trimmed)
-      if (substr(trimmed, 1, 1) != "{" || substr(trimmed, length(trimmed), 1) != "}") {
-        exit 2
+    BEGIN { buf = "" }
+    { buf = buf $0 "\n" }
+    function skip_ws() {
+      while (pos <= len) {
+        c = substr(buf, pos, 1)
+        if (c == " " || c == "\t" || c == "\r" || c == "\n") pos++
+        else break
       }
-      pat = "\"" key "\"[[:space:]]*:[[:space:]]*\""
-      if (match(trimmed, pat)) {
-        rest = substr(trimmed, RSTART + RLENGTH)
-        val = ""
-        n = length(rest)
-        escaped = 0
-        for (i = 1; i <= n; i++) {
-          ch = substr(rest, i, 1)
-          if (escaped) {
-            if (ch == "n") val = val "\n"
-            else if (ch == "r") val = val "\r"
-            else if (ch == "t") val = val "\t"
-            else val = val ch
-            escaped = 0
-          } else if (ch == "\\") {
-            escaped = 1
-          } else if (ch == "\"") {
-            found = 1
-            break
-          } else {
-            val = val ch
-          }
+    }
+    function parse_string(    s, ch, h) {
+      if (substr(buf, pos, 1) != "\"") { err = 1; return "" }
+      pos++
+      s = ""
+      while (pos <= len) {
+        ch = substr(buf, pos, 1)
+        if (ch == "\"") { pos++; return s }
+        if (ch == "\\") {
+          pos++
+          if (pos > len) { err = 1; return "" }
+          ch = substr(buf, pos, 1)
+          if (ch == "\"" || ch == "\\" || ch == "/") s = s ch
+          else if (ch == "b") s = s "\b"
+          else if (ch == "f") s = s "\f"
+          else if (ch == "n") s = s "\n"
+          else if (ch == "r") s = s "\r"
+          else if (ch == "t") s = s "\t"
+          else if (ch == "u") {
+            h = substr(buf, pos + 1, 4)
+            if (length(h) != 4 || h ~ /[^0-9a-fA-F]/) { err = 1; return "" }
+            pos += 4
+          } else { err = 1; return "" }
+          pos++
+        } else {
+          s = s ch
+          pos++
         }
       }
+      err = 1
+      return ""
+    }
+    function parse_val(depth, top_key,    ch, k, v) {
+      if (err) return
+      if (depth > 32) { err = 1; return }
+      skip_ws()
+      if (pos > len) { err = 1; return }
+      ch = substr(buf, pos, 1)
+      if (ch == "{") {
+        pos++; skip_ws()
+        if (substr(buf, pos, 1) == "}") { pos++; return }
+        while (pos <= len) {
+          skip_ws()
+          if (substr(buf, pos, 1) != "\"") { err = 1; return }
+          k = parse_string(); if (err) return
+          skip_ws()
+          if (substr(buf, pos, 1) != ":") { err = 1; return }
+          pos++
+          if (depth == 0) parse_val(depth + 1, k)
+          else parse_val(depth + 1, "")
+          if (err) return
+          skip_ws()
+          ch = substr(buf, pos, 1)
+          if (ch == ",") { pos++; continue }
+          if (ch == "}") { pos++; return }
+          err = 1; return
+        }
+        err = 1; return
+      } else if (ch == "[") {
+        pos++; skip_ws()
+        if (substr(buf, pos, 1) == "]") { pos++; return }
+        while (pos <= len) {
+          parse_val(depth + 1, "")
+          if (err) return
+          skip_ws()
+          ch = substr(buf, pos, 1)
+          if (ch == ",") { pos++; continue }
+          if (ch == "]") { pos++; return }
+          err = 1; return
+        }
+        err = 1; return
+      } else if (ch == "\"") {
+        v = parse_string(); if (err) return
+        if (depth == 1 && top_key == key) { found = 1; val = v }
+        return
+      } else if (ch == "-" || (ch >= "0" && ch <= "9")) {
+        while (pos <= len && substr(buf, pos, 1) ~ /^[0-9eE.+-]$/) pos++
+        return
+      } else if (substr(buf, pos, 4) == "true") { pos += 4; return }
+      else if (substr(buf, pos, 5) == "false") { pos += 5; return }
+      else if (substr(buf, pos, 4) == "null") { pos += 4; return }
+      err = 1
+    }
+    END {
+      pos = 1; len = length(buf); err = 0; found = 0; val = ""
+      skip_ws()
+      if (substr(buf, pos, 1) != "{") exit 2
+      parse_val(0, "")
+      skip_ws()
+      if (err || pos <= len) exit 2
       if (!found) exit 1
       printf "%s", val
     }
@@ -1196,15 +1328,36 @@ EOF
   exit 1
 }
 
+_redact_sensitive_output() {
+  sed -E \
+    -e 's#((postgres(ql)?|redis(s)?|clickhouse|https?)://[^:/[:space:]@]*:)[^@[:space:]/]+@#\1***REDACTED***@#gi' \
+    -e 's#(Bearer[[:space:]]+)[A-Za-z0-9._-]+#\1***REDACTED***#gi' \
+    -e 's#((POSTGRES_PASSWORD|REDIS_PASSWORD|CLICKHOUSE_PASSWORD|MINIO_ROOT_PASSWORD|SESSION_SECRET|FIELD_ENCRYPTION_KEY|ANALYTICS_DAILY_KEY|S3_SECRET_ACCESS_KEY|STRIPE_SECRET_KEY)[=:][[:space:]]*)[^[:space:]",}]+#\1***REDACTED***#g' \
+    -e 's#([A-Za-z0-9_]*(PASSWORD|PASS|PWD|SECRET|TOKEN|KEY)[[:space:]]*[=:][[:space:]]*)[^[:space:]&;",}]+#\1***REDACTED***#gi'
+}
+
+_dump_init_failure_logs() {
+  local raw_logs=""
+  raw_logs="$(dc logs --no-color --tail=80 init 2>&1 || true)"
+  if [[ -n "${raw_logs}" ]]; then
+    printf '[docker-ctl][ERROR] === init 容器近期日志（最多 80 行，已脱敏）===\n' >&2
+    printf '%s\n' "${raw_logs}" | _redact_sensitive_output >&2
+    printf '[docker-ctl][ERROR] === init 日志结束 ===\n' >&2
+  else
+    printf '[docker-ctl][ERROR] 未获取到 init 容器日志输出\n' >&2
+  fi
+}
+
 wait_init_ok() {
   local timeout_sec="${DOCKER_INIT_TIMEOUT_SEC:-180}"
   if ! [[ "${timeout_sec}" =~ ^[0-9]+$ ]] || [[ "${timeout_sec}" -le 0 ]]; then
     timeout_sec=180
   fi
 
-  local err_file wait_pid=""
-  err_file="$(mktemp -t lk-wait-init-XXXXXX)"
-  dc wait init >/dev/null 2>"${err_file}" &
+  local out_file err_file wait_pid=""
+  out_file="$(mktemp -t lk-wait-init-out-XXXXXX)"
+  err_file="$(mktemp -t lk-wait-init-err-XXXXXX)"
+  dc wait init >"${out_file}" 2>"${err_file}" &
   wait_pid=$!
 
   local deadline=$((SECONDS + timeout_sec))
@@ -1229,7 +1382,8 @@ wait_init_ok() {
   done
 
   if (( timed_out == 1 )); then
-    rm -f "${err_file}"
+    rm -f "${out_file}" "${err_file}"
+    _dump_init_failure_logs
     die "阶段 wait_init_ok 超时（${timeout_sec}s），已终止等待进程；已保留现有数据卷，中止后续切换。排查命令：./docker-ctl.sh logs init && ./docker-ctl.sh status"
   fi
 
@@ -1238,26 +1392,38 @@ wait_init_ok() {
   else
     wait_rc=$?
   fi
-  local wait_err=""
+  local wait_out="" wait_err=""
+  if [[ -f "${out_file}" ]]; then
+    wait_out="$(head -c 512 "${out_file}" | tr '\n' ' ' | _redact_sensitive_output)"
+    rm -f "${out_file}"
+  fi
   if [[ -f "${err_file}" ]]; then
-    wait_err="$(head -c 512 "${err_file}" | tr '\n' ' ' | sed -E 's|(postgres(ql)?://[^:]+:)[^@]+(@)|\1***REDACTED***\3|g')"
+    wait_err="$(head -c 512 "${err_file}" | tr '\n' ' ' | _redact_sensitive_output)"
     rm -f "${err_file}"
   fi
-  if (( wait_rc != 0 )); then
-    die "阶段 wait_init_ok 执行 wait 命令失败（exit=${wait_rc}${wait_err:+，原因=${wait_err}}）；已保留现有数据卷，中止后续切换。排查命令：./docker-ctl.sh logs init && ./docker-ctl.sh status"
-  fi
 
-  local cid exit_code status
+  # 兼容 Docker Compose v5：wait 可能返回容器退出码且 stderr 为空，先用 docker inspect 核实真实状态与退出码
+  local cid="" status="" exit_code=""
   cid="$(dc ps -a -q init | head -n1 || true)"
-  if [[ -z "${cid}" ]]; then
-    die "阶段 wait_init_ok 未找到 init 容器，无法确认数据库初始化与静态站渲染是否成功；已保留现有数据卷，中止后续切换。排查命令：./docker-ctl.sh logs init && ./docker-ctl.sh status"
-  fi
-  status="$(docker inspect --format '{{.State.Status}}|{{.State.ExitCode}}' "${cid}" 2>/dev/null || true)"
-  exit_code="${status##*|}"
-  if [[ "${status%%|*}" != "exited" || "${exit_code}" != "0" ]]; then
+  if [[ -n "${cid}" ]]; then
+    status="$(docker inspect --format '{{.State.Status}}|{{.State.ExitCode}}' "${cid}" 2>/dev/null || true)"
+    exit_code="${status##*|}"
+    if [[ "${status%%|*}" == "exited" && "${exit_code}" == "0" ]]; then
+      info "init 容器已完成（ExitCode=0）"
+      return 0
+    fi
+    _dump_init_failure_logs
+    if (( wait_rc != 0 )); then
+      die "阶段 wait_init_ok 检测到 init 容器未成功退出（状态=${status:-unknown}，wait_exit=${wait_rc}${wait_err:+，stderr=${wait_err}}${wait_out:+，stdout=${wait_out}}，超时限制=${timeout_sec}s）；已保留现有数据卷，中止后续切换。排查命令：./docker-ctl.sh logs init && ./docker-ctl.sh status"
+    fi
     die "阶段 wait_init_ok 检测到 init 容器未成功退出（状态=${status:-unknown}，超时限制=${timeout_sec}s）；已保留现有数据卷，中止后续切换。排查命令：./docker-ctl.sh logs init && ./docker-ctl.sh status"
   fi
-  info "init 容器已完成（ExitCode=0）"
+
+  _dump_init_failure_logs
+  if (( wait_rc != 0 )); then
+    die "阶段 wait_init_ok 执行 wait 命令失败（exit=${wait_rc}${wait_err:+，原因=${wait_err}}${wait_out:+，stdout=${wait_out}}）；已保留现有数据卷，中止后续切换。排查命令：./docker-ctl.sh logs init && ./docker-ctl.sh status"
+  fi
+  die "阶段 wait_init_ok 未找到 init 容器，无法确认数据库初始化与静态站渲染是否成功；已保留现有数据卷，中止后续切换。排查命令：./docker-ctl.sh logs init && ./docker-ctl.sh status"
 }
 
 parse_published_port() {
@@ -1413,7 +1579,7 @@ check_rollback_compatibility() {
         -v "${pgpass_mount}:/tmp/pgpass.ro:ro" \
         -e "PGHOST=${PGHOST}" -e "PGPORT=${PGPORT}" -e "PGUSER=${PGUSER}" -e "PGDATABASE=${PGDATABASE}" \
         -e "PGPASSFILE=/tmp/pgpass" ${PGSSLMODE:+-e "PGSSLMODE=${PGSSLMODE}"} \
-        postgres:16-alpine sh -eu -c 'umask 077; cp /tmp/pgpass.ro /tmp/pgpass; chmod 0600 /tmp/pgpass; exec psql -w -v ON_ERROR_STOP=1 -t -A -c "$1"' sh "${query_sql}" 2>/dev/null)" || q_rc=$?
+        "${PG_TOOL_IMAGE}" sh -eu -c 'umask 077; cp /tmp/pgpass.ro /tmp/pgpass; chmod 0600 /tmp/pgpass; exec psql -w -v ON_ERROR_STOP=1 -t -A -c "$1"' sh "${query_sql}" 2>/dev/null)" || q_rc=$?
     else
       cleanup_temp_pgpass
       die "缺少 psql 与 docker，无法查询外接库 goose_db_version，已中止回滚"
@@ -1828,13 +1994,29 @@ cmd_init_env() {
       die "非交互环境请通过 --domain <主域名> 指定域名"
     fi
   fi
+  # 严格归一化：先去空白与转小写，再剥协议、path/query/frag、userinfo@、端口、尾点与前导 www.
+  domain="${domain%$'\r'}"
+  domain="${domain#"${domain%%[![:space:]]*}"}"
+  domain="${domain%"${domain##*[![:space:]]}"}"
+  domain="$(printf '%s' "${domain}" | tr '[:upper:]' '[:lower:]')"
   domain="${domain#https://}"
   domain="${domain#http://}"
   domain="${domain%%/*}"
+  domain="${domain%%\?*}"
+  domain="${domain%%#*}"
+  if [[ "${domain}" == *@* ]]; then
+    domain="${domain##*@}"
+  fi
+  if [[ "${domain}" == \[*\]* ]]; then
+    die "域名格式无效：${domain}（不支持 IPv6 字面量，示例：example.com）"
+  fi
+  domain="${domain%%:*}"
+  while [[ "${domain}" == *. ]]; do
+    domain="${domain%.}"
+  done
   domain="${domain#www.}"
-  domain="$(printf '%s' "${domain}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
   gateway_mode="$(printf '%s' "${gateway_mode}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
-  [[ -n "${domain}" && "${domain}" == *.* ]] || die "域名格式无效：${domain}（示例：example.com）"
+  [[ -n "${domain}" && "${domain}" == *.* && "${domain}" != *".."* && "${domain}" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || die "域名格式无效：${domain}（示例：example.com）"
   [[ "${region}" == "global" || "${region}" == "cn" ]] || die "不支持的 --region=${region}（仅允许 global 或 cn）"
   [[ "${gateway_mode}" == "internal" || "${gateway_mode}" == "tls" ]] || die "不支持的 --gateway=${gateway_mode}（仅允许 internal 或 tls）"
   if [[ "${gateway_mode}" == "tls" && ! -f "${SCRIPT_DIR}/docker-compose.gateway.yml" ]]; then
@@ -1852,44 +2034,66 @@ cmd_init_env() {
   mn_pw="$(openssl rand -hex 24)"
 
   local pg_user ch_user pg_db ch_db mn_user
-  pg_user="$(grep -E '^POSTGRES_USER=' "${tmpl}" | tail -n 1 | cut -d= -f2- || echo linketic)"
-  pg_db="$(grep -E '^POSTGRES_DB=' "${tmpl}" | tail -n 1 | cut -d= -f2- || echo linketic_prod)"
-  ch_user="$(grep -E '^CLICKHOUSE_USER=' "${tmpl}" | tail -n 1 | cut -d= -f2- || echo linketic)"
-  ch_db="$(grep -E '^CLICKHOUSE_DB=' "${tmpl}" | tail -n 1 | cut -d= -f2- || echo linketic_analytics)"
-  mn_user="$(grep -E '^MINIO_ROOT_USER=' "${tmpl}" | tail -n 1 | cut -d= -f2- || echo linketic_s3_admin)"
+  pg_user="$(tr -d '\r' < "${tmpl}" | grep -E '^POSTGRES_USER=' | tail -n 1 | cut -d= -f2- || echo linketic)"
+  pg_db="$(tr -d '\r' < "${tmpl}" | grep -E '^POSTGRES_DB=' | tail -n 1 | cut -d= -f2- || echo linketic_prod)"
+  ch_user="$(tr -d '\r' < "${tmpl}" | grep -E '^CLICKHOUSE_USER=' | tail -n 1 | cut -d= -f2- || echo linketic)"
+  ch_db="$(tr -d '\r' < "${tmpl}" | grep -E '^CLICKHOUSE_DB=' | tail -n 1 | cut -d= -f2- || echo linketic_analytics)"
+  mn_user="$(tr -d '\r' < "${tmpl}" | grep -E '^MINIO_ROOT_USER=' | tail -n 1 | cut -d= -f2- || echo linketic_s3_admin)"
 
-  tr -d '\r' < "${tmpl}" > "${ENV_FILE}.tmp"
-  sed -i \
-    -e "s|^GATEWAY_MODE=.*|GATEWAY_MODE=${gateway_mode}|" \
-    -e "s|^REGION=.*|REGION=${region}|" \
-    -e "s|^WEB_ORIGIN=.*|WEB_ORIGIN=https://www.${domain}|" \
-    -e "s|^APP_ORIGIN=.*|APP_ORIGIN=https://app.${domain}|" \
-    -e "s|^STAFF_ORIGIN=.*|STAFF_ORIGIN=https://admin.${domain}|" \
-    -e "s|^SHORT_HOST=.*|SHORT_HOST=s.${domain}|" \
-    -e "s|^FILE_HOST=.*|FILE_HOST=f.${domain}|" \
-    -e "s|^SAAS_TARGET=.*|SAAS_TARGET=s.${domain}|" \
-    -e "s|^S3_PUBLIC_HOST=.*|S3_PUBLIC_HOST=s3.${domain}|" \
-    -e "s|^S3_PUBLIC_ENDPOINT=.*|S3_PUBLIC_ENDPOINT=https://s3.${domain}|" \
-    -e "s|^TRUSTED_PROXY_CIDRS=.*|TRUSTED_PROXY_CIDRS=127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16|" \
-    -e "s|^CADDY_ASK_ALLOWED_CIDRS=.*|CADDY_ASK_ALLOWED_CIDRS=127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16|" \
-    -e "s|^SESSION_SECRET=.*|SESSION_SECRET=${ss}|" \
-    -e "s|^FIELD_ENCRYPTION_KEY=.*|FIELD_ENCRYPTION_KEY=${fek}|" \
-    -e "s|^ANALYTICS_DAILY_KEY=.*|ANALYTICS_DAILY_KEY=${adk}|" \
-    -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=${pg_pw}|" \
-    -e "s|^POSTGRES_DSN=.*|POSTGRES_DSN=postgres://${pg_user}:${pg_pw}@postgres:5432/${pg_db}?sslmode=disable|" \
-    -e "s|^REDIS_PASSWORD=.*|REDIS_PASSWORD=${rd_pw}|" \
-    -e "s|^REDIS_URL=.*|REDIS_URL=redis://:${rd_pw}@redis:6379/0|" \
-    -e "s|^CLICKHOUSE_PASSWORD=.*|CLICKHOUSE_PASSWORD=${ch_pw}|" \
-    -e "s|^CLICKHOUSE_DSN=.*|CLICKHOUSE_DSN=http://${ch_user}:${ch_pw}@clickhouse:8123/${ch_db}|" \
-    -e "s|^MINIO_ROOT_PASSWORD=.*|MINIO_ROOT_PASSWORD=${mn_pw}|" \
-    -e "s|^S3_ACCESS_KEY_ID=.*|S3_ACCESS_KEY_ID=${mn_user}|" \
-    -e "s|^S3_SECRET_ACCESS_KEY=.*|S3_SECRET_ACCESS_KEY=${mn_pw}|" \
-    "${ENV_FILE}.tmp"
-  if ! grep -qE '^GATEWAY_MODE=' "${ENV_FILE}.tmp"; then
-    printf '\nGATEWAY_MODE=%s\n' "${gateway_mode}" >> "${ENV_FILE}.tmp"
-  fi
-  chmod 600 "${ENV_FILE}.tmp"
-  mv "${ENV_FILE}.tmp" "${ENV_FILE}"
+  # 跨平台 awk + ENVIRON 替换（兼容 GNU/BSD，完全免疫 &、|、\ 特殊字符，同步替换 MAIL_FROM/SUPPORT_EMAIL/ABUSE_EMAIL）
+  local tmp_env="${ENV_FILE}.tmp.$$"
+  LK_DOMAIN="${domain}" \
+  LK_REGION="${region}" \
+  LK_GW="${gateway_mode}" \
+  LK_SS="${ss}" LK_FEK="${fek}" LK_ADK="${adk}" \
+  LK_PG_USER="${pg_user}" LK_PG_DB="${pg_db}" LK_PG_PW="${pg_pw}" \
+  LK_RD_PW="${rd_pw}" \
+  LK_CH_USER="${ch_user}" LK_CH_DB="${ch_db}" LK_CH_PW="${ch_pw}" \
+  LK_MN_USER="${mn_user}" LK_MN_PW="${mn_pw}" \
+  awk '
+    BEGIN {
+      has_gw = 0
+      d = ENVIRON["LK_DOMAIN"]
+    }
+    {
+      sub(/\r$/, "")
+      if ($0 ~ /^GATEWAY_MODE=/) { print "GATEWAY_MODE=" ENVIRON["LK_GW"]; has_gw = 1; next }
+      if ($0 ~ /^REGION=/) { print "REGION=" ENVIRON["LK_REGION"]; next }
+      if ($0 ~ /^WEB_ORIGIN=/) { print "WEB_ORIGIN=https://www." d; next }
+      if ($0 ~ /^APP_ORIGIN=/) { print "APP_ORIGIN=https://app." d; next }
+      if ($0 ~ /^STAFF_ORIGIN=/) { print "STAFF_ORIGIN=https://admin." d; next }
+      if ($0 ~ /^SHORT_HOST=/) { print "SHORT_HOST=s." d; next }
+      if ($0 ~ /^FILE_HOST=/) { print "FILE_HOST=f." d; next }
+      if ($0 ~ /^SAAS_TARGET=/) { print "SAAS_TARGET=s." d; next }
+      if ($0 ~ /^S3_PUBLIC_HOST=/) { print "S3_PUBLIC_HOST=s3." d; next }
+      if ($0 ~ /^S3_PUBLIC_ENDPOINT=/) { print "S3_PUBLIC_ENDPOINT=https://s3." d; next }
+      if ($0 ~ /^TRUSTED_PROXY_CIDRS=/) { print "TRUSTED_PROXY_CIDRS=127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"; next }
+      if ($0 ~ /^CADDY_ASK_ALLOWED_CIDRS=/) { print "CADDY_ASK_ALLOWED_CIDRS=127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"; next }
+      if ($0 ~ /^MAIL_FROM=.*@example\.com$/) { print substr($0, 1, length($0) - 12) "@" d; next }
+      if ($0 ~ /^SUPPORT_EMAIL=.*@example\.com$/) { print substr($0, 1, length($0) - 12) "@" d; next }
+      if ($0 ~ /^ABUSE_EMAIL=.*@example\.com$/) { print substr($0, 1, length($0) - 12) "@" d; next }
+      if ($0 ~ /^SESSION_SECRET=/) { print "SESSION_SECRET=" ENVIRON["LK_SS"]; next }
+      if ($0 ~ /^FIELD_ENCRYPTION_KEY=/) { print "FIELD_ENCRYPTION_KEY=" ENVIRON["LK_FEK"]; next }
+      if ($0 ~ /^ANALYTICS_DAILY_KEY=/) { print "ANALYTICS_DAILY_KEY=" ENVIRON["LK_ADK"]; next }
+      if ($0 ~ /^POSTGRES_PASSWORD=/) { print "POSTGRES_PASSWORD=" ENVIRON["LK_PG_PW"]; next }
+      if ($0 ~ /^POSTGRES_DSN=/) { print "POSTGRES_DSN=postgres://" ENVIRON["LK_PG_USER"] ":" ENVIRON["LK_PG_PW"] "@postgres:5432/" ENVIRON["LK_PG_DB"] "?sslmode=disable"; next }
+      if ($0 ~ /^REDIS_PASSWORD=/) { print "REDIS_PASSWORD=" ENVIRON["LK_RD_PW"]; next }
+      if ($0 ~ /^REDIS_URL=/) { print "REDIS_URL=redis://:" ENVIRON["LK_RD_PW"] "@redis:6379/0"; next }
+      if ($0 ~ /^CLICKHOUSE_PASSWORD=/) { print "CLICKHOUSE_PASSWORD=" ENVIRON["LK_CH_PW"]; next }
+      if ($0 ~ /^CLICKHOUSE_DSN=/) { print "CLICKHOUSE_DSN=http://" ENVIRON["LK_CH_USER"] ":" ENVIRON["LK_CH_PW"] "@clickhouse:8123/" ENVIRON["LK_CH_DB"]; next }
+      if ($0 ~ /^MINIO_ROOT_PASSWORD=/) { print "MINIO_ROOT_PASSWORD=" ENVIRON["LK_MN_PW"]; next }
+      if ($0 ~ /^S3_ACCESS_KEY_ID=/) { print "S3_ACCESS_KEY_ID=" ENVIRON["LK_MN_USER"]; next }
+      if ($0 ~ /^S3_SECRET_ACCESS_KEY=/) { print "S3_SECRET_ACCESS_KEY=" ENVIRON["LK_MN_PW"]; next }
+      print
+    }
+    END {
+      if (!has_gw) {
+        print "GATEWAY_MODE=" ENVIRON["LK_GW"]
+      }
+    }
+  ' "${tmpl}" > "${tmp_env}"
+  chmod 600 "${tmp_env}"
+  mv -f "${tmp_env}" "${ENV_FILE}"
   info "已生成 ${ENV_FILE}（权限 0600，主域名=${domain}，区域=${region}，网关模式=${gateway_mode}，未回显任何密钥）"
   info "已自动填充 7 组强随机密钥/密码并同步 PostgreSQL/Redis/ClickHouse/MinIO 连接串"
   info "已配置对象存储公网直传端点：S3_PUBLIC_HOST=s3.${domain} / S3_PUBLIC_ENDPOINT=https://s3.${domain}（使用内置 MinIO 时请为 s3.${domain} 配置 DNS 与 HTTPS 反代）"
@@ -1908,7 +2112,22 @@ cmd_check() {
   if LC_ALL=C grep -q $'\r' "${ENV_FILE}"; then
     die "${ENV_FILE} 含 Windows 换行符 (CRLF)，请执行 sed -i 's/\\r$//' ${ENV_FILE} 修复"
   fi
-  for k in SESSION_SECRET FIELD_ENCRYPTION_KEY ANALYTICS_DAILY_KEY POSTGRES_PASSWORD MINIO_ROOT_PASSWORD; do
+  warn_env_dollar_interpolation
+  local profiles_raw req_pg_pw=1 req_mn_pw=1
+  profiles_raw="$(read_env_val COMPOSE_PROFILES)"
+  # bt / 1panel 单文件编排不含 COMPOSE_PROFILES，按内置组件校验；linux 若显式配置了 COMPOSE_PROFILES 则按实际启用组件校验
+  if [[ -n "${profiles_raw}" ]]; then
+    if [[ ",${profiles_raw}," != *",builtin-postgres,"* ]]; then
+      req_pg_pw=0
+    fi
+    if [[ ",${profiles_raw}," != *",builtin-storage,"* ]]; then
+      req_mn_pw=0
+    fi
+  fi
+  local -a required_keys=(SESSION_SECRET FIELD_ENCRYPTION_KEY ANALYTICS_DAILY_KEY)
+  (( req_pg_pw == 1 )) && required_keys+=(POSTGRES_PASSWORD)
+  (( req_mn_pw == 1 )) && required_keys+=(MINIO_ROOT_PASSWORD)
+  for k in "${required_keys[@]}"; do
     if [[ -z "$(read_env_val "${k}")" ]]; then
       die "${ENV_FILE} 缺少必填项 ${k}（可执行 ./docker-ctl.sh init-env --domain 你的域名 一键生成）"
     fi
@@ -1924,8 +2143,19 @@ cmd_check() {
   if [[ -n "${ch_dsn}" && "${ch_dsn}" == *"请替换"* ]]; then
     die "${ENV_FILE} 的 CLICKHOUSE_DSN 仍含中文占位符「请替换」，请替换为实际密码"
   fi
-  if [[ -n "${rd_pw}" && "${rd_url}" != *"@"* ]]; then
-    die "${ENV_FILE} 已设置 REDIS_PASSWORD，但 REDIS_URL 未携带密码认证！请改为 redis://:<密码>@redis:6379/0（否则 core-api/worker 会报 redis_connect_failed）"
+  if [[ -n "${rd_pw}" ]]; then
+    local rd_has_pw=0 rd_ui=""
+    if [[ "${rd_url}" =~ ^[Rr][Ee][Dd][Ii][Ss][Ss]?://([^@/]+)@ ]]; then
+      rd_ui="${BASH_REMATCH[1]}"
+      if [[ "${rd_ui}" == *:* ]]; then
+        [[ -n "${rd_ui#*:}" ]] && rd_has_pw=1
+      elif [[ -n "${rd_ui}" ]]; then
+        rd_has_pw=1
+      fi
+    fi
+    if (( rd_has_pw == 0 )); then
+      die "${ENV_FILE} 已设置 REDIS_PASSWORD，但 REDIS_URL 未携带非空密码认证！请改为 redis://:<密码>@redis:6379/0（否则 core-api/worker 会报 redis_connect_failed）"
+    fi
   fi
   local app_origin s3_ep s3_ep_lower s3_pub_ep s3_pub_host
   app_origin="$(read_env_val APP_ORIGIN)"
@@ -2030,13 +2260,8 @@ cmd_status() {
 
 cmd_logs() {
   check_env
-  # 对常见密码/DSN/Bearer 凭证与敏感键名进行基础脱敏
-  dc logs --tail=100 "$@" 2>&1 | sed -E \
-    -e 's|(postgres(ql)?://[^:]+:)[^@]+(@)|\1***REDACTED***\3|g' \
-    -e 's|(redis://[^:]*:)[^@]+(@)|\1***REDACTED***\2|g' \
-    -e 's|(http://[^:]+:)[^@]+(@)|\1***REDACTED***\2|g' \
-    -e 's|(Bearer[[:space:]]+)[A-Za-z0-9._-]+|\1***REDACTED***|g' \
-    -e 's|((POSTGRES_PASSWORD|REDIS_PASSWORD|CLICKHOUSE_PASSWORD|MINIO_ROOT_PASSWORD|SESSION_SECRET|FIELD_ENCRYPTION_KEY|ANALYTICS_DAILY_KEY|S3_SECRET_ACCESS_KEY|STRIPE_SECRET_KEY)[=:][[:space:]]*)[^[:space:]",}]+|\1***REDACTED***|g'
+  # 对常见密码/DSN/Bearer 凭证与敏感键名进行统一脱敏
+  dc logs --tail=100 "$@" 2>&1 | _redact_sensitive_output
 }
 
 cmd_version() {
@@ -2161,10 +2386,10 @@ cmd_backup() {
         -v "${pgpass_mount}:/tmp/pgpass.ro:ro" \
         -e "PGHOST=${PGHOST}" -e "PGPORT=${PGPORT}" -e "PGUSER=${PGUSER}" -e "PGDATABASE=${PGDATABASE}" \
         -e "PGPASSFILE=/tmp/pgpass" ${PGSSLMODE:+-e "PGSSLMODE=${PGSSLMODE}"} \
-        postgres:16-alpine sh -eu -c 'umask 077; cp /tmp/pgpass.ro /tmp/pgpass; chmod 0600 /tmp/pgpass; exec pg_dump -w -Fc' > "${tmp_dump}"; then
+        "${PG_TOOL_IMAGE}" sh -eu -c 'umask 077; cp /tmp/pgpass.ro /tmp/pgpass; chmod 0600 /tmp/pgpass; exec pg_dump -w -Fc' > "${tmp_dump}"; then
         cleanup_temp_pgpass
         cleanup_backup_temps
-        die "使用临时 postgres:16-alpine 容器备份外接 PostgreSQL 失败（若需接入指定网络请设 DOCKER_BACKUP_NETWORK，或升级时传入 --external-backup <文件>）"
+        die "使用临时 ${PG_TOOL_IMAGE} 容器备份外接 PostgreSQL 失败（若需接入指定网络请设 DOCKER_BACKUP_NETWORK，或升级时传入 --external-backup <文件>）"
       fi
     else
       cleanup_temp_pgpass
@@ -2183,16 +2408,30 @@ cmd_backup() {
   local sha
   sha="$(calc_sha256 "${tmp_dump}")"
 
-  # POSIX 原子无覆盖硬链接抢占目标文件名（同秒冲突自动附加唯一后缀，绝不覆盖或删除已发布归档）
+  # 原子无覆盖发布备份文件：优先 POSIX 硬链接，文件系统不支持硬链接时降级为 noclobber 原子创建并保留 0600 权限
+  _publish_file_noclobber() {
+    local src="$1" dst="$2"
+    if ln "${src}" "${dst}" 2>/dev/null; then
+      return 0
+    fi
+    if [[ ! -e "${dst}" ]]; then
+      if ( umask 077; set -C; cat "${src}" > "${dst}" ) 2>/dev/null; then
+        chmod 600 "${dst}" 2>/dev/null || true
+        return 0
+      fi
+    fi
+    return 1
+  }
+
   local final_dump="" final_meta="" candidate="${out_dir}/linketic-pg-${ts}.dump"
-  if ln "${tmp_dump}" "${candidate}" 2>/dev/null; then
+  if _publish_file_noclobber "${tmp_dump}" "${candidate}"; then
     final_dump="${candidate}"
   else
     local seq=1 seq_str
     while (( seq <= 999 )); do
       seq_str="$(printf '%02d' "${seq}")"
       candidate="${out_dir}/linketic-pg-${ts}-${seq_str}-$$.dump"
-      if ln "${tmp_dump}" "${candidate}" 2>/dev/null; then
+      if _publish_file_noclobber "${tmp_dump}" "${candidate}"; then
         final_dump="${candidate}"
         break
       fi
@@ -2201,7 +2440,7 @@ cmd_backup() {
   fi
   if [[ -z "${final_dump}" ]]; then
     cleanup_backup_temps
-    die "无法通过原子无覆盖硬链接发布备份文件（目录=${out_dir}，时间戳=${ts}）"
+    die "无法通过原子无覆盖方式发布备份文件（目录=${out_dir}，时间戳=${ts}）"
   fi
   final_meta="${final_dump%.dump}.meta.json"
 
@@ -2216,9 +2455,9 @@ cmd_backup() {
     "$(json_escape "${sha}")" \
     "$(json_escape "$(basename "${final_dump}")")" > "${tmp_meta}"
   chmod 600 "${tmp_meta}"
-  if ! ln "${tmp_meta}" "${final_meta}" 2>/dev/null; then
+  if ! _publish_file_noclobber "${tmp_meta}" "${final_meta}"; then
     cleanup_backup_temps
-    die "无法通过原子无覆盖硬链接发布备份清单（${final_meta} 已存在）"
+    die "无法通过原子无覆盖方式发布备份清单（${final_meta} 已存在）"
   fi
 
   cleanup_backup_temps
@@ -2812,18 +3051,57 @@ _cmd_upgrade_apply() {
     exit 1
   fi
   if ! wait_stack_ready "${target_ver}"; then
+    _rollback_local_apply_failure "${env_bak}" "${managed_bak_dir}"
+    printf '[docker-ctl][ERROR] 升级后健康检查或目标版本校验未通过；已自动还原原受管文件与 %s（原镜像：%s）\n' "${ENV_FILE}" "${prev_image}" >&2
     if (( restore_on_ready_fail == 1 )); then
-      _rollback_local_apply_failure "${env_bak}" "${managed_bak_dir}"
-      printf '[docker-ctl][ERROR] 升级后健康检查或目标版本校验未通过；已自动还原原受管文件与 %s（原镜像：%s）\n' "${ENV_FILE}" "${prev_image}" >&2
       _print_local_recovery_hint "${prev_image}" "${env_parent_bak}" "${db_backup_ref}"
     else
-      printf '[docker-ctl][ERROR] 升级后健康检查或目标版本校验未通过；原配置已保留于 %s（原镜像：%s），可执行 ./docker-ctl.sh rollback %s\n' "${env_bak}" "${prev_image}" "${prev_image}" >&2
+      printf '[docker-ctl][ERROR] 如需继续排查或显式回退历史镜像，可执行：./docker-ctl.sh rollback %s\n' "${prev_image}" >&2
     fi
     exit 1
   fi
   rm -f "${env_bak}"
   cleanup_local_upgrade_temps
   info "升级成功并已通过全部健康与版本校验！如需回退可执行：./docker-ctl.sh rollback ${prev_image}"
+}
+
+_check_upgrade_schema_not_downgrade() {
+  local new_image="${1:-}"
+  [[ -n "${new_image}" ]] || return 0
+  command -v docker >/dev/null 2>&1 || return 0
+  docker image inspect "${new_image}" >/dev/null 2>&1 || return 0
+
+  local ver_out="" img_schema=""
+  ver_out="$(MSYS_NO_PATHCONV=1 docker run --rm "${new_image}" cli version 2>/dev/null || true)"
+  img_schema="$(printf '%s\n' "${ver_out}" | sed -nE 's/^.*Schema:[[:space:]]*v?([0-9]+).*$/\1/p' | head -n1)"
+  [[ "${img_schema}" =~ ^[1-9][0-9]*$ ]] || return 0
+
+  if ! try_resolve_env_db_target; then
+    return 0
+  fi
+  local cur_schema_raw="" q_rc=0
+  local query_sql="SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version WHERE is_applied = true;"
+  if [[ "${ENV_DB_MODE}" == "builtin" ]] && has_builtin_postgres_running; then
+    local db_user="${POSTGRES_USER:-$(read_env_val POSTGRES_USER linketic)}"
+    cur_schema_raw="$(dc exec -T postgres psql -U "${db_user}" -d "${ENV_DB_NAME}" -v ON_ERROR_STOP=1 -t -A -c "${query_sql}" 2>/dev/null)" || q_rc=$?
+  elif [[ "${ENV_DB_MODE}" == "external" ]]; then
+    local dsn="$(read_env_val POSTGRES_MIGRATE_DSN)"
+    [[ -n "${dsn}" ]] || dsn="$(read_env_val POSTGRES_DSN)"
+    if setup_pg_env_from_dsn "${dsn}"; then
+      if command -v psql >/dev/null 2>&1; then
+        cur_schema_raw="$(psql -w -v ON_ERROR_STOP=1 -t -A -c "${query_sql}" 2>/dev/null)" || q_rc=$?
+      fi
+      cleanup_temp_pgpass
+    fi
+  else
+    return 0
+  fi
+
+  local cur_schema
+  cur_schema="$(printf '%s' "${cur_schema_raw}" | tr -d '[:space:]')"
+  if (( q_rc == 0 )) && [[ "${cur_schema}" =~ ^[1-9][0-9]*$ ]] && (( 10#${img_schema} < 10#${cur_schema} )); then
+    die "拒绝升级：检测到 Schema 降级！当前数据库 goose_db_version=v${cur_schema}，目标镜像 ${new_image} 期望 Schema=v${img_schema}。如需回退请改用 ./docker-ctl.sh rollback ${new_image}"
+  fi
 }
 
 cmd_upgrade() {
@@ -2870,6 +3148,7 @@ cmd_upgrade() {
     cmd_backup
   fi
 
+  _check_upgrade_schema_not_downgrade "${new_image}"
   env_bak="$(create_env_backup "upgrade")"
   _cmd_upgrade_apply "${new_image}" "${prev_image}" "${env_bak}" "0"
 }
@@ -2924,15 +3203,18 @@ cmd_upgrade_local() {
   local norm_ver="${VERIFIED_RELEASE_VER}"
   local new_image="linketic/linketic:${norm_ver}"
 
-  # 2. 检查环境、网关模式并确认当前 Compose 路线
+  # 2. 检查环境、网关模式并严格匹配当前 Compose 路线（避免自定义文件名含 bt/1panel 子串误判）
   check_env
   resolve_gateway_mode "upgrade"
   local compose_base route_dir
   compose_base="$(basename "${COMPOSE_FILE}")"
   case "${compose_base}" in
-    *bt*) route_dir="bt" ;;
-    *1panel*) route_dir="1panel" ;;
-    *) route_dir="linux" ;;
+    docker-compose.bt.yml) route_dir="bt" ;;
+    docker-compose.1panel.yml) route_dir="1panel" ;;
+    docker-compose.yml) route_dir="linux" ;;
+    *)
+      die "无法从编排文件名 ${compose_base} 精确识别部署路线（仅支持 docker-compose.yml、docker-compose.bt.yml、docker-compose.1panel.yml）"
+      ;;
   esac
   info "发布双文件校验通过（version=${norm_ver}，路线=${route_dir}，编排=${compose_base}）"
 
@@ -3056,7 +3338,8 @@ cmd_rollback() {
     exit 1
   fi
   if ! wait_stack_ready "${target_ver}"; then
-    printf '[docker-ctl][ERROR] 回滚后健康检查或目标版本校验未通过；原配置已保留于 %s（回滚前镜像：%s）\n' "${env_bak}" "${prev_image}" >&2
+    restore_env_backup "${env_bak}"
+    printf '[docker-ctl][ERROR] 回滚后健康检查或目标版本校验未通过；已自动还原原 %s（回滚前镜像：%s），请立即运行 ./docker-ctl.sh status 与 logs 排查\n' "${ENV_FILE}" "${prev_image}" >&2
     exit 1
   fi
   rm -f "${env_bak}"

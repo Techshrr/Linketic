@@ -97,6 +97,123 @@ function writeLF(filePath, content) {
   fs.writeFileSync(filePath, toLF(content), { encoding: "utf8" });
 }
 
+function resolvePythonBin() {
+  const candidates = [
+    path.join(ROOT, ".venv", "Scripts", "python.exe"),
+    "python3",
+    "python",
+  ];
+  for (const bin of candidates) {
+    if (bin.includes(path.sep) && !fs.existsSync(bin)) continue;
+    const probe = spawnSync(bin, ["--version"], { encoding: "utf8" });
+    if (probe.status === 0) return bin;
+  }
+  return null;
+}
+
+// 确定性 POSIX tar.gz 打包（避免 Windows 原生 tar.exe 写出 0666 丢失 docker-ctl.sh 可执行位）：
+// 目录 0755、*/docker-ctl.sh 0755、其余普通文件 0644。
+function packBundleTarGzDeterministic(stageDir, archivePath, topEntries) {
+  const pyBin = resolvePythonBin();
+  if (!pyBin) {
+    throw new Error("未找到 Python 解释器（用于写入精确 POSIX tar 权限位，禁止输出 0666 损坏发行包）");
+  }
+  const packPy = `
+import os, sys, tarfile
+
+stage = sys.argv[1]
+archive = sys.argv[2]
+tops = sys.argv[3:]
+
+def norm_mode(rel, is_dir):
+    if is_dir:
+        return 0o755
+    parts = rel.split("/")
+    if len(parts) == 2 and parts[1] == "docker-ctl.sh":
+        return 0o755
+    return 0o644
+
+def add_dir(tf, full_dir, rel_dir):
+    ti = tarfile.TarInfo(name=rel_dir)
+    ti.type = tarfile.DIRTYPE
+    ti.mode = 0o755
+    ti.uid = 0
+    ti.gid = 0
+    ti.uname = "root"
+    ti.gname = "root"
+    ti.mtime = int(os.path.getmtime(full_dir))
+    tf.addfile(ti)
+
+def add_file(tf, full_path, rel_path):
+    st = os.stat(full_path)
+    ti = tarfile.TarInfo(name=rel_path)
+    ti.size = st.st_size
+    ti.mode = norm_mode(rel_path, False)
+    ti.uid = 0
+    ti.gid = 0
+    ti.uname = "root"
+    ti.gname = "root"
+    ti.mtime = int(st.st_mtime)
+    with open(full_path, "rb") as f:
+        tf.addfile(ti, f)
+
+with tarfile.open(archive, "w:gz") as tf:
+    for entry in tops:
+        entry_full = os.path.join(stage, entry)
+        if not os.path.exists(entry_full):
+            raise FileNotFoundError(f"缺少打包项: {entry_full}")
+        if os.path.isdir(entry_full):
+            add_dir(tf, entry_full, entry)
+            for root, dirs, files in os.walk(entry_full):
+                dirs.sort()
+                files.sort()
+                rel_root = os.path.relpath(root, stage).replace("\\\\", "/")
+                if rel_root != entry:
+                    add_dir(tf, root, rel_root)
+                for fn in files:
+                    full = os.path.join(root, fn)
+                    rel = f"{rel_root}/{fn}"
+                    add_file(tf, full, rel)
+        else:
+            add_file(tf, entry_full, entry)
+`;
+  const res = spawnSync(pyBin, ["-c", packPy, stageDir, archivePath, ...topEntries], {
+    encoding: "utf8",
+  });
+  if (res.status !== 0) {
+    throw new Error(`Python tarfile 打包失败（exit=${res.status}）：${(res.stderr || res.stdout || "").trim()}`);
+  }
+}
+
+function buildRenderSiteProdSmokeScript(cliBin, srcDir) {
+  return [
+    "set -eu",
+    `CLI="${cliBin}"`,
+    `SRC="${srcDir}"`,
+    'WORK="$(mktemp -d /tmp/lk-rs-prod-XXXXXX)"',
+    'trap \'rm -rf "$WORK"\' EXIT',
+    'scan_forbidden() {',
+    '  dir="$1"; shift',
+    '  for needle in "$@"; do',
+    '    hit="$(grep -r -i -l -F --exclude=".linketic-rendered.json" --include="*.html" --include="*.htm" --include="*.js" --include="*.mjs" --include="*.css" --include="*.xml" --include="*.txt" --include="*.json" --include="*.webmanifest" "$needle" "$dir" 2>/dev/null | head -n 5 || true)"',
+    '    if [ -n "$hit" ]; then',
+    '      echo "RESIDUAL_DETECTED needle=$needle files=$hit" >&2',
+    '      exit 1',
+    '    fi',
+    '  done',
+    '}',
+    'cp -a "$SRC/." "$WORK/"',
+    '"$CLI" render-site --static-dir "$WORK" --web-origin https://www.acme-brand.cn --app-origin https://app.acme-brand.cn --staff-origin https://admin.acme-brand.cn --short-host s.acme-brand.cn --file-host f.acme-brand.cn --brand-name AcmeBrand',
+    'scan_forbidden "$WORK" "linketic.com" "127.0.0.1" "fixture-google"',
+    '"$CLI" render-site --static-dir "$WORK" --web-origin https://mycorp.com.cn --app-origin https://console.mycorp.com.cn --staff-origin https://ops.mycorp.com.cn --short-host go.mycorp.com.cn --file-host dl.mycorp.com.cn --brand-name MyCorp',
+    'scan_forbidden "$WORK" "acme-brand.cn" "linketic.com"',
+    'rm -rf "$WORK"/*',
+    'cp -a "$SRC/." "$WORK/"',
+    '"$CLI" render-site --static-dir "$WORK" --web-origin https://www.linketic.com --app-origin https://app.linketic.com --staff-origin https://admin.linketic.com --short-host s.linketic.com --file-host f.linketic.com --brand-name Linketic',
+    'echo "RENDER_SITE_PROD_3ROUNDS_OK"',
+  ].join("\n");
+}
+
 function sha256File(filePath) {
   const hash = crypto.createHash("sha256");
   hash.update(fs.readFileSync(filePath));
@@ -464,11 +581,14 @@ function main() {
 
   // 扁平打包 bundle tar.gz：解压至 /opt/linketic-docker 后直接可见 bt/、linux/、1panel/，无需 --strip-components=1
   if (fs.existsSync(BUNDLE_TAR)) fs.rmSync(BUNDLE_TAR, { force: true });
-  execFileSync(
-    "tar",
-    ["-czf", BUNDLE_TAR, "-C", STAGE_DIR, "bt", "linux", "1panel", "README-Docker三种部署入口.md", ...notices, "compliance"],
-    { stdio: "inherit" },
-  );
+  packBundleTarGzDeterministic(STAGE_DIR, BUNDLE_TAR, [
+    "bt",
+    "linux",
+    "1panel",
+    "README-Docker三种部署入口.md",
+    ...notices,
+    "compliance",
+  ]);
 
   let imageDigest = "";
   let imageArch = "linux/amd64";
@@ -574,7 +694,25 @@ function main() {
     if (!rgJson.passed || !rgJson.installable?.passed || rgJson.deploy_mode !== "docker") {
       throw new Error(`镜像 release-gate installable 结论异常：${JSON.stringify(rgJson)}`);
     }
-    console.log(`镜像冒烟通过：${APP_IMAGE}（cli version OK，ZERO_CRLF_OK，manifest OK，release-gate installable PASS）`);
+    const rsProdRes = spawnSync(
+      "docker",
+      [
+        "run",
+        "--rm",
+        "--entrypoint",
+        "sh",
+        APP_IMAGE,
+        "-c",
+        buildRenderSiteProdSmokeScript("/app/bin/linketic-cli", "/app/static-src"),
+      ],
+      { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 },
+    );
+    if (rsProdRes.status !== 0 || !(rsProdRes.stdout || "").includes("RENDER_SITE_PROD_3ROUNDS_OK")) {
+      throw new Error(
+        `镜像无 --allow-test-hosts 三轮 render-site 冒烟失败（exit=${rsProdRes.status}）：stderr=${(rsProdRes.stderr || "").trim()} stdout=${(rsProdRes.stdout || "").trim()}`,
+      );
+    }
+    console.log(`镜像冒烟通过：${APP_IMAGE}（cli version OK，ZERO_CRLF_OK，manifest OK，release-gate installable PASS，render-site 3 轮无残留 PASS）`);
     if (RELEASE_MODE) {
       const checkImageArgs = [
         path.join(ROOT, "scripts", "sync-changelog-release.mjs"),

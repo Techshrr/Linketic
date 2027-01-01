@@ -140,6 +140,9 @@ cp "$ROOT/ops/upgrade/linketic-upgrade.sh" "$STAGE/ops/upgrade/linketic-upgrade.
 cp "$ROOT/ops/env.example" "$STAGE/ops/env.example"
 cp -a "$ROOT/ops/native/." "$STAGE/ops/native/"
 cp "$ROOT/ops/native/README-站长必读.txt" "$STAGE/README-站长必读.txt"
+# 显式清除 Windows CRLF，确保在任何工作树下产出的 systemd unit / Caddyfile / logrotate / 运维脚本均为纯 LF
+find "$STAGE/ops" -type f -exec sh -c 'for f do tr -d "\r" < "$f" > "$f.lf-tmp" && mv -f "$f.lf-tmp" "$f"; done' sh {} +
+tr -d '\r' < "$STAGE/README-站长必读.txt" > "$STAGE/README-站长必读.txt.lf-tmp" && mv -f "$STAGE/README-站长必读.txt.lf-tmp" "$STAGE/README-站长必读.txt"
 chmod 0755 "$STAGE/ops/install.sh" "$STAGE/ops/linketicctl" "$STAGE/ops/upgrade/linketic-upgrade.sh"
 
 FRONTEND_VER="external"

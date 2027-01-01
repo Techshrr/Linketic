@@ -32,11 +32,28 @@ redact_stream() {
 }
 
 urldecode_safe() {
-  local s="${1:-}"
-  s="${s//\\/\\\\}"
-  s="${s//+/ }"
-  s="${s//%/\\x}"
-  printf '%b' "$s"
+  local s="${1:-}" out="" i=0 len="${#1}" ch hex
+  if [[ -z "$s" ]]; then
+    return 0
+  fi
+  len="${#s}"
+  while (( i < len )); do
+    ch="${s:i:1}"
+    if [[ "$ch" == "%" ]] && (( i + 2 < len )); then
+      hex="${s:i+1:2}"
+      if [[ "$hex" =~ ^[0-9A-Fa-f]{2}$ ]]; then
+        local decoded
+        printf -v decoded '\\x%s' "$hex"
+        printf -v ch '%b' "$decoded"
+        out+="$ch"
+        i=$((i + 3))
+        continue
+      fi
+    fi
+    out+="$ch"
+    i=$((i + 1))
+  done
+  printf '%s' "$out"
 }
 
 escape_pgpass() {
@@ -95,7 +112,10 @@ setup_pg_env_from_dsn() {
     local rest="${raw_dsn#*://}" query=""
     if [[ "$rest" == *\?* ]]; then query="${rest#*\?}"; rest="${rest%%\?*}"; fi
     local authority="$rest"
-    if [[ "$rest" == */* ]]; then authority="${rest%%/*}"; pg_db="${rest#*/}"; fi
+    if [[ "$rest" == */* ]]; then
+      authority="${rest%%/*}"
+      pg_db="$(urldecode_safe "${rest#*/}")"
+    fi
     local hostport="$authority"
     if [[ "$authority" == *@* ]]; then
       local userinfo="${authority%@*}"
@@ -107,7 +127,20 @@ setup_pg_env_from_dsn() {
         pg_user="$(urldecode_safe "$userinfo")"
       fi
     fi
-    if [[ "$hostport" == *:* ]]; then
+    hostport="${hostport//%5B/[}"
+    hostport="${hostport//%5b/[}"
+    hostport="${hostport//%5D/]}"
+    hostport="${hostport//%5d/]}"
+    if [[ "$hostport" == \[*\]* ]]; then
+      local bracket_host="${hostport#\[}"
+      pg_host="${bracket_host%%\]*}"
+      local after_bracket="${bracket_host#*\]}"
+      if [[ "$after_bracket" == :* ]]; then
+        pg_port="${after_bracket#:}"
+      elif [[ -n "$after_bracket" ]]; then
+        return 1
+      fi
+    elif [[ "$hostport" == *:* ]]; then
       pg_host="${hostport%%:*}"; pg_port="${hostport##*:}"
     else
       pg_host="$hostport"
@@ -120,11 +153,52 @@ setup_pg_env_from_dsn() {
       IFS="$old_ifs"
     fi
   else
-    local tok k v
-    for tok in $raw_dsn; do
-      [[ "$tok" != *=* ]] && continue
-      k="${tok%%=*}"; v="${tok#*=}"
-      v="${v#\'}" ; v="${v%\'}"; v="${v#\"}" ; v="${v%\"}"
+    # key=value 解析器：支持单/双引号包裹值（含空格与转义引号）
+    local s="$raw_dsn" len="${#raw_dsn}" i=0 ch k v quote
+    while (( i < len )); do
+      while (( i < len )); do
+        ch="${s:i:1}"
+        [[ "$ch" == " " || "$ch" == $'\t' || "$ch" == $'\r' || "$ch" == $'\n' ]] || break
+        i=$((i + 1))
+      done
+      (( i >= len )) && break
+      k=""
+      while (( i < len )); do
+        ch="${s:i:1}"
+        [[ "$ch" == "=" || "$ch" == " " || "$ch" == $'\t' ]] && break
+        k+="$ch"
+        i=$((i + 1))
+      done
+      if (( i >= len )) || [[ "${s:i:1}" != "=" ]]; then
+        return 1
+      fi
+      i=$((i + 1))
+      v=""
+      if (( i < len )) && [[ "${s:i:1}" == "'" || "${s:i:1}" == '"' ]]; then
+        quote="${s:i:1}"
+        i=$((i + 1))
+        while (( i < len )); do
+          ch="${s:i:1}"
+          if [[ "$ch" == "\\" ]] && (( i + 1 < len )); then
+            v+="${s:i+1:1}"
+            i=$((i + 2))
+            continue
+          fi
+          if [[ "$ch" == "$quote" ]]; then
+            i=$((i + 1))
+            break
+          fi
+          v+="$ch"
+          i=$((i + 1))
+        done
+      else
+        while (( i < len )); do
+          ch="${s:i:1}"
+          [[ "$ch" == " " || "$ch" == $'\t' || "$ch" == $'\r' || "$ch" == $'\n' ]] && break
+          v+="$ch"
+          i=$((i + 1))
+        done
+      fi
       case "${k,,}" in
         host) pg_host="$v" ;;
         port) pg_port="$v" ;;
@@ -252,30 +326,44 @@ cmd_logs() {
   local lines=100 raw=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --lines) lines="$2"; shift 2 ;;
+      --lines)
+        [[ $# -ge 2 ]] || { echo "错误：--lines 缺少正整数参数" >&2; exit 2; }
+        lines="$2"; shift 2 ;;
+      --lines=*) lines="${1#*=}"; shift ;;
       --raw) raw=1; shift ;;
       *) echo "未知 logs 参数: $1" >&2; exit 2 ;;
     esac
   done
+  if ! [[ "$lines" =~ ^[1-9][0-9]*$ ]]; then
+    echo "错误：--lines 必须为正整数，当前值=${lines}" >&2
+    exit 2
+  fi
   case "$svc" in
     core-api|edge-router|worker|analytics-worker) ;;
     linketic-core-api|linketic-edge-router|linketic-worker|linketic-analytics-worker) svc="${svc#linketic-}" ;;
     *) echo "未知服务名: ${svc}（支持 core-api/edge-router/worker/analytics-worker）" >&2; exit 2 ;;
   esac
   local log_file="${LOG_DIR}/${svc}.log"
-  local stream_cmd
-  if [[ -f "$log_file" ]]; then
-    stream_cmd=(tail -n "$lines" "$log_file")
+  local err_file="${LOG_DIR}/${svc}.err.log"
+  if [[ -f "$log_file" || -f "$err_file" ]]; then
+    if [[ "$raw" -eq 1 ]]; then
+      [[ -f "$log_file" ]] && { echo "=== ${log_file} ==="; tail -n "$lines" "$log_file"; }
+      [[ -f "$err_file" ]] && { echo "=== ${err_file} ==="; tail -n "$lines" "$err_file"; }
+    else
+      {
+        [[ -f "$log_file" ]] && { echo "=== ${log_file} ==="; tail -n "$lines" "$log_file"; }
+        [[ -f "$err_file" ]] && { echo "=== ${err_file} ==="; tail -n "$lines" "$err_file"; }
+      } | redact_stream
+    fi
   elif command -v journalctl >/dev/null 2>&1; then
-    stream_cmd=(journalctl -u "linketic-${svc}" -n "$lines" --no-pager)
+    if [[ "$raw" -eq 1 ]]; then
+      journalctl -u "linketic-${svc}" -n "$lines" --no-pager
+    else
+      journalctl -u "linketic-${svc}" -n "$lines" --no-pager | redact_stream
+    fi
   else
-    echo "未找到日志文件 ${log_file} 且无 journalctl" >&2
+    echo "未找到日志文件 ${log_file} / ${err_file} 且无 journalctl" >&2
     return 1
-  fi
-  if [[ "$raw" -eq 1 ]]; then
-    "${stream_cmd[@]}"
-  else
-    "${stream_cmd[@]}" | redact_stream
   fi
 }
 
@@ -347,15 +435,22 @@ cmd_backup() {
     cp -a /etc/caddy/sites-enabled/linketic.caddy "${out_dir}/linketic.caddy"
     includes+=("linketic.caddy")
   fi
-  local prev_ver="unknown" db_sha includes_json="" item
-  [[ -f "${INSTALL_ROOT}/manifest.json" ]] && prev_ver="$(grep -oE '"version"[[:space:]]*:[[:space:]]*"[^"]+"' "${INSTALL_ROOT}/manifest.json" | head -n1 | cut -d'"' -f4 || echo "unknown")"
+  local prev_ver="unknown" schema_ver="null" schema_compat="unknown" db_sha includes_json="" item
+  if [[ -f "${INSTALL_ROOT}/manifest.json" ]]; then
+    prev_ver="$(grep -oE '"version"[[:space:]]*:[[:space:]]*"[^"]+"' "${INSTALL_ROOT}/manifest.json" | head -n1 | cut -d'"' -f4 || echo "unknown")"
+    local parsed_sv parsed_sc
+    parsed_sv="$(grep -oE '"target_schema_version"[[:space:]]*:[[:space:]]*[0-9]+' "${INSTALL_ROOT}/manifest.json" | head -n1 | grep -oE '[0-9]+' || true)"
+    [[ "$parsed_sv" =~ ^[0-9]+$ ]] && schema_ver="$parsed_sv"
+    parsed_sc="$(grep -oE '"schema_compatibility"[[:space:]]*:[[:space:]]*"[^"]+"' "${INSTALL_ROOT}/manifest.json" | head -n1 | cut -d'"' -f4 || true)"
+    [[ -n "$parsed_sc" ]] && schema_compat="$parsed_sc"
+  fi
   db_sha="$(sha256sum "${out_dir}/db.dump" | awk '{print $1}')"
   for item in "${includes[@]}"; do
     [[ -n "$includes_json" ]] && includes_json+=","
     includes_json+="\"${item}\""
   done
   cat > "${out_dir}/backup-manifest.json" <<EOF
-{"created_at":"$(date -u +%Y-%m-%dT%H:%M:%SZ)","prev_version":"${prev_ver}","db_dump_sha256":"${db_sha}","schema_compatibility":"backward_compatible","includes":[${includes_json}]}
+{"created_at":"$(date -u +%Y-%m-%dT%H:%M:%SZ)","prev_version":"${prev_ver}","schema_version":${schema_ver},"source_host":"${PGHOST}","database":"${PGDATABASE}","db_dump_sha256":"${db_sha}","schema_compatibility":"${schema_compat}","compatibility_note":"手工快照未自动评估跨版本 DDL 兼容性，恢复前请核对 schema_version 与目标程序版本","includes":[${includes_json}]}
 EOF
   echo "备份完成：${out_dir}"
   echo "  db.dump SHA-256: ${db_sha}"
@@ -393,12 +488,15 @@ cmd_restore() {
   local dir="${1:-}"
   shift || true
   if [[ -z "$dir" || ! -d "$dir" ]]; then
-    echo "用法: linketicctl restore <备份目录> [--db-dsn DSN] --confirm" >&2; return 2
+    echo "用法: linketicctl restore <备份目录> [--db-dsn DSN | LINKETIC_RESTORE_DSN 环境变量] [--allow-db-mismatch] --confirm" >&2; return 2
   fi
-  local target_dsn="${POSTGRES_MIGRATE_DSN:-${POSTGRES_DSN:-}}" confirm=0
+  local target_dsn="${LINKETIC_RESTORE_DSN:-${POSTGRES_MIGRATE_DSN:-${POSTGRES_DSN:-}}}" confirm=0 allow_mismatch=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --db-dsn) target_dsn="$2"; shift 2 ;;
+      --db-dsn)
+        echo "[警告] 通过命令行 --db-dsn 传入 DSN 可能暴露口令至进程列表或 shell 历史，建议改用环境变量 LINKETIC_RESTORE_DSN" >&2
+        target_dsn="$2"; shift 2 ;;
+      --allow-db-mismatch) allow_mismatch=1; shift ;;
       --confirm) confirm=1; shift ;;
       *) echo "未知 restore 参数: $1" >&2; exit 2 ;;
     esac
@@ -410,6 +508,19 @@ cmd_restore() {
   cmd_verify_backup "$dir"
   if ! setup_pg_env_from_dsn "$target_dsn"; then
     echo "错误：缺少有效的目标 PostgreSQL 连接串" >&2; return 1
+  fi
+  if [[ -f "${dir}/backup-manifest.json" ]]; then
+    local mf_db mf_host
+    mf_db="$(grep -oE '"database"[[:space:]]*:[[:space:]]*"[^"]*"' "${dir}/backup-manifest.json" | head -n1 | cut -d'"' -f4 || true)"
+    mf_host="$(grep -oE '"source_host"[[:space:]]*:[[:space:]]*"[^"]*"' "${dir}/backup-manifest.json" | head -n1 | cut -d'"' -f4 || true)"
+    if [[ -n "$mf_db" && "$mf_db" != "$PGDATABASE" && "$allow_mismatch" -ne 1 ]]; then
+      echo "安全拦截：backup-manifest.json 记录库名（${mf_db}）与目标库（${PGDATABASE}）不一致；若确认跨库恢复请显式传 --allow-db-mismatch" >&2
+      return 1
+    fi
+    if [[ -n "$mf_host" && "${mf_host,,}" != "${PGHOST,,}" && "$allow_mismatch" -ne 1 ]]; then
+      echo "安全拦截：backup-manifest.json 记录来源主机（${mf_host}）与目标主机（${PGHOST}）不一致；若确认迁机恢复请显式传 --allow-db-mismatch" >&2
+      return 1
+    fi
   fi
   echo "正在恢复 PostgreSQL 到 ${PGHOST}:${PGPORT}/${PGDATABASE}（使用 0600 临时 PGPASSFILE）..."
   pg_restore -w --clean --if-exists --no-owner --no-privileges -d "$PGDATABASE" "${dir}/db.dump"
@@ -684,16 +795,97 @@ cmd_rollback() {
   bash "$UPGRADE_SCRIPT" --run-id "$run_id" --source rollback --backup-path "$bak"
 }
 
+host_from_origin_ctl() {
+  local raw="${1:-}"
+  raw="${raw%$'\r'}"
+  raw="${raw#"${raw%%[![:space:]]*}"}"
+  raw="${raw%"${raw##*[![:space:]]}"}"
+  raw="${raw,,}"
+  raw="${raw#http://}"
+  raw="${raw#https://}"
+  raw="${raw%%/*}"
+  raw="${raw%%\?*}"
+  raw="${raw%%#*}"
+  if [[ "$raw" == *@* ]]; then
+    raw="${raw##*@}"
+  fi
+  if [[ "$raw" == \[*\]* ]]; then
+    raw="${raw#\[}"
+    raw="${raw%%\]*}"
+  else
+    raw="${raw%%:*}"
+  fi
+  raw="${raw%.}"
+  printf '%s' "$raw"
+}
+
+replace_literal_ctl() {
+  local src="$1" dst="$2" ph="$3" val="$4"
+  LK_PH="$ph" LK_VAL="$val" awk '
+    BEGIN { ph = ENVIRON["LK_PH"]; val = ENVIRON["LK_VAL"]; plen = length(ph) }
+    {
+      line = $0; out = ""
+      while ((idx = index(line, ph)) > 0) {
+        out = out substr(line, 1, idx - 1) val
+        line = substr(line, idx + plen)
+      }
+      print out line
+    }
+  ' "$src" > "$dst"
+}
+
 cmd_apply_domain() {
-  local ef="$ENV_FILE"
+  local ef="$ENV_FILE" reload_caddy=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --env-file) ef="$2"; shift 2 ;;
+      --reload-caddy) reload_caddy=1; shift ;;
       *) echo "未知 apply-domain 参数: $1" >&2; exit 2 ;;
     esac
   done
   "$CLI_BIN" render-site --env-file "$ef" --static-dir "${INSTALL_ROOT}/static"
-  echo "静态站点已按新域名刷新；若同步变更了 Caddy 域名配置，请执行 caddy validate && systemctl reload caddy。"
+  local tmpl="${INSTALL_ROOT}/ops/native/Caddyfile.linketic.template"
+  local caddy_dst="/etc/caddy/sites-enabled/linketic.caddy"
+  if [[ "$reload_caddy" -eq 1 ]]; then
+    if [[ ! -f "$tmpl" ]]; then
+      echo "错误：未找到 Caddy 模板 ${tmpl}" >&2
+      return 1
+    fi
+    load_env_file_safe "$ef"
+    local web_h app_h staff_h short_h file_h tmp_a tmp_b
+    web_h="$(host_from_origin_ctl "${WEB_ORIGIN:-}")"
+    app_h="$(host_from_origin_ctl "${APP_ORIGIN:-}")"
+    staff_h="$(host_from_origin_ctl "${STAFF_ORIGIN:-}")"
+    short_h="$(host_from_origin_ctl "${SHORT_HOST:-}")"
+    file_h="$(host_from_origin_ctl "${FILE_HOST:-${SHORT_HOST:-}}")"
+    tmp_a="${caddy_dst}.tmp-a.$$"
+    tmp_b="${caddy_dst}.tmp-b.$$"
+    mkdir -p "$(dirname "$caddy_dst")"
+    cp "$tmpl" "$tmp_a"
+    local -a pairs=(
+      "{{INSTALL_ROOT}}" "$INSTALL_ROOT"
+      "{{WEB_HOST}}" "$web_h"
+      "{{APP_HOST}}" "$app_h"
+      "{{STAFF_HOST}}" "$staff_h"
+      "{{SHORT_HOST}}" "$short_h"
+      "{{FILE_HOST}}" "$file_h"
+    )
+    local i
+    for (( i = 0; i < ${#pairs[@]}; i += 2 )); do
+      replace_literal_ctl "$tmp_a" "$tmp_b" "${pairs[i]}" "${pairs[i+1]}"
+      mv -f "$tmp_b" "$tmp_a"
+    done
+    mv -f "$tmp_a" "$caddy_dst"
+    if command -v caddy >/dev/null 2>&1 && [[ -f /etc/caddy/Caddyfile ]]; then
+      caddy validate --config /etc/caddy/Caddyfile
+    fi
+    if command -v systemctl >/dev/null 2>&1; then
+      systemctl reload caddy
+    fi
+    echo "静态站点与 Caddy 站点片段已按新域名刷新并重载。"
+  else
+    echo "静态站点已按新域名刷新；如需同步重渲染 ${caddy_dst} 并重载 Caddy，请追加 --reload-caddy（或人工更新后执行 caddy validate && systemctl reload caddy）。"
+  fi
 }
 
 SUB="${1:-}"
