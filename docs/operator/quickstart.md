@@ -23,7 +23,7 @@
 
 ## 第三步：登录私有仓库下载并严格核对校验值（忽略 Source code）
 
-登录有权限访问本项目私有仓库的 GitHub 账号，从 `v1.6.2` Release 页面下载所需资产与 `SHA256SUMS`（忽略自动生成的 `Source code`）。
+登录有权限访问本项目私有仓库的 GitHub 账号，从 `v1.6.3` Release 页面下载所需资产与 `SHA256SUMS`（忽略自动生成的 `Source code`）。
 
 Windows PowerShell（**运行位置**：本机下载目录｜**成功特征**：输出 `<文件名>: OK`｜**失败处理**：重新下载并核对未误下 `Source code`｜**数据风险**：无）：
 ```powershell

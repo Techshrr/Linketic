@@ -267,15 +267,41 @@ jobs:
             local dir="$1"; shift
             for needle in "$@"; do
               local hit
-              hit="$(grep -r -i -l -F --exclude='.linketic-rendered.json' \
-                --include='*.html' --include='*.htm' --include='*.js' --include='*.mjs' \
-                --include='*.css' --include='*.xml' --include='*.txt' --include='*.json' \
-                --include='*.webmanifest' "$needle" "$dir" 2>/dev/null | head -n 5 || true)"
+              hit="$(find "$dir" -type f ! -name '.linketic-rendered.json' \
+                \( -name '*.html' -o -name '*.htm' -o -name '*.js' -o -name '*.mjs' \
+                   -o -name '*.css' -o -name '*.xml' -o -name '*.txt' -o -name '*.json' \
+                   -o -name '*.webmanifest' \) \
+                -exec grep -i -l -F -- "$needle" {} + 2>/dev/null | head -n 5 || true)"
               if [[ -n "$hit" ]]; then
                 echo "ERROR: render-site 后仍检测到残留 '${needle}': ${hit}" >&2
                 exit 1
               fi
             done
+          }
+          scan_forbidden_common() {
+            local dir="$1"
+            scan_forbidden "$dir" "127.0.0.1" "localhost:" "0.0.0.0" "fixture-google" "gojet.test"
+            local hit_re
+            hit_re="$(find "$dir" -type f ! -name '.linketic-rendered.json' \
+              \( -name '*.html' -o -name '*.htm' -o -name '*.js' -o -name '*.mjs' \
+                 -o -name '*.css' -o -name '*.xml' -o -name '*.txt' -o -name '*.json' \
+                 -o -name '*.webmanifest' \) \
+              -exec grep -i -l -E -- '(^|[^0-9A-Fa-f:])(::1)([^0-9A-Fa-f:]|$)|https?://[A-Za-z0-9.-]+\.test([^A-Za-z0-9_-]|$)|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.test([^A-Za-z0-9_-]|$)|\b(linketic|gojet|content|edge|cname\.edge)\.test\b' {} + 2>/dev/null | head -n 5 || true)"
+            if [[ -n "$hit_re" ]]; then
+              echo "ERROR: render-site 后仍检测到回环/测试域名残留: ${hit_re}" >&2
+              exit 1
+            fi
+            # 非 vendor-* 文件严拦裸 localhost（排除 @tanstack/router-core 内部兜底）
+            local hit_lh
+            hit_lh="$(find "$dir" -type f ! -name '.linketic-rendered.json' ! -name 'vendor-*' \
+              \( -name '*.html' -o -name '*.htm' -o -name '*.js' -o -name '*.mjs' \
+                 -o -name '*.css' -o -name '*.xml' -o -name '*.txt' -o -name '*.json' \
+                 -o -name '*.webmanifest' \) \
+              -exec grep -i -l -F -- "localhost" {} + 2>/dev/null | head -n 5 || true)"
+            if [[ -n "$hit_lh" ]]; then
+              echo "ERROR: render-site 后在非 vendor 文件检测到裸 localhost: ${hit_lh}" >&2
+              exit 1
+            fi
           }
           mkdir -p "$WORK_DIR/web" "$WORK_DIR/dashboard" "$WORK_DIR/admin"
           cp -a apps/web/dist/. "$WORK_DIR/web/"
@@ -284,19 +310,25 @@ jobs:
           "$CLI_BIN" render-site --static-dir "$WORK_DIR" \
             --web-origin https://www.acme-brand.cn \
             --app-origin https://app.acme-brand.cn \
+            --api-origin https://api.acme-brand.cn \
             --staff-origin https://admin.acme-brand.cn \
             --short-host s.acme-brand.cn \
             --file-host f.acme-brand.cn \
+            --saas-target cname.acme-brand.cn \
             --brand-name AcmeBrand
-          scan_forbidden "$WORK_DIR" "linketic.com" "127.0.0.1" "fixture-google"
+          scan_forbidden_common "$WORK_DIR"
+          scan_forbidden "$WORK_DIR" "linketic.com"
           "$CLI_BIN" render-site --static-dir "$WORK_DIR" \
             --web-origin https://mycorp.com.cn \
             --app-origin https://console.mycorp.com.cn \
+            --api-origin https://api.mycorp.com.cn \
             --staff-origin https://ops.mycorp.com.cn \
             --short-host go.mycorp.com.cn \
             --file-host dl.mycorp.com.cn \
+            --saas-target edge.mycorp.com.cn \
             --brand-name MyCorp
-          scan_forbidden "$WORK_DIR" "acme-brand.cn" "linketic.com"
+          scan_forbidden_common "$WORK_DIR"
+          scan_forbidden "$WORK_DIR" "acme-brand.cn" "AcmeBrand" "api.acme-brand.cn" "cname.acme-brand.cn" "linketic.com"
           rm -rf "$WORK_DIR/web" "$WORK_DIR/dashboard" "$WORK_DIR/admin"
           mkdir -p "$WORK_DIR/web" "$WORK_DIR/dashboard" "$WORK_DIR/admin"
           cp -a apps/web/dist/. "$WORK_DIR/web/"
@@ -305,10 +337,14 @@ jobs:
           "$CLI_BIN" render-site --static-dir "$WORK_DIR" \
             --web-origin https://www.linketic.com \
             --app-origin https://app.linketic.com \
+            --api-origin https://app.linketic.com \
             --staff-origin https://admin.linketic.com \
             --short-host s.linketic.com \
             --file-host f.linketic.com \
+            --saas-target cname.linketic.com \
             --brand-name Linketic
+          scan_forbidden_common "$WORK_DIR"
+          scan_forbidden "$WORK_DIR" "mycorp.com.cn" "MyCorp" "acme-brand.cn" "AcmeBrand"
       - name: 执行构建产物内联脚本卫生检查（零开发注释与硬编码域名）
         run: node --test tests/release/test_html_hygiene.mjs
       - name: 执行认证、主题、跨站会话、套餐及升级命令单元测试

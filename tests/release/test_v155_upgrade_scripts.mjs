@@ -430,6 +430,10 @@ if [[ "$1" == "compose" ]]; then
     echo "1; TABLE public users"
     exit 0
   fi
+  if [[ "$*" == *"exec -T postgres psql"* && "$*" == *"MAX(version_id)"* ]]; then
+    echo "\${MOCK_DB_SCHEMA:-10}"
+    exit 0
+  fi
   if [[ "$*" == *"config -q"* ]]; then
     exit 0
   fi

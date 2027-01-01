@@ -12,6 +12,32 @@ fi
 STATIC_SRC="${LINKETIC_STATIC_SRC:-/app/static-src}"
 STATIC_OUT="${LINKETIC_STATIC_DIR:-/var/lib/linketic/static}"
 CADDY_WORK_DIR="${LINKETIC_CADDY_WORK_DIR:-/tmp/linketic-caddy}"
+CLI_BIN="${LINKETIC_CLI_BIN:-/app/bin/linketic-cli}"
+_LK_STAGE_CLEANUP=""
+_LK_RENDER_LOG_CLEANUP=""
+
+cleanup_render_temps() {
+  if [[ -n "${_LK_STAGE_CLEANUP:-}" ]]; then
+    rm -rf "${_LK_STAGE_CLEANUP}" 2>/dev/null || true
+    _LK_STAGE_CLEANUP=""
+  fi
+  if [[ -n "${_LK_RENDER_LOG_CLEANUP:-}" ]]; then
+    rm -f "${_LK_RENDER_LOG_CLEANUP}" 2>/dev/null || true
+    _LK_RENDER_LOG_CLEANUP=""
+  fi
+}
+trap cleanup_render_temps EXIT
+
+trim_and_strip_slashes() {
+  local s="${1:-}"
+  s="${s%$'\r'}"
+  s="${s#"${s%%[![:space:]]*}"}"
+  s="${s%"${s##*[![:space:]]}"}"
+  while [[ "${s}" == */ ]]; do
+    s="${s%/}"
+  done
+  printf '%s' "${s}"
+}
 
 log() {
   printf '[linketic-entrypoint][%s] %s\n' "${ROLE}" "$*"
@@ -48,7 +74,7 @@ extract_host() {
   printf '%s' "${raw}"
 }
 
-# 基于常见多段公共后缀提取可注册父域（例如 portal.mybrand.cn -> mybrand.cn，links.mybrand.com.cn -> mybrand.com.cn）
+# 优先调用 linketic-cli registrable-domain（复用 domainx）；旧镜像或子命令不可用时回退至常见多段公共后缀表
 registrable_domain() {
   local h
   h="$(extract_host "${1:-}")"
@@ -56,6 +82,17 @@ registrable_domain() {
   if ! is_public_domain "${h}"; then
     printf '%s' "${h}"
     return 0
+  fi
+  local cli_out=""
+  if [[ -x "${CLI_BIN}" ]]; then
+    if cli_out="$("${CLI_BIN}" registrable-domain "${h}" 2>/dev/null | tr -d '\r' | head -n1)"; then
+      cli_out="${cli_out#"${cli_out%%[![:space:]]*}"}"
+      cli_out="${cli_out%"${cli_out##*[![:space:]]}"}"
+      if [[ -n "${cli_out}" && "${cli_out}" != *[[:space:]]* && "${cli_out}" == *.* ]]; then
+        printf '%s' "${cli_out,,}"
+        return 0
+      fi
+    fi
   fi
   local -a parts=()
   IFS='.' read -r -a parts <<< "${h}"
@@ -66,7 +103,27 @@ registrable_domain() {
   fi
   local last2="${parts[n-2]}.${parts[n-1]}"
   case "${last2}" in
-    com.cn|net.cn|org.cn|gov.cn|edu.cn|ac.cn|co.uk|org.uk|gov.uk|ac.uk|com.au|net.au|org.au|co.jp|or.jp|ne.jp|com.hk|net.hk|org.hk|com.tw|net.tw|org.tw|com.sg|co.kr|co.nz|com.br|com.mx|co.in)
+    com.cn|net.cn|org.cn|gov.cn|edu.cn|ac.cn|sh.cn|bj.cn|gd.cn|zj.cn|js.cn|\
+    co.uk|org.uk|gov.uk|ac.uk|me.uk|ltd.uk|plc.uk|net.uk|\
+    com.au|net.au|org.au|edu.au|gov.au|\
+    co.jp|or.jp|ne.jp|ac.jp|go.jp|ed.jp|\
+    com.hk|net.hk|org.hk|gov.hk|edu.hk|\
+    com.tw|net.tw|org.tw|gov.tw|edu.tw|\
+    com.sg|net.sg|org.sg|edu.sg|gov.sg|\
+    co.kr|or.kr|ne.kr|\
+    co.nz|net.nz|org.nz|\
+    com.br|net.br|org.br|\
+    com.mx|org.mx|\
+    co.in|net.in|org.in|\
+    co.za|net.za|org.za|\
+    com.tr|org.tr|\
+    co.id|or.id|web.id|\
+    com.my|net.my|org.my|\
+    com.vn|net.vn|org.vn|\
+    co.il|org.il|ac.il|\
+    co.th|in.th|or.th|\
+    com.ph|com.ar|com.co|com.pe|com.eg|com.sa|com.ua|org.ua|com.ru|\
+    github.io|gitlab.io|pages.dev|workers.dev|vercel.app|netlify.app|onrender.com|herokuapp.com|cloudfront.net|amazonaws.com|r2.dev|azurewebsites.net|appspot.com|web.app|firebaseapp.com|fly.dev|railway.app|eu.org)
       if (( n >= 3 )); then
         printf '%s.%s.%s' "${parts[n-3]}" "${parts[n-2]}" "${parts[n-1]}"
         return 0
@@ -202,6 +259,10 @@ wait_for_postgres() {
         port) port="${v}" ;;
       esac
     done
+    if [[ "${host}" == \[*\] ]]; then
+      host="${host#\[}"
+      host="${host%\]}"
+    fi
   fi
   port="${port:-5432}"
 
@@ -236,29 +297,48 @@ static_site_is_current() {
   local brand_name="${BRAND_NAME:-Linketic}"
   local expected_ver="${LINKETIC_VERSION:-}"
 
-  local web_norm="${web_origin%/}"
-  local app_norm="${app_origin%/}"
-  local api_norm="${api_origin%/}"
-  local staff_norm="${staff_origin%/}"
+  local web_norm app_norm api_norm staff_norm short_norm file_norm saas_norm brand_norm allow_test_norm edge_norm
+  web_norm="$(trim_and_strip_slashes "${web_origin}")"
+  app_norm="$(trim_and_strip_slashes "${app_origin}")"
+  api_norm="$(trim_and_strip_slashes "${api_origin}")"
+  staff_norm="$(trim_and_strip_slashes "${staff_origin}")"
+  short_norm="$(trim_and_strip_slashes "${short_host}")"
+  file_norm="$(trim_and_strip_slashes "${file_host}")"
+  saas_norm="$(trim_and_strip_slashes "${saas_target}")"
+  brand_norm="${brand_name%$'\r'}"
+  brand_norm="${brand_norm#"${brand_norm%%[![:space:]]*}"}"
+  brand_norm="${brand_norm%"${brand_norm##*[![:space:]]}"}"
+  allow_test_norm="0"
+  if [[ "${LINKETIC_ALLOW_TEST_HOSTS:-0}" == "1" ]]; then
+    allow_test_norm="1"
+  fi
+  edge_norm=""
+  if [[ -n "${short_norm}" ]]; then
+    edge_norm="$(extract_scheme "${web_norm}")://${short_norm,,}"
+  fi
 
   jq -e \
-    --arg brand "${brand_name}" \
+    --arg brand "${brand_norm}" \
     --arg web "${web_norm}" \
     --arg app "${app_norm}" \
     --arg api "${api_norm}" \
     --arg staff "${staff_norm}" \
-    --arg short "${short_host,,}" \
-    --arg file "${file_host,,}" \
-    --arg saas "${saas_target,,}" \
+    --arg edge "${edge_norm}" \
+    --arg short "${short_norm,,}" \
+    --arg file "${file_norm,,}" \
+    --arg saas "${saas_norm,,}" \
+    --arg allow_test "${allow_test_norm}" \
     --arg ver "${expected_ver}" \
     '(.brand_name == $brand)
       and (.web_origin == $web)
       and (.app_origin == $app)
       and (.api_origin == $api)
       and (.staff_origin == $staff)
+      and (.edge_origin == $edge)
       and (.short_host == $short)
       and (.file_host == $file)
       and (.saas_target == $saas)
+      and ((.allow_test_hosts // "0") | tostring == $allow_test)
       and ($ver == "" or .version == $ver)' \
     "${meta_file}" >/dev/null 2>&1
 }
@@ -283,12 +363,13 @@ render_static_site() {
 
   mkdir -p "${STATIC_OUT}"
   local stage_dir="${STATIC_OUT}/.staging-$$"
+  local render_log="/tmp/linketic-render-$$.log"
   rm -rf "${stage_dir}"
+  rm -f "${render_log}"
   mkdir -p "${stage_dir}/web" "${stage_dir}/dashboard" "${stage_dir}/admin"
-  cleanup_stage() {
-    rm -rf "${stage_dir}" 2>/dev/null || true
-  }
-  trap cleanup_stage RETURN
+  # 登记至脚本 EXIT 级清理变量，确保 die / set -e / 异常退出均不遗留临时目录与日志
+  _LK_STAGE_CLEANUP="${stage_dir}"
+  _LK_RENDER_LOG_CLEANUP="${render_log}"
 
   # 每次从镜像内只读模板复制到同卷暂存目录，完成渲染与无占位校验后再原子切换至运行目录
   # 避免 core-api / gateway 在渲染途中读到半成品；渲染失败保留既有站点并立即非零退出
@@ -329,14 +410,13 @@ render_static_site() {
   fi
 
   log "正在暂存目录刷新三端静态站点与 runtime-config.js（品牌=${brand_name}）..."
-  local render_log="/tmp/linketic-render-$$.log"
-  if /app/bin/linketic-cli "${render_args[@]}" >"${render_log}" 2>&1; then
+  if "${CLI_BIN}" "${render_args[@]}" >"${render_log}" 2>&1; then
     rm -f "${render_log}"
+    _LK_RENDER_LOG_CLEANUP=""
     log "静态站点暂存渲染与残留校验通过"
   else
     cat "${render_log}" >&2 || true
-    rm -f "${render_log}"
-    cleanup_stage
+    cleanup_render_temps
     die "linketic-cli render-site 执行失败（已保留现有静态站点）"
   fi
 
@@ -404,10 +484,21 @@ render_static_site() {
   done
 
   if [[ -f "${stage_dir}/.linketic-rendered.json" ]]; then
+    local allow_test_val="0"
+    if [[ "${LINKETIC_ALLOW_TEST_HOSTS:-0}" == "1" ]]; then
+      allow_test_val="1"
+    fi
+    if command -v jq >/dev/null 2>&1; then
+      local meta_tmp="${stage_dir}/.linketic-rendered.json.tmp"
+      if jq --arg ath "${allow_test_val}" '.allow_test_hosts = $ath' "${stage_dir}/.linketic-rendered.json" > "${meta_tmp}"; then
+        mv -f "${meta_tmp}" "${stage_dir}/.linketic-rendered.json"
+      else
+        rm -f "${meta_tmp}" 2>/dev/null || true
+      fi
+    fi
     mv -f "${stage_dir}/.linketic-rendered.json" "${STATIC_OUT}/.linketic-rendered.json"
   fi
-  rm -rf "${stage_dir}"
-  trap - RETURN
+  cleanup_render_temps
   log "静态站点已原子切换至 ${STATIC_OUT}"
 }
 
@@ -469,8 +560,8 @@ render_caddyfile() {
 
   s3_host="$(extract_host "${S3_PUBLIC_HOST:-}")"
   if [[ -z "${s3_host}" && -n "${s3_pub_ep_host}" ]]; then
-    # 仅在内置 MinIO（或未指定 S3_ENDPOINT）或公网端点主机与内网 S3 主机不同时，由本机网关反代
-    if [[ -z "${s3_ep_host}" || "${s3_ep_lower}" == *minio* || "${s3_pub_ep_host}" != "${s3_ep_host}" ]]; then
+    # 仅在未指定外置 S3_ENDPOINT 或指向内置 MinIO 时，才将 S3_PUBLIC_ENDPOINT 反代到内置 minio:9000（避免误拦外置 R2/CDN）
+    if [[ -z "${s3_ep_host}" || "${s3_ep_lower}" == *minio* ]]; then
       s3_host="${s3_pub_ep_host}"
     fi
   fi

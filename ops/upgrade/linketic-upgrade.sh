@@ -518,6 +518,9 @@ setup_pg_env() {
   if [[ "$raw_dsn" =~ ^postgres(ql)?:// ]]; then
     local rest="${raw_dsn#*://}"
     local query=""
+    if [[ "$rest" == *#* ]]; then
+      rest="${rest%%#*}"
+    fi
     if [[ "$rest" == *\?* ]]; then
       query="${rest#*\?}"
       rest="${rest%%\?*}"
@@ -525,7 +528,7 @@ setup_pg_env() {
     local authority="$rest"
     if [[ "$rest" == */* ]]; then
       authority="${rest%%/*}"
-      pg_db="${rest#*/}"
+      pg_db="$(urldecode_safe "${rest#*/}")"
     fi
     local hostport="$authority"
     if [[ "$authority" == *@* ]]; then
@@ -538,10 +541,19 @@ setup_pg_env() {
         pg_user="$(urldecode_safe "$userinfo")"
       fi
     fi
-    if [[ "$hostport" == \[*\]:* ]]; then
-      pg_host="${hostport%%]:*}"
-      pg_host="${pg_host#\[}"
-      pg_port="${hostport##*]:}"
+    hostport="${hostport//%5B/[}"
+    hostport="${hostport//%5b/[}"
+    hostport="${hostport//%5D/]}"
+    hostport="${hostport//%5d/]}"
+    if [[ "$hostport" == \[*\]* ]]; then
+      local bracket_host="${hostport#\[}"
+      pg_host="${bracket_host%%\]*}"
+      local after_bracket="${bracket_host#*\]}"
+      if [[ "$after_bracket" == :* ]]; then
+        pg_port="${after_bracket#:}"
+      elif [[ -n "$after_bracket" ]]; then
+        return 1
+      fi
     elif [[ "$hostport" == *:* ]]; then
       pg_host="${hostport%%:*}"
       pg_port="${hostport##*:}"
@@ -559,14 +571,52 @@ setup_pg_env() {
       IFS="$old_ifs"
     fi
   else
-    # libpq key=value 格式
-    local tok k v
-    for tok in $raw_dsn; do
-      [[ "$tok" != *=* ]] && continue
-      k="${tok%%=*}"
-      v="${tok#*=}"
-      v="${v#\'}" ; v="${v%\'}"
-      v="${v#\"}" ; v="${v%\"}"
+    # libpq key=value 解析器：支持单/双引号包裹值（含空格与转义引号）
+    local s="$raw_dsn" len="${#raw_dsn}" i=0 ch k v quote
+    while (( i < len )); do
+      while (( i < len )); do
+        ch="${s:i:1}"
+        [[ "$ch" == " " || "$ch" == $'\t' || "$ch" == $'\r' || "$ch" == $'\n' ]] || break
+        i=$((i + 1))
+      done
+      (( i >= len )) && break
+      k=""
+      while (( i < len )); do
+        ch="${s:i:1}"
+        [[ "$ch" == "=" || "$ch" == " " || "$ch" == $'\t' ]] && break
+        k+="$ch"
+        i=$((i + 1))
+      done
+      if (( i >= len )) || [[ "${s:i:1}" != "=" ]]; then
+        return 1
+      fi
+      i=$((i + 1))
+      v=""
+      if (( i < len )) && [[ "${s:i:1}" == "'" || "${s:i:1}" == '"' ]]; then
+        quote="${s:i:1}"
+        i=$((i + 1))
+        while (( i < len )); do
+          ch="${s:i:1}"
+          if [[ "$ch" == "\\" ]] && (( i + 1 < len )); then
+            v+="${s:i+1:1}"
+            i=$((i + 2))
+            continue
+          fi
+          if [[ "$ch" == "$quote" ]]; then
+            i=$((i + 1))
+            break
+          fi
+          v+="$ch"
+          i=$((i + 1))
+        done
+      else
+        while (( i < len )); do
+          ch="${s:i:1}"
+          [[ "$ch" == " " || "$ch" == $'\t' || "$ch" == $'\r' || "$ch" == $'\n' ]] && break
+          v+="$ch"
+          i=$((i + 1))
+        done
+      fi
       case "${k,,}" in
         host) pg_host="$v" ;;
         port) pg_port="$v" ;;
@@ -576,6 +626,10 @@ setup_pg_env() {
         sslmode) pg_ssl="$v" ;;
       esac
     done
+    if [[ "$pg_host" == \[*\] ]]; then
+      pg_host="${pg_host#\[}"
+      pg_host="${pg_host%\]}"
+    fi
   fi
 
   if [[ -z "$pg_host" || -z "$pg_db" ]]; then
@@ -1090,9 +1144,15 @@ if [[ -f "$EXTRACT/manifest.json" ]]; then
 fi
 
 if [[ -d "$EXTRACT/db/postgres" ]]; then
-  # 迁移前拦截 schema 降级包：若包内目标 schema 低于数据库已应用最高版本，拒绝执行迁移
+  # 迁移前拦截 schema 降级包（fail-closed：查询失败或返回值异常均中止迁移，避免盲目覆盖）
   if [[ "$PG_CONN_READY" -eq 1 ]] && command -v psql >/dev/null 2>&1; then
-    cur_db_schema="$(psql -w -v ON_ERROR_STOP=1 -t -A -c "SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version WHERE is_applied=true;" 2>/dev/null | tr -d '[:space:]' || true)"
+    cur_db_schema_raw=""
+    q_rc=0
+    cur_db_schema_raw="$(psql -w -v ON_ERROR_STOP=1 -t -A -c "SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version WHERE is_applied=true;" 2>/dev/null)" || q_rc=$?
+    cur_db_schema="$(printf '%s' "$cur_db_schema_raw" | tr -d '[:space:]')"
+    if (( q_rc != 0 )) || ! [[ "$cur_db_schema" =~ ^[0-9]+$ ]]; then
+      fail_early "migrating" "无法查询当前数据库 goose_db_version（exit=${q_rc}），已按 fail-closed 原则中止迁移以防降级覆盖"
+    fi
     pkg_target_schema=""
     if [[ -f "$EXTRACT/manifest.json" ]]; then
       pkg_target_schema="$(parse_manifest_json "$EXTRACT/manifest.json" 2>/dev/null | sed -n 's/^TARGET_SCHEMA=//p' | head -n1 || true)"
