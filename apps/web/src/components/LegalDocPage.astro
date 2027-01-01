@@ -364,6 +364,8 @@ const legalJsonLd = {
     </div>
   </div>
   <script>
+    import { isLocalHostname } from "../lib/meta";
+
     document.querySelectorAll<HTMLButtonElement>("[data-print-trigger]").forEach((btn) => {
       btn.addEventListener("click", () => {
         window.print();
@@ -499,11 +501,7 @@ const legalJsonLd = {
     const UNPUBLISHED_TEXT =
       "本法律文件正在准备正式发布，如有疑问请通过帮助中心或联系页面与我们沟通。";
 
-    const isLocalHost =
-      window.location.hostname === "127.0.0.1" ||
-      window.location.hostname === "localhost" ||
-      window.location.hostname === "::1" ||
-      window.location.hostname === "[::1]";
+    const isLocalHost = isLocalHostname(window.location.hostname);
 
     const showUnpublishedState = () => {
       if (!article) return;

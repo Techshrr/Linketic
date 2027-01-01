@@ -44,6 +44,7 @@ func TestStripeClientOperations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewStripeClient 失败: %v", err)
 	}
+	cli.HTTPClient = srv.Client()
 	priceID, ok := cli.ResolvePriceID("pro", "cny", "month")
 	if !ok || priceID != "price_pro_cny_m" {
 		t.Fatalf("ResolvePriceID 错误: %q %v", priceID, ok)

@@ -13,6 +13,7 @@ import {
   TextInput,
   toast,
   useFeedback,
+  writeClipboard,
 } from "@linketic/ui";
 import { MetaNote } from "../components/MetaNote";
 import { SettingsLayout } from "../components/SettingsNav";
@@ -261,12 +262,21 @@ function minorToYuanInput(minor: number | undefined): string {
   return (minor / 100).toString();
 }
 
-function yuanInputToMinor(raw: string): number | undefined {
+type ParsedYuanResult =
+  | { ok: true; value: number | undefined }
+  | { ok: false; error: string };
+
+function yuanInputToMinor(raw: string, fieldLabel: string): ParsedYuanResult {
   const trimmed = raw.trim();
-  if (!trimmed) return undefined;
+  if (!trimmed) return { ok: true, value: undefined };
+  if (!/^\d+(?:\.\d{1,2})?$/.test(trimmed)) {
+    return { ok: false, error: `${fieldLabel} 必须是大于或等于 0 的数字，最多保留两位小数。` };
+  }
   const n = Number(trimmed);
-  if (!Number.isFinite(n) || n < 0) return undefined;
-  return Math.round(n * 100);
+  if (!Number.isFinite(n) || n < 0) {
+    return { ok: false, error: `${fieldLabel} 数值无效，请输入非负金额。` };
+  }
+  return { ok: true, value: Math.round(n * 100) };
 }
 
 function getPromoStatusMeta(item: PromoCampaignItem): {
@@ -426,12 +436,32 @@ export function PromosSettingsPage() {
     }
 
     const planOverrides: Record<string, PromoPriceOverride> = {};
-    for (const { tier } of OVERRIDE_TIERS) {
+    for (const { tier, label } of OVERRIDE_TIERS) {
       const draft = overrides[tier];
-      const cm = yuanInputToMinor(draft.cnyMonth);
-      const cy = yuanInputToMinor(draft.cnyYear);
-      const um = yuanInputToMinor(draft.usdMonth);
-      const uy = yuanInputToMinor(draft.usdYear);
+      const cmRes = yuanInputToMinor(draft.cnyMonth, `${label} 人民币月付覆写价`);
+      if (!cmRes.ok) {
+        setFeedback({ tone: "warn", text: cmRes.error });
+        return;
+      }
+      const cyRes = yuanInputToMinor(draft.cnyYear, `${label} 人民币年付覆写价`);
+      if (!cyRes.ok) {
+        setFeedback({ tone: "warn", text: cyRes.error });
+        return;
+      }
+      const umRes = yuanInputToMinor(draft.usdMonth, `${label} 美元月付覆写价`);
+      if (!umRes.ok) {
+        setFeedback({ tone: "warn", text: umRes.error });
+        return;
+      }
+      const uyRes = yuanInputToMinor(draft.usdYear, `${label} 美元年付覆写价`);
+      if (!uyRes.ok) {
+        setFeedback({ tone: "warn", text: uyRes.error });
+        return;
+      }
+      const cm = cmRes.value;
+      const cy = cyRes.value;
+      const um = umRes.value;
+      const uy = uyRes.value;
       if (cm !== undefined || cy !== undefined || um !== undefined || uy !== undefined) {
         planOverrides[tier] = {
           ...(cm !== undefined || cy !== undefined
@@ -446,8 +476,8 @@ export function PromosSettingsPage() {
 
     const pctRaw = discountPercent.trim();
     const pctNum = pctRaw ? Number(pctRaw) : 80;
-    if (!Number.isFinite(pctNum) || pctNum < 10 || pctNum > 100) {
-      setFeedback({ tone: "warn", text: "折后占比（discount_pct）需在 10–100 之间（如 80 表示 8 折，100 表示按原价）。" });
+    if (!Number.isInteger(pctNum) || pctNum < 10 || pctNum > 100) {
+      setFeedback({ tone: "warn", text: "折后占比（discount_pct）需为 10–100 之间的整数（如 80 表示 8 折，100 表示按原价）。" });
       return;
     }
 
@@ -560,12 +590,12 @@ export function PromosSettingsPage() {
 
   const handleCopyLink = () => {
     const url = buildPromoUrl(activePromo.slug, fallbackWebOrigin);
-    if (!navigator.clipboard) {
-      toast.warn(`请手动复制：${url}`);
-      return;
-    }
-    void navigator.clipboard.writeText(url).then(() => {
-      toast.ok(`已复制活动链接：${url}`);
+    void writeClipboard(url).then((ok) => {
+      if (ok) {
+        toast.ok(`已复制活动链接：${url}`);
+      } else {
+        toast.warn(`复制失败，请手动复制：${url}`);
+      }
     });
   };
 

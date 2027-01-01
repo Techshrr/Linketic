@@ -1,6 +1,7 @@
 package staff
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -17,6 +18,7 @@ import (
 	"github.com/linketic/linketic/internal/adapter/mail"
 	"github.com/linketic/linketic/internal/httpapi"
 	"github.com/linketic/linketic/internal/messaging"
+	"github.com/linketic/linketic/internal/platform/domainx"
 	"github.com/linketic/linketic/internal/platform/httpx"
 	"github.com/linketic/linketic/internal/platform/id"
 	"github.com/linketic/linketic/internal/platform/jsonx"
@@ -834,8 +836,8 @@ func (s *Service) HandleUpdateAdminPlan(w http.ResponseWriter, r *http.Request) 
 		switch tv := v.(type) {
 		case nil, bool:
 		case float64:
-			if tv < 0 {
-				httpapi.WriteBadRequest(w, r, fmt.Sprintf("配额项 %s 不能为负数。", k), nil)
+			if tv < 0 || tv != float64(int64(tv)) {
+				httpapi.WriteBadRequest(w, r, fmt.Sprintf("配额项 %s 必须为非负整数。", k), nil)
 				return
 			}
 		default:
@@ -983,16 +985,14 @@ func (s *Service) HandleUpdatePaymentSettings(w http.ResponseWriter, r *http.Req
 		httpapi.WriteBadRequest(w, r, "支付设置参数无效："+err.Error(), nil)
 		return
 	}
-	curVal, curSec, _, _ := s.Settings.LoadPayments(r.Context())
+	curVal, _, _, _, loadErr := s.Settings.LoadPaymentsStrict(r.Context())
+	if loadErr != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
 	stripeEnabled := curVal.StripeEnabled
 	if input.StripeEnabled != nil {
 		stripeEnabled = *input.StripeEnabled
-	} else if !stripeEnabled {
-		// 兼容旧客户端未传 stripe_enabled 字段且刚写入或已存在 Stripe 密钥的场景
-		incoming := input.StripeSecretKey != nil && strings.TrimSpace(*input.StripeSecretKey) != ""
-		if !input.ClearStripeSecretKey && (incoming || strings.TrimSpace(curSec.StripeSecretKey) != "") {
-			stripeEnabled = true
-		}
 	}
 	v := settings.PaymentsValue{
 		BillingMode:          input.BillingMode,
@@ -1084,7 +1084,7 @@ func (s *Service) HandleGetLegalSettings(w http.ResponseWriter, r *http.Request)
 			httpapi.WriteInternal(w, r)
 			return
 		}
-		if issue := settings.ValidateLegalPublishContent(md); issue != nil {
+		if issue := settings.ValidateLegalPublishContentWithHost(md, s.Config.WebOrigin); issue != nil {
 			warnings[slug] = ver + " · " + issue.Error()
 		}
 	}
@@ -1115,6 +1115,16 @@ func (s *Service) HandleUpdateLegalSettings(w http.ResponseWriter, r *http.Reque
 	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
 		httpapi.WriteBadRequest(w, r, "法律主体参数无效："+err.Error(), nil)
 		return
+	}
+	for label, addr := range map[string]string{
+		"联系邮箱": strings.TrimSpace(input.SupportContact),
+		"举报邮箱": strings.TrimSpace(input.AbuseContact),
+		"隐私邮箱": strings.TrimSpace(input.PrivacyContact),
+	} {
+		if addr != "" && !domainx.IsValidEmail(addr) {
+			httpapi.WriteBadRequest(w, r, label+"格式无效，请输入有效邮箱地址。", nil)
+			return
+		}
 	}
 	ver, _, err := s.Settings.SaveLegal(r.Context(), input, &p.StaffID)
 	if err != nil {
@@ -1164,7 +1174,7 @@ func (s *Service) HandleUpdateLegalDoc(w http.ResponseWriter, r *http.Request) {
 	lv.Version = ver
 	renderedMD := s.Settings.ApplyLegalVars(md, lv)
 	if input.Published {
-		if err := settings.ValidateLegalPublishContent(renderedMD); err != nil {
+		if err := settings.ValidateLegalPublishContentWithHost(renderedMD, s.Config.WebOrigin); err != nil {
 			detail := strings.TrimSuffix(err.Error(), "。") + "；也可取消勾选正式发布先保存为草稿。"
 			httpx.WriteProblem(w, r, http.StatusBadRequest, "unresolved_legal_tokens",
 				"法律文本尚不满足正式发布要求", detail, nil)
@@ -1175,6 +1185,13 @@ func (s *Service) HandleUpdateLegalDoc(w http.ResponseWriter, r *http.Request) {
 	digestHex := hex.EncodeToString(sum[:])
 
 	errImmutable := errors.New("version_immutable")
+	type legalMailRecipient struct {
+		uid      uuid.UUID
+		addr     string
+		emailKey string
+	}
+	var recipients []legalMailRecipient
+	var pubLegalVersionID uuid.UUID
 	enqueuedUsers, dedupedUsers, suppressedUsers, failedUsers := 0, 0, 0, 0
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		var legalVersionID uuid.UUID
@@ -1209,8 +1226,7 @@ func (s *Service) HandleUpdateLegalDoc(w http.ResponseWriter, r *http.Request) {
 		`, slug, title, md, ver, input.Published, p.StaffID); err != nil {
 			return err
 		}
-		// 仅当超管显式同时勾选 Published 与 NotifyUsers 时，为活跃已验证用户幂等广播政策更新邮件
-		enqueuedUsers, dedupedUsers, suppressedUsers, failedUsers = 0, 0, 0, 0
+		// 仅当超管显式同时勾选 Published 与 NotifyUsers 时，在事务提交后分批短事务入队政策更新邮件，避免单大事务长时间锁表
 		if input.Published && input.NotifyUsers {
 			rows, qErr := pgtx.Query(r.Context(), `
 				SELECT DISTINCT u.id, ue.address, ue.email_key
@@ -1222,60 +1238,18 @@ func (s *Service) HandleUpdateLegalDoc(w http.ResponseWriter, r *http.Request) {
 			if qErr != nil {
 				return qErr
 			}
-			type recipient struct {
-				uid      uuid.UUID
-				addr     string
-				emailKey string
-			}
-			var recipients []recipient
+			recipients = recipients[:0]
 			for rows.Next() {
-				var rec recipient
+				var rec legalMailRecipient
 				if rows.Scan(&rec.uid, &rec.addr, &rec.emailKey) == nil {
 					recipients = append(recipients, rec)
 				}
 			}
 			rows.Close()
-			effTime := time.Now().UTC().Format("2006-01-02 15:04 UTC")
-			policyURL := s.webURL("/legal/" + slug)
-			for _, rec := range recipients {
-				bizKey := fmt.Sprintf("policy:%s:%s:%s", slug, ver, rec.uid.String())
-				status, err := messaging.EnqueueEmailMailDetailed(r.Context(), pgtx, s.Cipher, rec.addr, rec.emailKey, messaging.MailRequest{
-					TemplateKey: "policy",
-					BusinessKey: bizKey,
-					ActionURL:   policyURL,
-					Vars: map[string]string{
-						"document": title,
-						"time":     effTime,
-					},
-				})
-				if err != nil {
-					failedUsers++
-					continue
-				}
-				switch status {
-				case messaging.MailStatusEnqueued:
-					enqueuedUsers++
-					if legalVersionID != uuid.Nil {
-						if sp, spErr := pgtx.Begin(r.Context()); spErr == nil {
-							_, insErr := sp.Exec(r.Context(), `
-								INSERT INTO legal_events (id, user_id, version_id, source, action, purpose)
-								SELECT $1, u.id, $3, $4, 'notice', $5
-								FROM users u WHERE u.id = $2
-							`, id.NewV7(), rec.uid, legalVersionID, "staff:"+p.StaffID.String(), "policy_mail:"+ver)
-							if insErr == nil {
-								_ = sp.Commit(r.Context())
-							} else {
-								_ = sp.Rollback(r.Context())
-							}
-						}
-					}
-				case messaging.MailStatusDeduplicated:
-					dedupedUsers++
-				case messaging.MailStatusSuppressed:
-					suppressedUsers++
-				default:
-					failedUsers++
-				}
+			pubLegalVersionID = legalVersionID
+			// 有收件人待广播时，待提交后分批短事务完成入队后再统一写入带完整统计的 staff.legal_doc_updated 审计
+			if len(recipients) > 0 {
+				return nil
 			}
 		}
 		return writeStaffAudit(r.Context(), pgtx, p, "staff.legal_doc_updated", "legal_doc", nil, logx.RequestIDFromContext(r.Context()),
@@ -1284,15 +1258,88 @@ func (s *Service) HandleUpdateLegalDoc(w http.ResponseWriter, r *http.Request) {
 				"version":              ver,
 				"published":            input.Published,
 				"notify_users":         input.Published && input.NotifyUsers,
+				"notified_users":       0,
+				"enqueued_users":       0,
+				"deduped_users":        0,
+				"suppressed_users":     0,
+				"failed_users":         0,
+				"notify_target_count":  0,
+				"digest":               digestHex,
+				"super_admin_override": true,
+			})
+	})
+	if txErr == nil && len(recipients) > 0 {
+		effTime := time.Now().UTC().Format("2006-01-02 15:04 UTC")
+		policyURL := s.webURL("/legal/" + slug)
+		notifyCtx, notifyCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)
+		defer notifyCancel()
+		const batchSize = 50
+		for start := 0; start < len(recipients); start += batchSize {
+			end := start + batchSize
+			if end > len(recipients) {
+				end = len(recipients)
+			}
+			batch := recipients[start:end]
+			_ = tx.WithRetry(notifyCtx, s.Pool, 2, func(pgtx pgx.Tx) error {
+				for _, rec := range batch {
+					bizKey := fmt.Sprintf("policy:%s:%s:%s", slug, ver, rec.uid.String())
+					status, err := messaging.EnqueueEmailMailDetailed(notifyCtx, pgtx, s.Cipher, rec.addr, rec.emailKey, messaging.MailRequest{
+						TemplateKey: "policy",
+						BusinessKey: bizKey,
+						ActionURL:   policyURL,
+						Vars: map[string]string{
+							"document": title,
+							"time":     effTime,
+						},
+					})
+					if err != nil {
+						failedUsers++
+						continue
+					}
+					switch status {
+					case messaging.MailStatusEnqueued:
+						enqueuedUsers++
+						if pubLegalVersionID != uuid.Nil {
+							if sp, spErr := pgtx.Begin(notifyCtx); spErr == nil {
+								_, insErr := sp.Exec(notifyCtx, `
+									INSERT INTO legal_events (id, user_id, version_id, source, action, purpose)
+									SELECT $1, u.id, $3, $4, 'notice', $5
+									FROM users u WHERE u.id = $2
+								`, id.NewV7(), rec.uid, pubLegalVersionID, "staff:"+p.StaffID.String(), "policy_mail:"+ver)
+								if insErr == nil {
+									_ = sp.Commit(notifyCtx)
+								} else {
+									_ = sp.Rollback(notifyCtx)
+								}
+							}
+						}
+					case messaging.MailStatusDeduplicated:
+						dedupedUsers++
+					case messaging.MailStatusSuppressed:
+						suppressedUsers++
+					default:
+						failedUsers++
+					}
+				}
+				return nil
+			})
+		}
+		_ = writeStaffAudit(notifyCtx, s.Pool, p, "staff.legal_doc_updated", "legal_doc", nil, logx.RequestIDFromContext(r.Context()),
+			map[string]any{
+				"slug":                 slug,
+				"version":              ver,
+				"published":            input.Published,
+				"notify_users":         true,
 				"notified_users":       enqueuedUsers,
 				"enqueued_users":       enqueuedUsers,
 				"deduped_users":        dedupedUsers,
 				"suppressed_users":     suppressedUsers,
 				"failed_users":         failedUsers,
+				"notify_target_count":  len(recipients),
 				"digest":               digestHex,
 				"super_admin_override": true,
 			})
-	})
+	}
 	if txErr != nil {
 		if errors.Is(txErr, errImmutable) {
 			httpapi.WriteConflict(w, r, "version_immutable", "已发布版本不可原地修改", "该法律版本号已固化发布；为确保历史用户同意记录可追溯，请递增版本号后发布新版本。")
@@ -1381,32 +1428,38 @@ func (s *Service) HandleGetSEOSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	v, ver, ts := s.Settings.GetSEO(r.Context())
 	ba := s.Settings.BuildBrandAssetsPublic(r.Context())
+	effCanonical := s.seoCanonicalOrigin(v)
+	curWeb := strings.TrimRight(strings.TrimSpace(s.Config.WebOrigin), "/")
+	rawCanonical := strings.TrimRight(strings.TrimSpace(v.CanonicalOrigin), "/")
 	resp := map[string]any{
-		"site_title":               v.SiteTitle,
-		"title_template":           v.TitleTemplate,
-		"meta_keywords":            v.MetaKeywords,
-		"meta_description":         v.MetaDescription,
-		"og_title":                 v.OGTitle,
-		"og_description":           v.OGDescription,
-		"og_image_url":             v.OGImageURL,
-		"effective_og_image_url":   s.Settings.ResolveEffectiveOGImage(r.Context(), v.OGImageURL, ba),
-		"twitter_card":             v.TwitterCard,
-		"canonical_origin":         v.CanonicalOrigin,
-		"allow_indexing":           v.AllowIndexing,
-		"allow_ai_crawlers":        v.AllowAICrawlers,
-		"ai_crawler_policy":        v.AICrawlerPolicy,
-		"google_site_verification": v.GoogleSiteVerification,
-		"bing_site_verification":   v.BingSiteVerification,
-		"baidu_site_verification":  v.BaiduSiteVerification,
-		"llms_summary":             v.LLMSSummary,
-		"geo_entity_summary":       v.GeoEntitySummary,
-		"geo_target_audience":      v.GeoTargetAudience,
-		"geo_key_capabilities":     v.GeoKeyCapabilities,
-		"geo_same_as":              v.GeoSameAs,
-		"geo_faqs":                 v.GeoFaqs,
-		"page_overrides":           v.PageOverrides,
-		"brand_assets":             ba,
-		"version":                  ver,
+		"site_title":                v.SiteTitle,
+		"title_template":            v.TitleTemplate,
+		"meta_keywords":             v.MetaKeywords,
+		"meta_description":          v.MetaDescription,
+		"og_title":                  v.OGTitle,
+		"og_description":            v.OGDescription,
+		"og_image_url":              v.OGImageURL,
+		"effective_og_image_url":    s.Settings.ResolveEffectiveOGImage(r.Context(), v.OGImageURL, ba),
+		"twitter_card":              v.TwitterCard,
+		"canonical_origin":          effCanonical,
+		"canonical_origin_raw":      v.CanonicalOrigin,
+		"canonical_origin_custom":   v.CanonicalOriginCustom,
+		"canonical_origin_mismatch": rawCanonical != "" && curWeb != "" && !strings.EqualFold(rawCanonical, curWeb),
+		"allow_indexing":            v.AllowIndexing,
+		"allow_ai_crawlers":         v.AllowAICrawlers,
+		"ai_crawler_policy":         v.AICrawlerPolicy,
+		"google_site_verification":  v.GoogleSiteVerification,
+		"bing_site_verification":    v.BingSiteVerification,
+		"baidu_site_verification":   v.BaiduSiteVerification,
+		"llms_summary":              v.LLMSSummary,
+		"geo_entity_summary":        v.GeoEntitySummary,
+		"geo_target_audience":       v.GeoTargetAudience,
+		"geo_key_capabilities":      v.GeoKeyCapabilities,
+		"geo_same_as":               v.GeoSameAs,
+		"geo_faqs":                  v.GeoFaqs,
+		"page_overrides":            v.PageOverrides,
+		"brand_assets":              ba,
+		"version":                   ver,
 	}
 	if ts != nil {
 		resp["updated_at"] = ts.UTC().Format(time.RFC3339)
@@ -1472,7 +1525,7 @@ func (s *Service) HandlePublicSEO(w http.ResponseWriter, r *http.Request) {
 		"og_description":           v.OGDescription,
 		"og_image_url":             effOG,
 		"twitter_card":             v.TwitterCard,
-		"canonical_origin":         v.CanonicalOrigin,
+		"canonical_origin":         s.seoCanonicalOrigin(v),
 		"allow_indexing":           v.AllowIndexing,
 		"allow_ai_crawlers":        v.AllowAICrawlers,
 		"ai_crawler_policy":        v.AICrawlerPolicy,

@@ -77,6 +77,10 @@ func main() {
 		analytics.SetGeoTrustedProxyCIDRs(cfg.TrustedProxyCIDRs)
 	}
 	settingsSvc := settings.NewService(pool, cipher, cfg)
+	edgeSvc.BrandNameProvider = func(c context.Context) string {
+		g, _, _, _ := settingsSvc.LoadGeneral(c)
+		return g.BrandName
+	}
 	edgeSvc.BrandLogoPairProvider = func(c context.Context) (string, string) {
 		ba := settingsSvc.BuildBrandAssetsPublic(c)
 		return ba.LogoLightURL, ba.LogoDarkURL

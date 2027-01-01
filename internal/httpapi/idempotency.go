@@ -345,6 +345,10 @@ func isSensitiveReplayOperation(operation string) bool {
 		strings.Contains(operation, "/api/v1/handoffs") ||
 		strings.Contains(operation, "/api/v1/me/mfa/") ||
 		strings.Contains(operation, "/api/v1/reports") ||
+		strings.Contains(operation, "/api/v1/staff/settings/") ||
+		strings.Contains(operation, "/api/v1/staff/system/upgrade") ||
+		strings.Contains(operation, "/api/v1/staff/invoices/") ||
+		strings.Contains(operation, "/checkout") ||
 		strings.Contains(operation, "/invitations") ||
 		strings.Contains(operation, "/transfer") ||
 		strings.Contains(operation, "/keys") ||

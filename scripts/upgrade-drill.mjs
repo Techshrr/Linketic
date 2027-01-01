@@ -1,4 +1,5 @@
-// P0-05 + v1.1.4 隔离演练脚本：静态检查 + 受控沙箱 8 场景 + 合成敏感标记零泄漏扫描
+// P0-05 + v1.1.4 原生升级脚本隔离演练：10 项静态安全护栏 + 11 项受控沙箱演练 + 合成敏感标记零泄漏扫描
+// 说明：本脚本仅覆盖原生 ops/upgrade/linketic-upgrade.sh；Docker Compose v5 wait_init_ok 故障诊断与日志脱敏由 tests/release/test_v163_ops_and_domain_independence.mjs 专项覆盖。
 // （不触碰真实服务、数据库或生产环境）
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -193,6 +194,9 @@ if [[ -n "${argvLogPath ? toPosix(argvLogPath) : ""}" ]]; then
 fi
 if [[ -n "${pgpassCheckLog ? toPosix(pgpassCheckLog) : ""}" && -n "\${PGPASSFILE:-}" && -f "\${PGPASSFILE:-}" ]]; then
   printf 'PGPASSFILE=%s EXISTS=1\\n' "$PGPASSFILE" >> "${pgpassCheckLog ? toPosix(pgpassCheckLog) : "/dev/null"}"
+fi
+if [[ "$*" == *"MAX(version_id)"* ]]; then
+  echo "0"
 fi
 if [[ "$*" == *"RETURNING id"* ]]; then
   rid="$(printf '%s' "$*" | sed -nE "s/.*WHERE id='([0-9a-fA-F-]+)'.*/\\1/p")"
@@ -706,7 +710,7 @@ const outDir = path.join(ROOT, "artifacts", "qa");
 fs.mkdirSync(outDir, { recursive: true });
 fs.writeFileSync(path.join(outDir, "upgrade-drill.json"), JSON.stringify(report, null, 2) + "\n", "utf8");
 
-console.log("=== P0-05 + v1.1.4 升级脚本安全护栏、脱敏与沙箱演练 ===");
+console.log("=== P0-05 + v1.1.4 原生升级脚本安全护栏、脱敏与沙箱演练（Docker wait_init_ok 另见 test_v163_ops_and_domain_independence.mjs） ===");
 console.log(`bash: ${bashBin || "none"} | bash -n: ${bashSyntax}`);
 for (const c of [...checks, ...sandboxResults]) {
   console.log(`${c.pass ? "PASS" : "FAIL"}  ${c.name}`);

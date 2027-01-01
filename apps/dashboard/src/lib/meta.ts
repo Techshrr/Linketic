@@ -99,8 +99,14 @@ export async function fetchPublicMeta(): Promise<PublicMeta> {
 
 export function isLocalHostname(): boolean {
   if (typeof window === "undefined") return false;
-  const host = window.location.hostname.toLowerCase();
-  return host === "127.0.0.1" || host === "localhost";
+  const host = window.location.hostname.trim().toLowerCase().replace(/\.+$/, "");
+  return (
+    host === "127.0.0.1" ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host === "::1" ||
+    host === "[::1]"
+  );
 }
 
 export function getWebOrigin(meta?: PublicMeta | null): string {

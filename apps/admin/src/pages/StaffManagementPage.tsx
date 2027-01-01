@@ -15,6 +15,7 @@ import {
   TextInput,
   evaluatePasswordStrength,
   useFeedback,
+  writeClipboard,
 } from "@linketic/ui";
 import { AdminShell } from "../components/AdminShell";
 import { MetaNote } from "../components/MetaNote";
@@ -107,8 +108,11 @@ export function StaffManagementPage() {
   }, [items, keyword]);
 
   const handleCopyId = (id: string) => {
-    if (!navigator.clipboard) return;
-    void navigator.clipboard.writeText(id).then(() => {
+    void writeClipboard(id).then((ok) => {
+      if (!ok) {
+        setFeedback({ tone: "warn", text: "复制失败，请手动选中复制编号。" });
+        return;
+      }
       setCopiedId(id);
       window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
     });
@@ -615,7 +619,9 @@ export function StaffManagementPage() {
 
       <ConfirmDialog
         open={confirmDeleteOpen}
-        onOpenChange={setConfirmDeleteOpen}
+        onOpenChange={(open) => {
+          if (!open && !acting) setConfirmDeleteOpen(false);
+        }}
         title="确认删除员工账号"
         targetName={selected?.label}
         description="将删除该员工账号，其历史审计记录仍会保留；禁止删除本人或最后一名启用中的超级管理员。"

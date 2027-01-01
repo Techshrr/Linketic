@@ -96,6 +96,8 @@ export class StaffApiError extends Error {
   }
 }
 
+const JSON_CONTENT_TYPE_RE = /application\/(?:[\w.+-]+\+)?json/i;
+
 export async function staffFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!ALLOWED_PREFIX.test(path)) {
     throw new Error(`运营后台禁止请求非员工路径：${path}`);
@@ -105,7 +107,17 @@ export async function staffFetch<T>(path: string, init: RequestInit = {}): Promi
   headers.set("Accept", "application/json");
   const method = (init.method ?? "GET").toUpperCase();
   if (method !== "GET" && method !== "HEAD") {
-    const csrf = getStaffCsrfToken();
+    const isBootstrap = path.startsWith("/staff/auth/bootstrap");
+    let csrf = getStaffCsrfToken();
+    if (!csrf && !isBootstrap) {
+      csrf = await ensureStaffCsrf();
+    }
+    if (!csrf && !isBootstrap) {
+      throw new StaffApiError(
+        "无法获取安全校验令牌（CSRF），请刷新页面或重新登录后再试。",
+        0,
+      );
+    }
     if (csrf && !headers.has("X-CSRF-Token")) {
       headers.set("X-CSRF-Token", csrf);
     }
@@ -121,19 +133,48 @@ export async function staffFetch<T>(path: string, init: RequestInit = {}): Promi
     headers,
   });
 
+  const contentType = res.headers.get("content-type") ?? "";
+  const rawText = await res.text();
+  const trimmed = rawText.trim();
+  const looksJson = JSON_CONTENT_TYPE_RE.test(contentType);
+
   if (!res.ok) {
     let problem: StaffProblemDetails | undefined;
-    try {
-      problem = (await res.json()) as StaffProblemDetails;
-    } catch {
-      problem = undefined;
+    if (trimmed && (looksJson || trimmed.startsWith("{"))) {
+      try {
+        problem = JSON.parse(trimmed) as StaffProblemDetails;
+      } catch {
+        problem = undefined;
+      }
     }
+    const fallbackMessage =
+      trimmed && !looksJson
+        ? `请求失败（HTTP ${res.status}，服务返回了非 JSON 响应）`
+        : `请求失败（HTTP ${res.status}）`;
     throw new StaffApiError(
-      problem?.detail ?? problem?.title ?? `请求失败（HTTP ${res.status}）`,
+      problem?.detail ?? problem?.title ?? fallbackMessage,
       res.status,
       problem,
     );
   }
 
-  return (await res.json()) as T;
+  if (res.status === 204 || res.status === 205 || !trimmed) {
+    return undefined as T;
+  }
+
+  if (!looksJson) {
+    throw new StaffApiError(
+      `服务返回了非 JSON 响应（HTTP ${res.status}），请刷新页面或排查网关配置。`,
+      res.status,
+    );
+  }
+
+  try {
+    return JSON.parse(trimmed) as T;
+  } catch {
+    throw new StaffApiError(
+      `服务返回的 JSON 响应无法解析（HTTP ${res.status}），请稍后重试。`,
+      res.status,
+    );
+  }
 }

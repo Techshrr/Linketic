@@ -1,15 +1,15 @@
 /**
  * 控制台 Google One Tap 门禁、事务生命周期与抑制 Cookie 工具。
- * - 零 PII：Cookie lk_onetap_suppress 仅存原因（dismiss / logout / handoff），Max-Age=600。
+ * - 零 PII：Cookie lk_onetap_suppress 仅存原因（logout / handoff），Max-Age=600。
  * - 单文档仅 initialize 一次，auto_select: false；不复用已消费或超过 4 分钟的事务。
  * - 严格门禁：仅在 auth_mode === "live" 且 google_onetap_pages 包含当前页时触发。
  *   兼容缺字段且 enable_google_onetap === true 视为仅 ["home"]（故控制台不触发）。
  */
+import { expireSharedCookie, writeSharedCookie } from "@linketic/ui/theme";
 import type { GooglePromptMomentNotification } from "./googleGis";
-import { resolveSharedCookieDomain } from "./themeBridge";
 
 export type OneTapPage = "home" | "login" | "register";
-export type OneTapSuppressReason = "dismiss" | "logout" | "handoff";
+export type OneTapSuppressReason = "logout" | "handoff";
 
 export const ONE_TAP_SUPPRESS_COOKIE = "lk_onetap_suppress";
 export const ONE_TAP_SUPPRESS_MAX_AGE_SECONDS = 600;
@@ -70,18 +70,9 @@ export function resolveOneTapPages(meta: OneTapMetaLike | null | undefined): One
   return out;
 }
 
-/** 主动过期清理旧版 One Tap 抑制 Cookie（同时尝试共享域与当前域） */
+/** 主动过期清理旧版 One Tap 抑制 Cookie（同时尝试共享域与当前域，HTTPS 下附带 Secure） */
 export function clearOneTapSuppressCookie(options?: { hostname?: string }): void {
-  if (typeof document === "undefined") return;
-  const host =
-    options?.hostname ?? (typeof window !== "undefined" ? window.location.hostname : "");
-  const domain = resolveSharedCookieDomain(host);
-  const secureAttr =
-    typeof window !== "undefined" && window.location.protocol === "https:" ? "; Secure" : "";
-  document.cookie = `${ONE_TAP_SUPPRESS_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax${secureAttr}`;
-  if (domain) {
-    document.cookie = `${ONE_TAP_SUPPRESS_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax; Domain=${domain}${secureAttr}`;
-  }
+  expireSharedCookie(ONE_TAP_SUPPRESS_COOKIE, { hostname: options?.hostname });
 }
 
 /** 读取是否存在有效的 One Tap 抑制 Cookie（仅认可 logout / handoff；检测到旧版 dismiss 时主动清理） */
@@ -106,19 +97,15 @@ export function readOneTapSuppressReason(cookieString?: string): OneTapSuppressR
   return match[1] as OneTapSuppressReason;
 }
 
-/** 写入 10 分钟同站共享抑制 Cookie（零 PII，仅非 localhost/IP 写 Domain=.xxx，https 下追加 Secure） */
+/** 写入 10 分钟同站共享抑制 Cookie（零 PII，仅非 localhost/.localhost/IP 写 Domain=.xxx，https 下追加 Secure） */
 export function writeOneTapSuppressCookie(
   reason: OneTapSuppressReason,
   options?: { hostname?: string },
 ): void {
-  if (typeof document === "undefined") return;
-  const host =
-    options?.hostname ?? (typeof window !== "undefined" ? window.location.hostname : "");
-  const domain = resolveSharedCookieDomain(host);
-  const domainAttr = domain ? `; Domain=${domain}` : "";
-  const secureAttr =
-    typeof window !== "undefined" && window.location.protocol === "https:" ? "; Secure" : "";
-  document.cookie = `${ONE_TAP_SUPPRESS_COOKIE}=${reason}; Path=/; Max-Age=${ONE_TAP_SUPPRESS_MAX_AGE_SECONDS}; SameSite=Lax${domainAttr}${secureAttr}`;
+  if (reason !== "logout" && reason !== "handoff") return;
+  writeSharedCookie(ONE_TAP_SUPPRESS_COOKIE, reason, ONE_TAP_SUPPRESS_MAX_AGE_SECONDS, {
+    hostname: options?.hostname,
+  });
 }
 
 /** 严格评估当前页面是否满足 Google One Tap 触发门禁 */

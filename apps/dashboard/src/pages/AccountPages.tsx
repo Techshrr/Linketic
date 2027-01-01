@@ -19,6 +19,7 @@ import {
   TextInput,
   evaluatePasswordStrength,
   useFeedback,
+  writeClipboard,
 } from "@linketic/ui";
 import { AccountSubtabs, DashboardShell } from "../components/DashboardShell";
 import { StepUpDialog } from "../components/StepUpDialog";
@@ -259,7 +260,9 @@ export function SecurityPage() {
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [logoutAllOpen, setLogoutAllOpen] = useState(false);
   const [googleLinkTx, setGoogleLinkTx] = useState<{ transaction: string; nonce: string } | null>(null);
-  const [googleLinkFixture, setGoogleLinkFixture] = useState("fixture-google:sub-link:demo@linketic.test");
+  const [googleLinkFixture, setGoogleLinkFixture] = useState(
+    import.meta.env.DEV ? "fixture-google:sub-link:demo@linketic.test" : "",
+  );
   const [googleGisStatus, setGoogleGisStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [googleGisError, setGoogleGisError] = useState<string | null>(null);
   const [googleGisRetryEpoch, setGoogleGisRetryEpoch] = useState(0);
@@ -854,7 +857,7 @@ export function SecurityPage() {
                               void runWithStepUp(async () => {
                                 const started = await startSocialAuth(provider, "link", "/account/security");
                                 if (provider === "google") {
-                                  // P0-01：Google 绑定走 GIS ID Token（携带本事务 nonce）内联完成，动态加载 GIS 支持直达安全页与失败重试
+                                  // Google 绑定使用 oauth2.initTokenClient 获取 access_token（失败时允许安全重试）
                                   setGoogleGisError(null);
                                   setGoogleLinkTx({
                                     transaction: started.transaction,
@@ -955,7 +958,7 @@ export function SecurityPage() {
                           </>
                         ) : null}
                       </>
-                    ) : isLocalHostname() ? (
+                    ) : import.meta.env.DEV && isLocalHostname() ? (
                       <>
                         <p className="text-xs font-medium text-[var(--fg)]">
                           本地测试模式：Google 绑定凭据（非真实授权）
@@ -1391,11 +1394,13 @@ export function PrivacyPage() {
                                     type="button"
                                     className="font-medium text-[var(--brand)] hover:underline"
                                     onClick={() => {
-                                      if (navigator.clipboard) {
-                                        void navigator.clipboard.writeText(item.sha256 ?? "").then(() => {
-                                          setNotice({ tone: "ok", text: "已复制完整 SHA-256 校验值。" });
-                                        });
-                                      }
+                                      void writeClipboard(item.sha256 ?? "").then((ok) => {
+                                        setNotice(
+                                          ok
+                                            ? { tone: "ok", text: "已复制完整 SHA-256 校验值。" }
+                                            : { tone: "warn", text: "复制失败，请手动选中复制校验值。" },
+                                        );
+                                      });
                                     }}
                                   >
                                     复制校验值

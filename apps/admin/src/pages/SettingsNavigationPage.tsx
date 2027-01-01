@@ -153,6 +153,14 @@ function isAbsoluteHttpUrl(raw: string): boolean {
   }
 }
 
+function isSafeNavHref(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 512) return false;
+  if (/[\u0000-\u001f\u007f\s\\]/.test(trimmed)) return false;
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
+  return isAbsoluteHttpUrl(trimmed);
+}
+
 function SocialPlatformIcon({ platform }: { platform: FooterSocialPlatform }) {
   switch (platform) {
     case "github":
@@ -612,6 +620,66 @@ export function SettingsNavigationPage() {
       setFeedback({
         tone: "warn",
         text: `第 ${invalidUrlIdx + 1} 个社交媒体链接必须为完整的 http:// 或 https:// 地址。`,
+      });
+      return;
+    }
+    const invalidHeaderIdx = draft.header_nav.links.findIndex(
+      (item) => !item.label.trim() || !isSafeNavHref(item.href),
+    );
+    if (invalidHeaderIdx >= 0) {
+      setFeedback({
+        tone: "warn",
+        text: `第 ${invalidHeaderIdx + 1} 个页眉导航项的名称不能为空，且链接必须为站内 / 路径或完整 http(s):// 地址。`,
+      });
+      return;
+    }
+    for (let c = 0; c < draft.footer.columns.length; c += 1) {
+      const col = draft.footer.columns[c]!;
+      const invalidColLinkIdx = col.links.findIndex(
+        (item) => !item.label.trim() || !isSafeNavHref(item.href),
+      );
+      if (invalidColLinkIdx >= 0) {
+        setFeedback({
+          tone: "warn",
+          text: `页脚第 ${c + 1} 栏第 ${invalidColLinkIdx + 1} 个链接的名称不能为空，且地址必须为站内 / 路径或完整 http(s):// 地址。`,
+        });
+        return;
+      }
+    }
+    const invalidLegalIdx = draft.footer.legal_links.findIndex(
+      (item) => !item.label.trim() || !isSafeNavHref(item.href),
+    );
+    if (invalidLegalIdx >= 0) {
+      setFeedback({
+        tone: "warn",
+        text: `页脚第 ${invalidLegalIdx + 1} 个法律链接的名称不能为空，且地址必须为站内 / 路径或完整 http(s):// 地址。`,
+      });
+      return;
+    }
+    if (draft.footer.icp_link.trim() && !isAbsoluteHttpUrl(draft.footer.icp_link)) {
+      setFeedback({
+        tone: "warn",
+        text: "ICP 备案跳转链接必须为完整的 http:// 或 https:// 地址。",
+      });
+      return;
+    }
+    if (
+      draft.footer.public_security_url.trim() &&
+      !isAbsoluteHttpUrl(draft.footer.public_security_url)
+    ) {
+      setFeedback({
+        tone: "warn",
+        text: "公安备案跳转链接必须为完整的 http:// 或 https:// 地址。",
+      });
+      return;
+    }
+    if (
+      (draft.footer.telecom_license_url ?? "").trim() &&
+      !isAbsoluteHttpUrl(draft.footer.telecom_license_url ?? "")
+    ) {
+      setFeedback({
+        tone: "warn",
+        text: "增值电信许可跳转链接必须为完整的 http:// 或 https:// 地址。",
       });
       return;
     }

@@ -253,7 +253,7 @@ func TestV9OverviewAndSystemSettings(t *testing.T) {
 		"operator":        "测试运营主体有限公司",
 		"effective_date":  "2026-12-26",
 		"version":         "v0.9",
-		"privacy_contact": "privacy@linketic.test",
+		"privacy_contact": "privacy@v9legal.cn",
 	}, pSuper, nil))
 	if recLegalVars.Code != http.StatusOK {
 		t.Fatalf("更新法律主体变量失败: %d %s", recLegalVars.Code, recLegalVars.Body.String())

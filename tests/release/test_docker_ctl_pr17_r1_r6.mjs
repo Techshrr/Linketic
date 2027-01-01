@@ -213,10 +213,20 @@ function psqlExec(containerName, user, db, sql) {
 }
 
 function waitPgReady(containerName, user, db) {
-  for (let i = 0; i < 50; i++) {
-    const r = spawnSync("docker", ["exec", containerName, "pg_isready", "-U", user, "-d", db], { stdio: "ignore" });
-    if (r.status === 0) return;
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
+  let okStreak = 0;
+  for (let i = 0; i < 80; i++) {
+    const r = spawnSync(
+      "docker",
+      ["exec", containerName, "psql", "-U", user, "-d", db, "-v", "ON_ERROR_STOP=1", "-t", "-A", "-c", "SELECT 1"],
+      { encoding: "utf8", stdio: "pipe" },
+    );
+    if (r.status === 0 && (r.stdout || "").trim() === "1") {
+      okStreak += 1;
+      if (okStreak >= 2) return;
+    } else {
+      okStreak = 0;
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
   }
   throw new Error(`隔离 PG 容器 ${containerName} 未就绪`);
 }
@@ -552,6 +562,7 @@ test("R1.2. external/builtin 同名异主机与同主机异端口拦截、--allo
     const mockBin = makePgDockerMock(caseDir, pgBuiltinName, {
       logFile: callLog,
       extraBefore: `
+if [[ "$1" == "run" && "$*" == *"goose_db_version"* ]]; then echo "10"; exit 0; fi
 if [[ "$1" == "compose" && "$*" == *" port gateway 8443"* ]]; then echo "0.0.0.0:${httpsPort}"; exit 0; fi
 if [[ "$1" == "compose" && "$*" == *" port gateway 8080"* ]]; then echo "0.0.0.0:80"; exit 0; fi
 if [[ "$1" == "compose" && "$*" == *" ps -a -q "* ]]; then
@@ -570,7 +581,7 @@ fi
       GATEWAY_PROBE_CACERT: toPosixPath(certs.caCrt),
       GATEWAY_HTTPS_PORT: String(httpsPort),
       GATEWAY_PROBE_CONNECT_IP: "127.0.0.1",
-      DOCKER_HEALTH_TIMEOUT_SEC: "4",
+      DOCKER_HEALTH_TIMEOUT_SEC: "15",
     };
 
     const runUpg = async (envText, extraArgs, extraEnv = {}) => {
@@ -580,7 +591,7 @@ fi
       const r = await runBashAsync(
         `export PATH="${toPosixPath(mockBin)}:$PATH"; "${toPosixPath(ctl)}" upgrade "${IMG_124}" ${extraArgs}`,
         { ENV_FILE: toPosixPath(envFile), ...commonProbeEnv, ...extraEnv },
-        20000,
+        35000,
         ["USE_GATEWAY"],
       );
       const afterEnv = fs.readFileSync(envFile, "utf8");

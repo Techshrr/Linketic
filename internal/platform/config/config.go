@@ -3,11 +3,14 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
 
 	"github.com/linketic/linketic/internal/platform/crypto"
+	"github.com/linketic/linketic/internal/platform/domainx"
 	"github.com/linketic/linketic/internal/platform/secrets"
 )
 
@@ -115,17 +118,90 @@ type Config struct {
 
 // Load 从环境变量加载配置；仅在 development/test 模式下允许从 .local/dev-secrets.json 补齐缺失密钥。
 func Load() (Config, error) {
-	appEnv := envOr("APP_ENV", "development")
+	isDocker := strings.EqualFold(strings.TrimSpace(os.Getenv("LINKETIC_DEPLOY_MODE")), "docker")
+	appEnv := strings.TrimSpace(os.Getenv("APP_ENV"))
+	if appEnv == "" {
+		if isDocker {
+			appEnv = "production"
+		} else {
+			appEnv = "development"
+		}
+	}
+	isProdLike := isDocker || appEnv == "production"
+	shortHost := envOr("SHORT_HOST", "s.gojet.test")
+	saasFallback := "cname.edge.test"
+	mailModeFallback := "mailpit"
+	authModeFallback := "local_fixture"
+	threatModeFallback := "fixture"
+	billingModeFallback := "fixture"
+	domainModeFallback := "fixture"
+	mailFromFallback := "noreply@linketic.test"
+	supportEmailFallback := "support@linketic.test"
+	abuseEmailFallback := "abuse@linketic.test"
+	if isDocker {
+		mailModeFallback = "smtp"
+		authModeFallback = "live"
+		threatModeFallback = "webrisk"
+		billingModeFallback = "stripe"
+		domainModeFallback = "caddy"
+		if strings.TrimSpace(os.Getenv("SHORT_HOST")) != "" {
+			saasFallback = strings.TrimSpace(os.Getenv("SHORT_HOST"))
+		} else {
+			saasFallback = ""
+		}
+	}
+	if isProdLike {
+		mailFromFallback = ""
+		supportEmailFallback = ""
+		abuseEmailFallback = ""
+	}
+	webOrigin := envOr("WEB_ORIGIN", "http://127.0.0.1:4321")
+	mailFrom := envOr("MAIL_FROM", mailFromFallback)
+	supportEmail := envOr("SUPPORT_EMAIL", supportEmailFallback)
+	abuseEmail := envOr("ABUSE_EMAIL", abuseEmailFallback)
+	// 兼容旧版 v1.6.0 / v1.5.x 默认 @example.com 占位邮箱（含 RFC 5322 带显示名格式），避免存量 Docker/原生站长升级启动崩溃
+	if appEnv == "production" {
+		if u, err := url.Parse(strings.TrimSpace(webOrigin)); err == nil && strings.EqualFold(u.Scheme, "https") {
+			if host := strings.TrimSpace(u.Hostname()); host != "" && !domainx.IsLocalOrTestHost(host) {
+				reg := domainx.RegistrableDomain(host)
+				if reg != "" && reg != "example.com" && reg != "example.org" && reg != "example.net" {
+					legacyEmailFields := []struct {
+						name string
+						ptr  *string
+					}{
+						{name: "MAIL_FROM", ptr: &mailFrom},
+						{name: "SUPPORT_EMAIL", ptr: &supportEmail},
+						{name: "ABUSE_EMAIL", ptr: &abuseEmail},
+					}
+					for _, field := range legacyEmailFields {
+						if isLegacyExampleComEmail(*field.ptr) {
+							orig := strings.TrimSpace(*field.ptr)
+							if at := strings.LastIndex(orig, "@"); at > 0 && at+1 < len(orig) {
+								after := strings.TrimSpace(orig[at+1:])
+								closing := ""
+								if strings.HasSuffix(after, ">") {
+									closing = ">"
+								}
+								derived := orig[:at+1] + reg + closing
+								fmt.Fprintf(os.Stderr, "[config][WARN] 检测到旧版默认占位邮箱 %s=%q，已按 WEB_ORIGIN 主域临时兼容派生为 %q；建议尽快在 .env 或后台更新为真实可用邮箱\n", field.name, orig, derived)
+								*field.ptr = derived
+							}
+						}
+					}
+				}
+			}
+		}
+	}
 	cfg := Config{
 		AppEnv:                    appEnv,
 		Region:                    envOr("REGION", "global"),
 		BrandName:                 envOr("BRAND_NAME", "Linketic"),
-		WebOrigin:                 envOr("WEB_ORIGIN", "http://127.0.0.1:4321"),
+		WebOrigin:                 webOrigin,
 		AppOrigin:                 envOr("APP_ORIGIN", "http://127.0.0.1:5173"),
 		StaffOrigin:               envOr("STAFF_ORIGIN", "http://127.0.0.1:5174"),
-		ShortHost:                 envOr("SHORT_HOST", "s.gojet.test"),
+		ShortHost:                 shortHost,
 		FileHost:                  envOr("FILE_HOST", "f.content.test"),
-		SaaSTarget:                envOr("SAAS_TARGET", "cname.edge.test"),
+		SaaSTarget:                envOr("SAAS_TARGET", saasFallback),
 		CoreAPIAddr:               envOr("CORE_API_ADDR", "127.0.0.1:18080"),
 		EdgeRouterAddr:            envOr("EDGE_ROUTER_ADDR", "127.0.0.1:18081"),
 		StaffAPIAddr:              envOr("STAFF_API_ADDR", "127.0.0.1:18082"),
@@ -138,7 +214,7 @@ func Load() (Config, error) {
 		S3PublicEndpoint:          ResolveS3PublicEndpoint(os.Getenv("S3_PUBLIC_ENDPOINT"), os.Getenv("S3_PUBLIC_HOST"), envOr("APP_ORIGIN", "http://127.0.0.1:5173")),
 		S3Bucket:                  strings.TrimSpace(os.Getenv("S3_PRIVATE_BUCKET")),
 		S3Region:                  strings.TrimSpace(os.Getenv("S3_REGION")),
-		MailMode:                  envOr("MAIL_MODE", "mailpit"),
+		MailMode:                  envOr("MAIL_MODE", mailModeFallback),
 		SMTPTestHost:              envOr("SMTP_TEST_HOST", "127.0.0.1"),
 		SMTPTestPort:              envIntOr("SMTP_TEST_PORT", 10259),
 		SMTPHost:                  strings.TrimSpace(os.Getenv("SMTP_HOST")),
@@ -146,9 +222,9 @@ func Load() (Config, error) {
 		SMTPUsername:              strings.TrimSpace(os.Getenv("SMTP_USERNAME")),
 		SMTPPassword:              os.Getenv("SMTP_PASSWORD"),
 		SMTPStartTLS:              envBoolOr("SMTP_STARTTLS", true),
-		MailFrom:                  envOr("MAIL_FROM", "noreply@linketic.test"),
-		SupportEmail:              envOr("SUPPORT_EMAIL", "support@linketic.test"),
-		AbuseEmail:                envOr("ABUSE_EMAIL", "abuse@linketic.test"),
+		MailFrom:                  mailFrom,
+		SupportEmail:              supportEmail,
+		AbuseEmail:                abuseEmail,
 		AWSRegion:                 envOr("AWS_REGION", envOr("SES_REGION", "")),
 		SESFromAddress:            strings.TrimSpace(os.Getenv("SES_FROM_ADDRESS")),
 		SESAccessKeyID:            strings.TrimSpace(os.Getenv("SES_ACCESS_KEY_ID")),
@@ -157,26 +233,26 @@ func Load() (Config, error) {
 		SESConfigurationSet:       strings.TrimSpace(os.Getenv("SES_CONFIGURATION_SET")),
 		SESWebhookSecret:          strings.TrimSpace(os.Getenv("SES_WEBHOOK_SECRET")),
 		SNSTopicARNAllowlist:      strings.TrimSpace(os.Getenv("SNS_TOPIC_ARN_ALLOWLIST")),
-		AuthMode:                  envOr("AUTH_MODE", "local_fixture"),
+		AuthMode:                  envOr("AUTH_MODE", authModeFallback),
 		GoogleClientID:            strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")),
 		GoogleClientSecret:        strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET")),
 		GoogleJWKSURL:             strings.TrimSpace(os.Getenv("GOOGLE_JWKS_URL")),
 		GitHubClientID:            strings.TrimSpace(os.Getenv("GITHUB_CLIENT_ID")),
 		GitHubClientSecret:        strings.TrimSpace(os.Getenv("GITHUB_CLIENT_SECRET")),
 		GitHubRedirectURL:         strings.TrimSpace(os.Getenv("GITHUB_REDIRECT_URL")),
-		ThreatMode:                envOr("THREAT_MODE", "fixture"),
+		ThreatMode:                envOr("THREAT_MODE", threatModeFallback),
 		WebRiskAPIKey:             strings.TrimSpace(os.Getenv("WEBRISK_API_KEY")),
 		WebRiskEndpointURL:        strings.TrimSpace(os.Getenv("WEBRISK_ENDPOINT_URL")),
-		FilescanMode:              envOr("FILESCAN_MODE", defaultFilescanMode(appEnv)),
+		FilescanMode:              envOr("FILESCAN_MODE", defaultFilescanMode(appEnv, isDocker)),
 		ClamAVAddr:                strings.TrimSpace(os.Getenv("CLAMAV_ADDR")),
 		FilescanHTTPURL:           strings.TrimSpace(os.Getenv("FILESCAN_HTTP_URL")),
 		FilescanHTTPToken:         strings.TrimSpace(os.Getenv("FILESCAN_HTTP_TOKEN")),
-		BillingMode:               envOr("BILLING_MODE", "fixture"),
+		BillingMode:               envOr("BILLING_MODE", billingModeFallback),
 		StripeSecretKey:           strings.TrimSpace(os.Getenv("STRIPE_SECRET_KEY")),
 		StripeAPIBaseURL:          strings.TrimSpace(os.Getenv("STRIPE_API_BASE_URL")),
 		StripeWebhookSecret:       strings.TrimSpace(os.Getenv("STRIPE_WEBHOOK_SECRET")),
 		StripePriceMapJSON:        strings.TrimSpace(os.Getenv("STRIPE_PRICE_MAP_JSON")),
-		DomainMode:                envOr("DOMAIN_MODE", "fixture"),
+		DomainMode:                envOr("DOMAIN_MODE", domainModeFallback),
 		CloudflareAPIToken:        strings.TrimSpace(os.Getenv("CLOUDFLARE_API_TOKEN")),
 		CloudflareZoneID:          strings.TrimSpace(os.Getenv("CLOUDFLARE_ZONE_ID")),
 		CloudflareAPIBaseURL:      strings.TrimSpace(os.Getenv("CLOUDFLARE_API_BASE_URL")),
@@ -280,6 +356,76 @@ func (c Config) Validate() error {
 		} {
 			if !strings.HasPrefix(strings.ToLower(origin), "https://") {
 				errs = append(errs, fmt.Sprintf("生产环境 %s 必须使用 https://，当前=%q", name, origin))
+				continue
+			}
+			if u, err := url.Parse(strings.TrimSpace(origin)); err != nil || u.Hostname() == "" {
+				errs = append(errs, fmt.Sprintf("生产环境 %s 格式无效：%q", name, origin))
+				continue
+			} else if domainx.IsLocalOrTestHost(u.Hostname()) {
+				errs = append(errs, fmt.Sprintf("生产环境 %s 禁止使用 .test 或本机回环域名：%q", name, origin))
+			}
+		}
+		for name, host := range map[string]string{
+			"SHORT_HOST":  c.ShortHost,
+			"FILE_HOST":   c.FileHost,
+			"SAAS_TARGET": c.SaaSTarget,
+		} {
+			h := strings.TrimSpace(host)
+			if h == "" {
+				continue
+			}
+			if strings.Contains(h, "://") || strings.ContainsAny(h, "/?# \t\r\n@:") {
+				errs = append(errs, fmt.Sprintf("生产环境 %s 格式无效（仅允许纯域名，不含协议/路径/端口/冒号）：%q", name, host))
+			} else if net.ParseIP(h) != nil || !strings.Contains(h, ".") {
+				errs = append(errs, fmt.Sprintf("生产环境 %s 必须为有效域名（禁止裸 IP 或单标签主机）：%q", name, host))
+			} else if domainx.IsLocalOrTestHost(h) {
+				errs = append(errs, fmt.Sprintf("生产环境 %s 禁止使用 .test 或本机回环域名：%q", name, host))
+			}
+		}
+		for name, optOrigin := range map[string]string{
+			"API_ORIGIN":          strings.TrimSpace(os.Getenv("API_ORIGIN")),
+			"EDGE_ORIGIN":         strings.TrimSpace(os.Getenv("EDGE_ORIGIN")),
+			"GOOGLE_JWKS_URL":     c.GoogleJWKSURL,
+			"GITHUB_REDIRECT_URL": c.GitHubRedirectURL,
+			"SES_ENDPOINT_URL":    c.SESEndpointURL,
+		} {
+			if optOrigin == "" {
+				continue
+			}
+			if !strings.HasPrefix(strings.ToLower(optOrigin), "https://") {
+				errs = append(errs, fmt.Sprintf("生产环境 %s 必须使用 https://，当前=%q", name, optOrigin))
+				continue
+			}
+			if u, err := url.Parse(optOrigin); err != nil || u.Hostname() == "" {
+				errs = append(errs, fmt.Sprintf("生产环境 %s 格式无效：%q", name, optOrigin))
+				continue
+			} else if domainx.IsLocalOrTestHost(u.Hostname()) {
+				errs = append(errs, fmt.Sprintf("生产环境 %s 禁止使用 .test 或本机回环域名：%q", name, optOrigin))
+			}
+		}
+		if smtpH := strings.TrimSpace(c.SMTPHost); smtpH != "" {
+			if strings.Contains(smtpH, "://") || strings.ContainsAny(smtpH, "/?# \t\r\n@") {
+				errs = append(errs, fmt.Sprintf("生产环境 SMTP_HOST 格式无效：%q", c.SMTPHost))
+			} else if domainx.IsLocalOrTestHost(smtpH) {
+				errs = append(errs, fmt.Sprintf("生产环境 SMTP_HOST 禁止使用 .test 或本机回环域名：%q", c.SMTPHost))
+			}
+		}
+		for name, addr := range map[string]string{
+			"MAIL_FROM":     c.MailFrom,
+			"SUPPORT_EMAIL": c.SupportEmail,
+			"ABUSE_EMAIL":   c.AbuseEmail,
+		} {
+			a := strings.TrimSpace(addr)
+			if a == "" {
+				continue
+			}
+			if at := strings.LastIndex(a, "@"); at >= 0 && at+1 < len(a) {
+				dom := strings.ToLower(strings.TrimRight(strings.TrimSpace(a[at+1:]), ">"))
+				if dom == "test" || strings.HasSuffix(dom, ".test") ||
+					dom == "localhost" || strings.HasSuffix(dom, ".localhost") ||
+					dom == "example.com" || dom == "example.org" || dom == "example.net" {
+					errs = append(errs, fmt.Sprintf("生产环境 %s 禁止使用占位或本机邮箱域：%q", name, addr))
+				}
 			}
 		}
 	}
@@ -317,7 +463,10 @@ func (c Config) SessionCookieName() string {
 	return "lk_dev_session"
 }
 
-func defaultFilescanMode(appEnv string) string {
+func defaultFilescanMode(appEnv string, isDocker bool) string {
+	if isDocker {
+		return "clamav"
+	}
 	if appEnv == "development" || appEnv == "test" {
 		return "fixture"
 	}
@@ -344,6 +493,19 @@ func ResolveS3PublicEndpoint(rawEndpoint, rawHost, appOrigin string) string {
 		scheme = "http"
 	}
 	return scheme + "://" + host
+}
+
+func isLegacyExampleComEmail(addr string) bool {
+	a := strings.TrimSpace(addr)
+	if a == "" {
+		return false
+	}
+	at := strings.LastIndex(a, "@")
+	if at <= 0 || at+1 >= len(a) {
+		return false
+	}
+	dom := strings.ToLower(strings.TrimRight(strings.TrimSpace(a[at+1:]), ">"))
+	return dom == "example.com"
 }
 
 func envOr(key, fallback string) string {

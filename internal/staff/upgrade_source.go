@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/linketic/linketic/internal/platform/domainx"
 	"github.com/linketic/linketic/internal/platform/httpx"
 	"github.com/linketic/linketic/internal/platform/version"
 )
@@ -362,14 +363,10 @@ func shouldAttachAuth(target *url.URL, authAllowedOrigin string) bool {
 }
 
 func newUpgradeHTTPClient(base *http.Client, timeout time.Duration, authAllowedOrigin string, allowTestHosts map[string]bool) *http.Client {
-	var c http.Client
+	c := domainx.NewSSRFSafeHTTPClient(base, timeout, allowTestHosts)
 	var origCheck func(req *http.Request, via []*http.Request) error
 	if base != nil {
-		c = *base
 		origCheck = base.CheckRedirect
-	}
-	if c.Timeout <= 0 {
-		c.Timeout = timeout
 	}
 	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= maxRedirectHops {
@@ -391,7 +388,7 @@ func newUpgradeHTTPClient(base *http.Client, timeout time.Duration, authAllowedO
 		}
 		return nil
 	}
-	return &c
+	return c
 }
 
 func doUpgradeGET(
@@ -968,6 +965,9 @@ func buildDockerUpgradeCommandsForSource(targetVer, sourceMode, githubRepo strin
 			`  cp -p "`+dir+`/.env" "${ENV_BAK}"`,
 			`  chmod 600 "${ENV_BAK}"`,
 			`  mkdir -p /opt/linketic-docker`,
+			`  if [ -f "`+dir+`/docker-ctl.sh" ]; then`,
+			`    cp -p "`+dir+`/docker-ctl.sh" "`+dir+`/docker-ctl.sh.bak.${VER}"`,
+			`  fi`,
 			`  tar -xzf "linketic-v${VER}-docker-bundle.tar.gz" --no-same-owner -C /opt/linketic-docker`,
 			`  docker load -i "linketic-v${VER}-docker-images-amd64.tar.gz"`,
 			`  cd "`+dir+`"`,
@@ -977,7 +977,7 @@ func buildDockerUpgradeCommandsForSource(targetVer, sourceMode, githubRepo strin
 			`  bash ./docker-ctl.sh version`,
 			`  bash ./docker-ctl.sh status`,
 			`  bash ./docker-ctl.sh release-gate --mode installable --json`,
-			`  # 失败回滚参考：cp -p "${ENV_BAK}" "`+dir+`/.env" && bash ./docker-ctl.sh rollback "linketic/linketic:<旧版本>" --dump backups/<最新.dump>`,
+			`  # 失败回滚参考：cp -p "${ENV_BAK}" "`+dir+`/.env" && (test -f "`+dir+`/docker-ctl.sh.bak.${VER}" && cp -p "`+dir+`/docker-ctl.sh.bak.${VER}" "`+dir+`/docker-ctl.sh" || true) && bash ./docker-ctl.sh rollback "linketic/linketic:<旧版本>" --dump backups/<最新.dump>`,
 			")",
 		)
 		return strings.Join(lines, "\n")

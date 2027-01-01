@@ -33,16 +33,25 @@ jobs:
         run: node tests/contract/route_parity_check.mjs
       - name: 执行 M0 静态安全与规范审查
         run: node tests/security/m0_static_audit.mjs --report
-      - name: 执行升级与回滚脚本沙箱演练（5 场景）
+      - name: 执行升级与回滚脚本沙箱演练（11 项沙箱 + 10 项静态）
         run: node scripts/upgrade-drill.mjs
-      - name: 校验 Docker 运维脚本语法与站长手册同步回归
+      - name: 校验运维脚本语法、站长手册与 Docker 回归套件
         run: |
           bash -n ops/docker/base/docker-ctl.sh
+          bash -n ops/docker/entrypoint.sh
+          bash -n ops/install.sh
           bash -n ops/linketicctl
           bash -n ops/upgrade/linketic-upgrade.sh
+          bash -n scripts/build-release.sh
           node --test tests/release/test_operator_manual_01.mjs tests/release/test_operator_manual_b3_sync.mjs tests/release/test_docker_release_gate.mjs
           node --test tests/release/test_v155_upgrade_scripts.mjs
           node --test tests/release/test_v161_ops_fixes.mjs
+          node --test tests/release/test_v163_ops_and_domain_independence.mjs
+          # 注：test_docker_ctl_02_03_04 / a1_a2_a3_b1 / pr17_r1_r6 依赖历史镜像 linketic/linketic:1.2.1-1.2.4 与预拉取 postgres:16-alpine，
+          # 免费 CI Runner 默认无历史发行镜像缓存；若后续提供独立镜像缓存工作流可启用：
+          # node tests/release/test_docker_ctl_02_03_04.mjs
+          # node tests/release/test_docker_ctl_a1_a2_a3_b1.mjs
+          # node tests/release/test_docker_ctl_pr17_r1_r6.mjs
 
   go-and-db:
     name: Go 静态检查、迁移、冒烟、单测与核心集成测试
@@ -241,11 +250,103 @@ jobs:
         with:
           node-version: "22"
           cache: pnpm
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24.13"
       - run: pnpm install --frozen-lockfile
       - run: pnpm --dir packages/api-client run generate
       - run: pnpm -r --if-present lint
       - run: pnpm -r --if-present typecheck
       - run: pnpm -r --if-present build
+      - name: 执行真实构建产物无 --allow-test-hosts 三轮 render-site 域名独立性门禁
+        run: |
+          set -euo pipefail
+          CLI_BIN="$(mktemp /tmp/linketic-cli-ci-XXXXXX)"
+          WORK_DIR="$(mktemp -d /tmp/linketic-render-ci-XXXXXX)"
+          trap 'rm -f "$CLI_BIN"; rm -rf "$WORK_DIR"' EXIT
+          go build -o "$CLI_BIN" ./cmd/linketic-cli
+          scan_forbidden() {
+            local dir="$1"; shift
+            for needle in "$@"; do
+              local hit
+              hit="$(find "$dir" -type f ! -name '.linketic-rendered.json' \
+                \( -name '*.html' -o -name '*.htm' -o -name '*.js' -o -name '*.mjs' \
+                   -o -name '*.css' -o -name '*.xml' -o -name '*.txt' -o -name '*.json' \
+                   -o -name '*.webmanifest' \) \
+                -exec grep -i -l -F -- "$needle" {} + 2>/dev/null | head -n 5 || true)"
+              if [[ -n "$hit" ]]; then
+                echo "ERROR: render-site 后仍检测到残留 '${needle}': ${hit}" >&2
+                exit 1
+              fi
+            done
+          }
+          scan_forbidden_common() {
+            local dir="$1"
+            scan_forbidden "$dir" "localhost:" "0.0.0.0" "fixture-google" "gojet.test"
+            local hit_re
+            hit_re="$(find "$dir" -type f ! -name '.linketic-rendered.json' \
+              \( -name '*.html' -o -name '*.htm' -o -name '*.js' -o -name '*.mjs' \
+                 -o -name '*.css' -o -name '*.xml' -o -name '*.txt' -o -name '*.json' \
+                 -o -name '*.webmanifest' \) \
+              -exec grep -i -l -E -- 'https?://127\.0\.0\.1([^0-9]|$)|127\.0\.0\.1:[0-9]+|https?://\[::1\]([^0-9A-Fa-f:]|$)|\[::1\]:[0-9]+|https?://[A-Za-z0-9.-]+\.test([^A-Za-z0-9_-]|$)|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.test([^A-Za-z0-9_-]|$)|\b(linketic|gojet|content|edge|cname\.edge)\.test\b' {} + 2>/dev/null | head -n 5 || true)"
+            if [[ -n "$hit_re" ]]; then
+              echo "ERROR: render-site 后仍检测到回环/测试域名残留: ${hit_re}" >&2
+              exit 1
+            fi
+            # 非 vendor-* 文件严拦 localhost URL（排除 isLocalHostname 安全等值判断与 @tanstack/router-core 内部兜底）
+            local hit_lh
+            hit_lh="$(find "$dir" -type f ! -name '.linketic-rendered.json' ! -name 'vendor-*' \
+              \( -name '*.html' -o -name '*.htm' -o -name '*.js' -o -name '*.mjs' \
+                 -o -name '*.css' -o -name '*.xml' -o -name '*.txt' -o -name '*.json' \
+                 -o -name '*.webmanifest' \) \
+              -exec grep -i -l -E -- 'https?://localhost([^A-Za-z0-9.-]|$)|localhost:[0-9]+' {} + 2>/dev/null | head -n 5 || true)"
+            if [[ -n "$hit_lh" ]]; then
+              echo "ERROR: render-site 后在非 vendor 文件检测到 localhost URL 残留: ${hit_lh}" >&2
+              exit 1
+            fi
+          }
+          mkdir -p "$WORK_DIR/web" "$WORK_DIR/dashboard" "$WORK_DIR/admin"
+          cp -a apps/web/dist/. "$WORK_DIR/web/"
+          cp -a apps/dashboard/dist/. "$WORK_DIR/dashboard/"
+          cp -a apps/admin/dist/. "$WORK_DIR/admin/"
+          "$CLI_BIN" render-site --static-dir "$WORK_DIR" \
+            --web-origin https://www.acme-brand.cn \
+            --app-origin https://app.acme-brand.cn \
+            --api-origin https://api.acme-brand.cn \
+            --staff-origin https://admin.acme-brand.cn \
+            --short-host s.acme-brand.cn \
+            --file-host f.acme-brand.cn \
+            --saas-target cname.acme-brand.cn \
+            --brand-name AcmeBrand
+          scan_forbidden_common "$WORK_DIR"
+          scan_forbidden "$WORK_DIR" "linketic.com"
+          "$CLI_BIN" render-site --static-dir "$WORK_DIR" \
+            --web-origin https://mycorp.com.cn \
+            --app-origin https://console.mycorp.com.cn \
+            --api-origin https://api.mycorp.com.cn \
+            --staff-origin https://ops.mycorp.com.cn \
+            --short-host go.mycorp.com.cn \
+            --file-host dl.mycorp.com.cn \
+            --saas-target edge.mycorp.com.cn \
+            --brand-name MyCorp
+          scan_forbidden_common "$WORK_DIR"
+          scan_forbidden "$WORK_DIR" "acme-brand.cn" "AcmeBrand" "api.acme-brand.cn" "cname.acme-brand.cn" "linketic.com"
+          rm -rf "$WORK_DIR/web" "$WORK_DIR/dashboard" "$WORK_DIR/admin"
+          mkdir -p "$WORK_DIR/web" "$WORK_DIR/dashboard" "$WORK_DIR/admin"
+          cp -a apps/web/dist/. "$WORK_DIR/web/"
+          cp -a apps/dashboard/dist/. "$WORK_DIR/dashboard/"
+          cp -a apps/admin/dist/. "$WORK_DIR/admin/"
+          "$CLI_BIN" render-site --static-dir "$WORK_DIR" \
+            --web-origin https://www.linketic.com \
+            --app-origin https://app.linketic.com \
+            --api-origin https://app.linketic.com \
+            --staff-origin https://admin.linketic.com \
+            --short-host s.linketic.com \
+            --file-host f.linketic.com \
+            --saas-target cname.linketic.com \
+            --brand-name Linketic
+          scan_forbidden_common "$WORK_DIR"
+          scan_forbidden "$WORK_DIR" "mycorp.com.cn" "MyCorp" "acme-brand.cn" "AcmeBrand"
       - name: 执行构建产物内联脚本卫生检查（零开发注释与硬编码域名）
         run: node --test tests/release/test_html_hygiene.mjs
       - name: 执行认证、主题、跨站会话、套餐及升级命令单元测试

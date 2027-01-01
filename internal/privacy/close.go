@@ -115,12 +115,12 @@ func CheckCloseBlockers(ctx context.Context, q Queryer, userID uuid.UUID) ([]str
 		blockers = append(blockers, "active_entitlement")
 	}
 
-	// (d) 个人空间未结/争议/逾期账单
+	// (d) 个人空间未结/争议/逾期账单（兼容 WHMCS 实际状态 unpaid/overdue 与历史 open/disputed/past_due）
 	if err := q.QueryRow(ctx, `
 		SELECT COUNT(*) FROM invoices i
 		JOIN workspaces w ON w.id = i.workspace_id
 		WHERE w.personal_for = $1
-		  AND i.status IN ('open','disputed','past_due')
+		  AND i.status IN ('unpaid','overdue','open','disputed','past_due')
 	`, userID).Scan(&cnt); err != nil {
 		return nil, err
 	}
@@ -130,7 +130,7 @@ func CheckCloseBlockers(ctx context.Context, q Queryer, userID uuid.UUID) ([]str
 
 	// (e) 未决申诉或个人空间资源未决举报
 	if err := q.QueryRow(ctx, `
-		SELECT COUNT(*) FROM appeals WHERE user_id = $1 AND state = 'pending'
+		SELECT COUNT(*) FROM appeals WHERE user_id = $1 AND state IN ('received','pending','needs_info')
 	`, userID).Scan(&cnt); err != nil {
 		return nil, err
 	}
@@ -142,7 +142,7 @@ func CheckCloseBlockers(ctx context.Context, q Queryer, userID uuid.UUID) ([]str
 		JOIN resources r ON r.id = rp.resource_id
 		JOIN workspaces w ON w.id = r.workspace_id
 		WHERE w.personal_for = $1
-		  AND rp.state IN ('open','in_review','pending')
+		  AND rp.state IN ('received','triaged','investigating','needs_info','open','in_review','pending')
 	`, userID).Scan(&cnt); err != nil {
 		return nil, err
 	}

@@ -1,6 +1,7 @@
 package domains
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -90,6 +91,39 @@ func (s *Service) reservedHosts() []string {
 	add(s.BrandDomain)
 	for _, h := range s.ReservedHosts {
 		add(h)
+	}
+	return out
+}
+
+func (s *Service) reservedHostsCtx(ctx context.Context) []string {
+	out := s.reservedHosts()
+	if s.Pool == nil {
+		return out
+	}
+	var raw []byte
+	if err := s.Pool.QueryRow(ctx, `SELECT value FROM system_settings WHERE key = 'domains'`).Scan(&raw); err != nil || len(raw) == 0 {
+		return out
+	}
+	var cfg struct {
+		ReservedRootDomains []string `json:"reserved_root_domains"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return out
+	}
+	seen := make(map[string]struct{}, len(out)+len(cfg.ReservedRootDomains))
+	for _, h := range out {
+		seen[h] = struct{}{}
+	}
+	for _, h := range cfg.ReservedRootDomains {
+		hl := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(h), "."))
+		if hl == "" {
+			continue
+		}
+		if _, ok := seen[hl]; ok {
+			continue
+		}
+		seen[hl] = struct{}{}
+		out = append(out, hl)
 	}
 	return out
 }
@@ -379,7 +413,7 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteBadRequest(w, r, "域名用途仅支持 short、file 或 bio。", nil)
 		return
 	}
-	host, err := NormalizeHostname(input.Hostname, s.reservedHosts()...)
+	host, err := NormalizeHostname(input.Hostname, s.reservedHostsCtx(r.Context())...)
 	if err != nil {
 		httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"hostname": err.Error()})
 		return
@@ -395,6 +429,7 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) {
 
 	errQuota := errors.New("quota_exceeded")
 	errInUse := errors.New("domain_in_use")
+	errPlatformReserved := errors.New("domain_reserved_platform")
 	var domID uuid.UUID
 	var version int64 = 1
 
@@ -422,13 +457,22 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) {
 			return errQuota
 		}
 
-		// 检查域名是否已存在（released 域名允许重新认领，必须生成全新 TXT 并重新验证！）
+		// 检查域名是否已存在（禁止认领 provider='platform' 域名；released 域名需同 region 隔离，生成全新 TXT 并重新验证）
 		var existID uuid.UUID
-		var existState string
+		var existState, existProvider, existRegion string
 		var existVer int64
-		err := pgtx.QueryRow(r.Context(), `SELECT id, state, version FROM domains WHERE hostname = $1 FOR UPDATE`, host).Scan(&existID, &existState, &existVer)
+		err := pgtx.QueryRow(r.Context(), `
+			SELECT id, state, version, COALESCE(provider, ''), COALESCE(region, '')
+			FROM domains WHERE hostname = $1 FOR UPDATE
+		`, host).Scan(&existID, &existState, &existVer, &existProvider, &existRegion)
 		if err == nil {
+			if strings.EqualFold(existProvider, "platform") {
+				return errPlatformReserved
+			}
 			if existState != "released" {
+				return errInUse
+			}
+			if existRegion != "" && existRegion != region {
 				return errInUse
 			}
 			domID = existID
@@ -469,6 +513,10 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) {
 	if txErr != nil {
 		if errors.Is(txErr, errQuota) {
 			httpapi.WriteConflict(w, r, "quota_exceeded", "自定义域名配额已满", "当前套餐已达到可绑定自定义域名上限，请升级套餐后重试。")
+			return
+		}
+		if errors.Is(txErr, errPlatformReserved) {
+			httpapi.WriteConflict(w, r, "domain_reserved_platform", "平台域名不可认领", "该域名为平台保留或共享域名，禁止普通工作空间绑定认领。")
 			return
 		}
 		if errors.Is(txErr, errInUse) {

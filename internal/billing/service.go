@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/audit"
 	"github.com/linketic/linketic/internal/platform/config"
 	"github.com/linketic/linketic/internal/platform/crypto"
+	"github.com/linketic/linketic/internal/platform/domainx"
 	"github.com/linketic/linketic/internal/platform/httpx"
 	"github.com/linketic/linketic/internal/platform/id"
 	"github.com/linketic/linketic/internal/platform/jsonx"
@@ -172,6 +174,11 @@ func (s *Service) effectiveStripeClient(ctx context.Context, rt settings.Payment
 	if err != nil {
 		return nil, err
 	}
+	if s.Config.IsDevOrTest() && strings.TrimSpace(rt.StripeAPIBaseURL) != "" {
+		if u, uErr := url.Parse(strings.TrimSpace(rt.StripeAPIBaseURL)); uErr == nil && u.Hostname() != "" {
+			cli.HTTPClient = domainx.NewSSRFSafeHTTPClient(nil, 12*time.Second, map[string]bool{strings.ToLower(u.Hostname()): true})
+		}
+	}
 	return cli, nil
 }
 
@@ -215,6 +222,11 @@ func NewService(pool *pgxpool.Pool, cfg config.Config) (*Service, error) {
 		sc, err := NewStripeClient(cfg.StripeSecretKey, cfg.StripeAPIBaseURL, cfg.StripePriceMapJSON)
 		if err != nil {
 			return nil, err
+		}
+		if cfg.IsDevOrTest() && strings.TrimSpace(cfg.StripeAPIBaseURL) != "" {
+			if u, uErr := url.Parse(strings.TrimSpace(cfg.StripeAPIBaseURL)); uErr == nil && u.Hostname() != "" {
+				sc.HTTPClient = domainx.NewSSRFSafeHTTPClient(nil, 12*time.Second, map[string]bool{strings.ToLower(u.Hostname()): true})
+			}
 		}
 		stripeCli = sc
 	}

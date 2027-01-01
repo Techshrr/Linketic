@@ -307,11 +307,20 @@ func isSafeLogoURL(raw string) bool {
 	return u != "" && (strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://"))
 }
 
-func (s *Service) footerBrandHTML(r *http.Request) string {
-	brand := strings.TrimSpace(s.Config.BrandName)
-	if brand == "" {
-		brand = "Linketic"
+func (s *Service) brandName(r *http.Request) string {
+	if s.BrandNameProvider != nil {
+		if b := strings.TrimSpace(s.BrandNameProvider(r.Context())); b != "" {
+			return b
+		}
 	}
+	if b := strings.TrimSpace(s.Config.BrandName); b != "" {
+		return b
+	}
+	return "Linketic"
+}
+
+func (s *Service) footerBrandHTML(r *http.Request) string {
+	brand := s.brandName(r)
 	escapedBrand := htmltpl.EscapeString(brand)
 	if s.BrandLogoPairProvider != nil {
 		lightURL, darkURL := s.BrandLogoPairProvider(r.Context())
@@ -369,7 +378,7 @@ func (s *Service) renderStatusPage(w http.ResponseWriter, r *http.Request, code 
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow, noarchive">
-<title>%s · Linketic</title>
+<title>%s · %s</title>
 <style>%s</style>
 </head>
 <body>
@@ -382,6 +391,7 @@ func (s *Service) renderStatusPage(w http.ResponseWriter, r *http.Request, code 
 </body>
 </html>`,
 		htmltpl.EscapeString(title),
+		htmltpl.EscapeString(s.brandName(r)),
 		commonPageCSS,
 		statusBadgeHTML(code),
 		htmltpl.EscapeString(title),
@@ -410,7 +420,7 @@ func (s *Service) renderPasswordPage(w http.ResponseWriter, r *http.Request, cod
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow, noarchive">
-<title>需要访问密码 · Linketic</title>
+<title>需要访问密码 · %s</title>
 <style>%s</style>
 </head>
 <body>
@@ -430,6 +440,7 @@ func (s *Service) renderPasswordPage(w http.ResponseWriter, r *http.Request, cod
 </main>
 </body>
 </html>`,
+		htmltpl.EscapeString(s.brandName(r)),
 		commonPageCSS,
 		lockHead,
 		errHTML,
@@ -454,7 +465,7 @@ func (s *Service) renderConfirmClaimPage(w http.ResponseWriter, r *http.Request,
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow, noarchive">
-<title>确认访问 · Linketic</title>
+<title>确认访问 · %s</title>
 <style>%s</style>
 </head>
 <body>
@@ -471,6 +482,7 @@ func (s *Service) renderConfirmClaimPage(w http.ResponseWriter, r *http.Request,
 </main>
 </body>
 </html>`,
+		htmltpl.EscapeString(s.brandName(r)),
 		commonPageCSS,
 		shieldHead,
 		htmltpl.EscapeString(challenge),
@@ -507,7 +519,7 @@ func (s *Service) renderOGPreviewPage(w http.ResponseWriter, r *http.Request, og
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>%s · Linketic</title>
+<title>%s · %s</title>
 %s
 <style>%s</style>
 </head>
@@ -521,6 +533,7 @@ func (s *Service) renderOGPreviewPage(w http.ResponseWriter, r *http.Request, og
 </body>
 </html>`,
 		htmltpl.EscapeString(title),
+		htmltpl.EscapeString(s.brandName(r)),
 		metaTags,
 		commonPageCSS,
 		linkHead,

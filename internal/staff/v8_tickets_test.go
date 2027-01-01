@@ -288,11 +288,20 @@ func TestV8TicketsAndSuperAdminRoot(t *testing.T) {
 		t.Fatalf("普通员工自复核举报应返 409，实际 %d %s", recSelfRev.Code, recSelfRev.Body.String())
 	}
 
-	// 超管自处置并自复核直通
+	// 超管自处置并自复核直通（使用合规的 suspend 动作，同时验证非 suspend 动作不可充数）
+	recSuperInfo := httptest.NewRecorder()
+	svc.HandleDecideReport(recSuperInfo, reqWithStaff(http.MethodPost, "/api/v1/staff/reports/"+repID.String()+"/decisions", map[string]any{"action": "request_info", "reason": "要求补材料"}, pSuper, map[string]string{"id": repID.String()}))
+	var superInfoActID string
+	_ = pool.QueryRow(ctx, `SELECT id FROM moderation_actions WHERE report_id = $1 AND agent_id = $2 AND action = 'request_info' ORDER BY created_at DESC LIMIT 1`, repID, superID).Scan(&superInfoActID)
+	recBadReviewOf := httptest.NewRecorder()
+	svc.HandleDecideReport(recBadReviewOf, reqWithStaff(http.MethodPost, "/api/v1/staff/reports/"+repID.String()+"/decisions", map[string]any{"action": "approve", "reason": "试图用补材料记录复核", "review_of": superInfoActID}, pSuper, map[string]string{"id": repID.String()}))
+	if recBadReviewOf.Code != http.StatusConflict {
+		t.Fatalf("非 suspend/reject 动作不可用于 review_of 复核，实际 %d %s", recBadReviewOf.Code, recBadReviewOf.Body.String())
+	}
 	recSuperAct1 := httptest.NewRecorder()
-	svc.HandleDecideReport(recSuperAct1, reqWithStaff(http.MethodPost, "/api/v1/staff/reports/"+repID.String()+"/decisions", map[string]any{"action": "request_info", "reason": "要求补材料"}, pSuper, map[string]string{"id": repID.String()}))
+	svc.HandleDecideReport(recSuperAct1, reqWithStaff(http.MethodPost, "/api/v1/staff/reports/"+repID.String()+"/decisions", map[string]any{"action": "suspend", "reason": "超管先冻结"}, pSuper, map[string]string{"id": repID.String()}))
 	var superOrigActID string
-	_ = pool.QueryRow(ctx, `SELECT id FROM moderation_actions WHERE report_id = $1 AND agent_id = $2 ORDER BY created_at DESC LIMIT 1`, repID, superID).Scan(&superOrigActID)
+	_ = pool.QueryRow(ctx, `SELECT id FROM moderation_actions WHERE report_id = $1 AND agent_id = $2 AND action = 'suspend' ORDER BY created_at DESC LIMIT 1`, repID, superID).Scan(&superOrigActID)
 	recSuperSelfRev := httptest.NewRecorder()
 	svc.HandleDecideReport(recSuperSelfRev, reqWithStaff(http.MethodPost, "/api/v1/staff/reports/"+repID.String()+"/decisions", map[string]any{"action": "approve", "reason": "超管直通核准", "review_of": superOrigActID}, pSuper, map[string]string{"id": repID.String()}))
 	if recSuperSelfRev.Code != http.StatusOK {

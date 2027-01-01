@@ -56,7 +56,16 @@ type stripeEventObject struct {
 	PeriodEnd         int64             `json:"period_end"`
 	CancelAtEnd       bool              `json:"cancel_at_period_end"`
 	Metadata          map[string]string `json:"metadata"`
-	Parent            struct {
+	Refunds           struct {
+		Data []struct {
+			ID      string `json:"id"`
+			Amount  int64  `json:"amount"`
+			Status  string `json:"status"`
+			Reason  string `json:"reason"`
+			Created int64  `json:"created"`
+		} `json:"data"`
+	} `json:"refunds"`
+	Parent struct {
 		Type                string `json:"type"`
 		SubscriptionDetails *struct {
 			Subscription string            `json:"subscription"`
@@ -503,14 +512,14 @@ func (s *Service) handleInvoicePaid(ctx context.Context, pgtx pgx.Tx, wid uuid.U
 			latestBadAt = &t
 		}
 	}
-	// 也检查任意针对该发票的退款记录
+	// 也检查任意针对该发票的退款记录（仅在 subRef 非空时才匹配 subRef，避免空串误判 stale 丢单）
 	var hasRefundEvent bool
 	_ = pgtx.QueryRow(ctx, `
 		SELECT EXISTS(
 			SELECT 1 FROM provider_events
 			WHERE provider = 'stripe'
 			  AND kind = 'charge.refunded'
-			  AND (object_ref = $1 OR object_ref = $2)
+			  AND (object_ref = $1 OR ($2 <> '' AND object_ref = $2))
 		)
 	`, invRef, subRef).Scan(&hasRefundEvent)
 
@@ -563,12 +572,26 @@ func (s *Service) handleInvoicePaid(ctx context.Context, pgtx pgx.Tx, wid uuid.U
 			return err
 		}
 	} else {
-		_, _ = pgtx.Exec(ctx, `
-			UPDATE invoices SET
-				payment_intent_ref = CASE WHEN $2 <> '' THEN $2 ELSE payment_intent_ref END,
-				charge_ref = CASE WHEN $3 <> '' THEN $3 ELSE charge_ref END
-			WHERE id = $1
-		`, existingInvID, obj.PaymentIntent, obj.Charge)
+		if stale {
+			_, _ = pgtx.Exec(ctx, `
+				UPDATE invoices SET
+					payment_intent_ref = CASE WHEN $2 <> '' THEN $2 ELSE payment_intent_ref END,
+					charge_ref = CASE WHEN $3 <> '' THEN $3 ELSE charge_ref END
+				WHERE id = $1
+			`, existingInvID, obj.PaymentIntent, obj.Charge)
+		} else {
+			if _, err := pgtx.Exec(ctx, `
+				UPDATE invoices SET
+					status = 'paid',
+					paid_at = COALESCE(paid_at, $4),
+					paid_minor = CASE WHEN $5 > 0 THEN $5 ELSE paid_minor END,
+					payment_intent_ref = CASE WHEN $2 <> '' THEN $2 ELSE payment_intent_ref END,
+					charge_ref = CASE WHEN $3 <> '' THEN $3 ELSE charge_ref END
+				WHERE id = $1 AND status NOT IN ('refunded', 'partially_refunded')
+			`, existingInvID, obj.PaymentIntent, obj.Charge, eventTime, obj.AmountPaid); err != nil {
+				return err
+			}
+		}
 	}
 
 	if stale {
@@ -630,7 +653,7 @@ func (s *Service) handleInvoiceFailed(ctx context.Context, pgtx pgx.Tx, wid uuid
 		_, _ = pgtx.Exec(ctx, `
 			INSERT INTO invoices (id, workspace_id, provider_ref, amount_minor, currency, status)
 			VALUES ($1,$2,$3,$4,$5,'open')
-			ON CONFLICT (provider_ref) DO UPDATE SET status = CASE WHEN invoices.status IN ('refunded','partially_refunded') THEN invoices.status ELSE 'open' END
+			ON CONFLICT (provider_ref) DO UPDATE SET status = CASE WHEN invoices.status IN ('paid','refunded','partially_refunded') THEN invoices.status ELSE 'open' END
 		`, id.NewV7(), wid, invRef, amt, strings.ToUpper(nonEmpty(obj.Currency, "USD")))
 	}
 	_, _ = audit.Record(ctx, pgtx, audit.Entry{
@@ -667,14 +690,14 @@ func (s *Service) handleChargeRefunded(ctx context.Context, pgtx pgx.Tx, wid uui
 
 	var invID uuid.UUID
 	var subUUID *uuid.UUID
-	var invProviderRef, checkoutSessionRef string
+	var invProviderRef, checkoutSessionRef, invType, invCurrency string
 	var amountMinor int64
 	err := pgtx.QueryRow(ctx, `
-		SELECT id, subscription_id, provider_ref, COALESCE(checkout_session_ref, ''), amount_minor FROM invoices
+		SELECT id, subscription_id, provider_ref, COALESCE(checkout_session_ref, ''), COALESCE(invoice_type, 'plan'), currency, amount_minor FROM invoices
 		WHERE workspace_id = $4
 		  AND (provider_ref = $1 OR ($2 <> '' AND charge_ref = $2) OR ($3 <> '' AND payment_intent_ref = $3))
 		ORDER BY created_at DESC LIMIT 1 FOR UPDATE
-	`, invRef, chargeRef, obj.PaymentIntent, wid).Scan(&invID, &subUUID, &invProviderRef, &checkoutSessionRef, &amountMinor)
+	`, invRef, chargeRef, obj.PaymentIntent, wid).Scan(&invID, &subUUID, &invProviderRef, &checkoutSessionRef, &invType, &invCurrency, &amountMinor)
 	refundAmt := obj.AmountRefunded
 	if refundAmt <= 0 {
 		refundAmt = obj.Amount
@@ -686,10 +709,12 @@ func (s *Service) handleChargeRefunded(ctx context.Context, pgtx pgx.Tx, wid uui
 		if amt < 0 {
 			amt = 0
 		}
+		invType = "plan"
+		invCurrency = strings.ToUpper(nonEmpty(obj.Currency, "USD"))
 		_, err = pgtx.Exec(ctx, `
 			INSERT INTO invoices (id, workspace_id, provider_ref, amount_minor, currency, status)
 			VALUES ($1,$2,$3,$4,$5,'refunded')
-		`, invID, wid, invRef, amt, strings.ToUpper(nonEmpty(obj.Currency, "USD")))
+		`, invID, wid, invRef, amt, invCurrency)
 		if err != nil {
 			return err
 		}
@@ -711,26 +736,125 @@ func (s *Service) handleChargeRefunded(ctx context.Context, pgtx pgx.Tx, wid uui
 	if refundKey == "" {
 		refundKey = obj.ID
 	}
-	if refundAmt > 0 {
-		_, _ = pgtx.Exec(ctx, `
-			INSERT INTO refunds (id, invoice_id, amount_minor, provider_ref, reason, status)
-			VALUES ($1,$2,$3,$4,'stripe_charge_refunded','succeeded')
+	// 解析 obj.Refunds.Data[i].ID 作为真实 provider_ref（与 HandleRefundInvoice 写入的 re_xxx 严格统一去重），仅无明细时回退 evID
+	var newlyInsertedRefundMinor int64
+	if len(obj.Refunds.Data) > 0 {
+		for _, rd := range obj.Refunds.Data {
+			rID := strings.TrimSpace(rd.ID)
+			if rID == "" || rd.Amount <= 0 {
+				continue
+			}
+			if rd.Status != "" && !strings.EqualFold(rd.Status, "succeeded") {
+				continue
+			}
+			rReason := strings.TrimSpace(rd.Reason)
+			if rReason == "" {
+				rReason = "stripe_charge_refunded"
+			}
+			tag, insErr := pgtx.Exec(ctx, `
+				INSERT INTO refunds (id, invoice_id, amount_minor, provider_ref, reason, status, destination)
+				VALUES ($1,$2,$3,$4,$5,'succeeded','original')
+				ON CONFLICT (provider_ref) DO NOTHING
+			`, id.NewV7(), invID, rd.Amount, rID, rReason)
+			if insErr != nil {
+				return insErr
+			}
+			if tag.RowsAffected() > 0 {
+				newlyInsertedRefundMinor += rd.Amount
+			}
+		}
+	} else if refundAmt > 0 {
+		tag, insErr := pgtx.Exec(ctx, `
+			INSERT INTO refunds (id, invoice_id, amount_minor, provider_ref, reason, status, destination)
+			VALUES ($1,$2,$3,$4,'stripe_charge_refunded','succeeded','original')
 			ON CONFLICT (provider_ref) DO NOTHING
 		`, id.NewV7(), invID, refundAmt, "re_"+refundKey)
+		if insErr != nil {
+			return insErr
+		}
+		if tag.RowsAffected() > 0 {
+			newlyInsertedRefundMinor += refundAmt
+		}
 	}
-	if fullRefund {
-		matchedSubExt := subRef
-		if subRef != "" {
-			_, _ = pgtx.Exec(ctx, `
-				UPDATE subscriptions SET status = 'canceled', cancel_at_end = true
-				WHERE provider='stripe' AND external_id=$1
-			`, subRef)
-		} else if subUUID != nil {
+	// 充值账单在 Stripe 后台发起退款时同步扣回客户余额（避免资金已退但余额未扣）
+	if invType == "topup" && newlyInsertedRefundMinor > 0 {
+		curLabel := strings.ToUpper(strings.TrimSpace(invCurrency))
+		if curLabel != "CNY" && curLabel != "USD" {
+			curLabel = "USD"
+		}
+		var topupUserID uuid.UUID
+		uErr := pgtx.QueryRow(ctx, `
+			SELECT user_id FROM credit_ledger
+			WHERE invoice_id = $1 AND kind = 'topup'
+			ORDER BY created_at DESC LIMIT 1
+		`, invID).Scan(&topupUserID)
+		if errors.Is(uErr, pgx.ErrNoRows) {
+			uErr = pgtx.QueryRow(ctx, `
+				SELECT user_id FROM members WHERE workspace_id = $1 AND role = 'owner' LIMIT 1
+			`, wid).Scan(&topupUserID)
+		}
+		if uErr == nil && topupUserID != uuid.Nil {
+			var curBal int64
 			_ = pgtx.QueryRow(ctx, `
-				UPDATE subscriptions SET status = 'canceled', cancel_at_end = true
-				WHERE id=$1
-				RETURNING external_id
-			`, *subUUID).Scan(&matchedSubExt)
+				SELECT balance_minor FROM credit_accounts WHERE user_id = $1 AND currency = $2 FOR UPDATE
+			`, topupUserID, curLabel).Scan(&curBal)
+			deduct := newlyInsertedRefundMinor
+			shortfall := int64(0)
+			if curBal < deduct {
+				shortfall = deduct - curBal
+				deduct = curBal
+			}
+			if deduct > 0 {
+				nextBal := curBal - deduct
+				if _, err := pgtx.Exec(ctx, `
+					UPDATE credit_accounts SET balance_minor = $3, updated_at = now()
+					WHERE user_id = $1 AND currency = $2
+				`, topupUserID, curLabel, nextBal); err != nil {
+					return err
+				}
+				_, _ = pgtx.Exec(ctx, `
+					INSERT INTO credit_ledger (
+						id, user_id, workspace_id, invoice_id, currency, delta_minor, balance_after_minor,
+						kind, reason, actor_kind, created_at
+					) VALUES ($1, $2, $3, $4, $5, $6, $7, 'admin_deduct', $8, 'system', now())
+				`, id.NewV7(), topupUserID, wid, invID, curLabel, -deduct, nextBal, "Stripe 后台充值退款自动扣回余额："+refundKey)
+			}
+			if shortfall > 0 {
+				_, _ = audit.Record(ctx, pgtx, audit.Entry{
+					WorkspaceID: &wid, ActorKind: "system",
+					Event: "billing.topup_refund_clawback_shortfall", ObjectKind: "invoice", ObjectID: &invID,
+					RequestID: id.NewV7().String(),
+					Facts:     map[string]any{"provider_ref": invRef, "refunded_minor": newlyInsertedRefundMinor, "deducted_minor": deduct, "shortfall_minor": shortfall},
+				})
+			}
+		}
+	}
+	if fullRefund && invType == "plan" {
+		// 检查该订阅是否还有其他更晚且仍已支付（未退款）的账单，避免退单期历史账单误作废整个活跃订阅
+		var hasNewerPaidSubInvoice bool
+		if subUUID != nil {
+			_ = pgtx.QueryRow(ctx, `
+				SELECT EXISTS(
+					SELECT 1 FROM invoices
+					WHERE subscription_id = $1 AND id <> $2 AND status = 'paid'
+					  AND COALESCE(paid_at, created_at) > COALESCE((SELECT COALESCE(paid_at, created_at) FROM invoices WHERE id = $2), to_timestamp(0))
+				)
+			`, *subUUID, invID).Scan(&hasNewerPaidSubInvoice)
+		}
+		matchedSubExt := subRef
+		if !hasNewerPaidSubInvoice {
+			if subRef != "" {
+				_, _ = pgtx.Exec(ctx, `
+					UPDATE subscriptions SET status = 'canceled', cancel_at_end = true
+					WHERE provider='stripe' AND external_id=$1
+				`, subRef)
+			} else if subUUID != nil {
+				_ = pgtx.QueryRow(ctx, `
+					UPDATE subscriptions SET status = 'canceled', cancel_at_end = true
+					WHERE id=$1
+					RETURNING external_id
+				`, *subUUID).Scan(&matchedSubExt)
+			}
 		}
 		// 仅撤销与被退发票匹配的权益（标记 benefits.status='refunded'），再重算空间最高有效套餐（AT-057）
 		matchKeys := []string{}
@@ -740,7 +864,7 @@ func (s *Service) handleChargeRefunded(ctx context.Context, pgtx pgx.Tx, wid uui
 				matchKeys = append(matchKeys, "stripe:cs:"+cand, "stripe:"+cand)
 			}
 		}
-		if matchedSubExt != "" {
+		if !hasNewerPaidSubInvoice && matchedSubExt != "" {
 			matchKeys = append(matchKeys, "stripe:"+matchedSubExt)
 		}
 		if len(matchKeys) > 0 {

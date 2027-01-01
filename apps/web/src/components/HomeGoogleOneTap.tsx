@@ -66,9 +66,10 @@ interface GoogleWindow extends Window {
 }
 
 let gisScriptPromise: Promise<void> | null = null;
-// 单文档仅调用一次 gisId.initialize，同时绑定初始化时的 nonce，防止二次触发沿用旧 nonce 验签失败
+// 单文档仅调用一次 gisId.initialize，同时绑定初始化时的 nonce 与 prompt_parent_id，防止二次触发沿用旧配置或死锁
 let gisInitializedClientId: string | null = null;
 let gisInitializedNonce: string | null = null;
+let gisInitializedPromptParentId: string | null = null;
 let activeCredentialCallback: ((resp: GoogleCredentialResponse) => void) | null = null;
 
 function isGisReady(): boolean {
@@ -474,7 +475,12 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
           })();
         };
 
-        if (gisInitializedClientId === null) {
+        if (
+          gisInitializedClientId === null ||
+          gisInitializedClientId !== clientId ||
+          gisInitializedNonce !== nonce ||
+          gisInitializedPromptParentId !== ONETAP_ANCHOR_ID
+        ) {
           gisId.initialize({
             client_id: clientId,
             nonce: nonce || undefined,
@@ -487,12 +493,7 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
           });
           gisInitializedClientId = clientId;
           gisInitializedNonce = nonce;
-        } else if (gisInitializedClientId !== clientId || gisInitializedNonce !== nonce) {
-          // 禁止在 clientId 或 nonce 不匹配时复用旧初始化发起错误验签
-          activeTxRef.current = null;
-          activeCredentialCallback = null;
-          startedRef.current = false;
-          return;
+          gisInitializedPromptParentId = ONETAP_ANCHOR_ID;
         }
 
         promptedRef.current = true;
@@ -512,9 +513,8 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
     void run();
     return () => {
       cancelled = true;
-      if (!promptedRef.current) {
-        startedRef.current = false;
-      }
+      startedRef.current = false;
+      promptedRef.current = false;
       activeTxRef.current = null;
       activeCredentialCallback = null;
       try {

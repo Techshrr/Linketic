@@ -1,3 +1,12 @@
+import {
+  deriveSharedCookieDomain,
+  expireSharedCookie,
+  normalizeThemePreference,
+  parseCookieValue,
+  resolveThemeState,
+  writeSharedCookie,
+} from "@linketic/ui/theme";
+
 /**
  * 控制台主题首屏策略桥接与跨子域 Cookie 工具（与 packages/ui theme 契约完全对齐）。
  * - 策略缓存：localStorage("lk_site_appearance")
@@ -27,63 +36,17 @@ const DEFAULT_APPEARANCE: SiteAppearancePolicy = {
   allow_user_theme_switch: true,
 };
 
-const MULTI_PART_PUBLIC_SUFFIXES = new Set([
-  "co.uk",
-  "org.uk",
-  "gov.uk",
-  "ac.uk",
-  "com.cn",
-  "net.cn",
-  "org.cn",
-  "gov.cn",
-  "com.hk",
-  "com.tw",
-  "co.jp",
-  "co.kr",
-  "com.au",
-  "net.au",
-  "com.sg",
-]);
-
-function isIpAddress(host: string): boolean {
-  if (!host) return true;
-  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return true;
-  if (host.includes(":")) return true;
-  return false;
-}
-
 /**
- * 计算同站共享 Cookie Domain 属性。
- * 仅在非 localhost / 非 IP / 存在合法父域时返回 `; Domain=.xxx`。
+ * 计算同站共享 Cookie Domain 属性（统一复用 @linketic/ui/theme 单一实现，不含硬编码域名）。
  */
 export function resolveSharedCookieDomain(hostname?: string): string {
-  const host = (
-    hostname ?? (typeof window !== "undefined" ? window.location.hostname : "")
-  )
-    .trim()
-    .toLowerCase()
-    .replace(/\.$/, "");
-
-  if (!host || host === "localhost" || host.endsWith(".localhost") || isIpAddress(host)) {
-    return "";
-  }
-  if (host === "linketic.com" || host.endsWith(".linketic.com")) {
-    return ".linketic.com";
-  }
-
-  const parts = host.split(".").filter(Boolean);
-  if (parts.length < 2) return "";
-
-  const tail2 = parts.slice(-2).join(".");
-  if (MULTI_PART_PUBLIC_SUFFIXES.has(tail2)) {
-    if (parts.length < 3) return "";
-    return `.${parts.slice(-3).join(".")}`;
-  }
-  return `.${tail2}`;
+  return deriveSharedCookieDomain(
+    hostname ?? (typeof window !== "undefined" ? window.location.hostname : ""),
+  );
 }
 
 export function normalizeThemeDefault(raw: unknown): ThemeDefaultSetting {
-  return raw === "light" || raw === "dark" || raw === "system" ? raw : "system";
+  return normalizeThemePreference(raw);
 }
 
 export function normalizeSiteAppearance(input: unknown): SiteAppearancePolicy {
@@ -111,31 +74,18 @@ export function normalizeSiteAppearance(input: unknown): SiteAppearancePolicy {
 
 function readCookieValue(name: string): string | null {
   if (typeof document === "undefined") return null;
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = document.cookie.match(new RegExp(`(?:^|;\\s*)${escaped}=([^;]+)(?:;|$)`));
-  if (!match?.[1]) return null;
-  try {
-    return decodeURIComponent(match[1].trim());
-  } catch {
-    return match[1].trim();
-  }
+  const val = parseCookieValue(document.cookie || "", name);
+  return val ? val : null;
 }
 
 function writeCookie(name: string, value: string, maxAgeSeconds: number): void {
-  if (typeof document === "undefined" || typeof window === "undefined") return;
-  const domain = resolveSharedCookieDomain(window.location.hostname);
-  const domainAttr = domain ? `; Domain=${domain}` : "";
-  const encoded = encodeURIComponent(value);
-  document.cookie = `${name}=${encoded}; Path=/; Max-Age=${maxAgeSeconds}; SameSite=Lax${domainAttr}`;
+  if (typeof window === "undefined") return;
+  writeSharedCookie(name, value, maxAgeSeconds);
 }
 
 function expireCookie(name: string): void {
-  if (typeof document === "undefined" || typeof window === "undefined") return;
-  document.cookie = `${name}=; Path=/; Max-Age=0; SameSite=Lax`;
-  const domain = resolveSharedCookieDomain(window.location.hostname);
-  if (domain) {
-    document.cookie = `${name}=; Path=/; Max-Age=0; SameSite=Lax; Domain=${domain}`;
-  }
+  if (typeof window === "undefined") return;
+  expireSharedCookie(name);
 }
 
 export function readSiteAppearance(): SiteAppearancePolicy {
@@ -246,19 +196,18 @@ export function getSystemPrefersDark(): boolean {
   return Boolean(window.matchMedia("(prefers-color-scheme: dark)").matches);
 }
 
-/** 计算当前应应用的主题；锁定时忽略显式偏好但不删除存储 */
+/** 计算当前应应用的主题（委托 @linketic/ui/theme 单一实现）；锁定时忽略显式偏好但不删除存储 */
 export function resolveEffectiveTheme(
   policy: SiteAppearancePolicy,
   explicitPref: ThemeResolved | null,
   prefersDark: boolean,
 ): ThemeResolved {
-  if (policy.allow_user_theme_switch && (explicitPref === "light" || explicitPref === "dark")) {
-    return explicitPref;
-  }
-  if (policy.theme_default === "light" || policy.theme_default === "dark") {
-    return policy.theme_default;
-  }
-  return prefersDark ? "dark" : "light";
+  return resolveThemeState({
+    scope: "site",
+    sitePolicy: policy,
+    explicitCookiePref: explicitPref,
+    prefersDark,
+  }).effectiveTheme;
 }
 
 /**

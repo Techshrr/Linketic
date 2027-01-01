@@ -25,6 +25,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/logx"
 	"github.com/linketic/linketic/internal/platform/tx"
 	"github.com/linketic/linketic/internal/privacy"
+	"github.com/linketic/linketic/internal/settings"
 )
 
 // StartSocialInput 对应 StartSocialInput。
@@ -518,7 +519,7 @@ func (s *Service) HandleFinishSignup(w http.ResponseWriter, r *http.Request) {
 	userID := id.NewV7()
 	emailID := id.NewV7()
 	wsID := id.NewV7()
-	wsSlug := "p-" + strings.ReplaceAll(wsID.String()[:13], "-", "")
+	wsSlug := settings.GetPersonalWorkspacePrefix(r.Context(), s.Pool) + strings.ReplaceAll(wsID.String()[:13], "-", "")
 	displayName := ident.DisplayName
 	if displayName == "" {
 		displayName = strings.Split(displayEmail, "@")[0]
@@ -596,7 +597,7 @@ func (s *Service) HandleFinishSignup(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		return s.enqueueMail(r.Context(), pgtx, &wsID, "welcome", "welcome:"+userID.String(), displayEmail, emailKey,
-			strings.TrimRight(s.Config.AppOrigin, "/")+"/w/"+wsSlug+"/resources", map[string]string{"brand": s.Config.BrandName})
+			strings.TrimRight(s.Config.AppOrigin, "/")+"/w/"+wsSlug+"/resources", map[string]string{"brand": s.effectiveBrandName(r.Context())})
 	})
 	if err != nil {
 		httpapi.WriteConflict(w, r, "identity_exists", "账号或身份已存在", "请直接登录或更换其他方式。")

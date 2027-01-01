@@ -8,6 +8,7 @@ const {
   DEFAULT_SITE_APPEARANCE,
   applyDocumentTheme,
   deriveSharedCookieDomain,
+  expireSharedCookie,
   isGoogleOneTapPageEnabled,
   isOneTapSuppressed,
   normalizeSiteAppearancePolicy,
@@ -15,20 +16,118 @@ const {
   parseCookieValue,
   readOneTapSuppressReason,
   resolveThemeState,
+  setOneTapSuppressCookie,
+  writeSharedCookie,
 } = mod;
 
-test("deriveSharedCookieDomain 正确处理多段后缀、本机与 IP", () => {
+test("deriveSharedCookieDomain 正确处理多段后缀、.localhost、本机与 IP", () => {
   assert.equal(deriveSharedCookieDomain("www.linketic.com"), ".linketic.com");
   assert.equal(deriveSharedCookieDomain("app.linketic.com"), ".linketic.com");
   assert.equal(deriveSharedCookieDomain("linketic.com"), ".linketic.com");
+  assert.equal(deriveSharedCookieDomain("app.custom.example"), ".custom.example");
   assert.equal(deriveSharedCookieDomain("app.example.com.cn"), ".example.com.cn");
   assert.equal(deriveSharedCookieDomain("example.com.cn"), ".example.com.cn");
+  assert.equal(deriveSharedCookieDomain("portal.univ.edu.cn"), ".univ.edu.cn");
+  assert.equal(deriveSharedCookieDomain("lab.inst.ac.cn"), ".inst.ac.cn");
+  assert.equal(deriveSharedCookieDomain("app.service.co.kr"), ".service.co.kr");
+  assert.equal(deriveSharedCookieDomain("app.example.com.my"), ".example.com.my");
+  assert.equal(deriveSharedCookieDomain("app.example.co.nz"), ".example.co.nz");
+  assert.equal(deriveSharedCookieDomain("app.example.co.in"), ".example.co.in");
+  assert.equal(deriveSharedCookieDomain("app.example.gov.br"), ".example.gov.br");
+  assert.equal(deriveSharedCookieDomain("app.example.edu.br"), ".example.edu.br");
+  assert.equal(deriveSharedCookieDomain("app.example.org.sg"), ".example.org.sg");
+  assert.equal(deriveSharedCookieDomain("app.example.net.hk"), ".example.net.hk");
+  assert.equal(deriveSharedCookieDomain("app.example.org.tw"), ".example.org.tw");
+  assert.equal(deriveSharedCookieDomain("app.example.ac.jp"), ".example.ac.jp");
+  assert.equal(deriveSharedCookieDomain("app.example.go.jp"), ".example.go.jp");
+  assert.equal(deriveSharedCookieDomain("app.example.co.za"), ".example.co.za");
+  assert.equal(deriveSharedCookieDomain("app.example.com.mx"), ".example.com.mx");
+  assert.equal(deriveSharedCookieDomain("app.example.com.ar"), ".example.com.ar");
+  assert.equal(deriveSharedCookieDomain("app.example.co.id"), ".example.co.id");
+  assert.equal(deriveSharedCookieDomain("app.example.com.ph"), ".example.com.ph");
+  assert.equal(deriveSharedCookieDomain("app.example.com.tr"), ".example.com.tr");
+  assert.equal(deriveSharedCookieDomain("app.example.com.vn"), ".example.com.vn");
+  assert.equal(deriveSharedCookieDomain("app.example.co.th"), ".example.co.th");
+  assert.equal(deriveSharedCookieDomain("app.example.com.co"), ".example.com.co");
+  assert.equal(deriveSharedCookieDomain("app.example.com.pe"), ".example.com.pe");
+  assert.equal(deriveSharedCookieDomain("app.example.com.ua"), ".example.com.ua");
+  assert.equal(deriveSharedCookieDomain("app.example.org.nz"), ".example.org.nz");
+  assert.equal(deriveSharedCookieDomain("app.example.net.nz"), ".example.net.nz");
+  assert.equal(deriveSharedCookieDomain("app.example.ac.nz"), ".example.ac.nz");
+  assert.equal(deriveSharedCookieDomain("app.example.edu.au"), ".example.edu.au");
+  assert.equal(deriveSharedCookieDomain("app.example.gov.au"), ".example.gov.au");
+  assert.equal(deriveSharedCookieDomain("app.example.org.jp"), ".example.org.jp");
+  assert.equal(deriveSharedCookieDomain("app.example.gov.jp"), ".example.gov.jp");
+  assert.equal(deriveSharedCookieDomain("app.example.go.kr"), ".example.go.kr");
+  assert.equal(deriveSharedCookieDomain("app.example.ne.kr"), ".example.ne.kr");
+  assert.equal(deriveSharedCookieDomain("app.example.or.kr"), ".example.or.kr");
+  assert.equal(deriveSharedCookieDomain("app.example.edu.hk"), ".example.edu.hk");
+  assert.equal(deriveSharedCookieDomain("app.example.gov.hk"), ".example.gov.hk");
+  assert.equal(deriveSharedCookieDomain("app.example.edu.tw"), ".example.edu.tw");
+  assert.equal(deriveSharedCookieDomain("app.example.gov.tw"), ".example.gov.tw");
+  assert.equal(deriveSharedCookieDomain("sub.example.sh.cn"), ".example.sh.cn");
+  assert.equal(deriveSharedCookieDomain("sub.example.bj.cn"), ".example.bj.cn");
+  assert.equal(deriveSharedCookieDomain("sub.example.gd.cn"), ".example.gd.cn");
+  assert.equal(deriveSharedCookieDomain("app.example.me.uk"), ".example.me.uk");
+  assert.equal(deriveSharedCookieDomain("app.example.co.il"), ".example.co.il");
+  assert.equal(deriveSharedCookieDomain("app.example.eu.org"), ".example.eu.org");
+  assert.equal(deriveSharedCookieDomain("tenant.github.io"), ".tenant.github.io");
+  assert.equal(deriveSharedCookieDomain("preview.pages.dev"), ".preview.pages.dev");
+  assert.equal(deriveSharedCookieDomain("demo.vercel.app"), ".demo.vercel.app");
+  assert.equal(deriveSharedCookieDomain("site.netlify.app"), ".site.netlify.app");
+  assert.equal(deriveSharedCookieDomain("co.za"), "");
+  assert.equal(deriveSharedCookieDomain("com.mx"), "");
+  assert.equal(deriveSharedCookieDomain("github.io"), "");
+  assert.equal(deriveSharedCookieDomain("pages.dev"), "");
+  assert.equal(deriveSharedCookieDomain("vercel.app"), "");
+  assert.equal(deriveSharedCookieDomain("netlify.app"), "");
   assert.equal(deriveSharedCookieDomain("com.cn"), "");
+  assert.equal(deriveSharedCookieDomain("edu.cn"), "");
   assert.equal(deriveSharedCookieDomain("localhost"), "");
+  assert.equal(deriveSharedCookieDomain("app.localhost"), "");
   assert.equal(deriveSharedCookieDomain("127.0.0.1"), "");
   assert.equal(deriveSharedCookieDomain("::1"), "");
+  assert.equal(deriveSharedCookieDomain("[::1]"), "");
   assert.equal(deriveSharedCookieDomain("intranet"), "");
   assert.equal(deriveSharedCookieDomain(""), "");
+});
+
+test("writeSharedCookie/expireSharedCookie 在 HTTPS 下附带 Secure，且 One Tap 拒绝废弃 dismiss", () => {
+  const prevWin = (globalThis as { window?: unknown }).window;
+  const prevDoc = (globalThis as { document?: unknown }).document;
+  const writes: string[] = [];
+  (globalThis as { window?: unknown }).window = {
+    location: { hostname: "app.example.edu.cn", protocol: "https:" },
+  };
+  (globalThis as { document?: unknown }).document = {
+    get cookie() {
+      return "";
+    },
+    set cookie(v: string) {
+      writes.push(v);
+    },
+  };
+  try {
+    writeSharedCookie("lk_theme_pref", "dark", 3600);
+    assert.equal(writes[0], "lk_theme_pref=dark; Path=/; Max-Age=3600; SameSite=Lax; Domain=.example.edu.cn; Secure");
+    writes.length = 0;
+    expireSharedCookie("lk_theme_pref");
+    assert.equal(writes[0], "lk_theme_pref=; Path=/; Max-Age=0; SameSite=Lax; Secure");
+    assert.equal(writes[1], "lk_theme_pref=; Path=/; Max-Age=0; SameSite=Lax; Secure; Domain=.example.edu.cn");
+
+    writes.length = 0;
+    setOneTapSuppressCookie("dismiss" as "logout");
+    assert.equal(writes.length, 0);
+    setOneTapSuppressCookie("handoff");
+    assert.match(writes[0] ?? "", /^lk_onetap_suppress=handoff;.*; Domain=\.example\.edu\.cn; Secure$/);
+
+    writes.length = 0;
+    writeSharedCookie("lk_theme_pref", "light", 3600, { hostname: "app.localhost", protocol: "http:" });
+    assert.equal(writes[0], "lk_theme_pref=light; Path=/; Max-Age=3600; SameSite=Lax");
+  } finally {
+    (globalThis as { window?: unknown }).window = prevWin;
+    (globalThis as { document?: unknown }).document = prevDoc;
+  }
 });
 
 test("normalizeSiteAppearancePolicy 对未知值安全回落 system / true", () => {

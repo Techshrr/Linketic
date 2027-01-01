@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/linketic/linketic/internal/platform/domainx"
 )
 
 // legalDraftMarkers 定义发布法律文档时严禁残留的草稿词与未完成占位标记。
@@ -29,17 +31,37 @@ var legalDraftMarkers = []struct {
 
 var legalVariable = regexp.MustCompile(`\{\{[a-zA-Z0-9_]+\}\}`)
 var exampleContact = regexp.MustCompile(`(?i)@([a-z0-9-]+\.)*example\.(com|org|net)($|[^a-z0-9.-]|\.($|[^a-z0-9-]))`)
+var testContact = regexp.MustCompile(`(?i)@([a-z0-9-]+\.)*test($|[^a-z0-9.-]|\.($|[^a-z0-9-]))`)
+var linketicContact = regexp.MustCompile(`(?i)@([a-z0-9-]+\.)*linketic\.com($|[^a-z0-9.-]|\.($|[^a-z0-9-]))`)
 
 var legalVersionRe = regexp.MustCompile(`^v?(\d+)\.(\d+)$`)
 
-// ValidateLegalPublishContent 在法律文档正式发布前拦截草稿词、裸占位符及未填写的主体字段。
+// ValidateLegalPublishContent 在法律文档正式发布前拦截草稿词、裸占位符、示例/.test 邮箱及非官方域名的 @linketic.com 占位邮箱。
 func ValidateLegalPublishContent(renderedMD string) error {
+	return ValidateLegalPublishContentWithHost(renderedMD, "")
+}
+
+// ValidateLegalPublishContentWithHost 在平台当前根域不是 linketic.com 时一并拦截 @linketic.com 占位邮箱，避免误伤官方正式站点。
+func ValidateLegalPublishContentWithHost(renderedMD, platformHost string) error {
 	if strings.TrimSpace(renderedMD) == "" {
 		return errors.New("法律文档正文不能为空，无法正式发布。")
 	}
 	var hits []string
 	if exampleContact.MatchString(renderedMD) {
 		hits = append(hits, "示例邮箱")
+	}
+	if testContact.MatchString(renderedMD) {
+		hits = append(hits, ".test 测试邮箱")
+	}
+	root := domainx.RegistrableDomain(platformHost)
+	if root == "" {
+		root = domainx.NormalizeOriginHostname(platformHost)
+		if root != "" {
+			root = domainx.RegistrableDomain(root)
+		}
+	}
+	if root != "linketic.com" && linketicContact.MatchString(renderedMD) {
+		hits = append(hits, "默认占位邮箱（@linketic.com）")
 	}
 	for _, m := range legalDraftMarkers {
 		if strings.Contains(renderedMD, m.token) {

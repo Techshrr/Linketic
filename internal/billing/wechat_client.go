@@ -18,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/linketic/linketic/internal/platform/domainx"
 )
 
 const (
@@ -123,7 +125,7 @@ func NewWechatPayClient(cfg WechatPayConfig) (*WechatPayClient, error) {
 		PublicKeyID: strings.TrimSpace(cfg.PublicKeyID),
 		PublicKey:   pub,
 		BaseURL:     base,
-		HTTPClient:  &http.Client{Timeout: 12 * time.Second},
+		HTTPClient:  domainx.NewSSRFSafeHTTPClient(nil, 12*time.Second, nil),
 	}, nil
 }
 
@@ -202,7 +204,7 @@ func (c *WechatPayClient) CreateNativeOrder(ctx context.Context, p WechatNativeO
 
 	cli := c.HTTPClient
 	if cli == nil {
-		cli = &http.Client{Timeout: 12 * time.Second}
+		cli = domainx.NewSSRFSafeHTTPClient(nil, 12*time.Second, nil)
 	}
 	resp, err := cli.Do(req)
 	if err != nil {

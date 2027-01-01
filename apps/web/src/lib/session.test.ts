@@ -9,6 +9,12 @@ registerHooks({
     if (specifier === "./meta" && context.parentURL?.endsWith("/session.ts")) {
       return nextResolve("./meta.ts", context);
     }
+    if (specifier === "@linketic/ui/theme") {
+      return {
+        shortCircuit: true,
+        url: new URL("../../../../packages/ui/src/utils/theme.ts", import.meta.url).href,
+      };
+    }
     if (specifier === "react") {
       return {
         shortCircuit: true,
@@ -548,10 +554,16 @@ test("UI 提示零泄漏：写入、读取、来源校验、24h 过期、缺 Coo
   await fetchAuthSession(origin, { force: true });
   assert.equal(env.storage.getItem(AUTH_UI_HINT_STORAGE_KEY), null);
   assert.equal(env.doc.documentElement.getAttribute("data-auth-hint"), null);
-  assert.ok(env.cookieWrites.some((c) => c === `${AUTH_HINT_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax`));
   assert.ok(
     env.cookieWrites.some(
-      (c) => c === `${AUTH_HINT_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax; Domain=.linketic.test`,
+      (c) => c === `${AUTH_HINT_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax; Secure`,
+    ),
+  );
+  assert.ok(
+    env.cookieWrites.some(
+      (c) =>
+        c ===
+        `${AUTH_HINT_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax; Secure; Domain=.linketic.test`,
     ),
   );
 

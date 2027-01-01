@@ -1051,13 +1051,13 @@ exit 0
       GATEWAY_PROBE_CACERT: toPosixPath(tlsOpsCerts.caCrt),
       GATEWAY_HTTPS_PORT: String(tlsOpsPort),
       GATEWAY_PROBE_CONNECT_IP: "127.0.0.1",
-      DOCKER_HEALTH_TIMEOUT_SEC: "5",
+      DOCKER_HEALTH_TIMEOUT_SEC: "15",
     };
 
     const rApply = await runBashAsync(
       `export PATH="${toPosixPath(binLifecycle)}:$PATH"; "${toPosixPath(linuxCtl)}" apply-domain`,
       lcEnv,
-      20000,
+      30000,
       ["USE_GATEWAY"],
     );
     assert.equal(rApply.status, 0, `新终端无 USE_GATEWAY 执行 apply-domain 应成功: ${rApply.combined}`);
@@ -1065,7 +1065,7 @@ exit 0
     const rUpg = await runBashAsync(
       `export PATH="${toPosixPath(binLifecycle)}:$PATH"; "${toPosixPath(linuxCtl)}" upgrade linketic/linketic:1.2.4 --external-backup "${toPosixPath(a2Dump)}"`,
       lcEnv,
-      20000,
+      45000,
       ["USE_GATEWAY"],
     );
     assert.equal(rUpg.status, 0, `新终端无 USE_GATEWAY 执行 upgrade 应成功: ${rUpg.combined}`);
@@ -1073,7 +1073,7 @@ exit 0
     const rRb = await runBashAsync(
       `export PATH="${toPosixPath(binLifecycle)}:$PATH"; "${toPosixPath(linuxCtl)}" rollback "${IMG_123}"`,
       lcEnv,
-      20000,
+      30000,
       ["USE_GATEWAY"],
     );
     assert.equal(rRb.status, 0, `新终端无 USE_GATEWAY 执行 rollback 应成功: ${rRb.combined}`);

@@ -97,6 +97,141 @@ function writeLF(filePath, content) {
   fs.writeFileSync(filePath, toLF(content), { encoding: "utf8" });
 }
 
+function resolvePythonBin() {
+  const candidates = [
+    path.join(ROOT, ".venv", "Scripts", "python.exe"),
+    "python3",
+    "python",
+  ];
+  for (const bin of candidates) {
+    if (bin.includes(path.sep) && !fs.existsSync(bin)) continue;
+    const probe = spawnSync(bin, ["--version"], { encoding: "utf8" });
+    if (probe.status === 0) return bin;
+  }
+  return null;
+}
+
+// 确定性 POSIX tar.gz 打包（避免 Windows 原生 tar.exe 写出 0666 丢失 docker-ctl.sh 可执行位）：
+// 目录 0755、*/docker-ctl.sh 0755、其余普通文件 0644。
+function packBundleTarGzDeterministic(stageDir, archivePath, topEntries) {
+  const pyBin = resolvePythonBin();
+  if (!pyBin) {
+    throw new Error("未找到 Python 解释器（用于写入精确 POSIX tar 权限位，禁止输出 0666 损坏发行包）");
+  }
+  const packPy = `
+import os, sys, tarfile
+
+stage = sys.argv[1]
+archive = sys.argv[2]
+tops = sys.argv[3:]
+
+def norm_mode(rel, is_dir):
+    if is_dir:
+        return 0o755
+    parts = rel.split("/")
+    if len(parts) == 2 and parts[1] == "docker-ctl.sh":
+        return 0o755
+    return 0o644
+
+def add_dir(tf, full_dir, rel_dir):
+    ti = tarfile.TarInfo(name=rel_dir)
+    ti.type = tarfile.DIRTYPE
+    ti.mode = 0o755
+    ti.uid = 0
+    ti.gid = 0
+    ti.uname = "root"
+    ti.gname = "root"
+    ti.mtime = int(os.path.getmtime(full_dir))
+    tf.addfile(ti)
+
+def add_file(tf, full_path, rel_path):
+    st = os.stat(full_path)
+    ti = tarfile.TarInfo(name=rel_path)
+    ti.size = st.st_size
+    ti.mode = norm_mode(rel_path, False)
+    ti.uid = 0
+    ti.gid = 0
+    ti.uname = "root"
+    ti.gname = "root"
+    ti.mtime = int(st.st_mtime)
+    with open(full_path, "rb") as f:
+        tf.addfile(ti, f)
+
+with tarfile.open(archive, "w:gz") as tf:
+    for entry in tops:
+        entry_full = os.path.join(stage, entry)
+        if not os.path.exists(entry_full):
+            raise FileNotFoundError(f"缺少打包项: {entry_full}")
+        if os.path.isdir(entry_full):
+            add_dir(tf, entry_full, entry)
+            for root, dirs, files in os.walk(entry_full):
+                dirs.sort()
+                files.sort()
+                rel_root = os.path.relpath(root, stage).replace("\\\\", "/")
+                if rel_root != entry:
+                    add_dir(tf, root, rel_root)
+                for fn in files:
+                    full = os.path.join(root, fn)
+                    rel = f"{rel_root}/{fn}"
+                    add_file(tf, full, rel)
+        else:
+            add_file(tf, entry_full, entry)
+`;
+  const res = spawnSync(pyBin, ["-c", packPy, stageDir, archivePath, ...topEntries], {
+    encoding: "utf8",
+  });
+  if (res.status !== 0) {
+    throw new Error(`Python tarfile 打包失败（exit=${res.status}）：${(res.stderr || res.stdout || "").trim()}`);
+  }
+}
+
+function buildRenderSiteProdSmokeScript(cliBin, srcDir) {
+  return [
+    "set -eu",
+    `CLI="${cliBin}"`,
+    `SRC="${srcDir}"`,
+    'WORK="$(mktemp -d /tmp/lk-rs-prod-XXXXXX)"',
+    'trap \'rm -rf "$WORK"\' EXIT',
+    'scan_forbidden() {',
+    '  dir="$1"; shift',
+    '  for needle in "$@"; do',
+    '    hit="$(find "$dir" -type f ! -name ".linketic-rendered.json" \\( -name "*.html" -o -name "*.htm" -o -name "*.js" -o -name "*.mjs" -o -name "*.css" -o -name "*.xml" -o -name "*.txt" -o -name "*.json" -o -name "*.webmanifest" \\) -exec grep -i -l -F -- "$needle" {} + 2>/dev/null | head -n 5 || true)"',
+    '    if [ -n "$hit" ]; then',
+    '      echo "RESIDUAL_DETECTED needle=$needle files=$hit" >&2',
+    '      exit 1',
+    '    fi',
+    '  done',
+    '}',
+    'scan_forbidden_common() {',
+    '  dir="$1"',
+    '  scan_forbidden "$dir" "localhost:" "0.0.0.0" "fixture-google" "gojet.test"',
+    '  hit_re="$(find "$dir" -type f ! -name ".linketic-rendered.json" \\( -name "*.html" -o -name "*.htm" -o -name "*.js" -o -name "*.mjs" -o -name "*.css" -o -name "*.xml" -o -name "*.txt" -o -name "*.json" -o -name "*.webmanifest" \\) -exec grep -i -l -E -- \'https?://127\\.0\\.0\\.1([^0-9]|$)|127\\.0\\.0\\.1:[0-9]+|https?://\\[::1\\]([^0-9A-Fa-f:]|$)|\\[::1\\]:[0-9]+|https?://[A-Za-z0-9.-]+\\.test([^A-Za-z0-9_-]|$)|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.test([^A-Za-z0-9_-]|$)|\\b(linketic|gojet|content|edge|cname\\.edge)\\.test\\b\' {} + 2>/dev/null | head -n 5 || true)"',
+    '  if [ -n "$hit_re" ]; then',
+    '    echo "RESIDUAL_DETECTED pattern=test-or-loopback files=$hit_re" >&2',
+    '    exit 1',
+    '  fi',
+    '  hit_lh="$(find "$dir" -type f ! -name ".linketic-rendered.json" ! -name "vendor-*" \\( -name "*.html" -o -name "*.htm" -o -name "*.js" -o -name "*.mjs" -o -name "*.css" -o -name "*.xml" -o -name "*.txt" -o -name "*.json" -o -name "*.webmanifest" \\) -exec grep -i -l -E -- \'https?://localhost([^A-Za-z0-9.-]|$)|localhost:[0-9]+\' {} + 2>/dev/null | head -n 5 || true)"',
+    '  if [ -n "$hit_lh" ]; then',
+    '    echo "RESIDUAL_DETECTED needle=localhost-url(non-vendor) files=$hit_lh" >&2',
+    '    exit 1',
+    '  fi',
+    '}',
+    'cp -a "$SRC/." "$WORK/"',
+    '"$CLI" render-site --static-dir "$WORK" --web-origin https://www.acme-brand.cn --app-origin https://app.acme-brand.cn --api-origin https://api.acme-brand.cn --staff-origin https://admin.acme-brand.cn --short-host s.acme-brand.cn --file-host f.acme-brand.cn --saas-target cname.acme-brand.cn --brand-name AcmeBrand',
+    'scan_forbidden_common "$WORK"',
+    'scan_forbidden "$WORK" "linketic.com"',
+    '"$CLI" render-site --static-dir "$WORK" --web-origin https://mycorp.com.cn --app-origin https://console.mycorp.com.cn --api-origin https://api.mycorp.com.cn --staff-origin https://ops.mycorp.com.cn --short-host go.mycorp.com.cn --file-host dl.mycorp.com.cn --saas-target edge.mycorp.com.cn --brand-name MyCorp',
+    'scan_forbidden_common "$WORK"',
+    'scan_forbidden "$WORK" "acme-brand.cn" "AcmeBrand" "api.acme-brand.cn" "cname.acme-brand.cn" "linketic.com"',
+    'rm -rf "$WORK"/*',
+    'cp -a "$SRC/." "$WORK/"',
+    '"$CLI" render-site --static-dir "$WORK" --web-origin https://www.linketic.com --app-origin https://app.linketic.com --api-origin https://app.linketic.com --staff-origin https://admin.linketic.com --short-host s.linketic.com --file-host f.linketic.com --saas-target cname.linketic.com --brand-name Linketic',
+    'scan_forbidden_common "$WORK"',
+    'scan_forbidden "$WORK" "mycorp.com.cn" "MyCorp" "acme-brand.cn" "AcmeBrand"',
+    'echo "RENDER_SITE_PROD_3ROUNDS_OK"',
+  ].join("\n");
+}
+
 function sha256File(filePath) {
   const hash = crypto.createHash("sha256");
   hash.update(fs.readFileSync(filePath));
@@ -464,11 +599,14 @@ function main() {
 
   // 扁平打包 bundle tar.gz：解压至 /opt/linketic-docker 后直接可见 bt/、linux/、1panel/，无需 --strip-components=1
   if (fs.existsSync(BUNDLE_TAR)) fs.rmSync(BUNDLE_TAR, { force: true });
-  execFileSync(
-    "tar",
-    ["-czf", BUNDLE_TAR, "-C", STAGE_DIR, "bt", "linux", "1panel", "README-Docker三种部署入口.md", ...notices, "compliance"],
-    { stdio: "inherit" },
-  );
+  packBundleTarGzDeterministic(STAGE_DIR, BUNDLE_TAR, [
+    "bt",
+    "linux",
+    "1panel",
+    "README-Docker三种部署入口.md",
+    ...notices,
+    "compliance",
+  ]);
 
   let imageDigest = "";
   let imageArch = "linux/amd64";
@@ -514,7 +652,7 @@ function main() {
         "sh",
         APP_IMAGE,
         "-c",
-        'hits=""; for f in $(find /app/entrypoint.sh /app/gateway /app/db /app/manifest.json /app/VERSION -type f); do awk "/\\r$/{print FILENAME; exit}" "$f" | grep -q . && hits="$hits $f"; done; if [ -n "$hits" ]; then echo "CRLF_DETECTED:$hits" >&2; exit 1; fi; test -s /app/product/plans.json && test -s /app/manifest.json || { echo "MISSING_DOCKER_METADATA" >&2; exit 1; }; echo "ZERO_CRLF_OK"',
+        'hits=""; for f in $(find /app/entrypoint.sh /app/gateway /app/db /app/product /app/manifest.json /app/VERSION -type f; find /app/static-src/web -maxdepth 1 -type f -name "*.txt" 2>/dev/null || true); do awk "/\\r$/{print FILENAME; exit}" "$f" | grep -q . && hits="$hits $f"; done; if [ -n "$hits" ]; then echo "CRLF_DETECTED:$hits" >&2; exit 1; fi; test -s /app/product/plans.json && test -s /app/manifest.json || { echo "MISSING_DOCKER_METADATA" >&2; exit 1; }; echo "ZERO_CRLF_OK"',
       ],
       { encoding: "utf8" },
     );
@@ -574,7 +712,25 @@ function main() {
     if (!rgJson.passed || !rgJson.installable?.passed || rgJson.deploy_mode !== "docker") {
       throw new Error(`镜像 release-gate installable 结论异常：${JSON.stringify(rgJson)}`);
     }
-    console.log(`镜像冒烟通过：${APP_IMAGE}（cli version OK，ZERO_CRLF_OK，manifest OK，release-gate installable PASS）`);
+    const rsProdRes = spawnSync(
+      "docker",
+      [
+        "run",
+        "--rm",
+        "--entrypoint",
+        "sh",
+        APP_IMAGE,
+        "-c",
+        buildRenderSiteProdSmokeScript("/app/bin/linketic-cli", "/app/static-src"),
+      ],
+      { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 },
+    );
+    if (rsProdRes.status !== 0 || !(rsProdRes.stdout || "").includes("RENDER_SITE_PROD_3ROUNDS_OK")) {
+      throw new Error(
+        `镜像无 --allow-test-hosts 三轮 render-site 冒烟失败（exit=${rsProdRes.status}）：stderr=${(rsProdRes.stderr || "").trim()} stdout=${(rsProdRes.stdout || "").trim()}`,
+      );
+    }
+    console.log(`镜像冒烟通过：${APP_IMAGE}（cli version OK，ZERO_CRLF_OK，manifest OK，release-gate installable PASS，render-site 3 轮无残留 PASS）`);
     if (RELEASE_MODE) {
       const checkImageArgs = [
         path.join(ROOT, "scripts", "sync-changelog-release.mjs"),

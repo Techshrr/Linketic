@@ -714,6 +714,13 @@ test("完整模拟发版流水线：--promote -> 正式 HTML -> tar.gz/manifest 
     const nativeStage = path.join(dir, "native-stage");
     fs.mkdirSync(path.join(nativeStage, "static", "web", "changelog"), { recursive: true });
     fs.writeFileSync(path.join(nativeStage, "static", "web", "changelog", "index.html"), formalHtml, "utf8");
+    fs.mkdirSync(path.join(nativeStage, "bin"), { recursive: true });
+    const fakeCliPath = path.join(nativeStage, "bin", "linketic-cli");
+    fs.writeFileSync(
+      fakeCliPath,
+      "#!/bin/sh\nset -eu\nif [ \"${1:-}\" = \"render-site\" ]; then\n  exit 0\nfi\necho '{\"version\":\"" + targetVer + "\"}'\n",
+      { encoding: "utf8", mode: 0o755 },
+    );
     fs.writeFileSync(path.join(nativeStage, "manifest.json"), JSON.stringify({ version: targetVer }), "utf8");
     copyRightsInto(nativeStage);
     const nativeName = `linketic-v${targetVer}-linux-amd64.tar.gz`;
@@ -813,6 +820,14 @@ if [[ "$cmd" == *"/app/rights"* ]]; then
 fi
 if [[ "$cmd" == *"/app/manifest.json"* ]]; then
   echo '{"version":"${targetVer}"}'
+  exit 0
+fi
+if [[ "$cmd" == *"RENDER_SITE_PROD_3ROUNDS_OK"* ]]; then
+  echo "RENDER_SITE_PROD_3ROUNDS_OK"
+  exit 0
+fi
+if [[ "$cmd" == *"alpine:3.21"* ]]; then
+  echo "RENDER_SITE_PROD_3ROUNDS_OK"
   exit 0
 fi
 cat "${htmlPath}"

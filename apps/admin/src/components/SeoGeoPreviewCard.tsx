@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Icon, ListSkeleton, StatusBadge, toast } from "@linketic/ui";
+import { Button, Icon, ListSkeleton, StatusBadge, toast, writeClipboard } from "@linketic/ui";
 import { useStaffAuth } from "../lib/staffAuth";
 import { staffFetch } from "../lib/staffClient";
 
@@ -90,8 +90,16 @@ export function SeoGeoPreviewCard({ siteOrigin }: SeoGeoPreviewCardProps = {}) {
   const liveDocUrl = safeOrigin ? `${safeOrigin}${activeDocMeta.path}` : null;
 
   const handleCopy = () => {
-    if (!activeContent || !navigator.clipboard) return;
-    void navigator.clipboard.writeText(activeContent).then(() => {
+    if (!activeContent) return;
+    void writeClipboard(activeContent).then((ok) => {
+      if (!ok) {
+        toast.show({
+          tone: "danger",
+          title: `复制 ${activeDocMeta.filename} 失败`,
+          message: "请手动选中预览内容复制。",
+        });
+        return;
+      }
       setCopied(true);
       toast.show({
         tone: "ok",

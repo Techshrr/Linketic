@@ -1,12 +1,33 @@
 // pnpm drill:rollback（AT-065）：紧邻版本兼容迁移与真实 HTTP 读写/幂等回滚演练（在隔离临时 PostgreSQL 上实测）
-// 默认回滚目标 prevCommit=9a181eb（M7），与当前 HEAD 对比启停、HTTP 读写兼容性与 Idempotency-Key/outbox 防重
+// 回滚目标按优先级取：--prev <ref> > 环境变量 ROLLBACK_PREV_COMMIT > 上一个版本 Tag > HEAD~1
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { ROOT, buildChildEnv, resolveGoToolchain, run, runCapture } from "./_env.mjs";
 
-const prevCommit = process.env.ROLLBACK_PREV_COMMIT || "9a181eb";
+function resolvePrevCommit() {
+  const idx = process.argv.indexOf("--prev");
+  if (idx >= 0 && process.argv[idx + 1]) {
+    return process.argv[idx + 1].trim();
+  }
+  if (process.env.ROLLBACK_PREV_COMMIT && process.env.ROLLBACK_PREV_COMMIT.trim()) {
+    return process.env.ROLLBACK_PREV_COMMIT.trim();
+  }
+  const headSha = runCapture("git", ["rev-parse", "HEAD"]).stdout.trim();
+  const tagsOut = runCapture("git", ["tag", "--list", "v*", "--sort=-v:refname"]).stdout.trim();
+  for (const tag of tagsOut.split(/\r?\n/).map((t) => t.trim()).filter(Boolean)) {
+    const tagSha = runCapture("git", ["rev-parse", `${tag}^{commit}`]).stdout.trim();
+    if (tagSha && tagSha !== headSha) {
+      return tag;
+    }
+  }
+  const parentSha = runCapture("git", ["rev-parse", "HEAD~1"]).stdout.trim();
+  if (parentSha) return parentSha;
+  throw new Error("无法自动确定回滚目标提交，请通过 --prev <ref> 或 ROLLBACK_PREV_COMMIT=<ref> 指定");
+}
+
+const prevCommit = resolvePrevCommit();
 const prevDir = path.join(ROOT, ".local", "rollback-prev");
 const tmpName = "linketic-rollback-ephemeral";
 const tmpPort = 54392;
@@ -321,7 +342,7 @@ try {
     },
     checks,
     passed,
-    correction_note: "历史 m8-rollback-drill.json 曾误将 9a181eb(M7) 标为 M8 且默认从 e2b4171(M6) 演练；本脚本已修正为紧邻回滚 9a181eb(M7) 并升级为真实 HTTP 读写与幂等冲突验证。",
+    correction_note: "已移除硬编码的历史提交默认值，改为按 --prev / ROLLBACK_PREV_COMMIT / 前一发布 Tag / HEAD~1 动态解析回滚目标。",
   };
   fs.writeFileSync(reportPath, JSON.stringify(report, null, 2) + "\n", "utf8");
   console.log(`回滚演练结果: ${passed ? "PASS" : "FAIL"} | 切换耗时=${rollbackMs}ms | 报告 -> ${path.relative(ROOT, reportPath)}`);

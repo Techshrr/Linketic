@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -30,10 +29,12 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/linketic/linketic/internal/httpapi"
+	"github.com/linketic/linketic/internal/platform/domainx"
 	"github.com/linketic/linketic/internal/platform/httpx"
 	"github.com/linketic/linketic/internal/platform/id"
 	"github.com/linketic/linketic/internal/platform/jsonx"
 	"github.com/linketic/linketic/internal/platform/logx"
+	"github.com/linketic/linketic/internal/platform/tx"
 	"github.com/linketic/linketic/internal/platform/version"
 )
 
@@ -403,7 +404,10 @@ func (s *Service) upgradeBackupDir() string {
 	return filepath.Join(s.upgradeBaseDir(), "backups")
 }
 
-func (s *Service) loadUpgradeConfig(ctx context.Context) (UpgradeConfigValue, upgradeConfigSecrets, int) {
+// upgradeAdvisoryLockKey 串行化 upgrade_runs 并发检查与创建，避免修改 006_online_upgrade.sql 历史迁移。
+const upgradeAdvisoryLockKey int64 = 728341905123456
+
+func (s *Service) loadUpgradeConfigStrict(ctx context.Context) (UpgradeConfigValue, upgradeConfigSecrets, int, error) {
 	v := UpgradeConfigValue{
 		Channel:         "stable",
 		FeedURL:         "",
@@ -415,11 +419,28 @@ func (s *Service) loadUpgradeConfig(ctx context.Context) (UpgradeConfigValue, up
 	var valBytes, secBytes []byte
 	var ver int
 	err := s.Pool.QueryRow(ctx, `SELECT value, secrets_cipher, version FROM system_settings WHERE key = $1`, upgradeSettingsKey).Scan(&valBytes, &secBytes, &ver)
-	if err == nil {
-		_ = json.Unmarshal(valBytes, &v)
-		if s.Cipher != nil && len(secBytes) > 0 {
-			if plain, dErr := s.Cipher.Decrypt(secBytes, []byte("system-settings:"+upgradeSettingsKey)); dErr == nil {
-				_ = json.Unmarshal(plain, &sec)
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return v, sec, 0, fmt.Errorf("upgrade_config_load_failed: %w", err)
+		}
+	} else {
+		if len(valBytes) > 0 {
+			if err := json.Unmarshal(valBytes, &v); err != nil {
+				return v, sec, ver, fmt.Errorf("upgrade_config_invalid: %w", err)
+			}
+		}
+		if len(secBytes) > 0 {
+			if s.Cipher == nil {
+				return v, sec, ver, errors.New("加密器未初始化，无法解密升级配置密钥")
+			}
+			plain, dErr := s.Cipher.Decrypt(secBytes, []byte("system-settings:"+upgradeSettingsKey))
+			if dErr != nil {
+				return v, sec, ver, fmt.Errorf("upgrade_config_decrypt_failed: %w", dErr)
+			}
+			if len(plain) > 0 {
+				if err := json.Unmarshal(plain, &sec); err != nil {
+					return v, sec, ver, fmt.Errorf("upgrade_config_secrets_invalid: %w", err)
+				}
 			}
 		}
 	}
@@ -429,6 +450,11 @@ func (s *Service) loadUpgradeConfig(ctx context.Context) (UpgradeConfigValue, up
 	if v.KeepBackups < 1 || v.KeepBackups > 20 {
 		v.KeepBackups = 3
 	}
+	return v, sec, ver, nil
+}
+
+func (s *Service) loadUpgradeConfig(ctx context.Context) (UpgradeConfigValue, upgradeConfigSecrets, int) {
+	v, sec, ver, _ := s.loadUpgradeConfigStrict(ctx)
 	return v, sec, ver
 }
 
@@ -488,47 +514,11 @@ func (s *Service) fetchUpgradeRun(ctx context.Context, runID uuid.UUID) (map[str
 
 // isBlockedSSRFFeedHost 严格校验升级源 URL 防止 SSRF（仅允许 https:// 且解析出的全部 IP 均为公网 IP）。
 func validateFeedURL(ctx context.Context, raw string, allowHTTPInTest bool) (*url.URL, error) {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return nil, errors.New("请先配置发布源地址（feed_url）")
-	}
-	u, err := url.Parse(s)
-	if err != nil || u.Host == "" {
-		return nil, errors.New("发布源 URL 格式无效")
-	}
-	if u.User != nil {
-		return nil, errors.New("发布源 URL 不允许包含认证信息")
-	}
-	scheme := strings.ToLower(u.Scheme)
-	if scheme != "https" && !(allowHTTPInTest && scheme == "http") {
-		return nil, errors.New("发布源 URL 必须使用 https:// 协议")
-	}
-	host := strings.ToLower(u.Hostname())
-	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".internal") {
-		return nil, errors.New("安全策略拒绝访问本机或内网发布源")
-	}
-	if ip, err := netip.ParseAddr(host); err == nil {
-		if isPrivateOrUnsafeIP(ip) {
-			return nil, errors.New("安全策略拒绝访问私网、回环或云元数据 IP")
-		}
-		return u, nil
-	}
-	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-	if err != nil || len(addrs) == 0 {
-		return nil, errors.New("无法解析发布源域名，请检查网络或域名配置")
-	}
-	for _, a := range addrs {
-		ip, ok := netip.AddrFromSlice(a.IP)
-		if !ok || isPrivateOrUnsafeIP(ip) {
-			return nil, errors.New("发布源域名解析到受保护的内网或元数据地址，已拒绝访问")
-		}
-	}
-	return u, nil
+	return domainx.ValidateExternalURL(ctx, raw, allowHTTPInTest, "发布源")
 }
 
 func isPrivateOrUnsafeIP(addr netip.Addr) bool {
-	a := addr.Unmap()
-	return !a.IsValid() || a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() || a.IsMulticast() || a.IsUnspecified()
+	return domainx.IsPrivateOrUnsafeIP(addr)
 }
 
 // HandleGetUpgradeOverview 处理 GET /api/v1/staff/system/upgrade（ops / super_admin）。
@@ -538,7 +528,11 @@ func (s *Service) HandleGetUpgradeOverview(w http.ResponseWriter, r *http.Reques
 	}
 	ctx := r.Context()
 	s.ReconcileStaleUpgradeRuns(ctx)
-	cfgVal, cfgSec, _ := s.loadUpgradeConfig(ctx)
+	cfgVal, cfgSec, _, cfgErr := s.loadUpgradeConfigStrict(ctx)
+	if cfgErr != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
 	var activeRun map[string]any
 	recentRuns := make([]map[string]any, 0, 15)
 	availableBackups := make([]map[string]any, 0, 10)
@@ -680,7 +674,11 @@ func (s *Service) HandleUpdateUpgradeConfig(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	curVal, curSec, _ := s.loadUpgradeConfig(r.Context())
+	curVal, curSec, _, cfgErr := s.loadUpgradeConfigStrict(r.Context())
+	if cfgErr != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
 	githubRepo := effectiveGitHubRepo(curVal)
 	if input.GitHubRepo != nil {
 		validatedRepo, err := validateGitHubRepo(*input.GitHubRepo)
@@ -773,7 +771,11 @@ func (s *Service) HandleCheckUpgrade(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	cfgVal, cfgSec, _ := s.loadUpgradeConfig(r.Context())
+	cfgVal, cfgSec, _, cfgErr := s.loadUpgradeConfigStrict(r.Context())
+	if cfgErr != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
 	sourceMode := effectiveSourceMode(cfgVal)
 	repo := effectiveGitHubRepo(cfgVal)
 
@@ -1132,7 +1134,11 @@ func (s *Service) handleUpgradeVerifyPackagePreflight(w http.ResponseWriter, r *
 		httpapi.WriteBadRequest(w, r, "请指定合法的目标正式版本号（target_version）。", nil)
 		return
 	}
-	cfgVal, cfgSec, _ := s.loadUpgradeConfig(r.Context())
+	cfgVal, cfgSec, _, cfgErr := s.loadUpgradeConfigStrict(r.Context())
+	if cfgErr != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
 	tmpDir, err := os.MkdirTemp("", "linketic-verify-*")
 	if err != nil {
 		httpapi.WriteInternal(w, r)
@@ -1192,9 +1198,15 @@ func inspectUpgradeTarGz(pkgPath string) (upgradeManifest, error) {
 		return upgradeManifest{}, errors.New("不是有效的 gzip 压缩包")
 	}
 	defer func() { _ = gr.Close() }()
+	const (
+		maxUpgradeTarEntries     = 50000
+		maxUpgradeExtractedBytes = int64(2) << 30 // 2 GiB 总解压上限，防止 gzip/tar bomb
+	)
 	tr := tar.NewReader(gr)
 	var manifest upgradeManifest
 	var hasManifest bool
+	var entryCount int
+	var totalExtracted int64
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -1203,25 +1215,47 @@ func inspectUpgradeTarGz(pkgPath string) (upgradeManifest, error) {
 		if err != nil {
 			return upgradeManifest{}, errors.New("升级包 tar 结构损坏")
 		}
-		name := filepath.ToSlash(hdr.Name)
+		entryCount++
+		if entryCount > maxUpgradeTarEntries {
+			return upgradeManifest{}, errors.New("升级包条目数量超出安全上限")
+		}
+		if hdr.Size < 0 || hdr.Size > maxUpgradeExtractedBytes-totalExtracted {
+			return upgradeManifest{}, errors.New("升级包解压体积超出安全上限")
+		}
+		name := filepath.ToSlash(strings.ReplaceAll(hdr.Name, `\`, "/"))
 		clean := filepath.ToSlash(filepath.Clean(name))
-		if strings.HasPrefix(name, "/") || strings.HasPrefix(clean, "../") || clean == ".." || strings.Contains(name, "..") {
+		if strings.HasPrefix(name, "/") || strings.HasPrefix(clean, "../") || clean == ".." || hasDotDotSegment(hdr.Name) {
 			return upgradeManifest{}, fmt.Errorf("升级包包含非法穿越路径：%s", hdr.Name)
 		}
 		if hdr.Typeflag == tar.TypeSymlink || hdr.Typeflag == tar.TypeLink {
-			if strings.HasPrefix(hdr.Linkname, "/") || strings.Contains(hdr.Linkname, "..") {
+			linkClean := filepath.ToSlash(strings.ReplaceAll(hdr.Linkname, `\`, "/"))
+			if strings.HasPrefix(linkClean, "/") || hasDotDotSegment(hdr.Linkname) {
 				return upgradeManifest{}, fmt.Errorf("升级包包含越界链接：%s", hdr.Name)
 			}
 		}
 		if clean == "manifest.json" || clean == "./manifest.json" {
-			mb, rErr := io.ReadAll(io.LimitReader(tr, 256<<10))
+			mb, rErr := io.ReadAll(io.LimitReader(tr, 256<<10+1))
 			if rErr != nil {
 				return upgradeManifest{}, errors.New("读取 manifest.json 失败")
 			}
+			if len(mb) > 256<<10 {
+				return upgradeManifest{}, errors.New("manifest.json 体积超出上限")
+			}
+			totalExtracted += int64(len(mb))
 			if jErr := json.Unmarshal(mb, &manifest); jErr != nil || strings.TrimSpace(manifest.Version) == "" {
 				return upgradeManifest{}, errors.New("manifest.json 格式无效或缺少 version")
 			}
 			hasManifest = true
+		} else if hdr.Typeflag == tar.TypeReg || hdr.Typeflag == tar.TypeRegA {
+			rem := maxUpgradeExtractedBytes - totalExtracted
+			copied, cErr := io.CopyN(io.Discard, tr, rem+1)
+			if cErr != nil && !errors.Is(cErr, io.EOF) {
+				return upgradeManifest{}, errors.New("升级包内容读取失败")
+			}
+			if copied > rem {
+				return upgradeManifest{}, errors.New("升级包实际解压体积超出安全上限")
+			}
+			totalExtracted += copied
 		}
 	}
 	if !hasManifest {
@@ -1336,17 +1370,11 @@ func (s *Service) HandleExecuteUpgrade(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.ReconcileStaleUpgradeRuns(r.Context())
-	var activeCnt int
-	_ = s.Pool.QueryRow(r.Context(), `
-		SELECT COUNT(*) FROM upgrade_runs
-		WHERE state IN ('pending','preflight','backing_up','migrating','swapping','verifying')
-	`).Scan(&activeCnt)
-	if activeCnt > 0 {
-		httpapi.WriteConflict(w, r, "upgrade_in_progress", "已有升级任务执行中", "请等待当前升级任务结束后再发起新任务。")
+	cfgVal, cfgSec, _, cfgErr := s.loadUpgradeConfigStrict(r.Context())
+	if cfgErr != nil {
+		httpapi.WriteInternal(w, r)
 		return
 	}
-
-	cfgVal, cfgSec, _ := s.loadUpgradeConfig(r.Context())
 	toVer := strings.TrimSpace(input.ToVersion)
 	if toVer == "" {
 		toVer = "pending-verify"
@@ -1354,12 +1382,10 @@ func (s *Service) HandleExecuteUpgrade(w http.ResponseWriter, r *http.Request) {
 	runID := id.NewV7()
 	fromSchema := s.currentDBSchema(r.Context())
 	toSchema := input.ToSchema
-	trustedSHA := strings.TrimSpace(input.PackageSHA256)
+	trustedSHA := ""
 	var trustedPkgURL string
-	if strings.TrimSpace(input.PackageURL) != "" {
-		trustedPkgURL = strings.TrimSpace(input.PackageURL)
-	}
 	var stagedOnlinePath string
+	var stagedUploadPath string
 	var expectedArch string
 
 	if input.Source == "online" && !input.DryRun {
@@ -1381,7 +1407,6 @@ func (s *Service) HandleExecuteUpgrade(w http.ResponseWriter, r *http.Request) {
 			writeUpgradeError(w, r, vErr, effectiveGitHubToken(cfgVal, cfgSec), effectiveFeedToken(cfgVal, cfgSec))
 			return
 		}
-		// 严禁信任浏览器端提交的 URL / SHA-256；若提交了非空值且与服务端可信值不符，立即阻断拒绝。
 		if reqURL := strings.TrimSpace(input.PackageURL); reqURL != "" && reqURL != verified.DownloadURL {
 			_ = os.Remove(partPath)
 			httpapi.WriteConflict(w, r, "upgrade_input_mismatch", "提交的升级包地址与服务端校验值不符", "服务端已重新解析目标发行版下载地址，与请求参数不一致，已阻断本次升级。")
@@ -1404,6 +1429,34 @@ func (s *Service) HandleExecuteUpgrade(w http.ResponseWriter, r *http.Request) {
 		trustedSHA = verified.SHA256
 		trustedPkgURL = verified.DownloadURL
 		expectedArch = verified.VerifiedArch
+	} else if input.Source == "upload" && !input.DryRun {
+		pkgID := strings.TrimSpace(input.PackageID)
+		if _, err := uuid.Parse(pkgID); err != nil {
+			httpapi.WriteBadRequest(w, r, "本地上传升级必须提供有效的 package_id（UUID）。", map[string]string{"package_id": "UUID 无效"})
+			return
+		}
+		candidatePath := filepath.Join(s.upgradeStagingDir(), pkgID+".tar.gz")
+		computedSHA, manifest, vErr := verifyUploadedStagedPackage(candidatePath)
+		if vErr != nil {
+			httpapi.WriteBadRequest(w, r, "暂存升级包校验失败："+vErr.Error(), nil)
+			return
+		}
+		if reqSHA := strings.TrimSpace(input.PackageSHA256); reqSHA != "" && !strings.EqualFold(reqSHA, computedSHA) {
+			httpapi.WriteConflict(w, r, "upgrade_input_mismatch", "提交的校验摘要与暂存包实测不符", "服务端已对暂存升级包重算 SHA-256，与请求参数不一致，已阻断本次升级。")
+			return
+		}
+		manifestVer := normalizeSemverString(manifest.Version)
+		if manifestVer == "" || !safeReleaseVerRe.MatchString(manifestVer) {
+			httpapi.WriteBadRequest(w, r, "暂存升级包 manifest.json 的 version 格式不合法。", nil)
+			return
+		}
+		stagedUploadPath = candidatePath
+		trustedSHA = computedSHA
+		trustedPkgURL = "" // 严禁采信客户端提交的 package_url
+		toVer = manifestVer
+		if manifest.TargetSchemaVersion > 0 {
+			toSchema = manifest.TargetSchemaVersion
+		}
 	}
 
 	initLogs, _ := json.Marshal([]upgradeStepLog{{
@@ -1416,14 +1469,38 @@ func (s *Service) HandleExecuteUpgrade(w http.ResponseWriter, r *http.Request) {
 	if trustedPkgURL != "" {
 		pkgURL = trustedPkgURL
 	}
-	if _, err := s.Pool.Exec(r.Context(), `
-		INSERT INTO upgrade_runs (
-			id, from_version, to_version, from_schema, to_schema, channel, source,
-			package_url, package_sha256, state, step_logs, started_by
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', $10, $11)
-	`, runID, version.Version, toVer, fromSchema, toSchema, cfgVal.Channel, input.Source, pkgURL, trustedSHA, initLogs, p.StaffID); err != nil {
+	errUpgradeInProgress := errors.New("upgrade_in_progress")
+	if err := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		if _, err := pgtx.Exec(r.Context(), `SELECT pg_advisory_xact_lock($1)`, upgradeAdvisoryLockKey); err != nil {
+			return err
+		}
+		var activeCnt int
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT COUNT(*) FROM upgrade_runs
+			WHERE state IN ('pending','preflight','backing_up','migrating','swapping','verifying')
+		`).Scan(&activeCnt); err != nil {
+			return err
+		}
+		if activeCnt > 0 {
+			return errUpgradeInProgress
+		}
+		_, err := pgtx.Exec(r.Context(), `
+			INSERT INTO upgrade_runs (
+				id, from_version, to_version, from_schema, to_schema, channel, source,
+				package_url, package_sha256, state, step_logs, started_by
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', $10, $11)
+		`, runID, version.Version, toVer, fromSchema, toSchema, cfgVal.Channel, input.Source, pkgURL, trustedSHA, initLogs, p.StaffID)
+		return err
+	}); err != nil {
 		if stagedOnlinePath != "" {
 			_ = os.Remove(stagedOnlinePath)
+		}
+		if stagedUploadPath != "" {
+			_ = os.Remove(stagedUploadPath)
+		}
+		if errors.Is(err, errUpgradeInProgress) {
+			httpapi.WriteConflict(w, r, "upgrade_in_progress", "已有升级任务执行中", "请等待当前升级任务结束后再发起新任务。")
+			return
 		}
 		httpapi.WriteInternal(w, r)
 		return
@@ -1454,18 +1531,13 @@ func (s *Service) HandleExecuteUpgrade(w http.ResponseWriter, r *http.Request) {
 				"--require-sha256",
 			}
 		} else {
-			pkgPath := ""
-			if input.PackageID != "" {
-				if _, err := uuid.Parse(input.PackageID); err == nil {
-					pkgPath = filepath.Join(s.upgradeStagingDir(), input.PackageID+".tar.gz")
-				}
-			}
 			cmdArgs = []string{
 				"--run-id", runID.String(),
-				"--source", input.Source,
-				"--package", pkgPath,
-				"--url", trustedPkgURL,
+				"--source", "upload",
+				"--package", stagedUploadPath,
 				"--sha256", trustedSHA,
+				"--expected-version", toVer,
+				"--require-sha256",
 			}
 		}
 		cmd := exec.Command(s.Config.UpgradeHelperCmd, cmdArgs...)
@@ -1474,6 +1546,9 @@ func (s *Service) HandleExecuteUpgrade(w http.ResponseWriter, r *http.Request) {
 		if err := cmd.Start(); err != nil {
 			if stagedOnlinePath != "" {
 				_ = os.Remove(stagedOnlinePath)
+			}
+			if stagedUploadPath != "" {
+				_ = os.Remove(stagedUploadPath)
 			}
 			s.appendUpgradeStep(context.Background(), runID, "failed", "launch", "error", "启动升级助手失败："+err.Error(), true)
 			httpapi.WriteInternal(w, r)
@@ -1720,10 +1795,31 @@ func (s *Service) HandleRollbackUpgrade(w http.ResponseWriter, r *http.Request) 
 	s.ReconcileStaleUpgradeRuns(r.Context())
 	rbID := id.NewV7()
 	initLogs, _ := json.Marshal([]upgradeStepLog{{Step: "rollback_queued", Status: "ok", Detail: "已发起一键回滚至 " + targetFromVer, At: time.Now().UTC().Format(time.RFC3339)}})
-	if _, err := s.Pool.Exec(r.Context(), `
-		INSERT INTO upgrade_runs (id, from_version, to_version, source, backup_path, state, step_logs, started_by)
-		VALUES ($1, $2, $3, 'rollback', $4, 'pending', $5, $6)
-	`, rbID, version.Version, targetFromVer, bakPath, initLogs, p.StaffID); err != nil {
+	errUpgradeInProgress := errors.New("upgrade_in_progress")
+	if err := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		if _, err := pgtx.Exec(r.Context(), `SELECT pg_advisory_xact_lock($1)`, upgradeAdvisoryLockKey); err != nil {
+			return err
+		}
+		var activeCnt int
+		if err := pgtx.QueryRow(r.Context(), `
+			SELECT COUNT(*) FROM upgrade_runs
+			WHERE state IN ('pending','preflight','backing_up','migrating','swapping','verifying')
+		`).Scan(&activeCnt); err != nil {
+			return err
+		}
+		if activeCnt > 0 {
+			return errUpgradeInProgress
+		}
+		_, err := pgtx.Exec(r.Context(), `
+			INSERT INTO upgrade_runs (id, from_version, to_version, source, backup_path, state, step_logs, started_by)
+			VALUES ($1, $2, $3, 'rollback', $4, 'pending', $5, $6)
+		`, rbID, version.Version, targetFromVer, bakPath, initLogs, p.StaffID)
+		return err
+	}); err != nil {
+		if errors.Is(err, errUpgradeInProgress) {
+			httpapi.WriteConflict(w, r, "upgrade_in_progress", "已有升级或回滚任务执行中", "请等待当前任务结束后再发起回滚。")
+			return
+		}
 		httpapi.WriteInternal(w, r)
 		return
 	}
@@ -1738,6 +1834,42 @@ func (s *Service) HandleRollbackUpgrade(w http.ResponseWriter, r *http.Request) 
 	}
 	go s.watchUpgradeHelper(rbID, cmd)
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"run_id": rbID.String()})
+}
+
+func hasDotDotSegment(p string) bool {
+	normalized := strings.ReplaceAll(p, `\`, "/")
+	for _, seg := range strings.Split(normalized, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+func verifyUploadedStagedPackage(pkgPath string) (string, upgradeManifest, error) {
+	info, err := os.Lstat(pkgPath)
+	if err != nil {
+		return "", upgradeManifest{}, errors.New("未找到暂存升级包，请先重新上传")
+	}
+	if !info.Mode().IsRegular() || info.Size() == 0 {
+		return "", upgradeManifest{}, errors.New("暂存升级包不是有效的常规非空文件")
+	}
+	f, err := os.Open(pkgPath)
+	if err != nil {
+		return "", upgradeManifest{}, errors.New("无法读取暂存升级包")
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		_ = f.Close()
+		return "", upgradeManifest{}, errors.New("计算暂存升级包 SHA-256 失败")
+	}
+	_ = f.Close()
+	computedSHA := hex.EncodeToString(h.Sum(nil))
+	manifest, err := inspectUpgradeTarGz(pkgPath)
+	if err != nil {
+		return "", upgradeManifest{}, err
+	}
+	return computedSHA, manifest, nil
 }
 
 // HandleGetUpgradeRun 处理 GET /api/v1/staff/system/upgrade/runs/{id}（ops / super_admin）。

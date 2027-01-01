@@ -34,7 +34,7 @@ func TestBillingMailHooksAndMailpit(t *testing.T) {
 	svc, pool, userID, wsID, sessID := openBillingRemediationSvc(t, stripeSrv.URL, true)
 	ctx := context.Background()
 	_, _, _ = svc.Settings.SavePayments(ctx, settings.PaymentsValue{
-		BillingMode: "stripe", AllowPaidCheckout: true, StripeAPIBaseURL: stripeSrv.URL,
+		BillingMode: "stripe", AllowPaidCheckout: true, StripeEnabled: true, StripeAPIBaseURL: stripeSrv.URL,
 		StripePriceMap: map[string]string{"pro:USD:month": "price_pro_usd_m"},
 	}, strPtr("sk_test_remed_123"), strPtr("whsec_test_remed_123"), nil, nil, false, false, false, false, nil)
 	sfx := strings.ReplaceAll(wsID.String(), "-", "")[20:]

@@ -1,5 +1,8 @@
 import { useEffect, useLayoutEffect, useState } from "react";
+import { deriveSharedCookieDomain, expireSharedCookie } from "@linketic/ui/theme";
 import { isLocalHostname, isLocalOriginUrl } from "./meta";
+
+export { deriveSharedCookieDomain };
 
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
@@ -54,49 +57,6 @@ export interface FetchAuthSessionOptions {
 
 const DEFAULT_SESSION: AuthSessionState = { authenticated: false };
 const SESSION_TIMEOUT_MS = 5000;
-const MULTI_PART_PUBLIC_SUFFIXES = new Set([
-  "com.cn",
-  "net.cn",
-  "org.cn",
-  "gov.cn",
-  "edu.cn",
-  "co.uk",
-  "org.uk",
-  "ac.uk",
-  "gov.uk",
-  "co.jp",
-  "ne.jp",
-  "or.jp",
-  "com.au",
-  "net.au",
-  "org.au",
-  "com.hk",
-  "com.tw",
-  "com.sg",
-  "co.kr",
-  "com.br",
-]);
-
-/** 动态推导跨子域共享 Cookie 作用域（不含硬编码域名，本机/IP/单标签返回空串） */
-export function deriveSharedCookieDomain(hostname?: string | null): string {
-  if (!hostname) return "";
-  const clean = hostname.trim().toLowerCase().replace(/\.+$/, "");
-  if (
-    !clean ||
-    clean === "localhost" ||
-    clean.includes(":") ||
-    /^\d{1,3}(?:\.\d{1,3}){3}$/.test(clean)
-  ) {
-    return "";
-  }
-  const labels = clean.split(".").filter(Boolean);
-  if (labels.length < 2) return "";
-  const lastTwo = labels.slice(-2).join(".");
-  if (MULTI_PART_PUBLIC_SUFFIXES.has(lastTwo)) {
-    return labels.length >= 3 ? `.${labels.slice(-3).join(".")}` : "";
-  }
-  return `.${lastTwo}`;
-}
 
 /** 检测同根域非敏感登录态提示 Cookie（lk_logged_in=1） */
 export function hasLoggedInHintCookie(): boolean {
@@ -131,17 +91,8 @@ function clearAuthUiHint(): void {
 }
 
 function expireLoggedInHintCookie(): void {
-  if (typeof document === "undefined" || typeof window === "undefined") return;
-  try {
-    const base = `${AUTH_HINT_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax`;
-    document.cookie = base;
-    const shared = deriveSharedCookieDomain(window.location.hostname);
-    if (shared) {
-      document.cookie = `${base}; Domain=${shared}`;
-    }
-  } catch {
-    // 忽略受限 Cookie 环境
-  }
+  if (typeof window === "undefined") return;
+  expireSharedCookie(AUTH_HINT_COOKIE_NAME);
 }
 
 function buildSanitizedHintUser(session: AuthSessionState): AuthUiHint {

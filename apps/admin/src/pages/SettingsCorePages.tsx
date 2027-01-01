@@ -5,6 +5,7 @@ import {
   Alert,
   AnnouncementBanner,
   Button,
+  ConfirmDialog,
   CopyField,
   DetailPanelSkeleton,
   EmptyState,
@@ -31,6 +32,50 @@ export interface SettingsRuntimeMeta {
   apply_mode: "realtime" | "restart_required" | string;
   env_locked: boolean;
   effective_summary: string;
+}
+
+const STRICT_EMAIL_RE =
+  /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+
+function isValidEmailAddress(raw: string): boolean {
+  const email = raw.trim();
+  if (!email || email.length > 254 || !STRICT_EMAIL_RE.test(email)) return false;
+  const atIdx = email.indexOf("@");
+  return atIdx > 0 && atIdx < email.length - 1 && !email.slice(0, atIdx).includes("..");
+}
+
+function isValidMailFromValue(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  const bracketMatch = trimmed.match(/^[^<>]*<([^<>]+)>$/);
+  if (bracketMatch?.[1]) {
+    return isValidEmailAddress(bracketMatch[1]);
+  }
+  return isValidEmailAddress(trimmed);
+}
+
+function isValidAbsoluteHttpUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f\s\\]/.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return (
+      (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+      Boolean(parsed.hostname) &&
+      !parsed.username &&
+      !parsed.password
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isValidAnnouncementUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  if (/[\u0000-\u001f\u007f\s\\]/.test(trimmed)) return false;
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
+  return isValidAbsoluteHttpUrl(trimmed);
 }
 
 export function RuntimeMetaBanner({ meta }: { meta?: SettingsRuntimeMeta }) {
@@ -228,6 +273,16 @@ export function GeneralSettingsPage() {
     const staffIdle = Number(staffIdleMinutes);
     const ttlHours = Number(staffSessionTtlHours);
 
+    const minPwLen = Number(minPasswordLength);
+    const coolingDays = Number(closureCoolingDays);
+    if (!Number.isInteger(minPwLen) || minPwLen < 8 || minPwLen > 32) {
+      setFeedback({ tone: "danger", text: "密码最小长度须为 8–32 之间的整数。" });
+      return;
+    }
+    if (!Number.isInteger(coolingDays) || coolingDays < 7 || coolingDays > 90) {
+      setFeedback({ tone: "danger", text: "账号注销冷静期须为 7–90 之间的整数（天）。" });
+      return;
+    }
     if (!Number.isInteger(superIdle) || superIdle < 15 || superIdle > 480) {
       setFeedback({ tone: "danger", text: "超级管理员空闲离线时长须为 15–480 之间的整数（分钟）。" });
       return;
@@ -242,6 +297,28 @@ export function GeneralSettingsPage() {
     }
     if (!Number.isInteger(ttlHours) || ttlHours < 2 || ttlHours > 72) {
       setFeedback({ tone: "danger", text: "会话最长有效时长须为 2–72 之间的整数（小时）。" });
+      return;
+    }
+    if (supportEmail.trim() && !isValidEmailAddress(supportEmail)) {
+      setFeedback({ tone: "danger", text: "请输入有效的客服支持邮箱地址。" });
+      return;
+    }
+    if (abuseEmail.trim() && !isValidEmailAddress(abuseEmail)) {
+      setFeedback({ tone: "danger", text: "请输入有效的滥用举报邮箱地址。" });
+      return;
+    }
+    if (!isValidAnnouncementUrl(announcementUrl)) {
+      setFeedback({
+        tone: "danger",
+        text: "公告链接仅支持完整的 http(s):// 地址或以单个 / 开头的站内路径。",
+      });
+      return;
+    }
+    if (githubRedirectUrl.trim() && !isValidAbsoluteHttpUrl(githubRedirectUrl)) {
+      setFeedback({
+        tone: "danger",
+        text: "GitHub OAuth 回调地址必须为合法的 http:// 或 https:// 完整 URL。",
+      });
       return;
     }
 
@@ -262,8 +339,8 @@ export function GeneralSettingsPage() {
         announcement_url: announcementUrl.trim(),
         maintenance_mode: maintenanceMode,
         maintenance_message: maintenanceMessage.trim(),
-        min_password_length: Number(minPasswordLength) || 8,
-        closure_cooling_days: Number(closureCoolingDays) || 30,
+        min_password_length: minPwLen,
+        closure_cooling_days: coolingDays,
         super_admin_idle_minutes: superIdle,
         staff_idle_minutes: staffIdle,
         staff_session_ttl_hours: ttlHours,
@@ -318,7 +395,7 @@ export function GeneralSettingsPage() {
     ""
   ).replace(/\/+$/, "");
   const recommendedGithubCallback = effectiveAppOrigin
-    ? `${effectiveAppOrigin}/auth/callback/github`
+    ? `${effectiveAppOrigin}/auth/github/callback`
     : "";
   const hasPublicRegFlag = typeof data?.public_registration_flag === "boolean";
   const publicRegFlagOn = hasPublicRegFlag ? data.public_registration_flag! : true;
@@ -415,12 +492,12 @@ export function GeneralSettingsPage() {
                       </Field>
                       <Field label="技术支持邮箱">
                         {(props) => (
-                          <TextInput {...props} type="email" disabled={!canEdit} value={supportEmail} onChange={(e) => setSupportEmail(e.target.value)} placeholder="support@linketic.com" />
+                          <TextInput {...props} type="email" disabled={!canEdit} value={supportEmail} onChange={(e) => setSupportEmail(e.target.value)} placeholder="support@example.com" />
                         )}
                       </Field>
                       <Field label="滥用举报邮箱">
                         {(props) => (
-                          <TextInput {...props} type="email" disabled={!canEdit} value={abuseEmail} onChange={(e) => setAbuseEmail(e.target.value)} placeholder="abuse@linketic.com" />
+                          <TextInput {...props} type="email" disabled={!canEdit} value={abuseEmail} onChange={(e) => setAbuseEmail(e.target.value)} placeholder="abuse@example.com" />
                         )}
                       </Field>
                     </div>
@@ -847,7 +924,7 @@ export function GeneralSettingsPage() {
                     </div>
                     <Field label="GitHub 回调地址（Authorization callback URL）">
                       {(props) => (
-                        <TextInput {...props} disabled={!canEdit} value={githubRedirectUrl} onChange={(e) => setGithubRedirectUrl(e.target.value)} placeholder={recommendedGithubCallback || "https://app.example.com/auth/callback/github"} />
+                        <TextInput {...props} disabled={!canEdit} value={githubRedirectUrl} onChange={(e) => setGithubRedirectUrl(e.target.value)} placeholder={recommendedGithubCallback || "https://app.example.com/auth/github/callback"} />
                       )}
                     </Field>
                     {recommendedGithubCallback ? (
@@ -1015,7 +1092,7 @@ export function MailSettingsPage() {
   const [smtpPass, setSmtpPass] = useState("");
   const [clearSmtpPass, setClearSmtpPass] = useState(false);
   const [smtpStartTls, setSmtpStartTls] = useState(true);
-  const [testHost, setTestHost] = useState("127.0.0.1");
+  const [testHost, setTestHost] = useState(import.meta.env.DEV ? "127.0.0.1" : "");
   const [testPort, setTestPort] = useState("10259");
   const [awsRegion, setAwsRegion] = useState("us-east-1");
   const [sesFrom, setSesFrom] = useState("");
@@ -1047,7 +1124,7 @@ export function MailSettingsPage() {
     setSmtpPort(String(d.smtp_port || 587));
     setSmtpUser(d.smtp_username);
     setSmtpStartTls(d.smtp_starttls);
-    setTestHost(d.smtp_test_host || "127.0.0.1");
+    setTestHost(d.smtp_test_host || (import.meta.env.DEV ? "127.0.0.1" : ""));
     setTestPort(String(d.smtp_test_port || 10259));
     setAwsRegion(d.aws_region || "us-east-1");
     setSesFrom(d.ses_from_address);
@@ -1064,6 +1141,39 @@ export function MailSettingsPage() {
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     if (!canEdit) return;
+    const parsedSmtpPort = Number(smtpPort);
+    const parsedTestPort = Number(testPort);
+    if (!isValidMailFromValue(mailFrom)) {
+      setFeedback({
+        tone: "danger",
+        text: "默认发件人（Mail From）格式无效，请填写邮箱地址或「名称 <user@example.com>」。",
+      });
+      return;
+    }
+    if (mode === "smtp" && !smtpHost.trim()) {
+      setFeedback({ tone: "danger", text: "SMTP 模式下服务器主机名不能为空。" });
+      return;
+    }
+    if (mode === "smtp" && (!Number.isInteger(parsedSmtpPort) || parsedSmtpPort < 1 || parsedSmtpPort > 65535)) {
+      setFeedback({ tone: "danger", text: "SMTP 端口须为 1–65535 之间的整数。" });
+      return;
+    }
+    if (sesFrom.trim() && !isValidEmailAddress(sesFrom)) {
+      setFeedback({ tone: "danger", text: "SES 发件邮箱格式无效，请输入有效邮箱地址。" });
+      return;
+    }
+    if (sesEndpoint.trim() && !isValidAbsoluteHttpUrl(sesEndpoint)) {
+      setFeedback({ tone: "danger", text: "自定义 SES Endpoint URL 必须为合法的 http:// 或 https:// 地址。" });
+      return;
+    }
+    if (mode === "mailpit" && !testHost.trim()) {
+      setFeedback({ tone: "danger", text: "Mailpit 测试模式下请填写测试 SMTP 主机地址（testHost）。" });
+      return;
+    }
+    if (mode === "mailpit" && testPort.trim() && (!Number.isInteger(parsedTestPort) || parsedTestPort < 1 || parsedTestPort > 65535)) {
+      setFeedback({ tone: "danger", text: "测试 SMTP 端口须为 1–65535 之间的整数。" });
+      return;
+    }
     setSaving(true);
     setFeedback(null);
     try {
@@ -1071,11 +1181,11 @@ export function MailSettingsPage() {
         mail_mode: mode,
         mail_from: mailFrom.trim(),
         smtp_host: smtpHost.trim(),
-        smtp_port: Number(smtpPort) || 587,
+        smtp_port: Number.isInteger(parsedSmtpPort) && parsedSmtpPort >= 1 && parsedSmtpPort <= 65535 ? parsedSmtpPort : 587,
         smtp_username: smtpUser.trim(),
         smtp_starttls: smtpStartTls,
         smtp_test_host: testHost.trim(),
-        smtp_test_port: Number(testPort) || 10259,
+        smtp_test_port: Number.isInteger(parsedTestPort) && parsedTestPort >= 1 && parsedTestPort <= 65535 ? parsedTestPort : 10259,
         aws_region: awsRegion.trim(),
         ses_from_address: sesFrom.trim(),
         ses_endpoint_url: sesEndpoint.trim(),
@@ -1110,7 +1220,11 @@ export function MailSettingsPage() {
   const handleTestSend = async (e: FormEvent) => {
     e.preventDefault();
     if (!canEdit) return;
-    if (!testTo.trim().includes("@")) {
+    if (mode === "mailpit" && !testHost.trim()) {
+      setTestResult({ tone: "danger", text: "当前为 Mailpit 模式，请先填写并保存测试 SMTP 主机地址（testHost）。" });
+      return;
+    }
+    if (!isValidEmailAddress(testTo)) {
       setTestResult({ tone: "danger", text: "请输入有效的测试收件邮箱地址。" });
       return;
     }
@@ -1214,7 +1328,7 @@ export function MailSettingsPage() {
                     </p>
                   </div>
                   <div className="adm-split-body">
-                    <Field label="默认发件人（Mail From）" help="例如 Linketic <no-reply@linketic.com>">
+                    <Field label="默认发件人（Mail From）" help="例如 Linketic <no-reply@example.com>">
                       {(props) => (
                         <TextInput {...props} disabled={!canEdit} value={mailFrom} onChange={(e) => setMailFrom(e.target.value)} />
                       )}
@@ -1258,7 +1372,7 @@ export function MailSettingsPage() {
                           {(props) => <TextInput {...props} disabled={!canEdit} value={awsRegion} onChange={(e) => setAwsRegion(e.target.value)} placeholder="us-east-1" />}
                         </Field>
                         <Field label="SES 发件邮箱" required>
-                          {(props) => <TextInput {...props} type="email" disabled={!canEdit} value={sesFrom} onChange={(e) => setSesFrom(e.target.value)} placeholder="no-reply@linketic.com" />}
+                          {(props) => <TextInput {...props} type="email" disabled={!canEdit} value={sesFrom} onChange={(e) => setSesFrom(e.target.value)} placeholder="no-reply@example.com" />}
                         </Field>
                         <Field label="Access Key ID" help={data.has_ses_access_key_id ? "已加密配置，留空保留原值。" : "尚未配置。"}>
                           {(props) => <PasswordInput {...props} disabled={!canEdit || clearSesKeyId} autoComplete="new-password" value={sesKeyId} onChange={(e) => setSesKeyId(e.target.value)} placeholder={data.has_ses_access_key_id ? "已配置，留空保留原值" : "输入 Access Key ID"} />}
@@ -2310,6 +2424,7 @@ export function SiteAppearanceSettingsPage() {
   );
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
 
   const query = useQuery({
@@ -2383,6 +2498,7 @@ export function SiteAppearanceSettingsPage() {
         typeof next?.allow_user_theme_switch === "boolean" ? next.allow_user_theme_switch : true,
       );
       setAuthStage(normalizeAuthStageConfig(next?.auth_stage));
+      setConfirmResetOpen(false);
       await query.refetch();
       void queryClient.invalidateQueries({ queryKey: ["staff", role ?? "anon", "overview"] });
       toast.show({
@@ -2392,6 +2508,7 @@ export function SiteAppearanceSettingsPage() {
       });
       setFeedback({ tone: "ok", text: "已恢复为默认设置（跟随系统 + 允许用户切换外观 + 默认认证页展示区）。" });
     } catch (err) {
+      setConfirmResetOpen(false);
       setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "恢复默认失败，请稍后重试。" });
     } finally {
       setResetting(false);
@@ -2605,12 +2722,12 @@ export function SiteAppearanceSettingsPage() {
                   </Field>
 
                   <div className="grid gap-4 sm:grid-cols-2">
-                    <Field label="示例短链域名" help="留空自动使用平台短链域名（如 s.linketic.com）">
+                    <Field label="示例短链域名" help="留空自动使用平台短链域名（如 s.example.com）">
                       {(props) => (
                         <TextInput
                           {...props}
                           disabled={!canEdit || resetting || !authStage.enabled}
-                          placeholder="例如：s.linketic.com"
+                          placeholder="例如：s.example.com"
                           value={authStage.preview_host}
                           onChange={(e) =>
                             setAuthStage((prev) => ({ ...prev, preview_host: e.target.value }))
@@ -2719,7 +2836,7 @@ export function SiteAppearanceSettingsPage() {
                     pending={resetting}
                     disabled={saving}
                     loadingLabel="恢复中…"
-                    onClick={() => void handleReset()}
+                    onClick={() => setConfirmResetOpen(true)}
                   >
                     恢复默认
                   </Button>
@@ -2738,6 +2855,20 @@ export function SiteAppearanceSettingsPage() {
           </form>
         )}
       </div>
+
+      <ConfirmDialog
+        open={confirmResetOpen}
+        onOpenChange={(open) => {
+          if (!open && !resetting) setConfirmResetOpen(false);
+        }}
+        title="确认恢复默认站点外观"
+        description="此操作将把全站默认外观、用户切换开关以及登录/注册页右侧展示区文案一并重置为系统默认值，并立即同步到前台。"
+        reversible={true}
+        confirmLabel="确认恢复默认"
+        tone="danger"
+        pending={resetting}
+        onConfirm={() => void handleReset()}
+      />
     </SettingsLayout>
   );
 }

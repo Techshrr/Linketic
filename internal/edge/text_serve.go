@@ -392,7 +392,7 @@ func (s *Service) renderBurnConfirmPage(w http.ResponseWriter, r *http.Request, 
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow, noarchive">
-<title>单次分享确认 · Linketic</title>
+<title>单次分享确认 · %s</title>
 <style>%s</style>
 </head>
 <body>
@@ -408,7 +408,7 @@ func (s *Service) renderBurnConfirmPage(w http.ResponseWriter, r *http.Request, 
 <footer>%s<a href="/_lk/report">举报此链接</a></footer>
 </main>
 </body>
-</html>`, commonPageCSS, flameHead, htmltpl.EscapeString(challenge), s.footerBrandHTML(r))
+</html>`, htmltpl.EscapeString(s.brandName(r)), commonPageCSS, flameHead, htmltpl.EscapeString(challenge), s.footerBrandHTML(r))
 	_, _ = w.Write([]byte(page))
 }
 
@@ -657,7 +657,7 @@ func (s *Service) renderTextPage(w http.ResponseWriter, r *http.Request, format,
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow, noarchive">
-<title>分享文本 · Linketic</title>
+<title>分享文本 · %s</title>
 <style>%s</style>
 </head>
 <body>
@@ -668,10 +668,10 @@ func (s *Service) renderTextPage(w http.ResponseWriter, r *http.Request, format,
 </header>
 %s
 %s
-<footer><span>Linketic · 只读分享</span><a href="/_lk/report">举报此链接</a></footer>
+<footer><span>%s · 只读分享</span><a href="/_lk/report">举报此链接</a></footer>
 </main>
 </body>
-</html>`, textReaderCSS, docIcon, htmltpl.EscapeString(badge), statusPill, burnBanner, bodyHTML)
+</html>`, htmltpl.EscapeString(s.brandName(r)), textReaderCSS, docIcon, htmltpl.EscapeString(badge), statusPill, burnBanner, bodyHTML, htmltpl.EscapeString(s.brandName(r)))
 	_, _ = w.Write([]byte(page))
 }
 

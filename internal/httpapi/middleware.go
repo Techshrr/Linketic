@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/linketic/linketic/internal/platform/domainx"
 	"github.com/linketic/linketic/internal/platform/httpx"
 	"github.com/linketic/linketic/internal/platform/logx"
 )
@@ -366,7 +367,7 @@ func isWriteMethod(method string) bool {
 }
 
 func normalizeOrigin(raw string) string {
-	return strings.TrimRight(strings.ToLower(strings.TrimSpace(raw)), "/")
+	return domainx.StripDefaultPort(raw)
 }
 
 func hasBearerAuth(r *http.Request) bool {

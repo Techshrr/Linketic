@@ -66,7 +66,7 @@ function resolveOgPreviewUrl(raw: string, siteOrigin: string): string | null {
   if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
     return trimmed;
   }
-  if (trimmed.startsWith("/")) {
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
     const base = siteOrigin.trim().replace(/\/+$/, "");
     if (base && (base.startsWith("https://") || base.startsWith("http://"))) {
       return `${base}${trimmed}`;
@@ -284,11 +284,15 @@ export function SeoSettingsPage() {
 
   const previewHost = useMemo(() => {
     const raw = webSiteOrigin;
-    if (!raw) return "www.linketic.com";
+    if (!raw) {
+      return typeof window !== "undefined" && window.location?.host
+        ? window.location.host
+        : "example.com";
+    }
     try {
       return new URL(raw).host || raw;
     } catch {
-      return raw.replace(/^https?:\/\//, "").split("/")[0] || "www.linketic.com";
+      return raw.replace(/^https?:\/\//, "").split("/")[0] || "example.com";
     }
   }, [webSiteOrigin]);
 
@@ -481,7 +485,7 @@ export function SeoSettingsPage() {
                   <div className="adm-serp-card" data-engine={serpEngine}>
                     <div className="adm-serp-url">
                       {serpEngine === "google"
-                        ? `${canonicalOrigin.trim() || "https://www.linketic.com"} › 首页`
+                        ? `${canonicalOrigin.trim() || webSiteOrigin || "https://example.com"} › 首页`
                         : `${previewHost}/`}
                     </div>
                     <div className="adm-serp-title">
@@ -597,9 +601,9 @@ export function SeoSettingsPage() {
                         <TextInput {...props} disabled={!canEdit} value={titleTemplate} onChange={(e) => setTitleTemplate(e.target.value)} placeholder="{title} · Linketic" />
                       )}
                     </Field>
-                    <Field label="规范主域（Canonical Origin）" help="例如 https://www.linketic.com，不含末尾斜杠。">
+                    <Field label="规范主域（Canonical Origin）" help="例如 https://www.example.com，不含末尾斜杠。">
                       {(props) => (
-                        <TextInput {...props} disabled={!canEdit} value={canonicalOrigin} onChange={(e) => setCanonicalOrigin(e.target.value)} placeholder="https://www.linketic.com" />
+                        <TextInput {...props} disabled={!canEdit} value={canonicalOrigin} onChange={(e) => setCanonicalOrigin(e.target.value)} placeholder="https://www.example.com" />
                       )}
                     </Field>
                   </div>
@@ -675,7 +679,7 @@ export function SeoSettingsPage() {
                           setOgImageUrl(e.target.value);
                           setPreviewImgFailed(false);
                         }}
-                        placeholder="https://www.linketic.com/og-card.png"
+                        placeholder="https://www.example.com/og-card.png"
                       />
                     )}
                   </Field>
@@ -1622,15 +1626,15 @@ export function DomainsSettingsPage() {
                   <dl className="adm-kv-list">
                     <div className="adm-kv-row">
                       <dt className="text-[var(--muted)]">默认短链主机（<code className="lk-mono">SHORT_HOST</code>）</dt>
-                      <dd className="lk-mono font-medium text-[var(--fg)]">{shortHost || "go.linketic.com"}</dd>
+                      <dd className="lk-mono font-medium text-[var(--fg)]">{shortHost || "未配置"}</dd>
                     </div>
                     <div className="adm-kv-row">
                       <dt className="text-[var(--muted)]">默认文件主机（<code className="lk-mono">FILE_HOST</code>）</dt>
-                      <dd className="lk-mono font-medium text-[var(--fg)]">{fileHost || "dl.linketic.com"}</dd>
+                      <dd className="lk-mono font-medium text-[var(--fg)]">{fileHost || "未配置"}</dd>
                     </div>
                     <div className="adm-kv-row">
                       <dt className="text-[var(--muted)]">SaaS CNAME 目标（<code className="lk-mono">SAAS_TARGET</code>）</dt>
-                      <dd className="lk-mono font-medium text-[var(--fg)]">{saasTarget || "edge.linketic.com"}</dd>
+                      <dd className="lk-mono font-medium text-[var(--fg)]">{saasTarget || "未配置"}</dd>
                     </div>
                   </dl>
                 </div>
@@ -1692,11 +1696,11 @@ export function DomainsSettingsPage() {
                   <dl className="adm-kv-list">
                     <div className="adm-kv-row">
                       <dt className="text-[var(--muted)]">Caddy Ask 允许来源 CIDR（<code className="lk-mono">CADDY_ASK_ALLOWED_CIDRS</code>）</dt>
-                      <dd className="lk-mono font-medium text-[var(--fg)]">{caddyCidrs || "127.0.0.1/32"}</dd>
+                      <dd className="lk-mono font-medium text-[var(--fg)]">{caddyCidrs || "未配置"}</dd>
                     </div>
                   </dl>
                   <Field label={`平台保留根域清单（${reservedCount} 项）`} help="每行一个或用逗号分隔（当前仅存档/未接入运行期，实际保留域由启动时环境变量派生）。">
-                    {(props) => <TextArea {...props} rows={3} disabled={!canEdit} value={reservedRootsText} onChange={(e) => setReservedRootsText(e.target.value)} placeholder="linketic.com&#10;example.com" />}
+                    {(props) => <TextArea {...props} rows={3} disabled={!canEdit} value={reservedRootsText} onChange={(e) => setReservedRootsText(e.target.value)} placeholder="example.com&#10;example.org" />}
                   </Field>
                 </div>
               </section>
@@ -2038,7 +2042,7 @@ export function SecuritySettingsPage() {
                   <dl className="adm-kv-list">
                     <div className="adm-kv-row">
                       <dt className="text-[var(--muted)]">受信任反向代理 CIDR（<code className="lk-mono">TRUSTED_PROXY_CIDRS</code>）</dt>
-                      <dd className="lk-mono font-medium text-[var(--fg)]">{trustedProxyCidrs || "127.0.0.1/32,10.0.0.0/8"}</dd>
+                      <dd className="lk-mono font-medium text-[var(--fg)]">{trustedProxyCidrs || "未配置"}</dd>
                     </div>
                   </dl>
                 </div>

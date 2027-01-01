@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/linketic/linketic/internal/platform/config"
+	"github.com/linketic/linketic/internal/platform/domainx"
 )
 
 const defaultWebRiskEndpoint = "https://webrisk.googleapis.com/v1/uris:search"
@@ -43,7 +44,7 @@ func NewWebRiskScanner(cfg WebRiskConfig) (*WebRiskScanner, error) {
 	}
 	hc := cfg.HTTPClient
 	if hc == nil {
-		hc = &http.Client{Timeout: 8 * time.Second}
+		hc = domainx.NewSSRFSafeHTTPClient(nil, 8*time.Second, nil)
 	}
 	return &WebRiskScanner{
 		apiKey:     key,

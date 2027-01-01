@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/linketic/linketic/internal/platform/domainx"
 )
 
 func cleanStringSlice(in []string) []string {
@@ -246,6 +248,11 @@ func (s *Service) SaveDomains(ctx context.Context, v DomainsValue, cfToken *stri
 	v.SaaSTarget = strings.TrimSpace(v.SaaSTarget)
 	v.CloudflareZoneID = strings.TrimSpace(v.CloudflareZoneID)
 	v.CloudflareAPIBaseURL = strings.TrimSpace(v.CloudflareAPIBaseURL)
+	if v.CloudflareAPIBaseURL != "" && !s.Config.IsDevOrTest() {
+		if _, err := domainx.ValidateExternalURL(ctx, v.CloudflareAPIBaseURL, false, "Cloudflare API 地址"); err != nil {
+			return 0, time.Time{}, err
+		}
+	}
 	v.CaddyAskAllowedCIDRs = strings.TrimSpace(v.CaddyAskAllowedCIDRs)
 	v.ReservedRootDomains = cleanStringSlice(v.ReservedRootDomains)
 	return s.saveRow(ctx, KeyDomains, v, curSec, actorID)
@@ -360,8 +367,18 @@ func (s *Service) SaveSecurity(ctx context.Context, v SecurityValue, webRiskKey,
 		curSec.FilescanHTTPToken = strings.TrimSpace(*scanToken)
 	}
 	v.WebRiskEndpointURL = strings.TrimSpace(v.WebRiskEndpointURL)
+	if v.WebRiskEndpointURL != "" && !s.Config.IsDevOrTest() {
+		if _, err := domainx.ValidateExternalURL(ctx, v.WebRiskEndpointURL, false, "Web Risk 端点地址"); err != nil {
+			return 0, time.Time{}, err
+		}
+	}
 	v.ClamAVAddr = strings.TrimSpace(v.ClamAVAddr)
 	v.FilescanHTTPURL = strings.TrimSpace(v.FilescanHTTPURL)
+	if v.FilescanHTTPURL != "" && !s.Config.IsDevOrTest() {
+		if _, err := domainx.ValidateExternalURL(ctx, v.FilescanHTTPURL, false, "文件扫描服务地址"); err != nil {
+			return 0, time.Time{}, err
+		}
+	}
 	v.TrustedProxyCIDRs = strings.TrimSpace(v.TrustedProxyCIDRs)
 	v.BlockedDomains = cleanStringSlice(v.BlockedDomains)
 	v.BlockedKeywords = cleanStringSlice(v.BlockedKeywords)

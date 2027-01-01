@@ -2,10 +2,17 @@ import { useMemo } from "react";
 import QRCode from "qrcode";
 import { cn } from "../utils/cn";
 
-const FALLBACK_VALUE = "https://www.linketic.com";
+const SSR_FALLBACK_VALUE = "https://example.com";
+
+function resolveFallbackValue(): string {
+  if (typeof window !== "undefined" && window.location?.origin && window.location.origin !== "null") {
+    return window.location.origin;
+  }
+  return SSR_FALLBACK_VALUE;
+}
 
 export interface QrCodeSvgProps {
-  /** 待编码内容（空值或异常时安全兜底为 https://www.linketic.com） */
+  /** 待编码内容（空值或异常时优先回落当前站点 origin，SSR 环境兜底为 https://example.com） */
   value: string;
   /** 输出 SVG 逻辑像素边长（默认 120） */
   size?: number;
@@ -31,7 +38,8 @@ export function QrCodeSvg({
 }: QrCodeSvgProps) {
   const { pathData, viewBoxSize, resolvedValue } = useMemo(() => {
     const trimmed = typeof value === "string" ? value.trim() : "";
-    const target = trimmed || FALLBACK_VALUE;
+    const fallbackValue = resolveFallbackValue();
+    const target = trimmed || fallbackValue;
     const margin = Math.max(0, Math.floor(quietZone));
 
     let qr: QRCode.QRCode;
@@ -39,8 +47,8 @@ export function QrCodeSvg({
     try {
       qr = QRCode.create(target, { errorCorrectionLevel: "M" });
     } catch {
-      finalValue = FALLBACK_VALUE;
-      qr = QRCode.create(FALLBACK_VALUE, { errorCorrectionLevel: "M" });
+      finalValue = fallbackValue;
+      qr = QRCode.create(fallbackValue, { errorCorrectionLevel: "M" });
     }
 
     const moduleCount = qr.modules.size;

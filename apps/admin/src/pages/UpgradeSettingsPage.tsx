@@ -16,6 +16,7 @@ import {
   TextInput,
   toast,
   useFeedback,
+  writeClipboard,
 } from "@linketic/ui";
 import { MetaNote } from "../components/MetaNote";
 import { SettingsLayout } from "../components/SettingsNav";
@@ -329,6 +330,14 @@ export function UpgradeSettingsPage() {
   const canEdit = role === "super_admin";
 
   const [tab, setTab] = useState<"online" | "upload">("online");
+  const [pendingUpgradePayload, setPendingUpgradePayload] = useState<{
+    source: "online" | "upload";
+    to_version: string;
+    package_id?: string;
+    package_sha256?: string;
+    to_schema?: number;
+    dry_run: false;
+  } | null>(null);
 
   // 升级源配置
   const [sourceMode, setSourceMode] = useState<UpgradeSourceMode>("github_public");
@@ -426,6 +435,37 @@ export function UpgradeSettingsPage() {
   const handleSaveConfig = async (e: FormEvent) => {
     e.preventDefault();
     if (!canEdit) return;
+    const parsedKeepBackups = Number(keepBackups);
+    if (!Number.isInteger(parsedKeepBackups) || parsedKeepBackups < 1 || parsedKeepBackups > 20) {
+      setFeedback({ tone: "danger", text: "保留备份份数须为 1–20 之间的整数。" });
+      return;
+    }
+    if (sourceMode === "github_public" || sourceMode === "github_private") {
+      const cleanedRepo = (githubRepo.trim() || defaultGithubRepo).trim();
+      if (
+        !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(cleanedRepo) ||
+        cleanedRepo.includes("..")
+      ) {
+        setFeedback({
+          tone: "danger",
+          text: "GitHub 仓库地址格式无效，请填写 owner/repo（例如 org/repo）。",
+        });
+        return;
+      }
+    }
+    if (sourceMode === "custom_feed") {
+      const cleanedFeed = feedUrl.trim();
+      try {
+        const parsedUrl = new URL(cleanedFeed);
+        if (parsedUrl.protocol !== "https:") {
+          setFeedback({ tone: "danger", text: "自定义升级源 Feed URL 必须使用 https:// 协议。" });
+          return;
+        }
+      } catch {
+        setFeedback({ tone: "danger", text: "请输入合法的自定义升级源 Feed URL（需以 https:// 开头）。" });
+        return;
+      }
+    }
     setSavingConfig(true);
     setFeedback(null);
     try {
@@ -433,7 +473,7 @@ export function UpgradeSettingsPage() {
         source_mode: sourceMode,
         channel,
         auto_check: sourceMode === "offline" ? false : autoCheck,
-        keep_backups: Number(keepBackups) || 3,
+        keep_backups: parsedKeepBackups,
         allow_prerelease: allowPrerelease,
       };
       if (sourceMode === "github_public" || sourceMode === "github_private") {
@@ -621,6 +661,7 @@ export function UpgradeSettingsPage() {
         body: JSON.stringify(payload),
       });
       setTrackedRunId(res.run_id);
+      setPendingUpgradePayload(null);
       setFeedback({
         tone: "info",
         text: res.dry_run
@@ -629,6 +670,7 @@ export function UpgradeSettingsPage() {
       });
       await overviewQuery.refetch();
     } catch (err) {
+      setPendingUpgradePayload(null);
       setFeedback({ tone: "danger", text: formatApiErrorText(err, "启动升级任务失败。") });
     } finally {
       setExecuting(false);
@@ -731,33 +773,22 @@ export function UpgradeSettingsPage() {
 
   const handleCopyDockerCommand = async () => {
     if (!dockerCommandsView.ready || !currentDockerCmd) return;
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(currentDockerCmd);
-      } else {
-        const ta = document.createElement("textarea");
-        ta.value = currentDockerCmd;
-        ta.style.position = "fixed";
-        ta.style.opacity = "0";
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand("copy");
-        document.body.removeChild(ta);
-      }
-      setCopiedDockerTab(dockerTab);
-      toast.show({
-        tone: "ok",
-        title: "升级命令已复制",
-        message: "请在对应终端中核对部署路径后执行。",
-      });
-      window.setTimeout(() => setCopiedDockerTab((prev) => (prev === dockerTab ? null : prev)), 2000);
-    } catch {
+    const ok = await writeClipboard(currentDockerCmd);
+    if (!ok) {
       toast.show({
         tone: "danger",
         title: "复制失败",
         message: "请手动选中命令文本复制。",
       });
+      return;
     }
+    setCopiedDockerTab(dockerTab);
+    toast.show({
+      tone: "ok",
+      title: "升级命令已复制",
+      message: "请在对应终端中核对部署路径后执行。",
+    });
+    window.setTimeout(() => setCopiedDockerTab((prev) => (prev === dockerTab ? null : prev)), 2000);
   };
 
   return (
@@ -1432,7 +1463,7 @@ export function UpgradeSettingsPage() {
                             loadingLabel="启动中…"
                             onClick={() => {
                               if (!checkResult?.latest?.version || !liveOnlineGate.allowed) return;
-                              void handleExecute({
+                              setPendingUpgradePayload({
                                 source: "online",
                                 to_version: checkResult.latest.version,
                                 dry_run: false,
@@ -1458,7 +1489,7 @@ export function UpgradeSettingsPage() {
                             </ul>
                             {isNativeSshOnly ? (
                               <div className="border-t border-[var(--line)] pt-2 text-[var(--fg)]">
-                                <div className="font-medium">站长 SSH 命令行升级提示：</div>
+                                <div className="font-medium">站长 SSH 命令行升级提示（默认 linux/amd64，arm64 主机请替换为 arm64）：</div>
                                 <code className="lk-mono mt-1 block break-all rounded bg-[var(--surface)] px-2.5 py-1.5 text-[11.5px]">
                                   {`sudo /opt/linketic/ops/linketicctl upgrade --package /opt/linketic-pkg/linketic-v${nativeSshTargetHint}-linux-amd64.tar.gz --checksum-file /opt/linketic-pkg/SHA256SUMS --expected-version ${nativeSshTargetHint} --expected-arch linux/amd64`}
                                 </code>
@@ -1646,7 +1677,7 @@ export function UpgradeSettingsPage() {
                               loadingLabel="启动中…"
                               onClick={() => {
                                 if (!liveUploadGate.allowed) return;
-                                void handleExecute({
+                                setPendingUpgradePayload({
                                   source: "upload",
                                   package_id: uploadedPkg.package_id,
                                   package_sha256: uploadedPkg.sha256,
@@ -1663,9 +1694,14 @@ export function UpgradeSettingsPage() {
                             <div className="space-y-2 rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] p-3 text-xs text-[var(--muted)]">
                               <div>真实升级暂不可执行：{liveUploadGate.missingReasons.join("；")}。</div>
                               {isNativeSshOnly ? (
-                                <code className="lk-mono block break-all rounded bg-[var(--surface)] px-2.5 py-1.5 text-[11.5px] text-[var(--fg)]">
-                                  {`sudo /opt/linketic/ops/linketicctl upgrade --package /opt/linketic-pkg/linketic-v${uploadedPkg.version}-linux-amd64.tar.gz --checksum-file /opt/linketic-pkg/SHA256SUMS --expected-version ${uploadedPkg.version} --expected-arch linux/amd64`}
-                                </code>
+                                <div className="space-y-1">
+                                  <div className="text-[11px] text-[var(--muted)]">
+                                    以下命令默认 linux/amd64，若服务器为 arm64 请将文件名与 --expected-arch 替换为 arm64。
+                                  </div>
+                                  <code className="lk-mono block break-all rounded bg-[var(--surface)] px-2.5 py-1.5 text-[11.5px] text-[var(--fg)]">
+                                    {`sudo /opt/linketic/ops/linketicctl upgrade --package /opt/linketic-pkg/linketic-v${uploadedPkg.version}-linux-amd64.tar.gz --checksum-file /opt/linketic-pkg/SHA256SUMS --expected-version ${uploadedPkg.version} --expected-arch linux/amd64`}
+                                  </code>
+                                </div>
                               ) : null}
                             </div>
                           ) : null}
@@ -1827,9 +1863,31 @@ export function UpgradeSettingsPage() {
       )}
 
       <ConfirmDialog
+        open={Boolean(pendingUpgradePayload)}
+        onOpenChange={(open) => {
+          if (!open && !executing) setPendingUpgradePayload(null);
+        }}
+        title="确认执行真实系统升级"
+        targetName={pendingUpgradePayload ? `${data?.version ?? "当前版本"} → ${pendingUpgradePayload.to_version}` : undefined}
+        description={
+          pendingUpgradePayload?.source === "upload"
+            ? `即将使用已校验的离线升级包原子切换线上程序与数据库迁移（SHA-256：${pendingUpgradePayload.package_sha256 || "未提供"}；目标 Schema：${pendingUpgradePayload.to_schema ?? "未提供"}）。切换期间会有短暂重启窗口，请确认已完成备份并通知相关人员。`
+            : "即将由升级助手下载/校验目标版本包并原子切换线上程序与数据库迁移，切换期间会有短暂重启窗口。请确认已完成备份并通知相关人员。"
+        }
+        reversible={true}
+        confirmLabel="确认开始真实升级"
+        tone="danger"
+        pending={executing}
+        onConfirm={() => {
+          if (!pendingUpgradePayload) return;
+          void handleExecute(pendingUpgradePayload);
+        }}
+      />
+
+      <ConfirmDialog
         open={Boolean(rollbackTarget)}
         onOpenChange={(open) => {
-          if (!open) setRollbackTarget(null);
+          if (!open && !rollingBack) setRollbackTarget(null);
         }}
         title="确认回滚系统版本"
         targetName={rollbackTarget ? `${rollbackTarget.to_version} 回退至 ${rollbackTarget.from_version}` : undefined}

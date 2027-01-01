@@ -15,25 +15,50 @@ x-logging: &default-logging
 x-app-env: &app-env
   LINKETIC_DEPLOY_MODE: docker
   TZ: UTC
+  APP_ENV: "${APP_ENV:-production}"
+  REGION: "${REGION:-global}"
+  BRAND_NAME: "${BRAND_NAME:-Linketic}"
+  COOKIE_SECURE: "${COOKIE_SECURE:-true}"
+  TRUSTED_PROXY_CIDRS: "${TRUSTED_PROXY_CIDRS:-127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}"
+  CADDY_ASK_ALLOWED_CIDRS: "${CADDY_ASK_ALLOWED_CIDRS:-127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}"
+  PRIVACY_EXPORT_TTL_HOURS: "${PRIVACY_EXPORT_TTL_HOURS:-24}"
+  PRIVACY_EXPORT_COOLDOWN_HOURS: "${PRIVACY_EXPORT_COOLDOWN_HOURS:-24}"
+  PRIVACY_EXPORT_MAX_BYTES: "${PRIVACY_EXPORT_MAX_BYTES:-104857600}"
+  ALLOW_REAL_EMAIL: "${ALLOW_REAL_EMAIL:-false}"
+  ALLOW_EXTERNAL_PUBLISH: "${ALLOW_EXTERNAL_PUBLISH:-false}"
+  ALLOW_PAID_CHECKOUT: "${ALLOW_PAID_CHECKOUT:-false}"
+  UPGRADE_ALLOW_LIVE_EXEC: "${UPGRADE_ALLOW_LIVE_EXEC:-false}"
+  MAIL_MODE: "${MAIL_MODE:-smtp}"
+  AUTH_MODE: "${AUTH_MODE:-live}"
+  THREAT_MODE: "${THREAT_MODE:-webrisk}"
+  FILESCAN_MODE: "${FILESCAN_MODE:-clamav}"
+  BILLING_MODE: "${BILLING_MODE:-stripe}"
+  DOMAIN_MODE: "${DOMAIN_MODE:-caddy}"
   CORE_API_ADDR: "0.0.0.0:18080"
   EDGE_ROUTER_ADDR: "0.0.0.0:18081"
   STAFF_API_ADDR: "0.0.0.0:18082"
   WORKER_HEALTH_ADDR: "0.0.0.0:18083"
   ANALYTICS_WORKER_HEALTH_ADDR: "0.0.0.0:18084"
 
-x-app-common: &app-common
+x-app-meta: &app-meta
   image: ${LINKETIC_IMAGE:-linketic/linketic:__VERSION__}
   restart: unless-stopped
   logging: *default-logging
+  networks:
+    - linketic-internal
+  security_opt:
+    - no-new-privileges:true
+
+x-app-common: &app-common
+  <<: *app-meta
+  # 权衡说明：Go 服务当前仍会通过 env_file 读取 CLICKHOUSE_PASSWORD / MINIO_ROOT_PASSWORD（S3 回退）/
+  # POSTGRES_MIGRATE_DSN 及各类可选第三方集成键（邮件/OAuth/支付/风控），故后端服务组保留 env_file；
+  # 面向公网的 gateway 服务不继承 x-app-common，严格保持零 env_file、零后端密钥隔离。
   env_file:
     - path: ${ENV_FILE:-.env}
       required: false
   environment:
     <<: *app-env
-  networks:
-    - linketic-internal
-  security_opt:
-    - no-new-privileges:true
 
 services:
   postgres:
@@ -247,17 +272,32 @@ services:
       start_period: 15s
 
   gateway:
-    <<: *app-common
+    # 最小权限：仅继承基础镜像/网络/日志元数据，不挂载 env_file，绝不注入数据库、缓存、存储或加密密钥
+    <<: *app-meta
     command: ["gateway"]
     environment:
       LINKETIC_DEPLOY_MODE: docker
       TZ: UTC
+      GATEWAY_MODE: "${GATEWAY_MODE:-internal}"
       GATEWAY_INTERNAL_HTTP_PORT: "8080"
       GATEWAY_INTERNAL_HTTPS_PORT: "8443"
       CORE_API_UPSTREAM: "core-api:18080"
       STAFF_API_UPSTREAM: "core-api:18082"
       EDGE_ROUTER_UPSTREAM: "edge-router:18081"
       S3_UPSTREAM: "minio:9000"
+      BRAND_NAME: "${BRAND_NAME:-Linketic}"
+      WEB_ORIGIN: ${WEB_ORIGIN:-}
+      APP_ORIGIN: ${APP_ORIGIN:-}
+      STAFF_ORIGIN: ${STAFF_ORIGIN:-}
+      SHORT_HOST: ${SHORT_HOST:-}
+      FILE_HOST: ${FILE_HOST:-}
+      SAAS_TARGET: ${SAAS_TARGET:-}
+      API_ORIGIN: ${API_ORIGIN:-}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-}
+      S3_PUBLIC_HOST: ${S3_PUBLIC_HOST:-}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+      LINKETIC_ALLOW_TEST_HOSTS: ${LINKETIC_ALLOW_TEST_HOSTS:-0}
     depends_on:
       core-api:
         condition: service_healthy

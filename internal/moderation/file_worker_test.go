@@ -110,6 +110,7 @@ func TestP0_06_FileWorkerFullStreamAndRetryOnReadError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	clamScanner.Dialer = &net.Dialer{Timeout: 5 * time.Second}
 
 	ctx := context.Background()
 	uID, wsID, upID, fID := id.NewV7(), id.NewV7(), id.NewV7(), id.NewV7()

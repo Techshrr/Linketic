@@ -51,14 +51,14 @@ type publishedLegalMeta struct {
 }
 
 func (s *Service) seoCanonicalOrigin(v settings.SEOValue) string {
-	origin := strings.TrimRight(strings.TrimSpace(v.CanonicalOrigin), "/")
-	if origin == "" {
-		origin = strings.TrimRight(strings.TrimSpace(s.Config.WebOrigin), "/")
+	cur := strings.TrimRight(strings.TrimSpace(s.Config.WebOrigin), "/")
+	saved := strings.TrimRight(strings.TrimSpace(v.CanonicalOrigin), "/")
+	if saved == "" || !v.CanonicalOriginCustom {
+		if cur != "" {
+			return cur
+		}
 	}
-	if origin == "" {
-		origin = "https://www.linketic.com"
-	}
-	return origin
+	return saved
 }
 
 func (s *Service) publishedLegalPages(ctx context.Context) []publishedLegalMeta {
@@ -103,7 +103,12 @@ func (s *Service) BuildRobotsTXT(ctx context.Context) string {
 	policy, _ := settings.NormalizeAICrawlerPolicy(v.AICrawlerPolicy, v.AllowAICrawlers)
 
 	var b strings.Builder
-	b.WriteString("# Linketic robots.txt (dynamic)\n")
+	brand := nonEmptyStr(s.Config.BrandName, "Linketic")
+	if s.Settings != nil {
+		g, _, _, _ := s.Settings.LoadGeneral(ctx)
+		brand = nonEmptyStr(g.BrandName, brand)
+	}
+	b.WriteString("# " + brand + " robots.txt (dynamic)\n")
 	if !v.AllowIndexing {
 		b.WriteString("User-agent: *\n")
 		b.WriteString("Disallow: /\n\n")
@@ -612,8 +617,7 @@ func InjectSEOAndMetaIntoHTML(htmlContent, pagePath, brandName string, v setting
 		ogDesc = nonEmptyStr(v.OGDescription, description)
 	}
 	ogImage := strings.TrimSpace(v.OGImageURL)
-	isDefaultOG := ogImage == "" || ogImage == "/og-card.png" || ogImage == origin+"/og-card.png"
-	if isDefaultOG && ba.OGImageURL != "" {
+	if settings.IsDefaultOGImage(ogImage, origin) && ba.OGImageURL != "" {
 		ogImage = ba.OGImageURL
 	}
 	twitterCard := v.TwitterCard

@@ -44,8 +44,16 @@ function blockStaffPrefixPlugin() {
   };
 }
 
+const isDevOrPreview =
+  process.argv.some((arg) => arg === "dev" || arg === "preview") ||
+  process.env.NODE_ENV === "development";
+// 生产静态构建默认使用规范构建占位 https://www.linketic.com（部署到其他域名时由 render-site 替换，严禁固化 127.0.0.1:4321）
+const defaultSiteOrigin = isDevOrPreview
+  ? "http://127.0.0.1:4321"
+  : "https://www.linketic.com";
+
 export default defineConfig({
-  site: process.env.PUBLIC_SITE_ORIGIN || "http://127.0.0.1:4321",
+  site: process.env.PUBLIC_SITE_ORIGIN || defaultSiteOrigin,
   output: "static",
   trailingSlash: "ignore",
   build: {

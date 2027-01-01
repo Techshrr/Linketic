@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"html"
 	"net/http"
 	"regexp"
 	"strings"
@@ -94,54 +95,128 @@ var (
 	svgUseHrefRe         = regexp.MustCompile(`(?is)<\s*use\b[^>]+(?:xlink:)?href\s*=\s*["']?([^"'\s>]+)`)
 )
 
-// SanitizeAndValidateSVG 强制校验并拒绝危险 SVG 元素、事件属性、脚本伪协议及外部资源引用。
-func SanitizeAndValidateSVG(raw []byte) ([]byte, error) {
-	trimmed := bytes.TrimSpace(bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF}))
-	if len(trimmed) == 0 {
-		return nil, errors.New("SVG 内容为空")
+func decodeSVGEntities(raw string) string {
+	cur := raw
+	for i := 0; i < 16; i++ {
+		next := html.UnescapeString(cur)
+		if next == cur {
+			break
+		}
+		cur = next
 	}
-	lower := strings.ToLower(string(trimmed))
-	if !strings.Contains(lower, "<svg") {
-		return nil, errors.New("文件不是有效的 SVG 文档")
-	}
+	return cur
+}
+
+var (
+	svgCDATAMarkerRe = regexp.MustCompile(`(?is)<!\[cdata\[|\]\]>`)
+	svgCSSHexEscape  = regexp.MustCompile(`\\([0-9a-fA-F]{1,6})[ \t\r\n\f]?`)
+	svgControlRe     = regexp.MustCompile(`[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]+`)
+	svgStyleBlockRe  = regexp.MustCompile(`(?is)<\s*style\b[^>]*>(.*?)(?:</\s*style\s*>|$)`)
+)
+
+func decodeCSSHexEscapes(s string) string {
+	return svgCSSHexEscape.ReplaceAllStringFunc(s, func(tok string) string {
+		hexStr := strings.TrimSpace(strings.TrimPrefix(tok, `\`))
+		var r rune
+		for i := 0; i < len(hexStr); i++ {
+			c := hexStr[i]
+			var v rune
+			switch {
+			case c >= '0' && c <= '9':
+				v = rune(c - '0')
+			case c >= 'a' && c <= 'f':
+				v = rune(c-'a') + 10
+			case c >= 'A' && c <= 'F':
+				v = rune(c-'A') + 10
+			default:
+				return tok
+			}
+			r = (r << 4) | v
+		}
+		if r == 0 || r > 0x10ffff {
+			return ""
+		}
+		return string(r)
+	})
+}
+
+func normalizeSVGForRiskCheck(src string) string {
+	cleaned := svgControlRe.ReplaceAllString(src, "")
+	cleaned = svgCDATAMarkerRe.ReplaceAllString(cleaned, "")
+	cleaned = decodeCSSHexEscapes(cleaned)
+	return strings.ToLower(cleaned)
+}
+
+func checkSVGRisk(lower string) error {
 	if strings.Contains(lower, "<!entity") || strings.Contains(lower, "<!doctype") {
-		return nil, errors.New("SVG 不允许包含 DOCTYPE 或 ENTITY 声明")
+		return errors.New("SVG 不允许包含 DOCTYPE 或 ENTITY 声明")
 	}
 	if svgDangerousTagRe.MatchString(lower) {
-		return nil, errors.New("SVG 含被禁止的脚本或嵌入标签")
+		return errors.New("SVG 含被禁止的脚本或嵌入标签")
 	}
 	if svgEventAttrRe.MatchString(lower) {
-		return nil, errors.New("SVG 含被禁止的事件处理属性")
+		return errors.New("SVG 含被禁止的事件处理属性")
 	}
 	if svgDangerousSchemeRe.MatchString(lower) {
-		return nil, errors.New("SVG 含被禁止的脚本伪协议")
+		return errors.New("SVG 含被禁止的脚本伪协议")
 	}
 	if svgDataSVGRe.MatchString(lower) {
-		return nil, errors.New("SVG 不允许嵌套 data:image/svg+xml 资源")
+		return errors.New("SVG 不允许嵌套 data:image/svg+xml 资源")
 	}
 	if svgAnimateHrefRe.MatchString(lower) {
-		return nil, errors.New("SVG 不允许通过 <animate>/<set> 修改 href 属性")
+		return errors.New("SVG 不允许通过 <animate>/<set> 修改 href 属性")
 	}
 	if svgExternalRefRe.MatchString(lower) || svgExternalURLFuncRe.MatchString(lower) {
-		return nil, errors.New("SVG 不允许引用外部资源链接")
+		return errors.New("SVG 不允许引用外部资源链接")
 	}
-	for _, sm := range svgStyleTagRe.FindAllStringSubmatch(lower, -1) {
+	// 拦截 CSS 属性值中被空白拆分或混淆的 url()/import（如 u\72l(...)、url (http://...)）
+	for _, sm := range svgStyleBlockRe.FindAllStringSubmatch(lower, -1) {
 		if len(sm) < 2 {
 			continue
 		}
 		css := sm[1]
-		if svgStyleImportRe.MatchString(css) {
-			return nil, errors.New("SVG <style> 不允许包含 @import 指令")
+		cssNoComments := regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(css, "")
+		if svgStyleImportRe.MatchString(cssNoComments) {
+			return errors.New("SVG <style> 不允许包含 @import 指令")
 		}
-		for _, um := range svgStyleURLFuncRe.FindAllStringSubmatch(css, -1) {
+		for _, um := range svgStyleURLFuncRe.FindAllStringSubmatch(cssNoComments, -1) {
 			if len(um) >= 2 && !strings.HasPrefix(strings.TrimSpace(um[1]), "#") {
-				return nil, errors.New("SVG <style> 的 url() 仅允许同文档锚点 #id")
+				return errors.New("SVG <style> 的 url() 仅允许同文档锚点 #id")
 			}
 		}
 	}
 	for _, m := range svgUseHrefRe.FindAllStringSubmatch(lower, -1) {
 		if len(m) >= 2 && !strings.HasPrefix(strings.TrimSpace(m[1]), "#") {
-			return nil, errors.New("SVG <use> 仅允许引用同文档锚点 #id")
+			return errors.New("SVG <use> 仅允许引用同文档锚点 #id")
+		}
+	}
+	return nil
+}
+
+// SanitizeAndValidateSVG 强制校验并拒绝危险 SVG 元素、事件属性、脚本伪协议及外部资源引用（覆盖多层实体编码、CSS 十六进制转义、CDATA 与控制字符绕过）。
+func SanitizeAndValidateSVG(raw []byte) ([]byte, error) {
+	trimmed := bytes.TrimSpace(bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF}))
+	if len(trimmed) == 0 {
+		return nil, errors.New("SVG 内容为空")
+	}
+	src := string(trimmed)
+	lower := strings.ToLower(src)
+	if !strings.Contains(lower, "<svg") {
+		return nil, errors.New("文件不是有效的 SVG 文档")
+	}
+	if err := checkSVGRisk(lower); err != nil {
+		return nil, err
+	}
+	decoded := decodeSVGEntities(src)
+	normalized := normalizeSVGForRiskCheck(decoded)
+	if err := checkSVGRisk(normalized); err != nil {
+		return nil, err
+	}
+	// 再做一次去注释/控制字符并解码 HTML 实体后的二次检查（防 <!CDATA[&#x...;]]> 与交叉嵌套）
+	twice := strings.ToLower(decodeSVGEntities(normalized))
+	if twice != normalized {
+		if err := checkSVGRisk(twice); err != nil {
+			return nil, err
 		}
 	}
 	return trimmed, nil
@@ -404,12 +479,31 @@ func (s *Service) BuildBrandAssetsPublic(ctx context.Context) BrandAssetsPublic 
 	return pub
 }
 
+// IsDefaultOGImage 判断 OG 图片地址是否为空、相对路径 /og-card.png 或当前（或显式传入的历史）WebOrigin+"/og-card.png"。
+// 不再将任意第三方 CDN 主机上的 /og-card.png 误判为默认占位图。
+func IsDefaultOGImage(configuredOG, webOrigin string, legacyOrigins ...string) bool {
+	trimmed := strings.TrimSpace(configuredOG)
+	if trimmed == "" || trimmed == "/og-card.png" {
+		return true
+	}
+	trimmedNorm := strings.TrimRight(trimmed, "/")
+	origin := strings.TrimRight(strings.TrimSpace(webOrigin), "/")
+	if origin != "" && strings.EqualFold(trimmedNorm, origin+"/og-card.png") {
+		return true
+	}
+	for _, lo := range legacyOrigins {
+		l := strings.TrimRight(strings.TrimSpace(lo), "/")
+		if l != "" && strings.EqualFold(trimmedNorm, l+"/og-card.png") {
+			return true
+		}
+	}
+	return false
+}
+
 // ResolveEffectiveOGImage 在未手填自定义 og_image_url（或仍是默认 /og-card.png）时优先返回已上传 og_image 资产。
 func (s *Service) ResolveEffectiveOGImage(ctx context.Context, configuredOG string, pub BrandAssetsPublic) string {
 	trimmed := strings.TrimSpace(configuredOG)
-	origin := strings.TrimRight(strings.TrimSpace(s.Config.WebOrigin), "/")
-	isDefault := trimmed == "" || trimmed == "/og-card.png" || (origin != "" && trimmed == origin+"/og-card.png")
-	if isDefault && pub.OGImageURL != "" {
+	if IsDefaultOGImage(trimmed, s.Config.WebOrigin) && pub.OGImageURL != "" {
 		return pub.OGImageURL
 	}
 	return trimmed

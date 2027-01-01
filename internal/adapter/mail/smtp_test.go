@@ -175,6 +175,7 @@ func TestSMTPSenderStartTLSAndAuthPlain(t *testing.T) {
 		StartTLS:  true,
 		Catalog:   cat,
 		TLSConfig: &tls.Config{RootCAs: clientPool, ServerName: "127.0.0.1"},
+		Dialer:    &net.Dialer{Timeout: 5 * time.Second},
 	})
 	if err != nil {
 		t.Fatalf("NewSMTPSender failed: %v", err)

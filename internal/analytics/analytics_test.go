@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -132,12 +133,19 @@ func TestProducerDropsWhenBufferFull(t *testing.T) {
 }
 
 func TestConsumerRetainsOnClickHouseFailure(t *testing.T) {
-	// 若本地 Redis 63799 可达则真实验证：CH 故障时消息保留未 ACK，恢复后 Reclaim 写入并 ACK
-	rdb := goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:63799", DB: 15})
+	// 优先读取 REDIS_URL（解析主机/端口），默认回退本地 127.0.0.1:63799 DB 15
+	redisOpts := &goredis.Options{Addr: "127.0.0.1:63799", DB: 15}
+	if rawURL := strings.TrimSpace(os.Getenv("REDIS_URL")); rawURL != "" {
+		if parsed, err := goredis.ParseURL(rawURL); err == nil {
+			parsed.DB = 15
+			redisOpts = parsed
+		}
+	}
+	rdb := goredis.NewClient(redisOpts)
 	ctx := context.Background()
 	if err := rdb.Ping(ctx).Err(); err != nil {
 		_ = rdb.Close()
-		t.Skip("跳过 Redis Streams 集成测试：本地 Redis 63799 不可达")
+		t.Skipf("跳过 Redis Streams 集成测试：Redis %s 不可达", redisOpts.Addr)
 	}
 	defer func() {
 		_ = rdb.FlushDB(ctx).Err()

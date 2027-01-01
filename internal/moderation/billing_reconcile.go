@@ -100,6 +100,8 @@ func (r *BillingReconciler) reconcileSubscriptions(ctx context.Context, now time
 		WHERE s.status IN ('active', 'trialing', 'past_due')
 		  AND s.period_end > $1
 		  AND s.period_end <= $1 + interval '7 days 1 hour'
+		ORDER BY s.period_end ASC, s.id ASC
+		LIMIT 500
 	`, now)
 	if err != nil {
 		return 0, err
@@ -174,9 +176,13 @@ func (r *BillingReconciler) activateStartedEntitlements(ctx context.Context, now
 	rows, err := r.Pool.Query(ctx, `
 		SELECT DISTINCT e.workspace_id
 		FROM entitlements e
+		JOIN workspaces w ON w.id = e.workspace_id
 		WHERE COALESCE(e.benefits->>'status', '') NOT IN ('expired', 'refunded')
 		  AND e.starts_at <= $1
 		  AND (e.ends_at IS NULL OR e.ends_at > $1)
+		  AND COALESCE(e.benefits->>'plan_id', '') <> ''
+		  AND w.plan_id::text <> (e.benefits->>'plan_id')
+		LIMIT 500
 	`, now)
 	if err != nil {
 		return err
@@ -238,6 +244,8 @@ func (r *BillingReconciler) reconcilePrepaidReminders(ctx context.Context, now t
 		        AND e2.starts_at <= e.ends_at
 		        AND (e2.ends_at IS NULL OR e2.ends_at > e.ends_at)
 		  )
+		ORDER BY e.ends_at ASC, e.id ASC
+		LIMIT 500
 	`, now)
 	if err != nil {
 		return 0, err
@@ -294,6 +302,7 @@ func (r *BillingReconciler) reclaimExpiredEntitlements(ctx context.Context, now 
 		  AND e.ends_at <= $1
 		  AND COALESCE(e.benefits->>'status', '') NOT IN ('expired', 'refunded')
 		ORDER BY e.ends_at ASC, e.id ASC
+		LIMIT 500
 	`, now)
 	if err != nil {
 		return 0, err
