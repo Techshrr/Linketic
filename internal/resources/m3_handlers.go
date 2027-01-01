@@ -157,13 +157,17 @@ func (s *Service) HandleCreateTag(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	role, _, _, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
+	role, _, wsState, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
 	if role == "viewer" {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "只读成员无权创建标签。")
+		return
+	}
+	if wsState != "active" {
+		httpapi.WriteForbidden(w, r, "workspace_unavailable", "空间当前不可写入", "工作空间已暂停或关闭。")
 		return
 	}
 	var input CreateTagInput
@@ -206,13 +210,17 @@ func (s *Service) HandleDeleteTag(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	role, _, _, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
+	role, _, wsState, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
 	if role != "owner" && role != "admin" {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅所有者或管理员可删除标签。")
+		return
+	}
+	if wsState != "active" {
+		httpapi.WriteForbidden(w, r, "workspace_unavailable", "空间当前不可写入", "工作空间已暂停或关闭。")
 		return
 	}
 	_ = tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
@@ -281,13 +289,17 @@ func (s *Service) HandleCreateFolder(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	role, _, _, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
+	role, _, wsState, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
 	if role == "viewer" {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "只读成员无权创建文件夹。")
+		return
+	}
+	if wsState != "active" {
+		httpapi.WriteForbidden(w, r, "workspace_unavailable", "空间当前不可写入", "工作空间已暂停或关闭。")
 		return
 	}
 	var input CreateFolderInput
@@ -346,13 +358,17 @@ func (s *Service) HandleEditFolder(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	role, _, _, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
+	role, _, wsState, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
 	if role == "viewer" {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "只读成员无权调整文件夹。")
+		return
+	}
+	if wsState != "active" {
+		httpapi.WriteForbidden(w, r, "workspace_unavailable", "空间当前不可写入", "工作空间已暂停或关闭。")
 		return
 	}
 	var input EditFolderInput
@@ -434,13 +450,17 @@ func (s *Service) HandleDeleteFolder(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	role, _, _, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
+	role, _, wsState, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
 	if role == "viewer" {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "只读成员无权删除文件夹。")
+		return
+	}
+	if wsState != "active" {
+		httpapi.WriteForbidden(w, r, "workspace_unavailable", "空间当前不可写入", "工作空间已暂停或关闭。")
 		return
 	}
 	var childCount, resCount int
@@ -477,7 +497,7 @@ func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	role, _, _, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
+	role, _, wsState, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
@@ -486,8 +506,23 @@ func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "只读成员无权删除资源。")
 		return
 	}
+	if wsState != "active" {
+		httpapi.WriteForbidden(w, r, "workspace_unavailable", "空间当前不可写入", "工作空间已暂停或关闭。")
+		return
+	}
+	ifMatch := strings.TrimSpace(r.Header.Get("If-Match"))
+	if ifMatch == "" {
+		httpx.WriteProblem(w, r, http.StatusPreconditionRequired, "version_required", "缺少版本标识", "删除资源必须携带 If-Match 请求头，请刷新后重试。", nil)
+		return
+	}
+	expectedVer, err := parseETagVersion(ifMatch)
+	if err != nil {
+		httpapi.WriteBadRequest(w, r, "If-Match 请求头格式无效，示例：\"1\"。", nil)
+		return
+	}
 	errNotFound := errors.New("not_found")
 	errForbidden := errors.New("forbidden")
+	errVersionConflict := errors.New("version_conflict")
 	reqID := logx.RequestIDFromContext(r.Context())
 	if reqID == "" {
 		reqID = id.NewV7().String()
@@ -498,20 +533,26 @@ func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		var createdBy uuid.UUID
-		var policyVer int64
+		var curVer, policyVer int64
 		if err := pgtx.QueryRow(r.Context(), `
-			SELECT created_by, policy_version FROM resources
+			SELECT created_by, version, policy_version FROM resources
 			WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NULL
-		`, resID, wid).Scan(&createdBy, &policyVer); err != nil {
-			return errNotFound
+		`, resID, wid).Scan(&createdBy, &curVer, &policyVer); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errNotFound
+			}
+			return err
 		}
 		if role == "member" && createdBy != p.UserID {
 			return errForbidden
 		}
+		if curVer != expectedVer {
+			return errVersionConflict
+		}
 		newPolicyVer := policyVer + 1
 		if _, err := pgtx.Exec(r.Context(), `
 			UPDATE resources
-			SET state = 'deleted', deleted_at = now(), policy_version = $3, updated_at = now()
+			SET state = 'deleted', deleted_at = now(), version = version + 1, policy_version = $3, updated_at = now()
 			WHERE id = $1 AND workspace_id = $2
 		`, resID, wid, newPolicyVer); err != nil {
 			return err
@@ -532,11 +573,16 @@ func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if txErr != nil {
-		if errors.Is(txErr, errForbidden) {
+		switch {
+		case errors.Is(txErr, errForbidden):
 			httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "普通成员仅可删除自己创建的资源。")
-			return
+		case errors.Is(txErr, errVersionConflict):
+			httpx.WriteProblem(w, r, http.StatusPreconditionFailed, "version_conflict", "版本已过期", "该资源已被更新，请刷新后重试。", nil)
+		case errors.Is(txErr, errNotFound):
+			httpapi.WriteNotFound(w, r)
+		default:
+			httpapi.WriteInternal(w, r)
 		}
-		httpapi.WriteNotFound(w, r)
 		return
 	}
 	if s.Redis != nil {
@@ -558,7 +604,7 @@ func (s *Service) HandleRestore(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	role, _, _, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
+	role, _, wsState, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
@@ -567,27 +613,62 @@ func (s *Service) HandleRestore(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "只读成员无权恢复资源。")
 		return
 	}
+	if wsState != "active" {
+		httpapi.WriteForbidden(w, r, "workspace_unavailable", "空间当前不可写入", "工作空间已暂停或关闭。")
+		return
+	}
+	ifMatch := strings.TrimSpace(r.Header.Get("If-Match"))
+	if ifMatch == "" {
+		httpx.WriteProblem(w, r, http.StatusPreconditionRequired, "version_required", "缺少版本标识", "恢复资源必须携带 If-Match 请求头，请刷新后重试。", nil)
+		return
+	}
+	expectedVer, err := parseETagVersion(ifMatch)
+	if err != nil {
+		httpapi.WriteBadRequest(w, r, "If-Match 请求头格式无效，示例：\"1\"。", nil)
+		return
+	}
 	errNotFound := errors.New("not_found")
 	errForbidden := errors.New("forbidden")
+	errVersionConflict := errors.New("version_conflict")
+	errFileUnavailable := errors.New("file_unavailable")
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		if err := tx.Acquire(r.Context(), pgtx, tx.LockSet{Workspaces: []uuid.UUID{wid}, Resources: []uuid.UUID{resID}}); err != nil {
 			return err
 		}
 		var createdBy uuid.UUID
-		var policyVer int64
+		var kind string
+		var fileID *uuid.UUID
+		var curVer, policyVer int64
 		if err := pgtx.QueryRow(r.Context(), `
-			SELECT created_by, policy_version FROM resources
+			SELECT created_by, kind, file_id, version, policy_version FROM resources
 			WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NOT NULL
-		`, resID, wid).Scan(&createdBy, &policyVer); err != nil {
-			return errNotFound
+		`, resID, wid).Scan(&createdBy, &kind, &fileID, &curVer, &policyVer); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errNotFound
+			}
+			return err
 		}
 		if role == "member" && createdBy != p.UserID {
 			return errForbidden
 		}
+		if curVer != expectedVer {
+			return errVersionConflict
+		}
+		if kind == "file" {
+			if fileID == nil {
+				return errFileUnavailable
+			}
+			var fileScan string
+			if err := pgtx.QueryRow(r.Context(), `
+				SELECT scan FROM files WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NULL
+			`, *fileID, wid).Scan(&fileScan); err != nil || fileScan != "clean" {
+				return errFileUnavailable
+			}
+		}
 		newPolicyVer := policyVer + 1
 		if _, err := pgtx.Exec(r.Context(), `
 			UPDATE resources
-			SET state = 'paused', deleted_at = NULL, policy_version = $3, updated_at = now()
+			SET state = 'paused', deleted_at = NULL, version = version + 1, policy_version = $3, updated_at = now()
 			WHERE id = $1 AND workspace_id = $2
 		`, resID, wid, newPolicyVer); err != nil {
 			return err
@@ -600,11 +681,18 @@ func (s *Service) HandleRestore(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if txErr != nil {
-		if errors.Is(txErr, errForbidden) {
+		switch {
+		case errors.Is(txErr, errForbidden):
 			httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "普通成员仅可恢复自己创建的资源。")
-			return
+		case errors.Is(txErr, errVersionConflict):
+			httpx.WriteProblem(w, r, http.StatusPreconditionFailed, "version_conflict", "版本已过期", "该资源已被更新，请刷新后重试。", nil)
+		case errors.Is(txErr, errFileUnavailable):
+			httpapi.WriteConflict(w, r, "file_not_clean", "关联文件已失效或未通过扫描", "无法恢复引用已删除或未通过安全扫描文件的资源。")
+		case errors.Is(txErr, errNotFound):
+			httpapi.WriteNotFound(w, r)
+		default:
+			httpapi.WriteInternal(w, r)
 		}
-		httpapi.WriteNotFound(w, r)
 		return
 	}
 	detail, _, err := s.loadDetail(r.Context(), wid, resID)
@@ -638,13 +726,27 @@ func (s *Service) HandleChangeAddress(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	role, region, _, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
+	role, region, wsState, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
 	if role == "viewer" {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "只读成员无权更换短链地址。")
+		return
+	}
+	if wsState != "active" {
+		httpapi.WriteForbidden(w, r, "workspace_unavailable", "空间当前不可写入", "工作空间已暂停或关闭。")
+		return
+	}
+	ifMatch := strings.TrimSpace(r.Header.Get("If-Match"))
+	if ifMatch == "" {
+		httpx.WriteProblem(w, r, http.StatusPreconditionRequired, "version_required", "缺少版本标识", "更换短链地址必须携带 If-Match 请求头，请刷新后重试。", nil)
+		return
+	}
+	expectedVer, err := parseETagVersion(ifMatch)
+	if err != nil {
+		httpapi.WriteBadRequest(w, r, "If-Match 请求头格式无效，示例：\"1\"。", nil)
 		return
 	}
 	var input ChangeAddressInput
@@ -678,6 +780,7 @@ func (s *Service) HandleChangeAddress(w http.ResponseWriter, r *http.Request) {
 	errDomainDenied := errors.New("domain_denied")
 	errNotFound := errors.New("not_found")
 	errForbidden := errors.New("forbidden")
+	errVersionConflict := errors.New("version_conflict")
 
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		if err := tx.Acquire(r.Context(), pgtx, tx.LockSet{
@@ -689,15 +792,21 @@ func (s *Service) HandleChangeAddress(w http.ResponseWriter, r *http.Request) {
 		}
 		var createdBy uuid.UUID
 		var resKind string
-		var policyVer int64
+		var curVer, policyVer int64
 		if err := pgtx.QueryRow(r.Context(), `
-			SELECT created_by, kind, policy_version FROM resources
+			SELECT created_by, kind, version, policy_version FROM resources
 			WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NULL
-		`, resID, wid).Scan(&createdBy, &resKind, &policyVer); err != nil {
-			return errNotFound
+		`, resID, wid).Scan(&createdBy, &resKind, &curVer, &policyVer); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errNotFound
+			}
+			return err
 		}
 		if role == "member" && createdBy != p.UserID {
 			return errForbidden
+		}
+		if curVer != expectedVer {
+			return errVersionConflict
 		}
 		var dWS *uuid.UUID
 		var dRegion, dState, dPurpose string
@@ -745,7 +854,7 @@ func (s *Service) HandleChangeAddress(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		newPolicyVer := policyVer + 1
-		if _, err := pgtx.Exec(r.Context(), `UPDATE resources SET policy_version = $2, updated_at = now() WHERE id = $1`, resID, newPolicyVer); err != nil {
+		if _, err := pgtx.Exec(r.Context(), `UPDATE resources SET version = version + 1, policy_version = $2, updated_at = now() WHERE id = $1`, resID, newPolicyVer); err != nil {
 			return err
 		}
 		_, err := pgtx.Exec(r.Context(), `
@@ -763,8 +872,12 @@ func (s *Service) HandleChangeAddress(w http.ResponseWriter, r *http.Request) {
 			httpapi.WriteBadRequest(w, r, "所选域名不可用或未激活。", nil)
 		case errors.Is(txErr, errForbidden):
 			httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "普通成员仅可修改自己的资源地址。")
-		default:
+		case errors.Is(txErr, errVersionConflict):
+			httpx.WriteProblem(w, r, http.StatusPreconditionFailed, "version_conflict", "版本已过期", "该资源已被更新，请刷新后重试。", nil)
+		case errors.Is(txErr, errNotFound):
 			httpapi.WriteNotFound(w, r)
+		default:
+			httpapi.WriteInternal(w, r)
 		}
 		return
 	}
@@ -880,18 +993,22 @@ func (s *Service) HandleRestoreVersion(w http.ResponseWriter, r *http.Request) {
 	errNotFound := errors.New("not_found")
 	errForbidden := errors.New("forbidden")
 	errConflict := errors.New("version_conflict")
+	errNotRestorable := errors.New("revision_not_restorable")
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		if err := tx.Acquire(r.Context(), pgtx, tx.LockSet{Workspaces: []uuid.UUID{wid}, Resources: []uuid.UUID{resID}}); err != nil {
 			return err
 		}
-		var kind string
+		var kind, curState, curReview string
 		var createdBy uuid.UUID
 		var curVer, curPolicyVer int64
 		if err := pgtx.QueryRow(r.Context(), `
-			SELECT kind, created_by, version, policy_version
+			SELECT kind, state, review, created_by, version, policy_version
 			FROM resources WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NULL
-		`, resID, wid).Scan(&kind, &createdBy, &curVer, &curPolicyVer); err != nil {
-			return errNotFound
+		`, resID, wid).Scan(&kind, &curState, &curReview, &createdBy, &curVer, &curPolicyVer); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errNotFound
+			}
+			return err
 		}
 		if role == "member" && createdBy != p.UserID {
 			return errForbidden
@@ -905,7 +1022,10 @@ func (s *Service) HandleRestoreVersion(w http.ResponseWriter, r *http.Request) {
 			JOIN resources r ON r.id = rev.resource_id
 			WHERE rev.resource_id = $1 AND rev.version = $2 AND r.workspace_id = $3 AND r.deleted_at IS NULL
 		`, resID, input.Version, wid).Scan(&snapBytes); err != nil {
-			return errNotFound
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errNotFound
+			}
+			return err
 		}
 		var snap struct {
 			Title     string          `json:"title"`
@@ -916,8 +1036,11 @@ func (s *Service) HandleRestoreVersion(w http.ResponseWriter, r *http.Request) {
 		if err := json.Unmarshal(snapBytes, &snap); err != nil {
 			return err
 		}
-		// Bio 回退历史版本：以新草稿写入 bio_drafts，绝不直接越过审核覆盖线上快照（docs/12-bio.md）
-		if kind == "bio" && len(snap.Bio) > 0 {
+		// 按资源类型严格分流：bio 缺 snapshots.bio 拒 409；file/text 仅恢复元数据不置 pending；url 走重审
+		if kind == "bio" {
+			if len(snap.Bio) == 0 || string(snap.Bio) == "null" {
+				return errNotRestorable
+			}
 			_, err := pgtx.Exec(r.Context(), `
 				UPDATE bio_drafts
 				SET draft = $2, version = version + 1, edited_by = $3, updated_at = now()
@@ -931,6 +1054,27 @@ func (s *Service) HandleRestoreVersion(w http.ResponseWriter, r *http.Request) {
 		if len(routing) == 0 {
 			routing = json.RawMessage(`{}`)
 		}
+		if kind == "file" || kind == "text" {
+			if _, err := pgtx.Exec(r.Context(), `
+				UPDATE resources
+				SET title = $2, routing = $3, version = $4, policy_version = $5, updated_at = now()
+				WHERE id = $1
+			`, resID, snap.Title, routing, newVer, newPolicyVer); err != nil {
+				return err
+			}
+			_ = saveRevision(r.Context(), pgtx, resID, newVer, p.UserID, curReview, snap.Title, nil, routing)
+			effect := "invalidate"
+			if curState == "active" && curReview == "approved" {
+				effect = "upsert"
+			}
+			_, err := pgtx.Exec(r.Context(), `
+				INSERT INTO edge_changes (entity, entity_id, version, effect)
+				VALUES ('resource', $1, $2, $3)
+				ON CONFLICT (entity, entity_id, version) DO NOTHING
+			`, resID, newPolicyVer, effect)
+			return err
+		}
+		// url 资源恢复需重新进入 draft + pending + resource.scan 审核
 		if _, err := pgtx.Exec(r.Context(), `
 			UPDATE resources
 			SET title = $2, target_url = $3, routing = $4, state = 'draft', review = 'pending',
@@ -964,8 +1108,12 @@ func (s *Service) HandleRestoreVersion(w http.ResponseWriter, r *http.Request) {
 			httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "普通成员仅可回退自己创建的资源版本。")
 		case errors.Is(txErr, errConflict):
 			httpx.WriteProblem(w, r, http.StatusPreconditionFailed, "version_conflict", "资源版本冲突", "该资源已被更新，请刷新后重试。", nil)
-		default:
+		case errors.Is(txErr, errNotRestorable):
+			httpapi.WriteConflict(w, r, "revision_not_restorable", "该历史版本不支持恢复", "此个人主页历史记录缺少完整草稿快照，无法直接恢复。")
+		case errors.Is(txErr, errNotFound):
 			httpapi.WriteNotFound(w, r)
+		default:
+			httpapi.WriteInternal(w, r)
 		}
 		return
 	}
@@ -1051,13 +1199,17 @@ func (s *Service) HandleBatch(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
-	role, _, _, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
+	role, _, wsState, _, err := s.lookupMembership(r.Context(), wid, p.UserID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
 		return
 	}
 	if role == "viewer" {
 		httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "只读成员无权执行批量操作。")
+		return
+	}
+	if wsState != "active" {
+		httpapi.WriteForbidden(w, r, "workspace_unavailable", "空间当前不可写入", "工作空间已暂停或关闭。")
 		return
 	}
 	var input BatchResourcesInput

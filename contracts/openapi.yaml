@@ -517,14 +517,22 @@ paths:
       security: []
       x-permission: public
       x-phase: V1
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MailUnsubscribeInput'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MailUnsubscribeFormInput'
       responses:
         '200':
           description: 退订成功
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/MailUnsubscribeResponse'
   /auth/email/resend:
     post:
       operationId: resendVerification
@@ -9210,16 +9218,14 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              additionalProperties: true
+              $ref: '#/components/schemas/TopupCreditInput'
       responses:
         '200':
           description: 已生成充值账单或支付会话
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/TopupCreditResponse'
   /workspaces/{wid}/billing/invoices/{id}/pay:
     post:
       operationId: payInvoice
@@ -11272,6 +11278,8 @@ components:
           type: string
         state:
           type: string
+        is_personal:
+          type: boolean
       additionalProperties: false
       required:
       - id
@@ -11281,6 +11289,123 @@ components:
       - region
       - tier
       - state
+      - is_personal
+    MailUnsubscribeInput:
+      type: object
+      properties:
+        token:
+          type: string
+        scope:
+          type: string
+          enum:
+          - category
+          - all_optional
+      additionalProperties: false
+    MailUnsubscribeFormInput:
+      type: object
+      properties:
+        token:
+          type: string
+        scope:
+          type: string
+          enum:
+          - category
+          - all_optional
+        List-Unsubscribe:
+          type: string
+    MailUnsubscribeResponse:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        category:
+          type: string
+        scope:
+          type: string
+          enum:
+          - category
+          - all_optional
+        message:
+          type: string
+      additionalProperties: false
+      required:
+      - ok
+      - category
+      - scope
+      - message
+    TopupCreditInput:
+      type: object
+      properties:
+        currency:
+          type: string
+          enum:
+          - CNY
+          - USD
+        amount_minor:
+          type: integer
+          minimum: 100
+          maximum: 10000000
+        method:
+          type: string
+          enum:
+          - alipay
+          - wechat_pay
+          - card
+        workspace_id:
+          type: string
+          format: uuid
+      additionalProperties: false
+      required:
+      - currency
+      - amount_minor
+      - method
+    TopupCreditResponse:
+      type: object
+      properties:
+        invoice_id:
+          type: string
+          format: uuid
+        invoice_no:
+          type: string
+        workspace_id:
+          type: string
+          format: uuid
+        workspace_slug:
+          type: string
+        url:
+          type: string
+        action_type:
+          type: string
+        qr_code_url:
+          type: string
+        session_ref:
+          type: string
+        provider:
+          type: string
+        amount_minor:
+          type: integer
+        payable_minor:
+          type: integer
+        credit_applied_minor:
+          type: integer
+        paid_by_credit:
+          type: boolean
+        currency:
+          type: string
+          enum:
+          - CNY
+          - USD
+      additionalProperties: false
+      required:
+      - invoice_id
+      - invoice_no
+      - workspace_id
+      - workspace_slug
+      - amount_minor
+      - payable_minor
+      - credit_applied_minor
+      - paid_by_credit
+      - currency
     Member:
       type: object
       properties:

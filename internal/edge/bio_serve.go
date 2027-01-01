@@ -126,7 +126,7 @@ func (s *Service) serveBioResource(w http.ResponseWriter, r *http.Request, entry
 		btnStyle = doc.Theme.ButtonStyle
 	}
 
-	pageHTML := renderBioHTMLWithBrand(doc, theme, layout, brandColor, btnStyle, hideBrand, protected, fileURLs, time.Now().UTC(), s.brandName(r))
+	pageHTML := renderBioHTMLWithBrandAndFavicon(doc, theme, layout, brandColor, btnStyle, hideBrand, protected, fileURLs, time.Now().UTC(), s.brandName(r), s.faviconLinkHTML(r))
 
 	// 公开/已解锁 Bio 可见页面计入 view 事件（HEAD 不进入此处）
 	entry.WorkspaceID = wsID.String()
@@ -139,7 +139,7 @@ func (s *Service) serveBioResource(w http.ResponseWriter, r *http.Request, entry
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src https:; base-uri 'none'; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' https:; base-uri 'none'; frame-ancestors 'none'")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(pageHTML))
@@ -257,6 +257,10 @@ func renderBioHTML(doc BioDoc, theme, layout, brandColor, btnStyle string, hideB
 }
 
 func renderBioHTMLWithBrand(doc BioDoc, theme, layout, brandColor, btnStyle string, hideBrand, protected bool, fileURLs map[string]string, now time.Time, brand string) string {
+	return renderBioHTMLWithBrandAndFavicon(doc, theme, layout, brandColor, btnStyle, hideBrand, protected, fileURLs, now, brand, "")
+}
+
+func renderBioHTMLWithBrandAndFavicon(doc BioDoc, theme, layout, brandColor, btnStyle string, hideBrand, protected bool, fileURLs map[string]string, now time.Time, brand, faviconTag string) string {
 	displayName := strings.TrimSpace(doc.Profile.DisplayName)
 	if displayName == "" {
 		displayName = "个人主页"
@@ -481,7 +485,7 @@ func renderBioHTMLWithBrand(doc BioDoc, theme, layout, brandColor, btnStyle stri
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-%s<title>%s</title>
+%s%s<title>%s</title>
 <style>
 :root{color-scheme:%s;--bg:%s;--surface:%s;--surface-hover:%s;--ink:%s;--muted:%s;--border:%s;--border-hover:%s;--brand:%s;--accent-ink:%s;--focus:%s;--ok:%s;--on-brand:%s;--shadow-card:%s;--shadow-hover:%s;--ease-out:cubic-bezier(0.23,1,0.32,1)}
 *{box-sizing:border-box}
@@ -550,6 +554,7 @@ h1{font-size:24px;font-weight:650;margin:0 0 10px;line-height:1.28;letter-spacin
 </main>
 </body>
 </html>`,
+		faviconTag,
 		metaBuilder.String(),
 		htmltpl.EscapeString(titleText),
 		scheme, bg, surface, surfaceHover, ink, muted, border, borderHover, brandColor, accentInk, focus, ok, onBrand, cardShadow, cardShadowHover,

@@ -84,6 +84,9 @@ func (s *Service) HandleListKeys(w http.ResponseWriter, r *http.Request) {
 		var exp time.Time
 		var lastUsed *time.Time
 		if rows.Scan(&kid, &label, &prefix, &scopes, &exp, &lastUsed) == nil {
+			if scopes == nil {
+				scopes = []string{}
+			}
 			item := map[string]any{
 				"id":         kid.String(),
 				"label":      label,
@@ -278,6 +281,10 @@ func (s *Service) RequireScope(requiredScope string) func(http.Handler) http.Han
 }
 
 func (s *Service) serveWithAPIKey(w http.ResponseWriter, r *http.Request, rawKey, requiredScope string, next http.Handler) {
+	if !settings.IsFlagEnabled(r.Context(), s.Pool, settings.FlagAPIKeysEnabled, true) {
+		httpapi.WriteForbidden(w, r, "feature_disabled", "API 密钥功能已关闭", "平台当前已暂停开放 API 密钥调用，请稍后再试。")
+		return
+	}
 	if requiredScope == "" {
 		httpapi.WriteForbidden(w, r, "forbidden", "开发者密钥无权访问", "该接口仅允许浏览器登录会话访问。")
 		return

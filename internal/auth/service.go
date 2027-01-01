@@ -659,8 +659,8 @@ func (s *Service) HandleCheckEmailVerifyStatus(w http.ResponseWriter, r *http.Re
 	}
 	err = tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
 		if _, err := pgtx.Exec(r.Context(), `
-			INSERT INTO sessions (id, user_id, digest, epoch, device_label, expires_at)
-			VALUES ($1, $2, $3, $4, $5, $6)
+			INSERT INTO sessions (id, user_id, digest, epoch, device_label, expires_at, step_up_at)
+			VALUES ($1, $2, $3, $4, $5, $6, now())
 		`, sessID, userID, sessDigest, userEpoch, truncateStr(r.UserAgent(), 80), time.Now().UTC().Add(sessionAbsoluteTTL)); err != nil {
 			return err
 		}
@@ -682,7 +682,7 @@ func (s *Service) HandleCheckEmailVerifyStatus(w http.ResponseWriter, r *http.Re
 	// 查询该用户当前区域可见工作空间列表
 	wsItems := make([]workspaces.WorkspaceDTO, 0)
 	rows, err := s.Pool.Query(r.Context(), `
-		SELECT w.id, w.name, w.slug, m.role, w.region, p.tier, w.state
+		SELECT w.id, w.name, w.slug, m.role, w.region, p.tier, w.state, (w.personal_for IS NOT NULL)
 		FROM members m
 		JOIN workspaces w ON w.id = m.workspace_id
 		JOIN plan_versions p ON p.id = w.plan_id
@@ -695,7 +695,7 @@ func (s *Service) HandleCheckEmailVerifyStatus(w http.ResponseWriter, r *http.Re
 		for rows.Next() {
 			var dto workspaces.WorkspaceDTO
 			var wid uuid.UUID
-			if scanErr := rows.Scan(&wid, &dto.Name, &dto.Slug, &dto.Role, &dto.Region, &dto.Tier, &dto.State); scanErr == nil {
+			if scanErr := rows.Scan(&wid, &dto.Name, &dto.Slug, &dto.Role, &dto.Region, &dto.Tier, &dto.State, &dto.IsPersonal); scanErr == nil {
 				dto.ID = wid.String()
 				wsItems = append(wsItems, dto)
 			}
@@ -947,6 +947,9 @@ func (s *Service) HandleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 	digest := crypto.SHA256Bytes([]byte(strings.TrimSpace(input.Token)))
 	errExpired := errors.New("ticket_expired")
 	errConflict := errors.New("email_already_verified")
+	errAccountUnavailable := errors.New("account_unavailable")
+	curPrincipal, hasCurSession := s.ResolveSession(r.Context(), r)
+	var issuedSession bool
 
 	var userID, wsID, sessID uuid.UUID
 	var displayName, emailAddr, timeZone, userState, verifiedPurpose string
@@ -1010,6 +1013,14 @@ func (s *Service) HandleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if purpose == "change_email" {
+			if err := pgtx.QueryRow(r.Context(), `
+				SELECT display_name, time_zone, state, auth_epoch FROM users WHERE id = $1 FOR UPDATE
+			`, userID).Scan(&displayName, &timeZone, &userState, &userEpoch); err != nil {
+				return errExpired
+			}
+			if userState != "active" {
+				return errAccountUnavailable
+			}
 			// 记录原主邮箱并通知变更
 			var oldAddr, oldKey string
 			_ = pgtx.QueryRow(r.Context(), `
@@ -1033,22 +1044,21 @@ func (s *Service) HandleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 			`, userID); err != nil {
 				return err
 			}
-			if err := pgtx.QueryRow(r.Context(), `
-				SELECT display_name, time_zone, state, auth_epoch FROM users WHERE id = $1
-			`, userID).Scan(&displayName, &timeZone, &userState, &userEpoch); err != nil {
-				return err
-			}
 			if oldAddr != "" {
 				_ = s.enqueueMail(r.Context(), pgtx, nil, "email_changed", "emailchg-done:"+tokID.String(), oldAddr, oldKey,
 					strings.TrimRight(s.Config.AppOrigin, "/")+"/account/security",
 					map[string]string{"time": time.Now().UTC().Format("2006-01-02 15:04 UTC")})
 			}
-			sessID = id.NewV7()
-			if _, err := pgtx.Exec(r.Context(), `
-				INSERT INTO sessions (id, user_id, digest, epoch, device_label, expires_at)
-				VALUES ($1, $2, $3, $4, $5, $6)
-			`, sessID, userID, sessDigest, userEpoch, truncateStr(r.UserAgent(), 80), time.Now().UTC().Add(sessionAbsoluteTTL)); err != nil {
-				return err
+			var hasMFA bool
+			_ = pgtx.QueryRow(r.Context(), `
+				SELECT EXISTS(
+					SELECT 1 FROM mfa_factors
+					WHERE user_id = $1 AND confirmed_at IS NOT NULL AND disabled_at IS NULL
+				)
+			`, userID).Scan(&hasMFA)
+			// 已开启 MFA 或无本人有效会话时仅完成换邮，严禁免 MFA 签发新会话
+			if !hasMFA && hasCurSession && curPrincipal.UserID == userID {
+				issuedSession = false
 			}
 			_, err = audit.Record(r.Context(), pgtx, audit.Entry{
 				ActorKind: "user", ActorID: &userID, Event: "auth.email_changed",
@@ -1134,11 +1144,12 @@ func (s *Service) HandleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 
-		// 签发正式会话
+		// 签发正式会话（刚完成强验证，赋予初始 step_up_at 窗口）
 		sessID = id.NewV7()
+		issuedSession = true
 		if _, err := pgtx.Exec(r.Context(), `
-			INSERT INTO sessions (id, user_id, digest, epoch, device_label, expires_at)
-			VALUES ($1, $2, $3, $4, $5, $6)
+			INSERT INTO sessions (id, user_id, digest, epoch, device_label, expires_at, step_up_at)
+			VALUES ($1, $2, $3, $4, $5, $6, now())
 		`, sessID, userID, sessDigest, userEpoch, truncateStr(r.UserAgent(), 80), time.Now().UTC().Add(sessionAbsoluteTTL)); err != nil {
 			return err
 		}
@@ -1162,9 +1173,16 @@ func (s *Service) HandleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteProblem(w, r, http.StatusGone, "ticket_expired", "验证链接已失效", "该验证链接已使用或已过期，请重新发送验证邮件。", nil)
 		case errors.Is(txErr, errConflict):
 			httpapi.WriteConflict(w, r, "email_already_verified", "邮箱已被验证", "该邮箱已关联其他有效账号，请直接登录。")
+		case errors.Is(txErr, errAccountUnavailable):
+			httpapi.WriteForbidden(w, r, "account_unavailable", "账号当前不可用", "账号处于受限、待关闭或已关闭状态。")
 		default:
 			httpapi.WriteInternal(w, r)
 		}
+		return
+	}
+
+	if verifiedPurpose == "change_email" && !issuedSession {
+		httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		return
 	}
 
@@ -1409,8 +1427,8 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) {
 			_ = pgtx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM sessions WHERE user_id = $1 AND lower(btrim(device_label)) = lower(btrim($2)))`, userID, deviceLabel).Scan(&seenDevice)
 		}
 		if _, err := pgtx.Exec(r.Context(), `
-			INSERT INTO sessions (id, user_id, digest, epoch, device_label, expires_at)
-			VALUES ($1, $2, $3, $4, $5, $6)
+			INSERT INTO sessions (id, user_id, digest, epoch, device_label, expires_at, step_up_at)
+			VALUES ($1, $2, $3, $4, $5, $6, now())
 		`, sessID, userID, sessDigest, userEpoch, deviceLabel, time.Now().UTC().Add(sessionAbsoluteTTL)); err != nil {
 			return err
 		}

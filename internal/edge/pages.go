@@ -33,6 +33,9 @@ const commonPageCSS = `
   --shadow-card:0 1px 3px rgba(17,24,39,0.06),0 1px 2px rgba(17,24,39,0.04);
   --ease-out:cubic-bezier(0.23,1,0.32,1);
 }
+.brand-logo-wrap{display:inline-flex;align-items:center;gap:8px;font-weight:600;color:var(--ink)}
+.brand-logo-img{height:18px;width:auto;max-width:110px;display:block;border-radius:3px}
+.brand-logo-dark{display:none}
 @media(prefers-color-scheme:dark){
   .brand-logo-light{display:none}
   .brand-logo-dark{display:block}
@@ -234,9 +237,6 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--focus);outline-offs
   font-size:12px;
   line-height:1.4;
 }
-.brand-logo-wrap{display:inline-flex;align-items:center;gap:8px;font-weight:600;color:var(--ink)}
-.brand-logo-img{height:18px;width:auto;max-width:110px;display:block;border-radius:3px}
-.brand-logo-dark{display:none}
 footer{
   font-size:13px;
   line-height:1.55;
@@ -304,7 +304,28 @@ func statusBadgeHTML(code int) string {
 
 func isSafeLogoURL(raw string) bool {
 	u := strings.TrimSpace(raw)
-	return u != "" && (strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://"))
+	if u == "" || strings.ContainsAny(u, "\\ \t\r\n") {
+		return false
+	}
+	if strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://") {
+		return true
+	}
+	// 兼容空 WEB_ORIGIN 场景下的受控品牌资源相对路径
+	if strings.HasPrefix(u, "/brand-assets/") && !strings.Contains(u, "..") && !strings.HasPrefix(u, "//") {
+		return true
+	}
+	return false
+}
+
+func (s *Service) faviconLinkHTML(r *http.Request) string {
+	if s.BrandFaviconProvider == nil {
+		return ""
+	}
+	fav := strings.TrimSpace(s.BrandFaviconProvider(r.Context()))
+	if !isSafeLogoURL(fav) {
+		return ""
+	}
+	return fmt.Sprintf(`<link rel="icon" href="%s">`+"\n", htmltpl.EscapeString(fav))
 }
 
 func (s *Service) brandName(r *http.Request) string {
@@ -354,7 +375,7 @@ func setSafeVisitorHeaders(w http.ResponseWriter) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src https: http:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' https: http:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 }
 
 // setSafeVisitorFormHeaders 用于含同源 <form method="post"> 提交的访客交互页（密码解锁、限次确认、阅后即焚确认）：
@@ -378,7 +399,7 @@ func (s *Service) renderStatusPage(w http.ResponseWriter, r *http.Request, code 
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow, noarchive">
-<title>%s · %s</title>
+%s<title>%s · %s</title>
 <style>%s</style>
 </head>
 <body>
@@ -390,6 +411,7 @@ func (s *Service) renderStatusPage(w http.ResponseWriter, r *http.Request, code 
 </main>
 </body>
 </html>`,
+		s.faviconLinkHTML(r),
 		htmltpl.EscapeString(title),
 		htmltpl.EscapeString(s.brandName(r)),
 		commonPageCSS,
@@ -420,7 +442,7 @@ func (s *Service) renderPasswordPage(w http.ResponseWriter, r *http.Request, cod
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow, noarchive">
-<title>需要访问密码 · %s</title>
+%s<title>需要访问密码 · %s</title>
 <style>%s</style>
 </head>
 <body>
@@ -440,6 +462,7 @@ func (s *Service) renderPasswordPage(w http.ResponseWriter, r *http.Request, cod
 </main>
 </body>
 </html>`,
+		s.faviconLinkHTML(r),
 		htmltpl.EscapeString(s.brandName(r)),
 		commonPageCSS,
 		lockHead,
@@ -465,7 +488,7 @@ func (s *Service) renderConfirmClaimPage(w http.ResponseWriter, r *http.Request,
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow, noarchive">
-<title>确认访问 · %s</title>
+%s<title>确认访问 · %s</title>
 <style>%s</style>
 </head>
 <body>
@@ -482,6 +505,7 @@ func (s *Service) renderConfirmClaimPage(w http.ResponseWriter, r *http.Request,
 </main>
 </body>
 </html>`,
+		s.faviconLinkHTML(r),
 		htmltpl.EscapeString(s.brandName(r)),
 		commonPageCSS,
 		shieldHead,
@@ -519,7 +543,7 @@ func (s *Service) renderOGPreviewPage(w http.ResponseWriter, r *http.Request, og
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>%s · %s</title>
+%s<title>%s · %s</title>
 %s
 <style>%s</style>
 </head>
@@ -532,6 +556,7 @@ func (s *Service) renderOGPreviewPage(w http.ResponseWriter, r *http.Request, og
 </main>
 </body>
 </html>`,
+		s.faviconLinkHTML(r),
 		htmltpl.EscapeString(title),
 		htmltpl.EscapeString(s.brandName(r)),
 		metaTags,

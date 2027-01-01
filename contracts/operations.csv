@@ -12,7 +12,7 @@ logout,POST,/auth/logout,当前设备退出,session,V1,-,Ok
 logoutAll,POST,/auth/logout-all,所有设备退出,session,V1,-,Ok
 verifyEmail,POST,/auth/email/verify,确认验证,public,V1,VerifyEmailInput,LoginResult
 checkEmailVerifyStatus,POST,/auth/email/verify-status,轮询跨设备邮箱激活状态,public,V1,object,object
-mailUnsubscribe,POST,/mail/unsubscribe,邮件合规退订（支持 RFC 8058 One-Click 与确认页 JSON）,public,V1,-,object
+mailUnsubscribe,POST,/mail/unsubscribe,邮件合规退订（支持 RFC 8058 One-Click 与确认页 JSON）,public,V1,MailUnsubscribeInput,MailUnsubscribeResponse
 resendVerification,POST,/auth/email/resend,重发验证,public,V1,ResendVerificationInput,Ok
 forgotPassword,POST,/auth/password/forgot,发起恢复,public,V1,ForgotPasswordInput,Ok
 resetPassword,POST,/auth/password/reset,重置密码,public,V1,ResetPasswordInput,Ok
@@ -240,7 +240,7 @@ staffGetUpgradeRun,GET,/staff/system/upgrade/runs/{id},轮询升级执行日志,
 listPublicPromos,GET,/promos,获取公开节日促销活动列表,public,V1,-,object
 getPublicPromo,GET,/promos/{slug},获取单个节日促销活动详情与状态,public,V1,-,object
 getMyCredits,GET,/me/credits,获取当前账号双币种余额与流水,session,V1,-,object
-topupCredit,POST,/me/credits/topup,发起账号预存余额充值,session,V1,object,object
+topupCredit,POST,/me/credits/topup,发起账号预存余额充值,session,V1,TopupCreditInput,TopupCreditResponse
 payInvoice,POST,/workspaces/{wid}/billing/invoices/{id}/pay,支付待付或逾期账单,owner,V1,object,object
 cancelInvoice,POST,/workspaces/{wid}/billing/invoices/{id}/cancel,取消待付或逾期账单,owner,V1,-,object
 staffGetUserProfile,GET,/staff/users/{id}/profile,客户360全景档案,staff:support,V1,-,object

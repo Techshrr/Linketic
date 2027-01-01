@@ -108,8 +108,11 @@ func (s *Service) serveTextResource(w http.ResponseWriter, r *http.Request, entr
 	var wsID uuid.UUID
 	var payloadRaw []byte
 	if err := s.Pool.QueryRow(r.Context(), `
-		SELECT workspace_id, payload FROM resources WHERE id = $1
-	`, resUUID).Scan(&wsID, &payloadRaw); err != nil {
+		SELECT r.workspace_id, r.payload
+		FROM resources r
+		JOIN workspaces w ON w.id = r.workspace_id
+		WHERE r.id = $1 AND w.state = 'active' AND w.region = $2
+	`, resUUID, s.Config.Region).Scan(&wsID, &payloadRaw); err != nil {
 		s.renderServiceUnavailable(w, r)
 		return
 	}
@@ -228,7 +231,8 @@ func (s *Service) HandleConsume(w http.ResponseWriter, r *http.Request) {
 			FROM addresses a
 			JOIN domains d ON d.id = a.domain_id
 			JOIN resources r ON r.id = a.resource_id
-			WHERE d.id = $1 AND r.id = $2 AND a.slug = $3 AND d.region = $4
+			JOIN workspaces w ON w.id = r.workspace_id
+			WHERE d.id = $1 AND r.id = $2 AND a.slug = $3 AND d.region = $4 AND w.state = 'active'
 		`, domID, resID, claims.Slug, s.Config.Region).Scan(
 			&wsID, &domHost, &domState, &addrStatus, &kind, &resState, &resReview, &payloadRaw,
 			&activeFrom, &expiresAt, &consumedAt, &usedCount, &burnFlag, &hasPwd, &policyVer,
@@ -392,7 +396,7 @@ func (s *Service) renderBurnConfirmPage(w http.ResponseWriter, r *http.Request, 
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow, noarchive">
-<title>单次分享确认 · %s</title>
+%s<title>单次分享确认 · %s</title>
 <style>%s</style>
 </head>
 <body>
@@ -408,7 +412,7 @@ func (s *Service) renderBurnConfirmPage(w http.ResponseWriter, r *http.Request, 
 <footer>%s<a href="/_lk/report">举报此链接</a></footer>
 </main>
 </body>
-</html>`, htmltpl.EscapeString(s.brandName(r)), commonPageCSS, flameHead, htmltpl.EscapeString(challenge), s.footerBrandHTML(r))
+</html>`, s.faviconLinkHTML(r), htmltpl.EscapeString(s.brandName(r)), commonPageCSS, flameHead, htmltpl.EscapeString(challenge), s.footerBrandHTML(r))
 	_, _ = w.Write([]byte(page))
 }
 
@@ -431,7 +435,13 @@ const textReaderCSS = `
   --scroll-thumb:rgba(107,114,128,0.28);
   --ease-out:cubic-bezier(0.23,1,0.32,1);
 }
+.brand-logo-wrap{display:inline-flex;align-items:center;gap:8px;font-weight:600;color:var(--ink)}
+.brand-logo-img{height:18px;width:auto;max-width:110px;display:block;border-radius:3px}
+.brand-logo-dark{display:none}
 @media(prefers-color-scheme:dark){
+  .brand-logo-light{display:none}
+  .brand-logo-dark{display:block}
+  .brand-fallback-dark{display:none}
   :root{
     --bg:#08090A;
     --card:#111318;
@@ -657,7 +667,7 @@ func (s *Service) renderTextPage(w http.ResponseWriter, r *http.Request, format,
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow, noarchive">
-<title>分享文本 · %s</title>
+%s<title>分享文本 · %s</title>
 <style>%s</style>
 </head>
 <body>
@@ -668,10 +678,10 @@ func (s *Service) renderTextPage(w http.ResponseWriter, r *http.Request, format,
 </header>
 %s
 %s
-<footer><span>%s · 只读分享</span><a href="/_lk/report">举报此链接</a></footer>
+<footer>%s<a href="/_lk/report">举报此链接</a></footer>
 </main>
 </body>
-</html>`, htmltpl.EscapeString(s.brandName(r)), textReaderCSS, docIcon, htmltpl.EscapeString(badge), statusPill, burnBanner, bodyHTML, htmltpl.EscapeString(s.brandName(r)))
+</html>`, s.faviconLinkHTML(r), htmltpl.EscapeString(s.brandName(r)), textReaderCSS, docIcon, htmltpl.EscapeString(badge), statusPill, burnBanner, bodyHTML, s.footerBrandHTML(r))
 	_, _ = w.Write([]byte(page))
 }
 
@@ -773,30 +783,56 @@ func countHeadingLevel(s string) int {
 func formatSafeInlineMD(raw string) string {
 	// 第一步：彻底 HTML 转义，阻断一切原生 HTML / XSS
 	escaped := htmltpl.EscapeString(raw)
-	// 第二步：屏蔽远程图片（docs/11-text.md：默认禁止远程图片加载）
+
+	// 第二步：用占位符隔离行内代码、远程图片与外链，防止后续粗/斜体正则破坏 URL 中的 * / ` / '
+	var tokens []string
+	stash := func(htmlFragment string) string {
+		tok := fmt.Sprintf("\x00LKM%d\x00", len(tokens))
+		tokens = append(tokens, htmlFragment)
+		return tok
+	}
+
+	escaped = mdInlineCodePat.ReplaceAllStringFunc(escaped, func(m string) string {
+		sub := mdInlineCodePat.FindStringSubmatch(m)
+		if len(sub) < 2 {
+			return m
+		}
+		return stash("<code>" + sub[1] + "</code>")
+	})
+
+	// 屏蔽远程图片（docs/11-text.md：默认禁止远程图片加载）
 	escaped = mdImagePattern.ReplaceAllStringFunc(escaped, func(m string) string {
 		sub := mdImagePattern.FindStringSubmatch(m)
 		alt := "图片"
 		if len(sub) > 1 && strings.TrimSpace(sub[1]) != "" {
 			alt = sub[1]
 		}
-		return `<span class="img-blocked">[已屏蔽远程图片：` + alt + `]</span>`
+		return stash(`<span class="img-blocked">[已屏蔽远程图片：` + alt + `]</span>`)
 	})
-	// 第三步：仅允许 http/https 安全外链
+
+	// 仅允许 http/https 安全外链
 	escaped = mdLinkPattern.ReplaceAllStringFunc(escaped, func(m string) string {
 		sub := mdLinkPattern.FindStringSubmatch(m)
 		if len(sub) != 3 {
 			return m
 		}
-		href := strings.ReplaceAll(sub[2], "&amp;", "&")
-		if !strings.HasPrefix(strings.ToLower(href), "http://") && !strings.HasPrefix(strings.ToLower(href), "https://") {
+		href := strings.TrimSpace(htmltpl.UnescapeString(sub[2]))
+		if strings.ContainsAny(href, " \t\r\n") || (!strings.HasPrefix(strings.ToLower(href), "http://") && !strings.HasPrefix(strings.ToLower(href), "https://")) {
 			return sub[1]
 		}
-		return `<a href="` + htmltpl.EscapeString(href) + `" target="_blank" rel="noopener noreferrer nofollow">` + sub[1] + `</a>`
+		label := mdBoldPat.ReplaceAllString(sub[1], "<strong>$1</strong>")
+		label = mdItalicPat.ReplaceAllString(label, "<em>$1</em>")
+		return stash(`<a href="` + htmltpl.EscapeString(href) + `" target="_blank" rel="noopener noreferrer nofollow">` + label + `</a>`)
 	})
-	// 第四步：基础行内样式
-	escaped = mdInlineCodePat.ReplaceAllString(escaped, "<code>$1</code>")
+
+	// 第三步：安全处理正文中的基础行内样式
 	escaped = mdBoldPat.ReplaceAllString(escaped, "<strong>$1</strong>")
 	escaped = mdItalicPat.ReplaceAllString(escaped, "<em>$1</em>")
+
+	// 第四步：按逆序还原占位符（避免嵌套引用失效）
+	for i := len(tokens) - 1; i >= 0; i-- {
+		tok := fmt.Sprintf("\x00LKM%d\x00", i)
+		escaped = strings.ReplaceAll(escaped, tok, tokens[i])
+	}
 	return escaped
 }

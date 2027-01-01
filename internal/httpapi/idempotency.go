@@ -200,9 +200,9 @@ func Idempotency(store IdempotencyStore, cfg IdempotencyConfig) func(http.Handle
 			next.ServeHTTP(rec, r)
 			completed = true
 
-			if rec.status >= 500 {
+			if rec.status >= 500 || rec.status == http.StatusUnauthorized || rec.status == http.StatusForbidden {
 				if err := store.Release(r.Context(), principal, operation, key); err != nil && cfg.Logger != nil {
-					cfg.Logger.Warn("释放 5xx 幂等键失败", slog.String("operation", operation))
+					cfg.Logger.Warn("释放异常或鉴权失败幂等键失败", slog.String("operation", operation), slog.Int("status", rec.status))
 				}
 				return
 			}
@@ -352,6 +352,7 @@ func isSensitiveReplayOperation(operation string) bool {
 		strings.Contains(operation, "/invitations") ||
 		strings.Contains(operation, "/transfer") ||
 		strings.Contains(operation, "/keys") ||
+		strings.Contains(operation, "/hooks") ||
 		strings.Contains(operation, "/staff/auth/")
 }
 

@@ -68,6 +68,10 @@ type AuthHandlers interface {
 	HandleIssueKey(w http.ResponseWriter, r *http.Request)
 	HandleRevokeKey(w http.ResponseWriter, r *http.Request)
 
+	HandleListHooks(w http.ResponseWriter, r *http.Request)
+	HandleCreateHook(w http.ResponseWriter, r *http.Request)
+	HandleDeleteHook(w http.ResponseWriter, r *http.Request)
+
 	HandleCreateHandoff(w http.ResponseWriter, r *http.Request)
 	HandleRedeemHandoff(w http.ResponseWriter, r *http.Request)
 }
@@ -162,6 +166,9 @@ type ResourceHandlers interface {
 	HandleCreateFolder(w http.ResponseWriter, r *http.Request)
 	HandleEditFolder(w http.ResponseWriter, r *http.Request)
 	HandleDeleteFolder(w http.ResponseWriter, r *http.Request)
+	HandleListUTM(w http.ResponseWriter, r *http.Request)
+	HandleCreateUTM(w http.ResponseWriter, r *http.Request)
+	HandleDeleteUTM(w http.ResponseWriter, r *http.Request)
 }
 
 // FileHandlers 定义 S3 Multipart 分片上传与文件管理处理器接口。
@@ -367,6 +374,7 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 			"/readyz",
 			"/api/v1/bootstrap",
 			"/api/v1/auth/bootstrap",
+			"/api/v1/mail/unsubscribe",
 			"/callbacks/alipay",
 			"/callbacks/wechat",
 		},
@@ -596,11 +604,20 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 					authed.Post("/workspaces/{wid}/folders", deps.Resources.HandleCreateFolder)
 					authed.Patch("/workspaces/{wid}/folders/{id}", deps.Resources.HandleEditFolder)
 					authed.Delete("/workspaces/{wid}/folders/{id}", deps.Resources.HandleDeleteFolder)
+
+					authed.Get("/workspaces/{wid}/utm", deps.Resources.HandleListUTM)
+					authed.Post("/workspaces/{wid}/utm", deps.Resources.HandleCreateUTM)
+					authed.Delete("/workspaces/{wid}/utm/{id}", deps.Resources.HandleDeleteUTM)
 				}
 				// 开发者密钥管理（仅浏览器登录会话 + Owner）
 				authed.Get("/workspaces/{wid}/keys", deps.Auth.HandleListKeys)
 				authed.Post("/workspaces/{wid}/keys", deps.Auth.HandleIssueKey)
 				authed.Delete("/workspaces/{wid}/keys/{id}", deps.Auth.HandleRevokeKey)
+
+				// Webhook 端点管理（仅浏览器登录会话 + Owner，写操作强校验 step-up）
+				authed.Get("/workspaces/{wid}/hooks", deps.Auth.HandleListHooks)
+				authed.Post("/workspaces/{wid}/hooks", deps.Auth.HandleCreateHook)
+				authed.Delete("/workspaces/{wid}/hooks/{id}", deps.Auth.HandleDeleteHook)
 
 				// 统计导出与下载（仅浏览器登录会话 + Admin/Owner，下载实时重校成员权限 AT-052）
 				if deps.Analytics != nil {

@@ -131,6 +131,7 @@ type Service struct {
 	BrandNameProvider     func(ctx context.Context) string
 	BrandLogoProvider     func(ctx context.Context) string
 	BrandLogoPairProvider func(ctx context.Context) (lightURL, darkURL string)
+	BrandFaviconProvider  func(ctx context.Context) string
 	Config                config.Config
 	Logger                *slog.Logger
 	ConsumerKey           string
@@ -833,12 +834,13 @@ func (s *Service) lookupDomain(ctx context.Context, host string) (DomainEntry, e
 
 	var domID uuid.UUID
 	var entry DomainEntry
-	var defURL, nfURL *string
+	var defURL, nfURL, wsState *string
 	err := s.Pool.QueryRow(ctx, `
-		SELECT id, hostname, state, default_url, not_found_url, version
-		FROM domains
-		WHERE hostname = $1 AND region = $2
-	`, host, s.Config.Region).Scan(&domID, &entry.Hostname, &entry.State, &defURL, &nfURL, &entry.Version)
+		SELECT d.id, d.hostname, d.state, d.default_url, d.not_found_url, d.version, w.state
+		FROM domains d
+		LEFT JOIN workspaces w ON w.id = d.workspace_id
+		WHERE d.hostname = $1 AND d.region = $2
+	`, host, s.Config.Region).Scan(&domID, &entry.Hostname, &entry.State, &defURL, &nfURL, &entry.Version, &wsState)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			entry = DomainEntry{Found: false, Hostname: host}
@@ -849,6 +851,9 @@ func (s *Service) lookupDomain(ctx context.Context, host string) (DomainEntry, e
 			return entry, nil
 		}
 		return DomainEntry{}, err
+	}
+	if wsState != nil && *wsState != "active" {
+		entry.State = "suspended"
 	}
 	entry.Found = true
 	entry.ID = domID.String()
@@ -1004,8 +1009,7 @@ func isPreviewBotUA(ua string) bool {
 		"discordbot", "telegrambot", "whatsapp", "linkedinbot",
 		"bingpreview", "applebot", "skypeuripreview", "embedly",
 		"pinterest", "vkshare", "w3c_validator", "baiduspider",
-		"sogou", "360spider", "bytespider", "lark", "feishu",
-		"dingtalk", "micromessenger", "qq/",
+		"sogou", "360spider", "bytespider",
 	}
 	for _, b := range bots {
 		if strings.Contains(lower, b) {

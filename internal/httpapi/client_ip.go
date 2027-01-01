@@ -82,9 +82,6 @@ func ClientIP(r *http.Request) string {
 		trusted = isLocalOrPrivateIP(remoteAddr)
 	}
 	if trusted {
-		if ip, ok := parseIPToken(r.Header.Get("X-Real-IP")); ok {
-			return ip.String()
-		}
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 			parts := strings.Split(xff, ",")
 			var fallback netip.Addr
@@ -109,6 +106,9 @@ func ClientIP(r *http.Request) string {
 			if fallback.IsValid() {
 				return fallback.String()
 			}
+		}
+		if ip, ok := parseIPToken(r.Header.Get("X-Real-IP")); ok {
+			return ip.String()
 		}
 	}
 	return remoteAddr.String()
