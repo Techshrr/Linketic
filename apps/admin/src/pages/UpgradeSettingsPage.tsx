@@ -329,6 +329,14 @@ export function UpgradeSettingsPage() {
   const canEdit = role === "super_admin";
 
   const [tab, setTab] = useState<"online" | "upload">("online");
+  const [pendingUpgradePayload, setPendingUpgradePayload] = useState<{
+    source: "online" | "upload";
+    to_version: string;
+    package_id?: string;
+    package_sha256?: string;
+    to_schema?: number;
+    dry_run: false;
+  } | null>(null);
 
   // 升级源配置
   const [sourceMode, setSourceMode] = useState<UpgradeSourceMode>("github_public");
@@ -426,6 +434,24 @@ export function UpgradeSettingsPage() {
   const handleSaveConfig = async (e: FormEvent) => {
     e.preventDefault();
     if (!canEdit) return;
+    const parsedKeepBackups = Number(keepBackups);
+    if (!Number.isInteger(parsedKeepBackups) || parsedKeepBackups < 1 || parsedKeepBackups > 20) {
+      setFeedback({ tone: "danger", text: "保留备份份数须为 1–20 之间的整数。" });
+      return;
+    }
+    if (sourceMode === "custom_feed") {
+      const cleanedFeed = feedUrl.trim();
+      try {
+        const parsedUrl = new URL(cleanedFeed);
+        if (parsedUrl.protocol !== "https:") {
+          setFeedback({ tone: "danger", text: "自定义升级源 Feed URL 必须使用 https:// 协议。" });
+          return;
+        }
+      } catch {
+        setFeedback({ tone: "danger", text: "请输入合法的自定义升级源 Feed URL（需以 https:// 开头）。" });
+        return;
+      }
+    }
     setSavingConfig(true);
     setFeedback(null);
     try {
@@ -433,7 +459,7 @@ export function UpgradeSettingsPage() {
         source_mode: sourceMode,
         channel,
         auto_check: sourceMode === "offline" ? false : autoCheck,
-        keep_backups: Number(keepBackups) || 3,
+        keep_backups: parsedKeepBackups,
         allow_prerelease: allowPrerelease,
       };
       if (sourceMode === "github_public" || sourceMode === "github_private") {
@@ -1432,7 +1458,7 @@ export function UpgradeSettingsPage() {
                             loadingLabel="启动中…"
                             onClick={() => {
                               if (!checkResult?.latest?.version || !liveOnlineGate.allowed) return;
-                              void handleExecute({
+                              setPendingUpgradePayload({
                                 source: "online",
                                 to_version: checkResult.latest.version,
                                 dry_run: false,
@@ -1646,7 +1672,7 @@ export function UpgradeSettingsPage() {
                               loadingLabel="启动中…"
                               onClick={() => {
                                 if (!liveUploadGate.allowed) return;
-                                void handleExecute({
+                                setPendingUpgradePayload({
                                   source: "upload",
                                   package_id: uploadedPkg.package_id,
                                   package_sha256: uploadedPkg.sha256,
@@ -1825,6 +1851,26 @@ export function UpgradeSettingsPage() {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingUpgradePayload)}
+        onOpenChange={(open) => {
+          if (!open && !executing) setPendingUpgradePayload(null);
+        }}
+        title="确认执行真实系统升级"
+        targetName={pendingUpgradePayload ? `${data?.version ?? "当前版本"} → ${pendingUpgradePayload.to_version}` : undefined}
+        description="即将由升级助手下载/校验目标版本包并原子切换线上程序与数据库迁移，切换期间会有短暂重启窗口。请确认已完成备份并通知相关人员。"
+        reversible={true}
+        confirmLabel="确认开始真实升级"
+        tone="danger"
+        pending={executing}
+        onConfirm={() => {
+          if (!pendingUpgradePayload) return;
+          const payload = pendingUpgradePayload;
+          setPendingUpgradePayload(null);
+          void handleExecute(payload);
+        }}
+      />
 
       <ConfirmDialog
         open={Boolean(rollbackTarget)}

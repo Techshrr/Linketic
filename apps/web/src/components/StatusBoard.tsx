@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, Skeleton, StatusBadge, type StatusTone } from "@linketic/ui";
+import { isLocalHostname } from "../lib/meta";
 
 export interface HeartbeatSample {
   status?: string;
@@ -460,14 +461,9 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
   const [statusFilter, setStatusFilter] = useState<FilterKey>("all");
 
   useEffect(() => {
-    const isLocalHost = (host: string): boolean => {
-      const h = host.trim().toLowerCase();
-      return h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "[::1]";
-    };
-
     const currentHost = typeof window !== "undefined" ? window.location.hostname : "";
     if (currentHost) {
-      setRuntimeLocalPreview(isLocalHost(currentHost));
+      setRuntimeLocalPreview(isLocalHostname(currentHost));
       return;
     }
 
@@ -476,7 +472,7 @@ export function StatusBoard({ isLocalPreview }: StatusBoardProps) {
     ).__LINKETIC_CONFIG__?.webOrigin;
     if (typeof rcWebOrigin === "string" && rcWebOrigin.trim()) {
       try {
-        setRuntimeLocalPreview(isLocalHost(new URL(rcWebOrigin.trim()).hostname));
+        setRuntimeLocalPreview(isLocalHostname(new URL(rcWebOrigin.trim()).hostname));
       } catch {
         // 忽略非法 URL
       }

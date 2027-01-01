@@ -64,35 +64,55 @@ const MULTI_PART_PUBLIC_SUFFIXES = new Set([
   "net.cn",
   "org.cn",
   "gov.cn",
+  "ac.cn",
   "edu.cn",
   "co.uk",
   "org.uk",
-  "ac.uk",
   "gov.uk",
+  "ac.uk",
+  "com.hk",
+  "net.hk",
+  "org.hk",
+  "com.tw",
+  "net.tw",
+  "org.tw",
   "co.jp",
   "ne.jp",
   "or.jp",
+  "ac.jp",
+  "go.jp",
+  "co.kr",
   "com.au",
   "net.au",
   "org.au",
-  "com.hk",
-  "com.tw",
   "com.sg",
-  "co.kr",
+  "net.sg",
+  "org.sg",
   "com.br",
+  "net.br",
+  "org.br",
+  "gov.br",
+  "edu.br",
+  "co.nz",
+  "co.in",
+  "com.my",
 ]);
 
 const SAFE_SUPPRESS_REASON_RE = /^[a-z0-9_-]{1,32}$/i;
 const ACTIVE_ONETAP_SUPPRESS_REASONS = new Set(["logout", "handoff"]);
 
-/** 动态推导跨子域共享 Cookie 作用域（不含硬编码域名，本机/IP/单标签返回空串） */
+export type ActiveOneTapSuppressReason = "logout" | "handoff";
+
+/** 动态推导跨子域共享 Cookie 作用域（不含硬编码域名，本机/.localhost/IP/单标签返回空串） */
 export function deriveSharedCookieDomain(hostname?: string | null): string {
   if (!hostname) return "";
   const clean = hostname.trim().toLowerCase().replace(/\.+$/, "");
   if (
     !clean ||
     clean === "localhost" ||
+    clean.endsWith(".localhost") ||
     clean.includes(":") ||
+    clean.startsWith("[") ||
     /^\d{1,3}(?:\.\d{1,3}){3}$/.test(clean)
   ) {
     return "";
@@ -104,6 +124,54 @@ export function deriveSharedCookieDomain(hostname?: string | null): string {
     return labels.length >= 3 ? `.${labels.slice(-3).join(".")}` : "";
   }
   return `.${lastTwo}`;
+}
+
+export const resolveSharedCookieDomain = deriveSharedCookieDomain;
+
+/** 写入跨子域共享 Cookie（仅非本机/IP/单标签附带 Domain，HTTPS 下强制附带 Secure） */
+export function writeSharedCookie(
+  name: string,
+  value: string,
+  maxAgeSeconds: number,
+  options?: { hostname?: string; protocol?: string },
+): void {
+  if (typeof document === "undefined") return;
+  try {
+    const hostname =
+      options?.hostname ?? (typeof window !== "undefined" ? window.location.hostname : "");
+    const protocol =
+      options?.protocol ?? (typeof window !== "undefined" ? window.location.protocol : "");
+    const shared = deriveSharedCookieDomain(hostname);
+    const domainPart = shared ? `; Domain=${shared}` : "";
+    const securePart = protocol === "https:" ? "; Secure" : "";
+    const encoded = encodeURIComponent(value);
+    document.cookie = `${name}=${encoded}; Path=/; Max-Age=${maxAgeSeconds}; SameSite=Lax${domainPart}${securePart}`;
+  } catch {
+    // 忽略受限 Cookie 环境
+  }
+}
+
+/** 同时过期当前域与共享父域 Cookie（HTTPS 下强制附带 Secure） */
+export function expireSharedCookie(
+  name: string,
+  options?: { hostname?: string; protocol?: string },
+): void {
+  if (typeof document === "undefined") return;
+  try {
+    const hostname =
+      options?.hostname ?? (typeof window !== "undefined" ? window.location.hostname : "");
+    const protocol =
+      options?.protocol ?? (typeof window !== "undefined" ? window.location.protocol : "");
+    const securePart = protocol === "https:" ? "; Secure" : "";
+    const base = `${name}=; Path=/; Max-Age=0; SameSite=Lax${securePart}`;
+    document.cookie = base;
+    const shared = deriveSharedCookieDomain(hostname);
+    if (shared) {
+      document.cookie = `${base}; Domain=${shared}`;
+    }
+  } catch {
+    // 忽略受限 Cookie 环境
+  }
 }
 
 export function normalizeThemeMode(raw: unknown): ThemeMode | null {
@@ -306,31 +374,13 @@ function safeReadCookie(name: string): string | null {
 }
 
 function safeWriteSharedCookie(name: string, value: string, maxAgeSeconds: number): void {
-  if (typeof document === "undefined" || typeof window === "undefined") return;
-  try {
-    const shared = deriveSharedCookieDomain(window.location.hostname);
-    const domainPart = shared ? `; Domain=${shared}` : "";
-    const securePart = window.location.protocol === "https:" ? "; Secure" : "";
-    const encoded = encodeURIComponent(value);
-    document.cookie = `${name}=${encoded}; Path=/; Max-Age=${maxAgeSeconds}; SameSite=Lax${domainPart}${securePart}`;
-  } catch {
-    // 忽略受限 Cookie 环境
-  }
+  if (typeof window === "undefined") return;
+  writeSharedCookie(name, value, maxAgeSeconds);
 }
 
 function safeExpireCookie(name: string): void {
-  if (typeof document === "undefined" || typeof window === "undefined") return;
-  try {
-    const securePart = window.location.protocol === "https:" ? "; Secure" : "";
-    const base = `${name}=; Path=/; Max-Age=0; SameSite=Lax${securePart}`;
-    document.cookie = base;
-    const shared = deriveSharedCookieDomain(window.location.hostname);
-    if (shared) {
-      document.cookie = `${base}; Domain=${shared}`;
-    }
-  } catch {
-    // 忽略受限 Cookie 环境
-  }
+  if (typeof window === "undefined") return;
+  expireSharedCookie(name);
 }
 
 export function detectThemeScope(): ThemeScope {
@@ -496,18 +546,18 @@ export function isOneTapSuppressed(cookieHeader?: string): boolean {
   return readOneTapSuppressReason(cookieHeader) !== null;
 }
 
-/** 写入 One Tap 跨子域短时抑制 Cookie（仅存无 PII 短原因，默认 600 秒） */
+/** 写入 One Tap 跨子域短时抑制 Cookie（仅接受 logout / handoff，默认 600 秒） */
 export function setOneTapSuppressCookie(
-  reason: "dismiss" | "logout" | "handoff" | string,
+  reason: ActiveOneTapSuppressReason,
   maxAgeSeconds = ONETAP_SUPPRESS_MAX_AGE,
 ): void {
   const cleaned = reason.trim().toLowerCase();
-  const safeReason = SAFE_SUPPRESS_REASON_RE.test(cleaned) ? cleaned : "dismiss";
+  if (!ACTIVE_ONETAP_SUPPRESS_REASONS.has(cleaned)) return;
   const safeMaxAge =
     Number.isFinite(maxAgeSeconds) && maxAgeSeconds > 0
       ? Math.min(3600, Math.round(maxAgeSeconds))
       : ONETAP_SUPPRESS_MAX_AGE;
-  safeWriteSharedCookie(ONETAP_SUPPRESS_COOKIE_NAME, safeReason, safeMaxAge);
+  safeWriteSharedCookie(ONETAP_SUPPRESS_COOKIE_NAME, cleaned, safeMaxAge);
 }
 
 export function clearOneTapSuppressCookie(): void {

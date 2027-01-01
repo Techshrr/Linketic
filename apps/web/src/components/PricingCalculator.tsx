@@ -671,6 +671,9 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
       return;
     }
 
+    const isUnauthFree = !isAuthenticated && plan.tier === "free";
+    const freeFallbackHref = `${normalizedOrigin}/${allowRegistration ? "register" : "login"}`;
+
     setSavingPlanId(plan.id);
     setSaveError(null);
     setSavedIntent(null);
@@ -694,6 +697,10 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
         | null;
 
       if (!res.ok) {
+        if (isUnauthFree) {
+          window.location.assign(freeFallbackHref);
+          return;
+        }
         const reason =
           typeof payload?.detail === "string" && payload.detail.trim()
             ? payload.detail.trim()
@@ -707,6 +714,10 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
       const token =
         typeof payload?.intent_token === "string" ? payload.intent_token.trim() : "";
       if (!PLAN_INTENT_TOKEN_RE.test(token)) {
+        if (isUnauthFree) {
+          window.location.assign(freeFallbackHref);
+          return;
+        }
         setSaveError({
           plan,
           planName: meta.name,
@@ -724,6 +735,11 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
         storageBlocked = true;
       }
 
+      if (isUnauthFree) {
+        window.location.assign(`${freeFallbackHref}?plan_intent=${encodeURIComponent(token)}`);
+        return;
+      }
+
       setSavedIntent({
         token,
         planName: meta.name,
@@ -733,6 +749,10 @@ export function PricingCalculator({ initialPlans, appOrigin }: PricingCalculator
         storageBlocked,
       });
     } catch {
+      if (isUnauthFree) {
+        window.location.assign(freeFallbackHref);
+        return;
+      }
       setSaveError({
         plan,
         planName: meta.name,

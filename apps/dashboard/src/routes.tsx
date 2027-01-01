@@ -1636,7 +1636,7 @@ function RegisterPage() {
             </>
           )}
           <p className="lk-caption">
-            {isLocalHostname() ? (
+            {import.meta.env.DEV && isLocalHostname() ? (
               <>
                 本地开发可在测试收件箱（Mailpit <code>http://127.0.0.1:8025</code>）查看邮件与验证链接。
               </>
@@ -2013,15 +2013,20 @@ function VerifyEmailPage() {
 
   const handleResend = async (event: FormEvent) => {
     event.preventDefault();
-    if (!resendEmail.trim()) {
+    const cleanedEmail = resendEmail.trim();
+    if (!cleanedEmail) {
       setResendError("请输入注册时使用的电子邮箱。");
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanedEmail)) {
+      setResendError("请输入有效的电子邮箱地址。");
       return;
     }
     setResending(true);
     setResendError(null);
     setResendNotice(null);
     try {
-      await resendVerificationEmail(resendEmail.trim());
+      await resendVerificationEmail(cleanedEmail);
       setResendNotice("如果该邮箱符合重新验证条件，我们已发送新的验证邮件，请查收。");
       setCooldown(60);
     } catch (err) {

@@ -169,8 +169,14 @@ export function sanitizePublicUrl(raw?: string | null): string | undefined {
 
 export function isLocalHostname(host?: string | null): boolean {
   if (!host) return false;
-  const h = host.trim().toLowerCase();
-  return h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "[::1]";
+  const h = host.trim().toLowerCase().replace(/\.+$/, "");
+  return (
+    h === "localhost" ||
+    h.endsWith(".localhost") ||
+    h === "127.0.0.1" ||
+    h === "::1" ||
+    h === "[::1]"
+  );
 }
 
 export function isLocalOriginUrl(origin?: string | null): boolean {
@@ -198,7 +204,7 @@ export function resolveSafeAppOrigin(fallbackOrigin?: string): string {
   const onLocalHost = isLocalHostname(currentHost);
 
   if (onLocalHost) {
-    return rcApp || cleanFallback || "http://127.0.0.1:5173";
+    return rcApp || cleanFallback || (import.meta.env.DEV ? "http://127.0.0.1:5173" : window.location.origin);
   }
 
   // 非本地生产/预发域名：严禁使用任何本地回环地址

@@ -13,6 +13,7 @@ import {
   TextArea,
   TextInput,
   useFeedback,
+  writeClipboard,
 } from "@linketic/ui";
 import { AdminShell } from "../components/AdminShell";
 import { MetaNote } from "../components/MetaNote";
@@ -505,7 +506,9 @@ export function StaffModulePage({
   const [cursorStack, setCursorStack] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [confirmRefundOpen, setConfirmRefundOpen] = useState(false);
   const [confirmFlagDeleteOpen, setConfirmFlagDeleteOpen] = useState(false);
+  const [seenStates, setSeenStates] = useState<string[]>([]);
   const [showCreateFlag, setShowCreateFlag] = useState(false);
   const [newFlagKey, setNewFlagKey] = useState("");
   const [newFlagEnabled, setNewFlagEnabled] = useState(false);
@@ -569,13 +572,29 @@ export function StaffModulePage({
     });
   }, [allItems, keyword, stateFilter, moduleKind]);
 
+  useEffect(() => {
+    if (allItems.length === 0) return;
+    setSeenStates((prev) => {
+      const next = new Set(prev);
+      let changed = false;
+      for (const row of allItems) {
+        if (row.state && !next.has(row.state)) {
+          next.add(row.state);
+          changed = true;
+        }
+      }
+      return changed ? Array.from(next) : prev;
+    });
+  }, [allItems]);
+
   const availableStates = useMemo(() => {
-    const set = new Set<string>();
+    const set = new Set<string>(seenStates);
     for (const row of allItems) {
       if (row.state) set.add(row.state);
     }
+    if (stateFilter) set.add(stateFilter);
     return Array.from(set);
-  }, [allItems]);
+  }, [allItems, seenStates, stateFilter]);
 
   if (!staff) {
     return (
@@ -637,8 +656,11 @@ export function StaffModulePage({
   };
 
   const handleCopyId = (id: string) => {
-    if (!navigator.clipboard) return;
-    void navigator.clipboard.writeText(id).then(() => {
+    void writeClipboard(id).then((ok) => {
+      if (!ok) {
+        setFeedback({ tone: "warn", text: "复制失败，请手动选中复制编号。" });
+        return;
+      }
       setCopiedId(id);
       window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
     });
@@ -711,6 +733,7 @@ export function StaffModulePage({
       setReason("");
       setReviewOf("");
       setConfirmDeleteOpen(false);
+      setConfirmRefundOpen(false);
       await listQuery.refetch();
       if (supportsDetail) {
         const fresh = await staffFetch<Record<string, unknown>>(`${endpoint}/${encodeURIComponent(selected.id)}`).catch(() => null);
@@ -719,6 +742,7 @@ export function StaffModulePage({
       setFeedback({ tone: "ok", text: "操作已提交并记录审计。" });
     } catch (err) {
       setConfirmDeleteOpen(false);
+      setConfirmRefundOpen(false);
       setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "操作失败，请稍后重试。" });
     } finally {
       setBusy(false);
@@ -746,6 +770,22 @@ export function StaffModulePage({
         setFeedback({ tone: "warn", text: "Slug 格式不正确：需为 3–50 位小写字母、数字和连字符，且不能以连字符开头或结尾。" });
         return;
       }
+    }
+    if (extraRefundMode) {
+      const amount = Number(refundAmount);
+      if (!Number.isFinite(amount) || amount <= 0 || !Number.isInteger(amount)) {
+        setFeedback({ tone: "warn", text: "请输入大于 0 的整数退款金额（最小货币单位，如分/美分）。" });
+        return;
+      }
+      if (invoiceAmountMinor > 0 && amount > invoiceRemainingMinor) {
+        setFeedback({
+          tone: "warn",
+          text: `退款金额超出剩余可退上限（${formatMinorMoney(invoiceRemainingMinor, invoiceCurrency)} / ${invoiceRemainingMinor} 最小单位）。`,
+        });
+        return;
+      }
+      setConfirmRefundOpen(true);
+      return;
     }
     if (!extraRefundMode && action === "delete") {
       setConfirmDeleteOpen(true);
@@ -810,9 +850,27 @@ export function StaffModulePage({
 
   const handleCreateDomain = async (e: FormEvent) => {
     e.preventDefault();
-    const host = newDomainHost.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "");
-    if (!host || !host.includes(".") || /\s/.test(host)) {
-      setFeedback({ tone: "warn", text: "请输入合法的完整域名（例如 go.linketic.com），不含协议与路径。" });
+    const rawHost = newDomainHost.trim().toLowerCase();
+    const host = rawHost.replace(/\.+$/, "");
+    const isIpv4 = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host);
+    const isValidFqdn =
+      Boolean(host) &&
+      !host.includes("/") &&
+      !host.includes(":") &&
+      !host.includes("*") &&
+      !host.includes("?") &&
+      !host.includes("#") &&
+      !host.includes("\\") &&
+      !/\s/.test(host) &&
+      host !== "localhost" &&
+      !host.endsWith(".localhost") &&
+      !isIpv4 &&
+      /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host);
+    if (!isValidFqdn) {
+      setFeedback({
+        tone: "warn",
+        text: "请输入合法的完整域名（例如 go.example.com），禁止协议、路径、端口、IP、localhost 或通配符。",
+      });
       return;
     }
     setCreatingDomain(true);
@@ -943,7 +1001,7 @@ export function StaffModulePage({
                 {(props) => (
                   <TextInput
                     {...props}
-                    placeholder="例如：go2.linketic.com"
+                    placeholder="例如：go2.example.com"
                     value={newDomainHost}
                     onChange={(e) => setNewDomainHost(e.target.value)}
                   />
@@ -991,7 +1049,7 @@ export function StaffModulePage({
                   <TextInput
                     {...props}
                     type="url"
-                    placeholder="https://www.linketic.com"
+                    placeholder="https://www.example.com"
                     value={newDomainDefaultUrl}
                     onChange={(e) => setNewDomainDefaultUrl(e.target.value)}
                   />
@@ -1002,7 +1060,7 @@ export function StaffModulePage({
                   <TextInput
                     {...props}
                     type="url"
-                    placeholder="https://www.linketic.com/404"
+                    placeholder="https://www.example.com/404"
                     value={newDomainNotFoundUrl}
                     onChange={(e) => setNewDomainNotFoundUrl(e.target.value)}
                   />
@@ -1115,8 +1173,14 @@ export function StaffModulePage({
               <div className="p-8">
                 <EmptyState
                   kind={keyword || stateFilter ? "no-match" : "empty"}
-                  title={keyword || stateFilter ? "未找到匹配记录" : "当前无记录"}
-                  description={keyword || stateFilter ? "请尝试调整搜索关键词或状态筛选条件。" : "当前筛选条件下暂无记录，有新记录时将自动展示。"}
+                  title={keyword ? "当前页内未找到匹配记录" : stateFilter ? "未找到匹配记录" : "当前无记录"}
+                  description={
+                    keyword
+                      ? "关键词仅过滤当前已加载页数据，未在全库检索；请尝试调整关键词或翻页后重试。"
+                      : stateFilter
+                        ? "请尝试切换其他状态筛选条件。"
+                        : "当前筛选条件下暂无记录，有新记录时将自动展示。"
+                  }
                 />
               </div>
             ) : (
@@ -1285,7 +1349,7 @@ export function StaffModulePage({
                       </MetaNote>
                     </div>
                   ) : visibleActions.length > 0 || (extraRefundMode && canWriteAction) ? (
-                    <form className="space-y-3" onSubmit={handleSubmit}>
+                    <form className="space-y-3" onSubmit={handleSubmit} noValidate>
                       {extraRefundMode && canWriteAction ? (
                         <div className="space-y-2.5">
                           <div className="border-l-2 border-[var(--line-strong)] pl-3 py-0.5 text-xs leading-relaxed text-[var(--muted)]">
@@ -1460,6 +1524,21 @@ export function StaffModulePage({
           ) : null}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmRefundOpen}
+        onOpenChange={(open) => {
+          if (!open && !busy) setConfirmRefundOpen(false);
+        }}
+        title="确认执行原路退款"
+        targetName={selected ? `${selected.label}（${formatMinorMoney(Number(refundAmount) || 0, invoiceCurrency)}）` : undefined}
+        description="即将向支付渠道发起真实原路退款并扣减可退余额，资金退回后不可撤销；本次操作已绑定幂等请求号并全量记入财务审计。"
+        reversible={false}
+        confirmLabel="确认发起退款"
+        tone="danger"
+        pending={busy}
+        onConfirm={() => void executeSubmit()}
+      />
 
       <ConfirmDialog
         open={confirmDeleteOpen}

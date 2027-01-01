@@ -8,6 +8,10 @@
       "types": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./theme": {
+      "types": "./src/utils/theme.ts",
+      "default": "./src/utils/theme.ts"
+    },
     "./icons": {
       "types": "./src/icons.tsx",
       "default": "./src/icons.tsx"
