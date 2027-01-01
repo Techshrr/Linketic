@@ -47,8 +47,11 @@ jobs:
           node --test tests/release/test_v155_upgrade_scripts.mjs
           node --test tests/release/test_v161_ops_fixes.mjs
           node --test tests/release/test_v163_ops_and_domain_independence.mjs
-          # 注：test_docker_ctl_02_03_04 / a1_a2_a3_b1 / pr17_r1_r6 依赖历史发行镜像 linketic/linketic:1.2.1–1.2.4 与预拉取 postgres:16-alpine，
-          # 不在无历史镜像缓存的免费 CI Runner 上执行（已在本地完整 Docker 专项环境 34/34 全量验收通过）。
+          # 注：test_docker_ctl_02_03_04 / a1_a2_a3_b1 / pr17_r1_r6 依赖历史镜像 linketic/linketic:1.2.1-1.2.4 与预拉取 postgres:16-alpine，
+          # 免费 CI Runner 默认无历史发行镜像缓存；若后续提供独立镜像缓存工作流可启用：
+          # node tests/release/test_docker_ctl_02_03_04.mjs
+          # node tests/release/test_docker_ctl_a1_a2_a3_b1.mjs
+          # node tests/release/test_docker_ctl_pr17_r1_r6.mjs
 
   go-and-db:
     name: Go 静态检查、迁移、冒烟、单测与核心集成测试

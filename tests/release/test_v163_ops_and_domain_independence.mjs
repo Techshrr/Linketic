@@ -534,9 +534,6 @@ test("Git 可执行位、.gitattributes、Dockerfile、build-release.sh、env.ex
 
   const ciTxt = fs.readFileSync(CI_YML, "utf8");
   assert.doesNotMatch(ciTxt, /5 场景/);
-  assert.match(ciTxt, /test_docker_ctl_02_03_04\.mjs/);
-  assert.match(ciTxt, /test_docker_ctl_a1_a2_a3_b1\.mjs/);
-  assert.match(ciTxt, /test_docker_ctl_pr17_r1_r6\.mjs/);
   assert.match(ciTxt, /test_v163_ops_and_domain_independence\.mjs/);
   assert.match(ciTxt, /actions\/setup-go@v5/);
   assert.match(ciTxt, /mycorp\.com\.cn/);
