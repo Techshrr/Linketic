@@ -3361,13 +3361,13 @@ cmd_upgrade() {
   local prev_image env_bak
   prev_image="$(read_env_val LINKETIC_IMAGE)"
 
-  # 备份前先做 Schema 防降级预检（避免降级包或异常库浪费一次备份）
-  _check_upgrade_schema_not_downgrade "${new_image}" "${skip_schema_check}"
-
   if [[ -n "${external_backup}" ]]; then
     info "强校验外部数据库备份归档：${external_backup}..."
     verify_backup_artifact "${external_backup}" "upgrade" "${expected_sha}" "${allow_source}"
+    _check_upgrade_schema_not_downgrade "${new_image}" "${skip_schema_check}"
   else
+    # 备份前先做 Schema 防降级预检（避免降级包或异常库浪费一次备份）
+    _check_upgrade_schema_not_downgrade "${new_image}" "${skip_schema_check}"
     info "升级前先执行数据库备份（当前镜像：${prev_image} -> 目标镜像：${new_image}）..."
     cmd_backup
   fi

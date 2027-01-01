@@ -810,9 +810,25 @@ func scanResiduals(baseRoot string, scanRoots []string, oldHosts []string) []str
 			for idx, line := range lines {
 				for _, loc := range reResidualForbidden.FindAllStringIndex(line, -1) {
 					matched := line[loc[0]:loc[1]]
-					// 放行 JS/MJS 中正则/对象方法调用如 obj.prop.test(x)，不误伤正常脚本代码
+					// 放行 JS/MJS 中的正则/对象方法引用（如 obj.prop.test(x) 或 RegExp.prototype.test），不误伤正常脚本代码
 					if (ext == ".js" || ext == ".mjs") && strings.HasSuffix(strings.ToLower(matched), ".test") && !strings.Contains(matched, "://") && !strings.Contains(matched, "@") {
 						if loc[1] < len(line) && line[loc[1]] == '(' {
+							continue
+						}
+						if strings.EqualFold(matched, "RegExp.prototype.test") {
+							continue
+						}
+						// 裸 JS 成员引用：若未处于字符串引号（'/"/`）起始位置且为标准 identifier.prototype.test / RegExp... 等引用
+						// 更严格：仅当 matched 前紧邻非引号字符且非主机起始，且为已知 JS 内建原型属性引用时放行
+						prevCh := byte(0)
+						if loc[0] > 0 {
+							prevCh = line[loc[0]-1]
+						}
+						nextCh := byte(0)
+						if loc[1] < len(line) {
+							nextCh = line[loc[1]]
+						}
+						if strings.Contains(strings.ToLower(matched), ".prototype.test") && prevCh != '\'' && prevCh != '"' && prevCh != '`' && nextCh != '/' && nextCh != ':' {
 							continue
 						}
 					}

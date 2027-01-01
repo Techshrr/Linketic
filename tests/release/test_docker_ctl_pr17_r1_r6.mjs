@@ -562,6 +562,7 @@ test("R1.2. external/builtin 同名异主机与同主机异端口拦截、--allo
     const mockBin = makePgDockerMock(caseDir, pgBuiltinName, {
       logFile: callLog,
       extraBefore: `
+if [[ "$1" == "run" && "$*" == *"goose_db_version"* ]]; then echo "10"; exit 0; fi
 if [[ "$1" == "compose" && "$*" == *" port gateway 8443"* ]]; then echo "0.0.0.0:${httpsPort}"; exit 0; fi
 if [[ "$1" == "compose" && "$*" == *" port gateway 8080"* ]]; then echo "0.0.0.0:80"; exit 0; fi
 if [[ "$1" == "compose" && "$*" == *" ps -a -q "* ]]; then

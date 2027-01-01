@@ -72,6 +72,23 @@ func TestScanResidualsVendorLocalhostAndMixedLine(t *testing.T) {
 	if hits := scanResiduals(vendorTplDir, []string{vendorTplDir}, defaultSourceHosts); len(hits) != 1 || !strings.Contains(hits[0], "http://localhost:5173") {
 		t.Fatalf("vendor 反引号同行混入 http://localhost:5173 必须拦截，实际命中: %v", hits)
 	}
+
+	// 6. JS/MJS 中 RegExp.prototype.test 引用应放行，但字符串域名 "foo.bar.test" 与 "RegExp.prototype.test" 混在 URL 中必须拦截
+	jsProtoDir := t.TempDir()
+	protoOK := filepath.Join(jsProtoDir, "vendor-md-ok.js")
+	if err := os.WriteFile(protoOK, []byte(`var sf=RegExp.prototype.test,X=function(a){return sf.call(/abc/,a)};`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if hits := scanResiduals(jsProtoDir, []string{jsProtoDir}, defaultSourceHosts); len(hits) != 0 {
+		t.Fatalf("RegExp.prototype.test 引用应放行，实际命中: %v", hits)
+	}
+	protoMixed := filepath.Join(jsProtoDir, "vendor-md-mixed.js")
+	if err := os.WriteFile(protoMixed, []byte(`var sf=RegExp.prototype.test,bad="https://evil.sub.test",bad2="app.linketic.test";`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if hits := scanResiduals(jsProtoDir, []string{jsProtoDir}, defaultSourceHosts); len(hits) != 2 {
+		t.Fatalf("同行混入 .test 域名仍必须严格拦截，实际命中: %v", hits)
+	}
 }
 
 func TestScanResidualsDataExampleScopedOnlyToTag(t *testing.T) {
